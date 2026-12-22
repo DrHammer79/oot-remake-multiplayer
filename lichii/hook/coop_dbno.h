@@ -356,6 +356,10 @@ struct Input {
         bool revive_all = false;   // the result: every Link up again, so the trip home can run
         bool operator==(const Run&) const = default;
     } run;
+    // fix-trial-bleed-out-in-pick-0153: the whole party's world is held (a Trial of Courage pick: every game of the
+    // run holds its world until each player has picked, CoopRogue::PartyHeld), so no Link can move to help. No down
+    // clock takes time meanwhile. Never set for a hold of one game only (a menu, an event, a load): the others move on.
+    bool world_held = false;
 };
 
 // The rules in a run (design-rogue-core 4.4): on; bleed-out and revive hold the session's (the host's DBNO values);

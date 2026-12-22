@@ -449,6 +449,7 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
         in.run.on = true;
         in.run.wave_start = CoopRogue::TakeWaveStart();
         in.run.revive_all = CoopRogue::ReviveAll();
+        in.world_held = CoopRogue::PartyHeld();   // (a pick holds every game of the run; no run: never held)
         if (!g.run_said) {
             g.run_said = true;
             // (Not proven 3, the probable answer from the code: this frame runs solo too and the guard is live)
@@ -516,6 +517,7 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
         s.max_life = in.max_life;
         s.remotes = team;
         s.run_now = in.run;
+        s.world_held = in.world_held;
         s.adult = g.adult.load(std::memory_order_acquire);
         s.remote_fallen = fallen;   // (the session's downed players; ours are added below)
         s.tell_again = tell_again;
@@ -817,7 +819,8 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
                     // design-dbno-boss-revive-grow-0142: the downed game's hold (longer in a boss fight) is our pace.
                     hold_us = Roster::HoldUs(e, rules);
                     if (e) {
-                        v.left_us = Roster::LeftUs(*e, now_us);
+                        // (the party's world held: their clock stands still, no count on between two messages)
+                        v.left_us = Roster::LeftUs(*e, in.world_held ? e->at_us : now_us);
                         told_at_us = e->at_us;
                         if (e->status.reviver == self) {
                             told = static_cast<float>(e->status.progress) / 255.0f;
@@ -825,7 +828,9 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
                     }
                 }
                 // P4: the ring fills from our press, pulled to the downed game's value (coop_dbno.h ReviveRing).
-                v.progress = g.ring.Frame(now_us, rev.target, rev.holding, hold_us, told, told_at_us);
+                // (the party's world held: the downed game counts no hold, so the ring shows its value)
+                v.progress =
+                    g.ring.Frame(now_us, rev.target, rev.holding && !in.world_held, hold_us, told, told_at_us);
                 view = std::move(v);
             }
         };

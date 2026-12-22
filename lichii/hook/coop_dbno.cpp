@@ -375,11 +375,20 @@ std::uint8_t Machine::PickReviver(const Input& in) const {
 
 Output Machine::Frame(const Input& in) {
     Output out;
-    // A frame with no Link (a load) takes no time off anything.
-    const std::uint64_t step =
-        last_us_ == 0 || in.now_us <= last_us_ || !in.life ? 0
-                                                           : std::min(in.now_us - last_us_, kMaxStepUs);
+    // A frame with no Link (a load) takes no time off anything, nor does one with the party's world held (a Trial of
+    // Courage pick): nobody can move to help, so no down clock runs (bleed-out, wipe, revive, give up, quiet).
+    const std::uint64_t passed = last_us_ == 0 || in.now_us <= last_us_ ? 0 : in.now_us - last_us_;
+    const std::uint64_t step = !in.life || in.world_held ? 0 : std::min(passed, kMaxStepUs);
     last_us_ = in.now_us;
+    if (in.world_held) {
+        // What ends at a time of the clock moves on with it: the shield after a revive, a bottled fairy's time to
+        // bring us back (its game is held too), the least time spectating.
+        if (mercy_until_us_ > in.now_us - passed) mercy_until_us_ += passed;
+        if (dying_since_us_ != 0) dying_since_us_ += passed;
+        if (spectate_since_us_ != 0) spectate_since_us_ += passed;
+        // The one reviving us has their pad on the pick: they go on where they were, with kHoldLiveUs to press again.
+        if (reviver_ != 0) hold_us_[reviver_] = std::max<std::uint64_t>(in.now_us, 1);
+    }
     // (design-rogue-core 4.4: a run's rules stand also with no session: solo is one life, its end the run's)
     const bool active = in.rules.on && (in.connected || in.run.on) && in.guard_live;
     const bool run = in.run.on;
@@ -481,8 +490,9 @@ Output Machine::Frame(const Input& in) {
         // (a run counts the wipe also solo: nobody else is ever up there)
         alone_us_ = someone_up || (!in.connected && !run) ? 0 : alone_us_ + step;
         // A frame with no Link read (no life, no place: a hitch, a load) takes no time and keeps the reviver as it
-        // is: judged with no position, it dropped the reviver and emptied the ring (row 389).
-        if (in.life) {
+        // is: judged with no position, it dropped the reviver and emptied the ring (row 389). The party's world held:
+        // the same.
+        if (in.life && !in.world_held) {
             reviver_ = PickReviver(in);
         }
         if (reviver_ == 0 && someone_up && !AnyNearby(in) && !run) {
@@ -495,7 +505,10 @@ Output Machine::Frame(const Input& in) {
         }
         // Row 330: give up (hold A kGiveUpUs, a fresh press; not while a
         // teammate revives us, and only with one up: alone, the wipe stands).
-        if (!in.give_up) {
+        // A pressed while the party's world is held is the pick's: it never counts, nor held on after it.
+        if (in.world_held) {
+            give_up_armed_ = false;
+        } else if (!in.give_up) {
             give_up_armed_ = true;
         }
         give_up_us_ = give_up_armed_ && in.give_up && reviver_ == 0 && someone_up ? give_up_us_ + step : 0;
