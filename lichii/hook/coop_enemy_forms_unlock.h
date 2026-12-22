@@ -231,6 +231,8 @@ std::optional<Progress> ProgressOf(std::string_view kind);
 // For forms-sync-342 (any thread): another game landed a kill for us; `counter_hash` is CounterFor(the dead enemy's
 // actor)->hash in that game. False: not a counter (dropped) or too many waiting.
 bool Credit(std::uint32_t counter_hash);
+// (any thread) The last Frame had the forms on and a save in play: a credit now is written, not dropped.
+bool InPlay();
 
 // design-form-unlock-banner (any thread): a frame with no player reading (a reload, a death, a load): Book::Rebase.
 void Loading();

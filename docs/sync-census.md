@@ -457,7 +457,7 @@ on the way needs another object's state too.
 | `ShadowTemple_SkullPot` | 4 | 4 | ShadowTemple | carried | world, take, event result, keys |
 | `ShadowTemple_Spike` | 1 | 0 | ShadowTemple | scenery | no logic node, no life, no AI in its pack |
 | `ShadowTemple_SpikeBoard` | 2 | 2 | ShadowTemple | carried | switch share, event result, keys |
-| `ShadowTemple_Statue` | 1 | 1 | ShadowTemple | carried | world |
+| `ShadowTemple_Statue` | 1 | 1 | ShadowTemple | carried | world, pivot |
 | `ShadowTemple_SwitchShutter` | 16 | 16 | DreamWorld, ShadowTemple | carried | boss door |
 | `Shop_Armor_Goron` | 2 | 0 | GoronCity | per player | A shop minigame is played by one player in their own game. |
 | `Shop_Armor_Zora` | 3 | 0 | ZoraDomain | per player | A shop minigame is played by one player in their own game. |
@@ -521,7 +521,7 @@ on the way needs another object's state too.
 | `SolarSwitch` | 14 | 14 | InsideGanonCastle, SpiritTemple | carried | switch share, eye switch, switch flags |
 | `SongOfTimeBlock` | 26 | 2 | FireTemple, ForestTemple, GerudoTrainingGround, IceCavern +3 | undecided |  |
 | `SongOfTimeSign` | 14 | 9 | FireTemple, ForestTemple, GerudoTrainingGround, IceCavern +3 | carried | song of time signs |
-| `SpiritTemple_CapstanMirror` | 3 | 3 | SpiritTemple | carried | world |
+| `SpiritTemple_CapstanMirror` | 3 | 3 | SpiritTemple | carried | world, pivot |
 | `SpiritTemple_CrackWall` | 2 | 2 | SpiritTemple | carried | world, take, event result, keys |
 | `SpiritTemple_DoorChainLock` | 9 | 9 | SpiritTemple | carried | world, take |
 | `SpiritTemple_FallNet` | 4 | 4 | GerudoTrainingGround, SpiritTemple | derived | follows GerudoTrainingGround_08_FenceFallDown.EventBool, SpiritTemple_Level_Room_03_BoardNetFall.EventBool, SpiritTemple_Level_Room_05_SilverToken_Unlock.EventBool +4 |
@@ -873,10 +873,10 @@ on the way needs another object's state too.
 | `ShadowTemple_SpikeBoard.Dead` | 6 | carried | event result, keys |
 | `ShadowTemple_SpikeBoard.SyncOut` | 2 | carried | keys |
 | `ShadowTemple_SpikeBoard.isBurning` | 4 | carried | switch share, keys |
-| `ShadowTemple_Statue.Correct` | 1 | carried | world |
-| `ShadowTemple_Statue.InCorrect` | 2 | carried | world |
-| `ShadowTemple_Statue.RotateClockwise` | 1 | carried | world |
-| `ShadowTemple_Statue.RotateCounterClockwise` | 1 | carried | world |
+| `ShadowTemple_Statue.Correct` | 1 | carried | world, pivot |
+| `ShadowTemple_Statue.InCorrect` | 2 | carried | world, pivot |
+| `ShadowTemple_Statue.RotateClockwise` | 1 | carried | world, pivot |
+| `ShadowTemple_Statue.RotateCounterClockwise` | 1 | carried | world, pivot |
 | `ShadowTemple_SwitchShutter.IsCreateToken` | 11 | carried | boss door |
 | `ShadowTemple_SwitchShutter.IsFinishEvent` | 10 | carried | boss door |
 | `ShadowTemple_SwitchShutter.IsPlayingEvent` | 13 | carried | boss door |

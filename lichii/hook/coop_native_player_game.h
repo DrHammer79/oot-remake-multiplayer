@@ -49,7 +49,8 @@ void SetLocalPads(CoopPlayerInput::Wraps::PadOfFn of);
 // Each frame with no session (LocalFrameOff), beside Frame: after a session ended our Link is the game's own one now
 // (`link`, asked only while needed; 0 none), and the ended session's copies keep a still pad until the game has
 // deleted them. Then, and in a game that never had a session, nothing.
-void SoloFrame(const std::function<std::uint64_t()>& link);
+// `scene`: our scene now, "" none (asked only while needed).
+void SoloFrame(const std::function<std::uint64_t()>& link, const std::function<std::string()>& scene);
 // The session's events (network thread).
 void OnEvent(const coop::net::Event& event);
 // Once a present: sends our Link's input while connected, says which actor is each player's real Player.

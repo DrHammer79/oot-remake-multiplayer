@@ -113,7 +113,7 @@ MEMBERS_KEEP = "_coop-archives"   # a mod's own copies of archives the pack's me
 # re-merges once from its kept copies)
 # (7: fix-seed-layout-boot-crash-0152, a mod's layout whose pointers share objects, which crashes the game, is repaired
 # (own_layouts): a kit merged before served it as it was, so it re-merges once from its kept copies)
-MEMBERS_HEAD = "coop-members 7"
+MEMBERS_HEAD = "coop-members 8"
 # Row 356: the game's layout category table (which archive holds each layout). The pack adds co-op's chat window
 # (coop_talk.py: CoopTalk_00 under Common); the Character Select mod ships his own copy (his four layouts under
 # Common) and wins it, so the game never loaded CoopTalk_00 and chat stayed on the banner. merge_members merges it like
@@ -1452,7 +1452,7 @@ def _merge_members(root, romfs, say=print):
     changed from the game's own archive (romfs) where the winner left that member as the game has it; a member both
     changed gets the pack's edit made on the mod's copy (pack_edit), whichever of the two wins (fix-map-tab-missing-0142:
     the pack winning too), else stays the winner's and is named. Its own copy is kept in
-    `<mod>/_coop-archives/<path>` with `<path>.txt` (`coop-members 7` / `out <the file written>` / `in <the pack's
+    `<mod>/_coop-archives/<path>` with `<path>.txt` (`coop-members 8` / `out <the file written>` / `in <the pack's
     copy>` / `fit <size path> <size>`), so the next start merges again only when one of them changed, from the kept
     copy; --undo puts it back. Needs the game's romfs (to tell which member changed); without it nothing is merged.
     Texture archives two mods ship go to merge_textures_one (TEXTURES_NOTE), kept and stamped in the same place.
@@ -1689,6 +1689,10 @@ def pack_edit(rel, name, theirs, ours=None):
         ours = ui_pack.load_strings(ui_pack.language_of(rel)).get(name)
         if not ours:
             return None
+        if name == pause_menu.PAGES_MSG:   # (another mod's System button keeps its words: ours is the next name)
+            ours = pause_menu.button_labels(ours)
+            return [ui_pack.add_labels(d, {k: v for k, v in ours.items() if k not in pause_menu.BUTTON_LABELS
+                                           or k not in ui_pack.read_msbt(d)[2]}, replace=True) for d in theirs[name]]
         return [ui_pack.add_labels(d, ours, replace=True) for d in theirs[name]]
     return None
 
@@ -2233,10 +2237,10 @@ def _msbt_attrs(sects):
     return 0, None
 
 
-def merge_msbt(base, game, theirs, only_new=False):
+def merge_msbt(base, game, theirs, only_new=False, gives=()):
     """A message file (MSBT bytes) `base` with another mod's labels: each label `theirs` adds or changes from the
     game's (`game`, or None when the game has no such file) is put in, unless `base` changed that label as well (then
-    base's stays; named). only_new: only the labels the game does not have (english_stand_in). Every other label and
+    base's stays; named; a label in `gives` is theirs instead). only_new: only the labels the game does not have (english_stand_in). Every other label and
     text of base is kept as it is. Returns (bytes, [labels both changed]). Raises ui_pack.UiPackError when one of them
     is not a message file written here (then the caller keeps base whole)."""
     for d in (base, theirs):
@@ -2266,7 +2270,7 @@ def merge_msbt(base, game, theirs, only_new=False):
             w = texts[have[label]]
             if w == mine:
                 continue
-            if w != g:
+            if w != g and label not in gives:
                 clash.append(label)   # (both changed it: base's stays)
                 continue
             texts[have[label]] = mine
@@ -2284,6 +2288,13 @@ def merge_msbt(base, game, theirs, only_new=False):
     if attrs is not None:
         sects = [(m, struct.pack("<II", len(attrs), size) + b"".join(attrs) if m == b"ATR1" else d) for m, d in sects]
     return ui_pack.write_msbt(header, sects, have, texts), clash
+
+
+def pack_labels(base, pack, labels):
+    """Which of `labels` have the same text in `base` as in the pack's own copy `pack` (MSBT bytes both)."""
+    _, _, have, texts = ui_pack.read_msbt(base)
+    _, _, p_have, p_texts = ui_pack.read_msbt(pack)
+    return {n for n in labels if n in have and n in p_have and texts[have[n]] == p_texts[p_have[n]]}
 
 
 def english_stand_in(codec, mod_file, game_en_file, game_file, root="", name="the mod"):
@@ -2611,8 +2622,14 @@ def merge_members_one(root, codec, rel, win_name, win_path, pack_path, game, say
                     and len(datas) == 1 and len(games.get(name) or [b""]) == 1):
                 # A message file: label by label (row 224), a label two changed stays the nearer one's (or the
                 # winner's). Not a message file written here: the member as below.
+                # System's buttons (pause_menu.BUTTON_LABELS, fix-seed-system-button-0153): the pack has our words under
+                # every name our button can have, and a name another mod's button has is that mod's: its words win over
+                # the pack's, whoever wins the file (ours is the next name in the layout).
+                buttons = pause_menu.BUTTON_LABELS if name == pause_menu.PAGES_MSG else ()
                 try:
-                    made, clash = merge_msbt(base[0], (games.get(name) or [None])[0], datas[0])
+                    gives = pack_labels(base[0], theirs[name][0], buttons) if pack_wins and buttons and name in theirs else ()
+                    made, clash = merge_msbt(base[0], (games.get(name) or [None])[0], datas[0], gives=gives)
+                    clash = [label for label in clash if label not in buttons]
                 except (ValueError, KeyError, IndexError, struct.error):
                     made = None
                 if made is not None:

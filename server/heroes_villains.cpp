@@ -2,6 +2,7 @@
 #include "heroes_villains.hpp"
 
 #include <algorithm>
+#include <utility>
 
 namespace coop::server {
 
@@ -68,6 +69,12 @@ std::uint8_t HeroesVillains::villains() const {
       std::count_if(players_.begin(), players_.end(), [](const auto& e) { return e.second.side == HvSide::villain; }));
 }
 
+std::size_t HeroesVillains::here(HvSide side) const {
+  return static_cast<std::size_t>(std::count_if(players_.begin(), players_.end(), [side](const auto& e) {
+    return e.second.side == side && !e.second.dropped_at;
+  }));
+}
+
 std::uint16_t HeroesVillains::cooldown_tenths(const Player& p, std::uint64_t now_us) const {
   if (now_us >= p.cooldown_until) return 0;
   return static_cast<std::uint16_t>(std::min<std::uint64_t>(65535, (p.cooldown_until - now_us + 99'999) / 100'000));
@@ -104,7 +111,7 @@ void HeroesVillains::refill() {
   for (auto& [n, p] : players_) {
     p.hero_left = respawns;
     p.villain_left = rules().villain_lives;
-    p.out = false;
+    p.out = p.dropped_out = false;
     p.forfeit = false;
     p.away_since.reset();
   }
@@ -112,7 +119,7 @@ void HeroesVillains::refill() {
 
 double HeroesVillains::malice_points(const Player& p, std::uint64_t now_us) const {
   double m = p.malice;
-  if (rules().malice_s > 0 && now_us > p.malice_at) {
+  if (!p.dropped_at && rules().malice_s > 0 && now_us > p.malice_at) {
     m += static_cast<double>(now_us - p.malice_at) * kHvMaliceRaise / (rules().malice_s * double(kSecondUs));
   }
   return std::min<double>(m, kHvMaliceMax);
@@ -131,6 +138,7 @@ void HeroesVillains::start_malice(Player& p, std::uint64_t now_us) const {
 
 void HeroesVillains::tell_malice(HvResult& r, std::uint64_t now_us) {
   for (auto& [n, p] : players_) {
+    if (p.dropped_at) continue;  // (told once back)
     if (!on() || !rules().malice || p.side != HvSide::villain) {
       p.malice_told.reset();
       continue;
@@ -209,7 +217,7 @@ void HeroesVillains::become(std::uint8_t player, HvSide side, SideReason why, st
     p.villain_since = ++order_;
     start_malice(p, now_us);
   }
-  if (side != p.side) p.out = false;  // taken out as the other side says nothing now
+  if (side != p.side) p.out = p.dropped_out = false;  // taken out as the other side says nothing now
   p.side = side;
   p.reason = why;
   p.wants.reset();
@@ -338,7 +346,11 @@ HvResult HeroesVillains::join(std::uint8_t player, std::uint64_t now_us) {
   p.hero_left = hv_hero_respawns(rules());
   p.villain_left = rules().villain_lives;
   players_[player] = p;
-  if (!wanted_) return r;
+  if (wanted_) tell_in(player, now_us, r);
+  return r;
+}
+
+void HeroesVillains::tell_in(std::uint8_t player, std::uint64_t now_us, HvResult& r) {
   tell_sides(r);
   tell_round(r, now_us);
   for (const auto& [n, other] : players_) {  // takes already running: who is in which enemy
@@ -347,6 +359,46 @@ HvResult HeroesVillains::join(std::uint8_t player, std::uint64_t now_us) {
         {player, PossessState{n, *other.taken, other.epoch, PossessStatus::possessed, PossessReason::none, 0, 0,
                               other.revealed}});
   }
+}
+
+HvResult HeroesVillains::away(std::uint8_t player, std::uint64_t now_us) {
+  HvResult r;
+  auto it = players_.find(player);
+  if (it == players_.end() || it->second.dropped_at) return r;
+  release(player, PossessReason::none, 0, now_us, r);
+  Player& p = it->second;
+  add_malice(p, 0, now_us);  // the time up to the drop
+  p.dropped_at = now_us;
+  if (p.dropped_as) {  // (dropped again before its game told its state: still the first drop's)
+    p.dbno = *p.dropped_as;
+    p.out = p.dropped_out;
+    p.dropped_as.reset();
+  }
+  check_end(now_us, r);  // a Villain on no life that was still in its last enemy
+  check_open(now_us, r);
+  return r;
+}
+
+HvResult HeroesVillains::back(std::uint8_t player, std::uint64_t now_us) {
+  auto it = players_.find(player);
+  if (it == players_.end() || !it->second.dropped_at) return join(player, now_us);
+  HvResult r;
+  Player& p = it->second;
+  const std::uint64_t gone = now_us - *p.dropped_at;
+  p.dropped_at.reset();
+  p.malice_at = now_us;
+  p.malice_told.reset();
+  if (p.away_since) *p.away_since += gone;
+  p.status = 0;
+  p.revealed = false;
+  if (p.dbno != DbnoState::up) {
+    p.dropped_as = p.dbno;
+    p.dropped_out = p.out;
+    p.dbno = DbnoState::up;
+    p.out = false;
+    if (phase_ != RoundPhase::running) p.wants.reset();  // (waited for a word that it is up, which may never come)
+  }
+  if (wanted_) tell_in(player, now_us, r);
   return r;
 }
 
@@ -447,8 +499,18 @@ HvResult HeroesVillains::dbno(std::uint8_t player, DbnoState state, std::uint64_
   auto it = players_.find(player);
   if (it == players_.end()) return r;
   Player& p = it->second;
+  if (p.dropped_as && *p.dropped_as != state && (state == DbnoState::up || state == DbnoState::downed)) {
+    p.dropped_as.reset();  // it came back up and told nothing: up until now
+    check_open(now_us, r);
+  }
   const DbnoState before = p.dbno;
   p.dbno = state;
+  if (const auto old = std::exchange(p.dropped_as, std::nullopt); old && *old == state) {  // back(): nothing new
+    p.out = p.dropped_out;
+    check_end(now_us, r);
+    check_open(now_us, r);
+    return r;
+  }
   if (before != DbnoState::up && state == DbnoState::up) p.grace_until = now_us + rules().grace_s * 1'000'000ull;
   if (!on() || p.side != HvSide::hero || before == state) return r;
   if (phase_ == RoundPhase::running && state == DbnoState::spectating && p.taken_out < 255) ++p.taken_out;
@@ -679,7 +741,8 @@ void HeroesVillains::check_open(std::uint64_t now_us, HvResult& r) {
   bool lost = true;
   for (const auto& [n, p] : players_) {
     if (p.side != HvSide::hero) continue;
-    if (p.dbno == DbnoState::up) up = true;
+    // (one whose game is gone, or is back and has not told its state, brings no respawns back)
+    if (p.dbno == DbnoState::up && !p.dropped_at && !p.dropped_as) up = true;
     if (p.dbno == DbnoState::out) game_over = true;
     const bool down = p.dbno == DbnoState::downed || p.dbno == DbnoState::out;
     if (!(p.out || (down && p.hero_left == 0))) lost = false;  // (spectating and not out: on the way back)
@@ -709,8 +772,8 @@ bool HeroesVillains::round_from(bool host, std::uint8_t phase, std::uint64_t now
   if (phase == static_cast<std::uint8_t>(RoundPhase::running)) {
     if (!settings_.rounds) return false;
     if (phase_ == RoundPhase::running) return true;
-    if (villains() == 0) return false;  // none could join once it runs
-    if (settings_.infection && villains() == players_.size()) return false;  // no Hero to take out
+    if (here(HvSide::villain) == 0) return false;  // none could join once it runs
+    if (settings_.infection && here(HvSide::hero) == 0) return false;  // no Hero to take out
     if (!place_.empty() && scene != place_) return false;  // a setup's place: its rounds are played there only
     round_settings_ = settings_;
     area_ = !place_.empty() ? place_ : settings_.round_area ? scene : std::string();
@@ -738,6 +801,7 @@ HvResult HeroesVillains::tick(std::uint64_t now_us) {
   if (!on() || phase_ != RoundPhase::running) return r;
   bool forfeited = false;
   for (auto& [n, p] : players_) {
+    if (p.dropped_at) continue;
     if (area_.empty() || p.side != HvSide::hero || p.scene.empty() || p.scene == area_) {
       p.away_since.reset();
     } else if (!p.away_since) {
@@ -751,7 +815,7 @@ HvResult HeroesVillains::tick(std::uint64_t now_us) {
   if (now_us >= round_end_us_) {
     bool hero_up = false;
     for (const auto& [n, p] : players_) {
-      if (p.side == HvSide::hero && p.dbno == DbnoState::up && !p.forfeit) hero_up = true;
+      if (p.side == HvSide::hero && p.dbno == DbnoState::up && !p.forfeit && !p.dropped_at) hero_up = true;
     }
     // Survive: a Hero up when the time runs out; Banish: the Villains were not all banished in time.
     const bool heroes = rules().goal == RoundGoal::survive && hero_up;
