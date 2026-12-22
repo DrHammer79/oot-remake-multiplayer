@@ -213,6 +213,9 @@ struct Seen {
     // are for plain enemies). N4 reads it: our no-life hit on a boss copy (King Dodongo's bomb in his mouth, a seed in
     // Gohma's eye) goes to its owner as a DAMAGE 0 with its hit record, which the owner's game replays (ReplayStuns).
     std::optional<bool> boss_hit_ours{};
+    // fix-friendly-fire-count: with own_hit, its attacker was surely an enemy or an enemy's shot
+    // (CoopEnemyShots::EnemyMadeHit), bosses and parts too. Every game's copies make that hit, so only the owner's counts.
+    bool hit_by_enemy = false;
     // Its Life component (0: none read); a copy boss's is held at life 1 by its own Life step
     // (CoopBossNative::Table::HeldLifeStep) until its owner's dies.
     std::uint64_t life_component = 0;
@@ -1521,6 +1524,7 @@ public:
     // the stun but asks nothing: the thrower's game asks for the enemy.
     void SetShotHitNear(BlastNear near) { shot_hit_near_ = std::move(near); }
     static constexpr std::uint64_t kBlastCreditUs = 2'000'000;
+    std::size_t EnemyHitDrops() const { return enemy_hit_drops_; }  // life an enemy's hit took on copies, not sent
     std::size_t BlastDrops() const { return blast_drops_; }  // drops kept back so far
 
     // Network thread: OBJECT_OWNER, OBJECT_SAMPLE, HANDOVER_ASK,
@@ -2422,6 +2426,11 @@ private:
         std::uint8_t hit_cause = 0;
         std::uint64_t record_seen_at = 0;
         std::uint64_t ours_hit_at = 0;   // issue 133: our Link's or projectile's newest hit on it (Seen::hit_ours)
+        // fix-friendly-fire-count: its newest hit here was an enemy's (Seen::hit_by_enemy); a later hit of anyone
+        // else clears both. The first waits for that hit's fall and goes with it, the second for its stun.
+        std::uint64_t enemy_fall_at = 0;
+        std::uint64_t enemy_hit_at = 0;
+        std::uint64_t other_hit_at = 0;  // the newest hit that was not surely an enemy's, its fall not read yet
         std::uint64_t own_hit_at = 0;    // design-deku-scrubs-231-0144: our game's last new own hit (Seen::own_hit)
         std::uint64_t own_death_at = 0;  // issue 133: its own death animation last read here (LifelessKillHere)
         std::uint64_t picture_die_at = 0;  // row 175: our copy's own death here went to its owner (PictureDeathHere)
@@ -2660,6 +2669,8 @@ private:
     // `behind`: a boss copy of another player's below its owner's life before this walk (fix-boss-refill-hits): the
     // part of its steps its own game cut (o.step_behind) counts too, at once when held at 1, else when the wait ends.
     std::int32_t StepHits(Object& o, std::int32_t fell, std::int32_t life, std::uint64_t now_us, bool behind = false);
+    // fix-friendly-fire-count: a new hit of our game's own on it, an enemy's or anyone else's.
+    static void NoteWhoHit(Object& o, bool by_enemy, std::uint64_t now_us);
     // The held cut (GameHeld) that goes to the owner in this walk (0: none, still waiting, or not to be sent).
     std::int32_t OwedHeld(Object& o, bool own_hit, std::uint8_t self, std::uint64_t now_us);
     // Counts `owed` (a cut part of a behind copy's step) as our hit, said once per count (BehindHits).
@@ -3155,6 +3166,7 @@ private:
     BlastNear blast_near_;
     BlastNear shot_hit_near_;
     std::size_t blast_drops_ = 0;
+    std::size_t enemy_hit_drops_ = 0;
     std::size_t status_ticks_ = 0;  // design-enemy-status-looks P1: condition ticks kept back
 
     mutable std::mutex inbox_mutex_;

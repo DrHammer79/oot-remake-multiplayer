@@ -13017,6 +13017,91 @@ TEST_CASE("objects: phase 4 (N4): a fall read after the hit id, another's hit, o
     }
 }
 
+// fix-friendly-fire-count: an enemy that hits another does it in every game (each runs the attack on its own copies).
+// Each copy's fall went to the owner as a hit of that player's, so the enemy lost its life once per player.
+TEST_CASE("objects: friendly fire: an enemy's hit on a copy is not sent, a player's is, the owner's game counts its own") {
+    struct Case {
+        const char* what;
+        const char* name;
+        std::uint8_t owner;  // 0: not known yet
+        bool by_enemy;
+        bool late;           // the fall is read a walk after the hit
+        std::int32_t sent;
+    };
+    for (const Case k : {Case{"enemy", "Enemy_Dekubaba", 2, true, false, 0},
+                         Case{"enemy, late fall", "Enemy_Dekubaba", 2, true, true, 0},
+                         Case{"enemy, boss", "Enemy_DungeonBoss_Gohma", 2, true, false, 0},
+                         Case{"enemy, no owner yet", "Enemy_Dekubaba", 0, true, false, 0},
+                         Case{"player or not known", "Enemy_Dekubaba", 2, false, false, 1},
+                         Case{"player, boss", "Enemy_DungeonBoss_Gohma", 2, false, false, 1}}) {
+        CAPTURE(k.what);
+        // Three players: both copies (players 1 and 3) see the same hit.
+        for (const std::uint8_t self : {std::uint8_t{1}, std::uint8_t{3}}) {
+            Sync copy;
+            copy.SetHurt(true);
+            const Seen c = Enemy(0x200, 0x11, 5, 0.0f, k.name);
+            Tick(copy, 0, {c}, self);
+            const proto::ObjectId id = *copy.IdOf(0x200);
+            if (k.owner != 0) Own(copy, id, k.owner, 4);
+            Tick(copy, 50 * kMs, {c}, self);
+            const Seen fell = Enemy(0x200, 0x11, 4, 0.0f, k.name);
+            Seen hit = k.late ? c : fell;
+            hit.own_hit = true;
+            hit.hit_by_enemy = k.by_enemy;
+            std::int32_t sent = 0;
+            const auto tick = [&](std::uint64_t t, const Seen& s) {
+                for (const auto& d : All<proto::Damage>(Tick(copy, t * kMs, {s}, self))) sent += d.amount;
+            };
+            tick(100, hit);
+            if (k.owner == 0) Own(copy, id, 2, 4);
+            for (const std::uint64_t t : {150, 260, 400}) tick(t, fell);
+            CHECK(sent == k.sent);
+            CHECK(copy.EnemyHitDrops() == (k.by_enemy ? 1u : 0u));
+            // Our own sword right after the enemy's hit still counts.
+            Seen ours = Enemy(0x200, 0x11, 3, 0.0f, k.name);
+            ours.own_hit = true;
+            ours.hit_ours = true;
+            tick(450, ours);
+            const Seen after = Enemy(0x200, 0x11, 3, 0.0f, k.name);
+            for (const std::uint64_t t : {550, 700}) tick(t, after);
+            CHECK(sent == k.sent + 1);
+        }
+    }
+    // The owner's own enemy: its game's hit stays counted (nothing put back, nothing dropped).
+    Sync own;
+    own.SetHurt(true);
+    const Seen c = Enemy(0x200, 0x11, 5, 0.0f, "Enemy_Dekubaba");
+    Tick(own, 0, {c}, 1);
+    Own(own, *own.IdOf(0x200), 1, 4);
+    Tick(own, 50 * kMs, {c}, 1);
+    Seen hit = Enemy(0x200, 0x11, 4, 0.0f, "Enemy_Dekubaba");
+    hit.own_hit = true;
+    hit.hit_by_enemy = true;
+    Tick(own, 100 * kMs, {hit}, 1);
+    CHECK(own.EnemyHitDrops() == 0);
+}
+
+TEST_CASE("objects: friendly fire: a stun an enemy's hit made on a copy is not asked of its owner") {
+    for (const bool by_enemy : {true, false}) {
+        CAPTURE(by_enemy);
+        Sync copy;
+        copy.SetHurt(true);
+        Seen c = Enemy(0x200, 0x11, 5, 0.0f, "Enemy_DungeonBoss_Gohma");
+        Tick(copy, 0, {c}, 1);
+        Own(copy, *copy.IdOf(0x200), 2, 4);
+        Tick(copy, 50 * kMs, {c}, 1);
+        Seen hit = c;
+        hit.own_hit = true;
+        hit.hit_by_enemy = by_enemy;
+        Tick(copy, 100 * kMs, {hit}, 1);
+        c.animation = proto::ObjectAnimation{};
+        c.animation->name = "Stun_Lp";
+        std::size_t asked = 0;
+        for (const std::uint64_t t : {150, 260, 400}) asked += All<proto::Damage>(Tick(copy, t * kMs, {c}, 1)).size();
+        CHECK(asked == (by_enemy ? 0u : 1u));
+    }
+}
+
 // fix-boss-guest-hit-kd-0151 (owner 12-20, rc-0151-2: "can't throw bombs into its mouth as player 2"): our game's own
 // hit that took no life on a copy of another player's boss or part (the guest's bomb in King Dodongo's mouth moved his
 // Life's hit id, life kept) goes to the boss's owner as a DAMAGE 0 with its hit record, as a plain enemy's (N4). On

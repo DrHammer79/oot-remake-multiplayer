@@ -2778,6 +2778,18 @@ std::int32_t Sync::StepHits(Object& o, std::int32_t fell, std::int32_t life, std
     return hits;
 }
 
+void Sync::NoteWhoHit(Object& o, bool by_enemy, std::uint64_t now_us) {
+    if (!by_enemy) {
+        o.enemy_fall_at = 0;
+        o.enemy_hit_at = 0;
+        o.other_hit_at = now_us;
+    } else if (o.other_hit_at == 0 || now_us - o.other_hit_at > kHitPlaceKeepUs) {
+        // (a player's hit whose fall is not read yet comes first: rather one hit too many than a player's lost)
+        o.enemy_fall_at = now_us;
+        o.enemy_hit_at = now_us;
+    }
+}
+
 std::int32_t Sync::OwedHeld(Object& o, bool own_hit, std::uint8_t self, std::uint64_t now_us) {
     // fix-boss-held-hit-0144: a killing hit of ours on a boss copy was sent as the fall it showed (down to 1), and a
     // hit on a copy standing at 1 not at all: the owner's boss stood at 1 and only the owner could finish it.
@@ -3667,9 +3679,14 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
         // server to hand the boss to us, whose boss is the stunned one.
         // Row 169: every walk while a stun begun here plays, it is the copy's own time (TakeOwnStuns); a stun the
         // copy began as the owner's is not, also in the walk or two it still plays after the owner's ended.
+        // (NoteWhoHit first: a stun an enemy's hit made here is not ours to ask either.)
         // ai-stuns: a plain enemy's copy the same (a nut, boomerang or hookshot stun here takes no life): the
         // server hands it to us, the stunner, whose enemy is the stunned one. Only a boss goes to the boss table.
         bool own_stun = false;
+        if (s.own_hit) {
+            NoteWhoHit(o, s.hit_by_enemy, now_us);
+        }
+        const bool enemy_hit = o.enemy_hit_at != 0 && now_us - o.enemy_hit_at <= kOurHitKeepUs;
         if (s.animation && IsStunFor(s.name, s.animation->name)) {
             const auto owner = owners_.find(o.id);
             const std::string owners = !o.received.empty() && o.received.back().animation
@@ -3687,7 +3704,9 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
                     const bool ours = (s.hit_ours && *s.hit_ours) ||
                                       (o.ours_hit_at != 0 && now_us >= o.ours_hit_at &&
                                        now_us - o.ours_hit_at <= kOurHitKeepUs);
-                    const bool theirs = !ours && shot_hit_near_ && shot_hit_near_(s.position, now_us);
+                    // Nor when an enemy hit it (fix-friendly-fire-count): the owner's game has that hit itself.
+                    const bool theirs =
+                        !ours && (enemy_hit || (shot_hit_near_ && shot_hit_near_(s.position, now_us)));
                     if (!theirs && (o.stun_at == 0 || now_us - o.stun_at >= kStunEveryUs)) {
                         o.stun_due = true;
                         // design-enemy-sync phase 4: the stun's hit record goes with it (the owner replays it if
@@ -3786,7 +3805,7 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
             if (own != owners_.end() && own->second.player != 0 && own->second.player == self) {
                 o.hit_out = proto::ObjectHit{++o.hit_seq, *s.hit_record};
                 o.hit_show_until = now_us + kHitShowUs;
-            } else if (s.own_hit) {
+            } else if (s.own_hit && !s.hit_by_enemy) {
                 o.record_seen = s.hit_record;
                 o.record_seen_at = now_us;
             }
@@ -3951,6 +3970,22 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
                 const bool our_hit = owner != owners_.end() && owner->second.player != 0 &&
                                      owner->second.player != self && o.ours_hit_at != 0 &&
                                      now_us >= o.ours_hit_at && now_us - o.ours_hit_at <= kOurHitKeepUs;
+                // fix-friendly-fire-count: an enemy hit it. Every game runs that attack on its own copies, so each
+                // sent the same hit and the enemy lost its life once per player. Only the owner's game counts it; the
+                // copy's life comes back with the owner's samples.
+                if (drop > 0 && !(owner != owners_.end() && owner->second.player == self) && o.enemy_fall_at != 0 &&
+                    now_us - o.enemy_fall_at <= kOurHitKeepUs) {
+                    enemy_hit_drops_ += static_cast<std::size_t>(drop);
+                    notes_.emplace_back("an enemy's hit on the copy of " + o.name + " (" + std::to_string(drop) +
+                                        "): not sent, its owner's game counts it");
+                    drop = 0;
+                }
+                if (fell > 0 || stepped.value_or(0) > 0 || held > 0) {
+                    if (o.loose == 0) {
+                        o.enemy_fall_at = 0;  // (its fall is read; one that still waits for its step keeps it)
+                    }
+                    o.other_hit_at = 0;
+                }
                 if (drop > 0 && !our_hit && blast_near_ && owner != owners_.end() &&
                     owner->second.player != 0 && blast_near_(s.position, now_us)) {
                     // A projectile copy went off here: the owner's own bomb
@@ -4064,7 +4099,7 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
                     // by NewOwnHitAt for a hit that took no life too), so the owner's replay hits the weak point.
                     o.zero_hit_place = s.hit_at;
                 }
-            } else if (s.own_hit && !ours_hit && fell == 0 && held == 0 && IsBossOrPart(o.name) && !o.stun_due &&
+            } else if (s.own_hit && !ours_hit && !s.hit_by_enemy && fell == 0 && held == 0 && IsBossOrPart(o.name) && !o.stun_due &&
                        !(shot_hit_near_ && shot_hit_near_(s.position, now_us)) &&
                        (o.not_ours_said_at == 0 || now_us - o.not_ours_said_at >= kStunEveryUs)) {
                 // fix-boss-stun-0152 (3.7): cause guess E (a bomb or boomerang of ours not read as ours). Not when

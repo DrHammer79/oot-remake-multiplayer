@@ -86,6 +86,7 @@
 #include "coop_boss_aim.h"  // design-boss-rally-0151 P-C: Board().Self()
 #include "coop_boss_rally.h"  // design-boss-rally-0151 P-C
 #include "coop_enemy_shots.h"
+#include "coop_kill_gate.h"
 #include "coop_boss_shots.h"
 #include "coop_difficulty.h"
 #include "coop_rogue_effects_game.h"  // Trial of Courage: DevOn (LICHII_COOP_ROGUE_DEV)
@@ -961,19 +962,23 @@ u64 HitAttacker(Reader& r, u64 life) {
 // ball holds his sword's reflect-kind hit (CoopShotReflect::OurHit, the hit the maker's sensor query reads), or the
 // ball's Shootable state is Reflected (it flies back to its maker). The hit list holds a hit only for a moment and
 // the walk runs every two frames, so the state is read too.
+bool ShotReflected(Reader& r, u64 shot) {  // its Shootable's state
+    namespace sr = CoopShotReflect::addr;
+    if (const auto table = r.Ptr(shot + kActorComponents)) {
+        if (const auto shootable = r.Ptr(*table + sr::kComponentShootable)) {
+            const auto valid = r.Get<std::uint8_t>(*shootable + sr::kShootableValid);
+            const auto state = r.Get<std::int32_t>(*shootable + sr::kShootableState);
+            return valid && (*valid & 1) != 0 && state && *state == sr::kStateReflected;
+        }
+    }
+    return false;
+}
 bool RallyBallSentBackByUs(Reader& r, u64 ball, u64 link) {
     if (link == 0) {
         return false;
     }
-    namespace sr = CoopShotReflect::addr;
-    if (const auto table = r.Ptr(ball + kActorComponents)) {
-        if (const auto shootable = r.Ptr(*table + sr::kComponentShootable)) {
-            const auto valid = r.Get<std::uint8_t>(*shootable + sr::kShootableValid);
-            const auto state = r.Get<std::int32_t>(*shootable + sr::kShootableState);
-            if (valid && (*valid & 1) != 0 && state && *state == sr::kStateReflected) {
-                return true;
-            }
-        }
+    if (ShotReflected(r, ball)) {
+        return true;
     }
     ReaderGuest guest(r);
     return CoopShotReflect::OurHit(guest, ball, link, CoopShotReflect::Way::melee);
@@ -7675,6 +7680,8 @@ private:
         }
         const u64 now_ms = SteadyNowMs();
         std::vector<std::string> rally_balls;  // row 211: the boss balls a sword sends back, alive in this walk
+        std::vector<u64> enemies_now;  // fix-friendly-fire-count (enemies_)
+        std::erase_if(shots_sent_back_, [now = CoopEvery::NowUs()](const auto& s) { return now - s.second > 1'500'000; });
         std::vector<std::string> rally_returned;  // rows 177/211: those our own Link sent back (RallyBallSentBackByUs)
         std::vector<u64> rally_returned_at;       // (their actors, for the log)
         std::vector<GsFound> gs_found;  // a randomizer's Gold Skulltula items (GsWalk)
@@ -7721,6 +7728,13 @@ private:
             }
             if (CoopGsItem::IsGsItem(known.first)) {
                 gs_found.push_back({a, known.first, stamp});
+            }
+            // fix-friendly-fire-count: the enemies (whose held piece may hit another) and the shots sent back.
+            if (known.first.starts_with("Enemy_")) {
+                enemies_now.push_back(a);
+            }
+            if (CoopEnemyShots::IsEnemyShot(known.first) && ShotReflected(r, a)) {
+                shots_sent_back_[a] = CoopEvery::NowUs();
             }
             member_log(a, known.first);  // G1: the game's own event member test, for the log
             if (CoopEnemyShots::IsRallyBall(known.first)) {
@@ -8349,6 +8363,7 @@ private:
             names.emplace(a, std::move(known));
         }
         names_ = std::move(names);
+        enemies_ = std::move(enemies_now);
         if ((!gs_found.empty() || !gs_items_.Empty()) && gs_every_.Due(CoopEvery::NowUs())) {
             GsWalk(r, gs_found);
         }
@@ -8625,7 +8640,36 @@ private:
                          known != names_.end() ? known->second.first : std::string("?"), kind);
             }
         }
+        s.hit_by_enemy = !*s.hit_ours && HitByEnemy(r, guest, a, attacker, s.name);
         return *life;
+    }
+    // fix-friendly-fire-count: the hit `victim` took was surely an enemy's (CoopEnemyShots::EnemyMadeHit).
+    bool HitByEnemy(Reader& r, CoopPuppet::Guest& guest, u64 victim, u64 attacker, std::string_view victim_name) {
+        if (attacker == 0 || FormerOfAttacker(guest, attacker)) {
+            return false;  // (a player in enemy form, ours or another's, and what it holds)
+        }
+        const std::string name = r.Name(attacker);
+        CoopEnemyShots::HitBy hit;
+        hit.attacker = name;
+        hit.victim = victim_name;
+        hit.itself = attacker == victim || IsOrHolds(guest, victim, attacker);
+        hit.sent_back = shots_sent_back_.contains(attacker) || ShotReflected(r, attacker);
+        if (CoopEnemyShots::IsEnemyShot(name)) {
+            if (CoopEnemyFormsGame::OurFormOn()) {
+                const std::string_view form = CoopEnemyFormsGame::CameraKind();
+                for (const auto& kind : CoopEnemyForms::kKinds) {
+                    if (!form.empty() && kind.actor == form) {
+                        hit.own_form_shot = CoopKillGate::OwnFormShot(CoopEnemyShots::MakersOf(name), kind.enemy);
+                        break;
+                    }
+                }
+            }
+        } else if (!name.starts_with("Enemy_")) {
+            hit.held_by_enemy = std::any_of(enemies_.begin(), enemies_.end(), [&guest, attacker](u64 e) {
+                return IsOrHolds(guest, e, attacker);
+            });
+        }
+        return CoopEnemyShots::EnemyMadeHit(hit);
     }
     // The incoming hit record its Life component holds (+0x240, 38 words), with the attacker pointer and the
     // present flag cleared: those are this game's own, the receiver puts its own in (CoopHitReplay::Write).
@@ -11994,6 +12038,8 @@ private:
     std::size_t refused_logged_ = 0;
     std::uint8_t decider_logged_ = 0;
     std::unordered_map<u64, std::pair<std::string, u64>> names_;  // name, hash by actor
+    std::vector<u64> enemies_;  // fix-friendly-fire-count: the last walk's "Enemy_" actors (HitByEnemy)
+    std::unordered_map<u64, u64> shots_sent_back_;  // enemy shots seen Reflected, when last (kept 1.5 s: HitByEnemy)
     std::set<std::string> form_hit_kinds_;  // design-form-attack A1 4d: kinds whose first hit as ours was logged
     std::unordered_map<u64, ActorStamp> stamps_;  // what each cached name was read with (row 172)
     // Row 138(8): townspeople and animals (by actor, its placement hash) whose live logic has no area input.

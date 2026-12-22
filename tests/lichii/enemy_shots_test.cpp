@@ -470,3 +470,24 @@ TEST_CASE("enemy shots: design-boss-rally-0151 P-A: the rally balls are shooter 
     CHECK_FALSE(es::StopAtCreate("DungeonBossGanondrof_Bullet_ChargeLightBall", {1.0f, 5.0f, 0.0f}, 0x1000));
     es::NoteShooters({}, 9'700'000);
 }
+
+// fix-friendly-fire-count: only a hit that is surely an enemy's is left to the owner's game.
+TEST_CASE("enemy shots: friendly fire: an enemy's hit is told from a player's") {
+    using es::EnemyMadeHit;
+    using es::HitBy;
+    CHECK(EnemyMadeHit({.attacker = "Enemy_Moblin", .victim = "Enemy_Dekubaba"}));
+    CHECK(EnemyMadeHit({.attacker = "Octorok_Bullet", .victim = "Enemy_Dekubaba"}));
+    CHECK(EnemyMadeHit({.attacker = "Enemy_MoblinClub_ShockWave", .victim = "Enemy_Dekubaba"}));
+    CHECK(EnemyMadeHit({.attacker = "BeamosBeam", .victim = "Enemy_Dekubaba"}));
+    CHECK(EnemyMadeHit({.attacker = "Some_Axe", .victim = "Enemy_Dekubaba", .held_by_enemy = true}));
+    // A player's, or not known: still counted.
+    CHECK_FALSE(EnemyMadeHit({.attacker = "", .victim = "Enemy_Dekubaba"}));
+    CHECK_FALSE(EnemyMadeHit({.attacker = "Player", .victim = "Enemy_Dekubaba"}));
+    CHECK_FALSE(EnemyMadeHit({.attacker = "Some_Explosion", .victim = "Enemy_Dekubaba"}));
+    CHECK_FALSE(EnemyMadeHit({.attacker = "Enemy_Dekubaba", .victim = "Enemy_Dekubaba", .itself = true}));
+    CHECK_FALSE(EnemyMadeHit({.attacker = "Octorok_Bullet", .victim = "Enemy_Octorok", .sent_back = true}));
+    CHECK_FALSE(EnemyMadeHit({.attacker = "Dodongo_Bullet_Fire", .victim = "Enemy_Dekubaba", .own_form_shot = true}));
+    // A boss hit by its own ball: a player sent it back, also when the return itself was not seen.
+    CHECK_FALSE(EnemyMadeHit({.attacker = "DungeonBossPhantomGanon_Bullet_LightBall",
+                              .victim = "Enemy_DungeonBoss_PhantomGanon"}));
+}

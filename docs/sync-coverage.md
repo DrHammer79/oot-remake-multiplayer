@@ -259,6 +259,7 @@ Merged into `integrate-p11`, with unit tests and review. None of it is proven in
 |---|---|---|
 | Enemy sharing fixes: owner, life, hits | #105 #132 #133 | enemy-sync-3 |
 | Enemy shots: every game shows the owner's shot | #189 | enemy-shots |
+| An enemy's hit on another enemy counts once, in the owner's game (unit tests only, not seen in a game) | | fix-friendly-fire-count |
 | Enemy drops | #101 #102 | enemy-drops |
 | Where shots land (spark, sound) | #166 | shot-impacts |
 | Deku Scrubs; their talk and sales | #149, #144 | deku-scrubs, scrub-talk, scrub-near, scrub-near2 |

@@ -57,6 +57,19 @@ bool IsShooterBall(std::string_view name);
 // What its maker's name starts with ("Enemy_Octorok" for Octorok_Bullet),
 // one or more; empty for a name that is no enemy shot.
 std::vector<std::string_view> MakersOf(std::string_view shot);
+// Whose hit an enemy took, when it was no player's (friendly fire between enemies, docs/objects.md): what the walk
+// knows of the attacker the game's own hit record names.
+struct HitBy {
+    std::string_view attacker;      // its actor name
+    std::string_view victim;        // the hit enemy's
+    bool itself = false;            // the attacker is the hit enemy
+    bool held_by_enemy = false;     // a piece a living enemy holds (an axe, a club)
+    bool sent_back = false;         // a player sent this shot back (its Shootable's Reflected state, seen in flight)
+    bool own_form_shot = false;     // our own enemy form's shot
+};
+// Only what is surely an enemy's: an enemy, its held piece, its shot or beam. Anything else (a bomb, an explosion, a
+// player's shot copy, no attacker, a boss hit by its own kind of shot: only a player sends that back) is not.
+bool EnemyMadeHit(const HitBy& hit);
 // How far from its maker a shot is first seen at most (metres): bosses are
 // big and fire from far off their root.
 float MakerRange(std::string_view shot);

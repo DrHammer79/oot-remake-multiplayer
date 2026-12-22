@@ -3,6 +3,7 @@
 
 #include "coop_enemy_base.h"
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <chrono>
@@ -159,6 +160,27 @@ std::vector<std::string_view> MakersOf(std::string_view shot) {
         }
     }
     return out;
+}
+
+bool EnemyMadeHit(const HitBy& hit) {
+    if (hit.attacker.empty() || hit.itself) {
+        return false;
+    }
+    const std::string_view attacker = CoopEnemyBase::Of(hit.attacker);  // (a custom enemy is known by its base)
+    const std::string_view victim = CoopEnemyBase::Of(hit.victim);
+    if (hit.held_by_enemy || IsLastingBeam(attacker)) {
+        return true;
+    }
+    if (IsEnemyShot(attacker)) {  // (before the "Enemy_" test: a Moblin's shock wave has that name too)
+        if (hit.sent_back || hit.own_form_shot) {
+            return false;
+        }
+        const bool boss = victim.starts_with("Enemy_DungeonBoss_") || victim.starts_with("Enemy_MiddleBoss_");
+        const auto makers = MakersOf(attacker);
+        return !(boss && std::any_of(makers.begin(), makers.end(),
+                                     [victim](std::string_view m) { return victim.starts_with(m); }));
+    }
+    return attacker.starts_with("Enemy_") && !attacker.ends_with("_MirrorShieldReflect");
 }
 
 float MakerRange(std::string_view shot) {

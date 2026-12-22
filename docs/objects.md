@@ -606,6 +606,16 @@ Player report: Navi targets an invisible Deku Baba. Logs (Magloyr and Bean Selle
 - **Whose hit, beside a copy's blast.** A copy's life drop within 6 m and 1.4 s of another player's projectile copy going off was always taken for that blast and never sent, so our own sword or slingshot hit landing then was lost. The game's own hit record names the attacker (Life component +0x240). The walk reads it for every non-boss enemy with a new hit id (not our replay of the owner's hit): when it is our Link or one of our own projectiles (`CoopProjectiles::OwnShots`, kept 1.5 s after each was last on our list, so a seed removed on impact still counts), the drop is our hit and goes as DAMAGE (`Sync::kOurHitKeepUs`). Any other attacker, or none read: the blast rule as before. Only for copies: the owner's own enemy keeps its blast credit, which the thrower's DAMAGE uses up.
 - **Enemies whose life cannot be read** (Deku Scrubs, Tailpasaran, other actors with no Life value): a kill here never made a life drop, so nothing was sent, and the owner dropped any DAMAGE for them. Now a copy that played its own death animation here (`Die`, `Dead`, `Death`, within 5 s) and then left our walk, while its owner's samples show no death and the owner has not said it dead, sends DAMAGE amount 1 with cause `killed` (`LifelessKillHere`; never a boss or a boss's part). The owner takes that as a kill its game took: OBJECT_REMOVE dead to everyone, and its own enemy goes through the game's own delete request after the usual grace. Any other DAMAGE for such an enemy is still dropped.
 
+### An enemy hits another enemy (friendly fire)
+
+Every game runs an enemy's attack on its own copies, so when it hits another enemy, every game sees that hit. A copy's life fall was sent to its owner whoever made it, so the hit enemy could lose its life once per player.
+
+- **The rule.** Only the owner's game counts it. A copy whose newest hit was surely an enemy's sends nothing for the fall, for the part a boss copy held at life 1, or for the stun it made (`Sync::NoteWhoHit`, `Seen::hit_by_enemy`). The copy's life comes back with its owner's samples. Always on, in a session only.
+- **Whose hit.** The game's own hit record names the attacker (Life +0x240). `CoopEnemyShots::EnemyMadeHit` says "an enemy's" for an `Enemy_` actor, a piece a living enemy holds, an enemy's shot, and a lasting beam. Not for a shot a player sent back (its Shootable was seen Reflected, or a boss is hit by its own kind of shot), a player in enemy form with its pieces and shots, a bomb, an explosion, or an attacker that cannot be read: those count as before.
+- **When in doubt it is sent.** A player's hit within 0.2 s before the enemy's, with its fall not read yet, keeps the fall a player's. Two hits between two walks are judged by the newer one.
+- **Not covered.** An explosion that is its own actor, and enemies with no Life value (their death is sent by the rule for lifeless enemies above).
+- **Not proven in a game yet.** Log: `an enemy's hit on the copy of ... not sent, its owner's game counts it`.
+
 ### Split enemies: the Floormaster's life 0 is no death (row 172, branch `forest-0118`)
 
 Geno's Forest Temple run: after a player died, the Floormaster's small hands bugged out and a hand came back.
