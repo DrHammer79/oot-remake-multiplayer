@@ -145,6 +145,7 @@
 #include "coop_live_events.h"
 #include "coop_local_game.h"
 #include "coop_local_net.h"
+#include "coop_scene_hold.h"
 #include "coop_shared_scenes.h"
 #include "coop_solo_view.h"
 #include "coop_session_end.h"
@@ -488,6 +489,8 @@ struct MendClocks {
     std::array<std::uint64_t, CoopStory::kStepFloors> floors{};  // row 145
     std::uint64_t zelda = 0;     // CoopStory::ZeldaMetMend's hold
     bool zelda_mended = false;  // once per load
+    std::uint64_t ruto = 0;     // CoopStory::RutoMetMend's hold
+    bool ruto_mended = false;   // once per load
     std::uint64_t effects = 0;
     CoopStory::EffectsGiven given;  // once per flag per load (review of owl-time)
     std::array<std::uint64_t, CoopStory::kGiftsMax> gifts{};  // rows 195/204: hold clocks
@@ -501,6 +504,8 @@ struct MendClocks {
         floors = {};
         zelda = 0;
         zelda_mended = false;
+        ruto = 0;
+        ruto_mended = false;
         effects = 0;
         given.NewLoad();
     }
@@ -628,6 +633,20 @@ void MendStory(EmulatorMemory& memory, MendClocks& clocks, bool idle) {
         clocks.zelda_mended = true;
         LOG_INFO(Core, "coop: story: the meeting with Zelda was played by the group but not marked here: set to 1 "
                        "(the beds' dream world)");
+    }
+    // Only outside events too: the meeting opens the hole a while before its own flag is set at its end.
+    if (!idle || clocks.ruto_mended ||
+        !CoopStory::RutoMetMend(flags.get_bool(CoopStory::ruto::kHoleOpen), flags.get_enum(CoopStory::ruto::kQuest),
+                                flags.get_bool(CoopStory::ruto::kMet))) {
+        clocks.ruto = 0;
+    } else if (clocks.ruto == 0) {
+        clocks.ruto = now_us;
+    } else if (now_us - clocks.ruto >= kHoldUs &&
+               coop::host::GameFlags::set_bool(memory, CoopStory::ruto::kMet, true)) {
+        clocks.ruto = 0;
+        clocks.ruto_mended = true;
+        LOG_INFO(Core, "coop: story: the meeting with Ruto was played by the group but not marked here: set to 1 "
+                       "(it does not start again)");
     }
     MendGifts(memory, flags, clocks, idle, now_us, kHoldUs);
     std::array<const CoopStory::Effect*, CoopStory::kEffectsMax> due{};
@@ -1234,7 +1253,20 @@ public:
         } else if (event.kind == coop::net::EventKind::welcomed) {
             for (std::uint8_t n = 1; n <= coop::protocol::kMaxPlayers; ++n) CoopPuppet::ForgetNative(n);
         }
-        if (event.kind == coop::net::EventKind::message) {  // deku-dungeon-2
+        // design-ruto-meeting-under-way-0153 (coop_scene_hold.h): a scene only its starter can play goes to the holds
+        // alone, never to the joiner or the decider. Here, not on the frame: their queues need a hold or shared scenes.
+        // A connection lost for a moment forgets nothing: the others' holds end by silence, ours is said again.
+        bool scene_held = false;
+        if (left || event.kind == coop::net::EventKind::welcomed || event.kind == coop::net::EventKind::refused) {
+            CoopSceneHold::TheBook().Forget();
+        } else if (shared_scenes_ && event.kind == coop::net::EventKind::message) {
+            if (const auto* e = std::get_if<coop::protocol::DungeonEvent>(&event.message)) {
+                scene_held = CoopSceneHold::TheBook().Heard(e->player_number, e->name, e->scene, CoopEvery::NowUs());
+            } else if (const auto* end = std::get_if<coop::protocol::StoryEnd>(&event.message)) {
+                CoopSceneHold::TheBook().Ended(end->player_number, end->name, CoopEvery::NowUs());
+            }
+        }
+        if (event.kind == coop::net::EventKind::message && !scene_held) {  // deku-dungeon-2
             if (const auto* e = std::get_if<coop::protocol::DungeonEvent>(&event.message)) {
                 std::lock_guard lock(dungeon_events_mutex_);
                 // A story cutscene's start (coop_shared_scenes.h) has its own queue.
@@ -1908,6 +1940,7 @@ public:
             // Try Again comes here with no title between.
             event_result_.Leave();
             live_decider_.Leave();
+            CoopSceneHold::TheBook().Loaded();
             if (report.hosting) heart_check_.Arm();  // rows 514/515: our own load (Try Again too): check again
             // Row 63: a loaded race save gets our race back, then keeps it. Another save (the player's own, still
             // in the game at the title) is never read into the race.
@@ -2059,8 +2092,10 @@ public:
             std::lock_guard lock(live_mutex_);
             live_requester_.Expire(view.scene.value_or(std::string()), CoopEvery::NowUs(),
                                    [&](const std::string& n) {
+                                       const auto* held = CoopSceneHold::RowOf(n);  // its areas' flag instead
                                        return coop::host::GameFlags(*memory)
-                                           .get_bool(coop::host::flag_hash("HavePlayedEvent." + n))
+                                           .get_bool(held ? held->done
+                                                          : coop::host::flag_hash("HavePlayedEvent." + n))
                                            .value_or(false);
                                    },
                                    [&](int room) { return OurLinkAwayFrom(view, room); });
@@ -5023,6 +5058,7 @@ private:
     std::uint64_t story_cursor_ = 0, story_scan_only_ = 0, story_refused_ = 0;
     std::vector<coop::protocol::StoryEnd> story_ends_in_;  // under dungeon_events_mutex_ (story-skip-together)
     CoopSharedScenes::SkipTogether skip_together_;
+    std::uint64_t hold_cursor_ = 0;  // SceneHolds: the game's requests read so far (coop_scene_hold.h)
     // The force skip asked for a joined cutscene, waiting for its outcome (CoopBoss::LastSkip) for the log.
     struct SkipAsked {
         std::uint32_t seq = 0;
@@ -5322,6 +5358,7 @@ private:
                 return 0;
             });
         }
+        SceneHolds(here, reading, memory, now_us);
         // In a dungeon only a starter in our own room is joined (the other
         // rooms are not loaded here: a black picture until the cutscene ends).
         if (shared_joiner_.Waiting() != 0 && here.link && CoopDungeon::IsDungeonScene(here.scene)) {
@@ -5438,6 +5475,63 @@ private:
                                "(row 333): the card Gerudo at her place ({}) and {} asked",
                          placed ? "set" : "not set", CoopCarpenters::kCardSceneName);
             }
+        }
+    }
+
+    // design-ruto-meeting-under-way-0153 (coop_scene_hold.h): a scene only its starter's game can play. Ours is said to
+    // the others in this scene (DUNGEON_EVENT, repeated) and its end (STORY_END); one we were held back from is asked
+    // again through its asker once nobody plays it and it is still open. Once a frame.
+    void SceneHolds(const CoopSharedScenes::Here& here, const std::optional<coop::host::PlayerReading>& reading,
+                    std::optional<EmulatorMemory>& memory, std::uint64_t now_us) {
+        namespace proto = coop::protocol;
+        CoopSceneHold::Frame frame;
+        frame.scene = here.scene;
+        if (here.link) {
+            frame.link = CoopSceneHold::Vec3{(*here.link)[0], (*here.link)[1], (*here.link)[2]};
+        }
+        if (reading) {
+            frame.event_running = reading->event_running;
+        }
+        frame.can_start = here.can_start;
+        frame.now_us = now_us;
+        for (const auto& r : CoopLiveEvents::TheGameRequests().Since(hold_cursor_)) {
+            if (r.taken) {
+                frame.taken.emplace_back(r.name);
+            }
+        }
+        auto& book = CoopSceneHold::TheBook();
+        const auto step = book.Tick(frame, [&](std::uint32_t h) {
+            return memory ? coop::host::GameFlags(*memory).get_bool(h) : std::optional<bool>{};
+        });
+        for (const auto& line : book.TakeLines()) {
+            LOG_INFO(Core, "coop: {}", line);
+        }
+        if (step.say != nullptr) {
+            proto::DungeonEvent e;
+            e.scene = std::string(step.say->scene);
+            e.name = std::string(step.say->name);
+            session_->with_client([&](coop::net::Client& c) {
+                const bool sent = c.send(proto::Message{e});  // (not sent: said again in kRepeatUs)
+                if (step.first) {
+                    LOG_INFO(Core, "coop: scene hold: our game plays {}: {}", e.name,
+                             sent ? std::string("the others wait") : "not told yet (" + NotSentOf(c).reason + ")");
+                }
+                return 0;
+            });
+        }
+        if (step.over != nullptr) {
+            const std::uint32_t name = coop::host::flag_hash(step.over->name);
+            session_->with_client([&](coop::net::Client& c) {
+                const bool sent = c.send(proto::Message{proto::StoryEnd{proto::kPlayerSelf, name, 0}});
+                LOG_INFO(Core, "coop: scene hold: our {} is over: {}", step.over->name,
+                         sent ? std::string("the others told") : "not sent (" + NotSentOf(c).reason + ")");
+                return 0;
+            });
+        }
+        if (step.ask != nullptr) {
+            std::lock_guard lock(live_mutex_);
+            live_requester_.WantByAsker(std::string(step.ask->name), std::string(step.ask->scene), now_us,
+                                        CoopSceneHold::kAskAgeUs, step.ask->asker);
         }
     }
 
