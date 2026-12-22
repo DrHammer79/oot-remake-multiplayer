@@ -385,3 +385,21 @@ TEST_CASE("rogue link P2: one ready farores_step drops one hit, published again 
     g.Publish(false);  // the row went
     CHECK_FALSE(g.Take());
 }
+
+TEST_CASE("owner-trial-pick-while-downed-0152: Heart Vessel picked while downed fills once we are up") {
+    rl::Loadout l;
+    l.Arm("heart_vessel", 1);
+    re::Hold down;
+    down.no_hearts = true;
+    auto o = l.Step(0, down, V(1, 12));   // (down but not out: a downed Link's life is 1)
+    CHECK_FALSE(o.max);
+    CHECK_FALSE(o.life);
+    o = l.Step(10, {}, V(4, 12));   // revived
+    REQUIRE(o.max);
+    CHECK(*o.max == 16);
+    CHECK(*o.life == 16);
+    l.Disarm();
+    o = l.Step(20, down, V(1, 16));   // (the run over: taken back also while down)
+    REQUIRE(o.max);
+    CHECK(*o.max == 12);
+}
