@@ -180,6 +180,19 @@ except the split shots below.
     - A hit reaction (`Damage`) keeps a down going and starts none.
     - Only with the session's option for multiplayer fights on (`CoopEnhance::ForFight`, asked at the first down: Gohma
       is in her room before anyone is) and another player up within 40 m of the boss. Not proven in game yet.
+  - **Half of the group hits** (`coop_boss_group.h`; asked for): at every opening half of the players who are up in the
+    room must hit the boss, rounded up (2: 1, 3: 2, 5: 3, 16: 8), at the last one everyone. Today Queen Gohma (any hit
+    while she is down, and the one in her eye that brought her down) and King Dodongo (the bomb he ate: only hits that
+    take no life count, not the swords).
+    - Too few: he gets up as always and the next down is the same opening again. It takes no more life than was left of
+      its share, and at the last opening he stays at 1 life at least. The hits stay counted, only who missed has to
+      hit; nobody can hit for someone else. Once everyone has hit at the last opening, any hit may end the fight.
+    - The game's own banner says "King Dodongo: 1/2", and "(everyone must hit)" at the last one.
+    - Who is down, away, gone or kicked is not waited for; who comes in during a down counts from the next one on.
+    - He cannot become unkillable: an opening that came again four times with nobody new hitting is over.
+    - His owner counts (`DAMAGE` says who hit, 0 for a stun) and sends the count in component 48, so a new owner goes on
+      with it. The limit per down stays the one place that cuts life; the counter only tells it whether enough have hit.
+    - Alone, with co-op idle or with the option off nothing of this runs. Not proven in game yet.
   - **On or off:** `CoopBossDown::TheFights()` says for each fight, read once at its start, whether it has the
     multiplayer changes (this limit, the random target of the balls, the final volley at everyone; Ganondorf's too).
     Off: the ball goes back at whoever returned it, no return is held and a down has no limit. The session's option
