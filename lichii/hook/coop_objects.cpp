@@ -83,6 +83,7 @@
 #include "coop_boss_orders.h"
 #include "coop_boss_shooter_table.h"
 #include "coop_boss_aim.h"  // design-boss-rally-0151 P-C: Board().Self()
+#include "coop_boss_down.h"
 #include "coop_boss_rally.h"  // design-boss-rally-0151 P-C
 #include "coop_enemy_shots.h"
 #include "coop_boss_shots.h"
@@ -12830,7 +12831,24 @@ void NoteBosses(const std::vector<Seen>& seen, const std::vector<std::pair<u64, 
         g_boss_scene = scene;
     }
     for (const Seen& s : g_bosses) {
-        if (s.life) CoopBossRally::TheRally().Life(s.name, s.life->life, s.life->max);  // (the final volley)
+        if (s.life && CoopBossDown::LimitOf(s.name) != nullptr) {
+            CoopBossRally::Rally& rally = CoopBossRally::TheRally();
+            const u64 now_ms = CoopEvery::NowUs() / 1000;
+            rally.Life(s.name, s.life->life);  // (the final volley)
+            // boss-down-limit: what one down may take from him (every game follows it, the owner's Life step applies it)
+            CoopBossDown::Budget::Look look;
+            look.actor = s.address;
+            look.life = s.life->life;
+            look.max = s.life->max;
+            look.down = s.animation && IsStunAnimation(s.animation->name);
+            look.ours = std::find(g_bosses_ours.begin(), g_bosses_ours.end(), s.address) != g_bosses_ours.end();
+            look.others = rally.OthersUp(s.name, now_ms);
+            look.ball = rally.Target(s.name, now_ms).has_value();
+            look.passed = rally.Passed(s.name);
+            if (CoopBossDown::TheBudget().See(s.name, look, now_ms)) {
+                rally.UsedUp(s.name);
+            }
+        }
         // Every boss body's death as our walk reads it (the LANE1 checks look for this line in each game).
         // Once per body: by its own last reading (row 191: several eggs share the name).
         const BossLifeSeen* was = BossLifeOf(g_boss_lives, s.name, s.address);

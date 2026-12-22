@@ -155,8 +155,20 @@ except the split shots below.
 - **Stage 2, the final volley (asked for):** when he is almost dead, the volley goes to **every player in the room who
   is not down**, and he goes down only when all of them have sent theirs back. Every volley before it is one ball at
   random players.
-  - **Which volley:** "almost dead" is a quarter of his full life or less (`kFinalLifePart`; the damage of his down
-    state is not known). If he lives through it, the next volley is a final one too.
+  - **Which volley:** "almost dead" is the life one down may take or less (`CoopBossDown`, 14; next point). If he lives
+    through it, the next volley is a final one too.
+  - **What one down may take** (`coop_boss_down.h`; asked for: several players hitting hard in one down must not skip
+    the final volley). Read in the game's files: Phantom Ganon has 42 life and three rally steps, Ganondorf 70 and five,
+    so 14 a step for both; the game's down gives extra time for 12 damage, then he gets up by himself. Chosen from that:
+    one down takes at most 14 (`kPhantomGanon`, `kGanondorf`), which keeps the solo count, 3 and 5 downs at full damage
+    (weaker hits make more). Only a down after a completed final volley can kill him. Hits outside a down cannot take
+    more than the last down left over, and nothing before his first down.
+    - His owner's game applies it in his Life step, to every hit alike (ours, another player's, a late one). The hit
+      keeps its full sum, so he flinches and flashes; what is over the share is put on his life before the step.
+    - He gets up through his own down's timer (`DungeonBossCommon.action.interruptchancetime.module`), nothing of ours.
+    - Every game follows his downs, so a new owner goes on with the share of the down under way. A game that joined in
+      the middle of one takes the next multiple of 14 above his life as its start. Nothing is sent for it.
+    - Alone or with co-op idle there is no limit. Not proven in game yet.
   - **How he is held:** his own knockdown is not touched. He goes down only when a returned ball reaches him, so his
     owner's game counts each return and, while another player who is up has not sent one back, ends that ball with the
     game's sleep before it reaches him (`Rally::Hold`), on every screen. The last missing player's return goes through,

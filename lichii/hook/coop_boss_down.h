@@ -1,0 +1,81 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// boss-down-limit: how much life one down state of a rally boss (Phantom Ganon's stage 2, Ganondorf) may take when more
+// than one player is up in his room, so that several players' hits in one down never skip the final volley.
+//
+// Read in the game's files (addresses and numbers only): Phantom Ganon has 42 life and three rally steps (from 58 % and
+// 29 % of it on), Ganondorf 70 and five (each 20 %): 14 life a step for both. The chance time agrees: 12 damage use up
+// the extra time a hit adds (AdditionalChanceTimeUnuseDamage), then he gets up by himself. So a solo fight has 3 and 5
+// downs, and kDownLife is 14. Co-op keeps the solo count.
+//
+// Applied in one place, the owner's Life step (hookshot's LIFE_STEP), to every hit alike: our Link's, another player's
+// and a late one. The hit itself stays (flinch, flash, sound): only the life it takes is cut. Every game follows the
+// boss, a copy too, so a new owner knows what the down under way began with; nothing is sent for it.
+#ifndef COOP_BOSS_DOWN_H
+#define COOP_BOSS_DOWN_H
+
+#include <atomic>
+#include <cstdint>
+#include <map>
+#include <mutex>
+#include <string>
+#include <string_view>
+
+namespace CoopBossDown {
+
+struct Limit {
+    std::string_view boss;
+    std::int32_t down_life;  // the most life one down takes; a volley that starts at this or less is the final one
+    std::int32_t downs;      // the downs of a fight at full damage: the solo count
+};
+inline constexpr Limit kPhantomGanon{"Enemy_DungeonBoss_PhantomGanon", 14, 3};
+inline constexpr Limit kGanondorf{"Enemy_DungeonBoss_Ganondorf", 14, 5};
+
+// No down animation for this long: the down is over (his own knockdown goes from one animation into the next).
+inline constexpr std::uint64_t kDownGapMs = 2000;
+
+const Limit* LimitOf(std::string_view boss);
+// A volley that starts at this life is the final one.
+bool FinalAt(std::string_view boss, std::int32_t life);
+
+class Budget {
+public:
+    struct Look {
+        std::uint64_t actor = 0;
+        std::int32_t life = 0;
+        std::int32_t max = 0;
+        bool down = false;    // he plays a down animation
+        bool ours = false;    // our game owns him
+        bool others = false;  // another player is up in his room
+        bool ball = false;    // a rally ball of his flies (his stage before the rally has no limit)
+        bool passed = false;  // a final volley was completed (Rally::Passed)
+    };
+    // The object walk, each time. True: a down that could kill him is over and he lives: a new final volley is due.
+    bool See(std::string_view boss, const Look& look, std::uint64_t now_ms);
+    // The boss whose Life step is limited now (0: none). Any thread.
+    std::uint64_t Guarded() const { return guarded_.load(std::memory_order_acquire); }
+    // The owner's Life step: what a sum of `hurt` may take from `life`.
+    std::int32_t Step(std::uint64_t actor, std::int32_t life, std::int32_t hurt) const;
+    void Forget();
+
+private:
+    struct State {
+        std::uint64_t actor = 0;
+        bool began = false;       // the first ball or down was seen
+        std::int32_t start = 0;   // his life when the last down began
+        std::int32_t floor = 0;   // no hit takes him under this
+        bool down = false;
+        bool killable = false;    // this down may finish him
+        bool ours = false;
+        bool others = false;
+        std::uint64_t down_ms = 0;
+    };
+    mutable std::mutex mutex_;
+    std::map<std::string, State, std::less<>> bosses_;
+    std::atomic<std::uint64_t> guarded_{0};
+};
+
+Budget& TheBudget();
+
+}  // namespace CoopBossDown
+
+#endif
