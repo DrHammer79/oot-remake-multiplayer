@@ -78,8 +78,11 @@ inline constexpr std::string_view kSteeredAllBosses[] = {
     // Ganondorf_Common_IsSpecialAttackForNearPlayer is a board bool his punch sets from the distance to his target.
     "Enemy_DungeonBoss_Ganondorf",
     // His body reads only QueryTargetIsValid (QueryGetPlayerStatusIsActiveGlassTruth is our own Player's lens). His
-    // hands fail (below) and are parts of their own: not steered here (phase 4 steers parts).
+    // hands follow his pick (FollowsRoot); in the orders that take hold of the player they keep our Link
+    // (HandKeepsOurLink).
     "Enemy_DungeonBoss_BongoBongo",
+    "Enemy_DungeonBoss_BongoBongo_LeftHand",
+    "Enemy_DungeonBoss_BongoBongo_RightHand",
     // design-boss-darklink-morpha-0144 C1: her N4 fail (QueryTargetIsSwim picks her attack from the target's swimming)
     // is met by her land filter (LandOnly: a swimming player is no candidate, so the node reads false for every pick
     // but our own Link, which the game reads itself). Her tentacles follow her pick (FollowsRoot), and keep our Link in
@@ -108,8 +111,6 @@ inline constexpr NotSteered kNotSteered[] = {
     {"Enemy_DungeonBoss_Kotake", "QueryKotakeKoumeGetBattleTargetMirrorShieldState picks her shot"},
     {"Enemy_DungeonBoss_Koume", "QueryKotakeKoumeGetBattleTargetMirrorShieldState picks her shot"},
     {"Enemy_KotakeKoumeBattleManager", "the sisters read the target's Mirror Shield state"},
-    {"Enemy_DungeonBoss_BongoBongo_LeftHand", "grab: OneShotEnemyRequestPredationEatDamageToPlayer, catch position"},
-    {"Enemy_DungeonBoss_BongoBongo_RightHand", "grab: OneShotEnemyRequestPredationEatDamageToPlayer, catch position"},
     {"Enemy_DeadHand", "his hands' grab acts on the Player (PredationEatDamageToPlayer, QueryIsPlayerChild)"},
     {"Enemy_MiddleBoss_GerudoThief", "QueryPlayerGetCurrentActionVerb / TargetIsInAttackMotionLastFrame pick her counter"},
     {"Enemy_MiddleBoss_GerudoThief_02", "QueryPlayerGetCurrentActionVerb / TargetIsInAttackMotionLastFrame pick her counter"},
@@ -394,10 +395,34 @@ inline constexpr std::uint64_t kAttackWindowUs = 500'000;
 inline constexpr std::uint64_t kAttackHoldMaxUs = 10'000'000;
 // The bosses whose other candidates must be on land (Morpha).
 bool LandOnly(std::string_view actor);
-// The root whose pick a part takes (Morpha's tentacle: Morpha), none for every other actor.
+// The root whose pick a part takes (Morpha's tentacle: Morpha; Bongo Bongo's hands: his body), none for every other
+// actor.
 std::optional<std::string_view> FollowsRoot(std::string_view actor);
 // Morpha or her tentacle while her NowTentacleAttack is the Spin (grab): our Link only. Not read: false.
 bool KeepsOurLink(std::string_view actor, std::optional<std::int32_t> now_attack);
+// Bongo Bongo's hands: the server keeps both in the body's owner's game (boss_parts_follow_root), where each hand's own
+// search (Common.MinimumPerceptionSetTarget) finds only our Link. Every hand attack aims from the hand's slot 0, so the
+// hand is set to the body's pick. The body orders each hand (0x34260000, StateId) and keeps the last order of each in
+// its blackboard (RightHandState / LeftHandState, carried in CoopBrainState kKeys):
+// - 9 (BasicAttack:NigiNigi, the clench) is the grab: OneShotEnemyRequestPredationEatDamageToPlayer and the hand's seat.
+// - 3 (BasicAttack:Clap) has the same seat (QueryRidableIsRidden, ExecuteRidableChangeEnableMessageToRider) and a hit of
+//   its own type while it may catch. What it does to another player's copy is not known: our Link too, unless the
+//   lane's switch LICHII_COOP_BONGO_CLAP_ANY=1 (`clap_any`) lets it follow the pick.
+// The order stays in the blackboard after its attack ends (no Leave resets it), so it counts only while the hand is not
+// known to be between attacks; else the next punch would still go at our Link.
+inline constexpr std::string_view kBongo = "Enemy_DungeonBoss_BongoBongo";
+inline constexpr std::string_view kBongoLeftHand = "Enemy_DungeonBoss_BongoBongo_LeftHand";
+inline constexpr std::string_view kBongoRightHand = "Enemy_DungeonBoss_BongoBongo_RightHand";
+inline constexpr std::int32_t kHandClap = 3;
+inline constexpr std::int32_t kHandClench = 9;
+// The root's blackboard key that holds this part's own order (Bongo Bongo's hands), none: the root's keys are for all
+// its parts (Morpha).
+std::optional<std::string_view> PartOrderKey(std::string_view part);
+bool HandKeepsOurLink(std::int32_t order, std::optional<bool> attacking, bool clap_any);
+// A part's new pick goes in past the TargetGate: the grab must never begin or go on at another player's copy; and
+// between the part's own attacks (the root's pick is already gated, a second dwell would send the next attack at the
+// player before). In any other attack of the part: the gate holds it.
+bool PartPickAtOnce(bool our_link, std::optional<bool> attacking);
 // LandOnly: every other player whose bit is set in `in_water` (bit n: player n) is not ok. Our Link (0) stays.
 void FilterLand(std::span<Candidate> candidates, std::uint32_t in_water);
 // KeepsOurLink: only our Link stays ok.

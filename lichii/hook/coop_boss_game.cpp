@@ -1399,6 +1399,7 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
         std::optional<std::uint8_t> player;
         bool attack_read = false;  // its attack keys were read (KeepsOurLink can be judged)
         bool our_link = false;     // KeepsOurLink: the grab
+        std::uint64_t key = 0;     // the root (its blackboard, for a part with an order of its own)
     };
     std::map<std::string_view, RootPick> root_picks;
     static const bool grab_any = Env("LICHII_COOP_BOSS_GRAB_ANY") != "0";  // B-GRAB
@@ -1430,14 +1431,49 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
                 if (p) want_set(r, link, "our Link (her owner's pick; B-GRAB)");
                 continue;
             }
-            if (rpick == root_picks.end() || !rpick->second.attack_read || !rpick->second.player) {
+            if (rpick == root_picks.end() || !rpick->second.player) {
                 CoopBossAim::TheBoard().Own(r.key, std::nullopt);
                 continue;
             }
-            const std::uint8_t p = rpick->second.our_link ? 0 : *rpick->second.player;
+            const auto a = attacks.find(r.key);
+            const std::optional<bool> attacking = a == attacks.end() ? std::nullopt : a->second;
+            bool order_read = rpick->second.attack_read;
+            bool our_link = rpick->second.our_link;
+            if (const auto order_key = CoopBossAim::PartOrderKey(r.actor)) {
+                // Bongo Bongo's hands: each has an order of its own in the body's blackboard.
+                static const bool clap_any = Env("LICHII_COOP_BONGO_CLAP_ANY") == "1";
+                std::optional<std::int32_t> hand_order;
+                if (const auto board = CoopBrainState::TheTable().OwnerBoard(rpick->second.key)) {
+                    const std::uint32_t id = CoopBrainState::KeyId(*order_key);
+                    for (const auto& v : board->values) {
+                        if (v.key == id) hand_order = v.value;
+                    }
+                }
+                order_read = hand_order.has_value();
+                our_link = hand_order && CoopBossAim::HandKeepsOurLink(*hand_order, attacking, clap_any);
+                static std::map<std::uint64_t, std::pair<std::int32_t, std::uint8_t>> hand_said;
+                static std::uint32_t hand_lines = 0;
+                const std::pair now{hand_order.value_or(-1), our_link ? std::uint8_t{0} : *rpick->second.player};
+                if (auto [it, fresh] = hand_said.try_emplace(r.key, now); fresh || it->second != now) {
+                    it->second = now;
+                    if (++hand_lines <= 64 || hand_lines % 100 == 0) {
+                        LOG_INFO(Core, "coop: boss aim: {} order {}: goes at {} ({})", r.actor, now.first,
+                                 !order_read ? std::string("its own search's") : who(now.second),
+                                 !order_read ? "the order not read"
+                                 : our_link  ? "it may take hold of the player: our Link"
+                                             : "its body's pick");
+                    }
+                }
+            }
+            if (!order_read) {
+                CoopBossAim::TheBoard().Own(r.key, std::nullopt);
+                continue;
+            }
+            const std::uint8_t p = our_link ? 0 : *rpick->second.player;
             CoopBossAim::TheBoard().Own(r.key, p);
             const std::uint64_t want = p == 0 ? link : copy_of(p);
-            want_set(r, want, p == 0 ? std::string("our Link") : who(p) + "'s copy");
+            want_set(r, want, p == 0 ? std::string("our Link") : who(p) + "'s copy", false,
+                     CoopBossAim::PartPickAtOnce(our_link, attacking));
             continue;
         }
         const auto boss_at = PlaceOf(guest, r.key);
@@ -1469,6 +1505,7 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
         // design-boss-darklink-morpha-0144 C1: a land-only boss (Morpha): swimmers are no candidates; her attack keys
         // hold her pick through an attack and keep our Link in the Spin (grab).
         RootPick& root = root_picks[r.actor];
+        root.key = r.key;
         std::optional<std::uint64_t> attack_sign;
         if (CoopBossAim::LandOnly(r.actor)) {
             CoopBossAim::FilterLand(candidates, in_water);
