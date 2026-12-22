@@ -296,6 +296,27 @@ TEST_CASE("rogue spawn: the physics joints hold a wave of heavy kinds, a dead bo
     CHECK(rs::JointRoom("HyruleField_Adult", {}, 5000) == 0);
 }
 
+TEST_CASE("rogue spawn: no room left never stops a wave, and a dead one's memory used again counts once") {
+    const auto& like = Kind("LikeLike");
+    const std::vector<Player> players{At(0, 0)};
+    const auto spots = Ring(15, 200);
+    rs::Spawner s;
+    s.Add("BarinadeStage", like, 3, 0, std::nullopt);
+    s.SetJointRoom(0);  // (other bodies hold it all)
+    CHECK(s.Pulse(1000, spots, players, {}) == 1);  // one at a time, never none
+    s.Bind({{s.All()[0].key, 0x2000}}, 1100);
+    s.Keep({0x2000}, {}, 1100);
+    CHECK(s.Pulse(3000, spots, players, {}) == 0);
+    s.Keep({0x2000}, {0x2000}, 3100);  // dead, its body never leaves the walk
+    CHECK(s.Joints(3100) == 61);
+    CHECK(s.Pulse(5000, spots, players, {}) == 1);
+    s.Bind({{s.All()[0].key, 0x2000}, {s.All()[1].key, 0x2000}}, 5100);  // the next one stands in its memory
+    s.Keep({0x2000}, {}, 5100);
+    CHECK(s.Joints(5100) == 61);
+    CHECK(s.Live(5100) == 1);
+    CHECK(s.Holding(0x2000));
+}
+
 TEST_CASE("rogue spawn: a kind with no joints is never held by them, and the arenas leave a full wave its room") {
     rs::Spawner s;
     s.Add("Field", Kind("BabyDodongo"), 4, 0, std::nullopt);

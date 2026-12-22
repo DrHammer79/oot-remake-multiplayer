@@ -524,8 +524,12 @@ std::size_t Spawner::Pulse(std::uint64_t now_ms, std::span<const Marker> candida
             break;
         }
         const unsigned joints = CoopJoints::JointCost(b->row->actor);
-        if (joints > 0 && Joints(now_ms) + joints > joint_room_) {
-            break;  // the physics joints' budget: it waits until bodies are gone
+        // The physics joints' budget: it waits until bodies are gone. With none of ours live one is asked all the same: a
+        // wave never stands still for bodies that do not leave (one body, inside the reserve above kJointBudget).
+        if (joints > 0 && Live(now_ms) > 0 && Joints(now_ms) + joints > joint_room_) {
+            refusals_ = "the physics joints are full (" + std::to_string(Joints(now_ms)) + " + " +
+                        std::to_string(joints) + " of " + std::to_string(joint_room_) + ")";
+            break;
         }
         Refusals why;
         const auto spot = PickSpot(candidates, players, apart, b->row->apart_m, rules, &why);
@@ -571,6 +575,9 @@ std::vector<std::pair<std::uint64_t, std::string>> Spawner::Bind(const std::map<
             continue;
         }
         m.address = it->second;
+        for (Made& old : made_) {  // (the game gave a gone one's memory to this one: that body is gone, never counted twice)
+            old.lying = old.lying && old.address != m.address;
+        }
         ++bound_since_pulse_;
         Batch& b = batches_[m.batch];
         ++b.made;
