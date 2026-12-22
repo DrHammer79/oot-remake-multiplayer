@@ -72,6 +72,7 @@ TEST_CASE("scene hold: a row's name goes nowhere else, and its end is a shared f
         CHECK_FALSE(CoopSharedScenes::IsStory(name));
         CHECK_FALSE(CoopDungeon::HeldIn(coop::host::flag_hash("HavePlayedEvent." + name)));
         CHECK(CoopStory::Find(row.done) != nullptr);
+        CHECK_FALSE(CoopDungeon::HeldIn(row.done));  // it reaches the others at once, not when Link leaves the dungeon
     }
     CHECK(CoopSceneHold::RowOf(kRuto)->done == coop::host::flag_hash("HavePlayedEvent.Get_StoneOfWater_MeetRuto"));
     CHECK(CoopSceneHold::RowOf("Dm_InsideJabu_Jabu_0010") == nullptr);
@@ -135,7 +136,7 @@ TEST_CASE("scene hold: Zelda's area waits for our quest step: refused past the f
     b.done = false;
     b.Tick(3 * kS);
     b.Hear(10 * kS);
-    b.done = true;  // ZeldaMetMend, while the starter still gets the letter
+    b.done = true;  // ZeldaMetMend, before our step
     b.Tick(11 * kS);
     CHECK(b.Refused(11 * kS));
     b.Tick(60 * kS);  // our step late (our own talk held it back)

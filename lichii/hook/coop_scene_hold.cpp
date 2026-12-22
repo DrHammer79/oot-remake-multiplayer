@@ -26,7 +26,7 @@ constexpr Row kOneGame[] = {
     {"SacredForestMeadow_Field_MelodyGet_Saria", "SacredForestMeadow", {-0.3f, 126.4f, -88.9f}, 0x35307febu},
     // Zelda in the courtyard: her area goes by the live quest step Goto_HyruleCastle Complete (HyruleCastle_Prefab_941f).
     // `done` is the event's own played flag, which can come first: CoopStory::ZeldaMetMend sets it 3 s after the last
-    // inner scene, while the starter's game still gives the letter.
+    // inner scene (Dm_HrlCastle_0060). Never a lock for good: that same scene raises our own quest (CoopQuest kImpaCame).
     {"HyruleCastle_Goto_HyruleCastle_MeetZelda", "HyruleCastle", {8.6f, 148.4f, -249.2f}, 0xe4938d0eu, true},
 };
 constexpr std::size_t kLinesMax = 32;  // waiting to be taken
