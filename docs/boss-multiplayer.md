@@ -116,6 +116,28 @@ except the split shots below.
 | Part targets | a boss of several bodies (Bongo Bongo's hands, Twinrova's sisters, Morpha's tentacles) gives each body its own target player | in for Morpha's tentacles, Twinrova's sisters and Bongo Bongo's hands (own_owner parts, server `boss_parts.hpp` `pick_part_owner`; not seen in a game) |
 | Stun for all | a stun in one game stuns the boss for everyone (the stun hand-over already moves him to the stunner) | in |
 
+## Moves for more players: the agreed plan (2026-12-22)
+
+Agreed with the randomizer's maker. Agreed, not built yet.
+
+- The randomizer's enhanced enemies are never ported into this repository. One builder makes them, in the randomizer's
+  repository, and co-op runs the randomizer release it ships.
+- The recipe format gets a third layer, `multiplayer`, applied last (changes, enhanced, multiplayer). Its files live in
+  one folder here and go to the builder as an extra folder. Without that folder the builder does what it does today.
+- A swing and its feint are two moves, picked before the move starts. Feints stay off in sessions until a test with two
+  players and one Stalfos shows the same swing on both screens.
+- A multiplayer move is picked by the owner at the end of an attack, never in the middle of one, and never for a
+  player who is alone.
+
+Every multiplayer move keeps these six rules:
+
+1. Every roll or timed choice is made before the action is asked for, never inside it.
+2. Everything shows as animation, place, life or a listed projectile.
+3. The target is the one the game gives the move, never looked up as "the player".
+4. Damage and death go through the enemy's normal life.
+5. A chain with its recovery stays under 8 seconds.
+6. The tell is visible on every screen.
+
 ## Boss by boss
 
 ### Queen Gohma (Deku Tree, child)

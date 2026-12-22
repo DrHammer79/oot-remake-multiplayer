@@ -31,8 +31,10 @@ On branches, not merged, so none of this is in `dev` yet.
   Twinrova and Ganon a little faster; Gohma with more eggs and quicker larvae; smaller hands for Bongo Bongo; fire
   rings; boss pieces; mini-bosses that grow with the number of players; one switch for all the multiplayer
   enhancements.
-- Enemy changes for multiplayer, picked from the enhanced enemies of the OoT Remake Randomizer: feints, a few
-  stronger enemies, and attack combos.
+- Enemies and the OoT Remake Randomizer: its enhanced enemies are built only by the randomizer's own builder and are
+  not ported here. This project makes the multiplayer boss moves. The agreed plan and its rules:
+  [boss-multiplayer.md](boss-multiplayer.md), "Moves for more players". On a branch: Ganon's own combos, and copies
+  that play an enemy's attack at its owner's speed (no merge before a two-player feint test).
 - Fixes: Gohma and Morpha stopping after a change of owner; a guest's boss stun; the Twinrova merge; a hit by one
   enemy on another being counted once for each player (seen in the code only).
 - Heroes vs Villains: no life left for Villains and the Game Over (pull request #472), a Villain who rejoins
