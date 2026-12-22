@@ -31,7 +31,7 @@ OPEN_FRAMES = 90      # Longshot's menu takes the module's want at its next menu
 MINUS_OPEN_FRAMES = (8000 // 1000 + 2) * FPS
 PRESS = 8             # a press held 8 frames (as test_key_items / test_map_arrow)
 B_WAIT = 30           # after each B: the view or the strip's slide (kTapGapMs 400 is 12 frames)
-MOST_B = 3            # a Co-op settings group -> Settings -> main -> shut (TreeFollow: B one page back)
+MOST_B = 4            # Controls' D-pad page -> Controls -> Settings -> main -> shut; a Co-op settings group -> Settings -> main -> shut (TreeFollow: B one page back)
 # The pages the - menu's Multiplayer tab shows in free play (coop_pause_tab_module.cpp ShowRunPage): every page of the
 # tree (G3b: ShowRunPage opens any page, as its button would; the old views are gone).
 MINUS_PAGES = tuple(PAGES)

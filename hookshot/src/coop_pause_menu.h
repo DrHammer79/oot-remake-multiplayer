@@ -44,7 +44,8 @@ enum class Page { kMain, kHost, kJoin, kLocal, kSettings, kCommands, kCustomize,
                   kTrial,
                   // design-hv-setup-menu-0144: Heroes vs Villains' setup page (from Game modes and the title's Host a
                   // game) and its More rules (the values' pages)
-                  kHvSetup, kHvRules };
+                  kHvSetup, kHvRules,
+                  kDpad };   // Settings > Controls > D-pad (coop_dpad_slots.h)
 
 // The chat's commands, as the Commands page lists them (docs/setup.md "Chat
 // commands"): what is typed, and what it does. A new command adds its line here.
@@ -467,6 +468,9 @@ public:
     // design-n64-aim-stick-0152: which of local co-op's extra players in this game (seat 1 to 3; [0] is not read) are in
     // play: each has its own Aim with the left stick row.
     void SetAimSeats(const std::array<bool, CoopAimStick::kSeats>& in) { aim_seats_ = in; }
+    // The D-pad page: Link's age now (the page opens on it) and the items the save has (a bit per CoopDpadSlots::kItems
+    // row); no save loaded: no age, every item.
+    void SetDpadSeen(std::optional<std::size_t> age, std::uint64_t owned) { dpad_seen_ = age, dpad_owned_ = owned; }
     // Row 229: what the voice's microphone gives now (CoopVoice::MicStatus): the Microphone row's words after its
     // name ("(Off in Longshot)", MicStatusWords) and one sentence after the Proximity voice chat row's help
     // (MicStatusNote); both "" when it reaches the others or is not known yet.
@@ -585,6 +589,7 @@ private:
         kName, kLook, kPlayers, kVoice, kMic, kVoiceMode, kChatKey, kController, kKeyboard, kMapPlayers, kMapNames,
         kNameTags,   // (player-markers-toggle-0144)
         kAimStick, kAimStick2, kAimStick3, kAimStick4,   // (design-n64-aim-stick-0152: one per seat, in seat order)
+        kOpenDpad, kDpadAge, kDpadLayer, kDpadUp, kDpadDown, kDpadLeft, kDpadRight,   // (the D-pad page; directions in order)
         kModel, kModelRestart, kOthersModels,   // (design-custom-models-0145 phase 2)
         kSameNetwork, kGameKind,
         kOpenCustomize, kNgPlus, kSaveSet,
@@ -735,6 +740,9 @@ private:
     bool rando_shortcut_ = false;   // SetRandoShortcut
     bool local_seat_ = false;   // SetLocalSeat
     std::array<bool, CoopAimStick::kSeats> aim_seats_{};   // SetAimSeats
+    std::optional<std::size_t> dpad_seen_;   // SetDpadSeen
+    std::uint64_t dpad_owned_ = CoopDpadSlots::kAllItems;
+    std::size_t dpad_age_ = CoopDpadSlots::kChild, dpad_layer_ = CoopDpadSlots::kPlain;   // what the page shows
     std::string voice_words_, voice_note_;   // SetVoiceStatus
     int ngplus_level_ = 0, ngplus_unlocked_ = 0, ngplus_hearts_ = 0;   // (Navi) New Game+ (SetNgPlus)
     struct CharAges {   // SetCharacterAges
