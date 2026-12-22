@@ -616,7 +616,10 @@ TEST_CASE("mods v4: a mod whose mod.toml asks to load last is indexed below ever
         t.Start();
         const std::vector<std::string> indexed = t.loader->Indexed();
         CAPTURE(last);
-        CHECK(indexed == (last ? std::vector<std::string>{"coop-puppet", "OoT Character Select", "unnamed", "randomizer-AB"}
-                               : std::vector<std::string>{"randomizer-AB", "coop-puppet", "OoT Character Select", "unnamed"}));
+        // (a-tunic and b-hud are the two mods V4 always makes; not in this list, so they come after it by name)
+        CHECK(indexed == (last ? std::vector<std::string>{"coop-puppet", "OoT Character Select", "a-tunic", "b-hud", "unnamed",
+                                                          "randomizer-AB"}
+                               : std::vector<std::string>{"randomizer-AB", "coop-puppet", "OoT Character Select", "a-tunic",
+                                                          "b-hud", "unnamed"}));
     }
 }
