@@ -157,6 +157,43 @@ class SwitchEventsTest(unittest.TestCase):
         self.assertEqual(wiring[lines[0]]["guards"], ["load:Room_Flag"])
 
 
+class OneInputOrTest(unittest.TestCase):
+    """Jabu-Jabu room 1's asker (fix-census-open-plugs-0153): AND(plate, OR(Room_Flag).False). An OR with one wired
+    input only passes it on, so the flag read negated through it stops the asker; with a second one it may not."""
+
+    def guards(self, ored):
+        nodes = [
+            {"type": "ActorLogicEventRequestActor", "imm": {"InstanceName": "Asker"},
+             "bool": [("EventRequestTrigger", 4, 1, 0)], "out": ["Dead", "EventBool"]},
+            {"type": "ActorLogicStepSwitchSteppingOn", "imm": {"InstanceName": "Switch"}, "out": ["OffState", "OnState"]},
+            {"type": "HoldGameDataGetBoolSimple", "string": [("GameDataNameBool", "Room_Flag")], "out": ["Bool"]},
+            {"type": "OperateOR", "bool": [("BoolMulti", -102, ored, 0), ("UpdateOnce", -1, 0, 0)],
+             "out": ["False", "True"]},
+            {"type": "OperateAND", "bool": [("BoolMulti", -100, 2, 0), ("UpdateOnce", -1, 0, 0)], "out": ["False", "True"]},
+            {"type": "HoldGameDataGetBoolSimple", "string": [("GameDataNameBool", "Other_Flag")], "out": ["Bool"]},
+        ]
+        with tempfile.TemporaryDirectory() as romfs:
+            os.makedirs(os.path.join(romfs, "Logic"))
+            os.makedirs(os.path.join(romfs, "Banc", "Scene"))
+            with open(os.path.join(romfs, "Logic", "Room.logic.module.ainb"), "wb") as f:
+                f.write(ainb(nodes, multi=[(3, 0), (1, 1), (2, 0), (5, 0)]))
+            actors = [{"Hash": 1, "Gyaml": "EventRequestActor", "Dynamic": {"RequestEventName": "Ev"},
+                       "Translate": [1.0, 0.0, 0.0]},
+                      {"Hash": 2, "Gyaml": "Obj_StepSwitch_A_01", "Translate": [0.0, 0.0, 0.0]}]
+            groups = [{"Logic": "Work/Logic/Room.logic.module.ain",
+                       "References": [{"Path": "Asker", "Id": "Asker", "Reference": 1},
+                                      {"Path": "Switch", "Id": "Switch", "Reference": 2}]}]
+            with open(os.path.join(romfs, "Banc", "Scene", "Room.bcett.byml.zs"), "wb") as f:
+                f.write(byml.dumps({"Actors": actors, "AiGroups": groups}))
+            wiring = {}
+            eye_switches.switch_events(romfs, dicts=_Plain(), wiring=wiring)
+            return [w["guards"] for w in wiring.values()]
+
+    def test_an_or_with_one_input_is_no_or(self):
+        self.assertEqual(self.guards(1), [["Room_Flag"]])
+        self.assertEqual(self.guards(2), [[]])
+
+
 def lift_room(flag_alone):
     """A lift whose IsOn ORs the asker's EventBool with Room_Flag: alone (flag_alone) or ANDed with the switch (the
     Deku Tree compass lifts' OR(asker, AND(RoomD_StepSwitch_On_01, plate)))."""

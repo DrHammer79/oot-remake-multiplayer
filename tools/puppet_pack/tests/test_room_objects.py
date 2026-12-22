@@ -237,6 +237,26 @@ class RoomObjectsTest(unittest.TestCase):
         finally:
             os.unlink(f.name)
 
+    def test_mirror_pairs_name_the_plug_that_lowers_the_flag(self):
+        # Jabu-Jabu room 7: OnState raises an unshared flag, OffState of the same switch lowers it
+        at = (7.7, 92.3, -141.3)
+        leaf = lambda name, plug, p=at: ("actor", "S", name, p, plug, "T")  # noqa: E731
+        on, off = leaf("Obj_StepSwitch_A_03", "OnState"), leaf("Obj_StepSwitch_A_03", "OffState")
+        self.assertEqual(ro.mirror_pairs([on], [off]), {on[1:5]: off[1:5]})
+        self.assertEqual(ro.mirror_pairs([on], []), {})
+        self.assertEqual(ro.mirror_pairs([on], [on]), {})  # one plug both ways: no opposite
+        other = leaf("Obj_StepSwitch_A_03", "OffState", (0.0, 0.0, 0.0))  # another switch lowers it
+        self.assertEqual(ro.mirror_pairs([on], [other, ("node", "HoldX", {})]), {})
+        self.assertEqual(ro.mirror_pairs([leaf("EventRequestActor", "EventBool")], [leaf("EventRequestActor", "Dead")]), {})
+
+    def test_open_plugs_have_no_line_in_the_table(self):
+        repo = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+        with open(os.path.join(repo, "lichii", "hook", "coop_room_objects.cpp"), encoding="utf-8") as f:
+            table = f.read().split("kSwitchPlugs[] = {")[1]
+        for (scene, name, p, plug), why in ro.OPEN_PLUGS.items():
+            self.assertNotIn(f'{{"{scene}", "{name}", {{{p[0]}f, {p[1]}f, {p[2]}f}}, "{plug}"', table)
+            self.assertIn(f"//   {scene} {name} {{{p[0]}, {p[1]}, {p[2]}}} {plug}: {why}", table)
+
     def test_asking_lines_take_every_romfs_asker(self):
         # review-a38-3: an asker with no live place (absent from coop_eye_switch.cpp, Dodongo 17 / Forest 11) still
         # makes its plug an asking one; only the lines CoopEyeSwitch drives are left out
