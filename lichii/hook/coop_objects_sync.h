@@ -183,6 +183,9 @@ struct Seen {
     // (CoopBossNative::HitGuard::GuardBits: takes_no_hit, bodies_no_hit; fix-boss-copy-nonleader-0151), when its Life
     // component was read.
     std::optional<std::uint8_t> guard;
+    // The final rally volley (CoopBossRally::Rally::DoneMask): for a boss of ours, who has sent a ball back (component
+    // 43). nullopt: nobody.
+    std::optional<std::uint16_t> rally_done{};
     // Where a boss copy's own new hit landed (its game's hit record, +0x27c; IsBoss only, never one we replayed,
     // checked near the boss): sent with our DAMAGE so the owner's replay lands there (boss-intro).
     std::optional<coop::protocol::Vec3> hit_at{};
@@ -518,6 +521,10 @@ std::optional<bool> BossAliveKept(const std::vector<Seen>& walk, std::span<const
 // last reading this scene (T1: of several bodies, only bodies[0]'s). False for a boss none of whose bodies was read here (a save that beat it, or the walk
 // never saw it): dead for the pull, never proof of a death (G2 review: a beaten set must never come from it).
 bool BossReadDead(const std::vector<Seen>& walk, std::span<const std::string_view> bodies, const BossLives& last);
+// fix-phantom-intro-replay-0152: whether our game has no body of the boss any more: none on this walk, and each one read
+// this scene deleted since (or none read). BossAliveKept says "alive" for a boss removed alive (no death); this says he
+// is not there, so his room has to make him again. A body the game only took off its list (no delete) is not gone.
+bool BossGone(const std::vector<Seen>& walk, std::span<const std::string_view> bodies, const BossLives& last);
 
 // boss-copy-b: whether a boss is still in its pre-battle phase in one walk,
 // from its body actors' own animation (AS slot 0): Gohma's `Sleep` and
@@ -1337,6 +1344,8 @@ public:
     }
     static constexpr std::uint64_t kExtrapolateUs = 150'000;
     static constexpr float kCopyMovingSq = 0.2f * 0.2f;  // P3: a copy moving over 0.2 m/s counts for its owner's delay
+    // gohma-drop-copy: a step between two walks faster than this (m/s) is the game putting the actor elsewhere, no speed.
+    static constexpr float kPlacedSpeedSq = 100.0f * 100.0f;
     static constexpr std::uint64_t kPoseStaleUs = 2'500'000;  // no sample this long: let it be
     // Row 178 (the Forest playtest): Phantom Ganon fell ~3 km in his owner's game, and our copy followed him
     // there, so the next owner (the hand-over after a down, then 'left') had no boss in the room either. A boss
@@ -2062,10 +2071,20 @@ public:
     // body without its IsRunTimeSpawn wait or SpawnTwin), sent as OBJECT_SPAWN, then an ordinary shared enemy.
     // `elite` (Trial P2): its id says so to every game (kRogueEliteBit), so the one that counts the kill pays it.
     void ShareMade(std::uint64_t address, std::string name, bool elite = false) {
-        share_made_[address] = {std::move(name), elite};
+        share_made_[address] = {std::move(name), elite, false};
+    }
+    // design-hv-open-options-0152 M2 (coop_hv_raise.h): the same for the enemy our Malice raised: no run's (IsRogue), and
+    // its id says what it is (kRaisedBit). Another game's own spawn of that kind near it is no twin of it (row 348).
+    void ShareRaised(std::uint64_t address, std::string name) {
+        share_made_[address] = {std::move(name), false, true};
     }
     // A made id's value is its maker's counter (under 2^32); this bit above it marks a run's elite.
     static constexpr std::uint64_t kRogueEliteBit = std::uint64_t{1} << 40;
+    // The next bit: a Malice raise.
+    static constexpr std::uint64_t kRaisedBit = std::uint64_t{1} << 41;
+    static bool IsRaised(const coop::protocol::ObjectId& id) {
+        return id.kind == coop::protocol::ObjectKind::made && (id.value & kRaisedBit) != 0;
+    }
     // Whether `id` is one of those (P1: the kill intake, the kill gate's rule).
     bool IsRogue(const coop::protocol::ObjectId& id) const { return rogue_ids_.contains(id); }
     // Field arena F1 (design-rogue-field-arena rule 4): the run as the walk reads it; while a run is on in a circle
@@ -2165,6 +2184,9 @@ public:
     std::vector<std::pair<std::uint64_t, coop::protocol::BossPartOrders>> BossPartOrdersIn() const;
     // Rows 222, 286: the owner's Shooter calls for our copies (by address), as BossOrdersIn.
     std::vector<std::pair<std::uint64_t, coop::protocol::BossShooterCalls>> BossShooterIn() const;
+    // The final rally volley (component 44): for our copies (by address), who has sent a ball back by the owner's newest
+    // sample (0: nobody), kept for a hand-over to us.
+    std::vector<std::pair<std::uint64_t, std::uint16_t>> RallyDoneIn() const;
     // The bodies that came with a copy's owner's calls, its newest few (nullptr: none).
     const coop::protocol::BossShooterBodies* BossShooterBodiesIn(std::uint64_t address) const;
     // Row 149 (coop_brain_state.h): the last owner's blackboard move state (by address), for our copies and for one
@@ -2176,6 +2198,12 @@ public:
     // design-enemy-status-looks P0: whether the object at `address` is ours (true), another player's (false), or has
     // no owner / is not known (nullopt). Two map finds.
     std::optional<bool> Ours(std::uint64_t address) const;
+    // fix-area-ability-unshared-enemy-0152: the objects another player owns now, the ones that player's game can be asked
+    // about. Neither ours nor in here: nobody's (not listed: not shared, another kind here, not walked yet; or no owner
+    // known), so our own game's to act on. One handed to us, its owner news still to come, is ours already.
+    std::set<std::uint64_t> Copies(std::uint64_t now_us) const;
+    // fix-brain-root-null-c9a58-0152: a placed enemy whose owner's game has another kind there: not shared, our own game's.
+    bool OtherKindHere(const Seen& s) const;
     // design-enemy-health-display P2: each boss or boss part copy we hold (IsBossOrPart, owned by another player) with
     // its owner's last life (owner_life, from the owner's samples), by actor address. For OwnerLives (the walk).
     std::map<std::uint64_t, std::int32_t> BossCopyLives() const;
@@ -2332,6 +2360,8 @@ private:
         // design-enemy-status-looks P1: a copy wearing a condition this game started (SetStatusWorn): its life drops
         // with no new hit record of ours are the condition's own ticks, not hits (StatusTicks).
         bool status_worn = false;
+        std::optional<std::uint16_t> rally_done;     // component 44: ours, as last read
+        std::optional<std::uint16_t> rally_done_in;  // component 44: a copy's, the owner's newest (none yet: nullopt)
         std::optional<coop::protocol::BossShooterCalls> shooter_in;  // rows 222, 286: a copy's, the owner's latest
         std::optional<coop::protocol::KeyedValues> brain;       // row 149: ours, as last read
         // Row 149: the last owner's blackboard move state, from its samples or the hand-over state. Kept across
@@ -2355,6 +2385,7 @@ private:
         bool sent_once = false;
         std::optional<coop::protocol::ObjectLife> sent_life;
         coop::protocol::Vec3 sent_position{};
+        coop::protocol::Vec3 sent_velocity{};  // gohma-drop-copy: a stop is sent at once
         std::optional<coop::protocol::Quat> sent_rotation;
         std::optional<coop::protocol::ObjectLook> sent_look;  // row 344
         std::optional<coop::protocol::StatusLook> sent_status;  // design-enemy-status-looks P1
@@ -2460,6 +2491,10 @@ private:
         std::deque<Received> received;  // the owner's samples, oldest first
         // design-sync-smoothness-0152 P3: how its drawn place takes up a jump of its owner's (Poses; drawing only).
         mutable coop::presence::blend::JumpBlend blend;
+        // design-sync-smoothness-0152 P0: when our game first saw it (Tick; 0: made from a message), and whether its
+        // owner's first sample came or it was ours (the "first sample after seen" count, coop_smooth_stats.h).
+        std::uint64_t seen_us = 0;
+        bool sampled = false;
         // A hurt asked of the game: drops up to this much are not our hits.
         std::int32_t hurt_left = 0;
         std::int32_t hurt_target = 0;
@@ -2769,7 +2804,6 @@ private:
         bool dead = false;
     };
     std::map<coop::protocol::ObjectId, OtherKind> other_kind_;
-    bool OtherKindHere(const Seen& s) const;
     // The owner's state says another kind than our `o`: no longer shared (true; `o` is gone from objects_).
     bool LeaveOtherKind(const Object& o, const coop::protocol::ObjectState& state, std::uint64_t now_us);
     std::map<coop::protocol::ObjectId, std::uint64_t> lost_ours_;  // K4: boss id -> the walk_ our ownership ended in
@@ -2910,8 +2944,9 @@ private:
     struct MadeHere {
         std::string name;
         bool elite = false;
+        bool raised = false;
     };
-    std::map<std::uint64_t, MadeHere> share_made_;         // ShareMade: actor to its name, until its first walk
+    std::map<std::uint64_t, MadeHere> share_made_;         // ShareMade, ShareRaised: actor to its name, until its first walk
     std::set<coop::protocol::ObjectId> rogue_ids_;         // IsRogue
     bool rogue_run_on_ = false;                            // SetRogueRun
     // fix-spawn-grief-0144: when each maker's refused made spawn was last noted (one note a minute per maker).
