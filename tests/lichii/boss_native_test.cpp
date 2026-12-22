@@ -2384,7 +2384,7 @@ TEST_CASE("native boss: row 178: a copy made ours mid-move starts that move over
     CHECK(t.Totals().owner_action == 1);
 }
 
-TEST_CASE("native boss: row 178: a hand-over during our hit or back to a copy restarts nothing") {
+TEST_CASE("native boss: row 178: a hand-over right after our hit starts the move over once, back to a copy nothing") {
     FakeGuest g;
     const std::int32_t brain = 6;
     g.Write(kBsa + addr::kBsaBrainVerb, &brain, 4);
@@ -2399,14 +2399,23 @@ TEST_CASE("native boss: row 178: a hand-over during our hit or back to a copy re
         CHECK_FALSE(t.Step(g, true, 0, kMain));
     };
     {
-        // Made ours right after our own hit (phase 6: its asks since made late, none here): no restart.
+        // Made ours right after our own hit with nothing asked since the hit: as any take-over mid-rush
+        // (design-boss-takeover-stuck-0153 P2; before: nothing, and his body held the old owner's rush).
         Table t;
         t.SetOn(true, true);
         copy_in_rush(t);
+        for (std::uint64_t i = 0; i <= 60; ++i) {
+            CHECK_FALSE(t.Step(g, false, 0, kMain));  // (his own ask of before the hit is no reaction to it)
+        }
         t.NoteOwnHit(kActor);
         t.Publish({Phantom(Role::owner)});
-        CHECK_FALSE(t.Step(g, false, 0, kMain));
-        CHECK(t.Totals().owner_restarted == 0);
+        const auto c = t.Step(g, false, 0, kMain);
+        REQUIRE(c);
+        CHECK(c->function == kMain + addr::kRequestActionVerb);
+        CHECK(g.Get<std::int32_t>(kBlock + addr::kReqVerb) == 9);
+        CHECK_FALSE(t.Step(g, true, 0, kMain));
+        CHECK(t.Totals().owner_restarted == 1);
+        CHECK_FALSE(t.Step(g, false, 0, kMain));  // once
     }
     {
         // Made ours, then a copy again before the call was made: nothing asked as a copy's.
@@ -7557,12 +7566,12 @@ TEST_CASE("design-boss-takeover-stuck-0153 P0: the stuck line names the plan, th
                          "owner 4, attacking ?): its AI chooses again from its root (1 of 2)");
     }
     {
-        Table t;  // our own hit just before, nothing asked since: 'hit' with 0 late (design cause C2)
+        Table t;  // our own hit just before, nothing asked since: planned as any take-over (P2, design cause C2)
         start(t, "Walk");
         t.NoteOwnHit(kActor, false, true);
         ours(t, "Walk");
         REQUIRE(KdFor(t, g, Table::kTakeoverStillSteps + 2, "Walk", 3.0f));
-        CHECK(line(t).find("; plan hit, 0 late, handed in same, held from 0 s,") != std::string::npos);
+        CHECK(line(t).find("; plan rechoose, 0 late, handed in same, held from 0 s,") != std::string::npos);
     }
     {
         Table t;  // its own AI's brain ask as a copy; then another move, entered as ours 2 s later, held (cause C3)
@@ -7570,10 +7579,10 @@ TEST_CASE("design-boss-takeover-stuck-0153 P0: the stuck line names the plan, th
         CHECK(t.OnBrainVerb(kBsa, 7, true, false));
         ours(t, "Walk");
         CHECK_FALSE(KdFor(t, g, 125, "Walk", 1.0f, 0.5f));
-        REQUIRE(KdFor(t, g, Table::kTakeoverStillSteps + 2, "DownDamage", 80.0f));
+        REQUIRE(KdFor(t, g, Table::kTakeoverEnteredSteps + 2, "DownDamage", 80.0f));
         const std::string n = line(t);
         CAPTURE(n);
-        CHECK(n.find("('DownDamage' 180 frames") != std::string::npos);
+        CHECK(n.find("('DownDamage' 480 frames") != std::string::npos);
         CHECK(n.find("; plan rechoose, 0 late, handed in 'Walk', held from 2 s, brain 7 owner 4, attacking ?)") !=
               std::string::npos);
     }
@@ -7595,7 +7604,7 @@ TEST_CASE("design-boss-takeover-stuck-0153 P0: the stuck line names the plan, th
             CHECK_FALSE(t.Step(g, true, 0, kMain));
         }
         std::string n;
-        for (std::uint64_t i = 0; i < Table::kTakeoverStillSteps + 5 && n.empty(); ++i) {
+        for (std::uint64_t i = 0; i < Table::kTakeoverEnteredSteps + 5 && n.empty(); ++i) {
             t.Publish({ganon(Role::owner, i == 0 ? "Down_Start" : "LightArrowDown_Start")});
             if (t.Step(g, false, 0, kMain)) {
                 CHECK_FALSE(t.OnBrainVerb(kBsa, 4, true, true));
@@ -7613,6 +7622,142 @@ TEST_CASE("design-boss-takeover-stuck-0153 P0: the stuck line names the plan, th
     CHECK(std::string(TakeoverPlanName(TakeoverPlan::restart)) == "restart");
     CHECK(std::string(TakeoverPlanName(TakeoverPlan::roll_on)) == "roll_on");
     CHECK(std::string(TakeoverPlanName(TakeoverPlan::event)) == "event");
+}
+
+TEST_CASE("design-boss-takeover-stuck-0153 P2: made ours after our own hit with nothing asked since, it is planned") {
+    FakeGuest g;
+    const std::int32_t brain = 4;
+    g.Write(kBsa + addr::kBsaBrainVerb, &brain, 4);
+    const auto at = [](Role role, const char* animation, std::int32_t life, bool plain = false) {
+        Boss b = KdOwnerAt(animation, 0.0f, life);
+        b.role = role;
+        b.owner = role == Role::owner ? 1 : 2;
+        b.name = plain ? "Enemy_IronKnuckle_White" : "Enemy_MiddleBoss_Lizalfos";
+        b.plain = plain;
+        b.attacking = false;
+        b.own_attack = false;
+        return b;
+    };
+    const auto has = [](const std::vector<std::string>& notes, const char* text) {
+        return std::any_of(notes.begin(), notes.end(),
+                           [&](const std::string& n) { return n.find(text) != std::string::npos; });
+    };
+    const auto hit_then_ours = [&](Table& t, const Boss& copy, const Boss& ours) {
+        t.SetOn(true, true);
+        t.Publish({copy});
+        t.Receive(kActor, BossBsa{3, 4, std::nullopt, {}});
+        for (int i = 0; i < 5; ++i) {
+            if (t.Step(g, false, 0, kMain)) {
+                CHECK_FALSE(t.Step(g, true, 0, kMain));
+            }
+        }
+        t.NoteOwnHit(kActor);
+        (void)t.TakeNotes();
+        t.Publish({ours});
+    };
+    {
+        Table t;  // a guarded hit on a waiting Lizalfos: its AI chooses at once, and goes on
+        hit_then_ours(t, at(Role::copy, "Wait", 10), at(Role::owner, "Wait", 10));
+        CHECK(t.Totals().made_ours_late == 0);
+        CHECK(has(t.TakeNotes(), "it asked nothing since, planned as any take-over"));
+        const auto c = t.Step(g, false, 0, kMain);
+        REQUIRE(c);
+        CHECK(c->function == kMain + addr::kSetBrainVerb);
+        CHECK_FALSE(t.OnBrainVerb(kBsa, brain, true, true));
+        CHECK_FALSE(t.Step(g, true, 0, kMain));
+        CHECK(t.Totals().owner_rechosen == 1);
+        // A living AI: 'Wait' and 'Walk' in turns, no stuck line in the whole watch.
+        for (std::uint64_t i = 0; i < Table::kTakeoverWatchSteps; ++i) {
+            t.Publish({at(Role::owner, (i / 100) % 2 == 0 ? "Wait" : "Walk", 10)});
+            CHECK_FALSE(t.Step(g, false, 0, kMain));
+        }
+        CHECK(t.Totals().takeover_stuck == 0);
+    }
+    {
+        Table t;  // our finishing hit: nothing chosen, its death goes on
+        hit_then_ours(t, at(Role::copy, "Wait", 10), at(Role::owner, "Wait", 0));
+        CHECK(t.Totals().made_ours_late == 1);
+        CHECK(has(t.TakeNotes(), "0 of its own asks since made late, nothing chosen again"));
+        CHECK(t.Totals().owner_rechosen == 0);
+    }
+    {
+        Table t;  // a plain enemy: as before
+        hit_then_ours(t, at(Role::copy, "Wait", 10, true), at(Role::owner, "Wait", 10, true));
+        CHECK(t.Totals().made_ours_late == 1);
+        CHECK_FALSE(t.Step(g, false, 0, kMain));
+    }
+    {
+        Table t;  // our own stun lies there and asks only at its end (row 169): left alone
+        hit_then_ours(t, at(Role::copy, "Down", 10), at(Role::owner, "Down", 10));
+        CHECK(t.Totals().made_ours_late == 1);
+        CHECK_FALSE(t.Step(g, false, 0, kMain));
+    }
+}
+
+TEST_CASE("design-boss-takeover-stuck-0153 P3: 3 s for the hold it was handed over in, 8 s for one it entered as ours") {
+    FakeGuest g;
+    const std::int32_t brain = 4;
+    g.Write(kBsa + addr::kBsaBrainVerb, &brain, 4);
+    const auto taken = [&](Table& t) {
+        CHECK_FALSE(t.OnBrainVerb(kBsa, brain, true, true));
+        CHECK_FALSE(t.Step(g, true, 0, kMain));
+    };
+    {
+        Table t;  // reports 2204, 2218: a knock-down entered 1 s after, held 400 frames, then up again
+        KdMadeOurs(t, g);
+        CHECK_FALSE(KdFor(t, g, 60, "Walk", 0.0f, 0.5f));
+        CHECK_FALSE(KdFor(t, g, 400, "DownDamage", 40.0f));
+        CHECK_FALSE(KdFor(t, g, 200, "Walk", 40.0f, 0.5f));
+        CHECK(t.Totals().takeover_stuck == 0);
+    }
+    {
+        Table t;  // report 2150: a wait entered as ours that never ends: freed at 8 s, at most twice
+        KdMadeOurs(t, g);
+        CHECK_FALSE(KdFor(t, g, 60, "Walk", 0.0f, 0.5f));
+        CHECK_FALSE(KdFor(t, g, Table::kTakeoverEnteredSteps - 1, "Wait", 40.0f));
+        REQUIRE(KdFor(t, g, 3, "Wait", 40.0f));
+        CHECK(t.Totals().takeover_stuck == 1);
+        taken(t);
+        REQUIRE(KdFor(t, g, Table::kTakeoverEnteredSteps + 2, "Wait", 40.0f));
+        CHECK(t.Totals().takeover_stuck == 2);
+        taken(t);
+        CHECK_FALSE(KdFor(t, g, Table::kTakeoverEnteredSteps * 2, "Wait", 40.0f));
+        CHECK(t.Totals().takeover_stuck == 2);
+    }
+    {
+        Table t;  // begun just inside the 10 s: judged to its own 8 s, past the watch's end
+        KdMadeOurs(t, g);
+        CHECK_FALSE(KdFor(t, g, Table::kTakeoverWatchSteps - 20, "Walk", 0.0f, 0.5f));
+        CHECK_FALSE(KdFor(t, g, Table::kTakeoverEnteredSteps - 1, "Wait", 400.0f));
+        REQUIRE(KdFor(t, g, 3, "Wait", 400.0f));
+        CHECK(t.Totals().takeover_stuck == 1);
+    }
+    {
+        Table t;  // begun after the 10 s: the idle watch's 20 s, as before
+        KdMadeOurs(t, g);
+        CHECK_FALSE(KdFor(t, g, Table::kTakeoverWatchSteps + 5, "Walk", 0.0f, 0.5f));
+        CHECK_FALSE(KdFor(t, g, Table::kTakeoverEnteredSteps + 100, "Wait", 400.0f));
+        CHECK(t.Totals().takeover_stuck == 0);
+    }
+    {
+        Table t;  // report 2135: still in the move it was handed over in, 3 s as before
+        t.SetOn(true, true);
+        Boss copy = KdOwnerAt("Rolling_Start", 3.0f);
+        copy.role = Role::copy;
+        copy.owner = 2;
+        t.Publish({copy});
+        t.Receive(kActor, BossBsa{3, brain, std::nullopt, {}});
+        while (t.Step(g, false, 0, kMain)) {
+            CHECK_FALSE(t.Step(g, true, 0, kMain));
+        }
+        t.Publish({KdOwnerAt("Rolling_Start", 3.0f)});
+        if (t.Step(g, false, 0, kMain)) {
+            taken(t);
+        }
+        CHECK_FALSE(KdFor(t, g, Table::kTakeoverStillSteps - 1, "Rolling_Start", 3.0f));
+        REQUIRE(KdFor(t, g, 3, "Rolling_Start", 3.0f));
+        CHECK(t.Totals().takeover_stuck == 1);
+    }
 }
 
 TEST_CASE("fix-boss-gohma-intro-0151: a boss made ours in its pre-battle wait is never restarted as stuck") {

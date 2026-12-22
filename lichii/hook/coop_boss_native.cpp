@@ -445,12 +445,23 @@ void Table::Publish(const std::vector<Boss>& bosses) {
                 if (e.role == Role::copy && b.role == Role::owner && e.wanted && !OwnTime(e) && e.own_hit_last &&
                     steps_ - *e.own_hit_last <= kHitLateSteps) {
                     MakeLateSince(e, e.own_hit_first.value_or(*e.own_hit_last));
-                    from_hit = true;
-                    e.takeover_plan = TakeoverPlan::hit;
-                    ++counts_.made_ours_late;
-                    Note(b.name + ": made ours " + std::to_string(steps_ - *e.own_hit_last) +
-                         " steps after our own hit or stun on it: " + std::to_string(e.own_late.size()) +
-                         " of its own asks since made late, nothing chosen again (design-enemy-sync phase 6)");
+                    // design-boss-takeover-stuck-0153 P2: with no ask of its own to make late (a guarded or repelled
+                    // hit) nothing of ours ends the old owner's move: a boss is then planned as in any take-over,
+                    // below. As before for a plain enemy, for our finishing hit (life 0: a new choice would break its
+                    // death) and in a stun (row 169: our own interrupt laid it down and asks only at the stun's end).
+                    const bool finished = b.life && *b.life <= 0;
+                    from_hit = !e.own_late.empty() || b.plain || finished ||
+                               coop::protocol::anim::IsStun(b.animation);
+                    const std::string after = b.name + ": made ours " + std::to_string(steps_ - *e.own_hit_last) +
+                                              " steps after our own hit or stun on it: ";
+                    if (from_hit) {
+                        e.takeover_plan = TakeoverPlan::hit;
+                        ++counts_.made_ours_late;
+                        Note(after + std::to_string(e.own_late.size()) +
+                             " of its own asks since made late, nothing chosen again (design-enemy-sync phase 6)");
+                    } else {
+                        Note(after + "it asked nothing since, planned as any take-over");
+                    }
                 }
                 if (b.role == Role::owner && !from_hit) {
                     e.own_late.clear();  // (only a hit's are made as ours: Step's owner part)
@@ -623,6 +634,7 @@ void Table::Publish(const std::vector<Boss>& bosses) {
                 e.still_since = 0;  // (design-boss-owner-model-0144 P1c: its take-over watch starts anew)
                 e.takeover_rechoices = 0;
                 e.takeover_alive = false;
+                e.takeover_left = false;
                 e.copied_move.clear();
                 e.copied_since = 0;
                 e.after_attack_at = 0;  // (fix-twinrova-hostquit-koume-hangs-0144: judged anew per take-over)
@@ -808,6 +820,13 @@ void Table::Publish(const std::vector<Boss>& bosses) {
             if (b.role == Role::owner) {
                 AfterAttackWatch(e, b);  // fix-twinrova-hostquit-koume-hangs-0144 F1 (before the watch: its put ended)
                 Hold(e, b, member_waits(b));
+                if (e.made_ours_at != 0 && !e.takeover_left && !b.animation.empty()) {
+                    if (e.takeover_animation.empty()) {
+                        e.takeover_animation = b.animation;  // (not read at the hand-over: the first one read)
+                    }
+                    // design-boss-takeover-stuck-0153 P3: what it holds from here on it entered as ours (StillWatch).
+                    e.takeover_left = b.animation != e.takeover_animation;
+                }
                 // (fix-twinrova-takeover-wait-idle-0144 R3: a sister whose AI flies while her body holds the animation she
                 // was made ours in is judged by CopiedMoveWatch, whose re-choice puts her after-attack verb in first.)
                 if (takeover_watch_ && !e.rechoose && !(e.copied_fly && e.fly_wait_asked && !e.copied_move.empty())) {
@@ -845,9 +864,8 @@ void Table::Publish(const std::vector<Boss>& bosses) {
         // fix-twinrova-watch-cuts-beam-0144: an attack our game's own AI starts after the take-over is no copied move:
         // the take-over watch judges only the state it was taken over in, so it ends here (a still beam with no hit
         // is a healthy beam: ip18 B:14241 cut Kotake's 'BeamAttack_Loop' 277 frames into a native 296-325 frame beam).
-        if (b.role == Role::owner && b.attacking == true && e.seen_attacking != true && e.made_ours_at != 0 &&
-            steps_ > e.made_ours_at && steps_ - e.made_ours_at <= kTakeoverWatchSteps && !e.takeover_alive &&
-            takeover_watch_ && !b.plain) {
+        if (b.role == Role::owner && b.attacking == true && e.seen_attacking != true && steps_ > e.made_ours_at &&
+            TakeoverWatched(e) && takeover_watch_ && !b.plain) {
             e.takeover_alive = true;
             e.still_since = 0;  // (judged anew by the idle watch only)
             Note(b.name + ": its own AI started an attack as ours " + std::to_string((steps_ - e.made_ours_at) / 60) +
@@ -907,7 +925,8 @@ void Table::Publish(const std::vector<Boss>& bosses) {
 // an attack or reaction; a body stuck in a move its own AI never chose (King Dodongo walking into a wall after a
 // take-over), or an AI that lost its target in a wait (Ganondorf in 'Wait' for minutes with nobody hit, bubba000
 // 12-15: only a ground pound under him woke it), shows as one animation that goes nowhere. Within kTakeoverWatchSteps
-// of a take-over: kTakeoverStillSteps so, at most kMaxTakeoverRechoices per take-over ('take-over stuck: restarted');
+// of a take-over: kTakeoverStillSteps so in the move it was handed over in (kTakeoverEnteredSteps in one it entered
+// as ours, begun in that time), at most kMaxTakeoverRechoices per take-over ('take-over stuck: restarted');
 // else kIdleStillSteps, at most kMaxIdleRechoices per still stretch ('idle: restarted').
 // fix-boss-gohma-intro-0151: never a pre-battle wait (anim::IsPreBattle: Gohma's Pre_Battle_Ceiling_*). It is a move
 // her own AI chose (her root's PreBattle start), held until a Link finds her (row 303); a re-choice there took her out
@@ -964,14 +983,20 @@ std::string Table::TakeoverProof(const Entry& e, const Boss& b, std::uint64_t he
            verb(e.takeover_brain_owner) + ", attacking " + (b.attacking ? (*b.attacking ? "1" : "0") : "?");
 }
 
+bool Table::TakeoverWatched(const Entry& e) const {
+    // fix-twinrova-watch-cuts-beam-0144: an attack of its own AI since the take-over ends it.
+    if (e.made_ours_at == 0 || e.takeover_alive) {
+        return false;
+    }
+    if (steps_ - e.made_ours_at <= kTakeoverWatchSteps) {
+        return true;
+    }
+    // design-boss-takeover-stuck-0153 P3: a hold entered as ours inside the watch is judged to its own end.
+    return e.takeover_left && e.takeover_rechoices < kMaxTakeoverRechoices && e.still_since != 0 &&
+           e.still_since - e.made_ours_at <= kTakeoverWatchSteps;
+}
+
 void Table::StillWatch(Entry& e, const Boss& b, bool member_waits) {
-    // fix-twinrova-watch-cuts-beam-0144: only the state it was taken over in; an attack of its own AI since ends it.
-    const bool takeover =
-        e.made_ours_at != 0 && steps_ - e.made_ours_at <= kTakeoverWatchSteps && !e.takeover_alive;
-    const bool judged = b.position && !e.event_held && !e.dying && !(NotBegun(b.name) && !e.hit) &&
-                        StallJudged(b.animation, b.life) && !coop::protocol::anim::IsStun(b.animation) &&
-                        !coop::protocol::anim::IsPreBattle(b.animation) && !member_waits && (takeover || b.own_attack.value_or(false) || IdleWaitJudged(b.name)) &&
-                        (takeover ? e.takeover_rechoices < kMaxTakeoverRechoices : e.idle_rechoices < kMaxIdleRechoices);
     const auto moved = [&] {
         float d2 = 0.0f;
         for (std::size_t i = 0; i < 3; ++i) {
@@ -982,6 +1007,18 @@ void Table::StillWatch(Entry& e, const Boss& b, bool member_waits) {
     };
     const bool same = e.still_at && b.position && b.animation == e.still_animation && b.life == e.still_life && !moved();
     if (!same) {
+        e.still_since = 0;  // (a new stretch: the one before keeps no watch open, TakeoverWatched)
+    }
+    const bool takeover = TakeoverWatched(e);
+    // design-boss-takeover-stuck-0153 P3: short only for the hold it was handed over in; a state its AI entered as
+    // ours (a knock-down, a wait for its partner) may be meant to last.
+    const std::uint64_t limit =
+        !takeover ? kIdleStillSteps : e.takeover_left ? kTakeoverEnteredSteps : kTakeoverStillSteps;
+    const bool judged = b.position && !e.event_held && !e.dying && !(NotBegun(b.name) && !e.hit) &&
+                        StallJudged(b.animation, b.life) && !coop::protocol::anim::IsStun(b.animation) &&
+                        !coop::protocol::anim::IsPreBattle(b.animation) && !member_waits && (takeover || b.own_attack.value_or(false) || IdleWaitJudged(b.name)) &&
+                        (takeover ? e.takeover_rechoices < kMaxTakeoverRechoices : e.idle_rechoices < kMaxIdleRechoices);
+    if (!same) {
         e.idle_rechoices = 0;  // (it moved, changed its move or was hit: a new stretch)
     }
     if (!judged || e.still_since == 0 || !same) {
@@ -991,7 +1028,7 @@ void Table::StillWatch(Entry& e, const Boss& b, bool member_waits) {
         e.still_life = b.life;
         return;
     }
-    if (steps_ - e.still_since < (takeover ? kTakeoverStillSteps : kIdleStillSteps)) {
+    if (steps_ - e.still_since < limit) {
         return;
     }
     const std::uint64_t held_since = std::exchange(e.still_since, steps_);
@@ -999,7 +1036,7 @@ void Table::StillWatch(Entry& e, const Boss& b, bool member_waits) {
     if (takeover) {
         ++e.takeover_rechoices;
         ++counts_.takeover_stuck;
-        Note(b.name + ": take-over stuck: restarted ('" + b.animation + "' " + std::to_string(kTakeoverStillSteps) +
+        Note(b.name + ": take-over stuck: restarted ('" + b.animation + "' " + std::to_string(limit) +
              " frames in one place with no hit, " + std::to_string((steps_ - e.made_ours_at) / 60) +
              " s after it was made ours" + TakeoverProof(e, b, held_since) + "): its AI chooses again from its root (" +
              std::to_string(e.takeover_rechoices) + " of " + std::to_string(kMaxTakeoverRechoices) + ")");
