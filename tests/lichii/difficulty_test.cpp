@@ -18,6 +18,9 @@
 
 #include "coop/protocol/difficulty.hpp"
 #include "coop_difficulty.h"
+#include "coop_enemy_forms_kinds.h"
+#include "coop_joint_costs.h"
+#include "coop_rogue_waves.h"
 
 using CoopDifficulty::Choice;
 using CoopDifficulty::Preset;
@@ -879,6 +882,75 @@ TEST_CASE("difficulty: an area's cap takes the same enemies in every game, the r
   }
 }
 
+namespace {
+// The joints of an area's placed enemies and of its plan's copies.
+std::pair<unsigned, unsigned> JointsOf(const CoopDifficulty::Area& area, const CoopDifficulty::AreaPlan& plan) {
+  unsigned copies = 0;
+  for (const auto& e : area.enemies) {
+    const auto it = plan.spots.find(e.hash);
+    copies += it == plan.spots.end() ? 0 : static_cast<unsigned>(it->second.size()) * CoopJoints::JointCost(e.name);
+  }
+  return {CoopDifficulty::PlacedJoints(area), copies};
+}
+}  // namespace
+
+TEST_CASE("difficulty: no area's extras pass the physics joint budget, at any count") {
+  const auto areas = CoopDifficulty::Areas();
+  REQUIRE(areas.size() > 50);
+  unsigned most = 0;
+  for (const auto& area : areas) {
+    for (const std::uint16_t count : {101, 150, 200, 250, 300}) {
+      const auto plan = CoopDifficulty::PlanArea(area, count, nullptr, CoopDifficulty::Extras::kMost);
+      const auto [placed, copies] = JointsOf(area, plan);
+      CAPTURE(std::string(area.name));
+      CAPTURE(count);
+      CHECK(placed <= CoopJoints::kJointBudget);  // the game's own are inside it everywhere
+      CHECK(placed + copies <= CoopJoints::kJointBudget);
+      most = std::max(most, placed + copies);
+    }
+  }
+  // The floor markers of today's table keep every plan far under it (the most: adult Hyrule Field's own 1445), so the
+  // budget takes no copy away anywhere; more markers one day would meet it here, not in the game.
+  CHECK(most < CoopJoints::kJointBudget - 2 * 117);
+  CHECK_FALSE(CoopDifficulty::AreaNamed("NoSuchScene").has_value());
+}
+
+TEST_CASE("difficulty: an enemy past the joint budget gets its weight, a lighter one after it its copies") {
+  World w;
+  World::Data& d = w.Add("Heavy");
+  for (std::uint64_t i = 0; i < 31; ++i) {  // 31 x 78 = 2418 placed: room for 82
+    d.enemies.push_back({0x10e0'0000'1000ULL + i, "Enemy_Dekubaba", {20.0f * static_cast<float>(i), 0.0f, 0.0f}});
+    d.ground.push_back({20.0f * static_cast<float>(i) + 4.0f, 0.0f, 0.0f});
+  }
+  d.enemies.push_back({0x10e0'0000'2000ULL, "Enemy_Keese", {0.0f, 0.0f, 100.0f}});  // 19: 2437 placed
+  d.ground.push_back({4.0f, 0.0f, 100.0f});
+  const auto area = w.Lookup()(0x10e0'0000'2000ULL);
+  REQUIRE(area.has_value());
+  const auto plan = CoopDifficulty::PlanArea(*area, 200, nullptr, 64);
+  CHECK(plan.no_spot.size() == 31);
+  CHECK(plan.spots.size() == 1);
+  CHECK(plan.spots.contains(0x10e0'0000'2000ULL));
+}
+
+TEST_CASE("difficulty: every enemy kind co-op can add has its physics joints in the table") {
+  CHECK(CoopJoints::JointCost("Enemy_DeadHand") == 117);
+  CHECK(CoopJoints::JointCost("Enemy_Dekubaba") == 78);
+  CHECK(CoopJoints::JointCost("Obj_Pot") == 0);
+  CHECK(std::is_sorted(std::begin(CoopJoints::kJointRows), std::end(CoopJoints::kJointRows),
+                       [](const auto& a, const auto& b) { return a.actor < b.actor; }));
+  std::set<std::string_view> names;
+  for (const auto& area : CoopDifficulty::Areas()) {
+    for (const auto& e : area.enemies) names.insert(e.name);
+  }
+  for (const auto& k : CoopRogueWaves::kKinds) names.insert(k.actor);
+  for (const auto& b : CoopRogueWaves::kBossKinds) names.insert(b.kind.actor);
+  for (const auto& f : CoopEnemyForms::kKinds) names.insert(f.enemy);
+  for (const std::string_view n : names) {
+    // Fails for a new kind: give it a row in tools/puppet_pack/joint_costs.tsv (0 for a body with no ragdoll).
+    CHECK_MESSAGE(CoopJoints::FindJointCost(n).has_value(), std::string(n));
+  }
+}
+
 TEST_CASE("difficulty: water enemies get their weight, never a land spot") {
   using CoopDifficulty::Treatment;
   for (const char* water : {"Enemy_Stinger", "Enemy_Stinger_UnderWater", "Enemy_ShellBlade", "Enemy_Octorok"}) {
@@ -937,7 +1009,7 @@ TEST_CASE("difficulty: every game plans the same extras whatever it has loaded a
 TEST_CASE("difficulty: a scene visit's extras are planned once, bound to their actors, and forgotten after it") {
   World w;
   const World::Data& keese = w.Grid("Dungeon", "Enemy_Keese", 0x5a17c0de00000001ULL, 4);
-  const World::Data& octoroks = w.Grid("Dungeon2", "Enemy_Tektite_Red", 0x0c70'0000'0000ULL, 100);
+  const World::Data& octoroks = w.Grid("Dungeon2", "Enemy_Tektite_Red", 0x0c70'0000'0000ULL, 60);
   CoopDifficulty::Extras x(w.Lookup());
   const auto walk = Walk(keese);
   CHECK(x.Plan("Dungeon", walk, 100, false, 0) == 0);  // the game as it is
