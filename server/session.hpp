@@ -2425,6 +2425,7 @@ class Session {
     std::string nickname{};
     std::optional<protocol::PlayerKey> player_key{};
     std::optional<std::uint32_t> address{};
+    std::string source{};   // as Connection's
   };
   // The seat kept for this joiner, taken out of its record; 0: none.
   std::uint8_t take_seat(const Connection& c, const std::string& nickname,
@@ -2448,6 +2449,10 @@ class Session {
   void resync_rejoiner(ConnectionId id, Connection& c, std::uint64_t away_since, std::uint32_t acked);
   void forget_old_password(const protocol::RejoinTokenBytes& token);
   void keep_old_password(const protocol::RejoinTokenBytes& token, const std::string& password);
+  // `c` left or was kicked: what it left behind at an earlier drop (it came back without that token) is no way back with
+  // an old password either. Known by its player key, or by address and name; for a kick by the address alone (a new name
+  // and key cost nothing), so someone else who dropped from there needs the new password too.
+  void forget_dropped_passwords(const Connection& c, bool kicked);
   void note_got_in(Connection& c);  // its PING or PONG came: with both, the token it showed is spent
   static constexpr std::size_t kMaxWrongGuessAddresses = 4096;
   // Counts a wrong proof from `address`; blocks it at the limit.
