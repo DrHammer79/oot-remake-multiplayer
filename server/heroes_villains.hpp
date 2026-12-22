@@ -18,6 +18,10 @@
 
 namespace coop::server {
 
+// What proves that a joining player is one who left: the Session's (its player key, its rejoin token), never a name.
+// Empty: nothing does.
+using HvWho = std::vector<std::string>;
+
 struct HvOut {
   std::uint8_t to = 0;  // 0: every player
   protocol::Message message;
@@ -97,8 +101,10 @@ class HeroesVillains {
   // The host's MOD_SETTINGS. Off: every Villain a Hero, every possession released, the round over. On: staged (everyone
   // a Hero, the sides open); it is in force only after start().
   HvResult set_settings(const protocol::HvSettings& s, std::uint64_t now_us);
-  HvResult join(std::uint8_t player, std::uint64_t now_us);  // a Hero; SIDE_STATE and ROUND_STATE to it
-  HvResult leave(std::uint8_t player, std::uint64_t now_us);
+  // A Hero; a Villain who left the running match (leave() with the same `who`) is a Villain again, with the lives,
+  // cooldown and Malice it left with. SIDE_STATE and ROUND_STATE to all.
+  HvResult join(std::uint8_t player, std::uint64_t now_us, const HvWho& who = {});
+  HvResult leave(std::uint8_t player, std::uint64_t now_us, const HvWho& who = {});
   HvResult pick(std::uint8_t player, std::uint8_t side, std::uint64_t now_us);  // SIDE_PICK
   // SIDE_SET, the host's (the session checks that): only while the host assigns; past the Villain number and in a
   // running round too. A downed Hero switches once up.
@@ -164,6 +170,15 @@ class HeroesVillains {
     std::uint8_t taken_out = 0;
   };
 
+  // A Villain who left while the mode is in force; forgotten once it is not, and at most kMaxGone (the oldest go first).
+  struct Gone {
+    HvWho who;
+    Player player;
+    std::uint64_t order = 0;  // order_ when it left
+  };
+  static constexpr std::size_t kMaxGone = 64;
+  std::optional<Gone> take_gone(const HvWho& who);
+
   protocol::SideState side_state() const;
   protocol::RoundState round_state(std::uint64_t now_us) const;
   void tell_sides(HvResult& r) const;
@@ -197,6 +212,7 @@ class HeroesVillains {
   std::string place_;  // the started setup's place (place())
   protocol::HvSettings round_settings_;  // frozen at a round's start
   std::map<std::uint8_t, Player> players_;
+  std::vector<Gone> gone_;
   std::uint64_t order_ = 0;
   protocol::RoundPhase phase_ = protocol::RoundPhase::none;
   protocol::RoundWinner winner_ = protocol::RoundWinner::none;
