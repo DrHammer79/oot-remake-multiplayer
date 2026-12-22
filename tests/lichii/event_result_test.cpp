@@ -220,6 +220,39 @@ TEST_CASE("event result: the hold: a result guard waits until our result is set 
     CHECK_FALSE(h.Waits(cleared));  // only in its scene
 }
 
+TEST_CASE("event result: fix-forest-0013: a marked event's played mark is what its own asker sets") {
+    const std::string kPuzzle = "Dm_ForestTemple_0014";
+    const std::string kUnlock = "IceCavern_Room06_SilverToken_Unlock";
+    const auto solved = coop::protocol::flag_hash("ForestTemple_AmyPuzzleBoxCleard");
+    const auto unlocked = coop::protocol::flag_hash("IceCavern_Room06_Unlocked");
+    CHECK(CoopEventResult::PlayedFlag(kPuzzle) == "ForestTemple_AmyPuzzleBoxCleard");
+    CHECK(CoopEventResult::PlayedHash(kPuzzle) == solved);
+    CHECK(CoopEventResult::PlayedHash(kUnlock) == unlocked);
+    CHECK(CoopEventResult::PlayedFlag(kLadder) == "HavePlayedEvent." + kLadder);
+    CHECK(CoopEventResult::MarkerOf(kLadder) == nullptr);
+    REQUIRE(CoopEventResult::MarkerOf(kPuzzle) != nullptr);
+    CHECK(CoopEventResult::MarkerOf(kPuzzle)->writer == "Dm_ForestTemple_0013");
+
+    // Our result set: the mark lands, not the other scene's flag (which is not held at all).
+    const auto none = [](const std::string&) { return false; };
+    auto h = CoopEventResult::HoldFor("ForestTemple", {kPuzzle}, none);
+    CHECK(h.Releases(solved));
+    CHECK_FALSE(h.Releases(coop::protocol::flag_hash("HavePlayedEvent." + kPuzzle)));
+    h = CoopEventResult::HoldFor("IceCavern", {}, none);
+    CHECK(h.Waits(unlocked));  // the mark is its result guard too: one hold, one release
+    h = CoopEventResult::HoldFor("IceCavern", {kUnlock}, none);
+    CHECK(h.Releases(unlocked));
+    CHECK_FALSE(h.Waits(unlocked));
+
+    // The box puzzle's corner keeper waits while the puzzle is not SOLVED in our game (the hook's played() reads the
+    // mark), not only until the painting scene set it up: another game's pushes alone never complete ours.
+    CHECK_FALSE(CoopEventResult::FollowKeepers("ForestTemple", none).empty());
+    const auto before = CoopEventResult::FollowKeepers("ForestTemple", none).size();
+    const auto after =
+        CoopEventResult::FollowKeepers("ForestTemple", [&](const std::string& e) { return e == kPuzzle; }).size();
+    CHECK(after + 1 == before);
+}
+
 TEST_CASE("event result: the eye switch path's guards wait only for a class-asker event") {
     const auto none = [](const std::string&) { return false; };
     // GTG room 03's step switch (the trigger reads it negated): its shutter event hangs on our asker.

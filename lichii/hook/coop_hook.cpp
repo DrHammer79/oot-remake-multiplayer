@@ -1630,7 +1630,7 @@ public:
             if (live_events_ && !hold_scene_.empty()) {
                 const std::function<bool(const std::string&)> played = [&memory](const std::string& n) {
                     return coop::host::GameFlags(*memory)
-                        .get_bool(coop::host::flag_hash("HavePlayedEvent." + n))
+                        .get_bool(CoopEventResult::PlayedHash(n))
                         .value_or(false);
                 };
                 // Our game's value of a placement key (a silver rupee token: the counter's largest missing one waits).
@@ -1922,7 +1922,7 @@ public:
                     continue;
                 }
                 if (e.scene == hold_scene_ &&
-                    CoopDungeon::HeldIn(coop::host::flag_hash("HavePlayedEvent." + e.name))) {
+                    CoopDungeon::HeldIn(CoopEventResult::PlayedHash(e.name))) {
                     LOG_INFO(Core, "coop: dungeon: player {} started the event {} in this scene", e.player_number,
                              e.name);
                     live_decider_.Started(e.name, e.scene);
@@ -1936,7 +1936,7 @@ public:
                 // basement water, the torch room) would only add a cutscene.
                 std::vector<std::string_view> names;
                 for (const std::string_view e : CoopLiveEvents::EventsIn(hold_scene_)) {
-                    if (CoopDungeon::HeldIn(coop::host::flag_hash("HavePlayedEvent." + std::string(e)))) {
+                    if (CoopDungeon::HeldIn(CoopEventResult::PlayedHash(e))) {
                         names.push_back(e);
                     }
                 }
@@ -2039,7 +2039,7 @@ public:
             live_requester_.Expire(view.scene.value_or(std::string()), CoopEvery::NowUs(),
                                    [&](const std::string& n) {
                                        return coop::host::GameFlags(*memory)
-                                           .get_bool(coop::host::flag_hash("HavePlayedEvent." + n))
+                                           .get_bool(CoopEventResult::PlayedHash(n))
                                            .value_or(false);
                                    },
                                    [&](int room) { return OurLinkAwayFrom(view, room); });
@@ -2050,7 +2050,7 @@ public:
             if (memory) {
                 played = [&](const std::string& n) {
                     return coop::host::GameFlags(*memory)
-                        .get_bool(coop::host::flag_hash("HavePlayedEvent." + n))
+                        .get_bool(CoopEventResult::PlayedHash(n))
                         .value_or(false);
                 };
             }
