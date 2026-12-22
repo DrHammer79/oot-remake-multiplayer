@@ -2664,6 +2664,12 @@ TEST_CASE("design-final-intro-late-0153: Ganon's appear is each game's own: know
     out = far.Tick(At(kInRoom, 3, false, "Kakariko"), {}, 1'000'000);
     CHECK(out.chat.size() == 1);
     CHECK_FALSE(out.play);
+    // ... and it does not use up the line of his death.
+    far.Receive(Scene(1, kGanon, proto::BossSceneKind::outro_start, kFieldRing, kField));
+    out = far.Tick(At(kInRoom, 3, false, "Kakariko"), {}, 2'000'000);
+    REQUIRE(out.chat.size() == 1);
+    CHECK(out.chat[0].text == "beat Ganon");
+    CHECK_FALSE(out.play);
 }
 
 TEST_CASE("design-final-intro-late-0153: late after the sword moment: the sword scene right after our own intro") {
@@ -2756,6 +2762,22 @@ TEST_CASE("design-final-intro-late-0153: who answers a late intro: only a game w
         REQUIRE(told_c.size() == 1);
         Hear(c, OnField(3, Half::first, true), told_c, 141'500'000);
         CHECK(SwordAsks(c, OnField(3, Half::first), 150'000'000, 170'000'000).empty());
+    }
+    SUBCASE("a party wipe, one still on the Game Over screen: its second half stands behind it, but it tells no stage") {
+        Director a, b, c;
+        PartyInSecondHalf(a, 1);
+        PartyInSecondHalf(b, 2);
+        const auto start = PlayAppear(a, 1, 100'000'000);  // A pressed Try Again first
+        Local dead = OnField(2, Half::second, true);
+        dead.link_dead = true;
+        const auto told = Hear(b, dead, start, 100'300'000);
+        REQUIRE(told.size() == 1);
+        CHECK(told[0].boss == kGanon);
+        Hear(a, OnField(1, Half::first, true), told, 100'500'000);
+        CHECK(SwordAsks(a, OnField(1, Half::first), 110'000'000, 140'000'000).empty());
+        // One player still up in the second half: that game answers.
+        PartyInSecondHalf(c, 3);
+        CHECK(Hear(c, OnField(3, Half::second), start, 100'300'000).size() == 2);
     }
     SUBCASE("a game that lost what it knew (a reconnect) still answers: its second half stands") {
         Director a, b;

@@ -152,6 +152,8 @@ struct Local {
     // (CoopObjects::LastBossOnWalk). Read where the scene's boss has one; nothing elsewhere. boss_made is there
     // "his first half stands, the later one does not".
     std::optional<bool> boss_later;
+    // ... and whether our Link is dead (his life last read at 0: a Game Over), so that half is no fight of ours any more.
+    bool link_dead = false;
     // design-boss-door-entry-0142: whether the room's boss door actor is on our actor list (found by its place;
     // nothing: not read yet). A door entry is asked only at a door that is there.
     std::optional<bool> boss_door;
