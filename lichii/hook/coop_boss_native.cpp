@@ -752,7 +752,7 @@ void Table::Publish(const std::vector<Boss>& bosses) {
             Note(b.name + ": a copy mirrors its own Link (mirror per game)");
         }
         // design-150-darklink-mirror-0141 phase 2: our unfit Link's own Dark Link (the body only: its parts follow it).
-        if (mirror && b.role == Role::copy && b.name == CoopBossMirror::kBoss) {
+        if (mirror && b.role == Role::copy && CoopEnemyBase::Of(b.name) == CoopBossMirror::kBoss) {
             for (std::string& line : e.unfit.Step(our_unfit_, b.attacking, unfit_gate_)) {
                 Note(std::move(line));
             }
