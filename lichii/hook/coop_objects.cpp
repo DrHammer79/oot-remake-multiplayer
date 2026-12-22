@@ -68,7 +68,8 @@
 #include "coop_event_result.h"
 #include "coop_cheat_items.h"
 #include "coop_colors.h"
-#include "coop_status.h"  // design-enemy-status-looks P0
+#include "coop_status.h"
+#include "coop_stun_start.h"  // fix-boss-guest-stun-0152  // design-enemy-status-looks P0
 #include "coop_flags.h"
 #include "coop_hold.h"
 #include "coop_horse_guard.h"
@@ -1489,6 +1490,10 @@ public:
                     for (const auto& line : CoopStatus::TheSelfStarts().Run(guest, body)) {
                         LOG_INFO(Core, "coop: objects: {}", line);
                     }
+                }
+                // fix-boss-guest-stun-0152: another player's item stun on ours starts the item's own condition.
+                for (const auto& line : CoopStunStart::TheStarts().Run(guest, SteadyMs(), alive)) {
+                    LOG_INFO(Core, "coop: objects: {}", line);
                 }
                 stun_looks_.Show(guest, stun_wants_, alive);
                 hurt_looks_.Show(guest, hurt_wants_, alive);  // row 349: the owner's hit flash
@@ -8279,6 +8284,7 @@ private:
         ReaderGuest guest(r);
         s.hit_ours = CoopProjectiles::HitIsOurs(attacker, our_link_, CoopProjectiles::TheOwnShots(), CoopEvery::NowUs(),
                                                 SlotZeroPiece(guest, our_link_));
+        s.stun_cause = StunCauseOf(attacker, *s.hit_ours, s.hit_record);
         // design-form-attack A1 step 4d (appendix D2, gate F2): a hit whose attacker is our form is our hit, as the
         // sword's (kill credit, the copy's drop beside another player's blast, a zero-damage hit replayed).
         if (!*s.hit_ours && IsOurForm(guest, attacker)) {
@@ -8291,6 +8297,24 @@ private:
             }
         }
         return *life;
+    }
+    // fix-boss-guest-stun-0152: the item of our own hit (a DamageCause; 0: not known): the shot or blast it names, else
+    // the boomerang's and the nut's kind words; our Link named: his newest arrow (its element), or the hookshot out now.
+    static std::uint8_t StunCauseOf(u64 attacker, bool ours, const std::optional<coop::protocol::HitRecord>& record) {
+        if (!ours) return 0;
+        const std::uint64_t now_us = CoopEvery::NowUs();
+        const auto& shots = CoopProjectiles::TheOwnShots();
+        if (const auto shot = shots.Find(attacker, now_us); shot && shot->cause != 0) return shot->cause;
+        if (!record) return 0;
+        if (const std::uint8_t cause = CoopStunStart::CauseOfRecord(*record); cause != 0) return cause;
+        const std::uint32_t strength = (*record)[CoopHitReplay::kRecStrength];
+        if (const auto word = CoopRogueItems::ShotCauseOfWord(strength)) {
+            const auto shot = shots.NewestIn(CoopRogueItems::CauseMaskOf(*word), now_us);
+            return shot && shot->cause != 0 ? shot->cause : *word;
+        }
+        constexpr auto kHook = static_cast<std::uint8_t>(coop::protocol::DamageCause::hookshot);
+        const bool blade = (strength & 0xff) == CoopRogueItems::kStrikeBlade;
+        return !blade && shots.NewestOf(kHook, now_us, CoopPvpNative::kHookOutUs) ? kHook : std::uint8_t{0};
     }
     // The incoming hit record its Life component holds (+0x240, 38 words), with the attacker pointer and the
     // present flag cleared: those are this game's own, the receiver puts its own in (CoopHitReplay::Write).
@@ -10204,6 +10228,18 @@ private:
                 h.from = *w.from;
             }
             TheMover().AddHit(h);
+            // fix-boss-guest-stun-0152: the stun's own trigger, which the record does not bring.
+            if (w.condition) {
+                CoopStunStart::TheStarts().Ask(
+                    w.address, *w.condition,
+                    "P" + std::to_string(w.hitter) + "'s stun on our " + std::string(NameOf(w.address)), CoopDifficulty::SteadyMs());
+            }
+            if (w.eaten_bomb) {
+                LOG_INFO(Core, "coop: objects: boss stun: P{}'s bomb swallowed by our '{}': {}", w.hitter,
+                         NameOf(w.address),
+                         CoopBrainState::TheTable().ForceSwallow(w.address) ? "his own flag asked of the game"
+                                                                          : "not on our boss brain list, not set");
+            }
             return;  // the game takes the life; after 400 ms the rest goes to its Life step (Sync)
         }
         case LifeRoute::step: {
