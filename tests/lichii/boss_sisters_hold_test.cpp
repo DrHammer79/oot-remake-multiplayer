@@ -33,25 +33,25 @@ struct Fight {
 };
 }  // namespace
 
-TEST_CASE("sisters: the first falls once half have sent a beam back, the last once everyone has") {
+TEST_CASE("sisters: each falls once half have sent a beam back, the count starts again for the last") {
     Fight f;
     f.See();
     for (int i = 0; i < 5; ++i) f.Beam(0, 1);  // one player alone
     CHECK(f.life[0] == 1);
-    f.Beam(1, 2);  // a beam at the other sister counts for both
+    f.Beam(1, 2);  // a beam at the other sister counts too
     f.Beam(0, 1);
     CHECK(f.life[0] <= 0);
+    f.hold.Hit(kName[0], 4, true, f.now);  // a late beam at the fallen one
     for (int i = 0; i < 5; ++i) f.Beam(1, 2);
     CHECK(f.life[1] == 1);
     REQUIRE(f.hold.Out(kName[1]));
-    CHECK(f.hold.Out(kName[1])->flags == (BossGroup::kLast | BossGroup::kTurns));
-    CHECK(f.hold.Out(kName[1])->done == 0x0003);
-    f.Beam(1, 3);  // (at 1 life the beam takes nothing and counts all the same)
+    CHECK(f.hold.Out(kName[1])->opening == 2);
+    CHECK(f.hold.Out(kName[1])->flags == BossGroup::kTurns);
+    CHECK(f.hold.Out(kName[1])->done == 0x0002);
     f.hold.Hit(kName[1], 4, false, f.now + 5'000);  // an arrow: no beam was cut
-    f.Beam(1, 1);
-    CHECK(f.life[1] == 1);
-    f.Beam(1, 4);
-    CHECK((f.hold.Out(kName[1])->flags & BossGroup::kTurns) == 0);
+    CHECK(f.hold.Out(kName[1])->done == 0x0002);
+    f.Beam(1, 3);  // (at 1 life the beam takes nothing and counts all the same: she falls to the next)
+    CHECK(f.hold.Out(kName[1])->flags == 0);
     f.Beam(1, 1);
     CHECK(f.life[1] <= 0);
 }
@@ -72,17 +72,19 @@ TEST_CASE("sisters: alone or with the option off nothing is held") {
     CHECK(off.hold.TakeLines().empty());
 }
 
-TEST_CASE("sisters: who leaves is not waited for, an idle player only so long") {
+TEST_CASE("sisters: an idle player is waited for, one who left is not") {
     Fight f;
-    f.life[0] = 0;  // the last one
+    f.life[0] = 0;  // the last one, 2 of 3
     f.up = 0x0007;
     f.See();
     f.life[1] = 1;
     f.Beam(1, 1);
-    f.Beam(1, 2);
     CHECK(f.life[1] == 1);
-    SUBCASE("player 3 leaves") { f.up = 0x0003; }
-    SUBCASE("player 3 never does it") { f.now += CoopBossSistersHold::kIdleMs; }
+    f.now += 600'000;  // player 3 stands idle for ten minutes
+    f.See();
+    f.Beam(1, 1);
+    CHECK(f.life[1] == 1);
+    f.up = 0x0003;  // the host kicks player 3
     f.See();
     f.Beam(1, 1);
     CHECK(f.life[1] <= 0);
@@ -112,16 +114,17 @@ TEST_CASE("sisters: a new owner and a joiner go on with the count, a new fight s
     CHECK(next.hold.Out(kName[0])->done == 0);
 }
 
-TEST_CASE("sisters: who joins after the first fell waits for everyone too") {
+TEST_CASE("sisters: who joins after the first fell goes on with the last one") {
     Fight f;
     f.ours = false;
     f.now += 100;
     BossGroup in;
-    in.flags = BossGroup::kLast | BossGroup::kTurns;
-    in.done = 0x0003;
+    in.flags = BossGroup::kTurns;
+    in.opening = 2;
+    in.done = 0x0002;
     f.hold.See(kName[1], {f.actor[1], 12, 12, false, true, f.up}, f.now);
     f.hold.In(kName[1], in);
     f.hold.See(kName[1], {f.actor[1], 12, 12, true, true, f.up}, f.now);  // now ours
-    CHECK(f.hold.Out(kName[1])->done == 0x0003);
+    CHECK(f.hold.Out(kName[1])->done == 0x0002);
     CHECK(f.hold.Step(f.actor[1], 12, 12, f.now) == 11);
 }
