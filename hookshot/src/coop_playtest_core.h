@@ -233,7 +233,7 @@ std::string EnumHashRefusal(const EnumValues& known, std::string_view name, std:
 // value is a number. Empty: it can. The write itself only logs "unknown", and the reply said done.
 std::string FlagSetRefusal(std::string_view name, std::string_view kind, bool number);
 
-// The commands that change the game and reach the wire: act, warp, flag and give. state, dump, shot, input, step, pause,
+// The commands that change the game and reach the wire: act, warp, flag, give and to_title. state, dump, shot, input, step, pause,
 // resume and flag_read are not gated (flag_read writes nothing; it exists only where the bridge does: a play-test build
 // with LICHII_COOP_PLAYTEST_PORT set).
 bool GatedCommand(std::string_view cmd);

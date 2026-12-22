@@ -225,6 +225,9 @@ struct Options {
 std::string WithLaunchSwitches(
     std::string_view options_ini, const std::function<std::optional<std::string>(const std::string&)>& launched);
 
+// The switches (Options::Environment names) that differ between what the menu showed and what it saves.
+std::vector<std::string> ChangedSwitches(const Options& shown, const Options& saved);
+
 // The join password Host makes when the host gives none (no server_password) is kept with the room name it was made for,
 // so a friend's Join again still works after the host starts again: coop-options.ini kept_password and
 // kept_password_room (Host.bat keeps the same two lines, kit-paths.ps1).

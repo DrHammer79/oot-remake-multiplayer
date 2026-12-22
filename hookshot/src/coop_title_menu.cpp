@@ -776,6 +776,16 @@ std::string WithLaunchSwitches(
     return o;
 }
 
+std::vector<std::string> ChangedSwitches(const Options& shown, const Options& saved) {
+    const auto was = shown.Environment();
+    const auto now = saved.Environment();
+    std::vector<std::string> out;
+    for (std::size_t i = 0; i < now.size(); ++i) {
+        if (was[i].second != now[i].second) out.push_back(now[i].first);
+    }
+    return out;
+}
+
 std::string Options::VoiceMode() const { return voice_ptt ? "ptt" : "open"; }
 
 std::string CoopIniFor(std::string_view coop_ini, std::string_view server, std::string_view name,

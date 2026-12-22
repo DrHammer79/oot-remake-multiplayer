@@ -31,6 +31,7 @@
 #include "coop_difficulty.h"
 #include "coop_gold_mode.h"
 #include "coop_race_mode.h"
+#include "coop_start_env.h"
 #include "coop_hv_mode.h"
 #include "coop_hv_place_game.h"
 #include "coop_hv_setup_game.h"
@@ -1432,6 +1433,12 @@ void Save() {
     }
     if (kit) {
         ok = CoopTitle::WriteKitOptions(options, &failed) && ok;
+    }
+    // A changed row is the player's now: the launcher's value no longer goes over the file's when the menu reads it.
+    if (ok) {
+        for (const auto& key : CoopTitleMenu::ChangedSwitches(g_menu.shown(), g_menu.options())) {
+            CoopStartEnv::TheOwn().Take(key);
+        }
     }
     const bool live = g_coop_on || g_doing == "hosting" || g_doing == "joined";
     if (!live) {

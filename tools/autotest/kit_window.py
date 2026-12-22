@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """`screenshot` with `window`: the game's window as the screen shows it, Longshot's overlays (its menu, co-op's pages,
 name tags) included. The game's own shot is taken before those are drawn. Only the game's client area is copied, and
-only while nine points of it are its own window, so another program's window never ends up in the picture. Windows."""
+only while nine points of it are its own window, so another program's window over the game is not copied (a small one between the points still could be). Windows."""
 import ctypes
 import os
 import sys
