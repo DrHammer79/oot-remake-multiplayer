@@ -1223,7 +1223,7 @@ void Menu::HvLines(std::vector<Line>& out, bool guest) const {
                    "At a round's end, who banished Villains and who was taken out.");
         }
         toggle("Banners and fanfares", s.fanfare, Act::kHvFanfare,
-               "The game's own banner and sound for a banish and for a win.");
+               "Open world: a banner when the Heroes or the Villains win. Off: only in the chat's history.");
         return;
     }
     if (page == 4) {   // what the sides can do to, and see of, each other
