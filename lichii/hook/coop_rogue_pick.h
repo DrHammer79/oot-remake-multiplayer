@@ -51,6 +51,14 @@ struct Pick {
     std::vector<std::string> abouts{};   // one per offer: what it does (the card's line), "" none
 };
 
+// owner-trial-pick-while-downed-0152: the pad as the player holds it, before down but not out took anything off it
+// (coop_dbno.h DownedPad / SpectatorPad keep A, B, X and the D-pad from the game and slow the stick). An open pick is
+// turned, taken, skipped and rolled again from this read; what the pick passes on is always the game's read.
+struct Raw {
+    std::uint64_t buttons = 0;
+    std::int32_t stick_x = 0;
+};
+
 struct Chosen {
     int level = 0;
     int index = kNone;
@@ -121,15 +129,18 @@ public:
     }
 
     // The pad before the game gets it: returns the buttons the game gets (stick zeroed while held); a pick by A.
+    // `raw`: the player's own read when `buttons` / `stick` were cut down before (Raw); none: they are his own. It is
+    // followed with no pick open too, so an A held (the give up) as the pick opens is no new press for it.
     std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4], std::uint64_t now_ms,
-                        std::optional<Chosen>& chosen) {
-        const std::uint64_t pressed = buttons & ~last_;
-        last_ = buttons;
+                        std::optional<Chosen>& chosen, const std::optional<Raw>& raw = std::nullopt) {
+        const std::uint64_t down = raw ? raw->buttons : buttons;
+        const std::uint64_t pressed = down & ~last_;
+        last_ = down;
         const int was_dir = stick_dir_;   // (followed open or not: a stick already pushed as it opens is no step)
-        stick_dir_ = StickDir(stick_dir_, stick[0]);
+        stick_dir_ = StickDir(stick_dir_, raw ? raw->stick_x : stick[0]);
         const int stick_step = stick_dir_ != was_dir ? stick_dir_ : 0;
         if (!open_) {
-            held_after_ &= buttons;             // (let go: no longer held)
+            held_after_ &= down;                // (let go: no longer held)
             return buttons & ~held_after_;
         }
         for (int i = 0; i < 4; ++i) stick[i] = 0;
@@ -144,7 +155,7 @@ public:
             --rerolls_left_;
             reroll_asked_ = static_cast<std::uint32_t>(kRerolls - rerolls_left_);
         }
-        if (!open_) held_after_ = buttons;     // (closed now: hold what is down until let go)
+        if (!open_) held_after_ = down;        // (closed now: hold what is down until let go)
         return 0;
     }
 

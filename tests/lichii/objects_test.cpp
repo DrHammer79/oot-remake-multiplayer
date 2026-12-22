@@ -12645,7 +12645,10 @@ TEST_CASE("objects: a late boss sample does not bring back older shots or orders
     s.state.life = proto::ObjectLife{4, 12};
     s.state.shots = two;
     s.state.orders = proto::BossOrders{2, {{2, 7, {}}}};
+    const proto::BossLookIk look{{{0x1234, 0, 0, {1.0f, 2.0f, 3.0f}, {}, 0, true, 1}}};
+    s.state.look_ik = look;  // fix-twinrova-beam (component 45)
     take(1100);
+    CHECK(copy.BossLookIn(0x200) == look);
     REQUIRE(copy.BossVerbsIn().size() == 1);
     CHECK(owner_life() == "4");
     REQUIRE(copy.BrainStateIn().size() == 1);
@@ -12666,8 +12669,10 @@ TEST_CASE("objects: a late boss sample does not bring back older shots or orders
     CHECK(copy.BossOrdersIn()[0].second.seq == 2);
     s.state.shots.reset();
     s.state.orders.reset();
+    s.state.look_ik.reset();
     take(1060);
     CHECK(shots() == two);
+    CHECK(copy.BossLookIn(0x200) == look);  // (late: changes nothing)
     // The same time again (a sample that came twice) and a newer one are taken.
     s.state.shots = two;
     take(1100);
@@ -12675,6 +12680,7 @@ TEST_CASE("objects: a late boss sample does not bring back older shots or orders
     s.state.shots = proto::BossShots{2, {}};
     take(1150);
     CHECK(shots().recent.empty());
+    CHECK_FALSE(copy.BossLookIn(0x200));  // (a newer sample without it: the owner's component is off, ours lets go)
     // A late list does not fill the empty one.
     s.state.shots = two;
     take(1140);

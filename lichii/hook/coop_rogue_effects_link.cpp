@@ -99,7 +99,8 @@ Mods Loadout::mods() const {
             m.might_pct = ra::At(r, r.pct, o.level);
         } else if (r.id == "fortitude") {
             m.fortitude_pct = ra::At(r, r.amount, o.level);
-        } else if (r.id == "haste" || r.id == "blazing_stride") {  // (the combo keeps the timers of the haste it replaced)
+        } else if (r.id == "haste" || r.id == "blazing_stride" || r.id == "chu_stampede") {
+            // (a combo keeps the timers of the haste it replaced)
             m.haste_permille = ra::At(r, r.amount, o.level);
         } else if (r.id == "bloom") {
             m.bloom_extra = ra::At(r, r.count, o.level);
@@ -177,7 +178,8 @@ Orders Loadout::Step(std::uint64_t now_ms, const Hold& hold, const std::optional
         return out;  // (a held wave's gift waits; a Heart Vessel never fills a downed Link)
     }
     // Heart Vessel: what is in force follows the level (filled on the pick), and goes when the row goes.
-    if (v && m.vessel_quarters != vessel_target_) {
+    // (more hearts wait while down but not out holds our Link: it puts his life back; hearts taken back do not wait)
+    if (v && m.vessel_quarters != vessel_target_ && !(hold.no_hearts && m.vessel_quarters > vessel_target_)) {
         if (m.vessel_quarters > vessel_target_) {
             const std::int32_t add = std::clamp(m.vessel_quarters - vessel_target_, 0, kMostQuarters - v->max);
             v->max += add;

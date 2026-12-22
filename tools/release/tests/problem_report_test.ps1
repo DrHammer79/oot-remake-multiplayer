@@ -228,6 +228,10 @@ Check (Test-ProblemLine '[hos host] coop: labels: label_set refused: a slot is 0
 Check (-not (Test-ProblemLine '[hos host] coop: bosses: a boss copy''s CCT move state has one writer, its owner (wrap 63, patch 0102 / patches-v4 0093): its own asks refused')) 'cct writer: the gate on is routine'
 Check (-not $script:ProblemRoutineRx.IsMatch('[hos host] coop: bosses: a boss copy''s CCT move state wrapped, off by LICHII_COOP_CCT_GATE: its own asks run')) 'cct writer: the routine rule leaves the gate off by env alone'
 Check (-not $script:ProblemRoutineRx.IsMatch('[hos host] coop: bosses: a boss copy''s CCT move state not wrapped in this hookshot.exe: its own asks run (put back each frame)')) 'cct writer: the routine rule leaves the change not wrapped alone'
+# tooling-problem-filter-gear-retry-0152
+$gear = '[hos host] coop: puppet: P2 wears ocarina holder ''ItemOcarina'' (returned 0): refused, its slot holds nothing; not worn, '
+Check (-not (Test-ProblemLine ($gear + 'asked again in 500 ms (try 1 of 3)'))) 'gear retry is routine'
+Check (Test-ProblemLine ($gear + 'given up after 3 tries (asked anew after a park or when their gear changes)')) 'gear given up stays a problem'
 # quiet-cutscene-theirs-0152
 Check (-not (Test-ProblemLine '[hos host] coop: cutscene: our game started the story cutscene spot00_demo01, which player 2 started here earlier (held for us): theirs, not sent')) 'cutscene theirs: the designed keep is routine'
 Check (Test-ProblemLine '[hos host] coop: cutscene: our game started the story cutscene spot00_demo01, which player 2 started here earlier (held for us): could not be sent') 'cutscene theirs: near miss stays a problem'
@@ -306,6 +310,14 @@ $boss = @($run.Events.Values | Where-Object { $_.Line -match 'giving up' })
 Check ($boss.Count -eq 1 -and $boss[0].Count -eq 2) 'the same problem twice is one problem counted twice'
 Check ((Get-ProblemFingerprint '[a] coop: x could not load slot 3 from <lan-1> after 12 ms') -eq
        (Get-ProblemFingerprint '[b] coop: x could not load slot 5 from <lan-2> after 40 ms')) 'a fingerprint ignores numbers and which address'
+# design-boss-takeover-stuck-0153 P0: the stuck take-over line's "; plan ..." is no kind of its own
+$tsHead = "coop: bosses: Enemy_DungeonBoss_Volvagia: take-over stuck: restarted ('DownDamage' 180 frames in one place with no hit, 3 s after it was made ours"
+$tsTail = '): its AI chooses again from its root (1 of 2)'
+foreach ($p in '; plan hit, 0 late, handed in same, held from 0 s, brain ? owner 4, attacking ?',
+               "; plan rechoose, 0 late, handed in 'Fly_Loop', held from 2 s, brain 7 owner 4, attacking 1") {
+    Check ((Get-ProblemFingerprint ($tsHead + $p + $tsTail)) -eq (Get-ProblemFingerprint ($tsHead + $tsTail))) 'a stuck take-over is one kind whatever its plan'
+    Check (-not (Test-ProblemHasAddress ($tsHead + $p + $tsTail))) 'a stuck take-over line is no address'
+}
 
 # Players' names: <name> where the module writes one, and wherever a known name comes up later
 Check ($all -notmatch 'Mido|Saria|Ruto') 'no player name is left in what is reported'
@@ -960,6 +972,15 @@ $s29 = @{ choice = 'on'; runs = @(); sent = [ordered]@{} }
 $log29 = New-Log 'filter29_log.txt' 'abcd2929abcd2929abcd2929abcd2929' $ctx29
 Check ($null -eq (New-ProblemReport @($log29) $s29 (Join-Path $tmp 'f29') '' 'Testuser' 'TESTPC-01')) 'filter-29: these lines alone make no report'
 
+# filter-44 (0152): the autosave ask for the test commands is routine; a failed or refused save still counts
+$ask44 = '[hos host] coop: save: asked our game for its own autosave (an event''s end request), for the test commands'' autosave: the game''s own gate may refuse it'
+Check ((Get-ProblemKind $ask44) -eq '') 'filter-44 routine: the autosave ask'
+foreach ($l in @(
+    ($ask44 + ': the call failed'),
+    '[hos host] warning: coop: save: could not send our save to player 2',
+    '[hos host] warning: coop: save: our game''s own gate refused the autosave the whole window: the test''s autosave is not asked'
+)) { Check ((Get-ProblemKind $l) -eq 'problem') "filter-44 problem: $l" }
+
 $s27 = @{ choice = 'on'; runs = @(); sent = [ordered]@{} }
 $log27 = New-Log 'filter27_log.txt' 'abcd2727abcd2727abcd2727abcd2727' $ctx27
 Check ($null -eq (New-ProblemReport @($log27) $s27 (Join-Path $tmp 'f27') '' 'Testuser' 'TESTPC-01')) 'filter-27: these lines alone make no report'
@@ -1005,6 +1026,17 @@ foreach ($l in @(
     '[hos BaseProcExecutor3] coop: dungeon: our game started the event X: not sent (link error): kept',
     '[hos BaseProcExecutor3] coop: dungeon: our game started the event X: not sent'
 )) { Check ((Get-ProblemKind $l) -eq 'problem') "filter-34 problem: $l" }
+
+# tooling-problem-filter-steam-lobby-0152 (row 2224): a refused Steam lobby join is context; other Steam failures count.
+foreach ($said in @('[hos host] coop: host: Steam: ','[hos sead::MainThread] coop: multiplayer tab: Steam: ')) {
+    Check ((Get-ProblemKind ($said + 'Steam did not let this game into that lobby (a wrong code, the host left, or not friends)')) -eq 'context') "steam lobby context: $said"
+    Check ((Get-ProblemKind ($said + 'Steam could not make a lobby')) -eq 'problem') "steam lobby: another Steam failure counts: $said"
+}
+
+# tooling-problem-filter-denied-liveuse-0152 (row 2233): the host's own "no" is routine; the live use fallback is context.
+foreach ($tail in @('',' (and keeps them out)')) { Check ((Get-ProblemKind ('[hos host] coop: host: refused a connection, reason 9: the host did not let Mido in' + $tail)) -eq '') "denied join routine: $tail" }
+Check ((Get-ProblemKind '[hos host] coop: host: refused a connection, reason 9: the host did not let Mido in: send failed') -eq 'problem') 'denied join: a near miss counts'
+Check ((Get-ProblemKind '[hos sead::MainThread] coop: puppet: live use: P2 family bow off until the scene changes (3 mismatches in 10 s): their donor shows it') -eq 'context') 'live use fallback is context'
 
 # filter-40 (0144): the designed Solo chat note is routine; other not-sent reasons count.
 foreach ($l in @('[hos host] coop: chat not sent (no session: Solo); the box stays open','[hos host] coop: chat not sent (co-op off: a code mod); the box stays open')) { Check ((Get-ProblemKind $l) -eq '') "filter-40 routine: $l" }

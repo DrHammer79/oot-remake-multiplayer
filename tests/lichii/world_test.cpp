@@ -87,6 +87,10 @@ TEST_CASE("world: the breakables are shared, other world objects are not") {
     }
     for (const char* name : {"Obj_TBox_A_04", "Obj_Kakariko_Door_A_01", "Obj_StepSwitch_A_01",
                              "Obj_Kakariko_CookingPot_A_01", "Obj_GoronCity_LargePot_A_01",
+                             // the escape's falling tower and the last field's scenery: each game's own
+                             "Obj_CrumblingGanonCastle_CrumblingRubble_A_01", "Obj_GanonCastle_Rubble_A_01",
+                             // the last field's rubble: who gets there later still finds its hearts and arrows
+                             "Obj_GanonCastle_BrokenRubble_A_01", "Obj_GanonCastle_BrokenRubble_A_05",
                              "Land_Graveyard_Plants_A_10", "Land_kokiri_Plant_A_01", "Item_Bomb", "Player_Child",
                              "Obj_Gerudo_PalmTree_A_01",
                              "Obj_Pot"}) {

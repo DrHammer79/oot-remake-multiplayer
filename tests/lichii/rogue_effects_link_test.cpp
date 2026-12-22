@@ -94,6 +94,13 @@ TEST_CASE("rogue link: arming, levels and what the upgrades make of the numbers"
     REQUIRE(l.Arm("blazing_stride", 1) == rl::Loadout::Armed::ok);
     CHECK(l.mods().haste_permille == haste);
     CHECK(l.mods().MakePermille() == 650);
+    // chu_stampede replaces haste too: the same timers stay, for the made effects and the Link side's
+    l.Disarm();
+    CHECK(l.mods().haste_permille == 1000);
+    REQUIRE(l.Arm("chu_stampede", 1) == rl::Loadout::Armed::ok);
+    CHECK(l.mods().haste_permille == haste);
+    CHECK(l.mods().MakePermille() == 650);
+    CHECK(l.mods().Cooldown(10000) == 6500);
 }
 
 TEST_CASE("rogue link: Nayru's Ward is up its time every cooldown (Haste), ends on time even while held") {
@@ -377,4 +384,22 @@ TEST_CASE("rogue link P2: one ready farores_step drops one hit, published again 
     g.Publish(true);
     g.Publish(false);  // the row went
     CHECK_FALSE(g.Take());
+}
+
+TEST_CASE("owner-trial-pick-while-downed-0152: Heart Vessel picked while downed fills once we are up") {
+    rl::Loadout l;
+    l.Arm("heart_vessel", 1);
+    re::Hold down;
+    down.no_hearts = true;
+    auto o = l.Step(0, down, V(1, 12));   // (down but not out: a downed Link's life is 1)
+    CHECK_FALSE(o.max);
+    CHECK_FALSE(o.life);
+    o = l.Step(10, {}, V(4, 12));   // revived
+    REQUIRE(o.max);
+    CHECK(*o.max == 16);
+    CHECK(*o.life == 16);
+    l.Disarm();
+    o = l.Step(20, down, V(1, 16));   // (the run over: taken back also while down)
+    REQUIRE(o.max);
+    CHECK(*o.max == 12);
 }

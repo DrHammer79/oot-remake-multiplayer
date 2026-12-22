@@ -2885,3 +2885,19 @@ TEST_CASE("dbno held: no run, no pick: the party flag is off until the level glu
     CoopRogue::SetPartyHeld(false);
     CHECK_FALSE(CoopRogue::PartyHeld());
 }
+
+TEST_CASE("owner-trial-pick-while-downed-0152: a B pressed under a run's page is no revive until let go") {
+    CoopDbno::PagePress b;
+    // No page: the button as it is held.
+    CHECK_FALSE(b.Step(false, false));
+    CHECK(b.Step(true, false));
+    // Held from before the page opened: the revive goes on.
+    CHECK(b.Step(true, true));
+    CHECK(b.Step(true, false));
+    CHECK_FALSE(b.Step(false, true));
+    // Pressed under it: the page's, also over its close, until let go.
+    CHECK_FALSE(b.Step(true, true));
+    CHECK_FALSE(b.Step(true, false));
+    CHECK_FALSE(b.Step(false, false));
+    CHECK(b.Step(true, false));
+}
