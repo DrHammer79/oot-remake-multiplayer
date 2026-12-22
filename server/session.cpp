@@ -2813,9 +2813,12 @@ void Session::new_room() {
   count_order_.clear();
   for (auto& [id, c] : connections_) {
     c.load_acked = 0;
+    c.missing_acked = 0;
     // The host heard of the old room at its join; the guests hear of the new one after this (judge_game).
     if (host_ == id) send(id, kChannelProgress, FlagLoad{room_id_, load_seq_});
   }
+  // Dropped players too: their old number would say they have a host load of this room they missed (resync_rejoiner).
+  for (Departed& d : departed_) d.load_acked = 0;
   log("another game than the last session's: a new room, nothing owed to the last one is taken");
 }
 
