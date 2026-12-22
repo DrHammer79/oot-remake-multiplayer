@@ -221,7 +221,9 @@ the top middle; `hookshot/src/coop_party_hud.h`). A pack without the enemy set s
 Three more copies, `Pa_CoopBar_0..2`, show `PaCoopBar_00`, the pack's copy of the game's magic gauge layout
 `PaMpGauge_00` made red: the players' health as a bar (Settings > Map > Party health). The gauge's pictures are green
 themselves, so the copy's materials get a red white colour and a red black colour (a multiply would only darken them);
-Link's own magic gauge keeps its layout. The bar's fill `FunctionalAnimGaugeRatio` is stopped at life / most life (full
+Link's own magic gauge keeps its layout. In the copy the empty body gets a grey (the game's is near black, not seen on a
+dark scene), the fill and the empty body one height (48), and the flash panes `P_Flash_00/01` are hidden: a soft light 120
+high that stays lit behind the fill, so the full part looked thicker than the empty one. The bar's fill `FunctionalAnimGaugeRatio` is stopped at life / most life (full
 at frame 0). A pack without
 them keeps the hearts.
 

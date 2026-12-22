@@ -4546,6 +4546,35 @@ TEST_CASE("pause tab: audit-v4-21: Save writes only what this game changed, a ne
     CHECK(CoopTitleMenu::IniGet(options, "approve_joins") != "on");
 }
 
+TEST_CASE("pause tab: a save puts in force only what this menu changed, a start option stays") {
+    using Live = CoopTitleMenu::Options::Live;
+    Menu m;
+    CHECK(m.options().LiveChanges(m.shown()) == Live{});   // never shown yet (the Steam answer's save)
+    m.Show(CoopTitleMenu::Options::Read("", "pvp = on\n"));   // no Party health line: started with the variable
+    CHECK(m.options().LiveChanges(m.shown()) == Live{});   // Host's save: nothing changed, the bars stay
+    CoopTitleMenu::Options o = m.options();
+    o.relay_room = "forest-4821";
+    m.Edit(o);
+    CHECK(m.options().LiveChanges(m.shown()) == Live{});   // another setting saved
+    o.party_bar = true;
+    m.Edit(o);
+    CHECK(m.options().LiveChanges(m.shown()) == Live{.party_bar = true});   // the row itself: at once
+    m.Saved();
+    CHECK(m.options().LiveChanges(m.shown()) == Live{});
+    o.party_bar = false;   // back to hearts, and the neighbours
+    o.enemy_hearts = !o.enemy_hearts;
+    o.map_names = !o.map_names;
+    o.name_tags = !o.name_tags;
+    o.voice_ptt = !o.voice_ptt;
+    o.voice_mic = "Desk";
+    o.chat_key = "Y";
+    o.come_back = !o.come_back;
+    m.Edit(o);
+    CHECK(m.options().LiveChanges(m.shown()) ==
+          Live{.voice = true, .voice_mic = true, .chat_key = true, .map = true, .name_tags = true, .enemy_hearts = true,
+               .party_bar = true, .come_back = true});
+}
+
 TEST_CASE("pause tab: Local co-op: audit-v4-21: while it works, the Start row says what was pressed") {
     Menu m;
     m.Show(CoopTitleMenu::Options{});

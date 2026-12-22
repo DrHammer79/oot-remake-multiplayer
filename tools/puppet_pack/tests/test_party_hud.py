@@ -26,7 +26,7 @@ def status():
     return make_layout(STATUS, STATUS_PARTS)
 
 
-def gauge(names=(ph.FILL, "P_Particle_00", "P_GaugeBase_00"), name=ph.BAR):
+def gauge(names=(ph.FILL, "P_Particle_00", "P_GaugeBase_00", "P_GaugeBase_01", "P_Flash_00"), name=ph.BAR):
     """Shaped as the game's PaMpGauge_00: one picture pane with a material for each name, a palette of 3 colours."""
     lay = sl.Layout(make_editable())
     lay.root.ptr[0x18] = sl.cstr(name)
@@ -71,18 +71,41 @@ class PartyHudTest(unittest.TestCase):
         self.assertEqual(lay.root.ptr[0x18].text, ph.RED_BAR)
         colours = snail_uiedit.palette(lay)
         self.assertEqual(colours[:3], snail_uiedit.palette(was))   # (no other colour moves)
-        for got, want in zip(colours[3:], (ph.RED_WHITE, ph.RED_BLACK)):
+        for got, want in zip(colours[3:], (ph.RED_WHITE, ph.RED_BLACK, ph.EMPTY_WHITE, ph.EMPTY_BLACK)):
             self.assertEqual(got, struct.unpack("<4f", struct.pack("<4f", *want)))
-        self.assertEqual(len(colours), 5)
+        self.assertEqual(len(colours), 7)
         mats = {n.text: m.get("<6I", 0x18) for n, m, _ in lay.root.ptr[0x40].items}
         self.assertEqual(mats, {ph.FILL: (1, 1, 1, 1, 3, 4), "P_Particle_00": (1, 1, 1, 1, 3, 0),
-                                "P_GaugeBase_00": (1, 1, 1, 1, 1, 0)})   # (the base as it was)
+                                "P_GaugeBase_00": (1, 1, 1, 1, 5, 6), "P_GaugeBase_01": (1, 1, 1, 1, 5, 0),
+                                "P_Flash_00": (1, 1, 1, 1, 3, 4)})
         self.assertEqual(snail_uiedit.Editor(lay).names(), snail_uiedit.Editor(was).names())
         # a green, a dark and a light picture colour all come out red
         for texel in ((0.1, 0.7, 0.3), (0.0, 0.0, 0.0), (1.0, 1.0, 1.0)):
             r, g, b = (k + t * (w - k) for t, w, k in zip(texel, ph.RED_WHITE, ph.RED_BLACK))
             self.assertGreater(r, 0.7)
             self.assertLess(max(g, b), 0.25)
+
+    def test_the_red_bar_is_one_bar_of_one_height(self):
+        d = gauge()
+        ed, was = (snail_uiedit.Editor(sl.Layout(x)) for x in (ph.red_bar(d), d))
+        for n in ph.BODY_PANES:   # (the fill and the empty body: the same middle and height, the width as it was)
+            self.assertEqual(ed.pane(n).size, (was.pane(n).size[0], ph.BODY_HEIGHT))
+            self.assertEqual(ed.pane(n).pos, was.pane(n).pos)
+            self.assertTrue(ed.pane(n).visible)
+        self.assertTrue(was.pane("P_Flash_00").visible)
+        self.assertFalse(ed.pane("P_Flash_00").visible)   # (the halo behind the fill)
+        self.assertEqual(ed.pane("P_Particle_00").size, was.pane("P_Particle_00").size)
+
+    def test_the_empty_part_is_seen_on_dark_and_bright(self):
+        def light(c):
+            return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
+
+        def contrast(a, b):
+            return (max(a, b) + 0.05) / (min(a, b) + 0.05)
+        for empty in (ph.EMPTY_WHITE, ph.EMPTY_BLACK):   # (the picture's lightest and darkest)
+            self.assertGreater(contrast(light(empty), 0.005), 2.2)   # a dark scene
+            self.assertGreater(contrast(light(empty), 0.7), 3.0)     # a bright one
+            self.assertEqual(empty[3], 1.0)                          # nothing of the scene through it
 
     def test_the_red_bar_refusals(self):
         for d in (b"not a layout", gauge(names=("P_GaugeBase_00",)), gauge(name="PaOther_00")):

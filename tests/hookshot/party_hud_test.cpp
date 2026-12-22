@@ -1650,6 +1650,8 @@ TEST_CASE("party health bar: the fill is life over most life, full at 0 and empt
     CHECK(party::BarFrame({}, 100) == doctest::Approx(100.0f));                // no life known yet
     CHECK(party::BarFrame(Quarters(12, 12), 0) == 0.0f);
     CHECK(party::BarBlockHeight() < party::BlockHeight(1));                    // closer together than hearts
+    // whole pixels from bar to bar at 1280 x 720 and 1920 x 1080: every bar has the same edges
+    CHECK(party::BarBlockHeight() / 6.0f == doctest::Approx(std::round(party::BarBlockHeight() / 6.0f)));
 }
 
 TEST_CASE("party health bar: switched at once both ways, dimmed, and gone with its player") {
@@ -1686,6 +1688,12 @@ TEST_CASE("party health bar: switched at once both ways, dimmed, and gone with i
     CHECK(game.Frame("Pa_CoopBar_0/FunctionalAnimGaugeRatio") == 100.0f);
     CHECK(game.Shown("Pa_CoopBar_0"));
     CHECK_FALSE(game.Shown("Pa_CoopBar_1"));
+
+    game.Hud(kLayout + 0x100000);   // the HUD made again (a save's load, title and back, a warp): bars at once on it
+    REQUIRE(hud.Step(game, blocks, 0.15, &log));
+    CHECK(game.Shown("Pa_CoopBar_0"));
+    CHECK_FALSE(game.Shown(HeartName(0, 0)));
+    CHECK(game.Frame("Pa_CoopBar_0/FunctionalAnimGaugeRatio") == 100.0f);
 
     hud.ShowBars(false);
     REQUIRE(hud.Step(game, blocks, 0.15, &log));

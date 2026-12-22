@@ -232,7 +232,7 @@ In 0.13.0 (protocol 19; Longshot v3.2.0). Everything below is on in a new kit wi
 - **PvP, one hit per swing**: each sword swing strikes once, and the hit's strength reaches the other game, so strong hits knock the other player down again. Checked by me in a game on the final build.
 - **Joining a different randomizer world**: a join refused because your seed differs from the host's explains the mismatch and, where it can, offers to match the host's world (PR #343 by Scrunt123). Not seen in a game yet.
 - **Party hearts are accurate**: the part heart in the party row matches the game's own heart gauge, also after a hit across a heart's edge. Not seen in a game yet.
-- **Party health bar**: Settings > Map > Party health on Bar shows the other players' health as one small red bar each. It needs a pack made with this version; an older pack keeps the hearts. Not seen in a game yet.
+- **Party health bar**: Settings > Map > Party health on Bar shows the other players' health as one small red bar each. It needs a pack made with this version; an older pack keeps the hearts. A pack made before 2026-12-22 shows the bar with a thin, near black empty part: make the pack again.
 - **Name tags**: in the player's tunic colour, no blinking, and no random letters when a character nearby has a speech bubble (row 430). Not seen in a game yet.
 - **Lock-on on a player** no longer zooms the camera far out while a lift is going on (row 433). Not seen in a game yet.
 - **The world on every screen**: pots, crates and rocks follow smoothly where they are carried or thrown, animals play their owner's animation, the other player's fairy no longer blinks, and a running player no longer jumps back about 1.6 m every second. Not seen in a game yet.

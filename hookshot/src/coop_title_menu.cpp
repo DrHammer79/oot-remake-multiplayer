@@ -745,6 +745,20 @@ void Options::WriteChanges(const Options& base, std::string& coop_ini, std::stri
     options_ini = std::move(o);
 }
 
+Options::Live Options::LiveChanges(const Options& base) const {
+    Live c;
+    c.voice = voice != base.voice || voice_ptt != base.voice_ptt;
+    c.voice_mic = voice_mic != base.voice_mic;
+    c.chat_key = chat_key != base.chat_key;
+    c.map = map_players != base.map_players || map_names != base.map_names;
+    c.name_tags = name_tags != base.name_tags;
+    c.aim_stick = CoopAimStick::ToKey(aim_stick) != CoopAimStick::ToKey(base.aim_stick);
+    c.enemy_hearts = enemy_hearts != base.enemy_hearts;
+    c.party_bar = party_bar != base.party_bar;
+    c.come_back = come_back != base.come_back;
+    return c;
+}
+
 std::vector<std::pair<std::string, std::string>> Options::Environment() const {
     return {
         {"LICHII_COOP_COLOR", colour},

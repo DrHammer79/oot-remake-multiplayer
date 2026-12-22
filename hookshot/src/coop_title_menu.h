@@ -210,6 +210,15 @@ struct Options {
     // of them wrote since this menu read the file stays (a stale copy never writes over a newer value). coop_ini (this
     // game's own) as Write.
     void WriteChanges(const Options& base, std::string& coop_ini, std::string& options_ini) const;
+    // The settings a save puts in force at once, each only when it differs from `base` (WriteChanges' twin for the running
+    // game). A start option (LICHII_COOP_PARTY_BAR=1 with no line in coop-options.ini) is not in the menu's copy: a save
+    // of something else, or the one Host makes, must not put the menu's value over it.
+    struct Live {
+        bool voice = false, voice_mic = false, chat_key = false, map = false, name_tags = false, aim_stick = false,
+             enemy_hearts = false, party_bar = false, come_back = false;
+        bool operator==(const Live&) const = default;
+    };
+    Live LiveChanges(const Options& base) const;
     // The LICHII_COOP_* variables these settings stand for, as the kit's
     // launcher sets them from coop-options.ini (name, "" = not set), so they
     // count for this run when co-op has not started yet.
