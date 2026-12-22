@@ -3145,3 +3145,60 @@ TEST_CASE("design-final-intro-late-0153 phase 2: his death again, after an endin
     PlayAppear(b, 2, 910'000'000);
     SwordThenDeath(b, 2, 920'000'000);
 }
+
+TEST_CASE("design-final-intro-late-0153 phase 2: a kept death never ends a new fight") {
+    Director b;
+    b.Receive(GanonDied(1));
+    b.Tick(At(kInRoom, 2, false, kEscapeScene), {}, 1'000'000);
+    REQUIRE(b.DeathDue(kGanon));
+    const auto again = [](std::uint8_t player) {
+        return Scene(player, kGanon, proto::BossSceneKind::intro_start, kFieldRing, kField);
+    };
+    SUBCASE("the player who beat him fights again while we are still in the escape") {
+        b.Receive(again(1));
+        b.Tick(At(kInRoom, 2, false, kEscapeScene), {}, 300'000'000);
+        CHECK_FALSE(b.DeathDue(kGanon));
+        PlayAppear(b, 2, 310'000'000);
+        CHECK(Asks(b, OnField(2, Half::first), 320'000'000, 350'000'000).empty());
+        CHECK(b.phase(kGanon) == Phase::fight);
+    }
+    SUBCASE("another one whose game played it too, while our first half stands") {
+        b.Receive(Scene(3, kGanon, proto::BossSceneKind::outro_end, kFieldRing, kField));
+        PlayAppear(b, 2, 310'000'000);
+        CHECK(b.DeathDue(kGanon));  // (our own intro is the way to it)
+        b.Receive(again(3));
+        b.Tick(OnField(2, Half::first, true), {}, 311'000'000);
+        CHECK_FALSE(b.DeathDue(kGanon));
+        CHECK(Asks(b, OnField(2, Half::first), 320'000'000, 350'000'000).empty());
+        CHECK(b.phase(kGanon) == Phase::fight);
+    }
+    SUBCASE("another late player's intro, or one with the number of a player who left: kept") {
+        b.Receive(again(3));
+        b.Receive(proto::PlayerLeft{1});
+        b.Receive(again(1));
+        b.Tick(At(kInRoom, 2, false, kEscapeScene), {}, 2'000'000);
+        CHECK(b.DeathDue(kGanon));
+        PlayAppear(b, 2, 10'000'000);
+        SwordThenDeath(b, 2, 20'000'000);
+    }
+    SUBCASE("the title screen: the next file may be another one") {
+        Local title = At(kInRoom, 2);
+        title.scene.reset();
+        title.title = true;
+        b.Tick(title, {}, 2'000'000);
+        CHECK_FALSE(b.DeathDue(kGanon));
+        b.Receive(GanonDied(3));
+        b.Tick(title, {}, 3'000'000);
+        CHECK_FALSE(b.DeathDue(kGanon));
+        PlayAppear(b, 2, 10'000'000);
+        CHECK(Asks(b, OnField(2, Half::first), 20'000'000, 50'000'000).empty());
+    }
+}
+
+TEST_CASE("design-final-intro-late-0153 phase 2: our second half stands, but we forgot its sword scene (a reconnect)") {
+    Director b;  // (Reset: nothing known)
+    b.Receive(GanonDied(1));
+    b.Tick(OnField(2, Half::none), {}, 1'000'000);  // (the object walk not fresh on that tick)
+    CHECK(b.DeathDue(kGanon));
+    CHECK(b.Tick(SecondHalf(2, false), {}, 1'250'000).play == std::optional<std::string>(kGanonDie));
+}

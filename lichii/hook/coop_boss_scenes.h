@@ -156,6 +156,7 @@ struct Local {
     std::optional<bool> boss_later;
     // ... and whether our Link is dead (his life last read at 0: a Game Over), so that half is no fight of ours any more.
     bool link_dead = false;
+    bool title = false;  // the title screen is up (CoopSave::OnTitle): the next file played may be another one
     // design-boss-door-entry-0142: whether the room's boss door actor is on our actor list (found by its place;
     // nothing: not read yet). A door entry is asked only at a door that is there.
     std::optional<bool> boss_door;
@@ -437,6 +438,7 @@ private:
         bool flow_fallback = false;
         std::uint32_t not_taken = 0;
         bool death_due = false;  // design-final-intro-late-0153 phase 2 (Boss::own_intro only): DeathDue
+        std::vector<std::uint8_t> death_done_by;  // ... whose games played that death: their next intro is a new fight
     };
     struct Playing {
         std::uint8_t boss = 0;
@@ -485,6 +487,8 @@ private:
     void DueDeath(const coop::protocol::BossScene& s, const Local& local, std::uint64_t now_us, Actions& out);
     void StagesPast(std::uint8_t b, std::uint64_t now_us);
     void DueStep(std::uint8_t b, const Local& local, std::uint64_t now_us, Actions& out);
+    // ... and dropped when a player whose game played it starts the fight again (HeardOwnIntro).
+    void DropDueForNewFight(std::uint8_t b, std::uint8_t player, const Local& local, std::uint64_t now_us, Actions& out);
     // fix-twinrova-merge-0144: the sisters' merge when both died with no hit read (MergeStep, once a Tick).
     void MergeStep(const Local& local, std::uint64_t now_us, Actions& out);
     struct MergeWait {
