@@ -106,6 +106,9 @@ State StateOfPlayer(std::uint8_t number);
 // Any thread: our own DBNO state from the last frame (StateOfPlayer of our number); up with no session (solo), before
 // the first frame, or with DBNO off. design-fix-496 F1 (row 497): the forms read "downed" here (no session there).
 State OurState();
+// Any thread: the same with no session too: our Link's own state in a run solo or with split-screen seats (no player
+// number there, so OurState says up).
+State OurLinkState();
 
 // --- Spectating ---
 
