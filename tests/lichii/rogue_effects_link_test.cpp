@@ -94,6 +94,13 @@ TEST_CASE("rogue link: arming, levels and what the upgrades make of the numbers"
     REQUIRE(l.Arm("blazing_stride", 1) == rl::Loadout::Armed::ok);
     CHECK(l.mods().haste_permille == haste);
     CHECK(l.mods().MakePermille() == 650);
+    // chu_stampede replaces haste too: the same timers stay, for the made effects and the Link side's
+    l.Disarm();
+    CHECK(l.mods().haste_permille == 1000);
+    REQUIRE(l.Arm("chu_stampede", 1) == rl::Loadout::Armed::ok);
+    CHECK(l.mods().haste_permille == haste);
+    CHECK(l.mods().MakePermille() == 650);
+    CHECK(l.mods().Cooldown(10000) == 6500);
 }
 
 TEST_CASE("rogue link: Nayru's Ward is up its time every cooldown (Haste), ends on time even while held") {
@@ -357,4 +364,24 @@ TEST_CASE("rogue link P2: fairy_guardian's heal is the Link side's (its fairy th
     REQUIRE(o.life);
     CHECK(*o.life == 12);
     CHECK(Has(o, rl::kHealFullKey));
+}
+
+TEST_CASE("rogue link P2: one ready farores_step drops one hit, published again or not (fix-audit-low-0152)") {
+    rl::StepGate g;
+    CHECK_FALSE(g.Take());
+    g.Publish(true);
+    CHECK(g.Ready());
+    CHECK(g.Take());
+    g.Publish(true);  // the Loadout has not seen the hit yet: still ready there
+    CHECK_FALSE(g.Ready());
+    CHECK_FALSE(g.Take());
+    g.Publish(false);
+    CHECK(g.TakeUsed());  // the Step sees the hit, once
+    CHECK_FALSE(g.TakeUsed());
+    g.Publish(true);  // the cooldown passed
+    CHECK(g.Take());
+    CHECK(g.TakeUsed());
+    g.Publish(true);
+    g.Publish(false);  // the row went
+    CHECK_FALSE(g.Take());
 }
