@@ -8,12 +8,15 @@
 
 #include "coop/host/game_flags.hpp"
 #include "coop_dungeon.h"
+#include "coop_quest.h"
+#include "coop_quests.h"
 #include "coop_scene_hold.h"
 #include "coop_shared_scenes.h"
 #include "coop_story.h"
 
 using CoopSceneHold::Book;
 using CoopSceneHold::Frame;
+using CoopSceneHold::Row;
 using CoopSceneHold::Step;
 using CoopSceneHold::Vec3;
 
@@ -22,17 +25,22 @@ constexpr std::uint64_t kS = 1'000'000;
 constexpr const char* kRuto = "Get_StoneOfWater_MeetRuto";
 constexpr const char* kJabu = "InsideJabuJabuBelly";
 constexpr Vec3 kHole{1.0f, 91.0f, -71.1f};
+constexpr const char* kZelda = "HyruleCastle_Goto_HyruleCastle_MeetZelda";
 
-// One game: its book, its Link at the hole, its flag 0.
+// One game: its book, its Link at the hole, its flag 0. Every other flag reads 0.
 struct Game {
     Book book;
-    std::string scene = kJabu;
+    const Row& row;
+    std::string scene;
     Vec3 link = kHole;
     std::optional<bool> done = false;
     std::optional<bool> event = false;
     bool can_start = true;
 
-    explicit Game(std::uint64_t now) { Tick(now); }
+    explicit Game(std::uint64_t now, const char* name = kRuto)
+        : row(*CoopSceneHold::RowOf(name)), scene(row.scene) {
+        Tick(now);
+    }
     Step Tick(std::uint64_t now, std::vector<std::string> taken = {}) {
         Frame f;
         f.scene = scene;
@@ -41,10 +49,10 @@ struct Game {
         f.can_start = can_start;
         f.taken = std::move(taken);
         f.now_us = now;
-        return book.Tick(f, [&](std::uint32_t) { return done; });
+        return book.Tick(f, [&](std::uint32_t h) { return h == row.done ? done : std::optional<bool>(false); });
     }
-    bool Hear(std::uint64_t now, std::uint8_t player = 1) { return book.Heard(player, kRuto, kJabu, now); }
-    bool Refused(std::uint64_t now) { return book.Gate(kRuto, now); }
+    bool Hear(std::uint64_t now, std::uint8_t player = 1) { return book.Heard(player, row.name, row.scene, now); }
+    bool Refused(std::uint64_t now) { return book.Gate(row.name, now); }
     int Said(const std::string& what) {
         const auto lines = book.TakeLines();
         return static_cast<int>(std::count_if(lines.begin(), lines.end(), [&](const std::string& l) {
@@ -68,6 +76,107 @@ TEST_CASE("scene hold: a row's name goes nowhere else, and its end is a shared f
     CHECK(CoopSceneHold::RowOf(kRuto)->done == coop::host::flag_hash("HavePlayedEvent.Get_StoneOfWater_MeetRuto"));
     CHECK(CoopSceneHold::RowOf("Dm_InsideJabu_Jabu_0010") == nullptr);
     CHECK(CoopSceneHold::RowOf("") == nullptr);
+}
+
+TEST_CASE("scene hold: the other scenes' ends: the flag their areas read, not always their own") {
+    using coop::host::flag_hash;
+    const std::pair<const char*, const char*> ends[] = {
+        {"KokiriForest_Get_StoneOfForest_Completed_Event", "HavePlayedEvent.Dm_Kokiri_0145"},
+        {"SageOfSpirit_MeetNabooru", "HavePlayedEvent.Dm_DesertColossus_0025"},
+        {"SacredForestMeadow_Field_MelodyGet_Saria", "HavePlayedEvent.Dm_MelodyGet_Saria"},
+        {kZelda, "HavePlayedEvent.HyruleCastle_Goto_HyruleCastle_MeetZelda"},
+    };
+    CHECK(CoopSceneHold::Rows().size() == std::size(ends) + 1);
+    for (const auto& [name, flag] : ends) {
+        CAPTURE(name);
+        REQUIRE(CoopSceneHold::RowOf(name) != nullptr);
+        CHECK(CoopSceneHold::RowOf(name)->done == flag_hash(flag));
+        CHECK(CoopSceneHold::RowOf(name)->by_step == (std::string(name) == kZelda));
+    }
+    // Impa's talk: its end is each player's own, so it is no row.
+    CHECK(CoopSceneHold::RowOf("Get_StoneOfWater_TalkWithImpa") == nullptr);
+}
+
+TEST_CASE("scene hold: every row: held while another plays it, over with its flag, the way back if its starter drops") {
+    for (const Row& row : CoopSceneHold::Rows()) {
+        const std::string name(row.name);
+        CAPTURE(name);
+        Game a(1 * kS, name.c_str());
+        a.event = true;
+        const Step s = a.Tick(10 * kS, {name});
+        REQUIRE(s.say != nullptr);
+        CHECK(s.say->name == name);
+
+        Game b(1 * kS, name.c_str());
+        CHECK_FALSE(b.Refused(9 * kS));
+        b.Hear(10 * kS);
+        CHECK(b.Refused(10 * kS));
+        b.Hear(12 * kS);
+        b.book.Ended(1, coop::host::flag_hash(name), 13 * kS);
+        b.done = true;  // the end came: only the flag the areas read, the event's own is still 0 here
+        b.Tick(13 * kS);
+        CHECK(b.Refused(13 * kS) == row.by_step);
+        CHECK(b.Tick(30 * kS).ask == nullptr);  // never asked again
+
+        Game c(1 * kS, name.c_str());
+        c.Hear(10 * kS);
+        CHECK(c.Refused(10 * kS));
+        const Step again = c.Tick(17 * kS);
+        REQUIRE(again.ask != nullptr);
+        CHECK(again.ask->name == name);
+    }
+}
+
+TEST_CASE("scene hold: Zelda's area waits for our quest step: refused past the flag, only where another played it") {
+    Game b(1 * kS, kZelda);
+    b.done = true;  // met long ago, nobody plays it: the game decides
+    b.Tick(2 * kS);
+    CHECK_FALSE(b.Refused(2 * kS));
+    b.done = false;
+    b.Tick(3 * kS);
+    b.Hear(10 * kS);
+    b.done = true;  // ZeldaMetMend, while the starter still gets the letter
+    b.Tick(11 * kS);
+    CHECK(b.Refused(11 * kS));
+    b.Tick(60 * kS);  // our step late (our own talk held it back)
+    CHECK(b.Refused(60 * kS));
+    CHECK(b.Said("our quest step still on its way") == 1);
+    b.book.Loaded();  // a save of ours
+    CHECK_FALSE(b.Refused(61 * kS));
+    b.Hear(62 * kS);
+    CHECK(b.Refused(62 * kS));
+    b.scene = "HyruleField";
+    b.Tick(63 * kS);
+    b.scene = "HyruleCastle";
+    b.Tick(64 * kS);
+    CHECK_FALSE(b.Refused(64 * kS));
+    b.Hear(65 * kS);
+    CHECK(b.Refused(65 * kS));
+    b.book.Forget();  // the session ends
+    b.Tick(66 * kS);
+    CHECK_FALSE(b.Refused(66 * kS));
+}
+
+TEST_CASE("scene hold: the quest steps these scenes set reach the others' games and their quest managers") {
+    using coop::host::flag_hash;
+    const std::pair<const char*, const char*> steps[] = {{"Get_StoneOfForest", "Complete"},
+                                                         {"SageOfSpirit", "Step06"},
+                                                         {"Get_StoneOfFire", "SariaMelodyPlay"},
+                                                         {"Goto_HyruleCastle", "Complete"}};
+    for (const auto& [quest, step] : steps) {
+        CAPTURE(quest);
+        const CoopQuest::ReadEnum value = [&](std::uint32_t h) {
+            return h == flag_hash(std::string("Step_") + quest) ? std::optional<std::uint32_t>(flag_hash(step))
+                                                                 : std::nullopt;
+        };
+        auto wants = CoopQuests::LiveWants(value);
+        for (const auto& q : CoopQuest::Quests()) {
+            if (auto w = CoopQuest::LiveWant(q, value)) wants.push_back(std::move(*w));
+        }
+        REQUIRE(wants.size() == 1);
+        CHECK(wants[0].challenge == flag_hash(quest));
+        CHECK(wants[0].step == flag_hash(step));
+    }
 }
 
 TEST_CASE("scene hold: no session, another scene, another name or a scene that is over passes") {

@@ -17,6 +17,17 @@ constexpr Row kOneGame[] = {
     // Its three areas and the air wall at the hole go by its own played flag (Level_Room_02_Prefab_d81f), a shared
     // story flag since 0.15.3 (coop_story.cpp).
     {"Get_StoneOfWater_MeetRuto", "InsideJabuJabuBelly", {1.5f, 95.5f, -73.5f}, 0x64d3877fu},
+    // Mido after the Deku Tree: HavePlayedEvent.Dm_Kokiri_0145, the scene inside it (KokiriForest_Child_Level_All_02_35ae).
+    {"KokiriForest_Get_StoneOfForest_Completed_Event", "KokiriForest", {19.1f, 116.0f, 3.6f}, 0x4fb5bc83u},
+    // Nabooru as a child: HavePlayedEvent.Dm_DesertColossus_0025, its second inner scene (SpiritTemple_Level_Room_01).
+    // The event's own played flag is not shared.
+    {"SageOfSpirit_MeetNabooru", "SpiritTemple", {-8.9f, 111.3f, -26.7f}, 0xbba5040bu},
+    // Saria's Song: HavePlayedEvent.Dm_MelodyGet_Saria (SacredForestMeadow_Child_Prefab_bbc3). Own flag not shared.
+    {"SacredForestMeadow_Field_MelodyGet_Saria", "SacredForestMeadow", {-0.3f, 126.4f, -88.9f}, 0x35307febu},
+    // Zelda in the courtyard: her area goes by the live quest step Goto_HyruleCastle Complete (HyruleCastle_Prefab_941f).
+    // `done` is the event's own played flag, which can come first: CoopStory::ZeldaMetMend sets it 3 s after the last
+    // inner scene, while the starter's game still gives the letter.
+    {"HyruleCastle_Goto_HyruleCastle_MeetZelda", "HyruleCastle", {8.6f, 148.4f, -249.2f}, 0xe4938d0eu, true},
 };
 constexpr std::size_t kLinesMax = 32;  // waiting to be taken
 
@@ -60,6 +71,7 @@ bool Book::Heard(std::uint8_t player, std::string_view name, std::string_view sc
     const Row* row = RowOf(name);
     if (row == nullptr || row->scene != scene) return false;
     std::lock_guard lock(mutex_);
+    if (row->by_step) played_here_.try_emplace(IndexOf(row), false);
     Hold& h = holds_[{player, IndexOf(row)}];
     if (h.since == 0 || h.ended || Gone(h.heard, now_us) >= kSilentUs) {
         h = Hold{};
@@ -104,7 +116,15 @@ bool Book::Gate(std::string_view request, std::uint64_t now_us) {
     std::lock_guard lock(mutex_);
     if (scene_ != row->scene) return false;
     const auto done = done_.find(i);
-    if (done == done_.end() || done->second) return false;
+    if (done == done_.end()) return false;
+    if (done->second) {
+        const auto played = played_here_.find(i);
+        if (played == played_here_.end()) return false;
+        if (!std::exchange(played->second, true)) {
+            Say(std::string(row->name) + ": played by the group, our quest step still on its way: ours not started");
+        }
+        return true;
+    }
     const auto it = refused_.find(i);
     // Our way back's own ask: it is no new ask of our game, so it starts no new count.
     const bool way_back =
@@ -132,6 +152,7 @@ Step Book::Tick(const Frame& frame, const std::function<std::optional<bool>(std:
         scene_ = frame.scene;
         refused_.clear();
         std::erase_if(holds_, [&](const auto& h) { return kOneGame[h.first.second].scene != scene_; });
+        std::erase_if(played_here_, [&](const auto& p) { return kOneGame[p.first].scene != scene_; });
         if (ours_ && kOneGame[ours_->row].scene != scene_) ours_.reset();  // the others' holds end by silence
     }
     link_ = frame.link;
@@ -210,6 +231,7 @@ Step Book::Tick(const Frame& frame, const std::function<std::optional<bool>(std:
 void Book::Loaded() {
     std::lock_guard lock(mutex_);
     refused_.clear();
+    played_here_.clear();
 }
 
 void Book::Forget() {
@@ -217,6 +239,7 @@ void Book::Forget() {
     holds_.clear();
     refused_.clear();
     done_.clear();
+    played_here_.clear();
     ours_.reset();
     scene_.clear();
     link_.reset();
