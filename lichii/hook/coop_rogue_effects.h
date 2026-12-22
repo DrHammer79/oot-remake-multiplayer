@@ -68,8 +68,8 @@ constexpr bool FiresInForm(const Row& row) {
            row.block == CoopRogueArsenal::Block::area;
 }
 
-// fix-trial-perks-while-downed-0153: is our Link down? 'up': our own down but not out state (CoopDbno::OurState) is up; a
-// downed or spectating Link keeps a life of 1 (CoopDbno::kDownedLife), so his life alone does not say it. No life left
+// fix-trial-perks-while-downed-0153: is our Link down? 'up': our own down but not out state (CoopDbno::OurLinkState) is
+// up; a downed or spectating Link keeps a life of 1 (CoopDbno::kDownedLife), so his life alone does not say it. No life left
 // (life <= 0; none: not read) is the game's own death: solo, or with down but not out off.
 constexpr bool LinkDowned(bool up, std::optional<std::int32_t> life) { return !up || (life && *life <= 0); }
 

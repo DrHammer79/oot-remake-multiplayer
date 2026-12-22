@@ -893,6 +893,8 @@ State OurState() {
     return self != 0 ? StateOfPlayer(self) : State::up;
 }
 
+State OurLinkState() { return static_cast<State>(TheGlue().own_state.load(std::memory_order_relaxed)); }
+
 void NoteEnemiesNear(bool any) {
     TheGlue().enemies_near.store(any, std::memory_order_relaxed);
 }
