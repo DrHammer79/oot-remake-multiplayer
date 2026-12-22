@@ -2,6 +2,8 @@
 
 #include <chrono>
 #include <cstdint>
+#include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -2012,4 +2014,136 @@ TEST_CASE("group saves: eight games are held, the oldest goes, a damaged copy is
   CHECK(failed.what == What::failed);
   CHECK_FALSE(failed.why.empty());
   CHECK(save::load_group_tag(f.coop));
+}
+
+// design-rehost-newer-save-0153 phase 2: what the host is offered, and where a save it takes goes.
+TEST_CASE("group saves p2: the game's slot folders by quest") {
+  using Q = save::QuestSlot;
+  CHECK(save::quest_slot("slot_00") == std::optional<Q>(Q{false, 0}));
+  CHECK(save::quest_slot("slot_05") == std::optional<Q>(Q{false, 5}));
+  CHECK(save::quest_slot("slot_06") == std::optional<Q>(Q{true, 0}));
+  CHECK(save::quest_slot("slot_11") == std::optional<Q>(Q{true, 5}));
+  CHECK(save::quest_slot("slot_12") == std::optional<Q>(Q{false, 6}));
+  CHECK(save::quest_slot("slot_13") == std::optional<Q>(Q{true, 6}));
+  CHECK(save::quest_slot("slot_98") == std::optional<Q>(Q{false, 49}));
+  CHECK(save::quest_slot("slot_99") == std::optional<Q>(Q{true, 49}));
+  for (const char* bad : {"slot_1", "slot_0a", "slot_00.part", "option.sav", ""}) CHECK_FALSE(save::quest_slot(bad));
+  for (int n = 0; n < 100; ++n) {   // every folder is one place, both ways
+    const std::string name = (n < 10 ? "slot_0" : "slot_") + std::to_string(n);
+    const auto q = save::quest_slot(name);
+    REQUIRE(q);
+    CHECK(save::slot_folder(*q) == name);
+  }
+  CHECK(save::slot_folder({false, 50}).empty());
+  CHECK(save::slot_folder({true, -1}).empty());
+}
+
+TEST_CASE("group saves p2: a free slot is of the played save's quest, listed by the game, and not there") {
+  GroupFolders f;
+  for (int n = 0; n < 12; ++n) {
+    if (n != 8) fs::create_directories(f.own / ((n < 10 ? "slot_0" : "slot_") + std::to_string(n)));
+  }
+  const save::SlotPlaces mod{50, 50}, plain{6, 6};
+  CHECK(save::free_slot(f.own, f.own / "slot_02", mod) == std::optional(f.own / "slot_12"));
+  CHECK(save::free_slot(f.own, f.own / "slot_07", mod) == std::optional(f.own / "slot_08"));
+  CHECK_FALSE(save::free_slot(f.own, f.own / "slot_02", plain));   // (six places, all taken)
+  CHECK_FALSE(save::free_slot(f.own, f.own / "slot_02", {}));      // (the list not read)
+  CHECK_FALSE(save::free_slot(f.own, f.own / "elsewhere", mod));
+  fs::create_directories(f.own / "slot_12");
+  fs::create_directories(f.own / "slot_13");
+  CHECK(save::free_slot(f.own, f.own / "slot_02", mod) == std::optional(f.own / "slot_14"));
+}
+
+TEST_CASE("group saves p2: offered only when newer than the save loaded, of the same game and seed") {
+  GroupFolders f;
+  f.Written(1);
+  f.Saved("slot_02", 7, std::chrono::minutes(12));
+  REQUIRE(save::keep_group_save(f.coop, f.store).what == What::kept);
+  const auto kept = save::kept_saves(f.store, kGroupGame);
+  REQUIRE(kept.size() == 1);
+  const std::int64_t at = kept[0].tag.saved_ms;
+  const std::string seeds = kept[0].tag.seeds;
+  const auto look = [&](std::int64_t base_ms, std::optional<std::uint32_t> crc = std::nullopt) {
+    return save::offers_here(f.store, kGroupGame, {f.own / "slot_00", base_ms, crc}, seeds);
+  };
+  auto o = look(at - 60'000);
+  REQUIRE(o.size() == 1);
+  CHECK(o[0].id() == kept[0].dir.filename().string());
+  CHECK_FALSE(o[0].continues);
+  CHECK(o[0].after == std::chrono::seconds(60));
+  CHECK_FALSE(save::offer_line_due(o[0]));
+  CHECK(save::offer_line_due(look(at - 600'000).at(0)));
+  CHECK(look(at - 59'000).empty());
+  CHECK(look(at + 600'000).empty());
+  // Played on from the very file loaded: whatever the clocks say.
+  o = look(at + 600'000, save::crc32(save::pack(Slot(1))));
+  REQUIRE(o.size() == 1);
+  CHECK(o[0].continues);
+  // Another game's, another seed's.
+  CHECK(save::offers_here(f.store, "fedcba9876543210", {f.own / "slot_00", 0, {}}, seeds).empty());
+  int left_out = 0;
+  CHECK(save::offers_here(f.store, kGroupGame, {f.own / "slot_00", 0, {}}, "other:00ff", &left_out).empty());
+  CHECK(left_out == 1);
+  // The texts fit where they are shown.
+  for (const auto& offer : {look(0).at(0), look(at - 600'000).at(0), o[0]}) {
+    CHECK(save::offer_help(offer).size() <= 160u);
+    CHECK(save::offer_line(offer).find("Take or Keep") != std::string::npos);
+  }
+  CHECK(save::tag_word("") == "-");
+  CHECK(save::tag_word("a b\nc") == "a_b_c");
+}
+
+TEST_CASE("group saves p2: a save that cannot be taken changes no slot") {
+  GroupFolders f;
+  f.Written(1);
+  f.Saved("slot_02", 7, std::chrono::minutes(12));
+  REQUIRE(save::keep_group_save(f.coop, f.store).what == What::kept);
+  const auto copy = save::kept_saves(f.store, kGroupGame).at(0);
+  fs::create_directories(f.own / "slot_00");
+  int adopted = 0;
+  const auto adopt = [&](const std::string&) { return ++adopted > 0; };
+  using R = save::ImportResult::What;
+  // (these files are no saves this build can read: the player's own values are not known, so nothing is written)
+  CHECK(save::import_group_save(f.own, copy, {}, f.own / "slot_00", {50, 50}, adopt).what == R::failed);
+  CHECK(save::import_group_save(f.coop, copy, {}, f.coop / "slot_00", {50, 50}, adopt).what == R::failed);
+  CHECK(adopted == 0);
+  CHECK(std::distance(fs::directory_iterator(f.own), fs::directory_iterator()) == 1);
+  CHECK(fs::exists(copy.dir));
+}
+
+TEST_CASE("group saves p2: no room for a copy: the slot is moved, or everything stays") {
+  GroupFolders f;
+  f.Written(1);
+  f.Saved("slot_02", 7, std::chrono::minutes(12));
+  SUBCASE("moved") {
+    struct NoRoom {
+      NoRoom() { save::fail_store_copies_for_test(true); }
+      ~NoRoom() { save::fail_store_copies_for_test(false); }
+    } no_room;
+    const auto at = save::slot_saved_ms(f.coop / "slot_02");
+    auto kept = save::keep_group_save(f.coop, f.store);
+    CHECK(kept.what == What::failed);   // (played from: only a copy will do)
+    CHECK(kept.held);
+    CHECK(fs::exists(f.coop / "slot_02"));
+    kept = save::keep_group_save(f.coop, f.store, true);
+    REQUIRE(kept.what == What::kept);
+    CHECK(kept.moved);
+    const auto in = save::kept_saves(f.store, kGroupGame);
+    REQUIRE(in.size() == 1);
+    CHECK(save::read_slot(in[0].dir) == std::optional<save::SaveSlot>(Slot(7)));
+    CHECK(in[0].tag.base == save::crc32(save::pack(Slot(1))));
+    REQUIRE(at);
+    CHECK(std::abs(in[0].tag.saved_ms - *at) < 1000);   // (its file's time; the two clocks are read at two moments)
+    CHECK_FALSE(fs::exists(f.coop / "slot_02"));
+    CHECK_FALSE(save::load_group_tag(f.coop));
+  }
+  SUBCASE("not even moved: held, nothing changed") {
+    fs::create_directories(f.store.parent_path());
+    { std::ofstream(f.store) << "x"; }   // (a file where the store's folder goes)
+    const auto kept = save::keep_group_save(f.coop, f.store, true);
+    CHECK(kept.what == What::failed);
+    CHECK(kept.held);
+    CHECK(save::read_slot(f.coop / "slot_02") == std::optional<save::SaveSlot>(Slot(7)));
+    CHECK(save::load_group_tag(f.coop));
+  }
 }

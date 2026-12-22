@@ -5,6 +5,8 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
+#include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -663,4 +665,88 @@ TEST_CASE("own values 519: both heads parse, head 2 is trusted") {
   CHECK(two->values == v);
   CHECK(save::parse_own_values(save::own_values_text(v, true)) == v);
   CHECK_FALSE(save::parse_kept_values("coop-own-values 3\n0x1 2\n"));
+}
+
+// design-rehost-newer-save-0153 phase 2: the group's story, the host's own things.
+namespace {
+save::KeptSave Kept(const fs::path& store, const SaveValues& v) {
+  const save::SaveSlot slot = Slot(v);
+  const auto bytes = save::pack(slot);
+  char name[9];
+  std::snprintf(name, sizeof name, "%08x", static_cast<unsigned>(save::crc32(bytes)));
+  save::KeptSave k;
+  k.dir = store / kGameA / name;
+  fs::create_directories(k.dir);
+  for (const auto& f : slot.files) {
+    std::ofstream(k.dir / f.name, std::ios::binary)
+        .write(reinterpret_cast<const char*>(f.bytes.data()), static_cast<std::streamsize>(f.bytes.size()));
+  }
+  k.tag.game = kGameA;
+  k.tag.saved_ms = 1'766'000'000'000;
+  return k;
+}
+}  // namespace
+
+TEST_CASE("rehost-newer-save p2: a save taken has the host's own values, never the copy's") {
+  Player p("coop-group-save-take-test");
+  const SaveValues mine{.rupee = 37, .bomb = 11, .life = 9, .max_life = 60, .mp = 100, .mp_max = 480, .rupee_cap = 500};
+  const SaveValues other{.rupee = 499, .bomb = 3, .life = 20, .max_life = 60, .wallet = 2, .mp = 7, .mp_max = 480,
+                         .rupee_cap = 500};
+  GameSaves(p.own, "slot_00", mine, -100);
+  const Bytes before = ReadFile(p.own / "slot_00" / "progress.sav");
+  const auto copy = Kept(p.base.path / "store", other);
+  std::vector<std::string> adopted;
+  const auto adopt = [&](const std::string& s) {
+    CHECK_FALSE(fs::exists(p.own / s));   // (its id is noted before the slot is there)
+    adopted.push_back(s);
+    return true;
+  };
+  using R = save::ImportResult::What;
+
+  SUBCASE("no record of this game: the values of the save loaded") {
+    const auto r = save::import_group_save(p.own, copy, p.Game(kGameA), p.own / "slot_00", {50, 50}, adopt);
+    REQUIRE(r.what == R::written);
+    CHECK(r.slot == p.own / "slot_01");
+    CHECK(adopted == std::vector<std::string>{"slot_01"});
+    const Bytes w = ReadFile(r.slot / "progress.sav");
+    CHECK(At(w, kRupee, 2) == 37);
+    CHECK(At(w, kBomb) == 11);
+    CHECK(At(w, kLife) == 9);
+    CHECK(At(w, kWallet) == 2);   // the story's
+    CHECK(save::slot_crc(r.slot) == std::optional(r.crc));
+    const auto at = save::slot_saved_ms(r.slot);
+    REQUIRE(at);
+    CHECK(std::abs(*at - copy.tag.saved_ms) < 5000);   // the time it was saved
+  }
+  SUBCASE("this game's record goes first") {
+    REQUIRE(save::save_own_record(p.records, kGameA, RecordOf({.rupee = 77, .life = 5, .max_life = 60, .rupee_cap = 500})));
+    const auto r = save::import_group_save(p.own, copy, p.Game(kGameA), p.own / "slot_00", {50, 50}, adopt);
+    REQUIRE(r.what == R::written);
+    CHECK(At(ReadFile(r.slot / "progress.sav"), kRupee, 2) == 77);
+  }
+  SUBCASE("neither: refused, not the copy's") {
+    const auto r = save::import_group_save(p.own, copy, p.Game(kGameA), p.own / "slot_03", {50, 50}, adopt);
+    CHECK(r.what == R::failed);
+    CHECK(adopted.empty());
+  }
+  SUBCASE("no free place: nothing written") {
+    const auto r = save::import_group_save(p.own, copy, p.Game(kGameA), p.own / "slot_00", {1, 50}, adopt);
+    CHECK(r.what == R::no_place);
+    CHECK(adopted.empty());
+  }
+  SUBCASE("its playthrough cannot be noted: nothing written") {
+    const auto r = save::import_group_save(p.own, copy, p.Game(kGameA), p.own / "slot_00", {50, 50},
+                                           [](const std::string&) { return false; });
+    CHECK(r.what == R::failed);
+    CHECK_FALSE(fs::exists(p.own / "slot_01"));
+  }
+  SUBCASE("a write that fails leaves no slot") {
+    std::ofstream(copy.dir / "caption.sav", std::ios::binary | std::ios::app) << 'x';   // (not the copy that was kept)
+    const auto r = save::import_group_save(p.own, copy, p.Game(kGameA), p.own / "slot_00", {50, 50}, adopt);
+    CHECK(r.what == R::failed);
+    CHECK_FALSE(fs::exists(p.own / "slot_01"));
+    CHECK(fs::exists(copy.dir));
+  }
+  for (const auto& e : fs::directory_iterator(p.own)) CHECK(e.path().extension() != ".part");
+  CHECK(ReadFile(p.own / "slot_00" / "progress.sav") == before);
 }

@@ -211,6 +211,15 @@ std::uint32_t MarkOfSlot(const fs::path& dir) {
     return slot ? MarkOf(slot->files.front().bytes) : 0;
 }
 
+// The emulator's count of the slots the game opened (patch 0025), told only while a test sets it (OfferOn).
+struct Opens {
+    unsigned n = 0;
+    std::string dir;
+    bool write = false;
+    void Note(const fs::path& slot, bool w) { ++n, dir = slot.string(), write = w; }
+};
+Opens g_opens;
+
 // The game as the module sees it: a save folder mounted, a title, a pause menu, its own autosaves (6, by turns).
 struct Game {
     fs::path root, own, mounted;
@@ -268,6 +277,7 @@ struct Game {
         std::snprintf(name, sizeof name, "slot_%02u", next_slot);
         next_slot = next_slot % 6 + 1;
         WriteSlotIn(mounted, name, mark);
+        g_opens.Note(mounted / name, true);
     }
     void GoTitle() {
         title = true;
@@ -285,6 +295,7 @@ struct Game {
         CoopSave::NoteTitle(false);
         CoopSave::NoteTitleScreen(false);
         loaded_from = *slot;
+        g_opens.Note(*slot, false);
         loaded_mark = MarkOfSlot(*slot);
         CoopSave::NoteGameSaveLoad(false);
         mark = loaded_mark;
@@ -2524,4 +2535,297 @@ TEST_CASE("rehost-newer-save p1: solo and a host of its own saves never touch th
     CHECK_FALSE(fs::exists(w.dir / "gold-race" / "group-saves"));
     CHECK_FALSE(fs::exists(g.own / std::string(save::kGroupTagFile)));
     CHECK_FALSE(fs::exists(save::coop_dir_of(g.own)));
+}
+
+// design-rehost-newer-save-0153 phase 2: the host's own newer copy, offered against the save its load decided on.
+namespace {
+std::vector<std::string> SaidNow() {
+    std::vector<std::string> out;
+    for (std::string l = CoopSave::TakeNotice(); !l.empty(); l = CoopSave::TakeNotice()) out.push_back(l);
+    return out;
+}
+bool Has(const std::vector<std::string>& lines, std::string_view part) {
+    return std::any_of(lines.begin(), lines.end(), [&](const auto& l) { return l.find(part) != std::string::npos; });
+}
+// The offer on, for one test (and none of it left for the next).
+struct OfferOn {
+    static void Clean() {
+        using namespace CoopSave;
+        OfferEndLocked();
+        g_notices.clear(), g_offers_kept.clear(), g_listing.reset(), g_taken.reset(), g_taken_loaded = false;
+        g_load_stamp.reset(), g_group_new_game = false;
+        g_slot_opens_seen = g_opens.n;
+    }
+    explicit OfferOn(bool on = true) {
+        Clean();
+        CoopSave::SetGroupSaveOffer(on);
+        CoopSave::g_slot_opened = +[](char* buf, decltype(sizeof 0) n, int* write) -> unsigned {
+            std::snprintf(buf, static_cast<std::size_t>(n), "%s", g_opens.dir.c_str());
+            *write = g_opens.write ? 1 : 0;
+            return g_opens.n;
+        };
+    }
+    ~OfferOn() {
+        CoopSave::g_slot_opened = nullptr;
+        Clean();
+        CoopSave::SetGroupSaveOffer(false);
+    }
+};
+// The game's list on the title, as coop_title.cpp's step runs it; `listed`: it shows the new slot.
+void TitleStep(World& w, CoopSave::SaveListPlaces places, bool listed = true) {
+    REQUIRE(CoopSave::RestageDue());
+    if (CoopSave::ImportDue()) CoopSave::ImportNewerSave(places);
+    CoopSave::RestageSaveFolder();
+    if (!CoopSave::SaveListAwaited()) return;
+    std::vector<std::string> names;
+    for (const auto& e : fs::directory_iterator(w.game.own)) names.push_back(e.path().filename().string());
+    CoopSave::NoteSaveList(listed ? names : std::vector<std::string>{"slot_00"});
+}
+// A copy kept for the game this host plays, `after` the save it loads. The mark is its story.
+save::KeptSave KeepFor(World& w, const std::string& game, std::uint32_t mark, std::chrono::minutes after) {
+    const save::SaveSlot slot{{{"progress.sav", SaveWith(mark)}, {"caption.sav", Bytes(300, 9)}}};
+    char name[9];
+    std::snprintf(name, sizeof name, "%08x", static_cast<unsigned>(save::crc32(save::pack(slot))));
+    save::KeptSave k;
+    k.dir = w.dir / "gold-race" / "group-saves" / game / name;
+    for (const auto& f : slot.files) WriteFile(k.dir / f.name, f.bytes);
+    k.tag.game = game;
+    k.tag.base = 1;
+    k.tag.seeds = CoopSave::SeedsWord();
+    k.tag.saved_ms = *save::slot_saved_ms(w.game.own / "slot_06") + std::chrono::milliseconds(after).count();
+    const std::string text = save::group_tag_text(k.tag);
+    WriteFile(k.dir / std::string(save::kGroupTagFile), Bytes(text.begin(), text.end()));
+    REQUIRE(save::kept_saves(w.dir / "gold-race" / "group-saves", game).size() > 0);
+    return k;
+}
+// Hosting, its file loaded; the id of the game it plays.
+std::string HostAndLoad(World& w) {
+    w.StartServer();
+    w.game.GoTitle();
+    w.Join();
+    REQUIRE(w.WeHost());
+    w.game.Load();
+    w.Frames(10);
+    REQUIRE(CoopGoldMode::HostsOwn());
+    REQUIRE_FALSE(CoopGoldMode::RaceId().empty());
+    return CoopGoldMode::RaceId();
+}
+}  // namespace
+
+TEST_CASE("rehost-newer-save p2: Take puts the newer copy into a free slot, and its first load decides") {
+    World w("coop_group_take");
+    Here here(w);
+    OfferOn on;
+    Game& g = w.game;
+    const std::string game = HostAndLoad(w);
+    CHECK(CoopSave::NewerSaveOffer().id.empty());
+    const auto kept = KeepFor(w, game, 700, std::chrono::minutes(30));
+    // (looked for at a load that decides: the same file loaded again after the title)
+    g.GoTitle();
+    w.us.reset();
+    w.Frames(5);
+    SaidNow();
+    w.Join();
+    g.Load();
+    w.Frames(10);
+    REQUIRE(CoopSave::NewerSaveOffer().id == kept.dir.filename().string());
+    CHECK(Has(SaidNow(), "A newer save of this game is kept on this PC"));
+
+    const auto before = Tree(g.own);
+    SUBCASE("Keep: the row goes and nothing is written") {
+        CoopSave::AnswerNewerSave(CoopSave::NewerSaveOffer().id, false);
+        CHECK(CoopSave::NewerSaveOffer().id.empty());
+        g.GoTitle();
+        w.Frames(5);
+        CHECK_FALSE(CoopSave::ImportDue());
+        CHECK(Tree(g.own) == before);
+        CHECK(fs::exists(kept.dir));
+        g.Load();
+        w.Frames(10);
+        CHECK(CoopSave::NewerSaveOffer().id.empty());   // (not asked again in this run)
+    }
+    SUBCASE("Take") {
+        CoopSave::AnswerNewerSave(CoopSave::NewerSaveOffer().id, true);
+        CHECK_FALSE(CoopSave::ImportDue());   // (Link is in the game)
+        w.Frames(5);
+        CHECK(Tree(g.own) == before);
+        g.GoTitle();
+        SaidNow();
+        SUBCASE("written, listed, loaded") {
+            TitleStep(w, {50, 50});
+            REQUIRE(MarkOfSlot(g.own / "slot_07") == 700);   // (slot_06 is Master Quest's: the next of that quest)
+            CHECK(Has(SaidNow(), "Load it, and the group follows"));
+            CHECK(MarkOfSlot(g.own / "slot_06") == 50);
+            CHECK(fs::exists(kept.dir));   // (until it is loaded)
+            g.Load();   // (saved last: the newest)
+            REQUIRE(g.loaded_mark == 700);
+            CoopSave::PollSlotOpens();
+            CHECK(CoopSave::LoadedSlotSamePlay() == std::optional(false));
+            CHECK(CoopSave::LoadedSlotSamePlay() == std::optional(true));   // (once)
+            CHECK_FALSE(fs::exists(kept.dir));
+            w.Frames(10);
+            CHECK(CoopGoldMode::RaceId() == game);   // (the same game, its records with it)
+            CHECK(CoopSave::NewerSaveOffer().id.empty());
+        }
+        SUBCASE("saved over by the game before it was loaded: an ordinary save") {
+            TitleStep(w, {50, 50});
+            g.WriteSlotIn(g.own, "slot_07", 51);
+            g.Load();
+            REQUIRE(g.loaded_mark == 51);
+            CoopSave::PollSlotOpens();
+            CHECK(CoopSave::LoadedSlotSamePlay() == std::optional(true));
+            CHECK(fs::exists(kept.dir));
+        }
+        SUBCASE("the game does not list it yet: said, and it stays") {
+            TitleStep(w, {50, 50}, false);
+            CHECK(MarkOfSlot(g.own / "slot_07") == 700);
+            CHECK(Has(SaidNow(), "Restart the game"));
+        }
+        SUBCASE("no free slot: nothing written, the row is back") {
+            TitleStep(w, {50, 1});
+            CHECK(Tree(g.own) == before);
+            CHECK(Has(SaidNow(), "no free save slot"));
+            CHECK(CoopSave::NewerSaveOffer().id == kept.dir.filename().string());
+        }
+        SUBCASE("the session is over first: not taken, the copy stays") {
+            HostGone(w);
+            CHECK_FALSE(CoopSave::ImportDue());
+            CHECK(Has(SaidNow(), "was not taken"));
+            CHECK(Tree(g.own) == before);
+            CHECK(fs::exists(kept.dir));
+        }
+    }
+}
+
+TEST_CASE("rehost-newer-save p2: no offer with the option off, in solo, or for a copy older than the save loaded") {
+    World w("coop_group_no_offer");
+    Here here(w);
+    std::optional<OfferOn> on(std::in_place, false);
+    Game& g = w.game;
+    const auto again = [&] {
+        g.GoTitle();
+        w.us.reset();
+        w.Frames(5);
+        w.Join();
+        g.Load();
+        w.Frames(10);
+    };
+    const std::string game = HostAndLoad(w);
+    const auto old = KeepFor(w, game, 600, std::chrono::minutes(-30));
+    again();
+    on.reset();
+    on.emplace(true);
+    again();
+    CHECK(CoopSave::NewerSaveOffer().id.empty());   // (older)
+    on.reset();
+    on.emplace(false);
+    KeepFor(w, game, 700, std::chrono::minutes(30));
+    again();
+    CHECK(CoopSave::NewerSaveOffer().id.empty());   // (off)
+    on.reset();
+    on.emplace(true);
+    HostGone(w);
+    g.GoTitle();
+    w.Frames(5);
+    g.Load();
+    w.Frames(10);
+    CHECK(CoopSave::NewerSaveOffer().id.empty());   // (solo)
+    CHECK_FALSE(CoopSave::RestageDue());
+}
+
+TEST_CASE("rehost-newer-save p2: hosting after an autosave: judged against the save as it was loaded") {
+    World w("coop_group_host_midgame");
+    Here here(w);
+    OfferOn on;
+    Game& g = w.game;
+    const std::string game = HostAndLoad(w);
+    g.Autosave();   // (slot_01 is of this playthrough)
+    w.Frames(5);
+    HostGone(w);
+    g.GoTitle();
+    w.Frames(5);
+    const auto kept = KeepFor(w, game, 700, std::chrono::minutes(30));
+    g.Load();       // solo
+    CoopSave::PollSlotOpens();
+    w.Frames(5);
+    g.next_slot = 1;
+    g.stamp += std::chrono::hours(2);
+    g.Autosave();   // (newer than the kept copy now)
+    CoopSave::PollSlotOpens();
+    w.StartServer();
+    w.Join();
+    REQUIRE(w.WeHost());
+    w.Frames(10);
+    REQUIRE(CoopGoldMode::RaceId() == game);
+    CHECK(CoopSave::NewerSaveOffer().id == kept.dir.filename().string());
+}
+
+TEST_CASE("rehost-newer-save p2: a New Game on the co-op folder is not filed as the group's") {
+    World w("coop_group_new_game");
+    Here here(w);
+    OfferOn on(false);
+    PlayAsGuest(w);
+    const fs::path coop = w.game.mounted;
+    REQUIRE(save::load_group_tag(coop));
+    w.game.GoTitle();
+    REQUIRE(w.Until([&] { return CoopSave::HostSaveReady() && save::load_group_tag(coop).has_value(); }));
+    w.Frames(5);
+    // (New Game: Link is in the game and no slot was read)
+    w.game.title = false;
+    CoopSave::NoteTitle(false);
+    CoopSave::NoteTitleScreen(false);
+    w.game.link_in = 0;
+    w.Frames(5);
+    CHECK_FALSE(save::load_group_tag(coop));
+    w.game.mark = 5;
+    w.game.Autosave();
+    CHECK(save::keep_group_save(coop, w.dir / "gold-race" / "group-saves").what == save::KeepResult::What::nothing);
+}
+
+TEST_CASE("rehost-newer-save p2: a full disk at the join never costs the played-on copy") {
+    World w("coop_group_full_disk");
+    Here here(w);
+    Game& g = w.game;
+    const fs::path store = w.dir / "gold-race" / "group-saves";
+    PlayAsGuest(w);
+    const fs::path coop = g.mounted;
+    g.mark = 301;
+    g.Autosave();
+    HostGone(w);
+    g.GoTitle();
+    w.Frames(3);
+    REQUIRE(g.mounted == g.own);
+    SaidNow();
+    const auto join = [&] {
+        w.StartServer();
+        w.AddPeer("host").save_mark = 300;
+        w.Join();
+        HostTells(kGroupGame);
+    };
+    SUBCASE("no room for a copy: moved, and the join goes on") {
+        struct NoRoom {
+            NoRoom() { save::fail_store_copies_for_test(true); }
+            ~NoRoom() { save::fail_store_copies_for_test(false); }
+        } no_room;
+        join();
+        REQUIRE(w.Until([&] { return g.mounted == coop; }));
+        const auto kept = save::kept_saves(store, kGroupGame);
+        REQUIRE(kept.size() == 1);
+        CHECK(MarkOfSlot(kept[0].dir) == 301);
+        CHECK(MarkOfSlot(coop / "slot_00") == 300);
+    }
+    SUBCASE("nor moved: it stays, the host's save is not written over it, and the player is told") {
+        WriteFile(store, Bytes(1, 1));   // (a file where the store's folder goes)
+        const auto before = Tree(coop);
+        join();
+        std::vector<std::string> said;
+        REQUIRE(w.Until([&] {
+            for (auto& l : SaidNow()) said.push_back(l);
+            return Has(said, "Free some disk space");
+        }));
+        w.Frames(20);
+        CHECK(Tree(coop) == before);
+        CHECK(MarkOfSlot(*save::newest_slot(coop)) == 301);
+        CHECK(g.mounted == g.own);
+    }
 }
