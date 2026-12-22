@@ -171,7 +171,9 @@ struct Request {
                       // steam-opt-in-0151: the player's Use Steam answer (the question page, Settings' Use Steam row):
                       // `text` "on" or "off" (options().steam set too); "on\n<code>": a Steam code join that waited
                       // for the answer goes on
-                      kSteam };
+                      kSteam,
+                      kJoinUnsaved   // design-join-in-game-save-first-0153: the join whose save was refused, without it
+    };
     Kind kind = Kind::kHost;
     std::string text;
 };
@@ -193,6 +195,11 @@ struct Session {
     // hosting: the game was started as Steam friends only (HosCoopHostOptions::friends_only, design-lobby-sections-0144
     // phase 2): the Steam code and the password are the way in; no invite code, network address or answer code rows
     bool friends_only = false;
+    // design-join-in-game-save-first-0153: a join now saves the player's own file first (CoopAutoRejoin::BeforeJoined);
+    // `saving`: one waits for that save; `unsaved`: the last one's save was refused.
+    bool save_first = false;
+    bool saving = false;
+    bool unsaved = false;
     bool by_launcher = false;  // co-op came with the game's start (Host.bat, Join.bat, coop.ini): not stopped here
     // kJoined: why Resync from host is held off now ("" it can be pressed: CoopSave::ResyncHeld). The page's state is
     // the join's; this is the save's own answer (row 620: a host migration, a reconnect, a fixed save folder, race mode).
@@ -614,7 +621,8 @@ private:
         // design-rogue-core P1b: Game modes' Trial of Courage row and its page's rows
         kOpenTrial, kTrialArena, kTrialStart, kTrialEnd, kTrialInfo, kTrialAgain, kTrialBack,
         kTrialLeave, kTrialRejoin,   // design-trial-guest-page-0145 P2: a guest's rows
-        kSteam   // steam-opt-in-0151: Settings' Use Steam row, and the question page that asks it first
+        kSteam,   // steam-opt-in-0151: Settings' Use Steam row, and the question page that asks it first
+        kJoinUnsaved   // design-join-in-game-save-first-0153: Join a game's Join without saving
     };
     struct Line;   // a row, what it does and its help
     std::vector<Line> Lines() const;

@@ -409,6 +409,40 @@ TEST_CASE("pause tab: Join: A on Room or address pastes an invite code or an add
     CHECK(b.join_text() == "ABCDE-FGHJK-LMNPQ-RSTUV-WXYZ2-34567");
 }
 
+TEST_CASE("pause tab: Join: Cancel join while the game is saved first, Join without saving once that was refused") {
+    Menu m;
+    m.Show(CoopTitleMenu::Options{});
+    m.Open(Page::kJoin);
+    CHECK_FALSE(Has(m, "Cancel join"));
+    CHECK_FALSE(Has(m, "Join without saving"));
+    Session s;
+    s.save_first = s.saving = true;
+    m.SetSession(s);
+    CHECK(Names(m) == std::vector<std::string>{"Cancel join", "Paste code and join", "Games near you", "Public games",
+                                               "Type an address"});
+    CHECK(Selected(m) == "Paste code and join");   // (the row pressed keeps the cursor: a second A does not cancel)
+    SelectRow(m, "Cancel join");
+    m.Press(Input::kDecide);
+    CHECK(m.page() == Page::kJoin);   // (no question page: nothing has started)
+    auto r = m.TakeRequest();
+    REQUIRE(r.has_value());
+    CHECK(r->kind == Request::Kind::kLeave);
+    s.saving = false;
+    s.unsaved = true;
+    m.SetSession(s);
+    CHECK_FALSE(Has(m, "Cancel join"));
+    CHECK(Names(m)[0] == "Join without saving");
+    SelectRow(m, "Join without saving");
+    CHECK(m.view().help.find("since your last save is lost") != std::string::npos);
+    m.Press(Input::kDecide);
+    r = m.TakeRequest();
+    REQUIRE(r.has_value());
+    CHECK(r->kind == Request::Kind::kJoinUnsaved);
+    s.unsaved = false;
+    m.SetSession(s);
+    CHECK_FALSE(Has(m, "Join without saving"));
+}
+
 TEST_CASE("pause tab: Join offers the last game again under Paste, one press") {
     Menu m;
     m.Show(CoopTitleMenu::Options{});

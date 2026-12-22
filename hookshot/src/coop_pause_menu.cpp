@@ -1392,6 +1392,12 @@ std::vector<Menu::Line> Menu::Lines() const {
             const bool off = host;
             // (the last join's answer, a refusal, as a line of the page; gone with the next press)
             if (!note_.empty() && note_[0].rfind("Turned away", 0) == 0) out.push_back({Note(note_[0]), Act::kNone, {}});
+            if (session_.saving) {
+                out.push_back({Action("Cancel join", ""), Act::kLeave, "Stays in your game: nothing is joined."});
+            } else if (session_.unsaved) {
+                out.push_back({Action("Join without saving", "Join", off), Act::kJoinUnsaved,
+                               "Joins now. What you did since your last save is lost."});
+            }
             out.push_back({Action("Paste code and join", "Paste", off), Act::kPasteJoin,
                            "Pastes the invite code or address your friend sent you and joins their game."});
             if (!rejoin_code_.empty()) {
@@ -3119,6 +3125,10 @@ void Menu::Decide(Act act) {
         request_ = Request{Request::Kind::kCopyVpn, {}};
         break;
     case Act::kLeave:
+        if (session_.saving) {   // (Cancel join: nothing has started, nothing to ask)
+            request_ = Request{Request::Kind::kLeave, {}};
+            break;
+        }
         Ask(Act::kLeave);   // (a question page, No first: design-menu-ux 3.1; no "press again" timer)
         break;
     case Act::kYes: {
@@ -3287,6 +3297,9 @@ void Menu::Decide(Act act) {
         typing_ = true;
         typing_act_ = Act::kHostPort;
         typing_fresh_ = true;
+        break;
+    case Act::kJoinUnsaved:
+        request_ = Request{Request::Kind::kJoinUnsaved, {}};
         break;
     case Act::kJoinNow:
         request_ = Request{Request::Kind::kJoin, join_};
