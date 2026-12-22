@@ -29,5 +29,5 @@ builds = ["*"]
 id = "open"
 type = "keybind"
 label = "Open Squadala"
-default = "F2"
+default = "F5"
 help = "Opens the Squadala window (Host, Join, co-op settings); pressed again while it has the focus, it closes it."
