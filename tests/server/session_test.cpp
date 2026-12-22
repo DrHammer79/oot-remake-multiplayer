@@ -2369,6 +2369,28 @@ TEST_CASE("seat hold: over after 30 s, and a later return still gets the host lo
   CHECK(messages_of<FlagReset>(h, 9).size() == 1);
 }
 
+TEST_CASE("seat hold: the time the server stood still is not counted") {
+  Harness h;
+  h.join(1, "Link", kOtherPc);
+  h.join(2, "Zelda", kHomePc);
+  h.session.disconnected(2, h.now, {}, /*drop=*/true);
+  const auto quiet_seconds = [&](int seconds) {
+    for (int s = 0; s < seconds; ++s) {
+      h.run(1'000'000);
+      h.receive(1, Ping{h.now}, kChannelSession);
+    }
+  };
+  quiet_seconds(20);
+  h.now += 15'000'000;  // a long load in the hosting game: 35 s since the drop, 20 of them the server's own
+  h.receive(1, Ping{h.now}, kChannelSession);
+  h.session.tick(h.now, 15'000'000, 0);
+  h.collect();
+  CHECK(h.join(3, "Saria", kOtherPc).player_number == 3);
+  h.session.disconnected(3, h.now);
+  quiet_seconds(11);  // 31 s of the server's: over
+  CHECK(h.join(4, "Ruto", kOtherPc).player_number == 2);
+}
+
 TEST_CASE("seat hold: a held seat never makes a game full, the joiner who needs it gets it") {
   SessionConfig two;
   two.max_players = 2;
