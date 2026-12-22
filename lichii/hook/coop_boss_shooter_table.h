@@ -164,6 +164,12 @@ struct Counts {
     std::uint64_t prepare_over = 0;    // such a prepare the owner put back meanwhile: not made
     std::uint64_t owner_put_back = 0;  // the owner: its game put a prepared record back unseen, listed as a sleep
     std::uint64_t remade = 0;          // a copy: a record we held was put back here, prepared again
+    // The split final volley (SetSplit).
+    std::uint64_t split_made = 0;      // a copy: the owner's rally ball shot at our own Link instead
+    std::uint64_t split_missed = 0;    // our ball ended without our Link's return (or none could be made)
+    std::uint64_t split_held = 0;      // the owner: his next ball prepared while the others still return theirs
+    std::uint64_t split_sent = 0;      // the owner: the last return's ball made and sent back at him
+    std::uint64_t split_refused = 0;   // the owner: one of those steps refused to the end
     std::uint64_t reclaimed = 0;       // a copy: the owner prepares a record we still held for it
 };
 
@@ -266,6 +272,7 @@ public:
     struct Return {
         std::uint64_t actor = 0;
         coop::protocol::RallyReturn rally;
+        bool miss = false;  // the split final volley: our own ball ended without a return (DAMAGE rally_miss)
     };
     std::vector<Return> TakeReturns();
     // The owner: held returns the game never let us end (kHeldKeepMs): the ball flies on, so the shoot may be returned
@@ -275,6 +282,38 @@ public:
         std::uint8_t from = 0;
     };
     std::vector<Unheld> TakeUnheld();
+
+    // The final volley, split (CoopBossRally::Rally::Split): every game flies its own ball at its own Link.
+    // - A copy shoots the owner's rally ball at our Link. It is ours from then on: the owner's sleep and reflect of it are
+    //   not made here. Our Link's return is said to the owner as ever and the ball ends at our boss; a ball that ends
+    //   without one is said as a miss (TakeReturns), and so is a shoot of the owner's no ball could be made of.
+    // - The owner: returns are counted, one per player and shoot (ApplyReturn). His own returned ball is ended and his
+    //   next one prepared at once with the game's Prepare, so his AI waits with it (it leaves its parry when the record
+    //   is asleep for 4 frames). Release: that ball goes back, is prepared where the last player returned theirs, shot
+    //   and sent back with the game's own calls; his AI answers it. A step the game refuses to the end: the ball sleeps
+    //   and his AI goes on to its next attack.
+    // Each walk after Publish, for both roles.
+    struct Split {
+        bool on = false;
+        bool link_up = false;            // a copy: our Link is up; the owner: our Link is in the round
+        std::array<float, 3> link{};     // our Link's feet
+        std::optional<std::uint8_t> again;  // a copy: Rally::Again of the owner; another than before ends our ball
+    };
+    static constexpr float kAimUpM = 1.0f;  // a copy's ball goes at this height above our Link's feet
+    static constexpr std::uint64_t kNoBallMs = 3000;  // a copy: no ball of the owner's shoot after this long: a miss
+    void SetSplit(std::uint64_t actor, const Split& split);
+    // The walk: `ball` is a rally ball in flight: its key is its boss's rally key (kept by the boss's name).
+    void NoteRallyBall(CoopPuppet::Guest& guest, std::uint64_t ball);
+    // The owner: bosses that shot a new rally ball themselves (a parry is none) since the last ask (Rally::Launched).
+    std::vector<std::uint64_t> TakeLaunched();
+    // The owner: bosses whose own ball ended without our Link's return while it was in the round (Rally::Missed, 0).
+    std::vector<std::uint64_t> TakeMissed();
+    // The owner: a copy's miss is of the ball in flight now, and that player has not returned it.
+    bool ApplyMiss(std::uint64_t actor, const coop::protocol::RallyReturn& r, std::uint8_t from) const;
+    // The owner: everyone returned one, the last at `place`: a ball goes back at him from there.
+    void Release(std::uint64_t actor, const std::array<float, 3>& place);
+    // The owner: the round starts again: his ball, waiting or in flight, ends.
+    void EndRound(std::uint64_t actor);
 
     // The caller (coop_callers.h contract).
     std::optional<CoopPuppet::Call> Step(CoopPuppet::Guest& guest, bool after_call, std::uint64_t result,
@@ -298,6 +337,8 @@ private:
         bool asked_now = false;        // refused this frame: asked again in the next
         bool remade = false;           // a prepare made again because our game put the record back (Follow)
         std::uint8_t from = 0;         // a held return: whose (0: our own Link's)
+        bool volley = false;           // the owner: a step of the split volley's own ball (Volley)
+        bool own_ball = false;         // a copy: shot at our own Link (SetSplit)
     };
     struct Reflected {
         std::int32_t local = -1;     // our record
@@ -314,6 +355,38 @@ private:
         std::uint64_t shooter = 0;  // the shooter it was built for
     };
     using RecordKey = std::pair<std::uint32_t, std::int32_t>;  // key, the owner's index
+    // The owner's own ball in the split volley.
+    enum class Stage : std::uint8_t {
+        none,
+        hold_prepare,  // his next ball: to prepare in his hand
+        holding,       // it waits there
+        go_sleep, go_prepare, go_shoot, go_reflect,  // Release
+        stop,          // to sleep
+    };
+    struct Volley {
+        Stage stage = Stage::none;
+        std::uint32_t key = 0;
+        std::int32_t index = -1;       // -1: he has shot none
+        std::uint32_t seq = 0;         // his shoot in flight (0: none, or it is over)
+        std::uint64_t since_ms = 0;    // the stage's first look (0: not yet)
+        std::uint64_t refused_ms = 0;  // refused in this frame: asked again in the next
+        std::array<float, 3> place{};
+    };
+    struct OwnBall {                   // a copy's
+        std::int32_t local = -1;
+        std::uint32_t seq = 0;
+        bool said = false;             // returned or missed
+        bool over = false;
+    };
+    struct Want {                      // a copy: the owner's rally shoot a ball of ours has to come of
+        RecordKey record{};
+        std::uint32_t seq = 0;
+        std::uint64_t since_ms = 0;
+    };
+    struct LastCall {
+        Shot shot;
+        std::optional<Body> body;
+    };
     struct Held {
         std::int32_t local = -1;  // our record
         Shot prepare{};           // the owner's prepare of it (its place: sent again if the part is made ours)
@@ -349,6 +422,13 @@ private:
         std::map<RecordKey, Reflected> reflected;      // a copy: reflected by our caller, not slept yet
         std::set<RecordKey> ended;                     // a copy: ended at its boss by us; the owner's sleep is not made
         std::map<RecordKey, Returned> returned;        // the owner: returns made; a copy: returns said
+        // The split final volley.
+        Split split;
+        Volley volley;                          // the owner
+        std::set<std::uint8_t> split_from;      // the owner: who returned the ball in flight (0: our own Link)
+        std::map<std::pair<Kind, std::uint32_t>, LastCall> last_calls;  // the owner: his newest by kind and key
+        std::map<RecordKey, OwnBall> own_balls;  // a copy, by the owner's record
+        std::optional<Want> want;                // a copy
         bool leftover = false;  // boss-3p G2: the session ended: only its put-backs are left to make (EndSession)
     };
     void Note(std::string text);   // (mutex_ held)
@@ -367,6 +447,17 @@ private:
     bool AskAgain(Entry& e, Todo t, std::uint64_t now_ms, bool front_in_flight);
     // A held return's ball is still the one that was sent back: not slept, not shot or prepared anew (mutex_ held).
     static bool HeldFlies(const Entry& e, const Todo& t);
+    // The split volley (mutex_ held).
+    bool IsRally(const Entry& e, std::uint32_t key) const;
+    void List(Entry& e, Kind kind, std::uint32_t key, std::int32_t asked, std::int32_t index, std::uint64_t now_ms);
+    void EndOwnBalls(Entry& e);  // ours in flight here go to sleep, nothing said
+    void SayMiss(Entry& e, RecordKey record, std::uint32_t seq);
+    void WatchSplit(CoopPuppet::Guest& guest, Entry& e, std::uint64_t now_ms);  // once a frame
+    void Go(Entry& e, Stage stage);
+    void PlanVolley(CoopPuppet::Guest& guest, Entry& e, std::uint64_t now_ms);
+    void VolleyDone(Entry& e, bool took, std::uint64_t result, std::uint64_t now_ms);
+    std::vector<std::uint8_t> VolleyBlock(CoopPuppet::Guest& guest, Entry& e, std::uint64_t at, std::uint64_t main_base);
+    std::uint64_t ShooterOf(CoopPuppet::Guest& guest, std::uint64_t actor) const;
     void DropGame();               // (mutex_ held)
     const Body* BodyOf(const Entry& e, const Shot& shot) const;  // (mutex_ held)
     // Where a prepare's name lies: main's own "" or our name area (written once). 0: the area is full (mutex_ held).
@@ -383,6 +474,9 @@ private:
     std::vector<std::string> notes_;
     std::vector<Return> returns_;  // a copy's returns for the owners
     std::vector<Unheld> unheld_;
+    std::map<std::string, std::uint32_t> rally_keys_;  // by the boss's name (NoteRallyBall)
+    std::vector<std::uint64_t> launched_;
+    std::vector<std::uint64_t> missed_;
     std::uint64_t main_base_ = 0;
     std::uint64_t block_ = 0;
     bool allocating_ = false;

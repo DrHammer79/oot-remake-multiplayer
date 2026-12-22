@@ -4,6 +4,7 @@
 #include <doctest/doctest.h>
 
 #include <array>
+#include <cmath>
 #include <cstring>
 #include <map>
 #include <optional>
@@ -1857,4 +1858,206 @@ TEST_CASE("row 2207: a prepare our own AI's node carried and the game refused is
     CHECK(t.GetCounts().prepare_carried == 1);
     CHECK(t.GetCounts().refused == 0);
     CHECK(t.GetCounts().asked_again == 1);
+}
+
+// The final volley, split: every game flies its own ball at its own Link.
+namespace {
+
+// The owner's AI: a new ball of record 2 prepared, then shot; its record is a shot in flight afterwards.
+void NewBall(Two& two, std::uint64_t now) {
+    NodePrepare(two.og, kParams, kLightBall, kNameText, 7.0f);
+    REQUIRE_FALSE(Own(two.owner, two.og, Kind::prepare, 2, now).skip);
+    NodeShoot(two.og, kParams, kTableB, kLightBall, 2, 0.5f);
+    REQUIRE_FALSE(Own(two.owner, two.og, Kind::shoot, 1, now + 10).skip);
+    RecordIs(two.og, 2, 2);
+}
+
+// Both games know the rally ball from an earlier volley; the owner's new ball is in flight, the volley split.
+void SplitBall(Two& two) {
+    RecordIs(two.og, 2, 2);
+    two.owner.NoteRallyBall(two.og, kBall);
+    RecordIs(two.cg, 5, 2);
+    two.copy.NoteRallyBall(two.cg, kBall);
+    two.owner.SetSplit(kBoss, {true, true, {}, std::nullopt});
+    two.copy.SetSplit(kBoss, {true, true, {0.0f, 0.0f, 10.0f}, std::uint8_t{0}});
+    NewBall(two, 1000);
+}
+
+// The copy makes the owner's prepare and shoot (our record 5).
+void CopyFlies(Two& two, std::uint64_t now) {
+    two.Calls(now);
+    two.Bodies(now);
+    auto c = two.Next(now);
+    REQUIRE(c);
+    REQUIRE(c->function == kMain + addr::kPrepare);
+    At(two.cg, kBall, 0.0f);
+    c = two.copy.Step(two.cg, true, 5, kMain, now);
+    REQUIRE(c);
+    REQUIRE(c->function == kMain + addr::kShoot);
+    CHECK_FALSE(two.copy.Step(two.cg, true, 1, kMain, now));
+}
+
+std::array<float, 3> Way(FakeGuest& g) {
+    return g.Get<std::array<float, 3>>(kBlock + addr::kPrepareSize + addr::kShootVector);
+}
+
+}  // namespace
+
+TEST_CASE("boss rally split: the owner counts one return per player, waits with a new ball, then the last goes back") {
+    Two two;
+    SplitBall(two);
+    Table& t = two.owner;
+    CHECK(t.TakeLaunched() == std::vector<std::uint64_t>{kBoss});
+    const std::uint32_t seq = t.OwnerShots(kBoss, 1010)->seq;
+    CHECK(t.ApplyMiss(kBoss, {kLightBall, 2, seq, 0.0f}, 2));
+    CHECK(t.ApplyReturn(kBoss, {kLightBall, 2, seq, 30.0f}, 2, 0, 1100) == Table::Verdict::applied);  // any distance
+    CHECK(t.ApplyReturn(kBoss, {kLightBall, 2, seq, 0.0f}, 2, 0, 1101) == Table::Verdict::repeat);
+    CHECK_FALSE(t.ApplyMiss(kBoss, {kLightBall, 2, seq, 0.0f}, 2));      // returned it
+    CHECK_FALSE(t.ApplyMiss(kBoss, {kLightBall, 2, seq - 2, 0.0f}, 3));  // an older ball
+    CHECK_FALSE(t.Step(two.og, false, 0, kMain, 1110));                  // only counted
+    // Our own Link's, P3 still to return: ended, and his next ball is prepared at once.
+    REQUIRE(t.OurReturn(two.og, kBall, 0.0f, 1200, true));
+    auto c = t.Step(two.og, false, 0, kMain, 1200);
+    REQUIRE(c);
+    CHECK(c->function == kMain + addr::kSleep);
+    c = t.Step(two.og, true, 1, kMain, 1200);
+    REQUIRE(c);
+    CHECK(c->function == kMain + addr::kMalloc);
+    c = t.Step(two.og, true, kBlock, kMain, 1200);
+    REQUIRE(c);
+    CHECK(c->function == kMain + addr::kPrepare);
+    CHECK(two.og.Get<std::uint32_t>(kBlock + addr::kPrepareKey) == kLightBall);
+    RecordIs(two.og, 2, 1);
+    CHECK_FALSE(t.Step(two.og, true, 2, kMain, 1200));
+    CHECK_FALSE(t.Step(two.og, false, 0, kMain, 1216));  // he waits
+    CHECK(t.OwnerShots(kBoss, 1216)->recent.back().kind == Kind::sleep);  // (the copies fly their own)
+    // P3 returns the last one at x = 8.
+    CHECK(t.ApplyReturn(kBoss, {kLightBall, 2, seq, 0.0f}, 3, 0, 1300) == Table::Verdict::applied);
+    At(two.og, kBoss, 0.0f);
+    t.Release(kBoss, {8.0f, Table::kAimUpM, 0.0f});
+    c = t.Step(two.og, false, 0, kMain, 1300);
+    REQUIRE(c);
+    CHECK(c->function == kMain + addr::kSleep);
+    c = t.Step(two.og, true, 1, kMain, 1300);
+    REQUIRE(c);
+    CHECK(c->function == kMain + addr::kPrepare);
+    CHECK(two.og.Get<float>(kBlock + addr::kPrepareTail) == 8.0f);
+    c = t.Step(two.og, true, 2, kMain, 1300);
+    REQUIRE(c);
+    CHECK(c->function == kMain + addr::kShoot);
+    CHECK(Way(two.og)[0] == doctest::Approx(0.5f));  // from him to that place, its length kept
+    c = t.Step(two.og, true, 1, kMain, 1300);
+    REQUIRE(c);
+    CHECK(c->function == kMain + CoopShotReflect::addr::kRequestChangeStateReflected);
+    CHECK(c->x[2] == 2);
+    CHECK_FALSE(t.Step(two.og, true, 1, kMain, 1300));
+    CHECK(t.GetCounts().split_sent == 1);
+    CHECK(t.OwnerShots(kBoss, 1300)->recent.back().kind == Kind::reflect);
+    CHECK(t.TakeLaunched().empty());  // that ball starts no round
+    CHECK(t.TakeMissed().empty());
+}
+
+TEST_CASE("boss rally split: a refused step ends his ball, and a new round sleeps the waiting one") {
+    Two two;
+    SplitBall(two);
+    Table& t = two.owner;
+    t.Release(kBoss, {8.0f, 1.0f, 0.0f});
+    REQUIRE(t.Step(two.og, false, 0, kMain, 2000));       // sleep
+    REQUIRE(t.Step(two.og, true, 1, kMain, 2000));        // malloc
+    REQUIRE(t.Step(two.og, true, kBlock, kMain, 2000));   // prepare
+    auto c = t.Step(two.og, true, 2, kMain, 2000);
+    REQUIRE(c);
+    REQUIRE(c->function == kMain + addr::kShoot);
+    CHECK_FALSE(t.Step(two.og, true, 0, kMain, 2000));    // refused: not again in this frame
+    c = t.Step(two.og, false, 0, kMain, 2016);
+    REQUIRE(c);
+    CHECK(c->function == kMain + addr::kShoot);
+    c = t.Step(two.og, true, 0, kMain, 2016 + Table::kRetryMs);  // refused to the end
+    REQUIRE(c);
+    CHECK(c->function == kMain + addr::kSleep);
+    CHECK_FALSE(t.Step(two.og, true, 1, kMain, 2016 + Table::kRetryMs));
+    CHECK(t.GetCounts().split_refused == 1);
+    // A miss: the round starts again, his ball in flight ends and no return of it counts.
+    NewBall(two, 5000);
+    const std::uint32_t seq = t.OwnerShots(kBoss, 5010)->seq;
+    t.EndRound(kBoss);
+    c = t.Step(two.og, false, 0, kMain, 5020);
+    REQUIRE(c);
+    CHECK(c->function == kMain + addr::kSleep);
+    RecordIs(two.og, 2, 0);
+    CHECK_FALSE(t.Step(two.og, true, 1, kMain, 5020));
+    CHECK(t.ApplyReturn(kBoss, {kLightBall, 2, seq, 0.0f}, 3, 0, 5030) == Table::Verdict::stale);
+    CHECK(t.TakeMissed().empty());
+}
+
+TEST_CASE("boss rally split: the owner's ball over without a return is our Link's miss, or he waits for the others") {
+    for (const bool in_round : {true, false}) {
+        CAPTURE(in_round);
+        Two two;
+        SplitBall(two);
+        two.owner.SetSplit(kBoss, {true, in_round, {}, std::nullopt});
+        CHECK_FALSE(two.owner.Step(two.og, false, 0, kMain, 1100));
+        RecordIs(two.og, 2, 3);
+        const auto c = two.owner.Step(two.og, false, 0, kMain, 1116);
+        CHECK(c.has_value() == !in_round);  // (its block first, then his next ball)
+        CHECK(two.owner.TakeMissed().size() == (in_round ? 1 : 0));
+    }
+}
+
+TEST_CASE("boss rally split: a copy's ball goes at its own Link and is its own to return or miss") {
+    for (const bool returned : {true, false}) {
+        CAPTURE(returned);
+        Two two;
+        SplitBall(two);
+        CopyFlies(two, 1010);
+        // From the ball at 0 to our Link's chest at z = 10, as fast as the owner's.
+        CHECK(Way(two.cg)[0] == doctest::Approx(0.0f));
+        CHECK(Way(two.cg)[2] == doctest::Approx(0.5f * 10.0f / std::sqrt(101.0f)));
+        CHECK(two.copy.GetCounts().split_made == 1);
+        // The owner's own ball sleeps: ours flies on.
+        REQUIRE_FALSE(Own(two.owner, two.og, Kind::sleep, 1, 1100).skip);
+        two.Calls(1100);
+        CHECK_FALSE(two.copy.Step(two.cg, false, 0, kMain, 1100));
+        if (returned) {
+            CHECK(two.copy.OurReturn(two.cg, kBall, 1.0f, 1200));
+            At(two.cg, kBoss, 0.0f);
+            At(two.cg, kBall, 1.0f);
+            const auto c = two.copy.Step(two.cg, false, 0, kMain, 1200);  // at him: it ends
+            REQUIRE(c);
+            CHECK(c->function == kMain + addr::kSleep);
+            CHECK(c->x[2] == 5);
+            RecordIs(two.cg, 5, 0);
+            CHECK_FALSE(two.copy.Step(two.cg, true, 1, kMain, 1200));
+        } else {
+            RecordIs(two.cg, 5, 3);
+        }
+        CHECK_FALSE(two.copy.Step(two.cg, false, 0, kMain, 1300));
+        CHECK_FALSE(two.copy.Step(two.cg, false, 0, kMain, 1400));
+        const auto out = two.copy.TakeReturns();
+        REQUIRE(out.size() == 1);  // one word per ball
+        CHECK(out[0].miss == !returned);
+        CHECK(out[0].rally.index == 2);
+        CHECK(out[0].rally.seq == 2);
+    }
+}
+
+TEST_CASE("boss rally split: a new round or a new owner ends a copy's ball without a miss") {
+    for (const bool new_owner : {false, true}) {
+        CAPTURE(new_owner);
+        Two two;
+        SplitBall(two);
+        CopyFlies(two, 1010);
+        if (new_owner) {
+            two.copy.Publish(Part(Role::owner, 1));  // P1 left with the balls in flight: his is ours now
+        } else {
+            two.copy.SetSplit(kBoss, {true, true, {}, std::uint8_t{1}});
+        }
+        const auto c = two.copy.Step(two.cg, false, 0, kMain, 1100);
+        REQUIRE(c);
+        CHECK(c->function == kMain + addr::kSleep);
+        CHECK(c->x[2] == 5);
+        RecordIs(two.cg, 5, 0);
+        CHECK_FALSE(two.copy.Step(two.cg, true, 1, kMain, 1100));
+        CHECK(two.copy.TakeReturns().empty());
+    }
 }
