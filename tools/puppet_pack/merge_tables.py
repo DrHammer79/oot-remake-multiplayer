@@ -68,9 +68,9 @@ import time
 
 if __package__ in (None, ""):
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-    from puppet_pack import autogen_flags, byml, charsel_names, msbt, nup, pause_menu, rstb, sarc, size_guard, tag_table, title_menu, tunic, tunic_extra, ui_pack, zs  # noqa: E402
+    from puppet_pack import autogen_flags, byml, charsel_names, msbt, nup, party_hud, pause_menu, rstb, sarc, size_guard, tag_table, title_menu, tunic, tunic_extra, ui_pack, zs  # noqa: E402
 else:
-    from . import autogen_flags, byml, charsel_names, msbt, nup, pause_menu, rstb, sarc, size_guard, tag_table, title_menu, tunic, tunic_extra, ui_pack, zs
+    from . import autogen_flags, byml, charsel_names, msbt, nup, party_hud, pause_menu, rstb, sarc, size_guard, tag_table, title_menu, tunic, tunic_extra, ui_pack, zs
 
 LIST_FILE = "coop-mods.list"
 KEEP_DIR = "_coop-size-table"
@@ -253,29 +253,39 @@ _TOML_ID_VALUE = re.compile(r'(?:"((?:[^"\\]|\\["\\])*)"|\'([^\']*)\')')
 _TOML_ID_OK = re.compile(r"[a-z0-9._-]+/[a-z0-9._-]+")
 
 
+def _toml_strings(folder, key):
+    """The one-line strings of the top-level `key` lines (before any [table]) of the mod.toml in `folder`."""
+    try:
+        with open(os.path.join(folder, "mod.toml"), encoding="utf-8-sig", errors="replace") as f:
+            text = f.read()
+    except OSError:
+        return
+    for raw in text.split("\n"):
+        line = raw.strip(" \t\r")
+        if line.startswith("["):
+            return
+        eq = line.find("=")
+        if eq < 0 or line[:eq].strip(" \t") != key:
+            continue
+        m = _TOML_ID_VALUE.match(line[eq + 1:].strip(" \t"))
+        if m:
+            yield re.sub(r'\\(["\\])', r"\1", m.group(1)) if m.group(1) is not None else m.group(2)
+
+
 def toml_id(folder):
     """The id of the mod.toml in `folder` when Longshot v4 takes it (loader/mod.rs find_mods :1567: a manifest row, which
     starts OFF), else None. The rule of the module (coop_mod_library.cpp ReadTomlManifest + TomlIdOk) and the kit
     (kit-paths.ps1 Get-KitModTomlId): the first top-level `id = <basic or literal string>` line before any [table], the
     first string read stands; lower-case letters, digits, . _ - with exactly one inner '/', at most 128 characters."""
-    try:
-        with open(os.path.join(folder, "mod.toml"), encoding="utf-8-sig", errors="replace") as f:
-            text = f.read()
-    except OSError:
-        return None
-    for raw in text.split("\n"):
-        line = raw.strip(" \t\r")
-        if line.startswith("["):
-            break
-        eq = line.find("=")
-        if eq < 0 or line[:eq].strip(" \t") != "id":
-            continue
-        m = _TOML_ID_VALUE.match(line[eq + 1:].strip(" \t"))
-        if not m:
-            continue
-        v = re.sub(r'\\(["\\])', r"\1", m.group(1)) if m.group(1) is not None else m.group(2)
-        return v if len(v) <= 128 and _TOML_ID_OK.fullmatch(v) else None
-    return None
+    v = next(_toml_strings(folder, "id"), None)
+    return v if v is not None and len(v) <= 128 and _TOML_ID_OK.fullmatch(v) else None
+
+
+def loads_last(folder):
+    """Whether the mod in `folder` asks to load last (its mod.toml's order = "last"; a manifest row only): Longshot 4
+    keeps it below every mod that does not (loader/mod.rs put_last), so its files win wherever the list has it. The
+    module's twin: coop_mods.cpp LongshotOrder."""
+    return toml_id(folder) is not None and next(_toml_strings(folder, "order"), None) == "last"
 
 
 def mod_id(root, name):
@@ -310,7 +320,8 @@ def _pin_dir(store, entry):
 def profile_order(root, profile_dir):
     """The mods that are on, as v4's loader orders them (loader/mod.rs read_state): the list's entries in its order, then
     the folders it does not name by name (profile_switch: an entry names a folder by the folder's exact id, mod_id; one
-    it does not name is on unless the list has "mods_recorded" or the folder has a mod.toml id); the last one's file wins. A source mod (an entry with no "path") is read from the mod store when LONGSHOT_MOD_STORE
+    it does not name is on unless the list has "mods_recorded" or the folder has a mod.toml id); the mods that ask to load last
+    (loads_last) below all of these, in the same order among themselves; the last one's file wins. A source mod (an entry with no "path") is read from the mod store when LONGSHOT_MOD_STORE
     names it, and is marked read-only (_profile["store"]). [(name, path)]."""
     entries, recorded = read_profile(profile_dir)
     folders = find_mods(root)
@@ -337,6 +348,7 @@ def profile_order(root, profile_dir):
         if name in named or not profile_switch([], recorded, root, name):
             continue
         order.append((name, folders[name]))
+    order.sort(key=lambda m: loads_last(m[1]))   # (stable: each group keeps the order above)
     return order
 
 
@@ -1666,6 +1678,9 @@ def pack_edit(rel, name, theirs, ours=None):
                 raise ui_pack.UiPackError("no %s / %s to build the - page's frame from"
                                           % (pause_menu.PAGES_LAYOUT, pause_menu.CARD_LAYOUT))
             edit = lambda d: pause_menu.frame_layout(d, pages[0], controllers[0])
+        elif name == party_hud.LAYOUT:
+            # (a seed with panes of its own on the HUD: the other players' hearts go on its copy)
+            edit = party_hud.add_party
         else:
             return None
         return [edit(d) for d in theirs[name]]
@@ -1873,7 +1888,8 @@ def archives_of(path):
 # picker's 117 portraits (CharacterPortrait_NNN) and the seed changes the title logo's image (Logo_USEU_00, same format
 # and size as the game's): the picker showed no portraits. With Character Select over the seed, the logo was the
 # game's. A texture's image sits in the file's data block at an offset its BRTI record names, so an image of the same
-# format, size and layout can be put in place of another without moving anything. The merged file is the copy of the
+# size and mips can be put in place of another without moving anything, its record's fields (format, channel order: a
+# seed's Flair changes one's) with it. The merged file is the copy of the
 # one mod that adds, takes out or resizes textures (or changes anything else in the file), else the winner's; each
 # texture another mod changed in place goes into it, the mod nearer the winner first, where that copy has the
 # texture in the game's format and size. A texture two changed stays the nearer one's and is named, and so is one
@@ -2037,15 +2053,28 @@ def bntx_layout(data):
     return out
 
 
+def brti_places(data):
+    """{texture name: where its BRTI record is} of a .bntx bntx_layout has read."""
+    count, table = struct.unpack_from("<IQ", data, 0x24)
+    out = {}
+    for p in struct.unpack_from(f"<{count}Q", data, table):
+        at = struct.unpack_from("<Q", data, p + 0x60)[0]
+        n = struct.unpack_from("<H", data, at)[0]
+        out[bytes(data[at + 2:at + 2 + n]).decode("utf-8", "replace")] = p
+    return out
+
+
 def same_frame(layout, data, game_layout, game):
-    """Whether a copy is the game's file but for its images (TEXTURES_NOTE): the same textures in the same order and
-    format, size and place, and every byte outside the images the game's."""
+    """Whether a copy is the game's file but for its textures in place (TEXTURES_NOTE): the same textures in the same
+    order, each image in the game's size, mips and place, and every byte outside the images and the textures' own
+    fields (BRTI_FIELDS: a seed's Flair sets one's channel order) the game's."""
     if len(data) != len(game) or list(layout) != list(game_layout):
         return False
-    if any(layout[n] != game_layout[n] for n in layout):
+    if any(layout[n][1:] != game_layout[n][1:] for n in layout):
         return False
     a, b, at = memoryview(data), memoryview(game), 0
-    for start, end in sorted((e[1], e[1] + e[2]) for e in game_layout.values()):
+    for start, end in sorted([(e[1], e[1] + e[2]) for e in game_layout.values()]
+                             + [(p + BRTI_FIELDS[0], p + BRTI_FIELDS[1]) for p in brti_places(game).values()]):
         if a[at:start] != b[at:start]:
             return False
         at = end
@@ -2089,14 +2118,15 @@ def merge_textures(game, copies):
             both.append(name)
         if w == b:
             continue
-        # (w's copy is the game's but for images: the texture is there in the game's format and size)
+        # (w's copy is the game's but for textures in place: this one's image has the game's size and mips)
         e, g = base_layout.get(name), g_layout[name]
         if e is None or e[0] != g[0] or e[3] != g[3]:
             lost.append(name)
             continue
         if out is None:
-            out = bytearray(base)
+            out, places = bytearray(base), brti_places(base)
         out[e[1]:e[1] + e[2]] = wanted[2]
+        out[places[name] + BRTI_FIELDS[0]:places[name] + BRTI_FIELDS[1]] = wanted[0]   # (its format and channel order)
         put.append(name)
     if out is not None:
         return bytes(out), copies[b][0], put, both, lost, []
@@ -2342,11 +2372,35 @@ def in_line(root, path, source):
 # made again on the other copy, each changed run found by the game's bytes around it, once and only once.
 CARRY_GAP = 8                          # (changed bytes this close are one run)
 CARRY_CONTEXT = (8, 16, 32, 64, 128)   # (the game's bytes taken each side of a run, until they are found only once)
+LAYOUT_OFFSETS = 0x100                 # (a u64 below this is a count or an index, not an offset: never taken as moved)
+
+
+def find_moved(game, lo, hi, data):
+    """The places in data where game[lo:hi] (lo and hi multiples of 8) stands with its offsets moved: each u64 is the
+    game's, or an offset into the file (LAYOUT_OFFSETS up to the file's size) grown by one distance, the same for the
+    whole window. At most two are returned (more than one: not found once)."""
+    words = struct.unpack_from(f"<{(hi - lo) // 8}Q", game, lo)
+    theirs = struct.unpack_from(f"<{len(data) // 8}Q", data, 0)
+    found = []
+    for i in range(len(theirs) - len(words) + 1):
+        moved = None
+        for g, t in zip(words, theirs[i:i + len(words)]):
+            if t == g:
+                continue
+            if not (LAYOUT_OFFSETS <= g < len(game) and g < t < len(data)) or moved not in (None, t - g):
+                break
+            moved = t - g
+        else:
+            found.append(8 * i)
+            if len(found) == 2:
+                break
+    return found
 
 
 def carry_in_place(game, mod, target):
     """target (bytes) with what `mod` changed in place from `game` (same size: every changed run of bytes) made again on
-    it, each run where the game's bytes around it are found exactly once in target; None when mod's size is not the
+    it, each run where the game's bytes around it are found exactly once in target, as they are or with the offsets
+    among them moved (find_moved: a layout that grew has its strings further on); None when mod's size is not the
     game's, or a run is not found exactly once (nothing guessed)."""
     if len(game) != len(mod):
         return None
@@ -2359,20 +2413,38 @@ def carry_in_place(game, mod, target):
                 runs.append([i, i + 1])
     src, out = bytes(target), bytearray(target)
     for a, b in runs:
-        for ctx in CARRY_CONTEXT:
-            lo, hi = max(0, a - ctx), min(len(game), b + ctx)
-            needle = game[lo:hi]
-            if game.find(needle) != lo or game.find(needle, lo + 1) >= 0:
-                continue   # (not one place in the game's own either: a wider context, never the wrong twin)
-            at = src.find(needle)
-            if at < 0:
-                return None
-            if src.find(needle, at + 1) < 0:
-                out[at + a - lo:at + b - lo] = mod[a:b]
-                break
-        else:
+        at = _place_of(game, a, b, src)
+        if at is None:
             return None
+        out[at:at + b - a] = mod[a:b]
     return bytes(out)
+
+
+def _place_of(game, a, b, src):
+    """Where game[a:b] stands in src (carry_in_place), or None."""
+    for ctx in CARRY_CONTEXT:   # (by u64, as a layout is laid out: an offset among them may have moved)
+        lo, hi = max(0, a - ctx) & ~7, min(len(game) & ~7, (b + ctx + 7) & ~7)
+        if hi < b or find_moved(game, lo, hi, game) != [lo]:
+            continue   # (not one place in the game's own either: a wider context, never the wrong twin)
+        found = find_moved(game, lo, hi, src)
+        if len(found) == 1:
+            return found[0] + a - lo
+        if not found:
+            break
+    for ctx in CARRY_CONTEXT:   # (byte by byte: a file that did not grow by whole u64s)
+        lo, hi = max(0, a - ctx), min(len(game), b + ctx)
+        words = range(lo & ~7, min(hi, len(game) - 7), 8)
+        if any(LAYOUT_OFFSETS <= struct.unpack_from("<Q", game, w)[0] < len(game) for w in words):
+            return None   # (an offset in it: the same bytes elsewhere name something else)
+        needle = game[lo:hi]
+        if game.find(needle) != lo or game.find(needle, lo + 1) >= 0:
+            continue
+        at = src.find(needle)
+        if at < 0:
+            return None
+        if src.find(needle, at + 1) < 0:
+            return at + a - lo
+    return None
 
 
 def combine_layouts(game, copies):
@@ -2390,32 +2462,39 @@ def combine_layouts(game, copies):
 
 
 def carry_layouts(games, winner, mods, is_charsel):
-    """{member: (bytes, [the mods whose changes are in it], [the mods whose changes are not])} for each layout (.buil)
+    """{member: ([bytes], [the mods whose changes are in it], [the mods whose changes are not])} for each layout (.buil)
     that two or more of the winner (winner: (name, members), or None when the pack wins) and `mods` ([(name, path,
     members)], the nearer first, the pack not among them) changed from the game's: their changes combined
     (combine_layouts), else Character Select's copy when he is one of the mods (not the winner: his is served then),
-    else none (as before: the nearer one's, named)."""
+    else none (as before: the nearer one's, named). The bytes are a list, as an archive holds a layout: the game's Common
+    has each of its layouts four times, combined copy by copy."""
     out = {}
     names = {n for _, _, m in mods for n in m if n.endswith(".buil")}
     for name in sorted(names):
         gone = games.get(name)
-        if gone is None or len(gone) != 1:
+        if gone is None:
             continue
-        copies = []   # (mod name, path or None for the winner, bytes)
+        copies = []   # (mod name, path or None for the winner, [bytes])
         if winner is not None:
             d = winner[1].get(name)
             if d is not None and d != gone:
-                if len(d) != 1:
-                    continue
-                copies.append((winner[0], None, d[0]))
+                copies.append((winner[0], None, d))
         for n, p, m in mods:
             d = m.get(name)
-            if d is None or d == gone or len(d) != 1 or any(d[0] == c for _, _, c in copies):
+            if d is None or d == gone or any(d == c for _, _, c in copies):
                 continue
-            copies.append((n, p, d[0]))
+            copies.append((n, p, d))
         if len(copies) < 2:
             continue
-        made = combine_layouts(gone[0], [c for _, _, c in copies])
+        made = None
+        if all(len(c) == len(gone) for _, _, c in copies):
+            done = {}   # (the copies are mostly the same bytes: each different set combined once)
+            for these in zip(gone, *(c for _, _, c in copies)):
+                if these not in done:
+                    done[these] = combine_layouts(these[0], these[1:])
+            made = [done[these] for these in zip(gone, *(c for _, _, c in copies))]
+            if any(d is None for d in made):
+                made = None
         if made is not None:
             out[name] = (made, [n for n, _, _ in copies], [])
             continue
@@ -2560,7 +2639,7 @@ def merge_members_one(root, codec, rel, win_name, win_path, pack_path, game, say
                 continue   # (left as the game has it, or the winner has the same)
             if mod_path != pack_path and name in carried:
                 if name not in take:
-                    datas = [carried[name][0]]
+                    datas = carried[name][0]
                     made = None
                     if pack_wins:   # (co-op's part made on the combined copy, as on one mod's: made_under below)
                         try:

@@ -3358,6 +3358,42 @@ class MergeMembersTest(unittest.TestCase):
         self.assertEqual(mt.combine_layouts(game, [bytes(mod), target]), got)          # (the nearer's onto the other)
         self.assertIsNone(mt.combine_layouts(game, [target, b"x" + game]))             # (neither in place)
 
+    def test_carry_in_place_finds_a_run_whose_offsets_moved_in_a_grown_layout(self):
+        # (animation keys: an offset to a name, then the value. The other mod's layout grew, so its names are further on)
+        def keys(shift, at=lambda i: 0x400 + 16 * i, value=lambda i: 0):
+            return b"".join(struct.pack("<QII", at(i) + shift, 0, value(i)) for i in range(64))
+        game = keys(0) + b"names of the game".ljust(0x400, b".")
+        mod = bytearray(game)
+        mod[16 * 20 + 12:16 * 20 + 16] = struct.pack("<f", 3.0)
+        target = b"new pane" * 4 + keys(0x40) + b"names of the game and more".ljust(0x500, b".")
+        want = bytearray(target)
+        want[32 + 16 * 20 + 12:32 + 16 * 20 + 16] = struct.pack("<f", 3.0)
+        # (every key looks like every other but for its name's offset: a single one is found by the kind before it)
+        got = mt.carry_in_place(game, bytes(mod), target)
+        self.assertIsNone(got)   # (one distance fits several places: never guessed)
+        head = struct.pack("<QQ", 0x28, 77)
+        game2, target2 = head + game, target[:32] + head + target[32:]
+        mod2 = bytearray(game2)
+        mod2[16 + 12:16 + 16] = struct.pack("<f", 3.0)
+        want2 = bytearray(target2)
+        want2[48 + 12:48 + 16] = struct.pack("<f", 3.0)
+        self.assertEqual(mt.carry_in_place(game2, bytes(mod2), target2), bytes(want2))
+
+    def test_a_layout_the_archive_holds_four_times_is_carried_too(self):
+        # (the game's Common has each layout four times: the carry left those out, and Character Select's header was lost)
+        game = bytes(range(200))
+        his = bytearray(game)
+        his[100] = 0xEE
+        seed = b"grown" + game
+        n = "MenuOverlay_00.buil"
+        both = b"grown" + bytes(his)
+        got = mt.carry_layouts({n: [game] * 4}, ("seed", {n: [seed] * 4}), [("cs", "cs", {n: [bytes(his)] * 4})],
+                               lambda p: p == "cs")
+        self.assertEqual(got, {n: ([both] * 4, ["seed", "cs"], [])})
+        got = mt.carry_layouts({n: [game] * 4}, ("seed", {n: [seed]}), [("cs", "cs", {n: [bytes(his)] * 4})],
+                               lambda p: p == "cs")
+        self.assertEqual(got[n], ([bytes(his)] * 4, ["cs"], ["seed"]))   # (not combined: his, so his menu works)
+
     def test_two_mods_without_the_pack_are_merged_too(self):
         self.put_seed()
         shutil.rmtree(self.pack)
@@ -4830,8 +4866,8 @@ class MergeTexturesTest(unittest.TestCase):
         self.assertTrue(self.said(f"{self.CS} resized or took out Logo_USEU_00: another mod's change of it is "
                                   "missing."), self.lines)
 
-    def test_a_format_change_or_a_change_outside_the_images_counts_as_reshaping(self):
-        seed_raw = self.put_tex(self.SEED, self.with_tex(self.GAME, "Logo_USEU_00", self.logo, fmt=0x2d02))
+    def test_a_resized_image_or_a_change_outside_the_textures_counts_as_reshaping(self):
+        seed_raw = self.put_tex(self.SEED, self.with_tex(self.GAME, "Logo_USEU_00", self.logo + b"longer"))
         self.merge()
         self.assertEqual(read(self.path(self.SEED)), seed_raw)   # (both reshape: nothing merged)
         self.assertTrue(self.said("each add, take out or resize textures"))
@@ -4839,6 +4875,14 @@ class MergeTexturesTest(unittest.TestCase):
         self.merge()
         self.assertEqual(read(self.path(self.SEED)), seed_raw)
         self.assertTrue(self.said("each add, take out or resize textures"))
+
+    def test_a_texture_whose_record_changed_in_place_goes_into_the_adding_copy_with_its_record(self):
+        # (an OOTRR nightly's Flair sets one texture's channel order: counted as reshaping, the portraits were lost)
+        self.put_tex(self.SEED, self.with_tex(self.GAME, "Logo_USEU_00", self.logo, fmt=0x2d02))
+        self.assertEqual(self.merge()[0], 0)
+        self.assertEqual(self.served(self.SEED), self.expected())
+        got = mt.bntx_layout(zstandard.ZstdDecompressor().decompressobj().decompress(read(self.path(self.SEED))))
+        self.assertEqual(struct.unpack_from("<I", got["Logo_USEU_00"][0], 0x1C - 0x10)[0], 0x2d02)
 
     def test_a_texture_archive_anywhere_in_romfs_is_merged(self):
         rel = "Tex/Npc_Test.bntx.zs"
@@ -4973,6 +5017,27 @@ class ProfileOrderTest(unittest.TestCase):
         self.assertEqual(self.order(), [fierce, nested])   # (both unnamed: by id, local/majoras... last)
         self.write_profile([{"id": f"local/{fierce}", "path": f"mods/{fierce}"}], mods_recorded=True)
         self.assertEqual(self.order(), [fierce])            # (recorded: the nested one was copied in since: off)
+
+    def test_a_mod_that_asks_to_load_last_goes_below_every_other(self):
+        # (fix-ootrr-menu-0152: a randomizer seed's mod.toml says order = "last". Longshot 4 puts such a mod below every
+        # other row, the ones the list does not name too, each group in the list's order (loader/mod.rs put_last), so its
+        # files win wherever the list has it; the merge wrote into Character Select's, which the game did not read)
+        for m in ("seed", "cs", "tail", "free"):
+            self.put_table(m, {len(m): 1})
+        for m, body in (("seed", 'id = "local/seed"\norder = "last"   # wins\n'),
+                        ("tail", "id = 'local/tail'\norder = 'last'\n"),
+                        ("cs", 'id = "local/cs"\norder = "normal"\n[x]\norder = "last"\n')):
+            with open(self.path(m, "mod.toml"), "w") as f:
+                f.write(body)
+        self.write_profile([{"id": "local/seed"}, {"id": "local/tail"}, {"id": "local/cs"}])
+        self.assertEqual(self.order(), ["cs", "free", "seed", "tail"])
+        self.write_profile([{"id": "local/tail"}, {"id": "local/cs"}, {"id": "local/seed"}])
+        self.assertEqual(self.order(), ["cs", "free", "tail", "seed"])
+        # (a mod.toml without an id Longshot takes is no manifest: its order is not read)
+        with open(self.path("seed", "mod.toml"), "w") as f:
+            f.write('order = "last"\n')
+        self.write_profile([{"id": "local/seed"}, {"id": "local/cs"}], mods_recorded=1)
+        self.assertEqual(self.order(), ["seed", "cs"])
 
     def test_a_folder_under_a_mod_toml_folder_is_no_mod(self):
         # (Longshot v4 code_mods::walk and the module's Find stop at a folder with mod.toml: a romfs under it is never
