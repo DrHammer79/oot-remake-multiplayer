@@ -838,6 +838,29 @@ TEST_CASE("event result: a wanted event is dropped once our game played it or we
     CHECK_FALSE(s.Applied().contains(kLadder));
 }
 
+TEST_CASE("event result: fix-forest-0013: our own set of a marked event's EventFinish raises its mark: still counts as set") {
+    // The mark is what our asker's EventFinish sets, so "played" turns true in the middle of our own set.
+    for (const bool deleted : {false, true}) {  // room 06's graph also deletes its asker by the mark
+        const std::string event = deleted ? "IceCavern_Room06_SilverToken_Unlock" : "Dm_ForestTemple_0014";
+        const std::string scene = deleted ? "IceCavern" : "ForestTemple";
+        Cave cave;
+        cave.asker.Build(cave.g);
+        CoopEventResult::Setter s(cave.Finder());
+        const auto played = [&](const std::string& e) { return e == event && cave.Value(1) == 1; };
+        s.Visit(scene, played);
+        REQUIRE(s.Want(event, scene));
+        std::uint64_t now = 1000;
+        for (int f = 0; f < 20 && !s.Applied().contains(event); ++f) {
+            s.Visit(scene, played);
+            cave.Frame(s, now += 16);
+            if (deleted && cave.Value(1) == 1) cave.present = false;
+        }
+        CHECK(s.Applied().contains(event));
+        CHECK(cave.executes == 2);
+        CHECK_FALSE(Noted(s.TakeNotes(), "not set here"));
+    }
+}
+
 namespace {
 constexpr std::uint64_t kGtg02Counter = 0xb1f683aa91daf209ULL;
 const std::vector<std::uint64_t> kGtg02Tokens = {0x0e741bc26e2c0697ULL, 0x1da71f60ac02ec12ULL, 0x4ab44ec9fa62841eULL,
