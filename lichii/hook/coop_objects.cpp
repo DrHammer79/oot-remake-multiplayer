@@ -4420,7 +4420,7 @@ public:
                 std::vector<PoseWrite> poses;
                 std::vector<PlayWish> plays;
                 if (!picks.empty()) {
-                    sync_.Poses(server_now_us, poses);  // the Mover's places (the owner's, as late as shown)
+                    sync_.Poses(server_now_us, poses, false);  // the Mover's places (the owner's, as late as shown)
                     sync_.Plays(server_now_us, plays);  // the owner's newest animations
                 }
                 const auto camera = CoopCamera::Now();
@@ -4630,6 +4630,7 @@ public:
             // of a hammer switch or the box puzzle's last corner would raise our own asker's trigger here (a replay
             // that binds our Link): those world objects follow only once our game has played the event.
             world_.SetTriggerKeepers(TriggerFollowKeepers(system, *scene));
+            world_.SetTriggerSpots(CoopEventResult::FollowSpots(*scene));
             for (const auto& d : sync_.TakeGoldDeaths()) {
                 world_.OweToken(d.placement, d.at, server_now_us);  // row 63: the token comes from the share
             }
