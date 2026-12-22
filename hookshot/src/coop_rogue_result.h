@@ -15,6 +15,7 @@
 #pragma once
 
 #include <cstdint>
+#include <map>
 #include <optional>
 #include <string>
 #include <vector>
@@ -45,6 +46,19 @@ struct Words {   // (the glue gives them through CoopI18n::Tr)
 // [the run line, kLines player lines] (pure, tested). A name too wide is cut to fit.
 std::vector<std::string> TextsFor(const CoopRogue::RunInfo& run, const std::vector<Player>& players,
                                   const Words& words);
+
+// fix-trial-party-pause-and-card-0153: who is on the card. The session's players are not the run's: one who never came
+// to the arena has no line. Each watch while the run is played (countdown to over) reads every other player's trial_me
+// and trial_seats (a split-screen seat has no trial_me of its own: it goes with the game that lists it).
+struct Told {
+    std::uint8_t number = 0;
+    std::optional<CoopRogue::MeInfo> me = std::nullopt;   // (none: no trial_me)
+    std::vector<std::uint8_t> seats = {};
+};
+using InRun = std::map<std::uint8_t, bool>;   // seen in this run's arena: true; and out of the run since: false
+void See(InRun& in_run, const std::vector<Told>& told, std::uint32_t run_id);
+// One who left after picking keeps his line; one who left with no pick has none.
+bool OnCard(const InRun& in_run, std::uint8_t number, int picks);
 
 // The card's make rule (design section 2 lifetime): wanted at my run's over/result (over: and not closed yet); a card
 // not made yet waits until the pick screen and the HUD are both unloaded (the peak in a run is pick + HUD, never all

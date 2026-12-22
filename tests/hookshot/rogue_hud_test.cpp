@@ -212,6 +212,36 @@ TEST_CASE("rogue result: the run line and one line per player, +N past the lines
     CHECK(nui::Width(t[0]) <= res::kLineWidth);
 }
 
+TEST_CASE("rogue result: the card lists the players of the run, not of the session") {
+    using CoopRogue::Phase;
+    const auto me = [](Phase phase, std::uint16_t out = 0) {
+        CoopRogue::MeInfo m;
+        m.phase = phase;
+        m.out_run = out;
+        return m;
+    };
+    const std::uint32_t run = 77;
+    const std::uint16_t out = CoopRogue::OutTag(run);
+    res::InRun in;
+    // 2 plays (with the split-screen seat 6), 3 never joined, 4 is on the way, 5 and 7 leave later, 8 has an older game
+    res::See(in, {{2, me(Phase::in_arena), {6}}, {3, me(Phase::idle, out), {}}, {4, me(Phase::travelling), {}},
+                  {5, me(Phase::in_arena), {}}, {7, me(Phase::in_arena), {}}, {8, std::nullopt, {}}}, run);
+    CHECK(res::OnCard(in, 2, 0));         // (in the run with no pick yet: listed)
+    CHECK(res::OnCard(in, 6, 0));
+    CHECK_FALSE(res::OnCard(in, 3, 0));
+    CHECK_FALSE(res::OnCard(in, 3, 4));   // (a picks value left from an earlier run)
+    CHECK_FALSE(res::OnCard(in, 4, 0));
+    CHECK_FALSE(res::OnCard(in, 8, 0));
+    CHECK(res::OnCard(in, 5, 0));
+    res::See(in, {{5, me(Phase::idle, out), {}}, {7, me(Phase::idle, out), {}}, {2, me(Phase::result_seen), {6}}}, run);
+    CHECK_FALSE(res::OnCard(in, 5, 0));   // (left with no pick)
+    CHECK(res::OnCard(in, 7, 3));         // (left after three: his line stays)
+    CHECK(res::OnCard(in, 2, 0));         // (his result came first: still a player of the run)
+    CHECK(res::OnCard(in, 6, 0));
+    res::See(in, {{5, me(Phase::in_arena), {}}}, run);
+    CHECK(res::OnCard(in, 5, 0));         // (back by Rejoin run)
+}
+
 TEST_CASE("rogue result: made only after the pick screen and the HUD are gone, not over the game's Game Over") {
     using St = rs::State;
     CHECK_FALSE(res::Want(false, St::none, St::none, St::none, false));
