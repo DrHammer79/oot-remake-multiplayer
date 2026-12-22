@@ -7037,6 +7037,17 @@ TEST_CASE("scene enemies: a scene's count is the first above 100% and stays whil
     CHECK(h.scene_counts_to(2) == Told{{"Field", 125}});
     CHECK(h.scene_counts_to(1).empty());
   }
+  SUBCASE("to the title and back into the same scene: the old number is taken back, the entry tells the new one") {
+    h.receive(1, sample_in("Lake"), kChannelPlayerSamples);
+    h.receive(2, present_in("Field", {}), kChannelOwnership);
+    h.join(3, "Saria");
+    h.clear();
+    h.receive(2, present_in("", {}), kChannelOwnership);
+    CHECK(h.scene_counts_to(2) == Told{SceneEnemies{}});
+    h.clear();
+    h.receive(2, present_in("Field", {}), kChannelOwnership);
+    CHECK(h.scene_counts_to(2) == Told{{"Field", 150}});
+  }
   SUBCASE("a game cannot say it") {
     h.receive(2, SceneEnemies{"Field", 300}, kChannelSession);
     CHECK(h.scene_counts.empty());

@@ -78,9 +78,9 @@ struct BossDifficulty {
 
 // SCENE_ENEMIES (rides protocol 30, no bump): the enemy count every game plans a scene's extra enemies with, the
 // server's, kept while anyone is in the scene. From the server only: at join just before DIFFICULTY with no scene and
-// 0 (this server says a scene's count: until it does, plan none), at each scene entry (0: none now), and to everyone
-// in a scene when it gets its count. A game whose server never sent one (an older server) goes by DIFFICULTY's count
-// as before; an older game skips the type (unknown_type) and does the same.
+// 0 (this server says a scene's count: until it does, plan none), the same on the title, at each scene entry (0: none
+// now), and to everyone in a scene when it gets its count. A game whose server never sent one (an older server) goes
+// by DIFFICULTY's count as before; an older game skips the type (unknown_type) and does the same.
 struct SceneEnemies {
   std::string scene;            // empty: no scene, with count 0 only
   std::uint16_t count_pct = 0;  // 0: none; else above 100, up to kMaxCountPct

@@ -1881,10 +1881,11 @@ void Session::fix_all_scene_enemies() {
   for (const std::string& scene : scenes) fix_scene_enemies(scene);
 }
 
-// A game that came into its scene, or loaded it again: the scene's number, or 0 for none. (A split-screen player's
-// game is told with its own player.)
+// A game that came into its scene, or loaded it again: the scene's number, or 0 for none. On the title (no scene): no
+// scene and 0, so the number of the scene it left does not plan its next load there, which may be given another. (A
+// split-screen player's game is told with its own player.)
 void Session::tell_scene_enemies(ConnectionId id, const Connection& c) {
-  if (c.parent || c.scene.empty()) return;
+  if (c.parent) return;
   const auto fixed = scene_enemies_.find(c.scene);
   send(id, kChannelSession,
        SceneEnemies{c.scene, fixed != scene_enemies_.end() ? fixed->second : std::uint16_t{0}});
