@@ -12,7 +12,7 @@ The phases of design-sync-holes-sweep-0152 close most of them; each fix deletes 
 
 - Families: 566 (237 carried, 129 per player, 90 scenery, 75 derived, 35 undecided)
 - Plugs read by room graphs: 382 (260 carried, 72 derived, 44 per player, 6 undecided)
-- Saved flags read or set by room graphs: 1621 (920 named by a shared list, 700 per player, 1 undecided)
+- Saved flags read or set by room graphs: 1621 (922 named by a shared list, 698 per player, 1 undecided)
 
 Carriers: world = CoopWorld (coop_world.cpp IsWorldObject), take = the objects sync's taken rule
 (coop_objects_sync.cpp RemovedWhenTaken), platforms = CoopPlatforms::IsDriver, lift ride = kRiderNames,
@@ -1297,7 +1297,6 @@ Flags a hook or host list names are only counted above.
 | `HavePlayedEvent.Entry_LonLonRanch` | Bool | HyruleField |  | per player | The way this player came in, or a place this player has been to. |
 | `HavePlayedEvent.GerudoFortress_Npc_Hylia_016_Adult_PlayersMoveAway_Near` | Bool | GerudoFortress |  | per player | Each game's own guard fight and calls for help at a carpenter's cell; the beaten guard, the key and the rescue are shared. |
 | `HavePlayedEvent.Get_StoneOfFire_EscapeDungeon` | Bool | DeathMountainTrail |  | per player | The way this player came in, or a place this player has been to. |
-| `HavePlayedEvent.Get_StoneOfWater_MeetRuto` | Bool | InsideJabuJabuBelly |  | per player | A moment of a story scene in this game; the quest step and the scene's lasting result are shared. |
 | `HavePlayedEvent.Get_StoneOfWater_RutoGetStone` | Bool | InsideJabuJabuBelly |  | per player | A moment of a story scene in this game; the quest step and the scene's lasting result are shared. |
 | `HavePlayedEvent.Goto_WaterTemple` | Bool | WaterTemple |  | per player | Each player sees this story scene themselves; the flag changes only its own trigger, light, fog or autosave. |
 | `HavePlayedEvent.MiniGame_DampeRace_OpenGoalTBox` | Bool | Graveyard | Graveyard | per player | A minigame round is each player's own. |
@@ -1544,7 +1543,6 @@ Flags a hook or host list names are only counted above.
 | `Market_Npc_Hylia_Soldier_029_Child_BreakPot` | Bool |  | Market | per player | Where this player's own Link (or an NPC in this game) stands right now; an area sets and clears it. |
 | `Market_OneOfMemberAssembled` | Bool |  | Market | per player | An NPC's own walk, schedule or reaction in this game; nothing another player needs follows it. |
 | `Market_StreetShop_IgnoreAttentionArea` | Bool |  | Market | per player | Where this player's own Link (or an NPC in this game) stands right now; an area sets and clears it. |
-| `Meet_Ruto_First` | Bool | InsideJabuJabuBelly |  | per player | A moment of a story scene in this game; the quest step and the scene's lasting result are shared. |
 | `MiniGame_BombchuBowling_CounterSpawnFlag` | Bool | Market |  | per player | A minigame round is each player's own. |
 | `MiniGame_BombchuBowling_GimickRegeneration` | Bool | Market |  | per player | A minigame round is each player's own. |
 | `MiniGame_BombchuBowling_Progress` | Int | Market | Market | per player | A minigame round is each player's own. |
