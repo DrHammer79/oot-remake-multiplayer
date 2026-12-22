@@ -1601,6 +1601,49 @@ TEST_CASE("owed counts: the next group on the server, another save hosted: a new
   }
 }
 
+// fix-new-room-departed-acked-0152: the last room's load number, said while the room still waited, is no load of the
+// new room: a player dropped with it is given the host load it missed.
+TEST_CASE("owed counts: a new room forgets the load numbers of the last one for dropped players too") {
+  // Zelda drops before the host names its game, or is back in by then (still waiting) and drops after it.
+  for (const bool back_before : {false, true}) {
+    CAPTURE(back_before);
+    Harness h;
+    first_group(h);
+    const std::uint32_t old = h.room();
+    const auto rejoin = [&](ConnectionId id, ConnectionId last) {
+      const RejoinTokenBytes token = h.tokens.at(last);
+      h.clear();
+      h.connect(id);
+      h.receive(id, RejoinClaim{token}, kChannelSession);
+      h.receive(id, hello_from("Zelda"), kChannelSession);
+    };
+    h.join(11, "Saria");
+    h.join(12, "Zelda");
+    h.receive(12, FlagLoad{old, 1}, kChannelProgress);  // its game has that load of the last group's
+    REQUIRE(h.session.stats().load_ack_refused == 0);
+    h.session.disconnected(12, h.now, {}, true);  // lost, not left: its place is kept
+    ConnectionId last = 12;
+    if (back_before) {
+      rejoin(13, last);
+      last = 13;
+    }
+    h.receive(11, plays(kGameC), kChannelSession);
+    const std::uint32_t room = loads_of(h, 11).back().room;
+    REQUIRE(room != old);
+    h.receive(11, FlagSnapshot{0, 1, {count_total(8, 5), flag(5, 1)}}, kChannelProgress);
+    if (back_before) h.session.disconnected(last, h.now, {}, true);
+    h.receive(11, FlagReset{0, {flag(5, 0)}}, kChannelProgress);  // load 1 of the new room, Zelda away
+    rejoin(14, last);
+    REQUIRE(loads_of(h, 14).size() == 1);
+    CHECK(loads_of(h, 14).back().room == room);
+    CHECK(loads_of(h, 14).back().load == 1);
+    const auto resets = messages_of<FlagReset>(h, 14);
+    REQUIRE(resets.size() == 1);
+    CHECK(std::find(resets[0].flags.begin(), resets[0].flags.end(), flag(5, 0)) != resets[0].flags.end());
+    CHECK(h.session.stats().rejoin_load_resyncs == 1);
+  }
+}
+
 TEST_CASE("owed counts: the same playthrough, everyone dropped: the room is kept, whoever hosts and in any order") {
   for (const bool guest_hosts : {false, true}) {
     CAPTURE(guest_hosts);
