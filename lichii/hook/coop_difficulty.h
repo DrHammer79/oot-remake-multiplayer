@@ -72,6 +72,8 @@ bool SetNextLobby(const Choice& choice);
 // Any thread: the values in force now (the game as it is while not in a
 // session or before the server said them).
 Values Now();
+// The enemy count this scene's extra enemies are planned with (SceneEnemies::Count of what the server told us).
+std::uint16_t SceneCount(std::string_view scene);
 // The values in one word, for Now() on any thread: all five percents (boss
 // life and boss damage too), 12 bits each (kMaxBossHpPct 1600 is the most;
 // a bigger one is kept at 4095).
@@ -378,7 +380,9 @@ unsigned ExtraCount(std::uint64_t key, std::uint16_t count_pct);
 // takes a placement id of its own, made from its original's (ExtraHash), so
 // the enemy sync shares it as it shares a placed enemy: one owner, samples,
 // hits, its death and its drop as that enemy's own. The ones of a scene
-// visit stay until the scene changes; a lower count later takes none away.
+// visit stay until the scene changes. The count is the scene's own, from the
+// server (SceneEnemies): fixed while anyone is in it, so a player who joins,
+// leaves or changes the level adds and takes away none there.
 
 // What "more enemies" does with one placed enemy (docs/play-online.md,
 // "Difficulty"; the rules and their reasons are one table in
@@ -473,6 +477,33 @@ struct AreaPlan {
 using NameTest = std::function<bool(std::string_view)>;
 AreaPlan PlanArea(const Area& area, std::uint16_t count_pct, const NameTest& special, std::size_t most);
 
+// The scene's count the server tells (SCENE_ENEMIES, docs/protocol.md "Difficulty"): one number for every game in a
+// scene, kept there while anyone is in it, so all of them plan the same extras whoever joined or left since.
+class SceneEnemies {
+public:
+    // A new connection: the server has said nothing.
+    void Reset() { *this = SceneEnemies{}; }
+    // One SCENE_ENEMIES (an empty scene: only that this server says them).
+    void Take(std::string_view scene, std::uint16_t count_pct) {
+        told_ = true;
+        scene_ = std::string(scene);
+        count_pct_ = count_pct;
+    }
+    // The count to plan `scene` with; 0: none, or not told yet (nothing is planned on a guess). `session_pct`, the
+    // session's count now, is for a server that never says a scene's (older than SCENE_ENEMIES): as before it.
+    std::uint16_t Count(std::string_view scene, std::uint16_t session_pct) const {
+        if (!told_) {
+            return session_pct;
+        }
+        return scene == scene_ ? count_pct_ : std::uint16_t{0};
+    }
+
+private:
+    bool told_ = false;
+    std::string scene_;
+    std::uint16_t count_pct_ = 0;
+};
+
 // One scene visit's extras (present thread).
 class Extras {
 public:
@@ -506,8 +537,8 @@ public:
     // added.
     // Where they stand and which get none comes from the original's area's
     // placement data (PlanArea), decided once per area and visit, at the
-    // count then: a higher count later in the visit adds none (its next visit
-    // has them). An original the data does not have (a mod's added placement) gets none and no fold.
+    // scene's count (SceneCount: the server's, the same in every game and
+    // fixed while anyone is in the scene). An original the data does not have (a mod's added placement) gets none and no fold.
     std::size_t Plan(std::string_view scene, const std::vector<Original>& walk, std::uint16_t count_pct,
                      bool boss_here, std::uint64_t now_ms);
     // The placed enemy with `hash` gets no copies for want of ground: its life and hits are folded instead.
