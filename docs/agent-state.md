@@ -50,7 +50,7 @@ Open pull requests:
 
 ## Not yet seen in a game
 
-The code and unit tests are in `dev` (the Twinrova merge's fix is not). A run has not shown these.
+The code and unit tests are in `dev`. A run has not shown these.
 
 - The block push in room 4 on both screens.
 - Volvagia's real kill.
@@ -58,8 +58,8 @@ The code and unit tests are in `dev` (the Twinrova merge's fix is not). A run ha
 - Twinrova's beam, seen by the other player.
 - Morpha's tentacles, Bongo Bongo's hands and Twinrova's sisters going at different players.
 - Phantom Ganon killed by the sword in phase 2.
-- Gohma's eye (issue 448).
-- The Twinrova merge (issue 449) failed in a run.
+- Gohma's eye (pull request #448).
+- The Twinrova merge (pull request #449) failed in a run; a fix is being worked on.
 - Gold Skulltulas shared or not, and Race mode ([world.md](world.md)).
 
 The full list of what players may see is in [known-issues.md](known-issues.md); what is shared and proven, row by row,
