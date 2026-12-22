@@ -493,6 +493,7 @@ CoopPauseMenu::Session SessionNow() {
             s.newer_save = std::move(newer.id);
             s.newer_save_help = std::move(newer.help);
             s.newer_save_from = std::move(newer.from);
+            s.newer_save_down = newer.turned_down;
         }
         if (st.state == HOS_COOP_HOSTING) s.password.assign(st.password, strnlen(st.password, sizeof st.password));
         s.asking = Asking();
@@ -2023,7 +2024,8 @@ void Act(const Request& r) {
         // (row 620: the note only when the ask was taken; otherwise the chat says why, with no claim it was asked)
         if (CoopSave::RequestResync()) g_menu.SetNote({"Asked the host for their save again."});
         break;
-    case Request::Kind::kNewerSave:   // "take <id>" / "keep <id>" (the chat says what follows)
+    case Request::Kind::kNewerSave:   // "take <id>" / "keep <id>" / "ask" (the chat says what follows)
+        if (r.text == "ask") CoopSave::AskNewerSaveAgain();
         if (r.text.size() > 5) CoopSave::AnswerNewerSave(r.text.substr(5), r.text.starts_with("take "));
         break;
     case Request::Kind::kTrialStart:   // design-rogue-core P1b: the module says each step in the chat

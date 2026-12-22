@@ -487,6 +487,33 @@ GoldKept KeepRaceIn(std::vector<std::uint8_t>& host, const Race* race,
     return out;
 }
 
+std::optional<Race> RaceInSave(const std::vector<std::uint8_t>& progress, std::span<const std::uint64_t> skulltula_keys,
+                               std::uint32_t count_hash, std::uint32_t get_hash,
+                               std::span<const std::uint32_t> flag_hashes, std::string& why) {
+    const auto save = ReadSave(progress, count_hash, get_hash, flag_hashes, why);
+    if (!save) return std::nullopt;
+    const auto taken = [&](std::uint64_t key) { return std::binary_search(save->keys.begin(), save->keys.end(), key); };
+    Race race;
+    for (const std::uint64_t k : skulltula_keys) {
+        for (const std::uint64_t key : {k, coop::host::gold_skulltula_twin(k)}) {
+            if (taken(key)) race.keys.insert(key);
+        }
+    }
+    if (save->count_at) race.count = std::max(0, static_cast<std::int32_t>(Word(progress, *save->count_at)));
+    race.get = save->get_at && Word(progress, *save->get_at) != 0;
+    for (const auto& [hash, at] : save->flag_at) {
+        if (const std::uint32_t v = Word(progress, at); v != 0) race.flags[hash] = v;
+    }
+    return race;
+}
+
+void CountTaken(Race& race, std::span<const std::uint64_t> skulltula_keys) {
+    const auto taken = std::count_if(skulltula_keys.begin(), skulltula_keys.end(), [&](std::uint64_t k) {
+        return race.keys.count(k) != 0 && race.keys.count(coop::host::gold_skulltula_twin(k)) != 0;
+    });
+    race.count = std::max(race.count, static_cast<std::int32_t>(taken));
+}
+
 void ResetForTest() {
     g_choice.store(Mode::shared);
     g_in_force.store(Mode::shared);
@@ -675,6 +702,18 @@ bool GrowRace(const Race& seen) {
     if (!race.Join(seen)) return false;
     if (!g_race.empty() && !g_race_dir.empty()) SaveRace(g_race_dir, g_race, race);
     return true;
+}
+
+bool GrowRaceOf(const std::string& id, const Race& seen) {
+    {
+        std::lock_guard lock(g_race_mutex);
+        if (id != g_race) {
+            if (!IsRaceId(id) || g_race_dir.empty()) return false;
+            Race race = LoadRace(g_race_dir, id).value_or(Race{});
+            return race.Join(seen) && SaveRace(g_race_dir, id, race);
+        }
+    }
+    return GrowRace(seen);
 }
 
 std::optional<Race> ReadRace(coop::host::FlagStore& game, std::span<const std::uint64_t> skulltula_keys,

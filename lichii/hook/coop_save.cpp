@@ -172,7 +172,7 @@ fs::path g_held_dir;
 // on the Multiplayer tab (g_offers; OfferFrameLocked), nothing in solo. g_take: Take was answered: written into a free
 // slot at the title's idle step (ImportNewerSave). g_listing: written, the game's list not read again yet (NoteSaveList).
 // g_taken: that slot, until the game loads it: that load decides for the group (LoadedSlotSamePlay).
-std::atomic<bool> g_offer_on{false};   // coop-options.ini group_save_offer (off by default until phase 4)
+std::atomic<bool> g_offer_on{false};   // coop-options.ini group_save_offer (on by default; the module sets it at its start)
 struct LoadStamp {
     fs::path slot;
     std::int64_t saved_ms = 0;
@@ -186,7 +186,8 @@ std::string g_offer_line;                // said once Link is in the game, or on
 int g_offer_lines = 0;                   // in this session (kMaxOfferLines)
 constexpr int kMaxOfferLines = 3;
 std::vector<save::GroupOffer> g_offers;
-std::set<std::string> g_offers_kept;     // Keep was answered in this run (GroupOffer::id)
+std::vector<std::string> g_offers_kept;  // Keep was answered, now or in an earlier session (GroupOffer::id; kept-older.txt)
+std::vector<save::GroupOffer> g_offers_down;   // phase 4: those of them that would be rows now (AskNewerSaveAgain)
 std::optional<save::GroupOffer> g_take;
 std::optional<save::GroupOffer> g_listing;
 struct TakenSlot {
@@ -697,6 +698,20 @@ fs::path GroupStoreLocked() {
     return race_dir.empty() ? fs::path() : race_dir / "group-saves";
 }
 
+// The Gold Skulltula race a save slot on disk holds.
+std::optional<CoopGoldMode::Race> RaceOfSlot(const fs::path& dir, std::string& why) {
+    const auto slot = save::read_slot(dir);
+    if (slot) {
+        for (const auto& f : slot->files) {
+            if (f.name != "progress.sav") continue;
+            return CoopGoldMode::RaceInSave(f.bytes, coop::host::gold_skulltula_keys(), coop::host::kGoldTokenCount,
+                                            coop::host::kGoldTokenGet, coop::host::gold_race_flags(), why);
+        }
+    }
+    why = "the slot could not be read";
+    return std::nullopt;
+}
+
 // Under g_mutex, in front of everything that takes the co-op folder's slots out or writes over them, and when a session
 // begins with its file loaded: the copy our game saved into is kept (save::keep_group_save). A failure is logged and the
 // join goes on. Said for a copy of an earlier session, or one saved while this game led the group.
@@ -719,6 +734,18 @@ bool KeepGroupLocked(const fs::path& dir, bool say, bool may_move) {
     LOG_INFO(Core, "coop: save: our newer save of this game kept (saved {} min after the host's file{}{})",
              kept.after.count() / 60, kept.led ? ", without that host" : "",
              kept.moved ? "; moved, no room for a copy" : "");
+    // Phase 4, Not shared: our Skulltulas taken after the session ended are in this copy only (the hook keeps the race
+    // while a session is on), and the host's save about to come is written with the race kept.
+    if (kept.save.tag.gold_own) {
+        std::string why;
+        const auto race = RaceOfSlot(kept.save.dir, why);
+        if (!race) {
+            LOG_WARNING(Core, "coop: save: Gold Skulltulas not shared: our race could not be read from the kept save: {}", why);
+        } else if (CoopGoldMode::GrowRaceOf(kept.save.tag.game, *race)) {
+            LOG_INFO(Core, "coop: save: Gold Skulltulas not shared: our race with this host grew by the kept save's ({} keys, "
+                           "count {})", race->keys.size(), race->count);
+        }
+    }
     if (say && kKeptSaveLine && (kept.led || !g_tagged_now)) Say(save::kept_save_line(kept));
     return true;
 }
@@ -758,8 +785,9 @@ void HeldTagLocked() {
     if (!g_held_tag) return;
     const std::string game = CoopGoldMode::RaceId();
     if (game.empty()) return;
-    const auto tag = *std::exchange(g_held_tag, std::nullopt);
+    auto tag = *std::exchange(g_held_tag, std::nullopt);
     if (tag.game != game) return;
+    tag.gold_own = tag.gold_own && CoopGoldMode::NotShared();   // (Shared now: the group's come into this file too)
     if (!save::put_group_tag(g_held_dir, tag)) {
         LOG_WARNING(Core, "coop: save: the co-op copy's tag could not be put back: it will not be kept");
     }
@@ -798,7 +826,6 @@ save::WriteResult WriteSlotTo(const fs::path& dir, const save::SaveSlot& slot_in
     bool race_kept = false;
     // Rows 239-241: the save put right (FixSavePick) AFTER our own values are in (row 519 3.5(3): a kept pick with
     // no model here is still Link), inside write_coop_save.
-    const save::SaveSlot slot = OwnGoldLocked(slot_in, race_kept);
     // design-join-host-items-0143: our own values for the game this save is (its id: the host's, sent before the
     // save), kept on our PC by the live game (CoopOwnRecord); none: a first join, the host's values.
     const std::string game_id = CoopGoldMode::RaceId();
@@ -813,6 +840,7 @@ save::WriteResult WriteSlotTo(const fs::path& dir, const save::SaveSlot& slot_in
         Say(kNotKept);
         return save::WriteResult::failed;
     }
+    const save::SaveSlot slot = OwnGoldLocked(slot_in, race_kept);   // (after the keep, which may add to our race)
     const auto old_tag = save::load_group_tag(dir);
     const auto old_write = save::newest_write(dir);
     save::drop_group_tag(dir);
@@ -1497,6 +1525,49 @@ void TakeLocked(const save::GroupOffer& offer) {
     if (!g_title_up) Say("Go back to the title: the newer save is put in your Load list there.");
 }
 
+bool TurnedDownLocked(const std::string& id) {
+    return std::find(g_offers_kept.begin(), g_offers_kept.end(), id) != g_offers_kept.end();
+}
+
+void SaveTurnedDownLocked() {
+    if (!save::save_kept_older(GroupStoreLocked(), g_offers_kept)) {
+        LOG_WARNING(Core, "coop: save: the answer on the newer save could not be written: it holds until the game closes");
+    }
+}
+
+// Under g_mutex, phase 4: our own Gold Skulltulas in the game this host plays, for a copy that holds another player's: those
+// of the save loaded and of the one played last (its autosaves), and those we took as a guest of this game (TheRace, after
+// a migration). A race only grows, so the parts are joined.
+std::optional<CoopGoldMode::Race> OurRaceLocked(std::string& why) {
+    auto race = RaceOfSlot(g_base->slot, why);
+    if (!race) return std::nullopt;
+    if (const auto& last = g_played.last(); last && *last != g_base->slot && last->parent_path() == g_dir) {
+        const auto& slots = g_playthroughs->Slots();
+        const auto it = slots.find(last->filename().string());
+        std::string unread;
+        if (it != slots.end() && !it->second.empty() && it->second == g_playthroughs->Current()) {
+            if (const auto more = RaceOfSlot(*last, unread)) race->Join(*more);
+        }
+    }
+    race->Join(CoopGoldMode::TheRace());
+    if (SeedsWord() == "-") CoopGoldMode::CountTaken(*race, coop::host::gold_skulltula_keys());
+    return race;
+}
+
+bool OurGoldIntoLocked(std::vector<std::uint8_t>& progress, std::string& why) {
+    const auto race = OurRaceLocked(why);
+    if (!race) return false;
+    const auto put = CoopGoldMode::KeepRaceIn(progress, &*race, coop::host::gold_skulltula_keys(), coop::host::kGoldTokenCount,
+                                              coop::host::kGoldTokenGet, coop::host::gold_race_flags());
+    if (!put.done || put.keys_left) {
+        why = put.done ? std::string("the save has no place for them") : put.why;
+        return false;
+    }
+    LOG_INFO(Core, "coop: save: Gold Skulltulas not shared: the newer save gets ours: {} keys and count {} (it had {} keys, "
+                   "count {})", put.own_keys, put.own_count, put.host_keys, put.host_count);
+    return true;
+}
+
 constexpr const char* kTakenNextStart =
     "The newer save is in your save folder. Restart the game to see it in the Load list.";
 
@@ -1520,9 +1591,10 @@ void SetGroupSaveOffer(bool on) {
 
 NewerSave NewerSaveOffer() {
     std::lock_guard lock(g_mutex);
-    if (g_offers.empty()) return {};
+    const bool down = !g_offers_down.empty();
+    if (g_offers.empty()) return {{}, {}, {}, down};
     const save::GroupOffer& first = g_offers.front();
-    return {first.id(), save::offer_help(first), first.from.empty() ? std::string() : NameLocked(first.from.front())};
+    return {first.id(), save::offer_help(first), first.from.empty() ? std::string() : NameLocked(first.from.front()), down};
 }
 
 void AnswerNewerSave(const std::string& id, bool take) {
@@ -1536,10 +1608,12 @@ void AnswerNewerSave(const std::string& id, bool take) {
     LOG_INFO(Core, "coop: save: the newer save {}: {}", here ? "kept on this PC" : "of a guest",
              take ? "Take" : "Keep the one loaded");
     if (!take) {
-        g_offers_kept.insert(id);
+        if (!TurnedDownLocked(id)) g_offers_kept.push_back(id);
+        SaveTurnedDownLocked();
+        g_offers_down.push_back(offer);
         for (const auto& a : g_book.keep(offer)) g_answers.push_back(a);
-        Say(here ? std::string("The group stays on the save you loaded. The newer one stays kept on this PC.")
-                 : "The group stays on the save you loaded. The newer one stays kept on " + WhoLocked(offer) + "'s PC.");
+        Say("The group stays on the save you loaded. The newer one stays kept on " +
+            (here ? std::string("this PC") : WhoLocked(offer) + "'s PC") + " (Game rules, Shared items: Ask again).");
         return;
     }
     // (one at a time: the last answer)
@@ -1555,6 +1629,19 @@ void AnswerNewerSave(const std::string& id, bool take) {
         Say("Getting " + NameLocked(answer->to_player) + "'s save...");
     }
     OfferRowsLocked();
+}
+
+void AskNewerSaveAgain() {
+    std::lock_guard lock(g_mutex);
+    if (g_offers_down.empty()) return;   // (gone meanwhile)
+    LOG_INFO(Core, "coop: save: {} newer save(s) turned down before: asked about again", g_offers_down.size());
+    for (const auto& o : std::exchange(g_offers_down, {})) {
+        std::erase(g_offers_kept, o.id());
+        if (o.from.empty()) g_offers.push_back(o);   // (the guests' are made anew below)
+    }
+    SaveTurnedDownLocked();
+    OfferRowsLocked();
+    if (!g_offers.empty()) Say("The newer save can be taken again: Multiplayer tab, Your game.");
 }
 
 bool ImportDue() {
@@ -1573,7 +1660,8 @@ void ImportNewerSave(SaveListPlaces places) {
         [](const std::string& slot) { return g_playthroughs->Adopt(slot); },
         [](std::vector<std::uint8_t>& bytes) {
             if (g_save_fix) g_save_fix(bytes);
-        });
+        },
+        OurGoldIntoLocked);
     switch (r.what) {
     case save::ImportResult::What::written:
         LOG_INFO(Core, "coop: save: the newer save written into {} (free; the game lists {} places, Master Quest {})",
@@ -1982,6 +2070,7 @@ void OfferEndLocked(bool session) {
     CoopGoldMode::SetGroupSave(false);
     g_take.reset();
     g_offers.clear();
+    g_offers_down.clear();
     g_offer_line.clear();
     g_offer_game.clear();
     g_base.reset();
@@ -2000,6 +2089,7 @@ void OfferLineLocked(const save::GroupOffer& offer) {
 // went, or another save was loaded. A save that is on this PC too is one row, this PC's.
 void OfferRowsLocked() {
     std::erase_if(g_offers, [](const auto& o) { return !o.from.empty(); });
+    std::erase_if(g_offers_down, [](const auto& o) { return !o.from.empty(); });
     const fs::path store = GroupStoreLocked();
     if (!g_base || !g_hosting_ms || store.empty() || g_offer_game.empty() ||
         save::is_coop_dir(g_base->slot.parent_path())) {
@@ -2007,11 +2097,13 @@ void OfferRowsLocked() {
     }
     for (auto& o : g_book.rows(store, g_offer_game, *g_base, SeedsWord(), *g_hosting_ms)) {
         const std::string id = o.id();
-        if (g_offers_kept.count(id) != 0 || (g_take && g_take->id() == id) || (g_getting && g_getting->id() == id) ||
-            std::any_of(g_offers.begin(), g_offers.end(), [&](const auto& l) { return l.from.empty() && l.id() == id; })) {
+        const auto here = [&](const auto& l) { return l.from.empty() && l.id() == id; };
+        if ((g_take && g_take->id() == id) || (g_getting && g_getting->id() == id) ||
+            std::any_of(g_offers.begin(), g_offers.end(), here) ||
+            std::any_of(g_offers_down.begin(), g_offers_down.end(), here)) {
             continue;
         }
-        g_offers.push_back(std::move(o));
+        (TurnedDownLocked(id) ? g_offers_down : g_offers).push_back(std::move(o));
     }
     std::stable_sort(g_offers.begin(), g_offers.end(), [](const auto& a, const auto& b) {
         return a.save.tag.saved_ms > b.save.tag.saved_ms;
@@ -2163,6 +2255,7 @@ void OfferAnsweredLocked(const proto::SaveOfferAnswer& answer, const coop::net::
 // follows. The co-op folder of this PC is a copy too (this game was a guest of its own game after a migration).
 void OfferLookLocked(save::PlayedBase base) {
     g_offers.clear();
+    g_offers_down.clear();
     g_offer_line.clear();
     g_base = std::move(base);
     const fs::path store = GroupStoreLocked();
@@ -2171,13 +2264,21 @@ void OfferLookLocked(save::PlayedBase base) {
     int left_out = 0;
     g_offers = save::offers_here(store, g_offer_game, *g_base, SeedsWord(), &left_out);
     if (left_out != 0) {
-        LOG_INFO(Core, "coop: save: {} newer save(s) of this game kept on this PC not offered: another seed, or Gold "
-                       "Skulltulas not shared", left_out);
+        LOG_INFO(Core, "coop: save: {} newer save(s) of this game kept on this PC not offered: another seed", left_out);
+    }
+    for (auto& id : save::load_kept_older(store)) {   // (Keep in an earlier session)
+        if (!TurnedDownLocked(id)) g_offers_kept.push_back(std::move(id));
     }
     std::erase_if(g_offers, [](const auto& o) {
-        return g_offers_kept.count(o.id()) != 0 || (g_take && g_take->id() == o.id());
+        if (g_take && g_take->id() == o.id()) return true;
+        if (!TurnedDownLocked(o.id())) return false;
+        g_offers_down.push_back(o);
+        return true;
     });
     OfferRowsLocked();
+    if (!g_offers_down.empty()) {
+        LOG_INFO(Core, "coop: save: {} newer save(s) of this game turned down before (Keep): no row", g_offers_down.size());
+    }
     for (const auto& o : g_offers) {
         LOG_INFO(Core, "coop: save: a newer save of this game is kept on {}: saved {} s after {}{}{}",
                  o.from.empty() ? "this PC" : "a guest's PC", o.after.count(), g_base->slot.filename().string(),
@@ -2347,6 +2448,8 @@ void OnFrame(coop::net::Client& client, bool host_reset, bool host_kept) {
             NewerSaveLocked(host_reset);
             OfferFrameLocked(host_reset);
             OfferSendLocked(client);
+        } else {
+            OfferEndLocked();   // (no saves cross in race mode: no entry in our settings either)
         }
     }
     // design-progress-loss-0152 H10: a file played whose slot is not known (the emulator, a load whose read was not
