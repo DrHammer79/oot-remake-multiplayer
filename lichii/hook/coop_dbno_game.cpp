@@ -734,8 +734,8 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
         const proto::HvSide mine = CoopHvSideGame::MySide();
         std::vector<Vec3> rivals;
         for (const Teammate& t : team) {
-            if (CoopHvSide::AimAtBody(true, hv, mine, CoopHvSideGame::SideOf(t.number), t.state == State::up) && t.in_game && t.scene && scene && coop::protocol::same_place(*t.scene, *scene) &&
-                t.position) {
+            if (CoopHvSide::AimAtBody(true, hv, mine, CoopHvSideGame::SideOf(t.number), t.state == State::up) &&
+                t.in_game && t.scene && scene && coop::protocol::same_place(*t.scene, *scene) && t.position) {
                 rivals.push_back(*t.position);
             }
         }

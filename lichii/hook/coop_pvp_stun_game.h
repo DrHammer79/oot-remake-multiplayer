@@ -7,7 +7,6 @@
 #pragma once
 
 #include <cstdint>
-#include <functional>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -39,12 +38,11 @@ bool Struck();
 // `on_pose` (F1, a boomerang): shown only while our copy of them plays the paralysis pose.
 void CopyLook(std::uint8_t player, bool on, bool on_pose = false);
 
-// The PvP glue, once a frame: `runs(a)` = a stun by player a holds us (CoopHvSide::StunRuns: PvP on, or Heroes vs
-// Villains between the sides), `looks` = PvP on or that mode on. Ends the round on PvP off (no `runs` for its
-// attacker), a scene change, our Link down, our form on (a Link round; a form round whose form went off goes on as a Link round), our Link lifted by another player (`carried`, gate S1: the carry owns him, no Wait); `anim` (our
+// The PvP glue, once a frame: ends the round on PvP off, a scene change, our Link down, our form on (a Link round;
+// a form round whose form went off goes on as a Link round), our Link lifted by another player (`carried`, gate S1: the carry owns him, no Wait); `anim` (our
 // Link's main AS, when read) for the "0.5 s in" log line (N1). Logs the round's end.
-void Frame(const std::function<bool(std::uint8_t)>& runs, bool looks, const std::optional<std::string>& scene,
-           bool downed, bool form_on, bool carried, std::optional<std::string_view> anim);
+void Frame(bool pvp_on, const std::optional<std::string>& scene, bool downed, bool form_on, bool carried,
+           std::optional<std::string_view> anim);
 
 // The action verb wrap (a game thread): one of the game's own requests on `bsa`. True: skip it (answer taken). Our
 // Link's only (`our_link`: CoopDbno::Body::Crawl::IsOurs(bsa)); never our own call. Our Link's own asking node and slot

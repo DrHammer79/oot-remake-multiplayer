@@ -420,9 +420,8 @@ setting:
 
 - With the mode on, PvP is on between the two sides: Villain (possessing) to Hero, Hero to possessed Villain.
   The PvP switch does not need to be on: the games run PvP hits while the mode is on (`CoopPvp::HitsOn`), and the
-  switch keeps its own value for when the mode goes off. A shield blocks the other side's hits and a stun (a Deku Nut,
-  a hook, a boomerang; a possessed enemy's scream, ice or fire) holds the other side's player, possessed enemy or not,
-  as with PvP on (`CoopHvSide::StunRuns`); a stun never holds a player of the same side.
+  switch keeps its own value for when the mode goes off. Shields and stuns (a Deku Nut,
+  a possessed enemy's scream) work between two players who may hit each other, as with PvP on.
   With the mode on the sides alone decide, PvP switch on or off (`CoopHvSide::PvpFor`, as the server).
 - Hero to Hero: off unless the host's friendly fire setting is on (human answer 6). Villain to Villain: never.
 - A spirit gives and takes no hit.
