@@ -12880,6 +12880,7 @@ void NoteBosses(const std::vector<Seen>& seen, const std::vector<std::pair<u64, 
     }
     CoopBossDown::WalkFights(std::move(bodies));  // whether each fight has the multiplayer changes
     for (const Seen& s : g_bosses) {
+        if (s.life && s.life->life < s.life->max) CoopBossDown::HurtFight(s.name);  // (fixed for the fight from here on)
         if (s.life && CoopBossDown::LimitOf(s.name) != nullptr) {
             const bool changes = CoopBossDown::TheFights().On(s.name);
             CoopBossRally::Rally& rally = CoopBossRally::TheRally();

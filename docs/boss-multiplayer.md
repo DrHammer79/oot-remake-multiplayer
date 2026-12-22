@@ -174,7 +174,8 @@ except the split shots below.
     limit, the random target of the balls, the final volley at everyone; Ganondorf's too). It asks
     `CoopEnhance::ForFight` when the fight starts, not when the body is first seen: Phantom Ganon's at the fight phase
     after his intro, Ganondorf's (no room in the table) when our Link is within 40 m of him. The server gives every game
-    the same answer and keeps it to the fight's end, so a new owner has it too. Off, and until the answer is here: the
+    the same answer, so a new owner has it too. A fight one player starts alone turns into the group's when the next
+    one is in it before he has lost any life; from the first damage on the answer is fixed to the fight's end. Off, and until the answer is here: the
     ball goes back at whoever returned it, no return is held and a down has no limit. The shared ball does not depend
     on it.
   - **How he is held:** his own knockdown is not touched. He goes down only when a returned ball reaches him, so his

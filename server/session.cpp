@@ -1738,25 +1738,49 @@ void Session::on_enhance_fight(ConnectionId id, const Connection& c, const Enhan
     }
     return;
   }
+  if (m.state == EnhanceState::hurt) {
+    if (const auto fight = enhance_fights_.find(key); fight != enhance_fights_.end() && fight->second.games.contains(id)) {
+      fight->second.open = false;
+    }
+    return;
+  }
   prune_enhance_fights();
   EnhanceFight answer{m.kind, m.id, EnhanceState::start, false, 1};
   const std::uint8_t room = boss ? static_cast<std::uint8_t>(m.id) : std::uint8_t{0};
   auto fight = enhance_fights_.find(key);
   const bool here = boss ? in_boss_room(c, room) : !c.scene.empty();
-  if (here && fight == enhance_fights_.end() && enhance_fights_.size() < kMaxEnhanceFights) {
-    // Everyone in the place, the downed too; a Villain fights on the other side. For an enemy the asking game says how
-    // many are at it (its room), never more than the scene has.
+  // Everyone in the place, the downed too; a Villain fights on the other side. For an enemy the asking game says how
+  // many are at it (its room), never more than the scene has.
+  const auto count = [&] {
     const auto there = std::count_if(connections_.begin(), connections_.end(), [&](const auto& entry) {
       const Connection& o = entry.second;
       return o.state == State::joined && (boss ? in_boss_room(o, room) : o.scene == c.scene) &&
              hv_.side(o.number) != protocol::HvSide::villain;
     });
     const std::size_t most = std::clamp<std::size_t>(static_cast<std::size_t>(there), 1, kMaxPlayers);
-    const std::size_t players = boss ? most : std::clamp<std::size_t>(m.players, 1, most);
-    fight = enhance_fights_.emplace(key, EnhanceValues{enhance_ && !race_ && players >= 2,
-                                                       static_cast<std::uint8_t>(players), {}}).first;
+    return static_cast<std::uint8_t>(boss ? most : std::clamp<std::size_t>(m.players, 1, most));
+  };
+  const auto say = [&](const EnhanceValues& v) {
     log("fight " + std::string(boss ? "in boss room " : "with enemy ") + std::to_string(m.id) + ": " +
-        std::to_string(players) + " player(s), multiplayer changes " + (fight->second.on ? "on" : "off"));
+        std::to_string(v.players) + " player(s), multiplayer changes " + (v.on ? "on" : "off"));
+  };
+  if (here && fight == enhance_fights_.end() && enhance_fights_.size() < kMaxEnhanceFights) {
+    const std::uint8_t players = count();
+    const bool wanted = enhance_ && !race_;
+    fight = enhance_fights_.emplace(key, EnhanceValues{wanted && players >= 2, players, wanted && players < 2, {}}).first;
+    say(fight->second);
+  } else if (here && fight != enhance_fights_.end() && fight->second.open && !fight->second.games.contains(id)) {
+    // One player was ahead of the group: the next one in, before the first damage, makes it a group's fight.
+    if (const std::uint8_t players = count(); players >= 2) {
+      EnhanceValues& v = fight->second;
+      v.on = true;
+      v.players = players;
+      v.open = false;
+      say(v);
+      for (const ConnectionId game : v.games) {
+        send(game, kChannelSession, EnhanceFight{m.kind, m.id, EnhanceState::start, true, players});
+      }
+    }
   }
   if (here && fight != enhance_fights_.end()) {
     fight->second.games.insert(id);

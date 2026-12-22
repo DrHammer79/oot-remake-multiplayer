@@ -2284,7 +2284,7 @@ class Session {
   protocol::DifficultyValues difficulty_told_;
   // The boss fights on now: boss room -> the players counted at its first hit.
   std::map<std::uint8_t, std::size_t> boss_fights_;
-  // The fights on now with their multiplayer values (ENHANCE_FIGHT): fixed by the first game that asked, kept until
+  // The fights on now with their multiplayer values (ENHANCE_FIGHT): made by the first game that asked, kept until
   // every game that asked has said it is over, left the place or left the session.
   struct EnhanceKey {
     std::string scene;  // empty for a boss room
@@ -2295,6 +2295,7 @@ class Session {
   struct EnhanceValues {
     bool on = false;
     std::uint8_t players = 1;
+    bool open = false;  // the option is on, one player so far, no life lost yet: the next one in turns the changes on
     std::set<ConnectionId> games;
   };
   static constexpr std::size_t kMaxEnhanceFights = 256;

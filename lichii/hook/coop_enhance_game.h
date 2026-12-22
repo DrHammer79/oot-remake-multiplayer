@@ -25,7 +25,11 @@ namespace CoopEnhance {
 // leaves meanwhile. `players`: how many are at an enemy's fight (a boss room's are counted by the server). The
 // original fight ({false, 1}) until the answer is here, and always: solo, co-op idle, one player at the fight, the
 // option off, race mode, a Trial of Courage run, an older server.
-Fight ForFight(const Key& key, unsigned players = 1);
+// A boss room's fight is open until the boss has lost life (told for every boss by the object walk: Hurt): asked by one
+// player alone it turns to on for everyone when the next one is in it before that. An enemy's is fixed at once, unless
+// `open` is given, and then the caller tells its first damage.
+Fight ForFight(const Key& key, unsigned players = 1, bool open = false);
+void Hurt(const Key& key);
 // The fight is over in this game (won, lost, its actor gone). Leaving the scene ends all of them by itself.
 void End(const Key& key);
 

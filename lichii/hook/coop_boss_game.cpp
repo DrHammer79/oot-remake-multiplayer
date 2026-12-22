@@ -2083,7 +2083,9 @@ namespace {
 // scene).
 CoopEnhance::Key KeyOf(std::string_view boss) {
     for (const CoopBoss::Room& room : CoopBoss::Rooms()) {
-        if (room.boss == boss) return {CoopEnhance::Kind::boss_room, room.index};
+        for (const std::string_view body : CoopBoss::Bodies(room)) {
+            if (body == boss) return {CoopEnhance::Kind::boss_room, room.index};
+        }
     }
     std::uint64_t id = 0xcbf29ce484222325;
     for (const char c : boss) id = (id ^ static_cast<std::uint8_t>(c)) * 0x100000001b3;
@@ -2101,10 +2103,12 @@ void WalkFights(std::vector<Fights::Body> here) {
     for (const Fights::Body& b : here) {
         // (Ganondorf: everyone in his scene counts, the server never takes more than are there)
         if (TheFights().Begun(b.boss)) {
-            TheFights().Told(b.boss, CoopEnhance::ForFight(KeyOf(b.boss), coop::protocol::kMaxPlayers).on);
+            TheFights().Told(b.boss, CoopEnhance::ForFight(KeyOf(b.boss), coop::protocol::kMaxPlayers, true).on);
         }
     }
 }
+
+void HurtFight(std::string_view boss) { CoopEnhance::Hurt(KeyOf(boss)); }
 
 void ForgetFights() {
     for (const std::string& boss : TheFights().Forget()) CoopEnhance::End(KeyOf(boss));
