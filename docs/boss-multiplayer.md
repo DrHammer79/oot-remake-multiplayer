@@ -128,7 +128,8 @@ Agreed with the randomizer's maker. Agreed, not built yet.
   warning, and that entry is left out; CI fails on the same warnings. Files are read by name, in a fixed order. The
   result carries the builder's version and one hash of the extra folder, compared when a player joins.
 - Custom enemies are the same bytes whatever the seed, and can be built with no randomized world.
-- A normal boss gets its own custom version, `Enemy_C_Gohma` for Queen Gohma.
+- Not settled yet: whether a normal boss is edited in place (`Enemy_DungeonBoss_Gohma` for Queen Gohma) or gets its
+  own custom version. Until then her name, state names and blackboard names stay as they are.
 - One switch for all multiplayer boss changes, on by default.
 - A change to the shared foundation (recipe format, layer order, what a card means, names, merge rules, quality bar,
   the six rules below) needs a yes from all three makers.
