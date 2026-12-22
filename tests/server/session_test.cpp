@@ -2351,20 +2351,24 @@ TEST_CASE("half join: the next rejoin with the first token is given the missed h
 }
 
 TEST_CASE("half join: a load the game said it has before the first drop is not reset at the second try either") {
-  Harness h;
-  h.join(1, "Link", kOtherPc);
-  h.join(2, "Zelda", kHomePc);
-  h.receive(1, FlagReset{0, {flag(5, 0)}}, kChannelProgress);
-  h.receive(1, BossAlive{0, 0x0003, 0x0003}, kChannelProgress);
-  h.receive(2, FlagLoad{h.room(), 1}, kChannelProgress);
-  h.session.disconnected(2, h.now, {}, /*drop=*/true);
-  for (const ConnectionId id : {9u, 10u}) {
-    CAPTURE(id);
-    h.now += 3'000'000;
-    rejoin_on(h, id, "Zelda", kHomePc, token_of(h, 2));
-    CHECK(messages_of<FlagReset>(h, id).empty());
-    CHECK(messages_of<BossAlive>(h, id).size() == 1);
-    CHECK(messages_of<SaveAsk>(h, 1).size() == 1);
+  for (const bool dropped : {false, true}) {
+    CAPTURE(dropped);
+    Harness h;
+    h.join(1, "Link", kOtherPc);
+    h.join(2, "Zelda", kHomePc);
+    h.receive(1, FlagReset{0, {flag(5, 0)}}, kChannelProgress);
+    h.receive(1, BossAlive{0, 0x0003, 0x0003}, kChannelProgress);
+    h.receive(2, FlagLoad{h.room(), 1}, kChannelProgress);
+    h.session.disconnected(2, h.now, {}, /*drop=*/true);
+    for (const ConnectionId id : {9u, 10u}) {
+      CAPTURE(id);
+      h.now += 3'000'000;
+      rejoin_on(h, id, "Zelda", kHomePc, token_of(h, 2));
+      CHECK(messages_of<FlagReset>(h, id).empty());
+      CHECK(messages_of<BossAlive>(h, id).size() == 1);
+      CHECK(messages_of<SaveAsk>(h, 1).size() == 1);
+      if (dropped) h.session.disconnected(id, h.now, {}, /*drop=*/true);
+    }
   }
 }
 
@@ -2794,13 +2798,15 @@ TEST_CASE("half join: a rejoin whose WELCOME was lost comes back with its first 
     REQUIRE(got_welcome(password_join(h, 2, "Zelda", "kokiri", std::nullopt, kHomePc)));
     const RejoinTokenBytes first = token_of(h, 2);
     h.session.set_join_password("deku-tree");
-    // Two rejoins in a row are lost: nothing but a PONG comes back (a game answers PING before it has its WELCOME).
+    // Two rejoins in a row are lost: the first's game only answers PING (it does before it has its WELCOME), the
+    // second's has its WELCOME (a PING of its own) and is gone before anything says it has the token.
     for (const ConnectionId id : {9u, 10u, 11u}) {
       CAPTURE(id);
       h.now += 1'500'000;
       REQUIRE(got_welcome(password_join(h, id, "Zelda", "kokiri", first, kHomePc)));
       CHECK(h.session.player_number(id) == std::optional<std::uint8_t>{2});
-      h.receive(id, Pong{h.now, h.now}, kChannelSession);
+      if (id == 9u) h.receive(id, Pong{h.now, h.now}, kChannelSession);
+      if (id == 10u) h.receive(id, Ping{h.now}, kChannelSession);
       if (dropped && id != 11u) h.session.disconnected(id, h.now, {}, /*drop=*/true);
     }
     CHECK(h.session.stats().bad_password == 0);
