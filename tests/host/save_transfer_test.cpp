@@ -2147,3 +2147,154 @@ TEST_CASE("group saves p2: no room for a copy: the slot is moved, or everything 
     CHECK(save::load_group_tag(f.coop));
   }
 }
+
+// design-rehost-newer-save-0153 phase 3: the offers of guests.
+namespace {
+using Got = save::OfferBook::Got;
+constexpr const char* kGame = "0123456789abcdef";
+constexpr std::uint64_t kGameNumber = 0x0123456789abcdefull;
+constexpr std::int64_t kNow = 1'000'000'000;
+std::vector<std::uint8_t> OfferedBytes(int n) { return save::pack(Slot(n)); }
+proto::SaveOffer OfferFrom(std::uint8_t player, std::uint32_t id, int n, std::uint32_t age_s) {
+  const auto bytes = OfferedBytes(n);
+  proto::SaveOffer o;
+  o.player_number = player;
+  o.offer_id = id;
+  o.game_id = kGameNumber;
+  o.age_s = age_s;
+  o.total_size = static_cast<std::uint32_t>(bytes.size());
+  o.crc32 = save::crc32(bytes);
+  o.base_crc32 = 1;
+  return o;
+}
+Got SendAll(save::OfferBook& book, std::uint8_t player, int n, std::uint32_t transfer, std::uint64_t now,
+            proto::SaveOfferAnswer& answer, bool damaged = false) {
+  Got last = Got::nothing;
+  for (auto& p : save::split(OfferedBytes(n), transfer, proto::SaveReason::offered, 1)) {
+    p.player_number = player;
+    if (damaged) p.data.front() ^= 1;
+    last = book.part(p, now, answer);
+  }
+  return last;
+}
+}  // namespace
+
+TEST_CASE("group saves p3: the host's book: one row per save, against the save the group follows") {
+  CHECK(save::game_number(kGame) == kGameNumber);
+  CHECK(save::game_number("") == 0);
+  CHECK(save::game_number("0123") == 0);
+  save::OfferBook book;
+  const fs::path store = "store";
+  const save::PlayedBase base{"own/slot_00", kNow - 7200'000, 5};   // (loaded: saved 2 hours ago)
+  const auto rows = [&](const save::PlayedBase& b, const char* game = kGame, std::int64_t hosting = kNow) {
+    return book.rows(store, game, b, "-", hosting);
+  };
+  CHECK(book.hear(OfferFrom(2, 1, 7, 3600), kNow));
+  CHECK(book.hear(OfferFrom(3, 1, 7, 3600), kNow));   // the same save, of another guest
+  CHECK(book.hear(OfferFrom(3, 2, 8, 1800), kNow));
+  CHECK_FALSE(book.hear(OfferFrom(2, 4, 7, 3600), kNow));   // (back in: its new number counts)
+  auto r = rows(base);
+  REQUIRE(r.size() == 2);
+  CHECK(r[0].from == std::vector<std::uint8_t>{3});   // the newest first
+  CHECK(r[0].after == std::chrono::minutes(90));
+  CHECK(r[1].from == std::vector<std::uint8_t>{2, 3});
+  CHECK(r[1].save.tag.saved_ms == kNow - 3600'000);
+  CHECK_FALSE(r[1].save.tag.led());
+  CHECK(save::offer_line(r[1], "Zelda and Saria").starts_with("Zelda and Saria has a newer save") == true);
+  CHECK(rows({base.slot, kNow - 1800'000, 5}).empty());                       // not newer than what was loaded
+  CHECK(rows({base.slot, kNow, 1}).size() == 2);                              // played on from the very file loaded
+  CHECK(rows(base, "fedcba9876543210").empty());                              // another game
+  CHECK(rows(base, kGame, kNow - 2700'000).size() == 1);                      // saved while we hosted: no newer progress
+  book.left(3);
+  REQUIRE(rows(base).size() == 1);
+  CHECK(rows(base)[0].from == std::vector<std::uint8_t>{2});
+
+  SUBCASE("Keep: the answer, and the row goes") {
+    const auto answers = book.keep(rows(base)[0]);
+    REQUIRE(answers.size() == 1);
+    CHECK(answers[0] == proto::SaveOfferAnswer{2, 4, proto::SaveAnswer::keep});
+    CHECK(rows(base).empty());
+  }
+  SUBCASE("Take: whole, with its CRC") {
+    proto::SaveOfferAnswer answer;
+    CHECK(SendAll(book, 2, 7, 1, 0, answer) == Got::nothing);   // (not taken)
+    CHECK(book.take(rows(base)[0], 10) == std::optional(proto::SaveOfferAnswer{2, 4, proto::SaveAnswer::take}));
+    CHECK(SendAll(book, 3, 7, 1, 20, answer) == Got::nothing);   // another player's
+    CHECK(SendAll(book, 2, 8, 1, 20, answer) == Got::nothing);   // another save
+    CHECK(SendAll(book, 2, 7, 1, 20, answer) == Got::whole);
+    CHECK(book.bytes() == OfferedBytes(7));
+    CHECK_FALSE(book.getting());
+    CHECK(rows(base).empty());
+  }
+  SUBCASE("damaged: asked for once more, then it is over") {
+    proto::SaveOfferAnswer answer;
+    REQUIRE(book.take(rows(base)[0], 10));
+    CHECK(SendAll(book, 2, 7, 1, 20, answer, true) == Got::again);
+    CHECK(answer == proto::SaveOfferAnswer{2, 4, proto::SaveAnswer::take});
+    CHECK(SendAll(book, 2, 7, 2, 30, answer, true) == Got::failed);
+    CHECK_FALSE(book.getting());
+    CHECK(rows(base).empty());
+  }
+  SUBCASE("nothing comes: once more after 15 s, then it is over") {
+    proto::SaveOfferAnswer answer;
+    REQUIRE(book.take(rows(base)[0], 0));
+    CHECK(book.wait(14'999'999, answer) == Got::nothing);
+    CHECK(book.wait(15'000'000, answer) == Got::again);
+    CHECK(book.wait(15'000'001, answer) == Got::nothing);
+    CHECK(book.wait(30'000'000, answer) == Got::failed);
+  }
+  SUBCASE("its player leaves while it comes") {
+    REQUIRE(book.take(rows(base)[0], 0));
+    CHECK(book.left(2) == Got::failed);
+    CHECK_FALSE(book.getting());
+    CHECK(book.left(2) == Got::nothing);
+  }
+}
+
+TEST_CASE("group saves p3: a guest offers its newest led copy and its newest other one, and it goes whole into the store") {
+  GroupFolders f;
+  f.Written(1);
+  f.Saved("slot_02", 7, std::chrono::minutes(12));
+  REQUIRE(save::keep_group_save(f.coop, f.store).what == What::kept);
+  const auto kept = save::kept_saves(f.store, kGroupGame).at(0);
+  const std::string seeds = kept.tag.seeds;
+  REQUIRE(save::saves_to_offer(f.store, kGroupGame, seeds).size() == 1);
+  CHECK(save::saves_to_offer(f.store, kGroupGame, "other:00ff").empty());
+  CHECK(save::saves_to_offer(f.store, "fedcba9876543210", seeds).empty());
+  const auto offer = save::make_offer(kept, 3, kept.tag.saved_ms + 90'500);
+  REQUIRE(offer);
+  CHECK(offer->offer_id == 3);
+  CHECK(offer->age_s == 90);
+  CHECK(offer->base_crc32 == kept.tag.base);
+  CHECK(offer->led == kept.tag.led());
+  CHECK(save::make_offer(kept, 3, kept.tag.saved_ms - 5000)->age_s == 0);   // (a clock set back)
+  const auto bytes = save::packed_kept(kept);
+  CHECK(offer->crc32 == save::crc32(bytes));
+  CHECK(offer->total_size == bytes.size());
+
+  // On the host's PC.
+  save::OfferBook book;
+  auto heard = *offer;
+  heard.player_number = 2;
+  heard.led = true;
+  const std::int64_t now = kept.tag.saved_ms + 90'500;
+  REQUIRE(book.hear(heard, now));
+  const fs::path theirs = f.store.parent_path() / "host-store";
+  const auto rows = book.rows(theirs, kGroupGame, {f.own / "slot_00", 0, {}}, seeds, now);
+  REQUIRE(rows.size() == 1);
+  std::string why;
+  CHECK_FALSE(save::store_offered(rows[0], OfferedBytes(8), why));   // not the one offered
+  CHECK_FALSE(why.empty());
+  CHECK_FALSE(save::store_offered(rows[0], std::vector<std::uint8_t>(20, 1), why));
+  CHECK(save::kept_saves(theirs, kGroupGame).empty());
+  REQUIRE(save::store_offered(rows[0], bytes, why));
+  const auto there = save::kept_saves(theirs, kGroupGame);
+  REQUIRE(there.size() == 1);
+  CHECK(there[0].tag == rows[0].save.tag);
+  CHECK(there[0].tag.led());
+  CHECK(save::packed_kept(there[0]) == bytes);
+  // Its files changed on disk: nothing is offered or sent.
+  fs::remove(kept.dir / "caption.sav");
+  CHECK(save::packed_kept(kept).empty());
+  CHECK_FALSE(save::make_offer(kept, 4, now).has_value());
+}

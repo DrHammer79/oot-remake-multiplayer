@@ -7010,6 +7010,16 @@ TEST_CASE("rehost-newer-save p2: the host's row Newer save on this PC: Take / Ke
     r = m.TakeRequest();
     REQUIRE(r.has_value());
     CHECK(r->text == "take 12ab34cd");
+    // Phase 3: on a guest's PC. The row has its name.
+    s.newer_save_from = "Zelda";
+    m.SetSession(s);
+    CHECK(Names(m).front() == "Newer save: Zelda");
+    CHECK(RowNamed(m.view(), "Newer save on this PC") == nullptr);
+    s.newer_save_from = "WWWWWWWWWWWWWWWW";   // (the longest)
+    m.SetSession(s);
+    CHECK(Fits(m.view().rows.front()));
+    s.newer_save_from.clear();
+    m.SetSession(s);
     // Someone asks to join: that row first, this one after it is answered.
     s.asking = {"Saria"};
     m.SetSession(s);

@@ -843,3 +843,27 @@ TEST_CASE("rehost-newer-save p2: a slot not there yet is adopted into the playth
     CHECK(stuck.Slots().count("slot_12") == 0);
     fs::remove(dir.string() + "-file", ec);
 }
+
+TEST_CASE("gold mode: coop/group_save: a host of its own session says it takes offers, a guest hears it") {
+    CoopGoldMode::ResetForTest();
+    CoopGoldMode::SetGroupSave(true);
+    CHECK_FALSE(CoopGoldMode::GroupSaveSetting().has_value());   // (no session)
+    CoopGoldMode::OnWelcomed(true);
+    const auto entry = CoopGoldMode::GroupSaveSetting();
+    REQUIRE(entry.has_value());
+    CoopGoldMode::SetGroupSave(false);
+    CHECK_FALSE(CoopGoldMode::GroupSaveSetting().has_value());
+
+    CoopGoldMode::OnWelcomed(false);
+    CHECK_FALSE(CoopGoldMode::HostTakesGroupSave());
+    CoopGoldMode::OnHostSettings({*entry});
+    CHECK(CoopGoldMode::HostTakesGroupSave());
+    CoopGoldMode::SetGroupSave(true);
+    CoopGoldMode::OnHosting();   // (a host after a migration with a told mode never takes any)
+    CoopGoldMode::OnHostSettings({CoopGoldMode::AsSetting(CoopGoldMode::Mode::shared)});
+    CHECK_FALSE(CoopGoldMode::HostTakesGroupSave());
+    CoopGoldMode::OnHostSettings({*entry});
+    CoopGoldMode::OnWelcomed(false);   // (another session)
+    CHECK_FALSE(CoopGoldMode::HostTakesGroupSave());
+    CoopGoldMode::ResetForTest();
+}

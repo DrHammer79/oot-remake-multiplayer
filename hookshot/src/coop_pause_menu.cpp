@@ -4841,8 +4841,12 @@ void Menu::WhoCanJoinLines(std::vector<Line>& out) const {
 // design-rehost-newer-save-0153: left and right choose, A answers; the row goes with the answer.
 void Menu::NewerSaveLine(std::vector<Line>& out) const {
     if (session_.newer_save.empty()) return;
-    out.push_back({Choice("Newer save on this PC", newer_keep_ ? "Keep" : "Take"), Act::kNewerSave,
-                   session_.newer_save_help});
+    Row row = Choice("Newer save on this PC", newer_keep_ ? "Keep" : "Take");
+    if (!session_.newer_save_from.empty()) {
+        row.name = CoopI18n::TrAround("Newer save: ", session_.newer_save_from, "");   // (30 characters at most)
+        row.own_name = true;   // (it holds a player's name: never looked up)
+    }
+    out.push_back({std::move(row), Act::kNewerSave, session_.newer_save_help});
 }
 
 void Menu::YourGameLines(std::vector<Line>& out, bool host) const {

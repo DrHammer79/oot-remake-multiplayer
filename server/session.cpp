@@ -995,7 +995,9 @@ void Session::on_player_message(ConnectionId id, Connection& c, std::uint8_t cha
   // part a frame, its outbox capped, each guest answered once) and taken from
   // the host only (on_save). Outside the host's byte and message budgets: a
   // part dropped here would leave the guest's transfer unfinished.
-  const bool host_save = std::holds_alternative<SavePart>(message) && id == host_;
+  // (A guest's parts only as far as the host's player took its offered save: offered_part, a size the host knows.)
+  const auto* save_part = std::get_if<SavePart>(&message);
+  const bool host_save = save_part != nullptr && (id == host_ || offered_part(c, *save_part, now_us) != nullptr);
   // A split-screen seat's envelope is charged to that seat (on_local), not to
   // its game as well: two to four players on one connection keep their rates.
   const bool seat_envelope =
@@ -1129,6 +1131,10 @@ void Session::dispatch_player_message(ConnectionId id, Connection& c, std::uint8
   }
   if (std::holds_alternative<SaveAsk>(message) || std::holds_alternative<SavePart>(message)) {
     on_save(id, c, message, now_us);
+    return;
+  }
+  if (std::holds_alternative<SaveOffer>(message) || std::holds_alternative<SaveOfferAnswer>(message)) {
+    on_save_offer(id, c, message, now_us);
     return;
   }
   if (const auto* part = std::get_if<FlagSnapshot>(&message)) {
@@ -2511,6 +2517,21 @@ void Session::on_save(ConnectionId id, Connection& c, Message& message, std::uin
     return;
   }
   if (id != host_) {
+    // A save this guest offered and the host's player took: to the host, each part once.
+    const auto& part = std::get<SavePart>(message);
+    Connection::SaveOffered* offer = offered_part(c, part, now_us);
+    if (offer == nullptr) {
+      ++stats_.save_refused;
+      return;
+    }
+    if (++offer->next >= part.count) offer->open_until = 0;
+    set_sender(message, c.number);
+    send(*host_, kChannelSession, message);
+    ++stats_.save_offer_parts;
+    ++stats_.relayed;
+    return;
+  }
+  if (std::get<SavePart>(message).reason == SaveReason::offered) {   // (a guest's reason only)
     ++stats_.save_refused;
     return;
   }
@@ -2532,6 +2553,64 @@ void Session::on_save(ConnectionId id, Connection& c, Message& message, std::uin
     send(*target, kChannelSession, message);
   }
   ++stats_.save_parts;
+  ++stats_.relayed;
+}
+
+// The offer of `c` this part may pass for now (design-rehost-newer-save-0153): the host took it less than
+// kSaveTakeWindowUs ago, the size and CRC are the offered ones, and it is the part that comes next. Null: none.
+Session::Connection::SaveOffered* Session::offered_part(Connection& c, const SavePart& part, std::uint64_t now_us) {
+  if (part.reason != SaveReason::offered || !host_ || c.parent) return nullptr;
+  if (part.to_player != connections_.at(*host_).number) return nullptr;
+  for (Connection::SaveOffered& o : c.save_offers) {
+    if (now_us < o.open_until && part.crc32 == o.crc && part.total_size == o.size && part.index == o.next) return &o;
+  }
+  return nullptr;
+}
+
+// SAVE_OFFER: a guest's, to the host only, at most kMaxSaveOffers a connection. SAVE_OFFER_ANSWER: the host's, to the
+// guest who offered it; a take opens that guest's window.
+void Session::on_save_offer(ConnectionId id, Connection& c, Message& message, std::uint64_t now_us) {
+  if (const auto* offer = std::get_if<SaveOffer>(&message)) {
+    const bool known = std::any_of(c.save_offers.begin(), c.save_offers.end(),
+                                   [&](const Connection::SaveOffered& o) { return o.id == offer->offer_id; });
+    if (!host_ || id == *host_ || c.parent || known || c.save_offers.size() >= kMaxSaveOffers) {
+      ++stats_.save_refused;
+      return;
+    }
+    Connection::SaveOffered kept;
+    kept.id = offer->offer_id;
+    kept.size = offer->total_size;
+    kept.crc = offer->crc32;
+    c.save_offers.push_back(kept);
+    log("player " + std::to_string(c.number) + " offers the host its kept save of this game (" +
+        std::to_string(offer->total_size) + " bytes)");
+    set_sender(message, c.number);
+    send(*host_, kChannelSession, message);
+    ++stats_.save_offers;
+    ++stats_.relayed;
+    return;
+  }
+  const auto& answer = std::get<SaveOfferAnswer>(message);
+  const auto target = connection_of(answer.to_player);
+  Connection* from = host_ == id && target && *target != id ? &connections_.at(*target) : nullptr;
+  Connection::SaveOffered* offer = nullptr;
+  if (from != nullptr) {
+    for (Connection::SaveOffered& o : from->save_offers) {
+      if (o.id == answer.offer_id) offer = &o;
+    }
+  }
+  const bool take = answer.answer == SaveAnswer::take;
+  if (offer == nullptr || (take && offer->takes >= kMaxSaveTakes)) {
+    ++stats_.save_refused;
+    return;
+  }
+  offer->open_until = take ? now_us + kSaveTakeWindowUs : 0;
+  offer->next = 0;
+  if (take) ++offer->takes;
+  log("the host " + std::string(take ? "takes" : "does not take") + " the save player " +
+      std::to_string(answer.to_player) + " offers");
+  send(*target, kChannelSession, message);
+  ++stats_.save_offer_answers;
   ++stats_.relayed;
 }
 
@@ -6918,6 +6997,7 @@ void Session::remove_player(ConnectionId id, LeaveReason reason, std::uint64_t n
       }
     }
     host_ = next;
+    for (auto& [other, oc] : connections_) oc.save_offers.clear();   // (made to the host who left)
     const std::uint8_t number = connections_.at(*host_).number;
     send_to_others(id, kChannelProgress, Host{number});
     log("player " + std::to_string(number) + " hosts now");

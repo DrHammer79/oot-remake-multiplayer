@@ -97,11 +97,13 @@ void RestageSaveFolder();
 // player's answer, for the Multiplayer tab's row (id "" none). AnswerNewerSave: Take puts it, with the player's own values,
 // into a free slot of the player's own saves at the title's next idle step; the game's own load of that slot then decides
 // for the group. Keep: the row goes, the copy stays kept. Nothing answers by itself and no slot is written over.
-// SetGroupSaveOffer: coop-options.ini group_save_offer, off by default until the offer from a guest is in too.
+// Phase 3: a guest whose PC kept such a save offers it when it joins (SAVE_OFFER); the same row, and Take gets the file
+// first. SetGroupSaveOffer: coop-options.ini group_save_offer, off by default (phase 4 turns it on), for host and guest.
 void SetGroupSaveOffer(bool on);
 struct NewerSave {
     std::string id;
     std::string help;
+    std::string from;   // phase 3: the guest whose PC has it (of several the first: the chat line names all); "" on this PC
 };
 NewerSave NewerSaveOffer();
 void AnswerNewerSave(const std::string& id, bool take);

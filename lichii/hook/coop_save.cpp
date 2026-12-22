@@ -10,6 +10,7 @@
 #include <cstdlib>
 #include <deque>
 #include <filesystem>
+#include <map>
 #include <mutex>
 #include <optional>
 #include <set>
@@ -171,7 +172,7 @@ fs::path g_held_dir;
 // on the Multiplayer tab (g_offers; OfferFrameLocked), nothing in solo. g_take: Take was answered: written into a free
 // slot at the title's idle step (ImportNewerSave). g_listing: written, the game's list not read again yet (NoteSaveList).
 // g_taken: that slot, until the game loads it: that load decides for the group (LoadedSlotSamePlay).
-std::atomic<bool> g_offer_on{false};   // coop-options.ini group_save_offer (off until the offer from a guest is in too)
+std::atomic<bool> g_offer_on{false};   // coop-options.ini group_save_offer (off by default until phase 4)
 struct LoadStamp {
     fs::path slot;
     std::int64_t saved_ms = 0;
@@ -195,6 +196,24 @@ struct TakenSlot {
 };
 std::optional<TakenSlot> g_taken;
 bool g_group_new_game = false;           // NewGameInGroupLocked did it for this new game
+// phase 3, the host: the saves its guests offered (their rows are in g_offers too, GroupOffer::from), the names they had,
+// the one Take was answered for while its parts come, the answers to send, and since when this game hosts (this clock).
+save::OfferBook g_book;
+std::map<std::uint8_t, std::string> g_book_names;
+std::optional<save::GroupOffer> g_getting;
+std::deque<proto::SaveOfferAnswer> g_answers;
+std::optional<std::int64_t> g_hosting_ms;
+// phase 3, a guest: what it offered this session's host, by the offer's number, the games it looked for, and the parts of
+// the one that was taken (a frame each: never g_outbox, which is the host's).
+struct OfferSent {
+    std::uint32_t id = 0;
+    save::KeptSave save;
+};
+std::vector<OfferSent> g_offer_sent;
+std::set<std::string> g_offer_games;
+std::uint8_t g_offer_host = 0;
+std::uint32_t g_offer_id = 0;
+std::deque<proto::SavePart> g_offer_outbox;
 bool g_taken_loaded = false;             // the load that decides now is the taken save's: no older slot is "newer"
 // The chat line for a kept copy (off: the log only, for a release without the offer to the host, phases 2 to 4).
 constexpr bool kKeptSaveLine = true;
@@ -250,7 +269,21 @@ void PendingFrame();
 std::string ResyncHeldLocked();   // (below, by Resync: why the Resync row is held off)
 bool SaveComingLocked();          // (below: a transfer of the host's save is on its way)
 void AskAtTitle();
-void OfferEndLocked();   // (below, by OfferFrameLocked: not a host of its own session any more)
+void OfferEndLocked(bool session = true);   // (below, by OfferFrameLocked: not a host of its own session any more)
+void OfferRowsLocked();                     // (below: the guests' offers, as rows)
+void OfferHeardLocked(const proto::SaveOffer& offer, const coop::net::Client& client);
+void OfferPartLocked(const proto::SavePart& part);
+void OfferAnsweredLocked(const proto::SaveOfferAnswer& answer, const coop::net::Client& client);
+void GettingFailedLocked();
+std::int64_t WallMs() {
+    return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+}
+std::uint32_t NextTransferId() {
+    if (g_next_id == 0) {
+        g_next_id = static_cast<std::uint32_t>(std::chrono::steady_clock::now().time_since_epoch().count()) | 1u;
+    }
+    return g_next_id++;
+}
 constexpr const char* kNotKept =
     "There is no room to keep your newer save of this game, so the host's save was not written over it. Free some disk "
     "space, then join again.";
@@ -693,9 +726,7 @@ bool KeepGroupLocked(const fs::path& dir, bool say, bool may_move) {
 // Under g_mutex: this game goes on in the co-op folder without the host it came from (it hosts the group's save, or the
 // session ended with a file loaded): what it saves there is the group's newest progress, kept before other copies.
 void LedLocked() {
-    const auto now = std::chrono::duration_cast<std::chrono::milliseconds>(
-        std::chrono::system_clock::now().time_since_epoch());
-    if (save::mark_group_led(StoryDirLocked(), now.count())) {
+    if (save::mark_group_led(StoryDirLocked(), WallMs())) {
         LOG_INFO(Core, "coop: save: this game goes on with the group's save without its host");
     }
 }
@@ -1446,6 +1477,26 @@ bool TakeKeeperSaveLoad() {
 }
 
 namespace {
+// Under g_mutex: a guest who offered a save, as it was called then; and all who have `offer` ("Zelda and Saria").
+std::string NameLocked(std::uint8_t player) {
+    const auto it = g_book_names.find(player);
+    return it != g_book_names.end() && !it->second.empty() ? it->second : "Player " + std::to_string(player);
+}
+std::string WhoLocked(const save::GroupOffer& offer) {
+    std::string out;
+    for (std::size_t i = 0; i < offer.from.size(); ++i) {
+        if (i != 0) out += i + 1 == offer.from.size() ? " and " : ", ";
+        out += NameLocked(offer.from[i]);
+    }
+    return out;
+}
+
+// Under g_mutex: a save on this PC is taken: written at the title's next idle step (ImportNewerSave).
+void TakeLocked(const save::GroupOffer& offer) {
+    g_take = offer;
+    if (!g_title_up) Say("Go back to the title: the newer save is put in your Load list there.");
+}
+
 constexpr const char* kTakenNextStart =
     "The newer save is in your save folder. Restart the game to see it in the Load list.";
 
@@ -1470,7 +1521,8 @@ void SetGroupSaveOffer(bool on) {
 NewerSave NewerSaveOffer() {
     std::lock_guard lock(g_mutex);
     if (g_offers.empty()) return {};
-    return {g_offers.front().id(), save::offer_help(g_offers.front())};
+    const save::GroupOffer& first = g_offers.front();
+    return {first.id(), save::offer_help(first), first.from.empty() ? std::string() : NameLocked(first.from.front())};
 }
 
 void AnswerNewerSave(const std::string& id, bool take) {
@@ -1480,15 +1532,29 @@ void AnswerNewerSave(const std::string& id, bool take) {
     const save::GroupOffer offer = *it;
     g_offers.erase(it);
     g_offer_line.clear();
-    LOG_INFO(Core, "coop: save: the newer save kept on this PC: {}", take ? "Take" : "Keep the one loaded");
+    const bool here = offer.from.empty();
+    LOG_INFO(Core, "coop: save: the newer save {}: {}", here ? "kept on this PC" : "of a guest",
+             take ? "Take" : "Keep the one loaded");
     if (!take) {
         g_offers_kept.insert(id);
-        Say("The group stays on the save you loaded. The newer one stays kept on this PC.");
+        for (const auto& a : g_book.keep(offer)) g_answers.push_back(a);
+        Say(here ? std::string("The group stays on the save you loaded. The newer one stays kept on this PC.")
+                 : "The group stays on the save you loaded. The newer one stays kept on " + WhoLocked(offer) + "'s PC.");
         return;
     }
-    if (g_take) g_offers.push_back(*std::exchange(g_take, std::nullopt));   // (one at a time: the last answer)
-    g_take = offer;
-    if (!g_title_up) Say("Go back to the title: the newer save is put in your Load list there.");
+    // (one at a time: the last answer)
+    if (g_take) g_offers.push_back(*std::exchange(g_take, std::nullopt));
+    g_book.stop();
+    g_getting.reset();
+    if (here) {
+        TakeLocked(offer);
+    } else if (const auto answer = g_book.take(offer, CoopEvery::NowUs())) {
+        g_getting = offer;
+        g_getting->from = {answer->to_player};
+        g_answers.push_back(*answer);
+        Say("Getting " + NameLocked(answer->to_player) + "'s save...");
+    }
+    OfferRowsLocked();
 }
 
 bool ImportDue() {
@@ -1656,6 +1722,8 @@ void OnEvent(const coop::net::Event& event, coop::net::Client& client) {
     std::lock_guard lock(g_mutex);
     if (event.kind == EventKind::player_left) {
         g_planner.forget(event.player);
+        if (g_book.left(event.player) == save::OfferBook::Got::failed) GettingFailedLocked();
+        OfferRowsLocked();
         return;
     }
     if (event.kind != EventKind::message) {
@@ -1682,8 +1750,20 @@ void OnEvent(const coop::net::Event& event, coop::net::Client& client) {
         }
         return;
     }
+    if (const auto* offer = std::get_if<proto::SaveOffer>(&event.message)) {
+        if (client.is_host()) OfferHeardLocked(*offer, client);
+        return;
+    }
+    if (const auto* answer = std::get_if<proto::SaveOfferAnswer>(&event.message)) {
+        if (!client.is_host()) OfferAnsweredLocked(*answer, client);
+        return;
+    }
     const auto* part = std::get_if<proto::SavePart>(&event.message);
     if (part == nullptr) {
+        return;
+    }
+    if (part->reason == proto::SaveReason::offered) {   // (a guest's save on its way to us: never our own transfer's)
+        if (client.is_host()) OfferPartLocked(*part);
         return;
     }
     if (g_own_race && client.race()) {
@@ -1884,11 +1964,22 @@ void NewerSaveLocked(bool decided) {
 }
 
 // Under g_mutex: nothing is offered any more (no session, not its host, another game). A save already written stays.
-void OfferEndLocked() {
-    if (g_take) {
+// `session` false: only another game of this host's: what the guests offered is known on, should it load this one again.
+void OfferEndLocked(bool session) {
+    if (g_take || g_getting) {
         LOG_INFO(Core, "coop: save: the newer save was not taken: this game does not host that game any more");
-        Say("The newer save was not taken: you do not host that game any more. It stays kept on this PC.");
+        Say(std::string("The newer save was not taken: you do not host that game any more.") +
+            (g_take ? " It stays kept on this PC." : ""));
     }
+    g_getting.reset();
+    g_book.stop();
+    if (session) {
+        g_book.clear();
+        g_book_names.clear();
+        g_answers.clear();
+        g_hosting_ms.reset();
+    }
+    CoopGoldMode::SetGroupSave(false);
     g_take.reset();
     g_offers.clear();
     g_offer_line.clear();
@@ -1896,6 +1987,176 @@ void OfferEndLocked() {
     g_base.reset();
     g_offer_connected = g_offer_due = false;
     g_offer_lines = 0;
+}
+
+// Under g_mutex: the chat line for a row, said once Link is in the game or on the title.
+void OfferLineLocked(const save::GroupOffer& offer) {
+    if (g_offer_lines >= kMaxOfferLines) return;
+    ++g_offer_lines;
+    g_offer_line = save::offer_line(offer, WhoLocked(offer));
+}
+
+// Under g_mutex, phase 3: the rows of the guests' offers made anew against the save the group follows: an offer came or
+// went, or another save was loaded. A save that is on this PC too is one row, this PC's.
+void OfferRowsLocked() {
+    std::erase_if(g_offers, [](const auto& o) { return !o.from.empty(); });
+    const fs::path store = GroupStoreLocked();
+    if (!g_base || !g_hosting_ms || store.empty() || g_offer_game.empty() ||
+        save::is_coop_dir(g_base->slot.parent_path())) {
+        return;
+    }
+    for (auto& o : g_book.rows(store, g_offer_game, *g_base, SeedsWord(), *g_hosting_ms)) {
+        const std::string id = o.id();
+        if (g_offers_kept.count(id) != 0 || (g_take && g_take->id() == id) || (g_getting && g_getting->id() == id) ||
+            std::any_of(g_offers.begin(), g_offers.end(), [&](const auto& l) { return l.from.empty() && l.id() == id; })) {
+            continue;
+        }
+        g_offers.push_back(std::move(o));
+    }
+    std::stable_sort(g_offers.begin(), g_offers.end(), [](const auto& a, const auto& b) {
+        return a.save.tag.saved_ms > b.save.tag.saved_ms;
+    });
+}
+
+// Under g_mutex, the host: a guest has a save of a game of ours. A row (and a line) only if it is newer than the save the
+// group follows, now or after a later load of ours.
+void OfferHeardLocked(const proto::SaveOffer& offer, const coop::net::Client& client) {
+    if (!g_offer_on.load(std::memory_order_relaxed) || client.race()) return;
+    const auto* who = client.find_player(offer.player_number);
+    g_book_names[offer.player_number] = who != nullptr ? who->nickname : std::string();
+    if (!g_book.hear(offer, WallMs())) {
+        OfferRowsLocked();
+        return;
+    }
+    const auto before = g_offers;
+    OfferRowsLocked();
+    const auto row = std::find_if(g_offers.begin(), g_offers.end(), [&](const auto& o) {
+        return !o.from.empty() && std::none_of(before.begin(), before.end(), [&](const auto& b) { return b.id() == o.id(); });
+    });
+    LOG_INFO(Core, "coop: save: player {} offers its kept save of this game ({} bytes, {} min old{}): {}", offer.player_number,
+             offer.total_size, offer.age_s / 60, offer.led ? ", saved without this host" : "",
+             row != g_offers.end() ? "newer than the one the group follows" : "no new row (not newer, or known already)");
+    if (row != g_offers.end() && save::offer_line_due(*row)) OfferLineLocked(*row);
+}
+
+// Under g_mutex: the save Take was answered for does not come: nothing was written anywhere.
+void GettingFailedLocked() {
+    if (!g_getting) return;
+    const save::GroupOffer offer = *std::exchange(g_getting, std::nullopt);
+    LOG_WARNING(Core, "coop: save: the newer save of player {} did not arrive", offer.from.front());
+    Say(WhoLocked(offer) + "'s save did not arrive. Nothing was changed.");
+}
+
+// Under g_mutex: what became of the save we are getting (its parts, or the wait for them).
+void GettingLocked(save::OfferBook::Got got, const proto::SaveOfferAnswer& answer) {
+    using Got = save::OfferBook::Got;
+    if (got == Got::nothing) return;
+    if (got == Got::again) {
+        LOG_WARNING(Core, "coop: save: the newer save of player {} came damaged or stopped: asked for once more",
+                    answer.to_player);
+        g_answers.push_back(answer);
+        return;
+    }
+    if (got == Got::failed) {
+        GettingFailedLocked();
+        OfferRowsLocked();
+        return;
+    }
+    const auto bytes = g_book.bytes();
+    if (!g_getting) return;
+    save::GroupOffer offer = *std::exchange(g_getting, std::nullopt);
+    std::string why;
+    if (!save::store_offered(offer, bytes, why)) {
+        LOG_WARNING(Core, "coop: save: the newer save of player {} could not be kept here: {}", offer.from.front(), why);
+        Say(WhoLocked(offer) + "'s save could not be written on this PC (see the log). Nothing was changed.");
+        return;
+    }
+    LOG_INFO(Core, "coop: save: the newer save of player {} is in ({} bytes)", offer.from.front(), bytes.size());
+    offer.from.clear();   // (a kept copy of this PC now, until the game loaded it)
+    TakeLocked(offer);
+}
+
+void OfferPartLocked(const proto::SavePart& part) {
+    proto::SaveOfferAnswer answer;
+    const auto got = g_book.part(part, CoopEvery::NowUs(), answer);
+    GettingLocked(got, answer);
+}
+
+// Under g_mutex, each frame of a host, after OfferFrameLocked.
+void OfferSendLocked(coop::net::Client& client) {
+    proto::SaveOfferAnswer answer;
+    const auto got = g_book.wait(CoopEvery::NowUs(), answer);
+    GettingLocked(got, answer);
+    while (!g_answers.empty() && client.send(proto::Message{g_answers.front()})) g_answers.pop_front();
+}
+
+// Under g_mutex: this game is no guest of that host any more.
+void OfferSentEndLocked() {
+    g_offer_sent.clear();
+    g_offer_games.clear();
+    g_offer_outbox.clear();
+    g_offer_host = 0;
+}
+
+// Under g_mutex, each frame of a guest: once per game the session plays, our kept copies of it are offered to a host that
+// takes them (what they are, not the files); then the parts of the one it took, a frame each.
+void OfferGuestFrameLocked(coop::net::Client& client) {
+    if (g_offer_host != client.host_number()) OfferSentEndLocked();
+    g_offer_host = client.host_number();
+    if (!g_offer_outbox.empty()) {
+        if (client.send(proto::Message{g_offer_outbox.front()})) g_offer_outbox.pop_front();
+        if (g_offer_outbox.empty()) {
+            LOG_INFO(Core, "coop: save: our newer save of this game was sent to the host");
+            const auto* host = client.find_player(client.host_number());
+            Say((host != nullptr ? host->nickname : std::string("The host")) + " took your newer save of this game.");
+        }
+        return;
+    }
+    if (!g_offer_on.load(std::memory_order_relaxed) || !g_remount || client.race() || !CoopGoldMode::HostTakesGroupSave()) {
+        return;
+    }
+    const std::string game = CoopGoldMode::RaceId();
+    const std::string seeds = SeedsWord();
+    if (game.empty() || seeds == "?" || g_offer_games.count(game) != 0) return;
+    // (joined with a file of our own loaded: the co-op folder's copy is not kept yet)
+    if (!g_tagged_now && !g_dir.empty()) KeepGroupLocked(save::coop_dir_of(save::own_dir_of(g_dir)));
+    for (auto& kept : save::saves_to_offer(GroupStoreLocked(), game, seeds)) {
+        if (g_offer_sent.size() >= save::kMaxOffersSent) break;
+        const std::uint32_t id = g_offer_id + 1;
+        const auto offer = save::make_offer(kept, id, WallMs());
+        if (!offer || std::any_of(g_offer_sent.begin(), g_offer_sent.end(),
+                                  [&](const OfferSent& s) { return s.save.dir == kept.dir; })) {
+            continue;
+        }
+        if (!client.send(proto::Message{*offer})) return;   // (the next frame goes on)
+        g_offer_id = id;
+        LOG_INFO(Core, "coop: save: our kept save of this game offered to the host ({} min old{})", offer->age_s / 60,
+                 offer->led ? ", saved without it" : "");
+        g_offer_sent.push_back({id, std::move(kept)});
+    }
+    g_offer_games.insert(game);
+}
+
+// Under g_mutex, a guest: the host's player answered.
+void OfferAnsweredLocked(const proto::SaveOfferAnswer& answer, const coop::net::Client& client) {
+    const auto it = std::find_if(g_offer_sent.begin(), g_offer_sent.end(),
+                                 [&](const OfferSent& s) { return s.id == answer.offer_id; });
+    if (it == g_offer_sent.end()) return;
+    if (answer.answer == proto::SaveAnswer::keep) {
+        LOG_INFO(Core, "coop: save: the host keeps the save it loaded: ours stays kept on this PC");
+        const auto* host = client.find_player(client.host_number());
+        Say((host != nullptr ? host->nickname : std::string("The host")) +
+            " keeps the older save. Yours stays kept on this PC.");
+        return;
+    }
+    const auto parts = save::split(save::packed_kept(it->save), NextTransferId(), proto::SaveReason::offered,
+                                   client.host_number());
+    g_offer_outbox.assign(parts.begin(), parts.end());   // (asked once more: from the start)
+    if (parts.empty()) {
+        LOG_WARNING(Core, "coop: save: the host takes our kept save, but it cannot be read any more");
+        return;
+    }
+    LOG_INFO(Core, "coop: save: the host takes our kept save: sending it ({} parts)", parts.size());
 }
 
 // Under g_mutex, the host of its own session: the kept copies of its game that are newer than `base`, the save the group
@@ -1916,16 +2177,14 @@ void OfferLookLocked(save::PlayedBase base) {
     std::erase_if(g_offers, [](const auto& o) {
         return g_offers_kept.count(o.id()) != 0 || (g_take && g_take->id() == o.id());
     });
+    OfferRowsLocked();
     for (const auto& o : g_offers) {
-        LOG_INFO(Core, "coop: save: a newer save of this game is kept on this PC: saved {} s after {}{}{}", o.after.count(),
-                 g_base->slot.filename().string(), o.continues ? ", played on from it" : "",
-                 o.save.tag.led() ? ", without its host" : "");
+        LOG_INFO(Core, "coop: save: a newer save of this game is kept on {}: saved {} s after {}{}{}",
+                 o.from.empty() ? "this PC" : "a guest's PC", o.after.count(), g_base->slot.filename().string(),
+                 o.continues ? ", played on from it" : "", o.save.tag.led() ? ", without its host" : "");
     }
     const auto said = std::find_if(g_offers.begin(), g_offers.end(), save::offer_line_due);
-    if (said != g_offers.end() && g_offer_lines < kMaxOfferLines) {
-        ++g_offer_lines;
-        g_offer_line = save::offer_line(*said);
-    }
+    if (said != g_offers.end()) OfferLineLocked(*said);
 }
 
 // Under g_mutex, each frame of a host (not in race mode, not in a run), after PlaythroughLocked: looks once when the
@@ -1933,8 +2192,9 @@ void OfferLookLocked(save::PlayedBase base) {
 void OfferFrameLocked(bool decided) {
     if (!g_offer_on.load(std::memory_order_relaxed) || !g_remount || !CoopGoldMode::HostsOwn()) return;
     if (!std::exchange(g_offer_connected, true) || decided) g_offer_due = true;
+    if (!g_hosting_ms) g_hosting_ms = WallMs();
     if (const std::string game = CoopGoldMode::RaceId(); game != g_offer_game) {
-        if (!g_offer_game.empty()) OfferEndLocked();   // (another play was loaded: its own look follows)
+        if (!g_offer_game.empty()) OfferEndLocked(false);   // (another play was loaded: its own look follows)
         g_offer_connected = g_offer_due = true;
         g_offer_game = game;
     }
@@ -1948,6 +2208,8 @@ void OfferFrameLocked(bool decided) {
         }
         if (base) OfferLookLocked(std::move(*base));
     }
+    // (a guest's offer can be judged, and taken: the settings say so, and guests offer theirs)
+    CoopGoldMode::SetGroupSave(g_base && !save::is_coop_dir(g_base->slot.parent_path()) && !GroupStoreLocked().empty());
     if ((g_in_game || OnTitleLocked()) && !g_offer_line.empty()) Say(std::exchange(g_offer_line, {}));
 }
 
@@ -1995,6 +2257,7 @@ void OnFrame(coop::net::Client& client, bool host_reset, bool host_kept) {
         g_slot_unknown_since.reset();
         OfferEndLocked();
     }
+    if (!connected || client.is_host()) OfferSentEndLocked();
     if (connected) NewGameInGroupLocked();
     if (!connected) {
         g_outbox.clear();
@@ -2003,6 +2266,7 @@ void OnFrame(coop::net::Client& client, bool host_reset, bool host_kept) {
     if (!client.is_host()) {
         g_outbox.clear();
         HeldTagLocked();
+        OfferGuestFrameLocked(client);
         // A transfer that stopped part way (a part lost): said once; the guest
         // asks again (save::reask_due), and the host's next send starts again.
         if (!g_guest.said_stuck && g_guest.assembler.received() != 0 &&
@@ -2079,6 +2343,7 @@ void OnFrame(coop::net::Client& client, bool host_reset, bool host_kept) {
         if (!client.race()) {   // (race mode: every player's own saves, no group's)
             NewerSaveLocked(host_reset);
             OfferFrameLocked(host_reset);
+            OfferSendLocked(client);
         }
     }
     // design-progress-loss-0152 H10: a file played whose slot is not known (the emulator, a load whose read was not
@@ -2174,11 +2439,7 @@ void OnFrame(coop::net::Client& client, bool host_reset, bool host_kept) {
                 LOG_WARNING(Core, "coop: save: could not read our newest save in {}", story.string());
                 continue;
             }
-            if (g_next_id == 0) {
-                g_next_id = static_cast<std::uint32_t>(
-                    std::chrono::steady_clock::now().time_since_epoch().count()) | 1u;
-            }
-            auto parts = save::split(packed, g_next_id++, send.reason, send.to_player);
+            auto parts = save::split(packed, NextTransferId(), send.reason, send.to_player);
             if (g_outbox.size() + parts.size() > save::kMaxOutboxParts) {
                 LOG_WARNING(Core, "coop: save: {} parts already waiting: this send goes at a later look",
                             g_outbox.size());

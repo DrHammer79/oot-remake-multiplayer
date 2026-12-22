@@ -23,6 +23,8 @@ namespace {
 std::atomic<Mode> g_choice{Mode::shared};
 std::atomic<Mode> g_in_force{Mode::shared};
 std::atomic<bool> g_told{false};  // this connection has a mode (a host's settings, or our own Host)
+std::atomic<bool> g_group_save{false};       // SetGroupSave
+std::atomic<bool> g_group_save_told{false};  // HostTakesGroupSave
 std::mutex g_race_mutex;
 std::string g_own_race;   // SetOwnRaceId, or from g_own_key and g_playthrough
 std::optional<std::array<std::uint8_t, 16>> g_own_key;   // SetOwnKey
@@ -73,6 +75,7 @@ Mode Choice() {
 void OnConnection() {
     g_told.store(false);
     g_in_force.store(Mode::shared);
+    g_group_save_told.store(false);
     std::lock_guard lock(g_race_mutex);
     g_race.clear();
     g_cached_id.reset();
@@ -101,6 +104,9 @@ void OnHostSettings(const std::vector<proto::ModSetting>& settings) {
         g_in_force.store(*mode);
         g_told.store(true);
     }
+    g_group_save_told.store(std::any_of(settings.begin(), settings.end(), [](const proto::ModSetting& s) {
+        return s.mod_id == kModId && s.key == kGroupSaveKey && s.value == "1";
+    }));
     for (const proto::ModSetting& s : settings) {
         if (s.mod_id == kModId && (s.key == kRaceKey || s.key == kGameKey) && IsRaceId(s.value)) {
             std::lock_guard lock(g_race_mutex);
@@ -280,6 +286,19 @@ std::optional<proto::ModSetting> GameSetting() {
     std::string id = RaceId();
     if (id.empty()) return std::nullopt;
     return proto::ModSetting{std::string(kModId), std::string(kGameKey), std::move(id)};
+}
+
+void SetGroupSave(bool takes) {
+    g_group_save.store(takes);
+}
+
+std::optional<proto::ModSetting> GroupSaveSetting() {
+    if (!g_group_save.load() || !HostsOwn()) return std::nullopt;
+    return proto::ModSetting{std::string(kModId), std::string(kGroupSaveKey), "1"};
+}
+
+bool HostTakesGroupSave() {
+    return g_group_save_told.load();
 }
 
 std::optional<proto::ModSetting> RaceSetting() {
@@ -468,6 +487,8 @@ void ResetForTest() {
     g_choice.store(Mode::shared);
     g_in_force.store(Mode::shared);
     g_told.store(false);
+    g_group_save.store(false);
+    g_group_save_told.store(false);
     std::lock_guard lock(g_race_mutex);
     g_own_race.clear();
     g_own_key.reset();
