@@ -1294,6 +1294,27 @@ std::uint64_t LiveCopy(CoopPuppet::Guest& guest, std::uint64_t actor, std::uint8
     return 0;
 }
 
+// fix-morpha-stuck-0153: `actor` swims as the game's QueryTargetIsSwim reads it (main+0x507be0, attribute 14: its five
+// action verbs' bits OR-ed). Not read: false. `main_verb`: its main verb, for the log.
+bool SwimsForTheGame(CoopPuppet::Guest& guest, std::uint64_t actor, std::int32_t& main_verb) {
+    namespace ba = CoopBossNative::addr;
+    const auto read = [&guest](std::uint64_t at, auto& out) { return guest.Read(at, &out, sizeof out); };
+    std::uint64_t parts = 0, bsa = 0, bits = 0;
+    main_verb = -1;
+    if (actor == 0 || !read(actor + ba::kActorComponents, parts) || parts == 0 ||
+        !read(parts + ba::kComponentBsa, bsa) || bsa == 0) {
+        return false;
+    }
+    for (std::size_t i = 0; i < ba::kBsaActionSlots; ++i) {
+        std::int32_t verb = -1;
+        std::uint64_t word = 0;
+        if (!read(ba::ActionVerbAt(bsa, i), verb) || !read(ba::ActionAttributesAt(bsa, verb), word)) return false;
+        if (i == 0) main_verb = verb;
+        bits |= word;
+    }
+    return ba::IsSwim(bits);
+}
+
 // One frame of steering: the owner's picks and hits, the copies' facing. At most one ActorLink::Set this frame.
 std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t main_base, std::uint64_t link,
                                       const std::vector<CoopBossWatch::AimRead>& reads,
@@ -1433,13 +1454,29 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
         // hold her pick through an attack and keep our Link in the Spin (grab).
         std::optional<std::uint64_t> attack_sign;
         if (CoopBossAim::LandOnly(r.actor)) {
-            CoopBossAim::FilterLand(candidates, in_water);
+            // fix-morpha-stuck-0153: nor a copy the game itself reads as swimming, whatever its player's sample says:
+            // aimed at one she only does verbs 40 and 116, and 116 did not end by itself.
+            std::uint32_t swims = in_water;
+            for (const auto& c : candidates) {
+                std::int32_t verb = -1;
+                if (c.player == 0 || c.player >= 32 || (in_water >> c.player & 1u) != 0 ||
+                    !SwimsForTheGame(guest, copy_of(c.player), verb)) {
+                    continue;
+                }
+                swims |= 1u << c.player;
+                static std::uint32_t swims_said = 0;
+                if (++swims_said <= 16 || swims_said % 600 == 0) {
+                    LOG_INFO(Core, "coop: boss aim: {}: P{}'s copy swims for the game (main verb {}) and its player does "
+                             "not: no candidate", r.actor, c.player, verb);
+                }
+            }
+            CoopBossAim::FilterLand(candidates, swims);
             static std::map<std::uint64_t, std::uint32_t> water_said;
             static std::uint32_t water_lines = 0;
             if (auto& said = water_said[r.key]; said != in_water) {
                 said = in_water;
                 if (++water_lines <= 32 || water_lines % 100 == 0) LOG_INFO(Core, "coop: boss aim: {}: players in the water (bits {:#x}) are no candidates (land only: "
-                         "QueryTargetIsSwim reads our Link alone)", r.actor, in_water);
+                         "she picks her attack by whether her target swims)", r.actor, in_water);
             }
             std::optional<std::int32_t> now_attack, next_attack;
             if (const auto board = CoopBrainState::TheTable().OwnerBoard(r.key)) {

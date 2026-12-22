@@ -586,7 +586,14 @@ to 8 frames later. Her attack (action verb 112) once did not end after that; tha
 inferred (fix-morpha-stuck-0153; the fix is not yet seen in a game). Still open: a tentacle searches only while slot 0 holds
 nothing, so one whose own search took another player's copy still asks for its end when that copy goes away (the player
 leaves, or the copy is made again), and she could stick again if the attack does wait on it. The steered mid-bosses'
-AI (Big Octo, the Poes, Flare Dancer, Lizalfos, Nabooru's Iron Knuckle) was not read for the same check. While her carried
+AI (Big Octo, the Poes, Flare Dancer, Lizalfos, Nabooru's Iron Knuckle) was not read for the same check.
+Her other stop, action verb 116 (the rush at a swimmer): LandBattle's `SelectorMorphaBattleFeeling` takes `TargetSwim`
+(verb 40 for 200 frames, then 116) while slot 0's target swims (`QueryTargetIsSwim`: attribute 14 of any of the
+target's five current action verbs) or its last place is 0.5 m or more below her home. A player's copy that left the
+water kept its swim: its own `PreAbyss` asks are answered as taken, which leaves the old verb running. Now such an ask
+becomes the game's Wait while its player is out of the water (`CoopNativeGuard::CopyLeavesSwim`), and a copy the game
+still reads as swimming is no candidate (`SwimsForTheGame`). That the copy held a swim verb is inferred (its height
+rules the other input out; the verb was not logged); not yet seen in a game. While her carried
 `NowTentacleAttack` is 2, the Spin (the grab: the tentacle root's case 2, `MorphaTentacleSpin`, which acts on the real
 Link), she goes at the owner's Link (`KeepsOurLink`). Her pick changes only between attacks: when
 `NowTentacleAttack` / `NextTentacleAttack` change and 0.5 s

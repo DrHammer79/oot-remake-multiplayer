@@ -140,6 +140,10 @@ constexpr std::uint64_t ActionAttributesAt(std::uint64_t bsa, std::int32_t verb)
 }
 // Interrupt (murmur3 4112727460) is attribute 1: the reaction moves (a hit, a stun's start) that cut a move.
 inline constexpr std::uint64_t kAttributeInterrupt = 1u << 1;
+// fix-morpha-stuck-0153: attribute 14 of a player's action verbs is the game's "swims": QueryTargetIsSwim
+// (main+0x2af5550) asks main+0x507be0 for bit 14 of its target's BSA, all five slots OR-ed.
+inline constexpr std::uint64_t kAttributeSwim = 1u << 14;
+constexpr bool IsSwim(std::uint64_t bits) { return (bits & kAttributeSwim) != 0; }
 // An attack, or a reaction that cut one (Interrupt): one frame's reading, with no memory.
 constexpr bool IsAttack(std::uint64_t bits) { return (bits & (kAttributeAttack | kAttributeInterrupt)) != 0; }
 // Boss turns: a boss's attack sequence over the frames, as its samples send it (object_state::attacking). A turn
