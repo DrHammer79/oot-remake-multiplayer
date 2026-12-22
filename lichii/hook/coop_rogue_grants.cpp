@@ -462,7 +462,7 @@ bool Wanted() {
     return s.on;
 }
 
-std::vector<std::string> Frame(coop::host::FlagStore& game, CoopCheatGive::LinkLife* link) {
+std::vector<std::string> Frame(coop::host::FlagStore& game, CoopCheatGive::LinkLife* link, bool down) {
     std::vector<std::string> lines;
     State& s = The();
     std::deque<Queued> todo;
@@ -477,6 +477,10 @@ std::vector<std::string> Frame(coop::host::FlagStore& game, CoopCheatGive::LinkL
     std::deque<Queued> again;
     bool age_up = false;
     for (Queued q : todo) {
+        if (down && (q.id == lv::kGrantHeart || q.id == lv::kFillerHeart)) {
+            again.push_back(q);   // (up again first: revived or back with the next wave)
+            continue;
+        }
         const Result r = Apply(store, q.id, q.level);
         const std::string what = "rogue: grant " + NameOf(q.id) + " lv " + std::to_string(q.level);
         // (a fairy part given is asked again: FairyRoom finds the same slot, the done writes stand)
