@@ -1086,6 +1086,9 @@ constexpr std::array kFlags = std::to_array<Flag>({
     {0xa77c636f, false, "HavePlayedEvent.Dm_InsideGanonCastle_0090"},
     {0x95228e5a, false, "HavePlayedEvent.Dm_WaterTemple_0010"},
     {0x4a022de3, false, "HavePlayedEvent.Dm_WaterTemple_0015"},
+    // Ruto leaves room 17 by it (one-way, set by her meeting's flow only). Not shared, she stood there for good, with
+    // her meeting's area gone, for a player who got the meeting's played flag from another game.
+    {0xa54c7399, false, "Npc_Zora_Ruto_Adult_FastTouch"},
     {0x023e190f, false, "Npc_Goron_001_ShutterisOpen"},
     {0x7b118b57, false, "Npc_Goron_002_ShutterisOpen"},
     {0x92cb9a2f, false, "Npc_Goron_003_ShutterisOpen"},
@@ -2244,7 +2247,30 @@ constexpr std::string_view kCorridor[] = {
 // another trial's room had the tower barrier gone (InsideGanonCastle_IsAllBarrierClear is live) but no lift sensor
 // and no pots until they left the castle. A player in the starter's room still plays the scene with them: its start
 // goes out at once (DUNGEON_EVENT), the played flag only at its end.
-constexpr std::string_view kLiveScenes[] = {"Dm_InsideGanonCastle_0090"};
+// The Water Temple's first water song (WaterTemple_WaterLevelChange01) and Ruto's first scene there (Dm_WaterTemple_0010):
+// no water level hangs on either. The levels are WaterTemple_Room00_WaterLevel and the plain WaterTemple_WaterLevelChange
+// 01/02/03 flags, which were never held. The song's played flag takes away the air wall on the main hall's floor
+// (FldObj_AirWall_Player_Unridable, Presence), and both step the map's room counters of rooms 00 and 17, which only go
+// up (TriggerDungeonRoomStepForward). Held, the wall stood for the other player on every load of the hall. The song's
+// asker (the tablet) and Ruto's (room 17's Demo_WaterTemple_MeetAgainRutoEvent) read neither flag.
+constexpr std::string_view kLiveScenes[] = {"Dm_InsideGanonCastle_0090", "Dm_WaterTemple_0010",
+                                            "WaterTemple_WaterLevelChange01"};
+
+// Ruto's meeting in the Water Temple's room 17: her area is deleted by Dm_WaterTemple_0015's played flag, she herself
+// by Npc_Zora_Ruto_Adult_FastTouch (Room_17_Prefab_8d7f nodes 14 and 34). Both wait together (each player in the temple
+// can still meet her), and once our own game has played 0015 (also joined: a joined scene never sets FastTouch, its
+// starter's flow does) she goes.
+constexpr std::uint32_t kRutoGone = 0xa54c7399;    // Npc_Zora_Ruto_Adult_FastTouch
+constexpr std::uint32_t kRutoPlayed = 0x4a022de3;  // HavePlayedEvent.Dm_WaterTemple_0015
+
+// The Forest Temple's Poe Sisters scene: the door from room 1 to the hall (ForestTemple_OpenDoor_Room01To02) plays it
+// only while its played flag is 0, so it waits for a player who has not come through that door (report 108). A player
+// who is past the hall without it (beside a partner by a warp or an unstuck) has no such door ahead, and room 16's
+// ghost picture reads the flag live (Room_16_Prefab_90d8 node 5 IsGhostAppear): held, their picture stayed empty and
+// Amy could not be fought. DefaultDungeonRoomIndex 0 and 1 are before the door, 2 is the hall (the door moves Link
+// into it before it asks).
+constexpr std::uint32_t kPoeSisters = 0x8d604980;  // HavePlayedEvent.Dm_ForestTemple_0010
+constexpr int kPoeHall = 2;
 
 std::string_view SceneOfEvent(std::string_view event) {
     // The game's own spellings, and the scene names that are not prefixes.
@@ -2296,9 +2322,19 @@ std::optional<std::string_view> HeldIn(std::uint32_t hash) {
         for (const std::string_view c : kCorridor) {
             if (name == c) return std::string_view("ForestTemple");
         }
+        if (hash == kRutoGone) return std::string_view();  // as long as its scene's played flag
         return std::nullopt;
     }
     return std::nullopt;
+}
+
+bool HoldsHere(std::uint32_t hash, std::string_view scene, std::optional<int> room,
+               const std::function<bool(std::uint32_t)>& ours) {
+    const auto in = HeldIn(hash);
+    if (!in || !(in->empty() ? IsDungeonScene(scene) : scene == *in)) return false;
+    if (hash == kPoeSisters && scene == "ForestTemple" && room && *room > kPoeHall) return false;
+    if (hash == kRutoGone && ours && ours(kRutoPlayed)) return false;
+    return true;
 }
 
 std::span<const std::string_view> NotShared() {

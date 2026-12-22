@@ -768,8 +768,7 @@ namespace {
 host::HoldFlagStore::Hold HoldIn(const bool& link, const std::string& scene) {
     return [&link, &scene](host::FlagKey key) {
         if (!link) return false;
-        const auto in = CoopDungeon::HeldIn(key.hash);
-        return in && (in->empty() ? CoopDungeon::IsDungeonScene(scene) : scene == *in);
+        return CoopDungeon::HoldsHere(key.hash, scene, std::nullopt, nullptr);
     };
 }
 
@@ -782,12 +781,64 @@ host::HoldFlagStore::Hold HookHold(const bool& link, const std::string& scene, c
         const auto rh = CoopEventResult::HoldFor(scene, applied, [&](const std::string& e) { return played.contains(e); });
         if (rh.Releases(key.hash)) return false;
         if (rh.Waits(key.hash)) return true;
-        const auto in = CoopDungeon::HeldIn(key.hash);
-        return in && (in->empty() ? CoopDungeon::IsDungeonScene(scene) : scene == *in);
+        return CoopDungeon::HoldsHere(key.hash, scene, std::nullopt, nullptr);
     };
 }
 
 } // namespace
+
+TEST_CASE("dungeon: the Water Temple's first song and Ruto's first scene land while B is there (held-scenes-rest)") {
+    std::optional<host::SharedFlags> list;
+    CoopDungeon::Merge(list, true);
+    REQUIRE(list.has_value());
+    for (const char* n : {"HavePlayedEvent.WaterTemple_WaterLevelChange01", "HavePlayedEvent.Dm_WaterTemple_0010",
+                          // the levels themselves were never held
+                          "WaterTemple_WaterLevelChange01", "WaterTemple_WaterLevelChange02",
+                          "WaterTemple_WaterLevelChange03", "WaterTemple_Room00_WaterLevel"}) {
+        CAPTURE(n);
+        const auto hash = host::flag_hash(n);
+        CHECK(list->contains(host::FlagKey(hash, 0)));
+        CHECK_FALSE(CoopDungeon::HoldsHere(hash, "WaterTemple", 17, nullptr));
+        CHECK_FALSE(CoopDungeon::HoldsHere(hash, "WaterTemple", std::nullopt, nullptr));
+    }
+}
+
+TEST_CASE("dungeon: Ruto waits for B's own meeting in the Water Temple, and goes with it (held-scenes-rest)") {
+    std::optional<host::SharedFlags> list;
+    CoopDungeon::Merge(list, true);
+    REQUIRE(list.has_value());
+    const host::FlagKey played(host::flag_hash("HavePlayedEvent.Dm_WaterTemple_0015"), 0);
+    const host::FlagKey gone(host::flag_hash("Npc_Zora_Ruto_Adult_FastTouch"), 0);
+    REQUIRE(list->contains(played));
+    REQUIRE(list->contains(gone));
+    Game b;
+    b.set(played, 0);
+    b.set(gone, 0);
+    const auto ours = [&b, &played](std::uint32_t h) { return h == played.hash && b.values[played].value == 1; };
+    // A met her: neither her area nor she goes while B can still meet her, in no room of the temple.
+    for (const auto& k : {played, gone}) {
+        CHECK(CoopDungeon::HoldsHere(k.hash, "WaterTemple", 0, ours));
+        CHECK(CoopDungeon::HoldsHere(k.hash, "WaterTemple", std::nullopt, ours));
+        CHECK_FALSE(CoopDungeon::HoldsHere(k.hash, "LakeHylia", std::nullopt, ours));  // both land outside, together
+    }
+    // B's game played 0015 (joined A's: only A's flow sets FastTouch): she goes in B's room too.
+    b.set(played, 1);
+    CHECK_FALSE(CoopDungeon::HoldsHere(gone.hash, "WaterTemple", 17, ours));
+}
+
+TEST_CASE("dungeon: the Poe Sisters scene waits at its door only, room 16's picture gets its ghost (held-scenes-rest)") {
+    const auto scene = host::flag_hash("HavePlayedEvent.Dm_ForestTemple_0010");
+    // Before the door, in the hall (the door moves Link there before it asks), or in a room not known: held.
+    for (const std::optional<int> room : {std::optional<int>(0), std::optional<int>(1), std::optional<int>(2),
+                                          std::optional<int>()}) {
+        CHECK(CoopDungeon::HoldsHere(scene, "ForestTemple", room, nullptr));
+    }
+    // Past the hall: no such door ahead. Room 16's picture is room index 25.
+    for (const int room : {3, 5, 12, 25, 27}) CHECK_FALSE(CoopDungeon::HoldsHere(scene, "ForestTemple", room, nullptr));
+    // The room asks for this scene alone: the corridor stays held everywhere in the temple.
+    CHECK(CoopDungeon::HoldsHere(host::flag_hash("ForestTemple_TwistCorridor_IsReverse"), "ForestTemple", 25, nullptr));
+    CHECK_FALSE(CoopDungeon::HoldsHere(scene, "KokiriForest", std::nullopt, nullptr));
+}
 
 TEST_CASE("dungeon: the ladder event waits while B is in the Deku Tree, B's own eye still works (issue 129)") {
     namespace proto = coop::protocol;
@@ -1040,9 +1091,12 @@ TEST_CASE("dungeon: which flags are held: class-asker gimmick events and the cor
         constexpr std::string_view kPlayed = "HavePlayedEvent.";
         if (name.starts_with(kPlayed)) {
             // Row 98(2): a class-live event (every result by shared flags, coop_event_result.cpp) is not held.
-            // Neither is Ganon's Castle's last trial's scene: its room reads the played flag itself, live.
+            // Neither are the scenes whose rooms read the played flag itself, live (Ganon's Castle's last trial, the
+            // Water Temple's first song and Ruto's first scene).
             const bool is_live = CoopEventResult::IsLive(std::string_view(name).substr(kPlayed.size())) ||
-                                 name == "HavePlayedEvent.Dm_InsideGanonCastle_0090";
+                                 name == "HavePlayedEvent.Dm_InsideGanonCastle_0090" ||
+                                 name == "HavePlayedEvent.Dm_WaterTemple_0010" ||
+                                 name == "HavePlayedEvent.WaterTemple_WaterLevelChange01";
             CHECK_MESSAGE(in.has_value() == !is_live, name);
             if (in && !in->empty()) CHECK(CoopDungeon::IsDungeonScene(*in));
             live += is_live ? 1 : 0;
