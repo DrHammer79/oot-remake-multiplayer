@@ -46,7 +46,7 @@ SCRIPT_HELP = (
     "`settime TIME` (20:00, or night, dawn, day, dusk), `kill ACTOR`, `hit ACTOR N`, `hurt N`, `chat TEXT`, `mark NAME`. No `face` or `guard` line: a written yaw is not play "
     "(turn Link with the `face` tool, which uses the stick, or set him up with `place` and a facing).")
 
-FACE_REFUSED = ("`face` (and `guard`, which turns him the same way) is refused in act: no player can set Link's yaw. Turn him with the `face` tool (the stick) "
+FACE_REFUSED = ("`face` (and `guard`, which turns him the same way) is refused in act: no player can set Link's yaw. To shield, use the `guard` tool; to turn, the `face` tool (the stick) "
                 "or put him there with `place` and a facing (set-up).")
 
 
@@ -307,7 +307,7 @@ ACT_TOOLS = [
 ]
 
 # The helpers of playtest_helpers.py as tools: a few calls in one, each bounded to 120 frames, each saying why it stopped.
-# They take the `id` and the `name` get_world gave for the actor and look it up again on every leg and every press.
+# They take the `name` (and the `id`, else the nearest of that name) get_world gave for the actor and look it up again on every leg and every press.
 ACTOR_ARGS = {"id": {"type": ["integer", "string"]}, "name": {"type": "string"}}
 HELPER_NOTE = ("At most 120 frames pass (`max_frames` lowers it). The actor is looked up in the world list on every leg: it "
                "stops with `gone` when the id is not there any more or has another name, and never goes for another "
@@ -317,19 +317,24 @@ HELPER_TOOLS = [
     {"name": "go_to_actor", "description": "Walk Link to an actor, in legs of a few metres. `id` and `name` are the ones "
      "get_world gave. Stops near it (arrived), or says why: gone, stuck (no 0.3 m closer over 60 frames; `moved_m` is how "
      "far Link went), timed out, scene changed, loading, event. " + HELPER_NOTE,
-     "inputSchema": {"type": "object", "required": ["id", "name"],
+     "inputSchema": {"type": "object", "required": ["name"],
                      "properties": dict(ACTOR_ARGS, near_m={"type": "number", "minimum": 0.5, "maximum": 10},
                                         max_frames={"type": "integer", "minimum": 1, "maximum": 120})}},
     {"name": "face", "description": "Turn Link toward an actor (`id` and `name` from get_world) with light pushes of the left stick, "
      "until his facing is within 10 degrees (12 pushes of 2 frames at most). `turn` says the pushes, the degrees left "
      "and how far he stepped.",
-     "inputSchema": {"type": "object", "required": ["id", "name"], "properties": ACTOR_ARGS}},
+     "inputSchema": {"type": "object", "required": ["name"], "properties": ACTOR_ARGS}},
     {"name": "attack", "description": "go_to_actor, face it, then press a button (the sword; `button` Y by default: "
      "Longshot's attack button) in rounds until its life is 0 or the frames run out. Returns `result` "
      "(dead, gone, alive, or stopped with `stopped` saying why) and its life before and after. " + HELPER_NOTE,
-     "inputSchema": {"type": "object", "required": ["id", "name"],
+     "inputSchema": {"type": "object", "required": ["name"],
                      "properties": dict(ACTOR_ARGS, button={"type": "string", "enum": list(pc.BUTTONS)},
                                         max_frames={"type": "integer", "minimum": 1, "maximum": 120})}},
+    {"name": "guard", "description": "Shield up at an actor (`name`, or `id` + `name`): turns to it with the stick, then "
+     "holds ZL (lock-on and shield) for `frames` (60; 120 at most). The way to guard: `act` refuses the `guard` line. "
+     "It acts on this game only.",
+     "inputSchema": {"type": "object", "required": ["name"],
+                     "properties": dict(ACTOR_ARGS, frames={"type": "integer", "minimum": 1, "maximum": 120})}},
     {"name": "use_item", "description": "Put an item on a button (`assign`), press that button, and say what changed in "
      "the state (life, rupees, event, prompt, equips, inventory). `button` is the one pressed: ZR by default, the "
      "button `assign` puts the item on (Y is the sword). About 14 frames pass. " + ACT_NOTE,
@@ -366,7 +371,7 @@ HELPER_TOOLS = [
     {"name": "interact", "description": "go_to_actor to within 1 m (`near_m`), face it, then as talk: press A only when "
      "the `prompt` says an action is there. `walk` is go_to_actor's answer; a walk or turn that did not get there says "
      "why and presses nothing. " + HELPER_NOTE,
-     "inputSchema": {"type": "object", "required": ["id", "name"],
+     "inputSchema": {"type": "object", "required": ["name"],
                      "properties": dict(ACTOR_ARGS, near_m={"type": "number", "minimum": 0.5, "maximum": 10},
                                         max_frames={"type": "integer", "minimum": 1, "maximum": 120})}},
 ]
@@ -529,7 +534,7 @@ PLAYER_TOOLS = [
      "enemy's life never moves, `hint` says why it may be. `max_frames` is 600 by default, 1200 at most; "
      "no round starts that would pass it (a back-off when low adds 14). The enemy is looked up in the world list every round and never swapped for another "
      "of its name; it needs the world list. It acts on this game only.",
-     "inputSchema": {"type": "object", "required": ["id", "name"], "properties": dict(
+     "inputSchema": {"type": "object", "required": ["name"], "properties": dict(
          ACTOR_ARGS, max_frames={"type": "integer", "minimum": 1, "maximum": kit_fight.MAX_FRAMES},
          lock={"type": "string", "enum": list(pc.BUTTONS)}, sword={"type": "string", "enum": list(pc.BUTTONS)},
          shield={"type": "string", "enum": list(pc.BUTTONS)}, min_life={"type": "integer", "minimum": 0})}},
@@ -841,6 +846,12 @@ class Game:
         except (OSError, TypeError, ValueError):
             pass   # (the next call starts from the boot, as a new server does)
 
+    def _actor(self, args):
+        """The actor a helper is for: its `id`, or the nearest of its `name`."""
+        ident = _ident(args)
+        name = args.get("name")
+        return ph.resolve(self.client, ident, name if isinstance(name, str) else None)
+
     def _one(self, name, args):
         _refuse_unknown_args(name, args)
         if name == "session_status":
@@ -896,7 +907,7 @@ class Game:
             data = kit_route.load(st.get("scene") or "", self.route_dir)
             out = kit_route.go_to(c, data, goal=_word(args, "place"))
         elif args.get("id") is not None:
-            out = ph.go_to_actor(c, _need_id(args), _word(args, "name"), _bounded(args, "near_m", ph.NEAR_M, 0.5, 10),
+            out = ph.go_to_actor(c, self._actor(args), _word(args, "name"), _bounded(args, "near_m", ph.NEAR_M, 0.5, 10),
                                  int(_bounded(args, "max_frames", ph.MAX_FRAMES, 1, ph.MAX_FRAMES)))
         elif "x" in args and "z" in args:
             out = kit_route.go_to(c, None, x=_num(args, "x"), z=_num(args, "z"))
@@ -1023,7 +1034,7 @@ class Game:
                 if b not in pc.BUTTONS:
                     raise ValueError("%s: one of %s" % (key, " ".join(pc.BUTTONS)))
                 return b
-            out = kit_fight.fight(c, _need_id(args), _word(args, "name"),
+            out = kit_fight.fight(c, self._actor(args), _word(args, "name"),
                                   int(_bounded(args, "max_frames", kit_fight.MCP_FRAMES, 1, kit_fight.MAX_FRAMES)),
                                   button("lock", kit_fight.LOCK), button("sword", kit_fight.SWORD),
                                   button("shield", kit_fight.SHIELD),
@@ -1091,16 +1102,19 @@ class Game:
                 return ph.strike(c, line, _word(args, "actor"), _ident(args), death_frames=wait)
             return c.act(line)
         if name == "go_to_actor":
-            return ph.go_to_actor(c, _need_id(args), _word(args, "name"), _bounded(args, "near_m", ph.NEAR_M, 0.5, 10),
+            return ph.go_to_actor(c, self._actor(args), _word(args, "name"), _bounded(args, "near_m", ph.NEAR_M, 0.5, 10),
                                   int(_bounded(args, "max_frames", ph.MAX_FRAMES, 1, ph.MAX_FRAMES)))
         if name in kit_move.VERBS:
             return self._move(name, args)
         if name in kit_swim.VERBS:
             return self._swim(name, args)
+        if name == "guard":
+            return ph.guard(c, self._actor(args), _word(args, "name"),
+                            int(_bounded(args, "frames", 60, 1, ph.MAX_FRAMES)))
         if name == "face":
-            return ph.face(c, _need_id(args), _word(args, "name"))
+            return ph.face(c, self._actor(args), _word(args, "name"))
         if name == "attack":
-            return ph.attack(c, _need_id(args), _button(args), _word(args, "name"),
+            return ph.attack(c, self._actor(args), _button(args), _word(args, "name"),
                              int(_bounded(args, "max_frames", ph.MAX_FRAMES, 1, ph.MAX_FRAMES)))
         if name == "use_item":
             return ph.use_item(c, _word(args, "item"), _button(args, ph.ITEM_BUTTON))
@@ -1127,7 +1141,7 @@ class Game:
         if name == "open":
             return ph.interact(c, name)
         if name == "interact":
-            return ph.interact_with(c, _need_id(args), _word(args, "name"),
+            return ph.interact_with(c, self._actor(args), _word(args, "name"),
                                     _bounded(args, "near_m", ph.INTERACT_M, 0.5, 10),
                                     int(_bounded(args, "max_frames", ph.MAX_FRAMES, 1, ph.MAX_FRAMES)))
         if name == "pause":

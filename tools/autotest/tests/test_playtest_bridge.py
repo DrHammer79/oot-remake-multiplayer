@@ -398,7 +398,7 @@ class PlayerServer(unittest.TestCase):
         self.assertEqual(out[0]["result"]["serverInfo"]["name"], "oot-p2")
         self.assertEqual([t["name"] for t in out[1]["result"]["tools"]],
                          ["get_state", "get_world", "look", "wait_until", "go_to", "record_route", "fight", "get_actor", "walk_to", "press", "boot", "type_text", "play_song", "step", "step_until", "warp", "flag", "flag_read", "setup", "preset", "save_point", "load_point", "give", "kill", "hit", "hurt", "place", "wear",
-                          "dress", "assign", "chat", "menu", "set_time", "go_to_actor", "face", "attack", "use_item", "talk", "get_text", "open",
+                          "dress", "assign", "chat", "menu", "set_time", "go_to_actor", "face", "attack", "guard", "use_item", "talk", "get_text", "open",
                           "interact", "shoot", "climb", "push", "jump", "swim", "dive", "mount", "ride", "dismount", "checkpoint",
                           "desync_check", "pause", "resume", "log", "check_logs", "session_status", "screenshot"])
         self.assertEqual(json.loads(out[2]["result"]["content"][0]["text"])["frame"], 1005)
@@ -1523,7 +1523,7 @@ class StrikeAndHelpers(unittest.TestCase):
         inputs = [m["buttons"] for m in self.game.log if m["cmd"] == "input"]
         self.assertEqual(inputs[:2], [["ZL", "Y"], ["ZL"]])        # Longshot's map: lock-on ZL, sword Y, let go
         self.assertFalse([m for m in self.game.log if m["cmd"] == "step"])   # ZL is never let go between inputs
-        for args in ({"id": 3, "name": "Enemy_Near", "sword": "Q"}, {"id": 3}, {"name": "Enemy_Near"},
+        for args in ({"id": 3, "name": "Enemy_Near", "sword": "Q"}, {"id": 3}, {"name": "Enemy_Nobody"},
                      {"id": 3, "name": "Enemy_Near", "max_frames": 1201}):
             with self.assertRaises(ValueError, msg=args):
                 self.tool.call("fight", args)
@@ -1537,8 +1537,15 @@ class StrikeAndHelpers(unittest.TestCase):
         self.assertEqual(r["result"], "dead")
         self.assertEqual(self.tool.call("face", {"id": 3, "name": "Enemy_Near"})["reason"], "ok")
         self.assertEqual(self.tool.call("go_to_actor", {"id": 3, "name": "Enemy_Wrong"})["reason"], "gone")
+        self.actor(3).update(life=4)
+        # a name alone (or `id` "") picks the nearest of that name, as kill and hit do
+        self.assertEqual(self.tool.call("face", {"id": "", "name": "Enemy_Near"})["actor"]["id"], 3)
+        self.assertEqual(self.tool.call("face", {"name": "Enemy"})["actor"]["id"], 3)
+        r = self.tool.call("guard", {"name": "Enemy_Near", "frames": 40})
+        self.assertEqual(r["guarded"], 40)
+        self.assertIn(["ZL"], [m.get("buttons") for m in self.game.log if m["cmd"] == "input"])
         before = len(self.game.log)
-        for tool, args in (("go_to_actor", {"name": "Enemy_Near"}), ("go_to_actor", {"id": 3}),
+        for tool, args in (("go_to_actor", {"id": 3}),
                            ("attack", {"id": 3, "name": "Enemy_Near", "button": "Q"}),
                            ("attack", {"id": 3, "name": "Enemy_Near", "max_frames": 121}),
                            ("go_to_actor", {"id": 3, "name": "E", "max_frames": 0}),

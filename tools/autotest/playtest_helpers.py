@@ -122,6 +122,33 @@ def _gone(a, name):
     return a is None or (name is not None and a.get("name") != name)
 
 
+def resolve(client, ident, name):
+    """`ident`, or without one the id of the nearest actor of that name (the exact name first, then part of it)."""
+    if ident is not None:
+        return ident
+    if not name:
+        raise ValueError("which actor? give `name` (from get_world), and `id` for one of several")
+    w = client.world()["world"] or {}
+    why = _no_list(w)
+    if why:
+        raise ValueError(why)
+    rows = [r for r in w.get("actors") or [] if r.get("name")]
+    hit = [r for r in rows if r["name"].lower() == name.lower()] or [r for r in rows if name.lower() in r["name"].lower()]
+    if not hit:
+        raise ValueError("no actor named %r in this game's list (get_world)" % name)
+    return min(hit, key=lambda r: r.get("dist") if r.get("dist") is not None else 1e9)["id"]
+
+
+def guard(client, ident, name=None, frames=60):
+    """Shield up at an actor the way a player does it: turn to it with the stick, then hold ZL (lock-on and shield)."""
+    t = face(client, ident, name)
+    if not t["faced"]:
+        return dict(t, guarded=0)
+    client.input(None, ["ZL"], frames)
+    client.step(frames)
+    return dict(t, guarded=frames)
+
+
 def go_to_actor(client, ident, name=None, near_m=NEAR_M, max_frames=MAX_FRAMES, stuck_after=STUCK_FRAMES,
                 leg_m=LEG_M):
     """Walk Link toward the actor `ident` (the `id` from get_world) in legs of `leg_m`, looking it up again after every
