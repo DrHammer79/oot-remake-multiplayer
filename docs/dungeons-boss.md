@@ -354,7 +354,7 @@ A copy that dies in its own game (its hit judged lethal there, refused by the ow
 |---|---|---|
 | Queen Gohma, King Dodongo, Barinade, Phantom Ganon, Volvagia, Morpha, Bongo Bongo, Twinrova | `Dm_Deku_`, `Dm_DodongoCave_`, `Dm_InsideJabu_Jabu_`, `Dm_ForestTemple_`, `Dm_FireTemple_`, `Dm_WaterTemple_`, `Dm_ShadowTemple_`, `Dm_SpiritTemple_` + `BossIn` / `BossOut` | room + antechamber (the eight rooms above) |
 | Ganondorf | `Dm_InsideGanonCastle_BossIn` / `_BossOut` | near the starter |
-| Ganon | `Dm_FinalBattle_BossIn` / `_BossOut` (`Defeat_Ganon` is the ending's: not shared) | near the starter |
+| Ganon | `Dm_FinalBattle_BossIn` / `_BossOut` (`Defeat_Ganon` is the ending's: not shared). The death only: each game plays its own intro ("Late on the last field" below) | near the starter |
 | Mini-bosses | none: no event flow of the RomFS is a mini-boss's intro or death | - |
 
 Autotests: `tools/autotest/groups/hookshot-boss-cutscenes.txt` (`hs-boss-cutscenes-gohma`: intro with B before the door, then the death; `hs-boss-far-gohma`: B far, chat lines only; `hs-boss-cutscenes-dodongo`: both start together in the boss rush, then the death). **Not proven in game:** that a boss event asked by name plays right in a game whose own trigger did not fire (the boss copy's state, the door), that the antechamber margin fits the walls, that the game's container pickup raises `MaxLife` (the cap and the claim read it), and that the heart container vanishes live on the other screens.
@@ -605,7 +605,8 @@ reload brought the fight back with no container to win (#241, row 52).
   A game whose own last gate is just done waits 2 s first, and an ask still held when our Link leaves the scene is
   dropped, so the field is never loaded twice. A party member stands on the last field only while their game is not
   loading (`CoopEndStage::OnField`, the teleport list's reading): the last sample of a game that goes to the title or
-  restarts still names the field.
+  restarts still names the field. On the title a game says loading for as long as it stays there (`Sampler::frame`,
+  the title stay), so the others are not drawn to a field that player has quit.
 - **Late on the last field** (audit-final-fight-late-arrival-0153; romfs 1.1.1 read, not seen in a game).
   `FinalBattleField`'s logic (`FinalBattleField_Prefab_fc9f`, `Enemy_DungeonBoss_Ganon_Prefab_4524`) reads only that
   game's own `Defeat_Ganon` step and `HavePlayedEvent.Dm_FinalBattle_0010`. Its asker (`EventRequestActor`, our Link in
