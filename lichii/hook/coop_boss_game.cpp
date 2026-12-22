@@ -732,8 +732,8 @@ bool Glue::Scenes(Core::System& system, std::uint64_t main, const Local& local, 
     // without them boss_ours was never known there and Join played the death flow alone: black for every follower).
     if (const auto sb = local.scene ? CoopBoss::BossOfScene(*local.scene) : std::nullopt) {
         std::span<const std::string_view> bodies = sb->bodies;
-        if (!sb->later.empty() && (CoopObjects::LastBossOurs(sb->later).has_value() ||
-                                   CoopObjects::LastBossAlive(sb->later).has_value())) {
+        // fix-ganon-first-half-bodies-0153: not "LastBossAlive(later) has a value": it has one on every fresh walk.
+        if (!sb->later.empty() && CoopObjects::LastBossLaterIsBoss(sb->bodies, sb->later)) {
             bodies = sb->later;  // Ganon's second half is loaded: it is the boss now
         }
         here.boss_ours = CoopObjects::LastBossOurs(bodies);

@@ -12887,6 +12887,15 @@ bool LastBossOnWalk(std::span<const std::string_view> bodies) {
     return BossOnWalk(g_bosses, bodies);
 }
 
+bool LastBossLaterIsBoss(std::span<const std::string_view> first, std::span<const std::string_view> later) {
+    std::lock_guard lock(g_bosses_mutex);
+    const std::uint64_t now = CoopEvery::NowUs();
+    if (g_bosses_at == 0 || now < g_bosses_at || now - g_bosses_at > kBossesFreshUs) {
+        return false;
+    }
+    return BossLaterIsBoss(g_bosses, first, later, g_boss_lives);
+}
+
 void ForgetBosses() {
     std::lock_guard lock(g_bosses_mutex);
     g_bosses.clear();

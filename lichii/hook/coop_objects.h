@@ -238,6 +238,8 @@ bool LastBossReadDead(std::span<const std::string_view> bodies);
 bool LastBossGone(std::span<const std::string_view> bodies);
 // The same walk: whether a body of that name is on it, whatever its life (BossOnWalk); false when unread.
 bool LastBossOnWalk(std::span<const std::string_view> bodies);
+// The same walk: whether the later half of a boss of two halves is the boss now (BossLaterIsBoss); false when unread.
+bool LastBossLaterIsBoss(std::span<const std::string_view> first, std::span<const std::string_view> later);
 // The same walk: whether the boss has lost life (BossHurt).
 std::optional<bool> LastBossHurt(std::span<const std::string_view> bodies);
 // The same walk: whether the boss is still in its pre-battle phase (BossPreBattle).
