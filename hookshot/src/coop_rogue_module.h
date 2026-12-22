@@ -96,6 +96,9 @@ struct RunView {
     bool owner = true;      // solo / host: our game owns the run
     bool in_arena = false;  // trial_me phase in_arena (design-rogue-levelup: the pick screen is made from here on)
     bool left = false;      // a guest whose run ended by its own way out (Leave run, a lost link: GuestDrop), till home
+    // design-trial-run-pages-0153: at the result (the card's choices)
+    bool orphaned = false;    // the run's owner is gone: nobody chooses Again or Back
+    bool host_guest = false;  // our game owns the run, its session names another player the host: Back, never Again
 };
 std::optional<RunView> RunNow();
 // A kill's XP into the party's pool (design-rogue-hordes "OnKill(kind, elite, xp) to levelup's party pool"; host or

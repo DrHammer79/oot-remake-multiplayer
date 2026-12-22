@@ -474,7 +474,19 @@ CoopRogueHud::Status HudStatus(const Levels& L) {
 
 CoopRogueResult::Words ResultWords() {
     return {CoopI18n::Tr("Wave"),     CoopI18n::Tr("Time"),  CoopI18n::Tr("Defeated"),
-            CoopI18n::Tr("Level"),    CoopI18n::Tr("picks"), CoopI18n::Tr("more")};
+            CoopI18n::Tr("Level"),    CoopI18n::Tr("picks"), CoopI18n::Tr("more"),
+            CoopI18n::Tr("A: Again"), CoopI18n::Tr("B: Back"), CoopI18n::Tr("A: Close"),
+            CoopI18n::Tr("The host chooses Again or Back.")};
+}
+
+// design-trial-run-pages-0153 P2: what this player's A and B do on the card.
+CoopRogueResult::Action ResultAction(const CoopRogueModule::RunView& run) {
+    using Role = CoopRogueResult::Role;
+    CoopRogueResult::Action a;
+    a.role = run.orphaned ? Role::orphan : run.owner ? Role::chooser : Role::guest;
+    a.ready = run.info.state == RS::result;
+    a.again = !run.host_guest;
+    return a;
 }
 
 // Everyone's picks for the card: the answered levels (mine and the others' MOD_DATA values) of each player of the run
@@ -534,7 +546,8 @@ void StepHud(Levels& L, nui::Game& game, const std::optional<CoopRogueModule::Ru
 }
 
 // The result card: at my run's over/result, made only once the pick screen and the HUD are unloaded and while the
-// game's own Game Over is not up; A closes it (OnPad), then it is unloaded and my value cleared.
+// game's own Game Over is not up; a guest's A or B closes it (OnPad), then it is unloaded and my value cleared; the
+// owner's stays until his choice has the run leave the result.
 void StepResult(Levels& L, nui::Game& game, const std::optional<CoopRogueModule::RunView>& run, RS state, bool down,
                 std::string_view build, std::uint64_t now_ms) {
     using St = CoopRogueScreens::State;
@@ -549,7 +562,7 @@ void StepResult(Levels& L, nui::Game& game, const std::optional<CoopRogueModule:
     if (!down) {
         std::optional<std::vector<std::string>> texts;
         if (want && L.result_life.Now() == St::made) {
-            texts = CoopRogueResult::TextsFor(run->info, ResultPlayers(L), ResultWords());
+            texts = CoopRogueResult::TextsFor(run->info, ResultPlayers(L), ResultWords(), ResultAction(*run));
         }
         L.result.Step(game, L.result_life.Screen(), texts, now_ms);
         for (auto& l : L.result.TakeLines()) Log(l);
@@ -558,11 +571,13 @@ void StepResult(Levels& L, nui::Game& game, const std::optional<CoopRogueModule:
         L.result_pad.Open(now_ms);
         Log("rogue: result shown");
     }
+    if (run) L.result_pad.SetAction(ResultAction(*run));
     if (!want || !L.result.IsOpen()) L.result_pad.Close();
     const auto life = L.result_life.Step(game, want, build, now_ms);
     for (auto& l : L.result_life.TakeLines()) Log(l);
     if (life == St::failed && want) {   // (design s2: no result screen = its lines in the banner, once)
-        const auto texts = CoopRogueResult::TextsFor(run->info, ResultPlayers(L), ResultWords());
+        auto texts = CoopRogueResult::TextsFor(run->info, ResultPlayers(L), ResultWords(), ResultAction(*run));
+        texts.pop_back();   // (no card, no buttons: the module's own line says where Again and Back are)
         for (const auto& t : texts) {
             if (!t.empty()) CoopHook::LocalNotice(t);
         }
@@ -571,9 +586,9 @@ void StepResult(Levels& L, nui::Game& game, const std::optional<CoopRogueModule:
     }
 }
 
-}  // namespace
-
-bool Step(nui::Game& game, std::uint64_t now_ms, std::string_view build, bool solo) {
+// Step's work under the lock; `choice`: what the result card's A or B asked for, done by Step once the lock is free.
+bool StepLocked(nui::Game& game, std::uint64_t now_ms, std::string_view build, bool solo,
+                CoopRogueResult::Choice& choice) {
     const auto run = CoopRogueModule::RunNow();
     if (!run && !g_live.load(std::memory_order_acquire)) return false;   // mode off / no run: nothing
     Levels& L = The();
@@ -632,6 +647,7 @@ bool Step(nui::Game& game, std::uint64_t now_ms, std::string_view build, bool so
     const auto life = L.life.Step(game, want, build, now_ms);
     for (auto& l : L.life.TakeLines()) Log(l);
     StepHud(L, game, run, playing, down, build, now_ms);
+    choice = L.result_pad.TakeChoice();
     StepResult(L, game, run, state, down, build, now_ms);
     if (life == CoopRogueScreens::State::failed && want && (L.picker.Waiting() > 0 || L.picker.Open())) {
         while (const auto c = L.picker.AutoNow(now_ms)) {   // (design s2: no screen = the auto-pick, a banner line)
@@ -693,6 +709,26 @@ bool Step(nui::Game& game, std::uint64_t now_ms, std::string_view build, bool so
     const bool hud_heap = L.hud_life.TakeHeapAsk();
     const bool result_heap = L.result_life.TakeHeapAsk();
     return pick_heap || hud_heap || result_heap;
+}
+
+}  // namespace
+
+bool Step(nui::Game& game, std::uint64_t now_ms, std::string_view build, bool solo) {
+    using Choice = CoopRogueResult::Choice;
+    Choice choice = Choice::none;
+    const bool heap = StepLocked(game, now_ms, build, solo, choice);
+    // design-trial-run-pages-0153 P2: the menu page's own calls (they take the module's lock: never under ours)
+    if (choice == Choice::again) {
+        Log("rogue: result: again chosen on the card");
+        CoopRogueModule::MenuAgain();
+    } else if (choice == Choice::back) {
+        Log("rogue: result: back chosen on the card");
+        CoopRogueModule::MenuEnd();
+    } else if (choice == Choice::leave) {
+        Log("rogue: result: leave chosen on the card");
+        CoopRogueModule::MenuLeave();
+    }
+    return heap;
 }
 
 CoopHoldView::Mode ViewHold() noexcept {

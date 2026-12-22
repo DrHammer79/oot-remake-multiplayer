@@ -212,23 +212,107 @@ TEST_CASE("rogue hud: a long picks line fits its width, the rest as +N") {
 
 TEST_CASE("rogue result: the run line and one line per player, +N past the lines") {
     const auto run = Run(7, 6, 0, 0, 85, 754000);
-    auto t = res::TextsFor(run, {{"Saria", 5}, {"Link", 3}}, {});
+    const res::Action host{res::Role::chooser, true, true};
+    auto t = res::TextsFor(run, {{"Saria", 5}, {"Link", 3}}, {}, host);
     REQUIRE(t.size() == res::Panes().size());
     CHECK(t[0] == "Wave 7   Time 12:34   Defeated 85   Level 6");
     CHECK(t[1] == "Saria: 5 picks");
     CHECK(t[2] == "Link: 3 picks");
     CHECK(t[3].empty());
-    CHECK(t[5].empty());
-    std::vector<res::Player> five(5, {"P", 1}), seven(7, {"P", 1});
-    CHECK(res::TextsFor(run, five, {})[5] == "P: 1 picks");      // (five fit the five lines)
-    t = res::TextsFor(run, seven, {});
-    CHECK(t[4] == "P: 1 picks");
-    CHECK(t[5] == "+3 more");
-    t = res::TextsFor(run, {{std::string(300, 'M'), 2}}, {});
+    CHECK(t[4].empty());
+    CHECK(t[5] == "A: Again   B: Back");
+    const auto of = [&](std::size_t n) { return res::TextsFor(run, std::vector<res::Player>(n, {"P", 1}), {}, host); };
+    for (const std::size_t n : {std::size_t{0}, std::size_t{1}, std::size_t{4}, std::size_t{5}, std::size_t{9}}) {
+        CHECK(of(n).size() == res::Panes().size());
+        CHECK(of(n).back() == "A: Again   B: Back");   // (always the last line)
+    }
+    CHECK(of(4)[4] == "P: 1 picks");      // (four fit the four lines)
+    CHECK(of(5)[3] == "P: 1 picks");
+    CHECK(of(5)[4] == "+2 more");
+    CHECK(of(9)[4] == "+6 more");
+    t = res::TextsFor(run, {{std::string(300, 'M'), 2}}, {}, host);
     CHECK(nui::Width(t[1]) <= res::kLineWidth);
     CHECK(t[1].size() > 10);
     CHECK(t[1].substr(t[1].size() - 9) == ": 2 picks");
     CHECK(nui::Width(t[0]) <= res::kLineWidth);
+}
+
+TEST_CASE("rogue result: the last line says what to press, by who may choose") {
+    using R = res::Role;
+    const auto line = [](R role, bool ready, bool again = true) { return res::ActionLine({}, {role, ready, again}); };
+    CHECK(line(R::chooser, true) == "A: Again   B: Back");
+    CHECK(line(R::chooser, false).empty());               // (the run is over, its result not there yet)
+    CHECK(line(R::chooser, true, false) == "B: Back");    // (an owner its session names a guest)
+    CHECK(line(R::guest, true) == "The host chooses Again or Back.   A: Close   B: Back");
+    CHECK(nui::Width(line(R::guest, true)) <= res::kLineWidth);
+    CHECK(line(R::orphan, true) == "A: Close   B: Back");
+    res::Words wide;
+    wide.host = std::string(200, 'W');
+    CHECK(res::ActionLine(wide, {R::guest, true, true}) == "A: Close   B: Back");
+}
+
+TEST_CASE("rogue result: the owner's A and B choose once each press, only at the result, and leave the card open") {
+    using C = res::Choice;
+    res::Pad pad;
+    std::int32_t stick[4] = {};
+    const res::Action over{res::Role::chooser, false, true}, result{res::Role::chooser, true, true};
+    pad.Open(0, over);
+    CHECK(pad.OnPad(0, stick, 5000) == 0);
+    CHECK(pad.OnPad(res::kPadB, stick, 5016) == 0);       // (mashed while the run is over: nothing)
+    CHECK(pad.TakeChoice() == C::none);
+    pad.SetAction(result);
+    CHECK(pad.OnPad(res::kPadB, stick, 5032) == 0);       // (still held as the result comes: nothing)
+    CHECK(pad.TakeChoice() == C::none);
+    CHECK(pad.OnPad(0, stick, 5048) == 0);
+    CHECK(pad.OnPad(res::kPadA, stick, 5064) == 0);
+    CHECK(pad.OnPad(res::kPadA, stick, 5080) == 0);
+    CHECK(pad.TakeChoice() == C::again);
+    CHECK(pad.TakeChoice() == C::none);
+    CHECK(pad.OnPad(res::kPadA, stick, 5096) == 0);       // (held: not again)
+    CHECK(pad.TakeChoice() == C::none);
+    CHECK(pad.IsOpen());                                  // (a refused Again: the card and B are still there)
+    CHECK_FALSE(pad.TakeClosed());
+    CHECK(pad.OnPad(res::kPadA | res::kPadB, stick, 5112) == 0);
+    CHECK(pad.TakeChoice() == C::back);
+    pad.Close();                                          // (the run left the result)
+    CHECK(pad.OnPad(res::kPadB, stick, 5128) == 0);       // (that B swings no sword)
+    CHECK(pad.OnPad(0, stick, 5144) == 0);
+    CHECK(pad.OnPad(res::kPadB, stick, 5160) == res::kPadB);
+}
+
+TEST_CASE("rogue result: an owner that is no host has B alone, the guard holds for B too") {
+    using C = res::Choice;
+    res::Pad pad;
+    std::int32_t stick[4] = {};
+    pad.Open(1000, {res::Role::chooser, true, false});
+    CHECK(pad.OnPad(0, stick, 1016) == 0);
+    CHECK(pad.OnPad(res::kPadB, stick, 1032) == 0);       // (in the guard)
+    CHECK(pad.OnPad(res::kPadB, stick, 1000 + CoopRoguePick::kGuardMs) == 0);
+    CHECK(pad.TakeChoice() == C::none);
+    CHECK(pad.OnPad(res::kPadA, stick, 3000) == 0);
+    CHECK(pad.TakeChoice() == C::none);
+    CHECK(pad.IsOpen());
+    CHECK(pad.OnPad(res::kPadB, stick, 3016) == 0);
+    CHECK(pad.TakeChoice() == C::back);
+}
+
+TEST_CASE("rogue result: a guest's A only closes, his B closes and leaves, the same with the owner gone") {
+    using C = res::Choice;
+    for (const res::Role role : {res::Role::guest, res::Role::orphan}) {
+        for (const std::uint64_t button : {res::kPadA, res::kPadB}) {
+            res::Pad pad;
+            std::int32_t stick[4] = {};
+            pad.Open(0, {role, true, true});
+            CHECK(pad.OnPad(0, stick, 5000) == 0);
+            CHECK(pad.OnPad(button, stick, 5016) == 0);
+            CHECK_FALSE(pad.IsOpen());
+            CHECK(pad.TakeClosed());
+            CHECK(pad.TakeChoice() == (button == res::kPadA ? C::none : C::leave));
+            CHECK(pad.OnPad(button, stick, 5032) == 0);   // (held over the close)
+            CHECK(pad.OnPad(0, stick, 5048) == 0);
+            CHECK(pad.OnPad(button, stick, 5064) == button);
+        }
+    }
 }
 
 TEST_CASE("rogue result: the card lists the players of the run, not of the session") {

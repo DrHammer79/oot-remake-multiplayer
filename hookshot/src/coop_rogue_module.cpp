@@ -1822,7 +1822,13 @@ void PublishRun(std::uint64_t run_now) {   // (run_now: RunMs)
 // (under g_mutex) The run's view for RunNow.
 void PublishView(std::uint64_t run_now) {   // (run_now: RunMs)
     std::optional<RunView> v;
-    if (!g_run.Idle()) v = RunView{g_run.Now(run_now), g_run.Owner(), g_in_arena, g_left};
+    if (!g_run.Idle()) {
+        v = RunView{g_run.Now(run_now), g_run.Owner(), g_in_arena, g_left};
+        if (v->info.state == CoopRogue::RunState::result) {
+            v->orphaned = g_run.Orphaned();
+            v->host_guest = v->owner && CoopSave::SessionLive() && !WeHost();
+        }
+    }
     std::lock_guard lock(g_view_mutex);
     g_view = v;
     g_view_on.store(v.has_value(), std::memory_order_release);
