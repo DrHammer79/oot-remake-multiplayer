@@ -152,6 +152,7 @@ struct SeatsFrameIn {
     std::optional<std::int32_t> max_life;
     std::span<const Teammate> remotes;   // the session's players
     Input::Run run_now;                  // the frame's one wave start / revive-all
+    bool world_held = false;             // Input::world_held
     bool adult = false;                  // player 1's Link is Player_Adult (the seats are made at its age)
     std::span<const Fallen> remote_fallen;   // design S3 (3): the session's downed players a seat may revive
     bool tell_again = false;             // design S3: a newcomer: each Seat tells its state again
