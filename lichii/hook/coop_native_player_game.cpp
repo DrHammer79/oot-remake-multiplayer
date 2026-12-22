@@ -9,7 +9,9 @@
 #include <cstdlib>
 #include <mutex>
 #include <optional>
+#include <string>
 #include <string_view>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -18,8 +20,8 @@
 #include "common/logging.h"
 #include "coop/host/session.hpp"
 #include "coop/net/client.hpp"
-#include "coop_body_count.h"
 #include "coop_camera.h"
+#include "coop_local_game.h"
 #include "coop_native_guard.h"
 #include "coop_native_input.h"
 #include "coop_native_player.h"
@@ -185,19 +187,24 @@ void OnEvent(const coop::net::Event& event) {
     }
 }
 
-void SoloFrame(const std::function<std::uint64_t()>& link) {
+void SoloFrame(const std::function<std::uint64_t()>& link, const std::function<std::string()>& scene) {
     Glue& g = TheGlue();
     if (!g.solo_due) return;
-    // A create still under way or landing late may put a copy in the game that no slot lists yet; one given up on (a
-    // late create no longer watched, a stray the game kept) may stay in it with no list at all.
+    // fix-solo-frame-leaked-totals-0153: with no session (and no extra local players) nothing publishes to the Director:
+    // it kept the session's last scene, so its late creates and strays never saw the load that ends them.
+    // (No scene read is no load: the last one is kept, so nothing still in the game is let go.)
+    if (!CoopLocalGame::HasSeats()) {
+        if (std::string now = scene(); !now.empty()) CoopPuppet::TheDirector().SetScene(std::move(now));
+    }
+    // A create still under way or landing late may put a copy in the game that no slot lists yet. A stray the game kept
+    // stays listed (ListCopies) until it is gone. Not CoopBodyCount's leak totals: those never go down.
     bool left = false;
     ListCopies(g, false, left);
     for (const auto& slot : CoopPuppet::TheDirector().Slots()) {
         left = left || (slot.number >= 1 && slot.number <= CoopPlayerInput::Wraps::kMaxPlayers &&
                         slot.phase == CoopPuppet::Phase::creating);
     }
-    const CoopBodyCount::Counts bodies = CoopBodyCount::Read();
-    left = left || bodies.late != 0 || bodies.Leaked() != 0;
+    left = left || CoopPuppet::TheDirector().LatePlayerLeft();
     g.input.SetLocalSolo(left, left ? link() : 0);
     g.solo_due = left;
 }

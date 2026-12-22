@@ -6230,7 +6230,8 @@ void LocalFrameOff(Core::System& system, bool writes) {
     coop::host::PlayerReader reader(memory);
     std::optional<coop::host::PlayerReading> full;
     // fix-solo-input-after-leave-0152: our Link reads our pad after a session too, whichever actor the game makes him.
-    CoopNativePlayerGame::SoloFrame([&reader] { return reader.find_player_actor().value_or(0); });
+    CoopNativePlayerGame::SoloFrame([&reader] { return reader.find_player_actor().value_or(0); },
+                                    [&reader] { return reader.read_scene().value_or(std::string()); });
     CoopLocalGame::Facts facts;
     if (writes && step.FullRead(CoopLocalGame::HasSeats())) {
         full = reader.read();

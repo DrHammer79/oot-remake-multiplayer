@@ -396,8 +396,40 @@ std::vector<Director::SlotView> Director::Slots() const {
         for (const auto& stray : s.strays) {
             if (stray.actor != 0 && CoopNativePlayer::IsPlayerActor(stray.name)) out.back().stray_players.push_back(stray.actor);
         }
+        for (const auto& stray : s.given_up) out.back().stray_players.push_back(stray.actor);
     }
     return out;
+}
+
+bool Director::LatePlayerNow() const {
+    // (an empty name: no scene read, so it may be this one)
+    const auto here = [this](const std::string& scene) { return scene.empty() || scene_.empty() || scene == scene_; };
+    return std::any_of(late_lost_.begin(), late_lost_.end(), here) ||
+           std::any_of(slots_.begin(), slots_.end(), [&here](const Slot& s) {
+               return std::any_of(s.late.begin(), s.late.end(), [&here](const Slot::Late& l) {
+                   return CoopNativePlayer::IsPlayerActor(l.name) && here(l.scene);
+               });
+           });
+}
+
+void Director::SetScene(std::string scene) {
+    std::lock_guard lock(input_mutex_);
+    next_input_.scene = std::move(scene);
+}
+
+void Director::WatchLate(Slot& slot, std::uint64_t now_ms) {
+    // (said before the slot leaves Phase::creating, so the present thread sees one or the other)
+    if (CoopNativePlayer::IsPlayerActor(slot.actor_name)) late_player_left_.store(true);
+    slot.late.push_back({slot.handle, slot.request, slot.actor_name, slot.scene, now_ms});
+}
+
+void Director::LateUnwatched(const Slot::Late& late) {
+    CoopBodyCount::Add(CoopBodyCount::Field::leaked_late);  // row 953: if it lands, untracked
+    if (CoopNativePlayer::IsPlayerActor(late.name)) late_player_left_.store(true);
+    if (CoopNativePlayer::IsPlayerActor(late.name) &&
+        std::find(late_lost_.begin(), late_lost_.end(), late.scene) == late_lost_.end()) {
+        late_lost_.push_back(late.scene);
+    }
 }
 
 std::vector<Director::DressView> Director::DressTargets() const {
@@ -1141,6 +1173,18 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
     MemoryState();  // fix-puppet-stray-storm-low-memory-0152
     if (input_.scene != scene_) {
         scene_ = input_.scene;
+        // fix-solo-frame-leaked-totals-0153: another scene by name: the load ended the old one's requests and actors.
+        // (One of an unknown place counts as this scene's: the next load ends it. No scene read: nothing ends yet.)
+        const auto ended = [this](std::string& s) {
+            if (s.empty()) s = scene_;
+            return s != scene_;
+        };
+        if (!scene_.empty()) {
+            std::erase_if(late_lost_, ended);
+            for (auto& slot : slots_) {
+                std::erase_if(slot.given_up, [&ended](Slot::Stray& s) { return ended(s.scene); });
+            }
+        }
         scene_since_ms_ = now_ms;
         not_live_since_ms_ = {};  // row 469: a new place: each player's 'not live' wait starts again
         // fix-players-invisible-until-load-0144: the drops were this scene's (a load is what ended them in the owner's
@@ -1193,6 +1237,7 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
             EndBackOff(slot, now_ms);
         }
     }
+    late_player_left_.store(LatePlayerNow());  // (a create timing out later in this frame: WatchLate)
     std::uint32_t live = 0;  // LiveMask(): rebuilt each frame
     std::array<std::uint64_t, coop::protocol::kMaxPlayers + 1> pvp_actors{};  // LivePvpActor(): the same
     std::array<std::uint64_t, coop::protocol::kMaxPlayers + 1> pvp_parked{};  // LivePvpParkedActor(): the same
@@ -1467,10 +1512,10 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
                         Say("P" + std::to_string(slot.number) + ": late request in handle slot " +
                             Hex(slot.late.front().handle) + " no longer watched (" +
                             std::to_string(block::kHandleCount) + " handle slots)");
+                        LateUnwatched(slot.late.front());
                         slot.late.erase(slot.late.begin());
-                        CoopBodyCount::Add(CoopBodyCount::Field::leaked_late);  // row 953: if it lands, untracked
                     }
-                    slot.late.push_back({slot.handle, slot.request, slot.actor_name, slot.scene, now_ms});
+                    WatchLate(slot, now_ms);
                     Say("P" + std::to_string(slot.number) + ": request " + Hex(slot.request) + " in handle slot " +
                         Hex(slot.handle) + " timed out before it gave an actor (" +
                         std::to_string(frames_ - slot.since_frame) +
@@ -9066,7 +9111,7 @@ void Director::LateTaken(Slot& slot, Guest& guest, const Slot::Late& late, std::
     const bool free = slot.taken == 0 && (slot.phase == Phase::idle || slot.phase == Phase::creating);
     if (free && t != nullptr && t->actor == late.name && input_.scene == late.scene) {
         if (slot.phase == Phase::creating && slot.handle != 0) {
-            slot.late.push_back({slot.handle, slot.request, slot.actor_name, slot.scene, now_ms});
+            WatchLate(slot, now_ms);
             Say("P" + std::to_string(slot.number) + ": its newer request in handle slot " + Hex(slot.handle) +
                 " is the late one now (deleted if it lands)");
         }
@@ -9144,10 +9189,10 @@ void Director::CreateEndedByLoad(Slot& slot, Guest& guest, std::uint64_t now_ms)
             // Row 953: said as the timeout's own drop says it (it was silent): if it lands, it stays untracked.
             Say("P" + std::to_string(slot.number) + ": late request in handle slot " + Hex(slot.late.front().handle) +
                 " no longer watched (" + std::to_string(block::kHandleCount) + " handle slots)");
+            LateUnwatched(slot.late.front());
             slot.late.erase(slot.late.begin());
-            CoopBodyCount::Add(CoopBodyCount::Field::leaked_late);
         }
-        slot.late.push_back({slot.handle, slot.request, slot.actor_name, slot.scene, now_ms});
+        WatchLate(slot, now_ms);
     }
     slot.handle = 0;
     slot.request = 0;
@@ -9235,6 +9280,13 @@ std::string Director::StrayCheck(const Slot::Stray& s, Guest& guest) const {
 }
 
 void Director::KeepStrays(Slot& slot, Guest& guest) {
+    // (given_up: their deletes are 0 again, so StrayCheck says only whether the actor is still that copy)
+    std::erase_if(slot.given_up, [&](const Slot::Stray& s) {
+        const std::string why = StrayCheck(s, guest);
+        if (why.empty()) return false;
+        Say("P" + std::to_string(slot.number) + ": given-up stray " + Hex(s.actor) + " is gone (" + why + ")");
+        return true;
+    });
     std::erase_if(slot.strays, [&](const Slot::Stray& s) {
         const std::string why = StrayCheck(s, guest);
         if (why.empty()) {
@@ -9244,6 +9296,7 @@ void Director::KeepStrays(Slot& slot, Guest& guest) {
             ", " + std::to_string(s.deletes) + " delete calls)");
         if (why.rfind("given up", 0) == 0) {
             CoopBodyCount::Add(CoopBodyCount::Field::leaked_strays);  // row 953: still alive, left in the game
+            if (CoopNativePlayer::IsPlayerActor(s.name)) slot.given_up.push_back({s.actor, s.vtable, s.name, 0, 0, scene_});
         }
         return true;
     });
