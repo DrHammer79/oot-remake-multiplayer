@@ -322,6 +322,9 @@ TEST_CASE("rando: OOTRR's command lines") {
           std::vector<std::string>{"generate", "easy", "AB", "s.ootrr", "--spoiler", "C:/m/s.spoiler.txt"});
     CHECK(BuildArgs("s.ootrr", "C:/game", "C:/mods", "randomizer-ab") ==
           std::vector<std::string>{"build", "s.ootrr", "C:/game", "C:/mods", "randomizer-ab", "--host", "hookshot"});
+    CHECK(BuildArgs("s.ootrr", "C:/game", "C:/mods", "randomizer-ab", "C:/t/extra-behaviors") ==
+          std::vector<std::string>{"build", "s.ootrr", "C:/game", "C:/mods", "randomizer-ab", "--host", "hookshot",
+                                   "--extra-behaviors", "C:/t/extra-behaviors"});
     // "C:\My Tools\ootrr.exe" build "C:\a b\\" "x\"y"   (a trailing backslash doubled before the quote)
     const std::wstring want = L"\"C:\\My Tools\\ootrr.exe\" build \"C:\\a b\\\\\" \"x\\\"y\"";
     CHECK(CommandLine("C:/My Tools/ootrr.exe", {"build", "C:/a b/", "x\"y"}) == want);
@@ -1035,6 +1038,36 @@ TEST_CASE("rando: Longshot 4 with no game file says where the .nup comes from") 
     CHECK(rando.Status().find("your game file (the .nup in Squadala's profile) is not there") != std::string::npos);
     CHECK(w.runs.empty());   // found before OOTRR runs at all
     CHECK_FALSE(On(loader, "randomizer-NUP2"));
+}
+
+TEST_CASE("rando: the extra enemy files beside OOTRR go into the seed's build, only when there is one") {
+    if (std::getenv("OOT_ROMFS") != nullptr) return;  // (a named game folder comes first)
+    World w;
+    const std::filesystem::path ootrr = w.base / "tools" / "ootrr" / OotrrName();
+    const std::filesystem::path extra = w.base / "tools" / "ootrr" / "extra-behaviors";
+    Put(ootrr, "MZ");
+    CHECK(ExtraBehaviors(ootrr).empty());   // no folder
+    Put(extra / "README.md", "x");
+    Put(extra / "multiplayer.schema.json", "{}");
+    Put(extra / "fight_cards.json", "{}");
+    Put(extra / "cards" / "gate.json", "{}");
+    CHECK(ExtraBehaviors(ootrr).empty());   // no enemy file in it
+    CoopMods::Loader loader(w.mods, {nullptr, 1, nullptr, nullptr});
+    loader.Start();
+    Rando rando(loader, w.Hooks());
+    rando.Start();
+    REQUIRE(loader.Set(kFolder, "seed", "EXA1"));
+    REQUIRE(loader.Set(kFolder, "on", "1"));
+    rando.Wait();
+    REQUIRE(w.runs.size() == 2);
+    CHECK(w.runs[1].find(L"--extra-behaviors") == std::wstring::npos);
+    Put(extra / "001-gohma.json", "{}");
+    CHECK(ExtraBehaviors(ootrr) == extra);
+    REQUIRE(loader.Set(kFolder, "seed", "EXA2"));
+    rando.Wait();
+    REQUIRE(w.runs.size() == 4);
+    CHECK(w.runs[2].find(L"--extra-behaviors") == std::wstring::npos);   // (generate knows no such option)
+    CHECK(w.runs[3].find(L"--extra-behaviors") != std::wstring::npos);
 }
 
 TEST_CASE("rando: the kit's own OOTRR and game files are found with no setting") {
