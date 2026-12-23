@@ -3967,11 +3967,15 @@ public:
             }
             CoopStance::TheStance().Publish(std::move(fights), SteadyNowMs());
         }
-        const u8 self =
-            session->with_client([](coop::net::Client& c) { return c.player_number(); });
+        // One look for both: a number never comes without the time of the WELCOME that gave it (SetMadeBase).
+        const std::pair<u8, u64> seat = session->with_client([](coop::net::Client& c) {
+            return std::pair<u8, u64>{c.player_number(), c.welcome_server_time_us()};
+        });
+        const u8 self = seat.first;
         if (self == 0) {
             return;
         }
+        sync_.SetMadeBase(seat.second);
         {  // build-sync-net-lanes-0144 P3 (coop_enemy_sound.h): the sound users of our shared enemies (their starts go
            // to the others) and of our copies of the others' (the owner's starts are replayed on them).
             std::vector<CoopEnemySound::Ours> ours;
