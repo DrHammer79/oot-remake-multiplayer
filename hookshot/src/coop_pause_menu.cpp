@@ -848,6 +848,11 @@ void Menu::TrialLines(std::vector<Line>& out) const {
         line.read = !pick;
         out.push_back(line);
     }
+    if (!TrialOn() && !Guest()) {   // design-trial-arena-shrines-0153: only where it can be turned (a run keeps what it began with)
+        out.push_back({Toggle("Shrines", options_.trial_shrines), Act::kTrialShrines,
+                       "On: every third wave a lit torch stands far off in the arena. Stand by it to fill it: everyone in the "
+                       "run gets a small blessing until the run ends."});
+    }
     if (TrialOn()) {
         static constexpr const char* kStates[] = {"Off", "Travelling", "Get ready", "Wave", "Over", "Result", "Going back"};
         const int s = std::clamp(session_.trial.state, 0, 6);
@@ -3359,6 +3364,7 @@ void Menu::Decide(Act act) {
     case Act::kTrialFeatsPage: Change(act, 1); break;
     case Act::kTrialKit: Change(act, 1); break;
     case Act::kTrialArena: Change(act, 1); break;   // (design-rogue-field-arena F1: A turns it as Right does)
+    case Act::kTrialShrines: Change(act, 0); break;
     case Act::kTrialInfo: break;   // (read only)
     case Act::kTrialFeatRewards: Change(act, 0); break;
     case Act::kTrialAgain:   // (design-rogue-core P1c: at the result, host/solo)
@@ -3995,6 +4001,14 @@ void Menu::Change(Act act, int step) {
             std::string(CoopRogueKits::Of(CoopRogueKits::Next(CoopRogueKits::ByKey(options_.trial_kit), step)).key);
         request_ = Request{Request::Kind::kSave, {}};
         break;
+    case Act::kTrialShrines: {
+        if (Guest() || TrialOn()) break;
+        const bool want = step > 0 ? true : step < 0 ? false : !options_.trial_shrines;
+        if (want == options_.trial_shrines) break;
+        options_.trial_shrines = want;
+        request_ = Request{Request::Kind::kSave, {}};
+        break;
+    }
     case Act::kRace: {
         const bool want = step > 0 ? true : step < 0 ? false : !options_.race;
         if (want && !options_.race && options_.hv.on) break;   // (its row says why)

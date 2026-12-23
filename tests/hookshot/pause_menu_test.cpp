@@ -6171,7 +6171,7 @@ TEST_CASE("pause menu: Trial of Courage > Feats: last row in every state, pages,
         m.SetTitle(title);
         m.SetSession(WithFeats(Session{}));
         m.Open(Page::kTrial);
-        CHECK(Names(m) == std::vector<std::string>{"Arena", "Kit", "Start run", "Feats"});
+        CHECK(Names(m) == std::vector<std::string>{"Arena", "Kit", "Shrines", "Start run", "Feats"});
         CHECK(RowNamed(m.view(), "Feats")->value == "1 / 15");
         SelectRow(m, "Feats");
         m.Press(Input::kDecide);
@@ -6356,7 +6356,7 @@ TEST_CASE("pause menu: Game modes > Trial of Courage: solo Start run, its refusa
     CHECK(RowNamed(m.view(), "Trial of Courage")->value == "Off");
     m.Open(Page::kTrial);
     CHECK(std::string(PageWord(m.page())) == "trial");
-    CHECK(Names(m) == std::vector<std::string>{"Arena", "Kit", "Start run"});
+    CHECK(Names(m) == std::vector<std::string>{"Arena", "Kit", "Shrines", "Start run"});
     CHECK(RowNamed(m.view(), "Arena")->value == "Sealed room");
     CHECK_FALSE(RowNamed(m.view(), "Start run")->fixed);
     SelectRow(m, "Start run");
@@ -6433,7 +6433,7 @@ TEST_CASE("pause menu: Trial of Courage: a guest reads the host's run, an emulat
         Session s = TrialShown(Hosting(2));
         h.SetSession(s);
         h.Open(Page::kTrial);
-        CHECK(Names(h) == std::vector<std::string>{"Arena", "Kit", "Start run"});
+        CHECK(Names(h) == std::vector<std::string>{"Arena", "Kit", "Shrines", "Start run"});
     }
 }
 
@@ -6488,7 +6488,7 @@ TEST_CASE("pause menu: Trial of Courage on the title's first page, with no Host 
     SelectRow(m, "Trial of Courage");
     m.Press(Input::kDecide);
     CHECK(m.page() == Page::kTrial);
-    CHECK(Names(m) == std::vector<std::string>{"Arena", "Kit", "Start run"});
+    CHECK(Names(m) == std::vector<std::string>{"Arena", "Kit", "Shrines", "Start run"});
     m.Press(Input::kBack);
     CHECK(m.page() == Page::kMain);
     // (in a session the title's first page keeps its rows; the host reaches the page by Game rules)
@@ -6663,7 +6663,7 @@ TEST_CASE("pause menu: Trial of Courage: a guest's Leave run, Back and Rejoin ru
     Session solo = TrialShown(Session{});
     solo.trial.host_state = 3;
     g.SetSession(solo);
-    CHECK(Names(g) == std::vector<std::string>{"Arena", "Kit", "Start run"});
+    CHECK(Names(g) == std::vector<std::string>{"Arena", "Kit", "Shrines", "Start run"});
 }
 
 TEST_CASE("design-trial-midrun-players-0152 P3: the run's owner gone: its line and Back, with or without a session") {
@@ -7056,6 +7056,76 @@ TEST_CASE("options: trial_kit is written, read and left out for the Starter kit"
     const auto newer = CoopTitleMenu::Options::Read("", "trial_kit = moon\n", false);
     CHECK(newer.trial_kit == "moon");
     CHECK(CoopRogueKits::ByKey(newer.trial_kit) == 0);
+}
+
+// design-trial-arena-shrines-0153 phase 3: the Shrines row under Kit, for who can start a run and while none is on.
+TEST_CASE("pause menu: Trial of Courage's Shrines: On or Off, saved, on the title, solo and for a host, never in a run or for a guest") {
+    for (const bool title : {false, true}) {
+        for (const bool host : {false, true}) {
+            if (title && host) continue;
+            CAPTURE(title);
+            CAPTURE(host);
+            Menu m;
+            CoopTitleMenu::Options o;
+            o.trial_shrines = true;
+            m.Show(o);
+            m.SetTitle(title);
+            Session s = TrialShown(host ? Hosting(2) : Session{});
+            m.SetSession(s);
+            m.Open(Page::kTrial);
+            CHECK(Names(m) == std::vector<std::string>{"Arena", "Kit", "Shrines", "Start run"});
+            CHECK(RowNamed(m.view(), "Shrines")->on);
+            CHECK_FALSE(RowNamed(m.view(), "Shrines")->fixed);
+            SelectRow(m, "Shrines");
+            CHECK(m.view().help.find("torch") != std::string::npos);
+            m.Press(Input::kDecide);
+            CHECK_FALSE(m.options().trial_shrines);
+            CHECK_FALSE(RowNamed(m.view(), "Shrines")->on);
+            auto r = m.TakeRequest();
+            REQUIRE(r.has_value());
+            CHECK(r->kind == Request::Kind::kSave);
+            m.Press(Input::kLeft);   // (off already: nothing to save)
+            CHECK_FALSE(m.options().trial_shrines);
+            CHECK_FALSE(m.TakeRequest().has_value());
+            m.Press(Input::kRight);
+            CHECK(m.options().trial_shrines);
+            r = m.TakeRequest();
+            REQUIRE(r.has_value());
+            CHECK(r->kind == Request::Kind::kSave);
+            s.trial.state = 3;   // (a run keeps what it began with)
+            s.trial.wave = 2;
+            m.SetSession(s);
+            CHECK(RowNamed(m.view(), "Shrines") == nullptr);
+        }
+    }
+    Menu g;
+    g.Show(CoopTitleMenu::Options{});
+    g.SetSession(TrialShown(Joined()));
+    g.Open(Page::kTrial);
+    CHECK(RowNamed(g.view(), "Arena") != nullptr);
+    CHECK(RowNamed(g.view(), "Shrines") == nullptr);
+}
+
+TEST_CASE("options: trial_shrines is read as written, kept, and has no line at the default") {
+    using CoopTitleMenu::Options;
+    constexpr bool kDefault = CoopTitleMenu::kTrialShrinesByDefault;
+    const auto read = [](std::string_view ini) { return Options::Read("", ini, false).trial_shrines; };
+    CHECK(read("") == kDefault);
+    CHECK(read("trial_shrines =\n") == kDefault);
+    CHECK(read("trial_shrines = 1\n"));
+    CHECK(read("trial_shrines = on\n"));
+    CHECK_FALSE(read("trial_shrines = 0\n"));
+    CHECK_FALSE(read("trial_shrines = Off\n"));
+    Options o;
+    std::string coop, options;
+    o.trial_shrines = !kDefault;
+    o.Write(coop, options);
+    CHECK(CoopTitleMenu::IniGet(options, "trial_shrines").has_value());
+    CHECK(read(options) == !kDefault);
+    o.trial_shrines = kDefault;
+    o.Write(coop, options);
+    CHECK_FALSE(CoopTitleMenu::IniGet(options, "trial_shrines").has_value());
+    CHECK(read(options) == kDefault);
 }
 
 // fix-seed-builds-old-one-0144 (a player's logs, v0.14.3): a join made on the title closes its page; the refusal's offer

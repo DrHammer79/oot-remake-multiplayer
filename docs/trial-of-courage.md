@@ -26,6 +26,8 @@ in a game from start to end. A report with your log helps (Report a problem).
   Level-up cards for your kit's weapon come up twice as often; no card is left out. The result shows each player's kit
   after their name, and so does the banner when someone joins a run that is on. Every player picks their own, a guest too; two may pick the same. It is fixed during a run, and **Rejoin run**
   brings you back with the kit you left with.
+- **Shrines:** On or Off (on unless you turn it off), for the runs you start: the host's choice counts for everyone, so
+  a guest has no such row. Off is `trial_shrines = off` in `coop-options.ini`. A run keeps what it began with.
 - **Start run:** close the menu. Your game saves first, then goes to the title screen and loads the run file. If the
   game could not save (for example its autosave is off), there is no run and your story goes on: the chat says why.
   In an enemy form, Start run ends the form first: you go in as Link.
@@ -51,6 +53,12 @@ in a game from start to end. A report with your log helps (Report a problem).
 - **Pots:** four pots stand in a closed arena, eight in Hyrule Field. They drop what any pot
   drops: rupees, hearts, or what you are short of. The broken ones are back, elsewhere, every third wave,
   never at a boss wave. With a player on an older version in the run there are none.
+- **Shrines** (when the host has them on): every third wave (3, 6, 9 and so on, never a boss wave) a lit torch stands far
+  off in the arena. Stand by it to fill it: about 8 seconds alone, faster with others beside you. Step away and it holds
+  for 3 seconds, then falls. The screen shows its name and how full it is. When it is full the torch goes out and
+  everyone in the run gets its blessing until the run ends, wherever they stood: **Power** (hits +6 %), **Guard** (damage
+  taken -5 %), **Haste** (abilities 4 % faster), each up to 5 times, or **Vigor** (+1 heart, up to 3 times). One nobody
+  fills is gone when the next ones come or a boss wave starts. A friend who joins later has the blessings given so far.
 - Every 10th wave is a boss wave.
 - A player who falls can be revived by the others. When nobody in the arena is standing, the run is over.
 - **End run** (on the Trial of Courage page) gives up at any time.
@@ -83,9 +91,10 @@ in a game from start to end. A report with your log helps (Report a problem).
 
 ## The end
 
-- The result shows the wave, the time and the kills, and says when it is a new record. The host (or you, playing
-  alone) presses **A** for **Again**, another run from the same story save, or **B** for **Back**. A guest's **A** closes the
-  card and **B** takes only that guest back. The Trial of Courage page has the same choices.
+- The result shows the wave, the time and the kills, and says when it is a new record. The card also counts the shrines
+  the run filled. The host (or you, playing alone) presses **A** for **Again**, another run from the same story save, or
+  **B** for **Back**. A guest's **A** closes the card and **B** takes only that guest back. The Trial of Courage page has
+  the same choices.
 - Then everyone goes back to the story file they left: the same save, the same place, the same items as before the run.
 
 ## Feats

@@ -978,7 +978,7 @@ Types 490 to 499 (modloader-b; 490 to 492 used). Both on the session channel, fr
 
     | Key | Writer | Bytes | Layout | Sent |
     |---|---|---|---|---|
-    | `shrine` | the run's owner | 8 to 38 | head, levels u8[5], n u8 (0 to 3), n x {serial u8, kind u8, inside u8, charge u8, x y z i16 in decimetres} | on change, at most 1 a second |
+    | `shrine` | the run's owner | 8 to 38 | head, levels u8[5], n u8 (0 to 3), n x {serial u8, kind u8, inside u8, charge u8 (255 full), x y z i16 in decimetres}; the levels' order and a shrine's kind: 0 Power, 1 Guard, 2 Haste, 3 kept free, 4 Vigor (`lichii/hook/coop_rogue_shrine.h`) | on change, at most 1 a second |
     | `chest` | the run's owner | 23 | head, kind u8, number u16, wave u16, state u8, opener u8, opener's seat u8, spare u8, x y z f32 | on change |
     | `pots` | the run's owner | 22 | head, set's wave u16, made u8, broken u16, powers left u8, event serial u8, 3 x {serial u8, pot u8, by u8, content u8}, spare u8 | on change |
     | `tally` | the run's owner | 64 | head, run id u32, elites u16, champions u16, boss waves beaten u16, kills by kind u16[18] (the waves' kind index), spare u16[8] (`lichii/hook/coop_rogue_feats.h` Tally) | at most 1 per 2 s in the waves |
