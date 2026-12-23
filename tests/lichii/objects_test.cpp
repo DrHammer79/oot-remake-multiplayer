@@ -8156,6 +8156,116 @@ TEST_CASE("objects: an egg that hatches here shares its larva and ends the egg (
     CHECK(a.Hatched() == 1);
 }
 
+// larvae-return (NEXT2-173): player 2 owned Gohma and made her nine larvae, left by a warp, player 1 took them over,
+// player 2 came back: the server's replay names player 2 as their maker, player 1 as their owner.
+namespace {
+
+std::vector<proto::ObjectSpawn> LarvaeOf2(Sync& b, std::vector<Seen>& room, int n) {
+    std::vector<Seen> eggs;
+    for (int i = 0; i < n; ++i) eggs.push_back(Enemy(0x100 + i, 0, 1, 10.0f * i, kEgg));
+    Tick(b, 0, eggs, 2, kDeku);
+    for (const Seen& e : eggs) Own(b, *b.IdOf(e.address), 2, 1);
+    Tick(b, 100 * kMs, eggs, 2, kDeku);
+    std::vector<Seen> both = eggs;
+    for (int i = 0; i < n; ++i) {
+        room.push_back(Enemy(0x200 + i, 0, 1, 10.0f * i + 1.0f, kLarva));
+        both.push_back(room.back());
+    }
+    auto spawns = All<proto::ObjectSpawn>(Tick(b, 200 * kMs, both, 2, kDeku));
+    Tick(b, 300 * kMs, room, 2, kDeku);
+    for (auto& s : spawns) {  // as the server sends them again: from their owner now, settled
+        s.player_number = 1;
+        s.flags |= proto::object_spawn::settled;
+    }
+    return spawns;
+}
+
+} // namespace
+
+TEST_CASE("objects: the maker of the larvae leaves and comes back: another game's now, all made here (larvae-return)") {
+    Sync b;
+    std::vector<Seen> room;
+    const auto spawns = LarvaeOf2(b, room, 9);
+    REQUIRE(spawns.size() == 9);
+    CHECK(spawns[0].id.maker == 2);
+
+    // Still here (the same scene listed again): never a second one, and the log says why.
+    b.TakeNotes();
+    b.Receive(spawns[0]);
+    Tick(b, 400 * kMs, room, 2, kDeku);
+    CHECK(b.Creates().empty());
+    const auto notes = b.TakeNotes();
+    CHECK(std::any_of(notes.begin(), notes.end(), [](const std::string& n) {
+        return n.starts_with("spawn not made: Enemy_Gohma_Larva 2:") && n.ends_with("it is here");
+    }));
+
+    Tick(b, 1000 * kMs, {}, 2, "HyruleField");
+    Tick(b, 5000 * kMs, {}, 2, kDeku);
+    for (const auto& s : spawns) {
+        b.Receive(s);
+        Own(b, s.id, 1, 1);
+    }
+    Tick(b, 5100 * kMs, {}, 2, kDeku);
+    const auto creates = b.Creates();
+    REQUIRE(creates.size() == 9);
+    CHECK(creates[0].name == kLarva);
+    CHECK(b.OwnerOf(spawns[0].id) == 1);
+
+    // Made and bound: the owner's enemy, nothing said by us; its end there ends it here.
+    b.Bind({{creates[0].key, 0x900}});
+    const std::vector<Seen> copy = {Enemy(0x900, 0, 1, 1.0f, kLarva)};
+    CHECK(All<proto::ObjectSpawn>(Tick(b, 5200 * kMs, copy, 2, kDeku)).empty());
+    REQUIRE(b.IdOf(0x900));
+    CHECK(*b.IdOf(0x900) == spawns[0].id);
+    CHECK(b.DirectorMade(0x900));
+
+    // Ours again (player 1 left), then gone: said once and never made again.
+    Own(b, spawns[0].id, 2, 2);
+    Tick(b, 5300 * kMs, copy, 2, kDeku);
+    std::size_t removes = 0;
+    for (int i = 0; i < 4; ++i) removes += All<proto::ObjectRemove>(Tick(b, (5400 + 100 * i) * kMs, {}, 2, kDeku)).size();
+    CHECK(removes == 1);
+    for (const auto& c : b.Creates()) {
+        if (c.key == creates[0].key) CHECK(c.removed);
+    }
+}
+
+TEST_CASE("objects: a Stalchild its maker comes back to is made here, and a restarted game takes no number twice (larvae-return)") {
+    Sync b;  // the game started again: its own count is 0
+    Tick(b, 0, {}, 2, "HyruleField");
+    proto::ObjectSpawn s;
+    s.player_number = 1;
+    s.id = {proto::ObjectKind::made, 2, 5};
+    s.actor = "Enemy_Stalchild";
+    s.state.position = proto::Vec3{1.0f, 0.0f, 0.0f};
+    b.Receive(s);
+    Tick(b, 100 * kMs, {}, 2, "HyruleField");
+    REQUIRE(b.Creates().size() == 1);
+    b.Bind({{b.Creates()[0].key, 0x900}});
+    const Seen copy = Enemy(0x900, 0, 1, 1.0f, "Enemy_Stalchild");
+    Tick(b, 200 * kMs, {copy}, 2, "HyruleField");
+    const auto ours = All<proto::ObjectSpawn>(
+        Tick(b, 10'000 * kMs, {copy, Enemy(0x910, 0, 1, 60.0f, "Enemy_Stalchild")}, 2, "HyruleField"));
+    REQUIRE(ours.size() == 1);
+    CHECK(ours[0].id.value > 5);
+}
+
+TEST_CASE("objects: the line drops with our larva still standing: back in, it is the owner's copy, no second one (larvae-return)") {
+    Sync b;
+    std::vector<Seen> room;
+    const auto spawns = LarvaeOf2(b, room, 1);
+    REQUIRE(spawns.size() == 1);
+    b.Reset();
+    b.Reset();  // (every frame without a session)
+    Tick(b, 5000 * kMs, room, 2, kDeku);
+    b.Receive(spawns[0]);
+    Tick(b, 5100 * kMs, room, 2, kDeku);
+    CHECK(b.Creates().empty());
+    REQUIRE(b.IdOf(0x200));
+    CHECK(*b.IdOf(0x200) == spawns[0].id);
+    CHECK(b.OwnerOf(spawns[0].id) == 1);
+}
+
 TEST_CASE("objects: a larva that comes after its egg left still ends the egg (gohma-larva)") {
     Sync a;
     Tick(a, 0, {Enemy(0x100, 0, 1, 0.0f, kEgg)}, 1, kDeku);
@@ -14635,6 +14745,55 @@ TEST_CASE("objects: a copy maker's own fill waits for the owner's word, then goe
     Tick(sync, 20 * kMs + Sync::kSlotWaitUs, walk);
     const auto removes = sync.Removes();
     CHECK(std::find(removes.begin(), removes.end(), 0x200) != removes.end());
+}
+
+TEST_CASE("objects: Barinade's jellyfish in his slots, their maker leaves and comes back: bound, not deleted (larvae-return)") {
+    // NEXT2-181: player 2 shared three jellyfish by their slots, left, player 1 took them over. Back in, the replayed
+    // words were dropped (player 2 is their maker), and the ones its own Barinade made waited and were deleted.
+    const std::string kBoss = "Enemy_DungeonBoss_Barinade";
+    const std::string kJelly = "Enemy_DungeonBoss_Barinade_Jellyfish";
+    const std::string kJabu = "InsideJabuJabuBelly";
+    const auto walk = [&](std::uint64_t at) {
+        std::vector<Seen> out{Enemy(0x100, 0x11, 15, 0.0f, kBoss)};
+        for (std::uint8_t i = 0; i < 3; ++i) {
+            Seen s = Enemy(at + i, 0, 1, 2.0f + i, kJelly);
+            s.child_slot = CoopObjects::ChildSlotSeen{0x100, 0x1234u, i};
+            out.push_back(s);
+        }
+        return out;
+    };
+    Sync b;
+    const std::vector<Seen> boss{Enemy(0x100, 0x11, 15, 0.0f, kBoss)};
+    Tick(b, 0, boss, 2, kJabu);
+    const proto::ObjectId boss_id = *b.IdOf(0x100);
+    Own(b, boss_id, 2, 1);
+    Tick(b, 50 * kMs, boss, 2, kJabu);
+    auto spawns = All<proto::ObjectSpawn>(Tick(b, 100 * kMs, walk(0x200), 2, kJabu));
+    std::erase_if(spawns, [&](const auto& s) { return s.actor != kJelly; });
+    REQUIRE(spawns.size() == 3);
+
+    Tick(b, 1000 * kMs, {}, 2, "HyruleField");
+    Tick(b, 5000 * kMs, boss, 2, kJabu);
+    Own(b, boss_id, 1, 2);
+    for (auto& s : spawns) {
+        REQUIRE(s.state.slot);
+        s.player_number = 1;
+        s.flags |= proto::object_spawn::settled;
+        b.Receive(s);
+        Own(b, s.id, 1, 1);
+    }
+    Tick(b, 5100 * kMs, boss, 2, kJabu);
+    Tick(b, 5200 * kMs, walk(0x300), 2, kJabu);
+    Tick(b, 5300 * kMs + Sync::kSlotWaitUs, walk(0x300), 2, kJabu);
+    for (std::uint8_t i = 0; i < 3; ++i) {
+        REQUIRE(b.IdOf(0x300 + i));
+        CHECK(b.OwnerOf(*b.IdOf(0x300 + i)) == 1);
+        CHECK(std::any_of(spawns.begin(), spawns.end(), [&](const auto& s) {
+            return s.id == *b.IdOf(0x300 + i) && s.state.slot->item == i;
+        }));
+    }
+    CHECK(b.Removes().empty());
+    CHECK(b.Creates().empty());
 }
 
 TEST_CASE("objects: an announced slot our maker never fills is made by name (design-child-ids-0142 P1)") {
