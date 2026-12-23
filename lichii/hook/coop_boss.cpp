@@ -519,7 +519,7 @@ void Sync::Commit(Actions& out, const char* why, bool event) {
     // fix-gohma-guest-pulled-0152: only while an event runs. The door shut with none (this session's fights forgotten in
     // the middle of one) is no intro: told as one, its end never came, and every other player was put back at the
     // room's start for 90 s. An intro that begins later is told then (Step).
-    if (!fight && !intro_told_ && event) {
+    if (!fight && !intro_told_ && event && !no_boss_) {
         intro_told_ = true;
         out.intro_here = here_;  // past the door during our intro: it is the boss's (a door before it is not)
     }
@@ -528,14 +528,18 @@ void Sync::Commit(Actions& out, const char* why, bool event) {
 
 bool Sync::NoFight(const Local& local, std::uint64_t now_us) {
     boss_lived_ = boss_lived_ || local.boss_alive.value_or(!local.beaten.value_or(true));
-    return local.beaten.value_or(false) && !boss_lived_ && !FightActive(*here_, now_us);
+    no_boss_ = local.beaten.value_or(false) && !boss_lived_;
+    return no_boss_ && !FightActive(*here_, now_us);
 }
 
 void Sync::Say(Actions& out, const Room& room, proto::BossState state) {
     proto::BossRoom m;
     m.scene = std::string(room.scene);
     m.room = room.index;
-    m.state = state;
+    // No boss of ours here, only the others' fight: near it, never past the door. Said as fighting, two such players
+    // kept each other's fight on after the last real fighter had left.
+    const bool past = state == proto::BossState::intro_start || state == proto::BossState::intro_end;
+    m.state = no_boss_ && past ? proto::BossState::in_room : state;
     out.send.push_back(std::move(m));
 }
 
@@ -685,6 +689,7 @@ Actions Sync::Step(const Local& local, std::uint64_t now_us) {
         own_intro_played_ = false;
         intro_told_ = false;
         boss_lived_ = false;
+        no_boss_ = false;
         empty_room_ = false;
         phase_ = Phase::none;
         if (here_ != nullptr) {
@@ -716,7 +721,9 @@ Actions Sync::Step(const Local& local, std::uint64_t now_us) {
     } else if (here_ != nullptr) {
         // fix-gohma-guest-pulled-0152: the quest may be read late, and a boss may stand all the same (a shared quest
         // ahead of the room): both ways, until the room says which.
-        if (const bool none = NoFight(local, now_us); none != empty_room_ && !beaten(*here_)) {
+        const bool had_no_boss = no_boss_;
+        const bool none = NoFight(local, now_us);
+        if (none != empty_room_ && !beaten(*here_)) {
             if (!none) {
                 empty_room_ = false;
                 phase_ = local.event ? Phase::intro : Phase::waiting;
@@ -731,6 +738,8 @@ Actions Sync::Step(const Local& local, std::uint64_t now_us) {
                 Say(out, *here_, proto::BossState::left);
                 out.log.push_back("the boss is beaten in this save: no fight");
             }
+        } else if (no_boss_ && !had_no_boss && committed_ && phase_ != Phase::done) {
+            Say(out, *here_, proto::BossState::left);  // said past the door before the quest was read: taken back
         }
         // Our Link died (a Game Over): its events are not the boss's; a fight
         // that is on goes on for the others.
@@ -772,7 +781,9 @@ Actions Sync::Step(const Local& local, std::uint64_t now_us) {
             // A room with no shut-in flag: our event, still running after kMinIntroUs, is the intro (a door's
             // event is shorter). Told to the area rules while it runs, so they see it end (issue 148). A room
             // with the flag tells it at Commit("shut in") instead.
-            if (local.event && !intro_told_ && committed_) {
+            if (no_boss_) {
+                // Not the boss's: told once a living one is read.
+            } else if (local.event && !intro_told_ && committed_) {
                 intro_told_ = true;  // past the door before our intro began (Commit had no event to tell)
                 out.intro_here = here_;
             } else if (local.event && !intro_told_ && !local.shut_in.has_value() && now_us - intro_at_ >= kMinIntroUs) {
@@ -806,7 +817,10 @@ Actions Sync::Step(const Local& local, std::uint64_t now_us) {
             }
             break;
         case Phase::fight:
-            if (rose && died_ && !local.boss_read_dead) {
+            if (rose && no_boss_ && !local.boss_read_dead) {
+                // Guessed as the boss's death, it would end the others' real fight.
+                out.log.push_back("an event with no boss of ours here: not its death");
+            } else if (rose && died_ && !local.boss_read_dead) {
                 // The boss read gone with no reading at life 0 is the Game Over taking the scene down, not its
                 // death (run 20261120-072018); one read at life 0 at the same time is its death all the same: below.
                 out.log.push_back("an event while our Link is dead: the Game Over, not the boss's death");
@@ -943,7 +957,7 @@ Actions Sync::Step(const Local& local, std::uint64_t now_us) {
     if (here_ != nullptr) {
         // Leave the intro with the others: skip ours once another player in
         // this room has finished theirs.
-        if (phase_ == Phase::intro && local.event && OtherFinishedIntro(*here_, now_us)) {
+        if (phase_ == Phase::intro && local.event && !no_boss_ && OtherFinishedIntro(*here_, now_us)) {
             if (!skip_asked_) {
                 skip_asked_ = true;
                 skip_since_ = now_us;
