@@ -665,6 +665,13 @@ std::optional<Call> Director::Step(Guest& guest, bool after_call, std::uint64_t 
     for (const auto& t : input_.targets) {
         SlotFor(t.number);
     }
+    for (auto& s : slots_) {
+        if (s.phase == Phase::live || Wanted(s.number) == nullptr) {
+            s.missing_since_ms = 0;
+        } else if (s.missing_since_ms == 0) {
+            s.missing_since_ms = now_ms == 0 ? 1 : now_ms;
+        }
+    }
     LookRoomStep(guest, now_ms);
     // The frame's call budget goes round the puppets: each frame starts one
     // slot further on, so with many puppets (up to 15) the last ones are not
@@ -3612,8 +3619,9 @@ int Director::LivePlayerEffectBodies() const {
 // fix-create-oom-crash-0144: true while this create waits at the scene's gate (coop_create_gate.h). A heavy body (a
 // Player-effect body: puppet copy or real Player copy; or a Navi look copy) that may go holds the gate's claim until it is
 // answered (Next gives it back), so never two heavy creates are in flight; a donor's heavy body is asked after its
-// player's own heavy body is live (or kDonorAfterOwnMs after that one was wanted), so a remote player in a full scene
-// costs one heavy actor, not two at once.
+// player's own heavy body is live (or was missing for kDonorAfterOwnMs), so a remote player in a full scene costs one
+// heavy actor, not two at once. While the own body waits for room in the effect heap the donor waits too, however long:
+// it would take that very room, and the real Player could then never be made.
 bool Director::CreateGateWait(Slot& slot, const Target& target, std::uint64_t now_ms) {
     // fix-regress-lichii-0144: players' bodies before Navi looks: a player's body that waits here keeps a look copy from
     // taking the claim (CoopCreateGate::kPlayerFirstMs).
@@ -3631,7 +3639,8 @@ bool Director::CreateGateWait(Slot& slot, const Target& target, std::uint64_t no
             if (own.number != player) continue;
             const Target* own_target = Wanted(player);
             if (own_target != nullptr && heavy(own_target->actor) && own.phase != Phase::live &&
-                now_ms - own.wanted_since_ms < kDonorAfterOwnMs) {
+                (now_ms - own.missing_since_ms < kDonorAfterOwnMs ||
+                 (own.phase == Phase::idle && own.elink_wait_said_ms != 0))) {
                 if (!slot.donor_wait_said) {
                     slot.donor_wait_said = true;
                     Say("P" + std::to_string(slot.number) + ": " + target.actor + " waits for P" +
@@ -3699,8 +3708,7 @@ bool Director::OwnBodyToCome(std::uint8_t player, std::uint64_t now_ms) const {
         if (s.number == player || s.number == 0 || s.number >= kDonorBase || s.phase == Phase::live) continue;
         const Target* t = Wanted(s.number);
         if (t == nullptr || t->show == Show::hide || !CoopELinkHeap::IsPlayerEffectActor(t->actor)) continue;
-        // (its slot has not seen this target yet: just wanted)
-        if (s.wanted_actor != t->actor || now_ms - s.wanted_since_ms < kDonorAfterOwnMs) return true;
+        if (now_ms - s.missing_since_ms < kDonorAfterOwnMs) return true;
     }
     return false;
 }
