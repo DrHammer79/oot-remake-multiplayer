@@ -202,12 +202,11 @@ std::vector<Piece> Pieces(const std::string& text) {
 // A note's line is a line of the - page's list with no value (row 139, ui-fit-139-2): CoopPauseTab cuts it to
 // kNoteLetters letters of width and bytes (CoopTextFit::Fit), so a line is broken here within both, never cut there.
 // (0.11.10 broke at 76 cells, the Insert menu's ImGui row, and the native list then cut each line at 30 letters.)
-constexpr std::size_t kNoteCells = 2 * kNoteLetters;   // half-letters
-constexpr std::size_t kNoteBytes = kNoteLetters;
 
 }  // namespace
 
-std::vector<std::string> NoteLines(const std::string& text) {
+std::vector<std::string> NoteLines(const std::string& text, std::size_t letters) {
+    const std::size_t most_cells = 2 * letters;   // half-letters
     std::vector<std::string> out;
     std::size_t start = 0;
     for (;;) {
@@ -220,8 +219,8 @@ std::vector<std::string> NoteLines(const std::string& text) {
             std::size_t space = 0;
             std::size_t take = 0;
             for (; take < left.size(); ++take) {
-                if ((cells + static_cast<std::size_t>(left[take].cells) > kNoteCells ||
-                     bytes + left[take].bytes.size() > kNoteBytes) &&
+                if ((cells + static_cast<std::size_t>(left[take].cells) > most_cells ||
+                     bytes + left[take].bytes.size() > letters) &&
                     take > 0) {
                     break;
                 }
@@ -277,11 +276,10 @@ bool FitsHelp(const std::string& text) {
 
 // The mod's about text: the note first (what to do: build it, rename the folder), then the description, each put in
 // the player's language by itself for the kit's own mod (the pair is no line of the table); a mod's own words as they are.
-std::string AboutText(const CoopMods::Row& m, bool kit, std::size_t* lead = nullptr) {
+std::string AboutText(const CoopMods::Row& m, bool kit) {
     const auto say = [&](const std::string& t) { return kit ? CoopI18n::Tr(t) : t; };
     std::string out;
     if (!m.note.empty()) out = say(m.note);
-    if (lead != nullptr) *lead = out.empty() ? 0 : out.size() + 1;   // (the note and its line end: HelpPages' lead)
     if (!m.description.empty()) out += (out.empty() ? "" : "\n") + say(m.description);
     return out;
 }
@@ -489,11 +487,9 @@ std::vector<Tab::Line> Tab::Lines() const {
             }
             l.act = Act::kMod;
             l.name = m.name;
-            // (what to do first, then what the mod is; the first page of it: the whole is the About row on its page)
-            std::size_t lead = 0;
-            const std::string text = AboutText(m, kit, &lead);
-            const std::vector<std::string> about = HelpPages(text, lead);
-            l.help = about.empty() ? std::string() : about.front();
+            // (what to do first, then what the mod is, whole: the help box pages a long one, CoopPauseTab::HelpPager;
+            // its first page alone, handed over here, stopped in the middle of the mod's description)
+            l.help = AboutText(m, kit);
             l.own_help = true;   // (already in the player's language where it is the table's)
             if (rando_locked) l.help = CoopI18n::Tr(kHostSetsThis);   // (A still opens its page, with its About)
             out.push_back(std::move(l));
@@ -635,15 +631,11 @@ std::vector<Tab::Line> Tab::Lines() const {
         }
         if (m.id == CoopRando::kId && s.setting.key == "settings" && src_.rando_settings && pending == nullptr) {
             // design-rando-settings-menu-0143 phase 1: a pasted string's help says what it changes, in OOTRR's own
-            // English words (Q2: shown as OOTRR words them in every language), then the row's own help as far as fits.
+            // English words (Q2: shown as OOTRR words them in every language), then the row's own help.
             if (const std::string valid = CoopRando::SettingsString(s.value); !valid.empty()) {
                 if (const std::string words = src_.rando_settings(valid); !words.empty()) {
-                    // (one sentence after the other, not a new line: the box shows the first page alone, and a page
-                    // ends at a line end, which would leave the row's own words out)
-                    const std::string first = words + (words.back() == '.' ? " " : ". ");
-                    const std::vector<std::string> pages =
-                        HelpPages(first + (l.own_help ? l.help : CoopI18n::Tr(l.help)), first.size());
-                    l.help = pages.empty() ? words : pages.front();
+                    // (whole: the help box pages it)
+                    l.help = words + (words.back() == '.' ? " " : ". ") + (l.own_help ? l.help : CoopI18n::Tr(l.help));
                     l.own_help = true;
                 }
             }
@@ -1318,11 +1310,9 @@ CoopPauseMenu::View Tab::view() const {
         }
     }
     if (!typing()) {
-        // (fix-rc-mods-tab-0141: the list's notice heads the help box; the box shows one page, so the row's own help
-        // follows as far as it fits)
+        // (fix-rc-mods-tab-0141: the list's notice heads the help box, the row's own help after it; the box pages both)
         if (const std::string notice = ListNotice(); !notice.empty()) {
-            const std::vector<std::string> pages = HelpPages(v.help.empty() ? notice : notice + "\n" + v.help, notice.size() + 1);
-            v.help = pages.empty() ? notice : pages.front();
+            v.help = v.help.empty() ? notice : notice + "\n" + v.help;
         }
     }
     if (!note_.empty()) {

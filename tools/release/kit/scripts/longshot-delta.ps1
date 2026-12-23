@@ -4,7 +4,7 @@
 #
 #   . scripts\longshot-delta.ps1
 #   $m = Read-SquadalaBuilders <kit>\scripts\squadala-builders.json
-#   $r = Install-SquadalaBuilder -Manifest $m -OutDir <Squadala home>\longshot-4.2.0 -Zstd <kit>\scripts\zstd.exe `
+#   $r = Install-SquadalaBuilder -Manifest $m -OutDir <Squadala home>\longshot-4.3.1 -Zstd <kit>\scripts\zstd.exe `
 #           [-Base <their Longshot.exe> -BaseSha256 <longshot_release.json's full.sha256>]
 #   $r: Via (present | delta | full), Sha256 (the file AS RELEASED, what install.json keeps), Windowed, BaseTag,
 #       Downloaded (bytes). Throws when not even the full file could be had; nothing old is replaced before the new
@@ -12,8 +12,10 @@
 #
 # Row bs-14 (design-build-seconds-0144 3.12): the program Squadala itself put in OutDir before (an earlier release's,
 # and <program>.previous: the one a game was last built with) is tried first: the list carries deltas from the last 2
-# released Squadala programs (base squadala-<version>), found by that program's released SHA-256. A missing or failed
-# one goes on to the player's Longshot's delta, then the whole file: today's path, so nothing is lost.
+# released Squadala programs (base squadala-<version>), found by that program's released SHA-256. -Before names more of
+# them: an update to a newer Longshot has a new version folder, and Squadala's program is in the old one; one of those is
+# left out when the player's own Longshot has the smaller delta (a stock 4.3.1: 39 MB, not 81). A missing or failed one
+# goes on to the player's Longshot's delta, then the whole file: today's path, so nothing is lost.
 #
 # The player's Longshot is only read: its program's bytes, as released (a fetched Windows program was made windowed:
 # PE subsystem 2; Longshot's release crate install.rs as_released turns it back to 3 before comparing), go to a temporary
@@ -129,6 +131,8 @@ function Install-SquadalaBuilder {
         [string]$Base = '',
         [string]$BaseSha256 = '',
         [string]$Platform = (Get-SquadalaPlatform),
+        # Squadala's programs in an older Longshot's version folder (only read).
+        [string[]]$Before = @(),
         # { param($Url, $To, $Sha256) ... } returning '' when $To is there and right, else why not. Default: the kit's
         # Get-KitDownload (kit-paths.ps1).
         [scriptblock]$Download = $null,
@@ -155,11 +159,18 @@ function Install-SquadalaBuilder {
     try {
         $made = Join-Path $stage $full.name
         $said = $false
+        $delta = Find-SquadalaDelta $Manifest $Platform $BaseSha256
+        # (the size of the player's Longshot's delta, when its program is there as released: only asked with -Before)
+        $baseSize = [long]0
+        if ($delta -and $Base -and @($Before | Where-Object { $_ }).Count -and (Test-Path -LiteralPath $Base -PathType Leaf)) {
+            try { if (Get-SquadalaReleasedBytes $Base $BaseSha256) { $baseSize = [long]$delta.size } } catch { }
+        }
         # (bs-14) the program Squadala installed before, then the one a game was last built with: the smallest delta
-        foreach ($own in @($program, "$program.previous")) {
+        foreach ($own in @(@($program, "$program.previous") + @($Before | Where-Object { $_ }))) {
             if ($result.Via -eq 'delta') { break }
             $ob = Find-SquadalaOwnBase $Manifest $Platform $own
             if (-not $ob) { continue }
+            if ($baseSize -and $Before -contains $own -and $baseSize -lt [long]$ob.Delta.size) { continue }
             & $Say "Downloading the Squadala builder: $(Format-SquadalaSize $ob.Delta.size) (made from $(Get-SquadalaBaseWords $ob.Delta.base); the whole file would be $(Format-SquadalaSize $full.size))."
             $t = Invoke-SquadalaDelta $Manifest $ob.Delta $ob.Bytes $stage $made $Zstd $full.sha256 $Download
             $result.Downloaded += $t.Downloaded
@@ -167,7 +178,6 @@ function Install-SquadalaBuilder {
             else { $result.Via = 'delta'; $result.BaseTag = [string]$ob.Delta.base }
             $ob = $null
         }
-        $delta = Find-SquadalaDelta $Manifest $Platform $BaseSha256
         if ($result.Via -eq 'delta') {
             # (made from the program Squadala had: the player's Longshot is not read)
         } elseif ($delta -and $Base -and (Test-Path -LiteralPath $Base)) {
