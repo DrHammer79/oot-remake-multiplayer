@@ -549,7 +549,8 @@ private:
     void HeardRoom(const coop::protocol::BossRoom& m, const Local& local, Actions& out);
     bool AnyIn(std::uint8_t b, const Local& local) const;
     void Settle(std::uint8_t b, const Local& local, Actions& out);
-    // boss-story-leavers: our own intro of row b is still to come (the shared start's wait, our ask not taken yet).
+    // boss-story-leavers: our own intro of row b is still to come (the shared start's wait, our own held
+    // ask, our ask not taken yet).
     bool IntroToCome(std::uint8_t b, std::uint64_t now_us) const;
     // ... and once it runs or can not come any more, with its starter gone: the fight.
     void LeaverStep(std::uint8_t b, std::uint64_t now_us, Actions& out);

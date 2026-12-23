@@ -3803,3 +3803,27 @@ TEST_CASE("boss-story-leavers: the only fighter leaves during the death: the nex
         CHECK(c.phase(kGohma) == Phase::outro);
     }
 }
+
+TEST_CASE("boss-story-leavers: two start the intro together and the leading one leaves: our held ask still plays") {
+    Director b;
+    Local in = FireAt(VolvRoom(), 2);
+    in.boss_made = true;
+    b.Tick(in, {}, 900'000);
+    Actions out = b.Tick(in, {Request{"Dm_FireTemple_BossIn", false}}, 1'000'000);
+    REQUIRE(out.send.size() == 1);
+    REQUIRE(out.send[0].kind == proto::BossSceneKind::intro_start);
+    REQUIRE(out.send[0].start_in_ms > 100);
+    const std::uint64_t at = 1'000'000 + std::uint64_t{out.send[0].start_in_ms} * 1000;
+    proto::BossScene theirs = Scene(1, kVolv, proto::BossSceneKind::intro_start, VolvRoom(), kFire);
+    theirs.start_in_ms = 250;
+    b.Receive(theirs);
+    b.Tick(in, {}, 1'050'000);
+    b.Receive(proto::PlayerLeft{1, proto::LeaveReason::left});
+    b.Tick(in, {}, 1'090'000);
+    CHECK(b.phase(kVolv) == Phase::intro);
+    b.Tick(in, {}, at + 50'000);
+    in.event = true;
+    CHECK_FALSE(b.Tick(in, Took("Dm_FireTemple_BossIn"), at + 100'000).skip);
+    CHECK_FALSE(b.Tick(in, {}, at + 1'000'000).skip);
+    CHECK(b.phase(kVolv) == Phase::fight);
+}
