@@ -22,6 +22,8 @@
 #include "coop_mods.h"
 #include "coop_mods_tab.h"
 #include "coop_pause_menu.h"
+#include "coop_menu_tint.h"
+#include "coop_rogue_feats.h"
 #include "coop_testinput.h"
 #include "hos_coop_host.h"
 #include "hos_coop_menu.h"
@@ -701,6 +703,53 @@ TEST_CASE("pause tab: a guest sees the friend's game and Leave, a blocked way in
     CHECK(m.view().rows[0].value == "Joined");
     m.Open(Page::kInvite);
     CHECK_FALSE(Has(m, "Copy invite code"));
+}
+
+TEST_CASE("pause tab: a guest in the friend's save: Leave says it goes to the title, any other end leaves a Title screen row") {
+    Menu m;
+    m.Show(CoopTitleMenu::Options{});
+    Session s = Joined();
+    s.leave_to_title = s.title_row = true;
+    s.lines.clear();   // (they stand in for the rows' help on Your game)
+    m.SetSession(s);
+    CHECK_FALSE(Has(m, "Title screen"));   // (in the game: Leave is the way)
+    m.Open(Page::kYourGame);
+    SelectRow(m, "Leave the game");
+    CHECK(m.view().help == CoopPauseMenu::kLeaveToTitleHelp);
+    m.Press(Input::kDecide);
+    CHECK(Has(m, "You go back to the title screen and your own saves."));   // (seen with the cursor still on No)
+    m.Press(Input::kDown);
+    CHECK(Selected(m) == "Yes");
+    CHECK(m.view().help == CoopPauseMenu::kLeaveToTitleHelp);
+    m.Press(Input::kBack);
+    // the host ended it, turned away, the link lost: the row, never under the cursor by itself
+    Session over;
+    over.title_row = true;
+    m.Open(Page::kMain);
+    m.SetSession(over);
+    CHECK(Names(m) == std::vector<std::string>{"Host a game", "Join a game", "Title screen", "Local co-op", "Customize Link",
+                                               "Settings"});
+    CHECK(Selected(m) != "Title screen");
+    SelectRow(m, "Title screen");
+    CHECK(m.view().help == CoopPauseMenu::kTitleRowHelp);
+    m.Press(Input::kDecide);
+    const auto r = m.TakeRequest();
+    REQUIRE(r.has_value());
+    CHECK(r->kind == Request::Kind::kToTitle);
+    // on the title, on the player's own save, a host and a race guest: as before
+    m.SetTitle(true);
+    CHECK_FALSE(Has(m, "Title screen"));
+    m.SetTitle(false);
+    m.SetSession(Session{});
+    CHECK_FALSE(Has(m, "Title screen"));
+    s = Joined();
+    s.lines.clear();
+    m.SetSession(s);
+    m.Open(Page::kYourGame);
+    SelectRow(m, "Leave the game");
+    CHECK(m.view().help == "Leaves your friend's game (asks first).");
+    m.Press(Input::kDecide);
+    CHECK(Has(m, "Your friend's game goes on without you."));
 }
 
 TEST_CASE("pause tab: co-op that came with the game's start: Your game works as a guest's, Host and Join say why not") {
@@ -5879,6 +5928,95 @@ TEST_CASE("pause menu: Trial of Courage shown by default: Game modes row, the ti
     t.SetSession(Session{});
     t.Open(Page::kMain);
     CHECK(RowNamed(t.view(), "Trial of Courage") != nullptr);
+}
+
+// design-trial-feats-0153 phase 1: the Feats row last on the Trial page, its page: 6 feats a page, numbers or Done.
+Session WithFeats(Session s) {
+    s.trial.shown = true;
+    s.trial.feats.clear();
+    for (const auto& f : CoopRogueFeats::kFeats) s.trial.feats.push_back({f.id, 0, false});
+    s.trial.feats[0] = {1, 5, true};
+    s.trial.feats[1] = {2, 6, false};
+    return s;
+}
+
+TEST_CASE("pause menu: Trial of Courage > Feats: last row in every state, two pages, read only, Back to its row") {
+    for (const bool title : {true, false}) {
+        CAPTURE(title);
+        Menu m;
+        m.Show(CoopTitleMenu::Options{});
+        m.SetTitle(title);
+        m.SetSession(WithFeats(Session{}));
+        m.Open(Page::kTrial);
+        CHECK(Names(m) == std::vector<std::string>{"Arena", "Start run", "Feats"});
+        CHECK(RowNamed(m.view(), "Feats")->value == "1 / 11");
+        SelectRow(m, "Feats");
+        m.Press(Input::kDecide);
+        CHECK(std::string(PageWord(m.page())) == "trial-feats");
+        CHECK(Names(m) == std::vector<std::string>{"Page", "Reach wave 5", "Reach wave 10", "Reach wave 20", "Reach wave 30",
+                                                   "Defeat 1000 enemies", "Defeat 5000 enemies"});
+        CHECK(RowNamed(m.view(), "Page")->value == "1/2");
+        CHECK(RowNamed(m.view(), "Reach wave 5")->value == "Done");
+        CHECK(RowNamed(m.view(), "Reach wave 5")->tint == CoopMenuTint::kGold);
+        CHECK(RowNamed(m.view(), "Reach wave 10")->value == "6 / 10");
+        CHECK(RowNamed(m.view(), "Reach wave 10")->tint == CoopMenuTint::kNone);
+        SelectRow(m, "Reach wave 10");
+        CHECK(m.view().help.find("from wave 1 on") != std::string::npos);
+        m.Press(Input::kDecide);   // (nothing to press on a feat)
+        CHECK_FALSE(m.TakeRequest().has_value());
+        CHECK(m.page() == Page::kTrialFeats);
+        SelectRow(m, "Page");
+        m.Press(Input::kRight);
+        CHECK(Names(m).size() == 6);
+        CHECK(RowNamed(m.view(), "Make a combo")->value == "0 / 1");
+        m.Press(Input::kRight);   // (round)
+        CHECK(RowNamed(m.view(), "Page")->value == "1/2");
+        m.Press(Input::kLeft);
+        CHECK(RowNamed(m.view(), "Page")->value == "2/2");
+        m.Press(Input::kBack);
+        CHECK(m.page() == Page::kTrial);
+        CHECK(Selected(m) == "Feats");
+        m.Open(Page::kTrialFeats);   // (a page word: through the Trial page)
+        CHECK(m.page() == Page::kTrialFeats);
+    }
+}
+
+TEST_CASE("pause menu: Trial of Courage > Feats: a guest and a result have it too, at most 7 rows, none without the mode") {
+    for (int state = 0; state <= 6; ++state) {
+        for (const bool guest : {false, true}) {
+            for (const bool orphan : {false, true}) {
+                CAPTURE(state);
+                CAPTURE(guest);
+                Session s = WithFeats(guest ? Joined() : Session{});
+                s.trial.state = state;
+                s.trial.wave = 3;
+                if (state == 5) {
+                    s.trial.result = "Wave 3   1:05   4 kills";
+                    s.trial.record = true;
+                    if (orphan) s.trial.orphan = "The host left the game.";
+                }
+                Menu m;
+                m.Show(CoopTitleMenu::Options{});
+                m.SetSession(s);
+                m.Open(Page::kTrial);
+                const auto names = Names(m);
+                CHECK(names.size() <= 7);
+                CHECK(names.back() == "Feats");
+            }
+        }
+    }
+    Menu off;
+    off.Show(CoopTitleMenu::Options{});
+    off.SetSession(TrialHidden(WithFeats(Session{})));
+    off.Open(Page::kTrialFeats);
+    CHECK(off.page() == Page::kGameModes);
+    Session kit = WithFeats(Session{});
+    kit.trial.offered = false;
+    Menu e;
+    e.Show(CoopTitleMenu::Options{});
+    e.SetSession(kit);
+    e.Open(Page::kTrial);
+    CHECK(Names(e) == std::vector<std::string>{"Not on this version."});
 }
 
 TEST_CASE("pause menu: Trial of Courage hidden with LICHII_COOP_TRIAL=0: no row, no page, no Start") {
