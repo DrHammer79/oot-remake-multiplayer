@@ -1187,6 +1187,12 @@ public:
         stun_end_ = true;
         status_wants_.clear();  // design-enemy-status-looks P1: every condition we started ends with them
     }
+    // Sharing stopped: no actor is a copy any more, so a boss's own child is not put to sleep under its AI (Morpha's
+    // tentacle). Step's own list is filled from this one each game frame, on its thread.
+    void EndSleeps() {
+        std::lock_guard lock(mutex_);
+        sleeps_.clear();
+    }
     // design-enemy-status-looks P1: each copy's owner's condition (CoopStatus::StatusLooks), started and ended at the
     // start of each game frame on the calc thread beside the stun looks.
     void WantStatuses(std::vector<CoopStatus::StatusLooks::Want> wants) {
@@ -3845,6 +3851,7 @@ public:
                 CoopCopyAwake::TheRule().Clear();   // design-enemy-copy-awake-0145 phase 2: nothing held (no session,
                 CoopCopyAwake::TheTable().Clear();  // no scene): the far-skip is never refused, its count 0
                 TheMover().EndStuns();  // row 344: no copy shows another game's stun look any more
+                TheMover().EndSleeps();
                 CoopBossShots::TheTable().Leave();       // no owner or copy: no shot is sent or counted
                 sharing_ = false;
             }
