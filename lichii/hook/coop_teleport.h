@@ -468,12 +468,17 @@ private:
 };
 
 // fix-mapchange-refused-0152 (rows 2299 2104 2202 2206 2208 2217 2271): why the game's event manager answered 0 to an
-// ask of ours. Its request (main+0xd7a820, read from main.flat) starts nothing and answers 0 when
+// ask of ours. Its request (main+0xd7a820, read from main.flat) starts nothing and answers 0, among others, when
 // - the manager's flag word (+0xb8) has bit 11 or bit 0 set (no event is taken at all);
 // - the request's starter is an actor with +0x30 bit 16 set, or +0x4ac & 3 not 0 (skipped for a request with no
 //   starter and while the actor's state is 7 to 11);
 // - the manager holds an event's name (+0xc0; the game reads "an event runs (+0x68) or this name is not empty" as one
-//   busy state in four places) and the request names another event.
+//   busy state in four places) and the request names another event. An event started while its own name stands there
+//   is marked (+0xb7), and that event's end empties the name (main+0x97b83c -> 0x97ba70).
+// It also answers 0 for an event it does not know, while another main event runs or waits in its queue, when a Player's
+// busy vote stops it, and while main events are switched off (+0xb8 bit 3): no form of ours helps there, the same ask
+// is made again. Bits 0 and 3 are the ones the game's nodes SeqOneShotSetDisableEventRequest (0x32e0fe0) and
+// SeqOneShotSetDisableMainEvent (0x32e1170) set and clear.
 // The third is what a black picture after a load is: our map change reserved its arrival event, the manager waits
 // for it, it never begins, and every other event asked (the arrival watch's own retry of the map change too, and the
 // player's /unstuck or respawn after it) is refused for good. The reports hold counts only, so which gate answered
@@ -487,12 +492,17 @@ struct Refusal {
     bool starter_gate = false;    // our Link (the starter): +0x30 bit 16 or +0x4ac & 3
     bool AllRefused() const { return (flags & ((1u << 11) | 1u)) != 0; }
 };
+// The starter's own gate: its actor's +0x30 (bit 16: delete asked) and +0x4ac.
+constexpr bool StarterGate(std::uint32_t w30, std::uint32_t w4ac) {
+    return ((w30 >> 16) & 1) != 0 || (w4ac & 3) != 0;
+}
 // The next ask after a refusal:
 // - pending_event: the manager waits for an arrival event one of our map changes reserved (`our_arrivals`) and no
 //   event runs: that event itself is asked, by name with no starter. That is the game's own call for a start with no
 //   entrance actor (Sequence/AfterChangeBanc's SeqExecuteKeepRequestEvent), it names the event the manager waits for,
 //   and no starter gate applies to it. Its start lets the arrival go on (the fade lifts, Link is handed back).
-// - no_link: only the starter gate stands: the same map change with no starter.
+// - no_link: only the starter gate stands: the same map change with no starter (the gate is read again at the ask: gone
+//   by then, our Link starts it as before).
 // - map_change: the same ask again (nothing read, no gate seen, every event refused, or it waits for an event that is
 //   not ours: the game's to begin).
 enum class AskForm : std::uint8_t { map_change, no_link, pending_event };

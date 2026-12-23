@@ -2391,6 +2391,19 @@ TEST_CASE("map ask refusal: the warning names what the manager showed") {
     CHECK(text.find("our Link's actor starts no event now") != std::string::npos);
     r.flags = 0x800;
     CHECK(RefusalText(r).find("takes no event now") != std::string::npos);
+    CHECK(RefusalText(r).find("switched off") == std::string::npos);
+    r.flags = 0x8;
+    CHECK(RefusalText(r).find("its main events are switched off") != std::string::npos);
+    CHECK_FALSE(r.AllRefused());
+}
+
+TEST_CASE("map ask refusal: the starter's gate is bit 16 of +0x30 or the low two bits of +0x4ac") {
+    using CoopTeleport::StarterGate;
+    CHECK_FALSE(StarterGate(0, 0));
+    CHECK_FALSE(StarterGate(0xfffeffffu, 0xfffffffcu));
+    CHECK(StarterGate(1u << 16, 0));
+    CHECK(StarterGate(0, 1));
+    CHECK(StarterGate(0, 2));
 }
 
 TEST_CASE("map ask refusal: the arrival the game waits for is asked once, beside the three map change asks") {
