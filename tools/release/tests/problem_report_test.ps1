@@ -1048,6 +1048,11 @@ foreach ($said in @('[hos host] coop: host: Steam: ','[hos sead::MainThread] coo
     Check ((Get-ProblemKind ($said + 'Steam could not make a lobby')) -eq 'problem') "steam lobby: another Steam failure counts: $said"
 }
 
+# tooling-problem-filter-room-taken-0152 (rows 2229, 2328): a taken room name is routine; another relay refusal counts.
+$said = '[hos host] coop: host: relay: the relay refused this host: '
+Check ((Get-ProblemKind ($said + 'another host has this room name (a host that just stopped keeps it for 30 seconds); trying again every 30 seconds')) -eq '') 'relay: room name taken is routine'
+Check ((Get-ProblemKind ($said + 'the relay is full; trying again every 30 seconds')) -eq 'problem') 'relay: another refusal counts'
+
 # tooling-problem-filter-denied-liveuse-0152 (row 2233): the host's own "no" is routine; the live use fallback is context.
 foreach ($tail in @('',' (and keeps them out)')) { Check ((Get-ProblemKind ('[hos host] coop: host: refused a connection, reason 9: the host did not let Mido in' + $tail)) -eq '') "denied join routine: $tail" }
 Check ((Get-ProblemKind '[hos host] coop: host: refused a connection, reason 9: the host did not let Mido in: send failed') -eq 'problem') 'denied join: a near miss counts'
