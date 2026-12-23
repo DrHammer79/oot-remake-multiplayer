@@ -3,16 +3,41 @@
 // when, and the changes the mods hear.
 #include <doctest/doctest.h>
 
+#include <chrono>
+#include <functional>
 #include <string>
+#include <variant>
 #include <vector>
 
+#include <enet/enet.h>
+
+#include "coop/host/session.hpp"
+#include "coop/net/client.hpp"
 #include "coop_mod_data.h"
+#include "enet_server.hpp"
 
 using namespace CoopModData;
 namespace proto = coop::protocol;
 
 namespace {
 Bytes B(const std::string& s) { return Bytes(s.begin(), s.end()); }
+
+struct EnetLife {
+    EnetLife() { REQUIRE(enet_initialize() == 0); }
+    ~EnetLife() { enet_deinitialize(); }
+};
+
+coop::net::ClientConfig ConfigFor(std::uint16_t port, const std::string& name) {
+    coop::net::ClientConfig c;
+    c.host = "127.0.0.1";
+    c.port = port;
+    c.hello.build_id = "coop-tests 0";
+    c.hello.game_build_id = "e0f3ccfaf50065ae";
+    c.hello.game_version = "1.1.1";
+    c.hello.nickname = name;
+    c.join_password = "test-pass";
+    return c;
+}
 }  // namespace
 
 TEST_CASE("mod data store: own values within the limits, alone too") {
@@ -223,4 +248,104 @@ TEST_CASE("fix-trial-host-cancel-wait-0145: a key its player cleared reads apart
     s.Received(proto::ModData{2, "coop", "trial_run", {}});
     s.Left();                                                         // out of the session
     CHECK_FALSE(s.Cleared(2, "coop", "trial_run"));
+}
+
+TEST_CASE("fix-mod-data-stale-frame-left-0152: a not-connected frame clears only when the next one says so too") {
+    using NC = Store::NotConnected;
+    Store s;
+    CHECK(s.FrameNotConnected() == NC::nothing);  // alone
+    CHECK(s.FrameNotConnected() == NC::nothing);
+    s.Set("coop", "trial_me", B("me"));
+    s.Welcomed(2);
+    s.Received(proto::ModData{1, "coop", "trial_run", B("run")});
+    CHECK(s.FrameNotConnected() == NC::stale);  // its report was read before the welcome
+    CHECK(s.number() == 2);
+    CHECK(s.Get(1, "coop", "trial_run") == B("run"));
+    CHECK(s.Next(1000));
+    s.FrameConnected();
+    CHECK(s.FrameNotConnected() == NC::stale);  // never two in a row: kept
+    s.Welcomed(3);                              // a rejoin between two such frames is a connection of its own
+    CHECK(s.FrameNotConnected() == NC::stale);
+    CHECK(s.number() == 3);
+    s.Received(proto::ModData{1, "coop", "trial_run", B("run")});
+    s.TakeChanges();
+    CHECK(s.FrameNotConnected() == NC::dropped);  // a real stop without a disconnect event
+    CHECK(s.number() == 0);
+    CHECK_FALSE(s.Get(1, "coop", "trial_run"));
+    CHECK(s.TakeChanges().size() == 1);  // the mods hear it
+    CHECK_FALSE(s.Next(5000));
+    CHECK(s.Get(0, "coop", "trial_me") == B("me"));  // ours stays for the next session
+    CHECK(s.FrameNotConnected() == NC::nothing);
+}
+
+// The game's order (coop_hook.cpp): the frame reads its report (Session::frame), the network thread is welcomed, and the
+// same frame's end calls Frame with that report's word.
+TEST_CASE("fix-mod-data-stale-frame-left-0152: a guest welcomed during a frame keeps its number, names and values, and sends") {
+    EnetLife enet;
+    coop::server::ServerOptions o;
+    o.port = 0;
+    o.bind = 0x7F000001u;  // 127.0.0.1 only
+    o.session.join_password = "test-pass";
+    o.session.seed_gate = false;  // (these games send no MOD_LIST)
+    coop::server::EnetServer server(o);
+    REQUIRE(server.start());
+
+    std::vector<proto::ModData> host_heard;
+    coop::host::SessionSettings host_settings;
+    host_settings.on_event = [&](const coop::net::Event& e, coop::net::Client&) {
+        if (e.kind != coop::net::EventKind::message) return;
+        if (const auto* d = std::get_if<proto::ModData>(&e.message)) host_heard.push_back(*d);
+    };
+    coop::net::Client host_client(ConfigFor(server.port(), "Link"));
+    coop::host::Session host(host_client, std::move(host_settings));
+    coop::host::SessionSettings our_settings;
+    our_settings.on_event = [](const coop::net::Event& e, coop::net::Client& c) { OnEvent(e, c); };
+    coop::net::Client our_client(ConfigFor(server.port(), "Zelda"));
+    coop::host::Session us(our_client, std::move(our_settings));
+
+    const auto pump = [&](const std::function<bool()>& done) {
+        const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(120);  // (only ends a failed wait)
+        while (std::chrono::steady_clock::now() < end) {
+            server.service(1);
+            host.service();
+            us.service();
+            if (done()) return true;
+        }
+        return false;
+    };
+    REQUIRE(host_client.start());
+    REQUIRE(pump([&] { return host_client.state() == coop::net::State::connected; }));
+    REQUIRE(host_client.send(proto::Message{proto::ModData{proto::kPlayerSelf, "coop", "trial_run", B("run")}}));
+    const std::uint8_t host_number = host_client.player_number();
+
+    TakeChanges();
+    REQUIRE(Set("coop", "trial_me", B("me")) == SetResult::done);
+    REQUIRE(our_client.start());
+    const auto stale = us.frame(std::nullopt, nullptr);
+    REQUIRE_FALSE(stale.connected);
+    REQUIRE(pump([&] { return Get(host_number, "coop", "trial_run").has_value(); }));
+    const std::uint8_t number = our_client.player_number();
+    REQUIRE(number != 0);
+    REQUIRE(MyNumber() == number);
+
+    Frame(stale.connected ? &us : nullptr, 10'000);
+    CHECK(MyNumber() == number);
+    CHECK(Get(host_number, "coop", "trial_run") == B("run"));
+    CHECK(Players().size() == 2);
+
+    const auto fresh = us.frame(std::nullopt, nullptr);
+    REQUIRE(fresh.connected);
+    Frame(fresh.connected ? &us : nullptr, 10'016);
+    for (int i = 0; i < 200 && host_heard.empty(); ++i) pump([] { return true; });
+    REQUIRE(host_heard.size() == 1);
+    CHECK(host_heard.front() == proto::ModData{number, "coop", "trial_me", B("me")});
+
+    // Our session ends and no disconnect event comes: gone with the second frame that says so.
+    Frame(nullptr, 10'032);
+    Frame(nullptr, 10'048);
+    CHECK(MyNumber() == 0);
+    CHECK(Players().empty());
+    CHECK_FALSE(Get(host_number, "coop", "trial_run"));
+    Set("coop", "trial_me", {});
+    TakeChanges();
 }

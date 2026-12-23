@@ -26,6 +26,7 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <utility>
 #include <vector>
 
 #include "coop/protocol/messages/session.hpp"
@@ -78,16 +79,17 @@ std::vector<protocol::SavePart> split(std::span<const std::uint8_t> packed,
 // A guest puts the parts of one transfer back together. A part of another
 // transfer id (a newer save from the host) starts again; a part whose header
 // differs from the transfer's first part, or from another player than the
-// host, is refused. Parts may come twice or out of order.
+// sender (the host; for an offered save the guest who has it, OfferBook), is
+// refused. Parts may come twice or out of order.
 class Assembler {
  public:
   enum class Result {
     partial,   // kept; more to come
     complete,  // take() has the packed slot, its CRC checked
-    refused,   // not from the host, or a header that does not match
+    refused,   // not from the sender, or a header that does not match
     bad_crc,   // every part in, but the CRC differs: the transfer is dropped
   };
-  Result add(const protocol::SavePart& part, std::uint8_t host_number);
+  Result add(const protocol::SavePart& part, std::uint8_t sender);
   // The packed slot after `complete`, once.
   std::vector<std::uint8_t> take();
   protocol::SaveReason reason() const { return reason_; }
@@ -744,7 +746,235 @@ class GuestNotices {
 // switching to it must not find an older host's save and load that). The guest's own values are kept first
 // (keep_own_values, row 249). Refuses a folder that is not a co-op one.
 // Returns the folders removed, or -1.
+// The group tag (below) goes with the slots it names.
 int clear_coop_slots(const std::filesystem::path& coop_dir);
+
+// design-rehost-newer-save-0153 phase 1: a guest's co-op copy its game saved into is never lost to the next join. Beside
+// the slots of a co-op folder lies a small tag (kGroupTagFile) that says which game they are and what they started
+// from; before the slots are taken out or written over, a copy played on since is kept whole in a store on this PC,
+// `store`/<game id>/<crc>/ (gold-race/group-saves) with its tag. Nothing is merged and no slot of a player is touched.
+inline constexpr std::string_view kGroupTagFile = "coop-group-save.txt";
+struct GroupTag {
+  std::string game;                // the session's game id (16 lower hex)
+  std::uint32_t base = 0;          // CRC-32 of the host's packed slot the copy started from
+  std::uint32_t wrote = 0;         // CRC-32 of the packed slot as written here (own values in): unchanged = not played on
+  std::int64_t written_ms = 0;     // that slot's own write time, ms since 1970 on this PC's clock
+  std::optional<std::int64_t> led_ms;  // since when this game goes on in the folder without that host; none: it did not
+  std::string seeds = "-";         // the randomizer seeds played ("-": none, "?": not known then); no spaces
+  bool gold_own = false;           // Gold Skulltulas Not shared: the copy holds this player's own race
+  bool gold_mixed = false;         // gold_own, but others' are in it too: never taken into this player's race
+  std::int64_t saved_ms = 0;       // a kept copy: when the game last saved it (0 in a co-op folder)
+  bool led() const { return led_ms && saved_ms > *led_ms; }   // a kept copy: saved while this game led the group
+  bool operator==(const GroupTag&) const = default;
+};
+std::string group_tag_text(const GroupTag& tag);
+std::optional<GroupTag> parse_group_tag(std::string_view text);   // nothing for a damaged one
+std::optional<GroupTag> load_group_tag(const std::filesystem::path& dir);
+// The tag of the slots just written into a co-op folder: `tag` with wrote and written_ms read from the newest slot.
+bool write_group_tag(const std::filesystem::path& coop_dir, GroupTag tag);
+// A tag put back as it is (its slots were not written anew).
+bool put_group_tag(const std::filesystem::path& coop_dir, const GroupTag& tag);
+// The tag taken away: before other slots are written (a cut in between leaves slots with no tag, never another game's).
+void drop_group_tag(const std::filesystem::path& coop_dir);
+// This game goes on in the co-op folder without the host it came from (it hosts the group's save, or the session ended
+// with a file loaded), from `now_ms` on. True when the tag was changed (no tag, or led already: nothing).
+bool mark_group_led(const std::filesystem::path& coop_dir, std::int64_t now_ms);
+// Others' Gold Skulltulas come into a gold_own copy from now on. True when the tag was changed.
+bool mark_group_gold_mixed(const std::filesystem::path& coop_dir);
+
+inline constexpr std::size_t kKeptLed = 3;     // per game: the last ones saved while this game led the group ...
+inline constexpr std::size_t kKeptOther = 1;   // ... and the newest other one, which never displaces a led one
+inline constexpr std::size_t kKeptGames = 8;   // games in the store; the one saved longest ago goes
+struct KeptSave {
+  std::filesystem::path dir;   // progress.sav, caption.sav and the tag
+  GroupTag tag;
+};
+// The kept copies of a game, newest first. One whose tag cannot be read, or is another game's, is left out (and left
+// where it is).
+std::vector<KeptSave> kept_saves(const std::filesystem::path& store, std::string_view game);
+struct KeepResult {
+  enum class What : std::uint8_t {
+    nothing,   // no tag, no slot, or our game did not save into the copy
+    kept,
+    already,   // the same save is in the store
+    failed,    // `why`; the co-op folder is as it was
+  };
+  What what = What::nothing;
+  bool led = false;
+  std::chrono::seconds after{};   // saved this long after the host's file was written here
+  std::string why;
+  bool held = false;    // failed, and the newer save is whole in `coop_dir`: its slots must not be taken out or written over
+  bool moved = false;   // kept by moving the slot: there was no room for a copy
+  KeptSave save = {};   // kept: where, and its tag
+};
+// The copy in `coop_dir` put into the store if our game saved into it since it was written. Only reads `coop_dir`,
+// but with `may_move` (its slots are about to go, and the game does not play from it): a copy that cannot be written (a
+// full disk) is moved there instead, which needs no room.
+KeepResult keep_group_save(const std::filesystem::path& coop_dir, const std::filesystem::path& store, bool may_move = false);
+void fail_store_copies_for_test(bool on);   // as on a full disk
+// The guest's chat line for a copy kept (one place for the wording).
+std::string kept_save_line(const KeepResult& kept);
+
+// design-rehost-newer-save-0153 phase 2: a kept copy taken as a save of our own. Whole, into a free slot, never merged and
+// never over a slot that is there; the game's own load of it then decides for the group.
+// The game's slots by quest (Longshot's saves.md): 6 a quest, slot_00 to slot_05 and Master Quest's slot_06 to slot_11;
+// with its save slots mod 50 a quest, past the 6 by turns (slot_12, 14, ... 98; Master Quest's 13, 15, ... 99).
+struct QuestSlot {
+  bool master_quest = false;
+  int index = 0;   // from 0 in its quest
+  bool operator==(const QuestSlot&) const = default;
+};
+inline constexpr int kMaxQuestSlots = 50;
+std::optional<QuestSlot> quest_slot(std::string_view folder);   // nothing for a name that is no slot's
+std::string slot_folder(QuestSlot slot);                        // "" out of range
+// The places the game's save list has now, per quest (its caption manager; 0: not read).
+struct SlotPlaces {
+  int normal = 0;
+  int master_quest = 0;
+};
+// The first slot of `beside`'s quest that the game lists and that has nothing on disk; nothing: all taken.
+std::optional<std::filesystem::path> free_slot(const std::filesystem::path& own_dir, const std::filesystem::path& beside,
+                                               SlotPlaces places);
+
+// The save the group follows as the host's load that decided read it: a kept copy is newer than THIS one, never than the
+// slot now (a join has the host's game autosave first).
+struct PlayedBase {
+  std::filesystem::path slot;
+  std::int64_t saved_ms = 0;
+  std::optional<std::uint32_t> crc;   // of its packed files; none: the game has saved into it since
+};
+std::optional<std::int64_t> slot_saved_ms(const std::filesystem::path& slot);
+std::optional<PlayedBase> played_base(const std::filesystem::path& slot);
+
+struct GroupOffer {
+  KeptSave save;
+  bool continues = false;         // it was played on from the very file loaded (no clock needed)
+  std::chrono::seconds after{};   // saved this long after it, by this PC's clock
+  // Phase 3: the guests who have it (their numbers); empty: it is on this PC. save.dir is then where it goes once it came.
+  std::vector<std::uint8_t> from = {};
+  std::string id() const { return save.dir.filename().string(); }   // (its CRC: the same save is the same offer)
+};
+inline constexpr std::size_t kMaxOffers = 3;
+inline constexpr std::chrono::seconds kOfferNewer{60};
+inline constexpr std::chrono::seconds kOfferLine{600};   // a chat line only for a led copy or one this much newer
+// The kept copies of `game` newer than `base`, newest first. `seeds`: the session's (tag_word of the same text the tag
+// has). `left_out`: how many newer ones another seed leaves out.
+std::vector<GroupOffer> offers_here(const std::filesystem::path& store, std::string_view game, const PlayedBase& base,
+                                    std::string_view seeds, int* left_out = nullptr);
+std::string tag_word(std::string text);   // one word on one line, "-" for none (GroupTag::seeds)
+bool offer_line_due(const GroupOffer& offer);
+// The host's chat line. `who`: the names of the guests who have it ("" on this PC).
+std::string offer_line(const GroupOffer& offer, const std::string& who = {});
+std::string offer_help(const GroupOffer& offer);   // the row's help (160 characters at most)
+std::string imported_line(const GroupOffer& offer);
+std::string local_time_words(std::int64_t ms);     // "Dec 21, 22:40", this PC's time
+
+struct ImportResult {
+  enum class What : std::uint8_t { written, no_place, failed };
+  What what = What::failed;
+  std::filesystem::path slot;
+  std::uint32_t crc = 0;   // of the slot as written
+  std::string why;         // failed
+};
+// `copy` into a free slot of `own_dir`, with the player's OWN values: this game's record, else those of the slot loaded
+// (`played`); never the copy's. `adopt` gives the slot's name its playthrough id BEFORE the slot is there (a slot with no
+// id would load as a new play); false: nothing is written. Written into <slot>.part, read back, then renamed onto a name
+// that does not exist; it keeps the time the copy was saved. A failure leaves every slot as it was.
+// `own_gold` (phase 4, only for a copy with Gold Skulltulas Not shared): puts the player's own Gold Skulltulas into the
+// file, before the own values (a wallet tier is one of them); false (`why`), or no `own_gold`: nothing is written.
+ImportResult import_group_save(const std::filesystem::path& own_dir, const KeptSave& copy, const OwnSource& source,
+                               const std::filesystem::path& played, SlotPlaces places,
+                               const std::function<bool(const std::string&)>& adopt,
+                               const std::function<void(std::vector<std::uint8_t>&)>& fix = {},
+                               const std::function<bool(std::vector<std::uint8_t>&, std::string&)>& own_gold = {});
+// Phase 4: the saves the host's player answered Keep for (GroupOffer::id), beside the kept copies: not asked about again
+// by itself, also not in a later session. The last kMaxKeptOlder, the newest answer last; damaged lines are left out.
+inline constexpr std::string_view kKeptOlderFile = "kept-older.txt";
+inline constexpr std::size_t kMaxKeptOlder = 64;
+std::vector<std::string> load_kept_older(const std::filesystem::path& store);
+bool save_kept_older(const std::filesystem::path& store, std::span<const std::string> ids);
+std::optional<std::uint32_t> slot_crc(const std::filesystem::path& slot);
+// design-rehost-newer-save-0153 phase 3: the same offer from a guest's PC (SAVE_OFFER, docs/protocol.md "Save transfer").
+// The guest: what it offers the host of `game`, the newest copy it saved while it led the group and the newest other one
+// (at most kMaxOffersSent). `seeds`: the session's. Whether one is newer is the host's to say.
+inline constexpr std::size_t kMaxOffersSent = 2;   // (the server takes no more from one connection)
+std::vector<KeptSave> saves_to_offer(const std::filesystem::path& store, std::string_view game, std::string_view seeds);
+// A kept copy packed for sending; empty: it is not there any more, or damaged.
+std::vector<std::uint8_t> packed_kept(const KeptSave& kept);
+std::uint64_t game_number(std::string_view game);   // a game id's 16 hex digits as SAVE_OFFER has them; 0: not one
+std::optional<protocol::SaveOffer> make_offer(const KeptSave& kept, std::uint32_t offer_id, std::int64_t now_ms);
+
+// When this game hosted before, with the file it loaded still played (a Leave, or the server lost, and Host again).
+struct HostedSpan {
+  std::int64_t from_ms = 0;
+  std::int64_t to_ms = 0;
+};
+
+// The host: the saves its guests offered, and the one it is getting. Nothing here writes a file.
+class OfferBook {
+ public:
+  static constexpr std::size_t kMaxHeard = 32;
+  static constexpr std::uint8_t kMaxTakes = 2;   // of one offer: the server lets it be sent twice
+  static constexpr std::uint64_t kPartWaitUs = 15'000'000;
+  // An offer heard at `now_ms` by this PC's clock (its age becomes a time of this clock: two PCs' clocks never meet).
+  // The same save of the same player again (it came back in) takes the place of the older offer: false.
+  bool hear(const protocol::SaveOffer& offer, std::int64_t now_ms);
+  // The offers of `game` newer than `base` (as offers_here), newest first, the same save of two guests once. One saved
+  // since `hosting_ms`, when this game began to host, is no newer progress: this game was in that session too. The same for
+  // one saved in an earlier session of ours since the load (`hosted`, up to kOfferNewer after its end).
+  std::vector<GroupOffer> rows(const std::filesystem::path& store, const std::string& game, const PlayedBase& base,
+                               std::string_view seeds, std::int64_t hosting_ms,
+                               std::span<const HostedSpan> hosted = {}) const;
+  // Take: the answer for one guest who has it, whose parts are waited for from now on (one save at a time: an earlier one
+  // is not waited for any more). Nothing: nobody has it now.
+  std::optional<protocol::SaveOfferAnswer> take(const GroupOffer& offer, std::uint64_t now_us);
+  // Keep: the answers for all who have it. Their offers stay known (the player may ask for the row again).
+  std::vector<protocol::SaveOfferAnswer> keep(const GroupOffer& offer) const;
+  bool getting() const { return getting_.has_value(); }
+  void stop() { getting_.reset(); }   // not waited for any more; its offer stays
+  enum class Got : std::uint8_t {
+    nothing,   // still coming, or not ours to wait for
+    again,     // damaged, or no part for kPartWaitUs: `answer` asks for it once more
+    failed,    // twice so, or its player left: its offer is gone
+    whole,     // bytes() has it, its CRC the offered one; every offer of it is gone
+  };
+  Got part(const protocol::SavePart& part, std::uint64_t now_us, protocol::SaveOfferAnswer& answer);
+  Got wait(std::uint64_t now_us, protocol::SaveOfferAnswer& answer);   // each frame
+  std::vector<std::uint8_t> bytes() { return std::exchange(bytes_, {}); }
+  Got left(std::uint8_t player);   // failed or nothing
+  void clear();
+
+ private:
+  struct Heard {
+    std::uint8_t player = 0;
+    std::uint32_t id = 0;
+    std::uint64_t game = 0;
+    std::int64_t saved_ms = 0;
+    std::uint32_t size = 0;
+    std::uint32_t crc = 0;
+    std::uint32_t base = 0;
+    bool led = false;
+    bool gold_own = false;
+    std::uint8_t takes = 0;
+  };
+  struct Getting {
+    std::uint8_t player = 0;
+    std::uint32_t id = 0;
+    std::uint64_t last_us = 0;   // the take, or the last part
+    Assembler in;
+  };
+  Heard* heard(std::uint8_t player, std::uint32_t id);
+  Got once_more(std::uint64_t now_us, protocol::SaveOfferAnswer& answer);
+  std::vector<Heard> heard_;
+  std::optional<Getting> getting_;
+  std::vector<std::uint8_t> bytes_;
+};
+// A save that came whole, put into the store as `offer` says (offer.save.dir, its tag): then taken as a copy of this PC.
+// The very same save there already stays as it is. False: `why`, and nothing was changed.
+bool store_offered(const GroupOffer& offer, std::span<const std::uint8_t> packed, std::string& why);
+// The host loaded it: the kept copy goes, and the tag of a co-op folder that still holds the same save (else the next
+// look would keep it again).
+void forget_group_save(const KeptSave& copy, const std::filesystem::path& coop_dir);
 
 // Row 249: a guest's own values. Every value the game keeps per player (game_items.hpp ItemRule::per_player:
 // rupees, ammo, bottle contents, life, magic) lives for a guest only in its co-op folder's slots, which each join,
