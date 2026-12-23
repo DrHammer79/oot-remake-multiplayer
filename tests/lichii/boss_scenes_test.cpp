@@ -3722,3 +3722,83 @@ TEST_CASE("boss-fight-reset: Ganondorf has no room, the places of the players te
     c.Tick(l, {}, 1'200'000);
     CHECK(c.phase(kGanondorf) == Phase::none);
 }
+
+namespace {
+constexpr const char* kGohmaAppear = "InsideTheDekuTree_BossAppear";
+constexpr std::uint32_t kGohmaIntroBit = 1u << (kGohma + 16);
+Local GohmaAt(bool ours, bool event = false) {
+    Local l = At(kInRoom, 1, event);
+    l.boss_ours = ours;
+    return l;
+}
+}  // namespace
+
+TEST_CASE("fix-gohma-intro-twice-0152: Gohma's own Appear plays once a fight while she is another player's") {
+    // rc-0152-3, player 1 (profile-2008-gohma2.log 7466-7605): the door's cutscene, her Appear while she was ours, the
+    // hand-over in the middle of it, then our copy asked the Appear again 1 s after it ended.
+    Director d;
+    d.Receive(proto::BossRoom{2, kDeku, kGohma, proto::BossState::intro_end});  // player 2 is in the fight too
+    d.Tick(GohmaAt(true), {}, 1'000'000);
+    CHECK(d.AppearDue(kGohma));
+    d.Tick(GohmaAt(true, true), {Request{"Dm_Deku_BossIn", true, true}}, 2'000'000);
+    d.Tick(GohmaAt(true, true), {}, 3'000'000);
+    Actions out = d.Tick(GohmaAt(false), {}, 10'000'000);
+    REQUIRE(d.phase(kGohma) == Phase::fight);
+    CHECK(d.AppearDue(kGohma));                        // the door's cutscene is not it
+    CHECK((out.refuse_deaths & kGohmaIntroBit) == 0);  // ... and does not use it up
+    out = d.Tick(GohmaAt(true, true), Took(kGohmaAppear), 11'000'000);
+    CHECK_FALSE(out.skip);
+    CHECK_FALSE(d.AppearDue(kGohma));
+    out = d.Tick(GohmaAt(false, true), {}, 12'000'000);  // handed over in the middle
+    CHECK((out.refuse_deaths & kGohmaIntroBit) == 0);
+    out = d.Tick(GohmaAt(false), {}, 32'000'000);
+    CHECK((out.refuse_deaths & kGohmaIntroBit) != 0);  // over: refused from this tick on
+    CoopBossScenes::RefusedDeaths().store(out.refuse_deaths);
+    CHECK(CoopBossScenes::RefuseAsk(kGohmaAppear));
+    CHECK_FALSE(CoopBossScenes::RefuseAsk("InsideTheDekuTree_BossDie"));
+    CoopBossScenes::RefusedDeaths().store(0);
+    CHECK(Logged(d.Tick(GohmaAt(false), {Request{kGohmaAppear, false}}, 33'000'000), "one intro per fight"));
+    CHECK_FALSE(Logged(d.Tick(GohmaAt(false), {Request{kGohmaAppear, false}}, 33'100'000), "one intro per fight"));
+
+    SUBCASE("ours again (her owner left): her own ask is let through, so she is never stuck") {
+        CHECK((d.Tick(GohmaAt(true), {}, 34'000'000).refuse_deaths & kGohmaIntroBit) == 0);
+    }
+    SUBCASE("a load after a wipe, the other still fighting: due again, and played whole") {
+        Local load = GohmaAt(false);
+        load.title = true;
+        d.Tick(load, {}, 34'000'000);
+        CHECK(d.AppearDue(kGohma));
+        out = d.Tick(GohmaAt(false), {}, 35'000'000);
+        REQUIRE(d.phase(kGohma) == Phase::fight);
+        CHECK((out.refuse_deaths & kGohmaIntroBit) == 0);
+        out = d.Tick(GohmaAt(false, true), Took(kGohmaAppear), 36'000'000);
+        CHECK_FALSE(out.skip);
+        CHECK(Logged(out, "our copy of the boss asked its own Appear"));
+        CHECK_FALSE(d.AppearDue(kGohma));
+    }
+    SUBCASE("a walk out of the room: due again") {
+        Local far = GohmaAt(false);
+        far.position = kFar;
+        d.Tick(far, {}, 34'000'000);
+        CHECK(d.AppearDue(kGohma));
+        CHECK((d.Tick(GohmaAt(false), {}, 35'000'000).refuse_deaths & kGohmaIntroBit) == 0);
+    }
+}
+
+TEST_CASE("fix-gohma-intro-twice-0152: a late joiner gets her Appear once, the other bosses ask none of their own") {
+    Director d;
+    d.Receive(Scene(2, kGohma, proto::BossSceneKind::intro_start, kInRoom));
+    d.Tick(At(kFar, 1), {}, 1'000'000);
+    d.Receive(Scene(2, kGohma, proto::BossSceneKind::intro_end, kInRoom));
+    d.Tick(At(kFar, 1), {}, 20'000'000);
+    REQUIRE(d.phase(kGohma) == Phase::fight);
+    CHECK((d.Tick(GohmaAt(false), {}, 30'000'000).refuse_deaths & kGohmaIntroBit) == 0);
+    CHECK(d.AppearDue(kGohma));
+    CHECK_FALSE(d.Tick(GohmaAt(false, true), Took(kGohmaAppear), 31'000'000).skip);
+    CHECK_FALSE(d.Tick(GohmaAt(false, true), {}, 32'000'000).skip);
+    CHECK((d.Tick(GohmaAt(false), {}, 52'000'000).refuse_deaths & kGohmaIntroBit) != 0);
+    for (std::uint8_t b = 1; b < 8; ++b) {
+        CAPTURE(b);
+        CHECK_FALSE(d.AppearDue(b));
+    }
+}

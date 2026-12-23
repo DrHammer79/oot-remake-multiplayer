@@ -1551,6 +1551,32 @@ TEST_CASE("boss: never ready while our game plays the intro, whatever the flag s
     CHECK(h.TakeFoughtNews());
 }
 
+TEST_CASE("boss: not ready after the door's cutscene alone while her own Appear is still to come (fix-gohma-intro-twice-0152)") {
+    // Owner's test of rc-0152-3: player 2's game was ready after Dm_Deku_BossIn, so the server took Gohma from player 1
+    // in the middle of her Appear, and it played twice.
+    const auto due = [](CoopBoss::Readiness& r, std::optional<bool> pre_battle, bool hurt = false, bool in_intro = false) {
+        return r.Step(0, true, pre_battle, in_intro, hurt, true);
+    };
+    CoopBoss::Readiness r;
+    CHECK_FALSE(due(r, true, false, true));    // the door's cutscene
+    CHECK_FALSE(due(r, true));                 // over: she waits on the ceiling
+    CHECK_FALSE(due(r, std::nullopt));         // her owner's Appear on our copy (an event's animation)
+    CHECK_FALSE(r.TakeFoughtNews());
+    CHECK(r.Step(0, true, std::nullopt, false, false, false));  // ours was taken
+    // No Appear ever came here, yet she fights: ready all the same, and it stays.
+    CoopBoss::Readiness walked;
+    CHECK_FALSE(due(walked, true));
+    CHECK(due(walked, false));
+    CHECK(due(walked, true));
+    CoopBoss::Readiness hurt;
+    CHECK_FALSE(due(hurt, true));
+    CHECK(due(hurt, std::nullopt, true));
+    // Never seen in that wait (not read yet, a boss met in its fight): the flag decides, as before.
+    CoopBoss::Readiness unseen;
+    CHECK(due(unseen, std::nullopt));
+    CHECK(due(unseen, false));
+}
+
 TEST_CASE("boss: our game is in the intro from its first event in the room to just after it (row 244)") {
     Sync s;
     CHECK_FALSE(s.InIntro(true, 0));  // not in a boss room
