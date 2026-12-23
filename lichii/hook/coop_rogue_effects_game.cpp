@@ -199,6 +199,7 @@ struct Calc {
     // design-trial-momentum-0153: our Link's Momentum, the run it is of (0: none), its log lines' pace.
     CoopRogueMomentum::Momentum momentum;
     std::uint64_t momentum_run = 0;
+    std::uint64_t momentum_last = 0;  // the last run that was not 0
     int momentum_said = 0;
     std::uint64_t momentum_said_ms = 0;
     std::uint64_t momentum_moves = 0;
@@ -775,9 +776,17 @@ void MomentumStep(Calc& c, CoopPuppet::Guest& guest, std::uint64_t main, const r
     const std::uint64_t run = g_momentum_run.load(std::memory_order_acquire);
     if (run != c.momentum_run) {
         c.momentum_run = run;
-        c.momentum.Reset();
-        c.tumbled_ms.reset();
-        CoopRogueEffectsLinkGame::TakeHits();  // (none from before this run)
+        CoopRogueEffectsLinkGame::TakeHits();  // (none from before)
+        if (run == 0) {
+            mo::Feed over;  // (the waves are over: level 0; whether the top was reached stays for the result)
+            over.now_ms = now_ms;
+            over.off = true;
+            c.momentum.Step(over, {});
+        } else if (run != c.momentum_last) {
+            c.momentum_last = run;
+            c.momentum.Reset();
+            c.tumbled_ms.reset();
+        }
     }
     if (run != 0) {
         const CoopRogueEffectsLink::Mods m = CoopRogueEffectsLinkGame::Mods();
