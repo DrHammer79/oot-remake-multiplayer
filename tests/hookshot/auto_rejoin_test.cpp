@@ -456,7 +456,8 @@ TEST_CASE("auto-rejoin: the player's Join after the link kept dropping keeps the
     std::ifstream file(std::filesystem::path(COOP_TEST_SOURCE_DIR) / ".." / "hookshot" / "src" / "coop_pause.cpp", std::ios::binary);
     const std::string pause((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
     CHECK(pause.find("g_join_keeps = keeps_game || g_way_back.Keeps(text);") != std::string::npos);
-    CHECK(pause.find("g_way_back.Looped(") != std::string::npos);
+    // (not while the walk to the title is still on: the file played is the player's own, CoopOwnFile)
+    CHECK(pause.find("g_way_back.Looped(CoopOwnFile::TheHold().Waiting() ? std::string()") != std::string::npos);
     CHECK(pause.find("if (CoopTitle::Up()) g_way_back.Forget();") != std::string::npos);
 }
 
