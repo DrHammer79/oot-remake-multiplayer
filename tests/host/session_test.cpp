@@ -602,6 +602,29 @@ TEST_CASE("session: a long hold of the network lock is kept with its caller's li
   CHECK_FALSE(a.session.take_slow_hold().has_value());
 }
 
+TEST_CASE("session: a slow handler of a message is kept with the message's type, nothing of what is in it") {
+  EnetLife enet;
+  coop::server::EnetServer server(any_port());
+  REQUIRE(server.start());
+  std::vector<Peer*> peers;
+  std::atomic<bool> slow_one{true};
+  SessionSettings as;
+  as.on_event = [&](const net::Event& e, net::Client&) {
+    if (e.kind != net::EventKind::message || !std::holds_alternative<proto::PlayerJoined>(e.message)) return;
+    if (slow_one.exchange(false)) std::this_thread::sleep_for(std::chrono::milliseconds(Session::kSlowHoldMs + 50));
+  };
+  Peer a(server.port(), "Link", as);
+  join(server, peers, a);
+  (void)a.session.take_slow_hold();
+  slow_one = true;
+  Peer b(server.port(), "Zelda", SessionSettings{});
+  join(server, peers, b);
+  REQUIRE(pump(server, peers, [&] { return !slow_one.load(); }));
+  const auto slow = a.session.take_slow_hold();
+  REQUIRE(slow.has_value());
+  CHECK(slow->where == "service: the handlers of event 5 (PLAYER_JOINED)");
+}
+
 // ---- design-progress-loss-0152 phase 3: a count change is added once, over drops and host changes ----
 
 namespace {
