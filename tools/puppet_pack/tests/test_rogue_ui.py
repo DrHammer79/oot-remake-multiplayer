@@ -7,7 +7,7 @@ import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
 
-from puppet_pack import byml, coop_menu as cm, form_swap_ui as fs, msbt, rogue_ui as ru, sarc, ui_pack  # noqa: E402
+from puppet_pack import byml, coop_menu as cm, form_swap_ui as fs, msbt, rogue_ui as ru, sarc, snail_layout, snail_uiedit, ui_pack  # noqa: E402
 from test_ui_pack import make_msbt  # noqa: E402
 from test_pause_menu import _Plain, _Table  # noqa: E402
 from test_form_swap_ui import HOLDER, LANGS, build, files, hidden, rows  # noqa: E402
@@ -127,6 +127,8 @@ class P2LayoutTest(unittest.TestCase):
     def test_bar_place_under_the_icon_row(self):
         # (design-trial-hud-icons-0152) the bar under the buttons' row when it is taller than the line
         self.assertEqual(ru.bar_place(timer(), (1256.0, 155.0), 0.0, 424.0), (0.0, 424.0 - ru.HUD_BAR_GAP - 77.5))
+        # ... by the bar's seen body when it is known, not by its part's mostly empty box
+        self.assertEqual(ru.bar_place(timer(), (1256.0, 155.0), 0.0, 424.0, 12.0), (0.0, 424.0 - 2 * ru.HUD_BAR_GAP - 12.0))
 
     def test_icon_row(self):
         # 1.1.1's Pa_SelectItem_00 (380 x 492 at 0.85) over 1.1.1's level bar (768 wide as seen): exactly as wide as
@@ -376,8 +378,8 @@ class GameFilesTest(unittest.TestCase):
         self.assertEqual([p.name for p in ui_pack.read_layout(hud)[1]], icons + [ru.HUD_BAR])
         status = next(x for nm, x in entries if nm == ru.HUD_BAR_HOST + ".buil")
         record = fs.pane(status, ru.HUD_ICON_TEMPLATE)[2:]
-        n_want, _, places, more, bottom = ru.icon_row(hud, record, 0.85, ru.bar_seen_width(
-            next(x for nm, x in entries if nm == ru.HUD_BAR_LAYOUT + ".buil")))
+        n_want, _, places, more, bottom = ru.icon_row(hud, record, 0.85, ru.bar_seen(
+            next(x for nm, x in entries if nm == ru.HUD_BAR_LAYOUT + ".buil"))[0])
         self.assertEqual(n, n_want)
         for name, want in zip(icons, places):
             self.assertTrue(hidden(hud, name), name)
@@ -395,8 +397,13 @@ class GameFilesTest(unittest.TestCase):
         gauge = next(x for n, x in entries if n == ru.HUD_BAR_LAYOUT + ".buil")
         body_x = ru.bar_body_x(gauge)
         self.assertAlmostEqual(body_x, 198.0, places=3)   # (1.1.1: W_GaugeSh_00 -218 .. 614 from the part's origin)
-        for got, want in zip(fs.origin(hud, ru.HUD_BAR), ru.bar_place(hud, bar_size, body_x, bottom)):
+        for got, want in zip(fs.origin(hud, ru.HUD_BAR), ru.bar_place(hud, bar_size, body_x, bottom, ru.bar_seen(gauge)[1])):
             self.assertAlmostEqual(got, want, places=3)   # (float32 in the file)
+        # the bar as seen clear of the pick screen's heading (fix-trial-images-0152: it ran through "Reroll")
+        pick = next(x for nm, x in entries if nm == ru.SCREEN + ".buil")
+        heading = fs.origin(pick, ru.LINE_NAME % 0)[1] + fs.pane(pick, ru.LINE_NAME % 0)[3] / 2
+        r = snail_uiedit.pane_rects(snail_layout.Layout(bytes(gauge)), hidden=True)[ru.HUD_BAR_SEEN]
+        self.assertGreater(fs.origin(hud, ru.HUD_BAR)[1] + r[1], heading)
         # the gauge's body exactly centred on the HUD frame (x 0) in the built layout
         self.assertAlmostEqual(fs.origin(hud, ru.HUD_BAR)[0] + body_x, ru.hud_places(hud)[-1][0], places=3)
         ui_pack.check_own_parts(entries, entries, fs.COMMON_ARCHIVE)
