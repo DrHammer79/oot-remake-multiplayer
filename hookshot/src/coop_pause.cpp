@@ -192,6 +192,7 @@ bool g_join_saved = false;
 CoopAutoRejoin::JoinDecision g_after_join;   // (what the join does once in, when the race mode is told)
 std::uint32_t g_join_epoch = 0;              // (CoopRaceMode::Epoch at the Join)
 bool g_title_ask_ours = false;               // (the drive to the title now was asked by AfterJoin: DropJoinTrip)
+bool g_leave_trip = false;                   // (... by a guest's own Leave or the Title screen row: StepLeaveTrip)
 bool g_title_since = false;                  // (the title was up since this game was last in a session: KeepsGame)
 // design-join-in-game-save-first-0153: the player's own Join with their own file loaded, parked until their game is saved
 // (SaveFirstStep); nothing of the join has started yet.
@@ -442,6 +443,12 @@ void DropJoinTrip(bool joined, const char* why) {
     g_title_ask_ours = false;
 }
 
+// A guest's own Leave walks to the title now: the file played is the friend's save, and not in race mode (each plays
+// their own save there).
+bool LeaveWalks() {
+    return g_doing != "hosting" && CoopSave::PlaysCoopSave() && !CoopRaceMode::InForce();
+}
+
 // The game saves into the player's own folder now: not a friend's save's, not a Trial run's.
 bool OwnSaveFolder() {
     const std::string dir = CoopSave::FolderNow();
@@ -536,6 +543,8 @@ CoopPauseMenu::Session SessionNow() {
     s.save_first = CoopAutoRejoin::BeforeJoined(true, false, CoopSave::OnTitle(), OwnSaveFolder(), false) ==
                    CoopAutoRejoin::BeforeJoin::save_first;
     s.rejoin_keeps = KeepsGameNow(false, g_menu.rejoin_code());
+    s.leave_to_title = LeaveWalks();
+    s.title_row = CoopSave::PlaysCoopSave() && !CoopPauseTab::GoingToTitle();
     // (design-steam-relay-0144 phase 2: Join a game's Steam friends row; the program and the switch do not change
     // while the game runs)
     // steam-opt-in-0151: the program is looked for once; whether it may run is the player's Use Steam answer, now
@@ -800,7 +809,8 @@ std::string ShareCode(const HosCoopStatus& st, bool copied, bool steam) {
 // What follows from co-op's state, whether the tab is shown or not: the code to give friends on the clipboard once
 // there is one (ShareCode; a guest's answer code too), the message logged, a connected join remembered and the host's
 // save loaded.
-void Leave();                          // (below)
+void Leave(bool to_title = false);      // (below)
+void StepLeaveTrip();                  // (below)
 void SetEndNote(std::vector<std::string> lines);   // (below)
 void SaySaveInChat();                  // (below)
 void SayOnPage(const char* otherwise);   // (below)
@@ -898,6 +908,7 @@ void Follow(const HosCoopStatus& st) {
     }
     StepAfterJoin(st.state == HOS_COOP_CONNECTED && Lobby().connected);
     DropJoinTrip(g_doing == "joined", "the join's session is over");
+    StepLeaveTrip();
     const std::uint64_t now = NowMs();
     SaveFirstStep(now);
     // Games on this network (coop_lan.h): a hosting game says it is there (its name, port, players, room; never the
@@ -1547,7 +1558,42 @@ void SaySaveInChat() {
     CoopHook::EndNotice(CoopPauseTab::kStillInCoopSave);
 }
 
-void Leave() {
+// A guest's own Leave (or the Title screen row after an end they did not ask for): the game walks to the title as a
+// join's trip does, where this game is back on its own saves (CoopSave's HomeFrame). Nothing is saved first: this play
+// is in the co-op folder and is not kept either way. g_mutex.
+void WalkToTitle() {
+    LOG_INFO(Core, "coop: multiplayer tab: left the friend's save: to the title for this game's own saves");
+    CoopTitle::StopSaveWait();   // (no save of that session loads by itself there)
+    g_leave_trip = true;
+    CoopPauseTab::ToTitle("a guest left (their own saves are there)");
+    RefreshSession(true);
+    g_menu.SetNote({CoopPauseTab::kLeftToTitle});
+    CoopHook::EndNotice(CoopPauseTab::kLeftToTitle);
+}
+
+void StepLeaveTrip() {
+    const bool title = CoopSave::OnTitle() || CoopPauseTab::LastToTitleEnd() == CoopPauseTab::ToTitleEnd::arrived;
+    switch (CoopAutoRejoin::LeaveTripStep(g_leave_trip, CoopPauseTab::GoingToTitle(), title, g_doing == "joined",
+                                          g_doing == "hosting")) {
+    case CoopAutoRejoin::LeaveTrip::keep: return;
+    case CoopAutoRejoin::LeaveTrip::clear: g_leave_trip = false; return;
+    case CoopAutoRejoin::LeaveTrip::cancel:
+        g_leave_trip = false;
+        CoopPauseTab::CancelToTitle("this game hosts now");
+        return;
+    case CoopAutoRejoin::LeaveTrip::not_there:   // (still in the friend's save: said, and the Title screen row is there)
+        g_leave_trip = false;
+        LOG_INFO(Core, "coop: multiplayer tab: the walk to the title after a Leave did not get there");
+        RefreshSession(true);
+        SetEndNote({"Co-op stopped. You play on alone."});
+        SaySaveInChat();
+        return;
+    }
+}
+
+// `to_title`: the player's own Leave as a guest in the friend's save (LeaveWalks). An end they did not ask for never
+// walks: the note says where they are, with the Title screen row.
+void Leave(bool to_title) {
     Fresh();
     g_unsaved.reset();
     if (g_save_first) {   // (a join that waits for its save: nothing of it has started)
@@ -1568,6 +1614,7 @@ void Leave() {
     DropJoinTrip(false, "the join's session is over");
     g_lan_lines.clear();
     g_answer_note.clear();
+    if (to_title) return WalkToTitle();
     RefreshSession(true);
     SetEndNote({"Co-op stopped. You play on alone."});
     SaySaveInChat();
@@ -2114,7 +2161,10 @@ void Act(const Request& r) {
             g_save_done = false;
         }
         break;
-    case Request::Kind::kLeave: Leave(); break;
+    case Request::Kind::kLeave: Leave(LeaveWalks()); break;
+    case Request::Kind::kToTitle:
+        if (CoopSave::PlaysCoopSave()) Leave(true);   // (what is left of that session's tries goes too)
+        break;
     case Request::Kind::kSave: Save(); break;
     case Request::Kind::kLook: {
         Save();
@@ -3780,9 +3830,11 @@ void LeaveNow() {
         FreshMain();
         LOG_INFO(Core, "coop: multiplayer tab: leaving the session the game started with (the launcher's): co-op "
                        "stops here, the server and the other players go on");
+        const bool to_title = LeaveWalks();
         EndLauncher("the player left");   // (its client goes; coop.ini's server line too: the next start by hand is solo)
         g_player_left = true;
         g_doing.clear();
+        if (to_title) return WalkToTitle();
         RefreshSession(true);
         SetEndNote({"Co-op stopped. You play on alone.", "Host or Join to play together again."});
         SaySaveInChat();
