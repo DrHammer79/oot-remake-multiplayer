@@ -227,12 +227,16 @@ fi
 # --- the menu entry -----------------------------------------------------------------------------
 # A menu entry once (Steam Deck: Steam's "Add a Non-Steam Game" lists it), for this kit. $1: its icon.
 kit_menu_entry() {
-    local apps entry q
+    local apps entry q pre
     apps=${XDG_DATA_HOME:-$HOME/.local/share}/applications
+    # SQUADALA_LAUNCH_PREFIX: what starts an entry's command inside the Nix flake's environment, as Exec= takes it
+    # (flake.nix sets it; empty everywhere else)
+    pre=${SQUADALA_LAUNCH_PREFIX:+$SQUADALA_LAUNCH_PREFIX }
     entry=$apps/oot-coop.desktop
-    # (written again when it starts another kit or still has its name up to v0.11.3, "OoT Co-op")
+    # (written again when it starts another kit, still has its name up to v0.11.3, "OoT Co-op", or lacks the prefix)
     if [[ -d $(dirname "$apps") && -z ${OOT_COOP_NO_SHORTCUT-} ]] &&
-        { ! grep -qF -- "$KIT_TOP/start-squadala.sh" "$entry" 2>/dev/null || grep -qx 'Name=OoT Co-op' "$entry" 2>/dev/null; }; then
+        { ! grep -qF -- "$KIT_TOP/start-squadala.sh" "$entry" 2>/dev/null || grep -qx 'Name=OoT Co-op' "$entry" 2>/dev/null ||
+            { [[ -n $pre ]] && ! grep -qF -- "Exec=$pre" "$entry" 2>/dev/null; }; }; then
         mkdir -p "$apps"
         # (the desktop entry spec: inside "...", \ " ` $ are escaped with a backslash)
         q=${KIT_TOP//\\/\\\\}; q=${q//\"/\\\"}; q=${q//\`/\\\`}; q=${q//\$/\\\$}
@@ -241,7 +245,7 @@ kit_menu_entry() {
             echo 'Type=Application'
             echo 'Name=Squadala'
             echo 'Comment=Ocarina of Time co-op on Longshot: host or join in the game'
-            echo "Exec=bash \"$q/start-squadala.sh\""
+            echo "Exec=${pre}bash \"$q/start-squadala.sh\""
             echo "Path=$KIT_TOP"
             [[ -f $1 ]] && echo "Icon=$1"
             echo "StartupWMClass=squadala"
@@ -253,7 +257,8 @@ kit_menu_entry() {
     # The local co-op entry (design-linux-local-coop phase 3): its setup questions as dialogs, then a game per player.
     entry=$apps/oot-coop-local.desktop
     if [[ -f $KIT_TOP/start-squadala-local-coop.sh && -d $(dirname "$apps") && -z ${OOT_COOP_NO_SHORTCUT-} ]] &&
-        ! grep -qF -- "$KIT_TOP/start-squadala-local-coop.sh" "$entry" 2>/dev/null; then
+        { ! grep -qF -- "$KIT_TOP/start-squadala-local-coop.sh" "$entry" 2>/dev/null ||
+            { [[ -n $pre ]] && ! grep -qF -- "Exec=$pre" "$entry" 2>/dev/null; }; }; then
         mkdir -p "$apps"
         q=${KIT_TOP//\\/\\\\}; q=${q//\"/\\\"}; q=${q//\`/\\\`}; q=${q//\$/\\\$}
         {
@@ -261,7 +266,7 @@ kit_menu_entry() {
             echo 'Type=Application'
             echo 'Name=Squadala Local Co-op'
             echo 'Comment=Ocarina of Time co-op on one PC: a game window and a controller per player'
-            echo "Exec=sh \"$q/start-squadala-local-coop.sh\""
+            echo "Exec=${pre}sh \"$q/start-squadala-local-coop.sh\""
             echo "Path=$KIT_TOP"
             [[ -f $1 ]] && echo "Icon=$1"
             echo "StartupWMClass=squadala"
