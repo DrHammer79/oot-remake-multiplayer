@@ -1073,7 +1073,7 @@ public:
             c.x[1] = *kind;
             return c;
         });
-        AddLifeGaugeCaller();  // row 238: the HUD's hearts and magic show what co-op wrote (coop_life_gauge.h)
+        UseLifeGaugeCaller(base_);  // row 238: the HUD's hearts and magic show what co-op wrote (coop_life_gauge.h)
         if (live_events_) {
             {
                 // G1: the events this requester asks for (a held live event, a shared scene joined)
@@ -3737,7 +3737,14 @@ private:
     // update half (the HUD again, the hearts step, the magic step) until it ends (CoopLifeGauge::Runner). Logs the heart
     // gauge's own max and the magic gauge's state byte and timer at the start and at the end; writes neither.
     // LICHII_COOP_LIFE_GAUGE=0 turns it off.
-    void AddLifeGaugeCaller() {
+public:
+    // Registered once a game run (the callers' list only grows), by the session or by a frame with none (Enemy
+    // forms: the form's hearts).
+    static inline std::atomic<u64> gauge_base_{0};
+    static void UseLifeGaugeCaller(u64 base) {
+        if (base != 0) gauge_base_.store(base);
+        static std::atomic<bool> registered{false};
+        if (registered.exchange(true)) return;
         if (EnvString("LICHII_COOP_LIFE_GAUGE") == "0") {
             LOG_INFO(Core, "coop: life gauge refresh off (LICHII_COOP_LIFE_GAUGE=0)");
             return;
@@ -3753,9 +3760,10 @@ private:
             CoopLifeGauge::FormGaugeSteps form_steps;  // design-fix-496 G2 + owner8: refreshes asked for a stuck gauge
             int magic_asks = 0;            // owner5b U5: refreshes asked with the magic half (a co-op MP / MPMax write)
         };
-        CoopSvc::AddCaller(CoopCallerOrders::kLifeGauge, [this, s = Step{}](CoopPuppet::Guest& guest, bool after_call,
+        CoopSvc::AddCaller(CoopCallerOrders::kLifeGauge, [s = Step{}](CoopPuppet::Guest& guest, bool after_call,
                                                                               std::uint64_t result, std::uint64_t) mutable
                                                              -> std::optional<CoopPuppet::Call> {
+            const u64 base = gauge_base_.load();
             namespace lg = CoopLifeGauge::addr;
             using Call = CoopLifeGauge::Runner::Call;
             using Event = CoopLifeGauge::Runner::Event;
@@ -3837,10 +3845,10 @@ private:
             bool form_find_back = false;
             if (!after_call) {
                 const bool idle = r.Idle();
-                const bool due = base_ != 0 && CoopLifeGauge::TheRefresher().Due(SteadyMs());
+                const bool due = base != 0 && CoopLifeGauge::TheRefresher().Due(SteadyMs());
                 // owner5b U5: the magic gauge's half only for a co-op write of MP / MPMax (coop_life_gauge.h)
                 const std::uint32_t magic_why = due ? CoopLifeGauge::TheRefresher().DueMagic() : 0u;
-                next = r.Frame(due, base_ != 0 && CoopLifeGauge::TheRefresher().InPlay(), magic_why != 0);
+                next = r.Frame(due, base != 0 && CoopLifeGauge::TheRefresher().InPlay(), magic_why != 0);
                 if (magic_why != 0) {
                     ++s.magic_asks;
                     LOG_INFO(Core, "coop: life gauge: magic start asked ({} written by co-op; {} so far)",
@@ -3851,7 +3859,7 @@ private:
                 }
                 if (idle) s.max_before = -1;
                 s.form_find = false;
-                if (next == Call::kNone && base_ != 0 && CoopLifeGauge::TheRefresher().InPlay() &&
+                if (next == Call::kNone && base != 0 && CoopLifeGauge::TheRefresher().InPlay() &&
                     (CoopLifeGauge::TheFormGauge().Pair() || CoopLifeGauge::TheFormGauge().EndPending() ||
                      s.form_steps.Watching())) {
                     s.form_find = true;  // the Runner has nothing this frame: FormGauge's own lookup
@@ -3876,7 +3884,7 @@ private:
             }
             if (form_find_back) return std::nullopt;
             std::uint64_t registry = 0;
-            if (next == Call::kFind && (registry = u64_at(u64_at(base_ + lg::kHudRegistry))) == 0) {
+            if (next == Call::kFind && (registry = u64_at(u64_at(base + lg::kHudRegistry))) == 0) {
                 if (s.form_find) {
                     s.form_find = false;  // no HUD registry now (a load): no lookup
                     return std::nullopt;
@@ -3928,24 +3936,24 @@ private:
             CoopPuppet::Call c;
             switch (next) {
             case Call::kFind:
-                c.function = base_ + lg::kFindByHash;
+                c.function = base + lg::kFindByHash;
                 c.x[0] = registry;
                 c.x[1] = lg::kHudHash;
                 break;
             case Call::kHeartsStart:
-                c.function = base_ + lg::kHeartsRefresh;
+                c.function = base + lg::kHeartsRefresh;
                 c.x[0] = r.Hearts();
                 break;
             case Call::kMagicStart:
-                c.function = base_ + lg::kMagicRefresh;
+                c.function = base + lg::kMagicRefresh;
                 c.x[0] = r.Magic();
                 break;
             case Call::kHeartsStep:
-                c.function = base_ + lg::kHeartsStep;
+                c.function = base + lg::kHeartsStep;
                 c.x[0] = r.Hearts();
                 break;
             case Call::kMagicStep:
-                c.function = base_ + lg::kMagicStep;
+                c.function = base + lg::kMagicStep;
                 c.x[0] = r.Magic();
                 break;
             case Call::kNone: return std::nullopt;
@@ -3953,6 +3961,7 @@ private:
             return c;
         });
     }
+private:
 
     std::optional<std::optional<std::uint32_t>> TakeColor() {
         std::lock_guard lock(color_mutex_);
@@ -6462,6 +6471,48 @@ void RogueSoloFrame(Core::System& system, u64 base, EmulatorMemory& memory,
     }
 }
 
+// Enemy forms with no session (docs/enemy-forms.md "Solo and in a session alike"): the parts Coop::Frame calls for
+// our own form, in its order. Only while forms are on, and until a form turned off has been cleared (LocalFrameOff's
+// gate). The others' form copies and the form's sent place are a session's alone.
+void SoloFormsFrame(u64 base, EmulatorMemory& memory, const std::optional<coop::host::PlayerReading>& reading) {
+    Coop::UseLifeGaugeCaller(base);  // the form's hearts on the HUD
+    const std::optional<std::string> scene = reading ? reading->scene : std::nullopt;
+    const u64 main = reading ? base : 0;
+    const bool event = reading && reading->event_running.value_or(false);
+    const bool menu = reading && reading->in_menu.value_or(false);
+    const std::optional<bool> adult = reading && reading->age
+                                          ? std::optional<bool>(*reading->age == coop::protocol::Age::adult)
+                                          : std::nullopt;
+    const std::uint64_t now = SteadyMs();
+    CoopObjects::SetLocalEvent(event, reading && coop::host::our_link_in_event(event, reading->event_whose));
+    std::vector<std::string_view> kinds;
+    for (const auto& form : CoopEnemyForms::kForms) {
+        kinds.push_back(form.enemy);
+    }
+    if (!reading) CoopEnemyFormsUnlock::Loading();  // (a load: the next counter read is a baseline)
+    for (const auto& line : CoopEnemyFormsUnlock::Frame(
+             CoopEnemyFormsGame::SwitchOn(), reading.has_value(), kinds,
+             [&memory](std::uint32_t h) -> std::optional<std::int32_t> {
+                 return coop::host::GameFlags(memory).get_int(h);
+             },
+             [&memory](std::uint32_t h, std::int32_t v) { return coop::host::GameFlags::set_int(memory, h, v); }, now,
+             CoopEnemyFormsGame::AllUnlocked())) {
+        LOG_INFO(Core, "coop: enemy form: {}", line);
+    }
+    if (const auto line = CoopEnemyFormsUnlock::TakeBaselineLine()) {
+        LOG_INFO(Core, "coop: enemy form: {}", *line);
+    }
+    for (const auto& line : CoopFormUnlockNotice::Frame(
+             CoopEnemyFormsUnlock::TakeNewlyEarned(), CoopSave::OnTitle(),
+             reading && !event && !menu && !CoopEnemyFormsGame::StripOpen(), adult, now)) {
+        LOG_INFO(Core, "coop: enemy form: {}", line);
+    }
+    CoopEnemyFormsGame::Frame(main, scene, event, menu, adult, now,
+                              reading && reading->equipment ? reading->equipment->armor : std::nullopt);
+    // The copy director makes the form's body: told the scene and our Link here (no session, no object walk).
+    CoopSpawn::SoloTell(scene, coop::host::PlayerReader(memory).find_player_actor().value_or(0));
+}
+
 // rca-trial-no-enemies-0144: a solo frame with no run (none of the run's parts): nobody tells the copy director our
 // Link now, so a 0 told at the run's last load (or a session's last frame with no scene) does not shut its creates
 // for good (solo enemy forms after a run). Two atomic stores, no game read or write.
@@ -6600,6 +6651,17 @@ void LocalFrameOff(Core::System& system, bool writes) {
         RogueSoloFrame(system, base, memory, reading);
     } else {
         RogueSoloIdle();
+    }
+    // forms-solo-0153: Enemy forms with no session. Turned off: a few seconds more, for a form on to be cleared.
+    static u64 forms_until = 0;  // 0: not on lately
+    if (CoopEnemyFormsGame::SwitchOn() || forms_until != 0) {
+        constexpr u64 kAfterMs = 5000;
+        const u64 now = SteadyMs();
+        if (CoopEnemyFormsGame::SwitchOn()) forms_until = now + kAfterMs;
+        else if (now >= forms_until) forms_until = 0;
+        auto reading = full ? full : reader.read();
+        if (reading) reading->event_whose = solo_whose;
+        SoloFormsFrame(base, memory, reading);
     }
     if (!step.Publish(CoopLocalGame::HasSeats())) return;
     if (!full) full = reader.read();   // seats came in this frame's step

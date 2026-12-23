@@ -2927,6 +2927,35 @@ TEST_CASE("hookshot: rca-trial-no-enemies-0144: a Trial run played alone runs it
     CHECK(objects.substr(busy, objects.find("\n}\n", busy) - busy).find("Instance()") == std::string::npos);
 }
 
+TEST_CASE("hookshot: forms-solo-0153: Enemy forms run with no session") {
+    // docs/enemy-forms.md: "Solo and in a session alike". The forms' frame steps were only called by the session's
+    // frame, so with no server set nothing made the form, counted the unlocks or filled the form's hearts.
+    const std::string hook = ReadFile(kRepo / "lichii" / "hook" / "coop_hook.cpp");
+    const auto body = [&](const char* head) {
+        const auto at = hook.find(head);
+        REQUIRE(at != std::string::npos);
+        return hook.substr(at, hook.find("\n}\n", at) - at);
+    };
+    const std::string solo = body("void LocalFrameOff(Core::System& system, bool writes) {");
+    const auto gate = solo.find("if (CoopEnemyFormsGame::SwitchOn() || forms_until != 0) {");
+    REQUIRE(gate != std::string::npos);
+    const auto call = solo.find("SoloFormsFrame(base, memory, reading);", gate);
+    REQUIRE(call != std::string::npos);
+    CHECK(gate > solo.find("if (!writes) {"));  // (a code mod's read-only frame: never)
+    CHECK(call < solo.find("if (!step.Publish(CoopLocalGame::HasSeats())) return;"));
+    const std::string parts = body("void SoloFormsFrame(u64 base, EmulatorMemory& memory,");
+    for (const char* part : {"Coop::UseLifeGaugeCaller(base);", "CoopEnemyFormsUnlock::Frame(",
+                             "CoopFormUnlockNotice::Frame(", "CoopEnemyFormsGame::Frame(", "CoopSpawn::SoloTell("}) {
+        CAPTURE(part);
+        CHECK(parts.find(part) != std::string::npos);
+    }
+    // The heart gauge's caller: registered once a game run, whoever asks first (the callers' list only grows).
+    const auto gauge = hook.find("static void UseLifeGaugeCaller(u64 base) {");
+    REQUIRE(gauge != std::string::npos);
+    CHECK(hook.find("if (registered.exchange(true)) return;", gauge) <
+          hook.find("CoopCallerOrders::kLifeGauge", gauge));
+}
+
 TEST_CASE("hookshot: chat-box-340 (B #185): the unread notice counts only the lines H shows again") {
     const std::string module = ReadFile(kRepo / "hookshot" / "src" / "coop_hookshot.cpp");
     CHECK(module.find("const std::size_t shown = std::min<std::size_t>(g_native.missed, kReplay);") != std::string::npos);
