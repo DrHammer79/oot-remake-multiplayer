@@ -127,6 +127,19 @@ TEST_CASE("rogue spawn: learned points every 2.5 m, the newest 64, this scene on
     CHECK(spots.Learned() == 0);
 }
 
+TEST_CASE("rogue spawn: a place that is no number of this world is no floor (fix-trial-powers-0152)") {
+    CoopRogueSpawn::Spots spots;
+    const Point wild{-0.6f, 2.47276541e20f, 0.0f};   // (the owner's shrine: "at -0.6 247276541096497250304.0 0.0")
+    spots.Learn("BarinadeStage", wild);
+    CHECK_FALSE(spots.Watch("BarinadeStage", 1, wild, 1000));
+    CHECK_FALSE(spots.Watch("BarinadeStage", 1, wild, 9000));
+    CHECK_FALSE(spots.Watch("BarinadeStage", 2, Point{std::nanf(""), 0.0f, 1.0f}, 1000));
+    CHECK_FALSE(spots.Watch("BarinadeStage", 2, Point{std::nanf(""), 0.0f, 1.0f}, 9000));
+    CHECK(spots.Learned() == 0);
+    spots.Learn("BarinadeStage", Point{42.4f, 102.0f, -98.1f});
+    CHECK(spots.Learned() == 1);
+}
+
 TEST_CASE("rogue spawn: a body that stands at 0 0 0 is not placed yet, and no floor is learned there") {
     rs::Spots spots;
     spots.Learn("BarinadeStage", {0, 0, 0});  // our Link while the arena loads
