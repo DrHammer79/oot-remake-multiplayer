@@ -1106,6 +1106,31 @@ NoStart CanStart(const StartWorld& w) {
     return NoStart::none;
 }
 
+NoStart NextFormRefused(bool form_on, bool possession, const StartWorld& next) {
+    return form_on && !possession ? CanStart(next) : NoStart::none;
+}
+
+std::string_view NoStartSays(NoStart n) {
+    switch (n) {
+    case NoStart::none:
+    case NoStart::pack_held: return {};
+    case NoStart::switch_off: return "Enemy forms are turned off.";
+    case NoStart::not_in_pack: return "This form is not in your installed puppet pack.";
+    case NoStart::not_killed: return "Defeat more of this enemy to unlock its form.";
+    case NoStart::event:
+    case NoStart::menu:
+    case NoStart::in_air: return "You can't change form right now.";
+    case NoStart::adult: return "Only child Link can take this form.";
+    case NoStart::dead: return "You can't change form with no hearts left.";
+    case NoStart::carrying: return "You can't change form while you hold something.";
+    case NoStart::carried: return "You can't change form while another player carries you.";
+    case NoStart::held: return "You can't change form while an enemy holds you.";
+    case NoStart::stunned: return "You can't change form while you are stunned.";
+    case NoStart::downed: return "You can't change form while you are down.";
+    }
+    return {};
+}
+
 std::string_view NoStartName(NoStart n) {
     switch (n) {
     case NoStart::none: return "none";
