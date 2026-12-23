@@ -44,9 +44,10 @@ inline constexpr const char* kGaveUpSays =
     "The connection was lost and could not be made again. Co-op stopped: choose Join again to retry.";
 inline constexpr const char* kLinkLostHeader = "Connection lost";
 // fix-left-guest-save-words-0153: the last line of every "co-op stopped" note while the game plays on in the co-op
-// folder (CoopSave::PlaysCoopSave), and once in the chat: the title does not offer that folder, the next join empties it.
+// folder (CoopSave::PlaysCoopSave), and once in the chat: the title does not offer that folder (the next join
+// keeps a copy of it for that game's host, never for the own Load list: CoopSave's KeepGroupLocked).
 inline constexpr const char* kStillInCoopSave =
-    "You are still in your friend's save. For your own saves go to the title screen: what you play here is not kept.";
+    "You are still in your friend's save. For your own saves go to the title screen: what you play here is not in them.";
 // guest-leave-to-title-0153: the note and the chat line of a guest's own Leave, which walks to the title by itself.
 inline constexpr const char* kLeftToTitle = "Co-op stopped. Back to the title screen and your own saves.";
 
