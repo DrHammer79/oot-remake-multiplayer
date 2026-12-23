@@ -40,6 +40,7 @@ inline constexpr std::uint64_t kSoloMs = 30000, kSessionMs = 15000, kGapMs = 500
 // and the fight is over for him, only the cards changed: a double tap of X, or an A right behind it.
 inline constexpr std::uint64_t kGuardMs = 600, kRerollGuardMs = 300;
 inline constexpr int kRerolls = 2;   // per run per player (design 4.0)
+inline constexpr int kMostRerolls = 4;   // with every bonus (design-trial-six-merge-0153: a feat's 1, others' later)
 inline constexpr std::uint64_t kPadA = 1ull << 0, kPadB = 1ull << 1, kPadX = 1ull << 2, kPadLeft = 1ull << 12, kPadRight = 1ull << 14,
                                kPadStickLeft = 1ull << 16, kPadStickRight = 1ull << 18;
 inline constexpr int kSlots = CoopRogueLevel::kOffers;
@@ -96,10 +97,17 @@ public:
     std::size_t Waiting() const { return queue_.size() - (open_ ? 1 : 0); }
     int Cursor() const { return cursor_; }
     int RerollsLeft() const { return rerolls_left_; }
+    int Most() const { return most_; }   // the rerolls this run gives me
+    // design-trial-feats-0153: kRerolls and my bonuses, as the run begins for me; the ones used stay used.
+    void SetMost(int most) {
+        const int used = most_ - rerolls_left_;
+        most_ = std::clamp(most, 0, kMostRerolls);
+        rerolls_left_ = std::max(most_ - used, 0);
+    }
     bool Holding() const { return held_after_ != 0; }   // (a button down as the page went not let go yet)
     int OpenLevel() const { return open_ ? queue_.front().level : 0; }
 
-    // The reroll X asked for the open pick, once: the run's reroll count so far (1..kRerolls, the seed's reroll).
+    // The reroll X asked for the open pick, once: the run's reroll count so far (1..Most(), the seed's reroll).
     std::optional<std::uint32_t> TakeReroll() {
         if (!open_ || reroll_asked_ == 0) return std::nullopt;
         return std::exchange(reroll_asked_, 0u);
@@ -169,7 +177,7 @@ public:
             chosen = Close(now_ms, kNone, false, true);
         } else if ((acts & kPadX) != 0 && rerolls_left_ > 0 && reroll_asked_ == 0) {
             --rerolls_left_;
-            reroll_asked_ = static_cast<std::uint32_t>(kRerolls - rerolls_left_);
+            reroll_asked_ = static_cast<std::uint32_t>(most_ - rerolls_left_);
         }
         return 0;
     }
@@ -203,15 +211,15 @@ public:
         return Close(now_ms, CoopRogueLevel::AutoPick(queue_.front().offers), true);
     }
 
-    // A rejoin with my picks kept: the run's rerolls I had left (after Clear).
-    void KeepRerolls(int left) { rerolls_left_ = std::clamp(left, 0, kRerolls); }
+    // A rejoin with my picks kept: the run's rerolls I had left (after Clear and SetMost).
+    void KeepRerolls(int left) { rerolls_left_ = std::clamp(left, 0, most_); }
 
     // Ends everything at once (run end, a new run, dev close): nothing chosen; the run's rerolls back to kRerolls.
     void Clear() {
         queue_.clear();
         EndPage();
         cursor_ = 0;
-        rerolls_left_ = kRerolls;
+        rerolls_left_ = most_ = kRerolls;
         reroll_asked_ = 0;
     }
 
@@ -251,6 +259,7 @@ private:
     std::deque<Pick> queue_;
     bool open_ = false;
     int cursor_ = 0;
+    int most_ = kRerolls;
     int rerolls_left_ = kRerolls;
     std::uint32_t reroll_asked_ = 0;
     std::uint64_t deadline_ms_ = 0, next_open_ms_ = 0, last_step_ms_ = 0;

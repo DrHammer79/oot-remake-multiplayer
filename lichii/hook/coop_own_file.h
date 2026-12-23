@@ -12,7 +12,8 @@
 //  - the client neither sends nor takes the live world (coop::protocol::own_file_private);
 //  - the hook's world parts run as with no session (as in race mode).
 // Over at the title, in race mode (own saves on purpose, nothing is shared) and when this game hosts. A link lost on
-// the way does not end it: a rejoin that keeps the game still plays that file. No join, no session: always off.
+// the way does not end it: that file is still played, so the rejoin is a new join and goes to the title
+// (CoopAutoRejoin::KeepsGame). No join, no session: always off.
 #pragma once
 
 #include <atomic>

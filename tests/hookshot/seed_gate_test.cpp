@@ -151,6 +151,47 @@ TEST_CASE("seed gate: a short name stays whole, a long one is cut with an ellips
     CHECK(cut.lines[0].size() == CoopSeedGate::kLineBytes);
 }
 
+TEST_CASE("enemy gate: other enemy files: told on a page with Back only, whatever the host plays") {
+    for (const bool seeded : {false, true}) {
+        CAPTURE(seeded);
+        const auto world = seeded ? HostWorld({Seed("randomizer-ab12")}, {R("on", "1"), R("seed", "AB12")},
+                                              WorldMismatch::enemies)
+                                  : HostWorld({}, {}, WorldMismatch::enemies);
+        // (a hand-put folder is no part of it)
+        const auto o = Plan(world, {}, "v0.12.0", {"OOTRR-AB12"});
+        CHECK(o.action == Action::kEnemiesDiffer);
+        CHECK(o.yes.empty());
+        CHECK(o.title == "Saria plays with other enemy files");
+        CHECK(o.lines == std::vector<std::string>{"Your enemy files differ from the host's.",
+                                                  "Update to the host's Squadala version,",
+                                                  "(v0.12.0), then join again.", ""});
+        CHECK(CoopSeedGate::YesValue(o.action).empty());
+        CHECK(CoopSeedGate::AskHelp(o.action).empty());
+    }
+    auto world = HostWorld({}, {}, WorldMismatch::enemies);
+    world.host_release.clear();
+    CHECK(Plan(world, {}, "").lines[2] == "then join again.");
+    world.host_release = std::string(64, 'r');
+    const auto lines = Plan(world, {}, "").lines;
+    for (const std::string& l : lines) CHECK(l.size() <= CoopSeedGate::kLineBytes);
+    CHECK(lines[2].ends_with("...), then join again."));
+
+    // The log's line: both games' files and which hash differs.
+    EnemyFiles a;
+    a.built.fill(0xa1);
+    EnemyFiles b = a;
+    CHECK(CoopSeedGate::EnemyDiff(a, std::nullopt) ==
+          "the host's: built a1a1a1a1a1a1a1a1, extra none; this game's: none; this game has none");
+    CHECK(CoopSeedGate::EnemyDiff(std::nullopt, a).ends_with("; the host has none"));
+    b.extra.fill(0xb2);
+    b.bits = EnemyFiles::kExtra | EnemyFiles::kEnhanced;
+    CHECK(CoopSeedGate::EnemyDiff(a, b).ends_with("extra b2b2b2b2b2b2b2b2, enhanced; the extra folder differs"));
+    b.built[0] = 0;
+    CHECK(CoopSeedGate::EnemyDiff(a, b).ends_with("; both hashes differ"));
+    b.extra = a.extra;
+    CHECK(CoopSeedGate::EnemyDiff(a, b).ends_with("; the built files differ"));
+}
+
 TEST_CASE("seed gate: every page's line fits a title button, a long name and seed too") {
     const std::string name = "\xe4\xbd\xa0\xe5\xa5\xbd\xe4\xbd\xa0\xe5\xa5\xbd\xe4\xbd\xa0\xe5\xa5\xbd\xe4\xbd\xa0\xe5\xa5\xbd"
                              "LongNameLong";   // (8 three-byte letters and 8 more: 16 letters, 32 bytes)

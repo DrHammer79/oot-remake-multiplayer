@@ -68,6 +68,7 @@
 #include "coop_rogue_director.h"
 #include "coop_rogue_effects_game.h"
 #include "coop_rogue_elite.h"
+#include "coop_rogue_feats.h"
 #include "coop_rogue_feats_game.h"
 #include "coop_rogue_kit.h"
 #include "coop_rogue_module.h"
@@ -636,7 +637,7 @@ std::optional<std::int32_t> CoopObjects::OurLinkLife() { return 12; }
 bool CoopRogueEffectsGame::LinkFell(std::uint32_t) { return g_game != nullptr && g_game->fell; }
 bool CoopObjects::AskRoguePullBack() { return false; }
 bool CoopPauseTab::GameMenuUp() noexcept { return g_game->menu; }
-void CoopPauseTab::ToTitle() noexcept {
+void CoopPauseTab::ToTitle(const char*) noexcept {
     ++g_game->title_asks;
     if (g_game->refuse > 0) {   // (the menu trip gave up: the cursor never got there)
         g_game->refused = true;
@@ -759,6 +760,11 @@ TEST_CASE("design-trial-feats-0153: solo: a feat is said and written when it is 
     CHECK(TextOf(file).find("v2 a line of another version\n") == 0);
     CHECK(TextOf(file).find("feat1 1 5 20") != std::string::npos);   // (at once, not at the run's end)
     CHECK(TextOf(file).find("feat1 7 1 -") != std::string::npos);    // (wave 1 before the fall, never 5)
+    CHECK(CoopRogueFeats::Opened(1));   // (told to what asks for it, at once)
+    CHECK_FALSE(CoopRogueFeats::Opened(2));
+    const auto run_id = CoopRogueModule::RunNow()->info.run_id;
+    CHECK(CoopRogueFeatsGame::DoneIn(run_id) == std::vector<std::uint8_t>{1});   // (the result card's line)
+    CHECK(CoopRogueFeatsGame::DoneIn(run_id + 1).empty());
     CoopRogueModule::g_run.SetWave(6);
     w.Frames(20);
     CHECK(TextOf(file).find("feat1 2 6 -") == std::string::npos);
@@ -2502,7 +2508,7 @@ TEST_CASE("design-trial-six-merge-0153: the host's feature value is in the sessi
     w.Frames(5);
     REQUIRE(value());
     CHECK(*value() == CoopRogueWire::Pack(CoopRogueModule::g_run.Now(0).run_id, g_feature_body));
-    // 0.15.2's trial_me: 8 bytes, version 1. On its way (and waiting in the arena, where it says so too): no props.
+    // 0.15.1's trial_me: 8 bytes, version 1. On its way (and waiting in the arena, where it says so too): no props.
     Peer& old = w.AddPeer("old");
     old.SetValue("trial_me", {1, static_cast<std::uint8_t>(CoopRogue::Phase::travelling), 0, 0, 0, 0, 0, 0});
     w.Frames(60);

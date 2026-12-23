@@ -471,6 +471,7 @@ Options Options::Read(std::string_view coop_ini, std::string_view options_ini, b
     o.local_split = !longshot4 && LowerWord(IniGet(options_ini, "local_split").value_or(std::string())) == "on";
     o.gold_own = IniGet(options_ini, "gold_skulltulas").value_or("") == "own";
     o.race = On(IniGet(options_ini, "race"));
+    o.trial_feats_all = LowerWord(IniGet(options_ini, "trial_feat_rewards").value_or(std::string())) == "all";
     o.floor_switches = IniGet(options_ini, "floor_switches").value_or("") != "off";
     o.pickups_shared = IniGet(options_ini, "pickups").value_or("") == "shared";
     o.pause_world = !Off(IniGet(options_ini, "pause_world"));   // (on unless turned off: owner 2026-11-29)
@@ -648,6 +649,7 @@ void Options::Write(std::string& coop_ini, std::string& options_ini) const {
     o = ask_new_players ? IniUnset(o, "ask_new_players") : IniSet(o, "ask_new_players", "off", true);
     o = gold_own ? IniSet(o, "gold_skulltulas", "own", true) : IniUnset(o, "gold_skulltulas");
     o = race ? IniSet(o, "race", "on", true) : IniUnset(o, "race");
+    o = trial_feats_all ? IniSet(o, "trial_feat_rewards", "all", true) : IniUnset(o, "trial_feat_rewards");
     // (design-rogue-field-arena F1: the menu's Arena row; the first arena, BarinadeStage: no line)
     o = trial_arena.empty() ? IniUnset(o, "trial_arena") : IniSet(o, "trial_arena", trial_arena, true);
     o = trial_shrines == kTrialShrinesByDefault ? IniUnset(o, "trial_shrines")
