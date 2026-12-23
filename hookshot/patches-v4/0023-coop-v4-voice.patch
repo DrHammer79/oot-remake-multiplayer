@@ -1,6 +1,6 @@
 coop: v4 voice (v3 0009 coop-voice + 0033 coop-sdl-audio-once, design-longshot4-p4 G2)
 
-Base: Longshot v4.2.0 + patches-v4 0001-0015. Apply with: git apply hookshot/patches-v4/0023-coop-v4-voice.patch
+Base: Longshot v4.3.0 + patches-v4 0001-0015. Apply with: git apply hookshot/patches-v4/0023-coop-v4-voice.patch
 
 Proximity voice chat (docs/voice.md) as v3 had it: nn_audio.c render_frame hands the final mix's buffers, before its
 effects and volume, to host/coop_voice.c every 5 ms, which attaches the module (hos_coop_voice_attach with
