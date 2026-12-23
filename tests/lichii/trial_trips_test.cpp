@@ -510,6 +510,7 @@ struct World {
         CoopRogue::SetTripSafe(false);
         CoopRogue::SetReviveAll(false);
         CoopModData::Frame(nullptr, 0);
+        CoopModData::Frame(nullptr, 0);  // (the first may be older than a welcome: it clears nothing)
         CoopGoldMode::SetRaceDir(dir / "gold-race");
         CoopGoldMode::SetOwnKey({1, 2, 3});
     }
