@@ -18,8 +18,8 @@ in a game from start to end. A report with your log helps (Report a problem).
   slingshot with a full bag of seeds, a small bomb bag (full), Deku Sticks, or a full magic meter with Din's Fire.
   Every player picks their own, a guest too; two may pick the same. It is fixed during a run, and **Rejoin run**
   brings you back with the kit you left with.
-- **Shrines:** On or Off (off unless you turn it on), for the runs you start: the host's choice counts for everyone, so
-  a guest has no such row. It is `trial_shrines = on` in `coop-options.ini`. A run keeps what it began with.
+- **Shrines:** On or Off (on unless you turn it off), for the runs you start: the host's choice counts for everyone, so
+  a guest has no such row. Off is `trial_shrines = off` in `coop-options.ini`. A run keeps what it began with.
 - **Start run:** close the menu. Your game saves first, then goes to the title screen and loads the run file. If the
   game could not save (for example its autosave is off), there is no run and your story goes on: the chat says why.
   In an enemy form, Start run ends the form first: you go in as Link.

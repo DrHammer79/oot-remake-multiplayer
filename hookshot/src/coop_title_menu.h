@@ -109,7 +109,7 @@ bool NameOk(std::string_view name);
 bool PasswordOk(std::string_view password);
 
 // Trial of Courage: whether a run has arena shrines with no trial_shrines line (coop_rogue_shrine_game.h).
-inline constexpr bool kTrialShrinesByDefault = false;
+inline constexpr bool kTrialShrinesByDefault = true;
 
 struct Options {
     std::string name = "Player";   // coop.ini name
