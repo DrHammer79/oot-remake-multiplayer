@@ -814,11 +814,13 @@ check 'Character Select tool: a failing tool (exit 1) -> not installed, its last
     bash -c '[ $CODE -eq 0 ] && [ ! -e "$2" ] && grep -q "Character Select was not installed: making its files from your game failed (2287 files could not be made" "$1" && grep -q "refused file by file" "$1"' _ "$tmp/build-t3.txt" "$CS"
 # A tool that hangs (writes nothing, a worker of its own): stopped at the idle limit with its process group, not installed,
 # the reason says it stopped answering, the start goes on.
+# (A worker that is ended but not yet collected, state Z, counts as gone: in a container whose first process collects nobody
+# it stays like that, and kill -0 still finds it.)
 rm -rf "$CS"; cs2_zip
 t0=$SECONDS
 FAKE_TOOL_HANG="$tmp/hang-child.pid" CHARSEL_TOOL_IDLE=3 OOT_COOP_OFFLINE=1 bash "$kit/scripts/build.sh" </dev/null >"$tmp/build-t3h.txt" 2>&1; export CODE=$?
 export TOOK=$((SECONDS - t0))
-check 'Character Select tool: a hanging tool -> stopped at the idle limit with its worker, not installed, the reason says so, the start goes on'     bash -c '[ $CODE -eq 0 ] && [ ! -e "$2" ] && [ $TOOK -lt 120 ] && [ -s "$3" ] && ! kill -0 "$(cat "$3")" 2>/dev/null &&
+check 'Character Select tool: a hanging tool -> stopped at the idle limit with its worker, not installed, the reason says so, the start goes on'     bash -c '[ $CODE -eq 0 ] && [ ! -e "$2" ] && [ $TOOK -lt 120 ] && [ -s "$3" ] && { ! kill -0 "$(cat "$3")" 2>/dev/null || grep -q "^State:[[:space:]]*Z" "/proc/$(cat "$3")/status" 2>/dev/null; } &&
         grep -q "Character Select was not installed: making its files from your game was stopped (it wrote nothing for 3 s): its tool stopped answering" "$1"' _ "$tmp/build-t3h.txt" "$CS" "$tmp/hang-child.pid"
 [ -s "$tmp/hang-child.pid" ] && kill "$(cat "$tmp/hang-child.pid")" 2>/dev/null || true
 # The RomFS there from the start (every start after the first): made while the mod goes in, full part with a yes (no --exclude).
