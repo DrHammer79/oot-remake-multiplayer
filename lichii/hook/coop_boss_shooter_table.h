@@ -72,6 +72,13 @@
 //     at once a frame (Follow): ours put back is listed as a sleep; a copy's is prepared again (once), as the owner
 //     still holds it. An owner that prepares a record we still hold for it has freed it (an owner without this):
 //     ours goes back first.
+// - Row 2297 (Ganondorf's light ball, one record; the same for every key above): refused for all of kRetryMs with
+//   nothing held, the key's record "shot" (state 2). A shot ball ends by itself in each game (a hit, a wall, its time:
+//   main+0x3036530), which is no sleep call, so the owner's list does not say it. The owner's ball had ended, ours
+//   still flew, and a flying ball's record takes no prepare: the owner's next ball was not made here. The owner's
+//   prepare of a record is the proof that its last shot of it is over: ours is put to sleep then (EndOldShot; the
+//   game's sleep takes any state but 5, main+0x2eb2760). Not said earlier: a ball aimed at our Link may still come at
+//   them here after it ended in the owner's game.
 // Solo, or a maker that is no synced boss part: nothing is read, kept or skipped.
 #pragma once
 
@@ -165,6 +172,7 @@ struct Counts {
     std::uint64_t owner_put_back = 0;  // the owner: its game put a prepared record back unseen, listed as a sleep
     std::uint64_t remade = 0;          // a copy: a record we held was put back here, prepared again
     std::uint64_t reclaimed = 0;       // a copy: the owner prepares a record we still held for it
+    std::uint64_t old_shot_ended = 0;  // a copy: a shot the owner's game has ended, still flying here, ended (row 2297)
 };
 
 // A game's own call as phase 0 saw it, for phase 1 (same thread).
@@ -197,6 +205,8 @@ public:
     static constexpr std::uint64_t kBodyMs = 400;   // a shot's body is sent this long (component 39)
     static constexpr std::uint64_t kWaitMs = 1500;  // a copy waits this long for its own AI's block
     static constexpr std::uint64_t kRetryMs = 1500;  // a refused prepare of the owner's is asked again this long
+    // Row 2297: a shot no owner's record names is ended for a refused prepare only after it was refused this long.
+    static constexpr std::uint64_t kUnnamedMs = 300;
     static constexpr std::uint64_t kOrphanMs = 5000;  // boss-3p G3: an orphan waits this long for the owner's prepare
 
     void SetOn(bool on);
@@ -365,6 +375,10 @@ private:
     // waits there (or the owner put it back meanwhile: over); false: refused for kRetryMs.
     void Follow(CoopPuppet::Guest& guest, Entry& e, std::uint64_t now_ms);
     bool AskAgain(Entry& e, Todo t, std::uint64_t now_ms, bool front_in_flight);
+    // Row 2297 (mutex_ held): once a frame, a copy: the shot that keeps a refused prepare's key full is put to sleep.
+    void EndOldShot(CoopPuppet::Guest& guest, Entry& e, std::uint64_t now_ms);
+    // The owner's prepare made in our `local` is a new ball: nothing said of the one before counts for it.
+    static void NewBall(Entry& e, RecordKey record, std::int32_t local);
     // A held return's ball is still the one that was sent back: not slept, not shot or prepared anew (mutex_ held).
     static bool HeldFlies(const Entry& e, const Todo& t);
     void DropGame();               // (mutex_ held)

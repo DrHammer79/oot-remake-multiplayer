@@ -390,7 +390,7 @@ TEST_CASE("owner-trial-pick-while-downed-0152: Heart Vessel picked while downed 
     rl::Loadout l;
     l.Arm("heart_vessel", 1);
     re::Hold down;
-    down.no_hearts = true;
+    down.downed = re::LinkDowned(false, 1);
     auto o = l.Step(0, down, V(1, 12));   // (down but not out: a downed Link's life is 1)
     CHECK_FALSE(o.max);
     CHECK_FALSE(o.life);
@@ -402,4 +402,40 @@ TEST_CASE("owner-trial-pick-while-downed-0152: Heart Vessel picked while downed 
     o = l.Step(20, down, V(1, 16));   // (the run over: taken back also while down)
     REQUIRE(o.max);
     CHECK(*o.max == 12);
+}
+
+TEST_CASE("fix-trial-perks-while-downed-0153: a downed Link gets no heal and no ward, at once again when up") {
+    rl::Loadout l;
+    l.Arm("fairys_favor", 1);
+    l.Arm("nayrus_ward", 1);
+    re::Hold down;
+    down.downed = re::LinkDowned(false, 1);
+    auto o = l.Step(100000, down, V(1, 12));
+    CHECK_FALSE(o.life);
+    CHECK_FALSE(o.ward_up_ms);
+    CHECK(o.keys.empty());
+    re::Hold up;
+    up.downed = re::LinkDowned(true, 4);
+    o = l.Step(100001, up, V(4, 12));  // the revive's frame
+    CHECK(o.life);
+    CHECK(o.ward_up_ms);
+}
+
+TEST_CASE("fix-trial-perks-while-downed-0153: hearts taken back while down take nothing else with them") {
+    rl::Loadout l;
+    l.Arm("heart_vessel", 1);
+    l.Arm("fairys_favor", 1);
+    REQUIRE(l.Step(0, {}, V(12, 12)).max);
+    l.Disarm("heart_vessel");
+    re::Hold down;
+    down.downed = re::LinkDowned(false, 1);
+    re::Hold menu = down;
+    menu.menu = true;
+    CHECK_FALSE(l.Step(100000, menu, V(1, 16)).max);  // a menu with it: all waits
+    CHECK_FALSE(l.Step(100000, down, V(0, 16)).max);  // dead: all waits
+    const auto o = l.Step(100000, down, V(1, 16));
+    REQUIRE(o.max);
+    CHECK(*o.max == 12);
+    REQUIRE(o.life);
+    CHECK(*o.life == 1);  // no heal
 }

@@ -149,6 +149,9 @@ struct SceneBoss {
 std::optional<SceneBoss> BossOfScene(std::string_view scene);
 // Every body of a SceneBoss (bodies + later), for the dying list.
 std::vector<std::string_view> AllBodies(const SceneBoss& boss);
+// design-final-intro-late-0153: the bodies to name dying once his death was heard. `due` (CoopBossScenes DeathDue): only
+// the later half: a dying copy may be given its whole life as a hit, and our first half lives until the sword scene.
+std::vector<std::string_view> DyingBodies(const SceneBoss& boss, bool due);
 // The boss room of a dungeon scene, or null.
 const Room* RoomOfScene(std::string_view scene);
 // Whether a point of that room's scene is in the room.
