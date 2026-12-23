@@ -369,6 +369,7 @@ In 0.11.8. Watched working in a two-game run (marked *seen*): the Gold Skulltula
 - **Microsoft Defender** may warn about the zip or `Update.bat` ("Trojan:Script/Wacatac"): a false alarm on the kit's unsigned scripts. In Edge the download itself can stop with **"Virus detected"** (seen with the 0.13.1 zip); [how to keep the file](setup.md#defender-download).
 
 - **The pause menu's Multiplayer page and the title's Host and Join rows** (new in 0.11.6, DrHammer79, [PR #281](https://github.com/daurosk/oot-remake-multiplayer/pull/281) and the PRs after it): the page and the rows are drawn in both games and the game starts with them (0.11.5 made its pack without them because they crashed the game at start). Typing a room name on the Join rows, the list of games on this network, rejoining by itself and the page through a stall are in the code, not yet checked in a game. The Multiplayer tab opens as before (**−** and **+**, Home or F1).
+- **An enemy that split off or was rolled can show twice after a dropped connection**: when your connection drops in a fight and comes back while such an enemy still stands in your game (a Floormaster's small ones, a boss's helper), it can be there twice until both are beaten. Found by reading the code, not seen in a game ([objects.md](objects.md)).
 
 ## Not yet checked in a game, or only partly
 

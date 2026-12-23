@@ -1725,10 +1725,20 @@ TEST_CASE("boss-fight-reset: the load after our Link's death and the title say l
     SUBCASE("Try Again: left, and back inside he is a new visitor") {
         l.link_dead = true;
         CHECK_FALSE(Has(s.Tick(l, 100'100'000), proto::BossState::left));
-        CHECK(Has(s.Tick(load, 100'200'000), proto::BossState::left));
-        CHECK_FALSE(Has(s.Tick(load, 100'300'000), proto::BossState::left));
+        CHECK_FALSE(Has(s.Tick(load, 100'200'000), proto::BossState::left));
+        CHECK(Has(s.Tick(load, 101'200'000), proto::BossState::left));
+        CHECK_FALSE(Has(s.Tick(load, 101'300'000), proto::BossState::left));
         l.link_dead = false;
-        CHECK(Has(s.Tick(l, 100'400'000), proto::BossState::in_room));
+        CHECK(Has(s.Tick(l, 101'400'000), proto::BossState::in_room));
+    }
+    SUBCASE("dead, a frame that cannot be read: still in the room") {
+        l.link_dead = true;
+        s.Tick(l, 100'100'000);
+        CHECK_FALSE(Has(s.Tick(load, 100'200'000), proto::BossState::left));
+        CHECK_FALSE(Has(s.Tick(l, 100'300'000), proto::BossState::left));
+        CHECK_FALSE(Has(s.Tick(load, 102'000'000), proto::BossState::left));
+        l.link_dead = false;
+        CHECK_FALSE(Has(s.Tick(l, 102'100'000), proto::BossState::left));
     }
     SUBCASE("the title: left once") {
         load.title = true;

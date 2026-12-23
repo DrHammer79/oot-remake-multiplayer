@@ -552,3 +552,18 @@ TEST_CASE("fix-trial-perks-while-downed-0153: hearts taken back while down take 
     REQUIRE(o.life);
     CHECK(*o.life == 1);  // no heal
 }
+
+TEST_CASE("rogue link: the Magic kit's bonus gives magic back as Magic Font does, both together their sum") {
+    CHECK(CoopRogueArsenal::Find("kit_magic")->cooldown_ms == CoopRogueArsenal::Find("magic_font")->cooldown_ms);
+    rl::Loadout l;
+    l.Arm("kit_magic", 2);
+    CHECK(l.mods().font_pct == 3);
+    CHECK(l.mods().font_every_ms == 2000);
+    CHECK_FALSE(l.Step(0, {}, V(12, 12, 0, 240)).mp);
+    const auto o = l.Step(2000, {}, V(12, 12, 0, 240));
+    REQUIRE(o.mp);
+    CHECK(*o.mp == 7);
+    l.Arm("magic_font", 5);
+    CHECK(l.mods().font_pct == 9);
+    CHECK(l.mods().font_every_ms == 2000);
+}

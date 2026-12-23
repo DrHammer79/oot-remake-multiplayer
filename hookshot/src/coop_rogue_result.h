@@ -8,7 +8,7 @@
 // over/result, from core's run end), only after the pick screen and the HUD are unloaded, and only while the game's own
 // Game Over is not up; it shows:
 //   T_Text_00:            "Wave 7   Time 12:34   Defeated 85   Level 6"
-//   T_RogueResult_00..03: one line per player, "Saria: 5 picks" (from 5 players on 3 of them and "+2 more"),
+//   T_RogueResult_00..03: one line per player, "Saria: 5 picks", with a hero kit "Saria (Bombs): 5 picks" (from 5 players on 3 of them and "+2 more"),
 //   T_RogueResult_05:     the feats this player did in this run (design-trial-feats-0153), between the players' lines and the
 //                         last; empty with none. A pack made before it has no such pane: the card is shown without it.
 //   T_RogueResult_04:     what to press (design-trial-run-pages-0153): "A: Again   B: Back" for who owns the run, "The host
@@ -45,6 +45,7 @@ std::vector<std::string> Panes();                             // T_Text_00, then
 struct Player {
     std::string name;
     int picks = 0;
+    std::string kit = {};   // design-trial-hero-kits-0153: his hero kit's name ("": the Starter kit, a seat, an older game)
 };
 struct Words {   // (the glue gives them through CoopI18n::Tr)
     std::string wave = "Wave", time = "Time", defeated = "Defeated", level = "Level", picks = "picks",

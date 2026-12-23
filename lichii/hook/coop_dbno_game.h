@@ -96,6 +96,8 @@ struct View {
     bool elsewhere = false;    // spectating: the one watched is where our camera cannot follow (another scene or room)
     bool can_give_up = false;  // downed (row 330): a teammate is up and nobody revives us: holding A gives up
     float give_up = 0.0f;      // downed: how far that hold is, 0 to 1
+    Why why = Why::none;       // spectating: said for its first seconds in place of `name` (CoopDbnoDraw::BannerHold)
+    Back back = Back::quiet;   // spectating: what brings us back up
 };
 
 // What to draw now; nothing when there is nothing. Any thread.
