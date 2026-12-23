@@ -15,7 +15,8 @@ What it compiles, by the rules of Longshot's builder (builder/crates/build-compi
     folder each): the renderer's own files of vk_sources() (gpu/vk/*.cpp but vk_ngx_msvc_rt.cpp,
     gpu/vk/{settings,texdecode}/*.cpp), all of them since the patches change headers they share (vk_internal.h,
     switches.def, ...), and of eden/, sirit/src/ the ones a patch touches; never tests/; with plan_renderer()'s flags
-    (vk_shader.cpp's LONGSHOT_SHADER_STAMP too). They include the compiled shaders (gpu/vk/shaders, gpu/vk/host_shaders
+    (vk_shader.cpp's LONGSHOT_SHADER_STAMP too; on Linux -mtls-dialect=gnu2 on the renderer's own files, not on eden/ and
+    sirit/, as from v4.3.0). They include the compiled shaders (gpu/vk/shaders, gpu/vk/host_shaders
     *_spv.h): run it after they are in the tree.
 
   - the C++ driver as Toolchain::find() picks it (toolchain.rs): --cxx when given; else the clang++ beside --cc; else, on
@@ -46,6 +47,7 @@ LINUX_SKIP = {"display.c", "mf_av1.c", "rx_nowgpu.c"}
 LINUX_POSIX = ["win32_posix.c", "display_sdl.c", "linux_stubs.c", "prof.c"]
 GAME_CXX = ["-std=c++17", "-fno-exceptions", "-fno-rtti"]
 VK_PRE = ["algorithm", "cstdio", "cstdlib", "cstring", "functional", "string", "vector"]
+VK_LIBS = ("gpu/vk/eden/", "gpu/vk/sirit/")   # (plan_renderer()'s third-party units: no flag of its own files)
 VK_DIRS = ("settings/", "texdecode/", "eden/", "sirit/src/")
 
 
@@ -155,6 +157,8 @@ def jobs(a):
             vf += ["-I", d]
         for src in sorted(set(vk_own(tree)) | set(touched_vk(tree, a.patches))):
             own = ["-DLONGSHOT_SHADER_STAMP=0x0ull"] if src == "gpu/vk/vk_shader.cpp" else []
+            if a.target == "linux" and not src.startswith(VK_LIBS):   # (this check's Linux target is x86_64 alone)
+                own.insert(0, "-mtls-dialect=gnu2")
             out.append((src, cxx + vf + own + ["-fsyntax-only", src]))
     return out
 

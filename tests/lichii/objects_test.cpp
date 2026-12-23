@@ -10008,6 +10008,40 @@ TEST_CASE("enemies-dying-01111: a mini-boss copy whose owner's is dead dies once
     }
 }
 
+TEST_CASE("objects: a copy boss gets its last life at once when its owner's game told the death (boss-guest-kill-end)") {
+    // A guest's killing blow on Volvagia: the copy held at 1, the owner's death told, no sample at 0 that lasted and
+    // no dead remove until the owner's cutscene is over. The copy must die within the director's kCopyWaitUs.
+    for (const std::string boss : {"Enemy_DungeonBoss_Volvagia", "Enemy_DungeonBoss_Gohma", "Enemy_DungeonBoss_Ganondorf"}) {
+        CAPTURE(boss);
+        const auto body = [&boss](std::int32_t life) { return Enemy(0x100, 0x11, life, 0.0f, boss); };
+        Sync copy;
+        copy.SetHurt(true);
+        Tick(copy, 0, {body(1)});
+        const proto::ObjectId id = *copy.IdOf(0x100);
+        Own(copy, id, 2, 1);
+        Tick(copy, 10 * kMs, {body(1)});
+        copy.SetDying({boss}, {boss});
+        auto step = Tick(copy, 20 * kMs, {body(1)});
+        REQUIRE(step.writes.size() == 1);
+        CHECK(step.writes[0].direct);
+        CHECK(step.writes[0].life == 0);
+        CHECK(step.writes[0].hurt == 1);
+        CHECK(Tick(copy, 30 * kMs, {body(1)}).writes.empty());  // once
+        copy.Receive(Dead(id, 2));  // the remove after the cutscene: no second death
+        for (std::uint64_t t = 40; t <= 1240; t += 400) {
+            for (const auto& w : Tick(copy, t * kMs, {body(0)}).writes) CHECK_FALSE(w.direct);
+        }
+
+        // Our own boss is never given it.
+        Sync ours;
+        ours.SetHurt(true);
+        Tick(ours, 0, {body(1)});
+        Own(ours, *ours.IdOf(0x100), 1);
+        ours.SetDying({boss}, {boss});
+        CHECK(Tick(ours, 10 * kMs, {body(1)}).writes.empty());
+    }
+}
+
 TEST_CASE("enemies-dying-01111: a boss room's copy waits for the director's dying, then dies once, no replay after") {
     const std::string boss = "Enemy_DungeonBoss_Dodongo";
     const auto body = [&boss](std::int32_t life) { return Enemy(0x100, 0x11, life, 0.0f, boss); };
@@ -13930,6 +13964,39 @@ TEST_CASE("rogue prop: a run's chest and pot are shared as made ids of their kin
     CHECK(wrong.Creates().empty());
 }
 
+TEST_CASE("rogue prop: a removed chest our Link is opening goes when that event is over") {
+    using Prop = CoopRogueProp::Kind;
+    const std::string chest(CoopRogueProp::kChestBig);
+    const std::uint64_t none = 0;
+    Sync guest;
+    guest.SetRogueRun(true, 0);
+    guest.SetPlayer(proto::Vec3{1.0f, 0.0f, 0.0f});
+    Tick(guest, 0, {}, 2);
+    proto::ObjectSpawn spawn;
+    spawn.id = {proto::ObjectKind::made, 1, CoopRogueProp::KindBits(Prop::chest) | 1};
+    spawn.actor = chest;
+    spawn.state.position = proto::Vec3{0.0f, 0.0f, 0.0f};
+    guest.Receive(spawn);
+    Tick(guest, 5 * kMs, {}, 2);
+    REQUIRE(guest.Creates().size() == 1);
+    guest.Bind({{guest.Creates()[0].key, 0x300}});
+    auto seen = Enemy(0x300, none, 1, 0.0f, chest);
+    seen.life.reset();
+    Tick(guest, 10 * kMs, {seen}, 2);
+    guest.SetEvent(true, 11 * kMs);
+    proto::ObjectRemove remove;
+    remove.player_number = 1;
+    remove.id = spawn.id;
+    remove.reason = proto::RemoveReason::gone;
+    guest.Receive(remove);
+    Tick(guest, 15 * kMs, {seen}, 2);
+    REQUIRE(guest.Creates().size() == 1);
+    CHECK_FALSE(guest.Creates()[0].removed);
+    guest.SetEvent(false, 20 * kMs);
+    REQUIRE(guest.Creates().size() == 1);
+    CHECK(guest.Creates()[0].removed);
+}
+
 TEST_CASE("rogue prop: a pot its maker comes back to is made here, and a restarted game takes no number twice (larvae-return)") {
     using Prop = CoopRogueProp::Kind;
     const std::string pot(CoopRogueProp::kPot);
@@ -13998,12 +14065,148 @@ TEST_CASE("rogue prop: a broken pot names its breaker once, also one a leaving m
     gone.clear();
     for (int i = 1; i <= 4; ++i) {
         const auto out = Tick(heir, (15 + 5 * static_cast<std::uint64_t>(i)) * kMs, {}, 2);
-        removes += All<proto::ObjectRemove>(out).size();
+        for (const auto& r : All<proto::ObjectRemove>(out)) {
+            ++removes;
+            CHECK(r.reason == proto::RemoveReason::dead);  // (its life was never read at 0: smashed all the same)
+            CHECK(r.breaker == 2);
+        }
         for (auto& g : heir.TakePropsGone()) gone.push_back(g);
     }
     REQUIRE(gone.size() == 1);
     CHECK(gone[0].by == 2);
     CHECK(removes == 1);  // gone for everyone
+}
+
+TEST_CASE("fix-trial-no-enemies-after-host-load-0153: our run enemies back after our load are run enemies again") {
+    std::string kind = "Enemy_BabyDodongo";
+    bool run = true, counted = true;
+    SUBCASE("in a room arena") {}
+    SUBCASE("no run on") { run = counted = false; }
+    SUBCASE("no kind of the waves") {
+        kind = "Enemy_Gohma_Larva";
+        counted = false;
+    }
+    Sync host;  // player 1 made it, its arena loaded again, player 2 has it now
+    host.SetRogueRun(run, 0);
+    Tick(host, 0, {}, 1);
+    proto::ObjectSpawn s;
+    s.player_number = 2;
+    s.id = {proto::ObjectKind::made, 1, 5};
+    s.actor = kind;
+    s.state.position = proto::Vec3{1.0f, 0.0f, 0.0f};
+    host.Receive(s);
+    Tick(host, 5 * kMs, {}, 1);
+    CHECK(host.IsRogue(s.id) == counted);
+    if (!counted) return;
+    REQUIRE(host.Creates().size() == 1);
+    host.Bind({{host.Creates()[0].key, 0x300}});
+    const auto here = Enemy(0x300, 0, 1, 1.0f, kind);
+    Tick(host, 10 * kMs, {here}, 1);
+    CHECK(host.RogueCounts().own == 1);   // (the cap says full, not that nothing could be made)
+    host.Receive(OwnerSample(s.id, 2, 15 * kMs, 1.0f, 0, "Die"));  // killed in player 2's game
+    Tick(host, 20 * kMs, {here}, 1);
+    const auto deaths = host.TakeRogueDeaths();
+    REQUIRE(deaths.size() == 1);
+    CHECK(deaths[0].id == s.id);
+}
+
+namespace {
+// Our game's own pot or chest at 0x200, shared by player 1 (us) and handed to player 2.
+proto::ObjectId HandedProp(Sync& host, CoopRogueProp::Kind kind, const Seen& seen) {
+    host.SetRogueRun(true, 0);
+    Tick(host, 0, {}, 1);
+    host.ShareProp(0x200, seen.name, kind);
+    const auto spawns = All<proto::ObjectSpawn>(Tick(host, 5 * kMs, {seen}, 1));
+    REQUIRE(spawns.size() == 1);
+    Own(host, spawns[0].id, 2, 1);
+    Tick(host, 10 * kMs, {seen}, 1);
+    CHECK(host.OwnerOf(spawns[0].id) == 2);
+    return spawns[0].id;
+}
+bool Removed(const Sync& sync, std::uint64_t address) {
+    const auto all = sync.Removes();
+    return std::find(all.begin(), all.end(), address) != all.end();
+}
+}  // namespace
+
+TEST_CASE("fix-trial-pot-host-keeps-broken-0152: our own pot broken in the guest's game breaks here and names its breaker") {
+    const std::string pot(CoopRogueProp::kPot);
+    const auto seen = Enemy(0x200, 0, 1, 0.0f, pot);
+    Sync host;
+    host.SetPlayer(proto::Vec3{50.0f, 0.0f, 0.0f});
+    const auto id = HandedProp(host, CoopRogueProp::Kind::pot, seen);
+    std::uint8_t breaker = 2;
+    SUBCASE("the guest broke it") {}
+    SUBCASE("a third player did") { breaker = 3; }
+    SUBCASE("we did") { breaker = 1; }
+    SUBCASE("nobody known") { breaker = 0; }
+    SUBCASE("it is ours again as the late word comes") { Own(host, id, 1, 2); }
+    host.Receive(proto::ObjectRemove{2, id, 2, proto::RemoveReason::dead, {}, breaker});
+    const auto step = Tick(host, 15 * kMs, {seen}, 1);
+    REQUIRE(step.writes.size() == 1);  // it breaks by its own life, as any pot
+    CHECK(step.writes[0].address == 0x200);
+    CHECK(step.writes[0].life == 0);
+    CHECK(DiedByWord(host, 0x200));  // (its drop was rolled in the guest's game)
+    CHECK(host.PropsHere().empty());
+    CHECK(host.OwnerOf(id) == 0);
+    auto gone = host.TakePropsGone();
+    REQUIRE(gone.size() == 1);
+    CHECK(gone[0].address == 0x200);
+    CHECK(gone[0].by == breaker);
+    CHECK(gone[0].broken);
+    // Our game did not take the life: deleted after the grace. No second word about it as it leaves.
+    CHECK_FALSE(Removed(host, 0x200));
+    Tick(host, 15 * kMs + Sync::kDeadGraceUs, {seen}, 1);
+    CHECK(Removed(host, 0x200));
+    for (std::uint64_t i = 1; i <= 4; ++i) {
+        const auto after = Tick(host, 20 * kMs + Sync::kDeadGraceUs + i * 5 * kMs, {}, 1);
+        CHECK(All<proto::ObjectRemove>(after).empty());
+        CHECK(All<proto::Damage>(after).empty());
+    }
+    CHECK(host.TakePropsGone().empty());
+}
+
+TEST_CASE("fix-trial-pot-host-keeps-broken-0152: our own prop gone in the guest's game with no break goes here at once") {
+    Sync host;
+    SUBCASE("a pot") {
+        const auto seen = Enemy(0x200, 0, 1, 0.0f, std::string(CoopRogueProp::kPot));
+        const auto id = HandedProp(host, CoopRogueProp::Kind::pot, seen);
+        host.Receive(proto::ObjectRemove{2, id, 1, proto::RemoveReason::gone, {}});
+        CHECK(Tick(host, 15 * kMs, {seen}, 1).writes.empty());
+        CHECK(Removed(host, 0x200));
+        const auto gone = host.TakePropsGone();
+        REQUIRE(gone.size() == 1);
+        CHECK_FALSE(gone[0].broken);
+    }
+    SUBCASE("a chest, not while our Link opens it") {
+        auto seen = Enemy(0x200, 0, 1, 0.0f, std::string(CoopRogueProp::kChestBig));
+        seen.life.reset();
+        const auto id = HandedProp(host, CoopRogueProp::Kind::chest, seen);
+        host.SetPlayer(proto::Vec3{1.0f, 0.0f, 0.0f});
+        host.SetEvent(true, 11 * kMs);
+        host.Receive(proto::ObjectRemove{2, id, 1, proto::RemoveReason::gone, {}});
+        Tick(host, 15 * kMs, {seen}, 1);
+        CHECK_FALSE(Removed(host, 0x200));
+        host.SetEvent(false, 20 * kMs);
+        Tick(host, 25 * kMs, {seen}, 1);
+        CHECK(Removed(host, 0x200));
+    }
+}
+
+TEST_CASE("fix-trial-pot-host-keeps-broken-0152: a pot that broke here first still gets its owner's word on who did it") {
+    const std::string pot(CoopRogueProp::kPot);
+    Sync host;
+    host.SetPlayer(proto::Vec3{1.0f, 0.0f, 0.0f});
+    const auto id = HandedProp(host, CoopRogueProp::Kind::pot, Enemy(0x200, 0, 1, 0.0f, pot));
+    for (std::uint64_t i = 3; i <= 6; ++i) Tick(host, i * 5 * kMs, {}, 1);
+    CHECK(host.TakePropsGone().empty());  // (not ours to say)
+    host.Receive(proto::ObjectRemove{2, id, 1, proto::RemoveReason::dead, {}, 1});
+    Tick(host, 40 * kMs, {}, 1);
+    const auto gone = host.TakePropsGone();
+    REQUIRE(gone.size() == 1);
+    CHECK(gone[0].address == 0x200);
+    CHECK(gone[0].by == 1);
+    CHECK(gone[0].broken);
 }
 
 TEST_CASE("build-trial-counts-0144 6b: a rogue id counts only while its object lives here, whatever removed it") {

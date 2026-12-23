@@ -367,6 +367,16 @@ TEST_CASE("rogue pick: the party's pause is on while any player picks, off once 
     CHECK(pp.Step(false, true, 4000 + pk::PartyPause::kOthersMostMs));         // a new stretch counts again
 }
 
+TEST_CASE("rogue pick: my world is not held in a load nor while an area load of mine is under way, and is after it") {
+    pk::PartyPause pp;
+    CHECK(pk::HoldsWorld(pp, true, false, false, true, false, 100));
+    CHECK(pk::HoldsWorld(pp, true, false, false, false, true, 200));
+    CHECK_FALSE(pk::HoldsWorld(pp, true, false, true, true, true, 300));    // Adult Link's load: mine or another's pick
+    CHECK_FALSE(pk::HoldsWorld(pp, true, true, false, true, true, 400));    // the load itself
+    CHECK_FALSE(pk::HoldsWorld(pp, false, false, false, true, true, 500));  // no run in play
+    CHECK(pk::HoldsWorld(pp, true, false, false, false, true, 600));        // arrived, somebody still chooses
+}
+
 // ---- fix-trial-party-pause-and-card-0153: which picks of mine hold the party's world ----
 TEST_CASE("rogue pick: a pick that waits under a menu holds nobody, and does from the menu's end, open or not") {
     namespace lv = CoopRogueLevel;
