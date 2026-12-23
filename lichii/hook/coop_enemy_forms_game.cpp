@@ -3638,7 +3638,8 @@ std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4], std::uint64_t 
     }
     const bool unarm = changed || s.opener_wait;
     const bool armed = s.armed.load(std::memory_order_acquire) && !unarm;
-    const bool strip_armed = s.strip_armed.load(std::memory_order_acquire) && !unarm;
+    const bool strip_armed = CoopPadClaims::StripArmed(s.strip_armed.load(std::memory_order_acquire) && !unarm,
+                                                       CoopPadClaims::CardOpen());
     bool to_game = held;
     bool spent = false;  // (R2: the forms used this hold this read)
     ui::StripPad p;
