@@ -2901,3 +2901,103 @@ TEST_CASE("owner-trial-pick-while-downed-0152: a B pressed under a run's page is
     CHECK_FALSE(b.Step(false, false));
     CHECK(b.Step(true, false));
 }
+
+// fix-revive-b-in-menu-0153: beside a downed teammate B never reached the game's - / + menu (no back, no close) and
+// filled the revive ring from inside it. One pad read and one frame as OnPad and Frame run them.
+namespace {
+struct ReviverRead {
+    CoopDbno::MenuPress b_press;
+    CoopDbno::UpPad up_pad;
+    CoopDbno::Reviver reviver;
+    std::uint64_t now = 1'000'000;
+    bool game_b = false;         // the game got B
+    CoopDbno::Reviver::Out out;  // the frame after it
+
+    void Read(bool b, bool menu, bool beside = true) {
+        namespace pad = CoopDbno::pad;
+        CoopDbno::Pad in;
+        in.buttons = kPadR | pad::a | (b ? pad::b : 0);
+        in.stick = {12000, -3000, 500, 0};
+        const bool button = b_press.Step(b, menu);
+        const CoopDbno::Pad got = up_pad.Step(in, reviver.TakesButton(), menu, false);
+        CHECK((got.buttons | pad::b) == (in.buttons | pad::b));  // everything but B always goes on
+        CHECK(got.stick == in.stick);
+        game_b = (got.buttons & pad::b) != 0;
+        now += 16'667;
+        std::vector<CoopDbno::Fallen> fallen;
+        if (beside) fallen.push_back({2, "spot00", {0.5f, 0, 0}});
+        out = reviver.Frame(now, true, button, {0, 0, 0}, std::string("spot00"), fallen);
+    }
+};
+}  // namespace
+
+TEST_CASE("fix-revive-b-in-menu-0153: no menu: B beside a downed teammate is the revive, as before") {
+    ReviverRead r;
+    r.Read(false, false);
+    CHECK(r.out.target == 2);
+    r.Read(true, false);
+    CHECK_FALSE(r.game_b);
+    CHECK(r.out.holding);
+    r.Read(false, false);
+    CHECK_FALSE(r.out.holding);
+    // Nobody down in reach: B is the game's.
+    r.Read(false, false, false);
+    r.Read(true, false, false);
+    CHECK(r.game_b);
+    CHECK_FALSE(r.out.holding);
+}
+
+TEST_CASE("fix-revive-b-in-menu-0153: under a game menu B is the menu's, no revive until let go") {
+    ReviverRead r;
+    r.Read(false, false);
+    r.Read(false, true);
+    r.Read(true, true);
+    CHECK(r.game_b);
+    CHECK(r.out.target == 2);
+    CHECK_FALSE(r.out.holding);
+    CHECK_FALSE(r.out.send.has_value());
+    // That B closed the menu and is still held: no revive, and none of it to the game (no roll).
+    r.Read(true, false);
+    CHECK_FALSE(r.game_b);
+    CHECK_FALSE(r.out.holding);
+    r.Read(true, false);
+    CHECK_FALSE(r.out.holding);
+    // Let go, pressed again: the revive.
+    r.Read(false, false);
+    r.Read(true, false);
+    CHECK(r.out.holding);
+}
+
+TEST_CASE("fix-revive-b-in-menu-0153: a revive hold under way ends as the menu comes up and does not shut the menu") {
+    ReviverRead r;
+    r.Read(false, false);
+    r.Read(true, false);
+    REQUIRE(r.out.holding);
+    r.Read(true, true);
+    CHECK_FALSE(r.out.holding);
+    REQUIRE(r.out.send.has_value());
+    CHECK(r.out.send->target == 2);
+    CHECK_FALSE(r.out.send->holding);
+    CHECK_FALSE(r.game_b);  // the revive's B: no new press for the menu
+    r.Read(true, true, false);  // also when the teammate is up again meanwhile
+    r.Read(true, true, false);
+    CHECK_FALSE(r.game_b);
+    r.Read(false, true);
+    r.Read(true, true);
+    CHECK(r.game_b);
+    CHECK_FALSE(r.out.holding);
+}
+
+TEST_CASE("fix-revive-b-in-menu-0153: a teammate coming into reach under the menu takes no B from it") {
+    ReviverRead r;
+    r.Read(false, false, false);
+    r.Read(true, true, false);
+    CHECK(r.game_b);
+    r.Read(true, true);
+    r.Read(true, true);
+    CHECK(r.game_b);
+    CHECK_FALSE(r.out.holding);
+    r.Read(true, false);
+    r.Read(true, false);
+    CHECK_FALSE(r.out.holding);
+}

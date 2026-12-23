@@ -35,4 +35,10 @@ ModSetting race_setting(bool on);
 // LOCAL_MESSAGE) is judged by what it carries.
 bool race_private(const Message& message);
 
+// fix-own-save-host-flags-0153: whether a guest that still plays its own file (it joined with a file loaded: until the
+// title, where the host's save loads) keeps this message out, both ways: the live world of race_private. Not the
+// flags (the game's flag watcher keeps them for the host's save), the saves (the host's is on its way), what the
+// session tells once at a join (BOSS_*, JOIN_PARTNER) and the clock.
+bool own_file_private(const Message& message);
+
 }  // namespace coop::protocol
