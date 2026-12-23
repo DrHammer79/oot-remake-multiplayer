@@ -34,6 +34,7 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <vector>
 
 #include "coop_rogue_run.h"
 #include "coop_save_first.h"
@@ -73,6 +74,13 @@ struct MenuTrial {
     // design-trial-midrun-players-0152 P3: at the result, the run's owner gone: why ("" otherwise). Nobody chooses Again
     // or Back: our game goes home by itself, Back at once (also with no session any more).
     std::string orphan;
+    // design-trial-feats-0153: every feat in the table's order (coop_rogue_feats.h kFeats); empty: not offered here.
+    struct Feat {
+        std::uint8_t id = 0;
+        std::uint32_t have = 0;   // of the number its goal needs
+        bool done = false;
+    };
+    std::vector<Feat> feats = {};
 };
 MenuTrial MenuState();
 // coop-options.ini's trial_arena (the menu's Options, read each time the tab shows): the arena the next Start uses.

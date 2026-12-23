@@ -66,7 +66,9 @@
 #include "coop_race_mode.h"
 #include "coop_rogue_arena.h"
 #include "coop_rogue_director.h"
+#include "coop_rogue_effects_game.h"
 #include "coop_rogue_elite.h"
+#include "coop_rogue_feats_game.h"
 #include "coop_rogue_kit.h"
 #include "coop_rogue_module.h"
 #include "coop_rogue_records.h"
@@ -243,6 +245,7 @@ struct Game {
     bool formed = false, form_ends = true, never_write = false;
     int leave_frames = 0, end_forms = 0, asks_formed = 0;
     int title_asks = 0, loads = 0;
+    bool fell = false;                 // design-trial-feats-0153: our Link was down in this run's waves
     unsigned next_slot = 1;
     std::uint32_t mark = 100;          // the story as it is played now (what its next save holds)
     std::uint32_t loaded_mark = 0;
@@ -477,6 +480,7 @@ struct World {
             g_other_host = false, g_other_host_at = 0, g_run_host = 0;
             g_waiting = false, g_arrived_wave = 0, g_ours_run_id = 0, g_late_run_id = 0, g_late_said = 0, g_late_wave = 0;
         }
+        CoopRogueFeatsGame::Reset();
         CoopRogue::SetRunOn(false, false);
         CoopRogue::SetFlagsLocal(false);
         CoopRogue::SetTripSafe(false);
@@ -608,6 +612,7 @@ void CoopHook::LocalNotice(std::string line) {
     if (g_game != nullptr) g_game->notices.push_back(std::move(line));
 }
 std::optional<std::int32_t> CoopObjects::OurLinkLife() { return 12; }
+bool CoopRogueEffectsGame::LinkFell(std::uint32_t) { return g_game != nullptr && g_game->fell; }
 bool CoopObjects::AskRoguePullBack() { return false; }
 bool CoopPauseTab::GameMenuUp() noexcept { return g_game->menu; }
 void CoopPauseTab::ToTitle() noexcept {
@@ -697,6 +702,55 @@ TEST_CASE("trial trips: solo with co-op off, the rotated autosave is the story t
     CHECK(Tree(g.own) == story);
     for (const auto& [name, bytes] : before) CHECK(story.at(name) == bytes);   // every older save as it was
     CHECK(g.mounts == std::vector<fs::path>{save::trial_dir_of(g.own), g.own});
+}
+
+namespace {
+std::string TextOf(const fs::path& p) {
+    std::ifstream in(p, std::ios::binary);
+    return std::string(std::istreambuf_iterator<char>(in), {});
+}
+CoopRogueModule::MenuTrial::Feat FeatNow(std::uint8_t id) {
+    for (const auto& f : CoopRogueModule::MenuState().feats) {
+        if (f.id == id) return f;
+    }
+    FAIL("no such feat");
+    return {};
+}
+}  // namespace
+
+TEST_CASE("design-trial-feats-0153: solo: a feat is said and written when it is done, kept after a restart") {
+    World w("coop_trial_trips_feats");
+    Here here(w);
+    Game& g = w.game;
+    const fs::path file = g.own.parent_path() / "coop-trial-records.txt";
+    const std::string old = "v2 a line of another version\nfeat1 5 40 -\n";
+    WriteFile(file, Bytes(old.begin(), old.end()));
+    w.Frames(3);
+    CHECK(FeatNow(5).have == 40);   // (before any run, with no session)
+    CHECK_FALSE(FeatNow(1).done);
+    CoopRogueModule::MenuStart();
+    REQUIRE(w.Until([&] { return World::Run() == RS::waves; }));
+    w.Frames(10);
+    CHECK_FALSE(g.Said("Feat done"));
+    g.fell = true;
+    CoopRogueModule::g_run.SetWave(5);
+    REQUIRE(w.Until([&] { return g.Said("Feat done: Reach wave 5."); }, 40));
+    CHECK(TextOf(file).find("v2 a line of another version\n") == 0);
+    CHECK(TextOf(file).find("feat1 1 5 20") != std::string::npos);   // (at once, not at the run's end)
+    CHECK(TextOf(file).find("feat1 7 1 -") != std::string::npos);    // (wave 1 before the fall, never 5)
+    CoopRogueModule::g_run.SetWave(6);
+    w.Frames(20);
+    CHECK(TextOf(file).find("feat1 2 6 -") == std::string::npos);
+    CoopRogueModule::MenuEnd();
+    REQUIRE(w.Until([&] { return w.Home(); }));
+    CHECK(TextOf(file).find("feat1 2 6 -") != std::string::npos);    // (the rest when the run ends, whichever way)
+    CHECK(TextOf(file).find("feat1 5 40 -") != std::string::npos);
+    CHECK(std::count_if(g.notices.begin(), g.notices.end(),
+                        [](const std::string& n) { return n.find("Feat done") != std::string::npos; }) == 1);
+    CoopRogueFeatsGame::Reset();   // the game closed and opened again
+    CHECK(FeatNow(1).done);
+    CHECK(FeatNow(2).have == 6);
+    CHECK_FALSE(fs::exists(file.string() + ".new"));
 }
 
 TEST_CASE("trial trips: the objects' side sees in_arena only once our trip is in, not during the run file's load") {
