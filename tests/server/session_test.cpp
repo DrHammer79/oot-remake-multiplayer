@@ -16870,6 +16870,22 @@ TEST_CASE("design-rogue-bosses B0: a Trial boss is made only while the host's ru
   CHECK(h.session.stats().spawn_refused_actor == 2);
 }
 
+TEST_CASE("design-trial-six-merge-0153: a Trial run's chest and pot reach the others only while the host's run is on") {
+  GuardHarness h;
+  const auto made = [](std::uint64_t v) { return ObjectId{ObjectKind::made, 1, (std::uint64_t{2} << 42) | v}; };
+  h.receive(1, ObjectSpawn{0, made(1), "Obj_Pot_A_01", 0, state_at(1, 1)}, kChannelOwnership);
+  CHECK(h.session.object_count() == 0);
+  CHECK(h.session.stats().spawn_refused_actor == 1);
+  h.receive(1, ModData{0, "coop", "trial_run", {1, 2, 3}}, kChannelSession);  // the host's run is on
+  h.receive(1, ObjectSpawn{0, made(2), "Obj_Pot_A_01", 0, state_at(1, 1)}, kChannelOwnership);
+  h.receive(1, ObjectSpawn{0, made(3), "Obj_TBox_A_01", 0, state_at(1, 1)}, kChannelOwnership);
+  CHECK(h.session.object_count() == 2);
+  REQUIRE(messages_to<ObjectSpawn>(h, 2).size() == 2);
+  CHECK(messages_to<ObjectSpawn>(h, 2)[0].id == made(2));  // the kind's bits come through
+  h.receive(1, ObjectSpawn{0, made(4), "Obj_TBox_A_06", 0, state_at(1, 1)}, kChannelOwnership);  // no prop of a run
+  CHECK(h.session.stats().spawn_refused_actor == 2);
+}
+
 TEST_CASE("fix-spawn-grief-0144: a flood of made enemies is capped by rate and by live count") {
   GuardHarness h;
   std::uint64_t n = 0;

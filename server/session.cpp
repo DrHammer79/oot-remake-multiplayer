@@ -8094,7 +8094,10 @@ bool Session::spawn_allowed(Connection& c, const ObjectSpawn& spawn, protocol::s
   namespace guard = protocol::spawn_guard;
   // design-rogue-bosses B0: a Trial boss wave's mini-boss is a made boss only while the host's run is on; in story
   // play (or on the official game) it is refused as any other boss body.
-  if (kind == guard::Kind::trial_boss && !trial_run_on()) kind = guard::Kind::refused;
+  // design-trial-six-merge-0153: the run's chests and pots too.
+  if ((kind == guard::Kind::trial_boss || kind == guard::Kind::trial_prop) && !trial_run_on()) {
+    kind = guard::Kind::refused;
+  }
   // fix-dmt-rocks-spawn-guard-0152: the trail's rocks only from a player on the trail.
   if (kind == guard::Kind::trail_rock && !guard::IsTrailRockScene(c.scene)) kind = guard::Kind::refused;
   std::size_t live = 0;
@@ -8105,7 +8108,8 @@ bool Session::spawn_allowed(Connection& c, const ObjectSpawn& spawn, protocol::s
       }
     }
   }
-  const bool trial = (kind == guard::Kind::enemy || kind == guard::Kind::trial_boss) && trial_run_on();
+  const bool trial = (kind == guard::Kind::enemy || kind == guard::Kind::trial_boss || kind == guard::Kind::trial_prop) &&
+                     trial_run_on();
   // fix-placed-announce-burst-0151: Link distance only for what a game makes at its own Link (ReachJudged); a place
   // that is not finite is refused for every kind.
   if (kind != guard::Kind::refused && spawn_far(c, spawn, now_us) &&
