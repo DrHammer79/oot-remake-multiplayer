@@ -4202,6 +4202,13 @@ private:
 #ifdef COOP_HOOKSHOT
             if (const auto menu = CoopMapPage::MenuState()) {
                 reading->in_menu = menu->menu_open;
+                // A253: Game Over is dead for the others while its screen is up, whatever Life reads.
+                reading->game_over = CoopMapPage::GameOverOpen(*menu).value_or(false);
+                if (reading->game_over != game_over_) {
+                    game_over_ = reading->game_over;
+                    LOG_INFO(Core, "coop: status: the Game Over screen {}",
+                             game_over_ ? "is up: dead for the others, our enemies go to them" : "is gone");
+                }
                 // Row 164 follow-up (PR #316, pr-navi-01112): the quick-switch item menu (UIShortCutScreen) stops the
                 // world as the pause menu does but has no focused button, so menu_open never names it: read from
                 // the running screens (CoopMapPage::QuickSwitchOpen). A menu in front: in_menu, and paused out of
@@ -4846,6 +4853,7 @@ private:
     coop::host::AsVarsMemo as_vars_memo_{};  // row 307: our Link's AS variable handles
     coop::host::WorldStill world_still_;  // row 164 follow-up: our world standing still with no menu named
     bool quick_switch_ = false;           // the quick-switch item menu was open at the last reading (its log line)
+    bool game_over_ = false;              // A253: the Game Over screen was up at the last reading
     bool menu_world_runs_ = false;        // row 299: a menu in front with the world running at the last reading
     bool sharing_ = false;  // a flag list is shared; set by Begin
     CoopBoss::StaleBossFlags stale_boss_;  // issue 148: shut boss doors from older builds

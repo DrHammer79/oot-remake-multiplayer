@@ -1326,6 +1326,25 @@ When a prepare is refused, and what puts a record back unseen (row 2207, Barinad
 - main+0x2eb2850 (AI node OneShotPrapreShooterSleep, run when the attack is left: Barinade, Ganon, Ganondorf, Phantom Ganon, Koume, Kotake) puts back every prepared record without the wrapped sleep. The table looks at the records' states once a frame (`Table::Follow`): the owner lists it as a sleep, a copy prepares again what the owner still holds.
 - a shot bullet that ends by itself (main+0x3036530) puts its record back with no sleep call, so the owner's list does not say it. A copy's ball can still fly then (state 2), and its record takes no prepare: Ganondorf's and Phantom Ganon's light ball (one record) was not made at the owner's next throw (row 2297). The owner's prepare of a record proves its last shot of it is over, so a copy whose prepare is refused puts its own old one to sleep first (`Table::EndOldShot`; main+0x2eb2760 takes a sleep in any state but 5).
 
+## An enemy taken over from a dead player (2026-12-23, Iron Knuckle)
+
+Seen in a two-game run: a player died to an Iron Knuckle, the other game took it over, it swung once at the dead
+player's body and then stood in `Wait` for good. Its target slot 0 named no actor when it stopped (the log); that the
+empty slot is why it stays there is likely, not proven. What the code does now, for every enemy:
+
+- **The Game Over screen counts as dead** (`CoopMapPage::GameOverOpen`, `PlayerReading::game_over`): the status bit
+  `dead` is set while the screen is opening, open or closing, whatever Life reads. The server's owner rules already
+  refuse a dead player.
+- **A new target after a hand-over** (`Table::TakenOverFights`, `CoopBossAim::TakenWatch`): an enemy our game took over
+  in a fight whose slot 0 names nobody it can fight for 3 s, with our Link up and within 20 m, gets our Link in slot 0
+  by the game's own SetTargetInfo, at most 3 times a loss. After 10 s with a good target it is left to its own AI.
+  Steered bosses keep their own rule; Dark Link and the sisters' manager are left out.
+- **One swing is one move**: a plain enemy's move asked again every frame with only a moved place is sent at most every
+  0.25 s. A boss's is sent as before (Twinrova's aim). The first such repeat of a move says once in the log which part
+  differed (`asked again with other places`, `flags` or `extra`).
+
+Unit tests only; not yet seen in a game.
+
 ## Not known yet (for the in-game check)
 
 1. Whether the force-set-matrix move into a room of the same scene loads that room's walls and floor, or Link falls through (the dungeon may stream rooms by `DungeonRoomIndex`). If he falls, the fallback is the scene change, which needs an event running.

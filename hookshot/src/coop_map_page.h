@@ -116,6 +116,13 @@ inline bool ShortCutShows(std::uint64_t vtable_offset, int state) {
 }
 // Any thread. None: this exe's patch 0018 does not say the running screens.
 std::optional<bool> QuickSwitchOpen(const Menu& menu);
+// A253: the game's Game Over (UIGameOverScreen, coop_native_ui.h kGameOverVtable) opening, open or closing: our Link is
+// out until the reload, whatever his Life reads. Read as QuickSwitchOpen reads its screen.
+inline constexpr std::uint64_t kGameOverVtable = 0x4be7068;
+inline bool GameOverShows(std::uint64_t vtable_offset, int state) {
+    return vtable_offset == kGameOverVtable && state >= 1 && state <= 3;
+}
+std::optional<bool> GameOverOpen(const Menu& menu);
 // Rows 63/76: asks patch 0018's hos_coop_hud_refresh (the HUD screen's own refresh at its next update) and logs the
 // HUD copy before, and after once the refresh has run. False when this Longshot has no such export.
 bool AskHudRefresh();

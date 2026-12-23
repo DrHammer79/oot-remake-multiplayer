@@ -272,6 +272,30 @@ private:
     std::uint32_t refilled_ = 0;
 };
 
+// A253 (an Iron Knuckle taken over from a dead player stood in 'Wait' for good): an enemy our game took over in a
+// fight went at its old owner's body; when that player is down or gone its slot 0 names nobody it can fight, and its AI
+// asks its wait for ever. Without a target it can fight for kLostUs while our Link is up and within kTakenNearM: our
+// Link is put in slot 0 (Refiller), at most kTakenRefills times a loss. Once it held a good target for kTakenSettledUs
+// it is its own AI's again: an enemy that loses sight of the players later goes home as in the game.
+inline constexpr float kTakenNearM = 20.0f;
+inline constexpr int kTakenRefills = 3;
+inline constexpr std::uint64_t kTakenSettledUs = 10'000'000;
+class TakenWatch {
+public:
+    // Its slot 0 this frame: `good` = an actor of a player who can fight. True: put our Link in it now.
+    bool See(std::uint64_t enemy, std::uint64_t now_us, bool good, bool link_near);
+    void Keep(std::span<const std::uint64_t> enemies);  // enemies not listed are forgotten
+    void Forget() { state_.clear(); }
+
+private:
+    struct State {
+        std::uint64_t good_at = 0, lost_at = 0, refill_at = 0;  // 0: not
+        int refills = 0;
+        bool settled = false;
+    };
+    std::map<std::uint64_t, State> state_;
+};
+
 class Keeper {
 public:
     struct Seen {

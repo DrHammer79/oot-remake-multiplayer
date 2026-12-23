@@ -304,6 +304,18 @@ constexpr bool IsRepeat(const BossAction& last, const std::optional<std::string>
            now_variant == last_variant;
 }
 
+// A253: what makes an ask with changed 0 and no start-over of the move the slot is in no repeat: its places (the aim
+// follows a player), flags or extra. Sent (the copies aim too), but no new move: nothing started. "": it is a new move
+// (or a repeat).
+constexpr std::string_view SameMoveDiffers(const BossAction& last, const std::optional<std::string>& last_variant,
+                                           const BossAction& now, const std::optional<std::string>& now_variant) {
+    if (now.changed || (now.flags & addr::kReqStartOver) != 0 || now.slot != last.slot || now.verb != last.verb ||
+        now_variant != last_variant) {
+        return {};
+    }
+    return now.places != last.places ? "places" : now.flags != last.flags ? "flags" : now.extra != last.extra ? "extra" : "";
+}
+
 // Row 222 part 2 (component 24): a boss move's variation is its request's plug name. The game runs the command
 // '<verb's name>:<plug>' (no plug: the plain command; main+0xbe070): Twinrova's ranged attack is plain for Fire and
 // 'Ice', '1FeintFire', ... for the others; every boss move asked by plug likewise ('StartBattle', ...). The plug is
@@ -974,6 +986,18 @@ public:
         std::uint32_t put_backs = 0;  // its drift rule's put-backs so far (rca-lizalfos-end-died-verb-drift-0144)
     };
     std::vector<CopyVerb> CopyBrainVerbs() const;
+    // A253: whom our game took over in a fight: ours since a hand-over, an attack within kFoughtSteps before it or any
+    // since, not dying, no event. CoopBoss::AimFrame gives one whose target went with its old owner a new one (not a
+    // steered boss: Steer does).
+    struct TakenOver {
+        std::uint64_t actor = 0;
+        std::string name;
+    };
+    std::vector<TakenOver> TakenOverFights() const;
+    static constexpr std::uint64_t kFoughtSteps = 1800;  // 30 s
+    // A253: a plain enemy's move asked again with only a moved place is recorded and sent at most this often (its AI
+    // asks every frame while its target walks: it filled the change list with one swing).
+    static constexpr std::uint64_t kAimResendSteps = 15;  // 0.25 s
     // Our game took a hit of its own on this copy that took no life (the Objects walk: its Life's last hit id
     // moved, not to one we replayed, and OwnHitTookLife is false; or our shot ended at it; or, `stun`, its own stun
     // plays here, row 169: Sync::TakeOwnStuns, every walk while it plays). design-enemy-sync phase 6: no own time
@@ -1450,6 +1474,7 @@ private:
         std::optional<std::int32_t> hold_action;
         std::optional<std::int32_t> hold_life;
         std::uint64_t hold_since = 0;
+        std::optional<std::uint64_t> attacked_at;  // A253: the last step its body was in an attack, ours or a copy's
         std::uint64_t made_ours_at = 0;  // build-sync-enemies-0144 P1: the step a copy became ours (0: not)
         // fix-boss-takeover-edges-0145 (2): made ours inside our own event or its after-time (OwnTime held every plan
         // then): PlanAfterEvent decides once it is over. Cleared at every role change.
@@ -1600,6 +1625,7 @@ private:
         struct SlotAsk {
             BossAction action;
             std::optional<std::string> variant;
+            std::uint64_t step = 0;  // A253 (kAimResendSteps)
         };
         std::map<std::int32_t, SlotAsk> mine_slot_asks;
         // B3 (3.3): copy: the game took put_action (its answer); the heal's asks of it for wanted->seq heal_seq, and
@@ -1712,6 +1738,7 @@ private:
     // names the same move in both games, so two logs show whether both ran the swing or the feint. Capped as Stream.
     void NoteVariation(const Entry& e, std::int32_t verb, const std::string& variant, std::uint32_t seq,
                        std::string_view what);
+    std::set<std::pair<std::string, std::int32_t>> same_move_said_;  // A253: (kind, verb) said by SameMoveDiffers
     std::set<std::pair<std::string, std::int32_t>> named_moves_;  // (kind, verb) seen with a name
     std::uint64_t variation_notes_ = 0;
     std::uint64_t stream_notes_ = 0;

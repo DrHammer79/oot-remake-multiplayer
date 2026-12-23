@@ -1323,10 +1323,13 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
                                       const std::vector<CoopBossWatch::AimContact>& contacts,
                                       const std::map<std::uint64_t, std::uint64_t>& slot_links,
                                       const std::map<std::uint64_t, std::uint64_t>& signs,
-                                      const std::map<std::uint64_t, std::optional<bool>>& attacks) {
+                                      const std::map<std::uint64_t, std::optional<bool>>& attacks,
+                                      const std::vector<CoopBossWatch::AimRead>& taken) {
+    static CoopBossAim::TakenWatch taken_watch;  // A253 (calc thread only)
     if (g_forget_refill.exchange(false)) TheRefiller().Forget();
     if (aim_forget.exchange(false, std::memory_order_acq_rel)) {
         TheAimPolicy().Forget();  // phase 1
+        taken_watch.Forget();
         TheFirstPick().Forget();
         TheAimKeeper().Forget();  // design-boss-owner-model-0144 phase 1b
         TheAimHold().Forget();    // design-boss-darklink-morpha-0144 C1
@@ -1718,6 +1721,31 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
         LOG_INFO(Core, "coop: boss aim: our boss hit P{}'s real-Player copy: sent as hit {} ({} quarters, kind [{}]) to "
                  "their game", c.player, seq, c.sum, words);
     }
+    // A253: an enemy taken over in a fight whose slot 0 names nobody it can fight (its old owner died or left).
+    {
+        std::vector<std::uint64_t> kept;
+        const auto link_at = PlaceOf(guest, link);
+        const bool link_up = link_at && CoopDbno::OurState() == CoopDbno::State::up && !event;
+        const std::uint32_t unfit = CoopPuppet::UnfightablePlayers();
+        for (const auto& r : taken) {
+            kept.push_back(r.key);
+            const bool others = r.who == CoopBossWatch::AimWho::copy || r.who == CoopBossWatch::AimWho::puppet;
+            const bool good = r.target != 0 && !(others && r.player < 32 && (unfit >> r.player & 1u) != 0);
+            const auto at = PlaceOf(guest, r.key);
+            const bool near = link_up && at && CoopBossAim::Distance(*at, *link_at) <= CoopBossAim::kTakenNearM;
+            const auto l = slot_links.find(r.key);
+            if (!taken_watch.See(r.key, now_us, good, near) || l == slot_links.end()) continue;
+            TheRefiller().Ask(r.key, l->second - CoopBossAim::kSlotLink, 0, link, now_us);
+            static std::uint32_t asked = 0;
+            if (++asked <= 32 || asked % 100 == 0) {
+                LOG_INFO(Core, "coop: boss aim: {} taken over in a fight, slot 0 names {} (kind {}): our Link put in it "
+                         "with the game's SetTargetInfo ({} so far)", r.actor,
+                         r.target == 0 ? std::string("no actor") : "P" + std::to_string(r.player) + ", down or away",
+                         r.kind, asked);
+            }
+        }
+        taken_watch.Keep(kept);
+    }
     // G1: the refill's step of this frame (a malloc once, then ActorLink::Set, then SetTargetInfo), when no Set is.
     if (!call) {
         std::string said;
@@ -1725,8 +1753,8 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
         const auto write = [&guest](std::uint64_t a, const void* i, std::size_t n) { return guest.Write(a, i, n); };
         // Only a boss of ours read this frame has a slot; a player only while live (copy_of; link is checked by AimFrame).
         const auto resolve = [&](std::uint64_t boss, std::uint8_t player) {
-            const bool here = std::any_of(reads.begin(), reads.end(),
-                                          [boss](const CoopBossWatch::AimRead& r) { return r.key == boss; });
+            const auto is = [boss](const CoopBossWatch::AimRead& r) { return r.key == boss; };
+            const bool here = std::any_of(reads.begin(), reads.end(), is) || std::any_of(taken.begin(), taken.end(), is);
             const auto l = slot_links.find(boss);
             return CoopBossAim::Refiller::Now{!here || l == slot_links.end() ? 0 : l->second - CoopBossAim::kSlotLink,
                                               player == 0 ? link : copy_of(player)};
@@ -1836,7 +1864,7 @@ std::optional<CoopPuppet::Call> AimFrame(CoopPuppet::Guest& guest, std::uint64_t
     }
     // No boss of ours or nobody else's body here (solo never has a walk): nothing read, nothing published, but a
     // fight that was watched still gets its end line.
-    std::vector<CoopBossWatch::AimRead> reads, copy_reads;
+    std::vector<CoopBossWatch::AimRead> reads, copy_reads, taken_reads;
     std::vector<std::uint64_t> keys;
     std::map<std::uint64_t, std::uint64_t> slot_links;  // boss -> its slot 0's ActorLink (phase 1's Set)
     const std::uint64_t link = LiveCopy(guest, CoopObjects::OurLinkActor().value_or(0), 0);
@@ -1888,10 +1916,21 @@ std::optional<CoopPuppet::Call> AimFrame(CoopPuppet::Guest& guest, std::uint64_t
             if (auto r = read_slot(key, name)) copy_reads.push_back(std::move(*r));
         }
     }
+    if (AimOn()) {
+        for (const auto& t : CoopBossNative::TheTable().TakenOverFights()) {  // A253
+            // Not the steered (Steer's), nor whose fight is no owner's Link's: Dark Link's mirrors, the sisters' manager.
+            if (CoopBossAim::Steered(t.name) || t.name == "Enemy_MiddleBoss_DarkLink" ||
+                t.name == "Enemy_KotakeKoumeBattleManager") {
+                continue;
+            }
+            if (auto r = read_slot(t.actor, t.name)) taken_reads.push_back(std::move(*r));
+        }
+    }
     CoopBossWatch::TheAimContacts().Publish(bodies, keys);
     const auto contacts = CoopBossWatch::TheAimContacts().Take();
     std::optional<CoopPuppet::Call> call;
-    if (AimOn()) call = Steer(guest, main_base, link, reads, copy_reads, bodies, contacts, slot_links, signs, attacks);
+    if (AimOn()) call = Steer(guest, main_base, link, reads, copy_reads, bodies, contacts, slot_links, signs, attacks,
+                              taken_reads);
     if (lone) reads.clear();  // G1: the keeper's only
     for (auto& r : reads) r.reasserts = TheAimGate().Reasserts(r.key);  // fix-boss-target-t1b-0151: the end line's
     std::vector<std::string> lines;
