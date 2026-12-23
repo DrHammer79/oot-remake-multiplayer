@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // boss-down-limit: one down of a rally boss takes at most its share of his life (coop_boss_down.h).
 #include "../../lichii/hook/coop_boss_down.h"
+#include "../../lichii/hook/coop_enhance.h"
 
 #include <doctest/doctest.h>
 
@@ -123,25 +124,31 @@ TEST_CASE("boss down: alone he is the game's own, the other player down in a dow
     CHECK(two.look.life == 28);
 }
 
-TEST_CASE("a fight's multiplayer changes are read once at its start and kept until its body is gone") {
+TEST_CASE("a fight's multiplayer changes are asked from its start on and end with its body") {
     using CoopBossDown::Fights;
     constexpr auto kDorf = CoopBossDown::kGanondorf.boss;
-    const Fights::Body body[] = {{kDorf, 0x1000}};
-    const Fights::Body next[] = {{kDorf, 0x2000}};
+    const Fights::Body seen[] = {{kDorf, 0x1000, false}};
+    const Fights::Body begun[] = {{kDorf, 0x1000, true}};
+    const Fights::Body next[] = {{kDorf, 0x2000, false}};
     Fights fights;
-    CHECK(fights.On(kDorf));  // (not seen yet: what the option says)
-    fights.Walk(body, false);
     CHECK_FALSE(fights.On(kDorf));
-    fights.Walk(body, true);  // changed in the middle of the fight: from the next one on
+    CHECK(fights.Walk(seen).empty());
+    CHECK_FALSE(fights.Begun(kDorf));  // in the room, his fight not started: not asked yet
+    fights.Told(kDorf, true);
     CHECK_FALSE(fights.On(kDorf));
-    fights.Walk(next, true);
+    fights.Walk(begun);
+    CHECK(fights.Begun(kDorf));
+    CHECK_FALSE(fights.On(kDorf));  // the answer is not here yet: the original fight
+    fights.Told(kDorf, true);
+    CHECK(fights.Walk(seen).empty());  // begun once is enough
+    CHECK(fights.Begun(kDorf));
     CHECK(fights.On(kDorf));
-    fights.Told(kDorf, false);  // the owner's word
-    fights.Walk(next, true);
+    CHECK(fights.Walk(next) == std::vector<std::string>{std::string(kDorf)});  // another body: that fight is over
+    CHECK_FALSE(fights.Begun(kDorf));
     CHECK_FALSE(fights.On(kDorf));
-    fights.Walk({}, true);
-    fights.Walk(next, true);
-    CHECK(fights.On(kDorf));
+    CHECK(fights.Forget().empty());  // (never begun)
+    fights.Walk(begun);
+    CHECK(fights.Forget().size() == 1);
 }
 
 // boss-down-limit-rest: the other main bosses. No rally: outside his downs a fight is the game's own.
@@ -204,6 +211,51 @@ TEST_CASE("boss down: every main boss dies after its solo count of downs, howeve
         CHECK(downs == row.downs);
     }
     CHECK(CoopBossDown::LimitOf("Enemy_DungeonBoss_Koume") == nullptr);  // the sisters: the game's own
+}
+
+TEST_CASE("boss down: every main boss is asked for at the fight's start, so a late second player counts") {
+    using coop::protocol::EnhanceState;
+    for (const CoopBossDown::Limit& limit : CoopBossDown::kRest) {
+        CAPTURE(limit.boss);
+        CoopBossDown::Fights fights;
+        CoopEnhance::Fights option;
+        const CoopEnhance::Key key{CoopEnhance::Kind::enemy, 7};
+        Main f(std::string(limit.boss), 60);
+        // One walk, in WalkFights' order: the fights, the option of a begun one, then his lost life.
+        const auto walk = [&](bool begun) {
+            const CoopBossDown::Fights::Body here[] = {{limit.boss, kActor, begun}};
+            fights.Walk(here);
+            if (fights.Begun(limit.boss)) {
+                fights.Told(limit.boss, option.Ask(key, 16, true).on);
+            }
+            if (f.look.life < f.look.max) {
+                option.Hurt(key);
+            }
+            f.look.others = fights.On(limit.boss);
+            f.See();
+        };
+        walk(false);
+        CHECK(option.TakeOut().empty());  // he only stands there
+        walk(true);
+        const auto asked = option.TakeOut();  // no down and no damage yet
+        REQUIRE(asked.size() == 1);
+        CHECK(asked[0].state == EnhanceState::start);
+        option.Answer({key.kind, key.id, EnhanceState::start, false, 1});  // one player is in
+        walk(true);
+        CHECK_FALSE(fights.On(limit.boss));
+        option.Answer({key.kind, key.id, EnhanceState::start, true, 2});  // the second one comes
+        walk(true);
+        CHECK(fights.On(limit.boss));
+        f.look.down = true;
+        walk(true);
+        f.look.life -= f.budget.Step(kActor, f.look.life, 1000);  // the first damage of the fight, everyone's at once
+        CHECK(f.look.life == 60 - limit.down_life);
+        walk(true);
+        const auto hurt = option.TakeOut();
+        REQUIRE(hurt.size() == 1);
+        CHECK(hurt[0].state == EnhanceState::hurt);  // fixed only now
+        CHECK(fights.On(limit.boss));
+    }
 }
 
 TEST_CASE("boss down: a main boss takes the game's own damage before, between and without downs") {

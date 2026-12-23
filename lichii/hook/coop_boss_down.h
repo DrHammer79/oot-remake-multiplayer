@@ -23,6 +23,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace CoopBossDown {
 
@@ -103,33 +104,43 @@ private:
 Budget& TheBudget();
 
 // The one place that says whether a fight has the multiplayer changes: this down limit, the random target of a volley's
-// balls and the final volley at everyone. Read once, at the fight's start (its body is new in the walk), and kept until
-// that body is gone. Off: none of them; the shared ball goes back at whoever returned it. How many players are up is
-// asked by each change itself, all the time: alone, on is the original fight too.
-bool ChangesWanted();  // the session's option (it follows; until then always on)
+// balls and the final volley at everyone. The answer is the session's option (CoopEnhance::ForFight), asked from the
+// fight's start on, not when the body is first seen: an ask from outside the boss room is answered no. The server gives
+// every game in the fight the same answer and keeps it to the end. Off, and until the answer is here: none of them; the
+// shared ball goes back at whoever returned it. How many players are up is asked by each change itself, all the time.
 class Fights {
 public:
     struct Body {
         std::string_view boss;
         std::uint64_t actor = 0;
+        bool begun = false;  // his fight runs (once is enough, until the body is gone)
     };
-    // The object walk, each time: the boss bodies here.
-    void Walk(std::span<const Body> here, bool wanted = ChangesWanted());
-    // A fight not seen yet: what the option says now.
-    bool On(std::string_view boss) const;
-    // The game that owns him says so (a hand-over goes on with it).
+    // The object walk, each time: the boss bodies here. Gives the begun fights whose body is gone.
+    std::vector<std::string> Walk(std::span<const Body> here);
+    bool Begun(std::string_view boss) const;
+    // The option's answer for a begun fight.
     void Told(std::string_view boss, bool on);
-    void Forget();
+    bool On(std::string_view boss) const;
+    // All of them; gives the begun ones.
+    std::vector<std::string> Forget();
 
 private:
     struct Fight {
         std::uint64_t actor = 0;
-        bool on = true;
+        bool begun = false;
+        bool on = false;
     };
     mutable std::mutex mutex_;
     std::map<std::string, Fight, std::less<>> fights_;
 };
 Fights& TheFights();
+
+// The game's side (coop_boss_game.cpp): Walk, with the option asked for every begun fight and told the ones that ended.
+// `begun` of a boss with a room of his own is read here (our boss fight's phase); the caller gives it for Ganondorf.
+void WalkFights(std::vector<Fights::Body> here);
+void ForgetFights();
+// This boss body has lost life (any boss, every walk): one player's fight is no group's any more (CoopEnhance::Hurt).
+void HurtFight(std::string_view boss);
 
 }  // namespace CoopBossDown
 

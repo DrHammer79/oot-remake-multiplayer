@@ -4411,7 +4411,7 @@ Error decode_body(Reader& r, EnhanceMode& m) {
 // ENHANCE_FIGHT: u8 kind (1 boss room, 2 enemy), u64 id, u8 state (0 over, 1 start), u8 on, u8 players.
 Error check_enhance_fight(const EnhanceFight& m) {
   const bool kind = m.kind == EnhanceKind::boss_room ? m.id <= 0xff : m.kind == EnhanceKind::enemy;
-  return kind && m.state <= EnhanceState::start && m.players <= kMaxPlayers ? Error::none : Error::bad_value;
+  return kind && m.state <= EnhanceState::hurt && m.players <= kMaxPlayers ? Error::none : Error::bad_value;
 }
 
 Error encode_body(const EnhanceFight& m, Writer& w) {

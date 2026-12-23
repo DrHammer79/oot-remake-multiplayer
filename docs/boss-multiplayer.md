@@ -178,8 +178,7 @@ except the split shots below.
     - They have no volley: a hit outside a down is the game's own (from 2 s after it), a down that begins at its share or
       less may kill, and a boss whose down is not read has no limit. So none can become unkillable.
     - A hit reaction (`Damage`) keeps a down going and starts none.
-    - Only with the session's option for multiplayer fights on (`CoopEnhance::ForFight`, asked at the first down: Gohma
-      is in her room before anyone is) and another player up within 40 m of the boss. Not proven in game yet.
+    - Only with another player up within 40 m of the boss. Not proven in game yet.
   - **Half of the group hits** (`coop_boss_group.h`; asked for): at every opening half of the players who are up in the
     room must hit the boss, rounded up (2: 1, 3: 2, 5: 3, 16: 8), at the last one everyone. For Queen Gohma, Barinade, Volvagia,
     Morpha, Bongo Bongo and Ganon any hit on the boss's main body while it is down counts, and the one that brought it
@@ -208,10 +207,15 @@ except the split shots below.
     - His owner counts (`DAMAGE` says who hit, 0 for a stun) and sends the count in component 48, so a new owner goes on
       with it. The limit per down stays the one place that cuts life; the counter only tells it whether enough have hit.
     - Alone, with co-op idle or with the option off nothing of this runs. Not proven in game yet.
-  - **On or off:** `CoopBossDown::TheFights()` says for each fight, read once at its start, whether it has the
-    multiplayer changes (this limit, the random target of the balls, the final volley at everyone; Ganondorf's too).
-    Off: the ball goes back at whoever returned it, no return is held and a down has no limit. The session's option
-    for it follows (`ChangesWanted`); until then it is on. The copies and a new owner take the owner's answer (component 46, bit 1).
+  - **On or off:** the host's **Multiplayer fights** option ([play-online.md](play-online.md); protocol.md,
+    "Multiplayer fights"). `CoopBossDown::TheFights()` says for each fight whether it has the multiplayer changes (this
+    limit, the random target of the balls, the final volley at everyone; Ganondorf's too). It asks
+    `CoopEnhance::ForFight` when the fight starts, not when the body is first seen: Phantom Ganon's at the fight phase
+    after his intro, Ganondorf's and Ganon's (no room in the table) when our Link is within 40 m of him. The server gives every game
+    the same answer, so a new owner has it too. A fight one player starts alone turns into the group's when the next
+    one is in it before he has lost any life; from the first damage on the answer is fixed to the fight's end. Off, and until the answer is here: the
+    ball goes back at whoever returned it, no return is held and a down has no limit. The shared ball does not depend
+    on it.
   - **A ball for each player at the same moment** (asked for). His Shooter keeps one light ball per game, so each game
     flies its own: the owner's boss shoots at its own Link, and every copy makes that shot at its own Link
     (`CoopBossShooter::Table::SetSplit`). Each player sees the one ball that flies at them.

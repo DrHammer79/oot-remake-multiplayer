@@ -123,12 +123,10 @@ struct BossGroup {
 // Component 46: the round of a boss's final rally volley, from his owner (4 bytes: flags, players, again).
 struct RallyRound {
   static constexpr std::uint8_t kSplit = 1;  // flags: every game flies its own ball at its own Link
-  static constexpr std::uint8_t kPlain = 2;  // flags: this fight has none of the multiplayer changes
   std::uint8_t flags = 0;                    // unknown bits are kept, not refused
   std::uint16_t players = 0;                 // bit n - 1: player n is in the round (0: no ball of it shot yet)
   std::uint8_t again = 0;                    // how often a round started again (it wraps)
   bool split() const { return (flags & kSplit) != 0; }
-  bool plain() const { return (flags & kPlain) != 0; }
   bool operator==(const RallyRound&) const = default;
 };
 
