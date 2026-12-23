@@ -41,8 +41,8 @@ others are still made; the module then finds none of it and says so):
       T_Text_00 in the room the two buttons leave between the title and T_Text_00 (RESULT_ORDER); both buttons, the
       screenshot capture behind (C_CaptureBG_00 / P_CaptureBG_00) and the blur layers stored hidden. Row: SortKey from
       the game's UIGameOverScreen row. LayoutMsg/CoopRogueResult_00.msbt = GameOver_00.msbt as it is.
-  P5 (the party level bar): CoopRogueHud_00 also gets HUD_BAR, a part of the game's magic gauge PaMpGauge_00, under
-      the lines, its gauge body (HUD_BAR_BODY, drawn right of the part's origin) centred on the frame, of the HUD's own
+  P5 (the party level bar): CoopRogueHud_00 also gets HUD_BAR, a part of the game's magic gauge PaMpGauge_00, at
+      HUD_BAR_Y (under the banner's and the pick heading's place, over the pick cards), its gauge body (HUD_BAR_BODY, drawn right of the part's origin) centred on the frame, of the HUD's own
       magic gauge's size; its pane record is PlayerStatus_00's
       Pa_MpGauge_00 (a part with no override or property lists) under our name, STORED HIDDEN: the module shows it only
       once it found the gauge's fill animation FunctionalAnimGaugeRatio in it (coop_rogue_hud.h Bar), so without that
@@ -51,9 +51,9 @@ others are still made; the module then finds none of it and says so):
   design-trial-hud-icons-0152 Phase 1 (my picks as the game's HUD item buttons): CoopRogueHud_00 also gets up to
       HUD_ICON_MAX copies of PlayerStatus_00's Pa_SelectItem_00 (the game's HUD item button, a PaItemBtn_00 part with
       its picture Pa_ReplaceIcon_00 and count digits T_ItemNum_00) under our names HUD_ICON, STORED HIDDEN (the module
-      shows the used ones, coop_rogue_hud.h Icons), in one row as wide as the level bar under it, each no
+      shows the used ones, coop_rogue_hud.h Icons), in one row as wide as the level bar, each no
       higher than the timer's frame (icon_row; the pack log says "hud icons: N slots of WxH"); the picks line T_RogueHud_02 moves
-      to the row's right end (HUD_MORE_WIDTH wide) and shows only "+k"; the bar goes under the row. All or nothing for
+      to the row's right end (HUD_MORE_WIDTH wide) and shows only "+k". All or nothing for
       the buttons: any trouble and the HUD is made as before (the names line), logged.
       The manifest's "hud_icons" says how many (0: none).
   Both rows have the pick row's keys: Common, UISimpleInfoScreen, Name = BodyLayoutFile, NO LifetimeGroup (made by the
@@ -101,7 +101,11 @@ HUD_BAR = "Pa_RogueBar_00"             # P5: the level bar (coop_rogue_hud.h kBa
 HUD_BAR_LAYOUT = "PaMpGauge_00"        # the game's magic gauge part
 HUD_BAR_HOST = "PlayerStatus_00"       # the HUD layout whose Pa_MpGauge_00 is the bar's pane record
 HUD_BAR_TEMPLATE = "Pa_MpGauge_00"
-HUD_BAR_GAP = 8.0                      # between the last line and the bar
+# The middle of the bar as seen: halfway between the pick screen's heading ("Reroll", down to y 436) and its cards (the
+# cursor's frame up to about 225), the one strip under the timer that is free both in play and during a pick. Right
+# under the lines or the icon row the bar stood in the game's banner (SimpleInfo_00's W_Bg_00, y 500 .. 636), which
+# comes on every wave, or in "Reroll" (fix-trial-images-0152).
+HUD_BAR_Y = 333.0
 HUD_BAR_BODY = "W_GaugeSh_00"          # PaMpGauge_00's frame: the gauge's widest body piece (centred on the HUD)
 HUD_BAR_SEEN = "P_GaugeBase_00"        # ... its bar as seen (768 wide in 1.1.1, the same middle): the icon row's width
 HUD_ICON = "Pa_RogueIcon_%02d"          # Phase 1 icons (coop_rogue_hud.h IconPath)
@@ -255,7 +259,7 @@ def hud_places(timer):
 
 
 def _bar_piece(gauge, name):
-    """(left, right, top) of PaMpGauge_00's pane 'name' from the part's origin, at the gauge's full length."""
+    """(left, bottom, right, top) of PaMpGauge_00's pane 'name' from the part's origin, at the gauge's full length."""
     from . import snail_layout, snail_uiedit
     try:
         rects = snail_uiedit.pane_rects(snail_layout.Layout(bytes(gauge)), hidden=True)
@@ -264,10 +268,10 @@ def _bar_piece(gauge, name):
                            (HUD_BAR_LAYOUT, type(e).__name__, e)) from e
     if name not in rects:
         raise RogueUiError("%s has no %s" % (HUD_BAR_LAYOUT, name))
-    x0, _, x1, y1 = rects[name][:4]
+    x0, y0, x1, y1 = rects[name][:4]
     if not x1 > x0:
         raise RogueUiError("%s's %s has no width" % (HUD_BAR_LAYOUT, name))
-    return x0, x1, y1
+    return x0, y0, x1, y1
 
 
 def bar_body_x(gauge):
@@ -275,32 +279,24 @@ def bar_body_x(gauge):
     The magic gauge is drawn RIGHT of its part's origin (its pieces sit on N_Gauge_01 at x 194 and grow rightwards
     from their left edge; 1.1.1: frame -218 .. 614, middle +198), so a part placed at the frame's x shows the gauge
     that far right of centre. Its stored records are GaugeMax's last frame (the full length the module stops it at)."""
-    x0, x1, _ = _bar_piece(gauge, HUD_BAR_BODY)
+    x0, _, x1, _ = _bar_piece(gauge, HUD_BAR_BODY)
     return (x0 + x1) / 2
 
 
 def bar_seen(gauge):
-    """(width, top over the part's origin) of the level bar as seen (HUD_BAR_SEEN), (None, None) when there is no bar
+    """(width, middle over the part's origin) of the level bar as seen (HUD_BAR_SEEN), (None, 0) when there is no bar
     to line up with."""
     try:
-        x0, x1, top = _bar_piece(gauge, HUD_BAR_SEEN)
+        x0, y0, x1, y1 = _bar_piece(gauge, HUD_BAR_SEEN)
     except RogueUiError:
-        return None, None
-    return x1 - x0, top
+        return None, 0.0
+    return x1 - x0, (y0 + y1) / 2
 
 
-def bar_place(timer, bar_size, body_x=0.0, bottom=None, seen_top=None):
+def bar_place(timer, body_x=0.0, seen_mid=0.0):
     """(x, y) of the level bar part: the gauge's body (body_x right of the part's origin, bar_body_x) centred on the
-    frame, under the last HUD line (or under bottom, the icon row's lower edge, when given). seen_top: how far over
-    the part's origin the bar's seen body (HUD_BAR_SEEN) reaches: under the row the bar goes by that, not by its part's
-    155 high box, most of it empty (fix-trial-images-0152: by the box it ran through the pick screen's heading)."""
-    x, y = hud_places(timer)[-1]
-    _, h = HUD_LINE_SIZE
-    if bottom is not None and seen_top is not None:
-        return x - body_x, bottom - 2 * HUD_BAR_GAP - seen_top
-    if bottom is None:
-        bottom = y - h / 2
-    return x - body_x, bottom - HUD_BAR_GAP - bar_size[1] / 2
+    frame, the bar as seen (its middle seen_mid over the part's origin, bar_seen) on HUD_BAR_Y."""
+    return hud_places(timer)[-1][0] - body_x, HUD_BAR_Y - seen_mid
 
 
 def icon_row(timer, size, scale, width=None):
@@ -363,7 +359,7 @@ def icon_panes(status, timer, width=None):
         raise RogueUiError("%s: %s: %s" % (HUD_BAR_HOST, type(e).__name__, e)) from e
 
 
-def bar_pane(status, timer, gauge, bottom=None):
+def bar_pane(status, timer, gauge):
     """P5: the level bar's pane (a snail_uiedit.NewPane): PlayerStatus_00's Pa_MpGauge_00 part under our name, showing
     PaMpGauge_00 (gauge: its bytes), at bar_place with its body centred, its own size, scale 1, stored hidden (the
     module shows it; see the notes)."""
@@ -386,7 +382,7 @@ def bar_pane(status, timer, gauge, bottom=None):
                                (HUD_BAR_HOST, HUD_BAR_TEMPLATE))
         new = host.new_part(HUD_BAR_TEMPLATE, HUD_BAR, HUD_BAR_LAYOUT, size=size)
         nv = new.view
-        nv.pos, nv.scale, nv.visible = bar_place(timer, size, body_x, bottom, bar_seen(gauge)[1]), (1.0, 1.0), False
+        nv.pos, nv.scale, nv.visible = bar_place(timer, body_x, bar_seen(gauge)[1]), (1.0, 1.0), False
         return new
     except _EDITOR_ERRORS as e:
         raise RogueUiError("%s: %s: %s" % (HUD_BAR_HOST, type(e).__name__, e)) from e
@@ -400,7 +396,7 @@ def make_hud_layout(timer, status=None, gauge=None, icons=False):
     places = hud_places(timer)
     width = bar_seen(gauge)[0] if gauge is not None else None
     row = icon_panes(status, timer, width) if icons and status is not None else None
-    bar = bar_pane(status, timer, gauge, row[2] if row else None) if status is not None and gauge is not None else None
+    bar = bar_pane(status, timer, gauge) if status is not None and gauge is not None else None
     ed = _editor(timer, HUD_SOURCE)
     try:
         names = [HUD_LINE % i for i in range(HUD_LINES)]
