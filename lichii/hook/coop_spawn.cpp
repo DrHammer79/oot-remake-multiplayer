@@ -1688,11 +1688,6 @@ bool Director::LongLivedFull() const {
     return UsedCopySlots(true) >= kCopySlots || UsedCopySlots(false) >= kCopySlots - kShotSlots;
 }
 
-bool Director::EnemySlotsFull() const {
-    std::lock_guard lock(mutex_);
-    return LongLivedFull();
-}
-
 std::vector<CoopPose::CopyTarget> Director::PoseTargets() const {
     std::lock_guard lock(mutex_);
     return PoseTargetsOf(pose_of_, live_);
@@ -2877,6 +2872,7 @@ void Director::NewFrame(CoopPuppet::Guest& guest, std::uint64_t now_ms) {
             making[c.key] = Making::queued;
         }
     }
+    enemy_slots_full_.store(LongLivedFull(), std::memory_order_relaxed);
     std::lock_guard lock(mutex_);
     making_ = std::move(making);
     live_ = std::move(live);
@@ -3172,6 +3168,7 @@ std::optional<CoopPuppet::Call> Director::CreateIn(CoopPuppet::Guest& guest, con
     slot.since_ms = now_ms;
     slot.tries = tries;
     slot.scene = scene_now_;
+    enemy_slots_full_.store(LongLivedFull(), std::memory_order_relaxed);
     CoopPuppet::Call c;
     c.function = base_ + addr::kCreate;
     c.x[0] = manager;
