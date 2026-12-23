@@ -2822,6 +2822,15 @@ void Director::Finish(Guest& guest, std::uint64_t result, std::uint64_t now_ms) 
             }
             Say(who + " wears " + kGearNames[i] + " '" + slot.equip_name + "' (returned " + Hex(result & 0xff) +
                 (made ? std::string(")") : std::string("): its slot already holds that piece (the game makes no second one)")));
+        } else if (const std::optional<bool> known = GameKnowsActor(guest, input_.main_base, slot.equip_name);
+                   known == false) {
+            // fix-puppet-gear-unmakeable-0152: no row in the ActorInfo this game reads (a mod only the other player
+            // has, or a puppet pack without that copy): no later try can make it. Its stand-in from now on.
+            gear_unknown_.insert(slot.equip_name);
+            const std::string other = GearStandIn(i, slot.equip_name, CoopPuppetBody::AdultName(slot.actor_name));
+            Say(who + " " + kGearNames[i] + " '" + slot.equip_name +
+                "': this game has no such actor (a mod only their game has, or not in this puppet pack): " +
+                (other.empty() ? std::string("not shown on puppets") : "puppets wear '" + other + "' instead"));
         } else {
             if (slot.equip_tried[i] != slot.equip_name) {
                 slot.equip_tried[i] = slot.equip_name;
@@ -2829,9 +2838,16 @@ void Director::Finish(Guest& guest, std::uint64_t result, std::uint64_t now_ms) 
             }
             ++slot.equip_tries[i];
             slot.equip_retry_ms[i] = now_ms + kRewearMs;
-            const std::string holds = !held ? std::string("its slot not read")
+            // (no hand slot: the game compares nothing there, so a 0 is always a create it refused, addr::kActorParamMgr)
+            const std::string holds = std::string(known ? "the game knows the actor, " : "") +
+                                      (kGearSlots[i] < 0 ? std::string("no piece made")
+                                    : !held ? std::string("its slot not read")
                                     : held->empty() ? std::string("its slot holds nothing")
-                                                    : "its slot holds '" + *held + "'";
+                                                    : "its slot holds '" + *held + "'");
+            if (slot.equip_tries[i] >= kRewearTries && slot.worn[i].empty() && slot.stand_in_for[i].empty() &&
+                !GearStandIn(i, slot.equip_name, CoopPuppetBody::AdultName(slot.actor_name)).empty()) {
+                slot.stand_in_for[i] = slot.equip_raw;   // nothing worn there: better the plain piece than none
+            }
             Say(who + " wears " + kGearNames[i] + " '" + slot.equip_name + "' (returned 0): refused, " + holds +
                 (slot.equip_tries[i] < kRewearTries
                      ? "; not worn, asked again in " + std::to_string(kRewearMs) + " ms (try " +
@@ -3850,6 +3866,7 @@ std::optional<Call> Director::Create(Slot& slot, const Target& target, Guest& gu
     slot.equip_tries = {};
     slot.equip_retry_ms = {};
     slot.equip_tried = {};
+    slot.stand_in_for = {};
     slot.undressed_tries = {};
     slot.undressed_ms = {};
     slot.undressed_made = {};
@@ -4322,6 +4339,7 @@ std::optional<Call> Director::Equip(Slot& slot, const Target& target, Guest& gue
         }
     }
     if (target.show == Show::hide && slot.number < kDonorBase) {
+        slot.stand_in_for = {};
         slot.equip_tries = {};   // (a refused wear is asked anew once shown again: fix-puppet-gear-rewear-refused-0144)
         slot.undressed_made = {};   // (design-carry-slot P2: seen made again once shown)
         return std::nullopt;  // parked: a piece made now would stay down there
@@ -4360,7 +4378,10 @@ std::optional<Call> Director::Equip(Slot& slot, const Target& target, Guest& gue
         }
     }
     for (std::size_t i = 0; i < target.gear.size(); ++i) {
-        const std::optional<std::string> want = WornWant(slot, target.gear[i]);  // (U1: a real Player's twin)
+        if (!slot.stand_in_for[i].empty() && target.gear[i] != slot.stand_in_for[i]) {
+            slot.stand_in_for[i].clear();   // (their gear changed: that piece is asked for anew)
+        }
+        const std::optional<std::string> want = WornWant(slot, i, target.gear[i]);  // (U1: a real Player's twin)
         if (want && !want->empty() && LeftOff(*want)) {
             // Issue 232: the game crashed with this piece on a puppet (the
             // Hookshot, in the held slot) where null reads cannot give 0. It stays
@@ -4438,6 +4459,9 @@ std::optional<Call> Director::Equip(Slot& slot, const Target& target, Guest& gue
             want->size() >= block::kGearCapacity) {
             continue;
         }
+        if (gear_unknown_.count(*want) != 0) {
+            continue;   // no such actor in this game and no stand-in (said by Finish)
+        }
         if (slot.equip_tried[i] == *want &&
             (slot.equip_tries[i] >= kRewearTries || now_ms < slot.equip_retry_ms[i])) {
             continue;   // refused (Finish): asked again kRewearMs apart, kRewearTries at most
@@ -4479,6 +4503,7 @@ std::optional<Call> Director::Equip(Slot& slot, const Target& target, Guest& gue
         }
         slot.equip_index = i;
         slot.equip_name = *want;
+        slot.equip_raw = target.gear[i].value_or(std::string());
         Call c;
         c.function = input_.main_base + addr::kEquip;
         c.x[0] = eu;
@@ -4495,8 +4520,20 @@ std::optional<Call> Director::Equip(Slot& slot, const Target& target, Guest& gue
     return std::nullopt;
 }
 
-std::optional<std::string> Director::WornWant(const Slot& slot, const std::optional<std::string>& want) const {
+std::optional<std::string> Director::WornWant(const Slot& slot, std::size_t i,
+                                              const std::optional<std::string>& want) const {
     std::optional<std::string> w = Wearable(want);
+    if (w && !w->empty()) {
+        // fix-puppet-gear-unmakeable-0152: (a copy's twin, its copy, its item, the plain piece: at most 4 steps)
+        const bool adult = CoopPuppetBody::AdultName(slot.actor_name);
+        bool given_up = slot.stand_in_for[i] == *want;
+        for (int step = 0; step < 4 && (given_up || gear_unknown_.count(*w) != 0); ++step) {
+            std::string other = GearStandIn(i, *w, adult);
+            if (other.empty()) break;   // (none: the name stays, and Dress asks no more for it)
+            w = std::move(other);
+            given_up = false;
+        }
+    }
     // (<item>_Game, KeepGameGear: the harmless twin is made from the game's item too, so it is that item's)
     if (w && !w->empty() && RemoteNative(slot) && !slot.actor_name.ends_with("_Pvp") &&
         NativeGearTwin(CoopSkins::GameGearItem(*w))) {
@@ -4712,7 +4749,7 @@ void Director::Undressed(Slot& slot, const Target& target, Guest& guest, std::ui
         if (!differs) {
             slot.undressed_tries[i] = 0;   // it matches (again): a later take-off is tried anew
         }
-        const std::optional<std::string> want = WornWant(slot, target.gear[i]);
+        const std::optional<std::string> want = WornWant(slot, i, target.gear[i]);
         if (!want || want->empty() || LeftOff(*want) || slot.worn[i] != *want) {
             continue;   // (not worn yet: Equip asks)
         }
@@ -10168,6 +10205,60 @@ std::optional<std::string> TwinOf(std::string_view name) {
         if (head.size() > kind.size() && head.substr(head.size() - kind.size()) == kind) return std::string(copy);
     }
     return std::nullopt;
+}
+
+std::optional<bool> GameKnowsActor(Guest& guest, std::uint64_t main_base, std::string_view name) {
+    std::uint64_t cell = 0, mgr = 0, hashes = 0, numbers = 0, records = 0;
+    std::uint32_t size = 0, count = 0;
+    if (name.empty() || main_base == 0 || !ReadValue(guest, main_base + addr::kActorParamMgr, cell) || cell == 0 ||
+        !ReadValue(guest, cell, mgr) || mgr == 0 || !ReadValue(guest, mgr + addr::kParamHashes, hashes) ||
+        hashes == 0 || !ReadValue(guest, mgr + addr::kParamNumbers, numbers) || numbers == 0 ||
+        !ReadValue(guest, mgr + addr::kParamHashCount, size) || size == 0 ||
+        !ReadValue(guest, mgr + addr::kParamRecordCount, count) ||
+        !ReadValue(guest, mgr + addr::kParamRecords, records) || records == 0) {
+        return std::nullopt;
+    }
+    const std::uint32_t hash = coop::protocol::flag_hash(name);
+    constexpr std::uint32_t kMostProbes = 256;   // (the game walks the whole table; a record this far is not looked for)
+    std::uint32_t at = hash % size;
+    for (std::uint32_t n = 0; n < std::min(size, kMostProbes); ++n, at = at + 1 < size ? at + 1 : 0) {
+        std::uint32_t found = 0;
+        if (!ReadValue(guest, hashes + 4ull * at, found) || found == 0) return std::nullopt;
+        if (found != hash) continue;
+        std::int16_t number = -1;
+        if (!ReadValue(guest, numbers + 2ull * at, number) || number < 0 ||
+            static_cast<std::uint32_t>(number) >= count) {
+            return std::nullopt;
+        }
+        const std::uint64_t record = records + addr::kParamRecordStride * static_cast<std::uint64_t>(number);
+        std::array<char, addr::kParamRecordNameSize> text{};
+        std::uint64_t row = 0;
+        if (!guest.Read(record + addr::kParamRecordName, text.data(), text.size()) ||
+            !ReadValue(guest, record + addr::kParamRecordRow, row)) {
+            return std::nullopt;
+        }
+        text.back() = '\0';
+        if (std::string_view(text.data()) != name.substr(0, text.size() - 1)) return std::nullopt;
+        return row != 0;
+    }
+    return std::nullopt;
+}
+
+std::string GearStandIn(std::size_t i, std::string_view name, bool adult) {
+    if (const auto copy = TwinOf(name)) return *copy;
+    if (const std::string_view item = CoopSkins::GameGearItem(name); item != name) return std::string(item);
+    std::size_t d = name.size();
+    while (d > 0 && name[d - 1] >= '0' && name[d - 1] <= '9') --d;
+    if (d < name.size()) {
+        for (const std::string_view kind : {std::string_view("_Look"), std::string_view("_Blade")}) {
+            if (d > kind.size() && name.substr(0, d).ends_with(kind)) return std::string(name.substr(0, d - kind.size()));
+        }
+    }
+    const std::string_view plain = i == 0            ? (adult ? "Weapon_Sword_Master" : "Weapon_Sword_Kokiri")
+                                   : i == 1          ? "Weapon_Shield_Hylian"
+                                   : i == kGearArmor && adult ? "Armor_Adult_Normal"
+                                                     : "";
+    return plain == name ? std::string() : std::string(plain);
 }
 
 void DressInTwins(Gear& gear, const std::vector<std::string>& look, const std::vector<std::string>& blade) {
