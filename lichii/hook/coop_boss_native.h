@@ -1390,7 +1390,7 @@ private:
         // Row 177's log: the action stream's last kind (who, slot, verb, changed, plug or node source) and its run.
         std::string stream_last;
         std::uint64_t stream_run = 0;
-        // NoteVariation: verb -> plain starts since the one that has its line (a named start ends the run).
+        // NoteVariation: verb -> plain starts since the one that has its line (a named start or a new owner ends it).
         std::map<std::int32_t, std::uint64_t> plain_runs{};
         // Copy: its own changes skipped lately (step, change), and those to
         // make late; the step until which its own run (our hit); whether its

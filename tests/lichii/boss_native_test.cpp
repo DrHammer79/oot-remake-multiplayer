@@ -3893,6 +3893,16 @@ TEST_CASE("native boss: plain starts in a row have one variation line, and every
     }
     CHECK(out == std::vector<std::string>{"variation sent: verb 113 'Low' (seq 9)",
                                           "variation sent: verb 113 plain (seq 11)"});
+    // Handed over and back: the first plain move after it has its line, though no feint came between.
+    out.clear();
+    t.Publish({Boss{kActor, kBsa, Role::copy, "Enemy_IronKnuckle_Black", 2}});
+    t.Publish({Boss{kActor, kBsa, Role::owner, "Enemy_IronKnuckle_Black", 1}});
+    take(t);
+    for (int i = 0; i < 5; ++i) plain(112);
+    CHECK(out.size() == 1);
+    CHECK(std::count_if(out.begin(), out.end(), [](const std::string& l) {
+              return l.starts_with("variation sent: verb 112 plain");
+          }) == 1);
     // 30 minutes of plain asks every frame, a feint every 5 s: every feint has its line.
     out.clear();
     for (int i = 0; i < 30 * 60 * 30; ++i) {
