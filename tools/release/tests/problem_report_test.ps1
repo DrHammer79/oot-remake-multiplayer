@@ -1038,6 +1038,22 @@ foreach ($tail in @('',' (and keeps them out)')) { Check ((Get-ProblemKind ('[ho
 Check ((Get-ProblemKind '[hos host] coop: host: refused a connection, reason 9: the host did not let Mido in: send failed') -eq 'problem') 'denied join: a near miss counts'
 Check ((Get-ProblemKind '[hos sead::MainThread] coop: puppet: live use: P2 family bow off until the scene changes (3 mismatches in 10 s): their donor shows it') -eq 'context') 'live use fallback is context'
 
+# tooling-problem-filter-zzl-0152 (row 2267): four designed lines of kit v0.15.1 are routine; another reason or a count counts.
+foreach ($l in @(
+    '[hos host] coop: navi state: ours type 3 lock 1 hidden 0 target none, sending NAVI_STATE (not sent)',
+    '[hos host] coop: navi state: ours type 2 lock 0 hidden 0 target P2 (1.00 -2.50 0.00 from their body), sending NAVI_STATE (not sent)',
+    '[hos host] coop: navi: our Npc_Navi is out at 12.00 -3.50 0.25 from our Link, sending NAVI_SAMPLE (not sent)',
+    '[hos host] coop: unstuck: you kept falling: refused: unstuck: not while you are down (the ask was refused, in spot04)',
+    '[hos host] coop: unstuck: refused: unstuck: not while you are down',
+    '[hos host] coop: boss aim: Boss_Goma lost its target: slot 0 holds no actor for 1500 ms (kind 2): its own AI picks again (a slot is set from outside only while it holds an actor)',
+    '[hos host] coop: bosses: Boss_Goma: copy key eyeState (0x1a2b): 40 put back, 3 lag pairs, 34 catch-ups, 0 uncancelled, 0 refused'
+)) { Check ((Get-ProblemKind $l) -eq '') "row 2267 routine: $l" }
+foreach ($l in @(
+    '[hos host] coop: unstuck: you kept falling: refused: unstuck: not during a cutscene or a talk (the ask was refused, in spot04)',
+    '[hos host] coop: bosses: Boss_Goma: copy key eyeState (0x1a2b): 40 put back, 3 lag pairs, 34 catch-ups, 0 uncancelled, 1 refused',
+    '[hos host] coop: bosses: Boss_Goma: copy key eyeState (0x1a2b): 40 put back, 3 lag pairs, 33 catch-ups, 1 uncancelled, 0 refused'
+)) { Check ((Get-ProblemKind $l) -eq 'problem') "row 2267 problem: $l" }
+
 # filter-40 (0144): the designed Solo chat note is routine; other not-sent reasons count.
 foreach ($l in @('[hos host] coop: chat not sent (no session: Solo); the box stays open','[hos host] coop: chat not sent (co-op off: a code mod); the box stays open')) { Check ((Get-ProblemKind $l) -eq '') "filter-40 routine: $l" }
 foreach ($l in @('[hos host] coop: chat not sent (client reconnecting); the box stays open','[hos host] coop: chat not sent (the line was refused); the box stays open')) { Check ((Get-ProblemKind $l) -eq 'problem') "filter-40 problem: $l" }
