@@ -1465,17 +1465,31 @@ void Director::ScheduleStep(std::uint8_t b, const Local& local, std::uint64_t no
         }
     }
     // A late arrival: in the area after the shared start, during the intro: it waits at the boss door (one line)
-    // and comes in by the fight's rules once the starter's intro is over.
+    // and comes in by the fight's rules once the starter's intro is over. boss-door-2: that is for a game that has the
+    // boss. One that has not made it is never moved in (MayMoveIn), so nobody would call it in after the wait: it is
+    // told to walk in through the door at once, and not stood anywhere. Past the door already: nothing to say.
     const CoopBoss::Room* room = RoomOf(boss);
     if (f.phase == Phase::intro && f.start_at != 0 && now_us >= f.start_at && !f.joined && f.join_at == 0 &&
-        f.starter != local.self && room != nullptr && Here(b, local) && !std::exchange(f.late_said, true)) {
+        f.starter != local.self && room != nullptr && Here(b, local) && !f.late_said) {
+        const bool past_door = local.position &&
+                               (InRoom(boss, f.scene, f.starter_at, *local.scene, *local.position) ||
+                                CoopBoss::StillInside(*room, *local.position));
+        if (!CoopBoss::MayMoveIn(*room, local.boss_made)) {
+            if (local.position && !past_door) {
+                f.late_said = true;
+                out.chat.push_back({f.starter, "started the fight with " + std::string(boss.name) +
+                                                   ": walk in through the boss door"});
+                out.log.push_back(std::string(boss.intro) + ": we came in after its start and our game has not made "
+                                  "the boss: walk in through the boss door");
+            }
+            return;
+        }
+        f.late_said = true;
         out.chat.push_back({0, "The intro of " + std::string(boss.name) + " is playing: wait at the boss door"});
         out.log.push_back(std::string(boss.intro) + ": we came in after its start: held at the boss door until the " +
                           "starter's intro is over");
         const CoopLiveEvents::BossDoor* door = CoopBossDoor::RowFor(room->index);
-        if (door != nullptr && local.position && !out.move_to &&
-            !InRoom(boss, f.scene, f.starter_at, *local.scene, *local.position) &&
-            !CoopBoss::StillInside(*room, *local.position)) {  // boss-door-2: past the door: never put back outside
+        if (door != nullptr && local.position && !out.move_to && !past_door) {  // past it: never put back outside
             out.move_to = CoopBossDoor::StandFor(*door, local.self);
         }
     }
