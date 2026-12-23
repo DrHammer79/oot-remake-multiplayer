@@ -45,14 +45,15 @@ TEST_CASE("rogue feats: the table: ids once, below the other designs', goals tha
     for (const Row& r : kFeats) {
         CHECK(ids.insert(r.id).second);
         CHECK(r.id >= 1);
-        CHECK(r.id < 12);   // (12-15: phase 3; 16-31: the other 0153 designs)
+        CHECK(r.id < 16);   // (16-31: the other 0153 designs)
+        CHECK((r.counts == Counts::kinds) == (r.kinds != 0));
         CHECK(r.need >= 1);
         CHECK(std::string_view(r.goal).size() <= 24);   // (CoopPauseTab::kRowChars)
         CHECK_FALSE(std::string_view(r.help).empty());
     }
     CHECK(kFeats[*IndexOf(8)].need <= CoopRogue::kArenas.size());
     CHECK_FALSE(IndexOf(0));
-    CHECK_FALSE(IndexOf(12));
+    CHECK_FALSE(IndexOf(16));
 }
 
 TEST_CASE("rogue feats: nothing that was there before the feats waits for one") {
@@ -329,4 +330,111 @@ TEST_CASE("rogue feats: two games of one PC: the further of both, the first day 
     e.Step(At(1), kDay);
     CHECK_FALSE(Did(e.Step(At(5), kDay), 1));
     CHECK(Of(e, 1).date == "2026-12-21");
+}
+
+namespace {
+constexpr std::uint8_t kStalchild = 0, kWolfos = 6, kWhiteWolfos = 11, kKnuckle = 15;
+Tally Of(std::uint16_t stalchildren, std::uint16_t elites = 0, std::uint16_t boss_waves = 0, std::uint32_t run = 7) {
+    Tally t;
+    t.run_id = run;
+    t.kind[kStalchild] = stalchildren;
+    t.elites = elites;
+    t.boss_waves = boss_waves;
+    return t;
+}
+RunFacts With(RunFacts f, const Tally& t) {
+    f.tally = t;
+    return f;
+}
+}  // namespace
+
+TEST_CASE("rogue feats: the tally: what a kill adds, its 62 bytes, and what is none") {
+    CHECK(CoopRogueWaves::kKinds[kStalchild].actor == "Enemy_Stalchild");
+    CHECK(CoopRogueWaves::kKinds[kWolfos].actor == "Enemy_Wolfos");
+    CHECK(CoopRogueWaves::kKinds[kWhiteWolfos].actor == "Enemy_Wolfos_White");
+    CHECK(CoopRogueWaves::kKinds.size() <= Tally::kKindSlots);   // (past them a kind is not told)
+    Tally t;
+    t.run_id = 0x01020304;
+    t.Kill(kStalchild, false);
+    t.Kill(kStalchild, true);
+    t.Kill(kKnuckle, false);
+    t.Kill(static_cast<std::uint8_t>(CoopRogueWaves::kBossIndex0), false);   // (a boss: its wave counts)
+    t.Kill(255, false);
+    t.BossWave();
+    CHECK(t.kind[kStalchild] == 2);
+    CHECK(t.kind[kKnuckle] == 1);
+    CHECK(t.elites == 1);
+    CHECK(t.champions == 1);
+    CHECK(t.boss_waves == 1);
+    t.kind[17] = 0xABCD;
+    auto b = PackTally(t);
+    REQUIRE(b.size() == kTallyBody);
+    CHECK(b[0] == 4);
+    CHECK(b[3] == 1);
+    CHECK(b[4] == 1);          // elites
+    CHECK(b[10] == 2);         // kind[0]
+    CHECK(b[44] == 0xCD);      // kind[17]
+    CHECK(b[45] == 0xAB);
+    CHECK(UnpackTally(b) == t);
+    b.push_back(9);            // (a later version adds at the end)
+    CHECK(UnpackTally(b) == t);
+    b.resize(kTallyBody - 1);
+    CHECK_FALSE(UnpackTally(b));
+    CHECK_FALSE(UnpackTally({}));
+    CHECK_FALSE(UnpackTally(PackTally(Tally{})));   // (no run)
+    t.elites = 0xffff;
+    t.Kill(kStalchild, true);
+    CHECK(t.elites == 0xffff);
+}
+
+TEST_CASE("rogue feats: kinds, elites, boss waves: over runs, in a whole run from its first kill") {
+    Engine e;
+    e.Step(At(1), kDay);                                   // (a guest before the first value)
+    e.Step(With(At(1), Of(3)), kDay);
+    CHECK(Of(e, 12).count == 3);
+    Tally t = Of(10, 2, 1);
+    t.kind[kWolfos] = 4;
+    t.kind[kWhiteWolfos] = 5;
+    e.Step(With(At(2), t), kDay);
+    e.Step(With(At(2), t), kDay);                          // (the same value again adds nothing)
+    CHECK(Of(e, 12).count == 10);
+    CHECK(Of(e, 13).count == 9);
+    CHECK(Of(e, 14).count == 2);
+    CHECK(Of(e, 15).count == 1);
+    t.boss_waves = 2;
+    e.Step(Over(With(At(2), t)), kDay);                    // (the last value comes with the run's end)
+    CHECK(Of(e, 15).count == 2);
+    const Ids done = e.Step(With(At(1, 0, 8), Of(290, 0, 3, 8)), kDay);   // (another run adds up)
+    CHECK(Did(done, 12));
+    CHECK(Did(done, 15));
+    CHECK_FALSE(Did(done, 14));
+    CHECK(Of(e, 12).date == kDay);
+}
+
+TEST_CASE("rogue feats: the tally: a joiner from there on, another owner's lower count is no minus, none heard stands still") {
+    Engine e;
+    e.Step(With(At(8), Of(50, 7)), kDay);                  // (came at wave 8)
+    CHECK(Of(e, 12).count == 0);
+    e.Step(With(At(8), Of(52, 8)), kDay);
+    CHECK(Of(e, 12).count == 2);
+    CHECK(Of(e, 14).count == 1);
+    e.Step(With(At(9), Of(40, 8)), kDay);                  // (a host change: lower)
+    CHECK(Of(e, 12).count == 2);
+    e.Step(With(At(9), Of(41, 9)), kDay);
+    CHECK(Of(e, 12).count == 3);
+    CHECK(Of(e, 14).count == 2);
+    e.Step(At(10, 500), kDay);                             // (no value for a while)
+    e.Step(With(At(10, 500), Of(43, 9)), kDay);
+    CHECK(Of(e, 12).count == 5);
+    Engine late;                                           // a joiner whose first value comes after him
+    late.Step(At(8), kDay);
+    late.Step(With(At(8), Of(50)), kDay);
+    CHECK(Of(late, 12).count == 0);
+    late.Step(With(At(8), Of(51)), kDay);
+    CHECK(Of(late, 12).count == 1);
+    Engine old;                                            // an older host: the others go on
+    old.Step(At(1, 0), kDay);
+    old.Step(At(5, 60), kDay);
+    CHECK(Of(old, 5).count == 60);
+    for (const std::uint8_t id : {12, 13, 14, 15}) CHECK_FALSE(Of(old, id).Touched());
 }
