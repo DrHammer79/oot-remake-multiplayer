@@ -759,6 +759,10 @@ keyboard of its own. These layouts of `Common` can frame one (pane names, kind 1
 - `SimpleInfo_00` (`UISimpleInfoScreen`, `0x84c0d7c8`): panes `C_Capture_00`, `T_Text_00`, `N_Pos_00`, `N_In_00`, the
   frame `W_Bg_00` and `P_Capture_00`, all shown (checked). Its set-up, slot 93 `f_80de2490`, finds its `Type`
   animation (`+0x2b0`).
+- The line is not drawn on the screen itself: `T_Text_00` (2100 at 0.8) is a child of the capture pane `C_Capture_00`
+  (1700 x 90), and the picture `P_Capture_00` (1700 x 90, under `N_In_00` with the frame) shows that texture. A line
+  wider than 1700 is cut at both ends however wide `T_Text_00` is (seen in the game 2026-12-23), so the pack stores both
+  panes 2606 wide (`tools/puppet_pack/banner_wide.py`) and the module widens the line only when both have the room.
 - `f_83419b10(screen, type, &str, flag)` shows one: `Type` to its end for type `0x1d`, else to its first frame; the
   text from `LayoutMsg/SimpleInfo_00` by type into `T_Text_00` (`f_80a87d30`); then slot 5 with mode 2 (flag bit 0
   set) or 3. Its slots 96 and 98 do nothing. (checked) Co-op's text: `Type` to its first frame, `T_Text_00` through

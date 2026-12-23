@@ -167,6 +167,7 @@ inline constexpr std::size_t kBannerWidth = 2600, kBannerLines = 1;
 // and its first page ended " ..." far from the screen's edge. While a line of ours is up, Banner widens the game's own
 // T_Text_00 and its frame W_Bg_00 as the game's SetSize does (f_8154b220; their sizes given back for the game's own lines),
 // so our line has kBannerWideWidth: 40 em, T_Text_00 2100 -> about 3230 of the 3840 picture, the frame grown as much.
+// Only when the strip the line is drawn on (C_Capture_00, P_Capture_00) has the room: the pack stores both wide.
 inline constexpr std::size_t kBannerWideWidth = 4000;
 // The room a line of ours has on the banner now: kBannerWideWidth once the banner's two panes were found with their
 // sizes (Banner, this session) and no widen failed, else kBannerWidth. Any thread.
