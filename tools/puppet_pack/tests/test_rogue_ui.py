@@ -127,7 +127,7 @@ class P2LayoutTest(unittest.TestCase):
 
     def test_icon_row(self):
         # 1.1.1's Pa_SelectItem_00 (380 x 492 at 0.85) over 1.1.1's level bar (768 wide as seen): exactly as wide as
-        # the bar, no button higher than the timer's frame, its top on the picks line's top
+        # the bar, no button higher than the timer's frame, its top HUD_ICON_RISE over the picks line's top
         _, _, fw, fh = fs.pane(timer(), ru.HUD_FRAME, ru.HUD_SOURCE)
         for width in (768.0, None):   # (None: no bar: the frame's width)
             n, scale, places, more, bottom = ru.icon_row(timer(), (380.0, 492.0), 0.85, width)
@@ -137,14 +137,14 @@ class P2LayoutTest(unittest.TestCase):
             self.assertAlmostEqual(places[-1][0] + side / 2, across / 2)
             for i, (x, y) in enumerate(places):
                 self.assertAlmostEqual(x, places[0][0] + i * (side + ru.HUD_ICON_GAP))
-                self.assertAlmostEqual(y, 677.0 + 30.0 - side / 2)
+                self.assertAlmostEqual(y, 677.0 + 30.0 + ru.HUD_ICON_RISE - side / 2)
             self.assertAlmostEqual(more[0] - more[2] / 2, across / 2 + ru.HUD_ICON_GAP)
             self.assertEqual(more[1:], (places[0][1], ru.HUD_MORE_WIDTH))
-            self.assertAlmostEqual(bottom, 677.0 + 30.0 - side)
+            self.assertAlmostEqual(bottom, 677.0 + 30.0 + ru.HUD_ICON_RISE - side)
         # a button smaller than the frame: at the game's own scale, at most HUD_ICON_MAX
         n, scale, places, more, bottom = ru.icon_row(timer(), (40.0, 40.0), 1.0)
         self.assertEqual((n, scale, len(places)), (ru.HUD_ICON_MAX, 1.0, ru.HUD_ICON_MAX))
-        self.assertAlmostEqual(bottom, 677.0 + 30.0 - 40.0)
+        self.assertAlmostEqual(bottom, 677.0 + 30.0 + ru.HUD_ICON_RISE - 40.0)
         with self.assertRaises(ru.RogueUiError):
             ru.icon_row(timer(), (0.0, 492.0), 0.85)
 
@@ -384,6 +384,7 @@ class GameFilesTest(unittest.TestCase):
         n_want, _, places, more, bottom = ru.icon_row(hud, record, 0.85, ru.bar_seen(
             next(x for nm, x in entries if nm == ru.HUD_BAR_LAYOUT + ".buil"))[0])
         self.assertEqual(n, n_want)
+        info_size = info["hud_icon_size"]
         for name, want in zip(icons, places):
             self.assertTrue(hidden(hud, name), name)
             self.assertEqual(fs.pane(hud, name)[2:], record)
@@ -410,6 +411,11 @@ class GameFilesTest(unittest.TestCase):
         info = next(x for nm, x in entries if nm == "SimpleInfo_00.buil")
         banner = snail_uiedit.pane_rects(snail_layout.Layout(bytes(info)), hidden=True)["W_Bg_00"]
         self.assertLess(heading, banner[1])   # (the heading is the nearer of the two)
+        # the icon row's tiles clear of the banner's dark strip under them and of the level line's letters over them
+        strip = snail_uiedit.pane_rects(snail_layout.Layout(bytes(info)), hidden=True)["P_Capture_00"]
+        half = ru.HUD_ICON_TILE * info_size[0] / record[0] / 2
+        self.assertGreater(places[0][1] - half, strip[3])
+        self.assertLess(places[0][1] + half, fs.origin(hud, ru.HUD_LINE % 1)[1] - 44 / 2)   # (the font is 44 high)
         r = snail_uiedit.pane_rects(snail_layout.Layout(bytes(gauge)), hidden=True)[ru.HUD_BAR_SEEN]
         y = fs.origin(hud, ru.HUD_BAR)[1]
         self.assertLess(y + r[3], heading - 20)
