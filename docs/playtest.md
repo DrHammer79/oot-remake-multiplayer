@@ -51,6 +51,17 @@ The tools (Python) and the module inside the game are two halves, and a new tool
   look at yourself.
 - A new command, line or behaviour gets its word in `kHas`, and a row in `NEEDS` (`kit_needs.py`).
 
+## Does each tool work
+
+`python tools/autotest/tool_check.py SESSION` runs the tools a tester uses most, once each, in a running two-game
+session (both connected, cheats on, about 10 minutes, 20 at most). Each is judged by what the game shows after it: the
+life changed, Link moved, the picture is not black. The answer "ok" alone is not a pass.
+
+- The table has every tool of the kit: PASS, FAIL or NOT RUN with the reason, the seconds, and the frames a second
+  while waiting (under 20 is a FAIL). NOT RUN is never a pass. It is also written to `SESSION/tool-check.md`.
+- Game B is closed at the end, as the check of `quit_game` (`--keep-games` leaves that out).
+- A new tool gets its own check in `tool_check.py` (`Check.SHORT`); without one it shows as NOT RUN.
+
 ## Bridge protocol
 
 The play-test bridge is a small part of the co-op module inside each game (`hookshot/src/coop_playtest.cpp`). An agent
