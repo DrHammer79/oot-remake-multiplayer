@@ -76,6 +76,17 @@ struct BossDifficulty {
   bool operator==(const BossDifficulty&) const = default;
 };
 
+// SCENE_ENEMIES (rides protocol 30, no bump): the enemy count every game plans a scene's extra enemies with, the
+// server's, kept while anyone is in the scene. From the server only: at join just before DIFFICULTY with no scene and
+// 0 (this server says a scene's count: until it does, plan none), the same on the title, at each scene entry (0: none
+// now), and to everyone in a scene when it gets its count. A game whose server never sent one (an older server) goes
+// by DIFFICULTY's count as before; an older game skips the type (unknown_type) and does the same.
+struct SceneEnemies {
+  std::string scene;            // empty: no scene, with count 0 only
+  std::uint16_t count_pct = 0;  // 0: none; else above 100, up to kMaxCountPct
+  bool operator==(const SceneEnemies&) const = default;
+};
+
 // PVP_HIT: the sender's attack reached another player's Link on the sender's
 // screen. The server passes it to the victim only, and only while PvP is on;
 // the victim's game decides whether it hurts (PVP_HURT).

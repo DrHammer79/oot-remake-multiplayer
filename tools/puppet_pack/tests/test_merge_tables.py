@@ -1524,15 +1524,15 @@ class MergeRowsBetweenModsTest(MergeRowsTest):
     def link(self, mod):
         return self.rows(mod)[0]
 
-    def test_a_row_both_changed_takes_the_largest_heap_sizes_and_the_winners_other_fields(self):
+    def test_a_row_both_changed_adds_the_heap_sizes_up_and_keeps_the_winners_other_fields(self):
         cs, seed = self.heap_mods()
         self.assertEqual(self.run_all()[0], 0)
         got = self.link(self.HAND)
         self.assertEqual({k: mt._num(v) for k, v in got.items()},
-                         dict(self.LINK, InstanceHeapSize=200, PreActorRenderInfoHeapSize=40, Item=1))
+                         dict(self.LINK, InstanceHeapSize=210, PreActorRenderInfoHeapSize=40, Item=1))   # (100 + 100 + 10)
         self.assertIsInstance(got["InstanceHeapSize"], byml.UInt)   # (the winner's kind of number kept)
-        self.assertTrue(any("changed Player_Child too: its own kept. More than one changed Player_Child: the largest "
-                            "heap sizes of them kept." in line for line in self.lines))
+        self.assertTrue(any("changed Player_Child too: its own kept. More than one changed Player_Child: the heap "
+                            "sizes they add put together." in line for line in self.lines))
         self.assertEqual(read(self.path(self.CS, "romfs", "RSDB", AI)), cs)
         before = read(self.path(self.HAND, "romfs", "RSDB", AI))
         self.assertEqual(self.run_all()[0], 0)
@@ -1541,12 +1541,12 @@ class MergeRowsBetweenModsTest(MergeRowsTest):
         mt.undo(self.mods, self.say)
         self.assertEqual(read(self.path(self.HAND, "romfs", "RSDB", AI)), seed)
 
-    def test_the_other_order_keeps_the_larger_heap_sizes_too(self):
+    def test_the_other_order_adds_the_same_heap_sizes_up(self):
         cs, _ = self.heap_mods()
         self.write_list(f"on {self.CS}\non {self.HAND}\n")
         self.assertEqual(self.run_all()[0], 0)
-        self.assertEqual(self.link(self.CS), dict(self.LINK, InstanceHeapSize=200, PreActorRenderInfoHeapSize=40))
-        self.assertFalse(any("largest heap sizes" in line for line in self.lines))   # (its own were the largest)
+        self.assertEqual(self.link(self.CS), dict(self.LINK, InstanceHeapSize=210, PreActorRenderInfoHeapSize=40))
+        self.assertTrue(any("heap sizes they add" in line for line in self.lines))
 
     def test_a_row_only_one_mod_changed_keeps_its_own_heap_sizes(self):
         """A smaller heap than the game's is the mod's own choice: the game's row is not a copy that counts."""
@@ -1555,16 +1555,55 @@ class MergeRowsBetweenModsTest(MergeRowsTest):
         self.put_rows(self.HAND, [dict(self.LINK, InstanceHeapSize=90), {"__RowId": "Rando_Item", "Heap": 5}])
         self.assertEqual(self.run_all()[0], 0)
         self.assertEqual(self.link(self.HAND), dict(self.LINK, InstanceHeapSize=90))
-        self.assertFalse(any("largest heap sizes" in line for line in self.lines))
+        self.assertFalse(any("heap sizes they add" in line for line in self.lines))
 
-    def test_two_lower_mods_that_changed_a_row_give_it_their_largest_heap_sizes(self):
+    def test_two_lower_mods_that_changed_a_row_give_it_both_their_heap_sizes(self):
         self.heap_mods()
         self.put_rows(self.HAND, [dict(self.LINK), {"__RowId": "Rando_Item", "Heap": 5}])   # (Link's row as the game's)
         self.put_rows(self.THIRD, [dict(self.LINK, InstanceHeapSize=300, Model="Other")])
         self.write_list(f"on {self.HAND}\non {self.CS}\non {self.THIRD}\n")
         self.assertEqual(self.run_all()[0], 0)
-        # The row of the mod nearer the winner, with the largest heap size of each.
-        self.assertEqual(self.link(self.HAND), dict(self.LINK, InstanceHeapSize=300, PreActorRenderInfoHeapSize=40))
+        # The row of the mod nearer the winner, with the game's heap size plus what each adds (100 + 100 + 200).
+        self.assertEqual(self.link(self.HAND), dict(self.LINK, InstanceHeapSize=400, PreActorRenderInfoHeapSize=40))
+
+    def test_what_counts_as_an_addition_to_a_heap(self):
+        def heap(own, others, game=100):
+            rows = [{"InstanceHeapSize": v} for v in [own] + others]
+            row, raised = mt.added_heaps(rows[0], [[r] for r in rows], None if game is None else {"InstanceHeapSize": game})
+            return row["InstanceHeapSize"], raised
+        F = ["InstanceHeapSize"]
+        self.assertEqual(heap(110, [130, 150]), (190, F))
+        self.assertEqual(heap(90, [130]), (130, F))     # (a smaller one takes nothing from the other's addition)
+        self.assertEqual(heap(80, [90]), (90, F))       # (nobody raised it: the largest)
+        self.assertEqual(heap(110, [100]), (110, []))
+        self.assertEqual(heap(110, [130], None), (130, F))   # (a row the game does not have: the largest)
+        self.assertEqual(mt.added_heaps({"Model": "x"}, [[{"Model": "x"}], [{"InstanceHeapSize": 9}]], {})[1], [])
+
+    def test_the_pack_and_character_select_are_one_change(self):
+        """The pack is built with Character Select's rows in its own: Link's heaps never grow by them twice."""
+        self.heap_mods()
+        link = dict(self.LINK, InstanceHeapSize=200, PreActorRenderInfoHeapSize=40)
+        self.put_rows(PACK, [link, {"__RowId": "CoopPuppet_Child", "Heap": 3}])
+        with open(self.path(self.CS, "characters.json"), "w") as f:
+            f.write('{"mod": "OoT Character Select", "format": 1}')
+        # Whichever wins, no seed: the sizes as Character Select's own (the largest, as before heaps were added up).
+        for order in ((self.CS, PACK), (PACK, self.CS)):
+            with self.subTest(order=order):
+                self.write_list("".join(f"on {m}\n" for m in order) + f"off {self.HAND}\n")
+                self.assertEqual(self.run_all()[0], 0)
+                self.assertEqual(self.link_of(order[0]), link)
+                self.assertFalse(any("heap sizes they add" in line for line in self.lines))
+        # And a seed that adds 10 of its own: theirs once, and the seed's.
+        self.write_list(f"on {self.HAND}\non {self.CS}\non {PACK}\n")
+        self.assertEqual(self.run_all()[0], 0)
+        self.assertEqual(self.link_of(self.HAND), dict(link, InstanceHeapSize=210, Item=1))
+        # The pack alone and the seed: two changes.
+        self.write_list(f"on {self.HAND}\non {PACK}\noff {self.CS}\n")
+        self.assertEqual(self.run_all()[0], 0)
+        self.assertEqual(self.link_of(self.HAND), dict(link, InstanceHeapSize=210, Item=1))
+
+    def link_of(self, mod):
+        return {k: mt._num(v) for r in self.rows(mod) if r["__RowId"] == "Player_Child" for k, v in r.items()}
 
     def test_a_table_merged_before_the_heap_rule_is_merged_again_once(self):
         _, seed = self.heap_mods()
@@ -1576,7 +1615,7 @@ class MergeRowsBetweenModsTest(MergeRowsTest):
             f.write(stamp.replace(f"rule {mt.ROWS_RULE}\n", ""))   # (as an earlier kit wrote it)
         self.assertEqual(self.run_all()[0], 0)
         self.assertFalse(any("already" in line for line in self.lines if line.startswith("Actor tables")))
-        self.assertEqual(mt._num(self.link(self.HAND)["InstanceHeapSize"]), 200)
+        self.assertEqual(mt._num(self.link(self.HAND)["InstanceHeapSize"]), 210)
         self.assertIn(f"\nrule {mt.ROWS_RULE}\n", read(stamp_path).decode("utf-8"))
         self.assertEqual(self.run_all()[0], 0)
         self.assertTrue(any("already" in line for line in self.lines if line.startswith("Actor tables")))
@@ -5709,6 +5748,73 @@ class V4PackSwapRowsTest(MergeRowsTest):
         mt.merge_rows(self.mods, self.romfs, self.say)
         self.assertTrue(self.mark_holds())
         self.assertFalse([l for l in self.lines if "is not on in the mods list" in l])
+
+
+@unittest.skipIf(zstandard is None, "needs zstandard")
+class EnemyBasesTest(unittest.TestCase):
+    """design-enhanced-enemies-shared 5: a seed's custom enemies and the game's own enemy each is a copy of."""
+    SEED = "randomizer-1"
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp(prefix="enemy_bases_test_")
+        self.mods, self.lines = os.path.join(self.dir, "mods"), []
+        os.makedirs(self.mods)
+        self.out = os.path.join(self.mods, mt.ENEMY_BASES_FILE)
+
+    def tearDown(self):
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+    def put(self, name, parent, mod=SEED, raw=None):
+        p = os.path.join(self.mods, mod, "romfs", "Pack", "Actor", name + ".pack.zs")
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        if raw is None:
+            param = {"$parent": f"Work/Actor/{parent}.engine__actor__ActorParam.gyml", "Components": {}} if parent \
+                else {"Components": {}}
+            raw = zstandard.ZstdCompressor(write_content_size=True).compress(sarc.write({
+                f"Actor/{name}.engine__actor__ActorParam.bgyml": byml.dumps(param),
+                "Actor/Enemy_Other.engine__actor__ActorParam.bgyml": byml.dumps({"$parent": "Work/Actor/Wrong.gyml"})}))
+        with open(p, "wb") as f:
+            f.write(raw)
+
+    def run_it(self):
+        self.lines = []
+        return mt.enemy_bases(self.mods, "", self.lines.append)
+
+    def test_each_custom_enemy_is_listed_with_the_games_own(self):
+        self.put("Enemy_C_BigOcto", "Enemy_MiddleBoss_BigOcto")
+        self.put("Enemy_C_XL_BigOcto", "Enemy_C_BigOcto")           # (a sized copy of a custom enemy)
+        self.put("Enemy_C_S_Stalfos", "Enemy_Stalfos")
+        self.put("Enemy_C_MimicGossipStone", "Obj_GossipStone_A_01")   # (no enemy: its own name)
+        self.put("Enemy_C_NoParent", None)
+        self.put("Enemy_C_L_Gone", "Enemy_C_NotHere")
+        self.put("Enemy_Moblin", "Enemy_Base")                       # (a changed pack of the game's own)
+        want = {"Enemy_C_BigOcto": "Enemy_MiddleBoss_BigOcto", "Enemy_C_XL_BigOcto": "Enemy_MiddleBoss_BigOcto",
+                "Enemy_C_S_Stalfos": "Enemy_Stalfos"}
+        self.assertEqual(self.run_it(), want)
+        text = read(self.out).decode("utf-8").split("\n")
+        self.assertEqual(text[0], "coop-enemy-bases 1")
+        self.assertEqual(text[2:-1], [f"base {n} {b}" for n, b in sorted(want.items())])
+        self.assertEqual(self.run_it(), want)
+        self.assertIn("already", self.lines[0])
+        self.put("Enemy_C_S_Stalfos", "Enemy_Stalfos_Weak")         # (another seed)
+        self.assertEqual(self.run_it()["Enemy_C_S_Stalfos"], "Enemy_Stalfos_Weak")
+        mt.undo(self.mods, self.lines.append)
+        self.assertFalse(os.path.exists(self.out))
+
+    def test_without_a_custom_enemy_there_is_no_file_and_no_word(self):
+        self.put("Enemy_Moblin", "Enemy_Base")
+        with open(self.out, "w") as f:
+            f.write("an old seed's")
+        self.assertEqual((self.run_it(), self.lines), ({}, []))
+        self.assertFalse(os.path.exists(self.out))
+
+    def test_a_broken_pack_is_said_left_out_and_tried_again(self):
+        self.put("Enemy_C_Dodongo", "Enemy_Dodongo")
+        self.put("Enemy_C_Anubis", None, raw=b"\x28\xb5\x2f\xfdbroken")
+        self.assertEqual(self.run_it(), {"Enemy_C_Dodongo": "Enemy_Dodongo"})
+        self.assertIn("Not read: Enemy_C_Anubis", self.lines[0])
+        self.put("Enemy_C_Anubis", "Enemy_Anubis")
+        self.assertEqual(self.run_it()["Enemy_C_Anubis"], "Enemy_Anubis")
 
 
 if __name__ == "__main__":

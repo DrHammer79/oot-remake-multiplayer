@@ -102,6 +102,7 @@
 #include "coop_shooter_probe.h"
 #include "coop_stance.h"
 #include "coop_puppet.h"
+#include "coop_joint_costs.h"
 #include "coop_shop_sale.h"
 #include "coop_shot_reflect.h"
 #include "coop_pvp.h"
@@ -3646,6 +3647,9 @@ public:
         if (rogue_dev_) {
             rogue_frames_.Note(SteadyNowMs());  // Trial of Courage P0: the frame cost check (design N2)
         }
+        if (!scene || scene->empty()) {
+            extras_loaded_ = true;  // no Link (the `loading` of our status): a load, in a session or not
+        }
         if (session == nullptr || !scene || scene->empty() || server_now_us == 0) {
             if (sharing_) {
                 if (scene && !scene->empty() && Ready(system)) {
@@ -4334,7 +4338,6 @@ public:
                         // build-enemy-copy-asleep-0145: whether our game updates the copy (its actor state), and how
                         // far it is from our Link: one asleep is asked nothing until it wakes (Table::StepOne).
                         b.actor_state = r.Get<u32>(s.address + kActorState);
-                        b.awake = CoopBossNative::CopyAwake(b.actor_state);
                         // build-enemy-copy-awake-p0a-0145 (design-enemy-copy-awake-0145 phase 0a): why the game
                         // sleeps it, for the asleep line (read only): its reason mask, range bits, its placement's
                         // flags and group object. p0c: read for every copy (an awake one's give-up line names its
@@ -4342,6 +4345,8 @@ public:
                         // the request tree is read by the line itself, RequestsText).
                         b.sleep = CoopBossNative::ReadSleep(
                             s.address, [&](u64 a) { return r.Get<u32>(a); }, [&](u64 a) { return r.Get<u64>(a); });
+                        // fix-enemy-verb233-cause-0153: by its request mask too (a far model: present, not updated).
+                        b.awake = CoopBossNative::CopyAwake(b.actor_state, b.sleep.request_mask, !plain);
                         if (player_) {
                             b.apart = Apart(*player_, s.position);
                         }
@@ -5748,7 +5753,7 @@ public:
         CoopHook::EmulatorMemory memory(system.ApplicationMemory(), main_);
         coop::host::GameFlags flags(memory);
         return CoopEventResult::FollowKeepers(scene, [&flags](const std::string& e) {
-            return flags.get_bool(coop::host::flag_hash("HavePlayedEvent." + e)).value_or(false);
+            return flags.get_bool(CoopEventResult::PlayedHash(e)).value_or(false);
         });
     }
     void KeepTriggerKills(Core::System& system, const std::string& scene, const std::vector<Seen>& seen,
@@ -5804,7 +5809,7 @@ public:
             flags.emplace(*memory);
         }
         const auto played = [&flags](const std::string& e) {
-            return flags && flags->get_bool(coop::host::flag_hash("HavePlayedEvent." + e)).value_or(false);
+            return flags && flags->get_bool(CoopEventResult::PlayedHash(e)).value_or(false);
         };
         // The removes held for a landed kill end on the real signal: its own death deleted the actor (gone from our
         // walk), or our game played its event; the safety cap is logged (it should not be what ends one).
@@ -7642,6 +7647,16 @@ private:
                     live[key & ~kExtraKey] = actor;
                 }
             }
+            // Our game loaded since the last walk: in the same scene its extras come back with its placed enemies
+            // (Extras::Loaded). Not with a server older than the scenes' counts: there all is as it was.
+            if (extras_loaded_ && CoopDifficulty::SceneCountsTold()) {
+                extras_loaded_ = false;
+                extras_.Loaded([&](const CoopDifficulty::Extras::Extra& e) {
+                    const auto placement = r.Ptr(e.address + kActorPlacement);
+                    const u64 hash = placement ? r.Get<u64>(*placement + kPlacementHash).value_or(0) : 0;
+                    return (hash == 0 || hash == ~u64{0}) && r.Name(e.address) == e.name;
+                });
+            }
             extras_.Keep(actors);  // (a whole walk: List) one whose actor is gone frees its address
             extras_.Bind(live);
             std::map<u64, u64> horde;
@@ -9269,7 +9284,7 @@ private:
     // its whole life, through the game's damage, so it dies as from a real hit
     // (and drops what it drops: a Gold Skulltula its token).
     // Difficulty (coop_difficulty.h Extras): the extra enemies of this scene
-    // visit, planned from the walk's placed enemies at the count in force, go
+    // visit, planned from the walk's placed enemies at the scene's count, go
     // on the director's enemy list as the game's own actors, made once each.
     // The enemies the sync treats in its own way get no extras (by name, so the placement data can say too).
     static bool SpecialForExtras(std::string_view name) {
@@ -9284,14 +9299,17 @@ private:
             const bool special = SpecialForExtras(s.name) ||
                                  extras_.HashOf(s.address, s.name).has_value();  // an extra gets none of its own
             if (CoopDifficulty::GetsExtras(s.name, s.hash, s.life && s.life->max > 0, special)) {
-                originals.push_back({s.name, s.hash});
+                originals.push_back({s.name, s.hash, s.address});
             }
         }
-        const std::uint16_t count = CoopDifficulty::Now().count_pct;
+        const std::uint16_t count = CoopDifficulty::SceneCount(scene);  // the server's, one for every game here
         const std::size_t no_spot = extras_.NoSpots();
-        if (const std::size_t added = extras_.Plan(scene, originals, count, boss, SteadyNowMs())) {
-            LOG_INFO(Core, "coop: difficulty: {} extra enemies to make in {} (enemies {}%, {} in this visit)", added,
+        if (const std::size_t added = extras_.Plan(scene, originals, count, boss, SteadyNowMs(), CoopShopSale::PlaysSeed())) {
+            LOG_INFO(Core, "coop: difficulty: {} extra enemies to make in {} (the scene's enemies {}%, {} in this visit)", added,
                      scene, count, extras_.All().size());
+        }
+        if (extras_.Remade() != 0) {
+            LOG_INFO(Core, "coop: difficulty: {} extras made again in {} after a load", extras_.Remade(), scene);
         }
         if (extras_.NoSpots() > no_spot) {
             LOG_INFO(Core, "coop: difficulty: {} more placed enemies in {} with no ground for copies: weight instead",
@@ -9427,6 +9445,9 @@ private:
         // hold refuses only its game's far-skip; its actor state stays 4, as an unheld far copy's does, and a sleeper
         // (state 6) is never held: so the Trial's pacing with holds is the pacing without (copy_awake_test p3).
         std::size_t others_awake = 0;
+        // design-joint-budget-0153 phase 2: the physics joints of every run enemy or counted roll in our walk that is not
+        // on our made list, awake, asleep or dead and still lying: bodies of our game's world like ours.
+        unsigned others_joints = 0;
         // design-rogue-bosses B0: the run's mini-bosses in our walk (ours and copies; dead ones too), and ours.
         std::vector<CoopRogueBoss::Live> bosses;
         std::vector<CoopRogueBoss::Watch::Seen> bosses_ours;
@@ -9653,6 +9674,7 @@ private:
         rules.centre_x = arena_row.centre_x;
         rules.centre_z = arena_row.centre_z;
         rules.r_m = arena_row.r_m;
+        rogue_.SetJointRoom(CoopRogueSpawn::JointRoom(scene, rules, walk.others_joints));
         rogue_.Pulse(now, candidates, players, walk.enemies, rules, walk.enemy_ids);
         if (const auto ring = rogue_.TakeRingFill();
             ring && CoopRogueSpawn::IsFieldScene(scene) && ring->asked + ring->made + ring->waited > 0) {
@@ -10072,6 +10094,10 @@ private:
                 r.Get<u32>(s.address + kActorState).value_or(kStateAlive) != kStateAsleep) {
                 ++walk.others_awake;  // (F2: another owner's run enemy or a roll; deaths by TakeRogueDeaths below)
             }
+            if (!rogue_.Holding(s.address) &&
+                (sync_.IsRogueAt(s.address) || CoopRogueArena::RollIsRogue(run.on, run.arena, s.name))) {
+                walk.others_joints += CoopJoints::JointCost(s.name);
+            }
             // fix-trial-p2-kills-count-0144: a run enemy of ours whose death the sync said (another owner killed it,
             // or a hand-over gave it at life 0) is dead here too, whatever our game's life read: died, never 'lost'
             // (a lost one is re-queued: the kill came back as a new enemy).
@@ -10169,6 +10195,9 @@ private:
                 const auto value = LifeValue(r, a);
                 const auto life = value ? r.Get<s32>(value->first + 8) : std::nullopt;
                 const bool roll = CoopRogueArena::RollIsRogue(run.on, run.arena, name) && !rogue_.Ours(a);
+                if (roll && !rogue_.Holding(a)) {
+                    walk.others_joints += CoopJoints::JointCost(name);
+                }
                 if (rogue_.Ours(a) || rogue_boss_watch_.Tracks(a)) {
                     RogueBossSeen(r, walk, a, name, life && *life <= 0, false);  // design-rogue-bosses B0 (solo)
                 }
@@ -12002,6 +12031,7 @@ private:
     std::unordered_map<u64, u64> life_components_;  // the actor by its Life component (shared actors with a life)
     // Difficulty: this scene visit's extra enemies (where from the game's placement data).
     CoopDifficulty::Extras extras_{CoopDifficulty::AreaOf, SpecialForExtras};
+    bool extras_loaded_ = false;  // our game was without its Link since the last walk (Extras::Loaded)
     CoopDifficulty::Horde horde_;    // difficulty: the night horde we made beside our own rolls
     // Trial of Courage P0 (coop_rogue_spawn.h): only with LICHII_COOP_ROGUE_DEV=1; off, none of these is touched.
     const bool rogue_dev_ = CoopRogueEffectsGame::DevOn();
@@ -13013,6 +13043,24 @@ bool LastBossGone(std::span<const std::string_view> bodies) {
         return false;
     }
     return BossGone(g_bosses, bodies, g_boss_lives);
+}
+
+bool LastBossOnWalk(std::span<const std::string_view> bodies) {
+    std::lock_guard lock(g_bosses_mutex);
+    const std::uint64_t now = CoopEvery::NowUs();
+    if (g_bosses_at == 0 || now < g_bosses_at || now - g_bosses_at > kBossesFreshUs) {
+        return false;
+    }
+    return BossOnWalk(g_bosses, bodies);
+}
+
+bool LastBossLaterIsBoss(std::span<const std::string_view> first, std::span<const std::string_view> later) {
+    std::lock_guard lock(g_bosses_mutex);
+    const std::uint64_t now = CoopEvery::NowUs();
+    if (g_bosses_at == 0 || now < g_bosses_at || now - g_bosses_at > kBossesFreshUs) {
+        return false;
+    }
+    return BossLaterIsBoss(g_bosses, first, later, g_boss_lives);
 }
 
 void ForgetBosses() {
