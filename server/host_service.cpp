@@ -234,10 +234,6 @@ void save_known_players(KeptBans& bans) {
   }
 }
 
-void HostService::set_ngplus(std::uint8_t level) {
-  if (server_) server_->session().set_ngplus(level);
-}
-
 void HostService::set_steam_member(std::uint16_t port, std::uint64_t member) {
   if (server_) server_->session().set_steam_member(port, member);
 }

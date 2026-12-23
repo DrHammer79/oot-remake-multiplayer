@@ -7,6 +7,9 @@
 //  - While a pick is open every button and both sticks are held from Link (as the forms' OnPad zeroes the stick);
 //    Left / Right (D-pad or stick) turn the cursor (wrapping over 3 offers), A takes the offer under it. After it closes
 //    the buttons still down are held until let go (the A that picked never reaches Link).
+//  - fix-trial-pick-press-guard-0153: A, B and X count only when pressed kGuardMs after the pick opened (kRerollGuardMs
+//    after its cards were rolled again); one pressed before that is spent, also when it is held past the guard's end.
+//    The cursor turns from the start.
 //  - The view: the 3 offers ROTATED so the one under the cursor sits in the middle slot (the game's list keeps its
 //    cursor fixed and slides the list); no pane is moved at run time.
 // P1: the timer stops while the game holds the player elsewhere (Step's `held`).
@@ -31,6 +34,11 @@
 namespace CoopRoguePick {
 
 inline constexpr std::uint64_t kSoloMs = 30000, kSessionMs = 15000, kGapMs = 500;
+// fix-trial-pick-press-guard-0153: a level comes with a kill, so the page opens while the player hammers his attack and
+// roll buttons: for this long no press takes, skips or rolls again. kGuardMs: three or four beats of a hammered button,
+// and time to see the page and stop (the result card uses it too, coop_rogue_result.h). kRerollGuardMs: the page is up
+// and the fight is over for him, only the cards changed: a double tap of X, or an A right behind it.
+inline constexpr std::uint64_t kGuardMs = 600, kRerollGuardMs = 300;
 inline constexpr int kRerolls = 2;   // per run per player (design 4.0)
 inline constexpr std::uint64_t kPadA = 1ull << 0, kPadB = 1ull << 1, kPadX = 1ull << 2, kPadLeft = 1ull << 12, kPadRight = 1ull << 14,
                                kPadStickLeft = 1ull << 16, kPadStickRight = 1ull << 18;
@@ -88,6 +96,7 @@ public:
     std::size_t Waiting() const { return queue_.size() - (open_ ? 1 : 0); }
     int Cursor() const { return cursor_; }
     int RerollsLeft() const { return rerolls_left_; }
+    bool Holding() const { return held_after_ != 0; }   // (a button down as the page went not let go yet)
     int OpenLevel() const { return open_ ? queue_.front().level : 0; }
 
     // The reroll X asked for the open pick, once: the run's reroll count so far (1..kRerolls, the seed's reroll).
@@ -104,6 +113,7 @@ public:
         f.pictures = std::move(p.pictures);
         f.abouts = std::move(p.abouts);
         cursor_ = 0;
+        ready_ms_ = std::max(ready_ms_, last_step_ms_ + kRerollGuardMs);   // (rolled in the glue's Step: now)
     }
 
     // Each frame: opens the oldest pick when due, ends it by auto-pick at its deadline. `held` (P1, design 4.4: a game
@@ -112,7 +122,10 @@ public:
         const std::uint64_t was = last_step_ms_;
         last_step_ms_ = now_ms;
         if (held) {
-            if (open_ && was != 0 && now_ms > was) deadline_ms_ += now_ms - was;
+            if (open_ && was != 0 && now_ms > was) {
+                deadline_ms_ += now_ms - was;
+                ready_ms_ += now_ms - was;   // (what is left of the guard is waited out after it)
+            }
             return std::nullopt;
         }
         if (!open_) {
@@ -120,6 +133,7 @@ public:
                 open_ = true;
                 cursor_ = 0;
                 deadline_ms_ = now_ms + (solo ? kSoloMs : kSessionMs);
+                ready_ms_ = now_ms + kGuardMs;
             }
             return std::nullopt;
         }
@@ -147,15 +161,16 @@ public:
         const int n = static_cast<int>(queue_.front().offers.size());
         if (n > 0 && ((pressed & (kPadLeft | kPadStickLeft)) != 0 || stick_step < 0)) cursor_ = Move(cursor_, -1, n);
         if (n > 0 && ((pressed & (kPadRight | kPadStickRight)) != 0 || stick_step > 0)) cursor_ = Move(cursor_, +1, n);
-        if (n > 0 && (pressed & kPadA) != 0) {
+        // (a press in the guard is in last_ from here on: held past the guard's end it is no new one)
+        const std::uint64_t acts = now_ms < ready_ms_ ? 0 : pressed;
+        if (n > 0 && (acts & kPadA) != 0) {
             chosen = Close(now_ms, cursor_, false);
-        } else if ((pressed & kPadB) != 0) {
+        } else if ((acts & kPadB) != 0) {
             chosen = Close(now_ms, kNone, false, true);
-        } else if ((pressed & kPadX) != 0 && rerolls_left_ > 0 && reroll_asked_ == 0) {
+        } else if ((acts & kPadX) != 0 && rerolls_left_ > 0 && reroll_asked_ == 0) {
             --rerolls_left_;
             reroll_asked_ = static_cast<std::uint32_t>(kRerolls - rerolls_left_);
         }
-        if (!open_) held_after_ = down;        // (closed now: hold what is down until let go)
         return 0;
     }
 
@@ -185,7 +200,6 @@ public:
     // failed); none when nothing waits.
     std::optional<Chosen> AutoNow(std::uint64_t now_ms) {
         if (queue_.empty()) return std::nullopt;
-        open_ = true;
         return Close(now_ms, CoopRogueLevel::AutoPick(queue_.front().offers), true);
     }
 
@@ -195,7 +209,7 @@ public:
     // Ends everything at once (run end, a new run, dev close): nothing chosen; the run's rerolls back to kRerolls.
     void Clear() {
         queue_.clear();
-        open_ = false;
+        EndPage();
         cursor_ = 0;
         rerolls_left_ = kRerolls;
         reroll_asked_ = 0;
@@ -213,10 +227,16 @@ private:
         const int m = c + d;
         return m < 0 ? 0 : m >= n ? n - 1 : m;
     }
+    // The page is gone, by a press, the timer or Clear: what is down is held from Link until let go. (No page was up:
+    // what is down is Link's already.)
+    void EndPage() {
+        if (open_) held_after_ = last_;
+        open_ = false;
+    }
     Chosen Close(std::uint64_t now_ms, int index, bool automatic, bool skipped = false) {
         const Pick p = std::move(queue_.front());
         queue_.pop_front();
-        open_ = false;
+        EndPage();
         next_open_ms_ = now_ms + kGapMs;
         if (reroll_asked_ != 0) {   // (asked, never rolled: given back)
             ++rerolls_left_;
@@ -234,6 +254,7 @@ private:
     int rerolls_left_ = kRerolls;
     std::uint32_t reroll_asked_ = 0;
     std::uint64_t deadline_ms_ = 0, next_open_ms_ = 0, last_step_ms_ = 0;
+    std::uint64_t ready_ms_ = 0;   // the open pick's guard ends: a press counts from here on
     std::uint64_t last_ = 0, held_after_ = 0;
     int stick_dir_ = 0;
 };

@@ -660,10 +660,7 @@ void Client::begin_attempt() {
 }
 
 void Client::end_attempt(DropReason reason) {
-  if (peer_ != nullptr) {
-    enet_peer_disconnect_now(peer_, 0);
-    peer_ = nullptr;
-  }
+  ENetPeer* const closing = std::exchange(peer_, nullptr);   // (its goodbye below, once we know whether we try again)
   if (peer_links_) peer_links_->clear();   // (Steam guest links: none outside the session)
   // Reconnect order (Addendum 0151): the way in use at the drop first, then the other, in turn.
   const bool on_steam = steam_way_port_ != 0 && ((path_pair_ && path_pair_->using_way() == PathPair::Way::steam) ||
@@ -709,6 +706,8 @@ void Client::end_attempt(DropReason reason) {
   if (was_connected && !own_game && config_.link_loop && reason != DropReason::small_path) {
     loop = config_.link_loop->note(event.up_ms - std::min(event.up_ms, event.link.quiet_ms), now_us() / 1000);
   }
+  // The goodbye says whether we come back by ourselves: the server keeps a drop's place, and tells it as a drop.
+  if (closing != nullptr) enet_peer_disconnect_now(closing, loop ? 0 : kDisconnectRetry);
   if (loop) {
     event.last_try = true;
     Event stopped = event;

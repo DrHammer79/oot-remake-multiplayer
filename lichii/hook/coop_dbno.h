@@ -356,6 +356,10 @@ struct Input {
         bool revive_all = false;   // the result: every Link up again, so the trip home can run
         bool operator==(const Run&) const = default;
     } run;
+    // fix-trial-bleed-out-in-pick-0153: the whole party's world is held (a Trial of Courage pick: every game of the
+    // run holds its world until each player has picked, CoopRogue::PartyHeld), so no Link can move to help. No down
+    // clock takes time meanwhile. Never set for a hold of one game only (a menu, an event, a load): the others move on.
+    bool world_held = false;
 };
 
 // The rules in a run (design-rogue-core 4.4): on; bleed-out and revive hold the session's (the host's DBNO values);
@@ -514,6 +518,9 @@ public:
     // Bleed-out time left now: what they said, less the time since (it stands
     // still while someone revives them).
     static std::uint64_t LeftUs(const Entry& entry, std::uint64_t now_us);
+    // The party's world held this frame (Input::world_held): no time since what they said. Each held frame, so our
+    // view goes on from there after it (they send nothing while their clock stands still).
+    void Held(std::uint64_t now_us);
     // design-dbno-boss-revive-grow-0142: the hold the downed game counts (its DBNO_STATE hold_tenths), the pace of
     // our ring; before it has told one (no entry, or 0): the rules' hold.
     static std::uint64_t HoldUs(const std::optional<Entry>& entry, const Rules& rules);

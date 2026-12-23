@@ -24,6 +24,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "coop_rogue_arsenal.h"
@@ -47,7 +48,7 @@ inline constexpr std::uint64_t kOrbitTurnMs = 2000;
 // Design 4.1: live shared effect actors per player = max(1, 12 / max(1, players - 1)). Solo (1 player): 12.
 std::size_t LiveCap(std::size_t players);
 // design-trial-cool-abilities-0152 P2: how many more actors may be made now. 'live': all our made actors, 'orbit' of
-// them circling us (Aim::orbit: on our own screen only and there as long as their row is armed, so they never take the
+// them circling us (Aim::orbit: never shared, the others draw their own (CircleCopies), and there as long as their row is armed, so they never take the
 // shared cap's places from the other rows; all together stay within kCapAll, the copy slots).
 constexpr std::size_t Room(std::size_t live, std::size_t orbit, std::size_t cap) {
     const std::size_t shared = live - std::min(orbit, live);
@@ -67,9 +68,14 @@ constexpr bool FiresInForm(const Row& row) {
            row.block == CoopRogueArsenal::Block::area;
 }
 
+// fix-trial-perks-while-downed-0153: is our Link down? 'up': our own down but not out state (CoopDbno::OurLinkState) is
+// up; a downed or spectating Link keeps a life of 1 (CoopDbno::kDownedLife), so his life alone does not say it. No life left
+// (life <= 0; none: not read) is the game's own death: solo, or with down but not out off.
+constexpr bool LinkDowned(bool up, std::optional<std::int32_t> life) { return !up || (life && *life <= 0); }
+
 // What stops a fire (design 4.1); the timer is kept while any holds.
 struct Hold {
-    bool downed = false;
+    bool downed = false;   // LinkDowned: downed, spectating or dead
     bool event = false;
     bool menu = false;
     bool loading = false;  // no Link in the world: a load, the title
@@ -77,10 +83,9 @@ struct Hold {
     // design-trial-cool-abilities-0152 P2: the fire's centre stood still this frame (Moved): a Row::moving_only row
     // waits (not a blanket hold).
     bool still = false;
-    // owner-trial-pick-while-downed-0152: down but not out holds our Link (downed or spectating; his life is 1 there, so
-    // `downed` is not set): Heart Vessel's hearts wait until he is up (not a blanket hold).
-    bool no_hearts = false;
     bool Any() const { return downed || event || menu || loading; }
+    // Only the down holds (no event, menu or load with it).
+    bool OnlyDowned() const { return downed && !event && !menu && !loading; }
     bool Holds(const Row& row) const {
         return Any() || (in_form && !FiresInForm(row)) || (still && row.moving_only);
     }
@@ -191,6 +196,43 @@ struct MakeOrder {
 // P2 Aim::orbit: a copy's place 'ms' after it was put at 'phase' (radians, as a yaw: 0 is +z) on the kOrbitM circle
 // round 'centre', turning once every kOrbitTurnMs (the same way as a yaw grows).
 Vec3 OrbitAt(const Vec3& centre, float phase, std::uint64_t ms);
+// fix-trial-orbit-seen-0153: the circles as every screen sees them (design 4.2). Each game draws the other players'
+// from what it knows already, no message of its own: their picks (MOD_DATA coop/rogue: the row's level, Kokiri Bloom's
+// more copies), where it shows their body, and the session's clock ('ms' of OrbitAt, the owner's own circle too).
+// The k-th of 'count' copies' phase: evenly round the circle.
+constexpr float CirclePhase(std::uint32_t k, std::uint32_t count) {
+    return count == 0 ? 0.0f : 6.28318530718f * static_cast<float>(k) / static_cast<float>(count);
+}
+// The clock's offset from this game's own (ms): kept while the session's estimate moves less than kClockSlackMs (the
+// circle never shakes with it), else taken.
+inline constexpr std::int64_t kClockSlackMs = 20;
+constexpr std::int64_t ClockOffset(std::int64_t was, std::int64_t now) {
+    return now - was > kClockSlackMs || was - now > kClockSlackMs ? now : was;
+}
+struct Circle {
+    std::uint8_t player = 0;
+    const Row* row = nullptr;
+    std::uint32_t count = 0;
+    bool operator==(const Circle&) const = default;
+};
+// Another player's circles from the live rows it owns (row, level) and Kokiri Bloom's 'extra' copies a fire. Rows of
+// the model that hits nothing only: fairy_guardian's Obj_Fairy is a real fairy (made only when alone).
+std::vector<Circle> CirclesOf(std::uint8_t player, const std::vector<std::pair<const Row*, int>>& owned,
+                              std::uint32_t extra);
+// The copies drawn here: at most 'most', every circle's first before any circle's second.
+struct CircleCopy {
+    std::uint8_t player = 0;
+    const Row* row = nullptr;
+    std::uint32_t k = 0;
+    std::uint32_t count = 0;
+};
+inline constexpr std::size_t kOthersMost = 4;
+// How many of them may be there beside our own Runner's 'own' actors: all together within kCapAll, so the director's
+// other long-lived places stay free for the wave's enemies and the drops (a look never keeps an enemy from being made).
+constexpr std::size_t OthersRoom(std::size_t own) {
+    return std::min(kOthersMost, kCapAll - std::min(own, kCapAll));
+}
+std::vector<CircleCopy> CircleCopies(const std::vector<Circle>& circles, std::size_t most);
 // P2 moving_only: the fire's centre moved from 'before' to 'now' this frame: along the ground at least kMovedLeastM
 // (Link standing still is not), at most kMovedMostM (a warp or a load is not).
 inline constexpr float kMovedLeastM = 0.005f;
