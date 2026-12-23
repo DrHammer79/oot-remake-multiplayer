@@ -1230,7 +1230,9 @@ std::vector<std::string> MenuHelps() {
         }
     }
     // (design-join-in-game-save-first-0153: Join a game with the player's own file loaded, its save waited for, refused)
-    for (const char* help : {CoopPauseMenu::kJoinSavesHelp, CoopPauseMenu::kPasteSavesHelp, CoopPauseMenu::kRejoinSavesHelp}) {
+    for (const char* help : {CoopPauseMenu::kJoinSavesHelp, CoopPauseMenu::kPasteSavesHelp, CoopPauseMenu::kRejoinSavesHelp,
+                             CoopPauseMenu::kLeaveToTitleHelp, CoopPauseMenu::kLeaveHostNowToTitleHelp,
+                             CoopPauseMenu::kTitleRowHelp, CoopPauseTab::kLeftToTitle}) {
         out.emplace_back(help);
     }
     for (const bool saving : {true, false}) {

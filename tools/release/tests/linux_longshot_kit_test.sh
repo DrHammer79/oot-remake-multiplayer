@@ -36,7 +36,7 @@ export PATH="$tmp/bin:$PATH" HOME=$tmp/home XDG_DATA_HOME=$tmp/xdg KIT_NUP_ROOTS
 # test kits have none of their own, so no start asks the question or writes problem-send.json.
 export OOT_COOP_PROBLEM_ADDRESS_LOOKUP=off
 mkdir -p "$HOME" "$XDG_DATA_HOME"   # start.sh skips the menu entry when the XDG folder has no parent
-unset DISPLAY WAYLAND_DISPLAY
+unset DISPLAY WAYLAND_DISPLAY SQUADALA_LAUNCH_PREFIX
 log=$tmp/calls.log
 export FAKE_LOG=$log
 
@@ -1146,6 +1146,22 @@ if [[ $(uname -s) == Linux ]]; then
         eval "$(sed -n "/^kit_menu_entry() {/,/^}/p" "$1/scripts/start.sh")"; say() { :; }
         KIT_TOP=$2 kit_menu_entry /none && grep -qx "Name=Squadala" "$3" && grep -q "^Categories=Game;" "$3" && grep -qF "Exec=bash \"$2/start-squadala.sh\"" "$3"' \
         _ "$kit" "$kit" "$XDG_DATA_HOME/applications/oot-coop.desktop"
+    # SQUADALA_LAUNCH_PREFIX (flake.nix): both entries start through it, an entry without it is written again (once), and
+    # a start without it leaves the entry alone; without it from the first start: the lines as ever.
+    check 'start: kit_menu_entry with SQUADALA_LAUNCH_PREFIX (the Nix flake), and without' bash -c '
+        eval "$(sed -n "/^kit_menu_entry() {/,/^}/p" "$1/scripts/start.sh")"; say() { :; }
+        top=$2/top; export XDG_DATA_HOME=$2/share; a=$2/share/applications; mkdir -p "$top" "$2/share"
+        KIT_TOP=$top; : >"$top/start-squadala-local-coop.sh"
+        one="bash \"$top/start-squadala.sh\""; two="sh \"$top/start-squadala-local-coop.sh\""
+        entries() { grep -qxF "Exec=$1$one" "$a/oot-coop.desktop" && grep -qxF "Exec=$1$two" "$a/oot-coop-local.desktop"; }
+        old() { touch -d 2000-01-01 "$a"/*.desktop; }
+        kept() { [ "$(stat -c %Y "$a"/*.desktop | sort -u)" = "$(date -d 2000-01-01 +%s)" ]; }
+        p="nix run \"github:x/y#squadala-env\" --"
+        kit_menu_entry /none; entries "" || exit 1
+        old; kit_menu_entry /none; kept || exit 2
+        SQUADALA_LAUNCH_PREFIX=$p kit_menu_entry /none; entries "$p " || exit 3
+        old; SQUADALA_LAUNCH_PREFIX=$p kit_menu_entry /none; kept || exit 4
+        kit_menu_entry /none; kept || exit 5' _ "$kit" "$tmp/prefix"
     check 'start: a desktop entry for this kit runs start-squadala.sh; another one is left alone' bash -c \
         'grep -qF "$2/start-squadala.sh" "$1/coop.desktop" && grep -qF "/elsewhere/start-oot-coop.sh" "$1/other.desktop"' _ "$HOME/Desktop" "$kit"
     check 'start: the Steam entry runs start-squadala.sh, its other bytes and another entry as they were' bash -c \
@@ -1418,7 +1434,9 @@ fi
 rm -f "$D/game/longshot_log.txt" "$D"/game/longshot_log.[1-4].txt "$D/logs/game-output.log" "$kit"/coop-logs-*.zip
 
 # --- The real make_kit_linux.sh: its MANIFEST.txt lists only files that are in the kit (Linux only: ELF stand-ins) ---
-if [[ $(uname -s) == Linux ]]; then
+# (KIT_TEST_NO_MAKE_KIT=1 leaves them out: making a kit needs a compiler, git and a common Linux's files, which the Nix
+# environment that only starts a kit does not have; .github/workflows/nix-flake.yml)
+if [[ $(uname -s) == Linux && -z ${KIT_TEST_NO_MAKE_KIT-} ]]; then
     mk=$tmp/mk
     mkdir -p "$mk/build/_deps/enet-src" "$mk/build/_deps/fmt-src" "$mk/build/_deps/speexdsp-src"
     echo MIT >"$mk/build/_deps/enet-src/LICENSE"
@@ -1512,7 +1530,7 @@ if [[ $(uname -s) == Linux ]]; then
         fi
     done
 else
-    echo "skip make_kit_linux.sh cases (not Linux)"
+    echo "skip make_kit_linux.sh cases (not Linux, or KIT_TEST_NO_MAKE_KIT)"
 fi
 
 # --- The scripts parse ---------------------------------------------------------------------
