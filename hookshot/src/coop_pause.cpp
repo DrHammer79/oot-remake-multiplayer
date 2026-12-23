@@ -789,6 +789,8 @@ std::string ShareCode(const HosCoopStatus& st, bool copied, bool steam) {
 // there is one (ShareCode; a guest's answer code too), the message logged, a connected join remembered and the host's
 // save loaded.
 void Leave();                          // (below)
+void SetEndNote(std::vector<std::string> lines);   // (below)
+void SaySaveInChat();                  // (below)
 void SayOnPage(const char* otherwise);   // (below)
 void SaveFirstStep(std::uint64_t now);   // (below)
 
@@ -1017,24 +1019,24 @@ void Follow(const HosCoopStatus& st) {
             LOG_INFO(Core, "coop: multiplayer tab: the link kept dropping: co-op stopped, the Join rows again");
             const std::string says = seen.refused + ". Co-op stopped: choose Join again to retry.";
             Leave();
-            g_menu.SetNote({says});
+            SetEndNote({says});
             if (!g_native || !CoopTitle::Up()) SayOnPage(says.c_str());
         } else if (f.turned_away && g_doing == "joined" && !seen.connected && !g_coop_on && seen.host_ended) {
             // (defaults-0130: the host's own stop is no refusal: said plainly, and auto-rejoin makes no tries)
             LOG_INFO(Core, "coop: multiplayer tab: the host ended the session: co-op stopped, no rejoin tries");
             Leave();
-            g_menu.SetNote({CoopPauseTab::kHostEndedSays});
+            SetEndNote({CoopPauseTab::kHostEndedSays});
             if (!g_native || !CoopTitle::Up()) SayOnPage(CoopPauseTab::kHostEndedSays);
         } else if (f.turned_away && g_doing == "joined" && !seen.connected && !g_coop_on) {
             const std::string why = CoopTitleMenu::RefusedLine(seen.refused);
             LOG_INFO(Core, "coop: multiplayer tab: the join was turned away ({}): co-op stopped, the Join rows again",
                      CoopTitleMenu::ShortReason(seen.refused));
             Leave();
-            g_menu.SetNote({"Turned away: " + CoopTitleMenu::ShortReason(seen.refused),
-                            !seen.refused_next.empty() ? seen.refused_next
-                            : seen.banned ? std::string("You cannot join that game again.")
-                            : seen.mods_differ ? std::string("Match the host's mods (Mods tab), then Join again.")
-                                               : std::string("Check the room and the join password, then Join again.")});
+            SetEndNote({"Turned away: " + CoopTitleMenu::ShortReason(seen.refused),
+                        !seen.refused_next.empty() ? seen.refused_next
+                        : seen.banned ? std::string("You cannot join that game again.")
+                        : seen.mods_differ ? std::string("Match the host's mods (Mods tab), then Join again.")
+                                           : std::string("Check the room and the join password, then Join again.")});
             // (the pause page's Session view says it only for a join made there: one made on the title said it on the
             // title's Join page, and the page opened later in the game on that old line)
             if (!g_native || !CoopTitle::Up()) SayOnPage(why.c_str());
@@ -1062,9 +1064,10 @@ void Follow(const HosCoopStatus& st) {
     } else if (g_rejoin.TakeGaveUp()) {
         LOG_INFO(Core, "coop: multiplayer tab: auto-rejoin: {}", g_rejoin.Why());
         DropJoinTrip(false, "the join's session is over: no more tries");
-        g_menu.SetNote({CoopPauseTab::kGaveUpSays});
+        SetEndNote({CoopPauseTab::kGaveUpSays});
         if (!g_native || !CoopTitle::Up()) SayOnPage(CoopPauseTab::kGaveUpSays);
         CoopHook::LocalNotice(CoopPauseTab::kGaveUpSays);
+        SaySaveInChat();
     }
 }
 
@@ -1506,6 +1509,21 @@ bool Join(const std::string& text_in, bool keeps_game, const std::string& asker)
     return true;
 }
 
+// The note of co-op that ended here. While the game plays on in the co-op folder, its last line says that this play is
+// not kept and where the player's own saves are (the folder changes only on the title: CoopSave's HomeFrame). g_mutex.
+void SetEndNote(std::vector<std::string> lines) {
+    if (CoopSave::PlaysCoopSave()) lines.emplace_back(CoopPauseTab::kStillInCoopSave);
+    g_menu.SetNote(std::move(lines));
+}
+
+// The same line in the chat, once per end: Leave (every end of a session that goes through it), the launcher's session
+// left (LeaveNow) and the tries given up.
+void SaySaveInChat() {
+    if (!CoopSave::PlaysCoopSave()) return;
+    LOG_INFO(Core, "coop: multiplayer tab: co-op ended with the co-op save folder's file played: said so");
+    CoopHook::EndNotice(CoopPauseTab::kStillInCoopSave);
+}
+
 void Leave() {
     Fresh();
     g_unsaved.reset();
@@ -1528,7 +1546,8 @@ void Leave() {
     g_lan_lines.clear();
     g_answer_note.clear();
     RefreshSession(true);
-    g_menu.SetNote({"Co-op stopped. You play on alone."});
+    SetEndNote({"Co-op stopped. You play on alone."});
+    SaySaveInChat();
 }
 
 // Row 229: what the voice's microphone gives now, on the Voice rows (the Microphone row's words, the Proximity voice
@@ -3737,7 +3756,8 @@ void LeaveNow() {
         g_player_left = true;
         g_doing.clear();
         RefreshSession(true);
-        g_menu.SetNote({"Co-op stopped. You play on alone.", "Host or Join to play together again."});
+        SetEndNote({"Co-op stopped. You play on alone.", "Host or Join to play together again."});
+        SaySaveInChat();
         return;
     }
     Act(Request{Request::Kind::kLeave, {}});

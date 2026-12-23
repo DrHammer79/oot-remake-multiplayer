@@ -7338,6 +7338,8 @@ void LocalNotice(std::string line) {
     }
 }
 
+void EndNotice(std::string line) { SoloNotice(std::move(line)); }
+
 std::vector<ChatLine> ChatHistory() {
     if (g_mod_refused) {
         return {};
