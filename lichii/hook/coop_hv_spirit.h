@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
 // Heroes vs Villains (docs/heroes-villains.md "The spirit: a fairy" and "The spirit's movement"), the pure part: when
-// the spirit goes to a Hero, the hop button, what a fall costs it (nothing), its flight, its way through doors and what
+// the spirit goes to a Hero, the hop button, the hearts held for a Villain, its flight, its way through doors and what
 // its A reaches. No game: the glue (MVP step 3, not built) feeds each frame in, ends the form on `release`, moves our
 // Link with CoopTeleport::Beside(hop_to) and writes `set_life` back. The fairy is drawn where our hidden Link is: his
 // own controller flies, so the game's walls and floors hold the spirit as they do Link.
@@ -100,6 +100,8 @@ private:
     // own. A Hero in our scene then: nobody moves (a move into another dungeon room loads it and drops ours, whose
     // enemies the game makes again). A throw-out, a fall, a held press or a boss room owe a real move all the same.
     bool pick_ = false;
+    // Our Link's life when we became a Villain. A Villain has no life of his own (his life is the enemy's he is in), so
+    // any change of it is put back, in an enemy or not, after a loaded save too, and once more on being a Hero again.
     std::optional<std::int32_t> held_life_;
     std::uint8_t at_ = 0;
 };
