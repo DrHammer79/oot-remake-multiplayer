@@ -20,9 +20,12 @@
 //   writes its own max back into the flag (docs/items.md), so a write then
 //   would not hold alone. The same one path alone and hosting. The difficulty is
 //   ngplus_difficulty (coop/protocol/difficulty.hpp) of what is in force:
-//   alone in CoopDifficulty::Now(), in a session by the host's server (the
-//   host's level counts for everyone; a guest's own level is not used there,
-//   the host's hearts reach the guests by the shared MaxLife).
+//   alone in CoopDifficulty::Now(), in a session by the server. Every game
+//   says its own level there (MOD_DATA "coop" "ngplus"); the server reads
+//   the host's, for everyone (Session::ngplus_now), whatever server it is.
+//   A guest's own level is not used, nor anyone's on a server with no
+//   hosting game (the official public game). The host's hearts reach the
+//   guests by the shared MaxLife.
 #pragma once
 
 #include <cstdint>
@@ -35,6 +38,9 @@
 
 namespace CoopHook {
 class EmulatorMemory;
+}
+namespace coop::host {
+class Session;
 }
 
 namespace CoopNgPlus {
@@ -113,7 +119,32 @@ bool NewFileNow(const FileMark& m);
 // waits for the next load, where the game makes him from the flag).
 std::optional<std::int32_t> HeartsToGive(const Give& g);
 
+// What to set as our MOD_DATA "coop" "ngplus" when `level` is not the one said last (`said`, then moved): one byte,
+// empty (the key cleared) at 0. Nothing: no change.
+std::optional<std::vector<std::uint8_t>> SayLevel(std::uint8_t& said, std::uint8_t level);
+
+// Whose level counts where this game plays (design-ngplus-dedicated-0153).
+enum class Where : std::uint8_t {
+    alone,    // our own: the game itself applies it
+    host,     // ours, for everyone: this game holds the host's powers
+    guest,    // the host's
+    no_host,  // nobody's: a server with no hosting game (the official public game)
+};
+Where WhereNow(bool connected, bool hosts_rules, bool no_host);
+// What the chat and the Settings page's note say where our level does not count; empty when it does, and at level 0.
+std::string WhereLine(Where where, int level);
+// The line to say now, once for each connection and each change of place or level. `told`: what was said last (nothing
+// after a new connection), then moved.
+struct Told {
+    Where where = Where::alone;
+    std::uint8_t level = 0;
+    bool operator==(const Told&) const = default;
+};
+std::string LineToSay(std::optional<Told>& told, Told now);
+
 // Any thread.
+// Where this game plays, as the last frame read it.
+Where Here();
 std::uint8_t Level();
 std::uint8_t Unlocked();
 std::int32_t Hearts();
@@ -122,8 +153,8 @@ bool SetLevel(int level);
 
 // The hook's thread, each frame (alone and in a session, also during loads): Ganon's death, and the hearts while a
 // level is on. `in_game`: our Link is in the scene. `may_give`: alone, or this game hosts the session. `title`: the
-// title screen is up (CoopSave::TitleUp): the next file is another one.
-void Frame(CoopHook::EmulatorMemory& memory, bool in_game, bool may_give, bool title);
+// title screen is up (CoopSave::TitleUp): the next file is another one. `session`: null when not connected.
+void Frame(CoopHook::EmulatorMemory& memory, bool in_game, bool may_give, bool title, coop::host::Session* session);
 
 // Whether Ganon was beaten since the last call (what unlocks the next level: never by a loaded save that has it
 // done). The hook's thread.

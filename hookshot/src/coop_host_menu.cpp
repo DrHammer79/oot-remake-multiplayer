@@ -616,7 +616,6 @@ void Menu::RunHost(HostJob job, const std::atomic<bool>& stop) {
                     }
                 }
             }
-            host.set_ngplus(hooks_.ngplus_level ? hooks_.ngplus_level() : 0);   // (Navi) New Game+ (Hooks)
             host.service(kRoundMs);
             // Row 260: what the host holds, every 30 s (the host's game only; a run reads the trend from the log).
             if (const auto now = std::chrono::steady_clock::now();

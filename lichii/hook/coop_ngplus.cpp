@@ -20,10 +20,13 @@
 #include "common/fs/path_util.h"
 #include "common/logging.h"
 #include "coop/host/game_flags.hpp"
+#include "coop/host/session.hpp"
 #include "coop/protocol/difficulty.hpp"
+#include "coop_difficulty.h"
 #include "coop_every.h"
 #include "coop_flags.h"
 #include "coop_live_events.h"
+#include "coop_mod_data.h"
 #include "coop_save.h"
 
 namespace CoopNgPlus {
@@ -53,6 +56,9 @@ struct Glue {
     bool was_in_game = false;
     std::uint64_t link_at_us = 0;  // when our Link was last made (the end of a load)
     std::vector<std::string> lines;
+    std::uint8_t said = 0;    // our level as MOD_DATA has it (SayLevel; the hook's thread)
+    std::atomic<Where> here{Where::alone};
+    std::optional<Told> told;  // LineToSay, on this connection
     // ngplus-hearts: the opening's and Ganon's played flags (kOpeningPlayed, kGanonPlayed), read a few times a second
     // while our Link is in the scene.
     Played opening[std::size(kOpeningPlayed)];
@@ -176,7 +182,28 @@ void PlayedFlags(Glue& g, CoopHook::EmulatorMemory& memory, bool in_game, bool m
     }
 }
 
+// Where we play, or nothing while a join is not through: the server says that it has no host before its first
+// DIFFICULTY (server/session.cpp), and HOST comes on another channel.
+std::optional<Where> ReadWhere(coop::host::Session* session) {
+    if (session == nullptr) {
+        return Where::alone;
+    }
+    if (!CoopDifficulty::Get().connected) {
+        return std::nullopt;
+    }
+    return session->with_client([](coop::net::Client& client) -> std::optional<Where> {
+        if (client.state() != coop::net::State::connected || client.host_number() == 0) {
+            return std::nullopt;
+        }
+        return WhereNow(true, client.hosts_rules(), client.no_host());
+    });
+}
+
 }  // namespace
+
+Where Here() {
+    return TheGlue().here.load();
+}
 
 std::uint8_t Level() {
     return static_cast<std::uint8_t>(Ready().packed.load() & 0xff);
@@ -201,7 +228,7 @@ bool SetLevel(int level) {
     Keep(g);
     const proto::DifficultyValues v = proto::ngplus_difficulty({}, now.level);
     LOG_INFO(Core, "coop: New Game+: level {} chosen", now.level);
-    if (g.lines.size() < 16) {
+    if (g.lines.size() < 16 && WhereLine(Here(), now.level).empty()) {   // (else the next frame says it does not count)
         g.lines.push_back(now.level == 0 ? std::string("New Game+ off")
                                          : "New Game+ " + std::to_string(now.level) + ": enemies " +
                                                std::to_string(v.hp_pct) + "% life, " + std::to_string(v.damage_pct) +
@@ -210,9 +237,24 @@ bool SetLevel(int level) {
     return true;
 }
 
-void Frame(CoopHook::EmulatorMemory& memory, bool in_game, bool may_give, bool title) {
+void Frame(CoopHook::EmulatorMemory& memory, bool in_game, bool may_give, bool title, coop::host::Session* session) {
     Glue& g = Ready();
     const std::uint64_t now_us = CoopEvery::NowUs();
+    // Our level for the server (alone it is only kept, and goes out with the next join).
+    if (const auto value = SayLevel(g.said, Level())) {
+        const auto result = CoopModData::Set(CoopModData::kCoopModId, CoopModData::kNgPlusKey, *value);
+        LOG_INFO(Core, "coop: New Game+: our level {} told to the session's server ({})", g.said,
+                 CoopModData::Words(result));
+    }
+    if (const auto where = ReadWhere(session)) {
+        g.here.store(*where);
+        if (*where == Where::alone) {
+            g.told.reset();   // (the next connection says it again)
+        } else if (auto line = LineToSay(g.told, Told{*where, Level()}); !line.empty()) {
+            std::lock_guard lock(g.mutex);
+            if (g.lines.size() < 16) g.lines.push_back(std::move(line));
+        }
+    }
     bool beaten = false;
     FileMark mark;
     for (const auto& r : CoopLiveEvents::TheGameRequests().Since(g.cursor)) {
