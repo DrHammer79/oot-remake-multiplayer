@@ -110,6 +110,7 @@ target_sources(core PRIVATE
     "${_coop_hook}/coop_rogue_shrine.cpp"
     "${_coop_hook}/coop_rogue_chest.cpp"
     "${_coop_hook}/coop_rogue_chest_lid.cpp"
+    "${_coop_hook}/coop_rogue_pots.cpp"
     "${_coop_hook}/coop_rogue_director.cpp"
     "${_coop_hook}/coop_rogue_arena.cpp"
     "${_coop_hook}/coop_rogue_waves.cpp"

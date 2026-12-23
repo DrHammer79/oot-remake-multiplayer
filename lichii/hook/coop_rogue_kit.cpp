@@ -263,6 +263,18 @@ int PutAge(std::vector<std::uint8_t>& progress, Age age) {
     return n;
 }
 
+int PutSeen(std::vector<std::uint8_t>& progress) {
+    int n = 0;
+    for (const std::string_view pickup : kSeenPickups) {
+        const std::uint32_t hash = flag_hash("IsGet." + std::string(pickup));
+        if (const auto at = save::save_value_at(progress, hash, save::kSaveTypeBool)) {
+            PutU32(progress, at->offset, 1);
+            ++n;
+        }
+    }
+    return n;
+}
+
 std::vector<std::uint8_t> kit(std::span<const std::uint8_t> progress, Age age, const KitTable& table, int* written,
                               const std::optional<Place>& place) {
     std::vector<std::uint8_t> out(progress.begin(), progress.end());
@@ -275,6 +287,7 @@ std::vector<std::uint8_t> kit(std::span<const std::uint8_t> progress, Age age, c
     }
     PutAge(out, age);   // (build-trial-child-start-0144: the run's Link is the kit's age)
     if (place) PutPlace(out, *place);
+    PutSeen(out);   // (the first of a pickup shows no get-item box in the middle of a wave)
     return out;
 }
 

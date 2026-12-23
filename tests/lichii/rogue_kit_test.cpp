@@ -382,6 +382,25 @@ TEST_CASE("rogue kit: folder names and the trial folder's home rule") {
     CHECK_FALSE(save::home_due(true, true, false, true));
 }
 
+TEST_CASE("rogue kit: the pickups of a pot count as seen in the run file, no item as owned") {
+    Story s = FullStory();
+    for (const std::string_view name : CoopRogue::kSeenPickups) s.bools[flag_hash("IsGet." + std::string(name))] = 0;
+    s.bools[H("IsGet.Item_Bomb")] = 0;
+    const Bytes story = FakeSave(s);
+    const Bytes run = CoopRogue::kit(story, Age::child, CoopRogue::DefaultKit());
+    const auto at = [&run](const std::string& name) {
+        const auto v = save::save_value_at(run, flag_hash(name), save::kSaveTypeBool);
+        REQUIRE(v.has_value());
+        return run[v->offset];
+    };
+    for (const std::string_view name : CoopRogue::kSeenPickups) CHECK(at("IsGet." + std::string(name)) == 1);
+    CHECK(at("IsGet.Item_Bomb") == 0);
+    CHECK(flag_hash("IsGet.Obj_Rupee_Green") == 0xae1a944au);   // as the game's own saves have it
+    Bytes bare = FakeSave(FullStory());
+    CHECK(CoopRogue::PutSeen(bare) == 0);   // a save without them stays as it is
+    CHECK(bare == FakeSave(FullStory()));
+}
+
 TEST_CASE("rogue kit: the marker round trip and bad markers") {
     const CoopRogue::Marker m{fs::path("C:/save/0400486024DEC000/slot_01"),
                               {{"progress.sav", 0x0123456789abcdefull}, {"caption.sav", 0xfedcba9876543210ull}}};
