@@ -24,6 +24,7 @@
 #include "coop_carried_pose.h"
 #include "coop_dbno_body.h"  // rca-epona-seat-rider-floats-0144: CoopDbnoBody::Riding (the horse commands)
 #include "coop_boss_shield.h"  // fix-twinrova-0140: each player's Mirror Shield state
+#include "coop_boss_aim.h"  // fix-morpha-stuck-0153: InWaterBits
 #include "coop_boss_native.h"  // row 312 r5: the BSA action verbs (our Link's lift)
 #include "coop_pvp_native.h"
 #include "coop_puppet_own.h"
@@ -401,6 +402,18 @@ std::vector<Director::SlotView> Director::Slots() const {
     return out;
 }
 
+std::vector<Director::SlotView> Director::SlotsSeen() const {
+    std::lock_guard lock(seen_slots_mutex_);
+    return seen_slots_;
+}
+
+void Director::KeepSlotsSeen() {
+    if (slots_.empty()) return;  // (never a slot, as in solo: nothing to copy; a slot once made stays in the list)
+    std::vector<SlotView> now = Slots();
+    std::lock_guard lock(seen_slots_mutex_);
+    seen_slots_.swap(now);
+}
+
 bool Director::LatePlayerNow() const {
     // (an empty name: no scene read, so it may be this one)
     const auto here = [this](const std::string& scene) { return scene.empty() || scene_.empty() || scene == scene_; };
@@ -615,6 +628,9 @@ std::optional<Call> Director::Step(Guest& guest, bool after_call, std::uint64_t 
                                    std::uint64_t now_ms) {
     if (!after_call) {
         NewFrame(guest, now_ms);
+        // The copy first: a late create that landed is in it before LatePlayerLeft says none is on its way.
+        KeepSlotsSeen();
+        late_player_left_.store(LatePlayerNow());  // (a create timing out later in this frame: WatchLate)
         PoseFrame(guest, now_ms);
         if (as_vars_probe_on_) {
             AsVarsProbeFrame(guest, now_ms);
@@ -1237,7 +1253,6 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
             EndBackOff(slot, now_ms);
         }
     }
-    late_player_left_.store(LatePlayerNow());  // (a create timing out later in this frame: WatchLate)
     std::uint32_t live = 0;  // LiveMask(): rebuilt each frame
     std::array<std::uint64_t, coop::protocol::kMaxPlayers + 1> pvp_actors{};  // LivePvpActor(): the same
     std::array<std::uint64_t, coop::protocol::kMaxPlayers + 1> pvp_parked{};  // LivePvpParkedActor(): the same
@@ -1708,6 +1723,10 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
                                 slot.number, slot.native_parked,
                                 ReadValue(guest, slot.actor + addr::kActorPosition, copy_at) ? copy_at[1] : nan,
                                 place != nullptr ? place->position[1] : nan);
+                            // fix-morpha-stuck-0153: out of the water in its player's own game (CopyLeavesSwim).
+                            CoopNativeGuard::SetDry(slot.number,
+                                                    place != nullptr && place->as_vars && place->as_vars->move &&
+                                                        !CoopBossAim::InWaterBits(place->as_vars->move->bits));
                         }
                         static std::uint32_t s_key_said = 0;  // bit n: player n's line logged (once a session)
                         const std::uint32_t bit = slot.number < 32 ? 1u << slot.number : 0u;
@@ -3754,6 +3773,7 @@ std::optional<Call> Director::Create(Slot& slot, const Target& target, Guest& gu
     slot.actor = 0;
     slot.actor_name = target.actor;
     slot.native = CoopNativePlayer::IsPlayerActor(target.actor);
+    if (slot.native) late_player_left_.store(true);  // SlotsSeen lists it from the next frame on: said until then
     slot.native_parked = false;
     slot.native_settling = false;  // row 381: a new actor has not fallen yet
     slot.native_settle_frames = 0;

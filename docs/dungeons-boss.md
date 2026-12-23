@@ -1822,3 +1822,29 @@ height and the distance worked out this way match the guest's log line; the spee
 
 Test: "gohma-drop-copy" in `tests/lichii/objects_test.cpp`. **Not yet seen in a game.** The players' report that Gohma
 "hangs in the air" at the start may be another fault: this one puts her too low.
+
+## A copy "does not take verb 233": the far-distance move is each game's own (fix-enemy-verb233-cause-0153, 0.15.3)
+
+Many reports said "the owner's move (verb 233) was asked again 3 times, not taken", for every kind of enemy, mostly
+with the copy's slot in verb 40. The game names its 282 action verbs in one table (main+0x4b4abc8, a string pointer per
+verb): 233 is `ModelOnlyLOD`, 40 is `Wait`, 93 is `Dive`. No enemy AI asks 233. Its one request is static
+(main+0x4e29170, no asking node) and is asked in one place, the actor's own pre-calc (main+0x2c1bbb0, the call at
+0x2c1cea8), once each time that game starts to show the actor as a far model for its own Link. So it says how far one
+player is, not what the enemy does, and sending it to the others was the bug.
+
+**The rule.** Each game runs its own 233 and nobody else's: an owner's is not recorded or sent, a copy's own reaches
+the game, and one that an older version still sends is dropped (the owner's last real move stays the copy's move).
+Nothing in the game ends 233 except the AI's next move, and a copy's AI is answered by us, so after a copy's slot ran
+its own 233 the owner's move is asked again, once (`Table::LodRan`). With no owner's move of that slot to ask (its
+owner's enemy has asked none yet), the copy's own AI's next ask runs instead, until the slot is past 233.
+
+**Log.** Once per kind: `coop: bosses: <kind>: its far-distance move (ModelOnlyLOD, verb 233) is each game's own: not
+synced`. The `ours sent` line ends with the counts: ours not sent, those of copies, an owner's not put in, and the
+owner's moves asked again after one.
+
+**A copy our game shows as a far model** is asked nothing (phase 2). Its actor is present (state 4), but its request
+mask (actor +0x464) skips its calc (bits 0-1) or gates its BSA update (bits 0xC4), so its slots keep what they held and
+answer every ask busy, whatever the verb. `CopyAwake` reads that mask beside the actor state; such a copy is treated as
+one asleep, and gets the owner's state now once when our game runs it again. A boss or its part counts so only by the
+calc skip: the gate alone may be a pause of a few frames, and a boss's changes are put in order, never dropped. The
+`asleep in our game` line then says `state 4, requests 0x... (+0x464)`.

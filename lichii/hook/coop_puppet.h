@@ -1197,8 +1197,12 @@ public:
         bool horse_seated = false;
     };
     std::vector<SlotView> Slots() const;  // the calc thread, or tests
+    // fix-director-slots-cross-thread-0153: any thread: Slots() as they were at the start of the calc thread's last
+    // frame (KeepSlotsSeen). The present thread's readers use this one: slots_ changes under them.
+    std::vector<SlotView> SlotsSeen() const;
     // fix-solo-frame-leaked-totals-0153: whether a real Player asked for in this scene may still land with no slot
-    // listing it: a timed-out create still watched, or one no longer watched. A load ends them all. Any thread (the
+    // listing it: a timed-out create still watched, or one no longer watched (a load ends them all), or one asked
+    // for since SlotsSeen's copy was made (the next frame's copy lists it as creating). Any thread (the
     // present thread asks it; the calc thread works it out each frame, LatePlayerNow).
     bool LatePlayerLeft() const { return late_player_left_.load(); }
     // The same: our scene with no session and no extra local players, when nothing calls SetInput any more ("" none
@@ -2103,6 +2107,7 @@ private:
     // Strays gone, reused or given up are dropped; the next delete call for one, if due.
     std::string StrayCheck(const Slot::Stray& s, Guest& guest) const;
     void KeepStrays(Slot& slot, Guest& guest);
+    void KeepSlotsSeen();  // SlotsSeen's copy made again, once a frame (the calc thread)
     bool LatePlayerNow() const;  // LatePlayerLeft from the slots and late_lost_ (the calc thread)
     void WatchLate(Slot& slot, std::uint64_t now_ms);  // the slot's create timed out: watched as Slot::Late
     void LateUnwatched(const Slot::Late& late);  // counted (row 953), and a real Player's scene kept (late_lost_)
@@ -2401,6 +2406,9 @@ private:
 
     mutable std::mutex input_mutex_;
     Input next_input_;  // guarded
+
+    mutable std::mutex seen_slots_mutex_;  // held for the copy or the swap only, never across a game call
+    std::vector<SlotView> seen_slots_{};   // guarded: SlotsSeen()
 
     // The calc thread only.
     Input input_;

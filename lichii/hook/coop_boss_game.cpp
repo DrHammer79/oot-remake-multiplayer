@@ -1294,6 +1294,27 @@ std::uint64_t LiveCopy(CoopPuppet::Guest& guest, std::uint64_t actor, std::uint8
     return 0;
 }
 
+// fix-morpha-stuck-0153: `actor` swims as the game's QueryTargetIsSwim reads it (main+0x507be0, attribute 14: its five
+// action verbs' bits OR-ed). Not read: false. `main_verb`: its main verb, for the log.
+bool SwimsForTheGame(CoopPuppet::Guest& guest, std::uint64_t actor, std::int32_t& main_verb) {
+    namespace ba = CoopBossNative::addr;
+    const auto read = [&guest](std::uint64_t at, auto& out) { return guest.Read(at, &out, sizeof out); };
+    std::uint64_t parts = 0, bsa = 0, bits = 0;
+    main_verb = -1;
+    if (actor == 0 || !read(actor + ba::kActorComponents, parts) || parts == 0 ||
+        !read(parts + ba::kComponentBsa, bsa) || bsa == 0) {
+        return false;
+    }
+    for (std::size_t i = 0; i < ba::kBsaActionSlots; ++i) {
+        std::int32_t verb = -1;
+        std::uint64_t word = 0;
+        if (!read(ba::ActionVerbAt(bsa, i), verb) || !read(ba::ActionAttributesAt(bsa, verb), word)) return false;
+        if (i == 0) main_verb = verb;
+        bits |= word;
+    }
+    return ba::IsSwim(bits);
+}
+
 // One frame of steering: the owner's picks and hits, the copies' facing. At most one ActorLink::Set this frame.
 std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t main_base, std::uint64_t link,
                                       const std::vector<CoopBossWatch::AimRead>& reads,
@@ -1335,6 +1356,7 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
         gf.current = r.kind == CoopBossWatch::aim_addr::kKindActor ? r.target : 0;
         gf.attacking = at == attacks.end() ? std::nullopt : at->second;
         gf.force = force;
+        gf.own_target = CoopBossAim::KeepsOwnTarget(r.actor);
         gf.close = close;  // fix-boss-target-t1b-0151: a new close pick goes in at once
         const auto verdict = TheAimGate().Judge(r.key, now_us, gf);
         if (verdict == CoopBossAim::TargetGate::Verdict::held_attack ||
@@ -1348,7 +1370,7 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
             return;
         }
         if (call || main_base == 0 || want == 0 || r.kind != CoopBossWatch::aim_addr::kKindActor ||
-            (r.target == want && !force)) {
+            (r.target == want && !force) || gf.own_target) {
             return;
         }
         const auto l = slot_links.find(r.key);
@@ -1387,7 +1409,7 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
         }
     };
     // The owner's side: who each steered boss of ours goes at. Roots first: a part that follows its root
-    // (design-boss-darklink-morpha-0144 C1, Morpha's tentacles) takes the root's pick of this frame.
+    // (Bongo Bongo's hands) takes the root's pick of this frame.
     std::vector<const CoopBossWatch::AimRead*> order;
     for (const auto& r : reads) {
         if (!CoopBossAim::FollowsRoot(r.actor)) order.push_back(&r);
@@ -1397,48 +1419,36 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
     }
     struct RootPick {
         std::optional<std::uint8_t> player;
-        bool attack_read = false;  // its attack keys were read (KeepsOurLink can be judged)
-        bool our_link = false;     // KeepsOurLink: the grab
-        std::uint64_t key = 0;     // the root (its blackboard, for a part with an order of its own)
+        std::uint64_t key = 0;  // the root (its blackboard holds each part's order)
     };
     std::map<std::string_view, RootPick> root_picks;
     static const bool grab_any = Env("LICHII_COOP_BOSS_GRAB_ANY") != "0";  // B-GRAB
     const std::uint32_t in_water = g_in_water.load(std::memory_order_relaxed);
     const auto who = [](std::uint8_t p) { return p == 0 ? std::string("our Link") : "P" + std::to_string(p); };
-    for (const CoopBossWatch::AimRead* rp : order) {
-        const auto& r = *rp;
+    for (const auto& r : reads) {
         if (!CoopBossAim::Steered(r.actor)) {
             SayNotSteered(r.key, r.actor);
             continue;
         }
         steered.push_back(r.key);
+        if (CoopBossAim::KeepsOwnTarget(r.actor)) {
+            // Its own search keeps slot 0, and no pick is sent, so the other games leave their copies alone too. Still
+            // steered: its hits on another player's copy go to that player's game (below).
+            CoopBossAim::TheBoard().Own(r.key, std::nullopt);
+            continue;
+        }
         if (const auto root = CoopBossAim::FollowsRoot(r.actor)) {
-            // C1: its root's pick; our Link in the grab. The root not ours or not read this frame, or its attack keys
-            // not read: left to its own search (nothing set, no pick sent).
+            // Its root's pick; our Link in the grab. The root not ours or not read this frame, or the part's order not
+            // read: left to its own search (nothing set, no pick sent).
             const auto rpick = root_picks.find(*root);
-            if (rpick == root_picks.end() && grab_any) {
-                // B-GRAB: its body is a copy here (another player owns her): our Link when her owner picked us, so
-                // her Spin grabs our Link in our game; else its own search, as before.
-                const auto copy = std::find_if(copy_reads.begin(), copy_reads.end(),
-                                               [&](const CoopBossWatch::AimRead& c) { return c.actor == *root; });
-                const auto p = copy == copy_reads.end()
-                                   ? std::nullopt
-                                   : CoopBossAim::CopyRootPick(CoopBossAim::TheBoard().AimedAt(copy->key),
-                                                               CoopBossAim::TheBoard().Self());
-                // No pick sent, as before: the other games leave their copy of this tentacle alone (a copy set at
-                // a player's copy in the Spin would be a grab in the wrong game).
-                CoopBossAim::TheBoard().Own(r.key, std::nullopt);
-                if (p) want_set(r, link, "our Link (her owner's pick; B-GRAB)");
-                continue;
-            }
             if (rpick == root_picks.end() || !rpick->second.player) {
                 CoopBossAim::TheBoard().Own(r.key, std::nullopt);
                 continue;
             }
             const auto a = attacks.find(r.key);
             const std::optional<bool> attacking = a == attacks.end() ? std::nullopt : a->second;
-            bool order_read = rpick->second.attack_read;
-            bool our_link = rpick->second.our_link;
+            bool order_read = false;
+            bool our_link = false;
             bool at_once = false;
             if (const auto order_key = CoopBossAim::PartOrderKey(r.actor)) {
                 // Bongo Bongo's hands: each has an order of its own in the body's blackboard.
@@ -1509,13 +1519,29 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
         root.key = r.key;
         std::optional<std::uint64_t> attack_sign;
         if (CoopBossAim::LandOnly(r.actor)) {
-            CoopBossAim::FilterLand(candidates, in_water);
+            // fix-morpha-stuck-0153: nor a copy the game itself reads as swimming, whatever its player's sample says:
+            // aimed at one she only does verbs 40 and 116, and 116 did not end by itself.
+            std::uint32_t swims = in_water;
+            for (const auto& c : candidates) {
+                std::int32_t verb = -1;
+                if (c.player == 0 || c.player >= 32 || (in_water >> c.player & 1u) != 0 ||
+                    !SwimsForTheGame(guest, copy_of(c.player), verb)) {
+                    continue;
+                }
+                swims |= 1u << c.player;
+                static std::uint32_t swims_said = 0;
+                if (++swims_said <= 16 || swims_said % 600 == 0) {
+                    LOG_INFO(Core, "coop: boss aim: {}: P{}'s copy swims for the game (main verb {}) and its player does "
+                             "not: no candidate", r.actor, c.player, verb);
+                }
+            }
+            CoopBossAim::FilterLand(candidates, swims);
             static std::map<std::uint64_t, std::uint32_t> water_said;
             static std::uint32_t water_lines = 0;
             if (auto& said = water_said[r.key]; said != in_water) {
                 said = in_water;
                 if (++water_lines <= 32 || water_lines % 100 == 0) LOG_INFO(Core, "coop: boss aim: {}: players in the water (bits {:#x}) are no candidates (land only: "
-                         "QueryTargetIsSwim reads our Link alone)", r.actor, in_water);
+                         "she picks her attack by whether her target swims)", r.actor, in_water);
             }
             std::optional<std::int32_t> now_attack, next_attack;
             if (const auto board = CoopBrainState::TheTable().OwnerBoard(r.key)) {
@@ -1526,32 +1552,29 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
                     if (v.key == kNext) next_attack = v.value;
                 }
             }
-            root.attack_read = now_attack.has_value();
             if (now_attack) {
                 attack_sign = (std::uint64_t{static_cast<std::uint32_t>(*now_attack)} << 32) |
                               static_cast<std::uint32_t>(next_attack.value_or(-1));
             }
-            root.our_link = CoopBossAim::KeepsOurLink(r.actor, now_attack);
+            const bool our_link = CoopBossAim::KeepsOurLink(r.actor, now_attack);
             // B-GRAB: in the Spin her body may go at a player who runs a tentacle (it grabs their Link in their game);
-            // our own tentacles keep our Link (our_link), never another's copy.
+            // the tentacles keep the target of their own search (KeepsOwnTarget).
             const std::uint32_t runners = g_tentacle_runners.load(std::memory_order_relaxed);
-            if (root.our_link && grab_any) CoopBossAim::FilterGrab(candidates, runners);
-            else if (root.our_link) CoopBossAim::FilterOurLink(candidates);
+            if (our_link && grab_any) CoopBossAim::FilterGrab(candidates, runners);
+            else if (our_link) CoopBossAim::FilterOurLink(candidates);
             static std::map<std::uint64_t, std::optional<std::uint64_t>> sign_said;
             static std::uint32_t sign_lines = 0;
             if (auto& said = sign_said[r.key]; said != attack_sign) {
                 said = attack_sign;
                 if (++sign_lines <= 32 || sign_lines % 100 == 0) {
                     if (now_attack) {
-                        LOG_INFO(Core, "coop: boss aim: {} attack now {} next {}: her pick may change ({}; tentacles "
-                                 "follow it)", r.actor, *now_attack, next_attack.value_or(-1),
-                                 !root.our_link ? "between attacks"
-                                 : grab_any     ? "Spin, the grab: our tentacles keep our Link; she may go at a "
-                                                  "player who runs a tentacle (B-GRAB)"
-                                                : "Spin, the grab: she and her tentacles keep our Link");
+                        LOG_INFO(Core, "coop: boss aim: {} attack now {} next {}: her pick may change ({})",
+                                 r.actor, *now_attack, next_attack.value_or(-1),
+                                 !our_link ? "between attacks"
+                                 : grab_any ? "Spin, the grab: she may go at a player who runs a tentacle (B-GRAB)"
+                                            : "Spin, the grab: she keeps our Link");
                     } else {
-                        LOG_INFO(Core, "coop: boss aim: {} attack keys not read: her pick is not held, her tentacles "
-                                 "keep their own search", r.actor);
+                        LOG_INFO(Core, "coop: boss aim: {} attack keys not read: her pick is not held", r.actor);
                     }
                 }
             }
