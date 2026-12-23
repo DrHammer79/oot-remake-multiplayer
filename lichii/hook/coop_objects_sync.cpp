@@ -6135,7 +6135,7 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
                     not_made(why);
                     continue;
                 }
-                // Our game started again counts from 0: never a number the server still has from before.
+                // Never a number the server still has from before (a game started again is past them: SetMadeBase).
                 // (a chest's or a pot's id has its kind above its number)
                 const std::uint64_t number =
                     spawn->id.value & ~(kRogueEliteBit | kRaisedBit | CoopRogueProp::kKindMask);
