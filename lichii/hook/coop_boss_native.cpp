@@ -2161,6 +2161,10 @@ std::vector<std::uint64_t> Table::EndSession() {
         // As Publish's hand-over to us: a copy that took the owner's state, no plain enemy, not in its death or its
         // own time (our event, our hit, its start: its own AI ran its body).
         if (e.role != Role::copy || !e.wanted || e.plain || e.dying || OwnTime(e)) {
+            if (e.role == Role::copy && !e.plain) {
+                Note(e.name + ": the session ended in its own time (event, death or mirror) or with no state of its "
+                              "owner's: its own AI runs it already");
+            }
             continue;
         }
         const auto own_last = e.put_action ? e.own_last_verb.find(e.put_action->slot) : e.own_last_verb.end();

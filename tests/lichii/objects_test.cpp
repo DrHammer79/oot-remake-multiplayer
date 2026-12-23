@@ -6826,6 +6826,9 @@ TEST_CASE("objects: a boss off the walk reads by its last life and its delete re
     CHECK_FALSE(CoopObjects::BossOnWalk({}, kGanon));
     CHECK(CoopObjects::BossOnWalk({boss}, kGanon));
     CHECK(CoopObjects::BossGone({}, kGanon, last));  // (no body of him left: his room makes him again)
+    // fix-copy-end-boss-made-0153: deleted alive: neither made for an entry nor away.
+    CHECK(CoopObjects::BossMade({}, kGanon, last) == std::optional<bool>(false));
+    CHECK_FALSE(CoopObjects::BossAway({}, kGanon, last));
     // Back on the walk (a new reading): as read.
     CoopObjects::NoteBossLives({boss}, last);
     CHECK_FALSE(CoopObjects::BossGone({boss}, kGanon, last));
@@ -16099,4 +16102,59 @@ TEST_CASE("kill owed: a kill nobody answers for is dropped after five full waits
     CHECK(c.Size() == 1);
     c.Session({{2, "Zelda"}, {3, "Saria"}}, 5);
     CHECK(c.Due(900'001).size() == 1);
+}
+
+TEST_CASE("fix-copy-end-boss-made-0153: every event-appear boss is made only while a body of it is on the walk") {
+    for (const CoopBoss::Room& room : CoopBoss::Rooms()) {
+        const auto bodies = CoopBoss::AppearBodies(room);
+        if (bodies.empty()) continue;  // Gohma: placed
+        CAPTURE(room.scene);
+        CoopObjects::BossLives last;
+        std::vector<Seen> walk;
+        for (std::size_t i = 0; i < bodies.size(); ++i) {
+            Seen s = Chest(0x900 + i * 0x100, 0);
+            s.name = std::string(bodies[i]);
+            s.life = coop::protocol::ObjectLife{15, 42};
+            walk.push_back(s);
+        }
+        CHECK(CoopObjects::BossMade({}, bodies, last) == std::optional<bool>(false));
+        CoopObjects::NoteBossLives(walk, last);
+        CHECK(CoopObjects::BossMade(walk, bodies, last) == std::optional<bool>(true));
+        CHECK_FALSE(CoopObjects::BossAway(walk, bodies, last));
+        // Off the walk, never deleted (a room change): alive and away, but no boss to come in to.
+        CHECK(CoopObjects::BossAliveKept({}, bodies, last) == std::optional<bool>(true));
+        CHECK(CoopObjects::BossMade({}, bodies, last) == std::optional<bool>(false));
+        CHECK(CoopObjects::BossAway({}, bodies, last));
+        // Our Link out of the room meanwhile (NEXT2-206's second entry): the room's own ask is not refused by it. The
+        // death rules read him as before.
+        CoopObjects::NoteBossesLeft(walk, bodies, last);  // (still on the walk: nothing)
+        CHECK(CoopObjects::BossAway({}, bodies, last));
+        CoopObjects::NoteBossesLeft({}, bodies, last);
+        CHECK_FALSE(CoopObjects::BossAway({}, bodies, last));
+        CHECK(CoopObjects::BossAliveKept({}, bodies, last) == std::optional<bool>(true));
+        CoopObjects::NoteBossLives(walk, last);  // (made again: a new reading)
+        CHECK(CoopObjects::BossMade(walk, bodies, last) == std::optional<bool>(true));
+        CHECK(CoopObjects::BossAway({}, bodies, last));
+        // Its life unread on the walk: unknown, as before.
+        for (Seen& s : walk) s.life.reset();
+        CHECK_FALSE(CoopObjects::BossMade(walk, bodies, last).has_value());
+    }
+}
+
+TEST_CASE("fix-copy-end-boss-made-0153: the session's end empties every list of the Mover's and loses no copy") {
+    struct Pose {
+        std::uint64_t actor;
+    };
+    std::vector<Pose> poses;
+    std::vector<CoopObjects::PlayWish> plays(1);
+    plays[0].address = 5000;
+    for (std::uint64_t a = 1; a <= 200; ++a) poses.push_back({a});  // (Release takes 64 a frame)
+    std::vector<std::uint64_t> removes{7}, idle{1, 5001}, holds{5002};
+    const auto actors = CoopObjects::EndCopyLists(poses, plays, removes, idle, holds);
+    CHECK(actors.size() == 203);  // each once; a pending delete alone is no copy to let go
+    CHECK(poses.empty());
+    CHECK(plays.empty());
+    CHECK(removes.empty());
+    CHECK(idle.empty());
+    CHECK(holds.empty());
 }
