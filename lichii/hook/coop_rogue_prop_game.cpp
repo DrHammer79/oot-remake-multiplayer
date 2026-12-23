@@ -26,6 +26,9 @@ constexpr std::uint64_t kOpeningMs = 10'000;
 constexpr std::uint64_t kDropMs = 2000;
 constexpr float kDropNearM = 3.0f;
 constexpr float kLinkNearM = 3.0f;
+constexpr float kTestFarM = 15.0f;   // /trial props' pots: this near our Link ...
+constexpr float kTestApartM = 1.5f;  // ... and this far from him and each other
+constexpr float kFellM = 2.0f;       // settling is less than this
 
 std::string At(const Point& p) {
     char text[64];
@@ -91,6 +94,20 @@ Out Props::Step(const Walk& walk) {
         }
     }
     list_.Keep(walk.actors, walk.held, walk.now_ms);
+    // A pot that went over the edge (thrown, pushed) never comes back: it would fall for as long as the run lasts.
+    if (walk.place && walk.link) {
+        std::vector<std::uint64_t> lost;
+        for (const Prop& p : list_.All()) {
+            if (p.kind != Kind::pot || p.address == 0 || !p.seen || p.deleting) continue;
+            const auto at = walk.place(p.address);
+            if (at && (*at)[1] < std::min(p.at[1], walk.link->at[1]) - kLostM) {
+                lost.push_back(p.key);
+                out.lines.push_back("rogue: prop " + p.actor + " fell out of the arena, now at " + At(*at) +
+                                    ": taken away");
+            }
+        }
+        for (const std::uint64_t key : lost) list_.Delete(key);
+    }
 
     // Every shared prop here: the sync's in a session, our own list's in solo.
     standing_ = walk.shared;
@@ -233,6 +250,7 @@ void Props::Reset() {
     tested_.clear();
     chests_.clear();
     breaks_.clear();
+    came_.clear();
     run_on_ = false;
 }
 
@@ -273,7 +291,8 @@ std::uint64_t Props::MakeLocked(Kind kind, Mode mode, std::string_view actor, co
     if (!extra) {
         const auto works = works_.find(actor);
         if ((works != works_.end() && !works->second) ||
-            (kind != Kind::pickup && !PlacesLocked().Free(at))) {
+            (kind != Kind::pickup && !PlacesLocked().Free(at)) ||
+            (kind == Kind::pot && !rp::OnFloor(at, look_.floor))) {
             return 0;
         }
     }
@@ -316,6 +335,15 @@ std::optional<Prop> Props::Find(std::uint64_t key) const {
 std::vector<Shared> Props::Standing() const {
     std::lock_guard lock(mutex_);
     return standing_;
+}
+
+std::vector<Prop> Props::LocalPickups() const {
+    std::lock_guard lock(mutex_);
+    std::vector<Prop> out;
+    for (const Prop& p : list_.All()) {
+        if (p.kind == Kind::pickup && p.mode == Mode::local) out.push_back(p);
+    }
+    return out;
 }
 
 std::optional<bool> Props::Works(std::string_view actor) const {
@@ -465,9 +493,26 @@ void Props::ProofStart(const Walk& walk, Out& out) {
     tested_ms_ = walk.now_ms;
     float fx = walk.link->fx, fz = walk.link->fz;
     if (fx == 0.0f && fz == 0.0f) fz = 1.0f;
-    const auto spot = [&](float front, float side, float up) {
+    const auto spot = [&](float front, float side) {
         const Point& l = walk.link->at;
-        return Point{l[0] + front * fx + side * fz, l[1] + up, l[2] + front * fz - side * fx};
+        return Point{l[0] + front * fx + side * fz, l[1], l[2] + front * fz - side * fx};
+    };
+    // A pot falls where nothing holds it, so each stands on a floor point the arena knows: the nearest free one to its
+    // spot, near our Link but not on him. A torch and a chest stay where they are made.
+    std::vector<Point> taken{walk.link->at};
+    const auto floor_by = [&](const Point& want) -> std::optional<Point> {
+        const Marker* best = nullptr;
+        for (const Marker& m : walk.floor) {
+            if (rp::Flat(m.at, walk.link->at) <= kTestFarM && std::abs(m.at[1] - walk.link->at[1]) <= rp::kSnapM &&
+                std::none_of(taken.begin(), taken.end(),
+                             [&](const Point& t) { return rp::Flat(t, m.at) < kTestApartM; }) &&
+                (best == nullptr || rp::Flat(m.at, want) < rp::Flat(best->at, want))) {
+                best = &m;
+            }
+        }
+        if (best == nullptr) return std::nullopt;
+        taken.push_back(best->at);
+        return Point{best->at[0], best->at[1] + kDropM, best->at[2]};
     };
     struct Item {
         const char* label;
@@ -477,20 +522,29 @@ void Props::ProofStart(const Walk& walk, Out& out) {
         Point at;
     };
     const std::array<Item, 7> items{{
-        {"torch", Kind::torch, Mode::local, rp::kTorch, spot(3.0f, -4.0f, 0.0f)},
-        {"small chest", Kind::chest, Mode::shared, rp::kChestSmall, spot(3.0f, 0.0f, 0.0f)},
-        {"big chest", Kind::chest, Mode::shared, rp::kChestBig, spot(3.0f, 4.0f, 0.0f)},
-        {"pot 1", Kind::pot, Mode::shared, rp::kPot, spot(-3.0f, -3.0f, kDropM)},
-        {"pot 2", Kind::pot, Mode::shared, rp::kPot, spot(-3.0f, -1.0f, kDropM)},
-        {"pot 3", Kind::pot, Mode::shared, rp::kPot, spot(-3.0f, 1.0f, kDropM)},
-        {"pot 4", Kind::pot, Mode::shared, rp::kPot, spot(-3.0f, 3.0f, kDropM)},
+        {"torch", Kind::torch, Mode::local, rp::kTorch, spot(3.0f, -4.0f)},
+        {"small chest", Kind::chest, Mode::shared, rp::kChestSmall, spot(3.0f, 0.0f)},
+        {"big chest", Kind::chest, Mode::shared, rp::kChestBig, spot(3.0f, 4.0f)},
+        {"pot 1", Kind::pot, Mode::shared, rp::kPot, spot(-3.0f, -3.0f)},
+        {"pot 2", Kind::pot, Mode::shared, rp::kPot, spot(-3.0f, -1.0f)},
+        {"pot 3", Kind::pot, Mode::shared, rp::kPot, spot(-3.0f, 1.0f)},
+        {"pot 4", Kind::pot, Mode::shared, rp::kPot, spot(-3.0f, 3.0f)},
     }};
     const char* why = !AllowedLocked() ? (versions_ ? "a player's game is too old" : "the players' versions are not known")
                       : !owner_        ? "only the run's host makes them"
                                        : "in a session only during a Trial run";
     for (const Item& i : items) {
+        if (i.kind != Kind::pot) taken.push_back(i.at);
+    }
+    for (const Item& i : items) {
+        const auto at = i.kind == Kind::pot ? floor_by(i.at) : std::optional<Point>(i.at);
+        if (!at) {
+            out.lines.push_back("rogue: prop " + std::string(i.label) +
+                                " refused: no known floor free near our Link (walk about the arena, then ask again)");
+            continue;
+        }
         Tested t;
-        t.key = MakeLocked(i.kind, i.mode, i.actor, i.at, true);
+        t.key = MakeLocked(i.kind, i.mode, i.actor, *at, true);
         if (t.key == 0) {
             out.lines.push_back("rogue: prop " + std::string(i.label) + " refused: " + why);
             continue;
@@ -531,11 +585,12 @@ void Props::ProofStep(const Walk& walk, const std::vector<Event>& events, Out& o
             out.lines.push_back(head + "gone (our delete)");
             break;
         case Event::What::gone: {
+            const Point stood = t->last_at.value_or(e.prop.at);
             const std::string off =
-                walk.link ? Metres(Far(walk.link->at, e.prop.at)) + " from our Link" : "our Link not read";
+                walk.link ? Metres(Far(walk.link->at, stood)) + " from our Link" : "our Link not read";
             out.lines.push_back(head + (t->kind == Kind::pot ? "broken, it stood " : "left by itself, it stood ") + off);
             if (t->kind == Kind::pot) {
-                breaks_.push_back({e.prop.at, walk.now_ms, {}, t->label, false});
+                breaks_.push_back({stood, walk.now_ms, t->last_ms, t->label, false});
             }
             break;
         }
@@ -548,11 +603,19 @@ void Props::ProofStep(const Walk& walk, const std::vector<Event>& events, Out& o
             continue;
         }
         const std::string head = "rogue: prop " + t.label + " ";
+        if (walk.actors.contains(p->address)) {
+            t.last_ms = walk.now_ms;
+            if (const auto at = walk.place ? walk.place(p->address) : std::nullopt) t.last_at = at;
+        }
         if (!t.said_stands && walk.now_ms - t.bound_ms >= kStandsMs) {
             t.said_stands = true;
             const auto at = walk.place ? walk.place(p->address) : std::nullopt;
-            out.lines.push_back(at ? head + "stands at " + At(*at) + ", " + Metres(Far(*at, p->at)) + " from where it was made"
-                                   : head + "place not read");
+            out.lines.push_back(!at ? head + "place not read"
+                                : p->at[1] - (*at)[1] > kFellM
+                                    ? head + "fell: it is at " + At(*at) + ", " + Metres(p->at[1] - (*at)[1]) +
+                                          " under where it was made"
+                                    : head + "stands at " + At(*at) + ", " + Metres(Far(*at, p->at)) +
+                                          " from where it was made");
         }
         if (t.kind != Kind::torch) {
             continue;
@@ -624,7 +687,8 @@ void Props::WatchChests(const Walk& walk, Out& out) {
         if (pose != c.pose) {
             if (!c.pose.empty()) {
                 out.lines.push_back(head + "plays '" + pose + "' after '" + c.pose + "'");
-                if (!c.opening) {
+                if (!c.opened && pose.find("Open") != std::string::npos) {
+                    c.opened = true;
                     Opening o;
                     o.since_ms = walk.now_ms;
                     o.link_life = walk.life ? walk.life(walk.link_actor) : std::nullopt;
@@ -663,7 +727,9 @@ void Props::WatchChests(const Walk& walk, Out& out) {
         }
         const auto life = walk.life ? walk.life(walk.link_actor) : std::nullopt;
         out.lines.push_back(
-            head + "opened: " + (o.event_seen ? "our Link's event took " : "no event of our Link's in ") +
+            head + "opened: " + (over           ? "our Link's event took "
+                                 : o.event_seen ? "our Link's event still on after "
+                                                : "no event of our Link's in ") +
             std::to_string(walk.now_ms - o.since_ms) + " ms; our Link played [" + o.link_poses + "], life " +
             (o.link_life ? std::to_string(*o.link_life) : "?") + " to " + (life ? std::to_string(*life) : "?") + "; " +
             std::to_string(here) + " enemies, the farthest moved " + Metres(most));
@@ -673,23 +739,46 @@ void Props::WatchChests(const Walk& walk, Out& out) {
 
 // NP3: does a made pot roll the game's own drop? NP4: does a pickup of ours stay ours?
 void Props::WatchBreaks(const Walk& walk, Out& out) {
-    std::erase_if(breaks_, [&](Break& b) {
-        if (walk.name && walk.place) {
-            for (const std::uint64_t a : walk.actors) {
-                if (!b.looked.insert(a).second || list_.At(a) != nullptr) {
-                    continue;
-                }
-                const std::string name = walk.name(a);
-                if (!coop::protocol::spawn_guard::IsDropActor(name)) {
-                    continue;
-                }
-                const auto at = walk.place(a);
-                if (at && Far(*at, b.at) <= kDropNearM) {
-                    b.found = true;
-                    out.lines.push_back("rogue: prop " + b.label + ": the game's own drop came: " + name);
-                }
+    if (tested_.empty() && breaks_.empty()) {
+        came_.clear();
+        return;
+    }
+    // When each actor came: a drop that lay there before a pot broke, or that another pot left, is not this pot's.
+    std::erase_if(came_, [&](const auto& c) { return !walk.actors.contains(c.first); });
+    if (walk.name && walk.place) {
+        for (const std::uint64_t a : walk.actors) {
+            const auto [it, fresh] = came_.try_emplace(a);
+            if (fresh) {
+                it->second.since_ms = walk.now_ms;
+                it->second.drop = coop::protocol::spawn_guard::IsDropActor(walk.name(a));
+                if (it->second.drop) it->second.at = walk.place(a);
             }
         }
+    }
+    for (auto& [a, c] : came_) {
+        if (!c.drop || !c.at) {
+            continue;
+        }
+        if (list_.At(a) != nullptr) {
+            c.drop = false;  // our own pickup
+            continue;
+        }
+        Break* of = nullptr;
+        for (Break& b : breaks_) {
+            if (c.since_ms > b.stood_ms && Far(*c.at, b.at) <= kDropNearM &&
+                (of == nullptr || Far(*c.at, b.at) < Far(*c.at, of->at))) {
+                of = &b;
+            }
+        }
+        const std::string name = of != nullptr ? walk.name(a) : std::string{};
+        if (of == nullptr || list_.Waits(name)) {
+            continue;  // (one of ours may be on the walk before it is bound)
+        }
+        c.drop = false;
+        of->found = true;
+        out.lines.push_back("rogue: prop " + of->label + ": the game's own drop came: " + name);
+    }
+    std::erase_if(breaks_, [&](Break& b) {
         if (walk.now_ms - b.since_ms < kDropMs) {
             return false;
         }
