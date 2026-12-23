@@ -2066,7 +2066,17 @@ TEST_CASE("hookshot: the shooter wraps (patch 0045, row 286's probe) are three r
     CHECK(starts(table, writes[4], "write(x1 + addr::kShootTail, f.shot.tail.data(), kShootTailSize)"));
     CHECK(starts(table, writes[5], "write(x1 + addr::kShootPlain, b->plain.data(), kHead)"));
     CHECK(starts(table, writes[6], "write(x1 + addr::kShootPlain + kRest, b->plain.data() + kRest, b->plain.size() - kRest)"));
-    const std::size_t owner_return = table.find("if (e.member.role == Role::owner) {\n        s.valid = true;");
+    // (boss-group-hits: the owner's own call is written too, only a shoot's way, and only when a player's place is set)
+    const std::size_t owner_return = table.find(
+        "if (e.member.role == Role::owner) {\n        if (kind == Kind::shoot && e.aim && write) {\n"
+        "            AimOwn(read, write, x0, x1, s, *e.aim);");
+    const std::size_t aim = table.find("void AimOwn(");
+    REQUIRE(aim != std::string::npos);
+    const std::string aim_own = table.substr(aim, table.find("\n}", aim) - aim);
+    const std::size_t aim_write = aim_own.find("guest.Write(");
+    CHECK(starts(aim_own, aim_write, "guest.Write(params + addr::kShootVector, aimed.data(), sizeof aimed)"));
+    CHECK(aim_own.find("Write(", aim_write + 12) == std::string::npos);
+    CHECK(table.find("AimOwn(", table.find("AimOwn(", aim + 12) + 1) == std::string::npos);  // called once
     const std::size_t not_started = table.find("if (!e.started) {\n        ++counts_.copy_own_ran;", owner_return);
     const std::size_t own_prepare = table.find("if (kind == Kind::prepare) {", not_started);
     const std::size_t own_shoot = table.find("if (kind == Kind::shoot) {", not_started);
