@@ -189,6 +189,8 @@ struct Row {
     //                most once a cooldown_ms (x Haste) (boomerang_orbit; CoopRogueEffects::Touches)
     bool moving_only = false;
     std::uint32_t look_gap_ms = 0;
+    //                (design-trial-momentum-0153: on a scale row, goron_tumble, within this of our rolling Link, one
+    //                enemy once a cooldown_ms)
     std::uint32_t touch_dm = 0;
     // design-trial-cool-abilities-0152 P3 thunderclap: a hit of this row's made actor on an enemy that is stunned now
     // (CoopRogueCombos::Stunned) takes pct x this percent (200: twice the row's own hit; 0: no such rule).
@@ -711,6 +713,21 @@ inline constexpr std::array kRows{
         .proof = "cool-abilities F6, F7: PROOF COND0", .trial = !CondLive(0), .amount = Levels{650},
         .look = "DinTrigger", .caption = "Moving burns {foes} foes; effects fire {cut} sooner", .area_cond = 0,
         .moving_only = true, .look_gap_ms = 4000},
+    // design-trial-momentum-0153 P2, appended last (coop_rogue_momentum.h; the rows' order: design-trial-six-merge-0153):
+    //   goron_tumble: the enemy our Link's roll passes within touch_dm has area_cond started, one enemy once a cooldown_ms
+    //                 (x Haste); in a session its owner's game starts it, as every touch.
+    //   full_stride:  amount ms after reaching the top of Momentum every make row makes one more a fire.
+    //   sure_footing: a hit takes amount levels of Momentum, not all.
+    Row{.id = "goron_tumble", .name = "Goron Tumble", .kind = Kind::ability, .max_level = kMaxLevel,
+        .block = Block::scale, .cooldown_ms = Levels{3000, 2600, 2200, 1800, 1500}, .ages = Ages::both,
+        .live = CondLive(6), .proof = "momentum 2 (Rolling); cool-abilities F6: PROOF COND6", .trial = !CondLive(6),
+        .caption = "Rolling into a foe stuns it, once every {cd}", .area_cond = 6, .touch_dm = 10},
+    Row{.id = "full_stride", .name = "Full Stride", .kind = Kind::upgrade, .max_level = 3, .block = Block::scale,
+        .ages = Ages::both, .live = true, .proof = "momentum 2 (Tune)", .amount = Levels{3000, 5000, 8000},
+        .caption = "At full Momentum, weapons make 1 more for {amt_s}"},
+    Row{.id = "sure_footing", .name = "Sure Footing", .kind = Kind::upgrade, .max_level = 3, .block = Block::scale,
+        .ages = Ages::both, .live = true, .proof = "momentum 2 (the Life step)", .amount = Levels{4, 3, 2},
+        .caption = "A hit costs {amt} levels of Momentum, not all"},
 };
 
 // design-trial-cool-abilities-0152 P2: a Runner row whose Link side owns a part too (a make combo's own ward;
@@ -890,7 +907,9 @@ constexpr bool RowOk(const Row& r) {
     // condition or makes a thing (or both).
     const bool fires = r.block == Block::make || r.block == Block::area;
     // P2: a make row's Aim::orbit copies start area_cond on what they touch (touch_dm), nothing else does.
-    const bool touches = r.block == Block::make && r.aim == Aim::orbit && r.touch_dm != 0;
+    // design-trial-momentum-0153: ... or our Link's own roll does (a scale row: goron_tumble), once a cooldown_ms.
+    const bool touches = r.touch_dm != 0 && ((r.block == Block::make && r.aim == Aim::orbit) ||
+                                             (r.block == Block::scale && r.cooldown_ms[0] != 0));
     if ((r.block != Block::area && !touches && r.area_cond != -1) || r.area_cond < -1 || r.area_cond >= 17 ||
         (r.block == Block::area && r.area_cond < 0 && r.thing.empty()) || (touches && r.area_cond < 0) ||
         (r.touch_dm != 0 && !touches)) {
