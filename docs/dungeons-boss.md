@@ -1379,7 +1379,7 @@ end) her records are cleared before her AI chooses, as the game leaves a sleepin
 from the tentacles' own messages. They are kept only when her old owner was in the ride and it can go on here. Log:
 `made ours, her old owner in verb V, ride records here ...: cleared, no ride of ours`.
 **Last net.** Our Morpha in verb 24 with a tentacle flagged and none that is flagged and ready, for 15 s without a break
-(`kRideWaitSteps`): cleared, and her AI chooses again (`waited 15 s for a ride that cannot start`). It asks for that
+(`kRideWaitMs`, real time, counted only while her AI asks the ride: a frame cap or a menu that stops the world does not shorten it): cleared, and her AI chooses again (`waited 15 s for a ride that cannot start`). It asks for that
 exact state, so an intro, a stun, a down or another move never counts, nor does any event or her death; with co-op idle
 nothing is watched.
 
