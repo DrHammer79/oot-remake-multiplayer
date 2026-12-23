@@ -4840,6 +4840,15 @@ public:
                 const auto camera = CoopCamera::Now();
                 // fix-enemy-sync-gap-0144-2: down and spectating, the hold's distance is from the watched player too
                 const auto spectate = CoopDbno::SpectateOffset();
+                // fix-copy-near-stays-awake-0153: the actors our Navi and our lock-on name now (ids at actor +0x18)
+                u32 navi_target = CoopNaviState::kNoLock;
+                u32 cursor_target = CoopNaviState::kNoLock;
+                if (!picks.empty()) {
+                    ReaderGuest guest(r);
+                    const auto read = [&r](std::uint64_t a, void* o, std::size_t n) { return r.Read(a, o, n); };
+                    navi_target = CoopNaviState::NaviTarget(read, main_, {}).navi_id;
+                    cursor_target = CoopFairy::CursorLockId(guest, main_).value_or(CoopNaviState::kNoLock);
+                }
                 std::vector<CoopCopyAwake::Copy> copies;
                 copies.reserve(picks.size());
                 for (const Pick& p : picks) {
@@ -4887,6 +4896,13 @@ public:
                     } else {
                         c.metres = CoopCopyAwake::kHoldFarM + 1.0f;
                     }
+                    if (player_) {  // fix-copy-near-stays-awake-0153: where we see it, also with no fresh owner place
+                        c.near_metres = std::min(c.metres, CoopCopyAwake::WatchMetres(c.place, *player_, spectate));
+                    }
+                    if (const auto id = r.Get<u32>(s.address + CoopFormAnchor::addr::kActorId);
+                        id && *id != CoopNaviState::kNoLock) {
+                        c.targeted = *id == navi_target || *id == cursor_target;
+                    }
                     copies.push_back(std::move(c));
                 }
 #ifndef COOP_HOOKSHOT
@@ -4904,6 +4920,9 @@ public:
                         line.refused_tier = refused.tier;
                     }
                     LOG_INFO(Core, "{}", CoopCopyAwake::Text(line));
+                }
+                if (const auto line = awake_target_.Step(copies, awake, server_now_us)) {
+                    LOG_INFO(Core, "{}", *line);
                 }
                 awake_table.Publish(awake.HeldAddresses());  // (a release: the next ask answers 0)
                 {   // fix-copy-lod-area-0144: the held copies' LOD components, so the judge's answer for them keeps no
@@ -12391,6 +12410,7 @@ private:
     std::string made_scene_;
     bool made_have_scene_ = false;
     bool sharing_ = false;
+    CoopCopyAwake::TargetWatch awake_target_;  // fix-copy-near-stays-awake-0153: the target our game does not run
     CoopCopyLook::Gate copy_look_gate_;  // rca-copy-hidden-torchslug-0144: the look line
     [[maybe_unused]] bool awake_said_no_event_ = false;  // design-enemy-copy-awake-0145 phase 2: the emulator's line, once
     std::size_t blast_drops_logged_ = 0;
