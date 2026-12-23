@@ -533,7 +533,8 @@ Co-op adds no button to play itself except the enemy forms button, and binds no 
 the randomizer's (OOTRR) stay as they are until you change the D-pad under Settings > Controls > **D-pad**: per age,
 each direction can do one of the game's four D-pad actions, nothing, or use an item you have (it goes on ZR and is used
 at once), and four more work with L held (then L alone no longer opens Quick Select Items at that age; R does). Navi
-always keeps one direction without L. Keys are Longshot's keyboard; the co-op keys are set in Settings.
+always keeps one direction without L. The game's D-pad picture shows the items on Up, Down and Left; Right has room for
+Navi only, so anything else there shows no picture. Keys are Longshot's keyboard; the co-op keys are set in Settings.
 
 | Button or key | What it does | Whose |
 |---|---|---|

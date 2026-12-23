@@ -1325,6 +1325,9 @@ TEST_CASE("pause tab: Settings > Controls: one left stick aim row per extra loca
     m.SetAimSeats({false, true, false, true});
     CHECK(seats() == std::vector<std::string>{"Player 2: left stick aim", "Player 4: left stick aim"});
     m.SetAimSeats({false, true, true, true});
+    CHECK(Names(m) == std::vector<std::string>{"Page", "Controller", "Keyboard and mouse", "Commands", "D-pad"});   // (two pages)
+    SelectRow(m, "Page");
+    m.Press(Input::kRight);
     CHECK(seats().size() == 3);
     CHECK(m.view().rows.size() <= 7u);
     for (const auto& r : m.view().rows) CHECK(r.name.size() <= 24u);
@@ -3342,7 +3345,7 @@ TEST_CASE("pause menu: every page has the word the play-test bridge's coop_menu 
     CHECK(std::string(PageWord(Page::kFind)) == "find");
     CHECK(std::string(PageWord(Page::kSetYou)) == "set-you");   // (G2b: words with '-', as kMenuPages has them)
     // Every page has a word: the enum walked up to the first value PageWord does not name (no hand list to forget).
-    CHECK(AllPages().size() == static_cast<std::size_t>(Page::kHvRules) + 1);
+    CHECK(AllPages().size() == static_cast<std::size_t>(Page::kDpad) + 1);
     for (const Page p : AllPages()) CHECK(std::string(PageWord(p)) != "unknown");
 }
 

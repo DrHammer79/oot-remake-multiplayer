@@ -178,6 +178,7 @@
 #include "coop_player_input.h"
 #include "coop_aim_stick.h"
 #include "coop_dpad_game.h"
+#include "coop_dpad_hud.h"
 #include "coop_png.h"
 #include "coop_window_brand.h"
 #include "coop_local_pace.h"
@@ -2832,6 +2833,12 @@ void NativeStep(void* ctx) {
                                                 CoopI18n::GameLanguage()),
                   now);
         for (const auto& l : swap.TakeLines()) LOG_INFO(Core, "coop: {}", l);
+    }
+    if (const auto dpad = CoopDpad::SeeNow()) {   // the HUD's D-pad shows the player's own choices (coop_dpad_hud.h)
+        static CoopDpadHud::Hud hud;
+        hud.Step(game, CoopMapPage::StatusLayout(),
+                 CoopDpadHud::ShowsFor(dpad->choices, dpad->seen.age, dpad->with_l, dpad->seen.owned));
+        for (const auto& l : hud.TakeLines()) LOG_INFO(Core, "coop: {}", l);
     }
     // design-trial-pictures-0145: the pack's made pick pictures, read once per start (coop_puppet.json "pick_icons",
     // tools/puppet_pack/pick_icons.py), as the talk marks' list is (TalkSuffix).
