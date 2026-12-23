@@ -457,7 +457,6 @@ void ChatFeed::Queue(const ChatIn& line, std::uint64_t came) {
             shown.colour = line.notice ? 0 : line.colour;
             shown.seconds = talk_ ? TalkSeconds(Columns(shown.text)) : Seconds(Columns(BannerText(shown)));
             shown.came_ms = came;
-            shown.while_down = line.while_down;
             waiting_.push_back(std::move(shown));
         }
         // Too many waiting: the oldest line goes, all of it (never half a line).

@@ -107,7 +107,7 @@ TEST_CASE("rogue spawn: PickSpot with every spot in a cone takes the farthest, n
 
 TEST_CASE("rogue spawn: learned points every 2.5 m, the newest 64, this scene only") {
     rs::Spots spots;
-    spots.Learn("A", {0, 0, 0});
+    spots.Learn("A", {0, 0, 0.1f});
     spots.Learn("A", {1, 0, 0});
     spots.Learn("A", {2.4f, 0, 0});
     CHECK(spots.Learned() == 1);
@@ -121,10 +121,23 @@ TEST_CASE("rogue spawn: learned points every 2.5 m, the newest 64, this scene on
     REQUIRE(c.size() == rs::kLearnedMost + 1);
     CHECK(c.front().at[0] == doctest::Approx(-1));  // the table first
     CHECK(c.back().at[0] == doctest::Approx(3.0f * 99));
-    spots.Learn("B", {0, 0, 0});
+    spots.Learn("B", {0, 0, 0.1f});
     CHECK(spots.Learned() == 1);
     spots.Reset();
     CHECK(spots.Learned() == 0);
+}
+
+TEST_CASE("rogue spawn: a body that stands at 0 0 0 is not placed yet, and no floor is learned there") {
+    rs::Spots spots;
+    spots.Learn("BarinadeStage", {0, 0, 0});  // our Link while the arena loads
+    CHECK(spots.Learned() == 0);
+    spots.Learn("BarinadeStage", {42.41f, 102.01f, -98.14f});
+    CHECK(spots.Learned() == 1);
+    CHECK_FALSE(spots.Watch("BarinadeStage", 1, Point{0, 0, 0}, 1000));
+    CHECK_FALSE(spots.Watch("BarinadeStage", 1, Point{0, 0, 0}, 1500));
+    CHECK(spots.Learned() == 1);
+    CHECK_FALSE(spots.Watch("BarinadeStage", 1, Point{0, 0, 9}, 1600));  // placed: its steady time starts here
+    CHECK(spots.Watch("BarinadeStage", 1, Point{0, 0, 9}, 2000));
 }
 
 TEST_CASE("rogue spawn: the dev command") {

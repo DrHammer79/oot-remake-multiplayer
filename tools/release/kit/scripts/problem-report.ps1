@@ -67,6 +67,8 @@ $script:ProblemRoutine = 'coop: mods: .+ \([^()\s]+ [^()]*\): (?:on|off)(?:, gam
     'coop: (?:puppet: )?P\d+ wears [a-z ]+ ''[^'']*'' \(returned 0\): refused, .*; not worn, asked again in \d+ ms \(try \d+ of \d+\)\s*$|' +
     # tooling-problem-filter-denied-liveuse-0152 (row 2233): the host said no to a player; the host's own choice
     'coop: host: refused a connection, reason 9: the host did not let .* in(?: \(and keeps them out\))?\s*$|' +
+    # tooling-problem-filter-run-teleport-0152 (row 2316): /teleport is off while a run is on, by design
+    'coop: rogue: /teleport refused: a run is on\s*$|' +
     # tooling-problem-filter-zzl-0152 (row 2267): link-down navi notes, a fall rescue refused while down, the boss aim's own fallback
     'coop: navi state: ours type \d+ lock \d+ hidden \d+ target (?:none|P\d+ \([^)]*\)), sending NAVI_STATE \(not sent\)\s*$|coop: navi: our Npc_Navi is out at [-\d. ]+ from our Link, sending NAVI_SAMPLE \(not sent\)\s*$|coop: unstuck: (?:you kept falling: refused: unstuck: not while you are down \(|refused: unstuck: not while you are down\s*$)|coop: boss aim: \S+ lost its target: slot 0 holds no actor for \d+ ms \(kind [^)]*\): its own AI picks again'
 # CONTEXT lines (filter-13): a notice the player already reads in the game; never a report by itself, not counted, kept in
@@ -118,6 +120,8 @@ $script:ProblemWayRx = New-Object regex 'coop: (?:host: direct way: (?:guest let
 $script:ProblemMergeEnd = 'coop: merge: (?:ended with \d+ after|did not end in \d+ ms|could not be started)'
 $script:ProblemMergeFailed = 'coop: merge: (?:ended with [1-9]\d* after|did not end in \d+ ms \(timed out\))'
 $script:ProblemMergeKept = 5
+# (fix-merge-game-files-unread-0152: its first lines, why it ran without the game's files, kept beside those)
+$script:ProblemMergeGame = 'coop: merge: Game files:'
 # The multiplayer tab's lock line (held or waited N ms): not a line of its own, one line with the largest N from 500 ms
 $script:ProblemLock = 'multiplayer tab: the menu''s lock (?:held|waited) (\d+) ms'
 $script:ProblemLockMin = 500
@@ -374,6 +378,7 @@ function Read-ProblemRun([string]$Path, [hashtable]$Mask, [string]$UserName = $e
         $lockMax = 0; $lockLine = ''
         $module = ''   # 'v0.14.1 (protocol 25)' from the module's start line, '' when the log has none (an older module)
         $mergeTail = New-Object 'System.Collections.Generic.List[string]'
+        $mergeGame = New-Object 'System.Collections.Generic.List[string]'
         $seenKinds = @{}   # (report-seen-tally: 'coop: seen:' lines, the first of each kind with its count, 40 kinds; context)
         $coopTail = New-Object 'System.Collections.Generic.Queue[System.Tuple[long,string]]'
         $brainTail = New-Object 'System.Collections.Generic.Queue[System.Tuple[long,string]]'   # (row 1313)
@@ -449,9 +454,12 @@ function Read-ProblemRun([string]$Path, [hashtable]$Mask, [string]$UserName = $e
                 if ($line.Contains('coop: merge: ')) {
                     if ($line -match $script:ProblemMergeEnd) {
                         if ($line -match $script:ProblemMergeFailed) {
-                            foreach ($m in $mergeTail) { if (-not $lines.Contains($m) -and $lines.Count -lt 20000) { $lines[$m] = 1; $kinds[$m] = 'context' } }
+                            foreach ($m in @($mergeGame) + @($mergeTail)) { if (-not $lines.Contains($m) -and $lines.Count -lt 20000) { $lines[$m] = 1; $kinds[$m] = 'context' } }
                         }
                         $mergeTail.Clear()
+                        $mergeGame.Clear()
+                    } elseif ($line.Contains($script:ProblemMergeGame)) {
+                        if ($mergeGame.Count -lt $script:ProblemMergeKept) { $mergeGame.Add($line.Trim()) }
                     } else {
                         $mergeTail.Add($line.Trim())
                         if ($mergeTail.Count -gt $script:ProblemMergeKept) { $mergeTail.RemoveAt(0) }

@@ -3,12 +3,14 @@
 // Trial of Courage: the result card (reports/design-rogue-levelup.md 4.2, 4.3; phase P2).
 //
 // The pack's CoopRogueResult_00 (tools/puppet_pack/rogue_ui.py) is the game's Game Over card GameOver_00 (its own
-// "Game Over" title, its line T_Text_00) with five copies of T_Text_00 where the two buttons were (T_RogueResult_00..04),
+// "Game Over" title, its line T_Text_00) with six copies of T_Text_00 where the two buttons were (T_RogueResult_00..05),
 // buttons and background captures stored hidden, on a screen of the banner's class. It is made at MY result (the run's
 // over/result, from core's run end), only after the pick screen and the HUD are unloaded, and only while the game's own
 // Game Over is not up; it shows:
 //   T_Text_00:            "Wave 7   Time 12:34   Defeated 85   Level 6"
-//   T_RogueResult_00..03: one line per player, "Saria: 5 picks" (from 5 players on 3 of them and "+2 more"),
+//   T_RogueResult_00..03: one line per player, "Saria: 5 picks", with a hero kit "Saria (Bombs): 5 picks" (from 5 players on 3 of them and "+2 more"),
+//   T_RogueResult_05:     the feats this player did in this run (design-trial-feats-0153), between the players' lines and the
+//                         last; empty with none. A pack made before it has no such pane: the card is shown without it.
 //   T_RogueResult_04:     what to press (design-trial-run-pages-0153): "A: Again   B: Back" for who owns the run, "The host
 //                         chooses Again or Back.   A: Close   B: Back" for a guest.
 // The owner's card stays until the run leaves over/result (his choice does that). A guest's A closes it, his B closes it
@@ -32,16 +34,18 @@ namespace CoopRogueResult {
 inline constexpr const char* kScreen = "CoopRogueResult_00";
 inline constexpr const char* kOwnPane = "T_RogueResult_00";   // only our layout has it (how the screen is found)
 inline constexpr const char* kTextPane = "T_Text_00";
-inline constexpr int kLines = 5;                              // rogue_ui.RESULT_LINES: the players' and the action line
-inline constexpr int kPlayers = kLines - 1;
+inline constexpr int kLines = 6;                              // rogue_ui.RESULT_LINES
+inline constexpr int kPlayers = 4;                            // T_RogueResult_00..03
+inline constexpr int kActionLine = 4, kFeatsLine = 5;
 // A line's width in CoopNativeUi::Width units: the box is 2600 wide at the font's size 54 (48 em), less a margin.
 inline constexpr std::size_t kLineWidth = 4400;
 std::string LinePane(int line);                               // "T_RogueResult_02"
-std::vector<std::string> Panes();                             // T_Text_00, then the lines (TextsFor's order)
+std::vector<std::string> Panes();                             // T_Text_00, then the lines from the top (TextsFor's order)
 
 struct Player {
     std::string name;
     int picks = 0;
+    std::string kit = {};   // design-trial-hero-kits-0153: his hero kit's name ("": the Starter kit, a seat, an older game)
 };
 struct Words {   // (the glue gives them through CoopI18n::Tr)
     std::string wave = "Wave", time = "Time", defeated = "Defeated", level = "Level", picks = "picks",
@@ -58,9 +62,9 @@ struct Action {
     bool again = true;
 };
 std::string ActionLine(const Words& words, const Action& action);
-// [the run line, kPlayers player lines, the action line] (pure, tested). A name too wide is cut to fit.
+// [the run line, kPlayers player lines, the feats line, the action line] (pure, tested). A name too wide is cut to fit.
 std::vector<std::string> TextsFor(const CoopRogue::RunInfo& run, const std::vector<Player>& players,
-                                  const Words& words, const Action& action);
+                                  const Words& words, const Action& action, const std::string& feats = {});
 
 // fix-trial-party-pause-and-card-0153: who is on the card. The session's players are not the run's: one who never came
 // to the arena has no line. Each watch while the run is played (countdown to over) reads every other player's trial_me

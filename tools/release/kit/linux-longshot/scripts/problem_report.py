@@ -114,6 +114,8 @@ PROBLEM_ROUTINE = re.compile(
     r"coop: (?:puppet: )?P\d+ wears [a-z ]+ '[^']*' \(returned 0\): refused, .*; not worn, asked again in \d+ ms \(try \d+ of \d+\)\s*$|"
     # tooling-problem-filter-denied-liveuse-0152 (row 2233): the host said no to a player; the host's own choice
     r"coop: host: refused a connection, reason 9: the host did not let .* in(?: \(and keeps them out\))?\s*$|"
+    # tooling-problem-filter-run-teleport-0152 (row 2316): /teleport is off while a run is on, by design
+    r"coop: rogue: /teleport refused: a run is on\s*$|"
     # tooling-problem-filter-zzl-0152 (row 2267): link-down navi notes, a fall rescue refused while down, the boss aim's own fallback
     r"coop: navi state: ours type \d+ lock \d+ hidden \d+ target (?:none|P\d+ \([^)]*\)), sending NAVI_STATE \(not sent\)\s*$|"
     r"coop: navi: our Npc_Navi is out at [-\d. ]+ from our Link, sending NAVI_SAMPLE \(not sent\)\s*$|"
@@ -173,6 +175,8 @@ PROBLEM_WAY = re.compile(r"coop: (?:host: direct way: (?:guest let through|no, )
 PROBLEM_MERGE_END = re.compile(r"coop: merge: (?:ended with \d+ after|did not end in \d+ ms|could not be started)")
 PROBLEM_MERGE_FAILED = re.compile(r"coop: merge: (?:ended with [1-9]\d* after|did not end in \d+ ms \(timed out\))")
 PROBLEM_MERGE_KEPT = 5
+# (fix-merge-game-files-unread-0152: its first lines, why it ran without the game's files, kept beside those)
+PROBLEM_MERGE_GAME = "coop: merge: Game files:"
 # The multiplayer tab's lock line: not a line of its own, one line with the largest N from 500 ms
 # The module's own start line ("coop: build v0.14.1, protocol 25"): which module made a session (player text: untrusted).
 PROBLEM_MODULE = re.compile(r"coop: build (?:[A-Za-z]+ )?([A-Za-z0-9._+-]{1,40}), protocol (\d{1,4})\b")
@@ -575,6 +579,7 @@ def read_run(path, mask, user, pc, known, names=None, crash_tail=None):
     seen_kinds = {}
     lock_max, lock_line = 0, ""
     merge_tail = []
+    merge_game = []
     coop_tail = collections.deque(maxlen=CRASH_TAIL_LINES)   # (line number, line)
     brain_tail = collections.deque(maxlen=CRASH_BRAIN_LINES)  # (row 1313: the boss brain lines)
     exefs_lines = []   # (fix-crash-record-fatal-text-0144: the start's switched ExeFS patch lines)
@@ -619,11 +624,15 @@ def read_run(path, mask, user, pc, known, names=None, crash_tail=None):
             if "coop: merge: " in line:
                 if PROBLEM_MERGE_END.search(line):
                     if PROBLEM_MERGE_FAILED.search(line):
-                        for m in merge_tail:
+                        for m in merge_game + merge_tail:
                             if m not in lines and len(lines) < 20000:
                                 lines[m] = 1
                                 kinds[m] = "context"
                     merge_tail = []
+                    merge_game = []
+                elif PROBLEM_MERGE_GAME in line:
+                    if len(merge_game) < PROBLEM_MERGE_KEPT:
+                        merge_game.append(line.strip())
                 else:
                     merge_tail = (merge_tail + [line.strip()])[-PROBLEM_MERGE_KEPT:]
             kind = line_kind(line)

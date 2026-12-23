@@ -811,6 +811,8 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
             } else if (out.state == State::spectating) {
                 view = View{View::Kind::spectating, name_of(client, out.watching), 0, 0.0f, false};
                 view->elsewhere = out.watching != 0 && !watched_here;
+                view->why = out.why;
+                view->back = out.back;
             } else if (rev.target != 0) {
                 View v{View::Kind::reviving, name_of(client, rev.target), 0, 0.0f, rev.holding};
                 float told = 0.0f;
