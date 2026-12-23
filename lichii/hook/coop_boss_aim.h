@@ -203,6 +203,7 @@ inline constexpr std::uint64_t kTurnUs = 1'000'000;
 // (OnStage) is read from his code, so a player at the drum's edge can be on it for us and not for him: no attack starts
 // and none ends. So after kNoAttackUs of waiting (his pause of 4 s and his wait of 5 s) with no attack of his own, and
 // another player on the drum, the held one is `out` until his next attack: the pick and slot 0 go to another at once.
+// Each next one with no attack is out too; when nobody else is left, all but the held one may be picked again.
 // Only the time he really waits counts (Wait::waiting): not a stun, an event or any other move of his.
 inline constexpr std::uint64_t kNoAttackUs = 10'000'000;
 inline constexpr std::int32_t kStageWaitVerb = 40;  // his body's main action verb between two attacks
@@ -211,7 +212,7 @@ public:
     struct Now {
         bool hold = false;
         bool settled = false;
-        std::optional<std::uint8_t> out;  // this player is no candidate now
+        std::uint32_t out = 0;  // these players are no candidates now (bit n: player n)
     };
     struct Wait {
         bool waiting = false;               // he waits in this frame
@@ -235,7 +236,7 @@ private:
         std::uint64_t open_at = 0;  // the last attack ended (or the boss was first seen)
         std::uint64_t seen_at = 0;
         std::uint64_t waited = 0;   // waiting since his last attack, with another player on the stage
-        std::optional<std::uint8_t> out;
+        std::uint32_t out = 0;
     };
     std::map<std::uint64_t, State> state_;
 };

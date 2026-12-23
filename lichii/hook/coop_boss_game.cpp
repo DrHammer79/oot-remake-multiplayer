@@ -1751,6 +1751,7 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
         // bongo-poison-idle: a boss with a stage gets one pick per attack (PickTurns).
         const bool turns = CoopBossAim::StageOf(r.actor).has_value();
         CoopBossAim::PickTurns::Now turn;
+        bool held_out = false;  // slot 0's player is out for this turn
         const auto held_now = held(r);
         if (turns) {
             auto wait = StageWaitOf(guest, r.key);
@@ -1761,14 +1762,15 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
             }
             const auto a = attacks.find(r.key);
             turn = TheAimTurns().See(r.key, now_us, a == attacks.end() ? std::nullopt : a->second, wait);
-            if (turn.out) {
+            held_out = held_now && *held_now < 32 && (turn.out >> *held_now & 1u) != 0;
+            if (turn.out != 0) {
                 for (auto& c : candidates) {
-                    if (c.player == *turn.out) c.ok = false;
+                    if (c.player < 32 && (turn.out >> c.player & 1u) != 0) c.ok = false;
                 }
                 static std::uint32_t out_said = 0;
-                if (turn.out == held_now && (++out_said <= 32 || out_said % 200 == 0)) {
+                if (held_out && (++out_said <= 32 || out_said % 200 == 0)) {
                     LOG_INFO(Core, "coop: boss aim: {}: no attack in {} s of waiting at {}: he goes at another player on "
-                             "his stage", r.actor, CoopBossAim::kNoAttackUs / 1'000'000, who(*turn.out));
+                             "his stage", r.actor, CoopBossAim::kNoAttackUs / 1'000'000, who(*held_now));
                 }
             }
         }
@@ -1824,7 +1826,7 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
         const std::uint64_t want = pick->player == 0 ? link : copy_of(pick->player);
         want_set(r, want, pick->player == 0 ? std::string("our Link") : "P" + std::to_string(pick->player) + "'s copy",
                  force, pick->close,
-                 CoopBossAim::StageDrops(root.on_stage, held_now) || (turn.out && turn.out == held_now));
+                 CoopBossAim::StageDrops(root.on_stage, held_now) || held_out);
     }
     // Her hits on a real-Player copy: to that player's game (the boss's samples, ObjectComponent::aim).
     for (const auto& c : contacts) {
