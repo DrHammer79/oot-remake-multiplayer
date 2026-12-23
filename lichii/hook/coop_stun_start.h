@@ -90,8 +90,9 @@ inline std::uint8_t CauseOfType(const coop::protocol::HitRecord& record) {
 
 // Guess E: a hit whose attacker the game names as nobody, or as an enemy (a boss's own part passing it on), is ours when
 // its damage type is an item of ours that is out (the boomerang, the hookshot) or in our Link's hand (the hammer) now.
-// 0: not ours. Never asked when the attacker is another actor (another player's puppet or shot); the caller also leaves
-// it when another player's shot copy hit there (Sync::SetShotHitNear).
+// 0: not ours. Never asked when the attacker is another actor (another player's puppet or shot); what
+// keeps other players' boomerangs and hookshots out is that their copies here are model-only and hit nothing. (The caller's
+// Sync::SetShotHitNear guard does not see these items: they come back, so they are removed as gone, never as hit.)
 inline std::uint8_t OursByType(const coop::protocol::HitRecord& record, bool boomerang_out, bool hook_out,
                                bool hammer_held) {
     using C = coop::protocol::DamageCause;

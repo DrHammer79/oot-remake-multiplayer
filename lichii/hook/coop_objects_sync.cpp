@@ -218,7 +218,6 @@ std::string HitWords(const std::optional<proto::HitRecord>& record) {
     return buf;
 }
 
-
 // T1 (design-boss-twinrova-ganondorf-0144): a boss of several bodies dies only with its last body, bodies[0]
 // (CoopBoss::Bodies: the fused Twinrova, made by the sisters' merge). Called once BossAlive said false: whether its
 // earlier bodies were read here (on this walk, at life 0, or before) while that last body is not on the walk and was
@@ -4044,7 +4043,8 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
             if (s.own_hit && s.hit_ours && *s.hit_ours) {
                 CoopBossAim::TheBoard().HitBy(o.address, 0, now_us);  // design-boss-target-steer-0142 P2: our Link
             }
-            // guest-stun-2: also by its damage type, where no other player's shot copy hit.
+            // guest-stun-2: also by its damage type. Other players' boomerang and hookshot copies hit nothing here
+            // (model-only); shot_hit_near_ knows only shots that ended in a hit, so it does not guard against those two.
             const bool by_type = s.own_hit && s.type_cause != 0 && !(shot_hit_near_ && shot_hit_near_(s.position, now_us));
             const bool ours_hit = (s.hit_ours && *s.hit_ours) || (s.boss_hit_ours && *s.boss_hit_ours) || by_type;
             if (s.own_hit && ours_hit && fell == 0 && stepped.value_or(0) == 0 && held == 0 && o.zero_hit_at == 0) {
