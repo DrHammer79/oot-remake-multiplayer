@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // fix-crash-placement-stack-0152 (row 2314): the game closed as its placement thread ran its first instruction, on a
 // stack at address 0. The placement manager (main+0xd5ac00) makes a heap "PlacementMgr" from the largest free block of the
-// heap it is given (main+0xd5ac4c, size 0 = all of it; the scene manager hands it the scene's own heap, main+0x3baae1c), then its thread with a 0x20000 byte stack from that heap
-// (main+0xd5b05c -> main+0x67dd68). The game never checks that stack, so with no room left it starts the thread at 0 +
+// heap it is given (main+0xd5ac4c, size 0 = all of it; the scene manager hands it the scene's own heap, main+0x3baae1c),
+// then its thread with a 0x20000 byte stack from that heap (main+0xd5b05c -> main+0x67dd68). The game never checks that stack, so with no room left it starts the thread at 0 +
 // 0x20000. What filled the memory is not known: this reads the scene's heap for the log and the next crash record
 // (coop_crash_note.h). Read from main 1.1.1 (build e0f3ccfaf50065ae), 2026-12-23:
 // - main+kManagerSlot is a GOT slot -> a global (main+0x4e97648, stored at main+0xecf7fc) -> the scene manager, vtable
@@ -45,6 +45,7 @@ struct Heap {
 };
 struct Reading {
     Heap scene, parent;
+    bool gone = false;   // the scene manager is there and holds no scene heap: between two scenes
 };
 
 inline Heap ReadHeap(const ReadFn& read, std::uint64_t main_base, std::uint64_t heap) {
@@ -106,7 +107,9 @@ inline Reading Read(const ReadFn& read, std::uint64_t main_base) {
     if (manager == 0 || ptr(manager) != main_base + kManagerVtable) {
         return r;
     }
-    r.scene = ReadHeap(read, main_base, ptr(manager + kSceneOffset));
+    std::uint64_t scene = 0;
+    r.gone = read(manager + kSceneOffset, &scene, sizeof scene) && scene == 0;
+    r.scene = ReadHeap(read, main_base, scene);
     r.parent = ReadHeap(read, main_base, ptr(manager + kParentOffset));
     return r;
 }
@@ -132,6 +135,9 @@ public:
     // The line to log: a new scene heap's first read, and its first read with no free block of kLowBytes; else "".
     std::string Sample(const Reading& r) {
         std::lock_guard lock(mutex_);
+        if (r.gone) {
+            Forget();
+        }
         const std::string line = Line(r);
         if (line.empty()) {
             return line;
@@ -156,7 +162,13 @@ public:
         note_ = line;
         return say ? line : std::string();
     }
-    // "<line>, the read before 4000 KB\n", or "" before the first read. No ':', '/', '\\' or '@': the crash record writes
+    // A scene load starts: the next read counts as a new heap. (The next scene's heap can have the address and size of the
+    // last one, and the moment without a heap can fall between two reads.)
+    void NewLoad() {
+        std::lock_guard lock(mutex_);
+        Forget();
+    }
+    // "<line>, the read before largest 4000 KB\n", or "" before the first read. No ':', '/', '\\' or '@': the crash record writes
     // a note line with one as "redacted".
     std::string NoteLine() const {
         std::lock_guard lock(mutex_);
@@ -167,6 +179,10 @@ public:
     }
 
 private:
+    void Forget() {   // (mutex_ held; the note stays: the last read is still the last)
+        heap_ = size_ = 0;
+        has_before_ = low_said_ = false;
+    }
     mutable std::mutex mutex_;
     std::string note_;
     std::uint64_t heap_ = 0, size_ = 0, last_ = 0, before_ = 0;

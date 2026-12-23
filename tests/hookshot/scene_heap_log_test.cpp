@@ -71,7 +71,9 @@ TEST_CASE("scene heap log: the scene's heap and its parent") {
     m.Put(kParent + S::kFreeList, kParent + 0x1000);
     m.Put(kParent + S::kFreeList + 8, kParent + 0x1000 + 64 * kKb);
     CHECK(S::Read(m.Reader(), kBase).parent.largest == 64 * kKb);
+    CHECK_FALSE(S::Read(m.Reader(), kBase).gone);
     m.Manager(0);   // between two scenes
+    CHECK(S::Read(m.Reader(), kBase).gone);
     CHECK(S::Line(S::Read(m.Reader(), kBase)) ==
           "scene heap's parent free 64 KB, largest block 64 KB of 6000 KB, 1 heaps in it");
 }
@@ -118,4 +120,24 @@ TEST_CASE("scene heap log: a load says each scene heap once and once when it run
     CHECK(note.find_first_of(":/\\@") == std::string::npos);
     r.scene.heap += 0x1000;                               // the next scene
     CHECK_FALSE(w.Sample(r).empty());
+    CHECK(w.Sample(r).empty());
+    S::Reading none;                                      // no scene heap, then one with the same address and size
+    none.gone = true;
+    CHECK(w.Sample(none).empty());
+    CHECK_FALSE(w.Sample(r).empty());
+    CHECK(w.NoteLine().find("the read before") == std::string::npos);   // (that was the last scene's)
+    CHECK(w.Sample(r).empty());
+    w.NewLoad();                                          // a load that never showed the moment without one
+    CHECK_FALSE(w.NoteLine().empty());
+    CHECK_FALSE(w.Sample(r).empty());
+}
+
+TEST_CASE("scene heap log: the longest note line fits the crash record's 240 bytes") {
+    S::Watch w;
+    S::Reading r;
+    const S::Heap most{true, kScene, 9999999 * kKb, 9999999 * kKb, 9999999 * kKb, 9999};
+    r.scene = r.parent = most;
+    w.Sample(r);
+    w.Sample(r);
+    CHECK(w.NoteLine().size() <= 240);
 }
