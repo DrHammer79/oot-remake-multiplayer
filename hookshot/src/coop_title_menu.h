@@ -108,6 +108,9 @@ bool NameOk(std::string_view name);
 // characters.
 bool PasswordOk(std::string_view password);
 
+// Trial of Courage: whether a run has arena shrines with no trial_shrines line (coop_rogue_shrine_game.h).
+inline constexpr bool kTrialShrinesByDefault = true;
+
 struct Options {
     std::string name = "Player";   // coop.ini name
     std::string colour;            // coop-options.ini color ("": the player number's); a tunic name, or the
@@ -137,6 +140,8 @@ struct Options {
     bool trial_feats_all = false;  // trial_feat_rewards = all (design-trial-feats-0153: our own Trial of Courage feats give
                                    // what they give without being done, coop_rogue_feats.h; no line: earned)
     bool floor_switches = true;    // floor_switches = off (the host's: coop_switch_stand_mode.h; no line: on)
+    bool group_save_offer = true;    // group_save_offer = off (host and guest: a newer save of the host's game is offered
+                                     // to it, CoopSave::SetGroupSaveOffer; no line: on; no menu row)
     bool pickups_shared = false;   // pickups = shared (the host's item pickup rule: coop_pickup_share.h; no line: not)
     bool pause_world = true;       // pause_world = off (the host's: coop_pause_world_mode.h; no line: on)
     // trial_arena = <scene> (design-rogue-core 3: Trial of Courage's arena; no line: BarinadeStage). From
@@ -145,6 +150,9 @@ struct Options {
     // trial_kit = <key> (design-trial-hero-kits-0153: the kit of our own next run, coop_rogue_kits.h; no line: the
     // Starter kit). Each player's own, a guest's too.
     std::string trial_kit;
+    // trial_shrines = on / off (design-trial-arena-shrines-0153: arena shrines in the runs this game starts; the Shrines
+    // row; no line: the default)
+    bool trial_shrines = kTrialShrinesByDefault;
     coop::protocol::HvSettings hv;   // heroes_villains, hv_* (the host's Heroes vs Villains: coop_hv_mode.h; no line:
                                      // the default)
     bool same_network_open = true;    // the host's: on, the default, players from a private address join without

@@ -588,3 +588,49 @@ TEST_CASE("rogue pots: a new owner still has the set's power, and none after it 
         CHECK(next.gifts.size() == left);
     }
 }
+
+TEST_CASE("rogue pots: fix-trial-pot-power-lost-0153: a load takes the pots a new owner was handed, not the set's power") {
+    const auto [seed, at] = PowerSeed();
+    for (const bool missed_first : {false, true}) {   // (they leave the walk just before or just after the load is seen)
+        CAPTURE(missed_first);
+        Game next(true, 2, false);
+        next.frame.run.seed = seed;
+        next.Settled();
+        po::Wire w;
+        w.set = 4;
+        w.made = 4;
+        w.powers = 1;
+        next.pots.OnValue(po::PackBody(w));
+        next.frame.run.wave = 5;
+        for (std::uint64_t i = 0; i < 4; ++i) {
+            const std::uint64_t a = 0x9000 + i;
+            const Point place{30, 0, 10.0f * static_cast<float>(i)};
+            next.actors[a] = std::string(rp::kPot);
+            next.places[a] = place;
+            next.walk.shared.push_back({a, Kind::pot, std::string(rp::kPot), i + 1, 1, 2, place});
+        }
+        next.Step();
+        next.walk.run.owner = true;
+        next.frame.owner = true;
+        next.pots.TakeOver();
+        next.Run(20);
+        const auto go = [&next] {
+            for (std::uint64_t i = 0; i < 4; ++i) next.Remove(0x9000 + i);
+            next.Step();
+        };
+        if (missed_first) go();
+        next.walk.loaded = true;
+        next.Step();
+        next.walk.loaded = false;
+        if (!missed_first) go();
+        next.Run(60);
+        CHECK(next.Said("held a power") == 0);
+        CHECK(po::UnpackBody(next.pots.Pack())->powers == 1);
+        CHECK(po::UnpackBody(next.pots.Pack())->broken == 0);
+        const auto up = next.PotsUp();
+        REQUIRE(up.size() == 4);
+        next.Break(up[at], 3, 3);
+        next.Run(3);
+        CHECK(next.gifts.size() == 1);
+    }
+}

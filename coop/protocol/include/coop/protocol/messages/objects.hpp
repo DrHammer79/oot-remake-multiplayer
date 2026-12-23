@@ -700,6 +700,12 @@ struct ObjectRemove {
   std::uint16_t epoch = 0;
   RemoveReason reason = RemoveReason::gone;
   Vec3 position{};
+  // A Trial run's pot or chest: the player who broke it, by its owner's game (0: not known). Last and optional on the
+  // wire: written only when set.
+  std::uint8_t breaker = 0;
+  // ... by a hit or a throw of his own, not a guess by who stood near (as DamageCause::prop_hit; only with a breaker and
+  // reason dead). On the wire it is reason hit with a breaker, so a game that does not know it still reads the message.
+  bool own_hit = false;
   bool operator==(const ObjectRemove&) const = default;
 };
 

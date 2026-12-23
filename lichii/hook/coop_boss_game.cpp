@@ -72,7 +72,9 @@
 #include "coop_puppet.h"
 #include "coop_svc.h"
 #include "coop_frame_top.h"
+#include "coop_event_result.h"  // boss-door-2: PlayedHash
 #include "coop_every.h"
+#include "coop_scene_hold.h"  // boss-door-2: RowOf
 #include "coop_rogue_director.h"  // design-rogue-bosses B3: RunOn (no boss story in a run)
 #include "coop_rush_end.h"  // build-rush-end-p1-0144: a boss rush stage's end asked of our game
 #ifdef COOP_HOOKSHOT
@@ -363,11 +365,12 @@ struct Glue {
         sync.SetPullIn(coop::net::switch_on(std::getenv("LICHII_COOP_SYNC_BOSS_PULL")));
         const auto d = Env("LICHII_COOP_DEBUG_BOSS");
         debug = !d.empty() && d != "0";
-        // design-boss-door-entry-0142: on by default (phase 1: Jabu-Jabu); LICHII_COOP_BOSS_DOOR=0 gives today's
-        // walk-in line. N2 (which actor the door's event wants as its starter) is the owner's play: our Link unless
-        // LICHII_COOP_BOSS_DOOR_STARTER=door.
+        // design-boss-door-entry-0142, off since boss-door-2: the door's event asked by us led our Link away from the
+        // door and held him at a wall, with our Link and with the door as its starter (docs/dungeons-boss.md "Door
+        // entry"). The player opens the door himself. LICHII_COOP_BOSS_DOOR=1: our ask again, for a comparison only.
         door_by_door = Env("LICHII_COOP_BOSS_DOOR_STARTER") == "door";
-        scenes.SetDoorEntry(Env("LICHII_COOP_BOSS_DOOR") != "0", door_by_door ? "door" : "link");
+        scenes.SetRoomAsk(Env("LICHII_COOP_BOSS_ROOM_ASK") == "1");  // boss-door-2: off, for a comparison only
+        scenes.SetDoorEntry(Env("LICHII_COOP_BOSS_DOOR") == "1", door_by_door ? "door" : "link");
         // build-boss-rooms-0144: a room off (the design's per-room fallback): LICHII_COOP_BOSS_DOOR_OFF=ForestTemple,...
         CoopBossDoor::SetRoomsOff(CoopBossDoor::RoomsOffOf(Env("LICHII_COOP_BOSS_DOOR_OFF")));
         if (on) {
@@ -460,6 +463,9 @@ struct Glue {
             CoopBossScenes::RefusedDeaths().store(0, std::memory_order_release);
             readiness.Reset();
             CoopBossNative::TheTable().SetNotBegun({});
+            // boss-guest-kill-end: a death told in the session left must not end a living boss of the next one.
+            CoopBossNative::TheTable().SetDying({});
+            CoopObjects::SetDyingBosses({});
             max_life_cap.reset();
         }
         if (step != CoopSessionGate::Step::join && step != CoopSessionGate::Step::run) {
@@ -471,6 +477,9 @@ struct Glue {
             local.position = Vec{(*position)[0], (*position)[1], (*position)[2]};
         }
         local.event = event;
+#ifdef COOP_HOOKSHOT
+        local.title = CoopSave::OnTitle();
+#endif
         local.shut_in = shut_in;
         // fix-boss-entry-giveup-0143: a given-up pull round starts again once our Link can be moved (Sync::kMovableUs).
         local.movable = !in_menu && MovableVerb(CoopPuppet::OurLinkMainVerb());
@@ -822,6 +831,19 @@ bool Glue::Scenes(Core::System& system, std::uint64_t main, const Local& local, 
             if (const auto rtt = c.round_trip_us()) here.rtt_ms = static_cast<std::uint32_t>(*rtt / 1000);
             return 0;
         });
+        // boss-fight-reset: who stands past a boss door and who only at it.
+        for (const CoopPuppet::Remote& r : CoopPuppet::Collect(session, now_us)) {
+            here.others_at.push_back({r.number, r.scene, Vec{r.position[0], r.position[1], r.position[2]}});
+        }
+    }
+    if (here.others) {
+        // boss-door-2: read as the requester's drop reads it (coop_hook.cpp, Requester::Expire).
+        CoopHook::EmulatorMemory memory(system.ApplicationMemory(), main);
+        coop::host::GameFlags flags(memory);
+        here.played_asks = CoopBossScenes::PlayedAsks([&](std::string_view n) {
+            const auto* held = CoopSceneHold::RowOf(n);
+            return flags.get_bool(held ? held->done : CoopEventResult::PlayedHash(n)).value_or(false);
+        });
     }
     CoopBossScenes::Actions a = scenes.Tick(here, ours, now_us);
     // (one death cutscene per game: the event request refuses a played death while we are in its area)
@@ -831,6 +853,7 @@ bool Glue::Scenes(Core::System& system, std::uint64_t main, const Local& local, 
     // Player report #105 (a black screen after Gohma's death): once her death has begun in any game, our copy is
     // no copy any more; its own game runs its death (the setting we ask it, its warp and its container).
     std::vector<std::string> dying;
+    std::vector<std::string> told;  // boss-guest-kill-end: the death told by another's game, our copy still alive
     if (local.scene) {
         for (const auto& room : CoopBoss::Rooms()) {
             // enemies-dying-01111: also where the director's own area is not the room's dungeon scene (the boss
@@ -838,7 +861,11 @@ bool Glue::Scenes(Core::System& system, std::uint64_t main, const Local& local, 
             // blow on it ~50 times, run 20261122-092813).
             if (scenes.phase(room.index) >= CoopBossScenes::Director::Phase::outro &&
                 (room.scene == *local.scene || scenes.DeathBegunHere(room.index, here))) {
-                for (const auto body : CoopBoss::Bodies(room)) dying.emplace_back(body);
+                const auto bodies = CoopBoss::Bodies(room);
+                for (const auto body : bodies) dying.emplace_back(body);
+                // The body whose death ends the fight only: Koume and Kotake at life 0 are Twinrova's merge, not her
+                // death (BossReadDead), so a game still in her first half is not sent into the merge by the end.
+                if (scenes.CopyAwaited(room.index)) told.emplace_back(bodies.front());
             }
         }
         // build-boss-ganondorf-end-0144: Ganondorf and Ganon (no room): the same, from their death scenes.
@@ -846,12 +873,16 @@ bool Glue::Scenes(Core::System& system, std::uint64_t main, const Local& local, 
             const auto sb = CoopBoss::BossOfScene(death_scene);
             if (sb && scenes.phase(sb->row) >= CoopBossScenes::Director::Phase::outro &&
                 (death_scene == *local.scene || scenes.DeathBegunHere(sb->row, here))) {
-                for (const auto body : CoopBoss::DyingBodies(*sb, scenes.DeathDue(sb->row))) dying.emplace_back(body);
+                for (const auto body : CoopBoss::DyingBodies(*sb, scenes.DeathDue(sb->row))) {
+                    dying.emplace_back(body);
+                    if (scenes.CopyAwaited(sb->row)) told.emplace_back(body);
+                }
             }
         }
     }
-    CoopObjects::SetDyingBosses(dying);
-    CoopBossNative::TheTable().SetDying(std::move(dying));
+    // The table first: it releases the copy's Life step, which would swallow a told body's last life (given once).
+    CoopBossNative::TheTable().SetDying(dying);
+    CoopObjects::SetDyingBosses(std::move(dying), std::move(told));
     for (const auto& line : a.log) {
         LOG_INFO(Core, "coop: boss: {}", line);
     }

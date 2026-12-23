@@ -35,6 +35,7 @@
 #include "coop_puppet.h"
 #include "coop_pvp_game.h"
 #include "coop_rogue_aura.h"
+#include "coop_rogue_chest.h"   // Opening: Momentum's clock stands
 #include "coop_rogue_director.h"
 #include "coop_rogue_effects.h"
 #include "coop_rogue_effects_link.h"
@@ -807,7 +808,7 @@ void MomentumStep(Calc& c, CoopPuppet::Guest& guest, std::uint64_t main, const r
         f.now_ms = now_ms;
         f.hits = CoopRogueEffectsLinkGame::TakeHits();
         f.off = hold.in_form || (hold.downed && !hold.loading);
-        f.frozen = hold.event || hold.menu || hold.loading || CoopRogue::PartyHeld();
+        f.frozen = hold.event || hold.menu || hold.loading || CoopRogue::PartyHeld() || CoopRogueChest::Opening();
         std::optional<std::string> command;
         if (!f.off && !f.frozen) {
             command = CoopPuppet::Director::PlayingCommand(guest, c.link);
