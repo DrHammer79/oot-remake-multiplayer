@@ -38,7 +38,7 @@ others are still made; the module then finds none of it and says so):
       T_Good_00 text (shown only until the module's first write; no new words).
   CoopRogueResult_00: the Game Over card GameOver_00: the title T_GameOver_00 ("Game Over", drawn through its capture
       C_Capture_00 -> P_Capture_00, both kept), the line T_Text_00 widened to RESULT_TEXT_WIDTH, RESULT_LINES copies of
-      T_Text_00 in the room the two buttons leave between the title and T_Text_00 (one per player); both buttons, the
+      T_Text_00 in the room the two buttons leave between the title and T_Text_00 (RESULT_ORDER); both buttons, the
       screenshot capture behind (C_CaptureBG_00 / P_CaptureBG_00) and the blur layers stored hidden. Row: SortKey from
       the game's UIGameOverScreen row. LayoutMsg/CoopRogueResult_00.msbt = GameOver_00.msbt as it is.
   P5 (the party level bar): CoopRogueHud_00 also gets HUD_BAR, a part of the game's magic gauge PaMpGauge_00, under
@@ -114,7 +114,8 @@ RESULT_ROW_CLASS = "UIGameOverScreen"
 RESULT_TEXT = "T_Text_00"              # the run's numbers (coop_rogue_result.h kTextPath)
 RESULT_TITLE = "P_Capture_00"          # where the title shows (its lower edge: the lines' top)
 RESULT_LINE = "T_RogueResult_%02d"     # coop_rogue_result.h LinePath
-RESULT_LINES = 5                       # CoopRogueResult::kLines: 4 players and "+N"
+RESULT_LINES = 6                       # CoopRogueResult::kLines
+RESULT_ORDER = (0, 1, 2, 3, 5, 4)      # from the top (CoopRogueResult::Panes): 4 players, the feats' line, the buttons' line
 RESULT_TEXT_WIDTH = 2600.0
 RESULT_HIDE = ("Pa_Button_00", "Pa_Button_01", "C_CaptureBG_00", "P_CaptureBG_00", "C_CaptureBlur_00",
                "C_CaptureBlur_01", "N_TextBack_00", "P_CaptureBlur_01", "P_CaptureBlur_Effect_01")
@@ -441,7 +442,7 @@ def make_hud_with_bar(timer, have):
 
 
 def result_places(card):
-    """[(x, y)] of the result's player lines: evenly in the room between the title's lower edge and T_Text_00's upper
+    """[(x, y)] of the result's lines from the top (RESULT_ORDER): evenly in the room between the title's lower edge and T_Text_00's upper
     edge (where the two buttons were); refused when a line does not fit."""
     try:
         _, ty = fs.origin(card, RESULT_TITLE, RESULT_SOURCE)
@@ -469,7 +470,7 @@ def make_result_layout(card):
     ed = _editor(card, RESULT_SOURCE)
     try:
         ed.pane(RESULT_TEXT).size = (RESULT_TEXT_WIDTH, h)
-        _text_copies(ed, RESULT_TEXT, [RESULT_LINE % i for i in range(RESULT_LINES)], places,
+        _text_copies(ed, RESULT_TEXT, [RESULT_LINE % i for i in RESULT_ORDER], places,
                      (RESULT_TEXT_WIDTH, h), RESULT_SOURCE)
         for n in RESULT_HIDE:
             ed.pane(n).visible = False
