@@ -324,7 +324,7 @@ void OnEvent(const coop::net::Event& event, coop::net::Client& client) {
 }
 
 void Frame(const std::optional<std::string>& scene, const std::optional<coop::host::PlayerReading>& reading,
-           coop::host::Session* session, std::uint64_t server_now_us) {
+           coop::host::Session* session, std::uint64_t server_now_us, bool session_over) {
     Glue& g = TheGlue();
     const std::uint64_t now_us = SteadyUs();
     Rules rules;
@@ -468,6 +468,7 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
     // Not until this connection has its DBNO_MODE: before it, a downed
     // Link neither gets up (mode looks off) nor counts as alone.
     in.connected = connected && heard;
+    in.session_over = session_over;
     in.guard_live = GuardLive();
     in.villain = CoopHvSideGame::MySide() == proto::HvSide::villain;
     in.lethal = g.guard.TakeLethal();
@@ -900,6 +901,12 @@ State StateOfPlayer(std::uint8_t number) {
     }
     std::lock_guard lock(g.mutex);
     return g.roster.StateOf(number);
+}
+
+bool SettledNow() {
+    Glue& g = TheGlue();
+    const bool life_pending = g.take_to.Pending() || g.life_write.load() >= 0 || Body::TheRaising().Peek() >= 0;
+    return Settled(g.machine.Now(), g.guard.Get(), life_pending) && !CoopEventShield::ShieldOn().load();
 }
 
 State OurState() {

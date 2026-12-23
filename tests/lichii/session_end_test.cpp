@@ -85,3 +85,24 @@ TEST_CASE("session end (rca-mp-tab-after-host-left-0144): 'disconnected' told ex
         CHECK_FALSE(t.Take().tell);
     }
 }
+
+TEST_CASE("session end: the solo clean-up runs until our Link has been clean for a second") {
+    CoopSessionEnd::CleanUp c;
+    CHECK_FALSE(c.On());  // solo from the start: never
+    c.Step(true, 100);
+    CHECK_FALSE(c.On());
+    c.Start();
+    CHECK(c.On());
+    c.Step(false, 1000);   // still down, in a form, or shielded
+    c.Step(true, 60000);   // clean
+    CHECK(c.On());
+    c.Step(false, 60500);  // not after all: the second starts again
+    c.Step(true, 61000);
+    c.Step(true, 61999);
+    CHECK(c.On());
+    c.Step(true, 62000);
+    CHECK_FALSE(c.On());
+    c.Start();
+    c.Stop();  // a new session has its own frames
+    CHECK_FALSE(c.On());
+}
