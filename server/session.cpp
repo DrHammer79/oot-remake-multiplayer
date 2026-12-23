@@ -5619,6 +5619,17 @@ void Session::run_ownership(std::uint64_t now_us) {
         continue;
       }
       if (auto next = best_other(o, owner, true, now_us); next && !o.unready.contains(*next)) {
+        // fix-gohma-intro-twice-0152: not back to the game this rule took her from while her new owner's game plays her
+        // Appear (unready, in its event or still in her wait before it): the old owner's own Appear ends first, so it
+        // reads ready, and each hand-over back started the Appear again, by turns, in both games. At most
+        // boss_finder_intro_us, as a finder's intro.
+        const auto gave = o.gave_up.find(*next);
+        if (gave != o.gave_up.end() && gave->second != 0 && now_us - gave->second < config_.boss_finder_intro_us &&
+            (plays_event(o) || pre_battle(o))) {
+          ++stats_.boss_kept_in_event;
+          o.candidate.reset();
+          continue;
+        }
         if (ask_handover(oid, o, *next, now_us, "its owner's game has not begun the fight (unready: intro or event)")) {
           ++stats_.boss_to_ready;
         }
