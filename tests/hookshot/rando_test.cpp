@@ -3428,10 +3428,13 @@ namespace {
 const fs::path kLayouts = fs::path("UI") / "Layout2Archive" / "Common.Product.100.Nin_Ounce_NVN2.blarc.zs";
 
 // The kit's merge of the winner's layout archive: its own copy kept, and the stamp naming the file as it is now.
-void MarkLayouts(const fs::path& mods, const std::string& mod) {
+void MarkLayouts(const fs::path& mods, const std::string& mod, const std::string& more = "") {
     Put(mods / mod / "_coop-archives" / kLayouts, "the mod's own copy");
-    fs::path stamp = fs::path("_coop-archives") / kLayouts;
-    PutKeptStamp(mods / mod, stamp += ".txt", "coop-archive 1", kLayouts);
+    fs::path stamp = mods / mod / "_coop-archives" / kLayouts;
+    // (`out` is the path from the mods folder, as merge_tables.py writes it: the pack's own folder is two levels down)
+    const std::string bytes = Get(mods / mod / "romfs" / kLayouts);
+    Put(stamp += ".txt", "coop-members 8\nout " + mod + "/romfs/" + kLayouts.generic_string() + " " +
+                             std::to_string(bytes.size()) + " " + Fnv64Hex(bytes) + "\n" + more);
 }
 }  // namespace
 
@@ -3481,6 +3484,83 @@ TEST_CASE("rando (row 288): a layout archive that wins without the Characters pa
     const Order renamed_last{pack, "randomizer-S1", "CS"};
     CHECK_FALSE(OutsideLayouts(w.mods, {}, &renamed_last, Code::character_select));
     CHECK(LayoutsLine(std::string(80, 'x')).size() <= 300);
+}
+
+TEST_CASE("rando: a - menu without co-op's tabs where they should be holds the Characters page") {
+    World w;
+    const std::string pack = "contents\\0400486024DEC000\\coop-puppet";
+    Put(w.mods / kPackFolder / "romfs" / kLayouts, "game layouts + co-op's");
+    Put(w.mods / "OoT Character Select" / "romfs" / kLayouts, "game layouts + the Characters page's");
+    using Order = std::vector<std::string>;
+    using Code = CharactersCode;
+    const Order pack_last{pack}, charsel_last{pack, "OoT Character Select"};
+    CHECK_FALSE(LayoutsWithOurs(w.mods, {}, &pack_last, Code::pack));   // (a pack that does not say it has the tabs)
+    Put(w.mods / kPackFolder / "coop_puppet.json", "{\"pause_menu\": [\"x\"], \"minus_tabs\": false}");
+    CHECK_FALSE(LayoutsWithOurs(w.mods, {}, &pack_last, Code::pack));   // (made without the tab)
+    Put(w.mods / kPackFolder / "coop_puppet.json", "{\n \"minus_tabs\": true,\n \"coop_screen\": false}");
+    CHECK(LayoutsWithOurs(w.mods, {}, &pack_last, Code::pack) == std::optional<std::string>(pack));
+    MarkLayouts(w.mods, kPackFolder);   // (merged by the kit over the pack, its strip edit failed: the stamp counts)
+    CHECK_FALSE(LayoutsWithOurs(w.mods, {}, &pack_last, Code::pack));
+    MarkLayouts(w.mods, kPackFolder, "fit x 1\ntabs co-op\n");
+    CHECK(LayoutsWithOurs(w.mods, {}, &pack_last, Code::pack) == std::optional<std::string>(pack));
+    CHECK_FALSE(LayoutsWithOurs(w.mods, {}, &pack_last, Code::none));
+    // His own copy, not merged (the game started without the kit): no tabs of ours expected, his page works.
+    CHECK_FALSE(LayoutsWithOurs(w.mods, {}, &charsel_last, Code::character_select));
+    const auto run = [&](bool expect_held) {
+        CoopMods::Loader loader(w.mods, {nullptr, 7, nullptr, nullptr});
+        loader.Start();
+        Rando::Hooks h = w.Hooks();
+        h.characters_code = [] { return Code::character_select; };
+        Rando rando(loader, h);
+        rando.Start();
+        rando.Wait();
+        CHECK_FALSE(rando.LayoutsMissing());
+        CHECK(rando.StripWithoutOurs() == expect_held);
+        CHECK(rando.LayoutsMissing() == expect_held);
+        CHECK_FALSE(rando.StripWithoutOurs());   // (once)
+    };
+    run(false);
+    // Merged by the kit without our tabs (the pack off or without the tab, or a strip edit that failed): not held.
+    MarkLayouts(w.mods, "OoT Character Select", "fit x 1\n");
+    CHECK_FALSE(LayoutsWithOurs(w.mods, {}, &charsel_last, Code::character_select));
+    run(false);
+    // Merged with ours in it; the game showing none reads some other file (a seed that loads last).
+    MarkLayouts(w.mods, "OoT Character Select", "fit x 1\ntabs co-op\n");
+    CHECK(LayoutsWithOurs(w.mods, {}, &charsel_last, Code::character_select) ==
+          std::optional<std::string>("OoT Character Select"));
+    run(true);
+}
+
+TEST_CASE("rando (fix-ootrr-menu-3): a - menu without the way to the Characters page holds the page and says so") {
+    World w;
+    const fs::path menu = fs::path("Sequence") / "MinusMenu.module.ainb";
+    using Code = CharactersCode;
+    PlaysSeed(w, "randomizer-S1", 7);
+    const auto held = [&](Code code, std::vector<std::string>& said) {
+        CoopMods::Loader loader(w.mods, {nullptr, 7, nullptr, nullptr});
+        loader.Start();
+        Rando::Hooks h = w.Hooks();
+        h.characters_code = [code] { return code; };
+        Rando rando(loader, h);
+        rando.Start();
+        rando.Wait();
+        rando.TakeLines();
+        rando.SayLayouts();   // (the page asked for)
+        said = rando.TakeLines();
+        return rando.LayoutsMissing();
+    };
+    std::vector<std::string> said;
+    const std::string line = ChatSafe(MenuWithoutPageLine("randomizer-S1"), 300);
+    CHECK(line.find("Start Squadala") != std::string::npos);   // (not cut off)
+    Put(w.mods / kPackFolder / "romfs" / menu, "nodes, CharacterMenu.module, nodes");
+    CHECK_FALSE(held(Code::pack, said));                       // only the pack's own: the way is there
+    Put(w.mods / "randomizer-S1" / "romfs" / menu, "the seed's nodes");
+    CHECK(held(Code::pack, said));
+    CHECK(Count(said, line) == 1);
+    CHECK_FALSE(held(Code::none, said));                       // (no Characters code in the game: no page)
+    Put(w.mods / "randomizer-S1" / "romfs" / menu, "the seed's nodes, CharacterMenu.module");   // merged by the kit
+    CHECK_FALSE(held(Code::pack, said));
+    CHECK(Count(said, line) == 0);
 }
 
 TEST_CASE("rando (row 288): a run without the Characters page's layouts says so and holds the page") {
