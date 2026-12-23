@@ -150,8 +150,9 @@ enum class LabelFate : std::uint8_t {
 struct Box {
     float left = 0.0f, right = 0.0f, bottom = 0.0f, top = 0.0f;   // on the layout's canvas (centre 0, y up)
 };
-// (mod API v5) `labels` nearest first, after the tags: the same checks and Avoid as a tag, parts on down from where the tags stopped; `fates` (optional) gets one LabelFate per label. With no
-// labels the plan is exactly the tags' alone.
+// (mod API v5) `labels` nearest first, after the tags: the same checks and Avoid as a tag, parts on down from where
+// the tags stopped; `fates` (optional) gets one LabelFate per label. With no labels the plan is exactly the tags'
+// alone.
 std::vector<PartTag> PlanParts(const std::vector<Spot>& far_to_near, float width, float height,
                                const std::vector<Box>& keep_out = {}, const std::vector<Spot>& labels = {},
                                std::vector<LabelFate>* fates = nullptr);
@@ -176,8 +177,8 @@ float TagWidth(const std::string& name);
 Box TagReach(const std::string& name);
 // Where a tag's point goes so its balloon is whole on the picture (`half`: PictureHalf) and clear of every box:
 // unchanged when it already is; else moved in from the edge, and out of the box it is in across that box's nearest
-// side that keeps the balloon on the picture and out of
-// the other boxes (a few rounds, for boxes next to each other). Nothing (the tag left out) when no such place is found.
+// side that keeps the balloon on the picture and out of the other boxes (a few rounds, for boxes next to each other).
+// Nothing (the tag left out) when no such place is found.
 std::optional<std::array<float, 2>> Avoid(const std::string& name, const std::array<float, 2>& at,
                                           const std::vector<Box>& keep_out,
                                           std::array<float, 2> half = {addr::kHalfWidth, addr::kHalfHeight});
