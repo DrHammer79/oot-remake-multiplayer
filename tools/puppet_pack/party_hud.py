@@ -8,7 +8,10 @@ SLOTS other players: HEARTS whole hearts and one part heart each, and one line o
 for the player's name; and one more line for "+N" when more players are there than slots, and one for our own "You" and voice state.
 One more set of the same parts is the enemy hearts' own (design-enemy-health-display phase 3): HEARTS whole hearts, one
 part heart and one line (its "xN"), Pa_CoopFoe*, for the enemy the player Z-targets (the module shows it at the top
-middle). A layout that already has the players' copies (an older pack's) gets the enemy's set alone. Every copy is stored
+middle). The last set is SLOTS copies of the game's magic gauge part, Pa_CoopBar_*: a player's health as one bar in place
+of the hearts (Settings > Map > Party health). They show RED_BAR, our copy of the gauge's layout PaMpGauge_00 with its
+green parts red (red_bar), so Link's own magic gauge keeps its colour. A layout that already has some of the sets (an older
+pack's) gets the others alone. Every copy is stored
 VISIBLE at its own alpha 0 (row 434, design-heart-ring-434 P2: the game calculates it from the layout's first frame, so
 the module lights it in place by its alpha alone; a never-calculated part draws at the canvas centre) and at the
 source's place: the co-op module (hookshot/src/coop_party_hud.h) places, shows and sets them with the
@@ -17,7 +20,10 @@ game's own calls, as the game sets its own. A game without the module looks as i
 Nothing of the game is in this file: the copies are made from the player's own layout at pack time.
 
     add_party(layout) -> the layout with the copies (raises ui_pack.UiPackError when it cannot be made)
+    red_bar(gauge)    -> RED_BAR, from PaMpGauge_00 (raises ui_pack.UiPackError when it cannot be made)
 """
+import struct
+
 from . import ui_pack
 
 LAYOUT = "PlayerStatus_00.buil"
@@ -31,6 +37,28 @@ HEART_SIZE = (144.0, 144.0)                  # the two heart layouts' own size (
 LABEL_SIZE = (1000.0, 76.0)                  # PaEnemyLocation_00's text panes
 HEART_SCALE = (0.75, 0.75)                   # smaller than Link's own
 LABEL_SCALE = (0.75, 0.75)
+BAR = "PaMpGauge_00"      # the game's magic gauge: a player's health as a bar (Settings > Map > Party health)
+RED_BAR = "PaCoopBar_00"  # our red copy of it, what the bars show
+BAR_SIZE = (1256.0, 155.2)   # Pa_MpGauge_00's own size
+BAR_SCALE = (0.5, 0.5)
+# The gauge's pictures are green themselves, so a tint (a multiply) only darkens them: a material's black and white colours
+# (the picture's 0 and 1 are drawn as these) make them red. The black's alpha 0 keeps the picture's own shape.
+RED_WHITE = (1.0, 0.2, 0.15, 1.0)
+RED_BLACK = (0.75, 0.02, 0.02, 0.0)
+FILL = "P_Gauge_01"                          # the gauge's fill: a copy without it is refused
+RED_PANES = (FILL, "P_Flash_00", "P_Flash_01", "W_GaugeIncrease_00", "W_GaugeIncrease_01", "W_GlassTruthGlow_00",
+             "W_BeforeMpUseGlow_00")         # the fill, its flashes and glows: green pictures, both colours
+# One bar of one height: the gauge's flash (a soft light three times as high, at the fill's length) stays lit behind the
+# fill, so in red the full part looked thicker than the empty one. It is hidden, and the fill and the empty body get one
+# height (the game's 32 is 5.3 px at 1280 x 720 at BAR_SCALE; this is 8).
+HALO_PANES = ("P_Flash_00", "P_Flash_01")
+BODY_PANES = (FILL, "P_GaugeBase_00", "P_GaugeBase_01")
+BODY_HEIGHT = 48.0
+# The empty body: near black in the game, not seen on a dark picture. A warm grey (linear light): lighter than a dark
+# scene, darker than a bright one and than the fill; the game's own dark shadow stays round it.
+EMPTY_WHITE = (0.17, 0.15, 0.13, 1.0)
+EMPTY_BLACK = (0.09, 0.08, 0.07, 1.0)
+RED_TINTED = ("P_Particle_00", "P_Particle_01", "P_Particle_02", "P_Particle_03")   # (green by their white alone)
 
 
 def heart(slot, i):
@@ -72,9 +100,18 @@ def foe_names():
     return [FOE_NAME] + [foe_heart(i) for i in range(HEARTS)] + [FOE_GAUGE]
 
 
+def bar(slot):
+    return "Pa_CoopBar_%d" % slot
+
+
+def bar_names():
+    """The other players' health bars, in the order they are added."""
+    return [bar(s) for s in range(SLOTS)]
+
+
 def names():
     """Every copy's name, in the order they are added."""
-    return party_names() + foe_names()
+    return party_names() + foe_names() + bar_names()
 
 
 def _copy(name):
@@ -82,19 +119,62 @@ def _copy(name):
         return ui_pack.Copy(SOURCE, name, alpha=0.0, part_layout=WHOLE, size=HEART_SIZE, scale=HEART_SCALE)
     if name.startswith("Pa_CoopGauge_") or name == FOE_GAUGE:
         return ui_pack.Copy(SOURCE, name, alpha=0.0, part_layout=PART, size=HEART_SIZE, scale=HEART_SCALE)
+    if name.startswith("Pa_CoopBar_"):
+        return ui_pack.Copy(SOURCE, name, alpha=0.0, part_layout=RED_BAR, size=BAR_SIZE, scale=BAR_SCALE)
     return ui_pack.Copy(SOURCE, name, alpha=0.0, part_layout=LABEL, size=LABEL_SIZE, scale=LABEL_SCALE)
 
 
-def add_party(layout):
-    """PlayerStatus_00 with the other players' hearts and name lines and the enemy hearts' set (see the module's
-    notes). A layout that has them all already is returned as it is; one with the players' set alone (an older pack's)
-    gets the enemy's set; a set there in part is refused."""
+def red_bar(gauge):
+    """RED_BAR: the game's magic gauge layout PaMpGauge_00 under our name, its fill, flashes, glows and particles red,
+    its empty body a grey seen on dark and bright, the halo behind the fill hidden, and the fill and the body one height
+    (four colours added to its palette; the pictures and animations are the game's, which move the panes' width only)."""
+    from . import snail_layout, snail_uiedit
+    try:
+        lay = snail_layout.Layout(bytes(gauge))
+        if lay.root.ptr[0x18].text != BAR:
+            raise ui_pack.UiPackError("the layout is not %s" % BAR)
+        ed = snail_uiedit.Editor(lay)
+        if FILL not in ed.names():
+            raise ui_pack.UiPackError("%s has no %s" % (BAR, FILL))
+        white = snail_uiedit.add_palette(lay, RED_WHITE)
+        black = snail_uiedit.add_palette(lay, RED_BLACK)
+        empty_white = snail_uiedit.add_palette(lay, EMPTY_WHITE)
+        empty_black = snail_uiedit.add_palette(lay, EMPTY_BLACK)
+        for name, material, _ in ed.dict_items(0x40):   # (each named as its pane)
+            if name.text in RED_PANES:
+                material.set("<2I", 0x28, white, black)
+            elif name.text in RED_TINTED:
+                material.set("<I", 0x28, white)
+            elif name.text == "P_GaugeBase_00":
+                material.set("<2I", 0x28, empty_white, empty_black)
+            elif name.text == "P_GaugeBase_01":   # (the body's thin frame: its shape is its alpha, so the white alone)
+                material.set("<I", 0x28, empty_white)
+        for i, name in enumerate(ed.names()):
+            pane = ed.pane(i)
+            if name in HALO_PANES:
+                pane.visible = False
+            elif name in BODY_PANES:
+                pane.size = (pane.size[0], BODY_HEIGHT)
+        snail_uiedit.rename(lay, RED_BAR)
+        ed.validate()
+        return snail_layout.build(lay)
+    except (KeyError, IndexError, ValueError, AssertionError, TypeError, AttributeError, struct.error) as e:
+        if isinstance(e, ui_pack.UiPackError):
+            raise
+        raise ui_pack.UiPackError("%s: a layout the pane editor cannot read (%s: %s)" % (BAR, type(e).__name__, e)) from e
+
+
+def add_party(layout, bars=True):
+    """PlayerStatus_00 with the other players' hearts and name lines, the enemy hearts' set and the health bars (see the
+    module's notes; bars False: without them, for an archive with no RED_BAR). A layout that has them all already is returned as it is; one with some of the sets (an older pack's)
+    gets the others; a set there in part is refused."""
     panes, _ = ui_pack.read_layout(layout)
     have = {p.name for p in panes}
     if SOURCE not in have:
         raise ui_pack.UiPackError("%s has no %s" % (LAYOUT, SOURCE))
     want = []
-    for group, what in ((party_names(), "co-op hearts"), (foe_names(), "enemy hearts")):
+    for group, what in ((party_names(), "co-op hearts"), (foe_names(), "enemy hearts"),
+                        (bar_names() if bars else [], "health bars")):
         if all(n in have for n in group):
             continue
         if any(n in have for n in group):

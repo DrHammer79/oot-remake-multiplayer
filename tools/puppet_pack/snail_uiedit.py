@@ -755,5 +755,16 @@ def palette(lay):
     return [struct.unpack_from("<4f", r.ptr[0x1C8].buf, 16 * i) for i in range(n)]
 
 
+def add_palette(lay, rgba):
+    """One more colour at the end of a layout's palette (root +0x1c8: {entries, count, 16}, 4 floats each); its index."""
+    r = lay.root
+    n = r.get("<I", 0x1C8 + 8)[0]
+    leaf = r.ptr[0x1C8]
+    del leaf.buf[16 * n:]
+    leaf.buf += struct.pack("<4f", *rgba)
+    r.set("<I", 0x1C8 + 8, n + 1)
+    return n
+
+
 def rename(lay, name):
     lay.root.ptr[0x18] = cstr(name)

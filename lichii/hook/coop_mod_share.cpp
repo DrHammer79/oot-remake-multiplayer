@@ -265,6 +265,12 @@ void ExpectProvider() {
 
 void OnEvent(const coop::net::Event& event, coop::net::Client& client) {
     using coop::net::EventKind;
+    // fix-slow-handler-event5-0152: only its own messages take the lock. Frame holds it while it asks the mod loader,
+    // whose lock is held for its file work (the mods folder read, its choices written).
+    if (event.kind == EventKind::message && !std::holds_alternative<proto::ModList>(event.message) &&
+        !std::holds_alternative<proto::ModSettings>(event.message)) {
+        return;
+    }
     Glue& g = TheGlue();
     std::lock_guard lock(g.mutex);
     switch (event.kind) {
@@ -397,11 +403,12 @@ void Frame(coop::host::Session* session) {
                     race_in_settings = game->value;
                     shared.push_back(std::move(*game));
                 }
+                if (auto takes = CoopGoldMode::GroupSaveSetting()) shared.push_back(std::move(*takes));
                 if (g.provider.shared) {
                     for (proto::ModSetting& s : g.provider.shared()) {
                         if (s.mod_id != CoopGoldMode::kModId ||
                             (s.key != CoopGoldMode::kKey && s.key != CoopGoldMode::kRaceKey &&
-                             s.key != CoopGoldMode::kGameKey &&
+                             s.key != CoopGoldMode::kGameKey && s.key != CoopGoldMode::kGroupSaveKey &&
                              s.key != proto::kRaceKey && s.key != CoopSwitchStandMode::kKey &&
                              s.key != CoopPauseWorldMode::kKey && s.key != CoopPickupShare::kKey &&
                              !CoopHvMode::OwnKey(s))) {

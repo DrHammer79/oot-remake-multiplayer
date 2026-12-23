@@ -321,6 +321,55 @@ TEST_CASE("mods: ids, names and paths") {
     CHECK(hos_coop_mods_same("Pack\\One", "pack/one"));
 }
 
+TEST_CASE("mods: the kit's make and keep folders are never listed, a player's own '_' folder is") {
+    for (const char* ours : {"_coop-puppet.new", "_coop-puppet.old", "_coop-puppet.old-638712345678901234", "_coop-puppet.old-b26.2",
+                             "_Coop-Puppet", "contents/0400486024DEC000/_coop-puppet", "_coop_hud.old",
+                             "_squadala-sync-coop-puppet", "_squadala-sync-Grass", "_OoT Character Select.prev",
+                             "_OoT Character Select.new", "_legacy-glitches.new"}) {
+        CHECK_MESSAGE(hos_coop_mods_kit_folder(ours), ours);
+    }
+    for (const char* theirs : {"coop-puppet", "_", "", "_grass", "_grass.new", "_grass.old", "-coop-puppet.new", "my_coop-puppet.new",
+                               "_my coop-puppet.new", "_OoT Character Select", "_OoT Character Select.2",
+                               "_OoT Character Select.newer", "_legacy-glitches", "legacy-glitches.new", "_squadala-sync"}) {
+        CHECK_MESSAGE(!hos_coop_mods_kit_folder(theirs), theirs);
+    }
+    // (the names the kit installs under: a new kit mod needs its name in hos_coop_mods_kit_folder)
+    int kit_mods = 0;
+    const auto known = [&](const std::string& folder) {
+        ++kit_mods;
+        CHECK_MESSAGE(hos_coop_mods_kit_folder(("_" + folder + ".new").c_str()), folder);
+        CHECK_MESSAGE(hos_coop_mods_kit_folder(("_" + folder + ".prev").c_str()), folder);
+    };
+    const auto kit = kRepo / "tools" / "release" / "kit" / "hookshot";
+    for (const auto& d : std::filesystem::directory_iterator(kit / "mods")) {
+        if (d.is_directory()) known(d.path().filename().string());
+    }
+    std::istringstream pin(Slurp(kit / "CHARACTER-SELECT.txt"));
+    for (std::string line; std::getline(pin, line);) {
+        while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) line.pop_back();
+        if (line.rfind("folder=", 0) == 0) known(line.substr(7));
+    }
+    CHECK(kit_mods >= 2);
+
+    TempMods t("coop-mods-kit-folders");
+    t.Romfs("coop-puppet");
+    t.Romfs("_coop-puppet.new");                  // a whole new pack waits for the next start
+    t.Romfs("_coop-puppet.old-12");
+    t.Romfs("_coop-puppet.old/parts/one");        // (half made or half removed: nothing under it either)
+    t.Romfs("_grass");                            // the player's own, switched off by its name
+    t.Json("_legacy-glitches.new", R"({"id": "legacy-glitches"})");
+    t.Json("legacy-glitches", R"({"id": "legacy-glitches"})");
+    const auto mods = Scan(t.root);
+    std::vector<std::string> names;
+    for (const auto& m : mods) names.push_back(m.name);
+    CHECK(names == std::vector<std::string>{"_grass", "coop-puppet", "legacy-glitches"});
+    REQUIRE(mods.size() == 3);
+    CHECK(mods[0].folder_off);
+    CHECK(mods[1].internal);
+    CHECK(mods[2].manifest.id == "legacy-glitches");   // (the copy in the making took the id before)
+    CHECK(mods[2].problem.empty());
+}
+
 TEST_CASE("mods: the folder is scanned as Hookshot's host/mods.c finds mods") {
     TempMods t("coop-mods-scan-test");
     t.Romfs("b-pack");

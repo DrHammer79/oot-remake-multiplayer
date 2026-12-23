@@ -735,6 +735,9 @@ void Find(const fs::path& dir, const std::string& name, int depth, bool off, std
         if (leaf.empty() || leaf.front() == '.' || leaf.front() == '_') {
             continue;
         }
+        if (hos_coop_mods_kit_folder(leaf.c_str())) {
+            continue;   // (the kit's make and keep folders, _coop-puppet.new: no mod, and its ids are not another mod's)
+        }
         Find(it->path(), name.empty() ? leaf : name + "/" + leaf, depth + 1,
              off || leaf.front() == '-', out);
     }
