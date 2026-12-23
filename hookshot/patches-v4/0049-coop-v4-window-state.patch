@@ -1,6 +1,6 @@
 coop: v4 window state for local co-op's window memory (HOS_COOP_WINDOW_STATE, window-now.txt)
 
-Base: Longshot v4.2.0 (2843429fd) + patches-v4 0001-0048. Apply with: git apply hookshot/patches-v4/0049-coop-v4-window-state.patch
+Base: Longshot v4.3.0 (19d540587) + patches-v4 0001-0048. Apply with: git apply hookshot/patches-v4/0049-coop-v4-window-state.patch
 
 build-local-coop-remember-0143-p1 (design-local-coop-remember-0143 phase 1): a local co-op window the player moved,
 resized or put full screen comes back there at the next start. The launcher (local-coop.ps1) sets
@@ -17,7 +17,7 @@ HOS_COOP_WINDOW_STATE=<profile>\squadala\window-now.txt for its local co-op game
 - switches.def row. Rebuilds the game.
 
 diff --git a/gpu/vk/switches.def b/gpu/vk/switches.def
-index e81b81c06..b97cb1fee 100644
+index dc9923cd3..6ccb57ba7 100644
 --- a/gpu/vk/switches.def
 +++ b/gpu/vk/switches.def
 @@ -42,6 +42,7 @@ SW(HOS_CONTROL_EVAL, diag, bool, "off: the control bridge's mod_eval is refused"
@@ -29,7 +29,7 @@ index e81b81c06..b97cb1fee 100644
  SW(HOS_CRASH_TEST, diag, string, "off", "Crashes the game on purpose (=start, or after <seconds>) to see its crash record and the builder's crash window.")
  SW(HOS_CV_SIGNAL_ALWAYS, kill, bool, "off: a signal with no waiter returns at once", "SignalConditionVariable always takes its lock and wakes, as before.")
 diff --git a/host/display.c b/host/display.c
-index 1e402cdef..c54fdaf78 100644
+index 49b855f5d..76ae38f7e 100644
 --- a/host/display.c
 +++ b/host/display.c
 @@ -6,6 +6,7 @@
@@ -170,7 +170,7 @@ index 1e402cdef..c54fdaf78 100644
  /* WM_MOUSEMOVE, also under the Insert menu: a click that closes it leaves the cursor shown. 4 pixels of slack at 96 dpi */
  static void gm_mouse_moved(HWND w) {
      const DWORD at = GetMessagePos();
-@@ -1129,6 +1225,9 @@ static LRESULT CALLBACK wndproc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
+@@ -1133,6 +1229,9 @@ static LRESULT CALLBACK wndproc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
              return 0;
          }
          break;
@@ -180,7 +180,7 @@ index 1e402cdef..c54fdaf78 100644
      case WM_NCCALCSIZE:   /* (HOS_FULLSCREEN_FRAMED: the framed fullscreen window's client area is the whole window) */
          if (fullscreen && framed_fullscreen && hos_fullscreen_no_frame_area(1, 1, IsIconic(w))) return 0;
          break;
-@@ -1136,7 +1235,7 @@ static LRESULT CALLBACK wndproc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
+@@ -1140,7 +1239,7 @@ static LRESULT CALLBACK wndproc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
          return renderer ? 1 : DefWindowProcA(w, msg, wp, lp);
      case WM_APP + 13:
          show_game_window(w);
@@ -189,7 +189,7 @@ index 1e402cdef..c54fdaf78 100644
          log_managed_reveal();
          launcher_game_ready();
          return 0;
-@@ -1167,6 +1266,7 @@ static LRESULT CALLBACK wndproc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
+@@ -1171,6 +1270,7 @@ static LRESULT CALLBACK wndproc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
          /* fall through */
      case WM_CLOSE:
          restart_waiting_for_enter = 0;
@@ -197,7 +197,7 @@ index 1e402cdef..c54fdaf78 100644
          /* Release cursor capture and hide the window immediately so the player
             doesn't see a frozen game window while pipeline cache save, swapchain
             retirement, and save/pad cleanup finish synchronously. The HWND stays
-@@ -1219,9 +1319,19 @@ static DWORD WINAPI display_main(void *p) {
+@@ -1223,9 +1323,19 @@ static DWORD WINAPI display_main(void *p) {
      /* (co-op, patch-v4 0032: a local co-op window made at its place, so it is made on its monitor and the DPI step below
         is that monitor's; then set to the rect itself after that step) */
      int coop_x = 0, coop_y = 0, coop_w = 0, coop_h = 0;
@@ -218,7 +218,7 @@ index 1e402cdef..c54fdaf78 100644
      hwnd = CreateWindowA("Longshot", HOS_GAME_TITLE, WS_OVERLAPPEDWINDOW, coop_rect ? coop_x : CW_USEDEFAULT,
                           coop_rect ? coop_y : CW_USEDEFAULT, r.right - r.left, r.bottom - r.top, NULL, NULL, wc.hInstance, NULL);
      if (!hwnd) display_start_failed("CreateWindowA");
-@@ -1255,7 +1365,7 @@ static DWORD WINAPI display_main(void *p) {
+@@ -1259,7 +1369,7 @@ static DWORD WINAPI display_main(void *p) {
      if (!managed) show_game_window(hwnd);
      hos_monitor_load();
      refresh_monitors();
