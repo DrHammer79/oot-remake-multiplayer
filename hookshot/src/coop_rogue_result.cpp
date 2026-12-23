@@ -20,7 +20,9 @@ std::string LinePane(int line) {
 
 std::vector<std::string> Panes() {
     std::vector<std::string> p{kTextPane};
-    for (int i = 0; i < kLines; ++i) p.push_back(LinePane(i));
+    for (int i = 0; i < kPlayers; ++i) p.push_back(LinePane(i));
+    p.push_back(LinePane(kFeatsLine));
+    p.push_back(LinePane(kActionLine));
     return p;
 }
 
@@ -52,7 +54,7 @@ std::string ActionLine(const Words& words, const Action& action) {
 }
 
 std::vector<std::string> TextsFor(const CoopRogue::RunInfo& run, const std::vector<Player>& players,
-                                  const Words& words, const Action& action) {
+                                  const Words& words, const Action& action, const std::string& feats) {
     std::vector<std::string> t;
     t.push_back(words.wave + " " + std::to_string(run.wave) + "   " + words.time + " " +
                 CoopRogueHud::Clock(run.elapsed_ms) + "   " + words.defeated + " " + std::to_string(run.kills) + "   " +
@@ -65,6 +67,7 @@ std::vector<std::string> TextsFor(const CoopRogue::RunInfo& run, const std::vect
     }
     if (n > shown) t.push_back("+" + std::to_string(n - shown) + " " + words.more);
     while (t.size() < lines + 1) t.emplace_back();
+    t.push_back(feats);
     t.push_back(ActionLine(words, action));
     return t;
 }

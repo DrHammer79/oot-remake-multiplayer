@@ -97,6 +97,8 @@ struct Row {
     // game's death uses up.
     bool held_only = false;
     std::uint8_t kit = 0;   // a hero kit's bonus row (the arsenal's .kit): never offered, KitRows gives it
+    // design-trial-feats-0153: the feat (coop_rogue_feats.h, its id below 32) this row waits for (0: open for all).
+    std::uint8_t feat = 0;
 };
 
 // What my game knows of me (P1 fills it from the run's state).
@@ -108,7 +110,9 @@ struct Me {
     std::uint32_t items = 0;         // the items my inventory has (bit = item number; coop_rogue_grants ItemsHeld)
     bool rows_full = false;          // my picks hold kMaxPickRows rows: a new row could not be stored, so none is offered
     std::uint8_t kit = 0;            // my hero kit (coop_rogue_kits.h): its items' rows and its first pick weigh x2
+    std::uint32_t opened = 0;        // the feats open for me (bit = id, CoopRogueFeats::OpenedBits): their rows are offered
     int Owned(std::uint8_t id) const;
+    bool Opens(std::uint8_t feat) const { return feat == 0 || (feat < 32 && ((opened >> feat) & 1u) != 0); }
     bool HasItem(std::uint8_t item) const { return item < kMostItems && ((items >> item) & 1u) != 0; }
 };
 
@@ -242,6 +246,8 @@ struct Kept {
     std::uint32_t run_id = 0;   // 0: nothing kept
     Picks picks;
     int rerolls_left = 0;
+    int rerolls_most = 0;    // the rerolls that run gave me (coop_rogue_pick.h Picker::Most)
+    bool boons_due = false;  // left before my feats' boons were given (never in the arena): the rejoin gives them
     bool For(std::uint32_t run) const { return run_id != 0 && run_id == run; }
     // Run `run` begins for me: true = a rejoin of the run kept (the keep stays: this trip can still be given up);
     // another run drops it.

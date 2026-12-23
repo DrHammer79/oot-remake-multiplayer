@@ -117,9 +117,20 @@ struct EliteDeath {
     bool champion = false;
 };
 
+// Where our Link stands and the arena's floor points (its markers, then the learned ones).
+struct Look {
+    std::string scene;
+    std::optional<CoopRogueSpawn::Player> link;
+    std::vector<Marker> floor;
+};
+
 class Props {
 public:
-    static constexpr float kDropM = 0.5f;              // a pot is made this far up and settles by its own physics
+    // A pot is made this far over its floor and settles by its own physics. The game breaks a pot that falls from
+    // 0.35 m (ImpactIntensityParam WeakObject, WeakIntensityFallHeight): made 0.5 m up, 34 of 54 broke as they landed.
+    static constexpr float kDropM = 0.05f;
+    // A pot this far under both its place and our Link fell out of the arena: it is taken away.
+    static constexpr float kLostM = 10.0f;
     static constexpr std::uint64_t kProofMs = 180'000;  // /trial props: gone by themselves after this
 
     // ---- the walk ----
@@ -133,7 +144,8 @@ public:
     void Reset();
 
     // ---- the features ----
-    // 0: refused (the cap, too near another prop, not the owner's to make, an older game in, refused by this arena).
+    // 0: refused (the cap, too near another prop, not the owner's to make, an older game in, refused by this arena; a pot
+    // with no known floor under it).
     std::uint64_t Make(Kind kind, Mode mode, std::string_view actor, const Point& at);
     bool Delete(std::uint64_t key);
     // A shared one of another maker that is ours to answer for since a hand-over (Standing's address).
@@ -141,6 +153,8 @@ public:
     bool Light(std::uint64_t key, bool on);
     std::optional<Prop> Find(std::uint64_t key) const;
     std::vector<Shared> Standing() const;
+    // Our own pickups on the floor or being made (address 0): the shared drops leave them alone.
+    std::vector<Prop> LocalPickups() const;
     // Where props stand or are being made: Places::Free and ::Snap over it, and the spawner's enemies keep off it.
     CoopRogueProp::Places Places() const;
     // Works: nothing: not known yet (the probe runs). Use: a feature that needs this kind is in the run.
@@ -149,10 +163,13 @@ public:
     // The other players' trial_me versions, whenever they change (the run's module). Until it said, a session has none.
     void SetVersions(std::vector<std::uint8_t> versions);
     bool Allowed() const;
-    std::vector<Event> TakeEvents();
-    std::vector<Gone> TakeGone();
+    // Of one kind, the others' left for their own feature (none: every kind).
+    std::vector<Event> TakeEvents(Kind only = Kind::none);
+    std::vector<Gone> TakeGone(Kind only = Kind::none);
     void OnEliteDeath(const Point& at, std::uint64_t key, bool champion);
     std::vector<EliteDeath> TakeEliteDeaths();
+    // The last walk as a feature places by it (the module's frame is not the walk's).
+    Look LastLook() const;
 
     // ---- the hand test ----
     // "/trial props", "/trial props clear": queued, the answer. Nothing: another line. Any thread.
@@ -173,6 +190,8 @@ private:
         Kind kind = Kind::none;
         std::uint64_t bound_ms = 0;
         bool said_stands = false;
+        std::uint64_t last_ms = 0;  // the last walk it was on, and where
+        std::optional<Point> last_at;
         Torch torch = Torch::off;
         unsigned torch_round = 0;
         std::uint64_t torch_ms = 0;  // in this step since
@@ -188,14 +207,20 @@ private:
     struct ChestSeen {
         std::string pose;
         std::optional<Opening> opening;
+        bool opened = false;  // it opens once: its lid coming to rest is no second opening
         bool said = false;
     };
     struct Break {  // a pot broke: is there a drop of the game's own?
         Point at{};
         std::uint64_t since_ms = 0;
-        std::set<std::uint64_t> looked;
+        std::uint64_t stood_ms = 0;  // the last walk that had the pot: a drop is its own only when it came after
         std::string label;
         bool found = false;
+    };
+    struct Came {  // an actor of the walk while /trial props looks for drops
+        std::uint64_t since_ms = 0;
+        bool drop = false;     // one of the shared drops' names, not counted for a pot yet
+        std::optional<Point> at;  // where it was first seen
     };
 
     bool AllowedLocked() const;
@@ -210,6 +235,7 @@ private:
     mutable std::mutex mutex_;
     CoopRogueProp::List list_;
     std::vector<Shared> standing_;
+    Look look_;
     std::vector<std::uint64_t> doom_standing_;
     std::set<std::uint64_t> doomed_;  // (a session) asked of the game's delete, the sync's Gone not here yet
     std::vector<Event> events_;
@@ -230,6 +256,7 @@ private:
     std::uint64_t pickup_key_ = 0;
     std::map<std::uint64_t, ChestSeen> chests_;
     std::vector<Break> breaks_;
+    std::map<std::uint64_t, Came> came_;
     bool ask_proof_ = false;
     bool ask_clear_ = false;
 };
