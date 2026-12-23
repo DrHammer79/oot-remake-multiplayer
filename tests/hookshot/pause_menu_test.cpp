@@ -1148,7 +1148,7 @@ TEST_CASE("pause tab: Local co-op lists the experimental split screen steps") {
         CHECK(row.kind == RowKind::kNote);
     }
     CHECK(v.rows[0].name.find("experimental") != std::string::npos);
-    CHECK(v.rows[2].name.find("Settings > Controls > Controller") != std::string::npos);
+    CHECK(v.rows[2].name.find("Settings, Controls, Controller") != std::string::npos);
     CHECK(v.rows[4].name.find("docs/play-lan.md") != std::string::npos);   // (M7: the kit ships no PLAY-LAN.md)
     CHECK(v.selected == -1);   // nothing to choose
     CHECK(v.help.find("10 GB") != std::string::npos);   // the help box says what it costs
