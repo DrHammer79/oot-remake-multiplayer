@@ -38,8 +38,32 @@ inline constexpr std::uint64_t kWaitForOthersMs = 45'000;
 // the boss, not downed or away) with the same chance, `returner` too. Nobody fits: `returner`. `random`: a random number.
 std::uint8_t NextPick(std::span<const std::uint8_t> fit, std::uint8_t returner, std::uint32_t random);
 
+// fix-phantom-ganon-rally-0152: the final volley is off (LICHII_COOP_BOSS_FINAL_VOLLEY=1: on): it ended balls that were
+// sent back and could keep him up for 45 s, and a stun said by another player's game does not go through it.
+bool FinalVolleyOn();
+inline constexpr std::uint64_t kBallHitMs = 500;  // a ball seen this lately may be what hit (Rally::BallHit)
+inline constexpr float kBallHitM = 8.0f;          // nearer to him than this: his body or spear may have hit
+
+// fix-phantom-ganon-rally-0152: the balls our own Link sent back in our game. In a copy's game such a ball reaches the
+// boss copy and hits it, but the game names the ball or its maker as the attacker, so the hit was read as nobody's and
+// no stun was said to his owner: only the owner could ever put him down. The object walk alone.
+class OurReturns {
+public:
+    static constexpr std::uint64_t kKeepMs = 1000;  // the ball bursts at him: its hit may be read a little later
+    // Each walk, each ball that flies back to him. `by_owner`: another player sent it back (the owner's reflect, made
+    // here): not ours, unless ours already was (the owner's reflect is then the answer to our own return).
+    void Note(std::uint64_t ball, bool by_owner, std::uint64_t now_ms);
+    // Did a ball of ours hit `boss`? `attacker`: whom the hit names (0: gone or not read).
+    bool Hit(std::uint64_t boss, std::uint64_t attacker, std::uint64_t now_ms) const;
+
+private:
+    std::map<std::uint64_t, std::uint64_t> balls_;  // ball: last seen flying back
+};
+
 // The bosses with a ball rally (the makers of the IsRallyBall balls).
-bool HasRally(std::string_view boss);
+inline bool HasRally(std::string_view boss) {
+    return boss == "Enemy_DungeonBoss_PhantomGanon" || boss == "Enemy_DungeonBoss_Ganondorf";
+}
 
 // Whom a boss with a rally goes at between its balls, so a volley's first ball goes at a random player too. The pick is
 // kept (the ball flies at whoever slot 0 holds when it is shot) and made anew when a ball of it has ended, when an
@@ -110,6 +134,8 @@ public:
     std::optional<std::uint16_t> DoneMask(std::string_view boss, std::uint8_t self) const;
     // The same from another game that owns `boss`: ours to go on with when he is handed to us.
     void Handed(std::string_view boss, std::uint16_t mask, std::uint8_t self, std::uint64_t now_ms);
+    // A hit of our boss on a player `metres` from him is his rally ball's (one flew just now, too far for a blow).
+    bool BallHit(std::string_view boss, float metres, std::uint64_t now_ms) const;
     // Whom the ball of `boss` goes at now (ApplyReturn's target), none when not locked.
     std::optional<std::uint8_t> Target(std::string_view boss, std::uint64_t now_ms) const;
     void Forget();

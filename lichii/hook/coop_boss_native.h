@@ -206,6 +206,9 @@ inline constexpr std::size_t kReqFlags = 0x50;    // u16
 // Flags bit the request function reads as a new move (main+0xc0f4c: the same verb then counts as another, the
 // move starts over from its start, its module's own sub-state with it).
 inline constexpr std::uint16_t kReqStartOver = 0x100;
+// fix-phantom-ganon-rally-0152: ActionVerb InterruptWeakPointHit (the game's enum): the fall of Phantom Ganon
+// ('DownTimeReaction_*') and Ganondorf ('LightBallDamage_*') when a returned ball hits them.
+inline constexpr std::int32_t kInterruptWeakPointHit = 139;
 inline constexpr std::size_t kReqNode = 0x58;     // the asking AI node
 // Row 222 part 2: our request block holds the request, then a pool of the owner's variation names (plug strings,
 // each written once into its own slot and never moved: the game may keep a plug pointer past the request).
@@ -1010,6 +1013,9 @@ public:
     // started over is (restart_action), named by the node its own AI names for it. False: none of ours, dying, or its
     // AI has asked no move yet (no node to name).
     bool TestMove(std::string_view name, std::int32_t verb);
+    // fix-phantom-ganon-rally-0152: our own boss runs its weak-point knock-down (InterruptWeakPointHit), asked the same
+    // way: the move the game's own returned ball gives Phantom Ganon and Ganondorf. False: as TestMove.
+    bool KnockDown(std::uint64_t actor);
     // Row 178: whether this actor is a boss (never a plain enemy) on the brain path: a copy of it made ours
     // goes on through its own AI here (its move started over as ours, or its AI chooses again), so the Mover's
     // issue-157 replay of the animation its AI wanted as a copy is not played over it. That replay put
@@ -1680,6 +1686,7 @@ private:
     bool PutStateDue(const Entry& e) const;
     bool OwnWindow(const Entry& e) const; // ... because of an after-time (own_until), not the event/death
     bool LeavesPlace(const Entry& e) const;  // its place is its own now (our event, its death, own_until)
+    static void AskMove(Entry& e, std::int32_t verb);  // TestMove, KnockDown
     void SetRestart(Entry& e);            // row 178: its put move starts over as ours (Publish, EndSession)
     void Keep(Entry& e, std::variant<BossBrain, BossAction> what);
     void MakeLate(Entry& e);              // its skipped ones of the last kLookBackSteps, to make
