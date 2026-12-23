@@ -541,6 +541,9 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
                     lifted_by_us_.count(r.key) != 0,
                     s.animation ? CoopProjectiles::HeldByAnimation(s.animation->name) : std::nullopt, r.held,
                     CoopBombShare::NearOurLink(link_, s.position));
+                if (lifted) {
+                    r.mouth = false;  // in our Link's hands now, whatever our boss asked for (MouthTakes)
+                }
                 if (!lifted) {
                     r.refused = false;
                 } else if (!r.removed && !r.taking && !r.refused && !r.adopt) {

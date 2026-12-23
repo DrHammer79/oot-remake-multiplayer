@@ -2873,6 +2873,26 @@ TEST_CASE("weak point: no take from behind him, of a held bomb, with the share o
     }
 }
 
+TEST_CASE("weak point: our Link lifts a bomb our boss had asked for: it is held") {
+    BombRun run;
+    run.sync.SetBombShare(true);
+    run.Tick();
+    TheirBomb(run);
+    run.sync.SetMouth(CoopWeakPoint::Mouth{{10.0f, 0.0f, -4.0f}, {0.0f, 0.0f, 1.0f}});
+    run.Tick({BombAt(0x9000, "Bomb_Blink")});
+    REQUIRE(Of<proto::BombTake>(run.send).size() == 1);
+    run.Tick({BombAt(0x9000, "Lifted")});
+    CHECK(Of<proto::BombTake>(run.send).empty());  // asked once
+    run.sync.Receive(Wire(HandedTo(run.now, 2.0f), 1));
+    run.Tick({BombAt(0x9000, "Lifted")});
+    CHECK(run.sync.Mine() == 1);
+    const auto samples = Of<proto::ObjectSample>(run.send);
+    REQUIRE(samples.size() == 1);
+    REQUIRE(samples[0].state.state);
+    CHECK((*samples[0].state.state & proto::object_state::held) != 0);
+    CoopBombShare::TheOwnBombs().Clear();
+}
+
 TEST_CASE("weak point: a taken bomb that went off at its thrower's first is blown here at once, as without the take") {
     BombRun run;
     run.sync.SetBombShare(true);
