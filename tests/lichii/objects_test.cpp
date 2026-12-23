@@ -26,6 +26,7 @@
 #include "coop_copy_gate.h"
 #include "coop_enemy_shots.h"
 #include "coop_boss.h"
+#include "coop_boss_aim.h"
 #include "coop_boss_ask.h"
 #include "coop_every.h"
 #include "coop_boss_native.h"  // (row 178: Table::kFallBelowStart)
@@ -496,6 +497,79 @@ TEST_CASE("fix-gohma-host-no-drop-scene-0152: the owner's Appear ask reaches a c
         CHECK(book.Gate(kAppear, CoopEvery::NowUs()) == Verdict::owner_asked);
     }
     book.Forget();
+}
+
+TEST_CASE("fix-boss-aim-clock-mix-0153: who hit a boss, and its hits on others, count by our own clock") {
+    // The walk runs on the server's clock, the pick (coop_boss_game.cpp Steer) on our own steady one.
+    const std::string kBoss = "Enemy_DungeonBoss_Gohma";
+    using P = std::optional<std::uint8_t>;
+    auto& board = CoopBossAim::TheBoard();
+    for (const std::uint64_t server : {370'000 * kMs, std::uint64_t{1} << 60}) {  // younger, older than our own clock
+        CAPTURE(server);
+        const auto fresh_boss = [&](Sync& owner) {
+            board.Forget();
+            owner.SetHurt(true);
+            Tick(owner, server, {Enemy(0x200, 0x11, 20, 0.0f, kBoss)});
+            const proto::ObjectId id = *owner.IdOf(0x200);
+            Own(owner, id, 1, 1);
+            Tick(owner, server + 50 * kMs, {Enemy(0x200, 0x11, 20, 0.0f, kBoss)});
+            CHECK_FALSE(board.MoodOf(0x200, CoopEvery::NowUs()).hitter);
+            return id;
+        };
+        proto::Damage d;
+        d.player_number = 2;
+        d.epoch = 1;
+        {   // another player's hit
+            Sync owner;
+            d.id = fresh_boss(owner);
+            d.amount = 2;
+            owner.Receive(d);
+            Tick(owner, server + 100 * kMs, {Enemy(0x200, 0x11, 20, 0.0f, kBoss)});
+            CHECK(board.MoodOf(0x200, CoopEvery::NowUs()).hitter == P(2));
+        }
+        {   // another player's stun, no life lost
+            Sync owner;
+            d.id = fresh_boss(owner);
+            d.amount = 0;
+            d.hit_record.emplace();
+            owner.Receive(d);
+            for (const std::uint64_t ms : {100, 300, 410}) {
+                Tick(owner, server + ms * kMs, {Enemy(0x200, 0x11, 20, 0.0f, kBoss)});
+            }
+            CHECK(board.MoodOf(0x200, CoopEvery::NowUs()).hitter == P(2));
+        }
+        {   // our own Link's hit, with and without life lost, and one that is not ours
+            for (const int life : {18, 20}) {
+                for (const bool ours : {true, false}) {
+                    CAPTURE(life);
+                    CAPTURE(ours);
+                    Sync owner;
+                    fresh_boss(owner);
+                    Seen hit = Enemy(0x200, 0x11, life, 0.0f, kBoss);
+                    hit.own_hit = true;
+                    hit.boss_hit_ours = ours;  // (hit_ours is reset for a boss)
+                    Tick(owner, server + 100 * kMs, {hit});
+                    CHECK(board.MoodOf(0x200, CoopEvery::NowUs()).hitter == (ours ? P(0) : P{}));
+                }
+            }
+        }
+        {   // her hit on another player goes out while it is fresh, an old one never
+            Sync owner;
+            fresh_boss(owner);
+            const std::uint64_t now = CoopEvery::NowUs();
+            REQUIRE(now > 2 * CoopBossAim::kHitShowUs);
+            board.Own(0x200, std::uint8_t{2});
+            board.Hit(0x200, 2, 4, {}, now - 2 * CoopBossAim::kHitShowUs);
+            const std::uint32_t seq = board.Hit(0x200, 2, 4, {}, now);
+            const auto sent = All<proto::ObjectSample>(
+                Tick(owner, server + 200 * kMs, {Enemy(0x200, 0x11, 20, 0.0f, kBoss)}));
+            REQUIRE(sent.size() == 1);
+            REQUIRE(sent[0].state.aim);
+            REQUIRE(sent[0].state.aim->hits.size() == 1);
+            CHECK(sent[0].state.aim->hits[0].seq == seq);
+        }
+    }
+    board.Forget();
 }
 
 TEST_CASE("objects: our own hit on a boss copy while the owner's refused replay waits is sent, not booked as it") {
