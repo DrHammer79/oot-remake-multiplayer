@@ -231,8 +231,8 @@ class HeroesVillains {
   bool apply_wants(std::uint64_t now_us);
   void end_round(protocol::RoundWinner w, std::uint64_t now_us, HvResult& r);
   void check_end(std::uint64_t now_us, HvResult& r);
-  // Open world: no Hero is up or still down (its Game Over comes first) and none has a respawn left, told once (ROUND_STATE {ended, the Villains}); the respawns
-  // are full again once a Hero is up. The match goes on.
+  // Open world: no Hero is up or still down (its Game Over comes first) and none has a respawn left, told once
+  // (ROUND_STATE {ended, the Villains}); the respawns are full again once a Hero is up. The match goes on.
   void check_open(std::uint64_t now_us, HvResult& r);
   // Open world's end of a kind: ROUND_STATE {ended, w} to all, then the phase as it is (none).
   void tell_once(protocol::RoundWinner w, std::uint64_t now_us, HvResult& r);
