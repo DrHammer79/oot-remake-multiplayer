@@ -46,7 +46,8 @@ struct Game {
         walk.link = CoopRogueSpawn::Player{};
         walk.link->fz = 1.0f;
         walk.link_actor = 1;
-        walk.floor = {Marker(0, 0, 10), Marker(0, 0, -20), Marker(12, 0, 0)};
+        walk.floor = {Marker(0, 0, 10), Marker(0, 0, -20), Marker(12, 0, 0),
+                      Marker(0, 0, 0),  Marker(4, 0, -6),  Marker(-4, 0, -6)};
         walk.animation = [this](std::uint64_t a) -> std::optional<std::string> {
             const auto it = poses.find(a);
             return it == poses.end() ? std::nullopt : std::optional(it->second);
@@ -363,6 +364,26 @@ TEST_CASE("rogue prop: a pot we delete beside our Link is nobody's break, a brok
     CHECK(gone[0].by == 1);
 }
 
+TEST_CASE("rogue prop: a feature takes its own kind's events, the others' stay for theirs") {
+    Game g;
+    g.Step();  // (the first walk names the scene, which forgets what was asked before it)
+    REQUIRE(g.props.Make(Kind::pot, Mode::shared, rp::kPot, {0, 0, 0}) != 0);
+    REQUIRE(g.props.Make(Kind::chest, Mode::shared, rp::kChestSmall, {9, 0, 0}) != 0);
+    g.walk.gone = {{Kind::chest, std::string(rp::kChestSmall), 9, 1, {9, 0, 0}, 0, false, 0x90},
+                   {Kind::pot, std::string(rp::kPot), 8, 1, {0, 0, 0}, 1, true, 0x80}};
+    g.Step();
+    g.walk.gone.clear();
+    g.Run(3);
+    const auto pots = g.props.TakeEvents(Kind::pot);
+    REQUIRE(pots.size() == 1);
+    CHECK(pots[0].prop.kind == Kind::pot);
+    CHECK(g.props.TakeEvents(Kind::pot).empty());
+    REQUIRE(g.props.TakeEvents(Kind::chest).size() == 1);
+    REQUIRE(g.props.TakeGone(Kind::pot).size() == 1);
+    CHECK(g.props.TakeGone().size() == 1);
+    CHECK(g.props.LastLook().scene == g.walk.scene);
+}
+
 TEST_CASE("rogue prop: an elite's death waits for its feature") {
     Game g;
     g.props.OnEliteDeath({1, 2, 3}, 7, true);
@@ -449,4 +470,100 @@ TEST_CASE("rogue prop: /trial props in a session says why it cannot") {
     CHECK(g.Said("refused: only the run's host makes them") == 6);
     g.Run(3);
     CHECK(g.actors.size() == 1);  // the torch: each game's own
+}
+
+TEST_CASE("rogue prop: a pot is made only where the arena has floor, a little over it") {
+    Game g;
+    g.Step();
+    CHECK(rg::Props::kDropM < 0.35f);  // the game breaks a pot that falls from there
+    CHECK(g.props.Make(Kind::pot, Mode::shared, rp::kPot, {30, 0, 0}) == 0);   // past the edge
+    CHECK(g.props.Make(Kind::pot, Mode::shared, rp::kPot, {12, -9, 0}) == 0);  // far under a point
+    CHECK(g.props.Make(Kind::pot, Mode::shared, rp::kPot, {12, rg::Props::kDropM, 0}) != 0);
+    CHECK(g.props.Make(Kind::torch, Mode::local, rp::kTorch, {30, 0, 0}) != 0);  // (it stays where it is made)
+    CHECK(rp::OnFloor({30, 0, 0}, {}));  // nothing known: not judged
+}
+
+TEST_CASE("rogue prop: a pot that falls out of the arena is taken away") {
+    Game g;
+    g.Step();
+    REQUIRE(g.props.Make(Kind::pot, Mode::shared, rp::kPot, {12, 0, 0}) != 0);
+    g.Run(3);
+    const std::uint64_t pot = g.ActorOf(rp::kPot);
+    REQUIRE(pot != 0);
+    g.places[pot] = {12, -5, 0};  // carried down a slope: it stays
+    g.Run(3);
+    CHECK(g.actors.contains(pot));
+    g.places[pot] = {12, -40, 0};
+    g.Run(3);
+    CHECK_FALSE(g.actors.contains(pot));
+    CHECK(g.Said("fell out of the arena") == 1);
+}
+
+TEST_CASE("rogue prop: /trial props puts its pots on known floor only") {
+    Game g;
+    g.walk.floor = {Marker(0, 0, 0), Marker(4, 0, -6)};  // our Link's own place, and one more
+    REQUIRE(g.props.OnChat("/trial props"));
+    g.Run(4);
+    CHECK(g.Said("refused: no known floor free near our Link") == 3);
+    const std::uint64_t pot = g.ActorOf(rp::kPot);
+    REQUIRE(pot != 0);
+    CHECK(g.places.at(pot) == Point{4, rg::Props::kDropM, -6});
+}
+
+TEST_CASE("rogue prop: a drop counts for one pot, and only one that came after it broke") {
+    Game g;
+    g.actors[0x80] = "Obj_Rupee_Green";  // old ones, all about
+    g.places[0x80] = {4, 0, -6};
+    g.actors[0x81] = "Obj_Rupee_Green";
+    g.places[0x81] = {-4, 0, -6};
+    REQUIRE(g.props.OnChat("/trial props"));
+    g.Run(4);
+    std::vector<std::uint64_t> pots;
+    for (const auto& [a, name] : g.actors) {
+        if (name == rp::kPot) pots.push_back(a);
+    }
+    REQUIRE(pots.size() == 4);
+    for (const std::uint64_t a : pots) {
+        const Point at = g.places.at(a);
+        g.Remove(a);
+        if (at[0] == 4.0f) {
+            g.actors[0x90] = "Obj_Rupee_Blue";
+            g.places[0x90] = at;
+        }
+    }
+    g.Run(25);
+    CHECK(g.Said("the game's own drop came: Obj_Rupee_Green") == 0);
+    CHECK(g.Said("the game's own drop came: Obj_Rupee_Blue") == 1);
+    CHECK(g.Said("no drop of the game's own") == 3);
+}
+
+TEST_CASE("rogue prop: a chest opens once, its lid coming to rest is no second opening") {
+    Game g;
+    REQUIRE(g.props.OnChat("/trial props"));
+    g.Run(4);
+    const std::uint64_t chest = g.ActorOf(rp::kChestSmall);
+    g.poses[chest] = "CloseWait";
+    g.Step();
+    g.poses[chest] = "FrontOpenSmall";
+    g.Run(105);
+    CHECK(g.Said("opened: ") == 1);
+    g.poses[chest] = "OpenWait";
+    g.Run(105);
+    CHECK(g.Said("plays 'OpenWait' after 'FrontOpenSmall'") == 1);
+    CHECK(g.Said("opened: ") == 1);
+}
+
+TEST_CASE("rogue prop: our own pickup is named for the shared drops from its asking on") {
+    Game g;
+    g.Step();
+    CHECK(g.props.LocalPickups().empty());
+    REQUIRE(g.props.Make(Kind::pickup, Mode::local, "Obj_Heart", {1, 0, 0}) != 0);
+    g.Step();
+    REQUIRE(g.props.LocalPickups().size() == 1);
+    CHECK(g.props.LocalPickups()[0].address == 0);
+    g.Step();
+    CHECK(g.props.LocalPickups()[0].address == g.ActorOf("Obj_Heart"));
+    g.Remove(g.ActorOf("Obj_Heart"));  // picked up
+    g.Run(3);
+    CHECK(g.props.LocalPickups().empty());
 }

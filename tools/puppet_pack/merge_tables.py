@@ -68,9 +68,9 @@ import time
 
 if __package__ in (None, ""):
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-    from puppet_pack import autogen_flags, byml, charsel_names, msbt, nup, pause_menu, rstb, sarc, size_guard, snail_layout, tag_table, title_menu, tunic, tunic_extra, ui_pack, zs  # noqa: E402
+    from puppet_pack import ainb, autogen_flags, byml, charsel_names, msbt, nup, party_hud, pause_menu, rstb, sarc, size_guard, snail_layout, tag_table, title_menu, tunic, tunic_extra, ui_pack, zs  # noqa: E402
 else:
-    from . import autogen_flags, byml, charsel_names, msbt, nup, pause_menu, rstb, sarc, size_guard, snail_layout, tag_table, title_menu, tunic, tunic_extra, ui_pack, zs
+    from . import ainb, autogen_flags, byml, charsel_names, msbt, nup, party_hud, pause_menu, rstb, sarc, size_guard, snail_layout, tag_table, title_menu, tunic, tunic_extra, ui_pack, zs
 
 LIST_FILE = "coop-mods.list"
 KEEP_DIR = "_coop-size-table"
@@ -113,7 +113,11 @@ MEMBERS_KEEP = "_coop-archives"   # a mod's own copies of archives the pack's me
 # re-merges once from its kept copies)
 # (7: fix-seed-layout-boot-crash-0152, a mod's layout whose pointers share objects, which crashes the game, is repaired
 # (own_layouts): a kit merged before served it as it was, so it re-merges once from its kept copies)
-MEMBERS_HEAD = "coop-members 8"
+# (8: fix-ootrr-menu-0152, a mod that asks to load last wins (loads_last), a layout held several times is combined copy
+# by copy, and the stamp says whether co-op's tabs are in the strip (STAMP_TABS): a kit merged before re-merges once)
+# (9: fix-ootrr-menu-3, the menus' sequence files (SEQUENCE_DIR) are merged: a kit merged before served the seed's alone,
+# without the way to the Characters page, so it merges once more)
+MEMBERS_HEAD = "coop-members 9"
 # Row 356: the game's layout category table (which archive holds each layout). The pack adds co-op's chat window
 # (coop_talk.py: CoopTalk_00 under Common); the Character Select mod ships his own copy (his four layouts under
 # Common) and wins it, so the game never loaded CoopTalk_00 and chat stayed on the banner. merge_members merges it like
@@ -128,6 +132,9 @@ CATEGORY_FILE = "UI/LayoutArchiveCategory.Product.100.byml.zs"   # (coop_menu.CA
 # goes into the winner's copy (the pack's lists win: they are the mod's remade from the player's own game, whose own
 # voice archives the kit deleted), every list another mod under the winner added where the winner has the game's.
 BARSLIST_DIR = "Sound/ResourceListPack"
+# fix-ootrr-menu-3: the menus' sequence files, one AI file each (ainb.py merge_sequence): MinusMenu.module.ainb says which
+# page the - menu opens from which. A seed's and Character Select's each change it.
+SEQUENCE_DIR, SEQUENCE_TAIL = "Sequence", ".module.ainb"
 BARSLIST_RE = re.compile(r"^Sound/ResourceListPack/BarslistPack\.Product\.[0-9]+\.byml\.zs$")
 
 
@@ -255,29 +262,39 @@ _TOML_ID_VALUE = re.compile(r'(?:"((?:[^"\\]|\\["\\])*)"|\'([^\']*)\')')
 _TOML_ID_OK = re.compile(r"[a-z0-9._-]+/[a-z0-9._-]+")
 
 
+def _toml_strings(folder, key):
+    """The one-line strings of the top-level `key` lines (before any [table]) of the mod.toml in `folder`."""
+    try:
+        with open(os.path.join(folder, "mod.toml"), encoding="utf-8-sig", errors="replace") as f:
+            text = f.read()
+    except OSError:
+        return
+    for raw in text.split("\n"):
+        line = raw.strip(" \t\r")
+        if line.startswith("["):
+            return
+        eq = line.find("=")
+        if eq < 0 or line[:eq].strip(" \t") != key:
+            continue
+        m = _TOML_ID_VALUE.match(line[eq + 1:].strip(" \t"))
+        if m:
+            yield re.sub(r'\\(["\\])', r"\1", m.group(1)) if m.group(1) is not None else m.group(2)
+
+
 def toml_id(folder):
     """The id of the mod.toml in `folder` when Longshot v4 takes it (loader/mod.rs find_mods :1567: a manifest row, which
     starts OFF), else None. The rule of the module (coop_mod_library.cpp ReadTomlManifest + TomlIdOk) and the kit
     (kit-paths.ps1 Get-KitModTomlId): the first top-level `id = <basic or literal string>` line before any [table], the
     first string read stands; lower-case letters, digits, . _ - with exactly one inner '/', at most 128 characters."""
-    try:
-        with open(os.path.join(folder, "mod.toml"), encoding="utf-8-sig", errors="replace") as f:
-            text = f.read()
-    except OSError:
-        return None
-    for raw in text.split("\n"):
-        line = raw.strip(" \t\r")
-        if line.startswith("["):
-            break
-        eq = line.find("=")
-        if eq < 0 or line[:eq].strip(" \t") != "id":
-            continue
-        m = _TOML_ID_VALUE.match(line[eq + 1:].strip(" \t"))
-        if not m:
-            continue
-        v = re.sub(r'\\(["\\])', r"\1", m.group(1)) if m.group(1) is not None else m.group(2)
-        return v if len(v) <= 128 and _TOML_ID_OK.fullmatch(v) else None
-    return None
+    v = next(_toml_strings(folder, "id"), None)
+    return v if v is not None and len(v) <= 128 and _TOML_ID_OK.fullmatch(v) else None
+
+
+def loads_last(folder):
+    """Whether the mod in `folder` asks to load last (its mod.toml's order = "last"; a manifest row only): Longshot 4
+    keeps it below every mod that does not (loader/mod.rs put_last), so its files win wherever the list has it. The
+    module's twin: coop_mods.cpp LongshotOrder."""
+    return toml_id(folder) is not None and next(_toml_strings(folder, "order"), None) == "last"
 
 
 def mod_id(root, name):
@@ -312,7 +329,8 @@ def _pin_dir(store, entry):
 def profile_order(root, profile_dir):
     """The mods that are on, as v4's loader orders them (loader/mod.rs read_state): the list's entries in its order, then
     the folders it does not name by name (profile_switch: an entry names a folder by the folder's exact id, mod_id; one
-    it does not name is on unless the list has "mods_recorded" or the folder has a mod.toml id); the last one's file wins. A source mod (an entry with no "path") is read from the mod store when LONGSHOT_MOD_STORE
+    it does not name is on unless the list has "mods_recorded" or the folder has a mod.toml id); the mods that ask to load last
+    (loads_last) below all of these, in the same order among themselves; the last one's file wins. A source mod (an entry with no "path") is read from the mod store when LONGSHOT_MOD_STORE
     names it, and is marked read-only (_profile["store"]). [(name, path)]."""
     entries, recorded = read_profile(profile_dir)
     folders = find_mods(root)
@@ -339,6 +357,7 @@ def profile_order(root, profile_dir):
         if name in named or not profile_switch([], recorded, root, name):
             continue
         order.append((name, folders[name]))
+    order.sort(key=lambda m: loads_last(m[1]))   # (stable: each group keeps the order above)
     return order
 
 
@@ -356,13 +375,16 @@ def store_winners(root, order):
 # fix-rando-old-seed-merge-0144 (rows 1240, 1260, v0.14.3): two randomizer seeds on at one start (a preset changed:
 # the old preset's folder still on beside the new one; a seed put in by hand beside a built one). Both add the seed's
 # saved values, so merge_gamedata refused the whole list ("room twice") and Character Select's and the seed's values
-# were missing. Only one seed ever plays: the one the module keeps (coop_rando Plan::merge_seed, written to
-# SEED_KEEP_FILE in the randomizer's control folder), else the first row of them (the last in load order: its files
-# win). Every other seed that is on is left out of every step of this merge, said once; it is never moved or deleted
-# (the module switches it off: Decide).
+# were missing. So of each shared file only one seed's copy is merged (copies), the other seeds' are left as they are.
+# fix-rando-merge-seed-not-top-0152 (row 2308, v0.15.1): that copy is the topmost seed's, the one the game reads. It
+# was the copy of the seed the module keeps (coop_rando Plan::merge_seed, SEED_KEEP_FILE), on the word that the module
+# had switched the others off; a switch-off not made yet (a seed with code or a busy profile: CoopStartMerge::
+# BootSwitches leaves it for later) left another seed on above it, so the puppets' rows went into a table the game never
+# read. The kept seed is only named in the line now; the module still switches the others off (Decide). No seed is ever
+# moved or deleted here.
 SEED_FILE = "coop-seed.txt"          # OOTRR writes it into every seed (coop_rando kSeedFile)
 SEED_KEEP_FILE = "merge-seed.txt"    # in CONTROL (coop_rando kMergeSeedFile)
-_seeds_said = set()
+_seeds_said = set()   # (say_seeds: said once a run)
 
 
 def is_seed(name, path):
@@ -387,28 +409,48 @@ def kept_seed(root):
         return ""
 
 
-def one_seed(root, order, say=print):
-    """order without every seed folder but one (see SEED_KEEP_FILE above)."""
-    seeds = [n for n, p in order if is_seed(n, p)]
-    if len(seeds) < 2:
-        return order
+def say_seeds(root, order, say=print):
+    """Says once when more than one randomizer seed is on: which one the game reads (the topmost), and what to do.
+    Returns the seeds [(name, path)] (copies' `seeds`)."""
+    found = [m for m in order if is_seed(*m)]
+    if len(found) < 2:
+        return found
+    seeds = [n for n, _ in found]
+    top, left = seeds[-1], seeds[:-1]
     want = kept_seed(root)
-    keep = next((n for n in seeds if want and fold(n) == fold(want)), None)
-    why = "the randomizer's settings ask for it"
-    if keep is None:
-        keep, why = seeds[-1], "the first row of them"
-    left = [n for n in seeds if n != keep]
-    key = (os.path.abspath(root), keep, tuple(left))
-    if key not in _seeds_said:
-        _seeds_said.add(key)
-        say(f"Randomizer seeds: {', '.join(left)} left out of this merge: only one seed plays, {keep} ({why}). "
-            f"Switch the other off in the Mods tab (it is not deleted).")
-    return [(n, p) for n, p in order if n not in left]
+    keep = next((n for n in left if want and fold(n) == fold(want)), None)
+    key = (os.path.abspath(root), keep, tuple(seeds))
+    if key in _seeds_said:
+        return found
+    _seeds_said.add(key)
+    line = (f"Randomizer seeds: {len(seeds)} are on; {top} is above {', '.join(left)} in the mods list, so the game reads "
+            f"its files and this merge goes into them. ")
+    if keep is not None:
+        line += f"The randomizer's settings ask for {keep}: switch {top} off in the Mods tab (it is not deleted)."
+    else:
+        line += "Switch the others off in the Mods tab (they are not deleted)."
+    say(line)
+    return found
+
+
+def copies(order, has, seeds):
+    """[(name, path)] of the mods in `order` for which has(path) holds (they ship a shared file), the one the game reads
+    last, with one randomizer seed at most: the topmost that has the file. (By file, not by mod: a file only a lower seed
+    ships is still read from it.)"""
+    having = [(n, p) for n, p in order if has(p)]
+    lower = [m for m in having if m in seeds][:-1]
+    return [m for m in having if m not in lower]
 
 
 def load_order(root):
-    """The mods that are on, in load order, with one randomizer seed at most (one_seed)."""
-    return one_seed(root, mods_on(root))
+    """The mods that are on, in load order (the last one's file wins). Two seeds on are said once (say_seeds)."""
+    return order_and_seeds(root)[0]
+
+
+def order_and_seeds(root):
+    """(load_order, its seeds): is_seed asks the disk, so once a step, not at every shared file (BootSpeedTest)."""
+    order = mods_on(root)
+    return order, say_seeds(root, order)
 
 
 def mods_on(root):
@@ -914,8 +956,8 @@ def went_away(mods):
 
 
 def mods_now(root):
-    """What a merge pass depends on: {name: (path, folder id)} of the mods that are on, their order, the kept seed. The
-    folder id tells a folder deleted and made again under its name (Windows only: some Linux drives, exFAT among them,
+    """What a merge pass depends on: {name: (path, folder id)} of the mods that are on, their order. The folder
+    id tells a folder deleted and made again under its name (Windows only: some Linux drives, exFAT among them,
     give one folder a new number at any time, which would merge again for nothing)."""
     def folder_id(path):
         if os.name != "nt":
@@ -925,7 +967,7 @@ def mods_now(root):
         except OSError:
             return None
     on = mods_on(root)
-    return {n: (p, folder_id(p)) for n, p in on}, [n for n, _ in on], kept_seed(root)
+    return {n: (p, folder_id(p)) for n, p in on}, [n for n, _ in on]
 
 
 def mods_settled(root, quiet=1.0, most=10.0):
@@ -957,7 +999,7 @@ def merge_rows(root, romfs, say=print):
 
     Returns (tables not merged, {size path: the size the merged file needs}): merge_mods raises those entries in the
     size table the game serves, as the pack did for its own copy."""
-    order = load_order(root)
+    order, seeds = order_and_seeds(root)
     pack_path = next((p for n, p in order if is_pack(n)), None)
     if pack_path is None:
         # fix-rando-rows-not-merged-0143 (rows 1029/1030): the pack's folder is there but not on in the load order (off
@@ -981,7 +1023,7 @@ def merge_rows(root, romfs, say=print):
             put_back_stale(root, ROWS_KEEP, lambda path, rel: os.path.join(path, *RSDB, rel), touched, say,
                            "Actor tables", ROWS_MARK)
         for fname in sorted({f for _, p in order for f in rsdb_tables_of(p)}):
-            having = [(n, p) for n, p in order if fname in rsdb_tables_of(p)]
+            having = copies(order, lambda p: fname in rsdb_tables_of(p), seeds)
             if len(having) < 2:
                 continue
             win_name, win_path = having[-1]
@@ -1049,10 +1091,25 @@ def rows_stamp(root, table_path, pack_table, out_line=None, more=()):
         f"in {file_line(root, t)}\n" for t in ins) + f"rule {ROWS_RULE}\n"
 
 
+# In the stamp of a merged Common layout archive: co-op's own tabs are in the - menu's strip written there (tabs_line).
+# The game holds its Characters page when the menu opens without them (coop_rando.cpp LayoutsWithOurs); a stamp without
+# this line promises none (the pack off or made without the tab, or its strip edit failed), so the page is not held.
+STAMP_TABS = "tabs co-op"
+
+
+def tabs_line(rel, entries):
+    """STAMP_TABS as a stamp's line when every copy of the strip in entries ([(member, bytes)]) has the tabs, or ""."""
+    if rel != pause_menu.COMMON_ARCHIVE:
+        return ""
+    strips = [d for n, d in entries if n == pause_menu.OVERLAY_LAYOUT]
+    return STAMP_TABS + "\n" if strips and all(pause_menu.has_tabs(d) for d in strips) else ""
+
+
 def stamp_holds(old, head):
-    """A stamp written for exactly these files: the head, then nothing but its fit line."""
+    """A stamp written for exactly these files: the head, then nothing but its fit and tabs lines."""
     old = without_prev(old)
-    return old is not None and old.startswith(head) and (old == head or old[len(head):].startswith("fit "))
+    return old is not None and old.startswith(head) and (
+        old == head or old[len(head):].startswith(("fit ", STAMP_TABS + "\n")))
 
 
 def same(a, b):
@@ -1306,6 +1363,17 @@ def barslist_files(mod_path):
     return [f"{BARSLIST_DIR}/{n}" for n in files_in(d) if is_barslist(f"{BARSLIST_DIR}/{n}")]
 
 
+def is_sequence(rel):
+    """A menu's sequence file (SEQUENCE_DIR)."""
+    return rel.startswith(SEQUENCE_DIR + "/") and rel.count("/") == 1 and rel.endswith(SEQUENCE_TAIL)
+
+
+def sequence_files(mod_path):
+    """The menus' sequence files a mod ships (romfs paths with '/'), [] when none."""
+    d = os.path.join(mod_path, "romfs", SEQUENCE_DIR)
+    return [f"{SEQUENCE_DIR}/{n}" for n in files_in(d) if n.endswith(SEQUENCE_TAIL)]
+
+
 def files_in(d):
     """The names of the files in folder `d` (sorted; [] when it cannot be listed): one listing, where os.listdir and an
     os.path.isfile for each name asked Windows once more for every file (speed-game-boot-0144)."""
@@ -1458,9 +1526,9 @@ def menus_first(files):
     Characters): the game's start merge (coop_start_merge_module.cpp) is cut at its time limit, and the layout archives
     and the layout category table came after all seventeen Mals archives, so a cut start left the pack's MenuOverlay_00
     (no Character Select header: the strip's slot 3, the Map, hidden) and no Common stamp (the Characters page held).
-    The UI files go first, in their own order; then the sound list table (fix-puppet-voices-0144: one small table, the
+    The UI files (and the menus' small sequence files) go first, in their own order; then the sound list table (fix-puppet-voices-0144: one small table, the
     other players' voices); the rest keep theirs."""
-    return sorted(files, key=lambda rel: 0 if rel.startswith("UI/") else 1 if is_barslist(rel) else 2)
+    return sorted(files, key=lambda rel: 0 if rel.startswith("UI/") or is_sequence(rel) else 1 if is_barslist(rel) else 2)
 
 
 def merge_members(root, romfs, say=print):
@@ -1476,13 +1544,13 @@ def _merge_members(root, romfs, say=print):
     changed from the game's own archive (romfs) where the winner left that member as the game has it; a member both
     changed gets the pack's edit made on the mod's copy (pack_edit), whichever of the two wins (fix-map-tab-missing-0142:
     the pack winning too), else stays the winner's and is named. Its own copy is kept in
-    `<mod>/_coop-archives/<path>` with `<path>.txt` (`coop-members 8` / `out <the file written>` / `in <the pack's
-    copy>` / `fit <size path> <size>`), so the next start merges again only when one of them changed, from the kept
+    `<mod>/_coop-archives/<path>` with `<path>.txt` (`coop-members 9` / `out <the file written>` / `in <the pack's
+    copy>` / `fit <size path> <size>` / STAMP_TABS), so the next start merges again only when one of them changed, from the kept
     copy; --undo puts it back. Needs the game's romfs (to tell which member changed); without it nothing is merged.
     Texture archives two mods ship go to merge_textures_one (TEXTURES_NOTE), kept and stamped in the same place.
 
     Returns (archives not merged, {size path: the size the merged file needs})."""
-    order = load_order(root)
+    order, seeds = order_and_seeds(root)
     pack_path = next((p for n, p in order if is_pack(n)), None)
     # (the pack's menu lists also hold RSDB/UIScreen, which merge_rows merges by row: archives and the layout
     # category table only here)
@@ -1498,6 +1566,8 @@ def _merge_members(root, romfs, say=print):
         files.append(CATEGORY_FILE)
     # fix-puppet-voices-0144: the pack's sound list table (each puppet's own voice list), where another mod wins it.
     files += [rel for rel in (barslist_files(pack_path) if pack_path else []) if rel not in files]
+    # fix-ootrr-menu-3: the menus' sequence files, the pack's (co-op's own Characters tab) and every mod's.
+    files += sorted({rel for _, p in order for rel in sequence_files(p)} - set(files))
     files = menus_first(files)
     codec = Codec(romfs)
     failed, fit = 0, {}
@@ -1509,7 +1579,7 @@ def _merge_members(root, romfs, say=print):
             put_back_stale(root, MEMBERS_KEEP, lambda path, rel: os.path.join(path, "romfs", rel), touched,
                            say, "Menus")
         for rel in files:
-            real = [(n, p) for n, p in order if tree_has(os.path.join(p, "romfs"), rel)]
+            real = copies(order, lambda p: tree_has(os.path.join(p, "romfs"), rel), seeds)
             if (real and between_mods_only(rel) and pack_path is not None
                     and not (rel in MODEL_ARCHIVES and pack_ships(pack_path, rel))):
                 # (ACTOR_PACKS_NOTE, TEXTURES_NOTE: between the other mods only. The puppet pack's own copies stay as
@@ -1523,8 +1593,9 @@ def _merge_members(root, romfs, say=print):
             # Row 224: a mod that ships this language's messages only in English (Character Select: USen and EUen)
             # gives its English messages to every other language (stand_in), so its labels are not lost there.
             # (in load order, the winner last: a mod above it without this file is the nearest)
-            having = [(n, p) for n, p in order if p != win_path and (
-                (n, p) in real or (p != pack_path and stand_in(p, rel, romfs)))] + [(win_name, win_path)]
+            having = copies([(n, p) for n, p in order if p != win_path and (
+                (n, p) in real or (p != pack_path and stand_in(p, rel, romfs)))] + [(win_name, win_path)],
+                            lambda p: True, seeds)
             if len(having) < 2:
                 continue
             pack = pack_path if any(p == pack_path for _, p in having[:-1]) else None
@@ -1647,10 +1718,10 @@ def add_snail_keys(entries):
     return out, changed
 
 
-def pack_edit(rel, name, theirs, ours=None):
+def pack_edit(rel, name, theirs, ours=None, pack=()):
     """The pack's own change of member `name` of archive `rel` made again on the winner's copies (theirs: {name:
     [bytes]}), when both changed it: [bytes] or None (no such edit: the winner's is kept). `ours`: the pack's own
-    copies of that member ([bytes], or None). 0.11.9, lane R1: Character
+    copies of that member ([bytes], or None). `pack`: the names of all the pack's members. 0.11.9, lane R1: Character
     Select and the pack both change MenuOverlay_00.buil (the - menu's strip); keeping his alone lost co-op's tabs. The
     pause menu's layouts get pause_menu's edits on his copy (his panes kept, ours added); a message file gets co-op's
     labels (strings/<language>) added to his. Raises ui_pack.UiPackError (or the parsers' errors) when it cannot.
@@ -1692,6 +1763,12 @@ def pack_edit(rel, name, theirs, ours=None):
                 raise ui_pack.UiPackError("no %s / %s to build the - page's frame from"
                                           % (pause_menu.PAGES_LAYOUT, pause_menu.CARD_LAYOUT))
             edit = lambda d: pause_menu.frame_layout(d, pages[0], controllers[0])
+        elif name == party_hud.LAYOUT:
+            # (a seed with panes of its own on the HUD: the other players' hearts go on its copy)
+            # (the health bars show a layout of the pack's own, party_hud.RED_BAR: only with a pack that has it. A
+            # party_hud without RED_BAR adds no bars)
+            bar = getattr(party_hud, "RED_BAR", None)
+            edit = party_hud.add_party if bar is None else (lambda d: party_hud.add_party(d, bar + ".buil" in pack))
         else:
             return None
         return [edit(d) for d in theirs[name]]
@@ -1875,6 +1952,8 @@ def lost_with(rel):
     """What is missing when the pack's copy of `rel` is not merged into the winner's (the end of the line said)."""
     if is_barslist(rel):
         return "the other players' characters speak with Link's voice (or the viewer's pick) with it on."
+    if is_sequence(rel):
+        return "a menu page the pack adds cannot be opened with it on."
     if rel in MODEL_ARCHIVES:
         return "the pause menu shows Link, not the model you wear, with it on."
     return "the co-op menus' text and panes are missing with it on."
@@ -1903,7 +1982,8 @@ def archives_of(path):
 # picker's 117 portraits (CharacterPortrait_NNN) and the seed changes the title logo's image (Logo_USEU_00, same format
 # and size as the game's): the picker showed no portraits. With Character Select over the seed, the logo was the
 # game's. A texture's image sits in the file's data block at an offset its BRTI record names, so an image of the same
-# format, size and layout can be put in place of another without moving anything. The merged file is the copy of the
+# size and mips can be put in place of another without moving anything, its record's fields (format, channel order: a
+# seed's Flair changes one's) with it. The merged file is the copy of the
 # one mod that adds, takes out or resizes textures (or changes anything else in the file), else the winner's; each
 # texture another mod changed in place goes into it, the mod nearer the winner first, where that copy has the
 # texture in the game's format and size. A texture two changed stays the nearer one's and is named, and so is one
@@ -2067,15 +2147,28 @@ def bntx_layout(data):
     return out
 
 
+def brti_places(data):
+    """{texture name: where its BRTI record is} of a .bntx bntx_layout has read."""
+    count, table = struct.unpack_from("<IQ", data, 0x24)
+    out = {}
+    for p in struct.unpack_from(f"<{count}Q", data, table):
+        at = struct.unpack_from("<Q", data, p + 0x60)[0]
+        n = struct.unpack_from("<H", data, at)[0]
+        out[bytes(data[at + 2:at + 2 + n]).decode("utf-8", "replace")] = p
+    return out
+
+
 def same_frame(layout, data, game_layout, game):
-    """Whether a copy is the game's file but for its images (TEXTURES_NOTE): the same textures in the same order and
-    format, size and place, and every byte outside the images the game's."""
+    """Whether a copy is the game's file but for its textures in place (TEXTURES_NOTE): the same textures in the same
+    order, each image in the game's size, mips and place, and every byte outside the images and the textures' own
+    fields (BRTI_FIELDS: a seed's Flair sets one's channel order) the game's."""
     if len(data) != len(game) or list(layout) != list(game_layout):
         return False
-    if any(layout[n] != game_layout[n] for n in layout):
+    if any(layout[n][1:] != game_layout[n][1:] for n in layout):
         return False
     a, b, at = memoryview(data), memoryview(game), 0
-    for start, end in sorted((e[1], e[1] + e[2]) for e in game_layout.values()):
+    for start, end in sorted([(e[1], e[1] + e[2]) for e in game_layout.values()]
+                             + [(p + BRTI_FIELDS[0], p + BRTI_FIELDS[1]) for p in brti_places(game).values()]):
         if a[at:start] != b[at:start]:
             return False
         at = end
@@ -2119,14 +2212,15 @@ def merge_textures(game, copies):
             both.append(name)
         if w == b:
             continue
-        # (w's copy is the game's but for images: the texture is there in the game's format and size)
+        # (w's copy is the game's but for textures in place: this one's image has the game's size and mips)
         e, g = base_layout.get(name), g_layout[name]
         if e is None or e[0] != g[0] or e[3] != g[3]:
             lost.append(name)
             continue
         if out is None:
-            out = bytearray(base)
+            out, places = bytearray(base), brti_places(base)
         out[e[1]:e[1] + e[2]] = wanted[2]
+        out[places[name] + BRTI_FIELDS[0]:places[name] + BRTI_FIELDS[1]] = wanted[0]   # (its format and channel order)
         put.append(name)
     if out is not None:
         return bytes(out), copies[b][0], put, both, lost, []
@@ -2379,12 +2473,38 @@ def in_line(root, path, source):
 # made again on the other copy, each changed run found by the game's bytes around it, once and only once.
 CARRY_GAP = 8                          # (changed bytes this close are one run)
 CARRY_CONTEXT = (8, 16, 32, 64, 128)   # (the game's bytes taken each side of a run, until they are found only once)
+LAYOUT_OFFSETS = 0x100                 # (a u64 below this is a count or an index, not an offset: never taken as moved)
+
+
+def find_moved(game, lo, hi, data):
+    """The places in data where game[lo:hi] (lo and hi multiples of 8) stands with its offsets moved: each u64 is the
+    game's, or an offset into the file (LAYOUT_OFFSETS up to the file's size) grown by one distance, the same for the
+    whole window. At most two are returned (more than one: not found once)."""
+    words = struct.unpack_from(f"<{(hi - lo) // 8}Q", game, lo)
+    theirs = struct.unpack_from(f"<{len(data) // 8}Q", data, 0)
+    found = []
+    for i in range(len(theirs) - len(words) + 1):
+        moved = None
+        for g, t in zip(words, theirs[i:i + len(words)]):
+            if t == g:
+                continue
+            if not (LAYOUT_OFFSETS <= g < len(game) and g < t < len(data)) or moved not in (None, t - g):
+                break
+            moved = t - g
+        else:
+            found.append(8 * i)
+            if len(found) == 2:
+                break
+    return found
 
 
 def carry_in_place(game, mod, target):
     """target (bytes) with what `mod` changed in place from `game` (same size: every changed run of bytes) made again on
-    it, each run where the game's bytes around it are found exactly once in target; None when mod's size is not the
-    game's, or a run is not found exactly once (nothing guessed)."""
+    it, each run where the game's bytes around it are found exactly once in target, as they are or with the offsets
+    among them moved (find_moved: a layout that grew has its strings further on). Only the bytes mod changed are written: an
+    offset between two of them stays as target has it. None (nothing guessed) when mod's size is not the game's, a run is
+    not found exactly once, the place found belongs to another pane or part (_same_part), or mod changed an offset itself: one that moved in target, or, target another size, one now
+    naming another place."""
     if len(game) != len(mod):
         return None
     runs = []
@@ -2395,21 +2515,81 @@ def carry_in_place(game, mod, target):
             else:
                 runs.append([i, i + 1])
     src, out = bytes(target), bytearray(target)
+    marks = _shared_marks(game, src) if runs else None
     for a, b in runs:
-        for ctx in CARRY_CONTEXT:
-            lo, hi = max(0, a - ctx), min(len(game), b + ctx)
-            needle = game[lo:hi]
-            if game.find(needle) != lo or game.find(needle, lo + 1) >= 0:
-                continue   # (not one place in the game's own either: a wider context, never the wrong twin)
-            at = src.find(needle)
-            if at < 0:
-                return None
-            if src.find(needle, at + 1) < 0:
-                out[at + a - lo:at + b - lo] = mod[a:b]
-                break
-        else:
+        at = _place_of(game, a, b, src)
+        if at is None or not _same_part(marks, a, at):
             return None
+        for w in range(a & ~7, min(b, len(game) - 7), 8):
+            (was,), (now,) = struct.unpack_from("<Q", game, w), struct.unpack_from("<Q", mod, w)
+            if now == was:
+                continue
+            if struct.unpack_from("<Q", src, at + w - a)[0] != was:
+                return None   # (moved in target: where mod's own value would be there is not known)
+            if len(src) != len(game) and all(LAYOUT_OFFSETS <= v < len(game) for v in (was, now)):
+                return None   # (what it names now may have moved)
+        for i in range(a, b):
+            if game[i] != mod[i]:
+                out[at + i - a] = mod[i]
     return bytes(out)
+
+
+def _shared_marks(game, src):
+    """[(where it is in game, where it is in src)] in game's order for what both layouts have: their start, each pane's
+    and part's record by its name, the string pool. None when game is not a layout (nothing to tell by), [] when only
+    src is not one."""
+    def marks(d):
+        panes, parts = ui_pack.read_layout(d)
+        out = {("pool", ""): ui_pack.sections(d)["StringPool"][1]}
+        for kind, entries in (("pane", panes), ("part", parts)):
+            out.update(((kind, e.name), e.record) for e in entries)
+        return out
+    try:
+        ours = marks(game)
+    except (ui_pack.UiPackError, ValueError, KeyError, IndexError, struct.error):
+        return None
+    try:
+        theirs = marks(src)
+    except (ui_pack.UiPackError, ValueError, KeyError, IndexError, struct.error):
+        return []
+    return [(0, 0)] + sorted((at, theirs[k]) for k, at in ours.items() if k in theirs)
+
+
+def _same_part(marks, a, at):
+    """Whether place `at` of the other layout is as far behind the last thing both have (_shared_marks) as place a is in
+    the game's. A mod that adds a copy of a pane and changes the pane itself leaves the game's bytes only at the copy:
+    found once, but the wrong pane."""
+    if marks is None:
+        return True
+    before = [m for m in marks if m[0] <= a]
+    return bool(before) and at - before[-1][1] == a - before[-1][0]
+
+
+def _place_of(game, a, b, src):
+    """Where game[a:b] stands in src (carry_in_place), or None."""
+    for ctx in CARRY_CONTEXT:   # (by u64, as a layout is laid out: an offset among them may have moved)
+        lo, hi = max(0, a - ctx) & ~7, min(len(game) & ~7, (b + ctx + 7) & ~7)
+        if hi < b or find_moved(game, lo, hi, game) != [lo]:
+            continue   # (not one place in the game's own either: a wider context, never the wrong twin)
+        found = find_moved(game, lo, hi, src)
+        if len(found) == 1:
+            return found[0] + a - lo
+        if not found:
+            break
+    for ctx in CARRY_CONTEXT:   # (byte by byte: a file that did not grow by whole u64s)
+        lo, hi = max(0, a - ctx), min(len(game), b + ctx)
+        words = range(lo & ~7, min(hi, len(game) - 7), 8)
+        if any(LAYOUT_OFFSETS <= struct.unpack_from("<Q", game, w)[0] < len(game) for w in words):
+            return None   # (an offset in it: the same bytes elsewhere name something else)
+        needle = game[lo:hi]
+        if game.find(needle) != lo or game.find(needle, lo + 1) >= 0:
+            continue
+        at = src.find(needle)
+        if at < 0:
+            return None
+        if src.find(needle, at + 1) < 0:
+            return at + a - lo
+    return None
 
 
 def combine_layouts(game, copies):
@@ -2427,32 +2607,39 @@ def combine_layouts(game, copies):
 
 
 def carry_layouts(games, winner, mods, is_charsel):
-    """{member: (bytes, [the mods whose changes are in it], [the mods whose changes are not])} for each layout (.buil)
+    """{member: ([bytes], [the mods whose changes are in it], [the mods whose changes are not])} for each layout (.buil)
     that two or more of the winner (winner: (name, members), or None when the pack wins) and `mods` ([(name, path,
     members)], the nearer first, the pack not among them) changed from the game's: their changes combined
     (combine_layouts), else Character Select's copy when he is one of the mods (not the winner: his is served then),
-    else none (as before: the nearer one's, named)."""
+    else none (as before: the nearer one's, named). The bytes are a list, as an archive holds a layout: the game's Common
+    has each of its layouts four times, combined copy by copy."""
     out = {}
     names = {n for _, _, m in mods for n in m if n.endswith(".buil")}
     for name in sorted(names):
         gone = games.get(name)
-        if gone is None or len(gone) != 1:
+        if gone is None:
             continue
-        copies = []   # (mod name, path or None for the winner, bytes)
+        copies = []   # (mod name, path or None for the winner, [bytes])
         if winner is not None:
             d = winner[1].get(name)
             if d is not None and d != gone:
-                if len(d) != 1:
-                    continue
-                copies.append((winner[0], None, d[0]))
+                copies.append((winner[0], None, d))
         for n, p, m in mods:
             d = m.get(name)
-            if d is None or d == gone or len(d) != 1 or any(d[0] == c for _, _, c in copies):
+            if d is None or d == gone or any(d == c for _, _, c in copies):
                 continue
-            copies.append((n, p, d[0]))
+            copies.append((n, p, d))
         if len(copies) < 2:
             continue
-        made = combine_layouts(gone[0], [c for _, _, c in copies])
+        made = None
+        if all(len(c) == len(gone) for _, _, c in copies):
+            done = {}   # (the copies are mostly the same bytes: each different set combined once)
+            for these in zip(gone, *(c for _, _, c in copies)):
+                if these not in done:
+                    done[these] = combine_layouts(these[0], these[1:])
+            made = [done[these] for these in zip(gone, *(c for _, _, c in copies))]
+            if any(d is None for d in made):
+                made = None
         if made is not None:
             out[name] = (made, [n for n, _, _ in copies], [])
             continue
@@ -2589,6 +2776,25 @@ def merge_members_one(root, codec, rel, win_name, win_path, pack_path, game, say
             + (f": {shown}" if shown else "") + f"), so each player's character speaks with its own voice. "
             f"Its own copy is kept in {win_name}/{MEMBERS_KEEP}.")
         return need
+    if is_sequence(rel):   # (fix-ootrr-menu-3: an AI file, stored as it is)
+        datas, lengths = [], []
+        for mod_path, file in list(reversed([(p, t) for (_, p), t in zip(others, more)])) + (
+                [(pack_path, pack_file)] if pack_file else []):
+            d = read_named(codec, file, mod_label(root, file, who.get(mod_path, "a mod's")))
+            datas.append(d)
+            lengths.append((mod_path, len(d)))
+        data, put = ainb.merge_sequence(win_data, game_data, datas)
+        need = size_needed(root, codec, rel, len(data), lengths + [(win_path, len(win_data))])
+        stamp = f"{MEMBERS_HEAD}\nout {os.path.relpath(path, root).replace(os.sep, '/')} {len(data)} {fnv64_bytes(data)}\n{ins}"
+        if need:
+            stamp += f"fit {rel} {need}\n"
+        stamp += prev_line(root, path, ours)
+        write_atomic(stamp_path, stamp.encode("utf-8"))   # (the stamp first, as merge_rows_one)
+        write_atomic(path, data)
+        say(f"Menus: the game reads {win_name}'s {rel}; "
+            + (f"merged in how {whose} menus go from page to page" if put else f"it has all {whose} changes already")
+            + f". Its own copy is kept in {win_name}/{MEMBERS_KEEP}.")
+        return need
     games, _ = _members(game_data)
     served = win_data if pack_wins else own_layouts(win_data, games, f"{win_name}'s", rel, say)
     theirs, entries = _members(served)
@@ -2617,6 +2823,7 @@ def merge_members_one(root, codec, rel, win_name, win_path, pack_path, game, say
         if mod_path != pack_path:
             their_data = own_layouts(their_data, games, who.get(mod_path, "a mod's"), rel, say)
         loaded.append((mod_path, _members(their_data)[0]))
+    pack_has = theirs if pack_wins else next((m for p, m in loaded if p == pack_path), {})
     # fix-owner-pause-tabs-invisible-softlock-0152: a layout two mods other than the pack both changed (an OOTRR
     # nightly seed's Flair panes in MenuOverlay_00 and Character Select's header there): one copy with the changes of
     # each (combine_layouts), else Character Select's when he is one of them (his code needs his strip), else as before.
@@ -2629,11 +2836,12 @@ def merge_members_one(root, codec, rel, win_name, win_path, pack_path, game, say
                 continue   # (left as the game has it, or the winner has the same)
             if mod_path != pack_path and name in carried:
                 if name not in take:
-                    datas = [carried[name][0]]
+                    datas = carried[name][0]
                     made = None
                     if pack_wins:   # (co-op's part made on the combined copy, as on one mod's: made_under below)
                         try:
-                            made = pack_edit(rel, name, {**games, **theirs, **take, name: datas}, theirs.get(name))
+                            made = pack_edit(rel, name, {**games, **theirs, **take, name: datas}, theirs.get(name),
+                                             pack_has)
                         except (ui_pack.UiPackError, OSError, ValueError, KeyError, IndexError, struct.error) as e:
                             say(f"Menus: co-op's {name} could not be made on the mods' ({e}).")
                         if made is not None:
@@ -2670,7 +2878,7 @@ def merge_members_one(root, codec, rel, win_name, win_path, pack_path, game, say
                 # was kept: Character Select's - menu strip without co-op's tabs, even after the kit's start.
                 made = None
                 try:
-                    made = pack_edit(rel, name, {**games, **theirs, **take}, datas)
+                    made = pack_edit(rel, name, {**games, **theirs, **take}, datas, pack_has)
                 except (ui_pack.UiPackError, OSError, ValueError, KeyError, IndexError, struct.error) as e:
                     say(f"Menus: co-op's {name} could not be made on {win_name}'s ({e}).")
                 if made is not None:
@@ -2692,7 +2900,8 @@ def merge_members_one(root, codec, rel, win_name, win_path, pack_path, game, say
                     # Map once his Characters tab fills slot 0) lost, the pack's strip served alone. The pack's edit is
                     # made on this mod's copy, as when the mod wins (the nearer mod's first: the loop's order).
                     try:
-                        made = pack_edit(rel, name, {**games, **theirs, **take, name: datas}, theirs[name])
+                        made = pack_edit(rel, name, {**games, **theirs, **take, name: datas}, theirs[name],
+                                         pack_has)
                     except (ui_pack.UiPackError, OSError, ValueError, KeyError, IndexError, struct.error) as e:
                         say(f"Menus: co-op's {name} could not be made on {names_of.get(mod_path, 'the other mod')}'s "
                             f"({e}).")
@@ -2702,7 +2911,7 @@ def merge_members_one(root, codec, rel, win_name, win_path, pack_path, game, say
                         continue
                 if mod_path == pack_path:   # (the pack's change made again on the winner's: both kept)
                     try:
-                        made = pack_edit(rel, name, {**games, **theirs}, datas)
+                        made = pack_edit(rel, name, {**games, **theirs}, datas, pack_has)
                     except (ui_pack.UiPackError, OSError, ValueError, KeyError, IndexError, struct.error) as e:
                         say(f"Menus: co-op's {name} could not be made on {win_name}'s ({e}).")
                 if made is not None:
@@ -2775,7 +2984,7 @@ def merge_members_one(root, codec, rel, win_name, win_path, pack_path, game, say
     stamp = f"{MEMBERS_HEAD}\nout {rel_out} {len(data)} {fnv64_bytes(data)}\n{ins}"
     if need:
         stamp += f"fit {key} {need}\n"
-    stamp += prev_line(root, path, ours)
+    stamp += tabs_line(rel, out) + prev_line(root, path, ours)
     write_atomic(stamp_path, stamp.encode("utf-8"))   # (the stamp first, as merge_rows_one)
     write_atomic(path, data)
     own_file = own_pack_file(pack_file, orig_path, pack_wins)   # (the kept copy exists now)
@@ -3125,11 +3334,12 @@ def merge_mods(root, romfs, say=print, fit=None, game=""):
     except Exception as e:   # (never stops a start: the tables are merged as before)
         say(f"Size tables: other mods' actors could not be checked ({type(e).__name__}: {e}).")
         actor_fit = {}
-    order = [(n, p, tables_of(p)) for n, p in load_order(root)]
+    on, seeds = order_and_seeds(root)
+    order = [(n, p, tables_of(p)) for n, p in on]
     failed = 0
     pack_path = next((p for n, p, _ in order if is_pack(n)), None)
     for fname in sorted({f for _, _, fs_ in order for f in fs_}):
-        having = [(n, p) for n, p, fs_ in order if fname in fs_]
+        having = copies([(n, p) for n, p, fs_ in order if fname in fs_], lambda p: True, seeds)
         win_name, win_path = having[-1]
         extra = actor_fit.get(fname, {})
         if (is_ours(win_name, win_path) and pack_path and not is_pack(win_name)
@@ -3901,7 +4111,7 @@ def merge_gamedata(root, romfs, say=print):
     `<mod>/_coop-gamedata/` with `<file>.txt` (`coop-gamedata 1` / `out` / `in` per other mod / `fit`), as merge_rows.
 
     Returns {size path: the size the merged file needs}."""
-    order = load_order(root)
+    order, seeds = order_and_seeds(root)
     codec = Codec(romfs)
     fit = {}
     touched = set()
@@ -3912,7 +4122,7 @@ def merge_gamedata(root, romfs, say=print):
             put_back_stale(root, GAMEDATA_KEEP, lambda path, rel: os.path.join(path, *GAMEDATA, rel), touched,
                            say, "Saved values")
         for fname in sorted({f for _, p in order for f in gamedata_of(p)}):
-            having = [(n, p) for n, p in order if fname in gamedata_of(p)]
+            having = copies(order, lambda p: fname in gamedata_of(p), seeds)
             if len(having) < 2:
                 continue
             (win_name, win_path), others = having[-1], having[:-1]
@@ -4885,12 +5095,14 @@ def undo(root, say=print):
 GAME_FILES_DIR = "coop-game-files"
 GAME_FILES_STAMP = "coop-game-files.txt"
 GAME_FILES_USER = "coop-game-files.user"   # (+pid, in a <key>.part a start merges from where it is: not moved while it runs)
-GAME_FILES_HEAD = "coop-game-files 2"   # (2: fix-puppet-voices-0144, the sound list table: a copy taken before is taken again)
+GAME_FILES_HEAD = "coop-game-files 3"   # (2: fix-puppet-voices-0144, the sound list table; 3: fix-ootrr-menu-3, the
+                                          # menus' sequence files: a copy taken before is taken again)
 # (what the steps read from the game: dictionaries, RSDB tables, saved values, the size table, the menu archives, the
 # layout category table and the sound list table (merge_members), the actor packs (other_actor_fit); GAME_TREES whole:
 # one_time_keys' scenes)
 GAME_FILES = ("Pack/ZsDic.pack.zs", "RSDB/*", "GameData/*", "System/Resource/*", "Mals/*", "UI/Layout2Archive/*",
-              CATEGORY_FILE, "Pack/Actor/*.pack.zs", BARSLIST_DIR + "/BarslistPack.Product.*.byml.zs")
+              CATEGORY_FILE, "Pack/Actor/*.pack.zs", BARSLIST_DIR + "/BarslistPack.Product.*.byml.zs",
+              SEQUENCE_DIR + "/*" + SEQUENCE_TAIL)
 GAME_TREES = ("Banc",)
 
 

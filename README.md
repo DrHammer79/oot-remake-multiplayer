@@ -51,7 +51,7 @@ The kit builds [Longshot](https://git.magicbean.dev/MagicBeanDev/Longshot) 4 (Te
 
 Every page, grouped by what you want to do: **[docs/README.md](docs/README.md)**. The ones players need most:
 
-- [Setup (Windows)](docs/setup.md) and [setup on Linux and Steam Deck](docs/setup-linux.md)
+- [Setup (Windows)](docs/setup.md) and [setup on Linux and Steam Deck](docs/setup-linux.md) ([NixOS](docs/setup-linux.md#nixos): `nix run github:daurosk/oot-remake-multiplayer` in the kit's folder)
 - [Playing online](docs/play-online.md), [on one network](docs/play-lan.md) and [on one PC](docs/local-coop.md)
 - [Mods and the randomizer](docs/mods.md)
 - [FAQ](docs/faq.md), [known issues](docs/known-issues.md) and [reporting a problem](docs/setup.md#reporting-a-problem)
