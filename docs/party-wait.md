@@ -67,7 +67,7 @@ out's), and nothing is drawn.
    (`Not everyone is here: going on.` on the time-out, nothing on leaving).
 5. The others: one chat line from the waiting player when a wait starts, `<name> is waiting for the party: <moment>`
    (e.g. `Waiting for the party at the boss door (Phantom Ganon)`), sent as the Forest Temple hallway's lines are (`SendChat`), so they know to
-   come.
+   come. It is an ordinary chat line: it leaves their screen after 10 s, nothing takes it back when the wait ends.
 
 Each moment waits once a visit: the same moment (kind + dungeon + boss room or placement key) starts no new wait until
 our scene changes. While the setting is off (or there is no session) the frame forgets every moment already waited each

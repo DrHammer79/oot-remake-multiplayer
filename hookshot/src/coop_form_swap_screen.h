@@ -127,6 +127,7 @@ private:
     bool failed_ = false;             // an open failed (or its layout was not readable) since the last good one
     std::atomic<bool> can_show_{false};
     std::uint64_t name_ = 0, left_ = 0, right_ = 0;
+    bool at_load_ = false;        // ours was open when a load came: closed once the screen is found again
     bool open_ = false;           // ours is open (we opened it and have not closed it)
     std::optional<Shown> shown_;  // what it shows
     std::size_t next_text_ = 0;

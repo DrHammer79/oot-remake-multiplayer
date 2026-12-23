@@ -226,7 +226,8 @@ public:
     bool CornerBusy(CoopPartyHud::Game& game, std::uint64_t now_ms, std::vector<std::string>* log);
     // Whether CoopChat_00 is there now (the screen of the banner's class whose layout has Pa_CoopChatText_0).
     bool Find(CoopPartyHud::Game& game);
-    bool open() const { return open_; }
+    // Ours is open, or was when a load came (left_): Step is due until the screen is closed.
+    bool open() const { return open_ || left_; }
     std::uint64_t reopens() const { return reopens_; }
 
     static constexpr std::size_t kSlots = 4;              // text slots per text pane
@@ -273,6 +274,7 @@ private:
     void SetText(CoopPartyHud::Game& game, Pane& p, std::size_t slot, const std::string& text);
     void Tint(CoopPartyHud::Game& game, Pane& p, std::uint32_t colour);
     void Hide(CoopPartyHud::Game& game, Pane& p);
+    void Darken(CoopPartyHud::Game& game);   // every pane just bound at alpha 0, whatever it showed before
     void SayParts(CoopPartyHud::Game& game, std::vector<std::string>* log);
     void SetPart(CoopPartyHud::Game& game, Pane& p, bool want, const std::array<float, 2>& at);
     void OpenPart(CoopPartyHud::Game& game, Pane& p, std::vector<std::string>* log);
@@ -292,6 +294,7 @@ private:
     Corner corner_;
     std::size_t parts_found_ = 0;
     std::vector<std::pair<std::string, std::uint64_t>> all_parts_;   // the 19 copies' part layouts (the boot line)
+    bool left_ = false;   // boss-door-notice: open when a load (or the title) came; the Resident screen keeps its rows
     bool open_ = false, said_boot_ = false, said_parts_opened_ = false;
     std::uint64_t steps_ = 0, reopens_ = 0, part_opens_ = 0;
 };

@@ -40,6 +40,10 @@ filled a frame late and stays 0 on these panes (row 429). The rows hide (lines k
 game's menus, cutscenes and talk, game over, and while the game's place title or a tip shows in that corner: shown =
 its screen open (state != 0), its visible bit and the game's own draw test (+0x78 x own alpha, a stale +0x78 not
 counted), and a pane that shows for 6 s without a break stops counting until it hides once.
+`CoopChat_00` is Resident: a scene load does not close it. No screen is called into during a load, so a row up when one
+begins cannot be faded; the log remembers that it left the screen open, and once the play UI is back it clears every
+row and closes the screen (before, a line said less than 10.5 s before a load stayed up until the next chat line). The
+form swap screen `CoopFormSwap_00` does the same.
 `LICHII_COOP_CHAT_LOG=0`, or a pack with no `CoopChat_00`, keeps 0.14.2's path: every chat line in the talk window,
 the typed line there, H replays the last lines there.
 

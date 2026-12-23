@@ -365,6 +365,50 @@ TEST_CASE("chat log: rows set, shown dark then lit, faded and the screen closed,
     ui::SetChatLogMark(0);
 }
 
+TEST_CASE("chat log boss-door-notice: a row up when a scene load comes is cleared after it, the screen closed") {
+    FakeGame g;
+    ui::SetChatLogMark(MarkIn(g));
+    cl::Log log;
+    const std::uint64_t row0 = g.Pane(kChatLayout, "Pa_CoopChatText_0");
+    const std::uint64_t row1 = g.Pane(kChatLayout, "Pa_CoopChatText_1");
+    const auto rows = cl::Plan(Lines({{"A: Waiting for the party", 1000}, {"A: hi", 1100}}), 1200, {});
+    log.Step(g, rows, 1200, nullptr);
+    log.Step(g, rows, 1233, nullptr);
+    REQUIRE(g.alpha[row0] == 1.0f);
+    REQUIRE(g.alpha[row1] == 1.0f);
+    ui::SetSceneLoading(true);   // (the Resident screen stays open, its rows lit; nothing is called into it)
+    log.Step(g, {}, 1266, nullptr);
+    CHECK(g.closes.empty());
+    CHECK(log.open());   // (NativeStep keeps stepping it: no row lives by the load's end)
+    ui::SetSceneLoading(false);
+    ui::SetRunningScreens(std::vector<std::uint64_t>{}, true);
+    SUBCASE("no line lives after it") {
+        log.Step(g, {}, 30000, nullptr);
+        CHECK(g.alpha[row0] == 0.0f);
+        CHECK(g.alpha[row1] == 0.0f);
+        CHECK(g.closes.empty());   // (dark first, closed the step after)
+        log.Step(g, {}, 30033, nullptr);
+        REQUIRE(g.closes.size() == 1);
+        CHECK(g.closes[0] == kChat);
+        CHECK_FALSE(log.open());
+    }
+    SUBCASE("one line lives after it: only that one is lit") {
+        const auto one = cl::Plan(Lines({{"B: here", 30000}}), 30001, {});
+        for (int i = 0; i < 3; ++i) log.Step(g, one, 30001 + i * 33, nullptr);
+        CHECK(g.alpha[row0] == 1.0f);
+        CHECK(g.alpha[row1] == 0.0f);
+        CHECK(g.texts["Pa_CoopChatText_0/T_Text_00"] == "here");
+        CHECK(g.closes.empty());
+    }
+    SUBCASE("the game made it anew, shut: nothing to close") {
+        g.Put(kChat + ui::addr::kScreenState, std::uint8_t{0});
+        log.Step(g, {}, 30000, nullptr);
+        CHECK(g.closes.empty());
+        CHECK_FALSE(log.open());
+    }
+    ui::SetChatLogMark(0);
+}
+
 // ---------------------------------------------------------------- phase 4: the open box, the read view, the yield
 namespace {
 std::vector<cl::Line> History(int n, const char* who = "Saria") {

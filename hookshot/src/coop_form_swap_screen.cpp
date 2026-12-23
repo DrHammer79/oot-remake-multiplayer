@@ -231,11 +231,14 @@ bool Screen::Fill(nui::Game& game, std::uint64_t screen, const Shown& s, bool al
 
 void Screen::Step(nui::Game& game, const std::optional<ui::SwapView>& view, std::uint64_t now_ms) {
     if (!view) {
-        if (open_) {
+        if (open_ || at_load_) {
+            const std::uint64_t screen = Find(game);
+            // boss-door-notice: a load hides the Resident screen from us but leaves it open: closed after the load.
+            at_load_ = screen == 0;
             open_ = false;
             shown_.reset();
             for (auto& n : set_) n.clear();   // (the next open sets every picture)
-            const std::uint64_t screen = Find(game);
+            if (at_load_) return;
             if (screen != 0 && UpOrAsked(game, screen)) CallSlot(game, screen, nui::addr::kSlotClose, ~0ull);
             Say("closed");
             said_.erase(std::remove(said_.begin(), said_.end(), "closed"), said_.end());
@@ -245,7 +248,8 @@ void Screen::Step(nui::Game& game, const std::optional<ui::SwapView>& view, std:
     }
     const std::uint64_t screen = Find(game);
     if (screen == 0) {
-        Say("not found (no CoopFormSwap_00 in the pack)");
+        if (!nui::PlayUiDown()) Say("not found (no CoopFormSwap_00 in the pack)");
+        at_load_ = at_load_ || open_;
         open_ = false;
         shown_.reset();
         for (auto& n : set_) n.clear();
@@ -278,6 +282,7 @@ void Screen::Step(nui::Game& game, const std::optional<ui::SwapView>& view, std:
             return;
         }
         open_ = true;
+        at_load_ = false;
         failed_ = false;
         Say("opened");
     }

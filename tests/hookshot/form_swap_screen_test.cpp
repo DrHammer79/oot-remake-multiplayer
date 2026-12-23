@@ -260,6 +260,26 @@ TEST_CASE("P-MENU swap screen: opens on the strip, its slots, name and arrows se
     CHECK(g.To(kCloseFn).size() == 1);   // (closed once)
 }
 
+TEST_CASE("boss-door-notice: the swap screen open when a scene load comes is closed after it") {
+    FakeGame g;
+    g.Setup();
+    fs::Screen s;
+    s.Step(g, View(0, {"Link", "Stalchild"}));
+    REQUIRE(g.To(kOpenFn).size() == 1);
+    nui::SetSceneLoading(true);
+    SUBCASE("the strip goes as the load comes") { s.Step(g, std::nullopt); }
+    SUBCASE("the strip goes during the load") {
+        s.Step(g, View(0, {"Link", "Stalchild"}));
+        s.Step(g, std::nullopt);
+    }
+    CHECK(g.To(kCloseFn).empty());   // (nothing is called into a screen during a load)
+    nui::SetSceneLoading(false);
+    nui::SetRunningScreens(std::vector<std::uint64_t>{}, true);
+    s.Step(g, std::nullopt);
+    s.Step(g, std::nullopt);
+    CHECK(g.To(kCloseFn).size() == 1);
+}
+
 TEST_CASE("P-MENU swap screen: a pack without CoopFormSwap_00 opens nothing and writes no pane") {
     FakeGame g;
     g.Setup();

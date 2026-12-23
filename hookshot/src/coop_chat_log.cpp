@@ -545,6 +545,17 @@ void Log::Hide(CoopPartyHud::Game& game, Pane& p) {
     if (game.CallFloat(game.At(hud::kPaneAlpha), p.pane, 0.0f)) p.alpha = 0.0f;
 }
 
+// boss-door-notice: a Resident screen comes through a scene load open, its rows still lit, but Bind forgets what each
+// pane shows (Hide would skip it): alpha 0 on all of them.
+void Log::Darken(CoopPartyHud::Game& game) {
+    const auto dark = [&](Pane& p) {
+        if (p.pane != 0 && game.CallFloat(game.At(hud::kPaneAlpha), p.pane, 0.0f)) p.alpha = 0.0f;
+    };
+    dark(bg_);
+    dark(scroll_);
+    EachPane(dark);
+}
+
 void Log::SetPane(CoopPartyHud::Game& game, Pane& p, std::size_t slot, const std::string& text, std::uint32_t colour,
                   float x, float y, float alpha) {
     if (p.pane == 0) return;
@@ -597,6 +608,7 @@ void Log::Step(CoopPartyHud::Game& game, const std::vector<Row>& rows, const Box
                 for (auto& s : p.slots) s.Leave(steps_, 0);
             });
         }
+        left_ = left_ || open_;   // (not closed: seen to once the screen is found again)
         screen_ = 0, open_ = false;
         return;
     }
@@ -604,6 +616,13 @@ void Log::Step(CoopPartyHud::Game& game, const std::vector<Row>& rows, const Box
         if (!Block(game)) return;
         Bind(game, screen, log);
         open_ = false;
+        if (std::exchange(left_, false) && ui::ScreenLook(game, screen).first > 0) {
+            // Still open from before the load: its old rows dark now; closed by the next step if none shows by then.
+            Darken(game);
+            open_ = true;
+            if (log) log->push_back("chat log: " + std::string(kLayoutName) + " still open after a load: old rows cleared");
+            return;
+        }
     }
     if (rows.empty() && typing == nullptr && !box.backing && !box.scroll) {
         if (open_) {   // (every row at alpha 0 first; the screen closed the step after, so its last calc drew nothing)
