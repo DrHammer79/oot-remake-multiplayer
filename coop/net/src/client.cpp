@@ -247,12 +247,22 @@ bool other_release(proto::RefuseReason reason) {
   return reason == proto::RefuseReason::wrong_protocol_version || reason == proto::RefuseReason::wrong_coop_version;
 }
 
+// wrong_world for the enemy files alone: the seeds are the host's, so no word about a seed.
+bool other_enemies(const Event& event) {
+  return event.refuse_reason == proto::RefuseReason::wrong_world && event.world &&
+         event.world->mismatch == proto::WorldMismatch::enemies;
+}
+
 // The reason's words before its next step ("wrong join password").
 std::string head_of(std::string_view text) { return std::string(text.substr(0, text.find(':'))); }
 
 }  // namespace
 
 std::string refuse_text(const Event& event, bool on_linux) {
+  if (other_enemies(event)) {
+    return "your enemy files differ from the host's: only games with the same enemy files join; both need the same "
+           "Squadala version and the same enemy settings";
+  }
   const bool launcher_bat = !event.from_menu && !on_linux;   // (Join.bat and Update.bat are the Windows kit's)
   if (other_release(event.refuse_reason) && !launcher_bat) {
     const bool protocol = event.refuse_reason == proto::RefuseReason::wrong_protocol_version;
@@ -278,6 +288,7 @@ std::string refuse_text(const Event& event, bool on_linux) {
 }
 
 std::string refuse_next_step(const Event& event, bool on_linux) {
+  if (other_enemies(event)) return "Update to the host's Squadala version, then Join again.";
   const bool bad_password = event.refuse_reason == proto::RefuseReason::bad_password;
   if (!event.from_menu) {
     if (other_release(event.refuse_reason)) {

@@ -257,6 +257,35 @@ Error read_seeds(Reader& r, std::vector<ModEntry>& seeds, bool hashed) {
   return check_seeds(seeds, hashed);
 }
 
+// HELLO's and REFUSED's enemy files (protocol 31): u8 has (0 or 1), then only with 1: built (32), extra (32), u8 bits.
+constexpr std::uint8_t kEnemyBits = EnemyFiles::kCustom | EnemyFiles::kEnhanced | EnemyFiles::kExtra;
+
+Error write_enemies(Writer& w, const std::optional<EnemyFiles>& e) {
+  w.u8(e ? 1 : 0);
+  if (!e) return Error::none;
+  if ((e->bits & ~kEnemyBits) != 0) return Error::bad_value;
+  w.bytes(e->built.data(), e->built.size());
+  w.bytes(e->extra.data(), e->extra.size());
+  w.u8(e->bits);
+  return Error::none;
+}
+
+Error read_enemies(Reader& r, std::optional<EnemyFiles>& out) {
+  out.reset();
+  std::uint8_t has = 0;
+  COOP_READ(r.u8(has));
+  if (has > 1) return Error::bad_value;
+  if (has == 0) return Error::none;
+  EnemyFiles& e = out.emplace();
+  for (EnemyFiles::Digest* digest : {&e.built, &e.extra}) {
+    std::span<const std::uint8_t> bytes;
+    COOP_READ(r.take(digest->size(), bytes));
+    std::copy(bytes.begin(), bytes.end(), digest->begin());
+  }
+  COOP_READ(r.u8(e.bits));
+  return (e.bits & ~kEnemyBits) == 0 ? Error::none : Error::bad_value;
+}
+
 Error encode_body(const Hello& m, Writer& w) {
   COOP_TRY(check_string(m.build_id, kMaxBuildIdChars));
   COOP_TRY(check_string(m.game_build_id, kMaxGameBuildIdChars));
@@ -270,6 +299,7 @@ Error encode_body(const Hello& m, Writer& w) {
   w.str(m.nickname);
   COOP_TRY(check_seeds(m.seeds, /*hashed=*/true));
   write_seeds(w, m.seeds);
+  COOP_TRY(write_enemies(w, m.enemies));
   if (m.key_share) w.bytes(m.key_share->data(), m.key_share->size());
   if (m.previous_number) {
     if (!valid_player(*m.previous_number)) return Error::bad_value;
@@ -317,12 +347,12 @@ Error check_mod_setting_values(const std::vector<ModSetting>& settings) {
   return Error::none;
 }
 
-// REFUSED: u8 reason; with wrong_world (and only then) the host's world: u8 mismatch (1 to 3), str host name, str host
+// REFUSED: u8 reason; with wrong_world (and only then) the host's world: u8 mismatch (1 to 4), str host name, str host
 // release, the host's seeds (as HELLO's, hashes may be zero), u8 count and per randomizer setting str mod id, str key,
-// str value.
+// str value; then the host's enemy files (as HELLO's).
 Error check_join_world(const JoinWorld& w) {
   const auto mismatch = static_cast<std::uint8_t>(w.mismatch);
-  if (mismatch < 1 || mismatch > 3) return Error::bad_value;
+  if (mismatch < 1 || mismatch > 4) return Error::bad_value;
   COOP_TRY(check_string(w.host_name, kMaxNicknameChars));
   if (w.host_name.empty()) return Error::bad_value;
   COOP_TRY(check_string(w.host_release, kMaxBuildIdChars));
@@ -346,6 +376,7 @@ Error encode_body(const Refused& m, Writer& w) {
       w.str(s.key);
       w.str(s.value);
     }
+    COOP_TRY(write_enemies(w, m.world->host_enemies));
   }
   return Error::none;
 }
@@ -1872,6 +1903,7 @@ Error decode_body(Reader& r, Hello& m) {
   COOP_TRY(r.str(m.nickname, kMaxNicknameChars));
   if (m.nickname.empty()) return Error::bad_value;
   COOP_TRY(read_seeds(r, m.seeds, /*hashed=*/true));
+  COOP_TRY(read_enemies(r, m.enemies));
   // Nothing more, the key share, the previous number (protocol 10), or both
   // in that order; anything else is trailing bytes.
   if (r.left() == kKeyShareBytes || r.left() == kKeyShareBytes + 1) {
@@ -1931,6 +1963,7 @@ Error decode_body(Reader& r, Refused& m) {
     COOP_TRY(r.str(s.key, kMaxModSettingKeyChars));
     COOP_TRY(r.str(s.value, kMaxModSettingValueChars));
   }
+  COOP_TRY(read_enemies(r, w.host_enemies));
   return check_join_world(w);
 }
 
@@ -3775,6 +3808,36 @@ Error decode_body(Reader& r, StoryEnd& m) {
   COOP_READ(r.u32(m.name));
   COOP_READ(r.u8(m.bits));
   return check_story_end(m);
+}
+
+// STORY_RUNS: u8 player, scene, name, 3 x f32 place, u8 bits.
+Error check_story_runs(const StoryRuns& m) {
+  if (!valid_player_or_self(m.player_number) || m.scene.empty() || m.name.empty() || !all_finite(m.place) ||
+      (m.bits & ~story_runs::running) != 0) {
+    return Error::bad_value;
+  }
+  COOP_TRY(check_string(m.scene, kMaxSceneChars));
+  return check_string(m.name, kMaxEventNameChars);
+}
+
+Error encode_body(const StoryRuns& m, Writer& w) {
+  COOP_TRY(check_story_runs(m));
+  w.u8(m.player_number);
+  w.str(m.scene);
+  w.str(m.name);
+  for (const float f : m.place) w.f32(f);
+  w.u8(m.bits);
+  return Error::none;
+}
+
+Error decode_body(Reader& r, StoryRuns& m) {
+  m = StoryRuns{};
+  COOP_READ(r.u8(m.player_number));
+  COOP_TRY(r.str(m.scene, kMaxSceneChars));
+  COOP_TRY(r.str(m.name, kMaxEventNameChars));
+  for (float& f : m.place) COOP_READ(r.f32(f));
+  COOP_READ(r.u8(m.bits));
+  return check_story_runs(m);
 }
 
 // SWITCH_STATE: u8 player, scene, name, 3 x f32 place, u32 plug, u8 on.
@@ -5993,7 +6056,7 @@ MessageType type_of(const Message& message) {
       MessageType::possess_state, MessageType::round_state, MessageType::side_set,
       MessageType::hv_score,
       MessageType::ocarina_bend,
-      MessageType::story_end, MessageType::whisper,
+      MessageType::story_end, MessageType::story_runs, MessageType::whisper,
       MessageType::flag_digest, MessageType::flag_digest_ask,
       MessageType::pickup_share, MessageType::flag_load,
       MessageType::flag_delta, MessageType::flag_delta_ack,
@@ -6149,6 +6212,7 @@ std::string type_name(std::uint16_t type) {
     case MessageType::flag_digest_ask: return "FLAG_DIGEST_ASK";
     case MessageType::player_name: return "PLAYER_NAME";
     case MessageType::story_end: return "STORY_END";
+    case MessageType::story_runs: return "STORY_RUNS";
     case MessageType::whisper: return "WHISPER";
     case MessageType::event_ring: return "EVENT_RING";
     case MessageType::peer_offer: return "PEER_OFFER";
@@ -6287,6 +6351,7 @@ bool allowed_on_channel(MessageType type, std::uint8_t channel) {
     case MessageType::dungeon_event:
     case MessageType::door_play:
     case MessageType::story_end:
+    case MessageType::story_runs:
     case MessageType::save_ask:
     case MessageType::save_part:
     case MessageType::save_offer:
@@ -6507,6 +6572,7 @@ bool may_send(Sender from, MessageType type) {
     case MessageType::dungeon_event:
     case MessageType::door_play:
     case MessageType::story_end:
+    case MessageType::story_runs:
     case MessageType::save_ask:
     case MessageType::save_part:
     case MessageType::save_offer:
@@ -6584,6 +6650,7 @@ auto* player_field(M& message) {
                       std::is_same_v<T, SavePart> || std::is_same_v<T, PlayerLife> ||
                       std::is_same_v<T, PvpHit> || std::is_same_v<T, PvpHurt> ||
                       std::is_same_v<T, DungeonEvent> || std::is_same_v<T, SwitchState> || std::is_same_v<T, StoryEnd> ||
+                      std::is_same_v<T, StoryRuns> ||
                       std::is_same_v<T, DoorPlay> ||
                       std::is_same_v<T, PlayerRide> || std::is_same_v<T, NaviSample> || std::is_same_v<T, NaviState> || std::is_same_v<T, MirrorBody> ||
                       std::is_same_v<T, PlayerInput> ||
@@ -6780,6 +6847,7 @@ Error decode(std::span<const std::uint8_t> bytes, Message& out) {
     case MessageType::dungeon_event: return decode_as<DungeonEvent>(body, out);
     case MessageType::door_play: return decode_as<DoorPlay>(body, out);
     case MessageType::story_end: return decode_as<StoryEnd>(body, out);
+    case MessageType::story_runs: return decode_as<StoryRuns>(body, out);
     case MessageType::switch_state: return decode_as<SwitchState>(body, out);
     case MessageType::platform_clock: return decode_as<PlatformClock>(body, out);
     case MessageType::platform_counter: return decode_as<PlatformCounter>(body, out);

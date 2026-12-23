@@ -3596,7 +3596,7 @@ TEST_CASE("design-trial-six-merge-0153: the host's feature value is in the sessi
     w.Frames(5);
     REQUIRE(value());
     CHECK(*value() == CoopRogueWire::Pack(CoopRogueModule::g_run.Now(0).run_id, g_feature_body));
-    // 0.15.2's trial_me: 8 bytes, version 1. On its way (and waiting in the arena, where it says so too): no props.
+    // 0.15.1's trial_me: 8 bytes, version 1. On its way (and waiting in the arena, where it says so too): no props.
     Peer& old = w.AddPeer("old");
     old.SetValue("trial_me", {1, static_cast<std::uint8_t>(CoopRogue::Phase::travelling), 0, 0, 0, 0, 0, 0});
     w.Frames(60);
