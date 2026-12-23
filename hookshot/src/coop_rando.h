@@ -267,8 +267,15 @@ bool SeedTokensOffSkulltulas(std::string_view seed_file_text);
 // location name -> item name), or none when the location is not listed (it keeps its vanilla item) or the file has
 // no placements. lichii/hook/coop_story.h GiftShuffled (row 237): Saria's gift and the moat's ocarina.
 std::optional<std::string> SeedPlacement(std::string_view seed_file_text, std::string_view location);
+// The folder of extra enemy files beside an OOTRR program (extra-behaviors; the kit puts enemies/extra there when its
+// OOTRR knows the option), empty when there is none or it holds no enemy file (a .json that is not one of the builder's
+// two own names). There: every seed build with that program takes it (kit-paths.ps1 Get-KitExtraBehaviors, lib.sh
+// kit_extra_behaviors: one rule).
+std::filesystem::path ExtraBehaviors(const std::filesystem::path& ootrr);
+// extra: ExtraBehaviors of the program that builds; empty = no such arguments.
 std::vector<std::string> BuildArgs(const std::filesystem::path& seed_file, const std::filesystem::path& game_folder,
-                                   const std::filesystem::path& mods_root, const std::string& folder);
+                                   const std::filesystem::path& mods_root, const std::string& folder,
+                                   const std::filesystem::path& extra = {});
 // The game uses one resource size table, the one of the mod that wins (the seed), so the seed's must hold every
 // other mod's entries. OOTRR 0.5.0 merges those only from mods/<name>/romfs, and the puppet pack is deeper
 // (mods/contents/<title>/coop-puppet): without its entries the game aborts while it loads; 0.6.0 reads deeper

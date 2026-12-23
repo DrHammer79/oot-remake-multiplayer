@@ -167,6 +167,7 @@
 #include "coop_ride.h"
 #include "coop_ride_start.h"
 #include "coop_enemy_base.h"  // design-enhanced-enemies-shared 5
+#include "coop_enemy_set.h"   // design-enhanced-enemies-squadala-side-0153
 #include "coop_enemy_forms.h"
 #include "coop_enemy_forms_game.h"
 #include "coop_rogue_effects_game.h"
@@ -905,6 +906,11 @@ public:
         // design-enhanced-enemies-shared 5: a seed's custom enemies by their bases (the kit's start lists them).
         if (const std::size_t bases = CoopEnemyBase::Load(EnvString(CoopEnemyBase::kEnv)); bases != 0) {
             LOG_INFO(Core, "coop: enemies: {} custom enemies known by their base", bases);
+        }
+        // design-enhanced-enemies-squadala-side-0153: the enemy files this game plays with and their cloned shots (said
+        // again only when the file changed since the module read it).
+        if (CoopEnemySet::Load(EnvString(CoopEnemySet::kEnv))) {
+            for (const std::string& line : CoopEnemySet::Lines()) LOG_INFO(Core, "coop: enemies: {}", line);
         }
         one_time_.reset();
         heart_check_.Arm();  // rows 514/515: the host's save in the game now is checked too (host only, below)
