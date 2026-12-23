@@ -6635,7 +6635,7 @@ TEST_CASE("options: trial_kit is written, read and left out for the Starter kit"
     CHECK(CoopTitleMenu::Options::Read(coop, options, false).trial_kit == "sticks");
     o.trial_kit.clear();
     o.Write(coop, options);
-    CHECK(options.find("trial_kit") == std::string::npos);
+    CHECK_FALSE(CoopTitleMenu::IniGet(options, "trial_kit").has_value());   // (its line stands as a comment)
     // a word this version does not know (a newer one's kit): the Starter kit, and the line stays as it is
     const auto newer = CoopTitleMenu::Options::Read("", "trial_kit = moon\n", false);
     CHECK(newer.trial_kit == "moon");

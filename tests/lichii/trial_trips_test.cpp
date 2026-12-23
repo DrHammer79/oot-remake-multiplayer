@@ -808,6 +808,8 @@ TEST_CASE("design-trial-hero-kits-0153: solo: the run file holds the kit picked,
     REQUIRE(w.Until([&] { return World::InArena(); }));
     CHECK(MagicOf(g) == 0);
     CHECK(CoopRogueModule::MeNow().kit == 0);
+    CoopRogueModule::MenuEnd();
+    REQUIRE(w.Until([&] { return w.Home(); }));
 }
 
 TEST_CASE("trial trips: the objects' side sees in_arena only once our trip is in, not during the run file's load") {
