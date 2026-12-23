@@ -11,7 +11,10 @@
 
 #include <array>
 #include <atomic>
+#include <mutex>
 #include <string>
+#include <utility>
+#include <vector>
 
 #include "common/logging.h"
 #include "coop_boss_native.h"
@@ -41,6 +44,9 @@ struct SeatsGlue {
     std::array<bool, kMostSeats> holding_said{};
     bool bodies = false;                                 // the Crawl was given a seat list (named up until let go)
     std::atomic<bool> adult{false};                      // the seats' age, last in a run (their stand-up after it)
+    // SeatsUp, read off this thread.
+    std::mutex up_mutex;
+    std::vector<Vec3> up;
 };
 
 SeatsGlue& TheSeatsGlue() {
@@ -96,6 +102,11 @@ SeatRead ReadSeat(std::uint64_t actor) {
     return s;
 }
 
+void SetSeatsUp(SeatsGlue& g, std::vector<Vec3> up) {
+    std::lock_guard lock(g.up_mutex);
+    g.up = std::move(up);
+}
+
 void Drop(SeatsGlue& g, int seat, const char* why) {
     const std::size_t i = Index(seat);
     g.life[i].store(0, std::memory_order_release);
@@ -131,7 +142,7 @@ SeatsOut SeatsFrame(const SeatsFrameIn& in) {
         any = any || kept[Index(k)] != nullptr;
     }
     if (!any) {
-        g.any.store(false, std::memory_order_release);
+        if (g.any.exchange(false, std::memory_order_acq_rel)) SetSeatsUp(g, {});
         if (g.bodies) {
             // The run is over (or the seats left play): a seat still in play may still lie with our keys in its living
             // Player's components (shield, unseen, the held pose). It is named up until the Crawl has let all go, then
@@ -236,6 +247,7 @@ SeatsOut SeatsFrame(const SeatsFrameIn& in) {
     // word, no pad hook): a hold on a seat goes into that Seat's Machine, on player 1 into player 1's (first_holds),
     // never a message. Then its body (S2 (3)) and what player 1's screen names.
     std::vector<Body::Crawl::SeatBody> bodies;
+    std::vector<Vec3> up;
     for (std::size_t m = 0; m < live.size(); m++) {
         const int k = live[m].seat;
         const std::size_t i = Index(k);
@@ -243,6 +255,7 @@ SeatsOut SeatsFrame(const SeatsFrameIn& in) {
         const std::uint8_t number = members[m + 1].number;
         const State state = outs[m].out.state;
         const bool able = in.run && state == State::up && read.life.has_value() && read.position.has_value();
+        if (able) up.push_back(*read.position);
         const bool button = (CoopLocalGame::HeldButtons(k) & pad::revive) != 0;
         // design S3 (3): and the session's downed players in reach (another PC's), by the wire.
         std::vector<Fallen> fallen = LocalFallen(members, number, in.scene);
@@ -278,6 +291,7 @@ SeatsOut SeatsFrame(const SeatsFrameIn& in) {
         result.seats.push_back(
             {number, now_seat.name, state, outs[m].out.reviver, outs[m].out.progress, outs[m].out.left_us});
     }
+    SetSeatsUp(g, std::move(up));
     Body::TheCrawl().WantSeats(bodies);
     g.bodies = true;
     result.team = LocalTeam(members, members.front().number, in.scene);
@@ -316,10 +330,11 @@ std::int32_t SeatLifeStep(std::uint64_t component, std::int32_t life, std::int32
     return sum;
 }
 
-State SeatState(int seat) {
-    if (seat < 1 || seat > kMostSeats) return State::up;
-    const SeatsGlue& g = TheSeatsGlue();
-    return g.on[Index(seat)] ? g.said[Index(seat)] : State::up;
+std::vector<Vec3> SeatsUp() {
+    SeatsGlue& g = TheSeatsGlue();
+    if (!g.any.load(std::memory_order_acquire)) return {};
+    std::lock_guard lock(g.up_mutex);
+    return g.up;
 }
 
 int SeatOfBsa(std::uint64_t bsa) {
