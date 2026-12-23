@@ -237,7 +237,11 @@ struct Actions {
     // fix-boss-end-hold-0144: the boss-asked settings (CoopBossWatch::kAskScenes: its Die, or Appear) of a fight whose
     // death (or intro) another game started and our game has not played yet, while we are in its area: the glue lets
     // them through the boss ask gate (CoopBossAsk::Book::Allow), so our copy's own ask ends it here at once.
+    // fix-gohma-one-starter-0152: an Appear only outside the boss's own room (a stage): in her room it is her owner's.
     std::vector<std::string> let_ask;
+    // fix-gohma-one-starter-0152: our game started the door cutscene of this boss, which asks her own Appear after it
+    // (Gohma), and nobody leads it with a lower number: she is claimed for our game until it is over.
+    std::optional<std::uint8_t> claim;
     // fix-twinrova-merge-0144 P1: set this sister's own merge flag (CoopBrainState::Table::ForceMerge): her own AI
     // then asks the merge through her own performer. P2: ask (event, body) through that body's performer
     // (the requester's WantByBody, not dropped as played).
@@ -392,7 +396,10 @@ public:
     Owed AppearOwed(std::uint8_t boss, bool event_running) const;
     // Every frame: whether `boss` is in her wait before the fight, as our walk reads her (CoopObjects::
     // LastBossPreBattle; nothing: an event's animation, or not read). Forgotten when our Link is out of her room.
-    void NoteWait(std::uint8_t boss, std::optional<bool> pre_battle);
+    // fix-gohma-one-starter-0152: `own_event`: our copy runs its own because of our event (the door's cutscene walks
+    // it: 'Walk_Start'). "Not in her wait" then, or within kOwnEventStaleUs after it, says nothing of her fight.
+    void NoteWait(std::uint8_t boss, std::optional<bool> pre_battle, bool own_event = false, std::uint64_t now_us = 0);
+    static constexpr std::uint64_t kOwnEventStaleUs = 1'000'000;  // (put back into its owner's state, and read again)
     // design-unstuck-row-0143: the boss room of a fight in its intro or fight phase (ours or a partner's) whose room is
     // in that scene, or null. Present thread.
     const CoopBoss::Room* FightRoomIn(std::string_view scene) const;
@@ -501,6 +508,7 @@ private:
     void WaitForCopy(std::uint8_t b, const Local& local, std::uint64_t now_us, Actions& out);
     void WaitForOwnAsk(std::uint8_t b, const Local& local, std::uint64_t now_us, Actions& out);
     void LetAsk(std::uint8_t b, const Local& local, Actions& out) const;
+    std::optional<std::uint8_t> StarterClaim(const Local& local) const;
     bool Here(std::uint8_t b, const Local& local) const;
     std::int32_t Base(const Local& local) const;
     void Say(Actions& out, std::uint8_t b, coop::protocol::BossSceneKind kind, const Local& local,
@@ -570,6 +578,7 @@ private:
     void Settle(std::uint8_t b, const Local& local, Actions& out);
     std::array<std::uint32_t, kBossCount> in_{};    // bit: player number (0: our own Link)
     std::array<std::optional<bool>, kBossCount> wait_{};  // NoteWait's last reading in this visit
+    std::array<std::uint64_t, kBossCount> own_event_at_{};  // NoteWait's own_event, last
     std::array<std::uint32_t, kBossCount> near_{};  // ... said in_room only
     // A dropped connection (PLAYER_LEFT timed_out): they may be back within the server's seat hold, still in the room,
     // so they stay in (near_) that long unless their place says otherwise. 0: not dropped. Index: player number.
@@ -586,6 +595,7 @@ private:
     bool door_entry_ = false;
     bool room_ask_ = false;
     std::string door_starter_ = "link";
+    bool ours_now_ = false;  // fix-gohma-one-starter-0152: the boss here is ours (this tick's Local::boss_ours)
     bool holds_on_ = true;  // build-boss-rally-pd: off for the session once a held ask was not taken
     std::uint32_t last_hold_ = 0;
     std::array<std::array<std::uint64_t, 2>, kBossCount> played_at_{};  // C4: when our game's intro / death ended  // ... and the asks the last Tick held (a refused ask of one of them is ours to start)

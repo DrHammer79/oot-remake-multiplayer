@@ -1563,18 +1563,45 @@ TEST_CASE("boss: not ready after the door's cutscene alone while her own Appear 
     CHECK_FALSE(due(r, std::nullopt));         // her owner's Appear on our copy (an event's animation)
     CHECK_FALSE(r.TakeFoughtNews());
     CHECK(r.Step(0, true, std::nullopt, false, false, false));  // ours was taken
-    // No Appear ever came here, yet she fights: ready all the same, and it stays.
+    // fix-gohma-one-starter-0152: out of her wait says nothing before her Appear: the door's cutscene walks her too.
     CoopBoss::Readiness walked;
     CHECK_FALSE(due(walked, true));
-    CHECK(due(walked, false));
-    CHECK(due(walked, true));
+    CHECK_FALSE(due(walked, false));
+    CHECK_FALSE(walked.TakeFoughtNews());
+    // No Appear ever came here, yet she lost life: her fight is on, and it stays.
     CoopBoss::Readiness hurt;
     CHECK_FALSE(due(hurt, true));
     CHECK(due(hurt, std::nullopt, true));
-    // Never seen in that wait (not read yet, a boss met in its fight): the flag decides, as before.
+    CHECK(due(hurt, true));
+    // Never seen in that wait: the same.
     CoopBoss::Readiness unseen;
-    CHECK(due(unseen, std::nullopt));
-    CHECK(due(unseen, false));
+    CHECK_FALSE(due(unseen, std::nullopt));
+    CHECK_FALSE(due(unseen, false));
+}
+
+TEST_CASE("boss: her door cutscene's own moves make no game ready (fix-gohma-one-starter-0152)") {
+    const auto due = [](CoopBoss::Readiness& r, std::optional<bool> pre_battle, bool in_intro = false) {
+        return r.Step(0, true, pre_battle, in_intro, false, true);
+    };
+    // gohma-548b-try1 A: our copy ran its own in our skipped cutscene ('Sleep', 'Walk_Start', 'Wait', 'Walk_Start').
+    CoopBoss::Readiness first;
+    CHECK_FALSE(due(first, true));
+    CHECK_FALSE(due(first, false, true));
+    CHECK_FALSE(due(first, false));
+    CHECK_FALSE(due(first, false));
+    CHECK_FALSE(due(first, true));  // put back into her owner's wait
+    // (gohma-548b-try3 B: the same with player 1 first.)
+    // gohma-548b-try2 B: our cutscene ended in her wait, then our copy showed her owner's 'Walk_Start'.
+    CoopBoss::Readiness second;
+    CHECK_FALSE(due(second, true, true));
+    CHECK_FALSE(due(second, true));
+    CHECK_FALSE(due(second, false));
+    // Her Appear taken here: as before, ready once she is out of her wait.
+    CHECK(second.Step(0, true, false, false, false, false));
+    // A boss that asks no Appear of its own: unchanged.
+    CoopBoss::Readiness other;
+    CHECK_FALSE(other.Step(3, false, true, false, false, false));
+    CHECK(other.Step(3, false, false, false, false, false));
 }
 
 TEST_CASE("boss: our game is in the intro from its first event in the room to just after it (row 244)") {

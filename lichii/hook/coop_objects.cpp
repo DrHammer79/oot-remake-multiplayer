@@ -66,6 +66,7 @@
 #include "coop_hit_replay.h"
 #include "coop_presence_gates.h"
 #include "coop_digest.h"
+#include "coop_boss_ask.h"  // fix-gohma-one-starter-0152: TakeHeldAppears
 #include "coop_every.h"
 #include "coop_event_result.h"
 #include "coop_cheat_items.h"
@@ -242,6 +243,9 @@ void NoteHeldCopyStilled(u64 actor);  // rows 435/436 (CoopLiftPlayer::HeldCopyG
 // Boss bodies whose intro this game has not played (SetUnreadyBosses, below).
 std::mutex g_unready_mutex;
 std::vector<std::string> g_unready;
+std::vector<std::string> g_starter;  // SetStarterBosses, under the same lock
+std::uint64_t g_starter_at = 0;
+constexpr std::uint64_t kStarterFreshUs = 1'000'000;
 std::vector<std::string> g_dying;  // SetDyingBosses (same mutex)
 std::vector<std::string> g_dying_told;  // its `told`
 // bsc-watch: the newest walk's boss reads, not taken yet (TakeBossWatch).
@@ -4200,6 +4204,10 @@ public:
         {
             std::lock_guard lock(g_unready_mutex);
             sync_.SetUnready(g_unready);
+            const std::uint64_t starter_now = CoopEvery::NowUs();
+            sync_.SetStarter(starter_now >= g_starter_at && starter_now - g_starter_at < kStarterFreshUs
+                                 ? g_starter
+                                 : std::vector<std::string>{});
             sync_.SetTakesTurns(CoopBossNative::TheTable().TurnsOn());
             sync_.SetTakeoverPlace(CoopBossNative::TheTable().TakeoverWatchOn());  // design-boss-owner-model-0144 P1c
             sync_.SetMirrorBoss(CoopBossNative::TheTable().MirrorOn());  // design-150-darklink-mirror-0141
@@ -11532,6 +11540,10 @@ private:
         for (const u64 a : CoopBossNative::TheTable().TakeOwnFinds()) {
             sync_.NoteOwnFind(a, now_us);
         }
+        // fix-gohma-one-starter-0152: her Appear asked by our copy and held is the same find, for as long as it is asked.
+        for (const u64 a : CoopBossAsk::TheBook().TakeHeldAppears()) {
+            sync_.NoteOwnFind(a, now_us);
+        }
         // design-sync-smoothness-0152 P0: every copy place drawn this frame, for the "coop: smooth:" line.
         for (const PoseWrite& w : poses) {
             CoopSmoothStats::Instance().Draw(w.address, w.position, w.velocity, w.past_newest, w.starved, w.still,
@@ -13470,6 +13482,12 @@ std::optional<bool> LastBossOurs(std::span<const std::string_view> bodies) {
 void SetUnreadyBosses(std::vector<std::string> bodies) {
     std::lock_guard lock(g_unready_mutex);
     g_unready = std::move(bodies);
+}
+
+void SetStarterBosses(std::vector<std::string> bodies) {
+    std::lock_guard lock(g_unready_mutex);
+    g_starter = std::move(bodies);
+    g_starter_at = CoopEvery::NowUs();
 }
 
 std::optional<BossWatchWalk> TakeBossWatch() {
