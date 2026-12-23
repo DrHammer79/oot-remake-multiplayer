@@ -259,7 +259,8 @@ feeds them is MVP step 3.
    go through and the fairy shares the fight until it leaves the room **[game]**. With a living boss and no Hero in
    there (a fight broken off, or a save that makes the boss at once; `FightLeftOver`) the fairy is moved to a Hero.
    Ganondorf has no room in the table: in `InsideGanonCastle` a Villain's game asks no intro of his until another game
-   has started his fight (`LoneHall`, `CoopBossScenes::HallFight`); no send-back there **[game]**.
+   has started his fight (`LoneHall`, `CoopBossScenes::HallFight`); no send-back there **[game]**. A Villain who joins or reloads
+   during that fight does not hear that it is on, so his game asks no intro for the rest of it.
    Jabu-Jabu's door makes Barinade by its own event: with a Hero past it and until our game has made him, that door
    holds, as for the other co-op moves (`CoopBoss::MayMoveIn`), and a fairy that was already inside is put out in front
    of it (`PutOut`) **[game]**. It is the one door a
