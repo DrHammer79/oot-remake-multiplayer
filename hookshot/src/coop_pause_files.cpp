@@ -17,6 +17,7 @@
 
 #include "coop_gold_mode.h"
 #include "coop_race_mode.h"
+#include "coop_rogue_feats.h"
 #include "coop_hv_mode.h"
 #include "coop_pause_world_mode.h"
 #include "coop_switch_stand_mode.h"
@@ -273,6 +274,7 @@ CoopTitleMenu::Options ReadOptions() {
     // Row 63: the next Host's Gold Skulltula mode (a Host.bat start too: this is read at the module's start).
     CoopGoldMode::SetChoice(o.gold_own ? CoopGoldMode::Mode::own : CoopGoldMode::Mode::shared);
     CoopRaceMode::SetChoice(o.race);   // (race mode, the same way)
+    CoopRogueFeats::SetAllOpen(o.trial_feats_all);   // (our own Trial feats' rewards, a guest's too)
     CoopSwitchStandMode::SetChoice(o.floor_switches);   // (shared floor switches too)
     CoopPickupShare::SetChoice(o.pickups_shared);       // (and item pickups, design-shared-pickups-0143)
     CoopPauseWorldMode::SetChoice(o.pause_world);       // (and the world runs in menus, row 299)

@@ -908,8 +908,9 @@ void Menu::TrialLines(std::vector<Line>& out) const {
                    "Ends the run: back to your story file as it was saved."});
 }
 
-// design-trial-feats-0153: every feat, its number or Done; read only, the same for everyone (each game its own).
-constexpr std::size_t kFeatRows = 6;   // (under Page: 7 rows)
+// design-trial-feats-0153: every feat, its number or Done, and what it gives; the switch over what they give. The same
+// for everyone, a guest too (each game its own).
+constexpr std::size_t kFeatRows = 5;   // (under Page and Feat rewards: 7 rows)
 
 int Menu::TrialFeatsPages() const {
     return std::max(1, static_cast<int>((session_.trial.feats.size() + kFeatRows - 1) / kFeatRows));
@@ -920,6 +921,9 @@ void Menu::TrialFeatsLines(std::vector<Line>& out) const {
     const int page = std::clamp(trial_feats_page_, 0, TrialFeatsPages() - 1);
     out.push_back({Choice("Page", std::to_string(page + 1) + "/" + std::to_string(TrialFeatsPages())),
                    Act::kTrialFeatsPage, "Left and Right (or A) turn the page of feats."});
+    out.push_back({Choice("Feat rewards", options_.trial_feats_all ? "All open" : "Earned"), Act::kTrialFeatRewards,
+                   "Yours alone. Earned: a feat gives its reward once it is done. All open: you have every reward now, "
+                   "and the feats still count."});
     const std::size_t from = static_cast<std::size_t>(page) * kFeatRows;
     for (std::size_t i = from; i < feats.size() && i < from + kFeatRows; ++i) {
         const auto at = CoopRogueFeats::IndexOf(feats[i].id);
@@ -929,7 +933,8 @@ void Menu::TrialFeatsLines(std::vector<Line>& out) const {
                                                      : std::to_string(feats[i].have) + " / " + std::to_string(feat.need)));
         r.own_value = !feats[i].done;   // (a number, never looked up)
         if (feats[i].done) r.tint = CoopMenuTint::kGold;
-        Line line{r, Act::kNone, feat.help};
+        const std::string gives(CoopRogueFeats::GivesText(feat));
+        Line line{r, Act::kNone, std::string(feat.help) + " Gives: " + (gives.empty() ? "a mark on this list." : gives)};
         line.read = true;
         out.push_back(line);
     }
@@ -1659,6 +1664,9 @@ std::vector<Menu::Line> Menu::Lines() const {
         out.push_back({Toggle("Name tags", options_.name_tags), Act::kNameTags,
                        "The other players' names over their heads. Off: you see no name tags; nothing changes for "
                        "the others."});
+        out.push_back({Choice("Party health", options_.party_bar ? "Bar" : "Hearts"), Act::kPartyHealth,
+                       "The other players' health at the left of the screen: rows of hearts, or one small bar each. "
+                       "Your own hearts stay as they are."});
         if (!models_.empty()) {   // (design-custom-models-0145 phase 2)
             out.push_back({Toggle("Show others' custom models", options_.others_models), Act::kOthersModels,
                            "Other players in a custom model you have installed too show as that model. Off: they "
@@ -2367,6 +2375,10 @@ void Menu::Move(int step) {
 void Menu::Show(const CoopTitleMenu::Options& options) {
     options_ = options;
     shown_ = options;
+    if (!in_force_read_) {
+        in_force_ = options;
+        in_force_read_ = true;
+    }
     typing_ = false;
     typing_act_ = Act::kNone;
     typing_fresh_ = false;
@@ -3308,6 +3320,7 @@ void Menu::Decide(Act act) {
     case Act::kTrialKit: Change(act, 1); break;
     case Act::kTrialArena: Change(act, 1); break;   // (design-rogue-field-arena F1: A turns it as Right does)
     case Act::kTrialInfo: break;   // (read only)
+    case Act::kTrialFeatRewards: Change(act, 0); break;
     case Act::kTrialAgain:   // (design-rogue-core P1c: at the result, host/solo)
         if (session_.trial.state == 5 && !Guest()) request_ = Request{Request::Kind::kTrialAgain, {}};
         break;
@@ -3583,6 +3596,7 @@ void Menu::Decide(Act act) {
     case Act::kMapPlayers:
     case Act::kMapNames:
     case Act::kNameTags:
+    case Act::kPartyHealth:
     case Act::kOthersModels:
     case Act::kModel:
     case Act::kEnemyHearts:
@@ -3744,6 +3758,13 @@ void Menu::Change(Act act, int step) {
                          HvSetupPages();
         Clamp();
         break;
+    case Act::kTrialFeatRewards: {
+        const bool want = step > 0 ? true : step < 0 ? false : !options_.trial_feats_all;
+        if (want == options_.trial_feats_all) break;
+        options_.trial_feats_all = want;
+        request_ = Request{Request::Kind::kSave, {}};
+        break;
+    }
     case Act::kTrialFeatsPage:   // (round at both ends)
         trial_feats_page_ = (std::clamp(trial_feats_page_, 0, TrialFeatsPages() - 1) +
                              (step < 0 ? TrialFeatsPages() - 1 : 1)) % TrialFeatsPages();
@@ -3871,6 +3892,10 @@ void Menu::Change(Act act, int step) {
         break;
     case Act::kAutoRejoin:
         options_.auto_rejoin = step > 0 ? true : step < 0 ? false : !options_.auto_rejoin;
+        request_ = Request{Request::Kind::kSave, {}};
+        break;
+    case Act::kPartyHealth:   // (Hearts, Bar)
+        options_.party_bar = step > 0 ? true : step < 0 ? false : !options_.party_bar;
         request_ = Request{Request::Kind::kSave, {}};
         break;
     case Act::kEnemyHearts:
@@ -5141,7 +5166,7 @@ Page Menu::SettingsGroup(Act act) {
     case Act::kController: case Act::kKeyboard: case Act::kOpenCommands:
     case Act::kAimStick: case Act::kAimStick2: case Act::kAimStick3: case Act::kAimStick4:
         return Page::kSetControls;
-    case Act::kMapPlayers: case Act::kMapNames: case Act::kNameTags:
+    case Act::kMapPlayers: case Act::kMapNames: case Act::kNameTags: case Act::kPartyHealth:
         return Page::kSetMap;
     case Act::kOthersModels:
         return Page::kSetYou;

@@ -68,6 +68,7 @@
 #include "coop_rogue_director.h"
 #include "coop_rogue_effects_game.h"
 #include "coop_rogue_elite.h"
+#include "coop_rogue_feats.h"
 #include "coop_rogue_feats_game.h"
 #include "coop_rogue_kit.h"
 #include "coop_rogue_module.h"
@@ -761,6 +762,11 @@ TEST_CASE("design-trial-feats-0153: solo: a feat is said and written when it is 
     CHECK(TextOf(file).find("v2 a line of another version\n") == 0);
     CHECK(TextOf(file).find("feat1 1 5 20") != std::string::npos);   // (at once, not at the run's end)
     CHECK(TextOf(file).find("feat1 7 1 -") != std::string::npos);    // (wave 1 before the fall, never 5)
+    CHECK(CoopRogueFeats::Opened(1));   // (told to what asks for it, at once)
+    CHECK_FALSE(CoopRogueFeats::Opened(2));
+    const auto run_id = CoopRogueModule::RunNow()->info.run_id;
+    CHECK(CoopRogueFeatsGame::DoneIn(run_id) == std::vector<std::uint8_t>{1});   // (the result card's line)
+    CHECK(CoopRogueFeatsGame::DoneIn(run_id + 1).empty());
     CoopRogueModule::g_run.SetWave(6);
     w.Frames(20);
     CHECK(TextOf(file).find("feat1 2 6 -") == std::string::npos);
@@ -2601,4 +2607,28 @@ TEST_CASE("design-trial-six-merge-0153: the host's feature value is in the sessi
     CHECK(CoopRogueModule::MenuState().problem.empty());
     CHECK_FALSE(g.title);
     g_feature_body.clear();
+}
+
+TEST_CASE("design-trial-feats-0153: solo: the run's own kills by kind, its elites and its boss wave count") {
+    World w("coop_trial_trips_feat_kills");
+    Here here(w);
+    Game& g = w.game;
+    const fs::path file = g.own.parent_path() / "coop-trial-records.txt";
+    w.Frames(3);
+    CoopRogueModule::MenuStart();
+    REQUIRE(w.Until([&] { return World::Run() == RS::waves; }));
+    w.Frames(10);
+    const auto wave = static_cast<std::uint16_t>(CoopRogueModule::RunNow()->info.wave);
+    CoopRogueDirector::PostKill({0, false, wave, 1});   // (Stalchildren)
+    CoopRogueDirector::PostKill({0, true, wave, 1});
+    CoopRogueDirector::PostKill({static_cast<std::uint8_t>(CoopRogueWaves::kBossIndex0 + 1), false, wave, 1});
+    w.Frames(40);
+    CHECK(FeatNow(12).have == 2);
+    CHECK(FeatNow(14).have == 1);
+    CHECK(FeatNow(15).have == 1);
+    CHECK(FeatNow(5).have == 3);
+    CoopRogueModule::MenuEnd();
+    REQUIRE(w.Until([&] { return w.Home(); }));
+    CHECK(TextOf(file).find("feat1 12 2 -") != std::string::npos);
+    CHECK(TextOf(file).find("feat1 15 1 -") != std::string::npos);
 }

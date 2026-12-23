@@ -1697,6 +1697,7 @@ void RunFrame(State& s, std::uint64_t now) {
         for (const CoopRogueDirector::Kill& k : CoopRogueDirector::TakeKills()) {
             g_run.AddKill(k.xp);
             AddXpLocked(k.xp);
+            CoopRogueFeatsGame::CountKill(clock.run_id, k.kind, k.elite);   // (design-trial-feats-0153 phase 3)
             const CoopRogueWaves::KindRow* row = CoopRogueWaves::RowAt(k.kind);
             if (row != nullptr && row->tier == CoopRogueWaves::Tier::champion) {
                 g_champion_clock.ChampionDone(k.wave, clock.elapsed_ms);
@@ -1708,6 +1709,7 @@ void RunFrame(State& s, std::uint64_t now) {
                 // (B2: the wave's boss entries, a pair or two kinds, all fall before it goes on)
                 const unsigned of = k.wave == g_boss_of_wave ? g_boss_of : BossesOf(clock, k.wave);
                 g_champion_clock.ChampionDone(k.wave, clock.elapsed_ms, of);
+                CoopRogueFeatsGame::CountBoss(clock.run_id, k.wave, of);
                 Log("boss " + std::string(boss->kind.actor) + " of wave " + std::to_string(k.wave) + " down at " +
                     std::to_string(clock.elapsed_ms) + " ms (xp " + std::to_string(k.xp) + ")");
             }

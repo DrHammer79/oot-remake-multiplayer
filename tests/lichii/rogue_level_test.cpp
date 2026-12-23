@@ -948,3 +948,38 @@ TEST_CASE("rogue kits: the others hear what I took, never my kit's own rows") {
     lv::KitRows(now, 3, 5, false);
     CHECK(lv::Taken(was, now) == std::vector<std::pair<std::uint8_t, std::uint8_t>>{{ByArsenal("might").id, 1}});
 }
+
+TEST_CASE("design-trial-feats-0153: a row that names a feat is offered once the feat is open for me, a row I own goes on") {
+    std::vector<lv::Row> table(4);
+    for (std::size_t i = 0; i < table.size(); ++i) {
+        table[i].id = static_cast<std::uint8_t>(i + 1);
+        table[i].kind = lv::Kind::upgrade;
+        table[i].max_level = 5;
+        table[i].name = "Row";
+    }
+    table[3].feat = 3;
+    lv::Me me;
+    CHECK(lv::Weight(table[3], me, table) == 0);
+    CHECK(lv::Weight(table[0], me, table) > 0);
+    const auto offered = [&](const lv::Me& m) {
+        for (std::uint64_t seed = 1; seed < 200; ++seed) {
+            for (const lv::Offer& o : lv::Roll(seed, 1, 2, 0, m, table)) {
+                if (o.id == 4) return true;
+            }
+        }
+        return false;
+    };
+    CHECK_FALSE(offered(me));
+    std::vector<lv::Offer> offers;
+    CHECK(lv::ForceFirst(offers, 4, me, table) == "its feat is not done");
+    me.opened = 1u << 2;   // (another feat)
+    CHECK(lv::Weight(table[3], me, table) == 0);
+    me.opened = 1u << 3;
+    CHECK(lv::Weight(table[3], me, table) > 0);
+    CHECK(offered(me));
+    me.opened = ~std::uint32_t{0};   // (All open)
+    CHECK(lv::Weight(table[3], me, table) > 0);
+    me.opened = 0;
+    me.owned = {{std::uint8_t{4}, 1}};   // (taken, then the switch turned back)
+    CHECK(lv::Weight(table[3], me, table) > 0);
+}

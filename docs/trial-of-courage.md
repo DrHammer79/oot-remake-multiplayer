@@ -85,13 +85,19 @@ in a game from start to end. A report with your log helps (Report a problem).
 - The last row of the Trial of Courage page is **Feats**: goals of your own, each with how far you are ("6 / 10") or
   **Done**. It can be read on the title, in a run and as a guest.
 - The goals: reach wave 5, 10, 20 and 30; defeat 1000 and 5000 enemies; wave 10 without falling; wave 5 in three
-  arenas; party level 15 in a run; a pick at its top level; a combo.
+  arenas; party level 15 in a run; a pick at its top level; a combo; defeat 300 Stalchildren, 100 Wolfos and 50 elites;
+  beat 5 boss waves. The last four are counted by the host's game: they stand still in a run of a host on a version before
+  them.
 - A goal of one run needs the whole run: in the arena from wave 1 on. The enemies the party defeats while you are in the
   arena add up over all your runs, also when you joined late or left early.
-- A feat that is done says so once on the banner and stays done. For now it is a mark on the list: nothing is locked
-  behind it.
-- Each player's game keeps its own in `coop-trial-records.txt` (beside `coop-options.ini`), with the records. Nothing of
-  it is sent. Split-screen players share the PC's feats; "without falling" looks at the first player's Link.
+- A feat that is done says so once on the banner and on the run's result card, and stays done.
+- Two feats give you something in every run from the next one on: **Reach wave 10** one more reroll, **Defeat 1000
+  enemies** a bottled fairy at the start. The others are a mark on the list. Each row's help says what it gives. Nothing
+  you had before waits for a feat.
+- **Feat rewards** on the same page is your own switch: *Earned* (a feat gives its reward once it is done) or *All open*
+  (you have every reward without the feats; they still count). It is `trial_feat_rewards = all` in `coop-options.ini`.
+- Each player's game keeps its own in `coop-trial-records.txt` (beside `coop-options.ini`), with the records. Nobody
+  else sees it. Split-screen players share the PC's feats; "without falling" looks at the first player's Link.
 
 ## Turning it off
 

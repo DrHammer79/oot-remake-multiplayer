@@ -134,6 +134,8 @@ struct Options {
     bool ask_new_players = true;
     bool gold_own = false;         // gold_skulltulas = own (the host's: Gold Skulltulas not shared; no line: shared)
     bool race = false;             // race = on (the host's race mode, coop_race_mode.h; no line: off)
+    bool trial_feats_all = false;  // trial_feat_rewards = all (design-trial-feats-0153: our own Trial of Courage feats give
+                                   // what they give without being done, coop_rogue_feats.h; no line: earned)
     bool floor_switches = true;    // floor_switches = off (the host's: coop_switch_stand_mode.h; no line: on)
     bool pickups_shared = false;   // pickups = shared (the host's item pickup rule: coop_pickup_share.h; no line: not)
     bool pause_world = true;       // pause_world = off (the host's: coop_pause_world_mode.h; no line: on)
@@ -188,6 +190,7 @@ struct Options {
     // LICHII_COOP_OTHERS_MODELS (design-custom-models-0145 phase 2, "Show others' custom models"; 0: every other player as
     // without a model, ours still worn and sent; from the next start). On by default: it shows only files this PC has.
     bool others_models = true;
+    bool party_bar = false;        // LICHII_COOP_PARTY_BAR (1: the other players' health as a bar instead of hearts)
     bool enemy_hearts = false;     // LICHII_COOP_ENEMY_HEARTS (1: the Z-targeted enemy's hearts at the top middle of the
                                    // HUD, design-enemy-health-display; off by default)
     std::string relay = kDefaultRelay;   // relay (host and join rooms through it, Host.bat's too; kDefaultRelay without a
@@ -213,6 +216,15 @@ struct Options {
     // of them wrote since this menu read the file stays (a stale copy never writes over a newer value). coop_ini (this
     // game's own) as Write.
     void WriteChanges(const Options& base, std::string& coop_ini, std::string& options_ini) const;
+    // The settings a save puts in force at once, each only when it differs from `base` (WriteChanges' twin for the running
+    // game). A start option (LICHII_COOP_PARTY_BAR=1 with no line in coop-options.ini) is not in the menu's copy: a save
+    // of something else, or the one Host makes, must not put the menu's value over it.
+    struct Live {
+        bool voice = false, voice_mic = false, chat_key = false, map = false, name_tags = false, aim_stick = false,
+             enemy_hearts = false, party_bar = false, come_back = false;
+        bool operator==(const Live&) const = default;
+    };
+    Live LiveChanges(const Options& base) const;
     // The LICHII_COOP_* variables these settings stand for, as the kit's
     // launcher sets them from coop-options.ini (name, "" = not set), so they
     // count for this run when co-op has not started yet.

@@ -146,6 +146,7 @@ std::uint32_t Weight(const Row& row, const Me& me, std::span<const Row> table) {
     } else if (have >= row.max_level) {
         return 0;
     }
+    if (have == 0 && !me.Opens(row.feat)) return 0;   // (a row I took goes on, whatever the switch says since)
     // (it would arm but never be stored; a held_only row is given and leveled by what I hold, not by its stored row)
     if (have == 0 && me.rows_full && !row.held_only) return 0;
     if (have == 0 && row.kind == Kind::weapon && Used(me, table, Kind::weapon) >= me.weapon_slots) return 0;
@@ -200,6 +201,7 @@ std::string ForceFirst(std::vector<Offer>& offers, std::uint8_t id, const Me& me
     if (w == 0) {
         if ((row->ages & me.age) == 0) return "not for this age";
         const int have = me.Owned(id);
+        if (have == 0 && !me.Opens(row->feat)) return "its feat is not done";
         if (row->kind == Kind::grant ? (row->cap > 0 && have >= row->cap) : have >= row->max_level) {
             return row->held_only ? "held now (the roll offers it only while none is held)" : "at its most";
         }
@@ -264,6 +266,7 @@ struct Built {
             r.name = a.name;
             r.caption = a.caption;
             r.kit = a.kit;
+            r.feat = a.feat;
             if (a.kind == ar::Kind::item) {   // (item upgrades P1b: the item it acts on, its element)
                 static_assert(static_cast<int>(ar::Item::effect) < kMostItems, "coop_rogue_level: Me::items");
                 r.item = static_cast<std::uint8_t>(a.item);

@@ -251,6 +251,14 @@ struct Seen {
     std::uint64_t hash = 0;
 };
 
+// A pickup our game makes for our own player alone (a Trial of Courage supply, coop_rogue_prop_game.h). address: its
+// actor, 0 while the director still makes it (then: this name, near this place).
+struct LocalPickup {
+    std::uint64_t address = 0;
+    std::string name;
+    Vec3 position{};
+};
+
 // A copy for the spawn director to make. `release`: it is made and known;
 // the director lets go of its slot and leaves the actor alone.
 struct Create {
@@ -325,6 +333,10 @@ public:
     // design-copy-giveup-retry-0141 phase 2: our create keys (Create::key) the spawn director gave up (its
     // CreateState given_up), told before each Tick. Such a drop is away here (a ghost kept for its late actor).
     void SetGivenUp(std::set<std::uint64_t> keys) { given_up_ = std::move(keys); }
+    // fix-trial-prop-base-run-faults-0152, before each Tick: such an actor is no roll of our game: never told, its
+    // pickup neither.
+    void SetLocalPickups(std::vector<LocalPickup> pickups) { local_pickups_ = std::move(pickups); }
+    static constexpr float kLocalPickupM = 2.0f;  // one still being made, on the list before its maker knows it
 
     // For tests and logs.
     std::size_t Live() const;       // drops this game shows or is making
@@ -443,6 +455,7 @@ private:
     std::set<std::uint64_t> old_;  // on the list at the first walk of a scene
     // Our own rolls left alone while listed, never told: our player's own supply roll (row 168, phase 2).
     std::set<std::uint64_t> own_;
+    std::vector<LocalPickup> local_pickups_;
     // design-drop-owner-roll-0142 phase 2: our supply rolls for a thing another game rolls, waiting (kAdoptWaitUs)
     // for the roller's drop of the same kind for that source.
     struct Waiting {
@@ -524,5 +537,7 @@ void Frame(Core::System& system, coop::host::Session* session,
 void OnEvent(const coop::net::Event& event);
 // Present thread, after Frame: our own Link's pickups since the last call (Sync::TakePicked; design-shared-pickups-0143).
 std::vector<Sync::Picked> TakePicked();
+// Any thread, whenever they change (each walk that has any): the pickups made for our own player alone.
+void SetLocalPickups(std::vector<LocalPickup> pickups);
 
 } // namespace CoopDrops
