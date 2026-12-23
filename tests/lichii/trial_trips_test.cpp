@@ -737,7 +737,7 @@ TEST_CASE("design-trial-feats-0153: solo: a feat is said and written when it is 
     REQUIRE(w.Until([&] { return g.Said("Feat done: Reach wave 5."); }, 40));
     CHECK(TextOf(file).find("v2 a line of another version\n") == 0);
     CHECK(TextOf(file).find("feat1 1 5 20") != std::string::npos);   // (at once, not at the run's end)
-    CHECK(TextOf(file).find("feat1 7 ") == std::string::npos);
+    CHECK(TextOf(file).find("feat1 7 1 -") != std::string::npos);    // (wave 1 before the fall, never 5)
     CoopRogueModule::g_run.SetWave(6);
     w.Frames(20);
     CHECK(TextOf(file).find("feat1 2 6 -") == std::string::npos);
