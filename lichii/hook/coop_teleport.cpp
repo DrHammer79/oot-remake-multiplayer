@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <utility>
 
 #include "coop_boss.h"
@@ -892,6 +893,47 @@ void MapAsk::Want(std::string scene, std::string start, bool retry, std::uint64_
     busy_left_ = kBusyFrames;
     since_us_ = now_us;
     last_us_ = now_us;
+    form_ = AskForm::map_change;
+    pending_.clear();
+    pending_asked_ = false;
+    event_since_ = false;
+}
+
+void MapAsk::Refused(AskForm next, std::string pending) {
+    form_ = event_since_ || (next == AskForm::pending_event && pending.empty()) ? AskForm::map_change : next;
+    pending_ = form_ == AskForm::pending_event ? std::move(pending) : std::string{};
+}
+
+AskForm NextAskForm(const Refusal& refusal, const std::vector<std::string>& our_arrivals) {
+    if (!refusal.read || refusal.AllRefused()) return AskForm::map_change;
+    if (!refusal.pending.empty()) {
+        const bool ours = std::find(our_arrivals.begin(), our_arrivals.end(), refusal.pending) != our_arrivals.end();
+        return ours && !refusal.running ? AskForm::pending_event : AskForm::map_change;
+    }
+    return refusal.starter_gate ? AskForm::no_link : AskForm::map_change;
+}
+
+std::string RefusalText(const Refusal& refusal) {
+    if (!refusal.read) return {};
+    char flags[16];
+    std::snprintf(flags, sizeof flags, "%#x", refusal.flags);
+    std::string text;
+    const auto add = [&](const std::string& part) { text += (text.empty() ? "" : ", ") + part; };
+    if (refusal.AllRefused()) add("its event manager takes no event now");
+    if (refusal.running) add("an event runs");
+    if (!refusal.pending.empty()) add("its event manager waits for the event " + refusal.pending + ", which has not begun");
+    if (refusal.starter_gate) add("our Link's actor starts no event now");
+    if (text.empty()) text = "no gate of its event manager seen";
+    return text + " (manager flags " + flags + ")";
+}
+
+const char* AskFormText(AskForm form) {
+    switch (form) {
+    case AskForm::map_change: return "the same ask";
+    case AskForm::no_link: return "the map change with no starter";
+    case AskForm::pending_event: return "the event the game waits for";
+    }
+    return "?";
 }
 
 void MapAsk::Drop() {
@@ -906,7 +948,14 @@ void MapAsk::Fail(std::string why) {
 void MapAsk::Asked(std::uint64_t now_us) {
     if (phase_ != Phase::held) return;
     phase_ = Phase::asked;
-    ++asks_;
+    if (form_ == AskForm::pending_event && !pending_asked_) {
+        pending_asked_ = true;  // (the arrival the game waits for, not the map change: one a Want, not counted)
+    } else {
+        ++asks_;
+    }
+    form_ = AskForm::map_change;  // (the next form is the next refusal's)
+    pending_.clear();
+    event_since_ = false;
     last_us_ = now_us;
 }
 
@@ -945,6 +994,7 @@ MapAsk::Act MapAsk::Tick(const Local& local, bool game, std::uint64_t now_us) {
     }
     if (local.event) {
         last_us_ = now_us;   // (our event runs, or the game's: its end starts the wait)
+        event_since_ = true;
         return Act::none;
     }
     if (now_us - last_us_ < kAgainUs) return Act::none;
