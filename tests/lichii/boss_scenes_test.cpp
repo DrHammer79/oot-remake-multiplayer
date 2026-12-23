@@ -2873,6 +2873,11 @@ TEST_CASE("hv-spirit-all-doors: a lone Villain's intro asks are refused and star
     CHECK(CoopBossScenes::LoneAsk("InsideTheDekuTree_BossAppear", 1u));
     CHECK_FALSE(CoopBossScenes::LoneAsk("InsideTheDekuTree_BossArea_ShutIn", forest));
 
+    // Ganondorf's too (no room: his row's bit); his death and Ganon's intro never.
+    CHECK(CoopBossScenes::LoneAsk("Dm_InsideGanonCastle_BossIn", 1u << 8));
+    CHECK_FALSE(CoopBossScenes::LoneAsk("InsideGanonCastle_Dungeon_BossDie_1", 1u << 8));
+    CHECK_FALSE(CoopBossScenes::LoneAsk("Dm_FinalBattle_BossIn", 1u << 8));
+
     // The refused ask never reaches the Director, which would start the fight for the area with it.
     const auto starts = [](bool drop) {
         Director d;

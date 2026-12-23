@@ -579,6 +579,22 @@ TEST_CASE("hv spirit glue: alone in a boss room until a Hero is past its door (h
     CHECK(l.Step(true, forest, false, false));
     CHECK(l.Step(true, jabu, true, false));
 
+    // A Hero whose fight began with no intro: past the door for longer than that takes.
+    g::HeroStays h;
+    CHECK_FALSE(h.Step(forest, true, 1000));
+    CHECK_FALSE(h.Step(forest, true, 11'000));  // (his intro may still come)
+    CHECK_FALSE(h.Step(forest, false, 12'000));  // out again
+    CHECK_FALSE(h.Step(forest, true, 13'000));
+    CHECK(h.Step(forest, true, 25'100));
+    CHECK_FALSE(h.Step(jabu, true, 25'200));
+    CHECK_FALSE(h.Step(nullptr, true, 60'000));
+
+    // Ganondorf's hall: until another game started his fight.
+    CHECK(g::LoneHall(true, "InsideGanonCastle", false) == 1u << 8);
+    CHECK(g::LoneHall(true, "InsideGanonCastle", true) == 0u);
+    CHECK(g::LoneHall(false, "InsideGanonCastle", false) == 0u);
+    CHECK(g::LoneHall(true, "ForestTemple", false) == 0u);
+
     // Sent back to a Hero only from a boss of a fight broken off.
     const CoopBoss::Room& gohma = *CoopBoss::RoomByIndex(0);
     CHECK_FALSE(g::FightLeftOver(*forest, std::nullopt, false, std::nullopt, std::nullopt));

@@ -702,6 +702,7 @@ bool Glue::Scenes(Core::System& system, std::uint64_t main, const Local& local, 
         CoopObjects::SetDyingBosses({});
         CoopBossScenes::RefusedDeaths().store(0, std::memory_order_release);  // (no Director: nothing refused)
         CoopBossScenes::HeldAsks().store(0, std::memory_order_release);
+        CoopBossScenes::HallFight().store(false, std::memory_order_release);
         std::lock_guard lock(searched_mutex);
         searched.clear();  // nothing takes them: none applied late when the rules come on
         return false;
@@ -858,6 +859,11 @@ bool Glue::Scenes(Core::System& system, std::uint64_t main, const Local& local, 
     CoopBossScenes::RefusedDeaths().store(a.refuse_deaths, std::memory_order_release);
     // build-boss-rally-pd: our own boss intro / death asks held for the area's shared start (before any ask below).
     CoopBossScenes::HeldAsks().store(a.hold, std::memory_order_release);
+    // hv-spirit-all-doors: Ganondorf has no BOSS_ROOM to say that a Hero is at him.
+    const CoopBossScenes::Director::Phase hall = scenes.phase(8);
+    CoopBossScenes::HallFight().store(hall != CoopBossScenes::Director::Phase::none &&
+                                          hall != CoopBossScenes::Director::Phase::done,
+                                      std::memory_order_release);
     // Player report #105 (a black screen after Gohma's death): once her death has begun in any game, our copy is
     // no copy any more; its own game runs its death (the setting we ask it, its warp and its container).
     std::vector<std::string> dying;
@@ -2186,6 +2192,7 @@ void ForgetFights(bool guest) {
     g.scenes.Reset();
     CoopBossScenes::RefusedDeaths().store(0, std::memory_order_release);
     CoopBossScenes::HeldAsks().store(0, std::memory_order_release);
+    CoopBossScenes::HallFight().store(false, std::memory_order_release);
     g.readiness.Reset();
     g.max_life_cap.reset();
     CoopBossBeaten::TheRecord().Clear(guest);  // bosses beaten after that save are alive again (G2, as #52)

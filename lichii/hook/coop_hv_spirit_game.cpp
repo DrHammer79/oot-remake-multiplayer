@@ -356,6 +356,7 @@ struct Game {
     std::optional<std::uint64_t> held_line_ms;  // the last "boss door: held" line
     bool boss_alone = false;                    // alone with a boss of a fight broken off (said once)
     LoneRoom lone;                              // hv-spirit-all-doors
+    HeroStays stays;
     PutOut put_out;
     bool lone_said = false;
     int vertical = 0;              // fix-hv-spirit-415-0141: X held (1), B held (-1), neither (0)
@@ -475,6 +476,7 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<st
         g.side.reset();
         g.side_due = false;
         g.lone = {};
+        g.stays = {};
         g.put_out = {};
         CoopBossScenes::LoneRooms().store(0, std::memory_order_release);
         return;
@@ -546,8 +548,18 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<st
     const bool in_boss_room = boss_room != nullptr && position && InBossRoom(*boss_room, *position);
     const bool hero_past = boss_room != nullptr && s.bosses.HeroPastDoor(*boss_room, server_now_us, is_hero);
     if (!villain || (scene && position)) {  // (a load: as it was)
-        const bool lone = g.lone.Step(villain && session != nullptr, boss_room, in_boss_room, hero_past);
-        CoopBossScenes::LoneRooms().store(lone ? 1u << boss_room->index : 0u, std::memory_order_release);
+        const bool ours = villain && session != nullptr;
+        const bool placed = boss_room != nullptr &&
+                            std::any_of(heroes.begin(), heroes.end(), [&](const CoopDbno::Teammate& t) {
+                                return t.scene && t.position && proto::same_place(*t.scene, *scene) &&
+                                       HeroInBossRoom(*boss_room, *t.position);
+                            });
+        const bool stays = g.stays.Step(boss_room, placed, now);
+        const bool lone = g.lone.Step(ours, boss_room, in_boss_room, hero_past || stays);
+        const std::uint32_t hall =
+            LoneHall(ours && scene, scene ? std::string_view(*scene) : std::string_view{},
+                     CoopBossScenes::HallFight().load(std::memory_order_acquire));
+        CoopBossScenes::LoneRooms().store((lone ? 1u << boss_room->index : 0u) | hall, std::memory_order_release);
         const bool say = lone && in_boss_room;
         if (say && !g.lone_said) {
             Say("in the boss room of " + *scene + " before any Hero: our game asks no intro there");

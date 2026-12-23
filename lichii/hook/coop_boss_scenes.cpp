@@ -2041,6 +2041,11 @@ std::atomic<std::uint32_t>& LoneRooms() {
     return mask;
 }
 
+std::atomic<bool>& HallFight() {
+    static std::atomic<bool> on{false};
+    return on;
+}
+
 bool LoneAsk(std::string_view name, std::uint32_t rooms) {
     if (rooms == 0) {
         return false;
