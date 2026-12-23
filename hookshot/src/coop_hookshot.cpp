@@ -1051,7 +1051,8 @@ void LogBossShooter() {
         c.kept_sent == said.kept_sent && c.prepare_carried == said.prepare_carried && c.parked == said.parked &&
         c.orphan_kept == said.orphan_kept && c.orphan_taken == said.orphan_taken &&
         c.orphan_put_back == said.orphan_put_back && c.asked_again == said.asked_again &&
-        c.owner_put_back == said.owner_put_back && c.remade == said.remade && c.reclaimed == said.reclaimed) {
+        c.owner_put_back == said.owner_put_back && c.remade == said.remade && c.reclaimed == said.reclaimed &&
+        c.old_shot_ended == said.old_shot_ended) {
         return;
     }
     said_ms = now;
@@ -1065,12 +1066,12 @@ void LogBossShooter() {
                    "records our own AI held at a copy change: {} kept awake, {} taken by the owner's prepare, {} put "
                    "back; {} made from the owner's body, {} carried with it; prepares refused at first: {} asked "
                    "again, {} over meanwhile; records put back by the game itself: {} of ours sent, {} of a copy's "
-                   "prepared again, {} the owner freed unsaid",
+                   "prepared again, {} the owner freed unsaid; {} old shots still flying here ended for the owner's next",
              c.owner_kept, c.owner_refused, c.copy_skipped, c.copy_own_ran, c.made, c.refused, c.no_template,
              c.not_prepared, c.dropped, c.restarts, c.put_back, c.own_given, c.own_carried, c.own_shot, c.kept_given,
              c.own_put_back, c.kept_sent, c.open_made, c.prepare_carried, c.parked, c.orphan_kept, c.orphan_taken,
              c.orphan_put_back, c.body_made, c.body_carried, c.asked_again, c.prepare_over, c.owner_put_back, c.remade,
-             c.reclaimed);
+             c.reclaimed, c.old_shot_ended);
 }
 
 // Row 222: how many plugs of the action-verb wrap read as a name (the owner's variations), and how many did not.
