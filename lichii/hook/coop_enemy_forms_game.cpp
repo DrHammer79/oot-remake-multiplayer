@@ -400,6 +400,8 @@ bool SwitchOnNow() {
 std::atomic<bool> g_event{false};
 // fix-form-held-pack-0141: a swap was refused with NoStart::pack_held since the module last took it (TakeHeldRefusal).
 std::atomic<bool> g_held_refusal{false};
+// fix-form-refused-pick-silent-0153: why the player's last pick or press was refused, any other reason (TakeRefusal).
+std::atomic<ef::NoStart> g_refusal{ef::NoStart::none};
 // The frame to the caller (design-form-move P1 (3) M3): the pause menu (or another menu over play) shows.
 std::atomic<bool> g_menu{false};
 
@@ -3841,53 +3843,6 @@ void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, boo
     if (s.press_hit.exchange(false, std::memory_order_acq_rel)) {
         s.press_held_until.store(now_ms + ef::kPossessNoLeaveMs, std::memory_order_release);
     }
-    bool player_pick = false;  // (design-form-keep-over-load-0143: any pick drops an owed kind)
-    {
-        // The strip's pick: Link ends the form; a kind is chosen (ChooseKind) and started, after the current form
-        // ended when one is on (the next frame, f.restart).
-        std::optional<ui::Entry> pick;
-        {
-            std::lock_guard lock(s.pad_mutex);
-            pick.swap(s.pick);
-        }
-        player_pick = pick.has_value();
-        // design-fix-496 F3 (row 497): no pick while the form is dying (life 0, its death playing) or while Link's
-        // lethal loss is owed (dead_loss read before loss_owed: Shared::loss_owed).
-        const bool loss_owed = s.dead_loss.load() || s.loss_owed.load();
-        if (pick && ef::PickDropped(f.session.On(), s.form_died.load(std::memory_order_acquire), loss_owed)) {
-            f.restart = false;
-            f.switching = false;
-            Say("strip: pick dropped: the form is dying (" + ui::ShownName(*pick) + ")");
-        } else if (pick) {
-            f.restart = false;  // (a Link pick in a switch's end-to-start frames cancels the restart: review-a105-4 a)
-            f.switching = false;
-            if (pick->IsLink()) {
-                in.toggle = f.session.On();
-            } else if (ChooseKind(pick->actor)) {
-                in.toggle = true;
-                f.restart = f.session.On();
-                if (f.restart) {
-                    // (phase 4: form to form, Link kept hidden until the next form is live)
-                    f.switching = true;
-                    f.switch_since_ms = now_ms;
-                    f.switch_gap_seen = false;
-                }
-            }
-            Say("strip: " + ui::ShownName(*pick) + " picked");
-        } else if (f.restart && !f.session.On()) {
-            f.restart = false;
-            in.toggle = true;
-        }
-    }
-    if (in.toggle && f.session.On() &&
-        ef::PressHeld(s.skip_gate.load(std::memory_order_acquire), asked_end, now_ms,
-                      s.press_held_until.load(std::memory_order_acquire))) {
-        // Heroes vs Villains (docs/heroes-villains.md): no leaving a possession to dodge a loss (the server keeps it 3 s).
-        in.toggle = false;
-        f.restart = false;
-        f.switching = false;
-        Say("the possession stays: hit under 3 s ago");
-    }
     // The start rules' world for a kind: this frame's start, and design-form-keep-over-load-0143's kept kind.
     const auto start_for = [&](const ef::Kind& k) {
         ef::StartWorld w;
@@ -3919,6 +3874,81 @@ void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, boo
         w.dying = s.dead_loss.load() || s.loss_owed.load();
         return w;
     };
+    // fix-form-refused-pick-silent-0153: a refused pick or press of the player's: the log's reason, and one line in the
+    // chat through the module (TakeHeldRefusal for the pack's hold, TakeRefusal for every other reason).
+    const auto refuse = [](ef::NoStart why, const ef::Kind& k, std::string_view after) {
+        if (why == ef::NoStart::pack_held) {
+            Say("not now: " + std::string(ef::NoStartName(why)) + " (" + std::string(k.actor) + ": " +
+                CoopPuppet::CreatesHeldWhy() + ")" + std::string(after));
+            g_held_refusal.store(true, std::memory_order_release);  // (the module says the hold's line in the chat)
+            return;
+        }
+        Say("not now: " + std::string(ef::NoStartName(why)) + std::string(after));
+        g_refusal.store(why, std::memory_order_release);
+    };
+    bool player_pick = false;  // (design-form-keep-over-load-0143: any pick drops an owed kind)
+    {
+        // The strip's pick: Link ends the form; a kind is chosen (ChooseKind) and started, after the current form
+        // ended when one is on (the next frame, f.restart).
+        std::optional<ui::Entry> pick;
+        {
+            std::lock_guard lock(s.pad_mutex);
+            pick.swap(s.pick);
+        }
+        player_pick = pick.has_value();
+        // design-fix-496 F3 (row 497): no pick while the form is dying (life 0, its death playing) or while Link's
+        // lethal loss is owed (dead_loss read before loss_owed: Shared::loss_owed).
+        const bool loss_owed = s.dead_loss.load() || s.loss_owed.load();
+        // fix-form-refused-pick-silent-0153: from a form to another one the start rules are asked for the picked kind
+        // before the form that is on is ended: refused, it stays on (a restart already under way too).
+        const auto picked = pick && !pick->IsLink()
+                                ? std::find_if(ef::kKinds.begin(), ef::kKinds.end(),
+                                               [&](const ef::Kind& k) { return k.actor == pick->actor; })
+                                : ef::kKinds.end();
+        const ef::NoStart no_next = picked != ef::kKinds.end()
+                                        ? ef::NextFormRefused(f.session.On(), s.skip_gate.load(std::memory_order_acquire),
+                                                              start_for(*picked))
+                                        : ef::NoStart::none;
+        if (pick && ef::PickDropped(f.session.On(), s.form_died.load(std::memory_order_acquire), loss_owed)) {
+            f.restart = false;
+            f.switching = false;
+            Say("strip: pick dropped: the form is dying (" + ui::ShownName(*pick) + ")");
+            if (!pick->IsLink()) {
+                g_refusal.store(ef::NoStart::dead, std::memory_order_release);  // (the player's words for it)
+            }
+        } else if (no_next != ef::NoStart::none) {
+            Say("strip: " + ui::ShownName(*pick) + " picked");
+            refuse(no_next, *picked, ": the form that is on stays");
+        } else if (pick) {
+            f.restart = false;  // (a Link pick in a switch's end-to-start frames cancels the restart: review-a105-4 a)
+            f.switching = false;
+            if (pick->IsLink()) {
+                in.toggle = f.session.On();
+            } else if (ChooseKind(pick->actor)) {
+                in.toggle = true;
+                f.restart = f.session.On();
+                if (f.restart) {
+                    // (phase 4: form to form, Link kept hidden until the next form is live)
+                    f.switching = true;
+                    f.switch_since_ms = now_ms;
+                    f.switch_gap_seen = false;
+                }
+            }
+            Say("strip: " + ui::ShownName(*pick) + " picked");
+        } else if (f.restart && !f.session.On()) {
+            f.restart = false;
+            in.toggle = true;
+        }
+    }
+    if (in.toggle && f.session.On() &&
+        ef::PressHeld(s.skip_gate.load(std::memory_order_acquire), asked_end, now_ms,
+                      s.press_held_until.load(std::memory_order_acquire))) {
+        // Heroes vs Villains (docs/heroes-villains.md): no leaving a possession to dodge a loss (the server keeps it 3 s).
+        in.toggle = false;
+        f.restart = false;
+        f.switching = false;
+        Say("the possession stays: hit under 3 s ago");
+    }
     // design-form-keep-over-load-0143 Phase 1: a kind owed again after a loading zone is taken by the start path a
     // press takes (a new epoch at Link's place), here, after the player's own input was read (it drops the owed kind)
     // and before the chosen kind and the link_known gate below (review n1).
@@ -4158,12 +4188,10 @@ void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, boo
                         : std::string("the sink before the leave ended"));
     }
     s.sink_leave.store(out.sinking, std::memory_order_release);
-    if (out.refused == ef::NoStart::pack_held) {
-        Say("not now: " + std::string(ef::NoStartName(out.refused)) + " (" + std::string(kind.actor) + ": " +
-            CoopPuppet::CreatesHeldWhy() + ")");
-        g_held_refusal.store(true, std::memory_order_release);  // (the module says the hold's line in the chat)
+    if (possession && out.refused != ef::NoStart::none && out.refused != ef::NoStart::pack_held) {
+        Say("not now: " + std::string(ef::NoStartName(out.refused)));  // (the server's ask, no press: no chat line)
     } else if (out.refused != ef::NoStart::none) {
-        Say("not now: " + std::string(ef::NoStartName(out.refused)));
+        refuse(out.refused, kind, "");
     }
     if (out.left != ef::Leave::none) {
         Say("back to Link: " + std::string(ef::LeaveName(out.left)));
@@ -4328,6 +4356,10 @@ std::optional<FormLifePair> OurFormLifePair() noexcept {
 
 bool TakeHeldRefusal() noexcept {
     return g_held_refusal.exchange(false, std::memory_order_acq_rel);
+}
+
+std::string_view TakeRefusal() noexcept {
+    return ef::NoStartSays(g_refusal.exchange(ef::NoStart::none, std::memory_order_acq_rel));
 }
 
 std::optional<std::int32_t> PossessedLife() noexcept {

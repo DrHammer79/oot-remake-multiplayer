@@ -124,7 +124,7 @@ bool FormLockOffered(std::uint32_t pvp_copies, std::uint8_t n, std::uint8_t self
 }
 
 bool PvpFor(bool pvp_on, const proto::HvSettings& s, proto::HvSide mine, proto::HvSide other) {
-    return pvp_on || PvpWith(s, mine, other);
+    return s.on ? PvpWith(s, mine, other) : pvp_on;
 }
 
 void Book::OnPossess(const proto::PossessState& p) {

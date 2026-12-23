@@ -16,6 +16,10 @@
 
 namespace coop::net {
 
+// design-player-left-hold-0153: how long a dropped player is waited for: the server keeps their number and their Heroes
+// vs Villains place (SessionConfig::seat_hold_us), the others' chats keep back "X left" (lichii/hook/coop_left_hold.h).
+inline constexpr std::uint64_t kSeatHoldMs = 30'000;
+
 // The short cause of an end (also the loop count's key): "timeout", "kicked", "host closed their game", ...
 // Empty for an event that ends nothing (a refusal of the player's first join, any other kind).
 std::string link_end_cause(const Event& event);

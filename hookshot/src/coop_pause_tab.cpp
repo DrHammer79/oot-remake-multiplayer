@@ -1405,11 +1405,18 @@ std::vector<ListLine> DetailLines(const SessionView& v) {
     std::string release = v.version;
     if (const std::string brand = "Squadala! "; release.rfind(brand, 0) == 0) release.erase(0, brand.size());
     std::string header, why = v.why;
+    // (the save's line after the note: taken off here, so the note is still known by its words, and put back below)
+    std::string says = v.says;
+    const bool coop_save = says.ends_with(kStillInCoopSave);
+    if (coop_save) {
+        says.resize(says.size() - std::string_view(kStillInCoopSave).size());
+        while (!says.empty() && says.back() == ' ') says.pop_back();
+    }
     if (!v.says.empty()) {
-        header = v.says == kHostEndedSays ? kHostEndedHeader
-                 : v.says == kGaveUpSays || v.says.starts_with(coop::net::kLinkLoopSays) ? kLinkLostHeader
-                                                                                         : "Could not start";
-        why = v.says;
+        header = says == kHostEndedSays ? kHostEndedHeader
+                 : says == kGaveUpSays || says.starts_with(coop::net::kLinkLoopSays) ? kLinkLostHeader
+                                                                                     : "Could not start";
+        why = says;
     } else if (v.s.failed && !v.s.in_one) {
         header = "Co-op failed";
     } else if (!v.turned_away.empty()) {
@@ -1560,6 +1567,7 @@ std::vector<ListLine> DetailLines(const SessionView& v) {
     // (the why lines above ("Forward UDP 27510 to this PC", the server's words) were composed in English here and
     // never went through add(), so they must be in the player's language before the wrap cuts them)
     why = CoopI18n::Tr(why);
+    if (coop_save) why += (why.empty() ? "" : " ") + CoopI18n::Tr(kStillInCoopSave);
     const std::size_t left = lines.size() - at;
     if (!why.empty() && left > 0) {
         const bool all = release.empty() || Wrap(why, left, kListLineChars).size() >= left;
@@ -1724,6 +1732,18 @@ bool TreeLeftLeaves(const CoopPauseMenu::View& page) {
     if (page.selected < 0 || page.selected >= static_cast<int>(page.rows.size())) return true;
     const RowKind kind = page.rows[static_cast<std::size_t>(page.selected)].kind;
     return kind != RowKind::kChoice && kind != RowKind::kToggle;
+}
+
+int OurSystemButton(bool framed, const std::array<bool, kOwnButtonNames>& have) {
+    if (!framed) return -1;
+    for (int i = kOwnButtonNames - 1; i >= 0; --i) {
+        if (have[static_cast<std::size_t>(i)]) return kOwnButtonFirst + i;
+    }
+    return -1;
+}
+
+float SystemRowStep(float top, float step, int rows) {
+    return rows < 2 ? step : std::min(step, (top - kLowestRowY) / static_cast<float>(rows - 1));
 }
 
 int SystemButtonOf(const std::vector<SystemButtonSeen>& seen, std::optional<std::pair<float, float>> mouse) {
