@@ -25,7 +25,7 @@ Longshot's history holds Hookshot's (its tag v2.2.0-rc.1 is our old pin), so the
 
 ### Longshot v4 (0.13.7 work, phase P0)
 
-Longshot v4.3.0 (`19d540587`, `hookshot/PIN-v4`; v4.2.0 `2843429fd` from 0.15.0 to 0.15.2, v4.1.0 `73526462e` up to 0.14.3, v4.0.0 `b518d140c` until 0.14.0) has no Python lifter: players build with `longshot-builder`, which lifts
+Longshot v4.3.0 (`19d540587`, `hookshot/PIN-v4`; v4.2.0 `2843429fd` in 0.15.0 and 0.15.1, v4.1.0 `73526462e` up to 0.14.3, v4.0.0 `b518d140c` until 0.14.0) has no Python lifter: players build with `longshot-builder`, which lifts
 and compiles the game on their PC, and a builder can be made from any tree with `longshot-builder from-source`. Co-op on
 v4 is a fork builder made that way from v4.3.0 plus our own patch series, `hookshot/patches-v4/` (the 75 v3.2.0 patches in
 `hookshot/patches/` stay as they are for 0.13.6). The series is 0001-0018: `0001` the bridge (`host/coop_bridge.c`
