@@ -446,6 +446,9 @@ void Sync::Learn(const proto::DropSpawn& spawn, std::uint64_t now_us,
         }
     };
     Sort(x, now_us, removes);  // (row 168: an unsourced roll of another kind, one of the two a supply kind)
+    if (x.id.maker == self_) {
+        return;  // item-drops-return: our own roll, told again by a game that still shows it: ours, a supply kind too
+    }
     if (!IsSupply(x.name)) {
         // Our own sourced roll for the same source (two kills inside one round trip) goes: the server relayed theirs
         // first.
@@ -764,7 +767,9 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
                     continue;
                 }
                 unloaded_.erase(u);
-                if (it->second.state == State::away) {
+                // (live with no actor: forgotten here, then told again by a game that still shows it)
+                if (it->second.state == State::away ||
+                    (it->second.state == State::live && it->second.address == 0 && it->second.key == 0)) {
                     Drop& d = it->second;
                     d.state = State::live;
                     d.done_us = 0;
@@ -811,6 +816,18 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
         // design-drop-owner-roll-0142: our game's own roll. The create wrap named its maker and verdict (RollSource).
         const std::optional<RollSource> roll = TakeSource(s.name, s.position);
         if (!roll) {
+            // item-drops-return: our own drop told again after the session dropped, its actor only unloaded until now.
+            const auto ours = std::find_if(drops_.begin(), drops_.end(), [&](const auto& e) {
+                const Drop& d = e.second;
+                return d.id.maker == self && d.state == State::live && d.address == 0 && d.key == 0 &&
+                       d.name == s.name && Distance(d.position, s.position) < kMatchM;
+            });
+            if (ours != drops_.end()) {
+                Bind(ours->second, s.address);
+                ours->second.position = s.position;
+                Note(Tag(ours->first) + " " + s.name + " listed again: our own drop, not a new roll");
+                continue;
+            }
             // fix-regress-lichii-0144: no source from the create wrap: an unshared maker, a maker the frame read did
             // not find (a guess until the dropprobe lines are read), or the drops switch off. The copy's roll was not
             // stopped in the other games either, so this roll is paired by place and time as in v0.14.3: one drop
@@ -928,7 +945,12 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
                 continue;
             }
             // Row 583: not asked while our Link is not in the world (a load): asked once it is.
-            if (now_us < d.got_us + d.wait_us || d.id.maker == self || !player) {
+            if (now_us < d.got_us + d.wait_us || !player) {
+                continue;
+            }
+            // item-drops-return: our own roll, told again by a game that still shows it (we left the scene and came
+            // back). Only near our Link: further away our actor of it may be unloaded only, and comes back (#40).
+            if (d.id.maker == self && Distance(*player, d.position) >= kNearM) {
                 continue;
             }
             d.key = next_key_++;

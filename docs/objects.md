@@ -473,7 +473,7 @@ Kill switch `LICHII_COOP_DROPS_OWNER_ROLL=0`: no verdict, nothing stopped or sou
 
 Why not the scene's decider alone (as for Stalchild): in a large scene the decider may be far away with the pot not loaded, and the player who broke it would get nothing.
 
-Known limits: two players picking the same drop up within the network delay both get it. A drop unloaded here is not made again when we come back near it.
+Known limits: two players picking the same drop up within the network delay both get it. A drop unloaded here is not made again when we come back near it. A drop our own game rolled is made again, under its first id, when we left the scene and come back while another game still shows it; only within 15 m of our Link (`kNearM`), because further away our own actor of it may be unloaded only.
 
 ## Protocol proposal
 

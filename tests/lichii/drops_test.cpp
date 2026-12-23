@@ -1067,6 +1067,98 @@ TEST_CASE("drops: another drop at an unloaded drop's address but elsewhere is a 
     CHECK(Of<proto::DropSpawn>(a.send).size() == 1);
 }
 
+// item-drops-return: we leave the scene and come back while another game still shows a drop our game rolled. Our game
+// has it no more (the scene was loaded again), the other one tells it again.
+namespace {
+proto::DropSpawn RolledThenToldAgain(Game& a, float x, const std::string& name) {
+    a.Tick();
+    a.seen = {Lying(0x1000, x, name)};
+    a.Tick();
+    const auto told = Of<proto::DropSpawn>(a.send);
+    REQUIRE(told.size() == 1);
+    proto::DropSpawn again = told[0];
+    again.player_number = 2;
+    again.flags = static_cast<std::uint8_t>(again.flags | proto::drop_spawn::again);
+    return again;
+}
+} // namespace
+
+TEST_CASE("drops: our own drop is made again when we come back and another game still shows it") {
+    for (const std::string& name : {kGreen, kHeart}) {  // a common roll and a supply roll
+        CAPTURE(name);
+        Game a(1);
+        const auto again = RolledThenToldAgain(a, 60.0f, name);
+        a.sync.Reset();  // the scene is left (no scene while it loads)
+        a.seen.clear();
+        a.Tick();
+        a.sync.Receive(again);
+        a.player = Vec3{55.0f, 0.0f, 0.0f};
+        a.Tick();
+        REQUIRE(a.creates.size() == 1);
+        CHECK(a.creates[0].name == name);
+        a.made[a.creates[0].key] = 0x7000;
+        a.seen = {Lying(0x7000, 60.0f, name)};
+        a.Tick();
+        CHECK(a.sync.IdOf(0x7000) == again.id);
+        CHECK(Of<proto::DropSpawn>(a.send).empty());  // the same drop, no new roll
+        a.made.clear();
+        a.Tick();
+        a.player = Vec3{60.0f, 0.0f, 0.0f};
+        a.Gone(0x7000);  // picked up: gone for everyone, once
+        a.Tick();
+        a.Tick();
+        a.Tick(CoopDrops::Sync::kTakeHoldUs / kMs);
+        const auto takes = Of<proto::DropTake>(a.send);
+        REQUIRE(takes.size() == 1);
+        CHECK(takes[0].id == again.id);
+    }
+}
+
+TEST_CASE("drops: our own drop only unloaded here is not made twice when it is told again (#40)") {
+    for (const bool line_lost : {true, false}) {  // the session dropped, or the drop was forgotten here (kKeepUs)
+        CAPTURE(line_lost);
+        Game a(1);
+        const auto again = RolledThenToldAgain(a, 60.0f, kGreen);
+        a.Gone(0x1000);  // Link is 40 m away: unloaded, the actor comes back later
+        a.Tick();
+        a.Tick();
+        if (line_lost) {
+            a.sync.Reset();
+            a.Tick();
+        } else {
+            a.Tick(CoopDrops::Sync::kKeepUs / kMs + 1000);
+        }
+        a.sync.Receive(again);
+        a.Tick();
+        CHECK(a.creates.empty());
+        a.seen = {Lying(0x1000, 60.0f)};
+        a.Tick();
+        CHECK(a.sync.IdOf(0x1000) == again.id);
+        CHECK(a.removes.empty());
+        CHECK(Of<proto::DropSpawn>(a.send).empty());
+        a.player = Vec3{55.0f, 0.0f, 0.0f};
+        a.Tick();
+        CHECK(a.creates.empty());
+    }
+}
+
+TEST_CASE("drops: our old drop told again leaves the new one from the same thing") {
+    Game a(1);
+    const auto again = RolledThenToldAgain(a, 60.0f, kGreen);
+    a.sync.Reset();
+    a.seen.clear();
+    a.rolled.clear();
+    a.Tick();
+    a.source_of[0x2000] = again.source;
+    a.seen = {Lying(0x2000, 64.0f)};  // the pot stands again and is broken again
+    a.Tick();
+    REQUIRE(Of<proto::DropSpawn>(a.send).size() == 1);
+    a.sync.Receive(again);
+    a.Tick();
+    CHECK(a.removes.empty());
+    CHECK(a.sync.Live() == 2);
+}
+
 // design-shared-pickups-0143 P2: the drops our own Link picked up, for the item pickup share.
 TEST_CASE("drops: TakePicked names our own fresh pickups only, when their take is told") {
     Game a(1);
