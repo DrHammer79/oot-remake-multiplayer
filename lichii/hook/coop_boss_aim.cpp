@@ -388,6 +388,17 @@ std::optional<std::string_view> FollowsRoot(std::string_view actor) {
     return std::nullopt;
 }
 
+std::vector<std::size_t> RootsFirst(std::span<const std::string_view> actors) {
+    std::vector<std::size_t> order;
+    order.reserve(actors.size());
+    for (const bool parts : {false, true}) {
+        for (std::size_t i = 0; i < actors.size(); ++i) {
+            if (FollowsRoot(actors[i]).has_value() == parts) order.push_back(i);
+        }
+    }
+    return order;
+}
+
 bool KeepsOwnTarget(std::string_view actor) { return actor == kMorphaTentacle; }
 
 std::optional<std::string_view> PartOrderKey(std::string_view part) {

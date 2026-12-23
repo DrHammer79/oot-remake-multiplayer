@@ -9,6 +9,7 @@
 // that player) and takes the hits aimed at its own Link. No session (Solo): nothing here is called.
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <string>
@@ -402,6 +403,9 @@ inline constexpr std::uint64_t kAttackHoldMaxUs = 10'000'000;
 bool LandOnly(std::string_view actor);
 // The root whose pick a part takes (Bongo Bongo's hands: his body), none for every other actor.
 std::optional<std::string_view> FollowsRoot(std::string_view actor);
+// The order to pick in, as indexes into `actors`: every part that follows a root comes after all other actors, so its
+// root's pick of this frame is known (the walk lists actors by address: a hand can come before its body).
+std::vector<std::size_t> RootsFirst(std::span<const std::string_view> actors);
 // Slot 0 is its own search's, never set by us (Morpha's tentacle).
 bool KeepsOwnTarget(std::string_view actor);
 // Morpha's body (asked for her alone) while her NowTentacleAttack is the Spin (grab): our Link only. Not read: false.
