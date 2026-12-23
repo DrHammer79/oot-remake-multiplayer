@@ -180,6 +180,15 @@ struct Local {
     // trip to the server (nothing: unknown).
     bool others = false;
     std::optional<std::uint32_t> rtt_ms;
+    // boss-fight-reset: where the other players' Links are, as presence last told (no scene: not known, a load).
+    struct Place {
+        std::uint8_t player = 0;
+        std::optional<std::string> scene;
+        std::optional<Vec> position;
+    };
+    std::vector<Place> others_at;
+    // boss-door-2: the asks our save has played already (PlayedAsks; HeldAsks' layout): never held.
+    std::uint32_t played_asks = 0;
 };
 
 // One of our game's own event requests since the last tick.
@@ -242,6 +251,10 @@ std::atomic<std::uint32_t>& RefusedDeaths();
 // build-boss-rally-pd: the last Tick's held asks (bit b: boss row b's intro, bit b + 16: its death); RefuseAsk
 // refuses them too, so our game's own ask waits for the area's shared start.
 std::atomic<std::uint32_t>& HeldAsks();
+// boss-door-2: the rows (HeldAsks' layout) with an ask that `played` says our save has played already. A held ask is
+// asked again by name, and the requester drops a played name (Requester::Expire): the starter got no boss. Without the
+// asks that go through a boss's own performer (StarterBody): those are never dropped.
+std::uint32_t PlayedAsks(const std::function<bool(std::string_view)>& played);
 // Whether our game's ask of `name` is refused now: the death (flow or setting) of a boss in RefusedDeaths,
 // or the intro of a fight our game is in already.
 bool RefuseAsk(std::string_view name);
@@ -328,13 +341,17 @@ public:
     // Disconnected: every fight forgotten (a new session starts again).
     void Reset();
     // design-boss-door-entry-0142: where our game has not made the boss, its rooms in CoopBossDoor::RowFor take our
-    // Link in through the door's own event (on: the default; LICHII_COOP_BOSS_DOOR=0 off: today's walk-in line).
+    // Link in through the door's own event. Off by default (boss-door-2): that event, asked by us, led Link away from
+    // the door in every logged run and held him; the player's own A at the door leads in. Off: the walk-in line.
     // `starter`: the starter actor's kind for the log ("link" or "door").
     void SetDoorEntry(bool on, std::string starter = "link") {
         door_entry_ = on;
         door_starter_ = std::move(starter);
     }
     bool DoorEntry() const { return door_entry_; }
+    // boss-door-2: at a shared start, put our Link in the room and ask the boss's appear setting there where our game
+    // has not made the boss. Off by default: the ask is dropped where our save has that event played (an empty arena).
+    void SetRoomAsk(bool on) { room_ask_ = on; }
     // build-boss-rally-pd: whether our game's own asks are held for a shared start (off after a held ask failed).
     bool HoldsOn() const { return holds_on_; }
 
@@ -375,6 +392,7 @@ private:
     struct Fight {
         Phase phase = Phase::none;
         std::uint8_t starter = 0;  // the intro's starter (player number)
+        bool had_in = false;       // boss-fight-reset: somebody was seen in this fight (Settle)
         std::uint8_t outro_by = 0;
         std::string scene;
         std::optional<Vec> starter_at;
@@ -518,12 +536,30 @@ private:
         return door_entry_ ? CoopBossDoor::RowFor(room.index) : nullptr;
     }
 
+    // boss-fight-reset: who is in each boss's fight, told by BOSS_ROOM (past the door: in; in_room alone: maybe only at
+    // the door, their place decides; left: out), PLAYER_LEFT, and for our own Link (bit 0) read from our game. A fight
+    // nobody is in any more is over for every game, also one elsewhere: its record goes back to none, so the next one
+    // has its shared start. A player who is loading or in a menu stays in until their game says left.
+    void OursIn(const Local& local, std::uint64_t now_us);
+    void HeardRoom(const coop::protocol::BossRoom& m, const Local& local, Actions& out);
+    bool AnyIn(std::uint8_t b, const Local& local) const;
+    void Settle(std::uint8_t b, const Local& local, Actions& out);
+    std::array<std::uint32_t, kBossCount> in_{};    // bit: player number (0: our own Link)
+    std::array<std::uint32_t, kBossCount> near_{};  // ... said in_room only
+    // A dropped connection (PLAYER_LEFT timed_out): they may be back within the server's seat hold, still in the room,
+    // so they stay in (near_) that long unless their place says otherwise. 0: not dropped. Index: player number.
+    void EndDrops(const Local& local, std::uint64_t now_us);
+    std::array<std::uint64_t, 32> dropped_until_{};
+    bool ours_dead_ = false;                        // our Link's life read 0: the next load is a Game Over's
+    std::optional<std::uint64_t> dead_unread_since_;  // ... and no scene read since (CoopBoss::kDeadLoadUs)
+
     std::array<Fight, kBossCount> fights_{};  // one per Bosses() entry
     std::optional<Playing> playing_;  // the boss event our game runs now
     bool event_ = false;
     std::optional<std::int32_t> max_life_;  // last tick's
     std::uint64_t last_now_ = 0;
-    bool door_entry_ = true;
+    bool door_entry_ = false;
+    bool room_ask_ = false;
     std::string door_starter_ = "link";
     bool holds_on_ = true;  // build-boss-rally-pd: off for the session once a held ask was not taken
     std::uint32_t last_hold_ = 0;

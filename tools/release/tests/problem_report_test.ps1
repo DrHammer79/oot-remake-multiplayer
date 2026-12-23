@@ -576,9 +576,13 @@ foreach ($c in @(
     @{ end = 'ended with 0 after 900 ms'; want = '' }
 )) {
     $m++
-    $mergeLog = New-Log "merge_log$m.txt" "7777777777777777777777777777777$m" (@('a', 'b', 'c', 'd', 'e', 'f', 'g' | ForEach-Object { "[hos host] coop: merge: step $_ of the tool" }) +
+    $mergeLog = New-Log "merge_log$m.txt" "7777777777777777777777777777777$m" (@('[hos host] coop: merge: Game files: not read: OoT.nup is gone') + @('a', 'b', 'c', 'd', 'e', 'f', 'g' | ForEach-Object { "[hos host] coop: merge: step $_ of the tool" }) +
         @("[hos host] coop: merge: $($c.end)", '[hos host] warning: coop: flags: could not apply'))
-    $steps = @((Read-ProblemRun $mergeLog (New-MaskState) 'Testuser' 'TESTPC-01').Events.Values | Where-Object { $_.Line -like '*step *' })
+    $kept = @((Read-ProblemRun $mergeLog (New-MaskState) 'Testuser' 'TESTPC-01').Events.Values)
+    $steps = @($kept | Where-Object { $_.Line -like '*step *' })
+    # (fix-merge-game-files-unread-0152: its first line, why no game files were read, is kept beside those)
+    $gf = @($kept | Where-Object { $_.Line -like '*Game files:*' })
+    Check ($gf.Count -eq [int][bool]$c.want -and @($gf | Where-Object { $_.Kind -ne 'context' }).Count -eq 0) "merge '$($c.end)' keeps its Game files line"
     $got = -join @($steps | ForEach-Object { $_.Line -replace '^.*step (\w).*$', '$1' })
     Check ($got -eq $c.want -and @($steps | Where-Object { $_.Kind -ne 'context' -or $_.Count -ne 1 }).Count -eq 0) "filter-19 merge '$($c.end)' keeps '$($c.want)' (got '$got')"
 }
@@ -1044,6 +1048,11 @@ foreach ($said in @('[hos host] coop: host: Steam: ','[hos sead::MainThread] coo
     Check ((Get-ProblemKind ($said + 'Steam could not make a lobby')) -eq 'problem') "steam lobby: another Steam failure counts: $said"
 }
 
+# tooling-problem-filter-room-taken-0152 (rows 2229, 2328): a taken room name is routine; another relay refusal counts.
+$said = '[hos host] coop: host: relay: the relay refused this host: '
+Check ((Get-ProblemKind ($said + 'another host has this room name (a host that just stopped keeps it for 30 seconds); trying again every 30 seconds')) -eq '') 'relay: room name taken is routine'
+Check ((Get-ProblemKind ($said + 'the relay is full; trying again every 30 seconds')) -eq 'problem') 'relay: another refusal counts'
+
 # tooling-problem-filter-denied-liveuse-0152 (row 2233): the host's own "no" is routine; the live use fallback is context.
 foreach ($tail in @('',' (and keeps them out)')) { Check ((Get-ProblemKind ('[hos host] coop: host: refused a connection, reason 9: the host did not let Mido in' + $tail)) -eq '') "denied join routine: $tail" }
 Check ((Get-ProblemKind '[hos host] coop: host: refused a connection, reason 9: the host did not let Mido in: send failed') -eq 'problem') 'denied join: a near miss counts'
@@ -1064,6 +1073,14 @@ foreach ($l in @(
     '[hos host] coop: bosses: Boss_Goma: copy key eyeState (0x1a2b): 40 put back, 3 lag pairs, 34 catch-ups, 0 uncancelled, 1 refused',
     '[hos host] coop: bosses: Boss_Goma: copy key eyeState (0x1a2b): 40 put back, 3 lag pairs, 33 catch-ups, 1 uncancelled, 0 refused'
 )) { Check ((Get-ProblemKind $l) -eq 'problem') "row 2267 problem: $l" }
+
+# tooling-problem-filter-run-teleport-0152 (row 2316): the designed refusal is routine; other teleport refusals count.
+Check ((Get-ProblemKind '[hos host] coop: rogue: /teleport refused: a run is on') -eq '') 'row 2316 routine'
+foreach ($l in @(
+    '[hos host] coop: rogue: /teleport refused: the target is gone',
+    '[hos host] warning: coop: teleport: stopped: the new scene did not settle: failed',
+    '[hos host] coop: teleport: B asked to come here: refused, reason 4'
+)) { Check ((Get-ProblemKind $l) -eq 'problem') "row 2316 problem: $l" }
 
 # filter-40 (0144): the designed Solo chat note is routine; other not-sent reasons count.
 foreach ($l in @('[hos host] coop: chat not sent (no session: Solo); the box stays open','[hos host] coop: chat not sent (co-op off: a code mod); the box stays open')) { Check ((Get-ProblemKind $l) -eq '') "filter-40 routine: $l" }

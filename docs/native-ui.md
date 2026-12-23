@@ -18,7 +18,7 @@ Everything is on the game's banner, `SimpleInfo_00`: the frame `W_Bg_00` and the
 | A chat line | "Saria: hi", the line in the speaker's colour; a long line in pages, each "Saria: " and what fits after it |
 | A room notice ("Saria joined") | the notice, in the game's own colour |
 | What you type (T) | "you: hello_" (the end of what you type, a caret, "(not sent)" in red after a send that failed), changing as you type |
-| A held line (down but not out: "You are down  0:32", from `coop_dbno_draw`) | kept up while held, in the game's own colour; chat waits |
+| A held line (down but not out: "You are down  0:32", from `coop_dbno_draw`) | kept up while held, in the game's own colour; chat waits. After giving up or bleeding out it first says for 4 s why and what brings you back ("You gave up: back when the boss falls"), then whom you watch; the chat keeps the longer notice, which is no banner page (it would wait behind this line and never show). Name tags keep clear of any text on the banner: a page, a held line, the game's own |
 
 ### The chat log (0.14.3, design-chat-global-private-0143)
 

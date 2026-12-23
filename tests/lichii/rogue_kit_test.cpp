@@ -20,6 +20,7 @@
 #include "coop/host/game_items.hpp"
 #include "coop/host/save_transfer.hpp"
 #include "coop_rogue_kit.h"
+#include "coop_rogue_kits.h"
 #include "../test_temp.h"
 
 namespace {
@@ -269,6 +270,77 @@ TEST_CASE("rogue kit: scope and not-owned values by table") {
             CHECK(CoopRogue::KitScope(*item));
         }
     }
+}
+
+// design-trial-hero-kits-0153 phase 1: each kit's gear is in the run file, all else as the Starter kit's.
+TEST_CASE("rogue kit: a hero kit: owned and not owned exactly, its bags full, a story's bigger bags not kept") {
+    const std::uint32_t seeds = 0xae8cc742, bombs = 0xe753508b, arrows = 0x418db791, sticks = 0x457616b0;
+    Story s = FullStory();
+    for (const auto& f : coop::host::item_flags()) {   // every item value is in the save, all owned
+        if (f.kind == coop::protocol::FlagKind::boolean) {
+            s.bools[f.hash] = 1;
+        } else if (f.kind == coop::protocol::FlagKind::int32) {
+            s.ints[f.hash] = 7;
+        }
+    }
+    for (const std::uint32_t cap : {seeds, bombs, arrows, sticks}) s.ints[cap] = 50;
+    const Bytes story = FakeSave(s);
+    for (std::uint8_t id = 0; id < CoopRogueKits::kCount; ++id) {
+        for (const Age age : {Age::child, Age::adult}) {
+            CAPTURE(static_cast<int>(id));
+            CAPTURE(static_cast<int>(age));
+            const auto table = CoopRogue::KitOf(id);
+            const Bytes run = CoopRogue::kit(story, age, table);
+            CHECK(CoopRogue::kit(run, age, table) == run);
+            std::map<std::uint32_t, std::uint32_t> want;
+            for (const auto& r : table.of(age)) CHECK(want.emplace(r.hash, r.value).second);   // (one row a value)
+            for (const auto& f : coop::host::item_flags()) {
+                if (!CoopRogue::KitScope(f) || f.kind == coop::protocol::FlagKind::uint32) continue;
+                CAPTURE(f.name);
+                const auto row = want.find(f.hash);
+                CHECK(AtHash(run, f.hash, f.kind == coop::protocol::FlagKind::boolean) ==
+                      (row == want.end() ? 0u : row->second));
+            }
+            // the capacities: the kit's own bag; one no kit names stays as the story has it (as before the kits)
+            for (const std::uint32_t cap : {seeds, bombs, arrows, sticks}) {
+                CHECK(AtHash(run, cap, false) == (want.count(cap) != 0 ? want[cap] : 50u));
+            }
+            CHECK(AtHash(run, kStoryInt, false) == 77u);
+        }
+    }
+    const Bytes b = CoopRogue::kit(story, Age::child, CoopRogue::KitOf(3));
+    CHECK(At(b, "PouchData.Item_BombBag_Small.StockNum") == 1u);
+    CHECK(At(b, "PouchData.Item_Bomb.StockNum") == 20u);
+    CHECK(AtHash(b, bombs, false) == 20u);
+    CHECK(At(b, "PouchData.Weapon_Range_SlingShot.StockNum") == 0u);
+    const Bytes k = CoopRogue::kit(story, Age::child, CoopRogue::KitOf(4));
+    CHECK(At(k, "PouchData.Item_DekuStick.StockNum") == 10u);
+    CHECK(AtHash(k, sticks, false) == 10u);
+    const Bytes m = CoopRogue::kit(story, Age::child, CoopRogue::KitOf(5));
+    CHECK(At(m, "PlayerStatus.MPMax") == 240u);
+    CHECK(At(m, "PlayerStatus.MP") == 240u);
+    CHECK(At(m, "PouchData.Item_DinFire.StockNum") == 1u);
+}
+
+TEST_CASE("rogue kit: the Starter kit is today's bytes, the Sword kit adds no gear, an unknown kit is the Starter kit") {
+    const auto today = CoopRogue::DefaultKit();
+    const Bytes story = FakeSave(FullStory());
+    for (const int id : {0, 1, 6, 31, 255}) {
+        CAPTURE(id);
+        const auto t = CoopRogue::KitOf(static_cast<std::uint8_t>(id));
+        CHECK(t.child == today.child);
+        CHECK(t.adult == today.adult);
+        CHECK(CoopRogue::kit(story, Age::child, t) == CoopRogue::kit(story, Age::child, today));
+        CHECK(CoopRogue::AmmoOf(static_cast<std::uint8_t>(id), Age::child).empty());
+    }
+    CHECK(CoopRogue::AmmoOf(2, Age::child) == std::vector<std::uint32_t>{H("PouchData.Item_DekuSeed.StockNum")});
+    CHECK(CoopRogue::AmmoOf(2, Age::adult) == std::vector<std::uint32_t>{H("PouchData.Item_Arrow_Normal.StockNum")});
+    CHECK(CoopRogue::AmmoOf(3, Age::adult) == std::vector<std::uint32_t>{H("PouchData.Item_Bomb.StockNum")});
+    CHECK(CoopRogue::AmmoOf(4, Age::child) == std::vector<std::uint32_t>{H("PouchData.Item_DekuStick.StockNum")});
+    CHECK(CoopRogue::AmmoOf(5, Age::child).empty());
+    // a save without the values: nothing added to it, nothing broken
+    const Bytes plain = FakeSave(Story{});
+    CHECK(CoopRogue::kit(plain, Age::child, CoopRogue::KitOf(3)) == plain);
 }
 
 TEST_CASE("rogue kit: put_values writes any item flag, no clamp, never a life of 0") {

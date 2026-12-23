@@ -43,6 +43,7 @@ std::string_view KindName(Kind kind);
 // ---- the made id (coop_objects_sync.h: a made id is its maker's counter, under 2^32, with bits above it) ----
 // Bit 40 is a run's elite and bit 41 a Villain's raise (design-hv-open-options-0152), so the kind sits in bits 42-43.
 inline constexpr unsigned kIdShift = 42;
+inline constexpr std::uint64_t kKindMask = std::uint64_t{3} << kIdShift;  // the bits KindBits can set
 constexpr std::uint64_t KindBits(Kind kind) {
     return (static_cast<std::uint64_t>(kind) & 3u) << kIdShift;
 }
@@ -65,6 +66,11 @@ struct Taken {
     Kind kind = Kind::none;
 };
 float Flat(const Point& a, const Point& b);
+// Whether `at` is on floor the arena is known to have: a floor point within kFloorNearM (flat) and kFloorOffM (height)
+// of it. A pot is pushed by the game's physics: past the edge it falls out of the world. No point known at all: true.
+inline constexpr float kFloorNearM = 1.5f;
+inline constexpr float kFloorOffM = 1.0f;
+bool OnFloor(const Point& at, std::span<const Marker> floor);
 class Places {
 public:
     // Free: farther (flat) than the wider of the two radii from every taken place.

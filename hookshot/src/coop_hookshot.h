@@ -177,6 +177,9 @@ TagsNow TagsSeen();
 void SetMapOptions(bool players, bool names);
 // design-enemy-health-display P3: Settings > Game > Enemy hearts (LICHII_COOP_ENEMY_HEARTS), counting at once.
 void SetEnemyHearts(bool on);
+// Settings > Map > Party health (LICHII_COOP_PARTY_BAR): the other players' health as a bar instead of hearts, counting
+// at once.
+void SetPartyBar(bool on);
 
 // hos_coop_draw2: the scene drawn, in the game look when the HUD pack's font
 // and heart pictures load through the table's calls (the first call loads
