@@ -2442,6 +2442,17 @@ class ZzlLines(unittest.TestCase):  # tooling-problem-filter-zzl-0152 (row 2267)
         self.assertIsNotNone(pr.CRASH_BRAIN.search("[hos host] coop: boss aim: Boss_Goma lost its target: slot 0 holds no actor for 1500 ms (kind 2): its own AI picks again (a slot is set from outside only while it holds an actor)"))
 
 
+class RunTeleportLine(unittest.TestCase):  # tooling-problem-filter-run-teleport-0152 (row 2316)
+    def test_refusal_in_a_run_is_routine_other_refusals_count(self):
+        self.assertEqual(pr.line_kind("[hos host] coop: rogue: /teleport refused: a run is on"), "")
+        for line in (
+            "[hos host] coop: rogue: /teleport refused: the target is gone",
+            "[hos host] warning: coop: teleport: stopped: the new scene did not settle: failed",
+            "[hos host] coop: teleport: B asked to come here: refused, reason 4",
+        ):
+            self.assertEqual(pr.line_kind(line), "problem", line)
+
+
 class SteamLobbyRefusedLine(unittest.TestCase):
     def test_refused_lobby_is_context_other_steam_failures_count(self):
         why = "Steam did not let this game into that lobby (a wrong code, the host left, or not friends)"
