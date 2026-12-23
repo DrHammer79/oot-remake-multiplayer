@@ -435,21 +435,18 @@ TEST_CASE("native ui: the feed shows each line once, in banner pages, game-paced
     CHECK(f.Next(5'000'000)->speaker == first->speaker);
 }
 
-TEST_CASE("native ui: pages true only while down go once our Link is up, every other page stays in order") {
+TEST_CASE("native ui: a line the held line says is never a page, every other page stays in order") {
     ui::ChatFeed f;
     f.Update({}, 1000);
-    ui::ChatIn down{"You are down. A teammate can revive you, and this goes on for more than one page of the banner, "
-                    "as it may in another language, so that a later page of it waits too", true, 0, 0};
-    down.while_down = true;
-    f.Update({{"Ruto joined", true, 0, 0}, down, {"Saria revived you", true, 0, 0}}, 2000);
-    REQUIRE(f.waiting() > 3);
-    const std::size_t pages = f.waiting() - 2;
-    CHECK(f.DropWhileDown() == pages);
-    CHECK(f.DropWhileDown() == 0);
+    ui::ChatIn down{"You gave up: you watch Saria", true, 0, 0};
+    down.held = true;
+    const auto take = [](const ui::ChatIn& c) { return !c.held; };   // (as coop_hookshot.cpp's feed)
+    f.Update({{"Ruto joined", true, 0, 0}, down, {"Saria revived you", true, 0, 0}}, 2000, take);
+    CHECK(f.waiting() == 2);
     CHECK(f.Next(2000)->text == "Ruto joined");
     CHECK(f.Next(9000)->text == "Saria revived you");
     CHECK(f.waiting() == 0);
-    f.Update({down}, 2050);   // (the hook still serves it: seen, never queued again)
+    f.Update({down}, 2050, take);   // (the hook still serves it: seen, never queued again)
     CHECK(f.waiting() == 0);
 }
 
@@ -661,6 +658,27 @@ TEST_CASE("native ui: no banner, or none of this build's: nothing changed") {
     CHECK_FALSE(b.Show(w.g, w.ring, Notice("Ruto joined"), 0));
     CHECK(b.Step(w.g, w.ring, std::string("You are down"), 0));  // held: waits for a banner
     CHECK(w.g.calls.empty());
+}
+
+TEST_CASE("native ui: name tags keep clear of any text on the banner: a held line, a page, the game's own line") {
+    World w;
+    ui::Banner b;
+    b.Step(w.g, w.ring, std::nullopt, 0);
+    CHECK_FALSE(b.any_text());   // shut
+    REQUIRE(b.Step(w.g, w.ring, std::string("You are down  0:40  Hold A: give up"), 10));
+    CHECK_FALSE(b.showing());    // (no page: the held line had no box, so a tag was drawn over it)
+    CHECK(b.any_text());
+    ui::Banner page;
+    World w2;
+    REQUIRE(page.Show(w2.g, w2.ring, Notice("Ruto joined"), 0));
+    CHECK(page.any_text());
+    // The game's own line, with nothing of ours.
+    World w3;
+    ui::Banner games;
+    w3.Up();
+    w3.g.Put<std::uint64_t>(kBox + ui::addr::kBoxText, 0x88000000);
+    games.Step(w3.g, w3.ring, std::nullopt, 0);
+    CHECK(games.any_text());
 }
 
 TEST_CASE("native ui: the game's own banner is never covered: a page waits for it") {

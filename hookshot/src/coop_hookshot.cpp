@@ -216,6 +216,7 @@
 #include "coop_scene_flow.h"
 #include "coop_scene_hold.h"  // design-ruto-meeting-under-way-0153: one game at a time
 #include "coop_joint_log.h"
+#include "coop_scene_heap_log.h"   // fix-crash-placement-stack-0152: the running scene's heap
 #include "coop_step_memory_log.h"  // fix-crash-havok-oom-0152: the physics worlds' block memory
 #include "coop_ui_heap.h"
 #include "coop_event_run.h"
@@ -2478,6 +2479,7 @@ std::atomic<bool> g_party_native{false};     // the game's HUD showed the blocks
 // (LICHII_COOP_ENEMY_HEARTS=1 in coop-options.ini, read at the module's start; SetEnemyHearts at once); off, the
 // default, neither side touches it (no read, no call: the game as before).
 std::atomic<bool> g_enemy_hearts_on{false};
+std::atomic<bool> g_party_bars{false};   // Settings > Map > Party health: Bar (LICHII_COOP_PARTY_BAR, SetPartyBar)
 std::atomic<std::uint32_t> g_enemy_hearts_turns{0};   // (each turn on: EnemyHpFrame starts from nothing)
 bool EnemyHeartsOn() { return g_enemy_hearts_on.load(std::memory_order_relaxed); }
 struct EnemyHearts {
@@ -2608,6 +2610,7 @@ void PartyStep(NativeGame& game, void* ctx, std::uint64_t now) {
     PartyGame party(game, ctx);
     static const bool no_pack = EnvOn("COOP_TEST_PARTY_HUD_NO_PACK");   // scenario hs-party-hud-probe: as without a pack
     hud.IgnorePack(no_pack);
+    hud.ShowBars(g_party_bars.load(std::memory_order_relaxed));   // (Settings > Map > Party health)
     std::vector<std::string> log;
     std::optional<CoopPartyHud::Foe> foe;
     if (EnemyHeartsOn()) {
@@ -2809,10 +2812,11 @@ bool TalkBlocked(CoopNativeUi::Game& game) {
 
 std::vector<CoopNativeTags::Box> ChatBoxesNow(void* ctx) {
     std::vector<CoopNativeTags::Box> out;
-    if (!NativeOn() || (!g_native.banner.showing() && !g_native.talk.showing())) return out;
+    if (!NativeOn() || (!g_native.banner.any_text() && !g_native.talk.showing())) return out;
     NativeGame game(ctx);
-    // The text pane of ours that shows (found by the game's own name string, as BannerScreen / TalkScreen tell the two
-    // screens apart): its global matrix, its own size and its alpha with its parents' (0: not drawn, no box).
+    // The banner's text pane (ours or the game's line) and the chat window's, each while it shows (found by the game's
+    // own name string, as BannerScreen / TalkScreen tell the two screens apart): its global matrix, its own size and
+    // its alpha with its parents' (0: not drawn, no box).
     const auto add = [&](std::uint64_t screen, std::uint64_t pane_name) {
         const std::uint64_t layout = CoopNativeUi::ScreenLayout(game, screen);
         if (layout == 0) return;
@@ -2825,7 +2829,7 @@ std::vector<CoopNativeTags::Box> ChatBoxesNow(void* ctx) {
         }
         if (const auto b = CoopNativeTags::PaneBox(m, size[0], size[1])) out.push_back(*b);
     };
-    if (g_native.banner.showing()) add(CoopNativeUi::BannerScreen(game), CoopNativeUi::addr::kNameT_Text_00);
+    if (g_native.banner.any_text()) add(CoopNativeUi::BannerScreen(game), CoopNativeUi::addr::kNameT_Text_00);
     if (g_native.talk.showing()) add(CoopNativeUi::TalkScreen(game), CoopNativeUi::addr::kNameT_Message_00);
     return out;
 }
@@ -2983,7 +2987,7 @@ void NativeStep(void* ctx) {
         fed = true;
     }
     for (const auto& l : lines) {
-        // (our own down but not out lines: pages only while we are down or watching, DropWhileDown below)
+        // (our own down but not out lines that the held line says are never pages: they would wait behind it)
         const auto use = l.notice ? CoopDbno::BannerUseOf(l.text) : CoopDbno::BannerUse::page;
         // (a notice is the module's own words: in the player's language; chat is as typed)
         const bool whisper = !l.notice && l.channel == CoopChat::Channel::whisper;
@@ -3005,21 +3009,13 @@ void NativeStep(void* ctx) {
                 }
             }
         }
-        c.while_down = use == CoopDbno::BannerUse::while_down;
+        c.held = use == CoopDbno::BannerUse::held;
         in.push_back(std::move(c));
     }
     // (P3: CoopChatLog::RouteOf; log_mode false = 0.14.2's routing exactly)
     g_native.feed.Update(in, now, [talk_mode, log_mode](const CoopNativeUi::ChatIn& c) {
-        return CoopChatLog::RouteOf(c, talk_mode, log_mode).banner;
+        return !c.held && CoopChatLog::RouteOf(c, talk_mode, log_mode).banner;
     });
-    if (g_native.feed.waiting() > 0) {   // (the view is set with the lines, under one lock: never behind them)
-        const auto down = CoopDbno::Shown();
-        if (!down || down->kind == CoopDbno::View::Kind::reviving) {
-            if (const std::size_t n = g_native.feed.DropWhileDown(); n > 0) {
-                LOG_INFO(Core, "coop: dbno: our Link is up: {} waiting banner page(s) dropped", n);
-            }
-        }
-    }
     g_native.talk_feed.Update(in, now, [talk_mode, log_mode](const CoopNativeUi::ChatIn& c) {
         return CoopChatLog::RouteOf(c, talk_mode, log_mode).talk;
     });
@@ -3293,6 +3289,12 @@ void SetMapOptions(bool players, bool names) {
     g_map_names.store(names);
 }
 
+void SetPartyBar(bool on) {
+    if (g_party_bars.exchange(on) == on) return;
+    if (on) { LOG_INFO(Core, "coop: party hud: health as bars (Settings > Map > Party health)"); }
+    else { LOG_INFO(Core, "coop: party hud: health as hearts (Settings > Map > Party health)"); }
+}
+
 void SetEnemyHearts(bool on) {
     if (g_enemy_hearts_on.exchange(on) == on) return;
     if (on) {
@@ -3354,7 +3356,8 @@ static CoopDraw::Scene BuildScene() {
     // banner (SimpleInfo_00) and nothing is drawn; let go when down ends. Without it (LICHII_COOP_NATIVE_UI=0, a game
     // that gave no memory): the drawn line, text only.
     // The banner's line always fits it with the clock / share / "A: next player" kept (BannerLine); spectating holds it
-    // only a few seconds after each change of whom we watch, so notices are not kept waiting for minutes (BannerHold).
+    // only a few seconds after each change of whom we watch, so notices are not kept waiting for minutes, and says why
+    // we watch and what brings us back first (BannerHold).
     if (g_native_chat.load()) {
         static std::mutex hold_mutex;
         static CoopDbnoDraw::BannerHold hold;
@@ -3378,7 +3381,7 @@ static CoopDraw::Scene BuildScene() {
         const auto strip = CoopEnemyFormsGame::StripLine(
             +[](std::string_view w) { return CoopI18n::Tr(w); }, CoopI18n::GameLanguage(),
             +[](std::string_view l) { return CoopNativeUi::Width(l) <= CoopNativeUi::BannerWidth(); });
-        const bool dbno_wants = s.dbno && hold.Want(*s.dbno, now_ms);
+        const bool dbno_wants = s.dbno && hold.Step(*s.dbno, now_ms);
         // (fix-form-swap-screen-0144: the swap screen names the slot at the bottom; its old line stays off the top)
         switch (CoopNativeUi::PickHeld(
             dbno_wants, knock,
@@ -3413,6 +3416,7 @@ static CoopDraw::Scene BuildScene() {
         s.dbno.reset();   // (nothing drawn: the game's banner has it, or had it and let notices go on)
     } else {
         CoopEnemyFormsGame::StripCanShow(false);  // (no banner: no strip, P1's hold toggle)
+        if (s.dbno) s.dbno->why = CoopDbno::Why::none;   // (the drawn line has no hold: its chat box shows the notice)
         if (CoopNativeUi::HeldBanner()) {
             CoopNativeUi::EndBanner();   // (the native UI went: the drawn line takes over)
         }
@@ -3887,6 +3891,7 @@ bool Start(const HosCoopApi* api) {
     CoopHook::SetNameTags(!EnvOff("LICHII_COOP_NAME_TAGS"));   // (player-markers-toggle-0144: the same)
     CoopAimStick::Seats::SetAll(CoopAimStick::FromKey(Env("LICHII_COOP_AIM_STICK")));   // (design-n64-aim-stick-0152)
     SetEnemyHearts(EnvOn("LICHII_COOP_ENEMY_HEARTS"));   // (design-enemy-health-display P3: off unless the line says 1)
+    SetPartyBar(EnvOn("LICHII_COOP_PARTY_BAR"));   // (Party health: hearts unless the line says 1)
     CoopFiles::CheckName();  // never the PC's user or PC name as the co-op name (coop_name_privacy.h), before coop.ini is read
     const auto ini = CoopFiles::CoopIni();
     std::vector<std::string> errors;
@@ -4093,6 +4098,22 @@ static void JointLog(std::string_view when) {
     }
 }
 
+// fix-crash-placement-stack-0152 (coop_scene_heap_log.h): `coop: memory: scene heap free N KB, largest block N KB of N KB, N
+// heaps in it; its parent ...`: `always` once a minute and at a load's start and end; else (twice a second while a scene
+// loads) only a new scene heap and its first read under 1 MB. Every read is kept for the next crash record's note. Called off
+// the frame only; plain guest reads; build e0f3ccfa only; a failed read = no line. Solo too.
+static void SceneHeapLog(std::string_view when, bool always) {
+    if (g_api == nullptr || CoopRuntime::MainBuildHex().rfind("e0f3ccfaf50065ae", 0) != 0) {
+        return;
+    }
+    const CoopSceneHeapLog::Reading r = CoopSceneHeapLog::Read(
+        [](std::uint64_t a, void* out, std::size_t n) { return CoopRuntime::Read(a, out, n); }, CoopRuntime::MainBase());
+    const std::string say = CoopSceneHeapLog::TheWatch().Sample(r);
+    if (const std::string line = always ? CoopSceneHeapLog::Line(r) : say; !line.empty()) {
+        LOG_INFO(Core, "coop: memory: {}{}", when, line);
+    }
+}
+
 // Rows 436 + 83 (coop_local_pace.h): this game is in play for the local pace's log line: past the title and not in a scene
 // load (Sequence_IsLoadingBanc, as the native UI's scene load below keeps it each frame: no second guest read). Once a
 // second, solo too.
@@ -4148,7 +4169,15 @@ void Frame(void* ctx, int site) {
                 }
                 UiHeapLog(false);   // row 500 Part B: the UI screens' heap, on this same off-frame thread
                 JointLog("");       // design-joint-budget-0153: the physics joint tables' fill, same thread
+                SceneHeapLog("", true);   // fix-crash-placement-stack-0152: the running scene's heap, same thread
             });
+        }
+        // fix-crash-placement-stack-0152: the scene's heap twice a second while a scene loads, off the frame.
+        static std::uint64_t next_scene_heap_ms = 0;
+        static CoopOffFrame::Slot scene_heap_read;
+        if (CoopNativeUi::SceneLoading() && SteadyMs() >= next_scene_heap_ms) {
+            next_scene_heap_ms = SteadyMs() + 500;
+            scene_heap_read.Start([] { SceneHeapLog("while a scene loads: ", false); });
         }
     }
     if (site == HOS_COOP_SITE_FRAME) {
@@ -4222,10 +4251,15 @@ void Frame(void* ctx, int site) {
                     ui_heap_read.Start([] {
                         UiHeapLog(true);
                         JointLog("at a scene load's start: ");   // (the scene left: its fill at the end)
+                        SceneHeapLog("at a scene load's start: ", true);
+                        CoopSceneHeapLog::TheWatch().NewLoad();
                     });
                 } else {
                     static CoopOffFrame::Slot joint_read;
-                    joint_read.Start([] { JointLog("at a scene load's end: "); });
+                    joint_read.Start([] {
+                        JointLog("at a scene load's end: ");
+                        SceneHeapLog("at a scene load's end: ", true);
+                    });
                 }
             }
             CoopNativeUi::SetSceneLoading(loading);
@@ -6988,7 +7022,7 @@ void CopyNativeLooks(const CoopCharColours::Game& g) {
     for (const auto& v : looks) {
         wearers.push_back({.number = v.number, .actor = v.actor, .donor = v.donor, .cell = v.cell,
                            .donor_name = v.donor_name, .look_key = v.look_key,
-                           .idle_handles = v.idle_handles});
+                           .idle_handles = v.idle_handles, .room_wait = v.room_wait});
     }
     dresser.Frame(
         g, wearers, SteadyMs(),

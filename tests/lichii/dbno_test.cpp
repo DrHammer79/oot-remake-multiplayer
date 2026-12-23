@@ -1061,12 +1061,12 @@ TEST_CASE("dbno texts: the clock, the rules, our own notices and the others'") {
     CHECK(CoopDbno::OwnLine(Event::got_up, ""));
     CHECK_FALSE(CoopDbno::OwnLine(Event::died, ""));
     CHECK_FALSE(CoopDbno::OwnLine(Event::back, ""));
-    // The banner: the lines of being down or watching only while so (bled_out, gave_up, boss_watch, went_down),
-    // the rest ordinary pages.
+    // The banner: the lines of being down or watching are said by the held line (bled_out, gave_up, boss_watch,
+    // went_down), the rest are ordinary pages.
     using CoopDbno::BannerUse;
     for (const std::string_view by : {"", "Saria"}) {
         for (const Event e : {Event::went_down, Event::bled_out, Event::gave_up, Event::boss_watch}) {
-            CHECK(CoopDbno::BannerUseOf(*CoopDbno::OwnLine(e, by)) == BannerUse::while_down);
+            CHECK(CoopDbno::BannerUseOf(*CoopDbno::OwnLine(e, by)) == BannerUse::held);
         }
         for (const Event e : {Event::revived, Event::respawned, Event::wiped, Event::got_up}) {
             CHECK(CoopDbno::BannerUseOf(*CoopDbno::OwnLine(e, by)) == BannerUse::page);
@@ -1933,6 +1933,8 @@ TEST_CASE("dbno row 330: downed, A held kGiveUpUs: the co-op death at once, then
     CHECK_FALSE(g.Saw(Event::bled_out));
     CHECK_FALSE(g.Saw(Event::wiped));
     CHECK(o.watching == 1);
+    CHECK(o.why == CoopDbno::Why::gave_up);
+    CHECK(o.back == CoopDbno::Back::quiet);
     CHECK(g.life == CoopDbno::kDownedLife);  // never the game's death: no Game Over, no last save
     CHECK(g.sent.back().state == State::spectating);
     g.give_up = false;
@@ -2695,6 +2697,8 @@ TEST_CASE("dbno boss spectate: gave up mid-fight: watching until the boss falls 
     g.Run(CoopDbno::kGiveUpUs + 2 * kFrame);
     g.give_up = false;
     REQUIRE(g.machine.Now() == State::spectating);
+    CHECK(g.Step().why == CoopDbno::Why::gave_up);
+    CHECK(g.Step().back == CoopDbno::Back::boss);
     CHECK(g.Run(20 * kS).state == State::spectating);
     CHECK(g.Saw(Event::boss_watch));
     g.boss_fight = false;

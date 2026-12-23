@@ -1,6 +1,6 @@
 coop: a crash record holds the guest memory its registers and stack slots point at
 
-Base: Longshot v4.2.0 (2843429fd) + patches-v4 0001-0054. Apply with: git apply hookshot/patches-v4/0056-coop-v4-crash-guest-memory.patch
+Base: Longshot v4.3.0 (19d540587) + patches-v4 0001-0054. Apply with: git apply hookshot/patches-v4/0056-coop-v4-crash-guest-memory.patch
 
 A record named an address but not what was there (row 1098: which screen layout was missing). The builder, which already
 reads the game's stacks, now also reads 48 bytes at each register and each of the first 128 guest stack slots that holds a

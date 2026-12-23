@@ -173,6 +173,9 @@ struct Copy {
     // copy's skeleton drive it (CoopPose::WriteCopies; 0: none): another player's hookshot tip, not held
     // (PoseStandIn: the chain). Its AS command then waits (CoopPose::DrivesCopyActor).
     std::uint8_t pose_of = 0;
+    // fix-trial-prop-base-run-faults-0152: a Trial of Courage prop (coop_rogue_prop_game.h), ours or another game's: made
+    // in the props' own slots (Director::kPropSlots), never waiting for the wave's enemies to leave theirs.
+    bool prop = false;
 };
 
 class Sync {
@@ -716,7 +719,12 @@ public:
     // drawn 0 ms" for every shot in a Water Temple session. Now kShotSlots of them are kept for the shot lane
     // (ShotLane: the spawn sync's own copies), and the long-lived kinds keep their 16.
     static constexpr std::size_t kShotSlots = 4;
-    static constexpr std::size_t kSlots = 16 + kShotSlots;
+    static constexpr std::size_t kCopySlots = 16 + kShotSlots;  // every kind but the props
+    // fix-trial-prop-base-run-faults-0152: a Trial wave's enemies held all 16 for the whole wave, so game 2 made 45 of
+    // the 90 chests and pots it was told of. The props (Copy::prop) have slots of their own, as many as one player may
+    // have standing (spawn_guard's trial_prop), and take none of the others'. An empty slot costs a frame nothing.
+    static constexpr std::size_t kPropSlots = 16;
+    static constexpr std::size_t kSlots = kCopySlots + kPropSlots;
     // The shot lane: the spawn sync's copies (shots, thrown bombs, lures, Farore's point, cast fields, hit carriers),
     // keyed by its own counter with no kind bit. Every other kind (enemies 63, drops 62, rides 61, forms 59, form
     // copies 58, the run's own 57, rogue enemies 56) has a key bit of 56-63 set; those never take the last
@@ -780,6 +788,9 @@ public:
     void SetBlowOwn(const std::vector<Doomed>& blow);
     std::size_t Deleted() const;  // enemy shots deleted so far
     std::map<std::uint64_t, std::uint64_t> Live() const;  // key to actor
+    // True while a long-lived copy (an enemy) would wait for a slot: the test of the create step itself. A copy being
+    // made counts, a prop of any game does not (its slots are its own; its key alone does not say it is a prop).
+    bool EnemySlotsFull() const;
     // anim-sync-all P2: the live copies another player's poses drive (Copy::pose_of of the last SetInput), as
     // CoopPose targets (order: the key; Sync's keys grow, so the newest shot of one model wins, B2).
     std::vector<CoopPose::CopyTarget> PoseTargets() const;
@@ -864,6 +875,7 @@ private:
         bool sounded = false;   // Copy::sound was played (or could not be) once
         std::uint8_t looked = 0;  // Copy::look_keys emitted (or refused) once each
         std::string copy_of;  // the shared actor's name (Copy::actor)
+        bool prop = false;    // Copy::prop: in the props' share
         bool reflected = false;  // row 177: our Link sent this shot copy back (said once)
         int hits_noted = 0;      // row 177: its hit lists logged (at most 3 times, when not empty)
         std::uint64_t let_go_since_ms = 0;  // row 414 step 2: its delete waits for a holder's Lifter to let go
@@ -910,6 +922,9 @@ private:
     std::optional<CoopPuppet::Call> CreateIn(CoopPuppet::Guest& guest, const Copy& copy, std::size_t i,
                                              std::uint64_t manager, std::uint64_t create_default,
                                              std::uint64_t now_ms, int tries);
+
+    std::size_t UsedCopySlots(bool shots) const;  // slots busy with no prop in them, with or without the shot lane's
+    bool LongLivedFull() const;                   // (both: mutex_ held)
 
     Log log_;
     std::function<void(std::uint64_t key)> on_made_;  // SetOnMade

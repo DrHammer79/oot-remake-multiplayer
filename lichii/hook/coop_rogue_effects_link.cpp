@@ -121,7 +121,10 @@ Mods Loadout::mods() const {
         } else if (r.id == "heart_vessel") {
             m.vessel_quarters = static_cast<std::int32_t>(ra::At(r, r.amount, o.level)) * 4;
         } else if (r.id == "magic_font") {
-            m.font_pct = ra::At(r, r.amount, o.level);
+            m.font_pct += ra::At(r, r.amount, o.level);
+            m.font_every_ms = ra::At(r, r.cooldown_ms, o.level);
+        } else if (r.id == "kit_magic") {   // (Magic Font's own step, both at once: their period is one, rogue_effects_link_test)
+            m.font_pct += ra::At(r, r.amount, o.level);
             m.font_every_ms = ra::At(r, r.cooldown_ms, o.level);
         } else if (r.id == "iron_hide") {
             m.might_pct = ra::At(r, r.pct, o.level);

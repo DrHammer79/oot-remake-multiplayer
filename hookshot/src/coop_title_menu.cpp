@@ -473,9 +473,14 @@ Options Options::Read(std::string_view coop_ini, std::string_view options_ini, b
     o.race = On(IniGet(options_ini, "race"));
     o.trial_feats_all = LowerWord(IniGet(options_ini, "trial_feat_rewards").value_or(std::string())) == "all";
     o.floor_switches = IniGet(options_ini, "floor_switches").value_or("") != "off";
+    o.group_save_offer = !Off(IniGet(options_ini, "group_save_offer"));   // (on unless turned off: phase 4)
     o.pickups_shared = IniGet(options_ini, "pickups").value_or("") == "shared";
     o.pause_world = !Off(IniGet(options_ini, "pause_world"));   // (on unless turned off: owner 2026-11-29)
     o.trial_arena = IniGet(options_ini, "trial_arena").value_or("");   // (design-rogue-core 3; "": BarinadeStage)
+    o.trial_kit = IniGet(options_ini, "trial_kit").value_or("");       // (design-trial-hero-kits-0153; "": Starter kit)
+    if (const auto shrines = IniGet(options_ini, "trial_shrines"); shrines && !shrines->empty()) {
+        o.trial_shrines = On(shrines);
+    }
     {   // Heroes vs Villains: the same keys and values as the host's MOD_SETTINGS (coop/protocol/heroes_villains.hpp)
         std::vector<coop::protocol::ModSetting> hv;
         for (const auto& e : coop::protocol::hv_setting_entries(coop::protocol::HvSettings{.hero_respawns = 0})) {
@@ -540,6 +545,7 @@ Options Options::Read(std::string_view coop_ini, std::string_view options_ini, b
     o.aim_stick = CoopAimStick::FromKey(IniGet(options_ini, "LICHII_COOP_AIM_STICK").value_or(""));   // (all off: no line)
     o.others_models = !Off(IniGet(options_ini, "LICHII_COOP_OTHERS_MODELS"));   // (on unless 0: design-custom-models-0145)
     o.enemy_hearts = On(IniGet(options_ini, "LICHII_COOP_ENEMY_HEARTS"));   // (off unless on: design-enemy-health-display)
+    o.party_bar = On(IniGet(options_ini, "LICHII_COOP_PARTY_BAR"));   // (hearts unless on)
     // The relay lines Host.bat reads too (coop-options.ini, "Advanced: relay"): the Multiplayer tab's Host uses them
     // the same way. Read only: the menu writes none of them.
     o.relay = std::string(Trim(IniGet(options_ini, "relay").value_or(kDefaultRelay)));
@@ -649,6 +655,9 @@ void Options::Write(std::string& coop_ini, std::string& options_ini) const {
     o = trial_feats_all ? IniSet(o, "trial_feat_rewards", "all", true) : IniUnset(o, "trial_feat_rewards");
     // (design-rogue-field-arena F1: the menu's Arena row; the first arena, BarinadeStage: no line)
     o = trial_arena.empty() ? IniUnset(o, "trial_arena") : IniSet(o, "trial_arena", trial_arena, true);
+    o = trial_kit.empty() ? IniUnset(o, "trial_kit") : IniSet(o, "trial_kit", trial_kit, true);
+    o = trial_shrines == kTrialShrinesByDefault ? IniUnset(o, "trial_shrines")
+                                                : IniSet(o, "trial_shrines", trial_shrines ? "on" : "off", true);
     o = floor_switches ? IniUnset(o, "floor_switches") : IniSet(o, "floor_switches", "off", true);
     o = pickups_shared ? IniSet(o, "pickups", "shared", true) : IniUnset(o, "pickups");   // (not shared: no line)
     o = pause_world ? IniUnset(o, "pause_world") : IniSet(o, "pause_world", "off", true);   // (on, the default: no line)
@@ -708,6 +717,7 @@ void Options::Write(std::string& coop_ini, std::string& options_ini) const {
     }
     o = others_models ? IniUnset(o, "LICHII_COOP_OTHERS_MODELS") : IniSet(o, "LICHII_COOP_OTHERS_MODELS", "0", false);
     o = enemy_hearts ? IniSet(o, "LICHII_COOP_ENEMY_HEARTS", "1", false) : IniUnset(o, "LICHII_COOP_ENEMY_HEARTS");
+    o = party_bar ? IniSet(o, "LICHII_COOP_PARTY_BAR", "1", false) : IniUnset(o, "LICHII_COOP_PARTY_BAR");
     options_ini = std::move(o);
 }
 
@@ -746,6 +756,20 @@ void Options::WriteChanges(const Options& base, std::string& coop_ini, std::stri
     options_ini = std::move(o);
 }
 
+Options::Live Options::LiveChanges(const Options& base) const {
+    Live c;
+    c.voice = voice != base.voice || voice_ptt != base.voice_ptt;
+    c.voice_mic = voice_mic != base.voice_mic;
+    c.chat_key = chat_key != base.chat_key;
+    c.map = map_players != base.map_players || map_names != base.map_names;
+    c.name_tags = name_tags != base.name_tags;
+    c.aim_stick = CoopAimStick::ToKey(aim_stick) != CoopAimStick::ToKey(base.aim_stick);
+    c.enemy_hearts = enemy_hearts != base.enemy_hearts;
+    c.party_bar = party_bar != base.party_bar;
+    c.come_back = come_back != base.come_back;
+    return c;
+}
+
 std::vector<std::pair<std::string, std::string>> Options::Environment() const {
     return {
         {"LICHII_COOP_COLOR", colour},
@@ -763,6 +787,7 @@ std::vector<std::pair<std::string, std::string>> Options::Environment() const {
         {"LICHII_COOP_AIM_STICK", CoopAimStick::ToKey(aim_stick)},
         {"LICHII_COOP_OTHERS_MODELS", others_models ? "" : "0"},
         {"LICHII_COOP_ENEMY_HEARTS", enemy_hearts ? "1" : ""},
+        {"LICHII_COOP_PARTY_BAR", party_bar ? "1" : ""},
         {"LICHII_COOP_COME_BACK", !come_back ? "0" : come_back_start ? "start" : ""},
     };
 }
@@ -1227,9 +1252,9 @@ std::vector<std::string> PlainStatus(const HostView& v) {
             }
             if (v.problem == HOS_COOP_PROBLEM_UPNP_PORT_TAKEN) {
                 // (UPnP is on, so "turn on UPnP" would be wrong: an old forward of this port is in the way)
-                out.push_back("Your router already forwards this port to another device: remove that in its settings.");
+                out.push_back("Your router sends this port to another device: undo that there.");
             } else if (v.problem == HOS_COOP_PROBLEM_UPNP_REFUSED || v.problem == HOS_COOP_PROBLEM_SYMMETRIC_NAT) {
-                out.push_back("Your router may block friends: if they cannot join, turn on UPnP in the router's settings.");
+                out.push_back("Your router may block friends: if so, turn on UPnP in its settings.");
             }
             return out;
         case HOS_COOP_FAILED:
