@@ -765,6 +765,7 @@ TEST_CASE("boss scenes: fix-boss-intro-unmade-0143: no intro where our game has 
     }
     SUBCASE("boss not made, door entry on (phase 2, build-boss-rooms-0144): no intro, no chat, the door entry instead") {
         Director c;
+        c.SetDoorEntry(true);  // off by default (boss-door-2): the switch's own path
         c.Receive(start);
         Actions out = c.Tick(at(2), {}, 1'100'000);
         CHECK_FALSE(out.play);
@@ -2089,6 +2090,7 @@ TEST_CASE("build-boss-rally-pd: a member with no boss made during an intro is pu
     proto::BossScene start = Scene(1, kVolv, proto::BossSceneKind::intro_start, VolvRoom(), kFire);
     start.start_in_ms = 250;
     Director c;
+    c.SetRoomAsk(true);  // off by default (boss-door-2): the switch's own path
     Local lc = FireAt(before, 2);
     lc.boss_made = false;
     lc.boss_door = true;
@@ -2182,6 +2184,112 @@ TEST_CASE("build-boss-rally-pd: a late arrival during the intro is held at the d
     CHECK(d.phase(kVolv) == Phase::fight);
     REQUIRE(out.move_to);
     CHECK(Same(*out.move_to, CoopBoss::ArrivalFor(*room, 3)));
+}
+
+TEST_CASE("boss-door-2: no boss made at the shared start: not put in the room, nothing asked, he walks in himself") {
+    // NEXT194 King Dodongo, guest first: the ask in the room was dropped as played, and the host stood in an empty
+    // arena. In a save that has beaten the boss the setting would also move its quest step back.
+    int rooms = 0;
+    for (std::uint8_t b = 0; b < CoopBossScenes::Bosses().size(); ++b) {
+        const auto& boss = CoopBossScenes::Bosses()[b];
+        const auto* door = boss.room >= 0 ? CoopBossDoor::RowFor(static_cast<std::uint8_t>(boss.room)) : nullptr;
+        if (door == nullptr || boss.intro_asks[0].empty()) continue;
+        const CoopBoss::Room* room = CoopBoss::RoomByIndex(static_cast<std::uint8_t>(boss.room));
+        REQUIRE(room != nullptr);
+        CAPTURE(std::string(boss.name));
+        ++rooms;
+        const Vec in = CoopBoss::ArrivalFor(*room, 1);
+        proto::BossScene start = Scene(1, b, proto::BossSceneKind::intro_start, in, std::string(room->scene));
+        start.start_in_ms = 250;
+        Director c;
+        Local l = FireAt(CoopBossDoor::StandFor(*door, 2), 2);
+        l.scene = std::string(room->scene);
+        l.boss_made = false;
+        c.Receive(start);
+        int chats = 0;
+        for (std::uint64_t t = 1'000'000; t < 20'000'000; t += 100'000) {
+            if (t == 4'000'000) c.Receive(Scene(1, b, proto::BossSceneKind::intro_end, in, std::string(room->scene)));
+            const Actions o = c.Tick(l, {}, t);
+            CHECK_FALSE(o.move_to);
+            CHECK_FALSE(o.play);
+            CHECK_FALSE(o.door_ask);
+            chats += static_cast<int>(o.chat.size());
+        }
+        CHECK(chats >= 1);
+        // He walks in: his own game's ask makes the boss and is not skipped.
+        l.position = CoopBoss::ArrivalFor(*room, 2);
+        l.event = true;
+        CHECK_FALSE(c.Tick(l, {Request{std::string(boss.intro_asks[0]), true}}, 21'000'000).skip);
+    }
+    CHECK(rooms >= 5);
+}
+
+TEST_CASE("boss-door-2: no boss made: the host is not put in the room for a guest's start, the rest of the shared start stays") {
+    // The cases of daurosk's fix/fallback-boss-late-room-0152 that the case above does not have.
+    int rooms = 0;
+    for (std::uint8_t b = 0; b < CoopBossScenes::Bosses().size(); ++b) {
+        const auto& boss = CoopBossScenes::Bosses()[b];
+        const auto* door = boss.room >= 0 ? CoopBossDoor::RowFor(static_cast<std::uint8_t>(boss.room)) : nullptr;
+        if (door == nullptr || boss.intro_asks[0].empty()) continue;
+        const CoopBoss::Room* room = CoopBoss::RoomByIndex(static_cast<std::uint8_t>(boss.room));
+        CAPTURE(std::string(boss.name));
+        ++rooms;
+        proto::BossScene start = Scene(2, b, proto::BossSceneKind::intro_start, CoopBoss::ArrivalFor(*room, 2),
+                                       std::string(room->scene));
+        start.start_in_ms = 250;
+        for (const bool made : {false, true}) {
+            CAPTURE(made);
+            Director d;
+            Local l = At(CoopBossDoor::StandFor(*door, 1), 1, false, std::string(room->scene));
+            l.others = true;
+            l.rtt_ms = 100;
+            l.boss_made = made;
+            d.Receive(start);
+            d.Tick(l, {}, 1'000'000);
+            const Actions o = d.Tick(l, {}, 1'160'000);
+            if (made) {  // our game has the boss: the intro flow with the others, as before
+                CHECK(o.play == std::optional<std::string>(std::string(boss.intro)));
+            } else {
+                CHECK_FALSE(o.play);
+                CHECK_FALSE(o.move_to);
+                CHECK_FALSE(o.door_ask);
+            }
+        }
+    }
+    CHECK(rooms >= 5);
+    // The starter's own held ask still starts the area together.
+    Director a;
+    Local la = FireAt(VolvRoom(), 1);
+    la.others = true;
+    la.rtt_ms = 100;
+    la.boss_made = false;
+    a.Tick(la, {}, 1'000'000);
+    const Actions o = a.Tick(la, {Request{"SageOfFire_BossAppear", false}}, 1'050'000);
+    REQUIRE(o.send.size() == 1);
+    CHECK(o.send[0].start_in_ms == 250);
+}
+
+TEST_CASE("boss-door-2: a late arrival already past the door plane is not stood back outside it") {
+    const auto* room = CoopBoss::RoomByIndex(kVolv);
+    const auto* door = CoopBossDoor::RowFor(kVolv);
+    REQUIRE(door != nullptr);
+    const Vec stand = CoopBossDoor::StandFor(*door, 1);
+    const Vec past{2 * door->x - stand.x, door->y, 2 * door->z - stand.z};  // as far behind the door as the stand is before
+    REQUIRE(CoopBoss::StillInside(*room, past));
+    REQUIRE_FALSE(CoopBossScenes::InRoom(CoopBossScenes::Bosses()[kVolv], kFire, std::nullopt, kFire, past));
+    proto::BossScene start = Scene(1, kVolv, proto::BossSceneKind::intro_start, VolvRoom(), kFire);
+    start.start_in_ms = 250;
+    Director d;
+    Local away = FireAt(VolvRoom(), 3);
+    away.scene = "DeathMountainCrater";
+    d.Receive(start);
+    d.Tick(away, {}, 1'000'000);
+    d.Tick(away, {}, 1'300'000);
+    Local in = FireAt(past, 3);
+    in.boss_made = false;
+    for (std::uint64_t t = 5'000'000; t < 9'000'000; t += 500'000) {
+        CHECK_FALSE(d.Tick(in, {}, t).move_to);
+    }
 }
 
 TEST_CASE("build-boss-rally-pd: the death starts at T for every member") {

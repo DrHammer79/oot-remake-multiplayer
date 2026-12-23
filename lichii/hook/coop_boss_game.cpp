@@ -363,11 +363,12 @@ struct Glue {
         sync.SetPullIn(coop::net::switch_on(std::getenv("LICHII_COOP_SYNC_BOSS_PULL")));
         const auto d = Env("LICHII_COOP_DEBUG_BOSS");
         debug = !d.empty() && d != "0";
-        // design-boss-door-entry-0142: on by default (phase 1: Jabu-Jabu); LICHII_COOP_BOSS_DOOR=0 gives today's
-        // walk-in line. N2 (which actor the door's event wants as its starter) is the owner's play: our Link unless
-        // LICHII_COOP_BOSS_DOOR_STARTER=door.
+        // design-boss-door-entry-0142, off since boss-door-2: the door's event asked by us led our Link away from the
+        // door and held him at a wall, with our Link and with the door as its starter (docs/dungeons-boss.md "Door
+        // entry"). The player opens the door himself. LICHII_COOP_BOSS_DOOR=1: our ask again, for a comparison only.
         door_by_door = Env("LICHII_COOP_BOSS_DOOR_STARTER") == "door";
-        scenes.SetDoorEntry(Env("LICHII_COOP_BOSS_DOOR") != "0", door_by_door ? "door" : "link");
+        scenes.SetRoomAsk(Env("LICHII_COOP_BOSS_ROOM_ASK") == "1");  // boss-door-2: off, for a comparison only
+        scenes.SetDoorEntry(Env("LICHII_COOP_BOSS_DOOR") == "1", door_by_door ? "door" : "link");
         // build-boss-rooms-0144: a room off (the design's per-room fallback): LICHII_COOP_BOSS_DOOR_OFF=ForestTemple,...
         CoopBossDoor::SetRoomsOff(CoopBossDoor::RoomsOffOf(Env("LICHII_COOP_BOSS_DOOR_OFF")));
         if (on) {
