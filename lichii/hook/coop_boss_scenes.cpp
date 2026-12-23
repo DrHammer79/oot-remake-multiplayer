@@ -249,6 +249,7 @@ void Director::Receive(const proto::Message& message) {
 void Director::Reset() {
     fights_ = {};
     in_ = {};
+    wait_ = {};
     near_ = {};
     dropped_until_ = {};
     ours_dead_ = false;
@@ -1967,11 +1968,21 @@ bool Director::AppearDue(std::uint8_t boss) const {
     return boss < fights_.size() && !AskedSetting(boss, "Appear").empty() && !fights_[boss].appear_taken;
 }
 
-Director::Owed Director::AppearOwed(std::uint8_t boss, std::optional<bool> pre_battle, bool event_running) const {
-    if (!AppearDue(boss) || (in_[boss] & 1u) == 0 || pre_battle != true) {
+void Director::NoteWait(std::uint8_t boss, std::optional<bool> pre_battle) {
+    if (boss >= wait_.size()) return;
+    if ((in_[boss] & 1u) == 0) {
+        wait_[boss].reset();
+    } else if (pre_battle) {
+        wait_[boss] = pre_battle;
+    }
+}
+
+Director::Owed Director::AppearOwed(std::uint8_t boss, bool event_running) const {
+    if (!AppearDue(boss) || (in_[boss] & 1u) == 0 || wait_[boss] == false) {
         return {};
     }
-    return {event_running || event_ || playing_ ? Owed::What::wait : Owed::What::ask, AskedSetting(boss, "Appear")};
+    const bool wait = !wait_[boss] || event_running || event_ || playing_;
+    return {wait ? Owed::What::wait : Owed::What::ask, AskedSetting(boss, "Appear")};
 }
 
 bool Director::DeathMayRun(std::uint8_t boss) const {
