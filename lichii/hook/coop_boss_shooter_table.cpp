@@ -401,6 +401,13 @@ void Table::EndOldShot(CoopPuppet::Guest& guest, Entry& e, std::uint64_t now_ms)
     }
 }
 
+void Table::NewBall(Entry& e, RecordKey record, std::int32_t local) {
+    std::erase_if(e.reflected, [&](const auto& kv) {
+        return kv.first == record || (kv.first.first == record.first && kv.second.local == local);
+    });
+    e.ended.erase(record);
+}
+
 void Table::EraseHeld(Entry& e, RecordKey record) {
     // A shoot or sleep that asked < 0 ("the first prepared one") ends the key's lowest record, as IndexMap::Local.
     auto h = record.second >= 0 ? e.held.find(record) : e.held.lower_bound({record.first, 0});
@@ -740,6 +747,7 @@ void Table::OnDone(const Seen& seen, std::uint64_t x0, std::uint64_t now_ms) {
             }
             e.records.Took(record.first, record.second, local);
             e.held[record] = Held{local, seen.owner, seen.remade};
+            NewBall(e, record, local);
             e.given.insert(local);
             return;
         }
@@ -1255,8 +1263,7 @@ std::optional<CoopPuppet::Call> Table::Step(CoopPuppet::Guest& guest, bool after
                         if (took && t.shot.index >= 0) {
                             e.records.Took(record.first, record.second, static_cast<std::int32_t>(result));
                             e.held[record] = Held{static_cast<std::int32_t>(result), t.shot, t.remade};
-                            e.reflected.erase(record);
-                            e.ended.erase(record);
+                            NewBall(e, record, static_cast<std::int32_t>(result));
                         } else if (!took) {
                             e.records.Slept(record.first, record.second);  // (its shoot is not another bullet's)
                         }
