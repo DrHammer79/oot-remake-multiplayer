@@ -291,7 +291,9 @@ function Get-SquadalaFreedWords([long]$V3, [long]$Old) {
 #   throw with the offline words; nothing old is replaced before the new program is whole and checked.
 #   $Known / -Force as Install-SquadalaProgram: install.json's record of the list and the installed program unchanged ->
 #   nothing read or hashed; -Force (Repair) always compares the installed program's released bytes.
-function Install-SquadalaV4Program($Source, [string]$VersionDir, $Base = $null, $Known = $null, [switch]$Force) {
+#   $BeforeDir: the version folder install.json names (another one after an update to a newer Longshot): Squadala's
+#   program in it is a delta base too, so that update is not the whole file.
+function Install-SquadalaV4Program($Source, [string]$VersionDir, $Base = $null, $Known = $null, [switch]$Force, [string]$BeforeDir = '') {
     $script:SquadalaProgramChanged = $false
     if ($Source.Manifest) {
         $p = $Source.Manifest.platforms.'windows-x64'
@@ -307,9 +309,11 @@ function Install-SquadalaV4Program($Source, [string]$VersionDir, $Base = $null, 
         # (the delta needs the kit's zstd.exe and the player's released program; without them the same file whole)
         $zstd = [string]$Source.Zstd
         $useBase = [bool]($Base -and $Base.Exe -and $Base.Sha256 -and $zstd -and (Test-Path -LiteralPath $zstd -PathType Leaf))
+        $before = @()
+        if ($BeforeDir -and $BeforeDir.TrimEnd('\') -ine $VersionDir.TrimEnd('\')) { $before = @('', '.previous' | ForEach-Object { Join-Path $BeforeDir "$($p.program)$_" }) }
         try {
             $r = Install-SquadalaBuilder -Manifest $Source.Manifest -OutDir $VersionDir -Zstd $zstd -Platform 'windows-x64' `
-                -Base $(if ($useBase) { [string]$Base.Exe } else { '' }) -BaseSha256 $(if ($useBase) { [string]$Base.Sha256 } else { '' }) `
+                -Base $(if ($useBase) { [string]$Base.Exe } else { '' }) -BaseSha256 $(if ($useBase) { [string]$Base.Sha256 } else { '' }) -Before $before `
                 -Say { param($Line) Write-Host "  $Line" }
             $script:SquadalaProgramChanged = $r.Via -ne 'present'
             return [pscustomobject]@{ Sha256 = $want; Via = [string]$r.Via; From = $Source.List }
@@ -1841,7 +1845,7 @@ function Invoke-SquadalaV4Start([string]$Kit, $Source, [switch]$Repair, [switch]
     # (the list's install says its own lines: what it downloads and how big)
     if ($Source.Manifest) { Write-Host $head } else { Write-Host $head -NoNewline }
     try {
-        $prog = Install-SquadalaV4Program $Source $versionDir $base $(if ($was -and "$($was.version_dir)" -eq $versionDir) { $was } else { $null }) -Force:$Repair
+        $prog = Install-SquadalaV4Program $Source $versionDir $base $(if ($was -and "$($was.version_dir)" -eq $versionDir) { $was } else { $null }) -Force:$Repair -BeforeDir "$($was.version_dir)"
     } catch {
         if (-not $Source.Manifest) { Write-Host '' }
         Write-Host $_.Exception.Message -ForegroundColor Yellow

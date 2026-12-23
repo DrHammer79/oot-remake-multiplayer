@@ -248,6 +248,20 @@ squadala_install_module "$kit" "$ver41" "$ver"
 check 'a kit without the Steam link (or a virus checker took its files) puts none' bash -c '[[ ! -e $1/squadala-steam-link && ! -e $1/libsteam_api.so ]]' _ "$ver41/squadala"
 rm -rf "$ver41"
 
+# --- A Longshot version update: the small download is made from Squadala's program in the old version folder ---------
+if command -v zstd >/dev/null 2>&1; then
+    old39=$root/upd/longshot-3.9.0 new40=$root/upd/longshot-4.0.0
+    mkdir -p "$old39" && { head -c 4000 /dev/urandom; echo old; } >"$old39/Longshot"
+    zstd -q -f --long=31 --patch-from="$old39/Longshot" "$ours" -o "$root/release/own.zst"
+    cp "$kit/scripts/squadala-builders.json" "$root/list.keep"
+    write_list "$(printf '"%s": {"base": "squadala-0.9.0", "name": "own.zst", "sha256": "%s", "size": %s}' \
+        "$(sha256_of "$old39/Longshot")" "$(sha256_of "$root/release/own.zst")" "$(stat -c %s "$root/release/own.zst")")"
+    out=$(squadala_fetch_builder "$kit/scripts/squadala-builders.json" "$new40" '' '' "$old39" 2>&1); code=$?
+    check 'new version: made from Squadala'\''s program in the old version folder, which is only read' bash -c \
+        '[[ $1 == 0 && $2 == *"made from your Squadala 0.9.0"* && -f $4/Longshot ]] && cmp -s "$3" "$4/Longshot"' _ "$code" "$out" "$ours" "$new40"
+    mv "$root/list.keep" "$kit/scripts/squadala-builders.json"
+fi
+
 # --- Saves: a 0.13 game in the kit comes first (a second PC user: a fresh Squadala home) ----------------------------
 mkdir -p "$kit/data/game/user/save/acct" "$kit/data/game/user/save/acct-coop"
 echo v3 >"$kit/data/game/user/save/acct/slot_1"

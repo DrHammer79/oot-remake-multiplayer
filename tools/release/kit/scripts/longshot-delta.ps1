@@ -12,7 +12,8 @@
 #
 # Row bs-14 (design-build-seconds-0144 3.12): the program Squadala itself put in OutDir before (an earlier release's,
 # and <program>.previous: the one a game was last built with) is tried first: the list carries deltas from the last 2
-# released Squadala programs (base squadala-<version>), found by that program's released SHA-256. A missing or failed
+# released Squadala programs (base squadala-<version>), found by that program's released SHA-256. -Before names more of
+# them: an update to a newer Longshot has a new version folder, and Squadala's program is in the old one. A missing or failed
 # one goes on to the player's Longshot's delta, then the whole file: today's path, so nothing is lost.
 #
 # The player's Longshot is only read: its program's bytes, as released (a fetched Windows program was made windowed:
@@ -129,6 +130,8 @@ function Install-SquadalaBuilder {
         [string]$Base = '',
         [string]$BaseSha256 = '',
         [string]$Platform = (Get-SquadalaPlatform),
+        # Squadala's programs in an older Longshot's version folder (only read).
+        [string[]]$Before = @(),
         # { param($Url, $To, $Sha256) ... } returning '' when $To is there and right, else why not. Default: the kit's
         # Get-KitDownload (kit-paths.ps1).
         [scriptblock]$Download = $null,
@@ -156,7 +159,7 @@ function Install-SquadalaBuilder {
         $made = Join-Path $stage $full.name
         $said = $false
         # (bs-14) the program Squadala installed before, then the one a game was last built with: the smallest delta
-        foreach ($own in @($program, "$program.previous")) {
+        foreach ($own in @(@($program, "$program.previous") + @($Before | Where-Object { $_ }))) {
             if ($result.Via -eq 'delta') { break }
             $ob = Find-SquadalaOwnBase $Manifest $Platform $own
             if (-not $ob) { continue }
