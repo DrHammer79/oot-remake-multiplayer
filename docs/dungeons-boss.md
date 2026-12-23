@@ -465,6 +465,7 @@ game could never finish: a black screen, no fade back, no warp.
   the 1.5 s the Director waits; the dead remove comes only after the owner's cutscene. So the death flow played alone.
   Now the owner's outro_start is enough: while the Director waits for our copy (`Director::CopyAwaited`), the copy gets
   its last life on the next share (`Sync::SetDying`'s `told`), reads dead, and the boss's own death setting is asked.
+  Of Twinrova only the fused body is told: Koume and Kotake at life 0 are her merge, not her death.
 - **The setting waits for the copy to read dead (boss-0113 fallback, boss-0114-a).** Another's death while our walk
   reads our copy alive (`boss_ours` false, `boss_alive` true) never asks the setting at once: its flow would wait for
   that copy's death. The copy is released and finished right after that tick (the glue runs SetDying after

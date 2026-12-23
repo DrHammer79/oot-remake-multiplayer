@@ -842,10 +842,11 @@ bool Glue::Scenes(Core::System& system, std::uint64_t main, const Local& local, 
             // blow on it ~50 times, run 20261122-092813).
             if (scenes.phase(room.index) >= CoopBossScenes::Director::Phase::outro &&
                 (room.scene == *local.scene || scenes.DeathBegunHere(room.index, here))) {
-                for (const auto body : CoopBoss::Bodies(room)) {
-                    dying.emplace_back(body);
-                    if (scenes.CopyAwaited(room.index)) told.emplace_back(body);
-                }
+                const auto bodies = CoopBoss::Bodies(room);
+                for (const auto body : bodies) dying.emplace_back(body);
+                // The body whose death ends the fight only: Koume and Kotake at life 0 are Twinrova's merge, not her
+                // death (BossReadDead), so a game still in her first half is not sent into the merge by the end.
+                if (scenes.CopyAwaited(room.index)) told.emplace_back(bodies.front());
             }
         }
         // build-boss-ganondorf-end-0144: Ganondorf and Ganon (no room): the same, from their death scenes.
