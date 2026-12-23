@@ -464,8 +464,8 @@ inline constexpr std::array<std::string_view, 30> kMenuPages{
     // design-native-tabs-redesign P2: Join a game > Type an address, a found-games list's List options. Checked against
     // CoopPauseMenu::PageWord by tests/hookshot/pause_menu_test.cpp (ctest) as well as the python test above.
     "address", "find-options", "custom-difficulty", "hv-setup", "hv-rules",
-    // design-rogue-core P1b: Game modes > Trial of Courage
-    "trial",
+    // design-rogue-core P1b: Game modes > Trial of Courage; design-trial-feats-0153: its Feats
+    "trial", "trial-feats",
     // Settings > Controls > D-pad
     "dpad"};
 // The menu step's doer: the Hookshot module sets it (coop_pause.cpp TestMenu): a kMenuWords word, or "open PAGE".

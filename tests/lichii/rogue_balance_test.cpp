@@ -28,6 +28,8 @@
 
 #include "coop_rogue_arsenal.h"
 #include "coop_rogue_effects.h"
+#include "coop_rogue_effects_link.h"
+#include "coop_rogue_momentum.h"
 
 namespace {
 
@@ -425,6 +427,30 @@ TEST_CASE("rogue balance (5): Fairy's Favor heals less a minute than wave 10 dea
     CHECK(heal < dealt);
 }
 
+// design-trial-momentum-0153: rules 2, 4 and 5 hold at the top of Momentum too (its factor beside Haste L5).
+TEST_CASE("rogue balance (Momentum): the top with Haste L5 keeps the 45 %, the ward's 40 % and Fairy's Favor") {
+    namespace mo = CoopRogueMomentum;
+    CoopRogueEffectsLink::Loadout link;
+    link.Arm("haste", ra::kMaxLevel);
+    link.SetBonus(CoopRogueEffectsLink::Source::momentum, {.haste_permille = mo::PermilleOf(mo::kTop)});
+    const auto mods = link.mods();
+    const double more = Haste(ra::kMaxLevel) * 1000.0 / mods.haste_permille;
+    CHECK(more > 1.15);
+    double total = SwordDps(ra::kMaxLevel);
+    for (const SheetRow& r : kSheet) {
+        total += more * RowDps(r, ra::kMaxLevel, kLiveCap, ra::kMaxLevel, ra::kMaxLevel, 0);
+    }
+    for (const SheetRow& r : kSheet) {
+        const double share = more * RowDps(r, ra::kMaxLevel, kLiveCap, ra::kMaxLevel, ra::kMaxLevel, 0) / total;
+        INFO(r.id << " share " << share);
+        CHECK(share <= 0.45);
+    }
+    CHECK(kWardUpMs[4] <= 0.40 * mods.WardCooldown(static_cast<std::uint32_t>(kWardEveryMs[4])) + 1e-6);
+    const Horde h = HordeAt(10);
+    const double heal = kFavorLife[4] / (kFavorEveryMs[4] / 1000.0 * Haste(ra::kMaxLevel)) * 60.0 * more;
+    CHECK(heal < std::min(h.live, kAttackers) * kHitsPerMin * h.hit * kFortitudePct[4] / 100.0);
+}
+
 TEST_CASE("rogue balance: the model's own parts") {
     // Budget points of hordes appendix B.
     CHECK(Budget(1, 1) == 8);
@@ -589,4 +615,36 @@ TEST_CASE("rogue balance (W2): Big Bloom alone at most 45 %, Bomb Bloom with bot
                             << (bloom + echo_dps) / (others + bloom + echo_dps));
     CHECK(bloom / (others + bloom) <= 0.45);
     CHECK((bloom + echo_dps) / (others + bloom + echo_dps) <= 0.55);
+}
+
+// design-trial-hero-kits-0153: a kit's bonus on top of its own weapon's rows.
+TEST_CASE("rogue balance (kits): Bomb Bloom with the Bombs kit's bonus and Big Bloom, the sword with its kit's") {
+    const int top = ra::kMaxLevel;
+    const auto i = static_cast<std::size_t>(top - 1);
+    const SheetRow& bomb = *Sheet("bomb_bloom");
+    const ra::Row& powder = *ra::Find("bloom_powder");
+    const ra::Row& kit = *ra::Find("kit_bombs");
+    double others = SwordDps(top);
+    for (const SheetRow& r : kSheet) {
+        if (r.id != "bomb_bloom") others += RowDps(r, top, kLiveCap, top, top, 0);
+    }
+    const double timer_s = bomb.cooldown_ms[i] / 1000.0 * Haste(top);
+    const double targets = std::min(static_cast<double>(kLiveCap), static_cast<double>(bomb.targets));
+    const auto share = [&](int big) {
+        std::int32_t hit = CoopRogueEffects::Scaled(BaseHit("bomb_bloom"), bomb.pct[i]);
+        if (big > 0) hit = CoopRogueEffects::Scaled(hit, ra::At(powder, powder.on_hit.pct, big));
+        hit = CoopRogueEffects::Scaled(CoopRogueEffects::Scaled(hit, ra::At(kit, kit.on_hit.pct, top)), MightPct(top));
+        const double dps = hit * static_cast<double>(bomb.count[i]) * targets / timer_s;
+        return dps / (others + dps);
+    };
+    MESSAGE("Bombs kit L5: Bomb Bloom L5 share ", share(0), ", with Big Bloom ", share(2));
+    CHECK(share(0) <= 0.45);
+    CHECK(share(2) <= 0.55);   // (the most a kit's own weapon may be of a full build)
+    for (const SwordCase& s : kSwords) {
+        const double sword = SwordBuildDps(s, 3, 3, top) * ra::At(*ra::Find("kit_sword"), ra::Find("kit_sword")->on_hit.pct, top) / 100.0;
+        double rest = 0;
+        for (const SheetRow& r : kSheet) rest += RowDps(r, top, kLiveCap, top, top, 0);
+        MESSAGE(s.edge, " with the Sword kit L5: share ", sword / (rest + sword));
+        CHECK(sword / (rest + sword) <= 0.55);
+    }
 }

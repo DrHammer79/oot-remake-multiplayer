@@ -279,6 +279,104 @@ TEST_CASE("rogue link: Taken carries the parts of a point (Fortitude on quarter-
     CHECK(rl::Taken(10, 0, carry) == 0);  // a ward's 0
 }
 
+TEST_CASE("rogue link: a Bonus (Momentum) makes the picks' timers shorter, a ward's only to its floor") {
+    rl::Loadout l;
+    l.SetBonus(rl::Source::momentum, {.haste_permille = 850});
+    CHECK(l.mods().Cooldown(1000) == 850);
+    CHECK(l.mods().MakePermille() == 850);
+    CHECK(l.mods().WardCooldown(1000) == 850);
+    REQUIRE(l.Arm("haste", 5) == rl::Loadout::Armed::ok);  // 650
+    CHECK(l.mods().Cooldown(10000) == 5520);
+    CHECK(l.mods().WardCooldown(12000) == 7500);
+    REQUIRE(l.Arm("bloom", 5) == rl::Loadout::Armed::ok);  // 850
+    CHECK(l.mods().MakePermille() == 469);
+    l.Disarm();
+    CHECK(l.mods().Cooldown(1000) == 850);  // (not a row: it stays until it is set)
+    l.SetBonus(rl::Source::momentum, {});
+    CHECK(l.mods().Cooldown(1000) == 1000);
+    // The ward's timer in the Step: up again after 14000 x 0.85.
+    rl::Loadout w;
+    w.SetBonus(rl::Source::momentum, {.haste_permille = 850});
+    REQUIRE(w.Arm("nayrus_ward", 1) == rl::Loadout::Armed::ok);
+    CHECK(w.Step(0, {}, V(12, 12)).ward_up_ms);
+    CHECK_FALSE(w.Step(11899, {}, V(12, 12)).ward_up_ms);
+    CHECK(w.Step(11900, {}, V(12, 12)).ward_up_ms);
+}
+
+TEST_CASE("rogue link: Bonuses multiply with the rows and each other, then the caps (design-trial-six-merge-0153)") {
+    rl::Loadout l;
+    l.SetBonus(rl::Source::momentum, {.haste_permille = 850});
+    l.SetBonus(rl::Source::shrine, {.might_pct = 120, .fortitude_pct = 90, .haste_permille = 900, .stride_pct = 110,
+                                    .vessel_quarters = 4});
+    rl::Mods m = l.mods();
+    CHECK(m.might_pct == 120);
+    CHECK(m.fortitude_pct == 90);
+    CHECK(m.haste_permille == 765);
+    CHECK(m.stride_pct == 110);
+    CHECK(m.vessel_quarters == 4);
+    l.Arm("haste", 5);
+    CHECK(l.mods().haste_permille == 500);  // 650 x 0.85 x 0.9 = 496
+    l.Arm("might", 5);
+    l.Arm("fortitude", 5);
+    l.SetBonus(rl::Source::spare_a, {.might_pct = 150, .fortitude_pct = 50, .stride_pct = 200, .vessel_quarters = 20});
+    m = l.mods();
+    CHECK(m.might_pct == rl::kMightMostPct);
+    CHECK(m.fortitude_pct == rl::kFortitudeLeastPct);
+    CHECK(m.stride_pct == rl::kStrideMostPct);
+    CHECK(m.vessel_quarters == rl::kBonusVesselMost);
+    // Hearts of a Bonus alone: the Step is still asked for, adds them and takes them back.
+    rl::Loadout h;
+    CHECK_FALSE(h.Busy());
+    h.SetBonus(rl::Source::shrine, {.vessel_quarters = 4});
+    CHECK(h.Busy());
+    CHECK(h.Step(0, {}, V(8, 12)).max == 16);
+    h.SetBonus(rl::Source::shrine, {});
+    CHECK(h.Busy());
+    CHECK(h.Step(100, {}, V(16, 16)).max == 12);
+    CHECK_FALSE(h.Busy());
+    // No row's own number is past a cap (a row sets its number, rows never multiply), so a run with no Bonus plays as
+    // before: read from the table, as mods() is capped already.
+    int seen = 0;
+    for (const ra::Row& r : ra::kRows) {
+        const bool might = r.id == "might" || r.id == "iron_hide";
+        const bool fortitude = r.id == "fortitude" || r.id == "iron_hide";
+        const bool haste = r.id == "haste" || r.id == "blazing_stride" || r.id == "chu_stampede";
+        if (!might && !fortitude && !haste && r.id != "bloom" && r.id != "swiftness") continue;
+        ++seen;
+        for (int level = 1; level <= r.max_level; ++level) {
+            INFO(r.id);
+            INFO(level);
+            rl::Loadout one;
+            REQUIRE(one.Arm(r.id, level) == rl::Loadout::Armed::ok);
+            const rl::Mods n = one.mods();
+            const std::uint32_t amount = ra::At(r, r.amount, level);
+            if (might) CHECK(n.might_pct == ra::At(r, r.pct, level));
+            if (fortitude) CHECK(n.fortitude_pct == amount);  // (iron_hide is at the cap: 40)
+            if (haste) {
+                CHECK(n.haste_permille == amount);
+                CHECK(n.WardCooldown(1000) == amount);  // (nor under the wards' floor)
+            }
+            if (r.id == "bloom") CHECK(n.bloom_permille == amount);
+            if (r.id == "swiftness") CHECK(n.stride_pct == amount);
+        }
+    }
+    CHECK(seen == 8);
+}
+
+TEST_CASE("rogue link: the rows on Momentum give their numbers by level (design-trial-momentum-0153)") {
+    rl::Loadout l;
+    CHECK(l.mods().hit_levels == 0);
+    CHECK(l.mods().full_stride_ms == 0);
+    CHECK(l.mods().tumble_ms == 0);
+    REQUIRE(l.Arm("sure_footing", 3) == rl::Loadout::Armed::ok);
+    REQUIRE(l.Arm("full_stride", 2) == rl::Loadout::Armed::ok);
+    REQUIRE(l.Arm("goron_tumble", 5) == rl::Loadout::Armed::ok);
+    CHECK(l.mods().hit_levels == 2);
+    CHECK(l.mods().full_stride_ms == 5000);
+    CHECK(l.mods().tumble_ms == 1500);
+    CHECK(l.mods().tumble_dm == 10);
+}
+
 TEST_CASE("rogue link: the Runner's make rows take Haste x Bloom (cooldown) and Bloom's count, under the cap") {
     re::Runner r;
     REQUIRE(r.Arm("bomb_bloom", 1) == re::Runner::Armed::ok);  // 5000 ms, 1 bomb
@@ -293,6 +391,21 @@ TEST_CASE("rogue link: the Runner's make rows take Haste x Bloom (cooldown) and 
     r.Tune(0, 0);          // (0: as 1000)
     CHECK_FALSE(r.Step(3825 + 4999, {}, 0, 12));
     CHECK(r.Step(3825 + 5000, {}, 0, 12));
+}
+
+TEST_CASE("rogue link: Full Stride's one more actor a fire, never one more circling copy (design-trial-momentum-0153)") {
+    re::Runner r;
+    REQUIRE(r.Arm("bomb_bloom", 1) == re::Runner::Armed::ok);
+    r.Tune(1000, 1, 1);
+    auto f = r.Step(0, {}, 0, 12);
+    REQUIRE(f);
+    CHECK(f->count == 3);
+    re::Runner o;
+    REQUIRE(o.Arm("boomerang_orbit", 1) == re::Runner::Armed::ok);
+    o.Tune(1000, 1, 1);
+    f = o.Step(0, {}, 0, 12);
+    REQUIRE(f);
+    CHECK(f->count == 2);  // (Kokiri Bloom's only)
 }
 
 TEST_CASE("rogue link: /rogue wave") {
@@ -438,4 +551,19 @@ TEST_CASE("fix-trial-perks-while-downed-0153: hearts taken back while down take 
     CHECK(*o.max == 12);
     REQUIRE(o.life);
     CHECK(*o.life == 1);  // no heal
+}
+
+TEST_CASE("rogue link: the Magic kit's bonus gives magic back as Magic Font does, both together their sum") {
+    CHECK(CoopRogueArsenal::Find("kit_magic")->cooldown_ms == CoopRogueArsenal::Find("magic_font")->cooldown_ms);
+    rl::Loadout l;
+    l.Arm("kit_magic", 2);
+    CHECK(l.mods().font_pct == 3);
+    CHECK(l.mods().font_every_ms == 2000);
+    CHECK_FALSE(l.Step(0, {}, V(12, 12, 0, 240)).mp);
+    const auto o = l.Step(2000, {}, V(12, 12, 0, 240));
+    REQUIRE(o.mp);
+    CHECK(*o.mp == 7);
+    l.Arm("magic_font", 5);
+    CHECK(l.mods().font_pct == 9);
+    CHECK(l.mods().font_every_ms == 2000);
 }

@@ -1431,6 +1431,10 @@ function Invoke-SquadalaRandoStep([string]$Kit, [string]$SqHome, [string]$Exe, [
         # (run inside Remove-KitRandoSeeds: $Exe, $ProfileDir and $Cache are this function's)
         $remove = { param([string]$Name) Remove-SquadalaModFolder $Exe $ProfileDir $Cache $Name }
         foreach ($l in @(Remove-KitRandoSeeds $SqHome $o.Release $o.Had $mods $remove)) { Write-Host "  $l" }
+    } elseif ($o.Ok -and $o.Had -and $o.ExtraHad -cne $o.Extra) {
+        # (the same OOTRR with other extra enemy files, tools\ootrr\extra-behaviors: the seeds are built with them again)
+        $remove = { param([string]$Name) Remove-SquadalaModFolder $Exe $ProfileDir $Cache $Name }
+        foreach ($l in @(Remove-KitRandoSeeds $SqHome $o.Release $o.Had $mods $remove -Enemies)) { Write-Host "  $l" }
     }
 }
 

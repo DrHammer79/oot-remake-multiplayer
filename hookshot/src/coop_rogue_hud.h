@@ -71,12 +71,14 @@ struct Words {   // (the glue gives them through CoopI18n::Tr)
 // design-trial-run-pages-0153: what my world waits for, said on the HUD's first line. choosing: the party's pause is
 // another player's pick (names: theirs). gather: I am in the arena first (count: the players still on their way, names:
 // those of them that have one: a split-screen seat is in the count only). joining: I came while a wave ran and am in from
-// the next (names: who is choosing, "" none).
+// the next (names: who is choosing, "" none). shrine (design-trial-six-merge-0153 section 2; the lowest: only when nothing
+// above is on): 'line', ready to show, in place of the wave.
 struct Status {
-    enum class Kind : std::uint8_t { none, choosing, gather, joining };
+    enum class Kind : std::uint8_t { none, choosing, gather, joining, shrine };
     Kind kind = Kind::none;
     std::vector<std::string> names = {};
     int count = 0;
+    std::string line = {};
 };
 // When the HUD is wanted: in the arena from the gather to the end of the waves; or waiting there for the next wave.
 bool Want(CoopRogue::RunState state, bool in_arena, bool waiting, bool left);
@@ -127,6 +129,12 @@ using PictureOfRow = std::function<std::string(std::uint8_t id, int level)>;   /
 // rest counted in more; slots 0 or any row with no picture: text.
 SlotList SlotsFor(const std::vector<std::pair<std::uint8_t, std::uint8_t>>& rows, const FindRow& find_row,
                   const PictureOfRow& picture_of, int slots);
+
+// design-trial-momentum-0153: my Momentum as one more button right after the last pick (the Bunny Hood, the level in its
+// digits; design-trial-six-merge-0153 2: the row's one status button), so no pick's button ever moves for it. Level 0, no
+// button left ('slots' all picks) or the names line: the list as it is.
+inline constexpr const char* kMomentumPicture = "Armor_Child_Mask_Bunny";
+SlotList WithMomentum(SlotList list, int level, int slots);
 
 // ---- P5: the level bar ----
 inline constexpr const char* kBarPane = "Pa_RogueBar_00";   // rogue_ui.HUD_BAR

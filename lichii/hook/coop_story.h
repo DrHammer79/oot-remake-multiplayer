@@ -150,7 +150,7 @@ inline constexpr std::uint32_t kLastScene = 0x8e15ffd6u;  // HavePlayedEvent.Dm_
 bool ZeldaMetMend(std::optional<bool> last_scene, std::optional<bool> met);
 
 // The meeting with Ruto in Jabu-Jabu (HavePlayedEvent.Get_StoneOfWater_MeetRuto), the same way: its flag is shared
-// since 0.15.3. Due when the hole it opens is open (InsideJabuJabuBelly_HoleOpend, set by that event only), the quest
+// since 0.15.2. Due when the hole it opens is open (InsideJabuJabuBelly_HoleOpend, set by that event only), the quest
 // is at Step10 or later (that event sets it) and the event's own flag is 0: a group that met her before. Its trigger
 // areas would start the event again, which can wait for good on a Ruto another player's game runs. Both proofs, so a
 // save with only the hole open keeps its meeting. Unread counts as not due.

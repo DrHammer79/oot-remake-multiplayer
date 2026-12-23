@@ -45,7 +45,7 @@ fake_install() {
         "$sq/profile/mods" "$sq/tools/ootrr"
     printf '{"version":"4.0.0-sq1","game_dir":"%s"}\n' "$sq/longshot-4.0.0-sq1/game" >"$sq/install.json"
     echo program >"$sq/longshot-4.0.0-sq1/Longshot"
-    cp /bin/sleep "$sq/longshot-4.0.0-sq1/game/longshot-game"
+    cp "$(command -v bash)" "$sq/longshot-4.0.0-sq1/game/longshot-game"   # (not sleep: a coreutils of one program does not run under another name)
     echo icon >"$sq/longshot-4.0.0-sq1/squadala-icon.png"
     echo my-save >"$sq/profile/saves/save/slot_1"
     echo v >"$sq/profile/settings/video.txt"
@@ -89,7 +89,7 @@ check 'delete, twice: not installed, exit 0' bash -c '[ "$1" = 0 ] && said "Squa
 
 # --- 4. the game running: refused, nothing removed ---------------------------------------------------------------
 fake_install "$SQ"
-"$SQ/longshot-4.0.0-sq1/game/longshot-game" 60 & bg=$!
+"$SQ/longshot-4.0.0-sq1/game/longshot-game" -c 'for i in {1..60}; do sleep 1; done' & bg=$!
 sleep 0.3
 s1=$(tree "$HOME")
 un --yes --saves delete

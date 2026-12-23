@@ -313,12 +313,15 @@ class Masking(unittest.TestCase):
                           ("ended with 0 after 900 ms", False)]:
             with tempfile.TemporaryDirectory() as tmp:
                 log = Path(tmp) / "longshot_log.txt"
-                lines = ["[hos host] coop: merge: step %s of the tool" % c for c in "abcdefg"]
+                lines = ["[hos host] coop: merge: Game files: not read: OoT.nup is gone"]   # (the first line, still kept)
+                lines += ["[hos host] coop: merge: step %s of the tool" % c for c in "abcdefg"]
                 lines += ["[hos host] coop: merge: " + end, "[hos host] warning: coop: flags: could not apply"]
                 log.write_text("\n".join(lines) + "\n", encoding="utf-8")
                 events = pr.read_run(str(log), pr.Mask(), USER, PC, [])[1].values()
                 steps = [e["line"].split("step ")[1][0] for e in events if "step " in e["line"]]
                 self.assertEqual(steps, list("cdefg") if kept else [], end)
+                game = [e for e in events if "Game files:" in e["line"]]
+                self.assertEqual([(e["kind"], e["count"]) for e in game], [("context", 1)] if kept else [], end)
                 self.assertTrue(all(e["kind"] == "context" and e["count"] == 1 for e in events if "step " in e["line"]))
 
     def test_filter18_lines_0142(self):
@@ -2440,6 +2443,17 @@ class ZzlLines(unittest.TestCase):  # tooling-problem-filter-zzl-0152 (row 2267)
             self.assertEqual(pr.line_kind(line), "problem", line)
         # (the lost target stays in the crash tail of a crashed run)
         self.assertIsNotNone(pr.CRASH_BRAIN.search("[hos host] coop: boss aim: Boss_Goma lost its target: slot 0 holds no actor for 1500 ms (kind 2): its own AI picks again (a slot is set from outside only while it holds an actor)"))
+
+
+class RunTeleportLine(unittest.TestCase):  # tooling-problem-filter-run-teleport-0152 (row 2316)
+    def test_refusal_in_a_run_is_routine_other_refusals_count(self):
+        self.assertEqual(pr.line_kind("[hos host] coop: rogue: /teleport refused: a run is on"), "")
+        for line in (
+            "[hos host] coop: rogue: /teleport refused: the target is gone",
+            "[hos host] warning: coop: teleport: stopped: the new scene did not settle: failed",
+            "[hos host] coop: teleport: B asked to come here: refused, reason 4",
+        ):
+            self.assertEqual(pr.line_kind(line), "problem", line)
 
 
 class SteamLobbyRefusedLine(unittest.TestCase):
