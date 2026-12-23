@@ -3604,6 +3604,46 @@ TEST_CASE("dungeon event has its number, the session channel and checked strings
         Error::none);
 }
 
+TEST_CASE("story runs: type 366, the session channel, checked fields, skipped by a build without it") {
+  CHECK(static_cast<int>(MessageType::story_runs) == 366);
+  CHECK(channel_of(MessageType::story_runs) == kChannelSession);
+  CHECK(allowed_on_channel(MessageType::story_runs, kChannelSession));
+  CHECK_FALSE(allowed_on_channel(MessageType::story_runs, kChannelPlayerSamples));
+  CHECK(may_send(Sender::client, MessageType::story_runs));
+  CHECK(may_send(Sender::server, MessageType::story_runs));
+  // An older game cannot count it: in no lost-message count, or its count would read as losses.
+  CHECK_FALSE(ring_lane_of(MessageType::story_runs));
+  const StoryRuns good{0, "ForestTemple", "Dm_ForestTemple_0015", {1.5f, 100.0f, -3.5f}, story_runs::running};
+  Message n = good;
+  CHECK(set_sender(n, 3));
+  CHECK(sender_of(n) == 3);
+  const Bytes b = must_encode(good);
+  Message back;
+  REQUIRE(decode(b, back) == Error::none);
+  CHECK(std::get<StoryRuns>(back) == good);
+  Bytes out;
+  const auto refused = [&](auto change, Error why) {
+    StoryRuns m = good;
+    change(m);
+    CHECK(encode(m, out) == why);
+  };
+  refused([](StoryRuns& m) { m.scene.clear(); }, Error::bad_value);
+  refused([](StoryRuns& m) { m.name.clear(); }, Error::bad_value);
+  refused([](StoryRuns& m) { m.name = std::string(kMaxEventNameChars + 1, 'a'); }, Error::string_too_long);
+  refused([](StoryRuns& m) { m.name = std::string(kMaxEventNameChars, 'a'); }, Error::none);
+  refused([](StoryRuns& m) { m.place[1] = std::numeric_limits<float>::infinity(); }, Error::bad_value);
+  refused([](StoryRuns& m) { m.bits = 2; }, Error::bad_value);
+  refused([](StoryRuns& m) { m.player_number = 17; }, Error::bad_value);
+  Bytes bad = b;
+  bad.back() = 3;  // an unknown bit
+  CHECK(decode(bad, back) == Error::bad_value);
+  // A type of this range this build does not know (367) is skipped the same way an older build skips 366.
+  Bytes future;
+  put_u16(future, 367);
+  put_u16(future, 0);
+  CHECK(decode_bytes(future) == Error::unknown_type);
+}
+
 TEST_CASE("door play: type 590, the session channel, both ways, checked fields (design-door-open-seen-0142)") {
   CHECK(static_cast<int>(MessageType::door_play) == 590);
   CHECK(channel_of(MessageType::door_play) == kChannelSession);
@@ -5009,7 +5049,7 @@ TEST_CASE("player form + form moves: types 570/571, session and samples channels
 
 TEST_CASE("scene enemies: SCENE_ENEMIES 482, from the server only, every refused field") {
   CHECK(static_cast<std::uint16_t>(MessageType::scene_enemies) == 482);
-  CHECK(kProtocolVersion == 30);  // no bump: an older game skips it, an older server never sends it
+  CHECK(kProtocolVersion >= 30);  // no bump: an older game skips it, an older server never sends it
   CHECK(channel_of(MessageType::scene_enemies) == kChannelSession);
   CHECK(may_send(Sender::server, MessageType::scene_enemies));
   CHECK_FALSE(may_send(Sender::client, MessageType::scene_enemies));
@@ -5303,6 +5343,69 @@ TEST_CASE("grab state: type 573, session channel, both ways, 9 bytes, the holder
   bad = on;
   bad.flags = static_cast<std::uint8_t>(4 << 1);  // no such end
   CHECK(encode(Message{bad}, out) == Error::bad_value);
+}
+
+// The enemy files of a join (protocol 31, docs/seed-gate.md "Enemy files").
+TEST_CASE("enemy gate: HELLO and REFUSED wrong_world carry the enemy files, with and without what follows") {
+  Hello h;
+  h.build_id = "coop test";
+  h.game_build_id = "e0f3ccfaf50065ae";
+  h.game_version = "1.1.1";
+  h.nickname = "Link";
+  const std::size_t none = must_encode(h).size();
+  EnemyFiles files;
+  files.built.fill(0x11);
+  files.extra.fill(0x22);
+  files.bits = EnemyFiles::kCustom | EnemyFiles::kExtra;
+  Message m;
+  for (const bool share : {false, true}) {
+    for (const bool number : {false, true}) {
+      CAPTURE(share);
+      CAPTURE(number);
+      h.key_share.reset();
+      h.previous_number.reset();
+      if (share) h.key_share = KeyShare{};
+      if (number) h.previous_number = 3;
+      for (const bool has : {false, true}) {
+        h.enemies = has ? std::optional(files) : std::nullopt;
+        const Bytes b = must_encode(h);
+        CHECK(b.size() == none + (has ? 65 : 0) + (share ? kKeyShareBytes : 0) + (number ? 1 : 0));
+        REQUIRE(decode(b, m) == Error::none);
+        CHECK(std::get<Hello>(m) == h);
+      }
+    }
+  }
+  // Unknown bits, and a "has" byte that is neither 0 nor 1.
+  Bytes out;
+  Hello bad = h;
+  bad.enemies->bits = 8;
+  CHECK(encode(bad, out) == Error::bad_value);
+  h.enemies = files;
+  h.key_share.reset();
+  h.previous_number.reset();
+  const Bytes good = must_encode(h);
+  Bytes b = good;
+  b.back() = 8;
+  CHECK(decode(b, m) == Error::bad_value);
+  b = good;
+  b[b.size() - 66] = 2;
+  CHECK(decode(b, m) == Error::bad_value);
+  b = good;
+  b.resize(b.size() - 1);   // (cut short)
+  b[2] = static_cast<std::uint8_t>(b[2] - 1);
+  CHECK(decode(b, m) != Error::none);
+
+  JoinWorld w;
+  w.mismatch = WorldMismatch::enemies;
+  w.host_name = "Saria";
+  for (const bool has : {false, true}) {
+    w.host_enemies = has ? std::optional(files) : std::nullopt;
+    const Refused r{RefuseReason::wrong_world, w};
+    REQUIRE(decode(must_encode(r), m) == Error::none);
+    CHECK(std::get<Refused>(m) == r);
+  }
+  w.mismatch = static_cast<WorldMismatch>(5);
+  CHECK(encode(Refused{RefuseReason::wrong_world, w}, out) == Error::bad_value);
 }
 
 // Seed gate (docs/seed-gate.md): HELLO's seeds and REFUSED wrong_world's world.

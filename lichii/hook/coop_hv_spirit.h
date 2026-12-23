@@ -75,10 +75,14 @@ struct Input {
     std::optional<coop::protocol::Age> age;
 };
 
+// Why a spirit's own press hopped nowhere.
+enum class HopRefused : std::uint8_t { none, wait, no_hero };
+
 struct Output {
     bool release = false;       // leave the enemy now
     std::uint8_t hop_to = 0;    // move our Link beside this player now (0: nobody)
     std::uint32_t wait_ms = 0;  // the button was pressed during a wait (hop, or leaving after a hit): how long is left
+    HopRefused refused = HopRefused::none;  // a spirit's press that moves nobody: said in the chat (HopLine)
     std::optional<std::int32_t> set_life;  // put our Link's life back to this
 };
 
@@ -140,6 +144,10 @@ inline constexpr std::string_view kButtonsLine =
 // After it, with Malice spawns on (design-hv-open-options-0152 M2).
 inline constexpr std::string_view kRaiseLine = "Spirit: Y beside an enemy raises one more of it (Malice)";
 inline constexpr std::uint64_t kButtonsLineGapMs = 30000;  // (not again this soon: every possession's end is one)
+
+// The chat line of a refused press (fix-hv-spirit-hop-silent-0152); empty: none. At most one in kHopLineGapMs.
+std::string HopLine(const Output& out);
+inline constexpr std::uint64_t kHopLineGapMs = 1000;
 
 // design-hv-villain-world-0143 L2 (row 941: what a side change did), said once kSideLineMs after it.
 inline constexpr std::uint64_t kSideLineMs = 2000;
