@@ -300,6 +300,20 @@ TEST_CASE("rogue result: the run line and one line per player, +N past the lines
     CHECK(t[3].ends_with("M (Sticks / Hammer): 2 picks"));
 }
 
+TEST_CASE("rogue result: the shrines the run filled end its line (design-trial-arena-shrines-0153)") {
+    CHECK(res::ShrineTail(0, "shrine", "shrines").empty());
+    CHECK(res::ShrineTail(1, "shrine", "shrines") == ", 1 shrine");
+    CHECK(res::ShrineTail(3, "shrine", "shrines") == ", 3 shrines");
+    res::Words words;
+    words.shrines = res::ShrineTail(3, "shrine", "shrines");
+    const auto first = [&words](const CoopRogue::RunInfo& run) { return res::TextsFor(run, {}, words, {})[0]; };
+    CHECK(first(Run(7, 6, 0, 0, 85, 754000)) == "Wave 7   Time 12:34   Defeated 85   Level 6, 3 shrines");
+    CHECK(nui::Width(first(Run(99, 50, 0, 0, 65535, 35999000))) <= res::kLineWidth);
+    CHECK(first(Run(99, 50, 0, 0, 65535, 35999000)).ends_with(", 3 shrines"));   // (a long run still has room for it)
+    words.shrines = std::string(400, 'W');   // (a language too wide: the run's numbers stay whole)
+    CHECK(first(Run(7, 6, 0, 0, 85, 754000)) == "Wave 7   Time 12:34   Defeated 85   Level 6");
+}
+
 TEST_CASE("rogue result: the last line says what to press, by who may choose") {
     using R = res::Role;
     const auto line = [](R role, bool ready, bool again = true) { return res::ActionLine({}, {role, ready, again}); };
