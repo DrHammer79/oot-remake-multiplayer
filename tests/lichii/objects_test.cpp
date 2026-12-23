@@ -30,6 +30,7 @@
 #include "coop_gold_mode.h"
 #include "coop_guard.h"
 #include "coop_kill_gate.h"
+#include "coop_kill_owed.h"
 #include "coop_hold.h"
 #include "coop_objects_sync.h"
 #include "coop_rogue_items_owner.h"
@@ -6806,6 +6807,9 @@ TEST_CASE("objects: a boss off the walk reads by its last life and its delete re
     CHECK_FALSE(CoopObjects::BossGone({}, kGanon, last));  // (away: his body is still our game's)
     CoopObjects::NoteBossRemoved(0x900, last);
     CHECK(BossAliveKept({}, kGanon, last) == std::optional<bool>(true));
+    // design-final-intro-late-0153: ... but he does not stand here (Ganon's first half, deleted at 1 % life).
+    CHECK_FALSE(CoopObjects::BossOnWalk({}, kGanon));
+    CHECK(CoopObjects::BossOnWalk({boss}, kGanon));
     CHECK(CoopObjects::BossGone({}, kGanon, last));  // (no body of him left: his room makes him again)
     // Back on the walk (a new reading): as read.
     CoopObjects::NoteBossLives({boss}, last);
@@ -6823,6 +6827,65 @@ TEST_CASE("objects: a boss off the walk reads by its last life and its delete re
     Seen unread = boss;
     unread.life.reset();
     CHECK_FALSE(BossAliveKept({unread}, kGanon, last).has_value());
+}
+
+TEST_CASE("objects: fix-ganon-first-half-bodies-0153: Ganon's second half is the boss only once it was read here") {
+    constexpr std::array<std::string_view, 1> kFirst{"Enemy_DungeonBoss_Ganon"};
+    constexpr std::array<std::string_view, 1> kSecond{"Enemy_DungeonBoss_Ganon_SecondHalfBattle"};
+    using CoopObjects::BossAliveKept;
+    using CoopObjects::BossLaterIsBoss;
+    CoopObjects::BossLives last;
+    std::map<std::string, CoopObjects::BossOwnership, std::less<>> owners;
+    Seen first = Chest(0xA00, 0);
+    first.name = "Enemy_DungeonBoss_Ganon";
+    first.life = coop::protocol::ObjectLife{80, 100};
+    Seen second = Chest(0xB00, 0);
+    second.name = "Enemy_DungeonBoss_Ganon_SecondHalfBattle";
+    second.life = coop::protocol::ObjectLife{50, 100};
+    // The readings the glue takes, of the half it picks.
+    const auto picked = [&](const std::vector<Seen>& walk) {
+        return BossLaterIsBoss(walk, kFirst, kSecond, last) ? std::span<const std::string_view>(kSecond)
+                                                            : std::span<const std::string_view>(kFirst);
+    };
+    const auto ours = [&](const std::vector<Seen>& walk, std::vector<std::uint64_t> mine, std::uint64_t now_us) {
+        return CoopObjects::BossOurs(walk, mine, picked(walk), now_us, owners);
+    };
+    // Nothing read yet.
+    CHECK_FALSE(BossLaterIsBoss({}, kFirst, kSecond, last));
+    // The first half stands, the walk is fresh, the second half was never seen. Its "alive" has a value all the same:
+    // that was the old test, and the boss read as dead with no owner for the whole first half.
+    CoopObjects::NoteBossLives({first}, last);
+    CHECK(BossAliveKept({first}, kSecond, last) == std::optional<bool>(false));
+    CHECK_FALSE(BossLaterIsBoss({first}, kFirst, kSecond, last));
+    CHECK(BossAliveKept({first}, picked({first}), last) == std::optional<bool>(true));
+    CHECK(ours({first}, {}, 1'000'000) == std::optional<bool>(false));       // a copy
+    CHECK(ours({first}, {0xA00}, 1'100'000) == std::optional<bool>(true));  // the owner's game
+    // Deleted at 1 % life in the sword scene, the second half not made yet: still the first half's.
+    CoopObjects::NoteBossRemoved(0xA00, last);
+    CHECK_FALSE(BossLaterIsBoss({}, kFirst, kSecond, last));
+    // The second half stands (also with the first one still there).
+    CoopObjects::NoteBossLives({second}, last);
+    CHECK(BossLaterIsBoss({second}, kFirst, kSecond, last));
+    CHECK(BossLaterIsBoss({first, second}, kFirst, kSecond, last));
+    CHECK(BossAliveKept({second}, picked({second}), last) == std::optional<bool>(true));
+    CHECK(ours({second}, {0xB00}, 60'000'000) == std::optional<bool>(true));
+    // Off the walk with life left (an event), or deleted alive: still the second half's, its owner kept.
+    CHECK(BossLaterIsBoss({}, kFirst, kSecond, last));
+    CHECK(ours({}, {}, 61'000'000) == std::optional<bool>(true));
+    // The end: a copy's death is read there (what WaitForCopy waits for), on the walk and once it is gone.
+    CoopObjects::BossLives dead = last;
+    second.life = coop::protocol::ObjectLife{0, 100};
+    CoopObjects::NoteBossLives({second}, dead);
+    CHECK(BossAliveKept({second}, picked({second}), dead) == std::optional<bool>(false));
+    CoopObjects::NoteBossRemoved(0xB00, dead);
+    CHECK(BossLaterIsBoss({}, kFirst, kSecond, dead));
+    CHECK(BossAliveKept({}, kSecond, dead) == std::optional<bool>(false));
+    // A wipe in the second half: it was deleted alive, and the new try's first half is the boss again.
+    CoopObjects::NoteBossRemoved(0xB00, last);
+    first.address = 0xC00;
+    CoopObjects::NoteBossLives({first}, last);
+    CHECK_FALSE(BossLaterIsBoss({first}, kFirst, kSecond, last));
+    CHECK(ours({first}, {}, 70'000'000) == std::optional<bool>(false));
 }
 
 TEST_CASE("objects: row 191: bodies of one name are read each by its own address (Gohma's eggs)") {
@@ -12645,7 +12708,10 @@ TEST_CASE("objects: a late boss sample does not bring back older shots or orders
     s.state.life = proto::ObjectLife{4, 12};
     s.state.shots = two;
     s.state.orders = proto::BossOrders{2, {{2, 7, {}}}};
+    const proto::BossLookIk look{{{0x1234, 0, 0, {1.0f, 2.0f, 3.0f}, {}, 0, true, 1}}};
+    s.state.look_ik = look;  // fix-twinrova-beam (component 45)
     take(1100);
+    CHECK(copy.BossLookIn(0x200) == look);
     REQUIRE(copy.BossVerbsIn().size() == 1);
     CHECK(owner_life() == "4");
     REQUIRE(copy.BrainStateIn().size() == 1);
@@ -12666,8 +12732,10 @@ TEST_CASE("objects: a late boss sample does not bring back older shots or orders
     CHECK(copy.BossOrdersIn()[0].second.seq == 2);
     s.state.shots.reset();
     s.state.orders.reset();
+    s.state.look_ik.reset();
     take(1060);
     CHECK(shots() == two);
+    CHECK(copy.BossLookIn(0x200) == look);  // (late: changes nothing)
     // The same time again (a sample that came twice) and a newer one are taken.
     s.state.shots = two;
     take(1100);
@@ -12675,6 +12743,7 @@ TEST_CASE("objects: a late boss sample does not bring back older shots or orders
     s.state.shots = proto::BossShots{2, {}};
     take(1150);
     CHECK(shots().recent.empty());
+    CHECK_FALSE(copy.BossLookIn(0x200));  // (a newer sample without it: the owner's component is off, ours lets go)
     // A late list does not fill the empty one.
     s.state.shots = two;
     take(1140);
@@ -15298,4 +15367,198 @@ TEST_CASE("objects: an area ability on a copy asks its owner's game for the cond
         CHECK(due[0].player == 2);
         CHECK(due[0].actor == 0x100);
     }
+}
+
+// ---- fix-kill-credit-sent-once-0153: a kill that is another player's is owed until their game has it ----
+
+namespace {
+
+// The game of the player a kill is owed to: coop_form_copies_game.cpp's rules, its counter a number.
+struct KillTaker {
+    CoopKillOwed::Taken taken;
+    int counter = 0;
+    bool in_play = true;
+    void Get(const proto::KillCredit&) {
+        if (!in_play) return;
+        ++counter;
+        taken.Counted(kBoss);
+    }
+    std::optional<proto::KillOwed> Get(const proto::KillOwed& owed) {
+        if (!in_play || !taken.Take(owed, [&] { ++counter; return true; })) return std::nullopt;
+        return proto::KillOwed{2, 1, owed.stream, owed.seq, true, owed.enemy};
+    }
+    static constexpr const char* kBoss = "Enemy_MiddleBoss_IronKnuckle_Nabooru";
+};
+
+struct KillOwer {
+    CoopKillOwed::Ledger ledger{77};
+    Sync sync;
+    KillOwer() {
+        ledger.Session({{2, "Zelda"}}, 5);
+        sync.credit_kills = true;
+        sync.credit_self = [](const std::string&) {};
+        sync.owe_kill = [this](const proto::KillCredit& c) { return ledger.Note(c, true, 0); };
+    }
+    // Player 2 lands the last hit on our kept-dead boss: the KILL_CREDIT and the KILL_OWED right after it.
+    std::pair<proto::KillCredit, proto::KillOwed> Kill() {
+        Tick(sync, 0, {Enemy(0x100, 0x11, 3, 0.0f, KillTaker::kBoss)});
+        const proto::ObjectId id = *sync.IdOf(0x100);
+        Own(sync, id, 1);
+        sync.Receive(Hit(id, 2, 5));
+        const auto step = Tick(sync, 10 * kMs, {Enemy(0x100, 0x11, 3, 0.0f, KillTaker::kBoss)});
+        for (std::size_t i = 0; i + 1 < step.send.size(); ++i) {
+            const auto* credit = std::get_if<proto::KillCredit>(&step.send[i]);
+            const auto* owed = std::get_if<proto::KillOwed>(&step.send[i + 1]);
+            if (credit && owed) return {*credit, *owed};
+        }
+        FAIL("no KILL_CREDIT with its KILL_OWED right after it");
+        return {};
+    }
+};
+
+}  // namespace
+
+TEST_CASE("kill owed: a shared kill whose first messages are lost is counted once after the player's rejoin") {
+    KillOwer a;
+    KillTaker b;
+    a.Kill();  // both lost with the link
+    CHECK(b.counter == 0);
+    a.ledger.Session({{3, "Saria"}}, 5);  // B timed out
+    CHECK(a.ledger.Due(1'000'000).empty());  // waited for, however long
+    a.ledger.Session({{3, "Saria"}, {4, "Zelda"}}, 5);  // back, with another number
+    auto due = a.ledger.Due(1'000'001);
+    REQUIRE(due.size() == 1);
+    CHECK(due[0].to == 4);
+    b.in_play = false;  // its game was started again: still at the title
+    CHECK_FALSE(b.Get(due[0]));
+    CHECK(b.counter == 0);
+    b.in_play = true;
+    due = a.ledger.Due(1'005'001);
+    REQUIRE(due.size() == 1);
+    const auto answer = b.Get(due[0]);
+    REQUIRE(answer);
+    CHECK(b.counter == 1);
+    CHECK(b.Get(due[0]));  // the answer was lost: asked again, answered again, not counted again
+    CHECK(b.counter == 1);
+    CHECK(a.ledger.Settled(*answer));
+    CHECK(a.ledger.Size() == 0);
+    CHECK(a.ledger.Due(9'000'000).empty());
+}
+
+TEST_CASE("kill owed: whichever of the two messages come, and however often, the kill counts once") {
+    for (const bool credit_comes : {true, false}) {
+        for (const bool first_comes : {true, false}) {
+            CAPTURE(credit_comes);
+            CAPTURE(first_comes);
+            KillOwer a;
+            KillTaker b;
+            const auto [credit, owed] = a.Kill();
+            if (credit_comes) b.Get(credit);
+            if (first_comes) b.Get(owed);
+            const auto again = a.ledger.Due(CoopKillOwed::Ledger::kAgainMs);
+            REQUIRE(again.size() == 1);
+            CHECK(again[0] == owed);
+            CHECK(b.Get(again[0]));
+            CHECK(b.counter == 1);
+        }
+    }
+}
+
+TEST_CASE("kill owed: two kills of one kind, the first lost, are two") {
+    CoopKillOwed::Ledger a(77);
+    a.Session({{2, "Zelda"}}, 5);
+    KillTaker b;
+    const proto::KillCredit credit{0, 2, KillTaker::kBoss};
+    const auto first = a.Note(credit, false, 0);
+    const auto second = a.Note(credit, false, 0);
+    REQUIRE(first);
+    REQUIRE(second);
+    b.Get(credit);  // the second kill's; the first's again comes between the two
+    b.Get(*first);
+    b.Get(*second);
+    CHECK(b.counter == 2);
+}
+
+TEST_CASE("kill owed: waits grow to a minute, a rename is followed, another room owes nothing, a full list keeps bosses") {
+    using CoopKillOwed::Ledger;
+    Ledger a(77);
+    const proto::KillCredit credit{0, 2, "Enemy_Stalchild"};
+    CHECK_FALSE(a.Note(credit, false, 0));  // nobody we know
+    a.Session({{2, "Zelda"}}, 5);
+    CHECK(a.Note(credit, false, 0));
+    std::vector<std::uint64_t> sent;
+    for (std::uint64_t ms = 0; ms <= 200'000; ms += 1'000) {
+        if (!a.Due(ms).empty()) sent.push_back(ms);
+    }
+    CHECK(sent == std::vector<std::uint64_t>{5'000, 10'000, 20'000, 40'000, 80'000, 140'000, 200'000});
+    a.Renamed("Zelda", "Sheik");
+    a.Session({{2, "Sheik"}}, 5);
+    CHECK(a.Due(260'000).size() == 1);
+    CHECK_FALSE(a.Settled(proto::KillOwed{2, 1, 78, 1, true, "Enemy_Stalchild"}));  // another game run's
+    a.Session({{2, "Sheik"}}, 0);  // the room not known yet, just after a rejoin
+    CHECK(a.Size() == 1);
+    a.Session({{2, "Sheik"}}, 6);
+    CHECK(a.Size() == 0);
+
+    CHECK(a.Note(credit, true, 0));  // a boss
+    for (std::size_t i = 0; i < Ledger::kMost + 5; ++i) a.Note(credit, false, 0);
+    CHECK(a.Size() == Ledger::kMost);
+    CHECK(a.Due(5'000).front().seq == 2);  // the boss's (the second kill noted) is still owed
+}
+
+TEST_CASE("kill owed: with the forms off no kill is owed and nothing goes again") {
+    KillOwer a;
+    KillTaker b;
+    a.ledger.Forms(false);
+    Tick(a.sync, 0, {Enemy(0x100, 0x11, 3, 0.0f, KillTaker::kBoss)});
+    const proto::ObjectId id = *a.sync.IdOf(0x100);
+    Own(a.sync, id, 1);
+    a.sync.Receive(Hit(id, 2, 5));
+    const auto step = Tick(a.sync, 10 * kMs, {Enemy(0x100, 0x11, 3, 0.0f, KillTaker::kBoss)});
+    int credits = 0, owed = 0;
+    for (const auto& m : step.send) {
+        credits += std::holds_alternative<proto::KillCredit>(m) ? 1 : 0;
+        owed += std::holds_alternative<proto::KillOwed>(m) ? 1 : 0;
+    }
+    CHECK(credits == 1);  // as before
+    CHECK(owed == 0);
+    CHECK(a.ledger.Size() == 0);
+    CHECK(a.ledger.Due(9'000'000).empty());
+
+    a.ledger.Forms(true);  // the host turns them on: only the kills from now on are owed
+    CHECK(a.ledger.Due(9'000'000).empty());
+    CHECK(a.ledger.Note(proto::KillCredit{0, 2, KillTaker::kBoss}, true, 9'000'000));
+    a.ledger.Forms(false);  // our own rejoin: off until the host's settings are here again
+    CHECK(a.ledger.Due(9'005'000).empty());
+    a.ledger.Forms(true);
+    const auto due = a.ledger.Due(9'006'000);
+    REQUIRE(due.size() == 1);
+    CHECK(b.Get(due[0]));
+    CHECK(b.counter == 1);
+}
+
+TEST_CASE("kill owed: a kill nobody answers for is dropped after five full waits, a boss's is kept") {
+    using CoopKillOwed::Ledger;
+    Ledger a(77);
+    a.Session({{2, "Zelda"}}, 5);
+    CHECK(a.Note({0, 2, "Enemy_Stalchild"}, false, 0));
+    CHECK(a.Note({0, 2, KillTaker::kBoss}, true, 0));
+    std::vector<std::uint64_t> sent, boss;
+    for (std::uint64_t ms = 0; ms <= 500'000; ms += 1'000) {
+        for (const auto& k : a.Due(ms)) (k.seq == 1 ? sent : boss).push_back(ms);
+    }
+    CHECK(sent == std::vector<std::uint64_t>{5'000, 10'000, 20'000, 40'000, 80'000, 140'000, 200'000, 260'000, 320'000});
+    CHECK(boss.back() == 500'000);
+    CHECK(a.Size() == 1);
+
+    // A player who is away is waited for, and back again the waits start over.
+    Ledger c(78);
+    c.Session({{2, "Zelda"}, {3, "Saria"}}, 5);
+    CHECK(c.Note({0, 2, "Enemy_Stalchild"}, false, 0));
+    for (std::uint64_t ms = 0; ms <= 330'000; ms += 1'000) c.Due(ms);
+    c.Session({{3, "Saria"}}, 5);
+    CHECK(c.Due(900'000).empty());
+    CHECK(c.Size() == 1);
+    c.Session({{2, "Zelda"}, {3, "Saria"}}, 5);
+    CHECK(c.Due(900'001).size() == 1);
 }

@@ -60,6 +60,14 @@ inline constexpr const char* kLocalLeaveHelp =
     "Local co-op starts its own game: stop hosting or leave this game on the Your game page.";
 inline constexpr const char* kSettingsHelp = "Your name, Link's look, players, voice, the chat key, controls and the map.";
 inline constexpr const char* kCustomizeHelp = "A colour for each part of your gear. Left and Right try colours; A picks your own.";
+// design-join-in-game-save-first-0153: Join a game's rows while the player's own file is loaded (Session::save_first).
+// One sentence each: both of the design's ran past the caption's 4 lines.
+inline constexpr const char* kJoinSavesHelp =
+    "Saves your game, joins, then loads your friend's save from the title screen.";
+inline constexpr const char* kPasteSavesHelp =
+    "Pastes the code, saves your game, joins, then loads your friend's save at the title.";
+inline constexpr const char* kRejoinSavesHelp =
+    "Saves your game, joins your last co-op game, then loads your friend's save at the title.";
 inline constexpr const char* kCommandsHelp = "The chat's commands, and the key that opens the chat.";
 // The word the play-test bridge's `menu` state member shows for a page (docs/playtest.md): "main", "host", "join",
 // "local", "settings", "commands", "customize", "find", and G2b's "your-game", "invite", "connection", "rules",
@@ -171,7 +179,9 @@ struct Request {
                       // steam-opt-in-0151: the player's Use Steam answer (the question page, Settings' Use Steam row):
                       // `text` "on" or "off" (options().steam set too); "on\n<code>": a Steam code join that waited
                       // for the answer goes on
-                      kSteam };
+                      kSteam,
+                      kJoinUnsaved   // design-join-in-game-save-first-0153: the join whose save was refused, without it
+    };
     Kind kind = Kind::kHost;
     std::string text;
 };
@@ -193,6 +203,14 @@ struct Session {
     // hosting: the game was started as Steam friends only (HosCoopHostOptions::friends_only, design-lobby-sections-0144
     // phase 2): the Steam code and the password are the way in; no invite code, network address or answer code rows
     bool friends_only = false;
+    // design-join-in-game-save-first-0153: a join now saves the player's own file first (CoopAutoRejoin::BeforeJoined);
+    // `saving`: one waits for that save; `unsaved`: the last one's save was refused.
+    bool save_first = false;
+    bool saving = false;
+    bool unsaved = false;
+    // Join NAME again goes back into the game whose link kept dropping (CoopAutoRejoin::WayBack): it saves nothing first
+    // and keeps the game being played.
+    bool rejoin_keeps = false;
     bool by_launcher = false;  // co-op came with the game's start (Host.bat, Join.bat, coop.ini): not stopped here
     // kJoined: why Resync from host is held off now ("" it can be pressed: CoopSave::ResyncHeld). The page's state is
     // the join's; this is the save's own answer (row 620: a host migration, a reconnect, a fixed save folder, race mode).
@@ -441,6 +459,7 @@ public:
     // The last code this game joined with, offered first on the Join page as
     // "Join <host> again" (one press). An empty code: no such row.
     void SetRejoin(std::string host, std::string code);
+    const std::string& rejoin_code() const { return rejoin_code_; }
     // Seed gate (docs/seed-gate.md): the offer after a join refused for the randomizer seed; the Join page shows it
     // (and opens on it when it comes) until the player answers (kSeedYes / kSeedNo) or it is set to nullopt. Its state
     // follows what the module does with a Yes (SetSeedOffer again with the new state and status).
@@ -620,7 +639,8 @@ private:
         // design-rogue-core P1b: Game modes' Trial of Courage row and its page's rows
         kOpenTrial, kTrialArena, kTrialStart, kTrialEnd, kTrialInfo, kTrialAgain, kTrialBack,
         kTrialLeave, kTrialRejoin,   // design-trial-guest-page-0145 P2: a guest's rows
-        kSteam   // steam-opt-in-0151: Settings' Use Steam row, and the question page that asks it first
+        kSteam,   // steam-opt-in-0151: Settings' Use Steam row, and the question page that asks it first
+        kJoinUnsaved   // design-join-in-game-save-first-0153: Join a game's Join without saving
     };
     struct Line;   // a row, what it does and its help
     std::vector<Line> Lines() const;
@@ -689,6 +709,8 @@ private:
     std::vector<Found> FoundShown() const;   // the Find page's games the search keeps, in its order
     std::vector<Found> TitleFound() const;   // the title's list: the games its Search keeps, in the order handed
     int FindPage(std::size_t games) const;   // find_page_ within the pages `games` take now
+    std::optional<Found> GameChosen() const;   // the game whose row is chosen on the Find page, if one is
+    void KeepGame(const std::optional<Found>& game);   // its row chosen again (its page turned to); gone: nothing changes
     void UpdateJoinFromIpPort();
     bool InSession() const;
     bool Guest() const;   // in a friend's game, by the menu or the launcher

@@ -47,6 +47,7 @@
 #include "coop_hv_mode.h"
 #include "coop_hv_side.h"
 #include "coop_hv_side_game.h"
+#include "coop_kill_owed.h"  // fix-kill-credit-sent-once-0153
 #include "coop_link_sound.h"
 #include "coop_lift_player.h"
 #include "coop_objects.h"
@@ -263,11 +264,9 @@ std::string Hex(std::uint64_t v) {
     return text;
 }
 
-// The same switch as our own form, or Heroes vs Villains on (fc::CopiesOn) (coop_enemy_forms.h SwitchOn: the Mods tab's Enemy forms, default off, in co-op the
-// host's; LICHII_COOP_ENEMY_FORMS "0" / "1" over it; always off while CoopEnemyForms::kBuilt is false). Off: a peer's
-// PLAYER_FORM, FORM_MOVES and KILL_CREDIT are dropped unread in OnEvent, and Frame's Stop deletes every copy and shows
-// their Link again (forms-default-off-0140: read live, the switch may change mid-game).
-bool SwitchOnNow() {
+// The same switch as our own form (coop_enemy_forms.h SwitchOn: the Mods tab's Enemy forms, default off, in co-op the
+// host's; LICHII_COOP_ENEMY_FORMS "0" / "1" over it; always off while CoopEnemyForms::kBuilt is false).
+bool FormsSwitchNow() {
     static const std::optional<std::string> env = []() -> std::optional<std::string> {
 #ifdef _WIN32
         char* value = nullptr;
@@ -283,8 +282,14 @@ bool SwitchOnNow() {
         return value == nullptr ? std::nullopt : std::optional<std::string>(value);
 #endif
     }();
-    return fc::CopiesOn(CoopEnemyForms::SwitchOn(env ? env->c_str() : nullptr, CoopEnemyForms::TabSwitch()),
-                        CoopHvMode::InForce().on);
+    return CoopEnemyForms::SwitchOn(env ? env->c_str() : nullptr, CoopEnemyForms::TabSwitch());
+}
+
+// That, or Heroes vs Villains on (fc::CopiesOn). Off: a peer's PLAYER_FORM, FORM_MOVES and KILL_CREDIT are dropped
+// unread in OnEvent, and Frame's Stop deletes every copy and shows their Link again (forms-default-off-0140: read live,
+// the switch may change mid-game).
+bool SwitchOnNow() {
+    return fc::CopiesOn(FormsSwitchNow(), CoopHvMode::InForce().on);
 }
 
 std::set<std::string> InstalledCopies() {
@@ -1674,7 +1679,88 @@ bool RefuseOwnFormBite(std::uint64_t attacker) noexcept {
     return true;
 }
 
+namespace {
+
+std::optional<std::uint32_t> CounterHash(std::string_view enemy) {
+    const auto c = CoopEnemyFormsUnlock::CounterFor(enemy);
+    return c ? std::optional<std::uint32_t>(c->hash) : std::nullopt;
+}
+
+// The network thread, forms on or off here (our game sends KILL_CREDIT either way): a rename, and KILL_OWED for
+// KillsFrame.
+void KillsEvent(const coop::net::Event& event) {
+    auto& kills = CoopKillOwed::TheKills();
+    if (event.kind == coop::net::EventKind::player_renamed && !event.rename_refused) {
+        std::lock_guard lock(kills.mutex);
+        kills.ledger.Renamed(event.text, event.nickname);
+    } else if (event.kind == coop::net::EventKind::message) {
+        if (const auto* owed = std::get_if<proto::KillOwed>(&event.message)) {
+            std::lock_guard lock(kills.mutex);
+            if (owed->settled) {
+                kills.ledger.Settled(*owed);
+            } else if (kills.in.size() < 256) {  // (one not taken comes again)
+                kills.in.push_back(*owed);
+            }
+        }
+    }
+}
+
+// The present thread, each frame of a session: the kills owed to us are counted and answered (with no save in play:
+// not answered, they come again), and the ones we owe go again until answered. With the forms off none is owed (a
+// Heroes vs Villains session with the forms off too: its kills are not counted).
+void KillsFrame(coop::host::Session& session) {
+    std::vector<proto::KillOwed> send;
+    std::vector<std::string> lines;
+    session.with_client([&](coop::net::Client& c) {
+        const std::uint8_t self = c.player_number();
+        CoopKillOwed::Roster players;
+        for (const auto& p : c.players()) {
+            if (!p.self) {
+                players.emplace(p.number, p.nickname);
+            }
+        }
+        auto& kills = CoopKillOwed::TheKills();
+        {
+            std::lock_guard lock(kills.mutex);
+            kills.ledger.Forms(FormsSwitchNow());
+            kills.ledger.Session(players, c.room());
+            const bool in_play = CoopEnemyFormsUnlock::InPlay();
+            for (const auto& owed : std::exchange(kills.in, {})) {
+                if (self == 0 || owed.to != self || owed.player_number == self || !in_play) {
+                    continue;
+                }
+                bool counted = false;
+                const bool settled = kills.taken.Take(owed, [&] {
+                    const auto hash = CounterHash(owed.enemy);
+                    counted = hash && CoopEnemyFormsUnlock::Credit(*hash);
+                    return counted || !hash;  // (no counter here: nothing to count, ever)
+                });
+                if (counted) {
+                    lines.push_back("player " + std::to_string(owed.player_number) + "'s game: the kill of its " +
+                                    owed.enemy + " came again (its first message was lost): counted for our kill record");
+                }
+                if (settled) {
+                    send.push_back({proto::kPlayerSelf, owed.player_number, owed.stream, owed.seq, true, owed.enemy});
+                }
+            }
+            for (auto& owed : kills.ledger.Due(SteadyMs())) {
+                send.push_back(std::move(owed));
+            }
+        }
+        for (const auto& m : send) {
+            c.send(m);
+        }
+        return true;
+    });
+    for (const auto& line : lines) {
+        Say(line);
+    }
+}
+
+}  // namespace
+
 void OnEvent(const coop::net::Event& event) {
+    KillsEvent(event);
     if (!SwitchOnNow()) {
         return;
     }
@@ -1713,13 +1799,14 @@ void OnEvent(const coop::net::Event& event) {
             std::lock_guard lock(s.mutex);
             self = s.self;
         }
-        if (const auto hash = fc::CreditFor(*kill, self, [](std::string_view enemy) -> std::optional<std::uint32_t> {
-                if (const auto c = CoopEnemyFormsUnlock::CounterFor(enemy)) {
-                    return c->hash;
-                }
-                return std::nullopt;
-            })) {
-            const bool added = CoopEnemyFormsUnlock::Credit(*hash);
+        if (const auto hash = fc::CreditFor(*kill, self, CounterHash)) {
+            // (with no save in play it would be dropped: its KILL_OWED counts it when one is)
+            const bool added = CoopEnemyFormsUnlock::InPlay() && CoopEnemyFormsUnlock::Credit(*hash);
+            if (added) {
+                auto& kills = CoopKillOwed::TheKills();
+                std::lock_guard lock(kills.mutex);
+                kills.taken.Counted(kill->enemy);
+            }
             Say("player " + std::to_string(kill->player_number) + "'s game: our hit killed its " + kill->enemy +
                 (added ? ": counted for our kill record" : ": not counted (dropped)"));
         }
@@ -1730,6 +1817,9 @@ void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, coo
            std::uint64_t server_now_us) {
     Shared& s = TheShared();
     FrameSide& f = TheFrameSide();
+    if (CoopEnemyForms::kBuilt && session != nullptr) {
+        KillsFrame(*session);
+    }
     if (session == nullptr) {
         f.session_since_ms = 0;  // (swap effect: the next session's first kQuietJoinMs are quiet)
         TheGrabHolder().lock.store(false, std::memory_order_release);  // (design-form-grab P2: no session, no pair)

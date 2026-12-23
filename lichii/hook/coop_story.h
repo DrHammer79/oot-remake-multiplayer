@@ -149,6 +149,18 @@ inline constexpr std::uint32_t kLastScene = 0x8e15ffd6u;  // HavePlayedEvent.Dm_
 } // namespace zelda
 bool ZeldaMetMend(std::optional<bool> last_scene, std::optional<bool> met);
 
+// The meeting with Ruto in Jabu-Jabu (HavePlayedEvent.Get_StoneOfWater_MeetRuto), the same way: its flag is shared
+// since 0.15.3. Due when the hole it opens is open (InsideJabuJabuBelly_HoleOpend, set by that event only), the quest
+// is at Step10 or later (that event sets it) and the event's own flag is 0: a group that met her before. Its trigger
+// areas would start the event again, which can wait for good on a Ruto another player's game runs. Both proofs, so a
+// save with only the hole open keeps its meeting. Unread counts as not due.
+namespace ruto {
+inline constexpr std::uint32_t kMet = 0x64d3877fu;       // the event
+inline constexpr std::uint32_t kHoleOpen = 0x08f8a8fcu;  // InsideJabuJabuBelly_HoleOpend
+inline constexpr std::uint32_t kQuest = 0x5bca02a6u;     // Step_Get_StoneOfWater
+} // namespace ruto
+bool RutoMetMend(std::optional<bool> hole_open, std::optional<std::uint32_t> step, std::optional<bool> met);
+
 // Row 145: a quest step the game's own flows set back below a step that a
 // played story scene proves. Get_StoneOfWater (romfs Event/EventFlow/
 // Get_StoneOfWater.bfevfl): StoneOfWater_ClearDivingGame sets Step05,

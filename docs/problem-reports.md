@@ -249,11 +249,11 @@ Longshot crash record (`<game>\bug-reports\pending\crash-<UTC>.txt`, not the `un
 problem lines are, players' names too (every name the game's logs give, also those of sessions reported before, and
 any the record itself gives where the module writes one); a line the address gate stops becomes `(a line with an
 address was left out)`; 64 KB at most. A graphics `device lost` (or `Vulkan fatal`) record also comes with the
-last 60 lines of that run's log before the `device lost` line and up to 16 GPU lines (same masking): the log's GPU
+last 60 lines of that run's log before the `device lost` line and up to 25 GPU lines (same masking): the log's GPU
 name, driver version and VRAM lines, the first line of each start line that names the card's path, and the last line
 before the loss of each memory kind (the video-memory allowance, `mem: commit_free=`, `vk: sparse mirrors:`,
 `vk: imports:`, `vk: write-backs left out`, `vk: drawn parts` and the device-lost report's own
-`vk: device lost: memory:` line, 0.15.0; its second line, `... late recordings ...`, counts recordings replayed late and the frees their fence held; and the renderer's `vk: fault map:` start line, on after a lost device, 0.15.0, patches-v4 0086; and the device-lost report's `heaps:`, `give-backs:` and `sparse:` lines, 0.15.2, patches-v4 0094: the video memory per heap and what was given back last), so the team can see what the game was doing and on which card. On
+`vk: device lost: memory:` line, 0.15.0; its second line, `... late recordings ...`, counts recordings replayed late and the frees their fence held; and the renderer's `vk: fault map:` start line, on after a lost device, 0.15.0, patches-v4 0086; and the device-lost report's `heaps:`, `give-backs:` and `sparse:` lines, 0.15.2, patches-v4 0094: the video memory per heap and what was given back last; and the mesh fallback's last `vk: fallback:` and `vk: mesh fallback cuts so far` lines, 0.15.3: its records area grown or refused, what it cut), so the team can see what the game was doing and on which card. On
 Windows (0.15.0) it also holds the System log's display events of the 10 minutes before the record (id 4101, the
 display driver was reset, and any event of NVIDIA's driver `nvlddmkm`): each only as its UTC time, id and source,
 never the event's text. On Linux (0.15.0) it holds the kernel's GPU lines from 10 minutes before the record to 1 minute
@@ -358,3 +358,11 @@ Row 2224 (0152): a refused Steam lobby join, `Steam: Steam did not let this game
 Filter-43 (0152) quiets routine lines of v0.15.1 reports: the setup page's `hv preflight: <player> <check> fail`; `copy ctx: ... (seen, not refused)`; a carried puppet's `AS variables (row 307) are not written while carried`; the `boss aim guess:`, `objects: look guess:` and `enemy form: form shot|water|wall|root guess:` notes; `navi: ... is not out / not on the actor list ... (not sent)`, `drops: asked for the drops of ... (not sent)` and `objects: rolled ... (not sent)` (each is sent again once the game is back in the room); an ocarina `note, not sent (our command is not playing the Ocarina)`; `boss copy anim` lines with `gave up 0, own asks refused 0`; and `boss aim: ... not steered (N4 failed: ...)`. The `net: ways:` lines are way lines, listed under `Ways to the host` and never counted. Refused writes, non-zero counts and a lost Steam way stay problems. A code mod's own `coop: mod <name>: label_set refused: ... (said once)` is quiet too (a note for the mod's author); its other refusals (for example of data_set) stay problems.
 
 Filter for row 2196 (0152): `coop: bosses: a boss copy's CCT move state has one writer, ...` says the gate is on, so it is routine (both filters).
+
+Rows 2232 and 2110 (0152): a puppet's refused gear put that is asked again (`... (returned 0): refused, ...; not worn, asked again in N ms (try i of K)`) is routine (both filters); `... not worn, given up after K tries` stays a problem.
+
+Row 2233 (0152): `host: refused a connection, reason 9: the host did not let <name> in` (the host's own choice, with or without ` (and keeps them out)`) is routine; `puppet: live use: P<n> family <f> off until the scene changes (...): their donor shows it` (a designed fallback) is context. Both filters.
+
+Row 2244 (0152): `save: asked our game for its own autosave (an event's end request), for the test commands' autosave: the game's own gate may refuse it` is the ask itself, so it is routine (both filters); a failed or refused save stays a problem.
+
+Row 2267 (0153): routine (both filters) are the link-down navi notes `navi state: ... sending NAVI_STATE (not sent)` and `navi: our Npc_Navi is out at ..., sending NAVI_SAMPLE (not sent)`; `unstuck: you kept falling: refused: unstuck: not while you are down` and the same refusal of a pressed Unstuck, `unstuck: refused: unstuck: not while you are down` (every other reason stays a problem); `boss aim: <actor> lost its target: ...: its own AI picks again` (still in the crash tail); and a boss's watched `copy key` count line with `0 uncancelled, 0 refused` (any other number in either stays a problem).

@@ -115,7 +115,7 @@ TEST_CASE("scene world: every message with a scene is visited, and no other") {
       MessageType::drop_spawn,    MessageType::drop_ask,     MessageType::boss_room,      MessageType::sign_cut,
       MessageType::dungeon_event, MessageType::platform_clock, MessageType::platform_counter,
       MessageType::boss_scene,    MessageType::switch_state, MessageType::player_form,    MessageType::hv_setup,
-      MessageType::mirror_body,   MessageType::local_sample};
+      MessageType::mirror_body,   MessageType::local_sample, MessageType::scene_enemies};
   std::set<MessageType> seen;
   std::size_t changed = 0;
   for (const Message& m : with_world_messages()) {

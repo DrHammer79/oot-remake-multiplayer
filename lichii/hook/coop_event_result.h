@@ -9,6 +9,9 @@
 // - class live: every room result of the asker reaches our room through a shared flag the room graph reads live, so
 //   the other player's flags landing IS the result. Such an event's played flag is not held at all
 //   (coop_dungeon.h HeldIn; it replaces the hand-made list of test 6: the Deku basement water and torches).
+// - leftovers (17 lines, "inert" in the table's comments): the asker has no trigger wired and no output read, so the game
+//   never asks its event; the line stays with no outputs. Its room's own graph carries what the event was made for, by
+//   shared flags or the switch share (docs/dungeon.md "Leftover askers").
 // - class asker: a result hangs on our asker's own outputs (EventBool, EventBoolEX1/EX2, EventFinish: what the event
 //   flow's EventTriggerSetEventBool sets): an actor input, an unshared flag, or a flag the room reads only at its load
 //   (UpdateOnce: the Deku ladder's RoomC_Cleared). Our asker's outputs are set with the game's own set-bool
@@ -31,8 +34,9 @@
 //   only at load because the graph node between the played flag and the performer is fixed after the room's first
 //   frames: OperateORFixInputTrue (main+0x31eec20) keeps a state at node+0x60 (0 open, 1 seen, 2 fixed) and, fixed,
 //   never writes its outputs again (Dodongo's stair: #3 = ORFix(NOT played), pillar Logic_Delete <- #3.False, down
-//   stair Logic_Create <- #3.False); HoldGameDataGetBoolSimple holds the same way (the Forest Temple boxes' and Ganon's
-//   Castle lift rock's Logic_Delete <- #N.Bool; run hs-dc-break: its live flag deleted nothing). That fixed output is
+//   stair Logic_Create <- #3.False); HoldGameDataGetBoolSimple has no such latch (main+0x831a80 looks the flag up each time it
+//   runs), but the live flag alone still deleted nothing (the Forest Temple boxes' and Ganon's Castle lift rock's
+//   Logic_Delete <- #N.Bool; run hs-dc-break). That fixed output is
 //   one byte: the node writes it through one pointer and every reader's input plug points at it (their value address);
 //   the game's placement check (vtable main+0x4c5b0c8 slots 4/5, main+0x3acceb0/0x3accf40) reads Logic_Create and
 //   Logic_Delete through it each time it asks (main+0x3ace170). So once the AS is done (slot 0 no longer shows it, or
@@ -126,6 +130,28 @@ std::vector<const Result*> AskerLines(std::string_view event, std::string_view s
                                       const std::optional<std::array<float, 3>>& link = std::nullopt);
 // Whether every asker of `event` is class live (and it has at least one line): its played flag is not held.
 bool IsLive(std::string_view event);
+// fix-forest-0013-sets-0014-played-0153: an event whose `HavePlayedEvent.<event>` flag ANOTHER event's asker also
+// sets in a room graph (a TriggerGameDataSetBoolTrue on that asker's output). Another game's 1 of that flag is then no
+// proof that the event ran there, and our game's 1 no proof that it ran here: the Forest Temple's painting scene
+// Dm_ForestTemple_0013 sets Dm_ForestTemple_0014's (room 16 graph 90d8: asker f1e7 EventFinish -> OR 39 -> node 29),
+// where it means "the box puzzle is set up" (the boxes, the puzzle manager and the picture read it), and the Ice
+// Cavern's blue fire scene sets the room 6 silver rupee unlock's (room 07 graph 73b1: asker af08 EventBool -> node
+// 7), where it makes the blue fire. Read as "played", the first game through the other scene solved the puzzle, or
+// opened the room, for everybody near it. For these the event's mark, everywhere this module or the hook asks
+// "played?" or holds "its played flag", is `flag`: what the event's OWN asker's EventFinish sets (the same graphs:
+// asker 3be8 -> node 18, asker ebe8 -> node 1). The HavePlayedEvent flag itself is a plain room flag: never held,
+// and never an event's name for the live decider. Listed by eye_switches.py --played-writers.
+struct PlayedMarker {
+    std::string_view event;
+    std::string_view scene;
+    std::string_view flag;    // the event's played mark
+    std::string_view writer;  // the other event whose asker sets HavePlayedEvent.<event>
+};
+std::span<const PlayedMarker> PlayedMarkers();
+const PlayedMarker* MarkerOf(std::string_view event);
+// The flag that says `event` was played: its marker's, else "HavePlayedEvent.<event>"; and its hash.
+std::string PlayedFlag(std::string_view event);
+std::uint32_t PlayedHash(std::string_view event);
 // Row 336: a class-asker event that is class asker ONLY for a shutter's lock (eye_switches.py lock_only; class live in
 // 0.12.0). Its set has a bounded fallback: given up (not set, or not set within kLockFallbackMs of another player's
 // played flag waiting here), its played flag and result guards land as a class-live event's did, never worse.
