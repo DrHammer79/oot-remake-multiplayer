@@ -183,6 +183,7 @@ public:
     // We are the opener: once. Granted: what it gave (kept in our ask for the others' line).
     std::optional<Grant> TakeGrant() { return std::exchange(grant_, std::nullopt); }
     void Granted(std::uint16_t number, const Got& got);
+    bool Looking() const { return drop_.has_value(); }   // a chest has no place yet: Step reads In::ground
     bool Opening() const { return opening_.has_value(); }
     int OpenedByMe() const { return opened_by_me_; }
     // Another player's row that went up is this chest's gift: its own line says it, not the picks' notice.

@@ -23,7 +23,6 @@
 #include "coop_rogue_level.h"
 #include "coop_rogue_prop_game.h"
 #include "coop_rogue_run.h"
-#include "coop_rogue_spawn.h"
 #include "coop_rogue_waves.h"
 #include "coop_runtime.h"
 #include "coop_svc.h"
@@ -178,6 +177,8 @@ void OnStep(const Now& now) {
     in.wave = now.run.wave;
     in.boss_wave = view.bosses && CoopRogueWaves::BossWave(now.run.wave);
     in.champion_wave = CoopRogueElite::ChampionWave(now.run.wave) && !in.boss_wave;
+    props.TakeEvents(rp::Kind::chest);   // (Find and Standing say it all; taken so they do not pile up)
+    props.TakeGone(rp::Kind::chest);
     for (const pg::EliteDeath& d : props.TakeEliteDeaths()) {
         if (now.owner && in.waves) in.fell.push_back({d.at, d.champion});
     }
@@ -215,7 +216,11 @@ void OnStep(const Now& now) {
                 in.seats.emplace_back(static_cast<std::uint8_t>(it - seats.begin() + 1), p.position);
             }
         }
-        in.ground.floor = CoopRogueSpawn::ArenaSpots(map.scene);
+    }
+    pg::Look look;   // (its floor, copied only while a chest looks for its place)
+    if (!in.fell.empty() || s.chests.Looking()) {
+        look = props.LastLook();
+        in.ground.floor = look.floor;
     }
     in.player_at = [&map](std::uint8_t player) -> std::optional<rp::Point> {
         for (const CoopHook::MapPlayer& p : map.others) {
