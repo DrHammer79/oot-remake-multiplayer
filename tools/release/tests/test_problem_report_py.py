@@ -1385,6 +1385,8 @@ class Kit(unittest.TestCase):
             "[hos host] coop: multiplayer tab: the pause menu's Multiplayer page says: Turned away: wrong join password: ask the host for it",
             "[hos host] coop: host: refused a connection, reason 6: wrong join password",
             "[hos host] coop: host: too many wrong join passwords from one address: it is turned away for 60 s",
+            "[hos host] coop: host: too many wrong join passwords from one Steam player: it is turned away for 60 s",
+            "[hos host] coop: host: too many wrong join passwords from one relayed player: it is turned away for 60 s",
             "[hos host] coop: host: UPnP: could not remove the forward of UDP port 7777: remove it in the router's page",
         ]
         for line in lines:
