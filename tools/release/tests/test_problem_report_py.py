@@ -1224,6 +1224,27 @@ class Kit(unittest.TestCase):
             self.assertIn(f"vk: device lost: {p}", pr.DEVLOST_GPU_LAST)
         self.assertLessEqual(len(gpu), pr.DEVLOST_GPU_MAX)
 
+    def test_devlost_mesh_fallback_lines(self):
+        # fix-devlost-w5700-record-r3-0153 (row 2262): the mesh fallback's records area refused, though another 'vk: fallback:'
+        # line came after it, and its last cuts
+        log = self.log("longshot_log.7.txt", "7" * 32, [
+            "[hos host] vulkan: GPU: Test 5700",
+            "[hos GameMain] vk: fallback: the mesh records area grows from 32 MB to 64 MB for a recording thread",
+            "[hos GameMain] vk: fallback: the mesh records area stays 64 MB, not 128 MB: 3197 MB in use, 2877 MB allowed",
+            "[hos GameMain] vk: mesh fallback cuts so far (600 frames): 1 mesh workgroups",
+            "[hos GameMain] vk: mesh fallback cuts so far (1200 frames): 2 mesh workgroups",
+            "[hos GameMain] vk: fallback: 0000000000000001's descriptors built again after a dispatch"]
+            + [f"[hos host] line {i}" for i in range(70)] + ["[hos Presentation Thread] error: VK_ERROR_DEVICE_LOST (VkResult -4)"])
+        pend = self.game / "bug-reports" / "pending"
+        pend.mkdir(parents=True, exist_ok=True)
+        rec = pend / "crash-20261212T120100Z.txt"
+        rec.write_text(f"when: 2026-12-12T12:00:00Z\nreason: device lost\nrun_id: {'7' * 32}\n")
+        g = "\n".join(pr.devlost_lines(rec, [log])[1])
+        for want in ("area stays 64 MB", "built again", "1200 frames", "Test 5700"):
+            self.assertIn(want, g)
+        for old in ("area grows", "(600 frames"):
+            self.assertNotIn(old, g)
+
     def test_unclean_device_lost_sent_like_a_crash(self):
         # tooling-devlost-send-0141: an unclean-*.txt with 'log_tail_device_lost: yes' is sent (once) with the log lines; 'no' is not.
         pr.set_choice(self.kit, True)

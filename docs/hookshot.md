@@ -147,6 +147,11 @@ finds such a record in any local player's game folder and when such a record is 
 **What was given back before the loss (v4).** `0094`: the device-lost report also says each memory heap as the driver gives it
 (`vk: device lost: heaps:`), the last give-backs of memory with their age (`give-backs:`) and the sparse mirrors' blocks
 (`sparse:`); with the fault map on, a faulting address in a sparse mirror says whether its block had memory. Lines only. The exe only.
+**How far the fault map sees (v4).** `0098`: 256 unbinds were 4 seconds of one player's game, so the ring keeps 16384 (~1 MB,
+made only with the map on) and the count line says how far back it reaches. A second count line gives the live ranges by type,
+the unbinds no live range had and the binds inside a sparse mirror (what that driver reports at all). An address in no known
+range names the nearest live range on either side, and the buffers shaders read by raw address have a tag of their own
+(`mesh args`, `mesh records`, `mesh payload`, `mesh census`, `recording arena`). Lines only. The exe only.
 **The chat box's mouse wheel (v4, fix-chat-scroll-0144).** `0063`: the open chat box (T) shows the game's scroll bar, but
 nothing on v4 called the module's `hos_coop_mouse` (0002 declared it, 0041 gave the box its keys only), so the wheel over
 the chat never reached it. `host/coop_bridge.c` looks up the optional export; `host/display.c` WM_MOUSEWHEEL and

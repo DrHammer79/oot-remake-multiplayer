@@ -546,6 +546,17 @@ $evGpu = @((Get-ProblemDevLostLines $evRec @($evLog)).Gpu)
 $evMiss = @(@($script:DevLostGpuFirst) + @($script:DevLostGpuLast) | Where-Object { $p = $_; -not @($evGpu | Where-Object { $_.Contains($p) }).Count })
 Check ($evMiss.Count -eq 0 -and $evGpu.Count -le $script:DevLostGpuMax) "evidence: every device-lost line is kept (missing: $($evMiss -join ', '))"
 Check (@('vk: device lost: heaps:', 'vk: device lost: give-backs:', 'vk: device lost: sparse:' | Where-Object { $script:DevLostGpuLast -notcontains $_ }).Count -eq 0) 'evidence: the heaps, give-backs and sparse lines are among them'
+# (fix-devlost-w5700-record-r3-0153, row 2262: the mesh fallback's refused growth, with a later 'vk: fallback:' line, and its last cuts)
+$mfLog = New-Log 'longshot_log.7.txt' '77777777777777777777777777777777' (@('[hos host] vulkan: GPU: Test 5700',
+    '[hos GameMain] vk: fallback: the mesh records area grows from 32 MB to 64 MB for a recording thread',
+    '[hos GameMain] vk: fallback: the mesh records area stays 64 MB, not 128 MB: 3197 MB in use, 2877 MB allowed',
+    '[hos GameMain] vk: mesh fallback cuts so far (600 frames): 1 mesh workgroups',
+    '[hos GameMain] vk: mesh fallback cuts so far (1200 frames): 2 mesh workgroups',
+    '[hos GameMain] vk: fallback: 0000000000000001''s descriptors built again after a dispatch') + @(1..70 | ForEach-Object { "[hos host] line $_" }) +
+    @('[hos Presentation Thread] error: VK_ERROR_DEVICE_LOST (VkResult -4)'))
+$mfGpu = (Get-ProblemDevLostLines $evRec @($mfLog)).Gpu -join "`n"
+Check ($mfGpu -match 'area stays 64 MB' -and $mfGpu -match 'built again' -and $mfGpu -match '1200 frames' -and $mfGpu -notmatch 'area grows|\(600 frames' -and $mfGpu -match 'Test 5700') "evidence: the mesh fallback's last records area, other and cuts lines ($mfGpu)"
+Remove-Item -LiteralPath $mfLog -Force
 Remove-Item -LiteralPath $evRec, $evLog -Force
 
 # tooling-devlost-send-0141: an unclean-*.txt record with 'log_tail_device_lost: yes' is sent like a crash record (once); any other is not
