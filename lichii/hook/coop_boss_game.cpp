@@ -708,6 +708,7 @@ bool Glue::Scenes(Core::System& system, std::uint64_t main, const Local& local, 
             }
         }
         ours.push_back({r.name, r.taken});
+        if (r.taken) CoopBossAsk::TheBook().StartTaken(r.name, CoopEvery::NowUs());  // gohma-start-2
     }
     {
         std::lock_guard lock(searched_mutex);
@@ -807,6 +808,7 @@ bool Glue::Scenes(Core::System& system, std::uint64_t main, const Local& local, 
     }
     // boss-start-ask: our copies' own starts the gate holds, and our own boss that still waits for its start.
     if (session != nullptr && CoopBossAsk::On()) {
+        if (event) CoopBossAsk::TheBook().Busy(CoopEvery::NowUs());  // gohma-start-2
         here.ask_owner = CoopBossAsk::TheBook().AskOwner(CoopEvery::NowUs());
         here.own_waits = g_own_waits.load(std::memory_order_relaxed);
         here.own_begun = g_own_begun.load(std::memory_order_relaxed);
@@ -862,6 +864,7 @@ bool Glue::Scenes(Core::System& system, std::uint64_t main, const Local& local, 
                  set ? "its IsRequestEvent is set (start asked by another player)"
                      : "its ask flag was not found: its performer is next");
     }
+    if (a.mark_again) CoopBossAsk::TheBook().MarkAgain(*a.mark_again, CoopEvery::NowUs());  // gohma-start-2
     // fix-twinrova-merge-0144 P2: the merge through our own sister's performer (never dropped as played).
     if (a.body_ask) {
         CoopBossAsk::TheBook().Allow(a.body_ask->first, CoopEvery::NowUs());

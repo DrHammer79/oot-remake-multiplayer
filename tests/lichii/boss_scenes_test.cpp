@@ -1683,15 +1683,11 @@ TEST_CASE("fix-boss-end-hold-0144: 300 refused asks of a held end: at most one c
     }
 }
 
-TEST_CASE("fix-boss-end-hold-0144: an intro another game started lets our boss's own Appear through until ours runs") {
+TEST_CASE("gohma-start-2: the shut-in intro another game started never lets our copy's own Appear through") {
+    // Lane 195: it did, for 30 s: our copy's ask 2 s after the shut-in passed the gate and its owner was never told.
     Director d;
     d.Receive(Scene(1, kGohma, proto::BossSceneKind::intro_start, kInRoom));
-    Local l = At(kInRoom, 2);
-    Actions out = d.Tick(l, {}, 1'000'000);
-    CHECK(std::find(out.let_ask.begin(), out.let_ask.end(), "InsideTheDekuTree_BossAppear") != out.let_ask.end());
-    CHECK(d.Tick(At(kFar, 2), {}, 1'100'000).let_ask.empty());  // out of its area: nothing
-    out = d.Tick(l, Took("InsideTheDekuTree_BossAppear"), 1'200'000);
-    CHECK(out.let_ask.empty());
+    CHECK(d.Tick(At(kInRoom, 2), {}, 1'000'000).let_ask.empty());
 }
 
 TEST_CASE("fix-ganon-p2-starter-0144 P1: Ganon's settings name the body whose performer asks them, others none") {
@@ -2683,4 +2679,71 @@ TEST_CASE("boss-start-ask: an ask waits for a busy owner or a new one, and never
     far.position = kFar;
     away.Receive(AskOwner(2));
     CHECK_FALSE(away.Tick(far, {}, 3'000'000).start_flag);
+}
+
+namespace {
+bool Has(const Actions& out, std::string_view text) {
+    return std::any_of(out.log.begin(), out.log.end(),
+                       [&](const std::string& l) { return l.find(text) != std::string::npos; });
+}
+}  // namespace
+
+TEST_CASE("gohma-start-2: her own start 2 s after the shut-in is no replay of it, in the owner's game and a guest's") {
+    for (const std::uint8_t self : {std::uint8_t{1}, std::uint8_t{2}, std::uint8_t{3}}) {
+        CAPTURE(int(self));
+        Director d;
+        const Local l = Room(self);
+        ShutIn(d, l);
+        Actions out = d.Tick(l, Took(kOwnAppear.c_str()), 4'000'000);
+        CHECK_FALSE(out.skip);
+        CHECK_FALSE(Has(out, "played here"));
+        CHECK_FALSE(Has(out, "came in late"));
+        CHECK(Has(out, "own start"));
+        Local runs = l;
+        runs.event = true;
+        d.Tick(runs, {}, 4'100'000);
+        d.Tick(l, {}, 9'000'000);
+        // Asked once more: now it is one.
+        CHECK(Has(d.Tick(l, Took(kOwnAppear.c_str()), 12'000'000), "played here"));
+    }
+}
+
+TEST_CASE("gohma-start-2: an ask that comes after our start is answered with the mark again, each with a line") {
+    Director owner;
+    ShutIn(owner, Room(1));
+    owner.Tick(Room(1), Took(kOwnAppear.c_str()), 3'000'000);
+    Local fighting = Room(1);
+    fighting.own_waits = 0;
+    fighting.own_begun = 1;
+    owner.Receive(AskOwner(3));
+    Actions out = owner.Tick(fighting, {}, 20'000'000);
+    CHECK(out.mark_again == std::optional<std::string>("Enemy_DungeonBoss_Gohma"));
+    CHECK_FALSE(out.start_flag);
+    CHECK(Has(out, "player 3"));
+    owner.Receive(AskOwner(3));
+    CHECK_FALSE(Has(owner.Tick(fighting, {}, 23'000'000), "player 3"));  // said once
+    owner.Receive(AskOwner(2));
+    out = owner.Tick(fighting, {}, 3'000'000 + Director::kOwnStartUs);
+    CHECK_FALSE(out.mark_again);  // the fight is long on
+    CHECK(Has(out, "player 2"));
+}
+
+TEST_CASE("gohma-start-2: an ask kept says why it waits, once per reason") {
+    Director d;
+    ShutIn(d, Room(2));
+    d.Receive(AskOwner(3));
+    CHECK(Has(d.Tick(Room(2), {}, 3'000'000), "not ours"));
+    CHECK_FALSE(Has(d.Tick(Room(2), {}, 3'100'000), "not ours"));
+    Local ours = Room(2);
+    ours.own_waits = 1;
+    ours.event = true;
+    CHECK(Has(d.Tick(ours, {}, 4'000'000), "event"));
+    ours.event = false;
+    CHECK(d.Tick(ours, {}, 5'000'000).start_flag);  // she was made ours between the two
+    // Nobody asks any more.
+    Director e;
+    ShutIn(e, Room(2));
+    e.Receive(AskOwner(3));
+    e.Tick(Room(2), {}, 3'000'000);
+    CHECK(Has(e.Tick(Room(2), {}, 3'100'000 + Director::kStartAskUs), "dropped"));
 }

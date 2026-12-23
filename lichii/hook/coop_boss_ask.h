@@ -41,6 +41,9 @@ inline constexpr std::uint64_t kTellOwnerUs = 3'000'000;
 inline constexpr std::uint64_t kHeldNowUs = 500'000;
 // A start let through without its owner (kHoldMaxUs): its owner's own ask this soon after it is not played here again.
 inline constexpr std::uint64_t kPlayedAloneUs = 60'000'000;
+// gohma-start-2: a boss's own start taken in our game is not played here again this long while that actor stays (an
+// owner change, the owner's mark again). Longer than the owner answers a late ask (Director::kOwnStartUs, 60 s).
+inline constexpr std::uint64_t kStartPlayedUs = 90'000'000;
 inline constexpr std::uint64_t kMarkUs = kOwnerAskUs;      // the owner's mark rides the boss's samples this long
 
 // One boss of the walk in our game (the glue's Publish, every frame).
@@ -85,6 +88,16 @@ public:
     std::vector<Boss> Late(std::uint64_t now_us);
     // boss-start-ask: our own (not a copy) live boss of this name (nothing: none).
     std::optional<std::uint64_t> OursNamed(std::string_view actor) const;
+    // gohma-start-2: our game's event manager took `request`. A boss's own start (Appear): it is never played here again
+    // for kStartPlayedUs, and the others hear of it whoever owns her: played by a copy without its owner's ask, or lost
+    // to another owner within kMarkUs, it is told (AskOwner); made ours within kMarkUs, our samples carry the mark.
+    void StartTaken(std::string_view request, std::uint64_t now_us);
+    // gohma-start-2: a copy asks the start our game played moments ago: our living boss of this name carries a new mark
+    // (nothing when one is still out, or she is not ours). The games that played it keep it at that.
+    void MarkAgain(std::string_view actor, std::uint64_t now_us);
+    // gohma-start-2: every frame an event runs in our game: an owner's mark of a start we have not played waits for its
+    // end (our own shut-in intro may end long after the others'), kHoldMaxUs at most.
+    void Busy(std::uint64_t now_us);
     // Our scene glue asks for `request` itself now (coop_boss_scenes.h Actions::play: another game started it).
     void Allow(std::string_view request, std::uint64_t now_us);
     // The wrap (any game thread): our game asks for the event `request`. fix-boss-end-hold-0144: OUR boss's own request
@@ -108,6 +121,7 @@ private:
         std::uint32_t passed_seq = 0;
         std::uint64_t passed_at = 0;
         std::uint64_t forced_at = 0;  // boss-start-ask: when Due set its flag (0: not for this ask, or Late took it)
+        std::uint64_t marked_at = 0;  // gohma-start-2: when `seq` came (asked_at moves on while our game is busy)
         std::uint64_t played_alone_at = 0;  // boss-start-ask: its start was let through without its owner (0: not)
     };
     struct Owned {
@@ -127,8 +141,11 @@ private:
     struct Start {
         std::uint64_t held_at = 0;  // our copy's game asked it last, and was held
         std::uint64_t told_at = 0;  // AskOwner gave it last (0: never)
+        bool tell = false;          // gohma-start-2: played here, its owner may not have it: told once
     };
     std::map<std::string, Start, std::less<>> starts_;  // boss-start-ask: by setting
+    std::map<std::uint64_t, std::uint64_t> played_;  // gohma-start-2: by actor: its own start was taken here then
+    bool PlayedHere(std::uint64_t key, std::uint64_t now_us, std::uint64_t within_us) const;  // (lock held)
     std::map<std::string, std::uint64_t, std::less<>> allowed_;     // by setting: our glue asked it then
     std::map<std::string, std::uint32_t, std::less<>> said_;        // lines per setting and verdict (bounded)
     std::vector<std::string> lines_;

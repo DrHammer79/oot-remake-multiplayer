@@ -327,3 +327,107 @@ TEST_CASE("boss-start-ask: a start let through after 90 s without its owner is n
     b.MarkIn(kGohma, 2, 200 * kS);  // its next ask (the death) is a new one
     CHECK(b.Due(202 * kS).size() == 1);
 }
+
+namespace {
+const std::vector<Boss> kOurs{{kGohma, "Enemy_DungeonBoss_Gohma", false}};
+const std::vector<Boss> kCopy{{kGohma, "Enemy_DungeonBoss_Gohma", true}};
+bool Said(Book& b, std::string_view text) {
+    bool said = false;
+    for (const auto& line : b.TakeLines()) said = said || line.find(text) != std::string::npos;
+    return said;
+}
+}  // namespace
+
+TEST_CASE("gohma-start-2: a start a copy played without its owner's word is told, and marked when she is made ours") {
+    Book b;
+    b.Publish(kCopy);
+    CHECK(b.AskOwner(1 * kS).empty());
+    b.StartTaken(kAppear, 1 * kS);  // (let through some other way: no owner's mark)
+    CHECK(b.AskOwner(1 * kS) == std::vector<std::string>{kAppear});
+    CHECK(b.AskOwner(5 * kS).empty());  // once
+    b.Publish(kOurs);  // the server gives her to us 2 s later: her samples carry it for the others
+    CHECK(b.OutFor(kGohma, 3 * kS, nullptr));
+    // Long after everybody saw it a hand-over marks nothing.
+    Book later;
+    later.Publish(kCopy);
+    later.MarkIn(kGohma, 1, 1 * kS, 1);
+    later.StartTaken(kAppear, 1 * kS);
+    CHECK(later.AskOwner(1 * kS).empty());  // its owner asked it: nothing to tell
+    later.Publish(kOurs);
+    CHECK_FALSE(later.OutFor(kGohma, 1 * kS + CoopBossAsk::kMarkUs, nullptr));
+}
+
+TEST_CASE("gohma-start-2: an owner who loses her right after her start tells the new owner, and never plays it twice") {
+    Book b;
+    b.Publish(kOurs);
+    CHECK(b.Gate(kAppear, 1 * kS) == Verdict::pass);
+    b.StartTaken(kAppear, 1 * kS);
+    CHECK(b.AskOwner(1 * kS).empty());
+    b.Publish(kCopy);
+    CHECK(b.AskOwner(2 * kS) == std::vector<std::string>{kAppear});
+    CHECK(b.AskOwner(6 * kS).empty());
+    // The new owner starts it: ours had it. Neither its flag nor its performer, and a repeat is held with its reason.
+    b.MarkIn(kGohma, 1, 3 * kS, 2);
+    CHECK(b.Due(3 * kS + CoopBossAsk::kForceAfterUs).empty());
+    CHECK(b.Late(8 * kS).empty());
+    b.TakeLines();
+    CHECK(b.Gate(kAppear, 8 * kS) == Verdict::hold);
+    CHECK(Said(b, "played here"));
+    CHECK(b.AskOwner(8 * kS).empty());
+    // Her death is another scene: its flag is set as ever.
+    b.Publish(std::vector<Boss>{{kGohma, "Enemy_DungeonBoss_Gohma", true, true}});
+    b.MarkIn(kGohma, 2, 40 * kS, 2);
+    CHECK(b.Due(40 * kS + CoopBossAsk::kForceAfterUs).size() == 1);
+    // A reload makes another Gohma: her start is a new one.
+    b.Publish({});
+    b.Publish(kCopy);
+    b.MarkIn(kGohma, 3, 50 * kS, 2);
+    CHECK(b.Gate(kAppear, 50 * kS) == Verdict::owner_asked);
+}
+
+TEST_CASE("gohma-start-2: a mark that comes during our own shut-in intro waits for its end") {
+    Book b;
+    b.Publish(kCopy);
+    b.MarkIn(kGohma, 1, 1 * kS, 1);
+    for (std::uint64_t t = 1 * kS; t <= 25 * kS; t += kS / 10) b.Busy(t);
+    CHECK(b.Due(25 * kS + CoopBossAsk::kForceAfterUs).size() == 1);
+    CHECK(b.Gate(kAppear, 27 * kS) == Verdict::owner_asked);
+    // Asked, but our game's manager was busy: not a repeat until it was taken.
+    CHECK(b.Gate(kAppear, 27 * kS + CoopBossAsk::kPassUs) == Verdict::owner_asked);
+    b.StartTaken(kAppear, 32 * kS);
+    CHECK(b.Gate(kAppear, 32 * kS) == Verdict::hold);
+    // Never for good.
+    Book stuck;
+    stuck.Publish(kCopy);
+    stuck.MarkIn(kGohma, 1, 1 * kS, 1);
+    for (std::uint64_t t = 1 * kS; t <= 120 * kS; t += kS) stuck.Busy(t);
+    CHECK(stuck.Due(122 * kS).empty());
+}
+
+TEST_CASE("gohma-start-2: a late joiner's ask gets the owner's mark again, the others keep it at one") {
+    Book owner, joiner, third;
+    owner.Publish(kOurs);
+    third.Publish(kCopy);
+    CHECK(owner.Gate(kAppear, 1 * kS) == Verdict::pass);
+    owner.StartTaken(kAppear, 1 * kS);
+    const auto first = owner.OutFor(kGohma, 1 * kS, nullptr);
+    REQUIRE(first);
+    third.MarkIn(kGohma, *first, 1 * kS, 1);
+    CHECK(third.Gate(kAppear, 1 * kS) == Verdict::owner_asked);
+    third.StartTaken(kAppear, 1 * kS);
+    owner.MarkAgain("Enemy_DungeonBoss_Gohma", 5 * kS);  // the first is still out
+    CHECK(owner.OutFor(kGohma, 5 * kS, nullptr) == first);
+    joiner.Publish(kCopy);
+    CHECK(joiner.Gate(kAppear, 20 * kS) == Verdict::hold);
+    CHECK(joiner.AskOwner(20 * kS).size() == 1);
+    owner.MarkAgain("Enemy_DungeonBoss_Gohma", 20 * kS);
+    const auto again = owner.OutFor(kGohma, 20 * kS, nullptr);
+    REQUIRE(again);
+    CHECK(*again != *first);
+    for (Book* b : {&joiner, &third}) b->MarkIn(kGohma, *again, 20 * kS, 1);
+    CHECK(joiner.Gate(kAppear, 20 * kS) == Verdict::owner_asked);
+    CHECK(third.Due(22 * kS).empty());
+    // Not ours: nothing.
+    joiner.MarkAgain("Enemy_DungeonBoss_Gohma", 21 * kS);
+    CHECK_FALSE(joiner.OutFor(kGohma, 21 * kS, nullptr));
+}

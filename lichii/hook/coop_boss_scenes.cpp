@@ -248,6 +248,7 @@ void Director::Reset() {
     holds_on_ = true;
     last_hold_ = 0;
     played_at_ = {};
+    own_played_at_ = {};
     playing_.reset();
     event_ = false;
     max_life_.reset();
@@ -596,29 +597,42 @@ void Director::StartStep(std::uint8_t b, const Local& local, std::uint64_t now_u
         return;
     }
     const std::uint16_t bit = static_cast<std::uint16_t>(1u << b);
-    if ((local.own_begun & bit) != 0 || now_us - std::min(now_us, f.start_asked_at) > kStartAskUs) {
-        f.start_asked_at = 0;  // its fight runs here, or nobody asks any more
+    const std::string setting(AskedSetting(b, "Appear"));
+    const std::string asker = std::to_string(f.start_asked_by);
+    // gohma-start-2: an ask that is not answered never goes silently (lane 195: a minute of asks, no word why).
+    if (const bool runs = (local.own_begun & bit) != 0;
+        runs || now_us - std::min(now_us, f.start_asked_at) > kStartAskUs) {
+        f.start_asked_at = 0;
+        out.log.push_back(setting + ": player " + asker + "'s ask is dropped: " +
+                          (runs ? "its fight runs here already" : "nobody asks any more, and it never came to start"));
         return;
     }
-    if ((local.own_waits & bit) == 0 || !local.others || local.event || playing_ || out.play || out.body_ask ||
-        !local.scene || !local.position ||
+    const auto kept = [&](const char* why) {
+        if (f.start_why == why || f.start_why_lines >= kStartWhyLines) return;
+        f.start_why = why;
+        ++f.start_why_lines;
+        out.log.push_back(setting + ": player " + asker + "'s ask is kept: " + why);
+    };
+    if ((local.own_waits & bit) == 0) return kept("the boss is not ours (its owner's game starts it)");
+    if (!local.others) return kept("no other player here");
+    if (local.event || playing_ || out.play || out.body_ask) return kept("an event runs in our game");
+    if (!local.scene || !local.position ||
         !InArea(kBosses[b], f.start_scene, f.start_from, *local.scene, *local.position)) {
-        return;  // not ours (yet), our game is busy, or our Link is elsewhere: kept
+        return kept("our Link is not in the boss's area");
     }
     if (f.own_start_seen != 0 && now_us - std::min(now_us, f.own_start_seen) < kStartFlagUs) {
-        return;  // our game asks it itself
+        return kept("our game asks it itself");
     }
     if (f.start_tries >= kStartTries ||
         (f.start_tries != 0 && now_us - std::min(now_us, f.start_tried_at) <
                                    (f.start_tries == 1 ? kStartFlagUs : kStartAgainUs))) {
         return;
     }
-    const std::string setting(AskedSetting(b, "Appear"));
     const std::string body(kBossActors[b]);
     f.start_tried_at = now_us;
     if (f.start_tries++ == 0) {
         out.start_flag = body;
-        out.log.push_back(setting + ": started for player " + std::to_string(f.start_asked_by) +
+        out.log.push_back(setting + ": started for player " + asker +
                           " (their Link found our boss first): its own ask flag");
     } else {
         out.body_ask = {setting, body};
@@ -630,17 +644,14 @@ void Director::StartStep(std::uint8_t b, const Local& local, std::uint64_t now_u
 void Director::LetAsk(std::uint8_t b, const Local& local, Actions& out) const {
     const Fight& f = fights_[b];
     const bool ours_runs = playing_ && playing_->boss == b;
-    const char* key = nullptr;
-    if (f.phase == Phase::outro && !f.death_played && !(ours_runs && playing_->kind == Kind::outro)) {
-        key = "Die";
-    } else if (f.phase == Phase::intro && !f.intro_ran && !ours_runs) {
-        key = "Appear";
-    }
-    if (key == nullptr || !Here(b, local)) {
+    // gohma-start-2: her Appear is never let through here: the row's intro another game started is the shut-in one
+    // (Dm_Deku_BossIn), and her own start is another scene that plays at its owner's mark alone. Let through for 30 s,
+    // a copy's ask 2 s after the shut-in played for that player only and its owner was never told (lane 195).
+    if (f.phase != Phase::outro || f.death_played || (ours_runs && playing_->kind == Kind::outro) || !Here(b, local)) {
         return;
     }
     for (std::size_t n = 0;; ++n) {
-        const std::string_view s = AskedSetting(b, key, n);
+        const std::string_view s = AskedSetting(b, "Die", n);
         if (s.empty()) break;
         out.let_ask.emplace_back(s);
     }
@@ -699,12 +710,26 @@ void Director::Take(const proto::Message& m, const Local& local, std::uint64_t n
                 // fight phase already (the shut-in intro is the same row's), so the phase says nothing: kept, and
                 // started when she is ours, still waits and our game is free (StartStep). Asker gone: the same.
                 const std::uint16_t bit = static_cast<std::uint16_t>(1u << s->boss);
-                if ((local.own_begun & bit) != 0 ||
-                    (f.own_start_at != 0 && now_us - std::min(now_us, f.own_start_at) < kOwnStartUs)) {
-                    break;  // it runs, or ran: a late asker plays what the owner's mark lets through
+                const bool played = f.own_start_at != 0 &&
+                                    now_us - std::min(now_us, f.own_start_at) < kOwnStartUs;
+                if (played || (local.own_begun & bit) != 0) {
+                    // gohma-start-2: played here moments ago: never again here, but that player missed it (its game
+                    // was busy, it came in since, or she was a copy here when ours played it): marked again if ours.
+                    if (played) out.mark_again = std::string(kBossActors[s->boss]);
+                    const std::uint32_t who = 1u << (s->player_number & 31u);
+                    if ((f.start_late_said & who) == 0) {
+                        f.start_late_said |= who;
+                        out.log.push_back(std::string(own) + ": player " + std::to_string(s->player_number) +
+                                          (played ? "'s copy asks it, played here already: marked for them if the boss "
+                                                    "is ours, not played here again"
+                                                  : "'s copy asks it, but its fight runs here: not started again"));
+                    }
+                    break;
                 }
                 if (f.start_asked_at == 0) {
                     f.start_tries = 0;
+                    f.start_why.clear();
+                    f.start_why_lines = 0;
                     out.log.push_back(std::string(own) + ": player " + std::to_string(s->player_number) +
                                       "'s copy asked it first: started here if the boss is ours");
                 }
@@ -990,11 +1015,21 @@ void Director::Ours(const Request& r, const Local& local, std::uint64_t now_us, 
     }
     playing_ = Playing{b, kind};
     playing_->own_setting = r.name != flow;
+    playing_->own_start = kind == Kind::intro && IsAsked(b, "Appear", r.name);
     playing_->started_at = now_us;
-    if (const std::uint64_t played = played_at_[b][kind == Kind::intro ? 0 : 1];
+    // gohma-start-2: the shut-in intro and her own start share the row but are two scenes: each its own replay time.
+    if (const std::uint64_t played =
+            playing_->own_start ? own_played_at_[b] : played_at_[b][kind == Kind::intro ? 0 : 1];
         played != 0 && now_us >= played && now_us - played <= kReplayUs && !r.searched) {
         // The design, C4: our game played it moments ago (an owner change, a reload): skipped, nobody else told.
         Skip(("played here " + std::to_string((now_us - played) / 1'000'000) + " s ago").c_str(), now_us, out);
+        return;
+    }
+    if (playing_->own_start && (f.phase == Phase::intro || f.phase == Phase::fight)) {
+        // gohma-start-2: after the shut-in intro, whoever owns her: the others hear of it by the ask book
+        // (CoopBossAsk::Book::StartTaken: the owner's mark, or the ask to her owner).
+        out.log.push_back(label + ": our boss's own start plays: every game in the room plays it too");
+        f.stage_here = true;
         return;
     }
     if (kind == Kind::intro) {
@@ -1269,7 +1304,10 @@ Actions Director::Tick(const Local& local, const std::vector<Request>& ours, std
         if (const auto of = OfEvent(r.name); of && of->second == Kind::intro && IsAsked(of->first, "Appear", r.name)) {
             Fight& f = fights_[of->first];
             (r.taken ? f.own_start_at : f.own_start_seen) = std::max<std::uint64_t>(now_us, 1);
-            if (r.taken) f.start_asked_at = 0;
+            if (r.taken) {
+                f.start_asked_at = 0;
+                f.start_late_said = 0;
+            }
         }
     }
     // boss-start-ask: our copy's own start, held at the gate: its owner's game is told (whatever the row's phase).
@@ -1288,7 +1326,7 @@ Actions Director::Tick(const Local& local, const std::vector<Request>& ours, std
     if (fell && playing_ && playing_->seen) {
         const std::uint8_t b = playing_->boss;
         Fight& f = fights_[b];
-        played_at_[b][playing_->kind == Kind::intro ? 0 : 1] = now_us;  // C4
+        (playing_->own_start ? own_played_at_[b] : played_at_[b][playing_->kind == Kind::intro ? 0 : 1]) = now_us;  // C4
         if (playing_->kind == Kind::intro) {
             f.intro_over = true;  // fix-phantom-intro-replay-0152
             f.unmade_since = 0;
@@ -1470,8 +1508,8 @@ Actions Director::Tick(const Local& local, const std::vector<Request>& ours, std
     for (std::size_t i = 0; i < fights_.size(); ++i) {
         Fight& f = fights_[i];
         f.intro_refused = false;
-        if (!f.intro_over) {
-            continue;
+        if (!f.intro_over || !AskedSetting(i, "Appear").empty()) {
+            continue;  // (gohma-start-2: a boss's own start comes after the row's intro: never refused for it)
         }
         // (Only in his area, with a body of his in our game: a Link who walked out needs the room's ask to make him.)
         const CoopBoss::Room* room = RoomOf(kBosses[i]);

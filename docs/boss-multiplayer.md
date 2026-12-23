@@ -140,6 +140,18 @@ except the split shots below.
   player and one who joined play it too. A fight that runs is never started again. An older owner does not answer: the
   90 s stay. Only Gohma asks her own start; the deaths and stage changes the gate holds follow the owner's life.
   Tests: "boss-start-ask" in `boss_ask_test.cpp` and `boss_scenes_test.cpp`. Not yet seen in a game.
+- **Her start is not the shut-in intro (gohma-start-2, 2026-12-23):** the shut-in intro (`Dm_Deku_BossIn`) and her own
+  `InsideTheDekuTree_BossAppear` share one row but are two scenes. In a lane run a player saw her 2 s after the shut-in
+  and only that player got the drop. Causes: `Director::LetAsk` let a copy's own Appear through for 30 s because another
+  game had started the row's intro, so it played with no word to her owner; `Director::Ours` took it for a replay of the
+  shut-in; and the asks of the other game came to a game made her owner after the drop, which dropped them silently.
+  Now nothing but her owner's mark (or the 90 s) lets a copy's start through. Her start has its own replay time. A game
+  that played it as a copy without the mark tells her owner once (`Book::StartTaken`), and marks her itself when she is
+  made its own within 10 s (`Book::OutFor`). An owner that played it and is asked again within 60 s marks her again
+  (`Book::MarkAgain`): the asker plays it, everybody who has played it skips it for 90 s. A mark that comes while an
+  event runs here waits for its end (`Book::Busy`, 90 s at most). Every ask that is kept, dropped or held has a log line
+  with its reason. No other boss has this: theirs is one intro that their room asks (`intro_asks`), and a stage change
+  has a row of its own. No message changed. Tests: "gohma-start-2" in the same two files. Not yet seen in a game.
 - **No steering before her fight (fix-boss-idle-handover, 2026-12-22):** with two players in her room the boss aim
   wrote the other player's copy into her target slot 0 while she still waited on the ceiling (`Pre_Battle_Ceiling_*`).
   In the logs her AI then reported a found Link within frames, and in one fight she went from the wait to her battle
