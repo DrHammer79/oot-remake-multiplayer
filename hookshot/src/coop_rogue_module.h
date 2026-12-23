@@ -36,6 +36,7 @@
 #include <string>
 
 #include "coop_rogue_run.h"
+#include "coop_save_first.h"
 
 namespace CoopRogueModule {
 
@@ -91,11 +92,22 @@ void MenuRejoin();
 
 // ---- design-rogue-levelup P1 (coop_rogue_levels.h) ----
 // The run as the level glue sees it (any thread, never waits on the trip's steps): nothing while idle (one load).
+// design-trial-run-pages-0153 P3: who the gather waits for, as our game counts it (coop_rogue_module.cpp PartyNow): the
+// players (their split-screen seats too) not in the arena yet, and the names of those players.
+struct GatherWait {
+    int count = 0;
+    std::vector<std::string> names = {};
+};
 struct RunView {
     CoopRogue::RunInfo info;
     bool owner = true;      // solo / host: our game owns the run
     bool in_arena = false;  // trial_me phase in_arena (design-rogue-levelup: the pick screen is made from here on)
     bool left = false;      // a guest whose run ended by its own way out (Leave run, a lost link: GuestDrop), till home
+    // design-trial-run-pages-0153: at the result (the card's choices)
+    bool orphaned = false;    // the run's owner is gone: nobody chooses Again or Back
+    bool host_guest = false;  // our game owns the run, its session names another player the host: Back, never Again
+    bool waiting = false;     // P3: in the arena, but in the run only from the next wave (came while a wave ran)
+    GatherWait gather_wait = {};   // ... in the gather, once we are in the arena
 };
 std::optional<RunView> RunNow();
 // A kill's XP into the party's pool (design-rogue-hordes "OnKill(kind, elite, xp) to levelup's party pool"; host or
@@ -103,21 +115,13 @@ std::optional<RunView> RunNow();
 // Dev (until the hordes' director calls it): "/trial xp <n>" adds n.
 int AddXp(std::uint32_t points);
 
-// ---- Start run's wait for our game's save (KitSaving; rca-trial-levelup-crash-0144 fault 10) ----
-// No new save yet: give up? elapsed = since the ask, waited = menu shut with the gate not cooling, cooled = menu shut
-// while the gate refused for its cooldown alone, menu = the pause menu up (the game writes nothing under it, so none of
-// it counts against kSaveCapMs; past kSaveMenuCapMs the run is off with the menu's own line). Pure.
-inline constexpr std::uint64_t kSaveWaitMs = 10000;
-inline constexpr std::uint64_t kSaveCapMs = 60000;
-inline constexpr std::uint64_t kSaveCoolCapMs = 90000;
-inline constexpr std::uint64_t kSaveMenuCapMs = kSaveCoolCapMs;
-enum class SaveWait { wait, refused, menu };
-inline SaveWait KitSaveWait(std::uint64_t elapsed, std::uint64_t waited, std::uint64_t cooled, std::uint64_t menu) {
-    if (waited > kSaveWaitMs || waited + cooled > kSaveCoolCapMs) return SaveWait::refused;
-    if (menu > kSaveMenuCapMs) return SaveWait::menu;
-    const std::uint64_t held = cooled + menu;
-    return elapsed > held && elapsed - held > kSaveCapMs ? SaveWait::refused : SaveWait::wait;
-}
+// ---- Start run's wait for our game's save (KitSaving; rca-trial-levelup-crash-0144 fault 10): coop_save_first.h ----
+using CoopSaveFirst::kSaveCapMs;
+using CoopSaveFirst::kSaveCoolCapMs;
+using CoopSaveFirst::kSaveMenuCapMs;
+using CoopSaveFirst::kSaveWaitMs;
+using CoopSaveFirst::SaveWait;
+inline constexpr auto& KitSaveWait = CoopSaveFirst::Limit;
 
 // rca-trial-form-start-0144 (RC fault 14): Start run in an enemy form. The game takes our autosave ask but saves nothing
 // while our Link is the form's hidden Link, so the form ends first by the forms' own leave (CoopEnemyFormsGame::EndForm,

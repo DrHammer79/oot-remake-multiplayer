@@ -27,6 +27,7 @@ constexpr Effect kEffects[] = {
     {0xc06dceb8u, 0xede02703u, true, "Dm_Zora_0000", "IsVisitLocation.ZoraDomain"},
     {0xbf9dfc7eu, 0x17ecc09bu, true, "Dm_Zora_0010", "Npc_Zora_KingZora_child_EnableClothCollidable"},
     {0x6c52e546u, 0x7ae9c652u, true, "ForestTemple_Room22_FallingCeiling", "Introduction_FallingCeiling"},
+    {0x64d3877fu, 0x6ca1922du, true, "Get_StoneOfWater_MeetRuto", "Meet_Ruto_First"},
     {0x13e870d1u, 0xf130b01eu, false, "GoTo_DeathMountainCrater", "DeathMtCrater_IsFirstEntry"},
     {0x62e6144cu, 0xf130b01eu, false, "GoTo_DeathMountainCrater_FromGoronCity", "DeathMtCrater_IsFirstEntry"},
     {0x62e6144cu, 0xd0e4b0dau, true, "GoTo_DeathMountainCrater_FromGoronCity", "IsVisitLocation.DeathMountainCrater"},
@@ -234,6 +235,9 @@ constexpr Effect kEffects[] = {
 //   Get_StoneOfWater_Complete: IsMalonAppear_Market = 1: shared: the sync carries it
 //   Get_StoneOfWater_Complete: IsHyruleFieldBridgeClose = 1: behind a switch
 //   Get_StoneOfWater_DiscoveryStone: Get_StoneOfWater_DiscoveryStone = 1: behind a switch
+//   Get_StoneOfWater_MeetRuto: InsideJabuJabuBelly_HoleDelete = 1: shared: the sync carries it
+//   Get_StoneOfWater_MeetRuto: InsideJabuJabuBelly_Room02_RemoveLightRig = 1: shared: the sync carries it
+//   Get_StoneOfWater_MeetRuto: InsideJabuJabuBelly_HoleOpend = 1: shared: the sync carries it
 //   GoTo_DeathMountainCrater: SageOfFire_NaviCraterTalk = 1: behind a switch
 //   GoTo_DeathMountainCrater: IsVisitLocation.DeathMountainCrater = 1: behind a switch
 //   GoTo_DeathMountainCrater_FromGoronCity: SageOfFire_NaviCraterTalk = 1: behind a switch

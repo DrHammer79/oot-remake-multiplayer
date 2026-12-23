@@ -185,6 +185,69 @@ TEST_CASE("rogue make P2: circling copies take no place under the shared cap") {
     CHECK(again->count == 3);
 }
 
+TEST_CASE("rogue make: another player's circle is drawn from its picks (fix-trial-orbit-seen-0153)") {
+    const ra::Row* orbit = ra::Find("boomerang_orbit");
+    const ra::Row* bomb = ra::Find("bomb_bloom");
+    const ra::Row* fairy = ra::Find("fairy_guardian");
+    REQUIRE(orbit != nullptr);
+    const auto one = re::CirclesOf(2, {{bomb, 5}, {orbit, 1}, {fairy, 5}}, 0);
+    REQUIRE(one.size() == 1);  // the bombs are the spawn sync's, the fairy a real one: never drawn for another
+    CHECK(one[0] == re::Circle{2, orbit, 1});
+    CHECK(re::CirclesOf(2, {{orbit, 0}, {nullptr, 1}}, 3).empty());
+    // at every level the count the owner's own Runner makes, Kokiri Bloom's more copies too
+    for (int level = 1; level <= 5; ++level) {
+        for (const std::uint32_t extra : {0u, 1u, 2u}) {
+            re::Runner own;
+            REQUIRE(own.Arm("boomerang_orbit", level) == re::Runner::Armed::ok);
+            own.Tune(1000, extra);
+            const auto fire = own.Step(0, {}, 0, 12);
+            const auto seen = re::CirclesOf(3, {{orbit, level}}, extra);
+            REQUIRE(fire);
+            REQUIRE(seen.size() == 1);
+            CHECK(seen[0].count == fire->count);
+        }
+    }
+}
+
+TEST_CASE("rogue make: the others' circling copies share few places, each player's first one first") {
+    const ra::Row* orbit = ra::Find("boomerang_orbit");
+    const std::vector<re::Circle> circles{{2, orbit, 3}, {3, orbit, 1}, {4, orbit, 2}};
+    const auto all = re::CircleCopies(circles, 99);
+    CHECK(all.size() == 6);
+    const auto few = re::CircleCopies(circles, re::kOthersMost);
+    REQUIRE(few.size() == 4);
+    CHECK((few[0].player == 2 && few[0].k == 0));
+    CHECK((few[1].player == 3 && few[1].k == 0));
+    CHECK((few[2].player == 4 && few[2].k == 0));
+    CHECK((few[3].player == 2 && few[3].k == 1));
+    CHECK(few[3].count == 3);  // its place on the whole circle, whatever is cut
+    CHECK(re::CircleCopies({}, 4).empty());
+    CHECK(re::CircleCopies(circles, 0).empty());
+    // beside our own Runner's: never over kCapAll together (the wave's enemies need the director's other places)
+    CHECK(re::OthersRoom(0) == re::kOthersMost);
+    CHECK(re::OthersRoom(8) == 4);
+    CHECK(re::OthersRoom(10) == 2);
+    CHECK(re::OthersRoom(12) == 0);
+    CHECK(re::OthersRoom(99) == 0);
+}
+
+TEST_CASE("rogue make: the circles turn by the session's clock, steady against its small moves") {
+    CHECK(re::CirclePhase(0, 3) == doctest::Approx(0.0f));
+    CHECK(re::CirclePhase(1, 2) == doctest::Approx(3.14159265f));
+    CHECK(re::CirclePhase(0, 0) == doctest::Approx(0.0f));
+    CHECK(re::ClockOffset(1000, 1020) == 1000);
+    CHECK(re::ClockOffset(1000, 980) == 1000);
+    CHECK(re::ClockOffset(1000, 1021) == 1021);
+    CHECK(re::ClockOffset(0, -500000) == -500000);
+    // the owner's screen and another's, their own clocks 7 s apart: the same place at the same session time
+    const re::Vec3 c{1, 2, 3};
+    const std::uint64_t session = 123456, owner_steady = 50000, other_steady = 57000;
+    const auto owner = static_cast<std::uint64_t>(re::ClockOffset(0, std::int64_t(session - owner_steady)));
+    const auto other = static_cast<std::uint64_t>(re::ClockOffset(0, std::int64_t(session - other_steady)));
+    CHECK(re::OrbitAt(c, re::CirclePhase(1, 3), owner_steady + owner) ==
+          re::OrbitAt(c, re::CirclePhase(1, 3), other_steady + other));
+}
+
 TEST_CASE("rogue make P2: a touch stuns each enemy once a gap") {
     re::Touches t;
     const std::vector<re::Vec3> copies{{0, 0, 2}};

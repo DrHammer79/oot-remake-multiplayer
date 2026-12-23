@@ -12,7 +12,7 @@ The phases of design-sync-holes-sweep-0152 close most of them; each fix deletes 
 
 - Families: 566 (237 carried, 129 per player, 90 scenery, 75 derived, 35 undecided)
 - Plugs read by room graphs: 382 (260 carried, 72 derived, 44 per player, 6 undecided)
-- Saved flags read or set by room graphs: 1621 (919 named by a shared list, 701 per player, 1 undecided)
+- Saved flags read or set by room graphs: 1621 (922 named by a shared list, 698 per player, 1 undecided)
 
 Carriers: world = CoopWorld (coop_world.cpp IsWorldObject), take = the objects sync's taken rule
 (coop_objects_sync.cpp RemovedWhenTaken), platforms = CoopPlatforms::IsDriver, lift ride = kRiderNames,
@@ -457,7 +457,7 @@ on the way needs another object's state too.
 | `ShadowTemple_SkullPot` | 4 | 4 | ShadowTemple | carried | world, take, event result, keys |
 | `ShadowTemple_Spike` | 1 | 0 | ShadowTemple | scenery | no logic node, no life, no AI in its pack |
 | `ShadowTemple_SpikeBoard` | 2 | 2 | ShadowTemple | carried | switch share, event result, keys |
-| `ShadowTemple_Statue` | 1 | 1 | ShadowTemple | carried | world |
+| `ShadowTemple_Statue` | 1 | 1 | ShadowTemple | carried | world, pivot |
 | `ShadowTemple_SwitchShutter` | 16 | 16 | DreamWorld, ShadowTemple | carried | boss door |
 | `Shop_Armor_Goron` | 2 | 0 | GoronCity | per player | A shop minigame is played by one player in their own game. |
 | `Shop_Armor_Zora` | 3 | 0 | ZoraDomain | per player | A shop minigame is played by one player in their own game. |
@@ -521,7 +521,7 @@ on the way needs another object's state too.
 | `SolarSwitch` | 14 | 14 | InsideGanonCastle, SpiritTemple | carried | switch share, eye switch, switch flags |
 | `SongOfTimeBlock` | 26 | 2 | FireTemple, ForestTemple, GerudoTrainingGround, IceCavern +3 | undecided |  |
 | `SongOfTimeSign` | 14 | 9 | FireTemple, ForestTemple, GerudoTrainingGround, IceCavern +3 | carried | song of time signs |
-| `SpiritTemple_CapstanMirror` | 3 | 3 | SpiritTemple | carried | world |
+| `SpiritTemple_CapstanMirror` | 3 | 3 | SpiritTemple | carried | world, pivot |
 | `SpiritTemple_CrackWall` | 2 | 2 | SpiritTemple | carried | world, take, event result, keys |
 | `SpiritTemple_DoorChainLock` | 9 | 9 | SpiritTemple | carried | world, take |
 | `SpiritTemple_FallNet` | 4 | 4 | GerudoTrainingGround, SpiritTemple | derived | follows GerudoTrainingGround_08_FenceFallDown.EventBool, SpiritTemple_Level_Room_03_BoardNetFall.EventBool, SpiritTemple_Level_Room_05_SilverToken_Unlock.EventBool +4 |
@@ -873,10 +873,10 @@ on the way needs another object's state too.
 | `ShadowTemple_SpikeBoard.Dead` | 6 | carried | event result, keys |
 | `ShadowTemple_SpikeBoard.SyncOut` | 2 | carried | keys |
 | `ShadowTemple_SpikeBoard.isBurning` | 4 | carried | switch share, keys |
-| `ShadowTemple_Statue.Correct` | 1 | carried | world |
-| `ShadowTemple_Statue.InCorrect` | 2 | carried | world |
-| `ShadowTemple_Statue.RotateClockwise` | 1 | carried | world |
-| `ShadowTemple_Statue.RotateCounterClockwise` | 1 | carried | world |
+| `ShadowTemple_Statue.Correct` | 1 | carried | world, pivot |
+| `ShadowTemple_Statue.InCorrect` | 2 | carried | world, pivot |
+| `ShadowTemple_Statue.RotateClockwise` | 1 | carried | world, pivot |
+| `ShadowTemple_Statue.RotateCounterClockwise` | 1 | carried | world, pivot |
 | `ShadowTemple_SwitchShutter.IsCreateToken` | 11 | carried | boss door |
 | `ShadowTemple_SwitchShutter.IsFinishEvent` | 10 | carried | boss door |
 | `ShadowTemple_SwitchShutter.IsPlayingEvent` | 13 | carried | boss door |
@@ -994,18 +994,77 @@ on the way needs another object's state too.
 
 ## Inputs the room reads only when it loads
 
-Behind a gate with UpdateOnce: a flag from another game shows here after a reload.
+Behind a gate with UpdateOnce, or negated behind a FixInputTrue gate (it keeps its first true): a change from
+another game shows here after a reload, unless a carrier acts on the object itself.
 
-| Family | Input | Source | Family verdict |
-|---|---|---|---|
-| `BrokenBox` | `Logic_Create` | `FireTemple_FlameWallGimmick_Clear` | carried |
-| `BrokenBox` | `Logic_Create` | `Insidejabujabu_Room1_Cleared` | carried |
-| `Fairy_HidingHole_FairyFountain` | `Logic_Create` | `HidingHole_DisappearFairy` | per player |
-| `InsideTheDekuTree_FallingLadder` | `IsOn` | `InsideTheDekuTree_RoomC_Cleared` | carried |
-| `ShadowTemple_FallingFloor` | `Logic_Create` | `ShadowTemple_Level_Room_26_FloorFalled` | carried |
-| `ShadowTemple_FallingFloor` | `Logic_Delete` | `ShadowTemple_Level_Room_26_FloorFalled` | carried |
-| `Tree` | `Logic_Create` | `HrlField_IsGetRupeeFromTree` | undecided |
-| `Tree` | `Logic_Delete` | `HrlField_IsGetRupeeFromTree` | undecided |
+| Family | Input | Source | Gate | Family verdict |
+|---|---|---|---|---|
+| `BrokenBox` | `Logic_Create` | `FireTemple_ClearFlameWllGimmick_01` | FixInputTrue | carried |
+| `BrokenBox` | `Logic_Create` | `FireTemple_FlameWallGimmick_Clear` | UpdateOnce | carried |
+| `BrokenBox` | `Logic_Create` | `Insidejabujabu_Room1_Cleared` | UpdateOnce | carried |
+| `BrokenBox` | `Logic_Delete` | `FireTemple_ClearFlameWllGimmick_01` | FixInputTrue | carried |
+| `DodongoCave_BrokenStair` | `Logic_Create` | `HavePlayedEvent.Dm_DodongoCave_0010` | FixInputTrue | carried |
+| `DodongoCave_BrokenStair` | `Logic_Delete` | `HavePlayedEvent.Dm_DodongoCave_0010` | FixInputTrue | carried |
+| `Dungeon_SmallKey_GerudoFortress_01` | `Logic_Create` | `GerudoFortress_DestroyGerudoThief_Npc_Hylia_013_Adult` | FixInputTrue | carried |
+| `Dungeon_SmallKey_GerudoFortress_02` | `Logic_Create` | `GerudoFortress_DestroyGerudoThief_Npc_Hylia_014_Adult` | FixInputTrue | carried |
+| `Dungeon_SmallKey_GerudoFortress_03` | `Logic_Create` | `GerudoFortress_DestroyGerudoThief_Npc_Hylia_015_Adult` | FixInputTrue | carried |
+| `Dungeon_SmallKey_GerudoFortress_04` | `Logic_Create` | `GerudoFortress_DestroyGerudoThief_Npc_Hylia_016_Adult` | FixInputTrue | carried |
+| `EnemyCounter` | `Finish` | `Gimmick_DefeatEnemy_Open_FireTemple_01` | FixInputTrue | carried |
+| `EnemyCounter` | `Finish` | `Gimmick_DefeatEnemy_Open_FireTemple_03` | FixInputTrue | carried |
+| `EnemyCounter` | `Finish` | `IceCavern_Room04_Unlocked` | FixInputTrue | carried |
+| `EnemyCounter` | `Logic_Create` | `DodongoCave_SwitchShutter.LockPlusZ` | FixInputTrue | carried |
+| `EnemyCounter` | `Logic_Create` | `FireTemple_SwitchShutter.LockPlusZ` | FixInputTrue | carried |
+| `EnemyCounter` | `Logic_Create` | `ForestTemple_SwitchShutter.LockMinusZ` | FixInputTrue | carried |
+| `EnemyCounter` | `Logic_Create` | `ForestTemple_SwitchShutter.LockPlusZ` | FixInputTrue | carried |
+| `EnemyCounter` | `Logic_Create` | `Gerudo_SwitchShutter.LockMinusZ` | FixInputTrue | carried |
+| `EnemyCounter` | `Logic_Create` | `Gimmick_DefeatEnemy_Open_FireTemple_01` | FixInputTrue | carried |
+| `EnemyCounter` | `Logic_Create` | `Gimmick_DefeatEnemy_Open_FireTemple_03` | FixInputTrue | carried |
+| `EnemyCounter` | `Logic_Create` | `IceCave_SwitchShutter.LockPlusZ` | FixInputTrue | carried |
+| `EnemyCounter` | `Logic_Create` | `IceCavern_Room04_Unlocked` | FixInputTrue | carried |
+| `EnemyCounter` | `Logic_Create` | `InsideGanonCastle_SwitchShutter.LockPlusZ` | FixInputTrue | carried |
+| `EnemyCounter` | `Logic_Create` | `ShadowTemple_SwitchShutter.LockPlusZ` | FixInputTrue | carried |
+| `EnemyCounter` | `Logic_Create` | `SpiritTemple_SwitchShutter.LockMinusZ` | FixInputTrue | carried |
+| `EnemyCounter` | `Logic_Create` | `SpiritTemple_SwitchShutter.LockPlusZ` | FixInputTrue | carried |
+| `EnemyCounter` | `Logic_Create` | `UnderTheGrave_SwitchShutter.LockPlusZ` | FixInputTrue | carried |
+| `EnemyCounter` | `Logic_Create` | `WaterTemple_DarkLinkRoom_Locked` | FixInputTrue | carried |
+| `EnemyCounter` | `Logic_Create` | `WaterTemple_SwitchShutter.LockMinusZ` | FixInputTrue | carried |
+| `EnemyCounter` | `Logic_Create` | `WaterTemple_SwitchShutter.LockPlusZ` | FixInputTrue | carried |
+| `Fairy_HidingHole_FairyFountain` | `Logic_Create` | `HidingHole_DisappearFairy` | UpdateOnce | per player |
+| `Fairy_HidingHole_FairyFountain` | `Logic_Create` | `HidingHole_EnteredFairySpring` | FixInputTrue | per player |
+| `FireTemple_HammerDropFloor` | `Logic_Create` | `FireTemple_HammerDropFloor.Buried` | FixInputTrue | carried |
+| `FireTemple_HammerDropPillar` | `Logic_Create` | `FireTemple_HammerDropPillar.Buried` | FixInputTrue | carried |
+| `FireTemple_SwitchShutter` | `LockMinusZ` | `Gimmick_DefeatEnemy_Open_FireTemple_01` | FixInputTrue | carried |
+| `FireTemple_SwitchShutter` | `LockPlusZ` | `Gimmick_DefeatEnemy_Open_FireTemple_03` | FixInputTrue | carried |
+| `ForestTemple_MovableBox` | `Movable` | `ForestTemple_AmyPuzzleBoxCleard` | FixInputTrue | carried |
+| `Gerudo_SwitchShutter` | `Open` | `GerudoFortress_DestroyGerudoThief_Npc_Hylia_013_Adult` | FixInputTrue | derived |
+| `Gerudo_SwitchShutter` | `Open` | `GerudoFortress_DestroyGerudoThief_Npc_Hylia_014_Adult` | FixInputTrue | derived |
+| `Gerudo_SwitchShutter` | `Open` | `GerudoFortress_DestroyGerudoThief_Npc_Hylia_015_Adult` | FixInputTrue | derived |
+| `Gerudo_SwitchShutter` | `Open` | `GerudoFortress_DestroyGerudoThief_Npc_Hylia_016_Adult` | FixInputTrue | derived |
+| `Goron_SwitchShutter` | `Logic_Delete` | `IsZeldaLullabyPlayed_DaruniaEntrance` | FixInputTrue | derived |
+| `GrouondControlActor_DiffentSpeedMoveTo` | `Logic_Delete` | `TBox.OpenState` | FixInputTrue | carried |
+| `IceCave_SwitchShutter` | `LockPlusZ` | `IceCavern_Room04_Unlocked` | FixInputTrue | derived |
+| `InsideJabu_Jabu_StepSwitch` | `BootUp` | `Gimmick_Insidejabujabu_Updown_MoveWater` | FixInputTrue | carried |
+| `InsideTheDekuTree_FallingLadder` | `IsOn` | `InsideTheDekuTree_RoomC_Cleared` | UpdateOnce | carried |
+| `Kokiri_Door` | `Logic_Delete` | `Kokiri_Door.Dead` | FixInputTrue | carried |
+| `Plant_Grass` | `Logic_Create` | `Plant_Grass.Dead` | FixInputTrue | carried |
+| `Plant_Grass` | `Logic_Create` | `Plant_Grass.Logic_Alive` | FixInputTrue | carried |
+| `Pot` | `Logic_Create` | `GerudoTrainingGround_Room07__BeamosDead` | FixInputTrue | carried |
+| `Pot` | `Logic_Create` | `Pot.Dead` | FixInputTrue | carried |
+| `Pot` | `Logic_Create` | `Pot.Logic_Alive` | FixInputTrue | carried |
+| `Pot` | `Logic_Create` | `SpiritTemple_Room22_BeamosDead` | FixInputTrue | carried |
+| `ShadowTemple_FallingFloor` | `Logic_Create` | `ShadowTemple_Level_Room_26_FloorFalled` | UpdateOnce | carried |
+| `ShadowTemple_FallingFloor` | `Logic_Delete` | `ShadowTemple_Level_Room_26_FloorFalled` | UpdateOnce | carried |
+| `SliderBox` | `Logic_Create` | `InsideGanonCastle_Dungeon_Room06_IceBlock` | FixInputTrue | carried |
+| `SliderBox` | `Logic_Delete` | `InsideGanonCastle_Dungeon_Room06_IceBlock` | FixInputTrue | carried |
+| `Stepswitch` | `FirstOn` | `SpiritTemple_Room23_StepSwitchOnAmos` | FixInputTrue | carried |
+| `SwitchShutter` | `IsDisableBlend` | `Gimmick_DefeatEnemy_Open_FireTemple_01` | FixInputTrue | carried |
+| `SwitchShutter` | `IsDisableBlend` | `Gimmick_DefeatEnemy_Open_FireTemple_03` | FixInputTrue | carried |
+| `SwitchShutter` | `IsDisableBlend` | `IceCavern_Room04_Unlocked` | FixInputTrue | carried |
+| `SwitchShutter` | `Open` | `Gimmick_DefeatEnemy_Open_FireTemple_01` | FixInputTrue | carried |
+| `SwitchShutter` | `Open` | `Gimmick_DefeatEnemy_Open_FireTemple_03` | FixInputTrue | carried |
+| `SwitchShutter` | `Open` | `IceCavern_Room04_Unlocked` | FixInputTrue | carried |
+| `Tree` | `Logic_Create` | `HrlField_IsGetRupeeFromTree` | UpdateOnce | undecided |
+| `Tree` | `Logic_Delete` | `HrlField_IsGetRupeeFromTree` | UpdateOnce | undecided |
 
 ## Saved flags read or set by room graphs, not named by a shared list
 
@@ -1238,7 +1297,6 @@ Flags a hook or host list names are only counted above.
 | `HavePlayedEvent.Entry_LonLonRanch` | Bool | HyruleField |  | per player | The way this player came in, or a place this player has been to. |
 | `HavePlayedEvent.GerudoFortress_Npc_Hylia_016_Adult_PlayersMoveAway_Near` | Bool | GerudoFortress |  | per player | Each game's own guard fight and calls for help at a carpenter's cell; the beaten guard, the key and the rescue are shared. |
 | `HavePlayedEvent.Get_StoneOfFire_EscapeDungeon` | Bool | DeathMountainTrail |  | per player | The way this player came in, or a place this player has been to. |
-| `HavePlayedEvent.Get_StoneOfWater_MeetRuto` | Bool | InsideJabuJabuBelly |  | per player | A moment of a story scene in this game; the quest step and the scene's lasting result are shared. |
 | `HavePlayedEvent.Get_StoneOfWater_RutoGetStone` | Bool | InsideJabuJabuBelly |  | per player | A moment of a story scene in this game; the quest step and the scene's lasting result are shared. |
 | `HavePlayedEvent.Goto_WaterTemple` | Bool | WaterTemple |  | per player | Each player sees this story scene themselves; the flag changes only its own trigger, light, fog or autosave. |
 | `HavePlayedEvent.MiniGame_DampeRace_OpenGoalTBox` | Bool | Graveyard | Graveyard | per player | A minigame round is each player's own. |
@@ -1485,7 +1543,6 @@ Flags a hook or host list names are only counted above.
 | `Market_Npc_Hylia_Soldier_029_Child_BreakPot` | Bool |  | Market | per player | Where this player's own Link (or an NPC in this game) stands right now; an area sets and clears it. |
 | `Market_OneOfMemberAssembled` | Bool |  | Market | per player | An NPC's own walk, schedule or reaction in this game; nothing another player needs follows it. |
 | `Market_StreetShop_IgnoreAttentionArea` | Bool |  | Market | per player | Where this player's own Link (or an NPC in this game) stands right now; an area sets and clears it. |
-| `Meet_Ruto_First` | Bool | InsideJabuJabuBelly |  | per player | A moment of a story scene in this game; the quest step and the scene's lasting result are shared. |
 | `MiniGame_BombchuBowling_CounterSpawnFlag` | Bool | Market |  | per player | A minigame round is each player's own. |
 | `MiniGame_BombchuBowling_GimickRegeneration` | Bool | Market |  | per player | A minigame round is each player's own. |
 | `MiniGame_BombchuBowling_Progress` | Int | Market | Market | per player | A minigame round is each player's own. |
@@ -1654,7 +1711,6 @@ Flags a hook or host list names are only counted above.
 | `Npc_Zora_011_IsRedIcejustafter` | Bool |  | ZoraDomain | per player | A moment of a story scene in this game; the quest step and the scene's lasting result are shared. |
 | `Npc_Zora_KingZora_IrregularTalk` | Bool |  | ZoraDomain | per player | Where this player's own Link (or an NPC in this game) stands right now; an area sets and clears it. |
 | `Npc_Zora_KingZora_PlayerCameraIn` | Bool |  | ZoraDomain | per player | A moment of a story scene in this game; the quest step and the scene's lasting result are shared. |
-| `Npc_Zora_Ruto_Adult_FastTouch` | Bool | WaterTemple |  | per player | A moment of a story scene in this game; the quest step and the scene's lasting result are shared. |
 | `PlayerStatus.IsActiveGlassTruth` | Bool | HountedWasteland |  | per player | This player's own screen, counter or gear. |
 | `SageOfFire_FromCrater` | Bool | GoronCity | GoronCity | per player | The way this player came in, or a place this player has been to. |
 | `SageOfFire_FromDeathMt` | Bool | GoronCity | GoronCity | per player | The way this player came in, or a place this player has been to. |

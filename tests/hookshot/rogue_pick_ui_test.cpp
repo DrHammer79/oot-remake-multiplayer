@@ -319,6 +319,7 @@ TEST_CASE("rogue pick ui: the trigger makes the screen, opens and fills it, A pi
     CHECK_FALSE(g.texts[PaneOf("Pa_SlideListB_00/T_Text_00")].empty());
     CHECK(g.visible[PaneOf("Pa_RogueSlot_00")]);
     CHECK_FALSE(g.visible[PaneOf("Pa_RogueSlot_01/N_ReplaceIcon_00")]);
+    t += pk::kGuardMs;   // (up long enough for a press to count: fix-trial-pick-press-guard-0153)
     // Link stands still: the pad is held while it is open
     std::int32_t s[4] = {100, 100, 100, 100};
     CHECK(dev.OnPad(pk::kPadRight, s, t) == 0);
@@ -435,6 +436,7 @@ TEST_CASE("rogue pick ui P4: pictures made once per slot and set by name, X rero
     CHECK(shown == static_cast<int>(g.pictures.size()));
     for (const auto& [part, name] : g.pictures) CHECK(name.rfind("Item_", 0) == 0);
     std::int32_t s[4] = {0, 0, 0, 0};
+    t += pk::kGuardMs;   // (up long enough for a press to count: fix-trial-pick-press-guard-0153)
     CHECK(dev.OnPad(pk::kPadX, s, t) == 0);
     t = Run(dev, g, t, 2, [] { return false; });
     auto lines = dev.TakeLines();
@@ -442,6 +444,7 @@ TEST_CASE("rogue pick ui P4: pictures made once per slot and set by name, X rero
     CHECK(Has(lines, ", 1 left"));
     CHECK(g.texts[PaneOf("Pa_Guide_01/T_Guide_00")] == "Reroll (1)");
     CHECK(g.To(At(ru::addr::kIconPartMake)).size() == 3);   // (made once per layout)
+    t += pk::kRerollGuardMs;
     CHECK(dev.OnPad(0, s, t) == 0);
     CHECK(dev.OnPad(pk::kPadB, s, t + 1) == 0);
     lines = dev.TakeLines();

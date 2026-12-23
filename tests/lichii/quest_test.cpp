@@ -211,8 +211,10 @@ TEST_CASE("quest: Get_StoneOfFire's Enum and steps are the game's names") {
     for (std::size_t i = 0; i < f.steps.size(); ++i) {
         CHECK_MESSAGE(f.steps[i] == Hash(names[i]), names[i]);
     }
-    CHECK(f.rules.size() == 1);
+    REQUIRE(f.rules.size() == 2);
     CHECK(f.rules[0].flag == Hash("Npc_Hylia_Soldier_003_GateOpen"));
+    CHECK(f.rules[1].flag == Hash("HavePlayedEvent.Dm_MelodyGet_Saria"));
+    CHECK(f.steps[f.rules[1].from] == Hash("SariaMelodyGet"));
 }
 
 TEST_CASE("quest: the letter shown at A's gate opens B's (issue 171), once B's Impa sent B") {
@@ -265,7 +267,9 @@ TEST_CASE("quest: SageOfWater's and SageOfSpirit's Enums and steps are the game'
     for (std::size_t i = 0; i < s.steps.size(); ++i) CHECK_MESSAGE(s.steps[i] == Hash(spirit[i]), spirit[i]);
     CHECK(s.steps[s.floor] == Hash("Step07"));
     CHECK(s.steps[s.live_floor] == Hash("Step01"));
-    REQUIRE(s.rules.size() == 2);  // the Iron Knuckle, and the carpenters (row 150)
+    REQUIRE(s.rules.size() == 3);  // the Iron Knuckle, the carpenters (row 150), Nabooru as a child
+    CHECK(s.rules[2].flag == Hash("HavePlayedEvent.Dm_DesertColossus_0025"));
+    CHECK(s.steps[s.rules[2].from] == Hash("Step05"));
     CHECK(s.rules[0].flag == Hash("Enemy_MiddleBoss_IronKnuckle_Nabooru_BossDefeat"));
     CHECK(s.rules[0].step == Hash("Step08_01"));
 }
@@ -801,4 +805,51 @@ TEST_CASE("quest: row 150: the carpenters freed in another game move our SageOfS
     knuckle.bools[Hash("Enemy_MiddleBoss_IronKnuckle_Nabooru_BossDefeat")] = true;
     knuckle.Frame();
     CHECK(knuckle.enums[s.hash] == Hash("Step02"));
+}
+
+TEST_CASE("quest: Saria's Song learnt by a starter who then dropped out gives us SariaMelodyPlay, from SariaMelodyGet") {
+    const auto& f = Q("Get_StoneOfFire");
+    Game b;
+    b.enums[f.hash] = Hash("SariaMelodyGet");
+    b.Frame();
+    CHECK(b.enums[f.hash] == Hash("SariaMelodyGet"));  // not learnt yet
+    b.Played("Dm_MelodyGet_Saria");
+    b.Frame();
+    CHECK(b.enums[f.hash] == Hash("SariaMelodyPlay"));
+    const auto want = CoopQuest::LiveWant(f, b.value);  // the manager gets it too
+    REQUIRE(want.has_value());
+    CHECK(want->step == Hash("SariaMelodyPlay"));
+    // Under the floor (the song learnt before Darunia asked) and past the step: left alone.
+    for (const char* other : {"NotReady", "Ready", "KakarikoVillageLetter", "GoronCityDarniaTalk", "DarniaRoomKokiriTalk",
+                              "KokiriForestIn", "SariaMelodyPlay", "DodongoCavernOpne", "BossBattle", "Complete"}) {
+        Game g;
+        g.enums[f.hash] = Hash(other);
+        g.Played("Dm_MelodyGet_Saria");
+        g.Frame();
+        CHECK_MESSAGE(g.enums[f.hash] == Hash(other), other);
+    }
+}
+
+TEST_CASE("quest: Nabooru met by a starter who then dropped out gives us SageOfSpirit Step06, from Step05") {
+    const auto& s = Q("SageOfSpirit");
+    for (const char* behind : {"Step05", "Step05_01", "Step05_02", "Step05_03"}) {
+        Game b;
+        b.enums[s.hash] = Hash(behind);
+        b.Frame();
+        CHECK_MESSAGE(b.enums[s.hash] == Hash(behind), behind);
+        b.Played("Dm_DesertColossus_0025");
+        b.Frame();
+        CHECK_MESSAGE(b.enums[s.hash] == Hash("Step06"), behind);
+        const auto want = CoopQuest::LiveWant(s, b.value);
+        REQUIRE(want.has_value());
+        CHECK(want->step == Hash("Step06"));
+    }
+    for (const char* other : {"NotReady", "Ready", "Step01", "Step03", "Step04", "Step06", "Step07", "Step07_00", "Step08",
+                              "Step10", "Complete"}) {
+        Game g;
+        g.enums[s.hash] = Hash(other);
+        g.Played("Dm_DesertColossus_0025");
+        g.Frame();
+        CHECK_MESSAGE(g.enums[s.hash] == Hash(other), other);
+    }
 }

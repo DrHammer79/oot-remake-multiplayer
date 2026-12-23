@@ -105,6 +105,26 @@ class ScanTest(unittest.TestCase):
         self.assertEqual(f["from"], {"IsOn": {"flag:Flag_A"}, "BootUp": {"link"}, "Open": {"flag:Flag_A@once"}})
 
 
+    def test_fixed_gate_marks_only_a_negated_source(self):
+        """A FixInputTrue gate keeps its first true: NOT flag behind it never falls again ("@held"); a flag read straight
+        still gets through, and the module that resets itself is no such gate."""
+        def words(first, gate="OperateORFixInputTrue"):
+            room = [node("ActorLogic", "lamp", bool_in=[("IsOn", 1, 0)]),
+                    node(gate, bool_in=[("BoolMulti", *first)], bool_out=["False", "True"]),
+                    node("OperateAND", bool_in=[("BoolMulti", 4, 0)], bool_out=["False", "True"]),
+                    node("OperateInvertBool", bool_in=[("Bool", 2, 0)], bool_out=["Bool"]),
+                    node("HoldGameDataGetBool", bool_out=["Bool"], sdef={"GameDataNameBool": "Flag_A"})]
+            scenes = {"S": ([{"Gyaml": "Obj_Lamp_A_01", "Hash": 1}], [{"Logic": "Logic/Room.ain", "References": [
+                {"Path": "AiGroup", "Id": "lamp", "Reference": 1}]}])}
+            return sc.scan_graphs(scenes, {"Logic/Room.ain": (room, None)}.get)["families"]["Lamp"]["from"]["IsOn"]
+        self.assertEqual(words((2, 0)), {"flag:Flag_A@held"})  # NOT flag
+        self.assertEqual(words((2, 1)), {"flag:Flag_A"})  # the flag itself (the gate's own output is negated: no matter)
+        self.assertEqual(words((4, 0)), {"flag:Flag_A"})
+        self.assertEqual(words((3, 0)), {"flag:Flag_A"})  # negated twice
+        self.assertEqual(words((2, 0), "OperateORFixInputTrueWithReset.module"), {"flag:Flag_A"})
+        self.assertEqual(words((2, 0), "OperateOR"), {"flag:Flag_A"})
+
+
 class FakeCarriers:
     events, lands, hashes = {"Shared_Event"}, {"Land_Cover_A_01"}, {sc.murmur3("Shared_Flag")}
     flags = {"Shared_Flag", "Boss_ShutIn"}
