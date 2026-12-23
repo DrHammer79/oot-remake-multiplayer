@@ -4952,6 +4952,7 @@ public:
                 c.place = false;
                 c.remakes = e.remakes;  // issue 124: a copy that sank by itself comes back
                 c.real = e.prop;  // a Trial run's chest or pot is opened and broken here too: never a stand-in
+                c.prop = e.prop;  // (in the props' own slots: the wave's enemies fill the others)
                 if (e.elite) {
                     // Trial P2 (N4): another game's elite carries its kind's tell, played once on our copy when made.
                     c.effect = std::string(CoopRogueElite::TellKey(e.name).value_or(""));
@@ -6336,6 +6337,7 @@ private:
             horde_.Reset();
             rogue_.Reset();  // Trial of Courage P0: the dev command's too
             CoopRoguePropGame::TheProps().Reset();
+            CoopDrops::SetLocalPickups({});
             CoopHvGame::ForgetRaised();
             rogue_spots_.Reset();
             gs_items_.Clear();  // coop_gs_item.h: the old game's actors
@@ -10147,8 +10149,15 @@ private:
             c.place = false;  // it stands, falls and is carried by the game's own physics
             c.remakes = 0;
             c.real = true;
+            c.prop = true;
             list.push_back(std::move(c));
         }
+        // Our own pickups are never told to the others (published before the director is asked for a new one).
+        std::vector<CoopDrops::LocalPickup> pickups;
+        for (CoopRogueProp::Prop& p : CoopRoguePropGame::TheProps().LocalPickups()) {
+            pickups.push_back({p.address, std::move(p.actor), {p.at[0], p.at[1], p.at[2]}});
+        }
+        CoopDrops::SetLocalPickups(std::move(pickups));
         RoguePropFlames(system, out.lit, now);
     }
     // The run's torches burn by the game's own ignite (coop_torch_flame.h), apart from the switch share's held ones: that

@@ -66,6 +66,11 @@ struct Taken {
     Kind kind = Kind::none;
 };
 float Flat(const Point& a, const Point& b);
+// Whether `at` is on floor the arena is known to have: a floor point within kFloorNearM (flat) and kFloorOffM (height)
+// of it. A pot is pushed by the game's physics: past the edge it falls out of the world. No point known at all: true.
+inline constexpr float kFloorNearM = 1.5f;
+inline constexpr float kFloorOffM = 1.0f;
+bool OnFloor(const Point& at, std::span<const Marker> floor);
 class Places {
 public:
     // Free: farther (flat) than the wider of the two radii from every taken place.

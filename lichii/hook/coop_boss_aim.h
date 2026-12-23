@@ -9,6 +9,7 @@
 // that player) and takes the hits aimed at its own Link. No session (Solo): nothing here is called.
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <string>
@@ -78,12 +79,15 @@ inline constexpr std::string_view kSteeredAllBosses[] = {
     // Ganondorf_Common_IsSpecialAttackForNearPlayer is a board bool his punch sets from the distance to his target.
     "Enemy_DungeonBoss_Ganondorf",
     // His body reads only QueryTargetIsValid (QueryGetPlayerStatusIsActiveGlassTruth is our own Player's lens). His
-    // hands fail (below) and are parts of their own: not steered here (phase 4 steers parts).
+    // hands follow his pick (FollowsRoot); in the orders that take hold of the player they keep our Link
+    // (HandKeepsOurLink).
     "Enemy_DungeonBoss_BongoBongo",
+    "Enemy_DungeonBoss_BongoBongo_LeftHand",
+    "Enemy_DungeonBoss_BongoBongo_RightHand",
     // design-boss-darklink-morpha-0144 C1: her N4 fail (QueryTargetIsSwim picks her attack from the target's swimming)
     // is met by her land filter (LandOnly: a swimming player is no candidate, so the node reads false for every pick
-    // but our own Link, which the game reads itself). Her tentacles follow her pick (FollowsRoot), and keep our Link in
-    // the Spin attack, the grab (KeepsOurLink).
+    // but our own Link, which the game reads itself). She keeps our Link in the Spin attack, the grab (KeepsOurLink).
+    // Her tentacles keep the target of their own search (KeepsOwnTarget); steered only for their hits on a copy.
     "Enemy_DungeonBoss_Morpha",
     "Enemy_DungeonBoss_Morpha_Tentacle",
     // Mid-bosses: only the common enemy nodes (TargetIsValid / IsDefeated / IsInaccessible) and their events.
@@ -108,8 +112,6 @@ inline constexpr NotSteered kNotSteered[] = {
     {"Enemy_DungeonBoss_Kotake", "QueryKotakeKoumeGetBattleTargetMirrorShieldState picks her shot"},
     {"Enemy_DungeonBoss_Koume", "QueryKotakeKoumeGetBattleTargetMirrorShieldState picks her shot"},
     {"Enemy_KotakeKoumeBattleManager", "the sisters read the target's Mirror Shield state"},
-    {"Enemy_DungeonBoss_BongoBongo_LeftHand", "grab: OneShotEnemyRequestPredationEatDamageToPlayer, catch position"},
-    {"Enemy_DungeonBoss_BongoBongo_RightHand", "grab: OneShotEnemyRequestPredationEatDamageToPlayer, catch position"},
     {"Enemy_DeadHand", "his hands' grab acts on the Player (PredationEatDamageToPlayer, QueryIsPlayerChild)"},
     {"Enemy_MiddleBoss_GerudoThief", "QueryPlayerGetCurrentActionVerb / TargetIsInAttackMotionLastFrame pick her counter"},
     {"Enemy_MiddleBoss_GerudoThief_02", "QueryPlayerGetCurrentActionVerb / TargetIsInAttackMotionLastFrame pick her counter"},
@@ -170,7 +172,10 @@ public:
     // has it. A hit takes it from the close player until kHitterUs after the last hit; a player who comes close after
     // the hit takes it until the next hit. A random volley pick never takes it from a close player.
     std::optional<Pick> Choose(std::uint64_t boss, const coop::protocol::Vec3& boss_at,
-                               std::span<const Candidate> candidates, const Mood& mood = {}, bool hold = false);
+                               std::span<const Candidate> candidates, const Mood& mood = {}, bool hold = false,
+                               float margin = kHysteresisM);
+    // PickTurns: the pick is the player slot 0 holds (a change the gate did not let in is given up).
+    void Adopt(std::uint64_t boss, std::uint8_t player) { state_[boss].player = player; }
     void Keep(std::span<const std::uint64_t> bosses);  // bosses not listed are forgotten
     void Forget() { state_.clear(); }
 
@@ -215,6 +220,56 @@ public:
 
 private:
     std::map<std::uint64_t, std::uint8_t> last_;
+};
+
+// bongo-poison-idle (NEXT2-160 flaws 1 and 2): a boss with a stage (Bongo Bongo) gets one pick per attack, made right
+// after the last attack ended. His pause between two attacks is about 4 s, as long as kGateDwellUs: a change that waited
+// at the gate went in just as the next attack started, and that attack ended in the same moment. His body sways, so two
+// players who stand still trade the nearest place by more than kHysteresisM: kStageMarginM for him.
+// hold: the pick stays (Policy::Choose). settled: slot 0 is not set any more for this attack, and the pick is the player
+// it holds. Not for a held player who may not be the target any more (StageDrops, a Candidate not ok).
+inline constexpr float kStageMarginM = 4.0f;
+inline constexpr std::uint64_t kTurnUs = 1'000'000;
+// The turn opens only when an attack ends, and he attacks only while his own test puts slot 0's target on the drum. Ours
+// (OnStage) is read from his code, so a player at the drum's edge can be on it for us and not for him: no attack starts
+// and none ends. So after kNoAttackUs of waiting (his pause of 4 s and his wait of 5 s) with no attack of his own, and
+// another player on the drum, the held one is `out` until his next attack: the pick and slot 0 go to another at once.
+// Each next one with no attack is out too; when nobody else is left, all but the held one may be picked again.
+// Only the time he really waits counts (Wait::waiting): not a stun, an event or any other move of his.
+inline constexpr std::uint64_t kNoAttackUs = 10'000'000;
+inline constexpr std::int32_t kStageWaitVerb = 40;  // his body's main action verb between two attacks
+class PickTurns {
+public:
+    struct Now {
+        bool hold = false;
+        bool settled = false;
+        std::uint32_t out = 0;  // these players are no candidates now (bit n: player n)
+    };
+    struct Wait {
+        bool waiting = false;               // he waits in this frame
+        bool own_attack = false;            // an attack of his own runs in this frame (not a reaction, nor its tail)
+        std::optional<std::uint8_t> held;   // the player slot 0 holds
+        std::uint32_t fit = 0;              // the players on the stage who may be the target (bit n: player n)
+    };
+    // attacking: the boss's own attack sequence; nothing (not read): no turns, as before.
+    Now See(std::uint64_t boss, std::uint64_t now_us, std::optional<bool> attacking, const Wait& wait);
+    Now See(std::uint64_t boss, std::uint64_t now_us, std::optional<bool> attacking) {
+        return See(boss, now_us, attacking, Wait{});
+    }
+    void Changed(std::uint64_t boss);  // the pick changed: no second change in this turn
+    void Keep(std::span<const std::uint64_t> bosses);  // bosses not listed are forgotten
+    void Forget() { state_.clear(); }
+
+private:
+    struct State {
+        bool attacking = false;
+        bool changed = false;
+        std::uint64_t open_at = 0;  // the last attack ended (or the boss was first seen)
+        std::uint64_t seen_at = 0;
+        std::uint64_t waited = 0;   // waiting since his last attack, with another player on the stage
+        std::uint32_t out = 0;
+    };
+    std::map<std::uint64_t, State> state_;
 };
 
 // design-boss-owner-model-0144 phase 1b (Coordinator #413 20:12, a player's Ganondorf stood ~3 min hitting nobody):
@@ -364,6 +419,8 @@ private:
 // once, mid-attack and within the dwell. (b) Reassert: when the game's own perception writes another body over our
 // pick (it puts our own Link back), our pick is set again on the next frame between attacks, at most once per
 // kReassertUs (the old put-back wrote kSetsPerSecond a second against it), and counted (the fight's end line).
+// bongo-poison-idle: (c) slot 0 holds a player who is off the boss's stage while another is on it (Frame::drop): the
+// pick goes in at once, over the game's own write too.
 inline constexpr std::uint64_t kGateDwellUs = 4'000'000;
 inline constexpr std::uint64_t kReassertUs = 1'000'000;
 class TargetGate {
@@ -374,6 +431,8 @@ public:
         std::optional<bool> attacking;       // the boss's own attack sequence (nothing: not read)
         bool force = false;                  // the keeper's idle: the same actor again
         bool close = false;                  // T1b: the pick is within kCloseM (Pick::close)
+        bool own_target = false;             // KeepsOwnTarget: never set
+        bool drop = false;                   // StageDrops: slot 0 holds a player who may not be its target
     };
     // reassert: set (b) above, our pick again over the game's own write.
     enum class Verdict : std::uint8_t { none, set, held_attack, held_dwell, reassert };
@@ -408,12 +467,16 @@ std::string_view VerdictName(TargetGate::Verdict v);
 //   friend's real-Player copy may not show. So another player is a candidate only while their own game says they are
 //   not in the water: the InWater bit of their sample's as_move (kAsVarMoveBools; not sent by an older build: on land).
 //   Our own Link is always a candidate (the game reads it itself); nobody else on land: our Link, as before.
-// - FollowsRoot: each tentacle (its own search, Tentacle.root [4] TargetSearchAndSet) is set to its body's pick of the
-//   same frame; with no pick of the body this frame (not ours, not read) it is left to its own search.
+// - KeepsOwnTarget (fix-morpha-stuck-0153): slot 0 of a tentacle is never set from outside. It asks for its own
+//   end when its target is not valid (Tentacle.root [54], [55]: slot 0 has info but QueryTargetIsValid is false ->
+//   IsDeathRequest), where a boss's body only searches again. In a two-player run all 32 tentacles whose slot 0 changed
+//   while awake slept 5 to 8 frames after the change (our set is in the log beside five of them, the print limit hides
+//   the others), and Morpha's attack (action verb 112) once did not end after it. That our set makes the target not
+//   valid, and that 112 waits on the lost tentacle, is inferred. Its own search
+//   (Tentacle.root [4] TargetSearchAndSet) finds our Link and the real-Player copies.
 // - KeepsOurLink: the Spin attack is the grab (Tentacle.root [40] case 2 -> MorphaTentacleSpin, whose
 //   OneShotEnemyRequestPredationEatDamageToPlayer and Ridable act on the real Link). While her NowTentacleAttack
-//   (carried, CoopBrainState kKeys) is kMorphaSpin, body and tentacles go at our Link. Not read: the body is steered,
-//   the tentacles are left to their own search (the design's fallback).
+//   (carried, CoopBrainState kKeys) is kMorphaSpin, her body goes at our Link. Not read: the body is steered.
 // - AttackHold: her pick changes only between attacks: at a change of her attack keys (NowTentacleAttack,
 //   NextTentacleAttack) and kAttackWindowUs after it; unchanged for kAttackHoldMaxUs (keys that do not move): not held.
 inline constexpr std::string_view kMorpha = "Enemy_DungeonBoss_Morpha";
@@ -425,12 +488,56 @@ inline constexpr std::uint64_t kAttackWindowUs = 500'000;
 inline constexpr std::uint64_t kAttackHoldMaxUs = 10'000'000;
 // The bosses whose other candidates must be on land (Morpha).
 bool LandOnly(std::string_view actor);
-// The root whose pick a part takes (Morpha's tentacle: Morpha), none for every other actor.
+// The root whose pick a part takes (Bongo Bongo's hands: his body), none for every other actor.
 std::optional<std::string_view> FollowsRoot(std::string_view actor);
-// Morpha or her tentacle while her NowTentacleAttack is the Spin (grab): our Link only. Not read: false.
+// The order to pick in, as indexes into `actors`: every part that follows a root comes after all other actors, so its
+// root's pick of this frame is known (the walk lists actors by address: a hand can come before its body).
+std::vector<std::size_t> RootsFirst(std::span<const std::string_view> actors);
+// Slot 0 is its own search's, never set by us (Morpha's tentacle).
+bool KeepsOwnTarget(std::string_view actor);
+// Morpha's body (asked for her alone) while her NowTentacleAttack is the Spin (grab): our Link only. Not read: false.
 bool KeepsOurLink(std::string_view actor, std::optional<std::int32_t> now_attack);
+// Bongo Bongo's hands: the server keeps both in the body's owner's game (boss_parts_follow_root), where each hand's own
+// search (Common.MinimumPerceptionSetTarget) finds only our Link. Every hand attack aims from the hand's slot 0, so the
+// hand is set to the body's pick. The body orders each hand (0x34260000, StateId) and keeps the last order of each in
+// its blackboard (RightHandState / LeftHandState, carried in CoopBrainState kKeys):
+// - 9 (BasicAttack:NigiNigi, the clench) is the grab: OneShotEnemyRequestPredationEatDamageToPlayer and the hand's seat.
+// - 3 (BasicAttack:Clap) has the same seat (QueryRidableIsRidden, ExecuteRidableChangeEnableMessageToRider) and a hit of
+//   its own type while it may catch. What it does to another player's copy is not known: our Link too, unless the
+//   lane's switch LICHII_COOP_BONGO_CLAP_ANY=1 (`clap_any`) lets it follow the pick.
+// The order stays in the blackboard after its attack ends (no Leave resets it), so it counts only while the hand is not
+// known to be between attacks; else the next punch would still go at our Link.
+inline constexpr std::string_view kBongo = "Enemy_DungeonBoss_BongoBongo";
+inline constexpr std::string_view kBongoLeftHand = "Enemy_DungeonBoss_BongoBongo_LeftHand";
+inline constexpr std::string_view kBongoRightHand = "Enemy_DungeonBoss_BongoBongo_RightHand";
+inline constexpr std::int32_t kHandClap = 3;
+inline constexpr std::int32_t kHandClench = 9;
+// The body's blackboard key that holds this hand's own order, none for every other actor.
+std::optional<std::string_view> PartOrderKey(std::string_view part);
+bool HandKeepsOurLink(std::int32_t order, std::optional<bool> attacking, bool clap_any);
+// Bongo Bongo's hands only: a hand's new pick goes in past the TargetGate: the grab must never begin or go on at
+// another player's copy; and between the hand's own attacks (the body's pick is already gated, a second dwell would send
+// the next attack at the player before). In any other attack of the hand: the gate holds it.
+bool PartPickAtOnce(bool our_link, std::optional<bool> attacking);
 // LandOnly: every other player whose bit is set in `in_water` (bit n: player n) is not ok. Our Link (0) stays.
 void FilterLand(std::span<Candidate> candidates, std::uint32_t in_water);
+// bongo-poison-idle: a boss that attacks only a target on its stage. Bongo Bongo's selector asks each frame whether
+// slot 0's target is on the drum (main+0x2b146f0: within DamageStageRadius of the middle on the floor plane, and not
+// more than 1 m below it) and starts his 5 s wait again while it is not. So a target in the poison stops his attacks at
+// everybody. With a player on the drum only those on it are his targets; with nobody on it nothing changes.
+struct Stage {
+    coop::protocol::Vec3 centre;
+    float radius = 0.0f;
+    float below = 0.0f;  // this far under the centre is still on it
+};
+std::optional<Stage> StageOf(std::string_view actor);
+bool OnStage(const Stage& stage, const coop::protocol::Vec3& at);
+// The ok candidates on the stage (bit n: player n, bit 0 our Link, only while `our_link_up`). When there is one, every
+// other candidate is not ok; none (0): the candidates stay as they are.
+std::uint32_t FilterStage(std::span<Candidate> candidates, const Stage& stage, bool our_link_up);
+// FilterStage's bits: may this player be the target; and must slot 0's present one go (nothing: not a player, no).
+bool StageAllows(std::uint32_t on, std::uint8_t player);
+bool StageDrops(std::uint32_t on, std::optional<std::uint8_t> held);
 // KeepsOurLink: only our Link stays ok.
 void FilterOurLink(std::span<Candidate> candidates);
 // B-GRAB (section 10, Part of #150): in the Spin the grab is real only on the Link of the game that runs the tentacle
@@ -443,10 +550,6 @@ void FilterGrab(std::span<Candidate> candidates, std::uint32_t runners);
 // our own Link) is never its target and never waited for. The server picks a boss's owner without a look at sides, so
 // our own Link may be one.
 void FilterVillains(std::span<Candidate> candidates, std::uint32_t villains);
-// B-GRAB: a tentacle we run whose body is a copy here (its owner steers her): our Link when her owner picked us
-// (aimed == self); else nothing (its own search, as before: never set at another player's copy, which a Spin would
-// grab in the wrong game). self 0 (not known): nothing.
-std::optional<std::uint8_t> CopyRootPick(std::optional<std::uint8_t> aimed, std::uint8_t self);
 // A player sample's as_move bits say InWater (kAsVarMoveBools). No as_move: false.
 bool InWaterBits(std::uint32_t as_move_bits);
 class AttackHold {
