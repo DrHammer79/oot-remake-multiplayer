@@ -2608,6 +2608,39 @@ std::vector<CoopBossWatch::Read> Sync::BossWatchReads(std::uint64_t now_us) cons
     return out;
 }
 
+std::vector<CoopBossWatch::Read> Sync::BossHelperReads(std::uint64_t now_us) const {
+    std::vector<CoopBossWatch::Read> out;
+    if (self_ == 0) {
+        return out;
+    }
+    const auto dead = [](const Object& o) { return o.owner_life_zero || o.dead_at != 0; };
+    for (const auto& [address, o] : objects_) {
+        const GroupPart* part = CoopBossAim::SharedHelper(o.name) ? PartOf(o.name) : nullptr;
+        if (part == nullptr || dead(o)) {
+            continue;
+        }
+        const bool fight = std::any_of(objects_.begin(), objects_.end(), [&](const auto& e) {
+            const Object& b = e.second;
+            return IsBoss(b.name) && !dead(b) &&
+                   std::find(part->roots.begin(), part->roots.end(), CoopEnemyBase::Of(b.name)) != part->roots.end() &&
+                   CoopBossAim::Distance(b.position, o.position) <= part->reach;
+        });
+        if (!fight) {
+            continue;
+        }
+        CoopBossWatch::Read r;
+        r.key = address;
+        r.actor = o.name;
+        const auto owner = owners_.find(o.id);
+        r.owner = owner != owners_.end() ? owner->second.player : 0;
+        r.copy = r.owner != 0 && r.owner != self_;
+        r.event = o.event_until > now_us || o.own_event_until > now_us || o.owner_event_until > now_us;
+        if (!r.copy) r.attacking = o.attacking;
+        out.push_back(std::move(r));
+    }
+    return out;
+}
+
 void Sync::Written(std::uint64_t address, std::int32_t life, std::uint64_t now_us) {
     const auto it = objects_.find(address);
     if (it == objects_.end()) {

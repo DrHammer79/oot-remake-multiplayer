@@ -2227,6 +2227,9 @@ public:
     // off), its life and its owner's, its parts alive here and by their owners' word (verbs: the hook adds them from
     // CoopBossNative). Empty before we have a player number. Read only.
     std::vector<CoopBossWatch::Read> BossWatchReads(std::uint64_t now_us) const;
+    // larvae-targets: the small enemies shared out among the players (CoopBossAim::SharedHelper), ours and copies, while
+    // a boss of their group lives within its reach on our walk. Only key, actor, owner, copy, event, dead, attacking.
+    std::vector<CoopBossWatch::Read> BossHelperReads(std::uint64_t now_us) const;
     // The player who owns the object at `address` (0: the server, none: not
     // known). For coop_enemy_shots.
     std::optional<std::uint8_t> OwnerOf(std::uint64_t address) const;

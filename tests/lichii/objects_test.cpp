@@ -8171,6 +8171,26 @@ TEST_CASE("objects: an egg that hatches here shares its larva and ends the egg (
     CHECK(a.Hatched() == 1);
 }
 
+TEST_CASE("objects: a fight's larvae are listed for the target share-out, apart from the bosses (larvae-targets)") {
+    const std::string boss = "Enemy_DungeonBoss_Gohma";
+    Sync a;
+    const auto all = [&](float larva_x) {
+        return std::vector{Enemy(0x100, 0, 24, 0.0f, boss.c_str()), Enemy(0x200, 0, 1, larva_x, kLarva)};
+    };
+    Tick(a, 0, all(3.0f), 1, kDeku);
+    Tick(a, 100 * kMs, all(3.0f), 1, kDeku);
+    auto helpers = a.BossHelperReads(100 * kMs);
+    REQUIRE(helpers.size() == 1);
+    CHECK(helpers[0].key == 0x200);
+    CHECK(helpers[0].actor == kLarva);
+    for (const auto& r : a.BossWatchReads(100 * kMs)) CHECK(r.actor != kLarva);  // the boss watch sees bosses only
+    // No boss of its fight on the walk: a small enemy like any other, left to its own search.
+    Sync b;
+    Tick(b, 0, {Enemy(0x200, 0, 1, 3.0f, kLarva)}, 1, kDeku);
+    Tick(b, 100 * kMs, {Enemy(0x200, 0, 1, 3.0f, kLarva)}, 1, kDeku);
+    CHECK(b.BossHelperReads(100 * kMs).empty());
+}
+
 TEST_CASE("objects: a larva that comes after its egg left still ends the egg (gohma-larva)") {
     Sync a;
     Tick(a, 0, {Enemy(0x100, 0, 1, 0.0f, kEgg)}, 1, kDeku);

@@ -541,6 +541,25 @@ name):
 
 A boss with an open N4 keeps its turn row and is not steered (design section 2).
 
+**The small enemies of a fight** (larvae-targets, 2026-12-23; `CoopBossAim::kSharedHelpers`, `HelperShare`). Gohma's
+larvae and King Dodongo's babies all run in the boss owner's game, and their own search keeps the first Link it sees, so
+a whole brood went at one player. Their hits on another player's copy were dropped too (only bosses were listed). While
+a boss of their group lives on the walk and another player's body is here, the owner's game shares them out: whoever hit
+one has it for 4 s, else it keeps its player, else it takes the one with the fewest (the nearest of those); one helper a
+frame moves over while two players differ by 2 or more, so a player who comes back gets a share. The pick goes into slot
+0 through the same gate and ActorLink::Set as a boss's (bosses first, one Set a frame), and the pick and the hits ride
+the helper's own samples (`aim`, `aim_kinds`). No keeper, refill, fight place or watch line. Alone: the game's own choice.
+Lines: `boss helper: <actor> goes at P<n>'s copy (its share, ...)`. Tests: `boss_aim_test.cpp` ("boss helpers"),
+`objects_test.cpp` (larvae-targets). **Not proven in a game:** the share-out itself, and that a larva's bite on a copy
+hurts that player once, not twice.
+
+| Small enemy | Target nodes of its AI | Shared out |
+|---|---|---|
+| `Enemy_Gohma_Larva` | place, direction, distance, validity | yes |
+| `Enemy_BabyDodongo` | the same; `QueryPerceptionFilterConditionIsPlayerInteracted` is its bomb pick | yes |
+| Barinade's jellyfish and arms, `Enemy_Shabom_BigOctoChild` | none: no target slot in their AI | nothing to share |
+| `Enemy_MiddleBoss_Poe_Meg_Dummy` | slot used to go round with Meg (`ExecutePoeMegFollowMoveTargetPos`) | no: they follow Meg |
+
 Built (build-boss-aim-0144, phases 1-3): the steered bosses are `CoopBossAim::kSteeredBosses` (Gohma, King Dodongo,
 Barinade, Volvagia, Ganon and his second half), each with a no-turn row (`TurnRule::steered`). In the owner's game
 the policy picks, per boss and frame: while stunned the nearest; else whoever hit it within 4 s; else the nearest

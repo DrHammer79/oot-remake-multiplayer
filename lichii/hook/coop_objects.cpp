@@ -4211,7 +4211,8 @@ public:
             // bsc-watch (design-boss-sync-complete phase 1): this walk's bosses for coop_boss_game's watch.
             // The watch measures how long a difference lasts: our steady clock, never the server estimate (it steps
             // back when a better clock sample arrives, or with a new session).
-            BossWatchWalk walk{CoopEvery::NowUs(), sync_.BossWatchReads(server_now_us)};
+            BossWatchWalk walk{CoopEvery::NowUs(), sync_.BossWatchReads(server_now_us),
+                               sync_.BossHelperReads(server_now_us)};
             std::lock_guard lock(g_watch_mutex);
             g_watch = std::move(walk);
         }
