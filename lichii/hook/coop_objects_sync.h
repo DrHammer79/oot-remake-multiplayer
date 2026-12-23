@@ -2211,6 +2211,11 @@ public:
     std::size_t PlayersNear(const coop::protocol::Vec3& at, std::uint64_t now_us) const;
     // jabu-lifts (#65): where the other players of our scene are, from their fresh samples.
     std::vector<coop::protocol::Vec3> OthersHere(std::uint64_t now_us) const;
+    // The same with each one's player number.
+    std::map<std::uint8_t, coop::protocol::Vec3> OtherPlacesHere(std::uint64_t now_us) const;
+    // coop_fight_count.h: where the living enemies we own whose fight is on stand: hit lately (kFightUs) or coming at
+    // our Link (the presence flags in_fight and targeting).
+    std::vector<coop::protocol::Vec3> OurFights(std::uint64_t now_us) const;
     // Native boss sync: each copy's latest owner's boss verbs, by the
     // copy's address (coop_boss_native.h puts them into the game).
     std::vector<std::pair<std::uint64_t, coop::protocol::BossBsa>> BossVerbsIn() const;

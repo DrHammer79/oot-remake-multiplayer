@@ -96,6 +96,40 @@ TEST_CASE("mod world: the host's settings name and the room list's tag (one home
 
 namespace {
 using namespace coop::protocol;
+TEST_CASE("enemy gate: join_check takes only the host's two hashes, after the seeds") {
+  ModEntry abc{"randomizer-abc", "", {}};
+  abc.hash[0] = 5;
+  const ModList seeded{1, {abc}};
+  const ModList base{1, {}};
+  EnemyFiles host;
+  host.built.fill(1);
+  host.extra.fill(2);
+  host.bits = EnemyFiles::kExtra;
+  EnemyFiles built = host, extra = host, bits = host;
+  built.built[31] = 9;
+  extra.extra[31] = 9;
+  bits.bits |= EnemyFiles::kEnhanced;
+  for (const bool seed : {false, true}) {
+    CAPTURE(seed);
+    const ModList& list = seed ? seeded : base;
+    const std::vector<ModEntry> mine = seed ? std::vector<ModEntry>{abc} : std::vector<ModEntry>{};
+    CHECK(join_check(&list, mine, std::nullopt, std::nullopt).gate == JoinGate::ok);
+    CHECK(join_check(&list, mine, host, host).gate == JoinGate::ok);
+    CHECK(join_check(&list, mine, host, bits).gate == JoinGate::ok);   // (the hashes decide)
+    for (const std::optional<EnemyFiles>& other :
+         {std::optional<EnemyFiles>(), std::optional(built), std::optional(extra)}) {
+      const JoinCheck c = join_check(&list, mine, host, other);
+      CHECK(c.gate == JoinGate::refuse);
+      CHECK(c.mismatch == WorldMismatch::enemies);
+      CHECK(c.seed.empty());
+      CHECK(join_check(&list, mine, other, host).mismatch == WorldMismatch::enemies);   // (the other way round)
+    }
+  }
+  // A seed that differs is said first, and a host not known yet is waited for.
+  CHECK(join_check(&seeded, {}, host, std::nullopt).mismatch == WorldMismatch::missing);
+  CHECK(join_check(nullptr, {}, host, std::nullopt).gate == JoinGate::wait);
+}
+
 // Seed gate (docs/seed-gate.md): the join check, the server's and the game's alike.
 TEST_CASE("seed gate: join_check lets in only the host's seeds exactly, and waits for the host's hash") {
   ModEntry abc{"randomizer-abc", "1", {}};
