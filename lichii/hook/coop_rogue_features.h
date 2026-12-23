@@ -34,6 +34,7 @@ struct Now {
     bool session = false;    // others may be here (false: nothing is sent or read)
     bool props = true;       // every game in the run knows the props (coop_rogue_run.h KnowsProps)
     std::uint8_t from = 0;   // a guest: the player whose trial_run we follow
+    std::vector<std::uint8_t> versions{};   // the trial_me versions of the other players in the run or on their way in
 };
 
 // One feature's line. Every call may be left out.
@@ -52,6 +53,8 @@ struct Feature {
     // An owner's value: guests only (the owner has its own state), 'player' the owner. An 'each' value: every other
     // player's, in every game.
     void (*on_value)(const Now&, std::uint8_t player, std::span<const std::uint8_t> body) = nullptr;
+    // Every game, solo too: each frame of the run, before the values are read, a wave's start and the values' packing.
+    void (*on_step)(const Now&) = nullptr;
     // Every game, solo too: once a wave, before the owner's value is packed. A joiner: at the wave it comes in.
     void (*on_wave_start)(const Now&) = nullptr;
     // Every game: the run is over for us (home, dropped, or the next one after Again); 'Now' is its last frame.

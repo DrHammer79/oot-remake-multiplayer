@@ -120,6 +120,9 @@ void Driver::Step(const Now& now, std::uint64_t wall, const Io& io) {
             }
         }
     }
+    for (const Feature& f : list_) {
+        if (f.on_step != nullptr) f.on_step(now);
+    }
     for (std::size_t i = 0; i < list_.size(); ++i) {
         if (list_[i].key.empty()) continue;
         if (list_[i].each) {
