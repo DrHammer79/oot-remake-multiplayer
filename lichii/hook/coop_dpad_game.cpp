@@ -4,7 +4,7 @@
 #include <mutex>
 #include <string>
 
-#include "common/logging/log.h"
+#include "common/logging.h"
 #include "coop/host/game_flags.hpp"
 
 namespace CoopDpad {
@@ -116,6 +116,13 @@ std::optional<Seen> See() {
     Shared& s = TheShared();
     std::lock_guard lock(s.mu);
     return s.seen;
+}
+
+std::optional<Now> SeeNow() {
+    Shared& s = TheShared();
+    std::lock_guard lock(s.mu);
+    if (!s.seen) return std::nullopt;
+    return Now{s.choices, s.play && s.pad.with_l(), *s.seen};
 }
 
 }  // namespace CoopDpad

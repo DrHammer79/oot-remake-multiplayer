@@ -589,7 +589,7 @@ private:
         kName, kLook, kPlayers, kVoice, kMic, kVoiceMode, kChatKey, kController, kKeyboard, kMapPlayers, kMapNames,
         kNameTags,   // (player-markers-toggle-0144)
         kAimStick, kAimStick2, kAimStick3, kAimStick4,   // (design-n64-aim-stick-0152: one per seat, in seat order)
-        kOpenDpad, kDpadAge, kDpadLayer, kDpadUp, kDpadDown, kDpadLeft, kDpadRight,   // (the D-pad page; directions in order)
+        kControlsPage, kOpenDpad, kDpadAge, kDpadLayer, kDpadUp, kDpadDown, kDpadLeft, kDpadRight,   // (the D-pad page; directions in order)
         kModel, kModelRestart, kOthersModels,   // (design-custom-models-0145 phase 2)
         kSameNetwork, kGameKind,
         kOpenCustomize, kNgPlus, kSaveSet,
@@ -740,6 +740,7 @@ private:
     bool rando_shortcut_ = false;   // SetRandoShortcut
     bool local_seat_ = false;   // SetLocalSeat
     std::array<bool, CoopAimStick::kSeats> aim_seats_{};   // SetAimSeats
+    int controls_page_ = 0;   // Settings > Controls with more rows than a page holds: 0 or 1
     std::optional<std::size_t> dpad_seen_;   // SetDpadSeen
     std::uint64_t dpad_owned_ = CoopDpadSlots::kAllItems;
     std::size_t dpad_age_ = CoopDpadSlots::kChild, dpad_layer_ = CoopDpadSlots::kPlain;   // what the page shows

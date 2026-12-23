@@ -33,4 +33,12 @@ struct Seen {
 };
 std::optional<Seen> See();
 
+// For the HUD's D-pad: the choices and whether L is held for the second layer.
+struct Now {
+    CoopDpadSlots::Choices choices;
+    bool with_l = false;
+    Seen seen;
+};
+std::optional<Now> SeeNow();
+
 }  // namespace CoopDpad

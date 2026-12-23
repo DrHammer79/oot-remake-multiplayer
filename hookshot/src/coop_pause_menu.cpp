@@ -1649,10 +1649,7 @@ std::vector<Menu::Line> Menu::Lines() const {
                        "This switch stays in the F1 menu to turn it back."});
         std::erase_if(out, [this](const Line& l) { return SettingsGroup(l.act) != page_; });
         if (page_ == Page::kSetControls) {
-            // (7 rows at most: with three extra local players' aim rows below, the read-only Commands list yields)
-            if (std::count(aim_seats_.begin() + 1, aim_seats_.end(), true) < 3) {
-                out.push_back({PageRow("Commands", ChatKeyWords(options_.chat_key)), Act::kOpenCommands, kCommandsHelp});
-            }
+            out.push_back({PageRow("Commands", ChatKeyWords(options_.chat_key)), Act::kOpenCommands, kCommandsHelp});
             out.push_back({PageRow("D-pad", options_.dpad == CoopDpadSlots::Choices{} ? "Standard" : "Custom"), Act::kOpenDpad,
                            "Choose what each D-pad direction does, as a child and as an adult, and four more with L held."});
             // design-n64-aim-stick-0152: this player's own setting (never sent); counts at once. Last, so the presses to
@@ -1672,6 +1669,16 @@ std::vector<Menu::Line> Menu::Lines() const {
                                "Aim with the left stick, for this player's controller: On or Inverted (up and down "
                                "swapped) while the slingshot, bow, boomerang, hookshot or longshot is out."});
             }
+            // 7 rows at most: past that (three extra local players) two pages, the aim rows on the second, the Page row
+            // first (as the Heroes vs Villains values).
+            if (out.size() > 7) {
+                std::erase_if(out, [this](const Line& l) {
+                    const bool aim = l.act >= Act::kAimStick && l.act <= Act::kAimStick4;
+                    return aim != (controls_page_ == 1);
+                });
+                out.insert(out.begin(), {Choice("Page", std::to_string(controls_page_ + 1) + "/2"), Act::kControlsPage,
+                                         "Left and Right (or A) turn the page of Controls."});
+            }
         }
         break;
     case Page::kDpad: {
@@ -1685,8 +1692,11 @@ std::vector<Menu::Line> Menu::Lines() const {
         for (std::size_t d = 0; d < ds::kDirCount; ++d) {
             out.push_back({Choice(kNames[d], std::string(ds::Words(options_.dpad.at[dpad_age_][dpad_layer_][d]))),
                            static_cast<Act>(static_cast<int>(Act::kDpadUp) + static_cast<int>(d)),
-                           "An action, or an item you have: it goes on ZR and is used at once. Navi always keeps one "
-                           "direction without L."});
+                           d == ds::kRight
+                               ? "An action, or an item you have: it goes on ZR and is used at once. The game's D-pad "
+                                 "picture has room for Navi only here: anything else shows none."
+                               : "An action, or an item you have: it goes on ZR and is used at once. Navi always keeps "
+                                 "one direction without L."});
         }
         break;
     }
@@ -3174,7 +3184,7 @@ void Menu::Decide(Act act) {
         break;
     case Act::kOpenSetYou: Go(Page::kSetYou); break;
     case Act::kOpenSetVoice: Go(Page::kSetVoice); break;
-    case Act::kOpenSetControls: Go(Page::kSetControls); break;
+    case Act::kOpenSetControls: controls_page_ = 0; Go(Page::kSetControls); break;
     case Act::kOpenDpad:
         if (dpad_seen_) dpad_age_ = *dpad_seen_;
         dpad_layer_ = CoopDpadSlots::kPlain;
@@ -3492,7 +3502,7 @@ void Menu::Decide(Act act) {
     case Act::kController:
     case Act::kKeyboard:
     case Act::kAimStick: case Act::kAimStick2: case Act::kAimStick3: case Act::kAimStick4:
-    case Act::kDpadAge: case Act::kDpadLayer:
+    case Act::kControlsPage: case Act::kDpadAge: case Act::kDpadLayer:
     case Act::kDpadUp: case Act::kDpadDown: case Act::kDpadLeft: case Act::kDpadRight:
     case Act::kNgPlus:
     case Act::kSaveSet:
@@ -3762,6 +3772,7 @@ void Menu::Change(Act act, int step) {
         request_ = Request{Request::Kind::kSave, {}};
         break;
     }
+    case Act::kControlsPage: controls_page_ = 1 - controls_page_; break;
     case Act::kDpadAge: dpad_age_ = 1 - dpad_age_; break;       // (what the page shows: nothing to save)
     case Act::kDpadLayer: dpad_layer_ = 1 - dpad_layer_; break;
     case Act::kDpadUp: case Act::kDpadDown: case Act::kDpadLeft: case Act::kDpadRight: {

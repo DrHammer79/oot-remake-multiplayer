@@ -252,6 +252,9 @@ public:
         return out;
     }
 
+    // L is held and is the second layer's.
+    bool with_l() const { return (hidden_ & kL) != 0; }
+
 private:
     void Begin(const Slot& slot, std::size_t dir, const In& in) {
         if (slot.kind == Kind::nothing) return;

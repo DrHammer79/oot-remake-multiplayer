@@ -387,6 +387,14 @@ void SearchStatus(void* ctx, const HosCoopApi* api, const Menu& menu) {
 }
 }  // namespace
 
+std::uint64_t StatusLayout() {
+    const auto menu = MenuState();
+    const std::uint64_t screen = g_status_screen.load();
+    if (!menu || screen == 0 || !menu->Runs(screen)) return 0;
+    const std::uint64_t layout = g_status_layout;
+    return layout != 0 && Read64(screen + kScreenLayout) == layout ? layout : 0;
+}
+
 std::optional<double> GameHudBottom() {
     static std::mutex mutex;
     static CoopHudLayout::Hold hold;
