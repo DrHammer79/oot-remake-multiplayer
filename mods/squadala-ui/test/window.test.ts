@@ -2,7 +2,7 @@
 // squadala_ui_mod.py puts it there). game.ipc puts a fake module at the window's endpoint that speaks the module's side
 // of "squadala-ui" v1 (hookshot/src/coop_ui_ipc_codec.h): hello_r, a page, input_r, want.
 import type { FakeGame, Tests } from "longshot/testing";
-import { DIM_OPACITY, Frames, GOLD, fieldHint, fieldText, frame, tintLook } from "../src/proto.ts";
+import { DIM_OPACITY, Frames, GOLD, fieldHint, fieldText, frame, tintLook, windowTop } from "../src/proto.ts";
 import { SET_MAX, handle } from "../src/mods.ts";
 import type { Host, HostRow } from "../src/mods.ts";
 
@@ -151,7 +151,7 @@ export default {
     fake.send({ ...long, rev: 5 });
     await game.frames(6);
     const pic = game.ui.layout(game.ui.find({ kind: "Canvas" }));
-    assert.ok(Math.abs(pic.height - 320) < 1 && pic.y + pic.height <= screenH, `the picture whole on a long page: ${JSON.stringify(pic)}`);
+    assert.ok(Math.abs(pic.height - 240) < 1 && pic.y + pic.height <= screenH, `the picture whole on a long page: ${JSON.stringify(pic)}`);
   },
 
   // party-hud-readable: the hearts showed through the rows, the rows ran past the window's right edge, and
@@ -175,6 +175,39 @@ export default {
     assert.equal(game.ui.layout(game.ui.find("Auto-rejoin")).height, one, "Auto-rejoin on one line");
     const ground = game.ui.look(window).background;
     assert.ok(ground[3] > 0.9, `the window's ground, nearly solid: ${JSON.stringify(ground)}`);
+  },
+
+  // hud-fit: the window's top edge cut the game's icon row in half, and the chosen row's frame had no right side
+  "the window starts under the game's icon row and stays on the screen, and a row's frame has room on every side": async (game, assert) => {
+    // (the row ends at 0.262 of the game's 16:9 picture's height)
+    for (const [width, height] of [[960, 600], [944, 561], [1920, 1080], [3440, 1440]]) {
+      const scale = Math.min(width / 1920, height / 1080);
+      const picture = Math.min(height, (width * 9) / 16);
+      const gap = windowTop({ width, height, scale }) * scale - ((height - picture) / 2 + picture * 0.262);
+      assert.ok(gap > 0 && gap < 0.02 * picture, `${width}x${height}: ${gap} px under the row`);
+    }
+    const fake = await connected(game);
+    await opened(game, fake);
+    const place = () => game.ui.layout(game.ui.find({ kind: "Window" }));
+    const short = place();
+    assert.ok(short.x === 24 && Math.abs(short.y - windowTop(null)) < 1, `under the row: ${JSON.stringify(short)}`);
+    const rows = Array.from({ length: 36 }, (_, i) => ({ name: `Setting ${i}`, value: "Off", kind: 1, on: 0, left: 1, right: 1, fixed: 0 }));
+    fake.send({ ...PAGE, rev: 2, rows, help: "A help text. ".repeat(20) });
+    await game.frames(6);
+    const long = place();
+    assert.ok(long.y === short.y && long.y + long.height <= 1080, `a long page: the same top, on the screen: ${JSON.stringify(long)}`);
+    fake.send({ ...PAGE, rev: 3 });
+    await game.frames(6);
+    const box = game.ui.layout(game.ui.find({ kind: "Scroll" }));
+    const row = game.ui.layout(game.ui.find({ kind: "Pressable", label: "Host a game" }));
+    assert.ok(row.x - box.x >= 4 && box.x + box.width - row.x - row.width >= 4 && row.y - box.y >= 4,
+      `room for the frame: row ${JSON.stringify(row)} in ${JSON.stringify(box)}`);
+    // (the player's own place for it is kept when a page is drawn again)
+    game.ui.move(theWindow(game)!, 100, 20);
+    await game.frames(2);
+    fake.send({ ...PAGE, rev: 4, selected: 1 });
+    await game.frames(4);
+    assert.ok(Math.abs(theWindow(game)!.x - 124) < 1, `dragged: it stays there: ${JSON.stringify(theWindow(game))}`);
   },
 
   "the title is said once, and the rows stand in columns: texts, controls and values under each other, none cut": async (game, assert) => {
@@ -419,7 +452,7 @@ export default {
     assert.equal(paths.length, 2, JSON.stringify(paths));
     assert.ok(paths[0].fill != null && paths[0].stroke == null, `the first filled: ${JSON.stringify(paths[0])}`);
     assert.ok(paths[1].stroke != null && paths[1].fill == null, `the second an outline: ${JSON.stringify(paths[1])}`);
-    assert.deepEqual(paths[0].points![2], [320, 320], "the unit square is the 320 px picture");
+    assert.deepEqual(paths[0].points![2], [240, 240], "the unit square is the 240 px picture");
   },
 
   "a live picture draws no square, and the window tells the module the game's picture right of it": async (game, assert) => {

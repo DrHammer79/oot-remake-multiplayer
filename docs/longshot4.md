@@ -206,7 +206,8 @@ is limited to the current user, refuses remote clients, and nothing leaves the P
 
 ### UI 2: the window and the rows
 
-**2.1** A window docked at the left edge, opened by the title and pause entries or the **F5** keybind ("Open
+**2.1** A window at the left edge, its top just under the game's icon row (ocarina, D-pad, Navi) on every screen shape
+(`windowTop`); a long page scrolls in the room below it. Opened by the title and pause entries or the **F5** keybind ("Open
 Squadala"). Insert opens only Longshot's menu. A choice row is a three-option choice so a pad's Left and Right work; the
 module owns the selection and the page wins over the window's focus. A Longshot window draws only its title bar, so ours
 sets the menu theme's box colour (`$surface`, nearly solid) as its ground: the hearts and menus behind it do not show

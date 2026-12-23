@@ -27,10 +27,10 @@ import type { Mounted, UiNode } from "longshot/ui";
 import { Choice, Column, Row as KitRow, Tabs, TextInput } from "longshot/ui/kit";
 import {
   CAPS, CHOICE, DIM_OPACITY, Frames, HEADING, NOTE, TOGGLE, VERSION, choiceStep, endpoints, frame, liveRect, rgba,
-  fieldHint, fieldText, shapePoints, tintLook,
+  fieldHint, fieldText, shapePoints, tintLook, windowTop,
 } from "./proto.ts";
 import { handle } from "./mods.ts";
-import type { FromModule, InputEv, Page, Picture, Row } from "./proto.ts";
+import type { FromModule, InputEv, Page, Picture, Row, Screen } from "./proto.ts";
 
 const MOD_VERSION = "0.1.0";
 const RETRY_SECONDS = 2;
@@ -41,12 +41,11 @@ const RETRY_SECONDS = 2;
 // first start: ROM load, shader builds) never count: longshot/time is wall time and runs while loading.
 const NO_MODULE_ROUNDS = 10;
 const NO_MODULE_NOTE = "Co-op is not running in this game. Start it with the Squadala kit.";
-const PICTURE_SIZE = 320;   // (virtual px: the flat picture's square over the help card)
+const PICTURE_SIZE = 240;   // (virtual px: the flat picture's square over the help card; larger, it left a long page one row)
 // fix-owner-rando-menu-cut-off-0152: a page taller than the screen ran off its bottom (the randomizer's settings: the
-// rows below Shops never showed, nothing scrolled to them). A docked window is as tall as its body and the engine only
-// clamps its top to the screen (crates/ui core.rs: a Window docked at the start edge, 24 px in), so the body is held
-// to the screen's height less the window's edge room and its title bar (crates/ui layout.rs TITLE_BAR),
-// and the page's rows scroll in what is left (PageView), the selected row kept in view.
+// rows below Shops never showed, nothing scrolled to them). A window is as tall as its body, so the body is held to the
+// screen's height less the window's top (windowTop), its edge room below and its title bar (crates/ui layout.rs
+// TITLE_BAR), and the page's rows scroll in what is left (PageView), the selected row kept in view.
 const EDGE = 24;
 const TITLE_BAR = 54;
 const LONG_VALUE = 24;      // (characters: a choice's value longer than this is drawn in the small text, to be read whole)
@@ -60,7 +59,8 @@ const s = styles({
   body: { flexDirection: "column", gap: 12, padding: 16, size: { width: 720 } },
   // (the tabs and the page shrink into the body's room; only the rows' Scroll gives way, never the help or prompts)
   fill: { flexDirection: "column", flexShrink: 1, minSize: { height: 0 } },
-  rows: { flexDirection: "column", gap: 4, flexShrink: 1, minSize: { height: 0 } },
+  // (4 px all round inside the Scroll, taken back outside it: it cut the right side off the chosen row's gold frame)
+  rows: { flexDirection: "column", gap: 4, flexShrink: 1, minSize: { height: 0 }, padding: 4, margin: -4 },
   keep: { flexShrink: 0 },
   // (every row as high as the kit's controls, its text 8 px in from either side, headings and notes too)
   row: { flexDirection: "row", alignItems: "center", justifyContent: "spaceBetween", gap: 16,
@@ -267,10 +267,10 @@ let bodyWidth = 0;    // (the window's body, virtual px, as laid out)
 let roomSeen = 0;     // (the body's room the window was last drawn with: bodyRoom())
 
 /** The body's room on this screen, virtual px: the screen's height (1080, more on a picture narrower than 16:9) less
- *  the docked window's edge room above and below and its title bar */
-export function bodyRoom(sc: { width: number; height: number; scale: number } | null): number {
+ *  the window's top, its edge room below and its title bar */
+export function bodyRoom(sc: Screen | null): number {
   const h = sc && sc.height > 0 && sc.scale > 0 ? sc.height / sc.scale : 1080;
-  return Math.max(ROOM_LEAST, Math.floor(h - 2 * EDGE - TITLE_BAR));
+  return Math.max(ROOM_LEAST, Math.floor(h - windowTop(sc) - EDGE - TITLE_BAR));
 }
 let rectSent = "";    // (the last `rect`, to send only a change)
 
@@ -346,7 +346,7 @@ function render(): void {
 function Squadala(_: { v: number }): UiNode {
   return (
     // (no title: Longshot writes the mod's name, and a title of its own after it, "Squadala: Squadala")
-    <Window dock="start" closeOn="open" onClose={onClosed} style={s.window}>
+    <Window x={EDGE} y={windowTop(screen())} closeOn="open" onClose={onClosed} style={s.window}>
       <Column style={[s.body, { maxSize: { height: (roomSeen = bodyRoom(screen())) } }]} onLayout={(size) => {
         if (size.width !== bodyWidth) {
           bodyWidth = size.width;
