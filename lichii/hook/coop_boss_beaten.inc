@@ -37,8 +37,8 @@ constexpr BeatenBool kBools3[] = {
 // Volvagia: SageOfFire below GoToWarpPoint: NotReady, Ready, StopDaruniaJr, TalkDaruniaJr, MoveStatue, EnterCrater, MeetSheik, EnterTemple, MeetDarunia, GetBossKey, MeetBoss, DefeatBoss
 constexpr std::uint32_t kBelow4[] = {0x57b849f0u, 0x17bfaa46u, 0xa4c817b4u, 0x570698a8u, 0xb489ca02u, 0x76464840u, 0xd29ec1c0u, 0x2a0e89c3u, 0x961c1579u, 0x0f0f0d43u, 0xebe0b5b7u, 0x576277fau};
 constexpr BeatenBool kBools4[] = {
-    {0x0d94327fu, true, "FireTemple_BossGroundChange"},
     {0xe8a30d2au, true, "Volvagia_TemporaryDelete"},
+    {0x0d94327fu, true, "FireTemple_BossGroundChange"},
     {0xb0d64502u, false, "Enemy_DungeonBoss_Volvagia_BossAppear"},
     {0x19b706f1u, true, "HavePlayedEvent.SageOfFire_DefeatBoss"},
     {0xdfe6ba57u, true, "HavePlayedEvent.Dm_FireTemple_BossIn"},
