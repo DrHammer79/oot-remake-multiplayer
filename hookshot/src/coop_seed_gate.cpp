@@ -56,6 +56,17 @@ Offer Plan(const proto::JoinWorld& world, const std::vector<proto::ModEntry>& mi
     const std::string host = o.host_name;
     const bool other_kit = !world.host_release.empty() && !own_release.empty() && world.host_release != own_release;
 
+    // The seeds are the host's (or neither has one), the enemy files are not. Nothing here builds them yet.
+    if (world.mismatch == proto::WorldMismatch::enemies) {
+        o.action = Action::kEnemiesDiffer;
+        o.title = host + " plays with other enemy files";
+        o.lines = {"Your enemy files differ from the host's.", "Update to the host's Squadala version,",
+                   world.host_release.empty() ? std::string("then join again.")
+                                              : FitLine("(" + world.host_release, kLineBytes - 19) + "), then join again.",
+                   ""};
+        return o;
+    }
+
     // The host plays the base game: this game turns its randomizer and its seeds off.
     if (world.host_seeds.empty()) {
         o.action = Action::kTurnOff;
@@ -130,6 +141,32 @@ Offer Plan(const proto::JoinWorld& world, const std::vector<proto::ModEntry>& mi
     o.yes = "Yes";
     hand_lines(o.lines);
     return o;
+}
+
+std::string EnemyDiff(const std::optional<proto::EnemyFiles>& host, const std::optional<proto::EnemyFiles>& mine) {
+    const auto hex = [](const proto::EnemyFiles::Digest& d) {
+        static constexpr char kHex[] = "0123456789abcdef";
+        std::string out;
+        for (std::size_t i = 0; i < 8; ++i) out += {kHex[d[i] >> 4], kHex[d[i] & 15]};
+        return out;
+    };
+    const auto say = [&hex](const std::optional<proto::EnemyFiles>& e) {
+        if (!e) return std::string("none");
+        return "built " + hex(e->built) + ", extra " +
+               ((e->bits & proto::EnemyFiles::kExtra) != 0 ? hex(e->extra) : std::string("none")) +
+               ((e->bits & proto::EnemyFiles::kCustom) != 0 ? ", custom" : "") +
+               ((e->bits & proto::EnemyFiles::kEnhanced) != 0 ? ", enhanced" : "");
+    };
+    std::string differs = "nothing differs";
+    if (host.has_value() != mine.has_value()) {
+        differs = host ? "this game has none" : "the host has none";
+    } else if (host && mine) {
+        const bool built = host->built != mine->built, extra = host->extra != mine->extra;
+        if (built && extra) differs = "both hashes differ";
+        else if (built) differs = "the built files differ";
+        else if (extra) differs = "the extra folder differs";
+    }
+    return "the host's: " + say(host) + "; this game's: " + say(mine) + "; " + differs;
 }
 
 std::string FitLine(const std::string& text, std::size_t n) {

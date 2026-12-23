@@ -28,7 +28,7 @@ std::string File(const std::string& more, const std::string& extra = "-") {
 }
 // The set for one test, none after it.
 struct Playing {
-    explicit Playing(const std::string& more) { set::Put(set::Parse(File(more))); }
+    explicit Playing(const std::string& more, const std::string& extra = "-") { set::Put(set::Parse(File(more, extra))); }
     ~Playing() { set::Put(std::nullopt); }
 };
 Verdict By(const char* shot, const char* shooter, Owner owner) {
@@ -52,6 +52,22 @@ TEST_CASE("enemy set: the kit's list") {
     CHECK(set::Parse(File(""))->bits == 0);
     // The extra bit is what the extra line says, in any order.
     CHECK(set::Parse("coop-enemies 1\nbits 6\nbuilt " + kBuilt + "\nextra -\n")->bits == set::bits::enhanced);
+}
+
+TEST_CASE("enemy set: what HELLO says of it") {
+    set::Put(std::nullopt);
+    CHECK_FALSE(set::ForHello());
+    {
+        const Playing on("", kExtra);
+        const auto files = set::ForHello();
+        REQUIRE(files);
+        CHECK(files->built == set::Now()->built);
+        CHECK(files->extra == set::Now()->extra);
+        CHECK(files->extra[1] == 0x23);
+        CHECK(files->bits == set::Now()->bits);
+        CHECK((files->bits & coop::protocol::EnemyFiles::kExtra) != 0);
+    }
+    CHECK_FALSE(set::ForHello());
 }
 
 TEST_CASE("enemy set: a file it cannot use is no set") {

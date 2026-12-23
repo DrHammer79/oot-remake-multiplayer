@@ -709,6 +709,53 @@ TEST_CASE("pause tab: a guest sees the friend's game and Leave, a blocked way in
     CHECK_FALSE(Has(m, "Copy invite code"));
 }
 
+TEST_CASE("pause tab: a guest in the friend's save: Leave says it goes to the title, any other end leaves a Title screen row") {
+    Menu m;
+    m.Show(CoopTitleMenu::Options{});
+    Session s = Joined();
+    s.leave_to_title = s.title_row = true;
+    s.lines.clear();   // (they stand in for the rows' help on Your game)
+    m.SetSession(s);
+    CHECK_FALSE(Has(m, "Title screen"));   // (in the game: Leave is the way)
+    m.Open(Page::kYourGame);
+    SelectRow(m, "Leave the game");
+    CHECK(m.view().help == CoopPauseMenu::kLeaveToTitleHelp);
+    m.Press(Input::kDecide);
+    CHECK(Has(m, "Back to the title and your own saves."));   // (seen with the cursor still on No)
+    m.Press(Input::kDown);
+    CHECK(Selected(m) == "Yes");
+    CHECK(m.view().help == CoopPauseMenu::kLeaveToTitleHelp);
+    m.Press(Input::kBack);
+    // the host ended it, turned away, the link lost: the row, never under the cursor by itself
+    Session over;
+    over.title_row = true;
+    m.Open(Page::kMain);
+    m.SetSession(over);
+    CHECK(Names(m) == std::vector<std::string>{"Host a game", "Join a game", "Title screen", "Local co-op", "Customize Link",
+                                               "Settings"});
+    CHECK(Selected(m) != "Title screen");
+    SelectRow(m, "Title screen");
+    CHECK(m.view().help == CoopPauseMenu::kTitleRowHelp);
+    m.Press(Input::kDecide);
+    const auto r = m.TakeRequest();
+    REQUIRE(r.has_value());
+    CHECK(r->kind == Request::Kind::kToTitle);
+    // on the title, on the player's own save, a host and a race guest: as before
+    m.SetTitle(true);
+    CHECK_FALSE(Has(m, "Title screen"));
+    m.SetTitle(false);
+    m.SetSession(Session{});
+    CHECK_FALSE(Has(m, "Title screen"));
+    s = Joined();
+    s.lines.clear();
+    m.SetSession(s);
+    m.Open(Page::kYourGame);
+    SelectRow(m, "Leave the game");
+    CHECK(m.view().help == "Leaves your friend's game (asks first).");
+    m.Press(Input::kDecide);
+    CHECK(Has(m, "Your friend's game goes on without you."));
+}
+
 TEST_CASE("pause tab: co-op that came with the game's start: Your game works as a guest's, Host and Join say why not") {
     Menu m;
     m.Show(CoopTitleMenu::Options{});
@@ -5636,8 +5683,19 @@ TEST_CASE("pause tab: no row of a question, of local co-op or of a session's sta
     };
     Session moved = Joined();
     moved.host_now = true;
+    Session walks = Joined();   // (its Leave goes to the title: other words)
+    walks.leave_to_title = walks.title_row = true;
+    Session over;   // (out of the game, still in the friend's save: the Title screen row)
+    over.title_row = true;
+    Menu first;
+    first.Show(CoopTitleMenu::Options{});
+    first.SetSession(over);
+    REQUIRE(Has(first, "Title screen"));
+    NothingCut(first, "first page, Title screen row", false);
+    CHECK(MostRows(first) <= kSheetRows);
     for (const bool title : {false, true}) {
         ask(Hosting(4), "Stop hosting", title);
+        ask(walks, "Leave the game", title);
         ask(Joined(), "Leave the game", title);
         ask(moved, "Leave the game", title);
         Session s;
