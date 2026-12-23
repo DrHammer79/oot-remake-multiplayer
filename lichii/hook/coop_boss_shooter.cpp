@@ -292,6 +292,8 @@ Bodies FitBodies(const std::vector<Body>& bodies) {
 
 void IndexMap::Took(std::uint32_t key, std::int32_t owner_index, std::int32_t local_index) {
     if (owner_index >= 0 && local_index >= 0) {
+        // Our record is this owner's record from now on: an older one it was made for ended unsaid (row 2297).
+        std::erase_if(map_, [&](const auto& kv) { return kv.first.first == key && kv.second == local_index; });
         map_[{key, owner_index}] = local_index;
     }
 }

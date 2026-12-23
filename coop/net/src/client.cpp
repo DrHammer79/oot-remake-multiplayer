@@ -1167,6 +1167,10 @@ void Client::on_connected_message(proto::Message message, std::uint8_t channel) 
     lanes_.off(lane_of(proto::type_of(message)));
     return;
   }
+  if (own_file_ && proto::own_file_private(message)) {  // (after the ring count: it came, so it is no loss)
+    ++own_file_dropped_;
+    return;
+  }
   if (const auto* pong = std::get_if<proto::Pong>(&message)) {
     // Only an echo of a PING sent on this connection counts.
     const std::uint64_t now = now_us();
@@ -1630,6 +1634,10 @@ bool Client::answer_challenge(const proto::JoinChallenge& challenge,
 bool Client::send_raw(const proto::Message& message, std::uint8_t channel) {
   if (race_ && proto::race_private(message)) {  // race mode: kept in our game, done as far as the caller goes
     ++race_dropped_;
+    return true;
+  }
+  if (own_file_ && proto::own_file_private(message)) {  // the player's own file: the same
+    ++own_file_dropped_;
     return true;
   }
   std::vector<std::uint8_t> bytes;

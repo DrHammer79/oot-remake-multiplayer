@@ -9,7 +9,7 @@
 // (OnState, OffState) the room graph reads through its own timer (HoldGeneralTimerSwitch), delay or gates, with no
 // event and no saved flag. Dodongo's Cavern's moving ground and shortcut floor (Obj_StepSwitch_A_01 OnState through a
 // timer), its fire walls and shutters, the Forest Temple's lamp, air wall and torch, the GTG and Water Temple's
-// shutters and fountain: 12 plugs (CoopRoomObjects::SwitchPlugs, generated from the room graphs). g3-objects: 4 more
+// shutters: 10 plugs (CoopRoomObjects::SwitchPlugs, generated from the room graphs). g3-objects: 4 more
 // whose plug also raises an event asker (Jabu-Jabu room 1's shutters, the Deku Tree room D lifts, GTG room 5's chest,
 // Spirit room 19's mirror), held only once their guard flags are on in our game (Seen::armed): the result, no replay.
 //
