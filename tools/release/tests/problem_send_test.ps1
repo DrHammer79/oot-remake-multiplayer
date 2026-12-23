@@ -547,11 +547,12 @@ $evMiss = @(@($script:DevLostGpuFirst) + @($script:DevLostGpuLast) | Where-Objec
 Check ($evMiss.Count -eq 0 -and $evGpu.Count -le $script:DevLostGpuMax) "evidence: every device-lost line is kept (missing: $($evMiss -join ', '))"
 Check (@('vk: device lost: heaps:', 'vk: device lost: give-backs:', 'vk: device lost: sparse:' | Where-Object { $script:DevLostGpuLast -notcontains $_ }).Count -eq 0) 'evidence: the heaps, give-backs and sparse lines are among them'
 # (fix-devlost-w5700-record-r3-0153, row 2262: the mesh fallback's refused growth, with a later 'vk: fallback:' line, and its last cuts)
-$mfLog = New-Log 'longshot_log.7.txt' '77777777777777777777777777777777' (@('[hos host] vulkan: GPU: Test 5700',
+$mfLog = New-Log 'longshot_log.41.txt' '77777777777777777777777777777777' (@('[hos host] vulkan: GPU: Test 5700',
     '[hos GameMain] vk: fallback: the mesh records area grows from 32 MB to 64 MB for a recording thread',
-    '[hos GameMain] vk: fallback: the mesh records area stays 64 MB, not 128 MB: 3197 MB in use, 2877 MB allowed',
     '[hos GameMain] vk: mesh fallback cuts so far (600 frames): 1 mesh workgroups',
     '[hos GameMain] vk: mesh fallback cuts so far (1200 frames): 2 mesh workgroups',
+    # (the renderer's own words: they name the cuts line, which must not take its place)
+    '[hos GameMain] vk: fallback: the mesh records area stays 64 MB, not 128 MB: 3197 MB of the GPU''s memory in use, 2877 MB allowed; what does not fit is cut, and counted (vk: mesh fallback cuts); asked again in 600 frames',
     '[hos GameMain] vk: fallback: 0000000000000001''s descriptors built again after a dispatch') + @(1..70 | ForEach-Object { "[hos host] line $_" }) +
     @('[hos Presentation Thread] error: VK_ERROR_DEVICE_LOST (VkResult -4)'))
 $mfGpu = (Get-ProblemDevLostLines $evRec @($mfLog)).Gpu -join "`n"

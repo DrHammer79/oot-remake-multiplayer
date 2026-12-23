@@ -149,7 +149,8 @@ finds such a record in any local player's game folder and when such a record is 
 (`sparse:`); with the fault map on, a faulting address in a sparse mirror says whether its block had memory. Lines only. The exe only.
 **How far the fault map sees (v4).** `0098`: 256 unbinds were 4 seconds of one player's game, so the ring keeps 16384 (~1 MB,
 made only with the map on) and the count line says how far back it reaches. A second count line gives the live ranges by type,
-the unbinds no live range had and the binds inside a sparse mirror (what that driver reports at all). An address in no known
+the unbinds no live range had and the binds inside a sparse mirror (what that driver reports at all; a new mirror's first
+blocks are bound before the map knows it, so 0 means something only when the `sparse:` line says `regrown` above 0). An address in no known
 range names the nearest live range on either side, and the buffers shaders read by raw address have a tag of their own
 (`mesh args`, `mesh records`, `mesh payload`, `mesh census`, `recording arena`). Lines only. The exe only.
 **The chat box's mouse wheel (v4, fix-chat-scroll-0144).** `0063`: the open chat box (T) shows the game's scroll bar, but

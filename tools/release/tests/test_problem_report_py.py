@@ -1230,9 +1230,11 @@ class Kit(unittest.TestCase):
         log = self.log("longshot_log.7.txt", "7" * 32, [
             "[hos host] vulkan: GPU: Test 5700",
             "[hos GameMain] vk: fallback: the mesh records area grows from 32 MB to 64 MB for a recording thread",
-            "[hos GameMain] vk: fallback: the mesh records area stays 64 MB, not 128 MB: 3197 MB in use, 2877 MB allowed",
             "[hos GameMain] vk: mesh fallback cuts so far (600 frames): 1 mesh workgroups",
             "[hos GameMain] vk: mesh fallback cuts so far (1200 frames): 2 mesh workgroups",
+            # (the renderer's own words: they name the cuts line, which must not take its place)
+            "[hos GameMain] vk: fallback: the mesh records area stays 64 MB, not 128 MB: 3197 MB of the GPU's memory in use, "
+            "2877 MB allowed; what does not fit is cut, and counted (vk: mesh fallback cuts); asked again in 600 frames",
             "[hos GameMain] vk: fallback: 0000000000000001's descriptors built again after a dispatch"]
             + [f"[hos host] line {i}" for i in range(70)] + ["[hos Presentation Thread] error: VK_ERROR_DEVICE_LOST (VkResult -4)"])
         pend = self.game / "bug-reports" / "pending"
