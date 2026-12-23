@@ -79,6 +79,7 @@ Out Props::Step(const Walk& walk) {
         doomed_.clear();
         probe_ = {};
     }
+    if (walk.loaded) AfterLoad(walk, out);
     const bool ended = std::exchange(run_on_, walk.run.on) && !walk.run.on;
     if (ended) {
         list_.DeleteAll();  // the run ended: nothing of it stays
@@ -158,6 +159,7 @@ Out Props::Step(const Walk& walk) {
     WatchBreaks(walk, out);
 
     for (Gone g : walk.gone) {
+        if (walk.loaded) continue;  // (it went with the load: nobody broke it)
         if (doomed_.erase(g.address) != 0) {
             g.by = 0;  // our own delete near our Link is nobody's break (the sync cannot tell)
             g.broken = false;
@@ -184,6 +186,29 @@ Out Props::Step(const Walk& walk) {
         if (p.lit && p.address != 0) out.lit.push_back(p.address);
     }
     return out;
+}
+
+// fix-trial-props-host-reload-0152: the scene's name stayed, so List::Scene saw nothing, and the list went on with
+// addresses of actors long gone: whatever the game had put there since was read as a pot that fell out of the arena.
+void Props::AfterLoad(const Walk& walk, Out& out) {
+    const std::size_t went = list_.Loaded([&](const Prop& p) {
+        return walk.actors.contains(p.address) && walk.name && walk.name(p.address) == p.actor;
+    });
+    if (went == 0) return;
+    out.lines.push_back("rogue: prop: our game loaded " + walk.scene + " again: " + std::to_string(went) +
+                        " of ours went with it");
+    if (probe_.key != 0 && list_.Find(probe_.key) == nullptr) {  // (the one it was at begins again)
+        probe_.key = 0;
+        probe_.tries = 0;
+        probe_.deleting = false;
+    }
+    std::erase_if(tested_, [&](const Tested& t) { return list_.Find(t.key) == nullptr; });
+    if (list_.Find(pickup_key_) == nullptr) pickup_key_ = 0;
+    std::erase_if(doomed_, [&](std::uint64_t a) { return !walk.actors.contains(a); });
+    doom_standing_.clear();
+    chests_.clear();
+    breaks_.clear();
+    came_.clear();
 }
 
 bool Props::Busy() const {

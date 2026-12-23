@@ -3762,6 +3762,7 @@ public:
         }
         if (!scene || scene->empty()) {
             extras_loaded_ = true;  // no Link (the `loading` of our status): a load, in a session or not
+            rogue_props_loaded_ = true;
         }
         if (session == nullptr || !scene || scene->empty() || server_now_us == 0) {
             FightCountEnd(system, session == nullptr);
@@ -10073,6 +10074,7 @@ private:
         w.now_ms = now;
         w.session = session;
         w.self = session ? sync_.Self() : u8{0};
+        w.loaded = std::exchange(rogue_props_loaded_, false);
         w.held = CoopPauseWorld::g_run_world_held.load(std::memory_order_acquire);
         w.event = TheLocalEvent().load();
         w.run = CoopRogueDirector::Current();
@@ -12293,6 +12295,7 @@ private:
     // Difficulty: this scene visit's extra enemies (where from the game's placement data).
     CoopDifficulty::Extras extras_{CoopDifficulty::AreaOf, SpecialForExtras};
     bool extras_loaded_ = false;  // our game was without its Link since the last walk (Extras::Loaded)
+    bool rogue_props_loaded_ = false;  // the same for the run's props (CoopRoguePropGame::Walk::loaded)
     CoopDifficulty::Horde horde_;    // difficulty: the night horde we made beside our own rolls
     // Trial of Courage P0 (coop_rogue_spawn.h): only with LICHII_COOP_ROGUE_DEV=1; off, none of these is touched.
     const bool rogue_dev_ = CoopRogueEffectsGame::DevOn();

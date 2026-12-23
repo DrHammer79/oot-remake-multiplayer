@@ -17298,6 +17298,145 @@ TEST_CASE("design-trial-six-merge-0153: a Trial run's chest and pot reach the ot
   CHECK(h.session.stats().spawn_refused_actor == 2);
 }
 
+namespace {
+// The host (player 1) and two guests in the arena, the host's run on, a chest and a pot of theirs in every game.
+struct TrialPropHarness : Harness {
+  static ObjectId prop(std::uint64_t kind, std::uint64_t v) { return {ObjectKind::made, 1, (kind << 42) | v}; }
+  const ObjectId chest = prop(1, 1);
+  const ObjectId pot = prop(2, 2);
+  const std::string arena = "BarinadeStage";
+  TrialPropHarness() : Harness(quiet_config()) {
+    join(1, "Link");
+    join(2, "Zelda");
+    join(3, "Ruto");
+    for (ConnectionId id : {1u, 2u, 3u}) receive(id, present_in(arena, {}), kChannelOwnership);
+    receive(1, ModData{0, "coop", "trial_run", {1, 2, 3}}, kChannelSession);
+    receive(1, ObjectSpawn{0, chest, "Obj_TBox_A_02", 0, state_at(1, 1)}, kChannelOwnership);
+    receive(1, ObjectSpawn{0, pot, "Obj_Pot_A_01", 0, state_at(3, 1)}, kChannelOwnership);
+    for (ConnectionId id : {1u, 2u, 3u}) list(id);
+    clear();
+  }
+  void list(ConnectionId id) { receive(id, present_in(arena, {chest, pot}), kChannelOwnership); }
+  void carry(ConnectionId id) {
+    receive(id, flagged_present(arena, {pot}, object_presence::grabbed_here), kChannelOwnership);
+    run(500'000);  // (an ask nobody answers ends by itself)
+  }
+  void stand_at(ConnectionId id, float x) { receive(id, standing(arena, x), kChannelPlayerSamples); }
+};
+}  // namespace
+
+TEST_CASE("fix-trial-props-host-reload-0152: the host's arena loads again: their chest and pots go in every game") {
+  TrialPropHarness h;
+  SUBCASE("still the host's while their game loads, however long") {
+    h.receive(1, PlayerStatus{0, status::loading}, kChannelSession);
+    h.run(8 * kSecond);
+    CHECK(messages_to<HandoverAsk>(h, 1).empty());
+    CHECK(h.session.object_owner(h.chest) == owned(1, 0));
+    CHECK(h.session.object_owner(h.pot) == owned(1, 0));
+  }
+  SUBCASE("a pot a guest carries at that moment too") {
+    h.carry(2);
+    REQUIRE(h.session.object_owner(h.pot) == owned(2, 1));
+    h.receive(1, PlayerStatus{0, status::loading}, kChannelSession);
+    h.run(2 * kSecond);
+  }
+  h.receive(1, PlayerStatus{0, 0}, kChannelSession);
+  h.clear();
+  h.receive(1, present_in(h.arena, {}), kChannelOwnership);
+  CHECK(h.session.object_count() == 0);
+  CHECK(messages_to<ObjectRemove>(h, 2).size() == 2);
+  CHECK(messages_to<ObjectRemove>(h, 3).size() == 2);
+  // What the run makes anew stands alone.
+  const ObjectId again = TrialPropHarness::prop(1, 9);
+  h.receive(1, ObjectSpawn{0, again, "Obj_TBox_A_02", 0, state_at(1, 1)}, kChannelOwnership);
+  h.run(2 * kSecond);
+  CHECK(h.session.object_count() == 1);
+  CHECK(h.session.object_owner(again) == owned(1, 0));
+}
+
+TEST_CASE("fix-trial-props-host-reload-0152: a prop the host's game no longer lists is gone for all, whoever owned it") {
+  TrialPropHarness h;
+  h.carry(2);
+  REQUIRE(h.session.object_owner(h.pot) == owned(2, 1));
+  h.clear();
+  h.receive(1, present_in(h.arena, {}), kChannelOwnership);
+  h.run(2 * kSecond);
+  CHECK(h.session.object_count() == 0);
+  CHECK(messages_to<ObjectRemove>(h, 2).size() == 2);
+}
+
+TEST_CASE("fix-trial-props-host-reload-0152: a guest's load, place or hit takes no prop from the host") {
+  TrialPropHarness h;
+  SUBCASE("a guest's arena loads again: sent to them again, nothing removed") {
+    h.receive(2, PlayerStatus{0, status::loading}, kChannelSession);
+    h.run(kSecond);
+    h.receive(2, PlayerStatus{0, 0}, kChannelSession);
+    h.receive(2, present_in(h.arena, {}), kChannelOwnership);
+    CHECK(messages_to<ObjectSpawn>(h, 2).size() == 2);
+    CHECK(messages_to<ObjectRemove>(h, 3).empty());
+  }
+  SUBCASE("a guest far nearer to them") {
+    h.stand_at(1, 60);
+    h.stand_at(2, 3);
+    h.run(8 * kSecond);
+  }
+  SUBCASE("a guest's hit") {
+    h.stand_at(1, 60);
+    h.stand_at(2, 3);
+    h.receive(2, Damage{0, h.pot, 0, 1, 0, {}, {}}, kChannelOwnership);
+    h.run(kSecond);
+    CHECK(messages_to<Damage>(h, 1).size() == 1);  // theirs to break
+  }
+  CHECK(messages_to<HandoverAsk>(h, 1).empty());
+  CHECK(h.session.object_owner(h.chest) == owned(1, 0));
+  CHECK(h.session.object_owner(h.pot) == owned(1, 0));
+}
+
+TEST_CASE("fix-trial-props-host-reload-0152: a carried pot is its carrier's, and the host's again 3 s after") {
+  TrialPropHarness h;
+  h.carry(2);
+  CHECK(h.session.object_owner(h.pot) == owned(2, 1));
+  CHECK(h.session.object_owner(h.chest) == owned(1, 0));
+  h.run(6 * kSecond);
+  CHECK(messages_to<HandoverAsk>(h, 2).empty());  // still in their hands
+  SUBCASE("put down") {
+    h.list(2);
+    h.run(2 * kSecond);
+    CHECK(messages_to<HandoverAsk>(h, 2).empty());  // (thrown, it would break now)
+    h.run(3 * kSecond);
+    CHECK(h.session.object_owner(h.pot) == owned(1, 2));
+  }
+  SUBCASE("their arena loads again: the host has it, nobody else") {
+    h.receive(2, PlayerStatus{0, status::loading}, kChannelSession);
+    h.receive(2, PlayerStatus{0, 0}, kChannelSession);
+    h.receive(2, present_in(h.arena, {}), kChannelOwnership);
+    h.run(2 * kSecond);
+    CHECK(h.session.object_owner(h.pot) == owned(1, 2));
+  }
+}
+
+TEST_CASE("fix-trial-props-host-reload-0152: a host who leaves hands the props on, and the new host's load ends them") {
+  TrialPropHarness h;
+  h.stand_at(2, 60);
+  h.stand_at(3, 3);
+  h.session.disconnected(1, h.now);
+  h.collect();
+  CHECK(h.session.object_count() == 2);
+  h.receive(2, ModData{0, "coop", "trial_run", {1, 2, 3}}, kChannelSession);  // the new host goes on with the run
+  h.run(6 * kSecond);
+  REQUIRE(h.session.object_owner(h.chest));
+  CHECK(h.session.object_owner(h.chest)->first == 2);
+  CHECK(h.session.object_owner(h.pot)->first == 2);
+  h.receive(2, PlayerStatus{0, status::loading}, kChannelSession);
+  h.run(kSecond);
+  h.receive(2, PlayerStatus{0, 0}, kChannelSession);
+  h.clear();
+  h.receive(2, present_in(h.arena, {}), kChannelOwnership);
+  CHECK(h.session.object_count() == 0);
+  CHECK(messages_to<ObjectRemove>(h, 3).size() == 2);
+  CHECK(messages_to<ObjectSpawn>(h, 2).empty());  // not made here a second time
+}
+
 TEST_CASE("fix-spawn-grief-0144: a flood of made enemies is capped by rate and by live count") {
   GuardHarness h;
   std::uint64_t n = 0;
