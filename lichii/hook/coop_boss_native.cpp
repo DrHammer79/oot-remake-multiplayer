@@ -1967,6 +1967,7 @@ void Table::QueueMoveNow(Entry& e) {
     }
     if (entry != nullptr) {
         d.variant_kind = entry->kind;  // (row 222: the owner's places' kind)
+        d.variant_seq = entry->seq;    // (NoteVariation: the owner's "sent" line)
     }
     e.due.push_back(std::move(d));
 }
@@ -2862,6 +2863,7 @@ void Table::Resync(Entry& e, const BossBsa& state) {
             }
             if (entry != nullptr) {
                 d.variant_kind = entry->kind;  // (row 222: the owner's places' kind)
+                d.variant_seq = entry->seq;    // (NoteVariation: the owner's "sent" line)
             }
             e.due.push_back(std::move(d));
         }
@@ -3849,7 +3851,8 @@ void Table::Made(bool made, bool late_ran) {
             e->put_variant_places = e->due.front().variant_places;  // (row 222: and a named ask's places)
             e->put_variant_kind = e->due.front().variant_kind;      // (row 222: and the places' kind)
             if (e->put_variant) {
-                NoteVariation(*e, action->verb, *e->put_variant, e->due.front().change.seq,
+                NoteVariation(*e, action->verb, *e->put_variant,
+                              e->due.front().variant_seq.value_or(e->due.front().change.seq),
                               e->put_taken ? "put in" : "put in, not taken yet");
             }
             e->own_action_ran = false;
@@ -4146,6 +4149,8 @@ void Table::Reset() {
     dying_.clear();
     shot_ends_.clear();
     stream_notes_ = 0;
+    variation_notes_ = 0;  // feint-test-log-0153 (the same: the next session has its own lines)
+    named_moves_.clear();
     update_held_kinds_.clear();  // (said once per kind per session)
     asleep_kinds_.clear();       // build-enemy-copy-asleep-0145 (the same)
     lod_kinds_.clear();          // fix-enemy-verb233-cause-0153 (the same)
