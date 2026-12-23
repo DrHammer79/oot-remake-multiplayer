@@ -379,6 +379,15 @@ public:
     bool OutroRan(std::uint8_t boss) const { return boss < fights_.size() && fights_[boss].outro_ran; }
     // fix-gohma-intro-twice-0152: `boss` asks an Appear of its own (Gohma) that our game has not taken in this fight.
     bool AppearDue(std::uint8_t boss) const;
+    // fix-gohma-host-no-drop-scene-0152: her owner's game began her Appear and our copy did not ask it itself (our Link
+    // does not look up at her): the setting to ask through our copy's performer, so every player in the room sees it.
+    // none: not ours to play (not in her room, taken in this fight already, or she is past her wait: a late arrival).
+    // wait: an event runs here now; asked after it.
+    struct Owed {
+        enum class What : std::uint8_t { none, wait, ask } what = What::none;
+        std::string_view setting = {};
+    };
+    Owed AppearOwed(std::uint8_t boss, std::optional<bool> pre_battle, bool event_running) const;
     // design-unstuck-row-0143: the boss room of a fight in its intro or fight phase (ours or a partner's) whose room is
     // in that scene, or null. Present thread.
     const CoopBoss::Room* FightRoomIn(std::string_view scene) const;
