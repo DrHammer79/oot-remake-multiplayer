@@ -193,6 +193,7 @@ TEST_CASE("rogue prop list: caps, the bind, a refusal, leaving by itself and by 
     CHECK(l.TakeDeletes(70'100).empty());
     CHECK(l.TakeDeletes(70'000 + rp::List::kDeleteAgainMs).size() == 1);  // the game did not take it
     l.Keep({}, false, 73'000);
+    l.Keep({}, false, 73'100);
     const auto events = l.TakeEvents();
     REQUIRE(events.size() == 3);
     CHECK(events[1].what == Event::What::refused);
@@ -201,7 +202,13 @@ TEST_CASE("rogue prop list: caps, the bind, a refusal, leaving by itself and by 
     const auto pot = l.Make(Kind::pot, Mode::shared, rp::kPot, {}, 74'000);
     l.Bind({{pot, 0x20}});
     l.Keep({0x20}, false, 74'100);
-    l.Keep({}, false, 74'200);
+    l.Keep({}, false, 74'200);  // lifted: off the game's list for one walk
+    CHECK(l.TakeEvents().size() == 1);
+    l.Keep({0x20}, false, 74'300);
+    l.Keep({}, false, 74'400);
+    CHECK(l.Find(pot) != nullptr);
+    l.Keep({}, false, 74'500);
+    REQUIRE(l.Find(pot) == nullptr);
     CHECK(l.TakeEvents().back().what == Event::What::gone);
     CHECK_FALSE(l.Scene("A"));
     l.Make(Kind::pot, Mode::local, rp::kPot, {}, 0);
@@ -302,6 +309,58 @@ TEST_CASE("rogue prop: a new owner finds what stands and may delete it, and the 
     g.walk.run.on = false;
     g.Run(3);
     CHECK(g.actors.empty());
+}
+
+TEST_CASE("rogue prop: one handed to us goes with ours at the run's end, and when an older game comes in") {
+    for (const bool older : {false, true}) {
+        Game g;
+        g.walk.session = true;
+        g.walk.self = 2;
+        g.walk.run.on = true;
+        g.props.SetVersions({2});
+        g.actors[0x77] = std::string(rp::kPot);
+        g.actors[0x78] = std::string(rp::kPot);
+        g.walk.shared = {{0x77, Kind::pot, std::string(rp::kPot), 9, 1, 2, {5, 0, 5}},
+                         {0x78, Kind::pot, std::string(rp::kPot), 10, 3, 3, {15, 0, 5}}};
+        g.Run(2);
+        CHECK(g.actors.size() == 2);
+        if (older) {
+            g.props.SetVersions({2, 1});
+        } else {
+            g.walk.run.on = false;
+        }
+        g.Step();
+        CHECK_FALSE(g.actors.contains(0x77));
+        CHECK(g.actors.contains(0x78));  // another player's to take away
+    }
+}
+
+TEST_CASE("rogue prop: a pot we delete beside our Link is nobody's break, a broken one keeps its breaker") {
+    Game g;
+    g.walk.session = true;
+    g.walk.self = 1;
+    g.walk.run.on = true;
+    g.props.SetVersions({2});
+    g.Step();
+    const auto pot = g.props.Make(Kind::pot, Mode::shared, rp::kPot, {0, 0, 0});
+    REQUIRE(pot != 0);
+    g.Run(3);
+    REQUIRE(g.shared.size() == 1);
+    const std::uint64_t address = g.shared[0].address;
+    const rg::Gone said{Kind::pot, std::string(rp::kPot), 9, 1, {0, 0, 0}, 1, true, address};
+    REQUIRE(g.props.Delete(pot));
+    g.Step();
+    g.walk.gone = {said};  // the sync's word: gone near our Link
+    g.Step();
+    auto gone = g.props.TakeGone();
+    REQUIRE(gone.size() == 1);
+    CHECK_FALSE(gone[0].broken);
+    CHECK(gone[0].by == 0);
+    g.Step();  // (another at the same address, not deleted by us)
+    gone = g.props.TakeGone();
+    REQUIRE(gone.size() == 1);
+    CHECK(gone[0].broken);
+    CHECK(gone[0].by == 1);
 }
 
 TEST_CASE("rogue prop: an elite's death waits for its feature") {

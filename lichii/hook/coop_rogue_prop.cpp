@@ -196,9 +196,13 @@ void List::Keep(const std::set<std::uint64_t>& actors, bool held, std::uint64_t 
         }
         if (actors.contains(p.address)) {
             p.seen = true;
+            p.missed = 0;
             return false;
         }
         if (!p.seen && held) {
+            return false;
+        }
+        if (++p.missed < kMissedWalks) {
             return false;
         }
         events_.push_back({p.deleting ? Event::What::deleted : Event::What::gone, p});
