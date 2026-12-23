@@ -92,7 +92,13 @@ std::vector<ModEntry> seed_entries(const ModList& list) {
   return out;
 }
 
-JoinCheck join_check(const ModList* host, const std::vector<ModEntry>& joiner_seeds) {
+bool same_enemies(const std::optional<EnemyFiles>& a, const std::optional<EnemyFiles>& b) {
+  if (!a || !b) return a.has_value() == b.has_value();
+  return a->built == b->built && a->extra == b->extra;
+}
+
+JoinCheck join_check(const ModList* host, const std::vector<ModEntry>& joiner_seeds,
+                     const std::optional<EnemyFiles>& host_enemies, const std::optional<EnemyFiles>& joiner_enemies) {
   if (host == nullptr) return {JoinGate::wait, WorldMismatch::missing, {}};
   const std::vector<ModEntry> hs = seed_entries(*host);
   for (const ModEntry& h : hs) {
@@ -113,6 +119,7 @@ JoinCheck join_check(const ModList* host, const std::vector<ModEntry>& joiner_se
     for (const ModEntry& h : hs) hosts = hosts || h.id == j.id;
     if (!hosts) return {JoinGate::refuse, WorldMismatch::extra, seed_word_of(j.id)};
   }
+  if (!same_enemies(host_enemies, joiner_enemies)) return {JoinGate::refuse, WorldMismatch::enemies, {}};
   return {};
 }
 
