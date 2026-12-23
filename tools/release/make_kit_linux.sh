@@ -220,6 +220,10 @@ fi
 text "$pin" "$kit/data/longshot/PIN-v4"
 text "$linux_pin" "$kit/data/longshot/LINUX.txt"
 text "$repo/tools/release/kit/hookshot/OOTRR.txt" "$kit/data/longshot/OOTRR.txt"   # (the randomizer longshot-install.sh fetches)
+# (the extra enemy files, enemies/extra: lib.sh gives them to the randomizer when OOTRR.txt says extra_behaviors=1)
+rm -rf -- "$kit/data/longshot/enemies-extra"
+while IFS= read -r f; do text "$repo/enemies/extra/$f" "$kit/data/longshot/enemies-extra/$f"; done \
+    < <(cd "$repo/enemies/extra" && find . -type f | sed 's|^\./||' | LC_ALL=C sort)
 text "$repo/tools/release/kit/hookshot/CHARACTER-SELECT.txt" "$kit/data/longshot/CHARACTER-SELECT.txt"   # (Snail's mod charsel.sh fetches, asked first)
 # (build-legacy-glitches-0144: the mods the kit carries whole, byte for byte: data/longshot/mods/<folder>, Legacy Glitches
 # by Layz; longshot-install.sh squadala_bundled_mods puts each into the profile, off)
