@@ -674,6 +674,79 @@ class ReturnBalls(unittest.TestCase):
         self.assertEqual((r["result"], r["balls"], g.presses), ("time", [], 0), r)
 
 
+class LiveBallSim(BallSim):
+    """BallSim on a bridge: `resume` lets it run 60 frames a second of its own clock until `pause`; a held read costs
+    `held_s` and a state from the running game 5 ms. The ball comes after `ball_at` frames at 0.3 m a frame."""
+
+    def __init__(self, ball_at=1200, held_s=0.4, **kw):
+        super().__init__(returns=0, **kw)
+        self.part = 0.0
+        self.ball_at, self.held_s, self.now, self.running, self.calls = self.frame + ball_at, held_s, 0.0, False, []
+
+    def clock(self):
+        return self.now
+
+    def sleep(self, s):
+        self.now += s
+        if self.running:
+            self.part += s * 60
+            n = int(self.part)
+            self.part -= n
+            self._frames(n)
+
+    def _frames(self, n):
+        for _ in range(n):
+            if self.frame + 1 == self.ball_at:
+                self.ball = {"pos": [0.0, 1.0, 18.0], "vel": [0.0, 0.0, -0.3]}
+            super()._frames(1)
+
+    def resume(self):
+        self.running = True
+
+    def pause(self):
+        self.running = False
+
+    def state(self):
+        self.sleep(0.005 if self.running else self.held_s)
+        return dict(super().state(), world={"other_count": 3 + (self.ball is not None)})
+
+    def world(self):
+        self.calls.append(("world", self.frame))
+        self.running = False
+        self.sleep(self.held_s)
+        r = super().world()
+        r["world"]["other_count"] = 3 + (self.ball is not None)
+        return dict(r, state=Sim.state(self))
+
+    def step(self, frames=1):
+        self.running = False
+        self.calls.append(("step", frames))
+        self.now += frames / 60.0
+        self._frames(frames)
+        return {"ok": True}
+
+
+class ReturnBallsLive(unittest.TestCase):
+    def test_the_game_runs_at_speed_until_a_ball_comes(self):
+        g = LiveBallSim()
+        r = km.return_balls(g, 1, "Enemy_Boss", lead_frames=2, clock=g.clock, sleep=g.sleep)
+        self.assertEqual((r["result"], r["returned"]), ("done", 1), r)
+        self.assertGreaterEqual(r["waited"]["fps"], 30, r)
+        self.assertGreater(r["waited"]["frames"], 1000, r)
+        before = [c for c in g.calls if c[0] == "world" and c[1] < g.ball_at]
+        self.assertLess(len(before), 25, before)                      # 20 s of waiting: about a look a second
+        self.assertEqual([c for c in g.calls if c[0] == "step"][-1][1], km.BALL_WATCH_LOOK)
+        self.assertLess(sum(c == ("step", 1) for c in g.calls), 8, g.calls)
+        self.assertFalse(g.running)                                   # held again at the end
+
+    def test_the_time_limit_holds_the_game_again(self):
+        g = LiveBallSim(ball_at=10 ** 6)
+        r = km.return_balls(g, 1, "Enemy_Boss", budget_s=10, clock=g.clock, sleep=g.sleep)
+        self.assertEqual((r["result"], g.running), ("time", False), r)
+        self.assertGreaterEqual(r["waited"]["fps"], 30, r)
+        self.assertLess(g.now, 12)
+
+
 class Climb(unittest.TestCase):
     def test_turns_to_the_wall_with_the_stick_and_writes_no_yaw(self):
         g = Sim(ladder=(0.0, 0.0, 0.0, 6.0))

@@ -260,15 +260,16 @@ class Client:
 
     def world(self):
         """The whole world list (up to 200 actors, `state` shows only the nearest 40 known kinds): the bridge's `dump`
-        under a fixed tag, read back from the game's own folder. Replies {"frame", "world"}; world is None when this
-        build of the module has no world member."""
+        under a fixed tag, read back from the game's own folder. Replies {"frame", "world", "state"}: `state` is
+        the dump's own state, read at the same frame. world is None when this build of the module has no world member."""
         r = self.dump(WORLD_TAG)
         try:
             with open(r["path"], encoding="utf-8") as f:
                 data = json.load(f)
         except (KeyError, OSError, ValueError) as e:
             raise ValueError("the world list could not be read back from the dump: %s" % e)
-        return {"frame": r.get("frame"), "world": (data.get("state") or {}).get("world")}
+        st = data.get("state") or {}
+        return {"frame": r.get("frame"), "world": st.get("world"), "state": st}
 
     def shot(self, name=None):
         """A screenshot; the game saves it under its own playtest/shots/<name>.png and the reply gives the path."""

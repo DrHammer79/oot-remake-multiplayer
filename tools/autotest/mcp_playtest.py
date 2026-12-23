@@ -455,11 +455,11 @@ MOVE_TOOLS = [
      "presses only: nothing is written, no hit is forced. `balls` has each one's `result`: returned (it turned back), hit "
      "(Link lost life) or missed (it went by or never turned), with the swing's `swing_distance_m` and `eta_frames`; "
      "`returned` / `missed` / `hit` count them. Misses with the ball past: raise `lead_frames`; swings that are over "
-     "before it arrives: lower it. `result`: done, time (`max_frames` 900, or `budget_s` 45: call again) or stopped "
-     "(with why). " + MOVE_NOTE,
+     "before it arrives: lower it. `result`: done, time (`max_frames` 3600, or `budget_s` 45: call again) or stopped "
+     "(with why). The games run at full speed until a ball comes; `waited` has the frames a second of that. " + MOVE_NOTE,
      "inputSchema": {"type": "object", "required": ["name"], "properties": dict(
          ACTOR_ARGS, count={"type": "integer", "minimum": 1, "maximum": 20},
-         max_frames={"type": "integer", "minimum": 1, "maximum": 3600},
+         max_frames={"type": "integer", "minimum": 1, "maximum": 36000},
          lead_frames={"type": "integer", "minimum": 0, "maximum": 30},
          reach_m={"type": "number", "minimum": 1, "maximum": 6},
          budget_s={"type": "number", "minimum": 10, "maximum": 600})}},
@@ -1100,8 +1100,8 @@ class Game:
         def num(key, lo=None, hi=None, default=None):
             return default if args.get(key) is None else float(_num(args, key, lo, hi))
 
-        limit = 3600 if name == "return_balls" else kit_move.MAX_FRAMES   # (a rally takes longer than a move)
-        usual = 240 if name == "jump" else 900 if name == "return_balls" else kit_move.MAX_FRAMES
+        limit = 36000 if name == "return_balls" else kit_move.MAX_FRAMES   # (a rally takes longer than a move)
+        usual = 240 if name == "jump" else kit_move.BALL_FRAMES if name == "return_balls" else kit_move.MAX_FRAMES
         frames = int(_bounded(args, "max_frames", usual, 1, limit))
         who = _word(args, "name") if args.get("name") is not None else None
         if name == "return_balls":

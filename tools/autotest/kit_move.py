@@ -662,7 +662,14 @@ BALL_AIM_M = 1.5          # a ball whose line passes this close to Link's chest 
 BALL_REACH_M = 2.5        # the sword meets a ball this far from his chest
 BALL_LEAD = 6             # the sword button goes down this many frames before the ball is in reach
 BALL_WATCH = 45           # frames after a swing for the ball to turn back, hit or go by
-BALL_GONE = 6             # looks without the swung ball (and none coming back) before it counts as gone
+BALL_WATCH_LOOK = 4       # ... looking every this many frames
+BALL_BY = 3               # looks in a row that see it flying on behind him before it counts as gone by
+BALL_NEARER = 0.6         # a ball on its way: this share of the frames left before the swing runs at once
+BALL_LOOK_S = 1.0         # the games run free at most this long between two whole-list looks ...
+BALL_SEEN_LOOK_S = 0.25   # ... with a ball in the room that is not coming at him (held up, or another player's) ...
+BALL_SOONEST_S = 0.1      # ... and at least this long
+BALL_FRAMES = 3600        # one minute at 60 frames a second: budget_s ends most calls
+BALL_GONE = 3             # looks without the swung ball (and none coming back) before it counts as gone
 BALL_BUDGET_S = 45.0      # as shoot: the answer comes before a tool client gives up
 CHEST_M = 1.0             # Link's chest over his place (which is at his feet)
 
@@ -697,13 +704,17 @@ class _Balls:
 
     def __init__(self, client):
         self.client, self.seen, self.frame, self.stop = client, {}, None, None
+        self.state, self.others = {}, None
 
     def look(self):
+        """Reads the list. Returns the state of the same frame (the same read: a second one would hold the game again)."""
         r = self.client.world()
         w = r.get("world") or {}
+        self.state = r.get("state") or _st(self.client)
         self.stop = ph._no_list(w)
         if self.stop:
-            return
+            return self.state
+        self.others = w.get("other_count")
         self.frame, walk = r.get("frame"), w.get("frame")
         seen = {}
         for a in w.get("actors") or []:
@@ -719,6 +730,7 @@ class _Balls:
             else:
                 seen[a.get("id")] = old
         self.seen = seen
+        return self.state
 
     def now(self, b):
         """Where the ball is at the game's frame now (the walk that read it can be a few frames old)."""
@@ -737,23 +749,29 @@ class _Balls:
         return best
 
 
-def _after_swing(client, out, balls, ident, vel_in, watch):
+def _pass(client, frames):
+    """Lets `frames` frames pass inside the time limit: both games of a pair at the same time."""
+    client._check()
+    (getattr(client, "together", None) or client.step)(frames)
+
+
+def _after_swing(client, out, balls, ident, vel_in, watch, life0):
     """What became of the swung ball: (returned | missed | hit, why). A stop reason: (None, why)."""
-    life0 = _life(_st(client))
-    swung_at, gone = balls.frame, 0
-    for _ in range(BALL_WATCH):
-        client.step(1)
-        out["frames"] += 1
-        st = _st(client)
+    swung_at, gone, by, used = balls.frame, 0, 0, 0
+    while used < BALL_WATCH:
+        _pass(client, BALL_WATCH_LOOK)
+        used += BALL_WATCH_LOOK
+        out["frames"] += BALL_WATCH_LOOK
+        st = balls.look()
         life, link = _life(st), _pos(st)
         if life0 is not None and life is not None and life < life0:
             return "hit", "life %s -> %s" % (life0, life)
         stop = watch.stop(st)
         if stop:
             return None, stop
-        balls.look()
         if balls.stop or link is None:
             return None, balls.stop or pc.no_position_reason(st)
+        passed = False
         for i, b in balls.seen.items():
             v = b["vel"]
             if v is None or b["from"] is None or b["from"] < swung_at or math.dist(b["pos"], link) > 12:
@@ -762,45 +780,99 @@ def _after_swing(client, out, balls, ident, vel_in, watch):
             back = sum(x * y for x, y in zip(v, vel_in)) < 0
             if away and back:
                 return "returned", "it turned back"
-            if away and i == ident:
-                return "missed", "it went by"
+            passed = passed or (away and i == ident)
+        by = by + 1 if passed else 0
+        if by >= BALL_BY:
+            return "missed", "it went by"
         gone = 0 if ident in balls.seen else gone + 1
         if gone >= BALL_GONE:
             return "missed", "it left the list before a turn was seen"
-    return "missed", "no turn seen in %d frames" % BALL_WATCH
+    return "missed", "no turn seen in %d frames" % used
 
 
-def return_balls(client, ident, name=None, count=1, max_frames=900, lead_frames=BALL_LEAD, reach_m=BALL_REACH_M,
-                 budget_s=BALL_BUDGET_S, clock=time.monotonic):
+class _Wait:
+    """The wait for a ball with the games running at full speed. The running game's `state` counts the actors the list
+    does not name (`other_count`: the balls are among them) but does not list them, so a whole-list look, which holds
+    the game, is taken only when that count rose, or after BALL_LOOK_S (a ball already seen that is not on its way to
+    our Link: sooner). The games run at least as long as a look holds them."""
+
+    def __init__(self, client, balls, clock, sleep):
+        self.client, self.balls, self.clock, self.sleep = client, balls, clock, sleep
+        self.frames, self.seconds, self.ended = 0, 0.0, None
+
+    def run(self, frames, stop):
+        """Runs until a look is due, at most `frames` frames or until `stop(state)`. Returns the frames that ran."""
+        begin, first = self.clock(), self.balls.frame
+        held = 0.0 if self.ended is None else begin - self.ended
+        low = [self.balls.others]
+        longest = max(BALL_SEEN_LOOK_S if self.balls.seen else BALL_LOOK_S, held)
+        soonest = max(BALL_SOONEST_S, 1.5 * held)
+
+        last = [first]
+
+        def done(st):
+            ran, now = self.clock() - begin, st.get("frame")
+            last[0] = now if now is not None else last[0]
+            self.client._check()   # (past budget_s: out of the wait, the games held again)
+            if stop(st) or ran >= longest or (first is not None and now is not None and now - first >= frames):
+                return True
+            count = (st.get("world") or {}).get("other_count")
+            if count is None:
+                return False
+            rose = low[0] is not None and count > low[0]
+            low[0] = count if low[0] is None else min(low[0], count)
+            return rose and ran >= soonest
+
+        try:
+            ph.free_run(self.client, done, sleep=self.sleep)
+        finally:
+            self.ended = self.clock()
+            ran = max(0, (last[0] or 0) - (first or 0))
+            self.frames += ran
+            self.seconds += self.ended - begin + held
+        return ran
+
+    def report(self):
+        return {"frames": self.frames, "seconds": round(self.seconds, 1),
+                "fps": round(self.frames / self.seconds, 1) if self.seconds > 0 else None}
+
+
+def return_balls(client, ident, name=None, count=1, max_frames=BALL_FRAMES, lead_frames=BALL_LEAD,
+                 reach_m=BALL_REACH_M, budget_s=BALL_BUDGET_S, clock=time.monotonic, sleep=time.sleep):
     """Send a boss's balls back the way a player does: turn to the boss (`ident`, `name`) with the stick, wait for a
     ball coming at OUR Link, and press the sword (Y) `lead_frames` before it is `reach_m` from his chest; then watch
     what becomes of it. Until `count` balls, `max_frames` frames or `budget_s` seconds. Only the stick and the button:
-    nothing is written and no hit is forced. `balls`: one entry a ball, `result` returned (it turned back), hit (Link
-    lost life) or missed (it went by, left the list or never turned), with the swing's distance and frames to reach."""
+    nothing is written and no hit is forced. The games run at full speed until a ball comes (`waited`: the frames, the
+    seconds and the frames a second of that, looks included), then in steps that get shorter, single frames only just
+    before the swing. `balls`: one entry a ball, `result` returned (it turned back), hit (Link lost life) or missed (it
+    went by, left the list or never turned), with the swing's distance and frames to reach."""
     st = _st(client)
     out = _base(st)
     out.update(balls=[], returned=0, missed=0, hit=0)
+    raw = client
+    client = _Timed(client, budget_s, clock)
+    balls = _Balls(client)
+    wait = _Wait(client, balls, clock, sleep)
 
     def done(result, why):
-        return _out(out, result, why, _st(client))
+        out["waited"] = wait.report()
+        return _out(out, result, why, _st(raw))
 
     def count_as(result, why, **more):
         out["balls"].append(dict(more, result=result, why=why, frame=out["frames"]))
         out[result] += 1
 
-    client = _Timed(client, budget_s, clock)
     if _pos(st) is None:
         return _out(out, "stopped", pc.no_position_reason(st), st)
     watch = _Watch(st, hurt_ok=True)
-    balls = _Balls(client)
     faced, coming = False, None
     life = _life(st)
     try:
         while len(out["balls"]) < count:
             if out["frames"] >= max_frames:
                 return done("time", "max_frames (%d) passed" % max_frames)
-            balls.look()
-            st = _st(client)
+            client._check()
+            st = balls.look()
             stop = balls.stop or watch.stop(st)
             if stop:
                 return done("stopped", stop)
@@ -828,14 +900,22 @@ def return_balls(client, ident, name=None, count=1, max_frames=900, lead_frames=
                          "swing_distance_m": round(math.dist(balls.now(b), (link[0], link[1] + CHEST_M, link[2])), 2)}
                 client.input(None, ["Y"], 2)
                 out["frames"] += 2
-                result, why = _after_swing(client, out, balls, i, b["vel"], watch)
+                result, why = _after_swing(client, out, balls, i, b["vel"], watch, life)
                 if result is None:
                     return done("stopped", why + " after a swing (that ball is not judged)")
                 count_as(result, why, **swing)
-                faced, coming, life = False, None, _life(_st(client))
+                faced, coming, life = False, None, _life(balls.state)
                 continue
-            n = 1 if balls.seen else 3
-            client.step(n)
+            if found is not None:   # on its way: most of what is left at once, then less, then frame by frame
+                n = max(1, int((found[0] - lead_frames) * BALL_NEARER))
+            elif any(b["vel"] is None for b in balls.seen.values()):
+                n = 2               # a new ball: its next place gives its speed
+            elif hasattr(raw, "resume"):
+                out["frames"] += wait.run(max_frames - out["frames"], watch.stop)
+                continue
+            else:
+                n = 3               # (a client that cannot let the game run)
+            _pass(client, n)
             out["frames"] += n
     except _OutOfTime:
         return done("time", "%g s passed (budget_s); call it again for the balls left" % budget_s)

@@ -1566,6 +1566,29 @@ class StrikeAndHelpers(unittest.TestCase):
         finally:
             pair.other.close()
 
+    def test_a_free_run_lets_both_games_go_and_holds_both_again(self):
+        pair = ph.InStep(self.c, pc.Client(self.other.port))
+        try:
+            pair.step(1)
+            seen = []
+
+            def done(st):
+                seen.append((self.game.paused, self.other.paused))
+                self.game.frame += 30                       # (the running game's own frames)
+                return len(seen) == 3
+            ph.free_run(pair, done, sleep=lambda s: None)
+            self.assertEqual(seen, [(False, False)] * 3)
+            self.assertTrue(self.game.paused and self.other.paused)
+            self.assertEqual(pair.catch_up(), 0)            # the other game ran by itself: nothing is added
+            with self.assertRaises(KeyError):               # an error in the wait holds both again too
+                ph.free_run(pair, lambda st: st["no such key"], sleep=lambda s: None)
+            self.assertTrue(self.game.paused and self.other.paused)
+            a, b = self.game.frame, self.other.frame
+            pair.together(5)
+            self.assertEqual((self.game.frame - a, self.other.frame - b, pair.catch_up()), (5, 5, 0))
+        finally:
+            pair.other.close()
+
     def test_attack_walks_faces_and_presses_until_the_life_is_0(self):
         self.game.on_press = lambda buttons: self.actor(3).update(life=max(0, self.actor(3)["life"] - 2)) \
             if "Y" in buttons else None

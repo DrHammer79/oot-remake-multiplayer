@@ -12,6 +12,8 @@ other (the held game of a pair must be stepped by the same frames, or the two dr
 """
 import math
 import re
+import threading
+import time
 
 import playtest_client as pc
 
@@ -79,12 +81,69 @@ class InStep:
         self._other(self._ran(frames))
         return r
 
+    def together(self, frames=1):
+        """step() with both games running at the same time, not one after the other: for frames that only pass (a ball
+        on its way). A step cut short on the primary leaves the other game that much ahead."""
+        failed = []
+
+        def run():
+            try:
+                self.other.step(frames)
+            except Exception as e:   # raised below, in the caller's thread
+                failed.append(e)
+
+        t = threading.Thread(target=run, daemon=True)
+        t.start()
+        try:
+            r = self.primary.step(frames)
+        finally:
+            t.join()
+        self._ran(frames)
+        if failed:
+            raise failed[0]
+        self.stepped += frames
+        return r
+
     def catch_up(self):
         """Steps the other game by what the primary ran since the last input, move or step (a warp, a test line, a shot,
         or a call that failed after running some frames), from its frame count. Returns the frames added."""
         added = self._ran(0)
         self._other(added)
         return added
+
+
+def _layers(client):
+    """The client and everything under its wrappers (a time limit, a recorded route, two games in step)."""
+    out = [client]
+    for k, v in getattr(client, "__dict__", {}).items():
+        if k in ("client", "primary", "other"):
+            out += _layers(v)
+    return out
+
+
+def free_run(client, done, poll_s=0.02, sleep=time.sleep):
+    """Lets the game (both games of a pair) run at full speed until `done(state)` is true, then holds again. The states
+    are read from the running game, which does not hold it. Whatever ends it (an error, a time limit), every game is
+    held again as before. Returns the last state. `client` must have `resume` and `pause` (a bridge)."""
+    layers = _layers(client)
+    games = [c for c in layers if isinstance(c, pc.Client)] or [client]
+    try:
+        for g in games:
+            g.resume()
+        while True:
+            st = pc.game_of(client.state())
+            if done(st):
+                return st
+            sleep(poll_s)
+    finally:
+        for g in games:
+            try:
+                g.pause()
+            except (OSError, ValueError, pc.BridgeError):
+                pass   # (a load: the next call holds the game or says why)
+        for c in layers:
+            if isinstance(c, InStep):   # both ran by themselves: nothing to catch up
+                c.seen = getattr(c.primary, "last_frame", c.seen)
 
 
 def _pos(state):
