@@ -539,6 +539,7 @@ void Table::Publish(const std::vector<Boss>& bosses) {
                 }
                 e.own_hit_first.reset();
                 e.own_hit_last.reset();
+                e.plain_runs.clear();  // (NoteVariation: the new owner's first plain move has its own line)
                 e.resumed_at.reset();
                 e.roll_rechoose = false;
                 // Row 361 (3-player Phantom Ganon idle in his phase-2 Fly, no light ball): "its own AI asked that same
