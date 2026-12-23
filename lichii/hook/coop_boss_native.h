@@ -1350,6 +1350,9 @@ private:
             std::optional<std::string> variant = std::nullopt;  // row 222 part 2: an action's, the owner's (nothing: not known)
             std::array<std::optional<coop::protocol::Vec3>, 3> variant_places{};  // row 222: a named ask's places
             std::optional<std::uint32_t> variant_kind = std::nullopt;  // row 222: the owner's places' kind (nothing: not known)
+            // feint-test-log-0153: the seq its owner said this move with; a state's (resync) seq can be a later brain
+            // verb's. Log only.
+            std::optional<std::uint32_t> variant_seq = std::nullopt;
         };
         std::deque<Due> due;
         std::uint32_t queued_seq = 0;  // the owner's newest change queued (or made)
