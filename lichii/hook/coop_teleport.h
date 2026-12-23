@@ -283,7 +283,34 @@ struct Local {
     // fix-trial-age-pick-black-screen-0152: the Trial of Courage party's pause holds the world (CoopRogue::PartyHeld):
     // the game takes an event asked now, fades out and stands still there, black, for as long as the pause lasts.
     bool world_held = false;
+    // warp-held-softlock: our Link is in another player's hands or thrown by them, holds another player, or was so
+    // less than HandsGate::kStandUs ago. A map change event that begins in the hands never ends: the event waits for
+    // our Link, whom the carrier copy's Lifter holds, and no let-go may be called in our own event (row 448).
+    bool in_hands = false;
 };
+
+// Local::in_hands: the hands themselves, and kStandUs after them (the game's own drop and landing).
+class HandsGate {
+public:
+    static constexpr std::uint64_t kStandUs = 1'000'000;
+    bool Tick(bool hands, std::uint64_t now_us) {
+        if (hands) {
+            seen_ = true;
+            last_us_ = now_us;
+        } else if (seen_ && now_us - last_us_ >= kStandUs) {
+            seen_ = false;
+        }
+        return seen_;
+    }
+
+private:
+    bool seen_ = false;
+    std::uint64_t last_us_ = 0;
+};
+
+// Whether a map change of ours (a MapAsk still held, a Trip on its way) waits only for the hands to let go: the lift
+// is ended now (CoopLiftPlayerGame::LetGo). Not under a menu, an event, a load or a held world: nothing is asked then.
+bool LetGoWanted(const Local& local, bool map_held, bool travelling);
 
 // Row 329: the game has reserved a scene load that has not begun yet
 // (Sequence_ReservedNextBanc names a scene other than this one, no load runs):
@@ -532,8 +559,8 @@ const char* AskFormText(AskForm form);
 // rca-trial-start-warp-0144: one map change asked through MapChange (the play-test warp, the Trial of Courage's arena,
 // Heroes vs Villains' place, the arrival watch's retry), as Trip's map_event does for /teleport.
 // - fix-trial-age-pick-black-screen-0152: the party's pause holds the world (Local::world_held): held, nothing used up.
-// - held: not asked while it cannot be: no game, no Link actor or a load runs (these frames use nothing up, kHoldUs in
-//   all), or an event, a game menu or a reserved load (kBusyFrames of those). Past either cap: failed.
+// - held: not asked while it cannot be: no game, no Link actor, a load runs or our Link is in another player's hands or
+//   holds one (Local::in_hands; these frames use nothing up, kHoldUs in all), or an event, a game menu or a reserved load (kBusyFrames of those). Past either cap: failed.
 // - asked: taken once a load runs, Link is gone or the game has reserved our scene. Not taken kAgainUs after the ask or
 //   the last frame of an event: held again, kMaxAsks asks in all, then failed.
 // Drop: nothing more is asked (a run ended or left while its arena ask waits: never fired in the story save).
