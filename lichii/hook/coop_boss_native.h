@@ -708,7 +708,7 @@ struct Counts {
     std::uint64_t owner_stalls = 0;   // row 149: our boss held one move kStallSteps with no life change: re-chosen
     std::uint64_t rides_cleared = 0;  // Morpha made ours: her stale ride records cleared (coop_morpha_ride.h)
     std::uint64_t rides_kept = 0;     // the same, her old owner's ride goes on here
-    std::uint64_t rides_stuck = 0;    // our Morpha waited kRideWaitSteps for a ride that cannot start: re-chosen
+    std::uint64_t rides_stuck = 0;    // our Morpha waited kRideWaitMs for a ride that cannot start: re-chosen
     std::uint64_t owner_rechosen = 0; // its brain verb set again by our caller (a stall, or a copy just made ours)
     std::uint64_t owner_restarted = 0; // row 178: a copy made ours mid-move: that move started over as ours
     std::uint64_t session_end_copies = 0; // boss-3p G1: copies left with a re-choice or restart at a session's end
@@ -863,6 +863,8 @@ public:
     // one is here; replayed hits name our Link): each player gets the boss in their own game by its turns. Off: only
     // FightsPlayerOnly's two (Phantom Ganon, Ganondorf), as before.
     void SetTurns(bool on);
+    // The clock (ms, steady) of MorphaRide's wait; a test gives its own.
+    void SetClock(std::function<std::uint64_t()> now_ms);
     bool TurnsOn() const;
     // design-boss-owner-model-0144 P1c (LICHII_COOP_BOSS_TAKEOVER_WATCH, TakeoverWatchSwitch): our boss that holds one
     // animation, does not move and takes no hit for kTakeoverStillSteps within kTakeoverWatchSteps of its take-over,
@@ -1256,9 +1258,12 @@ public:
     // The server frees the fight lock of such a boss on its own (boss_stall_us), so it can be handed over.
     static constexpr std::uint64_t kStallSteps = 1500;
     // Morpha's ride records (coop_morpha_ride.h): looked for this long after she became ours, and how long our Morpha
-    // may wait for a flagged tentacle that is not ready (15 s: longer than a tentacle's whole attack, about 10 s).
+    // may wait for a flagged tentacle that is not ready (longer than a tentacle's whole attack, about 10 s). Real time,
+    // not steps (a frame cap of 120 makes twice the steps), and only of steps in which her AI asked the ride (a host's
+    // menu with the world standing still counts nothing); one step counts kRideStepMaxMs at most (a hitch, a load).
     static constexpr std::uint64_t kRideSettleSteps = 60;
-    static constexpr std::uint64_t kRideWaitSteps = 900;
+    static constexpr std::uint64_t kRideWaitMs = 15000;
+    static constexpr std::uint64_t kRideStepMaxMs = 100;
     static constexpr int kMaxStallRechoices = 3;  // per held move; then left (the server's hand-over is next)
     // rca-enemy-watch-pairs-0145 3.B: a body that moved more than this from where its held stretch began travels (King
     // Dodongo's 'Walk_Loop' carries the Attack attribute: 25 s of walking with no bomb read as stuck): Hold counts
@@ -1468,7 +1473,7 @@ private:
         bool rechoose = false;
         std::uint64_t ride_settle_until = 0;  // Morpha made ours: her ride records are looked at until this step (0: no)
         std::optional<std::int32_t> ride_owner_verb;  // the action verb her old owner was in then
-        std::uint64_t ride_wait_since = 0;  // ours, in a ride that cannot start, since this step (0: no)
+        std::uint64_t ride_waited_ms = 0;  // ours, asking a ride that cannot start, for this long
         // fix-enemy-frozen-until-hit-0144: a plain copy's own brain's last ask of a phase other than its owner's (skipped
         // and told, OnBrainVerb's plain_wants); none once it asks the owner's phase again or its role changes.
         std::optional<std::int32_t> own_brain_want;
@@ -1762,6 +1767,9 @@ private:
     bool HoldsForParts(Entry& e, bool read, std::int32_t now);
     void Release(std::uint64_t component);  // its held_life_ slot: let die
     std::uint64_t steps_ = 0;      // Step calls (game frames)
+    std::function<std::uint64_t()> clock_ms_;  // SetClock (none: the steady clock)
+    std::uint64_t step_at_ms_ = 0;  // when the last step was (0: none yet)
+    std::uint64_t step_ms_ = 0;     // how long ago the step before this one was, kRideStepMaxMs at most
     struct ShotEnd {
         coop::protocol::Vec3 at{};
         std::uint64_t step = 0;

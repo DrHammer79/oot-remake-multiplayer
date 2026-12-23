@@ -5,6 +5,7 @@
 #include "coop_objects_sync.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -2234,7 +2235,7 @@ void Table::ArmRideSettle(Entry& e, std::string_view name) {
     }
     e.ride_settle_until = steps_ + kRideSettleSteps;
     e.ride_owner_verb = e.put_action ? std::optional(e.put_action->verb) : std::nullopt;
-    e.ride_wait_since = 0;
+    e.ride_waited_ms = 0;
 }
 
 void Table::MorphaRide(CoopPuppet::Guest& guest, std::uint64_t bsa, Entry& e) {
@@ -2243,19 +2244,19 @@ void Table::MorphaRide(CoopPuppet::Guest& guest, std::uint64_t bsa, Entry& e) {
     }
     if (e.dying || e.event_held) {
         e.ride_settle_until = 0;
-        e.ride_wait_since = 0;
+        e.ride_waited_ms = 0;
         return;
     }
     std::int32_t verb = 0;
     const bool rides = guest.Read(addr::ActionVerbAt(bsa, 0), &verb, sizeof verb) && verb == CoopMorphaRide::kRideVerb;
     if (e.ride_settle_until == 0 && !rides) {
-        e.ride_wait_since = 0;  // (no ride asked: nothing can wait for one)
+        e.ride_waited_ms = 0;  // (no ride asked: nothing can wait for one)
         return;
     }
     const auto block = CoopMorphaRide::Find(guest, e.actor);
     const auto records = block ? CoopMorphaRide::Read(guest, *block) : std::nullopt;
     if (!records) {
-        e.ride_wait_since = 0;
+        e.ride_waited_ms = 0;
         if (e.ride_settle_until != 0 && steps_ >= e.ride_settle_until) {
             e.ride_settle_until = 0;
             Note(e.name + ": made ours, her ride records not read: left as they are");
@@ -2275,23 +2276,24 @@ void Table::MorphaRide(CoopPuppet::Guest& guest, std::uint64_t bsa, Entry& e) {
         return;
     }
     // The last net: ours, in the ride's verb, a tentacle flagged and none that can be ridden. The game leaves that only
-    // through that tentacle's own message; a tentacle's whole attack is shorter than kRideWaitSteps.
+    // through that tentacle's own message; a tentacle's whole attack is shorter than kRideWaitMs.
     if (!CoopMorphaRide::Flagged(*records) || CoopMorphaRide::CanRide(*records)) {
-        e.ride_wait_since = 0;
+        e.ride_waited_ms = 0;
         return;
     }
-    if (e.ride_wait_since == 0) {
-        e.ride_wait_since = steps_;
+    const auto ask = e.game_asks.find(0);
+    if (ask == e.game_asks.end() || ask->second.first != CoopMorphaRide::kRideVerb || steps_ - ask->second.second > 1) {
+        return;  // (her AI stands: a menu that stops the world; the wait goes on with its next ask)
+    }
+    e.ride_waited_ms += step_ms_;
+    if (e.ride_waited_ms < kRideWaitMs) {
         return;
     }
-    if (steps_ - e.ride_wait_since < kRideWaitSteps) {
-        return;
-    }
-    e.ride_wait_since = 0;
+    e.ride_waited_ms = 0;
     if (CoopMorphaRide::Clear(guest, *block)) {
         e.rechoose = true;
         ++counts_.rides_stuck;
-        Note(e.name + ": waited " + std::to_string(kRideWaitSteps / 60) + " s for a ride that cannot start (records " +
+        Note(e.name + ": waited " + std::to_string(kRideWaitMs / 1000) + " s for a ride that cannot start (records " +
              CoopMorphaRide::Text(*records) + "): cleared, its AI chooses again");
     }
 }
@@ -2689,6 +2691,11 @@ bool Table::KeepsLinkAsAttacker(std::uint64_t actor) const {
     // Every boss keeps our Link (row 178: a puppet in its memory held its attacks; with boss turns every boss
     // fights only the Player of the game it runs in, and the server's turn aggro counts every player's hits).
     return e != nullptr && !e->plain;
+}
+
+void Table::SetClock(std::function<std::uint64_t()> now_ms) {
+    std::lock_guard lock(mutex_);
+    clock_ms_ = std::move(now_ms);
 }
 
 void Table::SetTurns(bool on) {
@@ -3664,11 +3671,22 @@ bool Table::StepOne(CoopPuppet::Guest& guest, std::uint64_t bsa, Entry& e, std::
     return false;
 }
 
+namespace {
+std::uint64_t SteadyMs() {
+    return static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
+                                          std::chrono::steady_clock::now().time_since_epoch())
+                                          .count());
+}
+}  // namespace
+
 std::optional<CoopPuppet::Call> Table::Step(CoopPuppet::Guest& guest, bool after_call, std::uint64_t result,
                                             std::uint64_t main_base) {
     std::unique_lock lock(mutex_);
     if (!after_call) {
         ++steps_;  // once a frame (coop_callers.h)
+        const std::uint64_t now = clock_ms_ ? clock_ms_() : SteadyMs();
+        step_ms_ = step_at_ms_ == 0 || now < step_at_ms_ ? 0 : std::min(now - step_at_ms_, kRideStepMaxMs);
+        step_at_ms_ = now;
         std::erase_if(early_, [&](const auto& x) { return steps_ - x.second.step > kEarlySteps; });  // B3 (3.4)
     }
     if (!after_call && pending_ != Pending::none) {

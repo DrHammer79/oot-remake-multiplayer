@@ -10104,9 +10104,11 @@ TEST_CASE("Morpha hand-over: a copy's records and another boss's memory are left
     CHECK(RideText(g) == "3:2r");
 }
 
-TEST_CASE("our Morpha waiting for a ride that cannot start: her AI chooses again after kRideWaitSteps, no other wait") {
-    enum class Case { stuck, ready, no_flag, other_move, event };
-    for (const Case k : {Case::stuck, Case::ready, Case::no_flag, Case::other_move, Case::event}) {
+TEST_CASE("our Morpha waiting for a ride that cannot start: her AI chooses again after kRideWaitMs of asking, no other wait") {
+    // fast: a frame cap of 120 or more; no_ask: the host's menu stands the world still.
+    enum class Case { stuck, fast, no_ask, ready, no_flag, other_move, event };
+    for (const Case k : {Case::stuck, Case::fast, Case::no_ask, Case::ready, Case::no_flag, Case::other_move,
+                         Case::event}) {
         CAPTURE(static_cast<int>(k));
         FakeGuest g;
         const std::int32_t brain = 6;
@@ -10124,17 +10126,25 @@ TEST_CASE("our Morpha waiting for a ride that cannot start: her AI chooses again
         SetRide(g, 5, 2, false);
         int calls = 0;
         std::uint64_t at = 0;
-        for (std::uint64_t i = 1; i <= Table::kRideWaitSteps + 10; ++i) {
+        std::uint64_t now = 1000;
+        t.SetClock([&now] { return now; });
+        const std::uint64_t frame = k == Case::fast ? 5 : 16;
+        while (now <= 1000 + Table::kRideWaitMs + 10 * frame) {
+            now += frame;
+            if (k != Case::no_ask) {
+                CHECK_FALSE(t.OnActionVerb(kBsa, GameRequest(k == Case::other_move ? 4 : 24, kNode), false, false));
+            }
             if (const auto c = t.Step(g, false, 0, kMain); c && c->function == kMain + addr::kSetBrainVerb) {
                 ++calls;
-                at = i;
+                at = now;
                 t.Step(g, true, 0, kMain);
             }
         }
-        CHECK(calls == (k == Case::stuck ? 1 : 0));
-        CHECK(t.Totals().rides_stuck == (k == Case::stuck ? 1u : 0u));
-        if (k == Case::stuck) {
-            CHECK(at >= Table::kRideWaitSteps);
+        const bool frees = k == Case::stuck || k == Case::fast;
+        CHECK(calls == (frees ? 1 : 0));
+        CHECK(t.Totals().rides_stuck == (frees ? 1u : 0u));
+        if (frees) {
+            CHECK(at - 1000 >= Table::kRideWaitMs);
             CHECK(RideText(g) == "none");
         }
     }
