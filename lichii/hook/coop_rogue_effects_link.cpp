@@ -19,21 +19,25 @@ std::uint32_t Permille(std::uint32_t ms, std::uint32_t permille) {
 
 }  // namespace
 
-std::uint32_t Mods::TimerPermille() const {
-    return CoopRogueMomentum::Capped(haste_permille, momentum_permille);
-}
-
 std::uint32_t Mods::Cooldown(std::uint32_t ms) const {
-    return Permille(ms, TimerPermille());
+    return Permille(ms, haste_permille);
 }
 
 std::uint32_t Mods::WardCooldown(std::uint32_t ms) const {
-    return Permille(ms, CoopRogueMomentum::Capped(haste_permille, momentum_permille,
-                                                  CoopRogueMomentum::kWardFloorPermille));
+    return Permille(ms, std::max(haste_permille, kWardFloorPermille));
 }
 
 std::uint32_t Mods::MakePermille() const {
-    return Permille(TimerPermille(), bloom_permille);
+    return Permille(haste_permille, bloom_permille);
+}
+
+Mods Capped(Mods m) {
+    m.might_pct = std::min(m.might_pct, kMightMostPct);
+    m.fortitude_pct = std::max(m.fortitude_pct, kFortitudeLeastPct);
+    m.haste_permille = std::max(m.haste_permille, kHasteLeastPermille);
+    m.bloom_permille = std::max(m.bloom_permille, kBloomLeastPermille);
+    m.stride_pct = std::min(m.stride_pct, kStrideMostPct);
+    return m;
 }
 
 Loadout::Owned* Loadout::Find(std::string_view id) {
@@ -102,7 +106,6 @@ int Loadout::Level(std::string_view id) const {
 
 Mods Loadout::mods() const {
     Mods m;
-    m.momentum_permille = momentum_permille_;
     for (const Owned& o : owned_) {
         const Row& r = *o.row;
         if (r.id == "might") {
@@ -133,9 +136,25 @@ Mods Loadout::mods() const {
             m.stride_pct = ra::At(r, r.amount, o.level);
         } else if (r.id == "ice_arrow") {
             m.frost_pct = ra::At(r, r.pct, o.level);
+        } else if (r.id == "sure_footing") {
+            m.hit_levels = static_cast<int>(ra::At(r, r.amount, o.level));
+        } else if (r.id == "full_stride") {
+            m.full_stride_ms = ra::At(r, r.amount, o.level);
+        } else if (r.id == "goron_tumble") {
+            m.tumble_ms = ra::At(r, r.cooldown_ms, o.level);
+            m.tumble_dm = r.touch_dm;
         }
     }
-    return m;
+    std::int32_t vessel = 0;
+    for (const Bonus& b : bonus_) {
+        m.might_pct = m.might_pct * b.might_pct / 100;
+        m.fortitude_pct = m.fortitude_pct * b.fortitude_pct / 100;
+        m.haste_permille = Permille(m.haste_permille, b.haste_permille);
+        m.stride_pct = m.stride_pct * b.stride_pct / 100;
+        vessel += b.vessel_quarters;
+    }
+    m.vessel_quarters += std::clamp(vessel, 0, kBonusVesselMost);
+    return Capped(m);
 }
 
 std::string Loadout::Show() const {

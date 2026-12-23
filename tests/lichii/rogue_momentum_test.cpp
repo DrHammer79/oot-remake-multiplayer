@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Tests for the Trial of Courage's Momentum (lichii/hook/coop_rogue_momentum.cpp, design-trial-momentum-0153): what
-// gives a level, what takes it, the clock that stands, and the timers' floor.
+// gives a level, what takes it, and the clock that stands.
 #include <doctest/doctest.h>
 
 #include <algorithm>
@@ -171,21 +171,71 @@ TEST_CASE("rogue momentum: off (a form, downed) is 0, and Reset forgets everythi
     off.command = "Rolling";
     CHECK(p.Step(off) == 0);
     CHECK(p.Roll() == 1);
+    CHECK_FALSE(p.m.TopReached());
+    for (int i = 0; i < 4; ++i) p.Roll();
+    CHECK(p.m.TopReached());
+    p.Step(off);
+    CHECK(p.m.TopReached());  // (of this run)
     p.m.Reset();
+    CHECK_FALSE(p.m.TopReached());
     CHECK(p.m.Level() == 0);
     CHECK(p.Roll() == 1);
 }
 
-TEST_CASE("rogue momentum: the timers' factor by level and the floors") {
+TEST_CASE("rogue momentum: Sure Footing, a hit takes some levels only, each hit of the frame") {
+    Player p;
+    for (int i = 0; i < 5; ++i) p.Roll();
+    REQUIRE(p.m.Level() == 5);
+    mo::Feed f;
+    f.hits = 1;
+    f.hit_levels = 2;
+    CHECK(p.Step(f) == 3);
+    f.hits = 2;
+    CHECK(p.Step(f) == 0);
+    p.Roll();
+    f.hits = 4000000000u;
+    CHECK(p.Step(f) == 0);
+}
+
+TEST_CASE("rogue momentum: Full Stride, a time after reaching the top, not longer by staying there, over at a hit") {
+    Player p;
+    const auto roll = [&p](std::uint32_t burst) {
+        for (int i = 0; i < 25; ++i) {
+            mo::Feed f;
+            f.command = i < 15 ? "Rolling" : "Run";
+            f.frame = static_cast<float>(i);
+            f.burst_ms = burst;
+            p.Step(f);
+        }
+        return p.m.Level();
+    };
+    while (roll(3000) < mo::kTop) CHECK_FALSE(p.m.Bursting());
+    CHECK(p.m.Bursting());
+    roll(3000);
+    roll(3000);
+    CHECK(p.m.Bursting());   // 2.5 s after the top
+    roll(3000);
+    CHECK(p.m.Level() == mo::kTop);
+    CHECK_FALSE(p.m.Bursting());   // (still at the top: not started again)
+    mo::Feed hit;
+    hit.hits = 1;
+    hit.hit_levels = 2;
+    p.Step(hit);
+    CHECK(roll(3000) == 4);
+    CHECK(roll(3000) == 5);
+    CHECK(p.m.Bursting());         // (left and reached again)
+    p.Step(hit);
+    CHECK_FALSE(p.m.Bursting());
+    // not owned: nothing
+    roll(0);
+    CHECK(roll(0) == 5);
+    CHECK_FALSE(p.m.Bursting());
+}
+
+TEST_CASE("rogue momentum: the timers' factor by level") {
     CHECK(mo::PermilleOf(0) == 1000);
     CHECK(mo::PermilleOf(1) == 970);
     CHECK(mo::PermilleOf(mo::kTop) == 850);
     CHECK(mo::PermilleOf(-1) == 1000);
     CHECK(mo::PermilleOf(9) == 850);
-    CHECK(mo::Capped(1000, 1000) == 1000);
-    CHECK(mo::Capped(650, 850) == 552);   // Zora's Haste L5 at the top
-    CHECK(mo::Capped(550, 850) == 500);   // the floor
-    CHECK(mo::Capped(450, 850) == 450);   // a Haste under it alone is left as it is
-    CHECK(mo::Capped(650, 850, mo::kWardFloorPermille) == 625);
-    CHECK(mo::Capped(650, 1000, mo::kWardFloorPermille) == 650);
 }

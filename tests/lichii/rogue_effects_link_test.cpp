@@ -279,9 +279,9 @@ TEST_CASE("rogue link: Taken carries the parts of a point (Fortitude on quarter-
     CHECK(rl::Taken(10, 0, carry) == 0);  // a ward's 0
 }
 
-TEST_CASE("rogue link: Momentum makes the picks' timers shorter, a ward's only to its floor (design-trial-momentum-0153)") {
+TEST_CASE("rogue link: a Bonus (Momentum) makes the picks' timers shorter, a ward's only to its floor") {
     rl::Loadout l;
-    l.SetMomentum(850);
+    l.SetBonus(rl::Source::momentum, {.haste_permille = 850});
     CHECK(l.mods().Cooldown(1000) == 850);
     CHECK(l.mods().MakePermille() == 850);
     CHECK(l.mods().WardCooldown(1000) == 850);
@@ -289,18 +289,78 @@ TEST_CASE("rogue link: Momentum makes the picks' timers shorter, a ward's only t
     CHECK(l.mods().Cooldown(10000) == 5520);
     CHECK(l.mods().WardCooldown(12000) == 7500);
     REQUIRE(l.Arm("bloom", 5) == rl::Loadout::Armed::ok);  // 850
-    CHECK(l.mods().MakePermille() == 469);                 // (the floor is on Haste x Momentum, not on Bloom)
+    CHECK(l.mods().MakePermille() == 469);
     l.Disarm();
     CHECK(l.mods().Cooldown(1000) == 850);  // (not a row: it stays until it is set)
-    l.SetMomentum(1000);
+    l.SetBonus(rl::Source::momentum, {});
     CHECK(l.mods().Cooldown(1000) == 1000);
     // The ward's timer in the Step: up again after 14000 x 0.85.
     rl::Loadout w;
-    w.SetMomentum(850);
+    w.SetBonus(rl::Source::momentum, {.haste_permille = 850});
     REQUIRE(w.Arm("nayrus_ward", 1) == rl::Loadout::Armed::ok);
     CHECK(w.Step(0, {}, V(12, 12)).ward_up_ms);
     CHECK_FALSE(w.Step(11899, {}, V(12, 12)).ward_up_ms);
     CHECK(w.Step(11900, {}, V(12, 12)).ward_up_ms);
+}
+
+TEST_CASE("rogue link: Bonuses multiply with the rows and each other, then the caps (design-trial-six-merge-0153)") {
+    rl::Loadout l;
+    l.SetBonus(rl::Source::momentum, {.haste_permille = 850});
+    l.SetBonus(rl::Source::shrine, {.might_pct = 120, .fortitude_pct = 90, .haste_permille = 900, .stride_pct = 110,
+                                    .vessel_quarters = 4});
+    rl::Mods m = l.mods();
+    CHECK(m.might_pct == 120);
+    CHECK(m.fortitude_pct == 90);
+    CHECK(m.haste_permille == 765);
+    CHECK(m.stride_pct == 110);
+    CHECK(m.vessel_quarters == 4);
+    l.Arm("haste", 5);
+    CHECK(l.mods().haste_permille == 500);  // 650 x 0.85 x 0.9 = 496
+    l.Arm("might", 5);
+    l.Arm("fortitude", 5);
+    l.SetBonus(rl::Source::spare_a, {.might_pct = 150, .fortitude_pct = 50, .stride_pct = 200, .vessel_quarters = 20});
+    m = l.mods();
+    CHECK(m.might_pct == rl::kMightMostPct);
+    CHECK(m.fortitude_pct == rl::kFortitudeLeastPct);
+    CHECK(m.stride_pct == rl::kStrideMostPct);
+    CHECK(m.vessel_quarters == rl::kBonusVesselMost);
+    // Hearts of a Bonus alone: the Step is still asked for, adds them and takes them back.
+    rl::Loadout h;
+    CHECK_FALSE(h.Busy());
+    h.SetBonus(rl::Source::shrine, {.vessel_quarters = 4});
+    CHECK(h.Busy());
+    CHECK(h.Step(0, {}, V(8, 12)).max == 16);
+    h.SetBonus(rl::Source::shrine, {});
+    CHECK(h.Busy());
+    CHECK(h.Step(100, {}, V(16, 16)).max == 12);
+    CHECK_FALSE(h.Busy());
+    // No row alone reaches a cap: a run with no Bonus plays as before.
+    for (const ra::Row& r : ra::kRows) {
+        if (r.kind == ra::Kind::item) continue;
+        rl::Loadout one;
+        if (one.Arm(r.id, r.max_level) != rl::Loadout::Armed::ok) continue;
+        INFO(r.id);
+        const rl::Mods n = one.mods();
+        CHECK(n.might_pct < rl::kMightMostPct);
+        CHECK(n.fortitude_pct > rl::kFortitudeLeastPct);
+        CHECK(n.haste_permille > rl::kWardFloorPermille);
+        CHECK(n.bloom_permille > rl::kBloomLeastPermille);
+        CHECK(n.stride_pct < rl::kStrideMostPct);
+    }
+}
+
+TEST_CASE("rogue link: the rows on Momentum give their numbers by level (design-trial-momentum-0153)") {
+    rl::Loadout l;
+    CHECK(l.mods().hit_levels == 0);
+    CHECK(l.mods().full_stride_ms == 0);
+    CHECK(l.mods().tumble_ms == 0);
+    REQUIRE(l.Arm("sure_footing", 3) == rl::Loadout::Armed::ok);
+    REQUIRE(l.Arm("full_stride", 2) == rl::Loadout::Armed::ok);
+    REQUIRE(l.Arm("goron_tumble", 5) == rl::Loadout::Armed::ok);
+    CHECK(l.mods().hit_levels == 2);
+    CHECK(l.mods().full_stride_ms == 5000);
+    CHECK(l.mods().tumble_ms == 1500);
+    CHECK(l.mods().tumble_dm == 10);
 }
 
 TEST_CASE("rogue link: the Runner's make rows take Haste x Bloom (cooldown) and Bloom's count, under the cap") {
@@ -317,6 +377,21 @@ TEST_CASE("rogue link: the Runner's make rows take Haste x Bloom (cooldown) and 
     r.Tune(0, 0);          // (0: as 1000)
     CHECK_FALSE(r.Step(3825 + 4999, {}, 0, 12));
     CHECK(r.Step(3825 + 5000, {}, 0, 12));
+}
+
+TEST_CASE("rogue link: Full Stride's one more actor a fire, never one more circling copy (design-trial-momentum-0153)") {
+    re::Runner r;
+    REQUIRE(r.Arm("bomb_bloom", 1) == re::Runner::Armed::ok);
+    r.Tune(1000, 1, 1);
+    auto f = r.Step(0, {}, 0, 12);
+    REQUIRE(f);
+    CHECK(f->count == 3);
+    re::Runner o;
+    REQUIRE(o.Arm("boomerang_orbit", 1) == re::Runner::Armed::ok);
+    o.Tune(1000, 1, 1);
+    f = o.Step(0, {}, 0, 12);
+    REQUIRE(f);
+    CHECK(f->count == 2);  // (Kokiri Bloom's only)
 }
 
 TEST_CASE("rogue link: /rogue wave") {

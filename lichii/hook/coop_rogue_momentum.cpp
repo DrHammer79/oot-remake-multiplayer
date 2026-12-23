@@ -30,12 +30,17 @@ int Momentum::Step(const Feed& feed, const Nearest& nearest) {
     last_ms_ = feed.now_ms;
     if (feed.off) {
         level_ = 0;
+        burst_until_ = 0;
         move_ = Move::none;
         frame_.reset();
         return level_;
     }
     if (feed.hits != 0) {
-        level_ = 0;
+        const auto most = static_cast<std::uint32_t>(kTop);  // (more hits in a frame than levels: all)
+        level_ = feed.hit_levels <= 0
+                     ? 0
+                     : std::max(0, level_ - feed.hit_levels * static_cast<int>(std::min(feed.hits, most)));
+        burst_until_ = 0;
     }
     if (feed.frozen) {
         return level_;  // (what played stays known: the same roll after a menu is no new one)
@@ -52,7 +57,10 @@ int Momentum::Step(const Feed& feed, const Nearest& nearest) {
                     counted_ = true;
                     counted_at_ = clock_;
                     kept_at_ = clock_;
-                    level_ = std::min(level_ + 1, kTop);
+                    if (level_ < kTop && ++level_ == kTop) {
+                        top_reached_ = true;
+                        burst_until_ = clock_ + feed.burst_ms;
+                    }
                 }
             }
         }

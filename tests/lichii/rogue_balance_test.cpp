@@ -28,6 +28,7 @@
 
 #include "coop_rogue_arsenal.h"
 #include "coop_rogue_effects.h"
+#include "coop_rogue_effects_link.h"
 #include "coop_rogue_momentum.h"
 
 namespace {
@@ -429,9 +430,11 @@ TEST_CASE("rogue balance (5): Fairy's Favor heals less a minute than wave 10 dea
 // design-trial-momentum-0153: rules 2, 4 and 5 hold at the top of Momentum too (its factor beside Haste L5).
 TEST_CASE("rogue balance (Momentum): the top with Haste L5 keeps the 45 %, the ward's 40 % and Fairy's Favor") {
     namespace mo = CoopRogueMomentum;
-    constexpr std::uint32_t kHasteTop = 650;
-    REQUIRE(Haste(ra::kMaxLevel) == doctest::Approx(kHasteTop / 1000.0));
-    const double more = static_cast<double>(kHasteTop) / mo::Capped(kHasteTop, mo::PermilleOf(mo::kTop));
+    CoopRogueEffectsLink::Loadout link;
+    link.Arm("haste", ra::kMaxLevel);
+    link.SetBonus(CoopRogueEffectsLink::Source::momentum, {.haste_permille = mo::PermilleOf(mo::kTop)});
+    const auto mods = link.mods();
+    const double more = Haste(ra::kMaxLevel) * 1000.0 / mods.haste_permille;
     CHECK(more > 1.15);
     double total = SwordDps(ra::kMaxLevel);
     for (const SheetRow& r : kSheet) {
@@ -442,8 +445,7 @@ TEST_CASE("rogue balance (Momentum): the top with Haste L5 keeps the 45 %, the w
         INFO(r.id << " share " << share);
         CHECK(share <= 0.45);
     }
-    const std::uint32_t ward = mo::Capped(kHasteTop, mo::PermilleOf(mo::kTop), mo::kWardFloorPermille);
-    CHECK(kWardUpMs[4] * 1000.0 <= 0.40 * kWardEveryMs[4] * ward + 1e-6);
+    CHECK(kWardUpMs[4] <= 0.40 * mods.WardCooldown(static_cast<std::uint32_t>(kWardEveryMs[4])) + 1e-6);
     const Horde h = HordeAt(10);
     const double heal = kFavorLife[4] / (kFavorEveryMs[4] / 1000.0 * Haste(ra::kMaxLevel)) * 60.0 * more;
     CHECK(heal < std::min(h.live, kAttackers) * kHitsPerMin * h.hit * kFortitudePct[4] / 100.0);
