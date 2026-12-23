@@ -9987,6 +9987,7 @@ private:
             counts.own = sc.own + unbound;
             counts.total = sc.total + unbound;
         }
+        counts.slots_full = CoopSpawn::TheDirector().EnemySlotsFull();
         const bool swap = CoopRogueArena::SwapNightKind(circle, CoopTime::ClockSeconds(), share.n);
         rogue_run_.SetPlanOptions({run.bosses, run.arena, run.arena_boss}, run.owner);  // design-rogue-bosses B1, B3
         const std::vector<CoopRogueDirector::Ask> asks =

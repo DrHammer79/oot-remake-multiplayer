@@ -41,6 +41,8 @@ struct Game {
     std::vector<rg::Out::Share> shared;
     std::set<std::uint64_t> struck;
     std::uint64_t next = 0x1000;
+    bool drops_deletes = false;  // the director lets a delete go while one of its creates is under way
+    int deletes = 0;
 
     Game() {
         walk.scene = "GanondorfStage";
@@ -67,7 +69,10 @@ struct Game {
         for (const auto& [a, name] : actors) walk.actors.insert(a);
         walk.live = made;
         rg::Out out = props.Step(walk);
-        for (const std::uint64_t a : out.doomed) Remove(a);
+        for (const std::uint64_t a : out.doomed) {
+            ++deletes;
+            if (!drops_deletes) Remove(a);
+        }
         std::map<std::uint64_t, std::uint64_t> keep;
         for (const auto& ask : out.asks) {
             if (ask.bound || refuses.contains(ask.actor)) continue;
@@ -400,11 +405,61 @@ TEST_CASE("rogue prop: our arena loads again: ours are forgotten, nobody broke t
     CHECK(g.props.Make(Kind::chest, Mode::shared, rp::kChestBig, {0, 0, 10}) != 0);
     g.Run(3);
     CHECK(g.shared.size() == 3);
-    // A moment without our Link and no load: what still stands stays ours.
+}
+
+TEST_CASE("rogue prop: a moment without our Link and no load: a shared prop is made anew in a session, alone it stays") {
+    // (Character Select's swap in the field: the sync forgot its ids, and the server took the others' copies)
+    Game g;
+    SUBCASE("alone") {}
+    SUBCASE("in a session") {
+        g.walk.session = true;
+        g.walk.self = 1;
+    }
+    g.walk.run.on = true;
+    g.props.SetVersions({2});
+    g.Step();
+    const auto chest = g.props.Make(Kind::chest, Mode::shared, rp::kChestBig, {0, 0, 10});
+    const auto torch = g.props.Make(Kind::torch, Mode::local, rp::kTorch, {12, 0, 0});
+    g.Run(3);
+    REQUIRE(g.ActorOf(rp::kChestBig) != 0);
+    g.props.TakeEvents();
     g.walk.loaded = true;
     g.Step();
-    CHECK(g.ActorOf(rp::kChestBig) != 0);
-    CHECK(g.Said("went with it") == 1);
+    g.walk.loaded = false;
+    CHECK(g.props.Find(torch));
+    CHECK(bool(g.props.Find(chest)) == !g.walk.session);  // (its feature sees that and asks for a new one)
+    CHECK((g.ActorOf(rp::kChestBig) != 0) == !g.walk.session);
+    g.Run(3);
+    CHECK(g.props.TakeEvents().empty());
+    CHECK(g.Said("1 still stood: deleted") == (g.walk.session ? 1 : 0));
+}
+
+TEST_CASE("rogue prop: a delete after a moment without our Link that the game dropped is asked again") {
+    Game g;
+    g.walk.session = true;
+    g.walk.self = 1;
+    g.walk.run.on = true;
+    g.props.SetVersions({2});
+    g.Step();
+    CHECK(g.props.Make(Kind::pot, Mode::shared, rp::kPot, {0, 0, 10}) != 0);
+    g.Run(3);
+    const std::uint64_t old = g.ActorOf(rp::kPot);
+    REQUIRE(old != 0);
+    const int before = g.deletes;
+    g.drops_deletes = true;
+    g.walk.loaded = true;
+    g.Step();
+    g.walk.loaded = false;
+    CHECK(g.deletes == before + 1);
+    g.Run(5);
+    CHECK(g.deletes == before + 1);  // (not every walk)
+    CHECK(g.actors.contains(old));
+    g.drops_deletes = false;
+    g.Step(rp::List::kDeleteAgainMs);
+    CHECK_FALSE(g.actors.contains(old));
+    CHECK(g.deletes == before + 2);
+    g.Step(rp::List::kDeleteAgainMs);
+    CHECK(g.deletes == before + 2);  // gone: not asked any more
 }
 
 TEST_CASE("rogue prop: a load in the arena's probe: the probe goes on and every actor is known") {
