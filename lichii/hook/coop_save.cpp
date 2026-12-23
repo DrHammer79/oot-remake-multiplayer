@@ -1364,6 +1364,7 @@ struct Heard {
     bool race = false;
     std::uint8_t host_number = 0;
     std::uint64_t at_us = 0;
+    fs::file_time_type at_file{};              // the save folder's clock then: a save written after the ask is fresh
 };
 constexpr std::size_t kMaxHeard = save::kMaxOutboxParts;   // (no frame for long: the oldest go, a lost part is asked again)
 std::mutex g_heard_mutex;
@@ -1375,6 +1376,12 @@ void TakeHeardLocked(const Heard& heard);
 void OnEvent(const coop::net::Event& event, coop::net::Client& client) {
     using coop::net::EventKind;
     Heard heard;
+    if (event.kind == EventKind::welcomed) {
+        // A new session: the last one's asks and parts no frame took go (its client may have had this one's address).
+        std::lock_guard lock(g_heard_mutex);
+        std::erase_if(g_heard, [](const Heard& h) { return !std::holds_alternative<PlayerLeft>(h.what); });
+        return;
+    }
     if (event.kind == EventKind::player_left) {
         heard.what = PlayerLeft{event.player};
     } else if (event.kind != EventKind::message) {
@@ -1391,6 +1398,7 @@ void OnEvent(const coop::net::Event& event, coop::net::Client& client) {
     heard.race = client.race();
     heard.host_number = client.host_number();
     heard.at_us = CoopEvery::NowUs();
+    heard.at_file = fs::file_time_type::clock::now();
     std::lock_guard lock(g_heard_mutex);
     if (g_heard.size() >= kMaxHeard) g_heard.pop_front();
     g_heard.push_back(std::move(heard));
@@ -1412,7 +1420,7 @@ void TakeHeardLocked(const Heard& heard) {
             const bool fresh = g_save_requests && g_in_game && !g_trial && !g_played.new_game(g_in_game, g_title_seen);
             const bool open = g_planner.round_open();
             if (g_planner.on_ask(ask->player_number, heard.at_us,
-                                 fresh ? std::optional(fs::file_time_type::clock::now()) : std::nullopt)) {
+                                 fresh ? std::optional(heard.at_file) : std::nullopt)) {
                 if (fresh && !open) g_save_request_due.store(true, std::memory_order_release);   // (a new round)
                 LOG_INFO(Core, "coop: save: player {} asked for our save{}", ask->player_number,
                          !fresh ? "" : open ? " (it waits for the save already asked of our game)"

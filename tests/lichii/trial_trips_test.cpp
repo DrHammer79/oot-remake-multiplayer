@@ -1078,6 +1078,25 @@ TEST_CASE("fix-slow-handler-event5-0152: the network thread and the frame never 
     CHECK(CoopSave::g_planner.idle());
     CoopSave::OnFrame(*w.us, false, false);
     CHECK(CoopSave::g_heard.empty());
+
+    // An ask and a part no frame took before the session ended are not the next session's, also with a client at the
+    // same address; a leave stays.
+    net::Event part;
+    part.kind = net::EventKind::message;
+    part.message = coop::protocol::SavePart{};
+    net::Event left;
+    left.kind = net::EventKind::player_left;
+    left.player = 2;
+    CoopSave::OnEvent(ask, *w.us);
+    CoopSave::OnEvent(part, *w.us);
+    CoopSave::OnEvent(left, *w.us);
+    REQUIRE(CoopSave::g_heard.size() == 3);
+    net::Event welcomed;
+    welcomed.kind = net::EventKind::welcomed;
+    CoopSave::OnEvent(welcomed, *w.us);
+    REQUIRE(CoopSave::g_heard.size() == 1);
+    CHECK(std::holds_alternative<CoopSave::PlayerLeft>(CoopSave::g_heard.front().what));
+    CoopSave::g_heard.clear();
 }
 
 TEST_CASE("trial trips: the run file cannot be mounted: the story is loaded again, nothing of it lost") {
