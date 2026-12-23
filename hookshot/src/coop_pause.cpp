@@ -71,6 +71,7 @@
 #include "coop_pause_tab.h"
 #include "coop_pause_world.h"
 #include "coop_teleport_game.h"   // design-unstuck-row-0143: UnstuckHeld
+#include "coop_rogue_kits.h"
 #include "coop_rogue_module.h"   // design-rogue-core P1b: Game modes > Trial of Courage
 #include "coop_rogue_run.h"
 #include "coop_pvp_game.h"
@@ -497,6 +498,7 @@ CoopPauseMenu::Session SessionNow() {
         s.trial = {t.offered,  t.state,  t.wave,  t.elapsed_ms, t.arena,      t.problem,   t.result,
                    t.record,   t.shown,  t.own,   t.host_state, t.host_wave,  t.trip_busy, t.never_in,
                    t.orphan};
+        s.trial.kit = t.kit;
         for (const auto& f : t.feats) s.trial.feats.push_back({f.id, f.have, f.done});   // design-trial-feats-0153
         // (design 4.6: Resync from host is refused in a run)
         if (s.state == State::kJoined && t.state != 0 && s.resync_held.empty()) {
@@ -1467,6 +1469,7 @@ void Save() {
     MicRows();   // (voice just turned on: the Microphone row's list)
     CoopHookshot::SetChatKey(g_menu.options().chat_key);   // the chat key too
     CoopHvMode::SetChoice(g_menu.options().hv);   // Heroes vs Villains: a host's change counts at once
+    CoopRogueKits::SetChoice(g_menu.options().trial_kit);   // our own kit of the next Trial run
     CoopHookshot::SetMapOptions(g_menu.options().map_players, g_menu.options().map_names);   // at once too
     CoopHook::SetNameTags(g_menu.options().name_tags);   // (player-markers-toggle-0144: at once, this screen only)
     CoopAimStick::Seats::SetAll(g_menu.options().aim_stick);   // (design-n64-aim-stick-0152: at once, this game only)
