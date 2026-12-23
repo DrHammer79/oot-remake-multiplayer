@@ -21,6 +21,7 @@
 #include <array>
 #include <cstdint>
 #include <optional>
+#include <tuple>
 #include <vector>
 
 #include "coop/overlay/map_icons.hpp"
@@ -84,6 +85,35 @@ struct Menu {
 };
 // None: the exe has no patch 0018. Any thread.
 std::optional<Menu> MenuState();
+// Drops from `menu` every screen that is not in the UI manager's own list now (all when the list is not readable).
+// "Running" is an update in the last 100 ms, so a screen the game has just freed still counts for some frames, and the
+// game's pane lookup on a freed layout crashes (issue 340). Every pane lookup of this file starts from a menu that went
+// through this. `read(a)`: the 8 bytes at the game's address a, 0 when not readable.
+template <class Read>
+void KeepListed(Menu& menu, std::uint64_t main, Read&& read) {
+    const std::uint64_t global = read(main + CoopNativeTags::addr::kUiManagerGot);
+    const std::uint64_t manager = global != 0 ? read(global) : 0;
+    const std::uint32_t count =
+        manager != 0 ? static_cast<std::uint32_t>(read(manager + CoopNativeTags::addr::kUiCount)) : 0;
+    const std::uint64_t list = count != 0 && count <= 512 ? read(manager + CoopNativeTags::addr::kUiScreens) : 0;
+    bool hud = false, panel = false;
+    std::array<bool, 24> kept{};
+    static_assert(std::tuple_size_v<decltype(menu.screens)> == 24);
+    for (std::uint32_t i = 0; list != 0 && i < count; ++i) {
+        const std::uint64_t s = read(list + i * 8ull);
+        if (s == 0) continue;
+        hud = hud || s == menu.hud_screen;
+        panel = panel || s == menu.panel_screen;
+        for (std::uint32_t k = 0; k < menu.screen_count && k < kept.size(); ++k) kept[k] = kept[k] || menu.screens[k] == s;
+    }
+    if (!hud) menu.hud_screen = 0;
+    if (!panel) menu.panel_screen = 0;
+    std::uint32_t n = 0;
+    for (std::uint32_t k = 0; k < menu.screen_count && k < kept.size(); ++k) {
+        if (kept[k]) menu.screens[n++] = menu.screens[k];
+    }
+    menu.screen_count = n;
+}
 
 inline constexpr std::uint64_t kHudVtable = 0x4be8300;    // main+: UIMapMenuScreen, the HUD (guest 0x84c08300)
 inline constexpr std::uint64_t kPanelVtable = 0x4be8aa0;  // main+: the panel's frame (guest 0x84c08aa0)
