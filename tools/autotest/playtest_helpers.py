@@ -475,27 +475,56 @@ def _lives(client, name, ident):
             and isinstance(a.get("life"), (int, float)) and a["life"] > 0}
 
 
-def _took(client, before, out):
+def last_move(lines, name):
+    """The animation the newest `coop: objects: anim NAME 0xADDR 'MOVE'` line of `lines` gives for `name`; None: none."""
+    mark = "coop: objects: anim %s " % name
+    for ln in reversed(lines):
+        if mark in ln:
+            part = ln.split(mark, 1)[1].split("'")
+            if len(part) >= 3:
+                return part[1]
+    return None
+
+
+def _took(client, before, out, move=None, move_before=None):
     """A `hit` is `ok` only when a life fell: the walk's "done" says the hit was made, not that the game took it (a
-    real hit on a Twinrova sister answered ok and took nothing). `life` is what the actor then shows."""
+    real hit on a Twinrova sister or on Phantom Ganon answered ok and took nothing). `life_before` and `life` are what
+    the actor showed; with `move` (the newest animation the log names) also `move_before` and `move`."""
+    was_life = next(iter(before.values()), None)
+
+    def seen(d, life):
+        d.update(life_before=was_life, life=life)
+        if move:
+            d.update(move_before=move_before, move=move())
+        return d
+
+    def unread(why):
+        return dict(out, result="unknown: the hit was made, but its effect could not be read (%s): look with "
+                                "get_actor" % why)
+
+    if not before:
+        return unread("no life was readable before it")
     waited = 0
     while True:
         w = client.world()["world"] or {}
         if _no_list(w):
-            return out
+            return unread(_no_list(w))
         now = {a.get("id"): a.get("life") for a in w.get("actors") or []}
         fell = [i for i, was in before.items() if not isinstance(now.get(i), (int, float)) or now[i] < was]
         if fell:
-            return dict(out, life=now.get(fell[0]), frames=out["frames"] + waited)
+            return seen(dict(out, frames=out["frames"] + waited), now.get(fell[0]))
         if waited >= HIT_FRAMES:
-            return dict(out, result="struck: the hit was made, but it took no life in %d frames (it cannot be hurt "
-                        "that way now, or it has its own way, as a Twinrova sister has the other's beam, or a sitting Iron Knuckle, which wakes to a sword blow: attack; get_world)"
-                        % waited, life=next(iter(before.values())), frames=out["frames"] + waited)
+            d = seen(dict(out, frames=out["frames"] + waited), was_life)
+            moved = (", move '%s' -> '%s'" % (d["move_before"], d["move"])) if d.get("move") else ""
+            d["result"] = ("no effect: life %s -> %s in %d frames%s (it cannot be hurt that way now, or it has its own "
+                           "way, as a Twinrova sister has the other's beam, or a sitting Iron Knuckle, which wakes to a "
+                           "sword blow: attack; get_world)" % (was_life, was_life, waited, moved))
+            return d
         client.step(DEATH_LOOK)
         waited += DEATH_LOOK
 
 
-def strike(client, line, name, ident=None, frames=STRIKE_FRAMES, death_frames=None):
+def strike(client, line, name, ident=None, frames=STRIKE_FRAMES, death_frames=None, move=None):
     """Send one `kill [ID] NAME` or `hit [ID] NAME N` line (built and checked by mcp_playtest.act_line) and wait up to
     `frames` frames, looking every STRIKE_LOOK, for the objects walk's result in `state.strike`, matched by the strike's
     number (no retry, no other actor). `ident` (the id in the line) is for the words and, for a `kill`, to see the actor
@@ -507,6 +536,7 @@ def strike(client, line, name, ident=None, frames=STRIKE_FRAMES, death_frames=No
     who = "%d " % ident if ident else ""
     label = "actor %s (%s)" % (who.strip(), name) if who else "an actor named %s" % name
     before = _lives(client, name, ident) if line.startswith("hit") else {}
+    move_before = move() if move and line.startswith("hit") else None
     try:
         r = client.act(line)
     except pc.BridgeError as e:
@@ -533,7 +563,7 @@ def strike(client, line, name, ident=None, frames=STRIKE_FRAMES, death_frames=No
         out = {"result": "ok", "line": line, "seq": seq, "frames": used}
         if line.startswith("kill"):
             return _death(client, line, name, ident, out, death_frames)
-        return _took(client, before, out) if before else out
+        return _took(client, before, out, move, move_before) if line.startswith("hit") else out
     if word == "gone":
         return {"result": "refused: %s is gone" % label, "line": line, "seq": seq, "frames": used}
     if word == "not shared":

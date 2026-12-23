@@ -299,8 +299,9 @@ ACT_TOOLS = [
     {"name": "hit", "description": "Hit an actor for N quarter hearts: `actor` is its NAME from get_world. `id` and the "
      "answer are as for kill (no `id`: the nearest of that name with a life; up to 12 frames pass). `real`: as a hit "
      "record through the game's damage step, so a boss's own hit reaction runs (Phantom Ganon's phase change); "
-     "refused while no sword or arrow could hit that boss, with what to wait for. `ok` only when a life fell "
-     "(`life`: what is left); `struck: ... took no life` when the game did not take it. " + ACT_NOTE,
+     "refused while no sword or arrow could hit that boss, with what to wait for (Phantom Ganon inside a painting, "
+     "'Run'). `ok` only when a life fell (`life_before`, `life`, and `move_before` / `move` from the log); "
+     "`no effect: life 42 -> 42` when the game did not take it. " + ACT_NOTE,
      "inputSchema": {"type": "object", "required": ["actor", "amount"],
                      "properties": {"actor": {"type": "string"}, "id": {"type": ["integer", "string"]},
                                     "amount": {"type": "integer", "minimum": 1, "maximum": 80},
@@ -840,6 +841,33 @@ class Game:
         lines = live.new_lines(self.session, {"games": s["games"], "offsets": self.offsets}, x)
         return {"frame": self.client.last_frame, "lines": lines}
 
+    def _game_log(self, x=None):
+        """(the game's tag, its log file) of game `x`, or of this player's; the file is None when the session has none."""
+        if x is None:
+            i = pc.player_index(self.player) - 1
+            x = live.TAGS[i] if i < len(live.TAGS) else None
+        if x not in live.TAGS:
+            return x, None
+        return x, (live.load(self.session)["games"].get(x) or {}).get("log")
+
+    def _move_of(self, name):
+        """`hit`'s reader of the newest animation the log names for an actor; None without a session's log."""
+        path = self._game_log()[1] if self.session else None
+        if not path:
+            return None
+
+        def move():
+            try:
+                with open(path, "rb") as f:
+                    f.seek(0, os.SEEK_END)
+                    f.seek(max(0, f.tell() - (4 << 20)))
+                    data = f.read()
+            except OSError:
+                return None
+            return ph.last_move(data.decode("utf-8", "replace").splitlines(), name)
+
+        return move
+
     def _log_cue(self, args):
         """shoot's `on_log`: a call that says whether a line with that text reached the log since this call began."""
         text = args.get("on_log")
@@ -849,13 +877,9 @@ class Game:
             raise ValueError("on_log: a text to look for in the co-op log")
         if not self.session:
             raise ValueError("on_log needs --session (games from live.py start)")
-        x = args.get("log_player")
-        if x is None:
-            i = pc.player_index(self.player) - 1
-            x = live.TAGS[i] if i < len(live.TAGS) else None
+        x, path = self._game_log(args.get("log_player"))
         if x not in live.TAGS:
             raise ValueError("log_player: A or B")
-        path = (live.load(self.session)["games"].get(x) or {}).get("log")
         if not path:
             raise ValueError("game %s has no log file in this session" % x)
         start = os.path.getsize(path) if os.path.exists(path) else 0
@@ -1254,7 +1278,8 @@ class Game:
         if line is not None:
             if name in ("kill", "hit"):
                 wait = int(_bounded(args, "wait_frames", ph.DEATH_FRAMES, 0, 600)) if name == "kill" else None
-                return ph.strike(c, line, _word(args, "actor"), _ident(args), death_frames=wait)
+                return ph.strike(c, line, _word(args, "actor"), _ident(args), death_frames=wait,
+                                 move=self._move_of(_word(args, "actor")) if name == "hit" else None)
             return c.act(line)
         if name == "go_to_actor":
             return ph.go_to_actor(c, self._actor(args), _word(args, "name"), _bounded(args, "near_m", ph.NEAR_M, 0.5, 10),

@@ -1269,7 +1269,8 @@ class StrikeAndHelpers(unittest.TestCase):
         self.assertEqual(r["result"], "ok")
         self.assertEqual(self.acts(), ["kill 7 Enemy_Far"])
         r = self.tool.call("hit", {"actor": "Enemy_Far", "id": "0x80000007", "amount": 3})
-        self.assertEqual(r["result"], "ok")
+        # the list has no such id, so no life can be read: not called ok
+        self.assertTrue(r["result"].startswith("unknown: the hit was made, but its effect"), r["result"])
         self.assertEqual(self.acts()[-1], "hit %d Enemy_Far 3" % 0x80000007)
         r = self.tool.call("kill", {"actor": "Enemy_Far"})       # a name alone: it struck, its death is not checked
         self.assertTrue(r["result"].startswith("struck: the hit landed"), r["result"])
@@ -1380,9 +1381,16 @@ class StrikeAndHelpers(unittest.TestCase):
         self.assertEqual((r["result"], r["life"]), ("ok", 3))
         self.game.hits_take = False
         r = self.tool.call("hit", {"actor": "Enemy_Far", "id": 7, "amount": 1, "real": True})
-        self.assertTrue(r["result"].startswith("struck: the hit was made, but it took no life"), r["result"])
+        self.assertTrue(r["result"].startswith("no effect: life 3 -> 3"), r["result"])
+        self.assertEqual((r["life_before"], r["life"]), (3, 3))
         r = self.tool.call("hit", {"actor": "Enemy_Near", "amount": 1})
-        self.assertTrue(r["result"].startswith("struck: "), r["result"])
+        self.assertTrue(r["result"].startswith("no effect: life "), r["result"])
+
+    def test_the_move_of_a_hit_actor_is_the_newest_anim_line(self):
+        lines = ["coop: objects: anim Enemy_Boss 0x10 'Appear'", "coop: objects: anim Enemy_Boss 0x10 'Run' (ours)",
+                 "coop: objects: anim Enemy_Boss_Horse 0x20 'Gallop'"]
+        self.assertEqual(mcp_playtest.ph.last_move(lines, "Enemy_Boss"), "Run")
+        self.assertIsNone(mcp_playtest.ph.last_move(lines, "Enemy_Other"))
 
     def test_bad_ids_are_refused_before_anything_is_sent(self):
         before = len(self.game.log)
