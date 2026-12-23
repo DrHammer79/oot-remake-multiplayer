@@ -421,6 +421,7 @@ std::atomic<bool> g_wave_start{false};
 std::atomic<bool> g_revive_all{false};
 std::atomic<bool> g_all_down{false};
 std::atomic<bool> g_trip_safe{false};
+std::atomic<bool> g_party_held{false};
 }  // namespace
 
 bool TripSafe(RunState s, TripStep step) {
@@ -434,6 +435,8 @@ void SignalWaveStart() { g_wave_start.store(true, std::memory_order_relaxed); }
 bool TakeWaveStart() { return g_wave_start.exchange(false, std::memory_order_relaxed); }
 void SetReviveAll(bool on) { g_revive_all.store(on, std::memory_order_relaxed); }
 bool ReviveAll() { return g_revive_all.load(std::memory_order_relaxed); }
+void SetPartyHeld(bool on) { g_party_held.store(on, std::memory_order_relaxed); }
+bool PartyHeld() { return g_party_held.load(std::memory_order_relaxed); }
 void NoteAllDown() { g_all_down.store(true, std::memory_order_relaxed); }
 bool TakeAllDown() { return g_all_down.exchange(false, std::memory_order_relaxed); }
 

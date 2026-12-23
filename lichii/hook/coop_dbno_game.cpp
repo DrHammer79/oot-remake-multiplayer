@@ -12,6 +12,8 @@
 #include "coop_dbno_game.h"
 #include "coop/protocol/scene_place.hpp"
 #include "coop_hallway.h"
+#include "coop_hv_mode.h"
+#include "coop_hv_side.h"
 #include "coop_hv_side_game.h"
 
 #include <algorithm>
@@ -447,6 +449,11 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
         in.run.on = true;
         in.run.wave_start = CoopRogue::TakeWaveStart();
         in.run.revive_all = CoopRogue::ReviveAll();
+        in.world_held = CoopRogue::PartyHeld();   // (a pick holds every game of the run; no run: never held)
+        if (in.world_held) {
+            std::lock_guard lock(g.mutex);
+            g.roster.Held(now_us);   // (the others' clocks stand still too: our view counts on from here after it)
+        }
         if (!g.run_said) {
             g.run_said = true;
             // (Not proven 3, the probable answer from the code: this frame runs solo too and the guard is live)
@@ -514,6 +521,7 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
         s.max_life = in.max_life;
         s.remotes = team;
         s.run_now = in.run;
+        s.world_held = in.world_held;
         s.adult = g.adult.load(std::memory_order_acquire);
         s.remote_fallen = fallen;   // (the session's downed players; ours are added below)
         s.tell_again = tell_again;
@@ -723,13 +731,17 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
 
     // Enemies near our Link, for those who spectate (told only while we are up).
     // With PvP on, another player up beside us is a threat too: a player
-    // downed in a duel does not come back in the middle of it.
+    // downed in a duel does not come back in the middle of it. In Heroes vs
+    // Villains (CoopPvp::On then too) only one of the other side is: a fellow
+    // Hero beside us held every fallen Hero's return back (fix-hv-pvp-off-rest-0153).
     bool threatened = in.enemy_near_us;
     if (!threatened && CoopPvp::On() && reading) {
+        const proto::HvSettings hv = CoopHvMode::InForce();
+        const proto::HvSide mine = CoopHvSideGame::MySide();
         std::vector<Vec3> rivals;
         for (const Teammate& t : team) {
-            if (t.state == State::up && t.in_game && t.scene && scene && coop::protocol::same_place(*t.scene, *scene) &&
-                t.position) {
+            if (CoopHvSide::AimAtBody(true, hv, mine, CoopHvSideGame::SideOf(t.number), t.state == State::up) &&
+                t.in_game && t.scene && scene && coop::protocol::same_place(*t.scene, *scene) && t.position) {
                 rivals.push_back(*t.position);
             }
         }
@@ -819,7 +831,9 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
                     }
                 }
                 // P4: the ring fills from our press, pulled to the downed game's value (coop_dbno.h ReviveRing).
-                v.progress = g.ring.Frame(now_us, rev.target, rev.holding, hold_us, told, told_at_us);
+                // (the party's world held: the downed game counts no hold, so the ring shows its value)
+                v.progress =
+                    g.ring.Frame(now_us, rev.target, rev.holding && !in.world_held, hold_us, told, told_at_us);
                 view = std::move(v);
             }
         };
@@ -892,6 +906,8 @@ State OurState() {
     const std::uint8_t self = TheGlue().own_number.load(std::memory_order_relaxed);
     return self != 0 ? StateOfPlayer(self) : State::up;
 }
+
+State OurLinkState() { return static_cast<State>(TheGlue().own_state.load(std::memory_order_relaxed)); }
 
 void NoteEnemiesNear(bool any) {
     TheGlue().enemies_near.store(any, std::memory_order_relaxed);
@@ -967,20 +983,23 @@ std::optional<std::int32_t> TakeLifeWrite() {
     return want;
 }
 
-Pad OnPad(const Pad& in, bool menu) {
+Pad OnPad(const Pad& in, bool menu, bool page) {
     Glue& g = TheGlue();
     const PadMode mode = g.pad_mode.load(std::memory_order_relaxed);
     // fix-menu-while-down-0144 (RC fault 18): downed or spectating under a game menu, the menu's buttons are the menu's:
     // A on a row is never next player or give up, B never a revive, and one held over the menu's close is no new press
     // until let go (MenuPress). With no menu (or up / reviving) the buttons as they are held, as before.
-    const bool menu_down = menu && (mode == PadMode::downed || mode == PadMode::spectating);
+    // (owner-trial-pick-while-downed-0152: a run's open pick or result card is such a menu)
+    const bool menu_down = (menu || page) && (mode == PadMode::downed || mode == PadMode::spectating);
     static MenuPress a_press, b_press;  // (pad thread only)
     g.button.store(a_press.Step((in.buttons & pad::a) != 0, menu_down), std::memory_order_relaxed);
     // design-form-buttons-0143 R5a: with the forms' swap strip open, B is its cancel: no revive, ReviverPad not applied.
     const bool strip_open = CoopPadClaims::StripOpen();
     // (a B begun with the strip open is the strip's until let go: the cancel's press never starts the ring)
     static CoopPadClaims::ReviveGate gate;  // (pad thread only)
-    g.revive_button.store(gate.Step(b_press.Step((in.buttons & pad::revive) != 0, menu_down), strip_open),
+    static PagePress page_b;  // (pad thread only)
+    const bool b = page_b.Step((in.buttons & pad::revive) != 0, page);
+    g.revive_button.store(gate.Step(b_press.Step((in.buttons & pad::revive) != 0, menu_down) && b, strip_open),
                           std::memory_order_relaxed);
     if (menu_down) {
         // The whole read to the game (the - menu's R reaches the Map's sequence, + menu rows move); no crawl from the
