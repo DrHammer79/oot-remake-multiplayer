@@ -1612,8 +1612,11 @@ void Session::dispatch_player_message(ConnectionId id, Connection& c, std::uint8
       protocol::spawn_guard::IsDropActor(drop->actor)) {  // (a Skulltula's named item is no roll: every word passes)
     auto& sources = drop_sources_[drop->scene];
     if (sources.size() >= kMaxDropSources && !sources.contains(drop->source)) sources.clear();
-    const auto [first, added] = sources.try_emplace(drop->source, c.number);
-    if (!added && first->second != c.number) {
+    // fix-drops-own-number-rejoin-0153: a drop told again for a player who came in is its maker's, whoever says it:
+    // the roller left, and the game that kept its drop tells it (to the roller too, when it comes back).
+    const std::uint8_t roller = (drop->flags & drop_spawn::again) != 0 ? drop->id.maker : c.number;
+    const auto [first, added] = sources.try_emplace(drop->source, roller);
+    if (!added && first->second != roller) {
       ++stats_.drop_source_withheld;
       withhold(c, MessageType::drop_spawn);
       return;
