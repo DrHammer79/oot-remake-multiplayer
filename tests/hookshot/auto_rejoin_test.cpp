@@ -11,6 +11,7 @@
 
 #include "coop_auto_rejoin.h"
 #include "coop_lobby_game.h"
+#include "coop_own_file.h"
 
 using namespace CoopAutoRejoin;
 
@@ -455,7 +456,13 @@ TEST_CASE("auto-rejoin: the player's Join after the link kept dropping keeps the
     // The module's wiring: set at the loop stop, asked by every Join, ended at the title, by a Host and once in.
     std::ifstream file(std::filesystem::path(COOP_TEST_SOURCE_DIR) / ".." / "hookshot" / "src" / "coop_pause.cpp", std::ios::binary);
     const std::string pause((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
-    CHECK(pause.find("g_join_keeps = keeps_game || g_way_back.Keeps(text);") != std::string::npos);
+    CHECK(pause.find("KeepsGame(again || g_way_back.Keeps(text), CoopOwnFile::TheHold().Waiting(), g_title_since,") !=
+          std::string::npos);
+    CHECK(pause.find("BeforeJoined(!g_auto_join, KeepsGameNow(keeps_game, text_in),") != std::string::npos);
+    // (read before the hold is set by this very join)
+    const auto keeps_at = pause.find("g_join_keeps = KeepsGameNow(keeps_game, text);");
+    REQUIRE(keeps_at != std::string::npos);
+    CHECK(pause.find("TheHold().NewJoin();") > keeps_at);
     // (not while the walk to the title is still on: the file played is the player's own, CoopOwnFile)
     CHECK(pause.find("g_way_back.Looped(CoopOwnFile::TheHold().Waiting() ? std::string()") != std::string::npos);
     CHECK(pause.find("if (CoopTitle::Up()) g_way_back.Forget();") != std::string::npos);
@@ -627,6 +634,43 @@ TEST_CASE("join decision: a mode left from the session before is not this one's"
     CHECK_FALSE(ToldForJoin(4, 4, true));
     CHECK_FALSE(ToldForJoin(4, 5, false));
     CHECK(ToldForJoin(4, 5, true));
+}
+
+// fix-race-drop-before-told-0153: the link drops before the race mode is told; the planned retry (or a taken name's "(2)")
+// asked to keep the game, which was the player's own file: it stayed there, held, and nothing was shared.
+TEST_CASE("join made again: the player's own file is never kept as the session's") {
+    CHECK(KeepsGame(true, false, false, false));         // (a drop in play, the host's save: it goes on)
+    CHECK(KeepsGame(true, false, false, true));          // (a race: the player's own save, shared as it was)
+    CHECK_FALSE(KeepsGame(true, true, false, true));     // (dropped before told, or on the way to the title)
+    CHECK_FALSE(KeepsGame(true, true, false, false));    // (... with an earlier host's save played)
+    CHECK_FALSE(KeepsGame(true, false, true, true));     // (the title since the drop, their own file picked there)
+    CHECK(KeepsGame(true, false, true, false));          // (a Trial run's trip over the title)
+    for (const bool held : {false, true}) CHECK_FALSE(KeepsGame(false, held, false, true));   // (a new join)
+
+    // The whole way: joined with a file loaded, dropped in the wait, tried again.
+    CoopOwnFile::Hold hold;
+    hold.NewJoin();
+    CHECK(hold.Frame({.connected = true}));
+    CHECK(hold.Frame({.connected = false}));   // (the drop)
+    for (const bool race : {false, true}) {
+        CAPTURE(race);
+        const bool keeps = KeepsGame(true, hold.Waiting(), false, true);
+        CHECK_FALSE(keeps);
+        JoinDecision d;
+        d.Start(20000, false, keeps);
+        CHECK(d.Tick(20100, true, race, false) == (race ? AfterJoin::own_save : AfterJoin::to_title));
+    }
+    // In at the title: the session's from there, so a later drop's tries keep it.
+    hold.NewJoin();
+    CHECK_FALSE(hold.Frame({.connected = true, .on_title = true}));
+    CHECK(KeepsGame(true, hold.Waiting(), false, false));
+}
+
+TEST_CASE("join trip: a join made again keeps its earlier try's drive to the title") {
+    CHECK(JoinTripOurs(false, false));         // (asked now)
+    CHECK(JoinTripOurs(true, true));           // (the earlier try's, still going: its session's end still drops it)
+    CHECK_FALSE(JoinTripOurs(false, true));    // (a Trial's)
+    CHECK(JoinTripStep(JoinTripOurs(true, true), true, false, false) == JoinTrip::cancel);
 }
 
 TEST_CASE("before a join: only the player's own join, with their own file loaded and not saved yet, saves first") {
