@@ -364,6 +364,9 @@ TEST_CASE("rogue director: rca-trial-no-enemies: a wave that brought nothing say
     f.waiting = 0;
     CHECK(said(f, {}).line.ends_with(" made: asked, not made"));
     CHECK(said(f, {}).notice == "The trial could not bring its enemies.");
+    f.slots_full = true;  // the other games' enemies hold every slot (after our own load): full, said in the log only
+    CHECK(said(f, {}).line.ends_with(" made: asked, no free slot (the other games' enemies hold them all)"));
+    CHECK(said(f, {}).notice.empty());
     f.counts = {kAwakeCap, kAwakeCap, kAwakeCap};  // the room is full: said in the log only
     CHECK(said(f, f.counts).line.find(" made: cap awake ") != std::string::npos);
     CHECK(said(f, f.counts).notice.empty());

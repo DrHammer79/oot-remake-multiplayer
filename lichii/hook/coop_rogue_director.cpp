@@ -464,6 +464,9 @@ std::optional<BarrenWave> Director::Barren(std::uint64_t now_ms, const WaveFacts
                    std::to_string(facts.ours_alive) + ", ids " + (facts.own_ids.empty() ? "none" : facts.own_ids) + ")";
         }
         out.notice.clear();
+    } else if (facts.slots_full) {
+        why = "asked, no free slot (the other games' enemies hold them all)";
+        out.notice.clear();
     } else {
         why = "asked, not made";
     }

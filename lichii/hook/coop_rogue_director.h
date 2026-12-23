@@ -153,10 +153,13 @@ struct WaveFacts {
     std::string own_ids;
     // build-trial-spots-0144 (fix 6): why the last pulse found no spot (CoopRogueSpawn::RefusalText; "" none).
     std::string refusals;
+    // fix-trial-no-enemies-after-host-load-0153: other games' enemies hold every enemy slot of our spawn director
+    // (CoopSpawn::Director::kCopySlots less kShotSlots): full too, ours are made as those die.
+    bool slots_full = false;
 };
 struct BarrenWave {
     std::string line;
-    std::string notice;  // for the player; empty: the room is full (a cap), nothing is wrong
+    std::string notice;  // for the player; empty: the room is full (a cap, the slots), nothing is wrong
 };
 
 class Director {
