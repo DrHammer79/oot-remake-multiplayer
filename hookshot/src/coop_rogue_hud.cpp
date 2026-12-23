@@ -523,6 +523,17 @@ void Bar::Step(nui::Game& game, std::uint64_t layout, std::uint32_t xp, std::uin
     }
 }
 
+void StepParts(nui::Game& game, Bar& bar, Icons& icons, bool wanted, std::uint64_t screen, std::uint64_t layout,
+               bool playing, std::uint32_t xp, std::uint32_t need, const SlotList& slots, std::uint64_t now_ms) {
+    if (wanted && screen == 0) {
+        bar.Step(game, 0, 0, 0);
+        icons.Drop();   // (not Step(0): that makes every picture object anew, and the game never frees them, fault 9d)
+        return;
+    }
+    bar.Step(game, wanted && playing ? layout : 0, wanted ? xp : 0, wanted ? need : 0);
+    icons.Step(game, wanted ? layout : 0, slots, now_ms);
+}
+
 // ---- TextScreen ----
 
 void TextScreen::Say(const std::string& line) {
