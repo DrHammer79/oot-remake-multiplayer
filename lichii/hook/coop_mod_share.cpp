@@ -265,6 +265,12 @@ void ExpectProvider() {
 
 void OnEvent(const coop::net::Event& event, coop::net::Client& client) {
     using coop::net::EventKind;
+    // fix-slow-handler-event5-0152: only its own messages take the lock. Frame holds it while it asks the mod loader,
+    // whose lock is held for its file work (the mods folder read, its choices written).
+    if (event.kind == EventKind::message && !std::holds_alternative<proto::ModList>(event.message) &&
+        !std::holds_alternative<proto::ModSettings>(event.message)) {
+        return;
+    }
     Glue& g = TheGlue();
     std::lock_guard lock(g.mutex);
     switch (event.kind) {
