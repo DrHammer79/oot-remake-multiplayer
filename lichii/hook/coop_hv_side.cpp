@@ -213,7 +213,11 @@ std::vector<std::string> Book::OnSides(const proto::SideState& s, std::uint8_t s
     return lines;
 }
 
-std::vector<std::string> Book::OnRound(const proto::RoundState& r, std::uint8_t self) {
+bool MatchLine(std::string_view line) {
+    return line == kHeroesWon || line == kVillainsWon;
+}
+
+std::vector<std::string> Book::OnRound(const proto::RoundState& r, std::uint8_t self, bool rounds_on) {
     std::vector<std::string> lines;
     const proto::RoundPhase was = round_.phase;
     const std::uint16_t was_left = round_.seconds_left;
@@ -225,6 +229,8 @@ std::vector<std::string> Book::OnRound(const proto::RoundState& r, std::uint8_t 
     } else if (r.phase == proto::RoundPhase::ended && was != proto::RoundPhase::ended) {
         if (r.winner == proto::RoundWinner::none) {
             lines.push_back("The round is over.");
+        } else if (!rounds_on) {
+            lines.emplace_back(r.winner == proto::RoundWinner::heroes ? kHeroesWon : kVillainsWon);
         } else {
             const bool heroes = r.winner == proto::RoundWinner::heroes;
             const bool mine = (SideOf(self) == proto::HvSide::hero) == heroes;
@@ -291,7 +297,7 @@ std::string Book::RoundLine(bool rounds_on) const {
         break;
     }
     return rounds_on ? "round: none running. The host starts one with /round start"
-                     : "round: free play (the host turns Rounds on in Game rules > Game modes)";
+                     : "round: Open world, no rounds (the host sets Match type in Game rules > Game modes)";
 }
 
 }  // namespace CoopHvSide
