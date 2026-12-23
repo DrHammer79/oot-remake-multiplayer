@@ -53,6 +53,23 @@ longshot-game `a_benchmark_preset_fixes_the_graphics_tab` (no glslang: no crt ro
 (the whole shard, for expressions and statues) and `the_fps_counter_passes_its_tests_2`. At the next pin bump run them
 again and drop each that passes.
 
+**Port to 4.3.0 (design-longshot-v430-port-0153, v0.15.3).** The same replay, from v4.2.0 onto v4.3.0: numbers and file names
+stay, the module is unchanged, and the port is one merge again (rollback as above).
+
+- *What a player notices:* the first start after the update builds the game and its shaders again, once (minutes). Longshot's
+  own menu has new rows (GPU performance, Depth of field, N64 ocarina prompts, Seasonal events). Its Christmas event is live on
+  24 and 25 December only; it changes what is drawn in that player's own game, and its two editors are off as shipped.
+- *Reduced:* 0032 lost its list-valued settings hunk (upstream's own now, #3744), 0058 its pads function (upstream's
+  `pads_for_game` does the same, #4466). 0026 uses upstream's stand-in files (#4419): one a crash left behind is cleared after a
+  day, not after a minute.
+- *Re-made on changed code:* 0022 (upstream holds the save lock at the mount), 0036, 0041, 0059 (a finished recording may keep
+  its buffer, #4279), 0062 (upstream's Progress pages use the same queued writes, #2421), 0063 (the chat box takes the mouse
+  wheel before a mod's action, #4199).
+- *Give-back sites new in 4.3.0:* the shading rate images got a fault-map tag (0086), and the capture spares trimmed at a refused
+  submit are counted in the device-lost record (0094).
+- *Compile check:* `host_compile_check_v4.py` passes upstream's new `-mtls-dialect=gnu2` on Linux.
+- *Switches back to 4.2's behaviour, for comparing only:* `HOS_NVN_REC_HANDOVER=0`, `RX_VK_DISPATCH_WAIT=1`, `RX_VK_MESH_CONV=2`.
+
 ## 2. Install (design-longshot4-install)
 
 ### Install 1: what the player gets
