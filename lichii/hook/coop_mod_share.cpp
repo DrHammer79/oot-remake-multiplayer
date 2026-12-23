@@ -397,11 +397,12 @@ void Frame(coop::host::Session* session) {
                     race_in_settings = game->value;
                     shared.push_back(std::move(*game));
                 }
+                if (auto takes = CoopGoldMode::GroupSaveSetting()) shared.push_back(std::move(*takes));
                 if (g.provider.shared) {
                     for (proto::ModSetting& s : g.provider.shared()) {
                         if (s.mod_id != CoopGoldMode::kModId ||
                             (s.key != CoopGoldMode::kKey && s.key != CoopGoldMode::kRaceKey &&
-                             s.key != CoopGoldMode::kGameKey &&
+                             s.key != CoopGoldMode::kGameKey && s.key != CoopGoldMode::kGroupSaveKey &&
                              s.key != proto::kRaceKey && s.key != CoopSwitchStandMode::kKey &&
                              s.key != CoopPauseWorldMode::kKey && s.key != CoopPickupShare::kKey &&
                              !CoopHvMode::OwnKey(s))) {
