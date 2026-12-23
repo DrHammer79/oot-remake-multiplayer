@@ -1492,6 +1492,7 @@ void NativeTags(void* ctx) {
     if (g_party_box && SteadyMs() - g_party_box_ms <= kTagKeepOutMs) keep_out.push_back(*g_party_box);
     if (!spots.empty() || !label_plan.spots.empty()) {
         for (const auto& b : ChatBoxes(ctx)) keep_out.push_back(b);
+        for (const auto& b : CoopMapPage::GameHudBoxes()) keep_out.push_back(b);   // (NEXT2-202: the item box and the rest)
         for (const bool dungeon : {false, true}) {
             const auto mini = CoopMapPage::Minimap(dungeon, false);
             if (!mini) continue;

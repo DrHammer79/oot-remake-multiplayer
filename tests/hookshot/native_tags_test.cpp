@@ -341,6 +341,49 @@ TEST_CASE("native tags: the whole balloon stays on the picture and off the banne
     }
 }
 
+// NEXT2-202: a tag at the right edge lay partly under the game's item box. The game's HUD with everything shown, as its
+// layouts place it, a banner and a minimap: a tag anywhere is whole on the picture, off all of it, and never left out.
+TEST_CASE("native tags: off the item box and every other piece of the game's HUD, at all four edges") {
+    const auto box = [](float x, float y, float w, float h) {
+        const float m[12] = {1, 0, 0, 0, 1, 0, 0, 0, 1, x, y, 0};
+        return *T::PaneBox(m, w, h);
+    };
+    const T::Box item = box(1626, 822, 323, 418);
+    const std::vector<T::Box> hud = {item, box(1270, 886, 332, 180), box(-1140, 896, 1300, 212), box(-1560, 918, 1256, 155),
+                                     box(-1743, 302, 354, 530), box(-1632, 294, 200, 200), box(1199, 926, 760, 120),
+                                     box(1199, 738, 760, 120), box(0, -792, 1062, 177), box(0, 904, 990, 130),
+                                     box(0, 568, 3010, 136), box(1536, -690, 552, 552)};
+    for (const std::string& name : {std::string("B"), std::string(16, 'W')}) {
+        const T::Box reach = T::TagReach(name);
+        for (float x = -1920.0f; x <= 1920.0f; x += 60.0f) {
+            for (float y = -1080.0f; y <= 1080.0f; y += 60.0f) {
+                CAPTURE(name);
+                CAPTURE(x);
+                CAPTURE(y);
+                const auto p = T::Avoid(name, {x, y}, hud);
+                REQUIRE(p);
+                CHECK((*p)[0] + reach.right <= 1920.5f);
+                CHECK((*p)[1] + reach.top <= 1080.5f);
+                for (const T::Box& b : hud) {
+                    CHECK(((*p)[0] + reach.right <= b.left + 0.5f || (*p)[0] + reach.left >= b.right - 0.5f ||
+                           (*p)[1] + reach.top <= b.bottom + 0.5f || (*p)[1] + reach.bottom >= b.top - 0.5f));
+                }
+            }
+        }
+    }
+    // the item box alone: a tag beside it is not moved, one that runs under it is
+    CHECK(T::Avoid("B", {1000.0f, 822.0f}, {item}) == std::array<float, 2>{1000.0f, 822.0f});
+    CHECK(T::Avoid("B", {1400.0f, 750.0f}, {item}) != std::array<float, 2>{1400.0f, 750.0f});
+    // a part of a wide pane, scaled and moved with it
+    const float half[12] = {0.5f, 0, 0, 0, 0.5f, 0, 0, 0, 1, 100.0f, 10.0f, 0};
+    const auto part = T::PaneBox(half, -1000.0f, 200.0f, 100.0f, 40.0f);
+    REQUIRE(part);
+    CHECK(part->left == doctest::Approx(-425.0f));
+    CHECK(part->right == doctest::Approx(-375.0f));
+    CHECK(part->bottom == doctest::Approx(100.0f));
+    CHECK(part->top == doctest::Approx(120.0f));
+}
+
 TEST_CASE("native tags: tag-hud-0130, PlanParts keeps every tag out of the HUD panels") {
     const T::Box hud{-1920.0f, -1420.0f, -40.0f, 250.0f};
     std::vector<T::Spot> spots = {{"B", 84.0f, 311.0f, 1.0f, 0xFFFFFF, ""}, {"C", 640.0f, 360.0f, 1.0f, 0xFFFFFF, ""}};

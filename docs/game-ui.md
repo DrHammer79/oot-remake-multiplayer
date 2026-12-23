@@ -803,7 +803,9 @@ keyboard of its own. These layouts of `Common` can frame one (pane names, kind 1
   to 157 units above it: `N_Position_00` (-10, 78) > `N_Loop_00` (7, 16) > `W_CommonBase_00`, anchored left and middle,
   256 x 176 with an empty rim round the 210 x 126 that shows; the text is 54 units an em. (checked: the layout, and
   pictures of a 16-letter name). The tags' rules (`TagReach`, `Avoid`) keep all of that on the picture and off the co-op
-  panels, the minimap and the banner. (ours)
+  panels, the minimap, the banner and the game's own HUD pieces while they show (`CoopMapPage::GameHudBoxes`: the item
+  box, the sub item buttons, hearts, magic, d-pad, Stone of Agony, rupees and the counter under them, the horse's
+  carrots, the mini-game timer). Not kept out of: the button prompts, which move. (ours)
 - Our name tags take parts from 15 down (`hookshot/src/coop_native_tags.h` `PlanParts`, at most 15: part 0 stays the
   game's). The code mods' labels (mod API version 5, [mods.md](mods.md) "Text over the world") share the same parts
   through the same one `Balloons::Step`: after the tags, on the parts left, at most 8, the nearest first, with the

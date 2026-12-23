@@ -162,6 +162,9 @@ std::vector<PartTag> PlanParts(const std::vector<Spot>& far_to_near, float width
 // (pane+0x58 / +0x5c, docs/game-ui.md), taken around its place. Nothing for a matrix or size that is not finite, no
 // size, or a box larger than the canvas (not believable: it would keep every tag out).
 std::optional<Box> PaneBox(const float m[12], float w, float h);
+// The same for a part of a pane: `w` x `h` around (`x`, `y`) in the pane's own units (a pane as wide as the picture
+// whose pieces lie in one corner of it: the d-pad's).
+std::optional<Box> PaneBox(const float m[12], float x, float y, float w, float h);
 
 // A tag's balloon, measured on rc17's hand shot 368-A-moves-A.png (1280 x 720, so x3 on the canvas): the balloon of
 // "B" is 70 x 42 px with its tail (210 x 126), its letters T_Text_00's 54 units an em (its layout, and
@@ -176,9 +179,8 @@ float TagWidth(const std::string& name);
 // What a tag's balloon takes round its point (the point at 0, 0), kTagMargin more on every side.
 Box TagReach(const std::string& name);
 // Where a tag's point goes so its balloon is whole on the picture (`half`: PictureHalf) and clear of every box:
-// unchanged when it already is; else moved in from the edge, and out of the box it is in across that box's nearest
-// side that keeps the balloon on the picture and out of the other boxes (a few rounds, for boxes next to each other).
-// Nothing (the tag left out) when no such place is found.
+// unchanged when it already is; else moved in from the edge, and out of the boxes to the nearest point that keeps the
+// balloon on the picture and out of all of them. Nothing (the tag left out) when there is no such place.
 std::optional<std::array<float, 2>> Avoid(const std::string& name, const std::array<float, 2>& at,
                                           const std::vector<Box>& keep_out,
                                           std::array<float, 2> half = {addr::kHalfWidth, addr::kHalfHeight});
