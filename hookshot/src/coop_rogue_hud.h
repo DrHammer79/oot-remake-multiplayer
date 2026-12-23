@@ -128,6 +128,12 @@ using PictureOfRow = std::function<std::string(std::uint8_t id, int level)>;   /
 SlotList SlotsFor(const std::vector<std::pair<std::uint8_t, std::uint8_t>>& rows, const FindRow& find_row,
                   const PictureOfRow& picture_of, int slots);
 
+// design-trial-momentum-0153: my Momentum as one more button right after the last pick (the Bunny Hood, the level in its
+// digits; design-trial-six-merge-0153 2: the row's one status button), so no pick's button ever moves for it. Level 0, no
+// button left ('slots' all picks) or the names line: the list as it is.
+inline constexpr const char* kMomentumPicture = "Armor_Child_Mask_Bunny";
+SlotList WithMomentum(SlotList list, int level, int slots);
+
 // ---- P5: the level bar ----
 inline constexpr const char* kBarPane = "Pa_RogueBar_00";   // rogue_ui.HUD_BAR
 namespace addr {   // (1.1.1's main; the same calls as coop_party_hud.h's hearts)
