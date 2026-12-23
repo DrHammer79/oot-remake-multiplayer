@@ -13,6 +13,7 @@ constexpr BeatenBool kBools0[] = {
 // King Dodongo: Get_StoneOfFire below EscapeDungeon: NotReady, Ready, KakarikoVillageNpc, KakarikoVillageLetter, DeathMtTrailIn, DeathMtTrailNpc, GoronCityIn, GoronCityDarniaroomNpcTalk01, GoronCityDarniaroomOpen, GoronCityDarniaTalk, DarniaRoomKokiriTalk, KokiriForestNPCTalk, KokiriForestFire, KokiriForestIn, SariaMelodyGet, SariaMelodyPlay, DodongoCavernOpne, DungeonStart, BossBattle
 constexpr std::uint32_t kBelow1[] = {0x57b849f0u, 0x17bfaa46u, 0x4011c4aau, 0x4d329ec9u, 0x1d5e4b01u, 0xf05c8740u, 0x4968c687u, 0x49a9bc8cu, 0xe4167a6au, 0xfa1d363au, 0xdf107a36u, 0xf8649356u, 0x70e44053u, 0xfef39213u, 0x19e79ac0u, 0xc9879474u, 0x1dfb4ab5u, 0x22a0fc04u, 0xb83d269bu};
 constexpr BeatenBool kBools1[] = {
+    {0x8046b089u, true, "DodongoCavern_BossGroundChange"},
     {0xe7922fedu, false, "Enemy_DungeonBoss_Dodongo_BossAppear"},
     {0xc1df671eu, true, "HavePlayedEvent.Get_StoneOfFire_DefeatBoss"},
     {0xa3003ce0u, true, "HavePlayedEvent.Dm_DodongoCave_BossIn"},
@@ -36,6 +37,7 @@ constexpr BeatenBool kBools3[] = {
 // Volvagia: SageOfFire below GoToWarpPoint: NotReady, Ready, StopDaruniaJr, TalkDaruniaJr, MoveStatue, EnterCrater, MeetSheik, EnterTemple, MeetDarunia, GetBossKey, MeetBoss, DefeatBoss
 constexpr std::uint32_t kBelow4[] = {0x57b849f0u, 0x17bfaa46u, 0xa4c817b4u, 0x570698a8u, 0xb489ca02u, 0x76464840u, 0xd29ec1c0u, 0x2a0e89c3u, 0x961c1579u, 0x0f0f0d43u, 0xebe0b5b7u, 0x576277fau};
 constexpr BeatenBool kBools4[] = {
+    {0x0d94327fu, true, "FireTemple_BossGroundChange"},
     {0xe8a30d2au, true, "Volvagia_TemporaryDelete"},
     {0xb0d64502u, false, "Enemy_DungeonBoss_Volvagia_BossAppear"},
     {0x19b706f1u, true, "HavePlayedEvent.SageOfFire_DefeatBoss"},
