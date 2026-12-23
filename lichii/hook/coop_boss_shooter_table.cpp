@@ -328,6 +328,79 @@ void Table::Follow(CoopPuppet::Guest& guest, Entry& e, std::uint64_t now_ms) {
     }
 }
 
+void Table::EndOldShot(CoopPuppet::Guest& guest, Entry& e, std::uint64_t now_ms) {
+    if (e.leftover || e.member.role != Role::copy) {
+        return;
+    }
+    const auto refused = [](const Todo& t) {
+        return t.shot.kind == Kind::prepare && !t.put_back && !t.end && t.refused_ms != 0 && t.shot.index >= 0;
+    };
+    if (std::none_of(e.queue.begin(), e.queue.end(), refused)) {
+        return;
+    }
+    std::uint64_t components = 0, shooter = 0, maker = 0;
+    if (!guest.Read(e.member.actor + addr::kActorComponents, &components, sizeof components) || components == 0 ||
+        !guest.Read(components + addr::kComponentShooter, &shooter, sizeof shooter) || shooter == 0 ||
+        !guest.Read(shooter + addr::kShooterOwner, &maker, sizeof maker) || maker != e.member.actor) {
+        return;
+    }
+    for (const Todo& t : e.queue) {
+        if (!refused(t)) {
+            continue;
+        }
+        const std::uint32_t key = t.shot.key;
+        // Our own sleep of that key goes first: it frees a record.
+        if (std::any_of(e.queue.begin(), e.queue.end(),
+                        [key](const Todo& q) { return (q.put_back || q.end) && q.shot.key == key; })) {
+            continue;
+        }
+        const auto kept = [&](std::int32_t local) {
+            return std::any_of(e.held.begin(), e.held.end(),
+                               [&](const auto& h) { return h.first.first == key && h.second.local == local; }) ||
+                   std::any_of(e.orphans.begin(), e.orphans.end(),
+                               [&](const Orphan& o) { return o.key == key && o.local == local; });
+        };
+        // The shot of the owner's record it prepares now (its last one is over), else one that is no owner's record
+        // (shot before this owner's list): with every record of ours used, one of ours is over in the owner's game.
+        std::int32_t old = -1, unnamed = -1;
+        bool free = false;
+        for (std::int32_t i = 0; i < 32 && !free; ++i) {
+            const auto state = CoopShotReflect::RecordState(guest, shooter, key, i);
+            if (!state) {
+                break;
+            }
+            free = *state == 0;  // asleep, or going to sleep: the prepare is only asked again
+            if (*state < 2 || *state > 4 || kept(i)) {
+                continue;  // (5: the game's sleep refuses it)
+            }
+            const auto owners = e.records.Owner(key, i);
+            if (owners && *owners == t.shot.index) {
+                old = i;
+            } else if (!owners && unnamed < 0) {
+                unnamed = i;
+            }
+        }
+        if (old < 0 && now_ms - t.refused_ms >= kUnnamedMs) {
+            old = unnamed;
+        }
+        if (free || old < 0) {
+            continue;
+        }
+        if (++counts_.old_shot_ended == 1) {
+            Note(e.member.name + ": shots: the owner prepares key " + Hex(key) + " again (owner seq " +
+                 std::to_string(t.shot.seq) + "), its last shot still flies here (our record " + std::to_string(old) +
+                 "): ended, so the new one is made");
+        }
+        Todo end;
+        end.shot.kind = Kind::sleep;
+        end.shot.key = key;
+        end.put_back = true;
+        end.local = old;
+        e.queue.push_front(end);
+        return;  // (one a frame)
+    }
+}
+
 void Table::EraseHeld(Entry& e, RecordKey record) {
     // A shoot or sleep that asked < 0 ("the first prepared one") ends the key's lowest record, as IndexMap::Local.
     auto h = record.second >= 0 ? e.held.find(record) : e.held.lower_bound({record.first, 0});
@@ -1259,6 +1332,7 @@ std::optional<CoopPuppet::Call> Table::Step(CoopPuppet::Guest& guest, bool after
                 t.asked_now = false;
             }
             Follow(guest, e, now_ms);
+            EndOldShot(guest, e, now_ms);
         }
     }
     for (auto& [actor, e] : entries_) {
