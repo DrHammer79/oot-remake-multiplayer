@@ -1179,6 +1179,12 @@ void Sync::CastFields(const std::vector<Seen>& fields) {
     our_fields_ = std::move(now);
 }
 
+std::string_view BossRingStandIn(std::string_view key) {
+    if (key == kFireRingWarning || key == kFireRingBurning || key == kFireRingEnd) return kFireRingActor;
+    if (key == kIceRingWarning || key == kIceRingBurning || key == kIceRingEnd) return kIceRingActor;
+    return {};
+}
+
 void Sync::ShowFieldCasts(std::uint64_t now_us) {
     for (FieldCast& cast : TakeFieldCasts()) {
         const bool ring = cast.player == kBossRingPlayer;
@@ -3851,12 +3857,6 @@ std::set<std::string> PackStandIns() {
         names.merge(StandInsIn(text));
     }
     return names;
-}
-
-std::string_view BossRingStandIn(std::string_view key) {
-    if (key == kFireRingWarning || key == kFireRingBurning || key == kFireRingEnd) return kFireRingActor;
-    if (key == kIceRingWarning || key == kIceRingBurning || key == kIceRingEnd) return kIceRingActor;
-    return {};
 }
 
 bool BossRingsHere(bool ice) {
