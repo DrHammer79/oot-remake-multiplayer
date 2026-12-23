@@ -735,7 +735,7 @@ TEST_CASE("auto-rejoin: a try that waits for the save is one try, and a refused 
     CHECK(p.TakeGaveUp());
 }
 
-TEST_CASE("auto-rejoin: Cancel join while a try waits for the save ends the tries; solo never tries") {
+TEST_CASE("auto-rejoin: Cancel join while a try waits for the save ends the tries, and solo never tries") {
     Planner p;
     Facts f = IdleOn();
     f.enabled = false;
