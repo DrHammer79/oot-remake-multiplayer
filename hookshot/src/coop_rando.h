@@ -62,8 +62,9 @@ inline constexpr const char* kHostOffFile = "host-switched-off.txt";
 // In kFolder: the host's hand-put seed folder a host's world switched ON in this guest's game (it had it off), switched
 // off again when it plays alone (Want::host_on, Plan::remember_on / forget).
 inline constexpr const char* kHostOnFile = "host-switched-on.txt";
-// fix-rando-old-seed-merge-0144 (rows 1240, 1260): in kFolder, the one seed folder the start merge may read
-// (Plan::merge_seed; merge_tables.py SEED_KEEP_FILE). Every other seed folder that is on is left out of the merge.
+// fix-rando-old-seed-merge-0144 (rows 1240, 1260): in kFolder, the one seed folder this game keeps (Plan::merge_seed;
+// merge_tables.py SEED_KEEP_FILE). With another seed still on above it the start merge goes into that one, whose files
+// the game reads, and names this one as the seed the settings ask for (row 2308).
 inline constexpr const char* kMergeSeedFile = "merge-seed.txt";
 inline constexpr const char* kTablesFile = "coop-tables.txt";      // in a seed: the size tables it was built beside
 // In a seed, for the players to share (player report: no spoiler log to post): OOTRR's own spoiler log (`generate
@@ -181,7 +182,7 @@ struct Plan {
     std::vector<std::string> remember_on;  // a guest: the host's hand-put seed switched on, into kHostOnFile
     bool forget = false;                // kHostOffFile and kHostOnFile are done with (removed)
     // fix-rando-old-seed-merge-0144: the seed folder this game keeps (folder; a guest's host hand-put seed: Want::keep),
-    // "" none. Written to kMergeSeedFile: the start merge reads only that seed (two seeds' saved values: "room twice").
+    // "" none. Written to kMergeSeedFile (the start merge names it when another seed is on above it).
     std::string merge_seed;
 };
 // What the game must do for `want`, given the seeds built and which mods are on now (Loader rows). `tables`: the

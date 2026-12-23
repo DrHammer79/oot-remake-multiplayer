@@ -1309,6 +1309,55 @@ class MergeRowsTest(unittest.TestCase):
         self.assertEqual(self.run_all()[0], 0)
         self.assertEqual(read(self.path(SEED, "romfs", "RSDB", AI)), own)
 
+    # fix-rando-merge-seed-not-top-0152 (row 2308): the seed the module keeps on below another one.
+    TOP, KEPT = "randomizer-NJTBQN97-s94a17062", "randomizer-NJTBQN97-s5d9b13ce"
+
+    def seeds_kept_below_top(self, with_rows):
+        """TOP over KEPT over the pack, KEPT in merge-seed.txt; `with_rows` ship an ActorInfo of their own ({mod: bytes})."""
+        self.put_rows(PACK, self.pack_rows())
+        self.put_sizes(PACK, 5000)
+        own = {}
+        for mod in (self.TOP, self.KEPT):
+            self.put_sizes(mod, 4000)
+            for name, text in ((mt.SEED_MARK, "default\n"), (mt.SEED_FILE, "NJTBQN97\n")):
+                with open(self.path(mod, name), "w", encoding="utf-8", newline="\n") as f:
+                    f.write(text)
+            if mod in with_rows:
+                own[mod] = read(self.put_rows(mod, self.game_rows() + [{"__RowId": "Of_" + mod, "Heap": 5}]))
+        with open(os.path.join(self.mods, mt.LIST_FILE), "w", encoding="utf-8", newline="\n") as f:
+            f.write(f"coop-mods 1\non {self.TOP}\non {self.KEPT}\non {PACK}\n")   # (the first row wins)
+        os.makedirs(os.path.join(self.mods, mt.CONTROL), exist_ok=True)
+        with open(os.path.join(self.mods, mt.CONTROL, mt.SEED_KEEP_FILE), "w", encoding="utf-8") as f:
+            f.write(self.KEPT + "\n")
+        return own
+
+    def assert_merged_as_read(self, mod):
+        """`mod`'s ActorInfo has the pack's rows and the module's mark, and the top seed's size table holds it."""
+        failed, fit = self.run_all()
+        self.assertEqual(failed, 0, self.lines)
+        ids = {r["__RowId"] for r in self.rows(mod)}
+        self.assertTrue({"CoopPuppet_Child", "CoopShot_Seed", "Of_" + mod} <= ids, ids)
+        self.assertIn(f"table {AI} ", read(self.path(mod, mt.ROWS_MARK)).decode("utf-8"))
+        self.assertGreaterEqual(self.sizes(self.TOP).get(AI_KEY), fit[AI_KEY])
+        return ids
+
+    def test_the_seed_the_game_reads_gets_the_pack_rows_not_the_kept_one_below_it(self):
+        own = self.seeds_kept_below_top((self.TOP, self.KEPT))
+        self.assertNotIn("Of_" + self.KEPT, self.assert_merged_as_read(self.TOP))   # (one seed's rows only)
+        self.assertEqual(read(self.path(self.KEPT, "romfs", "RSDB", AI)), own[self.KEPT])
+        self.assertFalse(os.path.exists(self.path(self.KEPT, mt.ROWS_MARK)))
+        # Its switch-off made at the next start: the kept seed gets the rows, the other one its own table back.
+        with open(os.path.join(self.mods, mt.LIST_FILE), "w", encoding="utf-8", newline="\n") as f:
+            f.write(f"coop-mods 1\noff {self.TOP}\non {self.KEPT}\non {PACK}\n")
+        self.assertEqual(self.run_all()[0], 0, self.lines)
+        self.assertIn("CoopPuppet_Child", {r["__RowId"] for r in self.rows(self.KEPT)})
+        self.assertEqual(read(self.path(self.TOP, "romfs", "RSDB", AI)), own[self.TOP])
+
+    def test_a_table_only_the_lower_seed_ships_is_merged_there(self):
+        # (the game reads each file from the topmost mod that has it: the lower seed's here)
+        self.seeds_kept_below_top((self.KEPT,))
+        self.assert_merged_as_read(self.KEPT)
+
 
 @unittest.skipIf(zstandard is None, "needs zstandard")
 class MergeRowsBetweenModsTest(MergeRowsTest):
@@ -1971,35 +2020,39 @@ class MergeGameDataTest(unittest.TestCase):
             self.merge()
         return out.getvalue().splitlines() + self.lines
 
-    def assert_one_seed(self, lines, kept, left):
+    def assert_one_seed(self, lines, kept, left, asked=False):
         self.assertFalse([ln for ln in lines if "room twice" in ln or "could not be merged" in ln], lines)
         self.assertEqual(self.served(kept), ({("Bool", 1): False, ("Bool", 2): False, ("Bool", 950): True,
                                               ("Int", 3): 5, ("Int", 900): 0}, 116))
         self.assertEqual(read(os.path.join(self.mods, left, "romfs", "GameData", GD)), self.raws[left])
         said = [ln for ln in lines if ln.startswith("Randomizer seeds:")]
         self.assertEqual(len(said), 1, lines)
-        self.assertIn(f"{left} left out of this merge", said[0])
-        self.assertIn(f"only one seed plays, {kept}", said[0])
+        self.assertIn(f"{kept} is above {left} in the mods list", said[0])
+        self.assertEqual(f"The randomizer's settings ask for {left}: switch {kept} off" in said[0], asked)
 
-    def test_a_changed_preset_merges_only_the_seed_the_module_keeps(self):
-        # Row 1260: the old preset's folder sorts after the new one (it would win), but the module keeps the new one.
+    def test_a_changed_preset_still_on_above_the_kept_seed_gets_the_merge(self):
+        # Rows 1260, 2308: the old preset's folder sorts after the new one the module keeps, and is still on (its
+        # switch-off not made yet): the game reads the old one's files, so they are the ones merged.
         old, new = "randomizer-AT38ZZCL-full_shuffle", "randomizer-AT38ZZCL-full_open-e0f7040b"
-        self.assert_one_seed(self.two_seeds(new, old, keep=new), new, old)
-        self.assertEqual([n for n, _ in mt.load_order(self.mods)], [self.CS, new])
+        self.assert_one_seed(self.two_seeds(new, old, keep=new), old, new, asked=True)
+
+    def test_the_kept_seed_on_top_gets_the_merge(self):
+        old, new = "randomizer-AT38ZZCL-full_open-e0f7040b", "randomizer-AT38ZZCL-full_shuffle"
+        self.assert_one_seed(self.two_seeds(old, new, keep=new), new, old)
 
     def test_two_seeds_without_the_modules_word_keep_the_first_row(self):
         old, new = "randomizer-AT38ZZCL-full_shuffle", "randomizer-AT38ZZCL-full_open-e0f7040b"
         lines = self.two_seeds(new, old)
         self.assert_one_seed(lines, old, new)
-        self.assertIn("the first row of them", [ln for ln in lines if ln.startswith("Randomizer seeds:")][0])
+        self.assertIn("Switch the others off", [ln for ln in lines if ln.startswith("Randomizer seeds:")][0])
 
-    def test_a_hand_put_seed_beside_a_built_one_is_left_out_not_deleted(self):
-        # Row 1240: "Randomizer" (put in by hand, first row: it would win) beside the kit-built seed the module keeps.
+    def test_a_hand_put_seed_above_a_built_one_gets_the_merge_neither_is_deleted(self):
+        # Row 1240: "Randomizer" (put in by hand, first row: it wins) beside the kit-built seed the module keeps.
         built = "randomizer-AT4RP85L-open-4e21a872"
         with open(os.path.join(self.mods, mt.LIST_FILE), "w", encoding="utf-8", newline="\n") as f:
             f.write(f"coop-mods 1\non Randomizer\non {built}\non {self.CS}\n")   # the first row wins
-        self.assert_one_seed(self.two_seeds(built, "Randomizer", keep=built), built, "Randomizer")
-        self.assertTrue(os.path.isdir(os.path.join(self.mods, "Randomizer")))
+        self.assert_one_seed(self.two_seeds(built, "Randomizer", keep=built), "Randomizer", built, asked=True)
+        self.assertTrue(os.path.isdir(os.path.join(self.mods, built)))
 
     def test_only_seed_names_are_seeds(self):
         # review-0144-al: a mod merely named like the randomizer is not a seed (two of them: one was left out)
@@ -4741,8 +4794,8 @@ class OtherActorsTest(unittest.TestCase):
         self.mark_ours("randomizer-1")
         order = [("zz_OOTRR-CUSTOM", self.path("zz_OOTRR-CUSTOM")), ("randomizer-1", self.path("randomizer-1")),
                  (PACK, self.path(PACK))]
-        real = mt.load_order
-        mt.load_order = lambda root: list(order)
+        real = mt.mods_on
+        mt.mods_on = lambda root: list(order)
         try:
             self.assertEqual(self.run_merge(), 0)
             first = read(self.path(PACK, "romfs", "System", "Resource", NAME))
@@ -4754,7 +4807,7 @@ class OtherActorsTest(unittest.TestCase):
             self.assertEqual(self.run_merge(), 0)
             self.assertEqual(read(self.path(PACK, "romfs", "System", "Resource", NAME)), first)
         finally:
-            mt.load_order = real
+            mt.mods_on = real
 
     def test_a_broken_pack_is_left_out_and_the_start_goes_on(self):
         # (review-504 s9: a SARC cut short inside a valid zstd frame raised struct.error out of the start)
