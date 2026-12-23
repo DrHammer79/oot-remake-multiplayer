@@ -5009,7 +5009,7 @@ TEST_CASE("player form + form moves: types 570/571, session and samples channels
 
 TEST_CASE("scene enemies: SCENE_ENEMIES 482, from the server only, every refused field") {
   CHECK(static_cast<std::uint16_t>(MessageType::scene_enemies) == 482);
-  CHECK(kProtocolVersion == 30);  // no bump: an older game skips it, an older server never sends it
+  CHECK(kProtocolVersion >= 30);  // no bump: an older game skips it, an older server never sends it
   CHECK(channel_of(MessageType::scene_enemies) == kChannelSession);
   CHECK(may_send(Sender::server, MessageType::scene_enemies));
   CHECK_FALSE(may_send(Sender::client, MessageType::scene_enemies));
@@ -5303,6 +5303,69 @@ TEST_CASE("grab state: type 573, session channel, both ways, 9 bytes, the holder
   bad = on;
   bad.flags = static_cast<std::uint8_t>(4 << 1);  // no such end
   CHECK(encode(Message{bad}, out) == Error::bad_value);
+}
+
+// The enemy files of a join (protocol 31, docs/seed-gate.md "Enemy files").
+TEST_CASE("enemy gate: HELLO and REFUSED wrong_world carry the enemy files, with and without what follows") {
+  Hello h;
+  h.build_id = "coop test";
+  h.game_build_id = "e0f3ccfaf50065ae";
+  h.game_version = "1.1.1";
+  h.nickname = "Link";
+  const std::size_t none = must_encode(h).size();
+  EnemyFiles files;
+  files.built.fill(0x11);
+  files.extra.fill(0x22);
+  files.bits = EnemyFiles::kCustom | EnemyFiles::kExtra;
+  Message m;
+  for (const bool share : {false, true}) {
+    for (const bool number : {false, true}) {
+      CAPTURE(share);
+      CAPTURE(number);
+      h.key_share.reset();
+      h.previous_number.reset();
+      if (share) h.key_share = KeyShare{};
+      if (number) h.previous_number = 3;
+      for (const bool has : {false, true}) {
+        h.enemies = has ? std::optional(files) : std::nullopt;
+        const Bytes b = must_encode(h);
+        CHECK(b.size() == none + (has ? 65 : 0) + (share ? kKeyShareBytes : 0) + (number ? 1 : 0));
+        REQUIRE(decode(b, m) == Error::none);
+        CHECK(std::get<Hello>(m) == h);
+      }
+    }
+  }
+  // Unknown bits, and a "has" byte that is neither 0 nor 1.
+  Bytes out;
+  Hello bad = h;
+  bad.enemies->bits = 8;
+  CHECK(encode(bad, out) == Error::bad_value);
+  h.enemies = files;
+  h.key_share.reset();
+  h.previous_number.reset();
+  const Bytes good = must_encode(h);
+  Bytes b = good;
+  b.back() = 8;
+  CHECK(decode(b, m) == Error::bad_value);
+  b = good;
+  b[b.size() - 66] = 2;
+  CHECK(decode(b, m) == Error::bad_value);
+  b = good;
+  b.resize(b.size() - 1);   // (cut short)
+  b[2] = static_cast<std::uint8_t>(b[2] - 1);
+  CHECK(decode(b, m) != Error::none);
+
+  JoinWorld w;
+  w.mismatch = WorldMismatch::enemies;
+  w.host_name = "Saria";
+  for (const bool has : {false, true}) {
+    w.host_enemies = has ? std::optional(files) : std::nullopt;
+    const Refused r{RefuseReason::wrong_world, w};
+    REQUIRE(decode(must_encode(r), m) == Error::none);
+    CHECK(std::get<Refused>(m) == r);
+  }
+  w.mismatch = static_cast<WorldMismatch>(5);
+  CHECK(encode(Refused{RefuseReason::wrong_world, w}, out) == Error::bad_value);
 }
 
 // Seed gate (docs/seed-gate.md): HELLO's seeds and REFUSED wrong_world's world.

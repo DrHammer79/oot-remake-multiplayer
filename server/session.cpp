@@ -563,6 +563,7 @@ void Session::admit(ConnectionId id, Connection& c, const Hello& hello,
     ++stats_.world_refused;
     const char* what = check.mismatch == WorldMismatch::missing       ? " lacks the host's randomizer seed "
                        : check.mismatch == WorldMismatch::other_files ? " has the host's randomizer seed built unlike it: "
+                       : check.mismatch == WorldMismatch::enemies     ? " has other enemy files than the host"
                                                                       : " plays a randomizer seed the host does not: ";
     refuse(id, c, RefuseReason::wrong_world, now_us, hello.nickname + what + check.seed,
            host_world(check.mismatch));
@@ -740,6 +741,7 @@ void Session::admit(ConnectionId id, Connection& c, const Hello& hello,
   c.active_at = now_us;
   c.number = welcome.player_number;
   c.nickname = hello.nickname;
+  c.enemies = hello.enemies;
   c.player_key = player_key;
   // The Lobby: a key another player in has too (a kit copied to a friend):
   // this one is known by name, so a mute or ban of one never takes both.
@@ -2056,7 +2058,7 @@ void Session::mods_gate_check(std::uint64_t now_us) {
 JoinCheck Session::world_check(const Hello& hello) const {
   if (!config_.seed_gate || !host_) return {};
   const Connection& host = connections_.at(*host_);
-  return join_check(host.mods ? &*host.mods : nullptr, hello.seeds);
+  return join_check(host.mods ? &*host.mods : nullptr, hello.seeds, host.enemies, hello.enemies);
 }
 
 JoinWorld Session::host_world(WorldMismatch mismatch) const {
@@ -2068,6 +2070,7 @@ JoinWorld Session::host_world(WorldMismatch mismatch) const {
     const Connection& host = connections_.at(*host_);
     w.host_name = host.nickname;
     if (host.mods) w.host_seeds = seed_entries(*host.mods);
+    w.host_enemies = host.enemies;
   }
   if (w.host_name.empty()) w.host_name = "host";
   if (mod_settings_) {

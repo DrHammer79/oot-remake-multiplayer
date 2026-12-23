@@ -1274,6 +1274,8 @@ class Session {
     std::uint64_t active_at = 0;
     std::optional<protocol::Vec3> active_place;
     std::string nickname;
+    // The enemy files its HELLO named (protocol 31); the host's are what a joiner's are checked against.
+    std::optional<protocol::EnemyFiles> enemies{};
     // Its last MOD_LIST, with its number (docs/protocol.md, "Mods").
     std::optional<protocol::ModList> mods;
     std::uint64_t mods_differ_since = 0;  // mods gate: when its list was first seen to differ from the host's; 0 none
