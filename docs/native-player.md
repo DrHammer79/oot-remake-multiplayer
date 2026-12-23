@@ -355,6 +355,8 @@ textures in the same handle.
   player's own body still has to appear. While the donor waits for room the 15 s above do not run
   (`LookView::room_wait`); the slot looks again once a second. A shown body that waits gets the room of the donor of a
   player who is not shown here; that player's real Player goes with it (`Director::LookRoomStep`).
+- A player's own body is made before their donor, after a scene load too: the donor goes first only when the own body
+  has been missing for 30 s (`Slot::missing_since_ms`) and does not itself wait for room.
 - A refusal for a wait is tried again in the same scene when there is room, after 5 s, then 10 s, up to 4 minutes
   (`LookRetry`; from the start on our next scene load). Not while the player is carried or our cutscene runs. Before,
   one refused donor left the player the plain copy until the next scene load, and bosses pick real Players only.

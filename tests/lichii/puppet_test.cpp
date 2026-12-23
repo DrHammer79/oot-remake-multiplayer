@@ -6754,7 +6754,10 @@ struct RoomWorld {
     std::vector<Player> players;
     std::vector<Body> bodies;
     std::vector<std::uint64_t> heaps;
-    std::map<int, std::uint64_t> no_donor_since;
+    struct NoDonor {
+        std::uint64_t actor = 0, since = 0;
+    };
+    std::map<int, NoDonor> no_donor;   // as Dresser::Frame: of one real Player, only while it is in NativeLooks
     std::string scene = "KokiriForest_Child";
     int rooms = 0, next = 0, creates = 0, into_full = 0;
     std::uint64_t now = 1000;
@@ -6842,11 +6845,17 @@ struct RoomWorld {
             g.guest.Set(b.handle, at);
             bodies.push_back(b);
         }
-        for (const auto& v : d.NativeLooks()) {
+        const auto looks = d.NativeLooks();
+        std::erase_if(no_donor, [&looks](const auto& k) {
+            return std::none_of(looks.begin(), looks.end(), [&k](const auto& v) {
+                return v.number == k.first && v.actor == k.second.actor;
+            });
+        });
+        for (const auto& v : looks) {
             if (v.donor != 0) d.SetNativeDressed(v.number, v.actor);
             if (v.donor != 0 || v.room_wait) {
-                no_donor_since.erase(v.number);
-            } else if (now - no_donor_since.try_emplace(v.number, now).first->second >= 15000) {
+                no_donor.erase(v.number);
+            } else if (now - no_donor.try_emplace(v.number, NoDonor{v.actor, now}).first->second.since >= 15000) {
                 CoopPuppet::NativeLookFailed(v.number, v.look_key, true);
             }
         }
@@ -6970,7 +6979,22 @@ TEST_CASE("look donor room: join with a full heap takes the room of a player out
     w.Reload("HyruleField_Child");
     w.Join(2);
     w.Run(20);
-    for (const std::uint8_t n : {1, 2, 3}) CHECK(w.Dressed(n));
+    for (const int n : {1, 2, 3}) {
+        CAPTURE(n);
+        CHECK(w.Dressed(static_cast<std::uint8_t>(n)));
+    }
+    CHECK(w.into_full == 0);
+}
+
+TEST_CASE("look donor room: a real Player that waited long for room is made before its own donor") {
+    NativeReset reset;
+    RoomWorld w(0);
+    w.Join(1);
+    w.Run(45);   // (longer than kDonorAfterOwnMs)
+    CHECK(w.creates == 0);
+    w.rooms = 1;
+    w.Run(10);
+    CHECK(w.Dressed(1));
     CHECK(w.into_full == 0);
 }
 

@@ -1669,6 +1669,7 @@ private:
         std::uint64_t elink_free_before = 0;
         std::string wanted_actor;     // the actor its target asked for, last seen
         std::uint64_t wanted_since_ms = 0;  // since when (Input::settle_ms)
+        std::uint64_t missing_since_ms = 0;  // wanted and not live since (a scene load starts it again); 0: live or not wanted
         int refused = 0;                    // creates refused in a row
         bool donor_wait_said = false;       // fix-create-oom-crash-0144: "waits for its player's own body" said
         std::string anim_name;        // played on it; "" none yet
@@ -2129,8 +2130,8 @@ private:
     // The same, once a slot's such body is live: what it took, and the need raised to it (CoopELinkHeap::Learn).
     void ELinkTook(Slot& slot, Guest& guest);
     int LivePlayerEffectBodies() const;
-    // look-donor-room: another player's own shown body still has to be made (at most kDonorAfterOwnMs after it was
-    // wanted), so `player`'s donor leaves it the last room.
+    // look-donor-room: another player's own shown body still has to be made (for at most kDonorAfterOwnMs from when it
+    // was first missing), so `player`'s donor leaves it the last room.
     bool OwnBodyToCome(std::uint8_t player, std::uint64_t now_ms) const;
     // Once a second: a shown body waiting for room gets that of the donor of a player who is not shown here; with none
     // waiting, a player whose real Player was given up for a wait is tried again when there is room.
