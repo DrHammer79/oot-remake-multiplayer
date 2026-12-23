@@ -77,8 +77,20 @@ void Screen::Publish(nui::Game& game, std::uint64_t now_ms) { can_show_.store(Pr
 
 bool Screen::CanShow() { return TheScreen().can_show(); }
 
+bool Screen::Block(nui::Game& game) {
+    if (block_ != 0) return true;
+    const auto block = game.Call(game.At(nui::addr::kMalloc), {kBlockBytes, 0, 0, 0, 0});
+    if (!block || *block == 0 || !game.Write(*block + kOwnAt, kOwnPane, std::strlen(kOwnPane) + 1)) {
+        Say("the game gave no memory");
+        return false;
+    }
+    block_ = *block;
+    return true;
+}
+
 std::uint64_t Screen::Find(nui::Game& game) {
-    return nui::ScreenByVtable(game, nui::addr::kInfoVtable, addr::kNamePa_SlideListB_00);
+    if (nui::PlayUiDown() || !Block(game)) return 0;
+    return nui::ScreenByVtableName(game, nui::addr::kInfoVtable, block_ + kOwnAt);
 }
 
 bool Screen::Present(nui::Game& game, std::uint64_t now_ms) {
@@ -250,14 +262,6 @@ void Screen::Step(nui::Game& game, const std::optional<ui::SwapView>& view, std:
         shown_.reset();
         for (auto& n : set_) n.clear();
         return;
-    }
-    if (block_ == 0) {
-        const auto block = game.Call(game.At(nui::addr::kMalloc), {kBlockBytes, 0, 0, 0, 0});
-        if (!block || *block == 0) {
-            Say("the game gave no memory");
-            return;
-        }
-        block_ = *block;
     }
     now_ms_ = now_ms;
     const Shown s = ShownFor(*view);

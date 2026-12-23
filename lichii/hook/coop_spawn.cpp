@@ -1680,7 +1680,9 @@ std::map<std::uint64_t, std::uint64_t> Director::Live() const {
 
 std::size_t Director::UsedCopySlots(bool shots) const {
     return std::size_t(std::count_if(slots_.begin(), slots_.end(), [&](const Slot& s) {
-        return s.key != 0 && !s.prop && (shots || !ShotLane(s.key));
+        if (s.key == 0) return false;
+        const Lane lane = LaneOf(s.key, s.prop);
+        return lane == Lane::enemy || (shots && lane == Lane::shot);
     }));
 }
 
@@ -3047,15 +3049,21 @@ std::optional<CoopPuppet::Call> Director::Next(CoopPuppet::Guest& guest, std::ui
                                        [](const Slot& s) { return s.key == 0; });
         // fix-longshot-water-unmade-0144: a long-lived kind (an enemy, a drop, ...) never takes the shot lane's
         // kShotSlots, so another player's shot is made even while those fill their own slots for a whole scene.
-        // fix-trial-prop-base-run-faults-0152: the Trial's props have kPropSlots, and no other kind takes those.
+        // fix-trial-prop-base-run-faults-0152, fix-trial-powers-0152: the props, what the powers make, the drops and
+        // the other players' bodies each have slots of their own (OwnSlots), and no other kind takes those.
+        const Lane lane = LaneOf(copy.key, copy.prop);
+        const std::size_t own = OwnSlots(lane);
+        const auto alike = [lane, own](std::uint64_t key, bool prop) {  // (of the same share)
+            const Lane other = LaneOf(key, prop);
+            return own != 0 ? other == lane : OwnSlots(other) == 0;
+        };
         const auto used = [this](auto of) {
             return std::size_t(std::count_if(slots_.begin(), slots_.end(),
                                              [&](const Slot& s) { return s.key != 0 && of(s); }));
         };
-        const bool share_full =
-            copy.prop              ? used([](const Slot& s) { return s.prop; }) >= kPropSlots
-            : ShotLane(copy.key) ? UsedCopySlots(true) >= kCopySlots
-                                 : LongLivedFull();
+        const bool share_full = own != 0 ? used([&](const Slot& s) { return alike(s.key, s.prop); }) >= own
+                                : lane == Lane::shot ? UsedCopySlots(true) >= kCopySlots
+                                                     : LongLivedFull();
         if (free == slots_.end() || share_full) {
             // design-copy-giveup-retry-0141 (case F): asked the frame a slot frees; a long wait is said once.
             if (slots_full_since_ == 0) {
@@ -3064,25 +3072,30 @@ std::optional<CoopPuppet::Call> Director::Next(CoopPuppet::Guest& guest, std::ui
                 slots_full_said_ = true;
                 const auto busy = [&](std::initializer_list<Phase> phases) {
                     return used([&](const Slot& s) {
-                        return s.prop == copy.prop && std::find(phases.begin(), phases.end(), s.phase) != phases.end();
+                        return alike(s.key, s.prop) && std::find(phases.begin(), phases.end(), s.phase) != phases.end();
                     });
                 };
                 const auto waiting = std::count_if(copies_.begin(), copies_.end(), [&](const Copy& w) {
-                    return w.prop == copy.prop && Due(w, now_ms);
+                    return alike(w.key, w.prop) && Due(w, now_ms);
                 });
-                Say(std::to_string(waiting) + (copy.prop ? " props" : " copies") + " wait for a free slot (" +
+                Say(std::to_string(waiting) +
+                    (lane == Lane::prop     ? " props"
+                     : lane == Lane::runner ? " made actors"
+                     : lane == Lane::drop   ? " drops"
+                     : lane == Lane::body   ? " bodies"
+                                            : " copies") + " wait for a free slot (" +
                     std::to_string(busy({Phase::creating, Phase::waiting, Phase::live})) + " of " +
-                    std::to_string(copy.prop ? kPropSlots : kCopySlots) + " busy: " +
+                    std::to_string(own != 0 ? own : kCopySlots) + " busy: " +
                     std::to_string(busy({Phase::creating, Phase::waiting})) + " being made, " +
                     std::to_string(busy({Phase::live})) + " live" +
-                    (copy.prop ? std::string(")") : "; " + std::to_string(kShotSlots) + " kept for shots)"));
+                    (own != 0 ? std::string(")") : "; " + std::to_string(kShotSlots) + " kept for shots)"));
             }
             if (free == slots_.end()) {
                 return std::nullopt;  // all busy: next frame
             }
             continue;  // this kind's share is full: another kind later in the list may still have room
         }
-        if (copy.prop) {  // (the others may still wait: their clock goes on)
+        if (own != 0) {  // (the enemies may still wait: their clock goes on)
             return CreateIn(guest, copy, std::size_t(free - slots_.begin()), manager, create_default, now_ms, 1);
         }
         slots_full_since_ = 0;
@@ -3219,6 +3232,7 @@ Director& TheDirector() {
 #include "coop/host/player_reader.hpp"
 #include "coop_dbno_body.h"
 #include "coop_boss_native.h"  // NoteOwnShotEnd (issue 150)
+#include "coop_weak_point_log.h"  // build-boss-weak-points-p0-0152: log lines only
 #include "coop_objects.h"  // OurLinkActor (row 177)
 #include "coop_flags.h"  // EmulatorMemory
 #include "coop_pvp_game.h"
@@ -3249,6 +3263,44 @@ bool On() {
 }
 
 class Glue {
+    // build-boss-weak-points-p0-0152 (log lines only): with a boss in the objects walk, where our shots ended and every
+    // bomb of this walk (coop_weak_point_log.h); then the lines due, hit records of any enemy too.
+    void NoteWeakPoints(const std::vector<Seen>& seen, const std::map<std::uint64_t, std::uint64_t>& live,
+                        const std::vector<coop::protocol::Message>& send) {
+        CoopWeakPointLog::Log& log = CoopWeakPointLog::TheLog();
+        const std::uint64_t now = CoopEvery::NowUs();
+        if (log.BossHere(now)) {
+            for (const auto& at : sync_.ReturnTurns()) {
+                log.ShotEnd("return shot", "turned", at, now);
+            }
+            for (const auto& f : sync_.Flights()) {
+                Vec3 at = f.last_at;
+                for (const auto& m : send) {
+                    if (const auto* gone = std::get_if<coop::protocol::ObjectRemove>(&m); gone && gone->id == f.id) {
+                        at = gone->position;
+                    }
+                }
+                log.ShotEnd(f.name,
+                            f.reason == coop::protocol::RemoveReason::hit        ? "hit"
+                            : f.reason == coop::protocol::RemoveReason::exploded ? "exploded"
+                                                                                 : "gone",
+                            at, now);
+            }
+            std::vector<CoopWeakPointLog::Bomb> bombs;
+            for (const Seen& s : seen) {
+                if (CoopBombShare::IsBomb(s.name) || CoopBombShare::IsBombchu(s.name)) {
+                    const bool copy = std::any_of(live.begin(), live.end(),
+                                                  [&s](const auto& made) { return made.second == s.address; });
+                    bombs.push_back({s.address, s.name, s.position, copy});
+                }
+            }
+            log.Bombs(bombs, now);
+        }
+        for (const auto& line : log.Take(now)) {
+            LOG_INFO(Core, "coop: weak point: {}", line);
+        }
+    }
+
 public:
     void Frame(Core::System& system, coop::host::Session* session,
                const std::optional<std::string>& scene, u64 now_us) {
@@ -3488,6 +3540,7 @@ public:
                 }
             }
         }
+        NoteWeakPoints(seen, live, send);  // log lines only (coop_weak_point_log.h)
         if (send.empty()) {
             return;
         }

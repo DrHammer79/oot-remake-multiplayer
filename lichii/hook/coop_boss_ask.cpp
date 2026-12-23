@@ -157,11 +157,6 @@ Verdict Book::Gate(std::string_view request, std::uint64_t now_us) {
         }
     }
     if (!copy_here) return Verdict::pass;
-    if (const auto a = allowed_.find(setting);
-        a != allowed_.end() && now_us >= a->second && now_us - a->second < kGlueAskUs) {
-        Waited(setting, Verdict::glue_asked, now_us, true);
-        return Verdict::glue_asked;  // (no line of its own: the glue's line says it)
-    }
     const auto said = [&](Verdict v) {
         const std::string tag = std::string(setting) + "/" + std::string(VerdictName(v));
         std::uint32_t& n = said_[tag];
@@ -172,6 +167,11 @@ Verdict Book::Gate(std::string_view request, std::uint64_t now_us) {
         }
         return v;
     };
+    if (const auto a = allowed_.find(setting);
+        a != allowed_.end() && now_us >= a->second && now_us - a->second < kGlueAskUs) {
+        Waited(setting, Verdict::glue_asked, now_us, true);
+        return said(Verdict::glue_asked);  // (fix-gohma-intro-twice-0152: every pass of a copy's ask has its line)
+    }
     if (owner_asked) {
         Waited(setting, Verdict::owner_asked, now_us, true);
         return said(Verdict::owner_asked);
