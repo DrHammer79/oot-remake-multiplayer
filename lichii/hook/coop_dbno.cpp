@@ -360,8 +360,23 @@ bool Machine::OwnRespawn(const Input& in) const {
            (own_paid_ || in.respawns_left > 0);
 }
 
-bool Machine::NoRespawn(const Input& in) const {
-    return (in.hv_free_play || in.hv_round) && in.connected && !in.villain && !in.run.on && in.respawns_left == 0;
+bool Machine::ModeOff(const Input& in) const {
+    return mode_off_since_us_ != 0 && in.now_us >= mode_off_since_us_ + kModeOffUs;
+}
+
+bool Machine::NoRespawn(const Input& in) {
+    const bool on = in.hv_free_play || in.hv_round;
+    if (on || !in.connected) {
+        mode_off_since_us_ = 0;
+    } else if (mode_off_since_us_ == 0) {
+        mode_off_since_us_ = std::max<std::uint64_t>(in.now_us, 1);
+    }
+    if (in.villain || in.run.on || ModeOff(in)) {
+        none_left_ = false;
+    } else if (on && in.connected) {
+        none_left_ = in.respawns_left == 0;
+    }
+    return none_left_;   // (offline, or back and not told yet: what was heard last)
 }
 
 bool Machine::TeamRespawn(const Input& in) const {
@@ -463,12 +478,18 @@ Output Machine::Frame(const Input& in) {
     }
     const bool round = in.hv_round && in.connected && !in.villain && !run;
     // Heroes vs Villains: a Hero past their respawns watches until the count is full again, a round starts or ends, or
-    // the mode goes off (docs/heroes-villains.md). A dropped connection is none of these.
+    // the mode goes off (docs/heroes-villains.md). A dropped connection is none of these,
+    // nor is a new one that has not heard of the mode yet.
     const bool no_respawn = NoRespawn(in);
     if (in.connected && (!no_respawn || (in.hv_round && !in_round_))) {
-        spent_ = put_out_ = false;
+        spent_ = false;
     }
-    put_out_ = in.connected && no_respawn && (put_out_ || in.hv_put_out);
+    // Told to watch: the word comes before the mode itself does, so it waits for it. Then the same ends it, but the
+    // first round seen on this connection is the one we are out of, not a new one.
+    const bool mode_on = in.hv_free_play || in.hv_round;
+    put_out_ = (put_out_ || in.hv_put_out) && in.connected && !in.villain && !run && !ModeOff(in) &&
+               !(mode_on && (!no_respawn || (in.hv_round && !in_round_ && mode_seen_)));
+    mode_seen_ = in.connected && mode_on;
     if (in.connected) {
         if (in_round_ && in.hv_no_round) {
             round_over_ = !run && (state_ == State::downed || state_ == State::spectating);
@@ -524,7 +545,7 @@ Output Machine::Frame(const Input& in) {
 
     switch (state_) {
     case State::up:
-        if (active && put_out_ && in.life && *in.life > 0) {
+        if (active && put_out_ && no_respawn && in.life && *in.life > 0) {
             Enter(State::spectating, in.now_us);
             watch_ = PickWatch(in);
             out.by = watch_;

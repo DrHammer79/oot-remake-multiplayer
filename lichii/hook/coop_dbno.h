@@ -234,6 +234,9 @@ inline constexpr std::uint64_t kOutAgainUs = 500'000;   // out and still alive: 
 // Downed with no Link this long (not a load: back on the title screen): up
 // again without a word, as the save that is loaded next decides the life.
 inline constexpr std::uint64_t kGoneUs = 20'000'000;
+// Heroes vs Villains reads off for this long while connected: the mode is off. Shorter: a new connection that has not
+// been told yet (DBNO_MODE comes first, the mode's stage and settings last).
+inline constexpr std::uint64_t kModeOffUs = 5'000'000;
 inline constexpr std::uint64_t kStateSendUs = 500'000;  // DBNO_STATE while downed, with nobody reviving
 inline constexpr std::uint64_t kStateSendRevivingUs = 100'000;  // and while the ring fills
 // Spectating: back up once no enemy has been near the players watched for
@@ -493,7 +496,8 @@ private:
     // the last one is at 0 while its Hero is on the way back up).
     void NoticeRespawns(const Input& in);
     bool OwnRespawn(const Input& in) const;                      // we have one left, or ours is under way
-    bool NoRespawn(const Input& in) const;                       // the mode is on and we have none: no way up by one
+    bool ModeOff(const Input& in) const;                         // off for kModeOffUs, not just not told yet
+    bool NoRespawn(const Input& in);                       // the mode is on and we have none: no way up by one
     bool TeamRespawn(const Input& in) const;                     // another Hero has
     proto::DbnoStatus Status() const;
     void Enter(State state, std::uint64_t now_us);
@@ -544,6 +548,9 @@ private:
     // Heroes vs Villains (NoticeRespawns).
     bool own_paid_ = false;             // spectating with a respawn that was left when it began
     bool put_out_ = false;              // told to watch (Input::hv_put_out), or left for the title screen as one who is out
+    bool none_left_ = false;            // the last count heard with the mode on was 0 (stands while the mode is not known)
+    bool mode_seen_ = false;            // the mode was on last frame, on this connection
+    std::uint64_t mode_off_since_us_ = 0;   // connected and the mode reads off since then (kModeOffUs)
     bool spent_ = false;                // spectating with none left when it began: we watch, nothing brings us up
     std::uint64_t hold_wait_us_ = 0;    // how long we have waited for another Hero's respawn (kRespawnHoldUs)
     struct Paid {

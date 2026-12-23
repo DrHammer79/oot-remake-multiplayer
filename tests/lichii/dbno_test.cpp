@@ -2352,7 +2352,10 @@ TEST_CASE("dbno hv: a Hero who left with no respawn left watches again once back
     SUBCASE("in a round") { round = true; }
     Round(g, round, 0);
     g.life = std::nullopt;  // still loading when the server says it
+    g.hv_round = g.hv_free_play = false;  // and the mode is told after it
     g.hv_put_out = true;
+    g.Run(2 * kS);
+    Round(g, round, 0);
     g.Run(5 * kS);
     CHECK(g.machine.Now() == State::up);
     g.life = 12;
@@ -2394,6 +2397,32 @@ TEST_CASE("dbno hv: the title screen is no way around the respawn limit") {
     CHECK(o.back == CoopDbno::Back::spent);
 }
 
+TEST_CASE("dbno hv: a Hero with no respawn left watches on after a dropped connection, the mode is told last") {
+    for (const bool round : {false, true}) {
+        for (const bool down : {false, true}) {  // dropped while down (the time runs out offline), or while watching
+            CAPTURE(round);
+            CAPTURE(down);
+            Game g;
+            g.rules.bleed_s = 10;
+            g.team = {VillainMate(2), Mate(3, {5, 0, 0})};
+            Round(g, round, 0);
+            g.Step();
+            g.Down();
+            if (!down) g.Run(11 * kS);
+            g.connected = g.hv_round = g.hv_free_play = false;
+            g.Run(11 * kS);
+            CHECK(g.machine.Now() == State::spectating);
+            g.connected = true;
+            g.Run(2 * kS);  // DBNO_MODE is in, the mode's stage is not
+            Round(g, round, 0);
+            const Output o = g.Run(60 * kS);
+            CHECK(o.state == State::spectating);
+            CHECK(o.back == CoopDbno::Back::spent);
+            CHECK(g.beside_asks + g.entrance_asks == 0);
+        }
+    }
+}
+
 TEST_CASE("dbno hv: a Hero with no respawn left watches while another Hero is up") {
     Game g;
     g.rules.bleed_s = 10;
@@ -2432,7 +2461,7 @@ TEST_CASE("dbno hv: a Hero with no respawn left watches while another Hero is up
     SUBCASE("until the mode goes off") {
         watch_spent(false);
         g.hv_free_play = false;
-        g.Run(CoopDbno::kQuietUs + 3 * kFrame);
+        g.Run(CoopDbno::kModeOffUs + CoopDbno::kQuietUs + 3 * kFrame);
         CHECK(g.machine.Now() == State::up);
     }
     SUBCASE("the one watched leaves: no entrance, and a dropped connection changes nothing") {
