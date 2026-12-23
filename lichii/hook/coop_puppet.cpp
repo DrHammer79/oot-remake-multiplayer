@@ -3628,27 +3628,31 @@ bool Director::CreateGateWait(Slot& slot, const Target& target, std::uint64_t no
     const bool player_body = CoopELinkHeap::IsPlayerEffectActor(target.actor);
     // (not while its ELinkUserCreate heap wait runs: that body asks nothing then, so a look copy may go meanwhile and a
     // player whose body cannot fit is still shown by Navi)
-    if (player_body && now_ms >= slot.elink_wait_until) create_gate_->WantPlayerBody(now_ms);
-    if (create_gate_->WaitLeft(input_.scene, now_ms) != 0) return true;  // (said with the drop that began it)
     const auto heavy = [](std::string_view name) {
         return CoopELinkHeap::IsPlayerEffectActor(name) || IsLookCopy(name);
     };
-    if (!heavy(target.actor)) return false;
-    if (const std::uint8_t player = PlayerOf(slot.number); player != slot.number) {
+    const Target* behind = nullptr;   // its player's own body, which this donor waits for
+    if (const std::uint8_t player = PlayerOf(slot.number); player != slot.number && heavy(target.actor)) {
         for (const auto& own : slots_) {
             if (own.number != player) continue;
             const Target* own_target = Wanted(player);
             if (own_target != nullptr && heavy(own_target->actor) && own.phase != Phase::live &&
-                (StillAwaited(own, now_ms) ||
-                 (own.phase == Phase::idle && own.elink_wait_said_ms != 0))) {
-                if (!slot.donor_wait_said) {
-                    slot.donor_wait_said = true;
-                    Say("P" + std::to_string(slot.number) + ": " + target.actor + " waits for P" +
-                        std::to_string(player) + "'s own body (" + own_target->actor + ") to be live first");
-                }
-                return true;
+                (StillAwaited(own, now_ms) || (own.phase == Phase::idle && own.elink_wait_said_ms != 0))) {
+                behind = own_target;
             }
         }
+    }
+    // (nor while it is held behind that body: it asks nothing then either)
+    if (player_body && behind == nullptr && now_ms >= slot.elink_wait_until) create_gate_->WantPlayerBody(now_ms);
+    if (create_gate_->WaitLeft(input_.scene, now_ms) != 0) return true;  // (said with the drop that began it)
+    if (!heavy(target.actor)) return false;
+    if (behind != nullptr) {
+        if (!slot.donor_wait_said) {
+            slot.donor_wait_said = true;
+            Say("P" + std::to_string(slot.number) + ": " + target.actor + " waits for P" +
+                std::to_string(PlayerOf(slot.number)) + "'s own body (" + behind->actor + ") to be live first");
+        }
+        return true;
     }
     slot.donor_wait_said = false;
     return !create_gate_->Claim(this, slot.number, now_ms, !player_body);
@@ -3687,6 +3691,7 @@ bool Director::ELinkRoomWait(Slot& slot, const Target& target, Guest& guest, std
             Say(who + line + ": creates are not held on it this run");
         }
         slot.elink_free_before = 0;
+        slot.elink_wait_said_ms = 0;   // (it waits no more)
         return false;
     case eh::Verdict::make:
         break;
@@ -3718,13 +3723,14 @@ void Director::LookRoomStep(Guest& guest, std::uint64_t now_ms) {
     if (input_.scene.empty() || now_ms - look_room_ms_ < kELinkWaitMs) return;
     look_room_ms_ = now_ms;
     const auto busy = [](std::uint8_t n, const Target& t) { return CopyBusy(n, t); };
-    std::uint8_t waits = 0;   // a player whose own shown body waits for room
+    std::uint8_t waits = 0;   // a player whose shown body waits for room: their own, or the donor that stands in
     for (const auto& s : slots_) {
         const Target* t = Wanted(s.number);
-        if (s.number >= 1 && s.number < kDonorBase && s.phase == Phase::idle && s.elink_wait_said_ms != 0 && t != nullptr &&
-            t->show != Show::hide) {
-            waits = s.number;
-        }
+        if (t == nullptr || t->show == Show::hide || s.phase != Phase::idle || s.elink_wait_said_ms == 0) continue;
+        const std::uint8_t n = PlayerOf(s.number);
+        const bool own = s.number >= 1 && s.number < kDonorBase;
+        // (a donor held to two rooms for another player's own body gets no room this way)
+        if (own || (n != s.number && !OwnBodyToCome(n, now_ms))) waits = n;
     }
     if (waits != 0) {
         for (const auto& d : slots_) {

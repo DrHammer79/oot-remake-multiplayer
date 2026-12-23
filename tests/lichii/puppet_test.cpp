@@ -6986,6 +6986,26 @@ TEST_CASE("look donor room: join with a full heap takes the room of a player out
     CHECK(w.into_full == 0);
 }
 
+TEST_CASE("look donor room: two join at once, the donor that waits gets the room of a player out of sight") {
+    NativeReset reset;
+    RoomWorld w(1);
+    w.Join(1);
+    w.Run(10);
+    REQUIRE(w.Dressed(1));
+    w.players[0].shown = false;   // P1 is in another room, its donor keeps a room
+    w.Run(5);
+    w.rooms = 2;
+    w.Join(2);
+    w.Join(3);   // both real Players pass on the one free room, then only one donor fits
+    w.Run(20);
+    CHECK(w.Dressed(2));
+    CHECK(w.Dressed(3));
+    CHECK(w.into_full == 0);
+    const int made = w.creates;
+    w.Run(20);
+    CHECK(w.creates == made);   // no swapping back and forth
+}
+
 TEST_CASE("look donor room: a real Player that waited long for room is made before its own donor") {
     NativeReset reset;
     RoomWorld w(0);
