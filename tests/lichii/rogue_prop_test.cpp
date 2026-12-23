@@ -380,6 +380,7 @@ TEST_CASE("rogue prop: whose hit or throw a pot took, by the game's records, nev
     g.Run(3);
     REQUIRE(g.shared.size() == 1);
     const std::uint64_t a = g.shared[0].address;
+    g.walk.shared = {{a, Kind::pot, std::string(rp::kPot), 9, 1, 1, {12, 0, 0}}};
     CHECK_FALSE(g.props.Struck(a));
     hit = rg::Hit::itself;   // it fell
     g.Step();
@@ -408,6 +409,7 @@ TEST_CASE("rogue prop: whose hit or throw a pot took, by the game's records, nev
     // The word goes with its leaving: ours, another player's, or nobody's.
     hit = rg::Hit::ours;
     g.Step();
+    g.walk.shared.clear();
     g.walk.gone = {{Kind::pot, std::string(rp::kPot), 9, 1, {0, 0, 0}, 0, false, a}};
     g.Step();
     auto gone = g.props.TakeGone();
