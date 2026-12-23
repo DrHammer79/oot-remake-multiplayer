@@ -1701,6 +1701,36 @@ TEST_CASE("party health bar: switched at once both ways, dimmed, and gone with i
     CHECK(game.Shown(HeartName(0, 5)));
 }
 
+// PlayerStatus_00 is Resident: a load does not close it, and nothing is called into it meanwhile.
+TEST_CASE("party health bar: bars lit when a load begins are put out after it when their player is gone") {
+    const party::Block saria{"Saria", Quarters(11, 20)}, ruto{"Ruto", Quarters(48, 48)};
+    for (const int left : {0, 1, 2}) {            // players still there after the load
+        for (const bool on : {true, false}) {     // Party health still on Bar, or switched to Hearts during the load
+            CAPTURE(left);
+            CAPTURE(on);
+            FakeGame game;
+            game.Hud();
+            party::Hud hud;
+            hud.ShowBars(true);
+            REQUIRE(hud.Step(game, {saria, ruto}, 0.15, nullptr, 1000));
+            REQUIRE(hud.Step(game, {saria, ruto}, 0.15, nullptr, 1100));
+            REQUIRE(game.Shown("Pa_CoopBar_0"));
+            REQUIRE(game.Shown("Pa_CoopBar_1"));
+            ui::SetSceneLoading(true);
+            CHECK_FALSE(hud.Step(game, {saria, ruto}, 0.15, nullptr, 1200));
+            ui::SetSceneLoading(false);
+            ui::SetRunningScreens(std::vector<std::uint64_t>{}, true);   // (the game's HUD screen ran after the load)
+            hud.ShowBars(on);
+            std::vector<party::Block> blocks = {saria, ruto};
+            blocks.resize(static_cast<std::size_t>(left));
+            REQUIRE(hud.Step(game, blocks, 0.15, nullptr, 5000));   // the same layout
+            CHECK(game.Shown("Pa_CoopBar_0") == (on && left > 0));
+            CHECK(game.Shown("Pa_CoopBar_1") == (on && left > 1));
+            CHECK(game.Shown(HeartName(0, 0)) == (!on && left > 0));
+        }
+    }
+}
+
 TEST_CASE("party health bar: a pack without the bars, or without their fill, keeps the hearts and says so once") {
     for (const bool pack : {false, true}) {
         FakeGame game;
