@@ -9987,11 +9987,7 @@ private:
             counts.own = sc.own + unbound;
             counts.total = sc.total + unbound;
         }
-        const auto made_here = CoopSpawn::TheDirector().Live();
-        counts.slots_full =
-            static_cast<std::size_t>(std::count_if(made_here.begin(), made_here.end(), [](const auto& c) {
-                return !CoopSpawn::Director::ShotLane(c.first) && !IsRoguePropKey(c.first);
-            })) >= CoopSpawn::Director::kCopySlots - CoopSpawn::Director::kShotSlots;
+        counts.slots_full = CoopSpawn::TheDirector().EnemySlotsFull();
         const bool swap = CoopRogueArena::SwapNightKind(circle, CoopTime::ClockSeconds(), share.n);
         rogue_run_.SetPlanOptions({run.bosses, run.arena, run.arena_boss}, run.owner);  // design-rogue-bosses B1, B3
         const std::vector<CoopRogueDirector::Ask> asks =
