@@ -2813,8 +2813,9 @@ std::vector<CoopNativeTags::Box> ChatBoxesNow(void* ctx) {
     std::vector<CoopNativeTags::Box> out;
     if (!NativeOn() || (!g_native.banner.any_text() && !g_native.talk.showing())) return out;
     NativeGame game(ctx);
-    // The banner's text pane (ours or the game's line) and the chat window's, each while it shows (found by the game's own name string, as BannerScreen / TalkScreen tell the two
-    // screens apart): its global matrix, its own size and its alpha with its parents' (0: not drawn, no box).
+    // The banner's text pane (ours or the game's line) and the chat window's, each while it shows (found by the game's
+    // own name string, as BannerScreen / TalkScreen tell the two screens apart): its global matrix, its own size and
+    // its alpha with its parents' (0: not drawn, no box).
     const auto add = [&](std::uint64_t screen, std::uint64_t pane_name) {
         const std::uint64_t layout = CoopNativeUi::ScreenLayout(game, screen);
         if (layout == 0) return;

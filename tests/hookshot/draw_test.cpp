@@ -896,6 +896,17 @@ TEST_CASE("dbno banner hold: why we watch and what brings us back first, then wh
     CHECK(at(watch, 340'000) == "The fight is on: back when the boss falls");
     CHECK(at(watch, 340'000 + kWhyHoldMs) == "Watching Ruto  A: next player");
     CHECK(at(watch, 380'000).empty());
+    // It falls within those seconds: "The fight is on" goes at once, whom we watch has its own time.
+    watch.back = Back::quiet;
+    CHECK(at(watch, 390'000).empty());
+    watch.back = Back::boss;
+    CHECK(at(watch, 400'000) == "The fight is on: back when the boss falls");
+    watch.back = Back::quiet;
+    CHECK(at(watch, 401'000) == "Watching Ruto  A: next player");
+    CHECK(at(watch, 401'000 + kSpectateHoldMs).empty());
+    watch.back = Back::boss;
+    CHECK(at(watch, 500'000) == "The fight is on: back when the boss falls");
+    CHECK(at(watch, 540'000).empty());
     // Every such line whole on the banner's own width, in each language.
     for (const char* lang : {"en", "zh-Hans", "zh-Hant"}) {
         CoopI18n::ForceLanguage(lang);
