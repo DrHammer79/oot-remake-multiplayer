@@ -384,17 +384,14 @@ flag SubEvent_RunningRace_* One player's own round of the race, tour or game; it
 flag Get_StoneOfWater_Animal_Fish_Blue A moment of a story scene in this game; the quest step and the scene's lasting result are shared.
 flag Get_StoneOfWater_MeetImpa A moment of a story scene in this game; the quest step and the scene's lasting result are shared.
 flag Get_StoneOfWater_TalkWithImpa_AiScheduleControl A moment of a story scene in this game; the quest step and the scene's lasting result are shared.
-flag HavePlayedEvent.Get_StoneOfWater_MeetRuto A moment of a story scene in this game; the quest step and the scene's lasting result are shared.
 flag HavePlayedEvent.Get_StoneOfWater_RutoGetStone A moment of a story scene in this game; the quest step and the scene's lasting result are shared.
 flag HavePlayedEvent.Npc_GuidePoe_Adult_Appearance A moment of a story scene in this game; the quest step and the scene's lasting result are shared.
 flag HaveReadHrlField_Note12_3 A moment of a story scene in this game; the quest step and the scene's lasting result are shared.
 flag LiftUp_Ruto A moment of a story scene in this game; the quest step and the scene's lasting result are shared.
 flag Lostwood_Npc_SkullKid_Child_03 A moment of a story scene in this game; the quest step and the scene's lasting result are shared.
-flag Meet_Ruto_First A moment of a story scene in this game; the quest step and the scene's lasting result are shared.
 flag Npc_Kokiri_Saria_Child_WarpDone A moment of a story scene in this game; the quest step and the scene's lasting result are shared.
 flag Npc_Zora_011_IsRedIcejustafter A moment of a story scene in this game; the quest step and the scene's lasting result are shared.
 flag Npc_Zora_KingZora_PlayerCameraIn A moment of a story scene in this game; the quest step and the scene's lasting result are shared.
-flag Npc_Zora_Ruto_Adult_FastTouch A moment of a story scene in this game; the quest step and the scene's lasting result are shared.
 flag SageOfSpirit_ApproarchedBridge A moment of a story scene in this game; the quest step and the scene's lasting result are shared.
 flag SageOfWater_KingZora_RedIce A moment of a story scene in this game; the quest step and the scene's lasting result are shared.
 flag SageOfWater_KingZora_RedIce_02 A moment of a story scene in this game; the quest step and the scene's lasting result are shared.

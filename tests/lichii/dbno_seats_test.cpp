@@ -43,6 +43,7 @@ struct Pc {
     std::optional<std::string> scene = "arena";
     Input::Run run{true, false, false};
     bool third = false;   // S2: seat 2 (roster 3) up beside them
+    bool world_held = false;   // the party's pick
 
     std::vector<LocalMember> Members() const {
         std::vector<LocalMember> members;
@@ -67,6 +68,7 @@ struct Pc {
         in.position = Vec3{1, 0, 0};
         in.team = team;
         in.run = run;
+        in.world_held = world_held;
         SeatOut out = seat.Frame(in);
         if (out.write) seat_life = *out.write;
         Hit(0);   // (the step each frame: a lowering or a raise asked is taken here)
@@ -337,4 +339,18 @@ TEST_CASE("dbno seats S3: a downed seat tells its state, and never waits for an 
     pc.Frame();
     for (int i = 0; i < 10; i++) pc.Frame();
     CHECK(pc.seat.Now() == State::up);
+}
+
+TEST_CASE("dbno seats: a pick takes nothing off a downed seat's bleed-out") {
+    Pc pc;
+    pc.Frame();
+    pc.Hit(20);
+    pc.Frame();
+    REQUIRE(pc.seat.Now() == State::downed);
+    const std::uint64_t before = pc.SeatStep().out.left_us;
+    pc.world_held = true;
+    for (int i = 0; i < 1200; ++i) pc.Frame();   // 60 s
+    CHECK(pc.seat.Now() == State::downed);
+    pc.world_held = false;
+    CHECK(pc.SeatStep().out.left_us == before - kFrame);
 }
