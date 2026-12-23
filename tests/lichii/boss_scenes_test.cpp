@@ -2269,6 +2269,34 @@ TEST_CASE("boss-door-2: no boss made: the host is not put in the room for a gues
     CHECK(o.send[0].start_in_ms == 250);
 }
 
+TEST_CASE("boss-door-2: late, no boss made, before the door: one walk-in line and no move, through intro_end") {
+    const auto* door = CoopBossDoor::RowFor(kVolv);
+    REQUIRE(door != nullptr);
+    proto::BossScene start = Scene(1, kVolv, proto::BossSceneKind::intro_start, VolvRoom(), kFire);
+    start.start_in_ms = 250;
+    Director d;
+    Local away = FireAt(VolvRoom(), 3);
+    away.scene = "DeathMountainCrater";  // elsewhere at the start: that has its own line
+    d.Receive(start);
+    d.Tick(away, {}, 1'000'000);
+    d.Tick(away, {}, 1'300'000);
+    Local near = FireAt(CoopBossDoor::StandFor(*door, 3), 3);
+    near.boss_made = false;
+    near.position->x += 0.5f;
+    std::vector<std::string> lines;
+    for (std::uint64_t t = 5'000'000; t < 25'000'000; t += 500'000) {
+        if (t == 12'000'000) d.Receive(Scene(1, kVolv, proto::BossSceneKind::intro_end, VolvRoom(), kFire));
+        const Actions o = d.Tick(near, {}, t);
+        CHECK_FALSE(o.move_to);
+        CHECK_FALSE(o.play);
+        CHECK_FALSE(o.door_ask);
+        for (const auto& c : o.chat) lines.push_back(c.text);
+    }
+    CHECK(d.phase(kVolv) == Phase::fight);
+    REQUIRE(lines.size() == 1);
+    CHECK(lines[0].find("walk in through the boss door") != std::string::npos);
+}
+
 TEST_CASE("boss-door-2: a late arrival already past the door plane is not stood back outside it") {
     const auto* room = CoopBoss::RoomByIndex(kVolv);
     const auto* door = CoopBossDoor::RowFor(kVolv);
@@ -2288,7 +2316,9 @@ TEST_CASE("boss-door-2: a late arrival already past the door plane is not stood 
     Local in = FireAt(past, 3);
     in.boss_made = false;
     for (std::uint64_t t = 5'000'000; t < 9'000'000; t += 500'000) {
-        CHECK_FALSE(d.Tick(in, {}, t).move_to);
+        const Actions o = d.Tick(in, {}, t);
+        CHECK_FALSE(o.move_to);
+        CHECK(o.chat.empty());
     }
 }
 
