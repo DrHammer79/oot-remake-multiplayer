@@ -1711,8 +1711,10 @@ void KillsEvent(const coop::net::Event& event) {
 void KillsFrame(coop::host::Session& session) {
     std::vector<proto::KillOwed> send;
     std::vector<std::string> lines;
+    std::uint8_t ours = 0;
     session.with_client([&](coop::net::Client& c) {
         const std::uint8_t self = c.player_number();
+        ours = self;
         CoopKillOwed::Roster players;
         for (const auto& p : c.players()) {
             if (!p.self) {
@@ -1752,8 +1754,40 @@ void KillsFrame(coop::host::Session& session) {
         }
         return true;
     });
+    {
+        Shared& s = TheShared();  // (with the forms off nothing else says it: a shared KILL_CREDIT needs it)
+        std::lock_guard lock(s.mutex);
+        s.self = ours;
+    }
     for (const auto& line : lines) {
         Say(line);
+    }
+}
+
+// KILL_CREDIT for us. With the forms off a shared kill only (a boss, a mini-boss fight: the save's mark that it is
+// beaten, which a randomizer's tracker reads), else nothing, not even a line.
+void KillCreditEvent(const proto::KillCredit& kill) {
+    const bool forms = CoopEnemyFormsUnlock::InPlay();
+    const bool shared = CoopEnemyFormsUnlock::SharedKill(kill.enemy);
+    if (!SwitchOnNow() && !shared) {
+        return;
+    }
+    Shared& s = TheShared();
+    std::uint8_t self = 0;
+    {
+        std::lock_guard lock(s.mutex);
+        self = s.self;
+    }
+    if (const auto hash = fc::CreditFor(kill, self, CounterHash)) {
+        // (with no save in play it would be dropped: its KILL_OWED counts it when one is)
+        const bool added = (forms || (shared && CoopEnemyFormsUnlock::SaveInPlay())) && CoopEnemyFormsUnlock::Credit(*hash);
+        if (added && forms) {  // (forms off: no KILL_OWED follows, coop_kill_owed.h Ledger::Forms)
+            auto& kills = CoopKillOwed::TheKills();
+            std::lock_guard lock(kills.mutex);
+            kills.taken.Counted(kill.enemy);
+        }
+        Say("player " + std::to_string(kill.player_number) + "'s game: our hit killed its " + kill.enemy +
+            (added ? ": counted for our kill record" : ": not counted (dropped)"));
     }
 }
 
@@ -1761,6 +1795,12 @@ void KillsFrame(coop::host::Session& session) {
 
 void OnEvent(const coop::net::Event& event) {
     KillsEvent(event);
+    if (event.kind == coop::net::EventKind::message) {
+        if (const auto* kill = std::get_if<proto::KillCredit>(&event.message)) {
+            KillCreditEvent(*kill);
+            return;
+        }
+    }
     if (!SwitchOnNow()) {
         return;
     }
@@ -1793,23 +1833,6 @@ void OnEvent(const coop::net::Event& event) {
     } else if (const auto* moves = std::get_if<proto::FormMoves>(&event.message)) {
         std::lock_guard lock(s.mutex);
         s.copies.Moves(*moves);
-    } else if (const auto* kill = std::get_if<proto::KillCredit>(&event.message)) {
-        std::uint8_t self = 0;
-        {
-            std::lock_guard lock(s.mutex);
-            self = s.self;
-        }
-        if (const auto hash = fc::CreditFor(*kill, self, CounterHash)) {
-            // (with no save in play it would be dropped: its KILL_OWED counts it when one is)
-            const bool added = CoopEnemyFormsUnlock::InPlay() && CoopEnemyFormsUnlock::Credit(*hash);
-            if (added) {
-                auto& kills = CoopKillOwed::TheKills();
-                std::lock_guard lock(kills.mutex);
-                kills.taken.Counted(kill->enemy);
-            }
-            Say("player " + std::to_string(kill->player_number) + "'s game: our hit killed its " + kill->enemy +
-                (added ? ": counted for our kill record" : ": not counted (dropped)"));
-        }
     }
 }
 

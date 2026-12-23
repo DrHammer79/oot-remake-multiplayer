@@ -2284,6 +2284,22 @@ TEST_CASE("rando: a settings string from OOTRR's page is known, named short, and
     CHECK(SettingsName("keysanity") == "keysanity");
     CHECK(SettingsName("") == "default");
     CHECK(SettingsName("OOTRR1-EYAQCTABAHIHE") == "settings OOTRR1-EYAQCTABA...");
+    // rando-log-full-settings-0153: the log has the whole string, a long one in parts that make it again.
+    CHECK(SettingsLogLines("AB12", "") == std::vector<std::string>{"seed AB12 is made from the preset default"});
+    CHECK(SettingsLogLines("AB12", "OOTRR1-EYAQCTABAHIHE") ==
+          std::vector<std::string>{"seed AB12 is made from the settings string: OOTRR1-EYAQCTABAHIHE"});
+    std::string whole = "OOTRR1-";
+    while (whole.size() < 2 * kSettingsLogPart + 5) whole += static_cast<char>('A' + whole.size() % 26);
+    const auto parts = SettingsLogLines("AB12", whole);
+    REQUIRE(parts.size() == 3);
+    std::string again;
+    for (std::size_t i = 0; i < parts.size(); ++i) {
+        const std::string head = "seed AB12 is made from the settings string (" + std::to_string(i + 1) + "/3): ";
+        CHECK(parts[i].rfind(head, 0) == 0);
+        again += parts[i].substr(head.size());
+    }
+    CHECK(again == whole);
+    CHECK(SettingsLogLines("AB12", whole.substr(0, kSettingsLogPart)).size() == 1);
     const std::string folder = FolderFor("AB12", "OOTRR1-EYAQCTABAHIHE");
     CHECK(folder.rfind("randomizer-AB12-s", 0) == 0);
     CHECK(folder.size() == std::string("randomizer-AB12-s").size() + 8);
@@ -2295,7 +2311,14 @@ TEST_CASE("rando: the host's settings string is built in place of the preset, in
     World w;
     CoopMods::Loader loader(w.mods, {nullptr, 1, nullptr, nullptr});
     loader.Start();
-    Rando rando(loader, w.Hooks());
+    std::mutex log_mutex;
+    std::vector<std::string> log;
+    auto hooks = w.Hooks();
+    hooks.log = [&](const std::string& l) {
+        const std::lock_guard lock(log_mutex);
+        log.push_back(l);
+    };
+    Rando rando(loader, hooks);
     rando.Start();
     w.Settings(loader);
     loader.SetHostValues(std::vector<CoopMods::SharedValue>{{kId, "on", "1"},
@@ -2314,6 +2337,9 @@ TEST_CASE("rando: the host's settings string is built in place of the preset, in
     rando.Recheck();
     rando.Wait();
     CHECK(w.runs.size() == 2);
+    const std::lock_guard lock(log_mutex);
+    CHECK(std::count(log.begin(), log.end(),
+                     "randomizer: seed SITE1 is made from the settings string: OOTRR1-EYAQCTABAHIHE") == 1);
 }
 
 TEST_CASE("rando: a Settings string that is not one is said once and the preset is used") {
