@@ -3292,6 +3292,9 @@ void Sync::NoteOwnBrainWant(std::uint64_t address, std::uint64_t now_us) {
 // Link's place (it is no chase: no hold, no keep), so it ends with the cutscene, or once another game leads it. In her
 // wait only: past it the server's row 303 rule does not hear it, and her fight is her owner's.
 bool Sync::StarterClaims(Object& o, std::uint64_t now_us) {
+    if (starter_.empty() && o.starter_claim_at == 0) {
+        return false;  // (asked for every object of every walk)
+    }
     const auto owner = owners_.find(o.id);
     const std::uint8_t by = owner == owners_.end() ? 0 : owner->second.player;
     const bool listed = std::find(starter_.begin(), starter_.end(), o.name) != starter_.end();
