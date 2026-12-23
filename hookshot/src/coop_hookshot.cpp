@@ -3342,6 +3342,10 @@ static CoopDraw::Scene BuildScene() {
         std::erase_if(s.markers->items, [](const CoopHook::Marker& m) { return !m.self; });
     }
     s.dbno = CoopDbno::Shown();  // down but not out: one line (coop_dbno_draw.h)
+    // fix-revive-b-in-menu-0153: under the game's - or + menu B is the menu's, so no "Hold B to revive" there.
+    if (s.dbno && s.dbno->kind == CoopDbno::View::Kind::reviving && GameMenuCovers()) {
+        s.dbno.reset();
+    }
     // With the game's own UI up (coop_native_ui.h: the banner is found and works), the line is held on the game's
     // banner (SimpleInfo_00) and nothing is drawn; let go when down ends. Without it (LICHII_COOP_NATIVE_UI=0, a game
     // that gave no memory): the drawn line, text only.
