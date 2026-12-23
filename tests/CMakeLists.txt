@@ -309,6 +309,7 @@ add_executable(coop_tests
   lichii/rogue_spawn_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_rogue_spawn.cpp
   lichii/rogue_prop_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_rogue_prop.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_rogue_prop_game.cpp
+  lichii/rogue_shrine_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_rogue_shrine.cpp
   lichii/rogue_director_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_rogue_director.cpp
   lichii/rogue_arena_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_rogue_arena.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_rogue_records.cpp
@@ -429,6 +430,7 @@ target_sources(coop_tests PRIVATE hookshot/module_test.cpp hookshot/draw_test.cp
   hookshot/pause_world_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_pause_world.cpp
   hookshot/joint_log_test.cpp
   hookshot/step_memory_log_test.cpp
+  hookshot/scene_heap_log_test.cpp
   hookshot/ui_heap_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_ui_heap.cpp
   hookshot/pause_world_module_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_pause_world_module.cpp
   hookshot/copy_ctx_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_copy_ctx.cpp
@@ -616,6 +618,7 @@ set(coop_tests_per_build_files
   lichii/hook/coop_drops.cpp lichii/hook/coop_chests.cpp lichii/hook/coop_dungeon.cpp lichii/hook/coop_story.cpp
   lichii/hook/coop_quests.cpp lichii/hook/coop_puppet_config.cpp lichii/hook/coop_ocarina_sound.cpp
   lichii/hook/coop_look_share.cpp lichii/hook/coop_voice.cpp lichii/hook/coop_link_sound.cpp
+  lichii/hook/coop_mod_data.cpp
   lichii/hook/coop_testinput.cpp)
 set(coop_tests_repo "${CMAKE_CURRENT_SOURCE_DIR}/..")
 cmake_path(NORMAL_PATH coop_tests_repo)

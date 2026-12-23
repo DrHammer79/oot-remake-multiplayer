@@ -433,6 +433,11 @@ void SetBonus(rl::Source source, const rl::Bonus& bonus) {
     State& s = TheState();
     std::lock_guard lock(s.mutex);
     s.loadout.SetBonus(source, bonus);
+    // A Bonus needs no row: with none owned nothing else tells the Life step (Might, Fortitude) or wakes the Step (hearts).
+    PublishMods(s.loadout);
+    if (!s.jobs.empty() || s.doing) {
+        g_busy.store(true, std::memory_order_release);
+    }
 }
 
 void SetMomentumLook(bool on) {

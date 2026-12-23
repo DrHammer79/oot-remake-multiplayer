@@ -79,6 +79,10 @@ struct Result {
 // unknown row / level. Every name is an item flag of coop/host game_items (rogue_grants_test).
 std::vector<std::string_view> FlagsOf(std::uint8_t id, int level);
 
+// design-trial-hero-kits-0153: what growing up adds of hero kit 'kit' (coop_rogue_kits.h): the grant rows, each at level 1,
+// that give the items its adult Link starts with and its child does not (the bow, the hammer). Given with Adult Link.
+std::vector<std::uint8_t> AdultGear(std::uint8_t kit);
+
 // Gives row `id` at `level` into `store` (a LinkBackedFlags in the game: Life, MaxLife and MP go into our Link's
 // components first).
 Result Apply(coop::host::FlagStore& store, std::uint8_t id, int level);

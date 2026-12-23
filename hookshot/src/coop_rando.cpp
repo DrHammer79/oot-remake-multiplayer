@@ -1451,6 +1451,10 @@ std::optional<fs::path> FindGame(const std::string& setting, const fs::path& gam
     // (review-design-v4-kit-mods-p2b B2). v3: no game file, so the order below is v3's own.
     if (!game_file.empty()) {
         if (is_file(game_file)) return game_file;
+        // (fix-merge-game-files-unread-0152: a game built from an earlier kit's files is a folder with romfs and exefs)
+        for (const fs::path& p : {game_file / "romfs", game_file}) {
+            if (game_files(p)) return p;
+        }
     }
     // The kit's own: Longshot's build unpacks the player's game beside the program (<game>\romfs).
     // (a builder's bin\ layout has the program one folder down: <game>\bin\longshot.exe, <game>\romfs)
