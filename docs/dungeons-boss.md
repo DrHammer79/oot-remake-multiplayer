@@ -1749,7 +1749,8 @@ Hand states (the hand's LandBattle selector [1], S32 cases, each attack's `Execu
 1 `BasicAttack` (punch), **3 `BasicAttack:Clap`**, 4 `:Swipe`, 8 `:Crush`, 9 `:NigiNigi`; 2 verb 12, 12 verb 132, 14 verb
 131, 0/10/11 verb 40. Targets: the body's selector reads the body's own target (`TargetPos` <- [30]
 `QueryTargetGetTargetInfoActor`); no message carries a target or a player; each hand runs its own target nodes
-(`QueryTargetGetTargetInfoActor` x8, `QueryMathCalcDirAndDistToTarget` x46, `Common.MinimumPerceptionSetTarget`).
+(`QueryTargetGetTargetInfoActor` x8, `QueryMathCalcDirAndDistToTarget` x46, `Common.MinimumPerceptionSetTarget`). In co-op both hands run in the body's owner's game and their slot 0 is set to
+the body's pick, except in 3 and 9 (boss-multiplayer.md, "Bongo Bongo's hands").
 
 **two-hand order = the order `0x34260000` with StateId 3 (`BasicAttack:Clap`) to both hands (Attack [4] and [6]),
 out while the body's `RightHandState` and `LeftHandState` are both 3 and its `ActionEnd` is still false** (Attack's
@@ -1766,6 +1767,21 @@ actor; that the selector [1]'s input key is the hand's `ActionState` (a blackboa
 `ActionEnd`; how the selector picks `SendIdRight`/`SendIdLeft` (native, attack list in `BongoBongoParam`, not dumped)
 and whether it still picks the clap with one hand dead; HandIndex 1's branch (main+0x28bc5c0, read as RightHand); who writes
 `IsInterruptLeftHand`/`IsInterruptRightHand` (native main+0x264c728, owner class not named). Not seen in a game.
+
+### Bongo Bongo's on-stage check (bongo-poison-idle, read only)
+
+Read from main (build e0f3ccfa) and `BongoBongoParam`; not seen in a game.
+- `SelectorBongoBongoActionSeq`'s update (main+0x2b13d40) calls main+0x2b146f0 at +0x2b13f20 and +0x2b13fb8 and puts the
+  answer in its output `IsOnStage` [node+0x198].
+- True when all three hold: the distance on the floor plane from the stage's centre [node+0xd4..0xdc] to `TargetPos`
+  [node+0x178] is at most a float of `BongoBongoParam` (taken to be `DamageStageRadius`, 12.0 m: the only stage radius in
+  it); the target is not more than 1.0 m below the centre; slot 0's target is not in state 7 (main+0x3062550; what that
+  state is, is not known).
+- `TargetPos` is the place of slot 0's target. The owner's own Link is not asked for.
+- The centre is the body's blackboard Vec3 `Enemy_DungeonBoss_BongoBongo_CenterPos`. Who writes it was not found; the
+  drum's middle (-138.3, -11.5, 22.0) is used for it.
+- While it is false in the Wait child, the wait counter [node+0x20] (300 frames, 5 s) is set back to full every frame.
+  So he attacks only after 5 s in a row with a target on the drum. Solo: Link off the drum, no attacks.
 
 ## Gohma's intro skipped and her AI restarted on a second visit (fix-boss-gohma-intro-0151, 0.15.1)
 
