@@ -226,6 +226,19 @@ std::string SettingsName(std::string_view preset) {
     return "settings " + std::string(preset.substr(0, 16)) + (preset.size() > 16 ? "..." : "");
 }
 
+std::vector<std::string> SettingsLogLines(std::string_view seed, std::string_view preset) {
+    const std::string head = "seed " + SeedWord(seed) + " is made from the ";
+    if (!IsSettingsString(preset)) return {head + "preset " + SettingsName(preset)};
+    std::vector<std::string> lines;
+    const std::size_t parts = (preset.size() + kSettingsLogPart - 1) / kSettingsLogPart;
+    for (std::size_t i = 0; i < parts; ++i) {
+        lines.push_back(head + "settings string" +
+                        (parts > 1 ? " (" + std::to_string(i + 1) + "/" + std::to_string(parts) + ")" : "") + ": " +
+                        std::string(preset.substr(i * kSettingsLogPart, kSettingsLogPart)));
+    }
+    return lines;
+}
+
 namespace {
 std::string StringHash(std::string_view settings) {
     std::uint32_t hash = 0x811c9dc5u;  // FNV-1a
@@ -3010,6 +3023,9 @@ void Rando::Build(const Plan& plan, const Want& want) {
     if (!refresh) fs::remove_all(target, ec);  // a build cut off before: not in use (checked above)
     fs::remove(log, ec);
     Say(plan.why + " (about a minute)");
+    if (hooks_.log) {   // (the log alone: the tab's line keeps the short name)
+        for (const std::string& l : SettingsLogLines(want.seed, want.preset)) hooks_.log("randomizer: " + l);
+    }
     const fs::path seed_file = control / (plan.folder + ".ootrr");
     const fs::path spoiler = control / (plan.folder + ".spoiler.txt");  // kept beside the seed file (kSpoilerFile)
     fs::remove(spoiler, ec);  // (one an older run left is not this generate's)
