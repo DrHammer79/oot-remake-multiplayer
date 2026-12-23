@@ -565,6 +565,7 @@ TEST_CASE("rogue spawn: rca-trial-no-enemies: every arena has floor markers, Bar
     for (const Marker& m : rs::ArenaSpots("BarinadeStage")) {
         CHECK(m.at[2] < -92.7f);  // the fight room's side of its door: never the corridor
     }
+    CHECK(rs::ArenaSpots("BarinadeStage").size() >= 16);  // fix-trial-torch-burns-shield-0153: its walk mesh's too
     // Standing still where the run puts him: a marker in the room, with no learned point at all.
     Player link;
     link.at = {42.41f, 102.01f, -98.14f};
