@@ -11,7 +11,7 @@
 // any state but idle/leaving; Cancel (a trip that failed before the mount) -> idle at once.
 //
 // Wire (design 3, no new message: MOD_DATA mod "coop"): the host's "trial_run", 39 bytes, little-endian; every
-// player's "trial_me", 9 bytes (version 2; 0.15.2 and before: version 1, 8 bytes). A length-0 trial_run is the cleared
+// player's "trial_me", 9 bytes (version 2; 0.15.1 and before: version 1, 8 bytes). A length-0 trial_run is the cleared
 // value = idle. The run's features send their own values under mod "coop.trial" (coop_rogue_wire.h).
 #pragma once
 
@@ -79,7 +79,7 @@ inline constexpr std::size_t kMeWireSizeV1 = 8;
 inline constexpr std::uint8_t kMeVersion = 2;       // trial_me's (2, design-trial-six-merge-0153: + the kit)
 // Start stays grey while a player's trial_me is older than this ("needs the update"): from 2 a game knows the things a
 // run puts in the arena (shrines, chests, pots); an older one would show a chest with no rules. 1: only a game with no
-// trial_me at all is refused, as in 0.15.2 (KnowsProps still keeps the props out of its run).
+// trial_me at all is refused, as in 0.15.1 (KnowsProps still keeps the props out of its run).
 inline constexpr std::uint8_t kStartMeVersion = 2;
 
 // idle -> empty (the cleared value).

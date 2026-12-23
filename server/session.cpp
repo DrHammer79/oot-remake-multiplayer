@@ -828,7 +828,7 @@ void Session::admit(ConnectionId id, Connection& c, const Hello& hello,
   // The difficulty in force, always: with this player in, and the others
   // are told when one more player moved the automatic scaler.
   // SCENE_ENEMIES with no scene goes first: before this game knows a count above 100 it knows that a scene's extra
-  // enemies wait for the scene's own number here (a server before 0.15.3 never says it).
+  // enemies wait for the scene's own number here (a server before 0.15.2 never says it).
   if (const auto c = connections_.find(id); c != connections_.end() && !c->second.parent) {
     send(id, kChannelSession, SceneEnemies{});
   }
