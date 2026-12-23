@@ -123,6 +123,10 @@ struct AliveBits {
     std::uint16_t alive = 0;
 };
 AliveBits AliveInSave(const std::function<std::optional<std::uint32_t>(std::uint32_t)>& read);
+// fix-gohma-guest-pulled-0152: whether boss `room`'s quest reads past its death in our game now (Local::beaten).
+// Nothing: no such set, unread, or no step of that quest (a value read in the middle of a load).
+std::optional<bool> BeatenInGame(std::uint8_t room,
+                                 const std::function<std::optional<std::uint32_t>(std::uint32_t)>& read_enum);
 
 // Row 1949 ("Cannot exit right now." at every continue): a save whose shared dungeon quest is at one of its own
 // (fight) steps (CoopQuests::OutOfFight), which the game never saves itself (a boss fight's GameSafety section has

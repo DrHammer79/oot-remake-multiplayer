@@ -340,6 +340,7 @@ struct Glue {
     bool door_by_door = false;                     // LICHII_COOP_BOSS_DOOR_STARTER=door: the door actor starts it
     std::uint64_t door_look_at = 0;                // steady clock, us: the last door look asked
     std::mutex searched_mutex;
+    OwnLoads own_loads;                            // our own save loads (present thread)
     std::vector<std::string> searched;             // our boss intro/death read with no name (Sync's intro_here/beaten_here)
     std::vector<std::string> lines;                // chat lines (TakeLines)
     // fix-527-boss phase 1: a boss-room entry waiting for its `entry:` line (kEntryLineAfterUs after it).
@@ -440,7 +441,8 @@ struct Glue {
 
     void Frame(Core::System& system, std::uint64_t main, const std::optional<std::string>& scene,
                const std::optional<coop::protocol::Vec3>& position, bool event, std::optional<bool> shut_in,
-               coop::host::Session* session, std::uint64_t now_us, bool in_menu) {
+               coop::host::Session* session, std::uint64_t now_us, bool in_menu,
+               std::optional<bool> boss_beaten) {
         if (!on) {
             return;
         }
@@ -480,7 +482,10 @@ struct Glue {
 #ifdef COOP_HOOKSHOT
         local.title = CoopSave::OnTitle();
 #endif
+        const bool load_out = own_loads.Out(scene.has_value(), steady_us);  // our own save load: as the title
+        local.title = local.title || load_out;
         local.shut_in = shut_in;
+        local.beaten = boss_beaten;
         // fix-boss-entry-giveup-0143: a given-up pull round starts again once our Link can be moved (Sync::kMovableUs).
         local.movable = !in_menu && MovableVerb(CoopPuppet::OurLinkMainVerb());
         std::uint32_t in_water = 0;
@@ -732,9 +737,7 @@ bool Glue::Scenes(Core::System& system, std::uint64_t main, const Local& local, 
     here.position = local.position;
     here.event = event;
     here.self = local.self;
-#ifdef COOP_HOOKSHOT
-    here.title = CoopSave::OnTitle();
-#endif
+    here.title = local.title;  // (our own save load too: OwnLoads)
     here.max_life = max_life;
     here.max_life_from_others = max_life && *max_life == max_life_from_others.load();
     // build-boss-ganondorf-end-0144: the scene's boss (a dungeon's boss room, or Ganondorf's / Ganon's death scene:
@@ -1241,7 +1244,8 @@ void RushEndStep(bool session, const std::optional<std::string>& scene) {
 
 void Frame(Core::System& system, std::uint64_t main_base, const std::optional<std::string>& scene,
            const std::optional<coop::protocol::Vec3>& position, bool event_running, std::optional<bool> shut_in,
-           coop::host::Session* session, std::uint64_t server_now_us, bool in_menu) {
+           coop::host::Session* session, std::uint64_t server_now_us, bool in_menu,
+           std::optional<bool> boss_beaten) {
     // Native boss sync: during our event a copy boss runs its own changes (the intro's, the death's; boss-fix).
     // design-pause-run-v2 phase 3 (appendix D2.3), per actor since fix-enemy-group-glitch-0144: an actor whose pause
     // the event run's gate refused (the game runs it on: a sign, Navi, a text, a door or another player's event while
@@ -1252,7 +1256,8 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<st
     const bool boss_event = main_base != 0 && event_running;
     CoopBossNative::TheTable().SetEvent(
         boss_event, [](std::uint64_t actor) { return CoopEventRefused::TheSet().Has(actor); });
-    TheGlue().Frame(system, main_base, scene, position, event_running, shut_in, session, server_now_us, in_menu);
+    TheGlue().Frame(system, main_base, scene, position, event_running, shut_in, session, server_now_us, in_menu,
+                    boss_beaten);
     Watch(event_running, scene);
     Asks(session != nullptr);
     RushEndStep(session != nullptr, scene);
@@ -2172,13 +2177,37 @@ void OnEvent(const coop::net::Event& event) {
     }
 }
 
-void ForgetFights(bool guest) {
-    Glue& g = TheGlue();
+namespace {
+void ResetFights(Glue& g) {
     g.sync.Reset();
     g.scenes.Reset();
     CoopBossScenes::RefusedDeaths().store(0, std::memory_order_release);
     CoopBossScenes::HeldAsks().store(0, std::memory_order_release);
     g.readiness.Reset();
+}
+} // namespace
+
+void OwnLoadIn() {
+    Glue& g = TheGlue();
+    ResetFights(g);
+    g.own_loads.Decides();
+}
+
+void OwnSaveLoaded() {
+    TheGlue().own_loads.Loaded();
+}
+
+void ForgetFights(bool guest) {
+    Glue& g = TheGlue();
+    // fix-gohma-guest-pulled-0152: the host's FLAG_RESET can come after it walked into the boss room of the save it
+    // loaded: that fight is the new save's (OwnLoadIn forgot the old ones). Forgotten in the middle, it was started
+    // again with an intro that has no end.
+    const bool keep = g.own_loads.Keeps(guest, g.sync.InRoom());
+    if (keep) {
+        LOG_INFO(Core, "coop: boss: our Link is in a boss room since our save load: this fight is kept");
+    } else {
+        ResetFights(g);
+    }
     g.max_life_cap.reset();
     CoopBossBeaten::TheRecord().Clear(guest);  // bosses beaten after that save are alive again (G2, as #52)
     {
