@@ -21,7 +21,7 @@ TEST_CASE("crash note: our game call is named while it runs and not after") {
     CHECK(g_seen.back() == "boss: copy 3 verb 7\n");
     note.Begin(71, 0x8000'1234ULL + 0x80000000ULL, 0x80000000ULL, 0x106672e6b0ULL, false);
     REQUIRE(g_seen.size() == 2);
-    CHECK(g_seen.back() == "boss: copy 3 verb 7\nown call: caller 71 main+0x80001234 x0 0x106672e6b0\n");
+    CHECK(g_seen.back() == "boss: copy 3 verb 7\nown call caller 71 main+0x80001234 x0 0x106672e6b0\n");
     CHECK(note.in_flight());
     note.End();
     REQUIRE(g_seen.size() == 3);
@@ -41,19 +41,20 @@ TEST_CASE("crash note: no boss text, the autosave ask, a copy's game code, a sco
     note.SetSink(&Sink);
     note.Begin(CoopCallNote::kHostAutoSave, 0x1000, 0x2000, 2, true);
     REQUIRE(g_seen.size() == 1);
-    CHECK(g_seen.back() == "own call: caller host-autosave 0x1000 x0 0x2 (copy game)\n");
+    CHECK(g_seen.back() == "own call caller host-autosave 0x1000 x0 0x2 (copy game)\n");
+    CHECK(g_seen.back().find_first_of(":/\\@") == std::string::npos);  // (the crash record redacts a line with one)
     note.End();
     CHECK(g_seen.back().empty());
     note.SetRest("a");  // (a rest with no newline: the line starts on its own line)
     note.Begin(0, 0x2010, 0x2000, 0, false);
-    CHECK(g_seen.back() == "a\nown call: caller 0 main+0x10 x0 0x0\n");
+    CHECK(g_seen.back() == "a\nown call caller 0 main+0x10 x0 0x0\n");
     note.Clear();
     CHECK(g_seen.back().empty());
     CHECK_FALSE(note.in_flight());
     {
         CoopCallNote::The().SetSink(&Sink);
         const CoopCallNote::InFlight f(60, 0x3000, 0x2000, 9, false);
-        CHECK(g_seen.back() == "own call: caller 60 main+0x1000 x0 0x9\n");
+        CHECK(g_seen.back() == "own call caller 60 main+0x1000 x0 0x9\n");
     }
     CHECK(g_seen.back().empty());
     CoopCallNote::The().SetSink(nullptr);
@@ -67,5 +68,5 @@ TEST_CASE("crash note: a long boss text leaves room for the line") {
     CHECK(g_seen.back().size() == CoopCallNote::kCap - CoopCallNote::kLineCap);
     note.Begin(73, ~0ULL, 1, ~0ULL, true);
     CHECK(g_seen.back().size() <= CoopCallNote::kCap);
-    CHECK(g_seen.back().find("own call: caller 73 main+0xfffffffffffffffe x0 0xffffffffffffffff") != std::string::npos);
+    CHECK(g_seen.back().find("own call caller 73 main+0xfffffffffffffffe x0 0xffffffffffffffff") != std::string::npos);
 }
