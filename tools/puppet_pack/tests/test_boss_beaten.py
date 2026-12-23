@@ -64,6 +64,15 @@ class BeatenSet(unittest.TestCase):
         self.assertEqual((s["quest"], s["step"]), ("Get_StoneOfForest", "GoToWarpPoint"))
         self.assertEqual(s["below"], STEPS[:6])  # never Complete: a finished dungeon is not stepped back
 
+    def test_the_floor_a_death_leaves_is_in_the_set(self):
+        # boss-guest-kill-end: the room makes the warp and the heart container from it
+        floor = "FireTemple_BossGroundChange"
+        self.assertLessEqual(bb.DEATH_FLOOR, bb.NOT_SHARED)
+        acts = self.actions() + [act("EventTriggerSetGameDataBool", GameDataName=floor, Value=True, Index=-1)]
+        flags = self.flags()
+        flags.update(saved(floor))
+        self.assertIn((floor, True), bb.beaten_set(GOHMA, acts, flags, QUESTS)["bools"])
+
     def test_no_boss_out_or_no_step_or_a_wrong_step_is_an_error(self):
         acts = [a for a in self.actions() if a[1] != "EventTransition"]
         with self.assertRaises(ValueError):
