@@ -131,8 +131,8 @@ const ra::Row* AreaCondRow(std::span<const ri::Owned> owned, int type) {
             if (h.block == ra::HitBlock::make && ra::CarrierOf(h.thing, h.set_off).cond == type) return o.row;
             continue;
         }
+        if (o.row->touch_dm != 0 && o.row->area_cond == type) return o.row;   // (what boomerang_orbit's copies or a roll touch)
         if (o.row->block != ra::Block::make && o.row->block != ra::Block::area) continue;
-        if (o.row->touch_dm != 0 && o.row->area_cond == type) return o.row;   // (boomerang_orbit: what its copies touch)
         for (const CoopRogueCombos::Area& a : CoopRogueCombos::Areas(*o.row, o.level)) {
             if (a.cond == type) return o.row;
         }

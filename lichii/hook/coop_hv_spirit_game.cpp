@@ -363,6 +363,7 @@ struct Game {
     sp::Yield yield;
     sp::YieldWhy yield_why = sp::YieldWhy::none;
     std::optional<std::uint64_t> buttons_line_ms;
+    std::optional<std::uint64_t> hop_line_ms;  // the last refused hop said (sp::HopLine)
     std::optional<proto::HvSide> side;
     bool side_due = false;
     std::uint64_t side_at_ms = 0;
@@ -605,6 +606,13 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<st
                 g.side_move = m;
             }
         }
+    }
+    // A press that hops nowhere says why.
+    if (std::string line = sp::HopLine(out);
+        !line.empty() && (!g.hop_line_ms || now - *g.hop_line_ms >= sp::kHopLineGapMs)) {
+        g.hop_line_ms = now;
+        std::lock_guard lock(s.mutex);
+        s.lines.push_back(std::move(line));
     }
 
     // Flight: the stick along the camera's ground, X up, B down (the controller in the Free move state flies the

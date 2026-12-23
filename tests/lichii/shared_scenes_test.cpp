@@ -725,3 +725,554 @@ TEST_CASE("skip together: the joiner remembers whom it joined") {
     REQUIRE(name);
     CHECK(j.LastJoinedFrom() == 4);
 }
+
+// design-story-start-after-entry-0153: a player who comes into the scene after a start (STORY_RUNS).
+namespace {
+
+constexpr Vec3 kMegRoom{0.0f, 100.0f, -3.5f};
+constexpr Vec3 kEntrance{0.0f, 101.0f, 77.0f};  // 81 m away
+constexpr std::uint64_t kSec = 1'000'000;
+const std::string kMegStart = "Dm_ForestTemple_0015";
+const std::string kTemple = "ForestTemple";
+
+Here InTemple(std::uint64_t now_us, Vec3 link) {
+    Here h = Free(now_us, link, kTemple);
+    h.dungeon = true;
+    h.room = link == kEntrance ? 1 : 2;
+    return h;
+}
+
+const auto kFightOn = [](std::uint32_t) { return std::optional<bool>(false); };
+const auto kFightOver = [](std::uint32_t) { return std::optional<bool>(true); };
+
+bool Has(const std::vector<std::string>& notes, std::string_view text) {
+    return std::any_of(notes.begin(), notes.end(),
+                       [&](const std::string& l) { return l.find(text) != std::string::npos; });
+}
+
+} // namespace
+
+TEST_CASE("said again: every 2 s while its event runs, then a fight every 6 s while we stay in the scene") {
+    using CoopSharedScenes::kRepeatUs;
+    using CoopSharedScenes::kStayUs;
+    CoopSharedScenes::Sayer s;
+    s.Visit(kTemple);
+    CHECK(s.Idle());
+    CHECK_FALSE(s.Tick(true, kMegRoom, true, 0, kFightOn));  // nothing sent: nothing said
+    s.Sent(kMegStart, kMegRoom, 0);
+    CHECK_FALSE(s.Tick(true, kEntrance, true, kRepeatUs - 1, kFightOn));
+    auto say = s.Tick(true, kEntrance, true, kRepeatUs, kFightOn);
+    REQUIRE(say);
+    CHECK(say->name == kMegStart);
+    CHECK(say->place == kMegRoom);  // where it started, not where we are now
+    CHECK(say->running);
+    CHECK(say->count == 1);
+    CHECK_FALSE(s.Tick(true, kEntrance, true, 2 * kRepeatUs - 1, kFightOn));
+    CHECK(s.Tick(true, kEntrance, true, 2 * kRepeatUs, kFightOn));
+    CHECK_FALSE(s.Tick(std::nullopt, kEntrance, true, 3 * kRepeatUs, kFightOn));  // not read: nothing said
+    // Its event ended: the word that was due, then one every kStayUs.
+    say = s.Tick(false, kEntrance, true, 3 * kRepeatUs, kFightOn);
+    REQUIRE(say);
+    CHECK_FALSE(say->running);
+    CHECK(say->count == 3);
+    CHECK_FALSE(s.Tick(false, kEntrance, true, 3 * kRepeatUs + kStayUs - 1, kFightOn));
+    CHECK_FALSE(s.Tick(true, kEntrance, true, 3 * kRepeatUs + kStayUs - 1, kFightOn));  // (another event: still over)
+    say = s.Tick(true, kEntrance, true, 3 * kRepeatUs + kStayUs, kFightOn);
+    REQUIRE(say);
+    CHECK_FALSE(say->running);
+    // A load changes nothing, a new scene ends all.
+    s.Visit("");
+    s.Visit(kTemple);
+    CHECK_FALSE(s.Idle());
+    s.Visit("HyruleField");
+    CHECK(s.Idle());
+    CHECK_FALSE(s.Tick(false, kEntrance, true, 1000 * kSec, kFightOn));
+}
+
+TEST_CASE("said again: a second start, every fight, one that never ran, no place yet, nobody else, Forget") {
+    using CoopSharedScenes::kRepeatUs;
+    CoopSharedScenes::Sayer s;
+    s.Visit(kTemple);
+    s.Sent(kMegStart, kMegRoom, 0);
+    s.Tick(true, kMegRoom, true, 1, kFightOn);
+    s.Sent("B", kMegRoom, 10);
+    // One word a frame, the oldest due first; the first event is over (our game runs one at a time), its fight is not.
+    auto say = s.Tick(true, kMegRoom, true, kRepeatUs + 10, kFightOn);
+    REQUIRE(say);
+    CHECK(say->name == kMegStart);
+    CHECK_FALSE(say->running);
+    say = s.Tick(true, kMegRoom, true, kRepeatUs + 11, kFightOn);
+    REQUIRE(say);
+    CHECK(say->name == "B");
+    CHECK(say->running);
+    CHECK_FALSE(s.Tick(true, kMegRoom, true, kRepeatUs + 12, kFightOn));
+    // Nobody else in the session (Solo in a room of our own): the word waits and goes once somebody is there.
+    CHECK_FALSE(s.Tick(true, kMegRoom, false, 100 * kSec, kFightOn));
+    CHECK(s.Tick(true, kMegRoom, true, 100 * kSec + 1, kFightOn));
+    s.Forget();
+    CHECK(s.Idle());
+
+    // Every fight of the game fits the bound: none is dropped, each is said.
+    const auto fights = CoopSharedScenes::StoryFights();
+    REQUIRE(fights.size() <= CoopSharedScenes::kSaidMax);
+    for (const auto& f : fights) {
+        s.Sent(std::string(f.name), kMegRoom, 200 * kSec);
+        CHECK(s.TakeNotes().empty());
+    }
+    std::vector<std::string> said;
+    for (int i = 0; i < 20; ++i) {
+        if (const auto w = s.Tick(true, kMegRoom, true, 203 * kSec, kFightOn)) {
+            said.push_back(w->name);
+        }
+    }
+    CHECK(said.size() == fights.size());
+    s.Forget();
+
+    s.Sent("Never", kMegRoom, 0);
+    CHECK_FALSE(s.Tick(false, kMegRoom, false, CoopSharedScenes::kRunWaitUs, kFightOn));
+    CHECK_FALSE(s.Idle());
+    CHECK_FALSE(s.Tick(false, kMegRoom, true, CoopSharedScenes::kRunWaitUs + 1, kFightOn));
+    CHECK(s.Idle());
+
+    s.Sent("NoPlace", std::nullopt, 0);
+    CHECK_FALSE(s.Tick(true, std::nullopt, true, kRepeatUs, kFightOn));
+    say = s.Tick(true, kMegRoom, true, kRepeatUs + 1, kFightOn);
+    REQUIRE(say);
+    CHECK(say->place == kMegRoom);
+}
+
+TEST_CASE("said again: a start with no fight is over with its event, a fight once its end flag is 1") {
+    using CoopSharedScenes::kRepeatUs;
+    using CoopSharedScenes::kStayUs;
+    CoopSharedScenes::Sayer s;
+    s.Visit("WaterTemple");
+    s.Sent("Dm_WaterTemple_0020", kMegRoom, 0);
+    CHECK(s.Tick(true, kMegRoom, true, kRepeatUs, kFightOn));
+    CHECK_FALSE(s.Tick(false, kMegRoom, true, 2 * kRepeatUs, kFightOn));
+    CHECK(s.Idle());
+    // Over too when the next one starts, seen ended or not.
+    s.Sent("Dm_WaterTemple_0020", kMegRoom, 0);
+    s.Tick(true, kMegRoom, true, 1, kFightOn);
+    s.Sent("Dm_WaterTemple_0021", kMegRoom, 10);
+    const auto say = s.Tick(true, kMegRoom, true, 100 * kSec, kFightOn);
+    REQUIRE(say);
+    CHECK(say->name == "Dm_WaterTemple_0021");
+    CHECK_FALSE(s.Tick(true, kMegRoom, true, 100 * kSec + 1, kFightOn));
+    s.Forget();
+    // An end that is not proven is told only while its event runs.
+    s.Sent("Dm_SacredForest_0000", kMegRoom, 0);
+    CHECK(s.Tick(true, kMegRoom, true, kRepeatUs, kFightOn));
+    CHECK_FALSE(s.Tick(false, kMegRoom, true, 2 * kRepeatUs, kFightOn));
+    CHECK(s.Idle());
+
+    bool dead = false;
+    bool read = true;
+    const auto meg = [&](std::uint32_t h) {
+        CHECK(h == coop::protocol::flag_hash("ForestTemple_DefeatMeg"));
+        return read ? std::optional<bool>(dead) : std::nullopt;
+    };
+    s.Sent(kMegStart, kMegRoom, 0);
+    s.Tick(true, kMegRoom, true, 1, meg);
+    CHECK(s.Tick(false, kMegRoom, true, kRepeatUs, meg));
+    read = false;  // not read: not said, not forgotten
+    CHECK_FALSE(s.Tick(false, kMegRoom, true, kRepeatUs + kStayUs, meg));
+    CHECK_FALSE(s.Idle());
+    read = true;
+    CHECK(s.Tick(false, kMegRoom, true, kRepeatUs + kStayUs + 1, meg));
+    dead = true;
+    CHECK_FALSE(s.Tick(false, kMegRoom, true, 100 * kSec, meg));
+    CHECK(s.Idle());
+}
+
+TEST_CASE("a start told again to a game that came in later is held, then joined late when it comes near") {
+    Joiner j;
+    CHECK_FALSE(j.Next(InTemple(0, kEntrance), kNotPlayed));
+    j.Heard(1, kMegStart, kTemple, kMegRoom, 0, 2);
+    CHECK(j.Waiting() == 1);
+    CHECK_FALSE(j.Next(InTemple(1, kEntrance), kNotPlayed));
+    CHECK(Has(j.TakeNotes(), "told again"));
+    for (std::uint64_t t = 6; t < 60; t += 6) {  // the next words of it change and say nothing
+        j.Heard(1, kMegStart, kTemple, kMegRoom, t * kSec, 2);
+        CHECK_FALSE(j.Next(InTemple(t * kSec, kEntrance), kNotPlayed));
+    }
+    CHECK(j.Waiting() == 1);
+    CHECK(j.TakeNotes().empty());
+    const auto name = j.Next(InTemple(60 * kSec, kMegRoom), kNotPlayed);
+    REQUIRE(name);
+    CHECK(*name == kMegStart);
+    CHECK(j.LastJoinedFrom() == 1);
+    CHECK(Has(j.TakeNotes(), "earlier (told again)"));
+    // The join runs here as an event of ours: never sent back, and its next word is ignored.
+    CHECK_FALSE(j.Ours(kMegStart, kTemple));
+    j.Heard(1, kMegStart, kTemple, kMegRoom, 66 * kSec, 2);
+    CHECK(j.Waiting() == 0);
+    CHECK(j.TakeNotes().empty());
+}
+
+TEST_CASE("our own start of one told again is theirs, not sent, even in the frame the word came") {
+    Joiner j;
+    CHECK_FALSE(j.Next(InTemple(0, kMegRoom), kNotPlayed));
+    j.Heard(2, kMegStart, kTemple, kMegRoom, 10, 2);
+    CHECK_FALSE(j.Ours(kMegStart, kTemple));
+    CHECK(Has(j.TakeNotes(), "theirs, not sent"));
+    CHECK(j.Waiting() == 0);
+    // One we sent ourselves: another game's word of it is nothing new.
+    CHECK(j.Ours("Dm_ForestTemple_0016", kTemple));
+    j.Heard(2, "Dm_ForestTemple_0016", kTemple, kMegRoom, 20, 2);
+    CHECK(j.Waiting() == 0);
+}
+
+TEST_CASE("a start told again that was judged and not joined is not taken again by its next words") {
+    Joiner j;
+    const auto played = [](const std::string&) { return true; };
+    CHECK_FALSE(j.Next(InTemple(0, kEntrance), played));
+    j.Heard(1, kMegStart, kTemple, kMegRoom, 0, 2);
+    CHECK_FALSE(j.Next(InTemple(1, kEntrance), played));
+    CHECK(Has(j.TakeNotes(), "has it played already"));
+    j.Heard(1, kMegStart, kTemple, kMegRoom, 6 * kSec, 2);
+    CHECK(j.Waiting() == 0);
+    CHECK(j.TakeNotes().empty());
+
+    // Busy for 3 s while near: no second clock by the next word.
+    Joiner b;
+    Here busy = InTemple(0, kMegRoom);
+    busy.can_start = false;
+    CHECK_FALSE(b.Next(busy, kNotPlayed));
+    b.Heard(1, kMegStart, kTemple, kMegRoom, 0, 2);
+    CHECK_FALSE(b.Next(busy, kNotPlayed));
+    CHECK(b.Waiting() == 1);
+    busy.now_us = CoopSharedScenes::kJoinUs;
+    CHECK_FALSE(b.Next(busy, kNotPlayed));
+    CHECK(Has(b.TakeNotes(), "busy for 3 s"));
+    b.Heard(1, kMegStart, kTemple, kMegRoom, 6 * kSec, 2);
+    CHECK(b.Waiting() == 0);
+    // But a new start of it (DUNGEON_EVENT) is judged anew, as before.
+    b.Started(3, kMegStart, kTemple, kMegRoom, 9 * kSec, 2);
+    CHECK(b.Next(InTemple(9 * kSec, kMegRoom), kNotPlayed));
+}
+
+TEST_CASE("a start told again is taken where the first word could not be judged") {
+    // Their place was not known at the start.
+    Joiner j;
+    CHECK_FALSE(j.Next(InTemple(0, kEntrance), kNotPlayed));
+    j.Started(1, kMegStart, kTemple, std::nullopt, 0);
+    CHECK_FALSE(j.Next(InTemple(1, kEntrance), kNotPlayed));
+    CHECK(Has(j.TakeNotes(), "is not known"));
+    j.Heard(1, kMegStart, kTemple, kMegRoom, 2 * kSec, 2);
+    CHECK_FALSE(j.Next(InTemple(2 * kSec, kEntrance), kNotPlayed));
+    CHECK(j.Waiting() == 1);
+
+    // Our Link was not there yet (a long load) for the 3 s of the first word.
+    Joiner l;
+    Here load = InTemple(0, kEntrance);
+    load.link.reset();
+    load.can_start = false;
+    l.Heard(1, kMegStart, kTemple, kMegRoom, 0, 2);
+    CHECK_FALSE(l.Next(load, kNotPlayed));
+    load.now_us = 4 * kSec;
+    CHECK_FALSE(l.Next(load, kNotPlayed));
+    CHECK(l.Waiting() == 0);
+    l.Heard(1, kMegStart, kTemple, kMegRoom, 6 * kSec, 2);
+    CHECK_FALSE(l.Next(InTemple(6 * kSec, kEntrance), kNotPlayed));
+    CHECK(l.Waiting() == 1);
+}
+
+TEST_CASE("a start and its next word make one pending start, in either order") {
+    Joiner j;
+    CHECK_FALSE(j.Next(InTemple(0, kEntrance), kNotPlayed));
+    j.Heard(1, kMegStart, kTemple, kMegRoom, 0, 2);
+    j.Started(1, kMegStart, kTemple, kMegRoom, 1, 2);
+    CHECK(j.Waiting() == 1);
+    Joiner k;
+    CHECK_FALSE(k.Next(InTemple(0, kEntrance), kNotPlayed));
+    k.Started(1, kMegStart, kTemple, kMegRoom, 0, 2);
+    k.Heard(1, kMegStart, kTemple, kMegRoom, 1, 2);
+    CHECK(k.Waiting() == 1);
+}
+
+TEST_CASE("past kHoldUs a start told again is held while its starter stays, and taken anew when they come back") {
+    using CoopSharedScenes::kHoldUs;
+    Joiner j;
+    Here far = InTemple(0, kEntrance);
+    far.in_scene = {1};
+    j.Heard(1, kMegStart, kTemple, kMegRoom, 0, 2);
+    CHECK_FALSE(j.Next(far, kNotPlayed));
+    far.now_us = kHoldUs + 60 * kSec;
+    CHECK_FALSE(j.Next(far, kNotPlayed));
+    CHECK(j.Waiting() == 1);
+    far.in_scene.clear();  // they left, or lost the connection
+    far.now_us += kSec;
+    CHECK_FALSE(j.Next(far, kNotPlayed));
+    CHECK(j.Waiting() == 0);
+    // It was only a lost connection: they are back and say it again. Held again: no second Meg.
+    far.in_scene = {1};
+    far.now_us += kSec;
+    j.Heard(1, kMegStart, kTemple, kMegRoom, far.now_us, 2);
+    CHECK_FALSE(j.Next(far, kNotPlayed));
+    CHECK(j.Waiting() == 1);
+    CHECK_FALSE(j.Ours(kMegStart, kTemple));
+    // Really gone: our own start is a new one of ours, sent.
+    Joiner g;
+    far.in_scene = {1};
+    far.now_us = 0;
+    g.Heard(1, kMegStart, kTemple, kMegRoom, 0, 2);
+    CHECK_FALSE(g.Next(far, kNotPlayed));
+    far.in_scene.clear();
+    far.now_us = kHoldUs + kSec;
+    CHECK_FALSE(g.Next(far, kNotPlayed));
+    CHECK(g.Ours(kMegStart, kTemple));
+}
+
+TEST_CASE("a scene left and entered again: the next word is held again, also one that came during the load") {
+    Joiner j;
+    const auto played = [](const std::string&) { return true; };
+    CHECK_FALSE(j.Next(InTemple(0, kEntrance), played));
+    j.Heard(1, kMegStart, kTemple, kMegRoom, 0, 2);
+    CHECK_FALSE(j.Next(InTemple(1, kEntrance), played));  // passed this visit
+    CHECK_FALSE(j.Next(Free(10 * kSec, {}, "SacredForestMeadow"), kNotPlayed));
+    j.Heard(1, kMegStart, kTemple, kMegRoom, 11 * kSec, 2);  // the server has us there already
+    CHECK_FALSE(j.Next(Free(11 * kSec, {}, "SacredForestMeadow"), kNotPlayed));
+    CHECK_FALSE(j.Next(InTemple(12 * kSec, kEntrance), kNotPlayed));
+    CHECK(j.Waiting() == 1);
+}
+
+TEST_CASE("a word of a name that is no shared story start is nothing") {
+    Joiner j;
+    CHECK_FALSE(j.Next(InTemple(0, kEntrance), kNotPlayed));
+    j.Heard(1, "InsideTheDekuTree_Gimmick_RoomD_PlatformUp", kTemple, kMegRoom, 0, 2);
+    j.Heard(1, "Dm_ForestTemple_0005", kTemple, kMegRoom, 0, 2);  // each game's own (the twisted corridor)
+    j.Heard(1, "Nothing", kTemple, kMegRoom, 0, 2);
+    CHECK(j.Waiting() == 0);
+    CHECK(j.TakeNotes().empty());
+}
+
+// The end of what a start left (review of f456578dd): over, it is neither held nor joined.
+TEST_CASE("the review's two runs: a newcomer long after the scenes is asked for nothing") {
+    struct Run {
+        const char* scene;
+        const char* first;
+        const char* second;
+    };
+    for (const Run& run : {Run{"WaterTemple", "Dm_WaterTemple_0020", "Dm_WaterTemple_0022"},
+                           Run{"ForestTemple", "Dm_ForestTemple_0015", "Dm_ForestTemple_0016"}}) {
+        CAPTURE(run.scene);
+        CoopSharedScenes::Sayer a;
+        Joiner b;
+        a.Visit(run.scene);
+        const std::uint64_t enters = 1200 * kSec;
+        for (std::uint64_t t = 0; t < enters + 120 * kSec; t += kSec / 10) {
+            if (t == 0 || t == 600 * kSec) {
+                a.Sent(t == 0 ? run.first : run.second, kMegRoom, t);
+            }
+            const bool running = t % (600 * kSec) < 20 * kSec && t < enters;  // each event 20 s
+            const auto say = a.Tick(running, kMegRoom, true, t, kFightOver);   // (Meg died long ago)
+            if (t < enters) {
+                continue;
+            }
+            CHECK_FALSE(say);
+            if (say) {
+                b.Heard(1, say->name, run.scene, say->place, t, 2);
+            }
+            Here here = InTemple(t, kMegRoom);
+            here.scene = run.scene;
+            here.in_scene = {1};
+            CHECK_FALSE(b.Next(here, kNotPlayed, kFightOver));
+        }
+    }
+}
+
+TEST_CASE("Meg alive is still joined late, long after her cutscene ended") {
+    CoopSharedScenes::Sayer a;
+    Joiner b;
+    a.Visit(kTemple);
+    a.Sent(kMegStart, kMegRoom, 0);
+    CHECK_FALSE(a.Tick(true, kMegRoom, true, 1, kFightOn));
+    std::optional<std::string> name;
+    for (std::uint64_t t = 300 * kSec; t < 310 * kSec && !name; t += kSec / 10) {
+        if (const auto say = a.Tick(false, kMegRoom, true, t, kFightOn)) {
+            b.Heard(1, say->name, kTemple, say->place, t, 2);
+        }
+        Here here = InTemple(t, kMegRoom);
+        here.in_scene = {1};
+        name = b.Next(here, kNotPlayed, kFightOn);
+    }
+    REQUIRE(name);
+    CHECK(*name == kMegStart);
+}
+
+TEST_CASE("Meg killed while we hold her start: dropped, told late or held from the start, and not taken again") {
+    for (const bool late : {true, false}) {
+        CAPTURE(late);
+        Joiner j;
+        Here far = InTemple(0, kEntrance);
+        far.in_scene = {1};
+        CHECK_FALSE(j.Next(far, kNotPlayed, kFightOn));
+        if (late) {
+            j.Heard(1, kMegStart, kTemple, kMegRoom, 0, 2);
+        } else {
+            j.Started(1, kMegStart, kTemple, kMegRoom, 0, 2);
+        }
+        CHECK_FALSE(j.Next(far, kNotPlayed, kFightOn));
+        // Her cutscene ended and nobody says it for a while: her fight goes on, so it is still held.
+        j.Ended(1, CoopSharedScenes::EndHash(kMegStart));
+        far.now_us = 200 * kSec;
+        CHECK_FALSE(j.Next(far, kNotPlayed, kFightOn));
+        CHECK(j.Waiting() == 1);
+        // A flag that cannot be read ends nothing.
+        CHECK_FALSE(j.Next(far, kNotPlayed, [](std::uint32_t) { return std::optional<bool>(); }));
+        CHECK(j.Waiting() == 1);
+        j.TakeNotes();
+        CHECK_FALSE(j.Next(far, kNotPlayed, kFightOver));
+        CHECK(j.Waiting() == 0);
+        CHECK(Has(j.TakeNotes(), "the fight it started is over"));
+        j.Heard(1, kMegStart, kTemple, kMegRoom, 201 * kSec, 2);  // a word sent before their flag was set
+        CHECK(j.Waiting() == 0);
+        CHECK_FALSE(j.Next(InTemple(202 * kSec, kMegRoom), kNotPlayed, kFightOver));
+    }
+}
+
+TEST_CASE("a held start with no fight is dropped when its starter's event ends") {
+    const std::string water = "Dm_WaterTemple_0020";
+    Joiner j;
+    Here far = InTemple(0, kEntrance);
+    far.scene = "WaterTemple";
+    far.in_scene = {1, 2};
+    CHECK_FALSE(j.Next(far, kNotPlayed, kFightOn));
+    j.Started(1, water, far.scene, kMegRoom, 0, 2);
+    CHECK_FALSE(j.Next(far, kNotPlayed, kFightOn));
+    j.Ended(2, CoopSharedScenes::EndHash(water));                  // another player's end
+    j.Ended(1, CoopSharedScenes::EndHash("Dm_WaterTemple_0021"));  // the end of another scene
+    CHECK_FALSE(j.Next(far, kNotPlayed, kFightOn));
+    CHECK(j.Waiting() == 1);
+    j.Ended(1, CoopSharedScenes::EndHash(water));
+    // A load judges nothing; the scene does.
+    Here load = far;
+    load.scene.clear();
+    CHECK_FALSE(j.Next(load, kNotPlayed, kFightOn));
+    CHECK(j.Waiting() == 1);
+    CHECK_FALSE(j.Next(far, kNotPlayed, kFightOn));
+    CHECK(j.Waiting() == 0);
+    CHECK(Has(j.TakeNotes(), "it is over in their game"));
+    // Our own start of it is then a new one of ours.
+    CHECK(j.Ours(water, "WaterTemple"));
+
+    // Started once more by the same player before we looked: that one runs.
+    Joiner k;
+    CHECK_FALSE(k.Next(far, kNotPlayed, kFightOn));
+    k.Started(1, water, far.scene, kMegRoom, 0, 2);
+    CHECK_FALSE(k.Next(far, kNotPlayed, kFightOn));
+    k.Ended(1, CoopSharedScenes::EndHash(water));
+    k.Started(1, water, far.scene, kMegRoom, 10, 2);
+    CHECK_FALSE(k.Next(far, kNotPlayed, kFightOn));
+    CHECK(k.Waiting() == 1);
+
+    // A fresh start near us is played though its short event ended before our game was free: as before.
+    Joiner n;
+    Here near = far;
+    near.link = kMegRoom;
+    near.room = 2;
+    near.can_start = false;
+    CHECK_FALSE(n.Next(near, kNotPlayed, kFightOn));
+    n.Started(1, water, near.scene, kMegRoom, 0, 2);
+    n.Ended(1, CoopSharedScenes::EndHash(water));
+    CHECK_FALSE(n.Next(near, kNotPlayed, kFightOn));
+    near.can_start = true;
+    near.now_us = kSec;
+    CHECK(n.Next(near, kNotPlayed, kFightOn));
+}
+
+TEST_CASE("the silence after a start's words ends it where the STORY_END was lost, and a new word brings it back") {
+    using CoopSceneHold::kSilentUs;
+    const std::string water = "Dm_WaterTemple_0020";
+    Joiner j;
+    Here far = InTemple(0, kEntrance);
+    far.scene = "WaterTemple";
+    far.in_scene = {1};
+    CHECK_FALSE(j.Next(far, kNotPlayed, kFightOn));
+    j.Heard(1, water, far.scene, kMegRoom, 0, 2);
+    CHECK_FALSE(j.Next(far, kNotPlayed, kFightOn));
+    j.Heard(1, water, far.scene, kMegRoom, 2 * kSec, 2);
+    far.now_us = 2 * kSec + kSilentUs - 1;
+    CHECK_FALSE(j.Next(far, kNotPlayed, kFightOn));
+    CHECK(j.Waiting() == 1);
+    far.now_us += 1;
+    CHECK_FALSE(j.Next(far, kNotPlayed, kFightOn));
+    CHECK(j.Waiting() == 0);
+    j.Heard(1, water, far.scene, kMegRoom, far.now_us, 2);  // only their connection was slow: it runs
+    CHECK_FALSE(j.Next(far, kNotPlayed, kFightOn));
+    CHECK(j.Waiting() == 1);
+
+    // A starter on an older build says no word again: its silence means nothing.
+    Joiner o;
+    far.now_us = 0;
+    CHECK_FALSE(o.Next(far, kNotPlayed, kFightOn));
+    o.Started(1, water, far.scene, kMegRoom, 0, 2);
+    CHECK_FALSE(o.Next(far, kNotPlayed, kFightOn));
+    far.now_us = 100 * kSec;
+    CHECK_FALSE(o.Next(far, kNotPlayed, kFightOn));
+    CHECK(o.Waiting() == 1);
+}
+
+TEST_CASE("a start whose end is not proven is held as before, but a late word of it ends with its event") {
+    const std::string moblin = "Dm_SacredForest_0000";
+    REQUIRE(CoopSharedScenes::EndNotProven(moblin));
+    Here far = Free(0, kEntrance, "SacredForestMeadow");
+    far.in_scene = {1};
+    Joiner held;
+    CHECK_FALSE(held.Next(far, kNotPlayed, kFightOn));
+    held.Started(1, moblin, far.scene, kMegRoom, 0);
+    CHECK_FALSE(held.Next(far, kNotPlayed, kFightOn));
+    held.Ended(1, CoopSharedScenes::EndHash(moblin));
+    CHECK_FALSE(held.Next(far, kNotPlayed, kFightOn));
+    CHECK(held.Waiting() == 1);
+    Joiner late;
+    CHECK_FALSE(late.Next(far, kNotPlayed, kFightOn));
+    late.Heard(1, moblin, far.scene, kMegRoom, 0);
+    late.Ended(1, CoopSharedScenes::EndHash(moblin));
+    CHECK_FALSE(late.Next(far, kNotPlayed, kFightOn));
+    CHECK(late.Waiting() == 0);
+}
+
+TEST_CASE("every fight is a shared start that ends by a shared saved flag") {
+    for (const auto& f : CoopSharedScenes::StoryFights()) {
+        CAPTURE(f.name);
+        CHECK(CoopSharedScenes::IsStory(f.name));
+        CHECK(CoopSharedScenes::Askable(f.name));
+        CHECK_FALSE(CoopSharedScenes::EndNotProven(f.name));
+        CHECK(CoopSharedScenes::FightOf(f.name) == &f);
+        CHECK(f.end == coop::protocol::flag_hash(f.flag));
+    }
+    CHECK(CoopSharedScenes::FightOf("Dm_WaterTemple_0020") == nullptr);
+}
+
+TEST_CASE("a sister who comes by a shared flag, and Amy's puzzle, are over with their event: never played late") {
+    // Beth 0011/0021/0022, Joelle 0012/0031/0032, Meg out of her painting 0017: the shared _Generate flag makes her in
+    // a late game, where her painting and its performer are gone. Amy 0013 puts her puzzle's blocks back.
+    for (const std::string name : {"Dm_ForestTemple_0011", "Dm_ForestTemple_0012", "Dm_ForestTemple_0013",
+                                   "Dm_ForestTemple_0017", "Dm_ForestTemple_0021", "Dm_ForestTemple_0022",
+                                   "Dm_ForestTemple_0031", "Dm_ForestTemple_0032"}) {
+        CAPTURE(name);
+        CHECK(CoopSharedScenes::FightOf(name) == nullptr);
+        CHECK_FALSE(CoopSharedScenes::EndNotProven(name));
+        CoopSharedScenes::Sayer a;
+        a.Visit(kTemple);
+        a.Sent(name, kMegRoom, 0);
+        CHECK(a.Tick(true, kMegRoom, true, 2 * kSec, kFightOn));
+        CHECK_FALSE(a.Tick(false, kMegRoom, true, 60 * kSec, kFightOn));
+        for (const bool late : {true, false}) {
+            Joiner j;
+            Here far = InTemple(0, kEntrance);
+            far.in_scene = {1};
+            CHECK_FALSE(j.Next(far, kNotPlayed, kFightOn));
+            if (late) {
+                j.Heard(1, name, kTemple, kMegRoom, 0, 2);
+            } else {
+                j.Started(1, name, kTemple, kMegRoom, 0, 2);
+            }
+            CHECK_FALSE(j.Next(far, kNotPlayed, kFightOn));
+            j.Ended(1, CoopSharedScenes::EndHash(name));
+            CHECK_FALSE(j.Next(InTemple(20 * kSec, kMegRoom), kNotPlayed, kFightOn));
+            CHECK(j.Waiting() == 0);
+        }
+    }
+}

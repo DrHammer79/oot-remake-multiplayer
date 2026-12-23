@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "One multiplayer edit of an enemies/extra file (README.md here)",
+  "description": "The randomizer's builder checks every entry of a file's multiplayer list with this file, after the cards of cards/ are written out. It knows only a few JSON Schema words (no pattern): the rest is in tools/rando/check_enemies_extra.py.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["op", "id", "card", "values"],
+  "properties": {
+    "op": { "const": "behavior" },
+    "id": { "type": "string", "minLength": 1 },
+    "card": { "type": "string", "minLength": 1 },
+    "values": {
+      "type": "object",
+      "additionalProperties": {
+        "type": ["string", "number", "boolean", "array"],
+        "items": { "type": "string" }
+      }
+    }
+  }
+}
