@@ -138,9 +138,12 @@ public:
     // Row::on_ward_hit row fires at the next Step, its cooldown_ms the least gap).
     void SetWard(bool up) { ward_ = up; }
     void Poke();
-    void Tune(std::uint32_t cooldown_permille, std::uint32_t extra) {
+    // design-trial-momentum-0153: 'burst': more actors a fire for a short time (Full Stride). Not on an Aim::orbit row:
+    // its copies stay while it is armed, so a short one more would never go again.
+    void Tune(std::uint32_t cooldown_permille, std::uint32_t extra, std::uint32_t burst = 0) {
         cooldown_permille_ = cooldown_permille == 0 ? 1000 : cooldown_permille;
         extra_ = extra;
+        burst_ = burst;
     }
     // The fire due at `now_ms`, if any (one a Step: the rows take turns, so one row never starves another under the
     // cap). `live`: our made actors still live; `cap`: LiveCap. design-trial-cool-abilities-0152 4.4: at the cap a row
@@ -163,6 +166,7 @@ private:
     std::size_t next_ = 0;  // the row asked first at the next Step
     std::uint32_t cooldown_permille_ = 1000;
     std::uint32_t extra_ = 0;
+    std::uint32_t burst_ = 0;
 };
 
 // Where `count` actors of a fire go (see above). `foes`: living enemies' places (any order); `facing_yaw`: Link's

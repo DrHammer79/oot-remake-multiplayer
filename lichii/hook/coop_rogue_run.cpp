@@ -95,25 +95,29 @@ std::optional<RunInfo> UnpackRun(std::span<const std::uint8_t> b) {
 std::vector<std::uint8_t> PackMe(const MeInfo& m) {
     std::vector<std::uint8_t> b;
     b.reserve(kMeWireSize);
-    Put<std::uint8_t>(b, kWireVersion);
+    Put<std::uint8_t>(b, kMeVersion);
     Put<std::uint8_t>(b, static_cast<std::uint8_t>(m.phase));
     Put(b, m.kills);
     Put(b, m.downs);
     Put(b, m.revives);
     Put(b, m.out_run);   // (the old spare: older games write 0 there)
+    Put(b, m.kit);       // (version 2; an older game reads the first 8 bytes of any newer version)
     return b;
 }
 
 std::optional<MeInfo> UnpackMe(std::span<const std::uint8_t> b) {
-    if (b.size() < kMeWireSize || b[0] == 0 || (b[0] == kWireVersion && b.size() != kMeWireSize)) return std::nullopt;
+    if (b.empty() || b[0] == 0) return std::nullopt;
+    if (b[0] == 1 ? b.size() != kMeWireSizeV1 : b.size() < kMeWireSize) return std::nullopt;
     if (b[1] >= kPhases) return std::nullopt;
     std::size_t at = 1;
     MeInfo m;
+    m.version = b[0];
     m.phase = static_cast<Phase>(Get<std::uint8_t>(b, at));
     m.kills = Get<std::uint16_t>(b, at);
     m.downs = Get<std::uint8_t>(b, at);
     m.revives = Get<std::uint8_t>(b, at);
     m.out_run = Get<std::uint16_t>(b, at);
+    if (m.version >= 2) m.kit = Get<std::uint8_t>(b, at);
     return m;
 }
 

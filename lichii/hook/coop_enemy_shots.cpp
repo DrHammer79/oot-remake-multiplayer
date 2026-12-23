@@ -2,7 +2,9 @@
 #include "coop_enemy_shots.h"
 
 #include "coop_enemy_base.h"
+#include "coop_enemy_set.h"
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <chrono>
@@ -81,7 +83,7 @@ constexpr std::array<std::string_view, 13> kSplit{{"PhantomGanon_Bullet_Thunder"
                                                     "Enemy_MoblinClub_ShockWave", "Dodongo_Bullet_",
                                                     "FlareDancer_Bullet_", "PoeHyrule_Bullet_"}};
 
-const Shot* Find(std::string_view name) {
+const Shot* Fixed(std::string_view name) {
     if (name.ends_with("_MirrorShieldReflect")) {
         return nullptr;  // sent back by Link's shield: his, not the boss's
     }
@@ -96,6 +98,40 @@ const Shot* Find(std::string_view name) {
         }
     }
     return nullptr;
+}
+
+bool IsFixedBeam(std::string_view name) {
+    for (const std::string_view beam : {std::string_view{"BeamosBeam"}, std::string_view{"Enemy_DungeonBoss_Barinade_Beam"},
+                                        std::string_view{"DungeonBossVolvagia_FireBreath"},
+                                        std::string_view{"Bubble_Green_Bullet_Aura"}}) {
+        if (name == beam) return true;
+    }
+    return false;
+}
+
+bool IsFixedRally(std::string_view name) {
+    return (name.ends_with("_Bullet_LightBall") || name.ends_with("_Bullet_ChargeLightBall")) && Fixed(name) != nullptr;
+}
+
+// design-enhanced-enemies-squadala-side-0153 4.4: the row of a projectile a randomizer build cloned (coop_enemy_set.h),
+// null for any other. A clone is named after its donor (Octorok_Bullet_Enemy_Moblin_Club), so its own row comes before
+// the prefixes above, which would give it the donor's maker; a name the tables hold whole stays theirs.
+const CoopEnemySet::Shot* Cloned(std::string_view name) {
+    const CoopEnemySet::Shot* row = CoopEnemySet::ShotOf(name);
+    if (row == nullptr || name.ends_with("_MirrorShieldReflect") || IsFixedBeam(name) || IsFixedRally(name)) {
+        return nullptr;
+    }
+    const auto whole = [name](const Shot& s) { return name == s.prefix; };
+    if (std::any_of(kShots.begin(), kShots.end(), whole) || std::any_of(kBossShots.begin(), kBossShots.end(), whole)) {
+        return nullptr;
+    }
+    return row;
+}
+
+// A clone's maker is one exact enemy: that one, or a custom copy of it (made from its files, it fires the same shot).
+bool MakesClone(std::string_view shooter, std::string_view maker) {
+    return shooter == maker ||
+           (CoopEnemyBase::Known(shooter) && CoopEnemyBase::Of(shooter) == CoopEnemyBase::Of(maker));
 }
 
 bool EnvOff(const char* name) {
@@ -133,25 +169,28 @@ std::chrono::steady_clock::time_point g_rock_noted{};
 } // namespace
 
 bool IsEnemyShot(std::string_view name) {
-    return Find(name) != nullptr;
+    if (const auto* clone = Cloned(name)) {
+        return clone->word != CoopEnemySet::Word::beam;
+    }
+    return Fixed(name) != nullptr;
 }
 
 bool IsLastingBeam(std::string_view name) {
-    for (const std::string_view beam : {std::string_view{"BeamosBeam"}, std::string_view{"Enemy_DungeonBoss_Barinade_Beam"},
-                                        std::string_view{"DungeonBossVolvagia_FireBreath"},
-                                        std::string_view{"Bubble_Green_Bullet_Aura"}}) {
-        if (name == beam) return true;
-    }
-    return false;
+    const auto* clone = Cloned(name);
+    return clone != nullptr ? clone->word == CoopEnemySet::Word::beam : IsFixedBeam(name);
 }
 
 bool IsRallyBall(std::string_view name) {
-    return IsEnemyShot(name) && (name.ends_with("_Bullet_LightBall") || name.ends_with("_Bullet_ChargeLightBall"));
+    return IsFixedRally(name);
 }
 
 std::vector<std::string_view> MakersOf(std::string_view shot) {
     std::vector<std::string_view> out;
-    if (const Shot* s = Find(shot)) {
+    if (const auto* clone = Cloned(shot)) {
+        if (clone->word != CoopEnemySet::Word::beam) out.assign(clone->makers.begin(), clone->makers.end());
+        return out;
+    }
+    if (const Shot* s = Fixed(shot)) {
         for (const std::string_view m : s->makers) {
             if (!m.empty()) {
                 out.push_back(m);
@@ -162,7 +201,8 @@ std::vector<std::string_view> MakersOf(std::string_view shot) {
 }
 
 float MakerRange(std::string_view shot) {
-    for (const std::string_view m : MakersOf(shot)) {
+    for (const std::string_view maker : MakersOf(shot)) {
+        const std::string_view m = CoopEnemyBase::Of(maker);  // (a cloned shot's may be a custom enemy)
         if (m.starts_with("Enemy_DungeonBoss_") || m.starts_with("Enemy_MiddleBoss_")) {
             return 30.0f;
         }
@@ -171,6 +211,9 @@ float MakerRange(std::string_view shot) {
 }
 
 bool IsSplitShot(std::string_view name) {
+    if (const auto* clone = Cloned(name)) {
+        return clone->word == CoopEnemySet::Word::each;
+    }
     if (!SplitOn() || !IsEnemyShot(name)) {
         return false;
     }
@@ -190,6 +233,7 @@ Verdict Decide(std::string_view shot, const Vec3& at, std::span<const Shooter> s
     if (makers.empty() || IsSplitShot(shot) || IsShooterBall(shot)) {
         return Verdict::keep;
     }
+    const bool clone = Cloned(shot) != nullptr;
     const float range = MakerRange(shot);
     const Shooter* best = nullptr;
     float best_distance = range;
@@ -197,7 +241,7 @@ Verdict Decide(std::string_view shot, const Vec3& at, std::span<const Shooter> s
         const std::string_view name = CoopEnemyBase::Of(s.name);  // (a custom enemy shoots its base's shots)
         bool maker = false;
         for (const std::string_view m : makers) {
-            maker = maker || name.starts_with(m);
+            maker = maker || (clone ? MakesClone(s.name, m) : name.starts_with(m));
         }
         if (!maker || IsEnemyShot(name)) {
             continue;

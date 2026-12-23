@@ -389,6 +389,8 @@ Everyone plays from the host's save: when you join, the host's game sends the sa
 2. **"Success, load any save."** It is in: press Continue (or pick any save in Load). At the title every save there is the host's.
 3. During play (you joined while playing, or the host loaded another save) it says **"Success, load any save for changes to occur."**: load a save (Load in the menu) to stand where the host's save starts.
 
+**Joining from the pause menu while you play your own file.** Your game is saved first, into your own slots: press Join, then close the menu. The chat says `Saving your game, then joining. Close the menu.` Once the save is made your game joins, goes to the title screen by itself and loads the host's save. (In race mode you stay in your own file.) If your game saved a moment ago, the next save takes some seconds of play: the chat says how long, keep the menu closed. **Cancel join** (first row of Join a game) stops the wait, and nothing has changed. If your game cannot be saved, nothing is joined: the chat and the page say why, and **Join without saving** joins anyway, without what you did since your last save. A join on the title screen, an auto-rejoin after a drop, and a join from a friend's save save nothing first.
+
 If you load a save before Success, the chat says so: the host's save still comes in while you play, and when you go back to the title screen the chat says Success and you load it from there. A save that comes late is still kept and announced. If the host's game ends before the save came, the title says so and Continue plays your own save. The title's bottom-left line says the same while it waits.
 
 ### Solo or multiplayer saves
@@ -512,7 +514,7 @@ With more players the enemies get harder: more life, harder hits, and more of th
 
 Contributed by Navi (outside pull request 236). Beating Ganon unlocks the next New Game+ level (up to 9) and keeps the most hearts you had then; pick a level in the Multiplayer tab, **Settings, New Game+** (kept in `coop-ngplus.ini` beside `coop.ini`).
 
-- **Tougher enemies.** Each level multiplies the difficulty in force: enemy and boss life by 1 + 0.5 x level, the damage they deal by 1 + 0.25 x level; the number of enemies stays. In a session the host's level counts for everyone (a guest's own level is not used), on the game's own Host and on a `coop_server` whose first player hosts (0.15.3 or newer). On a server with no host (the official public game) no level counts: your game says so in the chat and on the Settings row. Your kept hearts still go into your new file. Alone, your own level counts.
+- **Tougher enemies.** Each level multiplies the difficulty in force: enemy and boss life by 1 + 0.5 x level, the damage they deal by 1 + 0.25 x level; the number of enemies stays. In a session the host's level counts for everyone (a guest's own level is not used), on the game's own Host and on a `coop_server` whose first player hosts (0.15.2 or newer). On a server with no host (the official public game) no level counts: your game says so in the chat and on the Settings row. Your kept hearts still go into your new file. Alone, your own level counts.
 - **Your hearts, on a new file only.** With a level on, a new file (one that starts with the game's opening) gets your kept hearts, through the game's own maximum-life value (`PlayerStatus.MaxLife`, its own setter), never lowered. A save you load gets nothing, however it is loaded (the title, the System menu's Load, Game Over's Try Again, the host's save: any save load the game starts ends the new file), and on the emulator, where those loads are not seen, no hearts are given. Only the host's game (or a game alone) gives them: a guest plays the host's save, so a guest's level never raises it. In a session the hearts reach the guests as the host's save does. They go in at the first load between scenes after the opening (for example leaving Link's house), the same way alone and hosting: while Link is in the scene his own heart counter writes its maximum back into that value, so the game makes him with it on the next load, as it does for a save you load (the log says `our Link was made with MaxLife N: the kept hearts hold`, or that it tries again at the next load). With New Game+ off nothing is read.
 - For tests only: `OOT_COOP_TEST=1` with `OOT_COOP_TEST_NGPLUS_BEAT=1` counts Ganon beaten once Link is in a save. Without `OOT_COOP_TEST=1` it does nothing.
 
@@ -574,7 +576,8 @@ Yes, once your game has saved. Shared progress means the items, songs, chests, k
 
 - **What is written into your save:** shared key items and upgrades, songs, bottles (empty), maps, compasses, boss keys, small keys, Gold Skulltula tokens, heart pieces, and the chests and one-time pickups that are shared ([host.md](host.md), [items.md](items.md)). They go into the save file the next time **the game** saves (an autosave, for example after you get an item yourself, or when you save from the menu). Co-op never saves the game itself: receiving a shared item does not save by itself. If you close the game before it has saved, the newest changes are lost, as in normal play.
 - **Nothing is undone when you disconnect.** Leaving, losing the connection or the host stopping takes nothing out of your game. You keep playing alone with everything you had. The host's game saves it as usual, in the host's own save.
-- **A guest is still in the host's save.** If you joined and then keep playing after co-op stopped, the game saves into the co-op save folder, not into your own saves. The title screen does not list that folder, and your next join empties it, so what you play there alone is not kept. The note and the chat say so: `You are still in your friend's save. ...` For your own saves, go back to the title screen and load one. (In race mode, or if you joined with a file loaded and did not go to the title since, you play your own save and it is kept as usual.)
+- **Leaving takes a guest to the title screen.** When you play the host's save and choose **Leave the game** yourself, the game goes back to the title screen by itself, where your own saves are. Nothing is saved first: the host's game keeps the shared progress.
+- **When co-op ends by itself, a guest is still in the host's save.** If the host stopped, you were turned away or the connection was lost for good, you stay where you are. If you then keep playing, the game saves into the co-op save folder, not into your own saves. The title screen does not list that folder, and your next join empties it, so what you play there alone is not kept. The note and the chat say so: `You are still in your friend's save. ...` For your own saves, press **Title screen** in the Multiplayer tab and load one. (In race mode, or if you joined with a file loaded and did not go to the title since, you play your own save and it is kept as usual.)
 - **What is not shared, so it is only ever yours:** rupees, ammo, life and magic right now, what is in your bottles, your equipped gear and item buttons ([items.md](items.md), "Rules").
 - **While you are away**, you get nothing from the others. When you join again while the host is still hosting, you get what they found in the meantime. You also keep what you found alone: the server merges both, and an item you have is never taken away.
 - **Shared progress is not saved by the host's server.** The server is part of the host's game. It keeps the list of shared progress in memory only and stops when the host leaves or closes the game. When the host hosts again, the list fills again from the host's running game, so progress lasts in the players' saves.
@@ -663,12 +666,23 @@ After a refusal the game says `Turned away: <reason>` (on the title screen: `You
 | High ping (over about 150 ms), others jump around | Distance or a slow line. With a VPN, try port forwarding instead. |
 | Others show as a fairy, or only as a name, not as Link | Their Link models are not in this game: close it and start it again with `Start Squadala`. If the chat says a mod is in the way, turn that mod off. |
 
+### Joining while you play your own file
+
+| What you see | What to do |
+|---|---|
+| `Saving your game, then joining. Close the menu.` | Close the menu and play on: your game saves, then joins. See [Playing from the host's save](#playing-from-the-hosts-save). |
+| `The game's autosave is off, so your game was not saved. Save in System, then Join again.` | Save by hand in the pause menu's System page, then choose **Join without saving**: your hand-made save has it all. Or turn the game's autosave on and join again. |
+| `Your game could not save just now. Stand still on the ground as Link, then Join again.` | The game does not save in the air, in a talk or in a cutscene. Stand still and join again. |
+| `Your game could not save. Leave your enemy form, then Join again.` | Be Link again, then join again. |
+| `The menu stayed open, so your game could not save. Join again and close the menu.` | Join again and close the menu right after. |
+
 ### After the session
 
 | What you see | What to do |
 |---|---|
+| `Co-op stopped. Back to the title screen and your own saves.` | Normal, after you left a friend's game: the game goes to the title screen by itself. |
 | `Co-op stopped. You play on alone.` | Normal. **Host** or **Join** to play together again. |
-| `You are still in your friend's save. For your own saves go to the title screen: what you play here is not kept.` | You joined, and the save you play is the host's. Go to the title screen and load your own save. See [Does shared progress stay in my save after I disconnect?](#does-shared-progress-stay-in-my-save-after-i-disconnect) |
+| `You are still in your friend's save. For your own saves go to the title screen: what you play here is not kept.` | You joined, and the save you play is the host's. Press **Title screen** in the Multiplayer tab, then load your own save. See [Does shared progress stay in my save after I disconnect?](#does-shared-progress-stay-in-my-save-after-i-disconnect) |
 | Shared items after leaving | See [Does shared progress stay in my save after I disconnect?](#does-shared-progress-stay-in-my-save-after-i-disconnect) |
 
 ### Still stuck

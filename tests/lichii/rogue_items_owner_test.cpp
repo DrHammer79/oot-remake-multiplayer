@@ -265,6 +265,8 @@ TEST_CASE("rogue items owner-request: the asking player's picks must hold a live
     CHECK(row({"thunderclap"}, 6) == "thunderclap");
     CHECK(row({"blazing_stride"}, 0) == "blazing_stride");
     CHECK(row({"farores_step", "fairy_guardian"}, 6).empty());
+    CHECK(row({"goron_tumble"}, 6) == "goron_tumble");   // (design-trial-momentum-0153: what a roll touches)
+    CHECK(row({"goron_tumble", "full_stride"}, 1).empty());
     CHECK(row({}, 0).empty());
     CHECK(row({"dins_ember"}, -1).empty());
 }
