@@ -4,7 +4,7 @@ How Squadala gets onto a player's Longshot 4, where its menus live, how the engi
 what the first two porting phases showed. The code comments cite the designs behind this page by name; this is the
 cleaned copy of them. Where the code and a design differ, this page follows the code and says so.
 
-"v4" is Longshot v4.3.0 (v4.2.0 in 0.15.0 and 0.15.1, v4.1.0 up to 0.14.3, v4.0.0 before 0.14.0; the commit and the stock programs' SHA-256 are in `hookshot/PIN-v4`). A path that starts with
+"v4" is Longshot v4.3.1 (v4.2.0 in 0.15.0 and 0.15.1, v4.1.0 up to 0.14.3, v4.0.0 before 0.14.0; the commit and the stock programs' SHA-256 are in `hookshot/PIN-v4`). A path that starts with
 `game/`, `builder/`, `host/`, `gpu/` or `docs/modding/` is in Longshot's tree with our patches applied. **module** is
 `hookshot_coop` (`hookshot/src`); **bridge** is `host/coop_bridge.c`, added by `hookshot/patches-v4`.
 
@@ -56,6 +56,10 @@ again and drop each that passes.
 **Port to 4.3.0 (design-longshot-v430-port-0153, v0.15.2).** The same replay, from v4.2.0 onto v4.3.0: numbers and file names
 stay, the module is unchanged, and the port is one merge again (rollback as above).
 
+- *The pin is v4.3.1* (released a day after 4.3.0; three fixes: the raised GPU clock is for the Steam Deck only, as on 4.3.0 it could
+  turn AMD handhelds off on Linux; Controls > Bindings no longer stops the Insert menu; a Christmas prop). The patches were made on
+  v4.3.0 (their `Base:` lines) and apply clean on v4.3.1 as they are: none touches a program file it changed. Players on 4.3.0,
+  4.2.0, 4.1.0 and 4.0.0 all update by delta.
 - *What a player notices:* the first start after the update builds the game and its shaders again, once (minutes). Longshot's
   own menu has new rows (GPU performance, Depth of field, N64 ocarina prompts, Seasonal events). Its Christmas event is live on
   24 and 25 December only; it changes what is drawn in that player's own game, and its two editors are off as shipped.
@@ -84,7 +88,7 @@ Player-facing text: [setup.md](setup.md), [setup-linux.md](setup-linux.md).
 
 ### Install 2: the one mechanism
 
-Squadala is a **version folder of its own** holding **our `Longshot.exe`** (v4.3.0 plus patches-v4). It has to be our
+Squadala is a **version folder of its own** holding **our `Longshot.exe`** (v4.3.1 plus patches-v4). It has to be our
 program: the host C changes could be compiled by a stock builder, but the game-side Rust (the trampolines every hook
 site needs, and the Squadala window mod) is prebuilt inside the program, and a stock builder links it only for the tree
 it carries.

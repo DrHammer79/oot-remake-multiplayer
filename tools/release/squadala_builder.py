@@ -88,7 +88,7 @@ MEMBER_ZSTD = ["-19", "-T1", "-q", "-c", "--check"]
 RSYNCABLE_MEMBER = "tree/longshot-rs"
 RSYNCABLE_ZSTD = ["--rsyncable", "-B256KB"]
 
-# The delta's zstd arguments: --long=31 lets a match reach the whole base (Longshot's full file is ~300 MB at v4.3.0); a delta
+# The delta's zstd arguments: --long=31 lets a match reach the whole base (Longshot's full file is ~300 MB at v4.3.1); a delta
 # made with it is refused by a decoder not given --long=31 too (design-longshot4-install I2).
 DELTA_ENCODE = ["-19", "--long=31", "-q", "-f"]
 DELTA_DECODE = ["-d", "--long=31", "-q", "-f"]
