@@ -31,7 +31,10 @@ namespace CoopRogueItemsGame {
 
 // Any thread.
 bool Armed();   // an item row is owned
-bool Busy();    // a dev cond or a condition's proof lines are still to come
+bool Busy();    // a dev cond or a condition's proof lines are still to come, or Goron's Might reads IsOurs
+// fix-trial-powers-0152: a hit record's attacker is one of our own things: a shot, bomb or cast of ours, or a piece our
+// Link holds. Those name their own actor, not our Link (Goron's Might and Ice Arrows raise "your hits").
+bool IsOurs(std::uint64_t attacker);
 // A pick (the Runner's ArmRow, dev false) or the dev command (dev true: trial rows too). The chat's line.
 std::string Arm(std::string_view id, int level, bool dev);
 void Disarm();
