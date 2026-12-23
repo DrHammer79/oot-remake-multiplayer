@@ -4663,9 +4663,9 @@ bool KeysTaken() noexcept {
     }
 }
 
-void ToTitle() noexcept {
+void ToTitle(const char* why) noexcept {
     if (!g_drive.Ask(CoopGameClock::NowMs())) return;
-    LOG_INFO(Core, "coop: pause tab: back to the title: a join with a file loaded (the host's save is loaded there)");
+    LOG_INFO(Core, "coop: pause tab: back to the title: {}", why);
 }
 
 bool GoingToTitle() noexcept {

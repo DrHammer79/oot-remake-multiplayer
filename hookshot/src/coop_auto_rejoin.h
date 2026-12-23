@@ -137,6 +137,18 @@ constexpr JoinTrip JoinTripStep(bool ours, bool going, bool joined, bool on_titl
 // own asker's (a Trial's).
 constexpr bool JoinTripOurs(bool ours, bool going) { return ours || !going; }
 
+// The walk to the title a guest's own Leave asked for (guest-leave-to-title-0153: the file played is the friend's save).
+// `ours`: that walk was asked; `going`: a drive runs; `title`: the title is up, or the drive ended there; `joined` /
+// `hosting`: co-op was started again meanwhile (a new join ends at the title too; a host plays on in this file: cancel).
+// not_there: it gave up on the way, so the player is still in the friend's save and is told so.
+enum class LeaveTrip { keep, clear, cancel, not_there };
+constexpr LeaveTrip LeaveTripStep(bool ours, bool going, bool title, bool joined, bool hosting) {
+    if (!ours) return LeaveTrip::keep;
+    if (title) return LeaveTrip::clear;
+    if (going) return hosting ? LeaveTrip::cancel : LeaveTrip::keep;
+    return joined || hosting ? LeaveTrip::clear : LeaveTrip::not_there;
+}
+
 // The session's race mode is told: by this session, not left from the one before (CoopRaceMode::Epoch at the Join and
 // now, CoopRaceMode::Told).
 constexpr bool ToldForJoin(std::uint32_t epoch_at_join, std::uint32_t epoch_now, bool told) {
