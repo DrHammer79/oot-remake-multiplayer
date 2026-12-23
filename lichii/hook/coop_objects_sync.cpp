@@ -4755,8 +4755,8 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
         } else {
             const unsigned order = order_[s->name]++;
             o.id = {proto::ObjectKind::placed, 0, SceneSpawnId(scene_, s->name, order)};
-            if (CoopChildProbe::IsEachGamesOwn(s->name) && order < 10) {
-                // (the same part has the same number in every game and on every visit: compare the places)
+            if (CoopChildProbe::IsEachGamesOwn(s->name) && order < 20) {
+                // (compare the places in both games: the same number should be the same part, see kEachGamesOwn)
                 char at[64];
                 std::snprintf(at, sizeof at, " at %.1f %.1f %.1f", static_cast<double>(s->position[0]),
                               static_cast<double>(s->position[1]), static_cast<double>(s->position[2]));
