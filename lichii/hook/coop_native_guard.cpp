@@ -66,7 +66,12 @@ std::atomic<std::uint32_t> g_place_parked{0};
 std::atomic<float> g_copy_y[kSlots] = {};
 std::atomic<float> g_place_y[kSlots] = {};
 
+// fix-morpha-stuck-0153: bit n-1 = player n's sample says out of the water; the swims left.
+std::atomic<std::uint32_t> g_dry{0};
+std::uint64_t g_left_swim[kSlots] = {};  // (under g_refused_mutex)
+
 void ClearPlace(std::size_t i) {
+    g_dry.fetch_and(~(1u << i), std::memory_order_relaxed);
     g_place_known.fetch_and(~(1u << i), std::memory_order_relaxed);
     g_place_parked.fetch_and(~(1u << i), std::memory_order_relaxed);
 }
@@ -110,6 +115,7 @@ void ClearAll() {
     }
     std::lock_guard lock(g_refused_mutex);
     for (std::uint64_t& n : g_veto_dropped) n = 0;
+    for (std::uint64_t& n : g_left_swim) n = 0;
     for (auto& per : g_judged_skipped) {
         for (std::uint64_t& n : per) n = 0;
     }
@@ -164,6 +170,34 @@ void SetPlace(std::uint8_t number, bool parked, float y, float place_y) {
         g_place_parked.fetch_and(~bit, std::memory_order_relaxed);
     }
     g_place_known.fetch_or(bit, std::memory_order_relaxed);
+}
+
+void SetDry(std::uint8_t number, bool dry) {
+    if (number < 1 || number > kSlots) return;
+    const std::uint32_t bit = 1u << (number - 1u);
+    if (dry) {
+        g_dry.fetch_or(bit, std::memory_order_relaxed);
+    } else {
+        g_dry.fetch_and(~bit, std::memory_order_relaxed);
+    }
+}
+
+bool Dry(std::uint8_t number) {
+    return number >= 1 && number <= kSlots && (g_dry.load(std::memory_order_relaxed) >> (number - 1u) & 1u) != 0;
+}
+
+bool CopyLeavesSwim(std::uint8_t number, std::int32_t asked, std::int32_t slot, bool main_swims) {
+    return main_swims && slot == 0 && asked == kPreAbyssVerb && Dry(number);
+}
+
+void NoteCopyLeftSwim(std::uint8_t number, std::int32_t main_verb) {
+    if (number < 1 || number > kSlots) return;
+    std::lock_guard lock(g_refused_mutex);
+    const std::uint64_t n = ++g_left_swim[number - 1u];
+    if (n != 1 && n % kRefusedEvery != 0) return;
+    g_refused_lines.push_back("P" + std::to_string(number) + "'s copy still swam (main verb " +
+                              std::to_string(main_verb) + ") with its player out of the water: it waits now (" +
+                              std::to_string(n) + (n == 1 ? " time; " : " times; ") + PlaceWords(number) + ")");
 }
 
 std::string PlaceWords(std::uint8_t number) {

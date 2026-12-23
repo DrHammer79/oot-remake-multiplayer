@@ -278,6 +278,18 @@ void NoteCopyVerbSkipped(std::uint8_t number, std::int32_t main_verb);
 // NoteCopySeatedVerbSkipped) end with "parked yes|no, y <y> (their place y <place_y>)"; before any SetPlace, or after a
 // Clear / ClearAll: "parked ?". A number outside 1-16: nothing. Any thread.
 void SetPlace(std::uint8_t number, bool parked, float y, float place_y);
+// fix-morpha-stuck-0153: a copy that skips PreAbyss keeps the verb it had. When that is a swim (attribute 14,
+// coop_boss_native.h IsSwim) and its player's own game says they are out of the water, it would swim here for ever, and
+// the game's own queries read it so (Morpha's QueryTargetIsSwim: she only does what she does to a swimmer, verbs 40 and
+// 116). Such an ask is rewritten to the game's own Wait and let through; once it waits, its asks are skipped as before.
+// SetDry: player `number`'s sample says out of the water. false: in it, or not sent (an older build): nothing is
+// rewritten. Once a frame while listed; cleared with the table. A number outside 1-16: nothing. Any thread.
+void SetDry(std::uint8_t number, bool dry);
+bool Dry(std::uint8_t number);
+// `asked` on action slot `slot`, while the copy's main verb is a swim (`main_swims`).
+bool CopyLeavesSwim(std::uint8_t number, std::int32_t asked, std::int32_t slot, bool main_swims);
+// Its log line (first, then every kRefusedEvery-th; taken with the refusals). `main_verb`: the verb it leaves.
+void NoteCopyLeftSwim(std::uint8_t number, std::int32_t main_verb);
 // The words the lines carry (tests): "parked no, y 152.09 (their place y 152.28)".
 std::string PlaceWords(std::uint8_t number);
 

@@ -38,6 +38,12 @@ struct KitTable {
 // adult: Master Sword + Hylian Shield), the plain tunics and boots worn (both ages: Link is never without clothes),
 // 3 hearts (MaxLife = Life = 12 quarters), no magic (MPMax = MP = 0), 0 ammo, 0 rupees.
 KitTable DefaultKit();
+// The hero kit 'id' (coop_rogue_kits.h; an unknown one: the Starter kit): DefaultKit's rows and, for each item of the
+// kit, what the game gives with it (CoopCheatGive::Give's values: the pouch count, its IsGet flag, its ammo and capacity
+// from item_grants). A capacity is no item flag: kit() writes it only when a row names it. KitOf(0) == DefaultKit().
+KitTable KitOf(std::uint8_t id);
+// The ammo counts the kit's items use (PouchData.<ammo>.StockNum flags), for drops that suit the kit. Empty: none.
+std::vector<std::uint32_t> AmmoOf(std::uint8_t id, Age age);
 
 // Whether an item flag is the run's to set (an item, equipment, upgrade, ammo, heart, magic, rupee or bottle value),
 // as opposed to a story flag the kit leaves exactly as the story save has it: songs, medals, spiritual stones, Gold
@@ -94,7 +100,7 @@ int PutSeen(std::vector<std::uint8_t>& progress);
 // The values kit() writes for 'age': every kit-scope item flag, in item_flags() order, at its row or NotOwned.
 std::vector<coop::host::save::OwnValue> KitValues(Age age, const KitTable& table);
 // The run file's progress.sav: 'progress' with KitValues written where that save has each value
-// (save::put_values: no own-limit clamp). Story flags and everything not an item flag are untouched; idempotent.
+// (save::put_values: no own-limit clamp) and the capacities the kit's rows name. Story flags and everything not an item flag are untouched; idempotent.
 // 'written' (optional): how many item values were written. 'place' (phase D): also written (PutPlace); nothing: the
 // save's own place stays (a dev /trial kit, today's trip by map change). The age is always written (PutAge).
 std::vector<std::uint8_t> kit(std::span<const std::uint8_t> progress, Age age, const KitTable& table,
