@@ -131,7 +131,7 @@ struct Mod {
     // its .ips and .pchtxt files there (host/mods.c exefs_status counts the same): file name, FNV-1a 32 of the bytes
     std::vector<std::pair<std::string, unsigned long>> exefs_patches;
     bool internal = false;          // co-op's own packs: always on, not listed, not compared
-    bool folder_off = false;        // Hookshot's own switch: a folder name starting with '-' (one with '_' is not listed)
+    bool folder_off = false;        // Hookshot's own switch: a folder name starting with '-' or '_'
     bool listable = false;          // its name can go into coop-mods.list (plain ASCII, short enough)
     std::filesystem::path code;     // the library to load, checked to be a file inside the folder; empty: none
     std::string problem;            // why its mod.json or its code is left out, in plain English; empty: fine
@@ -140,8 +140,9 @@ struct Mod {
 };
 
 // Every mod under the folder, sorted by name as Hookshot sorts them. As host/mods.c finds them (a folder holding a
-// romfs or exefs folder, at most four levels down, names starting with '.' or '_' skipped), and also a folder holding a
-// mod.json (a code-only mod), and the folders Hookshot's own '-' rule turns off. Two mods with one id: the
+// romfs or exefs folder, at most four levels down, names starting with '.' and the kit's own make and keep folders
+// skipped, hos_coop_mods_kit_folder), and also a folder holding a mod.json (a code-only mod), and the folders
+// Hookshot's own '-' / '_' rule turns off. Two mods with one id: the
 // later one gets a problem and "<id>-2". A folder that cannot be read is skipped.
 std::vector<Mod> Scan(const std::filesystem::path& mods_root);
 

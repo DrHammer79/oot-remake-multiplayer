@@ -22,7 +22,7 @@ mods\
   randomizer-AB12CD34\romfs\...   a seed the randomizer built
 ```
 
-A folder whose name starts with `_` is set aside: the game reads nothing of it and the Mods tab does not list it. One whose name starts with `-` is listed as off.
+A folder whose name starts with `-` or `_` is switched off by its name: the game reads nothing of it, and the Mods tab lists it as off. The folders the kit makes for itself (`_coop-puppet.new` and the like) are not listed.
 
 A mod made for an emulator's `load\<title id>\<name>\romfs` folder works the same: copy the `<name>` folder into `mods`.
 
