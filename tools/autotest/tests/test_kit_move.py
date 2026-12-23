@@ -683,8 +683,16 @@ class LiveBallSim(BallSim):
         self.part = 0.0
         self.ball_at, self.held_s, self.now, self.running, self.calls = self.frame + ball_at, held_s, 0.0, False, []
 
+        self.again = None                                             # frames from a swing to the next ball
+        self.cut_at = None                                            # a frame at which something else hurts Link
+
     def clock(self):
         return self.now
+
+    def input(self, stick=None, buttons=(), frames=1, rstick=None):
+        if "Y" in buttons and self.again:
+            self.ball_at = self.frame + self.again
+        return super().input(stick, buttons, frames, rstick)
 
     def sleep(self, s):
         self.now += s
@@ -696,6 +704,8 @@ class LiveBallSim(BallSim):
 
     def _frames(self, n):
         for _ in range(n):
+            if self.frame + 1 == self.cut_at:
+                self.life -= 2
             if self.frame + 1 == self.ball_at:
                 self.ball = {"pos": [0.0, 1.0, 18.0], "vel": [0.0, 0.0, -0.3]}
             super()._frames(1)
@@ -738,6 +748,20 @@ class ReturnBallsLive(unittest.TestCase):
         self.assertEqual([c for c in g.calls if c[0] == "step"][-1][1], km.BALL_WATCH_LOOK)
         self.assertLess(sum(c == ("step", 1) for c in g.calls), 8, g.calls)
         self.assertFalse(g.running)                                   # held again at the end
+
+    def test_the_next_ball_soon_after_a_judged_one_is_seen(self):
+        g = LiveBallSim(ball_at=300)
+        g.again = 75                                                  # about 60 frames after the first is judged
+        r = km.return_balls(g, 1, "Enemy_Boss", count=2, lead_frames=2, clock=g.clock, sleep=g.sleep)
+        self.assertEqual((r["result"], r["returned"]), ("done", 2), r)
+        self.assertGreaterEqual(r["waited"]["fps"], 30, r)
+        self.assertEqual(r["waited"]["life_lost"], 0, r)
+
+    def test_life_lost_in_the_wait_is_in_the_answer(self):
+        g = LiveBallSim(ball_at=10 ** 6)
+        g.cut_at = 300
+        r = km.return_balls(g, 1, "Enemy_Boss", budget_s=10, clock=g.clock, sleep=g.sleep)
+        self.assertEqual((r["result"], r["balls"], r["waited"]["life_lost"]), ("time", [], 2), r)
 
     def test_the_time_limit_holds_the_game_again(self):
         g = LiveBallSim(ball_at=10 ** 6)
