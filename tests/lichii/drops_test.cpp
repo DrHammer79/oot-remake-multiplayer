@@ -1808,3 +1808,26 @@ TEST_CASE("drops: a drop unloaded here and really gone is made once our Link is 
     a.Tick();
     CHECK(a.creates.size() == 1);
 }
+
+TEST_CASE("drops: a drop back here while the line was down is not remembered as unloaded (#40)") {
+    Game a(1);
+    const auto again = RolledThenToldAgain(a, 60.0f, kGreen);
+    a.Gone(0x1000);
+    a.Tick();
+    a.Tick();
+    a.sync.Reset(true);
+    a.seen = {Lying(0x1000, 60.0f)};  // back before our first walk
+    a.Tick();
+    a.sync.Receive(again);
+    a.Tick();
+    REQUIRE(a.sync.IdOf(0x1000) == again.id);
+    a.player = Vec3{60.0f, 0.0f, 0.0f};
+    a.Gone(0x1000);  // picked up
+    a.Tick();
+    a.Tick();
+    a.rolled.erase(0x1000);
+    a.seen = {Lying(0x1000, 60.0f)};  // a new roll at the same address and place
+    a.Tick();
+    CHECK(a.removes.empty());
+    CHECK(Of<proto::DropSpawn>(a.send).size() == 1);
+}
