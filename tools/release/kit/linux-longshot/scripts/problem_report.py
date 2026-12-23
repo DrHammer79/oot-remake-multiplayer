@@ -175,6 +175,8 @@ PROBLEM_WAY = re.compile(r"coop: (?:host: direct way: (?:guest let through|no, )
 PROBLEM_MERGE_END = re.compile(r"coop: merge: (?:ended with \d+ after|did not end in \d+ ms|could not be started)")
 PROBLEM_MERGE_FAILED = re.compile(r"coop: merge: (?:ended with [1-9]\d* after|did not end in \d+ ms \(timed out\))")
 PROBLEM_MERGE_KEPT = 5
+# (fix-merge-game-files-unread-0152: its first lines, why it ran without the game's files, kept beside those)
+PROBLEM_MERGE_GAME = "coop: merge: Game files:"
 # The multiplayer tab's lock line: not a line of its own, one line with the largest N from 500 ms
 # The module's own start line ("coop: build v0.14.1, protocol 25"): which module made a session (player text: untrusted).
 PROBLEM_MODULE = re.compile(r"coop: build (?:[A-Za-z]+ )?([A-Za-z0-9._+-]{1,40}), protocol (\d{1,4})\b")
@@ -577,6 +579,7 @@ def read_run(path, mask, user, pc, known, names=None, crash_tail=None):
     seen_kinds = {}
     lock_max, lock_line = 0, ""
     merge_tail = []
+    merge_game = []
     coop_tail = collections.deque(maxlen=CRASH_TAIL_LINES)   # (line number, line)
     brain_tail = collections.deque(maxlen=CRASH_BRAIN_LINES)  # (row 1313: the boss brain lines)
     exefs_lines = []   # (fix-crash-record-fatal-text-0144: the start's switched ExeFS patch lines)
@@ -621,11 +624,15 @@ def read_run(path, mask, user, pc, known, names=None, crash_tail=None):
             if "coop: merge: " in line:
                 if PROBLEM_MERGE_END.search(line):
                     if PROBLEM_MERGE_FAILED.search(line):
-                        for m in merge_tail:
+                        for m in merge_game + merge_tail:
                             if m not in lines and len(lines) < 20000:
                                 lines[m] = 1
                                 kinds[m] = "context"
                     merge_tail = []
+                    merge_game = []
+                elif PROBLEM_MERGE_GAME in line:
+                    if len(merge_game) < PROBLEM_MERGE_KEPT:
+                        merge_game.append(line.strip())
                 else:
                     merge_tail = (merge_tail + [line.strip()])[-PROBLEM_MERGE_KEPT:]
             kind = line_kind(line)
