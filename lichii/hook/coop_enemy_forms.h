@@ -1119,6 +1119,57 @@ struct World {
 };
 Leave LeaveFor(const World& w);
 
+// design-form-start-link-states-0153: what our Link does now, in one class, from his main action verb (the action root's
+// slot 0). A form starts from `ground` only: the other classes are the states the game leaves by its own exits (a ride by
+// the get-off, a ladder at its end, water by the shore), so the start is refused and Link goes on with what he does. A
+// deny list: a verb that is not on it, or was not read, is `ground`.
+enum class LinkAt : std::uint8_t { ground, air, swim, climb, crawl, ride, busy };
+// The game's ActionVerb ids (main rodata, names in order; Player.scheduler.module has one case per verb).
+constexpr LinkAt LinkStateOf(std::optional<std::int32_t> main_verb) {
+    switch (main_verb.value_or(-1)) {
+    case 24:   // Ride
+    case 27:   // RideJump
+    case 28:   // GetOff
+        return LinkAt::ride;
+    case 25:   // CliffHold
+    case 29:   // CliffHoldJump
+    case 68:   // Clamber
+    case 70:   // Climb (ivy)
+    case 71:   // ClimbLadder
+        return LinkAt::climb;
+    case 234:  // Crawl
+        return LinkAt::crawl;
+    case 18:   // WaterDive
+    case 84:   // Swim
+        return LinkAt::swim;
+    case 13:   // Jump
+    case 33:   // Fall
+    case 34:   // SlippingDown
+    case 35:   // Slide
+    case 36:   // SlideLand
+    case 82:   // AnimalGlide
+    case 114:  // JumpAttack
+        return LinkAt::air;
+    case 5:    // HookshotShoot
+    case 52:   // Fishing
+    case 105:  // OpenDoor
+    case 121:  // RangedAttack (the first-person aim)
+    case 156:  // PreAbyss
+    case 159:  // PreEvent
+    case 175:  // GrabPushPull
+    case 220:  // ShowItem
+    case 235:  // PlayMusic (the free Ocarina)
+    case 238:  // UseItem
+    case 243:  // UseDinFire
+    case 244:  // BootsChange
+    case 245:  // UseWarpItem
+    case 247:  // UseNayruLove
+    case 258:  // UseEmptyBottle
+        return LinkAt::busy;
+    default:
+        return LinkAt::ground;
+    }
+}
 // The starting rules: a form starts only from plain play (no event, no menu, alive, on the ground, a child for the
 // Stalchild: the game's Stalchild is the child's night enemy; an adult keeps Link until a later phase picks forms
 // for him).
@@ -1130,7 +1181,11 @@ struct StartWorld {
     bool killed = true;
     bool event = false;
     bool menu = false;
-    bool on_ground = true;
+    // design-form-start-link-states-0153: LinkStateOf his main verb, and his Rider riding a horse. Left at ground / false
+    // for a possession (the form is made at the taken enemy) and from a form to another (the hidden Link's state is not
+    // the player's; the next form is made where the form is).
+    LinkAt link = LinkAt::ground;
+    bool riding_horse = false;
     bool child = true;
     bool adult_ok = false;  // the chosen kind takes adult Link too (AgeFits)
     std::optional<std::int32_t> link_life;
@@ -1158,7 +1213,7 @@ struct StartWorld {
 };
 enum class NoStart : std::uint8_t {
     none, switch_off, not_in_pack, not_killed, event, menu, in_air, adult, dead, carrying, carried, held, stunned,
-    downed, pack_held
+    downed, pack_held, swimming, climbing, crawling, riding, busy
 };
 NoStart CanStart(const StartWorld& w);
 std::string_view NoStartName(NoStart n);
@@ -1674,7 +1729,7 @@ public:
     void Clear() { *this = Keep(); }
     bool Idle() const { return state_ == State::idle; }
     // Link kept hidden: the scene case, from the end until the re-taken form is live, at most kHideMostMs after the
-    // new Link was found, and only while every wait is the load's own.
+    // new Link was found, and only while every wait is the load's own or his drop to the ground (NoStart::in_air).
     bool Hide() const { return state_ != State::idle && state_ != State::pending && hide_; }
     std::size_t Kind() const { return kind_; }
     Leave Reason() const { return reason_; }
