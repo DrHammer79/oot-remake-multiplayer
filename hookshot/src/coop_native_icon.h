@@ -8,7 +8,9 @@
 //    the layout's component list), then the icon vtable, flags +0x4c |= 1 and type +0x50 = 0 (folder UI/Tex/Icon).
 //  - Set: the texture's name (e.g. "CoopForm_Stalchild"): the game copies it (cap 0x40) and loads it async, the picture
 //    kept at alpha 0 until it is in (hide bit 1, as the HUD buttons set theirs).
-// No shadow object: the pack ships no _Sh pictures. Every call on the game's thread (CoopNativeUi::Game).
+// No shadow object: the pack ships no _Sh pictures. So Make hides the part's shadow pane P_ReplaceIconSh_00: with no
+// object it keeps its stored placeholder texture in solid black, 616 wide behind the 512 wide picture: a black box
+// around every picture (fix-trial-images-0152, the Trial HUD's icons). Every call on the game's thread (CoopNativeUi::Game).
 #pragma once
 
 #include <cstddef>
@@ -26,6 +28,7 @@ inline constexpr std::uint64_t kNew = 0x3eca0;        // (align, bytes): the gam
 inline constexpr std::uint64_t kCtor = 0xa37520;      // f_80a57520 (obj, layout, &ptr -> pane name, heap, 0, 0x40, 2)
 inline constexpr std::uint64_t kVtable = 0x4be2cb8;   // 0x84c02cb8: the icon's vtable (main+)
 inline constexpr std::uint64_t kSet = 0xa73920;       // f_80a93920 (obj, const char** name, u32 hide)
+inline constexpr std::uint64_t kSetVisible = 0x20aea0;   // (pane, visible) (coop_form_swap_screen.h kSetVisible)
 inline constexpr std::uint64_t kObjBytes = 0x58;
 inline constexpr std::uint64_t kPane = 0x18;          // obj+: the picture pane
 inline constexpr std::uint64_t kHolder = 0x20;        // obj+: the texture holder (0: Set does nothing)
@@ -36,9 +39,11 @@ inline constexpr std::uint64_t kNameCap = 0x40;       // the name buffer's cap (
 }  // namespace addr
 
 inline constexpr const char* kPicturePane = "P_ReplaceIcon_00";
+inline constexpr const char* kShadowPane = "P_ReplaceIconSh_00";
 
 // The guest scratch Make and Set use (one per caller, never freed): the pane name (written by Make, kept: the game
-// may keep its pointer), a char* slot, then one name (Set's; the game copies it, so the next Set may reuse it).
+// may keep its pointer), a char* slot, then one name (Set's, copied by the game, or the shadow pane's in Make's
+// lookup: the next call may reuse it).
 inline constexpr std::size_t kPaneNameAt = 0;
 inline constexpr std::size_t kSlotAt = 32;
 inline constexpr std::size_t kNameAt = 48;

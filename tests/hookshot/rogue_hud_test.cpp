@@ -1037,6 +1037,7 @@ struct IconGame final : nui::Game {
             m.text = Text(x[1]);
             const bool ours = m.text.rfind("Pa_RogueIcon_", 0) == 0 && std::stoi(m.text.substr(13)) < icons;
             r = ours ? PaneOf(m.text) : 0;
+            if (x[0] == kPart && m.text == CoopNativeIcon::kShadowPane) r = PaneOf(last_path + "/" + m.text);
         } else if (f == At(fsa::kPathFind)) {
             m.text = last_path = Text(x[0]);
             Put<std::uint64_t>(x[2], kPart);
@@ -1107,6 +1108,11 @@ TEST_CASE("rogue hud icons: the buttons found, pictures made once, set, levels i
     CHECK(icons.Slots() == 4);
     CHECK(g.Count(At(CoopNativeIcon::addr::kCtor)) == 4);   // (one picture object per button, on the UI heap)
     CHECK(g.Sets() == std::vector<std::string>{"Pic1_2", "Pic2"});
+    for (int i = 0; i < 4; ++i) {   // (fix-trial-images-0152: the pictureless shadow pane, a black box, hidden)
+        const std::uint64_t shadow = PaneOf(hud::IconPath(i) + "/" + hud::kIconPicturePart + "/P_ReplaceIconSh_00");
+        CHECK(g.shown.count(shadow) == 1);
+        CHECK(!g.shown[shadow]);
+    }
     CHECK(g.texts[IconGame::Digits(0)] == "2");
     CHECK(g.texts.count(IconGame::Digits(1)) == 0);
     CHECK(g.shown[IconGame::CountNode(0)]);

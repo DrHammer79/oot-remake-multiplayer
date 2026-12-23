@@ -129,25 +129,23 @@ class P2LayoutTest(unittest.TestCase):
         self.assertEqual(ru.bar_place(timer(), (1256.0, 155.0), 0.0, 424.0), (0.0, 424.0 - ru.HUD_BAR_GAP - 77.5))
 
     def test_icon_row(self):
-        # 1.1.1's Pa_SelectItem_00 (380 x 492 at 0.85): 4 would fit in 1600 - 240, so scaled to fit 6
+        # 1.1.1's Pa_SelectItem_00 (380 x 492 at 0.85): each button as high as the timer's frame, the row from the
+        # frame's left end, its top on the picks line's top
+        _, _, fw, fh = fs.pane(timer(), ru.HUD_FRAME, ru.HUD_SOURCE)
         n, scale, places, more, bottom = ru.icon_row(timer(), (380.0, 492.0), 0.85)
-        self.assertEqual(n, ru.HUD_ICON_MIN_SLOTS)
-        self.assertAlmostEqual(scale, (1360.0 / 6 - 8.0) / 380.0)
-        sw, sh = 380.0 * scale, 492.0 * scale
-        mid = 677.0 + 30.0 - sh / 2   # (taller than the line: its top on the line's top)
+        self.assertAlmostEqual(scale, fh / 380.0)
+        self.assertEqual(n, min(ru.HUD_ICON_MAX, int((fw + ru.HUD_ICON_GAP) // (fh + ru.HUD_ICON_GAP))))
+        self.assertLessEqual(places[-1][0] + fh / 2, fw / 2)   # (inside the frame's width)
         for i, (x, y) in enumerate(places):
-            self.assertAlmostEqual(x, -800.0 + i * (sw + ru.HUD_ICON_GAP) + sw / 2)
-            self.assertAlmostEqual(y, mid)
-        self.assertAlmostEqual(places[-1][0] + sw / 2 + ru.HUD_ICON_GAP, 800.0 - ru.HUD_MORE_WIDTH)
-        for got, want in zip(more, (800.0 - ru.HUD_MORE_WIDTH / 2, mid, ru.HUD_MORE_WIDTH)):
-            self.assertAlmostEqual(got, want)
-        self.assertAlmostEqual(bottom, mid - sh / 2)
-        # small buttons: at their own scale, at most HUD_ICON_MAX, on the line's middle, the bar where it was
+            self.assertAlmostEqual(x, -fw / 2 + i * (fh + ru.HUD_ICON_GAP) + fh / 2)
+            self.assertAlmostEqual(y, 677.0 + 30.0 - fh / 2)
+        self.assertAlmostEqual(more[0] - more[2] / 2, places[-1][0] + fh / 2 + ru.HUD_ICON_GAP)
+        self.assertEqual(more[1:], (places[0][1], ru.HUD_MORE_WIDTH))
+        self.assertAlmostEqual(bottom, 677.0 + 30.0 - fh)
+        # a button smaller than the frame: at the game's own scale, at most HUD_ICON_MAX
         n, scale, places, more, bottom = ru.icon_row(timer(), (40.0, 40.0), 1.0)
         self.assertEqual((n, scale, len(places)), (ru.HUD_ICON_MAX, 1.0, ru.HUD_ICON_MAX))
-        self.assertEqual(places[0], (-780.0, 677.0))
-        self.assertEqual(bottom, 647.0)
-        self.assertAlmostEqual(more[2], 1600.0 - ru.HUD_ICON_MAX * 48.0)
+        self.assertAlmostEqual(bottom, 677.0 + 30.0 - 40.0)
         with self.assertRaises(ru.RogueUiError):
             ru.icon_row(timer(), (0.0, 492.0), 0.85)
 
@@ -371,7 +369,7 @@ class GameFilesTest(unittest.TestCase):
         # Phase 1 icons: the HUD's own item button copied info["hud_icons"] times, stored hidden, in a row where the
         # picks line was; the picks line at its right end; the bar under the row.
         n = info["hud_icons"]
-        self.assertGreaterEqual(n, ru.HUD_ICON_MIN_SLOTS)
+        self.assertGreaterEqual(n, 6)
         icons = [ru.HUD_ICON % i for i in range(n)]
         self.assertEqual([p.name for p in ui_pack.read_layout(hud)[1]], icons + [ru.HUD_BAR])
         status = next(x for nm, x in entries if nm == ru.HUD_BAR_HOST + ".buil")

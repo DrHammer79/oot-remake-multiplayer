@@ -57,6 +57,11 @@ std::uint64_t Make(nui::Game& game, std::uint64_t layout, std::uint64_t scratch,
         pane == 0 || holder == 0) {
         return 0;
     }
+    const std::uint64_t shadow_name = scratch + kNameAt;
+    if (game.Write(shadow_name, kShadowPane, std::strlen(kShadowPane) + 1)) {
+        const auto shadow = game.Call(game.At(nui::addr::kPaneByName), {layout, shadow_name, 0, 0, 0});
+        if (shadow && *shadow != 0) game.Call(game.At(addr::kSetVisible), {*shadow, 0, 0, 0, 0});
+    }
     return *obj;
 }
 
