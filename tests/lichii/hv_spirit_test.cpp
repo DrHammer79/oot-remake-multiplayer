@@ -529,6 +529,32 @@ TEST_CASE("hv spirit glue: every boss door is found by its place, with the room 
     }
 }
 
+TEST_CASE("hv spirit glue: A opens the one boss door that makes its boss, at no other door (hv-spirit-boss-door)") {
+    namespace g = CoopHvSpiritGame;
+    using Hold = g::BossDoorHold;
+    for (const CoopBoss::Room& room : CoopBoss::Rooms()) {
+        CAPTURE(room.scene);
+        const CoopLiveEvents::BossDoor* door = CoopLiveEvents::BossDoorOf(room.index);
+        REQUIRE(door != nullptr);
+        const float toward = (room.centre_x - door->x) * door->forward_x + (room.centre_z - door->z) * door->forward_z;
+        const float out = toward > 0.0f ? -1.5f : 1.5f;
+        const CoopDbno::Vec3 at{door->x + out * door->forward_x, door->y, door->z + out * door->forward_z};
+        // Every held spirit has a way in: through the door once a Hero is, or by its own A where only that makes the boss.
+        const Hold hold = g::HoldAtBossDoor(room, at, true, std::nullopt);
+        for (const std::uint32_t a : {action::kOpenDoor, action::kOpenShutter, action::kOpenForEvent}) {
+            CHECK((hold == Hold::open) != g::AOpensHeldDoor(hold, a));
+            CHECK_FALSE(g::AOpensHeldDoor(g::HoldAtBossDoor(room, at, false, std::nullopt), a));  // no Hero in yet
+            CHECK_FALSE(g::AOpensHeldDoor(g::HoldAtBossDoor(room, at, true, true), a));           // made: flown through
+        }
+        for (const std::uint32_t a : {action::kNone, action::kTalk, action::kOpen}) CHECK_FALSE(g::AOpensHeldDoor(hold, a));
+        sp::Door d;
+        d.foot = {door->x, door->y, door->z};
+        CHECK(g::NearDoor(d, at));
+        CHECK_FALSE(g::NearDoor(d, {door->x + 4.0f, door->y, door->z}));
+        CHECK_FALSE(g::NearDoor(d, {door->x, door->y + 6.0f, door->z}));
+    }
+}
+
 TEST_CASE("hv spirit glue: a Hero is past the boss door from his intro until he leaves, wins or goes quiet") {
     using State = coop::protocol::BossState;
     const CoopBoss::Room& gohma = *CoopBoss::RoomByIndex(0);

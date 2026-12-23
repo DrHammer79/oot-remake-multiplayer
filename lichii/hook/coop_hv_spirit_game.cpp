@@ -75,6 +75,7 @@ struct Shared {
     std::atomic<std::int32_t> stick_x{0}, stick_y{0};
     std::atomic<std::uint32_t> do_action{0};
     std::atomic<bool> do_known{false};
+    std::atomic<BossDoorHold> near_hold{BossDoorHold::open};  // of the boss door we stand at (Frame's, AOpensHeldDoor)
     // design-hv-villain-world-0143 V1: the spirit yields (Frame's), the pad thread's A edge at a Climb / Crawl prompt
     // (for Frame), and the objects walk's count of live enemies (L2).
     std::atomic<bool> yield{false};
@@ -401,8 +402,9 @@ std::uint64_t OnPad(std::uint64_t buttons, const std::int32_t stick[4]) noexcept
     } else {
         s.raise_was.store(y_now, std::memory_order_relaxed);
     }
+    const std::uint32_t action = s.do_action.load(std::memory_order_relaxed);
     const bool a = s.do_known.load(std::memory_order_acquire) &&
-                   sp::AReachesGame(s.do_action.load(std::memory_order_relaxed));
+                   (sp::AReachesGame(action) || AOpensHeldDoor(s.near_hold.load(std::memory_order_relaxed), action));
     // design-hv-villain-world-0143 V1: A pressed at a Climb / Crawl prompt starts one of Link's own acts (Frame's
     // Yield); latched here, as a short press may fall between two frames.
     const bool a_now = (buttons & pad::a) != 0;
@@ -617,6 +619,7 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<st
     }
 
     // Doors: flying at one, through it.
+    BossDoorHold near_hold = BossDoorHold::open;
     if (active && in.free && !yielding && now - g.door_at_ms >= kDoorGapMs) {
         for (sp::Door& d : doors) {
             const CoopBoss::Room* room = scene ? BossRoomBehind(*scene, d.foot) : nullptr;
@@ -625,6 +628,7 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<st
                 room == nullptr ? BossDoorHold::open
                                 : HoldAtBossDoor(*room, *position, s.bosses.HeroPastDoor(*room, server_now_us, is_hero),
                                                  CoopObjects::LastBossAlive(CoopBoss::AppearBodies(*room)));
+            if (hold != BossDoorHold::open && NearDoor(d, *position)) near_hold = hold;
             const auto to = sp::PassDoor(d, *position, velocity, hold == BossDoorHold::open);
             if (!to && hold != BossDoorHold::open && sp::PassDoor(d, *position, velocity, true) &&
                 (!g.held_line_ms || now - *g.held_line_ms >= kHeldLineMs)) {
@@ -632,6 +636,10 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<st
                 Say(hold == BossDoorHold::no_hero
                         ? "boss door: held (no Hero past it)"
                         : "boss door: held (our game has not made the boss: the door's own event does)");
+                if (hold == BossDoorHold::boss_not_made) {
+                    std::lock_guard lock(s.mutex);
+                    s.lines.emplace_back(kHeldDoorLine);
+                }
             }
             if (to && CoopBoss::MoveLink(system, main_base, CoopBoss::Vec{(*to)[0], (*to)[1], (*to)[2]})) {
                 g.door_at_ms = now;
@@ -640,6 +648,8 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<st
             }
         }
     }
+
+    s.near_hold.store(near_hold, std::memory_order_relaxed);
 
     // Held while asking to move (fix-hv-barrier, fix-hv-barrier2): one line, with what holds the spirit there.
     const proto::Vec3 asked = velocity;  // (the stick along the ground, X or B as y)
