@@ -2,6 +2,8 @@
 // fix-spawn-grief-0144: coop/protocol/spawn_guard.hpp.
 #include <doctest/doctest.h>
 
+#include <string>
+
 #include "coop/protocol/spawn_guard.hpp"
 
 using namespace coop::protocol::spawn_guard;
@@ -107,6 +109,20 @@ TEST_CASE("fix-regress-hookshot-0144: WORLD_MOVE is judged per moving object") {
   for (std::uint32_t i = 0; i < kWorldMoveBurst; ++i) CHECK(f.Take(7, now));
   CHECK_FALSE(f.Take(7, now));
   CHECK(f.Take(7, now + kWorldMoveRefillUs));
+}
+
+TEST_CASE("design-trial-six-merge-0153: a Trial run's chests and pots only with the host's run on, 16 alive") {
+  CHECK(KindOf("Obj_Pot_A_01", false) == Kind::trial_prop);
+  CHECK(KindOf("Obj_TBox_A_02", false) == Kind::trial_prop);
+  CHECK(KindOf("Obj_TBox_A_06", false) == Kind::refused);
+  CHECK_FALSE(ReachJudged(Kind::trial_prop, "Obj_Pot_A_01"));  // its place is the arena's, not its maker's Link's
+  Budget b;
+  const std::uint64_t now = 1'000'000;
+  CHECK(b.Take(Kind::trial_prop, false, 0, now) == Verdict::actor);  // story play: never
+  for (std::size_t i = 0; i < 16; ++i) CHECK(b.Take(Kind::trial_prop, true, i, now) == Verdict::ok);
+  CHECK(b.Take(Kind::trial_prop, true, 16, now) == Verdict::many);
+  CHECK(b.Take(Kind::trial_prop, true, 0, now) == Verdict::fast);
+  CHECK(b.Take(Kind::enemy, true, 0, now) == Verdict::ok);  // its own rate
 }
 
 TEST_CASE("design-rogue-bosses B0: a Trial boss only with the host's run on, two alive, then one each 30 s") {
