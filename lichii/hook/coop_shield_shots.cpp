@@ -116,6 +116,12 @@ void Shields::Receive(std::uint8_t number, const std::optional<coop::protocol::S
         return;
     }
     aims_[number] = shots ? shots->aim : std::nullopt;
+    // Ended by Begin: a call of ours may be in flight now.
+    if (seqs_[number] && (!shots || shots->calls.seq < *seqs_[number])) {
+        over_[number] = true;
+        gone_[number] = gone_[number] || !shots;
+    }
+    seqs_[number] = shots ? std::optional(shots->calls.seq) : std::nullopt;
     if (!shots) {
         return;
     }
@@ -165,6 +171,16 @@ void Shields::Begin(CoopPuppet::Guest& guest, std::uint64_t main_base, std::uint
         out_.reset();
     }
     table_.Publish(members, now_ms);
+    for (const auto& [shield, number] : shields_) {
+        if (gone_[number]) {
+            table_.OwnerGone(shield);
+        }
+    }
+    for (auto& [key, beam] : beams_) {
+        beam.ending = beam.ending || (beam.out && over_[beam.number]);
+    }
+    over_ = {};
+    gone_ = {};
 
     own_aim_.reset();
     if (out_) {
@@ -172,8 +188,12 @@ void Shields::Begin(CoopPuppet::Guest& guest, std::uint64_t main_base, std::uint
         const std::uint64_t record = RecordAt(guest, shooter, out_->first, out_->second);
         std::uint8_t flags = 0;
         std::array<float, 3> aim{};
-        if (CoopShotReflect::RecordState(guest, shooter, out_->first, out_->second).value_or(0) == 0) {
-            out_.reset();  // over, by a way that is no sleep call
+        const auto state = CoopShotReflect::RecordState(guest, shooter, out_->first, out_->second);
+        if (state.value_or(0) == 0) {
+            if (state) {
+                table_.ShotOver(own_shield_, out_->first, out_->second, now_ms);  // over, by a way that is no sleep call
+            }
+            out_.reset();
         } else if (record != 0 && guest.Read(record + addr::kRecordAimed, &flags, sizeof flags) &&
                    (flags & addr::kAimedBit) != 0 && guest.Read(record + addr::kRecordAim, aim.data(), sizeof aim) &&
                    Finite(aim)) {
@@ -191,6 +211,11 @@ void Shields::Begin(CoopPuppet::Guest& guest, std::uint64_t main_base, std::uint
                                                       : std::nullopt;
         if (!state || (*state == 0 && (it->second.out || now_ms - it->second.since_ms > kLayerWaitMs))) {
             it = beams_.erase(it);
+            continue;
+        }
+        if (it->second.ending) {
+            extras_.push_back({it->first, 0, std::nullopt});
+            ++it;
             continue;
         }
         std::uint64_t parts = 0, set = 0;
@@ -217,6 +242,16 @@ std::optional<CoopPuppet::Call> Shields::NextExtra(CoopPuppet::Guest& guest, std
             c.function = main_base + addr::kSetLayer;
             c.x[0] = e.set;
             c.x[2] = kLayerNoHit;
+            return c;
+        }
+        if (!e.aim) {
+            extras_.pop_front();
+            asked_ = e.beam;
+            last_ = Last::sleep;
+            c.function = main_base + sa::kSleep;
+            c.x[0] = std::get<0>(e.beam);
+            c.x[1] = std::get<1>(e.beam);
+            c.x[2] = static_cast<std::uint64_t>(static_cast<std::int64_t>(std::get<2>(e.beam)));
             return c;
         }
         if (block_ == 0 && !no_block_) {
@@ -324,6 +359,11 @@ std::optional<CoopPuppet::Call> Shields::Step(CoopPuppet::Guest& guest, bool aft
                 it->second.layered_ms = now_ms;
             }
             break;
+        case Last::sleep:
+            if ((result & 0xff) != 0) {
+                beams_.erase(asked_);  // (refused: asked again next frame)
+            }
+            break;
         case Last::aim:
             break;
         case Last::none:
@@ -345,6 +385,9 @@ void Shields::Reset() {
     own_aim_.reset();
     shields_.clear();
     aims_ = {};
+    seqs_ = {};
+    over_ = {};
+    gone_ = {};
     beams_.clear();
     extras_.clear();
     shooting_.reset();

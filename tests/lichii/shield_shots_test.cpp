@@ -201,6 +201,22 @@ struct Fight {
         g1.Put(kP1.Record(0) + addr::kRecordAim, kAim);
         Frame(p1, g1, now + 20, in1, kP1.link);
     }
+    void Show() {  // player 1's beam is out in player 2's game too
+        Reflect(2000);
+        Send(2020);
+        for (const std::uint64_t now : {2030, 2060, 2130}) Frame(p2, g2, now, in2, kP2.link);
+        REQUIRE(p2.GetCounts().shown == 1);
+    }
+    void Wear(bool on) {  // player 1's shield in their own game
+        g1.Put<std::uint32_t>(kP1.link + 0x18000 + ms::kHolderId, on ? 77 : 0);
+    }
+    std::vector<Made> Rest(std::uint64_t from) {  // player 2's next frames
+        std::vector<Made> made;
+        for (std::uint64_t now = from; now < from + 330; now += 33) {
+            for (const Made& m : Frame(p2, g2, now, in2, kP2.link)) made.push_back(m);
+        }
+        return made;
+    }
 };
 
 }  // namespace
@@ -248,6 +264,57 @@ TEST_CASE("shield shots: a player's reflect is shot by their copy's shield here,
     CHECK(Frame(f.p2, f.g2, 2350, f.in2, kP2.link).empty());
     // The shown shot is not ours: it is not sent on.
     CHECK(f.p2.Ours(2350)->calls.seq == 0);
+}
+
+TEST_CASE("shield shots: a beam that ends with no sleep call ends in the other game too, once") {
+    Fight f;
+    f.Show();
+    kP1.State(f.g1, 0, 0);
+    Frame(f.p1, f.g1, 2300, f.in1, kP1.link);
+    Frame(f.p1, f.g1, 2330, f.in1, kP1.link);
+    f.Send(2340);
+    const auto made = f.Rest(2350);
+    CHECK(CountOf(made, sa::kSleep) == 1);
+    CHECK(CountOf(made, sa::kShoot) == 0);
+}
+
+TEST_CASE("shield shots: the player's shield goes away while their beam is out: the shown one ends, once") {
+    Fight f;
+    SUBCASE("taken off") {
+        f.Show();
+        f.Wear(false);
+        Frame(f.p1, f.g1, 2300, f.in1, kP1.link);
+        REQUIRE_FALSE(f.p1.Ours(2300));
+        f.Send(2300);
+    }
+    SUBCASE("on again before a sample said so: the list starts again") {
+        f.Show();
+        f.Wear(false);
+        Frame(f.p1, f.g1, 2300, f.in1, kP1.link);
+        f.Wear(true);
+        Frame(f.p1, f.g1, 2330, f.in1, kP1.link);
+        REQUIRE(f.p1.Ours(2330)->calls.seq == 0);
+        f.Send(2330);
+    }
+    SUBCASE("before it is shot here: put back, never shot") {
+        f.Reflect(2000);
+        f.Send(2020);
+        Frame(f.p2, f.g2, 2030, f.in2, kP2.link);
+        Frame(f.p2, f.g2, 2060, f.in2, kP2.link);
+        f.Wear(false);
+        Frame(f.p1, f.g1, 2070, f.in1, kP1.link);
+        f.Send(2070);
+    }
+    const auto made = f.Rest(2350);
+    REQUIRE(CountOf(made, sa::kSleep) == 1);
+    CHECK(CountOf(made, sa::kShoot) == 0);
+    for (const Made& m : made) {
+        if (m.function == sa::kSleep) {
+            CHECK(m.x[0] == kP1.Shooter());
+            CHECK(m.x[1] == kKey);
+            CHECK(m.x[2] == 1);
+        }
+    }
 }
 
 TEST_CASE("shield shots: a player who comes while a beam is out does not shoot it late, and shows the next") {

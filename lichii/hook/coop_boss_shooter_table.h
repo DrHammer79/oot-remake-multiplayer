@@ -237,6 +237,11 @@ public:
     std::optional<Shots> OwnerShots(std::uint64_t actor, std::uint64_t now_ms) const;
     // Ours: the bodies of its newest shots (nothing: none to send).
     std::optional<Bodies> OwnerBodies(std::uint64_t actor, std::uint64_t now_ms) const;
+    // Ours: a shot that ended with no sleep call (Shields: a player's reflected beam), listed as a sleep.
+    void ShotOver(std::uint64_t actor, std::uint32_t key, std::int32_t index, std::uint64_t now_ms);
+    // A copy's: its owner sends no list any more. Nothing queued is made, what we hold prepared goes back. Calc
+    // thread, between frames (no call of ours in flight).
+    void OwnerGone(std::uint64_t actor);
     // A copy's: the owner's list from its samples, then the bodies that came (joined by seq, in any order).
     void Receive(std::uint64_t actor, const Shots& shots);
     void ReceiveBodies(std::uint64_t actor, const Bodies& bodies);

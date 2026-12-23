@@ -10,6 +10,9 @@
 // makes them on the shield our copy wears there. While a beam is out its aim goes along and is given to the game's own
 // Shooter::SetTarget each frame.
 //
+// A beam that ends by itself makes no sleep call, so its player's game lists one when it sees the record free. A list that
+// is gone or starts again (the shield was taken off or changed) ends the shown beam with the game's sleep.
+//
 // The shown beam hits nothing: its body goes on the game's NoHit layer before it is shot. The real one, in its player's
 // game, hits the sister there, and that hit reaches her owner as any other (DAMAGE), counted once.
 
@@ -94,13 +97,14 @@ private:
         std::uint64_t since_ms = 0;    // its shoot waits for the layer since then
         std::uint64_t layered_ms = 0;  // when the layer was first asked (0: not yet)
         bool out = false;
+        bool ending = false;           // its player's list is gone or new: put to sleep here
     };
     struct Extra {
         BeamKey beam;
         std::uint64_t set = 0;                       // a layer call
-        std::optional<std::array<float, 3>> aim;     // else a SetTarget
+        std::optional<std::array<float, 3>> aim;     // else a SetTarget; neither: a sleep
     };
-    enum class Last : std::uint8_t { none, malloc, layer, aim, table };
+    enum class Last : std::uint8_t { none, malloc, layer, aim, sleep, table };
 
     void Begin(CoopPuppet::Guest& guest, std::uint64_t main_base, std::uint64_t now_ms, std::uint64_t link,
                std::span<const Wearer> others);
@@ -117,6 +121,9 @@ private:
     std::optional<std::array<float, 3>> own_aim_;
     std::map<std::uint64_t, std::uint8_t> shields_;                                // the others' shields: whose
     std::array<std::optional<std::array<float, 3>>, coop::protocol::kMaxPlayers + 1> aims_{};
+    std::array<std::optional<std::uint32_t>, coop::protocol::kMaxPlayers + 1> seqs_{};  // the others' newest list
+    std::array<bool, coop::protocol::kMaxPlayers + 1> over_{};  // its beams end in the next frame
+    std::array<bool, coop::protocol::kMaxPlayers + 1> gone_{};  // and nothing of the old list is made
     std::map<BeamKey, Beam> beams_;
     std::deque<Extra> extras_;
     BeamKey asked_{};

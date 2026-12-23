@@ -887,6 +887,29 @@ std::optional<Bodies> Table::OwnerBodies(std::uint64_t actor, std::uint64_t now_
     return FitBodies(young);
 }
 
+void Table::ShotOver(std::uint64_t actor, std::uint32_t key, std::int32_t index, std::uint64_t now_ms) {
+    std::lock_guard lock(mutex_);
+    const auto it = entries_.find(actor);
+    if (!on_ || it == entries_.end() || it->second.member.role != Role::owner) {
+        return;
+    }
+    Entry& e = it->second;
+    Add(e.mine, Kind::sleep, key, index, index, nullptr, 0);
+    e.mine_at.push_back(now_ms);
+    while (e.mine_at.size() > e.mine.recent.size()) {
+        e.mine_at.pop_front();
+    }
+}
+
+void Table::OwnerGone(std::uint64_t actor) {
+    std::lock_guard lock(mutex_);
+    const auto it = entries_.find(actor);
+    if (on_ && it != entries_.end() && it->second.member.role == Role::copy && it->second.started) {
+        Restart(it->second, Role::copy);
+        it->second.bodies.clear();
+    }
+}
+
 void Table::ReceiveBodies(std::uint64_t actor, const Bodies& bodies) {
     std::lock_guard lock(mutex_);
     const auto it = entries_.find(actor);
