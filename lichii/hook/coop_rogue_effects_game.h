@@ -50,7 +50,7 @@ void OwnPickedGrant(std::uint8_t id, int level);
 void DisarmPicked();
 
 // design-trial-momentum-0153, any thread: our Link's Momentum now (0 .. CoopRogueMomentum::kTop; 0 outside a run's
-// waves), and whether it reached the top in the run being played.
+// waves), and whether it reached the top in the run being played (after it: in that run, until the next one's waves).
 int MomentumLevel();
 bool MomentumTopReached();
 
