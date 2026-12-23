@@ -11,9 +11,6 @@
 
 namespace CoopBossDown {
 
-// This fight has the multiplayer changes (CoopEnhance::ForFight). Asked at his first down and not when he is first
-// seen: Gohma stands in her room before anyone is in it, and a start from outside the room is answered with no.
-bool RestChanges(std::string_view boss, bool down);
 // Another player who is not down is near him (CoopBossAim::kAreaM, as the rally counts them). Every game can tell,
 // the boss's owner or not, and a swimmer counts too.
 bool AnotherUpNear(const coop::protocol::Vec3& boss_at);

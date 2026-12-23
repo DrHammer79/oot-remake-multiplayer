@@ -4543,7 +4543,7 @@ public:
                     continue;
                 }
                 // (Alone, or with the option off: her own shots.)
-                const bool changes = CoopBossDown::RestChanges(kTwinrova, true) && b.position &&
+                const bool changes = CoopBossDown::TheFights().On(kTwinrova) && b.position &&
                                      CoopBossDown::AnotherUpNear(*b.position);
                 static CoopBossGroup::ShieldWatch watch;
                 const u64 link = TheLinkActor().load();
@@ -4614,7 +4614,6 @@ public:
                 };
                 for (const Sync::RallyDone& in : sync_.RallyDoneIn()) {
                     if (const auto boss = name_of(in.address); CoopBossRally::HasRally(boss)) {
-                        CoopBossDown::TheFights().Told(boss, !in.round.plain());  // (one answer in the room)
                         rally.Handed(boss, in.done, our_number, in.round.players, in.round.again);
                         shooter.SetSplit(in.address, {in.round.split(), we_are_up && in_round(in.round.players),
                                                       our_place.value_or(std::array<float, 3>{}), in.round.again});
@@ -8394,7 +8393,6 @@ private:
                     if (CoopBossRally::HasRally(s.name)) {
                         coop::protocol::RallyRound round;
                         round.flags = CoopBossRally::TheRally().Split(s.name) ? coop::protocol::RallyRound::kSplit : 0;
-                        if (!CoopBossDown::TheFights().On(s.name)) round.flags |= coop::protocol::RallyRound::kPlain;
                         round.players = CoopBossRally::TheRally().RoundMask(s.name, CoopBossAim::TheBoard().Self());
                         round.again = CoopBossRally::TheRally().Again(s.name);
                         if (round.flags != 0 || round.players != 0 || round.again != 0) s.rally_round = round;
@@ -13101,16 +13099,24 @@ void NoteBosses(const std::vector<Seen>& seen, const std::vector<std::pair<u64, 
     }
     std::vector<CoopBossDown::Fights::Body> bodies;
     for (const Seen& s : g_bosses) {
-        if (CoopBossRally::HasRally(s.name)) bodies.push_back({s.name, s.address});
+        // (Koume and Kotake have no limit, but the fight with Twinrova starts with them)
+        if (CoopBossDown::LimitOf(s.name) == nullptr && !CoopBossSistersHold::IndexOf(s.name)) continue;
+        // (Ganondorf's scene is the whole castle: his fight begins when our Link is in his area)
+        const bool near = our_place && CoopBossAim::Distance({(*our_place)[0], (*our_place)[1], (*our_place)[2]},
+                                                             s.position) <= CoopBossAim::kAreaM;
+        bodies.push_back({s.name, s.address, near});
     }
-    CoopBossDown::TheFights().Walk(bodies);  // whether each fight has the multiplayer changes: read at its start
+    CoopBossDown::WalkFights(std::move(bodies));  // whether each fight has the multiplayer changes
     for (const Seen& s : g_bosses) {
+        if (s.life && s.life->life < s.life->max) CoopBossDown::HurtFight(s.name);  // (fixed for the fight from here on)
         if (s.life && CoopBossDown::LimitOf(s.name) != nullptr) {
             const bool has_rally = CoopBossRally::HasRally(s.name);
-            const bool changes = has_rally && CoopBossDown::TheFights().On(s.name);
+            const bool changes = CoopBossDown::TheFights().On(s.name);
             CoopBossRally::Rally& rally = CoopBossRally::TheRally();
             const u64 now_ms = CoopEvery::NowUs() / 1000;
-            if (has_rally) rally.Life(s.name, changes ? s.life->life : std::numeric_limits<std::int32_t>::max());  // (the final volley)
+            if (has_rally) {  // (the final volley)
+                rally.Life(s.name, changes ? s.life->life : std::numeric_limits<std::int32_t>::max());
+            }
             // boss-down-limit: what one down may take from him (every game follows it, the owner's Life step applies it)
             CoopBossDown::Budget::Look look;
             look.actor = s.address;
@@ -13126,16 +13132,15 @@ void NoteBosses(const std::vector<Seen>& seen, const std::vector<std::pair<u64, 
                 CoopBossGroup::TheCounter().Fit(s.name, CoopBossDown::PlayersUpNear(s.position, our_place), now_ms);
             }
             look.too_few = !CoopBossGroup::TheCounter().Enough(s.name, now_ms);
-            look.others = has_rally ? changes && rally.OthersUp(s.name, now_ms)
-                                    : CoopBossDown::RestChanges(s.name, look.down || look.too_few) &&
-                                          CoopBossDown::AnotherUpNear(s.position);
+            look.others = changes && (has_rally ? rally.OthersUp(s.name, now_ms)
+                                                : CoopBossDown::AnotherUpNear(s.position));
             look.ball = rally.Target(s.name, now_ms).has_value();
             look.passed = rally.Passed(s.name);
             // boss-group-hits: a down after one that too few players hit in is the same one again.
             look.again = CoopBossGroup::TheCounter().See(
                 s.name,
                 {look.actor, look.life, look.max, look.down, look.reaction, CoopBossDown::FinalAt(s.name, look.life),
-                 look.ours, has_rally ? changes : CoopBossDown::RestChanges(s.name, look.down || caught)},
+                 look.ours, changes},
                 now_ms);
             if (CoopBossDown::TheBudget().See(s.name, look, now_ms)) {
                 rally.UsedUp(s.name);
@@ -13146,7 +13151,7 @@ void NoteBosses(const std::vector<Seen>& seen, const std::vector<std::pair<u64, 
                 s.name,
                 {s.address, s.life->life, s.life->max,
                  std::find(g_bosses_ours.begin(), g_bosses_ours.end(), s.address) != g_bosses_ours.end(),
-                 CoopBossDown::RestChanges("Enemy_DungeonBoss_Twinrova", true),
+                 CoopBossDown::TheFights().On(s.name),
                  CoopBossDown::PlayersUpNear(s.position, our_place)},
                 CoopEvery::NowUs() / 1000);
         }

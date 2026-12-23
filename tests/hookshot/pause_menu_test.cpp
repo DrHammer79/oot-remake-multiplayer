@@ -3449,7 +3449,7 @@ TEST_CASE("pause tab: Difficulty: Multiplayer fights, the host's row, a guest's 
     m.Open(Page::kDifficulty);
     CHECK(Names(m) == std::vector<std::string>{"Level", "Scale with players", "In force: enemies", "In force: bosses",
                                                "Custom values", "Multiplayer fights"});
-    CHECK(RowNamed(m.view(), "Multiplayer fights")->value == "On");
+    CHECK(RowNamed(m.view(), "Multiplayer fights")->on);
     CHECK(Fits(*RowNamed(m.view(), "Multiplayer fights")));
     SelectRow(m, "Multiplayer fights");
     m.Press(Input::kDecide);
@@ -5002,7 +5002,7 @@ const MapLine kMapMultiplayer[] = {
     {"Game rules > Down but not out > Revive hearts", MapSet::kNone, nullptr, "A D3 A D A D3", nullptr},
     {"Game rules > Difficulty > Level", MapSet::kNone, "A D4 A D2 A", "A D3 A D2 A", nullptr},
     {"Game rules > Difficulty > Scale with players", MapSet::kNone, "A D4 A D2 A D", "A D3 A D2 A D", nullptr},
-    {"Game rules > Difficulty > Multiplayer fights", MapSet::kNone, "A D4 A D2 A D2", "A D3 A D2 A D2", nullptr},
+    {"Game rules > Difficulty > Multiplayer fights", MapSet::kNone, "A D4 A D2 A D2", "A D3 A D2 A D4", nullptr},
     {"Game rules > Game modes > Race mode", MapSet::kNone, "A D4 A D3 A", "A D3 A D3 A", nullptr},
     {"Game rules > Game modes > Heroes vs Villains", MapSet::kNone, "A D4 A D3 A D", "A D3 A D3 A D", nullptr},
     {"Game rules > Wait for the party", MapSet::kNone, "A D4 A D4", "A D3 A D4", nullptr},
