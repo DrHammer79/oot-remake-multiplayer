@@ -471,7 +471,7 @@ def _copy_picture(src, dst, source, name):
         if i >= len(want):
             raise PauseMenuError("%s's colour %d is not in its layout's palette" % (source, i))
         if want[i] not in have:   # (a colour dst has no entry for: put at the palette's end, no other index moves)
-            _palette_add(dst.lay, want[i])
+            snail_uiedit.add_palette(dst.lay, want[i])
             have.append(want[i])
         colours.append(have.index(want[i]))
     new.material.set("<6I", 0x18, *colours)
@@ -483,16 +483,6 @@ def _copy_picture(src, dst, source, name):
         raise PauseMenuError("%s's alpha %d is not in the layout's table" % (source, a))
     view.alpha_index = alphas.index(bytes(theirs[a].buf[:20]))
     return new
-
-
-def _palette_add(lay, rgba):
-    """One more colour at the end of a layout's palette (root +0x1c8: {entries, count, 16}, 4 floats each)."""
-    r = lay.root
-    n = r.get("<I", 0x1C8 + 8)[0]
-    leaf = r.ptr[0x1C8]
-    del leaf.buf[16 * n:]
-    leaf.buf += struct.pack("<4f", *rgba)
-    r.set("<I", 0x1C8 + 8, n + 1)
 
 
 def add_column(d, pages):
@@ -708,8 +698,21 @@ def make(reader, dicts, recompress, strings=ui_pack.STRINGS, minus_page=True):
     from . import party_hud
     olds = [data for name, data in entries if name == party_hud.LAYOUT]
     if olds:
+        # (the health bars show our red copy of the magic gauge; without it they are left out and the hearts stay)
+        red = []
         try:
-            with_party, new = ui_pack.edit_entries(entries, party_hud.LAYOUT, party_hud.add_party)
+            if not any(name == party_hud.RED_BAR + ".buil" for name, _ in entries):
+                gauges = [data for name, data in entries if name == party_hud.BAR + ".buil"]
+                if not gauges:
+                    raise ui_pack.UiPackError("%s has no %s" % (COMMON_ARCHIVE, party_hud.BAR))
+                red = [(party_hud.RED_BAR + ".buil", party_hud.red_bar(gauges[0]))] * len(gauges)
+            bars = True
+        except ui_pack.UiPackError as e:
+            print("pause menu: no health bars for the other players, their hearts stay (%s)" % e)
+            bars = False
+        try:
+            with_party, new = ui_pack.edit_entries(entries + red, party_hud.LAYOUT,
+                                                   lambda d: party_hud.add_party(d, bars))
             ui_pack.check_own_parts(read, with_party, COMMON_ARCHIVE)
         except ui_pack.UiPackError as e:
             print("pause menu: the HUD keeps the game's own layout, no hearts of the other players on it (%s)" % e)

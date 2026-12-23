@@ -17,10 +17,12 @@
 
 #include "coop_gold_mode.h"
 #include "coop_race_mode.h"
+#include "coop_rogue_feats.h"
 #include "coop_hv_mode.h"
 #include "coop_pause_world_mode.h"
 #include "coop_switch_stand_mode.h"
 #include "coop_pickup_share.h"
+#include "coop_rogue_kits.h"
 #include "coop_save.h"
 #include "coop_name_privacy.h"
 #include "coop_runtime.h"
@@ -273,11 +275,13 @@ CoopTitleMenu::Options ReadOptions() {
     // Row 63: the next Host's Gold Skulltula mode (a Host.bat start too: this is read at the module's start).
     CoopGoldMode::SetChoice(o.gold_own ? CoopGoldMode::Mode::own : CoopGoldMode::Mode::shared);
     CoopRaceMode::SetChoice(o.race);   // (race mode, the same way)
+    CoopRogueFeats::SetAllOpen(o.trial_feats_all);   // (our own Trial feats' rewards, a guest's too)
     CoopSwitchStandMode::SetChoice(o.floor_switches);   // (shared floor switches too)
     CoopPickupShare::SetChoice(o.pickups_shared);       // (and item pickups, design-shared-pickups-0143)
     CoopSave::SetGroupSaveOffer(o.group_save_offer);    // (design-rehost-newer-save-0153: on without the line)
     CoopPauseWorldMode::SetChoice(o.pause_world);       // (and the world runs in menus, row 299)
     CoopHvMode::SetChoice(o.hv);                        // (Heroes vs Villains)
+    CoopRogueKits::SetChoice(o.trial_kit);              // (our own kit of a Trial run, a guest's too)
     if (o.name.empty() && !g_fallback_name.empty()) {
         o.name = g_fallback_name;
     }
