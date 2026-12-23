@@ -157,18 +157,19 @@ TEST_CASE("child slot: a copy maker's own fill is stopped at the create, by the 
     }
 }
 
-// The rule takes 13 boss parts off the slots and nothing else: every other child a maker holds still goes by its slot.
+// The rule takes 12 boss parts off the slots and nothing else: every other child a maker holds still goes by its slot.
 TEST_CASE("child slot: a normal room's enemies and a boss's fight-made children keep their slots") {
     using CoopChildProbe::IsEachGamesOwn;
     for (const std::string_view n :
          {"Enemy_Leever", "Enemy_Floormaster_Little", "Enemy_Floormaster_Little_Truth", "Enemy_Biri",
           "Enemy_DeadHand_Hand", "Enemy_Gohma_Larva", "Enemy_Dodongo_Attention", "Enemy_Tailpasaran_Attention",
           "Enemy_DungeonBoss_Gohma_Egg", "Enemy_DungeonBoss_Dodongo_SpawnBabyDodongo", "Enemy_Shabom_BigOctoChild",
+          "Enemy_DungeonBoss_Dodongo_Attention_RollingCenter",  // (made anew for each roll)
           "Enemy_MiddleBoss_Poe_Meg_Dummy", "Enemy_MiddleBoss_FlareDancer_FireBody",
           "Enemy_DungeonBoss_Morpha_Tentacle"}) {
         CAPTURE(n);
         CHECK(CoopChildProbe::IsHolderChild(n));
         CHECK_FALSE(IsEachGamesOwn(n));
     }
-    CHECK(std::size(CoopChildProbe::kEachGamesOwn) == 13);
+    CHECK(std::size(CoopChildProbe::kEachGamesOwn) == 12);
 }
