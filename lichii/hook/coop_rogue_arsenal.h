@@ -195,6 +195,11 @@ struct Row {
     // design-trial-cool-abilities-0152 P3 thunderclap: a hit of this row's made actor on an enemy that is stunned now
     // (CoopRogueCombos::Stunned) takes pct x this percent (200: twice the row's own hit; 0: no such rule).
     std::uint32_t stunned_pct = 0;
+    // design-trial-six-merge-0153: a hero kit's bonus row: the kit's id (CoopRogue::MeInfo::kit; 0: no kit's). Never on
+    // the pick page: its level comes with the party's.
+    std::uint8_t kit = 0;
+    // ... and the feat that opens this row for the pick (0: open for all).
+    std::uint8_t feat = 0;
     // Every table fills a Row by field name (designated initializers): a new field can never shift another's numbers.
 };
 
@@ -728,6 +733,47 @@ inline constexpr std::array kRows{
     Row{.id = "sure_footing", .name = "Sure Footing", .kind = Kind::upgrade, .max_level = 3, .block = Block::scale,
         .ages = Ages::both, .live = true, .proof = "momentum 2 (the Life step)", .amount = Levels{4, 3, 2},
         .caption = "A hit costs {amt} levels of Momentum, not all"},
+    // design-trial-six-merge-0153, appended last in the merge's one order. STUBS: trial rows (never offered; the dev
+    // command arms them) whose numbers are their designs'; each feature's phase fills its own lines and makes them live.
+    //   kit_*:   design-trial-hero-kits-0153, a kit's bonus row: 110 .. 150 % on one item's hits; kit_magic magic back.
+    Row{.id = "kit_sword", .name = "Sword Kit", .kind = Kind::item, .max_level = kMaxLevel, .ages = Ages::both,
+        .live = false, .proof = "hero-kits P2", .trial = true, .item = Item::sword, .element = Element::none,
+        .on_hit = OnHit{.block = HitBlock::scale, .pct = Levels{110, 120, 130, 140, 150}, .chance = Levels{100, 100, 100, 100, 100}},
+        .caption = "Your kit: sword hits take more", .kit = 1},
+    Row{.id = "kit_seeds", .name = "Slingshot Kit", .kind = Kind::item, .max_level = kMaxLevel, .ages = Ages::child,
+        .live = false, .proof = "hero-kits P2", .trial = true, .item = Item::slingshot, .element = Element::none,
+        .on_hit = OnHit{.block = HitBlock::scale, .pct = Levels{110, 120, 130, 140, 150}, .chance = Levels{100, 100, 100, 100, 100}},
+        .caption = "Your kit: seeds take more", .kit = 2},
+    Row{.id = "kit_arrows", .name = "Bow Kit", .kind = Kind::item, .max_level = kMaxLevel, .ages = Ages::adult,
+        .live = false, .proof = "hero-kits P2", .trial = true, .item = Item::bow, .element = Element::none,
+        .on_hit = OnHit{.block = HitBlock::scale, .pct = Levels{110, 120, 130, 140, 150}, .chance = Levels{100, 100, 100, 100, 100}},
+        .caption = "Your kit: arrows take more", .kit = 2},
+    Row{.id = "kit_bombs", .name = "Bomb Kit", .kind = Kind::item, .max_level = kMaxLevel, .ages = Ages::both,
+        .live = false, .proof = "hero-kits P2", .trial = true, .item = Item::bombs, .element = Element::none,
+        .on_hit = OnHit{.block = HitBlock::scale, .pct = Levels{110, 120, 130, 140, 150}, .chance = Levels{100, 100, 100, 100, 100}},
+        .caption = "Your kit: bombs take more", .kit = 3},
+    Row{.id = "kit_stick", .name = "Stick Kit", .kind = Kind::item, .max_level = kMaxLevel, .ages = Ages::child,
+        .live = false, .proof = "hero-kits P2", .trial = true, .item = Item::stick, .element = Element::none,
+        .on_hit = OnHit{.block = HitBlock::scale, .pct = Levels{110, 120, 130, 140, 150}, .chance = Levels{100, 100, 100, 100, 100}},
+        .caption = "Your kit: stick hits take more", .kit = 4},
+    Row{.id = "kit_hammer", .name = "Hammer Kit", .kind = Kind::item, .max_level = kMaxLevel, .ages = Ages::adult,
+        .live = false, .proof = "hero-kits P2", .trial = true, .item = Item::hammer, .element = Element::none,
+        .on_hit = OnHit{.block = HitBlock::scale, .pct = Levels{110, 120, 130, 140, 150}, .chance = Levels{100, 100, 100, 100, 100}},
+        .caption = "Your kit: hammer hits take more", .kit = 4},
+    Row{.id = "kit_magic", .name = "Magic Kit", .kind = Kind::upgrade, .max_level = kMaxLevel, .block = Block::vitals,
+        .cooldown_ms = Levels{2000, 2000, 2000, 2000, 2000}, .ages = Ages::both, .live = false,
+        .proof = "hero-kits P2", .trial = true, .amount = Levels{2, 3, 4, 5, 6},
+        .caption = "Your kit: {amt}% magic back every {cd}", .kit = 5},
+    //   power_*: design-trial-pots-and-drops-0153, what a pot's rare drop sets off once round its place (never timed: the
+    //            cooldown is only the dev command's). power_flash's look (the nut's) comes with its phase.
+    Row{.id = "power_flash", .name = "Deku Flash", .kind = Kind::weapon, .max_level = 1, .block = Block::area,
+        .cooldown_ms = Levels{10000}, .count = Levels{32}, .radius_dm = Levels{250}, .pct = Levels{100},
+        .ages = Ages::both, .live = false, .proof = "pots-and-drops P2", .trial = true,
+        .caption = "Stuns up to {foes} foes within {area}", .area_cond = 6},
+    Row{.id = "power_ember", .name = "Din's Flare", .kind = Kind::weapon, .max_level = 1, .block = Block::area,
+        .cooldown_ms = Levels{10000}, .count = Levels{16}, .radius_dm = Levels{150}, .pct = Levels{100},
+        .ages = Ages::both, .live = false, .proof = "pots-and-drops P2", .trial = true, .look = "DinTrigger",
+        .caption = "Sets up to {foes} foes within {area} alight", .area_cond = 0},
 };
 
 // design-trial-cool-abilities-0152 P2: a Runner row whose Link side owns a part too (a make combo's own ward;
@@ -844,7 +890,8 @@ constexpr std::uint32_t AreaMost(const Row& row, int level, std::uint32_t actors
 // game's 17 (and an element); an element only on a cond row; spin_only only on the sword, on_attacker only on a cond.
 constexpr bool ItemRowOk(const Row& r) {
     const OnHit& h = r.on_hit;
-    if (r.item == Item::none || h.block == HitBlock::none || r.caption.empty() || r.max_level > 3) {
+    if (r.item == Item::none || h.block == HitBlock::none || r.caption.empty() ||
+        r.max_level > (r.kit != 0 ? kMaxLevel : 3)) {  // (a kit's bonus grows with the party's level, to 5)
         return false;
     }
     if (!r.thing.empty() || r.set_off || !r.look.empty() || r.cooldown_ms[0] != 0 || r.count[0] != 0 ||

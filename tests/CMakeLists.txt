@@ -292,6 +292,8 @@ add_executable(coop_tests
   lichii/cheat_give_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_cheat_give.cpp
   lichii/rogue_kit_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_rogue_kit.cpp
   lichii/rogue_run_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_rogue_run.cpp
+  lichii/rogue_wire_test.cpp
+  lichii/rogue_features_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_rogue_features.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_rogue_records.cpp
   lichii/rogue_level_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_rogue_level.cpp
   lichii/rogue_grants_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_rogue_grants.cpp

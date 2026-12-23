@@ -96,6 +96,27 @@ struct coop_trial_clock {
 #include "../../hookshot/src/coop_rogue_module.cpp"
 #undef steady_clock
 
+// The run's features here: one that says what it is told (the game's own list, coop_rogue_feature_list.cpp, needs the
+// features' game code). Its value is empty, so no other test sends one.
+namespace {
+std::vector<std::uint8_t> g_feature_body;
+std::vector<std::string> g_feature_calls;
+}  // namespace
+namespace CoopRogueFeatures {
+std::span<const Feature> List() {
+    static const std::array<Feature, 1> list{Feature{
+        .name = "test", .key = CoopRogueWire::kChestKey, .prop = true, .least = 1,
+        .pack = [](const Now&) { return g_feature_body; },
+        .on_value = [](const Now&, std::uint8_t player, std::span<const std::uint8_t> body) {
+            g_feature_calls.push_back("value " + std::to_string(player) + " " + std::to_string(body.size()));
+        },
+        .on_wave_start = [](const Now& n) { g_feature_calls.push_back("wave " + std::to_string(n.run.wave)); },
+        .on_run_end = [](const Now&) { g_feature_calls.push_back("end"); },
+        .on_take_over = [](const Now&) { g_feature_calls.push_back("ours"); }}};
+    return list;
+}
+}  // namespace CoopRogueFeatures
+
 namespace {
 
 namespace save = coop::host::save;
@@ -2334,4 +2355,63 @@ TEST_CASE("fix-trial-title-answered-stuck-0144: guest in phase 1-2 at the host's
     CHECK(g.presses == presses);
     CHECK(save::is_coop_dir(g.mounted));
     CHECK_FALSE(g.Said("did not reach the title"));
+}
+
+TEST_CASE("design-trial-six-merge-0153: solo, a feature hears the first wave and the run's end, and nothing is sent") {
+    World w("coop_trial_trips_features_solo");
+    Here here(w);
+    w.Frames(3);
+    g_feature_calls.clear();
+    g_feature_body = {1, 2};
+    CoopRogueModule::MenuStart();
+    REQUIRE(w.Until([&] { return World::Run() == RS::waves; }));
+    w.Frames(3);
+    CHECK(g_feature_calls == std::vector<std::string>{"wave 1"});
+    CHECK_FALSE(CoopModData::Get(0, CoopRogueWire::kModId, CoopRogueWire::kChestKey));
+    CoopRogueModule::MenuEnd();
+    REQUIRE(w.Until([&] { return w.Home(); }, 1400));
+    w.Frames(3);
+    CHECK(g_feature_calls.back() == "end");
+    CHECK(std::count(g_feature_calls.begin(), g_feature_calls.end(), "end") == 1);
+    g_feature_body.clear();
+}
+
+TEST_CASE("design-trial-six-merge-0153: the host's feature value is in the session for the run, away while an older game is in it") {
+    World w("coop_trial_trips_features_host");
+    Here here(w);
+    Game& g = w.game;
+    w.StartServer();
+    w.Join();
+    REQUIRE(w.WeHost());
+    w.Frames(5);
+    g_feature_calls.clear();
+    g_feature_body = {1, 2};
+    const auto value = [] { return CoopModData::Get(0, CoopRogueWire::kModId, CoopRogueWire::kChestKey); };
+    CoopRogueModule::MenuStart();
+    REQUIRE(w.Until([&] { return World::Run() == RS::waves; }));
+    w.Frames(5);
+    REQUIRE(value());
+    CHECK(*value() == CoopRogueWire::Pack(CoopRogueModule::g_run.Now(0).run_id, g_feature_body));
+    // 0.15.2's trial_me: 8 bytes, version 1. On its way (and waiting in the arena, where it says so too): no props.
+    Peer& old = w.AddPeer("old");
+    old.SetValue("trial_me", {1, static_cast<std::uint8_t>(CoopRogue::Phase::travelling), 0, 0, 0, 0, 0, 0});
+    w.Frames(60);
+    CHECK_FALSE(value());
+    CHECK(Logged("run: no shrine, chest or pot while an older game is in the run (old)"));
+    old.SetValue("trial_me", {1, static_cast<std::uint8_t>(CoopRogue::Phase::idle), 0, 0, 0, 0, 0, 0});
+    w.Frames(60);
+    CHECK(value());
+    CoopRogueModule::MenuEnd();
+    REQUIRE(w.Until([&] { return w.Home(); }, 1400));
+    w.Frames(5);
+    CHECK_FALSE(value());   // (cleared with trial_run)
+    CHECK(g_feature_calls.back() == "end");
+    // ... and Start is grey while he is here.
+    w.Frames(400);
+    CHECK(CoopRogueModule::MenuState().problem == "old needs the update.");
+    old.SetValue("trial_me", CoopRogue::PackMe({}));
+    w.Frames(400);
+    CHECK(CoopRogueModule::MenuState().problem.empty());
+    CHECK_FALSE(g.title);
+    g_feature_body.clear();
 }
