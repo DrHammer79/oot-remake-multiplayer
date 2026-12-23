@@ -818,6 +818,40 @@ TEST_CASE("mod plugins v4: data_set and data_get go under the mod's own id, on_d
     CHECK(g.calls == std::vector<std::string>{"data a 1 skin=ze", "data a 3 wave=", "frame a", "frame b", "frame crash"});
 }
 
+TEST_CASE("mod plugins v4: a mod that takes one of co-op's own ids gets no data channel (coop, coop.trial)") {
+    std::vector<Game::DataChange> changes;
+    int asked = 0;
+    Run r([&](Run& run) {
+        run.folder.Code("9-a", "coop.trial", "a.dll");
+        run.folder.Code("7-b", "coop", "b.dll");
+        run.game.data_set = [&](const std::string&, const std::string&, const std::vector<std::uint8_t>&) {
+            ++asked;
+            return std::string();
+        };
+        run.game.data_get = [&](std::uint8_t, const std::string&, const std::string&)
+            -> std::optional<std::vector<std::uint8_t>> {
+            ++asked;
+            return std::vector<std::uint8_t>{1};
+        };
+        run.game.take_data = [&] { return std::exchange(changes, {}); };
+    });
+    const CoopModApi* a = g.api[0];
+    const CoopModApi* b = g.api[1];
+    REQUIRE(a != nullptr);
+    REQUIRE(b != nullptr);
+    CHECK(a->data_set(a, "chest", "x", 1) == 0);
+    CHECK(b->data_set(b, "skin", "x", 1) == 0);
+    CHECK(r.Logged("refused: the mod id \"coop.trial\" is co-op's own"));
+    CHECK(r.Logged("refused: the mod id \"coop\" is co-op's own"));
+    CHECK(a->data_get(a, 1, "chest", nullptr, 0) == -1);
+    CHECK(b->data_get(b, 1, "skin", nullptr, 0) == -1);
+    CHECK(asked == 0);
+    changes = {{1, "coop.trial", "chest", {'z'}}};
+    g.calls.clear();
+    r.host->Frame();
+    for (const std::string& c : g.calls) CHECK(c.rfind("data ", 0) != 0);
+}
+
 TEST_CASE("mod plugins v4: without the game's data channel the calls answer as alone") {
     Run r;
     const CoopModApi* a = g.api[0];

@@ -263,6 +263,27 @@ struct StoryEnd {
   bool operator==(const StoryEnd&) const = default;
 };
 
+// STORY_RUNS (366, design-story-start-after-entry-0153, no protocol bump): the
+// sender's game started this shared story cutscene in this scene (and sent it
+// as DUNGEON_EVENT) and what it started still goes on: said again every 2 s
+// while its event runs, then, only for one that left a fight, every 6 s until
+// that fight is over, so a player who came into the scene after the start holds
+// it as one who was there but not near does (docs/scenes.md, "A player
+// who comes in later"). Relayed as DUNGEON_EVENT is. An older game or server
+// skips the type. In no lost-message count (ring_lane_of): an older game
+// cannot count it.
+namespace story_runs {
+inline constexpr std::uint8_t running = 1;  // its event still runs in the sender's game
+}  // namespace story_runs
+struct StoryRuns {
+  std::uint8_t player_number = kPlayerSelf;  // 0 from a client, 1 to 16 relayed
+  std::string scene;
+  std::string name;                          // the story name or setting, 1 to kMaxEventNameChars
+  std::array<float, 3> place = {};           // where the sender's Link was at the start
+  std::uint8_t bits = 0;                     // story_runs::running; other bits refused
+  bool operator==(const StoryRuns&) const = default;
+};
+
 // SWITCH_STATE (room-objects; docs/protocol.md, "Switch states"): one of the sender's room switches (a timed step, eye
 // or hit switch whose output a room object reads) turned an output plug on or off by its own player's press. A game in
 // the same scene holds the same plug on its own switch while the sender's is on, so its own timers, gates and movers

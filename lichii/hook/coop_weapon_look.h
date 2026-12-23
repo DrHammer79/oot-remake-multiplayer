@@ -71,6 +71,7 @@ constexpr Element ElementOfBits(std::uint8_t bits) { return static_cast<Element>
 // is a SCALE row -> Edge or a MAKE row -> Powder). Not an item row: none.
 constexpr std::uint8_t BitsOf(const CoopRogueArsenal::Row& row) {
     if (row.kind != CoopRogueArsenal::Kind::item) return 0;
+    if (row.kit != 0) return 0;  // (design-trial-six-merge-0153: a kit's bonus has no look)
     if (row.element != Element::none) return BitsOf(row.element);
     switch (row.on_hit.block) {
     case CoopRogueArsenal::HitBlock::scale: return kEdgeBit;

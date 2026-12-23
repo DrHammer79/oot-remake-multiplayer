@@ -1229,6 +1229,22 @@ std::vector<std::string> MenuHelps() {
             }
         }
     }
+    // (design-join-in-game-save-first-0153: Join a game with the player's own file loaded, its save waited for, refused)
+    for (const char* help : {CoopPauseMenu::kJoinSavesHelp, CoopPauseMenu::kPasteSavesHelp, CoopPauseMenu::kRejoinSavesHelp,
+                             CoopPauseMenu::kLeaveToTitleHelp, CoopPauseMenu::kLeaveHostNowToTitleHelp,
+                             CoopPauseMenu::kTitleRowHelp, CoopPauseTab::kLeftToTitle}) {
+        out.emplace_back(help);
+    }
+    for (const bool saving : {true, false}) {
+        CoopPauseMenu::Session s;
+        s.save_first = true, s.saving = saving, s.unsaved = !saving;
+        CoopPauseMenu::Menu m;
+        m.Show({});
+        m.SetSession(s);
+        m.Open(Page::kJoin);
+        m.Select(0);
+        out.push_back(m.view().help);   // (Cancel join, Join without saving)
+    }
     for (const auto& c : CoopPauseMenu::Commands()) out.emplace_back(c.help);
     // (Open the chat's help names the chat key: every key it can be, fix-menu-help-fit-0141)
     for (const std::string& key : CoopTitleMenu::ChatKeys()) {
