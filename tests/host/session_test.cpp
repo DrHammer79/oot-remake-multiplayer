@@ -723,6 +723,17 @@ struct CountGame {
     } while (p.last.connected && std::chrono::steady_clock::now() < end);
     REQUIRE_FALSE(p.last.connected);
   }
+  // Only `player`'s game and the server run until it is in again.
+  bool back(int player) {
+    CountPeer& p = *peers[static_cast<std::size_t>(player)];
+    const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(6);
+    while (std::chrono::steady_clock::now() < end) {
+      server.service(1);
+      p.step();
+      if (p.up()) return true;
+    }
+    return false;
+  }
   bool settled(int total) {
     const bool there = until([&] {
       return std::ranges::all_of(peers, [&](const auto& p) {
@@ -997,9 +1008,16 @@ TEST_CASE("session counts: a rejoined finder keeps its key while the host's answ
   g.until([] { return false; }, 100);
   g.find(1);
   g.cut(1);
+  // The host's game stood still in that cut, so on a busy PC it has lost the server too, and a guest that was back first
+  // got the host seat: a host is owed nothing. So the host loses it here every time, and is back before the guest.
+  g.cut(0);
+  REQUIRE(g.back(0));
   REQUIRE(g.until([&] { return guest.up() && g.peers[0]->up(); }));
+  REQUIRE(g.peers[0]->last.hosting);
+  REQUIRE_FALSE(guest.last.hosting);
   // Was 2 here: the join snapshot took the key back until the host's load was over.
   CHECK_FALSE(g.until([&] { return g.keys(1) != 3; }, 400));
+  REQUIRE(g.peers[0]->last.hosting);
   CHECK(guest.client.counts_owed() == 1);
   g.peers[0]->no_link = false;
   CHECK(g.settled(3));
