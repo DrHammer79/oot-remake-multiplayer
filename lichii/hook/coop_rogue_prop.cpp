@@ -40,6 +40,12 @@ float Flat(const Point& a, const Point& b) {
     return std::sqrt(dx * dx + dz * dz);
 }
 
+bool OnFloor(const Point& at, std::span<const Marker> floor) {
+    return floor.empty() || std::any_of(floor.begin(), floor.end(), [&](const Marker& m) {
+               return Flat(m.at, at) <= kFloorNearM && std::abs(m.at[1] - at[1]) <= kFloorOffM;
+           });
+}
+
 bool Places::Free(const Point& at, float radius) const {
     return std::none_of(taken_.begin(), taken_.end(),
                         [&](const Taken& t) { return Flat(t.point, at) < std::max(t.radius, radius); });

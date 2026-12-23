@@ -10,6 +10,7 @@
 #include <mutex>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "common/logging.h"
@@ -22,6 +23,8 @@
 #include "coop_pause_tab.h"
 #include "coop_pause_world.h"
 #include "coop_rogue_effects_game.h"
+#include "coop_rogue_feats.h"
+#include "coop_rogue_feats_game.h"
 #include "coop_rogue_grants.h"
 #include "coop_rogue_hud.h"
 #include "coop_rogue_level.h"
@@ -31,6 +34,7 @@
 #include "coop_rogue_result.h"
 #include "coop_rogue_run.h"
 #include "coop_rogue_screens.h"
+#include "coop_rogue_shrine_game.h"
 
 namespace CoopRogueLevels {
 namespace {
@@ -72,6 +76,8 @@ struct Levels {
     bool left = false;                 // we left this run (kept taken); the same run id again is a rejoin
     bool rearm = false;
     int rerolls = 0;                   // the rerolls I had left as last played (Stop's Clear at my result fills them up)
+    int rerolls_most = 0;              // ... of this many
+    bool boons_due = false;            // design-trial-feats-0153: this run has not given me my feats' boons yet
     std::deque<std::pair<std::uint8_t, int>> gifts;
     bool was_open = false;
     int open_level = 0;
@@ -134,14 +140,19 @@ void Begin(Levels& L, const CoopRogueModule::RunView& run) {
     L.rearm = false;
     L.gifts.clear();
     L.rerolls = L.picker.RerollsLeft();
+    L.rerolls_most = L.picker.Most();
+    L.boons_due = true;
     Log("rogue: levels on (run " + std::to_string(run.info.run_id) + ")");
     // (Rejoin run: a fresh kit, my own picks; only later levels are owed. The keep stays until I leave again or another
     // run begins: a rejoin given up on its way to the arena, a save refused or the trip stopped, loses nothing)
     if (L.kept.Began(run.info.run_id)) {
         L.picks = L.kept.picks;
         L.ledger = lv::Ledger{L.picks.answered};
+        L.picker.SetMost(L.kept.rerolls_most);
         L.picker.KeepRerolls(L.kept.rerolls_left);
         L.rerolls = L.picker.RerollsLeft();
+        L.rerolls_most = L.picker.Most();
+        L.boons_due = L.kept.boons_due;   // (once a run: a fairy used is not back by a rejoin)
         L.rearm = !L.picks.rows.empty();
         Log("rogue: rejoin: " + std::to_string(L.picks.rows.size()) + " picks kept, answered to level " +
             std::to_string(L.picks.answered));
@@ -151,7 +162,7 @@ void Begin(Levels& L, const CoopRogueModule::RunView& run) {
 // We left the run (a guest's own way out): my picks kept for its Rejoin. The rerolls as last played: a run whose owner
 // was gone went through its result first, and Stop there has cleared the picker of an open card.
 void Keep(Levels& L) {
-    L.kept = lv::Kept{L.run_id, L.picks, L.rerolls};
+    L.kept = lv::Kept{L.run_id, L.picks, L.rerolls, L.rerolls_most, L.boons_due};
     L.kept.picks.choosing = false;
     L.left = true;
     L.rearm = false;
@@ -233,7 +244,8 @@ pk::Pick RollPick(const Levels& L, const CoopRogue::RunInfo& info, int level, st
     const bool adult = (CoopHook::CurrentMapView(v) && v.adult) || L.picks.Level(lv::kGrantAdult) > 0;
     const std::uint8_t age = adult ? lv::kAgeAdult : lv::kAgeChild;
     const auto held = CoopRogueGrants::Snapshot();   // (P3: my inventory's grant levels, my hearts)
-    const lv::Me me = lv::MeOf(L.picks, age, held.hearts_low, held.levels, held.items);   // (items: item upgrades)
+    lv::Me me = lv::MeOf(L.picks, age, held.hearts_low, held.levels, held.items);   // (items: item upgrades)
+    me.opened = CoopRogueFeats::OpenedBits();
     auto offers = lv::Roll(info.seed, CoopModData::MyNumber(), level, reroll, me, lv::Table());
     if (const std::uint8_t id = first && CoopRoguePickUi::DevOn() ? CoopRoguePickUi::TakeForced() : 0; id != 0) {
         const lv::Row* r = lv::Find(id);   // (the roll's own rules for me now: lv::ForceFirst)
@@ -478,6 +490,9 @@ CoopRogueHud::Status HudStatus(const Levels& L, const CoopRogueModule::RunView& 
     } else if (L.party_on && !L.picks.choosing) {
         s.kind = CoopRogueHud::Status::Kind::choosing;
         s.names = L.choosing_names;
+    } else if (std::string line = CoopRogueShrineGame::HudLine(); !line.empty()) {
+        s.kind = CoopRogueHud::Status::Kind::shrine;   // (the lowest: design-trial-six-merge-0153 section 2)
+        s.line = std::move(line);
     }
     return s;
 }
@@ -522,6 +537,24 @@ std::vector<CoopRogueResult::Player> ResultPlayers(const Levels& L) {
     }
     if (!saw_me) out.insert(out.begin(), CoopRogueResult::Player{CoopI18n::Tr("You"), L.picks.answered - 1});
     return out;
+}
+
+// design-trial-feats-0153: what my done feats give in every run, once, as I am in its arena (before my first pick).
+void GiveBoons(Levels& L) {
+    if (!std::exchange(L.boons_due, false)) return;
+    if (CoopRogueFeats::Has(CoopRogueFeats::Gives::reroll)) {
+        L.picker.SetMost(L.picker.Most() + 1);
+        Log("rogue: feats give: +1 reroll (" + std::to_string(L.picker.RerollsLeft()) + " this run)");
+    }
+    if (CoopRogueFeats::Has(CoopRogueFeats::Gives::fairy)) {
+        CoopRogueGrants::Queue(lv::kGrantFairy, 1);
+        Log("rogue: feats give: a bottled fairy");
+    }
+}
+
+// design-trial-feats-0153: the card's line of the feats I did in this run ("" none).
+std::string ResultFeats(const Levels& L) {
+    return CoopRogueFeats::DoneLine(CoopRogueFeatsGame::DoneIn(L.run_id), CoopI18n::Tr("Feats"), CoopI18n::Tr("more"));
 }
 
 // My picks value cleared (design 3: at the result card's close; the card read everyone's values until then).
@@ -573,7 +606,7 @@ void StepResult(Levels& L, nui::Game& game, const std::optional<CoopRogueModule:
     if (!down) {
         std::optional<std::vector<std::string>> texts;
         if (want && L.result_life.Now() == St::made) {
-            texts = CoopRogueResult::TextsFor(run->info, ResultPlayers(L), ResultWords(), ResultAction(*run));
+            texts = CoopRogueResult::TextsFor(run->info, ResultPlayers(L), ResultWords(), ResultAction(*run), ResultFeats(L));
         }
         L.result.Step(game, L.result_life.Screen(), texts, now_ms);
         for (auto& l : L.result.TakeLines()) Log(l);
@@ -587,7 +620,7 @@ void StepResult(Levels& L, nui::Game& game, const std::optional<CoopRogueModule:
     const auto life = L.result_life.Step(game, want, build, now_ms);
     for (auto& l : L.result_life.TakeLines()) Log(l);
     if (life == St::failed && want) {   // (design s2: no result screen = its lines in the banner, once)
-        auto texts = CoopRogueResult::TextsFor(run->info, ResultPlayers(L), ResultWords(), ResultAction(*run));
+        auto texts = CoopRogueResult::TextsFor(run->info, ResultPlayers(L), ResultWords(), ResultAction(*run), ResultFeats(L));
         texts.pop_back();   // (no card, no buttons: the module's own line says where Again and Back are)
         for (const auto& t : texts) {
             if (!t.empty()) CoopHook::LocalNotice(t);
@@ -614,7 +647,10 @@ bool StepLocked(nui::Game& game, std::uint64_t now_ms, std::string_view build, b
     }
     const RS state = run ? run->info.state : RS::idle;
     const bool playing = run && run->in_arena && (state == RS::countdown || state == RS::waves);
-    if (state == RS::countdown || state == RS::waves) L.rerolls = L.picker.RerollsLeft();
+    if (state == RS::countdown || state == RS::waves) {
+        L.rerolls = L.picker.RerollsLeft();
+        L.rerolls_most = L.picker.Most();
+    }
     if (run && run->left && !L.left) Keep(L);
     if (state != RS::countdown && state != RS::waves) Stop(L, state);
     // design-trial-guest-page-0145 P2: a guest whose run ended by its own way out (Leave run, a lost link): my picks
@@ -626,6 +662,7 @@ bool StepLocked(nui::Game& game, std::uint64_t now_ms, std::string_view build, b
     }
     CoopRogueGrants::SetOn(playing);   // (P3: the present frame gives queued grants and reads my inventory)
     const bool down = nui::PlayUiDown();
+    if (playing && !down) GiveBoons(L);
     const bool back = !L.rearm && L.gifts.empty();   // (before Restore: the last gift is in my inventory a step later)
     if (playing && !down) Restore(L);
     // (rolled with my own picks back and my inventory read: a joiner's first cards know what the kit and the gifts hold)
