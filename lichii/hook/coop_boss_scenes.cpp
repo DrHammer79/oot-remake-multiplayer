@@ -569,13 +569,16 @@ void Director::Join(std::uint8_t b, Kind kind, const Local& local, std::uint64_t
                               std::to_string(f.starter) + " started it)");
             return;
         }
-        if (!std::exchange(f.chatted, true)) {
+        // (A Link past the door already is told nothing: his own game's event in the room makes the boss.)
+        const bool at_door = AtBossDoor(boss, *local.scene, *local.position);
+        if (at_door && !std::exchange(f.chatted, true)) {
             out.chat.push_back({f.starter, "started the fight with " + std::string(boss.name) +
                                                ": walk in through the boss door"});
         }
-        out.log.push_back(std::string(boss.intro) +
-                          ": not played here: our game has not made the boss (only our own door's event makes it); "
-                          "walk in through the boss door (player " + std::to_string(f.starter) + " started it)");
+        out.log.push_back(std::string(boss.intro) + ": not played here: our game has not made the boss (" +
+                          (at_door ? "only our own door's event makes it); walk in through the boss door (player "
+                                   : "our Link is past its door: our own game's event in the room makes it) (player ") +
+                          std::to_string(f.starter) + " started it)");
         return;
     }
     // The death setting only when our game has the boss (our walk saw its body): a save that beat it already
@@ -1637,7 +1640,8 @@ void Director::ScheduleStep(std::uint8_t b, const Local& local, std::uint64_t no
                                (InRoom(boss, f.scene, f.starter_at, *local.scene, *local.position) ||
                                 CoopBoss::StillInside(*room, *local.position));
         if (!CoopBoss::MayMoveIn(*room, local.boss_made)) {
-            if (local.position && !past_door) {
+            // (AtBossDoor, not past_door: Jabu-Jabu's door stands inside its room's circle.)
+            if (AtBossDoor(boss, *local.scene, *local.position)) {
                 f.late_said = true;
                 out.chat.push_back({f.starter, "started the fight with " + std::string(boss.name) +
                                                    ": walk in through the boss door"});
