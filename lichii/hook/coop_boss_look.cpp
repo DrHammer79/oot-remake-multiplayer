@@ -18,16 +18,27 @@ constexpr std::uint32_t kMaxSets = 16;
 constexpr std::uint32_t kMaxControllers = 16;
 constexpr std::uint64_t kBlockSize = sizeof(Params);
 
-std::uint64_t Component(CoopPuppet::Guest& guest, std::uint64_t actor) {
+// 0: none to use, and `why`.
+std::uint64_t Component(CoopPuppet::Guest& guest, std::uint64_t actor, const char*& why) {
     std::uint64_t table = 0, component = 0, owner = 0, model = 0, bones = 0;
     std::uint8_t enabled = 0;
     if (actor == 0 || !guest.Read(actor + addr::kActorComponents, &table, sizeof table) || table == 0 ||
-        !guest.Read(table + addr::kLookIk, &component, sizeof component) || component == 0 ||
-        !guest.Read(component + addr::kEnabled, &enabled, sizeof enabled) || (enabled & 1) == 0 ||
-        // The game's three calls follow these with no check of their own: not this actor's any more, or no model.
-        !guest.Read(component + addr::kOwner, &owner, sizeof owner) || owner != actor ||
-        !guest.Read(table + addr::kModel, &model, sizeof model) || model == 0 ||
+        !guest.Read(table + addr::kLookIk, &component, sizeof component) || component == 0) {
+        why = "no look component";
+        return 0;
+    }
+    if (!guest.Read(component + addr::kEnabled, &enabled, sizeof enabled) || (enabled & 1) == 0) {
+        why = "its look component is off";
+        return 0;
+    }
+    // The game's three calls follow these with no check of their own: not this actor's any more, or no model.
+    if (!guest.Read(component + addr::kOwner, &owner, sizeof owner) || owner != actor) {
+        why = "its look component is another actor's";
+        return 0;
+    }
+    if (!guest.Read(table + addr::kModel, &model, sizeof model) || model == 0 ||
         !guest.Read(model + addr::kModelBones, &bones, sizeof bones) || bones == 0) {
+        why = "no model";
         return 0;
     }
     return component;
@@ -42,15 +53,21 @@ std::string Line(const char* what, std::uint64_t actor, const proto::LookIkSlot&
 }
 }  // namespace
 
-std::optional<proto::BossLookIk> ReadSlots(CoopPuppet::Guest& guest, std::uint64_t actor) {
-    const std::uint64_t component = Component(guest, actor);
+std::optional<proto::BossLookIk> ReadSlots(CoopPuppet::Guest& guest, std::uint64_t actor, std::string* said) {
+    const char* why = "its slots were not read";
+    const std::uint64_t component = Component(guest, actor, why);
     std::uint32_t sets = 0;
     std::uint64_t at = 0;
     if (component == 0 || !guest.Read(component + addr::kSetCount, &sets, sizeof sets) || sets == 0 ||
         sets > kMaxSets || !guest.Read(component + addr::kSets, &at, sizeof at) || at == 0) {
+        if (said != nullptr) {
+            *said = why;
+        }
         return std::nullopt;
     }
     proto::BossLookIk out;
+    std::vector<proto::LookIkSlot> ended;
+    std::string asked;
     for (std::uint32_t set = 0; set < sets; ++set) {
         std::uint32_t count = 0;
         std::uint64_t slots = 0;
@@ -58,7 +75,7 @@ std::optional<proto::BossLookIk> ReadSlots(CoopPuppet::Guest& guest, std::uint64
             !guest.Read(at + set * addr::kSetSize + addr::kSetSlots, &slots, sizeof slots) || slots == 0) {
             continue;
         }
-        for (std::uint32_t i = 0; i < count && out.slots.size() < proto::kMaxLookIkSlots; ++i) {
+        for (std::uint32_t i = 0; i < count; ++i) {
             std::array<std::uint8_t, addr::kSlotSize> bytes{};
             if (!guest.Read(slots + i * addr::kSlotSize, bytes.data(), bytes.size())) {
                 continue;
@@ -76,10 +93,29 @@ std::optional<proto::BossLookIk> ReadSlots(CoopPuppet::Guest& guest, std::uint64
             s.index = static_cast<std::uint8_t>(set);
             s.active = (bytes[addr::kSlotFlags] & 2) != 0;
             s.mode = static_cast<std::uint8_t>(mode);
-            if (p.kind == kKindPlace && mode <= 0xff && proto::ValidLookIkSlot(s)) {
-                out.slots.push_back(s);
+            const bool fits = p.kind == kKindPlace && mode <= 0xff && proto::ValidLookIkSlot(s) &&
+                              (!s.active || out.slots.size() < proto::kMaxLookIkSlots);
+            if (fits) {
+                (s.active ? out.slots : ended).push_back(s);
+            }
+            if (said != nullptr && s.active) {
+                char text[96];
+                std::snprintf(text, sizeof text, "%scontroller %08x ", asked.empty() ? "" : ", ", s.controller);
+                asked += text;
+                if (fits) {
+                    asked += "sent";
+                } else {
+                    std::snprintf(text, sizeof text, "not sent (kind %x, mode %x, index %u)", p.kind, mode, set);
+                    asked += text;
+                }
             }
         }
+    }
+    for (std::size_t i = 0; i < ended.size() && out.slots.size() < proto::kMaxLookIkSlots; ++i) {
+        out.slots.push_back(ended[i]);
+    }
+    if (said != nullptr) {
+        *said = asked.empty() ? "nothing asked" : asked;
     }
     return out.slots.empty() ? std::nullopt : std::optional(std::move(out));
 }
@@ -166,6 +202,13 @@ std::optional<CoopPuppet::Call> Table::Step(CoopPuppet::Guest& guest, bool after
     } else if (std::exchange(allocating_, false)) {
         block_ = result;
         no_block_ = result == 0;
+        if (no_block_) {
+            for (auto& [actor, aims] : actors_) {
+                for (auto& [key, aim] : aims) {
+                    NoteNotMade(actor, aim, "no memory for the call");
+                }
+            }
+        }
     }
     if (main_base == 0 || no_block_) {
         return std::nullopt;
@@ -182,8 +225,10 @@ std::optional<CoopPuppet::Call> Table::Step(CoopPuppet::Guest& guest, bool after
                 ++it;
                 continue;
             }
-            const std::uint64_t component = Component(guest, actor);
+            const char* why = "";
+            const std::uint64_t component = Component(guest, actor, why);
             if (component == 0) {
+                NoteNotMade(actor, a, why);
                 a.held = false;  // (not made yet, or off: tried again next frame)
                 a.frame = frame_;
                 ++it;
@@ -217,11 +262,13 @@ std::optional<CoopPuppet::Call> Table::Step(CoopPuppet::Guest& guest, bool after
                 c.function = main_base + addr::kDeactivate;
             }
             if (!written) {
+                NoteNotMade(actor, a, "the call's block was not written");
                 ++it;
                 continue;
             }
             if (want != a.held) {
                 a.held = want;
+                a.noted = false;
                 ++(want ? counts_.starts : counts_.ends);
                 notes_.push_back(Line(want ? "looks" : "lets go", actor, a.slot));
             }
@@ -230,6 +277,28 @@ std::optional<CoopPuppet::Call> Table::Step(CoopPuppet::Guest& guest, bool after
         }
     }
     return std::nullopt;
+}
+
+void Table::NoteNotMade(std::uint64_t actor, Aim& a, const char* why) {
+    if (a.wanted && !std::exchange(a.noted, true)) {
+        notes_.push_back(Line((std::string("not made: ") + why).c_str(), actor, a.slot));
+    }
+}
+
+void Table::NoteOwn(std::uint64_t actor, const std::string& said) {
+    std::lock_guard lock(mutex_);
+    if (own_said_.size() > 256 && !own_said_.contains(actor)) {
+        own_said_.clear();
+    }
+    std::string& last = own_said_[actor];
+    if (last == said || own_notes_ >= kMaxOwnNotes) {
+        return;
+    }
+    last = said;
+    ++own_notes_;
+    char text[48];
+    std::snprintf(text, sizeof text, "ours 0x%llx: ", static_cast<unsigned long long>(actor));
+    notes_.push_back(text + said);
 }
 
 std::vector<std::string> Table::TakeNotes() {
@@ -249,6 +318,8 @@ void Table::Reset() {
     block_ = 0;
     allocating_ = false;
     no_block_ = false;
+    own_said_.clear();
+    own_notes_ = 0;
     notes_.clear();
     counts_ = {};
 }

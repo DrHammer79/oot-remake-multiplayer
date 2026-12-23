@@ -1586,7 +1586,7 @@ void RunCalls(void* ctx) {
         const std::uint64_t at = has ? g_api->scratch(ctx, nullptr, 0) : 0;
         CoopCallers::SetResultPlace(at != 0 ? at + 0x110 : 0);
     }
-    CoopCallers::RunFrame(guest, SteadyMs(), CoopSvc::kCallsPerFrame, [ctx, &guest](const CoopPuppet::Call& c) {
+    const std::size_t made = CoopCallers::RunFrame(guest, SteadyMs(), CoopSvc::kCallsPerFrame, [ctx, &guest](const CoopPuppet::Call& c) {
         if (Refused(c)) {
             return std::optional<std::uint64_t>(0);  // as the game refusing it: asked again later
         }
@@ -1608,6 +1608,13 @@ void RunCalls(void* ctx) {
             return std::optional<std::uint64_t>(x0);
         });
     });
+    // twinrova-beam-both: the callers after this one got no turn in this frame (their looks and shots wait unseen).
+    static int said = 0;
+    if (made >= CoopSvc::kCallsPerFrame && said < 5) {
+        ++said;
+        LOG_WARNING(Core, "coop: {} game calls in one frame, the most there may be: the callers after order {} wait",
+                    made, CoopCallers::CurrentOrder());
+    }
 }
 
 // Case 1 of a join's state (player reports 107, 129, 132): a guest asked for our save while our file is played, and

@@ -348,6 +348,37 @@ TEST_CASE("shield shots: a beam whose body is not found is never shot (it could 
     CHECK(f.p2.GetCounts().hidden == 1);
 }
 
+TEST_CASE("twinrova-beam-both: a beam whose record sleeps or is not read here is given up, and its end still comes") {
+    Fight f;
+    f.Reflect(2000);
+    f.Send(2020);
+    Frame(f.p2, f.g2, 2030, f.in2, kP2.link);  // the prepare
+    SUBCASE("asleep, no body") { kP1.State(f.g2, 1, 0, false); }
+    SUBCASE("not read") { f.g2.Put<std::uint32_t>(kP1.link + 0x50000 + ra::kEntryCount, 1); }
+    // Theirs ends while the shoot still waits here.
+    Own(f.p1, f.g1, Kind::sleep, 1, 2300);
+    kP1.State(f.g1, 0, 0);
+    Frame(f.p1, f.g1, 2310, f.in1, kP1.link);
+    f.Send(2310);
+    std::vector<Made> made;
+    for (std::uint64_t now = 2060; now < 4000; now += 33) {
+        for (const Made& m : Frame(f.p2, f.g2, now, f.in2, kP2.link)) made.push_back(m);
+    }
+    CHECK(CountOf(made, sa::kShoot) == 0);
+    CHECK(CountOf(made, sa::kSleep) == 1);
+    CHECK(f.p2.GetCounts().hidden == 1);
+}
+
+TEST_CASE("twinrova-beam-both: our beam's record is not read any more: its end goes to the others") {
+    Fight f;
+    f.Show();
+    f.g1.Put<std::uint32_t>(kP1.link + 0x50000 + ra::kEntryCount, 0);
+    Frame(f.p1, f.g1, 2300, f.in1, kP1.link);
+    Frame(f.p1, f.g1, 2330, f.in1, kP1.link);
+    f.Send(2340);
+    CHECK(CountOf(f.Rest(2350), sa::kSleep) == 1);
+}
+
 TEST_CASE("shield shots: alone or switched off nothing is kept, sent or called") {
     Shields s;
     FakeGuest g;

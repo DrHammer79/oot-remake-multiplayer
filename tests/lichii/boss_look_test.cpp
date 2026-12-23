@@ -3,6 +3,7 @@
 #include <doctest/doctest.h>
 
 #include <map>
+#include <string>
 
 #include "coop_boss_look.h"
 
@@ -134,6 +135,58 @@ TEST_CASE("twinrova-beam-both: the game's 9 slot sets (the ones never used hold 
     CHECK(CoopBossLook::ReadSlots(g, kActor) == Look(true, 10.0f));
     g.Put(kSlots + 8 * 0x100, p);  // the ninth set has no number on the wire: left out, the rest still goes
     CHECK(CoopBossLook::ReadSlots(g, kActor) == Look(true, 10.0f));
+}
+
+TEST_CASE("twinrova-beam-both: a look that is on goes before ended ones when there are more than a message holds") {
+    FakeGuest g;
+    Boss(g);
+    g.Put<std::uint32_t>(kSets, 6);
+    Params p;
+    p.at = {10.0f, 2.0f, 3.0f};
+    for (std::uint32_t i = 0; i < 6; ++i) {
+        p.controller = 0x100 + i;
+        g.Put(kSlots + i * la::kSlotSize, p);
+        g.Put<std::uint8_t>(kSlots + i * la::kSlotSize + la::kSlotFlags, i == 5 ? 3 : 0);
+    }
+    const auto look = CoopBossLook::ReadSlots(g, kActor);
+    REQUIRE(look);
+    REQUIRE(look->slots.size() == coop::protocol::kMaxLookIkSlots);
+    CHECK(look->slots[0].controller == 0x105);
+    CHECK(look->slots[0].active);
+}
+
+TEST_CASE("twinrova-beam-both: the log says what the owner sends, and why a look is not sent or not made") {
+    FakeGuest g;
+    Table t;
+    std::string said;
+    const auto own = [&] {
+        CoopBossLook::ReadSlots(g, kActor, &said);
+        t.NoteOwn(kActor, said);
+        return t.TakeNotes();
+    };
+    CHECK(own().at(0).find("no look component") != std::string::npos);
+    CHECK(own().empty());  // once
+    Boss(g);
+    Params p;
+    p.controller = kBroom;
+    p.kind = 2;
+    g.Put(kSlots, p);
+    CHECK(own().at(0).find("nothing asked") != std::string::npos);
+    g.Put<std::uint8_t>(kSlots + la::kSlotFlags, 3);
+    CHECK(own().at(0).find("not sent (kind 2") != std::string::npos);
+    p.kind = 0x10;
+    g.Put(kSlots, p);
+    CHECK(own().at(0).find("controller 00001234 sent") != std::string::npos);
+    p.at[0] = 5.0f;  // (it moves every frame: no new line)
+    g.Put(kSlots, p);
+    CHECK(own().empty());
+    // The copy's side.
+    g.Put<std::uint64_t>(kComponents + la::kModel, 0);
+    t.Set({{kActor, Look(true, 10.0f)}}, 0);
+    CHECK(Frame(t, g, 0).empty());
+    CHECK(t.TakeNotes().at(0).find("not made: no model") != std::string::npos);
+    CHECK(Frame(t, g, 16).empty());
+    CHECK(t.TakeNotes().empty());
 }
 
 TEST_CASE("fix-twinrova-beam: a copy looks where its owner's boss does, follows it and lets go with it") {

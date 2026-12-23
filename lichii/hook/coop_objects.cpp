@@ -8452,7 +8452,13 @@ private:
                     s.shooter_body = CoopBossShooter::TheTable().OwnerBodies(a, SteadyNowMs());  // (component 39)
                     if (CoopBossLook::TheTable().On()) {
                         ReaderGuest look_guest(r);
-                        s.look_ik = CoopBossLook::ReadSlots(look_guest, a);  // fix-twinrova-beam (component 45)
+                        // fix-twinrova-beam (component 45); the log says what of ours is sent, or why nothing is
+                        const bool ours = sync_.Self() != 0 && sync_.OwnerOf(a).value_or(0) == sync_.Self();
+                        std::string said;
+                        s.look_ik = CoopBossLook::ReadSlots(look_guest, a, ours ? &said : nullptr);
+                        if (ours) {
+                            CoopBossLook::TheTable().NoteOwn(a, said);
+                        }
                     }
                     s.rally_done = CoopBossRally::TheRally().DoneMask(s.name, CoopBossAim::TheBoard().Self());
                     s.shots = CoopBossShots::TheTable().OwnerShots(a, CoopEvery::NowUs());  // PR #335: its shots, ours

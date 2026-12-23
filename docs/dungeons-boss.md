@@ -898,7 +898,14 @@ Tests: boss_look_test, codec_test (component 45).
 **The slots were never sent before twinrova-beam-both.** The game makes 9 slot sets in every look-IK component, and the
 reader refused more than 8, so component 45 was left out for every boss and each beam still flew where its own game's
 broom pointed (two games: 0.3 to 0.7 m apart at the start, 2.3 to 3.5 m in flight, ground fields 6 to 9 m apart). It
-reads up to 16 now. Test: boss_look_test "the game's 9 slot sets". Not yet shown by a run.
+reads up to 16 now. Test: boss_look_test "the game's 9 slot sets".
+
+**Still not right in a game (two games, 2026-12-23).** The copy's fields lay 8 to 12 m from the owner's and neither log
+had a `boss look` line. The cause is not found: the component, the slots, the node's index (3 or 4) and the message were
+read again and fit. The log could not tell "not sent" from "not made", so it says both now: `boss look: ours ...` when
+what the owner sends changes (sent, not sent and its kind, nothing asked, or why its slots were not read) and
+`copy ... not made: <why>`. A frame that used up its game calls has a line too (later callers wait then). A look that
+is on goes into the message before ended ones.
 
 ## Mirror Shield beams: a player's reflect is shown to everybody (twinrova-beam-both)
 
@@ -917,6 +924,10 @@ is out, its target; every other game makes the calls on the shield their copy we
 - **Late.** A player who comes while a beam is out does not see that one, and sees the next.
 - **End.** A beam that ends by itself makes no sleep call: its player's game sees the record free and lists a sleep. A
   list that is gone or starts again (the shield taken off or changed) ends the shown beam with the game's sleep.
+  Seen on 2026-12-23: a shown beam's actor stayed about 55 s after its owner's was gone. A beam whose record was asleep
+  or not readable began its 500 ms wait anew each frame, so its shoot was never given up and the sleep behind it never
+  made. The wait runs on now (log: `not shown ... state N`), and the owner lists the end too when the record of its
+  beam cannot be read any more. Why that record was asleep is not known.
 - **Alone** nothing is kept, sent or asked.
 - Code `coop_shield_shots.{h,cpp}`. Log: `coop: shield shots: ...`. Tests: shield_shots_test, codec_test (components 14
   and 15), sampler_test. Not yet shown by a run.
