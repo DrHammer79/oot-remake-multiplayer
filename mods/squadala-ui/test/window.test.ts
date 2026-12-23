@@ -188,6 +188,7 @@ export default {
       row("Players", "2 of 4", 0, 1), row("Rules", "", 3),
       row("Goal", "Dungeons", 1, 1), row("Return with Navi", "Dungeons and overworld", 1, 1),
       row("Bunny Hood effect", "Faster running and longer jumps", 1, 1),
+      row("Starting item", "Echo Gem (Stone of Agony)", 1, 1),
       row("Night Gold Skulltulas expect Sun's Song", "", 2, 1), row("PvP", "", 2, 1),
     ] });
     await game.frames(6);
@@ -206,6 +207,7 @@ export default {
     assert.equal(Math.round(choice("PvP").x), Math.round(choice("Night Gold Skulltulas expect Sun's Song").x));
     const long = game.ui.look(game.ui.find("Faster running and longer jumps")).fontSize;
     assert.ok(long < game.ui.look(game.ui.find("Dungeons and overworld")).fontSize, "a long value in the small text");
+    assert.equal(game.ui.look(game.ui.find("Echo Gem (Stone of Agony)")).fontSize, long, "25 characters: small too");
   },
 
   "is a system mod: ipc, its window and its key granted": async (game, assert) => {

@@ -181,6 +181,7 @@ std::uint64_t g_room_fallback_ms = 0;
 constexpr std::uint64_t kPcTryMs = 6000;
 std::string g_join_text;     // the code (or address) this join used: remembered once connected
 bool g_join_saved = false;
+CoopAutoRejoin::KeptHost g_join_host;   // the joined game's host, for coop.ini last_host
 std::vector<std::string> g_lan_lines;   // "Same network"'s or "VPN"'s lines while they are shown
 std::string g_lan_password;             // the join password those lines hold (a new one: they are old)
 std::uint64_t g_next_session_ms = 0;
@@ -378,16 +379,18 @@ std::vector<std::string> StatusLines(const HosCoopStatus& st, const CoopLobby::S
     return lines;
 }
 
+// The joined game's host, once, when the player list has the name (KeptHost).
+std::optional<std::string> JoinedHost() {
+    const CoopLobby::Seen seen = Lobby();
+    return seen.connected ? g_join_host.Tick(seen.host, seen.no_host, Players()) : std::nullopt;
+}
+
 // A join that connected: remembered for "Join <host> again", and the host's save loaded at the title in one step
 // (the menu closes there, so the game takes the presses). From Tick (the game's frame): writes coop.ini.
 void Joined() {
     g_join_saved = true;
-    std::string host = "your friend";
-    for (const auto& row : CoopHook::PlayerList()) {
-        if (row.number == 1 && !row.self && !row.name.empty()) {
-            host = row.name;
-        }
-    }
+    g_join_host.Start();
+    const std::string host = JoinedHost().value_or("your friend");
     std::string coop = ReadText(CoopIni());
     coop = CoopTitleMenu::IniSet(coop, "last_invite", g_join_text, true);
     coop = CoopTitleMenu::IniSet(coop, "last_host", host, true);
@@ -802,6 +805,11 @@ void Follow(const HosCoopStatus& st) {
     if (g_doing == "joined" && st.state == HOS_COOP_CONNECTED && !g_join_saved && !g_join_text.empty() &&
         Lobby().connected) {
         Joined();
+    } else if (g_doing == "joined" && st.state == HOS_COOP_CONNECTED && g_join_saved) {
+        // (the player list came after the join: the name is written then, once)
+        if (const auto host = JoinedHost()) {
+            WriteText(CoopIni(), CoopTitleMenu::IniSet(ReadText(CoopIni()), "last_host", *host, true));
+        }
     }
     const std::uint64_t now = NowMs();
     // Games on this network (coop_lan.h): a hosting game says it is there (its name, port, players, room; never the
