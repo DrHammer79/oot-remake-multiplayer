@@ -610,9 +610,6 @@ struct SessionConfig {
   // A made enemy its owner no longer lists, with no OBJECT_REMOVE, is let
   // go of after this long.
   std::uint64_t orphan_us = 1'000'000;
-  // fix-trial-props-host-reload-0152: a Trial run's pot another player's Link carried goes back to the host this long
-  // after it left their hands (thrown, it breaks in their game first).
-  std::uint64_t prop_back_us = 3'000'000;
   // Called with one line for each join, leave and refusal. May be empty.
   std::function<void(const std::string&)> log;
 };
