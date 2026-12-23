@@ -766,6 +766,13 @@ public:
         } else {
             config.seeds = [] { return CoopModShare::HelloSeeds(); };
         }
+        // design-enhanced-enemies-squadala-side-0153: the enemy files this game plays with and their cloned shots (said
+        // again only when the file changed since the module read it). Before the client starts: HELLO names them, and
+        // the server lets in only the host's.
+        if (CoopEnemySet::Load(EnvString(CoopEnemySet::kEnv))) {
+            for (const std::string& line : CoopEnemySet::Lines()) LOG_INFO(Core, "coop: enemies: {}", line);
+        }
+        config.hello.enemies = CoopEnemySet::ForHello();
         // build-sync-net-lanes-0144 P1: the send cap (coop/net/lanes.hpp), KB/s; 0 none.
         config.send_cap_bytes_per_second = coop::net::send_cap_from_kbs(std::getenv("LICHII_COOP_NET_SEND_KBS"));
         LOG_INFO(Core, "coop: net send cap {} KB/s (LICHII_COOP_NET_SEND_KBS; 0: none)",
@@ -906,11 +913,6 @@ public:
         // design-enhanced-enemies-shared 5: a seed's custom enemies by their bases (the kit's start lists them).
         if (const std::size_t bases = CoopEnemyBase::Load(EnvString(CoopEnemyBase::kEnv)); bases != 0) {
             LOG_INFO(Core, "coop: enemies: {} custom enemies known by their base", bases);
-        }
-        // design-enhanced-enemies-squadala-side-0153: the enemy files this game plays with and their cloned shots (said
-        // again only when the file changed since the module read it).
-        if (CoopEnemySet::Load(EnvString(CoopEnemySet::kEnv))) {
-            for (const std::string& line : CoopEnemySet::Lines()) LOG_INFO(Core, "coop: enemies: {}", line);
         }
         one_time_.reset();
         heart_check_.Arm();  // rows 514/515: the host's save in the game now is checked too (host only, below)
