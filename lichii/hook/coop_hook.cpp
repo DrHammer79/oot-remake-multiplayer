@@ -1985,6 +1985,8 @@ public:
             event_result_.Leave();
             live_decider_.Leave();
             CoopSceneHold::TheBook().Loaded();
+            // (not Try Again or a kept load: no FLAG_RESET follows those)
+            if (report.hosting && !report.save_load_retry && !report.save_load_kept) CoopBoss::OwnLoadIn();
             if (report.hosting) heart_check_.Arm();  // rows 514/515: our own load (Try Again too): check again
             // Row 63: a loaded race save gets our race back, then keeps it. Another save (the player's own, still
             // in the game at the title) is never read into the race.

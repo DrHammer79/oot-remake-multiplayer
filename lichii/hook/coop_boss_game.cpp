@@ -340,6 +340,7 @@ struct Glue {
     bool door_by_door = false;                     // LICHII_COOP_BOSS_DOOR_STARTER=door: the door actor starts it
     std::uint64_t door_look_at = 0;                // steady clock, us: the last door look asked
     std::mutex searched_mutex;
+    bool own_load_in = false;                      // OwnLoadIn since the last ForgetFights (present thread)
     std::vector<std::string> searched;             // our boss intro/death read with no name (Sync's intro_here/beaten_here)
     std::vector<std::string> lines;                // chat lines (TakeLines)
     // fix-527-boss phase 1: a boss-room entry waiting for its `entry:` line (kEntryLineAfterUs after it).
@@ -2172,13 +2173,33 @@ void OnEvent(const coop::net::Event& event) {
     }
 }
 
-void ForgetFights(bool guest) {
-    Glue& g = TheGlue();
+namespace {
+void ResetFights(Glue& g) {
     g.sync.Reset();
     g.scenes.Reset();
     CoopBossScenes::RefusedDeaths().store(0, std::memory_order_release);
     CoopBossScenes::HeldAsks().store(0, std::memory_order_release);
     g.readiness.Reset();
+}
+} // namespace
+
+void OwnLoadIn() {
+    Glue& g = TheGlue();
+    ResetFights(g);
+    g.own_load_in = true;
+}
+
+void ForgetFights(bool guest) {
+    Glue& g = TheGlue();
+    // fix-gohma-guest-pulled-0152: the host's FLAG_RESET can come after it walked into the boss room of the save it
+    // loaded: that fight is the new save's (OwnLoadIn forgot the old ones). Forgotten in the middle, it was started
+    // again with an intro that has no end.
+    const bool keep = std::exchange(g.own_load_in, false) && !guest && g.sync.InRoom();
+    if (keep) {
+        LOG_INFO(Core, "coop: boss: our Link is in a boss room since our save load: this fight is kept");
+    } else {
+        ResetFights(g);
+    }
     g.max_life_cap.reset();
     CoopBossBeaten::TheRecord().Clear(guest);  // bosses beaten after that save are alive again (G2, as #52)
     {

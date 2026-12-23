@@ -509,14 +509,17 @@ void Sync::SettleGone(Actions& out, const char* why, bool event, std::uint64_t n
     out.log.push_back(std::string(why) + ": decided when the event is over here (leaving the room is no death)");
 }
 
-void Sync::Commit(Actions& out, const char* why) {
+void Sync::Commit(Actions& out, const char* why, bool event) {
     if (committed_ || here_ == nullptr) {
         return;
     }
     committed_ = true;
     const bool fight = phase_ == Phase::fight || phase_ == Phase::outro;
     Say(out, *here_, fight ? proto::BossState::intro_end : proto::BossState::intro_start);
-    if (!fight && !intro_told_) {
+    // fix-gohma-guest-pulled-0152: only while an event runs. The door shut with none (this session's fights forgotten in
+    // the middle of one) is no intro: told as one, its end never came, and every other player was put back at the
+    // room's start for 90 s. An intro that begins later is told then (Step).
+    if (!fight && !intro_told_ && event) {
         intro_told_ = true;
         out.intro_here = here_;  // past the door during our intro: it is the boss's (a door before it is not)
     }
@@ -693,7 +696,7 @@ Actions Sync::Step(const Local& local, std::uint64_t now_us) {
                     intro_at_ = now_us;
                     out.log.push_back("intro started (" + std::string(here_->intro) + ")");
                     if (moved_in) {
-                        Commit(out, "moved in");
+                        Commit(out, "moved in", local.event);
                     }
                 }
             }
@@ -739,7 +742,10 @@ Actions Sync::Step(const Local& local, std::uint64_t now_us) {
             // A room with no shut-in flag: our event, still running after kMinIntroUs, is the intro (a door's
             // event is shorter). Told to the area rules while it runs, so they see it end (issue 148). A room
             // with the flag tells it at Commit("shut in") instead.
-            if (local.event && !intro_told_ && !local.shut_in.has_value() && now_us - intro_at_ >= kMinIntroUs) {
+            if (local.event && !intro_told_ && committed_) {
+                intro_told_ = true;  // past the door before our intro began (Commit had no event to tell)
+                out.intro_here = here_;
+            } else if (local.event && !intro_told_ && !local.shut_in.has_value() && now_us - intro_at_ >= kMinIntroUs) {
                 intro_told_ = true;
                 out.intro_here = here_;
                 out.log.push_back("our event here ran " + std::to_string(kMinIntroUs / 1'000'000) +
@@ -766,7 +772,7 @@ Actions Sync::Step(const Local& local, std::uint64_t now_us) {
                 }
                 own_intro_played_ = own_intro_played_ || !skip_asked_;
                 out.log.push_back(skip_asked_ ? "intro ended (skipped to follow the others)" : "intro ended");
-                Commit(out, local.shut_in.has_value() ? "shut in" : "the intro is over");
+                Commit(out, local.shut_in.has_value() ? "shut in" : "the intro is over", local.event);
             }
             break;
         case Phase::fight:
@@ -891,7 +897,7 @@ Actions Sync::Step(const Local& local, std::uint64_t now_us) {
         }
         // The game says the door has shut behind us (issue 148).
         if (shut_in && phase_ != Phase::done && !(phase_ == Phase::outro && !provisional_)) {
-            Commit(out, "shut in");
+            Commit(out, "shut in", local.event);
         }
         // A defeat heard from another game while we fight: stop the heartbeat. Our fight here is over too, so we say
         // so (BOSS_ROOM defeated, as EndFight): the server's ledger counts the end per game, and a game whose copy

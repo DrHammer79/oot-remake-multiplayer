@@ -302,6 +302,7 @@ public:
     // For the debug overlay and tests.
     enum class Phase : std::uint8_t { none, waiting, intro, fight, outro, done };
     Phase phase() const { return phase_; }
+    bool InRoom() const { return here_ != nullptr; }  // our Link is in a boss room (as of the last Tick)
     // bsc-scenes-ledger: whether room `room`'s fight ended here while we were in its scene (its BOSS_ROOM defeated).
     bool Defeated(std::uint8_t room) const {
         return std::find(defeated_.begin(), defeated_.end(), room) != defeated_.end();
@@ -371,7 +372,7 @@ private:
     void Say(Actions& out, const Room& room, coop::protocol::BossState state);
     bool FightActive(const Room& room, std::uint64_t now_us) const;
     bool OtherFinishedIntro(const Room& room, std::uint64_t now_us) const;
-    void Commit(Actions& out, const char* why);  // we are past the door (issue 148)
+    void Commit(Actions& out, const char* why, bool event);  // we are past the door (issue 148)
 
     // Our side.
     const Room* here_ = nullptr;
@@ -508,6 +509,9 @@ void OnEvent(const coop::net::Event& event);
 // container's answer and cap, an intro in progress) are forgotten, as on a disconnect.
 // guest: the host's FLAG_RESET taken as a guest (deaths told after it came in stay: Record::MarkReset).
 void ForgetFights(bool guest);
+// fix-gohma-guest-pulled-0152: the host's own save is in (before its room is). The fights of the game before it are
+// forgotten here; the FLAG_RESET, which comes only when the load window ends, then keeps a fight begun since.
+void OwnLoadIn();
 
 // For /teleport (coop_teleport.h), present thread:
 // - our boss fight runs (its intro, fight or outro phase);
