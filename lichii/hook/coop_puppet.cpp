@@ -24,6 +24,7 @@
 #include "coop_carried_pose.h"
 #include "coop_dbno_body.h"  // rca-epona-seat-rider-floats-0144: CoopDbnoBody::Riding (the horse commands)
 #include "coop_boss_shield.h"  // fix-twinrova-0140: each player's Mirror Shield state
+#include "coop_aim_leave.h"  // fix-phantom-ganon-rally-0152
 #include "coop_boss_aim.h"  // fix-morpha-stuck-0153: InWaterBits
 #include "coop_boss_native.h"  // row 312 r5: the BSA action verbs (our Link's lift)
 #include "coop_pvp_native.h"
@@ -3294,6 +3295,11 @@ std::optional<Call> Director::Next(Slot& slot, Guest& guest, std::uint64_t now_m
         // Row 445: a PvP mode change (downed / up again) keeps this actor drawn while its spare is made (FreshCopies).
         if (!PvpHold(slot, t, input_.scene) && !KindSwapping(slot) && (t == nullptr || t->actor != slot.actor_name ||
                                                  input_.scene != slot.scene || slot.remake)) {
+            // fix-phantom-ganon-rally-0152: a boss aims at this copy: he goes at another player first (coop_aim_leave.h).
+            if (slot.native && input_.scene == slot.scene &&
+                CoopAimLeave::TheLeaving().Hold(slot.actor, CoopAimLeave::NowMs())) {
+                return std::nullopt;
+            }
             // design-ocarina-songs-heard: its player's long Ocarina sounds stop before the copy goes (they play on
             // the game-wide Ocarina user, not on the copy: they would outlive it). Asked again until none sounds.
             if (auto c = OcarinaLongCall(slot, nullptr, guest, now_ms)) return c;
