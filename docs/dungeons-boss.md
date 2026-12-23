@@ -1389,6 +1389,29 @@ none waits. Phantom Ganon had the same kind of fault: the next section. Meg's br
 (only her dummies listen, to her), and Dead Hand's wait for a hand's message has timers and other ways out. What else a boss waits for between moves is in blackboard keys
 (carried) or has its own rule (rows 325, 361, the Twinrova sisters' lock flag). **Not proven in a game.** Tests: `boss_native_test` ("Morpha hand-over", "our Morpha waiting").
 
+## Morpha stops in her tentacle attack after a hand-over: the copy had deleted its own tentacle (2026-12-23)
+
+**Seen.** Two games: after a hand-over she stays in action verb 112 for good, and the new owner's game has no tentacle.
+
+**Cause.** Her ActorHolder makes the main tentacle once (`TentacleMain`, `IsAutoRecreate` false) and never again: her
+AI puts it to sleep after an attack and wakes the same actor for the next one, and attack 112 waits for that with no
+time limit. A copy runs her attack's body too, so its own tentacle woke, no owner's word named its slot in 1.5 s, and
+the child slot rule deleted it (docs/objects.md, "Children named by their maker's slot"). One watched attack was
+enough. The owner's word was there but named another item: the guessed path to the holder's word differed between the
+games.
+
+**Fix.** A copy never deletes such a child of a boss (`BossHoldsForGood`, from the holder table, so every boss's). It
+is put to sleep with the game's own call (main+0x99230, reason 0: the reason her holder's wake clears) each time the
+copy's AI wakes it (`Sync::Sleeps`). Made the boss's owner, we leave it to our AI and share it as ours. One that its
+owner's game says died is still deleted. With co-op idle nothing is asked. Log: `no owner's word: put to sleep`.
+**Server.** A part whose own game cannot keep it went to its root's owner even when that game did not have the part;
+the hand-over was dropped and asked again on every tick (`nobody fit: the root's owner`). Now none is asked then.
+
+**Known limits.** Only Morpha's AI was read for the wait; for the other bosses the table says the child is made once.
+A second player's create wrap (docs/objects.md, phase 2) can still stop such a child as it is made; not seen in the
+logs read. **Not proven in a game.** Tests: `objects_test` ("a copy puts the child", "a held child bound"),
+`boss_parts_test`.
+
 ## Phantom Ganon stays in 'Run' for good: a painting still waits for him (NEXT2-158 step 3, related case)
 
 **Cause** (read from the game's code; addresses in `lichii/hook/coop_phantom_painting.h`). His ride is a chain: 'Run' and

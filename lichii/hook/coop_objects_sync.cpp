@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "coop_boss_aim.h"  // design-boss-target-steer-0142 P1
 #include "coop_boss_ask.h"  // design-boss-event-flag-0142 P1
+#include "coop_child_probe.h"  // BossHoldsForGood: the holder table
 #include "coop_objects_sync.h"
 #include "coop_smooth_stats.h"  // design-sync-smoothness-0152 P0
 
@@ -1024,6 +1025,15 @@ bool RidesThePaintings(std::string_view name, std::string_view animation) {
            (animation == "Appear" || animation == "Run" || animation.starts_with("RideJumpAttack"));
 }
 
+bool BossHoldsForGood(std::string_view name) {
+    for (const CoopChildProbe::Holder& h : CoopChildProbe::Holders()) {
+        if (h.child == name && !h.recreate && IsBossOrPart(h.maker) && !CoopChildProbe::IsHolderChild(h.maker)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 bool IsBossOrPart(std::string_view name) {
     if (name.find("_Dictionary") != std::string_view::npos) return false;
     if (const std::string_view base = CoopEnemyBase::Of(name); base != name) {
@@ -1918,6 +1928,7 @@ void Sync::Reset() {
     game_deletes_.clear();
     bound_.clear();
     refused_.clear();
+    resting_.clear();
     minion_refusals_.clear();
     minion_loop_.clear();
     grabbing_.clear();
@@ -4400,7 +4411,16 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
             // A copy the director made of a decided or announced one.
             Decided& d = decided_.at(bound->second);
             if (d.removed) {
-                continue;  // being deleted
+                if (d.slot && slot_bound_.contains(s->address) && !d.killed && BossHoldsForGood(s->name) &&
+                    OwnerOf(d.slot->maker) == self) {
+                    // Its boss is ours now and our AI uses its own actor: no other game's word holds it any more
+                    // (the next walk shares it as ours).
+                    slot_bound_.erase(s->address);
+                    d.slot_bound = false;
+                    d.address = 0;
+                    bound_.erase(bound);
+                }
+                continue;  // being deleted, or put to sleep (Sleeps)
             }
             d.address = s->address;
             o.id = d.id;
@@ -4436,7 +4456,9 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
             if (!refused_.contains(s->address)) {
                 ++refused_count_;
                 notes_.emplace_back("child slot: our copy maker's own " + s->name + " in item " +
-                                    std::to_string(slot->item) + ", no owner's word: deleted");
+                                    std::to_string(slot->item) + ", no owner's word: " +
+                                    (BossHoldsForGood(s->name) ? "put to sleep (its boss's AI needs it again)"
+                                                               : "deleted"));
             }
             refused.insert(s->address);
             continue;
@@ -4671,6 +4693,12 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
         }
     }
     refused_ = std::move(refused);
+    resting_.clear();
+    for (const Seen& s : seen) {
+        if (refused_.contains(s.address) && BossHoldsForGood(s.name)) {
+            resting_.insert(s.address);
+        }
+    }
 
     self_ = self;
     HoldEncounters(now_us);
@@ -6168,6 +6196,7 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
             for (auto& [key, d] : decided_) {
                 if (d.id == remove->id) {
                     d.removed = true;
+                    d.killed = remove->reason == proto::RemoveReason::dead;
                     if (remove->reason == proto::RemoveReason::dead && remove->id.kind == proto::ObjectKind::placed) {
                         copy_killed_.insert(remove->id);
                     }
@@ -8007,12 +8036,24 @@ std::set<std::uint64_t> Sync::Endings() const {
 
 std::vector<std::uint64_t> Sync::Removes() const {
     std::vector<std::uint64_t> out(hidden_.begin(), hidden_.end());
-    out.insert(out.end(), refused_.begin(), refused_.end());
+    std::set_difference(refused_.begin(), refused_.end(), resting_.begin(), resting_.end(), std::back_inserter(out));
     out.insert(out.end(), dead_.begin(), dead_.end());
     // design-child-ids-0142 phase 1: our own actor bound to a slot whose owner removed it (the director never made
     // it, so it is not the director's to delete).
     for (const auto& [address, key] : slot_bound_) {
-        if (const auto d = decided_.find(key); d != decided_.end() && d->second.removed) {
+        if (const auto d = decided_.find(key);
+            d != decided_.end() && d->second.removed && (d->second.killed || !BossHoldsForGood(d->second.name))) {
+            out.push_back(address);
+        }
+    }
+    return out;
+}
+
+std::vector<std::uint64_t> Sync::Sleeps() const {
+    std::vector<std::uint64_t> out(resting_.begin(), resting_.end());
+    for (const auto& [address, key] : slot_bound_) {
+        if (const auto d = decided_.find(key);
+            d != decided_.end() && d->second.removed && !d->second.killed && BossHoldsForGood(d->second.name)) {
             out.push_back(address);
         }
     }

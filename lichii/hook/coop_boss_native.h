@@ -1265,7 +1265,7 @@ public:
     static constexpr std::uint64_t kRideSettleSteps = 60;
     static constexpr std::uint64_t kRideWaitMs = 15000;
     // Phantom Ganon's next painting (coop_phantom_painting.h): how long our own may wait for it before the painting he
-    // left is told he is in it. It waits only while that painting plays its end (a second or two).
+    // left is told he is in it. How long a painting's end takes in a healthy ride is not known: 5 s is a guess.
     static constexpr std::uint64_t kPaintingWaitMs = 5000;
     static constexpr std::uint64_t kRideStepMaxMs = 100;
     static constexpr int kMaxStallRechoices = 3;  // per held move; then left (the server's hand-over is next)
