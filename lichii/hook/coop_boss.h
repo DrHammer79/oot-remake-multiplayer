@@ -207,6 +207,7 @@ struct Actions {
 // This game's Link, read this frame.
 struct Local {
     std::optional<std::string> scene;  // nothing while loading
+    bool title = false;                // boss-fight-reset: the title screen is up: our Link is in no room
     std::optional<Vec> position;
     bool event = false;                // an event (cutscene) runs
     std::uint8_t self = 0;             // our player number, 1 to 4 (0 unknown)

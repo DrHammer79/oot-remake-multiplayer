@@ -180,6 +180,13 @@ struct Local {
     // trip to the server (nothing: unknown).
     bool others = false;
     std::optional<std::uint32_t> rtt_ms;
+    // boss-fight-reset: where the other players' Links are, as presence last told (no scene: not known, a load).
+    struct Place {
+        std::uint8_t player = 0;
+        std::optional<std::string> scene;
+        std::optional<Vec> position;
+    };
+    std::vector<Place> others_at;
 };
 
 // One of our game's own event requests since the last tick.
@@ -379,6 +386,7 @@ private:
     struct Fight {
         Phase phase = Phase::none;
         std::uint8_t starter = 0;  // the intro's starter (player number)
+        bool had_in = false;       // boss-fight-reset: somebody was seen in this fight (Settle)
         std::uint8_t outro_by = 0;
         std::string scene;
         std::optional<Vec> starter_at;
@@ -521,6 +529,18 @@ private:
     const CoopLiveEvents::BossDoor* DoorFor(const CoopBoss::Room& room) const {
         return door_entry_ ? CoopBossDoor::RowFor(room.index) : nullptr;
     }
+
+    // boss-fight-reset: who is in each boss's fight, told by BOSS_ROOM (past the door: in; in_room alone: maybe only at
+    // the door, their place decides; left: out), PLAYER_LEFT, and for our own Link (bit 0) read from our game. A fight
+    // nobody is in any more is over for every game, also one elsewhere: its record goes back to none, so the next one
+    // has its shared start. A player who is loading or in a menu stays in until their game says left.
+    void OursIn(const Local& local);
+    void HeardRoom(const coop::protocol::BossRoom& m, const Local& local, Actions& out);
+    bool AnyIn(std::uint8_t b, const Local& local) const;
+    void Settle(std::uint8_t b, const Local& local, Actions& out);
+    std::array<std::uint32_t, kBossCount> in_{};    // bit: player number (0: our own Link)
+    std::array<std::uint32_t, kBossCount> near_{};  // ... said in_room only
+    bool ours_dead_ = false;                        // our Link's life read 0: the next load is a Game Over's
 
     std::array<Fight, kBossCount> fights_{};  // one per Bosses() entry
     std::optional<Playing> playing_;  // the boss event our game runs now

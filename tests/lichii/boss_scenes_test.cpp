@@ -3393,3 +3393,180 @@ TEST_CASE("design-final-intro-late-0153 phase 2: our second half stands, but we 
     CHECK(b.DeathDue(kGanon));
     CHECK(b.Tick(SecondHalf(2, false), {}, 1'250'000).play == std::optional<std::string>(kGanonDie));
 }
+
+// boss-fight-reset (lane 194a, Phantom Ganon): a fight all have left is over for every game.
+namespace {
+
+const Vec kForestIn{-9.2f, 74.7f, -67.8f};  // where both Links stood in that fight
+const Vec kForestFar{0.0f, 0.0f, 0.0f};
+
+struct ForestGame {
+    Director d;
+    std::uint8_t self;
+    std::uint64_t t = 1'000'000;
+    std::vector<Local::Place> places{};
+
+    Local Here(const Vec& p, bool event = false) {
+        Local l = At(p, self, event, "ForestTemple");
+        l.boss_made = true;
+        l.others = true;
+        l.others_at = places;
+        return l;
+    }
+    Local Load() {
+        Local l;
+        l.self = self;
+        l.others = true;
+        l.others_at = places;
+        return l;
+    }
+    Actions Tick(const Local& l, const std::vector<Request>& ours = {}) { return d.Tick(l, ours, t += 100'000); }
+    void Says(std::uint8_t from, proto::BossState state) {
+        d.Receive(proto::BossRoom{from, "ForestTemple", kPhantom, state});
+    }
+    // Player 1's intro, played by all, and its end: the fight is on. `in`: our Link is in the room too.
+    void ToFight(bool in) {
+        const Vec at = in ? kForestIn : kForestFar;
+        Tick(Here(at));
+        if (self == 1) {
+            Tick(Here(at, true), Took("Dm_ForestTemple_BossIn"));
+            Tick(Here(at, true));
+        } else {
+            d.Receive(Scene(1, kPhantom, proto::BossSceneKind::intro_start, kForestIn, "ForestTemple"));
+            Tick(Here(at));
+            if (in) {
+                Tick(Here(at, true), Took("Dm_ForestTemple_BossIn"));
+                Tick(Here(at, true));
+            }
+            d.Receive(Scene(1, kPhantom, proto::BossSceneKind::intro_end, kForestIn, "ForestTemple"));
+        }
+        Tick(Here(at));
+        REQUIRE(d.phase(kPhantom) == Phase::fight);
+    }
+};
+
+} // namespace
+
+TEST_CASE("boss-fight-reset: the last one out ends the fight in every game, and the next intro is shared again") {
+    ForestGame a{{}, 1}, b{{}, 2}, c{{}, 3};  // c is elsewhere in the temple all along
+    a.ToFight(true);
+    b.ToFight(true);
+    c.ToFight(false);
+    a.Says(2, proto::BossState::intro_end);
+    b.Says(1, proto::BossState::intro_end);
+    c.Says(1, proto::BossState::intro_end);
+    c.Says(2, proto::BossState::intro_end);
+    // A goes through a load and is out: B is still in, nothing is over.
+    a.Tick(a.Load());
+    a.Tick(a.Here(kForestFar));
+    b.Says(1, proto::BossState::left);
+    c.Says(1, proto::BossState::left);
+    b.Tick(b.Here(kForestIn));
+    c.Tick(c.Here(kForestFar));
+    CHECK(a.d.phase(kPhantom) == Phase::fight);
+    CHECK(b.d.phase(kPhantom) == Phase::fight);
+    CHECK(c.d.phase(kPhantom) == Phase::fight);
+    // B's map change (its event, then a load): in until its game says otherwise.
+    b.Tick(b.Here(kForestIn, true));
+    b.Tick(b.Load());
+    CHECK(b.d.phase(kPhantom) == Phase::fight);
+    b.Tick(b.Here(kForestFar));
+    a.Says(2, proto::BossState::left);
+    c.Says(2, proto::BossState::left);
+    a.Tick(a.Here(kForestFar));
+    c.Tick(c.Here(kForestFar));
+    CHECK(a.d.phase(kPhantom) == Phase::none);
+    CHECK(b.d.phase(kPhantom) == Phase::none);
+    CHECK(c.d.phase(kPhantom) == Phase::none);
+    // Again within the minute: a new fight's intro, told to the others, no replay and no late arrival.
+    const Actions out = a.Tick(a.Here(kForestIn, true), Took("Dm_ForestTemple_BossIn"));
+    REQUIRE(out.send.size() == 1);
+    CHECK(out.send[0].kind == proto::BossSceneKind::intro_start);
+    CHECK_FALSE(out.skip);
+    CHECK(a.d.phase(kPhantom) == Phase::intro);
+}
+
+TEST_CASE("boss-fight-reset: a wipe and Try Again back inside the room is a new fight") {
+    ForestGame a{{}, 1};
+    a.ToFight(true);
+    a.Says(2, proto::BossState::intro_end);
+    Local dead = a.Here(kForestIn);
+    dead.link_dead = true;
+    a.Tick(dead);
+    CHECK(a.d.phase(kPhantom) == Phase::fight);  // (down, the other fights on)
+    a.Tick(a.Load());
+    CHECK(a.d.phase(kPhantom) == Phase::fight);
+    a.Says(2, proto::BossState::left);           // (their load after their death)
+    a.Tick(a.Load());
+    CHECK(a.d.phase(kPhantom) == Phase::none);
+    const Actions out = a.Tick(a.Here(kForestIn, true), Took("Dm_ForestTemple_BossIn"));
+    CHECK(a.d.phase(kPhantom) == Phase::intro);
+    CHECK_FALSE(out.skip);
+}
+
+TEST_CASE("boss-fight-reset: the last one quits, also during a load") {
+    ForestGame c{{}, 3};
+    c.ToFight(false);
+    c.Says(1, proto::BossState::intro_end);
+    c.Says(2, proto::BossState::intro_end);
+    c.d.Receive(proto::PlayerLeft{2});
+    c.Tick(c.Here(kForestFar));
+    CHECK(c.d.phase(kPhantom) == Phase::fight);
+    // Player 1 is silent for a minute (a load, a menu): in.
+    c.t += 60'000'000;
+    c.Tick(c.Here(kForestFar));
+    CHECK(c.d.phase(kPhantom) == Phase::fight);
+    // Their quit and the next fight's start in one batch: the start is a new fight's.
+    c.d.Receive(proto::PlayerLeft{1});
+    c.d.Receive(Scene(4, kPhantom, proto::BossSceneKind::intro_start, kForestIn, "ForestTemple"));
+    c.Tick(c.Here(kForestFar));
+    CHECK(c.d.phase(kPhantom) == Phase::intro);
+    CHECK(c.d.starter(kPhantom) == 4);
+}
+
+TEST_CASE("boss-fight-reset: one who only says in_room counts by where they stand") {
+    ForestGame c{{}, 3};
+    c.ToFight(false);
+    c.Says(1, proto::BossState::intro_end);
+    c.Says(2, proto::BossState::in_room);
+    const auto* door = CoopLiveEvents::BossDoorOf(kPhantom);
+    REQUIRE(door != nullptr);
+    const std::optional<Vec> start = CoopBossDoor::Entry{}.Start(*door, 2, 1).stand;
+    REQUIRE(start);
+    const Vec stand = *start;
+    SUBCASE("moved in with no event of their own: inside, the fight goes on") {
+        c.places = {{2, std::string("ForestTemple"), kForestIn}};
+        c.Says(1, proto::BossState::left);
+        c.Tick(c.Here(kForestFar));
+        CHECK(c.d.phase(kPhantom) == Phase::fight);
+    }
+    SUBCASE("waiting at the door: not in the fight") {
+        c.places = {{2, std::string("ForestTemple"), stand}};
+        c.Says(1, proto::BossState::left);
+        c.Tick(c.Here(kForestFar));
+        CHECK(c.d.phase(kPhantom) == Phase::none);
+    }
+    SUBCASE("their place not known: no reset on a guess") {
+        c.Says(1, proto::BossState::left);
+        c.Tick(c.Here(kForestFar));
+        CHECK(c.d.phase(kPhantom) == Phase::fight);
+    }
+}
+
+TEST_CASE("boss-fight-reset: Ganondorf has no room, the places of the players tell") {
+    Director c;
+    const std::string castle = "InsideGanonCastle";
+    const Vec at{0.0f, 100.0f, 0.0f};
+    c.Receive(Scene(1, kGanondorf, proto::BossSceneKind::intro_start, at, castle));
+    c.Receive(Scene(1, kGanondorf, proto::BossSceneKind::intro_end, at, castle));
+    Local l = At(kFar, 3);
+    l.others_at = {{1, castle, at}};
+    c.Tick(l, {}, 1'000'000);
+    CHECK(c.phase(kGanondorf) == Phase::fight);
+    l.others_at = {{1, std::nullopt, std::nullopt}};  // a load
+    c.Tick(l, {}, 1'100'000);
+    CHECK(c.phase(kGanondorf) == Phase::fight);
+    l.others_at = {{1, std::string("HyruleField"), at}};
+    c.Tick(l, {}, 1'200'000);
+    CHECK(c.phase(kGanondorf) == Phase::none);
+}
