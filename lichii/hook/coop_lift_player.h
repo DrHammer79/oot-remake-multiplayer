@@ -587,6 +587,23 @@ inline bool CarrierArmsFirst(bool character) { return character; }
 inline bool ArmsWait(bool want, bool held, bool busy, bool arms_first, bool arms_ready, bool bound) {
     return want && !held && !busy && arms_first && !arms_ready && !bound;
 }
+// warp-while-carried (lane 209, a boss intro): a real Player is parked 500 m above its place (Director::NewFrame) when
+// its player is in a cutscene, we are in one (our warp, door, void-out), it is in a crawlspace, or for an action. What
+// its Lifter holds follows its hand, so a park under a hold took our Link up with it (y 92 -> 587), then the let-go
+// dropped it from there. So the let-go comes BEFORE the park. In our own event no let-go call may be made (row 448,
+// release::WaitsForEvent): the real Player then stays on its place, hidden, until the event ends or the scene goes.
+// `holds`: its Lifter held a player or a thing when last read, or a take is under way (its link cell is bound).
+// `parked`: already up there (it took nothing: CarrierReady); the park goes on.
+enum class ParkStep : std::uint8_t { park, let_go_first, stay };
+inline ParkStep ParkOf(bool parked, bool holds, bool our_event) {
+    if (parked || !holds) return ParkStep::park;
+    return our_event ? ParkStep::stay : ParkStep::let_go_first;
+}
+// Whether the carrier's hold is still wanted, for its own part: not while its park waits for the let-go, and never held
+// while parked (a take answered on the frame of the park).
+inline bool HoldKept(ParkStep step, bool parked, bool held) {
+    return step != ParkStep::let_go_first && !(parked && held);
+}
 }  // namespace third_hold
 
 // throw-c (owner on rc0130-cand 988aa6111: "throw still does not work ... an invisible wall blocking the player from

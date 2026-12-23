@@ -1295,6 +1295,7 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
         if (slot.phase != Phase::live) {
             CoopLiftPlayer::ForgetThirdCarry(slot.third_hold, slot.third_carried, slot.third_gate_watch,
                                              slot.third_last_held, slot.third_going);
+            slot.park_step = CoopLiftPlayer::third_hold::ParkStep::park;
             slot.self_throw.Reset();
             slot.self_velocity_owed = false;
             slot.seat_ride.Reset();  // carry-fable S2 (the cell is ours; the game's Rider sees its seat gone itself)
@@ -1782,7 +1783,7 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
                         if (slot.horse_mounted) native_live();
                         HorseSeatFrame(slot, guest);
                     } else if (const Target* t = Wanted(slot.number);
-                               t != nullptr && (NativeParked(*t) || ThrowClear(slot, guest))) {
+                               t != nullptr && (NativeParked(*t) || ThrowClear(slot, guest)) && !ParkWaits(slot, *t)) {
                         // (throw-up-fable-2: or it threw our Link and the throw is not over: ThrowClear)
                         // Row 11 animations: parked out of sight above their place while their donor stands in
                         // (no input: CoopPlayerInput::Wraps::SetParked), put back there by the setter only when
@@ -1887,6 +1888,8 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
                                      LiveOwn(slot, OwnCommand(guest, slot.actor)));  // (U1: a live use is shown)
                     } else if (t != nullptr) {
                         NoteFightKeepPut(slot.number, false);  // (T1: shown live, never 'parked away')
+                        // warp-while-carried: no park asked any more: what it holds is kept (HoldKept).
+                        if (!NativeParked(*t)) slot.park_step = CoopLiftPlayer::third_hold::ParkStep::park;
                         // Its input is its player's, its place is put back when it strays (a lost frame, a
                         // different floor): with the game's own setter, as a copy with a body.
                         native_live();
@@ -1900,7 +1903,7 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
                         }
                         // Row 381: drawn as this frame's donor was decided at the frame's start (NativeShown: settling
                         // or not), so the swap has no frame with both or neither; then its settle for the next frame.
-                        if (slot.native_settling) {
+                        if (slot.native_settling || NativeParked(*t)) {  // (or its park waits: its donor stands in)
                             NativeHide(slot, guest);
                         } else if (slot.native_hidden) {
                             NativeUnhide(slot, guest);  // row 353: drawn again (only what we hid)
@@ -6914,9 +6917,11 @@ std::optional<Call> Director::ThirdHoldCall(Slot& slot, Guest& guest, bool endin
     const CoopLiftPlayer::LinkGate link = ReadLinkGate(guest, donor_actor, vt_read);
     const bool gate = link.Ok();
     // A donor going (deleted or parked: ThirdLetGoFirst) is let go first, as any end of the carry.
-    const bool going = donor != nullptr && donor->third_going;
+    // (warp-while-carried: or the carrier itself is to be parked: let go on its place, never up at the park spot)
+    const bool kept = th::HoldKept(slot.park_step, slot.native_parked, held);
+    const bool going = (donor != nullptr && donor->third_going) || !kept;
     const bool want = now != 0 && now == carried && lifter_read && gate && !going;
-    if (going && lifter_read && !held) donor->third_going = false;  // let go: its delete or park goes on
+    if (donor != nullptr && donor->third_going && lifter_read && !held) donor->third_going = false;  // let go: its delete or park goes on
     // Said only when it lasts, with its reason (FallbackWatch): never for a donor going, nor for one bad frame.
     switch (slot.third_gate_watch.Frame(frames_, now,
                                         CoopLiftPlayer::ThirdHoldState(now == carried, going, lifter_read, gate),
@@ -8008,7 +8013,8 @@ std::optional<Call> Director::ObjectHoldCall(Slot& slot, Guest& guest, const Tar
     // put and landing is dropped by the game): the copy follows places until then.
     const bool carrier_ready = th::CarrierReady(slot.native, slot.native_parked, slot.native_live_frames);
     const bool want =
-        actor == candidate && lifter_read && carrier_ready && oh::Wanted(candidate, command, third_busy, gate);
+        actor == candidate && lifter_read && carrier_ready && th::HoldKept(slot.park_step, slot.native_parked, held) &&
+        oh::Wanted(candidate, command, third_busy, gate);
     // (Any command but a throw: the sample is Lift* only for the pick-up, so a lasting failure is mostly a carry's.)
     const bool object_failing = !want && actor == candidate && command.find("Throw") == std::string::npos;
     const auto object_say = slot.object_gate_watch.Frame(frames_, candidate,
@@ -8251,6 +8257,25 @@ void Director::FreshCopies() {
         s.native_parked = false;
         input_.targets.push_back(std::move(s));
     }
+}
+
+// warp-while-carried (third_hold::ParkOf): asked only for a real Player that is to be parked. Its throw's own park
+// (ThrowClear) is the game's release already: it never waits.
+bool Director::ParkWaits(Slot& slot, const Target& t) {
+    using CoopLiftPlayer::third_hold::ParkStep;
+    const bool player = (slot.third_carried != 0 && slot.third_last_held) || slot.third_hold.Bound();
+    const bool thing = (slot.object_actor != 0 && slot.object_last_held) || slot.object_hold.Bound();
+    const ParkStep step = slot.throw_clear ? ParkStep::park
+                                           : CoopLiftPlayer::third_hold::ParkOf(slot.native_parked, player || thing,
+                                                                                input_.local_event);
+    if (step != slot.park_step && step != ParkStep::park) {
+        Say("P" + std::to_string(slot.number) + " real Player is to be parked (" +
+            ParkReasonText(false, t.why, t.park_why) + ") while its Lifter holds a " + (player ? "player" : "thing") +
+            (step == ParkStep::stay ? ", in our own event: it stays on its place, hidden, until it ends"
+                                    : ": let go first"));
+    }
+    slot.park_step = step;
+    return step != ParkStep::park;
 }
 
 bool Director::ThirdHeld(const Slot& slot) const {
