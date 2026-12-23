@@ -743,7 +743,8 @@ TEST_CASE("rogue level: the cool-abilities P2 rows are offered (the trial one ne
         }
         return nullptr;
     };
-    for (const char* id : {"storm_call", "frost_nova", "fire_trail", "spin_tempest", "farores_step", "boomerang_orbit"}) {
+    for (const char* id : {"storm_call", "frost_nova", "fire_trail", "spin_tempest", "farores_step", "boomerang_orbit",
+                           "goron_tumble", "full_stride", "sure_footing"}) {
         INFO(id);
         const lv::Row* r = row(id);
         REQUIRE(r != nullptr);
@@ -757,6 +758,9 @@ TEST_CASE("rogue level: the cool-abilities P2 rows are offered (the trial one ne
     CHECK(lv::AboutOf(*row("thunderclap"), 1).find("Stuns 6 foes, 400% blasts every 2.4 s") != std::string::npos);
     CHECK(lv::AboutOf(*row("blazing_stride"), 1).find("Moving burns 5 foes; effects fire 35% sooner") != std::string::npos);
     CHECK(lv::AboutOf(*row("chu_stampede"), 1).find("5 Bombchus every 4 s; effects fire 35% sooner") != std::string::npos);
+    CHECK(lv::AboutOf(*row("goron_tumble"), 5).find("Rolling into a foe stuns it, once every 1.5 s") != std::string::npos);
+    CHECK(lv::AboutOf(*row("full_stride"), 3).find("At full Momentum, weapons make 1 more for 8 s") != std::string::npos);
+    CHECK(lv::AboutOf(*row("sure_footing"), 1).find("A hit costs 4 levels of Momentum, not all") != std::string::npos);
     CHECK(lv::AboutOf(*row("farores_step"), 5).find("Dodges one hit every 8 s, then a 1.5 s ward") != std::string::npos);
 }
 
@@ -815,4 +819,39 @@ TEST_CASE("build-trial-xp-strength-0152: the pace: every wave 1-20 levels as bef
             CHECK(after[10] <= before[10] * 1.15);
         }
     }
+}
+
+TEST_CASE("design-trial-feats-0153: a row that names a feat is offered once the feat is open for me, a row I own goes on") {
+    std::vector<lv::Row> table(4);
+    for (std::size_t i = 0; i < table.size(); ++i) {
+        table[i].id = static_cast<std::uint8_t>(i + 1);
+        table[i].kind = lv::Kind::upgrade;
+        table[i].max_level = 5;
+        table[i].name = "Row";
+    }
+    table[3].feat = 3;
+    lv::Me me;
+    CHECK(lv::Weight(table[3], me, table) == 0);
+    CHECK(lv::Weight(table[0], me, table) > 0);
+    const auto offered = [&](const lv::Me& m) {
+        for (std::uint64_t seed = 1; seed < 200; ++seed) {
+            for (const lv::Offer& o : lv::Roll(seed, 1, 2, 0, m, table)) {
+                if (o.id == 4) return true;
+            }
+        }
+        return false;
+    };
+    CHECK_FALSE(offered(me));
+    std::vector<lv::Offer> offers;
+    CHECK(lv::ForceFirst(offers, 4, me, table) == "its feat is not done");
+    me.opened = 1u << 2;   // (another feat)
+    CHECK(lv::Weight(table[3], me, table) == 0);
+    me.opened = 1u << 3;
+    CHECK(lv::Weight(table[3], me, table) > 0);
+    CHECK(offered(me));
+    me.opened = ~std::uint32_t{0};   // (All open)
+    CHECK(lv::Weight(table[3], me, table) > 0);
+    me.opened = 0;
+    me.owned = {{std::uint8_t{4}, 1}};   // (taken, then the switch turned back)
+    CHECK(lv::Weight(table[3], me, table) > 0);
 }

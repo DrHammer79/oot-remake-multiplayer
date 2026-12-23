@@ -1590,6 +1590,11 @@ void CoopGuideShow(void* ctx, bool want) {
     SetVisible(ctx, g_coop_guide, want);
     g_coop_guide_on = want ? 1 : 0;
 }
+// The game's tabs' names (N_MenuChangeTextIn_00 of Pa_Category_00..03: the pane the strip's "text in" fade shows), when
+// this opening's strip was first seen open, and whether the names were named in the log (ShowGameNames).
+std::array<std::uint64_t, 4> g_game_name_panes{};
+std::uint64_t g_names_open_ms = 0;
+bool g_names_logged = false;
 float g_minus_page_x = 0.0f;   // Pa_CoopMinus_00's own x (LookMinusPage), the slide's offsets added to it
 // The strip's L and R labels (T_BtnL_00, T_BtnR_00) and their own places; whether the row is laid out as ours now.
 std::array<std::uint64_t, 2> g_strip_btns{};
@@ -1617,6 +1622,7 @@ void LookStrip(void* ctx, bool calls, const Facts& f, std::uint64_t gen) {
         g_game_tabs = {}, g_game_words = {}, g_minus_panes = {}, g_minus_words = {}, g_minus_tab_words = {}, g_minus_ok = false,
         g_minus_shown = false;
         g_strip_btns = {}, g_strip_moved = false;
+        g_game_name_panes = {}, g_names_open_ms = 0, g_names_logged = false;
         g_minus_native = false, g_minus_native_now = false;
         g_coop_guide = 0, g_coop_guide_layout = 0, g_coop_guide_on = -1, g_coop_guide_texts = false;
     }
@@ -1631,7 +1637,9 @@ void LookStrip(void* ctx, bool calls, const Facts& f, std::uint64_t gen) {
         if (IsPart(tab)) {
             g_game_tabs[static_cast<std::size_t>(i)] = tab;
             g_game_tabs_x[static_cast<std::size_t>(i)] = Read<float>(tab + 0x6c);
-            g_game_words[static_cast<std::size_t>(i)] = PaneIn(ctx, PartLayout(table, name), "T_Text_00");
+            const std::uint64_t part = PartLayout(table, name);
+            g_game_words[static_cast<std::size_t>(i)] = PaneIn(ctx, part, "T_Text_00");
+            g_game_name_panes[static_cast<std::size_t>(i)] = PaneIn(ctx, part, "N_MenuChangeTextIn_00");
         }
     }
     g_minus_ok = g_game_tabs[2] != 0;
@@ -1664,7 +1672,11 @@ void LookStrip(void* ctx, bool calls, const Facts& f, std::uint64_t gen) {
     // (F6 and F1, and co-op's tabs in Longshot's F1 menu: whether this pack has our - tabs, known at any opening of the
     // pause menu (the strip is the + and the - menu's), not only after an F6 or F1 run: our tabs' parts are in the
     // strip's layout or not. Only when the game's own tabs were found: a failed lookup says nothing)
-    if (g_game_tabs[2] != 0) g_players_no_tabs = !g_minus_ok;
+    if (g_game_tabs[2] != 0) {
+        g_players_no_tabs = !g_minus_ok;
+        // (a strip without them where the mods' order says they are there: the Characters page is held, never a lock)
+        if (CoopRando::Rando* r = CoopModsRuntime::Rando(); !g_minus_ok && r != nullptr) r->StripWithoutOurs();
+    }
     // (pause_menu.add_tab: ours i at the fourth tab's place plus (i + 1) steps, in the root's frame)
     // (once per pane: a strip opened again on the same layout has ours where FollowMinus last put them)
     static std::uint64_t framed = 0;
@@ -1775,6 +1787,45 @@ bool SnailCodeInGame() {
         return yes;
     }();
     return built;
+}
+
+// fix-ootrr-menu-3: the game's own tabs keep their names. The names are shown by the strip's "text in" fade; an OOTRR seed
+// whose - menu sequence loads the strip anew at each opening had tabs with no names (ours, whose alpha we set, had
+// theirs). A name still not shown once the fade is over is shown, on both menus, again when it drops while the strip
+// stays open. Once per opening the log has each name's alphas and drawn width as the fade left them. g_mutex.
+void ShowGameNames(void* ctx, const Facts& f) {
+    const int state = Read<std::uint8_t>(f.screen + kScreenState);
+    if (state != 2) {
+        g_names_open_ms = 0;
+        return;
+    }
+    const std::uint64_t now = NowMs();
+    if (g_names_open_ms == 0) g_names_open_ms = now;
+    const std::uint64_t open = now - g_names_open_ms;
+    if (open <= kNameFadeMs) return;
+    std::string said;
+    int shown = 0;
+    for (std::size_t i = 0; i < g_game_name_panes.size(); ++i) {
+        const std::uint64_t pane = g_game_name_panes[i];
+        if (pane == 0) continue;
+        const float own = Read<float>(pane + 0x74), text = Read<float>(pane + kTextAlpha);
+        if (!g_names_logged) {
+            char one[64];
+            std::snprintf(one, sizeof one, " %zu: %.2f %.2f %.0f", i, own, text,
+                          g_game_words[i] != 0 ? Read<float>(g_game_words[i] + kPaneTextWidth) : -1.0f);
+            said += one;
+        }
+        if (!NameStuck(state, open, own, text)) continue;
+        if (own < 1.0f) CallAlpha(ctx, pane, 1.0f);
+        if (text < 1.0f) CallAlpha(ctx, pane + kTextAlphaBlock, 1.0f);
+        ++shown;
+    }
+    if (!g_names_logged) {
+        LOG_INFO(Core, "coop: pause tab: the game's tab names after their fade (alpha, fade, width):{}; {} not shown by the "
+                       "game, shown by co-op",
+                 said.empty() ? " none found" : said, shown);
+        g_names_logged = true;
+    }
 }
 
 // The - strip as one row (R1, 2026-11-21: ours placed after Map ran past the strip's right end, Mods not seen, and the
@@ -3659,6 +3710,7 @@ void OnScreen(void* ctx, std::uint64_t screen) noexcept {
             if (f.kind == Kind::kStrip && calls) {   // (the - menu's tabs of ours: set, kept after Map, their sound)
                 if (d.set_minus) ApplyMinus(ctx, f, d);
                 FollowMinus(ctx);
+                ShowGameNames(ctx, f);
                 // (its own page: shown, rows, cursor; native: from CoopMenu_00's own update)
                 if (!g_minus_native) minus_words = ApplyMinusPage(ctx, gen);
                 else MinusNativeWatch(NowMs());
@@ -4611,9 +4663,9 @@ bool KeysTaken() noexcept {
     }
 }
 
-void ToTitle() noexcept {
+void ToTitle(const char* why) noexcept {
     if (!g_drive.Ask(CoopGameClock::NowMs())) return;
-    LOG_INFO(Core, "coop: pause tab: back to the title: a join with a file loaded (the host's save is loaded there)");
+    LOG_INFO(Core, "coop: pause tab: back to the title: {}", why);
 }
 
 bool GoingToTitle() noexcept {

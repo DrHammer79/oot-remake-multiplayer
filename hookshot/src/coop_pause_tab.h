@@ -44,9 +44,12 @@ inline constexpr const char* kGaveUpSays =
     "The connection was lost and could not be made again. Co-op stopped: choose Join again to retry.";
 inline constexpr const char* kLinkLostHeader = "Connection lost";
 // fix-left-guest-save-words-0153: the last line of every "co-op stopped" note while the game plays on in the co-op
-// folder (CoopSave::PlaysCoopSave), and once in the chat: the title does not offer that folder, the next join empties it.
+// folder (CoopSave::PlaysCoopSave), and once in the chat: the title does not offer that folder (the next join
+// keeps a copy of it for that game's host, never for the own Load list: CoopSave's KeepGroupLocked).
 inline constexpr const char* kStillInCoopSave =
-    "You are still in your friend's save. For your own saves go to the title screen: what you play here is not kept.";
+    "You are still in your friend's save. For your own saves go to the title screen: what you play here is not in them.";
+// guest-leave-to-title-0153: the note and the chat line of a guest's own Leave, which walks to the title by itself.
+inline constexpr const char* kLeftToTitle = "Co-op stopped. Back to the title screen and your own saves.";
 
 
 // The game's screens, by their class's vtable (offsets in main, build e0f3ccfaf50065ae; docs/game-ui.md).
@@ -106,6 +109,12 @@ inline constexpr std::uint64_t kPaneOwnY = 0x70, kPaneScreenX = 0x4c, kPaneScree
 // strip's "text in" animation fades, from 0 to 1 in about 250 ms as the strip opens (seen in a run, 2026-11-19, on the
 // fourth tab's N_MenuChangeTextIn_00). kPaneAlpha takes it as its pane.
 inline constexpr std::uint64_t kTextAlphaBlock = 0xb0, kTextAlpha = 0xb0 + 0x74;
+// fix-ootrr-menu-3: how long after the strip is open (state 2) its names may still be fading in; a name of the game's
+// below full alpha later than this was never faded in and is shown by us (NameStuck).
+inline constexpr std::uint64_t kNameFadeMs = 600;
+// Whether a game tab's name must be shown by us: the strip open for `open_ms` and one of its two alphas (its own, its
+// "text in" fade's) still below 1. An alpha that cannot be read (not finite, below 0 or above 1) is left alone.
+bool NameStuck(int strip_state, std::uint64_t open_ms, float own, float text);
 inline constexpr float kFollowMost = 200.0f;   // the most our tab is moved from its own place to follow the fourth
 // (pane): the pane's place marked changed (bit 0x40 of its first word) and its matrices made again, as the game's own
 // place setter (main+0x20a3e0: (pane, x, y, z)) ends for a part after storing x and y at +0x6c; nothing for a pane whose
@@ -1369,7 +1378,8 @@ std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4]) noexcept;
 // does not count), not counting the time an event in our game held it with the pause menu shut (the menu cannot open
 // then; the player's buttons reach the game meanwhile, so a talk can end). Any thread.
 inline constexpr std::uint64_t kToTitleMs = 25000;
-void ToTitle() noexcept;
+// `why`: the log line's words.
+void ToTitle(const char* why = "a join with a file loaded (the host's save is loaded there)") noexcept;
 bool GoingToTitle() noexcept;
 // The drive's phase: 0 none, 1 to System's Title Screen, 2 Title Screen pressed (the question comes), 3 answered. While
 // a map change is underway (CoopSceneFlow::Underway) the drive holds, as for an event (rows 860 890). Any thread.

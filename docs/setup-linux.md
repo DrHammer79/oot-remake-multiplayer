@@ -60,6 +60,34 @@ turns that off; a kit you took back to an older version stays on it). Each start
 one start file, `start-squadala.sh`: the update moves your menu entry and Steam entry over to it (if Steam was open,
 restart it once).
 
+## NixOS
+
+**Not yet tried on a real NixOS PC**: our checks run it on Ubuntu with Nix, without the game or a graphics card. Please
+say how it went on the [Squadala! Discord](https://discord.gg/GwtRKAqng5).
+
+The repository has a Nix flake that starts the kit inside a common Linux environment (the loader, the libraries and the
+programs the kit's scripts and downloads expect). It does not replace the kit: it downloads and builds nothing of
+Squadala or the game itself, and nothing of your game goes into `/nix/store`.
+
+1. Do step 1 of [Steps](#steps): unzip the Linux zip to a folder of your own.
+2. In that folder, instead of `bash start-squadala.sh`:
+
+   ```
+   nix --extra-experimental-features "nix-command flakes" run github:daurosk/oot-remake-multiplayer
+   ```
+
+   With flakes switched on in your system, `nix run github:daurosk/oot-remake-multiplayer` is enough. Options go after
+   `--`: `nix run github:daurosk/oot-remake-multiplayer -- --logs`.
+3. The rest is as on this page. Where it says `bash <file>`, run it inside the environment:
+   `nix run github:daurosk/oot-remake-multiplayer#squadala-env -- bash Tools/revert.sh`.
+
+- Local co-op: `nix run github:daurosk/oot-remake-multiplayer#local-coop`.
+- From another folder: set `SQUADALA_KIT` to the kit's folder.
+- The menu entries start through the flake too (a kit from 0.15.2 on; an older kit's entries start without it).
+- No graphics driver found, or an error that names `GLIBC_`: your system may be newer than the flake's own nixpkgs. Add
+  `--override-input nixpkgs nixpkgs` after `run`: it then uses your system's.
+- To have a `squadala-env` command that stays: add the flake's `packages.x86_64-linux.squadala-env` to your system.
+
 ## With your Longshot 4
 
 Every Linux kit from 0.15.0 on is a Longshot 4 kit (it has `scripts/squadala-builders.json`): it puts Squadala beside
