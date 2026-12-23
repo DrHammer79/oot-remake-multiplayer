@@ -1403,7 +1403,8 @@ games.
 **Fix.** A copy never deletes such a child of a boss (`BossHoldsForGood`, from the holder table, so every boss's). It
 is put to sleep with the game's own call (main+0x99230, reason 0: the reason her holder's wake clears) each time the
 copy's AI wakes it (`Sync::Sleeps`). Made the boss's owner, we leave it to our AI and share it as ours. One that its
-owner's game says died is still deleted. With co-op idle nothing is asked. Log: `no owner's word: put to sleep`.
+owner's game says died is still deleted. Only a child found in its maker's holder slot counts; one refused by another
+rule (a boss's minion with no slot read) is deleted as before. With co-op idle nothing is asked. Log: `no owner's word: put to sleep`.
 **Server.** A part whose own game cannot keep it went to its root's owner even when that game did not have the part;
 the hand-over was dropped and asked again on every tick (`nobody fit: the root's owner`). Now none is asked then.
 
