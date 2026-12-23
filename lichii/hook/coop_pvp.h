@@ -211,7 +211,7 @@ std::string Hearts(std::int32_t quarters);
 // taken it in time, by writing the life. It is taken once Link's life is at `expect` or below.
 struct PendingGive {
     std::int32_t take = 0;
-    std::int32_t expect = 0;  // the life after it
+    std::int32_t expect = 0;  // the life after it, not stopped at 0 (LifeAfter does that), so adding and taking stay exact
     std::uint64_t asked_ms = 0;
     bool replayed = false;
     bool write = true;  // false (phase 4 path B): never the life write, only the game's own hit
@@ -289,9 +289,11 @@ enum class GiveStep : std::uint8_t {
     withdraw,  // refused and never written: the replay still waiting goes, so it cannot land after the frames
     write,     // the life is written
 };
+// The life the hurt leaves: `expect`, never below 0.
+std::int32_t LifeAfter(const PendingGive& give);
 GiveStep StepOf(const PendingGive& give, std::int32_t life, std::uint64_t now_ms, std::uint64_t wait_ms);
 // The hurt at `index` was refused and goes (GiveStep::withdraw): the ones asked after it no longer count it, or the
 // written fallback of a player's hit would take the dropped one too.
-void DropRefused(std::vector<PendingGive>& gives, std::size_t index, std::int32_t life);
+void DropRefused(std::vector<PendingGive>& gives, std::size_t index);
 
 } // namespace CoopPvp
