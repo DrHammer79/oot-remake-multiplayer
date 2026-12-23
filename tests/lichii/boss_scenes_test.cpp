@@ -292,15 +292,15 @@ TEST_CASE("boss scenes: the settings a boss's own logic asks start its intro and
     Director a, b;
     Actions out = a.Tick(At(kInRoom, 1, true), Took("InsideTheDekuTree_BossAppear"), 1'000'000);
     REQUIRE(out.send.size() == 1);
-    CHECK(out.send[0].kind == proto::BossSceneKind::intro_start);
-    REQUIRE_FALSE(out.log.empty());
-    CHECK(out.log.back() == "Dm_Deku_BossIn: our game started it: the others in the area play it too (asked as "
-                            "InsideTheDekuTree_BossAppear)");
+    // gohma-start-2: her own start with no shut-in before it: the fight is on, told as an end with no start.
+    CHECK(out.send[0].kind == proto::BossSceneKind::intro_end);
+    CHECK(a.phase(kGohma) == Phase::fight);
     proto::BossScene start = out.send[0];
     start.player_number = 1;
     b.Receive(start);
-    // The joiner plays the intro's own flow (the movie), not the setting that would run the fight's start again.
-    CHECK(b.Tick(At(kBeforeDoor, 2), {}, 1'100'000).play == std::optional<std::string>("Dm_Deku_BossIn"));
+    // The joiner knows of the fight and plays no shut-in movie; her start comes to it by the owner's mark.
+    CHECK_FALSE(b.Tick(At(kBeforeDoor, 2), {}, 1'100'000).play);
+    CHECK(b.phase(kGohma) == Phase::fight);
 
     out = a.Tick(At(kInRoom, 1, true), Took("InsideTheDekuTree_BossDie"), 100'000'000);
     REQUIRE(out.send.size() == 1);
@@ -3067,6 +3067,46 @@ TEST_CASE("gohma-start-2: after a fight everybody left, her start within the sam
     const Actions out = d.Tick(Room(1), Took(kOwnAppear.c_str()), 20'000'000);
     CHECK_FALSE(out.skip);
     CHECK_FALSE(Has(out, "played here"));
+}
+
+TEST_CASE("gohma-start-2: a wipe with the retry inside her room: her own start sends nobody the shut-in movie") {
+    Director a, b;
+    ShutIn(a, Room(1));
+    ShutIn(b, Room(2));
+    a.Tick(Room(1), Took(kOwnAppear.c_str()), 3'000'000);
+    Local runs = Room(1);
+    runs.event = true;
+    a.Tick(runs, {}, 3'100'000);
+    a.Tick(Room(1), {}, 9'000'000);
+    // Both die: the load after a Game Over takes each Link out of the fight, in both games.
+    for (const std::uint8_t self : {std::uint8_t{1}, std::uint8_t{2}}) {
+        Director& d = self == 1 ? a : b;
+        d.Receive(proto::BossRoom{static_cast<std::uint8_t>(3 - self), kDeku, kGohma, proto::BossState::left});
+        Local dead = Room(self);
+        dead.link_dead = true;
+        d.Tick(dead, {}, 20'000'000);
+        Local load;
+        load.self = self;
+        d.Tick(load, {}, 21'000'000);
+        REQUIRE(d.phase(kGohma) == Phase::none);
+    }
+    // Back inside, no shut-in: the owner's game asks her start at once.
+    Local again = Room(1), other = Room(2);
+    again.loads = other.loads = 1;
+    b.Tick(other, {}, 30'000'000);
+    const Actions out = a.Tick(again, Took(kOwnAppear.c_str()), 30'000'000);
+    CHECK_FALSE(out.skip);
+    CHECK(a.phase(kGohma) == Phase::fight);
+    REQUIRE(out.send.size() == 1);
+    proto::BossScene on = out.send[0];
+    on.player_number = 1;
+    b.Receive(on);
+    CHECK_FALSE(b.Tick(other, {}, 30'100'000).play);
+    CHECK(b.phase(kGohma) == Phase::fight);
+    // The other game's own start, by the owner's mark: played, and it asks nobody for the movie either.
+    const Actions theirs = b.Tick(other, Took(kOwnAppear.c_str()), 30'500'000);
+    CHECK_FALSE(theirs.skip);
+    CHECK(theirs.send.empty());
 }
 
 TEST_CASE("gohma-start-2: an ask kept says why it waits, once per reason") {

@@ -1091,6 +1091,20 @@ void Director::Take(const proto::Message& m, const Local& local, std::uint64_t n
             f.at = now_us;
             out.log.push_back(std::string(kBosses[s->boss].intro) + ": player " + std::to_string(s->player_number) +
                               " is past it: ours comes when our game has the stage before");
+        } else if (f.phase == Phase::none && parent < 0 && !AskedSetting(s->boss, "Appear").empty()) {
+            // gohma-start-2: her own start began a fight with no shut-in intro (Ours): the fight is on, no movie to
+            // play. Her start itself reaches the games in her room by the ask book (the owner's mark).
+            f.phase = Phase::fight;
+            f.starter = s->player_number;
+            f.scene = s->scene;
+            f.starter_at = at;
+            f.at = now_us;
+            if (s->player_number < 32) in_[s->boss] |= 1u << s->player_number;
+            if (!Here(s->boss, local) && !std::exchange(f.chatted, true)) {
+                out.chat.push_back({f.starter, "entered the boss room of " + std::string(kBosses[s->boss].name)});
+            }
+            out.log.push_back(std::string(kBosses[s->boss].intro) + ": player " + std::to_string(s->player_number) +
+                              "'s fight is on with no intro: nothing to play here");
         }
         break;
     case proto::BossSceneKind::outro_start:
@@ -1497,6 +1511,19 @@ void Director::Ours(const Request& r, const Local& local, std::uint64_t now_us, 
             AskStages(b, local, out);  // (back within the minute: the boss is made again all the same)
         }
         return;
+    }
+    if (playing_->own_start && (f.phase == Phase::none || f.phase == Phase::done)) {
+        // gohma-start-2: a row with no fight (all had left: a wipe's Try Again put us back inside, with no shut-in intro
+        // first): her fight begins here. The others are told that it is on (an end with no start), never an intro start:
+        // that would make them play the shut-in movie, and her real start would wait for it.
+        f = Fight{};
+        f.phase = Phase::fight;
+        f.starter = local.self;
+        f.scene = local.scene.value_or(std::string());
+        f.starter_at = local.position;
+        f.at = now_us;
+        ForgetStages(b);
+        Say(out, b, proto::BossSceneKind::intro_end, local);
     }
     if (playing_->own_start && (f.phase == Phase::intro || f.phase == Phase::fight)) {
         // gohma-start-2: after the shut-in intro, whoever owns her: the others hear of it by the ask book
