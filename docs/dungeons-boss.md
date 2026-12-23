@@ -899,6 +899,12 @@ each shot of one element taken in (main+0x2f49b20), and +0x304 is the element. T
 element 9. `coop/host/mirror_shield.hpp` (`charge_of`) reads it, never writes it. A step up, or the other element, is one
 shot caught (`CoopBossGroup::ShieldWatch`).
 
+**Which shield guarded** (from the beam's and the bullet's own AI): their hit step asks for guard sub type 5 first, the
+Mirror Shield (charge or reflect, never a guard break), then 6, the Hylian Shield (the beam shoots `GuardBreakBullet`
+when `KotakeKoume_Beam_HylianShieldBreakTime` runs out, 30 frames by default, or when that guard ends). So a guard break
+after a block means the game took the guard for a Hylian one. Seen in game: a Mirror Shield put on in the menu reflects,
+also on Hard with a friend joined. Not yet seen: the joined player's own block and charge.
+
 ## Mirror Shield state: the manager reads the shield of the player who reflected (fix-twinrova-0140, 0.14.0)
 
 Phase 1 of Twinrova moves on when her battle manager (Enemy_KotakeKoumeBattleManager) sees the Mirror Shield of the
