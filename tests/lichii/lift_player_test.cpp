@@ -5096,3 +5096,30 @@ TEST_CASE("lift player: a character carrier's arms first, then the bind (fix-car
     CHECK(src.find("(slot.third_carried != 0 && slot.third_arming)") != std::string::npos);
     CHECK(src.find("th::CarrierArmsFirst(OwnSkeleton(slot.actor_name) ||") != std::string::npos);
 }
+
+TEST_CASE("lift player: our own map change waits: held our Link is let go and the carrier told, no new lift") {
+    const proto::LiftAsk ask{1, 2};
+    const Vec3 close_by{10.5f, 0.0f, 10.0f};
+    Victim v;
+    Local l = Here();
+    v.LetGo();  // no lift: nothing kept for the next one
+    REQUIRE(v.Ask(ask, l, close_by, 0).refusal == proto::LiftRefusal::none);
+    CHECK_FALSE(v.Frame(l, kFrame).freed);
+    v.LetGo();
+    const auto s = v.Frame(l, 2 * kFrame);
+    REQUIRE(s.freed);
+    CHECK(s.freed->refusal == proto::LiftRefusal::freed);
+    CHECK(s.let_go);
+    CHECK_FALSE(s.input_off);
+    CHECK_FALSE(v.Carried());
+    l.leaving = true;
+    CHECK(v.Ask(ask, l, close_by, 3 * kFrame).refusal == proto::LiftRefusal::event);
+    l.leaving = false;
+    CHECK(v.Ask(ask, l, close_by, 4 * kFrame).refusal == proto::LiftRefusal::none);
+    // Thrown: the flight goes on to its own landing.
+    v.Place(proto::LiftPlace{1, 2, proto::LiftPhase::flying, {10.5f, 1.0f, 10.0f}, 0, Vec3{1.0f, 0.0f, 0.0f}, {}},
+            5 * kFrame);
+    REQUIRE(v.Thrown());
+    v.LetGo();
+    CHECK(v.Frame(l, 6 * kFrame).flying);
+}

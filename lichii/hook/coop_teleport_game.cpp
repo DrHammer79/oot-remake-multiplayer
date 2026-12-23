@@ -102,6 +102,7 @@ bool ComeBackPlaceByEnv() {
 }
 
 std::atomic<bool> g_come_back_on{ComeBackByEnv()};
+std::atomic<bool> g_leaving{false};        // Leaving: Frame writes it
 std::atomic<bool> g_map_underway{false};   // MapUnderway: Frame writes it (LoadUnderway)
 
 bool SwimFallByEnv() {
@@ -252,6 +253,7 @@ struct Answered {
 };
 
 struct Glue {
+    HandsGate hands;  // Frame only: Local::in_hands
     bool on = OnByEnv();
     bool by_event = EventByEnv();
     // by_event: the scene and start point of the trip's last ask, for the event's arguments.
@@ -513,7 +515,7 @@ void ComeBackFrame(Core::System& system, std::uint64_t main_base, const Local& l
     const bool down = CoopDbno::Shown().has_value();
     // (rca-trial-start-warp-0144: and our Link's actor: the place outlives him after the load, Local::link)
     const bool free = main_base != 0 && local.scene && local.position && local.link && !local.loading_banc &&
-                      !local.event && !local.menu && !LoadReserved(local) && !down &&
+                      !local.event && !local.menu && !local.in_hands && !LoadReserved(local) && !down &&
                       g.trip.phase() == Trip::Phase::idle;
     const auto wall_ms = [] {
         return static_cast<std::int64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -893,6 +895,10 @@ bool MapUnderway() {
     return g_map_underway.load(std::memory_order_acquire);
 }
 
+bool Leaving() {
+    return g_leaving.load(std::memory_order_acquire);
+}
+
 bool MenuInFront() {
     return GameMenuUp();
 }
@@ -1051,6 +1057,9 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<co
         local.world_held = CoopRogue::PartyHeld();
         local.link = reading->link_actor;   // rca-trial-start-warp-0144: the place outlives Link (issue #341)
     }
+    // warp-held-softlock: held, being lifted (asked yes) or thrown, or holding another player.
+    local.in_hands = g.hands.Tick(CoopLiftPlayerGame::Carried() || CoopLiftPlayerGame::OurInputOff() ||
+                                      CoopLiftPlayerGame::Lifting(), now);
     g.grounded.Add(local, now);
     bool load_runs = local.loading_banc;
     if (main_base != 0 && !reading) {  // (a load has no reading)
@@ -1235,6 +1244,13 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<co
                      : local.event         ? "an event runs"
                      : local.menu          ? "a game menu is in front"
                                            : "a scene load is reserved");
+        } else if (local.in_hands) {
+            // warp-held-softlock: through MapAsk, which has the hands let go first and then asks.
+            std::lock_guard lock(g.mutex);
+            g.map_ask.Want(*local.scene, *start, false, game_now);
+            respawn_moved = true;
+            LOG_INFO(Core, "coop: teleport: respawn at the entrance {} of {}{}: held until our Link is out of the hands",
+                     *start, *local.scene, boss);
         } else {
             Trip::Actions entrance;
             entrance.scene = *local.scene;
@@ -1495,6 +1511,13 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<co
     const bool ours = g.map_ask.phase() == MapAsk::Phase::asked || g.starter.active() || g.watch.active() ||
                       g.trip.phase() == Trip::Phase::travelling || g.trip.phase() == Trip::Phase::settling;
     g_map_underway.store(g.load_underway.Tick(ours, local, now), std::memory_order_release);
+    // warp-held-softlock: the lift frame after this one ends our lift (the game's own drop); asked again every frame
+    // until the hands are empty. HandsGate then waits for our Link to land.
+    const bool travelling = g.trip.phase() == Trip::Phase::travelling;
+    g_leaving.store(g.map_ask.active() || travelling, std::memory_order_release);
+    if (LetGoWanted(local, g.map_ask.phase() == MapAsk::Phase::held, travelling)) {
+        CoopLiftPlayerGame::LetGo();
+    }
 }
 
 void SetMenuProbe(std::function<bool()> probe) {
