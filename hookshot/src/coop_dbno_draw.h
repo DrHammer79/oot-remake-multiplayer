@@ -16,7 +16,8 @@
 namespace CoopDbnoDraw {
 
 // Who and what, without the numbers: "You are down", "Saria is reviving you", "Hold B to revive Saria",
-// "Reviving Saria", "Watching Saria  A: next player".
+// "Reviving Saria", "Watching Saria  A: next player". Spectating with a `why`: that and what brings us back,
+// "You gave up: back when no enemy is near" (only "You gave up" with nobody to watch: we are up again at once).
 std::string Caption(const CoopDbno::View& view);
 
 // The revive's progress as a share: "50%" (0 to 100, rounded down), "" before it starts.
@@ -36,10 +37,14 @@ std::string BannerLine(const CoopDbno::View& view, std::size_t width);
 // Whether the game's banner is held for `view` now (`now_ms` any steady clock). Downed and reviving: always (short:
 // the bleed-out clock). Spectating can last minutes, and notices wait while the banner is held, so it is held only
 // for kSpectateHoldMs after spectating starts or the watched player (or their out of sight) changes; then let go.
+// First, for kWhyHoldMs, why we watch and what brings us back (View::why), whoever is picked with A meanwhile: Step
+// takes `why` out of the view once that time is over, and the watched player's line has its own time after it. A boss
+// fight that begins to hold us later is said the same way. Up again: nothing of it is left.
+inline constexpr std::uint64_t kWhyHoldMs = 4000;
 inline constexpr std::uint64_t kSpectateHoldMs = 4000;
 class BannerHold {
 public:
-    bool Want(const CoopDbno::View& view, std::uint64_t now_ms);
+    bool Step(CoopDbno::View& view, std::uint64_t now_ms);
     void Reset() { spectating_ = false; }
 
 private:
@@ -47,6 +52,9 @@ private:
     std::string name_;
     bool elsewhere_ = false;
     std::uint64_t since_ms_ = 0;
+    CoopDbno::Why why_ = CoopDbno::Why::none;     // being said now
+    std::uint64_t why_since_ms_ = 0;
+    CoopDbno::Back back_ = CoopDbno::Back::quiet;
 };
 
 // owner5c symptom 7: the banner's text is set at most every kBannerTextMs (the pace of the downed game's DBNO_STATE,
