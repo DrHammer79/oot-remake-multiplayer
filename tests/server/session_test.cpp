@@ -7974,6 +7974,33 @@ TEST_CASE("mods: each player's list is passed on and given to joiners, and share
   CHECK(messages_to<ModSettings>(h, 5).empty());
 }
 
+// design-trial-six-merge-0153: the Trial of Courage features' own mod id beside "coop": no mod of that id is in any
+// MOD_LIST, and the server needs none.
+TEST_CASE("mod data: coop.trial is relayed, kept for a joiner beside coop's 8 keys, and cleared") {
+  Harness h;
+  h.join(1, "Link");
+  h.join(2, "Zelda");
+  for (int i = 0; i < 8; ++i) {
+    h.now += kSecond;
+    h.receive(1, ModData{0, "coop", "key" + std::to_string(i), {1}}, kChannelSession);
+  }
+  h.clear();
+  h.now += kSecond;
+  const std::vector<std::uint8_t> tally(64, 7);
+  h.receive(1, ModData{0, "coop.trial", "tally", tally}, kChannelSession);
+  CHECK(only_message_to<ModData>(h, 2) == ModData{1, "coop.trial", "tally", tally});
+  CHECK(h.session.stats().mod_data_refused == 0);
+  h.clear();
+  h.join(3, "Saria");
+  const auto told = messages_to<ModData>(h, 3);
+  CHECK(told.size() == 9);
+  CHECK(std::find(told.begin(), told.end(), ModData{1, "coop.trial", "tally", tally}) != told.end());
+  h.clear();
+  h.now += kSecond;
+  h.receive(1, ModData{0, "coop.trial", "tally", {}}, kChannelSession);
+  CHECK(only_message_to<ModData>(h, 2) == ModData{1, "coop.trial", "tally", {}});
+}
+
 // MOD_DATA (protocol 18, issue 250): each player's own values, kept by the server per player, mod and key.
 TEST_CASE("mod data: relayed with the sender's number, kept for joiners, cleared, forgotten when the player leaves") {
   Harness h;

@@ -119,6 +119,7 @@ std::vector<std::string> TextsFor(const CoopRogue::RunInfo& run, const std::vect
     if ((status.kind == K::choosing || status.kind == K::joining) && !status.names.empty()) {
         t.back() = ChoosingLine(status.names);
     }
+    if (status.kind == K::shrine && !status.line.empty()) t.back() = Fit({status.line}, kLineWidth);
     if (status.kind == K::joining) {
         t.push_back(words.join);
         t.emplace_back();
