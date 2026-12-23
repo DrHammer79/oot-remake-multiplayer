@@ -396,6 +396,7 @@ public:
 
     struct Actions {
         std::vector<std::string> lines;      // chat notices
+        std::vector<std::string> notes;      // for the log only: the steps of a move the player did not type
         std::optional<std::string> scene;    // ask the game's scene change to it (free play or event)
         std::string start;                   // with scene: the start point there (never empty)
         std::optional<Vec> move;             // move our Link here (same scene)
@@ -417,8 +418,9 @@ public:
     // The command: refused (a line, nothing to send) or asked (`ask` set).
     // same_scene_only (design-unstuck-row-0143 phase 2, the fall loop's Beside): an answer from another scene ends the
     // trip with no scene change (nothing loads; the asker takes its own fallback).
+    // ours: the mod asked (Beside), not the player: "asking", "next to" are steps for the log (Actions::notes).
     Actions Start(std::uint8_t number, std::string name, const Local& local, std::uint64_t now_us,
-                  bool same_scene_only = false);
+                  bool same_scene_only = false, bool ours = false);
     // That player's answers. Answers from another player than ours are dropped.
     // their_age: the partner's age (their samples), for a scene of both ages.
     Actions Accepted(std::uint8_t number, const coop::protocol::JoinTarget& target, const Local& local,
@@ -451,6 +453,7 @@ private:
     std::uint64_t since_us_ = 0;  // travelling: since the first ask
     std::uint64_t asked_us_ = 0;  // travelling: the last ask
     bool map_event_ = false;      // the game's map change event carries the trip (else a talk or sign)
+    bool ours_ = false;           // this trip: asked by the mod (Start's ours), its steps go to Actions::notes
     bool same_only_ = false;      // this trip: an answer from another scene ends it (Start's same_scene_only)
     std::uint64_t event_us_ = 0;  // travelling: the last map change event asked
     int event_asks_ = 0;          // travelling: map change events asked in this trip

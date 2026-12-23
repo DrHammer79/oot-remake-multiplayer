@@ -1118,7 +1118,7 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<co
     std::optional<bool> respawn_moved;
     std::vector<Trip::Actions> all;
     if (want) {
-        all.push_back(g.trip.Start(want->first, want->second, local, now, want_beside && beside_same));
+        all.push_back(g.trip.Start(want->first, want->second, local, now, want_beside && beside_same, want_beside));
         g.beside_to = want_beside ? want->first : 0;
         if (g.beside_to != 0 && !all.back().ask) {
             respawn_moved = false;  // refused at once (an event of ours, a boss fight, not connected)
@@ -1380,6 +1380,9 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<co
     }
     std::lock_guard lock(g.mutex);
     for (auto& act : all) {
+        for (const auto& note : act.notes) {
+            LOG_INFO(Core, "coop: {}", note);
+        }
         for (auto& line : act.lines) {
             g.Line(std::move(line));
         }

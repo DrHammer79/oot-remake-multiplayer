@@ -616,6 +616,10 @@ constexpr Entry kzh_Hans[] = {
     {"reconnected as player {}", "已重新连上：玩家 {}"},
     {"{} joined", "{} 加入了"},
     {"{} left", "{} 离开了"},
+    {"{} is watching", "{} 正在观战"},
+    {"Back beside {}", "回到 {} 身边"},
+    {"You gave up: you watch {}", "你放弃了：你在看 {}"},
+    {"Nobody reached you in time: you watch {} (A: watch the next player)", "没人及时赶到：你在看 {}（A：看下一位玩家）"},
     {"that name is in use here or not allowed: you are still {}", "这个名字这里有人在用，或者不允许：你还叫 {}"},
     {"you are now called {}", "你现在叫 {}"},
     {"{} is now called {}", "{} 现在叫 {}"},
@@ -1921,6 +1925,10 @@ constexpr Entry kzh_Hant[] = {
     {"reconnected as player {}", "已重新連上：玩家 {}"},
     {"{} joined", "{} 加入了"},
     {"{} left", "{} 離開了"},
+    {"{} is watching", "{} 正在觀戰"},
+    {"Back beside {}", "回到 {} 身邊"},
+    {"You gave up: you watch {}", "你放棄了：你在看 {}"},
+    {"Nobody reached you in time: you watch {} (A: watch the next player)", "沒人及時趕到：你在看 {}（A：看下一位玩家）"},
     {"that name is in use here or not allowed: you are still {}", "這個名稱這裡有人在用，或者不允許：你還叫 {}"},
     {"you are now called {}", "你現在叫 {}"},
     {"{} is now called {}", "{} 現在叫 {}"},
@@ -3077,6 +3085,12 @@ constexpr Shape kShapes[] = {
     // After " left the boss room": longest end first.
     {"", " joined", "{} joined", false},
     {"", " left", "{} left", false},
+    // Down but not out's lines about watching and coming back (lichii/hook/coop_dbno.cpp TheirLine, OwnLine).
+    {"", " is watching", "{} is watching", false},
+    {"Back beside ", "", "Back beside {}", false},
+    {"You gave up: you watch ", "", "You gave up: you watch {}", false},
+    {"Nobody reached you in time: you watch ", " (A: watch the next player)",
+     "Nobody reached you in time: you watch {} (A: watch the next player)", false},
     // The chat's own notices with a number or a note (lichii/hook/coop_hook.cpp:
     // "joined as player 2", "server <refusal>"). They are counted lines, not
     // names, so they come after the name forms.

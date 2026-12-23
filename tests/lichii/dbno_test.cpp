@@ -1167,7 +1167,7 @@ TEST_CASE("dbno spectate: back up beside the one watched once no enemy is near, 
     CHECK(g.life == CoopDbno::kRespawnLife);
     CHECK(o.guard == Guard::shielded);  // the mercy after coming back
     CHECK(g.sent.back() == proto::DbnoStatus{});
-    CHECK(CoopDbno::OwnLine(Event::respawned, "Saria") == "No enemy is near: you are back beside Saria");
+    CHECK(CoopDbno::OwnLine(Event::respawned, "Saria") == "Back beside Saria");
 }
 
 TEST_CASE("dbno spectate: an enemy near anyone up in the watched one's scene holds the respawn") {
@@ -1455,7 +1455,7 @@ TEST_CASE("dbno spectate: the others' lines") {
     const proto::DbnoStatus down{2, State::downed, 100, 0, 0};
     const proto::DbnoStatus watching{2, State::spectating, 0, 0, 0};
     const proto::DbnoStatus up{2, State::up, 0, 0, 0};
-    CHECK(CoopDbno::TheirLine(down, watching, "Saria", "") == "Saria is watching: back once no enemy is near");
+    CHECK(CoopDbno::TheirLine(down, watching, "Saria", "") == "Saria is watching");
     CHECK(CoopDbno::TheirLine(watching, up, "Saria", "") == "Saria is up again");
     CHECK(CoopDbno::OwnLine(Event::bled_out, "Mido")->find("you watch Mido") != std::string::npos);
 }

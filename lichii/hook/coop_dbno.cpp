@@ -1049,12 +1049,12 @@ std::optional<std::string> OwnLine(Event event, std::string_view by_name) {
         return std::string(by_name.empty() ? "A teammate" : by_name) + " revived you";
     case Event::bled_out:
         return "Nobody reached you in time: you watch " + std::string(by_name.empty() ? "a teammate" : by_name) +
-               " and come back once no enemy is near (A: watch the next player)";
+               " (A: watch the next player)";   // (when we are back is the held line's: View::back)
     case Event::respawned:
         if (by_name.empty()) {
             return std::string("No teammate is near: you are back at the entrance");
         }
-        return "No enemy is near: you are back beside " + std::string(by_name);
+        return "Back beside " + std::string(by_name);
     case Event::wiped:
         return "Nobody is left standing";
     case Event::got_up:
@@ -1063,7 +1063,7 @@ std::optional<std::string> OwnLine(Event event, std::string_view by_name) {
         if (by_name.empty()) {
             return std::string("You gave up");
         }
-        return "You gave up: you watch " + std::string(by_name) + " and come back beside them once no enemy is near";
+        return "You gave up: you watch " + std::string(by_name);
     case Event::back:
         if (!by_name.empty()) {
             return "You are back: you go to " + std::string(by_name);  // row 330: not left at the last save
@@ -1103,7 +1103,8 @@ std::optional<std::string> TheirLine(const std::optional<proto::DbnoStatus>& bef
     case State::out:
         return who + " is out";
     case State::spectating:
-        return who + " is watching: back once no enemy is near";
+        // Not when they are back: no enemy near, the boss's fall or a run's next wave, and only their game knows which.
+        return who + " is watching";
     case State::up:
         if (was == State::downed && before->reviver != 0) {
             return std::string(reviver_name.empty() ? "P" + std::to_string(before->reviver)

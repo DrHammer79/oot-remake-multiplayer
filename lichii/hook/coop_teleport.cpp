@@ -527,8 +527,9 @@ bool Trip::LoadDue(const Local& local) const {
 }
 
 Trip::Actions Trip::Start(std::uint8_t number, std::string name, const Local& local, std::uint64_t now_us,
-                          bool same_scene_only) {
+                          bool same_scene_only, bool ours) {
     Actions a;
+    ours_ = ours;
     same_only_ = same_scene_only;
     if (ArrivalDue(local) || LoadDue(local)) {
         phase_ = Phase::idle;  // (the reservation stays the game's: Tick)
@@ -558,7 +559,7 @@ Trip::Actions Trip::Start(std::uint8_t number, std::string name, const Local& lo
     name_ = std::move(name);
     since_us_ = now_us;
     a.ask = number;
-    a.lines.push_back("teleport: asking " + name_ + " where they are");
+    (ours_ ? a.notes : a.lines).push_back("teleport: asking " + name_ + " where they are");
     return a;
 }
 
@@ -574,7 +575,7 @@ Trip::Actions Trip::Accepted(std::uint8_t number, const coop::protocol::JoinTarg
         phase_ = Phase::idle;
         if (same) {
             a.move = to;
-            a.lines.push_back("teleport: next to " + name_);
+            (ours_ ? a.notes : a.lines).push_back("teleport: next to " + name_);
         } else {
             a.move = at_;  // they left that scene meanwhile: where they were
             a.lines.push_back("teleport: " + name_ + " has gone on to " + target.scene +
@@ -623,7 +624,7 @@ Trip::Actions Trip::Accepted(std::uint8_t number, const coop::protocol::JoinTarg
     }
     if (same) {
         a.move = to;
-        a.lines.push_back("teleport: next to " + name_);
+        (ours_ ? a.notes : a.lines).push_back("teleport: next to " + name_);
         return a;
     }
     const auto start = NearestStart(target.scene, to);

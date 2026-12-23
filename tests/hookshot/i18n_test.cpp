@@ -14,6 +14,7 @@
 #include <string>
 #include <vector>
 
+#include "coop_dbno.h"
 #include "coop_i18n.h"
 #include "coop_list_pages.h"
 #include "coop_look_menu.h"
@@ -177,6 +178,35 @@ TEST_CASE("coop i18n: the chat's join and leave notices around a name") {
                               "then start Join.bat again and type it") ==
           "服务器：被拒绝：加入密码不对：向房主要密码，然后重新启动 Join.bat 输入");
     CHECK(CoopI18n::Tr(hans, "connection lost, reconnecting") == "连接断了，正在重连");
+}
+
+TEST_CASE("coop i18n: down but not out's watching and coming back, one banner page with a 16-letter name") {
+    using CoopDbno::Event;
+    using CoopDbno::State;
+    coop::protocol::DbnoStatus down, watching;
+    down.player_number = watching.player_number = 2;
+    down.state = State::downed;
+    watching.state = State::spectating;
+    const std::string name(16, 'W');
+    const auto theirs = CoopDbno::TheirLine(down, watching, name, "");
+    const auto back = CoopDbno::OwnLine(Event::respawned, name);
+    REQUIRE(theirs);
+    REQUIRE(back);
+    for (const char* code : {"en", "zh-Hans", "zh-Hant"}) {
+        for (const std::string& line : {*theirs, *back}) {
+            const std::string said = CoopI18n::Tr(ByCode(code), line);
+            CAPTURE(said);
+            CHECK((said == line) == (std::string_view(code) == "en"));
+            CHECK(said.find(name) != std::string::npos);
+            CHECK(CoopNativeUi::BannerPages(said, CoopNativeUi::kBannerWidth).size() == 1);
+        }
+    }
+    // When they come back is not ours to say: a boss fight, a run and free play each have their own rule.
+    for (const Event e : {Event::bled_out, Event::gave_up, Event::respawned}) {
+        const std::string line = *CoopDbno::OwnLine(e, "Saria");
+        CHECK(line.find("enemy") == std::string::npos);
+        CHECK(CoopI18n::Tr(ByCode("zh-Hans"), line) != line);
+    }
 }
 
 TEST_CASE("coop i18n: the most specific shape wins over a short end") {

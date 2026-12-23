@@ -196,6 +196,20 @@ TEST_CASE("teleport: the same scene moves Link at once") {
     CHECK_FALSE(a.scene);
     CHECK(Has(a.lines, "next to Saria"));
     CHECK(trip.phase() == Trip::Phase::idle);
+    {
+        // The mod's own move (back up beside a teammate): its steps are the log's, never the screen's.
+        Trip own;
+        auto o = own.Start(2, "Saria", here, 0, false, true);
+        REQUIRE(o.ask);
+        CHECK(o.lines.empty());
+        CHECK(Has(o.notes, "asking Saria"));
+        o = own.Accepted(2, Target("Kokiri", 5, 1, 6), here, kS);
+        REQUIRE(o.move);
+        CHECK(o.lines.empty());
+        CHECK(Has(o.notes, "next to Saria"));
+        // A typed /teleport after it speaks again.
+        CHECK(Has(own.Start(2, "Saria", here, 2 * kS).lines, "asking Saria"));
+    }
     // A late second answer does nothing.
     CHECK_FALSE(trip.Accepted(2, Target("Kokiri", 5, 1, 6), here, kS).move);
 }
