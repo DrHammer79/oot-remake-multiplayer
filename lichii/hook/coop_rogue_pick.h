@@ -293,4 +293,12 @@ private:
     std::uint64_t others_since_ = 0;
 };
 
+// fix-trial-age-pick-black-screen-0152: whether my game holds its world now. Never in a load, nor from an area load's
+// ask to its arrival's end (`load`: CoopTeleport::MapUnderway; Adult Link's, a trip): held there, the picture stays
+// black. The others go on holding theirs; mine is held again once I have arrived and somebody still chooses.
+inline bool HoldsWorld(PartyPause& party, bool playing, bool down, bool load, bool mine, bool others,
+                       std::uint64_t now_ms) {
+    return playing && !down && !load && party.Step(mine, others, now_ms);
+}
+
 }  // namespace CoopRoguePick

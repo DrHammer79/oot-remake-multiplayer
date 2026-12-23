@@ -834,6 +834,11 @@ struct Stats {
   std::uint64_t save_asks = 0;
   std::uint64_t save_parts = 0;
   std::uint64_t save_refused = 0;
+  // A guest's newer save (design-rehost-newer-save-0153): SAVE_OFFERs and the host's answers passed on, and the parts
+  // of the saves it took. Refused ones (a third offer, no take, too late) count in save_refused.
+  std::uint64_t save_offers = 0;
+  std::uint64_t save_offer_answers = 0;
+  std::uint64_t save_offer_parts = 0;
   std::uint64_t origins_sent = 0;  // FLAG_ORIGIN: who asked, to the others (chat notices)
   std::uint64_t flag_refused = 0;     // FLAG_STATE or FLAG_SNAPSHOT not from the host
   std::uint64_t snapshot_parts = 0;   // host snapshot parts merged in (not relayed)
@@ -1230,6 +1235,17 @@ class Session {
     std::uint8_t bans_sent_flags = 0;
     // A kept ban found it after it joined (its proven Steam way): taken out at the next tick (run_auto_kicks).
     bool ban_out = false;
+    // design-rehost-newer-save-0153: the saves it offered the host (SAVE_OFFER, kMaxSaveOffers), and for each what the
+    // host's Take lets it send (on_offered_part): that save's parts, in order, until `open_until`.
+    struct SaveOffered {
+      std::uint32_t id = 0;
+      std::uint32_t size = 0;
+      std::uint32_t crc = 0;
+      std::uint8_t takes = 0;         // the host's takes so far (kMaxSaveTakes)
+      std::uint64_t open_until = 0;   // 0: nothing may be sent
+      std::uint16_t next = 0;         // the part that comes next
+    };
+    std::vector<SaveOffered> save_offers;
     // While awaiting_proof or held: the HELLO to admit; the nonce it was sent.
     std::optional<protocol::Hello> pending_hello;
     // While held: its knock (JOIN_KNOCK) and since when it waits.
@@ -1660,6 +1676,12 @@ class Session {
   // breaks, the kills-late dead list, ...). Called once per FLAG_RESET.
   void on_host_reset(const std::vector<protocol::FlagEntry>& flags, std::uint32_t load, std::uint64_t now_us);
   void on_save(ConnectionId id, Connection& c, protocol::Message& message, std::uint64_t now_us);
+  // A guest's newer save (design-rehost-newer-save-0153): what one connection may offer, and send once it is taken.
+  static constexpr std::size_t kMaxSaveOffers = 2;
+  static constexpr std::uint8_t kMaxSaveTakes = 2;   // (the second: the first did not arrive whole)
+  static constexpr std::uint64_t kSaveTakeWindowUs = 60'000'000;
+  void on_save_offer(ConnectionId id, Connection& c, protocol::Message& message, std::uint64_t now_us);
+  Connection::SaveOffered* offered_part(Connection& c, const protocol::SavePart& part, std::uint64_t now_us);
   // Keeps an entry in the table; false when it is new and the table is full.
   bool keep_flag(const protocol::FlagEntry& e);
   void send_snapshot(ConnectionId to);
@@ -2007,6 +2029,9 @@ class Session {
   // Row 306: a game whose own Link holds this non-boss object (object_presence::grabbed_here on it: a carried Cucco
   // or child Ruto) while its owner's does not. None while its owner holds it too.
   std::optional<ConnectionId> carry_owner(const Object& o, ConnectionId owner) const;
+  // fix-trial-props-host-reload-0152: the player a Trial run's chest or pot belongs to: the host, whose run it is (a
+  // new host takes the run over with it). None: no such prop, or no host is in.
+  std::optional<ConnectionId> prop_keeper(const Object& o) const;
   bool unfit_fight_owner(const Connection& c, std::uint64_t now_us) const;
   // A boss's owner in a cutscene of its own for fight_owner_cutscene_us while the boss plays none of its own, is in
   // no attack, holds no Link of that game and has held one move that long (its AI stands in that event).

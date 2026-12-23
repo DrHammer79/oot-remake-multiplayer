@@ -175,6 +175,8 @@ private:
     std::vector<Broken> heard_{};    // a guest: new ones, for the next step
     bool heard_any_ = false;         // a value was heard: what comes after it is news
     bool adopt_ = false;
+    std::optional<unsigned> loads_{};          // Props::Loads as last seen
+    std::uint64_t loaded_ms_ = 0;    // our game loaded the arena again (0: not in this run)
     std::uint64_t place_ms_ = 0;
     unsigned shuffle_ = 0;           // other places after one that was no good
     unsigned by_me_ = 0;

@@ -366,6 +366,64 @@ TEST_CASE("rogue prop: a pot we delete beside our Link is nobody's break, a brok
     CHECK(gone[0].by == 1);
 }
 
+TEST_CASE("rogue prop: our arena loads again: ours are forgotten, nobody broke them, and can be made anew") {
+    Game g;
+    g.walk.session = true;
+    g.walk.self = 1;
+    g.walk.run.on = true;
+    g.props.SetVersions({2});
+    g.Step();
+    const auto chest = g.props.Make(Kind::chest, Mode::shared, rp::kChestBig, {0, 0, 10});
+    const auto pot = g.props.Make(Kind::pot, Mode::shared, rp::kPot, {0, 0, 0});
+    const auto torch = g.props.Make(Kind::torch, Mode::local, rp::kTorch, {12, 0, 0});
+    REQUIRE((chest != 0 && pot != 0 && torch != 0));
+    g.Run(3);
+    REQUIRE(g.shared.size() == 2);
+    g.props.TakeEvents();
+    const std::uint64_t address = g.props.Find(pot)->address;
+    // The same scene again: the actors are gone, and another one stands at the pot's old address, far down.
+    for (const auto k : {chest, pot, torch}) g.Remove(g.props.Find(k)->address);
+    g.actors[address] = "Enemy_Tektite_Red";
+    g.places[address] = {0, -112.0f, 0};
+    g.walk.gone = {rg::Gone{Kind::pot, std::string(rp::kPot), 9, 1, {0, 0, 0}, 1, true, address}};
+    g.walk.loaded = true;
+    g.Step();
+    g.walk.loaded = false;
+    g.walk.gone.clear();
+    for (const auto k : {chest, pot, torch}) CHECK_FALSE(g.props.Find(k));
+    g.Run(3);
+    CHECK(g.props.TakeEvents().empty());
+    CHECK(g.props.TakeGone().empty());
+    CHECK(g.Said("fell out") == 0);
+    CHECK(g.Said("3 of ours went with it") == 1);
+    CHECK(g.actors.contains(address));  // (the enemy there is not deleted for it)
+    CHECK(g.props.Make(Kind::chest, Mode::shared, rp::kChestBig, {0, 0, 10}) != 0);
+    g.Run(3);
+    CHECK(g.shared.size() == 3);
+    // A moment without our Link and no load: what still stands stays ours.
+    g.walk.loaded = true;
+    g.Step();
+    CHECK(g.ActorOf(rp::kChestBig) != 0);
+    CHECK(g.Said("went with it") == 1);
+}
+
+TEST_CASE("rogue prop: a load in the arena's probe: the probe goes on and every actor is known") {
+    Game g;
+    g.walk.run.on = true;
+    g.walk.run.in_arena = true;
+    g.walk.run.run_id = 7;
+    g.Run(2);
+    for (const auto& [key, a] : std::map(g.made)) g.Remove(a);
+    g.made.clear();
+    g.walk.loaded = true;
+    g.Step();
+    g.walk.loaded = false;
+    g.Run(60);
+    for (const auto actor : {rp::kTorch, rp::kChestSmall, rp::kChestBig, rp::kPot}) {
+        CHECK(g.props.Works(actor) == std::optional<bool>(true));
+    }
+}
+
 TEST_CASE("rogue prop: whose hit or throw a pot took, by the game's records, never by who stood near") {
     Game g;
     g.walk.session = true;

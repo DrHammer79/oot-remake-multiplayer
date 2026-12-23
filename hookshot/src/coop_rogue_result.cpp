@@ -28,15 +28,15 @@ std::vector<std::string> Panes() {
 
 namespace {
 
-// The name cut (at a whole character) until "<name>: <rest>" fits.
+// The name cut (at a whole character) until "<name><rest>" fits.
 std::string PlayerLine(const std::string& name, const std::string& rest) {
     std::string n = nui::Clean(name, 64);
-    while (!n.empty() && nui::Width(n + ": " + rest) > kLineWidth) {
+    while (!n.empty() && nui::Width(n + rest) > kLineWidth) {
         n.pop_back();
         while (!n.empty() && (static_cast<unsigned char>(n.back()) & 0xc0) == 0x80) n.pop_back();   // (UTF-8 tail)
         if (!n.empty() && static_cast<unsigned char>(n.back()) >= 0xc0) n.pop_back();             // (its lead)
     }
-    return n + ": " + rest;
+    return n + rest;
 }
 
 }  // namespace
@@ -53,16 +53,22 @@ std::string ActionLine(const Words& words, const Action& action) {
     return action.role == Role::orphan || nui::Width(line) > kLineWidth ? own : line;
 }
 
+std::string ShrineTail(unsigned filled, const std::string& one, const std::string& many) {
+    return filled == 0 ? std::string() : ", " + std::to_string(filled) + " " + (filled == 1 ? one : many);
+}
+
 std::vector<std::string> TextsFor(const CoopRogue::RunInfo& run, const std::vector<Player>& players,
                                   const Words& words, const Action& action, const std::string& feats) {
     std::vector<std::string> t;
     t.push_back(words.wave + " " + std::to_string(run.wave) + "   " + words.time + " " +
                 CoopRogueHud::Clock(run.elapsed_ms) + "   " + words.defeated + " " + std::to_string(run.kills) + "   " +
                 words.level + " " + std::to_string(std::max<int>(run.party_level, 1)));
+    if (nui::Width(t[0] + words.shrines) <= kLineWidth) t[0] += words.shrines;
     const std::size_t n = players.size(), lines = kPlayers;
     const std::size_t shown = n > lines ? lines - 1 : n;
     for (std::size_t i = 0; i < shown; ++i) {
-        t.push_back(PlayerLine(players[i].name, std::to_string(std::max(players[i].picks, 0)) + " " + words.picks));
+        t.push_back(PlayerLine(players[i].name, (players[i].kit.empty() ? "" : " (" + players[i].kit + ")") + ": " +
+                                                    std::to_string(std::max(players[i].picks, 0)) + " " + words.picks));
     }
     if (n > shown) t.push_back("+" + std::to_string(n - shown) + " " + words.more);
     while (t.size() < lines + 1) t.emplace_back();

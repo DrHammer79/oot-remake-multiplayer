@@ -159,6 +159,9 @@ void Pots::OnValue(std::span<const std::uint8_t> body) {
 std::vector<std::string> Pots::Step(rg::Props& props, const Frame& f) {
     std::vector<std::string> lines;
     props.Use(Kind::pot);
+    const unsigned loads = props.Loads();
+    if (loads_ && *loads_ != loads) loaded_ms_ = f.now_ms;
+    loads_ = loads;
     const auto shared = props.Standing();
     std::vector<rg::Shared> standing;
     std::copy_if(shared.begin(), shared.end(), std::back_inserter(standing),
@@ -229,7 +232,12 @@ void Pots::Own(rg::Props& props, const std::vector<rg::Shared>& standing, const 
     for (std::size_t i = 0; i < slots_.size(); ++i) {
         Slot& s = slots_[i];
         if (s.is == Is::left) {
-            if (f.now_ms - s.left_ms >= kWordMs) Settle(i, 0, false, false, f, lines);
+            if (f.now_ms - s.left_ms < kWordMs) continue;
+            if (loaded_ms_ != 0 && s.left_ms <= loaded_ms_ + kWordMs) {
+                s = Slot{.is = Is::wanted, .remakes = s.remakes};   // (it went with the load: nobody broke it)
+            } else {
+                Settle(i, 0, false, false, f, lines);
+            }
         } else if (s.key != 0 && !props.Find(s.key)) {
             s = Slot{.is = Is::wanted, .remakes = s.remakes};   // (the arena was loaded again: nobody broke it)
         } else if (s.is == Is::stands && s.key == 0 &&

@@ -602,6 +602,29 @@ TEST_CASE("session: a long hold of the network lock is kept with its caller's li
   CHECK_FALSE(a.session.take_slow_hold().has_value());
 }
 
+TEST_CASE("session: a slow handler of a message is kept with the message's type, nothing of what is in it") {
+  EnetLife enet;
+  coop::server::EnetServer server(any_port());
+  REQUIRE(server.start());
+  std::vector<Peer*> peers;
+  std::atomic<bool> slow_one{true};
+  SessionSettings as;
+  as.on_event = [&](const net::Event& e, net::Client&) {
+    if (e.kind != net::EventKind::message || !std::holds_alternative<proto::PlayerJoined>(e.message)) return;
+    if (slow_one.exchange(false)) std::this_thread::sleep_for(std::chrono::milliseconds(Session::kSlowHoldMs + 50));
+  };
+  Peer a(server.port(), "Link", as);
+  join(server, peers, a);
+  (void)a.session.take_slow_hold();
+  slow_one = true;
+  Peer b(server.port(), "Zelda", SessionSettings{});
+  join(server, peers, b);
+  REQUIRE(pump(server, peers, [&] { return !slow_one.load(); }));
+  const auto slow = a.session.take_slow_hold();
+  REQUIRE(slow.has_value());
+  CHECK(slow->where == "service: the handlers of event 5 (PLAYER_JOINED)");
+}
+
 // ---- design-progress-loss-0152 phase 3: a count change is added once, over drops and host changes ----
 
 namespace {
@@ -699,6 +722,17 @@ struct CountGame {
       std::this_thread::sleep_for(std::chrono::milliseconds(1));
     } while (p.last.connected && std::chrono::steady_clock::now() < end);
     REQUIRE_FALSE(p.last.connected);
+  }
+  // Only `player`'s game and the server run until it is in again.
+  bool back(int player) {
+    CountPeer& p = *peers[static_cast<std::size_t>(player)];
+    const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(6);
+    while (std::chrono::steady_clock::now() < end) {
+      server.service(1);
+      p.step();
+      if (p.up()) return true;
+    }
+    return false;
   }
   bool settled(int total) {
     const bool there = until([&] {
@@ -974,9 +1008,16 @@ TEST_CASE("session counts: a rejoined finder keeps its key while the host's answ
   g.until([] { return false; }, 100);
   g.find(1);
   g.cut(1);
+  // The host's game stood still in that cut, so on a busy PC it has lost the server too, and a guest that was back first
+  // got the host seat: a host is owed nothing. So the host loses it here every time, and is back before the guest.
+  g.cut(0);
+  REQUIRE(g.back(0));
   REQUIRE(g.until([&] { return guest.up() && g.peers[0]->up(); }));
+  REQUIRE(g.peers[0]->last.hosting);
+  REQUIRE_FALSE(guest.last.hosting);
   // Was 2 here: the join snapshot took the key back until the host's load was over.
   CHECK_FALSE(g.until([&] { return g.keys(1) != 3; }, 400));
+  REQUIRE(g.peers[0]->last.hosting);
   CHECK(guest.client.counts_owed() == 1);
   g.peers[0]->no_link = false;
   CHECK(g.settled(3));

@@ -11,6 +11,8 @@
 //   state     Light: a torch burns while asked, by the game's own ignite and extinguish (coop_torch_flame.h). Its
 //             Burning plug is only an output of that fire, so nothing is written to it.
 //   leaving   Delete: the game's delete request. The run's end deletes all of ours; another scene forgets them.
+//             A load of the same scene (an age pick, a death) takes them too (Walk::loaded): no event says so, Find
+//             just does not know them any more, and a session's server takes the host's from every game.
 //   standing  Standing: every shared prop in this game whoever made it, so a new owner finds the ones handed to it.
 //   the probe at each run's arrival in the arena one of each actor is made out of view and deleted: "rogue: prop probe
 //             <name> <scene> ok|refused". A refused one is off in that arena (Works), with one notice when a feature
@@ -82,6 +84,7 @@ struct Walk {
     std::uint64_t now_ms = 0;
     bool session = false;
     std::uint8_t self = 0;    // our player number (solo: 0)
+    bool loaded = false;      // our game was without its Link since the last walk: a load, maybe of the same scene
     bool held = false;        // a pause holds the world
     bool event = false;       // our Link is in an event
     CoopRogueDirector::RunView run{};
@@ -168,6 +171,8 @@ public:
     bool Light(std::uint64_t key, bool on);
     std::optional<Prop> Find(std::uint64_t key) const;
     std::vector<Shared> Standing() const;
+    // How often our game loaded the arena again: what stood in it went with that, on no list of ours or not.
+    unsigned Loads() const;
     // Our own pickups on the floor or being made (address 0): the shared drops leave them alone.
     std::vector<Prop> LocalPickups() const;
     // Where props stand or are being made: Places::Free and ::Snap over it, and the spawner's enemies keep off it.
@@ -258,6 +263,7 @@ private:
     void ProofStep(const Walk& walk, const std::vector<Event>& events, Out& out);
     void WatchChests(const Walk& walk, Out& out);
     void WatchBreaks(const Walk& walk, Out& out);
+    void AfterLoad(const Walk& walk, Out& out);
 
     mutable std::mutex mutex_;
     CoopRogueProp::List list_;
@@ -274,6 +280,7 @@ private:
     std::map<std::string, bool, std::less<>> works_;  // in this arena
     std::set<Kind> used_;
     std::uint64_t now_ms_ = 0;
+    unsigned loads_ = 0;
     bool session_ = false;
     bool run_on_ = false;
     bool owner_ = true;

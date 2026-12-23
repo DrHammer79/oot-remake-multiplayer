@@ -16,6 +16,7 @@
 #include "coop/protocol/difficulty.hpp"
 #include "coop_room_list.h"
 #include "coop_text_fit.h"
+#include "row_fit.h"
 
 using namespace CoopLobbyTab;
 using coop::protocol::LobbyActionKind;
@@ -1458,6 +1459,31 @@ void RowsFit(const View& v, const char* where) {
     CHECK(v.rows.size() <= 8);   // (7 rows, a list's page row)
 }
 }  // namespace
+
+TEST_CASE("lobby tab: no row of any page is cut, with the longest names") {
+    for (const bool host : {true, false}) {
+        Lobby l = Game(host);
+        for (auto& p : l.players) p.name = "Sixteen-letters" + std::to_string(p.number);
+        Tab t;
+        t.Show();
+        t.Set(l);
+        const View first = t.view();
+        RowFit::NothingCut(first, "Lobby");
+        for (const auto& r : first.rows) {
+            if (r.kind == RowKind::kNote || r.kind == RowKind::kHeading) continue;
+            if (r.name.rfind("Players", 0) != 0 && r.name.rfind("Chat", 0) != 0) continue;
+            Tab in;
+            in.Show();
+            in.Set(l);
+            Open(in, r.name.c_str());
+            RowFit::NothingCut(in.view(), r.name);
+            if (r.name.rfind("Players", 0) == 0) {
+                Choose(in, l.players.back().name.c_str());
+                RowFit::NothingCut(in.view(), "a player");
+            }
+        }
+    }
+}
 
 TEST_CASE("lobby tab: every note and heading of the ban, unban and turned-away pages fits its row, in every language") {
     CHECK(kNoteRowLetters == CoopPauseTab::kListLineChars);

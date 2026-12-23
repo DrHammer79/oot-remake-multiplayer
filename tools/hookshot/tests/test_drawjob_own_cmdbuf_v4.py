@@ -85,7 +85,7 @@ class PatchText(unittest.TestCase):
         self.text = patch_text()
 
     def test_base_and_only_the_host_file(self):
-        self.assertIn("Base: Longshot v4.2.0 (2843429fd) + patches-v4 0001-0058.", self.text)
+        self.assertIn("Base: Longshot v4.3.0 (19d540587) + patches-v4 0001-0058.", self.text)
         self.assertEqual(re.findall(r"^diff --git a/(\S+)", self.text, re.M), ["host/nvn_native.c"])
 
     def test_table_holds_the_24_end_calls_sorted(self):
@@ -147,16 +147,18 @@ static void *pool_head[POOL_MAX + 1];
 static uint64_t pool_bytes[POOL_MAX + 1];
 static int pool_off(void) { return 0; }
 static unsigned pool_class(size_t n) { unsigned c = POOL_MIN; while (c <= POOL_MAX && ((size_t)1 << c) < n) c++; return c; }
-static void *puts_[16]; static int nputs;
+static void *puts_[16]; static unsigned put_cls[16]; static int nputs;
 static void cmd_release(struct nvn_cmd_s *o);
 static void *reenter;   /* (another thread's release of the same object, run inside this one's put: the old race) */
 static void pool_put(void *b, unsigned cls) {
-    (void)cls;
-    if (b) puts_[nputs++ % 16] = b;
+    if (b) put_cls[nputs % 16] = cls, puts_[nputs++ % 16] = b;
     if (reenter) { void *o = reenter; reenter = NULL; cmd_release(o); }
 }
 /* the command buffer table */
 typedef struct { uint64_t owner; uint8_t *seg, *cur, *end; uint64_t *progs; } cmd_rec;   /* (progs: Longshot 4.2.0's program list, none here) */
+#define SEG_PFX 32   /* (Longshot 4.3.0: a segment's block starts SEG_PFX before seg, room for a recording copy's prefix) */
+static uint8_t *seg_block(const cmd_rec *r) { return r->seg - SEG_PFX; }
+static size_t seg_cap(const cmd_rec *r) { return (size_t)(r->end - seg_block(r)); }
 #define PSEEN 1
 static void rec_progs_let_go(cmd_rec *r) { (void)r; }
 static cmd_rec recs[8];
@@ -178,22 +180,26 @@ static int saw(const char *words) { for (int i = 0; i < nlines && i < 64; i++) i
 static void call(const cmdbuf_proc *p, Ctx *c, uint64_t x0, uint64_t lr) { c->x[0] = x0; c->x[30] = lr; calls = 0; got_x0 = ~0ull; now_ns += 20000000000ll; cmdbuf_null_guard(c, (void *)p); }
 int main(void) {
     /* 1. two releases of one object: one put, one free slot */
-    nvn_cmd a = {0}; uint8_t seg[64];
-    recs[1].owner = h2g(&a), recs[1].seg = seg, recs[1].end = seg + 64, a.slot = 1;
+    nvn_cmd a = {0}; uint8_t seg[64];   /* (the block; the recording starts SEG_PFX into it) */
+    recs[1].owner = h2g(&a), recs[1].seg = seg + SEG_PFX, recs[1].end = seg + 64, a.slot = 1, seg_bytes = 64, seg_count = 1;
     cmd_release(&a); cmd_release(&a);
-    CHECK(nputs == 1 && puts_[0] == seg); CHECK(ncmd_free == 1 && cmd_free[0] == 1); CHECK(a.slot == 0 && recs[1].owner == 0);
+    CHECK(nputs == 1 && puts_[0] == seg && put_cls[0] == 6 && seg_bytes == 0 && seg_count == 0);   /* (the block, by its whole size) */
+    CHECK(ncmd_free == 1 && cmd_free[0] == 1); CHECK(a.slot == 0 && recs[1].owner == 0);
     /* Finalize + Initialize (the slot taken again by another object meanwhile): the stale number puts nothing */
     nvn_cmd b = {0}; uint8_t seg2[64];
-    recs[1].owner = h2g(&b), recs[1].seg = seg2, recs[1].end = seg2 + 64, b.slot = 1;
+    recs[1].owner = h2g(&b), recs[1].seg = seg2 + SEG_PFX, recs[1].end = seg2 + 64, b.slot = 1;
     a.slot = 1; cmd_release(&a);
-    CHECK(nputs == 1 && a.slot == 0 && recs[1].owner == h2g(&b) && recs[1].seg == seg2);
+    CHECK(nputs == 1 && a.slot == 0 && recs[1].owner == h2g(&b) && recs[1].seg == seg2 + SEG_PFX);
     cmd_release(&b); CHECK(nputs == 2 && puts_[1] == seg2);
     /* the race: a second release of the same object while the first is between its owner check and its clear
        (modelled by running it inside the first one's put; on the old order both put the segment) */
     nvn_cmd r2 = {0}; uint8_t seg3[64];
-    recs[2].owner = h2g(&r2), recs[2].seg = seg3, recs[2].end = seg3 + 64, r2.slot = 2;
+    recs[2].owner = h2g(&r2), recs[2].seg = seg3 + SEG_PFX, recs[2].end = seg3 + 64, r2.slot = 2;
     reenter = &r2; cmd_release(&r2);
     CHECK(nputs == 3 && puts_[2] == seg3 && ncmd_free == 3);
+    /* (4.3.0) its block handed over as the recording's handle: the record goes, no block is put */
+    nvn_cmd r3 = {0}; recs[3].owner = h2g(&r3), r3.slot = 3;
+    cmd_release(&r3); CHECK(nputs == 3 && r3.slot == 0 && recs[3].owner == 0 && ncmd_free == 4);
     /* 2. pool_get: a good link followed, a bad one dropped */
     unsigned cls; void **x = malloc(64), **y = malloc(64);
     x[0] = y, y[0] = NULL; pool_head[6] = x, pool_bytes[6] = 128;

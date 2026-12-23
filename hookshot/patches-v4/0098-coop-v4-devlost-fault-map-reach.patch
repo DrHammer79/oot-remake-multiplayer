@@ -1,6 +1,6 @@
 coop: v4 fault map reaches back minutes and says what lies around an address in no known range
 
-Base: Longshot v4.2.0 (2843429fd) + patches-v4 0001-0097. Apply with: git apply hookshot/patches-v4/0098-coop-v4-devlost-fault-map-reach.patch
+Base: Longshot v4.3.0 (19d540587) + patches-v4 0001-0097. Apply with: git apply hookshot/patches-v4/0098-coop-v4-devlost-fault-map-reach.patch
 
 Rows 2147 and 2262 (a Radeon Pro W5700 on AMD's Windows driver): 'device lost', 'read invalid', 'in no known range' twice. That
 says little: at 58 unbinds a second 0086's ring of 256 reached back 4 s, and a 32 MB block given back 8 to 25 s before the loss
@@ -234,10 +234,10 @@ index 238f264be..0d7ce061c 100644
  }
  
 diff --git a/gpu/vk/vk_draw.cpp b/gpu/vk/vk_draw.cpp
-index 4c060ab9c..5e3bbe0a6 100644
+index 319ea1266..5e19edeb5 100644
 --- a/gpu/vk/vk_draw.cpp
 +++ b/gpu/vk/vk_draw.cpp
-@@ -996,6 +996,7 @@ VkBufferUsageFlags seg_arena_usage() {
+@@ -1002,6 +1002,7 @@ VkBufferUsageFlags seg_arena_usage() {
  }
  /// One more arena buffer of `bytes` at the end of r's (false: not made, nothing changed)
  bool seg_arena_add(RecordingRes& r, uint64_t bytes) {
@@ -245,7 +245,7 @@ index 4c060ab9c..5e3bbe0a6 100644
      RecordingRes::Arena a{VK_NULL_HANDLE, nullptr, bytes, 0};
      if (!create_device_buffer(bytes, seg_arena_usage(), a.buffer, a.alloc, true) || !a.buffer) {
          if (a.buffer || a.alloc) destroy_buffer(a.buffer, a.alloc);
-@@ -8860,13 +8861,13 @@ void device_fault_report() {
+@@ -8960,13 +8961,13 @@ void device_fault_report() {
      // (Squadala, rows 1716 1618 1542: with RX_VK_FAULT_MAP=1, what each address lay in: fault_map.h. The table is read with
      // try_lock: the thread that lost the device may be inside a bind)
      if (fault_map::on.load(std::memory_order_relaxed)) {
@@ -264,7 +264,7 @@ index 4c060ab9c..5e3bbe0a6 100644
          for (const auto& a : addrs) {
              if (a.addressType == VK_DEVICE_FAULT_ADDRESS_TYPE_NONE_EXT) continue;
              char s[512];
-@@ -12915,6 +12916,7 @@ uint64_t mesh_args_address = 0;   // (its device address: a task program reads i
+@@ -13657,6 +13658,7 @@ uint64_t mesh_args_address = 0;   // (its device address: a task program reads i
  // first of draws that have none
  bool mesh_args_ready() {
      static const bool ok = [] {
@@ -272,7 +272,7 @@ index 4c060ab9c..5e3bbe0a6 100644
          void* mapped = nullptr;
          if (!create_buffer((uint64_t)kMeshArgs * 16,
                             VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT, true,
-@@ -13007,6 +13009,7 @@ MeshCensus& mesh_census() {
+@@ -13749,6 +13751,7 @@ MeshCensus& mesh_census() {
  }
  bool mesh_census_ready() {
      static const bool ok = [] {
@@ -280,7 +280,7 @@ index 4c060ab9c..5e3bbe0a6 100644
          MeshCensus& c = mesh_census();
          const uint64_t bytes = (uint64_t)kCensusRows * Shader::Backend::SPIRV::MESH_CENSUS_ROW_WORDS * 4;
          void* mapped = nullptr;
-@@ -13483,6 +13486,7 @@ bool fallback_buffers_of(const Program& p, FallbackBuffers*& out) {
+@@ -14225,6 +14228,7 @@ bool fallback_buffers_of(const Program& p, FallbackBuffers*& out) {
          // left out, which is how every other impossible fallback case already reads
          // (and 4096 bytes past them: RX_VK_FALLBACK_OVERLAP's slices are each a header and the fixed area >> shift, which the
          // area, never under MESH_FALLBACK_RECORD_WORDS (mesh_area.h kFirstWords), holds but for their headers; fallback_overlap.h)
@@ -288,7 +288,7 @@ index 4c060ab9c..5e3bbe0a6 100644
          if (!create_buffer(bytes + 4096, usage | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT, false, f.records, f.records_mem, &mapped, false, 16))
              return grown ? grown_failed("its records") : false;
          f.records_address = fallback_buffer_address(f.records);
-@@ -13499,6 +13503,7 @@ bool fallback_buffers_of(const Program& p, FallbackBuffers*& out) {
+@@ -14241,6 +14245,7 @@ bool fallback_buffers_of(const Program& p, FallbackBuffers*& out) {
      }
      if (payload) {
          // (TRANSFER_SRC: the meshlets left out are copied out of it, fallback_dropped)
@@ -296,7 +296,7 @@ index 4c060ab9c..5e3bbe0a6 100644
          if (!create_buffer(payload, usage | VK_BUFFER_USAGE_TRANSFER_SRC_BIT, false, f.payload, f.payload_mem, &mapped)) {
              drop_records();
              return grown ? grown_failed("its payload") : false;
-@@ -13541,6 +13546,7 @@ bool fallback_slot_buffers_of(const Program& p, FallbackBuffers*& out, uint32_t
+@@ -14283,6 +14288,7 @@ bool fallback_slot_buffers_of(const Program& p, FallbackBuffers*& out, uint32_t
      f.records_bytes = first->records_bytes, f.area_words = first->area_words;
      f.warp_counters_cleared = first->warp_counters_cleared;
      if (need) {
@@ -304,7 +304,7 @@ index 4c060ab9c..5e3bbe0a6 100644
          void* mapped = nullptr;
          if (!create_buffer(need, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT |
                                       VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
-@@ -13599,6 +13605,7 @@ bool batch_records_of(int j, uint64_t bytes, BatchRecords& out) {
+@@ -14341,6 +14347,7 @@ bool batch_records_of(int j, uint64_t bytes, BatchRecords& out) {
      for (; seen < j; seen++) {
          uint64_t used = 0, allowed = 0;
          if (!vram_usage(&used, &allowed) || !mesh_area::affordable(bytes, used, allowed)) return false;
@@ -313,10 +313,10 @@ index 4c060ab9c..5e3bbe0a6 100644
          void* mapped = nullptr;
          const VkBufferUsageFlags usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT |
 diff --git a/gpu/vk/vk_main.cpp b/gpu/vk/vk_main.cpp
-index b3827b8bc..227d94263 100644
+index 2e56f1725..6054e3964 100644
 --- a/gpu/vk/vk_main.cpp
 +++ b/gpu/vk/vk_main.cpp
-@@ -397,7 +397,7 @@ VKAPI_ATTR VkBool32 VKAPI_CALL fault_map_message(VkDebugUtilsMessageSeverityFlag
+@@ -443,7 +443,7 @@ VKAPI_ATTR VkBool32 VKAPI_CALL fault_map_message(VkDebugUtilsMessageSeverityFlag
          const char* what = (b->flags & VK_DEVICE_ADDRESS_BINDING_INTERNAL_OBJECT_BIT_EXT) ? "driver object"
                             : data->objectCount && data->pObjects ? fault_map_object(data->pObjects[0].objectType) : "object";
          if (b->bindingType == VK_DEVICE_ADDRESS_BINDING_TYPE_BIND_EXT)
@@ -325,7 +325,7 @@ index b3827b8bc..227d94263 100644
          else
              fault_map::table().unbind(b->baseAddress, b->size, what, fault_map::tag(),
                                        fault_map::recording.load(std::memory_order_relaxed), fault_map::now_ms());
-@@ -421,6 +421,7 @@ void fault_map_start(bool device_ext, VkBool32 feature) {
+@@ -467,6 +467,7 @@ void fault_map_start(bool device_ext, VkBool32 feature) {
                           VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT | VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT;
      ci.messageType = VK_DEBUG_UTILS_MESSAGE_TYPE_DEVICE_ADDRESS_BINDING_BIT_EXT;   // (the address-binding messages alone)
      ci.pfnUserCallback = fault_map_message;
@@ -333,7 +333,7 @@ index b3827b8bc..227d94263 100644
      VkDebugUtilsMessengerEXT messenger = VK_NULL_HANDLE;   // (lives as long as the process, as the instance)
      const VkResult r = create ? create(dev.instance, &ci, nullptr, &messenger) : VK_ERROR_EXTENSION_NOT_PRESENT;
      if (r != VK_SUCCESS) {
-@@ -429,7 +430,7 @@ void fault_map_start(bool device_ext, VkBool32 feature) {
+@@ -475,7 +476,7 @@ void fault_map_start(bool device_ext, VkBool32 feature) {
      }
      fault_map::on.store(true, std::memory_order_relaxed);
      logf("vk: fault map: on (the GPU address ranges bound and the last %u unbound, named at a device fault; RX_VK_FAULT_MAP)",

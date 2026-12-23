@@ -24,35 +24,36 @@ ALWAYS = ("crash",)
 # on the unpatched pin too, or one that fails by the runner's timing. fix-ci-longshot-crates-tests-0144; re-check each at
 # a new PIN-v4 (drop the entry once upstream fixed it).
 SKIP = {
-    "modtool": [
-        ("testing_game::tests::a_system_mod_inspects_the_mods_beside_it_and_its_controls_are_listed",
-         "stale upstream at the pin: Longshot 5d1c896db raised script::limits::MOD_FRAME_FAULT_NS from 8 to 50 ms and "
-         "left this test's budgetUsed at 0.25 (2 ms of 8; 0.04 of 50); no patch touches game/crates/script or "
-         "services/inspect.rs"),
-        # (Longshot v4.2.0: the fps-counter case fails on the unpatched pin too, Build 50438888507 on stock v4.2.0)
-        ("testing_game::tests::the_fps_counter_passes_its_tests_2",
-         "stale upstream at the pin: v4.2.0's fps-counter 'Off by default' finds the renderer asked to measure on the "
-         "fake game unpatched too; no patch touches game/mods/fps-counter or the testing game's renderer"),
+    "game-core": [
+        ("particles::ids::tests::a_set_past_the_ones_the_make_takes_is_not_answered",
+         "upstream runs each test in a process of its own (cargo-nextest); in cargo test's one process it finds state "
+         "another test left. Fails so on the unpatched v4.3.0 too (6 runs of 6, one thread as well), passes alone; no patch touches particles/"),
+        ("particles::tests::a_full_pool_or_system_region_refuses_a_name",
+         "upstream runs each test in a process of its own (cargo-nextest); in cargo test's one process it finds state "
+         "another test left. Fails so on the unpatched v4.3.0 too (6 runs of 6, one thread as well), passes alone; no patch touches particles.rs"),
+        ("prompts::tests::the_engine_callbacks_find_the_font_and_rewrite_the_texts",
+         "upstream runs each test in a process of its own (cargo-nextest); in cargo test's one process it finds state "
+         "another test left. Fails so on the unpatched v4.3.0 too (6 runs of 6, one thread as well), passes alone; no patch touches prompts"),
     ],
     "longshot-game": [
         ("run_set::tests::a_benchmark_preset_fixes_the_graphics_tab",
-         "the job's build has no glslang 16.6.0, so v4.2.0's api leaves system/crt out of the table (its warning) and "
-         "the preset has no crt_filter row; fails on the unpatched pin too (Build 50438888507)"),
+         "the job's build has no glslang 16.6.0, so Longshot's api leaves system/crt out of the table (its warning) and "
+         "the preset has no crt_filter row; fails on the unpatched v4.3.0 too (v4.2.0: Build 50438888507)"),
     ],
     "api": [
         ("settings::service::tests::the_aspect_ratio_and_the_output_resolution_move_each_other_from_the_menu",
-         "upstream test race at the pin (fails on the unpatched v4.2.0 too, ('1920x1080', '1') for ('1440x1080', '3'), "
-         "Build 50438888507): it reads host_sys::settings_link's process-wide fake capabilities that other api tests "
+         "upstream test race at the pin (fails on the unpatched v4.3.0 too, ('1920x1080', '1') for ('1440x1080', '3'), "
+         "as on v4.2.0 in Build 50438888507): it reads host_sys::settings_link's process-wide fake capabilities that other api tests "
          "set and clear in parallel; alone and in a --test-threads=1 run of the whole lib it passes "
          "(fix-ci-crates-aspect-ratio-v4-tree-0144). Left out, not FLAKY: two FLAKY tests of one crate red in one run "
          "stay red"),
     ],
 }
-# Upstream examples whose own tests fail on the unpatched pin (v4.2.0, Build 50438888507: expressions has 6 cases with no
-# slots, no Roll, no half speed; statues his head not tilted). The shard test of every example (every_example_passes_its_tests_N)
-# takes the folders that have a test/ folder, so while cargo runs these two are left out by moving their test/ aside
-# (restored after, no upstream file changed); the other examples of their shard run. Re-check at a new PIN-v4.
-BROKEN_EXAMPLES = ("expressions", "statues")
+# Upstream examples whose own tests fail on the unpatched pin. The shard test of every example
+# (every_example_passes_its_tests_N) takes the folders that have a test/ folder, so while cargo runs these are left out by
+# moving their test/ aside (restored after, no upstream file changed); the other examples of their shard run. None on
+# v4.3.0: v4.2.0's two (expressions, statues) pass there, with and without our patches. Re-check at a new PIN-v4.
+BROKEN_EXAMPLES = ()
 EXAMPLES_DIR = os.path.join("docs", "modding", "examples")
 ASIDE = "test.ci-skipped"
 

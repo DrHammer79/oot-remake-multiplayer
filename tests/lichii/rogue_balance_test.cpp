@@ -616,3 +616,35 @@ TEST_CASE("rogue balance (W2): Big Bloom alone at most 45 %, Bomb Bloom with bot
     CHECK(bloom / (others + bloom) <= 0.45);
     CHECK((bloom + echo_dps) / (others + bloom + echo_dps) <= 0.55);
 }
+
+// design-trial-hero-kits-0153: a kit's bonus on top of its own weapon's rows.
+TEST_CASE("rogue balance (kits): Bomb Bloom with the Bombs kit's bonus and Big Bloom, the sword with its kit's") {
+    const int top = ra::kMaxLevel;
+    const auto i = static_cast<std::size_t>(top - 1);
+    const SheetRow& bomb = *Sheet("bomb_bloom");
+    const ra::Row& powder = *ra::Find("bloom_powder");
+    const ra::Row& kit = *ra::Find("kit_bombs");
+    double others = SwordDps(top);
+    for (const SheetRow& r : kSheet) {
+        if (r.id != "bomb_bloom") others += RowDps(r, top, kLiveCap, top, top, 0);
+    }
+    const double timer_s = bomb.cooldown_ms[i] / 1000.0 * Haste(top);
+    const double targets = std::min(static_cast<double>(kLiveCap), static_cast<double>(bomb.targets));
+    const auto share = [&](int big) {
+        std::int32_t hit = CoopRogueEffects::Scaled(BaseHit("bomb_bloom"), bomb.pct[i]);
+        if (big > 0) hit = CoopRogueEffects::Scaled(hit, ra::At(powder, powder.on_hit.pct, big));
+        hit = CoopRogueEffects::Scaled(CoopRogueEffects::Scaled(hit, ra::At(kit, kit.on_hit.pct, top)), MightPct(top));
+        const double dps = hit * static_cast<double>(bomb.count[i]) * targets / timer_s;
+        return dps / (others + dps);
+    };
+    MESSAGE("Bombs kit L5: Bomb Bloom L5 share ", share(0), ", with Big Bloom ", share(2));
+    CHECK(share(0) <= 0.45);
+    CHECK(share(2) <= 0.55);   // (the most a kit's own weapon may be of a full build)
+    for (const SwordCase& s : kSwords) {
+        const double sword = SwordBuildDps(s, 3, 3, top) * ra::At(*ra::Find("kit_sword"), ra::Find("kit_sword")->on_hit.pct, top) / 100.0;
+        double rest = 0;
+        for (const SheetRow& r : kSheet) rest += RowDps(r, top, kLiveCap, top, top, 0);
+        MESSAGE(s.edge, " with the Sword kit L5: share ", sword / (rest + sword));
+        CHECK(sword / (rest + sword) <= 0.55);
+    }
+}
