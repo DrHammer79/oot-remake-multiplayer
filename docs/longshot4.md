@@ -208,7 +208,9 @@ is limited to the current user, refuses remote clients, and nothing leaves the P
 
 **2.1** A window docked at the left edge, opened by the title and pause entries or the **F5** keybind ("Open
 Squadala"). Insert opens only Longshot's menu. A choice row is a three-option choice so a pad's Left and Right work; the
-module owns the selection and the page wins over the window's focus.
+module owns the selection and the page wins over the window's focus. A Longshot window draws only its title bar, so ours
+sets the menu theme's box colour (`$surface`, nearly solid) as its ground: the hearts and menus behind it do not show
+through the rows.
 
 **2.2** by v3 patch number:
 

@@ -43,17 +43,20 @@ const RETRY_SECONDS = 2;
 const NO_MODULE_ROUNDS = 10;
 const NO_MODULE_NOTE = "Co-op is not running in this game. Start it with the Squadala kit.";
 const PICTURE_SIZE = 320;   // (virtual px: the flat picture's square over the help card)
-const CHROME = 8;           // (virtual px the window's border adds round its body)
 // fix-owner-rando-menu-cut-off-0152: a page taller than the screen ran off its bottom (the randomizer's settings: the
 // rows below Shops never showed, nothing scrolled to them). A docked window is as tall as its body and the engine only
 // clamps its top to the screen (crates/ui core.rs: a Window docked at the start edge, 24 px in), so the body is held
-// to the screen's height: the window's edge room, its title bar (crates/ui layout.rs TITLE_BAR) and its border taken
-// off, and the page's rows scroll in what is left (PageView), the selected row kept in view.
+// to the screen's height less the window's edge room and its title bar (crates/ui layout.rs TITLE_BAR),
+// and the page's rows scroll in what is left (PageView), the selected row kept in view.
 const EDGE = 24;
 const TITLE_BAR = 54;
 const ROOM_LEAST = 320;     // (virtual px: a body never held smaller than this, whatever the screen says)
 
 const s = styles({
+  // (a Longshot window draws no fill of its own, only its title bar: without one the hearts, the D-pad items and the
+  //  pause menu showed through the rows. The menu theme's own box colour, edge to edge. No padding: the body has its
+  //  own, and the engine's 24 px a side pushed the 720 px body past the window's right edge, which cut the rows)
+  window: { background: "$surface", padding: 0 },
   body: { flexDirection: "column", gap: 12, padding: 16, size: { width: 720 } },
   // (the tabs and the page shrink into the body's room; only the rows' Scroll gives way, never the help or prompts)
   fill: { flexDirection: "column", flexShrink: 1, minSize: { height: 0 } },
@@ -61,10 +64,14 @@ const s = styles({
   keep: { flexShrink: 0 },
   row: { flexDirection: "row", alignItems: "center", justifyContent: "spaceBetween", padding: 8, gap: 16 },
   name: { flexGrow: 1 },
+  // (a name beside a control: the kit's control asks for the whole row, so the name keeps its own width and wraps only
+  //  past this share; the control takes the rest)
+  controlName: { flexShrink: 0, maxSize: { width: "45%" } },
   value: { color: "$muted" },
   fixed: { opacity: 0.5 },
   heading: { color: "$accent", fontWeight: "bold" },
   note: { color: "$muted" },
+  noteRow: { color: "$ink" },   // (a page's own line, such as who hosts: read, not stepped over)
   // G6: a HEADING with a value (the chat's name row: the name in its colour, the time right, dim)
   headingRow: { flexDirection: "row", alignItems: "center", justifyContent: "spaceBetween", gap: 16 },
   time: { opacity: DIM_OPACITY },
@@ -250,16 +257,16 @@ let bodyWidth = 0;    // (the window's body, virtual px, as laid out)
 let roomSeen = 0;     // (the body's room the window was last drawn with: bodyRoom())
 
 /** The body's room on this screen, virtual px: the screen's height (1080, more on a picture narrower than 16:9) less
- *  the docked window's edge room above and below, its title bar and its border */
+ *  the docked window's edge room above and below and its title bar */
 export function bodyRoom(sc: { width: number; height: number; scale: number } | null): number {
   const h = sc && sc.height > 0 && sc.scale > 0 ? sc.height / sc.scale : 1080;
-  return Math.max(ROOM_LEAST, Math.floor(h - 2 * EDGE - TITLE_BAR - CHROME));
+  return Math.max(ROOM_LEAST, Math.floor(h - 2 * EDGE - TITLE_BAR));
 }
 let rectSent = "";    // (the last `rect`, to send only a change)
 
 function sendRect(): void {
   const open = !!win?.isOpen && state.connected;
-  const r = open ? liveRect(bodyWidth + CHROME, screen()) : null;
+  const r = open ? liveRect(EDGE + bodyWidth, screen()) : null;
   const msg = r ? { t: "rect", tab: state.tab, ...r, open: true }
     : { t: "rect", tab: state.tab, x0: 0, y0: 0, x1: 0, y1: 0, aspect: 0, open: false };
   const key = JSON.stringify(msg);
@@ -328,7 +335,7 @@ function render(): void {
 
 function Squadala(_: { v: number }): UiNode {
   return (
-    <Window title={TITLE} dock="start" closeOn="open" onClose={onClosed}>
+    <Window title={TITLE} dock="start" closeOn="open" onClose={onClosed} style={s.window}>
       <Column style={[s.body, { maxSize: { height: (roomSeen = bodyRoom(screen())) } }]} onLayout={(size) => {
         if (size.width !== bodyWidth) {
           bodyWidth = size.width;
@@ -421,8 +428,8 @@ function RowView({ row, index, page }: { row: Row; index: number; page: Page }):
   }
   if (row.kind === NOTE) {
     // (on an `end` page a NOTE is a message's text: the window's own text colour, as the native list draws it white;
-    // elsewhere a page's note, muted)
-    const base = page.end ? null : s.note;
+    // elsewhere a page's note, in the theme's text colour)
+    const base = page.end ? null : s.noteRow;
     return <Text style={tint ? [base, tint] : base}>{row.name}</Text>;
   }
   const key = `row:${page.tab}:${index}`;
@@ -434,7 +441,7 @@ function RowView({ row, index, page }: { row: Row; index: number; page: Page }):
   if (page.typing && selected) {   // (the module's field: a real text field, IME and paste the engine's)
     return (
       <KitRow style={look}>
-        <Text style={s.name}>{row.name}</Text>
+        <Text style={s.controlName}>{row.name}</Text>
         <TextInput value={fieldText(page, row)} placeholder={fieldHint(row)} label={row.name} focusKey={key} autoFocus
           onChange={(v) => send({ t: "text", seq: ++seq, tab: page.tab, row: index, value: v })}
           onSubmit={() => press("confirm")} />
@@ -445,7 +452,7 @@ function RowView({ row, index, page }: { row: Row; index: number; page: Page }):
     const value = row.kind === TOGGLE ? (row.on ? "On" : "Off") : row.value;
     return (
       <KitRow style={look}>
-        <Text style={s.name}>{row.name}</Text>
+        <Text style={s.controlName}>{row.name}</Text>
         <Choice options={[`‹ ${value}`, value, `${value} ›`]} value={1} label={row.name} focusKey={key}
           autoFocus={selected} onFocus={focus}
           onChange={(i) => {
