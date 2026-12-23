@@ -530,6 +530,14 @@ CoopPauseMenu::Session SessionNow() {
         s.players = static_cast<int>(Players().size());
         s.code = st.state == HOS_COOP_WAIT_HOST ? st.answer : "";
     }
+    // design-rehost-newer-save-0153: also the first player on a server that runs elsewhere, whose save is the game's
+    if (s.host_now || (s.hosting && st.state == HOS_COOP_HOSTING)) {
+        CoopSave::NewerSave newer = CoopSave::NewerSaveOffer();
+        s.newer_save = std::move(newer.id);
+        s.newer_save_help = std::move(newer.help);
+        s.newer_save_from = std::move(newer.from);
+        s.newer_save_down = newer.turned_down;
+    }
     s.lines = StatusLines(st, seen);
     // (the session's rules in force, the server's: Co-op settings' host rows show them, and change them for a host)
     if (seen.connected) {
@@ -2075,6 +2083,10 @@ void Act(const Request& r) {
     case Request::Kind::kResync:   // (G2b) a guest's Resync from host: the host's save again (the chat says how it goes)
         // (row 620: the note only when the ask was taken; otherwise the chat says why, with no claim it was asked)
         if (CoopSave::RequestResync()) g_menu.SetNote({"Asked the host for their save again."});
+        break;
+    case Request::Kind::kNewerSave:   // "take <id>" / "keep <id>" / "ask" (the chat says what follows)
+        if (r.text == "ask") CoopSave::AskNewerSaveAgain();
+        if (r.text.size() > 5) CoopSave::AnswerNewerSave(r.text.substr(5), r.text.starts_with("take "));
         break;
     case Request::Kind::kTrialStart:   // design-rogue-core P1b: the module says each step in the chat
         CoopRogueModule::MenuStart();

@@ -819,3 +819,102 @@ TEST_CASE("gold mode: the game id is sent Shared and Not shared, a guest takes i
     std::error_code ec;
     fs::remove_all(dir, ec);
 }
+
+TEST_CASE("rehost-newer-save p2: a slot not there yet is adopted into the playthrough in force") {
+    const fs::path dir = FreshDir("coop_tests_playthrough_adopt");
+    std::string id;
+    {
+        CoopGoldMode::Playthroughs pts(dir);
+        CHECK_FALSE(pts.Adopt("slot_12"));   // (none in force)
+        id = pts.OnSlot("slot_00", false);
+        CHECK(pts.Adopt("slot_12"));
+        CHECK(pts.Current() == id);
+        CHECK_FALSE(pts.Adopt(""));
+    }
+    CoopGoldMode::Playthroughs again(dir);
+    CHECK(again.OnSlot("slot_12", false) == id);
+    std::error_code ec;
+#ifdef __linux__
+    // A full disk that shows only when the file is closed: refused, and the ids noted before stay.
+    fs::create_symlink("/dev/full", dir / "playthroughs.txt.tmp");
+    CHECK_FALSE(again.Adopt("slot_14"));
+    CHECK(CoopGoldMode::Playthroughs(dir).Slots().count("slot_12") == 1);
+#endif
+    fs::remove_all(dir, ec);
+    // A folder that cannot be written: refused, and not half noted.
+    { std::ofstream(dir.string() + "-file") << "x"; }
+    CoopGoldMode::Playthroughs stuck(fs::path(dir.string() + "-file"));
+    stuck.OnSlot("slot_00", false);
+    CHECK_FALSE(stuck.Adopt("slot_12"));
+    CHECK(stuck.Slots().count("slot_12") == 0);
+    fs::remove(dir.string() + "-file", ec);
+}
+
+TEST_CASE("gold mode: a save's own race read, and joined with another part of it (a newer save taken)") {
+    CoopGoldMode::ResetForTest();
+    std::string why;
+    const auto mine = MakeSave(1, 1, {kSkull[0], kSkull[0] + 2, kWeb});
+    auto race = CoopGoldMode::RaceInSave(mine, kSkull, kCount, kGet, {}, why);
+    REQUIRE(race);
+    CHECK(*race == MakeRace(1, true, {kSkull[0], kSkull[0] + 2}));
+    CHECK_FALSE(CoopGoldMode::RaceInSave({1, 2, 3}, kSkull, kCount, kGet, {}, why));
+    CHECK_FALSE(why.empty());
+    // Two parts, each with one token of its own: two.
+    race->Join(MakeRace(1, true, {kSkull[2], kSkull[2] + 2}));
+    CHECK(race->count == 1);
+    CoopGoldMode::CountTaken(*race, kSkull);
+    CHECK(race->count == 2);
+    race->count = 9;
+    CoopGoldMode::CountTaken(*race, kSkull);
+    CHECK(race->count == 9);   // (never lowered)
+    // Another player's save gets it: that player's are out.
+    auto theirs = MakeSave(3, 1, {kSkull[1], kSkull[1] + 2, kWeb});
+    race->count = 2;
+    REQUIRE(CoopGoldMode::KeepRaceIn(theirs, &*race, kSkull, kCount, kGet).done);
+    CHECK(theirs == MakeSave(2, 1, {kSkull[0], kSkull[0] + 2, kSkull[2], kSkull[2] + 2, kWeb}));
+}
+
+TEST_CASE("gold mode: a race grown for a game the session does not play, and for the one it plays") {
+    const fs::path dir = FreshDir("coop_gold_race_of");
+    CoopGoldMode::ResetForTest();
+    CoopGoldMode::SetRaceDir(dir);
+    const std::string id = CoopGoldMode::RaceIdOf(kHostKey), other = CoopGoldMode::RaceIdOf(kOtherHostKey);
+    CHECK_FALSE(CoopGoldMode::GrowRaceOf("no id", MakeRace(1, true, {kSkull[0]})));
+    CHECK(CoopGoldMode::GrowRaceOf(id, MakeRace(1, true, {kSkull[0]})));
+    CHECK_FALSE(CoopGoldMode::GrowRaceOf(id, MakeRace(1, true, {kSkull[0]})));   // (nothing new)
+    JoinRace(id);
+    CHECK(CoopGoldMode::TheRace() == MakeRace(1, true, {kSkull[0]}));
+    CHECK(CoopGoldMode::GrowRaceOf(id, MakeRace(2, true, {kSkull[1]})));
+    CHECK(CoopGoldMode::TheRace().count == 2);   // (the one in memory too)
+    CHECK(CoopGoldMode::GrowRaceOf(other, MakeRace(1, true, {kSkull[2]})));
+    CHECK(CoopGoldMode::TheRace().keys.count(kSkull[2]) == 0);
+    CHECK(CoopGoldMode::LoadRace(dir, id)->count == 2);
+    CHECK(CoopGoldMode::LoadRace(dir, other)->count == 1);
+    CoopGoldMode::ResetForTest();
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+}
+
+TEST_CASE("gold mode: coop/group_save: a host of its own session says it takes offers, a guest hears it") {
+    CoopGoldMode::ResetForTest();
+    CoopGoldMode::SetGroupSave(true);
+    CHECK_FALSE(CoopGoldMode::GroupSaveSetting().has_value());   // (no session)
+    CoopGoldMode::OnWelcomed(true);
+    const auto entry = CoopGoldMode::GroupSaveSetting();
+    REQUIRE(entry.has_value());
+    CoopGoldMode::SetGroupSave(false);
+    CHECK_FALSE(CoopGoldMode::GroupSaveSetting().has_value());
+
+    CoopGoldMode::OnWelcomed(false);
+    CHECK_FALSE(CoopGoldMode::HostTakesGroupSave());
+    CoopGoldMode::OnHostSettings({*entry});
+    CHECK(CoopGoldMode::HostTakesGroupSave());
+    CoopGoldMode::SetGroupSave(true);
+    CoopGoldMode::OnHosting();   // (a host after a migration with a told mode never takes any)
+    CoopGoldMode::OnHostSettings({CoopGoldMode::AsSetting(CoopGoldMode::Mode::shared)});
+    CHECK_FALSE(CoopGoldMode::HostTakesGroupSave());
+    CoopGoldMode::OnHostSettings({*entry});
+    CoopGoldMode::OnWelcomed(false);   // (another session)
+    CHECK_FALSE(CoopGoldMode::HostTakesGroupSave());
+    CoopGoldMode::ResetForTest();
+}
