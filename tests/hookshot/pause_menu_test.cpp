@@ -5903,7 +5903,7 @@ TEST_CASE("pause menu: Trial of Courage > Feats: last row in every state, pages,
         m.SetSession(WithFeats(Session{}));
         m.Open(Page::kTrial);
         CHECK(Names(m) == std::vector<std::string>{"Arena", "Start run", "Feats"});
-        CHECK(RowNamed(m.view(), "Feats")->value == "1 / 11");
+        CHECK(RowNamed(m.view(), "Feats")->value == "1 / 15");
         SelectRow(m, "Feats");
         m.Press(Input::kDecide);
         CHECK(std::string(PageWord(m.page())) == "trial-feats");
@@ -5924,7 +5924,8 @@ TEST_CASE("pause menu: Trial of Courage > Feats: last row in every state, pages,
         m.Press(Input::kRight);
         CHECK(Names(m).size() == 7);
         m.Press(Input::kRight);
-        CHECK(Names(m).size() == 3);
+        CHECK(Names(m) == std::vector<std::string>{"Page", "Feat rewards", "Make a combo", "Defeat 300 Stalchildren",
+                                                   "Defeat 100 Wolfos", "Defeat 50 elites", "Beat 5 boss waves"});
         CHECK(RowNamed(m.view(), "Make a combo")->value == "0 / 1");
         m.Press(Input::kRight);   // (round)
         CHECK(RowNamed(m.view(), "Page")->value == "1/3");

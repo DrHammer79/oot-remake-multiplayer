@@ -43,6 +43,9 @@ struct State {
     bool waves = false;              // at the last look
     ft::Book logged = {};
     std::array<std::uint64_t, ft::kFeats.size()> logged_at = {};
+    ft::Tally tally = {};            // our run's: counted here (its owner), or as heard from the owner
+    std::uint16_t boss_wave = 0;     // the boss wave whose bosses are counted
+    unsigned bosses = 0;             // ... those that fell
 };
 State g;
 
@@ -127,6 +130,17 @@ void RunEnds(std::uint64_t now) {
     if (g.engine.book() != g.written) g.due = true;
 }
 
+// Our own count of run 'run_id' (another run: from nothing).
+ft::Tally& Mine(std::uint32_t run_id) {
+    if (g.tally.run_id != run_id) {
+        g.tally = ft::Tally{};
+        g.tally.run_id = run_id;
+        g.boss_wave = 0;
+        g.bosses = 0;
+    }
+    return g.tally;
+}
+
 ft::PickFacts MyPicks() {
     const auto value = CoopModData::Get(0, CoopModData::kCoopModId, CoopRogueLevel::kModKey);   // (0: ours, solo too)
     const auto picks = value ? CoopRogueLevel::UnpackPicks(*value) : std::nullopt;
@@ -144,6 +158,30 @@ std::optional<std::string> ReadWhole(const fs::path& file) {
     std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
     if (in.bad()) return std::nullopt;
     return text;
+}
+
+void CountKill(std::uint32_t run_id, std::uint8_t kind, bool elite) { Mine(run_id).Kill(kind, elite); }
+
+void CountBoss(std::uint32_t run_id, std::uint16_t wave, unsigned of) {
+    ft::Tally& t = Mine(run_id);
+    if (g.boss_wave != wave) {
+        g.boss_wave = wave;
+        g.bosses = 0;
+    }
+    if (++g.bosses == of) t.BossWave();   // (once a wave)
+}
+
+CoopRogueFeatures::Bytes PackTally(const CoopRogueFeatures::Now& now) {
+    using RS = CoopRogue::RunState;
+    if (now.run.state != RS::waves && now.run.state != RS::over && now.run.state != RS::result) return {};
+    return ft::PackTally(Mine(now.run.run_id));
+}
+
+void OnTally(const CoopRogueFeatures::Now& now, std::uint8_t, std::span<const std::uint8_t> body) {
+    const auto t = ft::UnpackTally(body);
+    if (!t || t->run_id != now.run.run_id) return;   // (cleared, or not this run's: what we heard stands)
+    Mine(t->run_id) = *t;
+    g.boss_wave = 0;   // (taken over in a boss wave: its bosses are counted from there on)
 }
 
 void Step(const std::optional<CoopRogueModule::RunView>& run, std::uint64_t now, const PathOf& path) {
@@ -176,6 +214,7 @@ void Step(const std::optional<CoopRogueModule::RunView>& run, std::uint64_t now,
         f.kills = run->info.kills;
         f.fell = CoopRogueEffectsGame::LinkFell(f.run_id);
         if (waves) f.picks = MyPicks();
+        if (g.tally.run_id == f.run_id && f.run_id != 0) f.tally = g.tally;
         for (const std::uint8_t id : g.engine.Step(f, Today())) {
             const auto i = ft::IndexOf(id);
             if (!i) continue;
