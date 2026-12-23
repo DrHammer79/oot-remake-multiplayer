@@ -322,7 +322,7 @@ TEST_CASE("rogue kit: a hero kit: owned and not owned exactly, its bags full, a 
     CHECK(At(m, "PouchData.Item_DinFire.StockNum") == 1u);
 }
 
-TEST_CASE("rogue kit: the Starter kit is today's bytes, an unknown or not offered kit is the Starter kit") {
+TEST_CASE("rogue kit: the Starter kit is today's bytes, the Sword kit adds no gear, an unknown kit is the Starter kit") {
     const auto today = CoopRogue::DefaultKit();
     const Bytes story = FakeSave(FullStory());
     for (const int id : {0, 1, 6, 31, 255}) {

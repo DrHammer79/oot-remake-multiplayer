@@ -798,6 +798,8 @@ TEST_CASE("design-trial-hero-kits-0153: solo: the run file holds the kit picked,
     REQUIRE(w.Until([&] { return World::InArena(); }));
     CHECK(MagicOf(g) == 240);
     CHECK(CoopRogueModule::MeNow().kit == 5);
+    REQUIRE(CoopRogueModule::RunNow());
+    CHECK(CoopRogueModule::RunNow()->kit == std::optional<std::uint8_t>{5});   // (the levels' first pick and bonus)
     CoopRogueKits::SetChoice("bombs");   // (a file edited by hand: this run's kit stays)
     CHECK(CoopRogueModule::MenuState().kit == 5);
     CoopRogueModule::MenuEnd();
@@ -1681,9 +1683,10 @@ TEST_CASE("design-trial-midrun-players-0152 P2: the players in the run hear a la
     CHECK_FALSE(g.Said("late joined the run."));
     CHECK(CoopRogueModule::PartyNow().in_arena == 1);
     me.phase = CoopRogue::Phase::in_arena;
+    me.kit = 3;
     late.SetValue("trial_me", CoopRogue::PackMe(me));
     w.Frames(60);
-    CHECK(Banners(g, "late joined the run.") == 1);
+    CHECK(Banners(g, "late joined the run (Bombs).") == 1);
     CHECK(Logged("coop: trial: P" + std::to_string(late.client->player_number()) + " joined the run at wave "));
     CHECK(CoopRogueModule::PartyNow().in_arena == 2);
 }

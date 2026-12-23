@@ -195,6 +195,10 @@ TEST_CASE("rogue feats: picks: a row with levels at its top, a combo, no gift or
     CHECK_FALSE(FactsOf(p).combo);
     p.rows[0].second = static_cast<std::uint8_t>(climbs->max_level);
     CHECK(FactsOf(p).top);
+    p.rows.clear();
+    lv::KitRows(p, 1, 99, false);   // (a kit's bonus at its top: it grew by itself)
+    REQUIRE(p.rows.size() == 2);
+    CHECK_FALSE(FactsOf(p).top);
     p.rows = {{combo->id, 1}};
     CHECK(FactsOf(p).combo);
 }

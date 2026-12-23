@@ -14,9 +14,17 @@ in a game from start to end. A report with your log helps (Report a problem).
   player needs the same version: 0.15.2 (protocol 30) plays only with 0.15.2.
 - **Arena:** a sealed room the game itself uses for fights, or a circle in Hyrule Field at dusk (only a story file
   that has reached the field). The host (or you, alone) picks it before Start; during a run it is fixed.
-- **Kit:** what you start with. The Starter kit is your first sword and shield and three hearts; the others add a
-  slingshot with a full bag of seeds, a small bomb bag (full), Deku Sticks, or a full magic meter with Din's Fire.
-  Every player picks their own, a guest too; two may pick the same. It is fixed during a run, and **Rejoin run**
+- **Kit:** what you start with. The Starter kit is your first sword and shield and three hearts. Each other kit adds its
+  gear, a first pick you own from the start, and a bonus on that weapon that grows with the party's level (levels 5, 9,
+  13 and 17):
+  - **Sword:** Spin Burst; your sword hits take more.
+  - **Slingshot / Bow:** a slingshot with a full bag and Stone Seeds; as Adult Link a bow and Hawkeye Arrows.
+  - **Bombs:** a small bomb bag (full) and Bomb Bloom; your bombs, and Bomb Bloom's, take more.
+  - **Sticks / Hammer:** Deku Sticks and Heartwood Stick; as Adult Link the Megaton Hammer and Titan's Hammer.
+  - **Magic:** a full magic meter, Din's Fire and Din's Ember; your magic comes back by itself.
+
+  Level-up cards for your kit's weapon come up twice as often; no card is left out. The result shows each player's kit
+  after their name, and so does the banner when someone joins a run that is on. Every player picks their own, a guest too; two may pick the same. It is fixed during a run, and **Rejoin run**
   brings you back with the kit you left with.
 - **Start run:** close the menu. Your game saves first, then goes to the title screen and loads the run file. If the
   game could not save (for example its autosave is off), there is no run and your story goes on: the chat says why.
