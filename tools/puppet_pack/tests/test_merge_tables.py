@@ -3564,7 +3564,7 @@ class MergeMembersTest(unittest.TestCase):
     def test_the_hud_layout_a_seed_changed_gets_the_party_too(self):
         # (the seed's own counters on PlayerStatus_00: kept, with the other players' hearts made on each of its copies)
         n = mt.party_hud.LAYOUT
-        with mock.patch.object(mt.party_hud, "add_party", lambda d: d + b" + party"):
+        with mock.patch.object(mt.party_hud, "add_party", lambda d, bars=True: d + b" + party"):
             got = mt.pack_edit(mt.pause_menu.COMMON_ARCHIVE, n, {n: [b"seed 1", b"seed 2"]}, [b"pack"])
         self.assertEqual(got, [b"seed 1 + party", b"seed 2 + party"])
 
