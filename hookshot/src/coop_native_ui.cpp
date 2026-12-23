@@ -457,13 +457,16 @@ void ChatFeed::Queue(const ChatIn& line, std::uint64_t came) {
             shown.colour = line.notice ? 0 : line.colour;
             shown.seconds = talk_ ? TalkSeconds(Columns(shown.text)) : Seconds(Columns(BannerText(shown)));
             shown.came_ms = came;
+            shown.keep = line.keep;
             waiting_.push_back(std::move(shown));
         }
         // Too many waiting: the oldest line goes, all of it (never half a line).
         while (waiting_.size() > kWaiting) {
-            if (waiting_.front().first && Unread(waiting_.front())) ++dropped_;
-            waiting_.pop_front();
-            while (!waiting_.empty() && !waiting_.front().first) waiting_.pop_front();
+            auto old = std::find_if(waiting_.begin(), waiting_.end(), [](const Shown& s) { return !s.keep; });
+            if (old == waiting_.end()) old = waiting_.begin();
+            if (old->first && Unread(*old)) ++dropped_;
+            old = waiting_.erase(old);
+            while (old != waiting_.end() && !old->first) old = waiting_.erase(old);
         }
     }
 }
@@ -473,15 +476,20 @@ void ChatFeed::PutBack(Shown line) {
     busy_until_ = 0;
 }
 
-std::optional<Shown> ChatFeed::Next(std::uint64_t now_ms) {
+std::optional<Shown> ChatFeed::Next(std::uint64_t now_ms, bool hold) {
     if (Busy(now_ms)) return std::nullopt;
-    while (!waiting_.empty()) {
-        Shown w = std::move(waiting_.front());
-        waiting_.pop_front();
-        if (w.first && now_ms > w.came_ms + kStaleMs) {
+    for (auto it = waiting_.begin(); it != waiting_.end();) {
+        const bool stale = it->first && now_ms > it->came_ms + (it->keep ? kKeepMs : kStaleMs);
+        if (hold && it->keep && !stale) {
+            ++it;
+            continue;
+        }
+        Shown w = std::move(*it);
+        it = waiting_.erase(it);
+        if (stale) {
             // Stale before it began: the whole line goes.
             if (Unread(w)) ++dropped_;
-            while (!waiting_.empty() && !waiting_.front().first) waiting_.pop_front();
+            while (it != waiting_.end() && !it->first) it = waiting_.erase(it);
             continue;
         }
         busy_until_ = now_ms + static_cast<std::uint64_t>(w.seconds * 1000.0f);
