@@ -1439,6 +1439,7 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
             const std::optional<bool> attacking = a == attacks.end() ? std::nullopt : a->second;
             bool order_read = rpick->second.attack_read;
             bool our_link = rpick->second.our_link;
+            bool at_once = false;
             if (const auto order_key = CoopBossAim::PartOrderKey(r.actor)) {
                 // Bongo Bongo's hands: each has an order of its own in the body's blackboard.
                 static const bool clap_any = Env("LICHII_COOP_BONGO_CLAP_ANY") == "1";
@@ -1451,6 +1452,7 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
                 }
                 order_read = hand_order.has_value();
                 our_link = hand_order && CoopBossAim::HandKeepsOurLink(*hand_order, attacking, clap_any);
+                at_once = CoopBossAim::PartPickAtOnce(our_link, attacking);
                 static std::map<std::uint64_t, std::pair<std::int32_t, std::uint8_t>> hand_said;
                 static std::uint32_t hand_lines = 0;
                 const std::pair now{hand_order.value_or(-1), our_link ? std::uint8_t{0} : *rpick->second.player};
@@ -1472,8 +1474,7 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
             const std::uint8_t p = our_link ? 0 : *rpick->second.player;
             CoopBossAim::TheBoard().Own(r.key, p);
             const std::uint64_t want = p == 0 ? link : copy_of(p);
-            want_set(r, want, p == 0 ? std::string("our Link") : who(p) + "'s copy", false,
-                     CoopBossAim::PartPickAtOnce(our_link, attacking));
+            want_set(r, want, p == 0 ? std::string("our Link") : who(p) + "'s copy", false, at_once);
             continue;
         }
         const auto boss_at = PlaceOf(guest, r.key);

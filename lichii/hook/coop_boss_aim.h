@@ -419,7 +419,7 @@ inline constexpr std::int32_t kHandClench = 9;
 // its parts (Morpha).
 std::optional<std::string_view> PartOrderKey(std::string_view part);
 bool HandKeepsOurLink(std::int32_t order, std::optional<bool> attacking, bool clap_any);
-// A part's new pick goes in past the TargetGate: the grab must never begin or go on at another player's copy; and
+// Bongo Bongo's hands only (PartOrderKey): a hand's new pick goes in past the TargetGate: the grab must never begin or go on at another player's copy; and
 // between the part's own attacks (the root's pick is already gated, a second dwell would send the next attack at the
 // player before). In any other attack of the part: the gate holds it.
 bool PartPickAtOnce(bool our_link, std::optional<bool> attacking);
