@@ -1198,6 +1198,26 @@ std::vector<std::string> MenuHelps() {
             }
         }
     }
+    // Every page there is (the list above missed the pages made since: Trial of Courage's Arena and Down but not out
+    // turned pages in mid-sentence), out of a game, hosting and joined, Down but not out on and off, a run on or not.
+    for (int p = 0; p <= static_cast<int>(Page::kHvRules); ++p) {
+        for (int k = 0; k < 12; ++k) {
+            CoopPauseMenu::Session s = sessions[static_cast<std::size_t>(k % 3)];
+            s.rules = k % 3 != 0;
+            s.dbno = k / 3 % 2 == 0;
+            s.trial.shown = true;
+            s.trial.state = k < 6 ? 0 : 2;
+            CoopPauseMenu::Menu m;
+            m.Show(voice_on);
+            m.SetSession(s);
+            m.Open(static_cast<Page>(p));
+            const std::size_t rows = m.view().rows.size();
+            for (std::size_t r = 0; r < rows && r < 64; ++r) {
+                m.Select(r);
+                if (!m.view().typing) out.push_back(m.view().help);
+            }
+        }
+    }
     // (fix-menu-help-fit-0141-2) The Customize page with a Character Select character picked: each row's help, then
     // kCharacterNote after it.
     {
