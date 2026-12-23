@@ -1880,6 +1880,9 @@ public:
     // its rest. A Deku Baba copy's AI asked its buried 'Wait' while the owner's rose; handed over in the middle of the
     // rise, that 'Wait' put it back into the ground and its AI waited there for the end of the rise.
     static bool GivesOwnPlayBack(std::string_view own, std::string_view rest);
+    // Whether what a copy's slot 0 plays (`slot`) under the owner's `owner` was asked by the copy's own AI: not when it
+    // is the owner's animation it showed until now (`shown`, empty: none yet), which the owner just moved on from.
+    static bool IsOwnAsk(std::string_view slot, std::string_view owner, std::string_view shown);
     // Row 175: the Mover did not put the owner's animation over this copy's own death in slot 0
     // (CoversOwnReaction): the same marks as a walk that sees it (own_death_at, a painting's death here), at once.
     void NoteOwnDeath(std::uint64_t address, std::uint64_t now_us, std::string_view name);
