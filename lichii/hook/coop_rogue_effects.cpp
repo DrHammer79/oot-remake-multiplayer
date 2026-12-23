@@ -120,7 +120,8 @@ std::optional<Fire> Runner::Step(std::uint64_t now_ms, const Hold& hold, std::si
         Fire f;
         f.row = e.row;
         f.level = e.level;
-        f.count = std::min<std::uint32_t>(CoopRogueArsenal::At(row, row.count, e.level) + extra_,
+        f.count = std::min<std::uint32_t>(CoopRogueArsenal::At(row, row.count, e.level) + extra_ +
+                                              (row.aim == CoopRogueArsenal::Aim::orbit ? 0 : burst_),
                                           static_cast<std::uint32_t>(room));
         f.pct = CoopRogueArsenal::At(row, row.pct, e.level);
         e.last = now_ms;
@@ -252,6 +253,35 @@ std::vector<Vec3> Places(const Vec3& link, std::optional<float> facing_yaw, cons
 Vec3 OrbitAt(const Vec3& centre, float phase, std::uint64_t ms) {
     const float a = phase + 6.28318530718f * static_cast<float>(ms % kOrbitTurnMs) / static_cast<float>(kOrbitTurnMs);
     return {centre[0] + std::sin(a) * kOrbitM, centre[1], centre[2] + std::cos(a) * kOrbitM};
+}
+
+std::vector<Circle> CirclesOf(std::uint8_t player, const std::vector<std::pair<const Row*, int>>& owned,
+                              std::uint32_t extra) {
+    std::vector<Circle> out;
+    for (const auto& [row, level] : owned) {
+        if (row == nullptr || level <= 0 || row->block != CoopRogueArsenal::Block::make ||
+            row->aim != CoopRogueArsenal::Aim::orbit || row->thing == "Obj_Fairy") {
+            continue;
+        }
+        const std::uint32_t count = std::min<std::uint32_t>(CoopRogueArsenal::At(*row, row->count, level) + extra,
+                                                            static_cast<std::uint32_t>(kCapAll));
+        if (count != 0) {
+            out.push_back(Circle{player, row, count});
+        }
+    }
+    return out;
+}
+
+std::vector<CircleCopy> CircleCopies(const std::vector<Circle>& circles, std::size_t most) {
+    std::vector<CircleCopy> out;
+    for (std::uint32_t k = 0; k < kCapAll; ++k) {
+        for (const Circle& c : circles) {
+            if (k < c.count && out.size() < most) {
+                out.push_back(CircleCopy{c.player, c.row, k, c.count});
+            }
+        }
+    }
+    return out;
 }
 
 bool Moved(const Vec3& before, const Vec3& now) {

@@ -216,6 +216,7 @@ TEST_CASE("boss door: the entry's rules") {
 
 TEST_CASE("boss door: B before the door while A fights: stood at the door, its event asked once, taken") {
     Director b;
+    b.SetDoorEntry(true);  // off by default (boss-door-2): the switch's own path
     FightOn(b);
     Actions out = b.Tick(Waiting(), {}, 3'000'000);
     REQUIRE(out.move_to);
@@ -245,6 +246,7 @@ TEST_CASE("boss door: B before the door while A fights: stood at the door, its e
 
 TEST_CASE("boss door: already in the room, or the boss made here: no door entry") {
     Director b;
+    b.SetDoorEntry(true);  // off by default (boss-door-2): the switch's own path
     FightOn(b);
     Local in_room = Waiting(kInRoom);
     for (std::uint64_t t = 3'000'000; t <= 8'000'000; t += 250'000) {
@@ -290,6 +292,7 @@ TEST_CASE("boss door: during another game's intro, a Link past the door is never
     REQUIRE(CoopBoss::StillInside(*room, past));
     for (const Vec& p : {past, kInRoom}) {
         Director b;
+        b.SetDoorEntry(true);
         IntroOn(b);
         int lines = 0;
         for (std::uint64_t t = 2'000'000; t <= 9'000'000; t += 250'000) {
@@ -301,8 +304,9 @@ TEST_CASE("boss door: during another game's intro, a Link past the door is never
         }
         CHECK(lines <= 1);  // said once a fight (none where no move was wanted: at the room's start)
     }
-    // The designed case is kept: before the door during the intro, stood at it.
+    // With the switch on: before the door during the intro, stood at it.
     Director c;
+    c.SetDoorEntry(true);
     IntroOn(c);
     Actions o = c.Tick(Waiting(), {}, 2'000'000);
     REQUIRE(o.move_to);
@@ -339,6 +343,7 @@ TEST_CASE("boss door: every door-entry room: a Link past the door during another
         for (const Vec& p : {past, centre}) {
             if (!CoopBoss::StillInside(*room, p)) continue;  // (a door whose plane is not the room's side: none here)
             Director a, b;
+            b.SetDoorEntry(true);
             const auto sent = a.Tick(at(centre, 1, true), {Request{std::string(boss.intro), true}}, 1'000'000).send;
             REQUIRE_FALSE(sent.empty());
             proto::BossScene start = sent.at(0);
@@ -359,8 +364,59 @@ TEST_CASE("boss door: every door-entry room: a Link past the door during another
     CHECK(rooms == 7);
 }
 
+// boss-door-2 (NEXT194): asked by us, the walk-through event led Link away from the door in every logged run, whoever
+// was its starter (Forest Temple z -39.4 to -20.0, the door at -40.9), and held him there for 20 to 83 s. The player's
+// own A at the door led him in every time. So by default nothing is asked and nobody is moved, in any room.
+TEST_CASE("boss door: by default every door is the game's own: before it, no ask and no move, fight or intro") {
+    int rooms = 0;
+    const auto bosses = CoopBossScenes::Bosses();
+    for (std::size_t bi = 0; bi < bosses.size(); ++bi) {
+        const auto& boss = bosses[bi];
+        if (boss.room < 0) continue;
+        const CoopLiveEvents::BossDoor* row = CoopBossDoor::RowFor(static_cast<std::uint8_t>(boss.room));
+        const CoopBoss::Room* room = CoopBoss::RoomByIndex(static_cast<std::uint8_t>(boss.room));
+        if (row == nullptr || room == nullptr || boss.intro.empty()) continue;
+        CAPTURE(boss.name);
+        ++rooms;
+        for (const bool fight : {false, true}) {
+            CAPTURE(fight);
+            Director b;
+            proto::BossScene start;
+            start.player_number = 1;
+            start.boss = static_cast<std::uint8_t>(bi);
+            start.kind = proto::BossSceneKind::intro_start;
+            start.scene = std::string(room->scene);
+            start.position = {room->centre_x, (room->y_low + room->y_high) / 2.0f, room->centre_z};
+            b.Receive(start);
+            if (fight) {
+                start.kind = proto::BossSceneKind::intro_end;
+                b.Receive(start);
+            }
+            Local l;
+            l.scene = std::string(room->scene);
+            l.position = CoopBossDoor::StandFor(*row, 2);
+            l.self = 2;
+            l.boss_made = false;
+            l.boss_door = true;
+            l.boss_door_open = true;
+            int chats = 0;
+            for (std::uint64_t t = 1'000'000; t <= 20'000'000; t += 250'000) {
+                const Actions o = b.Tick(l, {}, t);
+                CHECK_FALSE(o.move_to);
+                CHECK_FALSE(o.door_ask);
+                CHECK_FALSE(o.play);
+                CHECK(o.door_log.empty());
+                chats += static_cast<int>(o.chat.size());
+            }
+            CHECK(chats <= 1);
+        }
+    }
+    CHECK(rooms == 7);
+}
+
 TEST_CASE("boss door: refused every time: today's walk-in line after the asks, once") {
     Director b;
+    b.SetDoorEntry(true);  // off by default (boss-door-2): the switch's own path
     FightOn(b);
     const Vec stand = CoopBossDoor::StandFor(*CoopBossDoor::RowFor(kBarinade), 2);
     REQUIRE(b.Tick(Waiting(), {}, 3'000'000).move_to);
@@ -402,8 +458,7 @@ TEST_CASE("boss door: solo (no fight known) and far away: nothing, switched off:
     for (std::uint64_t t = 3'000'000; t <= 6'000'000; t += 250'000) {
         CHECK_FALSE(far.Tick(away, {}, t).door_ask);
     }
-    Director off;
-    off.SetDoorEntry(false);
+    Director off;  // the default
     FightOn(off);
     Actions o = off.Tick(Waiting(), {}, 3'000'000);
     CHECK_FALSE(o.move_to);

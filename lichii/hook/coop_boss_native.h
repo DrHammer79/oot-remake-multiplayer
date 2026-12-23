@@ -49,6 +49,7 @@
 #include <tuple>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <span>
 #include <string>
 #include <string_view>
@@ -115,10 +116,20 @@ inline constexpr std::uint8_t kRecordTookRequest = 1u << 1;
 inline constexpr std::uint64_t kActorState = 0x2c;  // u32: 3 made and kept, 4 present (updated), 6 asleep
 inline constexpr std::uint64_t kActorRequestMask = 0x464;      // u32
 inline constexpr std::uint32_t kActorUpdateGate = 0xC4;
+// fix-enemy-verb233-cause-0153: with either bit the actor's calc (main+0x2c1d740, test at 0x2c1d77c) takes its short
+// path, with no BSA update at all: the far-distance calc skip (request key 0x248e9a85, mask 0x1 or 0x201).
+inline constexpr std::uint32_t kActorCalcSkip = 0x3;
 inline constexpr std::uint64_t kBsaActionAttributes = 0x1a40;
 inline constexpr std::uint64_t kBsaAttributeStride = 0x10;
 inline constexpr std::uint64_t kBsaAttributeBits = 0x8;
 inline constexpr std::uint32_t kActionVerbCount = 282;
+// fix-enemy-verb233-cause-0153: action verb 233 is "ModelOnlyLOD" (the verb names, main+0x4b4abc8, 282 pointers by
+// verb; 40 "Wait", 93 "Dive"): the far-distance stand-in. No AI asks it: its one request is static (main+0x4e29170,
+// node 0) and its one asker the actor's own pre-calc (main+0x2c1bbb0, the ask at 0x2c1cea8), once each time THAT game
+// starts to show the actor as a model only (actor +0x6a4 bit 18), for its own Link's distance and view. It clears the
+// slot-0 record's took-request bit first, so its ask always goes in. Leaving it asks nothing: the AI's next move does.
+inline constexpr std::int32_t kVerbModelOnlyLod = 233;
+inline constexpr std::int32_t kLodSlot = 0;  // that request's action slot
 inline constexpr std::uint64_t kAttributeAttack = 1u << 0;
 // Where action slot `slot`'s verb is, and where the attribute bits of action verb `verb` are. A verb outside 0..281
 // (an empty slot) maps to the first entry, exactly as main+0x507be0 does (its csel picks the table's start), so our
@@ -130,6 +141,10 @@ constexpr std::uint64_t ActionAttributesAt(std::uint64_t bsa, std::int32_t verb)
 }
 // Interrupt (murmur3 4112727460) is attribute 1: the reaction moves (a hit, a stun's start) that cut a move.
 inline constexpr std::uint64_t kAttributeInterrupt = 1u << 1;
+// fix-morpha-stuck-0153: attribute 14 of a player's action verbs is the game's "swims": QueryTargetIsSwim
+// (main+0x2af5550) asks main+0x507be0 for bit 14 of its target's BSA, all five slots OR-ed.
+inline constexpr std::uint64_t kAttributeSwim = 1u << 14;
+constexpr bool IsSwim(std::uint64_t bits) { return (bits & kAttributeSwim) != 0; }
 // An attack, or a reaction that cut one (Interrupt): one frame's reading, with no memory.
 constexpr bool IsAttack(std::uint64_t bits) { return (bits & (kAttributeAttack | kAttributeInterrupt)) != 0; }
 // Boss turns: a boss's attack sequence over the frames, as its samples send it (object_state::attacking). A turn
@@ -427,6 +442,7 @@ struct SleepRead {
     std::optional<std::uint32_t> word;             // +0x30 whole (build-enemy-copy-awake-p0c-0145)
     std::optional<std::uint16_t> lod_flags;        // [[+0x270]+0xb0]+0xc4 (p2; ReadSleep; not read: left out)
     std::optional<std::string> requests;           // the request tree, "key:mask ..." (p2; read when the line is said)
+    std::optional<std::uint32_t> request_mask = std::nullopt;  // +0x464, that tree's OR (fix-enemy-verb233-cause-0153)
     std::optional<std::uint32_t> range_bits;       // +0x4a8
     std::optional<std::uint32_t> placement_flags;  // [+0x3d8]+0x98
     std::optional<bool> group_object;              // [+0x3d8]+0x80 != 0
@@ -472,7 +488,8 @@ struct Boss {
     bool throne_partner_found = false;
     std::optional<std::int32_t> throne_partner_life = std::nullopt;
     // build-enemy-copy-asleep-0145 (rca-enemy-watch-pairs-0145 plan A): a copy our game does not update now (its actor
-    // state is not 4, present: the game sleeps an actor ~25 m or more from its Link, state 6; CopyAwake) is asked
+    // state is not 4, present: the game sleeps an actor ~25 m or more from its Link, state 6; or its request mask
+    // keeps its BSA from updating, a far model: CopyAwake) is asked
     // nothing (Table::StepOne): its actor state and its distance to our Link as our walk read them, for the line
     // (nothing: not read). Read for copies only; an owner's is never consulted.
     bool awake = true;
@@ -483,7 +500,18 @@ struct Boss {
 
 // build-enemy-copy-asleep-0145: whether our game updates a copy whose actor state (+0x2c) reads `state`: only state 4
 // (present; 3 made and kept, 6 asleep are not updated, so its slots answer every ask busy). Not read: awake (as before).
-constexpr bool CopyAwake(std::optional<std::uint32_t> state) { return !state || *state == 4; }
+// fix-enemy-verb233-cause-0153: nor is one present whose request mask (+0x464) skips its calc (addr::kActorCalcSkip: our
+// game shows it as a far model) or gates its BSA update (addr::kActorUpdateGate): its slots keep what they held. A
+// boss or its part ('boss') only by the calc skip: the gate alone may be a pause of a few frames, and a boss's changes
+// are put in order, never dropped for the state now. A mask not read: by the state alone, as before.
+constexpr bool CopyAwake(std::optional<std::uint32_t> state, std::optional<std::uint32_t> request_mask = std::nullopt,
+                         bool boss = false) {
+    if (state && *state != 4) {
+        return false;
+    }
+    const std::uint32_t stops = boss ? addr::kActorCalcSkip : addr::kActorCalcSkip | addr::kActorUpdateGate;
+    return (request_mask.value_or(0) & stops) == 0;
+}
 
 // The asleep line's middle: "state 6, sleep mask 0x008 (reasons 3), range bits 0x308 (actor +0x4a8), placement flags
 // 0x00000040 (+0x98), group object yes ([+0x3d8]+0x80), 41 m from our Link". A part not read says "not known"; none
@@ -504,6 +532,7 @@ SleepRead ReadSleep(std::uint64_t actor, Get32&& get32, Get64&& get64) {
         s.mask = *word & kSleepReasonBits;
     }
     s.range_bits = get32(actor + kActorRangeBits);
+    s.request_mask = get32(actor + addr::kActorRequestMask);
     if (const std::optional<std::uint64_t> table = get64(actor + addr::kActorComponents); table && *table != 0) {
         if (const std::optional<std::uint64_t> lod = get64(*table + kSleepLodComponent); lod && *lod != 0) {
             if (const std::optional<std::uint32_t> flags = get32(*lod + kSleepLodFlags)) {
@@ -772,6 +801,13 @@ struct Counts {
     // owner's state now when it wakes), and those wakes (one resync each).
     std::uint64_t asleep_skips = 0;
     std::uint64_t wake_resyncs = 0;
+    // fix-enemy-verb233-cause-0153: the game's far-distance move (addr::kVerbModelOnlyLod) asked by our game for an
+    // enemy of ours (not sent) and for a copy (it runs), an owner's (an older version sends it) not put in, and the
+    // owner's move asked again on a copy whose slot ran it.
+    std::uint64_t lod_asks_ours = 0;
+    std::uint64_t lod_asks_copy = 0;
+    std::uint64_t lod_moves_dropped = 0;
+    std::uint64_t wake_lod_asks = 0;
     std::uint64_t early_asks_learnt = 0;
     // enemy-sync phase 2 (held from the first frame): our bosses and enemies whose state now (the brain verb its
     // BSA is in) went out before any change of theirs was kept; copies first held from such a state.
@@ -1104,8 +1140,8 @@ public:
     // than the newest had (seq not above it) is dropped.
     // `variants`: the owner's variations sent with it (component 24; none from an older owner): a put-in names the
     // owner's variation of its change, else the copy's own AI's plug (AskFor) as before.
-    void Receive(std::uint64_t actor, const BossBsa& state,
-                 const std::optional<BossVariants>& variants = std::nullopt);
+    void Receive(std::uint64_t actor, const BossBsa& sent,
+                 const std::optional<BossVariants>& sent_variants = std::nullopt);
 
     // The caller (coop_callers.h contract), order kCallerOrder.
     std::optional<CoopPuppet::Call> Step(CoopPuppet::Guest& guest, bool after_call,
@@ -1238,6 +1274,10 @@ public:
     // cutscene, a fight not begun and an order group's wait are never judged (as row 149's).
     static constexpr std::uint64_t kTakeoverWatchSteps = 600;
     static constexpr std::uint64_t kTakeoverStillSteps = 180;
+    // design-boss-takeover-stuck-0153 P3: once it left the animation it was handed over in, a hold it entered as ours
+    // within kTakeoverWatchSteps is judged this late (8 s), also past the watch's end: a knock-down or a wait its own
+    // AI chose lasts as long as in solo play, a real hang is still freed.
+    static constexpr std::uint64_t kTakeoverEnteredSteps = 480;
     // design-boss-softlocks-0144 P3 (ThroneWatch): our Black/White knuckle in 'Sit' this many frames with its partner
     // dead (Boss::throne_partner_dead) gets the brain verb its own brain sets when 'Sit' ends (Enemy_IronKnuckle.brain.root:
     // OneShotBSABrainVerbSetter BrainVerb 12), through the game's set (our caller's call: every copy follows); again
@@ -1287,6 +1327,7 @@ public:
     static constexpr std::size_t kMaxOwnBrains = 16;   // brain verbs whose own asks are kept per copy
     static constexpr std::uint64_t kReleasedSteps = 30;  // boss-3p G1: steps a released copy (EndSession) waits for its call
     static constexpr std::uint64_t kMaxStreamNotes = 240;  // row 177's action stream lines per game
+    static constexpr std::uint64_t kMaxVariationNotes = 2000;  // NoteVariation's lines per game: a long fight's
 
 private:
     struct Entry {
@@ -1314,6 +1355,9 @@ private:
             std::optional<std::string> variant = std::nullopt;  // row 222 part 2: an action's, the owner's (nothing: not known)
             std::array<std::optional<coop::protocol::Vec3>, 3> variant_places{};  // row 222: a named ask's places
             std::optional<std::uint32_t> variant_kind = std::nullopt;  // row 222: the owner's places' kind (nothing: not known)
+            // feint-test-log-0153: the seq its owner said this move with; a state's (resync) seq can be a later brain
+            // verb's. Log only.
+            std::optional<std::uint32_t> variant_seq = std::nullopt;
         };
         std::deque<Due> due;
         std::uint32_t queued_seq = 0;  // the owner's newest change queued (or made)
@@ -1350,6 +1394,8 @@ private:
         // Row 177's log: the action stream's last kind (who, slot, verb, changed, plug or node source) and its run.
         std::string stream_last;
         std::uint64_t stream_run = 0;
+        // NoteVariation: verb -> plain starts since the one that has its line (a named start or a new owner ends it).
+        std::map<std::int32_t, std::uint64_t> plain_runs{};
         // Copy: its own changes skipped lately (step, change), and those to
         // make late; the step until which its own run (our hit); whether its
         // own ran last step (then the owner's state again).
@@ -1447,7 +1493,9 @@ private:
         // fix-twinrova-watch-cuts-beam-0144: an attack its own AI started as ours since its take-over (Boss::attacking
         // off -> on while ours, the log's "attack starts"): its AI runs it, the take-over watch ends (StillWatch).
         bool takeover_alive = false;
-        // design-boss-takeover-stuck-0153 P0 (TakeoverProof, the 'take-over stuck' line only; nothing decides by them):
+        // design-boss-takeover-stuck-0153 P3: as ours it left the animation it was handed over in (takeover_animation).
+        bool takeover_left = false;
+        // design-boss-takeover-stuck-0153 P0 (TakeoverProof, the 'take-over stuck' line; takeover_animation: P3 too):
         // its last take-over's plan, how many of its own asks were made late, the animation it was handed over in, its
         // own AI's last brain ask as a copy and its old owner's brain verb then. own_brain_last: that ask, kept as a copy.
         TakeoverPlan takeover_plan = TakeoverPlan::none;
@@ -1586,9 +1634,22 @@ private:
         std::optional<float> apart;
         SleepRead sleep;  // build-enemy-copy-awake-p0a-0145 (the line)
         bool slept = false;
+        // fix-enemy-verb233-cause-0153: its own game asked its far-distance move (addr::kVerbModelOnlyLod) and its slot
+        // has not been read past it yet. A copy: the owner's move is asked again once it runs it (LodRan); with no
+        // owner's move of that slot its AI's own ask runs (OnActionVerb).
+        bool lod_ran = false;
     };
+    void NoteLodAsk(Entry& e);  // fix-enemy-verb233-cause-0153: the game's far-distance move, its own (OnActionVerb)
+    // The same, StepOne: whether the owner's put move waits for that move (its request not applied yet, or the owner's
+    // move queued again because the slot runs it).
+    bool LodRan(CoopPuppet::Guest& guest, std::uint64_t bsa, Entry& e);
+    static bool OwnerMainMove(const Entry& e);  // the owner's move now is one of that move's slot (addr::kLodSlot)
+    static void QueueMoveNow(Entry& e);  // the owner's move now, in its variation and places, at the queue's end
     void EndStartHold(Entry& e, const char* why);  // (says the hold's asks again; clears it)
     void CopyAsleep(Entry& e);  // build-enemy-copy-asleep-0145: a copy our game does not update: nothing asked (StepOne)
+    // design-boss-takeover-stuck-0153 P3: its take-over watch runs: within kTakeoverWatchSteps, or past them while a hold
+    // it entered as ours inside them goes on.
+    bool TakeoverWatched(const Entry& e) const;
     void StillWatch(Entry& e, const Boss& b, bool member_waits);  // P1c: the take-over and idle stuck watch (Publish)
     // design-boss-takeover-stuck-0153 P0: "; plan <name>, <n> late, ..." inside the stuck line's brackets (the reports'
     // tally leaves it out, problem_report.py fingerprint; short: a report keeps 300 characters of a line).
@@ -1653,8 +1714,17 @@ private:
     void Note(std::string line);
     // Row 177's log: one line when the stream's kind changes (the last kind's run length with it), capped.
     void Stream(Entry& e, std::string kind);
+    // feint-test-log-0153: one line per move that has a named variation (a feint) and per plain start of that same move
+    // after it, with the owner's seq: "variation sent" in the owner's log, "variation put in" in a copy's. The same seq
+    // names the same move in both games, so two logs show whether both ran the swing or the feint. Plain starts in a
+    // row have one line (the next named one says how many more came); capped (kMaxVariationNotes).
+    void NoteVariation(Entry& e, std::int32_t verb, const std::string& variant, std::uint32_t seq,
+                       std::string_view what);
+    std::set<std::pair<std::string, std::int32_t>> named_moves_;  // (kind, verb) seen with a name
+    std::uint64_t variation_notes_ = 0;
     std::uint64_t stream_notes_ = 0;
     std::uint64_t hold_notes_ = 0;  // the start holds' lines (at most kMaxStreamNotes)
+    std::vector<std::string> lod_kinds_;     // fix-enemy-verb233-cause-0153: kinds said "not synced" once (per session)
     std::vector<std::string> asleep_kinds_;  // build-enemy-copy-asleep-0145: kinds said asleep once (per session)
     std::vector<std::string> present_kinds_;  // build-enemy-copy-awake-p0c-0145: kinds said present, not updated (same)
     RequestsReader requests_reader_ = nullptr;  // build-enemy-copy-awake-p2-0145 (SetRequestsReader)

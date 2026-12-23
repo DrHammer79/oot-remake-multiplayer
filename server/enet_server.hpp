@@ -66,7 +66,7 @@ class EnetServer {
   void service(std::uint32_t timeout_ms);
 
   const Session& session() const { return session_; }
-  Session& session() { return session_; }  // (Navi: New Game+, HostService::set_ngplus)
+  Session& session() { return session_; }  // (HostService::set_steam_member and the like)
   // The console's moderation (Session::admin), with the server's clock; its kicks go out at once.
   std::string admin(std::string_view line);
 
@@ -211,6 +211,7 @@ class EnetServer {
     std::vector<std::uint8_t> bytes;  // receive: plain; send: as for the wire
     std::string link;                 // leave: the drop line's link
     std::uint16_t type = 0;           // send: its message type (refused_send)
+    bool drop = false;                // leave: a drop, not a leave (net::is_drop_code)
   };
   static std::uint64_t in_lane(ConnectionId id) { return std::uint64_t{id} * 2; }
   static std::uint64_t out_lane(ConnectionId id) { return std::uint64_t{id} * 2 + 1; }

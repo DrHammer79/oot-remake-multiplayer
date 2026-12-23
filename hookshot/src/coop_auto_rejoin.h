@@ -24,6 +24,7 @@ inline constexpr std::uint64_t kStartDelayMs = 4000;   // after the game's first
 inline constexpr std::uint64_t kFirstRetryMs = 5000;   // after a drop, the first try
 inline constexpr std::uint64_t kRetryMs = 15000;       // between the tries after that
 inline constexpr int kTries = 5;
+inline constexpr std::uint64_t kRaceToldWaitMs = 3000;   // JoinDecision: the host's settings waited for, at most
 
 // The one rule for a join the player did not press (the start's, a drop's tries, a taken name's "(2)", a PC name tried as
 // a room): none once a session turned this game away for a reason joining again cannot change (CoopLobby::StopsRejoin,
@@ -50,6 +51,8 @@ struct Facts {
                                 // relay's limit, and over it Join is shut for 10 minutes: v0.14.0 rows 783, 799)
     bool once = false;          // this start follows a restart the randomizer asked for to play the host's seed (row
                                 // 281, coop.ini rejoin_once): the start's join is made even with the setting off
+    bool saving = false;        // a join waits for the player's game to be saved first (BeforeJoined): no other try
+                                // meanwhile, and the next one kRetryMs after that wait ended
 };
 
 class Planner {
@@ -99,6 +102,95 @@ constexpr AfterJoin AfterJoined(bool race, bool title_up, bool keeps_game) {
     if (title_up) return AfterJoin::title_load;
     return keeps_game ? AfterJoin::stay : AfterJoin::to_title;
 }
+
+// Whether a join made again keeps the game being played (fix-race-drop-before-told-0153). `asked`: it is made again
+// after a drop (the planner's tries, a taken name's "(2)", WayBack). That holds only while the file being played is the
+// session's: kept with the player's own file, the join never went to the title, and nothing was shared (or the host's
+// flags came into that file).
+// `own_file`: that file is known to be the player's own (CoopOwnFile::Hold::Waiting: the link dropped before the race
+// mode was told, or on the way to the title). `title_since`: the title was up since the link went, so another file may
+// have been picked; `own_folder`: the game saves into the player's own folder now (as BeforeJoined's).
+constexpr bool KeepsGame(bool asked, bool own_file, bool title_since, bool own_folder) {
+    return asked && !own_file && !(title_since && own_folder);
+}
+
+// What a Join does before anything of it is started (design-join-in-game-save-first-0153): a join of a friend's game while
+// the player's own file is played ends in a trip to the title (AfterJoin::to_title), so their game is saved first. Before
+// the connect: once connected, the host's flags are applied to the file being played. Whoever asked for the join: a
+// drop's try that finds the player's own file loaded closes it the same way (fix-retry-saves-own-file-first-0152).
+enum class BeforeJoin { join_now, save_first };
+// `keeps_game`: as AfterJoined's. `own_folder`: the game saves into the player's own folder now (not a friend's save's,
+// not a Trial run's). `saved_or_waived`: the save was made (also when this join's walk to the title is on already), or
+// the player chose to join without it.
+constexpr BeforeJoin BeforeJoined(bool keeps_game, bool on_title, bool own_folder, bool saved_or_waived) {
+    return !keeps_game && !on_title && own_folder && !saved_or_waived ? BeforeJoin::save_first : BeforeJoin::join_now;
+}
+
+// The drive to the title a join asked for (AfterJoin::to_title) has an owner, that join: dropped when its session is
+// over before the game left, so the player stays in their game. `ours`: the join asked for the drive; `going`: a drive
+// runs; `joined`: the session is not over (a drop that is being tried again is not the end).
+enum class JoinTrip { keep, clear, cancel };
+constexpr JoinTrip JoinTripStep(bool ours, bool going, bool joined, bool on_title) {
+    if (!ours) return JoinTrip::keep;
+    if (on_title || !going) return JoinTrip::clear;   // (done, or given up: a later drive is not ours)
+    return joined ? JoinTrip::keep : JoinTrip::cancel;
+}
+// A join that asks for the drive while one runs: still ours when an earlier try of the same join asked for it, else its
+// own asker's (a Trial's).
+constexpr bool JoinTripOurs(bool ours, bool going) { return ours || !going; }
+
+// The walk to the title a guest's own Leave asked for (guest-leave-to-title-0153: the file played is the friend's save).
+// `ours`: that walk was asked; `going`: a drive runs; `title`: the title is up, or the drive ended there; `joined` /
+// `hosting`: co-op was started again meanwhile (a new join ends at the title too; a host plays on in this file: cancel).
+// not_there: it gave up on the way, so the player is still in the friend's save and is told so.
+enum class LeaveTrip { keep, clear, cancel, not_there };
+constexpr LeaveTrip LeaveTripStep(bool ours, bool going, bool title, bool joined, bool hosting) {
+    if (!ours) return LeaveTrip::keep;
+    if (title) return LeaveTrip::clear;
+    if (going) return hosting ? LeaveTrip::cancel : LeaveTrip::keep;
+    return joined || hosting ? LeaveTrip::clear : LeaveTrip::not_there;
+}
+
+// The session's race mode is told: by this session, not left from the one before (CoopRaceMode::Epoch at the Join and
+// now, CoopRaceMode::Told).
+constexpr bool ToldForJoin(std::uint32_t epoch_at_join, std::uint32_t epoch_now, bool told) {
+    return epoch_now != epoch_at_join && told;
+}
+
+// When a join that is in does its AfterJoined (fix-race-join-to-title-0153): once the race mode is told. The host's
+// settings come after the welcome, and "not told yet" read as "no race" closed the file a racer was playing. A host
+// that never tells it (an older one) is taken as no race after kRaceToldWaitMs. One answer per Start.
+class JoinDecision {
+public:
+    void Start(std::uint64_t now_ms, bool title_up, bool keeps_game) {
+        waiting_ = true;
+        timed_out_ = false;
+        since_ms_ = now_ms;
+        title_up_ = title_up;
+        keeps_game_ = keeps_game;
+    }
+    void Cancel() { waiting_ = false; }
+    // The link is down during the wait: the settings cannot come now, so the wait counts from when it is back.
+    void Hold(std::uint64_t now_ms) { since_ms_ = now_ms; }
+    bool Waiting() const { return waiting_; }
+    // The last answer was the limit's, not the host's.
+    bool TimedOut() const { return timed_out_; }
+    // `title_up_now`: the player may have gone to the title during the wait: nothing to close then.
+    std::optional<AfterJoin> Tick(std::uint64_t now_ms, bool told, bool race, bool title_up_now) {
+        if (!waiting_) return std::nullopt;
+        if (!told && now_ms - since_ms_ < kRaceToldWaitMs) return std::nullopt;
+        waiting_ = false;
+        timed_out_ = !told;
+        return AfterJoined(told && race, title_up_ || title_up_now, keeps_game_);
+    }
+
+private:
+    bool waiting_ = false;
+    bool timed_out_ = false;
+    bool title_up_ = false;
+    bool keeps_game_ = false;
+    std::uint64_t since_ms_ = 0;
+};
 
 // The way back into a game whose link kept dropping (coop::net::LinkLoopRule: co-op stopped and told the player to
 // choose Join again). That Join is the player's own, but it only does what the planner's next try would have done, so

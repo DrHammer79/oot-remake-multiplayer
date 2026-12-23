@@ -4439,6 +4439,12 @@ TEST_CASE("row 461: our Link in another player's hands does not take its own Pre
     CHECK(src.rfind("HOS_COOP_WRAP_ACTION_VERB", k) == src.rfind("HOS_COOP_WRAP_ACTION_VERB", a));
     CHECK(src.find("!CoopFormCopiesGame::IsCopy(x[0]) && CoopNativeGuard::CopyOfBsa(x[0]) == 0)) {") < k);
     CHECK(puppet.find("CoopNativeGuard::SetBsa(slot.number, bsa, local_bsa)") != std::string::npos);
+    // fix-morpha-stuck-0153: a copy left in a swim is asked to wait before the skip answers its ask as taken.
+    const auto wait = src.find("CoopLiftPlayer::RequestToWait(wait);", k);
+    REQUIRE(wait != std::string::npos);
+    CHECK(src.find("CoopNativeGuard::CopyLeavesSwim(copy, copy_ask->verb, copy_ask->slot,", k) < wait);
+    CHECK(wait < src.find("CoopNativeGuard::NoteCopyVerbSkipped(copy, copy_ask->verb);", k));
+    CHECK(puppet.find("CoopNativeGuard::SetDry(slot.number,") != std::string::npos);
     // fix-epona-seat-ride-command-0144: a seated copy's own Fall / SlippingDown / Slide, in the same CopyOfBsa block,
     // after the judged verbs, read only while seated.
     const auto s = src.find("seat_ask && CoopNativeGuard::CopySeatedSkipsVerb(copy, seat_ask->verb)");

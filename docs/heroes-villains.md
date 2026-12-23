@@ -384,6 +384,9 @@ setting:
     (every Villain has used every life);
   - the length runs out with no Hero up, or under *Banish*: Villains win;
   - the host stops it (`/round stop`) or turns Rounds off, or the last Villain leaves the game: no winner.
+  A player whose connection drops keeps their side, lives and respawns for 30 s (their enemy is let go at once) and
+  still counts for the round's end; back in that time they play on, else it is a leave. While they are gone they earn
+  no Malice, their time outside the round's area stands still, and they are no Hero up when the length runs out.
   A round starts only with a Villain in. While it runs nobody changes sides: a pick, or a lowered number of Villains,
   takes effect when it ends.
   At the end, one banner line to all with the winner; every possession is released, downed and spectating Heroes come
@@ -420,7 +423,9 @@ setting:
 
 - With the mode on, PvP is on between the two sides: Villain (possessing) to Hero, Hero to possessed Villain.
   The PvP switch does not need to be on: the games run PvP hits while the mode is on (`CoopPvp::HitsOn`), and the
-  switch keeps its own value for when the mode goes off.
+  switch keeps its own value for when the mode goes off. Shields and stuns (a Deku Nut,
+  a possessed enemy's scream) work between two players who may hit each other, as with PvP on.
+  With the mode on the sides alone decide, PvP switch on or off (`CoopHvSide::PvpFor`, as the server).
 - Hero to Hero: off unless the host's friendly fire setting is on (human answer 6). Villain to Villain: never.
 - A spirit gives and takes no hit.
 - The server enforces it (as it enforces PvP off today): `PVP_STRIKE` (540) and `PVP_HIT` (242) between players of
@@ -637,7 +642,8 @@ every host option above (Villain lives, Hero respawns, bonus life, friendly fire
     and moves on A's screen when B flies; no plain Link of B on either screen.
 17. U14 and U15, flight: B as a spirit: the stick flies along the camera, X rises, B sinks, B does not fall; Y, R,
     items and the shield do nothing; A acts only where Link would crawl or climb. Back to Hero: B falls again.
-18. U13 hop: B presses the left stick: B appears beside A; a second press within the host's hop wait does nothing.
+18. U13 hop: B presses the left stick: B appears beside A; a second press within the host's hop wait
+    moves nobody and prints `Hop: wait N s`; with no Hero to go to, `Hop: no Hero to go to right now`.
 19. U12 doors: B flies into a closed `Obj_Door*` or a shutter: B is on the other side (log `coop: hv spirit:`).
 20. Spirit code: `lichii/hook/coop_hv_spirit_game.{h,cpp}` (pad filter, flight, hop, doors, the fairy copy 1 m up;
     test `tests/lichii/hv_spirit_test.cpp`). A boss door that holds says

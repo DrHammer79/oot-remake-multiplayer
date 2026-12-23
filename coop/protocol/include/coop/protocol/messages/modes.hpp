@@ -76,6 +76,17 @@ struct BossDifficulty {
   bool operator==(const BossDifficulty&) const = default;
 };
 
+// SCENE_ENEMIES (rides protocol 30, no bump): the enemy count every game plans a scene's extra enemies with, the
+// server's, kept while anyone is in the scene. From the server only: at join just before DIFFICULTY with no scene and
+// 0 (this server says a scene's count: until it does, plan none), the same on the title, at each scene entry (0: none
+// now), and to everyone in a scene when it gets its count. A game whose server never sent one (an older server) goes
+// by DIFFICULTY's count as before; an older game skips the type (unknown_type) and does the same.
+struct SceneEnemies {
+  std::string scene;            // empty: no scene, with count 0 only
+  std::uint16_t count_pct = 0;  // 0: none; else above 100, up to kMaxCountPct
+  bool operator==(const SceneEnemies&) const = default;
+};
+
 // PVP_HIT: the sender's attack reached another player's Link on the sender's
 // screen. The server passes it to the victim only, and only while PvP is on;
 // the victim's game decides whether it hurts (PVP_HURT).
@@ -396,6 +407,22 @@ struct KillCredit {
   std::uint8_t killer = 0;
   std::string enemy;
   bool operator==(const KillCredit&) const = default;
+};
+
+// KILL_OWED (fix-kill-credit-sent-once-0153): the kill of a KILL_CREDIT with a number of its own, sent right after it and
+// again until the player's game answers. Not settled, from the enemy's game to `to` (1 to kMaxPlayers, not the sender):
+// kill `seq` (from 1) of `stream` (that game run's random number, not 0) is theirs; `enemy` as in KILL_CREDIT. Settled,
+// back from the player's game to the enemy's (`to`): the same stream, seq and enemy, it has that kill. Their game counts
+// each kill once, by either message (lichii/hook/coop_kill_owed.h). Channel 0; relayed to everyone, read only by `to`.
+// An older reader skips the type and goes by KILL_CREDIT alone.
+struct KillOwed {
+  std::uint8_t player_number = kPlayerSelf;
+  std::uint8_t to = 0;
+  std::uint64_t stream = 0;
+  std::uint32_t seq = 0;
+  bool settled = false;
+  std::string enemy;
+  bool operator==(const KillOwed&) const = default;
 };
 
 // GRAB_STATE (573, design-form-grab phase 2): the sender's Link is held by `holder`'s enemy form (their game's ReDead /

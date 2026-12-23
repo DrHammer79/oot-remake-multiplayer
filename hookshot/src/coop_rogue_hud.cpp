@@ -7,6 +7,7 @@
 #include <cstdio>
 
 #include "coop_form_swap_screen.h"   // (the game's pane calls, as the form swap and pick screens make them)
+#include "coop_i18n.h"
 #include "coop_native_icon.h"        // (Phase 1 icons: the game's own picture object)
 
 namespace CoopRogueHud {
@@ -79,11 +80,51 @@ std::string Fit(const std::vector<std::string>& items, std::size_t width) {
     return line;
 }
 
+bool Want(CoopRogue::RunState state, bool in_arena, bool waiting, bool left) {
+    using RS = CoopRogue::RunState;
+    if (in_arena) return state == RS::gather || state == RS::countdown || state == RS::waves;
+    return waiting && !left && state == RS::waves;
+}
+
+std::string GatherLine(const Status& status, const Words& words) {
+    if (status.count <= 0) return words.ready;
+    if (status.count == 1) {
+        return status.names.empty() ? CoopI18n::Tr("Waiting for 1 player")
+                                    : CoopI18n::TrAround("Waiting for ", nui::Clean(status.names.front(), 64));
+    }
+    return CoopI18n::Tr("Waiting for " + std::to_string(status.count) + " players");
+}
+
+std::string ChoosingLine(const std::vector<std::string>& names) {
+    if (names.empty()) return {};
+    std::string joined;
+    for (const auto& n : names) joined += (joined.empty() ? "" : ", ") + nui::Clean(n, 64);
+    const std::string line = CoopI18n::TrAround("", joined, names.size() == 1 ? " is choosing" : " are choosing");
+    if (names.size() == 1 || nui::Width(line) <= kLineWidth) return line;
+    return CoopI18n::Tr(std::to_string(names.size()) + " players are choosing");
+}
+
 std::vector<std::string> TextsFor(const CoopRogue::RunInfo& run, const std::vector<std::string>& picks,
-                                  const Words& words, std::optional<int> icons_more) {
+                                  const Words& words, std::optional<int> icons_more, const Status& status) {
     std::vector<std::string> t;
     t.push_back(Clock(run.elapsed_ms));
     t.push_back(run.wave > 0 ? words.wave + " " + std::to_string(run.wave) : words.ready);
+    using K = Status::Kind;
+    if (status.kind == K::gather) {
+        std::vector<std::string> names;
+        for (const auto& n : status.names) names.push_back(nui::Clean(n, 64));
+        return {std::string(), GatherLine(status, words), status.count > 1 ? Fit(names, kLineWidth) : std::string(),
+                std::string()};
+    }
+    if ((status.kind == K::choosing || status.kind == K::joining) && !status.names.empty()) {
+        t.back() = ChoosingLine(status.names);
+    }
+    if (status.kind == K::shrine && !status.line.empty()) t.back() = Fit({status.line}, kLineWidth);
+    if (status.kind == K::joining) {
+        t.push_back(words.join);
+        t.emplace_back();
+        return t;
+    }
     const int level = std::max<int>(run.party_level, 1);
     t.push_back(words.level + " " + std::to_string(level) + "   " + std::to_string(run.xp) + " / " +
                 std::to_string(run.xp_need));
@@ -155,6 +196,13 @@ SlotList SlotsFor(const std::vector<std::pair<std::uint8_t, std::uint8_t>>& rows
         }
     }
     return out;
+}
+
+SlotList WithMomentum(SlotList list, int level, int slots) {
+    if (level > 0 && !list.text && static_cast<int>(list.shown.size()) < slots) {
+        list.shown.push_back(Slot{kMomentumPicture, std::to_string(level), 0});
+    }
+    return list;
 }
 
 void Icons::Say(const std::string& line) {

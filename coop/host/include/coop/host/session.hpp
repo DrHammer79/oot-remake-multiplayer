@@ -219,7 +219,8 @@ class Session {
   }
 
   // Row 544: the longest hold of the network lock over kSlowHoldMs since the last call (a with_client caller's
-  // file:line, or "service: <event>" for a handler the network thread ran under it), or none. Any thread.
+  // file:line, or "service: <event>" for a handler the network thread ran under it, a message with its type's name),
+  // or none. Any thread.
   static constexpr std::uint32_t kSlowHoldMs = 500;
   struct SlowHold {
     std::uint32_t ms = 0;

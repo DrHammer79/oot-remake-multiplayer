@@ -540,10 +540,26 @@ std::optional<std::string> SeedPlacement(std::string_view text, std::string_view
     return std::nullopt;
 }
 
+fs::path ExtraBehaviors(const fs::path& ootrr) {
+    const fs::path dir = ootrr.parent_path() / "extra-behaviors";
+    std::error_code ec;
+    for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
+        const fs::path name = it->path().filename();
+        std::error_code fec;
+        if (name.extension() == ".json" && name != "fight_cards.json" && name != "multiplayer.schema.json" &&
+            it->is_regular_file(fec)) {
+            return dir;
+        }
+    }
+    return {};
+}
+
 std::vector<std::string> BuildArgs(const fs::path& seed_file, const fs::path& game_folder, const fs::path& mods_root,
-                                   const std::string& folder) {
-    return {"build", CoopMods::ToUtf8(seed_file), CoopMods::ToUtf8(game_folder), CoopMods::ToUtf8(mods_root), folder,
-            "--host", "hookshot"};
+                                   const std::string& folder, const fs::path& extra) {
+    std::vector<std::string> args{"build", CoopMods::ToUtf8(seed_file), CoopMods::ToUtf8(game_folder),
+                                  CoopMods::ToUtf8(mods_root), folder, "--host", "hookshot"};
+    if (!extra.empty()) args.insert(args.end(), {"--extra-behaviors", CoopMods::ToUtf8(extra)});
+    return args;
 }
 
 std::vector<fs::path> OtherSizeTables(const fs::path& mods_root, const std::vector<CoopMods::Row>& rows) {
@@ -1153,6 +1169,80 @@ std::optional<std::string> OutsideLayouts(const fs::path& mods_root, const std::
     for (char& c : rel) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
     if (!KitKeptCopy(folder, file, rel_path, rel).empty()) return std::nullopt;   // (the kit merged every mod's in)
     return winner;
+}
+
+namespace {
+// The kit's stamp for the layout archive `file` (folder / "romfs" / rel_path) says co-op's - menu tabs are in it: its
+// `out` line names the file as it is now and it has the line `tabs co-op` (merge_tables.py STAMP_TABS). A `prev` file
+// (a merge that stopped) is not promised to have them.
+bool StampHasTabs(const fs::path& mods_root, const fs::path& folder, const fs::path& file, const fs::path& rel_path) {
+    fs::path stamp = folder / "_coop-archives" / rel_path;
+    std::ifstream in(stamp += ".txt", std::ios::binary);
+    std::string line;
+    if (!in || !std::getline(in, line)) return false;
+    bool tabs = false, now = false;
+    const std::string live = TablesStamp(mods_root, {file});  // "coop-tables 1\n<path> <length> <hash>\n"
+    while (std::getline(in, line)) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        if (line == "tabs co-op") tabs = true;
+        if (line.rfind("out ", 0) == 0 && live.find("\n" + line.substr(4) + "\n") != std::string::npos) now = true;
+    }
+    return tabs && now;
+}
+
+// The puppet pack's coop_puppet.json says its own strip has the tabs ("minus_tabs": true, build.py). An older pack does
+// not say: false.
+bool PackHasTabs(const fs::path& folder) {
+    std::ifstream in(folder / "coop_puppet.json", std::ios::binary);
+    const std::string text{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+    constexpr std::string_view key = "\"minus_tabs\"";
+    std::size_t at = text.find(key);
+    if (at == std::string::npos) return false;
+    at = text.find_first_not_of(" \t\r\n:", at + key.size());
+    return at != std::string::npos && text.compare(at, 4, "true") == 0;
+}
+}  // namespace
+
+std::optional<std::string> LayoutsWithOurs(const fs::path& mods_root, const std::vector<CoopMods::Row>& rows,
+                                           const std::vector<std::string>* indexed, CharactersCode code) {
+    if (code == CharactersCode::none) return std::nullopt;
+    const auto folder_of = [&](const std::string& name) { return mods_root / CoopMods::FromUtf8(Slashed(name)); };
+    const std::string winner =
+        WinnerOf(rows, indexed, [&](const std::string& name) { return !LayoutArchive(folder_of(name)).empty(); });
+    if (winner.empty()) return std::nullopt;
+    const fs::path folder = folder_of(winner), file = LayoutArchive(folder);
+    const fs::path rel_path = fs::path("UI") / "Layout2Archive" / file.filename();
+    // (the stamp's path is from the mods folder: the pack's own folder can be two levels down, contents/<title id>)
+    const fs::path kept = folder / "_coop-archives" / rel_path;
+    fs::path stamp = kept;
+    const bool merged = !KeptCopyUnder(mods_root, file, kept, stamp += ".txt").empty();
+    const bool pack = CoopMods::NameSame(Slashed(winner), CoopProfileMods::PackName());
+    if (merged ? StampHasTabs(mods_root, folder, file, rel_path) : pack && PackHasTabs(folder)) return winner;
+    return std::nullopt;   // (another mod's own, or no tabs known in it: nothing is expected, the page is not held)
+}
+
+std::optional<std::string> MenuWithoutPage(const fs::path& mods_root, const std::vector<CoopMods::Row>& rows,
+                                           const std::vector<std::string>* indexed, CharactersCode code) {
+    if (code == CharactersCode::none) return std::nullopt;
+    const auto file_of = [&](const std::string& name) {
+        return mods_root / CoopMods::FromUtf8(Slashed(name)) / "romfs" / "Sequence" / "MinusMenu.module.ainb";
+    };
+    std::string winner = WinnerOf(rows, indexed, [&](const std::string& name) {
+        std::error_code ec;
+        return fs::is_regular_file(file_of(name), ec);
+    });
+    if (winner.empty()) return std::nullopt;
+    std::ifstream in(file_of(winner), std::ios::binary);
+    if (!in) return std::nullopt;
+    const std::string bytes{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+    if (bytes.find("CharacterMenu.module") != std::string::npos) return std::nullopt;
+    return winner;
+}
+
+std::string MenuWithoutPageLine(std::string_view mod) {
+    return "Co-op: the Characters page is held. The mod \"" + ShortName(mod) +
+           "\" has its own - menu, without the way to that page, so opening it would lock the menu. Close the game and "
+           "start it with Start Squadala (it merges them).";
 }
 
 std::string LayoutsLine(std::string_view mod) {
@@ -1949,7 +2039,24 @@ void Rando::Start() {
             layouts_mod_ = *layouts;
             lines_.push_back(ChatSafe(LayoutsLine(layouts_mod_), 300));
         }
+        if (const auto menu = MenuWithoutPage(loader_.Root(), loader_.Rows(),
+                                              loader_.ExeReadsList() ? &indexed : nullptr,
+                                              hooks_.characters_code ? hooks_.characters_code()
+                                                                     : CharactersCode::none)) {
+            const bool held = layouts_out_.exchange(true);   // (the layouts' line is said already)
+            if (hooks_.log) {
+                hooks_.log("randomizer: the game reads Sequence/MinusMenu.module.ainb of the mod " + *menu +
+                           ", without a way to the Characters page: opening the page would lock the - menu; it is held "
+                           "this run");
+            }
+            const std::lock_guard lock(mutex_);
+            sequence_mod_ = *menu;
+            if (!held) lines_.push_back(ChatSafe(MenuWithoutPageLine(sequence_mod_), 300));
+        }
+        const auto ours = LayoutsWithOurs(loader_.Root(), loader_.Rows(), loader_.ExeReadsList() ? &indexed : nullptr,
+                                          hooks_.characters_code ? hooks_.characters_code() : CharactersCode::none);
         const std::lock_guard lock(mutex_);
+        layouts_ours_ = ours.value_or("");
         on_now_ = on_said_ = on_now;
     }
     loader_.OnSetting([this](const std::string& id, const std::string&, const std::string&) {
@@ -2054,9 +2161,36 @@ void Rando::TellOthers() {
     if (tell_ == line) tell_.clear();
 }
 
+namespace {
+constexpr const char* kStripWithoutOursLine =
+    "Co-op: the Characters page is held. The game reads menu layouts without co-op's tabs, so opening it could lock "
+    "the menu. Close the game and start it with Start Squadala (it merges your mods' menus).";
+}  // namespace
+
+bool Rando::StripWithoutOurs() {
+    std::string ours;
+    {
+        const std::lock_guard lock(mutex_);
+        if (layouts_ours_.empty() || layouts_out_.exchange(true)) return false;
+        ours = layouts_ours_;
+        lines_.push_back(ChatSafe(kStripWithoutOursLine, 300));
+    }
+    if (hooks_.log) {
+        hooks_.log("randomizer: the - menu opened without co-op's tabs, but the menus' layout archive of " + ours +
+                   " has them: the game reads another one; the Characters page is held this run");
+    }
+    return true;
+}
+
 void Rando::SayLayouts() {
     const std::lock_guard lock(mutex_);
-    if (!layouts_mod_.empty()) lines_.push_back(ChatSafe(LayoutsLine(layouts_mod_), 300));
+    if (!layouts_mod_.empty()) {
+        lines_.push_back(ChatSafe(LayoutsLine(layouts_mod_), 300));
+    } else if (!sequence_mod_.empty()) {
+        lines_.push_back(ChatSafe(MenuWithoutPageLine(sequence_mod_), 300));
+    } else if (layouts_out_.load()) {
+        lines_.push_back(ChatSafe(kStripWithoutOursLine, 300));
+    }
 }
 
 void Rando::SayHeld() {
@@ -2426,7 +2560,7 @@ void Rando::Remember(const Plan& plan) {
 }
 
 // fix-rando-old-seed-merge-0144: a build / refresh plan's other seeds (Decide: every seed folder on but its own) go off
-// before the build, so neither OOTRR's staging nor the next start's merge reads two seeds. AskOn: the rows show it at
+// before the build, so neither OOTRR's staging nor the next start has two seeds on. AskOn: the rows show it at
 // once (Longshot 4: made at the next start, before the start merge), so the Decide after the build plans no more off.
 void Rando::SwitchOthersOff(const Plan& plan) {
     if (plan.off.empty()) return;
@@ -2440,14 +2574,16 @@ void Rando::SwitchOthersOff(const Plan& plan) {
         std::string names;
         for (const std::string& n : plan.off) names += (names.empty() ? "" : ", ") + n;
         hooks_.log("randomizer: " + plan.folder + " is made: the other seeds are switched off first (" + names + ")" +
-                   (failed.empty() ? std::string() : "; not switched: " + failed + " (the start merge leaves them out)"));
+                   (failed.empty() ? std::string() : "; not switched: " + failed +
+                                              " (still on at the next start: switch them off in the Mods tab)"));
     }
 }
 
 // fix-regress-hookshot-0144: a build that made no seed (OOTRR failed, a held file, no seed file, the game's close)
 // switches the seeds it switched off on again, so the seed played before plays on at the next start (as v0.14.3, which
-// switched them off only once the new seed was made). The merge still reads one seed: with the new folder missing,
-// merge_tables.py one_seed keeps the one that is on. A refresh keeps its seed whatever happens: the others stay off.
+// switched them off only once the new seed was made). The merge takes one seed's copy of a
+// file, the topmost seed's that is on (merge_tables.py copies). A refresh keeps its seed whatever happens: the others
+// stay off.
 void Rando::SwitchOthersBack(const Plan& plan) {
     if (plan.what != Plan::Do::build || plan.off.empty()) return;
     std::error_code ec;
@@ -2642,7 +2778,7 @@ void Rando::Check() {
         return;
     }
     const Plan plan = Decide(want, Scan(loader_.Root()), loader_.Rows(), TablesFor(want), CurrentInputs());
-    NoteMergeSeed(plan);   // (the next start's merge reads this seed only)
+    NoteMergeSeed(plan);   // (the next start's merge names it when another seed is above it)
     if (plan.what != Plan::Do::build && plan.what != Plan::Do::refresh) {
         Switch(plan);
         SayHand(want, !plan.on.empty());  // (a seed switched on: Switch said the restart line)
@@ -2903,7 +3039,7 @@ void Rando::Build(const Plan& plan, const Want& want) {
         return fail("could not copy the other mods' size tables into " + CoopMods::ToUtf8(stage),
                     "the other mods' size tables could not be copied");
     }
-    const int built = hooks_.run(*ootrr, BuildArgs(seed_file, *game, stage, plan.folder), log);
+    const int built = hooks_.run(*ootrr, BuildArgs(seed_file, *game, stage, plan.folder, ExtraBehaviors(*ootrr)), log);
     const fs::path made_at = stage / CoopMods::FromUtf8(plan.folder);
     // A built seed into the mods folder (player row 1296: the move's error went unchecked, so a seed folder held
     // by another program, or a move that cannot be done, read as "could not build the seed (exit 0)"). A target left

@@ -597,3 +597,29 @@ TEST_CASE("mods v4: row 1224: a folder profile.json does not name loads after ev
         CHECK(*outside == c.winner);
     }
 }
+
+TEST_CASE("mods v4: a mod whose mod.toml asks to load last is indexed below every other, wherever the list has it") {
+    // (fix-ootrr-menu-0152: a randomizer seed says order = "last"; v4's loader puts it below every other row, so its
+    // files win though profile.json lists it first; merge_tables.py profile_order orders the same)
+    const fs::path table = fs::path("romfs") / "System" / "Resource" / "ResourceSizeTable.Product.111.rsizetable.zs";
+    for (const bool last : {true, false}) {
+        V4 t(R"({ "v": 1, "mods": [
+  { "id": "local/randomizer-ab", "path": "mods/randomizer-AB", "on": true },
+  { "id": "local/coop-puppet", "path": "mods/coop-puppet", "on": true },
+  { "id": "local/OoT Character Select", "path": "mods/OoT Character Select", "on": true } ] })");
+        const ProfileEnvM env(t.profile.string());
+        for (const char* m : {"randomizer-AB", "coop-puppet", "OoT Character Select", "unnamed"}) {
+            Put(t.profile / "mods" / m / table, m);
+        }
+        Put(t.profile / "mods" / "randomizer-AB" / "mod.toml",
+            std::string("id = \"local/randomizer-ab\"\n") + (last ? "order = \"last\"   # wins\n" : "order = \"normal\"\n"));
+        t.Start();
+        const std::vector<std::string> indexed = t.loader->Indexed();
+        CAPTURE(last);
+        // (a-tunic and b-hud are the two mods V4 always makes; not in this list, so they come after it by name)
+        CHECK(indexed == (last ? std::vector<std::string>{"coop-puppet", "OoT Character Select", "a-tunic", "b-hud", "unnamed",
+                                                          "randomizer-AB"}
+                               : std::vector<std::string>{"randomizer-AB", "coop-puppet", "OoT Character Select", "a-tunic",
+                                                          "b-hud", "unnamed"}));
+    }
+}

@@ -13,6 +13,8 @@
 #include "coop_cheat_give.h"
 #include "coop_rogue_arsenal.h"
 #include "coop_rogue_grants.h"
+#include "coop_rogue_kit.h"
+#include "coop_rogue_kits.h"
 #include "coop_rogue_level.h"
 
 namespace {
@@ -125,6 +127,49 @@ std::uint32_t CapHash(std::string_view member) {
 }
 
 }  // namespace
+
+// design-trial-hero-kits-0153 N1: no kit value typed by hand: a kit's rows are what the game's own gift writes.
+TEST_CASE("rogue grants: a hero kit's rows are exactly what Give writes for its items, and the roll sees them as held") {
+    for (std::uint8_t id = 0; id < CoopRogueKits::kCount; ++id) {
+        const auto& kit = CoopRogueKits::Of(id);
+        for (const auto age : {CoopRogue::Age::child, CoopRogue::Age::adult}) {
+            CAPTURE(kit.name);
+            CAPTURE(static_cast<int>(age));
+            std::map<std::uint32_t, std::uint32_t> base, want;
+            const auto start = CoopRogue::DefaultKit(), table = CoopRogue::KitOf(id);
+            for (const auto& r : start.of(age)) base[r.hash] = r.value;
+            for (const auto& r : table.of(age)) {
+                const auto was = base.find(r.hash);
+                if (was == base.end() || was->second != r.value) want[r.hash] = r.value;
+            }
+            Game fresh, g;
+            for (const auto item : age == CoopRogue::Age::adult ? kit.adult : kit.child) {
+                if (item.empty()) continue;
+                if (item == "Item_DekuStick") {   // (its gift is the row's own: the first stick, then to the capacity)
+                    CHECK(g.give(lv::kGrantSticks, 1).ok);
+                } else {
+                    CHECK(CoopCheatGive::Give(g.store, "PouchData." + std::string(item) + ".StockNum").ok);
+                }
+            }
+            std::map<std::uint32_t, std::uint32_t> wrote;
+            for (const auto& [hash, e] : g.flags.flags) {
+                if (e.value != fresh.flags.flags.at(hash).value) wrote[hash] = e.value;
+            }
+            CHECK(wrote == want);
+        }
+    }
+    const auto held = [](std::uint8_t kit, std::uint8_t row) {
+        Game g;
+        const auto table = CoopRogue::KitOf(kit);
+        for (const auto& r : table.child) g.flags.flags.at(r.hash).value = r.value;
+        return gr::HeldLevel(g.game, row);
+    };
+    CHECK(held(0, lv::kGrantBombs) == 0);
+    CHECK(held(2, lv::kGrantSlingshot) == 1);   // (the card's next is the bigger bag)
+    CHECK(held(3, lv::kGrantBombs) == 1);
+    CHECK(held(4, lv::kGrantSticks) == 1);
+    CHECK(held(5, lv::kGrantMagic) == 1);
+}
 
 TEST_CASE("rogue grants: every row's flags are item flags of game_items, at every level up to its max") {
     for (const std::uint8_t id : kGrantRows) {
@@ -714,4 +759,22 @@ TEST_CASE("build-trial-child-start-0144: Adult Link gives the adult kit's sword 
     gr::Frame(game.store, &link);
     gr::SetOn(false);               // (the run ended before the present frame took it: dropped)
     CHECK_FALSE(gr::TakeAgeUp());
+}
+
+TEST_CASE("owner-trial-pick-while-downed-0152: a heart picked while downed waits until we are up, the rest comes at once") {
+    gr::SetOn(false);
+    gr::SetOn(true);
+    FakeFlags flags;
+    FakeLink link;
+    EnumGame game(flags);
+    gr::Queue(lv::kGrantHeart, 1);
+    gr::Queue(lv::kGrantHylianShield, 1);
+    auto lines = gr::Frame(game.store, &link, true);
+    REQUIRE(lines.size() == 1);   // (the shield)
+    CHECK(flags.at("PlayerStatus.MaxLife") == 12);
+    for (int i = 0; i < gr::kTries + 5; ++i) CHECK(gr::Frame(game.store, &link, true).empty());   // (never given up)
+    lines = gr::Frame(game.store, &link, false);
+    REQUIRE(lines.size() == 1);
+    CHECK(flags.at("PlayerStatus.MaxLife") == 16);
+    gr::SetOn(false);
 }
