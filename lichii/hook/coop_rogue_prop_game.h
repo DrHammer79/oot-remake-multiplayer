@@ -241,6 +241,13 @@ private:
     std::vector<Shared> standing_;
     Look look_;
     std::vector<std::uint64_t> doom_standing_;
+    struct Leaving {
+        std::string actor;
+        std::uint64_t asked_ms = 0;  // when its delete was last asked of the game
+    };
+    // Off our list but still standing (AfterLoad): the director may drop a delete (one of its creates was under way), so
+    // it is asked again until the actor went, as List::TakeDeletes does.
+    std::map<std::uint64_t, Leaving> leaving_;
     std::set<std::uint64_t> doomed_;  // (a session) asked of the game's delete, the sync's Gone not here yet
     std::vector<Event> events_;
     std::vector<Gone> gone_;
