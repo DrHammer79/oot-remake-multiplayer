@@ -3174,6 +3174,7 @@ TEST_CASE("gohma-start-2: a wipe with the retry inside her room: her own start s
         Local load;
         load.self = self;
         d.Tick(load, {}, 21'000'000);
+        d.Tick(load, {}, 21'000'000 + CoopBoss::kDeadLoadUs);  // (a shorter unread moment is no load)
         REQUIRE(d.phase(kGohma) == Phase::none);
     }
     // Back inside, no shut-in: the owner's game asks her start at once.
