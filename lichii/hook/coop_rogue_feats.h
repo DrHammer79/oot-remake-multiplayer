@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// Trial of Courage, the feats (reports/design-design-trial-feats-0153.md, phases 1 and 2). Pure: numbers in, events out, and
+// Trial of Courage, the feats (reports/design-design-trial-feats-0153.md, phases 1 to 3). Pure: numbers in, events out, and
 // the text of the records file; the module's side is hookshot/src/coop_rogue_feats_game.h.
 //
 // A feat is a goal over one run or many ("Reach wave 10", "Defeat 1000 enemies"). Every game keeps its own, solo and
 // in a party alike, from numbers it already has: the run's (trial_run: a guest mirrors the owner's), its own Link and
-// its own picks. Nothing is sent. Only what happens while we are in the arena counts.
+// its own picks. The kills by kind, the elites and the boss waves are known only to the game that runs the run: it sends
+// them (Tally, mod "coop.trial" key "tally"; a host of an older version sends none, those feats stand still then).
+// Only what happens while we are in the arena counts.
 //
 // The lasting part is lines of coop-trial-records.txt (coop_rogue_records.h):
 //   "feat1 <id> <count> <yyyy-mm-dd|->"   one per feat touched; the date is the day it was done, "-" while open.
@@ -27,6 +29,7 @@
 #include <vector>
 
 #include "coop_rogue_level.h"
+#include "coop_rogue_waves.h"
 
 namespace CoopRogueFeats {
 
@@ -38,7 +41,17 @@ enum class Counts : std::uint8_t {
     level,          // the highest party level of a whole run
     top_pick,       // a pick of ours at its top level
     combo,          // a combo among our picks
+    kinds,          // the party's kills of Row::kinds while we are in the arena, over every run (Tally)
+    elites,         // ... of elites
+    boss_waves,     // boss waves beaten while we are in the arena, over every run (Tally)
 };
+// A kind's bit in Row::kinds (its CoopRogueWaves::kKinds index); a name that is none does not compile.
+consteval std::uint32_t KindBit(std::string_view actor) {
+    for (std::size_t i = 0; i < CoopRogueWaves::kKinds.size(); ++i) {
+        if (std::string_view(CoopRogueWaves::kKinds[i].actor) == actor) return std::uint32_t{1} << i;
+    }
+    throw "coop_rogue_feats: no such kind";
+}
 inline constexpr std::uint32_t kArenaWave = 5;
 
 // What a done feat gives its player, for good: small, and only these; the rest is new pick rows (arsenal Row::feat).
@@ -55,11 +68,11 @@ struct Row {
     const char* goal = "";   // the page's row and the banner (at most 24 letters: CoopPauseTab::kRowChars)
     const char* help = "";
     Gives gives = Gives::mark;
+    std::uint32_t kinds = 0;   // Counts::kinds: which (KindBit)
 };
 
-// The one table: ids are stable, the numbers may be balanced. Ids 12-15 are phase 3's (kinds, elites, boss waves),
-// 16-31 the other 0153 designs'.
-inline constexpr std::array<Row, 11> kFeats{{
+// The one table: ids are stable, the numbers may be balanced. Ids 16-31 are the other 0153 designs'.
+inline constexpr std::array<Row, 15> kFeats{{
     {1, Counts::best_wave, 5, "Reach wave 5", "In one run, in the arena from wave 1 on."},
     {2, Counts::best_wave, 10, "Reach wave 10", "In one run, in the arena from wave 1 on.", Gives::reroll},
     {3, Counts::best_wave, 20, "Reach wave 20", "In one run, in the arena from wave 1 on."},
@@ -75,6 +88,17 @@ inline constexpr std::array<Row, 11> kFeats{{
     {9, Counts::level, 15, "Party level 15 in a run", "In one run, in the arena from wave 1 on."},
     {10, Counts::top_pick, 1, "A pick at its top level", "Take the same upgrade until it can go no higher."},
     {11, Counts::combo, 1, "Make a combo", "Bring two picks that belong together to their top level, then take their combo."},
+    {12, Counts::kinds, 300, "Defeat 300 Stalchildren",
+     "Every one the party defeats while you are in the arena, over all your runs. The host's game counts them.",
+     Gives::mark, KindBit("Enemy_Stalchild")},
+    {13, Counts::kinds, 100, "Defeat 100 Wolfos",
+     "Wolfos and White Wolfos, every one the party defeats while you are in the arena, over all your runs. The host's "
+     "game counts them.",
+     Gives::mark, KindBit("Enemy_Wolfos") | KindBit("Enemy_Wolfos_White")},
+    {14, Counts::elites, 50, "Defeat 50 elites",
+     "Every elite the party defeats while you are in the arena, over all your runs. The host's game counts them."},
+    {15, Counts::boss_waves, 5, "Beat 5 boss waves",
+     "Every boss wave whose bosses fall while you are in the arena, over all your runs. The host's game counts them."},
 }};
 
 // What it gives, in words ("+1 reroll each run."); "" for a mark.
@@ -142,6 +166,22 @@ struct PickFacts {
 };
 PickFacts FactsOf(const CoopRogueLevel::Picks& picks);
 
+// What only the run's owner knows of its kills, since the run began (a host change goes on from the last value heard).
+struct Tally {
+    static constexpr std::size_t kKindSlots = 18;   // on the wire: kKinds' indices are stable, a longer table's rest is left out
+    std::uint32_t run_id = 0;   // 0: none
+    std::uint16_t elites = 0, champions = 0, boss_waves = 0;
+    std::array<std::uint16_t, kKindSlots> kind = {};   // by CoopRogueWaves::kKinds index
+    void Kill(std::uint8_t kind_index, bool elite);
+    void BossWave();
+    bool operator==(const Tally&) const = default;
+};
+// Its body on the wire (coop_rogue_wire.h kTallyKey, after the head), little-endian: u32 run id, u16 elites, u16
+// champions, u16 boss waves, u16 kind[18], u16 spare[8] (0).
+inline constexpr std::size_t kTallyBody = 62;
+std::vector<std::uint8_t> PackTally(const Tally& t);
+std::optional<Tally> UnpackTally(std::span<const std::uint8_t> body);   // nothing: short, or no run
+
 // The run as our game knows it now.
 struct RunFacts {
     std::uint32_t run_id = 0;
@@ -153,6 +193,7 @@ struct RunFacts {
     std::uint32_t kills = 0;
     bool fell = false;       // our Link was down or dead at some time in this run's waves
     PickFacts picks = {};
+    std::optional<Tally> tally = {};   // nothing: not heard (an older host)
 };
 
 class Engine {
@@ -173,6 +214,7 @@ private:
         bool whole = false;    // from wave 1 on, never out
         bool fell = false;
         std::uint32_t kills = 0;   // the run's kills we have looked at
+        std::optional<Tally> tally = {};   // ... and its tally (nothing: the first one heard is where we begin)
     };
     Run run_;
     Book book_ = {};
