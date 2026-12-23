@@ -3232,6 +3232,7 @@ Director& TheDirector() {
 #include "coop/host/player_reader.hpp"
 #include "coop_dbno_body.h"
 #include "coop_boss_native.h"  // NoteOwnShotEnd (issue 150)
+#include "coop_weak_point_log.h"  // build-boss-weak-points-p0-0152: log lines only
 #include "coop_objects.h"  // OurLinkActor (row 177)
 #include "coop_flags.h"  // EmulatorMemory
 #include "coop_pvp_game.h"
@@ -3262,6 +3263,44 @@ bool On() {
 }
 
 class Glue {
+    // build-boss-weak-points-p0-0152 (log lines only): with a boss in the objects walk, where our shots ended and every
+    // bomb of this walk (coop_weak_point_log.h); then the lines due, hit records of any enemy too.
+    void NoteWeakPoints(const std::vector<Seen>& seen, const std::map<std::uint64_t, std::uint64_t>& live,
+                        const std::vector<coop::protocol::Message>& send) {
+        CoopWeakPointLog::Log& log = CoopWeakPointLog::TheLog();
+        const std::uint64_t now = CoopEvery::NowUs();
+        if (log.BossHere(now)) {
+            for (const auto& at : sync_.ReturnTurns()) {
+                log.ShotEnd("return shot", "turned", at, now);
+            }
+            for (const auto& f : sync_.Flights()) {
+                Vec3 at = f.last_at;
+                for (const auto& m : send) {
+                    if (const auto* gone = std::get_if<coop::protocol::ObjectRemove>(&m); gone && gone->id == f.id) {
+                        at = gone->position;
+                    }
+                }
+                log.ShotEnd(f.name,
+                            f.reason == coop::protocol::RemoveReason::hit        ? "hit"
+                            : f.reason == coop::protocol::RemoveReason::exploded ? "exploded"
+                                                                                 : "gone",
+                            at, now);
+            }
+            std::vector<CoopWeakPointLog::Bomb> bombs;
+            for (const Seen& s : seen) {
+                if (CoopBombShare::IsBomb(s.name) || CoopBombShare::IsBombchu(s.name)) {
+                    const bool copy = std::any_of(live.begin(), live.end(),
+                                                  [&s](const auto& made) { return made.second == s.address; });
+                    bombs.push_back({s.address, s.name, s.position, copy});
+                }
+            }
+            log.Bombs(bombs, now);
+        }
+        for (const auto& line : log.Take(now)) {
+            LOG_INFO(Core, "coop: weak point: {}", line);
+        }
+    }
+
 public:
     void Frame(Core::System& system, coop::host::Session* session,
                const std::optional<std::string>& scene, u64 now_us) {
@@ -3501,6 +3540,7 @@ public:
                 }
             }
         }
+        NoteWeakPoints(seen, live, send);  // log lines only (coop_weak_point_log.h)
         if (send.empty()) {
             return;
         }
