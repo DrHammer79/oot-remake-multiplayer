@@ -11,7 +11,7 @@ in a game from start to end. A report with your log helps (Report a problem).
 - **Alone:** the title's first page has a **Trial of Courage** row (no Host or Join needed). In a game: the - menu,
   Game rules > Game modes > Trial of Courage.
 - **With others:** the host opens the same page. Everyone in the game who has not left the run goes with them. Every
-  player needs the same version: 0.15.2 (protocol 30) plays only with 0.15.2.
+  player needs the same version: 0.15.2 (protocol 31) plays only with 0.15.2.
 - **Arena:** a sealed room the game itself uses for fights, or a circle in Hyrule Field at dusk (only a story file
   that has reached the field). The host (or you, alone) picks it before Start; during a run it is fixed.
 - **Shrines:** On or Off (off unless you turn it on), for the runs you start: the host's choice counts for everyone, so
@@ -85,8 +85,12 @@ in a game from start to end. A report with your log helps (Report a problem).
   arenas; party level 15 in a run; a pick at its top level; a combo.
 - A goal of one run needs the whole run: in the arena from wave 1 on. The enemies the party defeats while you are in the
   arena add up over all your runs, also when you joined late or left early.
-- A feat that is done says so once on the banner and stays done. For now it is a mark on the list: nothing is locked
-  behind it.
+- A feat that is done says so once on the banner and on the run's result card, and stays done.
+- Two feats give you something in every run from the next one on: **Reach wave 10** one more reroll, **Defeat 1000
+  enemies** a bottled fairy at the start. The others are a mark on the list. Each row's help says what it gives. Nothing
+  you had before waits for a feat.
+- **Feat rewards** on the same page is your own switch: *Earned* (a feat gives its reward once it is done) or *All open*
+  (you have every reward without the feats; they still count). It is `trial_feat_rewards = all` in `coop-options.ini`.
 - Each player's game keeps its own in `coop-trial-records.txt` (beside `coop-options.ini`), with the records. Nothing of
   it is sent. Split-screen players share the PC's feats; "without falling" looks at the first player's Link.
 
