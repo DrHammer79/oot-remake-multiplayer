@@ -57,6 +57,7 @@ struct Game {
     std::uint64_t now = 10 * kS;
     Rules rules = On();
     bool connected = true;
+    bool on_title = false;
     bool session_over = false;    // left, kicked, the host gone: no session comes back by itself
     bool guard_live = true;
     std::optional<std::int32_t> life = 12;
@@ -99,6 +100,7 @@ struct Game {
         in.rules = rules;
         in.connected = connected;
         in.session_over = session_over;
+        in.on_title = on_title;
         in.guard_live = guard_live;
         in.lethal = lethal;
         in.life = life;
@@ -723,6 +725,36 @@ TEST_CASE("dbno: the session is over while down or watching: up with the rules' 
         // Solo from here: a hit that kills is the game's own.
         CHECK(g.Step(true).state == State::up);
     }
+}
+
+TEST_CASE("dbno: the session is over and the title is up: up with no hearts, the next save's life stands") {
+    for (const bool watching : {false, true}) {
+        CAPTURE(watching);
+        Game g;
+        g.Down();
+        if (watching) {
+            g.Run(g.rules.BleedUs() + 2 * kFrame);
+            REQUIRE(g.machine.Now() == State::spectating);
+        }
+        g.connected = false;
+        g.session_over = true;
+        g.on_title = true;
+        g.life.reset();
+        const Output o = g.Step();
+        CHECK(o.state == State::up);
+        CHECK_FALSE(o.write_life.has_value());
+        g.on_title = false;
+        g.life = 28;  // another save
+        g.Step();
+        CHECK(g.life == 28);
+    }
+}
+
+TEST_CASE("dbno: the session is over: the revive hearts are the host's last, not the default") {
+    Rules host = On();
+    host.revive_life = 20;
+    CHECK(CoopDbno::EndRules(Rules{}, host, true).revive_life == 20);
+    CHECK(CoopDbno::EndRules(Rules{}, host, false) == Rules{});
 }
 
 TEST_CASE("dbno: the session is over in a Trial of Courage run: the run's rules go on") {

@@ -2,6 +2,11 @@
 #include <doctest/doctest.h>
 
 #include "coop_session_end.h"
+#include "coop_test_paths.hpp"
+
+#include <fstream>
+#include <iterator>
+#include <string>
 
 using CoopSessionEnd::LastFrame;
 using CoopSessionEnd::Path;
@@ -87,6 +92,12 @@ TEST_CASE("session end (rca-mp-tab-after-host-left-0144): 'disconnected' told ex
 }
 
 TEST_CASE("session end: the solo clean-up runs until our Link has been clean for a second") {
+    {
+        // No session: PvP's frame returns early, and lets a stun of our Link go first.
+        std::ifstream in(std::string(COOP_TEST_SOURCE_DIR) + "/../lichii/hook/coop_pvp_native_game.cpp", std::ios::binary);
+        const std::string pvp((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        CHECK(pvp.find("CoopPvpStunGame::Frame(false, scene, false, false, false, std::nullopt);") != std::string::npos);
+    }
     CoopSessionEnd::CleanUp c;
     CHECK_FALSE(c.On());  // solo from the start: never
     c.Step(true, 100);

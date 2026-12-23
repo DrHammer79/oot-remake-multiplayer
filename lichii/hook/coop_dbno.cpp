@@ -376,7 +376,11 @@ std::uint8_t Machine::PickReviver(const Input& in) const {
 namespace {
 // The session is over: up, once there is a Link to give the hearts to (a load is waited out).
 bool SessionLetsGo(const Input& in) {
-    return in.session_over && !in.run.on && in.life.has_value();
+    return in.session_over && !in.on_title && !in.run.on && in.life.has_value();
+}
+// Over, and on the title: up with no hearts, the next save's life stands.
+bool SessionLeftBehind(const Input& in) {
+    return in.session_over && in.on_title && !in.run.on;
 }
 }  // namespace
 
@@ -480,6 +484,10 @@ Output Machine::Frame(const Input& in) {
             out_seen_dead_ = true;
             out_alone_ = someone_up;  // row 330
             out.events.push_back(Event::died);
+            break;
+        }
+        if (SessionLeftBehind(in)) {
+            Enter(State::up, in.now_us);
             break;
         }
         if ((in.connected && !in.rules.on) || SessionLetsGo(in)) {
@@ -586,6 +594,10 @@ Output Machine::Frame(const Input& in) {
             out_seen_dead_ = true;
             out_alone_ = someone_up;  // row 330
             out.events.push_back(Event::died);
+            break;
+        }
+        if (SessionLeftBehind(in)) {
+            Enter(State::up, in.now_us);
             break;
         }
         if ((in.connected && !in.rules.on) || SessionLetsGo(in)) {

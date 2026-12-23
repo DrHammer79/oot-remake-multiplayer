@@ -321,6 +321,13 @@ constexpr bool Settled(State state, Guard guard, bool life_pending) {
     return state == State::up && guard == Guard::off && !life_pending;
 }
 
+// The rules for our Link once the session is over: a disconnect puts ours back to the defaults at once, but he gets up
+// with the revive hearts the host had set (`last`: the last rules heard).
+constexpr Rules EndRules(Rules now, const Rules& last, bool session_over) {
+    if (session_over) now.revive_life = last.revive_life;
+    return now;
+}
+
 struct Input {
     std::uint64_t now_us = 0;
     Rules rules;
@@ -328,6 +335,9 @@ struct Input {
     // The session is over (left, kicked, refused, the host gone), not a drop the client mends by itself: nobody can
     // help us up any more, so a downed or spectating Link gets up (a Trial of Courage run keeps its own rules).
     bool session_over = false;
+    // On the title screen (CoopSave::OnTitle), read once the session is over: the next Link may be another save's, so
+    // ours gets up with no hearts given.
+    bool on_title = false;
     bool guard_live = false;              // LifeGuard::Live
     bool lethal = false;                  // LifeGuard::TakeLethal
     std::optional<std::int32_t> life;     // our Link's life, quarter hearts; nothing: no Link to read

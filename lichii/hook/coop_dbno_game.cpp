@@ -81,6 +81,7 @@ struct Glue {
     std::mutex mutex;  // everything below that is not atomic
     Rules rules;       // the server's DBNO_MODE; off until it says
     bool heard = false;  // this connection has had its DBNO_MODE
+    Rules last_heard;    // the last DBNO_MODE of any connection (EndRules)
     bool run_said = false;  // design-rogue-core P1c: the run's rules were logged (once a run)
     Roster roster;     // the others' DBNO_STATE
     struct HoldIn {
@@ -287,6 +288,7 @@ void OnEvent(const coop::net::Event& event, coop::net::Client& client) {
         // server's values is the usual start, said by nobody.
         const bool news = rules != g.rules && (rules.set_by != 0 || !rules.on);
         g.rules = rules;
+        g.last_heard = rules;
         g.heard = true;
         if (news) {
             g.Line(RulesLine(rules, client.player_number(), NameOf(client, rules.set_by)));
@@ -328,6 +330,7 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
     Glue& g = TheGlue();
     const std::uint64_t now_us = SteadyUs();
     Rules rules;
+    Rules last_heard;
     bool heard = false;
     std::vector<Glue::HoldIn> holds;
     std::vector<Fallen> fallen;
@@ -337,6 +340,7 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
             g.session = session;
         }
         rules = g.rules;
+        last_heard = g.last_heard;
         heard = g.heard;
         holds.swap(g.holds);
     }
@@ -442,7 +446,7 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
 
     Input in;
     in.now_us = now_us;
-    in.rules = rules;
+    in.rules = EndRules(rules, last_heard, session_over);
     // design-rogue-core 4.4 (P1c): in a Trial of Courage run the rules are the run's, also with no session.
     if (run_on) {
         in.rules = RunRules(rules, connected && heard);
@@ -469,6 +473,7 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
     // Link neither gets up (mode looks off) nor counts as alone.
     in.connected = connected && heard;
     in.session_over = session_over;
+    in.on_title = session_over && CoopSave::OnTitle();
     in.guard_live = GuardLive();
     in.villain = CoopHvSideGame::MySide() == proto::HvSide::villain;
     in.lethal = g.guard.TakeLethal();
@@ -590,6 +595,12 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
         }
     } else if (out.state == State::up) {
         g.take_to.Drop();  // up again (a fairy, the title screen): nothing left to lower
+    }
+    if (in.on_title && !run_on) {
+        // The session is over and its Link is gone: hearts still on their way are not the next save's.
+        raise.Drop();
+        g.take_to.Drop();
+        g.life_write.store(-1);
     }
     if (const auto late = raise.Frame(in.life, now_us)) {
         g.life_write.store(*late);
