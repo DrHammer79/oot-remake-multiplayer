@@ -65,8 +65,10 @@ struct Params {
 static_assert(sizeof(Params) == 0x30);
 inline constexpr std::uint32_t kKindPlace = 0x10;
 
-// An actor's look-IK slots an AI node gave a place, on or ended (nullopt: it has none, or none was ever used).
-std::optional<coop::protocol::BossLookIk> ReadSlots(CoopPuppet::Guest& guest, std::uint64_t actor);
+// An actor's look-IK slots an AI node gave a place, on or ended, those that are on first (nullopt: it has none, or none
+// was ever used). `said`: what the log says of it (Table::NoteOwn); no place in it, so it changes with a start or end only.
+std::optional<coop::protocol::BossLookIk> ReadSlots(CoopPuppet::Guest& guest, std::uint64_t actor,
+                                                    std::string* said = nullptr);
 
 class Table {
 public:
@@ -93,6 +95,8 @@ public:
     // The caller (coop_callers.h): one call at a time.
     std::optional<CoopPuppet::Call> Step(CoopPuppet::Guest& guest, bool after_call, std::uint64_t result,
                                          std::uint64_t main_base, std::uint64_t now_ms);
+    // Present thread: a boss of ours, with what ReadSlots said of it; noted when it changes.
+    void NoteOwn(std::uint64_t actor, const std::string& said);
     std::vector<std::string> TakeNotes();
     Counts Totals() const;
     void Reset();
@@ -105,8 +109,11 @@ private:
         std::array<float, 3> from{};
         std::uint64_t since = 0;
         std::uint64_t frame = 0;          // the frame its call was made in
+        bool noted = false;               // the log said why its start was not made
     };
     using Key = std::pair<std::uint32_t, std::uint8_t>;  // controller, arbiter index
+    static constexpr std::size_t kMaxOwnNotes = 200;  // a game's: a start and an end a shot
+    void NoteNotMade(std::uint64_t actor, Aim& a, const char* why);
     static std::array<float, 3> Place(const Aim& a, std::uint64_t now_ms);
 
     mutable std::mutex mutex_;
@@ -117,6 +124,8 @@ private:
     bool allocating_ = false;
     bool no_block_ = false;
     std::uint64_t frame_ = 0;
+    std::map<std::uint64_t, std::string> own_said_;
+    std::size_t own_notes_ = 0;
     std::vector<std::string> notes_;
     Counts counts_;
 };

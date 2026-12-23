@@ -190,9 +190,8 @@ void Shields::Begin(CoopPuppet::Guest& guest, std::uint64_t main_base, std::uint
         std::array<float, 3> aim{};
         const auto state = CoopShotReflect::RecordState(guest, shooter, out_->first, out_->second);
         if (state.value_or(0) == 0) {
-            if (state) {
-                table_.ShotOver(own_shield_, out_->first, out_->second, now_ms);  // over, by a way that is no sleep call
-            }
+            // Over, by a way that is no sleep call; or its record is not there any more: the others must hear that too.
+            table_.ShotOver(own_shield_, out_->first, out_->second, now_ms);
             out_.reset();
         } else if (record != 0 && guest.Read(record + addr::kRecordAimed, &flags, sizeof flags) &&
                    (flags & addr::kAimedBit) != 0 && guest.Read(record + addr::kRecordAim, aim.data(), sizeof aim) &&
@@ -209,7 +208,10 @@ void Shields::Begin(CoopPuppet::Guest& guest, std::uint64_t main_base, std::uint
         const auto& [shooter, key, index] = it->first;
         const auto state = shooters.contains(shooter) ? CoopShotReflect::RecordState(guest, shooter, key, index)
                                                       : std::nullopt;
-        if (!state || (*state == 0 && (it->second.out || now_ms - it->second.since_ms > kLayerWaitMs))) {
+        // One that still waits for its shot stays, whatever its record says: NextShot gives it up after kLayerWaitMs.
+        // Erased here its wait began again for ever, and its owner's sleep behind it was never made (NEXT222).
+        const bool waits = !it->second.out && !it->second.ending && now_ms - it->second.asked_ms <= kLayerWaitMs;
+        if (!shooters.contains(shooter) || (state.value_or(0) == 0 && !waits)) {
             it = beams_.erase(it);
             continue;
         }
@@ -318,6 +320,7 @@ std::optional<CoopPuppet::Call> Shields::NextShot(CoopPuppet::Guest& guest, bool
             b.since_ms = now_ms;
             b.number = whose != shields_.end() ? whose->second : std::uint8_t{0};
         }
+        b.asked_ms = now_ms;
         if (b.layered_ms != 0 && now_ms - b.layered_ms >= kLayerLandMs) {
             shooting_ = at;
             return c;
@@ -328,8 +331,9 @@ std::optional<CoopPuppet::Call> Shields::NextShot(CoopPuppet::Guest& guest, bool
         }
         // A beam that could hit is not shown: the table hears it was refused and goes on.
         if (++counts_.hidden <= 8) {
+            const auto state = CoopShotReflect::RecordState(guest, c->x[0], key, index);
             Note("P" + std::to_string(b.number) + "'s Mirror Shield beam not shown: its body was not found (record " +
-                 std::to_string(index) + ")");
+                 std::to_string(index) + ", state " + (state ? std::to_string(*state) : std::string("not read")) + ")");
         }
         beams_.erase(at);
         after_call = true;

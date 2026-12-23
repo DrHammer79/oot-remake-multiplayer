@@ -1499,7 +1499,10 @@ std::optional<CoopPuppet::Call> Table::Step(CoopPuppet::Guest& guest, bool after
             if (kind != Kind::prepare) {
                 local = e.records.Local(t.shot.key, t.shot.asked);
                 if (!local) {
-                    ++counts_.not_prepared;
+                    if (++counts_.not_prepared <= 8) {
+                        Note(e.member.name + ": shots: the owner's " + Name(kind) + " of key " + Hex(t.shot.key) +
+                             " (owner record " + std::to_string(t.shot.asked) + ") not made: no such record is held here");
+                    }
                     e.queue.pop_front();
                     continue;
                 }

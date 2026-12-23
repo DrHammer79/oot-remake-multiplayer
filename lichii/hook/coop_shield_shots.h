@@ -95,6 +95,7 @@ private:
     struct Beam {
         std::uint8_t number = 0;
         std::uint64_t since_ms = 0;    // its shoot waits for the layer since then
+        std::uint64_t asked_ms = 0;    // its shoot was last asked for (each frame, while it waits)
         std::uint64_t layered_ms = 0;  // when the layer was first asked (0: not yet)
         bool out = false;
         bool ending = false;           // its player's list is gone or new: put to sleep here
