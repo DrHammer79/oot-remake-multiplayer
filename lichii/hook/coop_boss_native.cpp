@@ -2516,7 +2516,8 @@ std::vector<Table::TakenOver> Table::TakenOverFights() const {
     std::lock_guard lock(mutex_);
     std::vector<TakenOver> out;
     for (const auto& [bsa, e] : by_bsa_) {
-        if (e.actor != 0 && e.role == Role::owner && e.made_ours_at != 0 && !e.dying && !e.event_held &&
+        if (e.actor != 0 && e.role == Role::owner && e.made_ours_at != 0 &&
+            steps_ - e.made_ours_at <= kTakenSteps && !e.dying && !e.event_held &&
             e.attacked_at && *e.attacked_at + kFoughtSteps >= e.made_ours_at) {
             out.push_back({e.actor, e.name});
         }

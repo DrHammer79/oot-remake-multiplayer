@@ -990,8 +990,8 @@ public:
         std::uint32_t put_backs = 0;  // its drift rule's put-backs so far (rca-lizalfos-end-died-verb-drift-0144)
     };
     std::vector<CopyVerb> CopyBrainVerbs() const;
-    // A253: whom our game took over in a fight: ours since a hand-over, an attack within kFoughtSteps before it or any
-    // since, not dying, no event. CoopBoss::AimFrame gives one whose target went with its old owner a new one (not a
+    // A253: whom our game took over in a fight: ours since a hand-over at most kTakenSteps ago, an attack within
+    // kFoughtSteps before it or any since, not dying, no event. CoopBoss::AimFrame gives one whose target went with its old owner a new one (not a
     // steered boss: Steer does).
     struct TakenOver {
         std::uint64_t actor = 0;
@@ -999,6 +999,7 @@ public:
     };
     std::vector<TakenOver> TakenOverFights() const;
     static constexpr std::uint64_t kFoughtSteps = 1800;  // 30 s
+    static constexpr std::uint64_t kTakenSteps = 3600;   // 60 s: later it went home as in the game, and stays there
     // A253: a plain enemy's move asked again with only a moved place is recorded and sent at most this often (its AI
     // asks every frame while its target walks: it filled the change list with one swing).
     static constexpr std::uint64_t kAimResendSteps = 15;  // 0.25 s
