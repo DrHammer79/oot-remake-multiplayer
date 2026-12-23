@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
 // Trial of Courage, the feats' side in the module (lichii/hook/coop_rogue_feats.h; design-trial-feats-0153 phase 1):
-// the run's numbers fed to the engine 4 times a second, the feat lines of the records file, a banner per feat done.
-// The run module calls all of it under its own lock, from its frame and from the menu's look at the page.
+// the run's numbers fed to the engine 4 times a second, the feat lines of the records file, a banner per feat done, and
+// what is done told to CoopRogueFeats::SetDone (what the feats give asks there).
+// The run module calls all of it under its own lock, from its frame and from the menu's look at the page (DoneIn: any
+// thread).
 #pragma once
 
 #include <cstdint>
@@ -34,6 +36,9 @@ struct Shown {
     bool operator==(const Shown&) const = default;
 };
 std::vector<Shown> Rows(std::uint64_t now_ms, const PathOf& path);
+
+// The feats done in run 'run_id', in their order, for the result card (the last run that did one). Any thread.
+std::vector<std::uint8_t> DoneIn(std::uint32_t run_id);
 
 // Tests: as at the game's start.
 void Reset();

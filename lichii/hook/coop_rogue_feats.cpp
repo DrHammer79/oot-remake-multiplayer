@@ -4,6 +4,7 @@
 #include "coop_rogue_feats.h"
 
 #include <algorithm>
+#include <atomic>
 #include <bit>
 #include <charconv>
 #include <limits>
@@ -77,6 +78,50 @@ std::optional<std::size_t> IndexOf(std::uint8_t id) {
         if (kFeats[i].id == id) return i;
     }
     return std::nullopt;
+}
+
+std::string_view GivesText(const Row& row) {
+    switch (row.gives) {
+    case Gives::reroll: return "+1 reroll each run.";
+    case Gives::fairy: return "A bottled fairy at the start of each run.";
+    case Gives::mark: break;
+    }
+    return {};
+}
+
+namespace {
+std::atomic<std::uint32_t> g_done{0};
+std::atomic<bool> g_all_open{false};
+}  // namespace
+
+std::uint32_t DoneBits(const Book& book) {
+    std::uint32_t bits = 0;
+    for (std::size_t i = 0; i < book.size(); ++i) {
+        if (book[i].Done()) bits |= std::uint32_t{1} << kFeats[i].id;
+    }
+    return bits;
+}
+
+void SetDone(std::uint32_t bits) { g_done.store(bits, std::memory_order_relaxed); }
+void SetAllOpen(bool all) { g_all_open.store(all, std::memory_order_relaxed); }
+bool AllOpen() { return g_all_open.load(std::memory_order_relaxed); }
+std::uint32_t OpenedBits() { return AllOpen() ? ~std::uint32_t{0} : g_done.load(std::memory_order_relaxed); }
+
+bool Opened(std::uint8_t feat) {
+    return feat == 0 || AllOpen() || (feat < 32 && ((OpenedBits() >> feat) & 1u) != 0);
+}
+
+bool Has(Gives boon) {
+    return std::any_of(kFeats.begin(), kFeats.end(), [boon](const Row& r) { return r.gives == boon && Opened(r.id); });
+}
+
+std::string DoneLine(std::span<const std::uint8_t> ids, const std::string& feats, const std::string& more) {
+    if (ids.empty()) return {};
+    const auto i = IndexOf(ids.back());
+    if (!i) return {};
+    std::string line = feats + ": " + kFeats[*i].goal;
+    if (ids.size() > 1) line += " (+" + std::to_string(ids.size() - 1) + " " + more + ")";
+    return line;
 }
 
 std::uint32_t Shown(const Row& row, const Have& have) {

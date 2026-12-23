@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// Trial of Courage, the feats (reports/design-design-trial-feats-0153.md, phase 1). Pure: numbers in, events out, and
+// Trial of Courage, the feats (reports/design-design-trial-feats-0153.md, phases 1 and 2). Pure: numbers in, events out, and
 // the text of the records file; the module's side is hookshot/src/coop_rogue_feats_game.h.
 //
 // A feat is a goal over one run or many ("Reach wave 10", "Defeat 1000 enemies"). Every game keeps its own, solo and
@@ -10,12 +10,18 @@
 // The lasting part is lines of coop-trial-records.txt (coop_rogue_records.h):
 //   "feat1 <id> <count> <yyyy-mm-dd|->"   one per feat touched; the date is the day it was done, "-" while open.
 // <count> is the counter (feat 8: a bit per arena id). Every other line is kept byte for byte where it is.
+//
+// What a done feat gives (phase 2) is asked in ONE place, Opened(feat): a boon of this table, a pick row of the arsenal
+// (its `feat`), whatever else names a feat. Nothing that was open before the feats came waits for one
+// (tests/lichii/rogue_feats_test.cpp). Each player's own switch "Feat rewards: All open" (coop-options.ini
+// trial_feat_rewards = all) gives everything without the feats; it never marks one done.
 #pragma once
 
 #include <array>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -35,23 +41,31 @@ enum class Counts : std::uint8_t {
 };
 inline constexpr std::uint32_t kArenaWave = 5;
 
+// What a done feat gives its player, for good: small, and only these; the rest is new pick rows (arsenal Row::feat).
+enum class Gives : std::uint8_t {
+    mark,     // the mark on the list
+    reroll,   // one more reroll in each run
+    fairy,    // a bottled fairy as each run begins for him
+};
+
 struct Row {
     std::uint8_t id = 0;   // in the file: never given to another goal
     Counts counts = Counts::best_wave;
     std::uint32_t need = 1;
     const char* goal = "";   // the page's row and the banner (at most 24 letters: CoopPauseTab::kRowChars)
     const char* help = "";
+    Gives gives = Gives::mark;
 };
 
 // The one table: ids are stable, the numbers may be balanced. Ids 12-15 are phase 3's (kinds, elites, boss waves),
 // 16-31 the other 0153 designs'.
 inline constexpr std::array<Row, 11> kFeats{{
     {1, Counts::best_wave, 5, "Reach wave 5", "In one run, in the arena from wave 1 on."},
-    {2, Counts::best_wave, 10, "Reach wave 10", "In one run, in the arena from wave 1 on."},
+    {2, Counts::best_wave, 10, "Reach wave 10", "In one run, in the arena from wave 1 on.", Gives::reroll},
     {3, Counts::best_wave, 20, "Reach wave 20", "In one run, in the arena from wave 1 on."},
     {4, Counts::best_wave, 30, "Reach wave 30", "In one run, in the arena from wave 1 on."},
     {5, Counts::kills, 1000, "Defeat 1000 enemies",
-     "Every enemy the party defeats while you are in the arena, over all your runs."},
+     "Every enemy the party defeats while you are in the arena, over all your runs.", Gives::fairy},
     {6, Counts::kills, 5000, "Defeat 5000 enemies",
      "Every enemy the party defeats while you are in the arena, over all your runs."},
     {7, Counts::wave_no_fall, 10, "Wave 10 without falling",
@@ -62,6 +76,9 @@ inline constexpr std::array<Row, 11> kFeats{{
     {10, Counts::top_pick, 1, "A pick at its top level", "Take the same upgrade until it can go no higher."},
     {11, Counts::combo, 1, "Make a combo", "Bring two picks that belong together to their top level, then take their combo."},
 }};
+
+// What it gives, in words ("+1 reroll each run."); "" for a mark.
+std::string_view GivesText(const Row& row);
 
 // What we have of one feat.
 struct Have {
@@ -93,6 +110,30 @@ Book ReadFeats(std::string_view file_text);
 std::string PutFeats(std::string_view file_text, const Book& book);
 // The further of the two for each feat (two games of one PC share the file: neither takes from the other).
 Book Merged(const Book& a, const Book& b);
+
+// ---- what the feats open (any thread) ----
+static_assert([] {
+    for (const Row& r : kFeats) {
+        if (r.id == 0 || r.id > 31) return false;
+    }
+    return true;
+}(), "a feat's id is its bit");
+// The done feats of a book, bit = id.
+std::uint32_t DoneBits(const Book& book);
+// The module's: what is done now; the options': the player's switch.
+void SetDone(std::uint32_t bits);
+void SetAllOpen(bool all);
+bool AllOpen();
+// What is open for this player now, bit = id (All open: every bit), as CoopRogueLevel::Me::opened takes it.
+std::uint32_t OpenedBits();
+// Whether what waits for 'feat' is open (0, no feat: always).
+bool Opened(std::uint8_t feat);
+// Whether a feat that gives this is open.
+bool Has(Gives boon);
+
+// The result card's line of the feats done in a run, in the order they were done: "Feats: Reach wave 10 (+2 more)", the
+// last one named; "" none.
+std::string DoneLine(std::span<const std::uint8_t> ids, const std::string& feats, const std::string& more);
 
 // What our picks say.
 struct PickFacts {

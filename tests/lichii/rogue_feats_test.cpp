@@ -10,6 +10,7 @@
 #include <string>
 #include <vector>
 
+#include "coop_rogue_arsenal.h"
 #include "coop_rogue_feats.h"
 #include "coop_rogue_records.h"
 #include "coop_rogue_run.h"
@@ -52,6 +53,66 @@ TEST_CASE("rogue feats: the table: ids once, below the other designs', goals tha
     CHECK(kFeats[*IndexOf(8)].need <= CoopRogue::kArenas.size());
     CHECK_FALSE(IndexOf(0));
     CHECK_FALSE(IndexOf(12));
+}
+
+TEST_CASE("rogue feats: nothing that was there before the feats waits for one") {
+    // (every arsenal row up to momentum's last, sure_footing: the picks of 0.15.2; later rows may name a feat)
+    bool old = true;
+    for (const auto& r : CoopRogueArsenal::kRows) {
+        CAPTURE(r.id);
+        if (old) CHECK(r.feat == 0);
+        CHECK((r.feat == 0 || IndexOf(r.feat)));
+        old = old && r.id != "sure_footing";
+    }
+    CHECK_FALSE(old);
+    for (const auto& r : CoopRogueLevel::Table()) {   // (the heart, the arms, the refills: grants have none)
+        CAPTURE(r.name);
+        if (r.kind == CoopRogueLevel::Kind::grant) CHECK(r.feat == 0);
+    }
+}
+
+TEST_CASE("rogue feats: what is open: done feats, or everything with All open, the boons and their words") {
+    struct Back {   // (the module's and the options' values as they were)
+        ~Back() {
+            SetDone(0);
+            SetAllOpen(false);
+        }
+    } back;
+    SetDone(0);
+    SetAllOpen(false);
+    CHECK(Opened(0));   // (no feat)
+    CHECK_FALSE(Opened(2));
+    CHECK_FALSE(Has(Gives::reroll));
+    CHECK_FALSE(Has(Gives::fairy));
+    Book book;
+    book[*IndexOf(2)] = {9, ""};   // (on its way: not done)
+    CHECK(DoneBits(book) == 0);
+    book[*IndexOf(2)] = {10, kDay};
+    CHECK(DoneBits(book) == 1u << 2);
+    SetDone(DoneBits(book));
+    CHECK(Opened(2));
+    CHECK_FALSE(Opened(5));
+    CHECK(Has(Gives::reroll));
+    CHECK_FALSE(Has(Gives::fairy));
+    CHECK_FALSE(Opened(200));   // (another version's id)
+    SetAllOpen(true);
+    for (const Row& r : kFeats) CHECK(Opened(r.id));
+    CHECK(Has(Gives::fairy));
+    CHECK(OpenedBits() == ~std::uint32_t{0});
+    SetAllOpen(false);
+    CHECK_FALSE(Opened(5));     // (the switch marks nothing done)
+    int boons = 0;
+    for (const Row& r : kFeats) {
+        CHECK((r.gives == Gives::mark) == GivesText(r).empty());
+        boons += r.gives != Gives::mark ? 1 : 0;
+    }
+    CHECK(boons == 2);
+}
+
+TEST_CASE("rogue feats: the result card's line") {
+    CHECK(DoneLine({}, "Feats", "more").empty());
+    CHECK(DoneLine(Ids{1}, "Feats", "more") == "Feats: Reach wave 5");
+    CHECK(DoneLine(Ids{1, 8, 2}, "Feats", "more") == "Feats: Reach wave 10 (+2 more)");
 }
 
 TEST_CASE("rogue feats: best wave: done once, at its wave, in a whole run") {
