@@ -2174,10 +2174,60 @@ TEST_CASE("played-ask-drops: a boss ask our save has played already is asked for
         CHECK_FALSE(out.play_own);  // not played before: the played filter stays
         l.played_names = beaten;
         Director again;
+        Local before = l;
+        before.boss_made = false;
+        before.boss_ours = std::nullopt;
+        again.Tick(before, {}, 900'000);  // the room, before our game made him
+        again.Tick(l, {}, 950'000);
         again.Receive(intro);
         out = again.Tick(l, {}, 1'000'000);
         CHECK(out.play == std::optional<std::string>("Dm_FireTemple_BossIn"));
         CHECK(out.play_own);
+        // In the fight our session is lost and comes back; a late player walks in: never a second intro over it.
+        again.Reset();
+        Local unread = l;
+        unread.walk_read = false;
+        again.Tick(unread, {}, 30'000'000);
+        again.Receive(intro);
+        out = again.Tick(l, {}, 31'000'000);
+        CHECK(out.play == std::optional<std::string>("Dm_FireTemple_BossIn"));
+        CHECK_FALSE(out.play_own);
+        // Our Link walked out, he was deleted alive (still read as made): no intro with no boss.
+        Director left;
+        left.Tick(before, {}, 900'000);
+        left.Tick(l, {}, 950'000);
+        Local gone = l;
+        gone.boss_ours = std::nullopt;
+        gone.boss_gone = true;
+        left.Receive(intro);
+        CHECK_FALSE(left.Tick(gone, {}, 1'000'000).play_own);
+        // Made again after a wipe: a new body, its intro plays.
+        left.Reset();
+        left.Tick(gone, {}, 40'000'000);
+        left.Tick(l, {}, 40'050'000);
+        left.Receive(intro);
+        CHECK(left.Tick(l, {}, 40'100'000).play_own);
+    }
+    SUBCASE("a stage change: asked with the sisters here, never where the fused Twinrova stands") {
+        constexpr std::uint8_t kMergeRow = 10;
+        const Vec in_room{0.0f, 140.0f, -157.8f};
+        const auto merge = Scene(1, kMergeRow, proto::BossSceneKind::intro_start, in_room, "SpiritTemple");
+        Local l = At(in_room, 2, false, "SpiritTemple");
+        l.boss_made = true;
+        l.boss_ours = false;
+        l.boss_walked = 1u << 7;  // the game reads the sisters as row 7 of the walk
+        l.boss_later = false;
+        l.played_names = beaten;
+        Director sisters;
+        sisters.Receive(merge);
+        Actions out = sisters.Tick(l, {}, 1'000'000);
+        CHECK(out.play == std::optional<std::string>("SageOfSpirit_BossChange"));
+        CHECK(out.play_own);
+        l.boss_later = true;
+        Director fused;
+        fused.Reset();
+        fused.Receive(merge);
+        CHECK_FALSE(fused.Tick(l, {}, 1'000'000).play_own);
     }
     SUBCASE("no boss in our game: dropped as before") {
         proto::BossScene gohma = Scene(1, kGohma, proto::BossSceneKind::intro_start, kInRoom);
@@ -2223,7 +2273,16 @@ TEST_CASE("played-ask-drops: a boss ask our save has played already is asked for
         owner.boss_ours = true;
         owner.played_names = beaten;
         owner.played_asks = kIntroBit | kDeathBit;
+        Director back;  // our session came back in the fight: his intro ran here
+        back.Reset();
+        back.Receive(ask);
+        CHECK_FALSE(back.Tick(owner, {}, 1'000'000).play_own);
         Director a;
+        Local before = owner;
+        before.boss_made = false;
+        before.boss_ours = std::nullopt;
+        a.Tick(before, {}, 900'000);
+        a.Tick(owner, {}, 950'000);
         a.Receive(ask);
         Actions out = a.Tick(owner, {}, 1'000'000);
         CHECK(out.play == std::optional<std::string>("Dm_FireTemple_BossIn"));

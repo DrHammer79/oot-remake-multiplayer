@@ -184,6 +184,8 @@ struct Local {
     std::uint32_t played_asks = 0;
     // played-ask-drops: the same asks by name (PlayedNames; empty with nobody else in the session).
     std::vector<std::string_view> played_names;
+    // ... and whether the object walk was read (fresh) this tick: only then is a boss not seen a boss not there.
+    bool walk_read = true;
 };
 
 // One of our game's own event requests since the last tick.
@@ -479,6 +481,8 @@ private:
     // played-ask-drops: whether our game has boss `b` now; and the last step of a tick: whether `play` goes past the
     // requester's played filter (Actions::play_own).
     static bool HasBoss(std::uint8_t b, const Local& local);
+    // ... whether our game knows this body of him from before his fight began (Body): once a tick, before the asks.
+    void BodyStep(const Local& local);
     void PlayOwn(const Local& local, Actions& out);
     void WaitForOwnAsk(std::uint8_t b, const Local& local, std::uint64_t now_us, Actions& out);
     void LetAsk(std::uint8_t b, const Local& local, Actions& out) const;
@@ -551,6 +555,11 @@ private:
     std::string door_starter_ = "link";
     bool holds_on_ = true;  // build-boss-rally-pd: off for the session once a held ask was not taken
     std::uint32_t last_hold_ = 0;
+    // played-ask-drops: the boss's body in our game, by row. A played intro is asked again only for a body seen from
+    // its start whose intro did not run here (waiting). A body that stands at the first reading after a Reset (a
+    // reconnect, a session begun in the fight) may be in its fight already: begun, its played intro stays dropped.
+    enum class Body : std::uint8_t { unread, none, waiting, begun };
+    std::array<Body, kBossCount> bodies_{};
     std::array<std::array<std::uint64_t, 2>, kBossCount> played_at_{};  // C4: when our game's intro / death ended  // ... and the asks the last Tick held (a refused ask of one of them is ours to start)
 
     mutable std::mutex inbox_mutex_;

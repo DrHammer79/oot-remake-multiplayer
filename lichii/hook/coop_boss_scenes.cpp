@@ -256,6 +256,7 @@ void Director::Reset() {
     holds_on_ = true;
     last_hold_ = 0;
     played_at_ = {};
+    bodies_ = {};
     playing_.reset();
     stages_asked_.clear();
     event_ = false;
@@ -690,6 +691,25 @@ bool Director::HasBoss(std::uint8_t b, const Local& local) {
     return room != nullptr && local.scene == room->scene && (local.boss_ours.has_value() || local.boss_made == true);
 }
 
+void Director::BodyStep(const Local& local) {
+    if (!local.walk_read) {
+        return;  // a menu, a load, the first ticks of a session: nothing is known
+    }
+    for (std::size_t i = 0; i < bodies_.size(); ++i) {
+        const auto b = static_cast<std::uint8_t>(i);
+        const CoopBoss::Room* room = RoomOf(kBosses[i]);
+        // (boss_gone: deleted alive as our Link walked out; boss_made and boss_walked still read as there)
+        const bool gone = room != nullptr && local.scene == room->scene && local.boss_gone;
+        if (gone || !HasBoss(b, local)) {
+            bodies_[i] = Body::none;
+        } else if (bodies_[i] == Body::unread || (playing_ && playing_->boss == b && playing_->kind == Kind::intro)) {
+            bodies_[i] = Body::begun;
+        } else if (bodies_[i] == Body::none) {
+            bodies_[i] = Body::waiting;
+        }
+    }
+}
+
 void Director::PlayOwn(const Local& local, Actions& out) {
     // The requester drops a name our save has played (Requester::Expire: it guards against a second run of an event our
     // game took meanwhile). A boss fight is played again (a retry after a wipe, a save that beat it before), so an ask
@@ -702,11 +722,26 @@ void Director::PlayOwn(const Local& local, Actions& out) {
         return;
     }
     Fight& f = fights_[of->first];
-    out.play_own = f.had_boss || f.held == *out.play || f.asked_owner_name == *out.play;
+    const bool asked_here = f.held == *out.play || f.asked_owner_name == *out.play;
+    const char* why = ": our save has played it before and our game has no boss here: the requester drops it";
+    if (of->second == Kind::outro) {
+        out.play_own = f.had_boss || asked_here;
+    } else if (StageParent(of->first) >= 0) {
+        // A stage change needs the stage before it standing here, and not the next one (sisters_alive: a new fight,
+        // twinrova_walked keeps its reading a while).
+        const bool later = local.boss_later == true || (local.twinrova_walked && !local.sisters_alive);
+        out.play_own = !later && !local.boss_gone && (f.had_boss || asked_here);
+        if (later) why = ": our save has played it before and the next stage stands here: the requester drops it";
+    } else {
+        const Body body = bodies_[of->first];
+        out.play_own = body != Body::begun && (body == Body::waiting || asked_here);
+        if (body == Body::begun) {
+            why = ": our save has played it before and this fight may have begun here: the requester drops it";
+        }
+    }
     if (std::exchange(f.own_said, true)) return;
     out.log.push_back(*out.play + (out.play_own ? ": our save has played it before: asked for our game alone"
-                                                : ": our save has played it before and our game has no boss here: "
-                                                  "the requester drops it"));
+                                                : why));
 }
 
 void Director::WaitForOwnAsk(std::uint8_t b, const Local& local, std::uint64_t now_us, Actions& out) {
@@ -812,7 +847,7 @@ void Director::Take(const proto::Message& m, const Local& local, std::uint64_t n
                     // played-ask-drops: the appear setting would be dropped as played (and could set a finished quest
                     // back): the intro alone where our boss stands already; otherwise the asker starts it itself.
                     if (const CoopBoss::Room* room = RoomOf(bb);
-                        room != nullptr && !CoopBoss::MayMoveIn(*room, local.boss_made)) {
+                        room != nullptr && (local.boss_gone || !CoopBoss::MayMoveIn(*room, local.boss_made))) {
                         out.log.push_back(std::string(bb.intro) + ": player " + std::to_string(s->player_number) +
                                           "'s copy asked it first: our save has played " + std::string(ask) +
                                           " and our boss is not made: not asked, their game starts it");
@@ -1616,6 +1651,7 @@ Actions Director::Tick(const Local& local, const std::vector<Request>& ours, std
         std::lock_guard lock(inbox_mutex_);
         in.swap(inbox_);
     }
+    BodyStep(local);  // played-ask-drops
     for (const auto& m : in) {
         Take(m, local, now_us, out);
     }

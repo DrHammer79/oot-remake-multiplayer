@@ -761,6 +761,8 @@ bool Glue::Scenes(Core::System& system, std::uint64_t main, const Local& local, 
             here.boss_made = !*here.boss_later && CoopObjects::LastBossOnWalk(sb->bodies);
         }
     }
+    // played-ask-drops: LastBossAlive has a value for any body on every fresh walk.
+    here.walk_read = CoopObjects::LastBossAlive(CoopBoss::Bodies(CoopBoss::Rooms()[0])).has_value();
     // fix-boss-end-hold-0144: which rows' boss is on our walk, wherever we are (a stage too).
     for (const auto& room : CoopBoss::Rooms()) {
         if (room.index < 16 && CoopObjects::LastBossOurs(CoopBoss::Bodies(room)).has_value()) {
