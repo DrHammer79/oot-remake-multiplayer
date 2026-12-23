@@ -1058,8 +1058,12 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<co
         local.link = reading->link_actor;   // rca-trial-start-warp-0144: the place outlives Link (issue #341)
     }
     // warp-held-softlock: held, being lifted (asked yes) or thrown, or holding another player.
+    const CoopPuppet::LiftHold hold = CoopPuppet::LiftHoldRead();
     local.in_hands = g.hands.Tick(CoopLiftPlayerGame::Carried() || CoopLiftPlayerGame::OurInputOff() ||
-                                      CoopLiftPlayerGame::Lifting(), now);
+                                      CoopLiftPlayerGame::Lifting(),
+                                  session != nullptr ? std::optional<GameHold>(GameHold{hold.holds, hold.steps})
+                                                     : std::nullopt,
+                                  now);
     g.grounded.Add(local, now);
     bool load_runs = local.loading_banc;
     if (main_base != 0 && !reading) {  // (a load has no reading)
@@ -1512,7 +1516,7 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<co
                       g.trip.phase() == Trip::Phase::travelling || g.trip.phase() == Trip::Phase::settling;
     g_map_underway.store(g.load_underway.Tick(ours, local, now), std::memory_order_release);
     // warp-held-softlock: the lift frame after this one ends our lift (the game's own drop); asked again every frame
-    // until the hands are empty. HandsGate then waits for our Link to land.
+    // until the hands are empty (HandsGate).
     const bool travelling = g.trip.phase() == Trip::Phase::travelling;
     g_leaving.store(g.map_ask.active() || travelling, std::memory_order_release);
     if (LetGoWanted(local, g.map_ask.phase() == MapAsk::Phase::held, travelling)) {

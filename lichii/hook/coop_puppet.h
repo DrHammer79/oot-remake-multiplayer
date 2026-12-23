@@ -2299,6 +2299,7 @@ private:
     // Row 312 round 5: our own Link's lift from its BSA action verbs (CoopLiftPlayer::LiftOfVerbs), read once a
     // frame; nothing when its BSA could not be read. Published for the lift glue (OurLinkLift).
     std::optional<CoopLiftPlayer::OurLift> OwnLift(Guest& guest);
+    bool PlayerLiftHolds(Guest& guest) const;  // LiftHoldRead
     // lift-model: true when our Link's Lifter holds this copy and the lift does not keep it (`kept`): the game's
     // own let-go is owed (LetGoCall) and the caller leaves the copy where the game has it this frame.
     bool LetGoFirst(Slot& slot, Guest& guest, bool kept, const char* what);
@@ -3177,6 +3178,14 @@ bool GrabCopyRidesHost(std::uint64_t actor);
 // Row 419: the carrier copy's Lifter held our real Link when last read (the game's own state; false once it let go).
 // Any thread.
 bool OurLinkLifterHeld();
+// warp-held-softlock: the game's own player lifts our Link is in, as read on every step of the main director, also
+// after our lift state ended: `holds` while a copy's Lifter holds our Link (or its hold steps are not done), or our
+// Link's Lifter holds a copy. A copy that is gone holds nothing. `steps`: how many steps read it. Any thread.
+struct LiftHold {
+    bool holds = false;
+    std::uint64_t steps = 0;
+};
+LiftHold LiftHoldRead();
 // Row 511 G1 (design-fix-511 E4 (b)): what this game has of player `player` to hold our Link with: a live real Player
 // whose Lifter reads (parked is fine), one whose Lifter does not read, or none (only a look donor or nothing). Set by
 // the director's frame of that slot; none once it is deleted or the director stops. Any thread.

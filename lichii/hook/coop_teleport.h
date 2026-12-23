@@ -284,20 +284,33 @@ struct Local {
     // the game takes an event asked now, fades out and stands still there, black, for as long as the pause lasts.
     bool world_held = false;
     // warp-held-softlock: our Link is in another player's hands or thrown by them, holds another player, or was so
-    // less than HandsGate::kStandUs ago. A map change event that begins in the hands never ends: the event waits for
+    // a moment ago (HandsGate). A map change event that begins in the hands never ends: the event waits for
     // our Link, whom the carrier copy's Lifter holds, and no let-go may be called in our own event (row 448).
     bool in_hands = false;
 };
 
-// Local::in_hands: the hands themselves, and kStandUs after them (the game's own drop and landing).
+// The game's own hold as last read on its main thread: whether a Lifter there holds (a player's copy our Link, or our
+// Link's own a copy), and how many steps have read it (0: nothing reads it).
+struct GameHold {
+    bool holds = false;
+    std::uint64_t steps = 0;
+};
+
+// Local::in_hands: from the lift (`lift`: ours by our own state) until the game itself no longer holds (GameHold: the
+// drop is made by later game steps, and may fail), kStandSteps more steps have read so, and kStandUs has passed (the
+// landing). A main thread that stands still takes no step: still in the hands. MapAsk::kHoldUs is the way out of a
+// Lifter that never lets go. `game` nothing (no session): kStandUs only.
 class HandsGate {
 public:
     static constexpr std::uint64_t kStandUs = 1'000'000;
-    bool Tick(bool hands, std::uint64_t now_us) {
-        if (hands) {
+    static constexpr std::uint64_t kStandSteps = 10;
+    bool Tick(bool lift, const std::optional<GameHold>& game, std::uint64_t now_us) {
+        const bool read = game && game->steps != 0;
+        if (lift || (read && game->holds)) {
             seen_ = true;
             last_us_ = now_us;
-        } else if (seen_ && now_us - last_us_ >= kStandUs) {
+            steps_ = read ? game->steps : 0;
+        } else if (seen_ && now_us - last_us_ >= kStandUs && (!read || game->steps - steps_ >= kStandSteps)) {
             seen_ = false;
         }
         return seen_;
@@ -306,6 +319,7 @@ public:
 private:
     bool seen_ = false;
     std::uint64_t last_us_ = 0;
+    std::uint64_t steps_ = 0;
 };
 
 // Whether a map change of ours (a MapAsk still held, a Trip on its way) waits only for the hands to let go: the lift
