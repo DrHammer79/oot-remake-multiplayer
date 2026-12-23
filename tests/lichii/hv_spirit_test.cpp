@@ -364,6 +364,29 @@ TEST_CASE("hv spirit: a Villain's hearts are held, in an enemy, over a loaded sa
     CHECK_FALSE(s.Step(in).set_life);
 }
 
+TEST_CASE("hv spirit: a Hero turned Villain while down is held at the hearts he is raised to, not at the down's life") {
+    const std::vector<CoopDbno::Teammate> heroes{Hero(2, 4.0f)};
+    sp::Spirit s;
+    auto in = At(0, heroes);
+    in.life = 1;  // downed
+    in.life_owed = true;
+    CHECK_FALSE(s.Step(in).set_life);
+    in = At(16, heroes);  // up, the raise asked and not landed
+    in.life = 1;
+    in.life_owed = true;
+    CHECK_FALSE(s.Step(in).set_life);
+    in = At(32, heroes);
+    in.life = 12;  // landed: these are his
+    CHECK_FALSE(s.Step(in).set_life);
+    in = At(48, heroes);
+    in.life = 3;
+    CHECK(s.Step(in).set_life == 12);
+    in = At(64, heroes);  // the round's end, a Hero again
+    in.villain = false;
+    in.life = 3;
+    CHECK(s.Step(in).set_life == 12);
+}
+
 TEST_CASE("hv spirit: A reaches climbs and crawls only") {
     CHECK(sp::AReachesGame(action::kClimb));
     CHECK(sp::AReachesGame(action::kCrawl));
