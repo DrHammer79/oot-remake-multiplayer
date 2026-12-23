@@ -4868,7 +4868,15 @@ TEST_CASE("pause tab: the title's list handed anew keeps the cursor on its game 
     // it is gone: a row of the list
     m.SetFound({a}, "");
     CHECK_FALSE(Selected(m).empty());
-    // the row under the games stays chosen as games come and go
+    // the rows under the games stay chosen as games come and go (else A on Search joins the game that came)
+    m.SetFound({a, b, c}, "");
+    SelectRow(m, "Search");
+    m.SetFound({lan, a, b, c}, "");
+    CHECK(Selected(m) == "Search");
+    m.SetFound({a}, "");
+    CHECK(Selected(m) == "Search");
+    m.SetFound({}, "");   // (no game: no Search row; a row that can be chosen)
+    CHECK(Selected(m) == "Enter a code or address");
     m.SetFound({a, b, c}, "");
     SelectRow(m, "Enter a code or address");
     m.SetFound({lan, a, b, c}, "");
