@@ -1149,9 +1149,10 @@ public:
     }
 
     void Want(u64 main, std::vector<Pose> poses, std::vector<u64> removes,
-              std::vector<PlayWish> plays) {
+              std::vector<PlayWish> plays, std::vector<u64> sleeps) {
         std::lock_guard lock(mutex_);
         main_ = main;
+        sleeps_ = std::move(sleeps);
         poses_ = std::move(poses);
         removes_ = std::move(removes);
         plays_ = std::move(plays);
@@ -1586,6 +1587,7 @@ public:
             }
             next_ = 0;
             next_remove_ = 0;
+            work_sleeps_ = sleeps_;
         }
         if (main_ == 0) {
             return std::nullopt;
@@ -1833,6 +1835,20 @@ public:
             ++deleted_;
             CoopPuppet::Call c;
             c.function = main_ + kRequestDelete;
+            c.x[0] = a;
+            c.x[1] = 0;
+            return c;
+        }
+        // A copy's own child its boss's AI holds for good (Sync::Sleeps): the game's own sleep, reason 0 as its
+        // OneShotActorSleepThis asks it; the holder's wake clears that reason. Only one awake now is asked.
+        while (!work_sleeps_.empty()) {
+            const u64 a = work_sleeps_.back();
+            work_sleeps_.pop_back();
+            if (!Alive(guest, a)) {
+                continue;
+            }
+            CoopPuppet::Call c;
+            c.function = main_ + CoopCopyAwake::kRequestSleep;
             c.x[0] = a;
             c.x[1] = 0;
             return c;
@@ -2443,6 +2459,7 @@ private:
     CoopFollow::Cadence cadence_;  // jitter-2: the game frames' time made even
     CoopNpcAnim::Resync resync_;  // jitter-b: townspeople's frame sets
     std::vector<u64> removes_;
+    std::vector<u64> sleeps_;  // Sync::Sleeps, by the last walk
     std::vector<PlayWish> plays_;
     std::size_t replayed_ = 0;
     std::vector<PlayWish> work_plays_;
@@ -2579,6 +2596,7 @@ private:
     std::size_t next_wake_ = 0;
     std::size_t woken_ = 0;
     std::vector<u64> work_removes_;
+    std::vector<u64> work_sleeps_;
     std::unordered_set<u64> asked_;  // deletes asked once
     std::size_t next_ = 0;
     std::size_t turn_ = 0;  // where this frame's poses start
@@ -11320,6 +11338,7 @@ private:
             CoopBossNative::TheTable().NoteOwnHit(a, false, true);
         }
         std::vector<u64> removes = sync_.Removes();
+        std::vector<u64> sleeps = sync_.Sleeps();
         for (const u64 a : horde_.Removes()) {
             removes.push_back(a);  // difficulty: night horde beside a roll the spawner took away
         }
@@ -11335,6 +11354,7 @@ private:
             const CoopGuard::Local local = GuardLocal(now_us);
             const auto where = [this](std::uint64_t a) { return Where(a); };
             CoopGuard::Skip(removes, local, where, [](u64 a) { return a; });
+            CoopGuard::Skip(sleeps, local, where, [](u64 a) { return a; });
             // Row 98(2): an event's last enemy is not removed by another game before our game played it.
             std::erase_if(removes, [this](u64 a) { return keeper_addresses_.contains(a) || landed_hold_.contains(a); });
             // Issue 194: a world object another game moves (coop_world: a falling ladder,
@@ -11455,7 +11475,7 @@ private:
         NpcAnim(r, now_us, removes, wish, plays);
         Aggro(r, now_us);
         const std::size_t placed = wish.size();
-        TheMover().Want(main_, std::move(wish), std::move(removes), std::move(plays));
+        TheMover().Want(main_, std::move(wish), std::move(removes), std::move(plays), std::move(sleeps));
         if (now_us - drift_at_ >= kDriftLogUs) {
             const auto [moved, deleted, played, framed] = TheMover().TakeCounts();
             if (const auto [uneven_avg, uneven_max, uneven_n] = TheMover().TakeUneven(); uneven_n > 0) {
