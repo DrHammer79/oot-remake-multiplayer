@@ -68,6 +68,19 @@ in a game from start to end. A report with your log helps (Report a problem).
   card and **B** takes only that guest back. The Trial of Courage page has the same choices.
 - Then everyone goes back to the story file they left: the same save, the same place, the same items as before the run.
 
+## Feats
+
+- The last row of the Trial of Courage page is **Feats**: goals of your own, each with how far you are ("6 / 10") or
+  **Done**. It can be read on the title, in a run and as a guest.
+- The goals: reach wave 5, 10, 20 and 30; defeat 1000 and 5000 enemies; wave 10 without falling; wave 5 in three
+  arenas; party level 15 in a run; a pick at its top level; a combo.
+- A goal of one run needs the whole run: in the arena from wave 1 on. The enemies the party defeats while you are in the
+  arena add up over all your runs, also when you joined late or left early.
+- A feat that is done says so once on the banner and stays done. For now it is a mark on the list: nothing is locked
+  behind it.
+- Each player's game keeps its own in `coop-trial-records.txt` (beside `coop-options.ini`), with the records. Nothing of
+  it is sent. Split-screen players share the PC's feats; "without falling" looks at the first player's Link.
+
 ## Turning it off
 
 Set `LICHII_COOP_TRIAL=0` before starting the game: the Trial of Courage rows are gone, Start is refused, and your game

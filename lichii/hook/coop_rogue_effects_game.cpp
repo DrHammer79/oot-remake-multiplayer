@@ -83,6 +83,7 @@ constexpr std::uint64_t kMomentumRun = std::uint64_t{1} << 32;
 std::atomic<std::uint64_t> g_momentum_run{0};
 std::atomic<int> g_momentum_level{0};       // MomentumLevel
 std::atomic<bool> g_momentum_top{false};    // MomentumTopReached
+std::atomic<std::uint64_t> g_fell_run{0};   // LinkFell: the last run (as g_momentum_run) our Link was down in
 // fix-trial-orbit-seen-0153: the session's clock less this game's steady one (ms; 0: no session).
 std::atomic<std::int64_t> g_clock_offset{0};
 // ... and the other players' circles (OthersFrame, the present thread; read by the calc thread). g_circling: any.
@@ -937,6 +938,9 @@ std::optional<CoopPuppet::Call> Next(CoopPuppet::Guest& guest, bool after_call, 
     Finish(c, now_ms);
     Orbits(c, guest, main, hold.Any(), now_ms);
     SayHits(c, guest);
+    if (const std::uint64_t run = g_momentum_run.load(std::memory_order_acquire); run != 0 && hold.downed) {
+        g_fell_run.store(run, std::memory_order_release);
+    }
     MomentumStep(c, guest, main, hold, link_at, now_ms);  // (before Mods: its factor counts from this frame)
     {  // P1a: Zora's Haste and Kokiri Bloom on the make rows (1000 / 0 while not owned)
         const CoopRogueEffectsLink::Mods m = CoopRogueEffectsLinkGame::Mods();
@@ -1362,6 +1366,10 @@ int MomentumLevel() {
 
 bool MomentumTopReached() {
     return g_momentum_top.load(std::memory_order_acquire);
+}
+
+bool LinkFell(std::uint32_t run_id) {
+    return g_fell_run.load(std::memory_order_acquire) == (kMomentumRun | run_id);
 }
 
 bool Active() {
