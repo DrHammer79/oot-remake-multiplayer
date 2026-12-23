@@ -990,6 +990,13 @@ TEST_CASE("rando: Longshot 4's game file (the profile's .nup) is the game, befor
     CHECK_FALSE(FindGame("", w.base / "a" / "b", w.base / "gone.nup"));   // the profile's file is missing
     CHECK(FindGame("", w.base, w.base / "gone.nup") == w.game);    // (missing: the old places still count)
     CHECK(FindGame("", w.base, {}) == w.game);                     // v3: no game file, romfs as before
+    // (fix-merge-game-files-unread-0152: a game built from an earlier kit's files: a folder with romfs and exefs)
+    const fs::path dump = w.base / "game-files";
+    fs::create_directories(dump / "exefs");
+    CHECK_FALSE(FindGame("", w.base / "a" / "b", dump));           // no game files in it
+    fs::create_directories(dump / "romfs" / "Pack");
+    fs::create_directories(dump / "romfs" / "System");
+    CHECK(FindGame("", w.base, dump) == dump / "romfs");
     // A named place: a game folder, or a .nup/.nx file; anything else is said, not passed over.
     CHECK(FindGame(CoopMods::ToUtf8(nup), w.base / "a" / "b") == nup);
     const fs::path nx = w.base / "game.nx";

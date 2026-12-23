@@ -820,7 +820,7 @@ void Menu::TrialLines(std::vector<Line>& out) const {
         Row r = Choice("Kit", std::string(kit.name));
         r.fixed = !pick;
         r.left = r.right = pick;
-        Line line{r, Act::kTrialKit, "What you start a run with; every player picks their own. " + std::string(kit.help)};
+        Line line{r, Act::kTrialKit, "Every player picks their own. " + std::string(kit.help)};
         line.read = !pick;
         out.push_back(line);
     }
@@ -1843,6 +1843,10 @@ std::vector<Menu::Line> Menu::Lines() const {
         }
         if (page_ == Page::kSharedItems) {
             take({Act::kGoldSkulltulas, Act::kFloorSwitches, Act::kPickups});
+            if ((session_.hosting || host_now) && !guest && session_.newer_save_down) {   // (design-rehost-newer-save-0153)
+                out.push_back({Action("Newer save turned down", "Ask again"), Act::kNewerSaveAsk,
+                               "You kept your older save. Brings the question back: Your game, Take or Keep."});
+            }
             break;
         }
         // (Heroes vs Villains: the first host's values, set as it hosted; a migrated host sees them as a guest does)
@@ -2210,6 +2214,7 @@ void Menu::TitleHostLines(std::vector<Line>& out, bool host, bool guest) const {
         out.push_back({NamedAction("Let in ", who, "", ""), Act::kLetIn, CoopI18n::TrAround("", who, " asks to join your game."), true});
         out.push_back({NamedAction("Refuse ", who, "", ""), Act::kRefuse, CoopI18n::TrAround("Turns ", who, " away. They can ask again."), true});
     }
+    NewerSaveLine(out);
     const std::string players =
         std::to_string(std::max(1, session_.players)) + "/" + std::to_string(options_.max_players);
     if (session_.public_game) {
@@ -3296,6 +3301,12 @@ void Menu::Decide(Act act) {
         Go(Page::kCustomDifficulty);
         break;
     case Act::kResync: request_ = Request{Request::Kind::kResync, {}}; break;
+    case Act::kNewerSave:
+        if (session_.newer_save.empty()) break;
+        request_ = Request{Request::Kind::kNewerSave, (newer_keep_ ? "keep " : "take ") + session_.newer_save};
+        newer_keep_ = false;   // (the next one starts on Take again)
+        break;
+    case Act::kNewerSaveAsk: request_ = Request{Request::Kind::kNewerSave, "ask"}; break;
     case Act::kUnstuck: request_ = Request{Request::Kind::kUnstuck, {}}; break;
     case Act::kOpenTrial:
         if (!session_.trial.shown) break;   // (LICHII_COOP_TRIAL=0: an old page word lands on Game modes)
@@ -4087,6 +4098,9 @@ void Menu::Change(Act act, int step) {
                                   : Request{Request::Kind::kSave, {}};
         break;
     }
+    case Act::kNewerSave:
+        newer_keep_ = step > 0 ? true : step < 0 ? false : !newer_keep_;
+        break;
     case Act::kPartyWait: {
         const bool now = session_.rules ? session_.party_wait : options_.party_wait;
         const bool want = step > 0 ? true : step < 0 ? false : !now;
@@ -5028,6 +5042,17 @@ void Menu::WhoCanJoinLines(std::vector<Line>& out) const {
         }
 }
 
+// design-rehost-newer-save-0153: left and right choose, A answers; the row goes with the answer.
+void Menu::NewerSaveLine(std::vector<Line>& out) const {
+    if (session_.newer_save.empty()) return;
+    Row row = Choice("Newer save on this PC", newer_keep_ ? "Keep" : "Take");
+    if (!session_.newer_save_from.empty()) {
+        row.name = CoopI18n::TrAround("Newer save: ", session_.newer_save_from, "");   // (30 characters at most)
+        row.own_name = true;   // (it holds a player's name: never looked up)
+    }
+    out.push_back({std::move(row), Act::kNewerSave, session_.newer_save_help});
+}
+
 void Menu::YourGameLines(std::vector<Line>& out, bool host) const {
     // design-unstuck-row-0143: the Unstuck row, only while the session is live (a guest joined, an own host hosting, a
     // migrated host) and not on the title (no Link there)
@@ -5051,7 +5076,10 @@ void Menu::YourGameLines(std::vector<Line>& out, bool host) const {
         // (owner8: no invite code in a session that makes none, local co-op's: no row that only says "Starting...")
         // (design-unstuck-row-0143: while the ask row shows, Copy invite code yields its place (7 rows); its other home,
         // the first page's Invite a friend, is always there for a host)
-        const bool ask_row = (!own || session_.state == State::kHosting) && !session_.asking.empty();
+        // (the newer save's row takes that place too, and waits while someone asks to join)
+        const bool asked = (!own || session_.state == State::kHosting) && !session_.asking.empty();
+        if (!asked) NewerSaveLine(out);
+        const bool ask_row = asked || !session_.newer_save.empty();
         if (own && (session_.public_game || session_.friends_only || !session_.no_code) && !(ask_row && !title_)) {
             SteamCodeLine(out);
             if (!session_.friends_only) {   // (Steam friends only: the Steam code is the one way in)

@@ -422,20 +422,34 @@ void Table::Stream(Entry& e, std::string kind) {
     e.stream_run = 1;
 }
 
-void Table::NoteVariation(const Entry& e, std::int32_t verb, const std::string& variant, std::uint32_t seq,
+void Table::NoteVariation(Entry& e, std::int32_t verb, const std::string& variant, std::uint32_t seq,
                           std::string_view what) {
-    const std::pair<std::string, std::int32_t> move{e.name, verb};
-    if (!variant.empty()) {
-        named_moves_.insert(move);
-    } else if (!named_moves_.contains(move)) {
-        return;  // (a move with no named variation so far)
+    std::uint64_t repeats = 0;
+    if (variant.empty()) {
+        // fix-feint-log-limit-0152: its AI may ask the plain move anew every frame: the first has its line, the rest
+        // are counted (whether taken or not: a copy's "put in" and "not taken yet" take turns in such a run).
+        if (const auto run = e.plain_runs.find(verb); run != e.plain_runs.end()) {
+            ++run->second;
+            return;
+        }
+        if (!named_moves_.contains({e.name, verb})) {
+            return;  // (a move with no named variation so far)
+        }
+        e.plain_runs.emplace(verb, 0);
+    } else {
+        named_moves_.insert({e.name, verb});
+        if (const auto run = e.plain_runs.find(verb); run != e.plain_runs.end()) {
+            repeats = run->second;
+            e.plain_runs.erase(run);
+        }
     }
-    if (variation_notes_ >= kMaxStreamNotes) {
+    if (variation_notes_ >= kMaxVariationNotes) {
         return;
     }
     ++variation_notes_;
     Note(e.name + ": variation " + std::string(what) + ": verb " + std::to_string(verb) + " " +
-         (variant.empty() ? std::string("plain") : "'" + variant + "'") + " (seq " + std::to_string(seq) + ")");
+         (variant.empty() ? std::string("plain") : "'" + variant + "'") + " (seq " + std::to_string(seq) + ")" +
+         (repeats == 0 ? std::string() : " after " + std::to_string(repeats) + " more plain"));
 }
 
 void Table::Publish(const std::vector<Boss>& bosses) {
@@ -528,6 +542,7 @@ void Table::Publish(const std::vector<Boss>& bosses) {
                 }
                 e.own_hit_first.reset();
                 e.own_hit_last.reset();
+                e.plain_runs.clear();  // (NoteVariation: the new owner's first plain move has its own line)
                 e.resumed_at.reset();
                 e.roll_rechoose = false;
                 // Row 361 (3-player Phantom Ganon idle in his phase-2 Fly, no light ball): "its own AI asked that same

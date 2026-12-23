@@ -292,6 +292,12 @@ TEST_CASE("rogue result: the run line and one line per player, +N past the lines
     CHECK(t[1].size() > 10);
     CHECK(t[1].substr(t[1].size() - 9) == ": 2 picks");
     CHECK(nui::Width(t[0]) <= res::kLineWidth);
+    // design-trial-hero-kits-0153: a hero kit after the name, none for the Starter kit; a wide name is cut, not the kit
+    t = res::TextsFor(run, {{"Saria", 5, "Bombs"}, {"Link", 3, ""}, {std::string(300, 'M'), 2, "Sticks / Hammer"}}, {}, host);
+    CHECK(t[1] == "Saria (Bombs): 5 picks");
+    CHECK(t[2] == "Link: 3 picks");
+    CHECK(nui::Width(t[3]) <= res::kLineWidth);
+    CHECK(t[3].ends_with("M (Sticks / Hammer): 2 picks"));
 }
 
 TEST_CASE("rogue result: the last line says what to press, by who may choose") {
