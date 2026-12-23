@@ -1314,7 +1314,7 @@ int Menu::Answer(const char* code) {
     return 1;
 }
 
-int Menu::SetPassword(const char* password) {
+int Menu::SetPassword(const char* password, std::string* reason) {
     const std::string text = Trim(Text(password));
     std::lock_guard lock(mutex_);
     const char* why = status_.state != HOS_COOP_HOSTING ? "the join password changes only while hosting"
@@ -1323,10 +1323,11 @@ int Menu::SetPassword(const char* password) {
                                                             : coop::server::host_password_problem(text);
     if (why != nullptr) {
         status_.problem = HOS_COOP_PROBLEM_BAD_PASSWORD;
-        CopyText(status_.message, sizeof status_.message,
-                 status_.state != HOS_COOP_HOSTING || text.empty() || text.find(' ') != std::string::npos
-                     ? std::string(why)
-                     : std::string("the join password is ") + why);
+        const std::string says = status_.state != HOS_COOP_HOSTING || text.empty() || text.find(' ') != std::string::npos
+                                     ? std::string(why)
+                                     : std::string("the join password is ") + why;
+        CopyText(status_.message, sizeof status_.message, says);
+        if (reason != nullptr) *reason = says;
         return 0;
     }
     new_password_ = text;

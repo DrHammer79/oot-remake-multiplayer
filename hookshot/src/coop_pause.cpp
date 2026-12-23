@@ -1150,10 +1150,11 @@ void KeepJoinPassword(std::string_view password) {
 }
 
 // The host's new join password ("": a random one), handed to the host and kept as the made one was. g_mutex.
-bool TakeJoinPassword(std::string_view typed) {
+// False: `why` says it in plain words (never the password).
+bool TakeJoinPassword(std::string_view typed, std::string* why) {
     std::string password(CoopTitleMenu::Trim(typed));
     if (password.empty()) password = coop::server::nat::make_password();
-    if (CoopHookshot::HostMenu().SetPassword(password.c_str()) == 0) return false;
+    if (CoopHookshot::HostMenu().SetPassword(password.c_str(), why) == 0) return false;
     KeepJoinPassword(password);
     return true;
 }
@@ -2282,13 +2283,12 @@ void Act(const Request& r) {
         g_menu.SetSaveSet(CoopSave::MultiplayerSaves());
         break;
     case Request::Kind::kSetPassword: {   // (the host's new join password, typed on the Host page: never logged)
-        const bool taken = TakeJoinPassword(r.text);
-        LOG_INFO(Core, "coop: multiplayer tab: host: a new join password typed: {}", taken ? "handed to the host" : "not taken");
+        std::string why;
+        const bool taken = TakeJoinPassword(r.text, &why);
+        LOG_INFO(Core, "coop: multiplayer tab: host: a new join password typed: {}", taken ? "handed to the host" : "not taken: " + why);
         if (taken) {
             g_menu.SetNote({"New join password: players who join from now on need it."});
         } else {
-            const HosCoopStatus st = Status();   // (why, in plain words: the status' message)
-            const std::string why(st.message, strnlen(st.message, sizeof st.message));
             g_menu.SetNote({"The join password was not changed.", why});
         }
         RefreshSession(true);
@@ -4007,9 +4007,9 @@ bool SetRoomName(const std::string& name) {
     return true;
 }
 
-bool SetJoinPassword(const std::string& typed) {
+bool SetJoinPassword(const std::string& typed, std::string* why) {
     MenuLock lock(__func__);
-    return TakeJoinPassword(typed);
+    return TakeJoinPassword(typed, why);
 }
 
 bool SetRelay(const std::string& relay) {
