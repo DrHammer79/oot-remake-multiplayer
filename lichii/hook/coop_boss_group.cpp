@@ -123,11 +123,13 @@ bool Counter::See(std::string_view boss, const Look& look, std::uint64_t now_ms)
         }
         return s.again;
     }
-    if (!s.down) {
+    if (!s.down || look.spent) {
+        const bool held = s.down;
         s.down = true;
         if (look.ours) {
             // (The last one, once everyone has hit, stays so until he dies.)
             const bool met = Met(s, now_ms);
+            if (held && !met) SayMissed(*rule, s);
             s.again = s.opening != 0 && (s.last || !met);
             if (!s.again) {
                 s.opening = static_cast<std::uint8_t>(s.opening == 255 ? 1 : s.opening + 1);
@@ -199,6 +201,12 @@ bool Counter::Enough(std::string_view boss, std::uint64_t now_ms) const {
     return it == bosses_.end() || Met(it->second, now_ms);
 }
 
+bool Counter::Last(std::string_view boss) const {
+    std::lock_guard lock(mutex_);
+    const auto it = bosses_.find(boss);
+    return it != bosses_.end() && it->second.on && it->second.opening != 0 && it->second.last;
+}
+
 std::optional<coop::protocol::BossGroup> Counter::Out(std::string_view boss) const {
     std::lock_guard lock(mutex_);
     const auto it = bosses_.find(boss);
@@ -250,6 +258,17 @@ void Counter::Forget() {
     std::lock_guard lock(mutex_);
     bosses_.clear();
     lines_.clear();
+}
+
+bool SeeDown(Counter& counter, CoopBossDown::Budget& budget, std::string_view boss, CoopBossDown::Budget::Look look, bool on,
+             std::uint64_t now_ms) {
+    look.too_few = !counter.Enough(boss, now_ms);
+    look.again = counter.See(boss,
+                             {look.actor, look.life, look.max, look.down, look.reaction, CoopBossDown::FinalAt(boss, look.life),
+                              look.ours, on, budget.Spent(boss, look.actor, now_ms)},
+                             now_ms);
+    look.last = counter.Last(boss);
+    return budget.See(boss, look, now_ms);
 }
 
 bool ShieldWatch::Step(const std::optional<coop::host::mirror_shield::Charge>& now) {

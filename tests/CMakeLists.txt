@@ -234,6 +234,7 @@ add_executable(coop_tests
   lichii/boss_shooter_table_test.cpp
   lichii/boss_down_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_boss_down.cpp
   lichii/boss_group_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_boss_group.cpp
+  lichii/boss_down_group_test.cpp
   lichii/boss_sisters_hold_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_boss_sisters_hold.cpp
   lichii/boss_rally_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_boss_rally.cpp
   lichii/boss_shooter_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_boss_shooter.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_boss_shooter_table.cpp

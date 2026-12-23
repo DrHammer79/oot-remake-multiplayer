@@ -40,10 +40,7 @@ struct Fight {
         look.down = down;
         look.ours = ours;
         look.others = on && std::popcount(up) >= 2;
-        look.again =
-            counter.See(boss, {kActor, life, max, down, false, CoopBossDown::FinalAt(boss, life), ours, on && (down || caught)}, now);
-        look.too_few = !counter.Enough(boss, now);
-        budget.See(boss, look, now);
+        CoopBossGroup::SeeDown(counter, budget, boss, look, on && (down || caught), now);
     }
     void Down() {
         down = true;

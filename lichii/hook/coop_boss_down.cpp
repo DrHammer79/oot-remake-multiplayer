@@ -56,6 +56,12 @@ bool Budget::See(std::string_view boss, const Look& look, std::uint64_t now_ms) 
     const bool passed = look.passed || !limit->rally;  // (no volley to complete: his last down kills)
     bool over = false;
     if (look.down) {
+        if (look.last && look.life <= limit->down_life && s.start > limit->down_life) {
+            // The last opening goes on until he dies, but our share is an older one: we took a new opening for the same
+            // one (the owner's count came after his down) and own him now. That share would never let him die.
+            s.start = look.life;
+            s.floor = lowest(s.start);
+        }
         if (!s.down || spent) {
             const bool again = s.start > 0 && look.again;  // (his floor stays: nothing more is taken)
             const bool joined = !s.began && !look.ours && !again;  // (we came in the middle of the fight, perhaps of this down)
@@ -124,6 +130,16 @@ std::int32_t Budget::Step(std::uint64_t actor, std::int32_t life, std::int32_t h
         return s.killable && enough ? hurt : std::min(hurt, std::max(0, life - s.floor));
     }
     return hurt;
+}
+
+bool Budget::Spent(std::string_view boss, std::uint64_t actor, std::uint64_t now_ms) const {
+    std::lock_guard lock(mutex_);
+    const auto it = bosses_.find(boss);
+    if (it == bosses_.end() || it->second.actor != actor) {
+        return false;
+    }
+    const State& s = it->second;
+    return s.down && !s.killable && s.held_ms + std::min(now_ms - s.seen_ms, kWalkStepMs) > kShareMaxMs;
 }
 
 std::string Budget::BossOf(std::uint64_t actor) const {

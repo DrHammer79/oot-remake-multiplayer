@@ -21,6 +21,7 @@
 
 #include "coop/host/mirror_shield.hpp"
 #include "coop/protocol/messages.hpp"
+#include "coop_boss_down.h"
 
 namespace CoopBossGroup {
 
@@ -71,11 +72,14 @@ public:
         bool last = false;  // a down that starts at this life is the last one (CoopBossDown::FinalAt)
         bool ours = false;
         bool on = false;    // this fight has the multiplayer changes (asked while he is down, the answer comes later)
+        bool spent = false;  // Budget::Spent: this down is so long that a new opening begins in it
     };
     // The object walk, each time, before Budget::See. True: this down is the last one again (too few had hit).
     bool See(std::string_view boss, const Look& look, std::uint64_t now_ms);
     // Enough players have hit at this opening. Always true for a boss without a rule, alone, or with the option off.
     bool Enough(std::string_view boss, std::uint64_t now_ms) const;
+
+    bool Last(std::string_view boss) const;  // this opening is the last one
 
     // Component 48. nullopt: nothing to say (no opening yet, alone, off).
     std::optional<coop::protocol::BossGroup> Out(std::string_view boss) const;
@@ -115,6 +119,11 @@ private:
 };
 
 Counter& TheCounter();
+
+// The object walk, each time, for a boss with a down limit: the counter first, then the limit with what it says. `look`
+// comes without the counter's fields; `on`: this fight has the multiplayer changes. Gives Budget::See's answer.
+bool SeeDown(Counter& counter, CoopBossDown::Budget& budget, std::string_view boss, CoopBossDown::Budget::Look look, bool on,
+             std::uint64_t now_ms);
 
 // Our own Link's Mirror Shield, read each walk: did it take a shot in since the last one? Its charge goes up by a step
 // with each shot of one element and starts again with the other element (coop/host/mirror_shield.hpp charge_of).

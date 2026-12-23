@@ -165,7 +165,7 @@ except the split shots below.
     when he has been up for 2 s. A hit outside a down that the game itself allows takes life and no share; it stops only
     where it would save the group a down (`UpFloor`: before the first down of Phantom Ganon at 29, then 15, then 1).
     - The log says why a hit was cut: `coop: boss down: a hit of N at life N takes N: ` and the reason (this down's share
-      is used up, he just got up, he is up, or no final volley is completed yet).
+      is used up, he just got up, he is up, no final volley is completed yet, or not enough players have hit).
     - His owner's game applies it in his Life step, to every hit alike (ours, another player's, a late one). The hit
       keeps its full sum, so he flinches and flashes; what is over the share is put on his life before the step.
     - He gets up through his own down's timer (`DungeonBossCommon.action.interruptchancetime.module`), nothing of ours.
@@ -211,6 +211,12 @@ except the split shots below.
       life (seed, boomerang, hookshot) use the same second reading.
     - His owner counts (`DAMAGE` says who hit, 0 for a stun) and sends the count in component 48, so a new owner goes on
       with it. The limit per down stays the one place that cuts life; the counter only tells it whether enough have hit.
+    - **Together with the limit per down** (`CoopBossGroup::SeeDown` runs both, the counter first): the 40 s that end a
+      share in a down without end also begin a new opening, so half must hit again for it and everyone for the last one.
+      The fused Twinrova is the exception: her shots are caught before her down. A game that took a new opening for the
+      old one (the owner's count came after his down) and then owns him begins a new share at the last opening; else he
+      would keep 1 life for ever. So every boss with a limit can die as soon as everyone has hit, or whoever has not
+      goes down, leaves or is kicked (`tests/lichii/boss_down_group_test.cpp`).
     - Alone, with co-op idle or with the option off nothing of this runs. Not proven in game yet.
   - **Koume and Kotake** (`coop_boss_sisters_hold.h`): they have no openings, only a beam sent back hurts them. No
     sister falls before half of the players up in the room (rounded up) have each sent a beam back. Until the first

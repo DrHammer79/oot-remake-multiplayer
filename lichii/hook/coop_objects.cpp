@@ -13423,18 +13423,13 @@ void NoteBosses(const std::vector<Seen>& seen, const std::vector<std::pair<u64, 
             if (caught) {
                 CoopBossGroup::TheCounter().Fit(s.name, CoopBossDown::PlayersUpNear(s.position, our_place), now_ms);
             }
-            look.too_few = !CoopBossGroup::TheCounter().Enough(s.name, now_ms);
             look.others = changes && (has_rally ? rally.OthersUp(s.name, now_ms)
                                                 : CoopBossDown::AnotherUpNear(s.position));
             look.ball = rally.Target(s.name, now_ms).has_value();
             look.passed = rally.Passed(s.name);
             // boss-group-hits: a down after one that too few players hit in is the same one again.
-            look.again = CoopBossGroup::TheCounter().See(
-                s.name,
-                {look.actor, look.life, look.max, look.down, look.reaction, CoopBossDown::FinalAt(s.name, look.life),
-                 look.ours, changes},
-                now_ms);
-            if (CoopBossDown::TheBudget().See(s.name, look, now_ms)) {
+            if (CoopBossGroup::SeeDown(CoopBossGroup::TheCounter(), CoopBossDown::TheBudget(), s.name, look, changes,
+                                       now_ms)) {
                 rally.UsedUp(s.name);
             }
         }

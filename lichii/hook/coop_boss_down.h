@@ -83,9 +83,13 @@ public:
         bool again = false;   // too few players hit in the last down: this one is it again (CoopBossGroup::Counter)
         bool reaction = false;  // he plays a hit reaction: a down under way goes on, none starts
         bool too_few = false;   // not enough players have hit at this opening: his floor stays between two downs too
+        bool last = false;      // the group count: this opening is the last one
     };
     // The object walk, each time. True: a down that could kill him is over and he lives: a new final volley is due.
     bool See(std::string_view boss, const Look& look, std::uint64_t now_ms);
+    // One down has held longer than any does (kShareMaxMs): the next See begins a new share in it, and the group count a
+    // new opening with it.
+    bool Spent(std::string_view boss, std::uint64_t actor, std::uint64_t now_ms) const;
     // The boss whose Life step is limited now (0: none). Any thread.
     std::uint64_t Guarded() const { return guarded_.load(std::memory_order_acquire); }
     // The owner's Life step: what a sum of `hurt` may take from `life`. `enough`: enough players have hit in this down
