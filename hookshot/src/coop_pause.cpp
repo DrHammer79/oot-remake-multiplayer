@@ -486,7 +486,14 @@ CoopPauseMenu::Session SessionNow() {
         s.asking = Asking();
     } else {
         if (s.host_now) s.asking = Asking();   // (the server asks the host now about a join: JoinKnock to its host_)
-        s.players = static_cast<int>(Players().size());
+        const auto players = Players();
+        s.players = static_cast<int>(players.size());
+        // (read each time: at the join the list may still be empty, and the host can change)
+        if (s.state == State::kJoined && seen.connected && seen.host != 0 && !seen.no_host) {
+            for (const auto& row : players) {
+                if (row.number == seen.host) s.host_name = row.name;
+            }
+        }
         s.code = st.state == HOS_COOP_WAIT_HOST ? st.answer : "";
     }
     s.lines = StatusLines(st, seen);
