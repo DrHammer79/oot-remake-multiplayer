@@ -214,7 +214,7 @@ Vec ArrivalFor(const Room& room, std::uint8_t number) {
 }
 
 bool Readiness::Step(std::uint8_t room, std::optional<bool> intro_played, std::optional<bool> pre_battle,
-                     bool in_intro, std::optional<bool> hurt) {
+                     bool in_intro, std::optional<bool> hurt, bool appear_due) {
     if (room_ != room) {
         Reset();
         room_ = room;
@@ -232,6 +232,9 @@ bool Readiness::Step(std::uint8_t room, std::optional<bool> intro_played, std::o
     } else if (!fought_ && ((pre_battle == false && seen_pre_battle_) || hurt == true)) {
         fought_ = true;
         fought_news_ = true;
+    }
+    if (appear_due && seen_pre_battle_ && !fought_) {
+        return false;  // (an event's animation reads as nothing: her owner's Appear on our copy is no fight yet)
     }
     return !(intro_played.has_value() && !*intro_played) || fought_;
 }
