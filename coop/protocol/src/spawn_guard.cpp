@@ -56,6 +56,9 @@ constexpr std::array<std::string_view, 6> kTrialBosses{{
 // The rocks of RollingRockSpawnActor_DeathMountainTrail and _Large (player logs: `rock made: Obj_RollingRock_A_02`, _A_03).
 constexpr std::array<std::string_view, 2> kTrailRocks{{"Obj_RollingRock_A_02", "Obj_RollingRock_A_03"}};
 
+// design-trial-six-merge-0153 section 3 (lichii/hook/coop_rogue_prop.h kChestSmall, kChestBig, kPot).
+constexpr std::array<std::string_view, 3> kTrialProps{{"Obj_TBox_A_01", "Obj_TBox_A_02", "Obj_Pot_A_01"}};
+
 bool In(std::span<const std::string_view> list, std::string_view name) {
   return std::find(list.begin(), list.end(), name) != list.end();
 }
@@ -68,6 +71,8 @@ std::span<const std::string_view> SlotChildren() { return kSlotChildren; }
 std::span<const std::string_view> BossMinions() { return kBossMinions; }
 std::span<const std::string_view> TrialBosses() { return kTrialBosses; }
 bool IsTrialBoss(std::string_view actor) { return In(kTrialBosses, actor); }
+std::span<const std::string_view> TrialProps() { return kTrialProps; }
+bool IsTrialProp(std::string_view actor) { return In(kTrialProps, actor); }
 std::span<const std::string_view> TrailRocks() { return kTrailRocks; }
 bool IsTrailRock(std::string_view actor) { return In(kTrailRocks, actor); }
 bool IsTrailRockScene(std::string_view scene) {
@@ -85,6 +90,8 @@ Kind KindOf(std::string_view actor, bool by_slot) {
   }
   // Death Mountain Trail's rocks (Session::spawn_allowed: only from a player on the trail).
   if (IsTrailRock(actor)) return Kind::trail_rock;
+  // A Trial run's chests and pots (Budget::Take: only with the host's run on).
+  if (IsTrialProp(actor)) return Kind::trial_prop;
   // A boss part or an object a maker holds: only as its maker's slot child (without one, the rules below).
   if (by_slot && In(kSlotChildren, actor)) return Kind::enemy;
   if (In(kBossMinions, actor)) return Kind::enemy;
@@ -117,6 +124,10 @@ Limits LimitsFor(Kind kind, bool trial) {
     case Kind::trial_boss:
       // design-rogue-bosses B0: only in a Trial run, two alive at once per maker (a pair), then one each 30 s.
       return trial ? Limits{2, 2, 30'000'000} : Limits{};
+    case Kind::trial_prop:
+      // A chest and 8 pots stand at most (CoopRogueProp::CapOf), and the hand test's 2 chests and 4 pots beside them; a
+      // refill makes 8 at once.
+      return trial ? Limits{16, 16, 500'000} : Limits{};
     case Kind::trail_rock:
       // One rock per spawner each 7.5 s (SpawnTime), 5 spawners at most: two rounds at once, then one a second.
       return {40, 10, 1'000'000};
@@ -195,12 +206,14 @@ bool MoveBudget::Take(std::uint64_t hash, std::uint64_t now_us) {
 
 Verdict Budget::Take(Kind kind, bool trial, std::size_t live, std::uint64_t now_us) {
   if (kind == Kind::refused) return Verdict::actor;
-  if (kind == Kind::trial_boss && !trial) return Verdict::actor;  // story play: a made boss is never legit
+  // Story play: a made boss, chest or pot is never legit.
+  if ((kind == Kind::trial_boss || kind == Kind::trial_prop) && !trial) return Verdict::actor;
   const Limits l = LimitsFor(kind, trial);
   if (live >= l.live) return Verdict::many;
   Rate& rate = kind == Kind::shot         ? shots_
                : kind == Kind::trial_boss ? bosses_
                : kind == Kind::trail_rock ? rocks_
+               : kind == Kind::trial_prop ? props_
                                           : enemies_;
   return rate.Take(now_us, l.burst, l.refill_us) ? Verdict::ok : Verdict::fast;
 }

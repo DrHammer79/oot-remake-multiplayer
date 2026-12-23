@@ -8,6 +8,7 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -72,13 +73,19 @@ inline bool world_held(const ModList& host, const ModList& theirs) {
 // Seed gate: the check at join, the server's and the game's alike. A joiner's seeds (its HELLO's) let it
 // in only when they are the host's exactly: the same seed ids, each with the same hash, made the same way, and no seed
 // more or less. A host's seed whose hash is not known yet (zero), or no host list at all, is not checked yet: wait.
+// Then the enemy files (HELLO's `enemies`): both none, or both hashes the same; anything else is refused (enemies).
 enum class JoinGate : std::uint8_t { ok, wait, refuse };
 struct JoinCheck {
   JoinGate gate = JoinGate::ok;
   WorldMismatch mismatch = WorldMismatch::missing;  // refuse only
-  std::string seed;                                 // refuse: the seed word it is about (the host's; extra: the joiner's)
+  std::string seed;                                 // refuse: the seed word it is about (the host's; extra: the joiner's);
+                                                    // empty for enemies
 };
-JoinCheck join_check(const ModList* host, const std::vector<ModEntry>& joiner_seeds);
+JoinCheck join_check(const ModList* host, const std::vector<ModEntry>& joiner_seeds,
+                     const std::optional<EnemyFiles>& host_enemies = std::nullopt,
+                     const std::optional<EnemyFiles>& joiner_enemies = std::nullopt);
+// The same enemy files: both none, or both hashes the same (the bits only say what the hashes hold).
+bool same_enemies(const std::optional<EnemyFiles>& a, const std::optional<EnemyFiles>& b);
 // A list's seed entries (is_seed_id) as HELLO and REFUSED carry them: id and hash, no version, at most kMaxHelloSeeds.
 std::vector<ModEntry> seed_entries(const ModList& list);
 
