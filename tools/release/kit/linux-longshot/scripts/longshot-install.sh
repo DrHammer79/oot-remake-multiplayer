@@ -37,13 +37,13 @@ squadala_zstd() {
 # Row bs-14: the program Squadala put in OUTDIR before (and <program>.previous) is tried first, by its SHA-256 in the
 # list's deltas (the last 2 released Squadala programs, base squadala-<version>); a missing or failed one goes on to
 # BASE's delta, then the whole file (today's path). BEFOREDIR: the version folder of an older Longshot, whose Squadala
-# program is tried too (an update to a newer Longshot has a new OUTDIR).
+# program is tried too (an update to a newer Longshot has a new OUTDIR), unless BASE has the smaller delta.
 # The program before is kept as <program>.previous until a game is built with the new one. Sets SQUADALA_VIA (present,
 # delta, full), SQUADALA_SHA and SQUADALA_PROGRAM. Fails (said) when not even the full file could be had; nothing old
 # is replaced before the new program is whole and checked.
 squadala_fetch_builder() {
     local m out=$2 base=${3-} base_sha=${4-} before=${5-} program url full_name full_sha full_size d dname dsha dsize dbase
-    local stage made why= said= zstd arg i own osha
+    local stage made why= said= zstd arg i own osha bsize=
     local -a decode=()
     m=$(json_flat "$1") || { say "$1 cannot be read."; return 1; }
     program=$(json_flat_get "$m" platforms/linux-x64/program)
@@ -68,6 +68,12 @@ squadala_fetch_builder() {
         [[ -n $arg ]] && decode+=("$arg")
     done
     zstd=$(squadala_zstd) || zstd=
+    [[ ${before%/} != "${out%/}" ]] || before=
+    # (the size of BASE's delta, when BASE is there as released: only asked with BEFOREDIR)
+    if [[ -n $before && -n $zstd && -n $base_sha && -f $base ]]; then
+        bsize=$(json_flat_get "$m" "platforms/linux-x64/deltas/$base_sha/size")
+        [[ $bsize =~ ^[0-9]+$ && $(sha256_of "$base") == "$base_sha" ]] || bsize=
+    fi
     # (bs-14) the program Squadala installed before, then the one a game was last built with: the smallest delta
     for own in "$SQUADALA_PROGRAM" "$SQUADALA_PROGRAM.previous" ${before:+"$before/$program" "$before/$program.previous"}; do
         [[ -z $SQUADALA_VIA && -n $zstd && -f $own ]] || continue
@@ -78,6 +84,7 @@ squadala_fetch_builder() {
         dsha=$(json_flat_get "$m" "$d/sha256")
         dsize=$(json_flat_get "$m" "$d/size")
         dbase=$(json_flat_get "$m" "$d/base")
+        [[ -n $bsize && $own == "$before"/* && $dsize =~ ^[0-9]+$ ]] && ((bsize < dsize)) && continue
         if [[ $dbase == squadala-* ]]; then dbase="your Squadala ${dbase#squadala-}"; else dbase="your Longshot $dbase"; fi
         say "Downloading the Squadala builder: $(squadala_size "$dsize") (made from $dbase; the whole file would be $(squadala_size "$full_size"))."
         why=
