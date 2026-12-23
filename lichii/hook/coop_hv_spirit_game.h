@@ -4,7 +4,7 @@
 // - our Link hidden and no-hit (the form anchor's Hide, CoopFormAnchor::Anchor::BeginHidden) and unseen by enemies
 //   (the game's perception switch, as down but not out's unseen, with a key of our own);
 // - the pad: the sticks, ZL and the pause buttons go to the game; X rises, B sinks, the forms button hops; A only
-//   when the game's A would crawl or climb (SpiritPad);
+//   when the game's A would crawl or climb (SpiritPad), or open a held boss door (AOpensHeldDoor);
 // - flight: our Link's gravity scale 0 and his speed CoopHvSpirit::Velocity each frame, gravity 1 again after;
 // - Spirit::Step each frame (hops through CoopTeleport::Beside, a fall's life put back);
 // - doors (Obj_Door*, Obj_SwitchShutter*, the boss doors' actors: DoorCandidate) passed through with
@@ -118,7 +118,8 @@ inline bool HeroInBossRoom(const CoopBoss::Room& room, const CoopDbno::Vec3& p) 
 // Whether a boss door lets the spirit at `at` through, or what holds it. Out of the room: always. In: once a Hero is
 // past the door; and never past a door whose own event makes the boss (Jabu-Jabu's) before our game has made it
 // (`made`, as CoopBoss::MayMoveIn): the room would be empty. The boss door entry
-// (coop_boss_door.h) brought us in there; it is off by default (boss-door-2), so the spirit then stays outside.
+// (coop_boss_door.h) brought us in there; it is off by default (boss-door-2), so the spirit opens that door itself
+// (AOpensHeldDoor).
 enum class BossDoorHold : std::uint8_t { open, no_hero, boss_not_made };
 inline BossDoorHold HoldAtBossDoor(const CoopBoss::Room& room, const CoopDbno::Vec3& at, bool hero_past,
                                    std::optional<bool> made) {
@@ -128,6 +129,23 @@ inline BossDoorHold HoldAtBossDoor(const CoopBoss::Room& room, const CoopDbno::V
     const bool by_door = door != nullptr && door->door_asks_appear;
     return by_door && !CoopBoss::MayMoveIn(room, made) ? BossDoorHold::boss_not_made : BossDoorHold::open;
 }
+
+// hv-spirit-boss-door: the one door a spirit opens by hand. A door held as boss_not_made is asked by nothing else: only
+// Link's own A there makes the boss in our game, and a spirit's A was never the game's, so it waited outside for good.
+// So at that door (NearDoor) A at the door's prompt is the game's: Link's own act, as a climb (sp::Yield), and the door's
+// event leads him in. Any other door is flown through, never opened.
+inline bool AOpensHeldDoor(BossDoorHold hold, std::uint32_t do_action) {
+    namespace action = CoopEnemyForms::action;
+    return hold == BossDoorHold::boss_not_made &&
+           (do_action == action::kOpenDoor || do_action == action::kOpenShutter || do_action == action::kOpenForEvent);
+}
+// Whether `at` is in front of that door, near enough for its prompt (wider than PassDoor's reach: Link is on foot).
+inline constexpr float kDoorAskM = 3.0f;
+inline bool NearDoor(const CoopHvSpirit::Door& door, const CoopDbno::Vec3& at) {
+    const float dx = at[0] - door.foot[0], dy = at[1] - door.foot[1], dz = at[2] - door.foot[2];
+    return dx * dx + dz * dz <= kDoorAskM * kDoorAskM && dy >= -1.0f && dy <= CoopHvSpirit::kDoorHighM;
+}
+inline constexpr std::string_view kHeldDoorLine = "Only A opens this boss door: sink to the floor (B), then press A";
 
 // A door from its actor's place (+0x31c) and rotation rows (+0x328): through it is the actor's forward (the third
 // column, as CoopFormCopies::YawDegrees reads it), along the ground. None: no forward along the ground.

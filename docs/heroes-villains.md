@@ -207,7 +207,7 @@ loads dungeon rooms around him, takes loading zones and holds the camera; the fa
   preset), and the Villain sees their own Navi with Link hidden. The games' only **[game, U21]**.
 - **The pad**: the stick flies, **X rises, B sinks**, the camera stick, Z-target, the pause buttons and the forms button
   (hop, below). Y, R items and the shield are kept from the game. A is let through only at a ladder, climb or crawl
-  prompt, so a spirit never talks, opens, lifts or picks up: a Villain changes no story flag and no item.
+  prompt (and at a boss door that only opens by hand, "Boss rooms" below), so a spirit never talks, opens, lifts or picks up: a Villain changes no story flag and no item.
 - **The spirit yields** (design-hv-villain-world-0143 V1, rows 941 942; `CoopHvSpirit::Yield`): while the game owns
   our Link the spirit takes its hands off. In an event or a menu (a text box, a pickup's text, a shop, the pause menu)
   the whole pad but the forms button goes to the game, so the text closes with A or B. A at a ladder, vine or
@@ -255,7 +255,10 @@ feeds them is MVP step 3.
    past it (`BOSS_ROOM`: their intro started or their fight is on, not only near the room), so a Villain never gets
    there first; out of the room it always lets it through. A fairy in a boss room, past its door, with no Hero in it (a
    way in with no door, or the Heroes left) is moved to a Hero. Jabu-Jabu's door makes Barinade by its own event: until
-   our game has made it, that door holds, as for the other co-op moves (`CoopBoss::MayMoveIn`). The door is told by
+   our game has made it, that door holds, as for the other co-op moves (`CoopBoss::MayMoveIn`). It is the one door a
+   fairy opens by hand (hv-spirit-boss-door): once a Hero is past it, a chat line asks the player to sink to the floor
+   and press A, that A goes to the game (`AOpensHeldDoor`) as Link's own act, and the door's event leads him in and makes
+   Barinade **[game]**. The door is told by
    its place (`CoopHvSpiritGame::BossRoomBehind`).
 
 ### Names and the Lens (human decisions 2026-12-08)
