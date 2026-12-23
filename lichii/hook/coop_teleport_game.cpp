@@ -730,7 +730,7 @@ void UnstuckFrame(Core::System& system, std::uint64_t main_base, const Local& lo
     if (local.scene) {
         in.fight_room = CoopBoss::FightRoomIn(*local.scene);
         if (in.fight_room != nullptr) {
-            in.boss_made = CoopObjects::LastBossAlive(CoopBoss::AppearBodies(*in.fight_room));
+            in.boss_made = CoopObjects::LastBossMade(CoopBoss::AppearBodies(*in.fight_room));
         }
     }
     const auto held = PlanUnstuck(in);

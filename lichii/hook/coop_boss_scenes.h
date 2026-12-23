@@ -142,12 +142,14 @@ struct Local {
     // Whether the room's boss lives in our game (the object walk: life above 0; nothing when not seen). Another's
     // death is asked as the boss's own death setting only once our copy does not (player report #105).
     std::optional<bool> boss_alive;
-    // Row 361: whether our game has made the room's boss (CoopObjects::LastBossAlive of CoopBoss::AppearBodies:
-    // true while one is there with life left; nothing when unread). Nobody is moved in where
+    // Row 361: whether our game has made the room's boss (CoopObjects::LastBossMade of CoopBoss::AppearBodies:
+    // true while one is on the walk with life left; nothing when unread). Nobody is moved in where
     // CoopBoss::MayMoveIn says no: that move skips the door's appear event, the only maker of the boss.
     std::optional<bool> boss_made;
-    // fix-phantom-intro-replay-0152: our game has no body of him any more (CoopObjects::LastBossGone). boss_made stays
-    // true for a boss deleted alive (no death), as when our Link walked out of his room.
+    // fix-copy-end-boss-made-0153: he is alive in our game but off the walk (CoopObjects::LastBossAway). Not made for an
+    // entry; his intro is still refused as a replay, and a stage of his fight is not taken as past by it.
+    bool boss_away = false;
+    // fix-phantom-intro-replay-0152: our game has no body of him any more (CoopObjects::LastBossGone).
     bool boss_gone = false;
     // design-final-intro-late-0153: whether the boss's later half (Ganon's second, the fused Twinrova) stands in our
     // game now (CoopObjects::LastBossOnWalk). Read where the scene's boss has one; nothing elsewhere. For Ganon

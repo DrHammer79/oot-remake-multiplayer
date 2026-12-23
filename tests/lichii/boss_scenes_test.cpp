@@ -3722,3 +3722,16 @@ TEST_CASE("boss-fight-reset: Ganondorf has no room, the places of the players te
     c.Tick(l, {}, 1'200'000);
     CHECK(c.phase(kGanondorf) == Phase::none);
 }
+
+TEST_CASE("fix-copy-end-boss-made-0153: a boss off the walk in his fight: the second ask of his intro stays refused") {
+    Director d;
+    PhantomFightOn(d);
+    Local away = PhantomAt(false, false);  // (made: a body on the walk)
+    away.boss_alive = true;
+    away.boss_away = true;
+    CHECK(d.Tick(away, {}, 21'000'000).refuse_deaths == kPhantomIntro);
+    CHECK(d.Tick(away, {}, 60'000'000).refuse_deaths == kPhantomIntro);
+    away.boss_away = false;  // (our Link was out of the room: the only ask that makes him goes through)
+    CHECK(d.Tick(away, {}, 61'000'000).refuse_deaths == 0);
+    CHECK(d.Tick(away, {}, 63'000'000).refuse_deaths == 0);
+}

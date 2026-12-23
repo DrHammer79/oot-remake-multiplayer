@@ -229,7 +229,7 @@
 
 namespace CoopObjects {
 void NoteBosses(const std::vector<Seen>& seen, const std::vector<std::pair<u64, std::string>>& owned,
-                const std::string& scene);  // issue 109, below
+                const std::string& scene, const std::optional<coop::protocol::Vec3>& link);  // issue 109, below
 void NoteBossDeleted(std::uint64_t address);  // below: the game's delete request (row 114)
 void ForgetBosses();  // below: a new session, the title or a new game run
 void LiftGateStep(CoopPuppet::Guest& guest);  // row 419: our Link's Liftable bit 2 only during a co-op carry
@@ -1130,17 +1130,35 @@ public:
             // back to 'GroundWait', and once it became ours it never tried
             // again: its AI waits for the end of a play we took away. Give
             // it that play back once.
-            if (const auto w = wanted_.find(a); w != wanted_.end()) {
-                const bool replay = std::find(no_replay.begin(), no_replay.end(), a) == no_replay.end();
-                if (!replay) {
-                    LOG_INFO(Core, "coop: objects: {:#x} became ours: a boss on the brain path, its own AI goes "
-                                   "on (no '{}' replay, row 178)", a, w->second.first);
-                }
-                if (replay && SteadyMs() - w->second.second <= kWakeReplayMs && wakes_.size() < 64) {
-                    wakes_.emplace_back(a, w->second.first);
-                }
-                wanted_.erase(w);
-            }
+            GiveBackPlay(a, no_replay);
+        }
+    }
+
+    // Present thread: the copies on the lists now (EndCopies' `no_replay` is worked out from them).
+    std::vector<u64> Copies() {
+        std::lock_guard lock(mutex_);
+        std::vector<u64> out;
+        for (const Pose& p : poses_) out.push_back(p.actor);
+        for (const PlayWish& p : plays_) out.push_back(p.address);
+        return out;
+    }
+
+    // fix-copy-end-boss-made-0153: the session is over and our game goes on (we left, the host left): nobody hands in a
+    // new list any more, and the last one was put on its actors again every game frame for good (lane run NEXT2-206:
+    // Morpha stood still after a leave). Every list is emptied and each copy let go as Release does; none is dropped
+    // for room, as this comes once.
+    void EndCopies(const std::vector<u64>& no_replay) {
+        std::lock_guard lock(mutex_);
+        const std::vector<u64> actors = EndCopyLists(poses_, plays_, removes_, idle_gate_, holds_);
+        for (const u64 a : actors) {
+            releases_.push_back(a);
+            handover_.Released(a, want_seq_ + 1, SteadyMs());
+            GiveBackPlay(a, no_replay);
+        }
+        wanted_.clear();
+        CoopCopyGate::TheTable().Clear();  // (its lift room is limited: the whole table; the CCT gate's caller clears)
+        if (!actors.empty()) {
+            LOG_INFO(Core, "coop: objects: the session ended: {} copies let go, our game runs them", actors.size());
         }
     }
 
@@ -2405,6 +2423,23 @@ private:
                (state == kStateAlive || (asleep && state == kStateAsleep)) &&
                guest.Read(a + kActorNode + kNodeOwner, &owner, 8) && owner == a &&
                guest.Read(a, &vtable, 8) && vtable == main_ + kActorVtable;
+    }
+
+    // Under mutex_ (Release, EndCopies): the play of its own AI we took away from the copy `a`, once more.
+    void GiveBackPlay(u64 a, const std::vector<u64>& no_replay) {
+        const auto w = wanted_.find(a);
+        if (w == wanted_.end()) {
+            return;
+        }
+        const bool replay = std::find(no_replay.begin(), no_replay.end(), a) == no_replay.end();
+        if (!replay) {
+            LOG_INFO(Core, "coop: objects: {:#x} became ours: a boss on the brain path, its own AI goes "
+                           "on (no '{}' replay, row 178)", a, w->second.first);
+        }
+        if (replay && SteadyMs() - w->second.second <= kWakeReplayMs && wakes_.size() < 64) {
+            wakes_.emplace_back(a, w->second.first);
+        }
+        wanted_.erase(w);
     }
 
     using Aim = CoopTestInput::AimWait;
@@ -3768,6 +3803,10 @@ public:
         if (session == nullptr || !scene || scene->empty() || server_now_us == 0) {
             FightCountEnd(system, session == nullptr);
             if (sharing_) {
+                std::vector<u64> no_replay;  // (asked before EndSession and Publish({}) empty the table)
+                for (const u64 a : TheMover().Copies()) {
+                    if (CoopBossNative::TheTable().RunsOwnMoveWhenOurs(a)) no_replay.push_back(a);
+                }
                 if (scene && !scene->empty() && Ready(system)) {
                     // Row 127: the session ended with our game still in its scene (we left, the server dropped:
                     // the host's game crashed). Our boss copies are no copies any more (Publish({}) below); one
@@ -3828,6 +3867,7 @@ public:
                 CoopStance::TheStance().Publish({}, SteadyNowMs());  // (design-battle-stance P1: the answer word 0)
                 CoopCopyAwake::TheRule().Clear();   // design-enemy-copy-awake-0145 phase 2: nothing held (no session,
                 CoopCopyAwake::TheTable().Clear();  // no scene): the far-skip is never refused, its count 0
+                TheMover().EndCopies(no_replay);  // fix-copy-end-boss-made-0153: no copy is placed or played any more
                 TheMover().EndStuns();  // row 344: no copy shows another game's stun look any more
                 CoopBossShots::TheTable().Leave();       // no owner or copy: no shot is sent or counted
                 sharing_ = false;
@@ -3949,7 +3989,7 @@ public:
         // fix-527-boss K2: our room (coop_fairy publishes it), stamped on the same clock as the walk's deletes.
         sync_.SetOurRoom(TheOurRoom().load(), server_now_us);
         const auto owned_now = sync_.Owned();
-        NoteBosses(seen, owned_now, *scene);
+        NoteBosses(seen, owned_now, *scene, player_);
         {  // design-trial-cool-abilities-0152 P1: published for IsAnothersEnemy (the Runner's area condition, any thread)
             std::set<u64> copies = sync_.Copies(server_now_us);
             AnothersEnemies& ae = TheAnothersEnemies();
@@ -13243,7 +13283,7 @@ constexpr std::uint64_t kBossesFreshUs = 1'500'000;
 } // namespace
 
 void NoteBosses(const std::vector<Seen>& seen, const std::vector<std::pair<u64, std::string>>& owned,
-                const std::string& scene) {
+                const std::string& scene, const std::optional<coop::protocol::Vec3>& link) {
     std::vector<Seen> bosses;
     std::vector<std::uint64_t> ours;
     for (const Seen& s : seen) {
@@ -13279,6 +13319,13 @@ void NoteBosses(const std::vector<Seen>& seen, const std::vector<std::pair<u64, 
         }
     }
     NoteBossLives(g_bosses, g_boss_lives);
+    if (!link) return;  // (a load: his place unread)
+    const CoopBoss::Vec at{(*link)[0], (*link)[1], (*link)[2]};
+    for (const CoopBoss::Room& room : CoopBoss::Rooms()) {
+        if (room.scene == scene && !CoopBoss::StillInside(room, at)) {
+            NoteBossesLeft(g_bosses, CoopBoss::AppearBodies(room), g_boss_lives);
+        }
+    }
 }
 
 void NoteBossDeleted(std::uint64_t address) {
@@ -13293,6 +13340,24 @@ std::optional<bool> LastBossAlive(std::span<const std::string_view> bodies) {
         return std::nullopt;
     }
     return BossAliveKept(g_bosses, bodies, g_boss_lives);
+}
+
+std::optional<bool> LastBossMade(std::span<const std::string_view> bodies) {
+    std::lock_guard lock(g_bosses_mutex);
+    const std::uint64_t now = CoopEvery::NowUs();
+    if (g_bosses_at == 0 || now < g_bosses_at || now - g_bosses_at > kBossesFreshUs) {
+        return std::nullopt;
+    }
+    return BossMade(g_bosses, bodies, g_boss_lives);
+}
+
+bool LastBossAway(std::span<const std::string_view> bodies) {
+    std::lock_guard lock(g_bosses_mutex);
+    const std::uint64_t now = CoopEvery::NowUs();
+    if (g_bosses_at == 0 || now < g_bosses_at || now - g_bosses_at > kBossesFreshUs) {
+        return false;
+    }
+    return BossAway(g_bosses, bodies, g_boss_lives);
 }
 
 bool LastBossReadDead(std::span<const std::string_view> bodies) {
