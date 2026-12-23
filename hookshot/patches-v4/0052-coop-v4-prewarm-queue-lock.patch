@@ -1,6 +1,6 @@
 coop: v4 movie upscale prewarm (and FSR 4's preparation) submit under the queue's lock, on a fence of their own
 
-Base: Longshot v4.2.0 + patches-v4 0001-0049. Apply with: git apply hookshot/patches-v4/0052-coop-v4-prewarm-queue-lock.patch
+Base: Longshot v4.3.0 + patches-v4 0001-0049. Apply with: git apply hookshot/patches-v4/0052-coop-v4-prewarm-queue-lock.patch
 
 Longshot 4.1.0's movie upscale dispatch prewarm (vk_draw.cpp movie_upscale_prewarm_dispatch, upstream #2913) submitted its one
 8x8 dispatch on dev.queue and vkQueueWaitIdle'd it without dev.present_mu, the lock every other submit and present on that
@@ -18,10 +18,10 @@ vk_fsr4.cpp prepare_frame (AMD FSR 4's preparation, opt-in) had the same unlocke
 wait unbounded as before. The other dev.queue users already hold present_mu or run at device creation before any thread.
 
 diff --git a/gpu/vk/vk_draw.cpp b/gpu/vk/vk_draw.cpp
-index 4ee0f335c..e5565df1d 100644
+index ad5f8dc46..db937b8d7 100644
 --- a/gpu/vk/vk_draw.cpp
 +++ b/gpu/vk/vk_draw.cpp
-@@ -2472,6 +2472,10 @@ static bool movie_upscale_prewarm() {
+@@ -2480,6 +2480,10 @@ static bool movie_upscale_prewarm() {
  
  // One tiny dispatch of the movie upscale shader at startup: the first real dispatch otherwise
  // pays the driver's shader compile (213.9 ms in the v3.2.0 log) while the movie clock runs.
@@ -32,7 +32,7 @@ index 4ee0f335c..e5565df1d 100644
  static void movie_upscale_prewarm_dispatch() {
      if (!movie_upscale_made) return;
      const VkFormat fmt = VK_FORMAT_R8G8B8A8_UNORM;
-@@ -2491,42 +2495,50 @@ static void movie_upscale_prewarm_dispatch() {
+@@ -2499,42 +2503,50 @@ static void movie_upscale_prewarm_dispatch() {
      VkImageView view[2] = {VK_NULL_HANDLE, VK_NULL_HANDLE};
      VkCommandPool pool = VK_NULL_HANDLE;
      VkCommandBuffer cmd = VK_NULL_HANDLE;
@@ -91,7 +91,7 @@ index 4ee0f335c..e5565df1d 100644
              if (ok) {
                  VkImageMemoryBarrier2 ib[2]{};
                  for (int i = 0; i < 2; i++) {
-@@ -2554,30 +2566,47 @@ static void movie_upscale_prewarm_dispatch() {
+@@ -2562,30 +2574,47 @@ static void movie_upscale_prewarm_dispatch() {
                  vkCmdPushDescriptorSetKHR(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, movie_upscale_layout, 0, 2, w);
                  vkCmdPushConstants(cmd, movie_upscale_layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, 8, size);
                  vkCmdDispatch(cmd, 1, 1, 1);
@@ -148,7 +148,7 @@ index 4ee0f335c..e5565df1d 100644
  
  
 diff --git a/gpu/vk/vk_fsr4.cpp b/gpu/vk/vk_fsr4.cpp
-index 91b6589ef..456b1ae0b 100644
+index d31b638e8..2435f593f 100644
 --- a/gpu/vk/vk_fsr4.cpp
 +++ b/gpu/vk/vk_fsr4.cpp
 @@ -1646,9 +1646,25 @@ bool prepare_frame(uint32_t ow, uint32_t oh) {

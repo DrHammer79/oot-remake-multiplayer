@@ -18,6 +18,7 @@
 #include "coop_i18n.h"
 #include "coop_list_pages.h"
 #include "coop_menu_tint.h"
+#include "coop_mods_tab.h"   // (NoteLines)
 #include "coop_rogue_feats.h"
 #include "coop_rogue_kits.h"
 #include "coop_rogue_run.h"
@@ -250,6 +251,29 @@ Row Note(std::string text) {
     r.name = std::move(text);
     r.kind = RowKind::kNote;
     return r;
+}
+
+// A note whose words come from elsewhere (the session's state, the launcher, Steam): one row when it fits, as the
+// player reads it, else broken into the rows it needs, never cut. A title button is narrower than the pause list's line.
+std::vector<Row> NoteRows(const std::string& text, bool title) {
+    const std::size_t letters = title ? kTitleRowBytes : CoopModsTab::kNoteLetters;
+    const std::string shown = CoopI18n::Tr(text);
+    if (CoopTextFit::Fit(shown, letters) == shown) return {Note(text)};
+    std::vector<Row> out;
+    for (std::string& line : CoopModsTab::NoteLines(shown, letters)) {
+        out.push_back(Note(std::move(line)));
+        out.back().own_name = true;   // (in the player's language already)
+    }
+    return out;
+}
+
+// The last join's refusal as one row over the Join rows (the page has room for one). A reason too long for it is read
+// in the help, which shows the whole note, a page at a time.
+bool TurnedAway(const std::vector<std::string>& note) {
+    return !note.empty() && note[0].rfind("Turned away", 0) == 0;
+}
+Row TurnedAwayRow(const std::string& text, bool title) {
+    return Note(NoteRows(text, title).size() == 1 ? text : std::string("Turned away: the help says why."));
 }
 
 // design-native-tabs-redesign P2: a setting shown as a value to read (INFO, Menu::Line::read): its words, no arrows,
@@ -712,7 +736,7 @@ void Menu::HostRuleLines(std::vector<Line>& out, bool guest) const {
                         : dbno_help,
                    false, dbno_read});
     // design-dbno-boss-revive-grow-0142: the native On/Off box, as the Down but not out row.
-    const Row boss = Toggle("Revives take longer in boss fights", session_.dbno_boss);
+    const Row boss = Toggle("Longer revives in boss fights", session_.dbno_boss);
     out.push_back({dbno_read ? Info(boss) : boss, Act::kDbnoBoss,
                    mine ? std::string("On: each time the same player goes down again in a boss fight, their revive "
                                       "is held a quarter longer (at most three times as long); back to normal after "
@@ -820,7 +844,7 @@ void Menu::TrialLines(std::vector<Line>& out) const {
         Row r = Choice("Kit", std::string(kit.name));
         r.fixed = !pick;
         r.left = r.right = pick;
-        Line line{r, Act::kTrialKit, "What you start a run with; every player picks their own. " + std::string(kit.help)};
+        Line line{r, Act::kTrialKit, "Every player picks their own. " + std::string(kit.help)};
         line.read = !pick;
         out.push_back(line);
     }
@@ -832,14 +856,15 @@ void Menu::TrialLines(std::vector<Line>& out) const {
         out.push_back({info, Act::kTrialInfo, {}});
     }
     if (session_.trial.state == 5 && !t.result.empty()) {   // (P1c: the result, design 4.5)
-        Row res = Note(t.result);
-        res.own_name = true;
-        out.push_back({res, Act::kTrialInfo, {}});
+        for (Row& r : NoteRows(t.result, title_)) {
+            r.own_name = true;
+            out.push_back({std::move(r), Act::kTrialInfo, {}});
+        }
         if (t.record) out.push_back({Note("A new record!"), Act::kTrialInfo, {}});
     }
     // design-trial-midrun-players-0152 P3: the run's owner is gone: our own result, then home; with or without a session
     if (session_.trial.state == 5 && !t.orphan.empty()) {
-        out.push_back({Note(t.orphan), Act::kNone, {}});
+        for (Row& r : NoteRows(t.orphan, title_)) out.push_back({std::move(r), Act::kNone, {}});
         out.push_back({Action("Back", ""), Act::kTrialLeave, "Back to the story file you were playing, as it was saved."});
         return;
     }
@@ -1446,7 +1471,7 @@ std::vector<Menu::Line> Menu::Lines() const {
             // code and join (the cursor), Join NAME again, the two lists and Type an address, each a page of its own
             const bool off = host;
             // (the last join's answer, a refusal, as a line of the page; gone with the next press)
-            if (!note_.empty() && note_[0].rfind("Turned away", 0) == 0) out.push_back({Note(note_[0]), Act::kNone, {}});
+            if (TurnedAway(note_)) out.push_back({TurnedAwayRow(note_[0], title_), Act::kNone, {}});
             if (session_.saving) {
                 out.push_back({Action("Cancel join", ""), Act::kLeave, "Stays in your game: nothing is joined."});
             } else if (session_.unsaved) {
@@ -1493,7 +1518,7 @@ std::vector<Menu::Line> Menu::Lines() const {
             LauncherLines(out);
             break;
         }
-        if (!note_.empty() && note_[0].rfind("Turned away", 0) == 0) out.push_back({Note(note_[0]), Act::kNone, {}});
+        if (TurnedAway(note_)) out.push_back({TurnedAwayRow(note_[0], title_), Act::kNone, {}});
         JoinFormLines(out, host);
         break;
     case Page::kFind: {
@@ -1533,12 +1558,12 @@ std::vector<Menu::Line> Menu::Lines() const {
         }
         // (no launcher to start the others from here: a Linux game, a game with no kit, a Nucleus Co-op instance:
         // the steps by hand)
-        out.push_back({Note("Split screen (experimental): two full games on this PC."), Act::kNone, {}});
-        out.push_back({Note("1. Two kits (or Nucleus Co-op), each started once."), Act::kNone, {}});
-        out.push_back({Note("2. Each game its own controller: Settings > Controls > Controller."), Act::kNone, {}});
+        out.push_back({Note("Split screen (experimental): two games."), Act::kNone, {}});
+        out.push_back({Note("1. Two kits (or Nucleus), started once."), Act::kNone, {}});
+        out.push_back({Note("2. A controller each: Settings, Controls"), Act::kNone, {}});
         out.push_back({Note("3. Host in one game, Join in the other."), Act::kNone, {}});
         // (the kit ships no copy of play-lan.md: SETUP.md (SETUP-LINUX.md) links it; fix-menu-nits-pages-0141 M7)
-        out.push_back({Note("Steps: docs/play-lan.md on the project's GitHub page."), Act::kNone, {}});
+        out.push_back({Note("Steps: docs/play-lan.md on our GitHub."), Act::kNone, {}});
         break;
     case Page::kCommands: {
         const std::string key = ChatKeyWords(options_.chat_key);
@@ -1777,9 +1802,9 @@ std::vector<Menu::Line> Menu::Lines() const {
             out.push_back({Action("Copy invite code", CodeValue(), !hosting || session_.code.empty()), Act::kCopyInvite,
                            "Puts the invite code on the clipboard. Send it in DMs only (it holds your internet address)."});
         } else {   // (host-only rows are absent for a guest, never dim: design-menu-ux 4.4)
-            out.push_back({Note("Only the host has the invite code: ask them for it."), Act::kNone, {}});
+            out.push_back({Note("Only the host has the code: ask for it."), Act::kNone, {}});
         }
-        out.push_back({Note("Friends: Multiplayer > Join a game > Paste code and join"), Act::kNone, {}});
+        out.push_back({Note("Friends: Join a game, Paste code"), Act::kNone, {}});
         if (hosting && !session_.public_game && !session_.friends_only) {
             out.push_back({Action("Copy network address", "Copy"), Act::kCopyLan,
                            "For friends on your home network: copies one line with this PC's address."});
@@ -1787,7 +1812,9 @@ std::vector<Menu::Line> Menu::Lines() const {
         break;
     }
     case Page::kConnection:
-        if (!session_.lines.empty()) out.push_back({Note(session_.lines.front()), Act::kNone, {}});
+        if (!session_.lines.empty()) {
+            for (Row& r : NoteRows(session_.lines.front(), title_)) out.push_back({std::move(r), Act::kNone, {}});
+        }
         out.push_back({Action("Port", typing_ && typing_act_ == Act::kHostPort ? port_text_ + "_" : std::to_string(options_.host_port)),
                        Act::kHostPort, kHostPortHelp});
         if (!session_.public_game && !session_.friends_only) {   // (Steam friends only: Steam is the one door)
@@ -1910,8 +1937,8 @@ std::vector<Menu::Line> Menu::Lines() const {
         title.kind = RowKind::kHeading;
         out.push_back({title, Act::kNone, {}});
         if (question_act_ == Act::kSteam) {   // (steam-opt-in-0151)
-            out.push_back({Note("Steam finds your Steam friends' games and links players. They can see you play."),
-                           Act::kNone, {}});
+            out.push_back({Note("Links players and finds friends' games."), Act::kNone, {}});
+            out.push_back({Note("Your Steam friends can see you play."), Act::kNone, {}});
             out.push_back({Action("No"), Act::kNo, "Nothing of Steam starts. Settings > Use Steam changes it later."});
             out.push_back({Action("Yes"), Act::kYes, "Uses your Steam account when Steam is open."});
             break;
@@ -1922,10 +1949,10 @@ std::vector<Menu::Line> Menu::Lines() const {
             out.push_back({Action("Yes"), Act::kYes, help});
             break;
         }
-        out.push_back({Note(session_.hosting ? "Everyone in your game is sent back to their own game."
-                            : host_now       ? "The game goes on without you: the player in it longest hosts it."
+        out.push_back({Note(session_.hosting ? "Everyone goes back to their own game."
+                            : host_now       ? "The player in it longest hosts it next."
                             // (guest-leave-to-title-0153: said here, as Your game's own help gives way to the session's lines)
-                            : session_.leave_to_title ? "You go back to the title screen and your own saves."
+                            : session_.leave_to_title ? "Back to the title and your own saves."
                                                       : "Your friend's game goes on without you."),
                        Act::kNone, {}});
         out.push_back({Action("No, stay"), Act::kNo, "Keeps the game going."});
@@ -1972,9 +1999,9 @@ std::vector<Menu::Line> Menu::Lines() const {
 // again: the same Start row starts the missing ones into the same session.
 void Menu::LocalLines(std::vector<Line>& out) const {
     if (local_.player >= kLocalFewest) {   // (an extra game: game 1 has the rows)
-        out.push_back({Note("This game is player " + std::to_string(local_.player) + " of this PC's games."), Act::kNone, {}});
-        out.push_back({Note("Game 1 hosts: closing it ends the session."), Act::kNone, {}});
-        out.push_back({Note("Your controller: Settings, Controls, Controller."), Act::kNone, {}});
+        out.push_back({Note("This game is player " + std::to_string(local_.player) + " on this PC."), Act::kNone, {}});
+        out.push_back({Note("Closing game 1 ends the session."), Act::kNone, {}});
+        out.push_back({Note("Your controller: Settings, Controls."), Act::kNone, {}});
         return;
     }
     const bool local = local_.asked > 0;   // (this game hosts a local session)
@@ -2037,7 +2064,9 @@ void Menu::LocalLines(std::vector<Line>& out) const {
         // (the list holds six rows: the launcher's note takes this line's place)
         if (local_.note.empty()) out.push_back({Note("Closing this game ends the session."), Act::kNone, {}});
     }
-    if (!local_.note.empty()) out.push_back({Note(local_.note), Act::kNone, {}});
+    if (!local_.note.empty()) {
+        for (Row& r : NoteRows(local_.note, title_)) out.push_back({std::move(r), Act::kNone, {}});
+    }
 }
 
 void Menu::SetLocalKnown(int player, bool offered) {
@@ -2131,11 +2160,11 @@ void Menu::TitleListLines(std::vector<Line>& out, bool off) const {
                                    : "Joins your friend's game."});   // (native-tabs P6: the keys are the footer's)
     }
     if (games.empty()) {
-        out.push_back({Note(!found_.empty() ? std::string("None match the search")
-                            : section_ == Section::kFriends && !found_state_.empty() ? found_state_   // (Steam's why: Friends only)
-                            : section_ == Section::kFriends ? std::string("Asking Steam...")
-                                                            : std::string("Looking for games...")),
-                       Act::kNone, {}});
+        const std::string none = !found_.empty() ? std::string("None match the search")
+                                 : section_ == Section::kFriends && !found_state_.empty() ? found_state_   // (Steam's why: Friends only)
+                                 : section_ == Section::kFriends ? std::string("Asking Steam...")
+                                                                 : std::string("Looking for games...");
+        for (Row& r : NoteRows(none, title_)) out.push_back({std::move(r), Act::kNone, {}});
     }
     if (!found_.empty() || !find_search_.empty()) out.push_back(SearchLine());   // (no games heard: nothing to search)
     out.push_back({PageRow("Enter a code or address", "", off), Act::kOpenJoin,
@@ -2148,7 +2177,7 @@ void Menu::TitleCodeLines(std::vector<Line>& out, bool off) const {
     const bool typing_password = typing_ && typing_act_ == Act::kJoinPassword;
     const std::string password = typing_password ? Masked(join_password_) + "_"
                                  : join_password_.empty() ? Ph("None") : Masked(join_password_);
-    if (!note_.empty() && note_[0].rfind("Turned away", 0) == 0) out.push_back({Note(note_[0]), Act::kNone, {}});
+    if (TurnedAway(note_)) out.push_back({TurnedAwayRow(note_[0], title_), Act::kNone, {}});
     if (!picked_.empty()) {
         const std::string asks = " asks for a password";
         out.push_back({NamedNote("", TitleGameName(picked_, picked_host_, asks.size()), asks), Act::kNone, {}});
@@ -2308,7 +2337,7 @@ void Menu::RefreshFound() {
 
 void Menu::LauncherLines(std::vector<Line>& out) const {
     // design-menu-ux 4.4: one NOTE; Your game works as a host's / guest's (the help: kByLauncher)
-    out.push_back({Note("This game was started in co-op. Restart the game to change it."), Act::kNone, {}});
+    out.push_back({Note("Started in co-op: restart to change it."), Act::kNone, {}});
 }
 
 bool Menu::Selectable(const Line& line) const {
@@ -4509,7 +4538,7 @@ View Menu::view() const {
         name.own_value = true;   // (the player's own name: never looked up, "Link" stays "Link")
         name.kind = RowKind::kAction;
         v.rows.push_back(std::move(name));
-        v.rows.push_back(Note(kSnailHomeNote));
+        for (Row& r : NoteRows(kSnailHomeNote, title_)) v.rows.push_back(std::move(r));
         v.selected = 0;
         v.typing = typing_;
         v.field = Field();
@@ -4963,7 +4992,7 @@ void Menu::FoundLines(std::vector<Line>& out) const {
                                      : section_ == Section::kFriends           ? std::string("Asking Steam...")
                                      : section_ == Section::kPublic            ? std::string("Asking the relay...")
                                                                                : std::string("Looking for games...");
-            out.push_back({Note(none), Act::kNone, {}});
+            for (Row& r : NoteRows(none, title_)) out.push_back({std::move(r), Act::kNone, {}});
         }
 }
 
@@ -5071,7 +5100,7 @@ void Menu::YourGameLines(std::vector<Line>& out, bool host) const {
                                       : Action(std::to_string(n) + " ask to join", "Let in"),
                                Act::kOpenLetIn, "Let them in or refuse them: the Lobby's Let in page.", true});
             }
-        if (!own) out.push_back({Note("You host this game now: its server runs elsewhere."), Act::kNone, {}});
+        if (!own) out.push_back({Note("You host now; the server runs elsewhere."), Act::kNone, {}});
         if (own && session_.state != State::kHosting) out.push_back({Note("Starting..."), Act::kNone, {}});
         // (owner8: no invite code in a session that makes none, local co-op's: no row that only says "Starting...")
         // (design-unstuck-row-0143: while the ask row shows, Copy invite code yields its place (7 rows); its other home,

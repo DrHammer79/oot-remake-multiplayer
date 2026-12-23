@@ -65,6 +65,11 @@ NOT_SHARED = {
     "DodongoCavern_BossGroundChange", "FireTemple_BossGroundChange",
 }
 
+# The two of them a boss's DEATH sets, not its start (boss-guest-kill-end): the room makes the blue warp and the heart
+# container and takes the lava away from this flag alone (Logic/FireTemple_Level_Room_26_Prefab_80f5,
+# Logic/Gimmick_DodongoCavern_BossBattle_75a7). Not shared live (each game's own death sets it), but in the beaten set.
+DEATH_FLOOR = {"DodongoCavern_BossGroundChange", "FireTemple_BossGroundChange"}
+
 SAVED = 8  # GameDataList ResetTypeValue of a saved flag (coop_story.cpp)
 
 
@@ -115,7 +120,7 @@ def beaten_set(boss, actions, game_bools, quests):
     bools = {}  # name -> value, the last write wins
 
     def add(flag, value):
-        if flag in NOT_SHARED or game_bools.get(murmur3(flag)) != SAVED:
+        if (flag in NOT_SHARED and flag not in DEATH_FLOOR) or game_bools.get(murmur3(flag)) != SAVED:
             return
         bools.pop(flag, None)
         bools[flag] = value

@@ -26,6 +26,7 @@
 #include "coop_rando_schema.h"
 #include "coop_rando_tool.h"
 #include "coop_test_paths.hpp"
+#include "row_fit.h"
 
 namespace fs = std::filesystem;
 using CoopModsTab::Input;
@@ -498,8 +499,20 @@ TEST_CASE("mods tab: the Settings string row's help names what a valid settings 
     CHECK(asked.back() == "OOTRR1-AMAQAJQBAETQCAJTAEAU4AICNEAQA3QC7IAYOAIBABQKQ");
     words = "Custom: 2 changed: Kokiri Forest: Open; Enemy health: 1.25x";
     const std::string help = tab.view().help;
-    CHECK_MESSAGE(help.rfind(words, 0) == 0, help);  // first; the row's own words after it as far as the box's page rule lets them
-    CHECK(CoopModsTab::HelpPages(help).size() == 1);  // (one page of the help box)
+    CHECK_MESSAGE(help.rfind(words, 0) == 0, help);  // first; the row's own words after it
+    CHECK(help.find(own) != std::string::npos);  // (whole: the help box pages it)
+}
+
+TEST_CASE("mods tab: no row of the list or of the randomizer's page is cut") {
+    Mods m;
+    Put(m.root / CoopRando::kFolder / "mod.json", CoopRando::ManifestText());
+    m.loader->Refresh();
+    Tab tab({m.loader.get(), nullptr, nullptr});
+    tab.Show();
+    RowFit::NothingCut(tab.view(), "Mods");
+    tab.Click(static_cast<std::size_t>(RowNamed(tab.view(), "OoT Remake Randomizer")), 0);
+    REQUIRE(tab.on_mod_page());
+    RowFit::NothingCut(tab.view(), "the randomizer's page");
 }
 
 // Row 359 (rc11 hand shots): the host cycled the randomizer's Settings preset and put it back to Default; every step
@@ -641,10 +654,20 @@ TEST_CASE("mods tab: a long note and description are pages of the About row, the
         loader.Start();
         Tab tab({&loader, nullptr, nullptr});
         tab.Show();
-        // the list: the help is a first page that fits whole (no "...")
+        // the list: the whole description, which the help box pages: every page fits whole (no "..."), none is missing
         const auto list = tab.view();
         CHECK(list.help.find("...") == std::string::npos);
-        CHECK(FitsHelpBox(list.help));
+        CoopPauseTab::HelpPager pager;
+        std::string read = pager.Shown(list.help, 0);
+        CHECK(FitsHelpBox(read));
+        REQUIRE(pager.Pages() >= 2);
+        for (std::size_t p = 1; p < pager.Pages(); ++p) {
+            const std::string page = pager.Shown(list.help, p * CoopPauseTab::kHelpPageMs);
+            CHECK(FitsHelpBox(page));
+            read += " " + page;
+        }
+        std::replace(read.begin(), read.end(), '\n', ' ');
+        CHECK_MESSAGE(read.find(description) != std::string::npos, read);
         tab.Press(Input::kDecide);
         REQUIRE(tab.on_mod_page());
         for (const auto& row : tab.view().rows) CHECK((row.kind != RowKind::kNote || row.name.rfind("By ", 0) == 0));

@@ -175,8 +175,9 @@ struct Row {
     // An item row's caption is plain words: AboutOf adds its on-hit numbers.
     std::string_view caption{};
     // design-rogue-weapon-upgrades-0144 W2: an effect row (item Item::effect) names the weapon row of this table whose
-    // made actors' hits it acts on (OnMadeHit). Never on any other row; an item row's own bomb is never a weapon row's
-    // actor, so an effect row's blast never takes an effect row again (no chains).
+    // made actors' hits it acts on (OnMadeHit). Never on any other row, but a kit's bonus (kit_bombs: our own bombs' hits
+    // AND Bomb Bloom's); an item row's own bomb is never a weapon row's actor, so an effect row's blast never takes an
+    // effect row again (no chains).
     std::string_view of{};
     // design-trial-cool-abilities-0152 P1: a Block::area row's condition type started on each enemy of its area (the
     // game's BadCondition type: Burning 0, Frozen 1, stun 6); -1: none (an area row then needs a thing).
@@ -733,36 +734,39 @@ inline constexpr std::array kRows{
     Row{.id = "sure_footing", .name = "Sure Footing", .kind = Kind::upgrade, .max_level = 3, .block = Block::scale,
         .ages = Ages::both, .live = true, .proof = "momentum 2 (the Life step)", .amount = Levels{4, 3, 2},
         .caption = "A hit costs {amt} levels of Momentum, not all"},
-    // design-trial-six-merge-0153, appended last in the merge's one order. STUBS: trial rows (never offered; the dev
-    // command arms them) whose numbers are their designs'; each feature's phase fills its own lines and makes them live.
-    //   kit_*:   design-trial-hero-kits-0153, a kit's bonus row: 110 .. 150 % on one item's hits; kit_magic magic back.
+    // design-trial-six-merge-0153, appended last in the merge's one order.
+    //   kit_*:   design-trial-hero-kits-0153, a kit's bonus row: 110 .. 150 % on one item's hits (coop_rogue_items.h Scale
+    //            carries the parts of a life a small hit leaves, so each level counts); kit_magic magic back. Live, never
+    //            offered (coop_rogue_level.cpp Weight): KitRows gives them.
+    //   power_*: STUBS, trial rows (never offered; the dev command arms them) whose numbers are their design's; their
+    //            phase fills its own lines and makes them live.
     Row{.id = "kit_sword", .name = "Sword Kit", .kind = Kind::item, .max_level = kMaxLevel, .ages = Ages::both,
-        .live = false, .proof = "hero-kits P2", .trial = true, .item = Item::sword, .element = Element::none,
+        .live = true, .proof = "hero-kits P2 (KitRows)", .item = Item::sword, .element = Element::none,
         .on_hit = OnHit{.block = HitBlock::scale, .pct = Levels{110, 120, 130, 140, 150}, .chance = Levels{100, 100, 100, 100, 100}},
         .caption = "Your kit: sword hits take more", .kit = 1},
     Row{.id = "kit_seeds", .name = "Slingshot Kit", .kind = Kind::item, .max_level = kMaxLevel, .ages = Ages::child,
-        .live = false, .proof = "hero-kits P2", .trial = true, .item = Item::slingshot, .element = Element::none,
+        .live = true, .proof = "hero-kits P2 (KitRows)", .item = Item::slingshot, .element = Element::none,
         .on_hit = OnHit{.block = HitBlock::scale, .pct = Levels{110, 120, 130, 140, 150}, .chance = Levels{100, 100, 100, 100, 100}},
         .caption = "Your kit: seeds take more", .kit = 2},
     Row{.id = "kit_arrows", .name = "Bow Kit", .kind = Kind::item, .max_level = kMaxLevel, .ages = Ages::adult,
-        .live = false, .proof = "hero-kits P2", .trial = true, .item = Item::bow, .element = Element::none,
+        .live = true, .proof = "hero-kits P2 (KitRows)", .item = Item::bow, .element = Element::none,
         .on_hit = OnHit{.block = HitBlock::scale, .pct = Levels{110, 120, 130, 140, 150}, .chance = Levels{100, 100, 100, 100, 100}},
         .caption = "Your kit: arrows take more", .kit = 2},
     Row{.id = "kit_bombs", .name = "Bomb Kit", .kind = Kind::item, .max_level = kMaxLevel, .ages = Ages::both,
-        .live = false, .proof = "hero-kits P2", .trial = true, .item = Item::bombs, .element = Element::none,
+        .live = true, .proof = "hero-kits P2 (KitRows)", .item = Item::bombs, .element = Element::none,
         .on_hit = OnHit{.block = HitBlock::scale, .pct = Levels{110, 120, 130, 140, 150}, .chance = Levels{100, 100, 100, 100, 100}},
-        .caption = "Your kit: bombs take more", .kit = 3},
+        .caption = "Your kit: bombs take more", .of = "bomb_bloom", .kit = 3},
     Row{.id = "kit_stick", .name = "Stick Kit", .kind = Kind::item, .max_level = kMaxLevel, .ages = Ages::child,
-        .live = false, .proof = "hero-kits P2", .trial = true, .item = Item::stick, .element = Element::none,
+        .live = true, .proof = "hero-kits P2 (KitRows)", .item = Item::stick, .element = Element::none,
         .on_hit = OnHit{.block = HitBlock::scale, .pct = Levels{110, 120, 130, 140, 150}, .chance = Levels{100, 100, 100, 100, 100}},
         .caption = "Your kit: stick hits take more", .kit = 4},
     Row{.id = "kit_hammer", .name = "Hammer Kit", .kind = Kind::item, .max_level = kMaxLevel, .ages = Ages::adult,
-        .live = false, .proof = "hero-kits P2", .trial = true, .item = Item::hammer, .element = Element::none,
+        .live = true, .proof = "hero-kits P2 (KitRows)", .item = Item::hammer, .element = Element::none,
         .on_hit = OnHit{.block = HitBlock::scale, .pct = Levels{110, 120, 130, 140, 150}, .chance = Levels{100, 100, 100, 100, 100}},
         .caption = "Your kit: hammer hits take more", .kit = 4},
     Row{.id = "kit_magic", .name = "Magic Kit", .kind = Kind::upgrade, .max_level = kMaxLevel, .block = Block::vitals,
-        .cooldown_ms = Levels{2000, 2000, 2000, 2000, 2000}, .ages = Ages::both, .live = false,
-        .proof = "hero-kits P2", .trial = true, .amount = Levels{2, 3, 4, 5, 6},
+        .cooldown_ms = Levels{2000, 2000, 2000, 2000, 2000}, .ages = Ages::both, .live = true,
+        .proof = "hero-kits P2 (KitRows)", .amount = Levels{2, 3, 4, 5, 6},
         .caption = "Your kit: {amt}% magic back every {cd}", .kit = 5},
     //   power_*: design-trial-pots-and-drops-0153, what a pot's rare drop sets off once round its place (never timed: the
     //            cooldown is only the dev command's). power_flash's look (the nut's) comes with its phase.
@@ -908,12 +912,12 @@ constexpr bool ItemRowOk(const Row& r) {
         ((h.spin_only || h.finisher_only) && FamilyOf(r.item) != Item::sword) || (h.spin_only && h.finisher_only)) {
         return false;
     }
-    // W2: .of only on an effect row, and it names a weapon row (the made actors' row); an effect row is live only while
-    // its .of row is (trial with it).
-    if ((r.item == Item::effect) == r.of.empty()) {
+    // W2: .of only on an effect row (or beside a kit bonus's own item), and it names a weapon row (the made actors' row);
+    // such a row is live only while its .of row is (trial with it).
+    if (r.item == Item::effect ? r.of.empty() : !r.of.empty() && r.kit == 0) {
         return false;
     }
-    if (r.item == Item::effect) {
+    if (!r.of.empty()) {
         const Row* of = Find(r.of);
         if (of == nullptr || of->kind != Kind::weapon || (r.live && !of->live)) {
             return false;

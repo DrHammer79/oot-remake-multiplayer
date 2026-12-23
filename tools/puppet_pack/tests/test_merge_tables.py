@@ -5593,6 +5593,8 @@ class ProfileGameNupTest(unittest.TestCase):
         self.assertNotIn("Game files:", said)
         self.assertEqual(self.served()["A.msbt"], b"pack A")
         mt._profile["dir"] = None
+        self.assertEqual(mt.game_romfs(folder, self.home, say=lambda line: None), "")   # (no dictionaries: no game's RomFS)
+        MergeMembersTest.put(os.path.join(folder, "Pack", "ZsDic.pack.zs"), b"dictionaries")
         self.assertEqual(mt.game_romfs(folder, self.home), folder)
         self.assertTrue(mt.game_romfs(self.nup, self.home, say=lambda line: None).endswith(os.path.join("coop-game-files",
                         os.listdir(os.path.join(self.home, mt.GAME_FILES_DIR))[0], "romfs")))
@@ -5604,8 +5606,43 @@ class ProfileGameNupTest(unittest.TestCase):
         self.assertIn("Game files: ", said)
         self.assertIn("merged without the game's own files", said)
         self.assertIn("without the game's own copy (--romfs)", said)   # (the steps say what they skipped)
+        self.assertNotIn(self.dir, said)   # (the file's name only: the line goes into problem reports)
+        # (a .nup cut short: its error names the file, never the folder it is in)
+        with open(self.nup, "wb") as f:
+            f.write(mt.nup.MAGIC + b"cut")
+        said = self.run_main()
+        self.assertIn("Game files: not read from OoT.nup (NupError: OoT.nup is cut short", said)
+        self.assertNotIn(self.dir, said)
+        # (fix-merge-game-files-unread-0152: each way to end up without the game's files says its line)
+        os.remove(self.nup)
+        self.assertIn("Game files: not read: OoT.nup is not where the profile names it", self.run_main())
         self.write_profile("")
-        self.assertNotIn("Game files:", self.run_main())
+        self.assertIn("Game files: not read: the profile's profile.json names no game", self.run_main())
+        said = []
+        self.assertEqual(mt.profile_game(os.path.join(self.dir, "none"), said.append), "")
+        self.assertIn("Game files: not read: the profile's profile.json could not be read (FileNotFoundError", said[0])
+        self.assertNotIn(self.dir, said[0])
+
+    def test_the_profile_s_dump_folder_is_read_by_its_romfs(self):
+        # fix-merge-game-files-unread-0152 (rows 2323-2326): a game built from an earlier kit's files is a folder with
+        # romfs and exefs in profile.json; the merge took that folder for the RomFS and found none of the game's files.
+        dump = os.path.join(self.home, "game-files")
+        MergeMembersTest.put(os.path.join(dump, "exefs", "main"), b"code")
+        MergeMembersTest.put(os.path.join(dump, "romfs", *MALS.split("/")), MergeMembersTest.archive(self.game))
+        self.write_profile(dump)
+        said = self.run_main()   # (a dump without the dictionaries: said, nothing merged)
+        self.assertIn("Game files: not read: the game folder game-files has no romfs/Pack/ZsDic.pack.zs", said)
+        self.assertNotIn("A.msbt", said)
+        MergeMembersTest.put(os.path.join(dump, "romfs", "Pack", "ZsDic.pack.zs"), zstandard.ZstdCompressor().compress(
+            sarc.write({"zs.zsdic": zstandard.train_dictionary(2048, [bytes((i * j) % 8 for j in range(200))
+                                                                      for i in range(300)], dict_id=7).as_bytes()})))
+        self.assertEqual(mt.game_romfs(dump, self.home), os.path.join(dump, "romfs"))
+        said = self.run_main()
+        self.assertNotIn("Game files:", said)
+        self.assertNotIn("without the game's own copy", said)
+        self.assertEqual(self.served()["A.msbt"], b"pack A")
+        self.assertEqual(self.served()["Hdr.msbt"], b"his header")
+        self.assertFalse(os.path.isdir(os.path.join(self.home, mt.GAME_FILES_DIR)))   # (read in place, no copy)
 
     def test_the_pack_is_mods_coop_puppet_with_a_profile_only(self):
         mt._profile["dir"] = self.profile

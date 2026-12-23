@@ -1247,9 +1247,9 @@ std::vector<std::string> PlainStatus(const HostView& v) {
             }
             if (v.problem == HOS_COOP_PROBLEM_UPNP_PORT_TAKEN) {
                 // (UPnP is on, so "turn on UPnP" would be wrong: an old forward of this port is in the way)
-                out.push_back("Your router already forwards this port to another device: remove that in its settings.");
+                out.push_back("Your router sends this port to another device: undo that there.");
             } else if (v.problem == HOS_COOP_PROBLEM_UPNP_REFUSED || v.problem == HOS_COOP_PROBLEM_SYMMETRIC_NAT) {
-                out.push_back("Your router may block friends: if they cannot join, turn on UPnP in the router's settings.");
+                out.push_back("Your router may block friends: if so, turn on UPnP in its settings.");
             }
             return out;
         case HOS_COOP_FAILED:

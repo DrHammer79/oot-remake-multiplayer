@@ -25,9 +25,9 @@ Longshot's history holds Hookshot's (its tag v2.2.0-rc.1 is our old pin), so the
 
 ### Longshot v4 (0.13.7 work, phase P0)
 
-Longshot v4.2.0 (`2843429fd`, `hookshot/PIN-v4`; v4.1.0 `73526462e` up to 0.14.3, v4.0.0 `b518d140c` until 0.14.0) has no Python lifter: players build with `longshot-builder`, which lifts
+Longshot v4.3.1 (`d5018a967`, `hookshot/PIN-v4`; v4.2.0 `2843429fd` in 0.15.0 and 0.15.1, v4.1.0 `73526462e` up to 0.14.3, v4.0.0 `b518d140c` until 0.14.0) has no Python lifter: players build with `longshot-builder`, which lifts
 and compiles the game on their PC, and a builder can be made from any tree with `longshot-builder from-source`. Co-op on
-v4 is a fork builder made that way from v4.2.0 plus our own patch series, `hookshot/patches-v4/` (the 75 v3.2.0 patches in
+v4 is a fork builder made that way from v4.3.1 plus our own patch series, `hookshot/patches-v4/` (the 75 v3.2.0 patches in
 `hookshot/patches/` stay as they are for 0.13.6). The series is 0001-0018: `0001` the bridge (`host/coop_bridge.c`
 loads `hookshot_coop.dll` (`.so`) from beside the game, `HOS_COOP=0` turns it off; logs `coop: module found` and,
 from the first frame, `coop: module started`), `0002` frame sites, `0003` frame cap, `0004`/`0005` puppet and native
@@ -121,7 +121,7 @@ compares per command buffer call; a job on its own buffer runs as before. The ex
 other and its picked pad plays it. Behind, `host/nn_hid.c` gave the pads to the game with the Insert menu open (Link
 moved while the player used the menu opened from the pause tab's Longshot Settings), and the menu's `begin()` took no
 pad, so - and + together, the controller's menu button and B did nothing there. Now the pads take one path in front and
-behind (`pads_to_game`): the open menu's own, each input waiting until let go after the close; with the pads not this
+behind (Longshot's `pads_for_game` from v4.3.0 on): the open menu's own, each input waiting until let go after the close; with the pads not this
 game's the menu sees none. The window's keys keep their focus test. The exe only: no game rebuild beyond it.
 
 **The device-lost report after the last write-back (v4, rows 957 and 1152).** `0060`: on NVIDIA a game closed in play
@@ -522,6 +522,13 @@ game still grows. A warning once a run, `coop: physics: step memory grew past <n
 and at 2, 4 and 8 times it. The last line is also the first `coop_note` line of a crash record (`physics step memory ...`; no
 `:`, the record redacts a line with one), so a game that closed with the physics heap's "Out of memory" says whether the steps took the heap or something else did.
 Tests: `tests/hookshot/step_memory_log_test.cpp`.
+
+How full the running scene's heap is (`hookshot/src/coop_scene_heap_log.h`, read at the same times): `coop: memory: scene heap free
+<n> KB, largest block <n> KB of <n> KB, <n> heaps in it; its parent free ...`. While a scene loads it is read twice a second, and said
+once for each new scene heap and once when no free block of 1 MB is left. The last read is also a `coop_note` line of a crash record
+(`scene heap ...`). For one crash (row 2314): the game's `PlacementMgr` thread gets its 128 KB stack from what is left there and does
+not check it, so without room it runs on a stack at address 0 and faults at guest `0x1ffb0`. A low number for one read is normal: the
+game takes a whole heap for a moment and gives the rest back. Tests: `tests/hookshot/scene_heap_log_test.cpp`.
 
 ## Create memory guard
 
