@@ -1821,10 +1821,12 @@ void Notices(std::uint64_t now) {
             Log("run: player " + std::to_string(n) + " (" + name + ") is back in run " + std::to_string(id));
             CoopHook::LocalNotice(name + " is back in the run.");
             break;
-        case CoopRogue::RunNews::joined:   // (design-trial-midrun-players-0152 P2)
+        case CoopRogue::RunNews::joined: {   // (design-trial-midrun-players-0152 P2)
+            const std::string kit(CoopRogueKits::Said(m->kit));   // (design-trial-hero-kits-0153)
             LOG_INFO(Core, "coop: trial: P{} joined the run at wave {}", static_cast<int>(n), r.wave);
-            CoopHook::LocalNotice(name + " joined the run.");
+            CoopHook::LocalNotice(name + " joined the run" + (kit.empty() ? "" : " (" + kit + ")") + ".");
             break;
+        }
         }
     }
 }
@@ -1878,6 +1880,7 @@ void PublishView(std::uint64_t run_now) {   // (run_now: RunMs)
         v = RunView{g_run.Now(run_now), g_run.Owner(), g_in_arena, g_left};
         v->waiting = g_waiting;
         v->gather_wait = g_gather_wait;
+        if (g_run_kit_run != 0 && g_run_kit_run == v->info.run_id) v->kit = g_run_kit;
         if (v->info.state == CoopRogue::RunState::result) {
             v->orphaned = g_run.Orphaned();
             v->host_guest = v->owner && CoopSave::SessionLive() && !WeHost();
