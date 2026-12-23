@@ -10,6 +10,7 @@
 #include <filesystem>
 #include <fstream>
 #include <regex>
+#include <set>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -1325,6 +1326,35 @@ TEST_CASE("coop i18n (help pages): no help of any page turns its page inside a c
     }
     CHECK(arena == 1);
     CHECK(dbno == 1);
+}
+
+TEST_CASE("coop i18n: Wait for the party, its help and the /wait commands' helps have their Chinese") {
+    using CoopPauseMenu::Page;
+    const CoopI18n::Lang* langs[] = {ByCode("zh-Hans"), ByCode("zh-Hant")};
+    std::set<std::string> seen;   // (as the menu's pages show them)
+    CoopPauseMenu::Session s;
+    s.state = CoopPauseMenu::Session::State::kHosting, s.hosting = true, s.rules = true, s.players = 2;
+    for (int p = 0; p <= static_cast<int>(Page::kHvRules); ++p) {
+        CoopPauseMenu::Menu m;
+        m.Show(CoopTitleMenu::Options{});
+        m.SetSession(s);
+        m.Open(static_cast<Page>(p));
+        const std::size_t rows = m.view().rows.size();
+        for (std::size_t r = 0; r < rows; ++r) {
+            m.Select(r);
+            const CoopPauseMenu::View v = m.view();
+            if (r >= v.rows.size()) continue;
+            for (const std::string& en : {v.rows[r].name, v.help}) {
+                if (en.find("ait for the party") != std::string::npos || en.find("(as /wait on") != std::string::npos) {
+                    seen.insert(en);
+                }
+            }
+        }
+    }
+    CHECK(seen.size() >= 4);
+    for (const std::string& en : seen) {
+        for (const CoopI18n::Lang* lang : langs) CHECK_MESSAGE(CoopI18n::Tr(lang, en) != en, en);
+    }
 }
 
 TEST_CASE("coop i18n (help pages): the caption's lines end by the letters' width, not their number") {
