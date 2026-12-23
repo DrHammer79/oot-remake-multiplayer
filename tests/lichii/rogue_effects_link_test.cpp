@@ -334,19 +334,33 @@ TEST_CASE("rogue link: Bonuses multiply with the rows and each other, then the c
     CHECK(h.Busy());
     CHECK(h.Step(100, {}, V(16, 16)).max == 12);
     CHECK_FALSE(h.Busy());
-    // No row alone reaches a cap: a run with no Bonus plays as before.
+    // No row's own number is past a cap (a row sets its number, rows never multiply), so a run with no Bonus plays as
+    // before: read from the table, as mods() is capped already.
+    int seen = 0;
     for (const ra::Row& r : ra::kRows) {
-        if (r.kind == ra::Kind::item) continue;
-        rl::Loadout one;
-        if (one.Arm(r.id, r.max_level) != rl::Loadout::Armed::ok) continue;
-        INFO(r.id);
-        const rl::Mods n = one.mods();
-        CHECK(n.might_pct < rl::kMightMostPct);
-        CHECK(n.fortitude_pct > rl::kFortitudeLeastPct);
-        CHECK(n.haste_permille > rl::kWardFloorPermille);
-        CHECK(n.bloom_permille > rl::kBloomLeastPermille);
-        CHECK(n.stride_pct < rl::kStrideMostPct);
+        const bool might = r.id == "might" || r.id == "iron_hide";
+        const bool fortitude = r.id == "fortitude" || r.id == "iron_hide";
+        const bool haste = r.id == "haste" || r.id == "blazing_stride" || r.id == "chu_stampede";
+        if (!might && !fortitude && !haste && r.id != "bloom" && r.id != "swiftness") continue;
+        ++seen;
+        for (int level = 1; level <= r.max_level; ++level) {
+            INFO(r.id);
+            INFO(level);
+            rl::Loadout one;
+            REQUIRE(one.Arm(r.id, level) == rl::Loadout::Armed::ok);
+            const rl::Mods n = one.mods();
+            const std::uint32_t amount = ra::At(r, r.amount, level);
+            if (might) CHECK(n.might_pct == ra::At(r, r.pct, level));
+            if (fortitude) CHECK(n.fortitude_pct == amount);  // (iron_hide is at the cap: 40)
+            if (haste) {
+                CHECK(n.haste_permille == amount);
+                CHECK(n.WardCooldown(1000) == amount);  // (nor under the wards' floor)
+            }
+            if (r.id == "bloom") CHECK(n.bloom_permille == amount);
+            if (r.id == "swiftness") CHECK(n.stride_pct == amount);
+        }
     }
+    CHECK(seen == 8);
 }
 
 TEST_CASE("rogue link: the rows on Momentum give their numbers by level (design-trial-momentum-0153)") {
