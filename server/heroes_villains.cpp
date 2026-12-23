@@ -746,6 +746,8 @@ void HeroesVillains::check_open(std::uint64_t now_us, HvResult& r) {
     if (p.dbno == DbnoState::out) game_over = true;
     const bool down = p.dbno == DbnoState::downed || p.dbno == DbnoState::out;
     if (!(p.out || (down && p.hero_left == 0))) lost = false;  // (spectating and not out: on the way back)
+    // (still down: its game waits for somebody to get up before its own Game Over, whoever's older one still runs)
+    if (p.dbno == DbnoState::downed && !p.dropped_at) lost = false;
   }
   if (stopped_ && up) {  // back from their save: the respawns only now, so nothing calls the Game Over off
     stopped_ = false;
