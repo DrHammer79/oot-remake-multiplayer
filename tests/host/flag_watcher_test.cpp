@@ -2494,6 +2494,53 @@ TEST_CASE("flag watcher: a guest's held load revert is written once the hold end
   CHECK(game_store.get(kDoor) == 1);
 }
 
+TEST_CASE("flag watcher: a held flag the own save already has right is not put back to the cleared table's 0") {
+  // The load clears the table (0), the hold keeps the group's 1 waiting, then our save comes in with the 1 itself:
+  // the 0 seen on the way was written 'back' at the window's end (11 dungeon flags 1 on the host, 0 on the guest).
+  FakeStore game_store = game();
+  bool hold = false;
+  HoldFlagStore store(game_store, [&hold](FlagKey key) { return hold && key == kDoor; });
+  bool retry = false;
+  bool title = false;
+  bool host = false;
+  SUBCASE("a guest's Continue") {}
+  SUBCASE("a guest's Try Again") { retry = true; }
+  SUBCASE("a guest's load from the title") { title = true; }
+  SUBCASE("the host's Try Again") { retry = host = true; }
+  SUBCASE("the host's load of a save behind the group") { host = true; }
+  FlagWatcher w(shared(), host ? FlagRole::host : FlagRole::player);
+  w.set_native_loads(true);
+  w.frame(store);
+  if (host) {
+    game_store.set(kDoor, 1);
+  } else {
+    CHECK(w.receive(state({entry(kDoor, 1)})));
+  }
+  w.frame(store);
+  REQUIRE(game_store.get(kDoor) == 1);
+  for (int load = 0; load < 2; ++load) {  // the second load has no hold: the first left nothing wrong behind
+    CAPTURE(load);
+    hold = load == 0;
+    if (title) w.set_title(true);
+    w.note_save_load_start();
+    game_store.set(kDoor, 0);  // the table cleared for the load
+    for (int i = 0; i < 3; ++i) w.frame(store);
+    if (title) w.set_title(false);
+    w.note_save_loaded(retry, true);
+    if (host) {  // (the host's put-back starts once the save is in)
+      for (int i = 0; i < 3; ++i) w.frame(store);
+    }
+    game_store.set(kDoor, 1);  // our own save has it
+    for (const auto& m : decode(link_back(w, store))) {
+      CHECK_FALSE(std::holds_alternative<proto::FlagReset>(m));
+      if (const auto* set = std::get_if<proto::FlagSet>(&m)) CHECK(set->flags.empty());
+    }
+    hold = false;
+    for (int i = 0; i < 3; ++i) w.frame(store);
+    CHECK(game_store.get(kDoor) == 1);
+  }
+}
+
 namespace {
 
 // Row 275's guest: joined at the title (no join snapshot), its own save loads, the host's save load (FLAG_RESET)
