@@ -634,12 +634,16 @@ $ctx22 = @(
     '[hos host] coop: multiplayer tab: the pause menu''s Multiplayer page says: Turned away: wrong join password: ask the host for it',
     '[hos host] coop: host: refused a connection, reason 6: wrong join password',
     '[hos host] coop: host: too many wrong join passwords from one address: it is turned away for 60 s',
+    '[hos host] coop: multiplayer tab: host: a new join password typed: not taken: the join password is shorter than 6 characters',
+    '[hos host] coop: pause tab: a new join password typed: not taken: the join password is shorter than 6 characters',
     '[hos host] coop: host: too many wrong join passwords from one Steam player: it is turned away for 60 s',
     '[hos host] coop: host: too many wrong join passwords from one relayed player: it is turned away for 60 s',
     '[hos host] coop: host: UPnP: could not remove the forward of UDP port 7777: remove it in the router''s page'
 )
 foreach ($l in $ctx22) { Check ((Get-ProblemKind $l) -eq 'context') "filter-22 context: $l" }
 foreach ($l in @(
+    '[hos host] coop: multiplayer tab: host: a new join password typed: not taken: the join password has a space; use one without',
+    '[hos host] coop: pause tab: a new join password typed: not taken: the join password is longer than 128 bytes',
     '[hos host] coop: host: refused a connection, reason 7: wrong thing',
     '[hos host] coop: host: too many wrong join passwords from one address: it is turned away for 60 s (it is this PC''s own address: with a relay that is every relayed player, so new ones wait too; players already in stay)',
     '[gst guest] warning: coop: server refused: the server did not ask for the join password, so the game did not join it unencrypted'

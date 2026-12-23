@@ -174,8 +174,8 @@ bool SetRelay(const std::string& relay);
 std::string RoomName();
 bool SetRoomName(const std::string& name);
 // The host's new join password while hosting (CoopHostMenu::Menu::SetPassword; "" makes a random one): kept with the
-// room name when Host made the last one. False: not taken (the status' message says why). Never logged.
-bool SetJoinPassword(const std::string& typed);
+// room name when Host made the last one. False: not taken (the status' message says why, `why` too). Never logged; `why` may be.
+bool SetJoinPassword(const std::string& typed, std::string* why = nullptr);
 // The page's "Games on this network": join the game at that address and port, with `password` (the Join view's,
 // "" none). Refused or failed: PageSays why.
 void JoinLanNow(const std::string& address, std::uint16_t port, const std::string& password);

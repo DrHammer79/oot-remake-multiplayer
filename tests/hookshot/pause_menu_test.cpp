@@ -2427,7 +2427,9 @@ TEST_CASE("pause tab: Host: Change join password is typed as stars and handed to
     // Enter on nothing: a new random one is asked for, and the row said so while it was empty
     m.Press(Input::kDecide);
     CHECK(m.view().help.find("leave it empty and press Enter") != std::string::npos);
+    CHECK(m.view().help.find("at least 6 characters") != std::string::npos);   // (the host's rule, said before it refuses)
     m.Char('x');
+    CHECK(m.view().help.find("6 to 128 characters") != std::string::npos);
     CHECK(m.view().help.find("leave it empty") == std::string::npos);
     m.Press(Input::kErase);
     m.Press(Input::kDecide);
