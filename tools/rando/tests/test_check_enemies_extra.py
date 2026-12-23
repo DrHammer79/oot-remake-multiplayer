@@ -17,14 +17,15 @@ GOHMA = {
     "format": 2, "enemy": "Enemy_DungeonBoss_Gohma", "base": "Enemy_DungeonBoss_Gohma", "changes": [],
     "multiplayer": [
         {"op": "behavior", "id": "chain", "card": "attack_chain",
-         "values": {"trigger": "BasicAttack", "steps": ["BasicAttack", "LargeAttack"], "gap": 6, "recovery": 36}},
-        {"op": "behavior", "id": "gate", "card": "gamedata_int_gte", "values": {"flag": ce.FLAG, "value": 2}},
+         "values": {"trigger": "SpecialAttack01", "steps": ["BasicAttack", "BasicAttack"], "gap": 6, "recovery": 36}},
+        {"op": "behavior", "id": "gate", "card": "gamedata_int_gte",
+         "values": {"flag": ce.FLAG, "value": 2, "command": "BasicAttack", "when_true": "SpecialAttack01", "when_false": ""}},
     ],
 }
 CARD = {
     "format": 1, "card": "coop_gate", "params": {"min_players": 2},
     "expand": [{"op": "behavior", "id": "${id}_gate", "card": "gamedata_int_gte",
-                "values": {"flag": ce.FLAG, "value": "${min_players}"}}],
+                "values": {"flag": ce.FLAG, "value": "${min_players}", "when_true": "SpecialAttack01", "when_false": ""}}],
 }
 
 
@@ -132,6 +133,23 @@ class Extra(unittest.TestCase):
         self.entries("name its flag", dict(gate, values={"value": 2}))
         self.entries("does not start with Squadala_", on(flag="PlayerCount"))
         self.entries("one player would meet", on(flag="Squadala_Other"))
+
+    def test_one_player_keeps_the_action(self):
+        chain, gate = GOHMA["multiplayer"]
+
+        def on(**values):
+            v = dict(gate["values"], **values)
+            return dict(gate, values={k: x for k, x in v.items() if x is not None})
+        self.entries('write "when_false": ""', chain, on(when_false=None))   # (the builder's own is Wait)
+        self.entries('write "when_false": ""', chain, on(when_false="Wait"))
+        self.entries("when_true must name another", on(when_true=None))
+        self.entries("when_true must name another", on(when_true="BasicAttack", command=None))
+        self.put("001-gohma.json", dict(GOHMA, multiplayer=[chain, on(when_false="BasicAttack", command=None)]))
+        self.assertEqual(ce.check(self.dir), ([], 1))
+        met = "one player would meet this chain"
+        self.entries(met, dict(chain, values=dict(chain["values"], trigger="BasicAttack")), gate)   # (the gated action)
+        self.entries(met, dict(chain, values=dict(chain["values"], trigger="LargeAttack")), gate)   # (asked by no gate)
+        self.entries(met, dict(chain, values={"move": "Iron Knuckle: heavy finish"}), gate)
 
     def test_our_cards(self):
         chain = GOHMA["multiplayer"][0]

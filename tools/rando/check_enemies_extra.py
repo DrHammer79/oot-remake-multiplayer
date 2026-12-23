@@ -3,7 +3,8 @@
 The rules are enemies/extra/README.md's. What the builder itself refuses is refused here too where that needs no game
 files (its own reader: the keys, the names, the cards of cards/ written out, the entries against
 multiplayer.schema.json); on top of it come our own: a file only adds (no changes, no enhanced), and holds a
-gamedata_int_gte card on Squadala_FightPlayerCount with value >= 2, so one player meets the enemy as it was.
+gamedata_int_gte card on Squadala_FightPlayerCount with value >= 2 that keeps the action for one player, so one player
+meets the enemy as it was.
 Also: OOTRR.txt's extra_behaviors line, when there is one, is 1 (anything else would silently leave the files out).
 
     python tools/rando/check_enemies_extra.py [folder]
@@ -24,6 +25,7 @@ SCHEMA = "multiplayer.schema.json"
 FIGHT_CARDS = "fight_cards.json"
 FLAG = "Squadala_FightPlayerCount"
 GATE = "gamedata_int_gte"
+CHAIN = "attack_chain"
 GATE_KEYS = {"flag", "value", "command", "when_true", "when_false", "default"}
 ENEMY_KEYS = {"format", "enemy", "base", "changes", "multiplayer", "layout", "inherit_base_layers"}
 ENEMY_FILE = re.compile(r"^(\d{3})-[a-z0-9]+(?:-[a-z0-9]+)*\.json$")
@@ -213,7 +215,22 @@ def gate_problems(entry):
         out.append("%s on %s needs a value of 2 or more" % (GATE, FLAG))
     if "default" in values and not same(values["default"], 1):
         out.append("%s: the default of %s is 1" % (GATE, FLAG))
+    command = values.get("command", "BasicAttack")
+    if values.get("when_false") not in ("", command):   # (left out, the builder takes "Wait": the enemy would stand still)
+        out.append('%s on %s: write "when_false": "", so one player meets %s as it was' % (GATE, FLAG, command))
+    if values.get("when_true", "") in ("", command):
+        out.append("%s on %s: when_true must name another action than %s" % (GATE, FLAG, command))
     return out
+
+
+def chain_problems(entries):
+    """An attack_chain changes its trigger for everybody, and a gate on that same action keeps the changed one for one
+    player: so its trigger is an action only a gate's when_true asks for."""
+    gates = [e["values"] for e in entries if e["card"] == GATE and e["values"].get("flag") == FLAG]
+    asked, gated = [g.get("when_true") for g in gates], [g.get("command", "BasicAttack") for g in gates]
+    return ["%s: one player would meet this chain: its trigger must be a gate's when_true, and no gate's command" % e["id"]
+            for e in entries if e["card"] == CHAIN
+            and (not e["values"].get("trigger") or e["values"]["trigger"] not in asked or e["values"]["trigger"] in gated)]
 
 
 def enemy_problems(v, cards, schema):
@@ -243,13 +260,14 @@ def enemy_problems(v, cards, schema):
         entries = write_out(entries, cards)
     except Bad as e:
         return out + [str(e)]
-    ids, gated = set(), False
+    ids, gated, good = set(), False, []
     for i, e in enumerate(entries):
         bad = ["multiplayer[%d]%s" % (i, p) for p in schema_problems(e, schema, schema)] if schema is not None else []
         if not (isinstance(e, dict) and isinstance(e.get("values"), dict) and is_word(e.get("id")) and is_word(e.get("card"))):
             out += bad or ["multiplayer[%d]: needs an id and a card (letters, digits and _) and values" % i]
             continue
         out += bad
+        good.append(e)
         if e["id"] in ids:
             out.append("the id %s is there twice" % e["id"])
         ids.add(e["id"])
@@ -262,6 +280,7 @@ def enemy_problems(v, cards, schema):
             wrong = gate_problems(e)
             out += wrong
             gated = gated or not wrong
+    out += chain_problems(good)
     if not gated:
         out.append("no good %s on %s with value 2 or more: one player would meet the added moves" % (GATE, FLAG))
     return out
