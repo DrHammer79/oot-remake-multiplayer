@@ -90,6 +90,14 @@ CoopDraw::Look GameLook() {
 
 }  // namespace
 
+TEST_CASE("hookshot map page: Game Over is UIGameOverScreen opening, open or closing (A253)") {
+    using CoopMapPage::GameOverShows;
+    CHECK_FALSE(GameOverShows(CoopMapPage::kGameOverVtable, 0));
+    for (const int state : {1, 2, 3}) CHECK(GameOverShows(CoopMapPage::kGameOverVtable, state));
+    CHECK_FALSE(GameOverShows(CoopMapPage::kShortCutVtable, 2));
+    CHECK_FALSE(CoopMapPage::GameOverOpen(CoopMapPage::Menu{}).has_value());  // (the screens not known)
+}
+
 TEST_CASE("hookshot map page: the quick-switch item menu is UIShortCutScreen opening or open (row 164 follow-up)") {
     using CoopMapPage::ShortCutShows;
     CHECK(CoopMapPage::kShortCutVtable == 0x84c0d430ull - 0x80020000ull);  // docs/game-ui.md, main at 0x80020000

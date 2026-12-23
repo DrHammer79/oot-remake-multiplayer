@@ -203,6 +203,37 @@ std::array<std::uint8_t, kScratchSize> ScratchImage(std::uint32_t actor_id) {
     return s;
 }
 
+bool TakenWatch::See(std::uint64_t enemy, std::uint64_t now_us, bool good, bool link_near) {
+    State& s = state_[enemy];
+    if (s.settled) return false;
+    if (good) {
+        if (s.good_at == 0) s.good_at = now_us;
+        s.lost_at = s.refill_at = 0;
+        s.refills = 0;
+        s.settled = now_us - s.good_at >= kTakenSettledUs;
+        return false;
+    }
+    s.good_at = 0;
+    if (!link_near) {
+        s.lost_at = 0;  // (counted while our Link is there to go at)
+        return false;
+    }
+    if (s.lost_at == 0) s.lost_at = now_us;
+    if (now_us - s.lost_at < kLostUs || s.refills >= kTakenRefills ||
+        (s.refill_at != 0 && now_us - s.refill_at < kRefillUs)) {
+        return false;
+    }
+    s.refill_at = now_us;
+    ++s.refills;
+    return true;
+}
+
+void TakenWatch::Keep(std::span<const std::uint64_t> enemies) {
+    std::erase_if(state_, [&](const auto& e) {
+        return std::find(enemies.begin(), enemies.end(), e.first) == enemies.end();
+    });
+}
+
 void Refiller::Ask(std::uint64_t boss, std::uint64_t slot, std::uint8_t player, std::uint64_t actor,
                    std::uint64_t now_us) {
     if (slot == 0 || actor == 0) return;

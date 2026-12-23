@@ -5403,6 +5403,82 @@ TEST_CASE("native boss: fix-boss-change-window-0144: a slot's repeat after anoth
     CHECK(t.OwnerState(kActor)->seq == again + 1);
 }
 
+TEST_CASE("native boss: A253: a plain enemy taken over in a fight is listed for a target, a sitting one is not") {
+    const auto enemy = [](Role role, std::optional<bool> attacking) {
+        Boss b = Gohma(role);
+        b.name = "Enemy_IronKnuckle_Black";
+        b.plain = true;
+        b.attacking = attacking;
+        return b;
+    };
+    const BossAction a = PlainAction(112, true);
+    for (const bool fought : {true, false}) {
+        CAPTURE(fought);
+        Table t;
+        t.SetOn(true, true);
+        t.Publish({enemy(Role::copy, fought)});
+        t.Receive(kActor, BossBsa{8, 4, a, {BossChange{8, a}}}, BossVariants{{BossVariant{8, ""}}});
+        FakeGuest g;
+        (void)t.Step(g, false, 0, kMain);
+        CHECK(t.TakenOverFights().empty());  // a copy
+        t.Publish({enemy(Role::owner, false)});
+        CHECK(t.TakenOverFights().size() == (fought ? 1u : 0u));
+        if (fought) CHECK(t.TakenOverFights()[0].actor == kActor);
+    }
+    Table own;  // ours from the start: its own AI's
+    own.SetOn(true, true);
+    own.Publish({enemy(Role::owner, true)});
+    CHECK(own.TakenOverFights().empty());
+}
+
+TEST_CASE("native boss: A253: what differs when a move is asked again without a start") {
+    const std::optional<std::string> plain = std::string{};
+    const BossAction last = PlainAction(112, true);
+    BossAction moved = PlainAction(112, false);
+    CHECK(SameMoveDiffers(last, plain, moved, plain).empty());  // (a repeat)
+    (*moved.places[0])[0] += 0.5f;
+    CHECK(SameMoveDiffers(last, plain, moved, plain) == "places");
+    CHECK(SameMoveDiffers(last, plain, moved, std::string("Ice")).empty());  // another move
+    moved.changed = true;
+    CHECK(SameMoveDiffers(last, plain, moved, plain).empty());  // started
+    BossAction bit = PlainAction(112, false);
+    bit.flags = 1;
+    CHECK(SameMoveDiffers(last, plain, bit, plain) == "flags");
+}
+
+TEST_CASE("native boss: A253: a plain enemy's swing at a walking player is sent a few times, a boss's aim every ask") {
+    for (const bool plain : {true, false}) {
+        CAPTURE(plain);
+        Table t;
+        t.SetOn(true, true);
+        FakeGuest g;
+        Boss b = Gohma(Role::owner);
+        b.plain = plain;
+        t.Publish({b});
+        const auto ask = [&](float x, bool changed) {
+            Request r = PlainAsk(112, kNode);
+            std::memcpy(r.data() + addr::kReqPlaces, &x, 4);
+            CHECK_FALSE(t.OnActionVerb(kBsa, r, changed, false));
+        };
+        ask(0.0f, true);
+        const std::uint32_t first = t.OwnerState(kActor)->seq;
+        for (int i = 1; i <= 60; ++i) {
+            t.Publish({b});
+            (void)t.Step(g, false, 0, kMain);
+            ask(static_cast<float>(i), false);
+        }
+        const std::uint32_t sent = t.OwnerState(kActor)->seq - first;
+        if (plain) {
+            CHECK(sent >= 3);
+            CHECK(sent <= 60 / Table::kAimResendSteps);
+        } else {
+            CHECK(sent == 60);
+        }
+        ask(99.0f, true);  // a new swing: at once
+        CHECK(t.OwnerState(kActor)->seq == first + sent + 1);
+    }
+}
+
 TEST_CASE("native boss: B3: an owner's repeats still count as its AI acting (row 149's stall check)") {
     Table t;
     t.SetOn(true, true);

@@ -546,6 +546,36 @@ struct FakeGuest {
 };
 }  // namespace
 
+TEST_CASE("boss aim: A253: a taken-over enemy with nobody to fight in slot 0 is given our Link") {
+    using namespace CoopBossAim;
+    constexpr std::uint64_t kEnemy = 0x9000, t0 = 1'000'000;
+    TakenWatch w;
+    CHECK_FALSE(w.See(kEnemy, t0, true, true));  // the old owner's body, still up
+    CHECK_FALSE(w.See(kEnemy, t0 + 1, false, true));
+    CHECK_FALSE(w.See(kEnemy, t0 + kLostUs, false, true));  // (3 s less a tick)
+    CHECK(w.See(kEnemy, t0 + 1 + kLostUs, false, true));
+    CHECK_FALSE(w.See(kEnemy, t0 + 2 + kLostUs, false, true));  // its steps run
+    std::uint64_t now = t0 + 1 + kLostUs;
+    for (int i = 1; i < kTakenRefills; ++i) CHECK(w.See(kEnemy, now += kRefillUs, false, true));
+    CHECK_FALSE(w.See(kEnemy, now += kRefillUs, false, true));  // no more this loss
+
+    SUBCASE("our Link far off or down: nothing, counted from when it is back") {
+        TakenWatch far;
+        CHECK_FALSE(far.See(kEnemy, t0, false, false));
+        CHECK_FALSE(far.See(kEnemy, t0 + 10 * kLostUs, false, true));
+        CHECK(far.See(kEnemy, t0 + 11 * kLostUs, false, true));
+    }
+    SUBCASE("a good target held for a while: its own AI's from then on, until it is taken over again") {
+        CHECK_FALSE(w.See(kEnemy, now, true, true));
+        CHECK_FALSE(w.See(kEnemy, now += kTakenSettledUs, true, true));
+        CHECK_FALSE(w.See(kEnemy, now += 1, false, true));
+        CHECK_FALSE(w.See(kEnemy, now += 2 * kLostUs, false, true));
+        w.Keep({});  // (not ours now)
+        CHECK_FALSE(w.See(kEnemy, now, false, true));
+        CHECK(w.See(kEnemy, now + kLostUs, false, true));
+    }
+}
+
 TEST_CASE("boss aim refill: a fake guest sees malloc once, then ActorLink::Set, then SetTargetInfo, one a frame") {
     using CoopBossAim::Refiller;
     constexpr std::uint64_t kMain = 0x8000000;

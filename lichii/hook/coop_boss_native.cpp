@@ -831,6 +831,9 @@ void Table::Publish(const std::vector<Boss>& bosses) {
                 Note(std::move(line));  // (made ours, or the mirror off: never left held)
             }
         }
+        if (b.attacking == true) {
+            e.attacked_at = steps_;
+        }
         if (b.plain) {
             // A plain enemy's death is its own game's from its first frame: no boss glue names it.
             if (b.own_death && !e.dying && b.role == Role::copy) {
@@ -1543,7 +1546,19 @@ bool Table::OnActionVerb(std::uint64_t bsa, const Request& request, bool changed
                 ++e->hold_asks;  // (its AI is acting: the stall check, Hold)
                 return false;
             }
-            e->mine_slot_asks[a->slot] = Entry::SlotAsk{*a, variant};
+            const std::string_view differs =
+                last == e->mine_slot_asks.end() ? std::string_view{}
+                                                : SameMoveDiffers(last->second.action, last->second.variant, *a, variant);
+            if (!differs.empty() && same_move_said_.emplace(e->name, a->verb).second) {
+                Note(e->name + ": verb " + std::to_string(a->verb) + " asked again with other " + std::string(differs) +
+                     ", no new move (said once)");
+            }
+            if (e->plain && !own && differs == "places" && steps_ - last->second.step < kAimResendSteps) {
+                ++counts_.owner_repeats;  // A253: sent with the first ask after the wait
+                ++e->hold_asks;
+                return false;
+            }
+            e->mine_slot_asks[a->slot] = Entry::SlotAsk{*a, variant, steps_};
             e->mine.action = *a;
             Record(*e, std::move(*a));
             std::erase_if(e->mine_variants, [&](const BossVariant& v) {
@@ -2477,6 +2492,18 @@ std::vector<Table::CopyVerb> Table::CopyBrainVerbs() const {
     for (const auto& [bsa, e] : by_bsa_) {
         if (e.actor != 0 && e.role == Role::copy && e.wanted && e.read_brain) {
             out.push_back({e.actor, *e.read_brain, e.wanted->brain_verb, e.put_backs});
+        }
+    }
+    return out;
+}
+
+std::vector<Table::TakenOver> Table::TakenOverFights() const {
+    std::lock_guard lock(mutex_);
+    std::vector<TakenOver> out;
+    for (const auto& [bsa, e] : by_bsa_) {
+        if (e.actor != 0 && e.role == Role::owner && e.made_ours_at != 0 && !e.dying && !e.event_held &&
+            e.attacked_at && *e.attacked_at + kFoughtSteps >= e.made_ours_at) {
+            out.push_back({e.actor, e.name});
         }
     }
     return out;
