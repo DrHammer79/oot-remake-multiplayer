@@ -495,6 +495,7 @@ Output Machine::Frame(const Input& in) {
     }
     // Heroes vs Villains: the round is over. A Hero who watches comes back beside one who is up (the respawn's own
     // move, below); a downed one, and everyone when nobody is up, gets up where they are.
+    // No line of our own: the server's "The round is over" says it.
     if (round_over_ && in.life && *in.life > 0 && in.rules.on && move_ == Move::none) {
         const std::uint8_t beside = state_ == State::spectating ? PickBeside(in) : 0;
         if (beside != 0) {
@@ -507,7 +508,6 @@ Output Machine::Frame(const Input& in) {
             round_over_ = false;
             mercy_until_us_ = in.now_us + kMercyUs;
             out.write_life = revive_life;
-            out.events.push_back(Event::got_up);
         }
     }
 
