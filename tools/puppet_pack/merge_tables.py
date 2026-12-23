@@ -375,13 +375,16 @@ def store_winners(root, order):
 # fix-rando-old-seed-merge-0144 (rows 1240, 1260, v0.14.3): two randomizer seeds on at one start (a preset changed:
 # the old preset's folder still on beside the new one; a seed put in by hand beside a built one). Both add the seed's
 # saved values, so merge_gamedata refused the whole list ("room twice") and Character Select's and the seed's values
-# were missing. Only one seed ever plays: the one the module keeps (coop_rando Plan::merge_seed, written to
-# SEED_KEEP_FILE in the randomizer's control folder), else the first row of them (the last in load order: its files
-# win). Every other seed that is on is left out of every step of this merge, said once; it is never moved or deleted
-# (the module switches it off: Decide).
+# were missing. So of each shared file only one seed's copy is merged (copies), the other seeds' are left as they are.
+# fix-rando-merge-seed-not-top-0152 (row 2308, v0.15.1): that copy is the topmost seed's, the one the game reads. It
+# was the copy of the seed the module keeps (coop_rando Plan::merge_seed, SEED_KEEP_FILE), on the word that the module
+# had switched the others off; a switch-off not made yet (a seed with code or a busy profile: CoopStartMerge::
+# BootSwitches leaves it for later) left another seed on above it, so the puppets' rows went into a table the game never
+# read. The kept seed is only named in the line now; the module still switches the others off (Decide). No seed is ever
+# moved or deleted here.
 SEED_FILE = "coop-seed.txt"          # OOTRR writes it into every seed (coop_rando kSeedFile)
 SEED_KEEP_FILE = "merge-seed.txt"    # in CONTROL (coop_rando kMergeSeedFile)
-_seeds_said = set()
+_seeds_said = set()   # (say_seeds: said once a run)
 
 
 def is_seed(name, path):
@@ -406,28 +409,48 @@ def kept_seed(root):
         return ""
 
 
-def one_seed(root, order, say=print):
-    """order without every seed folder but one (see SEED_KEEP_FILE above)."""
-    seeds = [n for n, p in order if is_seed(n, p)]
-    if len(seeds) < 2:
-        return order
+def say_seeds(root, order, say=print):
+    """Says once when more than one randomizer seed is on: which one the game reads (the topmost), and what to do.
+    Returns the seeds [(name, path)] (copies' `seeds`)."""
+    found = [m for m in order if is_seed(*m)]
+    if len(found) < 2:
+        return found
+    seeds = [n for n, _ in found]
+    top, left = seeds[-1], seeds[:-1]
     want = kept_seed(root)
-    keep = next((n for n in seeds if want and fold(n) == fold(want)), None)
-    why = "the randomizer's settings ask for it"
-    if keep is None:
-        keep, why = seeds[-1], "the first row of them"
-    left = [n for n in seeds if n != keep]
-    key = (os.path.abspath(root), keep, tuple(left))
-    if key not in _seeds_said:
-        _seeds_said.add(key)
-        say(f"Randomizer seeds: {', '.join(left)} left out of this merge: only one seed plays, {keep} ({why}). "
-            f"Switch the other off in the Mods tab (it is not deleted).")
-    return [(n, p) for n, p in order if n not in left]
+    keep = next((n for n in left if want and fold(n) == fold(want)), None)
+    key = (os.path.abspath(root), keep, tuple(seeds))
+    if key in _seeds_said:
+        return found
+    _seeds_said.add(key)
+    line = (f"Randomizer seeds: {len(seeds)} are on; {top} is above {', '.join(left)} in the mods list, so the game reads "
+            f"its files and this merge goes into them. ")
+    if keep is not None:
+        line += f"The randomizer's settings ask for {keep}: switch {top} off in the Mods tab (it is not deleted)."
+    else:
+        line += "Switch the others off in the Mods tab (they are not deleted)."
+    say(line)
+    return found
+
+
+def copies(order, has, seeds):
+    """[(name, path)] of the mods in `order` for which has(path) holds (they ship a shared file), the one the game reads
+    last, with one randomizer seed at most: the topmost that has the file. (By file, not by mod: a file only a lower seed
+    ships is still read from it.)"""
+    having = [(n, p) for n, p in order if has(p)]
+    lower = [m for m in having if m in seeds][:-1]
+    return [m for m in having if m not in lower]
 
 
 def load_order(root):
-    """The mods that are on, in load order, with one randomizer seed at most (one_seed)."""
-    return one_seed(root, mods_on(root))
+    """The mods that are on, in load order (the last one's file wins). Two seeds on are said once (say_seeds)."""
+    return order_and_seeds(root)[0]
+
+
+def order_and_seeds(root):
+    """(load_order, its seeds): is_seed asks the disk, so once a step, not at every shared file (BootSpeedTest)."""
+    order = mods_on(root)
+    return order, say_seeds(root, order)
 
 
 def mods_on(root):
@@ -933,8 +956,8 @@ def went_away(mods):
 
 
 def mods_now(root):
-    """What a merge pass depends on: {name: (path, folder id)} of the mods that are on, their order, the kept seed. The
-    folder id tells a folder deleted and made again under its name (Windows only: some Linux drives, exFAT among them,
+    """What a merge pass depends on: {name: (path, folder id)} of the mods that are on, their order. The folder
+    id tells a folder deleted and made again under its name (Windows only: some Linux drives, exFAT among them,
     give one folder a new number at any time, which would merge again for nothing)."""
     def folder_id(path):
         if os.name != "nt":
@@ -944,7 +967,7 @@ def mods_now(root):
         except OSError:
             return None
     on = mods_on(root)
-    return {n: (p, folder_id(p)) for n, p in on}, [n for n, _ in on], kept_seed(root)
+    return {n: (p, folder_id(p)) for n, p in on}, [n for n, _ in on]
 
 
 def mods_settled(root, quiet=1.0, most=10.0):
@@ -976,7 +999,7 @@ def merge_rows(root, romfs, say=print):
 
     Returns (tables not merged, {size path: the size the merged file needs}): merge_mods raises those entries in the
     size table the game serves, as the pack did for its own copy."""
-    order = load_order(root)
+    order, seeds = order_and_seeds(root)
     pack_path = next((p for n, p in order if is_pack(n)), None)
     if pack_path is None:
         # fix-rando-rows-not-merged-0143 (rows 1029/1030): the pack's folder is there but not on in the load order (off
@@ -1000,7 +1023,7 @@ def merge_rows(root, romfs, say=print):
             put_back_stale(root, ROWS_KEEP, lambda path, rel: os.path.join(path, *RSDB, rel), touched, say,
                            "Actor tables", ROWS_MARK)
         for fname in sorted({f for _, p in order for f in rsdb_tables_of(p)}):
-            having = [(n, p) for n, p in order if fname in rsdb_tables_of(p)]
+            having = copies(order, lambda p: fname in rsdb_tables_of(p), seeds)
             if len(having) < 2:
                 continue
             win_name, win_path = having[-1]
@@ -1527,7 +1550,7 @@ def _merge_members(root, romfs, say=print):
     Texture archives two mods ship go to merge_textures_one (TEXTURES_NOTE), kept and stamped in the same place.
 
     Returns (archives not merged, {size path: the size the merged file needs})."""
-    order = load_order(root)
+    order, seeds = order_and_seeds(root)
     pack_path = next((p for n, p in order if is_pack(n)), None)
     # (the pack's menu lists also hold RSDB/UIScreen, which merge_rows merges by row: archives and the layout
     # category table only here)
@@ -1556,7 +1579,7 @@ def _merge_members(root, romfs, say=print):
             put_back_stale(root, MEMBERS_KEEP, lambda path, rel: os.path.join(path, "romfs", rel), touched,
                            say, "Menus")
         for rel in files:
-            real = [(n, p) for n, p in order if tree_has(os.path.join(p, "romfs"), rel)]
+            real = copies(order, lambda p: tree_has(os.path.join(p, "romfs"), rel), seeds)
             if (real and between_mods_only(rel) and pack_path is not None
                     and not (rel in MODEL_ARCHIVES and pack_ships(pack_path, rel))):
                 # (ACTOR_PACKS_NOTE, TEXTURES_NOTE: between the other mods only. The puppet pack's own copies stay as
@@ -1570,8 +1593,9 @@ def _merge_members(root, romfs, say=print):
             # Row 224: a mod that ships this language's messages only in English (Character Select: USen and EUen)
             # gives its English messages to every other language (stand_in), so its labels are not lost there.
             # (in load order, the winner last: a mod above it without this file is the nearest)
-            having = [(n, p) for n, p in order if p != win_path and (
-                (n, p) in real or (p != pack_path and stand_in(p, rel, romfs)))] + [(win_name, win_path)]
+            having = copies([(n, p) for n, p in order if p != win_path and (
+                (n, p) in real or (p != pack_path and stand_in(p, rel, romfs)))] + [(win_name, win_path)],
+                            lambda p: True, seeds)
             if len(having) < 2:
                 continue
             pack = pack_path if any(p == pack_path for _, p in having[:-1]) else None
@@ -3310,11 +3334,12 @@ def merge_mods(root, romfs, say=print, fit=None, game=""):
     except Exception as e:   # (never stops a start: the tables are merged as before)
         say(f"Size tables: other mods' actors could not be checked ({type(e).__name__}: {e}).")
         actor_fit = {}
-    order = [(n, p, tables_of(p)) for n, p in load_order(root)]
+    on, seeds = order_and_seeds(root)
+    order = [(n, p, tables_of(p)) for n, p in on]
     failed = 0
     pack_path = next((p for n, p, _ in order if is_pack(n)), None)
     for fname in sorted({f for _, _, fs_ in order for f in fs_}):
-        having = [(n, p) for n, p, fs_ in order if fname in fs_]
+        having = copies([(n, p) for n, p, fs_ in order if fname in fs_], lambda p: True, seeds)
         win_name, win_path = having[-1]
         extra = actor_fit.get(fname, {})
         if (is_ours(win_name, win_path) and pack_path and not is_pack(win_name)
@@ -4086,7 +4111,7 @@ def merge_gamedata(root, romfs, say=print):
     `<mod>/_coop-gamedata/` with `<file>.txt` (`coop-gamedata 1` / `out` / `in` per other mod / `fit`), as merge_rows.
 
     Returns {size path: the size the merged file needs}."""
-    order = load_order(root)
+    order, seeds = order_and_seeds(root)
     codec = Codec(romfs)
     fit = {}
     touched = set()
@@ -4097,7 +4122,7 @@ def merge_gamedata(root, romfs, say=print):
             put_back_stale(root, GAMEDATA_KEEP, lambda path, rel: os.path.join(path, *GAMEDATA, rel), touched,
                            say, "Saved values")
         for fname in sorted({f for _, p in order for f in gamedata_of(p)}):
-            having = [(n, p) for n, p in order if fname in gamedata_of(p)]
+            having = copies(order, lambda p: fname in gamedata_of(p), seeds)
             if len(having) < 2:
                 continue
             (win_name, win_path), others = having[-1], having[:-1]
