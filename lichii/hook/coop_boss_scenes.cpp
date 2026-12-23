@@ -545,7 +545,7 @@ void Director::Join(std::uint8_t b, Kind kind, const Local& local, std::uint64_t
     if (const CoopBoss::Room* room = RoomOf(boss);
         kind == Kind::intro && room != nullptr && local.scene == room->scene &&
         !CoopBoss::MayMoveIn(*room, local.boss_made)) {
-        if (f.start_at != 0 && !boss.intro_asks[0].empty()) {
+        if (room_ask_ && f.start_at != 0 && !boss.intro_asks[0].empty()) {  // (off by default: SetRoomAsk)
             // build-boss-rally-pd (design-boss-rally-0151 part 4, guest 21775): a shared start: our Link is put at
             // its spot inside the room and our game asks the intro setting there (the one ask that makes the boss
             // and plays the movie), not the door entry, which left this game with no movie.
@@ -1474,7 +1474,8 @@ void Director::ScheduleStep(std::uint8_t b, const Local& local, std::uint64_t no
                           "starter's intro is over");
         const CoopLiveEvents::BossDoor* door = CoopBossDoor::RowFor(room->index);
         if (door != nullptr && local.position && !out.move_to &&
-            !InRoom(boss, f.scene, f.starter_at, *local.scene, *local.position)) {
+            !InRoom(boss, f.scene, f.starter_at, *local.scene, *local.position) &&
+            !CoopBoss::StillInside(*room, *local.position)) {  // boss-door-2: past the door: never put back outside
             out.move_to = CoopBossDoor::StandFor(*door, local.self);
         }
     }
