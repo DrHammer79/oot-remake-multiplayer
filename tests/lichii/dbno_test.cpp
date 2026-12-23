@@ -2335,6 +2335,7 @@ TEST_CASE("dbno hv: a round's all down is no Game Over, and its end brings every
     }
     CHECK_FALSE(g.Saw(Event::wiped));
     CHECK_FALSE(g.Saw(Event::died));
+    CHECK_FALSE(g.Saw(Event::got_up));  // its line says that down but not out was turned off
 }
 
 TEST_CASE("dbno hv: a Villain spirit beside a Hero changes nothing: watch and come up beside the Hero (issue 423)") {
