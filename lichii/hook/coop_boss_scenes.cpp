@@ -239,7 +239,7 @@ const char* PhaseName(Director::Phase phase) {
 
 void Director::Receive(const proto::Message& message) {
     if (std::holds_alternative<proto::BossScene>(message) || std::holds_alternative<proto::BossHeart>(message) ||
-        std::holds_alternative<proto::PlayerLeft>(message)) {
+        std::holds_alternative<proto::PlayerLeft>(message) || std::holds_alternative<proto::BossRoom>(message)) {
         std::lock_guard lock(inbox_mutex_);
         inbox_.push_back(message);
     }
@@ -247,6 +247,9 @@ void Director::Receive(const proto::Message& message) {
 
 void Director::Reset() {
     fights_ = {};
+    in_ = {};
+    near_ = {};
+    ours_dead_ = false;
     merge_ = MergeWait{};
     holds_on_ = true;
     last_hold_ = 0;
@@ -701,7 +704,126 @@ void Director::LetAsk(std::uint8_t b, const Local& local, Actions& out) const {
     }
 }
 
+// boss-fight-reset: whether a Link at `p` is in row b's fight: past the boss door. A row with no room (Ganondorf): the
+// starter's scene, twice the area's range (he drives a Link about).
+static bool InFight(std::uint8_t b, std::string_view fight_scene, const std::optional<Vec>& starter,
+                    std::string_view scene, const Vec& p) {
+    const Boss& boss = kBosses[b];
+    if (const CoopBoss::Room* room = RoomOf(boss)) {
+        return scene == room->scene && InArea(boss, room->scene, std::nullopt, scene, p) && !AtBossDoor(boss, scene, p);
+    }
+    if (scene != fight_scene || !starter || !Finite(p)) return false;
+    const float dx = p.x - starter->x, dy = p.y - starter->y, dz = p.z - starter->z;
+    return dx * dx + dy * dy + dz * dz <= 4.0f * kNoRoomRange * kNoRoomRange;
+}
+
+void Director::OursIn(const Local& local) {
+    if (local.title || (!local.scene && ours_dead_)) {
+        // The title, or the load after a Game Over: our Link is in no fight, wherever the game puts him next.
+        for (auto& in : in_) in &= ~1u;
+        ours_dead_ = false;
+        return;
+    }
+    if (!local.scene) return;  // (a load, a menu: as it was)
+    ours_dead_ = local.link_dead;
+    if (!local.position) return;
+    for (std::size_t i = 0; i < fights_.size(); ++i) {
+        const auto b = static_cast<std::uint8_t>(i);
+        if (StageParent(i) >= 0 || kBosses[i].own_intro) continue;
+        const Fight& f = fights_[i];
+        const CoopBoss::Room* room = RoomOf(kBosses[i]);
+        const std::string_view scene = room != nullptr ? room->scene : std::string_view(f.scene);
+        if (*local.scene == scene && (local.event || playing_)) continue;  // (a cutscene may place our Link anywhere)
+        if (!InFight(b, f.scene, f.starter_at, *local.scene, *local.position)) {
+            in_[i] &= ~1u;
+        } else if (!local.link_dead) {
+            in_[i] |= 1u;
+        }
+    }
+}
+
+void Director::HeardRoom(const proto::BossRoom& m, const Local& local, Actions& out) {
+    const CoopBoss::Room* room = CoopBoss::RoomByIndex(m.room);
+    if (room == nullptr || room->scene != m.scene || m.player_number == 0 || m.player_number >= 32 ||
+        m.player_number == local.self) {
+        return;
+    }
+    const std::uint32_t bit = 1u << m.player_number;
+    for (std::size_t i = 0; i < fights_.size(); ++i) {
+        if (RoomOf(kBosses[i]) != room || StageParent(i) >= 0) continue;
+        switch (m.state) {
+        case proto::BossState::in_room:
+            near_[i] |= bit;
+            break;
+        case proto::BossState::intro_start:
+        case proto::BossState::intro_end:
+            in_[i] |= bit;
+            break;
+        case proto::BossState::left:
+            Settle(static_cast<std::uint8_t>(i), local, out);  // (they were in: noted before they go)
+            in_[i] &= ~bit;
+            near_[i] &= ~bit;
+            break;
+        case proto::BossState::defeated:
+            break;  // (the death's own messages end the fight, their left follows)
+        }
+        Settle(static_cast<std::uint8_t>(i), local, out);
+    }
+}
+
+bool Director::AnyIn(std::uint8_t b, const Local& local) const {
+    std::uint32_t in = in_[b] | near_[b];
+    const Fight& f = fights_[b];
+    const CoopBoss::Room* room = RoomOf(kBosses[b]);
+    for (const Local::Place& p : local.others_at) {
+        if (p.player == 0 || p.player >= 32 || p.player == local.self || !p.scene) continue;
+        const std::uint32_t bit = 1u << p.player;
+        if (room == nullptr) {
+            // (no BOSS_ROOM for him: the place alone tells)
+            if (p.position && InFight(b, f.scene, f.starter_at, *p.scene, *p.position)) {
+                in |= bit;
+            } else if (p.position || *p.scene != f.scene) {
+                in &= ~bit;
+            }
+        } else if (*p.scene != room->scene) {
+            in &= ~bit;
+        } else if ((in_[b] & bit) == 0 && p.position &&
+                   !InFight(b, f.scene, f.starter_at, *p.scene, *p.position)) {
+            in &= ~bit;  // only at the door
+        }
+    }
+    return in != 0;
+}
+
+void Director::Settle(std::uint8_t b, const Local& local, Actions& out) {
+    Fight& f = fights_[b];
+    if (StageParent(b) >= 0 || kBosses[b].own_intro || (f.phase != Phase::intro && f.phase != Phase::fight)) {
+        return;  // (Ganon's intro is each game's own: every run of it starts his fight again)
+    }
+    if (AnyIn(b, local)) {
+        f.had_in = true;
+        return;
+    }
+    if (!f.had_in || f.death_due || (!f.held.empty() && !f.held_done) ||
+        (playing_ && (playing_->boss == b || StageParent(playing_->boss) == b))) {
+        return;
+    }
+    f = Fight{};
+    ForgetStages(b);
+    // The next intro is a new fight's, no replay of this one's (C4), also within its minute.
+    for (std::size_t i = 0; i < fights_.size(); ++i) {
+        if (i == b || StageParent(i) == b) played_at_[i][0] = 0;
+    }
+    std::erase_if(stages_asked_, [&](const StagesAsk& a) { return a.ask.boss == b; });
+    out.log.push_back(std::string(kBosses[b].name) +
+                      ": nobody is in the fight any more: it is over, the next one starts for everyone");
+}
+
 void Director::Take(const proto::Message& m, const Local& local, std::uint64_t now_us, Actions& out) {
+    if (const auto* room = std::get_if<proto::BossRoom>(&m)) {
+        HeardRoom(*room, local, out);
+        return;
+    }
     if (const auto* left = std::get_if<proto::PlayerLeft>(&m)) {
         for (std::size_t b = 0; b < fights_.size(); ++b) {
             Fight& f = fights_[b];
@@ -712,6 +834,13 @@ void Director::Take(const proto::Message& m, const Local& local, std::uint64_t n
                 out.log.push_back(std::string(kBosses[b].intro) + ": its starter (player " +
                                   std::to_string(left->player_number) +
                                   ") left during it: nobody waits, ours plays to its end");
+            }
+            if (left->player_number < 32) {
+                const auto row = static_cast<std::uint8_t>(b);
+                Settle(row, local, out);
+                in_[b] &= ~(1u << left->player_number);
+                near_[b] &= ~(1u << left->player_number);
+                Settle(row, local, out);
             }
         }
         return;
@@ -776,6 +905,7 @@ void Director::Take(const proto::Message& m, const Local& local, std::uint64_t n
             HeardOwnIntro(*s, local, now_us, out);
             break;
         }
+        if (s->player_number < 32 && StageParent(s->boss) < 0) in_[s->boss] |= 1u << s->player_number;
         if (f.phase == Phase::none) {
             f.phase = Phase::intro;
             f.starter = s->player_number;
@@ -1543,6 +1673,9 @@ Actions Director::Tick(const Local& local, const std::vector<Request>& ours, std
         std::lock_guard lock(inbox_mutex_);
         in.swap(inbox_);
     }
+    // boss-fight-reset: before the messages and our own asks: a fight all have left is no fight a new start joins.
+    OursIn(local);
+    for (std::size_t b = 0; b < fights_.size(); ++b) Settle(static_cast<std::uint8_t>(b), local, out);
     for (const auto& m : in) {
         Take(m, local, now_us, out);
     }
