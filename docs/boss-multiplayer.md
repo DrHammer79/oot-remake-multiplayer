@@ -569,11 +569,13 @@ game:** that the boss keeps going at the close player after the re-set.
 Refill (design-boss-twinrova-ganondorf-0144 phase G1, with `boss_steer_all`): a steered boss whose slot 0 held an actor
 this fight and holds none for 3 s gets a player put back, again every 3 s while it lasts (never in an event or its
 stun; judged by the slot, never by stillness), also with nobody else here. Our own Link first when it is up (its attack
-permission is sure), else the policy's pick. The game's own call: main+0x9dfe50 (slot, src) as
-`OneShotTargetSetTargetInfoByPtr` runs it, with src a block of ours (the game's malloc, once) holding the image the
-game's own clear leaves, kind 2, affiliation 3 (Player), the actor's id (+0x458) and a link bound by ActorLink::Set
-(two calls, two frames). Read in the main dump: main+0x9df6c0 copies src's link, id and +0x20..+0xdf (affiliation
-too), so the affiliation is ours to give. Line: `boss aim: <boss> refill: slot 0 holds no actor (kind n): <who> put
+permission is sure), else the policy's pick. The game's own call: main+0x88efe0 (slot, link, options), as
+its node `OneShotTargetSetFromActor` runs it, with a link of ours (the game's malloc, once) bound by ActorLink::Set (two
+calls, two frames) and the options of the game's own tick (follow the actor, sense 1). It takes id, affiliation and
+places from the actor and sets bit 0 of the slot's +0x12c; the game's tick of the slots (main+0xd4680) renews the places
+(+0x20.., the AI's `LastUpdatedPos`) only with that bit, while the enemy senses the actor. The call used before
+(main+0x9dfe50, a copy of another slot) left the places 0,0,0 and the bit clear, so a refilled enemy or boss named a
+player and aimed at the map's origin (A261; read in the main dump, not yet seen fixed in a game). Line: `boss aim: <boss> refill: slot 0 holds no actor (kind n): <who> put
 back`; the live proof is the next watch line's `kind=2` and an attack after it. N2's permission risk: a second idle at
 the same copy with no act at it since the first keeps that copy out 60 s instead of 10 s (`idle at Pn twice`).
 

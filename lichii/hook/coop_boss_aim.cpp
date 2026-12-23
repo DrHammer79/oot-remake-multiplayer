@@ -189,20 +189,14 @@ std::optional<std::uint8_t> RefillWho(bool our_link_up, const std::optional<Pick
     return std::nullopt;
 }
 
-std::array<std::uint8_t, kScratchSize> ScratchImage(std::uint32_t actor_id) {
+std::array<std::uint8_t, kScratchSize> ScratchImage() {
     std::array<std::uint8_t, kScratchSize> s{};
-    const auto put32 = [&s](std::size_t at, std::uint32_t v) { std::memcpy(&s[at], &v, 4); };
-    const float one = 1.0f;
-    std::uint32_t one_bits = 0;
-    std::memcpy(&one_bits, &one, 4);
-    put32(0x00, actor_id);
-    put32(0x18, 0xffffffffu);  // the link's generation: unbound (ActorLink::Set binds it)
-    for (const std::size_t at : {0xa4u, 0xb4u, 0xc4u}) put32(at, one_bits);
-    for (const std::size_t at : {0xd0u, 0xd4u, 0xd8u}) put32(at, 0xffffffffu);
-    s[0xdd] = 2;
-    s[0xde] = 1;
-    s[0xdf] = 3;   // affiliation: Player
-    s[0x12a] = 2;  // kind: an actor target
+    const std::uint32_t unbound = 0xffffffffu;
+    std::memcpy(&s[0x18], &unbound, 4);  // the link's generation (ActorLink::Set binds it)
+    // The options the game's own tick gives (main+0x4d414a0): u8 keep the flags 0, u8 follow the actor 1, u8 follow it
+    // unseen 0, u32 sense 1.
+    s[kScratchOptions + 1] = 1;
+    s[kScratchOptions + 4] = 1;
     return s;
 }
 
@@ -250,7 +244,7 @@ void TakenWatch::Keep(std::span<const std::uint64_t> enemies) {
 void Refiller::Ask(std::uint64_t boss, std::uint64_t slot, std::uint8_t player, std::uint64_t actor,
                    std::uint64_t now_us) {
     if (slot == 0 || actor == 0) return;
-    if (ask_ && ask_->linked) return;  // its Set is done: its SetTargetInfo goes first
+    if (ask_ && ask_->linked) return;  // its Set is done: its SetFromActor goes first
     if (pending_ == Step::link || pending_ == Step::set) return;  // that call's Done must not count for a new ask
     ask_ = AskOf{boss, slot, actor, now_us, player, false};
 }
@@ -281,12 +275,7 @@ std::optional<RefillCall> Refiller::Next(std::uint64_t main, std::uint64_t now_u
         c.x[0] = kScratchSize;
         pending_ = Step::malloc;
     } else if (!ask_->linked) {
-        std::uint32_t id = 0;
-        if (!read(ask_->actor + kActorId, &id, 4)) {
-            ask_.reset();
-            return std::nullopt;
-        }
-        const auto image = ScratchImage(id);
+        const auto image = ScratchImage();
         if (!write(block_, image.data(), image.size())) {
             ask_.reset();
             return std::nullopt;
@@ -302,8 +291,8 @@ std::optional<RefillCall> Refiller::Next(std::uint64_t main, std::uint64_t now_u
             ask_.reset();
             return std::nullopt;
         }
-        c.function = main + kSetFromTargetInfo;
-        c.x = {ask_->slot, block_, 0};
+        c.function = main + kSetFromActor;
+        c.x = {ask_->slot, block_ + kSlotLink, block_ + kScratchOptions};
         pending_ = Step::set;
         if (said) *said = "link bound, now put in slot 0";  // once per ask: the last word before a crash there
     }
