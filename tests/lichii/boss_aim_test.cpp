@@ -1461,3 +1461,94 @@ TEST_CASE("boss aim drum: one pick per attack, and who may not be the target sti
     c[1].ok = false;
     CHECK(p.Choose(kBoss, at, c, {}, true)->player == 0);
 }
+
+namespace {
+// Slot 0 holds player 0, whom the boss does not take for on the drum: no attack starts at them. Player 2 stands well on it.
+struct NoAttack {
+    CoopBossAim::PickTurns turns;
+    Policy policy;
+    CoopBossAim::TargetGate gate;
+    std::uint8_t slot = 0;
+    std::uint64_t t = 1'000'000;
+    std::vector<Candidate> c{{0, coop::protocol::Vec3{2.0f, 0.0f, 0.0f}, true}, {2, coop::protocol::Vec3{20.0f, 0.0f, 0.0f}, true}};
+    std::uint32_t fit = 0b101;
+    void Run(double seconds, bool attacking, bool waiting, bool own_attack = false) {
+        for (int f = 0; f < static_cast<int>(seconds * 60); ++f, t += 16'667) {
+            CoopBossAim::PickTurns::Wait w;
+            w.waiting = waiting;
+            w.own_attack = own_attack;
+            w.held = slot;
+            w.fit = fit;
+            const auto now = turns.See(kBoss, t, attacking, w);
+            auto who = c;
+            for (auto& x : who) {
+                if ((fit >> x.player & 1u) == 0 || now.out == x.player) x.ok = false;
+            }
+            if (now.settled) policy.Adopt(kBoss, slot);
+            const auto pick = policy.Choose(kBoss, {}, who, {}, now.hold, CoopBossAim::kStageMarginM);
+            REQUIRE(pick);
+            if (pick->changed) turns.Changed(kBoss);
+            CoopBossAim::TargetGate::Frame g;
+            g.want = 0xA0u + pick->player;
+            g.current = 0xA0u + slot;
+            g.attacking = attacking;
+            g.close = pick->close;
+            g.drop = now.out == slot;
+            if (gate.Judge(kBoss, t, g) == CoopBossAim::TargetGate::Verdict::set) {
+                gate.Did(kBoss, g.want, t);
+                slot = pick->player;
+            }
+        }
+    }
+};
+}  // namespace
+
+TEST_CASE("boss aim drum: no attack in 10 s of waiting and another on the drum, the pick goes over and stays over") {
+    NoAttack s;
+    s.Run(9.5, false, true);
+    CHECK(s.slot == 0);
+    s.Run(1.0, false, true);
+    CHECK(s.slot == 2);   // (player 0 is within kCloseM of him: still out)
+    s.Run(5.0, false, true);
+    CHECK(s.slot == 2);
+    SUBCASE("he attacks: the one left out may be picked again") {
+        s.Run(2.0, true, false, true);
+        s.Run(1.0, false, true);
+        CHECK(s.slot == 0);
+    }
+    SUBCASE("no attack at that one either: back after 10 s more") {
+        s.Run(6.0, false, true);
+        CHECK(s.slot == 0);
+    }
+    SUBCASE("the other one leaves the drum: the one left out again at once") {
+        s.fit = 0b001;
+        s.Run(0.1, false, true);
+        CHECK(s.slot == 0);
+    }
+}
+
+TEST_CASE("boss aim drum: the 10 s count in a reaction's tail too, never in a stun, an event or with one player") {
+    NoAttack tail;   // (the sequence reads as an attack from a stun to his next own attack)
+    tail.Run(10.5, true, true);
+    CHECK(tail.slot == 2);
+    NoAttack stunned;
+    stunned.Run(9.0, false, true);
+    stunned.Run(60.0, true, false);
+    CHECK(stunned.slot == 0);
+    NoAttack alone;
+    alone.fit = 0b001;
+    alone.Run(60.0, false, true);
+    CHECK(alone.slot == 0);
+    alone.fit = 0b101;   // another climbs up: 10 s from now
+    alone.Run(9.0, false, true);
+    CHECK(alone.slot == 0);
+}
+
+TEST_CASE("boss aim drum: attacks as usual never count as none") {
+    NoAttack s;
+    for (int i = 0; i < 10; ++i) {
+        s.Run(4.0, false, true);
+        s.Run(7.0, true, false, true);
+        CHECK(s.slot == 0);
+    }
+}
