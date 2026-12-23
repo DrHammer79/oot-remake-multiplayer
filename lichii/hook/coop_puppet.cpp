@@ -3639,7 +3639,7 @@ bool Director::CreateGateWait(Slot& slot, const Target& target, std::uint64_t no
             if (own.number != player) continue;
             const Target* own_target = Wanted(player);
             if (own_target != nullptr && heavy(own_target->actor) && own.phase != Phase::live &&
-                (now_ms - own.missing_since_ms < kDonorAfterOwnMs ||
+                (StillAwaited(own, now_ms) ||
                  (own.phase == Phase::idle && own.elink_wait_said_ms != 0))) {
                 if (!slot.donor_wait_said) {
                     slot.donor_wait_said = true;
@@ -3708,7 +3708,7 @@ bool Director::OwnBodyToCome(std::uint8_t player, std::uint64_t now_ms) const {
         if (s.number == player || s.number == 0 || s.number >= kDonorBase || s.phase == Phase::live) continue;
         const Target* t = Wanted(s.number);
         if (t == nullptr || t->show == Show::hide || !CoopELinkHeap::IsPlayerEffectActor(t->actor)) continue;
-        if (now_ms - s.missing_since_ms < kDonorAfterOwnMs) return true;
+        if (StillAwaited(s, now_ms)) return true;
     }
     return false;
 }
