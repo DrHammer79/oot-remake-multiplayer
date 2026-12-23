@@ -304,7 +304,9 @@ TEST_CASE("native tags: tag-hud-0130, a shown pane (global matrix + own size) as
     // a tag over the banner's box goes out of it
     const auto at = T::Avoid("B", {0.0f, 700.0f}, {*T::PaneBox(m, 1600.0f, 120.0f)});
     REQUIRE(at);
-    CHECK((*at)[1] <= 640.0f - T::TagReach("B").top);
+    // (up is nearest: the balloon stands just over the box, whole on the picture)
+    CHECK((*at)[1] == doctest::Approx(760.0f - T::TagReach("B").bottom));
+    CHECK((*at)[1] + T::TagReach("B").top <= 1080.0f);
 }
 
 // Seen in the game 2026-12-23: a 16-letter name's balloon ran off the picture's right edge (only its point was kept on
