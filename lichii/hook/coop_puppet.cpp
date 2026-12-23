@@ -24,6 +24,7 @@
 #include "coop_carried_pose.h"
 #include "coop_dbno_body.h"  // rca-epona-seat-rider-floats-0144: CoopDbnoBody::Riding (the horse commands)
 #include "coop_boss_shield.h"  // fix-twinrova-0140: each player's Mirror Shield state
+#include "coop_boss_aim.h"  // fix-morpha-stuck-0153: InWaterBits
 #include "coop_boss_native.h"  // row 312 r5: the BSA action verbs (our Link's lift)
 #include "coop_pvp_native.h"
 #include "coop_puppet_own.h"
@@ -1722,6 +1723,10 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
                                 slot.number, slot.native_parked,
                                 ReadValue(guest, slot.actor + addr::kActorPosition, copy_at) ? copy_at[1] : nan,
                                 place != nullptr ? place->position[1] : nan);
+                            // fix-morpha-stuck-0153: out of the water in its player's own game (CopyLeavesSwim).
+                            CoopNativeGuard::SetDry(slot.number,
+                                                    place != nullptr && place->as_vars && place->as_vars->move &&
+                                                        !CoopBossAim::InWaterBits(place->as_vars->move->bits));
                         }
                         static std::uint32_t s_key_said = 0;  // bit n: player n's line logged (once a session)
                         const std::uint32_t bit = slot.number < 32 ? 1u << slot.number : 0u;

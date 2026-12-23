@@ -3,6 +3,7 @@
 // guard reads, so the game's contact and step-switch queries never take a copy for the player.
 #include <doctest/doctest.h>
 
+#include "coop_boss_native.h"
 #include "coop_native_guard.h"
 #include "hos_coop_native_guard.h"
 #include "hos_coop_seat_links.h"
@@ -509,6 +510,35 @@ TEST_CASE("ride-command: CopySeatedSkipsVerb: 33/34/35 only while seated, 32/40/
     CoopNativeGuard::SetSeated(2, true);
     CoopNativeGuard::ClearAll();
     CHECK_FALSE(CoopNativeGuard::Seated(2));
+}
+
+TEST_CASE("morpha-stuck: a copy that skips PreAbyss leaves a swim when its player is on land, and only then") {
+    namespace g = CoopNativeGuard;
+    g::ClearAll();
+    g::TakeRefusedLines();
+    REQUIRE(g::Set(2, 0x1234560, 0x7777770));
+    CHECK_FALSE(g::CopyLeavesSwim(2, 156, 0, true));  // not known (an older sender): skipped as before
+    g::SetDry(2, true);
+    CHECK(g::CopyLeavesSwim(2, 156, 0, true));
+    CHECK_FALSE(g::CopyLeavesSwim(2, 156, 0, false));  // it waits already: no loop
+    CHECK_FALSE(g::CopyLeavesSwim(2, 156, 1, true));   // another slot
+    CHECK_FALSE(g::CopyLeavesSwim(2, 141, 0, true));   // PreDie keeps its own rule
+    CHECK_FALSE(g::CopyLeavesSwim(3, 156, 0, true));   // a third player's copy, still swimming
+    g::SetDry(2, false);                               // back in the water
+    CHECK_FALSE(g::CopyLeavesSwim(2, 156, 0, true));
+    g::SetDry(2, true);
+    g::Clear(2);  // the copy is made again
+    CHECK_FALSE(g::Dry(2));
+    g::SetDry(17, true);
+    CHECK_FALSE(g::Dry(17));
+    g::NoteCopyLeftSwim(2, 84);
+    const auto lines = g::TakeRefusedLines();
+    REQUIRE(lines.size() == 1);
+    CHECK(lines[0] == "P2's copy still swam (main verb 84) with its player out of the water: it waits now (1 time; "
+                      "parked ?)");
+    // The game's swim test: attribute 14.
+    CHECK(CoopBossNative::addr::IsSwim(0x4000));
+    CHECK_FALSE(CoopBossNative::addr::IsSwim(0xbfff));
 }
 
 TEST_CASE("rows 548/828: a listed copy's PreAbyss and PreDie (its own end judges) are answered as taken, nothing else") {
