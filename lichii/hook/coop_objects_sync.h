@@ -288,7 +288,7 @@ struct PlayWish {
     std::uint8_t owner = 0;
     // same-feints (coop_copy_rate.h), slot 0 of a gated copy in a seed: the owner's rate where the copy is shown, 0 and
     // below too. `by_rate`: `frame` runs on at it, not at `run`.
-    std::optional<float> owner_rate;
+    std::optional<float> owner_rate{};
     bool by_rate = false;
 };
 
