@@ -235,9 +235,15 @@ inline std::string StillLine() {
 // with the window still open (the flags' settle after Link appears) the minute counts from the opening's end, so the
 // settle's tail never warns and a window that stays open a minute after it warns as before. Any other window (no
 // opening) warns every kLongWindowFrames as before.
+//
+// fix-flag-window-save-load-held-0152 (row 2264): the title is no load either. The window is open all the time a player
+// sits at the title (FlagWatcher), so the first minute mark that fell in the load of the file they then picked warned
+// "a load window open for 1020 s (held by the game's own save load ...)" for a load of a few seconds. While the title is
+// up the line is said once as an info line, and the minute counts from the title's end, as from an opening's.
 enum class WindowLine {
     none,
     opening,   // the window is a new file's opening: one info line
+    title,     // the window is the title screen's: one info line
     warn,      // the window has run another kLongWindowFrames: the warning
 };
 
@@ -245,12 +251,15 @@ inline constexpr std::uint64_t kLongWindowFrames = 60 * 60;   // a load window o
 
 class WindowLog {
 public:
-    // window_frames: FlagWatcher's open window (1/60 s; 0: none). opening: Watch::Opening() this frame.
-    WindowLine Frame(std::uint64_t window_frames, bool opening) {
+    // window_frames: FlagWatcher's open window (1/60 s; 0: none). opening: Watch::Opening() this frame. title: the
+    // title screen (a page of it too) is up this frame.
+    WindowLine Frame(std::uint64_t window_frames, bool opening, bool title) {
         if (window_frames == 0) {
             *this = {};
             return WindowLine::none;
         }
+        if (window_frames > last_ && title) title_frames_ += window_frames - last_;
+        last_ = window_frames;
         if (opening) {
             in_opening_ = true;
             logged_ = window_frames;   // (the minute counts from the opening's end, below)
@@ -258,14 +267,27 @@ public:
             opening_said_ = true;
             return WindowLine::opening;
         }
+        if (title) {
+            in_opening_ = false;
+            logged_ = window_frames;   // (the minute counts from the title's end)
+            if (title_said_ || window_frames < kLongWindowFrames) return WindowLine::none;
+            title_said_ = true;
+            return WindowLine::title;
+        }
         if (in_opening_) in_opening_ = false, logged_ = window_frames;   // the opening ended: a fresh minute from here
         if (window_frames < logged_ + kLongWindowFrames) return WindowLine::none;
         logged_ = window_frames;
         return WindowLine::warn;
     }
 
+    // How much of the open window the title was up (1/60 s), for the warning's line.
+    std::uint64_t TitleFrames() const { return title_frames_; }
+
 private:
-    std::uint64_t logged_ = 0;   // the open window's length last logged (or the opening's last frame in it)
+    std::uint64_t logged_ = 0;   // the open window's length last logged (or the opening's or title's last frame in it)
+    std::uint64_t last_ = 0;          // the open window's length at the last frame
+    std::uint64_t title_frames_ = 0;  // TitleFrames
+    bool title_said_ = false;         // the title's info line was said for this window
     bool in_opening_ = false;    // the last frame was inside a new file's opening
     bool opening_said_ = false;
 };
