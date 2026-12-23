@@ -419,6 +419,22 @@ void Table::Stream(Entry& e, std::string kind) {
     e.stream_run = 1;
 }
 
+void Table::NoteVariation(const Entry& e, std::int32_t verb, const std::string& variant, std::uint32_t seq,
+                          std::string_view what) {
+    const std::pair<std::string, std::int32_t> move{e.name, verb};
+    if (!variant.empty()) {
+        named_moves_.insert(move);
+    } else if (!named_moves_.contains(move)) {
+        return;  // (a move with no named variation so far)
+    }
+    if (variation_notes_ >= kMaxStreamNotes) {
+        return;
+    }
+    ++variation_notes_;
+    Note(e.name + ": variation " + std::string(what) + ": verb " + std::to_string(verb) + " " +
+         (variant.empty() ? std::string("plain") : "'" + variant + "'") + " (seq " + std::to_string(seq) + ")");
+}
+
 void Table::Publish(const std::vector<Boss>& bosses) {
     std::lock_guard lock(mutex_);
     std::map<std::uint64_t, Entry> next;
@@ -1539,6 +1555,7 @@ bool Table::OnActionVerb(std::uint64_t bsa, const Request& request, bool changed
                     entry.places = PlacesOf(request);  // row 222: its places (bsa's action has none for a plug ask)
                 }
                 entry.kind = Get<std::uint32_t>(request, addr::kReqKind3);  // row 222: its places' kind (KindFor)
+                NoteVariation(*e, e->mine.action->verb, entry.name, entry.seq, "sent");
                 e->mine_variants.push_back(entry);
                 e->mine_action_variant = std::move(entry);
                 ++counts_.owner_variants;
@@ -3831,6 +3848,10 @@ void Table::Made(bool made, bool late_ran) {
             e->put_variant = e->due.front().variant;  // (row 222 part 2: with its variation)
             e->put_variant_places = e->due.front().variant_places;  // (row 222: and a named ask's places)
             e->put_variant_kind = e->due.front().variant_kind;      // (row 222: and the places' kind)
+            if (e->put_variant) {
+                NoteVariation(*e, action->verb, *e->put_variant, e->due.front().change.seq,
+                              e->put_taken ? "put in" : "put in, not taken yet");
+            }
             e->own_action_ran = false;
         }
         e->due.pop_front();
