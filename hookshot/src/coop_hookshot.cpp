@@ -2805,9 +2805,9 @@ bool TalkBlocked(CoopNativeUi::Game& game) {
 
 std::vector<CoopNativeTags::Box> ChatBoxesNow(void* ctx) {
     std::vector<CoopNativeTags::Box> out;
-    if (!NativeOn() || (!g_native.banner.showing() && !g_native.talk.showing())) return out;
+    if (!NativeOn() || (!g_native.banner.any_text() && !g_native.talk.showing())) return out;
     NativeGame game(ctx);
-    // The text pane of ours that shows (found by the game's own name string, as BannerScreen / TalkScreen tell the two
+    // The banner's text pane (ours or the game's line) and the chat window's, each while it shows (found by the game's own name string, as BannerScreen / TalkScreen tell the two
     // screens apart): its global matrix, its own size and its alpha with its parents' (0: not drawn, no box).
     const auto add = [&](std::uint64_t screen, std::uint64_t pane_name) {
         const std::uint64_t layout = CoopNativeUi::ScreenLayout(game, screen);
@@ -2821,7 +2821,7 @@ std::vector<CoopNativeTags::Box> ChatBoxesNow(void* ctx) {
         }
         if (const auto b = CoopNativeTags::PaneBox(m, size[0], size[1])) out.push_back(*b);
     };
-    if (g_native.banner.showing()) add(CoopNativeUi::BannerScreen(game), CoopNativeUi::addr::kNameT_Text_00);
+    if (g_native.banner.any_text()) add(CoopNativeUi::BannerScreen(game), CoopNativeUi::addr::kNameT_Text_00);
     if (g_native.talk.showing()) add(CoopNativeUi::TalkScreen(game), CoopNativeUi::addr::kNameT_Message_00);
     return out;
 }
@@ -2979,7 +2979,7 @@ void NativeStep(void* ctx) {
         fed = true;
     }
     for (const auto& l : lines) {
-        // (our own down but not out lines: pages only while we are down or watching, DropWhileDown below)
+        // (our own down but not out lines that the held line says are never pages: they would wait behind it)
         const auto use = l.notice ? CoopDbno::BannerUseOf(l.text) : CoopDbno::BannerUse::page;
         // (a notice is the module's own words: in the player's language; chat is as typed)
         const bool whisper = !l.notice && l.channel == CoopChat::Channel::whisper;
@@ -3001,21 +3001,13 @@ void NativeStep(void* ctx) {
                 }
             }
         }
-        c.while_down = use == CoopDbno::BannerUse::while_down;
+        c.held = use == CoopDbno::BannerUse::held;
         in.push_back(std::move(c));
     }
     // (P3: CoopChatLog::RouteOf; log_mode false = 0.14.2's routing exactly)
     g_native.feed.Update(in, now, [talk_mode, log_mode](const CoopNativeUi::ChatIn& c) {
-        return CoopChatLog::RouteOf(c, talk_mode, log_mode).banner;
+        return !c.held && CoopChatLog::RouteOf(c, talk_mode, log_mode).banner;
     });
-    if (g_native.feed.waiting() > 0) {   // (the view is set with the lines, under one lock: never behind them)
-        const auto down = CoopDbno::Shown();
-        if (!down || down->kind == CoopDbno::View::Kind::reviving) {
-            if (const std::size_t n = g_native.feed.DropWhileDown(); n > 0) {
-                LOG_INFO(Core, "coop: dbno: our Link is up: {} waiting banner page(s) dropped", n);
-            }
-        }
-    }
     g_native.talk_feed.Update(in, now, [talk_mode, log_mode](const CoopNativeUi::ChatIn& c) {
         return CoopChatLog::RouteOf(c, talk_mode, log_mode).talk;
     });
@@ -3350,7 +3342,8 @@ static CoopDraw::Scene BuildScene() {
     // banner (SimpleInfo_00) and nothing is drawn; let go when down ends. Without it (LICHII_COOP_NATIVE_UI=0, a game
     // that gave no memory): the drawn line, text only.
     // The banner's line always fits it with the clock / share / "A: next player" kept (BannerLine); spectating holds it
-    // only a few seconds after each change of whom we watch, so notices are not kept waiting for minutes (BannerHold).
+    // only a few seconds after each change of whom we watch, so notices are not kept waiting for minutes, and says why
+    // we watch and what brings us back first (BannerHold).
     if (g_native_chat.load()) {
         static std::mutex hold_mutex;
         static CoopDbnoDraw::BannerHold hold;
@@ -3374,7 +3367,7 @@ static CoopDraw::Scene BuildScene() {
         const auto strip = CoopEnemyFormsGame::StripLine(
             +[](std::string_view w) { return CoopI18n::Tr(w); }, CoopI18n::GameLanguage(),
             +[](std::string_view l) { return CoopNativeUi::Width(l) <= CoopNativeUi::BannerWidth(); });
-        const bool dbno_wants = s.dbno && hold.Want(*s.dbno, now_ms);
+        const bool dbno_wants = s.dbno && hold.Step(*s.dbno, now_ms);
         // (fix-form-swap-screen-0144: the swap screen names the slot at the bottom; its old line stays off the top)
         switch (CoopNativeUi::PickHeld(
             dbno_wants, knock,
@@ -3409,6 +3402,7 @@ static CoopDraw::Scene BuildScene() {
         s.dbno.reset();   // (nothing drawn: the game's banner has it, or had it and let notices go on)
     } else {
         CoopEnemyFormsGame::StripCanShow(false);  // (no banner: no strip, P1's hold toggle)
+        if (s.dbno) s.dbno->why = CoopDbno::Why::none;   // (the drawn line has no hold: its chat box shows the notice)
         if (CoopNativeUi::HeldBanner()) {
             CoopNativeUi::EndBanner();   // (the native UI went: the drawn line takes over)
         }

@@ -13,12 +13,38 @@ namespace CoopDbnoDraw {
 // Row 317: the words below name the revive button; they follow CoopDbno::pad::revive (B).
 static_assert(std::string_view(CoopDbno::pad::kReviveButtonName) == "B", "Caption's 'Hold B to revive' names the button");
 
+namespace {
+
+// Spectating, its first seconds: why, and what brings us back up.
+std::string WhyLine(const CoopDbno::View& view) {
+    using CoopDbno::Back;
+    using CoopDbno::Why;
+    std::string line = CoopI18n::Tr(view.why == Why::gave_up    ? "You gave up"
+                                    : view.why == Why::bled_out ? "Time ran out"
+                                                                : "The fight is on");
+    if (view.name.empty() && view.back != Back::wave) {
+        return line;   // (nobody to watch: beside someone or at the entrance at once, or the Game Over)
+    }
+    return line + ": " + CoopI18n::Tr(view.back == Back::boss   ? "back when the boss falls"
+                                      : view.back == Back::wave ? "back at the next wave"
+                                                                : "back when no enemy is near");
+}
+
+bool SaysWhy(const CoopDbno::View& view) {
+    return view.kind == CoopDbno::View::Kind::spectating && view.why != CoopDbno::Why::none;
+}
+
+}  // namespace
+
 std::string Caption(const CoopDbno::View& view) {
     using Kind = CoopDbno::View::Kind;
     // The table's words around the name (data): "You are down", "Saria is reviving you", "Hold B to revive Saria"
     // (row 317: the revive button is B, CoopDbno::pad::revive; A is the game's Lift).
     if (view.kind == Kind::downed) {
         return view.name.empty() ? CoopI18n::Tr("You are down") : view.name + " " + CoopI18n::Tr("is reviving you");
+    }
+    if (SaysWhy(view)) {
+        return WhyLine(view);
     }
     if (view.kind == Kind::spectating) {
         return CoopI18n::Tr("Watching") + " " + view.name +
@@ -107,6 +133,13 @@ void PopChar(std::string& s) {
 }  // namespace
 
 std::string BannerLine(const CoopDbno::View& view, std::size_t width) {
+    if (SaysWhy(view)) {   // (no live part and no name: the words alone, their end cut if a translation is too long)
+        std::string line = WhyLine(view);
+        while (CoopNativeUi::Width(line) > width && !line.empty()) {
+            PopChar(line);
+        }
+        return line;
+    }
     const std::string tail = Tail(view);
     const auto fits = [&](const std::string& head) { return CoopNativeUi::Width(head + "  " + tail) <= width; };
     std::string head = Head(view, view.name, true);
@@ -128,11 +161,29 @@ std::string BannerLine(const CoopDbno::View& view, std::size_t width) {
     return head + "  " + tail;
 }
 
-bool BannerHold::Want(const CoopDbno::View& view, std::uint64_t now_ms) {
+bool BannerHold::Step(CoopDbno::View& view, std::uint64_t now_ms) {
+    using CoopDbno::Why;
     if (view.kind != CoopDbno::View::Kind::spectating) {
         spectating_ = false;
         return true;
     }
+    if (!spectating_) {
+        why_ = view.why;
+        why_since_ms_ = now_ms;
+    } else if (view.back == CoopDbno::Back::boss && back_ != view.back && why_ == Why::none) {
+        why_ = Why::boss;
+        why_since_ms_ = now_ms;
+    }
+    back_ = view.back;
+    if (why_ != Why::none && now_ms - why_since_ms_ < kWhyHoldMs) {
+        view.why = why_;
+        spectating_ = true;
+        name_ = view.name;
+        elsewhere_ = view.elsewhere;
+        since_ms_ = why_since_ms_ + kWhyHoldMs;   // (whom we watch is said after it, for its own time)
+        return true;
+    }
+    why_ = view.why = Why::none;
     if (!spectating_ || view.name != name_ || view.elsewhere != elsewhere_) {
         spectating_ = true;
         name_ = view.name;
