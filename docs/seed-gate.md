@@ -19,6 +19,12 @@ With the seed gate, the **server lets a game in only when it plays exactly the h
    - The first player in hosts and is never checked.
 4. **The host is never asked** about a joiner the gate turns away (approve-joins knocks come after the gate). A joiner waiting for the host's seed check when the host leaves is asked about again by the next host.
 
+### Enemy files (protocol 31)
+
+A randomizer build can change enemies. Its builder lists them in `enemies-manifest.json` with two hashes: the built files' and the extra enemy folder's. The kit's start merge writes both to `mods/coop-enemies.txt`, and the game names them in `HELLO` (`Hello::enemies`). A game with no such list (the base game, a seed built by OOTRR 0.9.1) names none.
+
+After the seeds, with the same wait for the host's list, `join_check` compares them: both none, or both hashes the same: **let in**. Anything else: **refused** with `REFUSED wrong_world`, mismatch `enemies`, carrying the host's (`JoinWorld::host_enemies`). A seed that differs is said first, with its own words. The host's are its own `HELLO`'s; the next host's count when it leaves. The ExeFS module names none. Solo play has no check. The refused game's log names both games' hashes and which one differs.
+
 `SessionConfig::seed_gate` is on by default for every server (the dedicated `coop_server`, and the server a game starts when it hosts).
 
 ## What the refused player sees
@@ -34,6 +40,7 @@ The Join page shows the offer in place of its rows (`CoopPauseMenu::SeedOffer`, 
 | A seed folder put in by hand | "HOST is playing a hand-made seed." / "Ask the host for its seed folder, put it" / "in your mods folder, then restart." | Back |
 | The same seed word, built unlike the joiner's | "Your copy of the host's seed differs." / "Update to the host's Squadala version," / "(RELEASE), then join again." | Back |
 | A seed its current settings no longer make (changed before the host restarted) | "The host's randomizer settings changed." / "Ask the host to restart Squadala," / "then join again." | Back |
+| The host's seed (or none, as the joiner), other enemy files | "Your enemy files differ from the host's." / "Update to the host's Squadala version," / "(RELEASE), then join again." | Back |
 
 A name that would make its line longer than 40 is cut with "..." ("SixteenLette... is playing a randomizer.").
 
@@ -68,6 +75,7 @@ Start the game again with **Start Squadala**, not the game's own .exe: the kit's
 
 - `tests/protocol/codec_test.cpp`: HELLO's seeds and REFUSED's world round-trip and are validated; a 400-character MOD_SETTINGS value goes, 401 does not.
 - `tests/protocol/mod_world_test.cpp`: `join_check`.
+- "enemy gate: ..." in codec_test, mod_world_test, session_test, client_test and seed_gate_test: the enemy files in both messages, the check, the refusal's words and page.
 - `tests/server/session_test.cpp` ("seed gate: ..."): let in, refused (missing, other files, extra), the wait and its timeout, a host change during the wait, before host approval, the gate off.
 - `tests/net/client_test.cpp` ("client seed gate: ..."): no connection until the seeds are known; REFUSED wrong_world reaches the game with the host's world.
 - `tests/lichii/mod_share_test.cpp`: HELLO's seeds from the mod list.
