@@ -212,6 +212,21 @@ export function shapePoints(shape: number[], size: number): number[][] | null {
   return pts;
 }
 
+// (the game's row of the ocarina, the D-pad and Navi under the hearts ends at 0.262 of its 16:9 picture's height,
+//  measured at 944x531. The window starts just under it: docked, it was centred and its top edge cut the row in half)
+const HUD_ROW_END = 0.27;
+
+/** longshot/ui screen(): px, and px a virtual px */
+export interface Screen { width: number; height: number; scale: number }
+
+/** The window's top on this screen, virtual px: just under the game's icon row. A screen narrower than 16:9 has the
+ *  game's picture centred between black bands */
+export function windowTop(sc: Screen | null): number {
+  if (!sc || !(sc.width > 0) || !(sc.height > 0) || !(sc.scale > 0)) return Math.ceil(1080 * HUD_ROW_END);
+  const picture = Math.min(sc.height, (sc.width * 9) / 16);
+  return Math.ceil(((sc.height - picture) / 2 + picture * HUD_ROW_END) / sc.scale);
+}
+
 /** The live picture's place (`rect`, row 0019): the game's picture right of a window docked at the start edge,
  *  whose far side is `windowWidth` virtual px from that edge, on a screen `screenWidth` x `screenHeight` px with
  *  `scale` px a virtual px. Fractions
