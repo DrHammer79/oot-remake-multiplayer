@@ -68,12 +68,11 @@ jobs:
           git -C "$RUNNER_TEMP/longshot" show "$(pin commit):tools.lock" >"$RUNNER_TEMP/tools.lock"
       - name: Programs, libraries, Longshot's clang and Squadala's program inside
         run: ./result/bin/squadala-env bash tools/release/tests/nix_env_test.sh "$RUNNER_TEMP/squadala-longshot" "$RUNNER_TEMP/tools.lock"
-      # git and a C compiler: for the tests themselves (they make a kit from this repo), not for the kit, so not in the flake.
+      # (KIT_TEST_NO_MAKE_KIT: without the cases that make a kit; Build's linux job has them)
       - name: The Linux kit's tests inside
         if: ${{ !cancelled() && steps.env.outcome == 'success' }}
         run: |
-          test_tools=$(nix build --no-link --print-out-paths --inputs-from . 'nixpkgs#git^out' 'nixpkgs#gcc^out' 'nixpkgs#binutils^out')
-          for d in $test_tools; do PATH=$d/bin:$PATH; done
+          export KIT_TEST_NO_MAKE_KIT=1
           failed=0
           for t in linux_longshot_kit linux_local_coop linux_longshot_find linux_longshot_install linux_uninstall appimage_python; do
             echo "::group::$t"
