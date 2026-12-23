@@ -694,7 +694,9 @@ No other fight has one. Code: `lichii/hook/coop_boss_rings.{h,cpp}` (rules), `co
   `IceField_Omen`, `IceField_Start`, `IceField_End`) on the stand-in `CoopFx_IceRing`; same times, calm rule and hearts,
   and it does not freeze. Koume sends fire and Kotake ice, each only while she lives: the game that owns a sister places
   her rings, and a beaten sister's ring goes out with her. With both alive, and with the joined Twinrova, the kinds
-  take turns, fire first; every game knows the last one from `BOSS_RING`. The other bosses send fire only.
+  take turns, fire first; each game remembers the last one it saw in `BOSS_RING`. A game that came in
+  later may not know it, so a turn that has not come after 5 s of calm (added up) is passed over and the other sister's
+  ring comes. The other bosses send fire only.
 - **When:** the game that owns the body which sends the ring's kind places it; the one that owns the first living body
   calls it off. Every living body must have been in a known quiet animation
   (`MoodOf`: waiting, walking, flying about) for 0.5 s, not attacking, in no event. An animation not listed counts as an

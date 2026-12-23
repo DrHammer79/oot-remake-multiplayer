@@ -32,6 +32,7 @@ inline constexpr std::uint64_t kCalmUs = 500'000;        // calm this long befor
 inline constexpr std::uint64_t kFirstUs = 12'000'000;    // of the fight, before its first ring
 inline constexpr std::uint64_t kPauseUs = 15'000'000;    // between two rings
 inline constexpr std::uint64_t kAfterCancelUs = 5'000'000;
+inline constexpr std::uint64_t kTurnWaitUs = 5'000'000;     // calm time the other kind's game gets for its turn
 inline constexpr std::uint64_t kSteadyUs = 300'000;      // a player at one height this long stands on the ground
 inline constexpr float kSteadyM = 0.1f;
 // The touch, a little inside the drawn flames or ice (Twinrova_Bullet_FireField and _IceField: their sensor is 5 m; the
@@ -123,6 +124,8 @@ private:
     Look look_ = Look::none;
     Kind turn_ = Kind::fire;                   // the next ring's, where both can come: the other than the last one's
     std::uint64_t next_us_ = 0;                // no ring before
+    std::uint64_t step_us_ = 0;                // the last step
+    std::uint64_t waited_us_ = 0;              // calm time since then in which the turn's ring could have come
     std::optional<std::uint64_t> calm_since_;
     std::map<std::uint8_t, Height> heights_;
 };

@@ -96,6 +96,7 @@ void Rings::Start(std::uint32_t id, Kind kind, const Vec3& at, std::uint64_t now
     ring_ = Ring{id, kind, at, now_us, std::nullopt, false, false, false};
     turn_ = kind == Kind::fire ? Kind::ice : Kind::fire;
     look_ = Look::warning;
+    waited_us_ = 0;
 }
 
 void Rings::GoOut(std::uint64_t now_us, bool cancelled) {
@@ -132,7 +133,10 @@ Out Rings::Step(const In& in) {
         Clear();
         boss_ = in.boss;
         next_us_ = in.now_us + kFirstUs;
+        step_us_ = in.now_us;
     }
+    const std::uint64_t step = in.now_us - std::min(in.now_us, step_us_);
+    step_us_ = in.now_us;
     if (!boss_ || QuartersOf(*boss_) == 0) return out;
 
     std::map<std::uint8_t, Height> heights;
@@ -177,11 +181,15 @@ Out Rings::Step(const In& in) {
 
     // Both kinds: in turn, each placed by the game that owns its sender. One kind: always that one.
     const Kind other = turn_ == Kind::fire ? Kind::ice : Kind::fire;
-    const Kind kind = in.judged.of(turn_).living ? turn_ : other;
-    if (ring_ || !in.on || !in.shown || !in.judged.of(kind).ours || !calm_since_ || in.now_us - *calm_since_ < kCalmUs ||
-        in.now_us < next_us_) {
+    if (ring_ || !in.on || !in.shown || !calm_since_ || in.now_us - *calm_since_ < kCalmUs || in.now_us < next_us_) {
         return out;
     }
+    // The turn is each game's own memory (one that came in later starts at fire), and the other sister's game may be unable
+    // to show a ring. So a turn that does not come is passed over; two rings at once end as one (Take).
+    waited_us_ += step;
+    Kind kind = in.judged.of(turn_).living ? turn_ : other;
+    if (!in.judged.of(kind).ours && waited_us_ >= kTurnWaitUs) kind = other;
+    if (!in.judged.of(kind).ours) return out;
     std::vector<const Target*> standing;
     for (const Target& t : in.targets) {
         if (in.now_us - heights_[t.player].since_us >= kSteadyUs) standing.push_back(&t);

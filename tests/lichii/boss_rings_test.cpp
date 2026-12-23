@@ -192,6 +192,43 @@ TEST_CASE("boss rings: two sisters in two games take turns, a beaten one's ring 
     CHECK(r.hurt_b == 12);
 }
 
+TEST_CASE("boss rings: the sisters' games never wait for each other for good") {
+    const auto sisters = [](Party& p) {
+        p.in_a.boss = p.in_b.boss = std::uint8_t{7};
+        p.in_a.may_be_hurt = p.in_b.may_be_hurt = false;
+        p.in_a.judged = {Mood::calm, true, true, {true, true}, {true, false}};    // Koume is a's
+        p.in_b.judged = {Mood::calm, true, false, {true, false}, {true, true}};   // Kotake is b's
+    };
+    // Kotake's game comes back after the first fire ring: it waits for fire, Koume's for ice.
+    Party p;
+    sisters(p);
+    p.to_ring();
+    p.run(kWarnUs + kBurnUs + kOutUs + 200'000);
+    p.b.Clear();
+    // Only short calm moments, each under the wait: they add up.
+    for (int i = 0; i < 20; ++i) {
+        p.in_a.judged.mood = p.in_b.judged.mood = Mood::busy;
+        p.run(500'000);
+        p.in_a.judged.mood = p.in_b.judged.mood = Mood::calm;
+        p.run(2'000'000);
+        if (p.sent.size() > 1) break;
+    }
+    REQUIRE(p.sent.size() >= 2);
+    CHECK(p.sent[1].what == What::place);
+    CHECK(p.a.id() == p.b.id());
+    CHECK(p.a.kind() == p.b.kind());
+
+    // Koume's game cannot show a ring: Kotake's still come.
+    Party q;
+    sisters(q);
+    q.in_a.shown = false;
+    q.run(kFirstUs + kTurnWaitUs);
+    CHECK(q.sent.empty());   // (fire's turn is waited for first)
+    q.run(1'000'000);
+    REQUIRE(q.sent.size() == 1);
+    CHECK(q.sent[0].kind == Kind::ice);
+}
+
 TEST_CASE("boss rings: the warning hurts nobody, then a touch hurts everyone once") {
     Party p;
     p.to_ring();
