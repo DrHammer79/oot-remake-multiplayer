@@ -479,6 +479,9 @@ struct Glue {
             local.position = Vec{(*position)[0], (*position)[1], (*position)[2]};
         }
         local.event = event;
+#ifdef COOP_HOOKSHOT
+        local.title = CoopSave::OnTitle();
+#endif
         local.shut_in = shut_in;
         // fix-boss-entry-giveup-0143: a given-up pull round starts again once our Link can be moved (Sync::kMovableUs).
         local.movable = !in_menu && MovableVerb(CoopPuppet::OurLinkMainVerb());
@@ -830,6 +833,10 @@ bool Glue::Scenes(Core::System& system, std::uint64_t main, const Local& local, 
             if (const auto rtt = c.round_trip_us()) here.rtt_ms = static_cast<std::uint32_t>(*rtt / 1000);
             return 0;
         });
+        // boss-fight-reset: who stands past a boss door and who only at it.
+        for (const CoopPuppet::Remote& r : CoopPuppet::Collect(session, now_us)) {
+            here.others_at.push_back({r.number, r.scene, Vec{r.position[0], r.position[1], r.position[2]}});
+        }
     }
     if (here.others) {
         // boss-door-2: read as the requester's drop reads it (coop_hook.cpp, Requester::Expire).
