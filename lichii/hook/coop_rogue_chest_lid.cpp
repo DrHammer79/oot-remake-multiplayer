@@ -11,10 +11,11 @@
 namespace CoopRogueChest {
 
 namespace {
-// Our block in the game's memory: the play request (as the puppets', coop_emote_body.cpp), then the command's name.
+// Our block in the game's memory: the play request (as the puppets', coop_emote_body.cpp), then a cell for each command's
+// name (the opening, the open idle): a slot may keep the name's pointer, so one is not written over the other.
 constexpr std::size_t kPlaySize = 0x30;
 constexpr std::size_t kTextSize = 0x40;
-constexpr std::size_t kBlockSize = kPlaySize + kTextSize;
+constexpr std::size_t kBlockSize = kPlaySize + 2 * kTextSize;
 constexpr std::string_view kClosed = "Close";       // Sync::kChestClosedIdle
 constexpr const char* kOpenIdle = "OpenWait";       // Sync::kChestOpenIdle
 bool IsClosed(const std::string& pose) { return pose.find(kClosed) != std::string::npos; }
@@ -63,7 +64,7 @@ std::optional<CoopPuppet::Call> LidPlayer::PlayAs(CoopPuppet::Guest& guest, cons
     std::array<char, kTextSize> text{};
     if (command.empty() || command.size() >= text.size()) return std::nullopt;
     std::memcpy(text.data(), command.data(), command.size());
-    const std::uint64_t name = block_ + kPlaySize;
+    const std::uint64_t name = block_ + kPlaySize + (command == kOpenIdle ? kTextSize : 0);
     std::array<std::uint8_t, kPlaySize> request{};
     const float rate = 1.0f, unset = -1.0f;
     std::memcpy(request.data(), &address_, 8);
