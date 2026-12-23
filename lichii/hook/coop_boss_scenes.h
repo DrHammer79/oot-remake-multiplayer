@@ -163,6 +163,12 @@ struct Local {
     // trip to the server (nothing: unknown).
     bool others = false;
     std::optional<std::uint32_t> rtt_ms;
+    // boss-start-ask: the boss-asked starts (Appear) our copies ask now and the gate holds (CoopBossAsk::Book::AskOwner).
+    std::vector<std::string> ask_owner;
+    // boss-start-ask: bit b: our game owns row b's living boss (whatever the scene, a stage too) and it still waits for
+    // its fight / its fight has begun (CoopBossAim::FightNotBegun); neither bit: not ours, or its animation unread.
+    std::uint16_t own_waits = 0;
+    std::uint16_t own_begun = 0;
 };
 
 // One of our game's own event requests since the last tick.
@@ -217,6 +223,9 @@ struct Actions {
     // (the requester's WantByBody, not dropped as played).
     std::optional<std::string> merge_flag;
     std::optional<std::pair<std::string, std::string>> body_ask;
+    // boss-start-ask: set our own boss's ask flag (CoopBrainState::Table::ForceAsk of the actor of this name): its own
+    // AI starts its fight. The performer (body_ask) follows when that brought no ask.
+    std::optional<std::string> start_flag;
 };
 static_assert(kBossCount <= 16);
 
@@ -243,12 +252,22 @@ private:
 // GetMasterSword -> Enemy_DungeonBoss_Ganon; BossDie_2 and BossBind0 -> Enemy_DungeonBoss_Ganon_SecondHalfBattle.
 // Empty: any other setting, asked as before.
 std::string_view StarterBody(std::string_view setting);
+// boss-start-ask: the row of the boss of this name that asks its own start (Appear: Queen Gohma only).
+std::optional<std::uint8_t> OwnAppearRow(std::string_view actor);
+std::string_view OwnAppearSetting(std::uint8_t row);  // (empty: none)
 
 class Director {
 public:
     static constexpr std::uint64_t kJoinUs = 3'000'000;      // a start we could not join in time is missed
     static constexpr std::uint64_t kIntroMaxUs = 90'000'000;  // no intro end heard: nobody waits
     static constexpr std::uint64_t kSkipEveryUs = 500'000;
+    // boss-start-ask: a copy's game asked our boss's own start: remembered this long since its last ask; its flag first,
+    // the performer after kStartFlagUs with no ask of our game, then each kStartAgainUs, kStartTries in all.
+    static constexpr std::uint64_t kStartAskUs = 90'000'000;
+    static constexpr std::uint64_t kStartFlagUs = 1'500'000;
+    static constexpr std::uint64_t kStartAgainUs = 5'000'000;
+    static constexpr std::uint32_t kStartTries = 6;
+    static constexpr std::uint64_t kOwnStartUs = 60'000'000;  // our own start runs: asks of it mean nothing this long
     static constexpr std::uint64_t kIntroUnmadeUs = 1'000'000;  // no boss read this long: gone, not a missed walk
     static constexpr std::uint64_t kSkipForUs = 6'000'000;
     static constexpr std::uint64_t kMoveEveryUs = 3'000'000;
@@ -417,6 +436,16 @@ private:
         std::uint64_t own_wait_since = 0;
         bool flow_fallback = false;
         std::uint32_t not_taken = 0;
+        // boss-start-ask (a boss that asks its own start): a copy's game asked for it (0: not), who, where; our tries;
+        // our game's own ask of it seen (not taken yet), and taken (0: not, or its fight has begun since).
+        std::uint64_t start_asked_at = 0;
+        std::uint8_t start_asked_by = 0;
+        std::string start_scene;
+        Vec start_from{};
+        std::uint32_t start_tries = 0;
+        std::uint64_t start_tried_at = 0;
+        std::uint64_t own_start_seen = 0;
+        std::uint64_t own_start_at = 0;
     };
     struct Playing {
         std::uint8_t boss = 0;
@@ -453,6 +482,7 @@ private:
     void ForgetStages(std::uint8_t boss, bool ours_again);
     // fix-twinrova-merge-0144: the sisters' merge when both died with no hit read (MergeStep, once a Tick).
     void MergeStep(const Local& local, std::uint64_t now_us, Actions& out);
+    void StartStep(std::uint8_t b, const Local& local, std::uint64_t now_us, Actions& out);  // boss-start-ask
     struct MergeWait {
         std::uint64_t dead_since = 0;  // both sisters read dead since (0: not)
         std::uint32_t sets = 0;        // merge flags set this fight (kMergeSets at most)

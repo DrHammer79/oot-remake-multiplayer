@@ -590,6 +590,43 @@ void Director::WaitForOwnAsk(std::uint8_t b, const Local& local, std::uint64_t n
                       std::to_string(f.outro_by) + " started it)");
 }
 
+void Director::StartStep(std::uint8_t b, const Local& local, std::uint64_t now_us, Actions& out) {
+    Fight& f = fights_[b];
+    if (f.start_asked_at == 0) {
+        return;
+    }
+    const std::uint16_t bit = static_cast<std::uint16_t>(1u << b);
+    if ((local.own_begun & bit) != 0 || now_us - std::min(now_us, f.start_asked_at) > kStartAskUs) {
+        f.start_asked_at = 0;  // its fight runs here, or nobody asks any more
+        return;
+    }
+    if ((local.own_waits & bit) == 0 || !local.others || local.event || playing_ || out.play || out.body_ask ||
+        !local.scene || !local.position ||
+        !InArea(kBosses[b], f.start_scene, f.start_from, *local.scene, *local.position)) {
+        return;  // not ours (yet), our game is busy, or our Link is elsewhere: kept
+    }
+    if (f.own_start_seen != 0 && now_us - std::min(now_us, f.own_start_seen) < kStartFlagUs) {
+        return;  // our game asks it itself
+    }
+    if (f.start_tries >= kStartTries ||
+        (f.start_tries != 0 && now_us - std::min(now_us, f.start_tried_at) <
+                                   (f.start_tries == 1 ? kStartFlagUs : kStartAgainUs))) {
+        return;
+    }
+    const std::string setting(AskedSetting(b, "Appear"));
+    const std::string body(kBossActors[b]);
+    f.start_tried_at = now_us;
+    if (f.start_tries++ == 0) {
+        out.start_flag = body;
+        out.log.push_back(setting + ": started for player " + std::to_string(f.start_asked_by) +
+                          " (their Link found our boss first): its own ask flag");
+    } else {
+        out.body_ask = {setting, body};
+        out.log.push_back(setting + ": no ask of it by our game: through our boss's performer (try " +
+                          std::to_string(f.start_tries) + " of " + std::to_string(kStartTries) + ")");
+    }
+}
+
 void Director::LetAsk(std::uint8_t b, const Local& local, Actions& out) const {
     const Fight& f = fights_[b];
     const bool ours_runs = playing_ && playing_->boss == b;
@@ -657,14 +694,33 @@ void Director::Take(const proto::Message& m, const Local& local, std::uint64_t n
             // The design, C2: a copy's game asks the boss's owner to start it. Our game, the owner, in the area: our
             // own start asked (held at the request, it starts it for the area at a shared time); anyone else waits.
             const Boss& bb = kBosses[s->boss];
+            if (const std::string_view own = AskedSetting(s->boss, "Appear"); !own.empty()) {
+                // boss-start-ask: a boss that asks its own start (Queen Gohma waits on the ceiling). Her row is in its
+                // fight phase already (the shut-in intro is the same row's), so the phase says nothing: kept, and
+                // started when she is ours, still waits and our game is free (StartStep). Asker gone: the same.
+                const std::uint16_t bit = static_cast<std::uint16_t>(1u << s->boss);
+                if ((local.own_begun & bit) != 0 ||
+                    (f.own_start_at != 0 && now_us - std::min(now_us, f.own_start_at) < kOwnStartUs)) {
+                    break;  // it runs, or ran: a late asker plays what the owner's mark lets through
+                }
+                if (f.start_asked_at == 0) {
+                    f.start_tries = 0;
+                    out.log.push_back(std::string(own) + ": player " + std::to_string(s->player_number) +
+                                      "'s copy asked it first: started here if the boss is ours");
+                }
+                f.start_asked_at = std::max<std::uint64_t>(now_us, 1);
+                f.start_asked_by = s->player_number;
+                f.start_scene = s->scene;
+                f.start_from = at;
+                break;
+            }
             // (Not in the area, or our place not known: the asker starts it itself after kJoinUs. A boss with no room of
             // its own, Ganondorf or Ganon: the whole scene is the fight's.)
             const bool in_area = RoomOf(bb) == nullptr ||
                                  (local.scene && local.position && InArea(bb, s->scene, at, *local.scene, *local.position));
             if (f.phase == Phase::none && local.boss_ours == true && local.scene && local.scene == s->scene && in_area &&
                 !out.play) {
-                const std::string_view own = AskedSetting(s->boss, "Appear");
-                out.play = std::string(!own.empty() ? own : !bb.intro_asks[0].empty() ? bb.intro_asks[0] : bb.intro);
+                out.play = std::string(!bb.intro_asks[0].empty() ? bb.intro_asks[0] : bb.intro);
                 out.log.push_back(std::string(bb.intro) + ": player " + std::to_string(s->player_number) +
                                   "'s copy asked it first: our game (the owner) asks " + *out.play);
             }
@@ -1209,6 +1265,20 @@ Actions Director::Tick(const Local& local, const std::vector<Request>& ours, std
     }
     for (const auto& r : ours) {
         Ours(r, local, now_us, out);
+        // boss-start-ask: our game's own ask of our boss's start (after Ours: a new fight starts its row afresh).
+        if (const auto of = OfEvent(r.name); of && of->second == Kind::intro && IsAsked(of->first, "Appear", r.name)) {
+            Fight& f = fights_[of->first];
+            (r.taken ? f.own_start_at : f.own_start_seen) = std::max<std::uint64_t>(now_us, 1);
+            if (r.taken) f.start_asked_at = 0;
+        }
+    }
+    // boss-start-ask: our copy's own start, held at the gate: its owner's game is told (whatever the row's phase).
+    for (const std::string& setting : local.ask_owner) {
+        for (std::uint8_t b = 0; local.others && b < kBossCount; ++b) {
+            if (!IsAsked(b, "Appear", setting)) continue;
+            Say(out, b, proto::BossSceneKind::intro_start, local, proto::kBossSceneAskOwner);
+            out.log.push_back(setting + ": our copy's own ask is held: its owner's game is asked to start it");
+        }
     }
 
     // Our boss event ended. Only once it was seen running: the door's own event can end on the very
@@ -1253,6 +1323,7 @@ Actions Director::Tick(const Local& local, const std::vector<Request>& ours, std
         WaitForCopy(b, local, now_us, out);
         WaitForOwnAsk(b, local, now_us, out);
         LetAsk(b, local, out);
+        StartStep(b, local, now_us, out);  // boss-start-ask
         CatchUpStage(b, local, now_us, out);
         // Nobody waits for an end that never came (a lost message, a stuck game).
         if (f.phase == Phase::intro && f.starter != local.self && now_us - f.at >= kIntroMaxUs) {
@@ -1472,6 +1543,19 @@ std::string_view StarterBody(std::string_view setting) {
         return "Enemy_DungeonBoss_Ganon_SecondHalfBattle";
     }
     return {};
+}
+
+std::optional<std::uint8_t> OwnAppearRow(std::string_view actor) {
+    for (std::size_t i = 0; i < kBossActors.size(); ++i) {
+        if (!actor.empty() && kBossActors[i] == actor && !AskedSetting(i, "Appear").empty()) {
+            return static_cast<std::uint8_t>(i);
+        }
+    }
+    return std::nullopt;
+}
+
+std::string_view OwnAppearSetting(std::uint8_t row) {
+    return AskedSetting(row, "Appear");
 }
 
 std::atomic<std::uint32_t>& HeldAsks() {

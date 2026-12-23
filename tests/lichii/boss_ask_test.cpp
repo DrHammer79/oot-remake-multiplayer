@@ -16,6 +16,7 @@ namespace {
 constexpr std::uint64_t kS = 1'000'000;
 constexpr std::uint64_t kGohma = 0x1000;
 const char* kDie = "Work/Event/EventSetting/InsideTheDekuTree_BossDie.engine__event__EventSettingParam.gyml";
+const char* kAppear = "InsideTheDekuTree_BossAppear";
 }  // namespace
 
 TEST_CASE("boss ask P1: a copy's death request waits for its owner's ask, then passes once (C1)") {
@@ -209,17 +210,42 @@ TEST_CASE("fix-boss-end-hold-0144: a dead copy's held end passes at 5 s, a live 
     CHECK(alive.Gate(kDie, 1 * kS) == Verdict::hold);
     CHECK(alive.Gate(kDie, 61 * kS) == Verdict::hold);
 
-    Book thief;  // a thief's Arrest: 10 s
-    thief.Publish(std::vector<Boss>{{0x5000, "Enemy_MiddleBoss_GerudoThief", true, false}});
-    CHECK(thief.Gate("GerudoFortress_MiddleBossLose", 1 * kS) == Verdict::hold);
-    CHECK(thief.Gate("GerudoFortress_MiddleBossLose", 1 * kS + CoopBossAsk::kHoldArrestUs - 1) == Verdict::hold);
-    CHECK(thief.Gate("GerudoFortress_MiddleBossLose", 1 * kS + CoopBossAsk::kHoldArrestUs) == Verdict::held_too_long);
-
     // Held every frame for 5 s: a few lines, not one per frame.
     Book lines;
     lines.Publish(bosses);
     for (std::uint64_t t = kS; t <= kS + CoopBossAsk::kHoldDeadUs; t += 16'000) lines.Gate(kDie, t);
     CHECK(lines.TakeLines().size() <= 4);
+}
+
+TEST_CASE("boss-start-ask: a thief's Arrest is one player's own: never held, never told, no mark for the others") {
+    for (const auto& [actor, lose] : {std::pair{"Enemy_MiddleBoss_GerudoThief", "GerudoFortress_MiddleBossLose"},
+                                      std::pair{"Enemy_MiddleBoss_GerudoThief_02", "GerudoFortress_MiddleBossLose_02"},
+                                      std::pair{"Enemy_MiddleBoss_GerudoThief_03", "GerudoFortress_MiddleBossLose_03"}}) {
+        CAPTURE(actor);
+        constexpr const char* kDefeat = "GerudoFortress_MiddleBossDefeat_01";
+        // The copy's game: the thief caught this Link. Its scene plays at once and its owner is not told.
+        Book copy;
+        copy.Publish(std::vector<Boss>{{0x5000, actor, true, false}});
+        CHECK(copy.Gate(lose, 1 * kS) == Verdict::pass);
+        CHECK(copy.AskOwner(1 * kS).empty());
+        CHECK(copy.Gate(kDefeat, 1 * kS) == Verdict::hold);  // its death still waits for its owner
+        // It does not use up the owner's ask for the death either.
+        copy.MarkIn(0x5000, 1, 2 * kS, 1);
+        CHECK(copy.Gate(lose, 2 * kS) == Verdict::pass);
+        CHECK(copy.Gate(lose, 7 * kS) == Verdict::pass);
+        CHECK(copy.Gate(kDefeat, 7 * kS) == Verdict::owner_asked);
+
+        // The owner's game: caught (its flag rises, its scene is asked): no mark. The death right after has one.
+        Book owner;
+        owner.Publish(std::vector<Boss>{{0x6000, actor, false, false}});
+        bool fresh = false;
+        owner.OwnerRose(0x6000, 1 * kS);
+        CHECK(owner.Gate(lose, 1 * kS) == Verdict::pass);
+        CHECK_FALSE(owner.OutFor(0x6000, 1 * kS, &fresh));
+        CHECK(owner.Gate(kDefeat, 3 * kS) == Verdict::pass);
+        CHECK(owner.OutFor(0x6000, 3 * kS, &fresh));
+        CHECK(fresh);
+    }
 }
 
 TEST_CASE("fix-twinrova-merge-0144: a dead copy's MiddleDemo passes at 5 s, a live copy's is still held at 60 s") {
@@ -233,4 +259,71 @@ TEST_CASE("fix-twinrova-merge-0144: a dead copy's MiddleDemo passes at 5 s, a li
     alive.Publish(std::vector<Boss>{{0x7000, "Enemy_DungeonBoss_Kotake", true, false}});
     CHECK(alive.Gate(kMerge, 1 * kS) == Verdict::hold);
     CHECK(alive.Gate(kMerge, 61 * kS) == Verdict::hold);
+}
+
+TEST_CASE("boss-start-ask: a held start of a live copy is told to its owner, at once and every 3 s, a death never") {
+    Book b;
+    std::vector<Boss> bosses{{kGohma, "Enemy_DungeonBoss_Gohma", true}};
+    b.Publish(bosses);
+    CHECK(b.AskOwner(kS).empty());
+    CHECK(b.Gate(kAppear, 1 * kS) == Verdict::hold);
+    CHECK(b.AskOwner(1 * kS) == std::vector<std::string>{kAppear});
+    CHECK(b.Gate(kAppear, 2 * kS) == Verdict::hold);
+    CHECK(b.AskOwner(2 * kS).empty());
+    CHECK(b.Gate(kAppear, 4 * kS) == Verdict::hold);
+    CHECK(b.AskOwner(4 * kS).size() == 1);
+    CHECK(b.AskOwner(8 * kS).empty());  // our Link looks away or died: not asked any more
+    CHECK(b.Gate(kDie, 9 * kS) == Verdict::hold);
+    CHECK(b.AskOwner(9 * kS).empty());  // the owner's life decides a death
+    // The owner asked: through, nothing more to tell.
+    b.MarkIn(kGohma, 1, 10 * kS);
+    CHECK(b.Gate(kAppear, 10 * kS) == Verdict::owner_asked);
+    CHECK(b.AskOwner(10 * kS).empty());
+    // Ours, or Solo: nothing held, nothing told.
+    bosses[0].copy = false;
+    b.Publish(bosses);
+    CHECK(b.OursNamed("Enemy_DungeonBoss_Gohma") == std::optional<std::uint64_t>(kGohma));
+    CHECK(b.Gate(kAppear, 20 * kS) == Verdict::pass);
+    CHECK(b.AskOwner(20 * kS).empty());
+    b.Forget();
+    CHECK(b.Gate(kAppear, 30 * kS) == Verdict::pass);
+    CHECK(b.AskOwner(30 * kS).empty());
+}
+
+TEST_CASE("boss-start-ask: the owner's start reaches the asker, a third player and one who joined during the wait") {
+    Book owner, asker, third, joiner;
+    const std::vector<Boss> ours{{kGohma, "Enemy_DungeonBoss_Gohma", false}}, copy{{kGohma, "Enemy_DungeonBoss_Gohma", true}};
+    owner.Publish(ours);
+    asker.Publish(copy);
+    third.Publish(copy);
+    CHECK(asker.Gate(kAppear, 1 * kS) == Verdict::hold);
+    CHECK(owner.Gate(kAppear, 2 * kS) == Verdict::pass);  // started for us: its own ask goes out as the mark
+    const auto mark = owner.OutFor(kGohma, 2 * kS, nullptr);
+    REQUIRE(mark);
+    joiner.Publish(copy);
+    for (Book* b : {&asker, &third, &joiner}) b->MarkIn(kGohma, *mark, 2 * kS, 1);
+    CHECK(asker.Gate(kAppear, 2 * kS) == Verdict::owner_asked);
+    // The asker's flag is up already: never set again (it would ask a second intro).
+    CHECK(asker.Due(2 * kS + CoopBossAsk::kForceAfterUs).empty());
+    // The others never looked: their flag is set, and when that brings no ask the performer is next, once.
+    for (Book* b : {&third, &joiner}) {
+        CHECK(b->Due(4 * kS).size() == 1);
+        CHECK(b->Late(4 * kS).empty());
+        CHECK(b->Late(4 * kS + CoopBossAsk::kForceAfterUs).size() == 1);
+        CHECK(b->Late(6 * kS).empty());
+        CHECK(b->Gate(kAppear, 6 * kS) == Verdict::owner_asked);
+    }
+}
+
+TEST_CASE("boss-start-ask: a start let through after 90 s without its owner is not played a second time") {
+    Book b;
+    const std::vector<Boss> bosses{{kGohma, "Enemy_DungeonBoss_Gohma", true}};
+    b.Publish(bosses);
+    CHECK(b.Gate(kAppear, 1 * kS) == Verdict::hold);
+    CHECK(b.Gate(kAppear, 1 * kS + CoopBossAsk::kHoldMaxUs) == Verdict::held_too_long);
+    b.MarkIn(kGohma, 1, 93 * kS);  // the owner starts it after all: both had it
+    CHECK(b.Due(95 * kS).empty());
+    CHECK(b.Late(97 * kS).empty());
+    b.MarkIn(kGohma, 2, 200 * kS);  // its next ask (the death) is a new one
+    CHECK(b.Due(202 * kS).size() == 1);
 }

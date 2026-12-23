@@ -102,6 +102,8 @@ std::atomic<std::uint32_t> g_in_water{0};
 // B-GRAB: the players who run one of Morpha's tentacles in their own game (bit n: player n; own_owner parts, ours and
 // copies, as of the last walk); read by Steer (calc thread). LICHII_COOP_BOSS_GRAB_ANY=0: not used (our Link only).
 std::atomic<std::uint32_t> g_tentacle_runners{0};
+// boss-start-ask: Watch's last read: rows whose boss is ours and waits for its own start / fights (Local::own_waits).
+std::atomic<std::uint16_t> g_own_waits{0}, g_own_begun{0};
 
 std::string Env(const char* name) {
 #ifdef _WIN32
@@ -803,6 +805,12 @@ bool Glue::Scenes(Core::System& system, std::uint64_t main, const Local& local, 
             return 0;
         });
     }
+    // boss-start-ask: our copies' own starts the gate holds, and our own boss that still waits for its start.
+    if (session != nullptr && CoopBossAsk::On()) {
+        here.ask_owner = CoopBossAsk::TheBook().AskOwner(CoopEvery::NowUs());
+        here.own_waits = g_own_waits.load(std::memory_order_relaxed);
+        here.own_begun = g_own_begun.load(std::memory_order_relaxed);
+    }
     CoopBossScenes::Actions a = scenes.Tick(here, ours, now_us);
     // (one death cutscene per game: the event request refuses a played death while we are in its area)
     CoopBossScenes::RefusedDeaths().store(a.refuse_deaths, std::memory_order_release);
@@ -845,6 +853,14 @@ bool Glue::Scenes(Core::System& system, std::uint64_t main, const Local& local, 
             LOG_INFO(Core, "coop: boss: {}: not on our boss brain list (gone or loading): merge flag not set",
                      *a.merge_flag);
         }
+    }
+    // boss-start-ask: our own boss's start for a player whose copy found them first: its own AI asks it.
+    if (a.start_flag) {
+        const auto key = CoopBossAsk::TheBook().OursNamed(*a.start_flag);
+        const bool set = key && CoopBrainState::TheTable().ForceAsk(*key);
+        LOG_INFO(Core, "coop: boss: {}: {}", *a.start_flag,
+                 set ? "its IsRequestEvent is set (start asked by another player)"
+                     : "its ask flag was not found: its performer is next");
     }
     // fix-twinrova-merge-0144 P2: the merge through our own sister's performer (never dropped as played).
     if (a.body_ask) {
@@ -1054,8 +1070,12 @@ void Watch(bool event_running, const std::optional<std::string>& scene) {
         std::map<std::uint64_t, std::optional<bool>> attacks;
         std::set<std::uint64_t> not_begun;
         std::uint32_t runners = 0;
+        std::uint16_t own_waits = 0, own_begun = 0;  // boss-start-ask
         for (const auto& r : walk->reads) {
             if (!r.dead && CoopBossAim::FightNotBegun(r.copy, r.anim_ours, r.anim_owner)) not_begun.insert(r.key);
+            if (const auto row = CoopBossScenes::OwnAppearRow(r.actor); row && !r.copy && !r.dead && r.anim_ours) {
+                (not_begun.contains(r.key) ? own_waits : own_begun) |= static_cast<std::uint16_t>(1u << *row);
+            }
             if (r.actor == CoopBossAim::kMorphaTentacle && !r.dead && r.owner != 0 && r.owner < 32) {
                 runners |= 1u << r.owner;
             }
@@ -1070,6 +1090,8 @@ void Watch(bool event_running, const std::optional<std::string>& scene) {
             if (r.copy && !r.dead) theirs.emplace_back(r.key, r.actor);  // phase 1: copies face the owner's pick
         }
         g_tentacle_runners.store(runners, std::memory_order_relaxed);
+        g_own_waits.store(own_waits, std::memory_order_relaxed);
+        g_own_begun.store(own_begun, std::memory_order_relaxed);
         std::lock_guard aim_lock(aim_mutex);
         aim_bosses = std::move(ours);
         aim_copies = std::move(theirs);
@@ -1133,6 +1155,20 @@ void Asks(bool session) {
             const bool set = CoopBrainState::TheTable().ForceAsk(b.key);
             LOG_INFO(Core, "coop: boss ask: {} (copy): its owner asked 1.5 s ago and it did not: {}", b.actor,
                      set ? "its IsRequestEvent is set" : "no ask key found (not set)");
+        }
+        // boss-start-ask: the flag brought no ask of a boss that still waits for its start: through its performer.
+        for (const auto& b : CoopBossAsk::TheBook().Late(now_us)) {
+            const auto row = CoopBossScenes::OwnAppearRow(b.actor);
+            const bool waits = [&] {
+                std::lock_guard aim_lock(aim_mutex);
+                return aim_not_begun.contains(b.key);
+            }();
+            if (!row || !waits) continue;
+            const std::string setting(CoopBossScenes::OwnAppearSetting(*row));
+            LOG_INFO(Core, "coop: boss ask: {} (copy): its flag brought no ask: {} through its performer", b.actor,
+                     setting);
+            CoopBossAsk::TheBook().Allow(setting, now_us);
+            TheGlue().body_asks.emplace_back(setting, b.actor);
         }
         for (const auto& line : CoopBossAsk::TheBook().TakeLines()) {
             LOG_INFO(Core, "coop: {}", line);

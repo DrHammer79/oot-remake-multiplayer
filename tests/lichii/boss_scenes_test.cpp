@@ -2554,3 +2554,133 @@ TEST_CASE("fix-phantom-intro-replay-0152: an ask refused every frame is logged o
     CHECK(lines.Line(kPhantomSetting, true, false));  // taken: always said
     CHECK(lines.Line(kPhantomSetting, false, false));
 }
+
+namespace {
+const std::string kOwnAppear = "InsideTheDekuTree_BossAppear";
+
+// Queen Gohma's shut-in intro (player 1 started it) is over: row 0's fight phase, she waits on the ceiling.
+void ShutIn(Director& d, const Local& l) {
+    if (l.self == 1) {
+        d.Tick(l, Took("Dm_Deku_BossIn"), 1'000'000);
+        Local runs = l;
+        runs.event = true;
+        d.Tick(runs, {}, 1'100'000);
+        d.Tick(l, {}, 2'000'000);
+    } else {
+        d.Receive(Scene(1, kGohma, proto::BossSceneKind::intro_start, kInRoom));
+        d.Tick(l, {}, 1'000'000);
+        d.Receive(Scene(1, kGohma, proto::BossSceneKind::intro_end, kInRoom));
+        d.Tick(l, {}, 2'000'000);
+    }
+    REQUIRE(d.phase(kGohma) == Phase::fight);
+}
+
+Local Room(std::uint8_t self) {
+    Local l = At(kInRoom, self);
+    l.others = true;
+    l.boss_ours = self == 1;
+    if (self == 1) l.own_waits = 1;
+    return l;
+}
+
+proto::BossScene AskOwner(std::uint8_t from) {
+    proto::BossScene ask = Scene(from, kGohma, proto::BossSceneKind::intro_start, kInRoom);
+    ask.start_in_ms = proto::kBossSceneAskOwner;
+    return ask;
+}
+}  // namespace
+
+TEST_CASE("boss-start-ask: a guest who sees Gohma first has her owner start her, the shut-in intro long over") {
+    CHECK(CoopBossScenes::OwnAppearRow("Enemy_DungeonBoss_Gohma") == std::optional<std::uint8_t>(kGohma));
+    CHECK_FALSE(CoopBossScenes::OwnAppearRow("Enemy_DungeonBoss_Volvagia"));
+    Director guest, owner, third;
+    ShutIn(guest, Room(2));
+    ShutIn(owner, Room(1));
+    ShutIn(third, Room(3));
+    Local g = Room(2);
+    g.ask_owner = {kOwnAppear};
+    Actions out = guest.Tick(g, {}, 3'000'000);
+    REQUIRE(out.send.size() == 1);
+    CHECK(out.send[0].boss == kGohma);
+    CHECK(out.send[0].start_in_ms == proto::kBossSceneAskOwner);
+    Local solo = g;
+    solo.others = false;
+    CHECK(guest.Tick(solo, {}, 3'100'000).send.empty());
+    third.Receive(AskOwner(2));
+    out = third.Tick(Room(3), {}, 3'000'000);
+    CHECK_FALSE(out.start_flag);
+    CHECK_FALSE(out.play);
+    // The owner's game: at once, her own flag; a second player's ask of the same moment starts nothing more.
+    owner.Receive(AskOwner(2));
+    owner.Receive(AskOwner(3));
+    out = owner.Tick(Room(1), {}, 3'000'000);
+    CHECK(out.start_flag == std::optional<std::string>("Enemy_DungeonBoss_Gohma"));
+    CHECK(out.send.empty());
+    CHECK_FALSE(owner.Tick(Room(1), {}, 3'100'000).start_flag);
+    // The flag brought no ask: through her performer (the asker has left meanwhile: started all the same).
+    owner.Receive(proto::PlayerLeft{2});
+    out = owner.Tick(Room(1), {}, 3'000'000 + Director::kStartFlagUs);
+    REQUIRE(out.body_ask);
+    CHECK(out.body_ask->first == kOwnAppear);
+    CHECK(out.body_ask->second == "Enemy_DungeonBoss_Gohma");
+    out = owner.Tick(Room(1), Took(kOwnAppear.c_str()), 4'600'000);
+    CHECK_FALSE(out.skip);
+    // It runs: a late ask, and the frames after its end, start nothing.
+    owner.Receive(AskOwner(2));
+    Local runs = Room(1);
+    runs.event = true;
+    out = owner.Tick(runs, {}, 6'000'000);
+    CHECK_FALSE(out.start_flag);
+    CHECK_FALSE(out.skip);
+    out = owner.Tick(Room(1), {}, 20'000'000);
+    CHECK_FALSE(out.start_flag);
+    CHECK_FALSE(out.body_ask);
+}
+
+TEST_CASE("boss-start-ask: both look at once: the owner's own ask is the start, nothing is forced") {
+    Director owner;
+    ShutIn(owner, Room(1));
+    owner.Receive(AskOwner(2));
+    Actions out = owner.Tick(Room(1), Took(kOwnAppear.c_str()), 3'000'000);
+    CHECK_FALSE(out.start_flag);
+    CHECK_FALSE(owner.Tick(Room(1), {}, 3'100'000).start_flag);
+    // Her own AI asks but another event of ours holds the manager: hers comes, none forced.
+    Director busy;
+    ShutIn(busy, Room(1));
+    busy.Receive(AskOwner(2));
+    CHECK_FALSE(busy.Tick(Room(1), {Request{kOwnAppear, false}}, 3'000'000).start_flag);
+}
+
+TEST_CASE("boss-start-ask: an ask waits for a busy owner or a new one, and never restarts a fight that runs") {
+    Director owner;
+    ShutIn(owner, Room(1));
+    Local busy = Room(1);
+    busy.event = true;
+    owner.Receive(AskOwner(2));
+    CHECK_FALSE(owner.Tick(busy, {}, 3'000'000).start_flag);
+    CHECK(owner.Tick(Room(1), {}, 9'000'000).start_flag);  // the asker may be gone by then
+    // Another game's boss when the ask came, made ours since.
+    Director heir;
+    ShutIn(heir, Room(3));
+    heir.Receive(AskOwner(2));
+    CHECK_FALSE(heir.Tick(Room(3), {}, 3'000'000).start_flag);
+    Local now_ours = Room(3);
+    now_ours.own_waits = 1;
+    CHECK(heir.Tick(now_ours, {}, 5'000'000).start_flag);
+    // Her fight runs here (a late guest looks up at his new Gohma): dropped for good.
+    Director fights;
+    ShutIn(fights, Room(1));
+    Local fighting = Room(1);
+    fighting.own_waits = 0;
+    fighting.own_begun = 1;
+    fights.Receive(AskOwner(2));
+    CHECK_FALSE(fights.Tick(fighting, {}, 3'000'000).start_flag);
+    CHECK_FALSE(fights.Tick(Room(1), {}, 4'000'000).start_flag);
+    // The owner is elsewhere in the dungeon: not pulled into it.
+    Director away;
+    ShutIn(away, Room(1));
+    Local far = Room(1);
+    far.position = kFar;
+    away.Receive(AskOwner(2));
+    CHECK_FALSE(away.Tick(far, {}, 3'000'000).start_flag);
+}

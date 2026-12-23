@@ -23,6 +23,23 @@ std::string_view VerdictName(Verdict v) {
     return "pass";
 }
 
+namespace {
+// A boss's own start scene (kAskScenes' Appear: Queen Gohma's).
+bool IsStart(std::string_view setting) {
+    return std::any_of(CoopBossWatch::kAskScenes.begin(), CoopBossWatch::kAskScenes.end(),
+                       [&](const auto& s) { return s.key == "Appear" && s.setting == setting; });
+}
+
+// boss-start-ask: a scene of one Link only (the Gerudo thief caught him): each game's own, no owner's ask.
+bool PerPlayer(const CoopBossWatch::AskScene& s) { return s.key == "Arrest"; }
+
+bool HasPerPlayer(std::string_view actor) {
+    return std::any_of(CoopBossWatch::kAskScenes.begin(), CoopBossWatch::kAskScenes.end(), [&](const auto& s) {
+        return PerPlayer(s) && CoopBossWatch::SceneOf(actor, s.setting).has_value();
+    });
+}
+}  // namespace
+
 bool On() {
     static const bool on = [] {
         const char* v = std::getenv("LICHII_COOP_BOSS_ASK");
@@ -52,6 +69,11 @@ void Book::Publish(std::span<const Boss> bosses) {
 
 void Book::OwnerRose(std::uint64_t key, std::uint64_t now_us) {
     std::lock_guard lock(mutex_);
+    // The rise may be her Arrest of our Link alone: her death's mark comes from Gate, which sees the scene's name.
+    if (std::any_of(bosses_.begin(), bosses_.end(),
+                    [key](const Boss& b) { return b.key == key && HasPerPlayer(b.actor); })) {
+        return;
+    }
     Owned& o = owned_[key];
     o.seq = ++next_seq_;
     o.rose_at = std::max<std::uint64_t>(now_us, 1);
@@ -104,7 +126,15 @@ std::vector<Boss> Book::Due(std::uint64_t now_us) {
         if (c.rose_at != 0 && c.rose_at + kForceAfterUs >= c.asked_at) {
             continue;
         }
+        // boss-start-ask: this ask already let our copy's own request through (it may have waited here long before
+        // the owner's ask), or our game played this start alone after kHoldMaxUs: set now, it would play it again.
+        if (c.passed_seq == c.seq) continue;
+        if (c.played_alone_at != 0 && c.asked_at - std::min(c.asked_at, c.played_alone_at) < kPlayedAloneUs) {
+            c.forced = true;
+            continue;
+        }
         c.forced = true;
+        c.forced_at = std::max<std::uint64_t>(now_us, 1);
         const auto b = std::find_if(bosses_.begin(), bosses_.end(), [key](const Boss& x) { return x.key == key; });
         if (b != bosses_.end()) due.push_back(*b);
     }
@@ -123,6 +153,7 @@ Verdict Book::Gate(std::string_view request, std::uint64_t now_us) {
     for (const Boss& b : bosses_) {
         const auto scene = CoopBossWatch::SceneOf(b.actor, setting);
         if (!scene) continue;
+        if (PerPlayer(*scene)) return Verdict::pass;
         if (!b.copy) {
             // Ours (or one of ours of that name): the game's own ask. fix-boss-end-hold-0144: it is its owner's ask
             // too (the flag's rise is not always read: rca-twinrova-downed-end-0144 (1) 6), so its copies may play it.
@@ -135,8 +166,7 @@ Verdict Book::Gate(std::string_view request, std::uint64_t now_us) {
         }
         copy_here = true;
         // fix-twinrova-merge-0144 P1: a DEAD copy's MiddleDemo (the sisters' merge) is held kHoldDeadUs too.
-        const std::uint64_t max = scene->key == "Arrest"                                  ? kHoldArrestUs
-                                  : scene->key == "MiddleDemo" && b.dead                    ? kHoldDeadUs
+        const std::uint64_t max = scene->key == "MiddleDemo" && b.dead                    ? kHoldDeadUs
                                   : scene->key == "Appear" || scene->key == "MiddleDemo" ? kHoldMaxUs
                                   : b.dead                                                  ? kHoldDeadUs
                                                                                             : kHoldMaxUs;
@@ -172,7 +202,9 @@ Verdict Book::Gate(std::string_view request, std::uint64_t now_us) {
         }
         return v;
     };
+    const bool start = IsStart(setting);
     if (owner_asked) {
+        if (start) starts_.erase(std::string(setting));
         Waited(setting, Verdict::owner_asked, now_us, true);
         return said(Verdict::owner_asked);
     }
@@ -182,8 +214,21 @@ Verdict Book::Gate(std::string_view request, std::uint64_t now_us) {
     auto [it, fresh] = held_since_.try_emplace(std::string(setting), Held{std::max<std::uint64_t>(now_us, 1)});
     if (!fresh && now_us >= it->second.since && now_us - it->second.since >= hold_max) {
         Waited(setting, Verdict::held_too_long, now_us, false);
+        if (start) {
+            // boss-start-ask: ours plays it alone now; its owner is told once more, so both games have it.
+            bool first = false;
+            for (const Boss& b : bosses_) {
+                if (!b.copy || !CoopBossWatch::SceneOf(b.actor, setting)) continue;
+                const auto c = copies_.find(b.key);
+                if (c == copies_.end() || c->second.played_alone_at != 0) continue;
+                c->second.played_alone_at = std::max<std::uint64_t>(now_us, 1);
+                first = true;
+            }
+            if (first) starts_[std::string(setting)] = Start{std::max<std::uint64_t>(now_us, 1), 0};
+        }
         return said(Verdict::held_too_long);
     }
+    if (start) starts_[std::string(setting)].held_at = std::max<std::uint64_t>(now_us, 1);
     return said(Verdict::hold);
 }
 
@@ -196,6 +241,41 @@ void Book::Waited(std::string_view setting, Verdict v, std::uint64_t now_us, boo
             std::to_string(ms % 1000 / 100) + " s for its owner: " + std::string(VerdictName(v)));
     }
     if (drop) held_since_.erase(it);
+}
+
+std::vector<std::string> Book::AskOwner(std::uint64_t now_us) {
+    std::lock_guard lock(mutex_);
+    std::vector<std::string> out;
+    for (auto& [setting, s] : starts_) {
+        if (s.held_at == 0 || now_us < s.held_at || now_us - s.held_at > kHeldNowUs ||
+            (s.told_at != 0 && now_us - std::min(now_us, s.told_at) < kTellOwnerUs)) {
+            continue;
+        }
+        s.told_at = std::max<std::uint64_t>(now_us, 1);
+        out.push_back(setting);
+    }
+    return out;
+}
+
+std::vector<Boss> Book::Late(std::uint64_t now_us) {
+    std::lock_guard lock(mutex_);
+    std::vector<Boss> late;
+    for (auto& [key, c] : copies_) {
+        if (c.forced_at == 0 || now_us < c.forced_at || now_us - c.forced_at < kForceAfterUs) continue;
+        c.forced_at = 0;
+        if (c.passed_seq == c.seq || c.asked_at == 0 || now_us - std::min(now_us, c.asked_at) >= kOwnerAskUs) continue;
+        const auto b = std::find_if(bosses_.begin(), bosses_.end(), [key](const Boss& x) { return x.key == key; });
+        if (b != bosses_.end() && !b->dead) late.push_back(*b);
+    }
+    return late;
+}
+
+std::optional<std::uint64_t> Book::OursNamed(std::string_view actor) const {
+    std::lock_guard lock(mutex_);
+    for (const Boss& b : bosses_) {
+        if (!b.copy && !b.dead && b.actor == actor) return b.key;
+    }
+    return std::nullopt;
 }
 
 void Book::Allow(std::string_view request, std::uint64_t now_us) {
@@ -219,6 +299,7 @@ void Book::Forget() {
     owned_.clear();
     held_since_.clear();
     allowed_.clear();
+    starts_.clear();
     said_.clear();
     lines_.clear();
 }
