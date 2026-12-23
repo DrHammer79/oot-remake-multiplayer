@@ -192,6 +192,7 @@ bool g_join_saved = false;
 CoopAutoRejoin::JoinDecision g_after_join;   // (what the join does once in, when the race mode is told)
 std::uint32_t g_join_epoch = 0;              // (CoopRaceMode::Epoch at the Join)
 bool g_title_ask_ours = false;               // (the drive to the title now was asked by AfterJoin: DropJoinTrip)
+bool g_title_since = false;                  // (the title was up since this game was last in a session: KeepsGame)
 // design-join-in-game-save-first-0153: the player's own Join with their own file loaded, parked until their game is saved
 // (SaveFirstStep); nothing of the join has started yet.
 struct SaveFirst {
@@ -447,6 +448,12 @@ bool OwnSaveFolder() {
     return !dir.empty() && !coop::host::save::is_coop_dir(dir) && !coop::host::save::is_trial_dir(dir);
 }
 
+// Whether a join with `text` keeps the game being played (CoopAutoRejoin::KeepsGame). `again`: made again after a drop.
+bool KeepsGameNow(bool again, const std::string& text) {
+    return CoopAutoRejoin::KeepsGame(again || g_way_back.Keeps(text), CoopOwnFile::TheHold().Waiting(), g_title_since,
+                                     OwnSaveFolder());
+}
+
 // Row 378b: in race mode this game plays its own save, so no save to load at the title, and no way back to the title
 // for one. The title says it (SaveWait's own saves).
 void AfterJoin(CoopAutoRejoin::AfterJoin what) {
@@ -462,7 +469,8 @@ void AfterJoin(CoopAutoRejoin::AfterJoin what) {
         // (the player's own join with a file loaded: back to the title by itself, where the host's save loads. An
         // auto-rejoin after a drop keeps the game being played: `stay`)
         LOG_INFO(Core, "coop: multiplayer tab: joined in the game: back to the title for the host's save");
-        g_title_ask_ours = !CoopPauseTab::GoingToTitle();   // (one that runs already is its own asker's)
+        // (one that runs already is its own asker's, or an earlier try's of this join)
+        g_title_ask_ours = CoopAutoRejoin::JoinTripOurs(g_title_ask_ours, CoopPauseTab::GoingToTitle());
         CoopPauseTab::ToTitle();
         CoopTitle::LoadHostSaveOnTitle();
         break;
@@ -527,7 +535,7 @@ CoopPauseMenu::Session SessionNow() {
     s.unsaved = g_unsaved.has_value();
     s.save_first = CoopAutoRejoin::BeforeJoined(true, false, CoopSave::OnTitle(), OwnSaveFolder(), false) ==
                    CoopAutoRejoin::BeforeJoin::save_first;
-    s.rejoin_keeps = g_way_back.Keeps(g_menu.rejoin_code());
+    s.rejoin_keeps = KeepsGameNow(false, g_menu.rejoin_code());
     // (design-steam-relay-0144 phase 2: Join a game's Steam friends row; the program and the switch do not change
     // while the game runs)
     // steam-opt-in-0151: the program is looked for once; whether it may run is the player's Use Steam answer, now
@@ -969,6 +977,9 @@ void Follow(const HosCoopStatus& st) {
     f.player_acted = std::exchange(g_player_acted, false);
     if (f.player_left || f.player_acted) CoopLobby::LinkLoop()->reset();   // (their own choice: the full tries again)
     if (CoopTitle::Up()) g_way_back.Forget();   // (the file that was played is left)
+    // (the same for the joins made again by themselves: the planner's, a taken name's)
+    if (st.state == HOS_COOP_CONNECTED && Lobby().connected) g_title_since = false;
+    else if (CoopSave::OnTitle()) g_title_since = true;
     {   // (a refusal counted since the last update: CoopLobby's count only grows, so none is missed)
         static std::uint32_t refusals_seen = 0;
         static std::uint32_t names_taken_seen = 0;
@@ -1398,7 +1409,7 @@ bool Join(const std::string& text_in, bool keeps_game, const std::string& asker)
         LOG_INFO(Core, "coop: steam: a Steam code join asks Use Steam first");
         return false;
     }
-    if (CoopAutoRejoin::BeforeJoined(!g_auto_join, keeps_game || g_way_back.Keeps(text_in), CoopSave::OnTitle(),
+    if (CoopAutoRejoin::BeforeJoined(!g_auto_join, KeepsGameNow(keeps_game, text_in), CoopSave::OnTitle(),
                                      OwnSaveFolder(), g_save_done) == CoopAutoRejoin::BeforeJoin::save_first) {
         ParkJoin(text_in, asker);
         return true;   // (taken: SaveFirstStep joins, or says why not)
@@ -1490,9 +1501,12 @@ bool Join(const std::string& text_in, bool keeps_game, const std::string& asker)
     g_join_text = text;
     g_join_planned = g_auto_join;
     g_join_asker = asker;
-    g_join_keeps = keeps_game || g_way_back.Keeps(text);
+    g_join_keeps = KeepsGameNow(keeps_game, text);
     if (g_join_keeps && !keeps_game) {
         LOG_INFO(Core, "coop: multiplayer tab: join: the game whose link kept dropping: the game being played goes on");
+    } else if (keeps_game && !g_join_keeps) {
+        LOG_INFO(Core, "coop: multiplayer tab: join: made again, and the file being played is the player's own: as a "
+                       "new join (the host's save is loaded from the title)");
     }
     if (!g_join_keeps) CoopOwnFile::TheHold().NewJoin();   // (a file played now is not the session's: until the title)
     g_room_fallback = fallback;

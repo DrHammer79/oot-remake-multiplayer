@@ -101,6 +101,17 @@ constexpr AfterJoin AfterJoined(bool race, bool title_up, bool keeps_game) {
     return keeps_game ? AfterJoin::stay : AfterJoin::to_title;
 }
 
+// Whether a join made again keeps the game being played (fix-race-drop-before-told-0153). `asked`: it is made again
+// after a drop (the planner's tries, a taken name's "(2)", WayBack). That holds only while the file being played is the
+// session's: kept with the player's own file, the join never went to the title, and nothing was shared (or the host's
+// flags came into that file).
+// `own_file`: that file is known to be the player's own (CoopOwnFile::Hold::Waiting: the link dropped before the race
+// mode was told, or on the way to the title). `title_since`: the title was up since the link went, so another file may
+// have been picked; `own_folder`: the game saves into the player's own folder now (as BeforeJoined's).
+constexpr bool KeepsGame(bool asked, bool own_file, bool title_since, bool own_folder) {
+    return asked && !own_file && !(title_since && own_folder);
+}
+
 // What a Join does before anything of it is started (design-join-in-game-save-first-0153): the player's own join of a
 // friend's game while they play their own file ends in a trip to the title (AfterJoin::to_title), so their game is saved
 // first. Before the connect: once connected, the host's flags are applied to the file being played.
@@ -122,6 +133,9 @@ constexpr JoinTrip JoinTripStep(bool ours, bool going, bool joined, bool on_titl
     if (on_title || !going) return JoinTrip::clear;   // (done, or given up: a later drive is not ours)
     return joined ? JoinTrip::keep : JoinTrip::cancel;
 }
+// A join that asks for the drive while one runs: still ours when an earlier try of the same join asked for it, else its
+// own asker's (a Trial's).
+constexpr bool JoinTripOurs(bool ours, bool going) { return ours || !going; }
 
 // The session's race mode is told: by this session, not left from the one before (CoopRaceMode::Epoch at the Join and
 // now, CoopRaceMode::Told).
