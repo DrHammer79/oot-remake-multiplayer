@@ -153,6 +153,13 @@ except the split shots below.
   `Book::Reloaded`) makes every boss a new one, so after a wipe an ask is for her new start. Every ask that is kept, dropped or held has a log line
   with its reason. No other boss has this: theirs is one intro that their room asks (`intro_asks`), and a stage change
   has a row of its own. No message changed. Tests: "gohma-start-2" in the same two files. Not yet seen in a game.
+- **Her shut-in intro is skipped for nobody (gohma-start-2, 2026-12-23):** for the other bosses the end of one player's
+  intro force skips everybody else's. In a lane run that skip hit the game that owned her: still inside the shut-in
+  event she went from the wait on the ceiling to her walk, and her start was asked in no game. That the skip is the
+  cause is read from that order, not proven. Now `Dm_Deku_BossIn` plays to its own end in every game, also for a late
+  arrival and a replay (`Director::Skip` and the skip in `CoopBoss::Sync`, both by `CoopBossWatch::HasOwnStart`: only
+  a boss with an `Appear` entry in `kAskScenes`). The event ends by its own flow, as in solo; nobody waits for another
+  player's. Tests: "gohma-start-2" in `boss_test.cpp` and `boss_scenes_test.cpp`. Not yet seen in a game.
 - **No steering before her fight (fix-boss-idle-handover, 2026-12-22):** with two players in her room the boss aim
   wrote the other player's copy into her target slot 0 while she still waited on the ceiling (`Pre_Battle_Ceiling_*`).
   In the logs her AI then reported a found Link within frames, and in one fight she went from the wait to her battle

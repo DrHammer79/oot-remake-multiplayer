@@ -509,6 +509,16 @@ void Director::Skip(const char* why, std::uint64_t now_us, Actions& out) {
         }
         return;
     }
+    if (playing_->kind == Kind::intro && CoopBossWatch::HasOwnStart(kBossActors[playing_->boss])) {
+        // gohma-start-2: the shut-in intro of a boss that asks her own start after it. In a lane run her owner's game
+        // force skipped it: inside that event she went from the wait to her walk, and her start was asked in no game.
+        // It plays to its own end here; nobody waits for that.
+        if (!std::exchange(playing_->kept_said, true)) {
+            out.log.push_back(std::string(kBosses[playing_->boss].intro) + ": " + why +
+                              ", but the boss's own start of the fight comes after it: not skipped");
+        }
+        return;
+    }
     playing_->skip = true;
     playing_->skip_since = now_us;
     playing_->skip_at = 0;
