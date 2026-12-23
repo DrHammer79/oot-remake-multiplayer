@@ -49,7 +49,7 @@ const PICTURE_SIZE = 320;   // (virtual px: the flat picture's square over the h
 // and the page's rows scroll in what is left (PageView), the selected row kept in view.
 const EDGE = 24;
 const TITLE_BAR = 54;
-const LONG_VALUE = 26;      // (characters: a choice's value longer than this is drawn in the small text, to be read whole)
+const LONG_VALUE = 24;      // (characters: a choice's value longer than this is drawn in the small text, to be read whole)
 const ROOM_LEAST = 320;     // (virtual px: a body never held smaller than this, whatever the screen says)
 
 const s = styles({

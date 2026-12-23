@@ -212,7 +212,7 @@ module owns the selection and the page wins over the window's focus. A Longshot 
 sets the menu theme's box colour (`$surface`, nearly solid) as its ground: the hearts and menus behind it do not show
 through the rows. It gives the window no title: Longshot writes the mod's name there, and a title after it. Choices and
 text fields share one column and On/Off rows a narrower one, so the arrows stand under each other; a choice's value of
-more than 26 characters is drawn in the small text.
+more than 24 characters is drawn in the small text.
 
 **2.2** by v3 patch number:
 

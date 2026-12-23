@@ -2,6 +2,9 @@
 // Auto-rejoin's planner (hookshot/src/coop_auto_rejoin.h): when the last friend's game is joined again by itself.
 #include <doctest/doctest.h>
 
+#include <string>
+#include <vector>
+
 #include "coop_auto_rejoin.h"
 #include "coop_lobby_game.h"
 
@@ -448,4 +451,24 @@ TEST_CASE("auto-rejoin: the host ended the session: no reconnect tries, with rec
         CHECK_FALSE(any);
         CHECK_FALSE(p.Retrying());
     }
+}
+
+TEST_CASE("auto-rejoin: the joined host's name is kept once, when the player list first has it") {
+    struct Row {
+        std::uint8_t number;
+        std::string name;
+        bool self;
+    };
+    using Rows = std::vector<Row>;
+    const Rows both = {{1, "Malon", false}, {2, "Link", true}, {3, "Saria", false}};
+    KeptHost k;
+    CHECK_FALSE(k.Tick(3, false, both));   // (no join)
+    k.Start();
+    CHECK_FALSE(k.Tick(0, false, Rows{}));
+    CHECK_FALSE(k.Tick(3, false, Rows{}));   // (the list is still empty at the join)
+    CHECK_FALSE(k.Tick(1, false, Rows{}));   // (the host changed before its name came: still the first one's)
+    CHECK(k.Tick(1, false, both) == "Saria");   // (the server's host, not player 1)
+    CHECK_FALSE(k.Tick(1, false, both));   // (once: a later host has another address)
+    k.Start();
+    CHECK_FALSE(k.Tick(3, true, both));   // (nobody hosts)
 }
