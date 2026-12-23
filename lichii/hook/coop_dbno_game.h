@@ -189,6 +189,8 @@ bool HoldSeat(std::uint8_t number, std::uint8_t from, bool holding, std::uint64_
 bool GuardedComponent(std::uint64_t component);
 // LifeStep for a component that is not our Link's: the seat's own guard (any other: the game's sum).
 std::int32_t SeatLifeStep(std::uint64_t component, std::int32_t life, std::int32_t sum);
+// Any thread: where the seats in a run that are up stand (feet), as their last frame read them. None: no run, no seat.
+std::vector<Vec3> SeatsUp();
 // The action verb wrap (any game thread): the seat (1 to 3) whose Link's BSA is `bsa`; 0 for any other.
 int SeatOfBsa(std::uint64_t bsa);
 // The action verb wrap: seat `seat`'s Player asked PreDie (a life the guard did not hold: a script, the guard off).
