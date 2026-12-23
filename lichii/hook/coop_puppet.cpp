@@ -97,6 +97,7 @@ std::atomic<std::uint32_t> g_our_carrier_wait{0};             // interactions-sm
 std::atomic<std::uint32_t> g_third_lifted{0};
 std::atomic<std::uint8_t> g_our_carrier{0};  // lift-anim-0131: SetOurCarrier
 std::atomic<std::uint8_t> g_our_carry{0};    // row 419: SetOurCarry (CoopPuppet::OurCarry)
+std::atomic<std::uint64_t> g_lift_hold{0};  // warp-held-softlock: LiftHoldRead, steps * 2 + holds
 std::atomic<bool> g_our_lifter_holds{false};  // row 419: OurLinkLifterHeld (the carrier copy's Lifter holds our Link)
 std::array<std::atomic<float>, 3> g_our_throw_velocity{};  // carry-fable S3: SetOurThrowVelocity
 std::array<std::atomic<float>, 3> g_our_throw_from{};      // interactions-smooth P5: SetOurThrowFrom
@@ -926,6 +927,30 @@ std::string Director::NativeOffWords(const Slot& slot, Guest& guest, std::uint32
     return out + ", the held actor " + Hex(held) + ": " + words(held, held_state, have);
 }
 
+bool Director::PlayerLiftHolds(Guest& guest) const {
+    if (slots_.empty() || input_.main_base == 0) return false;
+    const std::uint64_t link = CoopPose::FindPlayer(guest, input_.main_base);
+    if (link == 0) return false;  // a load
+    const auto lifter_holds = [&guest](std::uint64_t holder, std::uint64_t what) {
+        std::uint64_t table = 0, lifter = 0;
+        CoopLiftPlayer::GameHeld g;
+        std::uint32_t id = CoopLiftPlayer::held::kNoId;
+        return ReadValue(guest, holder + CoopBossNative::addr::kActorComponents, table) && table != 0 &&
+               ReadValue(guest, table + CoopLiftPlayer::held::kComponentLifter, lifter) && lifter != 0 &&
+               ReadValue(guest, lifter + CoopLiftPlayer::held::kLifterState, g.state) &&
+               ReadValue(guest, lifter + CoopLiftPlayer::held::kLifterHeldId, g.id) &&
+               ReadValue(guest, what + CoopLiftPlayer::held::kActorId, id) &&
+               CoopLiftPlayer::HeldOf(g, id) == CoopLiftPlayer::HeldBy::this_copy;
+    };
+    for (const Slot& s : slots_) {
+        if (s.phase != Phase::live || s.actor == 0) continue;
+        if (s.third_carried == CoopLiftPlayer::third_hold::kSelf || s.seat_ride.Bound()) return true;
+        if (s.native && lifter_holds(s.actor, link)) return true;
+        if (CoopLiftPlayer::LiftKeyed(s.number, s.native, s.actor_name) && lifter_holds(link, s.actor)) return true;
+    }
+    return false;
+}
+
 void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
     ++frames_;
     CoopFreezeWatch::The().Frame(now_ms);  // fix-native-adopt-freeze-0144: the main thread ran co-op's frame
@@ -951,6 +976,9 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
             }
             Say(line);
         }
+    }
+    if (this == g_main_director.load(std::memory_order_relaxed)) {  // warp-held-softlock
+        g_lift_hold.store(frames_ * 2 + (PlayerLiftHolds(guest) ? 1 : 0), std::memory_order_release);
     }
     calls_ = 0;
     own_asked_ = false;
@@ -11724,6 +11752,11 @@ std::uint32_t HorseSeated() {
 bool GrabCopyRidesHost(std::uint64_t actor) {
     return actor != 0 && std::any_of(g_grab_bound_host.begin(), g_grab_bound_host.end(),
                                      [actor](const auto& h) { return h.load(std::memory_order_relaxed) == actor; });
+}
+
+LiftHold LiftHoldRead() {
+    const std::uint64_t v = g_lift_hold.load(std::memory_order_acquire);
+    return {(v & 1) != 0, v >> 1};
 }
 
 bool OurLinkLifterHeld() {
