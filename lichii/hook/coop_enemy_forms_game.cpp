@@ -1601,7 +1601,7 @@ private:
             Say("form died: Link down (life already 0)");
             return;
         }
-        if (CoopObjects::OurLinkActor()) {
+        if (CoopObjects::OurLinkTakesHits()) {
             CoopObjects::HurtOurLink(hearts, link_at_, link_at_);
             Say("form died: Link down (life " + std::to_string(hearts) + " -> 0, by the game's hit: HurtOurLink)");
         } else {
