@@ -927,6 +927,27 @@ TEST_CASE("boss: with no shut-in flag a short event near the room is not the int
     CHECK(a.phase() == Sync::Phase::fight);
 }
 
+TEST_CASE("boss: shut in with no event running is not told as an intro (fix-gohma-guest-pulled-0152)") {
+    // The host's fights were forgotten in the middle of Gohma's: in the room, the door's flag still set, no event.
+    Sync a;
+    std::uint64_t t = 1 * kS;
+    for (int i = 0; i < 60; ++i, t += kS / 4) {
+        CHECK(a.Tick(DekuAt(Deku().arrive, false, true, 1), t).intro_here == nullptr);
+    }
+    CHECK(a.phase() == Sync::Phase::fight);
+}
+
+TEST_CASE("boss: an intro that begins after the door's flag is told when it begins, once") {
+    Sync a;
+    a.Tick(DekuAt(Deku().arrive, false, true, 1), 1 * kS);
+    CHECK(a.Tick(DekuAt(Deku().arrive, false, true, 1), 2 * kS).intro_here == nullptr);
+    int told = 0;
+    for (std::uint64_t t = 3 * kS; t < 20 * kS; t += kS / 4) {
+        told += a.Tick(DekuAt(Deku().arrive, true, true, 1), t).intro_here == &Deku() ? 1 : 0;
+    }
+    CHECK(told == 1);
+}
+
 TEST_CASE("boss: shut in while the intro runs says intro_start, then intro_end at its end") {
     Sync a;
     a.Tick(DekuAt(Deku().arrive, false, false, 1), 1 * kS);
