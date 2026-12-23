@@ -517,6 +517,25 @@ class Masking(unittest.TestCase):
             self.assertIn("brain verb is 113,", tail[0])   # (the newest 60 brain lines: 113..169 and the three Guay ones)
             self.assertFalse(any("brain verb is 112," in t for t in tail))
 
+    def test_crash_context_keeps_the_boss_aim_lines(self):
+        # fix-crash-gohma-fight-update-0152: whom a boss was set at before the crash, its refills, a target that was gone
+        gohma = "[hos sead::MainThread] coop: boss aim: "
+        aim = [gohma + "Enemy_DungeonBoss_Gohma goes at P1 (nearest, 4.0 m)",
+               gohma + "Enemy_DungeonBoss_Gohma lost its target: slot 0 holds no actor for 3000 ms (kind 0)",
+               gohma + "Enemy_DungeonBoss_Gohma refill: slot 0 holds no actor (kind 0): our Link put back",
+               gohma + "refill: link bound, now put in slot 0",
+               gohma + "P1's copy is gone (its record names it no more): no boss is set at it"]
+        other = gohma + "Enemy_DungeonBoss_Gohma slot 0 = ours"
+        lines = aim + [other] + ["[hos host] coop: menu: step %d end" % i for i in range(1, 41)] + [
+            "[hos host] CRASH: exception 0xc0000005 (read 0x1f) at longshot.exe+0x1a2b3c"]
+        with tempfile.TemporaryDirectory() as d:
+            log = Path(d) / "longshot_log.txt"
+            log.write_text("\n".join(["[hos host] run_id: %032d" % 9] + lines) + "\n", encoding="utf-8")
+            tail = []
+            pr.read_run(str(log), pr.Mask(), USER, PC, [], None, tail)
+            self.assertEqual(tail[:5], aim)
+            self.assertEqual(len(tail), 35)
+
     def test_crash_context_keeps_the_switched_exefs_lines(self):
         # fix-crash-record-fatal-text-0144: the start's switched ExeFS patch lines go with a crashed run's lines, first
         lines = (["[hos host] mods: OoT Character Select: its ExeFS patches are on at this start (built in behind a switch)",
@@ -662,6 +681,31 @@ class Masking(unittest.TestCase):
     def test_fingerprint(self):
         self.assertEqual(pr.fingerprint("[a] coop: x <lan-1> 5 tries"), pr.fingerprint("[b] coop: x <lan-2> 7 tries"))
         self.assertNotEqual(pr.fingerprint("coop: x"), pr.fingerprint("coop: y"))
+
+    def test_fingerprint_takeover_stuck(self):
+        # design-boss-takeover-stuck-0153 P0: the line's "; plan ..." is no kind of its own (nor a new one: 0.15.1's line)
+        head = ("coop: bosses: Enemy_DungeonBoss_Volvagia: take-over stuck: restarted ('DownDamage' 180 frames in one "
+                "place with no hit, 3 s after it was made ours")
+        tail = "): its AI chooses again from its root (1 of 2)"
+        old = pr.fingerprint(head + tail)
+        for proof in ("; plan hit, 0 late, handed in same, held from 0 s, brain ? owner 4, attacking ?",
+                      "; plan rechoose, 0 late, handed in 'Fly_Loop', held from 2 s, brain 7 owner 4, attacking 1"):
+            self.assertEqual(pr.fingerprint(head + proof + tail), old)
+            self.assertFalse(pr.has_address(head + proof + tail))
+        self.assertNotEqual(pr.fingerprint(head.replace("DownDamage", "Wait") + tail), old)
+
+    def test_takeover_stuck_is_one_problem(self):
+        head = ("[hos Presentation Thread] coop: bosses: Enemy_DungeonBoss_Volvagia: take-over stuck: restarted "
+                "('DownDamage' 180 frames in one place with no hit, 3 s after it was made ours")
+        tail = "): its AI chooses again from its root (1 of 2)"
+        proofs = ("; plan hit, 0 late, handed in same, held from 0 s, brain ? owner 4, attacking ?",
+                  "; plan rechoose, 0 late, handed in 'Fly_Loop', held from 2 s, brain 7 owner 4, attacking 1")
+        with tempfile.TemporaryDirectory() as d:
+            log = Path(d) / "longshot.log"
+            log.write_text("\n".join(head + p + tail for p in proofs) + "\n", encoding="utf-8")
+            events = list(pr.read_run(str(log), pr.Mask(), USER, PC, [])[1].values())
+        self.assertEqual([(e["count"], e["kind"]) for e in events], [(2, "problem")])
+        self.assertIn(proofs[0], events[0]["line"])
 
 
 class UpdateLines(unittest.TestCase):
@@ -2305,6 +2349,22 @@ class CctWriterLine(unittest.TestCase):
         # (the routine rule is for the gate being on only: the two gate-off variants are not its business)
         self.assertIsNone(pr.PROBLEM_ROUTINE.search(said + "wrapped, off by LICHII_COOP_CCT_GATE: its own asks run"))
         self.assertIsNone(pr.PROBLEM_ROUTINE.search(said + "not wrapped in this hookshot.exe: its own asks run (put back each frame)"))
+
+
+class CutsceneTheirsLine(unittest.TestCase):
+    def test_held_start_is_routine_near_misses_count(self):
+        said = "[hos host] coop: cutscene: our game started the story cutscene spot00_demo01"
+        self.assertFalse(pr.is_problem(said + ", which player 2 started here earlier (held for us): theirs, not sent"))
+        self.assertTrue(pr.is_problem(said + ", which player 2 started here earlier (held for us): could not be sent"))
+        self.assertTrue(pr.is_problem(said + ", which player 2 started here earlier: theirs, not sent"))
+
+
+class SteamLobbyRefusedLine(unittest.TestCase):
+    def test_refused_lobby_is_context_other_steam_failures_count(self):
+        why = "Steam did not let this game into that lobby (a wrong code, the host left, or not friends)"
+        for said in ("[hos host] coop: host: Steam: ", "[hos sead::MainThread] coop: multiplayer tab: Steam: "):
+            self.assertEqual(pr.line_kind(said + why), "context")
+            self.assertEqual(pr.line_kind(said + "Steam could not make a lobby"), "problem")
 
 
 if __name__ == "__main__":

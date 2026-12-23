@@ -142,7 +142,11 @@ PROBLEM_CONTEXT = re.compile(
     # filter-36 (0144): the designed stop of a teleport after 'connection lost; reconnecting' (that line is context too)
     r"coop: teleport: stopped: the connection was lost\s*$|"
     # filter-37 (0144): the designed keep of a dungeon event start after 'connection lost; reconnecting' (that line is context too)
-    r"coop: dungeon: our game started the event \S+: not sent \(reconnecting\): kept until we are back\s*$|coop: dungeon: our event \S+ begun while not connected: not sent \(its event is over\)\s*$")
+    r"coop: dungeon: our game started the event \S+: not sent \(reconnecting\): kept until we are back\s*$|coop: dungeon: our event \S+ begun while not connected: not sent \(its event is over\)\s*$|"
+    # quiet-cutscene-theirs-0152: the designed keep of a cutscene another player started here first (row 176)
+    r"coop: cutscene: our game started the story cutscene \S+, which player \d+ started here earlier \(held for us\): theirs, not sent\s*$|"
+    # tooling-problem-filter-steam-lobby-0152 (row 2224): a refused Steam lobby join is shown to the player
+    r"coop: (?:host|multiplayer tab): Steam: Steam did not let this game into that lobby \(a wrong code, the host left, or not friends\)\s*$")
 PROBLEM_PAIR = re.compile(r"coop: puppet: P\d+: request 0x\w+ in handle slot 0x\w+ timed out before it gave an actor")
 PROBLEM_PAIR_NEEDS = "its create timed out"
 # CENSUS lines (flag census, design-flag-census-0142): the flags the game wrote that no list of ours has. Never a problem
@@ -168,9 +172,11 @@ CRASH_TAIL_LINES = 30
 CRASH_TAIL_RUNS = 3
 # (tooling-crash-record-boss-brains-0144, row 1313: every boss brain line of the run before the crash goes with them, the
 # newest CRASH_BRAIN_LINES, in the log's order: the 523 discriminator "a copy's brain verb is N, the owner's M", "its own
-# AI started again (brain 0)", "put back ... refused", "held from the owner's first state", "ours held ... (brain N")
+# AI started again (brain 0)", "put back ... refused", "held from the owner's first state", "ours held ... (brain N";
+# fix-crash-gohma-fight-update-0152: and whom a boss was set at, its refills and a target that was gone ("boss aim: ...")
 CRASH_BRAIN_LINES = 60
-CRASH_BRAIN = re.compile(r"coop: bosses: .*(?:brain verb|\(brain \d|started again|put back|owner's first state)")
+CRASH_BRAIN = re.compile(r"coop: bosses: .*(?:brain verb|\(brain \d|started again|put back|owner's first state)"
+                         r"|coop: boss aim: .*(?: refill|refill: | is gone| goes at |lost its target)")
 # fix-crash-record-fatal-text-0144 (rca-crash-hos-fatal-ai-0144): Longshot's own start lines of the mods' switched ExeFS
 # patches ('mods: <mod>: its ExeFS patches are on/off at this start (built in behind a switch)', then 'mods: ExeFS patches:
 # N of M switched mods on; ...') go with them too: which code mods were on in the run that crashed. The run's first
@@ -366,6 +372,8 @@ def fingerprint(masked, exact=False):
     # two census lines naming other flags would share one print and the report would keep only the first.
     s = re.sub(r"^\[[^\]]*\]\s*", "", masked)
     if not exact:
+        # design-boss-takeover-stuck-0153 P0: a stuck take-over's own state ("; plan ...") is no kind of its own
+        s = re.sub(r"(take-over stuck: restarted \([^)]*?); plan [^)]*\)", r"\1)", s)
         s = re.sub(r"<([a-z]+)-\d+>", r"<\1>", s)
         s = re.sub(r"0x[0-9a-fA-F]+|\b[0-9a-f]{8,}\b", "#", s)
         s = re.sub(r"\d+(\.\d+)?", "#", s)
@@ -575,7 +583,7 @@ def read_run(path, mask, user, pc, known, names=None, crash_tail=None):
                     mem_tail.append((n, line))
                 elif "coop:" in line:
                     coop_tail.append((n, line))
-                    if "coop: bosses: " in line and CRASH_BRAIN.search(line):
+                    if "coop: boss" in line and CRASH_BRAIN.search(line):
                         brain_tail.append((n, line))
             if not module and "coop: build " in line:
                 mm = PROBLEM_MODULE.search(line)

@@ -59,6 +59,8 @@ add_executable(coop_tests
   net/pc_id_test.cpp
   net/small_path_test.cpp
   net/lag_path_test.cpp
+  net/order_loopback_test.cpp
+  net/clock_watch_test.cpp
   net/encrypt_loopback_test.cpp
   net/steam_ways_loopback_test.cpp
   net/late_round_test.cpp
@@ -92,6 +94,7 @@ add_executable(coop_tests
   host/map_drop_log_test.cpp
   host/notify_test.cpp
   host/one_way_keeper_test.cpp
+  host/progress_drops_test.cpp
   host/save_transfer_test.cpp
   host/own_values_test.cpp
   host/session_test.cpp
@@ -136,6 +139,7 @@ add_executable(coop_tests
   lichii/native_input_test.cpp
   lichii/native_keep_test.cpp
   lichii/show_delay_test.cpp
+  lichii/smooth_stats_test.cpp
   lichii/npc_anim_test.cpp
   lichii/spawn_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_spawn.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_shot_reflect.cpp
   lichii/ride_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_ride.cpp
@@ -216,6 +220,7 @@ add_executable(coop_tests
   lichii/form_copies_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_form_copies.cpp
   lichii/mirror_bodies_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_mirror_bodies.cpp
   lichii/form_grab_test.cpp
+  lichii/spectate_view_test.cpp
   lichii/form_camera_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_form_camera.cpp
   lichii/form_drive_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_form_drive.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_boss_shots.cpp
@@ -238,6 +243,8 @@ add_executable(coop_tests
   lichii/teleport_test.cpp
   lichii/heroes_villains_test.cpp
   lichii/hv_possess_test.cpp
+  lichii/hv_malice_test.cpp
+  lichii/hv_raise_test.cpp
   lichii/emote_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_emote.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_emote_body.cpp
   lichii/hallway_test.cpp
   lichii/pivot_test.cpp
@@ -685,6 +692,20 @@ foreach(area IN ITEMS protocol host hook)
 endforeach()
 set_property(TARGET coop_tests PROPERTY SOURCES "${coop_tests_main}" ${coop_tests_hookshot_files})
 target_link_libraries(coop_tests PRIVATE coop_tests_code)
+
+# ENet with a clock a test can hold (net/enet_clock.hpp), for coop_protocol_tests only: the three ENet files that read
+# the time, compiled to read the test's function. As objects of the program they come before the enet library, whose
+# own copies of them are then not linked; everything else of ENet stays the library's.
+add_library(coop_enet_test_clock OBJECT
+  "${enet_SOURCE_DIR}/host.c" "${enet_SOURCE_DIR}/peer.c" "${enet_SOURCE_DIR}/protocol.c")
+target_include_directories(coop_enet_test_clock SYSTEM PRIVATE "${enet_SOURCE_DIR}/include")
+target_compile_definitions(coop_enet_test_clock PRIVATE enet_time_get=coop_test_enet_time_get)
+target_compile_options(coop_enet_test_clock PRIVATE $<IF:$<BOOL:${MSVC}>,/w,-w>)
+if(COOP_SANITIZE)
+  target_compile_options(coop_enet_test_clock PRIVATE -fno-sanitize=null,shift-base)   # (as cmake/enet.cmake)
+endif()
+target_sources(coop_protocol_tests PRIVATE $<TARGET_OBJECTS:coop_enet_test_clock>
+  "${CMAKE_CURRENT_SOURCE_DIR}/net/enet_clock.cpp")
 
 # Trial of Courage's trips (trial-saves-trips-0144): coop_save.cpp and coop_rogue_module.cpp with a fake game. A program
 # of its own: it compiles both files in, with stand-ins for the emulator's log and for the game's side they call.

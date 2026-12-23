@@ -42,7 +42,7 @@ protocol P`; `module version not in the log` when a log has none), then one line
 with every boss brain line before them (the newest 60), not counted):` gives, as `Session N:`, the last 30 `coop:` lines written
 before the first `CRASH:` line, in their order, so the report says what led up to it (scene loads, menus, events), and with them
 every `coop: bosses:` brain line of that run before it (a copy's brain verb against its owner's, its own AI started again, a
-put-back refused, a copy held from its owner's first state, ours held in a brain verb; the newest 60), each once, in the log's
+put-back refused, a copy held from its owner's first state, ours held in a brain verb; and the `coop: boss aim:` lines of whom a boss was set at, its refills and a target that was gone; the newest 60), each once, in the log's
 order (row 1313: the crash record's own `coop_note:` lines name every boss entry's brain verb at the crash). They are masked as every line is (a line that still holds an
 address is replaced by a note), cut at 300 characters, not counted as problems, and given for the newest 3 crashed sessions.
 A crash seen before makes no report by itself; when its new crash record is sent, the same lines go in that zip's
@@ -173,6 +173,22 @@ others came.
 
 A line or more with `queued` and `skipped` growing means our upload does not keep up; a big `late` with a small round
 trip points at the other player's path to the server.
+
+Beside it goes one `coop: smooth:` line for the same time (`lichii/hook/coop_smooth_stats.h`), how evenly the others moved:
+
+    coop: smooth: 30 s: clock moved 3 (max 41 ms, held 52 ms); copies draws 5400: run-on 4.1 %, starved 1.2 %,
+    blends 0 (max 0.00 m), jumps 6 (max 0.72 m); first sample after seen 9 avg 250 max 380 ms (over 10 s 0);
+    platforms writes 1, glided 24 frames (max drift 0.140 s)
+
+- **clock**: how often and how far our estimate of the server's clock moved, and how long it was held still after a
+  drop. Everything remote is shown by that clock, so a big move or hold is seen as one hitch of everything.
+- **copies**: enemy and object places drawn. **run-on**: past the newest sample. **starved**: the same while it moves.
+  **jumps**: a step longer than its own speed allows. **blends**: jumps of the owner's place taken up
+  smoothly instead.
+- **first sample after seen**: from our game seeing a shared object to its owner's first sample of it (not
+  counted for one that was ours before).
+- **platforms**: writes in one go to follow the shared clock (the platform steps), frames one was nudged toward it
+  instead (it glides), and the largest drift either was fixing.
 
 `tools/net_hop.py P1=a.log P2=b.log ...` reads these lines from the logs of one session's players: per pair, the
 server path one way as (both round trips) / 2, the median over the lines after the first, upload backlog lines left out.
@@ -336,6 +352,8 @@ Filter-38 (0144) makes the Mods start list line routine when only the mod's own 
 Filter-37 (0144) makes the two designed dungeon-event lines after a lost connection context: `coop: dungeon: our game started the event <name>: not sent (reconnecting): kept until we are back` and `coop: dungeon: our event <name> begun while not connected: not sent (its event is over)` (they only follow `connection lost; reconnecting`, already context). The other drop reasons (`older than 20 s`, `we left its scene`), `not sent (joining: ...)`, refusals and every other `dungeon:` line stay problems. The `cutscene:` twin has different text and is unchanged.
 
 Filter-42 (0151) quiets five designed notes that kit v0.15.0 still counted (routine, both filters): the `copy ctx: feel (totals): ...` counter line, `awake: held now N (cap N), holds N, cap skips 0, refused skip asks ...` (a non-zero `cap skips` stays a problem), a copy's refused feel ask `copy ctx: feel: ... (refused: skipped with its own nothing answer)`, `objects: ...: its own play '...' was refused in the frame it became ours: played now`, and `world: ... moved here with no Link of ours at it: not a push of ours, not sent`. `host: spawn guard: refused player ...` stays a problem (a real signal).
+
+Row 2224 (0152): a refused Steam lobby join, `Steam: Steam did not let this game into that lobby (a wrong code, the host left, or not friends)` from the host or the multiplayer tab, is context (shown to the player, like the other join refusals). Other `Steam: ...` failures stay problems.
 
 Filter-43 (0152) quiets routine lines of v0.15.1 reports: the setup page's `hv preflight: <player> <check> fail`; `copy ctx: ... (seen, not refused)`; a carried puppet's `AS variables (row 307) are not written while carried`; the `boss aim guess:`, `objects: look guess:` and `enemy form: form shot|water|wall|root guess:` notes; `navi: ... is not out / not on the actor list ... (not sent)`, `drops: asked for the drops of ... (not sent)` and `objects: rolled ... (not sent)` (each is sent again once the game is back in the room); an ocarina `note, not sent (our command is not playing the Ocarina)`; `boss copy anim` lines with `gave up 0, own asks refused 0`; and `boss aim: ... not steered (N4 failed: ...)`. The `net: ways:` lines are way lines, listed under `Ways to the host` and never counted. Refused writes, non-zero counts and a lost Steam way stay problems. A code mod's own `coop: mod <name>: label_set refused: ... (said once)` is quiet too (a note for the mod's author); its other refusals (for example of data_set) stay problems.
 
