@@ -68,9 +68,9 @@ import time
 
 if __package__ in (None, ""):
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-    from puppet_pack import ainb, autogen_flags, byml, charsel_names, msbt, nup, party_hud, pause_menu, rstb, sarc, size_guard, snail_layout, tag_table, title_menu, tunic, tunic_extra, ui_pack, zs  # noqa: E402
+    from puppet_pack import ainb, autogen_flags, byml, charsel_names, dumpcheck, msbt, nup, party_hud, pause_menu, rstb, sarc, size_guard, snail_layout, tag_table, title_menu, tunic, tunic_extra, ui_pack, zs  # noqa: E402
 else:
-    from . import ainb, autogen_flags, byml, charsel_names, msbt, nup, party_hud, pause_menu, rstb, sarc, size_guard, snail_layout, tag_table, title_menu, tunic, tunic_extra, ui_pack, zs
+    from . import ainb, autogen_flags, byml, charsel_names, dumpcheck, msbt, nup, party_hud, pause_menu, rstb, sarc, size_guard, snail_layout, tag_table, title_menu, tunic, tunic_extra, ui_pack, zs
 
 LIST_FILE = "coop-mods.list"
 KEEP_DIR = "_coop-size-table"
@@ -5106,16 +5106,27 @@ GAME_FILES = ("Pack/ZsDic.pack.zs", "RSDB/*", "GameData/*", "System/Resource/*",
 GAME_TREES = ("Banc",)
 
 
-def profile_game(profile_dir):
-    """profile.json's top-level "game" (Longshot 4: the player's .nup; the module's CoopProfileMods game file), or ''."""
+NO_GAME_FILES = "merged without the game's own files"
+
+
+def _why(e):
+    """An error's words without the path it names (the lines go into problem reports)."""
+    return f"{type(e).__name__}: {getattr(e, 'strerror', None) or e}"
+
+
+def profile_game(profile_dir, say=lambda line: None):
+    """profile.json's top-level "game" (Longshot 4: the player's .nup, or the folder with romfs and exefs an earlier kit's
+    game is built from; the module's CoopProfileMods game file), or '' (one line said: why)."""
     try:
         with open(os.path.join(profile_dir, PROFILE_LIST), "rb") as f:
             text = f.read().decode("utf-8")
         top = json.loads(text[1:] if text.startswith("\ufeff") else text)
-    except (OSError, UnicodeDecodeError, ValueError):
+    except (OSError, UnicodeDecodeError, ValueError) as e:
+        say(f"Game files: not read: the profile's {PROFILE_LIST} could not be read ({_why(e)}): {NO_GAME_FILES}.")
         return ""
     game = top.get("game") if isinstance(top, dict) else None
     if not isinstance(game, str) or not game:
+        say(f"Game files: not read: the profile's {PROFILE_LIST} names no game: {NO_GAME_FILES}.")
         return ""
     # (fix-start-merge-essentials-0142: a relative "game" is the profile folder's, as the builder and both kits read it:
     # longshot-install.ps1 Get-SquadalaProfileGame, longshot-install.sh)
@@ -5187,7 +5198,9 @@ def _game_files_left(base, key):
 
 
 def game_romfs(game, home, say=print, wait=None):
-    """The game's RomFS folder for the merge: `game` itself when it is a folder; for a .nup, the files the merge reads
+    """The game's RomFS folder for the merge: for a folder, the RomFS in it (dumpcheck.resolve: `game` itself, or the
+    `romfs` of a dump folder with romfs and exefs, which Longshot 4 builds from too: longshot-install.ps1
+    New-SquadalaV3GameDump; fix-merge-game-files-unread-0152); for a .nup, the files the merge reads
     taken out once under `home`/coop-game-files/<key>/romfs and kept while the .nup is the same (its stamp names it);
     '' (one line said) when it cannot be read: the merge then runs as without --romfs.
     fix-start-merge-essentials-0142 (rows 715/718, local co-op on a slow PC): one start of the home takes them out at a
@@ -5198,11 +5211,21 @@ def game_romfs(game, home, say=print, wait=None):
     rather than merge without them (review round 1: '' deleted the one-time list and left Player_Child unmerged)."""
     if not game:
         return ""
+    name = os.path.basename(os.path.normpath(game))
     if os.path.isdir(game):
-        return game
+        romfs = dumpcheck.resolve(game)
+        if os.path.isfile(os.path.join(romfs, "Pack", "ZsDic.pack.zs")):
+            return romfs
+        say(f"Game files: not read: the game folder {name} has no romfs/Pack/ZsDic.pack.zs (the files it was made from "
+            f"were moved or deleted?): {NO_GAME_FILES}.")
+        return ""
+    if not os.path.exists(game):
+        say(f"Game files: not read: {name} is not where the profile names it (moved, renamed, or its drive is not "
+            f"there): {NO_GAME_FILES}.")
+        return ""
     try:
         if not nup.is_nup(game):
-            say(f"Game files: {game} is not a .nup or a RomFS folder: merged without the game's own files.")
+            say(f"Game files: not read: {name} is not a .nup or a RomFS folder: {NO_GAME_FILES}.")
             return ""
         st = os.stat(game)
         key_line = f"{GAME_FILES_HEAD}\t{os.path.normcase(os.path.abspath(game))}\t{st.st_size}\t{st.st_mtime_ns}"
@@ -5314,7 +5337,7 @@ def game_romfs(game, home, say=print, wait=None):
                 lock.close()
         return os.path.join(out, "romfs")
     except (OSError, ValueError, KeyError, struct.error, ImportError, nup.NupError) as e:
-        say(f"Game files: not read from {game} ({type(e).__name__}: {e}): merged without the game's own files.")
+        say(f"Game files: not read from {name} ({_why(e)}): {NO_GAME_FILES}.")
         return ""
 
 
@@ -5358,7 +5381,7 @@ def _main(a):
         undo(a.mods)
         return 0
     # (fix-native-tabs-cs: a .nup, given or the profile's game, read as the game's RomFS; a folder given stays as it is)
-    game = a.romfs or (profile_game(_profile["dir"]) if _profile["dir"] is not None else "")
+    game = a.romfs or (profile_game(_profile["dir"], print) if _profile["dir"] is not None else "")
     packed = ""   # (the .nup a.romfs was taken out of: loose_shorts measures the game's models in it)
     if game and (not a.romfs or os.path.isfile(game)):
         packed = game if os.path.isfile(game) else ""
