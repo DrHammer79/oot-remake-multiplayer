@@ -441,6 +441,7 @@ HvResult HeroesVillains::away(std::uint8_t player, std::uint64_t now_us) {
   release(player, PossessReason::none, 0, now_us, r);
   Player& p = it->second;
   add_malice(p, 0, now_us);  // the time up to the drop
+  settle(p, now_us);
   p.dropped_at = now_us;
   if (p.dropped_as) {  // (dropped again before its game told its state: still the first drop's)
     p.dbno = *p.dropped_as;

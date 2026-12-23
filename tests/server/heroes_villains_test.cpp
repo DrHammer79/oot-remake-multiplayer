@@ -449,6 +449,17 @@ TEST_CASE("heroes villains: a Hero who leaves and rejoins keeps the respawns use
     hv.dbno(2, DbnoState::spectating, 60 * kS);
     CHECK(hv.left(2) == 0);
   }
+  SUBCASE("dropped while downed with none left, up with a new game, dropped again much later: not lost") {
+    for (const std::uint8_t n : {1, 1, 2, 2}) spend(n);
+    REQUIRE(hv.left(2) == 0);
+    hv.dbno(2, DbnoState::downed, 0);
+    hv.away(2, 1 * kS);
+    hv.back(2, 10 * kS, {"khero"});
+    hv.dbno(1, DbnoState::spectating, 20 * kS);
+    REQUIRE(hv.phase() == RoundPhase::running);
+    hv.away(2, 60 * kS);
+    CHECK(hv.phase() == RoundPhase::running);
+  }
   SUBCASE("a new round, a changed setting or a new match: full") {
     spend(2);
     hv.leave(2, 10, {"khero"});
