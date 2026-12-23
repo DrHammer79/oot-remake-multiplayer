@@ -1185,6 +1185,11 @@ TEST_CASE("quests: the store passes on what the ones under it know and refuse (r
 }
 
 TEST_CASE("quests: the Lost Dog's line says what is missing (fix-seed-lost-dog-ready-0153)") {
+    // Said in the scene the game names, which has the age in it (coop_teleport.h: "Market" is no scene).
+    CHECK(CoopQuests::InLostDogScene("Market_Child"));
+    CHECK_FALSE(CoopQuests::InLostDogScene("Market_Adult"));
+    CHECK_FALSE(CoopQuests::InLostDogScene("Market"));
+    CHECK_FALSE(CoopQuests::InLostDogScene(std::nullopt));
     CHECK(proto::flag_hash("SubEvent_FindRichard") == CoopQuests::kLostDogLive);
     CHECK(CoopQuests::SeedQuests().size() == 3);
     CHECK(CoopQuests::IsSeedQuest(CoopQuests::kLostDog));
