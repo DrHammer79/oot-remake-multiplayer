@@ -300,6 +300,7 @@ bool BossLaterIsBoss(const std::vector<Seen>& walk, std::span<const std::string_
 }
 
 bool BossGone(const std::vector<Seen>& walk, std::span<const std::string_view> bodies, const BossLives& last) {
+    if (bodies.empty()) return false;  // (Queen Gohma: placed, no body appears; AppearBodies is empty)
     for (const Seen& s : walk) {
         if (std::find(bodies.begin(), bodies.end(), s.name) != bodies.end()) return false;
     }

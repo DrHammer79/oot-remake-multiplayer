@@ -12,6 +12,7 @@
 
 #include "coop_boss_beaten.h"
 #include "coop_boss_scenes.h"
+#include "coop_objects_sync.h"
 
 namespace proto = coop::protocol;
 using CoopBossScenes::Actions;
@@ -2228,6 +2229,19 @@ TEST_CASE("played-ask-drops: a boss ask our save has played already is asked for
         fused.Reset();
         fused.Receive(merge);
         CHECK_FALSE(fused.Tick(l, {}, 1'000'000).play_own);
+    }
+    SUBCASE("Queen Gohma is placed, no body of hers appears: her played intro is asked too") {
+        Local l = At(kInRoom, 2);
+        l.played_names = beaten;
+        l.boss_gone = CoopObjects::BossGone({}, CoopBoss::AppearBodies(CoopBoss::Rooms()[0]), {});  // as the game reads it
+        Director d;
+        d.Tick(l, {}, 900'000);  // none seen yet
+        l.boss_ours = false;
+        d.Tick(l, {}, 950'000);
+        d.Receive(Scene(1, kGohma, proto::BossSceneKind::intro_start, kInRoom));
+        const Actions out = d.Tick(l, {}, 1'000'000);
+        CHECK(out.play == std::optional<std::string>("Dm_Deku_BossIn"));
+        CHECK(out.play_own);
     }
     SUBCASE("no boss in our game: dropped as before") {
         proto::BossScene gohma = Scene(1, kGohma, proto::BossSceneKind::intro_start, kInRoom);

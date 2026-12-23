@@ -6829,6 +6829,7 @@ TEST_CASE("objects: a boss off the walk reads by its last life and its delete re
     // Back on the walk (a new reading): as read.
     CoopObjects::NoteBossLives({boss}, last);
     CHECK_FALSE(CoopObjects::BossGone({boss}, kGanon, last));
+    CHECK_FALSE(CoopObjects::BossGone({}, {}, last));  // no body asked for (Queen Gohma is placed): never gone
     REQUIRE(last.at("Enemy_DungeonBoss_PhantomGanon").size() == 1);
     CHECK_FALSE(last.at("Enemy_DungeonBoss_PhantomGanon").front().removed);
     // His death is read at life 0 while it runs; deleted after it: dead, before and after its delete request.
