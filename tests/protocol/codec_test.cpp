@@ -3604,6 +3604,46 @@ TEST_CASE("dungeon event has its number, the session channel and checked strings
         Error::none);
 }
 
+TEST_CASE("story runs: type 366, the session channel, checked fields, skipped by a build without it") {
+  CHECK(static_cast<int>(MessageType::story_runs) == 366);
+  CHECK(channel_of(MessageType::story_runs) == kChannelSession);
+  CHECK(allowed_on_channel(MessageType::story_runs, kChannelSession));
+  CHECK_FALSE(allowed_on_channel(MessageType::story_runs, kChannelPlayerSamples));
+  CHECK(may_send(Sender::client, MessageType::story_runs));
+  CHECK(may_send(Sender::server, MessageType::story_runs));
+  // An older game cannot count it: in no lost-message count, or its count would read as losses.
+  CHECK_FALSE(ring_lane_of(MessageType::story_runs));
+  const StoryRuns good{0, "ForestTemple", "Dm_ForestTemple_0015", {1.5f, 100.0f, -3.5f}, story_runs::running};
+  Message n = good;
+  CHECK(set_sender(n, 3));
+  CHECK(sender_of(n) == 3);
+  const Bytes b = must_encode(good);
+  Message back;
+  REQUIRE(decode(b, back) == Error::none);
+  CHECK(std::get<StoryRuns>(back) == good);
+  Bytes out;
+  const auto refused = [&](auto change, Error why) {
+    StoryRuns m = good;
+    change(m);
+    CHECK(encode(m, out) == why);
+  };
+  refused([](StoryRuns& m) { m.scene.clear(); }, Error::bad_value);
+  refused([](StoryRuns& m) { m.name.clear(); }, Error::bad_value);
+  refused([](StoryRuns& m) { m.name = std::string(kMaxEventNameChars + 1, 'a'); }, Error::string_too_long);
+  refused([](StoryRuns& m) { m.name = std::string(kMaxEventNameChars, 'a'); }, Error::none);
+  refused([](StoryRuns& m) { m.place[1] = std::numeric_limits<float>::infinity(); }, Error::bad_value);
+  refused([](StoryRuns& m) { m.bits = 2; }, Error::bad_value);
+  refused([](StoryRuns& m) { m.player_number = 17; }, Error::bad_value);
+  Bytes bad = b;
+  bad.back() = 3;  // an unknown bit
+  CHECK(decode(bad, back) == Error::bad_value);
+  // A type of this range this build does not know (367) is skipped the same way an older build skips 366.
+  Bytes future;
+  put_u16(future, 367);
+  put_u16(future, 0);
+  CHECK(decode_bytes(future) == Error::unknown_type);
+}
+
 TEST_CASE("door play: type 590, the session channel, both ways, checked fields (design-door-open-seen-0142)") {
   CHECK(static_cast<int>(MessageType::door_play) == 590);
   CHECK(channel_of(MessageType::door_play) == kChannelSession);
