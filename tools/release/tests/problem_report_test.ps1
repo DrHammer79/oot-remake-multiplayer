@@ -576,9 +576,13 @@ foreach ($c in @(
     @{ end = 'ended with 0 after 900 ms'; want = '' }
 )) {
     $m++
-    $mergeLog = New-Log "merge_log$m.txt" "7777777777777777777777777777777$m" (@('a', 'b', 'c', 'd', 'e', 'f', 'g' | ForEach-Object { "[hos host] coop: merge: step $_ of the tool" }) +
+    $mergeLog = New-Log "merge_log$m.txt" "7777777777777777777777777777777$m" (@('[hos host] coop: merge: Game files: not read: OoT.nup is gone') + @('a', 'b', 'c', 'd', 'e', 'f', 'g' | ForEach-Object { "[hos host] coop: merge: step $_ of the tool" }) +
         @("[hos host] coop: merge: $($c.end)", '[hos host] warning: coop: flags: could not apply'))
-    $steps = @((Read-ProblemRun $mergeLog (New-MaskState) 'Testuser' 'TESTPC-01').Events.Values | Where-Object { $_.Line -like '*step *' })
+    $kept = @((Read-ProblemRun $mergeLog (New-MaskState) 'Testuser' 'TESTPC-01').Events.Values)
+    $steps = @($kept | Where-Object { $_.Line -like '*step *' })
+    # (fix-merge-game-files-unread-0152: its first line, why no game files were read, is kept beside those)
+    $gf = @($kept | Where-Object { $_.Line -like '*Game files:*' })
+    Check ($gf.Count -eq [int][bool]$c.want -and @($gf | Where-Object { $_.Kind -ne 'context' }).Count -eq 0) "merge '$($c.end)' keeps its Game files line"
     $got = -join @($steps | ForEach-Object { $_.Line -replace '^.*step (\w).*$', '$1' })
     Check ($got -eq $c.want -and @($steps | Where-Object { $_.Kind -ne 'context' -or $_.Count -ne 1 }).Count -eq 0) "filter-19 merge '$($c.end)' keeps '$($c.want)' (got '$got')"
 }
