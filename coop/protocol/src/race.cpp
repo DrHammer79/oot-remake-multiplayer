@@ -61,6 +61,7 @@ constexpr bool kOwnFileTakes =
     std::is_same_v<T, FlagReset> || std::is_same_v<T, FlagOrigin> || std::is_same_v<T, FlagDigest> ||
     std::is_same_v<T, FlagDigestAsk> || std::is_same_v<T, FlagLoad> || std::is_same_v<T, FlagDelta> ||
     std::is_same_v<T, FlagDeltaAck> || std::is_same_v<T, SaveAsk> || std::is_same_v<T, SavePart> ||
+    std::is_same_v<T, SaveOffer> || std::is_same_v<T, SaveOfferAnswer> ||  // (a kept copy on disk, not the file played)
     std::is_same_v<T, BossRoom> || std::is_same_v<T, BossScene> || std::is_same_v<T, BossHeart> ||
     std::is_same_v<T, BossAlive> || std::is_same_v<T, TimeOfDay> || std::is_same_v<T, JoinPartner>;
 }  // namespace

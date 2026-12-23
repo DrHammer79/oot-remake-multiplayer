@@ -61,6 +61,7 @@
 #include "coop_local_game.h"
 #include "coop_mod_data.h"
 #include "coop_objects.h"
+#include "coop_own_file.h"
 #include "coop_own_record.h"
 #include "coop_pause_tab.h"
 #include "coop_race_mode.h"
@@ -484,7 +485,8 @@ struct World {
             g_group_save = g_own_race = g_race_now = g_ended = g_live = g_over_now = g_use = false;
             g_set_read = g_set_applied = true, g_mp_saves = false, g_list_stale = g_restage_due = false;
             g_race_dir.clear(), g_playthroughs.reset(), g_playthrough_slot.reset(), g_playthrough_new = false;
-            g_tagged_now = false, g_held_tag.reset(), g_held_dir.clear();
+            g_tagged_now = false, g_held_tag.reset(), g_held_dir.clear(), g_own_walk = false;
+            CoopOwnFile::TheHold().Hosting();
             ResetTrip();
             NoteTitleScreen(false);
         }
@@ -2579,6 +2581,69 @@ TEST_CASE("rehost-newer-save p1: played on without the host, then a join with th
     }
 }
 
+// With fix-own-save-host-flags-0153: a new join shares nothing with the file loaded until the title, so what is saved on
+// the way there is still the kept game's, whatever game the session plays.
+TEST_CASE("rehost-newer-save: joined with the co-op file loaded, played on until the title: all of it is kept") {
+    World w("coop_group_saves_walk");
+    Here here(w);
+    Game& g = w.game;
+    const fs::path store = w.dir / "gold-race" / "group-saves";
+    PlayAsGuest(w);
+    const fs::path coop = g.mounted;
+    HostGone(w);
+    g.mark = 350;
+    g.Autosave();
+    const auto hold = [&] {   // (as the hook asks it, each session frame)
+        return CoopOwnFile::TheHold().Frame({.connected = true, .on_title = g.title});
+    };
+    CoopOwnFile::TheHold().NewJoin();   // (CoopPause::Join)
+    w.StartServer();
+    w.AddPeer("host").save_mark = 300;
+    w.Join();
+    CHECK(hold());
+    REQUIRE(save::kept_saves(store, kGroupGame).size() == 1);
+    const char* game = kGroupGame;
+    SUBCASE("the same game") {}
+    SUBCASE("another game") { game = "fedcba9876543210"; }
+    HostTells(game);
+    w.Frames(3);
+    REQUIRE(save::load_group_tag(coop));
+    CHECK(save::load_group_tag(coop)->game == kGroupGame);
+    CHECK(save::load_group_tag(coop)->led_ms.has_value());
+    g.mark = 360;
+    g.Autosave();
+    SUBCASE("the title: kept, then the host's save") {
+        g.GoTitle();
+        CHECK_FALSE(hold());
+        REQUIRE(w.Until([&] { return MarkOfSlot(coop / "slot_00") == 300 && g.mounted == coop && CoopSave::HostSaveReady(); }));
+        const auto kept = save::kept_saves(store, kGroupGame);
+        REQUIRE(kept.size() == 2);
+        CHECK(MarkOfSlot(kept[0].dir) == 360);
+        CHECK(kept[0].tag.led());
+        w.Frames(5);
+        REQUIRE(save::load_group_tag(coop));
+        CHECK(save::load_group_tag(coop)->game == game);
+        CHECK_FALSE(save::load_group_tag(coop)->led_ms.has_value());
+    }
+    SUBCASE("the folder cannot be switched at the title: kept, and later saves are not the group's without its host") {
+        g.remount_ok = false;
+        g.GoTitle();
+        CHECK_FALSE(hold());
+        w.Frames(5);
+        const auto kept = save::kept_saves(store, kGroupGame);
+        REQUIRE(kept.size() == 2);
+        CHECK(MarkOfSlot(kept[0].dir) == 360);
+        const auto tag = save::load_group_tag(coop);
+        CHECK(tag.has_value() == (std::string_view(game) == kGroupGame));
+        if (tag) CHECK_FALSE(tag->led_ms.has_value());
+    }
+    SUBCASE("the link lost on the way: still the kept game's") {
+        HostGone(w);
+        REQUIRE(save::load_group_tag(coop));
+        CHECK(save::load_group_tag(coop)->led_ms.has_value());
+    }
+}
+
 TEST_CASE("rehost-newer-save p1: solo and a host of its own saves never touch the store") {
     World w("coop_group_saves_solo");
     Here here(w);
@@ -3342,6 +3407,27 @@ TEST_CASE("rehost-newer-save p3: hosting again with the same file played: a gues
     CHECK(w.server->session().stats().save_offers == 1);
     CHECK(CoopSave::NewerSaveOffer().id.empty() == !row);
     CHECK(Has(SaidNow(), "newer save") == row);
+}
+
+TEST_CASE("rehost-newer-save: a guest still on its own file offers its kept copy, and sends it when taken") {
+    World w("coop_group_guest_offers_walk");
+    Here here(w);
+    OfferOn on;
+    KeepFor(w, kGroupGame, 700, std::chrono::minutes(-30));
+    w.StartServer();
+    Peer& host = w.AddPeer("host");
+    host.save_mark = 300;
+    CoopOwnFile::TheHold().NewJoin();
+    w.Join();
+    REQUIRE(CoopOwnFile::TheHold().Frame({.connected = true}));
+    w.us->set_own_file(true);   // (as the hook does while the hold is on)
+    HostTakesSaves(kGroupGame);
+    REQUIRE(w.Until([&] { return !host.offers.empty(); }));
+    const auto& o = host.offers[0];
+    REQUIRE(host.client->send(proto::Message{proto::SaveOfferAnswer{o.player_number, o.offer_id, proto::SaveAnswer::take}}));
+    REQUIRE(w.Until([&] { return !host.offered_got.empty(); }));
+    CHECK(host.offered_got == std::vector<std::uint32_t>{700});
+    CHECK(w.game.mounted == w.game.own);
 }
 
 TEST_CASE("rehost-newer-save p3: a guest offers its kept copy to a host that takes it, and sends it when taken") {
