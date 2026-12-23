@@ -359,7 +359,8 @@ textures in the same handle.
 - A player's own body is made before their donor, after a scene load too: the donor goes first only when the own body
   has been missing for 30 s (`Slot::missing_since_ms`) and does not itself wait for room.
 - A refusal for a wait is tried again in the same scene when there is room, after 5 s, then 10 s, up to 4 minutes
-  (`LookRetry`; from the start on our next scene load). Not while the player is carried or our cutscene runs. Before,
+  (`LookRetry`; from the start on our next scene load). Not while the player is carried or our cutscene runs,
+  nor while the PC is nearly out of memory or in a scene where the game dropped a create for want of memory. Before,
   one refused donor left the player the plain copy until the next scene load, and bosses pick real Players only.
 - Until the first copy (a frame or a few after the real Player is made) it shows your look.
 
