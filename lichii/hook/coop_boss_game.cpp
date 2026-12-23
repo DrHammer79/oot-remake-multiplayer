@@ -1167,7 +1167,7 @@ CoopBossScenes::Director::Owed AppearOwed(const std::string& actor, bool event_r
     for (const auto& room : CoopBoss::Rooms()) {
         const auto bodies = Bodies(room);
         if (std::find(bodies.begin(), bodies.end(), actor) == bodies.end()) continue;
-        return TheGlue().scenes.AppearOwed(room.index, CoopObjects::LastBossPreBattle(bodies), event_running);
+        return TheGlue().scenes.AppearOwed(room.index, event_running);
     }
     return {};
 }
@@ -1191,6 +1191,9 @@ void Asks(bool session, bool event_running) {
             } else {
                 CoopBossAsk::TheBook().OwnerRose(c.actor, now_us);
             }
+        }
+        for (const auto& room : CoopBoss::Rooms()) {  // (before Due: what AppearOwed judges by)
+            TheGlue().scenes.NoteWait(room.index, CoopObjects::LastBossPreBattle(Bodies(room)));
         }
         // Its owner asked and our copy did not within 1.5 s: its own flag is set (its own AI asks the scene).
         using Owed = CoopBossScenes::Director::Owed;

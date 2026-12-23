@@ -382,12 +382,17 @@ public:
     // fix-gohma-host-no-drop-scene-0152: her owner's game began her Appear and our copy did not ask it itself (our Link
     // does not look up at her): the setting to ask through our copy's performer, so every player in the room sees it.
     // none: not ours to play (not in her room, taken in this fight already, or she is past her wait: a late arrival).
-    // wait: an event runs here now; asked after it.
+    // wait: an event runs here now, or her body was not read yet; asked after it.
+    // Her wait is the last one read (NoteWait): soon after the owner's ask our copy plays the owner's scene animation
+    // (C01-...), which says nothing of our game's fight, so the reading of that moment is mostly empty.
     struct Owed {
         enum class What : std::uint8_t { none, wait, ask } what = What::none;
         std::string_view setting = {};
     };
-    Owed AppearOwed(std::uint8_t boss, std::optional<bool> pre_battle, bool event_running) const;
+    Owed AppearOwed(std::uint8_t boss, bool event_running) const;
+    // Every frame: whether `boss` is in her wait before the fight, as our walk reads her (CoopObjects::
+    // LastBossPreBattle; nothing: an event's animation, or not read). Forgotten when our Link is out of her room.
+    void NoteWait(std::uint8_t boss, std::optional<bool> pre_battle);
     // design-unstuck-row-0143: the boss room of a fight in its intro or fight phase (ours or a partner's) whose room is
     // in that scene, or null. Present thread.
     const CoopBoss::Room* FightRoomIn(std::string_view scene) const;
@@ -564,6 +569,7 @@ private:
     bool AnyIn(std::uint8_t b, const Local& local) const;
     void Settle(std::uint8_t b, const Local& local, Actions& out);
     std::array<std::uint32_t, kBossCount> in_{};    // bit: player number (0: our own Link)
+    std::array<std::optional<bool>, kBossCount> wait_{};  // NoteWait's last reading in this visit
     std::array<std::uint32_t, kBossCount> near_{};  // ... said in_room only
     // A dropped connection (PLAYER_LEFT timed_out): they may be back within the server's seat hold, still in the room,
     // so they stay in (near_) that long unless their place says otherwise. 0: not dropped. Index: player number.
