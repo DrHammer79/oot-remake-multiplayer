@@ -17,8 +17,6 @@
 #include "coop_dbno_game.h"
 #include "coop_hook.h"
 #include "coop_i18n.h"
-#include "coop_local_game.h"
-#include "coop_local_net.h"
 #include "coop_mod_data.h"
 #include "coop_puppet.h"
 #include "coop_rogue_arena.h"
@@ -26,7 +24,6 @@
 #include "coop_rogue_prop_game.h"
 #include "coop_rogue_shrine.h"
 #include "coop_rogue_waves.h"
-#include "coop_runtime.h"
 #include "coop_title.h"
 #include "coop_title_menu.h"
 
@@ -115,15 +112,7 @@ void LookWho(const Now& n, std::uint64_t wall) {
 std::vector<Point> Standing(const std::optional<Point>& link) {
     std::vector<Point> out;
     if (link && CoopDbno::OurLinkState() == CoopDbno::State::up) out.push_back(*link);
-    if (CoopLocalGame::HasSeats()) {
-        for (const CoopLocalGame::SeatNow& s : CoopLocalGame::Seats()) {
-            Point at{};
-            if (s.actor != 0 && CoopDbno::SeatState(s.player) == CoopDbno::State::up &&
-                CoopRuntime::Read(s.actor + CoopPuppet::addr::kActorPosition, at.data(), sizeof at)) {
-                out.push_back(at);
-            }
-        }
-    }
+    for (const auto& at : CoopDbno::SeatsUp()) out.push_back({at[0], at[1], at[2]});
     for (const std::uint8_t p : g.with_us) {
         if (CoopDbno::StateOfPlayer(p) != CoopDbno::State::up) continue;
         if (const auto at = CoopPuppet::ShownPlace(p)) out.push_back({(*at)[0], (*at)[1], (*at)[2]});
@@ -309,8 +298,8 @@ void OnRunEnd(const Now&) {
 
 void OnTakeOver(const Now& n) {
     // What we heard is ours to go on with. Nothing heard before the first shrine wave: our own choice; after it, the
-    // run had none.
-    g.on = g.shrines.Heard() || (n.run.wave < sh::kEveryWaves && Option());
+    // run had none. (On already: a run that was ours before stays as it was.)
+    g.on = g.on || g.shrines.Heard() || (n.run.wave < sh::kEveryWaves && Option());
     Log(std::string("shrines: the run is ours now: ") + (g.on ? "on, " : "off, ") +
         std::to_string(g.shrines.Standing().size()) + " standing, " + std::to_string(g.shrines.Total()) + " blessings");
 }
