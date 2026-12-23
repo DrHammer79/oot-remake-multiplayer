@@ -277,52 +277,63 @@ bool FitsHelp(const std::string& text) {
 
 // The mod's about text: the note first (what to do: build it, rename the folder), then the description, each put in
 // the player's language by itself for the kit's own mod (the pair is no line of the table); a mod's own words as they are.
-std::string AboutText(const CoopMods::Row& m, bool kit) {
+std::string AboutText(const CoopMods::Row& m, bool kit, std::size_t* lead = nullptr) {
     const auto say = [&](const std::string& t) { return kit ? CoopI18n::Tr(t) : t; };
     std::string out;
     if (!m.note.empty()) out = say(m.note);
+    if (lead != nullptr) *lead = out.empty() ? 0 : out.size() + 1;   // (the note and its line end: HelpPages' lead)
     if (!m.description.empty()) out += (out.empty() ? "" : "\n") + say(m.description);
     return out;
 }
 }  // namespace
 
-std::vector<std::string> HelpPages(const std::string& text) {
+std::vector<std::string> HelpPages(const std::string& text, std::size_t lead) {
     std::vector<std::string> pages;
     const std::vector<Piece> pieces = Pieces(text);
-    std::size_t i = 0;
+    std::size_t i = 0, before = 0;   // (before: the bytes on the pages made so far)
     while (i < pieces.size()) {
         if (pieces[i].space) {
+            before += pieces[i].bytes.size();
             ++i;
             continue;
         }
         std::string cur;
-        std::size_t took = 0, brk = 0, end = 0, clause = 0;
-        for (std::size_t k = i; k < pieces.size(); ++k) {
-            if (!FitsHelp(cur + pieces[k].bytes)) break;
-            cur += pieces[k].bytes;
-            ++took;
-            if (pieces[k].space || pieces[k].stops || pieces[k].bytes == "\n") brk = took;
-            // (a sentence's end: a stop with a space, a line end or nothing after it, or a Chinese one; "1.1.1" is none)
-            const bool next_breaks = k + 1 >= pieces.size() || pieces[k + 1].space || pieces[k + 1].bytes == "\n";
-            if ((pieces[k].ends && (next_breaks || pieces[k].bytes.size() > 1)) || pieces[k].bytes == "\n") end = took;
-            if (pieces[k].stops && (next_breaks || pieces[k].bytes.size() > 1)) clause = took;
-        }
-        // tabs-card-0121 (rc4: the Mods list's help read "... A new seed needs a restart of the"): a page ends where a
-        // sentence does, however short the page; a sentence longer than a page at its last comma, colon or the like
-        // (in the page's second half), else where a word does; the list shows the first page alone. (Until 2026-12-23
-        // a sentence's end counted in the second half only: "... instead of a Game Over, and another player".)
-        const bool more = i + took < pieces.size();
-        if (more && end > 0) brk = end;
-        else if (more && clause * 2 >= took && clause > 0) brk = clause;
-        if (more && brk > 0 && (brk == end || brk * 2 >= took)) {
-            cur.clear();
-            for (std::size_t k = 0; k < brk; ++k) cur += pieces[i + k].bytes;
-            took = brk;
+        std::size_t took = 0;
+        while (i + took < pieces.size() && FitsHelp(cur + pieces[i + took].bytes)) cur += pieces[i + took++].bytes;
+        if (i + took < pieces.size()) {
+            // The best place to end the page: a sentence's end in its second half, else a comma, colon or the like
+            // there, else an earlier sentence's end (not in the first quarter: "1.", "e.g."), else a word's end in the
+            // second half. No end inside the lead counts when a fair part of what follows it fits: the callers that
+            // show the first page alone put a notice in front, and a page of only that said nothing about the row.
+            const std::size_t skip = before + cur.size() > lead && (before + cur.size() - lead) * 4 >= cur.size() ? lead : 0;
+            std::size_t word = 0, end = 0, clause = 0, at = before;
+            for (std::size_t n = 1; n <= took; ++n) {
+                const Piece& p = pieces[i + n - 1];
+                at += p.bytes.size();
+                if (at <= skip) continue;
+                if (p.space || p.stops || p.bytes == "\n") word = n;
+                // (a stop with a space, a line end or nothing after it, or a Chinese one; "1.1.1" is none)
+                const bool next_breaks = i + n >= pieces.size() || pieces[i + n].space || pieces[i + n].bytes == "\n";
+                const bool breaks = next_breaks || p.bytes.size() > 1;
+                if ((p.ends && breaks) || p.bytes == "\n") end = n;
+                if (p.stops && breaks) clause = n;
+            }
+            const std::size_t brk = end * 2 >= took      ? end
+                                    : clause * 2 >= took ? clause
+                                    : end * 4 >= took    ? end
+                                    : word * 2 >= took   ? word
+                                                         : 0;
+            if (brk > 0) {
+                cur.clear();
+                for (std::size_t k = 0; k < brk; ++k) cur += pieces[i + k].bytes;
+                took = brk;
+            }
         }
         if (took == 0) {
             took = 1;
             cur = pieces[i].bytes;
         }
+        before += cur.size();
         while (!cur.empty() && (cur.back() == ' ' || cur.back() == '\n')) cur.pop_back();
         if (!cur.empty()) pages.push_back(std::move(cur));
         i += took;
@@ -479,7 +490,9 @@ std::vector<Tab::Line> Tab::Lines() const {
             l.act = Act::kMod;
             l.name = m.name;
             // (what to do first, then what the mod is; the first page of it: the whole is the About row on its page)
-            const std::vector<std::string>& about = AboutPages(AboutText(m, kit));
+            std::size_t lead = 0;
+            const std::string text = AboutText(m, kit, &lead);
+            const std::vector<std::string> about = HelpPages(text, lead);
             l.help = about.empty() ? std::string() : about.front();
             l.own_help = true;   // (already in the player's language where it is the table's)
             if (rando_locked) l.help = CoopI18n::Tr(kHostSetsThis);   // (A still opens its page, with its About)
@@ -627,8 +640,9 @@ std::vector<Tab::Line> Tab::Lines() const {
                 if (const std::string words = src_.rando_settings(valid); !words.empty()) {
                     // (one sentence after the other, not a new line: the box shows the first page alone, and a page
                     // ends at a line end, which would leave the row's own words out)
+                    const std::string first = words + (words.back() == '.' ? " " : ". ");
                     const std::vector<std::string> pages =
-                        HelpPages(words + (words.back() == '.' ? " " : ". ") + (l.own_help ? l.help : CoopI18n::Tr(l.help)));
+                        HelpPages(first + (l.own_help ? l.help : CoopI18n::Tr(l.help)), first.size());
                     l.help = pages.empty() ? words : pages.front();
                     l.own_help = true;
                 }
@@ -1307,7 +1321,7 @@ CoopPauseMenu::View Tab::view() const {
         // (fix-rc-mods-tab-0141: the list's notice heads the help box; the box shows one page, so the row's own help
         // follows as far as it fits)
         if (const std::string notice = ListNotice(); !notice.empty()) {
-            const std::vector<std::string> pages = HelpPages(v.help.empty() ? notice : notice + "\n" + v.help);
+            const std::vector<std::string> pages = HelpPages(v.help.empty() ? notice : notice + "\n" + v.help, notice.size() + 1);
             v.help = pages.empty() ? notice : pages.front();
         }
     }
