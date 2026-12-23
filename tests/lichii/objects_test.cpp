@@ -14910,6 +14910,66 @@ TEST_CASE("objects: two siblings 1 m apart bind by their slot, not by place (des
     CHECK(std::find(removes.begin(), removes.end(), 0x300) == removes.end());
 }
 
+// NEXT2-188: the slot search found one of Barinade's three arms on the first visit and none on the next, so the cut
+// arm had another id for the player who came back: it hung there again and could be cut a second time.
+TEST_CASE("objects: a player who comes back to Barinade sees the arm that is off, found in a slot or not") {
+    constexpr std::uint32_t kArmHolder = 0xb0aee05fu;  // Murmur3("Arm"), coop_holders.inc
+    const auto body = [] { return Enemy(0x100, 0x11, 20, 0.0f, "Enemy_DungeonBoss_Barinade"); };
+    const auto arm = [](std::uint64_t address, float x, bool in_slot) {
+        Seen s = Enemy(address, 0, 2, x, "Enemy_DungeonBoss_Barinade_Arm");
+        s.animation = proto::Animation{"Wait", 0.0f, 1.0f};
+        if (in_slot) s.child_slot = CoopObjects::ChildSlotSeen{0x100, kArmHolder, 2};
+        return s;
+    };
+    const proto::ObjectId boss{proto::ObjectKind::placed, 0, 0x11};
+    // Player 2 runs the fight; the search found the arm at -1 m there.
+    Sync owner;
+    Tick(owner, 10 * kMs, {body()}, 2);
+    Own(owner, boss, 2);
+    const Step first = Tick(owner, 20 * kMs, {body(), arm(0x200, -1.0f, true), arm(0x300, 0.0f, false),
+                                              arm(0x400, 1.0f, false)}, 2);
+    for (const auto& s : All<proto::ObjectSpawn>(first)) CHECK_FALSE(s.state.slot);
+    REQUIRE(owner.IdOf(0x200));
+    const proto::ObjectId cut = *owner.IdOf(0x200);
+    // Player 1 comes back; no arm of theirs is found in a slot, or another one is.
+    bool found = false;
+    SUBCASE("none in a slot") {}
+    SUBCASE("another one in a slot") { found = true; }
+    Sync back;
+    Tick(back, 10 * kMs, {body()});
+    Own(back, boss, 2);
+    const std::vector<Seen> walk{body(), arm(0x500, -1.0f, false), arm(0x600, 0.0f, found), arm(0x700, 1.0f, false)};
+    Tick(back, 20 * kMs, walk);
+    REQUIRE(back.IdOf(0x500));
+    CHECK(*back.IdOf(0x500) == cut);
+    CHECK(back.IdOf(0x600) == owner.IdOf(0x300));
+    CHECK(back.IdOf(0x700) == owner.IdOf(0x400));
+    // The owner's cut arm rests in 'Break': that arm here, and no other, is asked to play it.
+    Own(back, cut, 2);
+    proto::ObjectSample broken = EnemySample(cut, 25 * kMs, "Break", 60.0f);
+    broken.player_number = 2;
+    broken.state.position = proto::Vec3{-1.0f, 0.0f, 0.0f};
+    back.Receive(broken);
+    Tick(back, 25 * kMs, walk);
+    std::vector<PlayWish> plays;
+    back.Plays(25 * kMs, plays);
+    REQUIRE(plays.size() == 1);
+    CHECK(plays[0].address == 0x500);
+    CHECK(plays[0].name == "Break");
+    // An older build's word for an arm in a slot: no fourth arm is made here, and none of ours is deleted.
+    proto::ObjectSpawn old;
+    old.player_number = 2;
+    old.id = {proto::ObjectKind::made, 2, 1};
+    old.actor = "Enemy_DungeonBoss_Barinade_Arm";
+    old.state.position = proto::Vec3{-1.0f, 0.0f, 0.0f};
+    old.state.slot = proto::ObjectSlot{boss, kArmHolder, 2};
+    back.Receive(old);
+    Tick(back, 30 * kMs, walk);
+    Tick(back, 30 * kMs + Sync::kSlotWaitUs + kMs, walk);
+    CHECK(back.Creates().empty());
+    CHECK(back.Removes().empty());
+}
+
 TEST_CASE("objects: a copy maker's own fill waits for the owner's word, then goes (design-child-ids-0142 P1)") {
     Sync sync;
     Tick(sync, 10 * kMs, {BigLeever()});

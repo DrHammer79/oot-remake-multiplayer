@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "coop_boss_aim.h"  // design-boss-target-steer-0142 P1
 #include "coop_boss_ask.h"  // design-boss-event-flag-0142 P1
+#include "coop_child_probe.h"  // IsEachGamesOwn
 #include "coop_objects_sync.h"
 #include "coop_smooth_stats.h"  // design-sync-smoothness-0152 P0
 
@@ -2180,6 +2181,10 @@ std::vector<EnemyCopy> Sync::Creates() const {
         if (d.slot && (d.slot_bound || (d.address == 0 && last_tick_us_ < d.got_us + kSlotWaitUs))) {
             continue;
         }
+        // A boss part each game has of its own (an older build still names it by a slot): never a second one here.
+        if (d.slot && CoopChildProbe::IsEachGamesOwn(d.name)) {
+            continue;
+        }
         // Trial P2 (N4): a made id with the elite bit is a run's elite (no other id has a counter that high).
         const bool elite = d.id.kind == proto::ObjectKind::made && (d.id.value & kRogueEliteBit) != 0;
         // A Trial run's chest or pot: one that went (a pot thrown here) is broken, whatever its owner still says.
@@ -3299,7 +3304,8 @@ void Sync::NoteDrift(std::uint64_t address, const proto::Vec3& put, const proto:
 // the owner's word and is then deleted. A maker nobody owns yet, or one not in our walk: today's rules (none).
 Sync::SlotCall Sync::SlotCallOf(std::uint8_t self, const Seen& s, std::uint64_t now_us, std::uint64_t& key,
                                 std::optional<proto::ObjectSlot>& slot) {
-    if (!child_slots_on_ || !s.child_slot || (s.hash != 0 && s.hash != kNoHash)) {
+    if (!child_slots_on_ || !s.child_slot || (s.hash != 0 && s.hash != kNoHash) ||
+        CoopChildProbe::IsEachGamesOwn(s.name)) {
         return SlotCall::none;
     }
     const auto maker = objects_.find(s.child_slot->maker);
@@ -4747,7 +4753,15 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
             send.emplace_back(std::move(spawn));
             notes_.emplace_back("spawned here: shared " + s->name);
         } else {
-            o.id = {proto::ObjectKind::placed, 0, SceneSpawnId(scene_, s->name, order_[s->name]++)};
+            const unsigned order = order_[s->name]++;
+            o.id = {proto::ObjectKind::placed, 0, SceneSpawnId(scene_, s->name, order)};
+            if (CoopChildProbe::IsEachGamesOwn(s->name) && order < 10) {
+                // (the same part has the same number in every game and on every visit: compare the places)
+                char at[64];
+                std::snprintf(at, sizeof at, " at %.1f %.1f %.1f", static_cast<double>(s->position[0]),
+                              static_cast<double>(s->position[1]), static_cast<double>(s->position[2]));
+                notes_.emplace_back("boss part: " + s->name + " number " + std::to_string(order) + at);
+            }
             if (IsHatchling(s->name) && CopyHatch(self, *s, now_us)) {
                 // Out of a copy egg: the owner's hatchling takes it (Apply).
                 o.own_hatch_us = now_us;

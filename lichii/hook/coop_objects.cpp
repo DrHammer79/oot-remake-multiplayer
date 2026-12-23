@@ -11877,7 +11877,7 @@ private:
             now.insert(s.address);
             if (s.hash != 0 && s.hash != ~u64{0}) continue;
             const auto rows = CoopChildProbe::MakersOf(s.name);
-            if (rows.empty()) continue;
+            if (rows.empty() || CoopChildProbe::IsEachGamesOwn(s.name)) continue;
             SlotReadState& st = slot_reads_[s.address];
             if (!st.slot && st.tries < kSlotTries) {
                 ++st.tries;
