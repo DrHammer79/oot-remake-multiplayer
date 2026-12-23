@@ -474,6 +474,8 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
     in.guard_live = GuardLive();
     in.villain = CoopHvSideGame::MySide() == proto::HvSide::villain;
     in.hv_free_play = CoopHvSideGame::FreePlay();
+    in.hv_round = CoopHvSideGame::RoundOn();
+    in.hv_no_round = CoopHvSideGame::NoRound();
     in.respawns_left = CoopHvSideGame::MyRespawnsLeft();
     in.lethal = g.guard.TakeLethal();
     in.life = reading ? CoopObjects::OurLinkLife() : std::nullopt;

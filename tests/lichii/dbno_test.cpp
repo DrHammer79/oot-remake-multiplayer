@@ -77,6 +77,8 @@ struct Game {
     bool game_over = false;       // row 350: the game's Game Over saved (one frame: Step clears it)
     bool villain = false;         // Heroes vs Villains
     bool hv_free_play = false;    // Heroes vs Villains, no round running
+    bool hv_round = false;        // a round runs
+    bool hv_no_round = false;     // the server told that none does
     std::uint8_t respawns_left = 0;
     bool boss_fight = false;      // design-dbno-boss-revive-grow-0142: CoopBoss::Fighting
     bool boss_spectate = false;   // design-boss-owner-model-0144 P5: the fight with boss_down_spectate on
@@ -113,6 +115,8 @@ struct Game {
         in.game_over = std::exchange(game_over, false);
         in.villain = villain;
         in.hv_free_play = hv_free_play;
+        in.hv_round = hv_round;
+        in.hv_no_round = hv_no_round;
         in.respawns_left = respawns_left;
         in.boss_fight = boss_fight;
         in.boss_spectate = boss_spectate;
@@ -2235,6 +2239,100 @@ TEST_CASE("dbno hv: in free play every Hero down is no Game Over while one has a
     CHECK(d.machine.Now() == State::spectating);
     d.Run(2 * kS);
     CHECK(d.machine.Now() == State::out);
+}
+
+namespace {
+// The server's ROUND_STATE as the glue gives it.
+void Round(Game& g, bool runs, std::uint8_t left) {
+    g.hv_round = runs;
+    g.hv_no_round = g.hv_free_play = !runs;
+    g.respawns_left = left;
+}
+}  // namespace
+
+TEST_CASE("dbno hv: a round's all down is no Game Over, and its end brings everyone back up") {
+    Game g;
+    g.team = {VillainMate(2)};
+    SUBCASE("no respawns: the round ends at the downing, the refilled count is 0 again") {
+        // (Infection: Villain and Hero again within the server's one answer, so only the round's end is seen.)
+        Round(g, true, 0);
+        CHECK(g.Step().guard == Guard::last_stand);  // the last Hero up: never the game's own death
+        g.Down();
+        REQUIRE(g.machine.Now() == State::downed);
+        g.Run(kS / 5);
+        Round(g, false, 0);
+        g.Step();
+        CHECK(g.machine.Now() == State::up);
+        CHECK(g.life == 12);
+        CHECK(g.sent.back().state == State::up);
+        g.Run(CoopDbno::kWipeGraceUs * 2);
+        CHECK(g.machine.Now() == State::up);
+        CHECK(g.Step().guard == Guard::off);  // free play with none left: the Game Over rule there is as before
+    }
+    SUBCASE("a respawn left: back at the entrance, spent once told, the last one waits for the round's end") {
+        Round(g, true, 1);
+        g.Step();
+        g.Down();
+        g.Run(CoopDbno::kWipeGraceUs + 2 * kFrame);
+        CHECK(g.entrance_asks == 1);
+        CHECK(std::any_of(g.sent.begin(), g.sent.end(), [](const auto& s) { return s.state == State::spectating; }));
+        CHECK(g.machine.Now() == State::up);
+        g.respawns_left = 0;
+        g.Run(CoopDbno::kMercyUs + kFrame);
+        g.Down();
+        g.Run(CoopDbno::kRespawnHoldUs + 10 * kS);  // however long the server takes
+        CHECK(g.machine.Now() != State::out);
+        CHECK(g.entrance_asks == 1);
+        Round(g, false, 1);
+        g.Step();
+        CHECK(g.machine.Now() == State::up);
+    }
+    SUBCASE("unlimited respawns: the entrance") {
+        Round(g, true, proto::kRoundUnlimited);
+        g.Step();
+        g.Down();
+        g.Run(CoopDbno::kWipeGraceUs + 2 * kFrame);
+        CHECK(g.machine.Now() == State::up);
+        CHECK(g.entrance_asks == 1);
+    }
+    SUBCASE("the Heroes win with one up: a watching Hero comes back beside them at once") {
+        Round(g, true, 0);
+        g.team = {VillainMate(2), Mate(3, {5, 0, 0})};
+        g.team[1].threat = CoopDbno::Threat::enemy;  // the quiet rule would keep them watching
+        g.rules.bleed_s = 10;
+        g.Step();
+        g.Down();
+        g.Run(11 * kS);
+        REQUIRE(g.machine.Now() == State::spectating);
+        Round(g, false, 0);
+        g.Run(3 * kFrame);
+        CHECK(g.beside_asks == 1);
+        CHECK(g.machine.Now() == State::up);
+    }
+    SUBCASE("the host turns the mode off in the round") {
+        Round(g, true, 0);
+        g.Step();
+        g.Down();
+        g.hv_round = false;
+        g.hv_no_round = true;
+        g.Step();
+        CHECK(g.machine.Now() == State::up);
+    }
+    SUBCASE("a dropped connection is no round's end") {
+        Round(g, true, 0);
+        g.Step();
+        g.Down();
+        g.connected = g.hv_round = false;
+        g.Run(kS);
+        g.connected = true;  // back, the round not told yet
+        g.Run(kS);
+        CHECK(g.machine.Now() == State::downed);
+        g.hv_round = true;
+        g.Run(CoopDbno::kWipeGraceUs * 2);
+        CHECK(g.machine.Now() == State::downed);
+    }
+    CHECK_FALSE(g.Saw(Event::wiped));
+    CHECK_FALSE(g.Saw(Event::died));
 }
 
 TEST_CASE("dbno hv: a Villain spirit beside a Hero changes nothing: watch and come up beside the Hero (issue 423)") {
