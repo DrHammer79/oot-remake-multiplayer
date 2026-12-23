@@ -189,6 +189,13 @@ std::optional<Box> PaneBox(const float m[12], float w, float h) {
     return b;
 }
 
+std::optional<Box> PaneBox(const float m[12], float x, float y, float w, float h) {
+    float at[12];
+    std::copy(m, m + 12, at);
+    at[9] += m[0] * x + m[3] * y, at[10] += m[1] * x + m[4] * y;
+    return PaneBox(at, w, h);
+}
+
 float TagWidth(const std::string& name) {
     const float extra = static_cast<float>(CoopNativeUi::Width(name)) - static_cast<float>(CoopNativeUi::Width("B"));
     return kTagWidthOne + std::max(extra, 0.0f) * kTagEm / 100.0f;   // (Width: hundredths of an em)
@@ -213,32 +220,32 @@ std::optional<std::array<float, 2>> Avoid(const std::string& name, const std::ar
     const auto on_canvas = [&](const std::array<float, 2>& p) {
         return p[0] >= -half[0] && p[0] <= x_max && p[1] >= -half[1] && p[1] <= y_max;
     };
-    std::array<float, 2> p{std::min(at[0], x_max), std::min(at[1], y_max)};
-    for (std::size_t pass = 0; pass <= keep_out.size() + 1; ++pass) {
-        bool moved = false;
-        for (const Box& b : keep_out) {
-            if (!(b.right > b.left) || !(b.top > b.bottom) || !inside(b, p)) continue;
-            const float l = b.left - reach.right, r = b.right - reach.left, lo = b.bottom - reach.top,
-                        hi = b.top - reach.bottom;
-            struct Way {
-                float cost;
-                std::array<float, 2> to;
-            };
-            std::array<Way, 4> ways{{{p[0] - l, {l, p[1]}}, {r - p[0], {r, p[1]}}, {p[1] - lo, {p[0], lo}},
-                                     {hi - p[1], {p[0], hi}}}};
-            std::stable_sort(ways.begin(), ways.end(), [](const Way& a, const Way& c) { return a.cost < c.cost; });
-            // (the nearest way that is clear of the other boxes too; else the nearest on the canvas, for the next round)
-            auto way = std::find_if(ways.begin(), ways.end(), [&](const Way& x) {
-                return on_canvas(x.to) &&
-                       std::none_of(keep_out.begin(), keep_out.end(), [&](const Box& o) { return inside(o, x.to); });
-            });
-            if (way == ways.end()) way = std::find_if(ways.begin(), ways.end(), [&](const Way& x) { return on_canvas(x.to); });
-            if (way == ways.end()) return std::nullopt;
-            p = way->to, moved = true;
-        }
-        if (!moved) return p;
+    const std::array<float, 2> p{std::min(at[0], x_max), std::min(at[1], y_max)};
+    const auto clear = [&](const std::array<float, 2>& q) {
+        return std::none_of(keep_out.begin(), keep_out.end(), [&](const Box& b) {
+            return b.right > b.left && b.top > b.bottom && inside(b, q);
+        });
+    };
+    if (clear(p)) return p;
+    // The nearest clear point has each of its x and y either unchanged or on a side of a (grown) box: all of those are
+    // tried, so boxes side by side (the game's HUD in a corner) never push the tag back and forth between them.
+    std::vector<float> xs{p[0]}, ys{p[1]};
+    for (const Box& b : keep_out) {
+        if (!(b.right > b.left) || !(b.top > b.bottom)) continue;
+        xs.push_back(b.left - reach.right), xs.push_back(b.right - reach.left);
+        ys.push_back(b.bottom - reach.top), ys.push_back(b.top - reach.bottom);
     }
-    return std::nullopt;   // (still pushed back and forth between boxes: no place)
+    std::optional<std::array<float, 2>> best;
+    float best_cost = 0.0f;
+    for (const float x : xs) {
+        for (const float y : ys) {
+            const std::array<float, 2> q{x, y};
+            const float cost = (x - p[0]) * (x - p[0]) + (y - p[1]) * (y - p[1]);
+            if ((best && cost >= best_cost) || !on_canvas(q) || !clear(q)) continue;
+            best = q, best_cost = cost;
+        }
+    }
+    return best;
 }
 
 std::uint32_t TagColour(std::string_view armor, std::uint32_t kokiri, std::uint32_t goron, std::uint32_t zora) {
