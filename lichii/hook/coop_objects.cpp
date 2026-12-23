@@ -9518,7 +9518,7 @@ private:
             ++alive;
             const auto id = sync_.IdOf(s.address);
             if (!id || id->kind != coop::protocol::ObjectKind::made || id->maker != self || horde_.Ours(s.address) ||
-                Sync::IsRaised(*id)) {
+                sync_.DirectorMade(s.address) || Sync::IsRaised(*id)) {
                 continue;  // another game's roll (a copy here), or one we made or raised: no horde of its own
             }
             const bool dead = s.life && s.life->life <= 0;
