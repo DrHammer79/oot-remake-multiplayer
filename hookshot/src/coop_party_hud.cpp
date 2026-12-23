@@ -291,7 +291,9 @@ bool Hud::Find(Game& game, std::uint64_t layout, std::vector<std::string>* log) 
     gauges_ = {};
     glows_ = {};
     labels_ = {};
-    foe_looked_ = foe_found_ = foe_lit_ = false;   // (the enemy hearts' set: looked for at the first foe on this layout)
+    // The enemy hearts' set: looked for at the first foe on this layout. foe_lit_ is kept: the screen is Resident, so
+    // hearts lit when a load began come through it lit, and Step puts them out.
+    foe_looked_ = foe_found_ = false;
     for (auto& t : label_texts_) t.Leave(steps_, now_ms_);   // (row 411: the boxes found before may still be drawn)
     if (block_ == 0) {
         const auto block = game.Call(game.At(CoopNativeUi::addr::kMalloc), {kBlockBytes, 0, 0, 0, 0});
@@ -1081,12 +1083,12 @@ bool Hud::Step(Game& game, const std::vector<Block>& blocks, std::optional<doubl
     // blocks whatever their number; an older pack without it: not shown (foe_shown() false, the caller logs
     // `hide no-part`). No foe: nothing looked for or called, but hiding what a foe showed.
     const bool want_foe = foe != nullptr && !foe->hearts.empty();
-    if (want_foe && !foe_looked_) FindFoe(game, log);
+    if ((want_foe || foe_lit_) && !foe_looked_) FindFoe(game, log);   // (foe_lit_: left lit by a load, Find)
     if (want_foe && foe_found_) {
         StepFoe(game, *foe, now_ms);
         foe_shown_ = foe_lit_ = true;
     } else if (foe_lit_) {
-        HideFoe(game);
+        HideFoe(game);   // (every pane found again is written once, whatever it had)
         foe_lit_ = false;
     }
     for (int s = 0; s < kSlots; ++s) {

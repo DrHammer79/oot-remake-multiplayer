@@ -218,6 +218,8 @@ of its text (`PaEnemyLocation_00`) under `N_ScaleL_00` (`tools/puppet_pack/party
 `Pa_CoopHeart_*`, `Pa_CoopGauge_*`, `Pa_CoopName_*`, the lines `Pa_CoopMore_0` and `Pa_CoopSelf_0`, and the enemy
 hearts' own set `Pa_CoopFoeName_0`, `Pa_CoopFoeHeart_00..19`, `Pa_CoopFoeGauge_0` (Settings > Game > Enemy hearts,
 the top middle; `hookshot/src/coop_party_hud.h`). A pack without the enemy set shows no enemy hearts.
+`PlayerStatus_00` is Resident, so a scene load does not close it: enemy hearts lit when a load begins are put out by
+`Hud::Step` once the HUD is back.
 
 ## Layouts and panes
 

@@ -1607,6 +1607,28 @@ TEST_CASE("party hud: the foe has its own parts beside every player, an older pa
     for (const auto& [name, pane] : old.panes) CHECK_FALSE(old.Shown(name));
 }
 
+// PlayerStatus_00 is Resident: a load does not close it, and nothing is called into it meanwhile.
+TEST_CASE("party hud: enemy hearts lit when a load begins are put out after it") {
+    FakeGame game;
+    game.Hud();
+    party::Hud hud;
+    const party::Foe foe{Quarters(22, 48), 2, 77};   // (12 hearts, the part heart and the line)
+    REQUIRE(hud.Step(game, {}, 0.15, nullptr, 1000, {}, &foe));
+    REQUIRE(hud.Step(game, {}, 0.15, nullptr, 1100, {}, &foe));
+    REQUIRE(game.Shown(FoeHeartName(0)));
+    REQUIRE(game.Shown("Pa_CoopFoeGauge_0"));
+    REQUIRE(game.Shown("Pa_CoopFoeName_0"));
+    ui::SetSceneLoading(true);
+    CHECK_FALSE(hud.Step(game, {}, 0.15, nullptr, 1200));
+    ui::SetSceneLoading(false);
+    ui::SetRunningScreens(std::vector<std::uint64_t>{}, true);   // (the game's HUD screen ran after the load)
+    REQUIRE(hud.Step(game, {}, 0.15, nullptr, 5000));            // the same layout, solo, no foe
+    CHECK_FALSE(hud.foe_shown());
+    for (int i = 0; i < party::kHearts; ++i) CHECK_FALSE(game.Shown(FoeHeartName(i)));
+    CHECK_FALSE(game.Shown("Pa_CoopFoeGauge_0"));
+    CHECK_FALSE(game.Shown("Pa_CoopFoeName_0"));
+}
+
 TEST_CASE("party hud: no foe given, the HUD makes exactly the calls it made before, a foe hit eases as a player's") {
     FakeGame a, b;
     a.Hud(), b.Hud();
