@@ -1552,7 +1552,7 @@ bool Join(const std::string& text_in, bool keeps_game, const std::string& asker)
 }
 
 // The note of co-op that ended here. While the game plays on in the co-op folder, its last line says that this play is
-// not kept and where the player's own saves are (the folder changes only on the title: CoopSave's HomeFrame). g_mutex.
+// not in their own saves, and where those are (the folder changes only on the title: CoopSave's HomeFrame). g_mutex.
 void SetEndNote(std::vector<std::string> lines) {
     if (CoopSave::PlaysCoopSave()) lines.emplace_back(CoopPauseTab::kStillInCoopSave);
     g_menu.SetNote(std::move(lines));
@@ -1568,7 +1568,7 @@ void SaySaveInChat() {
 
 // A guest's own Leave (or the Title screen row after an end they did not ask for): the game walks to the title as a
 // join's trip does, where this game is back on its own saves (CoopSave's HomeFrame). Nothing is saved first: this play
-// is in the co-op folder and is not kept either way. g_mutex.
+// is in the co-op folder, whose last save the next join keeps for that game's host. g_mutex.
 void WalkToTitle() {
     LOG_INFO(Core, "coop: multiplayer tab: left the friend's save: to the title for this game's own saves");
     CoopTitle::StopSaveWait();   // (no save of that session loads by itself there)

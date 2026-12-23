@@ -2716,6 +2716,21 @@ TEST_CASE("rehost-newer-save: joined with the co-op file loaded, played on until
         HostGone(w);
         REQUIRE(save::load_group_tag(coop));
         CHECK(save::load_group_tag(coop)->led_ms.has_value());
+        CoopOwnFile::TheHold().NewJoin();   // (made again: a new join, CoopAutoRejoin::KeepsGame)
+        g.mark = 370;
+        g.Autosave();
+        w.StartServer();
+        w.AddPeer("host").save_mark = 300;
+        w.Join();
+        CHECK(hold());
+        HostTells(game);
+        w.Frames(3);
+        REQUIRE(save::load_group_tag(coop));
+        CHECK(save::load_group_tag(coop)->game == kGroupGame);
+        const auto kept = save::kept_saves(store, kGroupGame);
+        REQUIRE_FALSE(kept.empty());
+        CHECK(MarkOfSlot(kept[0].dir) == 370);
+        CHECK(kept[0].tag.led());
     }
 }
 
