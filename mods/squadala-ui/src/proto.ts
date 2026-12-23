@@ -213,7 +213,8 @@ export function shapePoints(shape: number[], size: number): number[][] | null {
 }
 
 /** The live picture's place (`rect`, row 0019): the game's picture right of a window docked at the start edge,
- *  `windowWidth` virtual px wide, on a screen `screenWidth` x `screenHeight` px with `scale` px a virtual px. Fractions
+ *  whose far side is `windowWidth` virtual px from that edge, on a screen `screenWidth` x `screenHeight` px with
+ *  `scale` px a virtual px. Fractions
  *  of the picture (y down) and its width over its height; null before the screen is known. */
 export function liveRect(windowWidth: number, screen: { width: number; height: number; scale: number } | null):
   { x0: number; y0: number; x1: number; y1: number; aspect: number } | null {

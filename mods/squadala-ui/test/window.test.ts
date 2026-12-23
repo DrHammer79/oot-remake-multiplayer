@@ -151,6 +151,29 @@ export default {
     assert.ok(Math.abs(pic.height - 320) < 1 && pic.y + pic.height <= screenH, `the picture whole on a long page: ${JSON.stringify(pic)}`);
   },
 
+  // party-hud-readable: the hearts showed through the rows, the rows ran past the window's right edge, and
+  // "Auto-rejoin" wrapped into two lines
+  "the window has a ground of its own, its rows end inside it, and a short name beside a choice stays on one line": async (game, assert) => {
+    const fake = await connected(game);
+    await opened(game, fake);
+    fake.send({ ...PAGE, rev: 2, rows: [
+      { name: "Host  your friend", value: "", kind: 4, on: 0, left: 0, right: 0, fixed: 0 },
+      { name: "Resync from host", value: "Resync", kind: 0, on: 0, left: 0, right: 0, fixed: 0 },
+      { name: "Auto-rejoin", value: "Off", kind: 2, on: 0, left: 1, right: 1, fixed: 0 },
+    ] });
+    await game.frames(6);
+    const window = game.ui.find({ kind: "Window" });
+    const w = game.ui.layout(window);
+    const ends = (what: string, b: { x: number; width: number }) =>
+      assert.ok(b.x >= w.x && b.x + b.width <= w.x + w.width, `${what} inside the window: ${JSON.stringify(b)} ${JSON.stringify(w)}`);
+    ends("the value", game.ui.layout(game.ui.find("Resync")));
+    ends("the rows", game.ui.layout(game.ui.find({ kind: "Scroll" })));
+    const one = game.ui.layout(game.ui.find("Resync from host")).height;
+    assert.equal(game.ui.layout(game.ui.find("Auto-rejoin")).height, one, "Auto-rejoin on one line");
+    const ground = game.ui.look(window).background;
+    assert.ok(ground[3] > 0.9, `the window's ground, nearly solid: ${JSON.stringify(ground)}`);
+  },
+
   "is a system mod: ipc, its window and its key granted": async (game, assert) => {
     assert.equal(game.system, true);
     assert.ok(game.granted.has("ipc") && game.granted.has("ui.window"));
