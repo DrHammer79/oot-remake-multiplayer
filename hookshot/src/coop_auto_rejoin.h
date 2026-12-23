@@ -51,6 +51,8 @@ struct Facts {
                                 // relay's limit, and over it Join is shut for 10 minutes: v0.14.0 rows 783, 799)
     bool once = false;          // this start follows a restart the randomizer asked for to play the host's seed (row
                                 // 281, coop.ini rejoin_once): the start's join is made even with the setting off
+    bool saving = false;        // a join waits for the player's game to be saved first (BeforeJoined): no other try
+                                // meanwhile, and the next one kRetryMs after that wait ended
 };
 
 class Planner {
@@ -112,16 +114,16 @@ constexpr bool KeepsGame(bool asked, bool own_file, bool title_since, bool own_f
     return asked && !own_file && !(title_since && own_folder);
 }
 
-// What a Join does before anything of it is started (design-join-in-game-save-first-0153): the player's own join of a
-// friend's game while they play their own file ends in a trip to the title (AfterJoin::to_title), so their game is saved
-// first. Before the connect: once connected, the host's flags are applied to the file being played.
+// What a Join does before anything of it is started (design-join-in-game-save-first-0153): a join of a friend's game while
+// the player's own file is played ends in a trip to the title (AfterJoin::to_title), so their game is saved first. Before
+// the connect: once connected, the host's flags are applied to the file being played. Whoever asked for the join: a
+// drop's try that finds the player's own file loaded closes it the same way (fix-retry-saves-own-file-first-0152).
 enum class BeforeJoin { join_now, save_first };
-// `players_own`: the player pressed it (not the planner). `keeps_game`: as AfterJoined's. `own_folder`: the game saves
-// into the player's own folder now (not a friend's save's, not a Trial run's). `saved_or_waived`: the save was made, or
+// `keeps_game`: as AfterJoined's. `own_folder`: the game saves into the player's own folder now (not a friend's save's,
+// not a Trial run's). `saved_or_waived`: the save was made (also when this join's walk to the title is on already), or
 // the player chose to join without it.
-constexpr BeforeJoin BeforeJoined(bool players_own, bool keeps_game, bool on_title, bool own_folder, bool saved_or_waived) {
-    return players_own && !keeps_game && !on_title && own_folder && !saved_or_waived ? BeforeJoin::save_first
-                                                                                     : BeforeJoin::join_now;
+constexpr BeforeJoin BeforeJoined(bool keeps_game, bool on_title, bool own_folder, bool saved_or_waived) {
+    return !keeps_game && !on_title && own_folder && !saved_or_waived ? BeforeJoin::save_first : BeforeJoin::join_now;
 }
 
 // The drive to the title a join asked for (AfterJoin::to_title) has an owner, that join: dropped when its session is
