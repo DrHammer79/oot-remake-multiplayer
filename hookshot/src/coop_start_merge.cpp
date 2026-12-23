@@ -301,6 +301,7 @@ Boot BootOriginal(const fs::path& profile, const fs::path& home, bool original_o
                         if (!it->is_directory(ec)) continue;
                         const std::string folder = Utf8(it->path().filename());
                         if (folder.empty() || folder[0] == '.' || hos_coop_mods_own(folder.c_str())) continue;
+                        if (folder[0] == '-' || folder[0] == '_') continue;   // (no row in Longshot: nothing to switch off)
                         const std::string toml = TomlId(it->path());
                         CoopProfileMods::Entry e{toml.empty() ? "local/" + folder : toml, "mods/" + folder, false};
                         bool named = false;

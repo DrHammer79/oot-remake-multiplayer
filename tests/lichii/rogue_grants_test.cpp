@@ -778,3 +778,26 @@ TEST_CASE("owner-trial-pick-while-downed-0152: a heart picked while downed waits
     CHECK(flags.at("PlayerStatus.MaxLife") == 16);
     gr::SetOn(false);
 }
+
+TEST_CASE("rogue grants: growing up gives a kit's adult gear, exactly what its adult run file would hold") {
+    using Ids = std::vector<std::uint8_t>;
+    CHECK(gr::AdultGear(0).empty());
+    CHECK(gr::AdultGear(1).empty());
+    CHECK(gr::AdultGear(2) == Ids{lv::kGrantBow});
+    CHECK(gr::AdultGear(3).empty());   // (the same bag: the child has it already)
+    CHECK(gr::AdultGear(4) == Ids{lv::kGrantHammer});
+    CHECK(gr::AdultGear(5).empty());
+    CHECK(gr::AdultGear(31).empty());
+    for (std::uint8_t id = 0; id < CoopRogueKits::kCount; ++id) {
+        CAPTURE(int(id));
+        Game g;
+        const auto table = CoopRogue::KitOf(id);
+        for (const auto& r : table.child) g.flags.flags.at(r.hash).value = r.value;
+        for (const auto row : gr::AdultGear(id)) CHECK(g.give(row, 1).ok);
+        CHECK(g.give(lv::kGrantAdult, 1).ok);
+        for (const auto& r : table.adult) {
+            CAPTURE(r.hash);
+            CHECK(g.flags.flags.at(r.hash).value == r.value);
+        }
+    }
+}

@@ -211,6 +211,7 @@ void Machine::Enter(State state, std::uint64_t now_us) {
     spectate_since_us_ = now_us;
     quiet_us_ = 0;
     boss_told_ = false;
+    why_ = Why::none;
     move_ = Move::none;
     move_to_ = 0;
     move_since_us_ = 0;
@@ -545,6 +546,7 @@ Output Machine::Frame(const Input& in) {
             }
             out.by = watch_ != 0 ? watch_ : move_to_;
             out.events.push_back(Event::gave_up);
+            why_ = Why::gave_up;
             if (in.life && *in.life != kDownedLife) {
                 out.write_life = kDownedLife;
             }
@@ -580,6 +582,7 @@ Output Machine::Frame(const Input& in) {
             } else {
                 out.by = watch_;
                 out.events.push_back(Event::bled_out);
+                why_ = Why::bled_out;
             }
             if (in.life && *in.life != kDownedLife) {
                 out.write_life = kDownedLife;
@@ -741,6 +744,8 @@ Output Machine::Frame(const Input& in) {
     case State::spectating:
         out.guard = Guard::shielded;
         out.watching = watch_;
+        out.why = why_;
+        out.back = run ? Back::wave : in.boss_spectate ? Back::boss : Back::quiet;
         break;
     case State::out:
         out.guard = Guard::off;
@@ -1097,7 +1102,7 @@ BannerUse BannerUseOf(std::string_view own_line) {
     for (const std::string_view down :
          {"You are down.", "Nobody reached you in time:", "You gave up", "The boss fight goes on:"}) {
         if (own_line.starts_with(down)) {
-            return BannerUse::while_down;
+            return BannerUse::held;
         }
     }
     return BannerUse::page;
