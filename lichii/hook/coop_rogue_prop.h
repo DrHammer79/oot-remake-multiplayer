@@ -44,6 +44,7 @@ std::string_view KindName(Kind kind);
 // ---- the made id (coop_objects_sync.h: a made id is its maker's counter, under 2^32, with bits above it) ----
 // Bit 40 is a run's elite and bit 41 a Villain's raise (design-hv-open-options-0152), so the kind sits in bits 42-43.
 inline constexpr unsigned kIdShift = 42;
+inline constexpr std::uint64_t kKindMask = std::uint64_t{3} << kIdShift;  // the bits KindBits can set
 constexpr std::uint64_t KindBits(Kind kind) {
     return (static_cast<std::uint64_t>(kind) & 3u) << kIdShift;
 }
