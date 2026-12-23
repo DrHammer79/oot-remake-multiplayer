@@ -365,6 +365,7 @@ TEST_CASE("rogue prop: a pot we delete beside our Link is nobody's break, a brok
 
 TEST_CASE("rogue prop: a feature takes its own kind's events, the others' stay for theirs") {
     Game g;
+    g.Step();  // (the first walk names the scene, which forgets what was asked before it)
     REQUIRE(g.props.Make(Kind::pot, Mode::shared, rp::kPot, {0, 0, 0}) != 0);
     REQUIRE(g.props.Make(Kind::chest, Mode::shared, rp::kChestSmall, {9, 0, 0}) != 0);
     g.walk.gone = {{Kind::chest, std::string(rp::kChestSmall), 9, 1, {9, 0, 0}, 0, false, 0x90},
