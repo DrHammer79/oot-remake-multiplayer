@@ -496,6 +496,7 @@ CoopPauseMenu::Session SessionNow() {
         s.trial = {t.offered,  t.state,  t.wave,  t.elapsed_ms, t.arena,      t.problem,   t.result,
                    t.record,   t.shown,  t.own,   t.host_state, t.host_wave,  t.trip_busy, t.never_in,
                    t.orphan};
+        for (const auto& f : t.feats) s.trial.feats.push_back({f.id, f.have, f.done});   // design-trial-feats-0153
         // (design 4.6: Resync from host is refused in a run)
         if (s.state == State::kJoined && t.state != 0 && s.resync_held.empty()) {
             s.resync_held = CoopRogue::kNotInRunLine;
@@ -3997,6 +3998,7 @@ bool TestMenu(const std::string& page) {
             {"hv-rules", CoopPauseMenu::Page::kHvRules},
             {"address", CoopPauseMenu::Page::kAddress},       {"find-options", CoopPauseMenu::Page::kFindOptions},
             {"trial", CoopPauseMenu::Page::kTrial},
+            {"trial-feats", CoopPauseMenu::Page::kTrialFeats},
             {"custom-difficulty", CoopPauseMenu::Page::kCustomDifficulty}};
         const std::string_view which = std::string_view(page).substr(5);
         for (const auto& [word, at] : kPages) {

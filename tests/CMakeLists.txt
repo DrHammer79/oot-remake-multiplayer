@@ -294,6 +294,7 @@ add_executable(coop_tests
   lichii/rogue_run_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_rogue_run.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_rogue_records.cpp
   lichii/rogue_level_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_rogue_level.cpp
+  lichii/rogue_feats_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_rogue_feats.cpp
   lichii/rogue_grants_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_rogue_grants.cpp
   lichii/rogue_pick_test.cpp
   lichii/rogue_waves_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_rogue_waves.cpp
@@ -715,7 +716,7 @@ target_sources(coop_protocol_tests PRIVATE $<TARGET_OBJECTS:coop_enet_test_clock
 
 # Trial of Courage's trips (trial-saves-trips-0144): coop_save.cpp and coop_rogue_module.cpp with a fake game. A program
 # of its own: it compiles both files in, with stand-ins for the emulator's log and for the game's side they call.
-add_executable(coop_trial_tests main.cpp lichii/trial_trips_test.cpp)
+add_executable(coop_trial_tests main.cpp lichii/trial_trips_test.cpp ../hookshot/src/coop_rogue_feats_game.cpp)
 target_include_directories(coop_trial_tests PRIVATE trial_stubs)
 target_include_directories(coop_trial_tests PRIVATE ../hookshot/compat ../lichii/hook ../hookshot/src)
 if(MSVC)
