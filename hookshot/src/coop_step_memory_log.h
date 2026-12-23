@@ -21,6 +21,7 @@
 #include <cstdint>
 #include <mutex>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "coop_joint_log.h"
@@ -140,10 +141,11 @@ public:
         std::lock_guard lock(mutex_);
         line_ = std::move(line);
     }
-    // "physics: <line>\n", or "" before the first read.
+    // "physics <line>\n", or "" before the first read. No ':': the crash record writes a note line with one (or a '/',
+    // '\\', '@') as "redacted".
     std::string NoteLine() const {
         std::lock_guard lock(mutex_);
-        return line_.empty() ? std::string() : "physics: " + line_ + "\n";
+        return line_.empty() ? std::string() : "physics " + line_ + "\n";
     }
 
 private:

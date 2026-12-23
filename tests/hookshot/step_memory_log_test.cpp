@@ -107,5 +107,13 @@ TEST_CASE("step memory log: the crash note's line is empty until a line was read
     S::Last last;
     CHECK(last.NoteLine().empty());
     last.Set("step memory 4 KB in use of 1024 KB held, most 8 KB, limit 10240 KB (world 0)");
-    CHECK(last.NoteLine() == "physics: step memory 4 KB in use of 1024 KB held, most 8 KB, limit 10240 KB (world 0)\n");
+    CHECK(last.NoteLine() == "physics step memory 4 KB in use of 1024 KB held, most 8 KB, limit 10240 KB (world 0)\n");
+    // Longshot's crash record writes a note line with one of these as "redacted", and keeps 240 bytes of a line.
+    Memory m;
+    m.World(0, S::kMostBlocks, 0, 0x7fffffff, 0x7fffffff);
+    m.World(1, S::kMostBlocks, 0, 0x7fffffff, 0x7fffffff);
+    last.Set(S::Line(S::Read(m.Reader(), kBase)));
+    CHECK(last.NoteLine().size() > 100);
+    CHECK(last.NoteLine().size() <= 240);
+    CHECK(last.NoteLine().find_first_of(":/\\@") == std::string::npos);
 }
