@@ -82,9 +82,17 @@ Wear WearOf(Age age);
 // has (WearOf). Returns how many values were written (0: not a save, or none of them in it).
 int PutAge(std::vector<std::uint8_t>& progress, Age age);
 
-// The game opens its get-item box at the first of a pickup (its Bool IsGet.<actor> is 0), which holds Link in the middle
-// of a wave. A run file starts with those of a pot's drops set. These say only that the box was seen: an item's own flag
-// (IsGet.Item_Bomb) is not among them. PutSeen: how many that save has.
+// The game plays its get-item scene (Link holds the thing up, "You got ...") at the first of a pickup: while the save's
+// Bool HavePlayedGetEvent.<item> is 0, whatever IsGet says (a run file with IsGet.Obj_Rupee_Green 1 still played it, and
+// the game wrote the other Bool then). It holds Link in the middle of a wave, so a run file starts with all a pot can
+// drop as played. Ammo is known by the item it gives, not by the pickup's actor: Obj_ArrowBundle_Small is
+// Item_Arrow_Normal. These say only that the scene was seen; no item is owned by them.
+inline constexpr std::string_view kPlayedGets[] = {
+    "Obj_Rupee_Green",    "Obj_Rupee_Blue",     "Obj_Rupee_Red", "Obj_Rupee_Purple", "Obj_Rupee_Gold", "Obj_Heart",
+    "Obj_MagicJar_Small", "Obj_MagicJar_Large", "Obj_Fairy",     "Item_DekuStick",   "Item_DekuNut",   "Item_DekuSeed",
+    "Item_Arrow_Normal",  "Item_Bomb",          "Item_Bombchu"};
+// IsGet of the pickups themselves, as a save has it that took one. An item's own (IsGet.Item_Bomb: it is owned) is not
+// among them. PutSeen writes both lists: how many of them that save has.
 inline constexpr std::string_view kSeenPickups[] = {
     "Obj_Rupee_Green",      "Obj_Rupee_Blue",        "Obj_Rupee_Red",       "Obj_Rupee_Purple", "Obj_Rupee_Gold",
     "Obj_Heart",            "Obj_MagicJar_Small",    "Obj_MagicJar_Large",  "Obj_DekuSeed",     "Obj_Fairy",

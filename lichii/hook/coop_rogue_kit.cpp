@@ -215,13 +215,14 @@ int PutAge(std::vector<std::uint8_t>& progress, Age age) {
 
 int PutSeen(std::vector<std::uint8_t>& progress) {
     int n = 0;
-    for (const std::string_view pickup : kSeenPickups) {
-        const std::uint32_t hash = flag_hash("IsGet." + std::string(pickup));
-        if (const auto at = save::save_value_at(progress, hash, save::kSaveTypeBool)) {
+    const auto put = [&](const std::string& flag) {
+        if (const auto at = save::save_value_at(progress, flag_hash(flag), save::kSaveTypeBool)) {
             PutU32(progress, at->offset, 1);
             ++n;
         }
-    }
+    };
+    for (const std::string_view item : kPlayedGets) put("HavePlayedGetEvent." + std::string(item));
+    for (const std::string_view pickup : kSeenPickups) put("IsGet." + std::string(pickup));
     return n;
 }
 
@@ -233,7 +234,7 @@ std::vector<std::uint8_t> kit(std::span<const std::uint8_t> progress, Age age, c
     if (written != nullptr) *written = n;
     PutAge(out, age);   // (build-trial-child-start-0144: the run's Link is the kit's age)
     if (place) PutPlace(out, *place);
-    PutSeen(out);   // (the first of a pickup shows no get-item box in the middle of a wave)
+    PutSeen(out);   // (the first of a pickup plays no get-item scene in the middle of a wave)
     return out;
 }
 
