@@ -540,8 +540,11 @@ struct Glue {
                 // are seen by name).
                 const bool appear_due =
                     scenes_on && CoopLiveEvents::TheGameRequests().Live() && scenes.AppearDue(room->index);
+                // fix-gohma-one-starter-0152: a copy that runs its own because of our event says nothing of the fight.
+                const std::optional<bool> pre_battle =
+                    copy_in_event ? std::nullopt : CoopObjects::LastBossPreBattle(Bodies(*room));
                 const bool ready =
-                    readiness.Step(room->index, intro, CoopObjects::LastBossPreBattle(Bodies(*room)), in_intro,
+                    readiness.Step(room->index, intro, pre_battle, in_intro,
                                    CoopObjects::LastBossHurt(Bodies(*room)), appear_due) &&
                     !copy_in_event;
                 if (readiness.TakeFoughtNews() && intro.has_value() && !*intro) {
@@ -559,7 +562,7 @@ struct Glue {
                              : in_intro      ? "not ready to own the boss: our game plays its intro now"
                              : copy_in_event ? "not ready to own the boss: our copy of it runs our event"
                              : appear_due && intro.value_or(true)
-                                 ? "not ready to own the boss: its own Appear is not played here"
+                                 ? "not ready to own the boss: its own Appear is not played here and it is not hurt"
                                              : "not ready to own the boss: its intro is not played here",
                              room->intro);
                 }
@@ -896,6 +899,14 @@ bool Glue::Scenes(Core::System& system, std::uint64_t main, const Local& local, 
     for (const auto& line : a.log) {
         LOG_INFO(Core, "coop: boss: {}", line);
     }
+    {
+        // fix-gohma-one-starter-0152: our game runs her door's cutscene as its starter: she is claimed for it.
+        std::vector<std::string> claim;
+        if (a.claim) {
+            for (const auto body : CoopBoss::Bodies(CoopBoss::Rooms()[*a.claim])) claim.emplace_back(body);
+        }
+        CoopObjects::SetStarterBosses(std::move(claim));
+    }
     for (const auto& s : a.let_ask) {  // fix-boss-end-hold-0144: our copy's own end of a death another game started
         CoopBossAsk::TheBook().Allow(s, CoopEvery::NowUs());
     }
@@ -1144,7 +1155,7 @@ void Watch(bool event_running, const std::optional<std::string>& scene) {
         for (const auto& r : walk->reads) {
             all.push_back(CoopBossAsk::Boss{r.key, r.actor, r.copy, r.dead});
         }
-        CoopBossAsk::TheBook().Publish(all);
+        CoopBossAsk::TheBook().Publish(all, CoopEvery::NowUs());
     }
     std::lock_guard lock(watch_mutex);
     for (const auto& line : TheWatch().Step(walk->at_us, event_running, walk->reads, scenes)) {
@@ -1194,7 +1205,9 @@ void Asks(bool session, bool event_running) {
             }
         }
         for (const auto& room : CoopBoss::Rooms()) {  // (before Due: what AppearOwed judges by)
-            TheGlue().scenes.NoteWait(room.index, CoopObjects::LastBossPreBattle(Bodies(room)));
+            const auto pre_battle = CoopObjects::LastBossPreBattle(Bodies(room));
+            const bool own_event = pre_battle && CoopBossNative::TheTable().CopyInOwnEvent(Bodies(room));
+            TheGlue().scenes.NoteWait(room.index, pre_battle, own_event, now_us);
         }
         // Its owner asked and our copy did not within 1.5 s: its own flag is set (its own AI asks the scene).
         using Owed = CoopBossScenes::Director::Owed;

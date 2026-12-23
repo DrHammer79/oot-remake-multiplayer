@@ -17,6 +17,7 @@
 #include <map>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <span>
 #include <string>
 #include <string_view>
@@ -62,7 +63,12 @@ std::string_view VerdictName(Verdict v);
 class Book {
 public:
     // Every frame (the walk's bosses, owner and copy, dead ones too: the death is asked by a dead boss).
-    void Publish(std::span<const Boss> bosses);
+    // now_us: a copy made ours whose Appear passed here unasked within kOwnerAskUs: that pass is her owner's ask.
+    void Publish(std::span<const Boss> bosses, std::uint64_t now_us = 0);
+    // fix-gohma-one-starter-0152: the live copies whose own Appear was held since the last take (its game asks it every
+    // frame): our game's AI found our Link, so she is claimed for our game while her owner's still waits
+    // (CoopObjects::Sync::NoteOwnFind). Also through the server's 15 s after a hand-over (handover_back_us).
+    std::vector<std::uint64_t> TakeHeldAppears();
     // The owner's side: our boss's flag rose.
     void OwnerRose(std::uint64_t key, std::uint64_t now_us);
     // The mark for its next sample (nothing: none within kMarkUs). fresh: another mark than the last asked.
@@ -98,6 +104,7 @@ private:
         // manager takes it); a later request of that ask is refused.
         std::uint32_t passed_seq = 0;
         std::uint64_t passed_at = 0;
+        std::uint64_t let_at = 0;  // fix-gohma-one-starter-0152: its Appear last passed without its owner's ask (0: never)
     };
     struct Owned {
         std::uint32_t seq = 0;
@@ -108,6 +115,7 @@ private:
     std::vector<Boss> bosses_;
     std::map<std::uint64_t, Copy> copies_;
     std::map<std::uint64_t, Owned> owned_;
+    std::set<std::uint64_t> held_appears_;  // TakeHeldAppears
     struct Held {
         std::uint64_t since = 0;
         bool let = false;  // its "waited" line was said (once per hold)

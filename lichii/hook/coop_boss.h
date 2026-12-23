@@ -513,9 +513,10 @@ public:
     // animation known (every boss but Gohma): before, such a game stayed unready the whole fight and its stun never
     // took the boss.
     // `appear_due` (fix-gohma-intro-twice-0152, Director::AppearDue): the boss asks her own Appear and our game has not
-    // taken it in this fight. Seen in her wait before it and not out of it since, she is not ready, whatever the flag
-    // says: the door's cutscene (the flag) is only the first part, and a game ready after it took her in the middle of
-    // her owner's Appear. Out of that wait, or hurt (an Appear that never came here too): ready as before.
+    // taken it in this fight: not ready, whatever the flag or her animation says, until it is taken or she lost life. The
+    // door's cutscene (the flag) is only the first part, and a game ready after it took her in the middle of her
+    // owner's Appear. fix-gohma-one-starter-0152: that cutscene also walks her out of her wait ('Walk_Start'), which
+    // read as "her fight began" and handed her over before anybody had asked her Appear.
     bool Step(std::uint8_t room, std::optional<bool> intro_played, std::optional<bool> pre_battle,
               bool in_intro = false, std::optional<bool> hurt = std::nullopt, bool appear_due = false);
     void Reset();

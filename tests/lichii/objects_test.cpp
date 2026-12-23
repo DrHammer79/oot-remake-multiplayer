@@ -5890,6 +5890,40 @@ TEST_CASE("objects: fix-gohma-start-0144: a copy Gohma whose own AI found our Li
     CHECK_FALSE(run(true, "Pre_Battle_Ceiling_Wait", 2, "Enemy_Gohma_Larva"));  // no boss
 }
 
+TEST_CASE("objects: fix-gohma-one-starter-0152: the starter of her door cutscene claims her while she waits, never else") {
+    auto run = [&](bool starts, const std::string& owners, std::uint8_t owner = 2,
+                   const char* name = "Enemy_DungeonBoss_Gohma", bool heard = true) {
+        Sync sync;
+        sync.SetPlayer(proto::Vec3{20.0f, 0.0f, 0.0f});
+        Tick(sync, 0, {Acting(0x100, 0x11, 2, 0.0f, owners, name)});
+        const proto::ObjectId id = *sync.IdOf(0x100);
+        Own(sync, id, owner);
+        if (heard) sync.Receive(OwnerSample(id, owner, 10 * kMs, 0.0f, 2, owners));
+        if (starts) sync.SetStarter({name});
+        std::optional<std::uint8_t> flags;
+        for (const auto& p : All<proto::ObjectPresent>(Tick(sync, 100 * kMs, {Acting(0x100, 0x11, 2, 0.0f, owners, name)}))) {
+            flags = p.objects[0].flags;
+        }
+        const bool claimed = flags && (*flags & kTargeting) != 0;
+        if (claimed && starts) {
+            // The cutscene is over: the claim ends at once (no keep: another game's find is next).
+            sync.SetStarter({});
+            for (const auto& p : All<proto::ObjectPresent>(Tick(sync, 200 * kMs, {Acting(0x100, 0x11, 2, 0.0f, owners, name)}))) {
+                flags = p.objects[0].flags;
+            }
+            CHECK((*flags & kTargeting) == 0);
+        }
+        return claimed;
+    };
+    CHECK(run(true, "Sleep"));  // the first tick: no 1 s hold (her owner's game joins the cutscene at once)
+    CHECK(run(true, "Pre_Battle_Ceiling_Wait"));
+    CHECK(run(true, "Sleep", 2, "Enemy_DungeonBoss_Gohma", false));  // her owner is away: nothing heard of her yet
+    CHECK_FALSE(run(false, "Sleep"));
+    CHECK_FALSE(run(true, "Walk_Start"));  // out of her wait: her owner's
+    CHECK_FALSE(run(true, "Sleep", 0));    // nobody's yet
+    CHECK_FALSE(run(true, "Sleep", 2, "Enemy_Gohma_Larva"));
+}
+
 TEST_CASE("objects: a copy made ours gets its own wake back, never its rest (fix-plant-stays-hidden-0152)") {
     // Owner, rc3: a Deku Baba handed over in the middle of its rise was put back into its buried 'Wait' for good.
     CHECK_FALSE(Sync::GivesOwnPlayBack("Wait", "Wait"));

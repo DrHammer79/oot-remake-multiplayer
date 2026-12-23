@@ -229,12 +229,12 @@ bool Readiness::Step(std::uint8_t room, std::optional<bool> intro_played, std::o
     }
     if (pre_battle == true) {
         seen_pre_battle_ = true;
-    } else if (!fought_ && ((pre_battle == false && seen_pre_battle_) || hurt == true)) {
+    } else if (!fought_ && ((pre_battle == false && seen_pre_battle_ && !appear_due) || hurt == true)) {
         fought_ = true;
         fought_news_ = true;
     }
-    if (appear_due && seen_pre_battle_ && !fought_) {
-        return false;  // (an event's animation reads as nothing: her owner's Appear on our copy is no fight yet)
+    if (appear_due && !fought_) {
+        return false;  // (no animation says the fight began: the door's cutscene itself walks her: 'Walk_Start')
     }
     return !(intro_played.has_value() && !*intro_played) || fought_;
 }
