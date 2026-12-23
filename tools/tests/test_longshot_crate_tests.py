@@ -46,6 +46,23 @@ class CrateList(unittest.TestCase):
             self.assertEqual(names, ["crash", "longshot-sites", "host-sys"])
             self.assertEqual(missing, ["game/crates/gone"])
 
+    def test_the_pause_button_fixture_empties_the_page_too(self):
+        (path, old, new, why), = t.WAITS["game-core"]
+        self.assertTrue(why)
+        self.assertNotIn(old, new)  # else a killed run's leftover could not be told from the pin's own line
+        fixture = "        {\n            let mut s = state();\n            %s\n            s.taken = [0; SLOTS];\n"
+        with tempfile.TemporaryDirectory() as root:
+            full = os.path.join(root, *path.split("/"))
+            os.makedirs(os.path.dirname(full))
+            with open(full, "w", encoding="utf-8", newline="") as f:
+                f.write(fixture % old)
+            changed = t.put_waits(root, ["game-core"])
+            with open(full, encoding="utf-8", newline="") as f:
+                self.assertEqual(f.read(), fixture % new)
+            t.restore_waits(changed)
+            with open(full, encoding="utf-8", newline="") as f:
+                self.assertEqual(f.read(), fixture % old)
+
     def test_waits_are_put_in_and_put_back(self):
         path, old, new, why = t.WAITS["longshot-builder"][0]
         self.assertIn("take_within(", new)  # a wait for the lock, never a sleep
@@ -76,30 +93,33 @@ class CrateList(unittest.TestCase):
                     t.put_waits(root, ["longshot-builder"])
                 self.assertEqual(got(), text)
 
-    def test_only_the_two_broken_examples_are_left_out(self):
+    def test_only_the_broken_examples_are_left_out(self):
         import tempfile
-        self.assertNotIn("testing_game::tests::every_example_passes_its_tests_5", [n for n, _ in t.SKIP["modtool"]])
+        self.assertEqual(t.BROKEN_EXAMPLES, (), "v4.3.0: every example passes on the unpatched pin")
+        self.assertNotIn("modtool", t.SKIP, "v4.3.0: every modtool test passes on the unpatched pin")
+        broken = ("expressions", "statues")
         with tempfile.TemporaryDirectory() as root:
             for n in ("expressions", "statues", "other"):
                 os.makedirs(os.path.join(root, t.EXAMPLES_DIR, n, "test"))
-            moved = t.hide_examples(root)
+            self.assertEqual(t.hide_examples(root), [], "none is left out on this pin")
+            moved = t.hide_examples(root, broken)
             ex = os.path.join(root, t.EXAMPLES_DIR)
             self.assertEqual(sorted(os.path.basename(d) for d in moved), ["expressions", "statues"])
             self.assertTrue(os.path.isdir(os.path.join(ex, "other", "test")))
             self.assertFalse(os.path.exists(os.path.join(ex, "statues", "test")))
-            self.assertEqual(len(t.hide_examples(root)), 2)  # a second run after a killed one still works
+            self.assertEqual(len(t.hide_examples(root, broken)), 2)  # a second run after a killed one still works
             t.restore_examples(moved)
             self.assertTrue(os.path.isdir(os.path.join(ex, "statues", "test")))
             self.assertTrue(os.path.isdir(os.path.join(ex, "expressions", "test")))
 
     def test_skips_are_exact_names_with_reasons(self):
-        cmd = t.cargo_cmd("cargo", "modtool", "x86_64-unknown-linux-gnu", 4)
-        self.assertEqual(cmd[:9], ["cargo", "test", "--locked", "--offline", "-p", "modtool", "--target",
+        cmd = t.cargo_cmd("cargo", "api", "x86_64-unknown-linux-gnu", 4)
+        self.assertEqual(cmd[:9], ["cargo", "test", "--locked", "--offline", "-p", "api", "--target",
                                    "x86_64-unknown-linux-gnu", "--jobs"])
         tail = cmd[cmd.index("--"):]
         self.assertEqual(tail[:2], ["--", "--exact"])
-        self.assertEqual(tail[2::2], ["--skip"] * len(t.SKIP["modtool"]))
-        self.assertEqual(tail[3::2], [n for n, _ in t.SKIP["modtool"]])
+        self.assertEqual(tail[2::2], ["--skip"] * len(t.SKIP["api"]))
+        self.assertEqual(tail[3::2], [n for n, _ in t.SKIP["api"]])
         self.assertNotIn("--", t.cargo_cmd("cargo", "crash", "x"), "a crate with no skips: no test arguments")
         for crate, tests in t.SKIP.items():
             for name, why in tests:

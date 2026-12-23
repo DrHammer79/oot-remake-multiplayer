@@ -4,7 +4,8 @@
 // one, each game's own torch, the blessings on our Link's numbers, the notice, the HUD's line. One line of
 // coop_rogue_feature_list.cpp runs it.
 //
-// The run's owner decides (its coop-options.ini "trial_shrines = 1"; kOnByDefault): a guest shows what the owner sends.
+// The run's owner decides (its Trial page's Shrines row: coop_title_menu.h Options::trial_shrines), as its run starts: a
+// guest shows what the owner sends.
 #pragma once
 
 #include <cstdint>
@@ -14,9 +15,6 @@
 #include "coop_rogue_features.h"
 
 namespace CoopRogueShrineGame {
-
-// Whether a run of ours has shrines with no "trial_shrines" line. Off until the Trial page has its row (design phase 3).
-inline constexpr bool kOnByDefault = false;
 
 CoopRogueFeatures::Bytes Pack(const CoopRogueFeatures::Now& now);
 void OnValue(const CoopRogueFeatures::Now& now, std::uint8_t player, std::span<const std::uint8_t> body);

@@ -30,7 +30,8 @@ namespace CoopModsTab {
 // Each line holds at most kNoteLetters letters of width and bytes: a line of the - page's list with no value
 // (CoopPauseTab::kListLineChars, the same number: tests/hookshot/mods_tab_test.cpp), so the native list never cuts one.
 inline constexpr std::size_t kNoteLetters = 46;
-std::vector<std::string> NoteLines(const std::string& text);
+// `letters`: another line's room (a title button's).
+std::vector<std::string> NoteLines(const std::string& text, std::size_t letters = kNoteLetters);
 
 enum class Input { kUp, kDown, kLeft, kRight, kDecide, kBack, kErase };
 

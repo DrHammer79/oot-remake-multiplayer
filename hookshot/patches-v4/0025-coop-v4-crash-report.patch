@@ -1,6 +1,6 @@
 coop: v4 crash report, nothing to Longshot (v3 0027): no report address, no performance statistics, no build report, co-op's page instead of Longshot's issues, co-op's own log lines out of every report, release label off, Save my pipeline list never shown
 
-Base: Longshot v4.2.0 + patches-v4 0001-0015. Apply with: git apply hookshot/patches-v4/0025-coop-v4-crash-report.patch
+Base: Longshot v4.3.0 + patches-v4 0001-0015. Apply with: git apply hookshot/patches-v4/0025-coop-v4-crash-report.patch
 v4.1.0 port: Longshot #3451/#3447 (settings_before, the run's lines from its start, [longshot pre-crash] lines): co-op's filter before them; coop::private reads through the pre-crash mark.
 
 A co-op build is not Longshot's to support (owner's decision, 2026-11-17): it sends nothing to Longshot's services,
@@ -39,7 +39,7 @@ index a9048d683..471d69a90 100644
 -perf_reports = https://data-services.magicbean.dev/telemetry/perf
 +perf_reports =
 diff --git a/builder/crates/build-assets/src/share.rs b/builder/crates/build-assets/src/share.rs
-index 3ad45c23e..e3221de00 100644
+index 027cd559a..4bec3da0f 100644
 --- a/builder/crates/build-assets/src/share.rs
 +++ b/builder/crates/build-assets/src/share.rs
 @@ -16,8 +16,11 @@ use std::collections::BTreeMap;
@@ -428,10 +428,10 @@ index 09c38205a..8376606f9 100644
 +    }
  }
 diff --git a/builder/crates/crash/src/facts.rs b/builder/crates/crash/src/facts.rs
-index abd915900..511e68fea 100644
+index 336649504..b5eb70e8d 100644
 --- a/builder/crates/crash/src/facts.rs
 +++ b/builder/crates/crash/src/facts.rs
-@@ -675,8 +675,8 @@ pub fn message(v: Verdict, stage: Stage, cause: Cause, send: bool) -> String {
+@@ -729,8 +729,8 @@ pub fn message(v: Verdict, stage: Stage, cause: &Cause, send: bool) -> String {
          headline(if v == Verdict::Start { "Longshot stopped" } else { "Longshot closed unexpectedly" }, stage);
      format!(
          "{headline}.\n\nWhat went wrong: {}\n\n{}Report manually copies a report to your clipboard (the error, your PC's hardware \
@@ -443,7 +443,7 @@ index abd915900..511e68fea 100644
          if send {
              "Report automatically shows you what would go to the Longshot team, and sends it only when you press Send.\n\n"
 diff --git a/builder/crates/crash/src/facts/tests.rs b/builder/crates/crash/src/facts/tests.rs
-index 6fb6ed3cf..5431d711d 100644
+index 0d8dd421a..56dc123de 100644
 --- a/builder/crates/crash/src/facts/tests.rs
 +++ b/builder/crates/crash/src/facts/tests.rs
 @@ -2,7 +2,7 @@
@@ -455,7 +455,7 @@ index 6fb6ed3cf..5431d711d 100644
  use crate::redact::Who;
  
  const RUN: &str = "0123456789abcdef0123456789abcdef";
-@@ -504,29 +504,6 @@ fn a_normal_exit_is_no_crash() {
+@@ -569,29 +569,6 @@ fn a_normal_exit_is_no_crash() {
      assert_eq!(v(&none, &failed, Some(3)).0, Verdict::Start);
  }
  
@@ -486,7 +486,7 @@ index 6fb6ed3cf..5431d711d 100644
  fn the_box_after_report_never_says_copied_when_nothing_took_it() {
      use names::{Copied, clip_tools, ready_text};
 diff --git a/builder/crates/crash/src/flow.rs b/builder/crates/crash/src/flow.rs
-index 1ec028198..b1b40ef57 100644
+index 77e025169..b59439082 100644
 --- a/builder/crates/crash/src/flow.rs
 +++ b/builder/crates/crash/src/flow.rs
 @@ -158,7 +158,8 @@ fn send_report(s: &Shown, ui: &mut dyn Pages, desk: &mut Desk) -> bool {
@@ -509,7 +509,7 @@ index 1ec028198..b1b40ef57 100644
      let m = names::ready_text(copied, opened, saved.then_some(local.as_str()));
      let buttons: &[&str] = if saved { &["Open the report", "Done"] } else { &["Done"] };
 diff --git a/builder/crates/crash/src/lib.rs b/builder/crates/crash/src/lib.rs
-index ea4e13888..a8195cf1e 100644
+index 0250abe61..cb0b3822d 100644
 --- a/builder/crates/crash/src/lib.rs
 +++ b/builder/crates/crash/src/lib.rs
 @@ -17,6 +17,7 @@
@@ -644,7 +644,7 @@ index e1a5cd3e5..053e8c9b2 100644
      if let Some(path) = saved {
          s.push_str(&format!("\n\nIt is saved as {path}."));
 diff --git a/builder/crates/crash/src/report.rs b/builder/crates/crash/src/report.rs
-index 5f0790e8f..e1197a1eb 100644
+index 0c297bda2..4b38e6810 100644
 --- a/builder/crates/crash/src/report.rs
 +++ b/builder/crates/crash/src/report.rs
 @@ -206,7 +206,11 @@ impl Shown {
@@ -672,7 +672,7 @@ index 5f0790e8f..e1197a1eb 100644
 +            names::utc(now),
 +            names::ISSUES
          );
-         let message = facts::message(self.verdict, self.stage, self.cause, false);
+         let message = facts::message(self.verdict, self.stage, &self.cause, false);
          b.push_str(&format!("{}\nWhat went wrong: {}\n", message.split('\n').next().unwrap_or(""), self.cause.text()));
 @@ -464,43 +469,6 @@ impl Shown {
          }
@@ -833,7 +833,7 @@ index 78590d621..1cbd633ad 100644
      loop {
          let hit = ui.page(&Page { title: "Longshot: the game could not be built", text, block: None, buttons });
 diff --git a/game/crates/longshot-game/src/pipeline_share.rs b/game/crates/longshot-game/src/pipeline_share.rs
-index 6ba0910e9..b63944bf0 100644
+index fdb6ba75d..b8fff9281 100644
 --- a/game/crates/longshot-game/src/pipeline_share.rs
 +++ b/game/crates/longshot-game/src/pipeline_share.rs
 @@ -20,8 +20,9 @@ mod platform;
@@ -864,7 +864,7 @@ index 554b463d1..1c3f1b360 100644
  help = "Helps remove first-load stutter for everyone: saves the pipelines your play built (shader hashes and draw state, no game data) with a filled-in report as a zip in Downloads, copies the report and opens the \"Submit your pipelines\" issue. Attach the zip there and paste the report. Nothing is uploaded for you."
  verb = "Save"
 diff --git a/game/mods/menu/test/menu.test.ts b/game/mods/menu/test/menu.test.ts
-index fa7a2a8c7..508ace1c8 100644
+index 7a9faba6a..2aa0bc5ad 100644
 --- a/game/mods/menu/test/menu.test.ts
 +++ b/game/mods/menu/test/menu.test.ts
 @@ -126,6 +126,8 @@ function wantKeys(page: string): string[] {
@@ -874,13 +874,13 @@ index fa7a2a8c7..508ace1c8 100644
 +    if (e === "save_pipeline_list")
 +      continue;   // (oot-remake-multiplayer's patch-v4 0025: never shown in a co-op build, game/mods/developer's hideWhen)
      if (typeof e === "string" && (isRecording(e) || isPicked(e) || e === "dlss5" || e === "dlss_fg_through"
-       || e === "custom_output_size" || e === "headset_aim_hand"
+       || e === "dlss_pre_bloom" || e === "custom_output_size" || e === "headset_aim_hand"
        || declOf(e)?.hideWhen === "motion_style != 1")) {
 diff --git a/gpu/vk/perf_report.cpp b/gpu/vk/perf_report.cpp
-index bfeb50e14..cdf7a7934 100644
+index 6a8de3ca0..0b4426df8 100644
 --- a/gpu/vk/perf_report.cpp
 +++ b/gpu/vk/perf_report.cpp
-@@ -412,6 +412,9 @@ void at_exit() {
+@@ -413,6 +413,9 @@ void at_exit() {
  
  bool perf_report_init() {
      folder = game_dir_path();
@@ -931,7 +931,7 @@ index df6094250..e4ff65fa0 100644
  # (test_fps_overlay_order: the headless shot path ticks the menu and UI and draws the overlays with the window's mode)
  [[rule]]
 diff --git a/gpu/vk/tests/pipeline/pipeline_share.cpp b/gpu/vk/tests/pipeline/pipeline_share.cpp
-index bafa552e0..cf57a1456 100644
+index 6d33b6fa3..ab48931ad 100644
 --- a/gpu/vk/tests/pipeline/pipeline_share.cpp
 +++ b/gpu/vk/tests/pipeline/pipeline_share.cpp
 @@ -8,7 +8,7 @@
@@ -943,7 +943,7 @@ index bafa552e0..cf57a1456 100644
      return m[1];
  }
  static std::vector<std::string> numbers(const std::string& t) {
-@@ -60,6 +60,11 @@ TEST_CASE("the Debug tab's row saves the list, opens nothing headless and upload
+@@ -55,6 +55,11 @@ TEST_CASE("the Debug tab's row saves the list, opens nothing headless and upload
      for (const char* want : {"type = \"button\"", "verb = \"Save\"", "place = { tab = \"debug\", section = \"developer\" }",
                               "{ when = \"status.pipelineList == 2\", text = \"Saved\" },\n  { when = \"status.pipelineList == 3\", text = \"Not saved\" },\n  { text = \"Save\" },"})
          CHECK_MESSAGE(src_has(row, want), want);
