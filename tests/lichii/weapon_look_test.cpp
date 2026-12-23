@@ -241,6 +241,7 @@ TEST_CASE("weapon look P2: a row's look kind follows its own on-hit block (adden
     int swords = 0;
     for (const auto& r : CoopRogueArsenal::kRows) {
         if (r.kind != CoopRogueArsenal::Kind::item || CoopRogueArsenal::FamilyOf(r.item) != Item::sword) continue;
+        if (r.kit != 0) continue;
         ++swords;
         const std::uint8_t b = BitsOf(r);
         const int kinds = ((b & kElementBits) != 0) + ((b & kEdgeBit) != 0) + ((b & kPowderBit) != 0);
@@ -381,6 +382,10 @@ TEST_CASE("weapon look P4: every item row has a piece or a named none, and every
     int rows = 0;
     for (const auto& row : kRows) {
         if (row.kind != Kind::item) continue;
+        if (row.kit != 0) {  // (a kit's bonus: no look, design-trial-six-merge-0153)
+            CHECK(BitsOf(row) == 0);
+            continue;
+        }
         ++rows;
         const std::string id(row.id);
         CAPTURE(id);

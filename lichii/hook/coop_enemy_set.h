@@ -34,6 +34,7 @@
 #include <string_view>
 #include <vector>
 
+#include "coop/protocol/messages/session.hpp"
 #include "coop/protocol/spawn_guard.hpp"
 
 namespace CoopEnemySet {
@@ -250,6 +251,15 @@ inline std::string HexOf(const Digest& digest, std::size_t bytes = 32) {
         out += "0123456789abcdef"[digest[i] & 15];
     }
     return out;
+}
+
+// What HELLO says of the set (phase 3: the server lets a joiner in only with the host's); none: no set.
+inline std::optional<coop::protocol::EnemyFiles> ForHello() {
+    using Files = coop::protocol::EnemyFiles;
+    static_assert(bits::custom == Files::kCustom && bits::enhanced == Files::kEnhanced && bits::extra == Files::kExtra);
+    const Set* set = Now();
+    if (set == nullptr) return std::nullopt;
+    return Files{set->built, set->extra, set->bits};
 }
 
 // The log's lines about the set (after "coop: enemies: ").
