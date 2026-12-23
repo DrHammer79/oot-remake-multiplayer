@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "coop_boss.h"
 #include "coop_boss_rings.h"
 
 #include <doctest/doctest.h>
@@ -69,9 +70,9 @@ TEST_CASE("boss rings: hearts by boss, no ring in the other fights") {
 }
 
 TEST_CASE("boss rings: calm only in the known quiet animations, an unknown one is busy") {
-    CHECK(MoodOf("Enemy_DungeonBoss_KingDodongo", "Walk_Loop") == Mood::calm);
-    CHECK(MoodOf("Enemy_DungeonBoss_KingDodongo", "Inhale_Start") == Mood::busy);
-    CHECK(MoodOf("Enemy_DungeonBoss_KingDodongo", "Rolling_End_Turn") == Mood::busy);
+    CHECK(MoodOf("Enemy_DungeonBoss_Dodongo", "Walk_Loop") == Mood::calm);
+    CHECK(MoodOf("Enemy_DungeonBoss_Dodongo", "Inhale_Start") == Mood::busy);
+    CHECK(MoodOf("Enemy_DungeonBoss_Dodongo", "Rolling_End_Turn") == Mood::busy);
     CHECK(MoodOf("Enemy_DungeonBoss_Volvagia", "InGroundWait") == Mood::calm);
     CHECK(MoodOf("Enemy_DungeonBoss_Volvagia", "Wait") == Mood::busy);   // the hammer opening
     CHECK(MoodOf("Enemy_DungeonBoss_Volvagia", "Fly_WaitAppear_L") == Mood::busy);
@@ -83,6 +84,23 @@ TEST_CASE("boss rings: calm only in the known quiet animations, an unknown one i
     CHECK(MoodOf("Enemy_DungeonBoss_Ganon_SecondHalfBattle", "SecondHalfBattle_Wait") == Mood::calm);
     CHECK(MoodOf("Enemy_DungeonBoss_Ganon", "Attack_Slash") == Mood::busy);
     CHECK(MoodOf("Enemy_DungeonBoss_Gohma", "Wait") == Mood::busy);
+}
+
+TEST_CASE("boss rings: every body of a fight with rings is known by the game's own name") {
+    int fights = 0;
+    for (const std::string_view scene : {"InsideTheDekuTree", "DodongoCavern", "InsideJabuJabusBelly", "ForestTemple",
+                                         "FireTemple", "WaterTemple", "ShadowTemple", "SpiritTemple", "InsideGanonCastle",
+                                         "FinalBattleField"}) {
+        const auto boss = CoopBoss::BossOfScene(scene);
+        if (!boss || QuartersOf(boss->row) == 0) continue;
+        ++fights;
+        for (const std::string_view body : CoopBoss::AllBodies(*boss)) {
+            CAPTURE(std::string(body));
+            // (Volvagia's "Wait" is her opening; "Fly" is her calm one.)
+            CHECK((MoodOf(body, "Wait") == Mood::calm || MoodOf(body, "Fly") == Mood::calm));
+        }
+    }
+    CHECK(fights == 4);
 }
 
 TEST_CASE("boss rings: every living body must be calm, and one game leads") {

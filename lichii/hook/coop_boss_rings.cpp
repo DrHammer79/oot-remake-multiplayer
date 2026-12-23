@@ -46,7 +46,7 @@ std::int32_t QuartersOf(std::uint8_t boss) {
 }
 
 Mood MoodOf(std::string_view actor, std::string_view animation) {
-    if (actor == "Enemy_DungeonBoss_KingDodongo") {
+    if (actor == "Enemy_DungeonBoss_Dodongo") {
         if (animation == "Wait" || animation.starts_with("Walk")) return Mood::calm;
         return animation.starts_with("Turn") ? Mood::between : Mood::busy;
     }
