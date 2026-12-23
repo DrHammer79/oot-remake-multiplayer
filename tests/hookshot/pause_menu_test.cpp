@@ -708,12 +708,14 @@ TEST_CASE("pause tab: a guest in the friend's save: Leave says it goes to the ti
     m.Show(CoopTitleMenu::Options{});
     Session s = Joined();
     s.leave_to_title = s.title_row = true;
+    s.lines.clear();   // (they stand in for the rows' help on Your game)
     m.SetSession(s);
     CHECK_FALSE(Has(m, "Title screen"));   // (in the game: Leave is the way)
     m.Open(Page::kYourGame);
     SelectRow(m, "Leave the game");
     CHECK(m.view().help == CoopPauseMenu::kLeaveToTitleHelp);
     m.Press(Input::kDecide);
+    CHECK(Has(m, "You go back to the title screen and your own saves."));   // (seen with the cursor still on No)
     m.Press(Input::kDown);
     CHECK(Selected(m) == "Yes");
     CHECK(m.view().help == CoopPauseMenu::kLeaveToTitleHelp);
@@ -738,10 +740,14 @@ TEST_CASE("pause tab: a guest in the friend's save: Leave says it goes to the ti
     m.SetTitle(false);
     m.SetSession(Session{});
     CHECK_FALSE(Has(m, "Title screen"));
-    m.SetSession(Joined());
+    s = Joined();
+    s.lines.clear();
+    m.SetSession(s);
     m.Open(Page::kYourGame);
     SelectRow(m, "Leave the game");
     CHECK(m.view().help == "Leaves your friend's game (asks first).");
+    m.Press(Input::kDecide);
+    CHECK(Has(m, "Your friend's game goes on without you."));
 }
 
 TEST_CASE("pause tab: co-op that came with the game's start: Your game works as a guest's, Host and Join say why not") {
