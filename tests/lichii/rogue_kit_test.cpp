@@ -329,6 +329,37 @@ TEST_CASE("rogue kit: the pickups of a pot count as seen in the run file, no ite
     CHECK(bare == FakeSave(FullStory()));
 }
 
+TEST_CASE("rogue kit: no drop of a pot plays its get-item scene in a run, and the story save keeps its own") {
+    // What a pot drops (rupees, heart, magic, sticks, nuts, seeds, arrows, bombs), by the name its scene is kept under.
+    const std::pair<const char*, std::uint32_t> kinds[] = {
+        {"Obj_Rupee_Green", 0x1984801fu},     // (these hashes: the game's own writes and saves)
+        {"Obj_Rupee_Blue", 0x920121e6u},  {"Obj_Rupee_Red", 0x9e6f7ac2u},      {"Obj_Heart", 0xb8b1c1afu},
+        {"Obj_MagicJar_Small", 0x7ecb9592u}, {"Obj_MagicJar_Large", 0x174d4900u}, {"Item_DekuStick", 0xc803c1ecu},
+        {"Item_DekuNut", 0x752f8b38u},    {"Item_DekuSeed", 0x76db97abu},      {"Item_Arrow_Normal", 0xe60ecb10u},
+        {"Item_Bomb", 0xa795bc63u}};
+    Story s = FullStory();
+    for (const auto& [name, hash] : kinds) {
+        CHECK(flag_hash(std::string("HavePlayedGetEvent.") + name) == hash);
+        s.bools[hash] = 0;
+    }
+    s.bools[H("IsGet.Item_Bomb")] = 0;
+    const Bytes story = FakeSave(s);
+    const auto at = [](const Bytes& save_bytes, std::uint32_t hash) {
+        const auto v = save::save_value_at(save_bytes, hash, save::kSaveTypeBool);
+        REQUIRE(v.has_value());
+        return save_bytes[v->offset];
+    };
+    for (const Age age : {Age::child, Age::adult}) {
+        const Bytes run = CoopRogue::kit(story, age, CoopRogue::DefaultKit());
+        for (const auto& [name, hash] : kinds) {
+            CAPTURE(std::string(name));
+            CHECK(at(run, hash) == 1);
+            CHECK(at(story, hash) == 0);   // (a new save's own first times stay)
+        }
+        CHECK(at(run, H("IsGet.Item_Bomb")) == 0);   // seen is not owned
+    }
+}
+
 TEST_CASE("rogue kit: the marker round trip and bad markers") {
     const CoopRogue::Marker m{fs::path("C:/save/0400486024DEC000/slot_01"),
                               {{"progress.sav", 0x0123456789abcdefull}, {"caption.sav", 0xfedcba9876543210ull}}};
