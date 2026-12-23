@@ -232,7 +232,37 @@ class RowsTest(unittest.TestCase):
         for name in [p[0] for p in SYSTEM]:
             self.assertEqual(pane(n, name)[:3], pane(d, name)[:3], name)   # the page's own panes where they were
         with self.assertRaises(pm.PauseMenuError):
-            pm.add_system_buttons(n)   # (twice)
+            pm.add_system_buttons(pm.add_help(n))   # (co-op's part made on it already: never doubled)
+
+    def test_beside_a_seeds_own_system_button_ours_is_the_next_name_a_row_below_it(self):
+        # fix-seed-system-button-0153: the randomizer's Save Warp is a Pa_Button_05 of its own under Title Screen.
+        def seed(*buttons):
+            y3, y4 = pane(system(), "Pa_Button_03")[1], pane(system(), "Pa_Button_04")[1]
+            return ui_pack.clone_parts(system(), [ui_pack.Copy("Pa_Button_03", b, (100.0, (i + 2) * (y4 - y3)))
+                                                  for i, b in enumerate(buttons)])
+        d = seed("Pa_Button_05")
+        n = pm.add_system_buttons(d)
+        panes, parts = ui_pack.read_layout(n)
+        self.assertEqual((panes[-1].name, parts[-1].name), ("Pa_Button_06", "Pa_Button_06"))
+        self.assertEqual(panes[-1].id, ui_pack.part_id("Pa_Button_06"))
+        self.assertEqual(struct.unpack_from("<I", n, panes[-1].record + 0x38)[0] & 1, 0)   # (stored hidden)
+        x3, y3, parent3, _ = pane(n, "Pa_Button_03")
+        x4, y4, _, _ = pane(n, "Pa_Button_04")
+        self.assertEqual(pane(n, "Pa_Button_06")[:3], (x4, y4 + 2 * (y4 - y3), parent3))
+        for p in ui_pack.read_layout(d)[0]:
+            self.assertEqual(pane(n, p.name)[:3], pane(d, p.name)[:3], p.name)   # the seed's panes where they were
+        with self.assertRaises(pm.PauseMenuError):
+            pm.add_system_buttons(pm.add_help(n))   # (never doubled)
+        # always the last of the names (the module takes the last as ours), and refused when none is left
+        self.assertEqual(ui_pack.read_layout(pm.add_system_buttons(seed("Pa_Button_06")))[0][-1].name, "Pa_Button_07")
+        with self.assertRaises(pm.PauseMenuError):
+            pm.add_system_buttons(seed("Pa_Button_07"))
+
+    def test_the_buttons_words_are_there_under_every_name_it_can_have(self):
+        got = pm.button_labels({"Pa_System_00-Pa_Button_05-T_Btn_00": "Longshot Settings", "Other": "x"})
+        self.assertEqual(got, {"Pa_System_00-Pa_Button_%02d-T_Btn_00" % i: "Longshot Settings" for i in (5, 6, 7)}
+                         | {"Other": "x"})
+        self.assertEqual(pm.button_labels({"Other": "x"}), {"Other": "x"})
 
     def test_the_minus_pages_help_the_games_caption_text_below_the_rows_stored_hidden(self):
         d = pm.add_system_buttons(system())
@@ -549,8 +579,8 @@ class BuildTest(unittest.TestCase):
                 rel = "Mals/%s.Product.110.sarc.zs" % lang
                 msgs = sarc.read(written[rel])
                 self.assertEqual(msbt.read(msgs[title_menu.MSG_FILE]).text("0100"), ["Host a game"])   # the title's rows
-                self.assertEqual(msbt.read(msgs[pm.PAGES_MSG]).text("Pa_System_00-Pa_Button_05-T_Btn_00"),
-                                 ["Longshot Settings"])
+                for label in pm.BUTTON_LABELS:
+                    self.assertEqual(msbt.read(msgs[pm.PAGES_MSG]).text(label), ["Longshot Settings"])
                 grown = len(written[rel]) - len(files[rel])
                 self.assertEqual(table.sizes[rel[:-3]], before[rel[:-3]] + grown + 0x1000)   # once, from the original
             self.assertEqual(table.sizes[pm.COMMON_ARCHIVE[:-3]],

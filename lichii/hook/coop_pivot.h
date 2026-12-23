@@ -212,4 +212,49 @@ private:
     std::optional<Turn> driving_;
 };
 
+// fix-mirror-push-after-turn-0153: the other two capstans (coop_world.cpp IsCapstan) keep the same two keys
+// (kDirKeys) and CurrentRotateState on an AI graph's own board, set from the outside only when the actor is made, so
+// our player's push after another player's turn started from the old direction. Read from the romfs (their packs):
+// - Obj_SpiritTemple_CapstanMirror_A_01: its own _LocalModule_9857d2bf03d8.module, not Capstan.module. Its turn is an
+//   animation of its bones, not the actor's 3x3 (no matrix node; AS commands Wait_RotationIndex<n> and
+//   RotationNormal/Reverse_RotationIndex<n>to<m>), so the shifter wire has no turn to carry. At rest and not pushed
+//   the module plays Wait_RotationIndex<CurrentDirIndex> each update: setting the keys turns the mirror too, natively.
+//   The push's end writes the direction to its saved Int (coop_dungeon.h CapstanDir), which co-op shares: that Int is
+//   the direction it must have. Room 19's ResetRotate zeroes the Int and makes the mirror again (RespawnTrigger, the
+//   same input), so there too the mirror shown is the Int's.
+// - Obj_ShadowTemple_Statue_A_01: Capstan.module with PushPerLap 6 (60 degrees a push, not 45), made at direction 0.
+//   Its turn is the actor's 3x3, which the shifter wire puts here: its direction is its yaw at rest. The game's
+//   matrix of a direction (QueryCapstanCalcTargetDirIndexMtx, main+0x29d8260): 2 pi x dir / PushPerLap about y, on the
+//   placed rotation (actor +0x2f8), which the one placed statue has none of.
+struct CapstanKind {
+    std::string_view actor;
+    std::string_view scene;
+    int per_lap = 0;
+    bool by_int = false;  // its direction is its saved Int (else its yaw)
+};
+inline constexpr std::array<CapstanKind, 2> kCapstans{{
+    {"Obj_SpiritTemple_CapstanMirror_A_01", "SpiritTemple", 8, true},
+    {"Obj_ShadowTemple_Statue_A_01", "ShadowTemple", 6, false},
+}};
+// The kind of the actor `name`; null when it is neither.
+const CapstanKind* CapstanOf(std::string_view name);
+// The direction (0..per_lap-1) a capstan resting at `yaw` degrees has; none part way between two.
+std::optional<int> DirOfYaw(float yaw, int per_lap);
+
+// One capstan's keys: Look() with the direction it must have, its AI's CurrentDirIndex and its CurrentRotateState (none:
+// not read). Returns the direction to set once the two have differed, the same two, at rest for kOwnQuietMs: our own
+// push ends by setting the key first and the Int just after. Asked at most kDirAsks times for the same two.
+inline constexpr int kDirAsks = 3;
+class DirFollower {
+public:
+    std::optional<int> Look(std::uint64_t now_ms, std::optional<int> want, std::optional<int> current,
+                            std::optional<int> rotate_state);
+
+private:
+    std::optional<std::uint64_t> since_;
+    int want_ = -1;
+    int current_ = -1;
+    int asks_ = 0;
+};
+
 } // namespace CoopPivot
