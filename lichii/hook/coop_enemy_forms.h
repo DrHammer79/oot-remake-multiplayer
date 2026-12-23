@@ -1729,7 +1729,7 @@ public:
     void Clear() { *this = Keep(); }
     bool Idle() const { return state_ == State::idle; }
     // Link kept hidden: the scene case, from the end until the re-taken form is live, at most kHideMostMs after the
-    // new Link was found, and only while every wait is the load's own.
+    // new Link was found, and only while every wait is the load's own or his drop to the ground (NoStart::in_air).
     bool Hide() const { return state_ != State::idle && state_ != State::pending && hide_; }
     std::size_t Kind() const { return kind_; }
     Leave Reason() const { return reason_; }

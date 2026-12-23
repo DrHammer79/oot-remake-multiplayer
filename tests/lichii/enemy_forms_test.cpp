@@ -4795,6 +4795,34 @@ TEST_CASE("enemy forms keep: taken on arrival, Link hidden 3 s at most") {
         }
         CHECK(s2);
     }
+    SUBCASE("an arrival that drops Link in keeps him hidden to the ground, 3 s at most, and in the water he is shown") {
+        Keep h;
+        h.Ended(Leave::scene, false, 1, false, 0);
+        StartWorld fall = KeepOk();
+        fall.link = LinkAt::air;
+        for (int i = 0; i < 20; ++i) {
+            CHECK_FALSE(h.Step(fall, KeepHere(), 10 + i).start);
+            CHECK(h.Hide());
+        }
+        Keep longer = h;
+        CHECK_FALSE(longer.Step(fall, KeepHere(), 10 + Keep::kHideMostMs + 1).start);
+        CHECK_FALSE(longer.Hide());
+        CHECK_FALSE(longer.Idle());
+        bool s2 = false;
+        for (int i = 0; i < Keep::kArriveSettle; ++i) {
+            CHECK_FALSE(s2);
+            s2 = h.Step(KeepOk(), KeepHere(), 40 + i).start;
+            CHECK(h.Hide());
+        }
+        CHECK(s2);
+        Keep wet;
+        wet.Ended(Leave::scene, false, 1, false, 0);
+        StartWorld swim = KeepOk();
+        swim.link = LinkAt::swim;
+        CHECK_FALSE(wet.Step(swim, KeepHere(), 10).start);
+        CHECK_FALSE(wet.Hide());
+        CHECK_FALSE(wet.Idle());
+    }
     SUBCASE("the player's own input drops it") {
         Keep h;
         h.Ended(Leave::scene, false, 1, false, 0);

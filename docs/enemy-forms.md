@@ -213,9 +213,8 @@ Nothing waits for ground: from there the game's own judgment takes him, the same
   actor going, a void out or an event, when a load follows within 2 s) is owed again: the old Link stays hidden, the
   arriving Link is hidden from the frame he is found, and 10 frames after the start rules allow it the same kind is
   started as a press would start it (a new form, at Link's place). Link is shown again if nothing is live 3 s after he
-  was found, or at once when an event, a menu or another wait (he swims, falls, climbs, rides) comes first (the kind
-  stays owed). One try: a refused or
-  failed start leaves plain Link. Never owed after the button, a pick, death, downed, the form's death, the switch off or
+  was found, or at once when an event, a menu or another wait (he swims, climbs, rides) comes first (the kind stays
+  owed); a drop to the ground on arrival keeps him hidden. One try: a refused or failed start leaves plain Link. Never owed after the button, a pick, death, downed, the form's death, the switch off or
   a Heroes vs Villains possession; dropped at the title, after 60 s with no reading, on any forms input (the button,
   the strip, a pick), and when the new place refuses the kind (age, kills, the randomizer's held pack, with its chat
   line). Log lines: `form end facts`, `owed again`, `taken again`, `not taken again`, `after act`, `keep guess`.
