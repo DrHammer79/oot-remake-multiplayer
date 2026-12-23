@@ -13460,6 +13460,7 @@ TEST_CASE("objects: fix-phantom-ganon-rally-0152: another player's returned ball
                 back.cause = static_cast<std::uint8_t>(proto::DamageCause::rally_return);
                 back.rally = proto::RallyReturn{};
                 owner.Receive(back);
+                Tick(owner, 55 * kMs, {before});  // (read, and timed, in this walk)
             }
             const std::uint64_t t = k == Case::old_ball ? Sync::kBallFlightUs + 1'000 * kMs : 0;
             Tick(owner, t + 60 * kMs, {before});
