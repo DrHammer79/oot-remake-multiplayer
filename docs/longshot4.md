@@ -4,7 +4,7 @@ How Squadala gets onto a player's Longshot 4, where its menus live, how the engi
 what the first two porting phases showed. The code comments cite the designs behind this page by name; this is the
 cleaned copy of them. Where the code and a design differ, this page follows the code and says so.
 
-"v4" is Longshot v4.3.0 (v4.2.0 from 0.15.0 to 0.15.2, v4.1.0 up to 0.14.3, v4.0.0 before 0.14.0; the commit and the stock programs' SHA-256 are in `hookshot/PIN-v4`). A path that starts with
+"v4" is Longshot v4.3.0 (v4.2.0 in 0.15.0 and 0.15.1, v4.1.0 up to 0.14.3, v4.0.0 before 0.14.0; the commit and the stock programs' SHA-256 are in `hookshot/PIN-v4`). A path that starts with
 `game/`, `builder/`, `host/`, `gpu/` or `docs/modding/` is in Longshot's tree with our patches applied. **module** is
 `hookshot_coop` (`hookshot/src`); **bridge** is `host/coop_bridge.c`, added by `hookshot/patches-v4`.
 
@@ -53,7 +53,7 @@ longshot-game `a_benchmark_preset_fixes_the_graphics_tab` (no glslang: no crt ro
 (the whole shard, for expressions and statues) and `the_fps_counter_passes_its_tests_2`. At the next pin bump run them
 again and drop each that passes.
 
-**Port to 4.3.0 (design-longshot-v430-port-0153, v0.15.3).** The same replay, from v4.2.0 onto v4.3.0: numbers and file names
+**Port to 4.3.0 (design-longshot-v430-port-0153, v0.15.2).** The same replay, from v4.2.0 onto v4.3.0: numbers and file names
 stay, the module is unchanged, and the port is one merge again (rollback as above).
 
 - *What a player notices:* the first start after the update builds the game and its shaders again, once (minutes). Longshot's
