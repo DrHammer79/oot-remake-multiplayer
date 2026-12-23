@@ -845,6 +845,25 @@ rpin v0.6.0 OOTRR-b.tar.gz "$(sha256_of "$rr/rel/OOTRR-b.tar.gz")"
 out=$(OOT_COOP_OFFLINE=0 squadala_rando_step "$rr/kit" "$rsq" "$rr/bin/Squadala" "$rprof" "$rr/cache" 2>&1)
 check 'rando v4: another release -> in place, its seed removed with mod remove (entry and folder), its seed file gone' bash -c '[[ $(cat "$1/tools/ootrr-setup.txt") == "ok v0.6.0" && ! -e $2/mods/randomizer-a && ! -e $2/mods/oot-remake-randomizer/randomizer-a.ootrr && $(cat "$3") == *"mod --profile $2 --output json remove local/randomizer-a"* && $4 == *"seed randomizer-a removed for OOTRR v0.6.0"* ]]' _ "$rsq" "$rprof" "$rr/bin/calls.txt" "$out"
 check 'rando v4: a seed without its seed file here is kept and marked (row 474)' bash -c '[[ -f $1/mods/randomizer-b/coop-seed-kept.txt && $2 == *"seed randomizer-b kept"* ]]' _ "$rprof" "$out"
+# the extra enemy files (data/longshot/enemies-extra -> tools/ootrr/extra-behaviors): in only with the pin's
+# extra_behaviors=1 and an enemy file; other ones than before -> the seeds this PC can make again go, a kept one stays
+rex=$rsq/tools/ootrr/extra-behaviors rexk=$rr/kit/data/longshot/enemies-extra
+rstep() { OOT_COOP_OFFLINE=0 squadala_rando_step "$rr/kit" "$rsq" "$rr/bin/Squadala" "$rprof" "$rr/cache" 2>&1; }
+rseed() { mkdir -p "$rprof/mods/randomizer-$1"; echo w >"$rprof/mods/randomizer-$1/coop-seed.txt"; echo p >"$rprof/mods/randomizer-$1/coop-rando.txt"; echo seed >"$rprof/mods/oot-remake-randomizer/randomizer-$1.ootrr"; }
+rseed d; mkdir -p "$rexk/cards"; echo '{}' >"$rexk/multiplayer.schema.json"; echo '{}' >"$rexk/cards/gate.json"
+printf 'extra_behaviors=1\n' >>"$rr/kit/data/longshot/OOTRR.txt"
+out=$(rstep)
+check 'extra enemy files: none in the kit -> no folder, the seeds stay' bash -c '[[ ! -e $1 && -d $2/mods/randomizer-d ]]' _ "$rex" "$rprof"
+echo '{"a": 1}' >"$rexk/001-gohma.json"
+out=$(rstep)
+check 'extra enemy files: in, beside ootrr; the seed goes to be made again, the kept one stays' bash -c '[[ -f $1/001-gohma.json && -f $1/cards/gate.json && ! -e $2/mods/randomizer-d && ! -e $2/mods/oot-remake-randomizer/randomizer-d.ootrr && -d $2/mods/randomizer-b && $3 == *"seed randomizer-d removed for the new extra enemy files: the game makes it again at its next start (the same world)"* && $3 != *randomizer-b* ]]' _ "$rex" "$rprof" "$out"
+check 'extra enemy files: the folder is the one the builds are given' eq "$(kit_extra_behaviors "$rsq/tools/ootrr/ootrr")" "$rex"
+rseed d; out=$(rstep)
+check 'extra enemy files: the same again -> the seeds stay' test -d "$rprof/mods/randomizer-d"
+sed -i '/^extra_behaviors/d' "$rr/kit/data/longshot/OOTRR.txt"
+out=$(rstep)
+check 'extra enemy files: a pin without extra_behaviors=1 -> the folder goes, its seed is made again' bash -c '[[ ! -e $1 && ! -e $1.old && ! -e $1.new && ! -e $2/mods/randomizer-d ]]' _ "$rex" "$rprof"
+rm -rf "$rexk"
 rpin v0.7.0 OOTRR-b.tar.gz "$(printf '0%.0s' {1..64})"
 out=$(OOT_COOP_OFFLINE=0 squadala_rando_step "$rr/kit" "$rsq" "$rr/bin/Squadala" "$rprof" "$rr/cache" 2>&1)
 check 'rando v4: a download with another SHA-256 keeps the OOTRR there and says why in ootrr-setup.txt' bash -c '[[ -x $1/tools/ootrr/ootrr && $(cat "$1/tools/ootrr/coop-ootrr.txt") == "v0.6.0 "* && $(cat "$1/tools/ootrr-setup.txt") == "failed v0.7.0: the download failed"* ]]' _ "$rsq"
@@ -875,6 +894,11 @@ out=$(kit_rebuild_stale_seeds "$rm_" "$rs/tools/ootrr" "$rs/game.nup" "$newest" 
 check 'rando v4: a seed older than the pack is built again from the .nup, keeps its preset and spoiler, notes its tables' bash -c '[[ $1 == *"seed randomizer-c built again"* && $(cat "$2/randomizer-c/coop-seed.txt") == new && -f $2/randomizer-c/coop-rando.txt && -f $2/randomizer-c/spoiler.txt && $(cat "$2/randomizer-c/coop-seed-tables.txt") == "coop-puppet/romfs/System/Resource/a.rsizetable.zs "* && $(cat "$3") == "build $2/oot-remake-randomizer/randomizer-c.ootrr $4 "* ]]' _ "$out" "$rm_" "$rs/tools/calls.txt" "$rs/game.nup"
 out=$(kit_rebuild_stale_seeds "$rm_" "$rs/tools/ootrr" "$rs/game.nup" "$newest" 2>&1)
 check 'rando v4: the next start builds nothing again (same tables)' bash -c '[[ -z $1 && $(wc -l <"$2") == 1 ]]' _ "$out" "$rs/tools/calls.txt"
+check 'rando v4: no extra enemy files beside OOTRR -> the build arguments as before' bash -c '[[ $(tail -n 1 "$1") == *" randomizer-c --host hookshot" ]]' _ "$rs/tools/calls.txt"
+mkdir -p "$rs/my tools/extra-behaviors"; cp "$rs/tools/ootrr" "$rs/my tools/ootrr"; echo '{}' >"$rs/my tools/extra-behaviors/001-gohma.json"
+echo other >"$rm_/randomizer-c/coop-seed-tables.txt"
+out=$(kit_rebuild_stale_seeds "$rm_" "$rs/my tools/ootrr" "$rs/game.nup" "$newest" 2>&1)
+check 'rando v4: the extra enemy files beside OOTRR go into the build' bash -c '[[ $(tail -n 1 "$1") == *" --host hookshot --extra-behaviors $2" ]]' _ "$rs/my tools/calls.txt" "$rs/my tools/extra-behaviors"
 
 # --- Squadala's home follows the Longshot / kit file system (fix-disk-path-follows-longshot-0142) ------------------
 # (two fake file systems: paths under $hp/E are device 2, the rest 1; ~/.local/share on 1)

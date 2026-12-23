@@ -15,10 +15,12 @@
 #include <mutex>
 #include <optional>
 #include <set>
+#include <span>
 #include <string>
 #include <string_view>
 #include <system_error>
 #include <utility>
+#include <vector>
 
 #include "common/logging.h"
 #include "coop/host/save_transfer.hpp"
@@ -38,12 +40,17 @@
 #include "coop_enemy_forms_game.h"  // rca-trial-form-start-0144: a form ends before Start's save
 #include "coop_game_clock.h"        // fix-trial-clock-in-hold-0145: the run's clock (RunMs)
 #include "coop_pause_world.h"       // fix-trial-pick-nav-0144: the party's pause holds the run's clock (RunMs)
+#include "coop_file_write.h"
+#include "coop_rogue_feats_game.h"  // design-trial-feats-0153: the feats
 #include "coop_rogue_elite.h"      // P2: the champion wave's clock hold
+#include "coop_rogue_features.h"   // design-trial-six-merge-0153: the run's features (FeaturesFrame)
 #include "coop_rogue_kit.h"
+#include "coop_rogue_kits.h"
 #include "coop_rogue_records.h"
 #include "coop_mod_data.h"
 #include "coop_local_net.h"     // design-trial-seats-0145 S3: our seats' session numbers (trial_seats)
 #include "coop_rogue_run.h"
+#include "coop_rogue_wire.h"    // design-trial-six-merge-0153: mod "coop.trial"
 #include "coop_rogue_spawn.h"   // field arena F0: ParseHour, CentreLine
 #include "coop_save.h"
 #include "coop_save_first.h"
@@ -134,6 +141,13 @@ int g_said_count = 0;             // the countdown's last number said (3, 2, 1)
 // 4.4: "Run idle = no frame work beyond one bool").
 std::atomic<bool> g_busy{false};
 std::uint8_t g_arena = 0;   // the next run's arena id (SetArena: coop-options.ini's trial_arena)
+// design-trial-hero-kits-0153: the kit our last run file was made with and its run (0: none). A rejoin of that run gets
+// it again, whatever the settings say now.
+std::uint8_t g_run_kit = 0;
+std::uint32_t g_run_kit_run = 0;
+std::uint8_t KitFor(std::uint32_t run_id) {
+    return run_id != 0 && run_id == g_run_kit_run ? g_run_kit : CoopRogueKits::Choice();
+}
 // The run's base, kept from its Start for Again (design 4.1: "each game rewrites its run file").
 struct Base {
     std::string own_dir, slot_dir;
@@ -629,7 +643,9 @@ void KitToTitle(State& s, std::uint64_t now) {
     // design-rogue-core-p2-rows-0145 phase D (one load): a run's file also says where it loads, the arena row's scene and
     // place by age, so Continue loads it straight in the arena (KitIn's scene check). A dev /trial kit: the story's place.
     const auto place = s.run ? CoopRogue::ArenaPlace(g_run.Now(NowMs()).arena, s.age) : std::nullopt;
-    const auto run = CoopRogue::KitSlot(*slot, s.age, CoopRogue::DefaultKit(), &n, place);
+    const std::uint32_t run_id = s.run ? g_run.Now(RunMs()).run_id : 0;
+    const std::uint8_t hero = KitFor(run_id);
+    const auto run = CoopRogue::KitSlot(*slot, s.age, CoopRogue::KitOf(hero), &n, place);
     const fs::path trial = save::trial_dir_of(s.own_dir);
     // (design REVIEW FIX: written while the trial folder is NOT mounted; mounted only after, SetTrial(true). The settings
     // files come from the player's own folder, also for a guest that plays the host's save in its co-op folder)
@@ -640,6 +656,11 @@ void KitToTitle(State& s, std::uint64_t now) {
     }
     CoopTitle::LoadHostSaveOnTitle(false, true);
     s.kit_values = n;
+    if (s.run) {
+        g_run_kit = hero, g_run_kit_run = run_id;
+        CoopRogueFeatures::SetMyKit(hero);
+    }
+    Log("kit: " + std::string(CoopRogueKits::Of(hero).name));
     s.step = Step::kit_loading;
     s.t0 = now;
     Log("kit: run file written (" + std::to_string(n) + " kit values, " +
@@ -959,13 +980,13 @@ CoopRogue::StartAsk Ask(const State& s) {
     // design-rogue-field-arena F1: the field arena needs a story file that reached Hyrule Field (its clock gate)
     a.field_arena = CoopRogueArena::RowOf(g_arena).Circle();
     if (a.field_arena && a.file) a.field_reached = FieldReachedOf(CoopSave::PlayedSlotDir());
-    // P1d: a player whose game sent no trial_me (an older game: it cannot take part)
+    // P1d: a player whose game sent no trial_me, or an older one (it cannot take part: CoopRogue::kStartMeVersion)
     if (a.session) {
         const std::uint8_t me = CoopModData::MyNumber();
         for (const auto& [n, name] : CoopModData::Players()) {
             if (n == me) continue;
             const auto b = CoopModData::Get(n, CoopModData::kCoopModId, "trial_me");
-            if (!b || !CoopRogue::UnpackMe(*b)) a.needs_update.push_back(name);
+            if (!CoopRogue::MayStart(b ? CoopRogue::UnpackMe(*b) : std::nullopt)) a.needs_update.push_back(name);
         }
     }
     return a;
@@ -1081,6 +1102,7 @@ CoopRogue::MeInfo MeNow() {
     CoopRogue::MeInfo me;
     me.phase = PhaseNow();
     if (g_run.Idle()) me.out_run = CoopRogue::OutRunOf(HostRun(), g_done_run_id);   // (build-trial-edge-gate-0144)
+    me.kit = CoopRogueFeatures::MyKit();
     return me;
 }
 
@@ -1193,6 +1215,78 @@ void Publish(std::uint64_t now) {
         Log(std::string("trial_run not kept: ") + CoopModData::Words(result));
     }
     g_run.Sent(now);
+}
+
+// The trial_me versions of the other players in the run (CoopRogue::OnTheRun; a player with no trial_me is in no run),
+// and whether each of their games knows the props (CoopRogue::KnowsProps): looked at 4 times a second.
+struct RunGames {
+    std::vector<std::uint8_t> versions;
+    bool props = true;
+};
+const RunGames& GamesInRun(std::uint64_t now) {
+    static RunGames games;
+    static std::uint64_t at = 0;
+    if (!CoopSave::SessionLive()) {
+        at = 0;
+        games = RunGames{};
+        return games;
+    }
+    if (at != 0 && now - at < kPollMs) return games;
+    at = now;
+    games.versions.clear();
+    const std::uint8_t me = CoopModData::MyNumber();
+    std::string who;
+    for (const auto& [n, name] : CoopModData::Players()) {
+        if (n == me) continue;
+        const auto b = CoopModData::Get(n, CoopModData::kCoopModId, "trial_me");
+        const auto m = b ? CoopRogue::UnpackMe(*b) : std::nullopt;
+        if (m && CoopRogue::OnTheRun(*m)) games.versions.push_back(m->version);
+        if (m && !CoopRogue::KnowsProps(*m)) who += (who.empty() ? "" : ", ") + name;
+    }
+    if (who.empty() != games.props) {
+        Log(who.empty() ? std::string("run: every game in the run knows the shrines, chests and pots")
+                        : "run: no shrine, chest or pot while an older game is in the run (" + who + ")");
+    }
+    games.props = who.empty();
+    return games;
+}
+
+// (under g_mutex) design-trial-six-merge-0153: the run's features, from this one place: their values under mod
+// "coop.trial", a wave's start, the run's end, a host change (coop_rogue_features.h). Solo too, with nothing sent.
+void FeaturesFrame(std::uint64_t now) {
+    namespace fe = CoopRogueFeatures;
+    static fe::Driver driver(fe::List());
+    static const fe::Io io{
+        [](std::string_view key, std::span<const std::uint8_t> value) {
+            const auto r = CoopModData::Set(CoopRogueWire::kModId, key, value);
+            return r == CoopModData::SetResult::done ? std::string() : std::string(CoopModData::Words(r));
+        },
+        [](std::uint8_t player, std::string_view key) { return CoopModData::Get(player, CoopRogueWire::kModId, key); },
+        [](std::uint8_t player, std::string_view key) {
+            return CoopModData::Cleared(player, CoopRogueWire::kModId, key);
+        },
+        [] {
+            const std::uint8_t me = CoopModData::MyNumber();
+            std::vector<std::uint8_t> others;
+            for (const auto& [n, name] : CoopModData::Players()) {
+                if (n != me) others.push_back(n);
+            }
+            return others;
+        },
+        [](const std::string& line) { Log(line); },
+    };
+    fe::Now v;
+    if (!g_run.Idle()) {
+        v.run = g_run.Now(RunMs());
+        v.owner = g_run.Owner();
+        v.in_arena = g_in_arena;
+        v.session = CoopSave::SessionLive();
+        const RunGames& games = GamesInRun(now);
+        v.props = games.props;
+        v.versions = games.versions;
+        v.from = v.owner ? std::uint8_t{0} : g_run_host;
+    }
+    driver.Step(v, now, io);
 }
 
 // A guest's Again (the host chose it: a new run id in gather): the same trip as the owner's, without Run::Again.
@@ -1415,6 +1509,16 @@ std::string Clock(std::uint32_t ms) {
     return std::to_string(sec / 60) + (sec % 60 < 10 ? ":0" : ":") + std::to_string(sec % 60);
 }
 
+// The records file (coop-trial-records.txt: the records and the feats): beside coop-options.ini, else beside our own save
+// folder. "" when neither is known yet.
+fs::path RecordsPath() {
+    if (const auto opts = CoopTitle::KitOptionsFile()) return opts->parent_path() / CoopRogue::kRecordsFile;
+    std::string own = g_base.own_dir;
+    if (own.empty() && !CoopSave::TrialOn()) own = CoopSave::FolderNow();
+    if (own.empty()) return {};
+    return save::own_dir_of(fs::path(own)).parent_path() / CoopRogue::kRecordsFile;
+}
+
 // The result (design 4.5): its lines in the chat, the records file (each game its own, never sent).
 void Result(const CoopRogue::RunInfo& r) {
     g_result = "Wave " + std::to_string(r.wave) + "   " + Clock(r.elapsed_ms) + "   " + std::to_string(r.kills) +
@@ -1439,7 +1543,6 @@ void Result(const CoopRogue::RunInfo& r) {
         std::strftime(buf, sizeof buf, "%Y-%m-%d", &tm);
         rec.date = buf;
     }
-    fs::path file;
     // (design-trial-midrun-players-0152 P3: the owner gone in the countdown: no wave was fought, no record)
     if (r.wave == 0) {
         Log("result: no wave was fought: no record");
@@ -1447,29 +1550,18 @@ void Result(const CoopRogue::RunInfo& r) {
         CoopHook::LocalNotice("Trial of Courage: " + g_result + ".");
         return;
     }
-    if (const auto opts = CoopTitle::KitOptionsFile()) {
-        file = opts->parent_path() / CoopRogue::kRecordsFile;
-    } else if (!g_base.own_dir.empty()) {
-        file = save::own_dir_of(fs::path(g_base.own_dir)).parent_path() / CoopRogue::kRecordsFile;
-    }
+    const fs::path file = RecordsPath();
     g_record = false;
     if (!file.empty()) {
-        std::string text;
-        if (std::FILE* f = std::fopen(file.string().c_str(), "rb")) {
-            char buf[4096];
-            std::size_t got = 0;
-            while ((got = std::fread(buf, 1, sizeof buf, f)) > 0) text.append(buf, got);
-            std::fclose(f);
-        }
-        const auto added = CoopRogue::AddRecord(text, rec);
-        bool ok = false;
-        if (std::FILE* f = std::fopen(file.string().c_str(), "wb")) {
-            ok = std::fwrite(added.text.data(), 1, added.text.size(), f) == added.text.size();
-            std::fclose(f);
-        }
-        g_record = added.new_record;
+        // (the feats' lines are in it too: written whole beside it and moved over, never over a file that is there and
+        // cannot be read)
+        const auto text = CoopRogueFeatsGame::ReadWhole(file);
+        const auto added = CoopRogue::AddRecord(text.value_or(std::string()), rec);
+        CoopFileWrite::Failure why{file.filename().string(), "read", 0, "it is there and cannot be read"};
+        const bool ok = text && CoopFileWrite::WriteWhole(file, added.text, &why);
+        g_record = text && added.new_record;
         Log("result: " + CoopRogue::FormatRecord(rec) + (ok ? " written to " : " NOT written to ") + file.string() +
-            (added.new_record ? " (new record)" : ""));
+            (g_record ? " (new record)" : "") + (ok ? std::string() : ": " + why.Text()));
     } else {
         Log("result: " + CoopRogue::FormatRecord(rec) + " (no records file: no coop-options.ini found)");
     }
@@ -1605,6 +1697,7 @@ void RunFrame(State& s, std::uint64_t now) {
         for (const CoopRogueDirector::Kill& k : CoopRogueDirector::TakeKills()) {
             g_run.AddKill(k.xp);
             AddXpLocked(k.xp);
+            CoopRogueFeatsGame::CountKill(clock.run_id, k.kind, k.elite);   // (design-trial-feats-0153 phase 3)
             const CoopRogueWaves::KindRow* row = CoopRogueWaves::RowAt(k.kind);
             if (row != nullptr && row->tier == CoopRogueWaves::Tier::champion) {
                 g_champion_clock.ChampionDone(k.wave, clock.elapsed_ms);
@@ -1616,6 +1709,7 @@ void RunFrame(State& s, std::uint64_t now) {
                 // (B2: the wave's boss entries, a pair or two kinds, all fall before it goes on)
                 const unsigned of = k.wave == g_boss_of_wave ? g_boss_of : BossesOf(clock, k.wave);
                 g_champion_clock.ChampionDone(k.wave, clock.elapsed_ms, of);
+                CoopRogueFeatsGame::CountBoss(clock.run_id, k.wave, of);
                 Log("boss " + std::string(boss->kind.actor) + " of wave " + std::to_string(k.wave) + " down at " +
                     std::to_string(clock.elapsed_ms) + " ms (xp " + std::to_string(k.xp) + ")");
             }
@@ -1933,11 +2027,13 @@ void Frame() {
     CoopRogue::SetRunOn(!g_run.Idle(), CoopSave::SessionLive());
     if (g_run.Idle()) SetSafe(false, g_state, CoopRogue::RunState::idle);
     Publish(now);
+    FeaturesFrame(now);   // (after the wave's own step and trial_run: a new owner's values go with it)
     Notices(now);      // (design-trial-guest-page-0145: the others' leave and return)
     LateLine();        // (design-trial-midrun-players-0152 P2: the banner of a run already on when we came)
     PublishRun(RunMs());   // (design-rogue-hordes P1: the objects' side's run view)
     GatherWaits(now);
     PublishView(RunMs());  // (design-rogue-levelup P1: RunNow's view; the frame the run goes idle clears it)
+    CoopRogueFeatsGame::Step(RunNow(), now, RecordsPath);   // (design-trial-feats-0153: each game its own)
     LocalFlags(g_state, now);
     g_busy.store(g_state.step != Step::idle || !g_run.Idle() || CoopRogue::FlagsLocal() ||
                      (CoopSave::SessionLive() && HostRunHeard()),
@@ -1960,6 +2056,7 @@ MenuTrial MenuState() {
     t.wave = r.wave;
     t.elapsed_ms = r.elapsed_ms;
     t.arena = std::string(CoopRogue::ArenaName(g_run.Idle() ? g_arena : r.arena));
+    t.kit = KitFor(g_run.Idle() ? 0 : r.run_id);
     t.shown = CoopCoreSwitches::TrialSwitch();   // (LICHII_COOP_TRIAL=0: no row anywhere)
     // rca-trial-stale-run-rejoin-0144: a run of ours on (not the way home: a guest's own end, Drop, is an owner there too)
     t.own = !g_run.Idle() && g_run.Owner() && r.state != CoopRogue::RunState::leaving;
@@ -1985,10 +2082,14 @@ MenuTrial MenuState() {
         if (const auto h = HostRun(); CoopRogue::OutRunOf(h, g_done_run_id) != 0) {
             t.host_state = static_cast<int>(h->state);
             t.host_wave = h->wave;
+            t.kit = KitFor(h->run_id);
             t.never_in = g_late_run_id != 0 && g_late_run_id == g_done_run_id;
         }
     }
     t.trip_busy = TripAtOf(g_state) == CoopRogue::TripAt::busy;
+    if (t.offered) {   // (design-trial-feats-0153: also on the title, with no run and no session)
+        for (const auto& f : CoopRogueFeatsGame::Rows(now, RecordsPath)) t.feats.push_back({f.id, f.have, f.done});
+    }
     return t;
 }
 

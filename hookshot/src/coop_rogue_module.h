@@ -26,6 +26,8 @@
 //                         pull-back place move onto a floor point he stood on: "rogue: edge pull-back <player>
 //                         ok|failed" (F7; needs LICHII_COOP_ROGUE_DEV=1 too, whose walk keeps the learned points).
 //   /trial time <h>       our clock to h:00 by the game's own setter (F5); a run file only, solo.
+//   /trial props [clear]  the hand test of a run's torches, chests and pots, in a run too; answered before this file's
+//                         OnChat (coop_hookshot.cpp LocalCommands, coop_rogue_prop_game.h).
 //   With LICHII_COOP_ROGUE_DEV=1 in a Hyrule Field scene the rogue walk adds 'rogue: field live N frame ms F
 //   samples/s S dropped D', 'rogue: far check awake a asleep s gone g' and 'rogue: ring fill asked A made M
 //   waited W' (coop_rogue_spawn.h, F1-F3).
@@ -34,6 +36,7 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <vector>
 
 #include "coop_rogue_run.h"
 #include "coop_save_first.h"
@@ -57,6 +60,7 @@ struct MenuTrial {
     int wave = 0;
     std::uint32_t elapsed_ms = 0;
     std::string arena;            // the scene the run is (or would be) fought in
+    std::uint8_t kit = 0;         // our own hero kit: this run's (also of one we left and may rejoin), else the next one's
     std::string problem;          // StartProblem now ("" Start can be pressed)
     std::string result;           // at the result: "Wave 5   3:07   14 kills" (design 4.5)
     bool record = false;          // and it is a new record
@@ -73,6 +77,13 @@ struct MenuTrial {
     // design-trial-midrun-players-0152 P3: at the result, the run's owner gone: why ("" otherwise). Nobody chooses Again
     // or Back: our game goes home by itself, Back at once (also with no session any more).
     std::string orphan;
+    // design-trial-feats-0153: every feat in the table's order (coop_rogue_feats.h kFeats); empty: not offered here.
+    struct Feat {
+        std::uint8_t id = 0;
+        std::uint32_t have = 0;   // of the number its goal needs
+        bool done = false;
+    };
+    std::vector<Feat> feats = {};
 };
 MenuTrial MenuState();
 // coop-options.ini's trial_arena (the menu's Options, read each time the tab shows): the arena the next Start uses.
