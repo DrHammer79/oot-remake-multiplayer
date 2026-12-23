@@ -214,12 +214,14 @@ TEST_CASE("rogue shrine: a value sent only as its charge crosses a step") {
     sh::Shrines s = One();
     Inside(s, 1);
     s.Step(0, true);
-    std::set<std::vector<std::uint8_t>> values;
+    std::set<unsigned> charges;   // (the only byte that moves: the rest is the same shrine)
     for (std::uint32_t t = 16; t < 8000; t += 16) {
         s.Step(t, true);
-        values.insert(s.Pack());
+        const std::vector<std::uint8_t> body = s.Pack();
+        REQUIRE(body.size() == sh::kLeastBody + sh::kShrineBytes);
+        charges.insert(body[sh::kLeastBody + 3]);
     }
-    CHECK(values.size() == 16);
+    CHECK(charges.size() == 16);
 }
 
 TEST_CASE("rogue shrine: a reader runs the charge on, never ends it, the owner's word does") {
