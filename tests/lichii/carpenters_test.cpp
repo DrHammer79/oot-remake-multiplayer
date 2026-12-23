@@ -141,11 +141,11 @@ TEST_CASE("carpenters: no second card scene while another player still reads the
 
     const std::uint64_t t0 = 1'000'000;
     const std::uint64_t wait = CoopCarpenters::kStuckUs;
-    // The guest frees the 4th and reads for four times the wait: our game asks nothing, then the scene's flag lands.
+    // The guest frees the 4th and reads for 2 min 30 s: our game asks nothing, then the scene's flag lands.
     Game host;
     for (int n = 0; n < CoopCarpenters::kCells; ++n) host.Free(n);
     CoopCarpenters::Mender m;
-    for (std::uint64_t t = t0; t <= t0 + 4 * wait; t += wait / 9) {
+    for (std::uint64_t t = t0; t <= t0 + 150'000'000; t += 10'000'000) {
         CHECK_FALSE(m.Tick(host.flag(), "GerudoFortress_Adult", false, true, t));
     }
     host.bools[CoopCarpenters::kCardScene] = true;
@@ -160,4 +160,49 @@ TEST_CASE("carpenters: no second card scene while another player still reads the
     CHECK_FALSE(m2.Tick(left.flag(), "GerudoFortress_Adult", false, false, t0 + wait + 1));
     CHECK_FALSE(m2.Tick(left.flag(), "GerudoFortress_Adult", false, false, t0 + 2 * wait));
     CHECK(m2.Tick(left.flag(), "GerudoFortress_Adult", false, false, t0 + 2 * wait + 1));
+}
+
+TEST_CASE("carpenters: other players' events hold the card scene for a limited time only (review 2026-12-23)") {
+    const std::uint64_t t0 = 1'000'000;
+    const std::uint64_t second = 1'000'000;
+    const std::uint64_t wait = CoopCarpenters::kStuckUs;
+    const std::uint64_t limit = CoopCarpenters::kOthersHoldMaxUs;
+    Game host;
+    for (int n = 0; n < CoopCarpenters::kCells; ++n) host.Free(n);
+    // The time of the first ask, one tick a second for 20 min; 0: never asked.
+    const auto first_ask = [&](CoopCarpenters::Mender& m, auto other_in_event, auto in_event) -> std::uint64_t {
+        for (std::uint64_t t = 0; t <= 1200; ++t) {
+            if (m.Tick(host.flag(), "GerudoFortress_Adult", in_event(t), other_in_event(t), t0 + t * second)) {
+                return t * second;
+            }
+        }
+        return 0;
+    };
+    const auto never = [](std::uint64_t) { return false; };
+    const auto always = [](std::uint64_t) { return true; };
+
+    // One player stays in an event for ever: asked after the limit and one wait.
+    CoopCarpenters::Mender away;
+    CHECK(first_ask(away, always, never) == limit + wait);
+    // The scene was asked: the next event of theirs has the whole limit again.
+    CHECK(first_ask(away, always, never) == limit + wait);
+
+    // Several players' short events in turn (20 s, then 40 s with nobody in one): the limit is not started again.
+    CoopCarpenters::Mender turns;
+    const auto asked = first_ask(turns, [](std::uint64_t t) { return t % 60 < 20; }, never);
+    CHECK(asked > 0);
+    CHECK(asked <= limit + wait);
+
+    // Past the limit our own event still holds: a full wait from its end.
+    CoopCarpenters::Mender own;
+    CHECK(first_ask(own, always, [](std::uint64_t t) { return t >= 350 && t < 500; }) == 500 * second + wait);
+
+    // Our Link left the fortress and came back: a new need, the whole limit again.
+    CoopCarpenters::Mender back;
+    CHECK_FALSE(back.Tick(host.flag(), "GerudoFortress_Adult", false, true, t0));
+    CHECK_FALSE(back.Tick(host.flag(), "HyruleField", false, false, t0 + limit));
+    CHECK_FALSE(back.Tick(host.flag(), "GerudoFortress_Adult", false, true, t0 + limit + second));
+    CHECK_FALSE(back.Tick(host.flag(), "GerudoFortress_Adult", false, true, t0 + 2 * limit));
+    CHECK_FALSE(back.Tick(host.flag(), "GerudoFortress_Adult", false, true, t0 + 2 * limit + second));
+    CHECK(back.Tick(host.flag(), "GerudoFortress_Adult", false, true, t0 + 2 * limit + second + wait));
 }
