@@ -2442,7 +2442,7 @@ void Rando::Remember(const Plan& plan) {
 }
 
 // fix-rando-old-seed-merge-0144: a build / refresh plan's other seeds (Decide: every seed folder on but its own) go off
-// before the build, so neither OOTRR's staging nor the next start's merge reads two seeds. AskOn: the rows show it at
+// before the build, so neither OOTRR's staging nor the next start has two seeds on. AskOn: the rows show it at
 // once (Longshot 4: made at the next start, before the start merge), so the Decide after the build plans no more off.
 void Rando::SwitchOthersOff(const Plan& plan) {
     if (plan.off.empty()) return;
@@ -2456,14 +2456,16 @@ void Rando::SwitchOthersOff(const Plan& plan) {
         std::string names;
         for (const std::string& n : plan.off) names += (names.empty() ? "" : ", ") + n;
         hooks_.log("randomizer: " + plan.folder + " is made: the other seeds are switched off first (" + names + ")" +
-                   (failed.empty() ? std::string() : "; not switched: " + failed + " (the start merge leaves them out)"));
+                   (failed.empty() ? std::string() : "; not switched: " + failed +
+                                              " (still on at the next start: switch them off in the Mods tab)"));
     }
 }
 
 // fix-regress-hookshot-0144: a build that made no seed (OOTRR failed, a held file, no seed file, the game's close)
 // switches the seeds it switched off on again, so the seed played before plays on at the next start (as v0.14.3, which
-// switched them off only once the new seed was made). The merge still reads one seed: with the new folder missing,
-// merge_tables.py one_seed keeps the one that is on. A refresh keeps its seed whatever happens: the others stay off.
+// switched them off only once the new seed was made). The merge takes one seed's copy of a
+// file, the topmost seed's that is on (merge_tables.py copies). A refresh keeps its seed whatever happens: the others
+// stay off.
 void Rando::SwitchOthersBack(const Plan& plan) {
     if (plan.what != Plan::Do::build || plan.off.empty()) return;
     std::error_code ec;
