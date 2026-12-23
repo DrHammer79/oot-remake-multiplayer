@@ -3643,6 +3643,42 @@ TEST_CASE("a source's sourced drops come from its first game only (design-drop-o
   CHECK(messages_to<DropSpawn>(h, 3).size() == 1);
 }
 
+TEST_CASE("a source's sourced drop told again passes as its maker's (item-drops-return)") {
+  ObjectHarness h;
+  for (std::uint8_t p = 1; p <= 3; ++p) h.receive(p, sample_in("Graveyard"), kChannelPlayerSamples);
+  h.clear();
+  const auto drop = [](std::uint8_t maker, std::uint64_t n, std::uint64_t source, std::uint8_t flags) {
+    DropSpawn d{0, ObjectId{ObjectKind::made, maker, n}, "Graveyard", "Obj_Rupee_Blue", {1.0f, 0.0f, 0.0f}, 5, flags};
+    d.source = ObjectId{ObjectKind::placed, 0, source};
+    return d;
+  };
+  constexpr std::uint8_t kAgain = drop_spawn::sourced | drop_spawn::again;
+
+  SUBCASE("player 2 tells player 1's drop again: the others get it, player 2's own roll is still withheld") {
+    h.receive(1, drop(1, 1, 0x77, drop_spawn::sourced), kChannelOwnership);
+    h.clear();
+    h.receive(2, drop(1, 1, 0x77, kAgain), kChannelOwnership);
+    CHECK(messages_to<DropSpawn>(h, 1).size() == 1);
+    CHECK(messages_to<DropSpawn>(h, 3).size() == 1);
+    CHECK(h.session.stats().drop_source_withheld == 0);
+    h.clear();
+    h.receive(2, drop(2, 1, 0x77, drop_spawn::sourced), kChannelOwnership);
+    h.receive(2, drop(2, 1, 0x77, kAgain), kChannelOwnership);
+    CHECK(messages_to<DropSpawn>(h, 1).empty());
+    CHECK(messages_to<DropSpawn>(h, 3).empty());
+    CHECK(h.session.stats().drop_source_withheld == 2);
+  }
+  SUBCASE("told again as the first word for its source: its maker is the roller, not the sender") {
+    h.receive(2, drop(1, 2, 0x78, kAgain), kChannelOwnership);
+    CHECK(messages_to<DropSpawn>(h, 3).size() == 1);
+    h.clear();
+    h.receive(2, drop(2, 2, 0x78, drop_spawn::sourced), kChannelOwnership);
+    CHECK(messages_to<DropSpawn>(h, 3).empty());
+    h.receive(1, drop(1, 3, 0x78, drop_spawn::sourced), kChannelOwnership);
+    CHECK(messages_to<DropSpawn>(h, 3).size() == 1);
+  }
+}
+
 TEST_CASE("a player who enters a scene gets the grass cut there before") {
   ObjectHarness h;
   h.receive(1, sample_in("HyruleField_Child"), kChannelPlayerSamples);
