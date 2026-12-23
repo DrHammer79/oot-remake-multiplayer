@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "coop/protocol/messages/base.hpp"
+#include "coop/protocol/messages/objects.hpp"  // the Shooter calls of a Mirror Shield
 
 namespace coop::protocol {
 
@@ -33,6 +34,16 @@ enum class SampleComponent : std::uint16_t {
   shield_state = 11,  // fix-twinrova-0140: u32, the Link's Mirror Shield state (older builds skip it as unknown)
   guard_state = 12,  // build-pvp-shield-block-p1: u8, the Link's guard (kGuardState* bits; older builds skip it as unknown)
   status = 13,  // design-enemy-status-looks P1 (protocol 27): StatusLook, the sender's shown body's bad condition
+  shield_shots = 14,  // twinrova-beam-both: ShieldShots, what the sender's Mirror Shield shot (older builds skip it)
+  shield_shot_bodies = 15,  // twinrova-beam-both: BossShooterBodies, the newest of them (older builds skip it)
+};
+
+// twinrova-beam-both: the beams the sender's Mirror Shield sent back: its Shooter's calls, laid out as a boss's
+// (OBJECT_SAMPLE component 30), then where the beam that is out points (nothing: none is out).
+struct ShieldShots {
+  BossShooterCalls calls;
+  std::optional<std::array<float, 3>> aim;  // the world, finite
+  bool operator==(const ShieldShots&) const = default;
 };
 
 // PLAYER_EQUIP component ids. 1 to 8 are the game's equipped actor names
@@ -334,6 +345,9 @@ struct PlayerSample {
   // design-enemy-status-looks P2 (component 13, protocol 27): the sender's shown body's bad condition (its Link, or
   // its form's actor), StatusLook. Nothing: none on (or an older sender).
   std::optional<StatusLook> status;
+  // twinrova-beam-both (components 14 and 15).
+  std::optional<ShieldShots> shield_shots;
+  std::optional<BossShooterBodies> shield_shot_bodies;
   bool operator==(const PlayerSample&) const = default;
 };
 

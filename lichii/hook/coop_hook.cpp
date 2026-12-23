@@ -79,6 +79,7 @@
 #include "coop_boss_scenes.h"
 #include "coop_rush_end.h"  // build-rush-end-p1-0144: CoopRushEnd::kMaxAgeUs
 #include "coop_rogue_run.h"
+#include "coop_shield_shots.h"
 #include "coop_teleport_game.h"
 #include "coop_emote_game.h"
 #include "coop_pvp_game.h"
@@ -4228,6 +4229,12 @@ private:
             }
             // design-enemy-status-looks P2: our shown body's bad condition (the objects walk's read), component 13.
             reading->status = CoopStatus::TheOurStatus().Get();
+            {  // twinrova-beam-both: what our Mirror Shield shot, components 14 and 15.
+                const auto now_ms = static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
+                    std::chrono::steady_clock::now().time_since_epoch()).count());
+                reading->shield_shots = CoopShieldShots::TheShields().Ours(now_ms);
+                reading->shield_shot_bodies = CoopShieldShots::TheShields().OurBodies(now_ms);
+            }
             // design-trial-upgrade-aura-0144 P2: the upgrade looks our Link wears (0: none), PLAYER_EQUIP component 20.
             // Always set, 0 too, so a look that goes is cleared on the others (an unset field is kept by the merge).
             if (reading->equipment) reading->equipment->aura = CoopRogueAuraGame::Shown();

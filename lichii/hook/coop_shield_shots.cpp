@@ -1,0 +1,376 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "coop_shield_shots.h"
+
+#include <cmath>
+#include <utility>
+
+#include "coop/host/mirror_shield.hpp"
+#include "coop_shot_reflect.h"
+
+namespace CoopShieldShots {
+
+namespace {
+namespace sa = CoopBossShooter::addr;
+namespace ra = CoopShotReflect::addr;
+using CoopBossShooter::Kind;
+using CoopBossShooter::Role;
+
+constexpr std::uint64_t kBlockSize = 0x20;
+constexpr std::uint64_t kPlaceAt = 0x8;
+constexpr std::size_t kMaxNotes = 32;
+
+std::uint64_t ShooterOf(CoopPuppet::Guest& guest, std::uint64_t actor) {
+    std::uint64_t parts = 0, shooter = 0;
+    if (actor == 0 || !guest.Read(actor + sa::kActorComponents, &parts, sizeof parts) || parts == 0 ||
+        !guest.Read(parts + sa::kComponentShooter, &shooter, sizeof shooter)) {
+        return 0;
+    }
+    return shooter;
+}
+
+// The record's address in the shooter's map; 0: no such key or record.
+std::uint64_t RecordAt(CoopPuppet::Guest& guest, std::uint64_t shooter, std::uint32_t key, std::int32_t index) {
+    std::uint64_t map = 0;
+    std::uint32_t slots = 0;
+    if (shooter == 0 || key == 0 || index < 0 || !guest.Read(shooter + ra::kShooterMap, &map, sizeof map) || map == 0 ||
+        !guest.Read(shooter + ra::kShooterSlots, &slots, sizeof slots)) {
+        return 0;
+    }
+    for (std::uint32_t i = 0; i < slots && i < CoopShotReflect::kMaxSlots; ++i) {
+        const std::uint64_t entry = map + i * ra::kMapEntrySize;
+        std::uint32_t k = 0, count = 0;
+        std::uint64_t records = 0;
+        if (!guest.Read(entry, &k, sizeof k) || k != key) {
+            continue;
+        }
+        if (!guest.Read(entry + ra::kEntryCount, &count, sizeof count) || static_cast<std::uint32_t>(index) >= count ||
+            !guest.Read(entry + ra::kEntryRecords, &records, sizeof records) || records == 0) {
+            return 0;
+        }
+        return records + static_cast<std::uint64_t>(index) * ra::kRecordSize;
+    }
+    return 0;
+}
+
+bool Finite(const std::array<float, 3>& v) {
+    return std::isfinite(v[0]) && std::isfinite(v[1]) && std::isfinite(v[2]);
+}
+}  // namespace
+
+void Shields::Note(std::string text) {
+    if (notes_.size() < kMaxNotes) {
+        notes_.push_back(std::move(text));
+    }
+}
+
+void Shields::SetOn(bool on) {
+    table_.SetOn(on);
+}
+
+void Shields::OnDone(const CoopBossShooter::Seen& seen, std::uint64_t x0, std::uint64_t now_ms) {
+    table_.OnDone(seen, x0, now_ms);
+    if (!seen.valid) {
+        return;
+    }
+    std::lock_guard lock(mutex_);
+    if (seen.actor != own_shield_ || own_shield_ == 0) {
+        return;
+    }
+    if (seen.kind == Kind::prepare) {
+        if (static_cast<std::int32_t>(x0) >= 0) {
+            prepared_[seen.key] = static_cast<std::int32_t>(x0);
+        }
+    } else if (seen.kind == Kind::shoot) {
+        if ((x0 & 0xff) != 0) {
+            const auto it = prepared_.find(seen.key);
+            out_ = {seen.key, seen.asked >= 0 || it == prepared_.end() ? seen.asked : it->second};
+            own_aim_.reset();
+            if (++counts_.sent <= 8) {
+                Note("our Mirror Shield's beam goes to the others");
+            }
+        }
+    } else if (seen.kind == Kind::sleep && out_ && out_->first == seen.key) {
+        out_.reset();
+        own_aim_.reset();
+    }
+}
+
+std::optional<coop::protocol::ShieldShots> Shields::Ours(std::uint64_t now_ms) const {
+    std::lock_guard lock(mutex_);
+    const auto shots = own_shield_ != 0 ? table_.OwnerShots(own_shield_, now_ms) : std::nullopt;
+    if (!shots) {
+        return std::nullopt;
+    }
+    return coop::protocol::ShieldShots{*shots, own_aim_};
+}
+
+std::optional<coop::protocol::BossShooterBodies> Shields::OurBodies(std::uint64_t now_ms) const {
+    std::lock_guard lock(mutex_);
+    return own_shield_ != 0 ? table_.OwnerBodies(own_shield_, now_ms) : std::nullopt;
+}
+
+void Shields::Receive(std::uint8_t number, const std::optional<coop::protocol::ShieldShots>& shots,
+                      const std::optional<coop::protocol::BossShooterBodies>& bodies) {
+    std::lock_guard lock(mutex_);
+    if (number == 0 || number >= aims_.size()) {
+        return;
+    }
+    aims_[number] = shots ? shots->aim : std::nullopt;
+    if (!shots) {
+        return;
+    }
+    // A shield that is not here yet gets the next sample's: each carries the whole list.
+    for (const auto& [shield, whose] : shields_) {
+        if (whose == number) {
+            table_.Receive(shield, shots->calls);
+            if (bodies) {
+                table_.ReceiveBodies(shield, *bodies);
+            }
+        }
+    }
+}
+
+void Shields::Begin(CoopPuppet::Guest& guest, std::uint64_t main_base, std::uint64_t now_ms, std::uint64_t link,
+                    std::span<const Wearer> others) {
+    last_ = Last::none;
+    shooting_.reset();
+    extras_.clear();
+    if (main_base != main_base_) {
+        main_base_ = main_base;
+        block_ = 0;
+        no_block_ = false;
+        beams_.clear();
+    }
+    const auto read = [&guest](std::uint64_t a, void* out, std::size_t n) { return guest.Read(a, out, n); };
+    std::vector<CoopBossShooter::Member> members;
+    shields_.clear();
+    for (const Wearer& w : others) {
+        const std::uint64_t shield = coop::host::mirror_shield::shield_of(read, w.actor);
+        if (w.number != 0 && w.number < aims_.size() && ShooterOf(guest, shield) != 0 &&
+            shields_.emplace(shield, w.number).second) {
+            members.push_back({shield, Role::copy, w.number, "P" + std::to_string(w.number) + "'s shield"});
+        }
+    }
+    // Nobody else here: nothing of ours is kept or sent.
+    std::uint64_t own = others.empty() ? 0 : coop::host::mirror_shield::shield_of(read, link);
+    if (ShooterOf(guest, own) == 0 || shields_.contains(own)) {
+        own = 0;
+    }
+    if (own != 0) {
+        members.push_back({own, Role::owner, 0, "our shield"});
+    }
+    if (own != own_shield_) {
+        own_shield_ = own;
+        prepared_.clear();
+        out_.reset();
+    }
+    table_.Publish(members, now_ms);
+
+    own_aim_.reset();
+    if (out_) {
+        const std::uint64_t shooter = ShooterOf(guest, own_shield_);
+        const std::uint64_t record = RecordAt(guest, shooter, out_->first, out_->second);
+        std::uint8_t flags = 0;
+        std::array<float, 3> aim{};
+        if (CoopShotReflect::RecordState(guest, shooter, out_->first, out_->second).value_or(0) == 0) {
+            out_.reset();  // over, by a way that is no sleep call
+        } else if (record != 0 && guest.Read(record + addr::kRecordAimed, &flags, sizeof flags) &&
+                   (flags & addr::kAimedBit) != 0 && guest.Read(record + addr::kRecordAim, aim.data(), sizeof aim) &&
+                   Finite(aim)) {
+            own_aim_ = aim;
+        }
+    }
+
+    std::map<std::uint64_t, std::uint8_t> shooters;
+    for (const auto& [shield, number] : shields_) {
+        shooters.emplace(ShooterOf(guest, shield), number);
+    }
+    for (auto it = beams_.begin(); it != beams_.end();) {
+        const auto& [shooter, key, index] = it->first;
+        const auto state = shooters.contains(shooter) ? CoopShotReflect::RecordState(guest, shooter, key, index)
+                                                      : std::nullopt;
+        if (!state || (*state == 0 && (it->second.out || now_ms - it->second.since_ms > kLayerWaitMs))) {
+            it = beams_.erase(it);
+            continue;
+        }
+        std::uint64_t parts = 0, set = 0;
+        const std::uint64_t shot = CoopShotReflect::RecordShot(guest, shooter, key, index);
+        if (shot != 0 && guest.Read(shot + sa::kActorComponents, &parts, sizeof parts) && parts != 0 &&
+            guest.Read(parts + addr::kPartsControllerSet, &set, sizeof set) && set != 0) {
+            extras_.push_back({it->first, set, std::nullopt});
+        }
+        if (it->second.out && aims_[it->second.number] && Finite(*aims_[it->second.number])) {
+            extras_.push_back({it->first, 0, aims_[it->second.number]});
+        }
+        ++it;
+    }
+}
+
+std::optional<CoopPuppet::Call> Shields::NextExtra(CoopPuppet::Guest& guest, std::uint64_t main_base) {
+    while (!extras_.empty()) {
+        const Extra e = extras_.front();
+        CoopPuppet::Call c;
+        if (e.set != 0) {
+            extras_.pop_front();
+            asked_ = e.beam;
+            last_ = Last::layer;
+            c.function = main_base + addr::kSetLayer;
+            c.x[0] = e.set;
+            c.x[2] = kLayerNoHit;
+            return c;
+        }
+        if (block_ == 0 && !no_block_) {
+            last_ = Last::malloc;
+            c.function = main_base + sa::kMalloc;
+            c.x[0] = kBlockSize;
+            return c;
+        }
+        extras_.pop_front();
+        const auto& [shooter, key, index] = e.beam;
+        if (block_ == 0 || !guest.Write(block_, &key, sizeof key) ||
+            !guest.Write(block_ + kPlaceAt, e.aim->data(), sizeof *e.aim)) {
+            continue;
+        }
+        last_ = Last::aim;
+        ++counts_.aimed;
+        c.function = main_base + addr::kSetTarget;
+        c.x[0] = shooter;
+        c.x[1] = block_;
+        c.x[2] = static_cast<std::uint32_t>(index);
+        c.x[3] = block_ + kPlaceAt;
+        return c;
+    }
+    return std::nullopt;
+}
+
+std::optional<CoopPuppet::Call> Shields::NextShot(CoopPuppet::Guest& guest, bool after_call, std::uint64_t result,
+                                                  std::uint64_t main_base, std::uint64_t now_ms) {
+    if (after_call && shooting_) {
+        if ((result & 0xff) != 0) {
+            Beam& b = beams_[*shooting_];
+            b.out = true;
+            if (++counts_.shown <= 8) {
+                Note("P" + std::to_string(b.number) + "'s Mirror Shield beam shown here (it hits nothing)");
+            }
+        } else {
+            beams_.erase(*shooting_);
+        }
+    }
+    shooting_.reset();
+    for (;;) {
+        auto c = table_.Step(guest, after_call, result, main_base, now_ms);
+        last_ = c ? Last::table : Last::none;
+        if (!c) {
+            return std::nullopt;
+        }
+        if (c->function == main_base + sa::kSleep) {
+            beams_.erase({c->x[0], static_cast<std::uint32_t>(c->x[1]), static_cast<std::int32_t>(c->x[2])});
+        }
+        if (c->function != main_base + sa::kShoot) {
+            return c;
+        }
+        std::uint32_t key = 0;
+        std::int32_t index = -1;
+        std::uint64_t shield = 0;
+        guest.Read(c->x[1] + sa::kShootKey, &key, sizeof key);
+        guest.Read(c->x[1] + sa::kShootIndex, &index, sizeof index);
+        guest.Read(c->x[0] + sa::kShooterOwner, &shield, sizeof shield);
+        const BeamKey at{c->x[0], key, index};
+        Beam& b = beams_[at];
+        if (b.out || b.since_ms == 0) {
+            const auto whose = shields_.find(shield);
+            b = Beam{};
+            b.since_ms = now_ms;
+            b.number = whose != shields_.end() ? whose->second : std::uint8_t{0};
+        }
+        if (b.layered_ms != 0 && now_ms - b.layered_ms >= kLayerLandMs) {
+            shooting_ = at;
+            return c;
+        }
+        if (b.layered_ms != 0 || now_ms - b.since_ms < kLayerWaitMs) {
+            last_ = Last::none;
+            return std::nullopt;  // not made: the table keeps it and gives it again next frame
+        }
+        // A beam that could hit is not shown: the table hears it was refused and goes on.
+        if (++counts_.hidden <= 8) {
+            Note("P" + std::to_string(b.number) + "'s Mirror Shield beam not shown: its body was not found (record " +
+                 std::to_string(index) + ")");
+        }
+        beams_.erase(at);
+        after_call = true;
+        result = 0;
+    }
+}
+
+std::optional<CoopPuppet::Call> Shields::Step(CoopPuppet::Guest& guest, bool after_call, std::uint64_t result,
+                                              std::uint64_t main_base, std::uint64_t now_ms, std::uint64_t link,
+                                              std::span<const Wearer> others) {
+    if (main_base == 0 || !On()) {
+        return std::nullopt;
+    }
+    std::lock_guard lock(mutex_);
+    if (!after_call) {
+        Begin(guest, main_base, now_ms, link, others);
+    } else {
+        switch (std::exchange(last_, Last::none)) {
+        case Last::table:
+            return NextShot(guest, true, result, main_base, now_ms);
+        case Last::malloc:
+            block_ = result;
+            no_block_ = result == 0;
+            break;
+        case Last::layer:
+            if (const auto it = beams_.find(asked_); it != beams_.end() && it->second.layered_ms == 0) {
+                it->second.layered_ms = now_ms;
+            }
+            break;
+        case Last::aim:
+            break;
+        case Last::none:
+            return std::nullopt;
+        }
+    }
+    if (auto c = NextExtra(guest, main_base)) {
+        return c;
+    }
+    return NextShot(guest, false, 0, main_base, now_ms);
+}
+
+void Shields::Reset() {
+    std::lock_guard lock(mutex_);
+    table_.Reset();
+    own_shield_ = 0;
+    prepared_.clear();
+    out_.reset();
+    own_aim_.reset();
+    shields_.clear();
+    aims_ = {};
+    beams_.clear();
+    extras_.clear();
+    shooting_.reset();
+    last_ = Last::none;
+    main_base_ = 0;
+    block_ = 0;
+    no_block_ = false;
+}
+
+Counts Shields::GetCounts() const {
+    std::lock_guard lock(mutex_);
+    return counts_;
+}
+
+std::vector<std::string> Shields::TakeNotes() {
+    std::lock_guard lock(mutex_);
+    std::vector<std::string> out = std::exchange(notes_, {});
+    for (std::string& n : table_.TakeNotes()) {
+        out.push_back(std::move(n));
+    }
+    return out;
+}
+
+Shields& TheShields() {
+    static Shields shields;
+    return shields;
+}
+
+}  // namespace CoopShieldShots

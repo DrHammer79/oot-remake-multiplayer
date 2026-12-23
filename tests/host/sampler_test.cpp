@@ -76,6 +76,21 @@ TEST_CASE("host sampler: the first frame sends a status and a full sample") {
   CHECK(p.age == proto::Age::adult);
 }
 
+TEST_CASE("host sampler: twinrova-beam-both: a Mirror Shield beam begun or turned while standing still goes at once") {
+  Sampler s;
+  (void)s.frame(at(1.0f), kStart);
+  auto r = at(1.0f);
+  r.shield_shots.emplace();  // worn, nothing shot: no send of its own
+  CHECK(decode(s.frame(r, kStart + 3 * kFrameUs)).samples.empty());
+  r.shield_shots->calls.seq = 1;
+  const auto d = decode(s.frame(r, kStart + 6 * kFrameUs));
+  REQUIRE(d.samples.size() == 1);
+  CHECK(d.samples[0].shield_shots == r.shield_shots);
+  r.shield_shots->aim = std::array<float, 3>{1.0f, 2.0f, 3.0f};
+  CHECK(decode(s.frame(r, kStart + 9 * kFrameUs)).samples.size() == 1);
+  CHECK(decode(s.frame(r, kStart + 12 * kFrameUs)).samples.empty());
+}
+
 TEST_CASE("host sampler: every frame while moving") {
   Sampler s;
   std::uint32_t count = 0;

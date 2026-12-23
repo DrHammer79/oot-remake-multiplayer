@@ -63,6 +63,9 @@ struct PlayerReading {
   // design-enemy-status-looks P2: our shown body's bad condition (our Link, or our form's actor), PLAYER_SAMPLE
   // component 13. The reader cannot map the game's condition types: the hook sets it (CoopStatus::TheOurStatus).
   std::optional<protocol::StatusLook> status;
+  // twinrova-beam-both: what our Link's Mirror Shield shot (CoopShieldShots), PLAYER_SAMPLE components 14 and 15.
+  std::optional<protocol::ShieldShots> shield_shots;
+  std::optional<protocol::BossShooterBodies> shield_shot_bodies;
   std::optional<protocol::Equipment> equipment;  // what the player wears
   // PLAYER_STATUS's away bits (docs/protocol.md), which the reader cannot see in one frame of memory: the hook sets
   // them from the game's own state (docs/puppet.md, "Away"). Nothing: not known in this build (kept as 0, never sent).

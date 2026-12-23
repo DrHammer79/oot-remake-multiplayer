@@ -12,7 +12,9 @@ namespace CoopBossLook {
 namespace proto = coop::protocol;
 
 namespace {
-constexpr std::uint32_t kMaxSets = 8;
+// The game's look-IK init always makes 9 sets (8 arbiter indices and one more): refusing more than 8 meant no boss's
+// look was ever sent. A slot of an index the message cannot carry (8 and up) is left out by the codec's check.
+constexpr std::uint32_t kMaxSets = 16;
 constexpr std::uint32_t kMaxControllers = 16;
 constexpr std::uint64_t kBlockSize = sizeof(Params);
 

@@ -661,6 +661,66 @@ Error read_status(Reader& c, std::optional<StatusLook>& out) {
 }
 
 
+// Component 30 (rows 222, 286) and PLAYER_SAMPLE 14: rising seqs up to the newest, known kinds.
+Error check_shooter_calls(const BossShooterCalls& b) {
+  if (b.recent.size() > kMaxBossShooterCalls) return Error::bad_value;
+  std::uint32_t before = 0;
+  for (const BossShooterCall& o : b.recent) {
+    if (o.seq == 0 || o.seq <= before || o.seq > b.seq) return Error::bad_value;
+    const auto k = static_cast<std::uint8_t>(o.kind);
+    if (k < 1 || k > 4) return Error::bad_value;
+    // Bytes past the kind's wire tail never go out: a list that holds any would not read back the same.
+    for (std::size_t i = BossShooterTailOnWire(o.kind); i < o.tail.size(); ++i) {
+      if (o.tail[i] != 0) return Error::bad_value;
+    }
+    before = o.seq;
+  }
+  return Error::none;
+}
+
+// Component 39 (design-ganon-copy-shots-0144): rising seqs, each body valid, all of them within the sample's room.
+Error check_shooter_bodies(const BossShooterBodies& b) {
+  if (b.recent.size() > kMaxBossShooterCalls) return Error::bad_value;
+  std::uint32_t before = 0;
+  std::size_t bytes = 1;
+  for (const BossShooterBody& o : b.recent) {
+    if (o.seq <= before || !ValidShooterBody(o)) return Error::bad_value;
+    before = o.seq;
+    bytes += ShooterBodyBytes(o);
+  }
+  return bytes <= kMaxShooterBodyBytes ? Error::none : Error::bad_value;
+}
+
+void write_shooter_calls(Writer& w, const BossShooterCalls& b) {
+  w.u32(b.seq);
+  w.u8(static_cast<std::uint8_t>(b.recent.size()));
+  for (const BossShooterCall& o : b.recent) {
+    w.u32(o.seq);
+    w.u8(static_cast<std::uint8_t>(o.kind));
+    w.u32(o.key);
+    w.u32(static_cast<std::uint32_t>(o.asked));
+    w.u32(static_cast<std::uint32_t>(o.index));
+    w.bytes(o.tail.data(), BossShooterTailOnWire(o.kind));
+  }
+}
+
+void write_shooter_bodies(Writer& w, const BossShooterBodies& b) {
+  w.u8(static_cast<std::uint8_t>(b.recent.size()));
+  for (const BossShooterBody& o : b.recent) {
+    w.u32(o.seq);
+    w.u8(static_cast<std::uint8_t>(o.kind));
+    w.u8(o.cls);
+    w.str(o.name);
+    w.bytes(o.plain.data(), o.plain.size());  // (its size: the class's)
+    w.u8(static_cast<std::uint8_t>(o.list.size()));
+    for (const ShooterValue& v : o.list) {
+      w.u8(static_cast<std::uint8_t>(v.type));
+      w.str(v.name);
+      w.bytes(v.value.data(), ShooterValueBytes(v.type));
+    }
+  }
+}
+
 Error encode_body(const PlayerSample& m, Writer& w) {
   if (!valid_player_or_self(m.player_number)) return Error::bad_value;
   if (m.position && !all_finite(*m.position)) return Error::bad_value;
@@ -687,6 +747,11 @@ Error encode_body(const PlayerSample& m, Writer& w) {
   // build-pvp-shield-block-p1: component 12 carries only its known bits.
   if (m.guard_state && (*m.guard_state & ~kGuardStateBits) != 0) return Error::bad_value;
   if (m.status) COOP_TRY(check_status(*m.status));
+  if (m.shield_shots) {  // twinrova-beam-both
+    COOP_TRY(check_shooter_calls(m.shield_shots->calls));
+    if (m.shield_shots->aim && !all_finite(*m.shield_shots->aim)) return Error::bad_value;
+  }
+  if (m.shield_shot_bodies) COOP_TRY(check_shooter_bodies(*m.shield_shot_bodies));
 
   auto component = [&w](SampleComponent id, auto&& write) {
     w.u16(static_cast<std::uint16_t>(id));
@@ -735,6 +800,18 @@ Error encode_body(const PlayerSample& m, Writer& w) {
   if (m.shield_state) component(SampleComponent::shield_state, [&] { w.u32(*m.shield_state); });
   if (m.guard_state) component(SampleComponent::guard_state, [&] { w.u8(*m.guard_state); });
   if (m.status) component(SampleComponent::status, [&] { write_status(w, *m.status); });
+  if (m.shield_shots) {
+    component(SampleComponent::shield_shots, [&] {
+      write_shooter_calls(w, m.shield_shots->calls);
+      w.u8(m.shield_shots->aim ? 1 : 0);
+      if (m.shield_shots->aim) {
+        for (const float f : *m.shield_shots->aim) w.f32(f);
+      }
+    });
+  }
+  if (m.shield_shot_bodies) {
+    component(SampleComponent::shield_shot_bodies, [&] { write_shooter_bodies(w, *m.shield_shot_bodies); });
+  }
   return Error::none;
 }
 
@@ -1131,19 +1208,6 @@ Error check_look_ik(const BossLookIk& l) {
   return Error::none;
 }
 
-// Component 39 (design-ganon-copy-shots-0144): rising seqs, each body valid, all of them within the sample's room.
-Error check_shooter_bodies(const BossShooterBodies& b) {
-  if (b.recent.size() > kMaxBossShooterCalls) return Error::bad_value;
-  std::uint32_t before = 0;
-  std::size_t bytes = 1;
-  for (const BossShooterBody& o : b.recent) {
-    if (o.seq <= before || !ValidShooterBody(o)) return Error::bad_value;
-    before = o.seq;
-    bytes += ShooterBodyBytes(o);
-  }
-  return bytes <= kMaxShooterBodyBytes ? Error::none : Error::bad_value;
-}
-
 Error check_object_state(const ObjectState& s) {
   if (s.position && !all_finite(*s.position)) return Error::bad_value;
   if (s.velocity && !all_finite(*s.velocity)) return Error::bad_value;
@@ -1222,20 +1286,7 @@ Error check_object_state(const ObjectState& s) {
   if (s.anim_plays && (s.anim_plays->empty() || s.anim_plays->size() > 1 + kMaxObjectSlots)) {
     return Error::bad_value;  // design-boss-copy-smooth-0151 S1
   }
-  if (s.shooter) {
-    if (s.shooter->recent.size() > kMaxBossShooterCalls) return Error::bad_value;
-    std::uint32_t before = 0;
-    for (const BossShooterCall& o : s.shooter->recent) {
-      if (o.seq == 0 || o.seq <= before || o.seq > s.shooter->seq) return Error::bad_value;
-      const auto k = static_cast<std::uint8_t>(o.kind);
-      if (k < 1 || k > 4) return Error::bad_value;
-      // Bytes past the kind's wire tail never go out: a list that holds any would not read back the same.
-      for (std::size_t i = BossShooterTailOnWire(o.kind); i < o.tail.size(); ++i) {
-        if (o.tail[i] != 0) return Error::bad_value;
-      }
-      before = o.seq;
-    }
-  }
+  if (s.shooter) COOP_TRY(check_shooter_calls(*s.shooter));
   if (s.bsa) {
     const auto finite = [](const BossAction& a) {
       for (const auto& p : a.places) {
@@ -1441,16 +1492,7 @@ void write_object_state(const ObjectState& s, Writer& w) {
   if (s.events) component(ObjectComponent::events, [&] { write_keyed(*s.events, w); });
   if (s.shooter) {
     component(ObjectComponent::shooter, [&] {
-      w.u32(s.shooter->seq);
-      w.u8(static_cast<std::uint8_t>(s.shooter->recent.size()));
-      for (const BossShooterCall& o : s.shooter->recent) {
-        w.u32(o.seq);
-        w.u8(static_cast<std::uint8_t>(o.kind));
-        w.u32(o.key);
-        w.u32(static_cast<std::uint32_t>(o.asked));
-        w.u32(static_cast<std::uint32_t>(o.index));
-        w.bytes(o.tail.data(), BossShooterTailOnWire(o.kind));
-      }
+      write_shooter_calls(w, *s.shooter);
     });
   }
   if (s.shot_look) component(ObjectComponent::shot_look, [&] { w.u8(*s.shot_look); });  // weapon looks P5
@@ -1478,20 +1520,7 @@ void write_object_state(const ObjectState& s, Writer& w) {
   }
   if (s.shooter_body) {
     component(ObjectComponent::shooter_body, [&] {  // design-ganon-copy-shots-0144
-      w.u8(static_cast<std::uint8_t>(s.shooter_body->recent.size()));
-      for (const BossShooterBody& o : s.shooter_body->recent) {
-        w.u32(o.seq);
-        w.u8(static_cast<std::uint8_t>(o.kind));
-        w.u8(o.cls);
-        w.str(o.name);
-        w.bytes(o.plain.data(), o.plain.size());  // (its size: the class's)
-        w.u8(static_cast<std::uint8_t>(o.list.size()));
-        for (const ShooterValue& v : o.list) {
-          w.u8(static_cast<std::uint8_t>(v.type));
-          w.str(v.name);
-          w.bytes(v.value.data(), ShooterValueBytes(v.type));
-        }
-      }
+      write_shooter_bodies(w, *s.shooter_body);
     });
   }
   if (s.status) component(ObjectComponent::status, [&] { write_status(w, *s.status); });  // design-enemy-status-looks P1
@@ -2181,6 +2210,64 @@ Error read_floats(Reader& c, std::array<float, N>& v) {
   return Error::none;
 }
 
+Error read_shooter_calls(Reader& c, BossShooterCalls& b) {
+  std::uint8_t count = 0;
+  COOP_READ(c.u32(b.seq));
+  COOP_READ(c.u8(count));
+  if (count > kMaxBossShooterCalls) return Error::bad_value;
+  std::uint32_t before = 0;
+  for (std::uint8_t i = 0; i < count; ++i) {
+    BossShooterCall& o = b.recent.emplace_back();
+    std::uint8_t kind = 0;
+    std::uint32_t asked = 0;
+    std::uint32_t index = 0;
+    COOP_READ(c.u32(o.seq));
+    COOP_READ(c.u8(kind));
+    COOP_READ(c.u32(o.key));
+    COOP_READ(c.u32(asked));
+    COOP_READ(c.u32(index));
+    if (o.seq == 0 || o.seq <= before || o.seq > b.seq || kind < 1 || kind > 4) return Error::bad_value;
+    before = o.seq;
+    o.kind = static_cast<BossShooterKind>(kind);
+    o.asked = static_cast<std::int32_t>(asked);
+    o.index = static_cast<std::int32_t>(index);
+    for (std::size_t k = 0; k < BossShooterTailOnWire(o.kind); ++k) COOP_READ(c.u8(o.tail[k]));
+  }
+  return Error::none;
+}
+
+Error read_shooter_bodies(Reader& c, BossShooterBodies& b) {
+  std::uint8_t count = 0;
+  COOP_READ(c.u8(count));
+  if (count > kMaxBossShooterCalls) return Error::bad_value;
+  for (std::uint8_t i = 0; i < count; ++i) {
+    BossShooterBody& o = b.recent.emplace_back();
+    std::uint8_t kind = 0;
+    std::uint8_t values = 0;
+    COOP_READ(c.u32(o.seq));
+    COOP_READ(c.u8(kind));
+    COOP_READ(c.u8(o.cls));
+    o.kind = static_cast<BossShooterKind>(kind);
+    const std::optional<std::size_t> plain = ShooterPlainBytes(o.kind, o.cls);
+    if (!plain) return Error::bad_value;
+    COOP_TRY(c.str(o.name, kMaxShooterBodyName));
+    o.plain.resize(*plain);
+    for (std::uint8_t& v : o.plain) COOP_READ(c.u8(v));
+    COOP_READ(c.u8(values));
+    if (values > kMaxShooterBodyValues) return Error::bad_value;
+    for (std::uint8_t k = 0; k < values; ++k) {
+      ShooterValue& v = o.list.emplace_back();
+      std::uint8_t type = 0;
+      COOP_READ(c.u8(type));
+      if (type < 2 || type > 5) return Error::bad_value;
+      v.type = static_cast<ShooterValueType>(type);
+      COOP_TRY(c.str(v.name, kMaxShooterBodyValueName));
+      for (std::size_t n = 0; n < ShooterValueBytes(v.type); ++n) COOP_READ(c.u8(v.value[n]));
+    }
+  }
+  return check_shooter_bodies(b);
+}
+
 Error decode_component(SampleComponent id, Reader& c, PlayerSample& m, bool& known) {
   known = true;
   switch (id) {
@@ -2276,6 +2363,16 @@ Error decode_component(SampleComponent id, Reader& c, PlayerSample& m, bool& kno
       return Error::none;
     case SampleComponent::status:  // design-enemy-status-looks P2
       return read_status(c, m.status);
+    case SampleComponent::shield_shots: {  // twinrova-beam-both
+      ShieldShots& b = m.shield_shots.emplace();
+      COOP_TRY(read_shooter_calls(c, b.calls));
+      std::uint8_t aimed = 0;
+      COOP_READ(c.u8(aimed));
+      if (aimed > 1) return Error::bad_value;
+      return aimed == 1 ? read_floats(c, b.aim.emplace()) : Error::none;
+    }
+    case SampleComponent::shield_shot_bodies:
+      return read_shooter_bodies(c, m.shield_shot_bodies.emplace());
   }
   known = false;
   return Error::none;
@@ -2759,32 +2856,8 @@ Error decode_component(ObjectComponent id, Reader& c, ObjectState& s, bool& know
       }
       return Error::none;
     }
-    case ObjectComponent::shooter: {
-      BossShooterCalls& b = s.shooter.emplace();
-      std::uint8_t count = 0;
-      COOP_READ(c.u32(b.seq));
-      COOP_READ(c.u8(count));
-      if (count > kMaxBossShooterCalls) return Error::bad_value;
-      std::uint32_t before = 0;
-      for (std::uint8_t i = 0; i < count; ++i) {
-        BossShooterCall& o = b.recent.emplace_back();
-        std::uint8_t kind = 0;
-        std::uint32_t asked = 0;
-        std::uint32_t index = 0;
-        COOP_READ(c.u32(o.seq));
-        COOP_READ(c.u8(kind));
-        COOP_READ(c.u32(o.key));
-        COOP_READ(c.u32(asked));
-        COOP_READ(c.u32(index));
-        if (o.seq == 0 || o.seq <= before || o.seq > b.seq || kind < 1 || kind > 4) return Error::bad_value;
-        before = o.seq;
-        o.kind = static_cast<BossShooterKind>(kind);
-        o.asked = static_cast<std::int32_t>(asked);
-        o.index = static_cast<std::int32_t>(index);
-        for (std::size_t k = 0; k < BossShooterTailOnWire(o.kind); ++k) COOP_READ(c.u8(o.tail[k]));
-      }
-      return Error::none;
-    }
+    case ObjectComponent::shooter:
+      return read_shooter_calls(c, s.shooter.emplace());
     case ObjectComponent::aim_kinds:  // read_object_state reads it (it needs component 35's hits)
       known = false;
       return Error::none;
@@ -2823,38 +2896,8 @@ Error decode_component(ObjectComponent id, Reader& c, ObjectState& s, bool& know
       }
       return check_look_ik(l);
     }
-    case ObjectComponent::shooter_body: {  // design-ganon-copy-shots-0144
-      BossShooterBodies& b = s.shooter_body.emplace();
-      std::uint8_t count = 0;
-      COOP_READ(c.u8(count));
-      if (count > kMaxBossShooterCalls) return Error::bad_value;
-      for (std::uint8_t i = 0; i < count; ++i) {
-        BossShooterBody& o = b.recent.emplace_back();
-        std::uint8_t kind = 0;
-        std::uint8_t values = 0;
-        COOP_READ(c.u32(o.seq));
-        COOP_READ(c.u8(kind));
-        COOP_READ(c.u8(o.cls));
-        o.kind = static_cast<BossShooterKind>(kind);
-        const std::optional<std::size_t> plain = ShooterPlainBytes(o.kind, o.cls);
-        if (!plain) return Error::bad_value;
-        COOP_TRY(c.str(o.name, kMaxShooterBodyName));
-        o.plain.resize(*plain);
-        for (std::uint8_t& v : o.plain) COOP_READ(c.u8(v));
-        COOP_READ(c.u8(values));
-        if (values > kMaxShooterBodyValues) return Error::bad_value;
-        for (std::uint8_t k = 0; k < values; ++k) {
-          ShooterValue& v = o.list.emplace_back();
-          std::uint8_t type = 0;
-          COOP_READ(c.u8(type));
-          if (type < 2 || type > 5) return Error::bad_value;
-          v.type = static_cast<ShooterValueType>(type);
-          COOP_TRY(c.str(v.name, kMaxShooterBodyValueName));
-          for (std::size_t n = 0; n < ShooterValueBytes(v.type); ++n) COOP_READ(c.u8(v.value[n]));
-        }
-      }
-      return check_shooter_bodies(b);
-    }
+    case ObjectComponent::shooter_body:  // design-ganon-copy-shots-0144
+      return read_shooter_bodies(c, s.shooter_body.emplace());
     case ObjectComponent::shots: {
       BossShots& b = s.shots.emplace();
       std::uint8_t count = 0;

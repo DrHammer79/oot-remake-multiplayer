@@ -114,6 +114,28 @@ TEST_CASE("fix-twinrova-beam: the owner reads the slots its AI gave a place, on 
     CHECK_FALSE(CoopBossLook::ReadSlots(g, kActor));
 }
 
+TEST_CASE("twinrova-beam-both: the game's 9 slot sets (the ones never used hold no controller) are read") {
+    FakeGuest g;
+    Boss(g);
+    g.Put<std::uint32_t>(kLook + la::kSetCount, 9);
+    for (std::uint64_t set = 1; set < 9; ++set) {
+        g.Put<std::uint32_t>(kSets + set * la::kSetSize, 2);
+        g.Put<std::uint64_t>(kSets + set * la::kSetSize + la::kSetSlots, kSlots + set * 0x100);
+    }
+    Params p;
+    p.controller = kBroom;
+    p.variation = 5;
+    p.word = 1;
+    p.at = {10.0f, 2.0f, 3.0f};
+    p.offset = {0.0f, 0.5f, 0.0f};
+    g.Put(kSlots, p);
+    g.Put<std::uint32_t>(kSlots + 0x30, 1);
+    g.Put<std::uint8_t>(kSlots + la::kSlotFlags, 3);
+    CHECK(CoopBossLook::ReadSlots(g, kActor) == Look(true, 10.0f));
+    g.Put(kSlots + 8 * 0x100, p);  // the ninth set has no number on the wire: left out, the rest still goes
+    CHECK(CoopBossLook::ReadSlots(g, kActor) == Look(true, 10.0f));
+}
+
 TEST_CASE("fix-twinrova-beam: a copy looks where its owner's boss does, follows it and lets go with it") {
     FakeGuest g;
     Boss(g);

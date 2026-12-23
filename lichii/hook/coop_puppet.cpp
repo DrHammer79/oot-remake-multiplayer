@@ -27,6 +27,7 @@
 #include "coop_boss_native.h"  // row 312 r5: the BSA action verbs (our Link's lift)
 #include "coop_pvp_native.h"
 #include "coop_puppet_own.h"
+#include "coop_shield_shots.h"
 #include "coop_show_delay.h"
 #include "coop_ride_probe.h"  // build-epona-seat-ride-verb-b0-0144: the B0 probe's reads + fields
 #include "coop_ride.h"   // anim-sync-all P1: PoseTargets (their horse copies take their horse poses)
@@ -11289,6 +11290,8 @@ void OnEvent(const coop::net::Event& event) {
             }
             if (newest) {
                 CoopBossShield::TheTable().Set(sample->player_number, sample->shield_state);
+                CoopShieldShots::TheShields().Receive(sample->player_number, sample->shield_shots,
+                                                      sample->shield_shot_bodies);
             }
         }
         if (sample == nullptr || !sample->animation || sample->player_number == 0 ||

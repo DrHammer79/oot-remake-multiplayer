@@ -70,6 +70,23 @@ std::optional<std::uint64_t> target_of(const Read& read, std::uint64_t x0) {
   return link_actor(read, link);
 }
 
+// twinrova-beam-both: the Mirror Shield the actor wears (the shield state_of reads); 0 with none, with another shield
+// or when a read failed.
+template <typename Read>
+std::uint64_t shield_of(const Read& read, std::uint64_t actor) {
+  std::uint64_t parts = 0, equipment = 0, shield_parts = 0, component = 0;
+  if (actor == 0 || !read_u64(read, actor + kActorParts, parts) || parts == 0 ||
+      !read_u64(read, parts + kPartsEquipmentUser, equipment) || equipment == 0) {
+    return 0;
+  }
+  const std::uint64_t shield = link_actor(read, equipment + kEquipSlots + kSlotStride * kShieldSlot).value_or(0);
+  if (shield == 0 || !read_u64(read, shield + kActorParts, shield_parts) || shield_parts == 0 ||
+      !read_u64(read, shield_parts + kPartsShield, component) || component == 0) {
+    return 0;
+  }
+  return shield;
+}
+
 // fix-twinrova-phase1-stuck-0141: state_of from the actor's component table [actor + 0x270] (what the native guard
 // lists for a local co-op seat's Link). 0 with no EquipmentUser or no shield; nothing when a read failed.
 template <typename Read>
