@@ -11,7 +11,8 @@ Writes into the puppet mod's romfs:
           eight of the game's Options rows (PaOptionBtnLevel_00: a name on the left, a value
           between arrows on the right) down the right half, where the controller picture is: the
           game browser's list (a header, then six games), and the settings' list; and Pa_Button_05
-          a copy of Pa_Button_03 below Pa_Button_04: System's Longshot Settings button; Pa_CoopHelp_00 the
+          a copy of Pa_Button_03 below Pa_Button_04: System's Longshot Settings button (the next free name where a
+          seed has a Pa_Button_05 of its own: SETTINGS_BUTTONS); Pa_CoopHelp_00 the
           game's caption text (PaActorCaption_00) below the rows: the - page's help (add_help); Pa_CoopDeco_00 the game's list separator
           (PaSlideListSeparator_00) under the list's heading (add_deco); P_CoopColumn_00 a copy of PlusMenu_00's P_SystemBg_00,
           the System page's column panel, behind the buttons (add_column, optional). Pa_CoopHeart_00..03 the game's file-select
@@ -220,14 +221,36 @@ def add_rows(d):
 
 SETTINGS_BUTTON = "Pa_Button_05"    # Longshot Settings (System's only button of ours, 0.11.9: Multiplayer and Customize
                                     # Link are the - menu's Multiplayer tab now, one home per thing)
+# fix-seed-system-button-0153: a randomizer seed can have a System button of its own by that name (its Save Warp, under
+# Title Screen). Ours is then the next name, so the seed keeps its button, words and what it does. The module takes the
+# last of these names as ours (CoopPauseTab::OurSystemButton), and every one of them has our words in the pack
+# (button_labels): the messages are merged without the layout at hand.
+SETTINGS_BUTTONS = (SETTINGS_BUTTON, "Pa_Button_06", "Pa_Button_07")
+BUTTON_LABEL = SYSTEM_PAGE + "-%s-T_Btn_00"
+BUTTON_LABELS = tuple(BUTTON_LABEL % b for b in SETTINGS_BUTTONS)
 BUTTON_SOURCE = "Pa_Button_03"   # (the one of System's buttons without overrides or properties: clone_parts copies it)
 BUTTON_AFTER = "Pa_Button_04"    # (Title Screen: ours row steps below it)
 
 
+def settings_button(names):
+    """The name System's button of ours gets in a layout with panes `names`: the first of SETTINGS_BUTTONS after the
+    last one the layout has of its own (another mod's buttons)."""
+    last = max((i for i, b in enumerate(SETTINGS_BUTTONS) if b in names), default=-1)
+    if last + 1 >= len(SETTINGS_BUTTONS):
+        raise PauseMenuError("the layout has %s already: no name left for co-op's button" % SETTINGS_BUTTONS[last])
+    return SETTINGS_BUTTONS[last + 1]
+
+
+def button_labels(labels):
+    """PAGES_MSG's labels of ours ({label: text}) with the button's words under every name it can have."""
+    words = labels.get(BUTTON_LABELS[0])
+    return dict(labels) if words is None else {**dict.fromkeys(BUTTON_LABELS, words), **labels}
+
+
 def add_system_buttons(d):
-    """PaSystemMenu_00.buil with System's button of ours: SETTINGS_BUTTON (Longshot Settings), a
+    """PaSystemMenu_00.buil with System's button of ours: settings_button's name (Longshot Settings), a
     copy of BUTTON_SOURCE one row step (Pa_Button_03 to Pa_Button_04, 188 in the game's layout)
-    below BUTTON_AFTER, stored hidden. (0.11.9: co-op's pages are the - menu's tabs, one home per
+    below the page's lowest button (BUTTON_AFTER, or another mod's under it), stored hidden. (0.11.9: co-op's pages are the - menu's tabs, one home per
     thing, so System has no Multiplayer or Customize Link button any more.)
     Every page made of this layout has it (System's, Longshot Settings' and the - page's): the module shows
     System's and places its lower buttons around them (Title Screen last), shows Longshot
@@ -239,14 +262,16 @@ def add_system_buttons(d):
     for name in (BUTTON_SOURCE, BUTTON_AFTER):
         if name not in names:
             raise PauseMenuError("the layout has no %s" % name)
-    if SETTINGS_BUTTON in names:
-        raise PauseMenuError("the layout has %s already" % SETTINGS_BUTTON)
+    if HELP in names:
+        raise PauseMenuError("the layout has co-op's part already (%s)" % HELP)
+    ours = settings_button(names)
     sx, sy = _xy(d, BUTTON_SOURCE)
     ax, ay = _xy(d, BUTTON_AFTER)
     step = ay - sy   # (down: y up)
     if step >= 0:
         raise PauseMenuError("%s is not below %s" % (BUTTON_AFTER, BUTTON_SOURCE))
-    return ui_pack.clone_parts(d, [ui_pack.Copy(BUTTON_SOURCE, SETTINGS_BUTTON, (ax - sx, ay + step - sy), hidden=True)],
+    low = min([ay] + [_xy(d, b)[1] for b in SETTINGS_BUTTONS if b in names])
+    return ui_pack.clone_parts(d, [ui_pack.Copy(BUTTON_SOURCE, ours, (ax - sx, low + step - sy), hidden=True)],
                                new_id=_new_id)
 
 
@@ -706,6 +731,7 @@ def make(reader, dicts, recompress, strings=ui_pack.STRINGS, minus_page=True):
         for f in (OVERLAY_MSG, PAGES_MSG):
             if not ours.get(f):
                 raise PauseMenuError("the strings have no [%s]" % f)
+        ours[PAGES_MSG] = button_labels(ours[PAGES_MSG])
         packed = sarc.write([(name, ui_pack.add_labels(data, ours[name], replace=True)
                               if name in (OVERLAY_MSG, PAGES_MSG) else data) for name, data in msgs], data_align=16)
         growth.append((rel, len(plain), len(packed), True))
