@@ -25,7 +25,7 @@ std::uint64_t Mix(std::uint64_t a, std::uint64_t b) {   // (splitmix64's finish 
 std::uint64_t Decimetres(float v) {
     return static_cast<std::uint64_t>(static_cast<std::int64_t>(std::lround(v * 10.0f)));
 }
-constexpr std::uint64_t kPlaceSalt = 0x706f7473u, kContentSalt = 0x66696c6cu;
+constexpr std::uint64_t kPlaceSalt = 0x706f7473u;
 
 std::string PotName(std::size_t i) { return "rogue: pot " + std::to_string(i + 1); }
 
@@ -38,11 +38,6 @@ unsigned SetOf(unsigned wave) {
         if ((due || waited) && !CoopRogueWaves::BossWave(w)) return w;
     }
     return 0;
-}
-
-Content ContentOf(std::uint64_t seed, unsigned set, std::size_t pot) {
-    const std::uint64_t roll = Mix(Mix(seed ^ kContentSalt, set), pot);
-    return roll % 100 < kSupplyPct ? Content::supply : Content::nothing;
 }
 
 std::vector<Point> PotPlaces(std::uint64_t seed, unsigned set, const Ground& ground, rp::Places taken, std::size_t n) {
@@ -68,31 +63,6 @@ std::vector<Point> PotPlaces(std::uint64_t seed, unsigned set, const Ground& gro
     return out;
 }
 
-std::string_view SupplyFor(const CoopRogueGrants::Stock& s) {
-    if (s.life_most > 0 && s.life < s.life_most) return "Obj_Heart";
-    if (s.magic_most > 0 && s.magic < s.magic_most) return "Obj_MagicJar_Small";
-    struct Supply {
-        const CoopRogueGrants::Stock::Ammo& ammo;
-        std::string_view actor;
-        bool usable;
-    };
-    const Supply kinds[] = {{s.arrows, "Obj_ArrowBundle_Small", !s.child},
-                          {s.seeds, "Obj_DekuSeed", s.child},
-                          {s.bombs, "Obj_Bomb", true},
-                          {s.nuts, "Obj_DekuNut", true}};
-    std::string_view best;
-    float least = 1.0f;
-    for (const Supply& k : kinds) {
-        if (!k.usable || !k.ammo.owned || k.ammo.most <= 0) continue;
-        const float full = static_cast<float>(k.ammo.count) / static_cast<float>(k.ammo.most);
-        if (full < least) {
-            least = full;
-            best = k.actor;
-        }
-    }
-    return best;
-}
-
 // ---- the value ----
 
 std::vector<std::uint8_t> PackBody(const Wire& w) {
@@ -108,7 +78,7 @@ std::vector<std::uint8_t> PackBody(const Wire& w) {
     b.push_back(w.powers);
     b.push_back(w.seq);
     for (const Broken& e : w.events) {
-        b.insert(b.end(), {e.seq, e.pot, e.by, static_cast<std::uint8_t>(e.content)});
+        b.insert(b.end(), {e.seq, e.pot, e.by, e.content});
     }
     b.push_back(0);
     return b;
@@ -125,7 +95,7 @@ std::optional<Wire> UnpackBody(std::span<const std::uint8_t> b) {
     w.seq = b[6];
     for (std::size_t i = 0; i < kEvents; ++i) {
         const std::size_t at = 7 + 4 * i;
-        w.events[i] = {b[at], b[at + 1], b[at + 2], static_cast<Content>(b[at + 3])};
+        w.events[i] = {b[at], b[at + 1], b[at + 2], b[at + 3]};
     }
     return w;
 }
@@ -167,7 +137,6 @@ std::vector<std::string> Pots::Step(rg::Props& props, const Frame& f) {
     std::vector<rg::Shared> standing;
     std::copy_if(shared.begin(), shared.end(), std::back_inserter(standing),
                  [](const rg::Shared& s) { return s.kind == Kind::pot; });
-    Watch(standing, f.now_ms);
     if (f.owner) {
         heard_.clear();
         heard_any_ = false;
@@ -178,25 +147,10 @@ std::vector<std::string> Pots::Step(rg::Props& props, const Frame& f) {
         (void)props.TakeEvents(Kind::pot);
         (void)props.TakeGone(Kind::pot);
         for (const Broken& e : std::exchange(heard_, {})) {
-            if (e.by == f.self && f.self != 0) {
-                ++by_me_;
-                Take(e.content, f.now_ms);
-            }
+            if (e.by == f.self && f.self != 0) ++by_me_;
         }
     }
-    Give(props, f, lines);
     return lines;
-}
-
-// Where each pot last stood, for the supply: the value does not say it, and the breaker's own game saw it go.
-void Pots::Watch(const std::vector<rg::Shared>& standing, std::uint64_t now) {
-    std::map<std::uint64_t, Point> here;
-    for (const rg::Shared& s : standing) here.emplace(s.address, s.at);
-    for (const auto& [address, at] : stood_) {
-        if (!here.contains(address)) fallen_.push_back({at, now});
-    }
-    std::erase_if(fallen_, [now](const Fallen& x) { return now - x.ms > kFallenMs; });
-    stood_ = std::move(here);
 }
 
 void Pots::Own(rg::Props& props, const std::vector<rg::Shared>& standing, const Frame& f,
@@ -212,10 +166,13 @@ void Pots::Own(rg::Props& props, const std::vector<rg::Shared>& standing, const 
         case rg::Event::What::bound:
             it->is = Is::stands;
             it->address = e.prop.address;
+            it->bound_ms = f.now_ms;
             break;
-        case rg::Event::What::refused:   // (the director was full of the wave's enemies)
+        case rg::Event::What::refused:   // (the director was full of the wave's enemies, or the place is no good)
+            ++shuffle_;
+            [[fallthrough]];
         case rg::Event::What::deleted:   // (an older game came in: made again once it left)
-            *it = Slot{.is = Is::wanted, .set = it->set};
+            *it = Slot{.is = Is::wanted, .remakes = it->remakes};
             break;
         case rg::Event::What::gone:
             if (!f.session) {
@@ -241,8 +198,10 @@ void Pots::Own(rg::Props& props, const std::vector<rg::Shared>& standing, const 
         if (s.is == Is::left) {
             if (f.now_ms - s.left_ms >= kWordMs) Settle(i, 0, false, f, lines);
         } else if (s.key != 0 && !props.Find(s.key)) {
-            s = Slot{.is = Is::wanted, .set = s.set};   // (the arena was loaded again: nobody broke it)
-        } else if (s.is == Is::stands && s.key == 0 && !stood_.contains(s.address)) {
+            s = Slot{.is = Is::wanted, .remakes = s.remakes};   // (the arena was loaded again: nobody broke it)
+        } else if (s.is == Is::stands && s.key == 0 &&
+                   std::none_of(standing.begin(), standing.end(),
+                                [&s](const rg::Shared& x) { return x.address == s.address; })) {
             s.is = Is::left;   // (one handed to us has no event of the helper's list)
             s.left_ms = f.now_ms;
         }
@@ -254,18 +213,17 @@ void Pots::Own(rg::Props& props, const std::vector<rg::Shared>& standing, const 
     Tell(f.now_ms);
 }
 
-// A host change: the pots in our arena take the places of the unbroken ones. Which was which does not matter: nobody
-// was told what is in them.
+// A host change: the pots in our arena take the places of the unbroken ones, whichever was which.
 void Pots::Adopt(rg::Props& props, const std::vector<rg::Shared>& standing) {
     auto next = standing.begin();
     for (std::size_t i = 0; i < slots_.size(); ++i) {
         const bool broken = ((wire_.broken >> i) & 1u) != 0;
         if (broken) continue;
         if (next != standing.end()) {
-            slots_[i] = Slot{.is = Is::stands, .address = next->address, .set = wire_.set};
+            slots_[i] = Slot{.is = Is::stands, .address = next->address};
             ++next;
         } else if (wire_.set != 0) {
-            slots_[i] = Slot{.is = Is::wanted, .set = wire_.set};
+            slots_[i] = Slot{.is = Is::wanted};
         }
     }
     for (; next != standing.end(); ++next) props.DeleteStanding(next->address);
@@ -284,9 +242,10 @@ void Pots::Refill(const Frame& f, std::vector<std::string>& lines) {
             continue;
         }
         if (s.is == Is::gone || s.is == Is::wanted) {
-            s = Slot{.is = Is::wanted, .set = set};
+            s = Slot{.is = Is::wanted};
             ++asked;
         }
+        s.remakes = 0;
         wire_.broken = static_cast<std::uint16_t>(wire_.broken & ~(1u << i));
     }
     place_ms_ = 0;
@@ -308,13 +267,13 @@ void Pots::Place(rg::Props& props, const Frame& f) {
     players.push_back(look.link->at);
     const Ground ground{.floor = look.floor, .table = f.table, .players = players, .centre_x = f.centre_x,
                         .centre_z = f.centre_z, .circle = f.circle};
-    const auto places = PotPlaces(f.run.seed, wire_.set, ground, props.Places(), wanted);
+    const auto places = PotPlaces(f.run.seed + shuffle_, wire_.set, ground, props.Places(), wanted);
     auto at = places.begin();
     for (Slot& s : slots_) {
         if (at == places.end()) break;
         if (s.is != Is::wanted) continue;
         const std::uint64_t key = props.Make(Kind::pot, rp::Mode::shared, rp::kPot,
-                                             {(*at)[0], (*at)[1] + kDropM, (*at)[2]});
+                                             {(*at)[0], (*at)[1] + rg::Props::kDropM, (*at)[2]});
         ++at;
         if (key == 0) continue;
         s.key = key;
@@ -323,22 +282,29 @@ void Pots::Place(rg::Props& props, const Frame& f) {
 }
 
 void Pots::Settle(std::size_t i, std::uint8_t by, bool known, const Frame& f, std::vector<std::string>& lines) {
-    const Content content = known ? ContentOf(f.run.seed, slots_[i].set, i) : Content::nothing;
-    if (slots_[i].again) {
-        slots_[i] = Slot{.is = Is::wanted, .set = wire_.set};
+    Slot& s = slots_[i];
+    // Gone before it had settled: it broke by itself as it landed, whoever the sync names (the one who stood near).
+    const std::uint64_t stood = (s.is == Is::left ? s.left_ms : f.now_ms) - s.bound_ms;
+    if (s.bound_ms != 0 && stood < kSettleMs && s.remakes < kRemakes) {
+        lines.push_back(PotName(i) + " broke by itself " + std::to_string(stood) + " ms after it was made: made again");
+        s = Slot{.is = Is::wanted, .remakes = s.remakes + 1};
+        ++shuffle_;
+        return;
+    }
+    known = known && (s.bound_ms == 0 || stood >= kSettleMs);
+    if (s.again) {
+        s = Slot{.is = Is::wanted};
     } else {
-        slots_[i] = Slot{};
+        s = Slot{};
         wire_.broken = static_cast<std::uint16_t>(wire_.broken | (1u << i));
     }
     lines.push_back(PotName(i) + (!known ? " gone, nobody known broke it"
-                                         : " broken by " + (by == 0 ? std::string("our Link") : "P" + std::to_string(by)) +
-                                               (content == Content::supply ? ": a supply" : ": empty")));
+                                         : " broken by " + (by == 0 ? std::string("our Link") : "P" + std::to_string(by))));
     if (!known) return;
     if (by == f.self) {
         ++by_me_;
-        Take(content, f.now_ms);
     } else {
-        untold_.push_back({0, static_cast<std::uint8_t>(i), by, content});
+        untold_.push_back({0, static_cast<std::uint8_t>(i), by, 0});
     }
 }
 
@@ -355,41 +321,6 @@ void Pots::Tell(std::uint64_t now) {
         wire_.events[oldest] = e;
         told_ms_[oldest] = now;
     }
-}
-
-void Pots::Take(Content content, std::uint64_t now) {
-    if (kOurSupply && content == Content::supply) owed_.push_back(now);
-}
-
-void Pots::Give(rg::Props& props, const Frame& f, std::vector<std::string>& lines) {
-    if (owed_.empty()) return;
-    if (!f.can_take || !f.in_arena) {   // (down or in a form: a pot is empty for him)
-        owed_.clear();
-        return;
-    }
-    const rg::Look look = props.LastLook();
-    std::erase_if(owed_, [&](std::uint64_t since) {
-        if (f.stock && look.link) {
-            const std::string_view actor = SupplyFor(*f.stock);
-            if (actor.empty()) {
-                lines.push_back("rogue: pot supply: we need nothing");
-                return true;
-            }
-            const auto near = std::min_element(fallen_.begin(), fallen_.end(), [&](const Fallen& a, const Fallen& b) {
-                return rp::Flat(a.at, look.link->at) < rp::Flat(b.at, look.link->at);
-            });
-            Point at = near != fallen_.end() ? near->at : look.link->at;
-            at[1] += kDropM;
-            if (props.Make(Kind::pickup, rp::Mode::local, actor, at) != 0) {
-                if (near != fallen_.end()) fallen_.erase(near);
-                lines.push_back("rogue: pot supply: " + std::string(actor));
-                return true;
-            }
-        }
-        if (f.now_ms - since < kOweMs) return false;
-        lines.push_back("rogue: pot supply: not made (too many lie here, or our Link is not read)");
-        return true;
-    });
 }
 
 }  // namespace CoopRoguePots

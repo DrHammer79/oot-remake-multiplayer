@@ -1,12 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
 // Trial of Courage: the run's pots (design-trial-pots-and-drops-0153 phase 1, on design-trial-six-merge-0153): a few of
-// the game's own pots stand in the arena, come back every third wave, and some hold a supply for whoever broke them.
+// the game's own pots stand in the arena and come back every third wave. What falls out of one is the game's own drop:
+// rupees and hearts, and what each player is short of (seen in the two game run: reports/run-trial-props-0152.md NP3),
+// shared or each player's own as any pot's (coop_drops.h). Nothing of ours is given, so nothing hangs on who broke it.
 //
 //   who       The run's owner makes the pots (the prop helper, coop_rogue_prop_game.h: shared, so every game has a real
-//             one, breaks it, lifts it and throws it). It sees one go and who broke it, and says what was in it in the
-//             run's "pots" value (docs/protocol.md). The breaker's game makes the supply there, by its own player's need,
-//             as the game's own pot drops are each player's own.
+//             one, breaks it, lifts it and throws it), and tells which are broken in the run's "pots" value
+//             (docs/protocol.md).
+//   by whom   The sync names a breaker by the last hit, else by who stood near: a guess when a pot broke by itself. A pot
+//             gone before it settled (kSettleMs) is nobody's and is made again elsewhere. A later phase that gives
+//             something for a break must ask for a hit first.
 //   when      Wave 1 and every third after (4, 7, ...); one that falls on a boss wave waits for the next. Only the pots
 //             that are gone are made again, at fresh places.
 //   where     The arena's floor markers when it has enough of them, else the learned floor points too; off the players and
@@ -19,14 +23,12 @@
 #include <cstddef>
 #include <cstdint>
 #include <deque>
-#include <map>
 #include <optional>
 #include <span>
 #include <string>
 #include <string_view>
 #include <vector>
 
-#include "coop_rogue_grants.h"
 #include "coop_rogue_prop.h"
 #include "coop_rogue_prop_game.h"
 #include "coop_rogue_run.h"
@@ -40,20 +42,11 @@ using CoopRogueProp::Point;
 inline constexpr std::size_t kPotsRoom = 4;      // a sealed room
 inline constexpr std::size_t kPotsField = 8;     // a circle in the field
 inline constexpr unsigned kRefillEvery = 3;
-inline constexpr unsigned kSupplyPct = 60;       // the others hold nothing
 inline constexpr float kOffPlayerM = 6.0f;       // no pot comes nearer to a player
 inline constexpr float kFieldInM = 45.0f;        // of the circle's middle
-inline constexpr float kDropM = 0.5f;            // made this far up, it settles by its own physics
-// The design's NP3: a pot made by name rolls no drop of the game's own (as the run's enemies), so the supply is ours.
-// Should the game roll one after all, false leaves it the only one.
-inline constexpr bool kOurSupply = true;
-
-// What was in a pot. The value goes over the wire: 2 to 4 are phase 2's power drops, nothing in this game.
-enum class Content : std::uint8_t { nothing = 0, supply = 1, fairy = 2, flash = 3, ember = 4 };
 
 // The wave the set standing in 'wave' was due at (never a boss wave); 0: none yet.
 unsigned SetOf(unsigned wave);
-Content ContentOf(std::uint64_t seed, unsigned set, std::size_t pot);
 
 struct Ground {
     std::span<const Marker> floor{};   // the arena's markers first, then the learned points
@@ -66,10 +59,6 @@ struct Ground {
 std::vector<Point> PotPlaces(std::uint64_t seed, unsigned set, const Ground& ground, CoopRogueProp::Places taken,
                              std::size_t n);
 
-// The actor of the supply this player needs most: a heart when hurt, magic, then the ammo he has the least of that he
-// can use at his age. "": he needs nothing.
-std::string_view SupplyFor(const CoopRogueGrants::Stock& stock);
-
 // ---- the "pots" value, after the head ----
 inline constexpr std::size_t kBody = 20;
 inline constexpr std::size_t kEvents = 3;
@@ -77,7 +66,7 @@ struct Broken {
     std::uint8_t seq = 0;   // 1 to 255 and round again; 0: none
     std::uint8_t pot = 0;
     std::uint8_t by = 0;
-    Content content = Content::nothing;
+    std::uint8_t content = 0;   // phase 2: the power drop in it (0: none)
     bool operator==(const Broken&) const = default;
 };
 struct Wire {
@@ -102,9 +91,7 @@ struct Frame {
     bool session = false;
     bool props = true;             // every game in the run knows the props
     std::uint8_t self = 0;         // our player number (solo: 0)
-    bool can_take = true;          // our Link is up and in no form
     std::uint64_t now_ms = 0;
-    std::optional<CoopRogueGrants::Stock> stock{};   // nothing: not read yet
     std::vector<Point> mates{};    // the other players drawn here
     std::size_t table = 0;         // the arena's markers in the look's floor
     bool circle = false;
@@ -115,8 +102,8 @@ class Pots {
 public:
     static constexpr std::uint64_t kPlaceEveryMs = 500;   // a pot with no free place is tried again
     static constexpr std::uint64_t kWordMs = 1000;        // (a session) the sync's word on who broke it, at the latest
-    static constexpr std::uint64_t kFallenMs = 5000;      // where a pot last stood is remembered
-    static constexpr std::uint64_t kOweMs = 4000;         // a supply that could not be made at once
+    static constexpr std::uint64_t kSettleMs = 3000;      // gone sooner than this after it was made: by itself
+    static constexpr unsigned kRemakes = 3;               // so often in one set, then it waits for the next
     // An event stays in the value this long at least: a value goes out about once a second when every key has one.
     static constexpr std::uint64_t kEventMs = 1200;
 
@@ -137,16 +124,12 @@ private:
         Is is = Is::gone;
         std::uint64_t key = 0;       // the prop helper's (0: one handed to us)
         std::uint64_t address = 0;
-        unsigned set = 0;            // the set it was made for: its content goes by it
+        unsigned remakes = 0;        // in this set, after it went by itself
+        std::uint64_t bound_ms = 0;
         std::uint64_t left_ms = 0;
         bool again = false;          // left, and a refill came before the word on who broke it
     };
-    struct Fallen {
-        Point at{};
-        std::uint64_t ms = 0;
-    };
 
-    void Watch(const std::vector<CoopRoguePropGame::Shared>& standing, std::uint64_t now);
     void Own(CoopRoguePropGame::Props& props, const std::vector<CoopRoguePropGame::Shared>& standing, const Frame& f,
              std::vector<std::string>& lines);
     void Adopt(CoopRoguePropGame::Props& props, const std::vector<CoopRoguePropGame::Shared>& standing);
@@ -155,8 +138,6 @@ private:
     // A pot of ours is gone; by whom ('known'), or nobody can say.
     void Settle(std::size_t i, std::uint8_t by, bool known, const Frame& f, std::vector<std::string>& lines);
     void Tell(std::uint64_t now);
-    void Take(Content content, std::uint64_t now);
-    void Give(CoopRoguePropGame::Props& props, const Frame& f, std::vector<std::string>& lines);
 
     Wire wire_{};                    // ours, or the owner's as last heard
     std::vector<Slot> slots_{};      // the owner's
@@ -166,9 +147,7 @@ private:
     bool heard_any_ = false;         // a value was heard: what comes after it is news
     bool adopt_ = false;
     std::uint64_t place_ms_ = 0;
-    std::map<std::uint64_t, Point> stood_{};   // the pots of the last step
-    std::vector<Fallen> fallen_{};
-    std::vector<std::uint64_t> owed_{};        // supplies to make for our Link: since when
+    unsigned shuffle_ = 0;           // other places after one that was no good
     unsigned by_me_ = 0;
 };
 

@@ -94,27 +94,12 @@ std::vector<std::string_view> ItemFlagsOf(std::uint8_t item);
 // The items my inventory has as the roll's set (bit = item number, CoopRogueLevel::Me::items).
 std::uint32_t ItemsHeld(coop::host::FlagStore& game);
 
-// What I have and could carry (a pot's supply goes by it, coop_rogue_pots.h). Life and magic as the game counts them.
-struct Stock {
-    struct Ammo {
-        bool owned = false;      // got once, and room for some
-        std::int32_t count = 0;
-        std::int32_t most = 0;
-    };
-    std::int32_t life = 0, life_most = 0;
-    std::int32_t magic = 0, magic_most = 0;   // (most 0: no magic yet)
-    bool child = false;
-    Ammo arrows{}, seeds{}, bombs{}, nuts{};
-};
-Stock ReadStock(coop::host::FlagStore& game);
-
 // What the roll reads of my inventory (the present frame refreshes it while a run is on).
 struct Held {
     bool known = false;
     bool hearts_low = false;
     std::vector<std::pair<std::uint8_t, int>> levels;   // (grant row id, level held), only rows held
     std::uint32_t items = 0;   // item upgrades: ItemsHeld
-    Stock stock{};
 };
 
 // ---- the queue (any thread) ----

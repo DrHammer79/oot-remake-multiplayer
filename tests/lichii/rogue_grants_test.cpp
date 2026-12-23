@@ -83,33 +83,6 @@ public:
     }
 };
 
-TEST_CASE("rogue grants: what a pot's supply goes by: life, magic, the ammo owned and its room, the age") {
-    FakeFlags game;
-    auto s = gr::ReadStock(game);
-    CHECK(s.life == 12);
-    CHECK(s.life_most == 12);
-    CHECK(s.magic_most == 0);
-    CHECK_FALSE(s.child);
-    CHECK_FALSE(s.arrows.owned);
-    game.set("IsGet.Item_Bomb", 1);
-    CHECK_FALSE(gr::ReadStock(game).bombs.owned);   // no bag: no room for one
-    for (const auto& g : coop::host::all_item_grants()) {
-        if (g.name == "0xf80f8077.Bomb") game.flags.at(g.hash).value = 20;
-    }
-    game.set("PouchData.Item_Bomb.StockNum", 7);
-    game.set("PlayerStatus.Life", 5);
-    game.set("PlayerStatus.MPMax", 40);
-    const auto childhood = coop::host::flag_hash("Sequence_IsChildhood");
-    game.flags[childhood] = FlagEntry(FlagKey(childhood, 0), FlagKind::boolean, 1);
-    s = gr::ReadStock(game);
-    CHECK(s.bombs.owned);
-    CHECK(s.bombs.count == 7);
-    CHECK(s.bombs.most == 20);
-    CHECK(s.life == 5);
-    CHECK(s.magic_most == 40);
-    CHECK(s.child);
-}
-
 // Our Link's Life component and magic record.
 class FakeLink final : public CoopCheatGive::LinkLife {
 public:
