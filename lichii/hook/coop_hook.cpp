@@ -1880,6 +1880,7 @@ public:
                 // (A guest's answer is not used: FlagWatcher::decide_keep is the host's.)
                 session_->note_save_loaded(loads.retry,
                                            loads.retry ? std::nullopt : CoopSave::LoadedSlotSamePlay());
+                CoopBoss::OwnSaveLoaded();  // (each load: the report below names one a load window)
             }
             LOG_INFO(Core, "coop: save: the game {}",
                      loads.loads == 0 ? "starts loading a save (its own load node)"
@@ -1985,6 +1986,7 @@ public:
             event_result_.Leave();
             live_decider_.Leave();
             CoopSceneHold::TheBook().Loaded();
+            if (!report.save_load_native) CoopBoss::OwnSaveLoaded();  // (the game's own load nodes: above)
             // (not Try Again or a kept load: no FLAG_RESET follows those)
             if (report.hosting && !report.save_load_retry && !report.save_load_kept) CoopBoss::OwnLoadIn();
             if (report.hosting) heart_check_.Arm();  // rows 514/515: our own load (Try Again too): check again
@@ -3222,8 +3224,12 @@ public:
         // Boss rooms together (docs/dungeons-boss.md). Issue 148: the room's
         // "shut in" flag says when we are past its door.
         std::optional<bool> boss_shut_in;
+        std::optional<bool> boss_beaten;  // fix-gohma-guest-pulled-0152: beaten in our game: its room is no fight
         if (memory && view.scene) {
             if (const CoopBoss::Room* room = CoopBoss::RoomOfScene(*view.scene)) {
+                boss_beaten = CoopBossBeaten::BeatenInGame(room->index, [&](std::uint32_t hash) {
+                    return coop::host::GameFlags(*memory).get_enum(hash);
+                });
                 if (const std::string_view flag = CoopBoss::ShutInFlag(*room); !flag.empty()) {
                     if (flag != boss_shut_in_name_) {  // hashed once, not every frame
                         boss_shut_in_name_ = flag;
@@ -3238,7 +3244,7 @@ public:
         CoopFrameTop::Here("time-to-boss");  // fix-283: the part that just ran (coop_frame_top.h)
         CoopBoss::Frame(system, view.game ? base_ : 0, view.scene, view.position,
                         reading && reading->event_running.value_or(false), boss_shut_in,
-                        world, report.server_now_us, reading && reading->in_menu.value_or(false));
+                        world, report.server_now_us, reading && reading->in_menu.value_or(false), boss_beaten);
         CoopFrameTop::Here("boss");  // fix-283: the part that just ran (coop_frame_top.h)
         // Heroes vs Villains setup Phase 2 (coop_hv_place.h): a started setup's place, asked of the map change here
         // (CoopTeleport::Frame below carries it out), and this save's entered dungeons for the host's Place row.

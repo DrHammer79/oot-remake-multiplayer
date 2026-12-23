@@ -227,6 +227,9 @@ struct Local {
     // ShutInFlag(room) of the scene's boss room as the game has it: nothing
     // when the room has no such flag or it cannot be read (issue 148).
     std::optional<bool> shut_in;
+    // fix-gohma-guest-pulled-0152: whether the room's boss is beaten in our game, by its quest (CoopBossBeaten::
+    // BeatenInGame); nothing when unread. Its room is then no fight (Sync::NoFight).
+    std::optional<bool> beaten;
     // Whether the boss has lost life: true once a body's life is below its
     // maximum, false while every body is at full life, nothing when unread.
     // An untouched boss is not dying, so a long event then is not its death
@@ -253,6 +256,35 @@ struct Local {
 bool MovableVerb(std::optional<std::int32_t> main_verb);
 // The boss's name for the chat ("Morpha"), by room index.
 std::string_view BossName(const Room& room);
+
+// fix-gohma-guest-pulled-0152: our own save loads as the boss rooms see them (coop_boss_game.cpp's; pure).
+class OwnLoads {
+public:
+    static constexpr std::uint64_t kOutUs = 2'000'000;
+    // A save is in, whichever it is (Try Again, a save behind the group, a guest's): our Link is out of the room he
+    // was in, so a fight he stands in after it is this save's (also after a second load in one load window).
+    void Loaded() {
+        out_ = true;
+        out_at_ = 0;
+    }
+    // ... and it decides for the group: the fights before it are forgotten now, its FLAG_RESET comes later.
+    void Decides() { decides_ = true; }
+    // At a FLAG_RESET, once: whether the fight we stand in began since our last load, so it is kept. Not while that
+    // load is still to be taken (Out): the fight is the old save's.
+    bool Keeps(bool guest, bool in_room) { return std::exchange(decides_, false) && !guest && in_room && !out_; }
+    // Each tick, for Local::title: out of the room for one tick, and on while the old scene still reads (kOutUs at most).
+    bool Out(bool scene, std::uint64_t now_us) {
+        if (!out_) return false;
+        if (out_at_ == 0) out_at_ = now_us;
+        if (!scene || now_us - out_at_ >= kOutUs) out_ = false;
+        return true;
+    }
+
+private:
+    bool out_ = false;
+    bool decides_ = false;
+    std::uint64_t out_at_ = 0;
+};
 
 class Sync {
 public:
@@ -373,6 +405,10 @@ private:
     bool FightActive(const Room& room, std::uint64_t now_us) const;
     bool OtherFinishedIntro(const Room& room, std::uint64_t now_us) const;
     void Commit(Actions& out, const char* why, bool event);  // we are past the door (issue 148)
+    // The boss of the room we are in is beaten in our game and nobody fights there: no fight, no intro, no pull. Never
+    // once a living boss was read in this visit, or with the boss unread its quest before the death: a death here sets
+    // the quest too.
+    bool NoFight(const Local& local, std::uint64_t now_us);
 
     // Our side.
     const Room* here_ = nullptr;
@@ -386,6 +422,8 @@ private:
     // Our Link died in this room (the Game Over, then a continue or a reload): until he is up
     // again with no event, no event of ours is taken for the intro or the boss's death.
     bool died_ = false;
+    bool boss_lived_ = false;   // this visit: the boss may have lived here (NoFight)
+    bool empty_room_ = false;   // Phase::done by NoFight, not by a fight's end: taken back when it no longer holds
     std::optional<std::uint64_t> dead_unread_since_;  // our Link dead and no scene read since (kDeadLoadUs)
     std::uint64_t outro_at_ = 0;
     std::uint64_t fight_at_ = 0;  // when our fight phase began (kMinFightUs)
@@ -497,11 +535,11 @@ private:
 //
 // Present thread, once per presented frame. `main_base` 0 when the game is
 // not up; `session` null when not connected.
-// `shut_in`: Local::shut_in, read by the hook from the game's flags. `in_menu`: a menu in front (PLAYER_STATUS's).
+// `shut_in`, `boss_beaten`: Local::shut_in and ::beaten, read by the hook from the game's flags. `in_menu`: a menu in front (PLAYER_STATUS's).
 void Frame(Core::System& system, std::uint64_t main_base, const std::optional<std::string>& scene,
            const std::optional<coop::protocol::Vec3>& position, bool event_running,
            std::optional<bool> shut_in, coop::host::Session* session, std::uint64_t server_now_us,
-           bool in_menu = false);
+           bool in_menu = false, std::optional<bool> boss_beaten = std::nullopt);
 
 // Network thread, from the session's on_event.
 void OnEvent(const coop::net::Event& event);
@@ -512,6 +550,8 @@ void ForgetFights(bool guest);
 // fix-gohma-guest-pulled-0152: the host's own save is in (before its room is). The fights of the game before it are
 // forgotten here; the FLAG_RESET, which comes only when the load window ends, then keeps a fight begun since.
 void OwnLoadIn();
+// Our game has a save in, whichever it is, host or guest: out of the boss room for everyone (OwnLoads::Loaded).
+void OwnSaveLoaded();
 
 // For /teleport (coop_teleport.h), present thread:
 // - our boss fight runs (its intro, fight or outro phase);
