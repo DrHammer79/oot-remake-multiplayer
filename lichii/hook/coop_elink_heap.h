@@ -104,6 +104,40 @@ inline Verdict Decide(const Reading& r, bool shown, std::uint64_t need) {
     return r.largest >= (shown ? need : 2 * need) ? Verdict::make : Verdict::wait;
 }
 
+// look-donor-room: whether a body may take the last user's room (Decide's `shown`). Drawn = wanted shown: the player's
+// own body, or their look donor while it stands in for a real Player that has no look yet (it is then the only body that
+// shows them). A donor leaves the last room to another player's own body that still has to appear (`own_to_come`).
+// Everything out of sight (a dressed player's donor, a player in another room or a cutscene, a spare) needs two.
+enum class BodyKind { own, donor, spare };
+inline bool LastRoom(BodyKind kind, bool drawn, bool own_to_come) {
+    if (!drawn || kind == BodyKind::spare) return false;
+    return kind == BodyKind::own || !own_to_come;
+}
+
+// look-donor-room: when a player whose real Player was given up for a wait (CoopPuppet::NativeLookWaited) is tried
+// again in the same scene: once there is room, never more often than the gap, which doubles up to kGapMaxMs.
+class LookRetry {
+public:
+    static constexpr std::uint64_t kGapMs = 5000, kGapMaxMs = 240000;
+    // `room`: the swap back can be made now. True at most once a gap. The gap starts when the give-up is first seen.
+    bool Due(bool waited, bool room, std::uint64_t now_ms) {
+        if (!waited) {
+            since_ms_ = 0;
+            return false;
+        }
+        if (since_ms_ == 0) since_ms_ = now_ms == 0 ? 1 : now_ms;
+        if (!room || now_ms < since_ms_ || now_ms - since_ms_ < gap_ms_) return false;
+        since_ms_ = 0;
+        gap_ms_ = gap_ms_ * 2 < kGapMaxMs ? gap_ms_ * 2 : kGapMaxMs;
+        return true;
+    }
+    void Reset() { *this = LookRetry{}; }
+
+private:
+    std::uint64_t since_ms_ = 0;
+    std::uint64_t gap_ms_ = kGapMs;
+};
+
 // What a made body took (free before its create minus free once it is live): the need, raised to it when it is a
 // plausible user's size; anything else (others freed or took memory meanwhile) leaves it.
 inline std::uint64_t Learn(std::uint64_t need, std::uint64_t before, std::uint64_t after) {
