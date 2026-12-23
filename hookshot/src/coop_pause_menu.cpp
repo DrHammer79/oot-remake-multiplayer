@@ -1539,12 +1539,12 @@ std::vector<Menu::Line> Menu::Lines() const {
         }
         // (no launcher to start the others from here: a Linux game, a game with no kit, a Nucleus Co-op instance:
         // the steps by hand)
-        out.push_back({Note("Split screen (experimental): two full games on this PC."), Act::kNone, {}});
-        out.push_back({Note("1. Two kits (or Nucleus Co-op), each started once."), Act::kNone, {}});
-        out.push_back({Note("2. Each game its own controller: Settings > Controls > Controller."), Act::kNone, {}});
+        out.push_back({Note("Split screen (experimental): two full games."), Act::kNone, {}});
+        out.push_back({Note("1. Two kits (or Nucleus), each started once."), Act::kNone, {}});
+        out.push_back({Note("2. In each: Settings, Controls, Controller."), Act::kNone, {}});
         out.push_back({Note("3. Host in one game, Join in the other."), Act::kNone, {}});
         // (the kit ships no copy of play-lan.md: SETUP.md (SETUP-LINUX.md) links it; fix-menu-nits-pages-0141 M7)
-        out.push_back({Note("Steps: docs/play-lan.md on the project's GitHub page."), Act::kNone, {}});
+        out.push_back({Note("Steps: docs/play-lan.md on the GitHub page."), Act::kNone, {}});
         break;
     case Page::kCommands: {
         const std::string key = ChatKeyWords(options_.chat_key);
@@ -1783,9 +1783,9 @@ std::vector<Menu::Line> Menu::Lines() const {
             out.push_back({Action("Copy invite code", CodeValue(), !hosting || session_.code.empty()), Act::kCopyInvite,
                            "Puts the invite code on the clipboard. Send it in DMs only (it holds your internet address)."});
         } else {   // (host-only rows are absent for a guest, never dim: design-menu-ux 4.4)
-            out.push_back({Note("Only the host has the invite code: ask them for it."), Act::kNone, {}});
+            out.push_back({Note("Only the host has the invite code: ask them."), Act::kNone, {}});
         }
-        out.push_back({Note("Friends: Multiplayer > Join a game > Paste code and join"), Act::kNone, {}});
+        out.push_back({Note("Friends: Join a game > Paste code and join"), Act::kNone, {}});
         if (hosting && !session_.public_game && !session_.friends_only) {
             out.push_back({Action("Copy network address", "Copy"), Act::kCopyLan,
                            "For friends on your home network: copies one line with this PC's address."});
@@ -1916,8 +1916,8 @@ std::vector<Menu::Line> Menu::Lines() const {
         title.kind = RowKind::kHeading;
         out.push_back({title, Act::kNone, {}});
         if (question_act_ == Act::kSteam) {   // (steam-opt-in-0151)
-            out.push_back({Note("Steam finds your Steam friends' games and links players. They can see you play."),
-                           Act::kNone, {}});
+            out.push_back({Note("Steam finds friends' games and links players."), Act::kNone, {}});
+            out.push_back({Note("Your Steam friends can see you play."), Act::kNone, {}});
             out.push_back({Action("No"), Act::kNo, "Nothing of Steam starts. Settings > Use Steam changes it later."});
             out.push_back({Action("Yes"), Act::kYes, "Uses your Steam account when Steam is open."});
             break;
@@ -1928,10 +1928,10 @@ std::vector<Menu::Line> Menu::Lines() const {
             out.push_back({Action("Yes"), Act::kYes, help});
             break;
         }
-        out.push_back({Note(session_.hosting ? "Everyone in your game is sent back to their own game."
-                            : host_now       ? "The game goes on without you: the player in it longest hosts it."
+        out.push_back({Note(session_.hosting ? "Everyone goes back to their own game."
+                            : host_now       ? "The player in it longest hosts the game then."
                             // (guest-leave-to-title-0153: said here, as Your game's own help gives way to the session's lines)
-                            : session_.leave_to_title ? "You go back to the title screen and your own saves."
+                            : session_.leave_to_title ? "You go back to the title and your own saves."
                                                       : "Your friend's game goes on without you."),
                        Act::kNone, {}});
         out.push_back({Action("No, stay"), Act::kNo, "Keeps the game going."});
@@ -1980,7 +1980,7 @@ void Menu::LocalLines(std::vector<Line>& out) const {
     if (local_.player >= kLocalFewest) {   // (an extra game: game 1 has the rows)
         out.push_back({Note("This game is player " + std::to_string(local_.player) + " of this PC's games."), Act::kNone, {}});
         out.push_back({Note("Game 1 hosts: closing it ends the session."), Act::kNone, {}});
-        out.push_back({Note("Your controller: Settings, Controls, Controller."), Act::kNone, {}});
+        out.push_back({Note("Your controller is in Settings, Controls."), Act::kNone, {}});
         return;
     }
     const bool local = local_.asked > 0;   // (this game hosts a local session)
@@ -2314,7 +2314,7 @@ void Menu::RefreshFound() {
 
 void Menu::LauncherLines(std::vector<Line>& out) const {
     // design-menu-ux 4.4: one NOTE; Your game works as a host's / guest's (the help: kByLauncher)
-    out.push_back({Note("This game was started in co-op. Restart the game to change it."), Act::kNone, {}});
+    out.push_back({Note("Started in co-op: restart the game to change."), Act::kNone, {}});
 }
 
 bool Menu::Selectable(const Line& line) const {
@@ -4515,7 +4515,7 @@ View Menu::view() const {
         name.own_value = true;   // (the player's own name: never looked up, "Link" stays "Link")
         name.kind = RowKind::kAction;
         v.rows.push_back(std::move(name));
-        v.rows.push_back(Note(kSnailHomeNote));
+        v.rows.push_back(Note(kSnailHomeRow));
         v.selected = 0;
         v.typing = typing_;
         v.field = Field();
@@ -5077,7 +5077,7 @@ void Menu::YourGameLines(std::vector<Line>& out, bool host) const {
                                       : Action(std::to_string(n) + " ask to join", "Let in"),
                                Act::kOpenLetIn, "Let them in or refuse them: the Lobby's Let in page.", true});
             }
-        if (!own) out.push_back({Note("You host this game now: its server runs elsewhere."), Act::kNone, {}});
+        if (!own) out.push_back({Note("You host now: its server runs elsewhere."), Act::kNone, {}});
         if (own && session_.state != State::kHosting) out.push_back({Note("Starting..."), Act::kNone, {}});
         // (owner8: no invite code in a session that makes none, local co-op's: no row that only says "Starting...")
         // (design-unstuck-row-0143: while the ask row shows, Copy invite code yields its place (7 rows); its other home,
