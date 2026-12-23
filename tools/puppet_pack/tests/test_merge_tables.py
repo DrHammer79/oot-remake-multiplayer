@@ -3583,6 +3583,26 @@ class MergeMembersTest(unittest.TestCase):
                                lambda p: p == "cs")
         self.assertEqual(got[n], ([bytes(his)] * 4, ["cs"], ["seed"]))   # (not combined: his, so his menu works)
 
+    def test_carry_in_place_never_writes_into_an_added_copy_of_a_pane(self):
+        # (a mod adds a copy of a part and changes the part itself: the game's bytes are then found once, at the copy)
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import test_snail_layout as tsl
+        game = tsl.make_layout()
+        rec = {p.name: p.record for p in mt.ui_pack.read_layout(game)[0]}["Pa_Src_00"]
+        his = bytearray(game)
+        struct.pack_into("<f", his, rec + 0x1c, 12.0)
+        grown = mt.ui_pack.clone_part(game, "Pa_Src_00", "Pa_New_00")
+        want = bytearray(grown)
+        struct.pack_into("<f", want, rec + 0x1c, 12.0)
+        got = mt.carry_in_place(game, bytes(his), grown)
+        self.assertIn(got, (None, bytes(want)))      # (the part itself or nowhere)
+        seed = bytearray(grown)
+        struct.pack_into("<f", seed, rec + 0x20, 77.0)
+        found = mt._place_of(game, rec + 0x1c, rec + 0x20, bytes(seed))
+        self.assertIsNotNone(found)
+        self.assertNotEqual(found, rec + 0x1c)       # (the search alone takes the copy)
+        self.assertIsNone(mt.carry_in_place(game, bytes(his), bytes(seed)))
+
     def test_a_repaired_layout_still_takes_another_mods_changes(self):
         # (own_layouts writes a seed's damaged layout anew before the carry: what another mod changed in place in the
         # game's still finds its place in it, and the result is whole)
