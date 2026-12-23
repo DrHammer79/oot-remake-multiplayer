@@ -270,6 +270,14 @@ A seed's custom enemy (`Enemy_C_...`) is a copy of one of the game's own enemies
 
 Not proven: nothing of this has run in a game with such a seed.
 
+#### The fight's player count (`coop_fight_count.h`)
+
+An enemy file of a seed may add a move that is chosen only when the game's Int flag `Squadala_FightPlayerCount` is 2 or more (default 1, never saved). Each game writes its own number once per objects walk, through the game's own setter queue, and only when it differs. It is on no shared list and is sent to nobody: only the enemy's owner's choice reaches the others, as for every move. A game whose data has no such flag is never written to (log: `coop: enemies: no Squadala_FightPlayerCount in this game's data`).
+
+The number is 1 unless another player is in the session, the multiplayer switch is on (`CoopFightCount::SetMultiplayer`, on by default), our Link is up, and we own a living enemy whose fight is on (hit in the last 12 s, or coming at our Link) or stand in a boss room whose boss is alive. Then it is 1 plus every other player who is up in our scene and within 40 m of one of those enemies, or in that boss room (Ganondorf and Ganon have no room in the table: within 40 m of the living boss). A player who stops counting is kept for 3 s. A scene change, our own death or down and the end of the session write 1 at once. A move already running is not stopped.
+
+Not proven: nothing of this has run in a game with such a file.
+
 #### Shots sent back (row 177, branch `shot-reflect`, `coop_shot_reflect.h`)
 
 A shot goes back by its own Shootable: Link's sword (Phantom Ganon's and Ganondorf's light ball) or shield (an Octorok's rock, a Deku Scrub's nut) hits it and its state goes to Reflected. A copy never does that (it is placed on the owner's path), and on the owner's game the other player is a puppet with no sword or shield of the game's own, so only the owner's Link ever sent a shot back (row 177: a guest could not return the light ball).
