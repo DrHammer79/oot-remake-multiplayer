@@ -630,7 +630,12 @@ so a change that waited at the gate went into slot 0 just as the next attack sta
 moment (verb 112, then 40). His body sways, so two players who stand still traded the nearest place by more than 2 m. Now
 the pick is made in the second after an attack ends (`kTurnUs`), changes at most once there, needs 4 m
 (`kStageMarginM`), and then stays until the next attack ends. After that second the pick is the player slot 0 holds, so
-the hands go at the same one. A player who leaves the drum still loses it at once. **Not proven in a game:** that he keeps
+the hands go at the same one. A player who leaves the drum still loses it at once, and one who comes within 3 m of his
+body still takes it, in an attack too. When he waits 10 s (`kNoAttackUs`) without an attack of his own and another player
+is on the drum, the held player is left out until his next attack and slot 0 goes to another at once: our place test is
+read from his code, so a player at the edge can be on the drum for us and not for him. A stun, an event or any other move
+does not count (only main verb 40 without the Attack and Interrupt attributes does). Line: `no attack in 10 s of waiting`.
+**Not proven in a game:** that he keeps
 attacking, that no attack breaks off any more, and what the clench and the clap do to the owner's Link in the poison when they close on another player's copy
 (the grab's damage node names no target).
 

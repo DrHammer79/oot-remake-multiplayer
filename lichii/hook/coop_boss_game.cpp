@@ -1319,6 +1319,30 @@ bool SwimsForTheGame(CoopPuppet::Guest& guest, std::uint64_t actor, std::int32_t
     return ba::IsSwim(bits);
 }
 
+// bongo-poison-idle: what the body of a boss with a stage does in this frame, by its action verbs' own attributes (no
+// memory of a reaction, as attacks has). Not read: neither.
+CoopBossAim::PickTurns::Wait StageWaitOf(CoopPuppet::Guest& guest, std::uint64_t actor) {
+    namespace ba = CoopBossNative::addr;
+    const auto read = [&guest](std::uint64_t at, auto& out) { return guest.Read(at, &out, sizeof out); };
+    std::uint64_t parts = 0, bsa = 0, bits = 0;
+    std::int32_t main_verb = -1;
+    if (actor == 0 || !read(actor + ba::kActorComponents, parts) || parts == 0 ||
+        !read(parts + ba::kComponentBsa, bsa) || bsa == 0) {
+        return {};
+    }
+    for (std::size_t i = 0; i < ba::kBsaActionSlots; ++i) {
+        std::int32_t verb = -1;
+        std::uint64_t word = 0;
+        if (!read(ba::ActionVerbAt(bsa, i), verb) || !read(ba::ActionAttributesAt(bsa, verb), word)) return {};
+        if (i == 0) main_verb = verb;
+        bits |= word;
+    }
+    CoopBossAim::PickTurns::Wait w;
+    w.own_attack = (bits & ba::kAttributeAttack) != 0;
+    w.waiting = main_verb == CoopBossAim::kStageWaitVerb && !ba::IsAttack(bits);
+    return w;
+}
+
 // One frame of steering: the owner's picks and hits, the copies' facing. At most one ActorLink::Set this frame.
 std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t main_base, std::uint64_t link,
                                       const std::vector<CoopBossWatch::AimRead>& reads,
@@ -1728,15 +1752,31 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
         const bool turns = CoopBossAim::StageOf(r.actor).has_value();
         CoopBossAim::PickTurns::Now turn;
         const auto held_now = held(r);
+        if (turns) {
+            auto wait = StageWaitOf(guest, r.key);
+            wait.waiting = wait.waiting && !event && !mood.stunned;
+            wait.held = held_now;
+            for (const auto& c : candidates) {
+                if (c.ok && c.player < 32) wait.fit |= root.on_stage & (1u << c.player);
+            }
+            const auto a = attacks.find(r.key);
+            turn = TheAimTurns().See(r.key, now_us, a == attacks.end() ? std::nullopt : a->second, wait);
+            if (turn.out) {
+                for (auto& c : candidates) {
+                    if (c.player == *turn.out) c.ok = false;
+                }
+                static std::uint32_t out_said = 0;
+                if (turn.out == held_now && (++out_said <= 32 || out_said % 200 == 0)) {
+                    LOG_INFO(Core, "coop: boss aim: {}: no attack in {} s of waiting at {}: he goes at another player on "
+                             "his stage", r.actor, CoopBossAim::kNoAttackUs / 1'000'000, who(*turn.out));
+                }
+            }
+        }
         const bool held_fits = held_now && !CoopBossAim::StageDrops(root.on_stage, held_now) &&
                                std::any_of(candidates.begin(), candidates.end(), [&](const CoopBossAim::Candidate& c) {
                                    return c.ok && c.player == *held_now;
                                });
-        if (turns) {
-            const auto a = attacks.find(r.key);
-            turn = TheAimTurns().See(r.key, now_us, a == attacks.end() ? std::nullopt : a->second);
-            if (turn.settled && held_fits) TheAimPolicy().Adopt(r.key, *held_now);
-        }
+        if (turns && turn.settled && held_fits) TheAimPolicy().Adopt(r.key, *held_now);
         const auto pick = TheAimPolicy().Choose(r.key, *boss_at, candidates, mood, hold || turn.hold,
                                                 turns ? CoopBossAim::kStageMarginM : CoopBossAim::kHysteresisM);
         if (turns && pick && pick->changed) TheAimTurns().Changed(r.key);
@@ -1783,7 +1823,8 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
         }
         const std::uint64_t want = pick->player == 0 ? link : copy_of(pick->player);
         want_set(r, want, pick->player == 0 ? std::string("our Link") : "P" + std::to_string(pick->player) + "'s copy",
-                 force, pick->close, CoopBossAim::StageDrops(root.on_stage, held(r)));
+                 force, pick->close,
+                 CoopBossAim::StageDrops(root.on_stage, held_now) || (turn.out && turn.out == held_now));
     }
     // Her hits on a real-Player copy: to that player's game (the boss's samples, ObjectComponent::aim).
     for (const auto& c : contacts) {

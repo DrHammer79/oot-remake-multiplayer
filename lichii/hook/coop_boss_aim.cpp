@@ -377,7 +377,7 @@ std::optional<Pick> Policy::Choose(std::uint64_t boss, const proto::Vec3& boss_a
     return take(nearest, why);
 }
 
-PickTurns::Now PickTurns::See(std::uint64_t boss, std::uint64_t now_us, std::optional<bool> attacking) {
+PickTurns::Now PickTurns::See(std::uint64_t boss, std::uint64_t now_us, std::optional<bool> attacking, const Wait& wait) {
     if (!attacking) {
         state_.erase(boss);
         return {};
@@ -389,8 +389,24 @@ PickTurns::Now PickTurns::See(std::uint64_t boss, std::uint64_t now_us, std::opt
         s.changed = false;
     }
     s.attacking = *attacking;
+    // A frame counts for a tenth of a second at most (the game stood still).
+    const std::uint64_t step = fresh ? 0 : std::min<std::uint64_t>(now_us - s.seen_at, 100'000);
+    s.seen_at = now_us;
+    const auto others = [&wait](std::uint8_t p) { return p < 32 ? wait.fit & ~(1u << p) : wait.fit; };
+    if (wait.own_attack || (wait.held && others(*wait.held) == 0)) {
+        s.waited = 0;
+    } else if (wait.waiting && wait.held) {
+        s.waited += step;
+    }
+    if (wait.own_attack || (s.out && others(*s.out) == 0)) s.out.reset();
+    if (s.waited >= kNoAttackUs) {
+        s.waited = 0;
+        s.out = wait.held;
+        s.changed = false;
+    }
+    if (s.out && s.out == wait.held) return {false, false, s.out};
     const bool settled = s.attacking || now_us - s.open_at >= kTurnUs;
-    return {settled || s.changed, settled};
+    return {settled || s.changed, settled, s.out};
 }
 
 void PickTurns::Changed(std::uint64_t boss) {

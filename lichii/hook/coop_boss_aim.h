@@ -199,14 +199,31 @@ float Distance(const coop::protocol::Vec3& a, const coop::protocol::Vec3& b);
 // it holds. Not for a held player who may not be the target any more (StageDrops, a Candidate not ok).
 inline constexpr float kStageMarginM = 4.0f;
 inline constexpr std::uint64_t kTurnUs = 1'000'000;
+// The turn opens only when an attack ends, and he attacks only while his own test puts slot 0's target on the drum. Ours
+// (OnStage) is read from his code, so a player at the drum's edge can be on it for us and not for him: no attack starts
+// and none ends. So after kNoAttackUs of waiting (his pause of 4 s and his wait of 5 s) with no attack of his own, and
+// another player on the drum, the held one is `out` until his next attack: the pick and slot 0 go to another at once.
+// Only the time he really waits counts (Wait::waiting): not a stun, an event or any other move of his.
+inline constexpr std::uint64_t kNoAttackUs = 10'000'000;
+inline constexpr std::int32_t kStageWaitVerb = 40;  // his body's main action verb between two attacks
 class PickTurns {
 public:
     struct Now {
         bool hold = false;
         bool settled = false;
+        std::optional<std::uint8_t> out;  // this player is no candidate now
+    };
+    struct Wait {
+        bool waiting = false;               // he waits in this frame
+        bool own_attack = false;            // an attack of his own runs in this frame (not a reaction, nor its tail)
+        std::optional<std::uint8_t> held;   // the player slot 0 holds
+        std::uint32_t fit = 0;              // the players on the stage who may be the target (bit n: player n)
     };
     // attacking: the boss's own attack sequence; nothing (not read): no turns, as before.
-    Now See(std::uint64_t boss, std::uint64_t now_us, std::optional<bool> attacking);
+    Now See(std::uint64_t boss, std::uint64_t now_us, std::optional<bool> attacking, const Wait& wait);
+    Now See(std::uint64_t boss, std::uint64_t now_us, std::optional<bool> attacking) {
+        return See(boss, now_us, attacking, Wait{});
+    }
     void Changed(std::uint64_t boss);  // the pick changed: no second change in this turn
     void Keep(std::span<const std::uint64_t> bosses);  // bosses not listed are forgotten
     void Forget() { state_.clear(); }
@@ -216,6 +233,9 @@ private:
         bool attacking = false;
         bool changed = false;
         std::uint64_t open_at = 0;  // the last attack ended (or the boss was first seen)
+        std::uint64_t seen_at = 0;
+        std::uint64_t waited = 0;   // waiting since his last attack, with another player on the stage
+        std::optional<std::uint8_t> out;
     };
     std::map<std::uint64_t, State> state_;
 };
