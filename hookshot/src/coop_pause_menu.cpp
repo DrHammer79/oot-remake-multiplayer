@@ -1646,6 +1646,9 @@ std::vector<Menu::Line> Menu::Lines() const {
         out.push_back({Toggle("Name tags", options_.name_tags), Act::kNameTags,
                        "The other players' names over their heads. Off: you see no name tags; nothing changes for "
                        "the others."});
+        out.push_back({Choice("Party health", options_.party_bar ? "Bar" : "Hearts"), Act::kPartyHealth,
+                       "The other players' health at the left of the screen: rows of hearts, or one small bar each. "
+                       "Your own hearts stay as they are."});
         if (!models_.empty()) {   // (design-custom-models-0145 phase 2)
             out.push_back({Toggle("Show others' custom models", options_.others_models), Act::kOthersModels,
                            "Other players in a custom model you have installed too show as that model. Off: they "
@@ -2354,6 +2357,10 @@ void Menu::Move(int step) {
 void Menu::Show(const CoopTitleMenu::Options& options) {
     options_ = options;
     shown_ = options;
+    if (!in_force_read_) {
+        in_force_ = options;
+        in_force_read_ = true;
+    }
     typing_ = false;
     typing_act_ = Act::kNone;
     typing_fresh_ = false;
@@ -3570,6 +3577,7 @@ void Menu::Decide(Act act) {
     case Act::kMapPlayers:
     case Act::kMapNames:
     case Act::kNameTags:
+    case Act::kPartyHealth:
     case Act::kOthersModels:
     case Act::kModel:
     case Act::kEnemyHearts:
@@ -3865,6 +3873,10 @@ void Menu::Change(Act act, int step) {
         break;
     case Act::kAutoRejoin:
         options_.auto_rejoin = step > 0 ? true : step < 0 ? false : !options_.auto_rejoin;
+        request_ = Request{Request::Kind::kSave, {}};
+        break;
+    case Act::kPartyHealth:   // (Hearts, Bar)
+        options_.party_bar = step > 0 ? true : step < 0 ? false : !options_.party_bar;
         request_ = Request{Request::Kind::kSave, {}};
         break;
     case Act::kEnemyHearts:
@@ -5129,7 +5141,7 @@ Page Menu::SettingsGroup(Act act) {
     case Act::kController: case Act::kKeyboard: case Act::kOpenCommands:
     case Act::kAimStick: case Act::kAimStick2: case Act::kAimStick3: case Act::kAimStick4:
         return Page::kSetControls;
-    case Act::kMapPlayers: case Act::kMapNames: case Act::kNameTags:
+    case Act::kMapPlayers: case Act::kMapNames: case Act::kNameTags: case Act::kPartyHealth:
         return Page::kSetMap;
     case Act::kOthersModels:
         return Page::kSetYou;

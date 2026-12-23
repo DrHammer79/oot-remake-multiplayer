@@ -1686,7 +1686,7 @@ void Save() {
     // them wrote since this menu read it stays; audit-v4-21 finding 2)
     g_menu.options().WriteChanges(g_menu.shown(), coop, options);
     // A new name counts at once, however co-op was started: the running client sends it and joins with it from now on.
-    const bool renamed = g_menu.options().name != g_menu.shown().name && CoopTitleMenu::NameOk(g_menu.options().name);
+    const bool renamed = g_menu.options().name != g_menu.in_force().name && CoopTitleMenu::NameOk(g_menu.options().name);
     if (renamed) {
         g_name_suffix.clear();
         g_name_tries = 0;
@@ -1700,26 +1700,39 @@ void Save() {
         failed = why.file;
     }
     if (kit) {
-        ok = CoopTitle::WriteKitOptions(options, &failed) && ok;
+        const bool written = CoopTitle::WriteKitOptions(options, &failed);
+        // The next Save writes only what changes after this one, also when something else of this save fails (coop.ini,
+        // which is written whole each time, or the mods list): a setting changed back is then written back too.
+        if (written) g_menu.Saved();
+        ok = written && ok;
     }
     CoopRogueFeats::SetAllOpen(g_menu.options().trial_feats_all);   // our own Trial feats' rewards: at once
     const bool live = g_coop_on || g_doing == "hosting" || g_doing == "joined";
     if (!live) {
         CoopFiles::SetCoopEnvironment(g_menu.options());   // co-op has not started: they count for this run
     }
-    CoopVoice::SetMode(!g_menu.options().voice     ? coop::voice::Mode::off
-                       : g_menu.options().voice_ptt ? coop::voice::Mode::push_to_talk
-                                                    : coop::voice::Mode::open_mic);   // voice chat and its mode count at once
-    CoopVoice::SetMicrophone(g_menu.options().voice_mic);   // and its microphone
+    // At once too, but only what this menu changed: a start option the files do not have (LICHII_COOP_PARTY_BAR=1) stays
+    // when something else is saved, or when Host saves (the party bars went back to hearts there). Against what was last
+    // put in force, not what was last written: a setting changed back after a failed write counts too.
+    const CoopTitleMenu::Options& now = g_menu.options();
+    const CoopTitleMenu::Options::Live changed = now.LiveChanges(g_menu.in_force());
+    g_menu.PutInForce();
+    if (changed.voice) {   // voice chat and its mode
+        CoopVoice::SetMode(!now.voice      ? coop::voice::Mode::off
+                           : now.voice_ptt ? coop::voice::Mode::push_to_talk
+                                           : coop::voice::Mode::open_mic);
+    }
+    if (changed.voice_mic) CoopVoice::SetMicrophone(now.voice_mic);   // and its microphone
     MicRows();   // (voice just turned on: the Microphone row's list)
-    CoopHookshot::SetChatKey(g_menu.options().chat_key);   // the chat key too
-    CoopHvMode::SetChoice(g_menu.options().hv);   // Heroes vs Villains: a host's change counts at once
-    CoopHookshot::SetMapOptions(g_menu.options().map_players, g_menu.options().map_names);   // at once too
-    CoopHook::SetNameTags(g_menu.options().name_tags);   // (player-markers-toggle-0144: at once, this screen only)
-    CoopAimStick::Seats::SetAll(g_menu.options().aim_stick);   // (design-n64-aim-stick-0152: at once, this game only)
-    CoopHookshot::SetEnemyHearts(g_menu.options().enemy_hearts);   // (design-enemy-health-display P3: at once)
-    g_auto_rejoin_on = g_menu.options().auto_rejoin;   // (the Auto-rejoin row: counts at once, as the files have it now)
-    CoopTeleport::SetComeBack(g_menu.options().come_back);   // design-join-load-place-0142 phase 3: at once too
+    if (changed.chat_key) CoopHookshot::SetChatKey(now.chat_key);
+    CoopHvMode::SetChoice(now.hv);   // Heroes vs Villains: a host's change counts at once
+    if (changed.map) CoopHookshot::SetMapOptions(now.map_players, now.map_names);
+    if (changed.name_tags) CoopHook::SetNameTags(now.name_tags);   // (player-markers-toggle-0144: this screen only)
+    if (changed.aim_stick) CoopAimStick::Seats::SetAll(now.aim_stick);   // (design-n64-aim-stick-0152: this game only)
+    if (changed.enemy_hearts) CoopHookshot::SetEnemyHearts(now.enemy_hearts);   // (design-enemy-health-display P3)
+    if (changed.party_bar) CoopHookshot::SetPartyBar(now.party_bar);   // (Party health)
+    g_auto_rejoin_on = now.auto_rejoin;   // (the Auto-rejoin row: as the files have it now)
+    if (changed.come_back) CoopTeleport::SetComeBack(now.come_back);   // design-join-load-place-0142 phase 3
     CoopDifficulty::SetDamageTaken(g_menu.options().damage_taken);
     g_reconnect_on = g_menu.options().reconnect;
     {   // Original game (coop_original.h): the mods list follows the switch now; the rest counts from the next start
@@ -1764,7 +1777,6 @@ void Save() {
     if (!note.empty()) {
         g_menu.SetNote(note);
     }
-    if (ok) g_menu.Saved();   // (the next Save writes only what changes after this one)
 }
 
 // The Settings page's Controller and Keyboard rows (coop_input.h): none without patch 0015.
