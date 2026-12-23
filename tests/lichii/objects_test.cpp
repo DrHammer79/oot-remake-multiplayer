@@ -8265,6 +8265,39 @@ TEST_CASE("objects: a Stalchild its maker comes back to is made here, and a rest
     CHECK(ours[0].id.value > 5);
 }
 
+TEST_CASE("objects: Littles their maker comes back to are no brood of ours when another Floormaster splits (larvae-return)") {
+    const std::string little = "Enemy_Floormaster_Little";
+    const auto spawn = [&](std::uint8_t from, std::uint8_t maker, std::uint64_t value, float x) {
+        proto::ObjectSpawn s;
+        s.player_number = from;
+        s.id = {proto::ObjectKind::made, maker, value};
+        s.actor = little;
+        s.state.position = proto::Vec3{x, 0.0f, 0.0f};
+        return s;
+    };
+    for (const std::uint8_t other : {std::uint8_t{1}, std::uint8_t{3}}) {
+        CAPTURE(other);
+        Sync b;  // player 2, back in: player 1 has the Little player 2's game split off
+        Tick(b, 0, {}, 2, "HyruleField");
+        const auto back = spawn(1, 2, 5, 1.0f);
+        b.Receive(back);
+        Own(b, back.id, 1, 1);
+        Tick(b, 100 * kMs, {}, 2, "HyruleField");
+        REQUIRE(b.Creates().size() == 1);
+        b.Bind({{b.Creates()[0].key, 0x900}});
+        const Seen copy = Enemy(0x900, ~0ULL, 2, 1.0f, little);
+        Tick(b, 200 * kMs, {copy}, 2, "HyruleField");
+        REQUIRE(b.IdOf(0x900));
+
+        // Another player's Floormaster splits near it: its Little is made here, the copy stays its owner's.
+        b.Receive(spawn(other, other, 9, 6.0f));
+        const Step after = Tick(b, 300 * kMs, {copy}, 2, "HyruleField");
+        CHECK(All<proto::ObjectRemove>(after).empty());
+        CHECK(b.Creates().size() == 2);
+        CHECK(b.OwnerOf(back.id) == 1);
+    }
+}
+
 TEST_CASE("objects: the line drops with our larva still standing: back in, it is the owner's copy, no second one (larvae-return)") {
     Sync b;
     std::vector<Seen> room;

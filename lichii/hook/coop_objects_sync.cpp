@@ -6166,8 +6166,9 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
                 // ours goes for a lower one's (OBJECT_REMOVE gone: the others delete their copies of it).
                 std::vector<std::uint64_t> ours;
                 for (const auto& [address, o] : objects_) {
+                    // (larvae-return: a copy the director made of a brood of ours another game took over is not ours)
                     if (o.id.kind == proto::ObjectKind::made && o.id.maker == self && IsSplitPart(o.name) &&
-                        o.dead_at == 0 && Distance(o.position, *spawn->state.position) < kSplitReachM) {
+                        o.dead_at == 0 && !bound_.contains(address) && Distance(o.position, *spawn->state.position) < kSplitReachM) {
                         ours.push_back(address);
                     }
                 }
