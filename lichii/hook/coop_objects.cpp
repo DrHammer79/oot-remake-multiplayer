@@ -9421,6 +9421,8 @@ private:
     void PlanMinibossFights(Reader& r, const std::string& scene, u64 server_now_us,
                             const std::vector<Seen>& seen) {
         std::vector<CoopMinibossFight::Fights::Here> here;
+        const u64 our_link = TheLinkActor().load();
+        const auto our_place = our_link == 0 ? std::nullopt : r.Get<std::array<float, 3>>(our_link + kActorPosition);
         for (const Seen& s : seen) {
             if (!CoopMinibossFight::Scaled(s.name) || (s.life && s.life->life <= 0)) {
                 continue;
@@ -9441,16 +9443,20 @@ private:
                                   o.position[2] - s.position[2]) <= Sync::kRollNearM;
             }));
             h.at_once = CoopMinibossFight::AttackAtOnce(s.name);
+            h.attacks_us = s.attacking.value_or(false) && our_place &&
+                           std::hypot((*our_place)[0] - s.position[0], (*our_place)[1] - s.position[1],
+                                      (*our_place)[2] - s.position[2]) <= Sync::kRollNearM;
+            h.hurt = s.life && s.life->life < s.life->max;
             here.push_back(h);
         }
         const auto key = [](u64 id) { return CoopEnhance::Key{CoopEnhance::Kind::enemy, id}; };
         for (const auto& f : CoopMinibossFight::TheFights().Frame(
                  here, CoopMinibossFight::TheTable(),
                  [&](u64 id, unsigned players) {
-                     const CoopEnhance::Fight fight = CoopEnhance::ForFight(key(id), players);
+                     const CoopEnhance::Fight fight = CoopEnhance::ForFight(key(id), players, true);
                      return CoopMinibossFight::Fights::Values{fight.on, fight.players};
                  },
-                 [&](u64 id) { CoopEnhance::End(key(id)); })) {
+                 [&](u64 id) { CoopEnhance::Hurt(key(id)); }, [&](u64 id) { CoopEnhance::End(key(id)); })) {
             LOG_INFO(Core, "coop: mini-boss: fight {:016x} in {}: {} players, {} of its kind, waits {}% of the game's",
                      f.id, scene, f.players, f.enemies, f.percent);
         }

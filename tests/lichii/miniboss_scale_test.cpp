@@ -78,33 +78,35 @@ TEST_CASE("mini-boss fight: counted at the first attack, the same to the end") {
         if (!first) first = players;
         return Fights::Values{on, *first};
     };
+    int hurts = 0;
+    const auto hurt = [&](std::uint64_t) { ++hurts; };
     const auto end = [&](std::uint64_t) { ++over; };
     Fights::Here a{7, 0x1000, 0x2000, 1, 1};
-    CHECK(fights.Frame({a}, table, ask, end).empty());
+    CHECK(fights.Frame({a}, table, ask, hurt, end).empty());
     CHECK(table.Any());
     CHECK_FALSE(first);   // here, but no fight yet: nobody counted
     a.players = 4;
     CHECK(table.Asks(0x1000) == 100);
     CHECK(table.Asks(0x9999) == 100);
-    const auto said = fights.Frame({a}, table, ask, end);
+    const auto said = fights.Frame({a}, table, ask, hurt, end);
     REQUIRE(said.size() == 1);
     CHECK(said[0].percent == 55);
     CHECK(table.Asks(0x1000) == 55);
     CHECK(table.OfCounters(0x2000) == 55);
     a.players = 2;   // two leave: nothing changes
-    CHECK(fights.Frame({a}, table, ask, end).empty());
+    CHECK(fights.Frame({a}, table, ask, hurt, end).empty());
     CHECK(table.Asks(0x1000) == 55);
-    CHECK(fights.Frame({}, table, ask, end).empty());   // dead or gone
+    CHECK(fights.Frame({}, table, ask, hurt, end).empty());   // dead or gone
     CHECK(over == 1);
     CHECK_FALSE(table.Any());
     CHECK(table.Asks(0x1000) == 100);
     // Another enemy at the same address starts anew, and the option off leaves it as it is.
     on = false;
     a.id = 8;
-    fights.Frame({a}, table, ask, end);
+    fights.Frame({a}, table, ask, hurt, end);
     CHECK_FALSE(table.Asked(0x1000));
     table.Asks(0x1000);
-    fights.Frame({a}, table, ask, end);
+    fights.Frame({a}, table, ask, hurt, end);
     CHECK(table.Asks(0x1000) == 100);
     fights.Clear(table);
     CHECK_FALSE(table.Any());
@@ -112,15 +114,41 @@ TEST_CASE("mini-boss fight: counted at the first attack, the same to the end") {
     on = true;
     CHECK(CoopMinibossFight::AttackAtOnce("Enemy_Lizalfos"));
     Fights::Here b{9, 0x3000, 0x4000, 4, 2, true}, c{10, 0x5000, 0x6000, 4, 2, false};
-    fights.Frame({b, c}, table, ask, end);
+    fights.Frame({b, c}, table, ask, hurt, end);
     table.Asks(0x3000);
     table.Asks(0x5000);
-    fights.Frame({b, c}, table, ask, end);
+    fights.Frame({b, c}, table, ask, hurt, end);
     CHECK(table.Asks(0x3000) == 100);
     CHECK(table.Asks(0x5000) == 85);
     b.enemies = 1;
-    fights.Frame({b}, table, ask, end);
+    fights.Frame({b}, table, ask, hurt, end);
     CHECK(table.Asks(0x3000) == 100);
+}
+
+TEST_CASE("mini-boss fight: one player ahead, the next one turns it on before the first life is lost") {
+    Table table;
+    Fights fights;
+    Fights::Values values{false, 1};
+    int asked = 0, hurts = 0;
+    const auto ask = [&](std::uint64_t, unsigned) { ++asked; return values; };
+    const auto hurt = [&](std::uint64_t) { ++hurts; };
+    const auto end = [](std::uint64_t) {};
+    // A game that does not run its AI asks once it attacks near its Link.
+    Fights::Here a{7, 0x1000, 0x2000, 1, 1};
+    fights.Frame({a}, table, ask, hurt, end);
+    CHECK(asked == 0);
+    a.attacks_us = true;
+    CHECK(fights.Frame({a}, table, ask, hurt, end).empty());
+    CHECK(asked == 1);
+    CHECK(table.Asks(0x1000) == 100);
+    a.attacks_us = false;
+    values = {true, 2};   // the server's later answer
+    CHECK(fights.Frame({a}, table, ask, hurt, end).size() == 1);
+    CHECK(table.Asks(0x1000) == 85);
+    CHECK(hurts == 0);
+    a.hurt = true;
+    fights.Frame({a}, table, ask, hurt, end);
+    CHECK(hurts == 1);
 }
 
 TEST_CASE("mini-boss fight: a counter is found by its key in the game's two trees") {

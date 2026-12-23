@@ -212,6 +212,9 @@ public:
         unsigned players = 1;        // near it now
         unsigned enemies = 1;        // of its kind near it now, itself too
         bool at_once = false;        // AttackAtOnce: two of them keep the game's own waits
+        // Another game may run its AI, so that ours never asks for its attacks: it attacks, and our Link is near it.
+        bool attacks_us = false;
+        bool hurt = false;           // it has lost life
     };
     struct Values {
         bool on = false;
@@ -222,21 +225,23 @@ public:
         unsigned players = 1, enemies = 1, percent = 100;
     };
 
-    // Each frame, the living ones here. ask(id, players) gives the fight's own values (CoopEnhance::ForFight), over(id)
-    // ends it. Returns the fights whose percent changed, for the log.
-    template <typename Ask, typename Over>
-    std::vector<Said> Frame(const std::vector<Here>& here, Table& table, const Ask& ask, const Over& over) {
+    // Each frame, the living ones here. ask(id, players) gives the fight's own values (CoopEnhance::ForFight, open: one
+    // player ahead of the group is joined until the first life is lost), hurt(id) tells that loss, over(id) ends it. Returns the fights whose percent changed, for the log.
+    template <typename Ask, typename Hurt, typename Over>
+    std::vector<Said> Frame(const std::vector<Here>& here, Table& table, const Ask& ask, const Hurt& hurt,
+                            const Over& over) {
         std::vector<Said> said;
         std::vector<Table::Entry> entries;
         for (const Here& h : here) {
             auto fight = fights_.find(h.id);
-            if (fight == fights_.end() && table.Asked(h.client)) {
+            if (fight == fights_.end() && (table.Asked(h.client) || h.attacks_us)) {
                 fight = fights_.emplace(h.id, Fight{h.players, std::max(h.enemies, 1u), 100, h.at_once}).first;
             }
             unsigned percent = 100;
             if (fight != fights_.end()) {
                 Fight& f = fight->second;
                 const Values v = ask(h.id, f.players);
+                if (h.hurt) hurt(h.id);
                 percent = v.on && !(f.at_once && f.enemies > 1) ? CoopMinibossScale::RecoveryPercent(v.players, f.enemies) : 100;
                 if (percent != f.percent) {
                     f.percent = percent;

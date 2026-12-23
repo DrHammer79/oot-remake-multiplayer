@@ -534,7 +534,9 @@ damage, speed and tells stay the game's. Every number is in `lichii/hook/coop_mi
 
 - **The players** are counted once, when the enemy first asks to attack: those within 40 m of it, the downed too. The
   server keeps the count (`CoopEnhance::ForFight`, ended by `End`), so every game and a new owner use the same one, and
-  who comes or goes later changes nothing.
+  who comes or goes later changes nothing. One exception: a fight counted for one player is counted again when a second
+  one is in it before the enemy has lost life (`CoopEnhance::Hurt`). A game that does not run the enemy's AI joins the
+  fight when the enemy attacks with that game's Link within 40 m.
 - **The waits:** 15 points less for each further player per enemy, never under 40 %. No counter is brought under 30
   frames, the game's own time to hit back after a parry, which is not changed itself (`WaitAfterRepelledFrame`).
 - **Lizalfos and Dinolfos:** the waits are numbers the game rolls, not a part of an animation. We scale what it rolled, in
