@@ -3080,7 +3080,7 @@ TEST_CASE("multiplayer fights: types 675 and 676, the session channel, both side
   Message back;
   REQUIRE(decode(b, back) == Error::none);
   CHECK(back == fight);
-  for (const auto& [at, value] : std::vector<std::pair<std::size_t, int>>{{0, 0}, {0, 3}, {9, 2}, {10, 2}, {11, kMaxPlayers + 1}}) {
+  for (const auto& [at, value] : std::vector<std::pair<std::size_t, int>>{{0, 0}, {0, 3}, {9, 3}, {10, 2}, {11, kMaxPlayers + 1}}) {
     CAPTURE(at);
     Bytes bad = b;
     bad[kHeaderSize + at] = static_cast<std::uint8_t>(value);

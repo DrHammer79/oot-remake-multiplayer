@@ -39,12 +39,16 @@ struct Fight {
 enum class Command : std::uint8_t { show, on, off, bad };
 std::optional<Command> Parse(std::string_view text);
 
-// This game's fights. Each is asked for once; its answer stays until End or Clear, whatever changes meanwhile.
+// This game's fights. Each is asked for once; its answer stays until End or Clear, whatever changes meanwhile. One thing
+// may still change it: an open fight counted for one player becomes a group's when the next one is in it before the
+// first damage (Hurt). On never goes back to off.
 class Fights {
 public:
     // The fight's values: the original fight until the server has answered.
-    Fight Ask(const Key& key, unsigned players);
-    void Answer(const coop::protocol::EnhanceFight& m);   // (one we no longer wait for, or a second one: ignored)
+    // `open`: whoever asks tells the first damage with Hurt; else it is fixed at once.
+    Fight Ask(const Key& key, unsigned players, bool open = false);
+    void Hurt(const Key& key);   // it lost its first life (as often as wanted; a fight not asked for: nothing)
+    void Answer(const coop::protocol::EnhanceFight& m);   // (one we no longer wait for, or a later one but the turn to on: ignored)
     void End(const Key& key);
     void Clear(bool tell);   // our Link left the scene (the server is told), or the connection went
     std::vector<coop::protocol::EnhanceFight> TakeOut();   // to send
@@ -53,6 +57,7 @@ public:
 private:
     struct Entry {
         bool answered = false;
+        bool hurt = false;
         Fight fight;
     };
     std::map<Key, Entry> fights_;

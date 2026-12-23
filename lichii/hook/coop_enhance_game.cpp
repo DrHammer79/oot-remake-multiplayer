@@ -47,11 +47,17 @@ std::string ModeLine(const coop::net::Client& client, bool on, std::uint8_t set_
 
 bool On() { return TheGlue().on.load(); }
 
-Fight ForFight(const Key& key, unsigned players) {
+Fight ForFight(const Key& key, unsigned players, bool open) {
     Glue& g = TheGlue();
     if (!g.connected.load() || CoopRogue::RunOn()) return {};   // (a Trial's waves have rules of their own)
     std::lock_guard lock(g.mutex);
-    return g.fights.Ask(key, players);
+    return g.fights.Ask(key, players, open || key.kind == Kind::boss_room);
+}
+
+void Hurt(const Key& key) {
+    Glue& g = TheGlue();
+    std::lock_guard lock(g.mutex);
+    g.fights.Hurt(key);
 }
 
 void End(const Key& key) {

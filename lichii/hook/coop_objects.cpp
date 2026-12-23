@@ -84,6 +84,7 @@
 #include "coop_boss_orders.h"
 #include "coop_boss_shooter_table.h"
 #include "coop_boss_aim.h"  // design-boss-rally-0151 P-C: Board().Self()
+#include "coop_boss_down.h"
 #include "coop_boss_rally.h"  // design-boss-rally-0151 P-C
 #include "coop_enemy_shots.h"
 #include "coop_boss_shots.h"
@@ -228,7 +229,7 @@
 
 namespace CoopObjects {
 void NoteBosses(const std::vector<Seen>& seen, const std::vector<std::pair<u64, std::string>>& owned,
-                const std::string& scene);  // issue 109, below
+                const std::string& scene, const std::optional<std::array<float, 3>>& our_place);  // issue 109, below
 void NoteBossDeleted(std::uint64_t address);  // below: the game's delete request (row 114)
 void ForgetBosses();  // below: a new session, the title or a new game run
 void LiftGateStep(CoopPuppet::Guest& guest);  // row 419: our Link's Liftable bit 2 only during a co-op carry
@@ -3832,7 +3833,9 @@ public:
         // fix-527-boss K2: our room (coop_fairy publishes it), stamped on the same clock as the walk's deletes.
         sync_.SetOurRoom(TheOurRoom().load(), server_now_us);
         const auto owned_now = sync_.Owned();
-        NoteBosses(seen, owned_now, *scene);
+        const u64 our_link = TheLinkActor().load();
+        NoteBosses(seen, owned_now, *scene, our_link == 0 ? std::nullopt
+                                                          : r.Get<std::array<float, 3>>(our_link + kActorPosition));
         {  // design-trial-cool-abilities-0152 P1: published for IsAnothersEnemy (the Runner's area condition, any thread)
             std::set<u64> copies = sync_.Copies(server_now_us);
             AnothersEnemies& ae = TheAnothersEnemies();
@@ -12991,7 +12994,7 @@ constexpr std::uint64_t kBossesFreshUs = 1'500'000;
 } // namespace
 
 void NoteBosses(const std::vector<Seen>& seen, const std::vector<std::pair<u64, std::string>>& owned,
-                const std::string& scene) {
+                const std::string& scene, const std::optional<std::array<float, 3>>& our_place) {
     std::vector<Seen> bosses;
     std::vector<std::uint64_t> ours;
     for (const Seen& s : seen) {
@@ -13012,8 +13015,36 @@ void NoteBosses(const std::vector<Seen>& seen, const std::vector<std::pair<u64, 
         g_boss_lives.clear();  // another scene's bodies (left with the scene, not deleted one by one)
         g_boss_scene = scene;
     }
+    std::vector<CoopBossDown::Fights::Body> bodies;
     for (const Seen& s : g_bosses) {
-        if (s.life) CoopBossRally::TheRally().Life(s.name, s.life->life, s.life->max);  // (the final volley)
+        if (CoopBossDown::LimitOf(s.name) == nullptr) continue;
+        // (Ganondorf's scene is the whole castle: his fight begins when our Link is in his area)
+        const bool near = our_place && CoopBossAim::Distance({(*our_place)[0], (*our_place)[1], (*our_place)[2]},
+                                                             s.position) <= CoopBossAim::kAreaM;
+        bodies.push_back({s.name, s.address, near});
+    }
+    CoopBossDown::WalkFights(std::move(bodies));  // whether each fight has the multiplayer changes
+    for (const Seen& s : g_bosses) {
+        if (s.life && s.life->life < s.life->max) CoopBossDown::HurtFight(s.name);  // (fixed for the fight from here on)
+        if (s.life && CoopBossDown::LimitOf(s.name) != nullptr) {
+            const bool changes = CoopBossDown::TheFights().On(s.name);
+            CoopBossRally::Rally& rally = CoopBossRally::TheRally();
+            const u64 now_ms = CoopEvery::NowUs() / 1000;
+            rally.Life(s.name, changes ? s.life->life : std::numeric_limits<std::int32_t>::max());  // (the final volley)
+            // boss-down-limit: what one down may take from him (every game follows it, the owner's Life step applies it)
+            CoopBossDown::Budget::Look look;
+            look.actor = s.address;
+            look.life = s.life->life;
+            look.max = s.life->max;
+            look.down = s.animation && IsStunAnimation(s.animation->name);
+            look.ours = std::find(g_bosses_ours.begin(), g_bosses_ours.end(), s.address) != g_bosses_ours.end();
+            look.others = changes && rally.OthersUp(s.name, now_ms);
+            look.ball = rally.Target(s.name, now_ms).has_value();
+            look.passed = rally.Passed(s.name);
+            if (CoopBossDown::TheBudget().See(s.name, look, now_ms)) {
+                rally.UsedUp(s.name);
+            }
+        }
         // Every boss body's death as our walk reads it (the LANE1 checks look for this line in each game).
         // Once per body: by its own last reading (row 191: several eggs share the name).
         const BossLifeSeen* was = BossLifeOf(g_boss_lives, s.name, s.address);
