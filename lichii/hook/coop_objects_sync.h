@@ -3028,7 +3028,9 @@ private:
     std::set<std::uint64_t> refused_;  // our own rolls, to delete
     // Those of refused_ to put to sleep instead (BossHoldsForGood), with the boss that made each.
     std::map<std::uint64_t, coop::protocol::ObjectId> resting_;
-    void WakeHeldForGood(std::uint8_t self);  // after Apply: the ones whose boss is ours now
+    bool HeldForGood(std::uint64_t key) const;   // a decided child of a boss, gone in its owner's game, not killed
+    void FreeRefusedForGood(std::uint8_t self);  // after Apply: those of resting_ whose boss is ours now
+    void FreeBoundForGood(std::uint8_t self);    // before the walk: those of slot_bound_ whose boss is ours now
     std::size_t refused_count_ = 0;
     // Row 231: when each boss minion name was last refused here (new actors only), and the names refused in a loop
     // (over kMinionLoopMax within kMinionLoopUs): logged once a scene, still refused.

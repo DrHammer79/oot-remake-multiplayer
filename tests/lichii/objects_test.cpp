@@ -14858,8 +14858,11 @@ TEST_CASE("objects: a held child bound to its owner's sleeps when the owner's go
         Tick(sync, 40 * kMs, fight);
         CHECK(sync.Sleeps().empty());  // from the very Tick that brings the word
         CHECK(sync.Removes().empty());
-        CHECK(sync.TakeOursNow() == std::vector<std::uint64_t>{0x200});  // its hold as a copy ends
+        CHECK(sync.OwnerOf(0x200).has_value());  // never off the list: the native boss table keeps its entry
+        CHECK(sync.TakeOursNow().empty());
         Tick(sync, 50 * kMs, fight);
+        CHECK(sync.OwnerOf(0x200) == std::optional<std::uint8_t>{1});
+        CHECK(sync.TakeOursNow() == std::vector<std::uint64_t>{0x200});  // its hold as a copy ends
         CHECK(sync.Sleeps().empty());
         REQUIRE(sync.IdOf(0x200));
         CHECK(sync.IdOf(0x200)->maker == 1);  // shared as ours
