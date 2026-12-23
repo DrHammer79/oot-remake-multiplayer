@@ -271,4 +271,27 @@ private:
 // the replay off the first write booked the second unwritten).
 std::int32_t NextExpect(const std::vector<PendingGive>& gives, std::int32_t life, std::int32_t take);
 
+// What becomes of a hurt our Link's game refuses (his invincible frames).
+enum class Refused : std::uint8_t {
+    write,  // a player's hit: the life is written all the same (row 388: no invincible frames in PvP)
+    drop,   // an enemy's hit another game sent (a boss's, a larva's): not taken, as any enemy's hit in those frames
+};
+// PendingGive::write. An enemy's hit is dealt by the game's hit only: the enemy's copy here can hit our Link itself, and
+// the owner's word of the same hit then comes inside the invincible frames of the first: written, one bite hurt twice.
+// With no replay asked (the hit replay is off) the write is the only way to give it.
+bool WriteWhenRefused(Refused refused, bool replayed);
+
+// The next step of a waiting hurt, our Link's life read as `life` at `now_ms`.
+enum class GiveStep : std::uint8_t {
+    wait,      // the game may still take it
+    taken,     // the life is down by it
+    settled,   // the game's own hit carried it (its replay is withdrawn already)
+    withdraw,  // refused and never written: the replay still waiting goes, so it cannot land after the frames
+    write,     // the life is written
+};
+GiveStep StepOf(const PendingGive& give, std::int32_t life, std::uint64_t now_ms, std::uint64_t wait_ms);
+// The hurt at `index` was refused and goes (GiveStep::withdraw): the ones asked after it no longer count it, or the
+// written fallback of a player's hit would take the dropped one too.
+void DropRefused(std::vector<PendingGive>& gives, std::size_t index, std::int32_t life);
+
 } // namespace CoopPvp

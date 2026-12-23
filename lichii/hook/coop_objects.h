@@ -18,6 +18,7 @@
 
 #include "coop_boss_watch.h"  // bsc-watch: CoopBossWatch::Read
 #include "coop_hit_taken.h"  // CoopHitReplay::TakenCopy
+#include "coop_pvp.h"  // CoopPvp::Refused
 
 namespace Core {
 class System;
@@ -121,15 +122,17 @@ std::optional<std::uint64_t> FindOurLinkMagic(Core::System& system, std::uint64_
 // own hit at `at` from `from` (Link flinches), or by writing the life when
 // the game does not take that hit within 0.4 s (LICHII_COOP_PVP_REPLAY=0:
 // the write only).
+// `refused`: what becomes of a hit the game refuses (an enemy's is dropped, never written).
 void HurtOurLink(std::int32_t quarters, const std::array<float, 3>& at,
-                 const std::array<float, 3>& from);
+                 const std::array<float, 3>& from, CoopPvp::Refused refused = CoopPvp::Refused::write);
 // The kind words of a PvP strike (coop::protocol::kPvpKindWords; checked in coop_objects.cpp).
 inline constexpr std::size_t kPvpKindWords = 11;
 // Native puppets phase 4, path B (coop_pvp_native_game.cpp): as HurtOurLink, with the strike's kind words in
-// the game's hit (its reaction and effects), and NEVER the life write: a hit the game does not take within 0.4 s
-// stays not taken (docs/native-puppets.md 5.5). `quarters` 0: a no-life kind, the game's hit only. Any thread.
+// the game's hit (its reaction and effects). One the game does not take within 0.4 s goes by `refused` (row 388: a
+// player's is written). `quarters` 0: a no-life kind, the game's hit only. Any thread.
 void HurtOurLinkNative(std::int32_t quarters, const std::array<float, 3>& at, const std::array<float, 3>& from,
-                       const std::array<std::uint32_t, kPvpKindWords>& kind, std::uint8_t player = 0);
+                       const std::array<std::uint32_t, kPvpKindWords>& kind, std::uint8_t player = 0,
+                       CoopPvp::Refused refused = CoopPvp::Refused::write);
 // HurtOurLinkNative's asks are given (the hit replay and the PvP replay are on); off, they are dropped, so a caller
 // with a plain fallback takes HurtOurLink instead. Any thread.
 bool NativeHitsOn();

@@ -8299,6 +8299,13 @@ TEST_CASE("objects: the line drops with our larva still standing: back in, it is
     REQUIRE(b.IdOf(0x200));
     CHECK(*b.IdOf(0x200) == spawns[0].id);
     CHECK(b.OwnerOf(spawns[0].id) == 1);
+    // larvae-targets: our maker number, player 1's larva: the share-out here takes it as a copy.
+    room.push_back(Enemy(0x300, 0, 24, 0.0f, "Enemy_DungeonBoss_Gohma"));
+    Tick(b, 5200 * kMs, room, 2, kDeku);
+    const auto helpers = b.BossHelperReads(5200 * kMs);
+    REQUIRE(helpers.size() == 1);
+    CHECK(helpers[0].owner == 1);
+    CHECK(helpers[0].copy);
 }
 
 TEST_CASE("objects: a larva that comes after its egg left still ends the egg (gohma-larva)") {

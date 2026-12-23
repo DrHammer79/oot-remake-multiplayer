@@ -550,8 +550,13 @@ frame moves over while two players differ by 2 or more, so a player who comes ba
 0 through the same gate and ActorLink::Set as a boss's (bosses first, one Set a frame), and the pick and the hits ride
 the helper's own samples (`aim`, `aim_kinds`). No keeper, refill, fight place or watch line. Alone: the game's own choice.
 Lines: `boss helper: <actor> goes at P<n>'s copy (its share, ...)`. Tests: `boss_aim_test.cpp` ("boss helpers"),
-`objects_test.cpp` (larvae-targets). **Not proven in a game:** the share-out itself, and that a larva's bite on a copy
-hurts that player once, not twice.
+`objects_test.cpp` (larvae-targets). **Not proven in a game:** the share-out itself, and the next paragraph.
+
+**One bite hurts once** (larvae-targets; bosses and small enemies). The copy in the hurt player's own game can hit their
+Link itself, and the owner's word of the same hit then comes inside the invincible frames of the first. The game refuses
+it, and `GivePvp` wrote it to the life all the same (row 388, a rule for players' hits). A hit from `TakeOurs` is now
+asked with `CoopPvp::Refused::drop`: a refused one is not written and its waiting replay is withdrawn. Players' hits are
+written as before. Line: `the game did not take the hit of <q> ...; nothing written`. Tests: `pvp_test.cpp`.
 
 | Small enemy | Target nodes of its AI | Shared out |
 |---|---|---|

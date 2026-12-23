@@ -3375,6 +3375,7 @@ struct PvpAsk {
     std::optional<CoopHitReplay::Record> record;
     u32 strength = 0;  // pvp-knockdown: the strike's strength word (CoopHitReplay::Hit::strength; 0: none)
     std::uint8_t player = 0;  // fix-pvp-gate-closed-hits-0142: the striker (0: none named), for CarryPvpHit
+    CoopPvp::Refused refused = CoopPvp::Refused::write;  // larvae-targets: an enemy's hit is never written
 };
 std::mutex& PvpMutex() {
     static std::mutex mutex;
@@ -9285,7 +9286,8 @@ private:
             // Row 388 (no invincible frames in PvP): a native strike the game's own hit does not take (our Link's
             // invincible frames refused the replay) is written after kPvpHitWaitMs as a 242 hit is; before, it
             // stayed not taken ("the game did not take the hit ...; nothing written", owner rc4 game-out-A).
-            h.write = true;
+            // An enemy's hit from its owner's game is not: see CoopPvp::WriteWhenRefused.
+            h.write = CoopPvp::WriteWhenRefused(ask.refused, replay_ && pvp_replay_);
             h.expect = CoopPvp::NextExpect(pvp_, life, ask.take);
             h.asked_ms = now;
             h.writes_at_ask = writes;
@@ -9333,26 +9335,34 @@ private:
             }
         }
         for (auto it = pvp_.begin(); !hold && it != pvp_.end();) {
-            if (life <= it->expect) {
+            const CoopPvp::GiveStep step = CoopPvp::StepOf(*it, life, now, kPvpHitWaitMs);
+            if (step == CoopPvp::GiveStep::taken) {
                 if (it->replayed) {
                     LOG_INFO(Core, "coop: pvp: the game took the hit (life {})", life);
                 }
                 it = pvp_.erase(it);
                 continue;
             }
-            if ((!it->replayed || now >= it->asked_ms + kPvpHitWaitMs) && !it->write) {
-                // Phase 4, path B: the game's own hit only (5.5); one the game did not take stays not taken.
+            if (step == CoopPvp::GiveStep::settled || step == CoopPvp::GiveStep::withdraw) {
+                // An enemy's hit the game refused stays not taken, and its replay goes with it.
                 // A carried one: the game's hit dealt it (its fall booked as another hit's by the watch).
-                if (it->carried) {
+                if (step == CoopPvp::GiveStep::settled) {
                     LOG_INFO(Core, "coop: pvp native: the carried hit of {} is settled (life {})", it->take, life);
                 } else {
+                    if (!TheMover().DropQueuedHit(link, it->take)) {
+                        WithdrawPvpReplay(r, link_life, it->replayed);
+                    }
                     LOG_INFO(Core, "coop: pvp native: the game did not take the hit of {} (life {}); nothing written",
                              it->take, life);
+                    const auto index = it - pvp_.begin();
+                    CoopPvp::DropRefused(pvp_, static_cast<std::size_t>(index), life);
+                    it = pvp_.begin() + index;
+                    continue;
                 }
                 it = pvp_.erase(it);
                 continue;
             }
-            if (!it->replayed || now >= it->asked_ms + kPvpHitWaitMs) {
+            if (step == CoopPvp::GiveStep::write) {
                 // Down but not out (player report 34): the write takes what the Life step would. The
                 // game's own hit may have been taken already and held back by the guard (life 1: downed),
                 // and a downed Link takes nothing; writing `expect` past it killed a downed Link.
@@ -12874,7 +12884,7 @@ static_assert(CoopLiftPlayer::carried_gravity::kMainTextEnd == CoopPuppet::addr:
 
 
 void HurtOurLink(std::int32_t quarters, const std::array<float, 3>& at,
-                 const std::array<float, 3>& from) {
+                 const std::array<float, 3>& from, CoopPvp::Refused refused) {
     if (quarters <= 0) {
         return;
     }
@@ -12884,6 +12894,7 @@ void HurtOurLink(std::int32_t quarters, const std::array<float, 3>& at,
         ask.take = quarters;
         ask.at = at;
         ask.from = from;
+        ask.refused = refused;
         PvpAsks().push_back(ask);
     }
 }
@@ -12905,7 +12916,8 @@ CoopHitReplay::Record KindRecord(const std::array<std::uint32_t, kPvpKindWords>&
 } // namespace
 
 void HurtOurLinkNative(std::int32_t quarters, const std::array<float, 3>& at, const std::array<float, 3>& from,
-                       const std::array<std::uint32_t, kPvpKindWords>& kind, std::uint8_t player) {
+                       const std::array<std::uint32_t, kPvpKindWords>& kind, std::uint8_t player,
+                       CoopPvp::Refused refused) {
     if (quarters < 0) {
         return;
     }
@@ -12919,6 +12931,7 @@ void HurtOurLinkNative(std::int32_t quarters, const std::array<float, 3>& at, co
         ask.record = KindRecord(kind);
         ask.strength = CoopPvpNative::KindStrength(kind);
         ask.player = player;
+        ask.refused = refused;
         PvpAsks().push_back(ask);
     }
 }
