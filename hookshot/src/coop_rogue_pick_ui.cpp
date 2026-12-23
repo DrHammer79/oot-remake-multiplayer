@@ -518,6 +518,10 @@ bool Screen::SetPicture(nui::Game& game, std::size_t slot, const std::string& na
         return false;
     }
     icon_name_[slot] = name;
+    // (fix-trial-images-0152: the game's own size for this item, else the picture is far over its box)
+    if (!CoopNativeIcon::FitTile(game, layout_, SlotPath(static_cast<int>(slot)), name, block_)) {
+        Say("picture " + name + " not sized");
+    }
     return true;
 }
 
