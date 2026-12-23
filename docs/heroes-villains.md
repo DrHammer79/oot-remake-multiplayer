@@ -387,7 +387,8 @@ type** (key `hv_rounds`) says which of two:
     away. A save that is already finished shows nothing, nor does
     beating the boss again after a reload, nor joining later.
   - **The Villains stop the Heroes** only when the host set a number of Hero respawns: no Hero is up and none has a
-    respawn left. Everyone gets the banner "The Villains stopped the Heroes!" with the Game Over. The match stays on:
+    respawn left. Everyone gets the banner "The Villains stopped the Heroes!"; a Hero in the Game Over (or anyone in an
+    event, a load or a menu) gets it once back in play, where it can be read. The match stays on:
     the Heroes go on from their save, and the respawns are full again once one of them is up.
 
   A Hero taken out respawns by down but not out as today (spectate,

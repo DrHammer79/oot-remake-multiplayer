@@ -20,6 +20,7 @@
 // tests/hookshot/native_ui_test.cpp runs them on a pretend game.
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -192,6 +193,7 @@ struct ChatIn {            // CoopHook::ChatLine, without the hook (a notice alr
     // design-chat-global-private-0143 P3: a private line (CoopChat::Channel::whisper), and one we wrote ("you -> ...")
     bool whisper = false;
     bool mine = false;
+    bool keep = false;         // the match's loss line: waits for free play, never stale before kKeepMs (Next's `hold`)
     bool quiet = false;        // a notice for the chat's history only, never the banner (CoopHvSide::MatchLine)
     bool held = false;   // CoopDbno::BannerUse::held: the held line says it, so it is no page (Update's `take`)
 };
@@ -204,6 +206,7 @@ struct Shown {
     float seconds = 0.0f;       // how long the banner shows it
     std::uint64_t came_ms = 0;  // when it came (ChatFeed)
     std::uint32_t colour = 0;   // the speaker's, 0xRRGGBB; 0: the game's own
+    bool keep = false;          // ChatIn's
 };
 
 // The page as the banner's line: "speaker: text", or the text alone.
@@ -219,6 +222,7 @@ public:
     static constexpr std::size_t kWaiting = 16;
     static constexpr std::uint64_t kSameMs = 500;
     static constexpr std::uint64_t kStaleMs = 20000;
+    static constexpr std::uint64_t kKeepMs = 300000;   // a ChatIn::keep line's own stale time (a Game Over left standing)
     // A line that came longer ago than this is never taken as new (its seen mark is forgotten; the hook still serves
     // its last lines at any age).
     static constexpr std::uint64_t kForgetMs = 10 * kStaleMs;
@@ -231,7 +235,9 @@ public:
     using Take = std::function<bool(const ChatIn&)>;
     void Update(const std::vector<ChatIn>& lines, std::uint64_t now_ms, const Take& take = {});
     // The next page to show once the banner is free at `now_ms`; it is then busy for that page's seconds.
-    std::optional<Shown> Next(std::uint64_t now_ms);
+    // `hold`: a ChatIn::keep line stays where it is and the lines after it go on (the Game Over is up: unread there).
+    std::optional<Shown> Next(std::uint64_t now_ms, bool hold = false);
+    bool Keeps() const { return std::any_of(waiting_.begin(), waiting_.end(), [](const Shown& s) { return s.keep; }); }
     // chat-box-340 (H): these lines again from `now_ms`, in place of what waits, whether seen or not (the last few
     // of the history, asked for).
     void Again(const std::vector<ChatIn>& lines, std::uint64_t now_ms);

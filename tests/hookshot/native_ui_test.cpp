@@ -450,6 +450,35 @@ TEST_CASE("native ui: a line the held line says is never a page, every other pag
     CHECK(f.waiting() == 0);
 }
 
+TEST_CASE("chat feed: the match's loss line waits for free play while other lines go on") {
+    ui::ChatFeed f;
+    f.Update({}, 1000);
+    ui::ChatIn loss{"The Villains stopped the Heroes!", true, 0, 0};
+    loss.keep = true;
+    f.Update({loss, {"Saria: hi", false, 0, 0}}, 1000);
+    CHECK(f.Keeps());
+    const auto chat = f.Next(1000, true);   // the Game Over is up
+    REQUIRE(chat);
+    CHECK(chat->text == "hi");
+    CHECK_FALSE(f.Next(20000, true));
+    // A full queue drops the others, not the loss line.
+    std::vector<ui::ChatIn> burst;
+    for (int i = 0; i < 40; ++i) burst.push_back({"P" + std::to_string(i) + ": x", false, 0, 0});
+    f.Update(burst, 20000);
+    CHECK(f.waiting() == ui::ChatFeed::kWaiting);
+    CHECK(f.Keeps());
+    // Back in play long after: shown, once.
+    const auto line = f.Next(100000);
+    REQUIRE(line);
+    CHECK(line->keep);
+    CHECK(line->text == "The Villains stopped the Heroes!");
+    CHECK_FALSE(f.Keeps());
+    // Not for ever: the player quit at the Game Over.
+    f.Update({loss}, 400000);
+    CHECK_FALSE(f.Next(400000 + ui::ChatFeed::kKeepMs + 1, true));
+    CHECK(f.waiting() == 0);
+}
+
 TEST_CASE("native ui: the typed line: the end that fits the banner line, a caret, (not sent)") {
     const auto t = ui::TypingLine("you", "hello", false);
     CHECK(t.speaker == "you");
