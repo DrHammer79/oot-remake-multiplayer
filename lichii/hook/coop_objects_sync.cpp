@@ -4199,10 +4199,12 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
                     o.react_at = now_us;
                 }
             }
-            if (s.own_hit && s.hit_ours && *s.hit_ours) {
-                CoopBossAim::TheBoard().HitBy(o.address, 0, CoopEvery::NowUs());  // design-boss-target-steer-0142 P2: our Link
-            }
             const bool ours_hit = (s.hit_ours && *s.hit_ours) || (s.boss_hit_ours && *s.boss_hit_ours);
+            if (s.own_hit && ours_hit) {
+                // design-boss-target-steer-0142 P2: our Link hit it. A boss's own field too (hit_ours is reset for
+                // bosses): with hit_ours alone only the other players' hits counted. (Board: our steady clock.)
+                CoopBossAim::TheBoard().HitBy(o.address, 0, CoopEvery::NowUs());
+            }
             if (s.own_hit && ours_hit && fell == 0 && stepped.value_or(0) == 0 && held == 0 && o.zero_hit_at == 0) {
                 // design-enemy-sync phase 4 (step 1, N4): our game's own hit on a copy of another player's plain
                 // enemy (its Life's record id moved, our Link or one of our shots its attacker) and no fall: a stun
@@ -5259,7 +5261,6 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
             // design-boss-target-steer-0142 P1: a steered boss's pick and hits (CoopBossAim::Board), a new one at once.
             CoopBossAim::TheBoard().SetSelf(self);
             bool aim_fresh = false;
-            // (The board runs on our steady clock, as the aim steer that writes and reads it: never our server time.)
             const auto aim = CoopBossAim::TheBoard().Out(address, CoopEvery::NowUs(), &aim_fresh);
             // design-boss-event-flag-0142 P1: our boss asked for a scene of its own: its copies may play it.
             bool ask_fresh = false;

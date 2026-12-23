@@ -687,8 +687,27 @@ void Board::KeepOwned(std::span<const std::uint64_t> bosses) {
 void Board::HitBy(std::uint64_t boss, std::uint8_t player, std::uint64_t now_us) {
     std::lock_guard lock(mutex_);
     Marks& m = marks_[boss];
-    m.hitter = player;
-    m.hit_at = std::max<std::uint64_t>(now_us, 1);
+    now_us = std::max<std::uint64_t>(now_us, 1);
+    if (m.hitter == player && Counts(m.hit_at, now_us)) {
+        m.hit_at = now_us;
+    } else {
+        m.next = player;
+        m.next_at = now_us;
+    }
+    TakeOver(m, now_us);
+}
+
+bool Board::Counts(std::uint64_t hit_at, std::uint64_t now_us) {
+    return hit_at != 0 && now_us >= hit_at && now_us - hit_at < kHitterUs;
+}
+
+void Board::TakeOver(Marks& m, std::uint64_t now_us) {
+    if (m.next_at == 0 || (Counts(m.hit_at, now_us) && now_us - m.since < kHitterUs)) return;
+    if (Counts(m.next_at, now_us)) {
+        m.hitter = m.next;
+        m.hit_at = m.since = now_us;  // a whole turn, however long it waited
+    }
+    m.next_at = 0;
 }
 
 void Board::Stunned(std::uint64_t boss, bool stunned) {
@@ -697,13 +716,14 @@ void Board::Stunned(std::uint64_t boss, bool stunned) {
     marks_[boss].stunned = stunned;
 }
 
-Mood Board::MoodOf(std::uint64_t boss, std::uint64_t now_us) const {
+Mood Board::MoodOf(std::uint64_t boss, std::uint64_t now_us) {
     std::lock_guard lock(mutex_);
     Mood mood;
     const auto it = marks_.find(boss);
     if (it == marks_.end()) return mood;
     mood.stunned = it->second.stunned;
-    if (it->second.hit_at != 0 && now_us >= it->second.hit_at && now_us - it->second.hit_at < kHitterUs) {
+    TakeOver(it->second, now_us);
+    if (Counts(it->second.hit_at, now_us)) {
         mood.hitter = it->second.hitter;
         mood.hit_at = it->second.hit_at;
     }
