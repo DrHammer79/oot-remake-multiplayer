@@ -25,7 +25,8 @@ An enemy file:
   "changes": [],
   "multiplayer": [
     { "op": "behavior", "id": "gohma_gate", "card": "gamedata_int_gte",
-      "values": { "flag": "Squadala_FightPlayerCount", "value": 2 } }
+      "values": { "flag": "Squadala_FightPlayerCount", "value": 2, "command": "BasicAttack",
+                  "when_true": "SpecialAttack01", "when_false": "" } }
   ]
 }
 ```
@@ -34,7 +35,10 @@ An enemy file:
 - `changes` is there and empty (the builder wants the key), and there is no `enhanced`: those change the enemy for one
   player too.
 - Each file has a `gamedata_int_gte` card on `Squadala_FightPlayerCount` with `value` 2 or more. The game sets that number
-  to the players in the fight, 1 when alone.
+  to the players in the fight, 1 when alone. Below `value` the enemy does `when_false`: write it as `""`, which keeps the
+  action as it was. Left out, the builder takes `Wait`, and with one player the enemy would stand still instead.
+- An `attack_chain` changes its `trigger` for one player too, and a gate on that same action does not undo it. So the
+  trigger is an action the enemy never picks by itself, the chain comes first, and the gate names it as `when_true`.
 - Ids are used once per file. A game data flag we name starts with `Squadala_`.
 
 ## Check
