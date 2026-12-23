@@ -553,8 +553,10 @@ A boss with an open N4 keeps its turn row and is not steered (design section 2).
 
 Built (build-boss-aim-0144, phases 1-3): the steered bosses are `CoopBossAim::kSteeredBosses` (Gohma, King Dodongo,
 Barinade, Volvagia, Ganon and his second half), each with a no-turn row (`TurnRule::steered`). In the owner's game
-the policy picks, per boss and frame: while stunned the nearest; else whoever hit it within 4 s; else the nearest
-in 40 m, kept until another is 2 m nearer. The pick goes into slot 0 by the game's ActorLink::Set (main+0x2bc440),
+the policy picks, per boss and frame: while stunned the nearest; else whoever hit it within 4 s (a hitter keeps it 4 s,
+then the newest other hitter has a turn, but not over a player who came close after that hit; the owner's own hits count too); else the nearest in 40 m, kept until another
+is 2 m nearer. A boss with a ball rally takes its random pick before the hitter. The board's times are all our own
+steady clock (fix-boss-aim-clock-mix-0153: before, a hit was stamped with the server's and never counted). The pick goes into slot 0 by the game's ActorLink::Set (main+0x2bc440),
 only while the slot already holds an actor (kind 2), at most 4 sets a second. Hits on a real-Player copy go to that
 player in the boss's samples (object component 35, `aim`), taken there by HurtOurLink; copies face the same pick.
 Since fix-boss-target-t2-0151 the owner also sends each such hit's record kind words (component 42, `aim_kinds`), and
