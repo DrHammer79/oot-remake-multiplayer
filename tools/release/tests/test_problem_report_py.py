@@ -1715,6 +1715,17 @@ class Kit(unittest.TestCase):
         ):
             self.assertTrue(pr.is_problem(line), line)
 
+    def test_customize_camera_lost_why_0152(self):
+        head = "[hos BaseProcExecutor1] coop: look: the game camera is not turned by the Customize picture (the camera hook hands in state 4, the page is asked, a wanted direction: yes, the steer gave up on it for this opening (lost, no tries left; try 4 of 4 ended with: "
+        tail = ")): the probe starts only in states 3 and 4 with a wanted direction"
+        eye = head + "the eye turned 0.31 and 0.02 times the camera" + tail
+        off = head + "off by 41 degrees across and 3 up for 45 frames" + tail
+        for line in (eye, off):
+            self.assertTrue(pr.is_problem(line), line)
+            self.assertLess(len(line), pr.line_cut(line))   # (the reason and the line's end are not cut off)
+        self.assertEqual(pr.fingerprint(eye), pr.fingerprint(eye.replace("0.31 and 0.02", "1.20 and 0.41")))
+        self.assertNotEqual(pr.fingerprint(eye), pr.fingerprint(off))
+
     def test_older_sessions_not_read_filter10(self):
         old = self.log("longshot_log.8.txt", "8" * 32, ["[hos host] coop: net: CRASH: exception 0xc0000005 at longshot.exe+0xf9f3dae"])
         new = self.log("longshot_log.9.txt", "9" * 32, ["[hos host] coop: flags: could not apply a flag of this kit"])
