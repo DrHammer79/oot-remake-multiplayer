@@ -3192,6 +3192,20 @@ bool Sync::OwnerRests(const Object& o, std::string_view owner_anim, std::uint64_
            now_us - o.owner_anim_since >= kOwnerRestUs;
 }
 
+std::string Sync::RestAnimationOf(std::uint64_t address) const {
+    const auto it = objects_.find(address);
+    return it != objects_.end() && it->second.reacts ? it->second.rest_animation : std::string();
+}
+
+bool Sync::GivesOwnPlayBack(std::string_view own, std::string_view rest) {
+    return !own.empty() && (rest.empty() || AnimationBase(own) != AnimationBase(rest));
+}
+
+bool Sync::IsOwnAsk(std::string_view slot, std::string_view owner, std::string_view shown) {
+    return !slot.empty() && AnimationBase(slot) != AnimationBase(owner) &&
+           (shown.empty() || AnimationBase(slot) != AnimationBase(shown));
+}
+
 void Sync::NoteTakeover(std::uint64_t address, std::uint64_t now_us, std::string_view name) {
     const auto it = objects_.find(address);
     if (it == objects_.end()) {
