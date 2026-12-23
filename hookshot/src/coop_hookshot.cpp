@@ -48,6 +48,7 @@
 #include "coop_callers.h"
 #include "coop_camera.h"
 #include "coop_enemy_base.h"
+#include "coop_enemy_set.h"
 #include "coop_enemy_forms.h"
 #include "coop_cheats.h"
 #include "coop_core_switches.h"
@@ -3834,6 +3835,15 @@ bool Start(const HosCoopApi* api) {
     if (Env(CoopEnemyBase::kEnv).empty()) {
         CoopFiles::SetEnv(CoopEnemyBase::kEnv,
                           CoopFiles::Utf8Path(CoopProfileMods::LoaderModsDir(CoopRuntime::GameDir()) / CoopEnemyBase::kFile));
+    }
+    // design-enhanced-enemies-squadala-side-0153: the enemy files' hashes and cloned shots, listed there too (enemy_set).
+    // Read here as well as at a session's start, so a game played alone says in its log what it has.
+    if (Env(CoopEnemySet::kEnv).empty()) {
+        CoopFiles::SetEnv(CoopEnemySet::kEnv,
+                          CoopFiles::Utf8Path(CoopProfileMods::LoaderModsDir(CoopRuntime::GameDir()) / CoopEnemySet::kFile));
+    }
+    if (CoopEnemySet::Load(Env(CoopEnemySet::kEnv))) {
+        for (const std::string& line : CoopEnemySet::Lines()) LOG_INFO(Core, "coop: enemies: {}", line);
     }
     // fix-local-coop-profile-files-0141 (row 543): what this game's start merge said (each v4 profile's game runs its
     // own: coop_start_merge.h), for the hook's refusal lines when the list or our Link's LiftableRef is missing.
