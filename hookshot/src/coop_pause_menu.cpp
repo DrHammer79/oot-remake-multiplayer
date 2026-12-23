@@ -4539,14 +4539,18 @@ void Menu::SetFound(std::vector<Found> games, std::string state) {
     // (the cursor stays on its game, not on its row's number: another game sliding under it would be the one A joins)
     const auto game = GameChosen();
     const auto lines = Lines();
-    // (the title's row under the games: they come and go above it. The first games heard keep the row's number: the page
-    // opened on this row only because there was no game yet)
-    const bool code_row = page_ == Page::kFind && title_ && !found_.empty() && selected_ < lines.size() &&
-                          lines[selected_].act == Act::kOpenJoin;
+    // (the title's rows under the games, Search and Enter a code: they come and go above them. The first games heard keep
+    // the row's number: the page opened on such a row only because there was no game yet)
+    const Act chosen = page_ == Page::kFind && title_ && !found_.empty() && selected_ < lines.size() ? lines[selected_].act
+                                                                                                   : Act::kNone;
     found_ = std::move(games);
     found_state_ = std::move(state);
     if (page_ != Page::kFind || typing_) return;
-    if (code_row) selected_ = Lines().size() - 1;   // (always the last row: TitleListLines)
+    if (chosen == Act::kFindSearch || chosen == Act::kOpenJoin) {
+        const auto after = Lines();
+        const auto same = std::find_if(after.begin(), after.end(), [chosen](const Line& l) { return l.act == chosen; });
+        if (same != after.end()) selected_ = static_cast<std::size_t>(same - after.begin());
+    }
     Clamp();
     KeepGame(game);
 }
