@@ -20,6 +20,7 @@ and `shoot` aims by turning the view with a stick until the target sits under th
 whose own flight already points within 4 degrees and 0.5 m of the target sideways onto its line; the flight's way
 and speed stay the game's.
 """
+import json
 import math
 import time
 
@@ -69,6 +70,9 @@ AIM_COAST_MAX = 0.97      # the largest share kept a frame that the coast's rest
 AIM_STEADY = (2, 0.02)    # this many frames in a row whose move changed by at most this share: a steady drift
 AIM_STILL = 0.001         # the target's move on the screen in a frame below this: the view stopped
 SHOOT_BUDGET_S = 45.0     # shoot answers within about this: a tool client gives up on a call at 60 s
+SHOOT_LATE_S = 3.0        # a call begun in time may still take this long past the budget
+SHOOT_AWAY_S = 4.0        # and putting the item away this long
+SHOOT_PART = 60           # a longer hold is sent in parts of this many frames, the time looked at before each
 
 ITEMS = {                 # the name a tester types -> (the `assign` name, the ammo item or None)
     "slingshot": ("SlingShot", "Item_DekuSeed"),
@@ -375,9 +379,28 @@ class _Timed:
         if self.clock() >= self.end:
             raise _OutOfTime()
 
-    def input(self, *args, **kw):
+    def left(self):
+        return self.end + SHOOT_LATE_S - self.clock()
+
+    def state(self, *args, **kw):
         self._check()
-        return self.client.input(*args, **kw)
+        return self.client.state(*args, **kw)
+
+    def world(self, *args, **kw):
+        self._check()
+        return self.client.world(*args, **kw)
+
+    def act(self, *args, **kw):
+        self._check()
+        return self.client.act(*args, **kw)
+
+    def input(self, stick=None, buttons=(), frames=1, rstick=None):
+        while frames > SHOOT_PART:
+            self._check()
+            self.client.input(stick, buttons, SHOOT_PART, rstick)
+            frames -= SHOOT_PART
+        self._check()
+        return self.client.input(stick, buttons, frames, rstick)
 
     def move(self, *args, **kw):
         self._check()
@@ -386,6 +409,38 @@ class _Timed:
     def step(self, *args, **kw):
         self._check()
         return self.client.step(*args, **kw)
+
+
+def _bridges(client):
+    """The bridge clients under the wrappers (a recorded route, a watched exit, two games in step)."""
+    if isinstance(client, pc.Client):
+        return [client]
+    inner = [v for k, v in getattr(client, "__dict__", {}).items() if k in ("client", "primary", "other")]
+    return [b for c in inner for b in _bridges(c)]
+
+
+def _cut_short(client, out, released, why, bridges, clock):
+    """The answer of a shot that ended early: the item is put away, or the shot already fired is left unjudged. A game
+    that does not answer that either is let go (its connection is closed), so it is never left held."""
+    end = clock() + SHOOT_AWAY_S
+    for b in bridges:
+        b.max_wait = lambda: end - clock()
+    try:
+        if not released:
+            client.input(None, ["ZR", "B"], 4)   # put it away: no half-drawn item is left behind
+            client.step(4)
+            out["frames"] += 8
+        st = _st(client)
+    except (OSError, ValueError, pc.BridgeError) as e:
+        for b in bridges:
+            b.close()
+        out["no_answer"] = True
+        st = {}
+        why += "; then the game did not answer (%s: %s): the connection was closed, so the game is not held" % (
+            e.__class__.__name__, e)
+    if released:
+        return _out(out, "fired", why + ", after the shot (not judged)", st)
+    return _out(out, "not fired", why, st)
 
 
 def shoot(client, item, ident=None, name=None, at=None, assist=False, tilt_frames=0, draw_frames=DRAW_FRAMES,
@@ -409,25 +464,37 @@ def shoot(client, item, ident=None, name=None, at=None, assist=False, tilt_frame
     moved sideways onto the target's line when its flight already points within 4 degrees of it.
 
     It answers within about `budget_s` seconds of wall time, however slow the games are: past it the item is put away
-    (`not fired`), or after the let-go the shot is left unjudged (`fired`).
+    (`not fired`), or after the let-go the shot is left unjudged (`fired`). The same when a call is refused or gets no
+    reply; a game that does not answer at all is let go (`no_answer`). `why` is the `reason` again.
 
     `cue` (a call that says whether the moment has come) times the let-go: once aimed, ZR stays held and the view is
     kept on the target until `cue()` is true, then `delay_frames` more, then the shot. No cue in `cue_frames`: B puts
     the item away, `not fired`."""
     progress = {"out": None, "released": False}
+    timed, bridges = _Timed(client, budget_s, clock), _bridges(client)
+    for b in bridges:
+        b.max_wait = timed.left
     try:
-        return _shoot(_Timed(client, budget_s, clock), progress, item, ident, name, at, assist, tilt_frames,
-                      draw_frames, hold_frames, watch_frames, cue, cue_frames, delay_frames)
-    except _OutOfTime:
+        out = _shoot(timed, progress, item, ident, name, at, assist, tilt_frames,
+                     draw_frames, hold_frames, watch_frames, cue, cue_frames, delay_frames)
+    except (_OutOfTime, OSError, json.JSONDecodeError, pc.BridgeError) as e:
         out = progress["out"]
-        why = "%g s passed (budget_s) after %d frames" % (budget_s, out["frames"])
-        if progress["released"]:
-            return _out(out, "fired", why + ", after the shot (not judged)", _st(client))
-        client.input(None, ["ZR", "B"], 4)   # put it away: no half-drawn item is left behind
-        client.step(4)
-        out["frames"] += 8
-        return _out(out, "not fired", why + "; raise budget_s, or shoot again (the camera stays near the target)",
-                    _st(client))
+        if out is None:   # (nothing was begun: the error itself says it)
+            if isinstance(e, _OutOfTime):
+                raise TimeoutError("%g s passed (budget_s) before the first look" % budget_s) from e
+            raise
+        if isinstance(e, _OutOfTime) or clock() >= timed.end:
+            why = "%g s passed (budget_s) after %d frames" % (budget_s, out["frames"])
+            if not progress["released"]:
+                why += "; raise budget_s, or shoot again (the camera stays near the target)"
+        else:
+            why = "a call to the game failed after %d frames (%s: %s)" % (out["frames"], e.__class__.__name__, e)
+        out = _cut_short(client, out, progress["released"], why, bridges, clock)
+    finally:
+        for b in bridges:
+            b.max_wait = None
+    out["why"] = out["reason"]
+    return out
 
 
 def _shoot(client, progress, item, ident, name, at, assist, tilt_frames, draw_frames, hold_frames, watch_frames, cue,

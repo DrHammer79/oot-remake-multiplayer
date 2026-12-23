@@ -91,7 +91,8 @@ TOOLS = [
                                                       "since": {"type": "string", "enum": ["last_check", "boot"]},
                                                       "names": {"type": "array", "items": {"type": "string"}}}}},
     {"name": "quit_game", "description": "Close one game in the middle of the session (asked to quit, or `kill`: at "
-     "once, as a crash ends it). A planned exit: the session goes on (live.py quit).",
+     "once, as a crash ends it). A planned exit: the session goes on (live.py quit). An attached session's game (started "
+     "elsewhere, as on PC 2) closes too, asked over its control pipe; only `kill` and `relaunch` cannot reach it.",
      "inputSchema": {"type": "object", "required": ["player"],
                      "properties": {"player": {"type": "string", "enum": ["A", "B"]}, "kill": {"type": "boolean"}}}},
     {"name": "server", "description": "Stop the session's server, or start it again (the boot's exe, port and "
@@ -328,7 +329,8 @@ ACT_TOOLS = [
      "line). " + ACT_NOTE,
      "inputSchema": {"type": "object", "required": ["text"], "properties": {"text": {"type": "string"}}}},
     {"name": "menu", "description": "Co-op's menu, without pressing through it: `page` customize (the Customize "
-     "page), close, host (press Host on the port and password the session started with), leave, main, paste, or "
+     "page), close, host (press Host on the port and password the session started with), leave, main, paste, window (the "
+     "Squadala window, Longshot's own, with no key and no focus; close shuts it; a game built before this word refuses it), or "
      "`open PAGE` (show any page of the Multiplayer tab, nothing pressed, e.g. `open join`, `open set-hosting`). "
      "get_state's `coop_menu` "
      "member says which co-op page is open and `menu` its rows (a screenshot leaves the co-op pages out); neither "
@@ -425,7 +427,8 @@ MOVE_TOOLS = [
      "target is watched for `watch_frames`. `tilt_frames` (+ up, - down) tilts by hand after the aim. "
      "The target is `id` + `name` (from get_world) or a point `at` [x, y, z]. `result`: hit (its life fell, it died or "
      "left the list), changed (another field it shows changed), miss (the ammo went down, the target did not change), "
-     "fired (a point, or an item with no ammo count), not fired (with why: no ammo, a help box, not Link's item), "
+     "fired (a point, or an item with no ammo count), not fired (`why` always says it: no ammo, a help box, not Link's item, "
+     "no answer from the game), "
      "not aimed (the view could not be turned onto it; B puts the item away, no shot) or a stop. `aim` has the world "
      "yaw and pitch from Link to the target, the stick used, the turns and the last `error` on the screen. `assist` "
      "true adds the test `aim X Y Z` line: a shot whose flight is within 4 degrees and 0.5 m of the target is moved sideways onto "
@@ -433,7 +436,8 @@ MOVE_TOOLS = [
      "writes then, such as an anim name): the shot is drawn and aimed, held on the target until a new log line has "
      "that text, then `delay_frames` more, then let go (`cue`: seen, waited_frames). `log_player` A or B reads the other "
      "game's log. No such line in `cue_frames`: not fired. It answers within `budget_s` seconds (default 45), however "
-     "slow the games: past it the item is put away (`not fired`). " + ACT_NOTE
+     "slow the games: past it the item is put away (`not fired`), and a game that does not answer is let go, not held. "
+     "`item` fire_arrow, ice_arrow and light_arrow are the bow's magic arrows. " + ACT_NOTE
      + MOVE_NOTE,
      "inputSchema": {"type": "object", "required": ["item"], "properties": dict(
          ACTOR_ARGS, item={"type": "string", "enum": list(kit_move.ITEMS)},
@@ -622,8 +626,12 @@ PLAYER_TOOLS = [
                                     "tolerance": {"type": "number", "minimum": 0.05}, "max_frames": FRAMES}}},
     {"name": "press", "description": "Hold buttons (" + " ".join(pc.BUTTONS) + ") and optionally the stick "
      "(angle in degrees: 0 = away from the camera, 90 = right; strength 0..1) for N frames (default 2), then "
-     "pause. Returns the state after.",
+     "pause. Returns the state after. Or `key`, alone: a keyboard key (F1 to F12, A to Z, 0 to 9, Esc, Enter, Backspace, "
+     "Space, . - : _) given to co-op as the game's window gives it, with no window focus; `taken` says co-op used it. "
+     "Longshot's own keys (F2, F5, Esc for its window) do not come this way: `menu` window opens the Squadala window, "
+     "`menu` close shuts it.",
      "inputSchema": {"type": "object", "properties": {
+         "key": {"type": "string"},
          "buttons": {"type": "array", "items": {"type": "string", "enum": list(pc.BUTTONS)}},
          "stick_angle": {"type": "number"}, "stick_strength": {"type": "number", "minimum": 0, "maximum": 1},
          "frames": FRAMES}}},
@@ -725,7 +733,8 @@ PLAYER_TOOLS = [
      "through it), before-dodongo and before-barinade (child), "
      "before-phantom-ganon, before-volvagia, before-morpha, before-bongo-bongo, before-twinrova, before-ganondorf, "
      "before-ganon (adult): the dungeon's entrance, then Link before the boss door (walk through it: the game's own "
-     "door event or room asker makes the boss; Ganondorf and Ganon: the arrival point), the boss put back. "
+     "door event or room asker makes the boss; Ganondorf and Ganon: where the boss starts), the boss put back. "
+     "An error says why when Link is in another scene or does not stay at the place (no floor there). "
      "A preset sets its age first. A wrong name lists the right ones. Needs the verb gate.",
      "inputSchema": {"type": "object", "required": ["name"], "properties": {"name": {"type": "string"}}}},
     {"name": "save_point", "description": "Save a test point under a tag (letters, digits, - and _): the module's shared flags "
@@ -1124,7 +1133,8 @@ class Game:
         else:
             out = kit_move.jump(c, num("x"), num("z"), land_y=num("land_y"), tolerance=num("tolerance", 0.2, 5, 0.6),
                                 max_frames=frames)
-        out["look"], self.last_look = kit_look.look(c.state(), self.last_look)
+        if not out.get("no_answer"):   # (a game that just did not answer is not asked again: that would wait and hold it)
+            out["look"], self.last_look = kit_look.look(c.state(), self.last_look)
         return out
 
     def _swim(self, name, args):
@@ -1210,6 +1220,17 @@ class Game:
         if name == "walk_to":
             return pc.walk_to(c, float(args["x"]), float(args["z"]), float(args.get("tolerance", 0.5)),
                               int(args.get("max_frames", 600)))
+        if name == "press" and args.get("key") is not None:
+            if args.get("buttons") or args.get("stick_strength"):
+                raise ValueError("press: `key` alone, or `buttons` and the stick")
+            r = c.key(_word(args, "key"))
+            out = dict(c.step(int(args.get("frames", 2))), key=r.get("key"), taken=r.get("taken"))
+            if not r.get("taken") and r.get("longshot") == "close":
+                out["note"] = "Longshot closed its menu with it"
+            elif not r.get("taken"):
+                out["note"] = ("co-op does not use this key now, and Longshot's own keys do not come through the bridge: "
+                               "`menu` window opens the Squadala window, `menu` close shuts it")
+            return out
         if name == "press":
             buttons = [str(b).upper() for b in args.get("buttons") or []]
             bad = [b for b in buttons if b not in pc.BUTTONS]
@@ -1262,7 +1283,7 @@ class Game:
             return _to_title(c)
         if name == "preset":
             return {"preset": args["name"], "steps": kit_setup.apply(c, kit_setup.load_preset(args["name"]),
-                                                                      shared=args.get("_shared", True),
+                                                                      strict=True, shared=args.get("_shared", True),
                                                                       log_dir=self.log_dir, player=self.player)}
         if name == "save_point":
             return kit_setup.save_point(c, self.log_dir, self.player, args["tag"])

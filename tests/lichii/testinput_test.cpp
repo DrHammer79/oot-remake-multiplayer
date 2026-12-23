@@ -1122,6 +1122,11 @@ TEST_CASE("testinput: menu main opens the Multiplayer page and presses nothing (
     REQUIRE(requests.size() == 1);
     CHECK(requests[0].kind == Kind::menu);
     CHECK(requests[0].name == "main");
+    Runner w(Must("menu window\n"));   // (the Squadala window, with no key and no focus)
+    w.Advance(0.0, std::nullopt, log);
+    const auto opened = w.TakeRequests();
+    REQUIRE(opened.size() == 1);
+    CHECK(opened[0].name == "window");
 }
 
 TEST_CASE("testinput: menu open PAGE opens any page of the tab, nothing pressed (B #138)") {

@@ -170,6 +170,10 @@ class SessionTools(unittest.TestCase):
         kit_session.mark(self.d)
         self.assertEqual(kit_session.lines(self.d, "A")["A"]["count"], 0)
         self.assertEqual(kit_session.lines(self.d, "A", since="boss", max=1)["A"]["lines"], ["coop: half"])
+        cut = kit_session.lines(self.d, "A", match="boss|half", since="boss", max=1, first=True)["A"]
+        self.assertEqual((cut["count"], cut["lines"]), (2, ["coop: boss life 64"]))   # filtered first, then cut
+        self.assertIn("1 newer lines", cut["left_out"])
+        self.assertIn("2 older lines", kit_session.lines(self.d, "A", since="boss", max=1)["A"]["left_out"])
         with self.assertRaisesRegex(ValueError, "kept: boss"):
             kit_session.lines(self.d, since="bos")
 
@@ -394,6 +398,14 @@ class SessionTools(unittest.TestCase):
         self.assertEqual((r["ok"], r["boss"]["life"]), (True, {"A": 4, "B": 4}))
         r = self.arrive(lambda x: boss(4), boss="boss", look=lambda d: {"A": "field", "B": "no answer: gone"})
         self.assertEqual((r["ok"], r["step"]), (False, "look"))
+
+    def test_arrive_fails_when_the_presets_boss_does_not_come(self):
+        r = self.arrive(lambda x: None, preset="before-ganondorf")
+        self.assertEqual((r["ok"], r["step"], r["done"]), (False, "boss", ["preset"]))
+        self.assertIn("Enemy_DungeonBoss_Ganondorf", r["why"])
+        r = self.arrive(preset="before-morpha")   # (before the door: no boss yet, and that is said)
+        self.assertTrue(r["ok"])
+        self.assertIn("NOT checked", r["boss_check"])
 
     def test_wait_with_no_time_still_looks_twice(self):
         def status():

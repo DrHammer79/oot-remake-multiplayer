@@ -80,6 +80,7 @@ class Client:
         self.connects = 0
         self.next_id = 1
         self.last_frame = None
+        self.max_wait = None   # a call that says how many seconds a reply may still take (a tool with a time limit: shoot)
         self.held = False   # the game is held by this connection now (a `resume`, or a closed connection, lets it run)
 
     def close(self):
@@ -115,8 +116,12 @@ class Client:
                 return b""
             self._buf += data
 
+    def _limit(self, wait):
+        """`wait`, cut to what `max_wait` leaves."""
+        return wait if self.max_wait is None else min(wait, max(0.5, self.max_wait()))
+
     def _open(self):
-        self.sock = self._connect((self.host, self.port), self.timeout)
+        self.sock = self._connect((self.host, self.port), self._limit(self.timeout))
         self.rfile = self.sock.makefile("rb")
         self.connects += 1
 
@@ -143,7 +148,7 @@ class Client:
             reconnected = self.connects > 1
             if self.hold and cmd not in ("pause", "resume"):
                 try:
-                    held = self._send("pause", self.timeout, {})
+                    held = self._send("pause", self._limit(self.timeout), {})
                 except (OSError, ValueError):
                     self.close()
                     raise
@@ -152,7 +157,7 @@ class Client:
                     raise BridgeError(held)
                 self.held = True
         try:
-            reply = self._send(cmd, wait, args)
+            reply = self._send(cmd, self._limit(wait), args)
         except (OSError, ValueError):
             self.close()   # (the next request connects again and holds the game)
             raise

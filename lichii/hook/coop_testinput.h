@@ -460,8 +460,10 @@ bool SetEnumHash(Core::System& system, std::string_view name, std::uint32_t valu
 // CoopPauseMenu::PageWord in ctest too, tests/hookshot/pause_menu_test.cpp).
 // `menu WORD`: "customize" opens the Customize page, "close" closes the menu, "host" hosts through the Host page's Host
 // row, "paste" joins with the clipboard's code, "leave" leaves as the Leave row does, "main" opens the Multiplayer page
-// (row 170; the same as `menu open main`).
-inline constexpr std::array<std::string_view, 6> kMenuWords{"customize", "close", "host", "paste", "leave", "main"};
+// (row 170; the same as `menu open main`), "window" opens the Squadala window (Longshot's own window on co-op's tab), which
+// a key only opens with the game's window in front.
+inline constexpr std::array<std::string_view, 7> kMenuWords{"customize", "close", "host", "paste",
+                                                            "leave",     "main",  "window"};
 // `menu open PAGE` (B #138, port-g7): any page of the Multiplayer tab opened, nothing pressed, as the title's rows open
 // them (CoopPause::Open). The words are CoopPauseMenu::PageWord's, the same the bridge state's menu.coop.page shows.
 inline constexpr std::array<std::string_view, 29> kMenuPages{

@@ -3980,6 +3980,11 @@ bool TestMenu(const std::string& page) {
         OpenAsPlayer(CoopPauseMenu::Page::kMain);
         return true;
     }
+    if (page == "window") {   // (the Squadala window, as F1 asks for it; its key needs the game's window in front)
+        WantMultiplayerTab();
+        LOG_INFO(Core, "coop: test menu: the Squadala window asked for");
+        return true;
+    }
     // `menu open PAGE` (B #138, port-g7; CoopTestInput::kMenuPages): any page of the tab opened and nothing pressed, for
     // its shot, by the path the title's rows open a page (coop_title.cpp, kRowPages -> CoopPause::Open): Menu::Open, the
     // main page and then the page's own row decided, as a player's press of it (coop_pause_menu.cpp Menu::Open).

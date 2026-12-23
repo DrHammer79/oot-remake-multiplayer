@@ -17,6 +17,7 @@ import zlib
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import hookshot  # noqa: E402
 import kit_tools  # noqa: E402
+import kit_setup  # noqa: E402
 import live  # noqa: E402
 import playtest_client as pc  # noqa: E402
 
@@ -61,11 +62,12 @@ TOOLS = [
      "comes after. With `name`, a mark of its own (pass it as `since`). `both` and `arrive` move the unnamed one.",
      "inputSchema": {"type": "object", "properties": {"name": {"type": "string"}}}},
     {"name": "lines", "description": "The log lines since the mark, of both games or one: co-op lines only unless `raw`. "
-     "`match` keeps and `drop` leaves out (regular expressions). The newest `max` (default 40) come back, cut to 240 "
-     "characters; `count` is all of them. Moves nothing: ask again with another match.",
+     "`match` keeps and `drop` leaves out (regular expressions), before anything is cut. Of what is left the newest `max` "
+     "(default 40) come back, or with `first` the oldest, each cut to 240 characters; `count` is all of them, and "
+     "`left_out` says how many did not come back and at which end. Moves nothing: ask again with another match.",
      "inputSchema": {"type": "object", "properties": {
          "player": _WHO, "match": {"type": "string"}, "drop": {"type": "string"}, "since": _SINCE,
-         "max": {"type": "integer", "minimum": 1, "maximum": 400}, "raw": {"type": "boolean"}}}},
+         "max": {"type": "integer", "minimum": 1, "maximum": 400}, "first": {"type": "boolean"}, "raw": {"type": "boolean"}}}},
     {"name": "wait", "description": "Wait for something instead of sleeping: `log` (a regular expression, since the mark) "
      "-- without a mark, from this call on -- and/or `state` (conditions on %s, joined by ` and `, e.g. `%s`), in `player` A, B, both (default) or either. "
      "`hold_s`: the state must last that long; a held or frozen game never passes. `fail`: a log line that ends the wait at once as failed. The games run on. "
@@ -82,7 +84,9 @@ TOOLS = [
      "between the steps: `preset` (a test start), `life` (Link's quarter hearts), `place_a` and "
      "`place_b` (`place` is for one player: one point for two is refused), then `script` in both, then wait until every game sees `boss` (part of its actor name) and hit it down to `boss_life` "
      "in all of them (it waits until the boss can lose life; test hits: a set-up, never the proof of a kill; `real` false when its own hit reaction is not wanted), then "
-     "`shot`. Needs cheats on. A step that fails is named, and the rest is not run.",
+     "`shot`. Needs cheats on. A step that fails is named, and the rest is not run. A preset that starts its boss where it "
+     "puts Link (before-ganondorf, before-ganon) fails when no boss comes, also without `boss`; the others stand "
+     "before the boss door: walk through it in `script` and give `boss`, else `boss_check` says it was not looked at.",
      "inputSchema": {"type": "object", "properties": {
          "preset": {"type": "string"}, "life": {"type": "integer", "minimum": 1, "maximum": 80}, "place": _POINT,
          "place_a": _POINT, "place_b": _POINT, "script": {"type": "string"}, "boss": {"type": "string"},
@@ -226,7 +230,7 @@ def read_since(d, s, x, since=None, raw=False, end=None):
     return [re.sub(r"^\[hos [^\]]*\] ", "", ln) for ln in out]
 
 
-def lines(d, player=None, match=None, drop=None, since=None, max=40, raw=False):
+def lines(d, player=None, match=None, drop=None, since=None, max=40, raw=False, first=False):
     s = live.open_session(d)
     keep, leave = re.compile(match) if match else None, re.compile(drop) if drop else None
     out = {}
@@ -234,7 +238,10 @@ def lines(d, player=None, match=None, drop=None, since=None, max=40, raw=False):
         _log(s, x)
         hits = [ln for ln in read_since(d, s, x, since, raw)
                 if (not keep or keep.search(ln)) and not (leave and leave.search(ln))]
-        out[x] = {"count": len(hits), "lines": [ln[:WIDTH] for ln in hits[-max:]]}
+        out[x] = {"count": len(hits), "lines": [ln[:WIDTH] for ln in (hits[:max] if first else hits[-max:])]}
+        if len(hits) > max:
+            out[x]["left_out"] = "%d %s lines (narrow `match`, raise `max`, or %s)" % (
+                len(hits) - max, "newer" if first else "older", "leave `first` out" if first else "`first`: true")
     return out
 
 
@@ -287,8 +294,11 @@ def both(d, script=None, a=None, b=None, refuse=None):
     mark(d)
     done = at_once({x: (lambda x=x, t=t: live.do(_Args(session=d, player=x, script=t))) for x, t in scripts.items()})
     out = brief(d)
-    out["lines"] = {x: [ln[:WIDTH] for ln in read_since(d, s, x)[-12:]] for x in live.session_tags(s)
-                    if s["games"][x].get("log")}
+    new = {x: read_since(d, s, x) for x in live.session_tags(s) if s["games"][x].get("log")}
+    out["lines"] = {x: [ln[:WIDTH] for ln in v[-12:]] for x, v in new.items()}
+    cut = {x: len(v) - 12 for x, v in new.items() if len(v) > 12}
+    if cut:
+        out["lines_left_out"] = dict(cut, note="older lines: `lines` with `match` finds them")
     errors = ["%s: %s" % (x, r["error"]) for x, r in sorted(done.items()) if "error" in r]
     if errors:
         out.update(ok=False, error="; ".join(errors))
@@ -500,6 +510,11 @@ def arrive(d, player_call, preset=None, life=None, place=None, place_a=None, pla
     set_up = {x.lower(): "; ".join(t for t in ("setflag PlayerStatus.Life %d" % life if life else "", _place(p) if p else "")
                                    if t)
               for x, p in (("A", place_a or place), ("B", place_b or place)) if x in tags}
+    if preset and not boss:
+        boss, door = kit_setup.preset_boss(preset)
+        if door:
+            out["boss_check"] = ("NOT checked, no boss yet: the preset stands Link before the boss door. Walk through it "
+                                 "(`script`) and give `boss` (part of its actor name) to have it waited for")
     if boss_life and not boss:
         raise ValueError("boss_life needs `boss` (part of its actor name)")
     if not (preset or any(set_up.values()) or script or boss):

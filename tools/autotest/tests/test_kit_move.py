@@ -1,6 +1,7 @@
 """Tests for kit_move.py (shoot, climb, push, jump) against a small simulated game: no game, no bridge. Each test
 builds the world the move meets (a ladder, a block, a gap, a target) and checks the result and the reason.
 Run: python -I tools/autotest/tests/test_kit_move.py"""
+import json
 import math
 import os
 import sys
@@ -286,6 +287,61 @@ class Shoot(unittest.TestCase):
         self.assertEqual(r["aim"]["yaw"], 0.0)
         self.assertAlmostEqual(r["aim"]["pitch"], math.degrees(math.atan2(3, 8)), places=1)
         self.assertFalse(r["aim"]["pitch_read"])
+
+    def test_no_answer_says_why_and_lets_the_game_go(self):
+        # (a hung bridge: a real client on a socket that takes the calls and never answers a draw)
+        import socket
+        import threading
+        import playtest_client as pc
+        sim, srv = Sim(actors=[eye()]), socket.create_server(("127.0.0.1", 0))
+        self.addCleanup(srv.close)
+
+        def serve():
+            hung = False
+            while True:
+                try:
+                    con, _ = srv.accept()
+                except OSError:
+                    return
+                with con, con.makefile("rb") as lines:
+                    for line in lines:
+                        m = json.loads(line)
+                        hung = hung or (m["cmd"] == "input" and "ZR" in m.get("buttons", ()))
+                        if hung:
+                            continue
+                        r = {"state": sim.state, "dump": sim.state}.get(m["cmd"], dict)()
+                        if m["cmd"] == "act":
+                            r = sim.act(m["lines"]) or {}
+                        elif m["cmd"] == "step":
+                            r = sim.step(m["frames"]) or {}
+                        elif m["cmd"] == "input":
+                            r = sim.input(m.get("stick"), m["buttons"], m["frames"], m.get("rstick")) or {}
+                        con.sendall((json.dumps(dict(r, id=m["id"], ok=True)) + "\n").encode())
+        threading.Thread(target=serve, daemon=True).start()
+        c = pc.Client(srv.getsockname()[1])
+        old = km.SHOOT_LATE_S, km.SHOOT_AWAY_S
+        km.SHOOT_LATE_S, km.SHOOT_AWAY_S = 0.2, 0.5
+        self.addCleanup(lambda: (setattr(km, "SHOOT_LATE_S", old[0]), setattr(km, "SHOOT_AWAY_S", old[1])))
+        r = km.shoot(c, "slingshot", at=[0, 1, 5], budget_s=1)
+        self.assertEqual((r["result"], r["no_answer"], r["why"]), ("not fired", True, r["reason"]), r)
+        self.assertIn("1 s passed", r["why"])
+        self.assertIn("connection was closed", r["why"])
+        self.assertIsNone(c.sock)
+        self.assertIsNone(c.max_wait)
+
+    def test_a_refused_call_ends_the_shot_with_its_reason(self):
+        import playtest_client as pc
+        g = Sim(actors=[eye()])
+        sent = g.input
+
+        def refuse(stick=None, buttons=(), frames=1, rstick=None):
+            if list(buttons) == ["ZR"]:
+                raise pc.BridgeError({"error": "busy", "message": "a load"})
+            return sent(stick, buttons, frames, rstick)
+        g.input = refuse
+        r = km.shoot(g, "slingshot", ident=7, name="Obj_Eye")
+        self.assertEqual(r["result"], "not fired")
+        self.assertIn("busy: a load", r["why"])
 
     def test_a_cue_times_the_let_go(self):
         g = Sim(actors=[eye()])
@@ -958,6 +1014,20 @@ class Mcp(unittest.TestCase):
         self.assertEqual(out["result"], "landed")
         out = g._call("push", {"id": 7, "name": "Obj_Eye", "distance_m": 1})
         self.assertEqual(out["result"], "no prompt")   # (an eye is no block: nothing to grab)
+
+    def test_press_gives_a_key_without_buttons(self):
+        class C:
+            def key(self, name):
+                return {"key": name, "vk": 1, "taken": name == "F1", "longshot": "none"}
+
+            def step(self, frames):
+                return {"frame": 100 + frames}
+        g = self.game(C())
+        self.assertEqual(g._call("press", {"key": "F1"}), {"frame": 102, "key": "F1", "taken": True})
+        self.assertIn("`menu` window", g._call("press", {"key": "F5"})["note"])
+        with self.assertRaises(ValueError):
+            g._call("press", {"key": "F1", "buttons": ["A"]})
+        self.assertEqual(mcp_playtest.act_line("menu", {"page": "window"}), "menu window")
 
     def test_bad_arguments_are_refused(self):
         g = self.game(Sim(actors=[eye()]))

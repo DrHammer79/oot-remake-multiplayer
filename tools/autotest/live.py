@@ -776,7 +776,7 @@ def quit_attached(d, a, quit, wait, clock, sleep, gone=None):
             return {"error": "quit asked, but the game still answers after %d s: close it where it was started" % wait}
         sleep(0.5)
     plan(d, a.player, "quit")
-    return {"player": a.player, "how": "quit asked (attached session: close by `relaunch` is not possible)"}
+    return {"player": a.player, "how": "asked to quit, and it closed (attached session: start it again where it was started, not with `relaunch`)"}
 
 
 def pipe_gone(s, x):
