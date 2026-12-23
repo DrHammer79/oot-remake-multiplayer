@@ -828,6 +828,7 @@ bool Director::IntroToCome(std::uint8_t b, std::uint64_t now_us) const {
     const Fight& f = fights_[b];
     return !(playing_ && playing_->boss == b) &&
            ((f.join_at != 0 && f.join_kind == Kind::intro) || f.setting_at != 0 ||
+            (!f.held.empty() && !f.held_done && f.held_kind == Kind::intro) ||  // two started it: our own held ask
             (f.asked_at != 0 && now_us - f.asked_at <= kJoinUs));
 }
 
