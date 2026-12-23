@@ -89,8 +89,38 @@ void NoteSaveOff();
 // rejoin-host-273-2: the title's slot fixes (rows 239/240/241) written into the folder the game already mounted
 // (Longshot 3.1 plays a work copy made at the mount): RestageDue says the folder is to be mounted again, and the
 // title's step calls RestageSaveFolder when the game is not reading its save list (the list is then re-read).
+// (Also due with a newer save to take, below: ImportNewerSave first, then the folder is mounted again with it.)
 bool RestageDue();
 void RestageSaveFolder();
+// design-rehost-newer-save-0153, the host of its own session: a save of this game that was played on without it is kept on
+// this PC (save::KeptSave) and is newer than the save its load decided on. NewerSaveOffer: the first one waiting for the
+// player's answer, for the Multiplayer tab's row (id "" none). AnswerNewerSave: Take puts it, with the player's own values,
+// into a free slot of the player's own saves at the title's next idle step; the game's own load of that slot then decides
+// for the group. Keep: the row goes, the copy stays kept. Nothing answers by itself and no slot is written over.
+// Phase 3: a guest whose PC kept such a save offers it when it joins (SAVE_OFFER); the same row, and Take gets the file
+// first. SetGroupSaveOffer: coop-options.ini group_save_offer (on unless turned off), for host and guest.
+// Phase 4: Keep is remembered (group-saves/kept-older.txt), so that save is not asked about by itself again, in no later
+// session either; AskNewerSaveAgain brings those rows back (turned_down: there are some).
+void SetGroupSaveOffer(bool on);
+struct NewerSave {
+    std::string id;
+    std::string help;
+    std::string from;   // phase 3: the guest whose PC has it (of several the first: the chat line names all); "" on this PC
+    bool turned_down = false;   // phase 4: a newer save the player answered Keep for (AskNewerSaveAgain)
+};
+NewerSave NewerSaveOffer();
+void AnswerNewerSave(const std::string& id, bool take);
+void AskNewerSaveAgain();
+// The title's step, with the places the game's save list has per quest (its caption manager): the save taken is written.
+struct SaveListPlaces {
+    int normal = 0;
+    int master_quest = 0;
+};
+bool ImportDue();
+void ImportNewerSave(SaveListPlaces places);
+// After it the game's list was read again: the slot folders it shows a save for (slot_NN), only when awaited.
+bool SaveListAwaited();
+void NoteSaveList(const std::vector<std::string>& listed);
 // The Lobby tab's "Resync from host" (a guest; save::resync_check): taken at the next OnFrame, which asks the host
 // again; the chat says how it goes. CanResync: the row can be pressed (a live guest of the session, on a switchable
 // folder, not keeping its own race save); ResyncHeld: why not ("" it can), the line the press would say. RequestResync

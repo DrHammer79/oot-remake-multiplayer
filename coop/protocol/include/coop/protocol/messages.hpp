@@ -78,6 +78,8 @@ enum class MessageType : std::uint16_t {
   join_proof = 192,
   save_ask = 206,   // 206 to 215: the host's save sent to guests (docs/protocol.md, "Save transfer")
   save_part = 207,
+  save_offer = 208,         // (design-rehost-newer-save-0153: a guest's newer save, offered to the host)
+  save_offer_answer = 209,
   pvp_mode = 241,  // 241 to 250: player against player (docs/protocol.md, "PvP")
   pvp_hit = 242,
   pvp_hurt = 243,
@@ -196,7 +198,7 @@ using Message = std::variant<Hello, Welcome, Refused, PlayerJoined, PlayerLeft,
                              FlagDelta, FlagDeltaAck,
                              HvReady, HvPreflight, HvSetup, GrabState, EventRing, EnemySound,
                              PeerOffer, PeerLink, PeerEnd, SteamHere, SteamPath, MirrorBody,
-                             LobbyBans, LobbyBanEdit, MaliceState, RaiseAsk, KillOwed>;
+                             LobbyBans, LobbyBanEdit, MaliceState, RaiseAsk, SaveOffer, SaveOfferAnswer, KillOwed>;
 
 MessageType type_of(const Message& message);
 // A message type's name as docs/protocol.md writes it (PLAYER_POSE); "type N" for a number this build does not name.

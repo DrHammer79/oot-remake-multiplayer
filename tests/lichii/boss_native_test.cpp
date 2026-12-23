@@ -3857,6 +3857,66 @@ TEST_CASE("native boss: a feint and the plain swing after it are named by the sa
     CHECK(lines(late) == std::vector<std::string>{"variation put in: verb 112 'Feint' (seq 2)"});
 }
 
+TEST_CASE("native boss: plain starts in a row have one variation line, and every feint after them its own") {
+    constexpr std::uint64_t kPlug = 0x5000000;
+    std::vector<std::string> out;
+    const auto take = [&out](Table& t) {
+        for (const std::string& n : t.TakeNotes()) {
+            if (const auto at = n.find(": variation "); at != std::string::npos) out.push_back(n.substr(at + 2));
+        }
+    };
+    Table t;
+    t.SetOn(true, true);
+    t.Publish({Boss{kActor, kBsa, Role::owner, "Enemy_IronKnuckle_Black", 1}});
+    const auto plain = [&](std::int32_t verb) {
+        t.OnActionVerb(kBsa, GameRequest(verb, kNode), true, false);
+        take(t);
+    };
+    const auto feint = [&](std::int32_t verb, const char* name) {
+        t.OnActionVerb(kBsa, PlugRequest(verb, kNode, kPlug), true, false, name);
+        take(t);
+    };
+    feint(112, "Feint");                    // seq 1
+    for (int i = 0; i < 5; ++i) plain(112);  // seq 2-6
+    feint(112, "Feint2");                   // seq 7: a new name after repeats
+    plain(112);                             // seq 8: a new run
+    CHECK(out == std::vector<std::string>{"variation sent: verb 112 'Feint' (seq 1)",
+                                          "variation sent: verb 112 plain (seq 2)",
+                                          "variation sent: verb 112 'Feint2' (seq 7) after 4 more plain",
+                                          "variation sent: verb 112 plain (seq 8)"});
+    // Two moves asked in turns: each verb has its own run.
+    out.clear();
+    feint(113, "Low");                      // seq 9
+    for (int i = 0; i < 10; ++i) {
+        plain(112);
+        plain(113);
+    }
+    CHECK(out == std::vector<std::string>{"variation sent: verb 113 'Low' (seq 9)",
+                                          "variation sent: verb 113 plain (seq 11)"});
+    // Handed over and back: the first plain move after it has its line, though no feint came between.
+    out.clear();
+    t.Publish({Boss{kActor, kBsa, Role::copy, "Enemy_IronKnuckle_Black", 2}});
+    t.Publish({Boss{kActor, kBsa, Role::owner, "Enemy_IronKnuckle_Black", 1}});
+    take(t);
+    for (int i = 0; i < 5; ++i) plain(112);
+    CHECK(out.size() == 1);
+    CHECK(std::count_if(out.begin(), out.end(), [](const std::string& l) {
+              return l.starts_with("variation sent: verb 112 plain");
+          }) == 1);
+    // 30 minutes of plain asks every frame, a feint every 5 s: every feint has its line.
+    out.clear();
+    for (int i = 0; i < 30 * 60 * 30; ++i) {
+        if (i % 150 == 0) {
+            feint(112, "Feint");
+        } else {
+            plain(112);
+        }
+    }
+    CHECK(std::count_if(out.begin(), out.end(),
+                        [](const std::string& l) { return l.find("'Feint'") != std::string::npos; }) == 360);
+    CHECK(out.size() == 720);
+}
+
 TEST_CASE("native boss: the variation lines and their cap start again with each session") {
     constexpr std::uint64_t kPlug = 0x5000000;
     const auto run = [](Table& t, int asks) {
@@ -3873,7 +3933,7 @@ TEST_CASE("native boss: the variation lines and their cap start again with each 
         return n;
     };
     Table t;
-    CHECK(run(t, 300) == 240);  // the cap
+    CHECK(run(t, 2100) == 2000);  // the cap
     t.Reset();
     CHECK(run(t, 3) == 3);
     t.Reset();

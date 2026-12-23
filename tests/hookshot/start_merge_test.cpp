@@ -199,6 +199,21 @@ TEST_CASE("start merge: Original game on, no mods_recorded: an OOTRR 0.9.1 seed 
     CHECK_FALSE(junk);
 }
 
+TEST_CASE("start merge: Original game on, no mods_recorded: a waiting pack and a mod off by its name get no entry") {
+    Profile p("start-merge-kit-folders");
+    Put(p.profile / "mods" / "_coop-puppet.new" / "romfs" / "b.bin", "x");
+    Put(p.profile / "mods" / "_mine" / "romfs" / "a.bin", "x");
+    Put(p.profile / "mods" / "-mine2" / "romfs" / "a.bin", "x");
+    p.List("", false);
+    FakeIo io;
+    BootOriginal(p.profile, p.home, true, false, io);
+    CHECK_FALSE(p.On("local/grass"));
+    for (const auto& e : p.Read().entries) {
+        CHECK_MESSAGE(e.path.find("/_") == std::string::npos, e.path);
+        CHECK_MESSAGE(e.path.find("/-") == std::string::npos, e.path);
+    }
+}
+
 TEST_CASE("start merge: Original game on, no mods_recorded: a stale entry with the folder's path but another id does not name it") {
     // Longshot 4 matches entries by exact id (loader/mod.rs:1849): {someone/old, mods/grass} is not grass's switch, so
     // grass (local/grass, no entry, list not recorded) is ON in Longshot and Original game must add local/grass off.
