@@ -1816,12 +1816,13 @@ Error encode_body(const ObjectRemove& m, Writer& w) {
   if (static_cast<std::uint8_t>(m.reason) > static_cast<std::uint8_t>(RemoveReason::picked_up)) {
     return Error::bad_value;
   }
-  if (!all_finite(m.position)) return Error::bad_value;
+  if (!all_finite(m.position) || !valid_player_or_self(m.breaker)) return Error::bad_value;
   w.u8(m.player_number);
   write_object_id(m.id, w);
   w.u16(m.epoch);
   w.u8(static_cast<std::uint8_t>(m.reason));
   for (float f : m.position) w.f32(f);
+  if (m.breaker != 0) w.u8(m.breaker);
   return Error::none;
 }
 
@@ -3202,7 +3203,12 @@ Error decode_body(Reader& r, ObjectRemove& m) {
   COOP_READ(r.u8(reason));
   if (reason > static_cast<std::uint8_t>(RemoveReason::picked_up)) return Error::bad_value;
   m.reason = static_cast<RemoveReason>(reason);
-  return read_floats(r, m.position);
+  COOP_TRY(read_floats(r, m.position));
+  if (r.left() != 0) {
+    COOP_READ(r.u8(m.breaker));
+    if (m.breaker == 0 || !valid_player_or_self(m.breaker)) return Error::bad_value;  // (0 is never written)
+  }
+  return Error::none;
 }
 
 Error decode_body(Reader& r, Damage& m) {

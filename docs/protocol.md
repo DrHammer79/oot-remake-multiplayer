@@ -820,7 +820,7 @@ The rupees, hearts and ammo that an enemy, a pot, grass or a rock leaves ([objec
 | 37 | `DROP_TAKE` | 2 | both | `u8` player field, object id (kind made, or since version 10 kind placed: a bush's or grass tuft's fixed loot by its placement hash), `u8` reason (0 picked up, 1 blinked out; others refused) |
 | 38 | `DROP_ASK` | 2 | both | `u8` player field, scene (string, 1 to 64): the sender came into this scene and asks for its drops |
 
-Type 39 is kept for drops and not used. A `DROP_SPAWN` told again may come from any game that still shows the drop, so the maker in its id need not be the sender.
+Type 39 is kept for drops and not used. A `DROP_SPAWN` told again may come from any game that still shows the drop, so the maker in its id need not be the sender. A sourced one told again counts as its maker's for the one-game-per-source rule, whoever tells it (fix-drops-own-number-rejoin-0153): it reaches a player who came in after the roller left, and the roller itself when it comes back.
 
 ### Gimmick events (`DUNGEON_EVENT`)
 
@@ -978,13 +978,13 @@ Types 490 to 499 (modloader-b; 490 to 492 used). Both on the session channel, fr
 
     | Key | Writer | Bytes | Layout | Sent |
     |---|---|---|---|---|
-    | `shrine` | the run's owner | 8 to 38 | head, levels u8[5], n u8 (0 to 3), n x {serial u8, kind u8, inside u8, charge u8, x y z i16 in decimetres} | on change, at most 1 a second |
+    | `shrine` | the run's owner | 8 to 38 | head, levels u8[5], n u8 (0 to 3), n x {serial u8, kind u8, inside u8, charge u8 (255 full), x y z i16 in decimetres}; the levels' order and a shrine's kind: 0 Power, 1 Guard, 2 Haste, 3 kept free, 4 Vigor (`lichii/hook/coop_rogue_shrine.h`) | on change, at most 1 a second |
     | `chest` | the run's owner | 23 | head, kind u8, number u16, wave u16, state u8, opener u8, opener's seat u8, spare u8, x y z f32 | on change |
     | `pots` | the run's owner | 22 | head, set's wave u16, made u8, broken u16, powers left u8, event serial u8, 3 x {serial u8, pot u8, by u8, content u8}, spare u8 | on change |
     | `tally` | the run's owner | 64 | head, run id u32, elites u16, champions u16, boss waves beaten u16, kills by kind u16[18] (the waves' kind index), spare u16[8] (`lichii/hook/coop_rogue_feats.h` Tally) | at most 1 per 2 s in the waves |
-    | `ask` | each player | 6 | version u8, chest number u16, seat u8, row u8, level u8 | on change |
+    | `ask` | each player | 9 | version u8, chest number u16, seat u8, row u8, level u8, a big chest's second row u8, its level u8, opening u8 (1 while its opening plays) | on change |
 
-    The head is u8 version (1) and u8 run tag (`run_id % 65535 + 1`, its low byte, 0 made 1); a reader drops a value whose tag is not its run's. Fields are only ever added at the end: a reader takes any version from 1 that is at least as long as the fields it knows and ignores the rest; version 0 or a shorter value is no value; a layout that must change gets a new key. No key means the feature is off in that run; length 0 clears it, and the owner clears its keys when its run is over. Readers take the owner's keys only from the player whose `trial_run` they follow; at a host change the new owner sets them under its own number in the step that sets `trial_run`, and until they come (3 s at most) the old owner's last values stand. While a version 1 game is in the run, the owner sends no `shrine`, `chest` or `pots`. `tally` is written from 0.15.2; the other keys come each with its own feature.
+    The head is u8 version (1) and u8 run tag (`run_id % 65535 + 1`, its low byte, 0 made 1); a reader drops a value whose tag is not its run's. Fields are only ever added at the end: a reader takes any version from 1 that is at least as long as the fields it knows and ignores the rest; version 0 or a shorter value is no value; a layout that must change gets a new key. No key means the feature is off in that run; length 0 clears it, and the owner clears its keys when its run is over. Readers take the owner's keys only from the player whose `trial_run` they follow; at a host change the new owner sets them under its own number in the step that sets `trial_run`, and until they come (3 s at most) the old owner's last values stand. While a version 1 game is in the run, the owner sends no `shrine`, `chest` or `pots`. `tally`, `chest` and `ask` are written from 0.15.2, `chest` and `ask` by the spoils chests (`lichii/hook/coop_rogue_chest.h`); the other keys come each with its own feature.
 
 A build without protocol 11 does not know 490 and 491; all players need the same release.
 
