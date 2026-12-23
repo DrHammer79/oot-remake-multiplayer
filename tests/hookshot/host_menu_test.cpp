@@ -263,6 +263,13 @@ TEST_CASE("host menu: Host makes a password, runs the server and points this gam
     CHECK(nat::is_made_password(s.password));  // a new random one: nobody types it
     CHECK(s.no_invite == 1);    // (owner8: no invite round asked, so none is coming: the menu's code row is not shown)
     CHECK(s.invite_done == 0);  // (and no "No code could be made" either: nothing was tried)
+    {   // (a new join password too short: refused, with the reason for the note and the log, and not the password in it)
+        std::string why;
+        CHECK(menu.SetPassword("abc", &why) == 0);
+        CHECK(why == "the join password is shorter than 6 characters");
+        CHECK(std::string(status_of(menu).message) == why);
+        CHECK(std::string(status_of(menu).password) == s.password);   // (the old one stays)
+    }
     const Target t = *game.target();
     CHECK(t.server == "127.0.0.1");
     CHECK(t.port == s.port);
