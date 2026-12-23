@@ -389,6 +389,8 @@ Everyone plays from the host's save: when you join, the host's game sends the sa
 2. **"Success, load any save."** It is in: press Continue (or pick any save in Load). At the title every save there is the host's.
 3. During play (you joined while playing, or the host loaded another save) it says **"Success, load any save for changes to occur."**: load a save (Load in the menu) to stand where the host's save starts.
 
+**Joining from the pause menu while you play your own file.** Your game is saved first, into your own slots: press Join, then close the menu. The chat says `Saving your game, then joining. Close the menu.` Once the save is made your game joins, goes to the title screen by itself and loads the host's save. (In race mode you stay in your own file.) If your game saved a moment ago, the next save takes some seconds of play: the chat says how long, keep the menu closed. **Cancel join** (first row of Join a game) stops the wait, and nothing has changed. If your game cannot be saved, nothing is joined: the chat and the page say why, and **Join without saving** joins anyway, without what you did since your last save. A join on the title screen, an auto-rejoin after a drop, and a join from a friend's save save nothing first.
+
 If you load a save before Success, the chat says so: the host's save still comes in while you play, and when you go back to the title screen the chat says Success and you load it from there. A save that comes late is still kept and announced. If the host's game ends before the save came, the title says so and Continue plays your own save. The title's bottom-left line says the same while it waits.
 
 ### Solo or multiplayer saves
@@ -512,7 +514,7 @@ With more players the enemies get harder: more life, harder hits, and more of th
 
 Contributed by Navi (outside pull request 236). Beating Ganon unlocks the next New Game+ level (up to 9) and keeps the most hearts you had then; pick a level in the Multiplayer tab, **Settings, New Game+** (kept in `coop-ngplus.ini` beside `coop.ini`).
 
-- **Tougher enemies.** Each level multiplies the difficulty in force: enemy and boss life by 1 + 0.5 x level, the damage they deal by 1 + 0.25 x level; the number of enemies stays. In a session the host's level counts for everyone (a guest's own level is not used), on the game's own Host and on a `coop_server` whose first player hosts (0.15.3 or newer). On a server with no host (the official public game) no level counts: your game says so in the chat and on the Settings row. Your kept hearts still go into your new file. Alone, your own level counts.
+- **Tougher enemies.** Each level multiplies the difficulty in force: enemy and boss life by 1 + 0.5 x level, the damage they deal by 1 + 0.25 x level; the number of enemies stays. In a session the host's level counts for everyone (a guest's own level is not used), on the game's own Host and on a `coop_server` whose first player hosts (0.15.2 or newer). On a server with no host (the official public game) no level counts: your game says so in the chat and on the Settings row. Your kept hearts still go into your new file. Alone, your own level counts.
 - **Your hearts, on a new file only.** With a level on, a new file (one that starts with the game's opening) gets your kept hearts, through the game's own maximum-life value (`PlayerStatus.MaxLife`, its own setter), never lowered. A save you load gets nothing, however it is loaded (the title, the System menu's Load, Game Over's Try Again, the host's save: any save load the game starts ends the new file), and on the emulator, where those loads are not seen, no hearts are given. Only the host's game (or a game alone) gives them: a guest plays the host's save, so a guest's level never raises it. In a session the hearts reach the guests as the host's save does. They go in at the first load between scenes after the opening (for example leaving Link's house), the same way alone and hosting: while Link is in the scene his own heart counter writes its maximum back into that value, so the game makes him with it on the next load, as it does for a save you load (the log says `our Link was made with MaxLife N: the kept hearts hold`, or that it tries again at the next load). With New Game+ off nothing is read.
 - For tests only: `OOT_COOP_TEST=1` with `OOT_COOP_TEST_NGPLUS_BEAT=1` counts Ganon beaten once Link is in a save. Without `OOT_COOP_TEST=1` it does nothing.
 
@@ -662,6 +664,16 @@ After a refusal the game says `Turned away: <reason>` (on the title screen: `You
 | `Turned away: the host took you out of the game` or `... banned you ...` | See the kick and ban rows above. |
 | High ping (over about 150 ms), others jump around | Distance or a slow line. With a VPN, try port forwarding instead. |
 | Others show as a fairy, or only as a name, not as Link | Their Link models are not in this game: close it and start it again with `Start Squadala`. If the chat says a mod is in the way, turn that mod off. |
+
+### Joining while you play your own file
+
+| What you see | What to do |
+|---|---|
+| `Saving your game, then joining. Close the menu.` | Close the menu and play on: your game saves, then joins. See [Playing from the host's save](#playing-from-the-hosts-save). |
+| `The game's autosave is off, so your game was not saved. Save in System, then Join again.` | Save by hand in the pause menu's System page, then choose **Join without saving**: your hand-made save has it all. Or turn the game's autosave on and join again. |
+| `Your game could not save just now. Stand still on the ground as Link, then Join again.` | The game does not save in the air, in a talk or in a cutscene. Stand still and join again. |
+| `Your game could not save. Leave your enemy form, then Join again.` | Be Link again, then join again. |
+| `The menu stayed open, so your game could not save. Join again and close the menu.` | Join again and close the menu right after. |
 
 ### After the session
 

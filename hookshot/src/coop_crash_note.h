@@ -9,10 +9,12 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <string>
 
 #include "coop_boss_native.h"
 #include "coop_call_note.h"   // fix-crash-own-call-note-0144: the game call in flight (RunCalls)
 #include "coop_host_sym.h"
+#include "coop_step_memory_log.h"  // fix-crash-havok-oom-0152: the physics worlds' block memory, last read
 
 namespace CoopCrashNote {
 
@@ -41,7 +43,14 @@ inline void Frame(bool on) {
         return;
     }
     if (frame % kFrames != 0) return;
-    note.SetRest(CoopBossNative::TheTable().CrashNote(kCap - CoopCallNote::kLineCap));
+    // fix-crash-havok-oom-0152: first the physics block memory's last line (a minute old at most outside a scene load;
+    // "" before the first read), then the boss table in what room is left.
+    std::string rest = CoopStepMemoryLog::TheLast().NoteLine();
+    const std::size_t room = kCap - CoopCallNote::kLineCap;
+    if (rest.size() < room) {
+        rest += CoopBossNative::TheTable().CrashNote(room - rest.size());
+    }
+    note.SetRest(rest);
 }
 
 } // namespace CoopCrashNote

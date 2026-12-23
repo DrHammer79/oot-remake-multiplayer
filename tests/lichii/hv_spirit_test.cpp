@@ -214,11 +214,46 @@ TEST_CASE("hv spirit: the button cycles the Heroes, with the host's wait") {
     const sp::Output early = press(2000);
     CHECK(early.hop_to == 0);
     CHECK(early.wait_ms == 2000);
+    CHECK(early.refused == sp::HopRefused::wait);
+    CHECK(sp::HopLine(early) == "Hop: wait 2 s");
+    CHECK(sp::HopLine(press(2500)) == "Hop: wait 2 s");  // 1.5 s left, rounded up
     CHECK(press(4000).hop_to == 4);
     auto zero = At(4100, heroes);
     zero.button = true;
     zero.hop_wait_ms = 0;  // the host set no wait
-    CHECK(s.Step(zero).hop_to == 2);
+    const sp::Output hop = s.Step(zero);
+    CHECK(hop.hop_to == 2);
+    CHECK(sp::HopLine(hop).empty());
+}
+
+// fix-hv-spirit-hop-silent-0152: a refused press said nothing.
+TEST_CASE("hv spirit: a press with no Hero to go to says so") {
+    std::vector<CoopDbno::Teammate> none;
+    std::vector<CoopDbno::Teammate> downed{Hero(2, 30.0f)};
+    downed[0].state = CoopDbno::State::downed;
+    for (const auto* heroes : {&none, &downed}) {
+        sp::Spirit s;
+        CHECK(s.Step(At(0, *heroes)).refused == sp::HopRefused::none);  // the automatic move owed is not a press
+        auto in = At(1000, *heroes);
+        in.button = true;
+        const sp::Output out = s.Step(in);
+        CHECK(out.hop_to == 0);
+        CHECK(out.refused == sp::HopRefused::no_hero);
+        CHECK(sp::HopLine(out) == "Hop: no Hero to go to right now");
+        in.now_ms = 1016;  // held on: one press, one line
+        CHECK(s.Step(in).refused == sp::HopRefused::none);
+        s.Step(At(1100, *heroes));
+        in.now_ms = 1200;
+        in.free = false;  // a trip under way
+        CHECK(s.Step(in).refused == sp::HopRefused::none);
+    }
+    // The press that leaves an enemy is the possession's: no hop line, during its own wait neither.
+    sp::Spirit f;
+    auto in = At(1000, none);
+    in.formed = true;
+    in.button = true;
+    in.hit_at_ms = 1000;
+    CHECK(f.Step(in).refused == sp::HopRefused::none);
 }
 
 TEST_CASE("hv spirit: one press leaves an enemy, held on it hops to the nearest Hero") {
