@@ -76,6 +76,7 @@ tool has no row here: add the row with the tool.
 | press buttons, type, play a song | `press`, `type_text`, `play_song` |
 | talk, open a chest or door, use an A prompt | `talk`, `open`, `interact` |
 | fight | `fight`, `attack`, `shoot` |
+| send a boss's light balls back with the sword | `return_balls` |
 | use an item | `assign`, `use_item` |
 | hold the shield up at an enemy | `guard` |
 | go back to the title screen | `to_title` |

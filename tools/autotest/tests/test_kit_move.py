@@ -546,6 +546,78 @@ class Shoot(unittest.TestCase):
         self.assertIn(([180, 1.0], ["ZR"], 6), calls)
 
 
+class BallSim(Sim):
+    """The held game with one rally ball: it flies at Link 0.5 m a frame; a sword press (Y) with the ball within
+    `sword_m` turns it back; one that reaches him takes 2 life."""
+
+    def __init__(self, sword_m=4.0, aim_x=0.0, returns=1, **kw):
+        super().__init__(**kw)
+        self.sword_m, self.aim_x, self.presses = sword_m, aim_x, 0
+        self.ball = None
+        self.balls_left = returns
+        self.actors = [{"id": 1, "name": "Enemy_Boss", "kind": "enemy", "pos": [0.0, 1.0, 20.0], "life": 10, "alive": True}]
+
+    def input(self, stick=None, buttons=(), frames=1, rstick=None):
+        if "Y" in buttons:
+            self.presses += 1
+            b = self.ball
+            if b and math.dist(b["pos"], (self.pos[0], 1.0, self.pos[2])) <= self.sword_m:
+                b["vel"] = [-v for v in b["vel"]]
+        return super().input(stick, buttons, frames, rstick)
+
+    def _frames(self, n):
+        for _ in range(n):
+            self.frame += 1
+            b = self.ball
+            if b is None:
+                if self.balls_left and self.frame % 10 == 0:
+                    self.balls_left -= 1
+                    self.ball = {"pos": [self.aim_x, 1.0, 18.0], "vel": [0.0, 0.0, -0.5]}
+                continue
+            b["pos"] = [p + v for p, v in zip(b["pos"], b["vel"])]
+            at_link = math.dist(b["pos"], (self.pos[0], 1.0, self.pos[2])) <= 0.5
+            if at_link:
+                self.life -= 2
+            if at_link or not -10 < b["pos"][2] < 19:
+                self.ball = None
+
+    def world(self):
+        actors = [dict(a, pos=list(a["pos"])) for a in self.actors]
+        if self.ball:
+            actors.append({"id": 2, "name": "DungeonBossGanondrof_Bullet_LightBall", "kind": "other",
+                           "pos": list(self.ball["pos"])})
+        return {"frame": self.frame, "world": {"frame": self.frame, "actors": actors}}
+
+
+class ReturnBalls(unittest.TestCase):
+    def test_when_a_ball_is_in_reach(self):
+        link = (0.0, 0.0, 0.0)
+        # straight at his chest from 12 m at 0.5 m a frame: 2.5 m reach after 19 frames
+        self.assertAlmostEqual(km.ball_eta((0.0, 1.0, 12.0), (0.0, 0.0, -0.5), link, reach_m=2.5), 19.0)
+        self.assertEqual(km.ball_eta((0.0, 1.0, 2.0), (0.0, 0.0, -0.5), link), 0.0)
+        self.assertIsNone(km.ball_eta((0.0, 1.0, 12.0), (0.0, 0.0, 0.5), link))    # going away
+        self.assertIsNone(km.ball_eta((4.0, 1.0, 12.0), (0.0, 0.0, -0.5), link))   # another player's: passes 4 m off
+        self.assertIsNone(km.ball_eta((0.0, 1.0, 12.0), (0.0, 0.0, 0.0), link))    # standing
+
+    def test_returns_the_next_balls_with_the_button(self):
+        g = BallSim(returns=2)
+        r = km.return_balls(g, 1, "Enemy_Boss", count=2, lead_frames=2)
+        self.assertEqual((r["result"], r["returned"], r["missed"], r["hit"]), ("done", 2, 0, 0), r)
+        self.assertEqual(g.presses, 2)
+        self.assertEqual(g.wrote_yaw, 0)
+        self.assertLessEqual(r["balls"][0]["swing_distance_m"], 4.0, r)
+
+    def test_a_swing_too_early_counts_as_hit(self):
+        g = BallSim(sword_m=1.0)
+        r = km.return_balls(g, 1, "Enemy_Boss", lead_frames=8)
+        self.assertEqual((r["result"], r["hit"], r["returned"]), ("done", 1, 0), r)
+
+    def test_another_players_ball_is_left_and_the_time_ends_it(self):
+        g = BallSim(aim_x=8.0)
+        r = km.return_balls(g, 1, "Enemy_Boss", max_frames=80)
+        self.assertEqual((r["result"], r["balls"], g.presses), ("time", [], 0), r)
+
+
 class Climb(unittest.TestCase):
     def test_turns_to_the_wall_with_the_stick_and_writes_no_yaw(self):
         g = Sim(ladder=(0.0, 0.0, 0.0, 6.0))

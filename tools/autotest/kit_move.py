@@ -26,7 +26,7 @@ import time
 import playtest_client as pc
 import playtest_helpers as ph
 
-VERBS = ("shoot", "climb", "push", "jump")
+VERBS = ("shoot", "climb", "push", "jump", "return_balls")
 MAX_FRAMES = 600
 CHUNK = 8                 # frames per push of the stick between looks
 STUCK_LOOKS = 4           # this many looks in a row without progress: stuck
@@ -586,6 +586,193 @@ def _shoot(client, progress, item, ident, name, at, assist, tilt_frames, draw_fr
                     "the item has no ammo count; the target did not change", st)
     return _out(out, "miss", "the ammo went down (%s -> %s); the target did not change in %d frames" %
                 (ammo_before, ammo_after, seen), st)
+
+
+# --- return_balls -----------------------------------------------------------------------------------------------------
+
+BALLS = ("_Bullet_LightBall", "_Bullet_ChargeLightBall")   # the boss balls a sword sends back (IsRallyBall)
+BALL_AIM_M = 1.5          # a ball whose line passes this close to Link's chest is aimed at him
+BALL_REACH_M = 2.5        # the sword meets a ball this far from his chest
+BALL_LEAD = 6             # the sword button goes down this many frames before the ball is in reach
+BALL_WATCH = 45           # frames after a swing for the ball to turn back, hit or go by
+BALL_GONE = 6             # looks without the swung ball (and none coming back) before it counts as gone
+BALL_BUDGET_S = 45.0      # as shoot: the answer comes before a tool client gives up
+CHEST_M = 1.0             # Link's chest over his place (which is at his feet)
+
+
+def ball_eta(pos, vel, link, reach_m=BALL_REACH_M, aim_m=BALL_AIM_M):
+    """Frames until a ball at `pos`, moving `vel` (metres a frame), is within `reach_m` of the chest of Link at `link`;
+    0 when it is already. None: it is not coming at him (standing, moving away, or its line passes more than `aim_m`
+    from him: another player's ball)."""
+    d = (link[0] - pos[0], link[1] + CHEST_M - pos[1], link[2] - pos[2])
+    speed = math.sqrt(sum(v * v for v in vel))
+    if speed < 1e-4:
+        return None
+    along = sum(a * v for a, v in zip(d, vel)) / speed        # metres to the point of its line nearest him
+    if along <= 0:
+        return None
+    far2 = sum(a * a for a in d)
+    off = math.sqrt(max(0.0, far2 - along * along))           # how far its line passes him
+    if off > aim_m:
+        return None
+    if far2 <= reach_m * reach_m:
+        return 0.0
+    return max(0.0, (along - math.sqrt(max(0.0, reach_m * reach_m - off * off))) / speed)
+
+
+def _toward(pos, vel, link):
+    """Whether something at `pos` moving `vel` is getting nearer Link's chest."""
+    return (link[0] - pos[0]) * vel[0] + (link[1] + CHEST_M - pos[1]) * vel[1] + (link[2] - pos[2]) * vel[2] > 0
+
+
+class _Balls:
+    """The rally balls of the world list, each with its speed from the last two walks that moved on."""
+
+    def __init__(self, client):
+        self.client, self.seen, self.frame, self.stop = client, {}, None, None
+
+    def look(self):
+        r = self.client.world()
+        w = r.get("world") or {}
+        self.stop = ph._no_list(w)
+        if self.stop:
+            return
+        self.frame, walk = r.get("frame"), w.get("frame")
+        seen = {}
+        for a in w.get("actors") or []:
+            p = a.get("pos")
+            if not str(a.get("name") or "").endswith(BALLS) or not isinstance(p, (list, tuple)) or len(p) < 3:
+                continue
+            old = self.seen.get(a.get("id"))
+            if old is None:
+                seen[a.get("id")] = {"name": a["name"], "pos": list(p), "walk": walk, "from": None, "vel": None}
+            elif walk is not None and old["walk"] is not None and walk > old["walk"]:
+                vel = [(p[i] - old["pos"][i]) / (walk - old["walk"]) for i in range(3)]
+                seen[a.get("id")] = {"name": a["name"], "pos": list(p), "walk": walk, "from": old["walk"], "vel": vel}
+            else:
+                seen[a.get("id")] = old
+        self.seen = seen
+
+    def now(self, b):
+        """Where the ball is at the game's frame now (the walk that read it can be a few frames old)."""
+        late = self.frame - b["walk"] if self.frame is not None and b["walk"] is not None else 0
+        return [b["pos"][i] + b["vel"][i] * max(0, late) for i in range(3)]
+
+    def next(self, link, reach_m):
+        """(frames until in reach, id, ball) of the ball coming at Link that is there first, or None."""
+        best = None
+        for i, b in self.seen.items():
+            if b["vel"] is None:
+                continue
+            eta = ball_eta(self.now(b), b["vel"], link, reach_m)
+            if eta is not None and (best is None or eta < best[0]):
+                best = (eta, i, b)
+        return best
+
+
+def _after_swing(client, out, balls, ident, vel_in, watch):
+    """What became of the swung ball: (returned | missed | hit, why). A stop reason: (None, why)."""
+    life0 = _life(_st(client))
+    swung_at, gone = balls.frame, 0
+    for _ in range(BALL_WATCH):
+        client.step(1)
+        out["frames"] += 1
+        st = _st(client)
+        life, link = _life(st), _pos(st)
+        if life0 is not None and life is not None and life < life0:
+            return "hit", "life %s -> %s" % (life0, life)
+        stop = watch.stop(st)
+        if stop:
+            return None, stop
+        balls.look()
+        if balls.stop or link is None:
+            return None, balls.stop or pc.no_position_reason(st)
+        for i, b in balls.seen.items():
+            v = b["vel"]
+            if v is None or b["from"] is None or b["from"] < swung_at or math.dist(b["pos"], link) > 12:
+                continue   # (a speed read partly from before the swing says nothing about it)
+            away = not _toward(b["pos"], v, link)
+            back = sum(x * y for x, y in zip(v, vel_in)) < 0
+            if away and back:
+                return "returned", "it turned back"
+            if away and i == ident:
+                return "missed", "it went by"
+        gone = 0 if ident in balls.seen else gone + 1
+        if gone >= BALL_GONE:
+            return "missed", "it left the list before a turn was seen"
+    return "missed", "no turn seen in %d frames" % BALL_WATCH
+
+
+def return_balls(client, ident, name=None, count=1, max_frames=900, lead_frames=BALL_LEAD, reach_m=BALL_REACH_M,
+                 budget_s=BALL_BUDGET_S, clock=time.monotonic):
+    """Send a boss's balls back the way a player does: turn to the boss (`ident`, `name`) with the stick, wait for a
+    ball coming at OUR Link, and press the sword (Y) `lead_frames` before it is `reach_m` from his chest; then watch
+    what becomes of it. Until `count` balls, `max_frames` frames or `budget_s` seconds. Only the stick and the button:
+    nothing is written and no hit is forced. `balls`: one entry a ball, `result` returned (it turned back), hit (Link
+    lost life) or missed (it went by, left the list or never turned), with the swing's distance and frames to reach."""
+    st = _st(client)
+    out = _base(st)
+    out.update(balls=[], returned=0, missed=0, hit=0)
+
+    def done(result, why):
+        return _out(out, result, why, _st(client))
+
+    def count_as(result, why, **more):
+        out["balls"].append(dict(more, result=result, why=why, frame=out["frames"]))
+        out[result] += 1
+
+    client = _Timed(client, budget_s, clock)
+    if _pos(st) is None:
+        return _out(out, "stopped", pc.no_position_reason(st), st)
+    watch = _Watch(st, hurt_ok=True)
+    balls = _Balls(client)
+    faced, coming = False, None
+    life = _life(st)
+    try:
+        while len(out["balls"]) < count:
+            if out["frames"] >= max_frames:
+                return done("time", "max_frames (%d) passed" % max_frames)
+            balls.look()
+            st = _st(client)
+            stop = balls.stop or watch.stop(st)
+            if stop:
+                return done("stopped", stop)
+            link = _pos(st)
+            if link is None:
+                return done("stopped", pc.no_position_reason(st))
+            now_life = _life(st)
+            if coming is not None and life is not None and now_life is not None and now_life < life:
+                count_as("hit", "life %s -> %s before the swing" % (life, now_life), ball=coming)
+                faced, coming, life = False, None, now_life
+                continue
+            life = now_life
+            found = balls.next(link, reach_m)
+            coming = found[2]["name"] if found else None
+            if not faced and (found is None or found[0] > 4 * lead_frames):   # (no turning with a ball at hand)
+                f = ph.face(client, ident, name)
+                out["frames"] += (f.get("turn") or {}).get("frames", 0)
+                if not f["faced"]:
+                    return done("stopped", "facing the boss: " + f["reason"])
+                faced = True
+                continue
+            if found is not None and found[0] <= lead_frames:
+                eta, i, b = found
+                swing = {"ball": b["name"], "eta_frames": round(eta, 1),
+                         "swing_distance_m": round(math.dist(balls.now(b), (link[0], link[1] + CHEST_M, link[2])), 2)}
+                client.input(None, ["Y"], 2)
+                out["frames"] += 2
+                result, why = _after_swing(client, out, balls, i, b["vel"], watch)
+                if result is None:
+                    return done("stopped", why + " after a swing (that ball is not judged)")
+                count_as(result, why, **swing)
+                faced, coming, life = False, None, _life(_st(client))
+                continue
+            n = 1 if balls.seen else 3
+            client.step(n)
+            out["frames"] += n
+    except _OutOfTime:
+        return done("time", "%g s passed (budget_s); call it again for the balls left" % budget_s)
+    return done("done", "%d returned, %d missed, %d hit" % (out["returned"], out["missed"], out["hit"]))
 
 
 # --- climb ------------------------------------------------------------------------------------------------------------

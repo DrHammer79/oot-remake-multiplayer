@@ -443,6 +443,21 @@ MOVE_TOOLS = [
          delay_frames={"type": "integer", "minimum": 0, "maximum": 600},
          cue_frames={"type": "integer", "minimum": 2, "maximum": 1800},
          budget_s={"type": "number", "minimum": 10, "maximum": 600})}},
+    {"name": "return_balls", "description": "Send a boss's sword-returnable balls back (Ganondorf's light and charge "
+     "balls, Phantom Ganon's: any `..._Bullet_LightBall` / `..._Bullet_ChargeLightBall`): turns to the boss (`name`, or "
+     "`id` + `name`) with the stick, waits for a ball coming at OUR Link (one aimed at another player is left), presses "
+     "the sword (Y) `lead_frames` before it is `reach_m` from his chest, and watches it, until `count` balls. Real "
+     "presses only: nothing is written, no hit is forced. `balls` has each one's `result`: returned (it turned back), hit "
+     "(Link lost life) or missed (it went by or never turned), with the swing's `swing_distance_m` and `eta_frames`; "
+     "`returned` / `missed` / `hit` count them. Misses with the ball past: raise `lead_frames`; swings that are over "
+     "before it arrives: lower it. `result`: done, time (`max_frames` 900, or `budget_s` 45: call again) or stopped "
+     "(with why). " + MOVE_NOTE,
+     "inputSchema": {"type": "object", "required": ["name"], "properties": dict(
+         ACTOR_ARGS, count={"type": "integer", "minimum": 1, "maximum": 20},
+         max_frames={"type": "integer", "minimum": 1, "maximum": 3600},
+         lead_frames={"type": "integer", "minimum": 0, "maximum": 30},
+         reach_m={"type": "number", "minimum": 1, "maximum": 6},
+         budget_s={"type": "number", "minimum": 10, "maximum": 600})}},
     {"name": "climb", "description": "Climb a ladder or vines: the stick held up (`up` true, the default) or down, a "
      "look every 8 frames, until Link's height reaches `to_y` (metres), or with no `to_y` until it stops moving (the "
      "top or the bottom). `face_x`/`face_z`: turn to the wall first and lean into it to grab on; going down with an A "
@@ -1052,9 +1067,17 @@ class Game:
         def num(key, lo=None, hi=None, default=None):
             return default if args.get(key) is None else float(_num(args, key, lo, hi))
 
-        frames = int(_bounded(args, "max_frames", 240 if name == "jump" else kit_move.MAX_FRAMES, 1, kit_move.MAX_FRAMES))
+        limit = 3600 if name == "return_balls" else kit_move.MAX_FRAMES   # (a rally takes longer than a move)
+        usual = 240 if name == "jump" else 900 if name == "return_balls" else kit_move.MAX_FRAMES
+        frames = int(_bounded(args, "max_frames", usual, 1, limit))
         who = _word(args, "name") if args.get("name") is not None else None
-        if name == "shoot":
+        if name == "return_balls":
+            out = kit_move.return_balls(
+                c, self._actor(args), who, count=int(num("count", 1, 20, 1)), max_frames=frames,
+                lead_frames=int(num("lead_frames", 0, 30, kit_move.BALL_LEAD)),
+                reach_m=num("reach_m", 1, 6, kit_move.BALL_REACH_M),
+                budget_s=num("budget_s", 10, 600, kit_move.BALL_BUDGET_S))
+        elif name == "shoot":
             at = args.get("at")
             if at is not None:
                 if not isinstance(at, list) or len(at) != 3:
