@@ -1831,8 +1831,23 @@ so each cause guess is its own `coop: objects: share` log line (code in `coop_ob
 | `boss stun guess C` | owner | The replay was dropped 300 ms on (no life read, no hurt writer, takes no hits, dead). |
 | `boss stun guess D` | owner | The replay was written, but the owner's game played no stun in 1.5 s: the replayed hit (a sword hit with the record's kinds) does not reach the boss's weak-point interrupt (KD's bomb in the mouth, Big Octo's boomerang, Barinade's stem). |
 | `boss stun: ... stunned our ...` | owner | The replay did stun the owner's boss (for a part: its boss). Neither this nor D is said when the boss was in a stun already, was handed on or died. |
+| `boss stun: a replayed hit was listed for the game's AI` | owner | guest-stun-3: the owner's AI was told of the replayed hit; the line names the types and part it now reads. Types 0 here: the AI still hears nothing. |
 | `boss stun guess E` | guest | The guest's no-life hit on the boss copy is not read as the guest's own (no Link or shot of ours its attacker; the attacker, the hit's damage types, strength, part and direction words are named): no stun goes to the owner. Not said when another player's shot copy hit there. An arrow goes away as it hits, and the game names no attacker that is going away: such a hit is ours when the actor its handle still holds is a shot of ours, never by its kind, as two players can hit the same enemy in the same moment (`CoopHitReplay::NamedLifeAttacker`; lane 12-22, Bongo Bongo's hands, 5 of 5; not yet seen in game). |
 | `boss copy guess F` | guest | The boss copy is over 2 m off its owner's newest place, or plays another animation, for 1 s (said at most every 10 s). For Gohma at the start: compare the two heights. |
+
+guest-stun-3 (lane 12-23, a guest's boomerang on Barinade; from the game's code, not yet seen in game):
+
+- The Life step hands a hit to the AI (the last hit's types at Life+0x1320, part at +0x132c) and to the Life's listener
+  only when its damage calculator has a hit listed (count at Life+0x2f0, checked at main+0x49dd58). The game's add-hit
+  (main+0x488750) lists one; our replay wrote only the record, so life fell and stuns did nothing. A stun's and a boss's
+  replay now counts as one listed hit for the step that takes it (`Replayer::StepList`, in the LIFE_STEP hook).
+- "types 0, strength 03010000, part 0, no attacker" is no hit: the game clears a taken record (main+0x49d100) and the
+  next step copies the emptied one. The walk came too late for the real hit. The hook now keeps each real hit until the
+  walk has it (`CoopHitReplay::KeptHits`), and an emptied record alone counts as no hit.
+- The two games disagreed on the arms for two reasons. The owner's AI never heard of the hit, so it never cut the arm
+  the thrower's game cut. And in the guest's game the slot was empty ("Barinade's arm (0) is off already"): the owner's
+  arm was made by name while the guest's Barinade was in her intro, and the arm she then made herself was deleted.
+  Her arm is now never made by name (`Sync::Creates`).
 
 With guess D the fix is a weak-point hit of the right kind on the owner's side; with A, B or C the owner never gets
 or keeps the stun; with E the guest's hit is not tied to its Link; with F Gohma's copy is not placed from her owner.

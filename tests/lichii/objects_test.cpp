@@ -14941,6 +14941,34 @@ TEST_CASE("objects: an announced slot our maker never fills is made by name (des
     CHECK(creates[0].name == "Enemy_Leever");
 }
 
+// guest-stun-3 (lane 12-23, NEXT2-177): the guest's Barinade filled her arm's slot seconds after the owner's word.
+TEST_CASE("objects: guest-stun-3: Barinade's arm is never made by name, hers takes the owner's word however late") {
+    constexpr std::uint32_t kArmHolder = 0xb0aee05fu;  // Murmur3("Arm"), coop_holders.inc
+    const proto::ObjectId boss{proto::ObjectKind::placed, 0, 0x12};
+    const Seen barinade = Enemy(0x100, 0x12, 15, 0.0f, "Enemy_DungeonBoss_Barinade");
+    Sync sync;
+    Tick(sync, 10 * kMs, {barinade});
+    Own(sync, boss, 2);
+    proto::ObjectSpawn word = OwnersLeever(1, 1.0f, 2);
+    word.actor = "Enemy_DungeonBoss_Barinade_Arm";
+    word.state.slot = proto::ObjectSlot{boss, kArmHolder, 2};
+    sync.Receive(word);
+    Tick(sync, 20 * kMs, {barinade});
+    Tick(sync, 20 * kMs + 4 * Sync::kSlotWaitUs, {barinade});
+    CHECK(sync.Creates().empty());
+    Seen arm = Enemy(0x200, 0, 1, 1.0f, "Enemy_DungeonBoss_Barinade_Arm");
+    arm.child_slot = CoopObjects::ChildSlotSeen{0x100, kArmHolder, 2};
+    Tick(sync, 30 * kMs + 4 * Sync::kSlotWaitUs, {barinade, arm});
+    REQUIRE(sync.IdOf(0x200));
+    CHECK(*sync.IdOf(0x200) == word.id);
+    Tick(sync, 40 * kMs + 6 * Sync::kSlotWaitUs, {barinade, arm});
+    CHECK(sync.Removes().empty());
+    // Cut off and gone here: not made again either.
+    Tick(sync, 50 * kMs + 6 * Sync::kSlotWaitUs, {barinade});
+    Tick(sync, 60 * kMs + 8 * Sync::kSlotWaitUs, {barinade});
+    CHECK(sync.Creates().empty());
+}
+
 TEST_CASE("objects: a child named by its slot follows the maker that holds it, not the nearest (design-child-ids-0142 P1)") {
     using CoopObjects::GroupInput;
     using CoopObjects::GroupsOf;

@@ -6,6 +6,7 @@
 #include <mutex>
 #include <vector>
 
+#include "coop_hit_kept.h"
 #include "coop_hit_replay.h"
 #include "coop_projectiles.h"
 
@@ -632,6 +633,116 @@ TEST_CASE("hit replay: guest-stun-2: a replay keeps the hit's damage type, the p
         rec[kTypes] = foreign;
         CHECK(CoopHitReplay::WithHitKind(rec)[kTypes] == plain[kTypes]);
     }
+}
+
+// guest-stun-3 (lane 12-23, build 0152h): type and arm came to the owner's Barinade and her AI heard nothing: the Life step
+// hands a record to the AI only with a hit in the calculator's list (Life+0x2f0), and a replay listed none.
+TEST_CASE("hit replay: guest-stun-3: the step that takes a stun's or boss's replay counts it as a listed hit, for that step") {
+    FakeGuest g = WithCopy();
+    CoopHitReplay::Replayer r;
+    const auto all = [](std::uint64_t) { return true; };
+    const auto read = [&g](std::uint64_t a, void* out, std::size_t n) { return g.Read(a, out, n); };
+    const auto write = [&g](std::uint64_t a, const void* in, std::size_t n) { return g.Write(a, in, n); };
+    // The game's Life step up to our hook, then its end: the AI's words come only with a hit listed.
+    const auto step = [&](bool takes) {
+        if (takes) {
+            for (std::uint64_t i = 0; i < 0x88; i += 4) {
+                g.Put(kLife + 0x1b20 + i, g.Get<std::uint32_t>(kLife + 0x250 + i));
+            }
+        }
+        const std::uint32_t taken = r.StepRan(kLife, *CoopHitReplay::ReadTakenCopy(kLife, read));
+        const auto listing = r.StepList(kLife, taken, read, write);
+        if (g.Get<std::int32_t>(kLife + 0x2f0) >= 1) {
+            g.Put(kLife + 0x1320, g.Get<std::uint32_t>(kLife + 0x2c0));
+            g.Put(kLife + 0x132c, g.Get<std::uint32_t>(kLife + 0x2cc));
+        }
+        return listing;
+    };
+    CoopHitReplay::Hit h;
+    h.actor = kActor;
+    h.record = CoopHitReplay::kHitTemplate;
+    (*h.record)[CoopHitReplay::kRecTypes] = 1u << CoopHitReplay::kTypeBoomerang;
+    (*h.record)[CoopHitReplay::kRecPart] = 0x10;
+    h.listed = true;
+    r.Add(h, 1000);
+    r.Run(g, 1010, all);
+    CHECK_FALSE(step(false).raised);  // it waits (its actor takes no hit now): nothing listed
+    CHECK(g.Get<std::int32_t>(kLife + 0x2f0) == 0);
+    CHECK(step(true).raised);
+    CHECK(g.Get<std::uint32_t>(kLife + 0x1320) == 0x8000u);
+    CHECK((g.Get<std::uint32_t>(kLife + 0x132c) & 0x70u) == 0x10u);
+    const auto after = step(false);  // the next step: down again, and what the AI was told
+    CHECK(after.heard);
+    CHECK(after.types == 0x8000u);
+    CHECK(g.Get<std::int32_t>(kLife + 0x2f0) == 0);
+    // Volvagia's hammer, with a hit of the game's own listed already: its list is left alone.
+    (*h.record)[CoopHitReplay::kRecTypes] = 1u << CoopHitReplay::kTypeHammer;
+    g.Put<std::int32_t>(kLife + 0x2f0, 1);
+    g.Put<std::uint64_t>(kLife + 0x2d8, 0x7000);
+    r.Add(h, 1100);
+    r.Run(g, 1110, all);
+    CHECK_FALSE(step(true).raised);
+    CHECK_FALSE(step(false).heard);
+    CHECK(g.Get<std::int32_t>(kLife + 0x2f0) == 1);
+    CHECK(g.Get<std::uint32_t>(kLife + 0x1320) == 0x20000u);
+    // Raised, and the game listed its own before the next step: not taken down.
+    g.Put<std::int32_t>(kLife + 0x2f0, 0);
+    g.Put<std::uint64_t>(kLife + 0x2d8, 0);
+    (*h.record)[CoopHitReplay::kRecTypes] = 1u << CoopHitReplay::kTypeSeed;
+    r.Add(h, 1200);
+    r.Run(g, 1210, all);
+    CHECK(step(true).raised);
+    g.Put<std::int32_t>(kLife + 0x2f0, 2);
+    g.Put<std::uint64_t>(kLife + 0x2d8, 0x7000);
+    step(false);
+    CHECK(g.Get<std::int32_t>(kLife + 0x2f0) == 2);
+    // A plain enemy's or a PvP replay: as before.
+    g.Put<std::int32_t>(kLife + 0x2f0, 0);
+    g.Put<std::uint64_t>(kLife + 0x2d8, 0);
+    h.listed = false;
+    (*h.record)[CoopHitReplay::kRecTypes] = 1u << CoopHitReplay::kTypeBomb;
+    r.Add(h, 1300);
+    r.Run(g, 1310, all);
+    CHECK_FALSE(step(true).raised);
+    CHECK(g.Get<std::int32_t>(kLife + 0x2f0) == 0);
+}
+
+TEST_CASE("hit replay: guest-stun-3: a hit whose record the game cleared before the walk came is kept, once") {
+    using CoopHitReplay::kHitTemplate;
+    CoopHitReplay::Record rec = kHitTemplate;
+    rec[CoopHitReplay::kRecTypes] = 0x8000u;
+    const auto hit = CoopHitReplay::CopyOf(rec);
+    rec[(0x2bc - 0x240) / 4] = rec[(0x2c0 - 0x240) / 4] = rec[(0x2c4 - 0x240) / 4] = 0;
+    rec[(0x2c8 - 0x240) / 4] = rec[(0x2cc - 0x240) / 4] = 0;
+    rec[(0x2d0 - 0x240) / 4] = 0x03010000u;  // the lane's "types 0, strength 03010000, part 0, direction 0"
+    const auto emptied = CoopHitReplay::CopyOf(rec);
+    CHECK(CoopHitReplay::Emptied(emptied));
+    CHECK_FALSE(CoopHitReplay::Emptied(hit));
+    const auto who = [](CoopHitReplay::KeptHit& k) { k.attacker = 0x5000; };
+    CoopHitReplay::KeptHits kept;
+    kept.Note(kLife, emptied, false, 1000, who);
+    kept.Note(kLife, hit, false, 1010, who);
+    kept.Note(kLife, emptied, false, 1020, who);
+    const auto got = kept.Take(kLife, 1030);
+    REQUIRE(got);
+    CHECK(got->attacker == 0x5000);
+    CHECK(CoopHitReplay::HasType(got->record, CoopHitReplay::kTypeBoomerang));
+    CHECK_FALSE(kept.Take(kLife, 1031));  // once
+    kept.Note(kLife, hit, false, 2000, who);
+    CHECK(kept.Take(kLife, 2001));  // the same hit again after a clear is a new one
+    // The walk had it whole: the clearing after it is no second hit.
+    rec = kHitTemplate;
+    const auto other = CoopHitReplay::CopyOf(rec);
+    kept.Note(kLife, other, false, 2010, who);
+    kept.Walked(kLife, CoopHitReplay::Fingerprint(other));
+    kept.Note(kLife, emptied, false, 2020, who);
+    CHECK_FALSE(kept.Take(kLife, 2030));
+    // A replay of ours is no hit of our game's; an old one is not given out.
+    kept.Note(kLife, hit, true, 3000, who);
+    CHECK_FALSE(kept.Take(kLife, 3010));
+    rec[CoopHitReplay::kRecTypes] = 0x40u;
+    kept.Note(kLife, CoopHitReplay::CopyOf(rec), false, 4000, who);
+    CHECK_FALSE(kept.Take(kLife, 4000 + CoopHitReplay::KeptHits::kKeepMs));
 }
 
 TEST_CASE("hit replay (B-OPEN): a hit through the guard sets the Life's bit 6 for one frame, never one the game set") {

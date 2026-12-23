@@ -17,6 +17,7 @@
 #include <mutex>
 #include <optional>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include "coop_hit_taken.h"  // kNoId, TakenCopy, Fingerprint, StepLook, MovesSince
@@ -50,7 +51,7 @@ inline constexpr std::uint64_t kHitLateMs = 200;  // under Sync::kHurtWaitUs: a 
 
 // The Kokiri Sword hit a ReDead took (live dump, 2026-11-09): the incoming hit at +0x240..+0x2d8 (attacker
 // handle +0x240 (ResolveAttacker), hit id +0x248, present +0x24c, attack kind +0x250, the hit's place +0x27c, the attacker's place
-// +0x2a0). The list links from +0x2d8 on are left alone. Words 0..2 (the dump's handle and its id) are never
+// +0x2a0). The list links from +0x2d8 on are left alone (their count: StepList). Words 0..2 (the dump's handle and its id) are never
 // written as they are: Write puts the hit's own attacker handle there (AttackerHandle), or none.
 inline constexpr std::array<std::uint32_t, 0x98 / 4> kHitTemplate{
     0x472d7288, 0x00000021, 0x000000b9, 0x00000001,  // +0x240 attacker, id, present
@@ -129,6 +130,28 @@ inline std::uint32_t TypesOf(const Record& rec) {
     return types < (1u << kTypeEnd) ? types & ~1u : 0u;
 }
 inline bool HasType(const Record& rec, std::uint32_t type) { return (TypesOf(rec) >> type & 1u) != 0; }
+
+// guest-stun-3: the game clears a record once it is done with it (main+0x49d100): direction, types, both ids, part and
+// the strength's low half go to 0, the attacker with them. Its Life step then finds another attacker (none) and copies
+// that emptied record as if it took it: a new copy, but no hit.
+inline bool Emptied(const TakenCopy& copy) {
+    for (std::size_t i = kRecDirection; i <= kRecPart; ++i) {
+        if (copy[i - kRecKind] != 0) {
+            return false;
+        }
+    }
+    return (copy[kRecStrength - kRecKind] & 0xffffu) == 0;
+}
+
+// guest-stun-3 (lane 12-23: a guest's boomerang on Barinade reached her owner's game, type and arm right, and did
+// nothing): the hits the game's damage calculator (Life+0x210) holds listed. At its end the Life step (main+0x49dd58)
+// hands the record on, to the words the AI's queries read (kLifeAiTypes, kLifeAiPart) and to the Life's listener, only
+// with a hit listed. The game's own add-hit (main+0x488750) lists one, a replay writes the record alone: the life fell,
+// the AI heard of no hit. The game's clear (main+0x49d100) takes a count with no node (root 0) as it is.
+inline constexpr std::uint64_t kLifeListRoot = 0x2d8;   // u64
+inline constexpr std::uint64_t kLifeListCount = 0x2f0;  // s32
+inline constexpr std::uint64_t kLifeAiTypes = 0x1320;   // u32
+inline constexpr std::uint64_t kLifeAiPart = 0x132c;    // u32
 
 static_assert(kRecKind + kTakenWords == std::tuple_size_v<Record>, "the step copies the record from +0x250 to its end");
 static_assert(kLifeTakenCopy + 4 * (kRecIdAgain - kRecKind) == kLifeLastRecordId);
@@ -326,6 +349,9 @@ struct Hit {
     // (one game frame on: its Life step has run), so the step takes it through the invincibility. A bit the game
     // set itself is left alone.
     bool through_guard = false;
+    // guest-stun-3: the step that takes it counts it as a listed hit (kLifeListCount), so the game's AI hears of its
+    // type and part: a stun's and a boss's replay. The rest (a plain enemy's, PvP) stay as they were.
+    bool listed = false;
 };
 
 // Row 177 (every boss, every enemy): the actor a replayed hit names as its attacker (the record's +0x240). The
@@ -452,6 +478,44 @@ public:
         return it->second.taken;
     }
 
+    // guest-stun-3. Game thread, the LIFE_STEP hook, right after StepRan (`taken`: what it returned): the hook runs after
+    // the step copied the record and before it looks at the list. A listed replay just taken: the count goes 0 to 1 (a
+    // hit of the game's own there: left alone). The next step: down again, unless the game cleared or used the list, and
+    // `heard` says what the AI's words became.
+    struct Listing {
+        bool raised = false;
+        bool heard = false;
+        std::uint32_t types = 0;
+        std::uint32_t part = 0;
+    };
+    template <typename Read, typename Write>
+    Listing StepList(std::uint64_t life, std::uint32_t taken, Read&& read, Write&& write) {
+        Listing out;
+        std::lock_guard lock(ids_mutex_);
+        const auto it = lives_.find(life);
+        if (it == lives_.end() || (!it->second.raised && (taken == kNoId || !it->second.listed))) {
+            return out;
+        }
+        std::int32_t count = 0;
+        std::uint64_t root = 0;
+        if (!read(life + kLifeListCount, &count, sizeof count) || !read(life + kLifeListRoot, &root, sizeof root)) {
+            return out;
+        }
+        if (std::exchange(it->second.raised, false)) {
+            out.heard = read(life + kLifeAiTypes, &out.types, sizeof out.types) &&
+                        read(life + kLifeAiPart, &out.part, sizeof out.part);
+            if (count == 1 && root == 0) {
+                count = 0;
+                write(life + kLifeListCount, &count, sizeof count);
+            }
+        }
+        if (taken != kNoId && it->second.listed && count == 0) {
+            const std::int32_t one = 1;
+            out.raised = it->second.raised = write(life + kLifeListCount, &one, sizeof one);
+        }
+        return out;
+    }
+
     // Any thread: how many hits we have written into this Life component (row 371: GivePvp tells a replay's fall
     // from harm by this count).
     std::uint32_t Writes(std::uint64_t life) {
@@ -531,6 +595,7 @@ private:
             l.copy = CopyOf(rec);
             l.print = Fingerprint(l.copy);
             ++l.writes;
+            l.listed = h.listed;
         }
         guest.Write(life + kHitHeader, header.data(), sizeof(header));
         guest.Write(life + kHitAmount, amount.data(), sizeof(amount));
@@ -577,6 +642,8 @@ private:
         TakenCopy copy{};               // the step's copy once it took that write (StepRan)
         std::uint64_t print = kNoPrint;  // its Fingerprint (Print)
         std::uint32_t writes = 0;       // writes so far (Writes)
+        bool listed = false;            // the last write's Hit::listed
+        bool raised = false;            // we raised its list count at its last step (StepList)
     };
     std::mutex ids_mutex_;
     std::uint32_t seq_ = 0x0fffu;  // (the first id 0x1000)
