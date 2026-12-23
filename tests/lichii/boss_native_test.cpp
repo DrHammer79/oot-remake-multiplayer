@@ -10121,6 +10121,7 @@ TEST_CASE("native boss: fix-phantom-ganon-rally-0152: a knock-down asks Interrup
     }
     CHECK(c->function == kMain + addr::kRequestActionVerb);
     CHECK(g.Get<std::int32_t>(kBlock + addr::kReqVerb) == addr::kInterruptWeakPointHit);
+    CHECK(g.Get<std::uint64_t>(kBlock + addr::kReqNode) == kNode);
     CHECK((g.Get<std::uint16_t>(kBlock + addr::kReqFlags) & addr::kReqStartOver) != 0);
 
     Table copy;
