@@ -53,6 +53,9 @@ void DisarmPicked();
 // waves), and whether it reached the top in the run being played (after it: in that run, until the next one's waves).
 int MomentumLevel();
 bool MomentumTopReached();
+// design-trial-feats-0153, any thread: our Link was down, watching or dead (LinkDowned) at some time in the waves of
+// run 'run_id' (a fairy that caught him too: his life was 0).
+bool LinkFell(std::uint32_t run_id);
 
 // Armed, or something of ours still out (any thread; one load).
 bool Active();
