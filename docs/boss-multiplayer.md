@@ -613,7 +613,21 @@ by its own order (the body's carried `RightHandState` / `LeftHandState`):
 
 Nothing resets an order when its attack ends, so it counts only while the hand is not known to be between attacks. A
 pick that changes in a hand's attack waits for that attack's end; the change to the owner's Link for a grab does not
-wait, and between a part's attacks the 4 s dwell is not applied a second time (`PartPickAtOnce`). An order not read: the hand keeps its own search. Lines: `boss aim: Enemy_DungeonBoss_BongoBongo_LeftHand order
+wait, and between a part's attacks the 4 s dwell is not applied a second time (`PartPickAtOnce`). An order not read: the hand keeps its own search.
+
+**Only players on the drum (bongo-poison-idle, 2026-12-22).** His selector attacks only while slot 0's target is on the
+drum and starts its 5 s wait again in every frame it is not (dungeons-boss.md, "Bongo Bongo's on-stage check"). It looks
+at slot 0's target, never at the owner's own Link. The pick had no such rule: it went back and forth between the owner in
+the poison and a player on the drum, no 5 s ever passed, and he attacked nobody for about 80 s. Now, while a living
+player is on the drum, only those on it are picked (`StageOf`, `FilterStage`; the game's own place test), the owner's
+Link too, and a downed or dead Link counts as off. A target that leaves the drum is replaced at once, in an attack too
+(`StageDrops`, `TargetGate::Frame::drop`); who climbs back can be picked again. The hands follow the same rule, in the
+clench and the clap too, and so does the refill of an empty slot 0. With nobody on the drum, or solo, nothing changes.
+Line: `boss aim: Enemy_DungeonBoss_BongoBongo: players on his stage (bits ...)`. **Not proven in a game:** that he keeps
+attacking, and what the clench and the clap do to the owner's Link in the poison when they close on another player's copy
+(the grab's damage node names no target).
+
+Lines: `boss aim: Enemy_DungeonBoss_BongoBongo_LeftHand order
 <n>: goes at ...`. Still not steered, with their reasons in `kNotSteered`: Twinrova and her sisters (the target's
 Mirror Shield; each sister runs in her own player's game), Dead Hand (his hands are plain enemies, each in its nearest
 player's game), the Gerudo thieves and Dark Link (they read the player's own moves). **Not proven in a game.** Tests:

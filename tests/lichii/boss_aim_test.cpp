@@ -1262,3 +1262,117 @@ TEST_CASE("boss aim T1b: slot 0 overwritten by the game -> exactly one re-set th
     CHECK(g2.Judge(kBoss, 17'000, {kLink, kLink, false, false}) == V::none);
     CHECK(g2.Reasserts(kBoss) == 0);
 }
+
+// bongo-poison-idle: Bongo Bongo goes for the players on his drum, never for one off it.
+namespace {
+constexpr proto::Vec3 kOnDrum{-136.0f, -11.4f, 25.0f};
+constexpr proto::Vec3 kOnDrumFar{-138.3f, -11.4f, 13.5f};
+constexpr proto::Vec3 kInPoison{-124.5f, -13.7f, 20.3f};  // where the owner stood while he did nothing for 80 s
+constexpr proto::Vec3 kBongoBody{-120.0f, -5.0f, 22.0f};   // over the poison, nearest to the one in it
+
+// One frame of the pick: the players on the drum (0: the rule changes nothing) and who is picked.
+struct DrumPick {
+    std::uint32_t on = 0;
+    std::optional<std::uint8_t> who;
+};
+DrumPick PickOnDrum(Policy& p, std::vector<Candidate> c, bool our_link_up = true) {
+    DrumPick out;
+    out.on = CoopBossAim::FilterStage(c, *CoopBossAim::StageOf(CoopBossAim::kBongo), our_link_up);
+    if (const auto pick = p.Choose(kBoss, kBongoBody, c)) out.who = pick->player;
+    return out;
+}
+}  // namespace
+
+TEST_CASE("boss aim drum: the place test is the game's own, for Bongo Bongo only") {
+    const auto stage = CoopBossAim::StageOf(CoopBossAim::kBongo);
+    REQUIRE(stage);
+    CHECK(CoopBossAim::OnStage(*stage, kOnDrum));
+    CHECK(CoopBossAim::OnStage(*stage, {-138.3f, -5.0f, 22.0f}));         // in the air over it
+    CHECK_FALSE(CoopBossAim::OnStage(*stage, kInPoison));
+    CHECK_FALSE(CoopBossAim::OnStage(*stage, {-138.3f, -13.0f, 22.0f}));  // more than 1 m below its middle
+    CHECK_FALSE(CoopBossAim::OnStage(*stage, {-126.0f, -11.5f, 22.0f}));  // farther out than 12 m
+    for (const std::string_view other : {CoopBossAim::kMorpha, CoopBossAim::kBongoLeftHand,
+                                         std::string_view("Enemy_DungeonBoss_Volvagia")}) {
+        CHECK_FALSE(CoopBossAim::StageOf(other).has_value());
+    }
+}
+
+TEST_CASE("boss aim drum: the owner in the poison, down or dead never takes the pick from a player on the drum") {
+    // In the poison, nearer to him than P2; P3 is in it too.
+    Policy p;
+    auto got = PickOnDrum(p, {{0, kInPoison, true}, {2, kOnDrum, true}, {3, kInPoison, true}});
+    CHECK(got.on == 1u << 2);
+    CHECK(got.who == std::uint8_t{2});
+    // Down or dead on the drum itself, right by him: the living P2.
+    Policy q;
+    got = PickOnDrum(q, {{0, kOnDrum, true}, {2, kOnDrumFar, true}}, false);
+    CHECK(got.on == 1u << 2);
+    CHECK(got.who == std::uint8_t{2});
+    // P2 down on the drum (not ok), our Link on it: our Link.
+    Policy s;
+    got = PickOnDrum(s, {{0, kOnDrumFar, true}, {2, kOnDrum, false}, {3, kInPoison, true}});
+    CHECK(got.on == 1u);
+    CHECK(got.who == std::uint8_t{0});
+}
+
+TEST_CASE("boss aim drum: who falls off loses the pick at once, who climbs back can be picked again") {
+    Policy p;
+    CHECK(PickOnDrum(p, {{0, kOnDrumFar, true}, {2, kOnDrum, true}, {3, kInPoison, true}}).who == std::uint8_t{2});
+    CHECK(PickOnDrum(p, {{0, kOnDrumFar, true}, {2, kInPoison, true}, {3, kInPoison, true}}).who == std::uint8_t{0});
+    CHECK(PickOnDrum(p, {{0, kInPoison, true}, {2, kOnDrum, true}, {3, kInPoison, true}}).who == std::uint8_t{2});
+}
+
+TEST_CASE("boss aim drum: nobody on it, or solo, changes nothing") {
+    const auto stage = *CoopBossAim::StageOf(CoopBossAim::kBongo);
+    std::vector<Candidate> c{{0, kInPoison, true}, {2, kInPoison, true}, {3, kOnDrum, false}};
+    CHECK(CoopBossAim::FilterStage(c, stage, true) == 0);
+    CHECK(c[0].ok);
+    CHECK(c[1].ok);
+    CHECK_FALSE(CoopBossAim::StageDrops(0, std::uint8_t{0}));
+    for (const auto& at : {kOnDrum, kInPoison}) {
+        std::vector<Candidate> solo{{0, at, true}};
+        const auto on = CoopBossAim::FilterStage(solo, stage, true);
+        CHECK(solo[0].ok);
+        CHECK_FALSE(CoopBossAim::StageDrops(on, std::uint8_t{0}));
+        CHECK(CoopBossAim::StageAllows(on, 0));
+    }
+}
+
+TEST_CASE("boss aim drum: the hands and the refill leave our Link when it is off and another is on") {
+    constexpr std::uint32_t kP2On = 1u << 2;
+    CHECK_FALSE(CoopBossAim::StageAllows(kP2On, 0));  // no clench, clap or refill at our Link
+    CHECK(CoopBossAim::StageAllows(kP2On, 2));
+    CHECK(CoopBossAim::StageAllows(kP2On | 1u, 0));   // on it: the grab keeps our Link, as before
+    CHECK(CoopBossAim::StageAllows(0, 0));            // nobody on it: as before
+    CHECK(CoopBossAim::StageDrops(kP2On, std::uint8_t{0}));
+    CHECK(CoopBossAim::StageDrops(kP2On, std::uint8_t{3}));
+    CHECK_FALSE(CoopBossAim::StageDrops(kP2On, std::uint8_t{2}));
+    CHECK_FALSE(CoopBossAim::StageDrops(kP2On, std::nullopt));  // not a player: the game's own business
+}
+
+TEST_CASE("boss aim drum: a target off the drum is replaced past the attack, the dwell and the game's own write") {
+    using CoopBossAim::TargetGate;
+    using V = TargetGate::Verdict;
+    constexpr std::uint64_t kLink = 0xA0, kP2 = 0xB0;
+    TargetGate gate;
+    std::uint64_t t = 1'000'000;
+    const auto judge = [&](std::uint64_t want, std::uint64_t current, bool drop) {
+        TargetGate::Frame f;
+        f.want = want;
+        f.current = current;
+        f.attacking = true;
+        f.drop = drop;
+        return gate.Judge(kBoss, t, f);
+    };
+    gate.Did(kBoss, kLink, t);
+    t += 16'666;
+    CHECK(judge(kP2, kLink, false) == V::held_attack);  // both on the drum: the attack ends first
+    CHECK(judge(kP2, kLink, true) == V::set);           // our Link fell off: now
+    gate.Did(kBoss, kP2, t);
+    t += 16'666;
+    CHECK(judge(kP2, kLink, true) != V::set);  // the Set is on its way: not again every frame
+    t += 16'666;
+    CHECK(judge(kP2, kP2, false) == V::none);
+    t += 16'666;
+    CHECK(judge(kP2, kLink, true) == V::set);  // the game put the one off the drum back: ours again at once
+}
