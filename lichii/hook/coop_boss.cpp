@@ -292,6 +292,16 @@ constexpr IntroMend kIntroMends[] = {
      "HavePlayedEvent.SageOfFire_DefeatBoss", "HavePlayedEvent.Dm_FireTemple_BossOut"},
 };
 
+// A boss's appear flag an older build shared: set in the save of a player who never met the boss, so the room makes it
+// before that player's own appear event. `before`: the save's own Bool that is set until the appear setting ran here.
+struct AppearMend {
+    std::string_view appear;
+    std::string_view before;
+};
+constexpr AppearMend kAppearMends[] = {
+    {"ForestTemple_SageOfForest_BossAppearance", "SageOfForest_IsBefore_Step08"},
+};
+
 } // namespace
 
 bool StaleBossFlags::IsIntroMend(std::string_view name) {
@@ -332,6 +342,11 @@ std::vector<std::string_view> StaleBossFlags::Check(const std::optional<std::str
         for (const IntroMend& m : kIntroMends) {
             if (is_set(m.played) && !is_set(m.appear) && !is_set(m.beaten) && !is_set(m.death_flow)) {
                 out.push_back(m.played);
+            }
+        }
+        for (const AppearMend& m : kAppearMends) {
+            if (is_set(m.appear) && is_set(m.before)) {
+                out.push_back(m.appear);
             }
         }
     }
