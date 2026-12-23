@@ -822,6 +822,37 @@ TEST_CASE("fix-copy-near-stays-awake-0153: at the cap a near far-skipped copy ta
     CHECK(all.HeldCount() == kHoldCap);
 }
 
+TEST_CASE("fix-copy-near-stays-awake-0153: our target gets a seat past six near ones, and nothing goes back and forth") {
+    Rule r;
+    std::uint64_t t = 1'000'000;
+    const auto crowd = [](float target_metres, bool targeted) {
+        return [=](std::uint64_t) {
+            std::vector<Copy> v;
+            for (std::uint64_t i = 0; i < 8; ++i) v.push_back(Still(0x100 + i, 5.0f + static_cast<float>(i)));
+            v.push_back(Still(0x300, target_metres));
+            v.back().targeted = targeted;
+            return v;
+        };
+    };
+    Walks(r, t, t + 1'000'000, crowd(28.0f, false));
+    REQUIRE(r.HeldCount() == kHoldCap);
+    CHECK_FALSE(r.Held(0x300));
+    const auto lines = Walks(r, t, t + 20'000'000, crowd(28.0f, true));
+    CHECK(std::count_if(lines.begin(), lines.end(), [](const Line& l) { return l.kind == Line::Kind::let_go; }) == 1);
+    CHECK(r.Held(0x300));
+    CHECK_FALSE(r.Held(0x105));  // 10 m: the farthest of the six
+    CHECK(r.HeldCount() == kHoldCap);
+    // Targeted no more: the near one has its seat back, once.
+    const auto back = Walks(r, t, t + 20'000'000, crowd(28.0f, false));
+    CHECK(std::count_if(back.begin(), back.end(), [](const Line& l) { return l.kind == Line::Kind::let_go; }) == 1);
+    CHECK_FALSE(r.Held(0x300));
+    CHECK(r.Held(0x105));
+    // All gone from the walk: nothing stays held.
+    Walks(r, t, t + kWalkUs, [](std::uint64_t) { return std::vector<Copy>{}; });
+    CHECK(r.HeldCount() == 0);
+    CHECK(r.Tracked() == 0);
+}
+
 TEST_CASE("fix-copy-near-stays-awake-0153: a target our game does not run is said once") {
     Rule r;
     TargetWatch w;
