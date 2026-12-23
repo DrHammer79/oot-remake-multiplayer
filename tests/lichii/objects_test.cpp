@@ -13436,8 +13436,9 @@ TEST_CASE("objects: fix-phantom-ganon-rally-0152: another player's returned ball
             CHECK(damage[0].amount == 0);
             CHECK(damage[0].hit_record);
         }
-        enum class Case { replay_works, replay_fails, down_already };
-        for (const Case k : {Case::replay_works, Case::replay_fails, Case::down_already}) {
+        // (no_ball: an arrow or the sword, no ball of theirs lately; old_ball: their last return is long over)
+        enum class Case { replay_works, replay_fails, down_already, no_ball, old_ball };
+        for (const Case k : {Case::replay_works, Case::replay_fails, Case::down_already, Case::no_ball, Case::old_ball}) {
             CAPTURE(static_cast<int>(k));
             Sync owner;
             owner.SetHurt(true);
@@ -13454,14 +13455,22 @@ TEST_CASE("objects: fix-phantom-ganon-rally-0152: another player's returned ball
             d.epoch = 4;
             d.amount = 0;
             d.player_number = 2;
+            if (k != Case::no_ball) {
+                proto::Damage back = d;  // their swing, said before the ball reaches him
+                back.cause = static_cast<std::uint8_t>(proto::DamageCause::rally_return);
+                back.rally = proto::RallyReturn{};
+                owner.Receive(back);
+            }
+            const std::uint64_t t = k == Case::old_ball ? Sync::kBallFlightUs + 1'000 * kMs : 0;
+            Tick(owner, t + 60 * kMs, {before});
             d.hit_record = rec;
             owner.Receive(d);
-            Tick(owner, 100 * kMs, {before});
-            const auto writes = StunWrites(Tick(owner, 410 * kMs, {before}));
+            Tick(owner, t + 100 * kMs, {before});
+            const auto writes = StunWrites(Tick(owner, t + 410 * kMs, {before}));
             CHECK(writes.size() == (k == Case::down_already ? 0 : 1));
-            Tick(owner, 600 * kMs, {k == Case::replay_works ? down : before});
+            Tick(owner, t + 600 * kMs, {k == Case::replay_works ? down : before});
             CHECK(owner.TakeKnockDowns().empty());  // (not before its time)
-            Tick(owner, 1'100 * kMs, {k == Case::replay_works ? down : before});
+            Tick(owner, t + 1'100 * kMs, {k == Case::replay_works ? down : before});
             const auto asked = owner.TakeKnockDowns();
             if (k == Case::replay_fails) {
                 REQUIRE(asked.size() == 1);
@@ -13469,7 +13478,7 @@ TEST_CASE("objects: fix-phantom-ganon-rally-0152: another player's returned ball
             } else {
                 CHECK(asked.empty());
             }
-            Tick(owner, 2'500 * kMs, {before});
+            Tick(owner, t + 2'500 * kMs, {before});
             CHECK(owner.TakeKnockDowns().empty());  // once
         }
     }

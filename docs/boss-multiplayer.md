@@ -156,7 +156,8 @@ except the split shots below.
     that return arrives, so it cannot be sent back there. The returned ball hits his copy in that player's game; that
     hit counts as theirs (`CoopBossRally::OurReturns`; the game names the ball or its maker as the attacker) and goes to
     his owner as a stun with its hit record. The owner's game plays that hit; if he does not fall in 0.6 s, his own
-    knock-down move is asked of him (`CoopBossNative::Table::KnockDown`, verb 139). Not proven in game yet.
+    knock-down move is asked of him (`CoopBossNative::Table::KnockDown`, verb 139), only when that player's return came in
+    the last 6 s: another hit that takes no life (an arrow, the sword) never forces it. Not proven in game yet.
   - **His target goes down or leaves:** that player's copy is not deleted while he aims at it (0.5 s at most): he goes at
     another player first (`coop_aim_leave.h`, every steered boss). Before, he aimed at nobody and never attacked again.
   - **A ball's hit on another player's copy** is not said to that player: their own game's ball hits them.
