@@ -6732,13 +6732,13 @@ TEST_CASE("pause menu: Trial of Courage's Shrines: On or Off, saved, on the titl
             m.SetSession(s);
             m.Open(Page::kTrial);
             CHECK(Names(m) == std::vector<std::string>{"Arena", "Shrines", "Start run"});
-            CHECK(RowNamed(m.view(), "Shrines")->value == "On");
+            CHECK(RowNamed(m.view(), "Shrines")->on);
             CHECK_FALSE(RowNamed(m.view(), "Shrines")->fixed);
             SelectRow(m, "Shrines");
             CHECK(m.view().help.find("torch") != std::string::npos);
             m.Press(Input::kDecide);
             CHECK_FALSE(m.options().trial_shrines);
-            CHECK(RowNamed(m.view(), "Shrines")->value == "Off");
+            CHECK_FALSE(RowNamed(m.view(), "Shrines")->on);
             auto r = m.TakeRequest();
             REQUIRE(r.has_value());
             CHECK(r->kind == Request::Kind::kSave);
