@@ -2011,6 +2011,13 @@ public:
     // for actors that are not shared, to report them too.
     bool Taken(std::uint64_t hash) const { return taken_.contains(hash); }
 
+    // Present thread, each tick before Tick: the server's time in the WELCOME that gave us our player number. Our made
+    // ids' numbers go on from it (never back), so none is one an earlier game of that player number used: the server may
+    // still have that game's enemies, in any scene, and refuses an id it has (fix-made-id-restart-clash-0153).
+    static constexpr int kMadeUnitShift = 15;  // one number per 32.768 ms: far more than the spawn guard lets a game share
+    static constexpr std::uint64_t kMadeBaseMost = std::uint64_t{1} << 31;  // numbers stay under 2^32 (kRogueEliteBit)
+    void SetMadeBase(std::uint64_t welcome_server_us);
+
     // Present thread: not connected or the game went away. Forgets everything.
     void Reset();
     // Present thread, just before the Reset of a session's end (we left, the server dropped, the host's game
@@ -2996,7 +3003,7 @@ private:
     // larvae-return: made ids of ours at the last Reset: the actor each was and its name.
     std::map<coop::protocol::ObjectId, std::pair<std::uint64_t, std::string>> was_ours_;
     std::uint64_t next_key_ = 1;
-    std::uint64_t made_counter_ = 0;
+    std::uint64_t made_counter_ = 0;  // the last made id's number; starts at our WELCOME's time (SetMadeBase)
     struct MadeHere {
         std::string name;
         bool elite = false;

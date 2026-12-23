@@ -6474,6 +6474,81 @@ TEST_CASE("fix-trial-down-adult-0152: a load that ends in the scene it began in 
   }
 }
 
+TEST_CASE("a game welcomed later as the same player number shares its enemies while the earlier game's live on "
+          "(fix-made-id-restart-clash-0153)") {
+  std::vector<std::string> lines;
+  SessionConfig config;
+  config.log = [&lines](const std::string& line) { lines.push_back(line); };
+  Harness h(config);
+  const auto clashes = [&lines] {
+    return std::count_if(lines.begin(), lines.end(),
+                         [](const std::string& l) { return l.find("made spawn refused: ") != std::string::npos; });
+  };
+  const auto stalchild = [](std::uint64_t number) {
+    return ObjectSpawn{0, ObjectId{ObjectKind::made, 2, number}, "Enemy_Stalchild", 0, state_at(3, 2)};
+  };
+  h.join(1, "Link");
+  const auto welcome_time = [&h](ConnectionId id) {
+    h.connect(id);
+    Hello hello = hello_from("Zelda");
+    hello.previous_number = 2;
+    h.receive(id, hello, kChannelSession);
+    const auto welcomes = messages_to<Welcome>(h, id);
+    REQUIRE(welcomes.size() == 1);
+    REQUIRE(welcomes[0].player_number == 2);
+    return welcomes[0].server_time_us;
+  };
+  // What a game counts from (Sync::SetMadeBase, lichii/hook/coop_objects_sync.h).
+  const std::uint64_t old_base = welcome_time(2) >> 15;
+  h.join(3, "Saria");
+  h.receive(3, present_in("Graveyard", {}), kChannelOwnership);
+  h.receive(1, present_in("HyruleField", {}), kChannelOwnership);
+  h.receive(2, present_in("HyruleField", {}), kChannelOwnership);
+  std::vector<ObjectId> left;
+  for (std::uint64_t n = 1; n <= 5; ++n) {
+    h.receive(2, stalchild(old_base + n), kChannelOwnership);
+    left.push_back(stalchild(old_base + n).id);
+  }
+  h.receive(1, present_in("HyruleField", left), kChannelOwnership);
+  h.session.disconnected(2, h.now);
+  h.collect();
+  for (const ObjectId& oid : left) {
+    const auto owner = h.session.object_owner(oid);
+    REQUIRE(owner);
+    REQUIRE(owner->first == 1);
+  }
+
+  // Started again: the same number, a later WELCOME. Its first new enemy, in another scene, is taken and relayed.
+  h.now += 1'000'000;
+  const std::uint64_t base = welcome_time(4) >> 15;
+  CHECK(base > old_base + 5);
+  h.receive(4, present_in("Graveyard", {}), kChannelOwnership);
+  h.clear();
+  const std::uint64_t refused = h.session.stats().object_refused;
+  h.receive(4, stalchild(base + 1), kChannelOwnership);
+  CHECK(h.session.stats().object_refused == refused);
+  REQUIRE(messages_to<ObjectSpawn>(h, 3).size() == 1);
+  CHECK(h.session.object_owner(stalchild(base + 1).id) == owned(2, 0));
+  CHECK(h.session.object_owner(left[0]).has_value());  // the leftover lives
+  CHECK(clashes() == 0);
+
+  // A number the server still has is refused as before, and the host's log says so, once a minute at most.
+  h.clear();
+  h.receive(4, stalchild(old_base + 1), kChannelOwnership);
+  h.receive(4, stalchild(old_base + 2), kChannelOwnership);
+  CHECK(h.session.stats().object_refused == refused + 2);
+  CHECK(messages_to<ObjectSpawn>(h, 3).empty());
+  CHECK(clashes() == 1);
+  CHECK(std::any_of(lines.begin(), lines.end(), [&](const std::string& l) {
+    return l.find("player 2's Enemy_Stalchild 2:" + std::to_string(old_base + 1) + " is still alive in HyruleField") !=
+           std::string::npos;
+  }));
+  // Its own enemy said twice is no clash.
+  h.now += 61'000'000;
+  h.receive(4, stalchild(base + 1), kChannelOwnership);
+  CHECK(clashes() == 1);
+}
+
 TEST_CASE("a made enemy goes on with a player who has its copy when its owner leaves") {
   OwnerHarness h;
   const ObjectId stalchild{ObjectKind::made, 1, 1};

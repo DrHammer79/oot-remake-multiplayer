@@ -8265,6 +8265,57 @@ TEST_CASE("objects: a Stalchild its maker comes back to is made here, and a rest
     CHECK(ours[0].id.value > 5);
 }
 
+TEST_CASE("objects: a game started again numbers its made enemies from its WELCOME's time (fix-made-id-restart-clash-0153)") {
+    using Prop = CoopRogueProp::Kind;
+    const std::string wolfos = "Enemy_Wolfos";
+    const std::string pot(CoopRogueProp::kPot);
+    constexpr std::uint64_t kWelcome = 600'000'000;  // 10 minutes into the server's time
+    constexpr std::uint64_t kBase = kWelcome >> Sync::kMadeUnitShift;
+    // The server still has {made, 2, 1..5} in another scene: nothing of it is replayed here.
+    Sync b;
+    b.SetMadeBase(kWelcome);
+    b.SetRogueRun(true, 0);
+    Tick(b, 0, {}, 2);
+    const Seen first = Enemy(0x100, ~0ULL, 2, 5.0f, wolfos);
+    auto spawns = All<proto::ObjectSpawn>(Tick(b, 5000 * kMs, {first}, 2));
+    REQUIRE(spawns.size() == 1);
+    CHECK(spawns[0].id == proto::ObjectId{proto::ObjectKind::made, 2, kBase + 1});
+    CHECK(spawns[0].id.value > 5);
+
+    // The kinds with a bit above the number keep it.
+    b.ShareProp(0x200, pot, Prop::pot);
+    const Seen prop = Enemy(0x200, 0, 1, 30.0f, pot);
+    spawns = All<proto::ObjectSpawn>(Tick(b, 5100 * kMs, {first, prop}, 2));
+    REQUIRE(spawns.size() == 1);
+    CHECK(spawns[0].id.value == ((kBase + 2) | CoopRogueProp::KindBits(Prop::pot)));
+    b.ShareMade(0x300, wolfos, true);
+    const Seen elite = Enemy(0x300, ~0ULL, 2, 60.0f, wolfos);
+    spawns = All<proto::ObjectSpawn>(Tick(b, 5200 * kMs, {first, prop, elite}, 2));
+    REQUIRE(spawns.size() == 1);
+    CHECK(spawns[0].id.value == ((kBase + 3) | Sync::kRogueEliteBit));
+
+    // The same WELCOME each tick, or one of a host started again (its clock too): never back.
+    b.SetMadeBase(kWelcome);
+    b.SetMadeBase(1'000'000);
+    b.ShareMade(0x400, wolfos);
+    spawns = All<proto::ObjectSpawn>(
+        Tick(b, 5300 * kMs, {first, prop, elite, Enemy(0x400, ~0ULL, 2, 90.0f, wolfos)}, 2));
+    REQUIRE(spawns.size() == 1);
+    CHECK(spawns[0].id.value == kBase + 4);
+
+    // No time known: from 1 as before. A server up for years: still a number under 2^32.
+    for (const bool years : {false, true}) {
+        CAPTURE(years);
+        Sync c;
+        c.SetMadeBase(years ? ~std::uint64_t{0} : 0);
+        Tick(c, 0, {}, 2);
+        c.ShareMade(0x100, wolfos);
+        spawns = All<proto::ObjectSpawn>(Tick(c, 100 * kMs, {first}, 2));
+        REQUIRE(spawns.size() == 1);
+        CHECK(spawns[0].id.value == (years ? Sync::kMadeBaseMost + 1 : 1));
+    }
+}
+
 TEST_CASE("objects: Littles their maker comes back to are no brood of ours when another Floormaster splits (larvae-return)") {
     const std::string little = "Enemy_Floormaster_Little";
     const auto spawn = [&](std::uint8_t from, std::uint8_t maker, std::uint64_t value, float x) {
