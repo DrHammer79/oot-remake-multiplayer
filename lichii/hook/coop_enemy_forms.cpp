@@ -1510,8 +1510,10 @@ Keep::Out Keep::Step(const StartWorld& w, const KeepSeen& seen, std::uint64_t no
     const int settle_most = again_ == Again::on_arrival ? kArriveSettle : kEventSettle;
     if (verdict.verdict == KeepWait::wait) {
         settle_ = 0;
-        if (!verdict.load) {
-            hide_ = false;  // (an event, a menu, ...: Link shown at once, the kind stays owed)
+        if (!verdict.load && verdict.no_start != NoStart::in_air) {
+            // (an event, a menu, ...: Link shown at once, the kind stays owed. An arrival that drops him in lands in a
+            // moment: kept hidden, as the load's own waits, at most kHideMostMs)
+            hide_ = false;
         }
     } else if (++settle_ >= settle_most) {
         out.start = true;
