@@ -466,7 +466,15 @@ TEST_CASE("hv spirit glue: doors from the walk's names and the actor's facing") 
     CHECK(g::DoorCandidate("Obj_SwitchShutter_A"));
     CHECK_FALSE(g::DoorCandidate("Enemy_Stalchild"));
     CHECK_FALSE(g::DoorCandidate("Obj_Do"));
-    CHECK_FALSE(g::DoorCandidate("Obj_FireTemple_SwitchShutter_A_01"));  // (as before: only the boss doors' actors)
+    // hv-spirit-all-doors: every door, also those named after their dungeon or town; no piece of a door.
+    for (const char* name : {"Obj_FireTemple_SwitchShutter_A_01", "Obj_FireTemple_Door_A_01", "Obj_Kakariko_Door_A_01",
+                             "Obj_HrlCity_Shop_Door_A_01", "Obj_LakeHrl_Door_B_01", "Obj_WaterTemple_SwitchShutter_A_07"}) {
+        CAPTURE(name);
+        CHECK(g::DoorCandidate(name));
+    }
+    CHECK_FALSE(g::DoorCandidate("Obj_ForestTemple_Door_Hinge_A_01"));
+    CHECK_FALSE(g::DoorCandidate("Obj_ForestTemple_ShutterFrame_A_01"));
+    CHECK_FALSE(g::DoorCandidate("Obj_FireTemple_PrisonCage_A_01"));
     const std::array<float, 9> facing_x{0, 0, 2, 0, 1, 0, 0, 0, 0};
     const auto d = g::DoorOf({1, 2, 3}, facing_x);
     REQUIRE(d);
@@ -520,7 +528,7 @@ TEST_CASE("hv spirit glue: every boss door is found by its place, with the room 
         CHECK_FALSE(g::InBossRoom(room, corner));
         CHECK(g::HeroInBossRoom(room, corner));
         using Hold = g::BossDoorHold;
-        CHECK(g::HoldAtBossDoor(room, at(-0.5f), false, true) == Hold::no_hero);
+        CHECK(g::HoldAtBossDoor(room, at(-0.5f), false, std::nullopt) == Hold::open);  // hv-spirit-all-doors: no Hero in
         CHECK(g::HoldAtBossDoor(room, at(-0.5f), true, true) == Hold::open);
         CHECK(g::HoldAtBossDoor(room, at(0.5f), false, std::nullopt) == Hold::open);
         // Only Jabu-Jabu's door makes its boss itself.
@@ -553,6 +561,53 @@ TEST_CASE("hv spirit glue: A opens the one boss door that makes its boss, at no 
         CHECK_FALSE(g::NearDoor(d, {door->x + 4.0f, door->y, door->z}));
         CHECK_FALSE(g::NearDoor(d, {door->x, door->y + 6.0f, door->z}));
     }
+}
+
+TEST_CASE("hv spirit glue: alone in a boss room until a Hero is past its door (hv-spirit-all-doors)") {
+    namespace g = CoopHvSpiritGame;
+    const CoopBoss::Room* forest = CoopBoss::RoomOfScene("ForestTemple");
+    const CoopBoss::Room* jabu = CoopBoss::RoomByIndex(2);
+    REQUIRE(forest != nullptr);
+    REQUIRE(jabu != nullptr);
+    g::LoneRoom l;
+    CHECK_FALSE(l.Step(false, forest, true, false));  // a Hero: as ever
+    CHECK_FALSE(l.Step(true, nullptr, false, false));
+    CHECK(l.Step(true, forest, false, false));  // from the scene on: the room asks just past the door
+    CHECK(l.Step(true, forest, true, false));
+    CHECK_FALSE(l.Step(true, forest, true, true));   // the Heroes come in
+    CHECK_FALSE(l.Step(true, forest, true, false));  // their win: still that fight's
+    CHECK(l.Step(true, forest, false, false));
+    CHECK(l.Step(true, jabu, true, false));
+
+    // Sent back to a Hero only from a boss of a fight broken off.
+    const CoopBoss::Room& gohma = *CoopBoss::RoomByIndex(0);
+    CHECK_FALSE(g::FightLeftOver(*forest, std::nullopt, false, std::nullopt, std::nullopt));
+    CHECK_FALSE(g::FightLeftOver(*forest, false, false, true, false));  // beaten
+    CHECK_FALSE(g::FightLeftOver(*forest, true, true, true, false));    // his body gone
+    CHECK(g::FightLeftOver(*forest, true, false, false, std::nullopt));
+    CHECK_FALSE(g::FightLeftOver(gohma, true, false, false, true));  // her ceiling wait
+    CHECK_FALSE(g::FightLeftOver(gohma, true, false, std::nullopt, std::nullopt));
+    CHECK(g::FightLeftOver(gohma, true, false, true, std::nullopt));
+
+    // Jabu-Jabu's: out in front of the door once the Heroes' fight is on and our game has no Barinade.
+    g::PutOut p;
+    CHECK_FALSE(p.Step(jabu, true, false, std::nullopt, true, 1000));
+    CHECK_FALSE(p.Step(jabu, true, true, std::nullopt, true, 2000));
+    CHECK_FALSE(p.Step(jabu, true, true, std::nullopt, false, 3000));  // an event: waits again
+    CHECK_FALSE(p.Step(jabu, true, true, std::nullopt, true, 4000));
+    CHECK(p.Step(jabu, true, true, std::nullopt, true, 4000 + g::kPutOutMs));
+    CHECK_FALSE(p.Step(jabu, true, true, true, true, 9000));
+    CHECK_FALSE(p.Step(jabu, true, true, false, true, 20000));  // dead is not "never made"
+    g::PutOut q;
+    CHECK_FALSE(q.Step(forest, true, true, std::nullopt, true, 0));
+    CHECK_FALSE(q.Step(forest, true, true, std::nullopt, true, 60000));  // his room makes him
+    const CoopDbno::Vec3 out = g::BeforeBossDoor(*jabu);
+    CHECK_FALSE(g::RoomSide(*jabu, out));
+    CHECK(g::HoldAtBossDoor(*jabu, out, true, std::nullopt) == g::BossDoorHold::boss_not_made);
+    const CoopLiveEvents::BossDoor* door = CoopLiveEvents::BossDoorOf(jabu->index);
+    sp::Door d;
+    d.foot = {door->x, door->y, door->z};
+    CHECK(g::NearDoor(d, out));  // his A works there
 }
 
 TEST_CASE("hv spirit glue: a Hero is past the boss door from his intro until he leaves, wins or goes quiet") {

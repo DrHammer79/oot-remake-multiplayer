@@ -327,6 +327,7 @@ struct Glue {
     bool scenes_on = true;
     bool scenes_live = false;  // logged once
     std::uint64_t requests_cursor = 0;
+    std::uint32_t lone_before = 0;  // CoopBossScenes::LoneRooms at the last scenes tick
     std::optional<std::int32_t> max_life;          // set by the hook (SetMaxLife)
     std::atomic<std::int32_t> max_life_from_others{0};   // the maximum another game's pickup gave us (0 none)
     std::optional<std::int32_t> max_life_write;    // for the hook (TakeMaxLifeWrite)
@@ -560,6 +561,9 @@ struct Glue {
             }
         }
         local.self = session->with_client([](coop::net::Client& c) { return c.player_number(); });
+        if (const Room* room = scene ? RoomOfScene(*scene) : nullptr) {
+            local.lone_villain = (CoopBossScenes::LoneRooms().load(std::memory_order_acquire) >> room->index & 1u) != 0;
+        }
         local.stage_scene = scenes.StageChangePlaying();  // T1: the sisters' merge is no death
         Actions act = sync.Tick(local, now_us);
         // With the area's rules on (Scenes below returns true then) the older dungeon-wide pull is dropped, so its
@@ -727,8 +731,12 @@ bool Glue::Scenes(Core::System& system, std::uint64_t main, const Local& local, 
         }
         searched.clear();
     }
+    // hv-spirit-all-doors: a lone Villain's refused intro asks are no start of a fight.
+    const std::uint32_t lone_now = CoopBossScenes::LoneRooms().load(std::memory_order_acquire);
+    CoopBossScenes::DropLoneAsks(ours, lone_now | std::exchange(lone_before, lone_now));
     CoopBossScenes::Local here;
     here.scene = local.scene;
+    here.lone_villain = local.lone_villain;
     here.position = local.position;
     here.event = event;
     here.self = local.self;

@@ -17,6 +17,7 @@
 #include <cmath>
 #include <cstdint>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -75,11 +76,16 @@ inline Asks AsksOf(std::uint64_t buttons, std::uint64_t opener_bit = pad::stick_
 }
 
 // An actor of the objects walk a spirit may pass through (docs/heroes-villains.md U12: the candidates). The boss
-// doors' actors are most of them named after their dungeon (Obj_FireTemple_SwitchShutter_A_02).
+// doors' actors and many others are named after their dungeon or town (Obj_FireTemple_SwitchShutter_A_02,
+// Obj_Kakariko_Door_A_01): a door's name part is followed by one letter there, a door's piece is not (Door_Hinge_A).
 inline bool DoorCandidate(std::string_view name) {
     if (name.starts_with("Obj_Door") || name.starts_with("Obj_SwitchShutter")) return true;
-    for (const CoopBoss::Room& room : CoopBoss::Rooms()) {
-        if (name == CoopBossDoor::ActorName(room.index)) return true;
+    if (!name.starts_with("Obj_")) return false;
+    for (const std::string_view part : {std::string_view("_Door_"), std::string_view("_SwitchShutter_")}) {
+        const std::size_t at = name.find(part);
+        if (at == std::string_view::npos) continue;
+        const std::string_view rest = name.substr(at + part.size());
+        if (rest.size() >= 2 && rest[0] >= 'A' && rest[0] <= 'Z' && rest[1] == '_') return true;
     }
     return false;
 }
@@ -115,19 +121,85 @@ inline bool HeroInBossRoom(const CoopBoss::Room& room, const CoopDbno::Vec3& p) 
     return CoopBoss::StillInside(room, CoopBoss::Vec{p[0], p[1], p[2]}) && RoomSide(room, p);
 }
 
-// Whether a boss door lets the spirit at `at` through, or what holds it. Out of the room: always. In: once a Hero is
-// past the door; and never past a door whose own event makes the boss (Jabu-Jabu's) before our game has made it
-// (`made`, as CoopBoss::MayMoveIn): the room would be empty. The boss door entry
+// Whether a boss door lets the spirit at `at` through, or what holds it (hv-spirit-all-doors: a spirit enters every
+// door). Out of the room, and in with no Hero past the door: always (LoneRoom keeps the fight from starting). Held is
+// only the way in at a door whose own event makes the boss (Jabu-Jabu's), once a Hero is past it and before our game
+// has made him (`made`, as CoopBoss::MayMoveIn): the fight would be on around an empty room. The boss door entry
 // (coop_boss_door.h) brought us in there; it is off by default (boss-door-2), so the spirit opens that door itself
 // (AOpensHeldDoor).
-enum class BossDoorHold : std::uint8_t { open, no_hero, boss_not_made };
+enum class BossDoorHold : std::uint8_t { open, boss_not_made };
+inline bool DoorMakesBoss(const CoopBoss::Room& room) {
+    const CoopLiveEvents::BossDoor* door = CoopLiveEvents::BossDoorOf(room.index);
+    return door != nullptr && door->door_asks_appear;
+}
 inline BossDoorHold HoldAtBossDoor(const CoopBoss::Room& room, const CoopDbno::Vec3& at, bool hero_past,
                                    std::optional<bool> made) {
-    if (RoomSide(room, at)) return BossDoorHold::open;
-    if (!hero_past) return BossDoorHold::no_hero;
+    if (RoomSide(room, at) || !hero_past) return BossDoorHold::open;
+    return DoorMakesBoss(room) && !CoopBoss::MayMoveIn(room, made) ? BossDoorHold::boss_not_made : BossDoorHold::open;
+}
+
+// hv-spirit-all-doors: a Villain in a boss's scene with no Hero past the boss door is alone: his game asks no intro of
+// that boss (CoopBossScenes::LoneRooms) and says nothing of that room (CoopBoss::Local::lone_villain), so the Heroes'
+// fight begins whole. Once a Hero is past the door while he is there he shares the fight until he is out of the room
+// (a Hero's win or death is no new start for him).
+struct LoneRoom {
+    const CoopBoss::Room* room = nullptr;
+    bool shared = false;
+    // `here`: the scene's boss room (null: none); `in_room`: our Link past its door.
+    bool Step(bool villain, const CoopBoss::Room* here, bool in_room, bool hero_past) {
+        if (here != room || !villain) shared = false;
+        room = here;
+        if (!villain || here == nullptr) return false;
+        shared = hero_past || (shared && in_room);
+        return !shared;
+    }
+};
+
+// ... and a boss alive in there with no Hero is one of a fight broken off (or, event-appear, made at once by a save that
+// has seen him): the spirit goes back to a Hero, so his game lets that body go and the next fight starts anew. Gohma is
+// placed: before her fight (at full life, in her ceiling wait, or neither read) she is no such boss.
+inline bool FightLeftOver(const CoopBoss::Room& room, std::optional<bool> alive, bool gone, std::optional<bool> hurt,
+                          std::optional<bool> pre_battle) {
+    if (alive != true || gone) return false;
+    if (!CoopBoss::AppearBodies(room).empty()) return true;
+    return hurt == true || pre_battle == false;
+}
+
+// ... and at Jabu-Jabu's: the spirit was in the room before the Heroes. Their door's event makes Barinade in their games
+// only, so ours has none: he is put out in front of the door, where his own A makes him (AOpensHeldDoor). Only after
+// kPutOutMs of it, and never once our game had the boss in this fight (dead or unread is not "never made").
+inline constexpr std::uint64_t kPutOutMs = 2000;
+struct PutOut {
+    bool had = false;
+    std::optional<std::uint64_t> since;
+    bool Step(const CoopBoss::Room* room, bool in_room, bool hero_past, std::optional<bool> made, bool free,
+              std::uint64_t now_ms) {
+        if (room == nullptr || !DoorMakesBoss(*room) || !hero_past) {
+            had = false;
+            since.reset();
+            return false;
+        }
+        had = had || made == true;
+        if (had || !in_room || !free) {
+            since.reset();
+            return false;
+        }
+        if (!since) since = now_ms;
+        return now_ms - *since >= kPutOutMs;
+    }
+};
+// (The bodies to ask FightLeftOver and the like about: the ones the room's event makes; Gohma's own.)
+inline std::span<const std::string_view> FightBodies(const CoopBoss::Room& room) {
+    const auto appear = CoopBoss::AppearBodies(room);
+    return appear.empty() ? CoopBoss::Bodies(room) : appear;
+}
+// The place in front of `room`'s boss door, outside.
+inline CoopDbno::Vec3 BeforeBossDoor(const CoopBoss::Room& room) {
     const CoopLiveEvents::BossDoor* door = CoopLiveEvents::BossDoorOf(room.index);
-    const bool by_door = door != nullptr && door->door_asks_appear;
-    return by_door && !CoopBoss::MayMoveIn(room, made) ? BossDoorHold::boss_not_made : BossDoorHold::open;
+    if (door == nullptr) return {};
+    const float toward = (room.centre_x - door->x) * door->forward_x + (room.centre_z - door->z) * door->forward_z;
+    const float out = toward > 0.0f ? -CoopHvSpirit::kDoorOutM : CoopHvSpirit::kDoorOutM;
+    return {door->x + out * door->forward_x, door->y + 0.5f, door->z + out * door->forward_z};
 }
 
 // hv-spirit-boss-door: the one door a spirit opens by hand. A door held as boss_not_made is asked by nothing else: only
