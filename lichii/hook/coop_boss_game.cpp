@@ -1985,9 +1985,9 @@ std::optional<CoopPuppet::Call> AimFrame(CoopPuppet::Guest& guest, std::uint64_t
         // The native ask is dropped while the hit replay is off (LICHII_COOP_OBJECTS_HIT_REPLAY / _PVP_REPLAY 0).
         const auto kind = CoopObjects::NativeHitsOn() ? CoopBossAim::Board::NativeKind(given) : std::nullopt;
         if (kind) {
-            CoopObjects::HurtOurLinkNative(given.quarters, given.at, given.from, *kind);
+            CoopObjects::HurtOurLinkNative(given.quarters, given.at, given.from, *kind, 0, CoopPvp::Refused::drop);
         } else {
-            CoopObjects::HurtOurLink(given.quarters, given.at, given.from);
+            CoopObjects::HurtOurLink(given.quarters, given.at, given.from, CoopPvp::Refused::drop);
         }
         LOG_INFO(Core, "coop: boss aim: the owner's boss hit our real-Player copy in its game (hit {}): we take {} "
                  "quarters ({})", given.seq, given.quarters, kind ? "HurtOurLinkNative" : "HurtOurLink");

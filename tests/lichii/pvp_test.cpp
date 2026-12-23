@@ -257,6 +257,71 @@ TEST_CASE("pvp: a monster's hit while a replayed PvP hit waits is not booked as 
     CHECK(gives[0].expect == 0);
 }
 
+namespace {
+// One hurt asked at life `life`, as GivePvp asks it (the hit replay on).
+CoopPvp::PendingGive Asked(const std::vector<CoopPvp::PendingGive>& gives, std::int32_t life, std::int32_t take,
+                           std::uint64_t now, CoopPvp::Refused refused) {
+    CoopPvp::PendingGive g;
+    g.take = take;
+    g.expect = CoopPvp::NextExpect(gives, life, take);
+    g.asked_ms = now;
+    g.replayed = true;
+    g.write = CoopPvp::WriteWhenRefused(refused, true);
+    return g;
+}
+} // namespace
+
+TEST_CASE("pvp: one bite hurts once: the enemy's copy hit our Link, then the owner's word of it (larvae-targets)") {
+    using CoopPvp::GiveStep;
+    using CoopPvp::Refused;
+    // The copy bit first: life 12 -> 8, invincible frames on. The owner's hit comes inside them and is refused.
+    std::vector<CoopPvp::PendingGive> gives{Asked({}, 8, 4, 100, Refused::drop)};
+    CHECK(CoopPvp::StepOf(gives[0], 8, 499, 400) == GiveStep::wait);
+    CHECK(CoopPvp::StepOf(gives[0], 8, 500, 400) == GiveStep::withdraw);  // never written: the life stays 8
+    // The copy's bite between the ask and its replay.
+    CoopPvp::LinkLifeWatch w;
+    gives = {Asked({}, 12, 4, 100, Refused::drop)};
+    CHECK_FALSE(w.Follow(gives, 12, 8, /*own_hit*/ true, /*replay_hit*/ false, /*id_read*/ true));
+    CHECK(CoopPvp::StepOf(gives[0], 8, 500, 400) == GiveStep::withdraw);
+    // The owner's hit alone: the game takes it, one hurt.
+    w.Reset();
+    gives = {Asked({}, 12, 4, 100, Refused::drop)};
+    CHECK_FALSE(w.Follow(gives, 12, 8, false, true, true));
+    CHECK(CoopPvp::StepOf(gives[0], 8, 150, 400) == GiveStep::taken);
+    // The hit replay off: the write is the only way to give it.
+    CHECK(CoopPvp::WriteWhenRefused(Refused::drop, false));
+}
+
+TEST_CASE("pvp: a player's refused hit is still written, and a dropped enemy hit never adds to it") {
+    using CoopPvp::GiveStep;
+    using CoopPvp::Refused;
+    std::vector<CoopPvp::PendingGive> gives{Asked({}, 8, 4, 100, Refused::write)};
+    CHECK(CoopPvp::StepOf(gives[0], 8, 499, 400) == GiveStep::wait);
+    CHECK(CoopPvp::StepOf(gives[0], 8, 500, 400) == GiveStep::write);  // row 388
+    CHECK(gives[0].expect == 4);
+    gives[0].write = false;
+    gives[0].carried = true;
+    CHECK(CoopPvp::StepOf(gives[0], 8, 500, 400) == GiveStep::settled);
+    // An enemy's hit of 4, then a player's of 2, both refused at life 12: only the player's 2 are taken.
+    gives = {Asked({}, 12, 4, 100, Refused::drop)};
+    gives.push_back(Asked(gives, 12, 2, 120, Refused::write));
+    CHECK(gives[1].expect == 6);
+    CoopPvp::DropRefused(gives, 0, 12);
+    REQUIRE(gives.size() == 1);
+    CHECK(gives[0].expect == 10);
+    // Near death the player's hit is still a whole one.
+    gives = {Asked({}, 2, 4, 100, Refused::drop)};
+    gives.push_back(Asked(gives, 2, 4, 120, Refused::write));
+    CoopPvp::DropRefused(gives, 0, 2);
+    CHECK(gives[0].expect == 0);
+    // The player's hit landed meanwhile (life 10): taken, not dealt again.
+    gives = {Asked({}, 12, 4, 100, Refused::drop)};
+    gives.push_back(Asked(gives, 12, 2, 120, Refused::write));
+    gives[1].written = true;
+    CoopPvp::DropRefused(gives, 0, 10);
+    CHECK(CoopPvp::StepOf(gives[0], 10, 200, 400) == GiveStep::taken);
+}
+
 TEST_CASE("pvp: a heart while a PvP hit waits is not taken back by the written life") {
     using CoopPvp::PendingGive;
     CoopPvp::LinkLifeWatch w;

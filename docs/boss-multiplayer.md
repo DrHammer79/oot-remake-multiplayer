@@ -541,6 +541,12 @@ name):
 
 A boss with an open N4 keeps its turn row and is not steered (design section 2).
 
+**One bite hurts once** (larvae-targets; bosses and small enemies). The copy in the hurt player's own game can hit their
+Link itself, and the owner's word of the same hit then comes inside the invincible frames of the first. The game refuses
+it, and `GivePvp` wrote it to the life all the same (row 388, a rule for players' hits). A hit from `TakeOurs` is now
+asked with `CoopPvp::Refused::drop`: a refused one is not written and its waiting replay is withdrawn. Players' hits are
+written as before. Line: `the game did not take the hit of <q> ...; nothing written`. Tests: `pvp_test.cpp`.
+
 Built (build-boss-aim-0144, phases 1-3): the steered bosses are `CoopBossAim::kSteeredBosses` (Gohma, King Dodongo,
 Barinade, Volvagia, Ganon and his second half), each with a no-turn row (`TurnRule::steered`). In the owner's game
 the policy picks, per boss and frame: while stunned the nearest; else whoever hit it within 4 s; else the nearest
