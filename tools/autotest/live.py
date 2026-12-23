@@ -44,6 +44,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import hookshot  # noqa: E402  (the same folder)
 import kit_tools  # noqa: E402
+import kit_needs  # noqa: E402
 import lanes  # noqa: E402  (the same folder; it brings tools/hookshot/hs.py)
 import session_activity  # noqa: E402  (a client of a game's bridge keeps the idle watchdog off)
 
@@ -552,6 +553,21 @@ def state(a):
     return kit_tools.StateHistory(os.path.join(d, "state-history.json")).reply(out, getattr(a, "since", None))
 
 
+def older_module(s, x, script):
+    """Why game x cannot run this script: a line its module is too old to know (kit_needs); None when it can, or when
+    no line needs a newer one."""
+    needs, port = kit_needs.script_needs(script), s["games"][x].get("playtest_port")
+    if not needs or not port:
+        return None
+    c = playtest_client.Client(port, timeout=5.0, hold=False)
+    try:
+        kit_needs.refuse_older(c, needs, "this script")
+    except ValueError as e:
+        return str(e)
+    finally:
+        c.close()
+
+
 def do(a):
     d = os.path.abspath(a.session)
     s = open_session(d)
@@ -565,6 +581,9 @@ def do(a):
         return {"error": "game %s is not in this session (it has %s)" % (x, " and ".join(session_tags(s)))}
     if not s["games"][x]["commands"] and any(st.kind in hookshot.MODULE_ONLY for st in steps):
         raise attached_lacks(x, "commands file", "commands")
+    why = older_module(s, x, a.script)
+    if why:
+        return {"error": why}
     b = bridge(s, x)
     err = None
     try:

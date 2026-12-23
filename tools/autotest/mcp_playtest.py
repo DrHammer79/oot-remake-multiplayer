@@ -27,6 +27,7 @@ import kit_fight  # noqa: E402
 import kit_look  # noqa: E402
 import kit_menu  # noqa: E402
 import kit_move  # noqa: E402
+import kit_needs  # noqa: E402
 import kit_route  # noqa: E402
 import kit_screens  # noqa: E402
 import kit_session  # noqa: E402
@@ -1170,6 +1171,13 @@ class Game:
         return c
 
     def _call(self, name, args):
+        """One tool on this game, unless its module is too old for it (kit_needs)."""
+        kit_needs.refuse_older(self.client, kit_needs.call_needs(name, args), name)
+        care = kit_needs.note_older(self.client, name)
+        out = self._run_tool(name, args)
+        return dict(out, older_build=care) if care and isinstance(out, dict) else out
+
+    def _run_tool(self, name, args):
         c = self._driver()
         if name == "get_state":
             s = c.state()

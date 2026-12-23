@@ -21,6 +21,7 @@ import argparse  # noqa: E402
 import desync_check  # noqa: E402
 import kit_tools  # noqa: E402
 import live  # noqa: E402
+import kit_needs  # noqa: E402
 import mcp_playtest  # noqa: E402
 import playtest_client as pc  # noqa: E402
 import playtest_helpers as ph  # noqa: E402
@@ -137,7 +138,7 @@ class FakeGame:
     def answer(self, m):
         cmd = m.get("cmd")
         if cmd == "hello":
-            return {"ok": True, "protocol": 1, "control": True}
+            return {"ok": True, "protocol": 1, "control": True, "has": " ".join(kit_needs.NEEDS)}
         if cmd == "pause":
             self.paused = True
             return {"ok": True}

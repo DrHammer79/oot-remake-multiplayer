@@ -8,6 +8,8 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <sstream>
+#include <string>
 #include <thread>
 
 #include "coop_playtest_core.h"
@@ -427,6 +429,19 @@ TEST_CASE("playtest: move parses its world yaw, strength and frames") {
     Request pad = *r;
     const std::string c = ControlInput(pad, 4);
     CHECK(c.find("\"lx\":0.000000,\"ly\":0.000000") != std::string::npos);
+}
+
+TEST_CASE("playtest: each command of the module's list is one the bridge knows") {
+    std::istringstream list{std::string(CoopPlaytest::kHas)};
+    int commands = 0;
+    for (std::string word; list >> word;) {
+        if (word.rfind("cmd:", 0) != 0) continue;
+        ++commands;
+        std::string error;
+        CoopPlaytest::ParseRequest("{\"cmd\":\"" + word.substr(4) + "\"}", error);
+        CHECK_MESSAGE(error.rfind("cmd:", 0) != 0, word);
+    }
+    CHECK(commands == 17);
 }
 
 TEST_CASE("playtest: every command parses, ids come back as given") {

@@ -26,6 +26,17 @@ namespace CoopPlaytest {
 
 inline constexpr int kProtocol = 1;
 inline constexpr std::size_t kMaxLine = 64 * 1024;
+// What this module can do for the play-test tools: the bridge's commands, the test lines `act` takes, the `menu` words
+// and behaviours a tool relies on. `hello` gives it, and tools/autotest/kit_needs.py compares it with what the tools
+// need (also from the module file, by the first word). A new command, line or behaviour gets its word here.
+inline constexpr std::string_view kHas =
+    "PLAYTEST-HAS"
+    " cmd:hello cmd:state cmd:pause cmd:resume cmd:step cmd:input cmd:move cmd:act cmd:warp cmd:flag"
+    " cmd:flag_read cmd:text cmd:give cmd:dump cmd:to_title cmd:shot cmd:key act:chat act:give act:wear"
+    " act:dress act:assign act:place act:face act:guard act:aim act:kill act:hit act:stun act:drop"
+    " act:verb act:bossvar act:hurt act:setflag act:setenum act:menu act:dump act:event act:autosave"
+    " menu:customize menu:close menu:host menu:paste menu:leave menu:main menu:window flag-refuses"
+    " warp-event solo-world chat-note";
 inline constexpr std::uint32_t kMaxFrames = 3600;   // step, input
 inline constexpr double kDefaultIdleS = 600.0;      // a hold with no command this long ends by itself
 

@@ -563,7 +563,7 @@ std::optional<Request> ParseRequest(std::string_view line, std::string& error) {
         r.typed = KeyTyped(*key);
         return r;
     }
-    error = "cmd: hello, state, pause, resume, step, input, move, act, warp, flag, flag_read, text, give, dump, shot or key";
+    error = "cmd: hello, state, pause, resume, step, input, move, act, warp, flag, flag_read, text, give, dump, to_title, shot or key";
     return std::nullopt;
 }
 

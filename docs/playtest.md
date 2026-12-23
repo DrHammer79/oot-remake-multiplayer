@@ -36,6 +36,21 @@ with `--display \\.\DISPLAY2` (a device name), or the environment variable `OOT_
 game's own control bridge, so they work wherever the windows are. A bridge shot leaves out Longshot's overlays (the
 co-op pages); read `menu` in the state instead.
 
+## Do the halves match
+
+The tools (Python) and the module inside the game are two halves, and a new tool can need a newer module. `hello` gives
+`has`: the commands, `act` lines, `menu` words and behaviours this module has (`kHas` in
+`hookshot/src/coop_playtest_core.h`). `tools/autotest/kit_needs.py` compares it with what the tools need, in seconds:
+
+- `python kit_needs.py --port 5001 --port 5002` asks running games, `--dll hookshot_coop.dll` reads a module file with
+  no game. It says MATCH, or names each missing piece, the tools that rely on it, and whether to leave them or take care.
+- `--rules FILE` also says whether the tester's rules page is the one the kit was installed with (`RULES.sha256`, written
+  beside the kit's `VERSION` at the install).
+- A tool that cannot work on the game's module refuses with "needs a newer build" and sends nothing (`to_title`, `menu`
+  window, a `bossvar` line). `flag` and `warp` work on an older module, and their reply then has `older_build`: what to
+  look at yourself.
+- A new command, line or behaviour gets its word in `kHas`, and a row in `NEEDS` (`kit_needs.py`).
+
 ## Bridge protocol
 
 The play-test bridge is a small part of the co-op module inside each game (`hookshot/src/coop_playtest.cpp`). An agent

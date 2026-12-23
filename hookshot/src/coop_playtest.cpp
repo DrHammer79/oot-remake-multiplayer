@@ -550,7 +550,8 @@ std::string Handle(const Request& r) {
 
     if (r.cmd == "hello") {
         const bool control = g_control.Open();
-        return ok("\"protocol\":" + std::to_string(kProtocol) + ",\"control\":" + (control ? "true" : "false"));
+        return ok("\"protocol\":" + std::to_string(kProtocol) + ",\"control\":" + (control ? "true" : "false") +
+                  ",\"has\":" + Quote(kHas));
     }
     if (r.cmd == "state") return ok(StateMembers());
     if (r.cmd == "pause") {
