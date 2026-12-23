@@ -3495,8 +3495,12 @@ void Session::on_object_message(ConnectionId id, Connection& c, std::uint8_t cha
     }
   } else if (spawn) {
     oid = spawn->id;
-    if (spawn->id.maker != c.number || objects_.count(oid)) {
+    const auto alive = objects_.find(oid);
+    if (spawn->id.maker != c.number || alive != objects_.end()) {
       ++stats_.object_refused;
+      if (spawn->id.maker == c.number && !alive->second.removed && alive->second.owner != id) {
+        note_made_clash(c, *spawn, alive->second.scene, now_us);
+      }
       return;
     }
     // fix-spawn-grief-0144: only what a player's game makes for the others, at its rate and count.
@@ -8476,6 +8480,19 @@ void Session::guard_refused(Connection& c, const std::string& what, std::uint64_
   }
   // fix-public-automod-0144: a flood of them gets the game kicked by the server (public and dedicated games).
   if (toward_kick) note_refused(c, "spawns or world changes", now_us);
+}
+
+// fix-made-id-restart-clash-0153: its game made an id another player's game still has (an earlier game of that player
+// number made it). The numbers start at the WELCOME's time so that this cannot be; if it is, the others do not see the
+// new enemy, and the log says so (one line a minute at most).
+void Session::note_made_clash(Connection& c, const ObjectSpawn& spawn, const std::string& scene, std::uint64_t now_us) {
+  constexpr std::uint64_t kLogEveryUs = 60'000'000;
+  if (c.made_clash_logged_us != 0 && now_us - c.made_clash_logged_us < kLogEveryUs) return;
+  c.made_clash_logged_us = now_us == 0 ? 1 : now_us;
+  log("made spawn refused: player " + std::to_string(c.number) + "'s " +
+      (spawn.actor.size() <= 64 ? spawn.actor : spawn.actor.substr(0, 64) + "...") + " " +
+      std::to_string(spawn.id.maker) + ":" + std::to_string(spawn.id.value) + " is still alive in " +
+      (scene.empty() ? std::string("?") : scene));
 }
 
 std::uint64_t Session::guard_refusals(std::uint8_t number) const {

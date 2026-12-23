@@ -1874,6 +1874,10 @@ Sync::Object* Sync::OwnHatchling(const proto::Vec3& at, std::uint64_t now_us) {
     return best;
 }
 
+void Sync::SetMadeBase(std::uint64_t welcome_server_us) {
+    made_counter_ = std::max(made_counter_, std::min(welcome_server_us >> kMadeUnitShift, kMadeBaseMost));
+}
+
 void Sync::Reset() {
     scene_.clear();
     if (!objects_.empty()) {
@@ -1937,7 +1941,8 @@ void Sync::Reset() {
     grabbing_.clear();
     decider_ = 0;
     // next_key_ and made_counter_ go on: the director never makes a key
-    // twice, and the server keeps made ids until they are removed.
+    // twice, and the server keeps made ids until they are removed. (A game
+    // started again goes on from its WELCOME's time: SetMadeBase.)
     std::lock_guard lock(inbox_mutex_);
     inbox_.clear();
     takes_in_.clear();  // the new scene's actors are made knowing every key
@@ -6148,7 +6153,7 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
                     not_made(why);
                     continue;
                 }
-                // Our game started again counts from 0: never a number the server still has from before.
+                // Never a number the server still has from before (a game started again is past them: SetMadeBase).
                 // (a chest's or a pot's id has its kind above its number)
                 const std::uint64_t number =
                     spawn->id.value & ~(kRogueEliteBit | kRaisedBit | CoopRogueProp::kKindMask);
