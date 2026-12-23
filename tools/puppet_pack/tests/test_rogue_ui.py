@@ -119,16 +119,11 @@ class P2LayoutTest(unittest.TestCase):
             ru.result_places(card({"T_Text_00": (0, -600, 1500, 84)}))
 
     def test_bar_place(self):
-        # (P5) under the last line (677, 60 high), HUD_BAR_GAP below it, centred on the frame.
-        self.assertEqual(ru.bar_place(timer(), (1256.0, 155.0)), (0.0, 677.0 - 30.0 - ru.HUD_BAR_GAP - 77.5))
-        # the gauge's body 198 right of the part's origin (1.1.1 PaMpGauge_00): the part goes 198 left of centre.
-        self.assertEqual(ru.bar_place(timer(), (1256.0, 155.0), 198.0), (-198.0, 677.0 - 30.0 - ru.HUD_BAR_GAP - 77.5))
-
-    def test_bar_place_under_the_icon_row(self):
-        # (design-trial-hud-icons-0152) the bar under the buttons' row when it is taller than the line
-        self.assertEqual(ru.bar_place(timer(), (1256.0, 155.0), 0.0, 424.0), (0.0, 424.0 - ru.HUD_BAR_GAP - 77.5))
-        # ... by the bar's seen body when it is known, not by its part's mostly empty box
-        self.assertEqual(ru.bar_place(timer(), (1256.0, 155.0), 0.0, 424.0, 12.0), (0.0, 424.0 - 2 * ru.HUD_BAR_GAP - 12.0))
+        # (P5) centred on the frame, on HUD_BAR_Y.
+        self.assertEqual(ru.bar_place(timer()), (0.0, ru.HUD_BAR_Y))
+        # the gauge's body 198 right of the part's origin (1.1.1 PaMpGauge_00): the part goes 198 left of centre; the
+        # bar as seen 4 under the origin: the part goes 4 higher.
+        self.assertEqual(ru.bar_place(timer(), 198.0, -4.0), (-198.0, ru.HUD_BAR_Y + 4.0))
 
     def test_icon_row(self):
         # 1.1.1's Pa_SelectItem_00 (380 x 492 at 0.85) over 1.1.1's level bar (768 wide as seen): exactly as wide as
@@ -405,13 +400,20 @@ class GameFilesTest(unittest.TestCase):
         gauge = next(x for n, x in entries if n == ru.HUD_BAR_LAYOUT + ".buil")
         body_x = ru.bar_body_x(gauge)
         self.assertAlmostEqual(body_x, 198.0, places=3)   # (1.1.1: W_GaugeSh_00 -218 .. 614 from the part's origin)
-        for got, want in zip(fs.origin(hud, ru.HUD_BAR), ru.bar_place(hud, bar_size, body_x, bottom, ru.bar_seen(gauge)[1])):
+        for got, want in zip(fs.origin(hud, ru.HUD_BAR), ru.bar_place(hud, body_x, ru.bar_seen(gauge)[1])):
             self.assertAlmostEqual(got, want, places=3)   # (float32 in the file)
-        # the bar as seen clear of the pick screen's heading (fix-trial-images-0152: it ran through "Reroll")
+        # the bar as seen clear of the pick screen's heading and cards and of the game's banner (fix-trial-images-0152: it
+        # ran through "Reroll", then lay behind the banner)
         pick = next(x for nm, x in entries if nm == ru.SCREEN + ".buil")
-        heading = fs.origin(pick, ru.LINE_NAME % 0)[1] + fs.pane(pick, ru.LINE_NAME % 0)[3] / 2
+        heading = fs.origin(pick, ru.LINE_NAME % 0)[1] - fs.pane(pick, ru.LINE_NAME % 0)[3] / 2
+        cards = fs.origin(pick, ru.SLOT_NAME % 0)[1] + 440 / 2   # (the cursor's frame P_CursorLine_00, 440 high)
+        info = next(x for nm, x in entries if nm == "SimpleInfo_00.buil")
+        banner = snail_uiedit.pane_rects(snail_layout.Layout(bytes(info)), hidden=True)["W_Bg_00"]
+        self.assertLess(heading, banner[1])   # (the heading is the nearer of the two)
         r = snail_uiedit.pane_rects(snail_layout.Layout(bytes(gauge)), hidden=True)[ru.HUD_BAR_SEEN]
-        self.assertGreater(fs.origin(hud, ru.HUD_BAR)[1] + r[1], heading)
+        y = fs.origin(hud, ru.HUD_BAR)[1]
+        self.assertLess(y + r[3], heading - 20)
+        self.assertGreater(y + r[1], cards + 20)
         # the gauge's body exactly centred on the HUD frame (x 0) in the built layout
         self.assertAlmostEqual(fs.origin(hud, ru.HUD_BAR)[0] + body_x, ru.hud_places(hud)[-1][0], places=3)
         ui_pack.check_own_parts(entries, entries, fs.COMMON_ARCHIVE)

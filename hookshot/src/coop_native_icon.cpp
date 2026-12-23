@@ -79,7 +79,7 @@ float TileFrame(std::string_view name) {
         std::string_view prefix;   // (a texture name or the start of several)
         float frame;
     };
-    static constexpr std::array<Step, 20> kSteps{{
+    static constexpr std::array<Step, 22> kSteps{{
         // the game's own (f_80a96170's table by item number, main 1.1.1; the scale at the frame)
         {"Item_DekuNut", 6.0f},                                   // 0.30
         {"Item_Bombchu", 5.0f}, {"Item_Bomb", 4.0f},              // 0.55 (the bags below: Item_BombBag_)
@@ -93,7 +93,9 @@ float TileFrame(std::string_view name) {
         // not on the game's item choice, a picture smaller than most: 0.63
         {"Item_Arrow_Normal", 28.0f}, {"Item_FairyBless_", 28.0f}, {"Armor_Child_Mask_Goron", 28.0f},
         // not on it, about a bomb's size: 0.55
-        {"Armor_Adult_", 4.0f}, {"Armor_Child_", 4.0f},
+        {"Armor_Adult_", 4.0f}, {"Armor_Child_", 4.0f}, {"Obj_Armor_", 4.0f},
+        // the pack's form pictures (form_icons.py leaves a margin around each): 0.63
+        {"CoopForm_", 28.0f},
     }};
     if (name.starts_with("Item_BombBag_")) return 1.0f;
     for (const Step& s : kSteps) {

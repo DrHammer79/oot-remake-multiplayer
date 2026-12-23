@@ -92,6 +92,9 @@ struct FakeGame final : nui::Game {
         } else if (f == At(fs::addr::kTablePane)) {
             r = PaneOf(last_path);
             m.text = last_path;
+        } else if (f == At(CoopNativeIcon::addr::kAnimFind)) {
+            m.text = Text(x[1]);
+            r = PaneOf(m.text);
         } else if (f == At(CoopNativeIcon::addr::kNew)) {
             r = next_obj;
             next_obj += 0x100;
@@ -148,6 +151,11 @@ struct FakeGame final : nui::Game {
     }
     void NoUiHeap() {
         for (std::uint64_t i = 0; i < 8; ++i) mem.erase(ui_manager + CoopUiHeap::kMakerOffset + i);
+    }
+    std::map<std::uint64_t, float> stops;   // animation -> the frame it was stopped at last
+    std::optional<std::uint64_t> CallFloat(std::uint64_t f, std::uint64_t x0, float s0) override {
+        if (f == At(CoopNativeIcon::addr::kAnimStopAt)) stops[x0] = s0;
+        return 0;
     }
     std::uint64_t Main() const override { return kMain; }
     std::vector<std::string> Sets() const {
@@ -441,6 +449,16 @@ TEST_CASE("build-forms-link-slot-picture-0145: Link's slot shows his tunic's ico
     CHECK(g.Visible(fs::SlotPanePath(4, fs::kSlotPicture)) == true);
     CHECK(g.Visible(fs::SlotPanePath(5, fs::kSlotPicture)) == true);
     CHECK(Has(s.TakeLines(), "pictures: 3 set, first Obj_Armor_Child_Normal"));
+    // (fix-trial-images-0152: each picture sized to its box; a move sizes the slots that changed)
+    const auto at = [&](std::size_t i) { return g.stops[PaneOf(fs::SlotPath(i) + "/ItemPattern")]; };
+    CHECK(at(3) == 4.0f);
+    CHECK(at(4) == 28.0f);
+    CHECK(at(5) == 28.0f);
+    eui::SwapView moved = Forms(1);
+    moved.actors[0] = "Obj_Armor_Child_Normal";
+    s.Step(g, moved, 600);
+    CHECK(at(2) == 4.0f);
+    CHECK(at(3) == 28.0f);
     const auto shown = fs::ShownFor(v);
     CHECK(shown.pictures[3] == "Obj_Armor_Child_Normal");
     CHECK(shown.pictures[4] == "CoopForm_Stalchild");
