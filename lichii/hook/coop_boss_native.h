@@ -1419,6 +1419,9 @@ private:
         std::uint64_t taken_step = ~std::uint64_t{0};
         std::uint64_t busy_step = ~std::uint64_t{0};
         int busy_asks = 0;
+        // fix-phantom-ganon-rally-0152: the node its own AI last asked a move with as ours (own_node is learnt as a copy
+        // alone, so a boss that was ours from the start had none). KnockDown names it.
+        std::uint64_t owner_node = 0;
         // design-enemy-sync phase 6: until when its own time runs after our event ended or after it came back from
         // life 0 (kAfterEventSteps); its place is its own then too (CopiesLeavingPlace).
         std::uint64_t own_until = 0;
