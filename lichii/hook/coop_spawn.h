@@ -790,7 +790,8 @@ public:
     std::map<std::uint64_t, std::uint64_t> Live() const;  // key to actor
     // True while a long-lived copy (an enemy) would wait for a slot: the test of the create step itself. A copy being
     // made counts, a prop of any game does not (its slots are its own; its key alone does not say it is a prop).
-    bool EnemySlotsFull() const;
+    // Any thread: the calc thread says it each frame and at each create (slots_ is its own, under no lock).
+    bool EnemySlotsFull() const { return enemy_slots_full_.load(std::memory_order_relaxed); }
     // anim-sync-all P2: the live copies another player's poses drive (Copy::pose_of of the last SetInput), as
     // CoopPose targets (order: the key; Sync's keys grow, so the newest shot of one model wins, B2).
     std::vector<CoopPose::CopyTarget> PoseTargets() const;
@@ -924,7 +925,8 @@ private:
                                              std::uint64_t now_ms, int tries);
 
     std::size_t UsedCopySlots(bool shots) const;  // slots busy with no prop in them, with or without the shot lane's
-    bool LongLivedFull() const;                   // (both: mutex_ held)
+    bool LongLivedFull() const;                   // (both: the calc thread only)
+    std::atomic<bool> enemy_slots_full_{false};   // EnemySlotsFull
 
     Log log_;
     std::function<void(std::uint64_t key)> on_made_;  // SetOnMade
