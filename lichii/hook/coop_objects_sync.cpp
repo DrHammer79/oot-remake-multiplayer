@@ -7196,6 +7196,9 @@ void Sync::StunGuessNotes(Object& o, const Seen& s, std::uint8_t self, std::uint
             notes_.emplace_back("boss stun: " + who + "'s replayed stun stunned our " + s.name + " here ('" + shown +
                                 "')");
             o.stun_watch_until = 0;
+        } else if (s.animation && s.animation->name == "BombEat") {
+            // guest-stun-3 (NEXT2-174): King Dodongo goes down only after he has eaten the bomb, longer than the wait.
+            o.stun_watch_until = now_us + kStunWatchUs;
         } else if (now_us >= o.stun_watch_until) {
             notes_.emplace_back("boss stun guess D: " + who + "'s replayed stun on our " + s.name +
                                 " was written, but our game played no stun in 1.5 s (now '" +
