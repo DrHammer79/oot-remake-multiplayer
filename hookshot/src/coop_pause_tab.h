@@ -1028,8 +1028,8 @@ std::string HelpText(const std::string& utf8, std::size_t width_max = kHelpWidth
 // A help longer than the caption, shown whole a page at a time instead of cut with "...": the pages the Mods tab's
 // About text uses (CoopModsTab::HelpPages: each fits kHelpWidth x kHelpLines, ending at a stop or a space), the next
 // one every kHelpPageMs, round again after the last; a new help starts at its first page. Any language: the words
-// stay as they are. Co-op's own helps all fit one page (fix-menu-help-fit-0141, i18n_test "help pages"): what still
-// pages is a mod's About (its author's words) and the title's one-line hint.
+// stay as they are. The helps of co-op's first pages fit one page (fix-menu-help-fit-0141, i18n_test "help pages"); a
+// longer one, and a mod's About (its author's words), turns its pages at a sentence's or a clause's end.
 inline constexpr std::uint64_t kHelpPageMs = 6000;
 // A help as one-line pages (the title's hint line): each at most `letters` letters of width and `bytes` bytes
 // (CoopTextFit's measure), ending at a space where one is in its second half; line ends read as spaces.

@@ -296,7 +296,7 @@ std::vector<std::string> HelpPages(const std::string& text) {
             continue;
         }
         std::string cur;
-        std::size_t took = 0, brk = 0, end = 0;
+        std::size_t took = 0, brk = 0, end = 0, clause = 0;
         for (std::size_t k = i; k < pieces.size(); ++k) {
             if (!FitsHelp(cur + pieces[k].bytes)) break;
             cur += pieces[k].bytes;
@@ -305,11 +305,16 @@ std::vector<std::string> HelpPages(const std::string& text) {
             // (a sentence's end: a stop with a space, a line end or nothing after it, or a Chinese one; "1.1.1" is none)
             const bool next_breaks = k + 1 >= pieces.size() || pieces[k + 1].space || pieces[k + 1].bytes == "\n";
             if ((pieces[k].ends && (next_breaks || pieces[k].bytes.size() > 1)) || pieces[k].bytes == "\n") end = took;
+            if (pieces[k].stops && (next_breaks || pieces[k].bytes.size() > 1)) clause = took;
         }
         // tabs-card-0121 (rc4: the Mods list's help read "... A new seed needs a restart of the"): a page ends where a
-        // sentence does when one ends in its second half, else where a word does; the list shows the first page alone.
-        if (i + took < pieces.size() && end > 0 && end * 2 >= took) brk = end;
-        if (i + took < pieces.size() && brk > 0 && brk * 2 >= took) {   // (a page ends where a sentence or word does)
+        // sentence does, however short the page; a sentence longer than a page at its last comma, colon or the like
+        // (in the page's second half), else where a word does; the list shows the first page alone. (Until 2026-12-23
+        // a sentence's end counted in the second half only: "... instead of a Game Over, and another player".)
+        const bool more = i + took < pieces.size();
+        if (more && end > 0) brk = end;
+        else if (more && clause * 2 >= took && clause > 0) brk = clause;
+        if (more && brk > 0 && (brk == end || brk * 2 >= took)) {
             cur.clear();
             for (std::size_t k = 0; k < brk; ++k) cur += pieces[i + k].bytes;
             took = brk;
