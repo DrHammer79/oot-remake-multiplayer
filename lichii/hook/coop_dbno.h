@@ -312,7 +312,7 @@ struct Teammate {
     // neither keep a fallen player in the arena waiting (nobody in the arena standing is the run's all down) nor are
     // watched or come up beside (a spectator is never moved out of the arena). Set only while a run is on.
     bool out_of_run = false;
-    // Heroes vs Villains in free play (Input::hv_free_play): the respawns they have left as the server counts them
+    // Heroes vs Villains (Input::hv_free_play, hv_round): the respawns they have left as the server counts them
     // (ROUND_STATE), kRoundUnlimited without a limit.
     std::uint8_t respawns_left = 0;
 };
@@ -355,6 +355,12 @@ struct Input {
     // (docs/heroes-villains.md "Down but not out with Villains"). respawns_left: our own (Teammate::respawns_left).
     bool hv_free_play = false;
     std::uint8_t respawns_left = 0;
+    // Heroes vs Villains, a round runs: nobody up is never the Game Over there. A Hero with a respawn left comes back
+    // at the entrance, one with none waits: the server ends the round (at the latest when its time is out).
+    bool hv_round = false;
+    // The server told that no round runs (over, stopped, the mode off). Not the same as !hv_round: a new connection
+    // knows neither yet.
+    bool hv_no_round = false;
     // design-dbno-boss-revive-grow-0142: our boss fight runs (CoopBoss::Fighting: its intro, fight or outro).
     bool boss_fight = false;
     // design-boss-owner-model-0144 P5 (rule 7): boss_fight with the boss_down_spectate key on (coop_dbno_game.cpp
@@ -472,7 +478,7 @@ private:
     // Nobody nearby: our Link to the entrance at once, then up (row 318).
     void ToEntranceAlone(Output& out, std::uint64_t now_us);
     bool Quiet(const Input& in) const;
-    // Heroes vs Villains in free play: follows the teammates' respawn counts (a count falls as its respawn starts, so
+    // Heroes vs Villains: follows the teammates' respawn counts (a count falls as its respawn starts, so
     // the last one is at 0 while its Hero is on the way back up).
     void NoticeRespawns(const Input& in);
     bool OwnRespawn(const Input& in) const;                      // we have one left, or ours is under way
@@ -519,7 +525,11 @@ private:
     std::uint64_t boss_fight_us_ = 0;
     // design-boss-owner-model-0144 P5: Event::boss_watch told in this spectating spell.
     bool boss_told_ = false;
-    // Heroes vs Villains in free play (NoticeRespawns).
+    // Heroes vs Villains: a round ran, as last told; and it ended while we were down or watching: everyone comes back
+    // up, nobody is out, whatever respawns the next round or free play gives.
+    bool in_round_ = false;
+    bool round_over_ = false;
+    // Heroes vs Villains (NoticeRespawns).
     bool own_paid_ = false;             // spectating with a respawn that was left when it began
     std::uint64_t hold_wait_us_ = 0;    // how long we have waited for another Hero's respawn (kRespawnHoldUs)
     struct Paid {
