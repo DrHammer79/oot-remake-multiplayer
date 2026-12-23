@@ -2937,12 +2937,16 @@ TEST_CASE("hookshot: forms-solo-0153: Enemy forms run with no session") {
         return hook.substr(at, hook.find("\n}\n", at) - at);
     };
     const std::string solo = body("void LocalFrameOff(Core::System& system, bool writes) {");
-    const auto gate = solo.find("if (CoopEnemyFormsGame::SwitchOn() || forms_until != 0) {");
+    const auto gate = solo.find("const bool forms = CoopEnemyFormsGame::SwitchOn() || forms_until != 0;");
     REQUIRE(gate != std::string::npos);
     const auto call = solo.find("SoloFormsFrame(base, memory, reading);", gate);
     REQUIRE(call != std::string::npos);
     CHECK(gate > solo.find("if (!writes) {"));  // (a code mod's read-only frame: never)
     CHECK(call < solo.find("if (!step.Publish(CoopLocalGame::HasSeats())) return;"));
+    // With forms on, the director is told by their part alone: no "nobody tells our Link" first (a load).
+    const auto idle = solo.find("RogueSoloIdle();", gate);
+    REQUIRE(idle != std::string::npos);
+    CHECK(solo.rfind("} else if (!forms) {", idle) != std::string::npos);
     const std::string parts = body("void SoloFormsFrame(u64 base, EmulatorMemory& memory,");
     for (const char* part : {"Coop::UseLifeGaugeCaller(base);", "CoopEnemyFormsUnlock::Frame(",
                              "CoopFormUnlockNotice::Frame(", "CoopEnemyFormsGame::Frame(", "CoopSpawn::SoloTell("}) {
