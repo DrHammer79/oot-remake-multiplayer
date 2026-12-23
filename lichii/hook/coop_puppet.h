@@ -32,6 +32,7 @@
 #include "coop_as_vars.h"
 #include "coop_char_colours.h"  // row 353: GearPiece (a parked real Player's hidden gear)
 #include "coop_create_gate.h"  // fix-create-oom-crash-0144: the scene's create gate
+#include "coop_elink_heap.h"  // look-donor-room: LookRetry
 #include "coop_native_keep.h"  // row 405: the real Player kept on its player's place
 #include "coop_native_player.h"
 #include "coop_ocarina.h"
@@ -1236,6 +1237,7 @@ public:
         // Equipment handles (bit = handle = the slot of kGearSlots) of the carried pieces (GearIsCarried: the held
         // item, the tools) their player has none of now: CoopNativeLook::Copy's `idle_handles`.
         std::uint32_t idle_handles = 0;
+        bool room_wait = false;   // look-donor-room: its donor waits for room in the effect heap (ELinkRoomWait)
     };
     std::vector<LookView> NativeLooks() const;
     // Row 11 animations: the look Dresser's word (CoopNativeLook::Dresser::Dressed): player `number`'s real Player
@@ -2127,6 +2129,12 @@ private:
     // The same, once a slot's such body is live: what it took, and the need raised to it (CoopELinkHeap::Learn).
     void ELinkTook(Slot& slot, Guest& guest);
     int LivePlayerEffectBodies() const;
+    // look-donor-room: another player's own shown body still has to be made (at most kDonorAfterOwnMs after it was
+    // wanted), so `player`'s donor leaves it the last room.
+    bool OwnBodyToCome(std::uint8_t player, std::uint64_t now_ms) const;
+    // Once a second: a shown body waiting for room gets that of the donor of a player who is not shown here; with none
+    // waiting, a player whose real Player was given up for a wait is tried again when there is room.
+    void LookRoomStep(Guest& guest, std::uint64_t now_ms);
     std::uint64_t Resolve(Slot& slot, Guest& guest);
     std::optional<Call> Animate(Slot& slot, const Target& target, Guest& guest,
                                 std::uint64_t now_ms);
@@ -2414,6 +2422,8 @@ private:
     Input input_;
     CoopFollow::Cadence cadence_;  // jitter-2: the game frames' time made even (coop_follow.h)
     std::vector<Slot> slots_;
+    std::uint64_t look_room_ms_ = 0;      // look-donor-room: LookRoomStep's last run
+    std::array<CoopELinkHeap::LookRetry, 32> look_retry_{};
     std::uint64_t elink_need_ = 0;        // fix-crash-as-custom-param-0144: one Player user's room (0: kNeedDefault)
     std::uint64_t elink_said_ms_ = 0;     // the last heap line before a create (kELinkLineMs apart)
     std::shared_ptr<CoopCreateGate::Gate> create_gate_ = std::make_shared<CoopCreateGate::Gate>();  // SetCreateGate
@@ -3250,6 +3260,9 @@ void ForgetNativeFailures();
 // (NativeLookSceneLoaded), not for the look.
 void NativeLookFailed(std::uint8_t number, std::uint64_t look_key, bool transient = false);
 bool NativeLookRefused(std::uint8_t number, std::uint64_t look_key);
+// look-donor-room: refused for a wait only (`transient`), and that refusal ended before our next scene load.
+bool NativeLookWaited(std::uint8_t number);
+void NativeLookRetry(std::uint8_t number);
 // Player `number` left, or a new session (welcomed: every number): no refusal of theirs is kept for whoever has the
 // number next. Any thread.
 void ForgetNative(std::uint8_t number);

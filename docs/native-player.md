@@ -349,6 +349,15 @@ textures in the same handle.
   player is the plain copy until their LookKey changes; the other players' real Players go on (not `NativeFailed`,
   which ends them all). Eyes, hair parameters and the grip: the real Player is already one of the wardrobe's and
   the gear parameters' targets (`DressTargets` lists every live slot).
+- Room for the donor in the game's effect heap (`lichii/hook/coop_elink_heap.h`, `Director::ELinkRoomWait`): a body is
+  never made into a heap without room for it. The body that shows a player needs one room, a hidden one two. A donor
+  that stands in for a real Player without its look is the body shown (`LastRoom`), so it needs one, unless another
+  player's own body still has to appear. While the donor waits for room the 15 s above do not run
+  (`LookView::room_wait`); the slot looks again once a second. A shown body that waits gets the room of the donor of a
+  player who is not shown here; that player's real Player goes with it (`Director::LookRoomStep`).
+- A refusal for a wait is tried again in the same scene when there is room, after 5 s, then 10 s, up to 4 minutes
+  (`LookRetry`; from the start on our next scene load). Not while the player is carried or our cutscene runs. Before,
+  one refused donor left the player the plain copy until the next scene load, and bosses pick real Players only.
 - Until the first copy (a frame or a few after the real Player is made) it shows your look.
 
 **Animations (native-look-0121 3/n).** The real Player is given only the move stick (above), so it shows by itself

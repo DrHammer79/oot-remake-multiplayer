@@ -537,7 +537,8 @@ This is the last line of defence. The module keeps the game from being asked aga
 Directors' shared create gate (`lichii/hook/coop_create_gate.h`): after a state-4 drop every create in the scene waits
 (5 s, then 10 s at most; a new scene, a create the game made or a body of ours deleted starts again), never two heavy
 creates (puppet or real Player copies, Navi look copies) wait for the game's answer at once, players' bodies before
-Navi look copies, and a player's look donor is asked after that player's own body.
+Navi look copies, and a player's look donor is asked after that player's own body. The room each body needs in the
+game's effect heap, and who comes first when it is nearly full: [native-player.md](native-player.md), "look donor".
 
 ## Loading screen kept
 
