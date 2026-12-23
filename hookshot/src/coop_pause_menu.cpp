@@ -2365,7 +2365,10 @@ void Menu::SetSession(Session session) {
         return;
     }
     const auto before = Lines();
-    const Act act = selected_ < before.size() ? before[selected_].act : Act::kNone;
+    Act act = selected_ < before.size() ? before[selected_].act : Act::kNone;
+    // (Cancel join goes with its wait, and Join without saving may come in its place: an A meant for the one never
+    // presses the other)
+    if (act == Act::kLeave && session_.saving && !session.saving && session.unsaved) act = Act::kPasteJoin;
     session_ = std::move(session);
     const auto after = Lines();
     if (typing_ &&

@@ -430,6 +430,7 @@ TEST_CASE("pause tab: Join: Cancel join while the game is saved first, Join with
     s.saving = false;
     s.unsaved = true;
     m.SetSession(s);
+    CHECK(Selected(m) == "Paste code and join");   // (an A meant for Cancel join never joins without the save)
     CHECK_FALSE(Has(m, "Cancel join"));
     CHECK(Names(m)[0] == "Join without saving");
     SelectRow(m, "Join without saving");
