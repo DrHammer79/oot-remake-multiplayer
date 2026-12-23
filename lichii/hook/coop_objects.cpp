@@ -9967,7 +9967,7 @@ private:
             }
             for (Sync::PropGone& p : sync_.TakePropsGone()) {
                 w.gone.push_back({Sync::PropKind(p.id), std::move(p.name), p.id.value, p.id.maker,
-                                  {p.at[0], p.at[1], p.at[2]}, p.by, p.broken});
+                                  {p.at[0], p.at[1], p.at[2]}, p.by, p.broken, p.address});
             }
         }
         w.animation = [this, &r](u64 a) -> std::optional<std::string> {

@@ -62,7 +62,8 @@ struct Gone {
     std::uint8_t maker = 0;
     Point at{};
     std::uint8_t by = 0;      // the player whose hit reached it last (0: nobody's known)
-    bool broken = false;      // its life was 0, or a player's hit took it
+    bool broken = false;      // its life was 0, or a player's hit took it (never one we deleted ourselves)
+    std::uint64_t address = 0;
 };
 
 // What the walk hands in. The functions read the game at an actor's address; nothing: not read.
@@ -210,6 +211,7 @@ private:
     CoopRogueProp::List list_;
     std::vector<Shared> standing_;
     std::vector<std::uint64_t> doom_standing_;
+    std::set<std::uint64_t> doomed_;  // (a session) asked of the game's delete, the sync's Gone not here yet
     std::vector<Event> events_;
     std::vector<Gone> gone_;
     std::vector<EliteDeath> elites_;

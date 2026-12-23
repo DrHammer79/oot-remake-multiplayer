@@ -72,15 +72,18 @@ Out Props::Step(const Walk& walk) {
     owner_ = walk.run.owner;
     if (list_.Scene(walk.scene)) {
         tested_.clear();  // (its unload took them; a probe cut off begins again)
+        doomed_.clear();
         probe_ = {};
     }
-    if (std::exchange(run_on_, walk.run.on) && !walk.run.on) {
+    const bool ended = std::exchange(run_on_, walk.run.on) && !walk.run.on;
+    if (ended) {
         list_.DeleteAll();  // the run ended: nothing of it stays
         works_.clear();
         probe_ = {};
         elites_.clear();
     }
     for (const Prop& p : list_.Bind(walk.live)) {
+        doomed_.erase(p.address);  // (a new actor where a deleted one was)
         if (p.mode == Mode::shared && walk.session) {
             out.share.push_back({p.address, p.actor, p.kind});
         }
@@ -106,6 +109,14 @@ Out Props::Step(const Walk& walk) {
             }
         }
     }
+    // One a leaving maker handed to us is on no list of ours: it goes with ours.
+    if (ended || !allowed) {
+        for (const Shared& s : walk.shared) {
+            if (s.owner == walk.self && list_.At(s.address) == nullptr && !doomed_.contains(s.address)) {
+                doom_standing_.push_back(s.address);
+            }
+        }
+    }
     // A host change: the run is ours now, and what stands in the arena should be too.
     if (!std::exchange(was_owner_, walk.run.owner) && walk.run.owner && walk.run.on && walk.session) {
         const auto ours = std::count_if(standing_.begin(), standing_.end(),
@@ -128,7 +139,11 @@ Out Props::Step(const Walk& walk) {
     WatchChests(walk, out);
     WatchBreaks(walk, out);
 
-    for (const Gone& g : walk.gone) {
+    for (Gone g : walk.gone) {
+        if (doomed_.erase(g.address) != 0) {
+            g.by = 0;  // our own delete near our Link is nobody's break (the sync cannot tell)
+            g.broken = false;
+        }
         gone_.push_back(g);
         out.lines.push_back("rogue: prop " + g.actor + " of P" + std::to_string(g.maker) + " gone at " + At(g.at) +
                             (g.broken ? ": broken by " + (g.by == 0 ? std::string("nobody known")
@@ -145,6 +160,7 @@ Out Props::Step(const Walk& walk) {
     for (const std::uint64_t a : std::exchange(doom_standing_, {})) {
         if (walk.actors.contains(a)) out.doomed.push_back(a);
     }
+    if (walk.session) doomed_.insert(out.doomed.begin(), out.doomed.end());
     for (const Prop& p : list_.All()) {
         out.asks.push_back({p.key, p.actor, p.at, p.address != 0});
         if (p.lit && p.address != 0) out.lit.push_back(p.address);
@@ -171,6 +187,7 @@ void Props::Reset() {
     list_.Reset();
     standing_.clear();
     doom_standing_.clear();
+    doomed_.clear();
     events_.clear();
     gone_.clear();
     elites_.clear();

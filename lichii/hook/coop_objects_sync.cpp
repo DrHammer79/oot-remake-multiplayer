@@ -4161,7 +4161,8 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
         if (PropKind(o.id) != CoopRogueProp::Kind::none && owner != owners_.end() && owner->second.player == self) {
             // design-trial-six-merge-0153: a prop we answer for left: who broke it goes to its feature. A thrown or
             // smashed pot can go with its life never read at 0, so one gone by our Link was broken by us (as Flush).
-            PropGone g{o.id, o.name, o.position, o.prop_hit_by, o.prop_hit_by != 0 || (o.life && *o.life <= 0)};
+            PropGone g{o.id, o.name, o.position, o.prop_hit_by, o.prop_hit_by != 0 || (o.life && *o.life <= 0),
+                       o.address};
             const bool by_us = g.by == 0 && (o.ours_hit_at != 0 ||
                                              (o.breakable && player_ && Distance(o.position, *player_) <= kBreakNearM));
             if (by_us) {

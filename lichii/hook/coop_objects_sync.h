@@ -2112,6 +2112,7 @@ public:
         coop::protocol::Vec3 at{};
         std::uint8_t by = 0;
         bool broken = false;
+        std::uint64_t address = 0;
     };
     std::vector<PropGone> TakePropsGone() { return std::exchange(props_gone_, {}); }
     // Whether `id` is one of those (P1: the kill intake, the kill gate's rule).

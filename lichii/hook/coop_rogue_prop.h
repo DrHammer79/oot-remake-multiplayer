@@ -101,6 +101,7 @@ struct Prop {
     std::uint64_t address = 0;  // its actor, once bound
     std::uint64_t delete_ms = 0;  // when its delete was last asked of the game
     bool seen = false;      // on a walk once
+    std::uint8_t missed = 0;  // walks in a row without it
     bool deleting = false;  // Delete was called
     bool extra = false;     // the dev command's or the probe's: outside the cap
     bool lit = false;       // a torch: wanted lit
@@ -120,6 +121,9 @@ struct Event {
 class List {
 public:
     static constexpr std::uint64_t kBindWaitMs = 8000;   // (the run's enemies are asked of the same director)
+    // Gone only when two walks in a row miss it, as the objects sync has it (Sync::kMissedWalks): an actor drops out of
+    // the game's list for a moment when a Link lifts it.
+    static constexpr std::uint8_t kMissedWalks = 2;
     static constexpr std::uint64_t kDeleteAgainMs = 2500;  // a delete the game did not take is asked again
     // Asks for one; 0: refused (the cap, no name). The key says which one from here on.
     std::uint64_t Make(Kind kind, Mode mode, std::string_view actor, const Point& at, std::uint64_t now_ms,
