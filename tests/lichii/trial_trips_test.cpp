@@ -921,6 +921,10 @@ TEST_CASE("save folder: a guest left with a file loaded plays the co-op save unt
         w.Join();
         REQUIRE(w.Until([&] { return save::is_coop_dir(g.mounted); }));
         CHECK_FALSE(CoopSave::PlaysCoopSave());   // (on the title: no file played)
+        CoopSave::NoteTitle(false);   // (its Options page: the menu hidden, the title's own scene has a Link)
+        CoopSave::NoteInGame(true);
+        CHECK_FALSE(CoopSave::PlaysCoopSave());
+        CoopSave::NoteTitle(true);
         g.Load();
         w.Frames(10);
         CHECK(CoopSave::PlaysCoopSave());   // (as Leave asks it: the session is not gone yet)
