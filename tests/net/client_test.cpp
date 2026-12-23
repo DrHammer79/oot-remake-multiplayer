@@ -3624,10 +3624,10 @@ TEST_CASE("client own file: the live world stays out both ways, the host's flags
   welcome_as(client, server, events, 2, {{1, "Saria"}});
   CHECK(client.own_file());
 
-  server.send(proto::StoryEnd{1, 0x11u, 0}, proto::kChannelProgress);
+  server.send(proto::StoryEnd{1, 0x11u, 0}, proto::kChannelSession);
   server.send(proto::FlagState{1, {bool_flag(7, true)}}, proto::kChannelProgress);
   REQUIRE(wait_event(client, server, events, EventKind::flag_state));
-  CHECK(client.own_file_dropped() == 1);
+  REQUIRE(pump(client, server, [&] { return client.own_file_dropped() == 1; }));
 
   const std::size_t from = server.received.size();
   CHECK(client.send(proto::Message{proto::StoryEnd{proto::kPlayerSelf, 0x22u, 0}}));   // done for the caller
@@ -3635,7 +3635,7 @@ TEST_CASE("client own file: the live world stays out both ways, the host's flags
   client.set_own_file(false);
   CHECK(client.send(proto::Message{proto::StoryEnd{proto::kPlayerSelf, 0x33u, 0}}));
   REQUIRE(pump(client, server, [&] { return server.find<proto::StoryEnd>(from).has_value(); }));
-  CHECK(server.find<proto::StoryEnd>(from)->name == 0x33u);
+  CHECK(std::get<proto::StoryEnd>(server.received[*server.find<proto::StoryEnd>(from)].message).name == 0x33u);
 }
 
 // defaults-0130: the server's kDisconnectHostEnded (HostService::stop, the host's own Leave) ends the client for good,
