@@ -1376,6 +1376,11 @@ CoopBossAim::PickTurns::Wait StageWaitOf(CoopPuppet::Guest& guest, std::uint64_t
     return w;
 }
 
+CoopBossAim::TakenWatch& TheTakenWatch() {  // A253 (calc thread only)
+    static CoopBossAim::TakenWatch watch;
+    return watch;
+}
+
 // One frame of steering: the owner's picks and hits, the copies' facing. At most one ActorLink::Set this frame.
 std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t main_base, std::uint64_t link,
                                       const std::vector<CoopBossWatch::AimRead>& reads,
@@ -1385,8 +1390,9 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
                                       const std::map<std::uint64_t, std::uint64_t>& slot_links,
                                       const std::map<std::uint64_t, std::uint64_t>& signs,
                                       const std::map<std::uint64_t, std::optional<bool>>& attacks,
-                                      const std::vector<CoopBossWatch::AimRead>& taken) {
-    static CoopBossAim::TakenWatch taken_watch;  // A253 (calc thread only)
+                                      const std::vector<CoopBossWatch::AimRead>& taken,
+                                      const std::vector<std::uint64_t>& handed_over) {
+    CoopBossAim::TakenWatch& taken_watch = TheTakenWatch();
     if (g_forget_refill.exchange(false)) TheRefiller().Forget();
     if (aim_forget.exchange(false, std::memory_order_acq_rel)) {
         TheAimPolicy().Forget();  // phase 1
@@ -1879,7 +1885,7 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
         LOG_INFO(Core, "coop: boss aim: our boss hit P{}'s real-Player copy: sent as hit {} ({} quarters, kind [{}]) to "
                  "their game", c.player, seq, c.sum, words);
     }
-    // A253: an enemy taken over in a fight whose slot 0 names nobody it can fight (its old owner died or left).
+    // A253, A261: an enemy of ours in a fight whose slot 0 names nobody it can fight (that player died or left).
     {
         std::vector<std::uint64_t> kept;
         const auto link_at = PlaceOf(guest, link);
@@ -1888,16 +1894,22 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
         for (const auto& r : taken) {
             kept.push_back(r.key);
             const bool others = r.who == CoopBossWatch::AimWho::copy || r.who == CoopBossWatch::AimWho::puppet;
-            const bool good = r.target != 0 && !(others && r.player < 32 && (unfit >> r.player & 1u) != 0);
+            using Slot = CoopBossAim::TakenWatch::Slot;
+            const Slot slot = r.target == 0                                                       ? Slot::nobody
+                              : others && r.player < 32 && (unfit >> r.player & 1u) != 0 ? Slot::unfit
+                                                                                                  : Slot::good;
+            const bool handed = std::find(handed_over.begin(), handed_over.end(), r.key) != handed_over.end();
             const auto at = PlaceOf(guest, r.key);
             const bool near = link_up && at && CoopBossAim::Distance(*at, *link_at) <= CoopBossAim::kTakenNearM;
             const auto l = slot_links.find(r.key);
-            if (!taken_watch.See(r.key, now_us, good, near) || l == slot_links.end()) continue;
+            const bool may_ask = l != slot_links.end() && !TheRefiller().Busy();
+            if (!taken_watch.See(r.key, now_us, slot, near, handed, may_ask)) continue;
             TheRefiller().Ask(r.key, l->second - CoopBossAim::kSlotLink, 0, link, now_us);
             static std::uint32_t asked = 0;
             if (++asked <= 32 || asked % 100 == 0) {
-                LOG_INFO(Core, "coop: boss aim: {} taken over in a fight, slot 0 names {} (kind {}): our Link put in it "
+                LOG_INFO(Core, "coop: boss aim: {} ({}), slot 0 names {} (kind {}): our Link put in it "
                          "with the game's SetTargetInfo ({} so far)", r.actor,
+                         handed ? "taken over in a fight" : "ours in a fight",
                          r.target == 0 ? std::string("no actor") : "P" + std::to_string(r.player) + ", down or away",
                          r.kind, asked);
             }
@@ -2024,7 +2036,7 @@ std::optional<CoopPuppet::Call> AimFrame(CoopPuppet::Guest& guest, std::uint64_t
     // No boss of ours or nobody else's body here (solo never has a walk): nothing read, nothing published, but a
     // fight that was watched still gets its end line.
     std::vector<CoopBossWatch::AimRead> reads, copy_reads, taken_reads;
-    std::vector<std::uint64_t> keys;
+    std::vector<std::uint64_t> keys, handed_over;
     std::map<std::uint64_t, std::uint64_t> slot_links;  // boss -> its slot 0's ActorLink (phase 1's Set)
     const std::uint64_t link = LiveCopy(guest, CoopObjects::OurLinkActor().value_or(0), 0);
     const auto read_slot = [&](std::uint64_t key, const std::string& name) -> std::optional<CoopBossWatch::AimRead> {
@@ -2076,20 +2088,25 @@ std::optional<CoopPuppet::Call> AimFrame(CoopPuppet::Guest& guest, std::uint64_t
         }
     }
     if (AimOn()) {
-        for (const auto& t : CoopBossNative::TheTable().TakenOverFights()) {  // A253
+        for (const auto& t : CoopBossNative::TheTable().OurFights()) {  // A253, A261
+            // (solo: nobody else's body to go at; one that went at a body is read on while its player loads back in)
+            if (!t.taken && lone && !TheTakenWatch().Watches(t.actor)) continue;
             // Not the steered (Steer's), nor whose fight is no owner's Link's: Dark Link's mirrors, the sisters' manager.
             if (CoopBossAim::Steered(t.name) || t.name == "Enemy_MiddleBoss_DarkLink" ||
                 t.name == "Enemy_KotakeKoumeBattleManager") {
                 continue;
             }
-            if (auto r = read_slot(t.actor, t.name)) taken_reads.push_back(std::move(*r));
+            if (auto r = read_slot(t.actor, t.name)) {
+                taken_reads.push_back(std::move(*r));
+                if (t.taken) handed_over.push_back(t.actor);
+            }
         }
     }
     CoopBossWatch::TheAimContacts().Publish(bodies, keys);
     const auto contacts = CoopBossWatch::TheAimContacts().Take();
     std::optional<CoopPuppet::Call> call;
     if (AimOn()) call = Steer(guest, main_base, link, reads, copy_reads, bodies, contacts, slot_links, signs, attacks,
-                              taken_reads);
+                              taken_reads, handed_over);
     if (lone) reads.clear();  // G1: the keeper's only
     for (auto& r : reads) r.reasserts = TheAimGate().Reasserts(r.key);  // fix-boss-target-t1b-0151: the end line's
     std::vector<std::string> lines;
