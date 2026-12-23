@@ -292,6 +292,30 @@ TEST_CASE("rogue features: we host the run now: told once, our value goes out in
     CHECK(w.mine.empty());
 }
 
+TEST_CASE("rogue features: an owner that comes back as a guest hears what stands now, whatever it had itself") {
+    World w;
+    w.now.owner = w.now.session = true;
+    w.Run(RS::waves, 7, 4);
+    g.body = {5, 6};
+    w.Step();
+    // Player 2 hosts our run now and its chest is gone (opened while we were away): ours goes too.
+    w.now.owner = false;
+    w.now.from = 2;
+    CHECK(w.Step().empty());
+    CHECK(w.mine.empty());
+    CHECK(w.Step(fe::kKeepMs) == Calls{"chest 2 []"});
+    CHECK(w.Step(5000).empty());
+    // The value we heard before we hosted, heard again after we changed it: news.
+    w.theirs[{2, "chest"}] = wire::Pack(7, Bytes{5, 7});
+    CHECK(w.Step() == Calls{"chest 2 [5.7]"});
+    w.now.owner = true;
+    w.now.from = 0;
+    CHECK(w.Step() == Calls{"ours"});
+    w.now.owner = false;
+    w.now.from = 2;
+    CHECK(w.Step() == Calls{"chest 2 [5.7]"});
+}
+
 TEST_CASE("rogue features: a guest that leaves is no owner: nothing taken over, nothing sent") {
     World w;
     w.now.session = true;
