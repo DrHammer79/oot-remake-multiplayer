@@ -14835,6 +14835,8 @@ TEST_CASE("objects: a held child bound to its owner's sleeps when the owner's go
         Tick(sync, 40 * kMs, fight);
         Tick(sync, 50 * kMs, fight);  // the owner's word is taken after the walk
         CHECK(sync.Sleeps().empty());
+        REQUIRE(sync.IdOf(0x200));
+        CHECK(sync.IdOf(0x200)->maker == 1);  // shared as ours
         CHECK(sync.Removes().empty());
     }
 }

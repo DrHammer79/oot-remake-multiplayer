@@ -3352,6 +3352,23 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
         return !e.second.dead && now_us >= e.second.heard_us + kEncounterStaleUs;
     });
 
+    // A boss's own child put to sleep for its old owner's word (Sleeps), and the boss is ours now: our AI uses that
+    // actor, so no other game's word holds it any more. Forgotten here, this walk finds it new and shares it as ours.
+    for (auto it = slot_bound_.begin(); it != slot_bound_.end();) {
+        const auto d = decided_.find(it->second);
+        if (d == decided_.end() || !d->second.removed || d->second.killed || !d->second.slot ||
+            !BossHoldsForGood(d->second.name) || OwnerOf(d->second.slot->maker) != self) {
+            ++it;
+            continue;
+        }
+        d->second.slot_bound = false;
+        d->second.address = 0;
+        owners_.erase(d->second.id);
+        objects_.erase(it->first);
+        bound_.erase(it->first);
+        it = slot_bound_.erase(it);
+    }
+
     // What this walk shows: new enemies get ids, known ones their life and
     // place; a drop of life on a copy we do not own is our hit.
     // A pickup taken elsewhere (taken_, from the last Apply) is hidden.
@@ -4497,15 +4514,6 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
             // A copy the director made of a decided or announced one.
             Decided& d = decided_.at(bound->second);
             if (d.removed) {
-                if (d.slot && slot_bound_.contains(s->address) && !d.killed && BossHoldsForGood(s->name) &&
-                    OwnerOf(d.slot->maker) == self) {
-                    // Its boss is ours now and our AI uses its own actor: no other game's word holds it any more
-                    // (the next walk shares it as ours).
-                    slot_bound_.erase(s->address);
-                    d.slot_bound = false;
-                    d.address = 0;
-                    bound_.erase(bound);
-                }
                 continue;  // being deleted, or put to sleep (Sleeps)
             }
             d.address = s->address;
