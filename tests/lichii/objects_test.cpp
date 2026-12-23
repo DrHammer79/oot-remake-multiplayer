@@ -10008,6 +10008,40 @@ TEST_CASE("enemies-dying-01111: a mini-boss copy whose owner's is dead dies once
     }
 }
 
+TEST_CASE("objects: a copy boss gets its last life at once when its owner's game told the death (boss-guest-kill-end)") {
+    // A guest's killing blow on Volvagia: the copy held at 1, the owner's death told, no sample at 0 that lasted and
+    // no dead remove until the owner's cutscene is over. The copy must die within the director's kCopyWaitUs.
+    for (const std::string boss : {"Enemy_DungeonBoss_Volvagia", "Enemy_DungeonBoss_Gohma", "Enemy_DungeonBoss_Ganondorf"}) {
+        CAPTURE(boss);
+        const auto body = [&boss](std::int32_t life) { return Enemy(0x100, 0x11, life, 0.0f, boss); };
+        Sync copy;
+        copy.SetHurt(true);
+        Tick(copy, 0, {body(1)});
+        const proto::ObjectId id = *copy.IdOf(0x100);
+        Own(copy, id, 2, 1);
+        Tick(copy, 10 * kMs, {body(1)});
+        copy.SetDying({boss}, {boss});
+        auto step = Tick(copy, 20 * kMs, {body(1)});
+        REQUIRE(step.writes.size() == 1);
+        CHECK(step.writes[0].direct);
+        CHECK(step.writes[0].life == 0);
+        CHECK(step.writes[0].hurt == 1);
+        CHECK(Tick(copy, 30 * kMs, {body(1)}).writes.empty());  // once
+        copy.Receive(Dead(id, 2));  // the remove after the cutscene: no second death
+        for (std::uint64_t t = 40; t <= 1240; t += 400) {
+            for (const auto& w : Tick(copy, t * kMs, {body(0)}).writes) CHECK_FALSE(w.direct);
+        }
+
+        // Our own boss is never given it.
+        Sync ours;
+        ours.SetHurt(true);
+        Tick(ours, 0, {body(1)});
+        Own(ours, *ours.IdOf(0x100), 1);
+        ours.SetDying({boss}, {boss});
+        CHECK(Tick(ours, 10 * kMs, {body(1)}).writes.empty());
+    }
+}
+
 TEST_CASE("enemies-dying-01111: a boss room's copy waits for the director's dying, then dies once, no replay after") {
     const std::string boss = "Enemy_DungeonBoss_Dodongo";
     const auto body = [&boss](std::int32_t life) { return Enemy(0x100, 0x11, life, 0.0f, boss); };

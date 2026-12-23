@@ -242,6 +242,7 @@ void NoteHeldCopyStilled(u64 actor);  // rows 435/436 (CoopLiftPlayer::HeldCopyG
 std::mutex g_unready_mutex;
 std::vector<std::string> g_unready;
 std::vector<std::string> g_dying;  // SetDyingBosses (same mutex)
+std::vector<std::string> g_dying_told;  // its `told`
 // bsc-watch: the newest walk's boss reads, not taken yet (TakeBossWatch).
 std::mutex g_watch_mutex;
 std::optional<BossWatchWalk> g_watch;
@@ -4168,7 +4169,7 @@ public:
             sync_.SetTakeoverPlace(CoopBossNative::TheTable().TakeoverWatchOn());  // design-boss-owner-model-0144 P1c
             sync_.SetMirrorBoss(CoopBossNative::TheTable().MirrorOn());  // design-150-darklink-mirror-0141
             sync_.SetSharesOrders(CoopBossOrders::TheTable().On());  // row 222: option A, else C's flag
-            sync_.SetDying(g_dying);
+            sync_.SetDying(g_dying, g_dying_told);
         }
         sync_.SetAwayHeld(AwayHeld(r));  // sweep-fix-b2: actors off the list our game still holds keep their owner
         {
@@ -13355,9 +13356,10 @@ std::optional<BossWatchWalk> TakeBossWatch() {
     return std::exchange(g_watch, std::nullopt);
 }
 
-void SetDyingBosses(std::vector<std::string> bodies) {
+void SetDyingBosses(std::vector<std::string> bodies, std::vector<std::string> told) {
     std::lock_guard lock(g_unready_mutex);
     g_dying = std::move(bodies);
+    g_dying_told = std::move(told);
 }
 
 std::optional<bool> LastBossHurt(std::span<const std::string_view> bodies) {

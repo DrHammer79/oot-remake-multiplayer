@@ -4824,9 +4824,13 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
     // (review-boss-0114, at every boss; Gohma's own clamp may still hold her at 1).
     // enemies-dying-01111: dying by CopyBossDying: a mini-boss (no boss room names it) was never named dying by the
     // director, so its copy stood on alive after its owner's kill.
+    // boss-guest-kill-end: the death itself told by another's game (dying_told_) is the owner's word too. A boss's life
+    // 0 counts only once it lasted kZeroLastUs, and a still boss is sampled each kStillEveryUs: that word can come
+    // after the director's wait (kCopyWaitUs), which then played the death flow alone: no heart container, no warp.
+    const auto told = [this](const Object& o) { return std::ranges::find(dying_told_, o.name) != dying_told_.end(); };
     for (auto& [address, o] : objects_) {
         if (o.quiet_gone || o.death_given || o.hurt_until != 0 || !o.life || *o.life <= 0 || !IsBossOrPart(o.name) ||
-            !(o.dead_at != 0 || o.owner_life_zero) || !CopyBossDying(o)) {
+            !(o.dead_at != 0 || o.owner_life_zero || told(o)) || !CopyBossDying(o)) {
             continue;
         }
         const auto own = owners_.find(o.id);
