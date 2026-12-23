@@ -49,7 +49,10 @@ your applications menu. Each start checks for a new co-op version and offers it;
    typing an invite code in the Join page. Game Mode has no clipboard tool: the invite code is shown in the
    Multiplayer tab to read out or type.
 
-Updates: the first start after a new version asks in the terminal (no answer in 60 s: yes); in Game Mode or from a
+**A Steam Deck kit on 0.15.1 needs one update from a terminal** (Desktop Mode: `bash start-squadala.sh`): Game
+Mode does not install it.
+
+Updates: the first start after a new version asks in the terminal (no answer in 60 s: yes); from 0.15.2 on, in Game Mode or from a
 desktop shortcut there is no terminal, so the start updates by itself (`auto_update = no` in `data/coop-options.ini`
 turns that off; a kit you took back to an older version stays on it). Each start writes what its update step did in one line (`update: checked|skipped|failed: why`) to
 `data/logs/update-starts.txt`, and problem reports carry the newest three. A kit older than 0.11.3 (started with
