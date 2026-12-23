@@ -726,6 +726,22 @@ TEST_CASE("boss: fix-boss-intro-unmade-0143: our own fight's floor is kept, an i
     // Her death played here as the flow alone (a copy's: no setting, the beaten set waits for G2): left alone too.
     set = {"HavePlayedEvent.Dm_FireTemple_BossIn", "HavePlayedEvent.Dm_FireTemple_BossOut"};
     CHECK(load().empty());
+    // boss-guest-kill-end: beaten here, the floor is what the room makes the warp and the heart container from: it
+    // stays, alone or in a session, for the death setting and for the flow alone. The other boss's stale one goes.
+    for (const char* death : {"HavePlayedEvent.SageOfFire_DefeatBoss", "HavePlayedEvent.Dm_FireTemple_BossOut"}) {
+        set = {"FireTemple_BossGroundChange", "DodongoCavern_BossGroundChange", death};
+        for (const bool session : {false, true}) {
+            out = load(session);
+            REQUIRE(out.size() == 1);
+            CHECK(out[0] == "DodongoCavern_BossGroundChange");
+        }
+    }
+    for (const char* death : {"HavePlayedEvent.Get_StoneOfFire_DefeatBoss", "HavePlayedEvent.Dm_DodongoCave_BossOut"}) {
+        set = {"FireTemple_BossGroundChange", "DodongoCavern_BossGroundChange", death};
+        out = load();
+        REQUIRE(out.size() == 1);
+        CHECK(out[0] == "FireTemple_BossGroundChange");
+    }
     // In the boss room: nothing (as before).
     set = {"HavePlayedEvent.Dm_FireTemple_BossIn"};
     stale.Check(std::nullopt, std::nullopt, is_set);
@@ -1708,5 +1724,40 @@ TEST_CASE("boss: A1: every room's centre and arrival point are on the room's sid
         // (King Dodongo's, Jabu-Jabu's, Bongo Bongo's doors are in their circles: entering is the circle, as before).
         const Vec out{door->x - fx * 2.0f, (room.y_low + room.y_high) / 2.0f, door->z - fz * 2.0f};
         CHECK(CoopBoss::StillInside(room, out) == CoopBoss::Inside(room, out));
+    }
+}
+
+TEST_CASE("boss-fight-reset: the load after our Link's death and the title say left at once") {
+    Sync s;
+    ToFight(s);
+    Local l = Alive(CoopBoss::RoomByIndex(3)->arrive, false, true);
+    s.Tick(l, 100'000'000);
+    Local load;
+    load.self = 2;
+    SUBCASE("a load alone says nothing") {
+        CHECK_FALSE(Has(s.Tick(load, 100'100'000), proto::BossState::left));
+    }
+    SUBCASE("Try Again: left, and back inside he is a new visitor") {
+        l.link_dead = true;
+        CHECK_FALSE(Has(s.Tick(l, 100'100'000), proto::BossState::left));
+        CHECK_FALSE(Has(s.Tick(load, 100'200'000), proto::BossState::left));
+        CHECK(Has(s.Tick(load, 101'200'000), proto::BossState::left));
+        CHECK_FALSE(Has(s.Tick(load, 101'300'000), proto::BossState::left));
+        l.link_dead = false;
+        CHECK(Has(s.Tick(l, 101'400'000), proto::BossState::in_room));
+    }
+    SUBCASE("dead, a frame that cannot be read: still in the room") {
+        l.link_dead = true;
+        s.Tick(l, 100'100'000);
+        CHECK_FALSE(Has(s.Tick(load, 100'200'000), proto::BossState::left));
+        CHECK_FALSE(Has(s.Tick(l, 100'300'000), proto::BossState::left));
+        CHECK_FALSE(Has(s.Tick(load, 102'000'000), proto::BossState::left));
+        l.link_dead = false;
+        CHECK_FALSE(Has(s.Tick(l, 102'100'000), proto::BossState::left));
+    }
+    SUBCASE("the title: left once") {
+        load.title = true;
+        CHECK(Has(s.Tick(load, 100'100'000), proto::BossState::left));
+        CHECK_FALSE(Has(s.Tick(load, 100'200'000), proto::BossState::left));
     }
 }

@@ -22,11 +22,13 @@
 #include "coop_mod_data.h"
 #include "coop_pause_tab.h"
 #include "coop_pause_world.h"
+#include "coop_rogue_chest_game.h"
 #include "coop_rogue_effects_game.h"
 #include "coop_rogue_feats.h"
 #include "coop_rogue_feats_game.h"
 #include "coop_rogue_grants.h"
 #include "coop_rogue_hud.h"
+#include "coop_rogue_kits.h"
 #include "coop_rogue_level.h"
 #include "coop_rogue_module.h"
 #include "coop_rogue_pick.h"
@@ -35,6 +37,7 @@
 #include "coop_rogue_run.h"
 #include "coop_rogue_screens.h"
 #include "coop_rogue_shrine_game.h"
+#include "coop_teleport_game.h"   // MapUnderway
 
 namespace CoopRogueLevels {
 namespace {
@@ -62,12 +65,14 @@ struct Levels {
     std::deque<int> owed;              // levels owed, not rolled yet (rolled when the picker is free)
     int seen_level = 0;                // the party level last logged (a guest's line)
     lv::Picks picks;
+    std::uint8_t kit = 0;              // my hero kit of this run (RunView::kit; until known: the Starter kit)
     std::optional<lv::Picks> set;      // what MOD_DATA holds of ours (none: nothing set this run)
     pk::Picker picker;
     CoopRogueScreens::Lifetime life{CoopRoguePickUi::kScreen, CoopRoguePickUi::kOwnPane};
     CoopRoguePickUi::Screen screen;
     std::map<std::uint8_t, lv::Picks> others;
     CoopRogueResult::InRun in_run;     // the other players seen in this run's arena (Watch), for the result card
+    std::map<std::uint8_t, std::uint8_t> kits = {};   // ... and their hero kits (their trial_me), for the card
     std::uint64_t watched_ms = 0;
     bool armed = false;                // a pick armed a row this run (disarmed at its end)
     // design-trial-midrun-players-0152 phase 4: my picks of the run I left, back at its Rejoin (Begin); then, once in
@@ -130,9 +135,11 @@ void Begin(Levels& L, const CoopRogueModule::RunView& run) {
     L.owed.clear();
     L.seen_level = 0;
     L.picks = lv::Picks{};
+    L.kit = 0;
     L.picker.Clear();
     L.others.clear();
     L.in_run.clear();
+    L.kits.clear();
     L.armed = false;
     L.result_done = false;
     L.result_pad.Close();
@@ -169,6 +176,38 @@ void Keep(Levels& L) {
     L.gifts.clear();
 }
 
+// Arsenal row `arsenal` in play at `level` (ArmPicked logs an armed row itself; a refusal is logged here).
+void Arm(Levels& L, std::string_view arsenal, int level) {
+    const std::string line = CoopRogueEffectsGame::ArmPicked(arsenal, level);
+    if (line.find(" armed, level ") == std::string::npos && line.find(" owned, level ") == std::string::npos) Log(line);
+    L.armed = true;
+}
+
+// A gift queued; growing up brings my kit's adult gear with it.
+void Give(const Levels& L, std::uint8_t id, int level) {
+    if (id == lv::kGrantAdult) {
+        for (const std::uint8_t gear : CoopRogueGrants::AdultGear(L.kit)) CoopRogueGrants::Queue(gear, 1);
+    }
+    CoopRogueGrants::Queue(id, level);
+}
+
+// (Adult Link among my picks: adult, also before the area is loaded again for it: a rejoin owes its picks at once)
+bool Adult(const Levels& L) {
+    CoopHook::MapView v;
+    return (CoopHook::CurrentMapView(v) && v.adult) || L.picks.Level(lv::kGrantAdult) > 0;
+}
+
+// design-trial-hero-kits-0153 phase 2: my kit's first pick and its bonus row, in the arena; the bonus follows the party's
+// level, the adult rows come with Adult Link.
+void StepKit(Levels& L, int party_level) {
+    for (const auto& [id, level] : lv::KitRows(L.picks, L.kit, party_level, Adult(L))) {
+        const std::string_view arsenal = lv::ArsenalId(id);
+        Log("rogue: kit " + std::string(CoopRogueKits::Of(L.kit).name) + ": " + std::string(arsenal) + " lv " +
+            std::to_string(level));
+        Arm(L, arsenal, level);
+    }
+}
+
 // Kept picks back in play (in the arena, no load up): every arsenal row armed at its level, in the order first taken (a
 // combo after its partners, as it came), the looks a grant lights; then one gift a frame (each reads what the last wrote).
 void Restore(Levels& L) {
@@ -184,11 +223,7 @@ void Restore(Levels& L) {
             }
             const std::string_view arsenal = lv::ArsenalId(id);
             if (arsenal.empty()) continue;
-            const std::string line = CoopRogueEffectsGame::ArmPicked(arsenal, level);
-            if (line.find(" armed, level ") == std::string::npos && line.find(" owned, level ") == std::string::npos) {
-                Log(line);
-            }
-            L.armed = true;
+            Arm(L, arsenal, level);
         }
         const auto gifts = lv::GiftsOf(L.picks);
         L.gifts.assign(gifts.begin(), gifts.end());
@@ -199,7 +234,27 @@ void Restore(Levels& L) {
     if (L.gifts.empty()) return;
     const auto [id, level] = L.gifts.front();
     L.gifts.pop_front();
-    CoopRogueGrants::Queue(id, level);
+    Give(L, id, level);
+}
+
+// A row of mine one level up and armed (a pick, or a chest's gift); 'why' for the log. Its level now.
+int Raise(Levels& L, const lv::Row& row, const std::string& why, const std::string& how) {
+    const int level = lv::Take(L.picks, row.id,
+                               row.kind == lv::Kind::grant ? HeldOf(CoopRogueGrants::Snapshot(), row.id) : 0);
+    const std::string_view arsenal = lv::ArsenalId(row.id);
+    Log("rogue: " + why + " pick " + (arsenal.empty() ? std::string(row.name) : std::string(arsenal)) + " lv " +
+        std::to_string(level) + how);
+    if (row.kind == lv::Kind::grant) {   // (P3: given on the next present frame, coop_rogue_grants)
+        Give(L, row.id, level);
+        CoopRogueEffectsGame::OwnPickedGrant(row.id, level);   // (aura P3: Defence / Heart / Magic light a kind)
+        return level;
+    }
+    if (arsenal.empty()) return level;
+    if (arsenal == "ice_arrow" && level == 1) {
+        CoopRogueGrants::Queue(lv::kGrantIceArrow, 1);   // P2c: the row is the Ice Arrow item (its levels: the frost)
+    }
+    Arm(L, arsenal, level);
+    return level;
 }
 
 // A pick taken (by A or by the timer): the row one level up and armed.
@@ -214,37 +269,43 @@ void Chosen(Levels& L, const pk::Chosen& c) {
         Log("rogue: level " + std::to_string(c.level) + " pick none");
         return;
     }
-    const int level = lv::Take(L.picks, c.id,
-                               row->kind == lv::Kind::grant ? HeldOf(CoopRogueGrants::Snapshot(), c.id) : 0);
-    const std::string_view arsenal = lv::ArsenalId(c.id);
-    Log("rogue: level " + std::to_string(c.level) + " pick " +
-        (arsenal.empty() ? std::string(row->name) : std::string(arsenal)) + " lv " + std::to_string(level) +
-        (c.automatic ? " (auto)" : " (player)"));
-    if (row->kind == lv::Kind::grant) {   // (P3: given on the next present frame, coop_rogue_grants)
-        CoopRogueGrants::Queue(c.id, level);
-        CoopRogueEffectsGame::OwnPickedGrant(c.id, level);   // (aura P3: Defence / Heart / Magic light a kind)
-        return;
+    Raise(L, *row, "level " + std::to_string(c.level), c.automatic ? " (auto)" : " (player)");
+}
+
+// design-trial-spoils-chests-0153: a run's chest we opened gives a level on a row I have (two: a big one), with no page
+// and nothing owed (coop_rogue_chest.h Content; my game rolls it, as my offers).
+void ChestGrant(Levels& L, const CoopRogue::RunInfo& info) {
+    const auto grant = CoopRogueChestGame::TakeGrant();
+    if (!grant) return;
+    const auto held = CoopRogueGrants::Snapshot();
+    CoopHook::MapView v;
+    CoopRogueChest::Mine mine;
+    mine.picks = L.picks;
+    mine.age = (CoopHook::CurrentMapView(v) && v.adult) || L.picks.Level(lv::kGrantAdult) > 0 ? lv::kAgeAdult
+                                                                                               : lv::kAgeChild;
+    mine.hearts_low = held.hearts_low;
+    mine.held.assign(held.levels.begin(), held.levels.end());
+    mine.items = held.items;
+    std::vector<std::pair<std::uint8_t, int>> got;
+    std::string words;
+    for (const std::uint8_t id : CoopRogueChest::Content(info.seed, grant->number, CoopModData::MyNumber(), mine,
+                                                         grant->size, lv::Table())) {
+        const lv::Row* row = lv::Find(id);
+        if (row == nullptr) continue;
+        const int level = Raise(L, *row, "chest " + std::to_string(grant->number), "");
+        got.emplace_back(id, level);
+        words += (words.empty() ? "" : ", ") + NameOf(*row) + (row->filler ? std::string() : " " + std::to_string(level));
     }
-    if (arsenal.empty()) return;
-    if (arsenal == "ice_arrow" && level == 1) {
-        CoopRogueGrants::Queue(lv::kGrantIceArrow, 1);   // P2c: the row is the Ice Arrow item (its levels: the frost)
-    }
-    // (ArmPicked logs an armed row itself; a refusal is logged here)
-    const std::string line = CoopRogueEffectsGame::ArmPicked(arsenal, level);
-    if (line.find(" armed, level ") == std::string::npos && line.find(" owned, level ") == std::string::npos) Log(line);
-    L.armed = true;
+    CoopRogueChestGame::Granted(grant->number, got, words);
 }
 
 // My offers for `level` (`reroll`: the run's rerolls so far, P4), with their names, pictures and card lines.
 // (`first`: the level's first roll, which a dev '/rogue offer <id>' puts its card in: CoopRoguePickUi::TakeForced.)
 pk::Pick RollPick(const Levels& L, const CoopRogue::RunInfo& info, int level, std::uint32_t reroll, std::string& ids,
                  bool first) {
-    CoopHook::MapView v;
-    // (Adult Link among my picks: adult, also before the area is loaded again for it: a rejoin owes its picks at once)
-    const bool adult = (CoopHook::CurrentMapView(v) && v.adult) || L.picks.Level(lv::kGrantAdult) > 0;
-    const std::uint8_t age = adult ? lv::kAgeAdult : lv::kAgeChild;
+    const std::uint8_t age = Adult(L) ? lv::kAgeAdult : lv::kAgeChild;
     const auto held = CoopRogueGrants::Snapshot();   // (P3: my inventory's grant levels, my hearts)
-    lv::Me me = lv::MeOf(L.picks, age, held.hearts_low, held.levels, held.items);   // (items: item upgrades)
+    lv::Me me = lv::MeOf(L.picks, age, held.hearts_low, held.levels, held.items, L.kit);   // (items: item upgrades)
     me.opened = CoopRogueFeats::OpenedBits();
     auto offers = lv::Roll(info.seed, CoopModData::MyNumber(), level, reroll, me, lv::Table());
     if (const std::uint8_t id = first && CoopRoguePickUi::DevOn() ? CoopRoguePickUi::TakeForced() : 0; id != 0) {
@@ -340,12 +401,13 @@ void Watch(Levels& L, RS state, std::uint64_t now_ms) {
             continue;
         }
         if (const auto was = L.others.find(number); was != L.others.end()) {   // (a first sight: no old notices)
-            for (const auto& [id, level] : lv::Gained(was->second, *picks)) {
+            for (const auto& [id, level] : lv::Taken(was->second, *picks)) {
                 const lv::Row* r = lv::Find(id);
                 if (r == nullptr) {
                     Log("rogue: " + name + " took row " + std::to_string(id) + ": not in this version's table");
                     continue;
                 }
+                if (CoopRogueChestGame::Gave(number, id)) continue;   // (the chest's own line says it)
                 CoopHook::LocalNotice(name + " " + CoopI18n::Tr("took") + " " + NameOf(*r) +
                                       (r->filler ? std::string() : " " + std::to_string(level)));
             }
@@ -360,6 +422,9 @@ void Watch(Levels& L, RS state, std::uint64_t now_ms) {
     // (not in the gather or the result: a trial_me there can still be the last run's, or has moved on)
     if (state == RS::countdown || state == RS::waves || state == RS::over) {
         CoopRogueResult::See(L.in_run, told, L.run_id);
+        for (const auto& t : told) {   // (as told in the arena: one who left has the kit he played with)
+            if (t.me && t.me->phase == CoopRogue::Phase::in_arena) L.kits[t.number] = t.me->kit;
+        }
     }
 }
 
@@ -427,6 +492,7 @@ void Finish(Levels& L) {
     L.picks = lv::Picks{};
     L.others.clear();
     L.in_run.clear();
+    L.kits.clear();
     L.others_choosing = false;   // (fix-trial-pick-nav-0144: no last run's flag holds the next run's first steps)
     L.choosing_names.clear();
     L.party = pk::PartyPause{};
@@ -501,7 +567,8 @@ CoopRogueResult::Words ResultWords() {
     return {CoopI18n::Tr("Wave"),     CoopI18n::Tr("Time"),  CoopI18n::Tr("Defeated"),
             CoopI18n::Tr("Level"),    CoopI18n::Tr("picks"), CoopI18n::Tr("more"),
             CoopI18n::Tr("A: Again"), CoopI18n::Tr("B: Back"), CoopI18n::Tr("A: Close"),
-            CoopI18n::Tr("The host chooses Again or Back.")};
+            CoopI18n::Tr("The host chooses Again or Back."),
+            CoopRogueResult::ShrineTail(CoopRogueShrineGame::Total(), CoopI18n::Tr("shrine"), CoopI18n::Tr("shrines"))};
 }
 
 // design-trial-run-pages-0153 P2: what this player's A and B do on the card.
@@ -518,13 +585,17 @@ CoopRogueResult::Action ResultAction(const CoopRogueModule::RunView& run) {
 // (CoopRogueResult::OnCard; ours and this PC's split-screen seats always).
 std::vector<CoopRogueResult::Player> ResultPlayers(const Levels& L) {
     const std::uint8_t me = CoopModData::MyNumber();
+    const auto kit_name = [](std::uint8_t kit) {
+        const std::string_view name = CoopRogueKits::Said(kit);
+        return name.empty() ? std::string() : CoopI18n::Tr(name);
+    };
     std::vector<CoopRogueResult::Player> out;
     bool saw_me = false;
     const std::vector<std::uint8_t> seats = CoopLocalNet::SeatNumbers();
     for (const auto& [number, name] : CoopModData::Players()) {
         if (number == me) {
             saw_me = true;
-            out.push_back({name, L.picks.answered - 1});
+            out.push_back({name, L.picks.answered - 1, kit_name(L.kit)});
             continue;
         }
         const auto it = L.others.find(number);
@@ -533,9 +604,12 @@ std::vector<CoopRogueResult::Player> ResultPlayers(const Levels& L) {
             !CoopRogueResult::OnCard(L.in_run, number, picks)) {
             continue;
         }
-        out.push_back({name, picks});
+        const auto kit = L.kits.find(number);
+        out.push_back({name, picks, kit_name(kit != L.kits.end() ? kit->second : std::uint8_t{0})});
     }
-    if (!saw_me) out.insert(out.begin(), CoopRogueResult::Player{CoopI18n::Tr("You"), L.picks.answered - 1});
+    if (!saw_me) {
+        out.insert(out.begin(), CoopRogueResult::Player{CoopI18n::Tr("You"), L.picks.answered - 1, kit_name(L.kit)});
+    }
     return out;
 }
 
@@ -660,17 +734,25 @@ bool StepLocked(nui::Game& game, std::uint64_t now_ms, std::string_view build, b
         Log("rogue: picks value cleared: we left the run");
         ClearValue(L);
     }
+    if (run && run->kit) L.kit = *run->kit;
     CoopRogueGrants::SetOn(playing);   // (P3: the present frame gives queued grants and reads my inventory)
     const bool down = nui::PlayUiDown();
     if (playing && !down) GiveBoons(L);
     const bool back = !L.rearm && L.gifts.empty();   // (before Restore: the last gift is in my inventory a step later)
-    if (playing && !down) Restore(L);
+    if (playing && !down) {
+        Restore(L);
+        if (run->kit) StepKit(L, std::max<int>(run->info.party_level, 1));   // (after the picks a rejoin brings back)
+    }
     // (rolled with my own picks back and my inventory read: a joiner's first cards know what the kit and the gifts hold)
-    if (playing && state == RS::waves && back && CoopRogueGrants::Snapshot().known) Owe(L, run->info);
+    if (playing && state == RS::waves && back && CoopRogueGrants::Snapshot().known) {
+        if (!down) ChestGrant(L, run->info);
+        Owe(L, run->info);
+    }
 
     CoopHook::MapView v;
     const bool event = !down && CoopHook::CurrentMapView(v) && v.event;
-    const bool held = down || event || CoopPauseTab::GameMenuUp() || CoopEnemyFormsGame::StripOpen() ||
+    const bool load = CoopTeleport::MapUnderway();   // (an area load asked, running or arriving: its fade covers us)
+    const bool held = down || load || event || CoopPauseTab::GameMenuUp() || CoopEnemyFormsGame::StripOpen() ||
                       nui::ScreenShows(game, nui::kGameTalkVtable);
     const bool made = L.life.Now() == CoopRogueScreens::State::made;
     if (made) {
@@ -723,13 +805,14 @@ bool StepLocked(nui::Game& game, std::uint64_t now_ms, std::string_view build, b
     // (my picks still to open count too, while this game can open them: lv::Choosing)
     const bool picking = lv::Choosing(open, L.picker.Waiting(), L.owed.size(),
                                       held || life == CoopRogueScreens::State::failed);
-    const bool party = playing && !down && L.party.Step(picking, L.others_choosing, now_ms);
+    const bool party = pk::HoldsWorld(L.party, playing, down, load, picking, L.others_choosing, now_ms);
     if (party != L.party_on) {
         L.party_on = party;
         L.party_line.clear();
         Log(party ? std::string("rogue: party pause: on (") + (open ? "my pick" : "another player's pick") +
                         "): enemies and the run's clock wait"
-                  : std::string("rogue: party pause: off (every player has picked)"));
+                  : std::string("rogue: party pause: off (") +
+                        (down || load ? "an area load of ours" : "every player has picked") + ")");
     }
     CoopPauseWorld::g_party_hold.store(party, std::memory_order_release);
     CoopRogue::SetPartyHeld(party);   // (down but not out: no clock of a downed player runs meanwhile)

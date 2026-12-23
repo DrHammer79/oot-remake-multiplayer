@@ -446,11 +446,14 @@ void Sync::Learn(const proto::DropSpawn& spawn, std::uint64_t now_us,
         }
     };
     Sort(x, now_us, removes);  // (row 168: an unsourced roll of another kind, one of the two a supply kind)
+    // fix-drops-own-number-rejoin-0153: a drop we made, told by a game that kept it while we were away.
+    const bool returned = x.id.maker == self_;
     if (!IsSupply(x.name)) {
         // Our own sourced roll for the same source (two kills inside one round trip) goes: the server relayed theirs
-        // first.
+        // first. (Never for one of ours come back: a thing can leave several, all of its one roller.)
         for (auto& [id, other] : drops_) {
-            if (id != x.id && other.state == State::live && other.source == x.source && other.id.maker == self_) {
+            if (!returned && id != x.id && other.state == State::live && other.source == x.source &&
+                other.id.maker == self_) {
                 Lose(other, &x, State::lost, now_us, removes);
                 Note(Tag(other.id) + " " + other.name + ": the roller's drop for its source came first: ours goes");
             }
@@ -460,7 +463,8 @@ void Sync::Learn(const proto::DropSpawn& spawn, std::uint64_t now_us,
     }
     // A supply roll is its player's own (its stock): never made here. Our own roll for the same source of the same
     // kind, waiting, is that drop (one actor, its pickup shared); another kind stays ours alone.
-    x.personal = true;
+    // (One we rolled ourselves is our own player's: made here again.)
+    x.personal = !returned;
     const auto w = std::find_if(waiting_.begin(), waiting_.end(), [&](const Waiting& v) {
         return v.source == *x.source && v.name == x.name;
     });
@@ -940,7 +944,9 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
                 continue;
             }
             // Row 583: not asked while our Link is not in the world (a load): asked once it is.
-            if (now_us < d.got_us + d.wait_us || d.id.maker == self || !player) {
+            // fix-drops-own-number-rejoin-0153: one with our own number too: we made it, left and came back, and
+            // another game still shows it (Learn). One of ours never told so has its actor from the start.
+            if (now_us < d.got_us + d.wait_us || !player) {
                 continue;
             }
             d.key = next_key_++;

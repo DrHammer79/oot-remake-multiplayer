@@ -23,6 +23,8 @@ namespace {
 std::atomic<Mode> g_choice{Mode::shared};
 std::atomic<Mode> g_in_force{Mode::shared};
 std::atomic<bool> g_told{false};  // this connection has a mode (a host's settings, or our own Host)
+std::atomic<bool> g_group_save{false};       // SetGroupSave
+std::atomic<bool> g_group_save_told{false};  // HostTakesGroupSave
 std::mutex g_race_mutex;
 std::string g_own_race;   // SetOwnRaceId, or from g_own_key and g_playthrough
 std::optional<std::array<std::uint8_t, 16>> g_own_key;   // SetOwnKey
@@ -73,6 +75,7 @@ Mode Choice() {
 void OnConnection() {
     g_told.store(false);
     g_in_force.store(Mode::shared);
+    g_group_save_told.store(false);
     std::lock_guard lock(g_race_mutex);
     g_race.clear();
     g_cached_id.reset();
@@ -101,6 +104,9 @@ void OnHostSettings(const std::vector<proto::ModSetting>& settings) {
         g_in_force.store(*mode);
         g_told.store(true);
     }
+    g_group_save_told.store(std::any_of(settings.begin(), settings.end(), [](const proto::ModSetting& s) {
+        return s.mod_id == kModId && s.key == kGroupSaveKey && s.value == "1";
+    }));
     for (const proto::ModSetting& s : settings) {
         if (s.mod_id == kModId && (s.key == kRaceKey || s.key == kGameKey) && IsRaceId(s.value)) {
             std::lock_guard lock(g_race_mutex);
@@ -209,8 +215,17 @@ std::string Playthroughs::OnSlot(const std::string& slot, bool by_write) {
     return current_;
 }
 
-void Playthroughs::Save() const {
-    if (dir_.empty()) return;
+bool Playthroughs::Adopt(const std::string& slot) {
+    if (current_.empty() || slot.empty() || slot.find('\n') != std::string::npos) return false;
+    const auto before = slots_;
+    slots_[slot] = current_;
+    if (Save()) return true;
+    slots_ = before;
+    return false;
+}
+
+bool Playthroughs::Save() const {
+    if (dir_.empty()) return true;
     std::string text = "oot-coop playthroughs 1\n";
     for (const auto& [slot, id] : slots_) text += "slot " + id + " " + slot + "\n";
     std::error_code ec;
@@ -221,10 +236,16 @@ void Playthroughs::Save() const {
     {
         std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
         out.write(text.data(), static_cast<std::streamsize>(text.size()));
-        if (!out) return;
+        out.close();   // (a full disk shows only here: never a cut file renamed over a good one)
+        if (!out) {
+            std::filesystem::remove(tmp, ec);
+            return false;
+        }
     }
     std::filesystem::rename(tmp, to, ec);
-    if (ec) std::filesystem::remove(tmp, ec);
+    if (!ec) return true;
+    std::filesystem::remove(tmp, ec);
+    return false;
 }
 
 void SetOwnKey(const std::array<std::uint8_t, 16>& player_key) {
@@ -269,6 +290,19 @@ std::optional<proto::ModSetting> GameSetting() {
     std::string id = RaceId();
     if (id.empty()) return std::nullopt;
     return proto::ModSetting{std::string(kModId), std::string(kGameKey), std::move(id)};
+}
+
+void SetGroupSave(bool takes) {
+    g_group_save.store(takes);
+}
+
+std::optional<proto::ModSetting> GroupSaveSetting() {
+    if (!g_group_save.load() || !HostsOwn()) return std::nullopt;
+    return proto::ModSetting{std::string(kModId), std::string(kGroupSaveKey), "1"};
+}
+
+bool HostTakesGroupSave() {
+    return g_group_save_told.load();
 }
 
 std::optional<proto::ModSetting> RaceSetting() {
@@ -453,10 +487,39 @@ GoldKept KeepRaceIn(std::vector<std::uint8_t>& host, const Race* race,
     return out;
 }
 
+std::optional<Race> RaceInSave(const std::vector<std::uint8_t>& progress, std::span<const std::uint64_t> skulltula_keys,
+                               std::uint32_t count_hash, std::uint32_t get_hash,
+                               std::span<const std::uint32_t> flag_hashes, std::string& why) {
+    const auto save = ReadSave(progress, count_hash, get_hash, flag_hashes, why);
+    if (!save) return std::nullopt;
+    const auto taken = [&](std::uint64_t key) { return std::binary_search(save->keys.begin(), save->keys.end(), key); };
+    Race race;
+    for (const std::uint64_t k : skulltula_keys) {
+        for (const std::uint64_t key : {k, coop::host::gold_skulltula_twin(k)}) {
+            if (taken(key)) race.keys.insert(key);
+        }
+    }
+    if (save->count_at) race.count = std::max(0, static_cast<std::int32_t>(Word(progress, *save->count_at)));
+    race.get = save->get_at && Word(progress, *save->get_at) != 0;
+    for (const auto& [hash, at] : save->flag_at) {
+        if (const std::uint32_t v = Word(progress, at); v != 0) race.flags[hash] = v;
+    }
+    return race;
+}
+
+void CountTaken(Race& race, std::span<const std::uint64_t> skulltula_keys) {
+    const auto taken = std::count_if(skulltula_keys.begin(), skulltula_keys.end(), [&](std::uint64_t k) {
+        return race.keys.count(k) != 0 && race.keys.count(coop::host::gold_skulltula_twin(k)) != 0;
+    });
+    race.count = std::max(race.count, static_cast<std::int32_t>(taken));
+}
+
 void ResetForTest() {
     g_choice.store(Mode::shared);
     g_in_force.store(Mode::shared);
     g_told.store(false);
+    g_group_save.store(false);
+    g_group_save_told.store(false);
     std::lock_guard lock(g_race_mutex);
     g_own_race.clear();
     g_own_key.reset();
@@ -589,7 +652,11 @@ bool SaveRace(const std::filesystem::path& dir, std::string_view race_id, const 
         std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
         const std::string text = RaceText(race);
         out.write(text.data(), static_cast<std::streamsize>(text.size()));
-        if (!out) return false;
+        out.close();   // (a full disk shows only here: never a cut file renamed over a good one)
+        if (!out) {
+            std::filesystem::remove(tmp, ec);
+            return false;
+        }
     }
     std::filesystem::rename(tmp, to, ec);
     if (ec) {
@@ -635,6 +702,18 @@ bool GrowRace(const Race& seen) {
     if (!race.Join(seen)) return false;
     if (!g_race.empty() && !g_race_dir.empty()) SaveRace(g_race_dir, g_race, race);
     return true;
+}
+
+bool GrowRaceOf(const std::string& id, const Race& seen) {
+    {
+        std::lock_guard lock(g_race_mutex);
+        if (id != g_race) {
+            if (!IsRaceId(id) || g_race_dir.empty()) return false;
+            Race race = LoadRace(g_race_dir, id).value_or(Race{});
+            return race.Join(seen) && SaveRace(g_race_dir, id, race);
+        }
+    }
+    return GrowRace(seen);
 }
 
 std::optional<Race> ReadRace(coop::host::FlagStore& game, std::span<const std::uint64_t> skulltula_keys,

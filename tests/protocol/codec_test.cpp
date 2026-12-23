@@ -1766,6 +1766,18 @@ TEST_CASE("bad object messages are refused") {
         Error::bad_value);
   CHECK(encode(ObjectRemove{0, test::kMadeId, 0, static_cast<RemoveReason>(5), {}}, out) ==
         Error::bad_value);
+  // The breaker of a Trial run's pot: a last byte only when known.
+  Bytes plain;
+  Bytes named;
+  REQUIRE(encode(ObjectRemove{2, test::kMadeId, 1, RemoveReason::dead, {1, 2, 3}}, plain) == Error::none);
+  REQUIRE(encode(ObjectRemove{2, test::kMadeId, 1, RemoveReason::dead, {1, 2, 3}, 3}, named) == Error::none);
+  CHECK(named.size() == plain.size() + 1);
+  Message back;
+  REQUIRE(decode(plain, back) == Error::none);
+  CHECK(std::get<ObjectRemove>(back).breaker == 0);
+  REQUIRE(decode(named, back) == Error::none);
+  CHECK(std::get<ObjectRemove>(back).breaker == 3);
+  CHECK(encode(ObjectRemove{0, test::kMadeId, 0, RemoveReason::dead, {}, kMaxPlayers + 1}, out) == Error::bad_value);
   ObjectSample s{0, test::kMadeId, 0, {}};
   s.state.fuse = nan;
   CHECK(encode(s, out) == Error::bad_value);
@@ -3018,6 +3030,68 @@ TEST_CASE("save ask and save part: types 206 and 207, session channel, both ways
   Bytes b = must_encode(m);
   b.pop_back();  // one byte short
   CHECK(decode(b, back) != Error::none);
+}
+
+TEST_CASE("save offer: types 208 and 209, and a save part with reason offered has one receiver") {
+  CHECK(static_cast<int>(MessageType::save_offer) == 208);
+  CHECK(static_cast<int>(MessageType::save_offer_answer) == 209);
+  for (const MessageType type : {MessageType::save_offer, MessageType::save_offer_answer}) {
+    CHECK(channel_of(type) == kChannelSession);
+    CHECK(allowed_on_channel(type, kChannelSession));
+    CHECK_FALSE(allowed_on_channel(type, kChannelProgress));
+    CHECK(may_send(Sender::client, type));
+    CHECK(may_send(Sender::server, type));
+  }
+  CHECK(type_name(208) == "SAVE_OFFER");
+  CHECK(type_name(209) == "SAVE_OFFER_ANSWER");
+
+  Message back;
+  Bytes out;
+  const SaveOffer offer{2, 7, 0x0123456789abcdefull, 7200, 170'000, 0xDEADBEEFu, 0x1234u, true};
+  REQUIRE(decode(must_encode(offer), back) == Error::none);
+  CHECK(back == Message{offer});
+  Message relayed = SaveOffer{0, 7, 1, 0, 1, 0, 0, false};
+  CHECK(set_sender(relayed, 3));
+  CHECK(std::get<SaveOffer>(relayed).player_number == 3);
+  SaveOffer bad = offer;
+  bad.total_size = 0;
+  CHECK(encode(bad, out) == Error::bad_value);
+  bad.total_size = kMaxSaveBytes + 1;
+  CHECK(encode(bad, out) == Error::bad_value);
+  bad = offer;
+  bad.offer_id = 0;
+  CHECK(encode(bad, out) == Error::bad_value);
+  bad = offer;
+  bad.game_id = 0;
+  CHECK(encode(bad, out) == Error::bad_value);
+  Bytes b = must_encode(offer);
+  b.back() = 2;  // gold_own: 0 or 1
+  CHECK(decode(b, back) == Error::bad_value);
+  b.back() = 0;
+  b[b.size() - 2] = 2;  // led: 0 or 1
+  CHECK(decode(b, back) == Error::bad_value);
+  b.pop_back();
+  CHECK(decode(b, back) != Error::none);
+
+  const SaveOfferAnswer answer{2, 7, SaveAnswer::take};
+  REQUIRE(decode(must_encode(answer), back) == Error::none);
+  CHECK(back == Message{answer});
+  CHECK(encode(SaveOfferAnswer{0, 7, SaveAnswer::take}, out) == Error::bad_value);
+  CHECK(encode(SaveOfferAnswer{2, 0, SaveAnswer::take}, out) == Error::bad_value);
+  CHECK(encode(SaveOfferAnswer{2, 7, static_cast<SaveAnswer>(3)}, out) == Error::bad_value);
+
+  SavePart part;
+  part.to_player = 1;
+  part.reason = SaveReason::offered;
+  part.total_size = 3;
+  part.data = {1, 2, 3};
+  REQUIRE(decode(must_encode(part), back) == Error::none);
+  CHECK(back == Message{part});
+  part.to_player = 0;
+  CHECK(encode(part, out) == Error::bad_value);
+  part.to_player = 1;
+  part.reason = static_cast<SaveReason>(4);
+  CHECK(encode(part, out) == Error::bad_value);
 }
 
 TEST_CASE("player life: type 251, session channel, quarter hearts, both ways") {

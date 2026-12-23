@@ -9,6 +9,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <optional>
 #include <set>
@@ -43,6 +44,7 @@ std::string_view KindName(Kind kind);
 // ---- the made id (coop_objects_sync.h: a made id is its maker's counter, under 2^32, with bits above it) ----
 // Bit 40 is a run's elite and bit 41 a Villain's raise (design-hv-open-options-0152), so the kind sits in bits 42-43.
 inline constexpr unsigned kIdShift = 42;
+inline constexpr std::uint64_t kKindMask = std::uint64_t{3} << kIdShift;  // the bits KindBits can set
 constexpr std::uint64_t KindBits(Kind kind) {
     return (static_cast<std::uint64_t>(kind) & 3u) << kIdShift;
 }
@@ -137,6 +139,9 @@ public:
     void DeleteAll();
     // Another scene than the list's: its unload took the actors, the list is forgotten. True then.
     bool Scene(std::string_view scene);
+    // Our game loaded since the last walk, maybe the same scene again: forgotten with no event (nobody broke or took
+    // them) but for the ones `still` says stand there. How many went.
+    std::size_t Loaded(const std::function<bool(const Prop&)>& still);
     // The director's live actors by our key: the ones bound now.
     std::vector<Prop> Bind(const std::map<std::uint64_t, std::uint64_t>& live);
     // A whole walk. held: a pause holds the world (the game lists no new actor meanwhile): nothing times out, and a

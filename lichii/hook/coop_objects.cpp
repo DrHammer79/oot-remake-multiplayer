@@ -242,6 +242,7 @@ void NoteHeldCopyStilled(u64 actor);  // rows 435/436 (CoopLiftPlayer::HeldCopyG
 std::mutex g_unready_mutex;
 std::vector<std::string> g_unready;
 std::vector<std::string> g_dying;  // SetDyingBosses (same mutex)
+std::vector<std::string> g_dying_told;  // its `told`
 // bsc-watch: the newest walk's boss reads, not taken yet (TakeBossWatch).
 std::mutex g_watch_mutex;
 std::optional<BossWatchWalk> g_watch;
@@ -3762,6 +3763,7 @@ public:
         }
         if (!scene || scene->empty()) {
             extras_loaded_ = true;  // no Link (the `loading` of our status): a load, in a session or not
+            rogue_props_loaded_ = true;
         }
         if (session == nullptr || !scene || scene->empty() || server_now_us == 0) {
             FightCountEnd(system, session == nullptr);
@@ -4168,7 +4170,7 @@ public:
             sync_.SetTakeoverPlace(CoopBossNative::TheTable().TakeoverWatchOn());  // design-boss-owner-model-0144 P1c
             sync_.SetMirrorBoss(CoopBossNative::TheTable().MirrorOn());  // design-150-darklink-mirror-0141
             sync_.SetSharesOrders(CoopBossOrders::TheTable().On());  // row 222: option A, else C's flag
-            sync_.SetDying(g_dying);
+            sync_.SetDying(g_dying, g_dying_told);
         }
         sync_.SetAwayHeld(AwayHeld(r));  // sweep-fix-b2: actors off the list our game still holds keep their owner
         {
@@ -9519,7 +9521,7 @@ private:
             ++alive;
             const auto id = sync_.IdOf(s.address);
             if (!id || id->kind != coop::protocol::ObjectKind::made || id->maker != self || horde_.Ours(s.address) ||
-                Sync::IsRaised(*id)) {
+                sync_.DirectorMade(s.address) || Sync::IsRaised(*id)) {
                 continue;  // another game's roll (a copy here), or one we made or raised: no horde of its own
             }
             const bool dead = s.life && s.life->life <= 0;
@@ -9985,6 +9987,7 @@ private:
             counts.own = sc.own + unbound;
             counts.total = sc.total + unbound;
         }
+        counts.slots_full = CoopSpawn::TheDirector().EnemySlotsFull();
         const bool swap = CoopRogueArena::SwapNightKind(circle, CoopTime::ClockSeconds(), share.n);
         rogue_run_.SetPlanOptions({run.bosses, run.arena, run.arena_boss}, run.owner);  // design-rogue-bosses B1, B3
         const std::vector<CoopRogueDirector::Ask> asks =
@@ -10073,6 +10076,7 @@ private:
         w.now_ms = now;
         w.session = session;
         w.self = session ? sync_.Self() : u8{0};
+        w.loaded = std::exchange(rogue_props_loaded_, false);
         w.held = CoopPauseWorld::g_run_world_held.load(std::memory_order_acquire);
         w.event = TheLocalEvent().load();
         w.run = CoopRogueDirector::Current();
@@ -12293,6 +12297,7 @@ private:
     // Difficulty: this scene visit's extra enemies (where from the game's placement data).
     CoopDifficulty::Extras extras_{CoopDifficulty::AreaOf, SpecialForExtras};
     bool extras_loaded_ = false;  // our game was without its Link since the last walk (Extras::Loaded)
+    bool rogue_props_loaded_ = false;  // the same for the run's props (CoopRoguePropGame::Walk::loaded)
     CoopDifficulty::Horde horde_;    // difficulty: the night horde we made beside our own rolls
     // Trial of Courage P0 (coop_rogue_spawn.h): only with LICHII_COOP_ROGUE_DEV=1; off, none of these is touched.
     const bool rogue_dev_ = CoopRogueEffectsGame::DevOn();
@@ -13355,9 +13360,10 @@ std::optional<BossWatchWalk> TakeBossWatch() {
     return std::exchange(g_watch, std::nullopt);
 }
 
-void SetDyingBosses(std::vector<std::string> bodies) {
+void SetDyingBosses(std::vector<std::string> bodies, std::vector<std::string> told) {
     std::lock_guard lock(g_unready_mutex);
     g_dying = std::move(bodies);
+    g_dying_told = std::move(told);
 }
 
 std::optional<bool> LastBossHurt(std::span<const std::string_view> bodies) {

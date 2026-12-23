@@ -25,9 +25,9 @@ Longshot's history holds Hookshot's (its tag v2.2.0-rc.1 is our old pin), so the
 
 ### Longshot v4 (0.13.7 work, phase P0)
 
-Longshot v4.2.0 (`2843429fd`, `hookshot/PIN-v4`; v4.1.0 `73526462e` up to 0.14.3, v4.0.0 `b518d140c` until 0.14.0) has no Python lifter: players build with `longshot-builder`, which lifts
+Longshot v4.3.1 (`d5018a967`, `hookshot/PIN-v4`; v4.2.0 `2843429fd` in 0.15.0 and 0.15.1, v4.1.0 `73526462e` up to 0.14.3, v4.0.0 `b518d140c` until 0.14.0) has no Python lifter: players build with `longshot-builder`, which lifts
 and compiles the game on their PC, and a builder can be made from any tree with `longshot-builder from-source`. Co-op on
-v4 is a fork builder made that way from v4.2.0 plus our own patch series, `hookshot/patches-v4/` (the 75 v3.2.0 patches in
+v4 is a fork builder made that way from v4.3.1 plus our own patch series, `hookshot/patches-v4/` (the 75 v3.2.0 patches in
 `hookshot/patches/` stay as they are for 0.13.6). The series is 0001-0018: `0001` the bridge (`host/coop_bridge.c`
 loads `hookshot_coop.dll` (`.so`) from beside the game, `HOS_COOP=0` turns it off; logs `coop: module found` and,
 from the first frame, `coop: module started`), `0002` frame sites, `0003` frame cap, `0004`/`0005` puppet and native
@@ -121,7 +121,7 @@ compares per command buffer call; a job on its own buffer runs as before. The ex
 other and its picked pad plays it. Behind, `host/nn_hid.c` gave the pads to the game with the Insert menu open (Link
 moved while the player used the menu opened from the pause tab's Longshot Settings), and the menu's `begin()` took no
 pad, so - and + together, the controller's menu button and B did nothing there. Now the pads take one path in front and
-behind (`pads_to_game`): the open menu's own, each input waiting until let go after the close; with the pads not this
+behind (Longshot's `pads_for_game` from v4.3.0 on): the open menu's own, each input waiting until let go after the close; with the pads not this
 game's the menu sees none. The window's keys keep their focus test. The exe only: no game rebuild beyond it.
 
 **The device-lost report after the last write-back (v4, rows 957 and 1152).** `0060`: on NVIDIA a game closed in play
@@ -411,6 +411,8 @@ So every switch goes through one place, `CoopSave`'s `RemountLocked` (the only c
 
 Longshot 3.1 stages the account save (patch 0008): the mount copies the folder into its work copy (`user\save-work\<folder's name>`), the game reads and writes only that copy, and each Commit publishes the copy's changed files back into the folder. So the module writes into a folder only BEFORE it is mounted (rejoin-host-273-2): `RemountLocked` fixes the slots (rows 239/240/241) before the remount, and the host's save is written before the switch to the co-op folder. A host's next save that comes while the game already plays from the co-op folder (the host loaded a save) waits for the title's menu, where the game goes back to its own folder, the save is written and the co-op folder is mounted anew (`save::old_coop_first`): a remount of the folder already mounted copies it again only when nothing is open or unpublished there, and a file put under a mounted folder is never seen by the game and is written over by its next Commit of that file. The slot fixes on the first title go into the folder the game mounted at boot: the title's step then mounts it again while the game is not reading its save list (`CoopSave::RestageSaveFolder`), and patch 0008 copies a folder remounted onto itself into its work copy again when nothing is open or unpublished there (else Longshot keeps the copy and logs `the work copy ... is kept`; the fixes then show from the next start).
 
+The two slot tables have the same shape, the normal game's at +0x8 and Master Quest's at +0x48: s32 count, s32 places, then at +8 the entries' pointers (sorted newest first, so an entry is known by its +4, the slot within its quest). The slot folders by quest: `slot_00` to `slot_05` and Master Quest's `slot_06` to `slot_11`; past them, with Longshot's save slots mod (50 a quest), the even folders from `slot_12` and Master Quest's odd ones from `slot_13` (`save::quest_slot`, `save::slot_folder`). The title's step reads the counts (`CaptionPlaces`) before a newer save is put into a free slot, and the entries (`CaptionSaves`) once after it; it writes nothing there.
+
 The re-read alone does not show on a title that is already open: the title's buttons are arranged once, by its Sequence graph `OpenTitle.module` when it opens (read from the game's file: from `SeqQueryIsExistSave`'s IsExist it stops the `Title_00` layout's `BtnNum` animation at frame 3, with Continue, New Game and Options, `LayoutMsg/Title_00` 0001, 0000, 0002, on `Pa_Button_00..02`, or at frame 2 with New Game and Options, and sets the title's sound-link arrangement to 1 or 0). So once the game says the read is done, the title's step makes the same calls those nodes end in (`ArrangeTitle`; the values are `CoopTitleMenu::ArrangementFor`): the animation found by name in the title's layout (main+0x43d870), stopped at the frame (main+0x2d2d90) only if it reaches it (its last frame, main+0x2d1340, the check the game's own request makes, main+0xbad070), the texts the way the rows' are set (`SetPaneText`), and the title's own arrangement setter (main+0x3407000). The layout is the one the screen's requests use, checked to be the title's layout before any call: the screen's update (main+0x2d1380) hands each queued request the object at the screen's +0xf0, and the requests use that object's +0x28 (the stop request main+0xbad070, the message request main+0x377a150, which hands it to the same pane-text call). The screen's +0xb8 to +0xe8 is the request queue itself (+0xd8 a count, +0xe0 an array of slots, +0xe8 the list's head); the check first read +0xe0 as that layout, a heap pointer (in player logs the layout + 0xb8), so it always failed and the open title never re-arranged (tracker row 193). A press is the game's `NormalTitle.module`, which asks `SeqQueryIsExistSave` again at the press, so it follows the new list already. The step runs only after a switch (solo with co-op idle never switches); if any part cannot be done the title keeps its buttons, as before, and shows the new list when it opens again. The latest slot (+0x88) is -1 after the re-read: the game's own list reset sets that (main+0xbafe50), and only a load or a save of a slot sets it again (main+0xbae300, main+0x32d73a0); where the load list's cursor starts with it is checked in the proof run, not read.
 
 The module keeps these as main offsets (the ones named above) and makes guest addresses only through `CoopRuntime::MainBase()` (main is mapped at 0x80020000; `coop_title.cpp` `Main()`, as the rest of the module does). They were first written as guest addresses, 0x80000000 + the offset, 0x20000 short (a code word read as the GOT, calls into the middle of other functions), which is why the save-refresh run saw "the title step never asked"; `tests/hookshot/module_test.cpp` checks each against the offsets named here and that no guest address is written in the file.
@@ -521,6 +523,13 @@ and at 2, 4 and 8 times it. The last line is also the first `coop_note` line of 
 `:`, the record redacts a line with one), so a game that closed with the physics heap's "Out of memory" says whether the steps took the heap or something else did.
 Tests: `tests/hookshot/step_memory_log_test.cpp`.
 
+How full the running scene's heap is (`hookshot/src/coop_scene_heap_log.h`, read at the same times): `coop: memory: scene heap free
+<n> KB, largest block <n> KB of <n> KB, <n> heaps in it; its parent free ...`. While a scene loads it is read twice a second, and said
+once for each new scene heap and once when no free block of 1 MB is left. The last read is also a `coop_note` line of a crash record
+(`scene heap ...`). For one crash (row 2314): the game's `PlacementMgr` thread gets its 128 KB stack from what is left there and does
+not check it, so without room it runs on a stack at address 0 and faults at guest `0x1ffb0`. A low number for one read is normal: the
+game takes a whole heap for a moment and gives the rest back. Tests: `tests/hookshot/scene_heap_log_test.cpp`.
+
 ## Create memory guard
 
 Patch 0094 (`nx2/coop_create_oom_guard.py`, fix-create-oom-crash-0144). While the game creates an actor (its BaseProcCreateAndDeleteThread: main+0x3bcdd78 ->
@@ -551,7 +560,8 @@ This is the last line of defence. The module keeps the game from being asked aga
 Directors' shared create gate (`lichii/hook/coop_create_gate.h`): after a state-4 drop every create in the scene waits
 (5 s, then 10 s at most; a new scene, a create the game made or a body of ours deleted starts again), never two heavy
 creates (puppet or real Player copies, Navi look copies) wait for the game's answer at once, players' bodies before
-Navi look copies, and a player's look donor is asked after that player's own body.
+Navi look copies, and a player's look donor is asked after that player's own body. The room each body needs in the
+game's effect heap, and who comes first when it is nearly full: [native-player.md](native-player.md), "look donor".
 
 ## Loading screen kept
 

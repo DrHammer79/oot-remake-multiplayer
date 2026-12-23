@@ -4,7 +4,7 @@ How Squadala gets onto a player's Longshot 4, where its menus live, how the engi
 what the first two porting phases showed. The code comments cite the designs behind this page by name; this is the
 cleaned copy of them. Where the code and a design differ, this page follows the code and says so.
 
-"v4" is Longshot v4.2.0 (v4.1.0 up to 0.14.3, v4.0.0 before 0.14.0; the commit and the stock programs' SHA-256 are in `hookshot/PIN-v4`). A path that starts with
+"v4" is Longshot v4.3.1 (v4.2.0 in 0.15.0 and 0.15.1, v4.1.0 up to 0.14.3, v4.0.0 before 0.14.0; the commit and the stock programs' SHA-256 are in `hookshot/PIN-v4`). A path that starts with
 `game/`, `builder/`, `host/`, `gpu/` or `docs/modding/` is in Longshot's tree with our patches applied. **module** is
 `hookshot_coop` (`hookshot/src`); **bridge** is `host/coop_bridge.c`, added by `hookshot/patches-v4`.
 
@@ -53,6 +53,30 @@ longshot-game `a_benchmark_preset_fixes_the_graphics_tab` (no glslang: no crt ro
 (the whole shard, for expressions and statues) and `the_fps_counter_passes_its_tests_2`. At the next pin bump run them
 again and drop each that passes.
 
+**Port to 4.3.0 (design-longshot-v430-port-0153, v0.15.2).** The same replay, from v4.2.0 onto v4.3.0: numbers and file names
+stay, the module is unchanged, and the port is one merge again (rollback as above).
+
+- *The pin is v4.3.1* (released a day after 4.3.0; three fixes: the raised GPU clock is for the Steam Deck only, as on 4.3.0 it could
+  turn AMD handhelds off on Linux; Controls > Bindings no longer stops the Insert menu; a Christmas prop). The patches were made on
+  v4.3.0 (their `Base:` lines) and apply clean on v4.3.1 as they are: none touches a program file it changed. Players on 4.3.0,
+  4.2.0, 4.1.0 and 4.0.0 all update by delta.
+- *What a player notices:* the first start after the update builds the game and its shaders again, once (minutes). Longshot's
+  own menu has new rows (GPU performance, Depth of field, N64 ocarina prompts, Seasonal events). Its Christmas event is live on
+  24 and 25 December only; it changes what is drawn in that player's own game, and its two editors are off as shipped.
+- *Reduced:* 0032 lost its list-valued settings hunk (upstream's own now, #3744), 0058 its pads function (upstream's
+  `pads_for_game` does the same, #4466). 0026 uses upstream's stand-in files (#4419): one a crash left behind is cleared after a
+  day, not after a minute.
+- *Re-made on changed code:* 0022 (upstream holds the save lock at the mount), 0036, 0041, 0059 (a finished recording may keep
+  its buffer, #4279), 0062 (upstream's Progress pages use the same queued writes, #2421), 0063 (the chat box takes the mouse
+  wheel before a mod's action, #4199).
+- *Give-back sites new in 4.3.0:* the shading rate images got a fault-map tag (0086), and the capture spares trimmed at a refused
+  submit are counted in the device-lost record (0094).
+- *Upstream tests left out* of the longshot-crates job, run again on the unpatched v4.3.0: the two of modtool and the examples
+  expressions and statues pass now and run again; the ones of api and longshot-game are still red there, and three of game-core
+  are new (they need a process each, upstream runs them so).
+- *Compile check:* `host_compile_check_v4.py` passes upstream's new `-mtls-dialect=gnu2` on Linux.
+- *Switches back to 4.2's behaviour, for comparing only:* `HOS_NVN_REC_HANDOVER=0`, `RX_VK_DISPATCH_WAIT=1`, `RX_VK_MESH_CONV=2`.
+
 ## 2. Install (design-longshot4-install)
 
 ### Install 1: what the player gets
@@ -64,7 +88,7 @@ Player-facing text: [setup.md](setup.md), [setup-linux.md](setup-linux.md).
 
 ### Install 2: the one mechanism
 
-Squadala is a **version folder of its own** holding **our `Longshot.exe`** (v4.2.0 plus patches-v4). It has to be our
+Squadala is a **version folder of its own** holding **our `Longshot.exe`** (v4.3.1 plus patches-v4). It has to be our
 program: the host C changes could be compiled by a stock builder, but the game-side Rust (the trampolines every hook
 site needs, and the Squadala window mod) is prebuilt inside the program, and a stock builder links it only for the tree
 it carries.
@@ -264,7 +288,7 @@ attached on Linux yet.
 
 **2.3 Pads and split screen.** Per-game pad choice, extra local players and narrow pictures. A split game may be as
 narrow as 1:2: only when `HOS_ASPECT` is set, which the kit does for local games alone. v4 no longer has
-`HOS_OUTPUT_RES`; the kit adds `system/graphics:output_res` to the run's settings from the same size. On v4.2.0
+`HOS_OUTPUT_RES`; the kit adds `system/graphics:output_res` to the run's settings from the same size. From v4.2.0
 `HOS_ASPECT` takes W:H, W/H or a number (the kit sends W:H).
 
 **2.4 Camera, 2.5 textures.** The module may turn the player camera (and keep it awake on the Customize page) and

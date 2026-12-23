@@ -1502,6 +1502,33 @@ TEST_CASE("count changes: a host gone before its ack: the new host gets the chan
   }
 }
 
+// rehost-newer-save onto progress-loss: one step at a host's leave does both.
+TEST_CASE("the host leaves: the next host's table counts as not in yet, and the saves offered to the old host are over") {
+  Harness h;
+  h.join(1, "Link");
+  h.join(2, "Zelda");
+  h.join(3, "Saria");
+  h.receive(1, FlagSnapshot{0, 1, {count_total(8, 2)}}, kChannelProgress);
+  h.receive(3, SaveOffer{0, 5, 0xabcdefu, 60, 1000, 0x77, 1, false}, kChannelSession);
+  REQUIRE(h.session.stats().save_offers == 1);
+  h.clear();
+  h.receive(3, count_change(0xaau, 1, 1), kChannelProgress);
+  REQUIRE(messages_of<FlagDelta>(h, 1).size() == 1);  // (the first host's table is in)
+  h.session.disconnected(1, h.now);
+  h.clear();
+  const auto early = h.session.stats().count_early;
+  h.receive(3, count_change(0xaau, 1, 1), kChannelProgress);
+  CHECK(messages_of<FlagDelta>(h, 2).empty());  // set_host: player 2's table is not in
+  CHECK(h.session.stats().count_early == early + 1);
+  h.receive(2, SaveOfferAnswer{3, 5, SaveAnswer::take}, kChannelSession);  // offered to the host who left
+  CHECK(messages_of<SaveOfferAnswer>(h, 3).empty());
+  h.receive(3, SaveOffer{0, 5, 0xabcdefu, 60, 1000, 0x77, 1, false}, kChannelSession);  // to the new one
+  CHECK(messages_of<SaveOffer>(h, 2).size() == 1);
+  h.receive(2, FlagSnapshot{0, 1, {count_total(8, 2)}}, kChannelProgress);
+  h.receive(3, count_change(0xaau, 1, 1), kChannelProgress);
+  CHECK(messages_of<FlagDelta>(h, 2).size() == 1);
+}
+
 TEST_CASE("count changes: made before a host save load that set the count: settled with the save's count") {
   Harness h;
   h.join(1, "Link");
@@ -3608,6 +3635,30 @@ TEST_CASE("a grass cut goes to the players in its scene, once") {
   h.receive(2, cut_at("HyruleField_Child", 1), kChannelSession);
   CHECK(messages_to<GrassCut>(h, 1).empty());
   CHECK(h.session.stats().grass_repeated == 1);
+}
+
+// fix-drops-own-number-rejoin-0153: the drop is its roller's, whoever says it again.
+TEST_CASE("a sourced drop told again by another game reaches its maker who came back") {
+  ObjectHarness h;
+  h.receive(1, sample_in("Graveyard"), kChannelPlayerSamples);
+  h.receive(2, sample_in("Graveyard"), kChannelPlayerSamples);
+  h.receive(3, sample_in("Graveyard"), kChannelPlayerSamples);
+  DropSpawn d{0, ObjectId{ObjectKind::made, 1, 1}, "Graveyard", "Obj_Rupee_Blue", {1.0f, 0.0f, 0.0f}, 5,
+              drop_spawn::sourced};
+  d.source = ObjectId{ObjectKind::placed, 0, 0x77};
+  h.receive(1, d, kChannelOwnership);
+  h.clear();
+  d.flags = drop_spawn::sourced | drop_spawn::again;
+  h.receive(2, d, kChannelOwnership);
+  CHECK(messages_to<DropSpawn>(h, 1).size() == 1);
+  CHECK(messages_to<DropSpawn>(h, 3).size() == 1);
+  CHECK(h.session.stats().drop_source_withheld == 0);
+  // Told again, a drop another game rolled for that source stays withheld.
+  h.clear();
+  d.id = ObjectId{ObjectKind::made, 2, 9};
+  h.receive(2, d, kChannelOwnership);
+  CHECK(messages_to<DropSpawn>(h, 1).empty());
+  CHECK(h.session.stats().drop_source_withheld == 1);
 }
 
 TEST_CASE("a source's sourced drops come from its first game only (design-drop-owner-roll-0142 P1)") {
@@ -7295,6 +7346,115 @@ TEST_CASE("join password: 4 wrong guesses, then a minute without, start the coun
   for (int i = 0; i < 4; ++i) guess_wrong();
   CHECK(h.session.connected(next++, h.now, address));
   CHECK(h.session.stats().password_blocked == 0);
+}
+
+namespace {
+SavePart offered_part(std::uint8_t to, std::uint32_t transfer, std::uint16_t index, std::uint32_t crc = 0x77) {
+  SavePart p;   // of a save of 3 parts
+  p.to_player = to;
+  p.transfer_id = transfer;
+  p.reason = SaveReason::offered;
+  p.total_size = 2 * kMaxSavePart + 5;
+  p.crc32 = crc;
+  p.index = index;
+  p.count = 3;
+  p.data.assign(save_part_size(p.total_size, index), 9);
+  return p;
+}
+SaveOffer offer_of(std::uint32_t id, std::uint32_t crc = 0x77) {
+  return SaveOffer{0, id, 0xabcdefu, 60, static_cast<std::uint32_t>(2 * kMaxSavePart + 5), crc, 1, false};
+}
+}  // namespace
+
+TEST_CASE("a guest's newer save: offered to the host only, its parts pass once the host took it, and only those") {
+  Harness h;
+  h.join(1, "Link");  // the first player hosts
+  h.join(2, "Zelda");
+  h.join(3, "Saria");
+  h.clear();
+  const auto& stats = h.session.stats();
+
+  h.receive(1, offer_of(1), kChannelSession);  // the host offers itself nothing
+  CHECK(h.sent.empty());
+  CHECK(stats.save_refused == 1);
+  h.receive(2, offer_of(5), kChannelSession);
+  const auto got = only_message_to<SaveOffer>(h, 1);
+  REQUIRE(got.has_value());
+  CHECK(got->player_number == 2);
+  CHECK(got->offer_id == 5);
+  CHECK(h.to(3).empty());
+  h.clear();
+  h.receive(2, offer_of(5), kChannelSession);      // the same number again
+  h.receive(2, offer_of(6, 0x88), kChannelSession);
+  h.receive(2, offer_of(7, 0x99), kChannelSession);  // a third one
+  CHECK(messages_to<SaveOffer>(h, 1).size() == 1);
+  CHECK(stats.save_offers == 2);
+  CHECK(stats.save_refused == 3);
+  h.clear();
+
+  h.receive(2, offered_part(1, 1, 0), kChannelSession);  // not taken
+  CHECK(h.sent.empty());
+  h.receive(3, SaveOfferAnswer{2, 5, SaveAnswer::take}, kChannelSession);  // not the host's answer
+  h.receive(1, SaveOfferAnswer{3, 5, SaveAnswer::take}, kChannelSession);  // not who offered it
+  h.receive(1, SaveOfferAnswer{2, 9, SaveAnswer::take}, kChannelSession);  // no such offer
+  CHECK(h.sent.empty());
+  h.receive(1, SaveOfferAnswer{2, 5, SaveAnswer::take}, kChannelSession);
+  const auto answer = only_message_to<SaveOfferAnswer>(h, 2);
+  REQUIRE(answer.has_value());
+  CHECK(answer->answer == SaveAnswer::take);
+  CHECK(h.to(3).empty());
+  h.clear();
+
+  SUBCASE("each part once, in order, to the host") {
+    const auto refused = stats.save_refused;
+    h.receive(3, offered_part(1, 1, 0), kChannelSession);        // another guest
+    h.receive(2, offered_part(3, 1, 0), kChannelSession);        // to another guest
+    h.receive(2, offered_part(1, 1, 0, 0x88), kChannelSession);  // the other save
+    h.receive(2, offered_part(1, 1, 1), kChannelSession);        // not the next part
+    CHECK(h.sent.empty());
+    for (std::uint16_t i = 0; i < 3; ++i) h.receive(2, offered_part(1, 1, i), kChannelSession);
+    const auto parts = messages_to<SavePart>(h, 1);
+    REQUIRE(parts.size() == 3);
+    CHECK(parts[2].player_number == 2);
+    CHECK(parts[2].index == 2);
+    CHECK(h.to(3).empty());
+    h.clear();
+    h.receive(2, offered_part(1, 2, 0), kChannelSession);  // whole: over
+    CHECK(h.sent.empty());
+    CHECK(stats.save_offer_parts == 3);
+    CHECK(stats.save_refused == refused + 5);
+    // It did not arrive whole: once more, and that was the last time.
+    h.receive(1, SaveOfferAnswer{2, 5, SaveAnswer::take}, kChannelSession);
+    h.receive(2, offered_part(1, 2, 0), kChannelSession);
+    CHECK(messages_to<SavePart>(h, 1).size() == 1);
+    h.clear();
+    h.receive(1, SaveOfferAnswer{2, 5, SaveAnswer::take}, kChannelSession);
+    CHECK(h.sent.empty());
+  }
+  SUBCASE("60 s after the take nothing passes") {
+    h.receive(2, offered_part(1, 1, 0), kChannelSession);
+    CHECK(messages_to<SavePart>(h, 1).size() == 1);
+    h.clear();
+    h.now += 60'000'000;
+    h.receive(2, offered_part(1, 1, 1), kChannelSession);
+    CHECK(messages_to<SavePart>(h, 1).empty());
+  }
+  SUBCASE("Keep closes it, and a host never sends an offered part") {
+    h.receive(1, SaveOfferAnswer{2, 5, SaveAnswer::keep}, kChannelSession);
+    CHECK(messages_to<SaveOfferAnswer>(h, 2).size() == 1);
+    h.clear();
+    h.receive(2, offered_part(1, 1, 0), kChannelSession);
+    h.receive(1, offered_part(2, 1, 0), kChannelSession);
+    CHECK(h.sent.empty());
+  }
+  SUBCASE("the host leaves: what was offered to it is over") {
+    h.session.disconnected(1, h.now);
+    h.collect();
+    h.clear();
+    h.receive(3, offered_part(2, 1, 0), kChannelSession);
+    h.receive(2, offered_part(2, 1, 0), kChannelSession);
+    CHECK(h.sent.empty());
+  }
 }
 
 TEST_CASE("the host's save: SAVE_ASK goes to the host, SAVE_PART from the host to the asker or everyone") {
@@ -17160,6 +17320,137 @@ TEST_CASE("design-trial-six-merge-0153: a Trial run's chest and pot reach the ot
   CHECK(messages_to<ObjectSpawn>(h, 2)[0].id == made(2));  // the kind's bits come through
   h.receive(1, ObjectSpawn{0, made(4), "Obj_TBox_A_06", 0, state_at(1, 1)}, kChannelOwnership);  // no prop of a run
   CHECK(h.session.stats().spawn_refused_actor == 2);
+}
+
+namespace {
+// The host (player 1) and two guests in the arena, the host's run on, a chest and a pot of theirs in every game.
+struct TrialPropHarness : Harness {
+  static ObjectId prop(std::uint64_t kind, std::uint64_t v) { return {ObjectKind::made, 1, (kind << 42) | v}; }
+  const ObjectId chest = prop(1, 1);
+  const ObjectId pot = prop(2, 2);
+  const std::string arena = "BarinadeStage";
+  TrialPropHarness() : Harness(quiet_config()) {
+    join(1, "Link");
+    join(2, "Zelda");
+    join(3, "Ruto");
+    for (ConnectionId id : {1u, 2u, 3u}) receive(id, present_in(arena, {}), kChannelOwnership);
+    receive(1, ModData{0, "coop", "trial_run", {1, 2, 3}}, kChannelSession);
+    receive(1, ObjectSpawn{0, chest, "Obj_TBox_A_02", 0, state_at(1, 1)}, kChannelOwnership);
+    receive(1, ObjectSpawn{0, pot, "Obj_Pot_A_01", 0, state_at(3, 1)}, kChannelOwnership);
+    for (ConnectionId id : {1u, 2u, 3u}) list(id);
+    clear();
+  }
+  void list(ConnectionId id) { receive(id, present_in(arena, {chest, pot}), kChannelOwnership); }
+  // Player 2 beside them and the host far off: the server hands them to player 2.
+  void hand_to_guest() {
+    stand_at(1, 60);
+    stand_at(2, 3);
+    run(8 * kSecond);
+    REQUIRE(session.object_owner(chest) == owned(2, 1));
+    REQUIRE(session.object_owner(pot) == owned(2, 1));
+    clear();
+  }
+  void stand_at(ConnectionId id, float x) { receive(id, standing(arena, x), kChannelPlayerSamples); }
+};
+}  // namespace
+
+TEST_CASE("fix-trial-props-host-reload-0152: the host's arena loads again: their chest and pots go in every game") {
+  TrialPropHarness h;
+  SUBCASE("still the host's") {}
+  SUBCASE("the guest's since before") { h.hand_to_guest(); }
+  h.receive(1, PlayerStatus{0, status::loading}, kChannelSession);
+  h.run(4 * kSecond);  // (the server hands them to a player who can play)
+  CHECK(h.session.object_owner(h.chest)->first != 1);
+  CHECK(h.session.object_count() == 2);
+  h.receive(1, PlayerStatus{0, 0}, kChannelSession);
+  h.clear();
+  h.receive(1, present_in(h.arena, {}), kChannelOwnership);
+  CHECK(h.session.object_count() == 0);
+  CHECK(messages_to<ObjectRemove>(h, 2).size() == 2);
+  CHECK(messages_to<ObjectRemove>(h, 3).size() == 2);
+  CHECK(messages_to<ObjectSpawn>(h, 1).empty());  // (the old ones are not sent back to the host)
+  // What the run makes anew stands alone.
+  const ObjectId again = TrialPropHarness::prop(1, 9);
+  h.receive(1, ObjectSpawn{0, again, "Obj_TBox_A_02", 0, state_at(1, 1)}, kChannelOwnership);
+  h.receive(1, present_in(h.arena, {again}), kChannelOwnership);
+  h.run(2 * kSecond);
+  CHECK(h.session.object_count() == 1);
+}
+
+TEST_CASE("fix-trial-props-host-reload-0152: the host's own delete reaches every copy, whoever owns it now") {
+  // (a time-out, a wave change, the run's end, /trial props clear: all are the host's game deleting its actor. Owned by
+  // the guest, no word is sent for it: it just leaves the host's list.)
+  TrialPropHarness h;
+  h.hand_to_guest();
+  SUBCASE("both") {
+    h.receive(1, present_in(h.arena, {}), kChannelOwnership);
+    CHECK(h.session.object_count() == 0);
+    CHECK(messages_to<ObjectRemove>(h, 2).size() == 2);
+    CHECK(messages_to<ObjectRemove>(h, 3).size() == 2);
+  }
+  SUBCASE("the chest alone: the pot stays the guest's") {
+    h.receive(1, present_in(h.arena, {h.pot}), kChannelOwnership);
+    REQUIRE(messages_to<ObjectRemove>(h, 2).size() == 1);
+    CHECK(messages_to<ObjectRemove>(h, 2)[0].id == h.chest);
+    CHECK(h.session.object_owner(h.pot) == owned(2, 1));
+  }
+  SUBCASE("the run is over first") {
+    h.receive(1, ModData{0, "coop", "trial_run", {}}, kChannelSession);
+    h.receive(1, present_in(h.arena, {}), kChannelOwnership);
+    CHECK(h.session.object_count() == 0);
+    CHECK(messages_to<ObjectRemove>(h, 3).size() == 2);
+  }
+  SUBCASE("the host walks out of the arena") {
+    h.receive(1, present_in("Field", {}), kChannelOwnership);
+    CHECK(h.session.object_count() == 0);
+    CHECK(messages_to<ObjectRemove>(h, 2).size() == 2);
+  }
+}
+
+TEST_CASE("fix-trial-pot-host-keeps-broken-0152: the guest's word on a pot it broke reaches its maker, with the breaker") {
+  TrialPropHarness h;
+  h.hand_to_guest();
+  h.receive(2, ObjectRemove{0, h.pot, 1, RemoveReason::dead, {3, 0, 0}, 3}, kChannelOwnership);
+  REQUIRE(messages_to<ObjectRemove>(h, 1).size() == 1);
+  CHECK(messages_to<ObjectRemove>(h, 1)[0].player_number == 2);
+  CHECK(messages_to<ObjectRemove>(h, 1)[0].breaker == 3);
+  CHECK(messages_to<ObjectRemove>(h, 3).size() == 1);
+  CHECK(h.session.object_count() == 1);
+}
+
+TEST_CASE("fix-trial-props-host-reload-0152: a guest's load takes no prop from the others") {
+  TrialPropHarness h;
+  SUBCASE("the host's") {}
+  SUBCASE("the guest's: back to the host") { h.hand_to_guest(); }
+  h.receive(2, PlayerStatus{0, status::loading}, kChannelSession);
+  h.run(kSecond);
+  h.receive(2, PlayerStatus{0, 0}, kChannelSession);
+  h.receive(2, present_in(h.arena, {}), kChannelOwnership);
+  CHECK(messages_to<ObjectSpawn>(h, 2).size() == 2);  // sent to them again
+  h.run(2 * kSecond);
+  CHECK(h.session.object_count() == 2);
+  CHECK(messages_to<ObjectRemove>(h, 3).empty());
+  CHECK(h.session.object_owner(h.chest)->first == 1);
+}
+
+TEST_CASE("fix-trial-props-host-reload-0152: a host who leaves hands the props on, and the new host's load ends them") {
+  TrialPropHarness h;
+  h.stand_at(2, 60);
+  h.stand_at(3, 3);
+  h.session.disconnected(1, h.now);
+  h.collect();
+  CHECK(h.session.object_count() == 2);
+  h.receive(2, ModData{0, "coop", "trial_run", {1, 2, 3}}, kChannelSession);  // the new host goes on with the run
+  h.run(6 * kSecond);
+  CHECK(h.session.object_count() == 2);
+  h.receive(2, PlayerStatus{0, status::loading}, kChannelSession);
+  h.run(kSecond);
+  h.receive(2, PlayerStatus{0, 0}, kChannelSession);
+  h.clear();
+  h.receive(2, present_in(h.arena, {}), kChannelOwnership);
+  CHECK(h.session.object_count() == 0);
+  CHECK(messages_to<ObjectRemove>(h, 3).size() == 2);
+  CHECK(messages_to<ObjectSpawn>(h, 2).empty());  // not made here a second time
 }
 
 TEST_CASE("fix-spawn-grief-0144: a flood of made enemies is capped by rate and by live count") {
