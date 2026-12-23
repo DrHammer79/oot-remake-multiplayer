@@ -948,6 +948,7 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
                        Distance(s.position, d.position) < kMatchM;
             });
             if (lying != seen.end()) {
+                unloaded_.erase(lying->address);  // it is back
                 Bind(d, lying->address);
                 d.position = lying->position;
                 old_.erase(lying->address);
