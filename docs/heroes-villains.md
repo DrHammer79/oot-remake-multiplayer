@@ -247,15 +247,20 @@ feeds them is MVP step 3.
 4. **Falls cost nothing**: flying into a void, lava or deep water never takes life from a spirit (its life is put
    back) or a Villain life (the server counts only beaten enemies), and it goes back to a Hero **[game, U11]**.
 5. **Through doors, not walls**: a fairy that flies into any door (plain, locked, barred, a shutter, a cleared-room
-   door) comes out on its other side. The door does not open, no key is used and no flag or door state changes on any
+   door, also one named after its dungeon or town: `CoopHvSpiritGame::DoorCandidate`) comes out on its other side. The door does not open, no key is used and no flag or door state changes on any
    game: nothing is asked of the door, our Link is only put 1.8 m past its middle (`CoopBoss::MoveLink`). The room
    beyond loads as for Link, because the game loads rooms around him and that move is the one `/teleport` already
    uses into another dungeon room **[game, U15]**. Crawlspaces and ladders are used as Link uses them.
-6. **Boss rooms** (the coordinator's default, for the human to change): a boss door lets a fairy in only while a Hero is
-   past it (`BOSS_ROOM`: their intro started or their fight is on, not only near the room), so a Villain never gets
-   there first; out of the room it always lets it through. A fairy in a boss room, past its door, with no Hero in it (a
-   way in with no door, or the Heroes left) is moved to a Hero. Jabu-Jabu's door makes Barinade by its own event: until
-   our game has made it, that door holds, as for the other co-op moves (`CoopBoss::MayMoveIn`). It is the one door a
+6. **Boss rooms** (human decision 2026-12-23: a spirit enters every door): a boss door lets a fairy in and out, also
+   with no Hero past it. While no Hero is past the door (`BOSS_ROOM`: their intro started or their fight is on; or a
+   Hero's place in the room) the fairy is alone (`CoopHvSpiritGame::LoneRoom`): its game's own asks for that boss's
+   intro, and for Gohma's shut-in, are refused (`CoopBossScenes::LoneRooms`, `RefuseAsk`), so no boss appears and the
+   intro is not used up, and its game says nothing of the room (`lone_villain`). Once a Hero is past the door the asks
+   go through and the fairy shares the fight until it leaves the room **[game]**. With a living boss and no Hero in
+   there (a fight broken off, or a save that makes the boss at once; `FightLeftOver`) the fairy is moved to a Hero.
+   Jabu-Jabu's door makes Barinade by its own event: with a Hero past it and until our game has made him, that door
+   holds, as for the other co-op moves (`CoopBoss::MayMoveIn`), and a fairy that was already inside is put out in front
+   of it (`PutOut`) **[game]**. It is the one door a
    fairy opens by hand (hv-spirit-boss-door): once a Hero is past it, a chat line asks the player to sink to the floor
    and press A, that A goes to the game (`AOpensHeldDoor`) as Link's own act, and the door's event leads him in and makes
    Barinade **[game]**. The door is told by
@@ -649,8 +654,8 @@ every host option above (Villain lives, Hero respawns, bonus life, friendly fire
     moves nobody and prints `Hop: wait N s`; with no Hero to go to, `Hop: no Hero to go to right now`.
 19. U12 doors: B flies into a closed `Obj_Door*` or a shutter: B is on the other side (log `coop: hv spirit:`).
 20. Spirit code: `lichii/hook/coop_hv_spirit_game.{h,cpp}` (pad filter, flight, hop, doors, the fairy copy 1 m up;
-    test `tests/lichii/hv_spirit_test.cpp`). A boss door that holds says
-    `coop: hv spirit: boss door: held (no Hero past it)`, at most once in 5 s.
+    test `tests/lichii/hv_spirit_test.cpp`). Alone in a boss room it says
+    `coop: hv spirit: in the boss room of <scene> before any Hero: our game asks no intro there`.
 
 ### The Malice raise
 

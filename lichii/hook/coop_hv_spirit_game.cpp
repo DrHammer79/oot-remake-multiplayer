@@ -16,6 +16,7 @@
 #include "coop/net/client.hpp"
 #include "coop/protocol/scene_place.hpp"
 #include "coop_boss.h"
+#include "coop_boss_scenes.h"  // hv-spirit-all-doors: LoneRooms
 #include "coop_caller_orders.h"
 #include "coop_dbno_body.h"
 #include "coop_dbno_game.h"
@@ -353,7 +354,10 @@ struct Game {
     std::uint64_t spells = 0;
     std::uint64_t door_at_ms = 0;
     std::optional<std::uint64_t> held_line_ms;  // the last "boss door: held" line
-    bool boss_alone = false;                    // alone in a boss room (said once)
+    bool boss_alone = false;                    // alone with a boss of a fight broken off (said once)
+    LoneRoom lone;                              // hv-spirit-all-doors
+    PutOut put_out;
+    bool lone_said = false;
     int vertical = 0;              // fix-hv-spirit-415-0141: X held (1), B held (-1), neither (0)
     std::uint64_t hold_ms = 0;     // ... since
     std::optional<float> hold_y;   // ... our Link's height then
@@ -470,6 +474,9 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<st
         s.yield.store(false, std::memory_order_release);
         g.side.reset();
         g.side_due = false;
+        g.lone = {};
+        g.put_out = {};
+        CoopBossScenes::LoneRooms().store(0, std::memory_order_release);
         return;
     }
     if (!s.on.exchange(true, std::memory_order_acq_rel) || session == nullptr ||
@@ -529,22 +536,40 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<st
     }
 
     // Boss rooms (docs/heroes-villains.md "The spirit's movement" 6): who of the Heroes is past the boss door, and
-    // whether our spirit is in a boss room with no Hero. A Hero there by his place counts too: once the boss is beaten
-    // the games in its room say no more.
+    // whether our spirit is with a boss of a fight broken off and no Hero. A Hero there by his place counts too: once
+    // the boss is beaten the games in its room say no more.
     s.bosses.Tick(CoopBoss::Local{}, server_now_us);
     const auto is_hero = [self](std::uint8_t number) {
         return number != self && CoopHvSideGame::SideOf(number) != proto::HvSide::villain;
     };
+    const CoopBoss::Room* const boss_room = scene ? CoopBoss::RoomOfScene(*scene) : nullptr;
+    const bool in_boss_room = boss_room != nullptr && position && InBossRoom(*boss_room, *position);
+    const bool hero_past = boss_room != nullptr && s.bosses.HeroPastDoor(*boss_room, server_now_us, is_hero);
+    if (!villain || (scene && position)) {  // (a load: as it was)
+        const bool lone = g.lone.Step(villain && session != nullptr, boss_room, in_boss_room, hero_past);
+        CoopBossScenes::LoneRooms().store(lone ? 1u << boss_room->index : 0u, std::memory_order_release);
+        const bool say = lone && in_boss_room;
+        if (say && !g.lone_said) {
+            Say("in the boss room of " + *scene + " before any Hero: our game asks no intro there");
+        } else if (!lone && g.lone_said && in_boss_room) {
+            Say("a Hero is in the boss room of " + *scene + ": our game follows the fight");
+        }
+        g.lone_said = say;
+    }
     bool boss_alone = false;
     if (const CoopBoss::Room* room = active && scene && position ? CoopBoss::RoomOfScene(*scene) : nullptr;
-        room != nullptr && InBossRoom(*room, *position)) {
+        room != nullptr && InBossRoom(*room, *position) &&
+        FightLeftOver(*room, CoopObjects::LastBossAlive(FightBodies(*room)),
+                      CoopObjects::LastBossGone(FightBodies(*room)),
+                      CoopObjects::LastBossHurt(FightBodies(*room)),
+                      CoopObjects::LastBossPreBattle(FightBodies(*room)))) {
         boss_alone = !s.bosses.AnyIn(*room, server_now_us, is_hero) &&
                      std::none_of(heroes.begin(), heroes.end(), [&](const CoopDbno::Teammate& t) {
                          return t.scene && t.position && proto::same_place(*t.scene, *scene) &&
                                 HeroInBossRoom(*room, *t.position);
                      });
     }
-    if (boss_alone && !g.boss_alone) Say("alone in the boss room of " + *scene + ": back to a Hero");
+    if (boss_alone && !g.boss_alone) Say("alone with a living boss in " + *scene + ": back to a Hero");
     g.boss_alone = boss_alone;
 
     const Asks asks =
@@ -618,6 +643,21 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<st
         doors = s.doors;
     }
 
+    // In Jabu-Jabu's boss room before the Heroes: out in front of its door (PutOut).
+    if (g.put_out.Step(active ? boss_room : nullptr, in_boss_room, hero_past,
+                       boss_room != nullptr ? CoopObjects::LastBossAlive(CoopBoss::AppearBodies(*boss_room))
+                                            : std::nullopt,
+                       in.free && !yielding && now - g.door_at_ms >= kDoorGapMs, now)) {
+        const proto::Vec3 to = BeforeBossDoor(*boss_room);
+        if (CoopBoss::MoveLink(system, main_base, CoopBoss::Vec{to[0], to[1], to[2]})) {
+            g.door_at_ms = now;
+            g.held_line_ms = now;
+            Say("a Hero's fight is on and our game has not made the boss: out in front of the boss door");
+            std::lock_guard lock(s.mutex);
+            s.lines.emplace_back(kHeldDoorLine);
+        }
+    }
+
     // Doors: flying at one, through it.
     BossDoorHold near_hold = BossDoorHold::open;
     if (active && in.free && !yielding && now - g.door_at_ms >= kDoorGapMs) {
@@ -626,20 +666,16 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<st
             d.boss = room != nullptr;
             const BossDoorHold hold =
                 room == nullptr ? BossDoorHold::open
-                                : HoldAtBossDoor(*room, *position, s.bosses.HeroPastDoor(*room, server_now_us, is_hero),
+                                : HoldAtBossDoor(*room, *position, hero_past,
                                                  CoopObjects::LastBossAlive(CoopBoss::AppearBodies(*room)));
             if (hold != BossDoorHold::open && NearDoor(d, *position)) near_hold = hold;
             const auto to = sp::PassDoor(d, *position, velocity, hold == BossDoorHold::open);
             if (!to && hold != BossDoorHold::open && sp::PassDoor(d, *position, velocity, true) &&
                 (!g.held_line_ms || now - *g.held_line_ms >= kHeldLineMs)) {
                 g.held_line_ms = now;
-                Say(hold == BossDoorHold::no_hero
-                        ? "boss door: held (no Hero past it)"
-                        : "boss door: held (our game has not made the boss: the door's own event does)");
-                if (hold == BossDoorHold::boss_not_made) {
-                    std::lock_guard lock(s.mutex);
-                    s.lines.emplace_back(kHeldDoorLine);
-                }
+                Say("boss door: held (our game has not made the boss: the door's own event does)");
+                std::lock_guard lock(s.mutex);
+                s.lines.emplace_back(kHeldDoorLine);
             }
             if (to && CoopBoss::MoveLink(system, main_base, CoopBoss::Vec{(*to)[0], (*to)[1], (*to)[2]})) {
                 g.door_at_ms = now;
