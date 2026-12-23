@@ -28,6 +28,8 @@ TEST_CASE("own file: the live world stays out, the flags, the saves and what a j
   CHECK_FALSE(proto::own_file_private(proto::FlagLoad{}));
   CHECK_FALSE(proto::own_file_private(proto::SaveAsk{}));
   CHECK_FALSE(proto::own_file_private(proto::SavePart{}));
+  CHECK_FALSE(proto::own_file_private(proto::SaveOffer{}));  // rehost-newer-save: its kept copy, on the way to the title too
+  CHECK_FALSE(proto::own_file_private(proto::SaveOfferAnswer{}));
   CHECK_FALSE(proto::own_file_private(proto::BossScene{}));
   CHECK_FALSE(proto::own_file_private(proto::BossAlive{}));
   CHECK_FALSE(proto::own_file_private(proto::Chat{}));
@@ -69,10 +71,10 @@ constexpr bool kIn<T, List<U...>> = (std::is_same_v<T, U> || ...);
 using Private = List<FlagSet, FlagState, FlagSnapshot, FlagReset, FlagOrigin, SaveAsk, SavePart, ObjectPresent,
                      ObjectOwner, HandoverAsk, HandoverState, ObjectSpawn, ObjectSample, ObjectRemove, ObjectGroup,
                      Damage, BossRoom, BossScene, BossHeart, BossAlive, FishLure, WorldBreak, WorldMove, WorldPlace,
-                     WorldHit, SignCut, GrassCut, DropSpawn, DropTake, DropAsk, DungeonEvent, StoryEnd, DoorPlay, SwitchState, PickupShare,
+                     WorldHit, SignCut, GrassCut, DropSpawn, DropTake, DropAsk, DungeonEvent, StoryEnd, StoryRuns, DoorPlay, SwitchState, PickupShare,
                      PlatformClock, PlatformCounter, TimeOfDay, BombTake, BombAnswer, BombShare, LiftAsk,
                      LiftAnswer, LiftPlace, LiftShare, JoinPartner, FlagDigest, FlagDigestAsk, FlagLoad,
-                     FlagDelta, FlagDeltaAck>;
+                     FlagDelta, FlagDeltaAck, SaveOffer, SaveOfferAnswer>;
 using Public = List<Hello, Welcome, Refused, PlayerJoined, PlayerLeft, Ping, Pong, PlayerStatus, Chat, PlayerSample,
                     TestPayload, Host, PlayerEquip, PlayerPose, JoinChallenge, JoinProof, HostId, PlayerId, PlayerLife, PvpMode, PvpHit,
                     PvpHurt, RejoinToken, RejoinClaim, PlayerRide, OcarinaNote, DbnoMode, DbnoStatus, DbnoRevive,

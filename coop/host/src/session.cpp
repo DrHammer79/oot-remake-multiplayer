@@ -265,8 +265,12 @@ void Session::service() {
     on_event_(*event, client_);
     const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - from);
     if (ms.count() >= kSlowHoldMs) {
-      note_slow_hold(static_cast<std::uint32_t>(ms.count()),
-                     "service: the handlers of event " + std::to_string(static_cast<int>(event->kind)));
+      std::string where = "service: the handlers of event " + std::to_string(static_cast<int>(event->kind));
+      // The message's type alone (its protocol name), never what is in it: the line goes into problem reports.
+      if (event->kind == net::EventKind::message) {
+        where += " (" + protocol::type_name(static_cast<std::uint16_t>(protocol::type_of(event->message))) + ")";
+      }
+      note_slow_hold(static_cast<std::uint32_t>(ms.count()), std::move(where));
     }
   }
 }

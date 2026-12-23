@@ -175,8 +175,9 @@ struct Row {
     // An item row's caption is plain words: AboutOf adds its on-hit numbers.
     std::string_view caption{};
     // design-rogue-weapon-upgrades-0144 W2: an effect row (item Item::effect) names the weapon row of this table whose
-    // made actors' hits it acts on (OnMadeHit). Never on any other row; an item row's own bomb is never a weapon row's
-    // actor, so an effect row's blast never takes an effect row again (no chains).
+    // made actors' hits it acts on (OnMadeHit). Never on any other row, but a kit's bonus (kit_bombs: our own bombs' hits
+    // AND Bomb Bloom's); an item row's own bomb is never a weapon row's actor, so an effect row's blast never takes an
+    // effect row again (no chains).
     std::string_view of{};
     // design-trial-cool-abilities-0152 P1: a Block::area row's condition type started on each enemy of its area (the
     // game's BadCondition type: Burning 0, Frozen 1, stun 6); -1: none (an area row then needs a thing).
@@ -189,10 +190,17 @@ struct Row {
     //                most once a cooldown_ms (x Haste) (boomerang_orbit; CoopRogueEffects::Touches)
     bool moving_only = false;
     std::uint32_t look_gap_ms = 0;
+    //                (design-trial-momentum-0153: on a scale row, goron_tumble, within this of our rolling Link, one
+    //                enemy once a cooldown_ms)
     std::uint32_t touch_dm = 0;
     // design-trial-cool-abilities-0152 P3 thunderclap: a hit of this row's made actor on an enemy that is stunned now
     // (CoopRogueCombos::Stunned) takes pct x this percent (200: twice the row's own hit; 0: no such rule).
     std::uint32_t stunned_pct = 0;
+    // design-trial-six-merge-0153: a hero kit's bonus row: the kit's id (CoopRogue::MeInfo::kit; 0: no kit's). Never on
+    // the pick page: its level comes with the party's.
+    std::uint8_t kit = 0;
+    // ... and the feat that opens this row for the pick (0: open for all).
+    std::uint8_t feat = 0;
     // Every table fills a Row by field name (designated initializers): a new field can never shift another's numbers.
 };
 
@@ -711,6 +719,65 @@ inline constexpr std::array kRows{
         .proof = "cool-abilities F6, F7: PROOF COND0", .trial = !CondLive(0), .amount = Levels{650},
         .look = "DinTrigger", .caption = "Moving burns {foes} foes; effects fire {cut} sooner", .area_cond = 0,
         .moving_only = true, .look_gap_ms = 4000},
+    // design-trial-momentum-0153 P2, appended last (coop_rogue_momentum.h; the rows' order: design-trial-six-merge-0153):
+    //   goron_tumble: the enemy our Link's roll passes within touch_dm has area_cond started, one enemy once a cooldown_ms
+    //                 (x Haste); in a session its owner's game starts it, as every touch.
+    //   full_stride:  amount ms after reaching the top of Momentum every make row makes one more a fire.
+    //   sure_footing: a hit takes amount levels of Momentum, not all.
+    Row{.id = "goron_tumble", .name = "Goron Tumble", .kind = Kind::ability, .max_level = kMaxLevel,
+        .block = Block::scale, .cooldown_ms = Levels{3000, 2600, 2200, 1800, 1500}, .ages = Ages::both,
+        .live = CondLive(6), .proof = "momentum 2 (Rolling); cool-abilities F6: PROOF COND6", .trial = !CondLive(6),
+        .caption = "Rolling into a foe stuns it, once every {cd}", .area_cond = 6, .touch_dm = 10},
+    Row{.id = "full_stride", .name = "Full Stride", .kind = Kind::upgrade, .max_level = 3, .block = Block::scale,
+        .ages = Ages::both, .live = true, .proof = "momentum 2 (Tune)", .amount = Levels{3000, 5000, 8000},
+        .caption = "At full Momentum, weapons make 1 more for {amt_s}"},
+    Row{.id = "sure_footing", .name = "Sure Footing", .kind = Kind::upgrade, .max_level = 3, .block = Block::scale,
+        .ages = Ages::both, .live = true, .proof = "momentum 2 (the Life step)", .amount = Levels{4, 3, 2},
+        .caption = "A hit costs {amt} levels of Momentum, not all"},
+    // design-trial-six-merge-0153, appended last in the merge's one order.
+    //   kit_*:   design-trial-hero-kits-0153, a kit's bonus row: 110 .. 150 % on one item's hits (coop_rogue_items.h Scale
+    //            carries the parts of a life a small hit leaves, so each level counts); kit_magic magic back. Live, never
+    //            offered (coop_rogue_level.cpp Weight): KitRows gives them.
+    //   power_*: STUBS, trial rows (never offered; the dev command arms them) whose numbers are their design's; their
+    //            phase fills its own lines and makes them live.
+    Row{.id = "kit_sword", .name = "Sword Kit", .kind = Kind::item, .max_level = kMaxLevel, .ages = Ages::both,
+        .live = true, .proof = "hero-kits P2 (KitRows)", .item = Item::sword, .element = Element::none,
+        .on_hit = OnHit{.block = HitBlock::scale, .pct = Levels{110, 120, 130, 140, 150}, .chance = Levels{100, 100, 100, 100, 100}},
+        .caption = "Your kit: sword hits take more", .kit = 1},
+    Row{.id = "kit_seeds", .name = "Slingshot Kit", .kind = Kind::item, .max_level = kMaxLevel, .ages = Ages::child,
+        .live = true, .proof = "hero-kits P2 (KitRows)", .item = Item::slingshot, .element = Element::none,
+        .on_hit = OnHit{.block = HitBlock::scale, .pct = Levels{110, 120, 130, 140, 150}, .chance = Levels{100, 100, 100, 100, 100}},
+        .caption = "Your kit: seeds take more", .kit = 2},
+    Row{.id = "kit_arrows", .name = "Bow Kit", .kind = Kind::item, .max_level = kMaxLevel, .ages = Ages::adult,
+        .live = true, .proof = "hero-kits P2 (KitRows)", .item = Item::bow, .element = Element::none,
+        .on_hit = OnHit{.block = HitBlock::scale, .pct = Levels{110, 120, 130, 140, 150}, .chance = Levels{100, 100, 100, 100, 100}},
+        .caption = "Your kit: arrows take more", .kit = 2},
+    Row{.id = "kit_bombs", .name = "Bomb Kit", .kind = Kind::item, .max_level = kMaxLevel, .ages = Ages::both,
+        .live = true, .proof = "hero-kits P2 (KitRows)", .item = Item::bombs, .element = Element::none,
+        .on_hit = OnHit{.block = HitBlock::scale, .pct = Levels{110, 120, 130, 140, 150}, .chance = Levels{100, 100, 100, 100, 100}},
+        .caption = "Your kit: bombs take more", .of = "bomb_bloom", .kit = 3},
+    Row{.id = "kit_stick", .name = "Stick Kit", .kind = Kind::item, .max_level = kMaxLevel, .ages = Ages::child,
+        .live = true, .proof = "hero-kits P2 (KitRows)", .item = Item::stick, .element = Element::none,
+        .on_hit = OnHit{.block = HitBlock::scale, .pct = Levels{110, 120, 130, 140, 150}, .chance = Levels{100, 100, 100, 100, 100}},
+        .caption = "Your kit: stick hits take more", .kit = 4},
+    Row{.id = "kit_hammer", .name = "Hammer Kit", .kind = Kind::item, .max_level = kMaxLevel, .ages = Ages::adult,
+        .live = true, .proof = "hero-kits P2 (KitRows)", .item = Item::hammer, .element = Element::none,
+        .on_hit = OnHit{.block = HitBlock::scale, .pct = Levels{110, 120, 130, 140, 150}, .chance = Levels{100, 100, 100, 100, 100}},
+        .caption = "Your kit: hammer hits take more", .kit = 4},
+    Row{.id = "kit_magic", .name = "Magic Kit", .kind = Kind::upgrade, .max_level = kMaxLevel, .block = Block::vitals,
+        .cooldown_ms = Levels{2000, 2000, 2000, 2000, 2000}, .ages = Ages::both, .live = true,
+        .proof = "hero-kits P2 (KitRows)", .amount = Levels{2, 3, 4, 5, 6},
+        .caption = "Your kit: {amt}% magic back every {cd}", .kit = 5},
+    //   power_*: design-trial-pots-and-drops-0153, what a pot's rare drop sets off once round its place (never timed: the
+    //            cooldown is only the dev command's). power_flash's look (the nut's) comes with its phase.
+    Row{.id = "power_flash", .name = "Deku Flash", .kind = Kind::weapon, .max_level = 1, .block = Block::area,
+        .cooldown_ms = Levels{10000}, .count = Levels{32}, .radius_dm = Levels{250}, .pct = Levels{100},
+        .ages = Ages::both, .live = false, .proof = "pots-and-drops P2", .trial = true,
+        .caption = "Stuns up to {foes} foes within {area}", .area_cond = 6},
+    Row{.id = "power_ember", .name = "Din's Flare", .kind = Kind::weapon, .max_level = 1, .block = Block::area,
+        .cooldown_ms = Levels{10000}, .count = Levels{16}, .radius_dm = Levels{150}, .pct = Levels{100},
+        .ages = Ages::both, .live = false, .proof = "pots-and-drops P2", .trial = true, .look = "DinTrigger",
+        .caption = "Sets up to {foes} foes within {area} alight", .area_cond = 0},
 };
 
 // design-trial-cool-abilities-0152 P2: a Runner row whose Link side owns a part too (a make combo's own ward;
@@ -827,7 +894,8 @@ constexpr std::uint32_t AreaMost(const Row& row, int level, std::uint32_t actors
 // game's 17 (and an element); an element only on a cond row; spin_only only on the sword, on_attacker only on a cond.
 constexpr bool ItemRowOk(const Row& r) {
     const OnHit& h = r.on_hit;
-    if (r.item == Item::none || h.block == HitBlock::none || r.caption.empty() || r.max_level > 3) {
+    if (r.item == Item::none || h.block == HitBlock::none || r.caption.empty() ||
+        r.max_level > (r.kit != 0 ? kMaxLevel : 3)) {  // (a kit's bonus grows with the party's level, to 5)
         return false;
     }
     if (!r.thing.empty() || r.set_off || !r.look.empty() || r.cooldown_ms[0] != 0 || r.count[0] != 0 ||
@@ -844,12 +912,12 @@ constexpr bool ItemRowOk(const Row& r) {
         ((h.spin_only || h.finisher_only) && FamilyOf(r.item) != Item::sword) || (h.spin_only && h.finisher_only)) {
         return false;
     }
-    // W2: .of only on an effect row, and it names a weapon row (the made actors' row); an effect row is live only while
-    // its .of row is (trial with it).
-    if ((r.item == Item::effect) == r.of.empty()) {
+    // W2: .of only on an effect row (or beside a kit bonus's own item), and it names a weapon row (the made actors' row);
+    // such a row is live only while its .of row is (trial with it).
+    if (r.item == Item::effect ? r.of.empty() : !r.of.empty() && r.kit == 0) {
         return false;
     }
-    if (r.item == Item::effect) {
+    if (!r.of.empty()) {
         const Row* of = Find(r.of);
         if (of == nullptr || of->kind != Kind::weapon || (r.live && !of->live)) {
             return false;
@@ -890,7 +958,9 @@ constexpr bool RowOk(const Row& r) {
     // condition or makes a thing (or both).
     const bool fires = r.block == Block::make || r.block == Block::area;
     // P2: a make row's Aim::orbit copies start area_cond on what they touch (touch_dm), nothing else does.
-    const bool touches = r.block == Block::make && r.aim == Aim::orbit && r.touch_dm != 0;
+    // design-trial-momentum-0153: ... or our Link's own roll does (a scale row: goron_tumble), once a cooldown_ms.
+    const bool touches = r.touch_dm != 0 && ((r.block == Block::make && r.aim == Aim::orbit) ||
+                                             (r.block == Block::scale && r.cooldown_ms[0] != 0));
     if ((r.block != Block::area && !touches && r.area_cond != -1) || r.area_cond < -1 || r.area_cond >= 17 ||
         (r.block == Block::area && r.area_cond < 0 && r.thing.empty()) || (touches && r.area_cond < 0) ||
         (r.touch_dm != 0 && !touches)) {
