@@ -2658,7 +2658,7 @@ void Rando::Check() {
         return;
     }
     const Plan plan = Decide(want, Scan(loader_.Root()), loader_.Rows(), TablesFor(want), CurrentInputs());
-    NoteMergeSeed(plan);   // (the next start's merge reads this seed only)
+    NoteMergeSeed(plan);   // (the next start's merge names it when another seed is above it)
     if (plan.what != Plan::Do::build && plan.what != Plan::Do::refresh) {
         Switch(plan);
         SayHand(want, !plan.on.empty());  // (a seed switched on: Switch said the restart line)
