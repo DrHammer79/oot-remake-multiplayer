@@ -1874,6 +1874,12 @@ public:
     // enemy that moved on (an Armos 'Wait', a Deku Baba's buried 'Wait').
     // Neither a put-back of it nor a walk that sees it starts a chase.
     void NoteTakeover(std::uint64_t address, std::uint64_t now_us, std::string_view name = {});
+    // fix-plant-stays-hidden-0152: the animation an enemy rested in when first seen; empty: not known, or no enemy.
+    std::string RestAnimationOf(std::uint64_t address) const;
+    // Whether a copy that became ours gets the play its own AI asked for (`own`, put back meanwhile) once more: never
+    // its rest. A Deku Baba copy's AI asked its buried 'Wait' while the owner's rose; handed over in the middle of the
+    // rise, that 'Wait' put it back into the ground and its AI waited there for the end of the rise.
+    static bool GivesOwnPlayBack(std::string_view own, std::string_view rest);
     // Row 175: the Mover did not put the owner's animation over this copy's own death in slot 0
     // (CoversOwnReaction): the same marks as a walk that sees it (own_death_at, a painting's death here), at once.
     void NoteOwnDeath(std::uint64_t address, std::uint64_t now_us, std::string_view name);
