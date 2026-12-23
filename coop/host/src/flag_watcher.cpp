@@ -929,9 +929,12 @@ std::vector<Outgoing> FlagWatcher::frame(FlagStore& game) {
       std::optional<FlagEntry> now = store.read(key);
       if (now) {
         now->key = key;
+        // In a load the change may be the save's, not play: the host's put-back still needs the group's value (also when
+        // it is the higher and waits on: the diff would take last_, the load's 0, over it).
+        if (*now != known->second && role_ == FlagRole::host && (window_ || settling())) {
+          held_back_.insert_or_assign(key, entry);
+        }
         if (*now != known->second && !held_is_higher(store, entry, *now)) {
-          // (in a load the change may be the save's, not play: the host's put-back still needs the group's value)
-          if (role_ == FlagRole::host && (window_ || settling())) held_back_.insert_or_assign(key, entry);
           unwritten_.erase(key);
           continue;
         }

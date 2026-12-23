@@ -4793,7 +4793,12 @@ TEST_CASE("flag watcher: the host's load puts a held number back to the group's,
   w.note_save_loaded(retry, true);
   for (int i = 0; i < 3; ++i) w.frame(store);
   set(3);  // the save's
-  link_back(w, store);
+  for (const auto& m : decode(link_back(w, store))) {  // the save's 3 is not ahead of the group's 5: not said
+    CHECK_FALSE(std::holds_alternative<proto::FlagReset>(m));
+    if (const auto* state = std::get_if<proto::FlagState>(&m)) {
+      for (const auto& e : state->flags) CHECK(e.value != 3u);
+    }
+  }
   hold = false;
   for (int i = 0; i < 3; ++i) w.frame(store);
   CHECK(game_store.get(kQuestStep) == 5u);
