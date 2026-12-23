@@ -220,6 +220,39 @@ TEST_CASE("event result: the hold: a result guard waits until our result is set 
     CHECK_FALSE(h.Waits(cleared));  // only in its scene
 }
 
+TEST_CASE("event result: fix-forest-0013: a marked event's played mark is what its own asker sets") {
+    const std::string kPuzzle = "Dm_ForestTemple_0014";
+    const std::string kUnlock = "IceCavern_Room06_SilverToken_Unlock";
+    const auto solved = coop::protocol::flag_hash("ForestTemple_AmyPuzzleBoxCleard");
+    const auto unlocked = coop::protocol::flag_hash("IceCavern_Room06_Unlocked");
+    CHECK(CoopEventResult::PlayedFlag(kPuzzle) == "ForestTemple_AmyPuzzleBoxCleard");
+    CHECK(CoopEventResult::PlayedHash(kPuzzle) == solved);
+    CHECK(CoopEventResult::PlayedHash(kUnlock) == unlocked);
+    CHECK(CoopEventResult::PlayedFlag(kLadder) == "HavePlayedEvent." + kLadder);
+    CHECK(CoopEventResult::MarkerOf(kLadder) == nullptr);
+    REQUIRE(CoopEventResult::MarkerOf(kPuzzle) != nullptr);
+    CHECK(CoopEventResult::MarkerOf(kPuzzle)->writer == "Dm_ForestTemple_0013");
+
+    // Our result set: the mark lands, not the other scene's flag (which is not held at all).
+    const auto none = [](const std::string&) { return false; };
+    auto h = CoopEventResult::HoldFor("ForestTemple", {kPuzzle}, none);
+    CHECK(h.Releases(solved));
+    CHECK_FALSE(h.Releases(coop::protocol::flag_hash("HavePlayedEvent." + kPuzzle)));
+    h = CoopEventResult::HoldFor("IceCavern", {}, none);
+    CHECK(h.Waits(unlocked));  // the mark is its result guard too: one hold, one release
+    h = CoopEventResult::HoldFor("IceCavern", {kUnlock}, none);
+    CHECK(h.Releases(unlocked));
+    CHECK_FALSE(h.Waits(unlocked));
+
+    // The box puzzle's corner keeper waits while the puzzle is not SOLVED in our game (the hook's played() reads the
+    // mark), not only until the painting scene set it up: another game's pushes alone never complete ours.
+    CHECK_FALSE(CoopEventResult::FollowKeepers("ForestTemple", none).empty());
+    const auto before = CoopEventResult::FollowKeepers("ForestTemple", none).size();
+    const auto after =
+        CoopEventResult::FollowKeepers("ForestTemple", [&](const std::string& e) { return e == kPuzzle; }).size();
+    CHECK(after + 1 == before);
+}
+
 TEST_CASE("event result: the eye switch path's guards wait only for a class-asker event") {
     const auto none = [](const std::string&) { return false; };
     // GTG room 03's step switch (the trigger reads it negated): its shutter event hangs on our asker.
@@ -418,6 +451,78 @@ TEST_CASE("event result: row 335: no swap through a constant, without a logic, o
         RunUntil(cave, s, now, now + CoopEventResult::kSwapAfterMs + 500);
         CHECK(cave.g.Get<std::uint8_t>(kLatchByte) == 0);
     }
+}
+
+TEST_CASE("event result: p14: a floor another player dropped is swapped in our loaded room, by its shared flag") {
+    REQUIRE(CoopEventResult::FlagSwaps().size() == 1);
+    const auto& line = CoopEventResult::FlagSwaps()[0];
+    const std::string floor(line.actor), scene(line.scene);
+    constexpr std::uint64_t kFloor = 0x500000;
+    const std::array<float, 3> away{line.at[0] + 8.0f, line.at[1], line.at[2]};
+    const std::array<float, 3> on_it{line.at[0] + 1.0f, line.at[1], line.at[2] - 2.0f};
+    bool flag = false;
+    int asked = 0;
+    const auto on = [&](std::string_view n) {
+        ++asked;
+        return flag && n == line.flag;
+    };
+    Cave cave;
+    cave.Performer(floor, kFloor);
+    DeleteInput(cave.g, kFloor, kLatchByte);
+    cave.g.Put<char>(kFloor + 0x8000, 0);  // it plays no AS: nothing to wait for
+    CoopEventResult::Setter s(cave.Finder());
+    std::uint64_t now = 1000;
+    const auto run = [&](const std::optional<std::array<float, 3>>& link, std::uint64_t ms) {
+        for (const std::uint64_t until = now + ms; now < until;) {
+            s.Visit(scene);
+            s.Flags(on, link);
+            cave.Frame(s, now += 16);
+        }
+    };
+    SUBCASE("flag off: nothing, on: written once, no game call, the game takes it") {
+        run(away, 3000);
+        CHECK(cave.g.Get<std::uint8_t>(kLatchByte) == 0);
+        flag = true;
+        run(away, 100);
+        CHECK(cave.g.Get<std::uint8_t>(kLatchByte) == 1);
+        CHECK(cave.plays.empty());
+        CHECK(cave.executes == 0);
+        cave.performers.erase(floor);
+        run(away, 100);
+        CHECK(Noted(s.TakeNotes(), "is gone after our swap"));
+        cave.g.Put<std::uint8_t>(kLatchByte, 0);
+        run(away, 3000);
+        CHECK(cave.g.Get<std::uint8_t>(kLatchByte) == 0);  // once a visit
+    }
+    SUBCASE("our Link on it, or his place not known: it waits until he is off") {
+        flag = true;
+        run(on_it, 15000);
+        CHECK(cave.g.Get<std::uint8_t>(kLatchByte) == 0);
+        run(std::nullopt, 1000);
+        CHECK(cave.g.Get<std::uint8_t>(kLatchByte) == 0);
+        run(away, 100);
+        CHECK(cave.g.Get<std::uint8_t>(kLatchByte) == 1);
+    }
+    SUBCASE("our own floor fell (not at its placement): never written, a room loaded later still is") {
+        flag = true;
+        cave.performers.erase(floor);
+        run(away, 5000);
+        CHECK(cave.g.Get<std::uint8_t>(kLatchByte) == 0);
+        cave.Performer(floor, kFloor);
+        DeleteInput(cave.g, kFloor, kLatchByte);
+        run(away, CoopEventResult::kSwapLookMs + 100);
+        CHECK(cave.g.Get<std::uint8_t>(kLatchByte) == 1);
+    }
+    SUBCASE("another scene asks no flag") {
+        flag = true;
+        s.Visit(kDodongo);
+        s.Flags(on, away);
+        cave.Frame(s, now += 16);
+        CHECK(asked == 0);
+        CHECK(cave.g.Get<std::uint8_t>(kLatchByte) == 0);
+    }
+    // Under the floor, where the fallen one lies, is not on it.
+    CHECK_FALSE(CoopEventResult::OverSwap(line, {line.at[0], line.at[1] - 5.3f, line.at[2]}));
 }
 
 TEST_CASE("event result: row 335: SwapByteNot") {
@@ -733,6 +838,29 @@ TEST_CASE("event result: a wanted event is dropped once our game played it or we
     CHECK_FALSE(s.Applied().contains(kLadder));
 }
 
+TEST_CASE("event result: fix-forest-0013: our own set of a marked event's EventFinish raises its mark: still counts as set") {
+    // The mark is what our asker's EventFinish sets, so "played" turns true in the middle of our own set.
+    for (const bool deleted : {false, true}) {  // room 06's graph also deletes its asker by the mark
+        const std::string event = deleted ? "IceCavern_Room06_SilverToken_Unlock" : "Dm_ForestTemple_0014";
+        const std::string scene = deleted ? "IceCavern" : "ForestTemple";
+        Cave cave;
+        cave.asker.Build(cave.g);
+        CoopEventResult::Setter s(cave.Finder());
+        const auto played = [&](const std::string& e) { return e == event && cave.Value(1) == 1; };
+        s.Visit(scene, played);
+        REQUIRE(s.Want(event, scene));
+        std::uint64_t now = 1000;
+        for (int f = 0; f < 20 && !s.Applied().contains(event); ++f) {
+            s.Visit(scene, played);
+            cave.Frame(s, now += 16);
+            if (deleted && cave.Value(1) == 1) cave.present = false;
+        }
+        CHECK(s.Applied().contains(event));
+        CHECK(cave.executes == 2);
+        CHECK_FALSE(Noted(s.TakeNotes(), "not set here"));
+    }
+}
+
 namespace {
 constexpr std::uint64_t kGtg02Counter = 0xb1f683aa91daf209ULL;
 const std::vector<std::uint64_t> kGtg02Tokens = {0x0e741bc26e2c0697ULL, 0x1da71f60ac02ec12ULL, 0x4ab44ec9fa62841eULL,
@@ -749,7 +877,10 @@ TEST_CASE("event result: the trigger table covers silver rupees, kills and share
             if (t.kind == CoopEventResult::Trigger::key) counter = counter || t.id == kGtg02Counter;
             if (t.kind == CoopEventResult::Trigger::token && t.group == kGtg02Counter) tokens.insert(t.id);
         }
-        if (t.kind == CoopEventResult::Trigger::flag && t.name == "ForestTemple_DefeatAmy") flag = true;
+        if (t.kind == CoopEventResult::Trigger::flag && t.name == "ForestTemple_After_Appearance_TreasureChest") flag = true;
+        // fix-eye-switches-invert-bool-0153: read through an inverter, these only lower their trigger: no line
+        CHECK(t.name != "ForestTemple_AmyPuzzleBoxCleard");
+        CHECK(t.name != "ForestTemple_DefeatAmy");
         // g3-objects shares Jabu room 14's water flags: the upper switch's trigger reads one, so it waits too
         if (t.kind == CoopEventResult::Trigger::flag && t.name == "Gimmick_Insidejabujabu_Updown_MoveWater" &&
             t.event == "InsideJabuJabuBellyRoom14StepSwitch")
@@ -811,6 +942,10 @@ TEST_CASE("event result: a shared trigger flag waits until our game played the e
     REQUIRE(CoopEventResult::IsEnemyClear("ForestTemple_Room25_CandleLight_ShutterOpen"));
     CHECK_FALSE(CoopEventResult::HoldFor("ForestTemple", {}, [](const std::string&) { return false; })
                     .Waits(coop::protocol::flag_hash("ForestTemple_DefeatAmy")));
+    // the solved flag of the Forest Temple's box puzzle, which its trigger reads negated: not held for the trigger (in
+    // the temple it still waits as its event's played mark: PlayedMarkers, CoopDungeon::HeldIn)
+    CHECK_FALSE(CoopEventResult::HoldFor("ForestTemple", {}, [](const std::string&) { return false; })
+                    .Waits(coop::protocol::flag_hash("ForestTemple_AmyPuzzleBoxCleard")));
     // a class-asker event's counter: our result set this visit but the played flag not landed yet: still waits
     const auto h = CoopEventResult::HoldFor("GerudoTrainingGround", {"GerudoTrainingGround_02_SilverToken_Unlock"},
                                             [](const std::string&) { return false; });

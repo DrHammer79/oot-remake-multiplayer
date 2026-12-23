@@ -5,6 +5,8 @@
 #include <cstdio>
 #include <utility>
 
+#include "coop/host/progress_drops.hpp"
+
 namespace coop::host {
 namespace {
 
@@ -15,6 +17,13 @@ std::string name_of(FlagKey key) {
   char buf[16];
   std::snprintf(buf, sizeof buf, "%#010x", key.hash);
   return buf;
+}
+
+// The game's own count now; none when it cannot be read or is no count.
+std::optional<std::int32_t> read_count(FlagStore& game, FlagKey key) {
+  const auto now = game.read(key);
+  if (!now || now->kind != protocol::FlagKind::int32) return std::nullopt;
+  return as_int(now->value);
 }
 
 }  // namespace
@@ -34,6 +43,12 @@ void LentKeys::forget() {
   counts_.clear();
   asked_lends_.clear();
   asked_backs_.clear();
+  save_load_ = false;
+}
+
+void LentKeys::save_load() {
+  std::lock_guard lock(mutex_);
+  save_load_ = !counts_.empty();
 }
 
 std::vector<FlagKey> LentKeys::take_spent() {
@@ -69,22 +84,59 @@ void LentKeys::note_written(FlagKey key, std::int32_t game) {
   if (const auto it = counts_.find(key); it != counts_.end()) it->second.seen = game;
 }
 
-std::vector<std::string> LentKeys::frame(FlagStore& game) {
-  std::lock_guard lock(mutex_);
-  std::vector<std::string> lines;
-  const auto read = [&game](FlagKey key) -> std::optional<std::int32_t> {
-    const auto now = game.read(key);
-    if (!now || now->kind != protocol::FlagKind::int32) return std::nullopt;
-    return as_int(now->value);
-  };
-  // Our game's own spends since the last frame, before anything is written.
+void LentKeys::observe_all(FlagStore& game) {
+  // mutex_ held by the caller.
   for (auto it = counts_.begin(); it != counts_.end();) {
     const FlagKey key = it->first;
     ++it;  // observe() may erase the entry
-    if (const auto now = read(key)) observe(key, *now);
+    if (const auto now = read_count(game, key)) observe(key, *now);
   }
+}
+
+void LentKeys::take_back(FlagStore& game, FlagKey key, Count& c, std::int32_t keys, const char* why,
+                         std::vector<std::string>& lines) {
+  // mutex_ held by the caller.
+  const std::int32_t now = read_count(game, key).value_or(0);
+  const std::int32_t left = now - std::min(keys, now);
+  c.lent -= keys;  // never shown to the group either way
+  if (now <= 0 || !game.write(protocol::FlagEntry{key, protocol::FlagKind::int32, as_bits(left)})) {
+    lines.push_back("doors: lent small key " + name_of(key) + " could not be taken back" + why);
+    return;
+  }
+  c.seen = left;
+  lines.push_back("doors: lent small key " + name_of(key) + " taken back (" + std::to_string(now) + " -> " +
+                  std::to_string(left) + ")" + why);
+  // design-progress-loss-0152: below the watcher's store, so told here.
+  lines.push_back(progress_line(ProgressDrop{
+      key, protocol::FlagKind::int32, as_bits(now), as_bits(left),
+      ProgressCause::Why{DropCause::put_back, 0, 0, "a lent key taken back, never the group's"},
+      std::nullopt, std::nullopt, true}));
+}
+
+std::vector<std::string> LentKeys::give_all_back(FlagStore& game) {
+  std::lock_guard lock(mutex_);
+  std::vector<std::string> lines;
+  if (!save_load_) {  // (a save loaded since: the counts are its own)
+    observe_all(game);  // a key spent on its lock is not held any more
+    for (auto& [key, c] : counts_) {
+      if (c.lent > 0) take_back(game, key, c, c.lent, ": the session ended", lines);
+    }
+  }
+  counts_.clear();
+  asked_lends_.clear();
+  asked_backs_.clear();
+  spent_.clear();  // (told to that session's locks only)
+  save_load_ = false;
+  return lines;
+}
+
+std::vector<std::string> LentKeys::frame(FlagStore& game) {
+  std::lock_guard lock(mutex_);
+  std::vector<std::string> lines;
+  if (counts_.empty()) save_load_ = false;  // none of before the load is held
+  observe_all(game);  // our game's own spends since the last frame, before anything is written
   for (const FlagKey key : std::exchange(asked_lends_, {})) {
-    const auto now = read(key);
+    const auto now = read_count(game, key);
     Count& c = counts_[key];
     if (!now || c.lent >= kMaxLent) {
       lines.push_back("doors: small key " + name_of(key) + " not lent (" +
@@ -105,20 +157,11 @@ std::vector<std::string> LentKeys::frame(FlagStore& game) {
   }
   for (const FlagKey key : std::exchange(asked_backs_, {})) {
     const auto it = counts_.find(key);
-    const auto now = read(key);
-    if (it == counts_.end() || it->second.lent == 0 || !now) {
+    if (it == counts_.end() || it->second.lent == 0 || !read_count(game, key)) {
       continue;  // already spent (the lock opened), or a load forgot it
     }
     Count& c = it->second;
-    if (*now <= 0 || !game.write(protocol::FlagEntry{key, protocol::FlagKind::int32, as_bits(*now - 1)})) {
-      lines.push_back("doors: lent small key " + name_of(key) + " could not be taken back");
-      --c.lent;  // never shown to the group either way
-    } else {
-      --c.lent;
-      c.seen = *now - 1;
-      lines.push_back("doors: lent small key " + name_of(key) + " taken back (" + std::to_string(*now) + " -> " +
-                      std::to_string(*now - 1) + ")");
-    }
+    take_back(game, key, c, 1, "", lines);
     if (c.lent == 0) counts_.erase(it);
   }
   return lines;
@@ -167,11 +210,22 @@ bool LentKeyStore::write(const protocol::FlagEntry& entry) {
   return ok;
 }
 
-bool LentKeyStore::write_load_back(const protocol::FlagEntry& entry) { return inner_.write_load_back(entry); }
+// The host's save load, or our own load's put-back: the group's value as it is, with no lent key on top. The lent keys of
+// that count are gone with the old value: forgotten here, not only by the caller after its frame. The watcher reads the
+// count again in the same frame, and a lent key still taken off showed the group's count one too low: that went out as a
+// key spent (fix-rehost-small-keys-0152).
+bool LentKeyStore::write_load_back(const protocol::FlagEntry& entry) {
+  if (!inner_.write_load_back(entry)) return false;
+  std::lock_guard lock(lent_.mutex_);
+  lent_.counts_.erase(key_of(entry));
+  return true;
+}
 
 bool LentKeyStore::write_exact(const protocol::FlagEntry& entry) {
-  // The host's save load: its values as they are. The caller forgets the lent keys.
-  return inner_.write_exact(entry);
+  if (!inner_.write_exact(entry)) return false;
+  std::lock_guard lock(lent_.mutex_);
+  lent_.counts_.erase(key_of(entry));
+  return true;
 }
 
 }  // namespace coop::host

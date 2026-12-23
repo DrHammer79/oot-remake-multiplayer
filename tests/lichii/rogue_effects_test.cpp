@@ -47,7 +47,8 @@ TEST_CASE("rogue effects phase C: FiresInForm over every row of the arsenal") {
     for (const re::Row& row : CoopRogueArsenal::kRows) {
         CAPTURE(row.id);
         const bool want = row.kind != CoopRogueArsenal::Kind::item &&
-                          (row.block == CoopRogueArsenal::Block::make || row.block == CoopRogueArsenal::Block::vitals);
+                          (row.block == CoopRogueArsenal::Block::make || row.block == CoopRogueArsenal::Block::vitals ||
+                           row.block == CoopRogueArsenal::Block::area);  // (cool-abilities 4.4: centred on the form)
         CHECK(re::FiresInForm(row) == want);
         (want ? fire : rest) += 1;
         re::Hold form;
@@ -395,4 +396,31 @@ TEST_CASE("rogue effects: YawMatrix's forward column reads back as the yaw Link'
         CHECK(m[4] == 1.0f);
         CHECK(m[0] * m[8] - m[2] * m[6] == doctest::Approx(1.0f));  // a pure turn (det of the flat part)
     }
+}
+
+TEST_CASE("fix-trial-perks-while-downed-0153: our Link downed or spectating holds every fire, up again none") {
+    const auto hold = [](bool up, std::optional<std::int32_t> life) {
+        re::Hold h;
+        h.downed = re::LinkDowned(up, life);
+        return h;
+    };
+    CHECK(hold(false, 1).Any());             // downed, crawling or spectating: his life is 1
+    CHECK(hold(false, std::nullopt).Any());  // (his life not read)
+    CHECK_FALSE(hold(true, 1).Any());        // up on his last quarter heart
+    CHECK_FALSE(hold(true, 12).Any());
+    CHECK_FALSE(hold(true, std::nullopt).Any());
+    CHECK(hold(true, 0).Any());  // solo, or down but not out off: the game's own death
+
+    re::Runner r;
+    REQUIRE(r.Arm("bomb_bloom", 1) == re::Runner::Armed::ok);
+    CHECK(r.Step(1000, hold(true, 12), 0, 12));
+    CHECK_FALSE(r.Step(9000, hold(false, 1), 0, 12));
+    CHECK_FALSE(r.Step(60000, hold(false, 1), 0, 12));
+    CHECK(r.Step(60016, hold(true, 4), 0, 12));        // the revive's frame: at once
+    CHECK_FALSE(r.Step(60033, hold(true, 4), 0, 12));  // ... once, then its cooldown
+    REQUIRE(r.Arm("bomb_bloom", 2) == re::Runner::Armed::ok);  // (a pick made while down)
+    CHECK_FALSE(r.Step(120000, hold(false, 1), 0, 12));
+    const auto f = r.Step(120016, hold(true, 4), 0, 12);
+    REQUIRE(f);
+    CHECK(f->level == 2);
 }

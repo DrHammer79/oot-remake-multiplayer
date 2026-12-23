@@ -9,10 +9,12 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <string>
 
 #include "coop_boss_native.h"
 #include "coop_call_note.h"   // fix-crash-own-call-note-0144: the game call in flight (RunCalls)
 #include "coop_host_sym.h"
+#include "coop_step_memory_log.h"  // fix-crash-havok-oom-0152: the physics worlds' block memory, last read
 
 namespace CoopCrashNote {
 
@@ -25,9 +27,14 @@ inline constexpr std::uint32_t kRetry = 600;
 inline void Frame(bool on) {
     CoopCallNote::Note& note = CoopCallNote::The();
     static std::uint32_t frame = 0;
+    static bool was_on = false;
     ++frame;
+    // fix-brain-root-null-c9a58-0152: asked at co-op's first frame too (only every kRetry frames before: a crash up to
+    // 20 s after joining had no note).
+    const bool began = on && !was_on;
+    was_on = on;
     if (note.sink() == nullptr) {
-        if (!on || frame % kRetry != 1) return;
+        if (!on || (!began && frame % kRetry != 1)) return;
         note.SetSink(reinterpret_cast<CoopCallNote::Sink>(CoopHostSym::Find("hos_crash_note")));
         if (note.sink() == nullptr) return;
     }
@@ -36,7 +43,14 @@ inline void Frame(bool on) {
         return;
     }
     if (frame % kFrames != 0) return;
-    note.SetRest(CoopBossNative::TheTable().CrashNote(kCap - CoopCallNote::kLineCap));
+    // fix-crash-havok-oom-0152: first the physics block memory's last line (a minute old at most outside a scene load;
+    // "" before the first read), then the boss table in what room is left.
+    std::string rest = CoopStepMemoryLog::TheLast().NoteLine();
+    const std::size_t room = kCap - CoopCallNote::kLineCap;
+    if (rest.size() < room) {
+        rest += CoopBossNative::TheTable().CrashNote(room - rest.size());
+    }
+    note.SetRest(rest);
 }
 
 } // namespace CoopCrashNote

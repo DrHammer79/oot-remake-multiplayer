@@ -307,6 +307,43 @@ TEST_CASE("loopback: two clients join, relay, ping and leave over real ENet") {
   CHECK(server.session().player_count() == 1);
 }
 
+// design-player-left-hold-0153 phase 2: a game that ends its connection to join again by itself says so
+// (net::kDisconnectRetry), heard a moment ago or not; with the test delay on, too.
+TEST_CASE("loopback: a close that says the game joins again is told as timed out") {
+  for (const std::uint32_t delay_ms : {0u, 40u}) {
+    CAPTURE(delay_ms);
+    EnetLife enet;
+    ServerOptions options = server_options();
+    options.test_delay = TestDelay{delay_ms, 0, 1};
+    EnetServer server(options);
+    REQUIRE(server.start());
+    Client a, b, c;
+    std::vector<Client*> all;
+    const auto in = [&](Client& game, const char* name) {
+      game.connect(server.port());
+      all.push_back(&game);
+      REQUIRE(pump_until(server, all, [&] { return game.connected; }));
+      game.send(hello_from(name), kChannelSession);
+      REQUIRE(pump_until(server, all, [&] { return game.find<Welcome>() != nullptr; }));
+    };
+    in(a, "Link");
+    in(b, "Zelda");
+    in(c, "Saria");
+    const auto told = [&a] {
+      std::vector<PlayerLeft> out;
+      for (const auto& r : a.inbox) {
+        if (const auto* left = std::get_if<PlayerLeft>(&r.message)) out.push_back(*left);
+      }
+      return out;
+    };
+    enet_peer_disconnect_now(b.peer, coop::net::kDisconnectRetry);   // (as Client::end_attempt)
+    REQUIRE(pump_until(server, {&a, &c}, [&] { return told().size() == 1; }));
+    enet_peer_disconnect_now(c.peer, 0);                             // (as Client::stop: Leave)
+    REQUIRE(pump_until(server, {&a}, [&] { return told().size() == 2; }));
+    CHECK(told() == std::vector<PlayerLeft>{{2, LeaveReason::timed_out}, {3, LeaveReason::left}});
+  }
+}
+
 TEST_CASE("loopback: a wrong protocol version gets REFUSED and is disconnected") {
   EnetLife enet;
   ServerOptions options = server_options();
@@ -1009,6 +1046,8 @@ TEST_CASE("host service: stop after the host's own game left tells every guest t
 
     stop_as_the_host_menu_does(service, host_game, in);
     CHECK(said(log, "told " + std::to_string(guests) + " connection(s) the host ended the session"));
+    CHECK(said(log, "left: Zelda (the connection closed, "));   // (no drop: nobody comes back to an ended session)
+    CHECK_FALSE(said(log, "(dropped, "));
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
     const auto all_told = [&] {
       for (Client* c : in) if (!c->disconnected) return false;
@@ -1495,6 +1534,9 @@ TEST_CASE("loopback: a reliable message ENet refuses is counted, and its player 
   a.send(TestPayload{1, std::vector<std::uint8_t>(8, 'x')}, kChannelSession);
   REQUIRE(pump_until(server, {&a, &b}, [&] { return b.disconnected; }));
   CHECK(b.disconnect_data == coop::net::kDisconnectSendRefused);
+  // (the others read a drop, not a leave: design-player-left-hold-0153 phase 2)
+  REQUIRE(pump_until(server, {&a}, [&] { return a.find<PlayerLeft>() != nullptr; }));
+  CHECK(*a.find<PlayerLeft>() == PlayerLeft{2, LeaveReason::timed_out});
   const EnetServer::RefusedSends& refused = server.refused_sends();
   CHECK(refused.reliable == 1);
   CHECK(refused.unreliable == 0);

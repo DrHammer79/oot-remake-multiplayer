@@ -47,15 +47,19 @@ public:
     // A new connection: every player a Hero, no round.
     void Reset();
     // SIDE_STATE: the lines to show (`self` this game's player number). The first after a Reset says nothing of
-    // the others, only this player's own side when it is not a Hero.
-    std::vector<std::string> OnSides(const coop::protocol::SideState& s, std::uint8_t self, const Names& name);
+    // the others, only this player's own side when it is not a Hero. `staged`: picked before the host's Start, so our
+    // own Villain line says it counts from there.
+    std::vector<std::string> OnSides(const coop::protocol::SideState& s, std::uint8_t self, const Names& name,
+                                     bool staged = false);
     // ROUND_STATE: the lines to show (a start, an end, a stop, and the last minute).
     std::vector<std::string> OnRound(const coop::protocol::RoundState& r, std::uint8_t self);
 
     // HV_SCORE: the lines under a round's end.
     static std::vector<std::string> OnScore(const coop::protocol::HvScore& s, const Names& name);
 
-    coop::protocol::HvSide SideOf(std::uint8_t player) const;
+    coop::protocol::HvSide SideOf(std::uint8_t player) const;   // as told: the pick, also before the host's Start
+    // The side that counts in the game: a Hero until the mode is in force (`on`), as the server's own side().
+    coop::protocol::HvSide SideInForce(std::uint8_t player, bool on) const;
     const coop::protocol::RoundState& Round() const { return round_; }
     // POSSESS_STATE: who is in an enemy.
     void OnPossess(const coop::protocol::PossessState& p);
@@ -63,7 +67,8 @@ public:
     bool Revealed(std::uint8_t player) const;   // in an enemy a hit has landed on or from
     bool AnyVillain() const;   // (a round needs one to start)
     // Of `players`, those who are not Villains (at least 1): what the automatic difficulty counts.
-    std::size_t Heroes(std::size_t players) const;
+    // Everyone while the mode is not in force.
+    std::size_t Heroes(std::size_t players, bool on = true) const;
     bool Running() const { return round_.phase == coop::protocol::RoundPhase::running; }
 
     // The answer to "/side" and "/round" alone (`mode_on`: the host has Heroes vs Villains on).
@@ -91,7 +96,9 @@ bool MapShown(const coop::protocol::HvSettings& s, coop::protocol::HvSide viewer
 // PVP_MODE, so without this a Villain's form copy on a Hero's game is the plain one and its attack never hurts.
 bool PvpWith(const coop::protocol::HvSettings& s, coop::protocol::HvSide mine, coop::protocol::HvSide other);
 
-// PvP with `other` on this game: the session's PVP_MODE or the mode's sides (PvpWith). Every PvP gate for one
+// PvP with `other` on this game, as the server's Session::pvp_between: with the mode on its sides alone (PvpWith),
+// off the session's PvP. `pvp_on` is CoopPvp::On, which is true all the time the mode is on, so it must not count
+// then (fix-hv-pvp-off-rest-0153: it did, and every player of our own side passed the gates). Every PvP gate for one
 // player uses this: the copy choice, our strikes on their copy, their copy's sword gate and the strike decision
 // (Row 4 R4 2026-12-09: with /pvp off a Hero's sword on a Villain's form copy was dropped as "PvP off").
 bool PvpFor(bool pvp_on, const coop::protocol::HvSettings& s, coop::protocol::HvSide mine, coop::protocol::HvSide other);

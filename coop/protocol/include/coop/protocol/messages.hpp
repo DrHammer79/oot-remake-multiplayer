@@ -68,6 +68,8 @@ enum class MessageType : std::uint16_t {
   sign_cut = 80,   // 80 to 84: signs (docs/world.md, "Signs")
   flag_reset = 135,  // 135 to 139: the host's save load (docs/protocol.md, "Saves")
   flag_load = 136,
+  flag_delta = 137,
+  flag_delta_ack = 138,
   ocarina_note = 140,  // 140 to 144: the other players' Ocarina (docs/protocol.md, "Ocarina")
   ocarina_sound = 141,
   ocarina_bend = 142,
@@ -97,6 +99,7 @@ enum class MessageType : std::uint16_t {
   dbno_threat = 473,
   difficulty = 480,  // 480 to 489: difficulty (docs/protocol.md, "Difficulty")
   boss_difficulty = 481,
+  scene_enemies = 482,
   voice_frame = 420,  // 420 to 424: proximity voice chat (docs/protocol.md, "Voice")
   mod_list = 490,  // 490 to 499: mods (docs/protocol.md, "Mods")
   mod_settings = 491,
@@ -136,10 +139,11 @@ enum class MessageType : std::uint16_t {
   navi_state = 546,
   player_input = 550,  // 550 to 554: a real second Player's input (docs/protocol.md, "Native player input")
   party_wait_mode = 560,  // 560 to 564: wait for the party (docs/party-wait.md, protocol 19)
-  player_form = 570,  // 570 to 574: enemy forms in co-op (docs/enemy-forms.md, row 342 P3; 574 kept)
+  player_form = 570,  // 570 to 574: enemy forms in co-op (docs/enemy-forms.md, row 342 P3)
   form_moves = 571,
   kill_credit = 572,
-  grab_state = 573,  // design-form-grab phase 2 (574 kept)
+  grab_state = 573,  // design-form-grab phase 2
+  kill_owed = 574,   // fix-kill-credit-sent-once-0153
   horse_hit = 575,  // 575 to 579: hits on another player's Epona (docs/protocol.md, "Horse hits")
   side_pick = 580,  // 580 to 589: Heroes vs Villains (docs/heroes-villains.md, protocol 24; 586, 587, 589 protocol 27)
   side_state = 581,
@@ -151,6 +155,8 @@ enum class MessageType : std::uint16_t {
   hv_preflight = 587,
   hv_score = 588,
   hv_setup = 589,
+  malice_state = 600,  // 600 to 604: Heroes vs Villains, the Malice raise (protocol 30; 602 to 604 kept)
+  raise_ask = 601,
   emote = 615,  // 615 to 619: emotes and pings (docs/protocol.md, "Emotes")
   player_name = 630,  // 630 to 634: names (docs/protocol.md, "Changing the name")
   flag_digest = 640,  // 640 to 644: flag heal (docs/protocol.md, "Flag heal"; design-flag-heal-0142)
@@ -177,7 +183,7 @@ using Message = std::variant<Hello, Welcome, Refused, PlayerJoined, PlayerLeft,
                              JoinChallenge, JoinProof, SaveAsk, SavePart, PlayerLife,
                              PvpMode, PvpHit, PvpHurt, FishLure, RejoinToken, RejoinClaim, DungeonEvent, DoorPlay, PlayerRide,
                              OcarinaNote, PlatformClock, PlatformCounter,
-                             DbnoMode, DbnoStatus, DbnoRevive, DbnoThreat, Difficulty, BossDifficulty, VoiceFrame,
+                             DbnoMode, DbnoStatus, DbnoRevive, DbnoThreat, Difficulty, BossDifficulty, SceneEnemies, VoiceFrame,
                              ModList, ModSettings, ModData, LobbyAction, LobbyMutes, LobbyResult,
                              LocalJoin, LocalJoined, LocalLeave, LocalSample, LocalMessage, LinkSound, LinkEffect,
                              BossScene, BossHeart, PlayerLook, SwitchState, JoinKnock, JoinAllow, HostId, PlayerId,
@@ -186,9 +192,10 @@ using Message = std::variant<Hello, Welcome, Refused, PlayerJoined, PlayerLeft,
                              PlayerInput, PlayerForm, FormMoves, KillCredit, HorseHit, PlayerName,
                              OcarinaSound, SidePick, SideState, PossessAsk, PossessState, RoundState, SideSet, HvScore,
                              OcarinaBend, StoryEnd, Whisper, FlagDigest, FlagDigestAsk, PickupShare, FlagLoad,
+                             FlagDelta, FlagDeltaAck,
                              HvReady, HvPreflight, HvSetup, GrabState, EventRing, EnemySound,
                              PeerOffer, PeerLink, PeerEnd, SteamHere, SteamPath, MirrorBody,
-                             LobbyBans, LobbyBanEdit>;
+                             LobbyBans, LobbyBanEdit, MaliceState, RaiseAsk, KillOwed>;
 
 MessageType type_of(const Message& message);
 // A message type's name as docs/protocol.md writes it (PLAYER_POSE); "type N" for a number this build does not name.
@@ -237,6 +244,23 @@ constexpr bool order_free(MessageType type) {
     default:
       return false;
   }
+}
+
+// fix-late-stamp-title-0152: the stamp of a stream's message whose receivers tell a late one by the stamp alone (no
+// sequence to say it was sent later: OBJECT_SAMPLE, PLATFORM_CLOCK, PLATFORM_COUNTER, a PLAYER_POSE that is not Link's
+// body); nullopt for any other message, and for one with no stamp. A sender whose server time stepped back would have these dropped.
+inline std::optional<std::uint64_t> stamp_only(const Message& message) {
+  std::uint64_t stamp = 0;
+  if (const auto* object = std::get_if<ObjectSample>(&message)) {
+    stamp = object->state.time.server_time_us;
+  } else if (const auto* platform = std::get_if<PlatformClock>(&message)) {
+    stamp = platform->server_time_us;
+  } else if (const auto* counter = std::get_if<PlatformCounter>(&message)) {
+    stamp = counter->server_time_us;
+  } else if (const auto* pose = std::get_if<PlayerPose>(&message); pose != nullptr && pose->time.sequence == 0) {
+    stamp = pose->time.server_time_us;
+  }
+  return stamp != 0 ? std::optional(stamp) : std::nullopt;
 }
 
 // Whether a message of this type may arrive on this channel. False for a type

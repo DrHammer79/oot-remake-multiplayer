@@ -364,6 +364,27 @@ def interact(client, what="talk", frames=PRESS_FRAMES):
             "event": after.get("event"), "frames": 2 * frames}
 
 
+CREEP_FRAMES = 24      # interact_with: at most this many frames of small steps, 4 a look, for the A prompt to come
+
+
+def creep_to_prompt(client, point):
+    """The A prompt comes only in the small area an object gives it (a chest: close in front), often nearer than the
+    walk stops. Small steps toward `point` until A offers something, he stands against it, or CREEP_FRAMES ran.
+    Returns the frames used."""
+    used, still = 0, 0
+    st = pc.game_of(client.state())
+    scene = st.get("scene")
+    while no_prompt(st.get("prompt")) and used < CREEP_FRAMES and still < 2 and st.get("pos") and not st.get("event") \
+            and st.get("scene") == scene and not st.get("loading"):
+        was = st["pos"]
+        if not client.move(pc.yaw_to(was, point[0], point[2]) % 360, 0.5, 4, check=False).get("ok"):
+            break
+        used += 4
+        st = pc.game_of(client.state())
+        still = still + 1 if st.get("pos") and math.dist(was, st["pos"]) < 0.01 else 0
+    return used
+
+
 def interact_with(client, ident, name=None, near_m=INTERACT_M, max_frames=MAX_FRAMES):
     """go_to_actor, face it, then interact (A only when the state's prompt says an action is there). Returns
     interact's answer with `walk` (go_to_actor's); when the walk or the turn did not get there, `result` says why and
@@ -374,7 +395,11 @@ def interact_with(client, ident, name=None, near_m=INTERACT_M, max_frames=MAX_FR
     f = face(client, ident, name or (g.get("actor") or {}).get("name"))
     if not f["faced"]:
         return {"result": "not faced: %s" % f["reason"], "pressed": False, "walk": g}
-    return dict(interact(client, "interact with"), walk=g)
+    crept = creep_to_prompt(client, f["actor"]["pos"])
+    out = dict(interact(client, "interact with"), walk=g, crept=crept)
+    if "frames" in out:
+        out["frames"] += crept
+    return out
 
 
 def _death(client, line, name, ident, out, death_frames=None):
@@ -410,8 +435,9 @@ def strike(client, line, name, ident=None, frames=STRIKE_FRAMES, death_frames=No
     number (no retry, no other actor). `ident` (the id in the line) is for the words and, for a `kill`, to see the actor
     die. Replies result: `ok` (a `hit`: the walk struck it; a `kill`: it struck and the actor was then seen dead, `died`
     true), `struck: ...` (a kill that struck but the actor was not seen dead: `died` false, or null when not checked), `refused: actor 7 (NAME) is gone`, `refused: actor 7 (NAME) has no life left`, `refused: actor 7 (NAME) is
-    here, but co-op does not share it ...`, `refused: no world list ...` (solo refuses an id), `refused: the strike queue
-    is full ...`, or `unknown: no result after 12 frames` (the strike may still land: look with get_world)."""
+    here, but co-op does not share it ...`, `refused: actor 7 (NAME) is out of reach: ...` (a real hit on a boss no sword or
+    arrow could hit now; it says what to wait for), `refused: no world list ...` (solo refuses an id), `refused: the strike
+    queue is full ...`, or `unknown: no result after 12 frames` (the strike may still land: look with get_world)."""
     who = "%d " % ident if ident else ""
     label = "actor %s (%s)" % (who.strip(), name) if who else "an actor named %s" % name
     try:
@@ -447,6 +473,8 @@ def strike(client, line, name, ident=None, frames=STRIKE_FRAMES, death_frames=No
     if word == "none with a life":
         return {"result": "refused: %s has no life left" % label if who else "refused: none of that name has a life",
                 "line": line, "seq": seq, "frames": used}
+    if str(word).startswith("out of reach"):  # a real hit on a boss no sword or arrow could hit now
+        return {"result": "refused: %s is %s" % (label, word), "line": line, "seq": seq, "frames": used}
     return {"result": "unknown: the walk said %r" % word, "line": line, "seq": seq, "frames": used}
 
 

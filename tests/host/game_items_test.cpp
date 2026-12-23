@@ -171,7 +171,7 @@ std::uint32_t bits(std::int32_t v) { return static_cast<std::uint32_t>(v); }
 
 TEST_CASE("game items: every name hashes to its hash, sorted, each once") {
   const auto items = item_flags();
-  CHECK(items.size() == 318);  // IsGet.Item_Bottle and IsGet.Item_Bottle_Letter (issue 58), 14 dungeons' EnteredFloorBit (issue 146)
+  CHECK(items.size() == 323);  // IsGet.Item_Bottle and IsGet.Item_Bottle_Letter (issue 58), 14 dungeons' EnteredFloorBit (issue 146), 5 silver rupee numbers
   std::uint32_t last = 0;
   for (const auto& item : items) {
     CAPTURE(item.name);
@@ -183,7 +183,8 @@ TEST_CASE("game items: every name hashes to its hash, sorted, each once") {
     if (item.name.starts_with("PouchData.")) CHECK(item.kind == K::int32);
     const bool floors = item.name.ends_with(".EnteredFloorBit");
     if (floors) CHECK((item.name.starts_with("DungeonInfo.") && item.kind == K::uint32 && item.rule == ItemRule::bits));
-    const bool dungeon_bool = item.name.starts_with("DungeonInfo.") && !item.name.ends_with(".SmallKeyNum") && !floors;
+    const bool dungeon_bool = item.name.starts_with("DungeonInfo.") && !item.name.ends_with(".SmallKeyNum") &&
+                              !item.name.ends_with(".SmallKeyTotalNum") && !floors;
     if (item.name.starts_with("IsGet.") || dungeon_bool)
       CHECK((item.kind == K::boolean && item.rule == ItemRule::any));
     CHECK(item.on);  // every rule is on, counts included
@@ -212,6 +213,7 @@ TEST_CASE("game items: Alex's rule, item by item") {
            Want{kBottleAValid, ItemRule::any, true},
            Want{kBottleAItem, ItemRule::per_player, true},  // what is in it is not
            Want{kForestKeys, ItemRule::count, true},
+           Want{0x06fd87fc, ItemRule::count, true},     // a seed's silver rupee items (CoopSilverCount)
            Want{kGoldTokens, ItemRule::count, true},
            Want{kHeartPieces, ItemRule::count, true},
            Want{kMaxLife, ItemRule::max, true},
@@ -235,12 +237,12 @@ TEST_CASE("game items: the shared list") {
   CHECK_FALSE(shared.contains(FlagKey{kBottleAItem, 0}));
   CHECK(shared.contains(FlagKey{kForestKeys, 0}));  // counts travel as deltas
   CHECK(shared.contains(FlagKey{kMaxLife, 0}));
-  CHECK(shared.size() == 318 - 15);  // 15 per player (the Deku Shield and the FairyBless items are shared)
+  CHECK(shared.size() == 323 - 15);  // 15 per player (the Deku Shield and the FairyBless items are shared)
   const auto all = item_shared_flags(true);
   CHECK(all.contains(FlagKey{kForestKeys, 0}));
   CHECK(all.contains(FlagKey{kMaxLife, 0}));
   CHECK_FALSE(all.contains(FlagKey{kRupees, 0}));
-  CHECK(all.size() == 318 - 15);  // the Deku Shield is shared again (issue 130)
+  CHECK(all.size() == 323 - 15);  // the Deku Shield is shared again (issue 130)
 }
 
 TEST_CASE("game items: merge rules") {
@@ -374,7 +376,13 @@ std::vector<protocol::Message> decoded(const std::vector<coop::host::Outgoing>& 
 
 // Hands a frame's messages to another watcher, as the server would.
 void deliver(FlagWatcher& to, const std::vector<coop::host::Outgoing>& out) {
-  for (const auto& o : out) CHECK(to.receive(o.bytes));
+  for (const auto& o : out) {
+    // A host's own count change (a FLAG_SET) is its client's, which numbers it for the server: no player gets it.
+    protocol::Message m;
+    REQUIRE(protocol::decode(o.bytes, m) == protocol::Error::none);
+    if (to.role() == FlagRole::player && std::holds_alternative<protocol::FlagSet>(m)) continue;
+    CHECK(to.receive(o.bytes));
+  }
 }
 
 std::int32_t keys(Writable& w) { return *GameFlags(w).get_int(kForestKeys); }
@@ -478,11 +486,15 @@ TEST_CASE("game items: two players gaining keys at once lose no increment") {
   const auto from_a = a.frame(as);
   const auto from_b = b.frame(bs);
   const auto host_own = host.frame(hs);
-  // The players send their change, the host its value.
+  // The players send their change; the host its own change too (for its client: owed until the server has it,
+  // fix-progress-loss-count-drops-0152), then its value.
   REQUIRE(decoded(from_a).size() == 1);
   CHECK(std::get<protocol::FlagSet>(decoded(from_a)[0]).flags ==
         std::vector{delta(kForestKeys, 1)});
-  CHECK(std::get<protocol::FlagState>(decoded(host_own)[0]).flags ==
+  REQUIRE(decoded(host_own).size() == 2);
+  CHECK(std::get<protocol::FlagSet>(decoded(host_own)[0]).flags ==
+        std::vector{delta(kForestKeys, -1)});
+  CHECK(std::get<protocol::FlagState>(decoded(host_own)[1]).flags ==
         std::vector{i(kForestKeys, 1)});
   CHECK(a.pending() == 0);  // a count waits for no answer of its own
 
@@ -540,9 +552,10 @@ TEST_CASE("game items: the host adds deltas its client hands over") {
   const auto out = decoded(host.frame(hs));
   CHECK(keys(hw) == 2);
   CHECK(host.stats().deltas_added == 1);
-  REQUIRE(out.size() == 1);
-  // Its own spend and the player's gain in one total.
-  CHECK(std::get<protocol::FlagState>(out[0]).flags == std::vector{i(kForestKeys, 2)});
+  REQUIRE(out.size() == 2);
+  // Its own spend alone as a change (the player's gain is not ours), then both in one total.
+  CHECK(std::get<protocol::FlagSet>(out[0]).flags == std::vector{delta(kForestKeys, -1)});
+  CHECK(std::get<protocol::FlagState>(out[1]).flags == std::vector{i(kForestKeys, 2)});
 
   // A player never takes a delta.
   auto pw = game();

@@ -31,6 +31,7 @@ struct Shared {
     // The last in-play Frame's rule (true: All open; the baseline line lists kinds on the way with it); none after a
     // frame with the forms off or no save (the next one takes it without a line).
     std::optional<bool> all;
+    bool in_play = false;  // the last Frame had the forms on and a save in play
 };
 
 Shared& The() {
@@ -77,6 +78,9 @@ bool CountGate() {
 }
 
 bool SharedKill(std::string_view actor) {
+    if (std::find(std::begin(kSharedKills), std::end(kSharedKills), actor) != std::end(kSharedKills)) {
+        return CounterFor(actor).has_value();
+    }
     if (!actor.starts_with("Enemy_DungeonBoss_") && !actor.starts_with("Enemy_MiddleBoss_")) {
         return false;
     }
@@ -314,6 +318,7 @@ std::vector<std::string> Frame(bool switch_on, bool in_play, const std::vector<s
     std::vector<std::string> lines;
     auto& s = The();
     std::lock_guard lock(s.mutex);
+    s.in_play = switch_on && in_play;
     if (!switch_on || !in_play) {
         if (s.book.Clear()) {
             lines.push_back("no save in play: no kind unlocked");
@@ -389,6 +394,12 @@ bool Credit(std::uint32_t counter_hash) {
     auto& s = The();
     std::lock_guard lock(s.mutex);
     return s.credits.Add(counter_hash);
+}
+
+bool InPlay() {
+    auto& s = The();
+    std::lock_guard lock(s.mutex);
+    return s.in_play;
 }
 
 void Loading() {

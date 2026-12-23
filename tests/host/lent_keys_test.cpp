@@ -97,7 +97,12 @@ TEST_CASE("lent keys: a lent key not used is taken back, unseen, and is no spend
   CHECK(frame(lent, game, w).empty());
   CHECK(game.keys == 2);
   lent.give_back(kKeys);
+  const auto lines = lent.frame(game);
+  REQUIRE(lines.size() == 2);
+  CHECK(lines[1] ==
+        "progress: WaterTemple.SmallKeyNum 2 -> 1 (put-back: a lent key taken back, never the group's)");
   CHECK(frame(lent, game, w).empty());
+  CHECK(w.progress_drops().empty());  // unseen by the watcher: no drop of the group's
   CHECK(game.keys == 1);
   CHECK(lent.lent(kKeys) == 0);
   CHECK(lent.take_spent().empty());
@@ -175,4 +180,96 @@ TEST_CASE("lent keys: a count that cannot be read or written lends nothing") {
   REQUIRE(lines.size() == 1);
   CHECK(lines[0].find("not lent") != std::string::npos);
   CHECK(lent.lent(FlagKey{0x1234u, 0}) == 0);
+}
+
+TEST_CASE("lent keys: the host's save load while a key is lent takes no key from the group (fix-rehost-small-keys-0152)") {
+  KeyStore game;  // 1 key
+  LentKeys lent;
+  FlagWatcher w(SharedFlags({kKeys}), FlagRole::player);
+  frame(lent, game, w);
+  lent.lend(kKeys);
+  frame(lent, game, w);
+  REQUIRE(game.keys == 2);
+  CHECK(w.receive(proto::FlagReset{1, {total(3)}}));
+  CHECK(frame(lent, game, w).empty());  // before: -1, the lent key taken off the save's 3
+  CHECK(game.keys == 3);
+  CHECK(lent.lent(kKeys) == 0);
+  CHECK(frame(lent, game, w).empty());
+}
+
+TEST_CASE("lent keys: the session's end takes every lent key back, once (fix-lent-key-kept-at-leave-0153)") {
+  KeyStore game;  // 1 key
+  LentKeys lent;
+  lent.lend(kKeys);
+  lent.lend(kKeys);
+  lent.frame(game);
+  REQUIRE(game.keys == 3);
+  SUBCASE("both still held") {
+    const auto lines = lent.give_all_back(game);
+    CHECK(game.keys == 1);
+    REQUIRE(lines.size() == 2);
+    CHECK(lines[0].find("taken back (3 -> 1)") != std::string::npos);
+    CHECK(lines[1].find("SmallKeyNum 3 -> 1 (put-back") != std::string::npos);
+  }
+  SUBCASE("one spent on its lock since the last frame: only the other goes back") {
+    game.keys = 2;
+    lent.give_all_back(game);
+    CHECK(game.keys == 1);
+  }
+  SUBCASE("both spent: nothing goes back") {
+    game.keys = 1;
+    CHECK(lent.give_all_back(game).empty());
+    CHECK(game.keys == 1);
+  }
+  SUBCASE("a key found meanwhile stays") {
+    game.keys = 4;
+    lent.give_all_back(game);
+    CHECK(game.keys == 2);
+  }
+  SUBCASE("a lend and a take-back asked but not made yet: no more, no less") {
+    lent.lend(kKeys);
+    lent.give_back(kKeys);
+    lent.give_all_back(game);
+    CHECK(game.keys == 1);
+  }
+  // Forgotten: nothing more is written, by any later call.
+  CHECK(lent.lent(kKeys) == 0);
+  CHECK(lent.take_spent().empty());
+  const std::int32_t keys = game.keys;
+  const int writes = game.writes;
+  CHECK(lent.give_all_back(game).empty());
+  CHECK(lent.frame(game).empty());
+  lent.forget();
+  CHECK(lent.frame(game).empty());
+  CHECK(game.keys == keys);
+  CHECK(game.writes == writes);
+}
+
+TEST_CASE("lent keys: the session's end writes nothing with no key lent, or into a save loaded since") {
+  KeyStore game;
+  LentKeys lent;
+  CHECK(lent.give_all_back(game).empty());
+  lent.save_load();  // (none held: marks nothing)
+  lent.lend(kKeys);
+  lent.frame(game);
+  REQUIRE(game.keys == 2);
+  SUBCASE("a save load since: the count is the save's") {
+    lent.save_load();
+    game.keys = 5;
+    const int writes = game.writes;
+    CHECK(lent.give_all_back(game).empty());
+    CHECK(game.keys == 5);
+    CHECK(game.writes == writes);
+    CHECK(lent.lent(kKeys) == 0);
+    // The next session's lent key goes back again.
+    lent.lend(kKeys);
+    lent.frame(game);
+    REQUIRE(game.keys == 6);
+    lent.give_all_back(game);
+    CHECK(game.keys == 5);
+  }
+  SUBCASE("no save load since") {
+    lent.give_all_back(game);
+    CHECK(game.keys == 1);
+  }
 }

@@ -11,7 +11,7 @@ in a game from start to end. A report with your log helps (Report a problem).
 - **Alone:** the title's first page has a **Trial of Courage** row (no Host or Join needed). In a game: the - menu,
   Game rules > Game modes > Trial of Courage.
 - **With others:** the host opens the same page. Everyone in the game who has not left the run goes with them. Every
-  player needs 0.15.0 or newer: with an older game in, Start is grey and its help names who needs the update.
+  player needs the same version: 0.15.2 (protocol 30) plays only with 0.15.2.
 - **Arena:** a sealed room the game itself uses for fights, or a circle in Hyrule Field at dusk (only a story file
   that has reached the field). The host (or you, alone) picks it before Start; during a run it is fixed.
 - **Start run:** close the menu. Your game saves first, then goes to the title screen and loads the run file. If the
@@ -21,10 +21,11 @@ in a game from start to end. A report with your log helps (Report a problem).
 
 ## The run
 
-- A short countdown, then waves. The screen shows the wave, the time, the kills and the party's level bar.
+- Whoever is in the arena first reads who is still on the way ("Waiting for Saria"). Then a short countdown, then waves. The screen shows the wave, the time, the kills and the party's level bar.
 - Some enemies are elites: more life, harder hits, more experience. An elite shows it with the enemy's own effect:
   a Torch Slug's eyes glow red, a Gibdo's or ReDead's eyes light up. Only these kinds can be elites.
 - A level up opens a pick screen with cards; enemies cannot hurt you while it is open.
+  The others' world stands still meanwhile and their screen says who is choosing.
 - Every 10th wave is a boss wave.
 - A player who falls can be revived by the others. When nobody in the arena is standing, the run is over.
 - **End run** (on the Trial of Courage page) gives up at any time.
@@ -48,14 +49,18 @@ in a game from start to end. A report with your log helps (Report a problem).
   Closing the game loses the kept picks: they then get the picks of the party's newest 5 levels.
 - When the host's game closes and the session names a new host, that player's game carries the run on: same wave,
   same clock.
+- When the host is gone and nobody carries the run on (after 10 seconds without the host), or your own connection is
+  lost, the run ends with its result. 20 seconds later, or at once with **Back**, you are back in your story file.
+- **Start hosting** cannot be picked during a run.
 - Records count the most players the run had: a run of 4 that ends with 1 is a 4-player record.
 - Split-screen seats count as players in the arena with their PC.
 - Solo: nothing here changes a solo run.
 
 ## The end
 
-- The result shows the wave, the time and the kills, and says when it is a new record. **Again** starts another run
-  from the same story save.
+- The result shows the wave, the time and the kills, and says when it is a new record. The host (or you, playing
+  alone) presses **A** for **Again**, another run from the same story save, or **B** for **Back**. A guest's **A** closes the
+  card and **B** takes only that guest back. The Trial of Courage page has the same choices.
 - Then everyone goes back to the story file they left: the same save, the same place, the same items as before the run.
 
 ## Turning it off

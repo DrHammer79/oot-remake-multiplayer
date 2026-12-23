@@ -46,7 +46,7 @@ constexpr Result kResults[] = {
     {"FireTemple_Room24_FocusOnGimmick", "FireTemple", {-72.2f, 149.9f, 3.3f}, "EventBool+EventBoolEX1+EventFinish"},  // asker (EventRequestActor): Obj_FireTemple_SwitchShutter_A_01.LockMinusZ; Obj_SwitchShutter_A_02.Open
     {"FireTemple_SwitchFireCamera_Room04", "FireTemple", {93.1f, 141.0f, 16.3f}, ""},  // live (EventRequestActor): results through shared flags
     {"FireTemple_SwitchFireCamera_Room12", "FireTemple", {-67.5f, 187.3f, 14.2f}, ""},  // live (EventRequestActor): results through shared flags
-    {"FocusGimmick_BlueTentacleGimmick", "InsideJabuJabuBelly", {0.4f, 103.5f, -147.8f}, ""},  // live (EventRequestActor): results through shared flags
+    {"FocusGimmick_BlueTentacleGimmick", "InsideJabuJabuBelly", {0.4f, 103.5f, -147.8f}, ""},  // inert (EventRequestActor): a leftover: no trigger wired, no output read; its room's own graph carries the result
     {"FocusGimmick_GreenTentacleGimmick", "InsideJabuJabuBelly", {-2.2f, 104.4f, -85.6f}, ""},  // live (EventRequestActor): results through shared flags
     {"FocusGimmick_RedTentacleGimmick0", "InsideJabuJabuBelly", {32.8f, 101.2f, -139.5f}, ""},  // live (EventRequestActor): results through shared flags
     {"FocusOnGimmick_FireTemple_FlareDancer02", "FireTemple", {-7.0f, 102.0f, -35.5f}, "EventBool+EventBoolEX1+EventFinish"},  // asker (EventRequestActor): Obj_FireTemple_SwitchShutter_A_01.LockPlusZ; Obj_SwitchShutter_A_02.Open
@@ -61,7 +61,7 @@ constexpr Result kResults[] = {
     {"ForestTemple_Room17_TBoxAppear_CandleLight", "ForestTemple", {-19.3f, 114.7f, -63.6f}, ""},  // live (EventRequestActor): results through shared flags
     {"ForestTemple_Room17_TBoxAppear_CandleLight_ShutterOpen", "ForestTemple", {19.3f, 114.7f, -63.6f}, "EventBool+EventBoolEX1+EventFinish"},  // asker (EventRequestActor): Obj_ForestTemple_SwitchShutter_A_03.LockPlusZ; Obj_SwitchShutter_A_02.Open
     {"ForestTemple_Room17_TwoStalfosAppear", "ForestTemple", {4.8f, 132.8f, -60.4f}, ""},  // live (EventRequestActor): results through shared flags
-    {"ForestTemple_Room21_ShutterOpen", "ForestTemple", {-58.2f, 105.1f, -60.4f}, ""},  // live (EventRequestActor): results through shared flags
+    {"ForestTemple_Room21_ShutterOpen", "ForestTemple", {-58.2f, 105.1f, -60.4f}, ""},  // inert (EventRequestActor): a leftover: no trigger wired, no output read; its room's own graph carries the result
     {"ForestTemple_Room22_FallingCeiling", "ForestTemple", {55.9f, 120.3f, -43.9f}, "EventBool"},  // asker (EventRequestActor): Obj_ForestTemple_FallingCeiling_A_01.BootUp; Obj_ForestTemple_FallingCeiling_A_01.IsForceFall
     {"ForestTemple_Room22_IceMelts", "ForestTemple", {56.5f, 137.7f, -10.7f}, ""},  // live (EventRequestActor): results through shared flags
     {"ForestTemple_Room22_ShutterOpen", "ForestTemple", {54.3f, 104.9f, -19.8f}, ""},  // live (EventRequestActor): results through shared flags
@@ -74,7 +74,7 @@ constexpr Result kResults[] = {
     {"ForestTemple_Room27_ShutterOpen", "ForestTemple", {0.0f, 65.7f, -19.6f}, "EventBool"},  // asker (EventRequestActor): Obj_SwitchShutter_A_05.Open
     {"GerudoTrainingGround_00_FallTreasureBox", "GerudoTrainingGround", {2.5f, 99.5f, -9.8f}, ""},  // live (EventRequestActor): results through shared flags
     {"GerudoTrainingGround_01_AppearTreasureBox_From00", "GerudoTrainingGround", {-51.0f, 98.1f, -13.3f}, ""},  // live (EventRequestActor): results through shared flags
-    {"GerudoTrainingGround_02From03_SilverToken_Appear", "GerudoTrainingGround", {-63.8f, 105.9f, -29.9f}, ""},  // live (EventRequestActor): results through shared flags
+    {"GerudoTrainingGround_02From03_SilverToken_Appear", "GerudoTrainingGround", {-63.8f, 105.9f, -29.9f}, ""},  // inert (EventRequestActor): a leftover: no trigger wired, no output read; its room's own graph carries the result
     {"GerudoTrainingGround_02From03_SilverToken_Unlock", "GerudoTrainingGround", {-64.1f, 105.9f, -34.6f}, "EventBool+EventFinish"},  // asker (EventRequestActor): Obj_silverRupeeCounter.Vanish
     {"GerudoTrainingGround_02_SilverToken_Appear", "GerudoTrainingGround", {-66.1f, 111.9f, -44.3f}, "EventBool+EventFinish"},  // asker (EventRequestActor): Obj_silverRupeeCounter.TokenVisible; OperateGameDataAllocAutogenGameData.IsWrite; unshared flag HaveEncountered_Token
     {"GerudoTrainingGround_02_SilverToken_Unlock", "GerudoTrainingGround", {-66.3f, 111.9f, -48.9f}, "EventBool+EventFinish"},  // asker (EventRequestActor): Obj_silverRupeeCounter.Vanish; OperateGameDataAllocAutogenGameData.IsWrite
@@ -88,10 +88,10 @@ constexpr Result kResults[] = {
     {"GerudoTrainingGround_06_SilverToken_Appear", "GerudoTrainingGround", {54.7f, 110.1f, -66.9f}, "EventBool+EventFinish"},  // asker (EventRequestActor): Obj_silverRupeeCounter.Start; Obj_silverRupeeCounter.TokenVisible; unshared flag HaveEncountered_Token
     {"GerudoTrainingGround_06_SilverToken_Unlock", "GerudoTrainingGround", {59.5f, 110.1f, -71.6f}, "EventBool"},  // asker (EventRequestActor): Obj_silverRupeeCounter.Vanish; OperateGameDataAllocAutogenGameData.IsWrite
     {"GerudoTrainingGround_08_FenceFallDown", "GerudoTrainingGround", {0.7f, 101.1f, -45.0f}, ""},  // live (EventRequestActor): results through shared flags
-    {"GerudoTrainingGround_09_AppaerTreasureBox", "GerudoTrainingGround", {71.6f, 101.9f, -42.6f}, ""},  // live (EventRequestActor): results through shared flags
+    {"GerudoTrainingGround_09_AppaerTreasureBox", "GerudoTrainingGround", {71.6f, 101.9f, -42.6f}, ""},  // inert (EventRequestActor): a leftover: no trigger wired, no output read; its room's own graph carries the result
     {"GerudoTrainingGround_09_SilverToken_Unlock", "GerudoTrainingGround", {76.4f, 101.9f, -47.2f}, "EventBool"},  // asker (EventRequestActor): Obj_silverRupeeCounter.Vanish
     {"GerudoTrainingGround_10_AppearTreasureBox", "GerudoTrainingGround", {-44.2f, 104.2f, -124.7f}, ""},  // live (EventRequestActor): results through shared flags
-    {"GerudoTrainingGround_10_AppearTreasureBox", "GerudoTrainingGround", {-43.6f, 109.9f, -137.3f}, ""},  // live (EventRequestActor): results through shared flags
+    {"GerudoTrainingGround_10_AppearTreasureBox", "GerudoTrainingGround", {-43.6f, 109.9f, -137.3f}, ""},  // inert (EventRequestActor): a leftover: no trigger wired, no output read; its room's own graph carries the result
     {"GerudoTrainingGround_10_FallTreasureBox", "GerudoTrainingGround", {-51.4f, 103.5f, -131.8f}, ""},  // live (EventRequestActor): results through shared flags
     {"GerudoTrainingGround_Room04_StoneGimmick", "GerudoTrainingGround", {14.4f, 110.0f, -82.1f}, ""},  // live (EventRequestActor): results through shared flags
     {"GerudoTrainingGround_Room07_TreasureAppear", "GerudoTrainingGround", {44.4f, 98.7f, -1.0f}, "EventBool+EventBoolEX1+EventFinish"},  // asker (EventRequestActor): Obj_Gerudo_SwitchShutter_A_04.LockMinusZ; Obj_SwitchShutter_A_02.Open
@@ -99,7 +99,7 @@ constexpr Result kResults[] = {
     {"IceCavern_Room01_DefeatEnemy", "IceCavern", {-5.8f, 109.5f, 26.2f}, ""},  // live (EventRequestActor): results through shared flags
     {"IceCavern_Room05_SilverToken_Appear", "IceCavern", {11.0f, 107.9f, -24.0f}, "EventBool+EventFinish"},  // asker (EventRequestActor): Obj_silverRupeeCounter_03.Start; Obj_silverRupeeCounter_03.TokenVisible; unshared flag HaveEncountered_Token
     {"IceCavern_Room05_SilverToken_Unlock", "IceCavern", {14.9f, 107.9f, -24.0f}, "EventBool+EventFinish"},  // asker (EventRequestActor): Obj_IceCave_RotateBlade_A_01.IsResetAngle
-    {"IceCavern_Room06_SilverToken_Appear", "IceCavern", {-49.1f, 113.0f, -8.5f}, ""},  // live (EventRequestActor): results through shared flags
+    {"IceCavern_Room06_SilverToken_Appear", "IceCavern", {-49.1f, 113.0f, -8.5f}, ""},  // inert (EventRequestActor): a leftover: no trigger wired, no output read; its room's own graph carries the result
     {"IceCavern_Room06_SilverToken_Unlock", "IceCavern", {-49.2f, 107.3f, -7.7f}, "EventBool+EventFinish"},  // asker (EventRequestActor): Obj_silverRupeeCounter_05.Vanish
     {"InsideGanonCastle_DefeatEnemy", "InsideGanonCastle", {0.0f, 139.6f, -22.9f}, ""},  // live (EventRequestActor): results through shared flags
     {"InsideGanonCastle_DefeatEnemy_02", "InsideGanonCastle", {-2.2f, 146.9f, -18.5f}, ""},  // live (EventRequestActor): results through shared flags
@@ -124,21 +124,21 @@ constexpr Result kResults[] = {
     {"InsideGanonCastle_Dungeon_ShutterOpen_08_01", "InsideGanonCastle", {46.3f, 109.1f, -126.4f}, ""},  // live (EventRequestActor): results through shared flags
     {"InsideGanonCastle_Dungeon_ShutterOpen_17_01", "InsideGanonCastle", {-46.4f, 114.6f, 24.6f}, ""},  // live (EventRequestActor): results through shared flags
     {"InsideGanonCastle_Dungeon_ShutterOpen_17_02", "InsideGanonCastle", {-29.4f, 114.1f, 25.1f}, ""},  // live (EventRequestActor): results through shared flags
-    {"InsideGanonCastle_SilverToken_Appear_Room03", "InsideGanonCastle", {35.9f, 109.9f, 38.8f}, ""},  // live (EventRequestActor): results through shared flags
-    {"InsideGanonCastle_SilverToken_Appear_Room10", "InsideGanonCastle", {-22.4f, 112.5f, -57.5f}, ""},  // live (EventRequestActor): results through shared flags
-    {"InsideGanonCastle_SilverToken_Appear_Room14", "InsideGanonCastle", {-66.2f, 108.1f, -19.3f}, ""},  // live (EventRequestActor): results through shared flags
-    {"InsideGanonCastle_SilverToken_Appear_Room16", "InsideGanonCastle", {-19.3f, 111.7f, 17.0f}, ""},  // live (EventRequestActor): results through shared flags
+    {"InsideGanonCastle_SilverToken_Appear_Room03", "InsideGanonCastle", {35.9f, 109.9f, 38.8f}, ""},  // inert (EventRequestActor): a leftover: no trigger wired, no output read; its room's own graph carries the result
+    {"InsideGanonCastle_SilverToken_Appear_Room10", "InsideGanonCastle", {-22.4f, 112.5f, -57.5f}, ""},  // inert (EventRequestActor): a leftover: no trigger wired, no output read; its room's own graph carries the result
+    {"InsideGanonCastle_SilverToken_Appear_Room14", "InsideGanonCastle", {-66.2f, 108.1f, -19.3f}, ""},  // inert (EventRequestActor): a leftover: no trigger wired, no output read; its room's own graph carries the result
+    {"InsideGanonCastle_SilverToken_Appear_Room16", "InsideGanonCastle", {-19.3f, 111.7f, 17.0f}, ""},  // inert (EventRequestActor): a leftover: no trigger wired, no output read; its room's own graph carries the result
     {"InsideGanonCastle_SilverToken_Unlock_Room03", "InsideGanonCastle", {37.8f, 109.9f, 32.4f}, "EventBool"},  // asker (EventRequestActor): Obj_silverRupeeCounter.Vanish
     {"InsideGanonCastle_SilverToken_Unlock_Room10", "InsideGanonCastle", {-24.1f, 112.5f, -51.0f}, "EventBool"},  // asker (EventRequestActor): Obj_silverRupeeCounter.Vanish
     {"InsideGanonCastle_SilverToken_Unlock_Room14", "InsideGanonCastle", {-61.6f, 108.1f, -14.4f}, "EventBool"},  // asker (EventRequestActor): Obj_silverRupeeCounter.Vanish
     {"InsideGanonCastle_SilverToken_Unlock_Room16", "InsideGanonCastle", {-12.8f, 111.7f, 15.3f}, "EventBool"},  // asker (EventRequestActor): Obj_silverRupeeCounter.Vanish
     {"InsideJabuJabuBellyRoom01StepSwitch", "InsideJabuJabuBelly", {7.3f, 109.7f, -48.1f}, ""},  // live (EventRequestActor): results through shared flags
     {"InsideJabuJabuBellyRoom05Swich", "InsideJabuJabuBelly", {26.8f, 106.4f, -57.4f}, ""},  // live (EventRequestActor): results through shared flags
-    {"InsideJabuJabuBellyRoom07StepSwitch", "InsideJabuJabuBelly", {15.0f, 100.7f, -138.8f}, ""},  // live (EventRequestActor): results through shared flags
+    {"InsideJabuJabuBellyRoom07StepSwitch", "InsideJabuJabuBelly", {15.0f, 100.7f, -138.8f}, "EventBool+EventFinish"},  // asker (EventRequestActor): unshared flag Insidejabujabu_Room7_01_Cleared
     {"InsideJabuJabuBellyRoom07StepSwitch02", "InsideJabuJabuBelly", {-12.5f, 98.1f, -136.0f}, ""},  // live (EventRequestActor): results through shared flags
     {"InsideJabuJabuBellyRoom14StepSwitch", "InsideJabuJabuBelly", {32.0f, 78.0f, -69.6f}, "EventBool+EventBoolEX1+EventFinish"},  // asker (EventRequestActor): Obj_InsideJabu_Jabu_StepSwitch_A_04.BootUp
     {"InsideJabuJabuBellyRoom14StepSwitch_Under", "InsideJabuJabuBelly", {26.5f, 78.0f, -69.6f}, "EventBool+EventBoolEX1+EventFinish"},  // asker (EventRequestActor): Obj_InsideJabu_Jabu_StepSwitch_A_04.BootUp
-    {"InsideJabuJabuBelly_FocusGimmick_Tentacle", "InsideJabuJabuBelly", {-25.4f, 94.1f, -181.5f}, ""},  // live (EventRequestActor): results through shared flags
+    {"InsideJabuJabuBelly_FocusGimmick_Tentacle", "InsideJabuJabuBelly", {-25.4f, 94.1f, -181.5f}, ""},  // inert (EventRequestActor): a leftover: no trigger wired, no output read; its room's own graph carries the result
     {"InsideJabuJabuBelly_FocusOnGimmick", "InsideJabuJabuBelly", {-1.5f, 92.6f, -24.6f}, ""},  // live (EventRequestActor): results through shared flags
     {"InsideJabuJabuBelly_Room12_TreasureBoxAppear", "InsideJabuJabuBelly", {23.8f, 92.2f, -174.5f}, ""},  // live (EventRequestActor): results through shared flags
     {"InsideJabuJabuBelly_TreasureBoxAppear", "InsideJabuJabuBelly", {-29.1f, 92.3f, -131.9f}, ""},  // live (EventRequestActor): results through shared flags
@@ -164,12 +164,12 @@ constexpr Result kResults[] = {
     {"ShadowTemple_Room06_SilverToken_Unlock", "ShadowTemple", {95.0f, 95.1f, -25.7f}, "EventBool"},  // asker (EventRequestActor): Obj_silverRupeeCounter_04.Vanish
     {"ShadowTemple_Room09_SilverToken_Appear", "ShadowTemple", {48.8f, 64.4f, 80.0f}, ""},  // live (EventRequestActor): results through shared flags
     {"ShadowTemple_Room09_SilverToken_Unlock", "ShadowTemple", {44.9f, 64.4f, 80.0f}, "EventBool"},  // asker (EventRequestActor): Obj_silverRupeeCounter_04.Vanish
-    {"ShadowTemple_Room12_SilverToken_Appear", "ShadowTemple", {48.5f, 60.5f, 33.1f}, ""},  // live (EventRequestActor): results through shared flags
+    {"ShadowTemple_Room12_SilverToken_Appear", "ShadowTemple", {48.5f, 60.5f, 33.1f}, ""},  // inert (EventRequestActor): a leftover: no trigger wired, no output read; its room's own graph carries the result
     {"ShadowTemple_Room12_SilverToken_Unlock", "ShadowTemple", {46.2f, 60.5f, 32.6f}, "EventBool"},  // asker (EventRequestActor): Obj_silverRupeeCounter.Vanish
     {"SpiritTemple_FaceIsBroken_Effect", "SpiritTemple", {-3.2f, 141.6f, -65.9f}, ""},  // live (EventRequestActor): results through shared flags
     {"SpiritTemple_Level_Room_03_BoardNetFall", "SpiritTemple", {-55.0f, 107.3f, -51.8f}, ""},  // live (EventRequestActor): results through shared flags
     {"SpiritTemple_Level_Room_04_EyeSwitchOn", "SpiritTemple", {-31.3f, 107.9f, -81.7f}, ""},  // live (EventRequestActor): results through shared flags
-    {"SpiritTemple_Level_Room_05_SilverToken_Appear", "SpiritTemple", {-9.9f, 112.7f, -59.1f}, ""},  // live (EventRequestActor): results through shared flags
+    {"SpiritTemple_Level_Room_05_SilverToken_Appear", "SpiritTemple", {-9.9f, 112.7f, -59.1f}, ""},  // inert (EventRequestActor): a leftover: no trigger wired, no output read; its room's own graph carries the result
     {"SpiritTemple_Level_Room_05_SilverToken_Unlock", "SpiritTemple", {-9.9f, 112.7f, -63.0f}, "EventBool"},  // asker (EventRequestActor): Obj_silverRupeeCounter_06.Vanish
     {"SpiritTemple_Level_Room_07_SunSwitchOn", "SpiritTemple", {-32.2f, 123.8f, -48.8f}, ""},  // live (EventRequestActor): results through shared flags
     {"SpiritTemple_Level_Room_08_SwitchOn_01", "SpiritTemple", {-17.1f, 131.7f, -44.1f}, "EventBool+EventFinish"},  // asker (EventRequestActor): Obj_SpiritTemple_SwitchShutter_A_01.LockMinusZ; Obj_SwitchShutter_A_06.IsDisableBlend; Obj_SwitchShutter_A_06.Open
@@ -199,13 +199,13 @@ constexpr Result kResults[] = {
     {"SpritTemple_Room25_OpenShutter", "SpiritTemple", {55.7f, 134.1f, 23.9f}, "EventBool+EventFinish"},  // asker (EventRequestActor): Obj_SpiritTemple_SwitchShutter_A_01.LockPlusZ; Obj_SwitchShutter_A_06.Open
     {"SpritTemple_Room30_StepSwitch", "SpiritTemple", {23.1f, 150.9f, -71.4f}, ""},  // live (EventRequestActor): results through shared flags
     {"SpritTemple_Room31_OpenShutter", "SpiritTemple", {-3.0f, 158.1f, -46.9f}, "EventBool+EventFinish"},  // asker (EventRequestActor): Obj_SpiritTemple_SwitchShutter_A_01.LockMinusZ; Obj_SpiritTemple_SwitchShutter_A_01.LockPlusZ; Obj_SwitchShutter_A_06.Open
-    {"StoneOfWater_ElevatedFloor", "InsideJabuJabuBelly", {-40.7f, 84.7f, -109.9f}, ""},  // live (EventRequestActor): results through shared flags
-    {"WaterTempleRoom08HitSwitch", "WaterTemple", {-39.0f, 96.0f, -21.6f}, ""},  // live (EventRequestActor): results through shared flags
+    {"StoneOfWater_ElevatedFloor", "InsideJabuJabuBelly", {-40.7f, 84.7f, -109.9f}, ""},  // inert (EventRequestActor): a leftover: no trigger wired, no output read; its room's own graph carries the result
+    {"WaterTempleRoom08HitSwitch", "WaterTemple", {-39.0f, 96.0f, -21.6f}, ""},  // inert (EventRequestActor): a leftover: no trigger wired, no output read; its room's own graph carries the result
     {"WaterTempleRoom14StepSwitch", "WaterTemple", {1.5f, 100.0f, -109.3f}, ""},  // live (EventRequestActor): results through shared flags
     {"WaterTempleRoom22Clear", "WaterTemple", {-83.5f, 135.5f, -69.6f}, "EventBool+EventFinish"},  // asker (EventRequestActor): TriggerChallengeSetStep.IsDrive
     {"WaterTempleRoom22Close", "WaterTemple", {-70.2f, 135.5f, -80.8f}, ""},  // live (EventRequestActor): results through shared flags
-    {"WaterTemple_EyeSwitch_Focus", "WaterTemple", {-33.5f, 118.9f, -40.7f}, ""},  // live (EventRequestActor): results through shared flags
-    {"WaterTemple_EyeSwitch_Focus", "WaterTemple", {0.7f, 116.1f, -29.3f}, ""},  // live (EventRequestActor): results through shared flags
+    {"WaterTemple_EyeSwitch_Focus", "WaterTemple", {-33.5f, 118.9f, -40.7f}, ""},  // inert (EventRequestActor): a leftover: no trigger wired, no output read; its room's own graph carries the result
+    {"WaterTemple_EyeSwitch_Focus", "WaterTemple", {0.7f, 116.1f, -29.3f}, ""},  // inert (EventRequestActor): a leftover: no trigger wired, no output read; its room's own graph carries the result
     {"WaterTemple_FocusGimmick_Room18", "WaterTemple", {41.5f, 100.0f, -4.5f}, ""},  // live (EventRequestActor): results through shared flags
     {"WaterTemple_FocusonGimmick_02", "WaterTemple", {-6.7f, 89.6f, -4.5f}, "EventBool+EventFinish"},  // asker (EventRequestActor): Obj_WaterTemple_SwitchShutter_A_03.Open
     {"WaterTemple_Room06_Waterlevelrise_FocusOnGimmick", "WaterTemple", {-71.8f, 121.2f, -15.1f}, ""},  // live (EventRequestActor): results through shared flags
@@ -288,6 +288,16 @@ constexpr Play kPlays[] = {
     {"Dm_InsideGanonCastle_0035", "InsideGanonCastle", "Obj_LiftRock_C_01", {-15.2f, 103.9f, -48.3f}, "ToLift_0035"},
 };
 
+// The flag swaps (p14), read by hand from the romfs: every object input behind a gate that keeps its first reading
+// (UpdateOnce, or a FixInputTrue gate that is true until the flag comes) was listed; in all others the object's own
+// break or push, its event's result or a flag read live already shows it to everyone.
+// Shadow Temple, ShadowTemple_Level_Room_B1F_B_Prefab_e203: #25 = AND(FloorFalled, UpdateOnce 1); #25.True -> the upper
+// floor's Logic_Delete (#16) and the lower one's Logic_Create (#17). Its shape is 4.98 x 5.8 m, turned 90 degrees.
+constexpr FlagSwap kFlagSwaps[] = {
+    {"ShadowTemple_Level_Room_26_FloorFalled", "ShadowTemple", "Obj_ShadowTemple_FallingFloor_A_01",
+     {-39.958f, 90.420f, -10.130f}, {3.3f, 2.9f}},
+};
+
 constexpr Guard kGuards[] = {
     {"DodongoCavern_CandleStick", "DodongoCavern", "DodongoCavern_Gimmick_CandleStickShutter"},
     {"FireTemple_Room03_EventHasPlayed", "FireTemple", "FocusOnGimmick_FireTemple_FlareDancer02"},
@@ -307,20 +317,19 @@ constexpr Guard kGuards[] = {
     {"InsideJabuJabuBelly_Room14_PlayedSwitchEvent_Lower", "InsideJabuJabuBelly", "InsideJabuJabuBellyRoom14StepSwitch_Under"},
     {"InsideJabuJabuBelly_Room14_PlayedSwitchEvent_Upper", "InsideJabuJabuBelly", "InsideJabuJabuBellyRoom14StepSwitch"},
     {"InsideTheDekuTree_RoomC_Cleared", "InsideTheDekuTree", "InsideTheDekuTree_Gimmick_FallingLadder"},
+    {"Insidejabujabu_Gimmick_Room7Event", "InsideJabuJabuBelly", "InsideJabuJabuBellyRoom07StepSwitch"},
     {"ShadowTemple_RoomB1FD_Cleared", "ShadowTemple", "ShadowTemple_04_EnemyAnnihilation_Clear"},
     {"SpiritTemple_Room08_Unlocked_00", "SpiritTemple", "SpiritTemple_Level_Room_08_SwitchOn_01"},
     {"WaterTemple_Room02_00", "WaterTemple", "WaterTemple_FocusonGimmick_02"},
     {"WaterTemple_Room22_Cleared", "WaterTemple", "WaterTempleRoom22Clear"},
 };
 
-// Generated by the same run (// kTriggers): what another game can raise on an asker's trigger, both classes (248
-// lines: 9 shared flags, 19 keys (17 silver rupee counters, 2 ice blocks), 85 silver rupee tokens, 113 kills, 22
+// Generated by the same run (// kTriggers): what another game can raise on an asker's trigger, both classes (246
+// lines: 7 shared flags, 19 keys (17 silver rupee counters, 2 ice blocks), 85 silver rupee tokens, 113 kills, 22
 // followed world objects (3 hammer switches, a hammer pillar, a block's stop, 4 corners of the Forest Temple's box
 // puzzle, 13 blocks, statues and rolling rocks in a press switch's room)).
 constexpr Trigger kTriggers[] = {
-    {Trigger::flag, "ForestTemple", "Dm_ForestTemple_0014", "ForestTemple_AmyPuzzleBoxCleard", 0x0000000000000000, 0x0000000000000000},  // a shared flag
     {Trigger::flag, "ForestTemple", "ForestTemple_Room17_ShutterOpen", "ForestTemple_After_Appearance_TreasureChest", 0x0000000000000000, 0x0000000000000000},  // a shared flag
-    {Trigger::flag, "ForestTemple", "ForestTemple_Room25_CandleLight_ShutterOpen", "ForestTemple_DefeatAmy", 0x0000000000000000, 0x0000000000000000},  // a shared flag
     {Trigger::flag, "InsideJabuJabuBelly", "InsideJabuJabuBellyRoom14StepSwitch", "Gimmick_Insidejabujabu_Updown_MoveWater", 0x0000000000000000, 0x0000000000000000},  // a shared flag
     {Trigger::flag, "ShadowTemple", "ShadowTemple_01_BeakStatue_Clear", "ShadowTemple_Room_01_GimmickClear", 0x0000000000000000, 0x0000000000000000},  // a shared flag
     {Trigger::flag, "ShadowTemple", "ShadowTemple_04_EnemyAnnihilation_Clear", "ShadowTemple_Level_Room_B1F_D_Defeat_DeadHand", 0x0000000000000000, 0x0000000000000000},  // a shared flag
@@ -568,13 +577,15 @@ constexpr Trigger kTriggers[] = {
     {Trigger::token, "SpiritTemple", "SpiritTemple_Level_Room_16_SilverToken_Unlock", "", 0xd12664a0540d94e8, 0x8e7e2c616d6f8711},  // a token of Obj_silverRupeeCounter_02
 };
 // The tool's proof lines: every other trigger leaf (of the events with a live place), and why shared state cannot
-// raise it. Four leaves are switch share plugs (coop_room_objects.cpp kSwitchPlugs, g3-objects): each is held only
+// raise it. Five leaves are switch share plugs (coop_room_objects.cpp kSwitchPlugs, g3-objects): each is held only
 // behind its guard, which is on once our asker is disarmed, so the hold cannot raise our trigger ('held by the switch
 // share only behind its guard'). A torch's Burning is held only while our own player's torch of the event burns
-// (sync-holes p1, CoopRoomObjects::kOwnGuard): then the hold may complete our trigger, as our own play.
+// (sync-holes p1, CoopRoomObjects::kOwnGuard): then the hold may complete our trigger, as our own play. So are the
+// Gerudo Training Ground statue's eyes (census-families-rest p10).
 //   BottomOfTheWell_SilverToken_Appear: flag HaveEncountered_Token: not shared (each game's own)
 //   Dm_DodongoCave_0010: BombFlowerChainExplosionManager.IsSuccessSameTimeExplodeNum: each game's own (no shared flag, key, kill, switch share line or followed world object that can drive it)
 //   Dm_FireTemple_0029: flag FireTemple_Room14_HammmerStair_Complete: read negated: another game's 1 only lowers the trigger; a saved room flag the game never clears (a 0 comes only with a save load)
+//   Dm_ForestTemple_0014: flag ForestTemple_AmyPuzzleBoxCleard: read negated: another game's 1 only lowers the trigger; a saved room flag the game never clears (a 0 comes only with a save load)
 //   Dm_InsideGanonCastle_0035: Obj_LiftRock_C_01.ReceiveDoAction: each game's own (no shared flag, key, kill, switch share line or followed world object that can drive it)
 //   DodongoCavern_Gimmick_CandleStickShutter: Obj_CandleStick_TimeExtinguish_A_01.Burning: held by the switch share only while our own player's torch of this event burns (our player took part: our own play)
 //   DodongoCavern_Gimmick_DefeatLizalfos01: flag Gimmick_DefeatEnemy_Open_DodongoCave_01: read negated: another game's 1 only lowers the trigger; a saved room flag the game never clears (a 0 comes only with a save load)
@@ -606,6 +617,7 @@ constexpr Trigger kTriggers[] = {
 //   ForestTemple_Room22_FallingCeiling: flag Introduction_FallingCeiling: not shared (each game's own)
 //   ForestTemple_Room22_ShutterOpen: Obj_StepSwitch_A_01.FirstOn: each game's own (no shared flag, key, kill, switch share line or followed world object that can drive it)
 //   ForestTemple_Room25_CandleLight_ShutterOpen: Enemy_Poe_Amy.Logic_Alive: a kill or remove only lowers it
+//   ForestTemple_Room25_CandleLight_ShutterOpen: flag ForestTemple_DefeatAmy: read negated: another game's 1 only lowers the trigger; a saved room flag the game never clears (a 0 comes only with a save load)
 //   ForestTemple_Room25_FirstTimeBLock: CheckAttentionActor_TimeBlock.ReceiveDoAction: each game's own (no shared flag, key, kill, switch share line or followed world object that can drive it)
 //   ForestTemple_Room25_FirstTimeBLock: CheckAttentionActor_TimeBlock.ReceiveDoAction: each game's own (no shared flag, key, kill, switch share line or followed world object that can drive it)
 //   ForestTemple_Room27_CandleLight: Obj_StepSwitch_A_01.OnState: each game's own (no shared flag, key, kill, switch share line or followed world object that can drive it)
@@ -623,10 +635,10 @@ constexpr Trigger kTriggers[] = {
 //   GerudoTrainingGround_06_SilverToken_Appear: flag HaveEncountered_Token: not shared (each game's own)
 //   GerudoTrainingGround_08_FenceFallDown: Obj_StepSwitch_A_01.FirstOn: each game's own (no shared flag, key, kill, switch share line or followed world object that can drive it)
 //   GerudoTrainingGround_10_FallTreasureBox: Obj_EyeSwitch_A_02.OnState: each game's own (no shared flag, key, kill, switch share line or followed world object that can drive it)
-//   GerudoTrainingGround_Room04_StoneGimmick: Obj_Gerudo_StoneStatue_B_01.IsOn_Xm: each game's own (no shared flag, key, kill, switch share line or followed world object that can drive it)
-//   GerudoTrainingGround_Room04_StoneGimmick: Obj_Gerudo_StoneStatue_B_01.IsOn_Xp: each game's own (no shared flag, key, kill, switch share line or followed world object that can drive it)
-//   GerudoTrainingGround_Room04_StoneGimmick: Obj_Gerudo_StoneStatue_B_01.IsOn_Zm: each game's own (no shared flag, key, kill, switch share line or followed world object that can drive it)
-//   GerudoTrainingGround_Room04_StoneGimmick: Obj_Gerudo_StoneStatue_B_01.IsOn_Zp: each game's own (no shared flag, key, kill, switch share line or followed world object that can drive it)
+//   GerudoTrainingGround_Room04_StoneGimmick: Obj_Gerudo_StoneStatue_B_01.IsOn_Xm: held by the switch share only while an eye of this event our own player hit is on (our player took part: our own play)
+//   GerudoTrainingGround_Room04_StoneGimmick: Obj_Gerudo_StoneStatue_B_01.IsOn_Xp: held by the switch share only while an eye of this event our own player hit is on (our player took part: our own play)
+//   GerudoTrainingGround_Room04_StoneGimmick: Obj_Gerudo_StoneStatue_B_01.IsOn_Zm: held by the switch share only while an eye of this event our own player hit is on (our player took part: our own play)
+//   GerudoTrainingGround_Room04_StoneGimmick: Obj_Gerudo_StoneStatue_B_01.IsOn_Zp: held by the switch share only while an eye of this event our own player hit is on (our player took part: our own play)
 //   IceCavern_Room01_DefeatEnemy: flag IceCavern_Room01_Unlocked: read negated: another game's 1 only lowers the trigger; a saved room flag the game never clears (a 0 comes only with a save load)
 //   IceCavern_Room05_SilverToken_Appear: flag HaveEncountered_Token: not shared (each game's own)
 //   InsideGanonCastle_Dungeon_AppaerTreasureBox_08: Obj_StepSwitch_A_01.OnState: each game's own (no shared flag, key, kill, switch share line or followed world object that can drive it)
@@ -648,7 +660,7 @@ constexpr Trigger kTriggers[] = {
 //   InsideJabuJabuBellyRoom01StepSwitch: Obj_InsideJabu_Jabu_StepSwitch_A_03.OnState: held by the switch share only behind its guard InsideJabuJabuBelly_Gimmick_Onswitch_first (on: our asker is disarmed)
 //   InsideJabuJabuBellyRoom01StepSwitch: flag InsideJabuJabuBelly_Gimmick_Onswitch_first: read negated: another game's 1 only lowers the trigger; a saved room flag the game never clears (a 0 comes only with a save load)
 //   InsideJabuJabuBellyRoom05Swich: Obj_InsideJabu_Jabu_SwitchHit_A_02.OnState: each game's own (no shared flag, key, kill, switch share line or followed world object that can drive it)
-//   InsideJabuJabuBellyRoom07StepSwitch: Obj_InsideJabu_Jabu_StepSwitch_A_03.OnState: each game's own (no shared flag, key, kill, switch share line or followed world object that can drive it)
+//   InsideJabuJabuBellyRoom07StepSwitch: Obj_InsideJabu_Jabu_StepSwitch_A_03.OnState: held by the switch share only behind its guard Insidejabujabu_Gimmick_Room7Event (on: our asker is disarmed)
 //   InsideJabuJabuBellyRoom07StepSwitch: flag Insidejabujabu_Gimmick_Room7Event: read negated: another game's 1 only lowers the trigger; a saved room flag the game never clears (a 0 comes only with a save load)
 //   InsideJabuJabuBellyRoom07StepSwitch02: Obj_InsideJabu_Jabu_Stepswitch_A_02.OnState: each game's own (no shared flag, key, kill, switch share line or followed world object that can drive it)
 //   InsideJabuJabuBellyRoom14StepSwitch: Obj_InsideJabu_Jabu_StepSwitch_A_04.OnState: each game's own (no shared flag, key, kill, switch share line or followed world object that can drive it)
@@ -750,10 +762,6 @@ float Dist2(const std::array<float, 3>& a, const std::array<float, 3>& b) {
     return dx * dx + dy * dy + dz * dz;
 }
 
-std::uint32_t PlayedHash(std::string_view event) {
-    return coop::protocol::flag_hash("HavePlayedEvent." + std::string(event));
-}
-
 bool Has(const std::vector<std::uint32_t>& list, std::uint32_t hash) {
     return std::find(list.begin(), list.end(), hash) != list.end();
 }
@@ -762,6 +770,13 @@ bool Has(const std::vector<std::uint32_t>& list, std::uint32_t hash) {
 std::span<const Result> Results() { return kResults; }
 
 std::span<const Play> Plays() { return kPlays; }
+
+std::span<const FlagSwap> FlagSwaps() { return kFlagSwaps; }
+
+bool OverSwap(const FlagSwap& s, const std::array<float, 3>& link) {
+    return std::abs(link[0] - s.at[0]) <= s.half[0] && std::abs(link[2] - s.at[2]) <= s.half[1] &&
+           link[1] >= s.at[1] - 1.0f && link[1] <= s.at[1] + 4.0f;
+}
 
 const char* SwapByteNot(const CoopLogicProbe::Plug& plug, std::uint64_t main) {
     if (!CoopLogicSet::CanSetInput(plug)) return "its Logic_Delete has no value address, or the game marks its changes";
@@ -815,6 +830,31 @@ bool InFightRoom(const std::array<float, 3>& link) {
 bool IsEnemyClear(std::string_view event) {
     return std::any_of(std::begin(kClears), std::end(kClears), [&](const Lock& l) { return l.event == event; });
 }
+
+namespace {
+// fix-forest-0013-sets-0014-played-0153 (coop_event_result.h PlayedMarker; eye_switches.py --played-writers, romfs
+// 1.1.1: the only two played flags of our tables that another event's asker writes).
+constexpr PlayedMarker kPlayedMarkers[] = {
+    {"Dm_ForestTemple_0014", "ForestTemple", "ForestTemple_AmyPuzzleBoxCleard", "Dm_ForestTemple_0013"},
+    {"IceCavern_Room06_SilverToken_Unlock", "IceCavern", "IceCavern_Room06_Unlocked", "IceCavern_Gimmick_BlueFireShowup"},
+};
+}  // namespace
+
+std::span<const PlayedMarker> PlayedMarkers() { return kPlayedMarkers; }
+
+const PlayedMarker* MarkerOf(std::string_view event) {
+    for (const auto& m : kPlayedMarkers) {
+        if (m.event == event) return &m;
+    }
+    return nullptr;
+}
+
+std::string PlayedFlag(std::string_view event) {
+    if (const auto* m = MarkerOf(event)) return std::string(m->flag);
+    return "HavePlayedEvent." + std::string(event);
+}
+
+std::uint32_t PlayedHash(std::string_view event) { return coop::protocol::flag_hash(PlayedFlag(event)); }
 
 bool IsLive(std::string_view event) {
     bool any = false;
@@ -1189,6 +1229,7 @@ void Setter::Leave() {
     applied_.clear();
     ended_.clear();
     swaps_.clear();
+    flag_swaps_.clear();
     held_since_.clear();
     given_up_.clear();
     clear_held_first_.clear();
@@ -1210,6 +1251,7 @@ void Setter::Visit(const std::string& scene, const std::function<bool(const std:
         applied_.clear();
         ended_.clear();
         swaps_.clear();  // the room loads again: its graph makes the end state itself
+        flag_swaps_.clear();
         held_since_.clear();
         given_up_.clear();
         clear_held_first_.clear();
@@ -1227,9 +1269,23 @@ void Setter::Visit(const std::string& scene, const std::function<bool(const std:
             ++it;
         }
     }
-    if (!wanted_.empty() && (wanted_.front().scene != scene_ ||
-                             (!wanted_.front().repulse && played && played(wanted_.front().event)))) {
+    if (wanted_.empty()) return;
+    // A marked event's played mark is what its asker's EventFinish (its last output) sets: raised in the middle of our
+    // own set of it, it is our result, not our game's play. Frame ends that set by its own rules.
+    const Try& t = wanted_.front();
+    const bool our_mark = t.output > 0 && t.sets > 0 && MarkerOf(t.event) != nullptr;
+    if (t.scene != scene_ || (!t.repulse && !our_mark && played && played(t.event))) {
         wanted_.front().until_ms = 1;  // Frame ends it as timed out ("not set here")
+    }
+}
+
+void Setter::Flags(const std::function<bool(std::string_view)>& on, const std::optional<std::array<float, 3>>& link) {
+    std::lock_guard lock(mutex_);
+    link_ = link;
+    for (const auto& s : kFlagSwaps) {
+        if (s.scene != scene_ || flag_swaps_.contains(s.flag) || !on(s.flag)) continue;
+        flag_swaps_.insert(s.flag);
+        swaps_.push_back(Swap{std::string(s.flag), s.actor, s.at, {}, 0, 0, 0, &s, 0});
     }
 }
 
@@ -1542,7 +1598,7 @@ std::optional<CoopPuppet::Call> Setter::PlayStep(CoopPuppet::Guest& guest, Try& 
     const auto next = [&](const std::string& why, std::uint64_t swap_actor = 0) {
         const Play& p = *plays[t.play];
         notes_.push_back("result: " + t.event + ": our " + std::string(p.actor) + " " + why);
-        if (swap_actor != 0) swaps_.push_back(Swap{t.event, p.actor, p.at, p.as, swap_actor, now_ms, 0});
+        if (swap_actor != 0) swaps_.push_back(Swap{t.event, p.actor, p.at, p.as, swap_actor, now_ms, 0, nullptr, 0});
         ++t.play;
         t.play_calls = 0;
         t.play_ones = 0;
@@ -1607,7 +1663,20 @@ void Setter::SwapStep(CoopPuppet::Guest& guest, std::uint64_t main, std::uint64_
             it = swaps_.erase(it);
         };
         const std::string_view names[] = {w.actor_name};
+        if (w.line != nullptr && w.actor == 0 && now_ms < w.look_ms) {
+            ++it;
+            continue;
+        }
         const auto here = find_(guest, main, names, w.at, kPerformerAtM);
+        if (w.line != nullptr && w.actor == 0) {  // p14: our object may not be loaded, or have fallen here too
+            w.look_ms = now_ms + kSwapLookMs;
+            if (here.empty()) {
+                ++it;
+                continue;
+            }
+            w.actor = here.front();
+            w.since_ms = now_ms;
+        }
         if (std::find(here.begin(), here.end(), w.actor) == here.end()) {
             drop(w.written_ms != 0 ? "is gone after our swap: its room graph made its end actor"
                                    : "is gone before our swap (its room took it)");
@@ -1621,8 +1690,13 @@ void Setter::SwapStep(CoopPuppet::Guest& guest, std::uint64_t main, std::uint64_
             }
             continue;
         }
-        if (now_ms < w.since_ms + kSwapAfterMs && SlotZeroName(guest, w.actor) == w.as) {
+        if (w.line == nullptr && now_ms < w.since_ms + kSwapAfterMs && SlotZeroName(guest, w.actor) == w.as) {
             ++it;  // its AS still plays
+            continue;
+        }
+        if (w.line != nullptr && (!link_ || OverSwap(*w.line, *link_))) {
+            w.since_ms = now_ms;  // p14: our Link is on it: it falls under him by its own AI, or he steps off
+            ++it;
             continue;
         }
         const auto plug = CoopLogicSet::InputPlug(guest, w.actor, key);

@@ -55,6 +55,9 @@ constexpr std::uint32_t kIronKnuckleDefeat = 0xe9547a14u;  // Enemy_MiddleBoss_I
 // Row 150 (played scenes another game may have played for us; shared, coop_story.cpp):
 constexpr std::uint32_t kEponaSongLearnt = 0xdb8433f7u;   // HavePlayedEvent.Dm_MelodyGet_Epona
 constexpr std::uint32_t kCarpentersFreed = 0x754f6228u;   // HavePlayedEvent.Meet_FourCarpenter_ClearEvent
+// The inner scenes that end the two meetings (coop_scene_hold.cpp); the quest step comes after them:
+constexpr std::uint32_t kSariaSongLearnt = 0x35307febu;   // HavePlayedEvent.Dm_MelodyGet_Saria
+constexpr std::uint32_t kNabooruMet = 0xbba5040bu;        // HavePlayedEvent.Dm_DesertColossus_0025
 
 // Get_StoneOfFire's steps (RSDB Challenge, in order).
 constexpr std::uint32_t kKakarikoVillageNpc = 0x4011c4aau;
@@ -179,11 +182,17 @@ constexpr std::array kDoorRules{
 // KakarikoVillageLetter, but only once our own Impa sent us (KakarikoVillageNpc).
 constexpr std::array kFireRules{
     Rule{kGateOpen, kKakarikoVillageLetter, "Zelda's Letter shown at the Kakariko gate"},
+    // Saria's Song: her event (SacredForestMeadow_Field_MelodyGet_Saria) sets SariaMelodyPlay a few frames after
+    // the scene whose shared played flag ends her area. A starter whose game closed in between left the group
+    // with the flag, no step and no second scene. From SariaMelodyGet (index 14), the step before it: the song
+    // can be learnt long before Darunia asks for it, and then the game itself sets no step.
+    Rule{kSariaSongLearnt, kSariaMelodyPlay, "Saria's Song learnt (Dm_MelodyGet_Saria)", 0, 0, 14},
 };
 
-// Mid-bosses (the #241 shape, for a quest step): a mid-boss's death moves an
-// unshared quest (coop_quests.cpp keeps SageOfWater and SageOfSpirit each
-// game's own) in the dying game only, while its death record is shared. Dark
+// Mid-bosses (the #241 shape, for a quest step): a mid-boss's death moves a
+// quest in the dying game only, while its death record is shared (SageOfWater
+// and SageOfSpirit were each game's own then; coop_quests.cpp shares both since
+// fix-quests-sage-sync, but not the steps while a fight runs). Dark
 // Link: Water Temple Room 22's logic (Logic/WaterTemple_Level_Room_22_Prefab_84cd)
 // sets SageOfWater Step07_00 as the fight starts and Step07_1 at his death,
 // and Room 23 (the way to Morpha) reads SageOfWater_IsAfter_Step07_1_Exp. The
@@ -195,7 +204,7 @@ constexpr std::array kFireRules{
 // death or room that sets a quest step sets a shared one (Big Octo's room:
 // Get_StoneOfWater), which the max rule already carries. Checked in every
 // event flow (EventExecuteProgressChallengeStep) and room logic
-// (TriggerChallengeSetStep): the unshared quests' other steps come from
+// (TriggerChallengeSetStep): these two quests' other steps come from
 // talks, arrivals, items (the Lens of Truth's room in the Bottom of the Well)
 // and the dungeon bosses, whose steps are in their beaten sets (coop_boss_beaten).
 constexpr std::array kWaterRules{
@@ -209,6 +218,10 @@ constexpr std::array kSpiritRules{
     // carpenters another player freed skipped the event, stayed at Step01 or Ready, and never got Step03
     // (Nabooru's quest). From Ready (index 1), far under the quest's Step07 floor.
     Rule{kCarpentersFreed, kStep02, "the four carpenters freed (Meet_FourCarpenter_ClearEvent)", 0, 0, 1},
+    // Nabooru as a child: SageOfSpirit_MeetNabooru sets Step06 a few frames after its second inner scene, whose
+    // shared played flag deletes her area and asker (as Saria's Song, kFireRules). From Step05 (index 6), the
+    // Requiem of Spirit learnt: a story game cannot come to her as a child without it.
+    Rule{kNabooruMet, kStep06, "Nabooru met as a child (Dm_DesertColossus_0025)", 0, 0, 6},
 };
 // Get_Epona (row 150): co-op shares Epona's Song (an item) and its scene's played flag
 // (HavePlayedEvent.Dm_MelodyGet_Epona), and child Malon's talk (Npc_Hylia_Malon_Child) skips the song

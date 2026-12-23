@@ -48,6 +48,7 @@ class HeroesVillains {
   static constexpr std::uint64_t kLeaveHitUs = 3'000'000;    // no leave this soon after a hit on the enemy
   static constexpr std::uint64_t kLeftDeathUs = 10'000'000;  // a left enemy that dies this soon costs the life
   static constexpr std::uint64_t kAwayUs = 30'000'000;       // a Hero this long outside the round's area is out of it
+  static constexpr std::uint64_t kRaiseGapUs = 1'000'000;    // a second RAISE_ASK this soon is dropped
   static constexpr double kShieldTakeM = 6.0;  // no take this near a shielded Hero, whatever the host's metres
 
   // In force: the host wants it (staged) and its Start passed (started; design-hv-setup-menu-0144).
@@ -93,12 +94,26 @@ class HeroesVillains {
   void hurt(std::uint8_t attacker, std::uint8_t victim, std::uint64_t now_us);
   // Pays for one raise; false: not enough.
   bool spend_malice(std::uint8_t player, std::uint64_t now_us);
+  // RAISE_ASK. False: within kRaiseGapUs of that player's last one (dropped, no answer).
+  bool raise_due(std::uint8_t player, std::uint64_t now_us);
+  // None when the raise may go, else the reason: the take rules that need no target (of `t` only in_reach, busy,
+  // boss_room, outside, hero_m and shielded_m count, all of the place asked for), Malice spawns on and 100 points.
+  protocol::PossessReason check_raise(std::uint8_t player, std::string_view kind, const HvTarget& t,
+                                      std::uint64_t now_us) const;
+  // The answer to ask number `ask`, to the asker; `why` none pays for it.
+  HvResult raise_answer(std::uint8_t player, std::uint8_t ask, protocol::PossessReason why, std::uint64_t now_us);
 
   // The host's MOD_SETTINGS. Off: every Villain a Hero, every possession released, the round over. On: staged (everyone
   // a Hero, the sides open); it is in force only after start().
   HvResult set_settings(const protocol::HvSettings& s, std::uint64_t now_us);
   HvResult join(std::uint8_t player, std::uint64_t now_us);  // a Hero; SIDE_STATE and ROUND_STATE to it
   HvResult leave(std::uint8_t player, std::uint64_t now_us);
+  // design-player-left-hold-0153: a dropped player's place waits for its rejoin (the Session's seat hold). away: its
+  // possession is released, all else stays (side, lives, a downed state) and counts for the round's end; it earns no
+  // Malice, its time outside the area stands, and it is no Hero up when the time runs out. Nobody is told: the sides
+  // did not change. back: in again, answered as a join. Not back in time: leave.
+  HvResult away(std::uint8_t player, std::uint64_t now_us);
+  HvResult back(std::uint8_t player, std::uint64_t now_us);
   HvResult pick(std::uint8_t player, std::uint8_t side, std::uint64_t now_us);  // SIDE_PICK
   // SIDE_SET, the host's (the session checks that): only while the host assigns; past the Villain number and in a
   // running round too. A downed Hero switches once up.
@@ -157,9 +172,16 @@ class HeroesVillains {
     double malice = 0;             // points at malice_at; time adds to it
     std::uint64_t malice_at = 0;
     std::optional<std::uint64_t> hurt_at;  // the last hit that earned Malice
+    std::optional<std::uint16_t> malice_told;  // the whole raises its game was last told (none: tell it)
+    std::optional<std::uint64_t> raise_at;     // its last RAISE_ASK looked at
     std::string scene;
     std::optional<std::uint64_t> away_since;  // a Hero outside the round's area
     bool forfeit = false;                     // stayed away: out of this round
+    std::optional<std::uint64_t> dropped_at;  // away(): its game is gone since then, its place kept
+    // back(): the downed state it dropped with. Its game tells one only when it is not up, so it counts as up until
+    // then; the same state told again is the old one, already paid for.
+    std::optional<protocol::DbnoState> dropped_as;
+    bool dropped_out = false;                 // (out, with that state)
     std::uint8_t banished = 0;                // this round's score
     std::uint8_t taken_out = 0;
   };
@@ -167,6 +189,8 @@ class HeroesVillains {
   protocol::SideState side_state() const;
   protocol::RoundState round_state(std::uint64_t now_us) const;
   void tell_sides(HvResult& r) const;
+  // What a player coming in is told: the sides, the round, the takes running.
+  void tell_in(std::uint8_t player, std::uint64_t now_us, HvResult& r);
   void tell_round(HvResult& r, std::uint64_t now_us);
   void refill();
   // Swap sides: the round's number of Villain places goes to who was a Villain least recently.
@@ -175,6 +199,9 @@ class HeroesVillains {
   double malice_points(const Player& p, std::uint64_t now_us) const;
   void add_malice(Player& p, double points, std::uint64_t now_us);  // (0: only settles the time passed)
   void start_malice(Player& p, std::uint64_t now_us) const;
+  // MALICE_STATE to each Villain whose whole raises are not what its game was last told.
+  void tell_malice(HvResult& r, std::uint64_t now_us);
+  bool near_hero(const HvTarget& t) const;  // "No takes near a Hero", and the shielded Heroes' own distance
   void become(std::uint8_t player, protocol::HvSide side, protocol::SideReason why, std::uint64_t now_us);
   void release(std::uint8_t player, protocol::PossessReason why, std::uint8_t cooldown_s, std::uint64_t now_us,
                HvResult& r);
@@ -184,7 +211,8 @@ class HeroesVillains {
   bool apply_wants(std::uint64_t now_us);
   void end_round(protocol::RoundWinner w, std::uint64_t now_us, HvResult& r);
   void check_end(std::uint64_t now_us, HvResult& r);
-  std::uint8_t villains() const;
+  std::uint8_t villains() const;  // (a dropped one whose place is kept too)
+  std::size_t here(protocol::HvSide side) const;  // the players of that side whose game is in
   // How many may be Villains: the host's number, or (auto) one for every two Heroes, at least one.
   std::size_t villain_cap() const;
   std::uint16_t cooldown_tenths(const Player& p, std::uint64_t now_us) const;

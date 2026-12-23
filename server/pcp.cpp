@@ -182,6 +182,7 @@ std::optional<MapReply> Mapping::exchange(Addr to, std::span<const std::uint8_t>
                                           const std::vector<std::uint32_t>& waits) {
   ENetSocket s = enet_socket_create(ENET_SOCKET_TYPE_DATAGRAM);
   if (s == ENET_SOCKET_NULL) return std::nullopt;
+  const auto clock_ms = [this] { return config_.now_ms ? config_.now_ms() : steady_ms(); };
   struct Closer {
     ENetSocket s;
     ~Closer() { enet_socket_destroy(s); }
@@ -194,13 +195,20 @@ std::optional<MapReply> Mapping::exchange(Addr to, std::span<const std::uint8_t>
     out.data = const_cast<std::uint8_t*>(request.data());
     out.dataLength = request.size();
     enet_socket_send(s, &where, &out, 1);
-    const std::uint64_t until = steady_ms() + wait;
-    for (;;) {
-      const std::uint64_t now = steady_ms();
-      if (now >= until) break;
+    const std::uint64_t until = clock_ms() + wait;
+    // The time is judged after the socket: this thread can stand still past `until` (a loaded PC) with the router's
+    // answer already waiting. At most kLateReads then, so a flood of other datagrams cannot hold it.
+    constexpr int kLateReads = 16;
+    for (int late = 0; late < kLateReads;) {
+      const std::uint64_t now = clock_ms();
+      const bool over = now >= until;
+      if (over) ++late;
       enet_uint32 condition = ENET_SOCKET_WAIT_RECEIVE;
-      if (enet_socket_wait(s, &condition, static_cast<enet_uint32>(until - now)) != 0) break;
-      if (!(condition & ENET_SOCKET_WAIT_RECEIVE)) continue;
+      if (enet_socket_wait(s, &condition, over ? 0u : static_cast<enet_uint32>(until - now)) != 0) break;
+      if (!(condition & ENET_SOCKET_WAIT_RECEIVE)) {
+        if (over) break;
+        continue;
+      }
       std::uint8_t data[1100];
       ENetAddress from{};
       ENetBuffer in;

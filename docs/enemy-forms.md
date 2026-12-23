@@ -119,8 +119,16 @@ them on needs no new pack. Solo and in a session alike (nothing needs Host or Jo
   `CoopForm_<Enemy>`, at Link's place; the director deletes it when the player is back to Link. From one form straight
   to another, Link stays hidden between the two.
 - **When a form does not start**: an event or a menu, Link dead or downed, carried by another player or carrying
-  something, held by an enemy's grab, stunned by PvP, a Stalchild as adult Link, a pack without that form, a form the
-  Randomizer holds back for this run (the chat says why), or, with the kill gate on, too few kills of the kind.
+  something, held by an enemy's grab, stunned by PvP, Link not in plain play on the ground (next point), a Stalchild as
+  adult Link, a pack without that form, a form the Randomizer holds back for this run, or, with the kill gate on, too
+  few kills of the kind. A pick refused for one of these says why in one chat line, solo too ("You can't change form
+  while you hold something."). Picked while in another form, a refused form leaves the player in the form they are in.
+- **Only from the ground** (`LinkStateOf`, Link's main action verb as the game has it now): refused while he rides a
+  horse (also by his Rider), climbs, hangs from a ledge or clambers, is in a crawlspace, swims or dives, is in the air or
+  sliding, or is in the middle of an action (the hookshot, an aim, the Ocarina, the fishing rod, a pushed block, a door,
+  an item). He goes on with what he was doing. Shielding, locking on, rolling and the sword are ground play. Any verb not
+  in the table starts as before. Not asked from one form to another, nor for a Heroes vs Villains possession. The log
+  names it: `not now: swimming (link verb 84, state S)`.
 - **Its moves**: the form has no AI, so the pad's moves are asked with no AI node on the main action slot. The form's
   own other asks are answered as taken and never run; falls, landings, hit reactions and death still run. The left
   stick walks the enemy (Walk; Run from a stick length of 0.75 on the kinds that have both, left again under 0.60;
@@ -130,7 +138,9 @@ them on needs no new pack. Solo and in a session alike (nothing needs Host or Jo
 - **A move plays to its end**: an attack or other move is over when the form's animation says so (back on a rest clip,
   or the game's own "finished"), never before 12 game frames. If the animation does not say, the kind's own frame count
   ends it (48 to 108), four times that while its clip is still playing. A press made in the last 20 frames plays right
-  after it. A hit reaction from a player's hit takes 30 frames. Nothing else is asked meanwhile.
+  after it. A hit reaction from a player's hit takes 30 frames. Nothing else is asked meanwhile. A hit reaction the
+  game asks itself, or a bounce off a guard, is over when the game says it finished, or when nothing has run it for
+  10 frames; the form then walks and attacks again. A freeze, a stun or a knock-down ends only when the game says so.
 - **Aim**: an attack or a jump goes at the lock-on target, else where the stick points, else where the form faces.
   While ZL is held in a form with nothing locked, a player in reach (PvP on) goes before the stick (newer than 0.14.3).
 
@@ -179,7 +189,18 @@ them on needs no new pack. Solo and in a session alike (nothing needs Host or Jo
 
 ### Leaving a form
 
-Link is shown again where the form was. Each end is one `coop: enemy form: back to Link: ...` log line.
+Link is shown again where the form was. Each end is one `coop: enemy form: back to Link: <why>, link verb N, state S` log
+line (the hidden Link's main verb and his controller's move state: 0 ground, 2 Free, which is ours under a form).
+
+Nothing waits for ground: from there the game's own judgment takes him, the same for every end:
+
+| Where the form ends | What the game does with Link |
+|---|---|
+| Ground | He stands (Wait) |
+| Deep water | He swims; with the Iron Boots on he sinks |
+| In the air | He falls and lands, with the game's fall damage |
+| Over a pit | He falls into the game's own void respawn (which place it picks after a form is not checked yet) |
+| A steep slope | He slides |
 
 - The forms menu (Link), or the hold itself where there is no menu to show.
 - **A** at a door, a ladder or ivy, a crawlspace, a talk or an opening (a prompt alone never ends the form).
@@ -192,8 +213,8 @@ Link is shown again where the form was. Each end is one `coop: enemy form: back 
   actor going, a void out or an event, when a load follows within 2 s) is owed again: the old Link stays hidden, the
   arriving Link is hidden from the frame he is found, and 10 frames after the start rules allow it the same kind is
   started as a press would start it (a new form, at Link's place). Link is shown again if nothing is live 3 s after he
-  was found, or at once when an event, a menu or another wait comes first (the kind stays owed). One try: a refused or
-  failed start leaves plain Link. Never owed after the button, a pick, death, downed, the form's death, the switch off or
+  was found, or at once when an event, a menu or another wait (he swims, climbs, rides) comes first (the kind stays
+  owed); a drop to the ground on arrival keeps him hidden. One try: a refused or failed start leaves plain Link. Never owed after the button, a pick, death, downed, the form's death, the switch off or
   a Heroes vs Villains possession; dropped at the title, after 60 s with no reading, on any forms input (the button,
   the strip, a pick), and when the new place refuses the kind (age, kills, the randomizer's held pack, with its chat
   line). Log lines: `form end facts`, `owed again`, `taken again`, `not taken again`, `after act`, `keep guess`.
@@ -207,7 +228,7 @@ Link is shown again where the form was. Each end is one `coop: enemy form: back 
 
 ## The kinds (P2, `lichii/hook/coop_enemy_forms_kinds.h`, `tools/puppet_pack/enemy_forms.py` KINDS)
 
-45 kinds, one row each, the same in both files (a test checks them against each other). Each button asks one command of
+50 kinds, one row each, the same in both files (a test checks them against each other). Each button asks one command of
 the enemy's own action root (most are ones its own AI asks; a few are only in the action root). Moves are asked with a
 place ahead of the form, or at the lock-on target, where the enemy's AI puts its foe (each ask node's `TargetPos`); the
 Stalchild's take none.
@@ -263,6 +284,13 @@ player in PvP besides taking hearts.
 | Amy (`Poe_Amy`) | both | Walk (floats) | BasicAttack | - | Transform (fades out and back) | - | - | - | - |
 | Beth (`Poe_Beth`) | both | Walk (floats) | BasicAttack | - | Transform (fades out and back) | - | - | - | - |
 | Joelle (`Poe_Joelle`) | both | Walk (floats) | BasicAttack | - | Transform (fades out and back) | - | - | - | - |
+| Sharp (`Poe_Sharp`) | both | Walk (floats) | BasicAttack | - | Transform (fades out and back) | - | - | - | - |
+| Flat (`Poe_Flat`) | both | Walk (floats) | BasicAttack | - | Transform (fades out and back) | - | - | - | - |
+| Big Green Bubble (`Bubble_Green_Big`) | both | Walk (floats) | BasicAttack (root only) | RushAttack (root only) | JumpAttack (root only) | - | Dash:Patrol | Tired | two attributes in its AttackParam, not named yet |
+| Bari (`Bari`) | both | Walk (floats) | BasicAttack | - | Disappear / Appear (hides, drops back in) | - | - | Shout | shocks |
+| Dead Hand (`DeadHand`) | both | Walk (root only) | BasicAttack (the bite) | - | - | - | - | Walk:Crouch (root only; next L is StandUp) | - |
+
+A Tektite's B or Y pressed during a travelling hop is asked when that hop ends.
 
 The flyers (design-form-kinds-families-0143 phase 1): the enemy's own Walk module flies it and its Wait hovers; the
 stick asks Walk toward a place ahead at the body's own height, so nothing of ours sets a height and there is no up /
@@ -285,8 +313,8 @@ The ground kinds the old rules left out (design-form-kinds-families-0143 phase 3
 each attacking with a command of its action root that none of its AI asks (root only). The Floormaster has no hide
 pair: its Hide (the divide into small hands) reaches DeathRequestDeath, so the pack refuses it. The Armos's stick asks
 its BattleRun (its hop) and L its Rest (it turns to stone), left by its GetUp. The Leever and the Big Leever are not
-kinds: their spin hurts through no EnemyAttack body sensor (the pack's attack rule refuses them), and their Disappear
-ends the actor.
+kinds: their spin hurts through no EnemyAttack body sensor (the pack's attack rule refuses them), it moves on sand only
+(see phase 5 of design-forms-missing-kinds-0152 below), and their Disappear ends the actor.
 
 The shooters and turrets (design-form-kinds-families-0143 phase 4): a turret never walks, as in the game; its stick
 asks its own Turn (root only on the Octorok and the Moblin with club), and the player swaps back to move. The
@@ -295,7 +323,7 @@ R3): the form's ShooterParam names its own shot `CoopFormShot_<X>`, re-authored 
 the Octorok's nut is AttackAll and keeps it), the copy's names `CoopFormShotCopy_<X>` (no SensorHitRef: it hits
 nothing), the Foe and the Villain keep the enemy's own Shooter. Not read in the game code (design N4): that a shot
 asked with no ZL target still leaves; the log says it once per form (`form shot guess:`). The Peahat is not a kind
-(no EnemyAttack body sensor).
+(no EnemyAttack body sensor; see below).
 
 The water kinds (design-form-kinds-families-0143 phase 5): the Stinger walks and hides with its own Dive / JumpOut,
 the Shell Blade travels with its own Swim; each maps only what its own AI asks. Not read (design N6): that either
@@ -311,6 +339,38 @@ them (it mirrors Link), so they are asked root only; its sword and shield are it
 Meg's Walk is root only; her Disappear is not mapped (it splits her into dummies, which would be on the owner's game
 only). Amy, Beth and Joelle have the Poe's row. Not read: that a root-only move plays when asked; Dark Link and Meg
 say it once per form (`form root guess:`). Dark Link and Meg are mini-bosses: not Heroes vs Villains kinds yet.
+
+The composer brothers (design-forms-missing-kinds-0152 phase 2): Sharp and Flat have the Poe's row. The Big Poe and the
+field Poe (`Poe_Hyrule`) are no kinds: neither has an attack body of its own. The Big Poe has no shot either. The field
+Poe only throws a fireball, and that fireball's body meets ground, objects and players, never an enemy.
+
+The Big Green Bubble and the Bari (design-forms-missing-kinds-0152 phase 3): the Big Green Bubble's three attacks are in
+its action root, asked by none of its AI (`form root guess:`). A real Bari splits into three Biris when it dies; a form
+does not (`enemy_forms.py` FORM_DROP_HOLDER), because they would be real enemies on one player's game only. Its Shout is
+a pose: the game switches its attack sensors off while it plays. The Skull Kid is no kind: its only attack is a shot, and
+by the game's code an enemy's shot leaves on the enemies' attack layer (`OneShotShooterShoot`'s LayerSensor input), so a
+form's needles would hurt players and no enemy. That was read, not seen in a game.
+
+Dead Hand (design-forms-missing-kinds-0152 phase 4): it bites, and L brings its neck down as it creeps on (the next L
+stands it up). It cannot sink: only its Appear brings it back up, and that move writes the save (it marks the fight as
+seen), so no button asks it. The pack used to leave out every enemy with a save write or an event start in its action
+layer. Now it leaves one out only when a form can reach it (`enemy_forms.py` refused_nodes, R-reach): by a button, a hit
+reaction, a landing or a file another part of the form runs. The hook answers every other ask on a form as taken and
+never runs it (`OnRequest`). Its hands stay with the real one (FORM_DROP_HOLDER). Its Walk and Walk:Crouch are root only
+(`form root guess:`). The Mad Scrub is no kind for the Skull Kid's reason: its only attack is its nut, shot the same way.
+
+No Leever and no Peahat (design-forms-missing-kinds-0152 phase 5, read from the game's files and code, not seen in a
+game). A Leever's touch does hurt, by an entity attack (its SensorHitParam's IsUseAlwaysEntityAt), but its Run checks the
+ground: when the body touches anything that is not sand it bounces in place with no speed. It has no walk clip to use
+instead, so off sand the form could not move. The Peahat has attack bodies (head, kick, tail), but on the layer AttackAll,
+where every kind so far has EnemyAttack. It could join with a pack rule that takes that layer, for the form, its Foe and
+its Villain, once it is known what it does in the air when the stick is let go.
+
+No Flare Dancer (design-forms-missing-kinds-0152 phase 6, read from the game's files and code, not seen in a game). It is
+two actors: a small core and the fire body it rides. The core alone can run and jump but has nothing that hurts. The fire
+body has all the attacks, and it runs in a circle round the place where the core got on: the game reads the place the core
+asks for only once, to choose a first radius. The stick could not steer it. The Flare Dancer stays the one enemy of the
+Trial, bosses aside, that a player cannot turn into.
 
 ### The jump button and the status effects (owner 12-09, fix-owner8-form-attacks)
 
@@ -419,10 +479,15 @@ run with the forms on, whether the gate is on or not.
   ours: that game sends KILL_CREDIT (forms-sync-342) and `CoopEnemyFormsUnlock::Credit` writes it here through the
   Int's queued set. With the count gate (Hookshot patch 0070, `coop_kill_gate.h`) each credit adds 1, and neither a
   copy's death here nor the owner game's own count of a kill credited away counts, so a credit is the only count of
-  that death; a boss or mini-boss the game keeps dead is credited to every player in the scene, and no kill counts in the
-  Boss Rush hall. Without the gate (the
-  Lichii emulator, an older Hookshot) a credit writes 1 only while the counter is 0. That is the only save change of
+  that death; a boss or mini-boss the game keeps dead, and Dead Hand (`kSharedKills`, fought like one), is credited to
+  every player in the scene, and no kill counts in the Boss Rush hall. Without the gate (the Lichii emulator, an older Hookshot) a credit writes 1 only while the counter is 0. That is the only save change of
   ours. Credits still waiting when the save leaves (title, load) are dropped.
+  A credit lost with a link is not lost for good (fix-kill-credit-sent-once-0153, `coop_kill_owed.h`): the enemy's
+  game keeps each kill it owes, by the player's name, and sends it again as `KILL_OWED` until that player's game, back
+  in its save, answers that it has it; each kill has a number, so it counts once however many messages arrive. It is
+  kept while that game runs and stays in the same session (a kill that can be made again: about 6 minutes with that
+  player there and no answer, as for a split-screen player). With the forms off no kill is owed. Who gets a kill is as before: a player whose link was
+  already gone (no place heard for 5 s) when a shared boss died was not in the scene and gets none.
 - With the forms off (Mods > Enemy forms, or `LICHII_COOP_ENEMY_FORMS=0`) nothing is read or written.
 - Owner kits, every form unlocked in the save itself: `tools/autotest/forms_unlock_saves.py ROOT [ROOT ...]` (games
   closed) raises each kind's counter in every `slot_NN/progress.sav` under ROOT to its kind's number (never lowers
@@ -475,6 +540,8 @@ run with the forms on, whether the gate is on or not.
   bites, the mash prompt and the release are the game's; `lichii/hook/coop_form_grab.h`), and the scream is judged by
   the victim's game. The Like Like's Foe swallows and spits a player and keeps none of their gear
   (design-form-grab phase 3). A PvP hit on a formed player goes to the form's Life.
+  The older hit message (`PVP_HIT`, from a game that has no body of the player yet) does too. A copy that went, because
+  its player was not heard for a while, is made again when that player is heard again in the same form.
 - **Heroes vs Villains** ([heroes-villains.md](heroes-villains.md)) uses forms: a possessed enemy is a
   form of the enemy's kind (the `CoopFormVillain_<X>` variant), whatever the forms switch says, with no kill gate.
 - **Kills.** An enemy one game owns, killed by another player's hit (their `DAMAGE` takes it from above 0 to 0), dies
@@ -532,7 +599,7 @@ handle kill after `kEffectMaxMs` (3 s) at most. Nothing is added to the pack or 
 
 - Whether a form far from its home is deleted (`SweepOutRef`, `GameLifeCondition`; the form keeps the enemy's).
 - A void out has no rule of its own for a form, and neither has deep water (only the Stalchild has the game's drown
-  move). A form's start does not check that Link is on the ground.
+  move).
 - Whether the form camera's wall rule (1.5 m / 2 m) keeps the eye out of walls in tight rooms (row 458 phase 1: from
   the owner's play and the logged distances).
 - Whether a kill by a form counts as the Player's for rewards checked by killer (Gold Skulltula tokens, Big Poes: their

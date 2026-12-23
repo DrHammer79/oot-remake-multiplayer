@@ -195,10 +195,13 @@ static_assert(kMuteVoice == CoopLobby::kVoice && kMuteChat == CoopLobby::kChat);
 // Panes found, per opening of a screen (Page::Track's number; a menu reopened at the same address is looked up again,
 // so no pane of a freed layout is used). *_ok: both looked up for that opening and parts; the page is usable only then.
 std::uint64_t g_pages_gen = 0, g_pages_screen = 0, g_system_pane = 0;
-// System's button of ours (the pack's Pa_Button_05 of PaSystemMenu_00: Longshot Settings; 0 with an older pack), and
+// System's button of ours (the pack's Pa_Button_05 of PaSystemMenu_00, or the next name beside a seed's own button:
+// OurSystemButton; Longshot Settings; 0 with an older pack), its name, the other mods' buttons with their heights, and
 // System's own buttons (Pa_Button_00..04) with their own heights (Options, Special Actions, Title Screen: moved to make
 // room for ours, Title Screen last).
 std::uint64_t g_settings_button = 0;
+std::string g_settings_name;   // ("" none)
+std::vector<std::pair<std::uint64_t, float>> g_sys_others;   // (in their names' order: under Title Screen)
 std::array<std::uint64_t, kRows> g_sys_buttons{};
 std::array<float, kRows> g_sys_rest_y{};
 int g_settings_button_shown = -1;   // (whether System shows ours: 2 Longshot Settings, 0 none; -1 not set yet)
@@ -976,6 +979,7 @@ SessionView ViewNow() {
     if (!v.s.hosting && !seen.refused.empty()) {   // (turned away: co-op's menu says "Press Leave, then join again")
         v.turned_away = CoopTitleMenu::ShortReason(seen.refused);
         v.banned = seen.banned;
+        v.link_loop = seen.link_loop;
         if (v.s.by_launcher) v.turned_next = seen.refused_next;
     } else if (CoopTitleMenu::ShownState(st.state, v.s.hosting, seen.connected) == HOS_COOP_JOINING) {
         // (told to connect, not yet taken in: still joining, as co-op's menu and the Lobby tab say; a host's approval
@@ -1133,6 +1137,7 @@ void LookPages(void* ctx, bool calls, const Facts& f, std::uint64_t gen) {
         g_pages_gen = gen, g_pages_screen = f.screen, g_pages_looked = false, g_pages_ok = false;
         g_system_pane = 0;
         g_settings_button = 0, g_settings_button_shown = -1, g_sys_buttons = {};
+        g_settings_name.clear(), g_sys_others.clear();
     }
     if (g_pages_looked || !calls || f.layout == 0) return;
     g_pages_looked = true;
@@ -1148,7 +1153,22 @@ void LookPages(void* ctx, bool calls, const Facts& f, std::uint64_t gen) {
             const std::uint64_t b = PaneIn(ctx, PartLayout(table, page), name);
             return IsPart(b) ? b : 0;
         };
-        g_settings_button = button("Pa_System_00", "Pa_Button_05");
+        std::array<std::uint64_t, kOwnButtonNames> own{};
+        std::array<bool, kOwnButtonNames> have{};
+        const auto own_name = [](int n) { return "Pa_Button_0" + std::to_string(n); };
+        for (int i = 0; i < kOwnButtonNames; ++i) {
+            const std::size_t k = static_cast<std::size_t>(i);
+            own[k] = button("Pa_System_00", own_name(kOwnButtonFirst + i).c_str());
+            have[k] = own[k] != 0;
+        }
+        const int ours = OurSystemButton(button("Pa_System_00", "Pa_CoopHelp_00") != 0, have);
+        g_settings_button = 0, g_settings_name.clear(), g_sys_others.clear();
+        for (int i = 0; i < kOwnButtonNames; ++i) {
+            const std::uint64_t b = own[static_cast<std::size_t>(i)];
+            if (b == 0) continue;
+            if (kOwnButtonFirst + i == ours) g_settings_button = b, g_settings_name = own_name(ours);
+            else g_sys_others.emplace_back(b, Read<float>(b + kPaneOwnY));
+        }
         for (int r = 0; r < kRows; ++r) {
             char name[16];
             std::snprintf(name, sizeof name, "Pa_Button_%02d", r);
@@ -1157,8 +1177,10 @@ void LookPages(void* ctx, bool calls, const Facts& f, std::uint64_t gen) {
             g_sys_rest_y[k] = g_sys_buttons[k] != 0 ? Read<float>(g_sys_buttons[k] + kPaneOwnY) : 0.0f;
         }
         g_settings_button_shown = -1;
-        LOG_INFO(Core, "coop: pause tab: System's button of ours: Longshot Settings (Pa_Button_05) {:#x}{}",
-                 g_settings_button, g_settings_button != 0 ? "" : " (not in the pack: build it again)");
+        LOG_INFO(Core, "coop: pause tab: System's button of ours: Longshot Settings ({}) {:#x}{}; other mods' buttons there: {}",
+                 g_settings_name.empty() ? "none" : g_settings_name, g_settings_button,
+                 g_settings_button != 0 ? "" : " (not in the System page the game reads: build the pack again)",
+                 g_sys_others.size());
     }
     g_pages_layout = f.layout;
     LOG_INFO(Core, "coop: pause tab: the pages' panes: Pa_System_00 {:#x}{}", g_system_pane, g_pages_ok ? "" : " (no System page: Longshot Settings stays off)");
@@ -1325,7 +1347,7 @@ void MenuModel(void* ctx, const Facts& f, bool want) {
 }
 
 // The pages screen's one shown button the game's cursor is on (CursorOnState: the focus on it or coming to it; never
-// the one it is leaving), by its name ("" none, or more than one): System's Longshot Settings button (Pa_Button_05) is
+// the one it is leaving), by its name ("" none, or more than one): System's Longshot Settings button (g_settings_name) is
 // not a row RowOfButton knows. (Player report 261: the one the focus left a moment ago counted too.)
 std::string FocusedShownNameOn(std::uint64_t pages) {
     if (pages == 0) return {};
@@ -1358,7 +1380,7 @@ int OurSystemButtonFocused() {
         if (state == 0 || (state & 0xfe) == 4 || !box) continue;
         const std::string name = CoopModScreens::ButtonName(read, b);
         int ours = -1;
-        if (name == "Pa_Button_05" && g_page.SettingsUsable()) ours = 1;
+        if (!g_settings_name.empty() && name == g_settings_name && g_page.SettingsUsable()) ours = 1;
         seen.push_back({ours, state, box->x0, box->y0, box->x1, box->y1});
     }
     float x = 0, y = 0;
@@ -1381,10 +1403,14 @@ void PlaceSystemButtons(void* ctx, bool ours) {
     if (g_sys_buttons[2] == 0 || g_sys_buttons[3] == 0 || g_sys_buttons[4] == 0) return;
     if (!ours) {
         for (int r = 2; r < kRows; ++r) PlacePaneY(ctx, g_sys_buttons[static_cast<std::size_t>(r)], g_sys_rest_y[static_cast<std::size_t>(r)]);
+        for (const auto& [b, y] : g_sys_others) PlacePaneY(ctx, b, y);
         return;
     }
-    const std::array<std::uint64_t, 4> order{g_sys_buttons[2], g_sys_buttons[3], g_settings_button, g_sys_buttons[4]};
-    const float top = g_sys_rest_y[2], step = g_sys_rest_y[2] - g_sys_rest_y[3];
+    // (another mod's buttons, a seed's Save Warp, stay under Title Screen, where they were made)
+    std::vector<std::uint64_t> order{g_sys_buttons[2], g_sys_buttons[3], g_settings_button, g_sys_buttons[4]};
+    for (const auto& other : g_sys_others) order.push_back(other.first);
+    const float top = g_sys_rest_y[2];
+    const float step = SystemRowStep(top, g_sys_rest_y[2] - g_sys_rest_y[3], static_cast<int>(order.size()));
     for (std::size_t i = 0; i < order.size(); ++i) PlacePaneY(ctx, order[i], top - step * static_cast<float>(i));
 }
 void SystemButtons(void* ctx) {

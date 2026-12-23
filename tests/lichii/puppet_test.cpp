@@ -7,12 +7,14 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstring>
 #include <map>
 #include <optional>
 #include <set>
 #include <string>
+#include <thread>
 #include <tuple>
 #include <vector>
 
@@ -6032,6 +6034,171 @@ TEST_CASE("puppet stray: a scene change lets strays go (the load deletes them)")
     CHECK(d.Slots()[0].strays == 0);
 }
 
+// fix-solo-frame-leaked-totals-0153: what the solo frame after a session goes by (CoopNativePlayerGame::SoloFrame): a
+// leaked real Player keeps a still pad while it is in the game, and nothing is left of it once it is gone.
+namespace {
+std::vector<std::uint64_t> StillPlayers(const Director& d) {
+    std::vector<std::uint64_t> out;
+    for (const auto& s : d.Slots()) out.insert(out.end(), s.stray_players.begin(), s.stray_players.end());
+    return out;
+}
+// Player 1's real Player, taken but never run, then left: a stray the game keeps through every delete call.
+std::uint64_t LeakStray(Director& d, Game& g, std::uint64_t t) {
+    d.SetInput(Wants({At(1, 0, 0, 0, CoopNativePlayer::RemoteActorFor(false))}));
+    const auto calls = Frame(d, g, t);
+    const Call* create = Find(calls, addr::kCreate);
+    REQUIRE(create != nullptr);
+    g.Spawn(create->x[3], 3);
+    Frame(d, g, t + 10);
+    Frame(d, g, t += Director::kMadeWaitMs + 20);
+    REQUIRE(StillPlayers(d) == std::vector<std::uint64_t>{kActor});
+    d.SetInput(Wants({}));
+    for (int i = 0; i < 40 * 4; ++i) Frame(d, g, t += Director::kStrayDeleteMs / 4);
+    REQUIRE(d.Slots()[0].strays == 0);  // given up
+    return t;
+}
+}  // namespace
+
+// fix-director-slots-cross-thread-0153: the present thread's copy of the slots.
+TEST_CASE("slots seen: the slots as of the start of the last frame") {
+    NativeReset reset;
+    Game g;
+    Director d;
+    CHECK(d.SlotsSeen().empty());
+    d.SetInput(Wants({}));
+    Frame(d, g, 0);
+    CHECK(d.SlotsSeen().empty());  // nobody: nothing kept
+    std::uint64_t t = LeakStray(d, g, 100);
+    Frame(d, g, t += 33);
+    const auto live = d.Slots();
+    const auto seen = d.SlotsSeen();
+    REQUIRE(seen.size() == live.size());
+    CHECK(seen[0].number == live[0].number);
+    CHECK(seen[0].phase == live[0].phase);
+    CHECK(seen[0].actor == live[0].actor);
+    CHECK(seen[0].actor_name == live[0].actor_name);
+    CHECK(seen[0].stray_players == std::vector<std::uint64_t>{kActor});  // still in the game: a still pad
+    d.SetScene("HyruleField");  // a load ends it: the copy says so in the same frame
+    Frame(d, g, t += 33);
+    CHECK(d.SlotsSeen()[0].stray_players.empty());
+}
+
+TEST_CASE("slots seen: a real Player asked for after the copy was made is said by LatePlayerLeft until it is listed") {
+    NativeReset reset;
+    Game g;
+    Director d;
+    // What SoloFrame goes by: with neither, it would end with this copy still to land (reading our pad).
+    const auto creating = [&d] {
+        const auto slots = d.SlotsSeen();
+        return std::any_of(slots.begin(), slots.end(), [](const auto& s) { return s.phase == Phase::creating; });
+    };
+    d.SetInput(Wants({At(1, 0, 0, 0, CoopNativePlayer::RemoteActorFor(false))}));
+    REQUIRE(Find(Frame(d, g, 0), addr::kCreate) != nullptr);
+    CHECK_FALSE(creating());
+    CHECK(d.LatePlayerLeft());
+    d.SetInput(Wants({}));  // they left at once
+    Frame(d, g, 33);
+    CHECK(creating());
+    CHECK_FALSE(d.LatePlayerLeft());
+}
+
+TEST_CASE("slots seen: read from another thread while the slots change") {
+    NativeReset reset;
+    Game g;
+    Director d;
+    const std::string plain = At(1, 0, 0, 0).actor;
+    const std::string native = CoopNativePlayer::RemoteActorFor(false);
+    std::atomic<bool> stop{false};
+    std::atomic<int> reads{0}, wrong{0};
+    std::thread present([&] {
+        while (!stop.load()) {
+            for (const auto& s : d.SlotsSeen()) {
+                if (s.number < 1 || s.number > 8) ++wrong;
+                if (!s.actor_name.empty() && s.actor_name != plain && s.actor_name != native) ++wrong;
+            }
+            ++reads;
+        }
+    });
+    std::uint64_t t = 0;
+    for (int i = 0; i < 400 || reads.load() < 50; ++i) {
+        std::vector<Target> targets;
+        for (int n = 1; n <= 1 + i / 40 % 8; ++n) {
+            targets.push_back(At(static_cast<std::uint8_t>(n), 0, 0, 0, i / 20 % 2 == 0 ? plain : native));
+        }
+        d.SetInput(Wants(std::move(targets)));
+        Frame(d, g, t += 500);
+    }
+    stop.store(true);
+    present.join();
+    CHECK(wrong.load() == 0);
+    CHECK(d.SlotsSeen().size() == 8);
+}
+
+TEST_CASE("leaked copy: a real Player given up on stays still until the game lets it go, each time") {
+    NativeReset reset;
+    Game g;
+    Director d;
+    const std::uint64_t before = CoopBodyCount::Read().leaked_strays;
+    std::uint64_t t = LeakStray(d, g, 0);
+    CHECK(StillPlayers(d) == std::vector<std::uint64_t>{kActor});  // still there: followed
+    CHECK(Deletes(Frame(d, g, t += 5000), kActor) == 0);           // and never called on again
+    g.guest.Set(kActor + addr::kActorState, std::uint32_t{7});     // gone, in the same scene
+    Frame(d, g, t += 33);
+    CHECK(StillPlayers(d).empty());
+    CHECK_FALSE(d.LatePlayerLeft());
+    CHECK(CoopBodyCount::Read().leaked_strays == before + 1);      // the total stays
+    // A second leak later: followed again, until a load (solo: only the scene is told, SetScene).
+    t = LeakStray(d, g, t + 100'000);
+    CHECK(StillPlayers(d) == std::vector<std::uint64_t>{kActor});
+    CHECK(CoopBodyCount::Read().leaked_strays == before + 2);
+    d.SetScene("");  // no scene read is no load
+    Frame(d, g, t += 33);
+    CHECK(StillPlayers(d) == std::vector<std::uint64_t>{kActor});
+    d.SetScene("HyruleField");
+    Frame(d, g, t += 33);
+    CHECK(StillPlayers(d).empty());
+}
+
+TEST_CASE("leaked copy: a late create no longer watched counts until the scene changes, with no session too") {
+    NativeReset reset;
+    Game g;
+    Director d;
+    const std::uint64_t before = CoopBodyCount::Read().leaked_late;
+    d.SetInput(Wants({At(1, 0, 0, 0, CoopNativePlayer::RemoteActorFor(false))}));
+    std::set<std::uint64_t> handles;
+    std::uint64_t t = 0;
+    for (int i = 0; i < 4000 && CoopBodyCount::Read().leaked_late == before; ++i) {
+        for (const auto& c : Frame(d, g, t += 500)) {
+            if (c.function == kBase + addr::kCreate) handles.insert(c.x[3]);
+        }
+    }
+    REQUIRE(CoopBodyCount::Read().leaked_late == before + 1);
+    CHECK(d.LatePlayerLeft());
+    d.SetInput(Wants({}));  // left; every request still watched fails: only the unwatched one is left
+    for (const std::uint64_t h : handles) g.Request(h);
+    g.guest.Set(kRequest, std::uint32_t{5});
+    for (int i = 0; i < 40; ++i) Frame(d, g, t += 500);
+    CHECK(d.LatePlayerLeft());
+    d.SetScene("");  // a load on its way: not known yet
+    Frame(d, g, t += 33);
+    CHECK(d.LatePlayerLeft());
+    d.SetScene("HyruleField");
+    Frame(d, g, t += 33);
+    CHECK_FALSE(d.LatePlayerLeft());
+    CHECK(CoopBodyCount::Read().leaked_late == before + 1);
+}
+
+TEST_CASE("leaked copy: a plain puppet never reads a pad, so its leak keeps nothing") {
+    Game g;
+    Director d;
+    d.SetInput(Wants({At(1, 0, 0, 0)}));
+    const std::uint64_t before = CoopBodyCount::Read().leaked_late;
+    std::uint64_t t = 0;
+    for (int i = 0; i < 4000 && CoopBodyCount::Read().leaked_late == before; ++i) Frame(d, g, t += 500);
+    REQUIRE(CoopBodyCount::Read().leaked_late == before + 1);
+    CHECK_FALSE(d.LatePlayerLeft());
+}
+
 TEST_CASE("puppet stray: a stray the game keeps is let go after the most delete calls") {
     Game g;
     std::vector<std::string> log;
@@ -10625,4 +10792,47 @@ TEST_CASE("fight keep T1: an action in a boss fight keeps their real Player at t
         remotes[0].anim = CoopPuppet::Anim{"Move"};
         plan(now += 20);
     }
+}
+
+// design-sync-smoothness-0152 P5: presence's slide moves the bodies we pose, never their real Player.
+TEST_CASE("puppet slide: a posed copy is drawn off its place by it, held it is not (sync-smoothness P5)") {
+    Game g;
+    Director d;
+    MakeLive(d, g);
+    std::uint64_t now = 20;
+    Target t = At(1, 4, 5, 6);
+    d.SetInput(Wants({t}));
+    Frame(d, g, now);
+    CheckPosition(g.guest, kActor + addr::kActorPosition, 4, 5, 6);
+    // After a hole: their place 0.5 m on, the slide takes it back to where the copy was drawn; then it dies away.
+    t = At(1, 4.5f, 5, 6);
+    t.slide = {-0.5f, 0, 0};
+    d.SetInput(Wants({t}));
+    Frame(d, g, now += 33);
+    CheckPosition(g.guest, kActor + addr::kActorPosition, 4, 5, 6);
+    t.slide = {-0.25f, 0, 0};
+    d.SetInput(Wants({t}));
+    Frame(d, g, now += 33);
+    CheckPosition(g.guest, kActor + addr::kActorPosition, 4.25f, 5, 6);
+    t.show = CoopPuppet::Show::hold;  // their cutscene: where the samples say
+    d.SetInput(Wants({t}));
+    Frame(d, g, now += 33);
+    CheckPosition(g.guest, kActor + addr::kActorPosition, 4.5f, 5, 6);
+}
+
+TEST_CASE("native player: the keep never gets the slide, only the true place (sync-smoothness P5)") {
+    NativeReset reset;
+    g_native_fails.clear();
+    CoopPuppet::SetNativeAllowed(0xffffu);
+    CoopPuppet::SetNativeFail(&RecordNativeFail);
+    Game g;
+    Director d;
+    MakeNativeLive(d, g, At(1, 0, 0, 0, "Player_Child"), kBase + addr::kActorVtable, true);
+    Target t = At(1, 0, 0, 0, "Player_Child");
+    t.velocity = CoopPuppet::Vec3{0, 0, 0};
+    t.slide = {-2.5f, 0, 0};
+    t.slide_velocity = {20.0f, 0, 0};
+    d.SetInput(Wants({t}));
+    for (std::uint64_t now = 240; now < 400; now += 33) CHECK(Frame(d, g, now).empty());  // on its place: not moved
+    CheckPosition(g.guest, kActor + addr::kActorPosition, 0, 0, 0);
 }

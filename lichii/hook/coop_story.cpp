@@ -101,6 +101,25 @@ namespace {
 //   Lake Hylia (Logic/HyruleField_LakeHylia_Common_Prefab_6a9d): the gate to the
 //   Water Temple opens from its played flag and the crystal stays lit by it.
 //   Its other half, WaterTemple_EmitGatePillar, was shared already.
+//   The event of the meeting with Zelda itself (design-census-families-rest
+//   phase 11), HavePlayedEvent.HyruleCastle_Goto_HyruleCastle_MeetZelda: its
+//   scenes Dm_HrlCastle_0030 to _0060 are shared and the quest catches up, so a
+//   player who was not there never plays the event, and every bed asks for its
+//   flag AND Market_Adult_GetLightPrelude before it gives the dream world
+//   (Logic/Common_LinkBedSet_dd50, Land_Kokiri_House_A_Prefab_9406, flow
+//   LinkSleepInBed): it never came for that player. Nothing else in the romfs
+//   reads it, so it takes no scene and no gift from anyone.
+//   One event inside a dungeon: the meeting with Ruto in Jabu-Jabu,
+//   HavePlayedEvent.Get_StoneOfWater_MeetRuto. Its three trigger areas and an
+//   air wall at the hole go away on this flag alone, read live
+//   (Logic/InsideJabuJabuBelly_Level_Room_02_Prefab_d81f nodes 2 to 5 and 11).
+//   The event waits for Ruto's own AI (coop_story_requests.inc, class npc), so
+//   a second player who walked in there while Ruto was the first player's copy
+//   could hang in it. All it sets is shared (the hole, the light, the quest
+//   step) or given by the effects (Meet_Ruto_First, Room 02's map step). Here
+//   and not in coop_dungeon.cpp: a played flag there is held until our Link
+//   leaves the dungeon (CoopDungeon::HeldIn), and its event is told to the
+//   others to play (EventOf), which is the hang again.
 // talk: a talk Alex's play-test asked to be shared (2026-11-12): the Kokiri
 //   Shop keeper's first talk and her Deku Shield talk. Other talks stay each
 //   player's own.
@@ -209,6 +228,7 @@ constexpr std::array kFlags = std::to_array<Flag>({
     {0x62e6144cu, Kind::scene, "HavePlayedEvent.GoTo_DeathMountainCrater_FromGoronCity"},
     {0x6359aec6u, Kind::scene, "HavePlayedEvent.Dm_ZoraRiver_0000"},
     {0x64a8681cu, Kind::scene, "HavePlayedEvent.Goto_LakeHylia"},
+    {0x64d3877fu, Kind::scene, "HavePlayedEvent.Get_StoneOfWater_MeetRuto"},  // its trigger areas and wall go by it, live
     {0x65135953u, Kind::world, "HountedWasteland_TreasureBoxAppear"},
     {0x6768c297u, Kind::world, "GatheringTokenGold_Father_BacktoHuman"},
     {0x67f2941fu, Kind::scene, "HavePlayedEvent.Dm_Kakariko_0010"},
@@ -345,6 +365,7 @@ constexpr std::array kFlags = std::to_array<Flag>({
     {0xe2e01efdu, Kind::scene, "HavePlayedEvent.Dm_LostWood_0000_GoronCity"},
     {0xe36744cfu, Kind::scene, "HavePlayedEvent.Dm_FairyFountain_Wisdom"},
     {0xe389ac83u, Kind::owl, "HaveTalked_Special.Npc_Kaepora_DeathMountainTrail_Talk_Event46"},
+    {0xe4938d0eu, Kind::scene, "HavePlayedEvent.HyruleCastle_Goto_HyruleCastle_MeetZelda"},  // the beds' dream world, above
     {0xe54e7505u, Kind::scene, "HavePlayedEvent.Dm_DeathMtTrail_0030"},
     {0xe563c15bu, Kind::scene, "HavePlayedEvent.Dm_LostWood_0040"},
     {0xe5dc5674u, Kind::world, "KokiriForest_Npc_Kokiri_007_Child_Blocker_00"},
@@ -556,6 +577,19 @@ std::span<const OneWay> OneWays() {
 
 std::span<const Mend, kMends> Mends() {
     return kMendList;
+}
+
+bool ZeldaMetMend(std::optional<bool> last_scene, std::optional<bool> met) {
+    return last_scene == true && met == false;
+}
+
+bool RutoMetMend(std::optional<bool> hole_open, std::optional<std::uint32_t> step, std::optional<bool> met) {
+    // Get_StoneOfWater from the step the meeting sets: Step10, 11, 12, 13, 13_01, 14, Complete.
+    constexpr std::array<std::uint32_t, 7> kFromMeeting{0x0be69809u, 0x02428c32u, 0xc25a29d8u,
+                                                        0x2f0ed242u, 0xa6447454u, 0x84be6ff1u,
+                                                        0x4c0a63f4u};
+    return hole_open == true && met == false && step &&
+           std::find(kFromMeeting.begin(), kFromMeeting.end(), *step) != kFromMeeting.end();
 }
 
 namespace {

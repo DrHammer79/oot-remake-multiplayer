@@ -647,6 +647,11 @@ class PlayerServer(unittest.TestCase):
             self.assertEqual(self.games["p1"].via, "map_event")
         self.assertEqual(self.call("p1", "flag", name="F2", value=True)["was"], 0)
         self.assertIs(self.games["p1"].flags["F2"], True)
+        self.games["p1"].flags["F2"] = 0
+        with self.assertRaisesRegex(ValueError, "flag_read"):           # no value: once wrote 1, a "read" that solved a puzzle
+            self.call("p1", "flag", name="F2")
+        self.assertEqual(self.games["p1"].flags["F2"], 0)
+        self.call("p1", "flag", name="F2", value=True)
         self.assertEqual(self.call("p1", "flag_read", name="F2")["value"], True)
         self.assertEqual(self.call("p1", "flag_read", name="Nope")["kind"], "unknown")
         self.call("p1", "give", item="bombs")
@@ -1389,6 +1394,12 @@ class StrikeAndHelpers(unittest.TestCase):
         self.assertEqual(r["result"], "refused: actor 7 (Enemy_Far) is here, but co-op does not share it, so a test "
                                       "strike cannot reach it")
         self.assertNotIn("gone", r["result"])
+
+    def test_a_hit_on_a_boss_out_of_reach_is_refused_and_says_what_to_wait_for(self):
+        self.game.strike_word = "out of reach: he rides inside a painting ('Run'): wait for 'Appear'"
+        r = self.tool.call("hit", {"actor": "Enemy_Far", "id": 7, "amount": 2, "real": True})
+        self.assertEqual(r["result"], "refused: actor 7 (Enemy_Far) is out of reach: he rides inside a painting "
+                                      "('Run'): wait for 'Appear'")
 
     def test_a_full_queue_and_an_old_module_are_told_apart(self):
         self.game.queue_full = True

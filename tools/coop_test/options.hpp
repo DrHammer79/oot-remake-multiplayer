@@ -14,6 +14,8 @@ struct Options {
   int clients = 2;
   // How long the clients send, in seconds. 0: until Ctrl+C.
   std::uint32_t seconds = 10;
+  // --stop-file PATH: the clients also end once this file is there (a test that waits on another program).
+  std::string stop_file;
   // Run only the server.
   bool server_only = false;
   // Run only clients, pointed at this server (host:port).
@@ -34,6 +36,9 @@ struct Options {
   // parts, as a game does; a server that keeps a ban then knows a client on its own PC as the host's game (a listen
   // host keeping a ban lets only that one in first). Off: no PLAYER_ID, an older game to the server.
   bool player_id = false;
+  // --profile NAME (or all), design-sync-smoothness-0152 P0: run the clients over each named test line
+  // (server/test_link.hpp kLinkProfiles) in turn and print one table row a profile.
+  std::vector<std::string> profiles;
   bool help = false;
 };
 

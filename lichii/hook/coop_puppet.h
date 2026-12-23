@@ -39,6 +39,7 @@
 #include "coop_lift_player.h"
 #include "coop_form_grab.h"  // design-form-grab step 2b: CopyRideGate
 #include "coop_magic_record.h"  // owner5c U1: every real Player's magic record mirrors into PlayerStatus.MP
+#include "coop_platform_carry.h"
 #include "coop_puppet_body.h"
 #include "coop_snap.h"
 #include "coop_link_sound.h"
@@ -447,7 +448,8 @@ constexpr bool GearIsUnsafe(std::string_view name) {
 constexpr bool CopyRefused(std::string_view worn, std::string_view made) {
     const bool copy = worn.find("_Look") != std::string_view::npos ||
                       worn.find("_Blade") != std::string_view::npos ||
-                      worn.find("_Skin_") != std::string_view::npos;  // (an installed model's gear copy, phase 3)
+                      worn.find("_Skin_") != std::string_view::npos ||  // (an installed model's gear copy, phase 3)
+                      CoopSkins::IsGameGear(worn);  // (the game's own piece kept beside the model we wear)
     return copy && !made.empty() && made != worn;
 }
 // The equipment slot each of them lands in (seen in the game: the sword in
@@ -900,6 +902,11 @@ struct Target {
     // jitter-b (coop_follow.h): how fast `position` moves, metres a second, as of
     // Input::made_ms. Unset (local players, the debug puppet): drawn where `position` is.
     std::optional<Vec3> velocity;
+    // design-sync-smoothness-0152 P5 (presence's Pose::slide): what a body WE pose (a puppet, a donor) is drawn off
+    // `position` after a hole in their samples, gone in ~250 ms. Never for their real Player (NativeKeep): it walks to
+    // `position` by itself. Read through SlidPlace / SlidVelocity.
+    Vec3 slide{};
+    Vec3 slide_velocity{};
     Mat3 rotation{1, 0, 0, 0, 1, 0, 0, 0, 1};
     // jitter-3: the same rotation as a quaternion, as of Input::made_ms (remote players only):
     // followed to each game frame (coop_follow.h Turner). Unset: `rotation` as it is.
@@ -968,6 +975,16 @@ struct Target {
 // THE rule for "is this target drawn" (design-form-damage D3 step 1 removed design-forms-pvp-hit P1's unseen hurt
 // body: a formed player's every body is hidden, their Foe is their hit body).
 inline bool TargetDrawn(const Target& t) { return t.show != Show::hide; }
+// P5: where a posed body is drawn and how fast that place moves. Held (their cutscene): where the samples say.
+inline Vec3 SlidPlace(const Target& t) {
+    if (t.show == Show::hold) return t.position;
+    return {t.position[0] + t.slide[0], t.position[1] + t.slide[1], t.position[2] + t.slide[2]};
+}
+inline std::optional<Vec3> SlidVelocity(const Target& t) {
+    if (!t.velocity || t.show == Show::hold) return t.velocity;
+    const Vec3& v = *t.velocity;
+    return Vec3{v[0] + t.slide_velocity[0], v[1] + t.slide_velocity[1], v[2] + t.slide_velocity[2]};
+}
 
 // design-native-copies-default-0144 P3: equipment in hand on another player's real Player. The Director runs Hold
 // (the game's change state) and the lit flame on the real Player as on a puppet; a piece counts as in hand there only
@@ -1180,6 +1197,17 @@ public:
         bool horse_seated = false;
     };
     std::vector<SlotView> Slots() const;  // the calc thread, or tests
+    // fix-director-slots-cross-thread-0153: any thread: Slots() as they were at the start of the calc thread's last
+    // frame (KeepSlotsSeen). The present thread's readers use this one: slots_ changes under them.
+    std::vector<SlotView> SlotsSeen() const;
+    // fix-solo-frame-leaked-totals-0153: whether a real Player asked for in this scene may still land with no slot
+    // listing it: a timed-out create still watched, or one no longer watched (a load ends them all), or one asked
+    // for since SlotsSeen's copy was made (the next frame's copy lists it as creating). Any thread (the
+    // present thread asks it; the calc thread works it out each frame, LatePlayerNow).
+    bool LatePlayerLeft() const { return late_player_left_.load(); }
+    // The same: our scene with no session and no extra local players, when nothing calls SetInput any more ("" none
+    // read): the last session's clean-up still sees the loads.
+    void SetScene(std::string scene);
     // Every live puppet, for co-op's own Customize colours (coop_char_colours.h): its actor, its block's dress
     // cells, its player's options (Target::custom, 0 for Link) and whether it is a character's puppet that the
     // mod's own routine dresses (Dress, verified at its place). The calc thread.
@@ -1947,6 +1975,9 @@ private:
         std::uint8_t body_settle = 0;       // shown again after a park: setter calls still owed (kBodySettleFrames)
         std::uint32_t body_queued = 0;      // frames in a row the game still had a teleport queued at our setter call
         bool lift_carried = false;          // N5: last frame's place was carried by one of our lifts
+        // fix-owner-dodongo-entry-pillar-0152: how the body is kept out of our motor lift, as last said, and when
+        CoopPlatformCarry::Out lift_kept_out = CoopPlatformCarry::Out::no;
+        std::uint64_t lift_kept_out_ms = 0;
         float body_moved_max = 0.0f;        // the furthest the game had the body from our last place
         std::optional<Vec3> body_last;      // the place last written
         std::optional<Vec3> body_parked;    // where the body was last parked (hidden); unset: shown
@@ -1987,8 +2018,12 @@ private:
             std::string name;          // the actor made, read back when the game has it
             std::uint64_t next_ms = 0; // the next delete call
             int deletes = 0;
+            std::string scene{};       // given_up only: where it was given up ("" not known)
         };
         std::vector<Stray> strays;
+        // fix-solo-frame-leaked-totals-0153: strays given up on (kStrayMaxDeletes) that are real Players: no more delete
+        // calls, but listed (SlotView::stray_players, a still pad) until the game has let them go.
+        std::vector<Stray> given_up;
         // A create that timed out before the game gave its actor (stall 352b): its handle slot still holds the request
         // and the game may still make it. Watched until it is gone: taken when ready, then this slot's copy again when
         // it is still the one wanted here (adopted), else a stray (deleted); dropped or failed: forgotten. Its handle
@@ -2072,6 +2107,10 @@ private:
     // Strays gone, reused or given up are dropped; the next delete call for one, if due.
     std::string StrayCheck(const Slot::Stray& s, Guest& guest) const;
     void KeepStrays(Slot& slot, Guest& guest);
+    void KeepSlotsSeen();  // SlotsSeen's copy made again, once a frame (the calc thread)
+    bool LatePlayerNow() const;  // LatePlayerLeft from the slots and late_lost_ (the calc thread)
+    void WatchLate(Slot& slot, std::uint64_t now_ms);  // the slot's create timed out: watched as Slot::Late
+    void LateUnwatched(const Slot::Late& late);  // counted (row 953), and a real Player's scene kept (late_lost_)
     std::optional<Call> DeleteStray(Slot& slot, Guest& guest, std::uint64_t now_ms);
 
     void NewFrame(Guest& guest, std::uint64_t now_ms);
@@ -2368,6 +2407,9 @@ private:
     mutable std::mutex input_mutex_;
     Input next_input_;  // guarded
 
+    mutable std::mutex seen_slots_mutex_;  // held for the copy or the swap only, never across a game call
+    std::vector<SlotView> seen_slots_{};   // guarded: SlotsSeen()
+
     // The calc thread only.
     Input input_;
     CoopFollow::Cadence cadence_;  // jitter-2: the game frames' time made even (coop_follow.h)
@@ -2382,6 +2424,8 @@ private:
     std::uint64_t our_user_named_ = 0;    // debug: our Link's sound user last logged (row 319)
     Pending pending_ = Pending::none;
     std::uint8_t pending_slot_ = 0;
+    std::atomic<bool> late_player_left_{false};  // LatePlayerLeft()
+    std::vector<std::string> late_lost_{};  // the scenes with a real Player's create no longer watched (LatePlayerLeft)
     std::uint64_t stray_actor_ = 0;  // the stray a Pending::stray call deletes
     std::uint64_t stray_frame_ = ~std::uint64_t{0};  // the frame of the last stray delete
     int calls_ = 0;  // this frame
@@ -2500,6 +2544,8 @@ struct Remote {
     std::optional<std::string> scene;
     Vec3 position{};
     std::optional<Vec3> velocity;  // presence's, metres a second
+    Vec3 slide{};                  // as Target::slide
+    Vec3 slide_velocity{};
     std::optional<Quat> rotation;
     float fade = 1.0f;
     std::uint8_t status = 0;  // PLAYER_STATUS flags
@@ -2644,6 +2690,9 @@ struct PlannerSettings {
     // models are shown at once (N2, LICHII_COOP_SKINS_MAX).
     std::vector<std::string> native_skins;
     std::size_t skins_cap = CoopSkins::kShownCap;
+    // design-model-folder-weapons-0152 phase 3: the pieces the model WE wear changed for this whole game, each with the
+    // game's own under a kept name (PackSkin::game_gear). Also with Show others' custom models off. Empty: none worn.
+    std::vector<std::pair<std::string, std::string>> game_gear{};
 };
 
 // Character Select (github.com/snaildev99/OoT-Character-Select): a player there
@@ -2867,6 +2916,8 @@ private:
     std::vector<std::string> failed_tunics_;
     std::vector<std::string> failed_lifts_;
     std::vector<std::string> dropped_here_;  // SetDroppedHere
+    CoopSkins::CopySlots sword_slots_;   // design-model-folder-weapons-0152: who holds which copy of a model's swords
+    std::uint32_t sword_told_ = 0;       // bit n: P<n> said to wear the game's sword (no copy left)
     bool standin_ok_ = true;
     bool carry_off_ = false;
     std::uint8_t standin_ages_ = 0;
