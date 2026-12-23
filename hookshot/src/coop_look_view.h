@@ -262,6 +262,7 @@ private:
     std::optional<Direction> want_;
     std::optional<Direction> seen_;    // the last view, since the last command
     Angles last_{};                    // the last command
+    Direction aimed_{};                // the direction the last command of the drive was for
     int step_ = 0, waited_ = 0, off_ = 0;
     Angles probe_cmd_[kProbeSteps]{};
     Direction probe_seen_[kProbeSteps]{};
@@ -279,7 +280,7 @@ private:
     int lost_calls_ = 0;   // camera calls since it was given up on
     int tries_ = 0;        // tries again after a camera that did not follow, this opening
     bool lost_no_view_ = false;   // given up for want of a view: tried again when one is seen
-    std::string lost_said_;       // the last reason said this opening (each reason once)
+    std::string lost_said_;       // the last reason said this opening (each reason once; the gate line repeats it)
 };
 
 // What the page shows, for the log (0.11.1: adult Link got the flat picture

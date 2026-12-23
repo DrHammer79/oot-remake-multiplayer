@@ -1392,12 +1392,21 @@ std::vector<Menu::Line> Menu::Lines() const {
             const bool off = host;
             // (the last join's answer, a refusal, as a line of the page; gone with the next press)
             if (!note_.empty() && note_[0].rfind("Turned away", 0) == 0) out.push_back({Note(note_[0]), Act::kNone, {}});
+            if (session_.saving) {
+                out.push_back({Action("Cancel join", ""), Act::kLeave, "Stays in your game: nothing is joined."});
+            } else if (session_.unsaved) {
+                out.push_back({Action("Join without saving", "Join", off), Act::kJoinUnsaved,
+                               "Joins now. What you did since your last save is lost."});
+            }
             out.push_back({Action("Paste code and join", "Paste", off), Act::kPasteJoin,
-                           "Pastes the invite code or address your friend sent you and joins their game."});
+                           session_.save_first ? kPasteSavesHelp
+                                               : "Pastes the invite code or address your friend sent you and joins their game."});
             if (!rejoin_code_.empty()) {
                 out.push_back({NamedAction("Join ", rejoin_host_, " again", "Join", off), Act::kRejoin,
-                               "Joins the last game you were in, with the same code. It works while your friend is still "
-                               "hosting that game."});
+                               session_.save_first && !session_.rejoin_keeps
+                                   ? kRejoinSavesHelp
+                                   : "Joins the last game you were in, with the same code. It works while your friend is still "
+                                     "hosting that game."});
             }
             // (a list's count once it was heard: the kind listed last; the other says nothing until it is opened)
             const auto count = [this](bool online) {
@@ -1626,6 +1635,11 @@ std::vector<Menu::Line> Menu::Lines() const {
         }
         {   // (Navi) New Game+ (coop_ngplus.h)
             const std::string hearts = std::to_string(ngplus_hearts_ / 4) + (ngplus_hearts_ % 4 ? "+" : "");
+            // whose level counts in the game we are in (coop_ngplus.h Where)
+            const bool joined = session_.state == Session::State::kJoined && !session_.host_now;
+            const std::string counts = !joined            ? "In a game you host your level counts for everyone."
+                                       : session_.no_host ? "This server has no host: your level does not count here."
+                                                          : "Here the host's level counts, not yours.";
             out.push_back({Choice("New Game+", ngplus_unlocked_ == 0 ? std::string("Locked: beat Ganon")
                                                : ngplus_level_ == 0  ? std::string("Off")
                                                                      : "NG+ " + std::to_string(ngplus_level_)),
@@ -1635,7 +1649,7 @@ std::vector<Menu::Line> Menu::Lines() const {
                                : "Start a new file with this on: you keep your " + hearts +
                                      " hearts, and enemies and bosses get 50% more life and 25% more damage for each "
                                      "level (up to NG+ " + std::to_string(ngplus_unlocked_) +
-                                     " now). In a game you host your level counts for everyone. Off: the game as it is."});
+                                     " now). " + counts + " Off: the game as it is."});
         }
         out.push_back({Choice("Saves", mp_saves_ ? "Multiplayer" : "Solo"), Act::kSaveSet,   // (Navi)
                        "Solo: your own saves. Multiplayer: a separate set of saves for playing together (made from "
@@ -2354,7 +2368,11 @@ void Menu::SetSession(Session session) {
         return;
     }
     const auto before = Lines();
-    const Act act = selected_ < before.size() ? before[selected_].act : Act::kNone;
+    Act act = selected_ < before.size() ? before[selected_].act : Act::kNone;
+    // (Cancel join goes with its wait, and Join without saving may come in its place: an A meant for the one never
+    // presses the other)
+    if (act == Act::kLeave && session_.saving && !session.saving && session.unsaved) act = Act::kPasteJoin;
+    const auto game = GameChosen();   // (the game rows share one Act)
     session_ = std::move(session);
     const auto after = Lines();
     if (typing_ &&
@@ -2376,6 +2394,7 @@ void Menu::SetSession(Session session) {
         selected_ = 0;
     }
     Clamp();
+    KeepGame(game);
     const bool in_game_page = page_ == Page::kYourGame || page_ == Page::kInvite || page_ == Page::kConnection ||
                               (page_ == Page::kQuestion && question_act_ != Act::kLocalStart &&
                                question_act_ != Act::kSteam) ||
@@ -2406,6 +2425,7 @@ void Menu::SetNote(std::vector<std::string> lines) {
     // never a note)
     const auto before = Lines();
     const Act act = selected_ < before.size() ? before[selected_].act : Act::kNone;
+    const auto game = GameChosen();
     note_ = std::move(lines);
     if (act != Act::kNone) {
         const auto after = Lines();
@@ -2417,6 +2437,7 @@ void Menu::SetNote(std::vector<std::string> lines) {
         }
     }
     Clamp();
+    KeepGame(game);
 }
 
 // Seed gate (docs/seed-gate.md): the offer's rows. Its words are the module's own (names, seed words): shown as they are.
@@ -2469,12 +2490,14 @@ void Menu::SetRejoin(std::string host, std::string code) {
     // A row that comes now is chosen (one press joins again); else the row chosen stays.
     const bool came = title_ && rejoin_code_.empty() && !Trim(code).empty() && !typing_;   // (P2: the pause Join keeps its cursor)
     const Act act = came ? Act::kRejoin : selected_ < before.size() ? before[selected_].act : Act::kNone;
+    const auto game = came ? std::nullopt : GameChosen();
     rejoin_host_ = Trim(host).empty() ? std::string("your friend") : std::string(Trim(host));
     rejoin_code_ = std::string(Trim(code));
     const auto after = Lines();
     const auto same = std::find_if(after.begin(), after.end(), [act](const Line& l) { return l.act == act; });
     selected_ = same != after.end() ? static_cast<std::size_t>(same - after.begin()) : 0;
     Clamp();
+    KeepGame(game);
 }
 
 void Menu::SetVoiceStatus(std::string words, std::string note) {
@@ -3114,6 +3137,10 @@ void Menu::Decide(Act act) {
         request_ = Request{Request::Kind::kCopyVpn, {}};
         break;
     case Act::kLeave:
+        if (session_.saving) {   // (Cancel join: nothing has started, nothing to ask)
+            request_ = Request{Request::Kind::kLeave, {}};
+            break;
+        }
         Ask(Act::kLeave);   // (a question page, No first: design-menu-ux 3.1; no "press again" timer)
         break;
     case Act::kYes: {
@@ -3283,6 +3310,9 @@ void Menu::Decide(Act act) {
         typing_act_ = Act::kHostPort;
         typing_fresh_ = true;
         break;
+    case Act::kJoinUnsaved:
+        request_ = Request{Request::Kind::kJoinUnsaved, {}};
+        break;
     case Act::kJoinNow:
         request_ = Request{Request::Kind::kJoin, join_};
         break;
@@ -3351,15 +3381,9 @@ void Menu::Decide(Act act) {
         typing_fresh_ = false;
         break;
     case Act::kFindGame: {
-        // (which game: the game rows before the selected one, in the order Lines put them)
-        const auto lines = Lines();
-        std::size_t k = 0;
-        for (std::size_t i = 0; i < selected_ && i < lines.size(); ++i) k += lines[i].act == Act::kFindGame ? 1 : 0;
-        const bool title_list = title_;
-        const std::vector<Found> games = title_list ? TitleFound() : FoundShown();
-        if (!title_list) k += static_cast<std::size_t>(FindPage(games.size()) * FindPerPage());   // (the page's first)
-        if (k >= games.size()) break;
-        const Found& g = games[k];
+        const auto chosen = GameChosen();
+        if (!chosen) break;
+        const Found& g = *chosen;
         if (g.steam && g.is_public && CoopTitleMenu::RoomNameOk(g.steam_room)) {
             // A friend's public game (design-lobby-sections-0144): its Steam code with its room's public password,
             // joined at once as a public game on the list is. Nothing of the password is shown or kept.
@@ -4536,9 +4560,66 @@ void Menu::SetLook(const CoopLook::Look& look) {
 
 void Menu::SetFound(std::vector<Found> games, std::string state) {
     if (games == found_ && state == found_state_) return;
+    // (the cursor stays on its game, not on its row's number: another game sliding under it would be the one A joins)
+    const auto game = GameChosen();
+    const auto lines = Lines();
+    // (the title's rows under the games, Search and Enter a code: they come and go above them. The first games heard keep
+    // the row's number: the page opened on such a row only because there was no game yet)
+    const Act chosen = page_ == Page::kFind && title_ && !found_.empty() && selected_ < lines.size() ? lines[selected_].act
+                                                                                                   : Act::kNone;
     found_ = std::move(games);
     found_state_ = std::move(state);
-    if (page_ == Page::kFind && !typing_) Clamp();
+    if (page_ != Page::kFind || typing_) return;
+    if (chosen == Act::kFindSearch || chosen == Act::kOpenJoin) {
+        const auto after = Lines();
+        const auto same = std::find_if(after.begin(), after.end(), [chosen](const Line& l) { return l.act == chosen; });
+        if (same != after.end()) selected_ = static_cast<std::size_t>(same - after.begin());
+    }
+    Clamp();
+    KeepGame(game);
+}
+
+std::optional<Menu::Found> Menu::GameChosen() const {
+    if (page_ != Page::kFind) return std::nullopt;
+    const auto lines = Lines();
+    if (selected_ >= lines.size() || lines[selected_].act != Act::kFindGame) return std::nullopt;
+    // (the game rows before the chosen one, in the order Lines put them, after the pages before this one)
+    std::size_t k = 0;
+    for (std::size_t i = 0; i < selected_; ++i) k += lines[i].act == Act::kFindGame ? 1 : 0;
+    const std::vector<Found> games = title_ ? TitleFound() : FoundShown();
+    if (!title_) k += static_cast<std::size_t>(FindPage(games.size()) * FindPerPage());
+    if (k >= games.size()) return std::nullopt;
+    return games[k];
+}
+
+void Menu::KeepGame(const std::optional<Found>& game) {
+    if (!game || page_ != Page::kFind || typing_) return;
+    const std::vector<Found> games = title_ ? TitleFound() : FoundShown();
+    // (what the join uses, never the name or the count shown: they change while it is the same game)
+    auto at = std::find_if(games.begin(), games.end(), [&](const Found& g) {
+        return g.join == game->join && g.port == game->port && g.steam == game->steam && g.online == game->online;
+    });
+    if (at == games.end()) {   // (the title's All: a public room now listed as the Steam friend's who hosts it, or back)
+        const auto room = [](const Found& g) { return g.steam ? g.steam_room : g.online ? g.join : std::string(); };
+        const std::string was = room(*game);
+        if (!was.empty()) {
+            at = std::find_if(games.begin(), games.end(), [&](const Found& g) { return SameModel(room(g), was); });
+        }
+    }
+    if (at == games.end()) return;
+    std::size_t k = static_cast<std::size_t>(at - games.begin());
+    if (!title_) {
+        const std::size_t per = static_cast<std::size_t>(FindPerPage());
+        find_page_ = static_cast<int>(k / per);
+        k %= per;
+    }
+    const auto lines = Lines();
+    for (std::size_t i = 0; i < lines.size(); ++i) {
+        if (lines[i].act == Act::kFindGame && k-- == 0) {
+            selected_ = i;
+            return;
+        }
+    }
 }
 
 int Menu::FindPage(std::size_t games) const {
@@ -4741,8 +4822,11 @@ void Menu::FoundLines(std::vector<Line>& out) const {
         const std::size_t per = static_cast<std::size_t>(FindPerPage()), first = static_cast<std::size_t>(page) * per;
         for (std::size_t i = first; i < games.size() && i < first + per; ++i) {
             const Found& g = games[i];
+            // (the press joins at once, as kFindGame's Decide does: a public game of the relay's list or a Steam friend's)
+            const bool at_once = g.is_public && (g.steam ? CoopTitleMenu::RoomNameOk(g.steam_room) : section_ == Section::kPublic);
             out.push_back({Action(g.name, g.players, !g.joinable), Act::kFindGame,
-                           g.joinable ? "Fills in the Join page with this game: then Join (with its password, if "
+                           g.joinable && at_once && session_.save_first ? kJoinSavesHelp
+                           : g.joinable ? "Fills in the Join page with this game: then Join (with its password, if "
                                         "it asks one)."
                                       : g.why.empty() ? "This game is full, or runs another version of co-op." : g.why});
         }
@@ -4791,7 +4875,9 @@ void Menu::JoinFormLines(std::vector<Line>& out, bool off) const {
                        Act::kJoinPassword,
                        "The host's join password: they see it on their Your game page (Who can join)."});
         out.push_back({Action("Join", "Join", off || Trim(join_).empty()), Act::kJoinNow,
-                       Trim(join_).empty() ? "Type the room name or address first." : "Joins your friend's game."});
+                       Trim(join_).empty() ? "Type the room name or address first."
+                       : session_.save_first ? kJoinSavesHelp
+                                             : "Joins your friend's game."});
         }   // (Port, Password and Join: once a room or address is in)
 }
 

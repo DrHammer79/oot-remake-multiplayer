@@ -43,6 +43,10 @@ inline constexpr const char* kHostEndedHeader = "Session ended";
 inline constexpr const char* kGaveUpSays =
     "The connection was lost and could not be made again. Co-op stopped: choose Join again to retry.";
 inline constexpr const char* kLinkLostHeader = "Connection lost";
+// fix-left-guest-save-words-0153: the last line of every "co-op stopped" note while the game plays on in the co-op
+// folder (CoopSave::PlaysCoopSave), and once in the chat: the title does not offer that folder, the next join empties it.
+inline constexpr const char* kStillInCoopSave =
+    "You are still in your friend's save. For your own saves go to the title screen: what you play here is not kept.";
 
 
 // The game's screens, by their class's vtable (offsets in main, build e0f3ccfaf50065ae; docs/game-ui.md).

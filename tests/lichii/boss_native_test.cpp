@@ -3804,6 +3804,85 @@ TEST_CASE("native boss: row 222, a copy puts the owner's 'Ice' in through a node
     CHECK_FALSE(t.Step(g, true, 0, kMain));
 }
 
+TEST_CASE("native boss: a feint and the plain swing after it are named by the same seq in the owner's and the copy's log") {
+    constexpr std::uint64_t kPlug = 0x5000000;
+    const auto lines = [](Table& t) {
+        std::vector<std::string> out;
+        for (const std::string& n : t.TakeNotes()) {
+            if (const auto at = n.find(": variation "); at != std::string::npos) out.push_back(n.substr(at + 2));
+        }
+        return out;
+    };
+    Table owner;
+    owner.SetOn(true, true);
+    owner.Publish({Boss{kActor, kBsa, Role::owner, "Enemy_IronKnuckle_White", 1}});
+    owner.OnActionVerb(kBsa, GameRequest(112, kNode), true, false);                    // seq 1: no name seen yet
+    owner.OnActionVerb(kBsa, PlugRequest(112, kNode, kPlug), true, false, "Feint");    // seq 2
+    owner.OnActionVerb(kBsa, GameRequest(112, kNode), true, false);                    // seq 3
+    CHECK(lines(owner) == std::vector<std::string>{"variation sent: verb 112 'Feint' (seq 2)",
+                                                   "variation sent: verb 112 plain (seq 3)"});
+
+    Table copy;
+    copy.SetOn(true, true);
+    copy.Publish({Boss{kActor, kBsa, Role::copy, "Enemy_IronKnuckle_White", 1}});
+    FakeGuest g;
+    const std::int32_t brain = 2;
+    g.Write(kBsa + addr::kBsaBrainVerb, &brain, 4);
+    copy.OnActionVerb(kBsa, GameRequest(112, kNode), true, false, std::string{});      // its own AI: the plain swing
+    BossAction a = *ActionFromRequest(GameRequest(112, 0));
+    a.changed = true;
+    copy.Receive(kActor, BossBsa{2, 2, a, {BossChange{2, a}}}, BossVariants{{{2, "Feint"}}});
+    REQUIRE(copy.Step(g, false, 0, kMain));  // the block
+    REQUIRE(copy.Step(g, true, kBlock, kMain));
+    CHECK(CString(g, g.Get<std::uint64_t>(kBlock + addr::kReqPlug)) == "Feint");
+    CHECK_FALSE(copy.Step(g, true, 0, kMain));
+    copy.Receive(kActor, BossBsa{3, 2, a, {BossChange{2, a}, BossChange{3, a}}}, BossVariants{{{2, "Feint"}, {3, ""}}});
+    REQUIRE(copy.Step(g, false, 0, kMain));
+    CHECK_FALSE(copy.Step(g, true, 0, kMain));
+    CHECK(lines(copy) == std::vector<std::string>{"variation put in: verb 112 'Feint' (seq 2)",
+                                                  "variation put in: verb 112 plain (seq 3)"});
+
+    // A joiner's first state is newer than the move (a brain verb came after it): still the owner's "sent" seq.
+    Table late;
+    late.SetOn(true, true);
+    late.Publish({Boss{kActor, kBsa, Role::copy, "Enemy_IronKnuckle_White", 1}});
+    FakeGuest g2;
+    g2.Write(kBsa + addr::kBsaBrainVerb, &brain, 4);
+    late.OnActionVerb(kBsa, GameRequest(112, kNode), true, false, std::string{});
+    late.Receive(kActor, BossBsa{3, 2, a, {BossChange{2, a}, BossChange{3, BossBrain{2, true}}}},
+                 BossVariants{{{2, "Feint"}}});
+    REQUIRE(late.Step(g2, false, 0, kMain));  // the block
+    REQUIRE(late.Step(g2, true, kBlock, kMain));
+    CHECK_FALSE(late.Step(g2, true, 0, kMain));
+    CHECK(lines(late) == std::vector<std::string>{"variation put in: verb 112 'Feint' (seq 2)"});
+}
+
+TEST_CASE("native boss: the variation lines and their cap start again with each session") {
+    constexpr std::uint64_t kPlug = 0x5000000;
+    const auto run = [](Table& t, int asks) {
+        t.SetOn(true, true);
+        t.Publish({Boss{kActor, kBsa, Role::owner, "Enemy_IronKnuckle_White", 1}});
+        int n = 0;
+        const auto count = [&] {
+            for (const std::string& line : t.TakeNotes()) n += line.find(": variation sent") != std::string::npos ? 1 : 0;
+        };
+        for (int i = 0; i < asks; ++i) {
+            t.OnActionVerb(kBsa, PlugRequest(112, kNode, kPlug), true, false, i % 2 == 0 ? "FeintA" : "FeintB");
+            count();
+        }
+        return n;
+    };
+    Table t;
+    CHECK(run(t, 300) == 240);  // the cap
+    t.Reset();
+    CHECK(run(t, 3) == 3);
+    t.Reset();
+    t.SetOn(true, true);
+    t.Publish({Boss{kActor, kBsa, Role::owner, "Enemy_IronKnuckle_White", 1}});
+    t.OnActionVerb(kBsa, GameRequest(112, kNode), true, false);  // plain, no name seen in this session: no line
+    for (const std::string& line : t.TakeNotes()) CHECK(line.find(": variation ") == std::string::npos);
+}
+
 TEST_CASE("native boss: row 222, a named move made ours mid-move starts over with its places (row 178 restart)") {
     // Review-01112-h: put_action has no places for a named ask (bsa leaves them out), so the restart dropped them.
     FakeGuest g;
@@ -6258,14 +6337,14 @@ TEST_CASE("native boss: fix-enemy-move-not-taken: its own AI asks the owner's mo
     Table t;
     t.SetOn(true, true);
     FakeGuest g;
-    PutIn(t, g, 233, addr::kActionSlotBusy);
-    for (int i = 0; i < Table::kBusyAsks; ++i) {  // (row 211's retries, all busy: put_action is 233, not taken)
+    PutIn(t, g, 235, addr::kActionSlotBusy);
+    for (int i = 0; i < Table::kBusyAsks; ++i) {  // (row 211's retries, all busy: put_action is 235, not taken)
         REQUIRE(FramesToAsk(t, g, 2) > 0);
         CHECK_FALSE(t.Step(g, true, addr::kActionSlotBusy, kMain));
     }
     int asks = 0;
     for (std::uint64_t i = 0; i < 10 * Table::kHealSteps; ++i) {
-        CHECK_FALSE(t.OnActionVerb(kBsa, PlainAsk(233, kNode), false, false));  // its repeat: the game runs it
+        CHECK_FALSE(t.OnActionVerb(kBsa, PlainAsk(235, kNode), false, false));  // its repeat: the game runs it
         if (t.Step(g, false, 0, kMain)) {
             ++asks;
             CHECK_FALSE(t.Step(g, true, addr::kActionSlotBusy, kMain));
@@ -6281,14 +6360,14 @@ TEST_CASE("native boss: fix-enemy-move-not-taken: a heal answered busy by its ow
     Table t;
     t.SetOn(true, true);
     FakeGuest g;
-    PutIn(t, g, 233, addr::kActionSlotBusy);
+    PutIn(t, g, 235, addr::kActionSlotBusy);
     for (int i = 0; i < Table::kBusyAsks; ++i) {
         REQUIRE(FramesToAsk(t, g, 2) > 0);
         CHECK_FALSE(t.Step(g, true, addr::kActionSlotBusy, kMain));
     }
     t.TakeNotes();
     REQUIRE(FramesToAsk(t, g, Table::kHealSteps + 5) > 0);  // the heal (its AI asked nothing for 30 frames)
-    CHECK_FALSE(t.OnActionVerb(kBsa, PlainAsk(233, kNode), false, false));  // this frame its AI asks it on first
+    CHECK_FALSE(t.OnActionVerb(kBsa, PlainAsk(235, kNode), false, false));  // this frame its AI asks it on first
     CHECK_FALSE(t.Step(g, true, addr::kActionSlotBusy, kMain));
     CHECK(t.Totals().action_busy_own_runs == 1);
     CHECK(FramesToAsk(t, g, 10 * Table::kHealSteps) == 0);  // taken: never asked again
@@ -6504,10 +6583,10 @@ TEST_CASE("native boss: fix-enemy-move-heal-giveup: its slot runs the owner's ve
     Table t;
     t.SetOn(true, true);
     FakeGuest g;
-    PutIn(t, g, 233, addr::kActionSlotBusy);
+    PutIn(t, g, 235, addr::kActionSlotBusy);
     BusyPastRetries(t, g);
     t.TakeNotes();
-    SlotVerb(g, 233);  // (its AI asked nothing we saw: own_moves holds no 233)
+    SlotVerb(g, 235);  // (its AI asked nothing we saw: own_moves holds no 235)
     CHECK(FramesToAsk(t, g, 10 * Table::kHealSteps) == 0);
     CHECK(t.Totals().heal_asks == 0);
     CHECK(t.Totals().heal_given_up == 0);
@@ -6521,18 +6600,18 @@ TEST_CASE("native boss: fix-enemy-move-heal-giveup: a heal answered busy while i
     Table t;
     t.SetOn(true, true);
     FakeGuest g;
-    PutIn(t, g, 233, addr::kActionSlotBusy);
+    PutIn(t, g, 235, addr::kActionSlotBusy);
     BusyPastRetries(t, g);
     t.TakeNotes();
     SlotVerb(g, 40);
     REQUIRE(FramesToAsk(t, g, Table::kHealSteps + 5) > 0);  // the heal: its slot runs another verb
-    SlotVerb(g, 233);  // its slot runs 233 (a request we never saw took the slot this frame)
+    SlotVerb(g, 235);  // its slot runs 235 (a request we never saw took the slot this frame)
     const auto again = t.Totals().action_busy_again;
     CHECK_FALSE(t.Step(g, true, addr::kActionSlotBusy, kMain));
     CHECK(t.Totals().action_busy_slot_runs == 1);
     CHECK(t.Totals().action_busy_own_runs == 0);
     CHECK(t.Totals().action_busy_again == again);  // (not retried)
-    CHECK(FramesToAsk(t, g, 10 * Table::kHealSteps) == 0);  // the heal reads 233 again: taken, never asked again
+    CHECK(FramesToAsk(t, g, 10 * Table::kHealSteps) == 0);  // the heal reads 235 again: taken, never asked again
     CHECK(t.Totals().heal_slot_runs == 1);
     CHECK(t.Totals().heal_given_up == 0);
     for (const std::string& n : t.TakeNotes()) {
@@ -6545,11 +6624,11 @@ TEST_CASE("native boss: fix-enemy-move-heal-giveup: busy while its slot runs the
     Table t;
     t.SetOn(true, true);
     FakeGuest g;
-    PutIn(t, g, 233, addr::kActionSlotBusy);
+    PutIn(t, g, 235, addr::kActionSlotBusy);
     BusyPastRetries(t, g);
     SlotVerb(g, 40);
     REQUIRE(FramesToAsk(t, g, Table::kHealSteps + 5) > 0);  // the heal
-    SlotVerb(g, 233);
+    SlotVerb(g, 235);
     CHECK_FALSE(t.Step(g, true, addr::kActionSlotBusy, kMain));
     CHECK(t.Totals().action_busy_slot_runs == 1);
     SlotVerb(g, 40);  // the game's update ran the unseen request: another move
@@ -6564,8 +6643,8 @@ TEST_CASE("native boss: fix-enemy-move-heal-giveup: the owner's new start busy w
     Table t;
     t.SetOn(true, true);
     FakeGuest g;
-    SlotVerb(g, 233);
-    PutIn(t, g, 233, addr::kActionSlotBusy);
+    SlotVerb(g, 235);
+    PutIn(t, g, 235, addr::kActionSlotBusy);
     CHECK(t.Totals().action_busy_slot_runs == 0);
     CHECK(t.Totals().action_busy_again == 1);
     REQUIRE(FramesToAsk(t, g, 2) > 0);
@@ -6576,7 +6655,7 @@ TEST_CASE("native boss: fix-enemy-move-heal-giveup: given up, the line says what
     t.SetOn(true, true);
     FakeGuest g;
     SlotVerb(g, 40);
-    PutIn(t, g, 233, addr::kActionSlotBusy);
+    PutIn(t, g, 235, addr::kActionSlotBusy);
     BusyPastRetries(t, g);
     t.TakeNotes();
     // (fix-enemy-move-heal-residual-0142: verb 40 holds the slot past kHealHoldSteps: the tries go on, said)
@@ -6597,8 +6676,10 @@ TEST_CASE("native boss: fix-enemy-move-heal-giveup: given up, the line says what
     CHECK(t.Totals().heal_held == 1);
 }
 
+// (the heal's tests ask verb 235 for "a move of the owner's"; the rows' own verb, 233, is the game's far-distance one:
+// never asked since fix-enemy-verb233-cause-0153, its tests below.)
 // fix-enemy-move-heal-residual-0142 (row 822, v0.14.1): Withered Deku Baba's slot runs verb 40, its AI's last ask there
-// is the owner's 233 (old), and every ask of 233 is answered busy: verb 40 holds the slot. The heal waits for it to end
+// is the owner's 235 (old), and every ask of 235 is answered busy: verb 40 holds the slot. The heal waits for it to end
 // and asks then: taken, nothing given up.
 namespace {
 void Busy(Table& t, FakeGuest& g) {  // (a heal's ask answered busy, and row 211's kBusyAsks retries)
@@ -6606,15 +6687,15 @@ void Busy(Table& t, FakeGuest& g) {  // (a heal's ask answered busy, and row 211
     BusyPastRetries(t, g);
 }
 void Row822(Table& t, FakeGuest& g) {
-    PutIn(t, g, 233, addr::kActionTaken);
-    CHECK_FALSE(t.OnActionVerb(kBsa, PlainAsk(233, kNode), false, false));  // its AI asks 233 on: the game runs it
+    PutIn(t, g, 235, addr::kActionTaken);
+    CHECK_FALSE(t.OnActionVerb(kBsa, PlainAsk(235, kNode), false, false));  // its AI asks 235 on: the game runs it
     CHECK(FramesToAsk(t, g, 2 * Table::kOwnMoveSteps) == 0);
-    const BossAction run = PlainAction(40, true);  // the owner's usual swap: 40, then 233 again
+    const BossAction run = PlainAction(40, true);  // the owner's usual swap: 40, then 235 again
     t.Receive(kActor, BossBsa{3, 2, run, {BossChange{3, run}}});
     REQUIRE(FramesToAsk(t, g, 2) > 0);
     CHECK_FALSE(t.Step(g, true, addr::kActionTaken, kMain));
     SlotVerb(g, 40);
-    const BossAction back = PlainAction(233, true);
+    const BossAction back = PlainAction(235, true);
     t.Receive(kActor, BossBsa{4, 2, back, {BossChange{4, back}}});
     REQUIRE(FramesToAsk(t, g, 2) > 0);
     Busy(t, g);
@@ -6624,7 +6705,7 @@ void Row822(Table& t, FakeGuest& g) {
 }
 }  // namespace
 
-TEST_CASE("native boss: fix-enemy-move-heal-residual: verb 40 holds the slot: the owner's 233 asked once it ends") {
+TEST_CASE("native boss: fix-enemy-move-heal-residual: verb 40 holds the slot: the owner's 235 asked once it ends") {
     Table t;
     t.SetOn(true, true);
     FakeGuest g;
@@ -6634,7 +6715,7 @@ TEST_CASE("native boss: fix-enemy-move-heal-residual: verb 40 holds the slot: th
     CHECK(t.Totals().heal_given_up == 0);
     SlotVerb(g, 12);  // verb 40 ended (its idle)
     REQUIRE(FramesToAsk(t, g, 2) > 0);  // asked at once
-    CHECK(g.Get<std::int32_t>(kBlock + addr::kReqVerb) == 233);
+    CHECK(g.Get<std::int32_t>(kBlock + addr::kReqVerb) == 235);
     CHECK_FALSE(t.Step(g, true, addr::kActionTaken, kMain));
     CHECK(t.Totals().heal_hold_ended == 1);
     CHECK(FramesToAsk(t, g, Table::kHealHoldSteps + 10 * Table::kHealSteps) == 0);  // taken: never asked again
@@ -6650,7 +6731,7 @@ TEST_CASE("native boss: fix-enemy-move-heal-residual: the last try spent on a ho
     t.SetOn(true, true);
     FakeGuest g;
     SlotVerb(g, 40);
-    PutIn(t, g, 233, addr::kActionSlotBusy);
+    PutIn(t, g, 235, addr::kActionSlotBusy);
     BusyPastRetries(t, g);
     // Every try answered busy; verb 40 holds past kHealHoldSteps (two tries), then verb 41 from the last try on.
     for (std::uint64_t i = 0; i < Table::kHealHoldSteps + 10 * Table::kHealSteps; ++i) {
@@ -6680,7 +6761,7 @@ TEST_CASE("native boss: fix-enemy-move-heal-residual: a last-try hold that ends 
     t.SetOn(true, true);
     FakeGuest g;
     SlotVerb(g, 40);
-    PutIn(t, g, 233, addr::kActionSlotBusy);
+    PutIn(t, g, 235, addr::kActionSlotBusy);
     BusyPastRetries(t, g);
     for (std::uint64_t i = 0; i < Table::kHealHoldSteps + 10 * Table::kHealSteps; ++i) {
         if (t.Step(g, false, 0, kMain)) {
@@ -6784,7 +6865,7 @@ TEST_CASE("native boss: fix-enemy-move-same-verb: its AI asks the owner's variat
 
 // fix-enemy-heal-hold-verb40-0144 (row 1218, v0.14.3): row 822's shape, but its game does not update the copy: slot 0's
 // record keeps kRecordTookRequest past kHealHoldSteps. The heal waits (no try, no give-up), says it once per kind, and
-// asks the owner's 233 the moment the copy updates (the bit cleared).
+// asks the owner's 235 the moment the copy updates (the bit cleared).
 namespace {
 constexpr std::uint64_t kRecord = 0x5000000;
 void RecordTook(FakeGuest& g, bool took) {
@@ -6811,7 +6892,7 @@ TEST_CASE("native boss: fix-enemy-heal-hold-verb40: no update holds verb 40 past
     int said = 0;
     for (const std::string& n : t.TakeNotes()) {
         CHECK(n.find("asked again 3 times") == std::string::npos);
-        if (n.find("verb 233) waits for its game to update it: its slot (verb 40)") != std::string::npos) {
+        if (n.find("verb 235) waits for its game to update it: its slot (verb 40)") != std::string::npos) {
             ++said;
             CHECK(n.find("(its update: gated (requests ") != std::string::npos);
         }
@@ -6821,7 +6902,7 @@ TEST_CASE("native boss: fix-enemy-heal-hold-verb40: no update holds verb 40 past
     CHECK(t.TakeNotes().empty());  // (said once per kind)
     RecordTook(g, false);  // the copy updated
     REQUIRE(FramesToAsk(t, g, 2) > 0);  // asked at once
-    CHECK(g.Get<std::int32_t>(kBlock + addr::kReqVerb) == 233);
+    CHECK(g.Get<std::int32_t>(kBlock + addr::kReqVerb) == 235);
     CHECK_FALSE(t.Step(g, true, addr::kActionTaken, kMain));
     CHECK(t.Totals().heal_hold_ended == 1);
     CHECK(FramesToAsk(t, g, Table::kHealHoldSteps + 10 * Table::kHealSteps) == 0);  // taken: never asked again
@@ -6835,7 +6916,7 @@ TEST_CASE("native boss: fix-enemy-heal-hold-verb40: a free slot record (updated,
     Row822(t, g);
     RecordTook(g, false);
     REQUIRE(FramesToAsk(t, g, Table::kHealSteps + 5) > 0);  // the next try is made
-    CHECK(g.Get<std::int32_t>(kBlock + addr::kReqVerb) == 233);
+    CHECK(g.Get<std::int32_t>(kBlock + addr::kReqVerb) == 235);
     CHECK(t.Totals().heal_held == 0);
     CHECK(t.Totals().heal_update_held == 0);
 }
@@ -8962,9 +9043,9 @@ SleepNotes ReadSleepNotes(Table& t) {
     }
     return s;
 }
-// The copy, awake: its node learnt, brain 2, the owner's 233 (seq 2) put in and taken; then asleep in our game.
+// The copy, awake: its node learnt, brain 2, the owner's 235 (seq 2) put in and taken; then asleep in our game.
 void FallAsleep(Table& t, FakeGuest& g) {
-    PutIn(t, g, 233, addr::kActionTaken);
+    PutIn(t, g, 235, addr::kActionTaken);
     t.TakeNotes();
     t.Publish({SleepyCopy(false)});
 }
@@ -9014,7 +9095,7 @@ TEST_CASE("native boss: copy asleep: the line says why the game sleeps it (build
     Table t;
     t.SetOn(true, true);
     FakeGuest g;
-    PutIn(t, g, 233, addr::kActionTaken);
+    PutIn(t, g, 235, addr::kActionTaken);
     t.TakeNotes();
     Boss b = SleepyCopy(false);
     b.sleep.mask = 0x008;
@@ -9042,7 +9123,7 @@ SleepNotes GiveUpNotes(const Boss& b, Table::RequestsReader reader = nullptr) {
     t.SetRequestsReader(reader);  // (build-enemy-copy-awake-p2-0145)
     FakeGuest g;
     SlotVerb(g, 40);
-    PutIn(t, g, 233, addr::kActionSlotBusy);
+    PutIn(t, g, 235, addr::kActionSlotBusy);
     t.Publish({b});
     BusyPastRetries(t, g);
     for (std::uint64_t i = 0; i < Table::kHealHoldSteps + 10 * Table::kHealSteps; ++i) {
@@ -9114,7 +9195,7 @@ TEST_CASE("native boss: build-enemy-copy-awake p0c: the present line is said onc
     t.SetOn(true, true);
     FakeGuest g;
     SlotVerb(g, 40);
-    PutIn(t, g, 233, addr::kActionSlotBusy);
+    PutIn(t, g, 235, addr::kActionSlotBusy);
     t.Publish({PresentCopy()});
     // Every call the table makes is answered: a block for its malloc, busy for its asks (verb 40 holds slot 0).
     const auto drive = [&](std::uint64_t given_up) {
@@ -9176,16 +9257,16 @@ TEST_CASE("native boss: copy asleep: falls asleep in the middle of a heal: no gi
     CHECK(s.not_taken == 0);
     CHECK(s.waits == 0);
     CHECK(s.asleep == 1);
-    // Its wake: the owner's 233 (seq 4) asked at once, as the owner's state now.
+    // Its wake: the owner's 235 (seq 4) asked at once, as the owner's state now.
     t.Publish({SleepyCopy(true)});
     SlotVerb(g, 0);
     const Drove d = Drive(t, g, 2);
     REQUIRE(d.verbs.size() == 1);
-    CHECK(d.verbs[0] == 233);
+    CHECK(d.verbs[0] == 235);
 }
 
 TEST_CASE("native boss: copy asleep: a taken move is not asked again on wake, also when it flips at the range edge") {
-    // review-0144-hl: the owner's 233 was put in and taken before it slept and the owner is still in it: each wake
+    // review-0144-hl: the owner's 235 was put in and taken before it slept and the owner is still in it: each wake
     // resyncs once (its brain verb is the owner's already) and asks nothing (no restart of the running move).
     Table t;
     t.SetOn(true, true);
@@ -9606,4 +9687,356 @@ TEST_CASE("review-0144-jt R3: made ours while she flies (her Fly move's own anim
             CHECK(t.Totals().takeover_start_plays == 0);
         }
     }
+}
+
+// fix-enemy-verb233-cause-0153 phase 1: verb 233 (ModelOnlyLOD) is each game's own far-distance move, asked by the
+// actor's pre-calc with node 0 for what that game's Link sees: an owner's is not sent, a copy's own runs, an older
+// owner's is not put in, and a copy whose slot ran its own gets the owner's move again, once.
+namespace {
+constexpr std::int32_t kLod = addr::kVerbModelOnlyLod;
+bool GameAsksLod(Table& t) { return t.OnActionVerb(kBsa, PlainAsk(kLod, addr::kNoNode), true, false); }
+int LodNotes(const std::vector<std::string>& notes) {
+    int n = 0;
+    for (const std::string& s : notes) {
+        n += s.find(": its far-distance move (ModelOnlyLOD, verb 233) is each game's own: not synced") !=
+                     std::string::npos
+                 ? 1
+                 : 0;
+    }
+    return n;
+}
+}  // namespace
+
+TEST_CASE("native boss: fix-enemy-verb233-cause: an owner's far-distance move is not recorded or sent") {
+    Table t;
+    t.SetOn(true, true);
+    t.Publish({Gohma(Role::owner)});
+    CHECK_FALSE(t.OnActionVerb(kBsa, PlainAsk(40, kNode), true, false));
+    const auto before = t.OwnerState(kActor);
+    REQUIRE(before);
+    t.TakeNotes();
+    CHECK_FALSE(GameAsksLod(t));  // (the game runs it)
+    const auto after = t.OwnerState(kActor);
+    REQUIRE(after);
+    CHECK(after->seq == before->seq);
+    REQUIRE(after->action);
+    CHECK(after->action->verb == 40);
+    CHECK(after->recent.size() == before->recent.size());
+    CHECK(t.Totals().owner_action == 1);
+    CHECK(t.Totals().lod_asks_ours == 1);
+    const auto notes = t.TakeNotes();
+    CHECK(LodNotes(notes) == 1);
+    for (const std::string& n : notes) {
+        CHECK(n.find("ours asks slot 0 verb 233") == std::string::npos);
+    }
+}
+
+TEST_CASE("native boss: fix-enemy-verb233-cause: a copy's own far-distance move reaches the game, nothing kept") {
+    Table t;
+    t.SetOn(true, true);
+    FakeGuest g;
+    PutIn(t, g, 40, addr::kActionTaken);
+    SlotVerb(g, 40);
+    const std::uint64_t skipped = t.Totals().copy_skipped;
+    (void)t.TakeOwnFinds();
+    CHECK_FALSE(GameAsksLod(t));
+    CHECK(t.Totals().copy_skipped == skipped);
+    CHECK(t.Totals().lod_asks_copy == 1);
+    CHECK(t.TakeOwnFinds().empty());
+    // Our event right after: nothing of it is made late.
+    t.SetEvent(true);
+    CHECK(FramesToAsk(t, g, 5) == 0);
+}
+
+TEST_CASE("native boss: fix-enemy-verb233-cause: an older owner's far-distance move is never put in, healed or given up") {
+    Table t;
+    t.SetOn(true, true);
+    FakeGuest g;
+    PutIn(t, g, 40, addr::kActionTaken);
+    SlotVerb(g, 40);
+    const BossAction wait = PlainAction(40, true);
+    const BossAction lod = PlainAction(kLod, true);
+    t.Receive(kActor, BossBsa{3, 2, lod, {BossChange{2, wait}, BossChange{3, lod}}});
+    CHECK(FramesToAsk(t, g, 300 + Table::kHealHoldSteps) == 0);
+    // Its next sample holds a later brain change only: the far one is still its action, older than its changes.
+    t.Receive(kActor, BossBsa{4, 2, lod, {BossChange{4, BossBrain{2, true}}}});
+    (void)Drive(t, g, 1);  // (the same brain verb, a change: set)
+    CHECK(Drive(t, g, 300 + Table::kHealHoldSteps).verbs.empty());
+    CHECK(t.Totals().lod_moves_dropped == 1);
+    CHECK(t.Totals().heal_asks == 0);
+    CHECK(t.Totals().heal_given_up == 0);
+    for (const std::string& n : t.TakeNotes()) {
+        CHECK(n.find("asked again 3 times") == std::string::npos);
+    }
+    // Its real move after it goes in as before.
+    const BossAction next = PlainAction(96, true);
+    t.Receive(kActor, BossBsa{5, 2, next, {BossChange{5, next}}});
+    const Drove d = Drive(t, g, 3);
+    REQUIRE(d.verbs.size() == 1);
+    CHECK(d.verbs[0] == 96);
+}
+
+TEST_CASE("native boss: fix-enemy-verb233-cause: a first state in the far-distance move puts the owner's last real one") {
+    const auto first = [](const BossBsa& state, const std::optional<BossVariants>& names) {
+        Table t;
+        t.SetOn(true, true);
+        FakeGuest g;
+        t.Publish({Gohma(Role::copy)});
+        CHECK_FALSE(t.OnActionVerb(kBsa, PlainAsk(12, kNode), true, false));  // its node
+        const std::int32_t brain = 2;
+        g.Write(kBsa + addr::kBsaBrainVerb, &brain, 4);
+        t.Receive(kActor, state, names);
+        CHECK(t.Totals().lod_moves_dropped == 1);
+        return Drive(t, g, 5);
+    };
+    BossAction jump = *ActionFromRequest(GameRequest(41, 0, false));  // (by plug)
+    jump.changed = true;
+    const BossAction lod = PlainAction(kLod, true);
+    const Drove with = first(BossBsa{3, 2, lod, {BossChange{2, jump}, BossChange{3, lod}}},
+                             BossVariants{{{2, "Jump"}, {3, ""}}});
+    REQUIRE(with.verbs.size() == 1);
+    CHECK(with.verbs[0] == 41);
+    CHECK(with.plugs[0] == "Jump");
+    CHECK(first(BossBsa{3, 2, lod, {BossChange{3, lod}}}, std::nullopt).verbs.empty());  // (none known: none asked)
+}
+
+TEST_CASE("native boss: fix-enemy-verb233-cause: a resync in the far-distance move keeps the move put in, with its variation") {
+    Table t;
+    t.SetOn(true, true);
+    FakeGuest g;
+    PutInNamed(t, g, 41, addr::kActionTaken);
+    const BossAction lod = PlainAction(kLod, true);
+    // More changes missed than a sample holds, its last action older than them: a resync.
+    t.Receive(kActor, BossBsa{20, 2, lod, {BossChange{20, BossBrain{2, true}}}}, BossVariants{{{12, ""}}});
+    CHECK(t.Totals().resyncs == 1);
+    CHECK(Drive(t, g, 4 * Table::kHealSteps).verbs.empty());
+    CHECK(t.Totals().moves_kept == 1);
+}
+
+TEST_CASE("native boss: fix-enemy-verb233-cause: the owner's move goes in again once its game's far-distance one ran") {
+    Table t;
+    t.SetOn(true, true);
+    FakeGuest g;
+    SlotVerb(g, 40);
+    PutIn(t, g, 40, addr::kActionTaken);
+    RecordTook(g, false);
+    for (int far = 1; far <= 3; ++far) {
+        CHECK_FALSE(GameAsksLod(t));
+        RecordTook(g, true);  // its request waits for the BSA's next update; the slot still says 40
+        CHECK(FramesToAsk(t, g, Table::kHealHoldSteps + 10 * Table::kHealSteps) == 0);
+        RecordTook(g, false);
+        SlotVerb(g, kLod);  // our game runs it again: the update applied the far-distance move
+        const Drove d = Drive(t, g, 3);
+        REQUIRE(d.verbs.size() == 1);
+        CHECK(d.verbs[0] == 40);
+        SlotVerb(g, 40);
+        CHECK(Drive(t, g, 10 * Table::kHealSteps).calls == 0);
+        CHECK(t.Totals().wake_lod_asks == static_cast<std::uint64_t>(far));
+    }
+    CHECK(t.Totals().heal_given_up == 0);
+    CHECK(LodNotes(t.TakeNotes()) == 1);  // (said once per kind)
+}
+
+TEST_CASE("native boss: fix-enemy-verb233-cause: no owner's move to put over it: its AI's own next ask runs, then none") {
+    // (review: a copy walked up to with nothing to ask again stayed in the far stand-in, its AI's asks all answered)
+    BossAction sub = PlainAction(7, true);
+    sub.slot = 1;
+    for (const bool other_slot : {false, true}) {
+        CAPTURE(other_slot);
+        Table t;
+        t.SetOn(true, true);
+        FakeGuest g;
+        t.Publish({Gohma(Role::copy)});
+        CHECK_FALSE(t.OnActionVerb(kBsa, PlainAsk(12, kNode), true, false));  // its node
+        const std::int32_t brain = 2;
+        g.Write(kBsa + addr::kBsaBrainVerb, &brain, 4);
+        SlotVerb(g, 40);
+        RecordTook(g, false);
+        if (other_slot) {
+            t.Receive(kActor, BossBsa{3, 2, sub, {BossChange{3, sub}}});
+        } else {
+            t.Receive(kActor, BossBsa{0, 2, std::nullopt, {}});  // (the owner's state now, no change of its yet)
+        }
+        Drive(t, g, 5);
+        CHECK(t.OnActionVerb(kBsa, PlainAsk(40, kNode), false, false));  // (held as any copy's)
+        CHECK_FALSE(GameAsksLod(t));
+        RecordTook(g, true);
+        Drive(t, g, 100);
+        RecordTook(g, false);
+        SlotVerb(g, kLod);
+        Drive(t, g, 5);
+        CHECK(t.Totals().wake_lod_asks == 0);
+        CHECK_FALSE(t.OnActionVerb(kBsa, PlainAsk(40, kNode), false, false));  // the game runs it
+        SlotVerb(g, 40);
+        Drive(t, g, 1);
+        CHECK(t.OnActionVerb(kBsa, PlainAsk(40, kNode), false, false));  // held again
+    }
+}
+
+TEST_CASE("native boss: fix-enemy-verb233-cause: ours in the far-distance move given to another player: not left in it") {
+    Table t;
+    t.SetOn(true, true);
+    FakeGuest g;
+    const std::int32_t brain = 2;
+    g.Write(kBsa + addr::kBsaBrainVerb, &brain, 4);
+    t.Publish({Gohma(Role::owner)});
+    CHECK_FALSE(GameAsksLod(t));
+    RecordTook(g, false);
+    SlotVerb(g, kLod);
+    t.Publish({Gohma(Role::copy)});
+    t.Receive(kActor, BossBsa{5, 2, std::nullopt, {}});
+    Drive(t, g, 5);
+    CHECK_FALSE(t.OnActionVerb(kBsa, PlainAsk(40, kNode), false, false));  // the game runs it
+    SlotVerb(g, 40);
+    Drive(t, g, 1);
+    CHECK(t.OnActionVerb(kBsa, PlainAsk(40, kNode), false, false));
+}
+
+TEST_CASE("native boss: fix-enemy-verb233-cause: another move in its slot after the far-distance one: not asked again") {
+    Table t;
+    t.SetOn(true, true);
+    FakeGuest g;
+    PutIn(t, g, 40, addr::kActionTaken);
+    RecordTook(g, true);
+    CHECK_FALSE(GameAsksLod(t));
+    RecordTook(g, false);
+    SlotVerb(g, 40);
+    CHECK(FramesToAsk(t, g, 10 * Table::kHealSteps) == 0);
+    SlotVerb(g, kLod);  // (no ask of our game before it: judged once per ask)
+    CHECK(FramesToAsk(t, g, 10 * Table::kHealSteps) == 0);
+    CHECK(t.Totals().wake_lod_asks == 0);
+}
+
+TEST_CASE("native boss: fix-enemy-verb233-cause: a hold is not let go by the game's far-distance ask") {
+    Table t;
+    t.SetOn(true, true);
+    FakeGuest g;
+    Row822(t, g);
+    RecordTook(g, true);
+    CHECK(FramesToAsk(t, g, 5) == 0);
+    CHECK_FALSE(GameAsksLod(t));
+    CHECK(FramesToAsk(t, g, Table::kHealHoldSteps + 10 * Table::kHealSteps) == 0);
+    CHECK(t.Totals().heal_given_up == 0);
+}
+
+TEST_CASE("native boss: fix-enemy-verb233-cause: the line is said once for two enemies of one kind, again after Reset") {
+    Table t;
+    for (int session = 0; session < 2; ++session) {
+        t.SetOn(true, true);
+        Boss a = Gohma(Role::owner);
+        Boss b = Gohma(Role::copy);
+        b.actor = kActor + 0x10000;
+        b.bsa = kBsa + 0x10000;
+        t.Publish({a, b});
+        t.TakeNotes();
+        CHECK_FALSE(GameAsksLod(t));
+        CHECK_FALSE(t.OnActionVerb(b.bsa, PlainAsk(kLod, addr::kNoNode), true, false));
+        CHECK(LodNotes(t.TakeNotes()) == 1);
+        t.Reset();
+    }
+}
+
+// fix-enemy-verb233-cause-0153 phase 2: a copy PRESENT (state 4) that our game shows as a far model (its request mask
+// skips its calc or gates its BSA update) is asked nothing, as one asleep, and gets the owner's state now once it runs.
+namespace {
+constexpr std::uint32_t kFarMask = 0x2e241;  // (the tester's Enemy_Skulltula: the calc skip 0x201 | the level's 0x2e040)
+Boss MaskedCopy(std::optional<std::uint32_t> mask) {
+    Boss b = Gohma(Role::copy);
+    b.actor_state = 4u;
+    b.apart = 21.0f;
+    b.sleep.request_mask = mask;
+    b.awake = CopyAwake(b.actor_state, b.sleep.request_mask);  // (as the feeder)
+    return b;
+}
+}  // namespace
+
+TEST_CASE("native boss: fix-enemy-verb233-cause p2: CopyAwake by the state and the request mask") {
+    CHECK(CopyAwake(4u, 0u));
+    CHECK(CopyAwake(4u, std::nullopt));  // (not read: by the state alone)
+    CHECK(CopyAwake(std::nullopt, std::nullopt));
+    CHECK(CopyAwake(4u, 0x28000u));  // (the animation and level tiers: it is updated)
+    CHECK_FALSE(CopyAwake(4u, kFarMask));
+    CHECK_FALSE(CopyAwake(4u, 0x1u));
+    CHECK_FALSE(CopyAwake(4u, 0x2e040u));  // (the level's gate alone)
+    CHECK_FALSE(CopyAwake(6u, 0u));
+    CHECK_FALSE(CopyAwake(6u, std::nullopt));
+    // A boss: the calc skip only (a gate alone may be a pause; its changes wait in order).
+    CHECK_FALSE(CopyAwake(4u, kFarMask, true));
+    CHECK(CopyAwake(4u, 0x2e040u, true));
+    CHECK_FALSE(CopyAwake(6u, 0u, true));
+}
+
+TEST_CASE("native boss: fix-enemy-verb233-cause p2: ReadSleep reads the request mask") {
+    const auto get32 = [](std::uint64_t a) -> std::optional<std::uint32_t> {
+        return a == kActor + addr::kActorRequestMask ? std::optional<std::uint32_t>(kFarMask) : std::nullopt;
+    };
+    const auto get64 = [](std::uint64_t) -> std::optional<std::uint64_t> { return std::nullopt; };
+    const SleepRead s = ReadSleep(kActor, get32, get64);
+    REQUIRE(s.request_mask);
+    CHECK(*s.request_mask == kFarMask);
+}
+
+TEST_CASE("native boss: fix-enemy-verb233-cause p2: a far model is asked nothing, the owner's move now once it runs") {
+    Table t;
+    t.SetOn(true, true);
+    FakeGuest g;
+    SlotVerb(g, 40);
+    PutIn(t, g, 40, addr::kActionTaken);
+    t.TakeNotes();
+    t.Publish({MaskedCopy(kFarMask)});
+    const BossAction dive = PlainAction(93, true);  // (row 2218: Scrub_Mad's own move under verb 40)
+    t.Receive(kActor, BossBsa{3, 2, dive, {BossChange{3, dive}}});
+    CHECK(Drive(t, g, 2000).calls == 0);
+    CHECK(t.Totals().asleep_skips == 1);
+    CHECK(t.Totals().heal_given_up == 0);
+    const SleepNotes s = ReadSleepNotes(t);
+    CHECK(s.not_taken == 0);
+    CHECK(s.asleep == 1);
+    CAPTURE(s.asleep_text);
+    CHECK(s.asleep_text.find("asleep in our game (state 4, requests 0x0002e241 (+0x464), 21 m from our Link)") !=
+          std::string::npos);
+    t.Publish({MaskedCopy(0u)});
+    const Drove d = Drive(t, g, Table::kHealHoldSteps + 10 * Table::kHealSteps);
+    REQUIRE(d.verbs.size() == 1);
+    CHECK(d.verbs[0] == 93);
+    CHECK(t.Totals().wake_resyncs == 1);
+}
+
+TEST_CASE("native boss: fix-enemy-verb233-cause p2: its wake after its own far-distance move asks the taken move once") {
+    Table t;
+    t.SetOn(true, true);
+    FakeGuest g;
+    SlotVerb(g, 40);
+    PutIn(t, g, 40, addr::kActionTaken);
+    CHECK_FALSE(GameAsksLod(t));  // (the pre-calc: the calc skip and this ask in one frame)
+    RecordTook(g, true);
+    t.Publish({MaskedCopy(kFarMask)});
+    CHECK(Drive(t, g, 1000).calls == 0);
+    t.Publish({MaskedCopy(0u)});
+    CHECK(Drive(t, g, 1).calls == 0);  // (its request not applied yet)
+    RecordTook(g, false);
+    SlotVerb(g, kLod);
+    const Drove d = Drive(t, g, 3);
+    REQUIRE(d.verbs.size() == 1);
+    CHECK(d.verbs[0] == 40);
+    SlotVerb(g, 40);
+    CHECK(Drive(t, g, Table::kHealHoldSteps).calls == 0);
+    CHECK(t.Totals().wake_lod_asks == 1);
+    CHECK(t.Totals().wake_resyncs == 1);
+}
+
+TEST_CASE("native boss: fix-enemy-verb233-cause p2: flips at the far edge restart nothing, an unread mask is awake") {
+    Table t;
+    t.SetOn(true, true);
+    FakeGuest g;
+    SlotVerb(g, 40);
+    PutIn(t, g, 40, addr::kActionTaken);
+    int calls = 0;
+    for (int flip = 0; flip < 20; ++flip) {
+        t.Publish({MaskedCopy(flip % 2 == 0 ? std::optional<std::uint32_t>(kFarMask) : std::nullopt)});
+        calls += Drive(t, g, 3).calls;
+    }
+    CHECK(calls == 0);
+    CHECK(t.Totals().wake_resyncs == 10);
+    CHECK(t.Totals().wake_lod_asks == 0);
 }

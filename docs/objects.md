@@ -264,6 +264,33 @@ Each game runs the AI of its copy of a shared enemy, and a copy plays the owner'
 
 Not proven: nothing of this has run in a game. Whether a shot made by our create request without its enemy flies and hurts (it might wait for its maker, or delete itself; then the copy is gone and the hit is not taken here), whether deleting a copy enemy's shot leaves that enemy waiting on it, and whether the copy's own AI fires on the same frame as the owner's (the delete then comes 2 walks later: the shot can be seen for about 50 ms).
 
+#### Custom enemies of a randomizer seed (`coop_enemy_base.h`)
+
+A seed's custom enemy (`Enemy_C_...`) is a copy of one of the game's own enemies and is synced like any `Enemy_` actor. The tables that name the game's own enemies (who shot a shot, who takes turns, which boss is steered at a player, which parts follow whom, the state a hand-over carries) look it up by its base. The base is the seed's own data: the custom enemy's actor file names it as its `$parent`. The kit's start reads it from the packs of the mods that are on into `coop-enemy-bases.txt` beside the mods (`merge_tables.py` `enemy_bases`), and the hook loads that when a session starts (log: `coop: enemies: <n> custom enemies known by their base`). No custom enemy: no file. A kind with no line there goes by its own name. A custom copy of one of a boss's parts (a hand, an egg) stands on its own and stays a plain enemy.
+
+Not proven: nothing of this has run in a game with such a seed.
+
+#### The fight's player count (`coop_fight_count.h`)
+
+An enemy file of a seed may add a move that is chosen only when the game's Int flag `Squadala_FightPlayerCount` is 2 or more (default 1, never saved). Each game writes its own number once per objects walk, through the game's own setter queue, and only when it differs. It is on no shared list and is sent to nobody: only the enemy's owner's choice reaches the others, as for every move. A game whose data has no such flag is never written to (log: `coop: enemies: no Squadala_FightPlayerCount in this game's data`).
+
+The number is 1 unless another player is in the session, the multiplayer switch is on (`CoopFightCount::SetMultiplayer`, on by default), our Link is up, and we own a living enemy whose fight is on (hit in the last 12 s, or coming at our Link) or stand in a boss room whose boss is alive. Then it is 1 plus every other player who is up in our scene and within 40 m of one of those enemies, or in that boss room (Ganondorf and Ganon have no room in the table: within 40 m of the living boss). A player who stops counting is kept for 3 s. A scene change, our own death or down and the end of the session write 1 at once. A move already running is not stopped.
+
+Not proven: nothing of this has run in a game with such a file.
+
+#### The enemy files a game plays with, and their cloned shots (`coop_enemy_set.h`)
+
+A randomizer build that changes enemies writes `enemies-manifest.json` beside its mod. The kit's start turns the one of the seed that is on (else of the kit's own `squadala-enemies` folder) into `coop-enemies.txt` beside the mods (`merge_tables.py` `enemy_set`): two hashes of the enemy files, the flags the build added, and one `shot <actor> <maker> <word>` line per projectile it cloned. A manifest of another `foundation_version` is not used. The hook reads the list when the game starts and again at a session's start (log: `coop: enemies: from <folder>: ...`, or `coop: enemies: none`). No manifest: no file, and nothing changes.
+
+A clone is named after its donor (`Octorok_Bullet_Enemy_Moblin_Club`), so its own line comes before the shot tables' name starts, which would give it the donor's maker. A name the tables hold whole stays theirs. Its word says how it is shared:
+
+- `shared`: like an Octorok's rock, by its maker's owner (the maker is that one enemy, or a custom copy of it).
+- `per_player`: a split shot, each game keeps its own and none is sent.
+- `lasting_beam`: never a shot nor a shared object, like `BeamosBeam`.
+- Any other word: as `per_player`, said in the log. So is a `shared` clone whose name the spawn guard does not take as a shot (`spawn_guard::KindOf`): the server would refuse it.
+
+Not proven: nothing of this has run in a game with such a build.
+
 #### Shots sent back (row 177, branch `shot-reflect`, `coop_shot_reflect.h`)
 
 A shot goes back by its own Shootable: Link's sword (Phantom Ganon's and Ganondorf's light ball) or shield (an Octorok's rock, a Deku Scrub's nut) hits it and its state goes to Reflected. A copy never does that (it is placed on the owner's path), and on the owner's game the other player is a puppet with no sword or shield of the game's own, so only the owner's Link ever sent a shot back (row 177: a guest could not return the light ball).
@@ -745,15 +772,15 @@ The one input with no path was a timed switch. So the timed switches get one mec
 - The presser's game sends the plug going on and off.
 - The others hold the same plug on their own switch with the game's set-bool every frame while it is on. Their own timer (`HoldGeneralTimerSwitch`), delays and gates then run, and their movers move.
 - Two players on one switch (row 244, piscesgamer97's 0.11.9 log: 13 times `let go after 5.1 s held` on Dodongo's moving-ground plate, its platform and camera ran again each time): each game held the plug for the other and sent nothing, so the third game let go every ~5 s. Now the lowest player number among the pressers keeps resending its press while it holds (`...: another player presses it too: ours is resent while held`).
-- The 12 plugs (`CoopRoomObjects::SwitchPlugs`, the generator's third table) are every switch output a room object reads that no CoopEyeSwitch line covers:
+- The 10 plugs (`CoopRoomObjects::SwitchPlugs`, the generator's third table) are every switch output a room object reads that no CoopEyeSwitch line covers:
   - Dodongo: the moving ground and shortcut plate, two fire-wall eyes, the room 12 shutter plate.
   - Forest: the lamp, air wall and light plate, and the torch plate.
   - GTG: the eye-switch shutter.
-  - Water: the two eye-switch shutters, the hit-switch shutter, and the fountain's `OnState` and `OffState`.
+  - Water: the two eye-switch shutters, the hit-switch shutter, no fountain crystal (`Obj_SwitchHit_A_06`, rooms 4 and 10): it is a toggle, so one of its plugs is always on and a hold would turn the other player's hit back. Its room writes it into `WaterTemple_Room04_01` / `_Room10_01`, both shared both ways, and its `BootUp` reads that flag back with `ForceControl` 1, so the flag alone turns it in every game (read from the room graphs and `SwitchHit.root.ainb`; not seen in a game).
 
 Plugs that also raise an event asker (g3-objects; owner 07:40 UTC 2026-11-17: a gimmick event gives the result only, no replay) carry guard flags: held only while they are all on in our game, so our asker can no longer fire. A guard the asker reads only when its room loads (a gate with `UpdateOnce` 1; the generator writes it `load:<flag>`) counts only if it was on at that load: the Sharer keeps its value from the switch's first sight after a room load (a new switch actor, or the first sight after a walk without it; not by time: a pause menu stops the walks mid-visit). The one such guard is the Deku Tree compass room's `RoomD_StepSwitch_On_01` (its asker is deleted by it only at the load, `Room_D_Prefab_b6c3`): landing live from the other player mid-visit it arms nothing (holding the plate would make our asker ask the event again); after a reload with it on, the plate is held and the lifts rise. Mid-visit the lifts' result hangs on our asker's `EventBool` alone, and that is NOT proven to work: the asker's own AI (`AI/EventRequestActor.root.ainb`) writes `EventBool`, `EventBoolEX1` and `EventFinish` 0 every tick until its own trigger rises. In big-run-0115 (deku-platforms-b21) the follower's game played the event's camera through its asker, its lifts joined the event but never went on, and its asker was not deleted. Row 98(2) (g1-events) sets that `EventBool` with the game's set-bool instead of the replay; whether the room graph sees it is what the `events-next-a-9-hs-event-result` probe checks, with a screenshot of both games. Every `UpdateOnce` gate in the romfs was checked (15 in 14 room graphs): no other event asker reads a flag that way.
 
-Jabu-Jabu Room 7's first switch is one of these, added by hand: its gate reads a flag that only mirrors the switch and is each game's own ([dungeon.md](dungeon.md), "Jabu-Jabu with Ruto"). The graph sets that flag on `OnState` and lowers it on `OffState`, so this line also keeps `OffState` 0 while it holds (`SwitchPlug::clears`); after the let-go the switch's AI writes its own values again and the gate shuts.
+Jabu-Jabu Room 7's first switch is one of these: its gate reads a flag that only mirrors the switch and is each game's own ([dungeon.md](dungeon.md), "Jabu-Jabu with Ruto"). The graph sets that flag on `OnState` and lowers it on `OffState`, so this line also keeps `OffState` 0 while it holds (`SwitchPlug::clears`); after the let-go the switch's AI writes its own values again and the gate shuts.
 
 **Fire plugs (sync-holes p1).** The same table and message carry the torches a player lights: `Burning` of the timed torch (`Obj_CandleStick_TimeExtinguish_*`), the plain torch (`Obj_CandleStick_A_02`), the Shadow Temple's Lens torches (`Obj_CandleStick_GlassTruth_*`) and the Deku Tree's switch torch, and `isBurning` of the Shadow Temple's spike boards (55 lines; `room_objects.py` `FIRE_PLUGS`). A room ANDs its torches, so two players who each lit part of them never opened it: neither game saw all of them burn.
 - A line that raises no event asker (the torch near the Goron, the Deku Tree's switch torch, the spike boards) is held like a timed switch.
@@ -774,7 +801,7 @@ Jabu-Jabu Room 7's first switch is one of these, added by hand: its gate reads a
 - Guard `own`, as a room's torches: another player's eyes are held only while an eye our own player hit is lit. Two players who hit two eyes each finish the statue in both games. A game whose player hit none gets the result by the shared flags, with no replay.
 - When the statue goes down unfinished, its AI clears its own eyes and each game lets the others go.
 - The other player's eye counts as lit; its glow is not drawn.
-- `room_objects.py` (`EYE_PLUGS`) prints the lines. It also lists two switch plugs with no line yet (`OPEN_PLUGS`).
+- `room_objects.py` (`EYE_PLUGS`) prints the lines. It also lists the switch plugs that have no line on purpose, each with why (`OPEN_PLUGS`: the Water Temple's two fountain crystals and the Deku Tree's web plate).
 - Tests: `switch_share_test.cpp`, `room_objects_test.cpp`, `test_room_objects.py` (census-families-rest p10).
 
 Logs:
@@ -791,7 +818,7 @@ Logs:
 
 Still open: the Deku Tree compass-room lifts' `OnPlayer` (not `RideOnPlayer`) is not set for another player standing on them in a follower's game. That is visual only (the lift may sink under their puppet).
 
-**Switch-wired objects found in the romfs (23, before SWITCH_STATE):** 12 are covered by CoopEyeSwitch's table: the Deku lifts, the Deku torch and web, the GTG chest, the Spirit fire wall and mirrors, and a Dodongo fire wall. The 11 others now go through `SWITCH_STATE` (above): Dodongo's two other fire-wall eyes, the Forest lamp, air wall and `Obj_SwitchCandleStick_A_01`, the Water fountain and shutters A_02/A_07.
+**Switch-wired objects found in the romfs (23, before SWITCH_STATE):** 12 are covered by CoopEyeSwitch's table: the Deku lifts, the Deku torch and web, the GTG chest, the Spirit fire wall and mirrors, and a Dodongo fire wall. The 11 others now go through `SWITCH_STATE` (above): Dodongo's two other fire-wall eyes, the Forest lamp, air wall and `Obj_SwitchCandleStick_A_01`, the Water shutters A_02/A_07 (its fountain follows its crystal's shared flag).
 
 ### Moving platforms: the pause counters (branch `platforms-b2`)
 

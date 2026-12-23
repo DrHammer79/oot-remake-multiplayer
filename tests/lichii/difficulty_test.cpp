@@ -18,6 +18,9 @@
 
 #include "coop/protocol/difficulty.hpp"
 #include "coop_difficulty.h"
+#include "coop_enemy_forms_kinds.h"
+#include "coop_joint_costs.h"
+#include "coop_rogue_waves.h"
 
 using CoopDifficulty::Choice;
 using CoopDifficulty::Preset;
@@ -879,6 +882,99 @@ TEST_CASE("difficulty: an area's cap takes the same enemies in every game, the r
   }
 }
 
+namespace {
+// The joints of an area's placed enemies and of its plan's copies.
+std::pair<unsigned, unsigned> JointsOf(const CoopDifficulty::Area& area, const CoopDifficulty::AreaPlan& plan) {
+  unsigned copies = 0;
+  for (const auto& e : area.enemies) {
+    const auto it = plan.spots.find(e.hash);
+    copies += it == plan.spots.end() ? 0 : static_cast<unsigned>(it->second.size()) * CoopJoints::JointCost(e.name);
+  }
+  return {CoopDifficulty::PlacedJoints(area), copies};
+}
+}  // namespace
+
+TEST_CASE("difficulty: no area's extras pass the physics joint budget, at any count") {
+  const auto areas = CoopDifficulty::Areas();
+  REQUIRE(areas.size() > 50);
+  unsigned most = 0;
+  for (const auto& area : areas) {
+    for (const std::uint16_t count : {101, 150, 200, 250, 300}) {
+      const auto plan = CoopDifficulty::PlanArea(area, count, nullptr, CoopDifficulty::Extras::kMost);
+      const auto [placed, copies] = JointsOf(area, plan);
+      CAPTURE(std::string(area.name));
+      CAPTURE(count);
+      CHECK(placed <= CoopJoints::kJointBudget);  // the game's own are inside it everywhere
+      CHECK(placed + copies <= CoopJoints::kJointBudget);
+      most = std::max(most, placed + copies);
+    }
+  }
+  // The floor markers of today's table keep every plan far under it (the most: adult Hyrule Field's own 1445), so the
+  // budget takes no copy away anywhere; more markers one day would meet it here, not in the game.
+  CHECK(most < CoopJoints::kJointBudget - 2 * 117);
+  CHECK_FALSE(CoopDifficulty::AreaNamed("NoSuchScene").has_value());
+}
+
+TEST_CASE("difficulty: an enemy past the joint budget gets its weight, a lighter one after it its copies") {
+  World w;
+  World::Data& d = w.Add("Heavy");
+  for (std::uint64_t i = 0; i < 31; ++i) {  // 31 x 78 = 2418 placed: room for 82
+    d.enemies.push_back({0x10e0'0000'1000ULL + i, "Enemy_Dekubaba", {20.0f * static_cast<float>(i), 0.0f, 0.0f}});
+    d.ground.push_back({20.0f * static_cast<float>(i) + 4.0f, 0.0f, 0.0f});
+  }
+  d.enemies.push_back({0x10e0'0000'2000ULL, "Enemy_Keese", {0.0f, 0.0f, 100.0f}});  // 19: 2437 placed
+  d.ground.push_back({4.0f, 0.0f, 100.0f});
+  const auto area = w.Lookup()(0x10e0'0000'2000ULL);
+  REQUIRE(area.has_value());
+  const auto plan = CoopDifficulty::PlanArea(*area, 200, nullptr, 64);
+  CHECK(plan.no_spot.size() == 31);
+  CHECK(plan.spots.size() == 1);
+  CHECK(plan.spots.contains(0x10e0'0000'2000ULL));
+}
+
+TEST_CASE("difficulty: with a randomizer seed an area gets at most 4 extras, the rest their weight") {
+  for (const auto& area : CoopDifficulty::Areas()) {
+    for (const std::uint16_t count : {150, 200, 300}) {
+      CAPTURE(std::string(area.name));
+      CAPTURE(count);
+      const auto plain = CoopDifficulty::PlanArea(area, count, nullptr, 1000);
+      const auto plan = CoopDifficulty::PlanArea(area, count, nullptr, CoopDifficulty::Extras::kMost, true);
+      std::size_t copies = 0;
+      for (const auto& [hash, spots] : plan.spots) copies += spots.size();
+      CHECK(copies <= 4);
+      for (const auto& [hash, spots] : plain.spots) {  // none forgotten: its copies or its weight
+        CHECK(plan.spots.contains(hash) != plan.no_spot.contains(hash));
+      }
+    }
+  }
+  // Through a visit's plan: the same field, with and without a seed.
+  World w;
+  const World::Data& d = w.Grid("Field", "Enemy_Keese", 0x4ee5'0000'0000ULL, 10);
+  CoopDifficulty::Extras seeded(w.Lookup()), base(w.Lookup());
+  CHECK(seeded.Plan("Field", Walk(d), 200, false, 1000, true) == 4);
+  CHECK(seeded.NoSpots() == 6);
+  CHECK(base.Plan("Field", Walk(d), 200, false, 1000) == 10);
+}
+
+TEST_CASE("difficulty: every enemy kind co-op can add has its physics joints in the table") {
+  CHECK(CoopJoints::JointCost("Enemy_DeadHand") == 117);
+  CHECK(CoopJoints::JointCost("Enemy_Dekubaba") == 78);
+  CHECK(CoopJoints::JointCost("Obj_Pot") == 0);
+  CHECK(std::is_sorted(std::begin(CoopJoints::kJointRows), std::end(CoopJoints::kJointRows),
+                       [](const auto& a, const auto& b) { return a.actor < b.actor; }));
+  std::set<std::string_view> names;
+  for (const auto& area : CoopDifficulty::Areas()) {
+    for (const auto& e : area.enemies) names.insert(e.name);
+  }
+  for (const auto& k : CoopRogueWaves::kKinds) names.insert(k.actor);
+  for (const auto& b : CoopRogueWaves::kBossKinds) names.insert(b.kind.actor);
+  for (const auto& f : CoopEnemyForms::kKinds) names.insert(f.enemy);
+  for (const std::string_view n : names) {
+    // Fails for a new kind: give it a row in tools/puppet_pack/joint_costs.tsv (0 for a body with no ragdoll).
+    CHECK_MESSAGE(CoopJoints::FindJointCost(n).has_value(), std::string(n));
+  }
+}
+
 TEST_CASE("difficulty: water enemies get their weight, never a land spot") {
   using CoopDifficulty::Treatment;
   for (const char* water : {"Enemy_Stinger", "Enemy_Stinger_UnderWater", "Enemy_ShellBlade", "Enemy_Octorok"}) {
@@ -934,10 +1030,34 @@ TEST_CASE("difficulty: every game plans the same extras whatever it has loaded a
   }
 }
 
+TEST_CASE("difficulty: a scene's extras are planned with the server's count for it, an older server's session count") {
+  CoopDifficulty::SceneEnemies s;
+  // A server that never says a scene's count: the session's now, for any scene, as before SCENE_ENEMIES.
+  CHECK(s.Count("Dungeon", 125) == 125);
+  CHECK(s.Count("Lake", 150) == 150);
+  s.Take("", 0);  // this server says them: nothing is planned before it does
+  CHECK(s.Count("Dungeon", 125) == 0);
+  s.Take("Dungeon", 125);
+  CHECK(s.Count("Dungeon", 150) == 125);  // whatever the session's is since
+  CHECK(s.Count("Lake", 150) == 0);       // another scene: not told yet
+  s.Take("Lake", 0);
+  CHECK(s.Count("Lake", 150) == 0);
+  CHECK(s.Count("Dungeon", 150) == 0);
+  s.Reset();  // connected again, to an older server
+  CHECK(s.Count("Dungeon", 125) == 125);
+  // Nothing told marks nothing: the number that comes later plans the visit.
+  World w;
+  const World::Data& keese = w.Grid("Dungeon", "Enemy_Keese", 0x5a17c0de00000001ULL, 4);
+  CoopDifficulty::Extras x(w.Lookup());
+  CHECK(x.Plan("Dungeon", Walk(keese), 0, false, 0) == 0);
+  CHECK(x.NoSpots() == 0);
+  CHECK(x.Plan("Dungeon", Walk(keese), 200, false, 100) == 4);
+}
+
 TEST_CASE("difficulty: a scene visit's extras are planned once, bound to their actors, and forgotten after it") {
   World w;
   const World::Data& keese = w.Grid("Dungeon", "Enemy_Keese", 0x5a17c0de00000001ULL, 4);
-  const World::Data& octoroks = w.Grid("Dungeon2", "Enemy_Tektite_Red", 0x0c70'0000'0000ULL, 100);
+  const World::Data& octoroks = w.Grid("Dungeon2", "Enemy_Tektite_Red", 0x0c70'0000'0000ULL, 60);
   CoopDifficulty::Extras x(w.Lookup());
   const auto walk = Walk(keese);
   CHECK(x.Plan("Dungeon", walk, 100, false, 0) == 0);  // the game as it is
@@ -981,6 +1101,129 @@ TEST_CASE("difficulty: a scene visit's extras are planned once, bound to their a
   // Back in the first scene: its enemies get their extras again, with the same ids, at the count now.
   CHECK(x.Plan("Dungeon", walk, 300, false, 5000) == 8);
   CHECK(x.All()[0].hash == CoopDifficulty::ExtraHash(walk[0].hash, 0));
+}
+
+namespace {
+// A visit with one extra for each of four Keese, all bound to their actors (0x7000 on).
+struct ReloadedVisit {
+  World w;
+  const World::Data& keese = w.Grid("Dungeon", "Enemy_Keese", 0x5a17c0de00000001ULL, 4);
+  CoopDifficulty::Extras x{w.Lookup()};
+  std::vector<CoopDifficulty::Extras::Original> walk = At(0x100);
+
+  ReloadedVisit() {
+    REQUIRE(x.Plan("Dungeon", walk, 200, false, 1000) == 4);
+    Bind(0x7000);
+    x.Plan("Dungeon", walk, 200, false, 1100);
+  }
+  // The four Keese as they stand on a walk, their actors from base on.
+  std::vector<CoopDifficulty::Extras::Original> At(std::uint64_t base) const {
+    auto out = Walk(keese);
+    for (std::size_t i = 0; i < out.size(); ++i) out[i].address = base + i * 0x10;
+    return out;
+  }
+  void Bind(std::uint64_t base) {
+    std::map<std::uint64_t, std::uint64_t> live;
+    for (const auto& e : x.All()) live[e.key] = base + e.key * 0x10;
+    x.Bind(live);
+  }
+  void Load(bool still = false) {
+    x.Loaded([still](const auto&) { return still; });
+  }
+};
+}  // namespace
+
+TEST_CASE("difficulty: the same scene loaded again makes its extras again, the same ones") {
+  ReloadedVisit v;
+  const auto before = v.x.All();
+  SUBCASE("all gone with the load: each asked again once, same ids and spots, new keys") {
+    v.x.Keep({});
+    CHECK(v.x.Plan("Dungeon", v.At(0x900), 200, false, 1200) == 0);
+    CHECK(v.x.Remade() == 0);  // (no load: one that died is not made again)
+    v.Load();
+    CHECK(v.x.Plan("Dungeon", v.At(0xa00), 200, false, 1300) == 0);  // none new: the visit's own
+    CHECK(v.x.Remade() == 4);
+    REQUIRE(v.x.All().size() == 4);
+    for (std::size_t i = 0; i < 4; ++i) {
+      const auto& e = v.x.All()[i];
+      CHECK(e.hash == before[i].hash);
+      CHECK(e.position == before[i].position);
+      CHECK(e.key > before.back().key);
+      CHECK(e.address == 0);
+      CHECK_FALSE(e.gone);
+    }
+    CHECK(v.x.Holds("Enemy_Keese", 1400));
+    v.Bind(0x8000);
+    CHECK_FALSE(v.x.Holds("Enemy_Keese", 1400));  // all bound
+    v.x.Plan("Dungeon", v.At(0xa00), 200, false, 1500);
+    CHECK(v.x.Remade() == 0);  // once
+  }
+  SUBCASE("an address the heap gave to another actor is no extra's any more") {
+    std::vector<std::uint64_t> actors;
+    for (const auto& e : before) actors.push_back(e.address);
+    v.Load(false);
+    v.x.Keep(actors);
+    CHECK_FALSE(v.x.HashOf(actors[0], "Enemy_Keese").has_value());
+    v.x.Plan("Dungeon", v.At(0x900), 200, false, 1200);
+    CHECK(v.x.Remade() == 4);
+  }
+  SUBCASE("one still there is never made twice") {
+    v.Load(true);
+    v.x.Keep({before[1].address});
+    v.x.Plan("Dungeon", v.At(0x900), 200, false, 1200);
+    CHECK(v.x.Remade() == 3);
+    CHECK(v.x.All()[1].key == before[1].key);
+    CHECK(v.x.HashOf(before[1].address, "Enemy_Keese") == before[1].hash);
+  }
+  SUBCASE("an original not on the walk yet: its extra waits for it, also past a moment without our Link") {
+    v.Load();
+    v.x.Keep({});
+    auto later = v.At(0x900);
+    const auto last = later.back();
+    later.pop_back();
+    v.x.Plan("Dungeon", later, 200, false, 1200);
+    CHECK(v.x.Remade() == 3);
+    v.Bind(0x8000);
+    v.Load(true);  // no load: the same actors after it
+    v.x.Plan("Dungeon", later, 200, false, 1300);
+    CHECK(v.x.Remade() == 0);
+    later.push_back(last);
+    v.x.Plan("Dungeon", later, 200, false, 1400);
+    CHECK(v.x.Remade() == 1);
+  }
+  SUBCASE("only our Link was away: an extra killed before stays dead") {
+    v.x.Keep({before[0].address, before[1].address, before[2].address});  // the fourth killed
+    v.Load(true);
+    v.x.Plan("Dungeon", v.walk, 200, false, 1200);
+    CHECK(v.x.Remade() == 0);
+    v.x.Plan("Dungeon", v.At(0x900), 200, false, 1300);  // (a room later: no load of ours)
+    CHECK(v.x.Remade() == 0);
+  }
+  SUBCASE("the scene has another number since (everyone had left it): the visit is planned anew") {
+    v.Load();
+    v.x.Keep({});
+    CHECK(v.x.Plan("Dungeon", v.At(0x900), 300, false, 1200) == 8);
+    CHECK(v.x.All().size() == 8);
+    CHECK(v.x.Remade() == 0);
+    CHECK(v.x.All()[0].key > before.back().key);
+  }
+}
+
+TEST_CASE("difficulty: the originals with no ground for copies stay the same over a load of the scene") {
+  World w;
+  const World::Data& many = w.Grid("Lake", "Enemy_Tektite_Red", 0x0c70'0000'0000ULL, 100);
+  CoopDifficulty::Extras x(w.Lookup());
+  auto walk = Walk(many);
+  for (std::size_t i = 0; i < walk.size(); ++i) walk[i].address = 0x100 + i * 0x10;
+  x.Plan("Lake", walk, 200, false, 0);
+  const std::size_t folded = x.NoSpots();
+  REQUIRE(folded > 0);
+  const std::size_t extras = x.All().size();
+  x.Loaded([](const auto&) { return false; });
+  for (auto& o : walk) o.address += 0x10000;
+  CHECK(x.Plan("Lake", walk, 200, false, 100) == 0);
+  CHECK(x.NoSpots() == folded);
+  CHECK(x.All().size() == extras);
 }
 
 TEST_CASE("difficulty: a placed enemy with no ground for its copies gets their weight, and keeps it in the visit") {

@@ -947,7 +947,7 @@ def merge_rows(root, romfs, say=print):
     GameActorInfo, PouchActorInfo, built from the game's table) hides the pack's rows, and the game refuses every
     puppet create. For each RSDB table the pack ships, the copy of the mod that wins (our seeds too: OOTRR builds
     them from the game's tables, not the pack's) gets every row of the pack's copy that it lacks, by __RowId (its
-    own rows stay: the seed's changes win; a row more than one changed takes the largest heap sizes, HEAPS_NOTE).
+    own rows stay: the seed's changes win; a row more than one changed takes the heap sizes they add together, HEAPS_NOTE).
     Its own copy is kept in `<mod>/_coop-rows/` with `<table>.txt`
     (`coop-rows 1` / `out <the file written>` / `in <the pack's copy>` / `rule <ROWS_RULE>` / `fit <size path>
     <size>`), so the next start
@@ -1073,24 +1073,45 @@ SHARED_NOTE = "player report 206"
 # and Player_Child in ActorInfo). The row both changed stays the nearer mod's, but its heap sizes are what the actor
 # may use: Character Select's characters need about twice Link's InstanceHeapSize (and a larger
 # PreActorRenderInfoHeapSize), the seed adds a little for its own changes. With the seed nearer, its row kept Link's
-# sizes and the characters were short of memory. So each heap size of such a row is the largest of every mod's
-# changed copy of it (the winner's, the pack's, the other mods'). The other fields stay the nearer mod's. The only
+# sizes and the characters were short of memory. Each mod's size is the game's plus what its own change needs, and the
+# actor holds both changes, so each heap size of such a row is the game's plus every mod's addition to it (the
+# winner's, the pack's, the other mods': design-enhanced-enemies-shared 3, point 4; the largest one alone before). The
+# pack and the Character Select mod count as one, by the larger: the pack is built with that mod's rows in its own
+# (build.py character_mod_rows, character_player_rows), the same change twice (Link's heaps would grow by it twice). A
+# row the game does not have, or one nobody raised, takes the largest. The other fields stay the nearer mod's. The only
 # such sizes in the actor tables are these two (GameActorInfo's MaxLife or PouchActorInfo's counts are not memory).
 HEAPS_NOTE = "two mods that change one actor's row"
 HEAP_FIELDS = ("InstanceHeapSize", "PreActorRenderInfoHeapSize")
 # (in each rows stamp: a table merged before this rule is merged again once, from its kept copy)
-ROWS_RULE = "heaps largest"
+ROWS_RULE = "heaps added"
 
 
-def larger_heaps(row, copies):
-    """HEAPS_NOTE: `row` with each HEAP_FIELDS field it has the largest of `copies` (every changed copy of that row,
-    the row itself among them). Returns (the row, a new dict when one was raised; [fields raised])."""
+def holds_characters(path):
+    """The mod at `path` is the Character Select mod, whose rows the pack holds too (build.py character_select_mods)."""
+    try:
+        with open(os.path.join(path, "characters.json"), "rb") as f:
+            doc = json.loads(f.read().decode("utf-8-sig"))
+    except (OSError, ValueError):
+        return False
+    return isinstance(doc, dict) and doc.get("mod") == "OoT Character Select"
+
+
+def added_heaps(row, copies, game=None):
+    """HEAPS_NOTE: `row` with each HEAP_FIELDS field it has the game's own (`game`: the game's row, or None) plus what
+    each of `copies` adds to it (every changed copy of that row, the row itself among them: a list of the rows that
+    are one mod's change, by their largest, per mod); without a game's size, or with nothing added, the largest of
+    them. Returns (the row, a new dict when one was raised; [fields raised])."""
     out, raised = row, []
     for field in HEAP_FIELDS:
         have = _whole(row.get(field))
         if have is None:
             continue
-        most = max((v for v in (_whole(c.get(field)) for c in copies) if v is not None), default=have)
+        each = [[v for v in (_whole(r.get(field)) for r in rs) if v is not None] for rs in copies]
+        sizes = [max(vs) for vs in each if vs]
+        most = max(sizes, default=have)
+        base = _whole(game.get(field)) if game else None
+        if base is not None and most > base:
+            most = base + sum(v - base for v in sizes if v > base)
         if most > have:
             if out is row:
                 out = dict(row)
@@ -1178,17 +1199,20 @@ def merge_rows_one(root, codec, fname, win_name, win_path, pack_path, say, other
     # The pack's changed rows of the game's own (UIScreen's Title_00 with Common added to its archives): taken where
     # the winner's row is still the game's own, as another mod's changed row is.
     mine = {row_id(r): r for r in rows}
-    # Every mod's changed copy of each row, told from the game's own (HEAPS_NOTE).
+    # Every mod's changed copy of each row, told from the game's own (HEAPS_NOTE): {row: {whose change: [its copies]}}.
     copies = {}
 
-    def changed_copies(theirs, skip=()):
+    def changed_copies(theirs, whose_change, skip=()):
         for k, r in theirs.items():
             if k not in skip and (k not in games or not same(r, games[k])):
-                copies.setdefault(k, []).append(r)
+                copies.setdefault(k, {}).setdefault(whose_change, []).append(r)
+
+    def change_of(name, path):   # ("": the pack's and Character Select's, one change)
+        return "" if is_pack(name) or holds_characters(path) else path
 
     if games:
-        changed_copies(mine)
-        changed_copies({row_id(r): r for r in pack_rows})
+        changed_copies(mine, change_of(win_name, win_path))
+        changed_copies({row_id(r): r for r in pack_rows}, "")
         take, b = changed_entries({row_id(r): r for r in pack_rows if row_id(r) in games}, games, mine)
         both += b
         taken.update(take)
@@ -1201,7 +1225,7 @@ def merge_rows_one(root, codec, fname, win_name, win_path, pack_path, say, other
             lengths.append((p, len(their_data)))
             theirs = {row_id(r): r for r in parse(their_data)}
             take, b = changed_entries(theirs, games, mine, skip={row_id(r) for r in added})
-            changed_copies(theirs, skip={row_id(r) for r in added})
+            changed_copies(theirs, change_of(n, p), skip={row_id(r) for r in added})
             both += [k for k in b if k not in both]
             for k, r in take.items():
                 taken.setdefault(k, r)
@@ -1209,8 +1233,8 @@ def merge_rows_one(root, codec, fname, win_name, win_path, pack_path, say, other
     by_id.update(taken)
     raised = []
     for k, rs in copies.items():
-        if len(rs) > 1 and k in by_id:
-            by_id[k], fields = larger_heaps(by_id[k], rs)
+        if sum(map(len, rs.values())) > 1 and k in by_id:
+            by_id[k], fields = added_heaps(by_id[k], list(rs.values()), games.get(k))
             if fields:
                 raised.append(k)
     if added or taken or raised:
@@ -1236,7 +1260,7 @@ def merge_rows_one(root, codec, fname, win_name, win_path, pack_path, say, other
     say(f"Actor tables: the game reads {win_name}'s RSDB/{fname}; merged in {whose} rows ({len(added) + len(taken)} "
         f"added). Its own copy is kept in {win_name}/{ROWS_KEEP} (merge_tables.py --undo puts it back)."
         + (f" {win_name} changed {', '.join(sorted(both))} too: its own kept." if both else "")
-        + (f" More than one changed {', '.join(sorted(raised))}: the largest heap sizes of them kept." if raised else ""))
+        + (f" More than one changed {', '.join(sorted(raised))}: the heap sizes they add put together." if raised else ""))
     return (f"table {fname} {fnv64_bytes(data)} {fnv64_bytes(pack_raw)}" if pack_path else None), need
 
 
@@ -4614,6 +4638,160 @@ def one_time_keys(root, romfs, say=print, keep=False):
     return 0
 
 
+
+# design-enhanced-enemies-shared 5 ("Mine: custom enemy names"): a seed's custom enemy (Enemy_C_...) is a copy of one of
+# the game's own, and its actor file names that base as its $parent (OOTRR custom_enemies/pack.rs actor_param; a sized
+# one names the custom one it was made from, size_clone.rs). The module's boss, shot and part tables name the game's own
+# enemies, so it looks a custom one up by its base (lichii/hook/coop_enemy_base.h).
+ENEMY_BASES_FILE = "coop-enemy-bases.txt"   # beside the mods (the module's CoopEnemyBase::kFile)
+ENEMY_BASES_HEAD = "coop-enemy-bases 1"
+CUSTOM_ENEMY = "Enemy_C_"
+_ACTOR_PARAM = re.compile(r"(?:^|/)Actor/([^/]+)\.engine__actor__ActorParam\.b?gyml$")
+
+
+def actor_parent(members, name):
+    """The actor that `name`'s own actor file (in its pack's members) names as its $parent; None when it names none."""
+    data = members.get(f"Actor/{name}.engine__actor__ActorParam.bgyml")
+    root = byml.loads(data) if data is not None else None
+    m = _ACTOR_PARAM.search(str(root.get("$parent") or "")) if isinstance(root, dict) else None
+    return m.group(1) if m else None
+
+
+def enemy_bases(root, romfs, say=print):
+    """Writes `<mods>/coop-enemy-bases.txt`: `base <custom enemy> <the game's own enemy it is a copy of>` for every
+    Enemy_C_ actor pack of the mods that are on, read from the packs (again only when one changed: the `key` line). No
+    such pack: no file. A pack that cannot be read, or one with no base among the game's enemies, is left out (the
+    module then goes by its own name). Never a reason to call the merge failed: nothing else needs the file."""
+    out_path = os.path.join(root, ENEMY_BASES_FILE)
+    packs = {}   # (custom enemy: its pack in the mod nearest the end of the load order, the one the game reads)
+    for _, p in load_order(root):
+        for f in _actor_packs(p):
+            if f.startswith(CUSTOM_ENEMY):
+                packs[f[:-len(".pack.zs")]] = os.path.join(p, "romfs", "Pack", "Actor", f)
+    if not packs:
+        if os.path.isfile(out_path):
+            os.remove(out_path)
+        return {}
+    key = "key " + hashlib.sha1("\n".join(_stat_line(root, packs[n]) for n in sorted(packs)).encode("utf-8")).hexdigest()
+    old = (read_text(out_path) or "").split("\n")
+    if old[:2] == [ENEMY_BASES_HEAD, key]:
+        say("Custom enemies: their bases are listed already (the same packs as at an earlier start).")
+        return dict(line.split(" ")[1:3] for line in old[2:] if line.startswith("base "))
+    codec, parents, unread = Codec(romfs), {}, []
+    for name, path in sorted(packs.items()):
+        try:
+            with open(path, "rb") as f:
+                parents[name] = actor_parent(sarc.read(codec.unpack(f.read())), name)
+        except Exception as e:   # (a broken pack, or the game's dictionaries not there: this one goes by its own name)
+            unread.append(f"{name} ({type(e).__name__})")
+    bases = {}
+    for name in parents:
+        base, seen = parents[name], {name}
+        while base in parents and base not in seen:   # (a sized copy of a custom enemy)
+            seen.add(base)
+            base = parents[base]
+        if base and base.startswith("Enemy_") and not base.startswith(CUSTOM_ENEMY):
+            bases[name] = base
+    lines = [ENEMY_BASES_HEAD, key] if not unread else [ENEMY_BASES_HEAD, "key -"]   # (unread: tried again next start)
+    write_atomic(out_path, ("\n".join(lines + [f"base {n} {b}" for n, b in sorted(bases.items())]) + "\n").encode("utf-8"))
+    say(f"Custom enemies: {len(bases)} of {len(packs)} listed with the game's own enemy they are made from "
+        f"({ENEMY_BASES_FILE})." + (f" Not read: {', '.join(unread[:5])}{' ...' if len(unread) > 5 else ''}." if unread else ""))
+    return bases
+
+
+# design-enhanced-enemies-squadala-side-0153 phase 1: what the randomizer's builder says about the enemy files it made
+# (enemies-manifest.json beside the mod: fight/manifest.rs), in the module's own words (lichii/hook/coop_enemy_set.h).
+# One source at most: the seed that is on, else the kit's own standalone build.
+ENEMY_SET_FILE = "coop-enemies.txt"   # beside the mods (the module's CoopEnemySet::kFile)
+ENEMY_SET_HEAD = "coop-enemies 1"
+ENEMY_MANIFEST = "enemies-manifest.json"
+ENEMY_FOUNDATION = 1                  # (the manifest's foundation_version; another may mean other keys)
+OWN_ENEMIES = "squadala-enemies"      # the kit's standalone build's folder
+ENEMY_SET_SHOTS = 64                  # (CoopEnemySet::kMaxShots)
+_SHA256 = re.compile(r"[0-9a-f]{64}")
+_ENEMY_WORD = re.compile(r"[!-~]{1,64}")
+
+
+def enemy_set_lines(manifest, source):
+    """coop-enemies.txt's lines for one manifest. ValueError: not a manifest this kit knows."""
+    if not isinstance(manifest, dict):
+        raise ValueError("not a list of names")
+    version = manifest.get("foundation_version")
+    if type(version) is not int or version != ENEMY_FOUNDATION:
+        raise ValueError(f"foundation version {version!r}, this kit knows {ENEMY_FOUNDATION}")
+
+    def rows(key):
+        value = manifest.get(key)
+        if not isinstance(value, list) or not all(isinstance(r, dict) for r in value):
+            raise ValueError(f"{key} is not a list of rows")
+        return value
+
+    def word(value):
+        return value if isinstance(value, str) and _ENEMY_WORD.fullmatch(value) else None
+
+    def digest(key, none_ok=False):
+        value = manifest.get(key)
+        if none_ok and key in manifest and value is None:
+            return None
+        if not isinstance(value, str) or not _SHA256.fullmatch(value.lower()):
+            raise ValueError(f"{key} is no SHA-256")
+        return value.lower()
+
+    built, extra = digest("built_files_sha256"), digest("extra_behaviors_sha256", none_ok=True)
+    bits = 0
+    for key, bit in (("custom", 1), ("enhanced", 2)):
+        if not isinstance(manifest.get(key), bool):
+            raise ValueError(f"{key} is neither true nor false")
+        bits |= bit if manifest[key] else 0
+    skipped = rows("skipped")
+    lines = [ENEMY_SET_HEAD, "source " + " ".join(source.split()), f"built {built}", f"extra {extra or '-'}",
+             f"bits {bits | (4 if extra else 0)}", f"skipped {len(skipped)}"]
+    lines += ["skip " + "".join(c if " " <= c <= "~" else "?" for c in str(r.get("file")))[:100] for r in skipped[:8]]
+    lines += [f"flag {n}" for n in sorted({word(r.get("name")) for r in rows("gamedata_flags")} - {None})]
+    shots, bad = set(), 0
+    for r in rows("projectiles"):
+        actor, maker, sync = word(r.get("actor")), word(r.get("maker")), r.get("sync")
+        if actor is None or maker is None or not maker.startswith("Enemy_"):
+            bad += 1
+            continue
+        # (a word the module does not know, or none, is still listed: it then leaves the shot to each game and says so)
+        shots.add(f"shot {actor} {maker} {word(sync) or '-'}")
+    bad += max(0, len(shots) - ENEMY_SET_SHOTS)
+    return lines + sorted(shots)[:ENEMY_SET_SHOTS], bad
+
+
+def enemy_set(root, say=print):
+    """Writes <mods>/coop-enemies.txt from the manifest of the enemy source that is on. No manifest, or one this kit
+    does not know: no file. True when there is one. Never a reason to call the merge failed: nothing else needs it."""
+    out_path = os.path.join(root, ENEMY_SET_FILE)
+    on = [(n, p) for n, p in load_order(root) if os.path.isfile(os.path.join(p, ENEMY_MANIFEST))]
+    source = (next(((n, p) for n, p in reversed(on) if is_seed(n, p)), None)
+              or next(((n, p) for n, p in reversed(on) if fold(n).rsplit("/", 1)[-1] == OWN_ENEMIES), None))
+    lines = None
+    if source:
+        name, path = source
+        try:
+            with open(os.path.join(path, ENEMY_MANIFEST), encoding="utf-8-sig") as f:
+                lines, bad = enemy_set_lines(json.load(f), name)
+            say(f"Enemy files: {name}'s list read ({ENEMY_SET_FILE})."
+                + (f" {bad} of its projectiles left out (no usable names, or more than {ENEMY_SET_SHOTS})." if bad else ""))
+        except (OSError, ValueError, RecursionError) as e:   # (ValueError: broken JSON and text too)
+            say(f"Enemy files: {name}'s {ENEMY_MANIFEST} not used ({e}): the game goes on as without it.")
+    if lines is None:
+        if os.path.isfile(out_path):
+            os.remove(out_path)
+        return False
+    data = ("\n".join(lines) + "\n").encode("utf-8")
+    try:
+        with open(out_path, "rb") as f:
+            if f.read() == data:
+                return True
+    except OSError:
+        pass
+    write_atomic(out_path, data)
+    return True
+
+
 def undo(root, say=print):
     """Puts each kept original back, but only over the table the merge wrote: a new seed put into the folder since
     keeps its own table (the kept one is the old seed's). The kept folder and the mark go either way."""
@@ -4621,6 +4799,10 @@ def undo(root, say=print):
     put_back_screens(root, say)   # (check_screen_rows: the pack's own screens table and layout list)
     if os.path.isfile(os.path.join(root, ONE_TIME_FILE)):   # (one_time_keys: written again at the next start)
         os.remove(os.path.join(root, ONE_TIME_FILE))
+    if os.path.isfile(os.path.join(root, ENEMY_BASES_FILE)):   # (enemy_bases: written again at the next start)
+        os.remove(os.path.join(root, ENEMY_BASES_FILE))
+    if os.path.isfile(os.path.join(root, ENEMY_SET_FILE)):   # (enemy_set: written again at the next start)
+        os.remove(os.path.join(root, ENEMY_SET_FILE))
     if os.path.isfile(os.path.join(root, OTHER_ACTORS_FILE)):   # (other_actor_fit: read again at the next start)
         os.remove(os.path.join(root, OTHER_ACTORS_FILE))
     for name, path in find_mods(root).items():
@@ -5042,6 +5224,14 @@ def _merge_steps(a, game, packed):
                 fit[k] = max(fit.get(k, 0), n)
         once_failed = step("One-time pickups: not listed",
                            lambda: one_time_keys(a.mods, a.romfs, keep=bool(game) and not a.romfs), 1)
+        try:
+            enemy_bases(a.mods, a.romfs)
+        except Exception as e:   # (its own line; nothing the other steps write depends on it)
+            print(f"Custom enemies: not listed ({type(e).__name__}: {e}).")
+        try:
+            enemy_set(a.mods)
+        except Exception as e:   # (as above)
+            print(f"Enemy files: not listed ({type(e).__name__}: {e}).")
         failed = 0
         if any(line.split(": ", 1)[0].endswith(TAIL) for line in won):
             # (a merged archive is larger than the winner's: with a store mod's size table nothing can make room for it,
