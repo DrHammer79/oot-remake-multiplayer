@@ -75,6 +75,9 @@
 #include "coop_every.h"
 #include "coop_rogue_director.h"  // design-rogue-bosses B3: RunOn (no boss story in a run)
 #include "coop_rush_end.h"  // build-rush-end-p1-0144: a boss rush stage's end asked of our game
+#ifdef COOP_HOOKSHOT
+#include "coop_save.h"  // design-final-intro-late-0153: OnTitle
+#endif
 
 namespace CoopBoss {
 namespace {
@@ -348,6 +351,7 @@ struct Glue {
         std::uint32_t scene_loads = 0;
     };
     std::optional<RoomEntry> entry;
+    bool link_dead_last = false;  // design-final-intro-late-0153: our Link's life last read in a boss's scene was 0
     std::optional<std::string> entry_scene;  // the last scene seen (scene loads during an entry's wait)
     void EntryLine(const Local& local, std::uint64_t at_us);
 
@@ -719,21 +723,38 @@ bool Glue::Scenes(Core::System& system, std::uint64_t main, const Local& local, 
     here.position = local.position;
     here.event = event;
     here.self = local.self;
+#ifdef COOP_HOOKSHOT
+    here.title = CoopSave::OnTitle();
+#endif
     here.max_life = max_life;
     here.max_life_from_others = max_life && *max_life == max_life_from_others.load();
     // build-boss-ganondorf-end-0144: the scene's boss (a dungeon's boss room, or Ganondorf's / Ganon's death scene:
     // without them boss_ours was never known there and Join played the death flow alone: black for every follower).
     if (const auto sb = local.scene ? CoopBoss::BossOfScene(*local.scene) : std::nullopt) {
         std::span<const std::string_view> bodies = sb->bodies;
-        if (!sb->later.empty() && (CoopObjects::LastBossOurs(sb->later).has_value() ||
-                                   CoopObjects::LastBossAlive(sb->later).has_value())) {
+        // fix-ganon-first-half-bodies-0153: not "LastBossAlive(later) has a value": it has one on every fresh walk.
+        if (!sb->later.empty() && CoopObjects::LastBossLaterIsBoss(sb->bodies, sb->later)) {
             bodies = sb->later;  // Ganon's second half is loaded: it is the boss now
         }
         here.boss_ours = CoopObjects::LastBossOurs(bodies);
         here.boss_alive = CoopObjects::LastBossAlive(bodies);
+        // (kept while unread: a Game Over or an event may take our Link off the walk before the boss)
+        if (const auto life = CoopObjects::OurLinkLife()) {
+            link_dead_last = *life <= 0;
+        }
+        here.link_dead = link_dead_last;
         if (sb->room != nullptr) {
             here.boss_made = CoopObjects::LastBossAlive(sb->appear);  // row 361
             here.boss_gone = CoopObjects::LastBossGone(sb->appear);
+            if (sb->appear.size() > 1) {
+                // fix-twinrova-wipe-catch-up-0153: the sisters appear, the fused Twinrova (Bodies' first) comes later.
+                here.boss_later = CoopObjects::LastBossOnWalk(sb->bodies.first(1));
+            }
+        } else if (!sb->later.empty()) {
+            // design-final-intro-late-0153: which of Ganon's halves stands here now. Not LastBossAlive: his first half
+            // is deleted at 1 % life, and a boss deleted alive reads alive for the rest of the scene.
+            here.boss_later = CoopObjects::LastBossOnWalk(sb->later);
+            here.boss_made = !*here.boss_later && CoopObjects::LastBossOnWalk(sb->bodies);
         }
     }
     // fix-boss-end-hold-0144: which rows' boss is on our walk, wherever we are (a stage too).
@@ -825,7 +846,7 @@ bool Glue::Scenes(Core::System& system, std::uint64_t main, const Local& local, 
             const auto sb = CoopBoss::BossOfScene(death_scene);
             if (sb && scenes.phase(sb->row) >= CoopBossScenes::Director::Phase::outro &&
                 (death_scene == *local.scene || scenes.DeathBegunHere(sb->row, here))) {
-                for (const auto body : CoopBoss::AllBodies(*sb)) dying.emplace_back(body);
+                for (const auto body : CoopBoss::DyingBodies(*sb, scenes.DeathDue(sb->row))) dying.emplace_back(body);
             }
         }
     }

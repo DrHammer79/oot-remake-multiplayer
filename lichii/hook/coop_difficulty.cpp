@@ -3,6 +3,7 @@
 // Difficulty, the rules (coop_difficulty.h). No emulator code.
 
 #include "coop_difficulty.h"
+#include "coop_joint_costs.h"
 
 #include <algorithm>
 #include <array>
@@ -14,6 +15,7 @@
 #include <iterator>
 #include <string>
 #include <vector>
+#include <utility>
 
 namespace CoopDifficulty {
 namespace {
@@ -808,6 +810,13 @@ struct SpotArea {
 
 } // namespace
 
+namespace {
+Area AreaAt(const SpotArea& a) {
+    return Area{a.name, std::span<const AreaEnemy>(kSpotEnemies).subspan(a.enemy_begin, a.enemy_end - a.enemy_begin),
+                std::span<const Marker>(kSpotGround).subspan(a.ground_begin, a.ground_end - a.ground_begin)};
+}
+} // namespace
+
 std::optional<Area> AreaOf(std::uint64_t hash) {
     static const std::map<std::uint64_t, std::size_t> kAreaOf = [] {
         std::map<std::uint64_t, std::size_t> m;
@@ -822,13 +831,40 @@ std::optional<Area> AreaOf(std::uint64_t hash) {
     if (it == kAreaOf.end()) {
         return std::nullopt;
     }
-    const SpotArea& a = kSpotAreas[it->second];
-    return Area{a.name, std::span<const AreaEnemy>(kSpotEnemies).subspan(a.enemy_begin, a.enemy_end - a.enemy_begin),
-                std::span<const Marker>(kSpotGround).subspan(a.ground_begin, a.ground_end - a.ground_begin)};
+    return AreaAt(kSpotAreas[it->second]);
 }
 
-AreaPlan PlanArea(const Area& area, std::uint16_t count_pct, const NameTest& special, std::size_t most) {
+std::vector<Area> Areas() {
+    std::vector<Area> out;
+    out.reserve(std::size(kSpotAreas));
+    for (const SpotArea& a : kSpotAreas) {
+        out.push_back(AreaAt(a));
+    }
+    return out;
+}
+
+std::optional<Area> AreaNamed(std::string_view scene) {
+    for (const SpotArea& a : kSpotAreas) {
+        if (a.name == scene) {
+            return AreaAt(a);
+        }
+    }
+    return std::nullopt;
+}
+
+unsigned PlacedJoints(const Area& area) {
+    unsigned sum = 0;
+    for (const AreaEnemy& e : area.enemies) {
+        sum += CoopJoints::JointCost(e.name);
+    }
+    return sum;
+}
+
+AreaPlan PlanArea(const Area& area, std::uint16_t count_pct, const NameTest& special, std::size_t most, bool seed) {
     AreaPlan plan;
+    if (seed) {
+        most = std::min<std::size_t>(most, CoopJoints::kSeedCopies);
+    }
     std::vector<Point> apart;  // every enemy placed here, then every spot taken
     apart.reserve(area.enemies.size());
     for (const AreaEnemy& e : area.enemies) {
@@ -840,6 +876,7 @@ AreaPlan PlanArea(const Area& area, std::uint16_t count_pct, const NameTest& spe
     }
     std::stable_sort(sorted.begin(), sorted.end(),
                      [](const AreaEnemy* a, const AreaEnemy* b) { return a->hash < b->hash; });
+    unsigned joints = PlacedJoints(area);  // the placed enemies', then every planned copy's
     for (const AreaEnemy* e : sorted) {
         if (TreatmentOf(e->name, e->hash) != Treatment::copies || (special && special(e->name))) {
             continue;
@@ -851,6 +888,12 @@ AreaPlan PlanArea(const Area& area, std::uint16_t count_pct, const NameTest& spe
         const std::size_t before = apart.size();
         if (before - area.enemies.size() + want > most) {
             plan.no_spot.insert(e->hash);  // past the area's cap (placement id order): its weight
+            continue;
+        }
+        // (a seed's: priced by kSeedCopies, the table's kinds are not the ones that stand there)
+        const unsigned cost = seed ? 0u : want * CoopJoints::JointCost(e->name);
+        if (cost > 0 && joints + cost > CoopJoints::kJointBudget) {
+            plan.no_spot.insert(e->hash);  // past the physics joints' budget: its weight
             continue;
         }
         while (apart.size() - before < want) {
@@ -865,16 +908,26 @@ AreaPlan PlanArea(const Area& area, std::uint16_t count_pct, const NameTest& spe
             plan.no_spot.insert(e->hash);
             continue;
         }
+        joints += cost;
         plan.spots[e->hash].assign(apart.begin() + static_cast<std::ptrdiff_t>(before), apart.end());
     }
     return plan;
 }
 
 std::size_t Extras::Plan(std::string_view scene, const std::vector<Original>& walk, std::uint16_t count_pct,
-                         bool boss_here, std::uint64_t now_ms) {
+                         bool boss_here, std::uint64_t now_ms, bool seed) {
     if (scene != scene_) {
         Reset();
         scene_ = std::string(scene);
+    }
+    remade_ = 0;
+    if (!boss_here && count_pct > 100 && Remake(walk, count_pct, now_ms)) {
+        Reset();  // loaded again with another number of the scene's since: a visit of its own
+        scene_ = std::string(scene);
+    }
+    on_walk_.clear();
+    for (const Original& o : walk) {
+        on_walk_[o.hash] = o.address;
     }
     if (boss_here || count_pct <= 100) {
         return 0;
@@ -900,7 +953,8 @@ std::size_t Extras::Plan(std::string_view scene, const std::vector<Original>& wa
         }
         auto plan = plans_.find(area->name);
         if (plan == plans_.end()) {
-            plan = plans_.emplace(area->name, PlanArea(*area, count_pct, special_, kMost)).first;
+            plan = plans_.emplace(area->name, PlanArea(*area, count_pct, special_, kMost, seed)).first;
+            planned_pct_ = count_pct;
         }
         if (plan->second.no_spot.contains(o.hash)) {
             no_spot_.insert(o.hash);
@@ -924,6 +978,65 @@ std::size_t Extras::Plan(std::string_view scene, const std::vector<Original>& wa
         }
     }
     return added;
+}
+
+void Extras::Loaded(const std::function<bool(const Extra&)>& still) {
+    for (Extra& e : extras_) {
+        if (e.address != 0 && !e.gone && !still(e)) {
+            e.gone = true;
+            by_address_.erase(e.address);
+        }
+    }
+    // (a second load before the first one was judged: the actors before the first still count)
+    if (to_remake_.empty() || reloaded_) {
+        before_ = on_walk_;
+        owed_ = std::exchange(to_remake_, {});  // (rooms not entered since the load before: owed whatever this one is)
+        reloaded_ = false;
+    }
+    for (const auto& [hash, count] : planned_) {
+        to_remake_.insert(hash);
+    }
+}
+
+bool Extras::Remake(const std::vector<Original>& walk, std::uint16_t count_pct, std::uint64_t now_ms) {
+    if (to_remake_.empty()) {
+        return false;
+    }
+    bool same = false;
+    for (const Original& o : walk) {
+        const auto was = before_.find(o.hash);
+        if (was != before_.end() && was->second != 0) {
+            (was->second == o.address ? same : reloaded_) = true;
+        }
+    }
+    if (same && !reloaded_) {
+        to_remake_ = std::exchange(owed_, {});  // the actors of before: nothing was loaded again
+        reloaded_ = true;                       // (what is owed still is from the load before)
+    } else if (reloaded_) {
+        owed_.clear();
+        if (count_pct != planned_pct_ && by_address_.empty()) {
+            return true;
+        }
+    }
+    for (const Original& o : walk) {
+        // One that was not there before the load and is now has a new body as well (its room, or it was killed).
+        if ((!reloaded_ && before_.contains(o.hash)) || to_remake_.erase(o.hash) == 0) {
+            continue;
+        }
+        for (unsigned i = 0; i < planned_[o.hash]; ++i) {
+            const std::uint64_t hash = ExtraHash(o.hash, i);
+            const auto e = std::find_if(extras_.begin(), extras_.end(), [&](const Extra& x) { return x.hash == hash; });
+            if (e == extras_.end() || (e->address != 0 && !e->gone)) {
+                continue;  // its actor is still here: never made twice
+            }
+            e->key = next_key_++;
+            e->asked_ms = now_ms;
+            e->address = 0;
+            e->gone = false;
+            ++remade_;
+        }
+    }
+    return false;
 }
 
 void Extras::Bind(const std::map<std::uint64_t, std::uint64_t>& live) {
@@ -974,8 +1087,13 @@ void Extras::Reset() {
     planned_.clear();
     no_spot_.clear();
     by_address_.clear();
+    on_walk_.clear();
+    before_.clear();
+    to_remake_.clear();
+    owed_.clear();
+    reloaded_ = false;
+    planned_pct_ = 0;
 }
-
 
 unsigned Horde::PerRoll(std::size_t players_near, std::uint16_t count_pct) {
     if (count_pct <= 100 || players_near <= 1) {

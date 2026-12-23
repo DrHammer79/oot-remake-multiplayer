@@ -438,6 +438,18 @@ void Requester::WantByBody(std::string name, std::string scene, std::uint64_t at
     }
 }
 
+void Requester::WantByAsker(std::string name, std::string scene, std::uint64_t at_us, std::uint64_t max_age_us,
+                            std::array<float, 3> place) {
+    const std::string key = name;
+    WantByBody(std::move(name), std::move(scene), at_us, max_age_us, std::string(kAskerNames[0]));
+    for (Wanted& w : wanted_) {
+        if (w.name == key) {
+            w.asker_at = place;
+            w.own = false;  // the scene may be over for the group while it waits: dropped then
+        }
+    }
+}
+
 bool Requester::WriteArgs(CoopPuppet::Guest& guest) {
     std::uint32_t capacity = 0, count = 0;
     std::uint64_t entries = 0;
@@ -668,13 +680,18 @@ std::optional<CoopPuppet::Call> Requester::Step(CoopPuppet::Guest& guest, bool a
         // fix-ganon-p2-starter-0144 P1: through our own body's performer, or not at all (WantByBody).
         const std::string body = pick->body;
         std::uint64_t actor = 0;
-        CoopFairy::WalkActors(guest, main, [&](std::uint64_t a) {
-            if (CoopFairy::ActorPresent(guest, a) && CoopFairy::ActorNamed(guest, a, body)) {
-                actor = a;
-                return true;
-            }
-            return false;
-        });
+        if (pick->asker_at) {  // WantByAsker: a room has many of that name, only the one placed there is the scene's
+            const std::string_view names[] = {body};
+            actor = NearestActor(guest, main, names, *pick->asker_at, kAskerNearM);
+        } else {
+            CoopFairy::WalkActors(guest, main, [&](std::uint64_t a) {
+                if (CoopFairy::ActorPresent(guest, a) && CoopFairy::ActorNamed(guest, a, body)) {
+                    actor = a;
+                    return true;
+                }
+                return false;
+            });
+        }
         const std::uint64_t performer = actor != 0 ? PerformerOf(guest, actor) : 0;
         if (performer == 0) {
             notes_.push_back("live event " + pick->name + ": its starter " + body +

@@ -212,6 +212,8 @@
 #include "coop_pause_tab.h"
 #include "coop_pause_world.h"
 #include "coop_scene_flow.h"
+#include "coop_scene_hold.h"  // design-ruto-meeting-under-way-0153: one game at a time
+#include "coop_joint_log.h"
 #include "coop_ui_heap.h"
 #include "coop_event_run.h"
 #include "coop_longshot_settings.h"
@@ -1565,6 +1567,10 @@ void RunCalls(void* ctx) {
     // fix-form-held-pack-0141 (row 576): a form swap refused because the pack is held (solo too): the chat says why.
     if (CoopEnemyFormsGame::TakeHeldRefusal()) {
         if (CoopRando::Rando* r = CoopModsRuntime::Rando(); r != nullptr) r->SayHeld();
+    }
+    // fix-form-refused-pick-silent-0153: ... and for any other reason (holding something, carried, held, stunned).
+    if (const std::string_view why = CoopEnemyFormsGame::TakeRefusal(); !why.empty()) {
+        CoopHook::LocalNotice(std::string(why));
     }
     {   // design-element-fx-0152 P2: call()'s x8 is (sp - 0xb0) & ~0xf and scratch()'s place (sp - 0x1c0) & ~0xf of the
         // hook's sp (patch 0004, v4 0002: bridge_call, bridge_scratch), so always 0x110 further on.
@@ -3336,6 +3342,10 @@ static CoopDraw::Scene BuildScene() {
         std::erase_if(s.markers->items, [](const CoopHook::Marker& m) { return !m.self; });
     }
     s.dbno = CoopDbno::Shown();  // down but not out: one line (coop_dbno_draw.h)
+    // fix-revive-b-in-menu-0153: under the game's - or + menu B is the menu's, so no "Hold B to revive" there.
+    if (s.dbno && s.dbno->kind == CoopDbno::View::Kind::reviving && GameMenuCovers()) {
+        s.dbno.reset();
+    }
     // With the game's own UI up (coop_native_ui.h: the banner is found and works), the line is held on the game's
     // banner (SimpleInfo_00) and nothing is drawn; let go when down ends. Without it (LICHII_COOP_NATIVE_UI=0, a game
     // that gave no memory): the drawn line, text only.
@@ -4036,6 +4046,26 @@ static void UiHeapLog(bool at_load) {
     last = std::move(now);
 }
 
+// design-joint-budget-0153 phase 0 (coop_joint_log.h): `coop: physics: constraints N of 3584, most M (world 0); ...`, how
+// full the game's physics joint tables are; once a run each a line when a world passed 2500 and 3200. Called off the
+// frame only, as UiHeapLog. Plain guest reads; build e0f3ccfa only; a failed read = no line. Solo too.
+static void JointLog(std::string_view when) {
+    if (g_api == nullptr || CoopRuntime::MainBuildHex().rfind("e0f3ccfaf50065ae", 0) != 0) {
+        return;
+    }
+    static std::mutex mutex;
+    static CoopJointLog::Marks marks;
+    std::lock_guard lock(mutex);
+    const CoopJointLog::Reading r = CoopJointLog::Read(
+        [](std::uint64_t a, void* out, std::size_t n) { return CoopRuntime::Read(a, out, n); }, CoopRuntime::MainBase());
+    if (const std::string line = CoopJointLog::Line(r); !line.empty()) {
+        LOG_INFO(Core, "coop: physics: {}{}", when, line);
+    }
+    for (const std::string& line : marks.Passed(r)) {
+        LOG_INFO(Core, "coop: physics: {}", line);
+    }
+}
+
 // Rows 436 + 83 (coop_local_pace.h): this game is in play for the local pace's log line: past the title and not in a scene
 // load (Sequence_IsLoadingBanc, as the native UI's scene load below keeps it each frame: no second guest read). Once a
 // second, solo too.
@@ -4090,6 +4120,7 @@ void Frame(void* ctx, int site) {
                     }
                 }
                 UiHeapLog(false);   // row 500 Part B: the UI screens' heap, on this same off-frame thread
+                JointLog("");       // design-joint-budget-0153: the physics joint tables' fill, same thread
             });
         }
     }
@@ -4161,7 +4192,13 @@ void Frame(void* ctx, int site) {
                                  : "screens handed out once the game's HUD screen has run");
                 if (loading) {   // row 500 Part B: the UI screens' heap as the load starts, read off the frame
                     static CoopOffFrame::Slot ui_heap_read;
-                    ui_heap_read.Start([] { UiHeapLog(true); });
+                    ui_heap_read.Start([] {
+                        UiHeapLog(true);
+                        JointLog("at a scene load's start: ");   // (the scene left: its fill at the end)
+                    });
+                } else {
+                    static CoopOffFrame::Slot joint_read;
+                    joint_read.Start([] { JointLog("at a scene load's end: "); });
                 }
             }
             CoopNativeUi::SetSceneLoading(loading);
@@ -5530,6 +5567,12 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
             // owner's ask (coop_boss_ask.h Gate; at most 90 s). Any other request (doors, story, ours) passes.
             if (named && CoopBossAsk::On() &&
                 CoopBossAsk::TheBook().Gate(name, CoopEvery::NowUs()) == CoopBossAsk::Verdict::hold) {
+                x[0] = 0;
+                return 1;
+            }
+            // design-ruto-meeting-under-way-0153: a story scene only its starter's game can play, which another player's
+            // game plays now (coop_scene_hold.h): ours is not started, our Link stays free. No hold ever exists in Solo.
+            if (named && CoopSceneHold::TheBook().Gate(name, CoopEvery::NowUs())) {
                 x[0] = 0;
                 return 1;
             }
