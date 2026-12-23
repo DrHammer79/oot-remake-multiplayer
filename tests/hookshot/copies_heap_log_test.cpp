@@ -81,6 +81,41 @@ TEST_CASE("copies' heap log: a walk the game changed under, or a failed read, gi
     CHECK(w.Sample(m.Read(), true).empty());
 }
 
+TEST_CASE("copies' heap log: the bin class: its own free count, the largest block of the highest bin") {
+    constexpr std::uint64_t kAllocator = kHeap + 0x100, kFirst = kHeap + 0x10000, kSecond = kHeap + 0x20000;
+    Memory m;
+    m.Heap(50000 * kKb, {});
+    m.Put(kHeap, kBase + C::kBinVtable);
+    m.Put(kHeap + C::kAllocator, kAllocator);
+    m.Put(kAllocator + C::kBinFree, 12000 * kKb);
+    m.Put(kAllocator + C::kRows, std::uint32_t{1u << 3 | 1u << 9});
+    m.Put(kAllocator + C::kRowBins + 4 * 9, std::uint32_t{1u << 2 | 1u << 7});
+    m.Put(kAllocator + C::kBins + 0x100 * 9 + 8 * 7, kFirst);
+    const auto block = [&](std::uint64_t at, std::uint64_t bytes, std::uint64_t next) {
+        m.Put(at, C::kBlockMagic);
+        m.Put(at + C::kBlockUnits, static_cast<std::int32_t>(bytes / 8));
+        m.Put(at + C::kBlockNext, static_cast<std::int32_t>((static_cast<std::int64_t>(next) - static_cast<std::int64_t>(at)) / 8));
+    };
+    block(kFirst, 4000 * kKb + C::kBlockHead, kSecond);
+    block(kSecond, 4100 * kKb + C::kBlockHead, kFirst);
+    const C::Reading r = m.Read({kHeap + 0x5000});
+    REQUIRE(r.heap.ok);
+    CHECK(r.heap.free == 12000 * kKb);
+    CHECK(r.heap.largest == 4100 * kKb);
+    CHECK(r.inside == 1);
+    C::Watch w;
+    CHECK(w.Sample(r, false).find("free 12000 KB, largest block 4100 KB of 50000 KB") != std::string::npos);
+    m.Put(kSecond, std::uint32_t{0});               // the block went while it was read: no number, nothing said
+    CHECK_FALSE(m.Read().heap.ok);
+    CHECK(w.Sample(m.Read(), true).empty());
+    block(kSecond, 4100 * kKb, kHeap - 0x1000);     // out of the heap
+    CHECK_FALSE(m.Read().heap.ok);
+    m.Put(kAllocator + C::kRows, std::uint32_t{0}); // full
+    m.Put(kAllocator + C::kBinFree, std::uint64_t{0});
+    CHECK(m.Read().heap.ok);
+    CHECK(m.Read().heap.largest == 0);
+}
+
 TEST_CASE("copies' heap log: a line only for a step lower, and the lowest stays until the next load") {
     Memory m;
     C::Watch w;
