@@ -3568,11 +3568,57 @@ TEST_CASE("boss-fight-reset: a wipe and Try Again back inside the room is a new 
     a.Tick(a.Load());
     CHECK(a.d.phase(kPhantom) == Phase::fight);
     a.Says(2, proto::BossState::left);           // (their load after their death)
+    a.t += CoopBoss::kDeadLoadUs;
     a.Tick(a.Load());
     CHECK(a.d.phase(kPhantom) == Phase::none);
     const Actions out = a.Tick(a.Here(kForestIn, true), Took("Dm_ForestTemple_BossIn"));
     CHECK(a.d.phase(kPhantom) == Phase::intro);
     CHECK_FALSE(out.skip);
+}
+
+TEST_CASE("boss-fight-reset: alone at no life, a frame that cannot be read does not end the running fight") {
+    ForestGame a{{}, 1};
+    a.ToFight(true);
+    Local dead = a.Here(kForestIn);
+    dead.link_dead = true;
+    a.Tick(dead);
+    a.Tick(a.Load());  // one frame without a reading
+    a.Tick(dead);
+    a.t += 5'000'000;
+    a.Tick(dead);
+    a.Tick(a.Load());  // and another, long after the first
+    a.Tick(a.Here(kForestIn));  // (the bottled fairy's revive)
+    CHECK(a.d.phase(kPhantom) == Phase::fight);
+    a.Tick(a.Load());  // a load alone, not dead
+    a.t += 5'000'000;
+    a.Tick(a.Load());
+    CHECK(a.d.phase(kPhantom) == Phase::fight);
+    SUBCASE("a load after a death seen only when it is over") {
+        a.Tick(dead);
+        a.Tick(a.Load());
+        a.t += 5'000'000;
+        a.Tick(a.Here(kForestIn));
+        CHECK(a.d.phase(kPhantom) == Phase::none);
+    }
+}
+
+TEST_CASE("boss-fight-reset: a fight in a boss rush stage is judged by the starter's place, not the dungeon's room") {
+    const std::string stage = "DodongoStage";
+    const Vec at{5.0f, 0.0f, 5.0f};
+    Director c;
+    Local l = At(kFar, 3);
+    l.others_at = {{1, std::nullopt, std::nullopt}};  // (their place not known yet)
+    c.Receive(Scene(1, 1, proto::BossSceneKind::intro_start, at, stage));
+    c.Receive(Scene(1, 1, proto::BossSceneKind::intro_end, at, stage));
+    c.Tick(l, {}, 1'000'000);
+    c.Tick(l, {}, 1'100'000);
+    REQUIRE(c.phase(1) == Phase::fight);
+    l.others_at = {{1, stage, at}};
+    c.Tick(l, {}, 1'200'000);
+    CHECK(c.phase(1) == Phase::fight);
+    l.others_at = {{1, std::string("HyruleField"), at}};
+    c.Tick(l, {}, 1'300'000);
+    CHECK(c.phase(1) == Phase::none);
 }
 
 TEST_CASE("boss-fight-reset: the last one quits, also during a load") {
