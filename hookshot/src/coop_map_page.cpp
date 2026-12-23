@@ -479,6 +479,10 @@ void SearchHud(void* ctx, const HosCoopApi* api, const Menu& menu) {
         for (std::size_t k = 0; k < kinds.size(); ++k) {
             if (!g_hud_panes[k].Update(layout, screen, true, now,
                                        [&] { return FindPane(ctx, api, layout, kinds[k].marker) != 0; })) {
+                // (not that kind now: what was found for it in a screen made there before is not in this one)
+                std::lock_guard lock(g_hud_found_mutex);
+                std::erase_if(g_hud_found,
+                              [&](const HudScreenFound& f) { return f.screen == screen && f.kind == k; });
                 continue;
             }
             {
@@ -808,10 +812,11 @@ void Frame(void* ctx, const HosCoopApi* api) {
     }
     if (load_said) g_mapin_via_title = g_mapin_title_seen, g_mapin_title_seen = false;   // fix-minimap-load-0141
     load_said = false;
-    const auto menu = MenuState();
+    auto menu = MenuState();
     if (!menu) {
         return;
     }
+    KeepListed(*menu, CoopRuntime::MainBase(), Read64);   // (a screen just freed is not looked in: issue 340)
     Probe(*menu);
     Shake(*menu, NowMs());  // row 521 phase 1
     SearchStatus(ctx, api, *menu);  // (row 141: the game's own HUD, for the player list's top)
