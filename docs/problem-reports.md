@@ -364,3 +364,5 @@ Rows 2232 and 2110 (0152): a puppet's refused gear put that is asked again (`...
 Row 2233 (0152): `host: refused a connection, reason 9: the host did not let <name> in` (the host's own choice, with or without ` (and keeps them out)`) is routine; `puppet: live use: P<n> family <f> off until the scene changes (...): their donor shows it` (a designed fallback) is context. Both filters.
 
 Row 2244 (0152): `save: asked our game for its own autosave (an event's end request), for the test commands' autosave: the game's own gate may refuse it` is the ask itself, so it is routine (both filters); a failed or refused save stays a problem.
+
+Row 2267 (0153): routine (both filters) are the link-down navi notes `navi state: ... sending NAVI_STATE (not sent)` and `navi: our Npc_Navi is out at ..., sending NAVI_SAMPLE (not sent)`; `unstuck: you kept falling: refused: unstuck: not while you are down` (every other reason stays a problem); `boss aim: <actor> lost its target: ...: its own AI picks again` (still in the crash tail); and a boss's watched `copy key` count line with `0 uncancelled, 0 refused` (any other number in either stays a problem).

@@ -2386,6 +2386,27 @@ class DeniedJoinAndLiveUseLines(unittest.TestCase):
                                       "changes (3 mismatches in 10 s): their donor shows it"), "context")
 
 
+class ZzlLines(unittest.TestCase):  # tooling-problem-filter-zzl-0152 (row 2267)
+    def test_designed_lines_are_routine_near_misses_count(self):
+        for line in (
+            "[hos host] coop: navi state: ours type 3 lock 1 hidden 0 target none, sending NAVI_STATE (not sent)",
+            "[hos host] coop: navi state: ours type 2 lock 0 hidden 0 target P2 (1.00 -2.50 0.00 from their body), sending NAVI_STATE (not sent)",
+            "[hos host] coop: navi: our Npc_Navi is out at 12.00 -3.50 0.25 from our Link, sending NAVI_SAMPLE (not sent)",
+            "[hos host] coop: unstuck: you kept falling: refused: unstuck: not while you are down (the ask was refused, in spot04)",
+            "[hos host] coop: boss aim: Boss_Goma lost its target: slot 0 holds no actor for 1500 ms (kind 2): its own AI picks again (a slot is set from outside only while it holds an actor)",
+            "[hos host] coop: bosses: Boss_Goma: copy key eyeState (0x1a2b): 40 put back, 3 lag pairs, 34 catch-ups, 0 uncancelled, 0 refused",
+        ):
+            self.assertEqual(pr.line_kind(line), "", line)
+        for line in (
+            "[hos host] coop: unstuck: you kept falling: refused: unstuck: not during a cutscene or a talk (the ask was refused, in spot04)",
+            "[hos host] coop: bosses: Boss_Goma: copy key eyeState (0x1a2b): 40 put back, 3 lag pairs, 34 catch-ups, 0 uncancelled, 1 refused",
+            "[hos host] coop: bosses: Boss_Goma: copy key eyeState (0x1a2b): 40 put back, 3 lag pairs, 33 catch-ups, 1 uncancelled, 0 refused",
+        ):
+            self.assertEqual(pr.line_kind(line), "problem", line)
+        # (the lost target stays in the crash tail of a crashed run)
+        self.assertIsNotNone(pr.CRASH_BRAIN.search("[hos host] coop: boss aim: Boss_Goma lost its target: slot 0 holds no actor for 1500 ms (kind 2): its own AI picks again (a slot is set from outside only while it holds an actor)"))
+
+
 class SteamLobbyRefusedLine(unittest.TestCase):
     def test_refused_lobby_is_context_other_steam_failures_count(self):
         why = "Steam did not let this game into that lobby (a wrong code, the host left, or not friends)"
