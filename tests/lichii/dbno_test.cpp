@@ -1065,6 +1065,8 @@ TEST_CASE("dbno texts: the clock, the rules, our own notices and the others'") {
     CHECK(CoopDbno::OwnLine(Event::revived, "Mido") == "Mido revived you");
     CHECK(CoopDbno::OwnLine(Event::revived, "") == "A teammate revived you");
     CHECK(CoopDbno::OwnLine(Event::bled_out, ""));
+    CHECK(CoopDbno::OwnLine(Event::bled_out, "Mido", true) == "Nobody reached you in time: you have no respawns left");
+    CHECK(CoopDbno::OwnLine(Event::gave_up, "Mido", true) == "You gave up: you have no respawns left");
     CHECK(CoopDbno::OwnLine(Event::wiped, ""));
     CHECK(CoopDbno::OwnLine(Event::got_up, ""));
     CHECK_FALSE(CoopDbno::OwnLine(Event::died, ""));
@@ -2336,6 +2338,98 @@ TEST_CASE("dbno hv: a round's all down is no Game Over, and its end brings every
     CHECK_FALSE(g.Saw(Event::wiped));
     CHECK_FALSE(g.Saw(Event::died));
     CHECK_FALSE(g.Saw(Event::got_up));  // its line says that down but not out was turned off
+}
+
+// docs/heroes-villains.md: a Hero past their respawns watches until a round starts or ends or the mode goes off, also
+// while another Hero is up (A Hero revived while still downed is up as ever).
+TEST_CASE("dbno hv: a Hero with no respawn left watches while another Hero is up") {
+    Game g;
+    g.rules.bleed_s = 10;
+    g.team = {VillainMate(2), Mate(3, {5, 0, 0})};
+    const auto watch_spent = [&](bool round) {
+        Round(g, round, 0);
+        g.Step();
+        g.Down();
+        g.Run(11 * kS);
+        REQUIRE(g.machine.Now() == State::spectating);
+        const Output o = g.Run(60 * kS);  // no enemy near anyone: the quiet rule's case
+        CHECK(o.state == State::spectating);
+        CHECK(o.back == CoopDbno::Back::spent);
+        CHECK(o.watching == 3);
+        CHECK(g.beside_asks + g.entrance_asks == 0);
+    };
+    SUBCASE("in a round, until it ends") {
+        watch_spent(true);
+        Round(g, false, 0);
+        g.Run(3 * kFrame);
+        CHECK(g.machine.Now() == State::up);
+        CHECK(g.beside_asks == 1);
+    }
+    SUBCASE("in free play, until a round starts, whatever respawns it gives") {
+        watch_spent(false);
+        Round(g, true, 0);
+        g.Run(CoopDbno::kQuietUs + 3 * kFrame);
+        CHECK(g.machine.Now() == State::up);
+    }
+    SUBCASE("until the count is full again") {
+        watch_spent(false);
+        g.respawns_left = 2;
+        g.Run(CoopDbno::kQuietUs + 3 * kFrame);
+        CHECK(g.machine.Now() == State::up);
+    }
+    SUBCASE("until the mode goes off") {
+        watch_spent(false);
+        g.hv_free_play = false;
+        g.Run(CoopDbno::kQuietUs + 3 * kFrame);
+        CHECK(g.machine.Now() == State::up);
+    }
+    SUBCASE("the one watched leaves: no entrance, and a dropped connection changes nothing") {
+        watch_spent(true);
+        g.team[1].scene = "spot01";
+        g.connected = g.hv_round = false;
+        g.Run(kS);
+        g.connected = g.hv_round = true;
+        g.Run(CoopDbno::kNearbyGraceUs + 10 * kS);
+        CHECK(g.machine.Now() == State::spectating);
+        CHECK(g.beside_asks + g.entrance_asks == 0);
+    }
+    SUBCASE("the other Hero far away: downed as with one near, then watching, never the entrance") {
+        g.team[1].scene = "spot01";
+        Round(g, true, 0);
+        g.Step();
+        g.Down();
+        CHECK(g.machine.Now() == State::downed);
+        g.Run(60 * kS);
+        CHECK(g.machine.Now() == State::spectating);
+        CHECK(g.beside_asks + g.entrance_asks == 0);
+    }
+    SUBCASE("giving up with nobody near is no way up either") {
+        g.team[1].scene = "spot01";
+        Round(g, true, 0);
+        g.Step();
+        g.Down();
+        g.Step();
+        g.give_up = true;
+        g.Run(CoopDbno::kGiveUpUs + 5 * kS);
+        CHECK(g.machine.Now() == State::spectating);
+        CHECK(g.beside_asks + g.entrance_asks == 0);
+    }
+    SUBCASE("the last respawn, spent as the watching begins, still brings us up, over a dropped connection too") {
+        Round(g, true, 1);
+        g.team[1].threat = CoopDbno::Threat::enemy;
+        g.Step();
+        g.Down();
+        g.Run(11 * kS);
+        REQUIRE(g.machine.Now() == State::spectating);
+        g.respawns_left = 0;
+        g.connected = false;
+        g.Run(kS);
+        g.connected = true;
+        g.team[1].threat = CoopDbno::Threat::clear;
+        g.Run(CoopDbno::kQuietUs + kS);
+        CHECK(g.machine.Now() == State::up);
+        CHECK(g.beside_asks == 1);
+    }
 }
 
 TEST_CASE("dbno hv: a Villain spirit beside a Hero changes nothing: watch and come up beside the Hero (issue 423)") {
