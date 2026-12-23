@@ -12,6 +12,7 @@
 
 #include "coop/host/flags.hpp"
 #include "coop_rogue_arena.h"
+#include "coop_rogue_kits.h"
 #include "coop_teleport.h"
 
 namespace CoopRogue {
@@ -104,7 +105,56 @@ void Owned(std::vector<KitRow>& rows, const char* item) {
     rows.push_back(Row((std::string("PouchData.") + item + ".StockNum").c_str(), 1));
 }
 
+// A row of a kit's item over the starter kit's row of the same value (MPMax 0 -> 240), else added.
+void Put(std::vector<KitRow>& rows, KitRow row) {
+    const auto at = std::find_if(rows.begin(), rows.end(), [&](const KitRow& r) { return r.hash == row.hash; });
+    if (at != rows.end()) {
+        at->value = row.value;
+    } else {
+        rows.push_back(row);
+    }
+}
+
+// One item of a hero kit as the game gives it: count and IsGet flag, then what comes with either (item_grants).
+// An item that is its own ammo (Deku Sticks: its IsGet flag brings the capacity) comes full.
+void Item(std::vector<KitRow>& rows, std::string_view item) {
+    const std::uint32_t stock = flag_hash("PouchData." + std::string(item) + ".StockNum");
+    const std::uint32_t got = flag_hash("IsGet." + std::string(item));
+    std::uint32_t count = 1;
+    for (const auto& g : coop::host::item_grants(got)) count = static_cast<std::uint32_t>(g.value);
+    Put(rows, {stock, count});
+    Put(rows, {got, 1});
+    for (const std::uint32_t flag : {stock, got}) {
+        for (const auto& g : coop::host::item_grants(flag)) Put(rows, {g.hash, static_cast<std::uint32_t>(g.value)});
+    }
+}
+
 }  // namespace
+
+KitTable KitOf(std::uint8_t id) {
+    KitTable t = DefaultKit();
+    const CoopRogueKits::Kit& kit = CoopRogueKits::Of(id);
+    for (const std::string_view item : kit.child) {
+        if (!item.empty()) Item(t.child, item);
+    }
+    for (const std::string_view item : kit.adult) {
+        if (!item.empty()) Item(t.adult, item);
+    }
+    return t;
+}
+
+std::vector<std::uint32_t> AmmoOf(std::uint8_t id, Age age) {
+    static const std::array<std::uint32_t, 5> ammo{
+        flag_hash("PouchData.Item_Arrow_Normal.StockNum"), flag_hash("PouchData.Item_DekuSeed.StockNum"),
+        flag_hash("PouchData.Item_Bomb.StockNum"), flag_hash("PouchData.Item_DekuStick.StockNum"),
+        flag_hash("PouchData.Item_DekuNut.StockNum")};
+    std::vector<std::uint32_t> out;
+    const KitTable table = KitOf(id);
+    for (const KitRow& r : table.of(age)) {
+        if (std::find(ammo.begin(), ammo.end(), r.hash) != ammo.end()) out.push_back(r.hash);
+    }
+    return out;
+}
 
 KitTable DefaultKit() {
     KitTable t;
@@ -231,6 +281,10 @@ std::vector<std::uint8_t> kit(std::span<const std::uint8_t> progress, Age age, c
     const auto values = KitValues(age, table);
     const int n = save::put_values(out, values);
     if (written != nullptr) *written = n;
+    for (const KitRow& r : table.of(age)) {   // (a hero kit's bag sizes: no item flags, so not among KitValues)
+        if (coop::host::find_item(r.hash) != nullptr) continue;
+        if (const auto at = save::save_value_at(out, r.hash, save::kSaveTypeInt)) PutU32(out, at->offset, r.value);
+    }
     PutAge(out, age);   // (build-trial-child-start-0144: the run's Link is the kit's age)
     if (place) PutPlace(out, *place);
     PutSeen(out);   // (the first of a pickup shows no get-item box in the middle of a wave)
