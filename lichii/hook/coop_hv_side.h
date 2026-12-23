@@ -79,12 +79,15 @@ public:
     // The respawns (a Villain: the lives) the server says `player` has left; 0 for a player it has not told of.
     std::uint8_t Left(std::uint8_t player) const;
     bool Running() const { return round_.phase == coop::protocol::RoundPhase::running; }
+    // The server has told this connection a ROUND_STATE.
+    bool RoundTold() const { return round_told_; }
 
     // The answer to "/side" and "/round" alone (`mode_on`: the host has Heroes vs Villains on).
     std::string SideLine(std::uint8_t self, bool mode_on) const;
     std::string RoundLine(bool rounds_on) const;
 
 private:
+    bool round_told_ = false;
     std::array<coop::protocol::HvSide, coop::protocol::kMaxPlayers + 1> sides_{};   // [player], 0 unused
     std::array<bool, coop::protocol::kMaxPlayers + 1> possessing_{};
     std::array<bool, coop::protocol::kMaxPlayers + 1> revealed_{};

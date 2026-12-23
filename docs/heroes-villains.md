@@ -443,8 +443,11 @@ type** (key `hv_rounds`) says which of two:
   come up beside). When every Hero is down at once, DBNO's out (state 2, every game's Game Over) is kept in Open world
   only if no Hero has a respawn left: a Hero with one comes back at the entrance after three seconds with nobody up
   (the last Hero up is downed too, not killed), and a Hero with none waits for them, a minute at most. With Hero
-  respawns unlimited there is no such Game Over in Open world. In a round, the round ends with Villains winning instead of the Game Over, and
-  everyone comes back up (rule in `coop_dbno.h`, a pure change with its test).
+  respawns unlimited there is no such Game Over in Open world. In a round there is no Game Over: a
+  Hero with a respawn left comes back at the entrance in the same way, one with none stays down until the round ends
+  (Villains win once no Hero is up and none has a respawn), and at every end of a round everyone comes back up:
+  a watching Hero beside one who is up, the others where they are (rule in `coop_dbno.h`, test
+  `tests/lichii/dbno_test.cpp`).
 - Counting is the server's: it sees each `DBNO_STATE` (a Hero's move to spectating spends a respawn) and each
   `POSSESS_STATE` died (spends a Villain life), and sends `ROUND_STATE` (584).
 

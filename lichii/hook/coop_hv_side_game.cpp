@@ -264,6 +264,14 @@ bool TestBeat() {
 
 bool FreePlay() { return CoopHvMode::InForce().on && !RoundRunning(); }
 
+bool RoundOn() { return CoopHvMode::InForce().on && RoundRunning(); }
+
+bool NoRound() {
+    Glue& g = TheGlue();
+    std::lock_guard lock(g.mutex);
+    return g.book.RoundTold() && !g.book.Running();
+}
+
 std::uint8_t RespawnsLeft(std::uint8_t player) {
     Glue& g = TheGlue();
     std::lock_guard lock(g.mutex);
