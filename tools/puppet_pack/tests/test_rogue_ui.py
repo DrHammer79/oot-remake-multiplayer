@@ -106,15 +106,16 @@ class P2LayoutTest(unittest.TestCase):
         self.assertEqual(ru.hud_places(timer()), [(0.0, 805.0), (0.0, 741.0), (0.0, 677.0)])
 
     def test_result_places(self):
-        # between the title's lower edge (226 - 207 = 19) and T_Text_00's upper edge (-542 + 42 = -500): 5 of 103.8
+        # between the title's lower edge (226 - 207 = 19) and T_Text_00's upper edge (-542 + 42 = -500): 6 of 86.5
         got = ru.result_places(card())
         self.assertEqual(len(got), ru.RESULT_LINES)
-        for (x, y), want in zip(got, (-32.9, -136.7, -240.5, -344.3, -448.1)):
+        self.assertEqual(sorted(ru.RESULT_ORDER), list(range(ru.RESULT_LINES)))   # (a place for every line, one each)
+        for (x, y), want in zip(got, (-24.25, -110.75, -197.25, -283.75, -370.25, -456.75)):
             self.assertEqual(x, 0.0)
             self.assertAlmostEqual(y, want, places=3)
 
     def test_result_refused_when_tight(self):
-        with self.assertRaises(ru.RogueUiError):   # (T_Text_00 right under the title: no room for 5 lines)
+        with self.assertRaises(ru.RogueUiError):   # (T_Text_00 right under the title: no room for 6 lines)
             ru.result_places(card({"T_Text_00": (0, -600, 1500, 84)}))
 
     def test_bar_place(self):

@@ -11,6 +11,7 @@
 
 #include "coop_auto_rejoin.h"
 #include "coop_lobby_game.h"
+#include "coop_own_file.h"
 
 using namespace CoopAutoRejoin;
 
@@ -455,8 +456,19 @@ TEST_CASE("auto-rejoin: the player's Join after the link kept dropping keeps the
     // The module's wiring: set at the loop stop, asked by every Join, ended at the title, by a Host and once in.
     std::ifstream file(std::filesystem::path(COOP_TEST_SOURCE_DIR) / ".." / "hookshot" / "src" / "coop_pause.cpp", std::ios::binary);
     const std::string pause((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
-    CHECK(pause.find("g_join_keeps = keeps_game || g_way_back.Keeps(text);") != std::string::npos);
-    CHECK(pause.find("g_way_back.Looped(") != std::string::npos);
+    CHECK(pause.find("KeepsGame(again || g_way_back.Keeps(text), CoopOwnFile::TheHold().Waiting(), g_title_since,") !=
+          std::string::npos);
+    CHECK(pause.find("BeforeJoined(KeepsGameNow(keeps_game, text_in), CoopSave::OnTitle(), OwnSaveFolder(),") != std::string::npos);
+    // (a join parked for its save goes on as what it was: a drop's try stays one)
+    CHECK(pause.find("Join(done.text, done.keeps, done.asker)") != std::string::npos);
+    CHECK(pause.find("g_auto_join = done.auto_join;") != std::string::npos);
+    CHECK(pause.find("f.saving = g_save_first.has_value();") != std::string::npos);
+    // (read before the hold is set by this very join)
+    const auto keeps_at = pause.find("g_join_keeps = KeepsGameNow(keeps_game, text);");
+    REQUIRE(keeps_at != std::string::npos);
+    CHECK(pause.find("TheHold().NewJoin();") > keeps_at);
+    // (not while the walk to the title is still on: the file played is the player's own, CoopOwnFile)
+    CHECK(pause.find("g_way_back.Looped(CoopOwnFile::TheHold().Waiting() ? std::string()") != std::string::npos);
     CHECK(pause.find("if (CoopTitle::Up()) g_way_back.Forget();") != std::string::npos);
 }
 
@@ -468,13 +480,21 @@ TEST_CASE("co-op ended: every note goes through SetEndNote, and the chat has the
         for (auto at = pause.find(what); at != std::string::npos; at = pause.find(what, at + 1)) ++n;
         return n;
     };
-    CHECK(count("SetEndNote({\"Co-op stopped. You play on alone.\"") == 2);   // (Leave, the launcher's session left)
+    // (Leave, the launcher's session left, a walk to the title that did not get there)
+    CHECK(count("SetEndNote({\"Co-op stopped. You play on alone.\"") == 3);
     CHECK(count("SetEndNote({CoopPauseTab::kHostEndedSays});") == 1);
     CHECK(count("SetEndNote({CoopPauseTab::kGaveUpSays});") == 1);
     CHECK(count("SetEndNote({says});") == 1);   // (the link loop)
     CHECK(count("SetEndNote({\"Turned away: \"") == 1);
     CHECK(count("SetNote({\"Co-op stopped") == 0);
-    CHECK(count("    SaySaveInChat();") == 3);   // (Leave, LeaveNow's launcher, the tries given up)
+    CHECK(count("    SaySaveInChat();") == 4);   // (Leave, LeaveNow's launcher, the tries given up, the walk not there)
+    // guest-leave-to-title-0153: only the player's own Leave and the Title screen row walk; the three ends nobody asked
+    // for (the link loop, the host ended, turned away) call Leave() as it is.
+    CHECK(count("Leave(LeaveWalks());") == 1);
+    CHECK(count("Leave(true);") == 1);
+    CHECK(count("            Leave();\n") == 3);
+    CHECK(count("return WalkToTitle();") == 2);   // (Leave, LeaveNow's launcher)
+    CHECK(count("return g_doing != \"hosting\" && CoopSave::PlaysCoopSave() && !CoopRaceMode::InForce();") == 1);
 }
 
 TEST_CASE("auto-rejoin: the host ended the session: no reconnect tries, with reconnect on and Auto-rejoin on or off") {
@@ -626,4 +646,148 @@ TEST_CASE("join decision: a mode left from the session before is not this one's"
     CHECK_FALSE(ToldForJoin(4, 4, true));
     CHECK_FALSE(ToldForJoin(4, 5, false));
     CHECK(ToldForJoin(4, 5, true));
+}
+
+// fix-race-drop-before-told-0153: the link drops before the race mode is told; the planned retry (or a taken name's "(2)")
+// asked to keep the game, which was the player's own file: it stayed there, held, and nothing was shared.
+TEST_CASE("join made again: the player's own file is never kept as the session's") {
+    CHECK(KeepsGame(true, false, false, false));         // (a drop in play, the host's save: it goes on)
+    CHECK(KeepsGame(true, false, false, true));          // (a race: the player's own save, shared as it was)
+    CHECK_FALSE(KeepsGame(true, true, false, true));     // (dropped before told, or on the way to the title)
+    CHECK_FALSE(KeepsGame(true, true, false, false));    // (... with an earlier host's save played)
+    CHECK_FALSE(KeepsGame(true, false, true, true));     // (the title since the drop, their own file picked there)
+    CHECK(KeepsGame(true, false, true, false));          // (a Trial run's trip over the title)
+    for (const bool held : {false, true}) CHECK_FALSE(KeepsGame(false, held, false, true));   // (a new join)
+
+    // The whole way: joined with a file loaded, dropped in the wait, tried again.
+    CoopOwnFile::Hold hold;
+    hold.NewJoin();
+    CHECK(hold.Frame({.connected = true}));
+    CHECK(hold.Frame({.connected = false}));   // (the drop)
+    for (const bool race : {false, true}) {
+        CAPTURE(race);
+        const bool keeps = KeepsGame(true, hold.Waiting(), false, true);
+        CHECK_FALSE(keeps);
+        JoinDecision d;
+        d.Start(20000, false, keeps);
+        CHECK(d.Tick(20100, true, race, false) == (race ? AfterJoin::own_save : AfterJoin::to_title));
+    }
+    // In at the title: the session's from there, so a later drop's tries keep it.
+    hold.NewJoin();
+    CHECK_FALSE(hold.Frame({.connected = true, .on_title = true}));
+    CHECK(KeepsGame(true, hold.Waiting(), false, false));
+}
+
+TEST_CASE("join trip: a join made again keeps its earlier try's drive to the title") {
+    CHECK(JoinTripOurs(false, false));         // (asked now)
+    CHECK(JoinTripOurs(true, true));           // (the earlier try's, still going: its session's end still drops it)
+    CHECK_FALSE(JoinTripOurs(false, true));    // (a Trial's)
+    CHECK(JoinTripStep(JoinTripOurs(true, true), true, false, false) == JoinTrip::cancel);
+}
+
+TEST_CASE("before a join: a join that closes the player's own file, not saved yet, saves first") {
+    const auto save_first = BeforeJoin::save_first, join_now = BeforeJoin::join_now;
+    CHECK(BeforeJoined(false, false, true, false) == save_first);
+    CHECK(BeforeJoined(true, false, true, false) == join_now);     // (the way back: the game goes on)
+    CHECK(BeforeJoined(false, true, true, false) == join_now);     // (on the title: nothing is played)
+    CHECK(BeforeJoined(false, false, false, false) == join_now);   // (a friend's save, a Trial run)
+    CHECK(BeforeJoined(false, false, true, true) == join_now);     // (saved, or Join without saving)
+}
+
+// fix-retry-saves-own-file-first-0152: a drop's try walked to the title without a save when the player's own file was
+// loaded, and what they played since their last save was lost.
+TEST_CASE("before a drop's try: the player's own file is saved first, the host's copy goes on, the title joins at once") {
+    struct Case {
+        bool held, title_since, on_title, own_folder;
+        BeforeJoin want;
+    };
+    for (const Case& c : {
+             Case{false, true, false, true, BeforeJoin::save_first},   // (their own file, picked on the title since)
+             Case{true, false, false, true, BeforeJoin::save_first},   // (dropped before the race mode was told)
+             Case{false, false, false, false, BeforeJoin::join_now},   // (the host's copy: kept)
+             Case{false, false, false, true, BeforeJoin::join_now},    // (a race: their own save, kept)
+             Case{true, false, false, false, BeforeJoin::join_now},    // (an earlier host's copy: not theirs)
+             Case{false, true, true, true, BeforeJoin::join_now},      // (no file loaded)
+         }) {
+        CAPTURE(c.held);
+        CAPTURE(c.title_since);
+        CAPTURE(c.on_title);
+        CAPTURE(c.own_folder);
+        CHECK(BeforeJoined(KeepsGame(true, c.held, c.title_since, c.own_folder), c.on_title, c.own_folder, false) == c.want);
+    }
+}
+
+TEST_CASE("auto-rejoin: a try that waits for the save is one try, and a refused save is asked again at the next") {
+    Planner p;
+    Facts f = IdleOn();
+    f.enabled = false;
+    std::uint64_t t = 1000;
+    p.Tick(f, t);
+    f.idle = false, f.guest_in = true;
+    p.Tick(f, t += 1000);
+    f.idle = true, f.guest_in = false;
+    p.Tick(f, t += 1000);   // (it dropped)
+    t += kFirstRetryMs;
+    for (int i = 1; i <= kTries; ++i) {
+        CAPTURE(i);
+        CHECK(p.Tick(f, t));
+        CHECK(p.Why() == "the connection dropped (try " + std::to_string(i) + " of 5)");
+        f.saving = true;   // (longer than the time between two tries)
+        for (const std::uint64_t end = t + 3 * kRetryMs; t < end;) CHECK_FALSE(p.Tick(f, t += 500));
+        CHECK(p.Retrying());
+        f.saving = false;   // (refused: nothing joined, the game goes on)
+        CHECK_FALSE(p.Tick(f, t + kRetryMs - 1));
+        t += kRetryMs;
+    }
+    CHECK_FALSE(p.Tick(f, t));
+    CHECK(p.TakeGaveUp());
+}
+
+TEST_CASE("auto-rejoin: Cancel join while a try waits for the save ends the tries, and solo never tries") {
+    Planner p;
+    Facts f = IdleOn();
+    f.enabled = false;
+    p.Tick(f, 1000);
+    f.idle = false, f.guest_in = true;
+    p.Tick(f, 2000);
+    f.idle = true, f.guest_in = false;
+    p.Tick(f, 3000);
+    CHECK(p.Tick(f, 3000 + kFirstRetryMs));
+    f.saving = true;
+    CHECK_FALSE(p.Tick(f, 9000));
+    f.saving = false, f.player_left = true;
+    CHECK_FALSE(p.Tick(f, 10000));
+    f.player_left = false;
+    CHECK_FALSE(p.Retrying());
+    for (std::uint64_t t = 10000; t < 100000; t += 500) CHECK_FALSE(p.Tick(f, t));
+    Planner solo;   // (never in a game: no join, so nothing is saved or left)
+    for (std::uint64_t t = 1000; t < 100000; t += 500) CHECK_FALSE(solo.Tick(f, t));
+}
+
+TEST_CASE("a guest's Leave walks to the title: kept until there, dropped by hosting, said when it did not get there") {
+    for (const bool going : {false, true}) {
+        for (const bool title : {false, true}) CHECK(LeaveTripStep(false, going, title, false, false) == LeaveTrip::keep);
+    }
+    CHECK(LeaveTripStep(true, true, false, false, false) == LeaveTrip::keep);
+    CHECK(LeaveTripStep(true, true, false, true, false) == LeaveTrip::keep);        // (a new join: the title is its way too)
+    CHECK(LeaveTripStep(true, true, false, false, true) == LeaveTrip::cancel);      // (hosting: this file plays on)
+    CHECK(LeaveTripStep(true, false, true, false, false) == LeaveTrip::clear);      // (there)
+    CHECK(LeaveTripStep(true, true, true, false, true) == LeaveTrip::clear);
+    CHECK(LeaveTripStep(true, false, false, false, false) == LeaveTrip::not_there);
+    CHECK(LeaveTripStep(true, false, false, true, false) == LeaveTrip::clear);      // (in co-op again: nothing to say)
+    CHECK(LeaveTripStep(true, false, false, false, true) == LeaveTrip::clear);
+}
+
+TEST_CASE("a join's drive to the title: dropped with its session, never another asker's") {
+    for (const bool going : {false, true}) {
+        for (const bool joined : {false, true}) {
+            for (const bool title : {false, true}) CHECK(JoinTripStep(false, going, joined, title) == JoinTrip::keep);
+        }
+    }
+    CHECK(JoinTripStep(true, true, true, false) == JoinTrip::keep);     // (walking, also over a drop being tried again)
+    CHECK(JoinTripStep(true, true, false, false) == JoinTrip::cancel);  // (left, turned away, host ended, tries given up)
+    CHECK(JoinTripStep(true, true, true, true) == JoinTrip::clear);     // (the title is up)
+    CHECK(JoinTripStep(true, true, false, true) == JoinTrip::clear);
+    CHECK(JoinTripStep(true, false, true, false) == JoinTrip::clear);   // (it gave up: the next drive is not ours)
+    CHECK(JoinTripStep(true, false, false, false) == JoinTrip::clear);
 }

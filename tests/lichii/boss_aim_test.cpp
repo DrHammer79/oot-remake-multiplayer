@@ -2,14 +2,19 @@
 // design-boss-target-steer-0142 phase 1: the boss aim rules (coop_boss_aim.h).
 #include <doctest/doctest.h>
 
+#include <algorithm>
+#include <cstddef>
+#include <iterator>
 #include <map>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
 #include "coop_actor_live.h"
 #include "coop_boss_aim.h"
+#include "coop_brain_state.h"
 
 using CoopBossAim::Board;
 using CoopBossAim::Candidate;
@@ -49,7 +54,7 @@ TEST_CASE("boss aim: the bosses with a clean N4 row are steered, the others not"
         CHECK_FALSE(CoopBossAim::NotSteeredWhy(n.actor)->empty());
     }
     for (const char* open : {"Enemy_DungeonBoss_Twinrova", "Enemy_DeadHand",
-                             "Enemy_DungeonBoss_BongoBongo_LeftHand", "Enemy_MiddleBoss_GerudoThief"}) {
+                             "Enemy_MiddleBoss_GerudoThief"}) {
         CHECK_FALSE(CoopBossAim::Steered(open, true));
         CHECK(CoopBossAim::NotSteeredWhy(open).has_value());
     }
@@ -731,6 +736,69 @@ TEST_CASE("boss aim C1: Morpha and her tentacles are steered with boss_steer_all
     CHECK(CoopBossAim::LandOnly(CoopBossAim::kMorpha));
     CHECK_FALSE(CoopBossAim::LandOnly("Enemy_DungeonBoss_Gohma"));
     CHECK_FALSE(CoopBossAim::LandOnly(CoopBossAim::kMorphaTentacle));  // its own search
+    CHECK_FALSE(CoopBossAim::FollowsRoot(CoopBossAim::kMorphaTentacle));
+    CHECK_FALSE(CoopBossAim::FollowsRoot(CoopBossAim::kMorpha));
+    CHECK_FALSE(CoopBossAim::FollowsRoot("Enemy_DungeonBoss_BongoBongo"));
+}
+
+TEST_CASE("boss aim: Bongo Bongo's hands follow their body's pick, each with its own order") {
+    for (const auto hand : {CoopBossAim::kBongoLeftHand, CoopBossAim::kBongoRightHand}) {
+        CHECK(CoopBossAim::Steered(hand, true));
+        CHECK_FALSE(CoopBossAim::Steered(hand, false));
+        CHECK_FALSE(CoopBossAim::NotSteeredWhy(hand).has_value());
+        REQUIRE(CoopBossAim::FollowsRoot(hand));
+        CHECK(*CoopBossAim::FollowsRoot(hand) == CoopBossAim::kBongo);
+        // The order is read from the body's carried keys.
+        REQUIRE(CoopBossAim::PartOrderKey(hand));
+        const auto id = CoopBrainState::KeyId(*CoopBossAim::PartOrderKey(hand));
+        CHECK(std::any_of(std::begin(CoopBrainState::kKeys), std::end(CoopBrainState::kKeys),
+                          [&](const auto& k) { return k.boss == CoopBossAim::kBongo && k.id == id; }));
+    }
+    CHECK(*CoopBossAim::PartOrderKey(CoopBossAim::kBongoLeftHand) !=
+          *CoopBossAim::PartOrderKey(CoopBossAim::kBongoRightHand));
+    CHECK_FALSE(CoopBossAim::PartOrderKey(CoopBossAim::kMorphaTentacle));
+    for (const std::int32_t order : {0, 1, 4, 5, 6, 8, 11, 13}) {  // punch, swipe, crush, ...: the pick
+        CHECK_FALSE(CoopBossAim::HandKeepsOurLink(order, true, false));
+    }
+    CHECK(CoopBossAim::HandKeepsOurLink(CoopBossAim::kHandClench, true, true));
+    CHECK(CoopBossAim::HandKeepsOurLink(CoopBossAim::kHandClench, std::nullopt, false));
+    CHECK(CoopBossAim::HandKeepsOurLink(CoopBossAim::kHandClap, true, false));
+    CHECK_FALSE(CoopBossAim::HandKeepsOurLink(CoopBossAim::kHandClap, true, true));
+    // The clench is over but its order still stands in the blackboard: the pick again.
+    CHECK_FALSE(CoopBossAim::HandKeepsOurLink(CoopBossAim::kHandClench, false, false));
+}
+
+TEST_CASE("boss aim: a hand listed before its body is picked for after it") {
+    const std::vector<std::string_view> actors{CoopBossAim::kBongoLeftHand, "Enemy_DungeonBoss_Gohma",
+                                               CoopBossAim::kBongo, CoopBossAim::kBongoRightHand};
+    CHECK(CoopBossAim::RootsFirst(actors) == std::vector<std::size_t>{1, 2, 0, 3});
+    CHECK(CoopBossAim::RootsFirst({}).empty());
+}
+
+TEST_CASE("boss aim: a pick that changes in a hand's attack waits for its end, the grab takes our Link at once") {
+    CoopBossAim::TargetGate gate;
+    constexpr std::uint64_t kHand = 0x70000, kLink = 0x100, kP2 = 0x200, kP3 = 0x300;
+    std::uint64_t t = 10'000'000;
+    const auto judge = [&](std::uint64_t want, std::uint64_t current, bool our_link, bool attacking) {
+        CoopBossAim::TargetGate::Frame f;
+        f.want = want;
+        f.current = current;
+        f.attacking = attacking;
+        f.close = CoopBossAim::PartPickAtOnce(our_link, attacking);
+        return gate.Judge(kHand, t, f);
+    };
+    using V = CoopBossAim::TargetGate::Verdict;
+    REQUIRE(judge(kP2, kLink, false, false) == V::set);
+    gate.Did(kHand, kP2, t);
+    t += 100'000;
+    CHECK(judge(kP3, kP2, false, true) == V::held_attack);  // the punch at P2 stays at P2
+    CHECK(judge(kP3, kP2, false, false) == V::set);         // over: P3, with no second dwell
+    gate.Did(kHand, kP3, t);
+    t += 100'000;
+    CHECK(judge(kLink, kP3, true, true) == V::set);  // the clench has begun: our Link now
+    gate.Did(kHand, kLink, t);
+    t += 100'000;
+    CHECK(judge(kP3, kLink, false, false) == V::set);  // and back to the pick before the next attack
 }
 
 TEST_CASE("boss aim: a Morpha tentacle's target is never set from outside (it would end itself)") {
@@ -1193,4 +1261,308 @@ TEST_CASE("boss aim T1b: slot 0 overwritten by the game -> exactly one re-set th
     g2.Did(kBoss, kP2, 1'000);
     CHECK(g2.Judge(kBoss, 17'000, {kLink, kLink, false, false}) == V::none);
     CHECK(g2.Reasserts(kBoss) == 0);
+}
+
+// bongo-poison-idle: Bongo Bongo goes for the players on his drum, never for one off it.
+namespace {
+constexpr proto::Vec3 kOnDrum{-136.0f, -11.4f, 25.0f};
+constexpr proto::Vec3 kOnDrumFar{-138.3f, -11.4f, 13.5f};
+constexpr proto::Vec3 kInPoison{-124.5f, -13.7f, 20.3f};  // where the owner stood while he did nothing for 80 s
+constexpr proto::Vec3 kBongoBody{-120.0f, -5.0f, 22.0f};   // over the poison, nearest to the one in it
+
+// One frame of the pick: the players on the drum (0: the rule changes nothing) and who is picked.
+struct DrumPick {
+    std::uint32_t on = 0;
+    std::optional<std::uint8_t> who;
+};
+DrumPick PickOnDrum(Policy& p, std::vector<Candidate> c, bool our_link_up = true) {
+    DrumPick out;
+    out.on = CoopBossAim::FilterStage(c, *CoopBossAim::StageOf(CoopBossAim::kBongo), our_link_up);
+    if (const auto pick = p.Choose(kBoss, kBongoBody, c)) out.who = pick->player;
+    return out;
+}
+}  // namespace
+
+TEST_CASE("boss aim drum: the place test is the game's own, for Bongo Bongo only") {
+    const auto stage = CoopBossAim::StageOf(CoopBossAim::kBongo);
+    REQUIRE(stage);
+    CHECK(CoopBossAim::OnStage(*stage, kOnDrum));
+    CHECK(CoopBossAim::OnStage(*stage, {-138.3f, -5.0f, 22.0f}));         // in the air over it
+    CHECK_FALSE(CoopBossAim::OnStage(*stage, kInPoison));
+    CHECK_FALSE(CoopBossAim::OnStage(*stage, {-138.3f, -13.0f, 22.0f}));  // more than 1 m below its middle
+    CHECK_FALSE(CoopBossAim::OnStage(*stage, {-126.0f, -11.5f, 22.0f}));  // farther out than 12 m
+    for (const std::string_view other : {CoopBossAim::kMorpha, CoopBossAim::kBongoLeftHand,
+                                         std::string_view("Enemy_DungeonBoss_Volvagia")}) {
+        CHECK_FALSE(CoopBossAim::StageOf(other).has_value());
+    }
+}
+
+TEST_CASE("boss aim drum: the owner in the poison, down or dead never takes the pick from a player on the drum") {
+    // In the poison, nearer to him than P2; P3 is in it too.
+    Policy p;
+    auto got = PickOnDrum(p, {{0, kInPoison, true}, {2, kOnDrum, true}, {3, kInPoison, true}});
+    CHECK(got.on == 1u << 2);
+    CHECK(got.who == std::uint8_t{2});
+    // Down or dead on the drum itself, right by him: the living P2.
+    Policy q;
+    got = PickOnDrum(q, {{0, kOnDrum, true}, {2, kOnDrumFar, true}}, false);
+    CHECK(got.on == 1u << 2);
+    CHECK(got.who == std::uint8_t{2});
+    // P2 down on the drum (not ok), our Link on it: our Link.
+    Policy s;
+    got = PickOnDrum(s, {{0, kOnDrumFar, true}, {2, kOnDrum, false}, {3, kInPoison, true}});
+    CHECK(got.on == 1u);
+    CHECK(got.who == std::uint8_t{0});
+}
+
+TEST_CASE("boss aim drum: who falls off loses the pick at once, who climbs back can be picked again") {
+    Policy p;
+    CHECK(PickOnDrum(p, {{0, kOnDrumFar, true}, {2, kOnDrum, true}, {3, kInPoison, true}}).who == std::uint8_t{2});
+    CHECK(PickOnDrum(p, {{0, kOnDrumFar, true}, {2, kInPoison, true}, {3, kInPoison, true}}).who == std::uint8_t{0});
+    CHECK(PickOnDrum(p, {{0, kInPoison, true}, {2, kOnDrum, true}, {3, kInPoison, true}}).who == std::uint8_t{2});
+}
+
+TEST_CASE("boss aim drum: nobody on it, or solo, changes nothing") {
+    const auto stage = *CoopBossAim::StageOf(CoopBossAim::kBongo);
+    std::vector<Candidate> c{{0, kInPoison, true}, {2, kInPoison, true}, {3, kOnDrum, false}};
+    CHECK(CoopBossAim::FilterStage(c, stage, true) == 0);
+    CHECK(c[0].ok);
+    CHECK(c[1].ok);
+    CHECK_FALSE(CoopBossAim::StageDrops(0, std::uint8_t{0}));
+    for (const auto& at : {kOnDrum, kInPoison}) {
+        std::vector<Candidate> solo{{0, at, true}};
+        const auto on = CoopBossAim::FilterStage(solo, stage, true);
+        CHECK(solo[0].ok);
+        CHECK_FALSE(CoopBossAim::StageDrops(on, std::uint8_t{0}));
+        CHECK(CoopBossAim::StageAllows(on, 0));
+    }
+}
+
+TEST_CASE("boss aim drum: the hands and the refill leave our Link when it is off and another is on") {
+    constexpr std::uint32_t kP2On = 1u << 2;
+    CHECK_FALSE(CoopBossAim::StageAllows(kP2On, 0));  // no clench, clap or refill at our Link
+    CHECK(CoopBossAim::StageAllows(kP2On, 2));
+    CHECK(CoopBossAim::StageAllows(kP2On | 1u, 0));   // on it: the grab keeps our Link, as before
+    CHECK(CoopBossAim::StageAllows(0, 0));            // nobody on it: as before
+    CHECK(CoopBossAim::StageDrops(kP2On, std::uint8_t{0}));
+    CHECK(CoopBossAim::StageDrops(kP2On, std::uint8_t{3}));
+    CHECK_FALSE(CoopBossAim::StageDrops(kP2On, std::uint8_t{2}));
+    CHECK_FALSE(CoopBossAim::StageDrops(kP2On, std::nullopt));  // not a player: the game's own business
+}
+
+TEST_CASE("boss aim drum: a target off the drum is replaced past the attack, the dwell and the game's own write") {
+    using CoopBossAim::TargetGate;
+    using V = TargetGate::Verdict;
+    constexpr std::uint64_t kLink = 0xA0, kP2 = 0xB0;
+    TargetGate gate;
+    std::uint64_t t = 1'000'000;
+    const auto judge = [&](std::uint64_t want, std::uint64_t current, bool drop) {
+        TargetGate::Frame f;
+        f.want = want;
+        f.current = current;
+        f.attacking = true;
+        f.drop = drop;
+        return gate.Judge(kBoss, t, f);
+    };
+    gate.Did(kBoss, kLink, t);
+    t += 16'666;
+    CHECK(judge(kP2, kLink, false) == V::held_attack);  // both on the drum: the attack ends first
+    CHECK(judge(kP2, kLink, true) == V::set);           // our Link fell off: now
+    gate.Did(kBoss, kP2, t);
+    t += 16'666;
+    CHECK(judge(kP2, kLink, true) != V::set);  // the Set is on its way: not again every frame
+    t += 16'666;
+    CHECK(judge(kP2, kP2, false) == V::none);
+    t += 16'666;
+    CHECK(judge(kP2, kLink, true) == V::set);  // the game put the one off the drum back: ours again at once
+}
+
+namespace {
+// Two players stand still on the drum and his body sways between them. 60 frames a second, 238 frames between two
+// attacks, 425 in one, the attack read 6 frames late: as seen in a two-player fight.
+struct Sway {
+    int changes = 0;       // the pick
+    int sets = 0;          // slot 0
+    int sets_at_start = 0; // slot 0 set within half a second of an attack's start, or in it
+};
+Sway RunSway(bool turns, float sway_m) {
+    using CoopBossAim::TargetGate;
+    Policy policy;
+    TargetGate gate;
+    CoopBossAim::PickTurns pick_turns;
+    Sway out;
+    constexpr std::uint64_t kActor[] = {0xA0, 0xB0};
+    std::uint8_t slot = 0;
+    constexpr int kPause = 238, kRound = 238 + 425, kLate = 6;
+    for (int f = 0; f < kRound * 20; ++f) {
+        const std::uint64_t t = 1'000'000 + static_cast<std::uint64_t>(f) * 16'667;
+        const auto attacks = [](int frame) { return frame >= 0 && frame % kRound >= kPause; };
+        const bool read = attacks(f - kLate);
+        // Turns over every 320 frames: nearer to the one, then nearer to the other.
+        const coop::protocol::Vec3 body{(f / 320) % 2 == 0 ? sway_m : -sway_m, 0.0f, 0.0f};
+        const std::vector<Candidate> c{{0, coop::protocol::Vec3{-18.0f, 0.0f, 0.0f}, true}, {1, coop::protocol::Vec3{18.0f, 0.0f, 0.0f}, true}};
+        CoopBossAim::PickTurns::Now turn;
+        if (turns) {
+            turn = pick_turns.See(kBoss, t, read);
+            if (turn.settled) policy.Adopt(kBoss, slot);
+        }
+        const auto pick = policy.Choose(kBoss, body, c, {}, turn.hold,
+                                        turns ? CoopBossAim::kStageMarginM : CoopBossAim::kHysteresisM);
+        REQUIRE(pick);
+        if (pick->changed) {
+            pick_turns.Changed(kBoss);
+            if (f > 0) ++out.changes;
+        }
+        TargetGate::Frame g;
+        g.want = kActor[pick->player];
+        g.current = kActor[slot];
+        g.attacking = read;
+        if (gate.Judge(kBoss, t, g) == TargetGate::Verdict::set) {
+            gate.Did(kBoss, g.want, t);
+            slot = pick->player;
+            ++out.sets;
+            if (f % kRound >= kPause - 30) ++out.sets_at_start;
+        }
+    }
+    return out;
+}
+}  // namespace
+
+TEST_CASE("boss aim drum: his sway does not change the pick, and no attack starts with a new target") {
+    const Sway before = RunSway(false, 1.5f);
+    CHECK(before.changes > 20);       // the fault: he goes back and forth
+    CHECK(before.sets_at_start > 0);  // and the change that waited goes in as an attack starts
+    const Sway small = RunSway(true, 1.5f);
+    CHECK(small.changes <= 1);
+    CHECK(small.sets_at_start == 0);
+    // A real difference still changes the pick, between attacks only.
+    const Sway big = RunSway(true, 4.0f);
+    CHECK(big.sets > 1);
+    CHECK(big.sets <= 20);
+    CHECK(big.sets_at_start == 0);
+}
+
+TEST_CASE("boss aim drum: one pick per attack, and who may not be the target still loses it at once") {
+    CoopBossAim::PickTurns turns;
+    CHECK_FALSE(turns.See(kBoss, 1'000'000, std::nullopt).hold);  // the attack not read: as before
+    CHECK_FALSE(turns.See(kBoss, 1'000'000, false).hold);
+    turns.Changed(kBoss);
+    CHECK(turns.See(kBoss, 1'100'000, false).hold);  // changed once: no more in this turn
+    CHECK_FALSE(turns.See(kBoss, 1'100'000, false).settled);
+    CHECK(turns.See(kBoss, 2'000'000, false).settled);
+    CHECK(turns.See(kBoss, 5'000'000, true).settled);
+    CHECK_FALSE(turns.See(kBoss, 9'000'000, false).hold);  // the attack ended: a new choice
+    // Held through an attack, but the one held fell off the drum (not ok): the other one now.
+    Policy p;
+    const coop::protocol::Vec3 at{};
+    std::vector<Candidate> c{{0, coop::protocol::Vec3{10.0f, 0.0f, 0.0f}, true}, {2, coop::protocol::Vec3{20.0f, 0.0f, 0.0f}, true}};
+    p.Adopt(kBoss, 2);
+    CHECK(p.Choose(kBoss, at, c, {}, true)->player == 2);
+    c[1].ok = false;
+    CHECK(p.Choose(kBoss, at, c, {}, true)->player == 0);
+}
+
+namespace {
+// Slot 0 holds player 0, whom the boss does not take for on the drum: no attack starts at them. Player 2 stands well on it.
+struct NoAttack {
+    CoopBossAim::PickTurns turns;
+    Policy policy;
+    CoopBossAim::TargetGate gate;
+    std::uint8_t slot = 0;
+    std::uint64_t t = 1'000'000;
+    std::vector<Candidate> c{{0, coop::protocol::Vec3{2.0f, 0.0f, 0.0f}, true}, {2, coop::protocol::Vec3{20.0f, 0.0f, 0.0f}, true}};
+    std::uint32_t fit = 0b101;
+    void Run(double seconds, bool attacking, bool waiting, bool own_attack = false) {
+        for (int f = 0; f < static_cast<int>(seconds * 60); ++f, t += 16'667) {
+            CoopBossAim::PickTurns::Wait w;
+            w.waiting = waiting;
+            w.own_attack = own_attack;
+            w.held = slot;
+            w.fit = fit;
+            const auto now = turns.See(kBoss, t, attacking, w);
+            auto who = c;
+            for (auto& x : who) {
+                if ((fit >> x.player & 1u) == 0 || (now.out >> x.player & 1u) != 0) x.ok = false;
+            }
+            if (now.settled) policy.Adopt(kBoss, slot);
+            const auto pick = policy.Choose(kBoss, {}, who, {}, now.hold, CoopBossAim::kStageMarginM);
+            REQUIRE(pick);
+            if (pick->changed) turns.Changed(kBoss);
+            CoopBossAim::TargetGate::Frame g;
+            g.want = 0xA0u + pick->player;
+            g.current = 0xA0u + slot;
+            g.attacking = attacking;
+            g.close = pick->close;
+            g.drop = (now.out >> slot & 1u) != 0;
+            if (gate.Judge(kBoss, t, g) == CoopBossAim::TargetGate::Verdict::set) {
+                gate.Did(kBoss, g.want, t);
+                slot = pick->player;
+            }
+        }
+    }
+};
+}  // namespace
+
+TEST_CASE("boss aim drum: no attack in 10 s of waiting and another on the drum, the pick goes over and stays over") {
+    NoAttack s;
+    s.Run(9.5, false, true);
+    CHECK(s.slot == 0);
+    s.Run(1.0, false, true);
+    CHECK(s.slot == 2);   // (player 0 is within kCloseM of him: still out)
+    s.Run(5.0, false, true);
+    CHECK(s.slot == 2);
+    SUBCASE("he attacks: the one left out may be picked again") {
+        s.Run(2.0, true, false, true);
+        s.Run(1.0, false, true);
+        CHECK(s.slot == 0);
+    }
+    SUBCASE("no attack at that one either: back after 10 s more") {
+        s.Run(6.0, false, true);
+        CHECK(s.slot == 0);
+    }
+    SUBCASE("the other one leaves the drum: the one left out again at once") {
+        s.fit = 0b001;
+        s.Run(0.1, false, true);
+        CHECK(s.slot == 0);
+    }
+}
+
+TEST_CASE("boss aim drum: the 10 s count in a reaction's tail too, never in a stun, an event or with one player") {
+    NoAttack tail;   // (the sequence reads as an attack from a stun to his next own attack)
+    tail.Run(10.5, true, true);
+    CHECK(tail.slot == 2);
+    NoAttack stunned;
+    stunned.Run(9.0, false, true);
+    stunned.Run(60.0, true, false);
+    CHECK(stunned.slot == 0);
+    NoAttack alone;
+    alone.fit = 0b001;
+    alone.Run(60.0, false, true);
+    CHECK(alone.slot == 0);
+    alone.fit = 0b101;   // another climbs up: 10 s from now
+    alone.Run(9.0, false, true);
+    CHECK(alone.slot == 0);
+}
+
+TEST_CASE("boss aim drum: two at the edge with no attack at either, the third gets the pick") {
+    NoAttack s;
+    s.c = {{0, coop::protocol::Vec3{5.0f, 0.0f, 0.0f}, true},
+           {1, coop::protocol::Vec3{6.0f, 0.0f, 0.0f}, true},
+           {2, coop::protocol::Vec3{20.0f, 0.0f, 0.0f}, true}};
+    s.fit = 0b111;
+    s.Run(10.5, false, true);
+    CHECK(s.slot == 1);
+    s.Run(10.5, false, true);
+    CHECK(s.slot == 2);
+    s.Run(10.5, false, true);   // nobody else is left: all but the held one again
+    CHECK(s.slot == 0);
+}
+
+TEST_CASE("boss aim drum: attacks as usual never count as none") {
+    NoAttack s;
+    for (int i = 0; i < 10; ++i) {
+        s.Run(4.0, false, true);
+        s.Run(7.0, true, false, true);
+        CHECK(s.slot == 0);
+    }
 }
