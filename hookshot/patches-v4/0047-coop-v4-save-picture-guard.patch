@@ -1,6 +1,6 @@
 coop: v4 save picture guard (v3 0088, row 651): coop.screens.savePicture, a save slot's picture with no decode heap takes the game's no-picture path
 
-Base: Longshot v4.2.0 (2843429fd) + patches-v4 0001-0045 (0046 too: no shared lines). Apply with: git apply hookshot/patches-v4/0047-coop-v4-save-picture-guard.patch
+Base: Longshot v4.3.0 (19d540587) + patches-v4 0001-0045 (0046 too: no shared lines). Apply with: git apply hookshot/patches-v4/0047-coop-v4-save-picture-guard.patch
 
 patches/0088-coop-save-picture-guard on v4: one `jump` site before `ldr x1, [x19, #0x240]` at f_833ed200 +0x60
 (main+0x33cd260, the save slot picture's decode). host/coop_bridge.c hos_coop_site_save_picture answers 1 when the
@@ -11,19 +11,19 @@ guest 0 (row 651, v3; v4 lifts the same game code). Build e0f3ccfa only; words c
 the same words as v3.
 
 diff --git a/builder/crates/sites/tests/site_owners.txt b/builder/crates/sites/tests/site_owners.txt
-index dce59da2d..c6fad7a48 100644
+index e684ca1f6..4acef96b8 100644
 --- a/builder/crates/sites/tests/site_owners.txt
 +++ b/builder/crates/sites/tests/site_owners.txt
-@@ -505,3 +505,4 @@ coop.status.tickReqClear	core
+@@ -527,3 +527,4 @@ coop.status.tickReqClear	core
  coop.status.makeZero	core
  coop.status.partFlag	core
  coop.screens.charselFree	core
 +coop.screens.savePicture	core
 diff --git a/game/crates/game-core/src/engine.rs b/game/crates/game-core/src/engine.rs
-index 156159f4b..977a82375 100644
+index 4887e6efe..e0948fa30 100644
 --- a/game/crates/game-core/src/engine.rs
 +++ b/game/crates/game-core/src/engine.rs
-@@ -168,6 +168,7 @@ pub fn callbacks() -> Vec<EngineCallback> {
+@@ -179,6 +179,7 @@ pub fn callbacks() -> Vec<EngineCallback> {
          EngineCallback { site: "coop.status.makeZero", handler: Handler::C(host_sys::sites::coop_status_make_zero()) },
          EngineCallback { site: "coop.status.partFlag", handler: Handler::C(host_sys::sites::coop_status_part_flag()) },
          EngineCallback { site: "coop.screens.charselFree", handler: Handler::C(host_sys::sites::coop_charsel_free()) },
@@ -32,7 +32,7 @@ index 156159f4b..977a82375 100644
          EngineCallback { site: "coop.padButtons", handler: Handler::C(host_sys::sites::coop_pad_buttons()) },
          EngineCallback { site: "coop.padOffSticks", handler: Handler::C(host_sys::sites::coop_pad_off_sticks()) },
 diff --git a/game/crates/host-sys/src/ffi.rs b/game/crates/host-sys/src/ffi.rs
-index cdff5de05..576a68248 100644
+index c58451fd9..b5fb31bd5 100644
 --- a/game/crates/host-sys/src/ffi.rs
 +++ b/game/crates/host-sys/src/ffi.rs
 @@ -201,6 +201,9 @@ unsafe extern "C" {
@@ -45,7 +45,7 @@ index cdff5de05..576a68248 100644
      /// host/coop_bridge.c: `coop.padOffButtons`, the Player's pad read handed to the co-op module (pad site 22); 0.
      pub fn hos_coop_site_pad_off_buttons(c: *mut Ctx) -> c_int;
      /// host/coop_bridge.c: `coop.padButtons`, the Player's pad read handed to the co-op module (pad site 20); 0.
-@@ -1231,4 +1234,6 @@ pub(crate) mod stub {
+@@ -1246,4 +1249,6 @@ pub(crate) mod stub {
      pub unsafe extern "C" fn hos_coop_site_status_part_flag(_: *mut Ctx) -> c_int { 0 }
      // co-op (patches-v4 0043): its host functions
      pub unsafe extern "C" fn hos_coop_site_charsel_free(_: *mut Ctx) -> c_int { 0 }
@@ -66,10 +66,10 @@ index a718d0a07..f06480b0b 100644
      coop_pad_off_buttons => hos_coop_site_pad_off_buttons;
      /// `coop.padButtons`: the Player's pad read, to the co-op module (host/coop_bridge.c).
 diff --git a/game/sites/sites.toml b/game/sites/sites.toml
-index 98386df4a..35b55d654 100644
+index c87d82a6b..26290a87f 100644
 --- a/game/sites/sites.toml
 +++ b/game/sites/sites.toml
-@@ -6465,3 +6465,26 @@ guards = [{ offset = 0x0, signature = "d503237f a9bc7bfd" }, { offset = 0x28, si
+@@ -6712,3 +6712,26 @@ guards = [{ offset = 0x0, signature = "d503237f a9bc7bfd" }, { offset = 0x28, si
  offset = 0x18
  at = "replace"
  builds.e0f3ccfa = { fn = "f_809e1670" }
@@ -124,10 +124,10 @@ index d69d7b870..1331025ef 100644
 +    return 1;
 +}
 diff --git a/host/game_host.h b/host/game_host.h
-index e17d2a46f..1266a766a 100644
+index 1a6d15f86..b7d9a2ae1 100644
 --- a/host/game_host.h
 +++ b/host/game_host.h
-@@ -253,6 +253,7 @@ int hos_coop_site_status_tick_req_clear(Ctx *c);
+@@ -260,6 +260,7 @@ int hos_coop_site_status_tick_req_clear(Ctx *c);
  int hos_coop_site_status_make_zero(Ctx *c);
  int hos_coop_site_status_part_flag(Ctx *c);
  int hos_coop_site_charsel_free(Ctx *c);       /* (coop.screens.charselFree: Character Select's closed screens let go) */
