@@ -31,6 +31,7 @@
 #include "coop_form_copies_game.h"
 #include "coop_fairy.h"
 #include "coop_mod_data.h"
+#include "coop_objects.h"   // IsAnothersEnemy
 #include "coop_puppet.h"
 #include "coop_pvp_game.h"
 #include "coop_rogue_aura.h"
@@ -205,7 +206,16 @@ struct Calc {
     std::uint64_t momentum_said_ms = 0;
     std::uint64_t momentum_moves = 0;
     std::optional<std::uint64_t> tumbled_ms;  // goron_tumble's last touch
+    // design-trial-pots-and-drops-0153: FireOnce's: the condition still to start, and our own Link's look and actors.
+    struct Once {
+        const re::Row* row = nullptr;
+        std::optional<Vec3> at;
+        std::uint64_t asked_ms = 0;
+        bool started = false;
+    };
+    std::vector<Once> once;
 };
+constexpr std::uint64_t kOnceMs = 2000;
 
 // Constructed at the first /rogue with the dev switch on, or a run's first pick (P1; never with the mode off).
 Calc& TheCalc() {
@@ -843,6 +853,38 @@ void MomentumStep(Calc& c, CoopPuppet::Guest& guest, std::uint64_t main, const r
     g_momentum_top.store(c.momentum.TopReached(), std::memory_order_release);
 }
 
+// (c.mutex held) FireOnce's conditions: on the enemies our game answers for, round the one who set it off. Held by
+// nothing but a load: our Link down or in a menu does not keep his enemies from it.
+void OnceConds(Calc& c, CoopPuppet::Guest& guest, std::uint64_t main, bool loading, std::uint64_t now_ms) {
+    std::erase_if(c.once, [now_ms](const Calc::Once& o) { return now_ms - o.asked_ms > kOnceMs; });
+    if (main == 0 || loading) {
+        return;
+    }
+    for (Calc::Once& o : c.once) {
+        const auto centre = o.at ? o.at : c.centre;
+        if (o.started || !centre) {
+            continue;
+        }
+        o.started = true;
+        const Foes foes = LivingFoes(guest, main);
+        for (const CoopRogueCombos::Area& a : CoopRogueCombos::Areas(*o.row, 1)) {
+            std::vector<std::uint64_t> actors;
+            for (const int t : re::AreaTargets(*centre, foes.at, static_cast<float>(a.radius_dm) / 10.0f, a.most)) {
+                if (const std::uint64_t foe = foes.actor[static_cast<std::size_t>(t)]; !CoopObjects::IsAnothersEnemy(foe)) {
+                    actors.push_back(foe);
+                }
+            }
+            const std::size_t started =
+                actors.empty() ? 0
+                               : CoopRogueItemsGame::AreaCond(guest, main, c.link, actors, a.cond, o.row->id,
+                                                              g_players.load(std::memory_order_acquire), now_ms);
+            LOG_INFO(Core, "coop: rogue: effect {} once at {}: cond {} started on {} of our {} enemies in reach", o.row->id,
+                     Place(*centre), a.cond, started, actors.size());
+        }
+    }
+    std::erase_if(c.once, [](const Calc::Once& o) { return o.at && o.started; });
+}
+
 std::optional<CoopPuppet::Call> Next(CoopPuppet::Guest& guest, bool after_call, std::uint64_t result,
                                      std::uint64_t /*now_ms*/) {
     if (after_call) {
@@ -998,7 +1040,16 @@ std::optional<CoopPuppet::Call> Next(CoopPuppet::Guest& guest, bool after_call, 
             c.bombs.push_back(b);
         }
     }
-    if (const auto fire = from ? c.runner.Step(now_ms, hold, c.bombs.size(), cap, orbiting) : std::nullopt; fire) {
+    OnceConds(c, guest, main, hold.loading, now_ms);
+    auto fire = from ? c.runner.Step(now_ms, hold, c.bombs.size(), cap, orbiting) : std::nullopt;
+    bool once = false;  // (its condition is OnceConds')
+    if (const auto due = std::find_if(c.once.begin(), c.once.end(), [](const Calc::Once& o) { return !o.at; });
+        !fire && from && !hold.Any() && due != c.once.end() && due->started) {
+        fire = re::Fire{due->row, 1, static_cast<std::uint32_t>(re::Room(c.bombs.size(), orbiting, cap)), 100};
+        once = true;
+        c.once.erase(due);
+    }
+    if (fire) {
         const Foes foes = LivingFoes(guest, main);
         // (P2: parts; P1: each through its carrier. count 0: over LiveCap, the make skipped, the area's condition on)
         auto orders = fire->count != 0
@@ -1080,7 +1131,8 @@ std::optional<CoopPuppet::Call> Next(CoopPuppet::Guest& guest, bool after_call, 
         std::string area;
         // (design-cool-abilities-owner-request-0152 3: a condition-only area x our effect rows of it, ember_heart)
         for (const CoopRogueCombos::Area& a :
-             CoopRogueCombos::Areas(*fire->row, fire->level, CoopRogueItemsGame::OfPct(fire->row->id))) {
+             once ? std::vector<CoopRogueCombos::Area>{}
+                  : CoopRogueCombos::Areas(*fire->row, fire->level, CoopRogueItemsGame::OfPct(fire->row->id))) {
             std::vector<std::uint64_t> actors;
             for (const int t : re::AreaTargets(from->at, foes.at, static_cast<float>(a.radius_dm) / 10.0f, a.most)) {
                 actors.push_back(foes.actor[static_cast<std::size_t>(t)]);
@@ -1123,7 +1175,7 @@ std::optional<CoopPuppet::Call> Next(CoopPuppet::Guest& guest, bool after_call, 
     if (!c.runner.On() && c.bombs.empty() && !c.listed && !g_circling.load(std::memory_order_acquire) &&
         g_momentum_run.load(std::memory_order_acquire) == 0 && c.momentum_run == 0 &&
         !CoopRogueEffectsLinkGame::Busy() && !call &&
-        !CoopRogueItemsGame::Armed() && !CoopRogueItemsGame::Busy()) {
+        !CoopRogueItemsGame::Armed() && !CoopRogueItemsGame::Busy() && c.once.empty()) {
         g_active.store(false, std::memory_order_release);  // (disarmed, the last bomb gone, the Link side done)
     }
     return call;
@@ -1342,6 +1394,20 @@ std::string ArmPicked(std::string_view id, int level) {
     return ArmRow(c, std::string(id), level);
 }
 
+void FireOnce(std::string_view id, const std::optional<std::array<float, 3>>& at) {
+    const re::Row* row = CoopRogueArsenal::Find(id);
+    if (row == nullptr || row->block != CoopRogueArsenal::Block::area) {
+        return;
+    }
+    Calc& c = TheCalc();
+    {
+        std::lock_guard lock(c.mutex);
+        c.once.push_back({row, at, SteadyMs(), false});
+    }
+    UseCaller();
+    g_active.store(true, std::memory_order_release);
+}
+
 void OwnPickedGrant(std::uint8_t id, int level) {
     if (CoopRogueAura::KindsOfGrant(id) == 0 || level <= 0) {
         return;  // (no look: the grant is a thing you see, or a filler)
@@ -1357,6 +1423,7 @@ void DisarmPicked() {
     c.runner.Disarm();
     CoopRogueEffectsLinkGame::Disarm();   // (a ward up ends, a Heart Vessel's hearts go back, at the next step)
     CoopRogueItemsGame::Disarm();         // (design-rogue-item-upgrades-0144 4.4: run end disarms every item row)
+    c.once.clear();
     LOG_INFO(Core, "coop: rogue: effect off (run end)");
 }
 

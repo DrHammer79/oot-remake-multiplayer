@@ -85,6 +85,7 @@ Out Props::Step(const Walk& walk) {
     }
     for (const Prop& p : list_.Bind(walk.live)) {
         doomed_.erase(p.address);  // (a new actor where a deleted one was)
+        touches_.erase(p.address);
         if (p.mode == Mode::shared && walk.session) {
             out.share.push_back({p.address, p.actor, p.kind});
         }
@@ -101,6 +102,7 @@ Out Props::Step(const Walk& walk) {
             }
         }
     }
+    Touches(walk, out);
     const bool allowed = AllowedLocked();
     if (!allowed) {
         for (const Prop& p : std::vector<Prop>(list_.All())) {
@@ -144,12 +146,20 @@ Out Props::Step(const Walk& walk) {
         if (doomed_.erase(g.address) != 0) {
             g.by = 0;  // our own delete near our Link is nobody's break (the sync cannot tell)
             g.broken = false;
+            g.struck = 0;
+        } else if (const auto t = touches_.find(g.address); g.struck == 0 && t != touches_.end() && t->second.struck) {
+            g.struck = walk.self;
+        }
+        if (g.struck != 0) {  // (a hit outranks who stood near)
+            g.by = g.struck;
+            g.broken = true;
         }
         gone_.push_back(g);
         out.lines.push_back("rogue: prop " + g.actor + " of P" + std::to_string(g.maker) + " gone at " + At(g.at) +
                             (g.broken ? ": broken by " + (g.by == 0 ? std::string("nobody known")
                                                                     : "P" + std::to_string(g.by))
-                                      : ": not broken"));
+                                      : ": not broken") +
+                            (g.struck != 0 ? " (own hit)" : ""));
     }
     for (const Event& e : events) {
         if (!e.prop.extra) {
@@ -167,6 +177,30 @@ Out Props::Step(const Walk& walk) {
         if (p.lit && p.address != 0) out.lit.push_back(p.address);
     }
     return out;
+}
+
+// Every game's own pots here: did our Link hit it, or throw it? By the game's records, never by who stands near.
+void Props::Touches(const Walk& walk, Out& out) {
+    for (const Shared& s : standing_) {
+        if (s.kind != Kind::pot || s.address == 0) continue;
+        Touch& t = touches_[s.address];
+        if (t.seen_ms != 0 && walk.now_ms - t.seen_ms > kTouchKeepMs) t = {};
+        t.seen_ms = walk.now_ms;
+        if (walk.actors.contains(s.address)) {  // (one that dropped out of the walk keeps its last word)
+            if (walk.lifted && walk.lifted(s.address)) t.lifted_ms = walk.now_ms;
+            const Hit hit = walk.last_hit ? walk.last_hit(s.address) : Hit::none;
+            const bool thrown = t.lifted_ms != 0 && walk.now_ms - t.lifted_ms <= kThrownMs;
+            t.struck = hit == Hit::ours || (thrown && hit != Hit::other);
+        }
+        if (t.struck) out.struck.insert(s.address);
+    }
+    std::erase_if(touches_, [&](const auto& e) { return walk.now_ms - e.second.seen_ms > kTouchKeepMs; });
+}
+
+bool Props::Struck(std::uint64_t address) const {
+    std::lock_guard lock(mutex_);
+    const auto it = touches_.find(address);
+    return it != touches_.end() && it->second.struck;
 }
 
 bool Props::Busy() const {
@@ -192,6 +226,7 @@ void Props::Reset() {
     doomed_.clear();
     events_.clear();
     gone_.clear();
+    touches_.clear();
     elites_.clear();
     works_.clear();
     probe_ = {};

@@ -2121,8 +2121,12 @@ public:
         std::uint8_t by = 0;
         bool broken = false;
         std::uint64_t address = 0;
+        std::uint8_t struck = 0;   // another player whose own hit or throw it was (DamageCause::prop_hit; 0: none said so)
     };
     std::vector<PropGone> TakePropsGone() { return std::exchange(props_gone_, {}); }
+    // design-trial-pots-and-drops-0153 phase 2, each walk: the props our Link's own hit or throw reached
+    // (CoopRoguePropGame::Out::struck). A copy's break is told to its owner as his (DamageCause::prop_hit).
+    void SetPropsStruck(const std::set<std::uint64_t>& struck);
     // Whether `id` is one of those (P1: the kill intake, the kill gate's rule).
     bool IsRogue(const coop::protocol::ObjectId& id) const { return rogue_ids_.contains(id); }
     // Field arena F1 (design-rogue-field-arena rule 4): the run as the walk reads it; while a run is on in a circle
@@ -2469,6 +2473,8 @@ private:
         std::uint8_t hit_cause = 0;
         std::uint64_t record_seen_at = 0;
         std::uint8_t prop_hit_by = 0;    // a shared prop of ours: the other player whose DAMAGE reached it last
+        std::uint8_t prop_struck_by = 0; // ... the one whose DAMAGE said it was his own hit (DamageCause::prop_hit)
+        bool prop_struck = false;        // our own Link's hit or throw reached it (SetPropsStruck)
         std::uint64_t ours_hit_at = 0;   // issue 133: our Link's or projectile's newest hit on it (Seen::hit_ours)
         std::uint64_t own_hit_at = 0;    // design-deku-scrubs-231-0144: our game's last new own hit (Seen::own_hit)
         std::uint64_t own_death_at = 0;  // issue 133: its own death animation last read here (LifelessKillHere)

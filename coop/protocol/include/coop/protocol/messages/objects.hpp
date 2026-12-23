@@ -736,6 +736,9 @@ enum class DamageCause : std::uint8_t {
   area_burn = 16,
   area_freeze = 17,
   area_stun = 18,
+  // design-trial-pots-and-drops-0153 phase 2: the sender's own Link broke its copy of the owner's Trial prop (a pot) by a
+  // hit or a throw of his. Any other cause on a prop: it only left near him. The owner gives a pot's power for this alone.
+  prop_hit = 19,
 };
 // The game's BadCondition type an area cause asks for (Burning 0, Frozen 1, stun 6); -1: no area cause.
 constexpr int area_cond_type(std::uint8_t cause) {

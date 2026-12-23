@@ -10094,7 +10094,7 @@ private:
             }
             for (Sync::PropGone& p : sync_.TakePropsGone()) {
                 w.gone.push_back({Sync::PropKind(p.id), std::move(p.name), p.id.value, p.id.maker,
-                                  {p.at[0], p.at[1], p.at[2]}, p.by, p.broken, p.address});
+                                  {p.at[0], p.at[1], p.at[2]}, p.by, p.broken, p.address, p.struck});
             }
         }
         w.animation = [this, &r](u64 a) -> std::optional<std::string> {
@@ -10111,6 +10111,31 @@ private:
             ReaderGuest guest(r);
             return CoopTorchFlame::Burns(guest, a);
         };
+        // design-trial-pots-and-drops-0153 phase 2: whose hit a pot took last, and what our Link's Lifter holds
+        // (coop_lift_player.h namespace held: its state and the held actor's id).
+        w.last_hit = [&r, link = walk.link_actor](u64 a) {
+            const auto table = r.Ptr(a + kActorComponents);
+            const auto life = table ? r.Ptr(*table + kComponentLife) : std::nullopt;
+            const u64 attacker = life ? HitAttacker(r, *life) : 0;
+            if (attacker == 0) return CoopRoguePropGame::Hit::none;
+            if (attacker == a) return CoopRoguePropGame::Hit::itself;
+            ReaderGuest guest(r);
+            const bool ours = IsOrHolds(guest, link, attacker) || IsOurForm(guest, attacker) ||
+                              CoopProjectiles::HitIsOurs(attacker, link, CoopProjectiles::TheOwnShots(),
+                                                         CoopEvery::NowUs(), SlotZeroPiece(guest, link));
+            return ours ? CoopRoguePropGame::Hit::ours : CoopRoguePropGame::Hit::other;
+        };
+        std::optional<u32> held;
+        if (const auto table = walk.link_actor != 0 ? r.Ptr(walk.link_actor + kActorComponents) : std::nullopt) {
+            if (const auto lifter = r.Ptr(*table + CoopLiftPlayer::held::kComponentLifter);
+                lifter && r.Get<u32>(*lifter + CoopLiftPlayer::held::kLifterState).value_or(0) != 0) {
+                held = r.Get<u32>(*lifter + CoopLiftPlayer::held::kLifterHeldId);
+            }
+        }
+        w.lifted = [&r, held](u64 a) {
+            return held && *held != CoopLiftPlayer::held::kNoId &&
+                   r.Get<u32>(a + CoopLiftPlayer::held::kActorId) == held;
+        };
         CoopRoguePropGame::Out out = CoopRoguePropGame::TheProps().Step(w);
         for (const std::string& line : out.lines) {
             LOG_INFO(Core, "coop: {}", line);
@@ -10120,6 +10145,9 @@ private:
         }
         for (const auto& s : out.share) {
             sync_.ShareProp(s.address, s.actor, s.kind);
+        }
+        if (session) {
+            sync_.SetPropsStruck(out.struck);
         }
         std::vector<CoopSpawn::Doomed> doomed;
         for (const u64 a : out.doomed) {

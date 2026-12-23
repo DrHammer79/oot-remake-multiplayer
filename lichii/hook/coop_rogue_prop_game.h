@@ -64,6 +64,16 @@ struct Gone {
     std::uint8_t by = 0;      // the player whose hit reached it last (0: nobody's known)
     bool broken = false;      // its life was 0, or a player's hit took it (never one we deleted ourselves)
     std::uint64_t address = 0;
+    // The player whose own hit or throw broke it, by the game's own records (0: nobody's: 'by' alone may be a guess by
+    // who stood near). What is given for a break asks this (design-trial-pots-and-drops-0153 phase 2).
+    std::uint8_t struck = 0;
+};
+// Whose the last hit an actor's life took was (its hit record's attacker).
+enum class Hit : std::uint8_t {
+    none,    // no hit, or the attacker is gone
+    ours,    // our Link, a piece he holds, a shot or bomb of his, our enemy form
+    itself,  // it fell
+    other,   // an enemy, another player's copy, an effect
 };
 
 // What the walk hands in. The functions read the game at an actor's address; nothing: not read.
@@ -88,6 +98,8 @@ struct Walk {
     std::function<std::optional<Point>(std::uint64_t)> place;
     std::function<std::string(std::uint64_t)> name;
     std::function<std::optional<bool>(std::uint64_t)> burns;
+    std::function<Hit(std::uint64_t)> last_hit;
+    std::function<bool(std::uint64_t)> lifted;     // our Link holds it (his Lifter's own word)
 };
 
 struct Out {
@@ -106,6 +118,7 @@ struct Out {
     std::vector<std::uint64_t> doomed;      // to delete now
     std::vector<Share> share;               // bound now: a made id each
     std::vector<std::uint64_t> lit;         // torches that burn
+    std::set<std::uint64_t> struck;         // the pots here our Link's own hit or throw reached (each game's own)
     std::vector<std::string> lines;
     std::vector<std::string> notices;
 };
@@ -128,6 +141,8 @@ class Props {
 public:
     static constexpr float kDropM = 0.5f;              // a pot is made this far up and settles by its own physics
     static constexpr std::uint64_t kProofMs = 180'000;  // /trial props: gone by themselves after this
+    static constexpr std::uint64_t kThrownMs = 3000;    // a pot is our Link's throw this long after it left his hands
+    static constexpr std::uint64_t kTouchKeepMs = 5000; // one that left is still answered for
 
     // ---- the walk ----
     Out Step(const Walk& walk);
@@ -161,6 +176,9 @@ public:
     std::vector<Gone> TakeGone(Kind only = Kind::none);
     void OnEliteDeath(const Point& at, std::uint64_t key, bool champion);
     std::vector<EliteDeath> TakeEliteDeaths();
+    // Whether our Link's own hit or throw reached the pot at 'address', also a few seconds after it left (solo: there is no
+    // Gone; in a session Gone::struck says it for everyone).
+    bool Struck(std::uint64_t address) const;
     // The last walk as a feature places by it (the module's frame is not the walk's).
     Look LastLook() const;
 
@@ -208,7 +226,14 @@ private:
         bool found = false;
     };
 
+    struct Touch {
+        std::uint64_t seen_ms = 0;
+        std::uint64_t lifted_ms = 0;  // our Link held it last (0: never)
+        bool struck = false;
+    };
+
     bool AllowedLocked() const;
+    void Touches(const Walk& walk, Out& out);
     CoopRogueProp::Places PlacesLocked() const;
     std::uint64_t MakeLocked(Kind kind, Mode mode, std::string_view actor, const Point& at, bool extra);
     void ProbeStep(const Walk& walk, const std::vector<Event>& events, Out& out);
@@ -225,6 +250,7 @@ private:
     std::set<std::uint64_t> doomed_;  // (a session) asked of the game's delete, the sync's Gone not here yet
     std::vector<Event> events_;
     std::vector<Gone> gone_;
+    std::map<std::uint64_t, Touch> touches_;   // the pots here, and those that just left
     std::vector<EliteDeath> elites_;
     std::optional<std::vector<std::uint8_t>> versions_;
     std::map<std::string, bool, std::less<>> works_;  // in this arena
