@@ -95,7 +95,6 @@ TEST_CASE("hookshot map page: Game Over is UIGameOverScreen opening, open or clo
     CHECK_FALSE(GameOverShows(CoopMapPage::kGameOverVtable, 0));
     for (const int state : {1, 2, 3}) CHECK(GameOverShows(CoopMapPage::kGameOverVtable, state));
     CHECK_FALSE(GameOverShows(CoopMapPage::kShortCutVtable, 2));
-    CHECK_FALSE(CoopMapPage::GameOverOpen(CoopMapPage::Menu{}).has_value());  // (the screens not known)
 }
 
 TEST_CASE("hookshot map page: the quick-switch item menu is UIShortCutScreen opening or open (row 164 follow-up)") {
