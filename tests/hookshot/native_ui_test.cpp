@@ -1239,6 +1239,23 @@ TEST_CASE("native ui: a line of ours goes across the screen on the widened banne
     ui::ResetBannerWidth();
 }
 
+// The name tags keep out of the banner by its frame: T_Text_00 lies in the capture at the layout's middle, so its place
+// is not the banner's (a tag showed behind the line, seen in the game 2026-12-23). Found before any line of ours too.
+TEST_CASE("native ui: the banner's place is its frame's, never its text pane's") {
+    ui::ResetBannerWidth();
+    World w;
+    constexpr std::uint64_t kFrame = 0x98400000, kNames = 0x9a000000;
+    w.g.returns[At(ui::addr::kMalloc)] = kNames;
+    w.g.panes[{kLayout, At(ui::addr::kNameT_Text_00)}] = kPane;
+    w.g.panes[{kLayout, kNames}] = kFrame;
+    CHECK(ui::BannerFrame(w.g, ui::BannerScreen(w.g)) == kFrame);
+    CHECK(w.g.Text(kNames) == "W_Bg_00");
+    CHECK(ui::BannerFrame(w.g, ui::BannerScreen(w.g)) == kFrame);
+    CHECK(w.g.CallsTo(At(ui::addr::kMalloc)).size() == 1);   // (the names once)
+    CHECK(ui::BannerFrame(w.g, 0) == 0);
+    ui::ResetBannerWidth();
+}
+
 // The banner's line is drawn through C_Capture_00 and P_Capture_00: at the game's own 1700 (no pack, an older one) a wide
 // line was cut at both ends (seen in the game 2026-12-23), so nothing is widened and a line keeps the game's width.
 TEST_CASE("native ui: the banner is not widened when the strip its line is drawn on has no room") {

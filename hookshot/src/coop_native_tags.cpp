@@ -194,22 +194,32 @@ float TagWidth(const std::string& name) {
     return kTagWidthOne + std::max(extra, 0.0f) * kTagEm / 100.0f;   // (Width: hundredths of an em)
 }
 
+Box TagReach(const std::string& name) {
+    return {kTagLeft - kTagMargin, kTagLeft + TagWidth(name) + kTagMargin, kTagBottom - kTagMargin,
+            kTagBottom + kTagHeight + kTagMargin};
+}
+
 std::optional<std::array<float, 2>> Avoid(const std::string& name, const std::array<float, 2>& at,
                                           const std::vector<Box>& keep_out, std::array<float, 2> half) {
-    const float w = TagWidth(name) / 2.0f + kTagMargin, h = kTagHeight + kTagMargin;
+    const Box reach = TagReach(name);
     // (the point is clear of a box when it is outside the box grown by the balloon's reach)
     const auto inside = [&](const Box& b, const std::array<float, 2>& p) {
-        return p[0] > b.left - w && p[0] < b.right + w && p[1] > b.bottom - h && p[1] < b.top + h;
+        return p[0] > b.left - reach.right && p[0] < b.right - reach.left && p[1] > b.bottom - reach.top &&
+               p[1] < b.top - reach.bottom;
     };
-    const auto on_canvas = [&half](const std::array<float, 2>& p) {   // (on the picture: PictureHalf)
-        return std::fabs(p[0]) <= half[0] && std::fabs(p[1]) <= half[1];
+    // The whole balloon on the picture (PictureHalf), not its point alone: a long name at the right edge was cut there.
+    // (a balloon wider than the picture: its start is kept)
+    const float x_max = std::max(half[0] - reach.right, -half[0] - reach.left), y_max = half[1] - reach.top;
+    const auto on_canvas = [&](const std::array<float, 2>& p) {
+        return p[0] >= -half[0] && p[0] <= x_max && p[1] >= -half[1] && p[1] <= y_max;
     };
-    std::array<float, 2> p = at;
+    std::array<float, 2> p{std::min(at[0], x_max), std::min(at[1], y_max)};
     for (std::size_t pass = 0; pass <= keep_out.size() + 1; ++pass) {
         bool moved = false;
         for (const Box& b : keep_out) {
             if (!(b.right > b.left) || !(b.top > b.bottom) || !inside(b, p)) continue;
-            const float l = b.left - w, r = b.right + w, lo = b.bottom - h, hi = b.top + h;
+            const float l = b.left - reach.right, r = b.right - reach.left, lo = b.bottom - reach.top,
+                        hi = b.top - reach.bottom;
             struct Way {
                 float cost;
                 std::array<float, 2> to;
@@ -252,11 +262,10 @@ std::vector<PartTag> PlanParts(const std::vector<Spot>& far_to_near, float width
         t.name += it->mark;   // (after the cut: a long name never loses its mark; Name's slot has room for it)
         t.at = LayoutPoint(it->x, it->y, width, height);
         if (std::fabs(t.at[0]) > half[0] || std::fabs(t.at[1]) > half[1]) continue;   // (off the picture)
-        if (!keep_out.empty()) {   // tag-hud-0130: never over a co-op HUD panel
-            const auto clear = Avoid(t.name, t.at, keep_out, half);
-            if (!clear) continue;
-            t.at = *clear;
-        }
+        // tag-hud-0130: never over a co-op HUD panel; and (no panel too) the whole balloon on the picture
+        const auto clear = Avoid(t.name, t.at, keep_out, half);
+        if (!clear) continue;
+        t.at = *clear;
         t.part = addr::kParts - 1 - out.size();
         t.rgb = it->rgb & 0xFFFFFFu;
         out.push_back(std::move(t));
@@ -274,8 +283,7 @@ std::vector<PartTag> PlanParts(const std::vector<Spot>& far_to_near, float width
                    std::fabs(t.at[0]) > half[0] || std::fabs(t.at[1]) > half[1]) {
             fate = LabelFate::off_picture;
         } else if (out.size() < kMaxTags && placed < kMaxLabels) {
-            std::optional<std::array<float, 2>> clear = t.at;
-            if (!keep_out.empty()) clear = Avoid(t.name, t.at, keep_out, half);
+            const auto clear = Avoid(t.name, t.at, keep_out, half);
             if (!clear) {
                 fate = LabelFate::in_hud;
             } else {
