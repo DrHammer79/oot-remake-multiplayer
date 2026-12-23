@@ -600,8 +600,7 @@ by its own order (the body's carried `RightHandState` / `LeftHandState`):
 
 Nothing resets an order when its attack ends, so it counts only while the hand is not known to be between attacks. A
 pick that changes in a hand's attack waits for that attack's end; the change to the owner's Link for a grab does not
-wait, and between a part's attacks the 4 s dwell is not applied a second time (`PartPickAtOnce`, Morpha's tentacles
-too). An order not read: the hand keeps its own search. Lines: `boss aim: Enemy_DungeonBoss_BongoBongo_LeftHand order
+wait, and between a part's attacks the 4 s dwell is not applied a second time (`PartPickAtOnce`). An order not read: the hand keeps its own search. Lines: `boss aim: Enemy_DungeonBoss_BongoBongo_LeftHand order
 <n>: goes at ...`. Still not steered, with their reasons in `kNotSteered`: Twinrova and her sisters (the target's
 Mirror Shield; each sister runs in her own player's game), Dead Hand (his hands are plain enemies, each in its nearest
 player's game), the Gerudo thieves and Dark Link (they read the player's own moves). **Not proven in a game.** Tests:
