@@ -173,6 +173,7 @@
 #include "coop/net/client.hpp"
 #include "coop_objects_sync.h"
 #include "coop_pause_world_mode.h"  // pause-run-v2 phase 3: the host's "World runs" in force
+#include "coop_pause_world.h"  // fix-rogue-lost-kinds-0152: a pause holds the run's world (g_run_world_held)
 #include "coop_follow.h"
 #include "coop_form_copies_game.h"
 #include "coop_rejoin_ease.h"
@@ -1200,6 +1201,12 @@ public:
         floor_ = FloorTurn{actor, at, t, CoopPivot::DirOf(dir)};
         floor_dir_.reset();
     }
+    // fix-mirror-push-after-turn-0153: tells a mirror's or the statue's AI (coop_pivot.h kCapstans) that it stands at
+    // `dir`, with the floor's setter (FloorDirCall), after what is queued before it.
+    void TellCapstan(u64 actor, int dir, std::string who) {
+        std::lock_guard lock(mutex_);
+        capstan_dirs_.push_back(FloorDir{actor, dir, 0, {}, {}, {}, std::move(who)});
+    }
     void StopFloor() {
         std::lock_guard lock(mutex_);
         floor_.reset();
@@ -1240,8 +1247,9 @@ public:
         }
         if (!d.missing.empty()) {
             LOG_WARNING(Core,
-                        "coop: pivot: our floor's AI was not told direction {}: {} not found in its AI's boards ({})",
-                        d.dir, d.missing, alive ? CoopPivot::GraphFiles(CoopPivot::AiGraphsOf(read, d.actor)) : "gone");
+                        "coop: pivot: our {}'s AI was not told direction {}: {} not found in its AI's boards ({})",
+                        d.who, d.dir, d.missing,
+                        alive ? CoopPivot::GraphFiles(CoopPivot::AiGraphsOf(read, d.actor)) : "gone");
         }
         if (!d.set.empty()) {
             std::string kept;
@@ -1252,11 +1260,11 @@ public:
                 }
             }
             if (kept.empty()) {
-                LOG_INFO(Core, "coop: pivot: our floor's AI counts pushes from direction {} now (was {}; {}'s board; row 362)",
-                         d.dir, d.was, d.set.front().file);
+                LOG_INFO(Core, "coop: pivot: our {}'s AI counts pushes from direction {} now (was {}; {}'s board; row 362)",
+                         d.who, d.dir, d.was, d.set.front().file);
             } else {
-                LOG_WARNING(Core, "coop: pivot: our floor's AI keeps {} after its setter was given direction {} (was {})",
-                            kept, d.dir, d.was);
+                LOG_WARNING(Core, "coop: pivot: our {}'s AI keeps {} after its setter was given direction {} (was {})",
+                            d.who, kept, d.dir, d.was);
             }
         }
         floor_dir_.reset();
@@ -1840,7 +1848,7 @@ public:
             const u64 now = SteadyMs();
             if (f.turn.Done(now)) {
                 floor_.reset();
-                floor_dir_ = FloorDir{f.actor, f.dir, 0, {}, {}, {}};  // after this last write (row 362)
+                floor_dir_ = FloorDir{f.actor, f.dir, 0, {}, {}, {}, "floor"};  // after this last write (row 362)
             }
             if (main_ != 0 && Alive(guest, f.actor)) {
                 const float yaw = f.turn.At(now) * 0.01745329f;
@@ -1853,6 +1861,10 @@ public:
                 c.x[1] = 0;
                 return c;
             }
+        }
+        if (!floor_dir_ && !floor_ && !capstan_dirs_.empty()) {
+            floor_dir_ = std::move(capstan_dirs_.front());  // a mirror or the statue (TellCapstan)
+            capstan_dirs_.erase(capstan_dirs_.begin());
         }
         if (floor_dir_ && !floor_) {
             if (auto c = FloorDirCall(guest)) {
@@ -2420,8 +2432,10 @@ private:
         std::string was;                   // each key's value before ours, for the log line
         std::string missing;               // keys no board of the floor's AI names
         std::vector<CoopPivot::AiKey> set;  // the keys whose setter was called
+        std::string who;                    // for the log line: "floor", "mirror ...", "statue"
     };
     std::optional<FloorDir> floor_dir_;
+    std::vector<FloorDir> capstan_dirs_;  // TellCapstan: taken by floor_dir_ one after the other
     bool floor_due_ = false;          // this game frame's write not made yet
     std::unordered_map<u64, CoopFollow::Follower> follow_;  // jitter-b: by actor
     CoopFollow::Puts puts_;                                  // issue 239: each copy's last written place
@@ -3409,6 +3423,7 @@ public:
             ChildProbe(r, now_us);
         }
         Pivot(system);
+        Capstans(system);
     }
 
     // The Forest Temple basement's turning floor (coop_pivot.h): found once a second while we are in the temple
@@ -3483,6 +3498,87 @@ public:
             TheMover().TurnFloor(main_, pivot_actor_, *at, *t, dir.value_or(0));
             LOG_INFO(Core, "coop: pivot: our floor turned from {:.1f} to {:.1f} (direction {}) over {} ms", t->from,
                      t->to, dir.value_or(0), t->ms);
+        }
+    }
+
+    // fix-mirror-push-after-turn-0153: the Spirit Temple's light mirrors and the Shadow Temple's room 1 statue
+    // (coop_pivot.h kCapstans): once their direction (the mirror's shared Int, the statue's yaw at rest) differs from
+    // the one their AI counts pushes from, the AI is told it. Ten looks a second, in those two scenes only, and only
+    // while co-op shares.
+    void Capstans(Core::System& system) {
+        if (main_ == 0) {
+            return;
+        }
+        const u64 now_ms = CoopEvery::NowUs() / 1000;
+        if (now_ms < capstan_ms_) {
+            return;
+        }
+        capstan_ms_ = now_ms + 100;
+        if (!sharing_ || !CoopHook::CurrentMapView(pivot_view_) ||
+            std::none_of(CoopPivot::kCapstans.begin(), CoopPivot::kCapstans.end(),
+                         [this](const CoopPivot::CapstanKind& k) { return k.scene == pivot_view_.scene; })) {
+            capstans_.clear();
+            capstan_unread_.clear();
+            return;
+        }
+        Reader r(system.ApplicationMemory());
+        if (now_ms >= capstan_look_ms_) {
+            capstan_look_ms_ = now_ms + 1000;
+            std::vector<u64> list;
+            if (List(r, list)) {
+                std::map<u64, CoopPivot::DirFollower> found;
+                for (const u64 a : list) {
+                    if (CoopPivot::CapstanOf(r.Name(a)) != nullptr) {
+                        const auto had = capstans_.find(a);
+                        found.emplace(a, had != capstans_.end() ? had->second : CoopPivot::DirFollower{});
+                    }
+                }
+                capstans_ = std::move(found);
+            }
+        }
+        if (capstans_.empty()) {
+            return;
+        }
+        CoopHook::EmulatorMemory memory(system.ApplicationMemory(), main_);
+        const CoopPivot::ReadFn read = [&r](u64 a, void* out, std::size_t n) { return r.Read(a, out, n); };
+        for (auto& [actor, follower] : capstans_) {
+            const auto state = r.Get<u32>(actor + kActorState);
+            const CoopPivot::CapstanKind* kind = CoopPivot::CapstanOf(r.Name(actor));
+            if (!state || *state != kStateAlive || kind == nullptr) {
+                continue;  // gone, or asleep (its AI does not run)
+            }
+            std::optional<int> want;
+            std::string who = "statue";
+            if (kind->by_int) {
+                const auto placement = r.Ptr(actor + kActorPlacement);
+                const u64 hash = placement ? r.Get<u64>(*placement + kPlacementHash).value_or(0) : 0;
+                for (const CoopDungeon::CapstanDir& d : CoopDungeon::CapstanDirs()) {
+                    if (d.mirror == hash) {
+                        want = coop::host::GameFlags(memory).get_int(d.hash);
+                        who = "mirror " + std::to_string(hash);
+                    }
+                }
+            } else if (const auto m = r.Get<std::array<float, 9>>(actor + kActorRotation)) {
+                want = CoopPivot::DirOfYaw(std::atan2((*m)[2], (*m)[8]) * 57.29578f, kind->per_lap);
+            }
+            if (want && (*want < 0 || *want >= kind->per_lap)) {
+                want.reset();
+            }
+            const auto value = [&](std::string_view key) -> std::optional<int> {
+                const auto found = CoopPivot::FindAiKey(read, actor, key, true);
+                return found ? CoopPivot::BoardValue(read, found->board, found->index, true) : std::nullopt;
+            };
+            const auto current = value(CoopPivot::kDirKeys[0]);
+            const auto turning = value(CoopPivot::kRotateStateKey);
+            int& unread = capstan_unread_[actor];
+            unread = current && turning ? 0 : unread + 1;
+            if (unread == 50) {  // 5 s of looks: said, or a mirror that never follows leaves no trace
+                LOG_WARNING(Core, "coop: pivot: our {}'s AI gives no direction to read ({})", who,
+                            CoopPivot::GraphFiles(CoopPivot::AiGraphsOf(read, actor)));
+            }
+            if (const auto dir = follower.Look(now_ms, want, current, turning)) {
+                TheMover().TellCapstan(actor, *dir, std::move(who));
+            }
         }
     }
 
@@ -4244,7 +4340,6 @@ public:
                         // build-enemy-copy-asleep-0145: whether our game updates the copy (its actor state), and how
                         // far it is from our Link: one asleep is asked nothing until it wakes (Table::StepOne).
                         b.actor_state = r.Get<u32>(s.address + kActorState);
-                        b.awake = CoopBossNative::CopyAwake(b.actor_state);
                         // build-enemy-copy-awake-p0a-0145 (design-enemy-copy-awake-0145 phase 0a): why the game
                         // sleeps it, for the asleep line (read only): its reason mask, range bits, its placement's
                         // flags and group object. p0c: read for every copy (an awake one's give-up line names its
@@ -4252,6 +4347,8 @@ public:
                         // the request tree is read by the line itself, RequestsText).
                         b.sleep = CoopBossNative::ReadSleep(
                             s.address, [&](u64 a) { return r.Get<u32>(a); }, [&](u64 a) { return r.Get<u64>(a); });
+                        // fix-enemy-verb233-cause-0153: by its request mask too (a far model: present, not updated).
+                        b.awake = CoopBossNative::CopyAwake(b.actor_state, b.sleep.request_mask, !plain);
                         if (player_) {
                             b.apart = Apart(*player_, s.position);
                         }
@@ -5746,7 +5843,7 @@ public:
         CoopHook::EmulatorMemory memory(system.ApplicationMemory(), main_);
         coop::host::GameFlags flags(memory);
         return CoopEventResult::FollowKeepers(scene, [&flags](const std::string& e) {
-            return flags.get_bool(coop::host::flag_hash("HavePlayedEvent." + e)).value_or(false);
+            return flags.get_bool(CoopEventResult::PlayedHash(e)).value_or(false);
         });
     }
     void KeepTriggerKills(Core::System& system, const std::string& scene, const std::vector<Seen>& seen,
@@ -5802,7 +5899,7 @@ public:
             flags.emplace(*memory);
         }
         const auto played = [&flags](const std::string& e) {
-            return flags && flags->get_bool(coop::host::flag_hash("HavePlayedEvent." + e)).value_or(false);
+            return flags && flags->get_bool(CoopEventResult::PlayedHash(e)).value_or(false);
         };
         // The removes held for a landed kill end on the real signal: its own death deleted the actor (gone from our
         // walk), or our game played its event; the safety cap is logged (it should not be what ends one).
@@ -9633,8 +9730,17 @@ private:
                 live[key & ~kRogueEnemyKey] = actor;
             }
         }
+        // fix-rogue-lost-kinds-0152: while a pause holds the world (a player picks a card, a menu) the game lists no new
+        // actor: nothing is asked, and a bound one not on the walk yet has not left it (Spawner::WorldHeld).
+        const bool was_held = rogue_.Held();
+        rogue_.WorldHeld(CoopPauseWorld::g_run_world_held.load(std::memory_order_acquire), now);
         bound = rogue_.Bind(live, now);
         rogue_.Keep(walk.actors, walk.dead, now);
+        if (was_held != rogue_.Held()) {
+            LOG_INFO(Core, "coop: rogue: a pause (a pick or a menu) {} the world: {}, {} of ours bound but not on our walk yet",
+                     was_held ? "let go of" : "holds", was_held ? "enemies are asked again" : "no enemy is asked",
+                     rogue_.Unseen());
+        }
         RogueRunEvents(session);
         std::vector<CoopRogueSpawn::Player> players;
         if (walk.link) {
@@ -11995,6 +12101,10 @@ private:
     u64 pivot_grab_ms_ = 0;                                 // row 362: PivotGrabNote's next read
     std::optional<std::array<int, 6>> pivot_grab_said_;  // row 362: its last line (PivotGrabNote)
     CoopHook::MapView pivot_view_;
+    std::map<u64, CoopPivot::DirFollower> capstans_;  // Capstans: the scene's mirrors or statue
+    std::map<u64, int> capstan_unread_;               // by actor: looks in a row that read no keys
+    u64 capstan_ms_ = 0;                              // its next look
+    u64 capstan_look_ms_ = 0;                         // its next search of the actor list
     CoopEvery::Every cheat_every_{CoopEvery::kSecondUs};
     CoopCheatItems::State cheat_state_;
     CoopEvery::Every share_every_{CoopEvery::kTwoFramesUs};
@@ -13085,6 +13195,24 @@ bool LastBossGone(std::span<const std::string_view> bodies) {
         return false;
     }
     return BossGone(g_bosses, bodies, g_boss_lives);
+}
+
+bool LastBossOnWalk(std::span<const std::string_view> bodies) {
+    std::lock_guard lock(g_bosses_mutex);
+    const std::uint64_t now = CoopEvery::NowUs();
+    if (g_bosses_at == 0 || now < g_bosses_at || now - g_bosses_at > kBossesFreshUs) {
+        return false;
+    }
+    return BossOnWalk(g_bosses, bodies);
+}
+
+bool LastBossLaterIsBoss(std::span<const std::string_view> first, std::span<const std::string_view> later) {
+    std::lock_guard lock(g_bosses_mutex);
+    const std::uint64_t now = CoopEvery::NowUs();
+    if (g_bosses_at == 0 || now < g_bosses_at || now - g_bosses_at > kBossesFreshUs) {
+        return false;
+    }
+    return BossLaterIsBoss(g_bosses, first, later, g_boss_lives);
 }
 
 void ForgetBosses() {

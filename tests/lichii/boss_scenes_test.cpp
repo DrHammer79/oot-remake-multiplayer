@@ -1271,6 +1271,11 @@ TEST_CASE("build-boss-ganondorf-end-0144: Ganondorf's and Ganon's death scenes h
     CHECK(field->later[0] == "Enemy_DungeonBoss_Ganon_SecondHalfBattle");
     const auto all = CoopBoss::AllBodies(*field);
     CHECK(all.size() == 2);
+    // design-final-intro-late-0153 phase 2: while his death is kept for our game, its first half is never named dying.
+    CHECK(CoopBoss::DyingBodies(*field, false) == all);
+    const auto due = CoopBoss::DyingBodies(*field, true);
+    REQUIRE(due.size() == 1);
+    CHECK(due[0] == "Enemy_DungeonBoss_Ganon_SecondHalfBattle");
     // The 8 rooms as Rooms(), Bodies() and AppearBodies(); kRooms itself is not grown (doors, pull-in, arenas).
     CHECK(CoopBoss::Rooms().size() == 8);
     for (const auto& room : CoopBoss::Rooms()) {
@@ -1472,10 +1477,24 @@ TEST_CASE("fix-twinrova-join-stage2-0144: a game that comes in during Twinrova's
         return from(o.send[0], self);
     };
     const auto answer = [&](Director& d, std::uint8_t self, const proto::BossScene& start, std::uint64_t t,
-                            bool event = false, std::optional<bool> made = false) {
+                            bool event = false, std::optional<bool> made = false, bool fused = true) {
         d.Receive(start);
         std::vector<proto::BossScene> out;
-        for (const auto& m : d.Tick(at(self, event, made), {}, t).send) out.push_back(from(m, self));
+        Local l = at(self, event, made);
+        l.boss_later = fused;  // CoopObjects::LastBossOnWalk of the fused Twinrova, as the glue reads it
+        for (const auto& m : d.Tick(l, {}, t).send) out.push_back(from(m, self));
+        return out;
+    };
+    const auto of_merge = [](const std::vector<proto::BossScene>& told) {
+        return std::count_if(told.begin(), told.end(), [](const proto::BossScene& m) { return m.boss == kMerge; });
+    };
+    // A game with the fight on here walks in through the boss door again: the sisters are made, what it sends.
+    const auto back_in = [&](Director& d, std::uint8_t self, std::uint64_t t) {
+        std::vector<proto::BossScene> out;
+        for (const auto& m : d.Tick(at(self, true, true), Took("Dm_SpiritTemple_BossIn"), t).send) {
+            out.push_back(from(m, self));
+        }
+        d.Tick(at(self, true, true), {}, t + 200'000);
         return out;
     };
     const auto merges_asked = [&](Director& l, std::uint8_t self, std::uint64_t from_t, std::uint64_t to_t) {
@@ -1522,7 +1541,7 @@ TEST_CASE("fix-twinrova-join-stage2-0144: a game that comes in during Twinrova's
         fought(a, 1, false);
         a.Tick(at(1, true, false), Took("SageOfSpirit_BossChange"), 30'000'000);
         a.Tick(at(1, true, false), {}, 31'000'000);
-        const auto told = answer(a, 1, late_start(late, 2, 32'000'000), 32'100'000, true, false);
+        const auto told = answer(a, 1, late_start(late, 2, 32'000'000), 32'100'000, true, false, false);
         REQUIRE(told.size() == 2);
         for (const auto& m : told) late.Receive(m);
         late.Tick(at(2, true, true), {}, 32'200'000);
@@ -1531,7 +1550,7 @@ TEST_CASE("fix-twinrova-join-stage2-0144: a game that comes in during Twinrova's
     SUBCASE("joins in stage 1: nothing told of the merge, nothing asked") {
         Director a, late;
         fought(a, 1, false);
-        const auto told = answer(a, 1, late_start(late, 2, 25'000'000), 25'100'000, false, true);
+        const auto told = answer(a, 1, late_start(late, 2, 25'000'000), 25'100'000, false, true, false);
         REQUIRE(told.size() == 1);
         CHECK(told[0].boss == kTwinrova);
         for (const auto& m : told) late.Receive(m);
@@ -1556,7 +1575,158 @@ TEST_CASE("fix-twinrova-join-stage2-0144: a game that comes in during Twinrova's
         CHECK(late.phase(kMerge) == Phase::fight);
         const Actions out = late.Tick(at(2, true, true), Took("Dm_SpiritTemple_BossIn"), 60'000'000);
         CHECK(out.skip);
+        // Asked anew (fix-twinrova-wipe-catch-up-0153): the merge it heard of may be of a try that is over.
+        REQUIRE(out.send.size() == 1);
+        CHECK(out.send[0].boss == kTwinrova);
+        CHECK(out.send[0].start_in_ms == proto::kBossSceneAskStages);
+        const auto told = answer(a, 1, from(out.send[0], 2), 60'100'000);
+        REQUIRE(told.size() == 1);  // the stage alone: our game knows the fight is on
+        CHECK(told[0].boss == kMerge);
+        late.Receive(told[0]);
         CHECK(merges_asked(late, 2, 61'000'000, 61'000'000) == 1);
+    }
+    SUBCASE("fix-twinrova-wipe-catch-up-0153: wiped in stage 2, back in the temple with nothing made: tells nothing") {
+        for (const std::optional<bool> made : {std::optional<bool>(false), std::optional<bool>()}) {
+            Director a, late;
+            fought(a, 1, true);
+            const auto told = answer(a, 1, late_start(late, 2, 60'000'000), 60'100'000, false, made, false);
+            CHECK(told.size() == 1);
+            CHECK(told[0].boss == kTwinrova);
+            for (const auto& m : told) late.Receive(m);
+            late.Tick(at(2, true, true), {}, 60'200'000);
+            CHECK(merges_asked(late, 2, 61'000'000, 90'000'000) == 0);  // its own first stage
+        }
+    }
+    SUBCASE("fix-twinrova-wipe-catch-up-0153: still on the Game Over screen, the fused Twinrova behind it: tells nothing") {
+        Director a, late, b;
+        fought(a, 1, true);
+        fought(b, 3, true);
+        const auto start = late_start(late, 2, 60'000'000);
+        const auto asked = back_in(b, 3, 60'000'000);
+        REQUIRE(asked.size() == 1);
+        Local dead = at(1, false, false);
+        dead.boss_later = true;
+        dead.link_dead = true;
+        a.Receive(start);
+        Actions out = a.Tick(dead, {}, 60'100'000);
+        REQUIRE(out.send.size() == 1);
+        CHECK(out.send[0].boss == kTwinrova);
+        a.Receive(asked[0]);
+        CHECK(a.Tick(dead, {}, 60'200'000).send.empty());
+        dead.link_dead = false;  // up in the fight: past it
+        a.Receive(asked[0]);
+        CHECK(of_merge(a.Tick(dead, {}, 60'300'000).send) == 1);
+    }
+    SUBCASE("fix-twinrova-wipe-catch-up-0153: two games, one away at the merge, the other wiped: a fresh fight for both") {
+        Director a, b;
+        for (const auto& m : fought(a, 1, true)) b.Receive(m);
+        b.Tick(at(2, false, std::nullopt, "Kakariko"), {}, 46'000'000);
+        REQUIRE(b.phase(kMerge) == Phase::fight);
+        SUBCASE("the one that was away goes in first") {
+            const auto asked = back_in(b, 2, 120'000'000);
+            CHECK(asked.size() == 1);
+            for (const auto& q : asked) CHECK(answer(a, 1, q, 120'300'000, false, false, false).empty());
+            CHECK(merges_asked(b, 2, 121'000'000, 150'000'000) == 0);
+        }
+        SUBCASE("the wiped one goes in first") {
+            back_in(a, 1, 110'000'000);
+            const auto asked = back_in(b, 2, 120'000'000);
+            CHECK(asked.size() == 1);
+            for (const auto& q : asked) CHECK(answer(a, 1, q, 120'300'000, false, true, false).empty());
+            CHECK(merges_asked(b, 2, 121'000'000, 150'000'000) == 0);
+        }
+        SUBCASE("its own sisters deleted when it walked out (they still read alive): nothing asked at the door") {
+            Local l = at(2, false, true);
+            l.boss_gone = true;
+            for (std::uint64_t t = 120'000'000; t < 140'000'000; t += 500'000) CHECK_FALSE(b.Tick(l, {}, t).play);
+        }
+    }
+    SUBCASE("fix-twinrova-wipe-catch-up-0153: down and back twice within a minute while the others are in stage 2") {
+        Director a, b;
+        fought(a, 1, true);
+        fought(b, 2, true);
+        for (const std::uint64_t t : {60'000'000ull, 90'000'000ull}) {  // (the second: its intro ran 28 s ago)
+            const auto asked = back_in(b, 2, t);
+            CHECK(asked.size() == 1);
+            for (const auto& q : asked) {
+                for (const auto& m : answer(a, 1, q, t + 300'000)) b.Receive(m);
+            }
+            CHECK(merges_asked(b, 2, t + 2'000'000, t + 2'000'000) == 1);
+            b.Tick(at(2, true, true), Took("SageOfSpirit_BossChange"), t + 2'100'000);
+            b.Tick(at(2, true, false), {}, t + 2'200'000);
+            b.Tick(at(2, false, false), {}, t + 20'000'000);
+            CHECK(merges_asked(b, 2, t + 21'000'000, t + 25'000'000) == 0);
+        }
+    }
+    SUBCASE("fix-twinrova-wipe-catch-up-0153: asked while the only one past it cannot tell: told a moment later, once") {
+        for (const bool menu : {true, false}) {  // (its scene unread; the merge just over, the fused one not walked yet)
+            for (const int then : {0, 1, 2, 3}) {
+                Director a, b;
+                fought(a, 1, true);
+                fought(b, 2, true);
+                const auto asked = back_in(b, 2, 120'000'000);
+                REQUIRE(asked.size() == 1);
+                Local l = at(1, false, false);
+                l.boss_later = false;
+                if (menu) l.scene.reset();
+                a.Receive(asked[0]);
+                CHECK(a.Tick(l, {}, 120'100'000).send.empty());
+                Local up = at(1, false, false);
+                up.boss_later = true;
+                if (then == 0) {  // she stands there: told, once
+                    const Actions out = a.Tick(up, {}, 122'000'000);
+                    REQUIRE(of_merge(out.send) == 1);
+                    b.Receive(from(out.send[0], 1));
+                    CHECK(merges_asked(b, 2, 123'000'000, 123'000'000) == 1);
+                    CHECK(a.Tick(up, {}, 123'000'000).send.empty());
+                } else if (then == 1) {  // its Link died meanwhile (a wipe): nothing, also once up in the next try
+                    Local dead = up;
+                    dead.link_dead = true;
+                    CHECK(a.Tick(dead, {}, 121'000'000).send.empty());
+                    CHECK(a.Tick(up, {}, 122'000'000).send.empty());
+                } else if (then == 2) {  // its sisters are made again: nothing
+                    CHECK(a.Tick(at(1, false, true), {}, 121'000'000).send.empty());
+                    CHECK(a.Tick(up, {}, 122'000'000).send.empty());
+                } else {  // too long ago: nothing
+                    CHECK(a.Tick(up, {}, 131'000'000).send.empty());
+                }
+            }
+        }
+    }
+    SUBCASE("fix-twinrova-wipe-catch-up-0153: an answer to another's question does not drop our shared start of it") {
+        Director b;
+        fought(b, 2, false);
+        proto::BossScene start;
+        start.player_number = 1;
+        start.scene = spirit;
+        start.boss = kMerge;
+        start.kind = proto::BossSceneKind::intro_start;
+        start.position = {in_room.x, in_room.y, in_room.z};
+        start.start_in_ms = 400;
+        b.Receive(start);
+        CHECK_FALSE(b.Tick(at(2, false, false), {}, 30'000'000).play);
+        start.kind = proto::BossSceneKind::intro_end;
+        start.start_in_ms = 0;
+        b.Receive(start);
+        CHECK_FALSE(b.Tick(at(2, false, false), {}, 30'100'000).play);
+        CHECK(b.Tick(at(2, false, false), {}, 30'500'000).play == merge);
+    }
+    SUBCASE("fix-twinrova-wipe-catch-up-0153: the question starts nothing in a game that knows no fight") {
+        Director a, b, fresh;
+        fought(a, 1, true);
+        fought(b, 2, true);
+        const auto asked = back_in(b, 2, 120'000'000);
+        REQUIRE(asked.size() == 1);
+        fresh.Receive(asked[0]);
+        const Actions out = fresh.Tick(at(3, false, false), {}, 120'100'000);
+        CHECK(out.send.empty());
+        CHECK_FALSE(out.play);
+        CHECK_FALSE(out.move_to);
+        CHECK(fresh.phase(kTwinrova) == Phase::none);
+        // The starter reconnected in stage 2 (it lost what it knew): the fused Twinrova stands there, it answers.
+        a.Reset();
+        CHECK(of_merge(answer(a, 1, asked[0], 120'200'000)) == 1);
+        CHECK(a.phase(kTwinrova) == Phase::none);
     }
     SUBCASE("2 to 5 players: every game past it answers, the late one asks once a round, at most 5 tries") {
         std::array<Director, 4> others;
@@ -1589,7 +1759,7 @@ TEST_CASE("fix-twinrova-join-stage2-0144: a game that comes in during Twinrova's
         CHECK(a.Tick(at(1, true, true), Took("Dm_SpiritTemple_BossIn"), 100'000'000).skip);
         CHECK(merges_asked(a, 1, 120'000'000, 140'000'000) == 0);
         CHECK(a.phase(kMerge) == Phase::none);
-        const auto told = answer(a, 1, late_start(late, 2, 150'000'000), 150'100'000, false, true);
+        const auto told = answer(a, 1, late_start(late, 2, 150'000'000), 150'100'000, false, true, false);
         CHECK(std::none_of(told.begin(), told.end(), [](const proto::BossScene& m) { return m.boss == kMerge; }));
     }
     SUBCASE("solo: its own merge, nothing asked again") {
@@ -2614,4 +2784,535 @@ TEST_CASE("fix-phantom-intro-replay-0152: an ask refused every frame is logged o
     CHECK_FALSE(lines.Line(kPhantomSetting, false, false));
     CHECK(lines.Line(kPhantomSetting, true, false));  // taken: always said
     CHECK(lines.Line(kPhantomSetting, false, false));
+}
+
+// design-final-intro-late-0153 phase 1: Ganon's last field. Every game plays its own intro (the only maker of its fight);
+// a game that comes after the Master Sword moment asks that scene itself, right after its own intro.
+namespace {
+
+constexpr std::uint8_t kGanon = 9;
+constexpr std::uint8_t kSwordRow = 11;
+const std::string kField = "FinalBattleField";
+const char* const kAppear2 = "InsideGanonCastle_Dungeon_BossAppear_2";
+const char* const kSwordAsk = "InsideGanonCastle_Dungeon_Boss_GetMasterSword";
+const Vec kFieldEntrance{-60.0f, 100.0f, 0.0f};  // 60 m from kFieldRing
+const Vec kFieldRing{0.0f, 100.0f, 0.0f};
+
+enum class Half { none, first, second };  // which of Ganon's halves stands in that game
+
+Local OnField(std::uint8_t self, Half half, bool event = false, const Vec& p = kFieldRing) {
+    Local l = At(p, self, event, kField);
+    l.others = true;
+    l.rtt_ms = 100;
+    l.boss_later = half == Half::second;  // as the glue reads them (LastBossOnWalk)
+    l.boss_made = half == Half::first;
+    return l;
+}
+
+std::vector<proto::BossScene> From(const Actions& a, std::uint8_t player) {
+    std::vector<proto::BossScene> out = a.send;
+    for (auto& m : out) m.player_number = player;
+    return out;
+}
+
+// That game's own intro, start to end. What it sent at its start.
+std::vector<proto::BossScene> PlayAppear(Director& d, std::uint8_t self, std::uint64_t t, const Vec& p = kFieldRing) {
+    const Actions out = d.Tick(OnField(self, Half::none, true, p), Took(kAppear2), t);
+    CHECK_FALSE(out.play);
+    CHECK_FALSE(out.skip);
+    CHECK_FALSE(out.move_to);
+    d.Tick(OnField(self, Half::first, true, p), {}, t + 200'000);
+    return From(out, self);
+}
+
+// ... and the sword scene its own Ganon reaches, to its end: the second half stands.
+void PlaySword(Director& d, std::uint8_t self, std::uint64_t t) {
+    d.Tick(OnField(self, Half::first, true), Took(kSwordAsk), t);
+    d.Tick(OnField(self, Half::first, true), {}, t + 200'000);
+    d.Tick(OnField(self, Half::second), {}, t + 20'000'000);
+}
+
+// A game that fought from the start and is past the sword moment at 60 s.
+void PartyInSecondHalf(Director& d, std::uint8_t self) {
+    PlayAppear(d, self, 1'000'000);
+    d.Tick(OnField(self, Half::first), {}, 10'000'000);
+    PlaySword(d, self, 30'000'000);
+    REQUIRE(d.phase(kGanon) == Phase::fight);
+}
+
+std::vector<proto::BossScene> Hear(Director& d, const Local& l, const std::vector<proto::BossScene>& in, std::uint64_t t) {
+    for (const auto& m : in) d.Receive(m);
+    const Actions out = d.Tick(l, {}, t);
+    CHECK_FALSE(out.play);
+    CHECK_FALSE(out.skip);
+    CHECK_FALSE(out.move_to);
+    return From(out, l.self);
+}
+
+// The times our game asked the sword scene over a stretch of ticks (nothing takes it).
+std::vector<std::uint64_t> SwordAsks(Director& d, const Local& l, std::uint64_t from, std::uint64_t to) {
+    std::vector<std::uint64_t> at;
+    for (std::uint64_t t = from; t <= to; t += 250'000) {
+        if (d.Tick(l, {}, t).play == std::optional<std::string>(kSwordAsk)) at.push_back(t);
+    }
+    return at;
+}
+
+} // namespace
+
+TEST_CASE("design-final-intro-late-0153: Ganon's appear is each game's own: known, never held, joined or skipped") {
+    CHECK(CoopBossScenes::OfEvent(kAppear2) == std::pair{kGanon, CoopBossScenes::Kind::intro});
+    Director a, b;
+    Actions out = a.Tick(OnField(1, Half::none), {}, 500'000);
+    CHECK((out.hold & (1u << kGanon)) == 0);
+    CHECK((out.hold & (1u << kGanondorf)) != 0);  // (Ganondorf's: as before)
+    out = a.Tick(OnField(1, Half::none, true), Took(kAppear2), 1'000'000);
+    REQUIRE(out.send.size() == 1);
+    CHECK(out.send[0].boss == kGanon);
+    CHECK(out.send[0].kind == proto::BossSceneKind::intro_start);
+    CHECK(out.send[0].start_in_ms == 0);
+    CHECK((out.hold & (1u << kGanon)) == 0);
+    // B, on the field: plays nothing, is moved nowhere, answers nothing (no fight known).
+    CHECK(Hear(b, OnField(2, Half::none), From(out, 1), 1'100'000).empty());
+    CHECK(b.phase(kGanon) == Phase::intro);
+    // B's own, while A's runs: not skipped, not even when A's ends.
+    out = b.Tick(OnField(2, Half::none, true), Took(kAppear2), 2'000'000);
+    CHECK_FALSE(out.skip);
+    REQUIRE(out.send.size() == 1);
+    CHECK(b.starter(kGanon) == 2);
+    CHECK(Hear(a, OnField(1, Half::none, true), From(out, 2), 2'050'000).empty());  // A's own runs: no answer
+    b.Receive(Scene(1, kGanon, proto::BossSceneKind::intro_end, kFieldRing, kField));
+    for (std::uint64_t t = 2'100'000; t < 9'000'000; t += 500'000) {
+        out = b.Tick(OnField(2, Half::first, true), {}, t);
+        CHECK_FALSE(out.skip);
+        CHECK((out.hold & (1u << kGanon)) == 0);
+    }
+    b.Tick(OnField(2, Half::first), {}, 9'000'000);
+    CHECK(b.phase(kGanon) == Phase::fight);
+    // Elsewhere: one chat line, nothing else.
+    Director far;
+    far.Receive(Scene(1, kGanon, proto::BossSceneKind::intro_start, kFieldRing, kField));
+    out = far.Tick(At(kInRoom, 3, false, "Kakariko"), {}, 1'000'000);
+    CHECK(out.chat.size() == 1);
+    CHECK_FALSE(out.play);
+    // ... and it does not use up the line of his death.
+    far.Receive(Scene(1, kGanon, proto::BossSceneKind::outro_start, kFieldRing, kField));
+    out = far.Tick(At(kInRoom, 3, false, "Kakariko"), {}, 2'000'000);
+    REQUIRE(out.chat.size() == 1);
+    CHECK(out.chat[0].text == "beat Ganon");
+    CHECK_FALSE(out.play);
+}
+
+TEST_CASE("design-final-intro-late-0153: late after the sword moment: the sword scene right after our own intro") {
+    Director a, b;
+    PartyInSecondHalf(a, 1);
+    const auto start = PlayAppear(b, 2, 60'000'000, kFieldEntrance);  // (60 m from the fight)
+    REQUIRE(start.size() == 1);
+    const auto told = Hear(a, OnField(1, Half::second), start, 60'300'000);
+    REQUIRE(told.size() == 2);
+    CHECK(told[0].boss == kGanon);
+    CHECK(told[0].kind == proto::BossSceneKind::intro_end);
+    CHECK(told[1].boss == kSwordRow);
+    CHECK(told[1].kind == proto::BossSceneKind::intro_end);
+    CHECK(Hear(b, OnField(2, Half::first, true, kFieldEntrance), told, 60'500'000).empty());  // in our intro: nothing
+
+    SUBCASE("asked once our event is over, taken: never again") {
+        Actions out = b.Tick(OnField(2, Half::first, false, kFieldEntrance), {}, 70'000'000);
+        CHECK(out.play == std::optional<std::string>(kSwordAsk));
+        CHECK((out.hold & (1u << kSwordRow)) == 0);
+        out = b.Tick(OnField(2, Half::first, true, kFieldEntrance), Took(kSwordAsk), 70'200'000);
+        CHECK_FALSE(out.skip);
+        CHECK(out.send.empty());  // nothing told: the party is past it
+        CHECK(b.StageChangePlaying());
+        b.Tick(OnField(2, Half::first, true, kFieldEntrance), {}, 70'400'000);
+        CHECK(SwordAsks(b, OnField(2, Half::second), 90'000'000, 120'000'000).empty());
+        CHECK(b.phase(kGanon) == Phase::fight);
+    }
+    SUBCASE("never taken: at most five asks, 2 s apart, then our own first half") {
+        const auto asks = SwordAsks(b, OnField(2, Half::first), 70'000'000, 120'000'000);
+        REQUIRE(asks.size() == 5);
+        for (std::size_t i = 1; i < asks.size(); ++i) CHECK(asks[i] - asks[i - 1] >= 2'000'000);
+    }
+    SUBCASE("not without our first half, not while its place is unread, not off the field") {
+        CHECK(SwordAsks(b, OnField(2, Half::none), 70'000'000, 80'000'000).empty());
+        Local unread = OnField(2, Half::first);
+        unread.boss_made.reset();
+        CHECK(SwordAsks(b, unread, 80'250'000, 90'000'000).empty());
+        CHECK(SwordAsks(b, At(kFieldRing, 2, false, "Kakariko"), 90'250'000, 100'000'000).empty());
+        CHECK(SwordAsks(b, OnField(2, Half::first), 100'250'000, 100'250'000).size() == 1);
+    }
+    SUBCASE("a restart soon after our own sword scene: told anew, asked again") {
+        b.Tick(OnField(2, Half::first), {}, 70'000'000);
+        PlaySword(b, 2, 70'200'000);
+        const auto again = PlayAppear(b, 2, 100'000'000);
+        REQUIRE(again.size() == 1);
+        CHECK(again[0].kind == proto::BossSceneKind::intro_start);
+        CHECK(b.phase(kSwordRow) == Phase::none);  // forgotten until told
+        const auto told_again = Hear(a, OnField(1, Half::second), again, 100'300'000);
+        REQUIRE(told_again.size() == 2);
+        Hear(b, OnField(2, Half::first, true), told_again, 100'500'000);
+        Actions out = b.Tick(OnField(2, Half::first), {}, 110'000'000);
+        CHECK(out.play == std::optional<std::string>(kSwordAsk));
+        // (within 60 s of the last one: it is no replay)
+        b.Tick(OnField(2, Half::first, true), Took(kSwordAsk), 110'200'000);
+        b.Tick(OnField(2, Half::first, true), {}, 110'400'000);
+        CHECK(SwordAsks(b, OnField(2, Half::first), 130'000'000, 150'000'000).empty());
+    }
+}
+
+TEST_CASE("design-final-intro-late-0153: who answers a late intro: only a game whose second half stands now") {
+    SUBCASE("the party in the first half: the fight is on, no stage") {
+        Director a, b;
+        PlayAppear(a, 1, 1'000'000);
+        a.Tick(OnField(1, Half::first), {}, 10'000'000);
+        const auto told = Hear(a, OnField(1, Half::first), PlayAppear(b, 2, 20'000'000), 20'300'000);
+        REQUIRE(told.size() == 1);
+        CHECK(told[0].boss == kGanon);
+        Hear(b, OnField(2, Half::first, true), told, 20'500'000);
+        CHECK(SwordAsks(b, OnField(2, Half::first), 30'000'000, 60'000'000).empty());
+    }
+    SUBCASE("a party wipe: everybody is back at the first half, nobody gets an early sword scene") {
+        Director a, b, c;
+        PartyInSecondHalf(a, 1);
+        PartyInSecondHalf(b, 2);
+        c.Receive(Scene(1, kSwordRow, proto::BossSceneKind::intro_start, kFieldRing, kField));  // C only heard of it
+        c.Tick(At(kInRoom, 3, false, "Kakariko"), {}, 30'000'000);
+        const auto start = PlayAppear(a, 1, 100'000'000);
+        const auto told = Hear(b, OnField(2, Half::none), start, 100'300'000);
+        REQUIRE(told.size() == 1);
+        CHECK(told[0].boss == kGanon);
+        CHECK(Hear(c, OnField(3, Half::none), start, 100'300'000).empty());
+        Hear(a, OnField(1, Half::first, true), told, 100'500'000);
+        CHECK(SwordAsks(a, OnField(1, Half::first), 110'000'000, 140'000'000).empty());
+        // C walks in: its heard stage is forgotten too, A (first half) tells no stage.
+        const auto told_c = Hear(a, OnField(1, Half::first), PlayAppear(c, 3, 141'000'000), 141'300'000);
+        REQUIRE(told_c.size() == 1);
+        Hear(c, OnField(3, Half::first, true), told_c, 141'500'000);
+        CHECK(SwordAsks(c, OnField(3, Half::first), 150'000'000, 170'000'000).empty());
+    }
+    SUBCASE("a party wipe, one still on the Game Over screen: its second half stands behind it, but it tells no stage") {
+        Director a, b, c;
+        PartyInSecondHalf(a, 1);
+        PartyInSecondHalf(b, 2);
+        const auto start = PlayAppear(a, 1, 100'000'000);  // A pressed Try Again first
+        Local dead = OnField(2, Half::second, true);
+        dead.link_dead = true;
+        const auto told = Hear(b, dead, start, 100'300'000);
+        REQUIRE(told.size() == 1);
+        CHECK(told[0].boss == kGanon);
+        Hear(a, OnField(1, Half::first, true), told, 100'500'000);
+        CHECK(SwordAsks(a, OnField(1, Half::first), 110'000'000, 140'000'000).empty());
+        // One player still up in the second half: that game answers.
+        PartyInSecondHalf(c, 3);
+        CHECK(Hear(c, OnField(3, Half::second), start, 100'300'000).size() == 2);
+    }
+    SUBCASE("a game that lost what it knew (a reconnect) still answers: its second half stands") {
+        Director a, b;
+        PartyInSecondHalf(a, 1);
+        a.Reset();
+        const auto told = Hear(a, OnField(1, Half::second), PlayAppear(b, 2, 60'000'000), 60'300'000);
+        REQUIRE(told.size() == 2);
+        CHECK(told[1].boss == kSwordRow);
+        CHECK(a.phase(kGanon) == Phase::fight);
+    }
+    SUBCASE("late during the party's sword scene: told, asked after our own intro") {
+        Director a, b;
+        PlayAppear(a, 1, 1'000'000);
+        a.Tick(OnField(1, Half::first), {}, 10'000'000);
+        a.Tick(OnField(1, Half::first, true), Took(kSwordAsk), 30'000'000);
+        const auto told = Hear(a, OnField(1, Half::first, true), PlayAppear(b, 2, 30'500'000), 30'800'000);
+        REQUIRE(told.size() == 2);
+        Hear(b, OnField(2, Half::first, true), told, 31'000'000);
+        CHECK(SwordAsks(b, OnField(2, Half::first), 40'000'000, 40'000'000).size() == 1);
+    }
+    SUBCASE("two late together, the lower number second: each catches up by itself") {
+        Director a, b, c;
+        PartyInSecondHalf(a, 1);
+        const auto start_c = PlayAppear(c, 3, 60'000'000);
+        const auto start_b = PlayAppear(b, 2, 60'500'000);
+        Hear(c, OnField(3, Half::first, true), start_b, 60'800'000);
+        Hear(b, OnField(2, Half::first, true), start_c, 60'800'000);
+        auto told = Hear(a, OnField(1, Half::second), start_c, 60'800'000);
+        for (const auto& m : Hear(a, OnField(1, Half::second), start_b, 60'900'000)) told.push_back(m);
+        REQUIRE(told.size() == 4);
+        Hear(b, OnField(2, Half::first, true), told, 61'000'000);
+        Hear(c, OnField(3, Half::first, true), told, 61'000'000);
+        CHECK(SwordAsks(b, OnField(2, Half::first), 70'000'000, 70'000'000).size() == 1);
+        CHECK(SwordAsks(c, OnField(3, Half::first), 70'000'000, 70'000'000).size() == 1);
+    }
+}
+
+TEST_CASE("design-final-intro-late-0153: the party's own sword moment keeps its shared start") {
+    // Ganon's first half still stands when his sword moment starts: the catch-up must not ask it before the shared time.
+    Director a, b;
+    for (Director* d : {&a, &b}) {
+        const std::uint8_t self = d == &a ? 1 : 2;
+        PlayAppear(*d, self, 1'000'000);
+        d->Tick(OnField(self, Half::first), {}, 10'000'000);
+    }
+    Actions out = a.Tick(OnField(1, Half::first), {Request{kSwordAsk, false}}, 30'000'000);  // held at the request
+    const auto start = From(out, 1);
+    REQUIRE(start.size() == 1);
+    CHECK(start[0].start_in_ms == 250);
+    CHECK_FALSE(out.play);
+    CHECK_FALSE(a.Tick(OnField(1, Half::first), {}, 30'100'000).play);
+    CHECK(Hear(b, OnField(2, Half::first), start, 30'050'000).empty());
+    CHECK_FALSE(b.Tick(OnField(2, Half::first), {}, 30'100'000).play);
+    CHECK(b.Tick(OnField(2, Half::first), {}, 30'250'000).play == std::optional<std::string>(kSwordAsk));
+    CHECK_FALSE(b.Tick(OnField(2, Half::first), {}, 30'300'000).play);  // asked once, not twice
+}
+
+// design-final-intro-late-0153 phase 2: his death, heard before our game has his second half, waits for it.
+namespace {
+
+const char* const kGanonDie = "InsideGanonCastle_Dungeon_BossDie_2";
+const std::string kEscapeScene = "CrumblingGanonCastle";
+
+proto::BossScene GanonDied(std::uint8_t from) {
+    return Scene(from, kGanon, proto::BossSceneKind::outro_start, kFieldRing, kField);
+}
+
+// Our second half as the glue reads it: standing, ours, dead or alive.
+Local SecondHalf(std::uint8_t self, bool alive, bool event = false) {
+    Local l = OnField(self, Half::second, event);
+    l.boss_ours = true;
+    l.boss_alive = alive;
+    return l;
+}
+
+// Every ask of ours over a stretch of ticks, nothing taken.
+std::vector<std::string> Asks(Director& d, const Local& l, std::uint64_t from, std::uint64_t to) {
+    std::vector<std::string> out;
+    for (std::uint64_t t = from; t <= to; t += 250'000) {
+        if (const Actions a = d.Tick(l, {}, t); a.play) out.push_back(*a.play);
+    }
+    return out;
+}
+
+// The sword scene asked at t, taken and over; then his death asked, once, taken and over.
+void SwordThenDeath(Director& d, std::uint8_t self, std::uint64_t t) {
+    CHECK(d.DeathDue(kGanon));
+    CHECK(d.Tick(OnField(self, Half::first), {}, t).play == std::optional<std::string>(kSwordAsk));
+    CHECK(d.DeathDue(kGanon));  // (the first half still stands: never named dying)
+    CHECK_FALSE(d.Tick(OnField(self, Half::first, true), Took(kSwordAsk), t + 200'000).skip);
+    CHECK_FALSE(d.Tick(OnField(self, Half::second, true), {}, t + 400'000).play);  // his second half, in the scene
+    CHECK(d.DeathDue(kGanon));
+    CHECK(d.DeathMayRun(kGanon));
+    const Actions out = d.Tick(SecondHalf(self, false), {}, t + 20'000'000);
+    CHECK(out.play == std::optional<std::string>(kGanonDie));
+    CHECK_FALSE(d.DeathDue(kGanon));
+    CHECK_FALSE(d.Tick(SecondHalf(self, false, true), Took(kGanonDie), t + 20'200'000).skip);
+    d.Tick(SecondHalf(self, false, true), {}, t + 20'400'000);
+    CHECK(d.phase(kGanon) == Phase::outro);
+    d.Tick(SecondHalf(self, false), {}, t + 60'000'000);
+    CHECK(d.phase(kGanon) == Phase::done);
+    CHECK(Asks(d, SecondHalf(self, false), t + 60'250'000, t + 80'000'000).empty());
+}
+
+} // namespace
+
+TEST_CASE("design-final-intro-late-0153 phase 2: a death heard before our second half: the sword scene, then his death") {
+    Director b;
+    SUBCASE("on the field in our first half, nobody left to answer") {
+        PlayAppear(b, 2, 1'000'000);
+        b.Tick(OnField(2, Half::first), {}, 10'000'000);
+        b.Receive(GanonDied(1));
+        b.Receive(proto::PlayerLeft{1});
+        // Not asked now: neither the setting nor the flow alone.
+        const Actions out = b.Tick(OnField(2, Half::first, true), {}, 11'000'000);
+        CHECK_FALSE(out.play);
+        CHECK(b.phase(kGanon) == Phase::outro);
+        SwordThenDeath(b, 2, 12'000'000);
+    }
+    SUBCASE("in the escape: kept through a load and our own intro") {
+        b.Receive(GanonDied(1));
+        Actions out = b.Tick(At(kInRoom, 2, false, kEscapeScene), {}, 1'000'000);
+        CHECK_FALSE(out.play);
+        REQUIRE(out.chat.size() == 1);
+        CHECK(out.chat[0].text == "beat Ganon");
+        Local loading = At(kInRoom, 2);
+        loading.scene.reset();
+        CHECK(Asks(b, loading, 2'000'000, 4'000'000).empty());
+        CHECK(Asks(b, OnField(2, Half::none), 5'000'000, 9'000'000).empty());
+        const auto start = PlayAppear(b, 2, 10'000'000);
+        REQUIRE(start.size() == 1);  // (still says it is late)
+        CHECK(start[0].kind == proto::BossSceneKind::intro_start);
+        SwordThenDeath(b, 2, 20'000'000);
+    }
+    SUBCASE("heard while the scene loads, its owner's end heard too") {
+        b.Receive(GanonDied(1));
+        Local loading = At(kInRoom, 2);
+        loading.scene.reset();
+        b.Tick(loading, {}, 1'000'000);
+        b.Receive(Scene(1, kGanon, proto::BossSceneKind::outro_end, kFieldRing, kField));
+        b.Tick(loading, {}, 2'000'000);
+        PlayAppear(b, 2, 10'000'000);
+        SwordThenDeath(b, 2, 20'000'000);
+    }
+    SUBCASE("heard during our own sword scene: asked when it is over") {
+        PlayAppear(b, 2, 1'000'000);
+        b.Tick(OnField(2, Half::first), {}, 10'000'000);
+        b.Tick(OnField(2, Half::first, true), Took(kSwordAsk), 30'000'000);
+        b.Tick(OnField(2, Half::second, true), {}, 30'200'000);
+        b.Receive(GanonDied(1));
+        CHECK(Asks(b, OnField(2, Half::second, true), 31'000'000, 60'000'000).empty());  // (the Draw button waits)
+        CHECK(b.DeathDue(kGanon));
+        CHECK(b.Tick(SecondHalf(2, false), {}, 61'000'000).play == std::optional<std::string>(kGanonDie));
+    }
+    SUBCASE("our second half still alive when its turn comes: waits for it to die, as any copy") {
+        b.Receive(GanonDied(1));
+        b.Tick(OnField(2, Half::none), {}, 1'000'000);
+        PlayAppear(b, 2, 2'000'000);
+        CHECK(b.Tick(OnField(2, Half::first), {}, 10'000'000).play == std::optional<std::string>(kSwordAsk));
+        b.Tick(OnField(2, Half::first, true), Took(kSwordAsk), 10'200'000);
+        b.Tick(OnField(2, Half::second, true), {}, 10'400'000);
+        Local copy = SecondHalf(2, true);
+        copy.boss_ours = false;
+        CHECK_FALSE(b.Tick(copy, {}, 30'000'000).play);
+        CHECK_FALSE(b.DeathDue(kGanon));  // (from now on every body of his is named dying)
+        copy.boss_alive = false;
+        CHECK(b.Tick(copy, {}, 30'250'000).play == std::optional<std::string>(kGanonDie));
+    }
+    SUBCASE("the sword scene never taken: five asks, his death never asked, our own fight goes on") {
+        PlayAppear(b, 2, 1'000'000);
+        b.Tick(OnField(2, Half::first), {}, 10'000'000);
+        b.Receive(GanonDied(1));
+        const auto asks = Asks(b, OnField(2, Half::first), 11'000'000, 90'000'000);
+        CHECK(asks == std::vector<std::string>(5, kSwordAsk));
+    }
+}
+
+TEST_CASE("design-final-intro-late-0153 phase 2: a death heard with our second half here is asked as before") {
+    Director b;
+    PartyInSecondHalf(b, 2);
+    b.Receive(GanonDied(1));
+    const Actions out = b.Tick(SecondHalf(2, false), {}, 60'000'000);
+    CHECK(out.play == std::optional<std::string>(kGanonDie));
+    CHECK(out.send.empty());
+    CHECK_FALSE(b.DeathDue(kGanon));
+}
+
+TEST_CASE("design-final-intro-late-0153 phase 2: a game whose Ganon dies now tells a late one all of it") {
+    Director a, b;
+    PartyInSecondHalf(a, 1);
+    a.Tick(SecondHalf(1, false, true), Took(kGanonDie), 60'000'000);
+    a.Tick(SecondHalf(1, false, true), {}, 60'200'000);
+    const auto start = PlayAppear(b, 2, 61'000'000);  // (B joined the session after his death: heard nothing)
+    const auto told = Hear(a, OnField(1, Half::none, true), start, 61'300'000);
+    REQUIRE(told.size() == 3);
+    CHECK(told[0].boss == kGanon);
+    CHECK(told[0].kind == proto::BossSceneKind::intro_end);
+    CHECK(told[1].boss == kSwordRow);
+    CHECK(told[1].kind == proto::BossSceneKind::intro_end);
+    CHECK(told[2].boss == kGanon);
+    CHECK(told[2].kind == proto::BossSceneKind::outro_start);
+    CHECK(Hear(b, OnField(2, Half::first, true), told, 61'500'000).empty());
+    SwordThenDeath(b, 2, 70'000'000);
+    // Over in A's game: nothing told any more (an earlier try's death is not this one's).
+    a.Tick(OnField(1, Half::none), {}, 100'000'000);
+    CHECK(a.phase(kGanon) == Phase::done);
+    Director c;
+    CHECK(Hear(a, OnField(1, Half::none), PlayAppear(c, 3, 101'000'000), 101'300'000).empty());
+}
+
+TEST_CASE("design-final-intro-late-0153 phase 2: a death heard elsewhere, or left behind, is not ours later") {
+    Director b;
+    SUBCASE("heard in Kakariko") {
+        b.Receive(GanonDied(1));
+        CHECK_FALSE(b.Tick(At(kInRoom, 2, false, "Kakariko"), {}, 1'000'000).play);
+        CHECK_FALSE(b.DeathDue(kGanon));
+    }
+    SUBCASE("kept in the escape, then another scene") {
+        b.Receive(GanonDied(1));
+        b.Tick(At(kInRoom, 2, false, kEscapeScene), {}, 1'000'000);
+        CHECK(b.DeathDue(kGanon));
+        b.Tick(At(kInRoom, 2, false, "Kakariko"), {}, 2'000'000);
+        CHECK_FALSE(b.DeathDue(kGanon));
+    }
+    SUBCASE("a boss rush stage's Ganon, heard in the escape") {
+        b.Receive(Scene(1, kGanon, proto::BossSceneKind::outro_start, kFieldRing, "GanonStage"));
+        b.Tick(At(kInRoom, 2, false, kEscapeScene), {}, 1'000'000);
+        CHECK_FALSE(b.DeathDue(kGanon));
+    }
+    // Our own later fight: a new one, to its own end.
+    PlayAppear(b, 2, 100'000'000);
+    b.Tick(OnField(2, Half::first), {}, 110'000'000);
+    CHECK(b.phase(kGanon) == Phase::fight);
+    CHECK(Asks(b, OnField(2, Half::first), 110'250'000, 140'000'000).empty());
+}
+
+TEST_CASE("design-final-intro-late-0153 phase 2: his death again, after an ending played here") {
+    Director b;
+    PartyInSecondHalf(b, 2);
+    b.Tick(SecondHalf(2, false, true), Took(kGanonDie), 60'000'000);
+    b.Tick(SecondHalf(2, false, true), {}, 60'200'000);
+    b.Tick(OnField(2, Half::none), {}, 90'000'000);
+    REQUIRE(b.phase(kGanon) == Phase::done);
+    // Said to a late player just after ours: not for us.
+    b.Receive(GanonDied(1));
+    b.Tick(OnField(2, Half::none), {}, 95'000'000);
+    CHECK_FALSE(b.DeathDue(kGanon));
+    // The end fought again, and we are late to it.
+    b.Receive(GanonDied(1));
+    b.Tick(At(kInRoom, 2, false, kEscapeScene), {}, 900'000'000);
+    CHECK(b.DeathDue(kGanon));
+    PlayAppear(b, 2, 910'000'000);
+    SwordThenDeath(b, 2, 920'000'000);
+}
+
+TEST_CASE("design-final-intro-late-0153 phase 2: a kept death never ends a new fight") {
+    Director b;
+    b.Receive(GanonDied(1));
+    b.Tick(At(kInRoom, 2, false, kEscapeScene), {}, 1'000'000);
+    REQUIRE(b.DeathDue(kGanon));
+    const auto again = [](std::uint8_t player) {
+        return Scene(player, kGanon, proto::BossSceneKind::intro_start, kFieldRing, kField);
+    };
+    SUBCASE("the player who beat him fights again while we are still in the escape") {
+        b.Receive(again(1));
+        b.Tick(At(kInRoom, 2, false, kEscapeScene), {}, 300'000'000);
+        CHECK_FALSE(b.DeathDue(kGanon));
+        PlayAppear(b, 2, 310'000'000);
+        CHECK(Asks(b, OnField(2, Half::first), 320'000'000, 350'000'000).empty());
+        CHECK(b.phase(kGanon) == Phase::fight);
+    }
+    SUBCASE("another one whose game played it too, while our first half stands") {
+        b.Receive(Scene(3, kGanon, proto::BossSceneKind::outro_end, kFieldRing, kField));
+        PlayAppear(b, 2, 310'000'000);
+        CHECK(b.DeathDue(kGanon));  // (our own intro is the way to it)
+        b.Receive(again(3));
+        b.Tick(OnField(2, Half::first, true), {}, 311'000'000);
+        CHECK_FALSE(b.DeathDue(kGanon));
+        CHECK(Asks(b, OnField(2, Half::first), 320'000'000, 350'000'000).empty());
+        CHECK(b.phase(kGanon) == Phase::fight);
+    }
+    SUBCASE("another late player's intro, or one with the number of a player who left: kept") {
+        b.Receive(again(3));
+        b.Receive(proto::PlayerLeft{1});
+        b.Receive(again(1));
+        b.Tick(At(kInRoom, 2, false, kEscapeScene), {}, 2'000'000);
+        CHECK(b.DeathDue(kGanon));
+        PlayAppear(b, 2, 10'000'000);
+        SwordThenDeath(b, 2, 20'000'000);
+    }
+    SUBCASE("the title screen: the next file may be another one") {
+        Local title = At(kInRoom, 2);
+        title.scene.reset();
+        title.title = true;
+        b.Tick(title, {}, 2'000'000);
+        CHECK_FALSE(b.DeathDue(kGanon));
+        b.Receive(GanonDied(3));
+        b.Tick(title, {}, 3'000'000);
+        CHECK_FALSE(b.DeathDue(kGanon));
+        PlayAppear(b, 2, 10'000'000);
+        CHECK(Asks(b, OnField(2, Half::first), 20'000'000, 50'000'000).empty());
+    }
+}
+
+TEST_CASE("design-final-intro-late-0153 phase 2: our second half stands, but we forgot its sword scene (a reconnect)") {
+    Director b;  // (Reset: nothing known)
+    b.Receive(GanonDied(1));
+    b.Tick(OnField(2, Half::none), {}, 1'000'000);  // (the object walk not fresh on that tick)
+    CHECK(b.DeathDue(kGanon));
+    CHECK(b.Tick(SecondHalf(2, false), {}, 1'250'000).play == std::optional<std::string>(kGanonDie));
 }

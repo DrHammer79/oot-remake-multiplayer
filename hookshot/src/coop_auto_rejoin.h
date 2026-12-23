@@ -24,6 +24,7 @@ inline constexpr std::uint64_t kStartDelayMs = 4000;   // after the game's first
 inline constexpr std::uint64_t kFirstRetryMs = 5000;   // after a drop, the first try
 inline constexpr std::uint64_t kRetryMs = 15000;       // between the tries after that
 inline constexpr int kTries = 5;
+inline constexpr std::uint64_t kRaceToldWaitMs = 3000;   // JoinDecision: the host's settings waited for, at most
 
 // The one rule for a join the player did not press (the start's, a drop's tries, a taken name's "(2)", a PC name tried as
 // a room): none once a session turned this game away for a reason joining again cannot change (CoopLobby::StopsRejoin,
@@ -99,6 +100,47 @@ constexpr AfterJoin AfterJoined(bool race, bool title_up, bool keeps_game) {
     if (title_up) return AfterJoin::title_load;
     return keeps_game ? AfterJoin::stay : AfterJoin::to_title;
 }
+
+// The session's race mode is told: by this session, not left from the one before (CoopRaceMode::Epoch at the Join and
+// now, CoopRaceMode::Told).
+constexpr bool ToldForJoin(std::uint32_t epoch_at_join, std::uint32_t epoch_now, bool told) {
+    return epoch_now != epoch_at_join && told;
+}
+
+// When a join that is in does its AfterJoined (fix-race-join-to-title-0153): once the race mode is told. The host's
+// settings come after the welcome, and "not told yet" read as "no race" closed the file a racer was playing. A host
+// that never tells it (an older one) is taken as no race after kRaceToldWaitMs. One answer per Start.
+class JoinDecision {
+public:
+    void Start(std::uint64_t now_ms, bool title_up, bool keeps_game) {
+        waiting_ = true;
+        timed_out_ = false;
+        since_ms_ = now_ms;
+        title_up_ = title_up;
+        keeps_game_ = keeps_game;
+    }
+    void Cancel() { waiting_ = false; }
+    // The link is down during the wait: the settings cannot come now, so the wait counts from when it is back.
+    void Hold(std::uint64_t now_ms) { since_ms_ = now_ms; }
+    bool Waiting() const { return waiting_; }
+    // The last answer was the limit's, not the host's.
+    bool TimedOut() const { return timed_out_; }
+    // `title_up_now`: the player may have gone to the title during the wait: nothing to close then.
+    std::optional<AfterJoin> Tick(std::uint64_t now_ms, bool told, bool race, bool title_up_now) {
+        if (!waiting_) return std::nullopt;
+        if (!told && now_ms - since_ms_ < kRaceToldWaitMs) return std::nullopt;
+        waiting_ = false;
+        timed_out_ = !told;
+        return AfterJoined(told && race, title_up_ || title_up_now, keeps_game_);
+    }
+
+private:
+    bool waiting_ = false;
+    bool timed_out_ = false;
+    bool title_up_ = false;
+    bool keeps_game_ = false;
+    std::uint64_t since_ms_ = 0;
+};
 
 // The way back into a game whose link kept dropping (coop::net::LinkLoopRule: co-op stopped and told the player to
 // choose Join again). That Join is the player's own, but it only does what the planner's next try would have done, so

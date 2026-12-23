@@ -246,18 +246,16 @@ constexpr SwitchPlug kSwitchPlugs[] = {
     {"ForestTemple", "Obj_StepSwitch_A_01", {56.5f, 124.6f, 2.1f}, "OnState", "", ""},  // Obj_SwitchCandleStick_A_01
     {"GerudoTrainingGround", "Obj_EyeSwitch_A_03", {46.9f, 101.9f, -92.4f}, "OnState", "", ""},  // Obj_Gerudo_SwitchShutter_A_04+Obj_SwitchShutter_A_02
     {"GerudoTrainingGround", "Obj_StepSwitch_A_04", {52.2f, 97.5f, -86.0f}, "OnState", "GerudoTrainingGround_Dungeon_Room05_StepSwitch", "GerudoTrainingGround_05_DisappearFire"},  // Obj_TBox_A_01; asks GerudoTrainingGround_05_DisappearFire
-    // By hand (the tool lists only plugs a room object reads itself): Room 7's first switch holds the gate's lock through
-    // Insidejabujabu_Room7_01_Cleared, which only mirrors this plug and is each game's own (coop_dungeon.cpp). The
-    // graph lowers that flag on OffState, so the hold keeps OffState 0 and the let-go gives it back its rise.
-    {"InsideJabuJabuBelly", "Obj_InsideJabu_Jabu_StepSwitch_A_03", {7.7f, 92.3f, -141.3f}, "OnState", "Insidejabujabu_Gimmick_Room7Event", "InsideJabuJabuBellyRoom07StepSwitch", "OffState"},  // DungeonSwitchShutterWithLockSet_3b94_551d.LockPlusZ; asks InsideJabuJabuBellyRoom07StepSwitch
+    // Room 7's first switch holds the gate's lock through Insidejabujabu_Room7_01_Cleared, which only mirrors this plug
+    // and is each game's own (coop_dungeon.cpp). The graph lowers that flag on OffState, so the hold keeps OffState 0
+    // (clears; room_objects.py mirror_pairs) and the let-go gives it back its rise.
+    {"InsideJabuJabuBelly", "Obj_InsideJabu_Jabu_StepSwitch_A_03", {7.7f, 92.3f, -141.3f}, "OnState", "Insidejabujabu_Gimmick_Room7Event", "InsideJabuJabuBellyRoom07StepSwitch", "OffState"},  // Obj_InsideJabu_Jabu_SwitchShutter_A_01+Obj_InsideJabu_Jabu_SwitchShutter_A_02; asks InsideJabuJabuBellyRoom07StepSwitch
     {"InsideJabuJabuBelly", "Obj_InsideJabu_Jabu_StepSwitch_A_03", {8.5f, 102.5f, -51.4f}, "OnState", "InsideJabuJabuBelly_Gimmick_Onswitch_first", "InsideJabuJabuBellyRoom01StepSwitch"},  // Obj_InsideJabu_Jabu_SwitchShutter_A_01+Obj_InsideJabu_Jabu_SwitchShutter_A_02; asks InsideJabuJabuBellyRoom01StepSwitch
     {"InsideTheDekuTree", "Obj_StepSwitch_A_02", {-17.5f, 119.6f, -4.9f}, "OnState", "load:InsideTheDekuTree_RoomD_StepSwitch_On_01", "InsideTheDekuTree_Gimmick_RoomD_PlatformUp"},  // Obj_InsideTheDekuTree_ElevatorLift_A_01+Obj_InsideTheDekuTree_ElevatorLift_A_02+Obj_InsideTheDekuTree_ElevatorLift_A_03; asks InsideTheDekuTree_Gimmick_RoomD_PlatformUp
     {"SpiritTemple", "Obj_SolarSwitch_A_02", {45.8f, 121.5f, -47.5f}, "isLightMax", "SpiritTemple_Room19_LightSwitch_On_01", "SpiritTemple_Level_Room_19_SwitchOn_01"},  // Obj_SpiritTemple_CapstanMirror_A_01; asks SpiritTemple_Level_Room_19_SwitchOn_01
     {"WaterTemple", "Obj_EyeSwitch_A_05", {-33.2f, 115.8f, -40.2f}, "OnState", "", ""},  // Obj_WaterTemple_SwitchShutter_A_02
     {"WaterTemple", "Obj_EyeSwitch_A_05", {-4.5f, 116.6f, -26.3f}, "OnState", "", ""},  // Obj_WaterTemple_SwitchShutter_A_02
     {"WaterTemple", "Obj_SwitchHit_A_02", {-38.6f, 94.0f, -15.8f}, "OnState", "", ""},  // Obj_WaterTemple_SwitchShutter_A_07
-    {"WaterTemple", "Obj_SwitchHit_A_06", {-28.5f, 111.5f, 3.5f}, "OnState", "", ""},  // Obj_WaterTemple_Fountain_A_01
-    {"WaterTemple", "Obj_SwitchHit_A_06", {52.1f, 110.0f, -23.2f}, "OffState", "", ""},  // Obj_WaterTemple_Fountain_A_01
     // sync-holes p1: the fire plugs (FIRE_PLUGS). A line that raises an event asker has the guard "own": held only
     // while our own player's torch of the same event burns (CoopRoomObjects::kOwnGuard).
     {"DodongoCavern", "Obj_CandleStick_TimeExtinguish_A_01", {36.2f, 100.0f, -59.7f}, "Burning", "own", "DodongoCavern_Gimmick_CandleStickShutter"},  // Obj_CandleStick_TimeExtinguish_A_01+OperateAND+OperateOR; asks DodongoCavern_Gimmick_CandleStickShutter
@@ -334,6 +332,11 @@ constexpr SwitchPlug kSwitchPlugs[] = {
 //   SpiritTemple Obj_SolarSwitch_A_02 {35.4, 121.5, -37.2} isLightMax: Obj_SpiritTemple_CapstanMirror_A_01; asks SpiritTemple_Room19_SunSwitchShutterOpen; isCleared <- SpiritTemple_Room19_LightSwitch_On_03
 //   SpiritTemple Obj_SwitchHit_A_02 {33.6, 111.8, -30.7} OnState: Obj_SpiritTemple_SwitchShutter_A_01+Obj_SwitchShutter_A_06; asks SpritTemple_Room14_OpenShutter; BootUp <- SpiritTemple_Room14_Unlocked_01, ForceControl <- SpiritTemple_Room14_Unlocked_01
 //   SpiritTemple Obj_SwitchHit_A_05 {0.0, 153.1, -46.0} OnState: Obj_SpiritTemple_SwitchShutter_A_01+Obj_SwitchShutter_A_06; asks SpritTemple_Room31_OpenShutter; BootUp <- SpiritTemple_Room31_Unlocked, ForceControl <- SpiritTemple_Room31_Unlocked
+// read by room objects, no line on purpose (OPEN_PLUGS)
+//   InsideTheDekuTree Obj_StepSwitch_A_05 {-10.2, 79.4, -9.0} OnState: its first press goes by FirstOn (CoopEyeSwitch); from then on its BootUp reads the shared flag 0x0f8f3fa3 (coop_dungeon.cpp AutogenFlags), which keeps OnState on in every game
+//   WaterTemple Obj_SwitchHit_A_06 {-28.5, 111.5, 3.5} OffState: a toggle: BootUp <- WaterTemple_Room10_01, shared both ways
+//   WaterTemple Obj_SwitchHit_A_06 {-28.5, 111.5, 3.5} OnState: a toggle: BootUp <- WaterTemple_Room10_01, shared both ways
+//   WaterTemple Obj_SwitchHit_A_06 {52.1, 110.0, -23.2} OffState: a toggle: BootUp <- WaterTemple_Room04_01, shared both ways
 // light plugs with no line here or in coop_eye_switch.cpp: each raises an event asker, not held
 //   SpiritTemple Obj_SolarSwitch_A_02 {-8.5, 155.3, -55.0} isLightMax: -; asks SageOfSpirit_LiftGoesDown; result and asker's end <- SpiritTemple_Room31_Lift_On
 //   SpiritTemple Obj_SpiritTemple_GoddessStatueFace_A_01 {0.0, 139.5, -65.1} isLightMax: Dm_Obj_SpiritTemple_GoddessStatueFace_A_01+HoldGeneralDelayBool+Obj_CameraShakeManager+OperateAND+OperateANDFixInputTrue+OperateOR+OperateORPulse; asks SageOfSpirit_FaceIsBroken+SpiritTemple_FaceIsBroken_Effect; result and asker's end <- SpiritTemple_Room08_Unlocked_04
