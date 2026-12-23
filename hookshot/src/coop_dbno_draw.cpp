@@ -174,6 +174,10 @@ bool BannerHold::Step(CoopDbno::View& view, std::uint64_t now_ms) {
         why_ = Why::boss;
         why_since_ms_ = now_ms;
     }
+    if (why_ == Why::boss && view.back != CoopDbno::Back::boss) {
+        why_ = Why::none;   // (the boss fell within the line's time: "The fight is on" is no longer true)
+        since_ms_ = now_ms;
+    }
     back_ = view.back;
     if (why_ != Why::none && now_ms - why_since_ms_ < kWhyHoldMs) {
         view.why = why_;
