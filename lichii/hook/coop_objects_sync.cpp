@@ -2205,6 +2205,14 @@ std::vector<Sync::PropHere> Sync::PropsHere() const {
     return out;
 }
 
+void Sync::SetPropsStruck(const std::set<std::uint64_t>& struck) {
+    for (auto& [address, o] : objects_) {
+        if (PropKind(o.id) != CoopRogueProp::Kind::none) {
+            o.prop_struck = struck.contains(address);
+        }
+    }
+}
+
 std::optional<proto::ObjectId> Sync::IdOf(std::uint64_t address) const {
     const auto it = objects_.find(address);
     if (it == objects_.end()) {
@@ -4201,7 +4209,7 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
             // design-trial-six-merge-0153: a prop we answer for left: who broke it goes to its feature. A thrown or
             // smashed pot can go with its life never read at 0, so one gone by our Link was broken by us (as Flush).
             PropGone g{o.id, o.name, o.position, o.prop_hit_by, o.prop_hit_by != 0 || (o.life && *o.life <= 0),
-                       o.address};
+                       o.address, o.prop_struck_by};
             const bool by_us = g.by == 0 && (o.ours_hit_at != 0 ||
                                              (o.breakable && player_ && Distance(o.position, *player_) <= kBreakNearM));
             if (by_us) {
@@ -4967,7 +4975,9 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
                 d.amount = o.hit_sum;
                 // design-rogue-item-upgrades-0144 P2: our item's cause when a cond row of ours covers it (the owner's
                 // game rolls our cond rows by it); else unknown, as before. Only killed / reflected mean more to a game.
-                d.cause = o.hit_cause != 0 ? o.hit_cause : static_cast<std::uint8_t>(proto::DamageCause::unknown);
+                d.cause = o.prop_struck    ? static_cast<std::uint8_t>(proto::DamageCause::prop_hit)
+                          : o.hit_cause != 0 ? o.hit_cause
+                                             : static_cast<std::uint8_t>(proto::DamageCause::unknown);
                 d.position = o.position;
                 d.hit_at = std::exchange(o.hit_place, std::nullopt);
                 d.hit_record = std::exchange(o.hit_record, std::nullopt);
@@ -5771,7 +5781,8 @@ void Sync::Flush(std::uint8_t self, std::uint64_t now_us, std::vector<Object>& g
             const float mz = o.position[2] - o.first_position[2];
             const bool moved = std::sqrt(mx * mx + my * my + mz * mz) >= 0.5f;
             const float from_link = std::sqrt(dx * dx + dy * dy + dz * dz);
-            broken_here = from_link <= (moved ? kBreakNearM : kBreakReachM);
+            // (a Trial's pot our Link threw: his wherever it lands)
+            broken_here = from_link <= (moved ? kBreakNearM : kBreakReachM) || o.prop_struck;
         }
         // Issue 133: a copy whose life cannot be read that died here (its own death animation as it left).
         const bool own_death_recent =
@@ -5862,6 +5873,7 @@ void Sync::Flush(std::uint8_t self, std::uint64_t now_us, std::vector<Object>& g
             d.epoch = owner->second.epoch;
             d.amount = broken_here ? std::max(o.life.value_or(1), o.hit_sum) : std::max(o.hit_sum, died_here ? 1 : 0);
             d.cause = died_here      ? static_cast<std::uint8_t>(proto::DamageCause::killed)
+                      : o.prop_struck ? static_cast<std::uint8_t>(proto::DamageCause::prop_hit)
                       : o.hit_cause != 0 ? o.hit_cause   // (design-rogue-item-upgrades-0144 P2)
                                          : static_cast<std::uint8_t>(proto::DamageCause::unknown);
             if (died_here) {
@@ -6953,9 +6965,13 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
             }
             // design-rogue-item-upgrades-0144 P2: another player's item hit with a cond row of theirs on it (its
             // cause, filled only then): our owner path rolls their cond rows on our real enemy.
-            CoopRogueItemsOwner::Note(damage->player_number, damage->cause, o->address, false);
             if (PropKind(o->id) != CoopRogueProp::Kind::none) {
                 o->prop_hit_by = damage->player_number;  // (who broke it: PropGone)
+                if (damage->cause == static_cast<std::uint8_t>(proto::DamageCause::prop_hit)) {
+                    o->prop_struck_by = damage->player_number;
+                }
+            } else {
+                CoopRogueItemsOwner::Note(damage->player_number, damage->cause, o->address, false);
             }
             std::int32_t amount = damage->amount;
             if (o->blast_credit > 0 && now_us < o->blast_until) {

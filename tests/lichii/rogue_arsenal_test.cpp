@@ -687,6 +687,7 @@ TEST_CASE("rogue arsenal: the six-merge's stubs come last in the one order, neve
     for (std::size_t i = 0; i < from; ++i) CHECK(ra::kRows[i].kit == 0);
     for (const ra::Row& r : ra::kRows) CHECK(r.feat == 0);   // (no row waits for a feat yet)
     CHECK(ra::Find("power_flash")->area_cond == 6);
+    CHECK(ra::Find("power_flash")->thing == "Item_DekuNut");   // (a nut's flash on each enemy it reaches)
     CHECK(ra::Find("power_ember")->area_cond == 0);
 }
 

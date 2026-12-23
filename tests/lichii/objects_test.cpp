@@ -13840,6 +13840,53 @@ TEST_CASE("rogue prop: a broken pot names its breaker once, also one a leaving m
     CHECK(removes == 1);  // gone for everyone
 }
 
+TEST_CASE("rogue prop: a guest tells the owner its own Link's hit or throw on a pot, not that he only stood near") {
+    using Prop = CoopRogueProp::Kind;
+    const std::string pot(CoopRogueProp::kPot);
+    const std::uint64_t none = 0;
+    for (const bool struck : {false, true}) {
+        CAPTURE(struck);
+        Sync host;
+        host.SetRogueRun(true, 0);
+        host.SetPlayer(proto::Vec3{50.0f, 0.0f, 0.0f});
+        Tick(host, 0, {}, 1);
+        host.ShareProp(0x200, pot, Prop::pot);
+        const auto spawns = All<proto::ObjectSpawn>(Tick(host, 5 * kMs, {Enemy(0x200, none, 1, 0.0f, pot)}, 1));
+        REQUIRE(spawns.size() == 1);
+        Sync guest;
+        guest.SetRogueRun(true, 0);
+        // (his throw lands far from him; without one he only stands beside it)
+        guest.SetPlayer(struck ? proto::Vec3{20.0f, 0.0f, 0.0f} : proto::Vec3{1.0f, 0.0f, 0.0f});
+        Tick(guest, 0, {}, 2);
+        guest.Receive(spawns[0]);
+        Tick(guest, 5 * kMs, {}, 2);
+        REQUIRE(guest.Creates().size() == 1);
+        guest.Bind({{guest.Creates()[0].key, 0x300}});
+        Own(guest, spawns[0].id, 1);
+        Tick(guest, 10 * kMs, {Enemy(0x300, none, 1, 0.0f, pot)}, 2);
+        if (struck) guest.SetPropsStruck({0x300});
+        std::vector<proto::Damage> told;
+        for (int i = 1; i <= 4; ++i) {
+            for (const auto& d : All<proto::Damage>(Tick(guest, (10 + 5 * static_cast<std::uint64_t>(i)) * kMs, {}, 2))) {
+                told.push_back(d);
+            }
+        }
+        REQUIRE(told.size() == 1);
+        CHECK((told[0].cause == static_cast<std::uint8_t>(proto::DamageCause::prop_hit)) == struck);
+        told[0].player_number = 2;
+        host.Receive(told[0]);
+        Tick(host, 40 * kMs, {Enemy(0x200, none, 1, 0.0f, pot)}, 1);
+        std::vector<Sync::PropGone> gone;
+        for (int i = 1; i <= 4; ++i) {
+            Tick(host, (40 + 5 * static_cast<std::uint64_t>(i)) * kMs, {}, 1);
+            for (auto& g : host.TakePropsGone()) gone.push_back(g);
+        }
+        REQUIRE(gone.size() == 1);
+        CHECK(gone[0].by == 2);
+        CHECK(gone[0].struck == (struck ? 2 : 0));
+    }
+}
+
 TEST_CASE("build-trial-counts-0144 6b: a rogue id counts only while its object lives here, whatever removed it") {
     const std::string kind = "Enemy_Moblin";
     Sync guest;
