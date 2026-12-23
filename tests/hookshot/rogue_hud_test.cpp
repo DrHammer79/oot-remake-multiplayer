@@ -270,7 +270,14 @@ TEST_CASE("rogue result: the run line and one line per player, +N past the lines
     CHECK(t[2] == "Link: 3 picks");
     CHECK(t[3].empty());
     CHECK(t[4].empty());
-    CHECK(t[5] == "A: Again   B: Back");
+    CHECK(t[5].empty());   // (no feat done in this run)
+    CHECK(t[6] == "A: Again   B: Back");
+    t = res::TextsFor(run, {{"Saria", 5}}, {}, host, "Feats: Reach wave 10 (+2 more)");
+    CHECK(t[5] == "Feats: Reach wave 10 (+2 more)");
+    CHECK(t[6] == "A: Again   B: Back");
+    // (the pane of each text: the feats' own, new one stands over the buttons' line, which keeps its number)
+    CHECK(res::Panes() == std::vector<std::string>{"T_Text_00", "T_RogueResult_00", "T_RogueResult_01", "T_RogueResult_02",
+                                                   "T_RogueResult_03", "T_RogueResult_05", "T_RogueResult_04"});
     const auto of = [&](std::size_t n) { return res::TextsFor(run, std::vector<res::Player>(n, {"P", 1}), {}, host); };
     for (const std::size_t n : {std::size_t{0}, std::size_t{1}, std::size_t{4}, std::size_t{5}, std::size_t{9}}) {
         CHECK(of(n).size() == res::Panes().size());
@@ -285,6 +292,12 @@ TEST_CASE("rogue result: the run line and one line per player, +N past the lines
     CHECK(t[1].size() > 10);
     CHECK(t[1].substr(t[1].size() - 9) == ": 2 picks");
     CHECK(nui::Width(t[0]) <= res::kLineWidth);
+    // design-trial-hero-kits-0153: a hero kit after the name, none for the Starter kit; a wide name is cut, not the kit
+    t = res::TextsFor(run, {{"Saria", 5, "Bombs"}, {"Link", 3, ""}, {std::string(300, 'M'), 2, "Sticks / Hammer"}}, {}, host);
+    CHECK(t[1] == "Saria (Bombs): 5 picks");
+    CHECK(t[2] == "Link: 3 picks");
+    CHECK(nui::Width(t[3]) <= res::kLineWidth);
+    CHECK(t[3].ends_with("M (Sticks / Hammer): 2 picks"));
 }
 
 TEST_CASE("rogue result: the last line says what to press, by who may choose") {

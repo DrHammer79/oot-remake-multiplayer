@@ -367,6 +367,16 @@ TEST_CASE("rogue pick: the party's pause is on while any player picks, off once 
     CHECK(pp.Step(false, true, 4000 + pk::PartyPause::kOthersMostMs));         // a new stretch counts again
 }
 
+TEST_CASE("rogue pick: my world is not held in a load nor while an area load of mine is under way, and is after it") {
+    pk::PartyPause pp;
+    CHECK(pk::HoldsWorld(pp, true, false, false, true, false, 100));
+    CHECK(pk::HoldsWorld(pp, true, false, false, false, true, 200));
+    CHECK_FALSE(pk::HoldsWorld(pp, true, false, true, true, true, 300));    // Adult Link's load: mine or another's pick
+    CHECK_FALSE(pk::HoldsWorld(pp, true, true, false, true, true, 400));    // the load itself
+    CHECK_FALSE(pk::HoldsWorld(pp, false, false, false, true, true, 500));  // no run in play
+    CHECK(pk::HoldsWorld(pp, true, false, false, false, true, 600));        // arrived, somebody still chooses
+}
+
 // ---- fix-trial-party-pause-and-card-0153: which picks of mine hold the party's world ----
 TEST_CASE("rogue pick: a pick that waits under a menu holds nobody, and does from the menu's end, open or not") {
     namespace lv = CoopRogueLevel;
@@ -658,4 +668,35 @@ TEST_CASE("rogue pick: an auto-pick with no page up keeps nothing from Link") {
     p.Queue(Three(2));
     CHECK(p.AutoNow(20).has_value());
     CHECK(Pad(p, pk::kPadB, 30, c) == pk::kPadB);
+}
+
+TEST_CASE("design-trial-feats-0153: a feat's reroll: 3 in the run, each its own seed, at most 4 with every bonus") {
+    pk::Picker p;
+    p.Clear();
+    CHECK(p.Most() == pk::kRerolls);
+    p.SetMost(p.Most() + 1);
+    CHECK(p.RerollsLeft() == 3);
+    std::optional<pk::Chosen> c;
+    p.Queue(Three(2));
+    p.Step(1000, true);
+    std::uint64_t at = 1010;
+    for (std::uint32_t n = 1; n <= 3; ++n) {
+        at += 2000;
+        p.Step(at, true);
+        Later(p, pk::kPadX, at, c);
+        const auto asked = p.TakeReroll();
+        REQUIRE(asked.has_value());
+        CHECK(*asked == n);
+        p.Reroll(Three(2));
+        Later(p, 0, at + 1000, c);
+    }
+    CHECK(p.RerollsLeft() == 0);
+    p.SetMost(9);   // (those used stay used)
+    CHECK(p.Most() == pk::kMostRerolls);
+    CHECK(p.RerollsLeft() == 1);
+    p.Clear();      // (another run: as without a feat until it gives again)
+    CHECK(p.RerollsLeft() == pk::kRerolls);
+    p.SetMost(3);   // (a rejoin: what the run gave, then what I had left)
+    p.KeepRerolls(3);
+    CHECK(p.RerollsLeft() == 3);
 }
