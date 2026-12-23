@@ -111,6 +111,8 @@ struct Game {
     std::uint64_t create_result = 1;  // what the game's create returns
     bool queue_anyway = false;        // a request in the handle even so
     std::uint64_t unequip_result = 1; // what the game's armor take-off returns
+    std::vector<std::string> no_actor;      // names the game's equip makes no piece of (returned 0)
+    std::vector<std::string> equipped;      // the names the equip call was asked for
     std::uint64_t equip_result = 1;   // what the game's equip call returns (1: made; 0: none made)
     std::array<std::uint64_t, 8> slot_state{};  // what the game's state read (kEquipState) returns per slot
     std::vector<Call> state_checks;            // those reads, in order
@@ -208,6 +210,12 @@ std::vector<Call> Frame(Director& d, Game& g, std::uint64_t now_ms) {
             result = 1;
         } else if (call->function == kBase + addr::kEquip) {
             result = g.equip_result;
+            std::uint64_t text = 0;
+            std::array<char, 64> name{};
+            if (g.guest.Read(call->x[2], &text, sizeof text) && g.guest.Read(text, name.data(), name.size() - 1)) {
+                g.equipped.emplace_back(name.data());
+                if (std::find(g.no_actor.begin(), g.no_actor.end(), g.equipped.back()) != g.no_actor.end()) result = 0;
+            }
         } else if (call->function == kBase + addr::kUnequipArmor) {
             result = g.unequip_result;
         } else if (call->function == kBase + addr::kTakeCreated) {
@@ -3116,6 +3124,129 @@ TEST_CASE("puppet gear (fix-puppet-gear-rewear-refused-0144): a wear the game re
     g.equip_result = 0;
     CHECK(equips(15000, 20000) == 1);
     CHECK(count("its slot already holds that piece") == 1);
+}
+
+TEST_CASE("puppet gear (fix-puppet-gear-unmakeable-0152): what is worn in place of a piece the game cannot make") {
+    using CoopPuppet::GearStandIn;
+    CHECK(GearStandIn(0, "Weapon_Sword_Fierce", true) == "Weapon_Sword_Master");
+    CHECK(GearStandIn(0, "Weapon_Sword_Fierce", false) == "Weapon_Sword_Kokiri");
+    CHECK(GearStandIn(0, "Weapon_Sword_Master", true).empty());   // (itself: none)
+    CHECK(GearStandIn(1, "Weapon_Shield_Other", true) == "Weapon_Shield_Hylian");
+    CHECK(GearStandIn(CoopPuppet::kGearArmor, "Armor_Adult_Fdt", true) == "Armor_Adult_Normal");
+    CHECK(GearStandIn(CoopPuppet::kGearArmor, "Armor_Child_Other", false).empty());
+    CHECK(GearStandIn(CoopPuppet::kGearHead, "Armor_Child_Mask_Other", false).empty());
+    // A pack copy: its copy, then its item.
+    CHECK(GearStandIn(0, "Weapon_Sword_Master_Look12_A", true) == "Weapon_Sword_Master_Look12");
+    CHECK(GearStandIn(0, "Weapon_Sword_Master_Look12", true) == "Weapon_Sword_Master");
+    CHECK(GearStandIn(4, "Armor_Adult_HeavyBoot_Look2", true) == "Armor_Adult_HeavyBoot");
+}
+
+TEST_CASE("puppet gear (fix-puppet-gear-unmakeable-0152): a mod's sword and tunic this game has no actor for") {
+    Game g;
+    std::vector<std::string> log;
+    Director d([&](const std::string& line) { log.push_back(line); });
+    MakeLive(d, g);
+    constexpr std::uint64_t kParts = 0x500000000;
+    constexpr std::uint64_t kEu = kParts + 0x800;
+    g.guest.Map(kParts, 0x3000);
+    g.guest.Set(kActor + addr::kActorParts, kParts);
+    g.guest.Set(kParts + addr::kPartsEquipmentUser, kEu);
+    for (std::uint32_t s = 0; s < 8; ++s) {
+        g.guest.Set(kEu + addr::kEquipSlots + addr::kEquipSlotStride * s + addr::kEquipSlotId,
+                    std::uint32_t{0xFFFFFFFF});
+    }
+    // The game's actor-parameter manager: one record per name asked for, its ActorInfo row 0 when there is none.
+    constexpr std::uint64_t kGot = 0x510000000, kMgr = kGot + 0x100, kHashes = kGot + 0x400, kNumbers = kGot + 0x500,
+                            kRecords = kGot + 0x600;
+    constexpr std::uint32_t kSize = 13;
+    g.guest.Map(kGot, 0x2000);
+    g.guest.Map(kBase + addr::kActorParamMgr, 8);
+    g.guest.Set(kBase + addr::kActorParamMgr, kGot);
+    g.guest.Set(kGot, kMgr);
+    g.guest.Set(kMgr + addr::kParamHashes, kHashes);
+    g.guest.Set(kMgr + addr::kParamNumbers, kNumbers);
+    g.guest.Set(kMgr + addr::kParamHashCount, kSize);
+    g.guest.Set(kMgr + addr::kParamRecordCount, std::uint32_t{8});
+    g.guest.Set(kMgr + addr::kParamRecords, kRecords);
+    std::int16_t next = 0;
+    const auto record = [&](std::string_view name, std::uint64_t row) {
+        const std::uint32_t hash = coop::protocol::flag_hash(name);
+        std::uint32_t at = hash % kSize;
+        while (g.guest.Get<std::uint32_t>(kHashes + 4 * at) != 0) at = (at + 1) % kSize;
+        g.guest.Set(kHashes + 4 * at, hash);
+        g.guest.Set(kNumbers + 2 * at, next);
+        const std::uint64_t r = kRecords + addr::kParamRecordStride * static_cast<std::uint64_t>(next++);
+        std::array<char, addr::kParamRecordNameSize> text{};
+        std::memcpy(text.data(), name.data(), name.size());
+        g.guest.Write(r + addr::kParamRecordName, text.data(), text.size());
+        g.guest.Set(r + addr::kParamRecordRow, row);
+    };
+    const auto asked = [&](std::string_view name) {
+        return std::count(g.equipped.begin(), g.equipped.end(), std::string(name));
+    };
+    const auto count = [&](const char* what) {
+        int n = 0;
+        for (const auto& line : log) n += line.find(what) != std::string::npos ? 1 : 0;
+        return n;
+    };
+    const auto run = [&](std::uint64_t from, std::uint64_t to) {
+        for (std::uint64_t now = from; now < to; now += 50) Frame(d, g, now);
+    };
+    CHECK_FALSE(CoopPuppet::GameKnowsActor(g.guest, kBase, "Weapon_Sword_Fierce"));   // (never asked for: not known)
+    record("Weapon_Sword_Fierce", 0);
+    record("Weapon_Sword_Kokiri", 0x1234);
+    CHECK(CoopPuppet::GameKnowsActor(g.guest, kBase, "Weapon_Sword_Fierce") == std::optional<bool>(false));
+    CHECK(CoopPuppet::GameKnowsActor(g.guest, kBase, "Weapon_Sword_Kokiri") == std::optional<bool>(true));
+    CHECK_FALSE(CoopPuppet::GameKnowsActor(g.guest, kBase, "Armor_Adult_Fdt"));
+
+    // The game has no such sword: asked once, then the plain one (the test's actor is no adult), said once.
+    g.no_actor = {"Weapon_Sword_Fierce"};
+    Target t = At(1, 4, 5, 6);
+    t.gear[0] = "Weapon_Sword_Fierce";
+    t.drawn = std::uint8_t{0};
+    t.show = CoopPuppet::Show::show;
+    d.SetInput(Wants({t}));
+    run(30, 6000);
+    CHECK(asked("Weapon_Sword_Fierce") == 1);
+    CHECK(asked("Weapon_Sword_Kokiri") == 1);
+    CHECK(count("this game has no such actor") == 1);
+    CHECK(count("puppets wear 'Weapon_Sword_Kokiri' instead") == 1);
+    CHECK(count("given up after") == 0);
+
+    // A park and back: not asked for again.
+    t.show = CoopPuppet::Show::hide;
+    d.SetInput(Wants({t}));
+    run(6000, 6200);
+    t.show = CoopPuppet::Show::show;
+    d.SetInput(Wants({t}));
+    run(6200, 9000);
+    CHECK(asked("Weapon_Sword_Fierce") == 1);
+
+    // A piece of a kind with no stand-in: asked once, not shown, the others go on.
+    record("Armor_Child_Mask_Other", 0);
+    g.no_actor.push_back("Armor_Child_Mask_Other");
+    t.gear[CoopPuppet::kGearHead] = "Armor_Child_Mask_Other";
+    d.SetInput(Wants({t}));
+    run(9000, 14000);
+    CHECK(asked("Armor_Child_Mask_Other") == 1);
+    CHECK(count("not shown on puppets") == 1);
+
+    // Refused with no record to read, nothing worn there: after kRewearTries the plain piece; another piece of
+    // theirs and back: asked anew.
+    g.no_actor.push_back("Weapon_Shield_Other");
+    t.gear[1] = "Weapon_Shield_Other";
+    d.SetInput(Wants({t}));
+    run(14000, 20000);
+    CHECK(asked("Weapon_Shield_Other") == Director::kRewearTries);
+    CHECK(asked("Weapon_Shield_Hylian") == 1);
+    t.gear[1] = "Weapon_Shield_Mirror";
+    d.SetInput(Wants({t}));
+    run(20000, 20200);
+    t.gear[1] = "Weapon_Shield_Other";
+    d.SetInput(Wants({t}));
+    run(20200, 26000);
+    CHECK(asked("Weapon_Shield_Other") == 2 * Director::kRewearTries);
+    CHECK(asked("Weapon_Shield_Hylian") == 1);   // (the Mirror Shield stays: a piece is worn)
 }
 
 TEST_CASE("puppet gear (row 320): a twin the game did not make falls back to the 0.12.0 copy, made twins stay") {
