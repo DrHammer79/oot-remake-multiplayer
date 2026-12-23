@@ -570,7 +570,7 @@ PLAYER_TOOLS = [
      "CHANGED since your last look. Yaw is the one `move` and `walk_to` use (0 = +z, 90 = +x). The text of a text box "
      "and the C buttons are not readable through the kit yet and it says so. " + PAUSED,
      "inputSchema": {"type": "object", "properties": {}}},
-    {"name": "wait_until", "description": "Let the game run (in chunks of 8 frames) until `what` happens, then reply with "
+    {"name": "wait_until", "description": "Let the game run (at full speed, a look about every 8 frames) until `what` happens, then reply with "
      "`met`, why it stopped and a `look` text. `what`: event_over, scene_changed, enemy_dead (with `id` from look), "
      "enemies_clear (none alive within 10 m), on_ground (height steady for two looks), prompt (A has something to do) or "
      "condition (with `condition`, as step_until). It stops early, and says so in `stopped`, when Link is hurt, dies, "
@@ -667,8 +667,9 @@ PLAYER_TOOLS = [
                                     "gap": {"type": "integer", "minimum": 1, "maximum": kit_songs.MAX_TICKS}}}},
     {"name": "step", "description": "Let the game run N frames with no input, then pause. " + PAUSED,
      "inputSchema": {"type": "object", "required": ["frames"], "properties": {"frames": FRAMES}}},
-    {"name": "step_until", "description": "Let the game run in steps of `chunk` frames (8 by default, up to 60) with no "
-     "input until a state field matches, then pause. `condition` is `field`, `!field` or `field OP value` (OP: == != < "
+    {"name": "step_until", "description": "Let the game run with no input until a state field matches, looking every "
+     "`chunk` frames (8 by default, up to 60), then pause. Under 8 it is stepped to the exact frame; from 8 up it runs "
+     "at full speed and can end a few frames later. `condition` is `field`, `!field` or `field OP value` (OP: == != < "
      "<= > >=; the value is JSON or a bare word; a dotted path such as `equips.weapon` or `pos.1`): `event == false` "
      "(a talk is over), `loading == false`, `scene == KokiriForest_Child`, `prompt` (something to talk to or open), "
      "`life == 0`, `rupees >= 50`. It looks first, so a condition that holds already costs no frame. At most `max_frames` "

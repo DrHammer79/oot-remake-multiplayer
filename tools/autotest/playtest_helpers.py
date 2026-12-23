@@ -146,15 +146,71 @@ def free_run(client, done, poll_s=0.02, sleep=time.sleep):
                 c.seen = getattr(c.primary, "last_frame", c.seen)
 
 
+FREE_CHUNK = 8         # a wait that looks this seldom or less lets the game run free between its looks
+FREE_STALL_S = 0.5     # ... until its frame count stands still this long (a load): then it steps
+
+
+def let_run(client, see, max_frames, chunk, clock=time.monotonic, sleep=time.sleep):
+    """Lets the game run with no input until `see(state, frames run)` gives something, which is returned. `see` is asked
+    first at 0 frames, then about every `chunk` frames, and must give something at `max_frames`. From FREE_CHUNK
+    up the game (both games of a pair) runs at full speed between the looks, so the count can be a few frames over;
+    below that, or on a client that cannot let it run, it is stepped to the exact frame."""
+    st = pc.game_of(client.state())
+    out, used, first = see(st, 0), 0, st.get("frame")
+    if out is not None:
+        return out
+    if chunk >= FREE_CHUNK and first is not None and hasattr(client, "resume"):
+        last, moved = [first, first], [clock()]   # (the frame of the last look, the newest frame), when it moved
+        got = []
+
+        def done(now_st):
+            now = now_st.get("frame")
+            if now is None or now < last[1]:
+                return True
+            if now > last[1]:
+                last[1], moved[0] = now, clock()
+            elif clock() - moved[0] >= FREE_STALL_S:
+                return True
+            if now - last[0] < chunk and now - first < max_frames:
+                return False
+            last[0] = now
+            got.append(see(now_st, now - first))
+            return got[-1] is not None
+
+        free_run(client, done, sleep=sleep)
+        if got and got[-1] is not None:
+            return got[-1]
+        used = last[1] - first
+    while True:
+        n = max(1, min(chunk, max_frames - used))
+        client.step(n)
+        used += n
+        out = see(pc.game_of(client.state()), used)
+        if out is not None:
+            return out
+
+
 def _pos(state):
     p = state.get("pos")
     return p if isinstance(p, (list, tuple)) and len(p) >= 3 else None
 
 
 def _look(client, ident):
-    """(the actor, its world list) for the id now. One `dump`: the walk's newest snapshot."""
+    """(the actor, its world list) for the id now. One `dump`: the walk's newest snapshot, every actor of it."""
     w = client.world()["world"] or {}
     return pc.find_actor(w, ident), w
+
+
+def look_near(client, ident):
+    """_look for a tool that looks again and again at one actor near Link. `state` lists the 40 nearest known actors of
+    the same walk and costs little; the whole list, which holds the game for up to half a second, is read only when the
+    id is not among them. (The list it returns can be the short one: not for judging other actors.)"""
+    w = pc.game_of(client.state()).get("world")
+    if isinstance(w, dict) and _no_list(w) is None:
+        a = pc.find_actor(w, ident)
+        if a is not None:
+            return a, w
+    return _look(client, ident)
 
 
 def _no_list(w):

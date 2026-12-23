@@ -513,7 +513,7 @@ def _shoot(client, progress, item, ident, name, at, assist, tilt_frames, draw_fr
         return _out(out, "not fired", pc.no_position_reason(st), st)
     actor = None
     if ident is not None:
-        actor, w = ph._look(client, ident)
+        actor, w = ph.look_near(client, ident)
         stop = ph._no_list(w)
         if stop:
             return _out(out, "not fired", stop, st)
@@ -581,7 +581,7 @@ def _shoot(client, progress, item, ident, name, at, assist, tilt_frames, draw_fr
             seen_cue = cue()
             if not seen_cue:
                 if actor is not None and waited % (CUE_LOOK * 4) == 0:   # a target that moves is followed
-                    now, _ = ph._look(client, ident)
+                    now, _ = ph.look_near(client, ident)
                     if now is not None and isinstance(now.get("pos"), (list, tuple)) and len(now["pos"]) >= 3:
                         point = now["pos"]
                 _, err = _aim_error(client, point)
@@ -621,7 +621,7 @@ def _shoot(client, progress, item, ident, name, at, assist, tilt_frames, draw_fr
         seen += n
         st = _st(client)
         if actor is not None:
-            now, w = ph._look(client, ident)
+            now, w = ph.look_near(client, ident)
             stop = ph._interrupted(st, watch.scene, w)
             if stop:
                 out["frames"] = used + seen
@@ -1073,7 +1073,7 @@ def push(client, ident, distance_m=None, name=None, yaw=None, max_frames=MAX_FRA
     out.update(moved_m=0.0, block=None, grab={"prompt": None, "held": False})
     if distance_m is None:
         distance_m = (1 if steps is None else steps) * PUSH_STEP_LEN_M
-    a, w = ph._look(client, ident)
+    a, w = ph.look_near(client, ident)
     stop = ph._no_list(w)
     if stop:
         return _out(out, "stuck", stop, st)
@@ -1166,7 +1166,7 @@ def push(client, ident, distance_m=None, name=None, yaw=None, max_frames=MAX_FRA
         """A and the stick are up: wait for the block to come to rest, then measure it."""
         client.step(LET_GO_FRAMES)
         out["frames"] += LET_GO_FRAMES
-        b, _ = ph._look(client, ident)
+        b, _ = ph.look_near(client, ident)
         if not ph._gone(b, name) and b.get("pos"):
             out["moved_m"] = round(moved_now(b["pos"]), 2)
             out["block"]["to"] = b["pos"]
@@ -1176,7 +1176,7 @@ def push(client, ident, distance_m=None, name=None, yaw=None, max_frames=MAX_FRA
 
     still, last_moved = 0, 0.0
     while True:
-        a, w = ph._look(client, ident)
+        a, w = ph.look_near(client, ident)
         st = _st(client)
         stop = ph._interrupted(st, watch.scene, w) or watch.stop(st)
         if stop:
