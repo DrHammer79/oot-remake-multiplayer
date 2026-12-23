@@ -151,6 +151,7 @@ target_sources(core PRIVATE
     "${_coop_hook}/coop_save.cpp"
     "${_coop_hook}/coop_rogue_kit.cpp"
     "${_coop_hook}/coop_rogue_run.cpp"
+    "${_coop_hook}/coop_rogue_features.cpp"
     "${_coop_hook}/coop_rogue_records.cpp"
     "${_coop_hook}/coop_rogue_level.cpp"
     "${_coop_hook}/coop_rogue_grants.cpp"

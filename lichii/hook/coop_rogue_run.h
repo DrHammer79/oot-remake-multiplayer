@@ -11,7 +11,8 @@
 // any state but idle/leaving; Cancel (a trip that failed before the mount) -> idle at once.
 //
 // Wire (design 3, no new message: MOD_DATA mod "coop"): the host's "trial_run", 39 bytes, little-endian; every
-// player's "trial_me", 8 bytes. A length-0 trial_run is the cleared value = idle.
+// player's "trial_me", 9 bytes (version 2; 0.15.2 and before: version 1, 8 bytes). A length-0 trial_run is the cleared
+// value = idle. The run's features send their own values under mod "coop.trial" (coop_rogue_wire.h).
 #pragma once
 
 #include <array>
@@ -72,8 +73,14 @@ struct RunInfo {
 };
 
 inline constexpr std::size_t kRunWireSize = 39;
-inline constexpr std::size_t kMeWireSize = 8;
-inline constexpr std::uint8_t kWireVersion = 1;
+inline constexpr std::uint8_t kWireVersion = 1;     // trial_run's
+inline constexpr std::size_t kMeWireSize = 9;
+inline constexpr std::size_t kMeWireSizeV1 = 8;
+inline constexpr std::uint8_t kMeVersion = 2;       // trial_me's (2, design-trial-six-merge-0153: + the kit)
+// Start stays grey while a player's trial_me is older than this ("needs the update"): from 2 a game knows the things a
+// run puts in the arena (shrines, chests, pots); an older one would show a chest with no rules. 1: only a game with no
+// trial_me at all is refused, as in 0.15.2 (KnowsProps still keeps the props out of its run).
+inline constexpr std::uint8_t kStartMeVersion = 2;
 
 // idle -> empty (the cleared value).
 std::vector<std::uint8_t> PackRun(const RunInfo& r);
@@ -106,6 +113,8 @@ struct MeInfo {
     // run's id while the host's run is on; 0 otherwise. Bytes 6-7, the old spare: older games write 0 and never read
     // them, so to them this game is an idle player as before (no new phase: their UnpackMe would refuse it).
     std::uint16_t out_run = 0;
+    std::uint8_t kit = 0;                 // (version 2) the kit's id: 0 Starter, 1-5 the hero kits, the rest free
+    std::uint8_t version = kMeVersion;    // as read (never packed: ours is kMeVersion)
     bool operator==(const MeInfo&) const = default;
 };
 // A run id's out_run tag (never 0).
@@ -117,6 +126,14 @@ inline std::uint16_t OutRunOf(const std::optional<RunInfo>& host, std::uint32_t 
 }
 // The host: whether a player's trial_me says it is out of our run 'run_id' (the gather does not wait for it).
 inline bool OutOf(const MeInfo& m, std::uint32_t run_id) { return m.out_run != 0 && m.out_run == OutTag(run_id); }
+// Start: a player's game can take part (its trial_me; nothing: a game without the mode).
+inline bool MayStart(const std::optional<MeInfo>& m) { return m && m->version >= kStartMeVersion; }
+// Whether the props of a run may stand with this player in the session: his game knows them (version 2), or he is not in
+// the run. An older game that came by its own Join run counts from its trip on: it says travelling while it already
+// stands in the arena waiting for the next wave (ArriveAt).
+inline bool KnowsProps(const MeInfo& m) {
+    return m.version >= 2 || (m.phase != Phase::travelling && m.phase != Phase::in_arena);
+}
 
 // ---- design-trial-guest-page-0145 P2: a guest's own way out (Leave run) is the disconnect path (Run::Drop) asked by a
 // menu row; one gate for it and the owner's End run. ----

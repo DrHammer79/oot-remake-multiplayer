@@ -118,6 +118,10 @@ inline constexpr std::array kRowKinds{
     RowKinds{"sure_footing", Bit(Kind::guard)},
 };
 
+// NO AURA (named, design-trial-six-merge-0153 section 2): a kit's bonus and a pot's drop light nothing (a drop plays its
+// row's own look once).
+inline constexpr std::array<std::string_view, 3> kRowsNone{"kit_magic", "power_flash", "power_ember"};
+
 constexpr Kinds KindsOfBase(std::string_view row_id) {
     for (const RowKinds& r : kRowKinds) {
         if (r.id == row_id) {
