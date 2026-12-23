@@ -610,6 +610,9 @@ struct SessionConfig {
   // A made enemy its owner no longer lists, with no OBJECT_REMOVE, is let
   // go of after this long.
   std::uint64_t orphan_us = 1'000'000;
+  // fix-trial-props-host-reload-0152: a Trial run's pot another player's Link carried goes back to the host this long
+  // after it left their hands (thrown, it breaks in their game first).
+  std::uint64_t prop_back_us = 3'000'000;
   // Called with one line for each join, leave and refusal. May be empty.
   std::function<void(const std::string&)> log;
 };
@@ -2029,6 +2032,9 @@ class Session {
   // Row 306: a game whose own Link holds this non-boss object (object_presence::grabbed_here on it: a carried Cucco
   // or child Ruto) while its owner's does not. None while its owner holds it too.
   std::optional<ConnectionId> carry_owner(const Object& o, ConnectionId owner) const;
+  // fix-trial-props-host-reload-0152: the player a Trial run's chest or pot belongs to: the host, whose run it is (a
+  // new host takes the run over with it). None: no such prop, or no host is in.
+  std::optional<ConnectionId> prop_keeper(const Object& o) const;
   bool unfit_fight_owner(const Connection& c, std::uint64_t now_us) const;
   // A boss's owner in a cutscene of its own for fight_owner_cutscene_us while the boss plays none of its own, is in
   // no attack, holds no Link of that game and has held one move that long (its AI stands in that event).

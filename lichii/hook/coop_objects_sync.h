@@ -1765,6 +1765,7 @@ public:
     static constexpr float kBreakNearM = 8.0f;
     static constexpr float kBreakReachM = 3.0f;  // unmoved: within sword reach
     static constexpr int kMissedWalks = 2;
+    static constexpr float kPropOpenReachM = 3.0f;  // a Link opening a Trial run's chest stands this near (Creates)
 
     // Present thread, every frame, before the Mover puts the copies back
     // (issue 101): `put` is where the Mover put the actor at `address` last

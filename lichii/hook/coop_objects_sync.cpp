@@ -2173,7 +2173,12 @@ std::vector<EnemyCopy> Sync::Creates() const {
         const bool elite = d.id.kind == proto::ObjectKind::made && (d.id.value & kRogueEliteBit) != 0;
         // A Trial run's chest or pot: one that went (a pot thrown here) is broken, whatever its owner still says.
         const bool prop = PropKind(d.id) != CoopRogueProp::Kind::none;
-        out.push_back({key, d.name, d.position, d.removed, d.dead || prop ? std::uint8_t{0} : kRemakes, elite, prop});
+        // fix-trial-props-host-reload-0152: one our Link stands at in an event of theirs (they open it) goes when that
+        // event is over: the game's opening waits for its chest.
+        const bool opening = d.removed && d.address != 0 && event_ours_ && player_ &&
+                             PropKind(d.id) == CoopRogueProp::Kind::chest &&
+                             Distance(d.position, *player_) <= kPropOpenReachM;
+        out.push_back({key, d.name, d.position, d.removed && !opening, d.dead || prop ? std::uint8_t{0} : kRemakes, elite, prop});
     }
     return out;
 }

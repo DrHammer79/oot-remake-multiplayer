@@ -3131,6 +3131,18 @@ bool Session::set_scene(ConnectionId id, Connection& c, const std::string& scene
       ++stats_.same_scene_reloads;
       log("player " + std::to_string(c.number) + " loaded " + scene +
           " again (no scene change): its spawns are sent again at its next list");
+      // fix-trial-props-host-reload-0152: the host's own chests and pots of the run went with that load (drop_presence);
+      // before the replay, which would give a new host the ones it took over a second time.
+      if (host_ == id) {
+        std::vector<ObjectId> props;
+        for (const auto& [oid, o] : objects_) {
+          if (o.scene == scene && !o.removed && prop_keeper(o)) props.push_back(oid);
+        }
+        for (const ObjectId& oid : props) {
+          c.present.erase(oid);
+          drop_presence(id, c.number, oid, now_us);
+        }
+      }
       tell_scene_enemies(id, c);
     }
     c.load_scene.clear();
@@ -3821,6 +3833,7 @@ void Session::on_damage(ConnectionId id, Connection& c, Damage& d, std::uint64_t
   }
 
   if (o.ask || o.root || o.projectile || o.fish || busy(c) || !has_loaded(id, o)) return;
+  if (const auto keeper = prop_keeper(o); keeper && o.owner == keeper) return;  // (the host's to break, whoever hit it)
   if (puzzle_root(o)) return;  // design-deku-scrubs-231-0144: a stun never moves an order puzzle (its owner's manager)
   const std::uint64_t cooldown_us = d.amount == 0 ? config_.stun_handover_cooldown_us : config_.handover_cooldown_us;
   if (o.changed_at != 0 && now_us - o.changed_at < cooldown_us) return;
@@ -4136,6 +4149,27 @@ void Session::drop_presence(ConnectionId id, std::uint8_t number, const ObjectId
   const bool kept = o.own_logic.erase(id) != 0 || !o.own_logic.empty();
   if (o.candidate == id) o.candidate.reset();
   if (o.made) {
+    const auto gone_for_all = [&] {
+      ObjectRemove r{number, oid, o.epoch, RemoveReason::gone, {}};
+      if (o.last_state && o.last_state->position) r.position = *o.last_state->position;
+      const std::string scene = o.scene;
+      forget(it);
+      send_to_scene(scene, id, kChannelOwnership, r);
+    };
+    // fix-trial-props-host-reload-0152: a Trial run's chest or pot is its host's. The host's game unloaded it (its
+    // arena loaded again) and makes its own anew: this one is gone everywhere, whoever answered for it. Handed on, it
+    // stayed with the other players as a second chest the run knew nothing of. A host who left is in no connection any
+    // more: theirs goes on with a player who has a copy, as below.
+    if (const auto keeper = prop_keeper(o)) {
+      if (*keeper == id) {
+        gone_for_all();
+        return;
+      }
+      if (o.owner == id && has_loaded(*keeper, o)) {
+        change_owner(oid, o, keeper, number, now_us, "a Trial run's prop goes back to the host");
+        return;
+      }
+    }
     if (o.owner != id) return;
     // A made enemy goes on with a player who has its copy. A projectile, or
     // an enemy nobody else has, is gone on every screen.
@@ -4153,11 +4187,7 @@ void Session::drop_presence(ConnectionId id, std::uint8_t number, const ObjectId
       change_owner(oid, o, next, number, now_us, "its owner let go of it (unloaded it or left)");
       return;
     }
-    ObjectRemove r{number, oid, o.epoch, RemoveReason::gone, {}};
-    if (o.last_state && o.last_state->position) r.position = *o.last_state->position;
-    const std::string scene = o.scene;
-    forget(it);
-    send_to_scene(scene, id, kChannelOwnership, r);
+    gone_for_all();
     return;
   }
   if (o.present.empty()) {
@@ -4262,6 +4292,13 @@ std::optional<ConnectionId> Session::carry_owner(const Object& o, ConnectionId o
     return other;
   }
   return std::nullopt;
+}
+
+std::optional<ConnectionId> Session::prop_keeper(const Object& o) const {
+  if (!o.made || o.spawn_kind != protocol::spawn_guard::Kind::trial_prop || !host_ || !connections_.contains(*host_)) {
+    return std::nullopt;
+  }
+  return host_;
 }
 
 std::optional<ConnectionId> Session::grab_owner(const Object& o, ConnectionId owner, std::uint64_t now_us) const {
@@ -5400,6 +5437,27 @@ void Session::run_ownership(std::uint64_t now_us) {
     if (auto holder = carry_owner(o, owner)) {
       if (ask_handover(oid, o, *holder, now_us, "its holder's Link carries it (row 306)")) ++stats_.carried_to_holder;
       continue;
+    }
+
+    // fix-trial-props-host-reload-0152: a Trial run's chest or pot stays with the host, whose run makes, counts and
+    // deletes it: also while their game loads or is paused, and whoever stands nearer. Only a Link who carries a pot
+    // takes it (above), and it goes back once it is out of their hands. With no copy in the host's game: the rules below.
+    if (const auto keeper = prop_keeper(o)) {
+      if (owner == *keeper) {
+        o.candidate.reset();
+        continue;
+      }
+      if (has_loaded(*keeper, o)) {
+        if (o.grabbed.contains(owner)) {
+          o.candidate.reset();
+        } else if (o.candidate != keeper) {
+          o.candidate = keeper;
+          o.candidate_since = now_us;
+        } else if (now_us - o.candidate_since >= config_.prop_back_us) {
+          ask_handover(oid, o, *keeper, now_us, "a Trial run's prop goes back to the host");
+        }
+        continue;
+      }
     }
 
     // SH5 (design-boss-sync-adult1): a boss part with a player of its own (Morpha's tentacles). In its dying boss's
