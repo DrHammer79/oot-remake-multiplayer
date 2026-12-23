@@ -5607,6 +5607,12 @@ class ProfileGameNupTest(unittest.TestCase):
         self.assertIn("merged without the game's own files", said)
         self.assertIn("without the game's own copy (--romfs)", said)   # (the steps say what they skipped)
         self.assertNotIn(self.dir, said)   # (the file's name only: the line goes into problem reports)
+        # (a .nup cut short: its error names the file, never the folder it is in)
+        with open(self.nup, "wb") as f:
+            f.write(mt.nup.MAGIC + b"cut")
+        said = self.run_main()
+        self.assertIn("Game files: not read from OoT.nup (NupError: OoT.nup is cut short", said)
+        self.assertNotIn(self.dir, said)
         # (fix-merge-game-files-unread-0152: each way to end up without the game's files says its line)
         os.remove(self.nup)
         self.assertIn("Game files: not read: OoT.nup is not where the profile names it", self.run_main())
