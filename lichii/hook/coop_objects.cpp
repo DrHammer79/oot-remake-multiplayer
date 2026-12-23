@@ -6649,6 +6649,7 @@ private:
         }
         std::unordered_map<u64, std::pair<std::string, u64>> names;
         std::unordered_map<u64, ActorStamp> stamps;
+        std::unordered_map<u64, std::string> anims;
         std::optional<coop::protocol::Vec3> player;
         bool link_seen = false;
         std::string player_like;
@@ -6688,9 +6689,21 @@ private:
                          : -1,
                     std::memory_order_release);
             }
+            // A test run waits on an enemy's or a boss's animation changes (a boss's attack starting and ending); with no
+            // session the sharing walk that logs them does not run, so the same line comes from here.
+            if (CoopWorldSnapshot::KindOf(known.first) == CoopWorldSnapshot::Kind::enemy) {
+                if (const auto anim = Animation(r, a)) {
+                    const auto last = solo_anims_.find(a);
+                    if (last == solo_anims_.end() || last->second != anim->name) {
+                        LOG_INFO(Core, "coop: objects: anim {} {:#x} '{}' (ours)", known.first, a, anim->name);
+                    }
+                    anims.emplace(a, anim->name);
+                }
+            }
             stamps.emplace(a, stamp);
             names.emplace(a, std::move(known));
         }
+        solo_anims_ = std::move(anims);
         solo_names_ = std::move(names);
         solo_stamps_ = std::move(stamps);
         SoloSay(link_seen ? "our Link found" : fmt::format("no Player_Child/Player_Adult among {} actors (Player-like "
@@ -6731,6 +6744,7 @@ private:
     std::string solo_said_;
     std::unordered_map<u64, std::pair<std::string, u64>> solo_names_;  // SoloWorld's cache (solo play only)
     std::unordered_map<u64, ActorStamp> solo_stamps_;
+    std::unordered_map<u64, std::string> solo_anims_;  // the animation each enemy played at the last solo walk
 
     // An enemy or a boss: its life is never written (the native rule), only changed by its game's own steps.
     bool NativeOnly(u64 actor) const {
