@@ -1,0 +1,73 @@
+name: Nix flake
+
+# flake.nix (NixOS players: docs/setup-linux.md, "NixOS") builds, and the Linux kit's own tests pass INSIDE its
+# environment, which hides this image's /usr: a program or library missing from the flake fails here. Not proven here or
+# anywhere else of ours: a booted NixOS, a graphics driver, the real game.
+# Its own workflow, not a Build job: only the paths below start it, and no other job waits for it. GitHub's image only.
+# Red without a change of ours: the nixpkgs pin is old. "nix flake update" on any PC with Nix, commit flake.lock.
+on:
+  push:
+    branches:
+      - dev
+      - "tooling/nix-flake*"
+    paths: &paths
+      - "flake.nix"
+      - "flake.lock"
+      - "hookshot/PIN-v4"
+      - "hookshot/LINUX.txt"
+      - "tools/release/linux-programs.txt"
+      - "tools/release/kit/linux-longshot/**"
+      - "tools/release/tests/linux_*"
+      - "tools/release/tests/nix_*"
+      - "tools/release/tests/appimage_python_test.sh"
+      - ".github/workflows/nix-flake.yml"
+  pull_request:
+    paths: *paths
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nix-flake-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  nix-flake:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - name: The program list names what the scripts call
+        run: bash tools/release/tests/nix_programs_test.sh
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c  # v32.1.1
+      # Ubuntu 24.04 lets only programs with an AppArmor profile make user namespaces; the environment (bubblewrap) needs one.
+      - name: Allow user namespaces
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: The flake and its lock
+        run: nix flake check --no-update-lock-file --print-build-logs
+      - name: Build the environment
+        run: nix build --no-update-lock-file --print-build-logs .#squadala-env
+      - name: The two starts
+        run: bash tools/release/tests/nix_start_test.sh
+      - name: Get Squadala's Longshot program (the newest release's)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=$(gh release list --repo daurosk/oot-remake-multiplayer --limit 20 --json tagName --jq '[.[].tagName | select(startswith("builders-"))][0]')
+          gh release download "$tag" --repo daurosk/oot-remake-multiplayer --pattern 'squadala-builder-*-linux-x64' --output "$RUNNER_TEMP/squadala-longshot"
+          chmod +x "$RUNNER_TEMP/squadala-longshot"
+      - name: Programs, libraries, Longshot's clang and Squadala's program inside
+        run: ./result/bin/squadala-env bash tools/release/tests/nix_env_test.sh "$RUNNER_TEMP/squadala-longshot"
+      - name: The Linux kit's tests inside
+        run: |
+          failed=0
+          for t in linux_longshot_kit linux_local_coop linux_longshot_find linux_longshot_install linux_uninstall appimage_python; do
+            echo "::group::$t"
+            ./result/bin/squadala-env bash "tools/release/tests/${t}_test.sh" >"$RUNNER_TEMP/$t.txt" 2>&1 && r=ok || r=FAILED
+            tail -n 400 "$RUNNER_TEMP/$t.txt"
+            echo "::endgroup::"
+            echo "$t: $r"
+            [ "$r" = ok ] || { failed=1; grep -A8 FAIL "$RUNNER_TEMP/$t.txt" | head -n 60; }
+          done
+          exit "$failed"
