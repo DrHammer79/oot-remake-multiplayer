@@ -1425,6 +1425,13 @@ class Session {
     // into it keeps the room (issue 402: a load into the boss room sends BOSS_ROOM before the first sample).
     std::optional<std::uint8_t> boss_room;
     std::string boss_room_of;
+    // The fights its game says it is in (ENHANCE_FIGHT, from start to over). A start can come before the server knows
+    // where the player is: it waits here for the place.
+    struct EnhanceAsk {
+      protocol::EnhanceFight start;
+      bool hurt = false;
+    };
+    std::map<std::pair<protocol::EnhanceKind, std::uint64_t>, EnhanceAsk> enhance_asks;
     protocol::BossDifficulty boss_told;
     // The Lobby: the player key its HELLO had (none: an old build). While
     // held: the one it came with.
@@ -1676,7 +1683,9 @@ class Session {
   void on_pvp_mode(ConnectionId id, Connection& c, const protocol::PvpMode& m);
   void on_party_wait_mode(ConnectionId id, Connection& c, const protocol::PartyWaitMode& m);
   void on_enhance_mode(ConnectionId id, Connection& c, const protocol::EnhanceMode& m);
-  void on_enhance_fight(ConnectionId id, const Connection& c, const protocol::EnhanceFight& m);
+  void on_enhance_fight(ConnectionId id, Connection& c, const protocol::EnhanceFight& m);
+  void judge_enhance_fight(ConnectionId id, const Connection& c, const protocol::EnhanceFight& m, bool hurt);
+  void judge_enhance_asks(ConnectionId id, const Connection& c);  // its place changed: the fights it waits for
   void prune_enhance_fights();
   void on_difficulty(ConnectionId id, Connection& c, const protocol::Difficulty& m);
   // After a join or a leave: the automatic scaler's new values, to everyone
@@ -2325,6 +2334,7 @@ class Session {
     std::set<ConnectionId> games;
   };
   static constexpr std::size_t kMaxEnhanceFights = 256;
+  static constexpr std::size_t kMaxEnhanceAsks = 64;  // of one game
   std::map<EnhanceKey, EnhanceValues> enhance_fights_;
   std::uint8_t ngplus_logged_ = 0;  // (Navi) the New Game+ level the log said last (log_ngplus)
   // The host's last MOD_SETTINGS (docs/protocol.md, "Mods"): kept when the
