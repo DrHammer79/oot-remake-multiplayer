@@ -147,6 +147,7 @@ void Book::Reset() {
     revealed_.fill(false);
     told_ = false;
     round_ = {};
+    round_told_ = false;
 }
 
 proto::HvSide Book::SideOf(std::uint8_t player) const {
@@ -243,6 +244,7 @@ std::vector<std::string> Book::OnRound(const proto::RoundState& r, std::uint8_t 
         lines.push_back("One minute left in the round.");
     }
     round_ = r;
+    round_told_ = true;
     return lines;
 }
 

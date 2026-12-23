@@ -47,6 +47,9 @@ bool FreePlay();
 void GameBeaten(coop::host::Session& session);
 // Tests only (OOT_COOP_TEST=1 and OOT_COOP_TEST_HV_BEAT=1): true once, 15 seconds into an Open world match.
 bool TestBeat();
+// The mode is in force and a round runs; the server told this connection that none does. Any thread.
+bool RoundOn();
+bool NoRound();
 // The respawns or lives a player has left, or this game's own (CoopHvSide::Book::Left). Any thread.
 std::uint8_t RespawnsLeft(std::uint8_t player);
 std::uint8_t MyRespawnsLeft();
