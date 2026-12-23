@@ -578,6 +578,8 @@ private:
 
 // The owner's picks and hits (calc thread) for the object walk's samples, and the copy side's received picks and
 // hits for our Link (the walk's Apply). One mutex.
+// Every time here is our own steady clock (CoopEvery::NowUs), never the session's server clock (the object walk's
+// now_us): Steer stamps and reads with the steady one (fix-boss-aim-clock-mix-0153).
 class Board {
 public:
     struct Given {
@@ -604,9 +606,11 @@ public:
     std::optional<coop::protocol::BossAim> Out(std::uint64_t boss, std::uint64_t now_us, bool* fresh);
     void KeepOwned(std::span<const std::uint64_t> bosses);
     // Phase 2 (owner side, the object walk): a hit on our boss by a player (0 = our Link), and its stun now.
+    // The hitter keeps the boss for kHitterUs before another player's hit takes it over (the newest one waits): players
+    // who hit in turns do not trade the pick at every hit, in the samples and so in the copies' games too.
     void HitBy(std::uint64_t boss, std::uint8_t player, std::uint64_t now_us);
     void Stunned(std::uint64_t boss, bool stunned);
-    Mood MoodOf(std::uint64_t boss, std::uint64_t now_us) const;
+    Mood MoodOf(std::uint64_t boss, std::uint64_t now_us);  // (a waiting hitter whose turn it is takes over)
     // Copy side: the owner's component on the sample of our copy at `copy`. Hits for `self` not taken yet are kept for
     // TakeOurs; the pick is kept for AimedAt.
     // `owner`: the player whose sample carried it (its seqs are that game's own: another owner starts the count anew).
@@ -635,8 +639,13 @@ private:
     struct Marks {
         std::uint8_t hitter = 0;
         std::uint64_t hit_at = 0;  // 0: no hit
+        std::uint64_t since = 0;   // when `hitter` took over
+        std::uint8_t next = 0;     // another player who hit it since
+        std::uint64_t next_at = 0;  // 0: none waits
         bool stunned = false;
     };
+    static bool Counts(std::uint64_t hit_at, std::uint64_t now_us);  // a hit within kHitterUs
+    static void TakeOver(Marks& m, std::uint64_t now_us);
     std::map<std::uint64_t, Marks> marks_;
     std::vector<Given> ours_;
     // Hit seqs rise across every boss and never restart in this game (an Owned entry is dropped whenever its boss
