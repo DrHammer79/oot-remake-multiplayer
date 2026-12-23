@@ -50,6 +50,7 @@
 #include "coop_npc_anim.h"
 #include "coop_obstacle_end.h"
 #include "coop_guard.h"
+#include "coop_rogue_prop.h"
 #include "coop_copy_delay.h"
 #include "coop_show_delay.h"
 
@@ -520,6 +521,14 @@ bool BossReadDead(const std::vector<Seen>& walk, std::span<const std::string_vie
 // this scene deleted since (or none read). BossAliveKept says "alive" for a boss removed alive (no death); this says he
 // is not there, so his room has to make him again. A body the game only took off its list (no delete) is not gone.
 bool BossGone(const std::vector<Seen>& walk, std::span<const std::string_view> bodies, const BossLives& last);
+// design-final-intro-late-0153: whether a body of that name (exact) is on this walk, whatever its life: he stands here
+// now. Not BossAliveKept: Ganon's first half, deleted at 1 % life, reads alive there for the rest of the scene.
+bool BossOnWalk(const std::vector<Seen>& walk, std::span<const std::string_view> bodies);
+// fix-ganon-first-half-bodies-0153: whether the later half of a boss of two halves (Ganon's second) is the boss now:
+// it is on this walk; or neither half is and the later one was read this scene (its death, or away). False while the
+// first half stands (a second try after a wipe too) and while the later half was never read here.
+bool BossLaterIsBoss(const std::vector<Seen>& walk, std::span<const std::string_view> first,
+                     std::span<const std::string_view> later, const BossLives& last);
 
 // boss-copy-b: whether a boss is still in its pre-battle phase in one walk,
 // from its body actors' own animation (AS slot 0): Gohma's `Sleep` and
@@ -1235,6 +1244,7 @@ struct EnemyCopy {
     std::uint8_t remakes = 0;
     // Trial P2 (N4): a run's elite (its made id has Sync::kRogueEliteBit): our copy plays its kind's tell.
     bool elite = false;
+    bool prop = false;  // a Trial run's chest or pot (Sync::PropKind): the game's own actor, never made again
 };
 
 // The server repeats OBJECT_OWNER for every shared object about every 10 s.
@@ -1329,6 +1339,10 @@ public:
     // their own). None: nothing.
     static void CreditOurCounter(const std::string& enemy);
     std::function<void(const std::string& enemy)> credit_self = CreditOurCounter;
+    // fix-kill-credit-sent-once-0153: every KILL_CREDIT is owed until its player's game has it (coop_kill_owed.h): the
+    // KILL_OWED to send right after it (none: a player we have no name of). The unit tests set their own ledger's.
+    static std::optional<coop::protocol::KillOwed> OweKill(const coop::protocol::KillCredit& credit);
+    std::function<std::optional<coop::protocol::KillOwed>(const coop::protocol::KillCredit& credit)> owe_kill = OweKill;
     // A hold that waits for the owner's answer to our hit (kHitHoldUs, kHitNoWakeUs) is set for a LAN; over a
     // slower line the answer is later by the extra delay both ways (report 37: at 300 ms ping it came after the
     // hold, the copy played its old animation again and the hit was sent once more).
@@ -2078,6 +2092,37 @@ public:
     static bool IsRaised(const coop::protocol::ObjectId& id) {
         return id.kind == coop::protocol::ObjectKind::made && (id.value & kRaisedBit) != 0;
     }
+    // design-trial-six-merge-0153 section 3 (coop_rogue_prop.h): the chest or pot our game made for the run at `address`,
+    // bound now: a made id of ours at its first walk, its kind in the id (CoopRogueProp::KindBits). It is no run enemy
+    // (IsRogue: no cap, no kill).
+    void ShareProp(std::uint64_t address, std::string name, CoopRogueProp::Kind kind) {
+        share_made_[address] = {std::move(name), false, false, kind};
+    }
+    static CoopRogueProp::Kind PropKind(const coop::protocol::ObjectId& id) {
+        return id.kind == coop::protocol::ObjectKind::made ? CoopRogueProp::KindOfId(id.value)
+                                                           : CoopRogueProp::Kind::none;
+    }
+    // Whether the actor at `address` is a shared prop here: ours, or our copy of another player's. A chest is no shared
+    // actor by its name (a story chest is a flag), so the walk lists these by this.
+    bool IsPropAt(std::uint64_t address) const;
+    struct PropHere {
+        std::uint64_t address = 0;
+        coop::protocol::ObjectId id{};
+        std::uint8_t owner = 0;
+        std::string name;
+        coop::protocol::Vec3 at{};
+    };
+    std::vector<PropHere> PropsHere() const;
+    // A shared prop our game answered for left it, once each. by: the player whose hit reached it last (0: not known).
+    struct PropGone {
+        coop::protocol::ObjectId id{};
+        std::string name;
+        coop::protocol::Vec3 at{};
+        std::uint8_t by = 0;
+        bool broken = false;
+        std::uint64_t address = 0;
+    };
+    std::vector<PropGone> TakePropsGone() { return std::exchange(props_gone_, {}); }
     // Whether `id` is one of those (P1: the kill intake, the kill gate's rule).
     bool IsRogue(const coop::protocol::ObjectId& id) const { return rogue_ids_.contains(id); }
     // Field arena F1 (design-rogue-field-arena rule 4): the run as the walk reads it; while a run is on in a circle
@@ -2091,6 +2136,7 @@ public:
     struct RogueDeath {
         coop::protocol::ObjectId id{};
         std::string name;
+        coop::protocol::Vec3 at{};  // where it died (0 0 0: its actor was gone before the word came)
         bool Elite() const { return (id.value & kRogueEliteBit) != 0; }
     };
     std::vector<RogueDeath> TakeRogueDeaths() { return std::exchange(rogue_deaths_, {}); }
@@ -2165,6 +2211,11 @@ public:
     std::size_t PlayersNear(const coop::protocol::Vec3& at, std::uint64_t now_us) const;
     // jabu-lifts (#65): where the other players of our scene are, from their fresh samples.
     std::vector<coop::protocol::Vec3> OthersHere(std::uint64_t now_us) const;
+    // The same with each one's player number.
+    std::map<std::uint8_t, coop::protocol::Vec3> OtherPlacesHere(std::uint64_t now_us) const;
+    // coop_fight_count.h: where the living enemies we own whose fight is on stand: hit lately (kFightUs) or coming at
+    // our Link (the presence flags in_fight and targeting).
+    std::vector<coop::protocol::Vec3> OurFights(std::uint64_t now_us) const;
     // Native boss sync: each copy's latest owner's boss verbs, by the
     // copy's address (coop_boss_native.h puts them into the game).
     std::vector<std::pair<std::uint64_t, coop::protocol::BossBsa>> BossVerbsIn() const;
@@ -2417,6 +2468,7 @@ private:
         std::uint64_t cause_seen_at = 0;
         std::uint8_t hit_cause = 0;
         std::uint64_t record_seen_at = 0;
+        std::uint8_t prop_hit_by = 0;    // a shared prop of ours: the other player whose DAMAGE reached it last
         std::uint64_t ours_hit_at = 0;   // issue 133: our Link's or projectile's newest hit on it (Seen::hit_ours)
         std::uint64_t own_hit_at = 0;    // design-deku-scrubs-231-0144: our game's last new own hit (Seen::own_hit)
         std::uint64_t own_death_at = 0;  // issue 133: its own death animation last read here (LifelessKillHere)
@@ -2704,6 +2756,7 @@ private:
                      std::vector<coop::protocol::Message>& send, const char* why);
     // Row 342 P3: another player's DAMAGE took our enemy `o` to 0 (its death runs here, so only our kill record goes
     // up): KILL_CREDIT to `killer`, once per object, for an Enemy_ actor only.
+    void SendCredit(std::uint8_t player, const std::string& enemy, std::vector<coop::protocol::Message>& send) const;
     void CreditKill(Object& o, std::uint8_t killer, std::uint8_t self, std::vector<coop::protocol::Message>& send);
     // design-form-unlock-counts 2b: every Enemy_ object of the walk into the count gate's table (ours or a copy).
     void PublishKillGate(std::uint8_t self) const;
@@ -2936,6 +2989,7 @@ private:
         std::string name;
         bool elite = false;
         bool raised = false;
+        CoopRogueProp::Kind prop = CoopRogueProp::Kind::none;  // ShareProp
     };
     std::map<std::uint64_t, MadeHere> share_made_;         // ShareMade, ShareRaised: actor to its name, until its first walk
     std::set<coop::protocol::ObjectId> rogue_ids_;         // IsRogue
@@ -2944,6 +2998,7 @@ private:
     std::map<std::uint8_t, std::uint64_t> spawn_guard_noted_;
     std::uint8_t rogue_arena_ = 0;
     std::vector<RogueDeath> rogue_deaths_;                 // TakeRogueDeaths
+    std::vector<PropGone> props_gone_;                     // TakePropsGone
     std::set<coop::protocol::ObjectId> rogue_dead_;        // (each id's death once)
     std::uint64_t samples_sent_ = 0;                       // SamplesSent
     std::uint64_t samples_in_ = 0;                         // SamplesIn

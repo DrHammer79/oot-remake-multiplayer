@@ -37,6 +37,10 @@ inline constexpr std::string_view kSkinKey = "skin";
 // One byte 1 while the player's own PlayerStatus.IsDefenseUP (the Great Fairy's double defence) is true, cleared
 // otherwise (design-race-hearts-dd): the others show the rim on that player's party hearts, also in race mode.
 inline constexpr std::string_view kDefenceKey = "defence";
+// (Navi) One byte, the player's own New Game+ level (coop_ngplus.h; 1 to 9), cleared when it is off. The server reads
+// the host's (Session::ngplus_now). The 7th of "coop"'s 8 keys (kMaxModDataKeysPerMod; with rogue, trial_me,
+// trial_seats and trial_run): one more fits.
+inline constexpr std::string_view kNgPlusKey = "ngplus";
 
 using Bytes = std::vector<std::uint8_t>;
 
@@ -79,6 +83,14 @@ public:
     void Welcomed(std::uint8_t number);
     // Out of the session: the others' values are forgotten (a Change each); ours stay for the next session.
     void Left();
+    // fix-mod-data-stale-frame-left-0152: a frame whose report says not connected, while number() says we are in. The
+    // report is read at the frame's start and the welcome comes on the network thread, so the first such frame of a
+    // connection may be older than its WELCOME: it clears nothing (stale). A second one in a row on the same connection
+    // read its report after the first: the session did stop without a disconnect event, and this is Left (dropped).
+    enum class NotConnected { nothing, stale, dropped };
+    NotConnected FrameNotConnected();
+    // A frame whose report says connected.
+    void FrameConnected() { not_connected_on_.reset(); }
     // fix-trial-host-cancel-wait-0145: that player cleared this key itself (its MOD_DATA with an empty value for a key
     // we had) and has set no value since, and it is still in the session: PlayerLeft, Welcomed and Left forget it.
     // So a key with no value reads apart: cleared by its player (true) or a player gone, a new connection of ours or a
@@ -115,6 +127,7 @@ private:
     std::uint8_t number_ = 0;
     std::optional<std::uint64_t> last_send_ms_;
     std::uint64_t connection_ = 0;
+    std::optional<std::uint64_t> not_connected_on_;  // the connection() the last frame called not connected
     std::uint64_t dropped_ = 0;
 };
 
@@ -122,7 +135,8 @@ private:
 
 // Network thread, from the session's on_event (the network lock is held).
 void OnEvent(const coop::net::Event& event, coop::net::Client& client);
-// Present thread, once per frame: sends what is due. `session` null when not connected.
+// Present thread, once per frame: sends what is due. `session` null when the frame's report says not connected (it may
+// be older than a WELCOME that came during the frame: Store::FrameNotConnected).
 void Frame(coop::host::Session* session, std::uint64_t now_ms);
 
 SetResult Set(std::string_view mod_id, std::string_view key, std::span<const std::uint8_t> value);

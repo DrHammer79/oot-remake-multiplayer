@@ -1229,6 +1229,22 @@ std::vector<std::string> MenuHelps() {
             }
         }
     }
+    // (design-join-in-game-save-first-0153: Join a game with the player's own file loaded, its save waited for, refused)
+    for (const char* help : {CoopPauseMenu::kJoinSavesHelp, CoopPauseMenu::kPasteSavesHelp, CoopPauseMenu::kRejoinSavesHelp,
+                             CoopPauseMenu::kLeaveToTitleHelp, CoopPauseMenu::kLeaveHostNowToTitleHelp,
+                             CoopPauseMenu::kTitleRowHelp, CoopPauseTab::kLeftToTitle}) {
+        out.emplace_back(help);
+    }
+    for (const bool saving : {true, false}) {
+        CoopPauseMenu::Session s;
+        s.save_first = true, s.saving = saving, s.unsaved = !saving;
+        CoopPauseMenu::Menu m;
+        m.Show({});
+        m.SetSession(s);
+        m.Open(Page::kJoin);
+        m.Select(0);
+        out.push_back(m.view().help);   // (Cancel join, Join without saving)
+    }
     for (const auto& c : CoopPauseMenu::Commands()) out.emplace_back(c.help);
     // (Open the chat's help names the chat key: every key it can be, fix-menu-help-fit-0141)
     for (const std::string& key : CoopTitleMenu::ChatKeys()) {
@@ -1258,6 +1274,18 @@ TEST_CASE("coop i18n (help pages): the caption's lines end by the letters' width
     // The run's help: its first line of 40 letters was cut at the screen's left edge.
     CheckHelpPages("When you host with a room name, the room shows on your relay's public list (Browse games), so "
                    "players can pick it. Never your join password. Off: only players who know the name find it.");
+}
+
+TEST_CASE("coop i18n (help pages): the note of co-op ended in the friend's save: nothing cut, its first page says so") {
+    const std::string line = CoopPauseTab::kStillInCoopSave;
+    const std::string left = "Co-op stopped. You play on alone. " + line;   // (Leave's note, coop_pause.cpp)
+    CoopPauseTab::HelpPager pager;
+    std::string first = pager.Shown(left, 0);
+    std::replace(first.begin(), first.end(), '\n', ' ');
+    CHECK(first == "Co-op stopped. You play on alone. You are still in your friend's save.");
+    CHECK(CheckHelpPages(left) == 2);
+    CheckHelpPages(CoopPauseTab::kHostEndedSays + (" " + line));
+    CheckHelpPages(CoopPauseTab::kGaveUpSays + (" " + line));
 }
 
 TEST_CASE("coop i18n (help pages): a help longer than the caption turns its pages, round again, a new one at page 1") {

@@ -69,7 +69,7 @@ struct Deps {
     std::function<bool(int slot, std::uint32_t serial, int npad)> take;
     // Whether the Player's wraps 16, 17 and 19 are in this game build.
     std::function<bool()> wraps;
-    // The Director's slots (CoopPuppet::TheDirector().Slots()), the calc thread.
+    // The Director's slots (CoopPuppet::TheDirector().SlotsSeen()): asked on the present thread (Game::See).
     std::function<std::vector<CoopPuppet::Director::SlotView>()> slots;
     // main's guest address (CoopRuntime::MainBase), for the controller manager.
     std::function<std::uint64_t()> main_base;

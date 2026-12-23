@@ -530,7 +530,11 @@ TomlManifest ReadTomlManifest(std::string_view text) {
         const std::size_t eq = line.find('=');
         if (eq == std::string_view::npos) continue;
         const std::string_view key = TrimToml(line.substr(0, eq));
-        std::string* to = key == "id" ? &m.id : key == "name" ? &m.name : key == "version" ? &m.version : nullptr;
+        std::string* to = key == "id"        ? &m.id
+                          : key == "name"    ? &m.name
+                          : key == "version" ? &m.version
+                          : key == "order"   ? &m.order
+                                             : nullptr;
         if (to == nullptr || !to->empty()) continue;   // (the first one stands)
         if (auto s = TomlString(TrimToml(line.substr(eq + 1)))) *to = std::move(*s);
     }
@@ -683,7 +687,10 @@ void Found(const fs::path& dir, const std::string& name, bool off, std::vector<M
     if (fs::is_regular_file(dir / kTomlManifestFile, ec)) {
         if (const auto text = ReadFile(dir / kTomlManifestFile, kMaxManifestBytes)) {
             const TomlManifest toml = ReadTomlManifest(*text);
-            if (TomlIdOk(toml.id)) mod.toml_id = toml.id;
+            if (TomlIdOk(toml.id)) {
+                mod.toml_id = toml.id;
+                mod.loads_last = toml.order == "last";
+            }
             if (!mod.has_manifest && !toml.version.empty() && toml.version.size() <= 32) {
                 mod.manifest.version = toml.version;
             }
@@ -725,6 +732,9 @@ void Find(const fs::path& dir, const std::string& name, int depth, bool off, std
         const std::string leaf = ToUtf8(it->path().filename());
         if (leaf.empty() || leaf.front() == '.') {
             continue;
+        }
+        if (hos_coop_mods_kit_folder(leaf.c_str())) {
+            continue;   // (the kit's make and keep folders, _coop-puppet.new: no mod, and its ids are not another mod's)
         }
         Find(it->path(), name.empty() ? leaf : name + "/" + leaf, depth + 1,
              off || leaf.front() == '-' || leaf.front() == '_', out);

@@ -15,11 +15,13 @@
 #include "coop_bomb_share.h"
 #include "coop_boss.h"
 #include "coop_dungeon.h"
+#include "coop_enemy_base.h"  // design-enhanced-enemies-shared 5: a custom enemy by its base
 #include "coop_enemy_forms_unlock.h"
 #include "coop_enemy_shots.h"
 #include "coop_gold_mode.h"
 #include "coop_guard.h"
 #include "coop_kill_gate.h"
+#include "coop_kill_owed.h"  // fix-kill-credit-sent-once-0153
 #include "coop_pickups.h"
 #include "coop_rogue_arena.h"
 #include "coop_rogue_items_owner.h"  // design-rogue-item-upgrades-0144 P2: COND by the enemy's owner
@@ -27,6 +29,7 @@
 #include "coop_world.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>  // std::getenv (BossPlaysByFrame)
@@ -278,6 +281,22 @@ bool BossReadDead(const std::vector<Seen>& walk, std::span<const std::string_vie
         }
     }
     return false;
+}
+
+bool BossOnWalk(const std::vector<Seen>& walk, std::span<const std::string_view> bodies) {
+    return std::any_of(walk.begin(), walk.end(), [&](const Seen& s) {
+        return std::find(bodies.begin(), bodies.end(), s.name) != bodies.end();
+    });
+}
+
+bool BossLaterIsBoss(const std::vector<Seen>& walk, std::span<const std::string_view> first,
+                     std::span<const std::string_view> later, const BossLives& last) {
+    if (BossOnWalk(walk, later)) return true;
+    if (BossOnWalk(walk, first)) return false;
+    return std::any_of(later.begin(), later.end(), [&](std::string_view body) {
+        const auto it = last.find(body);
+        return it != last.end() && !it->second.empty();
+    });
 }
 
 bool BossGone(const std::vector<Seen>& walk, std::span<const std::string_view> bodies, const BossLives& last) {
@@ -879,7 +898,7 @@ std::optional<bool> AttackWithRally(const Seen& s, const std::vector<std::string
         return s.attacking;
     }
     for (const std::string_view m : rally_makers) {
-        if (s.name.starts_with(m)) {
+        if (CoopEnemyBase::Of(s.name).starts_with(m)) {
             return true;
         }
     }
@@ -895,6 +914,7 @@ std::string_view PackFamily(std::string_view name) {
     if (name.find("_Dictionary") != std::string_view::npos || name.find("_Haribote") != std::string_view::npos) {
         return {};
     }
+    name = CoopEnemyBase::Of(name);
     if (name.starts_with("Enemy_Lizalfos") || name.starts_with("Enemy_Dinolfos")) return "lizalfos";
     // lizalfos-sync-0131 (Arc, Dodongo's Cavern): the mid-boss pair runs the same pair AI (its actor pack loads
     // Enemy_Lizalfos.brain.root and Lizalfos.action.CoopSwitch: reports/enemy-forms-342-ai.txt:1298-1310, 2512): one
@@ -996,7 +1016,7 @@ std::optional<Sync::ThronePartner> Sync::ThronePartnerDead(std::uint64_t address
 bool KeepsTarget(std::string_view name) {
     // Enemy survey: Anubis mirrors its target's moves; passed between players every attack, nobody can line it up.
     // No attack read is sent, so the server never turns it: it stays with whoever moves it (the near rule).
-    return name.starts_with("Enemy_Anubis");
+    return CoopEnemyBase::Of(name).starts_with("Enemy_Anubis");
 }
 
 bool RidesThePaintings(std::string_view name, std::string_view animation) {
@@ -1006,6 +1026,11 @@ bool RidesThePaintings(std::string_view name, std::string_view animation) {
 
 bool IsBossOrPart(std::string_view name) {
     if (name.find("_Dictionary") != std::string_view::npos) return false;
+    if (const std::string_view base = CoopEnemyBase::Of(name); base != name) {
+        // A custom copy of a boss is a boss as its base is. One of a boss's PART (a hand, an egg) is placed on its own,
+        // with no boss to follow: a plain enemy, as PartOf (by the actor's own name) has it.
+        return IsBossOrPart(base) && !IsBossPart(base);
+    }
     if (name.starts_with("Enemy_DungeonBoss_") || name.starts_with("Enemy_MiddleBoss_")) {
         return true;
     }
@@ -1017,6 +1042,7 @@ bool IsBossOrPart(std::string_view name) {
 }
 
 bool TurnsAsEnemy(std::string_view name) {
+    name = CoopEnemyBase::Of(name);
     // Every variant the game has (romfs Pack/Actor, 2026-11-24; not the _Dictionary display models, the _Haribote
     // decoys or the club's shock wave). There is no plain "Enemy_IronKnuckle": each one is Black, White or Silver.
     static constexpr std::string_view kKinds[] = {
@@ -1063,7 +1089,7 @@ std::optional<std::size_t> RootInWalk(const GroupPart& part, const proto::Vec3& 
         std::optional<std::size_t> best;
         float best_d2 = 0.0f;
         for (std::size_t i = 0; i < names.size(); ++i) {
-            if (names[i] != root) continue;
+            if (CoopEnemyBase::Of(names[i]) != root) continue;
             float d2 = 0.0f;
             for (std::size_t k = 0; k < 3; ++k) {
                 const float d = places[i][k] - at[k];
@@ -1097,6 +1123,7 @@ std::optional<std::size_t> OrdersRoot(std::string_view part, const proto::Vec3& 
 }
 
 std::optional<std::uint8_t> OrdersPartIndex(std::string_view root, std::string_view part) {
+    root = CoopEnemyBase::Of(root);
     std::vector<std::string_view> names;
     for (const PartRule& rule : PartRules()) {
         if (std::find(rule.part.roots.begin(), rule.part.roots.end(), root) == rule.part.roots.end()) continue;
@@ -1136,6 +1163,8 @@ std::vector<proto::ObjectGroupEntry> GroupsOf(
                 // A mid-boss pair (MiddleBossPair) is one fight in one arena: every one of its family in the walk,
                 // at any distance (its waiting half stands at its safe place, away from the fight).
                 const bool boss_pair = MiddleBossPair(family);
+                // (custom ones are placed anywhere, not in one arena: a pair within the pack's reach)
+                const bool any_reach = boss_pair && !CoopEnemyBase::Known(m.name);
                 const GroupInput* root = nullptr;
                 if (const auto was = linked.find(m.id); was != linked.end()) {
                     for (const GroupInput& r : walk) {
@@ -1143,7 +1172,7 @@ std::vector<proto::ObjectGroupEntry> GroupsOf(
                         const float keep = kPackReach * kGroupKeep;
                         const float d2 = dist2(r, m);
                         if (PackFamily(r.name) == family && !(m.id < r.id) && std::isfinite(d2) &&
-                            (boss_pair || d2 <= keep * keep)) {
+                            (any_reach || d2 <= keep * keep)) {
                             root = &r;
                         }
                         break;
@@ -1154,7 +1183,7 @@ std::vector<proto::ObjectGroupEntry> GroupsOf(
                     for (const GroupInput& r : walk) {
                         if (!(r.id < root->id) || PackFamily(r.name) != family) continue;
                         const float d2 = dist2(r, m);
-                        if (std::isfinite(d2) && (boss_pair || d2 <= kPackReach * kPackReach)) root = &r;
+                        if (std::isfinite(d2) && (any_reach || d2 <= kPackReach * kPackReach)) root = &r;
                     }
                 }
                 if (boss_pair) {
@@ -1198,7 +1227,7 @@ std::vector<proto::ObjectGroupEntry> GroupsOf(
         for (std::size_t n = 0; root == nullptr && n < part->roots.size(); ++n) {
             float best = 0.0f;
             for (const GroupInput& r : walk) {
-                if (r.name != part->roots[n] || r.id == m.id) continue;
+                if (CoopEnemyBase::Of(r.name) != part->roots[n] || r.id == m.id) continue;
                 const float d2 = dist2(r, m);
                 if (!std::isfinite(d2)) continue;
                 if (part->reach > 0.0f && d2 > part->reach * part->reach) continue;
@@ -1346,7 +1375,8 @@ bool IsLateEncounter(std::string_view name) {
 bool IsRunTimeSpawn(std::string_view name) {
     if (!name.starts_with("Enemy_") || name.find("_Dictionary") != std::string_view::npos) return false;
     // The boss sync's own: bosses, mini-bosses, their parts and battle managers.
-    if (name.starts_with("Enemy_DungeonBoss_") || name.starts_with("Enemy_MiddleBoss_") || IsBossOrPart(name) ||
+    if (name.starts_with("Enemy_DungeonBoss_") || name.starts_with("Enemy_MiddleBoss_") ||
+        (IsBossOrPart(name) && !CoopEnemyBase::Known(name)) ||  // (a custom one made at run time: a spawn, by its name)
         IsBattleManager(name) || InBossRoomTable(name)) {
         return false;
     }
@@ -1847,6 +1877,7 @@ void Sync::Reset() {
     objects_.clear();
     throne_dead_.clear();  // design-boss-softlocks-0144 P3
     share_made_.clear();  // Trial of Courage P0: (actors of the scene before)
+    props_gone_.clear();
     rogue_ids_.clear();
     rogue_deaths_.clear();
     rogue_dead_.clear();
@@ -2054,10 +2085,33 @@ std::size_t Sync::PlayersNear(const proto::Vec3& at, std::uint64_t now_us) const
 }
 
 std::vector<proto::Vec3> Sync::OthersHere(std::uint64_t now_us) const {
+    std::vector<proto::Vec3> out;
+    for (const auto& [player, at] : OtherPlacesHere(now_us)) {
+        out.push_back(at);
+    }
+    return out;
+}
+
+std::vector<proto::Vec3> Sync::OurFights(std::uint64_t now_us) const {
+    std::vector<proto::Vec3> out;
+    for (const auto& [address, o] : objects_) {
+        if (o.dead_said || !o.name.starts_with("Enemy_") || (o.life && *o.life <= 0) ||
+            (o.fight_until <= now_us && o.chase_until <= now_us)) {
+            continue;
+        }
+        const auto owner = owners_.find(o.id);
+        if (owner != owners_.end() && owner->second.player != 0 && owner->second.player == self_) {
+            out.push_back(o.position);
+        }
+    }
+    return out;
+}
+
+std::map<std::uint8_t, proto::Vec3> Sync::OtherPlacesHere(std::uint64_t now_us) const {
     const auto fresh = [now_us](std::uint64_t t) {
         return t <= now_us ? now_us - t < kSceneStaleUs : t - now_us < kSceneStaleUs;
     };
-    std::vector<proto::Vec3> out;
+    std::map<std::uint8_t, proto::Vec3> out;
     std::lock_guard lock(inbox_mutex_);
     for (const auto& [player, seen] : scenes_) {
         if (player == self_ || player == 0 || !fresh(seen.second) || seen.first != scene_) {
@@ -2065,7 +2119,7 @@ std::vector<proto::Vec3> Sync::OthersHere(std::uint64_t now_us) const {
         }
         const auto place = places_.find(player);
         if (place != places_.end() && fresh(place->second.second)) {
-            out.push_back(place->second.first);
+            out.emplace(player, place->second.first);
         }
     }
     return out;
@@ -2117,7 +2171,36 @@ std::vector<EnemyCopy> Sync::Creates() const {
         }
         // Trial P2 (N4): a made id with the elite bit is a run's elite (no other id has a counter that high).
         const bool elite = d.id.kind == proto::ObjectKind::made && (d.id.value & kRogueEliteBit) != 0;
-        out.push_back({key, d.name, d.position, d.removed, d.dead ? std::uint8_t{0} : kRemakes, elite});
+        // A Trial run's chest or pot: one that went (a pot thrown here) is broken, whatever its owner still says.
+        const bool prop = PropKind(d.id) != CoopRogueProp::Kind::none;
+        out.push_back({key, d.name, d.position, d.removed, d.dead || prop ? std::uint8_t{0} : kRemakes, elite, prop});
+    }
+    return out;
+}
+
+bool Sync::IsPropAt(std::uint64_t address) const {
+    if (const auto o = objects_.find(address); o != objects_.end()) {
+        return PropKind(o->second.id) != CoopRogueProp::Kind::none;
+    }
+    if (const auto m = share_made_.find(address); m != share_made_.end()) {
+        return m->second.prop != CoopRogueProp::Kind::none;
+    }
+    const auto b = bound_.find(address);
+    if (b == bound_.end()) {
+        return false;
+    }
+    const auto d = decided_.find(b->second);
+    return d != decided_.end() && PropKind(d->second.id) != CoopRogueProp::Kind::none;
+}
+
+std::vector<Sync::PropHere> Sync::PropsHere() const {
+    std::vector<PropHere> out;
+    for (const auto& [address, o] : objects_) {
+        if (address == 0 || PropKind(o.id) == CoopRogueProp::Kind::none) {
+            continue;
+        }
+        const auto owner = owners_.find(o.id);
+        out.push_back({address, o.id, owner != owners_.end() ? owner->second.player : std::uint8_t{0}, o.name, o.position});
     }
     return out;
 }
@@ -2304,7 +2387,7 @@ const Sync::Object* Sync::HeldByItsBoss(const Object& o) const {
     }
     const GroupPart* part = PartOf(o.name);
     for (const auto& [address, other] : objects_) {
-        if (std::find(part->roots.begin(), part->roots.end(), other.name) == part->roots.end()) {
+        if (std::find(part->roots.begin(), part->roots.end(), CoopEnemyBase::Of(other.name)) == part->roots.end()) {
             continue;
         }
         // Its boss, here and alive: not dead by its life, and no death said or begun for it.
@@ -2336,7 +2419,7 @@ std::vector<std::uint64_t> Sync::BossesWithPartsDying() const {
         }
         const GroupPart* part = PartOf(o.name);
         for (const auto& [boss_address, boss] : objects_) {
-            if (std::find(part->roots.begin(), part->roots.end(), boss.name) != part->roots.end() &&
+            if (std::find(part->roots.begin(), part->roots.end(), CoopEnemyBase::Of(boss.name)) != part->roots.end() &&
                 std::find(out.begin(), out.end(), boss_address) == out.end()) {
                 out.push_back(boss_address);
             }
@@ -2534,7 +2617,7 @@ std::vector<CoopBossWatch::Read> Sync::BossWatchReads(std::uint64_t now_us) cons
         for (const auto& [pa, p] : objects_) {
             const GroupPart* pp = PartOf(p.name);
             if (pa == address || pp == nullptr || IsBoss(p.name) ||
-                std::find(pp->roots.begin(), pp->roots.end(), std::string_view(o.name)) == pp->roots.end()) {
+                std::find(pp->roots.begin(), pp->roots.end(), CoopEnemyBase::Of(o.name)) == pp->roots.end()) {
                 continue;
             }
             ++parts;
@@ -3617,7 +3700,8 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
         }
         // Two reasons not to share it: row 212 (the fortress's carpenters are each game's own), and
         // fix-brain-root-null-c9a58-0152 (another enemy than its owner's here: our own game's).
-        if (!IsShared(s.name) || IsOwnInScene(s.name, scene_) || OtherKindHere(s)) {
+        // (a Trial run's chest is shared though no chest is by its name: IsPropAt)
+        if ((!IsShared(s.name) && !IsPropAt(s.address)) || IsOwnInScene(s.name, scene_) || OtherKindHere(s)) {
             // fix-area-ability-unshared-enemy-0152: no other game has it, so our item hit's cond rows are rolled here.
             if (s.own_hit && (s.hit_cause != 0 || !s.hit_of.empty())) {
                 CoopRogueItemsOwner::Note(self, s.hit_cause, s.address, true, s.hit_of);
@@ -4113,6 +4197,37 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
         // others delete their copies.
         const Object& o = it->second;
         const auto owner = owners_.find(o.id);
+        if (PropKind(o.id) != CoopRogueProp::Kind::none && owner != owners_.end() && owner->second.player == self) {
+            // design-trial-six-merge-0153: a prop we answer for left: who broke it goes to its feature. A thrown or
+            // smashed pot can go with its life never read at 0, so one gone by our Link was broken by us (as Flush).
+            PropGone g{o.id, o.name, o.position, o.prop_hit_by, o.prop_hit_by != 0 || (o.life && *o.life <= 0),
+                       o.address};
+            const bool by_us = g.by == 0 && (o.ours_hit_at != 0 ||
+                                             (o.breakable && player_ && Distance(o.position, *player_) <= kBreakNearM));
+            if (by_us) {
+                g.by = self;
+                g.broken = g.broken || o.breakable;
+            }
+            props_gone_.push_back(std::move(g));
+            if (o.id.maker != self) {
+                // Handed to us by a maker who left: gone for everyone, and our copy is not made again.
+                proto::ObjectRemove r;
+                r.id = o.id;
+                r.epoch = owner->second.epoch;
+                r.reason = o.life && *o.life <= 0 ? proto::RemoveReason::dead : proto::RemoveReason::gone;
+                r.position = o.position;
+                send.emplace_back(r);
+                for (auto& [key, d] : decided_) {
+                    if (d.id == o.id) {
+                        d.removed = true;
+                        d.dead = true;
+                    }
+                }
+                owners_.erase(owner);
+                it = objects_.erase(it);
+                continue;
+            }
+        }
         // churn-b: alive, no delete request, a placed id with an owner: away, not gone.
         if (delete_events_ && !deleted && o.id.kind == proto::ObjectKind::placed && owner != owners_.end() &&
             owner->second.player != 0 && o.dead_at == 0 && !o.dead_said && !(o.life && *o.life <= 0 && ZeroIsDeath(o)) &&
@@ -4154,7 +4269,7 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
             r.position = o.position;
             send.emplace_back(r);
             if (r.reason == proto::RemoveReason::dead && rogue_ids_.contains(o.id) && rogue_dead_.insert(o.id).second) {
-                rogue_deaths_.push_back({o.id, o.name});   // (Trial of Courage P1: a kill of the run)
+                rogue_deaths_.push_back({o.id, o.name, o.position});   // (Trial of Courage P1: a kill of the run)
             }
             if (rogue_ids_.contains(o.id)) {
                 rogue_ended_.insert(o.id);  // (field arena F2: RogueCounts)
@@ -4416,12 +4531,15 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
             // at once (not the run-time spawn rule's late wait or SpawnTwin: it is no spawn of the game's).
             // design-hv-open-options-0152 M2 (ShareRaised): or the one our Malice raised.
             const bool raised = made->second.raised;
-            const std::uint64_t bits = (made->second.elite ? kRogueEliteBit : 0) | (raised ? kRaisedBit : 0);
+            const CoopRogueProp::Kind prop = made->second.prop;  // design-trial-six-merge-0153 (ShareProp)
+            const bool is_prop = prop != CoopRogueProp::Kind::none;
+            const std::uint64_t bits = (made->second.elite ? kRogueEliteBit : 0) | (raised ? kRaisedBit : 0) |
+                                       CoopRogueProp::KindBits(prop);
             share_made_.erase(made);
             o.id = {proto::ObjectKind::made, self, ++made_counter_ | bits};
             o.spawned_us = now_us;
             owners_[o.id] = {self, 0};
-            if (!raised) {
+            if (!raised && !is_prop) {
                 rogue_ids_.insert(o.id);
             }
             proto::ObjectSpawn spawn;
@@ -4429,7 +4547,9 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
             spawn.actor = o.name;
             spawn.state = StateOf(o, now_us);
             send.emplace_back(std::move(spawn));
-            notes_.emplace_back((raised ? "hv raise: shared " : "rogue: made here: shared ") + s->name);
+            notes_.emplace_back((raised    ? "hv raise: shared "
+                                 : is_prop ? "rogue: prop: shared "
+                                           : "rogue: made here: shared ") + s->name);
         } else if (s->hash != 0 && s->hash != kNoHash) {
             o.id = {proto::ObjectKind::placed, 0, s->hash};
             o.late = (IsAnnounced(s->name) && now_us - scene_since_ >= kLateUs) || IsLateEncounter(s->name);
@@ -5890,10 +6010,15 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
                 made && rogue_run_on_ && coop::protocol::spawn_guard::IsTrialBoss(spawn->actor);
             // design-hv-open-options-0152 M2: a Villain's Malice raise, any kind a Villain may take.
             const bool raised = IsRaised(spawn->id) && proto::hv_kind(spawn->actor);
+            // design-trial-six-merge-0153: a chest or a pot of the run's owner (spawn_guard kTrialProps, its kind in its
+            // id), made here only while a run is on.
+            const bool prop = made && rogue_run_on_ && PropKind(spawn->id) != CoopRogueProp::Kind::none &&
+                              PropKind(spawn->id) == CoopRogueProp::KindOfActor(spawn->actor) &&
+                              coop::protocol::spawn_guard::IsTrialProp(spawn->actor);
             if (made && (spawn->id.maker == self || spawn->id.maker == 0 ||
                          !(by_slot || raised || IsRolled(spawn->actor) || IsHatchling(spawn->actor) ||
                            IsSplitPart(spawn->actor) || !MinionMaker(spawn->actor).empty() ||
-                           IsRunTimeSpawn(spawn->actor) || trial_boss))) {
+                           IsRunTimeSpawn(spawn->actor) || trial_boss || prop))) {
                 continue;
             }
             if (made) {
@@ -5906,12 +6031,14 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
                 std::size_t live = 0;
                 for (const auto& [key, d] : decided_) {
                     if (!d.removed && d.id.kind == proto::ObjectKind::made && d.id.maker == spawn->id.maker &&
-                        (kind != guard::Kind::trial_boss || guard::IsTrialBoss(d.name))) {
-                        ++live;  // (a Trial boss: counted among its maker's Trial bosses only)
+                        (kind != guard::Kind::trial_boss || guard::IsTrialBoss(d.name)) &&
+                        guard::IsTrialProp(d.name) == (kind == guard::Kind::trial_prop)) {
+                        ++live;  // (a Trial boss, a Trial prop: counted among its maker's own kind only)
                     }
                 }
                 constexpr std::size_t kSlack = 8;  // a remove that comes after the next spawn
-                const bool allowed = kind == guard::Kind::enemy || (kind == guard::Kind::trial_boss && trial_boss);
+                const bool allowed = kind == guard::Kind::enemy || (kind == guard::Kind::trial_boss && trial_boss) ||
+                                     (kind == guard::Kind::trial_prop && prop);
                 const bool refuse = !allowed || live >= guard::LimitsFor(kind, rogue_run_on_).live + kSlack;
                 if (refuse) {
                     std::uint64_t& noted = spawn_guard_noted_[spawn->id.maker];
@@ -6133,7 +6260,8 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
                 if (dead != nullptr) {
                     dead->rogue_death_said = true;  // (fix-trial-p2-kills-count-0144: died, not lost)
                 }
-                rogue_deaths_.push_back({remove->id, dead != nullptr ? dead->name : std::string()});
+                rogue_deaths_.push_back({remove->id, dead != nullptr ? dead->name : std::string(),
+                                         dead != nullptr ? dead->position : remove->position});
             }
             for (auto& [key, d] : decided_) {
                 if (d.id == remove->id) {
@@ -6826,6 +6954,9 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
             // design-rogue-item-upgrades-0144 P2: another player's item hit with a cond row of theirs on it (its
             // cause, filled only then): our owner path rolls their cond rows on our real enemy.
             CoopRogueItemsOwner::Note(damage->player_number, damage->cause, o->address, false);
+            if (PropKind(o->id) != CoopRogueProp::Kind::none) {
+                o->prop_hit_by = damage->player_number;  // (who broke it: PropGone)
+            }
             std::int32_t amount = damage->amount;
             if (o->blast_credit > 0 && now_us < o->blast_until) {
                 // A copy bomb here took this hit already.
@@ -7404,7 +7535,25 @@ void Sync::CreditKill(Object& o, std::uint8_t killer, std::uint8_t self, std::ve
     // design-form-unlock-counts 2b step 1 (review n2): marked in the same call, before our enemy's death procedure
     // can run, so the count gate refuses our own game's count of it (rule 4); the killer's game adds it.
     CoopKillGate::TheTable().MarkCredited(o.address);
-    send.push_back(proto::KillCredit{proto::kPlayerSelf, killer, o.name});
+    SendCredit(killer, o.name, send);
+}
+
+std::optional<proto::KillOwed> Sync::OweKill(const proto::KillCredit& credit) {
+    const auto now_ms = static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
+                                                       std::chrono::steady_clock::now().time_since_epoch())
+                                                       .count());
+    auto& kills = CoopKillOwed::TheKills();
+    std::lock_guard lock(kills.mutex);
+    return kills.ledger.Note(credit, CoopEnemyFormsUnlock::SharedKill(credit.enemy), now_ms);
+}
+
+void Sync::SendCredit(std::uint8_t player, const std::string& enemy, std::vector<proto::Message>& send) const {
+    const proto::KillCredit credit{proto::kPlayerSelf, player, enemy};
+    send.push_back(credit);
+    // After it, never before: that game counts the credit, then takes its number (coop_kill_owed.h Taken).
+    if (const auto owed = owe_kill ? owe_kill(credit) : std::nullopt) {
+        send.push_back(*owed);
+    }
 }
 
 void Sync::CreditOurCounter(const std::string& enemy) {
@@ -7439,7 +7588,7 @@ void Sync::ShareKill(Object& o, std::uint8_t self, std::uint64_t now_us, std::ve
     }
     for (const std::uint8_t p : PlayersInOurScene(self, now_us)) {
         if (p <= proto::kMaxPlayers && o.kill_credited.insert(p).second) {
-            send.push_back(proto::KillCredit{proto::kPlayerSelf, p, o.name});
+            SendCredit(p, o.name, send);
         }
     }
     if (theirs && credit_self) {
@@ -7455,7 +7604,7 @@ void Sync::NoteRogueDeath(Object& o) {
     }
     o.rogue_death_said = true;
     if (rogue_dead_.insert(o.id).second) {
-        rogue_deaths_.push_back({o.id, o.name});
+        rogue_deaths_.push_back({o.id, o.name, o.position});
         notes_.emplace_back("rogue: a run enemy's death said here (" + std::to_string(o.id.maker) + "." +
                             std::to_string(o.id.value) + "): a kill of the run: " + o.name);
     }
@@ -7545,6 +7694,10 @@ void Sync::Poses(std::uint64_t now_us, std::vector<PoseWrite>& out, bool draws) 
         if (owner == owners_.end() || owner->second.player == 0 || owner->second.player == self_) {
             blend.Reset();
             continue;
+        }
+        if (PropKind(o.id) == CoopRogueProp::Kind::chest) {
+            blend.Reset();
+            continue;  // it stands where it was made; its lid is its own game's to play (Plays)
         }
         if (ActsInOurEvent(o)) {
             blend.Reset();
@@ -7815,6 +7968,11 @@ void Sync::Plays(std::uint64_t now_us, std::vector<PlayWish>& out) const {
         }
         const auto owner = owners_.find(o.id);
         if (owner == owners_.end() || owner->second.player == 0 || owner->second.player == self_) {
+            continue;
+        }
+        // A Trial run's chest is opened in the game of the Link who opens it: its owner's closed pose played on a copy
+        // would shut the lid over that Link's opening. What the others see of it is its feature's to play.
+        if (PropKind(o.id) == CoopRogueProp::Kind::chest) {
             continue;
         }
         // Our event waits for the animation it gave it: the owner's frame set on it at each sample put Ganon's Crystal

@@ -1164,23 +1164,35 @@ squadala_remove_mod() {
 # seed file here is kept and marked (row 474). Runs before the build, while the game is closed.
 # squadala_rando_step KIT HOME PROGRAM PROFILE CACHE
 squadala_rando_step() {
-    local kit=$1 sq=$2 program=$3 profile=$4 cache=$5 rel had d name control why
+    local kit=$1 sq=$2 program=$3 profile=$4 cache=$5 rel had d name control why enemies='' for_what
     [[ -f $kit/data/longshot/OOTRR.txt ]] || return 0
     kit_ootrr_install "$kit/data/longshot/OOTRR.txt" "$sq" "$sq/downloads" "${OOT_COOP_OFFLINE-}" "${OOT_COOP_FETCH_LOCAL-}" || return 0
     rel=$KIT_OOTRR_REL had=${KIT_OOTRR_HAD%% *}
-    [[ -n $had && $had != "$rel" ]] || return 0
+    [[ -n $had ]] || return 0
+    for_what="OOTRR $rel"
+    if [[ $had == "$rel" ]]; then
+        # (the same OOTRR with other extra enemy files, tools/ootrr/extra-behaviors: the seeds are built with them again)
+        [[ -n $KIT_OOTRR_EXTRA ]] || return 0
+        enemies=1 for_what='the new extra enemy files'
+    fi
     control=$profile/mods/oot-remake-randomizer
     for d in "$profile"/mods/randomizer-*/; do
         [[ -f ${d}coop-seed.txt && -f ${d}coop-rando.txt ]] || continue   # (put in by hand: the player's, kept)
         name=$(basename "$d")
+        [[ -n $enemies && -f ${d}coop-seed-kept.txt ]] && continue   # (kept before: stays as it is)
         if [[ ! -f $control/$name.ootrr ]]; then
             : >"${d}coop-seed-kept.txt" || true
+            if [[ -n $enemies ]]; then
+                say "  randomizer: seed $name kept (made with other extra enemy files, and this PC has no seed file to make it again): it may not match the other players' any more; type its seed $(head -n 1 "${d}coop-seed.txt" | tr -d '\r') in Mods > Randomizer."
+                continue
+            fi
             say "  randomizer: seed $name kept (made with OOTRR $had, and this PC has no seed file to make it again with $rel): it may not match the other players' any more; ask the host for the seed made with the new OOTRR, or type its seed $(head -n 1 "${d}coop-seed.txt" | tr -d '\r') in Mods > Randomizer."
             continue
         fi
         why=$(squadala_remove_mod "$program" "$profile" "$cache" "$name")
         rm -f "$control/$name.ootrr" "$control/$name.spoiler.txt"
-        if [[ -n $why ]]; then say "  randomizer: seed $name could not be removed for OOTRR $rel ($why)"
+        if [[ -n $why ]]; then say "  randomizer: seed $name could not be removed for $for_what ($why)"
+        elif [[ -n $enemies ]]; then say "  randomizer: seed $name removed for $for_what: the game makes it again at its next start (the same world)"
         else say "  randomizer: seed $name removed for OOTRR $rel: the game makes it again at its next start (another world: start a new save)"; fi
     done
 }

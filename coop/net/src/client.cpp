@@ -247,12 +247,22 @@ bool other_release(proto::RefuseReason reason) {
   return reason == proto::RefuseReason::wrong_protocol_version || reason == proto::RefuseReason::wrong_coop_version;
 }
 
+// wrong_world for the enemy files alone: the seeds are the host's, so no word about a seed.
+bool other_enemies(const Event& event) {
+  return event.refuse_reason == proto::RefuseReason::wrong_world && event.world &&
+         event.world->mismatch == proto::WorldMismatch::enemies;
+}
+
 // The reason's words before its next step ("wrong join password").
 std::string head_of(std::string_view text) { return std::string(text.substr(0, text.find(':'))); }
 
 }  // namespace
 
 std::string refuse_text(const Event& event, bool on_linux) {
+  if (other_enemies(event)) {
+    return "your enemy files differ from the host's: only games with the same enemy files join; both need the same "
+           "Squadala version and the same enemy settings";
+  }
   const bool launcher_bat = !event.from_menu && !on_linux;   // (Join.bat and Update.bat are the Windows kit's)
   if (other_release(event.refuse_reason) && !launcher_bat) {
     const bool protocol = event.refuse_reason == proto::RefuseReason::wrong_protocol_version;
@@ -278,6 +288,7 @@ std::string refuse_text(const Event& event, bool on_linux) {
 }
 
 std::string refuse_next_step(const Event& event, bool on_linux) {
+  if (other_enemies(event)) return "Update to the host's Squadala version, then Join again.";
   const bool bad_password = event.refuse_reason == proto::RefuseReason::bad_password;
   if (!event.from_menu) {
     if (other_release(event.refuse_reason)) {
@@ -660,10 +671,7 @@ void Client::begin_attempt() {
 }
 
 void Client::end_attempt(DropReason reason) {
-  if (peer_ != nullptr) {
-    enet_peer_disconnect_now(peer_, 0);
-    peer_ = nullptr;
-  }
+  ENetPeer* const closing = std::exchange(peer_, nullptr);   // (its goodbye below, once we know whether we try again)
   if (peer_links_) peer_links_->clear();   // (Steam guest links: none outside the session)
   // Reconnect order (Addendum 0151): the way in use at the drop first, then the other, in turn.
   const bool on_steam = steam_way_port_ != 0 && ((path_pair_ && path_pair_->using_way() == PathPair::Way::steam) ||
@@ -709,6 +717,8 @@ void Client::end_attempt(DropReason reason) {
   if (was_connected && !own_game && config_.link_loop && reason != DropReason::small_path) {
     loop = config_.link_loop->note(event.up_ms - std::min(event.up_ms, event.link.quiet_ms), now_us() / 1000);
   }
+  // The goodbye says whether we come back by ourselves: the server keeps a drop's place, and tells it as a drop.
+  if (closing != nullptr) enet_peer_disconnect_now(closing, loop ? 0 : kDisconnectRetry);
   if (loop) {
     event.last_try = true;
     Event stopped = event;
@@ -1166,6 +1176,10 @@ void Client::on_connected_message(proto::Message message, std::uint8_t channel) 
   // P2: its sync switch is off here (after the ring count: it came, so it is no loss).
   if (switched_off(proto::type_of(message))) {
     lanes_.off(lane_of(proto::type_of(message)));
+    return;
+  }
+  if (own_file_ && proto::own_file_private(message)) {  // (after the ring count: it came, so it is no loss)
+    ++own_file_dropped_;
     return;
   }
   if (const auto* pong = std::get_if<proto::Pong>(&message)) {
@@ -1633,6 +1647,10 @@ bool Client::send_raw(const proto::Message& message, std::uint8_t channel) {
     ++race_dropped_;
     return true;
   }
+  if (own_file_ && proto::own_file_private(message)) {  // the player's own file: the same
+    ++own_file_dropped_;
+    return true;
+  }
   std::vector<std::uint8_t> bytes;
   // fix-event-start-not-kept-0144: check_received checks the type, channel and sender; a body's own values (an
   // empty DUNGEON_EVENT scene: bad value) are checked here by encode, so that refusal is a check, not a link error.
@@ -1860,7 +1878,17 @@ void Client::send_counts(bool again) {
 }
 
 void Client::on_room(std::uint32_t room) {
-  if (room != count_room_) {
+  if (room != count_room_ && room_in_ && is_host()) {
+    // The server renewed the room as it heard our game id (another playthrough than its last session's): what we owe
+    // since we came in is this room's too, and our table was stated without the part not sent (take_unsent).
+    for (auto& [key, owed] : owed_) {
+      owed.load = 0;
+      owed.sent = false;
+      for (auto& later : owed.later) later.load = 0;
+    }
+    count_room_ = room;
+    made_load_ = 0;
+  } else if (room != count_room_) {
     // Another session (or the server started again): its host's counts are as they are. With no room before this one,
     // what is owed was made since we came in, just before the server named it.
     if (count_room_ != 0) {

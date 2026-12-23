@@ -96,6 +96,8 @@ struct Row {
     // A grant whose level is only what my inventory holds now, never my own takes (MeOf): the Bottled Fairy, which the
     // game's death uses up.
     bool held_only = false;
+    // design-trial-feats-0153: the feat (coop_rogue_feats.h, its id below 32) this row waits for (0: open for all).
+    std::uint8_t feat = 0;
 };
 
 // What my game knows of me (P1 fills it from the run's state).
@@ -106,7 +108,9 @@ struct Me {
     bool hearts_low = false;         // at or below half
     std::uint32_t items = 0;         // the items my inventory has (bit = item number; coop_rogue_grants ItemsHeld)
     bool rows_full = false;          // my picks hold kMaxPickRows rows: a new row could not be stored, so none is offered
+    std::uint32_t opened = 0;        // the feats open for me (bit = id, CoopRogueFeats::OpenedBits): their rows are offered
     int Owned(std::uint8_t id) const;
+    bool Opens(std::uint8_t feat) const { return feat == 0 || (feat < 32 && ((opened >> feat) & 1u) != 0); }
     bool HasItem(std::uint8_t item) const { return item < kMostItems && ((items >> item) & 1u) != 0; }
 };
 
@@ -183,6 +187,13 @@ struct Picks {
     int Level(std::uint8_t id) const;   // 0: not owned
     bool operator==(const Picks&) const = default;
 };
+// fix-trial-party-pause-and-card-0153: whether my picks hold the party's world (Picks::choosing, PartyPause's 'mine').
+// An open pick always does. One still to open (waiting in the picker, or a level still owed: the next opens kGapMs after
+// the last, and the party must not run between) does only while this game can open it: `held` (the game's menu, the talk
+// window, the swap strip, an event, a load, or no pick screen in this game) opens nothing, and nobody waits for it.
+inline bool Choosing(bool open, std::size_t waiting, std::size_t owed, bool held) {
+    return open || (!held && (waiting > 0 || owed > 0));
+}
 std::vector<std::uint8_t> PackPicks(const Picks& p);   // rows past kMaxPickRows are left out
 // Nothing: empty (the cleared value), short, odd, version 0. A newer version is read by its known fields.
 std::optional<Picks> UnpackPicks(std::span<const std::uint8_t> b);
@@ -224,6 +235,8 @@ struct Kept {
     std::uint32_t run_id = 0;   // 0: nothing kept
     Picks picks;
     int rerolls_left = 0;
+    int rerolls_most = 0;    // the rerolls that run gave me (coop_rogue_pick.h Picker::Most)
+    bool boons_due = false;  // left before my feats' boons were given (never in the arena): the rejoin gives them
     bool For(std::uint32_t run) const { return run_id != 0 && run_id == run; }
     // Run `run` begins for me: true = a rejoin of the run kept (the keep stays: this trip can still be given up);
     // another run drops it.

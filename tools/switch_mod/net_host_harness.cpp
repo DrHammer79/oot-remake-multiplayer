@@ -5,7 +5,7 @@
 // (BSD sockaddr layout: u8 len, u8 family, like the guest library takes).
 //
 //   net_host_harness selftest
-//   net_host_harness join <ip> <port> <password> <nickname> <protocol> <seconds> <want_others>
+//   net_host_harness join <ip> <port> <password> <nickname> <protocol> <seconds> <want_others> [hold]
 //
 // selftest: SHA-256 and HMAC-SHA256 known answers (FIPS 180-2 "abc",
 // a known HMAC-SHA256 over 96 bytes), HELLO layout. join: joins the server, exit 0 when WELCOME
@@ -157,18 +157,19 @@ int selftest() {
     std::memset(c, 0x61, 32);
     coopnet::join_proof("Jefe", a, b, c, h);
     ok &= hex_is(h, "10ccb8cfcb8bdd7f46c2a2ce66a166dc757555c0d1a73ae25f1ef1bf76819dfc");
-    // HELLO: type 1, body length, protocol, four strings, (protocol 19 on: u8 seed count, 0 here), 32-byte share.
-    for (const uint16_t proto : {uint16_t(18), uint16_t(19)}) {
+    // HELLO: type 1, body length, protocol, four strings, (protocol 19 on: u8 seed count, 0 here),
+    // (protocol 31 on: u8 has enemy files, 0 here), 32-byte share.
+    for (const uint16_t proto : {uint16_t(18), uint16_t(19), uint16_t(30), uint16_t(31)}) {
         const coopnet::JoinConfig cfg{{127, 0, 0, 1}, 1, "pw", "nick", "build", "e0f3ccfaf50065ae", "1.1.1", proto};
         uint8_t share[32];
         std::memset(share, 0xAB, sizeof share);
         uint8_t out[256];
         const size_t n = coopnet::encode_hello(cfg, share, out, sizeof out);
         const size_t strings = 4 + 2 + (2 + 5) + (2 + 16) + (2 + 5) + (2 + 4);
-        const size_t seeds = proto >= 19 ? 1 : 0;
+        const size_t seeds = proto >= 31 ? 2 : proto >= 19 ? 1 : 0;   // (the zero bytes before the share)
         const size_t want = strings + seeds + 32;
         if (n != want || out[0] != 1 || out[1] != 0 || out[2] != (want - 4) || out[4] != proto ||
-            (seeds == 1 && out[strings] != 0) || out[strings + seeds] != 0xAB) {
+            (seeds >= 1 && out[strings] != 0) || (seeds == 2 && out[strings + 1] != 0) || out[strings + seeds] != 0xAB) {
             std::printf("selftest: HELLO layout wrong (protocol %u, %zu bytes)\n", unsigned(proto), n);
             ok = false;
         }
@@ -192,7 +193,7 @@ int selftest() {
 }
 
 int join(int argc, char** argv) {
-    if (argc != 9) return 2;
+    if (argc != 9 && argc != 10) return 2;
     coopnet::JoinConfig cfg{};
     unsigned ip[4];
     if (std::sscanf(argv[2], "%u.%u.%u.%u", &ip[0], &ip[1], &ip[2], &ip[3]) != 4) return 2;
@@ -207,10 +208,20 @@ int join(int argc, char** argv) {
     const int seconds = std::atoi(argv[7]);
     const int want_others = std::atoi(argv[8]);
     if (!coopnet::join_start(cfg)) return 1;
-    const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(seconds);
+    // It stays in for `seconds` from the moment it is where it should get to: welcomed with the others seen and its
+    // MOD_LIST sent, or ("hold") its proof sent and waiting for the host. kNeverMs only ends one that never gets there.
+    const bool hold = argc == 10 && std::strcmp(argv[9], "hold") == 0;
+    constexpr int kNeverMs = 120'000;
+    auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(kNeverMs);
+    bool there = false;
     while (std::chrono::steady_clock::now() < end) {
         coopnet::join_tick();  // once a "frame"
         const auto s = coopnet::join_status();
+        if (!there && (hold ? s.state == coopnet::JoinState::proof_sent
+                            : s.state == coopnet::JoinState::welcomed && s.players_seen >= want_others && s.mod_list_sent)) {
+            there = true;
+            end = std::chrono::steady_clock::now() + std::chrono::seconds(seconds);
+        }
         if (s.state == coopnet::JoinState::refused || s.state == coopnet::JoinState::failed ||
             s.state == coopnet::JoinState::closed)
             break;
@@ -233,6 +244,6 @@ int main(int argc, char** argv) {
 #endif
     if (argc >= 2 && std::strcmp(argv[1], "selftest") == 0) return selftest();
     if (argc >= 2 && std::strcmp(argv[1], "join") == 0) return join(argc, argv);
-    std::printf("usage: net_host_harness selftest | join <ip> <port> <password> <nickname> <protocol> <seconds> <want_others>\n");
+    std::printf("usage: net_host_harness selftest | join <ip> <port> <password> <nickname> <protocol> <seconds> <want_others> [hold]\n");
     return 2;
 }

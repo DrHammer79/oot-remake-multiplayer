@@ -14,7 +14,8 @@ from unittest import mock
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from puppet_pack import msbt, sarc, ui_pack, pause_menu as pm, tab_layout as tl  # noqa: E402
+from puppet_pack import msbt, party_hud, sarc, ui_pack, pause_menu as pm, tab_layout as tl  # noqa: E402
+import test_party_hud  # noqa: E402
 from test_ui_pack import make_layout, make_msbt  # noqa: E402
 from test_title_menu import make_layout as title_layout  # noqa: E402
 from puppet_pack import title_menu  # noqa: E402
@@ -231,7 +232,37 @@ class RowsTest(unittest.TestCase):
         for name in [p[0] for p in SYSTEM]:
             self.assertEqual(pane(n, name)[:3], pane(d, name)[:3], name)   # the page's own panes where they were
         with self.assertRaises(pm.PauseMenuError):
-            pm.add_system_buttons(n)   # (twice)
+            pm.add_system_buttons(pm.add_help(n))   # (co-op's part made on it already: never doubled)
+
+    def test_beside_a_seeds_own_system_button_ours_is_the_next_name_a_row_below_it(self):
+        # fix-seed-system-button-0153: the randomizer's Save Warp is a Pa_Button_05 of its own under Title Screen.
+        def seed(*buttons):
+            y3, y4 = pane(system(), "Pa_Button_03")[1], pane(system(), "Pa_Button_04")[1]
+            return ui_pack.clone_parts(system(), [ui_pack.Copy("Pa_Button_03", b, (100.0, (i + 2) * (y4 - y3)))
+                                                  for i, b in enumerate(buttons)])
+        d = seed("Pa_Button_05")
+        n = pm.add_system_buttons(d)
+        panes, parts = ui_pack.read_layout(n)
+        self.assertEqual((panes[-1].name, parts[-1].name), ("Pa_Button_06", "Pa_Button_06"))
+        self.assertEqual(panes[-1].id, ui_pack.part_id("Pa_Button_06"))
+        self.assertEqual(struct.unpack_from("<I", n, panes[-1].record + 0x38)[0] & 1, 0)   # (stored hidden)
+        x3, y3, parent3, _ = pane(n, "Pa_Button_03")
+        x4, y4, _, _ = pane(n, "Pa_Button_04")
+        self.assertEqual(pane(n, "Pa_Button_06")[:3], (x4, y4 + 2 * (y4 - y3), parent3))
+        for p in ui_pack.read_layout(d)[0]:
+            self.assertEqual(pane(n, p.name)[:3], pane(d, p.name)[:3], p.name)   # the seed's panes where they were
+        with self.assertRaises(pm.PauseMenuError):
+            pm.add_system_buttons(pm.add_help(n))   # (never doubled)
+        # always the last of the names (the module takes the last as ours), and refused when none is left
+        self.assertEqual(ui_pack.read_layout(pm.add_system_buttons(seed("Pa_Button_06")))[0][-1].name, "Pa_Button_07")
+        with self.assertRaises(pm.PauseMenuError):
+            pm.add_system_buttons(seed("Pa_Button_07"))
+
+    def test_the_buttons_words_are_there_under_every_name_it_can_have(self):
+        got = pm.button_labels({"Pa_System_00-Pa_Button_05-T_Btn_00": "Longshot Settings", "Other": "x"})
+        self.assertEqual(got, {"Pa_System_00-Pa_Button_%02d-T_Btn_00" % i: "Longshot Settings" for i in (5, 6, 7)}
+                         | {"Other": "x"})
+        self.assertEqual(pm.button_labels({"Other": "x"}), {"Other": "x"})
 
     def test_the_minus_pages_help_the_games_caption_text_below_the_rows_stored_hidden(self):
         d = pm.add_system_buttons(system())
@@ -390,12 +421,12 @@ class BuildTest(unittest.TestCase):
         p.start()
         self.addCleanup(p.stop)
 
-    def romfs(self, root, broken=None):
+    def romfs(self, root, broken=None, extra=()):
         files = {pm.COMMON_ARCHIVE: sarc.write([(pm.OVERLAY_LAYOUT, overlay()), (pm.PAGES_LAYOUT, pages()),
                                                 (pm.SYSTEM_LAYOUT, system()), ("Other_00.buil", b"other"),
                                                 (pm.HELP_LAYOUT + ".buil", b"caption"),   # (the parts' layouts
                                                 (pm.DECO_LAYOUT + ".buil", b"deco"), (pm.TITLE_LAYOUT + ".buil", b"title"), (pm.HEART_LAYOUT + ".buil", b"heart"),
-                                                (pm.ROW_LAYOUT + ".buil", b"row")],       # ours add: Common's)
+                                                (pm.ROW_LAYOUT + ".buil", b"row")] + list(extra),       # ours add: Common's)
                                                data_align=16)}
         for lang in LANGS:
             page = make_msbt([("Pa_System_00-Pa_Button_00-T_Btn_00", "Save")])
@@ -413,12 +444,12 @@ class BuildTest(unittest.TestCase):
                 f.write(data)
         return files
 
-    def run_build(self, broken=None, strings=ui_pack.STRINGS):
+    def run_build(self, broken=None, strings=ui_pack.STRINGS, extra=()):
         with tempfile.TemporaryDirectory() as root:
             src = os.path.join(root, "romfs")
-            self.romfs(src, broken)
+            self.romfs(src, broken, extra)
             table = _Table({pm.COMMON_ARCHIVE[:-3]: 100000, pm.OVERLAY_LAYOUT: 500, pm.PAGES_LAYOUT: 500,
-                            pm.SYSTEM_LAYOUT: 500})
+                            pm.SYSTEM_LAYOUT: 500, **{n: 500 for n, _ in extra if n == party_hud.LAYOUT}})
             for lang in LANGS:
                 table.set("Mals/%s.Product.110.sarc" % lang, 2000)
             before = dict(table.sizes)
@@ -433,6 +464,22 @@ class BuildTest(unittest.TestCase):
             except (pm.PauseMenuError, struct.error, IndexError, ValueError) as e:
                 return None, written, table.sizes, before, e
             return made, written, table.sizes, before, None
+
+    def test_the_health_bars_red_layout_is_in_the_archive(self):
+        hud = [(party_hud.LAYOUT, test_party_hud.status())] + [
+            (n + ".buil", b"x") for n in (party_hud.WHOLE, party_hud.PART, party_hud.LABEL)]
+        green = test_party_hud.gauge()
+        red = party_hud.RED_BAR + ".buil"
+        for gauge, bars in (([(party_hud.BAR + ".buil", green)] * 4, True), ([(party_hud.BAR + ".buil", b"x")], False)):
+            _, written, _, _, err = self.run_build(extra=hud + gauge)
+            self.assertIsNone(err)
+            entries = sarc.read_entries(written[pm.COMMON_ARCHIVE])
+            common = dict(entries)
+            shows = dict(ui_pack.part_layouts(common[party_hud.LAYOUT]))
+            self.assertIn(party_hud.heart(0, 0), shows)
+            self.assertEqual(shows.get(party_hud.bar(0)), party_hud.RED_BAR if bars else None)   # (else the hearts alone)
+            self.assertEqual([n for n, _ in entries].count(red), 4 if bars else 0)
+            self.assertEqual(common[party_hud.BAR + ".buil"], gauge[0][1])   # (Link's own gauge as it was)
 
     def test_every_file_when_all_can_be_made(self):
         made, written, sizes, before, err = self.run_build()
@@ -532,8 +579,8 @@ class BuildTest(unittest.TestCase):
                 rel = "Mals/%s.Product.110.sarc.zs" % lang
                 msgs = sarc.read(written[rel])
                 self.assertEqual(msbt.read(msgs[title_menu.MSG_FILE]).text("0100"), ["Host a game"])   # the title's rows
-                self.assertEqual(msbt.read(msgs[pm.PAGES_MSG]).text("Pa_System_00-Pa_Button_05-T_Btn_00"),
-                                 ["Longshot Settings"])
+                for label in pm.BUTTON_LABELS:
+                    self.assertEqual(msbt.read(msgs[pm.PAGES_MSG]).text(label), ["Longshot Settings"])
                 grown = len(written[rel]) - len(files[rel])
                 self.assertEqual(table.sizes[rel[:-3]], before[rel[:-3]] + grown + 0x1000)   # once, from the original
             self.assertEqual(table.sizes[pm.COMMON_ARCHIVE[:-3]],
