@@ -58,7 +58,7 @@
 # -DeltaFrom    the previous release's Squadala-<prev>-windows.zip: also Squadala-<tag>-windows-from-<prev>.zip and its
 #               .sha256, the changed-files update (make_update_delta.ps1; design-build-seconds-0144 3.11, row bs-13).
 #               Not uploading them is the undo: every updater then takes the whole zip
-# -Longshot4Program  Squadala's Longshot 4 program (v4.2.0 + hookshot/patches-v4; design-longshot4-install I1): into
+# -Longshot4Program  Squadala's Longshot 4 program (v4.3.0 + hookshot/patches-v4; design-longshot4-install I1): into
 #               longshot4\Longshot.exe with longshot4\squadala-program.json (made_for = hookshot/PIN-v4's tag, bases = its
 #               builder's SHA-256); Start Squadala.bat then installs onto the player's Longshot (scripts\longshot-install.ps1)
 # -Builders     squadala-builders.json from CI's squadala-builder workflow for this release (design-longshot4-install I2):
