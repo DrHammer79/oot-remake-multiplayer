@@ -6064,9 +6064,9 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
                     continue;
                 }
                 // Our game started again counts from 0: never a number the server still has from before.
-                // (KindBits of the highest kind: both bits a chest's or a pot's id has above its number)
+                // (KindBits of kind 3: both bits a chest's or a pot's id has above its number)
                 const std::uint64_t number = spawn->id.value & ~(kRogueEliteBit | kRaisedBit |
-                                                                 CoopRogueProp::KindBits(CoopRogueProp::Kind::pickup));
+                                                                 CoopRogueProp::KindBits(CoopRogueProp::Kind::torch));
                 if (number < (std::uint64_t{1} << 32)) made_counter_ = std::max(made_counter_, number);
             }
             if (made && (spawn->id.maker == 0 ||
