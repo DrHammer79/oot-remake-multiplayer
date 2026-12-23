@@ -127,6 +127,11 @@ bool IsSettingsString(std::string_view text);
 std::string SettingsString(std::string_view text);
 // The settings as the tab and the log name them: a preset, or "settings OOTRR1-EYAQCT..." (cut).
 std::string SettingsName(std::string_view preset);
+// rando-log-full-settings-0153: the log's lines of what a build makes, once per build: "seed AB12 is made from the preset
+// default" or its whole settings string, so a player's log makes the seed again ("ootrr generate <string> <seed>"). A long
+// string goes in parts of kSettingsLogPart, "... (1/3): ...", as one log line may be cut.
+inline constexpr std::size_t kSettingsLogPart = 800;
+std::vector<std::string> SettingsLogLines(std::string_view seed, std::string_view preset);
 // A new seed for a host who has none: 8 letters and digits from `entropy`.
 std::string NewSeed(std::uint64_t entropy);
 
