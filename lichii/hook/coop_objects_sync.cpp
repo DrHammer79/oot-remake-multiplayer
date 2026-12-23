@@ -208,6 +208,16 @@ void NoteBossRemoved(std::uint64_t address, BossLives& last) {
 }
 
 namespace {
+// guest-stun-2: the words of a hit that decide a stun (plain bits, no address), for the log.
+std::string HitWords(const std::optional<proto::HitRecord>& record) {
+    if (!record) return "no hit record";
+    char buf[96];
+    std::snprintf(buf, sizeof buf, "types %x, strength %08x, part %x, direction %x", (*record)[CoopHitReplay::kRecTypes],
+                  (*record)[CoopHitReplay::kRecStrength], (*record)[CoopHitReplay::kRecPart],
+                  (*record)[CoopHitReplay::kRecDirection]);
+    return buf;
+}
+
 
 // T1 (design-boss-twinrova-ganondorf-0144): a boss of several bodies dies only with its last body, bodies[0]
 // (CoopBoss::Bodies: the fused Twinrova, made by the sisters' merge). Called once BossAlive said false: whether its
@@ -4034,7 +4044,9 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
             if (s.own_hit && s.hit_ours && *s.hit_ours) {
                 CoopBossAim::TheBoard().HitBy(o.address, 0, now_us);  // design-boss-target-steer-0142 P2: our Link
             }
-            const bool ours_hit = (s.hit_ours && *s.hit_ours) || (s.boss_hit_ours && *s.boss_hit_ours);
+            // guest-stun-2: also by its damage type, where no other player's shot copy hit.
+            const bool by_type = s.own_hit && s.type_cause != 0 && !(shot_hit_near_ && shot_hit_near_(s.position, now_us));
+            const bool ours_hit = (s.hit_ours && *s.hit_ours) || (s.boss_hit_ours && *s.boss_hit_ours) || by_type;
             if (s.own_hit && ours_hit && fell == 0 && stepped.value_or(0) == 0 && held == 0 && o.zero_hit_at == 0) {
                 // design-enemy-sync phase 4 (step 1, N4): our game's own hit on a copy of another player's plain
                 // enemy (its Life's record id moved, our Link or one of our shots its attacker) and no fall: a stun
@@ -4069,7 +4081,7 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
                     // fix-owner-boss-guest-stun-0152: and where it landed (a boss's or part's: Seen::hit_at, read
                     // by NewOwnHitAt for a hit that took no life too), so the owner's replay hits the weak point.
                     o.zero_hit_place = s.hit_at;
-                    o.zero_hit_cause = s.stun_cause;
+                    o.zero_hit_cause = s.stun_cause != 0 ? s.stun_cause : s.type_cause;
                 }
             } else if (s.own_hit && !ours_hit && fell == 0 && held == 0 && IsBossOrPart(o.name) && !o.stun_due &&
                        !(shot_hit_near_ && shot_hit_near_(s.position, now_us)) &&
@@ -4081,9 +4093,9 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
                     o.not_ours_said_at = std::max<std::uint64_t>(now_us, 1);
                     notes_.emplace_back("boss stun guess E: a hit on our copy of " + o.name +
                                         " took no life and is not read as ours (no Link or shot of ours its "
-                                        "attacker; strength word " +
-                                        std::to_string(s.hit_record ? (*s.hit_record)[CoopHitReplay::kRecStrength] : 0u) +
-                                        "): no stun said to its owner P" + std::to_string(own->second.player));
+                                        "attacker: " +
+                                        (s.hit_by.empty() ? std::string("not read") : s.hit_by) + "; " +
+                                        HitWords(s.hit_record) + "): no stun said to its owner P" + std::to_string(own->second.player));
                 }
             }
             o.life = life->life;
@@ -7145,6 +7157,7 @@ void Sync::ReplayStuns(std::uint8_t self, std::uint64_t now_us, std::vector<Life
         w.stun = true;
         w.hitter = from;
         w.record = record;
+        CoopStunStart::NameType(*w.record, cause);  // guest-stun-2: a boss's AI may ask for the item's damage type
         // fix-owner-boss-guest-stun-0152: where it landed in the stunner's game (the DAMAGE 0's hit_at). Without
         // it the replay hit our boss at its origin (Mover::Hit::at = its position), which its weak-point check
         // (King Dodongo's mouth, Gohma's eye, Barinade's body, Big Octo's back) misses: no stun here, so only the
@@ -7181,7 +7194,7 @@ void Sync::ReplayStuns(std::uint8_t self, std::uint64_t now_us, std::vector<Life
         notes_.emplace_back(who + "'s stun on its copy of our " + o.name +
                             " was not handed over in 300 ms (cooldown, far, busy): its hit replayed here" +
                             (place ? std::string(" where it landed") : std::string(" at its origin (no hit place)")) +
-                            ", our game makes the stun");
+                            ", our game makes the stun (item " + std::to_string(cause) + ", " + HitWords(w.record) + ")");
     }
 }
 

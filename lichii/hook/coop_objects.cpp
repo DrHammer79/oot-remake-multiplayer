@@ -8630,7 +8630,11 @@ private:
                 attacker = named;
             }
         }
+        if (!*s.hit_ours && IsOrHolds(guest, our_link_, attacker) && !r.Name(attacker).starts_with("Weapon_Shield")) {
+            s.hit_ours = true;  // guest-stun-2: a piece in another hand slot (never the shield: that hit is the enemy's)
+        }
         s.stun_cause = StunCauseOf(r, attacker, *s.hit_ours, s.hit_record);
+        if (!*s.hit_ours) NotOursNotes(r, a, *life, attacker, s);
         // design-form-attack A1 step 4d (appendix D2, gate F2): a hit whose attacker is our form is our hit, as the
         // sword's (kill credit, the copy's drop beside another player's blast, a zero-damage hit replayed).
         if (!*s.hit_ours && IsOurForm(guest, attacker)) {
@@ -8654,6 +8658,7 @@ private:
         const auto& shots = CoopProjectiles::TheOwnShots();
         if (const auto shot = shots.Find(attacker, now_us); shot && shot->cause != 0) return shot->cause;
         if (!record) return 0;
+        if (const std::uint8_t cause = CoopStunStart::CauseOfType(*record); cause != 0) return cause;
         if (const std::uint8_t cause = CoopStunStart::CauseOfRecord(*record); cause != 0) return cause;
         const std::uint32_t strength = (*record)[CoopHitReplay::kRecStrength];
         if (const auto word = CoopRogueItems::ShotCauseOfWord(strength)) {
@@ -8665,6 +8670,31 @@ private:
         ReaderGuest guest(r);
         const u64 piece = SlotZeroPiece(guest, our_link_);
         return CoopStunStart::CauseOfHeld(strength, hook_out, piece != 0 ? r.Name(piece) : std::string());
+    }
+    // guest-stun-2: a hit not read as ours: our item by its damage type (Seen::type_cause), and for a boss who the game
+    // names as its attacker (guess E's line).
+    void NotOursNotes(Reader& r, u64 a, u64 life, u64 attacker, Seen& s) const {
+        const std::string by = attacker != 0 ? r.Name(attacker) : std::string();
+        if (s.hit_record && (attacker == 0 || by.starts_with("Enemy_"))) {
+            using C = coop::protocol::DamageCause;
+            const auto& shots = CoopProjectiles::TheOwnShots();
+            const std::uint64_t now_us = CoopEvery::NowUs();
+            ReaderGuest guest(r);
+            const u64 piece = SlotZeroPiece(guest, our_link_);
+            s.type_cause = CoopStunStart::OursByType(
+                *s.hit_record, shots.NewestOf(static_cast<std::uint8_t>(C::boomerang), now_us).has_value(),
+                shots.NewestOf(static_cast<std::uint8_t>(C::hookshot), now_us).has_value(),
+                piece != 0 && CoopPvpNative::WeaponOf(r.Name(piece)) == CoopPvpNative::kWeaponHammer);
+        }
+        const auto known = names_.find(a);
+        if (known == names_.end() || !IsBossOrPart(known->second.first)) return;
+        if (attacker != 0) {
+            s.hit_by = by;
+            return;
+        }
+        const u64 named = CoopHitReplay::NamedLifeAttacker(
+            life, [&r](std::uint64_t at, void* out, std::size_t size) { return r.Read(at, out, size); });
+        s.hit_by = named == 0 ? "nobody" : r.Name(named) + ", going away";
     }
     // The incoming hit record its Life component holds (+0x240, 38 words), with the attacker pointer and the
     // present flag cleared: those are this game's own, the receiver puts its own in (CoopHitReplay::Write).

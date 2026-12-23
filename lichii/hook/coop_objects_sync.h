@@ -204,6 +204,10 @@ struct Seen {
     // fix-boss-guest-stun-0152: with own_hit, the DamageCause of our item that struck, by our own shots and the hit's
     // words (0: not known). A stun's DAMAGE of 0 carries it.
     std::uint8_t stun_cause = 0;
+    // guest-stun-2: with own_hit not read as ours, its attacker nobody or an enemy: the DamageCause of our item its damage
+    // type names (CoopStunStart::OursByType; 0: none). Only for a stun told to the owner, never for kill credit.
+    std::uint8_t type_cause = 0;
+    std::string hit_by{};  // guess E's line: the attacker of a boss's own_hit not read as ours
     std::string_view hit_of{};   // W3: a made actor of this weapon row of ours struck (cause 0; our own enemy only)
     // Protocol 14: with a hit taken, the hit record its damage step took (CoopObjects' ReadHitRecord).
     std::optional<coop::protocol::HitRecord> hit_record{};

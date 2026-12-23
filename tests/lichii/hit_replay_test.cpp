@@ -538,7 +538,9 @@ TEST_CASE("hit replay (pvp-knockdown): a replay carries the attack's strength, a
     CHECK(ReplayStrength(0x03020000u) == 0x03020102u);
     // A byte that is no enum value keeps the plain slash's (a guard on a foreign word).
     CHECK(ReplayStrength(0x71234560u) == 0x03010102u);
-    CHECK(ReplayStrength(0xff02ff10u) == 0x03020102u);
+    CHECK(ReplayStrength(0xff02ff13u) == 0x03020102u);
+    CHECK(ReplayStrength(0x03010111u) == 0x03010111u);  // guest-stun-2: the hammer (the type byte goes up to 18)
+    CHECK(ReplayStrength(0x03011102u) == 0x03010102u);
 
     // Written at the record's +0x2d0, with or without the other game's record; nothing else moves.
     for (const bool with_record : {false, true}) {
@@ -591,6 +593,45 @@ TEST_CASE("hit replay (pvp-knockdown): a replay carries the attack's strength, a
     r.Add(h, 1000);
     REQUIRE(r.Run(g, 1010, [](std::uint64_t) { return true; }).size() == 1);
     CHECK(g.Get<std::uint32_t>(kLife + 0x2d0) == plain);
+}
+
+// guest-stun-2 (lane 12-23: a guest's boomerang on Barinade, told to her owner and replayed there, stunned nothing): her
+// AI asks the last hit's damage TYPE (15, the boomerang), a bit of the record's +0x2c0, and which arm it struck, bits 4 to
+// 6 of +0x2cc. The replay kept the template's: a sword hit on no arm. Volvagia asks 17 (the hammer) the same way.
+TEST_CASE("hit replay: guest-stun-2: a replay keeps the hit's damage type, the part it struck and its direction") {
+    constexpr std::size_t kDirection = (0x2bc - 0x240) / 4, kTypes = (0x2c0 - 0x240) / 4, kPart = (0x2cc - 0x240) / 4;
+    const auto& plain = CoopHitReplay::kHitTemplate;
+    for (const std::uint32_t type : {6u, 14u, 15u, 16u, 17u}) {
+        CAPTURE(type);
+        CoopHitReplay::Record rec = plain;
+        rec[kDirection] = 0x7fff0410u;
+        rec[kTypes] = 1u << type;
+        rec[kPart] = 0x7fff0020u;
+        rec[CoopHitReplay::kRecStrength] = 0x03010100u | type;
+        CoopHitReplay::Replayer r;
+        FakeGuest g = WithCopy();
+        CoopHitReplay::Hit h;
+        h.actor = kActor;
+        h.record = rec;
+        r.Add(h, 1000);
+        REQUIRE(r.Run(g, 1010, [](std::uint64_t) { return true; }).size() == 1);
+        CHECK(g.Get<std::uint32_t>(kLife + 0x2c0) == 1u << type);
+        CHECK(g.Get<std::uint32_t>(kLife + 0x2d0) == (0x03010100u | type));
+        // The low halves only: the upper ones stay this game's.
+        CHECK(g.Get<std::uint32_t>(kLife + 0x2bc) == ((plain[kDirection] & 0xffff0000u) | 0x0410u));
+        CHECK(g.Get<std::uint32_t>(kLife + 0x2cc) == ((plain[kPart] & 0xffff0000u) | 0x0020u));
+    }
+    // The strength word names no type (0x03010000, the lane's): the boomerang's own, not a blade's.
+    CoopHitReplay::Record rec = plain;
+    rec[kTypes] = 1u << 15;
+    rec[CoopHitReplay::kRecStrength] = 0x03010000u;
+    CHECK(CoopHitReplay::WithHitKind(rec)[CoopHitReplay::kRecStrength] == 0x0301010fu);
+    // A word that is no type mask (none, or a bit past the game's last type): the template's.
+    for (const std::uint32_t foreign : {0u, 1u, 0x71234560u, 1u << 19}) {
+        CAPTURE(foreign);
+        rec[kTypes] = foreign;
+        CHECK(CoopHitReplay::WithHitKind(rec)[kTypes] == plain[kTypes]);
+    }
 }
 
 TEST_CASE("hit replay (B-OPEN): a hit through the guard sets the Life's bit 6 for one frame, never one the game set") {

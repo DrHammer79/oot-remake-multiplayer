@@ -95,15 +95,40 @@ inline constexpr std::size_t kRecStrength = 0x2d0 / 4 - kHitRecord / 4;
 // 0 (none came: an older sender, the stand-in hit) is the template's word, and a record the game made with no attack
 // in it (0x03010000 / 0x03020000: no intensity, only the knock-back) is a plain hit with that knock-back.
 inline constexpr std::uint32_t kStrengthByteEnd = 16;  // (a guard on a foreign word, not a game value)
+// guest-stun-2: the game's DamageType enum (its names are in the game's image, in this order): 1 Body, 2 SmallWeapon,
+// 3 LargeWeapon, 4 ThrustWeapon, 5 Shield, 6 Arrow, 7 Bomb, 8 Impulse, 9 Shockwave, 10 Fire, 11 Durability, 12 Beam,
+// 13 Spike, 14 SlingshotBullet, 15 Boomerang, 16 Hookshot, 17 Hammer, 18 Bottle. The strength word's low byte is one.
+inline constexpr std::uint32_t kTypeBody = 1, kTypeArrow = 6, kTypeBomb = 7, kTypeSeed = 14, kTypeBoomerang = 15,
+                               kTypeHookshot = 16, kTypeHammer = 17, kTypeEnd = 19;
 inline std::uint32_t ReplayStrength(std::uint32_t theirs) {
     std::uint32_t out = 0;
     for (unsigned shift = 0; shift < 32; shift += 8) {
         const std::uint32_t b = (theirs >> shift) & 0xffu;
         const std::uint32_t ours = (kHitTemplate[kRecStrength] >> shift) & 0xffu;
-        out |= (b != 0 && b < kStrengthByteEnd ? b : ours) << shift;
+        out |= (b != 0 && b < (shift == 0 ? kTypeEnd : kStrengthByteEnd) ? b : ours) << shift;
     }
     return out;
 }
+
+// guest-stun-2 (lane 12-23: a guest's boomerang on Barinade, replayed in her owner's game, stunned nothing): what the
+// game's AI asks of the last hit beside its strength. The Life step copies the record's words on (+0x2bc, +0x2c0 and
+// +0x2cc to Life+0x131c, +0x1320 and +0x132c) and the AI's queries test bits of them:
+// - kRecTypes: a mask of 1 << DamageType (QueryGetLastDamageTypeFromExternalDamageCalculator, main+0x2a15d40). Barinade's
+//   interrupt wants the boomerang's bit, four of Volvagia's the hammer's.
+// - kRecPart, low half: bits 4, 5 and 6 name the arm of Barinade's that is cut (main+0x295d8a0).
+// - kRecDirection, low half: bits by index (main+0x2a15ac0), most likely the attack's direction (Volvagia asks 4 and 5).
+// A replay had kHitTemplate's in all three: a sword's hit on no part. All plain bits: no pointer, no id. The upper
+// halves are not understood and stay the template's.
+inline constexpr std::size_t kRecDirection = 0x2bc / 4 - kHitRecord / 4;
+inline constexpr std::size_t kRecTypes = 0x2c0 / 4 - kHitRecord / 4;
+inline constexpr std::size_t kRecPart = 0x2cc / 4 - kHitRecord / 4;
+
+// The damage types a record names, as its mask; 0: none, or a word that is no such mask.
+inline std::uint32_t TypesOf(const Record& rec) {
+    const std::uint32_t types = rec[kRecTypes];
+    return types < (1u << kTypeEnd) ? types & ~1u : 0u;
+}
+inline bool HasType(const Record& rec, std::uint32_t type) { return (TypesOf(rec) >> type & 1u) != 0; }
 
 static_assert(kRecKind + kTakenWords == std::tuple_size_v<Record>, "the step copies the record from +0x250 to its end");
 static_assert(kLifeTakenCopy + 4 * (kRecIdAgain - kRecKind) == kLifeLastRecordId);
@@ -154,8 +179,8 @@ inline bool Distinguish(Record& rec, const std::optional<TakenCopy>& step_copy) 
     return true;
 }
 
-// kHitTemplate with another game's hit kind in it (words kRecKind up to kRecKindEnd) and its strength word
-// (kRecStrength, through ReplayStrength: enum bytes only), nothing else of it. pvp-knockdown: protocol 14's record is
+// kHitTemplate with another game's hit kind in it (words kRecKind up to kRecKindEnd), its strength word (kRecStrength,
+// through ReplayStrength: enum bytes only) and its type, part and direction bits (guest-stun-2), nothing else of it. pvp-knockdown: protocol 14's record is
 // the other game's whole record, so an enemy's copy takes a finisher or a spin as strongly as the owner's enemy did;
 // before, every replay on a copy was a plain slash.
 inline Record WithHitKind(const Record& other) {
@@ -163,7 +188,18 @@ inline Record WithHitKind(const Record& other) {
     for (std::size_t i = kRecKind; i < kRecKindEnd; ++i) {
         rec[i] = other[i];
     }
-    rec[kRecStrength] = ReplayStrength(other[kRecStrength]);
+    std::uint32_t strength = other[kRecStrength];
+    if (const std::uint32_t types = TypesOf(other); types != 0) {
+        rec[kRecTypes] = types;
+        // A stunning item's strength word may name no type (0x03010000): its own then, never a blade's.
+        for (const std::uint32_t type : {kTypeBoomerang, kTypeHookshot, kTypeHammer}) {
+            if ((strength & 0xffu) == 0 && HasType(other, type)) strength |= type;
+        }
+    }
+    rec[kRecStrength] = ReplayStrength(strength);
+    for (const std::size_t i : {kRecDirection, kRecPart}) {
+        rec[i] = (rec[i] & 0xffff0000u) | (other[i] & 0xffffu);
+    }
     return rec;
 }
 

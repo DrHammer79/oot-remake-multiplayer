@@ -13258,6 +13258,75 @@ TEST_CASE("objects: fix-boss-guest-stun-0152: the owner starts the item's condit
     }
 }
 
+// guest-stun-2 (lane 12-23, Barinade: 11 of the guest's 12 hits "not read as ours", and the one told and replayed did
+// nothing). A hit whose attacker the game names as nobody, or as a boss's part, is ours by its damage type while that
+// item of ours is out; not beside another player's shot copy (three players), nor by any other type.
+TEST_CASE("objects: guest-stun-2: a hit no attacker names is ours by its item's damage type, not beside another's shot") {
+    using C = proto::DamageCause;
+    namespace hr = CoopHitReplay;
+    const auto of = [](std::uint32_t type) {
+        proto::HitRecord rec = hr::kHitTemplate;
+        rec[hr::kRecTypes] = 1u << type;
+        rec[hr::kRecStrength] = 0x03010000u;  // the lane's word: no type in it
+        return rec;
+    };
+    const auto cause = [](C c) { return static_cast<std::uint8_t>(c); };
+    CHECK(CoopStunStart::OursByType(of(hr::kTypeBoomerang), true, false, false) == cause(C::boomerang));
+    CHECK(CoopStunStart::OursByType(of(hr::kTypeHookshot), false, true, false) == cause(C::hookshot));
+    CHECK(CoopStunStart::OursByType(of(hr::kTypeHammer), false, false, true) == cause(C::hammer));
+    CHECK(CoopStunStart::OursByType(of(hr::kTypeBoomerang), false, true, true) == 0);  // our boomerang is not out
+    CHECK(CoopStunStart::OursByType(of(hr::kTypeArrow), true, true, true) == 0);       // an arrow: by its actor only
+    CHECK(CoopStunStart::OursByType(of(hr::kTypeBody), true, true, true) == 0);        // the boss touching itself
+
+    for (const bool others_shot : {false, true}) {
+        CAPTURE(others_shot);
+        Sync copy;
+        copy.SetHurt(true);
+        copy.SetShotHitNear([others_shot](const proto::Vec3&, std::uint64_t) { return others_shot; });
+        const Seen c = Enemy(0x200, 0x11, 2, 0.0f, "Enemy_DungeonBoss_Barinade");
+        Tick(copy, 0, {c}, 1);
+        Own(copy, *copy.IdOf(0x200), 2, 4);
+        Tick(copy, 50 * kMs, {c}, 1);
+        Seen hit = c;
+        hit.own_hit = true;
+        hit.boss_hit_ours = false;
+        hit.hit_record = of(hr::kTypeBoomerang);
+        hit.type_cause = cause(C::boomerang);
+        Tick(copy, 100 * kMs, {hit});
+        Tick(copy, 150 * kMs, {c});
+        const auto damage = All<proto::Damage>(Tick(copy, 210 * kMs, {c}));
+        REQUIRE(damage.size() == (others_shot ? 0u : 1u));
+        if (others_shot) continue;
+        CHECK(damage[0].amount == 0);
+        CHECK(damage[0].cause == cause(C::boomerang));
+        CHECK(damage[0].hit_record == hit.hit_record);
+    }
+    // The owner's replay names the item's type also when the record came with none; the record's own type wins.
+    for (const auto& [types, want] : {std::pair<std::uint32_t, std::uint32_t>{0u, 1u << hr::kTypeBoomerang},
+                                      {1u << hr::kTypeArrow, 1u << hr::kTypeArrow}}) {
+        Sync owner;
+        owner.SetHurt(true);
+        const Seen e = Enemy(0x100, 0x11, 2, 0.0f, "Enemy_DungeonBoss_Barinade");
+        Tick(owner, 0, {e}, 1);
+        const proto::ObjectId id = *owner.IdOf(0x100);
+        Own(owner, id, 1, 4);
+        proto::Damage d;
+        d.id = id;
+        d.epoch = 4;
+        d.amount = 0;
+        d.player_number = 2;
+        d.cause = cause(C::boomerang);
+        d.hit_record = StunRecord();
+        (*d.hit_record)[hr::kRecTypes] = types;
+        owner.Receive(d);
+        Tick(owner, 100 * kMs, {e});
+        const auto writes = StunWrites(Tick(owner, 410 * kMs, {e}));
+        REQUIRE(writes.size() == 1);
+        REQUIRE(writes[0].record);
+        CHECK((*writes[0].record)[hr::kRecTypes] == want);
+    }
+}
+
 // review-fix-boss-guest-hit-kd-0151: our hit on a boss copy held at 1 (its Life step cut it: no fall shows) took
 // life: it goes whole as its DAMAGE (OwedHeld), never as a DAMAGE 0 too (the owner would replay its record twice).
 TEST_CASE("objects: fix-boss-guest-hit-kd-0151: a held hit on a boss copy is its DAMAGE, no stun too") {
