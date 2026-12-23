@@ -540,10 +540,26 @@ std::optional<std::string> SeedPlacement(std::string_view text, std::string_view
     return std::nullopt;
 }
 
+fs::path ExtraBehaviors(const fs::path& ootrr) {
+    const fs::path dir = ootrr.parent_path() / "extra-behaviors";
+    std::error_code ec;
+    for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
+        const fs::path name = it->path().filename();
+        std::error_code fec;
+        if (name.extension() == ".json" && name != "fight_cards.json" && name != "multiplayer.schema.json" &&
+            it->is_regular_file(fec)) {
+            return dir;
+        }
+    }
+    return {};
+}
+
 std::vector<std::string> BuildArgs(const fs::path& seed_file, const fs::path& game_folder, const fs::path& mods_root,
-                                   const std::string& folder) {
-    return {"build", CoopMods::ToUtf8(seed_file), CoopMods::ToUtf8(game_folder), CoopMods::ToUtf8(mods_root), folder,
-            "--host", "hookshot"};
+                                   const std::string& folder, const fs::path& extra) {
+    std::vector<std::string> args{"build", CoopMods::ToUtf8(seed_file), CoopMods::ToUtf8(game_folder),
+                                  CoopMods::ToUtf8(mods_root), folder, "--host", "hookshot"};
+    if (!extra.empty()) args.insert(args.end(), {"--extra-behaviors", CoopMods::ToUtf8(extra)});
+    return args;
 }
 
 std::vector<fs::path> OtherSizeTables(const fs::path& mods_root, const std::vector<CoopMods::Row>& rows) {
@@ -2903,7 +2919,7 @@ void Rando::Build(const Plan& plan, const Want& want) {
         return fail("could not copy the other mods' size tables into " + CoopMods::ToUtf8(stage),
                     "the other mods' size tables could not be copied");
     }
-    const int built = hooks_.run(*ootrr, BuildArgs(seed_file, *game, stage, plan.folder), log);
+    const int built = hooks_.run(*ootrr, BuildArgs(seed_file, *game, stage, plan.folder, ExtraBehaviors(*ootrr)), log);
     const fs::path made_at = stage / CoopMods::FromUtf8(plan.folder);
     // A built seed into the mods folder (player row 1296: the move's error went unchecked, so a seed folder held
     // by another program, or a move that cannot be done, read as "could not build the seed (exit 0)"). A target left
