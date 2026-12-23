@@ -177,7 +177,7 @@ TEST_CASE("rogue pots: the places keep off the players, the other props and each
     }
 }
 
-TEST_CASE("rogue pots: the markers when there are enough, else the learned points too; in the field near the middle only") {
+TEST_CASE("rogue pots: the markers when there are enough, else the learned points too, and in the field near the middle only") {
     auto floor = Grid(3, 5.0f);   // 9 markers
     for (int i = 0; i < 20; ++i) floor.push_back(Marker(100.0f + 5.0f * static_cast<float>(i), 0, 0));
     po::Ground g{.floor = floor, .table = 9};
