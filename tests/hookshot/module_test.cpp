@@ -2954,6 +2954,21 @@ TEST_CASE("hookshot: forms-solo-0153: Enemy forms run with no session") {
     REQUIRE(gauge != std::string::npos);
     CHECK(hook.find("if (registered.exchange(true)) return;", gauge) <
           hook.find("CoopCallerOrders::kLifeGauge", gauge));
+
+    // A form that dies downs Link by a queued hit only where a walk gives queued hits (GivePvp). A Trial run played
+    // alone notes our Link's actor and gives nothing, so asking for the actor would leave him standing.
+    const std::string forms = ReadFile(kRepo / "lichii" / "hook" / "coop_enemy_forms_game.cpp");
+    const auto loss = forms.find("void GiveLethalLoss(");
+    REQUIRE(loss != std::string::npos);
+    const std::string lethal = forms.substr(loss, forms.find("\n    }\n", loss) - loss);
+    CHECK(lethal.find("if (CoopObjects::OurLinkTakesHits()) {") != std::string::npos);
+    const std::string objects = ReadFile(kRepo / "lichii" / "hook" / "coop_objects.cpp");
+    const auto give = objects.find("void GivePvp(Reader& r,");
+    REQUIRE(give != std::string::npos);
+    CHECK(objects.substr(give, 400).find("TheHitGiverAt().store(") != std::string::npos);
+    const auto alone = objects.find("void RogueOurLink(");
+    REQUIRE(alone != std::string::npos);
+    CHECK(objects.substr(alone, objects.find("\n    }\n", alone) - alone).find("TheHitGiverAt") == std::string::npos);
 }
 
 TEST_CASE("hookshot: chat-box-340 (B #185): the unread notice counts only the lines H shows again") {
