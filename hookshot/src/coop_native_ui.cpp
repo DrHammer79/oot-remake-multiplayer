@@ -949,17 +949,18 @@ bool Banner::Set(Game& game, std::uint64_t screen, std::uint64_t ref, bool openi
 
 namespace {
 std::atomic<bool> g_banner_wide{false};
-std::uint64_t g_wide_block = 0;   // game memory (the game's malloc, once): "W_Bg_00" at +0, a size (two f32) at +16
+std::uint64_t g_wide_block = 0;   // game memory (the game's malloc, once): "W_Bg_00"
 constexpr char kFrameName[] = "W_Bg_00";
-constexpr std::uint64_t kWideSizeAt = 16;
 constexpr float kPicture = 3840.0f;   // the layout's width (3840x2160)
 
-// The game's SetSize on `pane`, then read back: false (and the size written back as it was asked) when the game did
-// not keep it.
+// What the game's SetSize (f_8154b220) does to `pane`: the size kept at +0x58, then the game's own "size changed"
+// (f_8154b260). Not a call of SetSize itself: it takes the width and height in s0 and s1, and a call of ours gives s0
+// alone (given a pointer instead, it kept 0 as the width: no banner was ever widened). Read back: false when the game
+// did not keep the size.
 bool SetSize(Game& game, std::uint64_t pane, float w, float h) {
     const float size[2] = {w, h};
-    if (g_wide_block == 0 || !game.Write(g_wide_block + kWideSizeAt, size, sizeof size)) return false;
-    const auto done = game.Call(game.At(addr::kPaneSetSize), {pane, g_wide_block + kWideSizeAt, 0, 0, 0});
+    if (!game.Write(pane + addr::kPaneSizeAt, size, sizeof size)) return false;
+    const auto done = game.Call(game.At(addr::kPaneSizeDirty), {pane, 0, 0, 0, 0});
     float back[2] = {-1.0f, -1.0f};
     if (done && game.Read(pane + addr::kPaneSizeAt, back, sizeof back) && back[0] == w && back[1] == h) return true;
     return false;

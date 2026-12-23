@@ -259,8 +259,10 @@ the top middle; `hookshot/src/coop_party_hud.h`). A pack without the enemy set s
   position, scale and rotation and its parent's matrix. `f_8154cab0` is an entry inside `f_8154caa0`, not a function
   start of its own. (code, `hos_wide_ui.c`, `oot_wide.py`)
 - `f_8154ac30` gives a pane's size as drawn (s0, s1). (code, `hos_wide_ui.c`)
-- `f_8154b220` sets a pane's size (`+0x58` / `+0x5c`, at least 0) and marks it dirty (`f_8154b260`); the title uses it
-  on its button texts (notes). It does not scale text. (checked)
+- `f_8154b220` (pane, s0 width, s1 height) sets a pane's size (`+0x58` / `+0x5c`, at least 0) and marks it dirty
+  (`f_8154b260`, pane alone); the title uses it on its button texts (notes). It does not scale text. (checked) The
+  bridge's call gives s0 but not s1, so our code writes the size and calls `f_8154b260` (`SetSize` in
+  `coop_native_ui.cpp`).
 - Moving and showing a pane, as the balloons do: `f_80229650(part+0x40)` gives a balloon's root pane; it is moved as
   `f_8022a3e0` does (x, y at `+0x6c`; `f_815457d0` and `f_8154d540` tell the layout) and shown with `f_8022aea0`. A
   part's in and out animations: `f_802f0f00`, `f_802f0fe0`. (notes, never run)
