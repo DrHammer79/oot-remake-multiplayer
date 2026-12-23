@@ -58,6 +58,9 @@ async function opened(game: FakeGame, fake: Fake): Promise<void> {
   await game.frames(4);
 }
 
+/** The window. It has no title of its own: Longshot's title bar says the mod's name, "Squadala" */
+const theWindow = (game: FakeGame) => game.ui.windows()[0] ?? null;
+
 const inputs = (fake: Fake, ev?: string) => fake.got.filter((m) => m.t === "input" && (!ev || m.ev === ev));
 
 export default {
@@ -157,7 +160,7 @@ export default {
     const fake = await connected(game);
     await opened(game, fake);
     fake.send({ ...PAGE, rev: 2, rows: [
-      { name: "Host  your friend", value: "", kind: 4, on: 0, left: 0, right: 0, fixed: 0 },
+      { name: "Host: Saria", value: "", kind: 4, on: 0, left: 0, right: 0, fixed: 0 },
       { name: "Resync from host", value: "Resync", kind: 0, on: 0, left: 0, right: 0, fixed: 0 },
       { name: "Auto-rejoin", value: "Off", kind: 2, on: 0, left: 1, right: 1, fixed: 0 },
     ] });
@@ -172,6 +175,37 @@ export default {
     assert.equal(game.ui.layout(game.ui.find("Auto-rejoin")).height, one, "Auto-rejoin on one line");
     const ground = game.ui.look(window).background;
     assert.ok(ground[3] > 0.9, `the window's ground, nearly solid: ${JSON.stringify(ground)}`);
+  },
+
+  "the title is said once, and the rows stand in columns: texts, controls and values under each other, none cut": async (game, assert) => {
+    const fake = await connected(game);
+    await opened(game, fake);
+    assert.equal(theWindow(game)!.title ?? "", "", "no title of its own after the mod's name");
+    const row = (name: string, value: string, kind: number, right = 0) =>
+      ({ name, value, kind, on: 0, left: 0, right, fixed: 0 });
+    fake.send({ ...PAGE, rev: 2, selected: 1, rows: [
+      row("Host: Saria", "", 4), row("Resync from host", "Resync", 0), row("Unstuck", "Go", 0), row("Game rules", "", 0, 1),
+      row("Players", "2 of 4", 0, 1), row("Rules", "", 3),
+      row("Goal", "Dungeons", 1, 1), row("Return with Navi", "Dungeons and overworld", 1, 1),
+      row("Bunny Hood effect", "Faster running and longer jumps", 1, 1),
+      row("Night Gold Skulltulas expect Sun's Song", "", 2, 1), row("PvP", "", 2, 1),
+    ] });
+    await game.frames(6);
+    const at = (t: string) => game.ui.layout(game.ui.find(t));
+    const end = (b: { x: number; width: number }) => Math.round(b.x + b.width);
+    const left = Math.round(at("Host: Saria").x);
+    assert.ok(Math.abs(at("Rules").x - left) < 1, "a heading starts where a note does");
+    assert.equal(end(at("Go")), end(at("Resync")), "values end together");
+    assert.equal(end(at("2 of 4")), end(at("Resync")), "with or without an arrow after them");
+    const choice = (label: string) => game.ui.layout(game.ui.find({ kind: "Choice", label }));
+    const goal = choice("Goal");
+    for (const label of ["Return with Navi", "Bunny Hood effect"]) {
+      assert.equal(Math.round(choice(label).x), Math.round(goal.x), `${label}: its arrows under the others`);
+      assert.equal(end(choice(label)), end(goal));
+    }
+    assert.equal(Math.round(choice("PvP").x), Math.round(choice("Night Gold Skulltulas expect Sun's Song").x));
+    const long = game.ui.look(game.ui.find("Faster running and longer jumps")).fontSize;
+    assert.ok(long < game.ui.look(game.ui.find("Dungeons and overworld")).fontSize, "a long value in the small text");
   },
 
   "is a system mod: ipc, its window and its key granted": async (game, assert) => {
@@ -214,7 +248,7 @@ export default {
   "want open: the window shows the tabs, the page's rows, its help and prompts; show is sent": async (game, assert) => {
     const fake = await connected(game);
     await opened(game, fake);
-    const w = game.ui.window("Squadala");
+    const w = theWindow(game);
     assert.ok(w && w.open && w.focused);
     assert.ok(fake.got.some((m) => m.t === "show" && m.tab === 0));
     const t = game.ui.text();
@@ -275,12 +309,12 @@ export default {
     game.ui.nav("back");
     await game.frames(4);
     assert.equal(inputs(fake, "back").length, 1);
-    assert.ok(game.ui.window("Squadala")?.open, "taken: open again");
+    assert.ok(theWindow(game)?.open, "taken: open again");
     fake.backTaken = 0;
     game.ui.nav("back");
     await game.frames(4);
     assert.equal(inputs(fake, "back").length, 2);
-    assert.ok(!game.ui.window("Squadala")?.open, "not taken: closed");
+    assert.ok(!theWindow(game)?.open, "not taken: closed");
     assert.ok(fake.got.some((m) => m.t === "hide" && m.tab === 0));
   },
 
@@ -305,7 +339,7 @@ export default {
     await opened(game, fake);
     fake.send({ t: "want", what: "close" });
     await game.frames(3);
-    assert.ok(!game.ui.window("Squadala")?.open);
+    assert.ok(!theWindow(game)?.open);
     assert.equal(inputs(fake, "back").length, 0);
   },
 
@@ -420,7 +454,7 @@ export default {
     await opened(game, fake);
     fake.send({ t: "want", what: "longshot" });
     await game.frames(3);
-    assert.ok(game.ui.window("Squadala")?.open, "the window stays");
+    assert.ok(theWindow(game)?.open, "the window stays");
     assert.equal(inputs(fake).length, 0, "no press of the module's");
   },
 
@@ -451,7 +485,7 @@ export default {
     assert.equal(answers.length, 1);
     assert.equal(answers[0].answer, "no");
     assert.equal(inputs(fake, "back").length, 0, "B on the question is not the module's Back");
-    assert.ok(game.ui.window("Squadala")?.open, "the window stays, on its page");
+    assert.ok(theWindow(game)?.open, "the window stays, on its page");
     fake.send({ t: "want", what: "restart", how: "longshot", text: "Restart the game now?" });
     await game.frames(3);
     game.ui.press("Restart now");
