@@ -406,6 +406,8 @@ public:
         bool menu_wait_over = false;         // the menu wait passed kMenuWaitUs: the give-up clock runs again (log only)
         bool start_event = false;            // map_event: ask the map change event to scene/start (no event runs)
         bool no_starter = false;             // with start_event: ArrivalWatch's retry: the arrival starter emptied, kept count
+        bool no_link = false;                // with start_event: asked with no starter actor (AskForm::no_link)
+        std::string pending_event;           // with start_event: this event is asked instead (AskForm::pending_event)
         // With cancel_scene, not arrived (given up, the player left, a new
         // /teleport) and no load ran in this trip: put back the start name the
         // game had before our first ask, so it does not keep a start of a
@@ -465,6 +467,40 @@ private:
     std::uint64_t taken_us_ = 0;
 };
 
+// fix-mapchange-refused-0152 (rows 2299 2104 2202 2206 2208 2217 2271): why the game's event manager answered 0 to an
+// ask of ours. Its request (main+0xd7a820, read from main.flat) starts nothing and answers 0 when
+// - the manager's flag word (+0xb8) has bit 11 or bit 0 set (no event is taken at all);
+// - the request's starter is an actor with +0x30 bit 16 set, or +0x4ac & 3 not 0 (skipped for a request with no
+//   starter and while the actor's state is 7 to 11);
+// - the manager holds an event's name (+0xc0; the game reads "an event runs (+0x68) or this name is not empty" as one
+//   busy state in four places) and the request names another event.
+// The third is what a black picture after a load is: our map change reserved its arrival event, the manager waits
+// for it, it never begins, and every other event asked (the arrival watch's own retry of the map change too, and the
+// player's /unstuck or respawn after it) is refused for good. The reports hold counts only, so which gate answered
+// in each is not proven: the state is read on the game's thread right after every refused ask and named in the
+// warning, and the next ask is the one that state lets through (NextAskForm).
+struct Refusal {
+    bool read = false;            // the manager's state was read
+    std::uint32_t flags = 0;      // manager +0xb8
+    bool running = false;         // manager +0x68: an event runs
+    std::string pending;          // manager +0xc0: the event it waits for ("" none)
+    bool starter_gate = false;    // our Link (the starter): +0x30 bit 16 or +0x4ac & 3
+    bool AllRefused() const { return (flags & ((1u << 11) | 1u)) != 0; }
+};
+// The next ask after a refusal:
+// - pending_event: the manager waits for an arrival event one of our map changes reserved (`our_arrivals`) and no
+//   event runs: that event itself is asked, by name with no starter. That is the game's own call for a start with no
+//   entrance actor (Sequence/AfterChangeBanc's SeqExecuteKeepRequestEvent), it names the event the manager waits for,
+//   and no starter gate applies to it. Its start lets the arrival go on (the fade lifts, Link is handed back).
+// - no_link: only the starter gate stands: the same map change with no starter.
+// - map_change: the same ask again (nothing read, no gate seen, every event refused, or it waits for an event that is
+//   not ours: the game's to begin).
+enum class AskForm : std::uint8_t { map_change, no_link, pending_event };
+AskForm NextAskForm(const Refusal& refusal, const std::vector<std::string>& our_arrivals);
+// For the log: what the manager's state says ("" for a state not read).
+std::string RefusalText(const Refusal& refusal);
+const char* AskFormText(AskForm form);
+
 // rca-trial-start-warp-0144: one map change asked through MapChange (the play-test warp, the Trial of Courage's arena,
 // Heroes vs Villains' place, the arrival watch's retry), as Trip's map_event does for /teleport.
 // - held: not asked while it cannot be: no game, no Link actor or a load runs (these frames use nothing up, kHoldUs in
@@ -488,6 +524,13 @@ public:
     // ask was not taken, held again (log only). failed: given up (why()).
     Act Tick(const Local& local, bool game, std::uint64_t now_us);
     void Asked(std::uint64_t now_us);
+    // fix-mapchange-refused-0152: after Tick's `again`: the form of the next ask (NextAskForm) and, for
+    // pending_event, the event to ask. The first pending_event ask of a Want is not one of the kMaxAsks: it asks the
+    // arrival the game waits for, not the map change. An event that ran since the ask (the arrival began after all)
+    // makes the next ask the same map change whatever was read at the refusal.
+    void Refused(AskForm next, std::string pending = {});
+    AskForm form() const { return form_; }
+    const std::string& pending() const { return pending_; }
 
     Phase phase() const { return phase_; }
     bool active() const { return phase_ == Phase::held || phase_ == Phase::asked; }
@@ -505,6 +548,10 @@ private:
     int busy_left_ = 0;
     std::uint64_t since_us_ = 0;   // held since
     std::uint64_t last_us_ = 0;    // asked, or the last frame of an event after it
+    AskForm form_ = AskForm::map_change;
+    std::string pending_;
+    bool pending_asked_ = false;   // the one uncounted pending_event ask was made
+    bool event_since_ = false;     // an event ran after the last ask: what its refusal showed is out of date
     void Fail(std::string why);
 };
 
