@@ -331,7 +331,7 @@ TEST_CASE("rogue run: trial_me version 2 has the kit, versions 1 and 3 are read 
     REQUIRE(UnpackMe(b));
     CHECK(UnpackMe(b)->kit == 4);
     CHECK(UnpackMe(b)->version == 2);
-    // 0.15.2's value: its 8 bytes, the Starter kit, version 1
+    // 0.15.1's value: its 8 bytes, the Starter kit, version 1
     const Bytes old{1, 2, 0x01, 0x02, 3, 2, 9, 0};
     REQUIRE(UnpackMe(old));
     CHECK(UnpackMe(old)->version == 1);
@@ -340,7 +340,7 @@ TEST_CASE("rogue run: trial_me version 2 has the kit, versions 1 and 3 are read 
     CHECK_FALSE(UnpackMe(Bytes{1, 2, 0x01, 0x02, 3, 2, 9, 0, 4}));   // (version 1 is 8 bytes)
     CHECK_FALSE(UnpackMe(Bytes{2, 2, 0x01, 0x02, 3, 2, 9, 0}));      // (version 2 is 9 at least)
     CHECK(UnpackMe(Bytes{3, 2, 0x01, 0x02, 3, 2, 9, 0, 5, 77})->kit == 5);
-    // 0.15.2's own rule (its UnpackMe) takes ours: any version but its own by the first 8 bytes.
+    // 0.15.1's own rule (its UnpackMe) takes ours: any version but its own by the first 8 bytes.
     CHECK((b.size() >= 8 && b[0] != 0 && (b[0] != 1 || b.size() == 8) && b[1] < 4));
     // trial_run is as it was
     RunInfo r;
