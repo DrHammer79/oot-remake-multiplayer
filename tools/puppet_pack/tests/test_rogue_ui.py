@@ -370,6 +370,14 @@ class GameFilesTest(unittest.TestCase):
         self.assertEqual([fs.pane(hud, ru.HUD_LINE % i)[2:] for i in range(ru.HUD_LINES - 1)], [ru.HUD_LINE_SIZE] * 2)
         for n in ru.HUD_HIDE:
             self.assertTrue(hidden(hud, n), n)
+        # the lines in the game's light text, not T_Good_00's near black (fix-trial-images-0152)
+        hud_ed = snail_uiedit.Editor(snail_layout.Layout(bytes(hud)))
+        colours = snail_uiedit.palette(hud_ed.lay)
+        text = {k.text: colours[m.get("<I", 0x28)[0]] for k, m, *_ in hud_ed.dict_items(0x40)}
+        for i in range(ru.HUD_LINES):
+            for got, want in zip(text[ru.HUD_LINE % i], ru.HUD_LINE_LIGHT):
+                self.assertAlmostEqual(got, want, places=5)
+        self.assertLess(max(text[ru.HUD_LINE_SOURCE][:3]), 0.05)
         # Phase 1 icons: the HUD's own item button copied info["hud_icons"] times, stored hidden, in a row where the
         # picks line was; the picks line at its right end; the bar under the row.
         n = info["hud_icons"]

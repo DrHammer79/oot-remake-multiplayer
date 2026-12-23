@@ -43,6 +43,7 @@
 #include <utility>
 #include <vector>
 
+#include "coop_native_icon.h"
 #include "coop_native_ui.h"
 #include "coop_rogue_pick.h"
 #include "coop_rogue_screens.h"
@@ -139,6 +140,7 @@ public:
     static constexpr std::size_t kTextBytes = 128;
     static constexpr std::size_t kTexts = 16;
     static constexpr std::size_t kBlockBytes = kTextsAt + kTexts * (sizeof(CoopNativeUi::Ref) + kTextBytes);
+    static_assert(CoopNativeIcon::kScratchBytes <= kPathBytes, "FitTile's scratch is the path's room");
 
 private:
     std::uint64_t Path(CoopNativeUi::Game& game, std::uint64_t layout, const std::string& path);

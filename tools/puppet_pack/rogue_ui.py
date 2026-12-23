@@ -92,6 +92,10 @@ HUD_LINE = "T_RogueHud_%02d"           # coop_rogue_hud.h LinePath
 HUD_LINES = 3                          # CoopRogueHud::kLines
 HUD_LINE_SIZE = (1600.0, 60.0)         # each line's box at the source's own font size (44)
 HUD_LINE_GAP = 4.0
+# The lines' colour: the game's light text (most of its text panes; with this same font style on PaActorInfo_00's
+# T_Exclusive_00). T_Good_00's own is near black, made for the white plate behind "New Record!", which is hidden here:
+# dark letters on the scene (fix-trial-images-0152).
+HUD_LINE_LIGHT = (1.0, 0.99, 0.78, 1.0)
 HUD_HIDE = ("N_IsNewRecords_00", "P_Flash_00", "P_Eff_00")
 HUD_BAR = "Pa_RogueBar_00"             # P5: the level bar (coop_rogue_hud.h kBarPane)
 HUD_BAR_LAYOUT = "PaMpGauge_00"        # the game's magic gauge part
@@ -391,6 +395,7 @@ def bar_pane(status, timer, gauge, bottom=None):
 def make_hud_layout(timer, status=None, gauge=None, icons=False):
     """CoopRogueHud_00.buil from the mini-game timer's layout (see the notes); with status (PlayerStatus_00's bytes)
     and gauge (PaMpGauge_00's) the P5 level bar too; with status and icons the Phase 1 buttons too."""
+    from . import snail_uiedit
     _need(timer, (HUD_TIME, HUD_FRAME, HUD_LINE_SOURCE) + HUD_HIDE, HUD_SOURCE)
     places = hud_places(timer)
     width = bar_seen(gauge)[0] if gauge is not None else None
@@ -400,6 +405,10 @@ def make_hud_layout(timer, status=None, gauge=None, icons=False):
     try:
         names = [HUD_LINE % i for i in range(HUD_LINES)]
         _text_copies(ed, HUD_LINE_SOURCE, names, places, HUD_LINE_SIZE, HUD_SOURCE)
+        light = snail_uiedit.add_palette(ed.lay, HUD_LINE_LIGHT)
+        for name, material, _ in ed.dict_items(0x40):   # (each named as its pane)
+            if name.text in names:
+                material.set("<I", 0x28, light)
         if row:   # (the picks line: "+k" at the row's right end)
             x, y, w = row[1]
             v = ed.pane(names[-1])

@@ -29,6 +29,8 @@ inline constexpr std::uint64_t kCtor = 0xa37520;      // f_80a57520 (obj, layout
 inline constexpr std::uint64_t kVtable = 0x4be2cb8;   // 0x84c02cb8: the icon's vtable (main+)
 inline constexpr std::uint64_t kSet = 0xa73920;       // f_80a93920 (obj, const char** name, u32 hide)
 inline constexpr std::uint64_t kSetVisible = 0x20aea0;   // (pane, visible) (coop_form_swap_screen.h kSetVisible)
+inline constexpr std::uint64_t kAnimFind = 0x43d870;     // (layout, "part/animation") (coop_rogue_hud.h kAnimFind)
+inline constexpr std::uint64_t kAnimStopAt = 0x2d2d90;   // (animation, s0 frame) (coop_rogue_hud.h kAnimStopAt)
 inline constexpr std::uint64_t kObjBytes = 0x58;
 inline constexpr std::uint64_t kPane = 0x18;          // obj+: the picture pane
 inline constexpr std::uint64_t kHolder = 0x20;        // obj+: the texture holder (0: Set does nothing)
@@ -71,6 +73,19 @@ PictureHeap UiHeap(CoopNativeUi::Game& game);
 std::uint64_t Make(CoopNativeUi::Game& game, std::uint64_t layout, std::uint64_t scratch, std::uint64_t heap);
 // Names the object's texture (truncated to the cap); false when the call did not run.
 bool Set(CoopNativeUi::Game& game, std::uint64_t obj, std::string_view name, std::uint64_t scratch);
+// fix-trial-images-0152: the size of a picture on the game's item button (PaItemBtn_00). The icon textures are drawn to
+// fill their 512 units, the button's tile is about 298 wide, and the game sizes each item by the button's animation
+// "ItemPattern": f_80a96170 (button, item number) stops it at the item's own frame, whose key is the picture's scale
+// (nut 0.30, slingshot 0.48, boomerang 0.67). A button of ours that never stopped it kept frame 0, the Deku Stick's
+// scale 1.0: every picture far over its tile. kItemPattern's frame for a texture name: the game's own frame for an item
+// its item choice shows; for what it never shows there (swords, shields, bags, our CoopPick_ pictures) the frame of
+// those 37 that keeps the picture in the tile. The stick and the hammer, which the game lets stick out of the tile (the
+// hammer's frame also moves the button), take a frame that fits as well.
+inline constexpr const char* kItemPattern = "ItemPattern";
+float TileFrame(std::string_view name);
+// Stops the ItemPattern of the button part 'button' on 'layout' at name's frame; false when not found or not run.
+bool FitTile(CoopNativeUi::Game& game, std::uint64_t layout, std::string_view button, std::string_view name,
+             std::uint64_t scratch);
 // The object's load state (for the log) and its picture pane; none / 0 when unreadable.
 std::optional<std::uint32_t> LoadState(CoopNativeUi::Game& game, std::uint64_t obj);
 std::uint64_t Pane(CoopNativeUi::Game& game, std::uint64_t obj);
