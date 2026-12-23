@@ -3422,6 +3422,9 @@ public:
         }
         Pivot(system);
         Capstans(system);
+        if (fight_scene_.empty()) {
+            OweFightCount(system);  // a session that ended gets one frame of Share only: what it could not write, here
+        }
     }
 
     // The Forest Temple basement's turning floor (coop_pivot.h): found once a second while we are in the temple
@@ -3729,6 +3732,12 @@ public:
             fight_absent_said_ = false;
         }
         fight_counter_.Reset();
+        OweFightCount(system);
+    }
+
+    // The flag may still hold another number than 1 (the setter queue was full, or its data was not there in a load):
+    // tried again until it is 1, with no session too. Nothing owed: nothing is read.
+    void OweFightCount(Core::System& system) {
         if (fight_writer_.Raised() && Ready(system) && main_ != 0) {
             CoopHook::EmulatorMemory memory(system.ApplicationMemory(), main_);
             WriteFightCount(memory, 1);
@@ -12100,7 +12109,7 @@ private:
     u64 capstan_look_ms_ = 0;                         // its next search of the actor list
     CoopFightCount::Counter fight_counter_;           // FightCount
     CoopFightCount::Writer fight_writer_;
-    std::string fight_scene_;         // the scene it counts in
+    std::string fight_scene_;         // the scene it counts in (empty: no session, or no scene)
     bool fight_absent_said_ = false;  // "no such flag", said this session
     CoopEvery::Every cheat_every_{CoopEvery::kSecondUs};
     CoopCheatItems::State cheat_state_;

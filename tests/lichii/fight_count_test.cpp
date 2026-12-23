@@ -146,6 +146,12 @@ TEST_CASE("fight count: the flag is written only when it differs, never where it
     CHECK(w.Write(2, get, set) == Writer::Did::nothing);
     CHECK(sets == 1);
 
+    // Not to be read in a load at the session's end: a 1 is still owed.
+    flag.reset();
+    CHECK(w.Write(1, get, set) == Writer::Did::absent);
+    CHECK(w.Raised());
+    flag = 2;
+
     // Busy at the session's end: a 1 is still owed, and tried again.
     busy = true;
     CHECK(w.Write(1, get, set) == Writer::Did::busy);
