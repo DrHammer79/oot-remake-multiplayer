@@ -42,6 +42,8 @@ enum class Page { kMain, kHost, kJoin, kLocal, kSettings, kCommands, kCustomize,
                   kAddress, kFindOptions,
                   // design-rogue-core P1b: Game rules > Game modes > Trial of Courage (Arena, Start run / End run)
                   kTrial,
+                  // design-trial-feats-0153: Trial of Courage > Feats (goals, progress, Done), pages of 7 rows
+                  kTrialFeats,
                   // design-hv-setup-menu-0144: Heroes vs Villains' setup page (from Game modes and the title's Host a
                   // game) and its More rules (the values' pages)
                   kHvSetup, kHvRules };
@@ -73,7 +75,8 @@ inline constexpr const char* kCommandsHelp = "The chat's commands, and the key t
 // "local", "settings", "commands", "customize", "find", and G2b's "your-game", "invite", "connection", "rules",
 // "question", "set-you", "set-voice", "set-controls", "set-map", "set-hosting", "set-game", "who-can-join",
 // "down-but-not-out", "shared-items", "difficulty", "game-modes", P2's "address", "find-options", "custom-difficulty",
-// design-hv-setup-menu-0144's "hv-setup" and "hv-rules", and design-rogue-core P1b's "trial"
+// design-hv-setup-menu-0144's "hv-setup" and "hv-rules", design-rogue-core P1b's "trial" and
+// design-trial-feats-0153's "trial-feats"
 // (words with '-': the test parsers take [\w-]+).
 const char* PageWord(Page page);
 // The key that opens the chat box, in words, from LICHII_COOP_CHAT_KEY ("T"
@@ -302,6 +305,14 @@ struct Session {
         bool trip_busy = false;
         bool never_in = false;   // design-trial-midrun-players-0152 P2: that run was on when we came (Join run)
         std::string orphan;      // ... P3, at the result: the run's owner is gone, the line that says so ("": it is not)
+        // design-trial-feats-0153: our own feats in the table's order (coop_rogue_feats.h); empty: no Feats row
+        struct Feat {
+            std::uint8_t id = 0;
+            std::uint32_t have = 0;   // of the number its goal needs
+            bool done = false;
+            bool operator==(const Feat&) const = default;
+        };
+        std::vector<Feat> feats = {};
         bool operator==(const Trial&) const = default;
     };
     Trial trial;
@@ -641,6 +652,7 @@ private:
         // design-rogue-core P1b: Game modes' Trial of Courage row and its page's rows
         kOpenTrial, kTrialArena, kTrialStart, kTrialEnd, kTrialInfo, kTrialAgain, kTrialBack,
         kTrialLeave, kTrialRejoin,   // design-trial-guest-page-0145 P2: a guest's rows
+        kOpenTrialFeats, kTrialFeatsPage,   // design-trial-feats-0153: the Trial page's last row, its page's Page row
         kSteam,   // steam-opt-in-0151: Settings' Use Steam row, and the question page that asks it first
         kJoinUnsaved   // design-join-in-game-save-first-0153: Join a game's Join without saving
     };
@@ -678,6 +690,8 @@ private:
     bool TrialOn() const { return session_.trial.state != 0; }   // a Trial of Courage run is on (design-rogue-core 4.6)
     Line TrialRow() const;                                        // Game modes' Trial of Courage row
     void TrialLines(std::vector<Line>& out) const;                // its page
+    int TrialFeatsPages() const;
+    void TrialFeatsLines(std::vector<Line>& out) const;           // ... > Feats
     void FoundLines(std::vector<Line>& out) const;   // the games found, a page of them (Games near you, Public games)
     void JoinFormLines(std::vector<Line>& out, bool off) const;   // Type an address's rows
     void YourGameLines(std::vector<Line>& out, bool host) const;
@@ -797,6 +811,7 @@ private:
     Section section_ = Section::kPublic;       // the Find page's list (design-lobby-sections-0144; the title: All)
     std::string find_search_, search_before_; // its search, as typed
     int find_filter_ = 0, find_sort_ = 0;      // its filter and order (CoopBrowse)
+    int trial_feats_page_ = 0;                 // Feats' page of rows (from 0)
     int hv_page_ = 0;                          // More rules' page of rows (from 0)
     int hv_setup_page_ = 0;                    // the setup page's page (from 0)
     Page hv_setup_from_ = Page::kGameModes;    // where the setup page was opened (B goes back there)
