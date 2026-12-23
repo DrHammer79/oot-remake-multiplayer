@@ -4,6 +4,7 @@
 """
 import contextlib
 import io
+import json
 import os
 import re
 import random
@@ -5815,6 +5816,104 @@ class EnemyBasesTest(unittest.TestCase):
         self.assertIn("Not read: Enemy_C_Anubis", self.lines[0])
         self.put("Enemy_C_Anubis", "Enemy_Anubis")
         self.assertEqual(self.run_it()["Enemy_C_Anubis"], "Enemy_Anubis")
+
+
+class EnemySetTest(unittest.TestCase):
+    """design-enhanced-enemies-squadala-side-0153 phase 1: the builder's manifest in the module's words."""
+    SEED = "randomizer-1"
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp(prefix="enemy_set_test_")
+        self.mods, self.lines = os.path.join(self.dir, "mods"), []
+        os.makedirs(self.mods)
+        self.out = os.path.join(self.mods, mt.ENEMY_SET_FILE)
+
+    def tearDown(self):
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+    def manifest(self, **changes):
+        m = {"foundation_version": 1, "catalogue_sha256": "0" * 64, "builder_version": "0.9.2+abc", "custom": False,
+             "enhanced": True, "extra_behaviors_sha256": None, "built_files_sha256": "a" * 64, "skipped": [],
+             "actors": {"Enemy_Moblin_Club": {"base": "Enemy_Moblin_Club", "in_place": True, "layers": ["enhanced"]}},
+             "projectiles": [{"actor": "Octorok_Bullet_Enemy_Moblin_Club", "maker": "Enemy_Moblin_Club", "sync": "shared"},
+                             {"actor": "BeamosBeam_Enemy_A", "maker": "Enemy_A", "sync": "lasting_beam"}],
+             "gamedata_flags": [{"name": "Squadala_FightPlayerCount", "type": "Int", "default": 1, "save": False}]}
+        m.update(changes)
+        return m
+
+    def put(self, manifest, mod=SEED):
+        os.makedirs(os.path.join(self.mods, mod, "romfs"), exist_ok=True)
+        if manifest is not None:
+            with open(os.path.join(self.mods, mod, mt.ENEMY_MANIFEST), "w", encoding="utf-8") as f:
+                f.write(manifest if isinstance(manifest, str) else json.dumps(manifest))
+
+    def run_it(self):
+        self.lines = []
+        return mt.enemy_set(self.mods, self.lines.append)
+
+    def text(self):
+        return read(self.out).decode("utf-8").split("\n")[:-1]
+
+    def test_the_seeds_manifest_becomes_the_modules_list(self):
+        self.put(self.manifest())
+        self.assertTrue(self.run_it())
+        self.assertEqual(self.text(), [
+            "coop-enemies 1", "source randomizer-1", "built " + "a" * 64, "extra -", "bits 2", "skipped 0",
+            "flag Squadala_FightPlayerCount", "shot BeamosBeam_Enemy_A Enemy_A lasting_beam",
+            "shot Octorok_Bullet_Enemy_Moblin_Club Enemy_Moblin_Club shared"])
+        before = os.stat(self.out).st_mtime_ns
+        self.assertTrue(self.run_it())
+        self.assertEqual(os.stat(self.out).st_mtime_ns, before)   # (the same list is not written again)
+        self.put(self.manifest(extra_behaviors_sha256="B" * 64, custom=True, skipped=[
+            {"file": "010-club.json", "enemy": "Enemy_Moblin_Club", "reason": "x"}]))
+        self.assertTrue(self.run_it())
+        self.assertEqual(self.text()[3:7], ["extra " + "b" * 64, "bits 7", "skipped 1", "skip 010-club.json"])
+        mt.undo(self.mods, self.lines.append)
+        self.assertFalse(os.path.exists(self.out))
+
+    def test_no_manifest_no_file_and_no_word(self):
+        self.put(None)
+        with open(self.out, "w") as f:
+            f.write("an old seed's")
+        self.assertEqual((self.run_it(), self.lines), (False, []))
+        self.assertFalse(os.path.exists(self.out))
+
+    def test_one_source_the_seed_else_the_kits_own(self):
+        self.put(self.manifest(built_files_sha256="c" * 64), mod=mt.OWN_ENEMIES)
+        self.put(self.manifest(built_files_sha256="d" * 64), mod="some-mod")   # (neither: the mods check names it)
+        self.assertTrue(self.run_it())
+        self.assertEqual(self.text()[1:3], ["source " + mt.OWN_ENEMIES, "built " + "c" * 64])
+        self.put(self.manifest())
+        self.assertTrue(self.run_it())
+        self.assertEqual(self.text()[1], "source randomizer-1")
+        shutil.rmtree(os.path.join(self.mods, self.SEED))
+        shutil.rmtree(os.path.join(self.mods, mt.OWN_ENEMIES))
+        self.assertFalse(self.run_it())
+        self.assertFalse(os.path.exists(self.out))
+
+    def test_a_manifest_the_kit_does_not_know_is_said_and_not_used(self):
+        for bad in (self.manifest(foundation_version=2), self.manifest(foundation_version=True), "{", "[]", "[" * 100000,
+                    self.manifest(built_files_sha256="a"), self.manifest(extra_behaviors_sha256=""),
+                    self.manifest(projectiles={}), self.manifest(custom=1), self.manifest(skipped=[1])):
+            with self.subTest(bad=str(bad)[:60]):
+                self.put(self.manifest())
+                self.assertTrue(self.run_it())
+                self.put(bad)
+                self.assertFalse(self.run_it())
+                self.assertIn("not used", self.lines[0])
+                self.assertFalse(os.path.exists(self.out))
+
+    def test_projectile_rows(self):
+        shot = {"actor": "S", "maker": "Enemy_A", "sync": "per_player"}
+        self.put(self.manifest(projectiles=[shot, dict(shot, actor="a b"), dict(shot, maker="Obj_Pot"),
+                                            dict(shot, actor="x" * 65), {"actor": "T", "maker": "Enemy_A"}]))
+        self.run_it()
+        self.assertEqual(self.text()[-2:], ["shot S Enemy_A per_player", "shot T Enemy_A -"])
+        self.assertIn("3 of its projectiles left out", self.lines[0])
+        self.put(self.manifest(projectiles=[dict(shot, actor=f"S{i:02}") for i in range(70)]))
+        self.run_it()
+        self.assertEqual(sum(l.startswith("shot ") for l in self.text()), mt.ENEMY_SET_SHOTS)
+        self.assertIn("6 of its projectiles left out", self.lines[0])
 
 
 if __name__ == "__main__":
