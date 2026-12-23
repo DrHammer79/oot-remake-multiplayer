@@ -7,6 +7,7 @@
 #pragma once
 
 #include <cstddef>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -18,6 +19,7 @@ namespace CoopSeedGate {
 enum class Action {
     kBuild,    // the host plays a seed of the Mods tab: this game builds it (the host's values become its own)
     kTurnOff,  // the host plays the base game: this game's randomizer and every seed folder off
+    kEnemiesDiffer,   // the enemy files are not the host's (its seed is, or neither has one): `lines` say; Back only
     kNone,     // nothing this game can do itself (a hand-put seed, another kit, the host's settings changed): `lines` say
 };
 
@@ -31,7 +33,7 @@ struct Offer {
     std::string title;               // one line for the log: what differs
     std::vector<std::string> lines;  // the question (kBuild, kTurnOff) or what to do by hand (kNone), each <= kLineBytes;
                                      // "" a blank line
-    std::string yes;                 // the Yes row's words; empty: no Yes (kNone)
+    std::string yes;                 // the Yes row's words; empty: no Yes (kNone, kEnemiesDiffer)
     // kBuild: the host's randomizer values, to become this game's own (the control mod's settings), and the seed
     // folder they make (CoopRando::FolderFor), the host's own.
     std::string seed, preset, settings;
@@ -51,6 +53,10 @@ void FillSummary(Offer& offer, const CoopRandoSchema::Schema& schema, const Coop
 // does not count and that Yes switches it off (fix-seed-builds-old-one-0144).
 Offer Plan(const coop::protocol::JoinWorld& world, const std::vector<coop::protocol::ModEntry>& mine,
            const std::string& own_release, const std::vector<std::string>& by_hand = {});
+
+// For the log: both games' enemy files, and which of the two hashes differs.
+std::string EnemyDiff(const std::optional<coop::protocol::EnemyFiles>& host,
+                      const std::optional<coop::protocol::EnemyFiles>& mine);
 
 // The pages after a Yes, each line <= kLineBytes: the build under way (the seed and its settings, cut to fit; what is
 // happening in the help line under them, kBuildingHelp), done (the game closes on Okay or Back), and failed (`why` goes

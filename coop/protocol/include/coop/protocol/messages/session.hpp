@@ -82,10 +82,13 @@ namespace coop::protocol {
 // (trailing bytes), so it would miss the shared boss intro start: it is refused at HELLO instead.
 // Also 29 (0.15.1 shipped on 28 without them): design-boss-rally-0151 P-A, component 30 kind 4 (reflect) and
 // DAMAGE cause 15 (rally_return) with its 16-byte rally tail.
-// 30 (0.15.2, on top of 29; docs/protocol.md "Protocol 30" lists all it adds): the Malice raise
+// 30 (test builds before 0.15.2, on top of 29; docs/protocol.md "Protocol 30" lists all it adds): the Malice raise
 // (design-hv-open-options-0152 M1), MALICE_STATE 600 and RAISE_ASK 601. A 29 game would skip its meter and a 29 server
 // never answers an ask, so the host's Malice spawns option would do nothing there: refused at HELLO instead.
-inline constexpr std::uint16_t kProtocolVersion = 30;
+// 31 (0.15.2, on top of 30; docs/protocol.md "Protocol 31"): HELLO and REFUSED wrong_world carry the enemy files a game
+// plays with (EnemyFiles, design-enhanced-enemies-squadala-side-0153). A 30 reader would take the block for a key share
+// or trailing bytes, so mixed versions are refused at HELLO.
+inline constexpr std::uint16_t kProtocolVersion = 31;
 // A public game (anyone joins without typing a password) lists itself on the relay's room list with this bit
 // on top of kProtocolVersion; the relay repeats the version as given. A listing without it is a private game
 // (or an older kit's): the joiner asks for the host's password and never tries the public one on it.
@@ -127,6 +130,18 @@ struct ModSetting {
   bool operator==(const ModSetting&) const = default;
 };
 
+// Which enemy files a game plays with (design-enhanced-enemies-squadala-side-0153 4.2): the two hashes of the enemy
+// builder's manifest. A game with no such files (the base game, a seed with no manifest) has none at all.
+// On the wire: u8 has (0 or 1), then only with 1: built (32), extra (32), u8 bits.
+struct EnemyFiles {
+  using Digest = std::array<std::uint8_t, 32>;  // a SHA-256
+  static constexpr std::uint8_t kCustom = 1, kEnhanced = 2, kExtra = 4;
+  Digest built{};         // the enemy files' own, the same for every host platform
+  Digest extra{};         // the extra enemy folder's; zeros without kExtra
+  std::uint8_t bits = 0;  // kCustom | kEnhanced | kExtra: only said, the two hashes decide
+  bool operator==(const EnemyFiles&) const = default;
+};
+
 // HELLO, client to server. The protocol version is always the first two bytes
 // of the body, in every protocol version, so a server can refuse a client
 // whose HELLO it cannot otherwise read (see hello_protocol_version).
@@ -151,6 +166,9 @@ struct Hello {
   // game). Written after the nickname, before the key share. The server lets the game in only when these are the
   // host's (coop/protocol/mod_world.hpp join_check). ModEntry::version is not sent (always empty).
   std::vector<ModEntry> seeds{};
+  // The enemy files this game plays with (protocol 31), written after the seeds; none: no such files. A joiner gets in
+  // only with the host's (join_check).
+  std::optional<EnemyFiles> enemies{};
   bool operator==(const Hello&) const = default;
 };
 
@@ -221,6 +239,7 @@ enum class WorldMismatch : std::uint8_t {
   missing = 1,      // the host plays a seed the game lacks (it plays the base game, or another seed)
   other_files = 2,  // the game has the host's seed folder, with other files (another OOTRR, or another copy)
   extra = 3,        // the game plays a seed the host does not (the host plays the base game, or another seed)
+  enemies = 4,      // the seeds are the host's (or neither has one), the enemy files are not (protocol 31)
 };
 struct JoinWorld {
   WorldMismatch mismatch = WorldMismatch::missing;
@@ -230,6 +249,8 @@ struct JoinWorld {
   // The host's MOD_SETTINGS values of the randomizer (mod id "oot-remake-randomizer": on, seed, preset, settings,
   // hand_seed, ...), as it sent them; empty when it sent none. At most kMaxModSettingEntries.
   std::vector<ModSetting> rando;
+  // The host's enemy files (its HELLO's), whatever differs; none: it has none. Written last.
+  std::optional<EnemyFiles> host_enemies{};
   bool operator==(const JoinWorld&) const = default;
 };
 

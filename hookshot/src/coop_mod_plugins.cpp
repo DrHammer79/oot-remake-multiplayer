@@ -3,6 +3,7 @@
 #include "coop_mod_plugins.h"
 
 #include "coop_mod_screens.h"
+#include "coop_rogue_wire.h"
 
 #include <cmath>
 #include <cstdio>
@@ -381,8 +382,9 @@ void ApiRestartNeeded(const CoopModApi* self, const char* reason) {
 
 // ---- (API v4) the data channel ----
 
-// Co-op's own values go under this id; a mod that calls itself so gets no data channel.
-constexpr std::string_view kCoopId = "coop";
+// Co-op's own values go under the mod ids "coop" and "coop.trial" (coop_rogue_wire.h OwnId); a mod that calls itself so
+// gets no data channel.
+using CoopRogueWire::OwnId;
 
 struct DataCall {
     coop_mod_data_fn fn;
@@ -402,8 +404,8 @@ int DataSet(Slot* s, const char* key, const void* value, std::size_t len) {
         return 0;
     }
     std::string problem;
-    if (s->id == kCoopId) {
-        problem = "the mod id \"coop\" is co-op's own";
+    if (OwnId(s->id)) {
+        problem = "the mod id \"" + s->id + "\" is co-op's own";
     } else if (len > COOP_MOD_DATA_MAX_BYTES) {
         problem = "longer than 64 bytes";
     } else if (!s->game->data_set) {
@@ -427,7 +429,7 @@ int DataSet(Slot* s, const char* key, const void* value, std::size_t len) {
 }
 
 std::optional<std::vector<std::uint8_t>> DataGet(Slot* s, std::uint8_t player, const char* key) {
-    if (s == nullptr || key == nullptr || s->id == kCoopId || !s->game->data_get) {
+    if (s == nullptr || key == nullptr || OwnId(s->id) || !s->game->data_get) {
         return std::nullopt;
     }
     return s->game->data_get(player, s->id, key);
@@ -829,7 +831,7 @@ void Host::Frame() {
     if (game_.take_data) {
         for (const Game::DataChange& change : game_.take_data()) {
             for (auto& s : slots_) {
-                if (s->id != change.mod_id) {
+                if (s->id != change.mod_id || OwnId(s->id)) {
                     continue;
                 }
                 for (const auto& cb : s->data) {
