@@ -1324,6 +1324,7 @@ When a prepare is refused, and what puts a record back unseen (row 2207, Barinad
 
 - prepare takes a record only when its bullet sleeps (actor state 3 or 6), its state (+0xde) is 0 and nothing is asked of the actor (main+0x3036610). A sleep asked now ends in a later frame, so a prepare in the same frame is refused; the game's own Prepare node asks again each frame, and so does our caller now (`Table::AskAgain`, 1.5 s at most).
 - main+0x2eb2850 (AI node OneShotPrapreShooterSleep, run when the attack is left: Barinade, Ganon, Ganondorf, Phantom Ganon, Koume, Kotake) puts back every prepared record without the wrapped sleep. The table looks at the records' states once a frame (`Table::Follow`): the owner lists it as a sleep, a copy prepares again what the owner still holds.
+- a shot bullet that ends by itself (main+0x3036530) puts its record back with no sleep call, so the owner's list does not say it. A copy's ball can still fly then (state 2), and its record takes no prepare: Ganondorf's and Phantom Ganon's light ball (one record) was not made at the owner's next throw (row 2297). The owner's prepare of a record proves its last shot of it is over, so a copy whose prepare is refused puts its own old one to sleep first (`Table::EndOldShot`; main+0x2eb2760 takes a sleep in any state but 5).
 
 ## Not known yet (for the in-game check)
 
@@ -1809,7 +1810,8 @@ Hand states (the hand's LandBattle selector [1], S32 cases, each attack's `Execu
 1 `BasicAttack` (punch), **3 `BasicAttack:Clap`**, 4 `:Swipe`, 8 `:Crush`, 9 `:NigiNigi`; 2 verb 12, 12 verb 132, 14 verb
 131, 0/10/11 verb 40. Targets: the body's selector reads the body's own target (`TargetPos` <- [30]
 `QueryTargetGetTargetInfoActor`); no message carries a target or a player; each hand runs its own target nodes
-(`QueryTargetGetTargetInfoActor` x8, `QueryMathCalcDirAndDistToTarget` x46, `Common.MinimumPerceptionSetTarget`).
+(`QueryTargetGetTargetInfoActor` x8, `QueryMathCalcDirAndDistToTarget` x46, `Common.MinimumPerceptionSetTarget`). In co-op both hands run in the body's owner's game and their slot 0 is set to
+the body's pick, except in 3 and 9 (boss-multiplayer.md, "Bongo Bongo's hands").
 
 **two-hand order = the order `0x34260000` with StateId 3 (`BasicAttack:Clap`) to both hands (Attack [4] and [6]),
 out while the body's `RightHandState` and `LeftHandState` are both 3 and its `ActionEnd` is still false** (Attack's
@@ -1826,6 +1828,21 @@ actor; that the selector [1]'s input key is the hand's `ActionState` (a blackboa
 `ActionEnd`; how the selector picks `SendIdRight`/`SendIdLeft` (native, attack list in `BongoBongoParam`, not dumped)
 and whether it still picks the clap with one hand dead; HandIndex 1's branch (main+0x28bc5c0, read as RightHand); who writes
 `IsInterruptLeftHand`/`IsInterruptRightHand` (native main+0x264c728, owner class not named). Not seen in a game.
+
+### Bongo Bongo's on-stage check (bongo-poison-idle, read only)
+
+Read from main (build e0f3ccfa) and `BongoBongoParam`; not seen in a game.
+- `SelectorBongoBongoActionSeq`'s update (main+0x2b13d40) calls main+0x2b146f0 at +0x2b13f20 and +0x2b13fb8 and puts the
+  answer in its output `IsOnStage` [node+0x198].
+- True when all three hold: the distance on the floor plane from the stage's centre [node+0xd4..0xdc] to `TargetPos`
+  [node+0x178] is at most a float of `BongoBongoParam` (taken to be `DamageStageRadius`, 12.0 m: the only stage radius in
+  it); the target is not more than 1.0 m below the centre; slot 0's target is not in state 7 (main+0x3062550; what that
+  state is, is not known).
+- `TargetPos` is the place of slot 0's target. The owner's own Link is not asked for.
+- The centre is the body's blackboard Vec3 `Enemy_DungeonBoss_BongoBongo_CenterPos`. Who writes it was not found; the
+  drum's middle (-138.3, -11.5, 22.0) is used for it.
+- While it is false in the Wait child, the wait counter [node+0x20] (300 frames, 5 s) is set back to full every frame.
+  So he attacks only after 5 s in a row with a target on the drum. Solo: Link off the drum, no attacks.
 
 ## Gohma's intro skipped and her AI restarted on a second visit (fix-boss-gohma-intro-0151, 0.15.1)
 
@@ -1899,7 +1916,7 @@ height and the distance worked out this way match the guest's log line; the spee
 Test: "gohma-drop-copy" in `tests/lichii/objects_test.cpp`. **Not yet seen in a game.** The players' report that Gohma
 "hangs in the air" at the start may be another fault: this one puts her too low.
 
-## A copy "does not take verb 233": the far-distance move is each game's own (fix-enemy-verb233-cause-0153, 0.15.3)
+## A copy "does not take verb 233": the far-distance move is each game's own (fix-enemy-verb233-cause-0153, 0.15.2)
 
 Many reports said "the owner's move (verb 233) was asked again 3 times, not taken", for every kind of enemy, mostly
 with the copy's slot in verb 40. The game names its 282 action verbs in one table (main+0x4b4abc8, a string pointer per

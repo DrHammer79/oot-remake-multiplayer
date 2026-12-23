@@ -225,6 +225,18 @@ TEST_CASE("rogue hud: a joiner's wait for the next wave") {
     CHECK(t == std::vector<std::string>{"12:34", "Saria is choosing", "You join at the next wave", ""});
 }
 
+TEST_CASE("rogue hud: a shrine's line stands in place of the wave (design-trial-six-merge-0153)") {
+    using K = hud::Status::Kind;
+    const auto run = Run(7, 5, 34, 60, 0, 754000);
+    hud::Status s{.kind = K::shrine, .line = "Shrine of Power 60 %"};
+    const auto t = hud::TextsFor(run, {"Bomb Bloom 2"}, {}, std::nullopt, s);
+    CHECK(t == std::vector<std::string>{"12:34", "Shrine of Power 60 %", "Level 5   34 / 60", "Bomb Bloom 2"});
+    s.line.clear();
+    CHECK(hud::TextsFor(run, {}, {}, std::nullopt, s)[1] == "Wave 7");
+    s.line = std::string(400, 'W');
+    CHECK(nui::Width(hud::TextsFor(run, {}, {}, std::nullopt, s)[1]) <= hud::kLineWidth);
+}
+
 TEST_CASE("rogue hud: up from my arrival in the arena to the end of the waves") {
     using S = CoopRogue::RunState;
     for (const S s : {S::idle, S::gather, S::countdown, S::waves, S::over, S::result, S::leaving}) {
@@ -258,7 +270,14 @@ TEST_CASE("rogue result: the run line and one line per player, +N past the lines
     CHECK(t[2] == "Link: 3 picks");
     CHECK(t[3].empty());
     CHECK(t[4].empty());
-    CHECK(t[5] == "A: Again   B: Back");
+    CHECK(t[5].empty());   // (no feat done in this run)
+    CHECK(t[6] == "A: Again   B: Back");
+    t = res::TextsFor(run, {{"Saria", 5}}, {}, host, "Feats: Reach wave 10 (+2 more)");
+    CHECK(t[5] == "Feats: Reach wave 10 (+2 more)");
+    CHECK(t[6] == "A: Again   B: Back");
+    // (the pane of each text: the feats' own, new one stands over the buttons' line, which keeps its number)
+    CHECK(res::Panes() == std::vector<std::string>{"T_Text_00", "T_RogueResult_00", "T_RogueResult_01", "T_RogueResult_02",
+                                                   "T_RogueResult_03", "T_RogueResult_05", "T_RogueResult_04"});
     const auto of = [&](std::size_t n) { return res::TextsFor(run, std::vector<res::Player>(n, {"P", 1}), {}, host); };
     for (const std::size_t n : {std::size_t{0}, std::size_t{1}, std::size_t{4}, std::size_t{5}, std::size_t{9}}) {
         CHECK(of(n).size() == res::Panes().size());
@@ -901,6 +920,24 @@ TEST_CASE("rogue hud icons: no slots or a row with no picture: the names line (o
     const auto l = hud::SlotsFor({{1, 1}, {7, 1}}, TestRow, TestPicture, 6);
     CHECK(l.text);
     CHECK(l.shown.empty());
+}
+
+TEST_CASE("rogue hud icons: my Momentum's button after the last pick, only with a level and a button left") {
+    const auto picks = hud::SlotsFor({{1, 2}, {2, 1}}, TestRow, TestPicture, 4);
+    const auto l = hud::WithMomentum(picks, 3, 4);
+    REQUIRE(l.shown.size() == 3);
+    CHECK(l.shown[0] == picks.shown[0]);   // (no pick moves)
+    CHECK(l.shown[1] == picks.shown[1]);
+    CHECK(l.shown[2].picture == "Armor_Child_Mask_Bunny");
+    CHECK(l.shown[2].level == "3");
+    CHECK(l.more == 0);
+    CHECK(hud::WithMomentum(picks, 0, 4) == picks);
+    CHECK(hud::WithMomentum(picks, 3, 2) == picks);   // (every button a pick's)
+    const auto over = hud::SlotsFor({{1, 2}, {2, 1}, {3, 1}}, TestRow, TestPicture, 2);
+    CHECK(hud::WithMomentum(over, 5, 2) == over);
+    CHECK(hud::WithMomentum(hud::SlotsFor({}, TestRow, TestPicture, 4), 1, 4).shown.size() == 1);   // (no pick yet)
+    const auto names = hud::SlotsFor({{1, 1}}, TestRow, TestPicture, 0);
+    CHECK(hud::WithMomentum(names, 5, 4) == names);
 }
 
 TEST_CASE("rogue hud icons: the picks line is +k (or nothing) beside the buttons, the names line without them") {

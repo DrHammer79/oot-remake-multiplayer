@@ -15,10 +15,12 @@
 #include <mutex>
 #include <optional>
 #include <set>
+#include <span>
 #include <string>
 #include <string_view>
 #include <system_error>
 #include <utility>
+#include <vector>
 
 #include "common/logging.h"
 #include "coop/host/save_transfer.hpp"
@@ -38,14 +40,20 @@
 #include "coop_enemy_forms_game.h"  // rca-trial-form-start-0144: a form ends before Start's save
 #include "coop_game_clock.h"        // fix-trial-clock-in-hold-0145: the run's clock (RunMs)
 #include "coop_pause_world.h"       // fix-trial-pick-nav-0144: the party's pause holds the run's clock (RunMs)
+#include "coop_file_write.h"
+#include "coop_rogue_feats_game.h"  // design-trial-feats-0153: the feats
 #include "coop_rogue_elite.h"      // P2: the champion wave's clock hold
+#include "coop_rogue_features.h"   // design-trial-six-merge-0153: the run's features (FeaturesFrame)
 #include "coop_rogue_kit.h"
+#include "coop_rogue_kits.h"
 #include "coop_rogue_records.h"
 #include "coop_mod_data.h"
 #include "coop_local_net.h"     // design-trial-seats-0145 S3: our seats' session numbers (trial_seats)
 #include "coop_rogue_run.h"
+#include "coop_rogue_wire.h"    // design-trial-six-merge-0153: mod "coop.trial"
 #include "coop_rogue_spawn.h"   // field arena F0: ParseHour, CentreLine
 #include "coop_save.h"
+#include "coop_save_first.h"
 #include "coop_teleport_game.h"
 #include "coop_time.h"          // field arena F0: /trial time (the game's own setter)
 #include "coop_testinput.h"
@@ -57,23 +65,15 @@ namespace {
 namespace fs = std::filesystem;
 namespace save = coop::host::save;
 
-// trial-saves-trips-0144: no new save on disk = no trip. Our autosave asked: waited for this long with the pause menu
-// shut (the game may write nothing under it), kSaveCapMs in all; then Start is refused and the story goes on.
-// build-trial-start-cooldown-0144 (rca-trial-no-enemies-0144 fault 2): right after a save (a load too) the game's gate
-// refuses for its cooldown, ~15 s of play, and that cooldown does not count under the pause menu. While the gate
-// refuses for it alone the time is not part of kSaveWaitMs or kSaveCapMs: waited at most kSaveCoolCapMs with the menu
-// shut in all, the player told how long (once the hook has measured it, else after kCoolLineMs).
-// (kSaveWaitMs, kSaveCapMs, kSaveCoolCapMs, kSaveMenuCapMs and the give-up test: KitSaveWait, coop_rogue_module.h)
-constexpr std::uint64_t kCoolLineMs = 1000;
-constexpr std::uint64_t kMenuLineMs = 1500;      // the menu still open this long after the ask: "close the menu"
-constexpr std::uint64_t kSaveLookMs = 100;       // the story folder looked at this often
-constexpr std::uint64_t kSaveSettleMs = 500;     // the new save's last write this old: whole (progress.sav, caption.sav)
+// trial-saves-trips-0144: no new save on disk = no trip: our autosave asked and waited for (CoopSaveFirst::Wait), else
+// Start is refused and the story goes on.
 constexpr std::uint64_t kTitleWaitMs = CoopPauseTab::kToTitleMs + 10000;
 constexpr std::uint64_t kPressLineMs = 20000;    // on the title this long with the run file mounted: "Press Continue"
 constexpr std::uint64_t kArenaWaitMs = 30000;
 constexpr int kHeartsAfterFrames = 60;           // design Not proven 4: the hearts read 60 frames after the load
 constexpr std::uint64_t kKitInMaxMs = 60000;     // rca-trial-start-warp-0144: the run file in, Link free by then
 constexpr const char* kDefaultArena = "BarinadeStage";   // design-rogue-core 2 (fallback order: GanondorfStage)
+constexpr const char* kCloseMenuLine = "close the menu: your game saves first, then the run starts.";
 constexpr const char* kSaveRefusedLine =
     "your game did not save just now, so there is no run and your story goes on. (Is the game's autosave on?)";
 constexpr const char* kSaveMenuLine =
@@ -95,9 +95,6 @@ constexpr const char* kSaveHeldLine =
 enum class Step { idle, kit_saving, kit_to_title, kit_loading, kit_in, arena, back_to_title, title_load, again_to_title,
                   title_stuck };
 
-// Each slot_NN of a save folder with a progress.sav, and when that was written.
-using SlotTimes = std::map<std::string, fs::file_time_type>;
-
 struct State {
     Step step = Step::idle;
     std::uint64_t t0 = 0;
@@ -105,11 +102,9 @@ struct State {
     CoopRogue::Age age = CoopRogue::Age::child;
     std::string own_dir;
     std::string slot_dir;
-    SlotTimes saves;                              // own_dir's slots when our autosave was asked
-    std::optional<fs::file_time_type> new_save;   // kit_saving: a slot written since, its write time (settling)
-    std::uint64_t new_save_at = 0;                // ... and when that time was first seen
+    CoopSaveFirst::SlotTimes saves;               // own_dir's slots when our autosave was asked
+    CoopSaveFirst::Wait wait;                     // kit_saving: the wait for that save
     std::uint64_t looked = 0;                     // the story folder's last look
-    bool menu_up = false;                         // kit_saving: the pause menu at the last frame
     bool start = false;   // kit_saving: our own Start, its run begins once the save is in (BeginRun)
     int kit_values = 0;
     int frames = 0;
@@ -117,12 +112,9 @@ struct State {
     std::string scene;
     bool run = false;   // (P1a) a step of the run's trip, not a dev command's
     // arena (rca-trial-start-warp-0144): the arena's kArenaWaitMs counts from the first real ask, with our Link there
-    // (a load stands it still); the step's own cap is kGatherMaxMs from t0. kit_saving: the time with the menu shut.
+    // (a load stands it still); the step's own cap is kGatherMaxMs from t0.
     std::uint64_t waited = 0;
     std::uint64_t last = 0;
-    std::uint64_t cooled = 0;   // kit_saving: the time with the menu shut while the gate refused for its cooldown alone
-    bool said_cool = false;     // kit_saving: the player told of that wait
-    std::uint64_t menu_ms = 0;  // kit_saving: the time with the pause menu up (fault 10: not part of kSaveCapMs)
     // kit_saving, rca-trial-form-start-0144: our Player in an enemy form, our autosave not asked yet (FormLeaveStep)
     bool form_leave = false;
     std::uint64_t form_ms = 0;       // formed with the menu shut
@@ -149,6 +141,13 @@ int g_said_count = 0;             // the countdown's last number said (3, 2, 1)
 // 4.4: "Run idle = no frame work beyond one bool").
 std::atomic<bool> g_busy{false};
 std::uint8_t g_arena = 0;   // the next run's arena id (SetArena: coop-options.ini's trial_arena)
+// design-trial-hero-kits-0153: the kit our last run file was made with and its run (0: none). A rejoin of that run gets
+// it again, whatever the settings say now.
+std::uint8_t g_run_kit = 0;
+std::uint32_t g_run_kit_run = 0;
+std::uint8_t KitFor(std::uint32_t run_id) {
+    return run_id != 0 && run_id == g_run_kit_run ? g_run_kit : CoopRogueKits::Choice();
+}
 // The run's base, kept from its Start for Again (design 4.1: "each game rewrites its run file").
 struct Base {
     std::string own_dir, slot_dir;
@@ -282,32 +281,8 @@ bool TestStaysOut() {
     return on;
 }
 
-SlotTimes SlotsOf(const std::string& dir) {
-    SlotTimes out;
-    std::error_code ec;
-    for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
-        const std::string name = it->path().filename().string();
-        if (name.size() != 7 || !name.starts_with("slot_")) continue;
-        std::error_code tec;
-        const auto t = fs::last_write_time(it->path() / std::string(save::kSlotFiles[0]), tec);
-        if (!tec) out[name] = t;
-    }
-    return out;
-}
-// The slot of the story folder written since our autosave was asked (the last of them), and when. Told by the slots'
-// own times, not by the newest of the folder: a save dated ahead (the PC's clock set back) never hides the new one.
 // rca-trial-form-start-0144: our Player is an enemy form (started, or live on the Anchor).
 bool Formed() { return CoopEnemyFormsGame::OurFormStarted() || CoopEnemyFormsGame::OurFormOn(); }
-
-std::optional<std::pair<std::string, fs::file_time_type>> NewSlot(const State& s) {
-    std::optional<std::pair<std::string, fs::file_time_type>> out;
-    for (const auto& [name, t] : SlotsOf(s.own_dir)) {
-        const auto was = s.saves.find(name);
-        if (was != s.saves.end() && was->second == t) continue;
-        if (!out || t > out->second) out.emplace((fs::path(s.own_dir) / name).string(), t);
-    }
-    return out;
-}
 
 // Our trip is out of the arena, or not in it yet.
 void NotInArena() {
@@ -462,15 +437,14 @@ void Kit(State& s, bool run = false, std::uint64_t now = 0) {   // (now: the fra
     s.age = run || !v.adult ? CoopRogue::Age::child : CoopRogue::Age::adult;
     s.own_dir = own;
     s.slot_dir = slot;
-    s.saves = SlotsOf(own);
+    s.saves = CoopSaveFirst::SlotsOf(own);
     if (Formed()) {   // (rca-trial-form-start-0144 F1: no ask while formed; KitSaving ends the form, then asks)
         Log("kit: our Player is in a form: it ends first, then our autosave is asked; story slot so far " + slot);
         Say("you go in as Link: your form ends, then your game saves.");
         s.form_leave = true;
         s.step = Step::kit_saving;
         s.t0 = now != 0 ? now : NowMs();
-        s.last = s.t0;
-        s.menu_up = CoopPauseTab::GameMenuUp();
+        s.wait.Start(s.t0, CoopPauseTab::GameMenuUp());
         return;
     }
     const bool asked = CoopSave::AskOwnAutoSave();
@@ -481,8 +455,7 @@ void Kit(State& s, bool run = false, std::uint64_t now = 0) {   // (now: the fra
     }
     s.step = Step::kit_saving;
     s.t0 = now != 0 ? now : NowMs();
-    s.last = s.t0;
-    s.menu_up = CoopPauseTab::GameMenuUp();
+    s.wait.Start(s.t0, CoopPauseTab::GameMenuUp());
 }
 
 void Arena(State& s, std::string scene) {
@@ -549,16 +522,11 @@ void TimeCmd(const std::string& arg) {
 // its line only. Menu shut and formed: the forms' own leave, at most once a second, capped; plain Link kFormSettleMs in
 // a row: the slots are taken again (a save from the leave frames is never the kit's), then our autosave is asked.
 void KitFormLeave(State& s, std::uint64_t now, bool menu) {
-    const std::uint64_t dt = Since(now, s.last);
-    s.last = now;
-    s.menu_up = menu;
+    bool close_menu = false;
+    const std::uint64_t dt = s.wait.Hold(now, menu, close_menu);
+    if (close_menu) Say(kCloseMenuLine);
     const bool formed = Formed();
-    if (menu) {
-        s.menu_ms += dt;
-        if (!s.said_press && Since(now, s.t0) > kMenuLineMs) {
-            s.said_press = true;
-            Say("close the menu: your game saves first, then the run starts.");
-        }
+    if (menu) {   // (its time and its line only: Hold)
     } else if (formed) {
         s.form_ms += dt;
         s.plain_ms = 0;
@@ -566,10 +534,10 @@ void KitFormLeave(State& s, std::uint64_t now, bool menu) {
         s.plain_ms += dt;
     }
     const std::uint64_t since_end = s.end_asked_at == 0 ? kFormEndEveryMs : Since(now, s.end_asked_at);
-    switch (FormLeaveStep(menu, formed, s.form_ms, s.plain_ms, since_end, s.menu_ms)) {
+    switch (FormLeaveStep(menu, formed, s.form_ms, s.plain_ms, since_end, s.wait.MenuMs())) {
     case FormLeave::wait: return;
     case FormLeave::menu:
-        Log("kit: the pause menu stayed up " + std::to_string(s.menu_ms / 1000) + " s while our form was to end: no run");
+        Log("kit: the pause menu stayed up " + std::to_string(s.wait.MenuMs() / 1000) + " s while our form was to end: no run");
         return Abort(s, kSaveMenuLine);
     case FormLeave::cap:
         Log("kit: our form did not end in " + std::to_string(kFormLeaveCapMs / 1000) + " s: no run");
@@ -580,14 +548,15 @@ void KitFormLeave(State& s, std::uint64_t now, bool menu) {
         return;
     case FormLeave::ask: break;
     }
-    s.saves = SlotsOf(s.own_dir);
+    s.saves = CoopSaveFirst::SlotsOf(s.own_dir);
     if (!CoopSave::AskOwnAutoSave()) {
         Log("kit: the form ended: our autosave could not be asked");
         return Abort(s, kSaveRefusedLine);
     }
     Log("kit: the form ended (" + std::to_string(Since(now, s.t0)) + " ms): our autosave asked");
     s.form_leave = false;
-    s.t0 = s.last = now;
+    s.t0 = now;
+    s.wait.Asked(now);
 }
 
 // The story's save first (trial-saves-trips-0144): the game rotates its autosaves, so the new save is in another slot of
@@ -596,61 +565,44 @@ void KitSaving(State& s, std::uint64_t now) {
     if (s.run && !s.start && g_run.State() == CoopRogue::RunState::leaving) return Abort(s, "the run is over already.");
     if (CoopSave::OnTitle()) return Abort(s, kSaveRefusedLine);   // (a hand quit: nothing is played that could be saved)
     const bool menu = CoopPauseTab::GameMenuUp();
-    if (!s.form_leave && !s.new_save && Formed()) {   // (formed again before the save: a strip pick, a restart)
+    if (!s.form_leave && !s.wait.Seen() && Formed()) {   // (formed again before the save: a strip pick, a restart)
         Log("kit: our Player is in a form again before our save: it ends first");
         s.form_leave = true;
         s.form_ms = s.plain_ms = s.end_asked_at = 0;
     }
     if (s.form_leave) return KitFormLeave(s, now, menu);
     // (build-trial-start-cooldown-0144: the gate's answers to our ask, noted by Hookshot's RequestHostAutoSave)
-    using Gate = CoopSave::OwnAutoSave::Gate;
+    using Wait = CoopSaveFirst::Wait;
     const auto gate = CoopSave::OwnAutoSaveWait();
-    if (gate.gate == Gate::off && !s.new_save) {
-        Log("kit: our game's gate refuses for its autosave-off setting (step 2): no run");
-        return Abort(s, kSaveOffLine);
-    }
-    const bool cooling = gate.gate == Gate::cooldown && !s.new_save;
-    (menu ? s.menu_ms : cooling ? s.cooled : s.waited) += Since(now, s.last);
-    s.last = now;
-    if (menu && !s.said_press && Since(now, s.t0) > kMenuLineMs) {
-        s.said_press = true;
-        Say("close the menu: your game saves first, then the run starts.");
-    }
-    if (cooling && !menu && !s.said_cool && (gate.left_us || s.cooled > kCoolLineMs)) {
-        s.said_cool = true;
-        const std::string n = gate.left_us ? std::to_string((*gate.left_us + 999'999) / 1'000'000) : std::string();
+    const Wait::Result r = s.wait.Step({now, menu, false, gate.gate, gate.left_us},
+                                       [&s] { return CoopSaveFirst::NewSlot(s.own_dir, s.saves); });
+    if (r.line == Wait::Line::close_menu) Say(kCloseMenuLine);
+    if (r.line == Wait::Line::cooling) {
+        const std::string n = r.secs ? std::to_string(*r.secs) : std::string();
         Log("kit: our game's gate refuses for its cooldown after a save: waited for (" +
             (n.empty() ? std::string("not measured yet") : "about " + n + " s") + ")");
         Say(n.empty() ? "your game saved a moment ago: the run starts in a moment, keep the menu closed."
                       : "your game saved a moment ago: the run starts in about " + n + " s, keep the menu closed.");
     }
-    if (std::exchange(s.menu_up, menu) && !menu && !s.new_save) {
-        CoopSave::AskOwnAutoSave();   // (the ask may be used up)
-    } else if (!menu && gate.gate == Gate::ended && !s.new_save) {
-        Log("kit: our autosave asked again (its window ended refused)");
-        CoopSave::AskOwnAutoSave();
+    if (r.ask == Wait::Ask::ended) Log("kit: our autosave asked again (its window ended refused)");
+    if (r.ask != Wait::Ask::none) CoopSave::AskOwnAutoSave();
+    switch (r.what) {
+    case Wait::What::wait: return;
+    case Wait::What::saved: break;
+    case Wait::What::refused_off:
+        Log("kit: our game's gate refuses for its autosave-off setting (step 2): no run");
+        return Abort(s, kSaveOffLine);
+    case Wait::What::refused_menu:
+        Log("kit: the pause menu stayed up " + std::to_string(s.wait.MenuMs() / 1000) + " s while our save was asked: no run");
+        return Abort(s, kSaveMenuLine);
+    case Wait::What::refused_held: return Abort(s, kSaveHeldLine);   // (rca-trial-form-start-0144 F3: its own line)
+    case Wait::What::on_title:
+    case Wait::What::refused_none: return Abort(s, kSaveRefusedLine);
     }
-    if (Since(now, s.looked) < kSaveLookMs) return;
-    s.looked = now;
-    const auto slot = NewSlot(s);
-    if (!slot) {
-        const SaveWait w = KitSaveWait(Since(now, s.t0), s.waited, s.cooled, s.menu_ms);
-        if (w == SaveWait::menu) {
-            Log("kit: the pause menu stayed up " + std::to_string(s.menu_ms / 1000) + " s while our save was asked: no run");
-            Abort(s, kSaveMenuLine);
-        } else if (w == SaveWait::refused) {
-            // (rca-trial-form-start-0144 F3: the gate took the ask and still no save: its own line)
-            Abort(s, gate.gate == Gate::taken ? kSaveHeldLine : kSaveRefusedLine);
-        }
-        return;
-    }
-    if (s.new_save != slot->second) {
-        s.new_save = slot->second;
-        s.new_save_at = now;
-    }
-    if (Since(now, s.new_save_at) < kSaveSettleMs) return;
     if (!CoopSave::HoldForTrip(s.own_dir)) return Abort(s, kSaveRefusedLine);
-    s.slot_dir = slot->first;
+    s.slot_dir = r.slot;
+    s.looked = now;                      // (the folder was looked at just now)
+    s.said_press = s.wait.SaidMenu();    // (as one line for the trip: "Press Continue" is not said after it)
     Log("kit: saved: story slot " + s.slot_dir);
     if (s.start && !BeginRun(s)) return;
     if (s.run) g_base = Base{s.own_dir, s.slot_dir, s.age};
@@ -666,11 +618,11 @@ void KitToTitle(State& s, std::uint64_t now) {
         if (TripRunGone(s)) return Abort(s, "the host cancelled the run: your story goes on.");
         if (now > s.until) return Abort(s, "the game did not go to its title: no run file made");
         AskTitleAgain(s, now);
-        if (now - s.looked < kSaveLookMs) return;
+        if (now - s.looked < CoopSaveFirst::kSaveLookMs) return;
         s.looked = now;
         // (the game saved once more on the way: that slot is the story now. Not looked at on the title: the title's slot
         // fixes write old slots again, CoopSave::NoteTitle)
-        const auto slot = NewSlot(s);
+        const auto slot = CoopSaveFirst::NewSlot(s.own_dir, s.saves);
         if (slot && !CoopSave::TitleUp()) s.slot_dir = slot->first;
         return;
     }
@@ -691,7 +643,9 @@ void KitToTitle(State& s, std::uint64_t now) {
     // design-rogue-core-p2-rows-0145 phase D (one load): a run's file also says where it loads, the arena row's scene and
     // place by age, so Continue loads it straight in the arena (KitIn's scene check). A dev /trial kit: the story's place.
     const auto place = s.run ? CoopRogue::ArenaPlace(g_run.Now(NowMs()).arena, s.age) : std::nullopt;
-    const auto run = CoopRogue::KitSlot(*slot, s.age, CoopRogue::DefaultKit(), &n, place);
+    const std::uint32_t run_id = s.run ? g_run.Now(RunMs()).run_id : 0;
+    const std::uint8_t hero = KitFor(run_id);
+    const auto run = CoopRogue::KitSlot(*slot, s.age, CoopRogue::KitOf(hero), &n, place);
     const fs::path trial = save::trial_dir_of(s.own_dir);
     // (design REVIEW FIX: written while the trial folder is NOT mounted; mounted only after, SetTrial(true). The settings
     // files come from the player's own folder, also for a guest that plays the host's save in its co-op folder)
@@ -702,6 +656,11 @@ void KitToTitle(State& s, std::uint64_t now) {
     }
     CoopTitle::LoadHostSaveOnTitle(false, true);
     s.kit_values = n;
+    if (s.run) {
+        g_run_kit = hero, g_run_kit_run = run_id;
+        CoopRogueFeatures::SetMyKit(hero);
+    }
+    Log("kit: " + std::string(CoopRogueKits::Of(hero).name));
     s.step = Step::kit_loading;
     s.t0 = now;
     Log("kit: run file written (" + std::to_string(n) + " kit values, " +
@@ -1021,13 +980,13 @@ CoopRogue::StartAsk Ask(const State& s) {
     // design-rogue-field-arena F1: the field arena needs a story file that reached Hyrule Field (its clock gate)
     a.field_arena = CoopRogueArena::RowOf(g_arena).Circle();
     if (a.field_arena && a.file) a.field_reached = FieldReachedOf(CoopSave::PlayedSlotDir());
-    // P1d: a player whose game sent no trial_me (an older game: it cannot take part)
+    // P1d: a player whose game sent no trial_me, or an older one (it cannot take part: CoopRogue::kStartMeVersion)
     if (a.session) {
         const std::uint8_t me = CoopModData::MyNumber();
         for (const auto& [n, name] : CoopModData::Players()) {
             if (n == me) continue;
             const auto b = CoopModData::Get(n, CoopModData::kCoopModId, "trial_me");
-            if (!b || !CoopRogue::UnpackMe(*b)) a.needs_update.push_back(name);
+            if (!CoopRogue::MayStart(b ? CoopRogue::UnpackMe(*b) : std::nullopt)) a.needs_update.push_back(name);
         }
     }
     return a;
@@ -1143,6 +1102,7 @@ CoopRogue::MeInfo MeNow() {
     CoopRogue::MeInfo me;
     me.phase = PhaseNow();
     if (g_run.Idle()) me.out_run = CoopRogue::OutRunOf(HostRun(), g_done_run_id);   // (build-trial-edge-gate-0144)
+    me.kit = CoopRogueFeatures::MyKit();
     return me;
 }
 
@@ -1255,6 +1215,78 @@ void Publish(std::uint64_t now) {
         Log(std::string("trial_run not kept: ") + CoopModData::Words(result));
     }
     g_run.Sent(now);
+}
+
+// The trial_me versions of the other players in the run (CoopRogue::OnTheRun; a player with no trial_me is in no run),
+// and whether each of their games knows the props (CoopRogue::KnowsProps): looked at 4 times a second.
+struct RunGames {
+    std::vector<std::uint8_t> versions;
+    bool props = true;
+};
+const RunGames& GamesInRun(std::uint64_t now) {
+    static RunGames games;
+    static std::uint64_t at = 0;
+    if (!CoopSave::SessionLive()) {
+        at = 0;
+        games = RunGames{};
+        return games;
+    }
+    if (at != 0 && now - at < kPollMs) return games;
+    at = now;
+    games.versions.clear();
+    const std::uint8_t me = CoopModData::MyNumber();
+    std::string who;
+    for (const auto& [n, name] : CoopModData::Players()) {
+        if (n == me) continue;
+        const auto b = CoopModData::Get(n, CoopModData::kCoopModId, "trial_me");
+        const auto m = b ? CoopRogue::UnpackMe(*b) : std::nullopt;
+        if (m && CoopRogue::OnTheRun(*m)) games.versions.push_back(m->version);
+        if (m && !CoopRogue::KnowsProps(*m)) who += (who.empty() ? "" : ", ") + name;
+    }
+    if (who.empty() != games.props) {
+        Log(who.empty() ? std::string("run: every game in the run knows the shrines, chests and pots")
+                        : "run: no shrine, chest or pot while an older game is in the run (" + who + ")");
+    }
+    games.props = who.empty();
+    return games;
+}
+
+// (under g_mutex) design-trial-six-merge-0153: the run's features, from this one place: their values under mod
+// "coop.trial", a wave's start, the run's end, a host change (coop_rogue_features.h). Solo too, with nothing sent.
+void FeaturesFrame(std::uint64_t now) {
+    namespace fe = CoopRogueFeatures;
+    static fe::Driver driver(fe::List());
+    static const fe::Io io{
+        [](std::string_view key, std::span<const std::uint8_t> value) {
+            const auto r = CoopModData::Set(CoopRogueWire::kModId, key, value);
+            return r == CoopModData::SetResult::done ? std::string() : std::string(CoopModData::Words(r));
+        },
+        [](std::uint8_t player, std::string_view key) { return CoopModData::Get(player, CoopRogueWire::kModId, key); },
+        [](std::uint8_t player, std::string_view key) {
+            return CoopModData::Cleared(player, CoopRogueWire::kModId, key);
+        },
+        [] {
+            const std::uint8_t me = CoopModData::MyNumber();
+            std::vector<std::uint8_t> others;
+            for (const auto& [n, name] : CoopModData::Players()) {
+                if (n != me) others.push_back(n);
+            }
+            return others;
+        },
+        [](const std::string& line) { Log(line); },
+    };
+    fe::Now v;
+    if (!g_run.Idle()) {
+        v.run = g_run.Now(RunMs());
+        v.owner = g_run.Owner();
+        v.in_arena = g_in_arena;
+        v.session = CoopSave::SessionLive();
+        const RunGames& games = GamesInRun(now);
+        v.props = games.props;
+        v.versions = games.versions;
+        v.from = v.owner ? std::uint8_t{0} : g_run_host;
+    }
+    driver.Step(v, now, io);
 }
 
 // A guest's Again (the host chose it: a new run id in gather): the same trip as the owner's, without Run::Again.
@@ -1477,6 +1509,16 @@ std::string Clock(std::uint32_t ms) {
     return std::to_string(sec / 60) + (sec % 60 < 10 ? ":0" : ":") + std::to_string(sec % 60);
 }
 
+// The records file (coop-trial-records.txt: the records and the feats): beside coop-options.ini, else beside our own save
+// folder. "" when neither is known yet.
+fs::path RecordsPath() {
+    if (const auto opts = CoopTitle::KitOptionsFile()) return opts->parent_path() / CoopRogue::kRecordsFile;
+    std::string own = g_base.own_dir;
+    if (own.empty() && !CoopSave::TrialOn()) own = CoopSave::FolderNow();
+    if (own.empty()) return {};
+    return save::own_dir_of(fs::path(own)).parent_path() / CoopRogue::kRecordsFile;
+}
+
 // The result (design 4.5): its lines in the chat, the records file (each game its own, never sent).
 void Result(const CoopRogue::RunInfo& r) {
     g_result = "Wave " + std::to_string(r.wave) + "   " + Clock(r.elapsed_ms) + "   " + std::to_string(r.kills) +
@@ -1501,7 +1543,6 @@ void Result(const CoopRogue::RunInfo& r) {
         std::strftime(buf, sizeof buf, "%Y-%m-%d", &tm);
         rec.date = buf;
     }
-    fs::path file;
     // (design-trial-midrun-players-0152 P3: the owner gone in the countdown: no wave was fought, no record)
     if (r.wave == 0) {
         Log("result: no wave was fought: no record");
@@ -1509,29 +1550,18 @@ void Result(const CoopRogue::RunInfo& r) {
         CoopHook::LocalNotice("Trial of Courage: " + g_result + ".");
         return;
     }
-    if (const auto opts = CoopTitle::KitOptionsFile()) {
-        file = opts->parent_path() / CoopRogue::kRecordsFile;
-    } else if (!g_base.own_dir.empty()) {
-        file = save::own_dir_of(fs::path(g_base.own_dir)).parent_path() / CoopRogue::kRecordsFile;
-    }
+    const fs::path file = RecordsPath();
     g_record = false;
     if (!file.empty()) {
-        std::string text;
-        if (std::FILE* f = std::fopen(file.string().c_str(), "rb")) {
-            char buf[4096];
-            std::size_t got = 0;
-            while ((got = std::fread(buf, 1, sizeof buf, f)) > 0) text.append(buf, got);
-            std::fclose(f);
-        }
-        const auto added = CoopRogue::AddRecord(text, rec);
-        bool ok = false;
-        if (std::FILE* f = std::fopen(file.string().c_str(), "wb")) {
-            ok = std::fwrite(added.text.data(), 1, added.text.size(), f) == added.text.size();
-            std::fclose(f);
-        }
-        g_record = added.new_record;
+        // (the feats' lines are in it too: written whole beside it and moved over, never over a file that is there and
+        // cannot be read)
+        const auto text = CoopRogueFeatsGame::ReadWhole(file);
+        const auto added = CoopRogue::AddRecord(text.value_or(std::string()), rec);
+        CoopFileWrite::Failure why{file.filename().string(), "read", 0, "it is there and cannot be read"};
+        const bool ok = text && CoopFileWrite::WriteWhole(file, added.text, &why);
+        g_record = text && added.new_record;
         Log("result: " + CoopRogue::FormatRecord(rec) + (ok ? " written to " : " NOT written to ") + file.string() +
-            (added.new_record ? " (new record)" : ""));
+            (g_record ? " (new record)" : "") + (ok ? std::string() : ": " + why.Text()));
     } else {
         Log("result: " + CoopRogue::FormatRecord(rec) + " (no records file: no coop-options.ini found)");
     }
@@ -1667,6 +1697,7 @@ void RunFrame(State& s, std::uint64_t now) {
         for (const CoopRogueDirector::Kill& k : CoopRogueDirector::TakeKills()) {
             g_run.AddKill(k.xp);
             AddXpLocked(k.xp);
+            CoopRogueFeatsGame::CountKill(clock.run_id, k.kind, k.elite);   // (design-trial-feats-0153 phase 3)
             const CoopRogueWaves::KindRow* row = CoopRogueWaves::RowAt(k.kind);
             if (row != nullptr && row->tier == CoopRogueWaves::Tier::champion) {
                 g_champion_clock.ChampionDone(k.wave, clock.elapsed_ms);
@@ -1678,6 +1709,7 @@ void RunFrame(State& s, std::uint64_t now) {
                 // (B2: the wave's boss entries, a pair or two kinds, all fall before it goes on)
                 const unsigned of = k.wave == g_boss_of_wave ? g_boss_of : BossesOf(clock, k.wave);
                 g_champion_clock.ChampionDone(k.wave, clock.elapsed_ms, of);
+                CoopRogueFeatsGame::CountBoss(clock.run_id, k.wave, of);
                 Log("boss " + std::string(boss->kind.actor) + " of wave " + std::to_string(k.wave) + " down at " +
                     std::to_string(clock.elapsed_ms) + " ms (xp " + std::to_string(k.xp) + ")");
             }
@@ -1995,11 +2027,13 @@ void Frame() {
     CoopRogue::SetRunOn(!g_run.Idle(), CoopSave::SessionLive());
     if (g_run.Idle()) SetSafe(false, g_state, CoopRogue::RunState::idle);
     Publish(now);
+    FeaturesFrame(now);   // (after the wave's own step and trial_run: a new owner's values go with it)
     Notices(now);      // (design-trial-guest-page-0145: the others' leave and return)
     LateLine();        // (design-trial-midrun-players-0152 P2: the banner of a run already on when we came)
     PublishRun(RunMs());   // (design-rogue-hordes P1: the objects' side's run view)
     GatherWaits(now);
     PublishView(RunMs());  // (design-rogue-levelup P1: RunNow's view; the frame the run goes idle clears it)
+    CoopRogueFeatsGame::Step(RunNow(), now, RecordsPath);   // (design-trial-feats-0153: each game its own)
     LocalFlags(g_state, now);
     g_busy.store(g_state.step != Step::idle || !g_run.Idle() || CoopRogue::FlagsLocal() ||
                      (CoopSave::SessionLive() && HostRunHeard()),
@@ -2022,6 +2056,7 @@ MenuTrial MenuState() {
     t.wave = r.wave;
     t.elapsed_ms = r.elapsed_ms;
     t.arena = std::string(CoopRogue::ArenaName(g_run.Idle() ? g_arena : r.arena));
+    t.kit = KitFor(g_run.Idle() ? 0 : r.run_id);
     t.shown = CoopCoreSwitches::TrialSwitch();   // (LICHII_COOP_TRIAL=0: no row anywhere)
     // rca-trial-stale-run-rejoin-0144: a run of ours on (not the way home: a guest's own end, Drop, is an owner there too)
     t.own = !g_run.Idle() && g_run.Owner() && r.state != CoopRogue::RunState::leaving;
@@ -2047,10 +2082,14 @@ MenuTrial MenuState() {
         if (const auto h = HostRun(); CoopRogue::OutRunOf(h, g_done_run_id) != 0) {
             t.host_state = static_cast<int>(h->state);
             t.host_wave = h->wave;
+            t.kit = KitFor(h->run_id);
             t.never_in = g_late_run_id != 0 && g_late_run_id == g_done_run_id;
         }
     }
     t.trip_busy = TripAtOf(g_state) == CoopRogue::TripAt::busy;
+    if (t.offered) {   // (design-trial-feats-0153: also on the title, with no run and no session)
+        for (const auto& f : CoopRogueFeatsGame::Rows(now, RecordsPath)) t.feats.push_back({f.id, f.have, f.done});
+    }
     return t;
 }
 
