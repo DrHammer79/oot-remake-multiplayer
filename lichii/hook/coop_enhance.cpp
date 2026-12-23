@@ -30,8 +30,9 @@ std::optional<Command> Parse(std::string_view text) {
 Fight Fights::Ask(const Key& key, unsigned players, bool open) {
     const auto [entry, fresh] = fights_.try_emplace(key);
     if (fresh) {
-        const unsigned count = std::clamp(players, 1u, static_cast<unsigned>(proto::kMaxPlayers));
-        out_.push_back({key.kind, key.id, proto::EnhanceState::start, false, static_cast<std::uint8_t>(count)});
+        entry->second.asked =
+            static_cast<std::uint8_t>(std::clamp(players, 1u, static_cast<unsigned>(proto::kMaxPlayers)));
+        out_.push_back({key.kind, key.id, proto::EnhanceState::start, false, entry->second.asked});
         if (!open) Hurt(key);
     }
     return entry->second.fight;
@@ -47,7 +48,7 @@ void Fights::Hurt(const Key& key) {
 void Fights::Answer(const proto::EnhanceFight& m) {
     const auto entry = fights_.find(Key{m.kind, m.id});
     if (entry == fights_.end() || m.state != proto::EnhanceState::start) return;
-    if (entry->second.answered && (entry->second.fight.on || !m.on)) return;
+    if (entry->second.fight.on || (entry->second.answered && !m.on)) return;
     entry->second.answered = true;
     entry->second.fight = Fight{m.on, std::max<unsigned>(m.players, 1)};
 }
@@ -63,6 +64,17 @@ void Fights::Clear(bool tell) {
     }
     fights_.clear();
     out_.clear();
+}
+
+void Fights::Reconnected() {
+    out_.clear();
+    for (auto& [key, entry] : fights_) {
+        entry.answered = false;
+        const Fight& had = entry.fight;
+        out_.push_back({key.kind, key.id, proto::EnhanceState::start, had.on,
+                        had.on ? static_cast<std::uint8_t>(had.players) : entry.asked});
+        if (entry.hurt) out_.push_back({key.kind, key.id, proto::EnhanceState::hurt, false, 0});
+    }
 }
 
 std::vector<proto::EnhanceFight> Fights::TakeOut() { return std::exchange(out_, {}); }

@@ -80,8 +80,8 @@ Budget& TheBudget();
 
 // The one place that says whether a fight has the multiplayer changes: this down limit, the random target of a volley's
 // balls and the final volley at everyone. The answer is the session's option (CoopEnhance::ForFight), asked from the
-// fight's start on, not when the body is first seen: an ask from outside the boss room is answered no. The server gives
-// every game in the fight the same answer and keeps it to the end. Off, and until the answer is here: none of them; the
+// fight's start on, not when the body is first seen: an ask before the server knows the player is in the boss room is
+// answered when it does. The server gives every game in the fight the same answer and keeps it to the end. Off, and until the answer is here: none of them; the
 // shared ball goes back at whoever returned it. How many players are up is asked by each change itself, all the time.
 class Fights {
 public:

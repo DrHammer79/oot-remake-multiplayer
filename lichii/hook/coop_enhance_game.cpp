@@ -98,12 +98,14 @@ void OnEvent(const coop::net::Event& event, coop::net::Client& client) {
     Glue& g = TheGlue();
     if (event.kind == EventKind::welcomed || event.kind == EventKind::reconnected ||
         event.kind == EventKind::disconnected) {
-        // Each connection starts with it off and no fight; the server says so when it is on.
+        // Each connection starts with it off; the server says so when it is on. A new session starts with no fight, the
+        // same one again keeps those that still run and asks for them again.
         std::lock_guard lock(g.mutex);
         g.on.store(false);
         g.connected.store(event.kind != EventKind::disconnected);
         g.set_by = 0;
-        g.fights.Clear(false);
+        if (event.kind == EventKind::welcomed) g.fights.Clear(false);
+        if (event.kind == EventKind::reconnected) g.fights.Reconnected();
         return;
     }
     if (event.kind != EventKind::message) return;

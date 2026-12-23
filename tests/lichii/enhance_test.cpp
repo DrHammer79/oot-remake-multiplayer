@@ -54,3 +54,19 @@ TEST_CASE("multiplayer fights: an open fight tells its first damage once and may
     f.Hurt(boss);
     CHECK(f.TakeOut() == std::vector{proto::EnhanceFight{Kind::boss_room, 3, proto::EnhanceState::hurt, false, 0}});
 }
+
+TEST_CASE("multiplayer fights: a lost connection keeps a fight's values and asks for it again") {
+    Fights f;
+    const Key boss{Kind::boss_room, 3}, enemy{Kind::enemy, 77};
+    f.Ask(boss, 1, true);
+    f.Ask(enemy, 5, true);
+    f.Hurt(boss);
+    f.Answer({Kind::boss_room, 3, proto::EnhanceState::start, true, 4});
+    f.TakeOut();
+    f.Reconnected();
+    CHECK(f.TakeOut() == std::vector{proto::EnhanceFight{Kind::boss_room, 3, proto::EnhanceState::start, true, 4},
+                                     proto::EnhanceFight{Kind::boss_room, 3, proto::EnhanceState::hurt, false, 0},
+                                     proto::EnhanceFight{Kind::enemy, 77, proto::EnhanceState::start, false, 5}});
+    f.Answer({Kind::boss_room, 3, proto::EnhanceState::start, false, 1});   // (on never goes back to off)
+    CHECK(f.Ask(boss, 1, true) == Fight{true, 4});
+}
