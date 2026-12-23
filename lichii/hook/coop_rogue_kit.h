@@ -38,6 +38,12 @@ struct KitTable {
 // adult: Master Sword + Hylian Shield), the plain tunics and boots worn (both ages: Link is never without clothes),
 // 3 hearts (MaxLife = Life = 12 quarters), no magic (MPMax = MP = 0), 0 ammo, 0 rupees.
 KitTable DefaultKit();
+// The hero kit 'id' (coop_rogue_kits.h; an unknown one: the Starter kit): DefaultKit's rows and, for each item of the
+// kit, what the game gives with it (CoopCheatGive::Give's values: the pouch count, its IsGet flag, its ammo and capacity
+// from item_grants). A capacity is no item flag: kit() writes it only when a row names it. KitOf(0) == DefaultKit().
+KitTable KitOf(std::uint8_t id);
+// The ammo counts the kit's items use (PouchData.<ammo>.StockNum flags), for drops that suit the kit. Empty: none.
+std::vector<std::uint32_t> AmmoOf(std::uint8_t id, Age age);
 
 // Whether an item flag is the run's to set (an item, equipment, upgrade, ammo, heart, magic, rupee or bottle value),
 // as opposed to a story flag the kit leaves exactly as the story save has it: songs, medals, spiritual stones, Gold
@@ -82,10 +88,27 @@ Wear WearOf(Age age);
 // has (WearOf). Returns how many values were written (0: not a save, or none of them in it).
 int PutAge(std::vector<std::uint8_t>& progress, Age age);
 
+// The game plays its get-item scene (Link holds the thing up, "You got ...") at the first of a pickup: while the save's
+// Bool HavePlayedGetEvent.<item> is 0, whatever IsGet says (a run file with IsGet.Obj_Rupee_Green 1 still played it, and
+// the game wrote the other Bool then). It holds Link in the middle of a wave, so a run file starts with all a pot can
+// drop as played. Ammo is known by the item it gives, not by the pickup's actor: Obj_ArrowBundle_Small is
+// Item_Arrow_Normal. These say only that the scene was seen; no item is owned by them.
+inline constexpr std::string_view kPlayedGets[] = {
+    "Obj_Rupee_Green",    "Obj_Rupee_Blue",     "Obj_Rupee_Red", "Obj_Rupee_Purple", "Obj_Rupee_Gold", "Obj_Heart",
+    "Obj_MagicJar_Small", "Obj_MagicJar_Large", "Obj_Fairy",     "Item_DekuStick",   "Item_DekuNut",   "Item_DekuSeed",
+    "Item_Arrow_Normal",  "Item_Bomb",          "Item_Bombchu"};
+// IsGet of the pickups themselves, as a save has it that took one. An item's own (IsGet.Item_Bomb: it is owned) is not
+// among them. PutSeen writes both lists: how many of them that save has.
+inline constexpr std::string_view kSeenPickups[] = {
+    "Obj_Rupee_Green",      "Obj_Rupee_Blue",        "Obj_Rupee_Red",       "Obj_Rupee_Purple", "Obj_Rupee_Gold",
+    "Obj_Heart",            "Obj_MagicJar_Small",    "Obj_MagicJar_Large",  "Obj_DekuSeed",     "Obj_Fairy",
+    "Obj_ArrowBundle_Small", "Obj_ArrowBundle_Medium", "Obj_ArrowBundle_Large"};
+int PutSeen(std::vector<std::uint8_t>& progress);
+
 // The values kit() writes for 'age': every kit-scope item flag, in item_flags() order, at its row or NotOwned.
 std::vector<coop::host::save::OwnValue> KitValues(Age age, const KitTable& table);
 // The run file's progress.sav: 'progress' with KitValues written where that save has each value
-// (save::put_values: no own-limit clamp). Story flags and everything not an item flag are untouched; idempotent.
+// (save::put_values: no own-limit clamp) and the capacities the kit's rows name. Story flags and everything not an item flag are untouched; idempotent.
 // 'written' (optional): how many item values were written. 'place' (phase D): also written (PutPlace); nothing: the
 // save's own place stays (a dev /trial kit, today's trip by map change). The age is always written (PutAge).
 std::vector<std::uint8_t> kit(std::span<const std::uint8_t> progress, Age age, const KitTable& table,

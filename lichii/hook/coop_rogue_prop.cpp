@@ -40,6 +40,12 @@ float Flat(const Point& a, const Point& b) {
     return std::sqrt(dx * dx + dz * dz);
 }
 
+bool OnFloor(const Point& at, std::span<const Marker> floor) {
+    return floor.empty() || std::any_of(floor.begin(), floor.end(), [&](const Marker& m) {
+               return Flat(m.at, at) <= kFloorNearM && std::abs(m.at[1] - at[1]) <= kFloorOffM;
+           });
+}
+
 bool Places::Free(const Point& at, float radius) const {
     return std::none_of(taken_.begin(), taken_.end(),
                         [&](const Taken& t) { return Flat(t.point, at) < std::max(t.radius, radius); });
@@ -165,6 +171,10 @@ bool List::Scene(std::string_view scene) {
     const bool had = !props_.empty();
     Reset();
     return had;
+}
+
+std::size_t List::Loaded(const std::function<bool(const Prop&)>& still) {
+    return std::erase_if(props_, [&](const Prop& p) { return p.address == 0 || !still(p); });
 }
 
 std::vector<Prop> List::Bind(const std::map<std::uint64_t, std::uint64_t>& live) {

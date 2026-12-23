@@ -83,13 +83,41 @@ TEST_CASE("boss beaten: the generated sets, one per boss (eight rooms, Ganondorf
         for (const auto& b : s->bools) {
             CAPTURE(b.name);
             CHECK(b.hash == coop::protocol::flag_hash(b.name));
-            // the fight's own state is never given: the stale-flag mend clears it outside a boss room (issue 148)
+            // the fight's own state is never given: the stale-flag mend clears it outside a boss room (issue 148).
+            // Not so the floor a death leaves (boss-guest-kill-end, below).
             const auto ns = CoopDungeon::NotShared();
-            CHECK(std::find(ns.begin(), ns.end(), std::string_view(b.name)) == ns.end());
+            CHECK((std::string_view(b.name).ends_with("_BossGroundChange") ||
+                   std::find(ns.begin(), ns.end(), std::string_view(b.name)) == ns.end()));
         }
     }
     CHECK(CoopBossBeaten::ForRoom(10) == nullptr);
     CHECK_FALSE(CoopBossBeaten::DeathScene(10).has_value());
+}
+
+TEST_CASE("boss beaten: Dodongo's and Volvagia's sets hold the flag their rooms make warp and heart from (boss-guest-kill-end)") {
+    // Logic/Gimmick_DodongoCavern_BossBattle_75a7 and Logic/FireTemple_Level_Room_26_Prefab_80f5: Create_WarpPrefab and
+    // Obj_Heart_Container_* read this one flag. A save that has all the rest of the set still needs it.
+    for (const auto& [room, name] : {std::pair<std::uint8_t, std::string>{1, "DodongoCavern_BossGroundChange"},
+                                     std::pair<std::uint8_t, std::string>{4, "FireTemple_BossGroundChange"}}) {
+        CAPTURE(name);
+        const CoopBossBeaten::BeatenSet* set = CoopBossBeaten::ForRoom(room);
+        REQUIRE(set != nullptr);
+        const std::uint32_t floor = coop::protocol::flag_hash(name);
+        const auto writes = CoopBossBeaten::GiveNow(room, [&](std::uint32_t hash) -> std::optional<std::uint32_t> {
+            if (hash == set->quest) {
+                return set->step;
+            }
+            for (const auto& b : set->bools) {
+                if (b.hash == hash && hash != floor) {
+                    return b.value ? 1u : 0u;
+                }
+            }
+            return 0u;
+        });
+        REQUIRE(writes.size() == 1);
+        CHECK(writes[0].hash == floor);
+        CHECK(writes[0].value == 1);
+    }
 }
 
 namespace {

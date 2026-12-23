@@ -172,6 +172,9 @@ struct Request {
                       kOpenLobby,   // (G2b) Your game's Players row: the module shows the Lobby tab; text "let-in":
                                     // the "NAME asks to join" row, the Lobby's Let in page (Let in / Refuse)
                       kResync,      // (G2b) a guest's Resync from host
+                      // design-rehost-newer-save-0153: the host's answer on a newer save kept on this PC: "take <id>" or
+                      // "keep <id>" (CoopSave::AnswerNewerSave); "ask": the ones turned down again (AskNewerSaveAgain)
+                      kNewerSave,
                       kUnstuck,     // design-unstuck-row-0143: Your game's Unstuck (the module sends "/unstuck")
                       // design-rogue-core P1b: Game modes > Trial of Courage's Start run / End run (CoopRogueModule)
                       kTrialStart, kTrialEnd,
@@ -230,6 +233,11 @@ struct Session {
     // kJoined: why Resync from host is held off now ("" it can be pressed: CoopSave::ResyncHeld). The page's state is
     // the join's; this is the save's own answer (row 620: a host migration, a reconnect, a fixed save folder, race mode).
     std::string resync_held;
+    // hosting: a newer save of this game waits for the player's answer (CoopSave::NewerSaveOffer; "" none) and its help.
+    // newer_save_from: the guest whose PC has it ("" this PC).
+    // newer_save_down: there is one the player answered Keep for (Shared items: Ask again).
+    std::string newer_save, newer_save_help, newer_save_from;
+    bool newer_save_down = false;
     // design-unstuck-row-0143: in a live session, why Unstuck is held off now ("" it can be pressed:
     // CoopTeleport::UnstuckHeld, the hook's last plan).
     std::string unstuck_held;
@@ -317,6 +325,7 @@ struct Session {
             bool operator==(const Feat&) const = default;
         };
         std::vector<Feat> feats = {};
+        std::uint8_t kit = 0;         // design-trial-hero-kits-0153: our own kit in this run (coop_rogue_kits.h)
         bool operator==(const Trial&) const = default;
     };
     Trial trial;
@@ -602,6 +611,12 @@ public:
     // (Options::WriteChanges), then Saved takes the saved ones as the new base.
     const CoopTitleMenu::Options& shown() const { return shown_; }
     void Saved() { shown_ = options_; }
+    // The settings as last put in force in the running game: Save puts in force only what differs from them
+    // (Options::LiveChanges), then PutInForce takes the menu's. Apart from shown(), which moves on only when the file was
+    // written: after a failed write a setting changed back still counts. The first Show reads what the game started with;
+    // a later one (each opening) leaves them.
+    const CoopTitleMenu::Options& in_force() const { return in_force_; }
+    void PutInForce() { in_force_ = options_; }
     // A setting changed from outside the rows (the overlay's Relay, Room name, ...): as a row's change, saved by the next
     // Save; the base stays the one Show read.
     void Edit(const CoopTitleMenu::Options& options) { options_ = options; }
@@ -631,7 +646,7 @@ private:
         kSameNetwork, kGameKind,
         kOpenCustomize, kNgPlus, kSaveSet,
         kOpenFind, kFindList, kFindSearch, kFindGame, kFindFilter, kFindSort, kFindRefresh, kFindPage,
-        kShowPassword, kNewPassword, kLetIn, kRefuse, kListRoom, kAutoRejoin, kComeBack, kDamageTaken, kEnemyHearts, kOriginal,
+        kShowPassword, kNewPassword, kLetIn, kRefuse, kListRoom, kAutoRejoin, kComeBack, kDamageTaken, kEnemyHearts, kPartyHealth, kOriginal,
         kApproveJoins, kAskNewPlayers, kGoldSkulltulas, kRace, kFloorSwitches, kPickups, kPauseWorld, kPvp, kPartyWait, kDbno, kDbnoTime, kDbnoHold, kDbnoHearts, kDbnoBoss,
         kDifficulty, kDifficultyScale, kDifficultyLife, kDifficultyDamage, kDifficultyCount,
         kDifficultyBossLife, kDifficultyBossDamage, kDifficultyNow, kOpenCustomDifficulty,
@@ -640,7 +655,7 @@ private:
         kSeedYes, kSeedNo, kSeedOk, kSeedView, kOpenRando,
         kOpenYourGame, kOpenInvite, kOpenConnection, kOpenRules,
         kOpenSetYou, kOpenSetVoice, kOpenSetControls, kOpenSetMap, kOpenSetHosting, kOpenSetGame,
-        kYes, kNo, kPasteJoin, kOpenLobby, kResync, kUnstuck,
+        kYes, kNo, kPasteJoin, kOpenLobby, kResync, kNewerSave, kNewerSaveAsk, kUnstuck,
         kOpenLetIn, kOpenWhoCanJoin, kOpenDownButNotOut, kOpenSharedItems, kOpenDifficulty,
         kOpenGameModes, kHvPage, kHvSide, kHvRoundGo, kHv, kHvPreset, kHvLook, kHvArea, kHvSwap, kHvHearts, kHvScore, kHvFanfare, kHvVillains, kHvLives, kHvRespawns, kHvBonus, kHvFriendlyFire, kHvRounds, kHvGoal,
         kHvRoundMin, kHvInfection, kHvEject, kHvLeave, kHvHop, kHvNear, kHvSeeHeroes, kHvShowNames,
@@ -654,7 +669,7 @@ private:
         kHvPlace,  // (Phase 2: the setup's Place row)
         kHvCopy,   // (Phase 3: the checklist's Copy setup)
         // design-rogue-core P1b: Game modes' Trial of Courage row and its page's rows
-        kOpenTrial, kTrialArena, kTrialStart, kTrialEnd, kTrialInfo, kTrialAgain, kTrialBack,
+        kOpenTrial, kTrialArena, kTrialKit, kTrialShrines, kTrialStart, kTrialEnd, kTrialInfo, kTrialAgain, kTrialBack,
         kTrialLeave, kTrialRejoin,   // design-trial-guest-page-0145 P2: a guest's rows
         kOpenTrialFeats, kTrialFeatsPage,   // design-trial-feats-0153: the Trial page's last row, its page's Page row
         kTrialFeatRewards,                  // ... and its Feat rewards row
@@ -694,6 +709,7 @@ private:
     bool RaceBlocksHv() const;   // Race mode on (chosen, or this session's)
     void HvLines(std::vector<Line>& out, bool guest) const;   // More rules
     bool TrialOn() const { return session_.trial.state != 0; }   // a Trial of Courage run is on (design-rogue-core 4.6)
+    bool TrialKitPick() const;                                    // the Kit row can be turned now
     Line TrialRow() const;                                        // Game modes' Trial of Courage row
     void TrialLines(std::vector<Line>& out) const;                // its page
     int TrialFeatsPages() const;
@@ -701,6 +717,8 @@ private:
     void FoundLines(std::vector<Line>& out) const;   // the games found, a page of them (Games near you, Public games)
     void JoinFormLines(std::vector<Line>& out, bool off) const;   // Type an address's rows
     void YourGameLines(std::vector<Line>& out, bool host) const;
+    void NewerSaveLine(std::vector<Line>& out) const;   // the host's Take / Keep row, only while a newer save waits
+    bool newer_keep_ = false;                           // its value shown: Keep (else Take); A answers with it
     void WhoCanJoinLines(std::vector<Line>& out) const;   // (hosting: Your game > Who can join)
     // Who can join (design-lobby-sections-0144 phase 2): kKindPrivate (friends with the code), kKindSteam (Steam friends
     // only: only with session_.steam_link), kKindPublic. NextKind: the next host's choice; HostedKind: the session's.
@@ -766,6 +784,8 @@ private:
     std::string new_password_;     // Change join password, while typed (handed to the host on Enter, then cleared)
     CoopTitleMenu::Options options_;
     CoopTitleMenu::Options shown_;   // options_ as Show had them (shown())
+    CoopTitleMenu::Options in_force_;   // options_ as last put in force (in_force())
+    bool in_force_read_ = false;   // a Show gave in_force_ its start
     bool local_placing_ = false;   // the Local page's Start was pressed while every game ran: Place the windows
     std::string name_before_;      // the name as it was when its typing began
     std::string port_text_;        // port buffer while typing Host / Join Port

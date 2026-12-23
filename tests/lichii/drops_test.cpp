@@ -208,6 +208,30 @@ TEST_CASE("drops: a new scene asks, our game's drop is told once") {
     CHECK(a.sync.Live() == 1);
 }
 
+TEST_CASE("drops: a pickup made for our own player alone is never told") {
+    Game g(1);
+    g.Tick();
+    g.sync.SetLocalPickups({{0, kHeart, {5.0f, 0.0f, 0.0f}}});  // asked, its actor not known yet
+    g.seen = {Lying(0x100, 5.5f, kHeart), Lying(0x200, 50.0f, kHeart)};
+    for (int i = 0; i < 3; ++i) {
+        g.Tick();
+        for (const auto& s : Of<proto::DropSpawn>(g.send)) CHECK(s.position[0] == 50.0f);  // a roll elsewhere is told
+    }
+    CHECK_FALSE(g.sync.IdOf(0x100));
+    CHECK(g.sync.IdOf(0x200));
+    g.sync.SetLocalPickups({{0x100, kHeart, {5.0f, 0.0f, 0.0f}}});
+    g.Tick();
+    g.sync.SetLocalPickups({});  // the list lets go of it as it leaves: still ours
+    g.Tick();
+    CHECK_FALSE(g.sync.IdOf(0x100));
+    g.player = Vec3{5.0f, 0.0f, 0.0f};
+    g.seen = {Lying(0x200, 50.0f, kHeart)};  // our Link took it: nobody is told
+    for (int i = 0; i < 40; ++i) {
+        g.Tick();
+        CHECK(Of<proto::DropTake>(g.send).empty());
+    }
+}
+
 TEST_CASE("drops: another game's drop is made here, then let go of") {
     Game b(2);
     b.Tick();
@@ -1634,3 +1658,94 @@ TEST_CASE("drops: no maker found: a stick against a stick is still one drop for 
     CHECK(b.creates.empty());
 }
 
+// fix-drops-own-number-rejoin-0153: the other games kept a drop we made while we were away and tell it again when we
+// come back, under our own number.
+TEST_CASE("drops: a drop we made and left lying is made here again when we come back") {
+    Game a(1);
+    a.Tick();
+    a.seen = {Lying(0x1000, 5.0f, kBlue)};
+    a.Tick();
+    REQUIRE(Of<proto::DropSpawn>(a.send).size() == 1);
+    proto::DropSpawn told = Of<proto::DropSpawn>(a.send)[0];
+    REQUIRE(told.id.maker == 1);
+
+    // We leave: the scene's drops are forgotten here. Back in, nothing of it lies here.
+    std::vector<proto::Message> send;
+    std::vector<Create> creates;
+    std::vector<Remove> removes;
+    a.sync.Tick("Another_Scene", 1, a.now + 33 * kMs, {}, a.player, {}, send, creates, removes);
+    a.seen.clear();
+    a.Tick(5000);
+    CHECK(Of<proto::DropAsk>(a.send).size() == 1);
+
+    told.player_number = 2;  // the game that still shows it
+    told.flags |= proto::drop_spawn::again;
+    a.sync.Receive(told);
+    a.Tick();
+    REQUIRE(a.creates.size() == 1);
+    CHECK(a.creates[0].name == kBlue);
+    a.made[a.creates[0].key] = 0x7000;
+    a.seen = {Lying(0x7000, 5.0f, kBlue)};
+    a.Tick();
+    CHECK(a.sync.IdOf(0x7000) == told.id);
+    CHECK(Of<proto::DropSpawn>(a.send).empty());  // the same drop, no new roll
+
+    // Taken in the other game: gone here too.
+    a.made.clear();
+    proto::DropTake take{2, told.id, proto::DropTakeReason::picked_up};
+    a.sync.Receive(take);
+    a.Tick();
+    REQUIRE(a.removes.size() == 1);
+    CHECK(a.removes[0] == Remove{0x7000, kBlue});
+}
+
+TEST_CASE("drops: all the drops one thing of ours left come back, not only the last one told") {
+    Game a(1);
+    a.Tick();
+    const proto::ObjectId pot{proto::ObjectKind::placed, 0, 0x77};
+    for (std::uint64_t n = 1; n <= 3; ++n) {
+        proto::DropSpawn s = Told(1, n, 5.0f * static_cast<float>(n), 500'000, kBlue,
+                                  proto::drop_spawn::sourced | proto::drop_spawn::again);
+        s.player_number = 2;
+        s.source = pot;
+        a.sync.Receive(s);
+    }
+    a.Tick();
+    CHECK(a.creates.size() == 3);
+    CHECK(a.removes.empty());
+}
+
+TEST_CASE("drops: our own supply roll another game kept is made here when we come back") {
+    Game a(1);
+    a.Tick();
+    proto::DropSpawn s = Told(1, 7, 5.0f, 500'000, kHeart, proto::drop_spawn::sourced | proto::drop_spawn::again);
+    s.player_number = 2;
+    s.source = {proto::ObjectKind::placed, 0, 0x77};
+    a.sync.Receive(s);
+    // Another player's stays that player's own.
+    proto::DropSpawn other = Told(3, 8, 30.0f, 500'000, kHeart, proto::drop_spawn::sourced | proto::drop_spawn::again);
+    other.player_number = 2;
+    other.source = {proto::ObjectKind::placed, 0, 0x78};
+    a.sync.Receive(other);
+    a.Tick();
+    REQUIRE(a.creates.size() == 1);
+    CHECK(a.creates[0].position[0] == doctest::Approx(5.0f));
+}
+
+TEST_CASE("drops: our own drop that still lies here after the line dropped is kept, no second one is made") {
+    Game a(1);
+    a.Tick();
+    a.seen = {Lying(0x1000, 5.0f, kBlue)};
+    a.Tick();
+    REQUIRE(Of<proto::DropSpawn>(a.send).size() == 1);
+    proto::DropSpawn told = Of<proto::DropSpawn>(a.send)[0];
+    a.sync.Reset();
+    a.Tick();
+    told.player_number = 2;
+    told.flags |= proto::drop_spawn::again;
+    a.sync.Receive(told);
+    a.Tick();
+    CHECK(a.creates.empty());
+    CHECK(a.removes.empty());
+    CHECK(a.sync.IdOf(0x1000) == told.id);
+}

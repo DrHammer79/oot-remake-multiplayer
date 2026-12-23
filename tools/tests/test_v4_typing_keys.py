@@ -41,12 +41,12 @@ class HostReadersRefuse(unittest.TestCase):
         self.assertIsNotNone(hunk, "0041 no longer patches host/game_host.c")
         added = [l for l in hunk if l.startswith("+")]
         self.assertIn("+int hos_coop_keys_taken(void);   /* (oot-remake-multiplayer, coop_bridge.c) */", added)
-        self.assertTrue(any("if (hos_input_held() || hos_coop_keys_taken()) return 1;" in l for l in added),
+        self.assertTrue(any("if (hos_input_held() || hos_popout_focused() || hos_coop_keys_taken()) return 1;" in l for l in added),
                         "hos_input_taken does not say taken while co-op types")
         # (its first line, before the Linux bridge's "no window, a bridge key held: the game's" answer)
         head = hunk.index(" int hos_input_taken(void) {")
         self.assertEqual([l for l in hunk[head + 1:] if not l.startswith("-")][0],
-                         "+    if (hos_input_held() || hos_coop_keys_taken()) return 1;")
+                         "+    if (hos_input_held() || hos_popout_focused() || hos_coop_keys_taken()) return 1;")
 
     def test_game_keys_refuse(self):
         hunk = file_hunks(self.text, "host/nn_hid.c")

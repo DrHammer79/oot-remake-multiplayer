@@ -597,6 +597,7 @@ std::vector<Director::LookView> Director::NativeLooks() const {
             if (d.number == kDonorBase + s.number && d.phase == Phase::live && d.actor_name == t->donor) {
                 v.donor = d.actor;
             }
+            if (d.number == kDonorBase + s.number && d.phase == Phase::idle && d.elink_wait_said_ms != 0) v.room_wait = true;
         }
         out.push_back(std::move(v));
     }
@@ -665,6 +666,14 @@ std::optional<Call> Director::Step(Guest& guest, bool after_call, std::uint64_t 
     for (const auto& t : input_.targets) {
         SlotFor(t.number);
     }
+    for (auto& s : slots_) {
+        if (s.phase == Phase::live || Wanted(s.number) == nullptr) {
+            s.missing_since_ms = 0;
+        } else if (s.missing_since_ms == 0) {
+            s.missing_since_ms = now_ms == 0 ? 1 : now_ms;
+        }
+    }
+    LookRoomStep(guest, now_ms);
     // The frame's call budget goes round the puppets: each frame starts one
     // slot further on, so with many puppets (up to 15) the last ones are not
     // starved by the first ones' calls.
@@ -987,6 +996,7 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
     if (const std::uint32_t loads = NativeSceneLoads(); loads != native_scene_loads_) {
         native_scene_loads_ = loads;
         RetryNativeCharacters(false);  // fix-carry-refused-custom-models-0144: our zone loaded
+        for (auto& r : look_retry_) r.Reset();
     }
     if (pending_ == Pending::dress && ++dress_not_made_ >= kDressNotMade && character_apply_state_ == 1) {
         character_apply_state_ = 2;
@@ -2825,6 +2835,17 @@ void Director::Finish(Guest& guest, std::uint64_t result, std::uint64_t now_ms) 
             }
             Say(who + " wears " + kGearNames[i] + " '" + slot.equip_name + "' (returned " + Hex(result & 0xff) +
                 (made ? std::string(")") : std::string("): its slot already holds that piece (the game makes no second one)")));
+        } else if (const std::optional<bool> known = GameKnowsActor(guest, input_.main_base, slot.equip_name);
+                   known == false) {
+            // fix-puppet-gear-unmakeable-0152: no row in the ActorInfo this game reads (a mod only the other player
+            // has, or a puppet pack without that copy): no later try can make it. Its stand-in from now on.
+            gear_unknown_.insert(slot.equip_name);
+            // (a real Player's _CopyGear twin has none: the game's own piece there would carry hits)
+            const std::string other = slot.equip_name.ends_with("_CopyGear")
+                ? std::string() : GearStandIn(i, slot.equip_name, CoopPuppetBody::AdultName(slot.actor_name));
+            Say(who + " " + kGearNames[i] + " '" + slot.equip_name +
+                "': this game has no such actor (a mod only their game has, or not in this puppet pack): " +
+                (other.empty() ? std::string("not shown on puppets") : "puppets wear '" + other + "' instead"));
         } else {
             if (slot.equip_tried[i] != slot.equip_name) {
                 slot.equip_tried[i] = slot.equip_name;
@@ -2832,9 +2853,16 @@ void Director::Finish(Guest& guest, std::uint64_t result, std::uint64_t now_ms) 
             }
             ++slot.equip_tries[i];
             slot.equip_retry_ms[i] = now_ms + kRewearMs;
-            const std::string holds = !held ? std::string("its slot not read")
+            // (no hand slot: the game compares nothing there, so a 0 is always a create it refused, addr::kActorParamMgr)
+            const std::string holds = std::string(known ? "the game knows the actor, " : "") +
+                                      (kGearSlots[i] < 0 ? std::string("no piece made")
+                                    : !held ? std::string("its slot not read")
                                     : held->empty() ? std::string("its slot holds nothing")
-                                                    : "its slot holds '" + *held + "'";
+                                                    : "its slot holds '" + *held + "'");
+            if (slot.equip_tries[i] >= kRewearTries && slot.worn[i].empty() && slot.stand_in_for[i].empty() &&
+                !GearStandIn(i, slot.equip_name, CoopPuppetBody::AdultName(slot.actor_name)).empty()) {
+                slot.stand_in_for[i] = slot.equip_raw;   // nothing worn there: better the plain piece than none
+            }
             Say(who + " wears " + kGearNames[i] + " '" + slot.equip_name + "' (returned 0): refused, " + holds +
                 (slot.equip_tries[i] < kRewearTries
                      ? "; not worn, asked again in " + std::to_string(kRewearMs) + " ms (try " +
@@ -3617,34 +3645,40 @@ int Director::LivePlayerEffectBodies() const {
 // fix-create-oom-crash-0144: true while this create waits at the scene's gate (coop_create_gate.h). A heavy body (a
 // Player-effect body: puppet copy or real Player copy; or a Navi look copy) that may go holds the gate's claim until it is
 // answered (Next gives it back), so never two heavy creates are in flight; a donor's heavy body is asked after its
-// player's own heavy body is live (or kDonorAfterOwnMs after that one was wanted), so a remote player in a full scene
-// costs one heavy actor, not two at once.
+// player's own heavy body is live (or was missing for kDonorAfterOwnMs), so a remote player in a full scene costs one
+// heavy actor, not two at once. While the own body waits for room in the effect heap the donor waits too, however long:
+// it would take that very room, and the real Player could then never be made.
 bool Director::CreateGateWait(Slot& slot, const Target& target, std::uint64_t now_ms) {
     // fix-regress-lichii-0144: players' bodies before Navi looks: a player's body that waits here keeps a look copy from
     // taking the claim (CoopCreateGate::kPlayerFirstMs).
     const bool player_body = CoopELinkHeap::IsPlayerEffectActor(target.actor);
     // (not while its ELinkUserCreate heap wait runs: that body asks nothing then, so a look copy may go meanwhile and a
     // player whose body cannot fit is still shown by Navi)
-    if (player_body && now_ms >= slot.elink_wait_until) create_gate_->WantPlayerBody(now_ms);
-    if (create_gate_->WaitLeft(input_.scene, now_ms) != 0) return true;  // (said with the drop that began it)
     const auto heavy = [](std::string_view name) {
         return CoopELinkHeap::IsPlayerEffectActor(name) || IsLookCopy(name);
     };
-    if (!heavy(target.actor)) return false;
-    if (const std::uint8_t player = PlayerOf(slot.number); player != slot.number) {
+    const Target* behind = nullptr;   // its player's own body, which this donor waits for
+    if (const std::uint8_t player = PlayerOf(slot.number); player != slot.number && heavy(target.actor)) {
         for (const auto& own : slots_) {
             if (own.number != player) continue;
             const Target* own_target = Wanted(player);
             if (own_target != nullptr && heavy(own_target->actor) && own.phase != Phase::live &&
-                now_ms - own.wanted_since_ms < kDonorAfterOwnMs) {
-                if (!slot.donor_wait_said) {
-                    slot.donor_wait_said = true;
-                    Say("P" + std::to_string(slot.number) + ": " + target.actor + " waits for P" +
-                        std::to_string(player) + "'s own body (" + own_target->actor + ") to be live first");
-                }
-                return true;
+                (StillAwaited(own, now_ms) || (own.phase == Phase::idle && own.elink_wait_said_ms != 0))) {
+                behind = own_target;
             }
         }
+    }
+    // (nor while it is held behind that body: it asks nothing then either)
+    if (player_body && behind == nullptr && now_ms >= slot.elink_wait_until) create_gate_->WantPlayerBody(now_ms);
+    if (create_gate_->WaitLeft(input_.scene, now_ms) != 0) return true;  // (said with the drop that began it)
+    if (!heavy(target.actor)) return false;
+    if (behind != nullptr) {
+        if (!slot.donor_wait_said) {
+            slot.donor_wait_said = true;
+            Say("P" + std::to_string(slot.number) + ": " + target.actor + " waits for P" +
+                std::to_string(PlayerOf(slot.number)) + "'s own body (" + behind->actor + ") to be live first");
+        }
+        return true;
     }
     slot.donor_wait_said = false;
     return !create_gate_->Claim(this, slot.number, now_ms, !player_body);
@@ -3657,9 +3691,14 @@ bool Director::ELinkRoomWait(Slot& slot, const Target& target, Guest& guest, std
     if (elink_need_ == 0) elink_need_ = eh::kNeedDefault;
     const eh::Reading heap =
         eh::Read([&guest](std::uint64_t a, void* out, std::size_t n) { return guest.Read(a, out, n); }, input_.main_base);
-    // The body that SHOWS this player (its own slot, wanted shown) vs a hidden one (a donor, a fresh spare, one made
-    // parked): the hidden one leaves the last user's room to the shown one.
-    const bool shown = target.show != Show::hide && slot.number < kDonorBase;
+    // The body that SHOWS this player (its own slot, or its donor standing in, wanted shown) vs a hidden one (a parked
+    // donor, a fresh spare, one made parked): the hidden one leaves the last user's room to the shown one.
+    const std::uint8_t player = PlayerOf(slot.number);
+    const eh::BodyKind kind = player != slot.number       ? eh::BodyKind::donor
+                              : slot.number < kDonorBase ? eh::BodyKind::own
+                                                         : eh::BodyKind::spare;
+    const bool shown = eh::LastRoom(kind, target.show != Show::hide,
+                                    kind == eh::BodyKind::donor && OwnBodyToCome(player, now_ms));
     const std::string who = "P" + std::to_string(slot.number) + ": ";
     const std::string body = target.actor + (shown ? " (shown)" : " (hidden)");
     const std::string line = eh::Line(heap, elink_need_, LivePlayerEffectBodies());
@@ -3678,6 +3717,7 @@ bool Director::ELinkRoomWait(Slot& slot, const Target& target, Guest& guest, std
             Say(who + line + ": creates are not held on it this run");
         }
         slot.elink_free_before = 0;
+        slot.elink_wait_said_ms = 0;   // (it waits no more)
         return false;
     case eh::Verdict::make:
         break;
@@ -3692,6 +3732,71 @@ bool Director::ELinkRoomWait(Slot& slot, const Target& target, Guest& guest, std
     }
     slot.elink_free_before = heap.free;
     return false;
+}
+
+bool Director::OwnBodyToCome(std::uint8_t player, std::uint64_t now_ms) const {
+    for (const auto& s : slots_) {
+        if (s.number == player || s.number == 0 || s.number >= kDonorBase || s.phase == Phase::live) continue;
+        const Target* t = Wanted(s.number);
+        if (t == nullptr || t->show == Show::hide || !CoopELinkHeap::IsPlayerEffectActor(t->actor)) continue;
+        if (StillAwaited(s, now_ms)) return true;
+    }
+    return false;
+}
+
+void Director::LookRoomStep(Guest& guest, std::uint64_t now_ms) {
+    namespace eh = CoopELinkHeap;
+    if (input_.scene.empty() || now_ms - look_room_ms_ < kELinkWaitMs) return;
+    look_room_ms_ = now_ms;
+    const auto busy = [](std::uint8_t n, const Target& t) { return CopyBusy(n, t); };
+    std::uint8_t waits = 0;   // a player whose shown body waits for room: their own, or the donor that stands in
+    for (const auto& s : slots_) {
+        const Target* t = Wanted(s.number);
+        if (t == nullptr || t->show == Show::hide || s.phase != Phase::idle || s.elink_wait_said_ms == 0) continue;
+        const std::uint8_t n = PlayerOf(s.number);
+        const bool own = s.number >= 1 && s.number < kDonorBase;
+        // (a donor held to two rooms for another player's own body gets no room this way)
+        if (own || (n != s.number && !OwnBodyToCome(n, now_ms))) waits = n;
+    }
+    if (waits != 0) {
+        for (const auto& d : slots_) {
+            const std::uint8_t n = PlayerOf(d.number);
+            if (n == d.number || d.phase != Phase::live || !eh::IsPlayerEffectActor(d.actor_name)) continue;
+            const Target* own = Wanted(n);
+            if (own == nullptr || own->donor.empty() || own->show != Show::hide || busy(n, *own)) continue;
+            // By the look's own give-up: the donor and the real Player that wears its textures go together.
+            NativeLookFailed(n, own->look_key, true);
+            Say("P" + std::to_string(n) + ": not shown here: its look donor gives its room to P" + std::to_string(waits));
+            return;   // (one at a time: the next only if that was not enough)
+        }
+        return;
+    }
+    // A try is two heavy creates. Not while the PC is nearly out of memory, and not in a scene where the game dropped a
+    // create for want of memory (coop_create_gate.h): that player stays the plain copy until our next scene load.
+    // (WaitLeft first: it makes the gate's count this scene's)
+    if (memory_low_ || create_gate_->WaitLeft(input_.scene, now_ms) != 0 || create_gate_->DropsHere() != 0) return;
+    eh::Reading heap;
+    bool read = false;
+    for (std::uint8_t n = 1; n < look_retry_.size(); ++n) {
+        const bool waited = NativeLookWaited(n);
+        const Target* t = waited ? Wanted(n) : nullptr;
+        bool room = t != nullptr && eh::IsPlayerEffectActor(t->actor) && !input_.local_event && !busy(n, *t);
+        if (room) {
+            if (!read) {
+                read = true;
+                heap = eh::Read([&guest](std::uint64_t a, void* out, std::size_t size) { return guest.Read(a, out, size); },
+                                input_.main_base);
+            }
+            room = eh::Decide(heap, t->show != Show::hide, elink_need_ != 0 ? elink_need_ : eh::kNeedDefault) !=
+                   eh::Verdict::wait;
+        }
+        // (a player not wanted here is no Due: another director's, or gone)
+        if (waited && t == nullptr) continue;
+        if (!look_retry_[n].Due(waited, room, now_ms)) continue;
+        Say("P" + std::to_string(n) + ": there is room: its real Player is tried again");
+        NativeLookRetry(n);
+        return;
+    }
 }
 
 void Director::ELinkTook(Slot& slot, Guest& guest) {
@@ -3853,6 +3958,7 @@ std::optional<Call> Director::Create(Slot& slot, const Target& target, Guest& gu
     slot.equip_tries = {};
     slot.equip_retry_ms = {};
     slot.equip_tried = {};
+    slot.stand_in_for = {};
     slot.undressed_tries = {};
     slot.undressed_ms = {};
     slot.undressed_made = {};
@@ -4325,6 +4431,7 @@ std::optional<Call> Director::Equip(Slot& slot, const Target& target, Guest& gue
         }
     }
     if (target.show == Show::hide && slot.number < kDonorBase) {
+        slot.stand_in_for = {};
         slot.equip_tries = {};   // (a refused wear is asked anew once shown again: fix-puppet-gear-rewear-refused-0144)
         slot.undressed_made = {};   // (design-carry-slot P2: seen made again once shown)
         return std::nullopt;  // parked: a piece made now would stay down there
@@ -4363,7 +4470,10 @@ std::optional<Call> Director::Equip(Slot& slot, const Target& target, Guest& gue
         }
     }
     for (std::size_t i = 0; i < target.gear.size(); ++i) {
-        const std::optional<std::string> want = WornWant(slot, target.gear[i]);  // (U1: a real Player's twin)
+        if (!slot.stand_in_for[i].empty() && target.gear[i] != slot.stand_in_for[i]) {
+            slot.stand_in_for[i].clear();   // (their gear changed: that piece is asked for anew)
+        }
+        const std::optional<std::string> want = WornWant(slot, i, target.gear[i]);  // (U1: a real Player's twin)
         if (want && !want->empty() && LeftOff(*want)) {
             // Issue 232: the game crashed with this piece on a puppet (the
             // Hookshot, in the held slot) where null reads cannot give 0. It stays
@@ -4441,6 +4551,9 @@ std::optional<Call> Director::Equip(Slot& slot, const Target& target, Guest& gue
             want->size() >= block::kGearCapacity) {
             continue;
         }
+        if (gear_unknown_.count(*want) != 0) {
+            continue;   // no such actor in this game and no stand-in (said by Finish)
+        }
         if (slot.equip_tried[i] == *want &&
             (slot.equip_tries[i] >= kRewearTries || now_ms < slot.equip_retry_ms[i])) {
             continue;   // refused (Finish): asked again kRewearMs apart, kRewearTries at most
@@ -4482,6 +4595,7 @@ std::optional<Call> Director::Equip(Slot& slot, const Target& target, Guest& gue
         }
         slot.equip_index = i;
         slot.equip_name = *want;
+        slot.equip_raw = target.gear[i].value_or(std::string());
         Call c;
         c.function = input_.main_base + addr::kEquip;
         c.x[0] = eu;
@@ -4498,8 +4612,20 @@ std::optional<Call> Director::Equip(Slot& slot, const Target& target, Guest& gue
     return std::nullopt;
 }
 
-std::optional<std::string> Director::WornWant(const Slot& slot, const std::optional<std::string>& want) const {
+std::optional<std::string> Director::WornWant(const Slot& slot, std::size_t i,
+                                              const std::optional<std::string>& want) const {
     std::optional<std::string> w = Wearable(want);
+    if (w && !w->empty()) {
+        // fix-puppet-gear-unmakeable-0152: (a copy's twin, its copy, its item, the plain piece: at most 4 steps)
+        const bool adult = CoopPuppetBody::AdultName(slot.actor_name);
+        bool given_up = slot.stand_in_for[i] == *want;
+        for (int step = 0; step < 4 && (given_up || gear_unknown_.count(*w) != 0); ++step) {
+            std::string other = GearStandIn(i, *w, adult);
+            if (other.empty()) break;   // (none: the name stays, and Dress asks no more for it)
+            w = std::move(other);
+            given_up = false;
+        }
+    }
     // (<item>_Game, KeepGameGear: the harmless twin is made from the game's item too, so it is that item's)
     if (w && !w->empty() && RemoteNative(slot) && !slot.actor_name.ends_with("_Pvp") &&
         NativeGearTwin(CoopSkins::GameGearItem(*w))) {
@@ -4715,7 +4841,7 @@ void Director::Undressed(Slot& slot, const Target& target, Guest& guest, std::ui
         if (!differs) {
             slot.undressed_tries[i] = 0;   // it matches (again): a later take-off is tried anew
         }
-        const std::optional<std::string> want = WornWant(slot, target.gear[i]);
+        const std::optional<std::string> want = WornWant(slot, i, target.gear[i]);
         if (!want || want->empty() || LeftOff(*want) || slot.worn[i] != *want) {
             continue;   // (not worn yet: Equip asks)
         }
@@ -10195,6 +10321,60 @@ std::optional<std::string> TwinOf(std::string_view name) {
     return std::nullopt;
 }
 
+std::optional<bool> GameKnowsActor(Guest& guest, std::uint64_t main_base, std::string_view name) {
+    std::uint64_t cell = 0, mgr = 0, hashes = 0, numbers = 0, records = 0;
+    std::uint32_t size = 0, count = 0;
+    if (name.empty() || main_base == 0 || !ReadValue(guest, main_base + addr::kActorParamMgr, cell) || cell == 0 ||
+        !ReadValue(guest, cell, mgr) || mgr == 0 || !ReadValue(guest, mgr + addr::kParamHashes, hashes) ||
+        hashes == 0 || !ReadValue(guest, mgr + addr::kParamNumbers, numbers) || numbers == 0 ||
+        !ReadValue(guest, mgr + addr::kParamHashCount, size) || size == 0 ||
+        !ReadValue(guest, mgr + addr::kParamRecordCount, count) ||
+        !ReadValue(guest, mgr + addr::kParamRecords, records) || records == 0) {
+        return std::nullopt;
+    }
+    const std::uint32_t hash = coop::protocol::flag_hash(name);
+    constexpr std::uint32_t kMostProbes = 256;   // (the game walks the whole table; a record this far is not looked for)
+    std::uint32_t at = hash % size;
+    for (std::uint32_t n = 0; n < std::min(size, kMostProbes); ++n, at = at + 1 < size ? at + 1 : 0) {
+        std::uint32_t found = 0;
+        if (!ReadValue(guest, hashes + 4ull * at, found) || found == 0) return std::nullopt;
+        if (found != hash) continue;
+        std::int16_t number = -1;
+        if (!ReadValue(guest, numbers + 2ull * at, number) || number < 0 ||
+            static_cast<std::uint32_t>(number) >= count) {
+            return std::nullopt;
+        }
+        const std::uint64_t record = records + addr::kParamRecordStride * static_cast<std::uint64_t>(number);
+        std::array<char, addr::kParamRecordNameSize> text{};
+        std::uint64_t row = 0;
+        if (!guest.Read(record + addr::kParamRecordName, text.data(), text.size()) ||
+            !ReadValue(guest, record + addr::kParamRecordRow, row)) {
+            return std::nullopt;
+        }
+        text.back() = '\0';
+        if (std::string_view(text.data()) != name.substr(0, text.size() - 1)) return std::nullopt;
+        return row != 0;
+    }
+    return std::nullopt;
+}
+
+std::string GearStandIn(std::size_t i, std::string_view name, bool adult) {
+    if (const auto copy = TwinOf(name)) return *copy;
+    if (const std::string_view item = CoopSkins::GameGearItem(name); item != name) return std::string(item);
+    std::size_t d = name.size();
+    while (d > 0 && name[d - 1] >= '0' && name[d - 1] <= '9') --d;
+    if (d < name.size()) {
+        for (const std::string_view kind : {std::string_view("_Look"), std::string_view("_Blade")}) {
+            if (d > kind.size() && name.substr(0, d).ends_with(kind)) return std::string(name.substr(0, d - kind.size()));
+        }
+    }
+    const std::string_view plain = i == 0            ? (adult ? "Weapon_Sword_Master" : "Weapon_Sword_Kokiri")
+                                   : i == 1          ? "Weapon_Shield_Hylian"
+                                   : i == kGearArmor && adult ? "Armor_Adult_Normal"
+                                                     : "";
+    return plain == name ? std::string() : std::string(plain);
+}
+
 void DressInTwins(Gear& gear, const std::vector<std::string>& look, const std::vector<std::string>& blade) {
     if (look.empty() && blade.empty()) return;
     for (auto& piece : gear) {
@@ -11866,6 +12046,14 @@ void NativeLookSceneLoaded() {
         }
     }
     g_native_scene_loads.fetch_add(1, std::memory_order_relaxed);  // (Director: its failed characters tried again)
+}
+
+bool NativeLookWaited(std::uint8_t number) {
+    return number >= 1 && number < g_look_waited.size() && g_look_waited[number].load(std::memory_order_relaxed) != 0;
+}
+
+void NativeLookRetry(std::uint8_t number) {
+    if (number >= 1 && number < g_look_waited.size()) g_look_waited[number].store(0, std::memory_order_relaxed);
 }
 
 bool NativeLookRefused(std::uint8_t number, std::uint64_t look_key) {

@@ -292,6 +292,26 @@ TEST_CASE("rogue result: the run line and one line per player, +N past the lines
     CHECK(t[1].size() > 10);
     CHECK(t[1].substr(t[1].size() - 9) == ": 2 picks");
     CHECK(nui::Width(t[0]) <= res::kLineWidth);
+    // design-trial-hero-kits-0153: a hero kit after the name, none for the Starter kit; a wide name is cut, not the kit
+    t = res::TextsFor(run, {{"Saria", 5, "Bombs"}, {"Link", 3, ""}, {std::string(300, 'M'), 2, "Sticks / Hammer"}}, {}, host);
+    CHECK(t[1] == "Saria (Bombs): 5 picks");
+    CHECK(t[2] == "Link: 3 picks");
+    CHECK(nui::Width(t[3]) <= res::kLineWidth);
+    CHECK(t[3].ends_with("M (Sticks / Hammer): 2 picks"));
+}
+
+TEST_CASE("rogue result: the shrines the run filled end its line (design-trial-arena-shrines-0153)") {
+    CHECK(res::ShrineTail(0, "shrine", "shrines").empty());
+    CHECK(res::ShrineTail(1, "shrine", "shrines") == ", 1 shrine");
+    CHECK(res::ShrineTail(3, "shrine", "shrines") == ", 3 shrines");
+    res::Words words;
+    words.shrines = res::ShrineTail(3, "shrine", "shrines");
+    const auto first = [&words](const CoopRogue::RunInfo& run) { return res::TextsFor(run, {}, words, {})[0]; };
+    CHECK(first(Run(7, 6, 0, 0, 85, 754000)) == "Wave 7   Time 12:34   Defeated 85   Level 6, 3 shrines");
+    CHECK(nui::Width(first(Run(99, 50, 0, 0, 65535, 35999000))) <= res::kLineWidth);
+    CHECK(first(Run(99, 50, 0, 0, 65535, 35999000)).ends_with(", 3 shrines"));   // (a long run still has room for it)
+    words.shrines = std::string(400, 'W');   // (a language too wide: the run's numbers stay whole)
+    CHECK(first(Run(7, 6, 0, 0, 85, 754000)) == "Wave 7   Time 12:34   Defeated 85   Level 6");
 }
 
 TEST_CASE("rogue result: the last line says what to press, by who may choose") {

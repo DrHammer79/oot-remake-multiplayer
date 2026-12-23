@@ -272,13 +272,13 @@ TEST_CASE("title menu: Host and Join in plain words, nothing about ports or pass
     h.invite_done = false;
     h.problem = HOS_COOP_PROBLEM_UPNP_REFUSED;   // (what no row says stays)
     CHECK(PlainStatus(h) == std::vector<std::string>{
-                                "Your router may block friends: if they cannot join, turn on UPnP in the router's settings."});
+                                "Your router may block friends: if so, turn on UPnP in its settings."});
     // UPnP error 718: UPnP is on, an old forward of the port is in the way, so not "turn on UPnP". No longer than the
     // refused line it stands in for (the page's lines fit it).
     const std::string refused_line = PlainStatus(h)[0];
     h.problem = HOS_COOP_PROBLEM_UPNP_PORT_TAKEN;
     CHECK(PlainStatus(h) == std::vector<std::string>{
-                                "Your router already forwards this port to another device: remove that in its settings."});
+                                "Your router sends this port to another device: undo that there."});
     CHECK(PlainStatus(h)[0].size() <= refused_line.size());
     h.state = HOS_COOP_STARTING;
     h.problem = HOS_COOP_PROBLEM_NONE;
@@ -761,6 +761,24 @@ TEST_CASE("title menu: name tags (player-markers-toggle-0144) are on unless turn
     o.Write(c, opt);
     CHECK_FALSE(IniGet(opt, "LICHII_COOP_NAME_TAGS").has_value());
     CHECK(Options::Read("", "LICHII_COOP_NAME_TAGS=off\r\n").name_tags == false);
+}
+
+TEST_CASE("title menu: party health is hearts unless set to bar: bar writes 1, hearts takes the line away") {
+    Options o = Options::Read("", "");
+    CHECK_FALSE(o.party_bar);
+    std::string c, opt;
+    o.party_bar = true;
+    o.Write(c, opt);
+    CHECK(IniGet(opt, "LICHII_COOP_PARTY_BAR") == "1");
+    CHECK(Options::Read("", opt).party_bar);
+    bool seen = false;
+    for (const auto& [k, v] : o.Environment()) {
+        if (std::string(k) == "LICHII_COOP_PARTY_BAR") seen = std::string(v) == "1";
+    }
+    CHECK(seen);
+    o.party_bar = false;
+    o.Write(c, opt);
+    CHECK_FALSE(IniGet(opt, "LICHII_COOP_PARTY_BAR").has_value());
 }
 
 TEST_CASE("title menu: aim with the left stick (design-n64-aim-stick-0152): off writes no line, a seat on writes the key") {

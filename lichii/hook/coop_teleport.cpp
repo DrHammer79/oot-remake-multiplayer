@@ -882,6 +882,14 @@ bool LoadReserved(const Local& local) {
            (!local.scene || *local.reserved_banc != *local.scene);
 }
 
+bool LoadUnderway::Tick(bool ours, const Local& local, std::uint64_t now_us) {
+    const bool arriving = local.event && local.reserved_banc && local.scene && *local.reserved_banc == *local.scene;
+    const bool game = local.loading_banc || local.load_pending || LoadReserved(local) || arriving;
+    if (game && !game_) game_us_ = now_us;
+    game_ = game;
+    return ours || (game && now_us - game_us_ < kGameMostUs);
+}
+
 // rca-trial-start-warp-0144 (coop_teleport.h).
 void MapAsk::Want(std::string scene, std::string start, bool retry, std::uint64_t now_us) {
     phase_ = Phase::held;
@@ -965,6 +973,11 @@ MapAsk::Act MapAsk::Tick(const Local& local, bool game, std::uint64_t now_us) {
         // Link stood when we asked: gone or loading since, the game left that scene (our load, its reservation missed
         // between two reads, or the player's own way out). Never asked again into what comes after it.
         phase_ = Phase::taken;
+        return Act::none;
+    }
+    if (local.world_held && active()) {
+        since_us_ = now_us;   // (the party's pause: nothing asked into it, and a game that stands still takes nothing)
+        last_us_ = now_us;
         return Act::none;
     }
     if (phase_ == Phase::held) {
