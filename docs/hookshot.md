@@ -511,8 +511,8 @@ How much block memory each physics world holds (`hookshot/src/coop_step_memory_l
 step memory <n> KB in use of <n> KB held, most <n> KB, limit 10240 KB (world 0); ... (world 1)`. A world takes this memory from the
 game's physics heap in 4 KB blocks for its steps and keeps it, so "held" only grows; the limit is the game's own, past which the
 game still grows. A warning once a run, `coop: physics: step memory grew past <n> KB: ...`, when a world holds more than the limit
-and at 2, 4 and 8 times it. The last line is also the first `coop_note` line of a crash record (`physics: step memory ...`), so a
-game that closed with the physics heap's "Out of memory" says whether the steps took the heap or something else did.
+and at 2, 4 and 8 times it. The last line is also the first `coop_note` line of a crash record (`physics step memory ...`; no
+`:`, the record redacts a line with one), so a game that closed with the physics heap's "Out of memory" says whether the steps took the heap or something else did.
 Tests: `tests/hookshot/step_memory_log_test.cpp`.
 
 ## Create memory guard
