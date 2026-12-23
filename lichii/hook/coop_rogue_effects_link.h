@@ -23,6 +23,7 @@
 //   Fortitude also counts on quarter-heart hits.
 #pragma once
 
+#include <array>
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
@@ -34,7 +35,6 @@
 
 #include "coop_rogue_arsenal.h"
 #include "coop_rogue_effects.h"
-#include "coop_rogue_momentum.h"
 
 namespace CoopRogueEffectsLink {
 
@@ -69,17 +69,42 @@ struct Mods {
     std::uint32_t stride_pct = 100;
     // P2c shatter's partner ice_arrow: our Link's own hits on a frozen enemy (100: none; the Life step, with Might).
     std::uint32_t frost_pct = 100;
-    // design-trial-momentum-0153: every effect timer's cooldown at our Link's Momentum (CoopRogueMomentum::PermilleOf).
-    std::uint32_t momentum_permille = 1000;
-    // Haste x Momentum with the floor on the two together (CoopRogueMomentum::Capped), in thousandths.
-    std::uint32_t TimerPermille() const;
-    // A timed Link row's cooldown with Haste and Momentum.
+    // design-trial-momentum-0153, the rows on Momentum: sure_footing (the levels a hit takes, 0: all), full_stride (ms of one more actor a
+    // fire after reaching the top, 0: none), goron_tumble (its least gap in ms before Haste, 0: not owned; its reach).
+    int hit_levels = 0;
+    std::uint32_t full_stride_ms = 0;
+    std::uint32_t tumble_ms = 0;
+    std::uint32_t tumble_dm = 0;
+    // A timed Link row's cooldown with Haste (haste_permille: the rows' and every Bonus' together).
     std::uint32_t Cooldown(std::uint32_t ms) const;
-    // The period of a ward (Nayru's Ward, a combo's own): the same with the wards' own floor.
+    // The period of a ward (Nayru's Ward, a combo's own): the same with the wards' own floor (kWardFloorPermille).
     std::uint32_t WardCooldown(std::uint32_t ms) const;
-    // The Runner's make rows: Haste x Momentum x Bloom, in thousandths.
+    // The Runner's make rows: Haste x Bloom, in thousandths.
     std::uint32_t MakePermille() const;
 };
+
+// design-trial-six-merge-0153 0.3: what something else than a row makes of the same numbers (Momentum, a shrine): each
+// source has its own Bonus, multiplied into the rows' numbers in Loadout::mods(), then capped (Capped).
+struct Bonus {
+    std::uint32_t might_pct = 100;
+    std::uint32_t fortitude_pct = 100;
+    std::uint32_t haste_permille = 1000;
+    std::uint32_t stride_pct = 100;
+    std::int32_t vessel_quarters = 0;  // added
+};
+enum class Source : std::uint8_t { momentum, shrine, spare_a, spare_b };
+inline constexpr std::size_t kSources = 4;
+// The caps on rows and Bonuses together. No row alone reaches one (tests/lichii/rogue_effects_link_test.cpp).
+inline constexpr std::uint32_t kMightMostPct = 250;
+inline constexpr std::uint32_t kFortitudeLeastPct = 40;
+inline constexpr std::uint32_t kHasteLeastPermille = 500;
+inline constexpr std::uint32_t kBloomLeastPermille = 500;
+inline constexpr std::uint32_t kStrideMostPct = 150;
+inline constexpr std::int32_t kBonusVesselMost = 12;  // quarters, every Bonus' together (mods())
+// A ward's period never shrinks under this: Nayru's Ward L5 (3 s every 12 s) stays up at most 40 % of the time (the
+// balance sheet's rule 4, tests/lichii/rogue_balance_test.cpp).
+inline constexpr std::uint32_t kWardFloorPermille = 625;
+Mods Capped(Mods m);
 
 // Our Link's life and magic as read this frame (quarter hearts; magic in the game's own units).
 struct Vitals {
@@ -110,11 +135,12 @@ public:
     void Disarm(std::string_view id);  // one row (P2: a combo replaces its partners)
     bool On() const { return !owned_.empty(); }
     // Still something to do: rows owned, a ward to end, hearts to take back.
-    bool Busy() const { return On() || ward_on_ || vessel_target_ != 0; }
+    // (a Bonus' hearts to add count too: they need no row)
+    bool Busy() const { return On() || ward_on_ || vessel_target_ != 0 || mods().vessel_quarters != 0; }
     int Level(std::string_view id) const;  // 0: not owned
     Mods mods() const;
-    // Our Link's Momentum as every timer's factor (thousandths; 1000: none). Not a row: Disarm leaves it.
-    void SetMomentum(std::uint32_t permille) { momentum_permille_ = permille; }
+    // A source's Bonus from now on (a default Bonus: none). Not a row: Disarm leaves it.
+    void SetBonus(Source source, const Bonus& bonus) { bonus_[static_cast<std::size_t>(source)] = bonus; }
     std::string Show() const;              // "nayrus_ward 2, might 1" (none: empty)
     // A new wave began (the hordes' director; the dev command /rogue wave).
     void Wave() { wave_ = true; }
@@ -157,7 +183,7 @@ private:
     bool embraced_ = false;
     bool step_ready_ = false;
     bool stepped_ = false;
-    std::uint32_t momentum_permille_ = 1000;
+    std::array<Bonus, kSources> bonus_{};
 };
 
 // farores_step between the two threads: the Step publishes the Loadout's StepReady, the Life step takes it for one hit.

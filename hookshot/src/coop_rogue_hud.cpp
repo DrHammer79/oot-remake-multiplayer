@@ -197,6 +197,13 @@ SlotList SlotsFor(const std::vector<std::pair<std::uint8_t, std::uint8_t>>& rows
     return out;
 }
 
+SlotList WithMomentum(SlotList list, int level, int slots) {
+    if (level > 0 && !list.text && static_cast<int>(list.shown.size()) < slots) {
+        list.shown.push_back(Slot{kMomentumPicture, std::to_string(level), 0});
+    }
+    return list;
+}
+
 void Icons::Say(const std::string& line) {
     if (std::find(said_.begin(), said_.end(), line) != said_.end()) return;
     if (said_.size() < 64) said_.push_back(line);

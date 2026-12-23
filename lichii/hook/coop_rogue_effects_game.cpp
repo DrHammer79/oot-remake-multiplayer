@@ -81,6 +81,8 @@ std::atomic<std::uint64_t> g_last_fire_ms{0};
 // design-trial-momentum-0153: the run whose waves we play now (kMomentumRun | its id; 0: none), set each Frame.
 constexpr std::uint64_t kMomentumRun = std::uint64_t{1} << 32;
 std::atomic<std::uint64_t> g_momentum_run{0};
+std::atomic<int> g_momentum_level{0};       // MomentumLevel
+std::atomic<bool> g_momentum_top{false};    // MomentumTopReached
 // fix-trial-orbit-seen-0153: the session's clock less this game's steady one (ms; 0: no session).
 std::atomic<std::int64_t> g_clock_offset{0};
 // ... and the other players' circles (OthersFrame, the present thread; read by the calc thread). g_circling: any.
@@ -200,6 +202,7 @@ struct Calc {
     int momentum_said = 0;
     std::uint64_t momentum_said_ms = 0;
     std::uint64_t momentum_moves = 0;
+    std::optional<std::uint64_t> tumbled_ms;  // goron_tumble's last touch
 };
 
 // Constructed at the first /rogue with the dev switch on, or a run's first pick (P1; never with the mode off).
@@ -740,7 +743,30 @@ void Guesses(Calc& c, CoopPuppet::Guest& guest, std::uint64_t main, const Vec3& 
     }
 }
 
-// design-trial-momentum-0153: our Link's Momentum this frame, handed to the Link side as his timers' factor. Outside a
+// goron_tumble: the enemy our Link's roll passes nearest, within the row's reach, is stunned: as boomerang_orbit's touch
+// (Orbits), so in a session its owner's game starts it.
+void Tumble(Calc& c, CoopPuppet::Guest& guest, std::uint64_t main, const Vec3& link_at, std::uint32_t reach_dm,
+            std::uint64_t now_ms) {
+    const re::Row* row = CoopRogueArsenal::Find("goron_tumble");
+    if (row == nullptr) {
+        return;
+    }
+    const Foes foes = LivingFoes(guest, main);
+    const auto hit = re::AreaTargets(link_at, foes.at, static_cast<float>(reach_dm) / 10.0f, 1);
+    if (hit.empty()) {
+        return;
+    }
+    c.tumbled_ms = now_ms;
+    const std::vector<std::uint64_t> actors{foes.actor[static_cast<std::size_t>(hit.front())]};
+    const std::size_t started = CoopRogueItemsGame::AreaCond(guest, main, c.link, actors, row->area_cond, row->id,
+                                                             g_players.load(std::memory_order_acquire), now_ms);
+    if (++c.touch_lines <= 20 || c.touch_lines % 20 == 0) {
+        LOG_INFO(Core, "coop: rogue: effect {}: the roll touched an enemy, cond {} started on {}", row->id,
+                 row->area_cond, started);
+    }
+}
+
+// design-trial-momentum-0153: our Link's Momentum this frame, handed to the Link side as his timers' Bonus. Outside a
 // run's waves: 0, nothing read. (The enemies are walked only in the frame a move begins.)
 void MomentumStep(Calc& c, CoopPuppet::Guest& guest, std::uint64_t main, const re::Hold& hold, const Vec3& link_at,
                   std::uint64_t now_ms) {
@@ -750,10 +776,14 @@ void MomentumStep(Calc& c, CoopPuppet::Guest& guest, std::uint64_t main, const r
     if (run != c.momentum_run) {
         c.momentum_run = run;
         c.momentum.Reset();
+        c.tumbled_ms.reset();
         CoopRogueEffectsLinkGame::TakeHits();  // (none from before this run)
     }
     if (run != 0) {
+        const CoopRogueEffectsLink::Mods m = CoopRogueEffectsLinkGame::Mods();
         mo::Feed f;
+        f.hit_levels = m.hit_levels;
+        f.burst_ms = m.full_stride_ms;
         f.now_ms = now_ms;
         f.hits = CoopRogueEffectsLinkGame::TakeHits();
         f.off = hold.in_form || (hold.downed && !hold.loading);
@@ -785,6 +815,10 @@ void MomentumStep(Calc& c, CoopPuppet::Guest& guest, std::uint64_t main, const r
                      c.momentum.Counted() ? "counted" : "not counted",
                      nearest ? std::to_string(*nearest) + " m" : std::string("none"));
         }
+        if (m.tumble_ms != 0 && command && mo::MoveOf(*command) == mo::Move::roll &&
+            re::LookDue(m.Cooldown(m.tumble_ms), c.tumbled_ms, now_ms)) {
+            Tumble(c, guest, main, link_at, m.tumble_dm, now_ms);
+        }
     }
     const int level = c.momentum.Level();
     if (level != c.momentum_said && now_ms - c.momentum_said_ms >= kSayMs) {
@@ -792,7 +826,11 @@ void MomentumStep(Calc& c, CoopPuppet::Guest& guest, std::uint64_t main, const r
         c.momentum_said = level;
         c.momentum_said_ms = now_ms;
     }
-    CoopRogueEffectsLinkGame::SetMomentum(mo::PermilleOf(level));
+    CoopRogueEffectsLinkGame::SetBonus(CoopRogueEffectsLink::Source::momentum,
+                                       {.haste_permille = mo::PermilleOf(level)});
+    CoopRogueEffectsLinkGame::SetMomentumLook(level > 0);
+    g_momentum_level.store(level, std::memory_order_release);
+    g_momentum_top.store(c.momentum.TopReached(), std::memory_order_release);
 }
 
 std::optional<CoopPuppet::Call> Next(CoopPuppet::Guest& guest, bool after_call, std::uint64_t result,
@@ -893,7 +931,7 @@ std::optional<CoopPuppet::Call> Next(CoopPuppet::Guest& guest, bool after_call, 
     MomentumStep(c, guest, main, hold, link_at, now_ms);  // (before Mods: its factor counts from this frame)
     {  // P1a: Zora's Haste and Kokiri Bloom on the make rows (1000 / 0 while not owned)
         const CoopRogueEffectsLink::Mods m = CoopRogueEffectsLinkGame::Mods();
-        c.runner.Tune(m.MakePermille(), m.bloom_extra);
+        c.runner.Tune(m.MakePermille(), m.bloom_extra, c.momentum.Bursting() ? 1 : 0);  // (Full Stride)
         // P2 combos: goddess_wrath fires while our ward is up; ward_breaker when it takes a hit or goes down.
         const bool ward = CoopRogueEffectsLinkGame::WardUp();
         const std::uint64_t warded = CoopRogueEffectsLinkGame::WardedHits();
@@ -1307,6 +1345,14 @@ void DisarmPicked() {
     CoopRogueEffectsLinkGame::Disarm();   // (a ward up ends, a Heart Vessel's hearts go back, at the next step)
     CoopRogueItemsGame::Disarm();         // (design-rogue-item-upgrades-0144 4.4: run end disarms every item row)
     LOG_INFO(Core, "coop: rogue: effect off (run end)");
+}
+
+int MomentumLevel() {
+    return g_momentum_level.load(std::memory_order_acquire);
+}
+
+bool MomentumTopReached() {
+    return g_momentum_top.load(std::memory_order_acquire);
 }
 
 bool Active() {
