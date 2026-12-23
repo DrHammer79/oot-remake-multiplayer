@@ -2827,7 +2827,9 @@ void Director::Finish(Guest& guest, std::uint64_t result, std::uint64_t now_ms) 
             // fix-puppet-gear-unmakeable-0152: no row in the ActorInfo this game reads (a mod only the other player
             // has, or a puppet pack without that copy): no later try can make it. Its stand-in from now on.
             gear_unknown_.insert(slot.equip_name);
-            const std::string other = GearStandIn(i, slot.equip_name, CoopPuppetBody::AdultName(slot.actor_name));
+            // (a real Player's _CopyGear twin has none: the game's own piece there would carry hits)
+            const std::string other = slot.equip_name.ends_with("_CopyGear")
+                ? std::string() : GearStandIn(i, slot.equip_name, CoopPuppetBody::AdultName(slot.actor_name));
             Say(who + " " + kGearNames[i] + " '" + slot.equip_name +
                 "': this game has no such actor (a mod only their game has, or not in this puppet pack): " +
                 (other.empty() ? std::string("not shown on puppets") : "puppets wear '" + other + "' instead"));
