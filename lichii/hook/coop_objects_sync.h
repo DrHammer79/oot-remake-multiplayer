@@ -2047,6 +2047,8 @@ public:
     }
     // What Flush decided for each shared object that left the walk, as log
     // lines; taken (and cleared) by the caller.
+    // Is the actor at `address` a copy the spawn director made (also one with our own made id: larvae-return)?
+    bool DirectorMade(std::uint64_t address) const { return bound_.contains(address); }
     std::vector<std::string> TakeNotes() { return std::exchange(notes_, {}); }
     // Row 211: the makers of the rally balls in this walk (RallyMakers), for the next Tick's AttackWithRally.
     void SetRallyMakers(std::vector<std::string_view> makers) { rally_makers_ = std::move(makers); }
@@ -2823,7 +2825,7 @@ private:
     std::map<std::uint64_t, std::uint64_t> slot_first_seen_;  // a copy maker's own fill held -> first seen
     std::set<std::uint64_t> word_dead_;  // design-drop-owner-roll P1: told dead by another game's OBJECT_REMOVE dead
     // Row 348: another game's spawn stands for our fresh one `s` (IsRunTimeSpawn): true, and it is taken.
-    bool SpawnTwin(std::uint8_t self, const Seen& s, std::uint64_t now_us);
+    bool SpawnTwin(const Seen& s, std::uint64_t now_us);
     static constexpr std::uint64_t kTwinRetired = ~std::uint64_t{0};
     std::uint8_t DeciderOf(std::uint8_t self, std::uint64_t now_us) const;
     // The game that keeps a roll that rose at `at`: the lowest player number in
@@ -2983,6 +2985,8 @@ private:
     // fix-placed-announce-burst-0151: live copies made here from that player's announces (HoldEncounters' cap).
     std::size_t AnnouncedCopies(std::uint8_t player) const;
     std::map<std::uint64_t, std::uint64_t> bound_;  // actor to director key
+    // larvae-return: made ids of ours at the last Reset: the actor each was and its name.
+    std::map<coop::protocol::ObjectId, std::pair<std::uint64_t, std::string>> was_ours_;
     std::uint64_t next_key_ = 1;
     std::uint64_t made_counter_ = 0;
     struct MadeHere {
