@@ -155,24 +155,96 @@ except the split shots below.
 - **Stage 2, the final volley (asked for):** when he is almost dead, the volley goes to **every player in the room who
   is not down**, and he goes down only when all of them have sent theirs back. Every volley before it is one ball at
   random players.
-  - **Which volley:** "almost dead" is a quarter of his full life or less (`kFinalLifePart`; the damage of his down
-    state is not known). If he lives through it, the next volley is a final one too.
-  - **How he is held:** his own knockdown is not touched. He goes down only when a returned ball reaches him, so his
-    owner's game counts each return and, while another player who is up has not sent one back, ends that ball with the
-    game's sleep before it reaches him (`Rally::Hold`), on every screen. The last missing player's return goes through,
-    and the game's own rally decides from there (it may still parry that one).
-  - **One ball after another**, not one for each player at the same moment: each next ball goes at a random player who
-    has not sent one back, his owner's own Link last (that game sends its own Link's ball back at once, before our code
-    sees it). A ball for everyone at once needs a look at whether his Shooter and AI take several.
-  - **Who is waited for:** the players in the room who are up. Down, gone or disconnected: not waited for from that
-    frame; up again, they count again. A miss keeps the count, his down state clears it, a new owner goes on with it
-    (component 44 `rally_done`). Alone: nothing is held.
+  - **Which volley:** "almost dead" is the life one down may take or less (`CoopBossDown`, 14; next point). If he lives
+    through it, the next volley is a final one too.
+  - **What one down may take** (`coop_boss_down.h`; asked for: several players hitting hard in one down must not skip
+    the final volley). Read in the game's files: Phantom Ganon has 42 life and three rally steps, Ganondorf 70 and five,
+    so 14 a step for both; the game's down gives extra time for 12 damage, then he gets up by himself. Chosen from that:
+    one down takes at most 14 (`kPhantomGanon`, `kGanondorf`), which keeps the solo count, 3 and 5 downs at full damage
+    (weaker hits make more). Only a down after a completed final volley can kill him. Hits outside a down cannot take
+    more than the last down left over, and nothing before his first down.
+    - His owner's game applies it in his Life step, to every hit alike (ours, another player's, a late one). The hit
+      keeps its full sum, so he flinches and flashes; what is over the share is put on his life before the step.
+    - He gets up through his own down's timer (`DungeonBossCommon.action.interruptchancetime.module`), nothing of ours.
+    - Every game follows his downs, so a new owner goes on with the share of the down under way. A game that joined in
+      the middle of one takes the next multiple of 14 above his life as its start. Nothing is sent for it.
+    - Alone or with co-op idle there is no limit. A save the host loads forgets the downs. Not proven in game yet.
+  - **The other main bosses** have the same limit (`kRest` in `coop_boss_down.h`), so a big group no longer skips half
+    the fight. Life / most a down takes / downs: Gohma 21 / 7 / 3, King Dodongo 24 / 8 / 3, Barinade 15 / 4 / 4, Volvagia
+    60 / 12 / 5, Morpha 48 / 10 / 5, Bongo Bongo 56 / 14 / 4, Twinrova 48 / 14 / 4, Ganon 36 / 14 / 3 and his second half
+    18 / 14 / 2. The share is the damage that uses up the extra time of an opening
+    (`AdditionalChanceTimeUnuseDamage`) and one sword hit; Gohma and King Dodongo name none, theirs is chosen. Koume and
+    Kotake have no limit.
+    - They have no volley: a hit outside a down is the game's own (from 2 s after it), a down that begins at its share or
+      less may kill, and a boss whose down is not read has no limit. So none can become unkillable.
+    - A hit reaction (`Damage`) keeps a down going and starts none.
+    - Only with another player up within 40 m of the boss. Not proven in game yet.
+  - **Half of the group hits** (`coop_boss_group.h`; asked for): at every opening half of the players who are up in the
+    room must hit the boss, rounded up (2: 1, 3: 2, 5: 3, 16: 8), at the last one everyone. For Queen Gohma, Barinade, Volvagia,
+    Morpha, Bongo Bongo and Ganon any hit on the boss's main body while it is down counts, and the one that brought it
+    down (the seed in Gohma's eye). For King Dodongo only the bomb he ate (hits that take no life), not the swords. For
+    Ganondorf any hit from 0.5 s after he went down, a Light Arrow too; the ball sent back is not one.
+    - Ganondorf's and Ganon's last opening is all in the same down: one miss and everyone goes again (Ganondorf: from
+      the final volley on). The first Ganon has no last opening, the second half of the fight follows.
+    - Too few: he gets up as always and the next down is the same opening again. It takes no more life than was left of
+      its share, and at the last opening he stays at 1 life at least. The hits stay counted, only who missed has to
+      hit; nobody can hit for someone else. Once everyone has hit at the last opening, any hit may end the fight.
+    - The game's own banner says "King Dodongo: 1/2", and "(everyone must hit)" at the last one.
+    - Who is down, away, gone or kicked is not waited for; who comes in during a down counts from the next one on.
+    - Nobody who is up in the room is let off, however long it takes (asked for: no idle rule). The host kicks an idle
+      player, who then no longer counts. **Known limit (accepted):** nobody can kick an idle host, so with one the
+      last opening comes again until the host hits, goes down or leaves.
+    - **A bomb King Dodongo eats counts for its thrower.** Its hit does not always name the bomb or Link, and at the
+      last opening a player who is never counted would stop the fight. So the owner's game also counts every bomb and
+      bombchu that ends within 8 m of him (`CoopBossGroup::TheBombs`): its own, another player's by its `OBJECT_REMOVE`,
+      or by its copy when that one goes first. One that goes off beside him counts too. In another player's game a hit
+      on a boss copy that names nobody of ours, with a bomb or shot of ours ended there within 1 s, is now said to the
+      owner like any other of ours (`DAMAGE` 0 with its record), so their bomb can stun him too.
+    - The other bosses do not have that gap: any hit in their opening counts, and a hit that takes life goes to
+      the owner as a `DAMAGE` with the player's number (sword, hammer, arrows, Light Arrow), except in the moment another
+      player's bomb goes off there: the next hit counts. Their hits that take no
+      life (seed, boomerang, hookshot) use the same second reading.
+    - His owner counts (`DAMAGE` says who hit, 0 for a stun) and sends the count in component 48, so a new owner goes on
+      with it. The limit per down stays the one place that cuts life; the counter only tells it whether enough have hit.
+    - Alone, with co-op idle or with the option off nothing of this runs. Not proven in game yet.
+  - **Koume and Kotake** (`coop_boss_sisters_hold.h`): they have no openings, only a beam sent back hurts them. No
+    sister falls before half of the players up in the room (rounded up) have each sent a beam back. Until the first
+    falls a beam at either counts; then the count starts again for the last one.
+    - Until then a beam still hits and stuns her and she keeps 1 life. She is never frozen: she goes on attacking.
+    - She only shoots at her owner's Link, so while she waits the server hands her on after every attack (4 s at
+      least) to a player who has not done it (`boss_parts.hpp`, `group_wait`), past the one-owner rule. Then the
+      one-owner rule holds again.
+    - Who is down, away or gone is not waited for. An idle player is: the host
+      kicks (asked for: no idle rule).
+    - Alone, or with the option for multiplayer fights off, nothing of this runs. Not proven in game yet.
+  - **On or off:** the host's **Multiplayer fights** option ([play-online.md](play-online.md); protocol.md,
+    "Multiplayer fights"). `CoopBossDown::TheFights()` says for each fight whether it has the multiplayer changes (this
+    limit, the random target of the balls, the final volley at everyone; Ganondorf's too). It asks
+    `CoopEnhance::ForFight` when the fight starts, not when the body is first seen: Phantom Ganon's at the fight phase
+    after his intro, Ganondorf's and Ganon's (no room in the table) when our Link is within 40 m of him. The server gives every game
+    the same answer, so a new owner has it too. A fight one player starts alone turns into the group's when the next
+    one is in it before he has lost any life; from the first damage on the answer is fixed to the fight's end. Off, and until the answer is here: the
+    ball goes back at whoever returned it, no return is held and a down has no limit. The shared ball does not depend
+    on it.
+  - **A ball for each player at the same moment** (asked for). His Shooter keeps one light ball per game, so each game
+    flies its own: the owner's boss shoots at its own Link, and every copy makes that shot at its own Link
+    (`CoopBossShooter::Table::SetSplit`). Each player sees the one ball that flies at them.
+  - **How he is held:** his own knockdown is not touched, he goes down only when a returned ball reaches him. A return
+    is counted by the owner and ends that player's ball with the game's sleep; meanwhile a new ball waits in his hand.
+    When everyone has returned one, that ball goes back at him from where the last player stands, on every screen.
+  - **One miss and everyone does it again** (asked for): a ball that hits its player, is blocked or ends without a
+    return is told to the owner (`DAMAGE` cause rally_miss). All balls of the round end and he shoots at everyone
+    again. Phantom Ganon goes straight on; Ganondorf laughs first.
+  - **Who is waited for:** the players in the room who are up when the volley is shot. Down, gone, kicked or
+    disconnected: not waited for. There is no rule for a player who stands still: the round repeats until they return
+    theirs, and the host can kick. A new owner goes on with the round (components 44 `rally_done`, 46 `rally_round`).
+    Alone, or with co-op idle: the original fight. Not proven in game yet.
   - **Heroes vs Villains:** a Villain is never waited for and never a ball's target, also when the Villain's game owns
     him. When no Hero is up there, his own AI picks.
   - **If the game refuses to end a held ball:** it is asked again for up to 2 s; still refused, that return is not
     counted, so the player is waited for again.
-  - **Never forever:** 45 s after the last new player sent one back (`kWaitForOthersMs`), nobody is waited for any more
-    (a player who stands idle, far off or never hits a ball): the next return reaches him.
+  - **No time limit (asked for):** whoever is up has to send one back, however long it takes. Who goes down, leaves or is
+    kicked by the host is not waited for; who comes up again is waited for from the next ball on (`Rally::Fit`).
   - Not proven in game: what his AI does after a ball that ends before it reaches him.
 
 ### Volvagia (Fire Temple, adult)
@@ -193,7 +265,11 @@ except the split shots below.
   owner). Turns between slams.
 
 ### Twinrova (Spirit Temple, adult)
-- **Stage 1, Koume and Kotake:** fire and ice shots, three of one kind charge the Mirror Shield.
+- **Stage 1, Koume and Kotake:** a fire beam and an ice beam (their only shots). A Mirror Shield sends a beam straight
+  back; nothing is charged. The three bullets of one kind that charge the shield are stage 2's (the fused Twinrova's
+  `_Bullet_IceBullet` and `_Bullet_FireBullet`). Read from the actors' data and main, not seen in a run. The charge is
+  in the shield's own component (`[[shield+0x270]+0x3c8]`): state u32 +0x300 (0 none, 2 one caught, 3 two, 4 fires),
+  element u32 +0x304, the newest caught +0x310, flags u8 +0x314 (1 same kind, 2 the other kind: starts over).
 - **Part targets (0.14.1, issue #150, design-boss-part-targets phase 4; not seen in a game):** Koume and Kotake are
   own_owner parts of the battle manager, so each sister runs in, aims at and shoots from her own player's game
   (two players each duel one sister). With 3-4 players a sister moves on to the player holding none at the end of
@@ -201,8 +277,13 @@ except the split shots below.
   charge). A sister at life 0 or in her death never moves. The manager keeps its owner and row 222's rule below and
   still decides both sisters' battle state (S4). Log: `boss part: Enemy_KotakeKoumeBattleManager part
   Enemy_DungeonBoss_Koume -> player N (why)`.
-- **Stage 2, Twinrova:** one body, one target: turns every attack. Later: a charged Mirror Shield blast from any
-  player stuns her for all (stun for all).
+- **Stage 2, Twinrova** (boss-group-hits; not proven in game yet): each game's shot of hers goes at its own Link, her
+  owner's too, so every player gets one to catch (`CoopBossShooter::Table::SetAim`). Before each blast's down counts,
+  half of the players up in the room (rounded up) must have caught a shot with their own Mirror Shield, before the last
+  one everyone. The catches count from the end of the last down that was enough, and in the down itself; a down with too
+  few is the same one again, and at the last she stays at 1 life. A catch is a step of the shield's charge
+  ([dungeons-boss.md](dungeons-boss.md)), told to her owner by `DAMAGE` cause 20. The blast itself stays the game's own: any player's
+  charged shield stuns her for all. Only with another player up near and the option for multiplayer fights on.
 - **Row 222 (sisters held in an attack, the fight never ends; reports/twinrova-222-2.md):** each game's
   `Enemy_KotakeKoumeBattleManager` chooses the sisters' battle state from its own Link, and only their brain and
   action verbs are synced. Option C (enemies-01110, the safety net): the manager is flagged
@@ -214,7 +295,8 @@ except the split shots below.
 ### Ganondorf (Ganon's Tower)
 - **Energy ball rally, multi-ball, light arrows:** the same as Phantom Ganon's stage 2 (asked for): one shared ball
   (design-boss-rally-0151 P-A: `IsRallyBall` names are never split; his other `Ganondorf_Bullet_*` shots stay split) that goes to a random player in the room who is not down each time (P-C), with the same final volley to every
-  player when he is almost dead; a light arrow from any player stuns him for all.
+  player when he is almost dead (after a miss he laughs, his own `Provoke` verb 80 asked by his owner's game through
+  the game's action request, before the next round; `CoopBossNative::Table::AskProvoke`); a light arrow from any player stuns him for all.
 - **Row 211 (a ball sent back by a player who does not own him):** the ball is a split shot, so the hitter's own
   ball goes back natively in the hitter's game, into that game's copy Ganondorf. Its hit there is his own
   weak-point interrupt (interruptweakpointhit, `DownTimeAtLightBallHit` / `DownTimeChargeLightBallHitArray`), and
@@ -262,7 +344,7 @@ for every row unless the row says otherwise:
 | Morpha | tentacle grab | every tentacle runs in her owner's game (boss_parts_follow_root); each goes at the target of its own search, never set by us (`KeepsOwnTarget`: a set is followed by its end); in the Spin (the grab) her body goes at the owner's Link (design-boss-darklink-morpha-0144 C1). B-GRAB: in the Spin her owner may pick a player who runs a tentacle (FilterGrab). `LICHII_COOP_BOSS_GRAB_ANY=0` turns it off | coop_boss_game.cpp Steer, coop_boss_aim.h KeepsOwnTarget / KeepsOurLink / FilterGrab | slams at the player each tentacle's own search found; in the Spin that player too: our Link is grabbed, a Spin at another player's copy most likely misses (the catch is somebody riding the tentacle; read, not seen in a game) | - |
 | Bongo Bongo | punch, swipe, crush, clap, clench (both hands) | both hands run in the body's owner's game (boss_parts_follow_root) and, with boss_steer_all, go at the body's pick; the clench (the grab) and the clap go at the owner's Link | coop_boss_aim.h FollowsRoot, HandKeepsOurLink; "Bongo Bongo's hands" below | the punch, swipe and crush go at the picked player on every screen | not seen in a game; a guest is never clapped or grabbed; what the clap does to another player's copy is not known |
 | Twinrova (sisters) | fire and ice beams | each sister has her own player (own_owner, server `pick_part_owner`) and aims in that player's game; every game makes the bullet (split) at the owner's prepared place (shooter table) | coop_objects_sync.cpp:451-462; coop_boss_shooter_table.h:12-16, 37 | each sister goes at her own player on both screens | not seen in a game |
-| Twinrova (fused) | fire, ice, mixed shots | turn rule (4 ends, 12 s) + perception; split, at the owner's place | boss_turns.hpp:33-34; coop_boss_shots.cpp:37 | she shoots at the turn's player on both screens | - |
+| Twinrova (fused) | fire, ice, mixed shots | turn rule (4 ends, 12 s) + perception; each game's shot at its own Link in a multiplayer fight | boss_turns.hpp:33-34; coop_boss_shots.cpp:37 | each player's screen shows her shot come at that player | - |
 | Ganondorf | energy balls, multi-ball | light/charge balls shared (one ball, the owner's), other shots split | coop_enemy_shots.cpp IsSplitShot (IsRallyBall), design-boss-rally-0151 P-A | one ball; a non-owner's charge-ball return is P-C (IsReflect) | **not seen in a game** |
 | Ganondorf | dash, slam, shockwaves | turn rule + perception; shocks split | coop_enemy_shots.cpp:58-61 | at the turn's player | - |
 | Ganon | sword swings, tail | turn rule (2 ends, 6 s) + perception | boss_turns.hpp:39-41 | he faces the turn's player | - |

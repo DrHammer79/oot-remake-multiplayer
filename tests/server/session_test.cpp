@@ -7896,6 +7896,161 @@ TEST_CASE("difficulty: a scaled level grows with a join mid-game and shrinks wit
   CHECK(h.difficulty_to(2) == std::vector<Difficulty>{Difficulty{1, false, DifficultyPreset::hard, level}});
 }
 
+TEST_CASE("multiplayer fights: only the host changes the option, a newcomer learns it, an empty session goes back") {
+  Harness h;
+  h.join(1, "Link");
+  h.join(2, "Zelda");
+  CHECK(messages_of<EnhanceMode>(h, 2).empty());   // off: not told
+  h.clear();
+  h.receive(2, EnhanceMode{0, true}, kChannelSession);
+  CHECK_FALSE(h.session.enhance());
+  CHECK(only_message_to<EnhanceMode>(h, 2) == EnhanceMode{0, false});
+  CHECK(h.to(1).empty());
+  CHECK(h.session.stats().enhance_mode_refused == 1);
+  h.clear();
+  h.receive(1, EnhanceMode{0, true}, kChannelSession);
+  CHECK(only_message_to<EnhanceMode>(h, 1) == EnhanceMode{1, true});
+  CHECK(only_message_to<EnhanceMode>(h, 2) == EnhanceMode{1, true});
+  h.join(3, "Saria");
+  CHECK(messages_of<EnhanceMode>(h, 3) == std::vector<EnhanceMode>{EnhanceMode{1, true}});
+  for (ConnectionId id : {1u, 2u, 3u}) h.session.disconnected(id, h.now);
+  h.collect();
+  CHECK_FALSE(h.session.enhance());
+}
+
+TEST_CASE("multiplayer fights: the first game's start fixes a boss fight for everyone until all have left") {
+  SessionConfig config;
+  config.enhance = true;
+  Harness h(config);
+  for (ConnectionId id : {1u, 2u, 3u}) h.join(id, "Link" + std::to_string(id));
+  const auto enter = [&](ConnectionId id) {
+    h.receive(id, BossRoom{0, "InsideTheDekuTree", 0, BossState::in_room}, kChannelSession);
+  };
+  const auto ask = [&](ConnectionId id) {
+    h.clear();
+    h.receive(id, EnhanceFight{EnhanceKind::boss_room, 0, EnhanceState::start, false, 0}, kChannelSession);
+    for (ConnectionId other : {1u, 2u, 3u}) {
+      if (other != id) CHECK(messages_of<EnhanceFight>(h, other).empty());   // (the asker alone)
+    }
+    return only_message_to<EnhanceFight>(h, id);
+  };
+  const auto fixed = [](bool on, std::uint8_t players) {
+    return EnhanceFight{EnhanceKind::boss_room, 0, EnhanceState::start, on, players};
+  };
+  h.receive(1, EnhanceFight{EnhanceKind::boss_room, 0, EnhanceState::start, false, 0}, kChannelSession);
+  h.receive(1, EnhanceFight{EnhanceKind::boss_room, 0, EnhanceState::over, false, 0}, kChannelSession);
+  CHECK(messages_of<EnhanceFight>(h, 1).empty());   // not in that room: no answer, no fight made
+  CHECK(h.session.enhance_fights() == 0);
+  enter(1);
+  enter(2);
+  CHECK(ask(1) == fixed(true, 2));
+  // The host turns it off and a third comes in mid-fight: this fight keeps its values, for the newcomer too.
+  h.receive(1, EnhanceMode{0, false}, kChannelSession);
+  enter(3);
+  CHECK(ask(3) == fixed(true, 2));
+  CHECK(ask(2) == fixed(true, 2));
+  // A leaver changes nothing; a game whose copy is over is out of it; the last one ends it.
+  h.session.disconnected(2, h.now);
+  h.collect();
+  CHECK(ask(1) == fixed(true, 2));
+  h.receive(1, EnhanceFight{EnhanceKind::boss_room, 0, EnhanceState::over, false, 0}, kChannelSession);
+  CHECK(h.session.enhance_fights() == 1);
+  h.session.disconnected(3, h.now);
+  h.collect();
+  CHECK(h.session.enhance_fights() == 0);
+  CHECK(ask(1) == fixed(false, 1));   // the next fight: alone, and off
+}
+
+TEST_CASE("multiplayer fights: a start before the player's place is known waits for it, after a reconnect too") {
+  SessionConfig config;
+  config.enhance = true;
+  for (const EnhanceKind kind : {EnhanceKind::boss_room, EnhanceKind::enemy}) {
+    for (const bool restart : {false, true}) {   // (a restarted server: nobody else is back yet)
+      CAPTURE(static_cast<int>(kind));
+      CAPTURE(restart);
+      Harness h(config);
+      const auto enter = [&](ConnectionId id) {
+        if (kind == EnhanceKind::boss_room) {
+          h.receive(id, BossRoom{0, "ForestTemple", 3, BossState::in_room}, kChannelSession);
+        } else {
+          PlayerSample there;
+          there.time.server_time_us = 1;
+          there.scene = "InsideGanonCastle";
+          h.receive(id, there, kChannelPlayerSamples);
+        }
+      };
+      const auto say = [&](ConnectionId id, EnhanceState state, bool on = false, std::uint8_t players = 16) {
+        h.receive(id, EnhanceFight{kind, 3, state, on, players}, kChannelSession);
+      };
+      const EnhanceFight on{kind, 3, EnhanceState::start, true, 2};
+      h.join(1, "Link");
+      if (!restart) {
+        h.join(2, "Zelda");
+        enter(1);
+        enter(2);
+        say(1, EnhanceState::start);
+        say(2, EnhanceState::start);
+        say(1, EnhanceState::hurt);
+        h.session.disconnected(2, h.now);
+        h.join(3, "Zelda");
+      }
+      const ConnectionId back = restart ? 1 : 3;
+      h.clear();
+      say(back, EnhanceState::start, restart, restart ? 2 : 16);   // (one that never had its answer, or one that had)
+      say(back, EnhanceState::hurt);
+      CHECK(messages_of<EnhanceFight>(h, back).empty());
+      enter(back);
+      CHECK(only_message_to<EnhanceFight>(h, back) == on);
+      h.join(4, "Saria");   // a newcomer gets the same
+      enter(4);
+      h.clear();
+      say(4, EnhanceState::start);
+      CHECK(only_message_to<EnhanceFight>(h, 4) == on);
+    }
+  }
+}
+
+TEST_CASE("multiplayer fights: a player ahead of the group gets the group's fight until the first damage") {
+  SessionConfig config;
+  config.enhance = true;
+  for (const EnhanceKind kind : {EnhanceKind::boss_room, EnhanceKind::enemy}) {
+    for (const bool hurt : {false, true}) {
+      Harness h(config);
+      for (ConnectionId id : {1u, 2u, 3u}) h.join(id, "Link" + std::to_string(id));
+      const auto start = [&](ConnectionId id) {
+        if (kind == EnhanceKind::boss_room) {
+          h.receive(id, BossRoom{0, "ForestTemple", 3, BossState::in_room}, kChannelSession);
+        } else {
+          PlayerSample there;
+          there.time.server_time_us = 1;
+          there.scene = "InsideGanonCastle";
+          h.receive(id, there, kChannelPlayerSamples);
+        }
+        h.clear();
+        h.receive(id, EnhanceFight{kind, 3, EnhanceState::start, false, 16}, kChannelSession);
+      };
+      const auto answer = [&](bool on, std::uint8_t players) {
+        return EnhanceFight{kind, 3, EnhanceState::start, on, players};
+      };
+      start(1);
+      CHECK(only_message_to<EnhanceFight>(h, 1) == answer(false, 1));
+      if (hurt) h.receive(1, EnhanceFight{kind, 3, EnhanceState::hurt, false, 0}, kChannelSession);
+      start(2);
+      if (hurt) {  // too late: one player's fight for everyone
+        CHECK(only_message_to<EnhanceFight>(h, 2) == answer(false, 1));
+        CHECK(messages_of<EnhanceFight>(h, 1).empty());
+        continue;
+      }
+      CHECK(only_message_to<EnhanceFight>(h, 1) == answer(true, 2));
+      CHECK(only_message_to<EnhanceFight>(h, 2) == answer(true, 2));
+      h.receive(2, EnhanceFight{kind, 3, EnhanceState::hurt, false, 0}, kChannelSession);
+      start(3);  // a late joiner changes nothing
+      CHECK(only_message_to<EnhanceFight>(h, 3) == answer(true, 2));
+      CHECK(messages_of<EnhanceFight>(h, 1).empty());
+    }
+  }
+}
+
 TEST_CASE("party wait: off unless chosen, only the host changes it, a newcomer learns it, an empty session goes back") {
   Harness h;
   h.join(1, "Link");
@@ -18492,6 +18647,13 @@ TEST_CASE("boss rally P-A: a rally_return DAMAGE goes to the fight owner once, n
   REQUIRE(got.size() == 1);
   CHECK(got[0].rally == d.rally);
   CHECK(messages_to<Damage>(h, 2).empty());
+  h.clear();
+  d.cause = static_cast<std::uint8_t>(DamageCause::rally_miss);  // a missed ball of the final volley: the same way
+  h.receive(2, d, kChannelOwnership);
+  const auto missed = messages_to<Damage>(h, 1);
+  REQUIRE(missed.size() == 1);
+  CHECK(missed[0].rally == d.rally);
+  CHECK(missed[0].cause == d.cause);
   CHECK(h.session.stats().boss_stun_kept == 0);
   CHECK(h.session.stats().boss_to_hitter == 0);
   h.run(3 * kSecond);
@@ -18629,7 +18791,8 @@ TEST_CASE("a dedicated server tells nobody in the game and logs a version refusa
 // design-cool-abilities-owner-request-0152: an area ability on a copy asks the owner's game for a condition: relayed to
 // the owner only, no stun hand-over (a plain DAMAGE of 0 there is one: "ai-stuns").
 TEST_CASE("area conditions: a DAMAGE area cause goes to the owner only, never a stun or a hand-over") {
-  for (const DamageCause cause : {DamageCause::area_burn, DamageCause::area_freeze, DamageCause::area_stun}) {
+  for (const DamageCause cause : {DamageCause::area_burn, DamageCause::area_freeze, DamageCause::area_stun,
+                                  DamageCause::shield_catch}) {  // (boss-group-hits: the same relay)
     CAPTURE(static_cast<int>(cause));
     OwnerHarness h;
     h.join(3, "Saria");

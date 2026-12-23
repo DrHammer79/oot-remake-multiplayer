@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "coop_boss_aim.h"  // design-boss-target-steer-0142 P1
+#include "coop_every.h"
+#include "coop_boss_group.h"  // boss-group-hits: who hit our boss
+#include "coop_boss_sisters_hold.h"
 #include "coop_boss_ask.h"  // design-boss-event-flag-0142 P1
 #include "coop_objects_sync.h"
 #include "coop_smooth_stats.h"  // design-sync-smoothness-0152 P0
@@ -2299,10 +2302,10 @@ std::vector<std::pair<std::uint64_t, proto::BossPartOrders>> Sync::BossPartOrder
     return out;
 }
 
-void Sync::SendRallyReturn(std::uint64_t address, const proto::RallyReturn& rally) {
+void Sync::SendRallyReturn(std::uint64_t address, const proto::RallyReturn& rally, bool miss) {
     const auto it = objects_.find(address);
     if (it != objects_.end() && it->second.rally_out.size() < 4) {
-        it->second.rally_out.push_back(rally);
+        it->second.rally_out.emplace_back(rally, miss);
     }
 }
 
@@ -2325,6 +2328,12 @@ bool Sync::SendAreaCond(std::uint64_t address, int type) {
     return true;
 }
 
+void Sync::SendShieldCatch(std::uint64_t address) {
+    if (const auto it = objects_.find(address); it != objects_.end()) {
+        it->second.catch_out = true;
+    }
+}
+
 std::vector<std::pair<std::uint64_t, proto::BossShooterCalls>> Sync::BossShooterIn() const {
     std::vector<std::pair<std::uint64_t, proto::BossShooterCalls>> out;
     for (const auto& [address, o] : objects_) {
@@ -2339,15 +2348,15 @@ std::vector<std::pair<std::uint64_t, proto::BossShooterCalls>> Sync::BossShooter
     return out;
 }
 
-std::vector<std::pair<std::uint64_t, std::uint16_t>> Sync::RallyDoneIn() const {
-    std::vector<std::pair<std::uint64_t, std::uint16_t>> out;
+std::vector<Sync::RallyDone> Sync::RallyDoneIn() const {
+    std::vector<RallyDone> out;
     for (const auto& [address, o] : objects_) {
         if (!o.rally_done_in) {
             continue;
         }
         const auto owner = owners_.find(o.id);
         if (owner != owners_.end() && owner->second.player != 0 && owner->second.player != self_) {
-            out.emplace_back(address, *o.rally_done_in);
+            out.push_back({address, *o.rally_done_in, o.rally_round_in});
         }
     }
     return out;
@@ -2973,6 +2982,12 @@ proto::ObjectState Sync::StateOf(Object& o, std::uint64_t now_us) {
     }
     if (o.rally_done) {
         state.rally_done = o.rally_done;  // the final rally volley (component 44)
+    }
+    if (o.rally_round) {
+        state.rally_round = o.rally_round;  // its split round (component 46)
+    }
+    if (o.boss_group) {
+        state.boss_group = o.boss_group;  // who has hit him at this opening (component 48)
     }
     if (o.no_hit) {
         // design-boss-owner-model-0144 P2: closed and open both (a copy opens with its owner; an older build skips it)
@@ -3827,6 +3842,8 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
         o.look = s.look;  // row 344
         o.status = s.status;  // design-enemy-status-looks P1
         o.rally_done = s.rally_done;
+        o.rally_round = s.rally_round;
+        o.boss_group = s.boss_group;
         o.no_hit = s.guard;  // design-boss-owner-model-0144 P2
         if (s.guard) {
             NoteOwnGuard(o.own_guard, now_us, (*s.guard & coop::protocol::object_guard::takes_no_hit) != 0);  // B-OPEN
@@ -4110,7 +4127,21 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
                 CoopBossAim::TheBoard().HitBy(o.address, 0, now_us);  // design-boss-target-steer-0142 P2: our Link
             }
             const bool ours_hit = (s.hit_ours && *s.hit_ours) || (s.boss_hit_ours && *s.boss_hit_ours);
-            if (s.own_hit && ours_hit && fell == 0 && stepped.value_or(0) == 0 && held == 0 && o.zero_hit_at == 0) {
+            // boss-group-hits: a hit on a boss copy that names nobody of ours (an eaten bomb's blast) is ours when a
+            // shot or bomb of ours ended at him within kUnreadHitUs of it: said to the owner as any other of ours.
+            if (IsBossOrPart(o.name)) {
+                if (s.own_shot_end) o.own_shot_end_at = std::max<std::uint64_t>(now_us, 1);
+                if (s.own_hit && !ours_hit && fell == 0 && held == 0) {
+                    o.unread_hit_at = std::max<std::uint64_t>(now_us, 1);
+                    o.unread_hit_record = s.hit_record;
+                    o.unread_hit_place = s.hit_at;
+                }
+            }
+            const bool late_ours = o.unread_hit_at != 0 && o.own_shot_end_at != 0 && now_us - o.unread_hit_at <= kUnreadHitUs &&
+                                   now_us - o.own_shot_end_at <= kUnreadHitUs &&
+                                   !(shot_hit_near_ && shot_hit_near_(s.position, now_us));
+            if (((s.own_hit && ours_hit) || late_ours) && fell == 0 && stepped.value_or(0) == 0 && held == 0 &&
+                o.zero_hit_at == 0) {
                 // design-enemy-sync phase 4 (step 1, N4): our game's own hit on a copy of another player's plain
                 // enemy (its Life's record id moved, our Link or one of our shots its attacker) and no fall: a stun
                 // (a nut, the boomerang, the hookshot). Its own reaction is refused or put back (the gate, the
@@ -4140,11 +4171,13 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
                 } else if (own != owners_.end() && own->second.player != 0 && own->second.player != self && o.reacts &&
                            !o.guard && !o.npc) {
                     o.zero_hit_at = std::max<std::uint64_t>(now_us, 1);
-                    o.zero_hit_record = s.hit_record;
+                    const bool read = s.own_hit && ours_hit;
+                    o.zero_hit_record = read ? s.hit_record : o.unread_hit_record;
                     // fix-owner-boss-guest-stun-0152: and where it landed (a boss's or part's: Seen::hit_at, read
                     // by NewOwnHitAt for a hit that took no life too), so the owner's replay hits the weak point.
-                    o.zero_hit_place = s.hit_at;
+                    o.zero_hit_place = read ? s.hit_at : o.unread_hit_place;
                 }
+                o.unread_hit_at = o.own_shot_end_at = 0;
             } else if (s.own_hit && !ours_hit && fell == 0 && held == 0 && IsBossOrPart(o.name) && !o.stun_due &&
                        !(shot_hit_near_ && shot_hit_near_(s.position, now_us)) &&
                        (o.not_ours_said_at == 0 || now_us - o.not_ours_said_at >= kStunEveryUs)) {
@@ -4460,6 +4493,8 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
         o.look = s->look;  // row 344
         o.status = s->status;  // design-enemy-status-looks P1
         o.rally_done = s->rally_done;
+        o.rally_round = s->rally_round;
+        o.boss_group = s->boss_group;
         o.no_hit = s->guard;  // design-boss-owner-model-0144 P2
         if (s->guard) {
             NoteOwnGuard(o.own_guard, now_us, (*s->guard & coop::protocol::object_guard::takes_no_hit) != 0);  // B-OPEN
@@ -5015,17 +5050,27 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
             }
         }
         // P-A: our Link's rally returns on our copy of a boss (SendRallyReturn) go to its owner.
-        for (const proto::RallyReturn& rally : std::exchange(o.rally_out, {})) {
+        for (const auto& [rally, miss] : std::exchange(o.rally_out, {})) {
             if (known && owner->second.player != self) {
                 proto::Damage d;
                 d.id = o.id;
                 d.epoch = owner->second.epoch;
                 d.amount = 0;
-                d.cause = static_cast<std::uint8_t>(proto::DamageCause::rally_return);
+                d.cause = static_cast<std::uint8_t>(miss ? proto::DamageCause::rally_miss
+                                                         : proto::DamageCause::rally_return);
                 d.position = o.position;
                 d.rally = rally;
                 send.emplace_back(d);
             }
+        }
+        if (std::exchange(o.catch_out, false) && known && owner->second.player != self) {  // boss-group-hits
+            proto::Damage d;
+            d.id = o.id;
+            d.epoch = owner->second.epoch;
+            d.amount = 0;
+            d.cause = static_cast<std::uint8_t>(proto::DamageCause::shield_catch);
+            d.position = o.position;
+            send.emplace_back(d);
         }
         // design-cool-abilities-owner-request-0152: our area ability's conditions on our copy (SendAreaCond) are asked of
         // its owner's game (not between a HANDOVER_STATE and its owner news: it is ours already).
@@ -6541,6 +6586,7 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
             o->shooter_body_in.reset();
             o->look_ik_in.reset();
             o->rally_done_in.reset();
+            o->rally_round_in = {};
             o->shots_in.reset();
             o->newest_sample = {};  // (the new owner, and a forgotten object, start anew)
             // design-copy-most-life-0142 P0: a difference was with the old owner's most; the new owner's (or ours)
@@ -6651,6 +6697,11 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
                 }
             }
             o->rally_done_in = sample->state.rally_done.value_or(0);  // (not in it: nobody has)
+            o->rally_round_in = sample->state.rally_round.value_or(proto::RallyRound{});
+            if (sample->state.boss_group) {
+                CoopBossGroup::TheCounter().In(o->name, *sample->state.boss_group);  // (kept for a hand-over)
+                CoopBossSistersHold::TheHold().In(o->name, *sample->state.boss_group);
+            }
             if (sample->state.brain) {
                 // Row 149: the owner's blackboard move state (a full list replaces ours, a delta changes it).
                 std::size_t dropped = 0;
@@ -6929,11 +6980,18 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
             if (o == nullptr || damage->amount < 0) {
                 continue;
             }
-            if (damage->cause == static_cast<std::uint8_t>(proto::DamageCause::rally_return)) {
+            if (proto::is_rally_cause(damage->cause)) {
                 // P-A: another game's Link sent a rally ball back: a notice for the boss shooter table (ApplyReturn
                 // decides), never a hit or a stun.
                 if (damage->rally && damage->player_number != self && rally_in_.size() < 16) {
-                    rally_in_.push_back({o->address, *damage->rally, damage->player_number});
+                    rally_in_.push_back({o->address, *damage->rally, damage->player_number,
+                                         damage->cause == static_cast<std::uint8_t>(proto::DamageCause::rally_miss)});
+                }
+                continue;
+            }
+            if (damage->cause == static_cast<std::uint8_t>(proto::DamageCause::shield_catch)) {
+                if (damage->player_number != self) {  // boss-group-hits: a count, never a hit or a stun
+                    CoopBossGroup::TheCounter().Caught(o->name, damage->player_number, CoopEvery::NowUs() / 1000);
                 }
                 continue;
             }
@@ -6944,6 +7002,12 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
                     CoopRogueItemsOwner::NoteArea(damage->player_number, type, o->address);
                 }
                 continue;
+            }
+            if (damage->player_number != self) {  // boss-group-hits: that player has hit our boss
+                CoopBossGroup::TheCounter().Hit(o->name, damage->player_number, damage->amount > 0,
+                                                CoopEvery::NowUs() / 1000);
+                CoopBossSistersHold::TheHold().Hit(o->name, damage->player_number, damage->amount > 0,
+                                                   CoopEvery::NowUs() / 1000);
             }
             if (damage->amount == 0) {
                 // design-enemy-sync phase 4 (step 3): another game's stun on its copy of our enemy. The server hands

@@ -3128,6 +3128,31 @@ TEST_CASE("party wait mode: type 560, protocol 19, the session channel, both sid
   CHECK(encode(PartyWaitMode{kMaxPlayers + 1, true}, b) == Error::bad_value);
 }
 
+TEST_CASE("multiplayer fights: types 675 and 676, the session channel, both sides, bad values refused") {
+  CHECK(static_cast<int>(MessageType::enhance_mode) == 675);
+  CHECK(static_cast<int>(MessageType::enhance_fight) == 676);
+  for (MessageType type : {MessageType::enhance_mode, MessageType::enhance_fight}) {
+    CHECK(channel_of(type) == kChannelSession);
+    CHECK(may_send(Sender::client, type));
+    CHECK(may_send(Sender::server, type));
+  }
+  const Message fight = EnhanceFight{EnhanceKind::enemy, 0x0102030405060708ull, EnhanceState::start, true, 5};
+  const Bytes b = must_encode(fight);
+  REQUIRE(b.size() == kHeaderSize + 12);
+  Message back;
+  REQUIRE(decode(b, back) == Error::none);
+  CHECK(back == fight);
+  for (const auto& [at, value] : std::vector<std::pair<std::size_t, int>>{{0, 0}, {0, 3}, {9, 3}, {10, 2}, {11, kMaxPlayers + 1}}) {
+    CAPTURE(at);
+    Bytes bad = b;
+    bad[kHeaderSize + at] = static_cast<std::uint8_t>(value);
+    CHECK(decode(bad, back) != Error::none);
+  }
+  Bytes out;
+  CHECK(encode(EnhanceMode{kMaxPlayers + 1, true}, out) == Error::bad_value);
+  CHECK(encode(EnhanceFight{EnhanceKind::boss_room, 256, EnhanceState::start, false, 1}, out) == Error::bad_value);
+}
+
 TEST_CASE("pvp messages: types 241 to 243, mode on the session channel, hits and hurts on ownership") {
   CHECK(static_cast<int>(MessageType::pvp_mode) == 241);
   CHECK(static_cast<int>(MessageType::pvp_hit) == 242);
@@ -5800,6 +5825,47 @@ TEST_CASE("object samples carry who has returned a ball in a boss's final volley
   CHECK(std::get<ObjectSample>(back) == s);
   REQUIRE(decode(plain, back) == Error::none);
   CHECK_FALSE(std::get<ObjectSample>(back).state.rally_done);
+}
+
+TEST_CASE("who has hit a boss at this opening rides component 48") {
+  CHECK(static_cast<int>(ObjectComponent::boss_group) == 48);
+  ObjectSample s{0, test::kPlacedId, 3, {}};
+  s.state.time = {100, 1};
+  const Bytes plain = must_encode(s);
+  s.state.boss_group = BossGroup{BossGroup::kLast, 3, 0x8001, 0xFFFF};
+  const Bytes wire = must_encode(s);
+  CHECK(wire.size() == plain.size() + 10);
+  Message back;
+  REQUIRE(decode(wire, back) == Error::none);
+  CHECK(std::get<ObjectSample>(back) == s);
+  CHECK(std::get<ObjectSample>(back).state.boss_group->last());
+  REQUIRE(decode(plain, back) == Error::none);
+  CHECK_FALSE(std::get<ObjectSample>(back).state.boss_group);
+}
+
+TEST_CASE("the final volley's round rides component 46, a missed ball DAMAGE rally_miss") {
+  CHECK(static_cast<int>(ObjectComponent::rally_round) == 46);
+  ObjectSample s{0, test::kPlacedId, 3, {}};
+  s.state.time = {100, 1};
+  s.state.rally_done = std::uint16_t{0x0001};
+  const Bytes plain = must_encode(s);
+  s.state.rally_round = RallyRound{RallyRound::kSplit, 0x8007, 255};
+  const Bytes wire = must_encode(s);
+  CHECK(wire.size() == plain.size() + 8);
+  Message back;
+  REQUIRE(decode(wire, back) == Error::none);
+  CHECK(std::get<ObjectSample>(back) == s);
+  CHECK(std::get<ObjectSample>(back).state.rally_round->split());
+  REQUIRE(decode(plain, back) == Error::none);
+  CHECK_FALSE(std::get<ObjectSample>(back).state.rally_round);
+
+  CHECK(static_cast<int>(DamageCause::rally_miss) == 19);
+  Damage d{0, test::kPlacedId, 1, 0, static_cast<std::uint8_t>(DamageCause::rally_miss), {1.0f, 2.0f, 3.0f}, {}};
+  Bytes out;
+  CHECK(encode(d, out) == Error::bad_value);  // no ball named: refused
+  d.rally = RallyReturn{0x1234u, 2, 7, 1.5f};
+  REQUIRE(decode(must_encode(d), back) == Error::none);
+  CHECK(std::get<Damage>(back) == d);
 }
 
 TEST_CASE("mirror body: type 670, samples channel (off on the session one too), both ways (design-boss-darklink-morpha-0144 B2)") {

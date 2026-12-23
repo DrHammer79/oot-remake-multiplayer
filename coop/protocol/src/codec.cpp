@@ -1456,6 +1456,21 @@ void write_object_state(const ObjectState& s, Writer& w) {
   if (s.rally_done) {
     component(ObjectComponent::rally_done, [&] { w.u16(*s.rally_done); });  // the final rally volley (2 bytes)
   }
+  if (s.rally_round) {
+    component(ObjectComponent::rally_round, [&] {  // (4 bytes)
+      w.u8(s.rally_round->flags);
+      w.u16(s.rally_round->players);
+      w.u8(s.rally_round->again);
+    });
+  }
+  if (s.boss_group) {
+    component(ObjectComponent::boss_group, [&] {  // (6 bytes)
+      w.u8(s.boss_group->flags);
+      w.u8(s.boss_group->opening);
+      w.u16(s.boss_group->done);
+      w.u16(s.boss_group->group);
+    });
+  }
   if (s.guard) {
     component(ObjectComponent::guard, [&] { w.u8(*s.guard); });  // design-boss-owner-model-0144 P2 (1 byte)
   }
@@ -1830,8 +1845,8 @@ Error encode_body(const Damage& m, Writer& w) {
   COOP_TRY(check_object_id(m.id));
   if (m.amount < 0 || !all_finite(m.position)) return Error::bad_value;
   if (m.hit_at && !all_finite(*m.hit_at)) return Error::bad_value;
-  // Protocol 28: the rally tail only with cause rally_return, and that cause always with it.
-  if (m.rally.has_value() != (m.cause == static_cast<std::uint8_t>(DamageCause::rally_return))) return Error::bad_value;
+  // Protocol 28: the rally tail only with a rally cause, and that cause always with it.
+  if (m.rally.has_value() != is_rally_cause(m.cause)) return Error::bad_value;
   if (m.rally && (!std::isfinite(m.rally->link_distance) || m.rally->link_distance < 0.0f)) return Error::bad_value;
   w.u8(m.player_number);
   write_object_id(m.id, w);
@@ -2819,6 +2834,21 @@ Error decode_component(ObjectComponent id, Reader& c, ObjectState& s, bool& know
     case ObjectComponent::rally_done:  // the final rally volley
       COOP_READ(c.u16(s.rally_done.emplace()));
       return Error::none;
+    case ObjectComponent::rally_round: {
+      RallyRound& round = s.rally_round.emplace();
+      COOP_READ(c.u8(round.flags));
+      COOP_READ(c.u16(round.players));
+      COOP_READ(c.u8(round.again));
+      return Error::none;
+    }
+    case ObjectComponent::boss_group: {
+      BossGroup& group = s.boss_group.emplace();
+      COOP_READ(c.u8(group.flags));
+      COOP_READ(c.u8(group.opening));
+      COOP_READ(c.u16(group.done));
+      COOP_READ(c.u16(group.group));
+      return Error::none;
+    }
     case ObjectComponent::guard:  // design-boss-owner-model-0144 P2
       COOP_READ(c.u8(s.guard.emplace()));
       return Error::none;
@@ -3217,10 +3247,10 @@ Error decode_body(Reader& r, Damage& m) {
   COOP_READ(r.u8(m.cause));
   COOP_TRY(read_floats(r, m.position));
   // The tail tells by its length what follows: 12 the hit place, 152 the hit record (protocol 14), 164 both; protocol
-  // 28: 16 more at the end for a rally_return's ball (16, 28, 168, 180; none of them one of the others).
+  // 28: 16 more at the end for a rally cause's ball (16, 28, 168, 180; none of them one of the others).
   constexpr std::size_t kRecordBytes = kHitRecordWords * 4;
   constexpr std::size_t kRallyBytes = 16;
-  const bool rally = m.cause == static_cast<std::uint8_t>(DamageCause::rally_return);
+  const bool rally = is_rally_cause(m.cause);
   std::size_t tail = r.left();
   if (rally) {
     if (tail < kRallyBytes) return Error::bad_value;
@@ -4479,6 +4509,55 @@ Error decode_body(Reader& r, PvpMode& m) {
   if (m.set_by > kMaxPlayers || mode > 1) return Error::bad_value;
   m.on = mode == 1;
   return Error::none;
+}
+
+// ENHANCE_MODE: u8 set by (0 server, else a player), u8 mode (0 off, 1 on).
+Error encode_body(const EnhanceMode& m, Writer& w) {
+  if (m.set_by > kMaxPlayers) return Error::bad_value;
+  w.u8(m.set_by);
+  w.u8(m.on ? 1 : 0);
+  return Error::none;
+}
+
+Error decode_body(Reader& r, EnhanceMode& m) {
+  m = EnhanceMode{};
+  std::uint8_t mode = 0;
+  COOP_READ(r.u8(m.set_by));
+  COOP_READ(r.u8(mode));
+  if (m.set_by > kMaxPlayers || mode > 1) return Error::bad_value;
+  m.on = mode == 1;
+  return Error::none;
+}
+
+// ENHANCE_FIGHT: u8 kind (1 boss room, 2 enemy), u64 id, u8 state (0 over, 1 start, 2 hurt), u8 on, u8 players.
+Error check_enhance_fight(const EnhanceFight& m) {
+  const bool kind = m.kind == EnhanceKind::boss_room ? m.id <= 0xff : m.kind == EnhanceKind::enemy;
+  return kind && m.state <= EnhanceState::hurt && m.players <= kMaxPlayers ? Error::none : Error::bad_value;
+}
+
+Error encode_body(const EnhanceFight& m, Writer& w) {
+  COOP_TRY(check_enhance_fight(m));
+  w.u8(static_cast<std::uint8_t>(m.kind));
+  w.u64(m.id);
+  w.u8(static_cast<std::uint8_t>(m.state));
+  w.u8(m.on ? 1 : 0);
+  w.u8(m.players);
+  return Error::none;
+}
+
+Error decode_body(Reader& r, EnhanceFight& m) {
+  m = EnhanceFight{};
+  std::uint8_t kind = 0, state = 0, on = 0;
+  COOP_READ(r.u8(kind));
+  COOP_READ(r.u64(m.id));
+  COOP_READ(r.u8(state));
+  COOP_READ(r.u8(on));
+  COOP_READ(r.u8(m.players));
+  if (on > 1) return Error::bad_value;
+  m.kind = static_cast<EnhanceKind>(kind);
+  m.state = static_cast<EnhanceState>(state);
+  m.on = on == 1;
+  return check_enhance_fight(m);
 }
 
 // PARTY_WAIT_MODE: u8 set by (0 server, else a player), u8 mode (0 off, 1 on).
@@ -6068,6 +6147,7 @@ MessageType type_of(const Message& message) {
       MessageType::lobby_bans, MessageType::lobby_ban_edit,
       MessageType::malice_state, MessageType::raise_ask,
       MessageType::save_offer, MessageType::save_offer_answer, MessageType::kill_owed,
+      MessageType::enhance_mode, MessageType::enhance_fight,
   };
   static_assert(std::size(kTypes) == std::variant_size_v<Message>);
   return kTypes[message.index()];
@@ -6189,6 +6269,8 @@ std::string type_name(std::uint16_t type) {
     case MessageType::mirror_body: return "MIRROR_BODY";
     case MessageType::player_input: return "PLAYER_INPUT";
     case MessageType::party_wait_mode: return "PARTY_WAIT_MODE";
+    case MessageType::enhance_mode: return "ENHANCE_MODE";
+    case MessageType::enhance_fight: return "ENHANCE_FIGHT";
     case MessageType::player_form: return "PLAYER_FORM";
     case MessageType::form_moves: return "FORM_MOVES";
     case MessageType::kill_credit: return "KILL_CREDIT";
@@ -6358,6 +6440,8 @@ bool allowed_on_channel(MessageType type, std::uint8_t channel) {
     case MessageType::save_offer_answer:
     case MessageType::pvp_mode:
     case MessageType::party_wait_mode:
+    case MessageType::enhance_mode:
+    case MessageType::enhance_fight:
     case MessageType::difficulty:
     case MessageType::boss_difficulty:
     case MessageType::scene_enemies:
@@ -6579,6 +6663,8 @@ bool may_send(Sender from, MessageType type) {
     case MessageType::save_offer_answer:
     case MessageType::pvp_mode:
     case MessageType::party_wait_mode:
+    case MessageType::enhance_mode:
+    case MessageType::enhance_fight:
     case MessageType::difficulty:
     case MessageType::boss_difficulty:
     case MessageType::mod_list:
@@ -6810,6 +6896,8 @@ Error decode(std::span<const std::uint8_t> bytes, Message& out) {
     case MessageType::save_offer_answer: return decode_as<SaveOfferAnswer>(body, out);
     case MessageType::pvp_mode: return decode_as<PvpMode>(body, out);
     case MessageType::party_wait_mode: return decode_as<PartyWaitMode>(body, out);
+    case MessageType::enhance_mode: return decode_as<EnhanceMode>(body, out);
+    case MessageType::enhance_fight: return decode_as<EnhanceFight>(body, out);
     case MessageType::difficulty: return decode_as<Difficulty>(body, out);
     case MessageType::boss_difficulty: return decode_as<BossDifficulty>(body, out);
     case MessageType::scene_enemies: return decode_as<SceneEnemies>(body, out);

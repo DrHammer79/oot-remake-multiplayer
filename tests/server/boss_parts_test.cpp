@@ -247,3 +247,22 @@ TEST_CASE("design-boss-owner-model-0144 P1a: one owner per part: no rotation and
     CHECK(pick_part_owner(v) == Pick{2, Why::first_pick});
   }
 }
+
+TEST_CASE("pick_part_owner: a sister who waits for more beams goes round the players still to send one back") {
+  // One owner for the fight, and player 1 holds both sisters. 2 has done it, 3 and 4 have not.
+  PartView v = view(1, {pl(1, 2), pl(2, 0), pl(3, 0), pl(4, 0)}, edge(), kTwinrova);
+  v.one_owner = true;
+  v.players[0].counted = v.players[1].counted = true;
+  CHECK(pick_part_owner(v) == Pick{1, Why::keep});  // the game's rule: today's
+  v.group_wait = true;
+  CHECK(pick_part_owner(v) == Pick{3, Why::group_wait});  // after one attack, not four
+  v.players[2].distance = 100.0;                          // out of reach
+  CHECK(pick_part_owner(v) == Pick{4, Why::group_wait});
+  v.players[3].fit = false;  // down: she stays and goes on attacking
+  CHECK(pick_part_owner(v) == Pick{1, Why::keep});
+  v.players[2].distance = 5.0;
+  v.part.held_us = 3 * kS;
+  CHECK(pick_part_owner(v) == Pick{1, Why::keep});
+  v.part = {};  // mid-attack
+  CHECK(pick_part_owner(v) == Pick{1, Why::keep});
+}

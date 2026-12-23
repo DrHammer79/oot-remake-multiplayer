@@ -404,6 +404,11 @@ void Director::CatchUpStage(std::uint8_t s, const Local& local, std::uint64_t no
             return;
         }
     }
+    if (f.join_at != 0 || (f.start_at != 0 && now_us < f.start_at + kCatchUpEveryUs)) {
+        // fix-stage-change-start-0152: its shared start is still to come, or was asked just now (ScheduleStep, Join):
+        // nobody is past it. Asked here on hearing, a copy's game ran the sisters' merge 0.6 s before the owner's.
+        return;
+    }
     if (f.catch_asks >= kCatchUpAsks || (f.catch_at != 0 && now_us - f.catch_at < kCatchUpEveryUs)) {
         return;
     }
@@ -428,7 +433,8 @@ void Director::MergeStep(const Local& local, std::uint64_t now_us, Actions& out)
     if (merged_here) {
         merge_.named_at = 0;
     } else if (merge_.named_at != 0 && now_us - merge_.named_at >= kMergeNamedUs && !merge_.named_body &&
-               !local.sister_body.empty() && !local.event) {
+               !local.sister_body.empty() && !local.event && f.join_at == 0) {
+        // (join_at: held until the shared start; asked in that wait, this one ask would be refused and lost)
         // P2: dropped (a save that has it played) or refused: once through our own sister's performer.
         merge_.named_body = true;
         merge_.named_at = 0;
@@ -451,6 +457,7 @@ void Director::MergeStep(const Local& local, std::uint64_t now_us, Actions& out)
     }
     if (merge_.dead_since == 0) merge_.dead_since = now_us;
     if (merged_here || local.event || local.sister_body.empty()) return;
+    if (f.join_at != 0) return;  // fix-stage-change-start-0152: the merge's start is set and to come: Join asks it
     const std::uint64_t dead_for = now_us - merge_.dead_since;
     const bool start_heard = f.phase != Phase::none && f.starter != 0 && f.starter != local.self;
     const std::uint64_t wait = local.sisters_ours || start_heard ? kMergeDeadUs : kMergeCopyUs;
@@ -1134,13 +1141,36 @@ void Director::Ours(const Request& r, const Local& local, std::uint64_t now_us, 
             StartHeld(b, kind, r, local, now_us, out);  // build-boss-rally-pd: our held ask starts it for the area
             return;
         }
+        if (!r.taken && kind == Kind::intro && b >= kHeldRows && hf.join_at != 0 && (last_hold_ & bit) != 0) {
+            return;  // fix-stage-change-start-0152: held until the start another game set: Join asks it then
+        }
         if (!hf.held.empty() && !hf.held_done && hf.held_kind == kind) {
             if (!r.taken) {
-                return;  // our held ask (its own logic asks again each frame): asked at the shared start
+                // Our held ask (its own logic asks again each frame): asked at the shared start.
+                if (kind == Kind::intro && b >= kHeldRows && hf.reask_at == 0 && now_us - hf.start_at < kOutroAgainUs &&
+                    !out.play) {
+                    // fix-stage-change-start-0152: the start has come and our game refused its ask: asked again now,
+                    // as a joiner's is (below), not only 1 s after the start (ScheduleStep: then with no hold), when
+                    // every other game would be that far ahead.
+                    hf.asked_at = now_us;
+                    out.play = r.name;
+                    if (hf.stage_asks++ % 20 == 0) {
+                        out.log.push_back(std::string(kBosses[b].intro) + ": the shared start's ask was not taken " +
+                                          std::to_string((now_us - std::min(now_us, hf.start_at)) / 1000) +
+                                          " ms after the start: asking it again (" + std::to_string(hf.stage_asks) +
+                                          "x)");
+                    }
+                }
+                return;
             }
             hf.held_done = true;
+            if (out.play == std::optional<std::string>(r.name)) {
+                out.play.reset();  // (refused and then taken within this tick: not asked a second time)
+            }
             out.log.push_back(std::string(kind == Kind::intro ? kBosses[b].intro : kBosses[b].outro) + ": held " +
-                              std::to_string((now_us - hf.at) / 1000) + " ms, re-asked: taken (" + r.name + ")");
+                              std::to_string((now_us - hf.at) / 1000) + " ms, re-asked: taken (" + r.name + ")" +
+                              (hf.asked_at == 0 ? ", the game's own ask"
+                                                : ", ours if a \"live event\" line with result 1 is beside it"));
         }
     }
     if (r.searched) {
@@ -1330,7 +1360,9 @@ std::uint32_t Director::Holds(const Local& local) const {
             // E2: a mid-fight stage change (Twinrova's merge, Ganon's sword moment, Zelda's bind) not known here
             // yet: our game's ask of it starts it for the area at a shared time (its setting is only asked in its
             // fight, so no scene test). It has no death of its own.
-            if (f.phase == Phase::none) {
+            // fix-stage-change-start-0152: another game's start is known, its time still to come (Join asks it then):
+            // our copy's own ask waits for that time too. Only where Join will ask it (Here), so none is lost.
+            if (f.phase == Phase::none || (f.phase == Phase::intro && f.join_at != 0 && Here(b, local))) {
                 hold |= 1u << b;
             }
             continue;

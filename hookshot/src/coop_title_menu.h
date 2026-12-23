@@ -119,6 +119,7 @@ struct Options {
     std::string chat_key = "T";    // LICHII_COOP_CHAT_KEY
     bool show_players = false;     // LICHII_COOP_SHOW_PLAYERS (the list always shown)
     bool pvp = true;               // pvp (the host's; no line: on, row 309)
+    bool enhance = true;           // enhance = off (the host's: the fights' multiplayer changes; no line: on)
     bool party_wait = true;        // party_wait = off (the host's: wait for the party, docs/party-wait.md; no line: on)
     std::string local_layout;      // local_layout, local_fit (the Local co-op page's Layout and Picture rows;
     std::string local_fit;         // local-coop.ps1 reads them). "": no line, or a word it does not know (tile, fill)

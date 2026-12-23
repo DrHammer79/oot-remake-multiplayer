@@ -189,6 +189,10 @@ struct Seen {
     // The final rally volley (CoopBossRally::Rally::DoneMask): for a boss of ours, who has sent a ball back (component
     // 43). nullopt: nobody.
     std::optional<std::uint16_t> rally_done{};
+    // Its volley when it is split: the round's players and count (component 46). nullopt: not split, no round yet.
+    std::optional<coop::protocol::RallyRound> rally_round{};
+    // boss-group-hits: who has hit a boss of ours at this opening (component 48; CoopBossGroup::Counter::Out).
+    std::optional<coop::protocol::BossGroup> boss_group{};
     // Where a boss copy's own new hit landed (its game's hit record, +0x27c; IsBoss only, never one we replayed,
     // checked near the boss): sent with our DAMAGE so the owner's replay lands there (boss-intro).
     std::optional<coop::protocol::Vec3> hit_at{};
@@ -214,6 +218,7 @@ struct Seen {
     // are for plain enemies). N4 reads it: our no-life hit on a boss copy (King Dodongo's bomb in his mouth, a seed in
     // Gohma's eye) goes to its owner as a DAMAGE 0 with its hit record, which the owner's game replays (ReplayStuns).
     std::optional<bool> boss_hit_ours{};
+    bool own_shot_end = false;  // boss-group-hits: a shot or bomb of ours ended at this boss just now
     // Its Life component (0: none read); a copy boss's is held at life 1 by its own Life step
     // (CoopBossNative::Table::HeldLifeStep) until its owner's dies.
     std::uint64_t life_component = 0;
@@ -1295,6 +1300,7 @@ public:
     // stun (a nut, the boomerang, the hookshot). Said to the owner as a DAMAGE of 0 with its hit record once no fall
     // came for it this long (a fall read a walk after its hit id is a hit that took life: summed as usual).
     static constexpr std::uint64_t kZeroHitWaitUs = 100'000;
+    static constexpr std::uint64_t kUnreadHitUs = 1'000'000;  // a hit and our bomb's end this near in time are one
     // design-enemy-sync phase 4 (step 3): the owner that got a DAMAGE 0 (a stun on another game's copy) and still
     // owns the enemy this long after, with no hand-over asked of it, replays the hit itself (cooldown, far, busy).
     static constexpr std::uint64_t kStunReplayUs = 300'000;
@@ -2053,18 +2059,23 @@ public:
     // Row 211: the makers of the rally balls in this walk (RallyMakers), for the next Tick's AttackWithRally.
     void SetRallyMakers(std::vector<std::string_view> makers) { rally_makers_ = std::move(makers); }
     // P-A: our copy's rally return (the boss shooter table's TakeReturns), sent to the boss's owner as DAMAGE cause
-    // rally_return with the next Tick (by the boss's address; dropped if it is not a copy then).
-    void SendRallyReturn(std::uint64_t address, const coop::protocol::RallyReturn& rally);
+    // rally_return with the next Tick (by the boss's address; dropped if it is not a copy then). `miss`: cause
+    // rally_miss, our own ball of the split final volley ended without our Link's return.
+    void SendRallyReturn(std::uint64_t address, const coop::protocol::RallyReturn& rally, bool miss = false);
     // design-cool-abilities-owner-request-0152 (the walk's thread, before Tick): an area ability of ours reached the enemy
     // at `address`, another player's: DAMAGE amount 0 with the area cause of condition `type` to its owner with the next
     // Tick (dropped if it is not a copy then). False: not in the walk, or no area condition.
     bool SendAreaCond(std::uint64_t address, int type);
+    // boss-group-hits: our Link's Mirror Shield took in a shot of the boss at `address`, another player's: DAMAGE amount
+    // 0, cause shield_catch, to its owner with the next Tick (whose game counts it, CoopBossGroup).
+    void SendShieldCatch(std::uint64_t address);
     // P-A: the rally returns other games sent us, the owner (by the boss's address and who sent it), since the last
     // call.
     struct RallyIn {
         std::uint64_t address = 0;
         coop::protocol::RallyReturn rally;
         std::uint8_t from = 0;
+        bool miss = false;
     };
     std::vector<RallyIn> TakeRallyIn() { return std::exchange(rally_in_, {}); }
     // Row 63 (Gold Skulltulas Shared): placed Gold Skulltulas whose owner said they died, since the last
@@ -2234,7 +2245,12 @@ public:
     std::optional<coop::protocol::BossLookIk> BossLookIn(std::uint64_t address) const;
     // The final rally volley (component 44): for our copies (by address), who has sent a ball back by the owner's newest
     // sample (0: nobody), kept for a hand-over to us.
-    std::vector<std::pair<std::uint64_t, std::uint16_t>> RallyDoneIn() const;
+    struct RallyDone {
+        std::uint64_t address = 0;
+        std::uint16_t done = 0;
+        coop::protocol::RallyRound round{};  // component 46 (none: not split)
+    };
+    std::vector<RallyDone> RallyDoneIn() const;
     // The bodies that came with a copy's owner's calls, its newest few (nullptr: none).
     const coop::protocol::BossShooterBodies* BossShooterBodiesIn(std::uint64_t address) const;
     // Row 149 (coop_brain_state.h): the last owner's blackboard move state (by address), for our copies and for one
@@ -2412,6 +2428,9 @@ private:
         // with no new hit record of ours are the condition's own ticks, not hits (StatusTicks).
         bool status_worn = false;
         std::optional<std::uint16_t> rally_done;     // component 44: ours, as last read
+        std::optional<coop::protocol::RallyRound> rally_round;  // component 46: ours, as last read
+        std::optional<coop::protocol::BossGroup> boss_group;    // component 48: ours, as last read
+        coop::protocol::RallyRound rally_round_in;              // component 46: a copy's, the owner's newest
         std::optional<std::uint16_t> rally_done_in;  // component 44: a copy's, the owner's newest (none yet: nullopt)
         std::optional<coop::protocol::BossShooterCalls> shooter_in;  // rows 222, 286: a copy's, the owner's latest
         std::optional<coop::protocol::KeyedValues> brain;       // row 149: ours, as last read
@@ -2476,8 +2495,9 @@ private:
         std::uint64_t own_death_at = 0;  // issue 133: its own death animation last read here (LifelessKillHere)
         std::uint64_t picture_die_at = 0;  // row 175: our copy's own death here went to its owner (PictureDeathHere)
         bool picture_kill_due = false;     // row 175: that kill is still to send
-        std::vector<coop::protocol::RallyReturn> rally_out;  // P-A: our returns still to send (SendRallyReturn)
+        std::vector<std::pair<coop::protocol::RallyReturn, bool>> rally_out;  // P-A: our returns still to send (SendRallyReturn)
         std::uint8_t area_out = 0;  // the area conditions still to ask its owner (SendAreaCond; bit = the type)
+        bool catch_out = false;  // a shot caught, still to tell its owner (SendShieldCatch)
         std::string picture_die;           // row 175: its own death animation then (played again if cut off)
         bool picture_cut = false;          // row 175: something else showed after it (cut off, or finished)
         bool picture_replayed = false;     // row 175: its death seen again after that: no more replays
@@ -2531,6 +2551,11 @@ private:
         std::uint64_t stun_watch_until = 0;
         std::uint8_t stun_watch_from = 0;
         std::uint64_t not_ours_said_at = 0;
+        // boss-group-hits: our copy of a boss was hit and the hit names nobody of ours; and our last shot's end at him.
+        std::uint64_t unread_hit_at = 0;
+        std::optional<coop::protocol::HitRecord> unread_hit_record;
+        std::optional<coop::protocol::Vec3> unread_hit_place;
+        std::uint64_t own_shot_end_at = 0;
         std::uint64_t off_since = 0;
         std::uint64_t off_said_at = 0;
         std::deque<Received> received;  // the owner's samples, oldest first

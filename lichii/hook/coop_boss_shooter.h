@@ -59,6 +59,7 @@ inline constexpr std::uint64_t kPrepareList = 0x18;    // the overwrite list
 inline constexpr std::uint64_t kEmptyName = 0x3ee4f8c; // main+: the "" the nodes start with (main+0x284fc94)
 inline constexpr std::uint64_t kShootList = 0x8;       // the overwrite list, after the vtable pointer
 inline constexpr std::uint64_t kShootPlain = 0x1920;   // plain words from here to the class's end
+inline constexpr std::uint64_t kShootVector = 0x1964;  // 3 x f32: the shot's way (its length is kept)
 inline constexpr std::uint64_t kShootTableA = 0x4981588;  // main+: class 1, 0x1980 bytes (OneShotShooterShoot, main+0x2940c9c)
 inline constexpr std::uint64_t kShootTableB = 0x49df468;  // main+: class 2, 0x1998 bytes (the ground shots, main+0x2941a28)
 // The overwrite list (main+0xc218a0 appends one to another): u32 capacity, entries pointer, u32 count, entries inline.

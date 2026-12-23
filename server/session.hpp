@@ -135,6 +135,9 @@ struct SessionConfig {
   // Wait for the party (docs/party-wait.md): the host's setting at its start; the host may change it in the session
   // (PARTY_WAIT_MODE). Off by default.
   bool party_wait = false;
+  // The fights' multiplayer changes (docs/protocol.md, "Multiplayer fights"): the host's setting at its start; the host
+  // may change it in the session (ENHANCE_MODE). Off by default; every caller sets it.
+  bool enhance = false;
   // Down but not out (coop_server --dbno; docs/protocol.md "Down but not
   // out"): a player at no hearts is downed and can be revived. On unless the
   // server or the host turns it off; every player gets the value at join.
@@ -687,6 +690,7 @@ struct Stats {
   std::uint64_t pvp_hits_relayed = 0;   // PVP_HIT passed on to its victim
   std::uint64_t pvp_hits_dropped = 0;   // PVP_HIT while PvP is off, or to nobody
   std::uint64_t party_wait_mode_refused = 0;   // PARTY_WAIT_MODE from a player who does not host
+  std::uint64_t enhance_mode_refused = 0;   // ENHANCE_MODE from a player who does not host
   std::uint64_t pvp_mode_refused = 0;   // PVP_MODE from a player who does not host
   // Down but not out (docs/protocol.md, "Down but not out").
   std::uint64_t dbno_mode_refused = 0;  // DBNO_MODE from a player who does not host
@@ -1121,6 +1125,9 @@ class Session {
   bool pvp() const { return pvp_; }
   // Whether players are told to wait for the party now (config.party_wait, then the host's PARTY_WAIT_MODE).
   bool party_wait() const { return party_wait_; }
+  // Whether the fights' multiplayer changes are on now, and the fights whose values are fixed.
+  bool enhance() const { return enhance_; }
+  std::size_t enhance_fights() const { return enhance_fights_.size(); }
   // Down but not out now (config.dbno, then the host's DBNO_MODE).
   const protocol::DbnoMode& dbno() const { return dbno_; }
   // The difficulty in force now, as every player has been told (DIFFICULTY).
@@ -1436,6 +1443,13 @@ class Session {
     // into it keeps the room (issue 402: a load into the boss room sends BOSS_ROOM before the first sample).
     std::optional<std::uint8_t> boss_room;
     std::string boss_room_of;
+    // The fights its game says it is in (ENHANCE_FIGHT, from start to over). A start can come before the server knows
+    // where the player is: it waits here for the place.
+    struct EnhanceAsk {
+      protocol::EnhanceFight start;
+      bool hurt = false;
+    };
+    std::map<std::pair<protocol::EnhanceKind, std::uint64_t>, EnhanceAsk> enhance_asks;
     protocol::BossDifficulty boss_told;
     // The Lobby: the player key its HELLO had (none: an old build). While
     // held: the one it came with.
@@ -1692,6 +1706,11 @@ class Session {
   void on_damage(ConnectionId id, Connection& c, protocol::Damage& d, std::uint64_t now_us);
   void on_pvp_mode(ConnectionId id, Connection& c, const protocol::PvpMode& m);
   void on_party_wait_mode(ConnectionId id, Connection& c, const protocol::PartyWaitMode& m);
+  void on_enhance_mode(ConnectionId id, Connection& c, const protocol::EnhanceMode& m);
+  void on_enhance_fight(ConnectionId id, Connection& c, const protocol::EnhanceFight& m);
+  void judge_enhance_fight(ConnectionId id, const Connection& c, const protocol::EnhanceFight& m, bool hurt);
+  void judge_enhance_asks(ConnectionId id, const Connection& c);  // its place changed: the fights it waits for
+  void prune_enhance_fights();
   void on_difficulty(ConnectionId id, Connection& c, const protocol::Difficulty& m);
   // After a join or a leave: the automatic scaler's new values, to everyone
   // but `except` (the joiner, told already; the leaver). Nothing when the
@@ -1915,6 +1934,7 @@ class Session {
   // owner is kept while fit (even out: not with 2+ while a fit player holds none); at the part's own attack end,
   // after its root's turn_rule count and time, it goes round; unfit or no owner: the fewest held, nearest, lowest
   // number; nobody fit: the root's owner. Never tied to the root's owner otherwise. to: none when no root.
+  bool group_wait(const Object& o) const;
   boss_parts::Pick part_owner(const Object& o, ConnectionId owner, std::uint64_t now_us) const;
   // Its probe line: `boss part: <root actor> part <member actor> -> player <n> (<why>)`, one per hand-over asked.
   void log_part_move(const Object& o, ConnectionId to, const std::string& why);
@@ -2272,6 +2292,9 @@ class Session {
   // Wait for the party now, as pvp_ (docs/party-wait.md).
   bool party_wait_ = false;
   std::uint8_t party_wait_set_by_ = 0;
+  // The fights' multiplayer changes now, as party_wait_.
+  bool enhance_ = false;
+  std::uint8_t enhance_set_by_ = 0;
   // Down but not out now: config_.dbno until the host changes it; back to
   // it when the session empties.
   protocol::DbnoMode dbno_;
@@ -2326,6 +2349,23 @@ class Session {
   protocol::DifficultyValues difficulty_told_;
   // The boss fights on now: boss room -> the players counted at its first hit.
   std::map<std::uint8_t, std::size_t> boss_fights_;
+  // The fights on now with their multiplayer values (ENHANCE_FIGHT): made by the first game that asked, kept until
+  // every game that asked has said it is over, left the place or left the session.
+  struct EnhanceKey {
+    std::string scene;  // empty for a boss room
+    protocol::EnhanceKind kind{};
+    std::uint64_t id = 0;
+    auto operator<=>(const EnhanceKey&) const = default;
+  };
+  struct EnhanceValues {
+    bool on = false;
+    std::uint8_t players = 1;
+    bool open = false;  // the option is on, one player so far, no life lost yet: the next one in turns the changes on
+    std::set<ConnectionId> games;
+  };
+  static constexpr std::size_t kMaxEnhanceFights = 256;
+  static constexpr std::size_t kMaxEnhanceAsks = 64;  // of one game
+  std::map<EnhanceKey, EnhanceValues> enhance_fights_;
   std::uint8_t ngplus_logged_ = 0;  // (Navi) the New Game+ level the log said last (log_ngplus)
   // The host's last MOD_SETTINGS (docs/protocol.md, "Mods"): kept when the
   // host leaves until the new host sends its own; forgotten when the session

@@ -3578,6 +3578,51 @@ TEST_CASE("pause tab: Settings: World never pauses, on unless turned off, kept i
     CHECK(m.view().help.find("This game: On.") != std::string::npos);
 }
 
+TEST_CASE("pause tab: Difficulty: Multiplayer fights, the host's row, a guest's read only, kept in coop-options.ini") {
+    DifficultyState st;
+    st.connected = true;
+    st.can_edit = true;
+    st.choice.preset = CoopDifficulty::Preset::custom;   // (the page at its longest)
+    Session s = Hosting(2);
+    s.rules = true;
+    s.enhance = true;
+    Menu m;
+    m.Show(CoopTitleMenu::Options{});
+    m.SetSession(s);
+    m.SetDifficulty(st, 2);
+    m.Open(Page::kDifficulty);
+    CHECK(Names(m) == std::vector<std::string>{"Level", "Scale with players", "In force: enemies", "In force: bosses",
+                                               "Custom values", "Multiplayer fights"});
+    CHECK(RowNamed(m.view(), "Multiplayer fights")->on);
+    CHECK(Fits(*RowNamed(m.view(), "Multiplayer fights")));
+    SelectRow(m, "Multiplayer fights");
+    m.Press(Input::kDecide);
+    auto r = m.TakeRequest();
+    REQUIRE(r);
+    CHECK(r->text == "/enhance off");
+    CHECK_FALSE(m.options().enhance);   // (the next Host's too)
+
+    Session joined = Joined();
+    joined.rules = true;   // (the host's: off)
+    st.can_edit = false;
+    Menu g;
+    g.Show(CoopTitleMenu::Options{});
+    g.SetSession(joined);
+    g.SetDifficulty(st, 2);
+    g.Open(Page::kDifficulty);
+    CHECK(RowNamed(g.view(), "Multiplayer fights")->value == "Off");
+    SelectRow(g, "Multiplayer fights");
+    g.Press(Input::kDecide);
+    CHECK_FALSE(g.TakeRequest());
+
+    CoopTitleMenu::Options o = CoopTitleMenu::Options::Read("", "");
+    CHECK(o.enhance);
+    std::string coop, options;
+    o.enhance = false;
+    o.Write(coop, options);
+    CHECK_FALSE(CoopTitleMenu::Options::Read(coop, options).enhance);
+}
+
 TEST_CASE("pause tab: Settings: Wait for the party, on unless turned off, kept in coop-options.ini") {
     CHECK(CoopTitleMenu::Options::Read("", "").party_wait);   // (no line: on, owner 2026-11-29)
     CHECK(CoopTitleMenu::Options::Read("", "party_wait = on\n").party_wait);   // (a 0.13.0 rc's line: still on)
@@ -5296,6 +5341,7 @@ const MapLine kMapMultiplayer[] = {
     {"Game rules > Down but not out > Revive hearts", MapSet::kNone, nullptr, "A D3 A D A D3", nullptr},
     {"Game rules > Difficulty > Level", MapSet::kNone, "A D4 A D2 A", "A D3 A D2 A", nullptr},
     {"Game rules > Difficulty > Scale with players", MapSet::kNone, "A D4 A D2 A D", "A D3 A D2 A D", nullptr},
+    {"Game rules > Difficulty > Multiplayer fights", MapSet::kNone, "A D4 A D2 A D2", "A D3 A D2 A D4", nullptr},
     {"Game rules > Game modes > Race mode", MapSet::kNone, "A D4 A D3 A", "A D3 A D3 A", nullptr},
     {"Game rules > Game modes > Heroes vs Villains", MapSet::kNone, "A D4 A D3 A D", "A D3 A D3 A D", nullptr},
     {"Game rules > Wait for the party", MapSet::kNone, "A D4 A D4", "A D3 A D4", nullptr},

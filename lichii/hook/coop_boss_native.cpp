@@ -1225,6 +1225,14 @@ void Table::AfterAttackWatch(Entry& e, const Boss& b) {
     }
 }
 
+void Table::AskProvoke(std::uint64_t actor) {
+    std::lock_guard lock(mutex_);
+    if (Entry* e = FindActor(actor); e != nullptr && e->role == Role::owner) {
+        e->provoke_until = steps_ + kProvokeSteps;
+        e->provoke_last = 0;
+    }
+}
+
 bool Table::AfterAttackDue(Entry& e) {
     if (e.after_attack_at == 0 || e.after_attack_last == steps_) {
         return false;
@@ -3152,6 +3160,46 @@ bool Table::StepOne(CoopPuppet::Guest& guest, std::uint64_t bsa, Entry& e, std::
                     return true;
                 }
             }
+            if (e.provoke_until != 0) {
+                // The final rally volley starts again: his own Provoke in slot 0, once taken or already running done.
+                std::int32_t runs = -1;
+                if (e.dying || steps_ >= e.provoke_until ||
+                    (guest.Read(addr::ActionVerbAt(bsa, 0), &runs, sizeof runs) && runs == kProvokeVerb)) {
+                    e.provoke_until = 0;
+                } else if (e.provoke_last != steps_) {
+                    if (block_ == 0) {
+                        if (allocating_) {
+                            call.reset();
+                            return true;
+                        }
+                        CoopPuppet::Call c;
+                        c.function = main_base + addr::kMalloc;
+                        c.x[0] = addr::kBlockSize;
+                        allocating_ = true;
+                        pending_ = Pending::malloc;
+                        call = std::move(c);
+                        return true;
+                    }
+                    BossAction put;
+                    put.slot = 0;
+                    put.verb = kProvokeVerb;
+                    put.changed = true;
+                    const OwnAsk ask = AskFor(e.own_asks, e.own_slot_asks, e.own_node, put).value_or(OwnAsk{e.own_node});
+                    const Request r = RequestFromAction(put, ask, KindFor(std::nullopt, e.own_asks, put));
+                    e.provoke_last = steps_;
+                    if (guest.Write(block_, r.data(), r.size())) {
+                        CoopPuppet::Call c;
+                        c.function = main_base + addr::kRequestActionVerb;
+                        c.x[0] = bsa;
+                        c.x[1] = block_;
+                        c.x[2] = 1;
+                        pending_ = Pending::provoke;
+                        pending_bsa_ = bsa;
+                        call = std::move(c);
+                        return true;
+                    }
+                }
+            }
             if (!e.dying && AfterAttackDue(e)) {
                 // fix-twinrova-hostquit-koume-hangs-0144 F1: her after-attack verb in slot 0 (row 178's put path,
                 // our caller's call: every copy follows), changed 1 first and 0 after, as her own sequence asks it.
@@ -3619,7 +3667,8 @@ std::optional<CoopPuppet::Call> Table::Step(CoopPuppet::Guest& guest, bool after
         // frame's calls ran out): its change stays queued and is asked again.
         if (pending_ == Pending::malloc || pending_ == Pending::pool) {
             allocating_ = false;
-        } else if (pending_ == Pending::rechoose || pending_ == Pending::restart || pending_ == Pending::after_attack) {
+        } else if (pending_ == Pending::rechoose || pending_ == Pending::restart || pending_ == Pending::after_attack ||
+                   pending_ == Pending::provoke) {
             pending_bsa_ = 0;  // (still asked: the next frame calls it again)
             pending_stand_ = false;  // (a stand-up too: stand_due stays)
         } else {
@@ -3764,6 +3813,12 @@ std::optional<CoopPuppet::Call> Table::Step(CoopPuppet::Guest& guest, bool after
                 }
             }
             pending_stand_ = false;
+            break;
+        case Pending::provoke:
+            NoteAnswer("his Provoke put in (the final volley starts again)", result, true);
+            if (Entry* e = Find(std::exchange(pending_bsa_, 0)); e != nullptr && result == addr::kActionTaken) {
+                e->provoke_until = 0;
+            }
             break;
         case Pending::after_attack:
             NoteAnswer("her after-attack verb put in", result, true);
