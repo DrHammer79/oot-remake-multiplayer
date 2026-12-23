@@ -303,6 +303,42 @@ class Shoot(unittest.TestCase):
         self.assertIn("did not come", r["reason"])
         self.assertEqual(r["ammo_before"], 5)
 
+    def test_a_shot_that_takes_too_long_is_put_away_and_answered(self):
+        for released in (False, True):
+            g = Sim(actors=[eye(takes=False)])
+            now = [0.0]
+            spent = []
+
+            def clock():
+                # Time stands still until the chosen point: in the cue wait, or right after the let-go.
+                return now[0]
+
+            def cue():
+                now[0] = 0.0 if released else 100.0
+                return released
+
+            step = g.step
+
+            def slow_step(frames=1):
+                out = step(frames)
+                if released and g.inv["PouchData.Item_DekuSeed.StockNum"] < 5:
+                    now[0] = 100.0
+                return out
+
+            g.step = slow_step
+            sent = g.input
+            g.input = lambda stick=None, buttons=(), frames=1, rstick=None: (
+                spent.append(tuple(buttons)), sent(stick, buttons, frames, rstick))[1]
+            r = km.shoot(g, "slingshot", ident=7, name="Obj_Eye", cue=cue, budget_s=45, clock=clock)
+            self.assertIn("45 s passed", r["reason"], r)
+            if released:
+                self.assertEqual(r["result"], "fired", r)
+                self.assertNotIn(("ZR", "B"), spent)
+            else:
+                self.assertEqual(r["result"], "not fired", r)
+                self.assertEqual(spent[-1], ("ZR", "B"))
+                self.assertEqual(g.inv["PouchData.Item_DekuSeed.StockNum"], 5)
+
     def test_miss_when_the_target_does_not_take_it(self):
         g = Sim(actors=[eye(takes=False)])
         r = km.shoot(g, "slingshot", ident=7, name="Obj_Eye")

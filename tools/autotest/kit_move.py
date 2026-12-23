@@ -21,6 +21,7 @@ whose own flight already points within 4 degrees and 0.5 m of the target sideway
 and speed stay the game's.
 """
 import math
+import time
 
 import playtest_client as pc
 import playtest_helpers as ph
@@ -67,6 +68,7 @@ AIM_SETTLE = 40           # frames at most, ZR held and no stick, waiting for th
 AIM_COAST_MAX = 0.97      # the largest share kept a frame that the coast's rest is worked out with
 AIM_STEADY = (2, 0.02)    # this many frames in a row whose move changed by at most this share: a steady drift
 AIM_STILL = 0.001         # the target's move on the screen in a frame below this: the view stopped
+SHOOT_BUDGET_S = 45.0     # shoot answers within about this: a tool client gives up on a call at 60 s
 
 ITEMS = {                 # the name a tester types -> (the `assign` name, the ammo item or None)
     "slingshot": ("SlingShot", "Item_DekuSeed"),
@@ -354,8 +356,41 @@ def _judge(before, after):
     return None, None
 
 
+class _OutOfTime(Exception):
+    pass
+
+
+class _Timed:
+    """A shot's client with a wall-clock limit: a call that would run frames past it raises instead, so shoot can put the
+    item away and answer. (Aiming looks frame by frame, and in a two-game session each frame runs on both games.)"""
+
+    def __init__(self, client, budget_s, clock):
+        self.client, self.clock = client, clock
+        self.end = clock() + budget_s
+
+    def __getattr__(self, name):
+        return getattr(self.client, name)
+
+    def _check(self):
+        if self.clock() >= self.end:
+            raise _OutOfTime()
+
+    def input(self, *args, **kw):
+        self._check()
+        return self.client.input(*args, **kw)
+
+    def move(self, *args, **kw):
+        self._check()
+        return self.client.move(*args, **kw)
+
+    def step(self, *args, **kw):
+        self._check()
+        return self.client.step(*args, **kw)
+
+
 def shoot(client, item, ident=None, name=None, at=None, assist=False, tilt_frames=0, draw_frames=DRAW_FRAMES,
-          hold_frames=HOLD_FRAMES, watch_frames=WATCH_FRAMES, cue=None, cue_frames=CUE_FRAMES, delay_frames=0):
+          hold_frames=HOLD_FRAMES, watch_frames=WATCH_FRAMES, cue=None, cue_frames=CUE_FRAMES, delay_frames=0,
+          budget_s=SHOOT_BUDGET_S, clock=time.monotonic):
     """Take out `item` (slingshot, bow, fire_arrow, ice_arrow, light_arrow, boomerang, hookshot, longshot, bomb, nut: put on ZR with `assign`) and aim it
     the way a player does: turn Link to the target and tap ZL (the camera goes behind him), hold ZR to draw
     (`draw_frames`), then turn the view with a stick until the target sits under the reticle (`aim_view`, read from
@@ -373,9 +408,30 @@ def shoot(client, item, ident=None, name=None, at=None, assist=False, tilt_frame
     on the screen (x, y from the reticle; 1 is the screen's half). `assist` only nudges the last bit: the shot is
     moved sideways onto the target's line when its flight already points within 4 degrees of it.
 
+    It answers within about `budget_s` seconds of wall time, however slow the games are: past it the item is put away
+    (`not fired`), or after the let-go the shot is left unjudged (`fired`).
+
     `cue` (a call that says whether the moment has come) times the let-go: once aimed, ZR stays held and the view is
     kept on the target until `cue()` is true, then `delay_frames` more, then the shot. No cue in `cue_frames`: B puts
     the item away, `not fired`."""
+    progress = {"out": None, "released": False}
+    try:
+        return _shoot(_Timed(client, budget_s, clock), progress, item, ident, name, at, assist, tilt_frames,
+                      draw_frames, hold_frames, watch_frames, cue, cue_frames, delay_frames)
+    except _OutOfTime:
+        out = progress["out"]
+        why = "%g s passed (budget_s) after %d frames" % (budget_s, out["frames"])
+        if progress["released"]:
+            return _out(out, "fired", why + ", after the shot (not judged)", _st(client))
+        client.input(None, ["ZR", "B"], 4)   # put it away: no half-drawn item is left behind
+        client.step(4)
+        out["frames"] += 8
+        return _out(out, "not fired", why + "; raise budget_s, or shoot again (the camera stays near the target)",
+                    _st(client))
+
+
+def _shoot(client, progress, item, ident, name, at, assist, tilt_frames, draw_frames, hold_frames, watch_frames, cue,
+           cue_frames, delay_frames):
     key = str(item or "").strip().lower()
     if key not in ITEMS:
         raise ValueError("item: one of %s" % ", ".join(ITEMS))
@@ -383,7 +439,7 @@ def shoot(client, item, ident=None, name=None, at=None, assist=False, tilt_frame
     if (ident is None) == (at is None):
         raise ValueError("shoot: give the target as `id` (+ `name`) or as `at` [x, y, z], one of them")
     st = _st(client)
-    out = _base(st)
+    out = progress["out"] = _base(st)
     out.update(item=key, assist=bool(assist), target=None, aim=None)
     link = _pos(st)
     if link is None:
@@ -487,6 +543,7 @@ def shoot(client, item, ident=None, name=None, at=None, assist=False, tilt_frame
         st = _st(client)
         return _out(out, "not aimed", why, st)
     client.input(None, [], RELEASE_FRAMES)
+    progress["released"] = True
     out["frames"] += RELEASE_FRAMES
     used = out["frames"]
 

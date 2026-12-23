@@ -431,7 +431,8 @@ MOVE_TOOLS = [
      "its line (a nudge; farther off it is left alone). To fire AT A CHOSEN MOMENT give `on_log` (a text the co-op log "
      "writes then, such as an anim name): the shot is drawn and aimed, held on the target until a new log line has "
      "that text, then `delay_frames` more, then let go (`cue`: seen, waited_frames). `log_player` A or B reads the other "
-     "game's log. No such line in `cue_frames`: not fired. " + ACT_NOTE
+     "game's log. No such line in `cue_frames`: not fired. It answers within `budget_s` seconds (default 45), however "
+     "slow the games: past it the item is put away (`not fired`). " + ACT_NOTE
      + MOVE_NOTE,
      "inputSchema": {"type": "object", "required": ["item"], "properties": dict(
          ACTOR_ARGS, item={"type": "string", "enum": list(kit_move.ITEMS)},
@@ -440,7 +441,8 @@ MOVE_TOOLS = [
          watch_frames={"type": "integer", "minimum": 4, "maximum": 240},
          on_log={"type": "string"}, log_player={"type": "string", "enum": ["A", "B"]},
          delay_frames={"type": "integer", "minimum": 0, "maximum": 600},
-         cue_frames={"type": "integer", "minimum": 2, "maximum": 1800})}},
+         cue_frames={"type": "integer", "minimum": 2, "maximum": 1800},
+         budget_s={"type": "number", "minimum": 10, "maximum": 600})}},
     {"name": "climb", "description": "Climb a ladder or vines: the stick held up (`up` true, the default) or down, a "
      "look every 8 frames, until Link's height reaches `to_y` (metres), or with no `to_y` until it stops moving (the "
      "top or the bottom). `face_x`/`face_z`: turn to the wall first and lean into it to grab on; going down with an A "
@@ -1062,7 +1064,8 @@ class Game:
                                  assist=bool(args.get("assist")), tilt_frames=int(num("tilt_frames", -60, 60, 0)),
                                  watch_frames=int(num("watch_frames", 4, 240, kit_move.WATCH_FRAMES)),
                                  cue=self._log_cue(args), delay_frames=int(num("delay_frames", 0, 600, 0)),
-                                 cue_frames=int(num("cue_frames", 2, 1800, kit_move.CUE_FRAMES)))
+                                 cue_frames=int(num("cue_frames", 2, 1800, kit_move.CUE_FRAMES)),
+                                 budget_s=num("budget_s", 10, 600, kit_move.SHOOT_BUDGET_S))
         elif name == "climb":
             face = None
             if args.get("face_x") is not None or args.get("face_z") is not None:
