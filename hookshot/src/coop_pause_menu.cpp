@@ -23,6 +23,7 @@
 #include "coop_rogue_kits.h"
 #include "coop_rogue_run.h"
 #include "coop_steam_link.h"
+#include "options.hpp"   // (coop::server::kMinHostPasswordChars)
 
 namespace CoopPauseMenu {
 
@@ -131,6 +132,8 @@ std::vector<std::string> PasswordLines(const std::string& password) {
     return out;
 }
 
+// (the new password's texts below say 6: they are the translations' keys, so written out)
+static_assert(coop::server::kMinHostPasswordChars == 6);
 const char* const kJoinPasswordHelp =
     "Your join password: friends type it with your room name or address. A shows it in groups of five, A again "
     "hides it. Share it in DMs only.";
@@ -2779,7 +2782,7 @@ void Menu::EndTyping(bool keep) {
             return;
         }
         if (!typed.empty() && !CoopTitleMenu::PasswordOk(typed)) {
-            note_ = {"Join password: no spaces, at most 128 characters. It was not changed."};
+            note_ = {"Join password: 6 to 128 characters, no spaces. It was not changed."};
             return;
         }
         request_ = Request{Request::Kind::kSetPassword, typed};   // ("": a new random one, as the row says)
@@ -5078,9 +5081,9 @@ void Menu::WhoCanJoinLines(std::vector<Line>& out) const {
                 out.push_back({Action("Change join password", typing_password ? Masked(new_password_) + "_" : Ph("Type")),
                                Act::kNewPassword,
                                typing_password && new_password_.empty()
-                                   ? "Type a new join password, or leave it empty and press Enter: your game makes a new random one."
+                                   ? "Type a new join password (at least 6 characters), or leave it empty and press Enter: your game makes a new random one."
                                    : "A new join password; Enter gives it to your game. Players who "
-                                     "join from now on need it; players already in stay. No spaces, at most 128 characters."});
+                                     "join from now on need it; players already in stay. 6 to 128 characters, no spaces."});
             }
         }
 }
