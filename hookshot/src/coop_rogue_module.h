@@ -26,6 +26,8 @@
 //                         pull-back place move onto a floor point he stood on: "rogue: edge pull-back <player>
 //                         ok|failed" (F7; needs LICHII_COOP_ROGUE_DEV=1 too, whose walk keeps the learned points).
 //   /trial time <h>       our clock to h:00 by the game's own setter (F5); a run file only, solo.
+//   /trial props [clear]  the hand test of a run's torches, chests and pots, in a run too; answered before this file's
+//                         OnChat (coop_hookshot.cpp LocalCommands, coop_rogue_prop_game.h).
 //   With LICHII_COOP_ROGUE_DEV=1 in a Hyrule Field scene the rogue walk adds 'rogue: field live N frame ms F
 //   samples/s S dropped D', 'rogue: far check awake a asleep s gone g' and 'rogue: ring fill asked A made M
 //   waited W' (coop_rogue_spawn.h, F1-F3).
