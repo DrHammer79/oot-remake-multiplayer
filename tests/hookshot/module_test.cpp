@@ -2048,7 +2048,19 @@ TEST_CASE("hookshot: the shooter wraps (patch 0045, row 286's probe) are three r
     REQUIRE(lambda != std::string::npos);
     CHECK(lambda < guest);
     CHECK(branch.find("table.OnCall(read, kind, x[0], x[1], x[2], t_own_call, &s, write,", guest) != std::string::npos);
-    CHECK(branch.find("write", branch.find("&s, write,") + 10) == std::string::npos);  // used once
+    // twinrova-beam-both: and to the Mirror Shields' table (the same class: its Shields::OnCall only hands it on),
+    // when the bosses' did not take the call. Used by these two calls, nowhere else.
+    const std::size_t shield = branch.find("if (!a.skip && !s.valid) {");
+    REQUIRE(shield != std::string::npos);
+    CHECK(shield < skip);
+    const std::size_t handed = branch.find("write", branch.find("&s, write,") + 10);
+    REQUIRE(handed != std::string::npos);
+    CHECK(shield < handed);
+    CHECK(starts(branch, handed - 9, "&shield, write,"));
+    CHECK(branch.find("write", handed + 5) == std::string::npos);
+    const std::string shields = ReadFile(kRepo / "lichii" / "hook" / "coop_shield_shots.h");
+    CHECK(shields.find("return table_.OnCall(read, kind, x0, x1, x2, module_call, seen, write, main_base);") !=
+          std::string::npos);
     // The table uses it only for a copy that has the owner's list (after the owner's and the not-started returns),
     // only in its own prepare (the prepare params' asked record and place: twinrova-286) and its own shoot (the
     // shoot params' key, record and place: the owner's shot record; design-ganon-copy-shots-0144: its other plain

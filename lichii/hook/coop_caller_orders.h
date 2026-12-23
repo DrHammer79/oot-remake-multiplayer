@@ -70,9 +70,10 @@ inline constexpr int kObstacleEnd = 93;   // issue 177: a taken obstacle asked f
 inline constexpr int kGsItem = 94;        // a randomizer's Gold Skulltula item ended after its get event (coop_gs_item.h)
 inline constexpr int kBossLook = 95;      // fix-twinrova-beam: boss copies' bones turned where their owner's are (coop_boss_look.h)
 inline constexpr int kRogueFx = 97;       // design-element-fx-0152 P2 (dev): the element band's effect sets (coop_rogue_fx.h)
+inline constexpr int kShieldShooter = 98;  // twinrova-beam-both: the others' Mirror Shield beams (coop_shield_shots.h)
 
 inline constexpr std::array kAll{kSpawn,     kShotReflect, kFairy,       kMover,     kDrops,   kGrass,        kTime,
-                                 kSwitchStand, kBrainState, kBossTable, kBossOrders, kLiftRide,    kDbnoBody,  kSwitchShare, kBossRooms, kBossShots, kBossShooter, kEventResult, kEyeSwitch,
+                                 kSwitchStand, kBrainState, kBossTable, kBossOrders, kLiftRide,    kDbnoBody,  kSwitchShare, kBossRooms, kBossShots, kBossShooter, kShieldShooter, kEventResult, kEyeSwitch,
                                  kLiveEvents, kTeleportEvent, kScrubs, kCounters, kStory,      kHorseCall, kOcarinaEquip, kPvpShield,
                                  kTestDress, kKeptShield, kLifeGauge, kEmote, kEnemyForms, kFormCopies, kPvpBlade,
                                  kHeldGravity, kLiftHeldStill, kPvpStun, kHookState, kFormScream, kHvProbe, kHvGame, kHvSpirit, kSwordEquip,

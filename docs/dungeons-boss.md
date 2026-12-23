@@ -882,15 +882,40 @@ Tests: boss_look_test, codec_test (component 45).
 | Volvagia's fire breath | yes, the same node (controller `Default`); not checked in a game |
 | Nabooru's Iron Knuckle | no: its node (ExecuteLookIKArbiterActivateByTargetSlot) follows a target slot of its own game and holds no place |
 | Barinade's beam | not this cause: it is steered in each game |
-| The beam a Mirror Shield sends back | **no**, see below |
+| The beam a Mirror Shield sends back | not by this: by its own way, see below |
 | A beam taken in by a player who does not own the sister | not known: her beam aims at the owner's Link; not seen in a game |
 
-**The reflected beam is not shown to the others.** The shield of the player who reflects makes it, in that game only
-(`Twinrova_Bullet_IceBeam_MirrorShieldReflect` and the fire one; nodes SelectorMirrorShieldReflectAndAbsorb,
-ExecuteMirrorShieldReflect main+0x2733da0). It is no shot of the boss's Shooter, `coop_enemy_shots.cpp` knows no such
-name, and `spawn_guard.cpp` refuses to make one: it needs the reflecting Link's shield, which a puppet does not have.
-The shots a copy can send back (`coop_shot_reflect`, [objects.md](objects.md) "Shots sent back") are balls, not beams.
-Its hit on the sister does reach every game (row 178). Showing it needs its own design.
+**The slots were never sent before twinrova-beam-both.** The game makes 9 slot sets in every look-IK component, and the
+reader refused more than 8, so component 45 was left out for every boss and each beam still flew where its own game's
+broom pointed (two games: 0.3 to 0.7 m apart at the start, 2.3 to 3.5 m in flight, ground fields 6 to 9 m apart). It
+reads up to 16 now. Test: boss_look_test "the game's 9 slot sets". Not yet shown by a run.
+
+## Mirror Shield beams: a player's reflect is shown to everybody (twinrova-beam-both)
+
+**Cause (read from main, build e0f3ccfa).** The reflected beam (`Twinrova_Bullet_IceBeam_MirrorShieldReflect` and the
+fire one) is shot by the shield of the player who reflects: its own AI (ExecuteMirrorShieldReflect main+0x2733da0) calls
+prepare, shoot and sleep on the shield's Shooter and gives it a new target each frame (Shooter SetTarget
+main+0x2eb3c70). The copy of that player in another game wears a real shield, but its AI never comes there.
+
+**Fix (module, PLAYER_SAMPLE components 14 and 15, no version change).** The shields go by the way of the bosses' shots
+("Boss shots" below), with a table of their own. The reflecting player's game sends its shield's calls and, while a beam
+is out, its target; every other game makes the calls on the shield their copy wears and gives it the target each frame.
+
+- **Hits.** Before the shown beam is shot its body goes on the game's NoHit sensor layer, and the shot waits (70 ms at
+  least) until that holds. A body not found in 500 ms: the beam is not shown. Only the reflecting player's own beam hits
+  the sister, and that hit reaches her owner once, as before (DAMAGE, row 178).
+- **Late.** A player who comes while a beam is out does not see that one, and sees the next.
+- **Alone** nothing is kept, sent or asked.
+- Code `coop_shield_shots.{h,cpp}`. Log: `coop: shield shots: ...`. Tests: shield_shots_test, codec_test (components 14
+  and 15), sampler_test. Not yet shown by a run.
+
+| Case | Covered |
+|---|---|
+| Kotake's and Koume's beams sent back | yes |
+| The charged blast against Twinrova (ExecuteMirrorShieldMaxAbsorbShoot) | yes, the same Shooter calls; whether it sets a target was not read |
+| A Beamos beam sent back | yes, the same shield node |
+| Nabooru's Iron Knuckle, Barinade | not this cause (table above) |
+| Phantom Ganon's and Ganondorf's balls | shared already, another way ([objects.md](objects.md) "Shots sent back") |
 
 ## Mirror Shield state: the manager reads the shield of the player who reflected (fix-twinrova-0140, 0.14.0)
 

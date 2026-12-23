@@ -91,6 +91,7 @@
 #include "coop_boss_orders.h"
 #include "coop_boss_shield.h"
 #include "coop_boss_shooter_table.h"
+#include "coop_shield_shots.h"
 #include "coop_boss_shots.h"
 #include "coop_boss_watch.h"  // design-boss-target-steer-0142 phase 0: TheAimContacts
 #include "coop_every.h"
@@ -887,9 +888,11 @@ void SetBossShooter() {
         return;
     }
     t.SetOn(on);
+    CoopShieldShots::TheShields().SetOn(on);  // twinrova-beam-both: the players' Mirror Shields, by the same wraps
     // design-ganon-copy-shots-0144: LICHII_COOP_BOSS_SHOT_BODY=0: a copy needs its own AI's params blocks, as before.
     const bool bodies = Env("LICHII_COOP_BOSS_SHOT_BODY") != "0";
     t.SetBodies(bodies);
+    CoopShieldShots::TheShields().SetBodies(bodies);
     if (on && !bodies) {
         LOG_INFO(Core, "coop: bosses: boss shots: no bodies sent or used (LICHII_COOP_BOSS_SHOT_BODY=0)");
     }
@@ -6319,6 +6322,10 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
         // owner's game took; `seen` pairs the same way. A skipped call gets no phase 1: its entries end here.
         thread_local std::vector<std::pair<std::uint32_t, CoopShooterProbe::Call>> calls;
         thread_local std::vector<std::pair<std::uint32_t, CoopBossShooter::Seen>> seen;
+        // twinrova-beam-both: the same for the players' Mirror Shields. A shooter is in one table at most, so at most
+        // one of the two answers in the game's place.
+        thread_local std::vector<std::pair<std::uint32_t, CoopBossShooter::Seen>> shield_seen;
+        CoopShieldShots::Shields& shields = CoopShieldShots::TheShields();
         CoopShooterProbe::Probe& probe = CoopShooterProbe::TheProbe();
         CoopBossShooter::Table& table = CoopBossShooter::TheTable();
         const CoopShooterProbe::Reader read = [](std::uint64_t a, void* out, std::size_t n) {
@@ -6342,11 +6349,16 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
                                                    : id == HOS_COOP_WRAP_SHOOTER_SHOOT ? CoopBossShooter::Kind::shoot
                                                                                        : CoopBossShooter::Kind::sleep;
                 CoopBossShooter::Seen s{};
+                CoopBossShooter::Seen shield{};
                 const CoopBossShooter::Writer write = [](std::uint64_t at, const void* in, std::size_t n) {
                     return CoopRuntime::Write(at, in, n);
                 };
-                const CoopBossShooter::Answer a = table.OnCall(read, kind, x[0], x[1], x[2], t_own_call, &s, write,
-                                                              CoopRuntime::MainBase());
+                CoopBossShooter::Answer a = table.OnCall(read, kind, x[0], x[1], x[2], t_own_call, &s, write,
+                                                         CoopRuntime::MainBase());
+                if (!a.skip && !s.valid) {
+                    a = shields.OnCall(read, kind, x[0], x[1], x[2], t_own_call, &shield, write,
+                                       CoopRuntime::MainBase());
+                }
                 if (a.skip) {
                     if (probe.On() && !calls.empty() && calls.back().first == id) {
                         const CoopShooterProbe::Call call = std::move(calls.back().second);
@@ -6357,6 +6369,10 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
                     return 1;
                 }
                 seen.emplace_back(id, s);
+                if (shield_seen.size() >= 8) {
+                    shield_seen.clear();
+                }
+                shield_seen.emplace_back(id, shield);
             }
             return 0;
         }
@@ -6369,6 +6385,11 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
             const CoopBossShooter::Seen s = seen.back().second;
             seen.pop_back();
             table.OnDone(s, x[0], SteadyMs());
+        }
+        if (!shield_seen.empty() && shield_seen.back().first == id) {
+            const CoopBossShooter::Seen s = shield_seen.back().second;
+            shield_seen.pop_back();
+            shields.OnDone(s, x[0], SteadyMs());
         }
         return 0;
     }
