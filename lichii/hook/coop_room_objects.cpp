@@ -8,7 +8,8 @@ namespace CoopRoomObjects {
 namespace {
 // tools/puppet_pack/room_objects.py on the romfs of build e0f3ccfaf50065ae (1.1.1), 2026-11-16.
 // 133 placements, 24 driven (the hookshot float floor added 2026-12-14: "FloatFloor_HookShot" in PARTS,
-// design-looping-movers-phase-0143 phase 2).
+// design-looping-movers-phase-0143 phase 2); 155 placements, 27 driven since design-sync-holes-sweep-0152 phase 4 (the
+// paused hazards) and design-census-families-rest-0152 phase 13 (the falling ceilings, the sliding climb walls).
 // clang-format off
 constexpr Placement kPlacements[] = {
     {"BottomOfTheWell", "GroundControlActor_ResidentMoveTo", {-36.7f, 124.0f, -35.5f}, ""},
@@ -64,6 +65,7 @@ constexpr Placement kPlacements[] = {
     {"ForestTemple", "Obj_ForestTemple_Elevator_A_01", {-77.2f, 125.5f, -1.0f}, "IsInPlayer+IsTargetFloor+RideOnPlayer"},
     {"ForestTemple", "Obj_ForestTemple_Elevator_A_01", {0.0f, 94.5f, -3.5f}, "RideOnPlayer"},
     {"ForestTemple", "Obj_ForestTemple_Elevator_A_01", {0.0f, 100.0f, -3.5f}, "IsInPlayer+IsTargetFloor+PlayerSensor+RideOnPlayer"},
+    {"ForestTemple", "Obj_ForestTemple_FallingCeiling_A_01", {56.0f, 109.4f, -32.4f}, "BootUp+IsForceFall"},
     {"GerudoFortress", "Land_GerudoValley_lift_A_01", {43.6f, 122.1f, -70.9f}, ""},
     {"GerudoTrainingGround", "GroundControlActor_ResidentMoveTo", {-2.0f, 103.8f, -105.0f}, ""},
     {"GerudoTrainingGround", "GroundControlActor_Rotate", {-2.2f, 107.9f, -82.1f}, "RotateAxisX"},
@@ -124,6 +126,8 @@ constexpr Placement kPlacements[] = {
     {"ShadowTemple", "Obj_MoveSpike_A_01", {112.1f, 52.0f, -21.9f}, ""},
     {"ShadowTemple", "Obj_MoveSpike_A_02", {49.8f, 56.4f, 80.0f}, ""},
     {"ShadowTemple", "Obj_MoveSpike_A_02", {53.4f, 56.4f, 80.0f}, ""},
+    {"ShadowTemple", "Obj_ShadowTemple_FallingCeiling_A_01", {15.6f, 61.8f, 92.2f}, ""},
+    {"ShadowTemple", "Obj_ShadowTemple_FallingCeiling_A_01", {20.7f, 61.8f, 92.2f}, ""},
     {"ShadowTemple", "Obj_ShadowTemple_Guillotine_A_01", {94.4f, 61.4f, 84.7f}, ""},
     {"ShadowTemple", "Obj_ShadowTemple_Guillotine_A_01", {94.4f, 65.4f, 63.2f}, ""},
     {"ShadowTemple", "Obj_ShadowTemple_Guillotine_A_01", {94.4f, 65.4f, 72.7f}, ""},
@@ -147,6 +151,8 @@ constexpr Placement kPlacements[] = {
     {"SpiritTemple", "Obj_MoveSpike_A_01", {-31.3f, 103.3f, -23.5f}, ""},
     {"SpiritTemple", "Obj_MoveSpike_A_02", {-33.6f, 104.8f, -34.3f}, ""},
     {"SpiritTemple", "Obj_MoveSpike_A_02", {33.6f, 104.8f, -34.8f}, ""},
+    {"SpiritTemple", "Obj_SpiritTemple_MoveClimbWall_B_01", {13.7f, 136.0f, -17.5f}, ""},
+    {"SpiritTemple", "Obj_SpiritTemple_MoveClimbWall_B_02", {19.8f, 145.0f, -35.0f}, ""},
     {"WaterTemple", "GroundControlActor_ResidentMoveTo", {-80.0f, 119.5f, 7.5f}, ""},
     {"WaterTemple", "GroundControlActor_ResidentMoveTo", {-50.5f, 119.5f, 7.5f}, ""},
     {"WaterTemple", "GroundControlActor_ResidentMoveTo", {-39.2f, 114.6f, 8.6f}, ""},
@@ -240,14 +246,16 @@ constexpr SwitchPlug kSwitchPlugs[] = {
     {"ForestTemple", "Obj_StepSwitch_A_01", {56.5f, 124.6f, 2.1f}, "OnState", "", ""},  // Obj_SwitchCandleStick_A_01
     {"GerudoTrainingGround", "Obj_EyeSwitch_A_03", {46.9f, 101.9f, -92.4f}, "OnState", "", ""},  // Obj_Gerudo_SwitchShutter_A_04+Obj_SwitchShutter_A_02
     {"GerudoTrainingGround", "Obj_StepSwitch_A_04", {52.2f, 97.5f, -86.0f}, "OnState", "GerudoTrainingGround_Dungeon_Room05_StepSwitch", "GerudoTrainingGround_05_DisappearFire"},  // Obj_TBox_A_01; asks GerudoTrainingGround_05_DisappearFire
+    // Room 7's first switch holds the gate's lock through Insidejabujabu_Room7_01_Cleared, which only mirrors this plug
+    // and is each game's own (coop_dungeon.cpp). The graph lowers that flag on OffState, so the hold keeps OffState 0
+    // (clears; room_objects.py mirror_pairs) and the let-go gives it back its rise.
+    {"InsideJabuJabuBelly", "Obj_InsideJabu_Jabu_StepSwitch_A_03", {7.7f, 92.3f, -141.3f}, "OnState", "Insidejabujabu_Gimmick_Room7Event", "InsideJabuJabuBellyRoom07StepSwitch", "OffState"},  // Obj_InsideJabu_Jabu_SwitchShutter_A_01+Obj_InsideJabu_Jabu_SwitchShutter_A_02; asks InsideJabuJabuBellyRoom07StepSwitch
     {"InsideJabuJabuBelly", "Obj_InsideJabu_Jabu_StepSwitch_A_03", {8.5f, 102.5f, -51.4f}, "OnState", "InsideJabuJabuBelly_Gimmick_Onswitch_first", "InsideJabuJabuBellyRoom01StepSwitch"},  // Obj_InsideJabu_Jabu_SwitchShutter_A_01+Obj_InsideJabu_Jabu_SwitchShutter_A_02; asks InsideJabuJabuBellyRoom01StepSwitch
     {"InsideTheDekuTree", "Obj_StepSwitch_A_02", {-17.5f, 119.6f, -4.9f}, "OnState", "load:InsideTheDekuTree_RoomD_StepSwitch_On_01", "InsideTheDekuTree_Gimmick_RoomD_PlatformUp"},  // Obj_InsideTheDekuTree_ElevatorLift_A_01+Obj_InsideTheDekuTree_ElevatorLift_A_02+Obj_InsideTheDekuTree_ElevatorLift_A_03; asks InsideTheDekuTree_Gimmick_RoomD_PlatformUp
     {"SpiritTemple", "Obj_SolarSwitch_A_02", {45.8f, 121.5f, -47.5f}, "isLightMax", "SpiritTemple_Room19_LightSwitch_On_01", "SpiritTemple_Level_Room_19_SwitchOn_01"},  // Obj_SpiritTemple_CapstanMirror_A_01; asks SpiritTemple_Level_Room_19_SwitchOn_01
     {"WaterTemple", "Obj_EyeSwitch_A_05", {-33.2f, 115.8f, -40.2f}, "OnState", "", ""},  // Obj_WaterTemple_SwitchShutter_A_02
     {"WaterTemple", "Obj_EyeSwitch_A_05", {-4.5f, 116.6f, -26.3f}, "OnState", "", ""},  // Obj_WaterTemple_SwitchShutter_A_02
     {"WaterTemple", "Obj_SwitchHit_A_02", {-38.6f, 94.0f, -15.8f}, "OnState", "", ""},  // Obj_WaterTemple_SwitchShutter_A_07
-    {"WaterTemple", "Obj_SwitchHit_A_06", {-28.5f, 111.5f, 3.5f}, "OnState", "", ""},  // Obj_WaterTemple_Fountain_A_01
-    {"WaterTemple", "Obj_SwitchHit_A_06", {52.1f, 110.0f, -23.2f}, "OffState", "", ""},  // Obj_WaterTemple_Fountain_A_01
     // sync-holes p1: the fire plugs (FIRE_PLUGS). A line that raises an event asker has the guard "own": held only
     // while our own player's torch of the same event burns (CoopRoomObjects::kOwnGuard).
     {"DodongoCavern", "Obj_CandleStick_TimeExtinguish_A_01", {36.2f, 100.0f, -59.7f}, "Burning", "own", "DodongoCavern_Gimmick_CandleStickShutter"},  // Obj_CandleStick_TimeExtinguish_A_01+OperateAND+OperateOR; asks DodongoCavern_Gimmick_CandleStickShutter
@@ -290,8 +298,8 @@ constexpr SwitchPlug kSwitchPlugs[] = {
     {"ShadowTemple", "Obj_CandleStick_GlassTruth_A_02", {18.1f, 89.6f, 47.9f}, "Burning", "own", "Dm_ShadowTemple_0000"},  // OperateAND+OperateANDFixInputTrue+OperateORFixInputTrue; asks Dm_ShadowTemple_0000
     {"ShadowTemple", "Obj_CandleStick_GlassTruth_A_02", {18.6f, 89.6f, 44.6f}, "Burning", "own", "Dm_ShadowTemple_0000"},  // OperateAND+OperateANDFixInputTrue+OperateORFixInputTrue; asks Dm_ShadowTemple_0000
     {"ShadowTemple", "Obj_CandleStick_GlassTruth_A_02", {18.7f, 89.6f, 46.3f}, "Burning", "own", "Dm_ShadowTemple_0000"},  // OperateAND+OperateANDFixInputTrue+OperateORFixInputTrue; asks Dm_ShadowTemple_0000
-    {"ShadowTemple", "Obj_ShadowTemple_SpikeBoard_A_01", {-186.7f, 41.3f, -66.8f}, "isBurning", "", ""},  // OperateAND+OperateANDFixInputTrue+OperateOR+TriggerGameDataSetBoolTrue[ShadowTemple_Level_Room_B3FB4F_EnemyClear]
-    {"ShadowTemple", "Obj_ShadowTemple_SpikeBoard_A_01", {-176.7f, 41.3f, -66.8f}, "isBurning", "", ""},  // OperateAND+OperateANDFixInputTrue+OperateOR+TriggerGameDataSetBoolTrue[ShadowTemple_Level_Room_B3FB4F_EnemyClear]
+    {"ShadowTemple", "Obj_ShadowTemple_SpikeBoard_A_01", {-186.7f, 41.3f, -66.8f}, "isBurning", "", ""},  // Obj_ShadowTemple_SpikeBoard_A_01+OperateAND+OperateANDFixInputTrue+OperateANDPulse+OperateOR+TriggerGameDataSetBoolTrue[ShadowTemple_Level_Room_B3FB4F_EnemyClear]+TriggerNaviRequestBallonMessage
+    {"ShadowTemple", "Obj_ShadowTemple_SpikeBoard_A_01", {-176.7f, 41.3f, -66.8f}, "isBurning", "", ""},  // Obj_ShadowTemple_SpikeBoard_A_01+OperateAND+OperateANDFixInputTrue+OperateANDPulse+OperateOR+TriggerGameDataSetBoolTrue[ShadowTemple_Level_Room_19_SpikeBoardBreak_Right]+TriggerGameDataSetBoolTrue[ShadowTemple_Level_Room_B3FB4F_EnemyClear]
     {"SpiritTemple", "Obj_CandleStick_A_02", {-17.4f, 104.7f, -47.3f}, "Burning", "own", "SpritTemple_Room05_AppearTreasure"},  // Gimmick_TreasureBoxAppear_Fall_c6e5.logic.module+OperateANDFixInputTrue; asks SpritTemple_Room05_AppearTreasure
     {"SpiritTemple", "Obj_CandleStick_A_02", {-13.2f, 104.7f, -47.3f}, "Burning", "own", "SpritTemple_Room05_AppearTreasure"},  // Gimmick_TreasureBoxAppear_Fall_c6e5.logic.module+OperateANDFixInputTrue; asks SpritTemple_Room05_AppearTreasure
     {"SpiritTemple", "Obj_CandleStick_A_02", {4.0f, 114.2f, -57.8f}, "Burning", "own", "SpritTemple_Room08_AppearTreasureBox"},  // Gimmick_TreasureBoxAppear_Magic_03_40d1.logic.module+OperateANDFixInputTrue; asks SpritTemple_Room08_AppearTreasureBox
@@ -307,6 +315,12 @@ constexpr SwitchPlug kSwitchPlugs[] = {
     {"ZoraDomain", "Obj_CandleStick_TimeExtinguish_A_01", {26.7f, 100.3f, -3.2f}, "Burning", "own", "TreasureBoxAppear_Magic_Big_Distance"},  // Obj_CandleStick_TimeExtinguish_A_01+OperateAND+OperateOR+TriggerGameDataSetBoolTrue[Unlocked_ZoraDomain_01]+ZoraDomain_CandleStick_Prefab_549b.logic.module; asks TreasureBoxAppear_Magic_Big_Distance
     // sync-holes p2: the light plugs that raise no event asker (LIGHT_PLUGS, light_lines).
     {"SpiritTemple", "Obj_SpiritTemple_Mirror_A_01", {-0.0f, 159.3f, -54.7f}, "LightHit", "", ""},  // Obj_SpiritTemple_RayShaft_A_06+OperateAND+TriggerGameDataSetBoolFalse[SpiritTemple_Room31_LightHit]+TriggerGameDataSetBoolTrue[SpiritTemple_Room31_LightHit]+TriggerGameDataSetBoolTrue[SpiritTemple_Room31_LightHit_After]
+    // census-families-rest p10: the statue's eyes (EYE_PLUGS), guard "own" as a torch: held only while an eye our
+    // own player hit is on.
+    {"GerudoTrainingGround", "Obj_Gerudo_StoneStatue_B_01", {-2.3f, 92.0f, -82.4f}, "IsOn_Xm", "own", "GerudoTrainingGround_Room04_StoneGimmick"},  // OperateAND; asks GerudoTrainingGround_Room04_StoneGimmick
+    {"GerudoTrainingGround", "Obj_Gerudo_StoneStatue_B_01", {-2.3f, 92.0f, -82.4f}, "IsOn_Xp", "own", "GerudoTrainingGround_Room04_StoneGimmick"},  // OperateAND; asks GerudoTrainingGround_Room04_StoneGimmick
+    {"GerudoTrainingGround", "Obj_Gerudo_StoneStatue_B_01", {-2.3f, 92.0f, -82.4f}, "IsOn_Zm", "own", "GerudoTrainingGround_Room04_StoneGimmick"},  // OperateAND; asks GerudoTrainingGround_Room04_StoneGimmick
+    {"GerudoTrainingGround", "Obj_Gerudo_StoneStatue_B_01", {-2.3f, 92.0f, -82.4f}, "IsOn_Zp", "own", "GerudoTrainingGround_Room04_StoneGimmick"},  // OperateAND; asks GerudoTrainingGround_Room04_StoneGimmick
 };
 // g3-objects (room_objects.py --eye-switches coop_eye_switch.cpp --dungeon coop_dungeon.cpp): read by room objects,
 // but the plug also raises an event asker that no flag stops (no flag deletes it or gates its trigger), so a
@@ -318,6 +332,11 @@ constexpr SwitchPlug kSwitchPlugs[] = {
 //   SpiritTemple Obj_SolarSwitch_A_02 {35.4, 121.5, -37.2} isLightMax: Obj_SpiritTemple_CapstanMirror_A_01; asks SpiritTemple_Room19_SunSwitchShutterOpen; isCleared <- SpiritTemple_Room19_LightSwitch_On_03
 //   SpiritTemple Obj_SwitchHit_A_02 {33.6, 111.8, -30.7} OnState: Obj_SpiritTemple_SwitchShutter_A_01+Obj_SwitchShutter_A_06; asks SpritTemple_Room14_OpenShutter; BootUp <- SpiritTemple_Room14_Unlocked_01, ForceControl <- SpiritTemple_Room14_Unlocked_01
 //   SpiritTemple Obj_SwitchHit_A_05 {0.0, 153.1, -46.0} OnState: Obj_SpiritTemple_SwitchShutter_A_01+Obj_SwitchShutter_A_06; asks SpritTemple_Room31_OpenShutter; BootUp <- SpiritTemple_Room31_Unlocked, ForceControl <- SpiritTemple_Room31_Unlocked
+// read by room objects, no line on purpose (OPEN_PLUGS)
+//   InsideTheDekuTree Obj_StepSwitch_A_05 {-10.2, 79.4, -9.0} OnState: its first press goes by FirstOn (CoopEyeSwitch); from then on its BootUp reads the shared flag 0x0f8f3fa3 (coop_dungeon.cpp AutogenFlags), which keeps OnState on in every game
+//   WaterTemple Obj_SwitchHit_A_06 {-28.5, 111.5, 3.5} OffState: a toggle: BootUp <- WaterTemple_Room10_01, shared both ways
+//   WaterTemple Obj_SwitchHit_A_06 {-28.5, 111.5, 3.5} OnState: a toggle: BootUp <- WaterTemple_Room10_01, shared both ways
+//   WaterTemple Obj_SwitchHit_A_06 {52.1, 110.0, -23.2} OffState: a toggle: BootUp <- WaterTemple_Room04_01, shared both ways
 // light plugs with no line here or in coop_eye_switch.cpp: each raises an event asker, not held
 //   SpiritTemple Obj_SolarSwitch_A_02 {-8.5, 155.3, -55.0} isLightMax: -; asks SageOfSpirit_LiftGoesDown; result and asker's end <- SpiritTemple_Room31_Lift_On
 //   SpiritTemple Obj_SpiritTemple_GoddessStatueFace_A_01 {0.0, 139.5, -65.1} isLightMax: Dm_Obj_SpiritTemple_GoddessStatueFace_A_01+HoldGeneralDelayBool+Obj_CameraShakeManager+OperateAND+OperateANDFixInputTrue+OperateOR+OperateORPulse; asks SageOfSpirit_FaceIsBroken+SpiritTemple_FaceIsBroken_Effect; result and asker's end <- SpiritTemple_Room08_Unlocked_04
@@ -371,6 +390,8 @@ bool OwnGuarded(const SwitchPlug& line) {
 bool FireLine(const SwitchPlug& line) { return line.plug == "Burning" || line.plug == "isBurning"; }
 
 bool LightLine(const SwitchPlug& line) { return line.plug == "isLightMax" || line.plug == "LightHit"; }
+
+bool EyeLine(const SwitchPlug& line) { return line.plug.starts_with("IsOn_"); }
 
 bool SharedSwitchName(std::string_view name) {
     for (const SwitchPlug& s : kSwitchPlugs) {

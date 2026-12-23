@@ -24,7 +24,7 @@ constexpr bool kWorld =
     std::is_same_v<T, FlagSet> || std::is_same_v<T, FlagState> || std::is_same_v<T, FlagSnapshot> ||
     std::is_same_v<T, FlagReset> || std::is_same_v<T, FlagOrigin> || std::is_same_v<T, SaveAsk> ||
     std::is_same_v<T, SavePart> || std::is_same_v<T, FlagDigest> || std::is_same_v<T, FlagDigestAsk> ||
-    std::is_same_v<T, FlagLoad> ||
+    std::is_same_v<T, FlagLoad> || std::is_same_v<T, FlagDelta> || std::is_same_v<T, FlagDeltaAck> ||
     // Enemies, bosses and what players make: owners, copies, hits, hand-overs.
     std::is_same_v<T, ObjectPresent> || std::is_same_v<T, ObjectOwner> || std::is_same_v<T, HandoverAsk> ||
     std::is_same_v<T, HandoverState> || std::is_same_v<T, ObjectSpawn> || std::is_same_v<T, ObjectSample> ||
@@ -51,6 +51,26 @@ bool race_private(const Message& message) {
     return inner && race_private(*inner);
   }
   return std::visit([](const auto& m) { return kWorld<std::decay_t<decltype(m)>>; }, message);
+}
+
+namespace {
+template <typename T>
+constexpr bool kOwnFileTakes =
+    std::is_same_v<T, FlagSet> || std::is_same_v<T, FlagState> || std::is_same_v<T, FlagSnapshot> ||
+    std::is_same_v<T, FlagReset> || std::is_same_v<T, FlagOrigin> || std::is_same_v<T, FlagDigest> ||
+    std::is_same_v<T, FlagDigestAsk> || std::is_same_v<T, FlagLoad> || std::is_same_v<T, FlagDelta> ||
+    std::is_same_v<T, FlagDeltaAck> || std::is_same_v<T, SaveAsk> || std::is_same_v<T, SavePart> ||
+    std::is_same_v<T, BossRoom> || std::is_same_v<T, BossScene> || std::is_same_v<T, BossHeart> ||
+    std::is_same_v<T, BossAlive> || std::is_same_v<T, TimeOfDay> || std::is_same_v<T, JoinPartner>;
+}  // namespace
+
+bool own_file_private(const Message& message) {
+  if (std::holds_alternative<LocalSample>(message) || std::holds_alternative<LocalMessage>(message)) {
+    const auto inner = local_inner(message);
+    return inner && own_file_private(*inner);
+  }
+  return race_private(message) &&
+         !std::visit([](const auto& m) { return kOwnFileTakes<std::decay_t<decltype(m)>>; }, message);
 }
 
 }  // namespace coop::protocol

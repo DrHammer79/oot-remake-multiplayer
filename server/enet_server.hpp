@@ -66,7 +66,7 @@ class EnetServer {
   void service(std::uint32_t timeout_ms);
 
   const Session& session() const { return session_; }
-  Session& session() { return session_; }  // (Navi: New Game+, HostService::set_ngplus)
+  Session& session() { return session_; }  // (HostService::set_steam_member and the like)
   // The console's moderation (Session::admin), with the server's clock; its kicks go out at once.
   std::string admin(std::string_view line);
 
@@ -150,7 +150,10 @@ class EnetServer {
   // event follows) and tells the session; `why` goes into its drop line.
   void send_small(ENetPeer* peer, const std::string& why);
   // Ends `peer`'s connection at once with `code` and tells the session (`why` in its drop line).
-  void drop_now(ENetPeer* peer, enet_uint32 code, const std::string& why);
+  // `tell` false (fix-progress-loss-count-drops-0152): without a word to it, for a link its own game has left for a new
+  // one: the notice would go to the socket the new connection uses and can end that one (ENet tells the two apart by a
+  // 2-bit session number only).
+  void drop_now(ENetPeer* peer, enet_uint32 code, const std::string& why, bool tell = true);
   // Opens (on an encrypted connection) and gives a player's packet to the session.
   void receive_now(ConnectionId id, std::uint8_t channel, std::span<const std::uint8_t> bytes);
   // Hands `bytes` (sealed already when the connection is) to ENet.
@@ -208,6 +211,7 @@ class EnetServer {
     std::vector<std::uint8_t> bytes;  // receive: plain; send: as for the wire
     std::string link;                 // leave: the drop line's link
     std::uint16_t type = 0;           // send: its message type (refused_send)
+    bool drop = false;                // leave: a drop, not a leave (net::is_drop_code)
   };
   static std::uint64_t in_lane(ConnectionId id) { return std::uint64_t{id} * 2; }
   static std::uint64_t out_lane(ConnectionId id) { return std::uint64_t{id} * 2 + 1; }

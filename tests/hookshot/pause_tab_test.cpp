@@ -13,6 +13,7 @@
 
 #include "coop_list_pages.h"
 #include "coop_pause_tab.h"
+#include "coop/net/link_end.hpp"
 #include "hos_coop_host.h"
 
 namespace {
@@ -273,6 +274,8 @@ TEST_CASE("pause tab (0.11.9): the five entries' words, in at most a row's width
     turned.s.in_one = true;
     turned.turned_away = "full";
     CHECK(RowTexts(turned)[kRowJoin] == "Turned away");
+    turned.link_loop = true;   // (nobody turned it away: the link kept dropping)
+    CHECK(RowTexts(turned)[kRowJoin] == "Connection lost");
 
     for (const SessionView& v : {idle, host, guest, joining, w, starting, fv, turned}) {
         for (const std::string& r : RowTexts(v)) CHECK(r.size() <= kRowChars);
@@ -373,6 +376,40 @@ TEST_CASE("pause tab: a screen update nested on the same thread is told so, othe
     }
     const ScreenGuard after;
     CHECK_FALSE(after.Nested());
+}
+
+TEST_CASE("pause tab: co-op ended in the friend's save: the note keeps its header and the save's line shows whole") {
+    const std::string loop = std::string(coop::net::kLinkLoopSays) +
+                             " (closed by the host's server). Co-op stopped: choose Join again to retry.";
+    const struct {
+        std::string note, header;
+    } ends[] = {{kHostEndedSays, kHostEndedHeader},
+                {kGaveUpSays, kLinkLostHeader},
+                {loop, kLinkLostHeader},
+                {"Turned away: the host took you out of the game Check the room and the join password, then Join again.",
+                 "Could not start"}};
+    for (const auto& e : ends) {
+        CAPTURE(e.note);
+        SessionView v;
+        v.version = "Squadala! v0.11.6";
+        const auto text = [&v] {
+            std::string all;
+            const auto lines = DetailLines(v);
+            for (std::size_t i = 1; i < lines.size(); ++i) {
+                if (lines[i].name.empty() || !lines[i].value.empty()) continue;   // (the Release row has a value)
+                if (!all.empty()) all += ' ';
+                all += lines[i].name;
+                while (!all.empty() && all.back() == ' ') all.pop_back();
+            }
+            return all;
+        };
+        v.says = e.note;
+        CHECK(DetailLines(v)[0].name == e.header);
+        CHECK(text() == e.note);
+        v.says = e.note + " " + kStillInCoopSave;   // (SayOnPage: the note's lines, a space between)
+        CHECK(DetailLines(v)[0].name == e.header);
+        CHECK(text() == v.says);   // (all of it: nothing cut with "...")
+    }
 }
 
 TEST_CASE("pause tab: the details list on the right: the session, why co-op failed, the release") {
@@ -2041,6 +2078,19 @@ TEST_CASE("pause tab (run 4620f3e7): CoopMenu_00 made at his freed Customize scr
     for (std::uint64_t t = 1048; t <= 1048 + 2 * kScreenLookMs; t += 16) {
         CHECK(frame(true, t) == 2);  // ours from its pane on; never his for the whole opening
     }
+}
+
+TEST_CASE("pause tab: System's button of ours is the last of its names, a seed's own button the one before") {
+    using CoopPauseTab::OurSystemButton;
+    CHECK(OurSystemButton(true, {true, false, false}) == 5);
+    CHECK(OurSystemButton(true, {true, true, false}) == 6);    // (the seed's Save Warp is Pa_Button_05)
+    CHECK(OurSystemButton(true, {false, true, true}) == 7);
+    CHECK(OurSystemButton(true, {false, false, false}) == -1);
+    CHECK(OurSystemButton(false, {true, false, false}) == -1);   // (co-op's part not made: the seed's, never ours)
+    // The game's step for the four rows we always had; five rows end where the lowest one may be.
+    CHECK(CoopPauseTab::SystemRowStep(-140.0f, 188.0f, 4) == 188.0f);
+    CHECK(CoopPauseTab::SystemRowStep(-140.0f, 188.0f, 5) == 160.0f);
+    CHECK(CoopPauseTab::SystemRowStep(-140.0f, 188.0f, 1) == 188.0f);
 }
 
 TEST_CASE("pause tab: an A on Title Screen just after the cursor left Longshot Settings is the game's (player report 261)") {

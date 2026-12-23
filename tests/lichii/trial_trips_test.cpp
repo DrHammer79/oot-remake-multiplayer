@@ -908,6 +908,62 @@ TEST_CASE("trial trips: solo after an earlier session, and solo after a session 
     CHECK(g.loaded_mark == 140);
 }
 
+// fix-left-guest-save-words-0153: what the menu asks when co-op ends, for the "still in your friend's save" line.
+TEST_CASE("save folder: a guest left with a file loaded plays the co-op save until the title, never its own saves") {
+    World w("coop_left_guest_save");
+    Here here(w);
+    Game& g = w.game;
+    w.StartServer();
+    SUBCASE("a guest from the title") {
+        Peer& host = w.AddPeer("host");
+        host.save_mark = 300;
+        g.GoTitle();
+        w.Join();
+        REQUIRE(w.Until([&] { return save::is_coop_dir(g.mounted); }));
+        CHECK_FALSE(CoopSave::PlaysCoopSave());   // (on the title: no file played)
+        CoopSave::NoteTitle(false);   // (its Options page: the menu hidden, the title's own scene has a Link)
+        CoopSave::NoteInGame(true);
+        CHECK_FALSE(CoopSave::PlaysCoopSave());
+        CoopSave::NoteTitle(true);
+        g.Load();
+        w.Frames(10);
+        CHECK(CoopSave::PlaysCoopSave());   // (as Leave asks it: the session is not gone yet)
+        SUBCASE("left, then the title") {
+            w.us.reset();
+            w.Frames(10);
+            CHECK(CoopSave::PlaysCoopSave());
+            g.GoTitle();
+            CHECK_FALSE(CoopSave::PlaysCoopSave());
+            w.Frames(10);
+            CHECK(g.mounted == g.own);
+        }
+        SUBCASE("in a run of the Trial of Courage: that has its own way home") {
+            host.SendRun(RS::gather, 7);
+            REQUIRE(w.Until([&] { return World::InArena(); }));
+            CHECK_FALSE(CoopSave::PlaysCoopSave());
+        }
+    }
+    SUBCASE("a guest that joined with its own file loaded") {
+        Peer& host = w.AddPeer("host");
+        host.save_mark = 300;
+        w.Join();
+        w.Frames(10);
+        CHECK_FALSE(CoopSave::PlaysCoopSave());
+        w.us.reset();
+        w.Frames(10);
+        CHECK_FALSE(CoopSave::PlaysCoopSave());
+    }
+    SUBCASE("the host") {
+        w.Join();
+        REQUIRE(w.WeHost());
+        w.Frames(10);
+        CHECK_FALSE(CoopSave::PlaysCoopSave());
+        w.us.reset();
+        w.Frames(10);
+        CHECK_FALSE(CoopSave::PlaysCoopSave());
+    }
+}
+
 TEST_CASE("trial trips: the run file cannot be mounted: the story is loaded again, nothing of it lost") {
     World w("coop_trial_trips_mount");
     Here here(w);
@@ -1638,6 +1694,134 @@ void GuestAtResult(World& w, Peer& host) {
     CHECK(CoopRogue::ReviveAll());
 }
 }  // namespace
+
+namespace {
+// A guest in the arena in wave 3 of the host's run 7, a third game in the session that the server names host next (it
+// was there before us) and that has no run: when the host goes, nobody carries the run on.
+Peer& GuestInWaves(World& w) {
+    Peer& host = w.AddPeer("host");
+    host.save_mark = 300;
+    Peer& next = w.AddPeer("next");
+    next.save_mark = 300;
+    w.game.GoTitle();
+    w.Join();
+    REQUIRE(w.Until([&] { return save::is_coop_dir(w.game.mounted); }));
+    w.game.Load();
+    w.Frames(5);
+    host.SendRun(RS::gather, 7);
+    REQUIRE(w.Until([&] { return World::InArena(); }));
+    host.SendRun(RS::waves, 7, 3);
+    REQUIRE(w.Until([&] { return World::Run() == RS::waves; }));
+    w.Frames(20);
+    return next;
+}
+void HostGoes(World& w) {
+    w.peers.front()->client.reset();
+    w.peers.erase(w.peers.begin());
+}
+}  // namespace
+
+TEST_CASE("design-trial-midrun-players-0152 P3: the host is gone and nobody hosts the run: its result, then home") {
+    World w("coop_trial_trips_orphan");
+    Here here(w);
+    Game& g = w.game;
+    w.StartServer();
+    Peer& next = GuestInWaves(w);
+    HostGoes(w);
+    REQUIRE(w.Until([&] { return World::Run() != RS::waves; }, 20000));
+    CHECK(World::Run() == RS::result);   // (not straight home)
+    CHECK(World::Now() == Step::idle);
+    CHECK_FALSE(g.title);
+    CHECK(g.Said("the host left the game. Back to your story file in 20 seconds."));
+    CHECK(g.Said("Trial of Courage: Wave 3"));
+    CHECK_FALSE(g.Said("the host chooses Again or Back"));
+    CHECK(CoopRogue::TripSafe());
+    CHECK(CoopRogue::ReviveAll());
+    auto t = CoopRogueModule::MenuState();
+    CHECK(t.orphan == "The host left the game.");
+    CHECK(t.state == static_cast<int>(RS::result));
+    CHECK_FALSE(t.own);
+    w.Frames(30);
+    CHECK(SentMe().phase == CoopRogue::Phase::result_seen);
+
+    SUBCASE("20 s later home by itself") {
+        w.Frames(340);   // 17 s, 18.5 in all
+        CHECK(World::Run() == RS::result);
+        REQUIRE(w.Until([&] { return World::Run() == RS::leaving; }, 60));
+        REQUIRE(w.Until([&] { return w.Home(); }));
+        CHECK(save::is_coop_dir(g.mounted));
+        CHECK(CoopRogueModule::MenuState().orphan.empty());
+        CHECK(Banners(g, "Trial of Courage: Wave 3") == 1);   // (one result)
+    }
+    SUBCASE("Back: home at once") {
+        CoopRogueModule::MenuLeave();
+        REQUIRE(w.Until([&] { return w.Home(); }, 200));
+        CHECK(save::is_coop_dir(g.mounted));
+    }
+    SUBCASE("the new host starts a run meanwhile: home, then into it as everyone") {
+        next.SendRun(RS::gather, 8);
+        REQUIRE(w.Until([&] { return World::InArena() && CoopRogueModule::g_run.Now(0).run_id == 8; }, 390));
+    }
+    SUBCASE("the old run heard again changes nothing here, and at home it is the run we left") {
+        next.SendRun(RS::waves, 7, 4);
+        w.Frames(40);
+        CHECK(World::Run() == RS::result);
+        CoopRogueModule::MenuLeave();
+        REQUIRE(w.Until([&] { return w.Home(); }));
+        w.Frames(40);
+        CHECK(w.Home());
+        t = CoopRogueModule::MenuState();
+        CHECK(t.host_state == static_cast<int>(RS::waves));
+        CHECK_FALSE(t.never_in);   // (Rejoin run)
+    }
+}
+
+TEST_CASE("design-trial-midrun-players-0152 P3: our connection is gone in the arena: the result, then home") {
+    World w("coop_trial_trips_orphan_link");
+    Here here(w);
+    Game& g = w.game;
+    w.StartServer();
+    GuestInWaves(w);
+    SUBCASE("in the waves") {
+        w.us.reset();
+        w.Frames(3);
+        CHECK(World::Run() == RS::result);
+        CHECK(g.Said("the connection to the host is gone. Back to your story file in 20 seconds."));
+        CHECK(CoopRogueModule::MenuState().orphan == "The connection to the host is gone.");
+        SUBCASE("20 s") {
+            w.Frames(380);
+            CHECK(World::Run() == RS::result);
+            REQUIRE(w.Until([&] { return w.Home(); }, 400));
+        }
+        SUBCASE("Back") {
+            CoopRogueModule::MenuLeave();
+            REQUIRE(w.Until([&] { return w.Home(); }, 200));
+        }
+    }
+    SUBCASE("in the countdown: no wave was fought, no record") {
+        w.peers.front()->SendRun(RS::countdown, 7);
+        REQUIRE(w.Until([&] { return World::Run() == RS::countdown; }));
+        w.us.reset();
+        w.Frames(3);
+        CHECK(World::Run() == RS::result);
+        CHECK(Logged("no wave was fought: no record"));
+        CHECK_FALSE(g.Said("A new record!"));
+        REQUIRE(w.Until([&] { return w.Home(); }));
+    }
+    SUBCASE("at the result: it stays its 20 s, said once") {
+        w.peers.front()->SendRun(RS::result, 7);
+        REQUIRE(w.Until([&] { return World::Run() == RS::result; }));
+        CHECK(CoopRogueModule::MenuState().orphan.empty());
+        const auto said = Banners(g, " kills");
+        w.us.reset();
+        w.Frames(300);
+        CHECK(World::Run() == RS::result);
+        CHECK_FALSE(CoopRogueModule::MenuState().orphan.empty());
+        CHECK(Banners(g, " kills") == said);
+        REQUIRE(w.Until([&] { return w.Home(); }));
+    }
+    CHECK(save::is_coop_dir(g.mounted));
+}
 
 TEST_CASE("rca-trial-guest-again-0144 T1/T3: a guest's Again whose menu trip gives up is asked again, safe, into the run") {
     World w("coop_trial_trips_guest_again_retry");

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "coop_enemy_shots.h"
 
+#include "coop_enemy_base.h"
+
 #include <array>
 #include <atomic>
 #include <chrono>
@@ -8,6 +10,8 @@
 #include <cstdlib>
 #include <mutex>
 #include <string>
+
+#include "coop/protocol/spawn_guard.hpp"
 
 namespace CoopEnemyShots {
 
@@ -190,11 +194,12 @@ Verdict Decide(std::string_view shot, const Vec3& at, std::span<const Shooter> s
     const Shooter* best = nullptr;
     float best_distance = range;
     for (const Shooter& s : shooters) {
+        const std::string_view name = CoopEnemyBase::Of(s.name);  // (a custom enemy shoots its base's shots)
         bool maker = false;
         for (const std::string_view m : makers) {
-            maker = maker || s.name.starts_with(m);
+            maker = maker || name.starts_with(m);
         }
-        if (!maker || IsEnemyShot(s.name)) {
+        if (!maker || IsEnemyShot(name)) {
             continue;
         }
         const float d = Distance(s.position, at);
@@ -319,11 +324,12 @@ bool RallyOn() {
 
 bool IsTrailRock(std::string_view name) {
     // The spawners' rocks (owner and player logs 12-14/12-15: `rock made: Obj_RollingRock_A_02` and _A_03).
-    return name == "Obj_RollingRock_A_02" || name == "Obj_RollingRock_A_03";
+    // One list with the server's guard (fix-dmt-rocks-spawn-guard-0152: they were refused there, so no guest saw one).
+    return coop::protocol::spawn_guard::IsTrailRock(name);
 }
 
 bool IsRockScene(std::string_view scene) {
-    return scene == "DeathMountainTrail_Adult" || scene == "DeathMountainTrail_Child";
+    return coop::protocol::spawn_guard::IsTrailRockScene(scene);
 }
 
 void NoteRockOwner(std::uint8_t self, std::uint8_t owner, std::uint64_t now_us) {

@@ -2,21 +2,26 @@
 #include "coop_boss_aim.h"  // design-boss-target-steer-0142 P1
 #include "coop_boss_ask.h"  // design-boss-event-flag-0142 P1
 #include "coop_objects_sync.h"
+#include "coop_smooth_stats.h"  // design-sync-smoothness-0152 P0
 
 #include <cstdio>  // std::snprintf (TurnLine)
 #include "coop/protocol/animation_words.hpp"
+#include "coop/protocol/heroes_villains.hpp"  // hv_kind: a Malice raise
 #include "coop/protocol/spawn_guard.hpp"  // fix-spawn-grief-0144
 #include "coop_core_switches.h"
 #include "coop_seen.h"
+#include "coop_shop_sale.h"  // fix-rando-once-gifts-0152: kTreasurePrizeChest
 #include "coop_sensor_claim.h"
 #include "coop_bomb_share.h"
 #include "coop_boss.h"
 #include "coop_dungeon.h"
+#include "coop_enemy_base.h"  // design-enhanced-enemies-shared 5: a custom enemy by its base
 #include "coop_enemy_forms_unlock.h"
 #include "coop_enemy_shots.h"
 #include "coop_gold_mode.h"
 #include "coop_guard.h"
 #include "coop_kill_gate.h"
+#include "coop_kill_owed.h"  // fix-kill-credit-sent-once-0153
 #include "coop_pickups.h"
 #include "coop_rogue_arena.h"
 #include "coop_rogue_items_owner.h"  // design-rogue-item-upgrades-0144 P2: COND by the enemy's owner
@@ -24,6 +29,7 @@
 #include "coop_world.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>  // std::getenv (BossPlaysByFrame)
@@ -49,6 +55,10 @@ bool Moved(const proto::Vec3& a, const proto::Vec3& b) {
         }
     }
     return false;
+}
+
+float SpeedSq(const proto::Vec3& v) {
+    return v[0] * v[0] + v[1] * v[1] + v[2] * v[2];
 }
 
 bool Turned(const std::optional<proto::Quat>& a, const std::optional<proto::Quat>& b) {
@@ -273,6 +283,33 @@ bool BossReadDead(const std::vector<Seen>& walk, std::span<const std::string_vie
     return false;
 }
 
+bool BossOnWalk(const std::vector<Seen>& walk, std::span<const std::string_view> bodies) {
+    return std::any_of(walk.begin(), walk.end(), [&](const Seen& s) {
+        return std::find(bodies.begin(), bodies.end(), s.name) != bodies.end();
+    });
+}
+
+bool BossLaterIsBoss(const std::vector<Seen>& walk, std::span<const std::string_view> first,
+                     std::span<const std::string_view> later, const BossLives& last) {
+    if (BossOnWalk(walk, later)) return true;
+    if (BossOnWalk(walk, first)) return false;
+    return std::any_of(later.begin(), later.end(), [&](std::string_view body) {
+        const auto it = last.find(body);
+        return it != last.end() && !it->second.empty();
+    });
+}
+
+bool BossGone(const std::vector<Seen>& walk, std::span<const std::string_view> bodies, const BossLives& last) {
+    for (const Seen& s : walk) {
+        if (std::find(bodies.begin(), bodies.end(), s.name) != bodies.end()) return false;
+    }
+    return std::all_of(bodies.begin(), bodies.end(), [&](std::string_view body) {
+        const auto it = last.find(body);
+        return it == last.end() ||
+               std::all_of(it->second.begin(), it->second.end(), [](const BossLifeSeen& b) { return b.removed; });
+    });
+}
+
 std::optional<bool> BossOurs(const std::vector<Seen>& walk, std::span<const std::uint64_t> ours,
                              std::span<const std::string_view> bodies, std::uint64_t now_us,
                              std::map<std::string, BossOwnership, std::less<>>& last) {
@@ -404,6 +441,9 @@ bool IsOwnFollower(std::string_view name) {
     // - Npc_Hylia_Dampe_002 (Dampe's ghost, the Graveyard race): its own AI, outside any event, runs the race
     //   rail ahead of the player and paces by it (GetDampeRaceParam, DistWithPlayer, DistanceFromRailRatePos,
     //   HasPassFirstRailPoint). The race's prize flag stays shared.
+    // - Npc_Hylia_Ingo_003_Adult (Ingo on his horse, Lon Lon Ranch): made only while our own race runs
+    //   (LonLonRanch_PlayingGambleRace) and rides Animal_Horse_For_Ingo, each game's own above. Shared, with two
+    //   players racing at once one race's Ingo was put over the other's (audit-minigames-coop-0152).
     // Not followers: the wagon and archery horses (no follow in their AI), Navi (never shared, Npc_Navi), the
     // shop clerks and Pierre (ToPlayerDistance only turns them to the Link that talks or calls), Kaepora (only
     // the event nodes every NPC has, Event*AISchedule*: his flights are events, which the event claim gives to
@@ -411,7 +451,7 @@ bool IsOwnFollower(std::string_view name) {
     // too, EventFollowToTargetActor; his rounds stay shared, issue 200).
     return name.starts_with("Npc_Hylia_Zelda_Adult") || name == "Npc_Hylia_Dampe_002" ||
            name.starts_with("Animal_Dog_") || name.starts_with("Animal_Epona_") || name == "Animal_Horse" ||
-           name.starts_with("Animal_Horse_For_Ingo");
+           name.starts_with("Animal_Horse_For_Ingo") || name == "Npc_Hylia_Ingo_003_Adult";
 }
 
 bool IsFish(std::string_view name) {
@@ -858,7 +898,7 @@ std::optional<bool> AttackWithRally(const Seen& s, const std::vector<std::string
         return s.attacking;
     }
     for (const std::string_view m : rally_makers) {
-        if (s.name.starts_with(m)) {
+        if (CoopEnemyBase::Of(s.name).starts_with(m)) {
             return true;
         }
     }
@@ -874,6 +914,7 @@ std::string_view PackFamily(std::string_view name) {
     if (name.find("_Dictionary") != std::string_view::npos || name.find("_Haribote") != std::string_view::npos) {
         return {};
     }
+    name = CoopEnemyBase::Of(name);
     if (name.starts_with("Enemy_Lizalfos") || name.starts_with("Enemy_Dinolfos")) return "lizalfos";
     // lizalfos-sync-0131 (Arc, Dodongo's Cavern): the mid-boss pair runs the same pair AI (its actor pack loads
     // Enemy_Lizalfos.brain.root and Lizalfos.action.CoopSwitch: reports/enemy-forms-342-ai.txt:1298-1310, 2512): one
@@ -975,7 +1016,7 @@ std::optional<Sync::ThronePartner> Sync::ThronePartnerDead(std::uint64_t address
 bool KeepsTarget(std::string_view name) {
     // Enemy survey: Anubis mirrors its target's moves; passed between players every attack, nobody can line it up.
     // No attack read is sent, so the server never turns it: it stays with whoever moves it (the near rule).
-    return name.starts_with("Enemy_Anubis");
+    return CoopEnemyBase::Of(name).starts_with("Enemy_Anubis");
 }
 
 bool RidesThePaintings(std::string_view name, std::string_view animation) {
@@ -985,6 +1026,11 @@ bool RidesThePaintings(std::string_view name, std::string_view animation) {
 
 bool IsBossOrPart(std::string_view name) {
     if (name.find("_Dictionary") != std::string_view::npos) return false;
+    if (const std::string_view base = CoopEnemyBase::Of(name); base != name) {
+        // A custom copy of a boss is a boss as its base is. One of a boss's PART (a hand, an egg) is placed on its own,
+        // with no boss to follow: a plain enemy, as PartOf (by the actor's own name) has it.
+        return IsBossOrPart(base) && !IsBossPart(base);
+    }
     if (name.starts_with("Enemy_DungeonBoss_") || name.starts_with("Enemy_MiddleBoss_")) {
         return true;
     }
@@ -996,6 +1042,7 @@ bool IsBossOrPart(std::string_view name) {
 }
 
 bool TurnsAsEnemy(std::string_view name) {
+    name = CoopEnemyBase::Of(name);
     // Every variant the game has (romfs Pack/Actor, 2026-11-24; not the _Dictionary display models, the _Haribote
     // decoys or the club's shock wave). There is no plain "Enemy_IronKnuckle": each one is Black, White or Silver.
     static constexpr std::string_view kKinds[] = {
@@ -1042,7 +1089,7 @@ std::optional<std::size_t> RootInWalk(const GroupPart& part, const proto::Vec3& 
         std::optional<std::size_t> best;
         float best_d2 = 0.0f;
         for (std::size_t i = 0; i < names.size(); ++i) {
-            if (names[i] != root) continue;
+            if (CoopEnemyBase::Of(names[i]) != root) continue;
             float d2 = 0.0f;
             for (std::size_t k = 0; k < 3; ++k) {
                 const float d = places[i][k] - at[k];
@@ -1076,6 +1123,7 @@ std::optional<std::size_t> OrdersRoot(std::string_view part, const proto::Vec3& 
 }
 
 std::optional<std::uint8_t> OrdersPartIndex(std::string_view root, std::string_view part) {
+    root = CoopEnemyBase::Of(root);
     std::vector<std::string_view> names;
     for (const PartRule& rule : PartRules()) {
         if (std::find(rule.part.roots.begin(), rule.part.roots.end(), root) == rule.part.roots.end()) continue;
@@ -1115,6 +1163,8 @@ std::vector<proto::ObjectGroupEntry> GroupsOf(
                 // A mid-boss pair (MiddleBossPair) is one fight in one arena: every one of its family in the walk,
                 // at any distance (its waiting half stands at its safe place, away from the fight).
                 const bool boss_pair = MiddleBossPair(family);
+                // (custom ones are placed anywhere, not in one arena: a pair within the pack's reach)
+                const bool any_reach = boss_pair && !CoopEnemyBase::Known(m.name);
                 const GroupInput* root = nullptr;
                 if (const auto was = linked.find(m.id); was != linked.end()) {
                     for (const GroupInput& r : walk) {
@@ -1122,7 +1172,7 @@ std::vector<proto::ObjectGroupEntry> GroupsOf(
                         const float keep = kPackReach * kGroupKeep;
                         const float d2 = dist2(r, m);
                         if (PackFamily(r.name) == family && !(m.id < r.id) && std::isfinite(d2) &&
-                            (boss_pair || d2 <= keep * keep)) {
+                            (any_reach || d2 <= keep * keep)) {
                             root = &r;
                         }
                         break;
@@ -1133,7 +1183,7 @@ std::vector<proto::ObjectGroupEntry> GroupsOf(
                     for (const GroupInput& r : walk) {
                         if (!(r.id < root->id) || PackFamily(r.name) != family) continue;
                         const float d2 = dist2(r, m);
-                        if (std::isfinite(d2) && (boss_pair || d2 <= kPackReach * kPackReach)) root = &r;
+                        if (std::isfinite(d2) && (any_reach || d2 <= kPackReach * kPackReach)) root = &r;
                     }
                 }
                 if (boss_pair) {
@@ -1177,7 +1227,7 @@ std::vector<proto::ObjectGroupEntry> GroupsOf(
         for (std::size_t n = 0; root == nullptr && n < part->roots.size(); ++n) {
             float best = 0.0f;
             for (const GroupInput& r : walk) {
-                if (r.name != part->roots[n] || r.id == m.id) continue;
+                if (CoopEnemyBase::Of(r.name) != part->roots[n] || r.id == m.id) continue;
                 const float d2 = dist2(r, m);
                 if (!std::isfinite(d2)) continue;
                 if (part->reach > 0.0f && d2 > part->reach * part->reach) continue;
@@ -1325,7 +1375,8 @@ bool IsLateEncounter(std::string_view name) {
 bool IsRunTimeSpawn(std::string_view name) {
     if (!name.starts_with("Enemy_") || name.find("_Dictionary") != std::string_view::npos) return false;
     // The boss sync's own: bosses, mini-bosses, their parts and battle managers.
-    if (name.starts_with("Enemy_DungeonBoss_") || name.starts_with("Enemy_MiddleBoss_") || IsBossOrPart(name) ||
+    if (name.starts_with("Enemy_DungeonBoss_") || name.starts_with("Enemy_MiddleBoss_") ||
+        (IsBossOrPart(name) && !CoopEnemyBase::Known(name)) ||  // (a custom one made at run time: a spawn, by its name)
         IsBattleManager(name) || InBossRoomTable(name)) {
         return false;
     }
@@ -1840,6 +1891,7 @@ void Sync::Reset() {
     order_.clear();
     owners_.clear();
     lost_ours_.clear();  // fix-527-boss K4
+    other_kind_.clear();
     present_sent_.clear();
     present_at_ = 0;
     present_once_ = false;
@@ -1931,7 +1983,7 @@ bool Sync::SpawnTwin(std::uint8_t self, const Seen& s, std::uint64_t /*now_us: n
     float best_d = kSpawnTwinReachM;
     for (auto& [key, d] : decided_) {
         if (d.removed || d.dead || d.name != s.name || d.id.kind != proto::ObjectKind::made || d.id.maker == self ||
-            d.id.maker == 0) {
+            d.id.maker == 0 || IsRaised(d.id)) {
             continue;
         }
         if (d.twin == s.address) {
@@ -2190,6 +2242,25 @@ void Sync::SendRallyReturn(std::uint64_t address, const proto::RallyReturn& rall
     }
 }
 
+std::optional<proto::BossLookIk> Sync::BossLookIn(std::uint64_t address) const {
+    const auto o = objects_.find(address);
+    if (o == objects_.end() || !o->second.look_ik_in) {
+        return std::nullopt;
+    }
+    const auto owner = owners_.find(o->second.id);
+    return owner != owners_.end() && owner->second.player != 0 && owner->second.player != self_ ? o->second.look_ik_in
+                                                                                             : std::nullopt;
+}
+
+bool Sync::SendAreaCond(std::uint64_t address, int type) {
+    const auto it = objects_.find(address);
+    if (it == objects_.end() || proto::area_cause(type) == proto::DamageCause::unknown) {
+        return false;
+    }
+    it->second.area_out |= static_cast<std::uint8_t>(1u << type);
+    return true;
+}
+
 std::vector<std::pair<std::uint64_t, proto::BossShooterCalls>> Sync::BossShooterIn() const {
     std::vector<std::pair<std::uint64_t, proto::BossShooterCalls>> out;
     for (const auto& [address, o] : objects_) {
@@ -2199,6 +2270,20 @@ std::vector<std::pair<std::uint64_t, proto::BossShooterCalls>> Sync::BossShooter
         const auto owner = owners_.find(o.id);
         if (owner != owners_.end() && owner->second.player != 0 && owner->second.player != self_) {
             out.emplace_back(address, *o.shooter_in);
+        }
+    }
+    return out;
+}
+
+std::vector<std::pair<std::uint64_t, std::uint16_t>> Sync::RallyDoneIn() const {
+    std::vector<std::pair<std::uint64_t, std::uint16_t>> out;
+    for (const auto& [address, o] : objects_) {
+        if (!o.rally_done_in) {
+            continue;
+        }
+        const auto owner = owners_.find(o.id);
+        if (owner != owners_.end() && owner->second.player != 0 && owner->second.player != self_) {
+            out.emplace_back(address, *o.rally_done_in);
         }
     }
     return out;
@@ -2249,7 +2334,7 @@ const Sync::Object* Sync::HeldByItsBoss(const Object& o) const {
     }
     const GroupPart* part = PartOf(o.name);
     for (const auto& [address, other] : objects_) {
-        if (std::find(part->roots.begin(), part->roots.end(), other.name) == part->roots.end()) {
+        if (std::find(part->roots.begin(), part->roots.end(), CoopEnemyBase::Of(other.name)) == part->roots.end()) {
             continue;
         }
         // Its boss, here and alive: not dead by its life, and no death said or begun for it.
@@ -2281,7 +2366,7 @@ std::vector<std::uint64_t> Sync::BossesWithPartsDying() const {
         }
         const GroupPart* part = PartOf(o.name);
         for (const auto& [boss_address, boss] : objects_) {
-            if (std::find(part->roots.begin(), part->roots.end(), boss.name) != part->roots.end() &&
+            if (std::find(part->roots.begin(), part->roots.end(), CoopEnemyBase::Of(boss.name)) != part->roots.end() &&
                 std::find(out.begin(), out.end(), boss_address) == out.end()) {
                 out.push_back(boss_address);
             }
@@ -2391,6 +2476,18 @@ std::optional<bool> Sync::Ours(std::uint64_t address) const {
     return owner->second.player == self_;
 }
 
+std::set<std::uint64_t> Sync::Copies(std::uint64_t now_us) const {
+    std::set<std::uint64_t> out;
+    for (const auto& [address, o] : objects_) {
+        const auto owner = owners_.find(o.id);
+        if (owner != owners_.end() && owner->second.player != 0 && owner->second.player != self_ &&
+            now_us >= o.handed_until) {
+            out.insert(address);
+        }
+    }
+    return out;
+}
+
 std::map<std::uint64_t, std::int32_t> Sync::BossCopyLives() const {
     std::map<std::uint64_t, std::int32_t> out;
     for (const auto& [address, o] : objects_) {
@@ -2467,7 +2564,7 @@ std::vector<CoopBossWatch::Read> Sync::BossWatchReads(std::uint64_t now_us) cons
         for (const auto& [pa, p] : objects_) {
             const GroupPart* pp = PartOf(p.name);
             if (pa == address || pp == nullptr || IsBoss(p.name) ||
-                std::find(pp->roots.begin(), pp->roots.end(), std::string_view(o.name)) == pp->roots.end()) {
+                std::find(pp->roots.begin(), pp->roots.end(), CoopEnemyBase::Of(o.name)) == pp->roots.end()) {
                 continue;
             }
             ++parts;
@@ -2748,8 +2845,36 @@ std::uint8_t Sync::OwnerOf(const proto::ObjectId& id) const {
     return it == owners_.end() ? 0 : it->second.player;
 }
 
+bool Sync::OtherKindHere(const Seen& s) const {
+    if (other_kind_.empty() || s.hash == 0 || s.hash == kNoHash || !s.name.starts_with("Enemy_")) {
+        return false;
+    }
+    const auto it = other_kind_.find(proto::ObjectId{proto::ObjectKind::placed, 0, s.hash});
+    return it != other_kind_.end() && it->second.kind != proto::ActorKind(s.name);
+}
+
+bool Sync::LeaveOtherKind(const Object& o, const proto::ObjectState& state, std::uint64_t now_us) {
+    if (!state.actor || !o.reacts || o.id.kind != proto::ObjectKind::placed || bound_.contains(o.address) ||
+        *state.actor == proto::ActorKind(o.name)) {
+        return false;
+    }
+    char id[24];
+    std::snprintf(id, sizeof id, "%#llx", static_cast<unsigned long long>(o.id.value));
+    notes_.emplace_back(o.name + " " + id + ": its owner's game has another enemy here (a randomizer seed or a mod " +
+                        "differs): not shared, ours stays our own game's");
+    const proto::ObjectId gone = o.id;
+    const std::uint64_t address = o.address;
+    other_kind_[gone] = {*state.actor, now_us, false};
+    owners_.erase(gone);
+    objects_.erase(address);  // (`o` ends here)
+    return true;
+}
+
 proto::ObjectState Sync::StateOf(Object& o, std::uint64_t now_us) {
     proto::ObjectState state;
+    if (o.reacts && o.id.kind == proto::ObjectKind::placed) {
+        state.actor = proto::ActorKind(o.name);  // fix-brain-root-null-c9a58-0152
+    }
     state.time = {now_us, ++o.sequence};
     state.position = o.position;
     state.velocity = o.velocity;
@@ -2776,8 +2901,14 @@ proto::ObjectState Sync::StateOf(Object& o, std::uint64_t now_us) {
         state.shooter = o.shooter;  // rows 222, 286: its Shooter's calls
         state.shooter_body = o.shooter_body;  // (component 39)
     }
+    if (o.look_ik) {
+        state.look_ik = o.look_ik;  // fix-twinrova-beam: where its look-IK bones turn (component 45)
+    }
     if (o.look) {
         state.look = o.look;  // row 344: its model's stun look (an older build skips it)
+    }
+    if (o.rally_done) {
+        state.rally_done = o.rally_done;  // the final rally volley (component 44)
     }
     if (o.no_hit) {
         // design-boss-owner-model-0144 P2: closed and open both (a copy opens with its owner; an older build skips it)
@@ -3152,6 +3283,10 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
     }
     ++walk_;  // fix-527-boss K4 (MinionMakerJustLost)
     CountMost(now_us);  // design-copy-most-life-0142 P0
+    // fix-brain-root-null-c9a58-0152: the owner with the other enemy left: ours is listed again.
+    std::erase_if(other_kind_, [now_us](const auto& e) {
+        return !e.second.dead && now_us >= e.second.heard_us + kEncounterStaleUs;
+    });
 
     // What this walk shows: new enemies get ids, known ones their life and
     // place; a drop of life on a copy we do not own is our hit.
@@ -3242,13 +3377,17 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
             // Row 219: a listed one-time placement goes by its key whatever its actor now is (a seed's
             // swapped pickup, its one-time pot): CoopPickups::IsOneTime.
             if (const auto t = taken_.find(s.hash);
-                t != taken_.end() && (RemovedWhenTaken(s.name) || CoopPickups::IsOneTime(s.hash))) {
+                t != taken_.end() && (RemovedWhenTaken(s.name) || CoopPickups::IsOneTime(s.hash) ||
+                                       s.hash == CoopShopSale::kTreasurePrizeChest)) {
                 // A chest has no near rule (issue 87): it is bound beside our
                 // Link too, and shown open (below, issue 195).
                 const bool chest = s.name.starts_with("Obj_TBox_");
                 const bool beside = player_ && Finite(*player_) && Finite(s.position) &&
                                     CoopGuard::Near(player_, s.position, kTakeNearM);
-                const bool obstacle = !chest && IsTakenObstacle(s.name);
+                // The Treasure Chest Game's prize chest too: its game puts the Red Rupee chest in the same place
+                // (fix-rando-once-gifts-0152), and it is never taken here while our Link is in an event (opens it).
+                const bool obstacle =
+                    !chest && (IsTakenObstacle(s.name) || s.hash == CoopShopSale::kTreasurePrizeChest);
                 // fix-taken-obstacle-native-break-0152: a thing with an end of its own ends beside our Link too (the
                 // Deku Tree's bridge falls under both players, as it does under one).
                 const auto end = chest ? CoopObstacleEnd::End::none : CoopObstacleEnd::EndOf(s.name);
@@ -3506,8 +3645,14 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
                 }
             }
         }
-        if (!IsShared(s.name) || IsOwnInScene(s.name, scene_)) {
-            continue;  // (row 212: the fortress's carpenters are each game's own)
+        // Two reasons not to share it: row 212 (the fortress's carpenters are each game's own), and
+        // fix-brain-root-null-c9a58-0152 (another enemy than its owner's here: our own game's).
+        if (!IsShared(s.name) || IsOwnInScene(s.name, scene_) || OtherKindHere(s)) {
+            // fix-area-ability-unshared-enemy-0152: no other game has it, so our item hit's cond rows are rolled here.
+            if (s.own_hit && (s.hit_cause != 0 || !s.hit_of.empty())) {
+                CoopRogueItemsOwner::Note(self, s.hit_cause, s.address, true, s.hit_of);
+            }
+            continue;
         }
         now_seen[s.address] = &s;
         const auto it = objects_.find(s.address);
@@ -3520,6 +3665,11 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
             const float dt = static_cast<float>(now_us - o.seen_at) / 1e6f;
             for (std::size_t i = 0; i < 3; ++i) {
                 o.velocity[i] = (s.position[i] - o.position[i]) / dt;
+            }
+            // gohma-drop-copy: the game put it elsewhere (Gohma at her event's start: 17.6 m in one walk). That is no
+            // speed: a copy ran on with it, 35 m past her place and through the floor.
+            if (SpeedSq(o.velocity) > kPlacedSpeedSq) {
+                o.velocity = {};
             }
         } else {
             o.velocity = {};
@@ -3608,8 +3758,10 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
         o.part_orders = s.part_orders;  // S4
         o.shooter = s.shooter;
         o.shooter_body = s.shooter_body;
+        o.look_ik = s.look_ik;
         o.look = s.look;  // row 344
         o.status = s.status;  // design-enemy-status-looks P1
+        o.rally_done = s.rally_done;
         o.no_hit = s.guard;  // design-boss-owner-model-0144 P2
         if (s.guard) {
             NoteOwnGuard(o.own_guard, now_us, (*s.guard & coop::protocol::object_guard::takes_no_hit) != 0);  // B-OPEN
@@ -4200,8 +4352,10 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
         o.part_orders = s->part_orders;  // S4
         o.shooter = s->shooter;
         o.shooter_body = s->shooter_body;
+        o.look_ik = s->look_ik;
         o.look = s->look;  // row 344
         o.status = s->status;  // design-enemy-status-looks P1
+        o.rally_done = s->rally_done;
         o.no_hit = s->guard;  // design-boss-owner-model-0144 P2
         if (s->guard) {
             NoteOwnGuard(o.own_guard, now_us, (*s->guard & coop::protocol::object_guard::takes_no_hit) != 0);  // B-OPEN
@@ -4290,18 +4444,22 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
                    made != share_made_.end() && made->second.name == s->name) {
             // Trial of Courage P0 (ShareMade): an enemy our dev command made, bound by the director: ours, a made id
             // at once (not the run-time spawn rule's late wait or SpawnTwin: it is no spawn of the game's).
-            const std::uint64_t elite = made->second.elite ? kRogueEliteBit : 0;
+            // design-hv-open-options-0152 M2 (ShareRaised): or the one our Malice raised.
+            const bool raised = made->second.raised;
+            const std::uint64_t bits = (made->second.elite ? kRogueEliteBit : 0) | (raised ? kRaisedBit : 0);
             share_made_.erase(made);
-            o.id = {proto::ObjectKind::made, self, ++made_counter_ | elite};
+            o.id = {proto::ObjectKind::made, self, ++made_counter_ | bits};
             o.spawned_us = now_us;
             owners_[o.id] = {self, 0};
-            rogue_ids_.insert(o.id);
+            if (!raised) {
+                rogue_ids_.insert(o.id);
+            }
             proto::ObjectSpawn spawn;
             spawn.id = o.id;
             spawn.actor = o.name;
             spawn.state = StateOf(o, now_us);
             send.emplace_back(std::move(spawn));
-            notes_.emplace_back("rogue: made here: shared " + s->name);
+            notes_.emplace_back((raised ? "hv raise: shared " : "rogue: made here: shared ") + s->name);
         } else if (s->hash != 0 && s->hash != kNoHash) {
             o.id = {proto::ObjectKind::placed, 0, s->hash};
             o.late = (IsAnnounced(s->name) && now_us - scene_since_ >= kLateUs) || IsLateEncounter(s->name);
@@ -4486,6 +4644,9 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
                 notes_.emplace_back("hatched here out of a copy egg (waits for its owner's): " + s->name);
             }
         }
+        o.seen_us = now_us;  // design-sync-smoothness-0152 P0
+        const auto own_from_start = owners_.find(o.id);
+        o.sampled = own_from_start != owners_.end() && own_from_start->second.player == self;  // ours: waits for none
         const auto made = objects_.emplace(s->address, o);
         if (made.second && o.id.kind == proto::ObjectKind::placed && copy_killed_.contains(o.id)) {
             // Report 99 review: its copy was killed here, so our own one is
@@ -4756,6 +4917,23 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
                 send.emplace_back(d);
             }
         }
+        // design-cool-abilities-owner-request-0152: our area ability's conditions on our copy (SendAreaCond) are asked of
+        // its owner's game (not between a HANDOVER_STATE and its owner news: it is ours already).
+        for (int type = 0; o.area_out != 0 && type < 8; ++type) {
+            if ((o.area_out & (1u << type)) == 0) {
+                continue;
+            }
+            o.area_out &= static_cast<std::uint8_t>(~(1u << type));
+            if (known && owner->second.player != self && now_us >= o.handed_until) {
+                proto::Damage d;
+                d.id = o.id;
+                d.epoch = owner->second.epoch;
+                d.amount = 0;
+                d.cause = static_cast<std::uint8_t>(proto::area_cause(type));
+                d.position = o.position;
+                send.emplace_back(d);
+            }
+        }
         // design-enemy-sync phase 4 (step 1, N4): a hit of ours with no fall, kZeroHitWaitUs on: a stun. Said to the
         // owner as a DAMAGE of 0 with its hit record (before: only once the copy's own stun animation showed, which
         // the gate now refuses). The server hands the enemy to us (session.cpp ai-stuns), or the owner replays it.
@@ -4868,13 +5046,18 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
             bool ask_fresh = false;
             const auto ask = CoopBossAsk::On() ? CoopBossAsk::TheBook().OutFor(address, now_us, &ask_fresh)
                                                : std::nullopt;
-            const bool changed = aim_fresh || ask_fresh || life != o.sent_life || Moved(o.position, o.sent_position) ||
+            // gohma-drop-copy: an enemy that stopped is said at once. Its place is the one last sent, so only the 1 s still
+            // sample said it, and until then the copies rested where the last speed ran them on to.
+            const bool stopped = SpeedSq(o.sent_velocity) > kCopyMovingSq && SpeedSq(o.velocity) <= kCopyMovingSq;
+            const bool changed = stopped || aim_fresh || ask_fresh || life != o.sent_life ||
+                                 Moved(o.position, o.sent_position) ||
                                  Turned(rotation, o.sent_rotation) ||
                                  animation != o.sent_animation || slots != o.sent_slots ||
                                  (o.bsa && o.sent_bsa_seq != o.bsa->seq) ||  // native boss sync: a new boss verb at once
                                  (o.orders && o.sent_orders_seq != o.orders->seq) ||  // row 222: a new order at once
                                  (o.part_orders && o.sent_part_orders_key != PartOrdersKey(*o.part_orders)) ||  // S4
                                  (o.shooter && o.sent_shooter_seq != o.shooter->seq) ||  // rows 222, 286: a new shot at once
+                                 o.look_ik != o.sent_look_ik ||  // fix-twinrova-beam: a beam's aim at once
                                  (o.shots && o.sent_shots_seq != o.shots->seq) ||  // PR #335: a new bullet awake at once
                                  LookChanged(o.look, o.sent_look) ||  // row 344: a stun's start and end at once
                                  StatusChanged(o.status, o.sent_status) ||  // design-enemy-status-looks P1: the same
@@ -4898,12 +5081,14 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
                 o.sent_once = true;
                 o.sent_life = life;
                 o.sent_position = o.position;
+                o.sent_velocity = o.velocity;
                 o.sent_rotation = rotation;
                 o.sent_animation = animation;
                 o.sent_slots = std::move(slots);
                 o.sent_look = o.look;
                 o.sent_status = o.status;
                 o.sent_no_hit = o.no_hit;
+                o.sent_look_ik = o.look_ik;
                 if (o.bsa) {
                     o.sent_bsa_seq = o.bsa->seq;
                 }
@@ -5733,8 +5918,10 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
             // a run is on (story play: a made boss is never ours to make).
             const bool trial_boss =
                 made && rogue_run_on_ && coop::protocol::spawn_guard::IsTrialBoss(spawn->actor);
+            // design-hv-open-options-0152 M2: a Villain's Malice raise, any kind a Villain may take.
+            const bool raised = IsRaised(spawn->id) && proto::hv_kind(spawn->actor);
             if (made && (spawn->id.maker == self || spawn->id.maker == 0 ||
-                         !(by_slot || IsRolled(spawn->actor) || IsHatchling(spawn->actor) ||
+                         !(by_slot || raised || IsRolled(spawn->actor) || IsHatchling(spawn->actor) ||
                            IsSplitPart(spawn->actor) || !MinionMaker(spawn->actor).empty() ||
                            IsRunTimeSpawn(spawn->actor) || trial_boss))) {
                 continue;
@@ -5779,7 +5966,7 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
             if (rogue_share || trial_boss) {
                 rogue_ids_.insert(spawn->id);  // (design-rogue-bosses: a Trial boss is a run enemy: kill gate, clean-up)
             }
-            if (made && !by_slot && IsRunTimeSpawn(spawn->actor) && !rogue_share && find(spawn->id) == nullptr) {
+            if (made && !by_slot && IsRunTimeSpawn(spawn->actor) && !rogue_share && !raised && find(spawn->id) == nullptr) {
                 // Row 348: two games made the same enemy at once and each shared its own (a wave both games'
                 // Links set off). The lower player number's is the one: a higher one's is not made here (it
                 // deletes its own when ours reaches it); ours goes for a lower one's (OBJECT_REMOVE gone), one
@@ -5790,7 +5977,8 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
                     const Object& o = it->second;
                     if (o.id.kind != proto::ObjectKind::made || o.id.maker != self || o.spawned_us == 0 ||
                         o.name != spawn->actor || o.dead_at != 0 || now_us - o.spawned_us > kSpawnTwinUs ||
-                        rogue_ids_.contains(o.id)) {  // (field arena F2: a run enemy of ours is no twin)
+                        rogue_ids_.contains(o.id) || IsRaised(o.id)) {  // (field arena F2: a run enemy of ours is no
+                                                                        // twin; nor one our Malice raised)
                         continue;
                     }
                     const float d = Distance(o.first_position, *spawn->state.position);
@@ -5925,7 +6113,8 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
             // boss-sync-2 (issue 178): the owner's hatchling, and our game
             // already hatched its own out of our copy of that egg: ours is
             // its copy (no second larva is made, ours is not deleted).
-            if (made && IsHatchling(spawn->actor) && find(spawn->id) == nullptr) {
+            // (A Malice raise is out of no egg: it takes no larva of ours.)
+            if (made && !raised && IsHatchling(spawn->actor) && find(spawn->id) == nullptr) {
                 if (Object* own = OwnHatchling(*spawn->state.position, now_us); own != nullptr) {
                     own->id = spawn->id;
                     own->own_hatch_us = 0;
@@ -5953,6 +6142,10 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
             }
         } else if (const auto* remove = std::get_if<proto::ObjectRemove>(&m)) {
             held_.erase(remove->id);
+            if (const auto k = other_kind_.find(remove->id);
+                k != other_kind_.end() && remove->reason == proto::RemoveReason::dead) {
+                k->second.dead = true;  // fix-brain-root-null-c9a58-0152: not ours: ours stays off the listing
+            }
             if (remove->reason == proto::RemoveReason::dead && remove->player_number != self) {
                 // design-drop-owner-roll-0142 P1 (verdict rule 2): its roller's word said it dead; our copy's own death
                 // after this rolls nothing (the previous owner's word after a hand-over too).
@@ -6170,6 +6363,8 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
             o->part_orders_in.reset();  // S4
             o->shooter_in.reset();
             o->shooter_body_in.reset();
+            o->look_ik_in.reset();
+            o->rally_done_in.reset();
             o->shots_in.reset();
             o->newest_sample = {};  // (the new owner, and a forgotten object, start anew)
             // design-copy-most-life-0142 P0: a difference was with the old owner's most; the new owner's (or ours)
@@ -6181,6 +6376,7 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
             o->most_tries = 0;
             o->most_given_up = false;
             if (owner->owner == self) {
+                o->sampled = true;  // design-sync-smoothness-0152 P0: ours: a later hand-over is no first sample
                 // Ours now, where it stands here: nothing pulls it. A hit of
                 // ours not yet sent is already in its life, and the others
                 // get its state at once.
@@ -6219,6 +6415,9 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
                     }
                 }
             }
+            if (const auto k = other_kind_.find(sample->id); k != other_kind_.end() && sample->state.actor) {
+                k->second = {*sample->state.actor, now_us, false};  // (our kind: shared again from the next walk)
+            }
             Object* o = find(sample->id);
             const auto own = owners_.find(sample->id);
             if (o == nullptr || (own != owners_.end() && own->second.player == self)) {
@@ -6226,6 +6425,9 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
             }
             if (own != owners_.end() && sample->epoch < own->second.epoch) {
                 continue;  // from an owner before the last change
+            }
+            if (LeaveOtherKind(*o, sample->state, now_us)) {
+                continue;  // fix-brain-root-null-c9a58-0152: before any of its state is taken
             }
             // A sample that comes after a newer one (the channel does not keep the order) is as a lost one: all it
             // says, the newer one said later (verbs, orders, shots, brain list, strike, hit, life). A time far behind
@@ -6257,6 +6459,8 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
                     o->shooter_body_in.reset();  // (the owner counts from its start again)
                 }
             }
+            // fix-twinrova-beam: where the owner's look-IK bones turn (not in it: its component is off, ours lets go).
+            o->look_ik_in = sample->state.look_ik;
             if (sample->state.shooter_body) {
                 // Component 39: each sample holds only its newest, and several may come between two walks.
                 std::vector<proto::BossShooterBody>& have =
@@ -6270,6 +6474,7 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
                     have.erase(have.begin(), have.end() - 2 * static_cast<std::ptrdiff_t>(proto::kMaxBossShooterCalls));
                 }
             }
+            o->rally_done_in = sample->state.rally_done.value_or(0);  // (not in it: nobody has)
             if (sample->state.brain) {
                 // Row 149: the owner's blackboard move state (a full list replaces ours, a delta changes it).
                 std::size_t dropped = 0;
@@ -6312,6 +6517,11 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
                     if (o->owner_anim_since == 0 || !was || !now_anim ||
                         AnimationBase(was->name) != AnimationBase(now_anim->name)) {
                         o->owner_anim_since = t;
+                    }
+                    // design-sync-smoothness-0152 P0: a copy's first owner sample after our game saw it (C6).
+                    if (!std::exchange(o->sampled, true) && o->seen_us != 0 && own != owners_.end() &&
+                        own->second.player != self) {
+                        CoopSmoothStats::Instance().FirstSample(now_us > o->seen_us ? now_us - o->seen_us : 0);
                     }
                     o->received.push_back({t, *sample->state.position, sample->state.rotation,
                                            sample->state.velocity, sample->state.animation,
@@ -6551,6 +6761,14 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
                 }
                 continue;
             }
+            if (const int type = proto::area_cond_type(damage->cause); type >= 0) {
+                // design-cool-abilities-owner-request-0152: another player's area ability reached its copy of our enemy:
+                // our owner path starts the condition on the real one. Never a hit or a stun of its game's.
+                if (damage->player_number != self) {
+                    CoopRogueItemsOwner::NoteArea(damage->player_number, type, o->address);
+                }
+                continue;
+            }
             if (damage->amount == 0) {
                 // design-enemy-sync phase 4 (step 3): another game's stun on its copy of our enemy. The server hands
                 // the enemy to the stunner when it can (session.cpp ai-stuns), whose game then makes the stun; if
@@ -6698,6 +6916,9 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
             send.emplace_back(std::move(state));
         } else if (const auto* handed = std::get_if<proto::HandoverState>(&m)) {
             Object* o = find(handed->id);
+            if (o != nullptr && LeaveOtherKind(*o, handed->state, now_us)) {
+                continue;  // (off our presence too: the server hands it on)
+            }
             if (o != nullptr && handed->state.brain) {
                 o->brain_in = handed->state.brain;  // row 149: the old owner's blackboard move state, ours to take
             }
@@ -7213,7 +7434,25 @@ void Sync::CreditKill(Object& o, std::uint8_t killer, std::uint8_t self, std::ve
     // design-form-unlock-counts 2b step 1 (review n2): marked in the same call, before our enemy's death procedure
     // can run, so the count gate refuses our own game's count of it (rule 4); the killer's game adds it.
     CoopKillGate::TheTable().MarkCredited(o.address);
-    send.push_back(proto::KillCredit{proto::kPlayerSelf, killer, o.name});
+    SendCredit(killer, o.name, send);
+}
+
+std::optional<proto::KillOwed> Sync::OweKill(const proto::KillCredit& credit) {
+    const auto now_ms = static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
+                                                       std::chrono::steady_clock::now().time_since_epoch())
+                                                       .count());
+    auto& kills = CoopKillOwed::TheKills();
+    std::lock_guard lock(kills.mutex);
+    return kills.ledger.Note(credit, CoopEnemyFormsUnlock::SharedKill(credit.enemy), now_ms);
+}
+
+void Sync::SendCredit(std::uint8_t player, const std::string& enemy, std::vector<proto::Message>& send) const {
+    const proto::KillCredit credit{proto::kPlayerSelf, player, enemy};
+    send.push_back(credit);
+    // After it, never before: that game counts the credit, then takes its number (coop_kill_owed.h Taken).
+    if (const auto owed = owe_kill ? owe_kill(credit) : std::nullopt) {
+        send.push_back(*owed);
+    }
 }
 
 void Sync::CreditOurCounter(const std::string& enemy) {
@@ -7248,13 +7487,13 @@ void Sync::ShareKill(Object& o, std::uint8_t self, std::uint64_t now_us, std::ve
     }
     for (const std::uint8_t p : PlayersInOurScene(self, now_us)) {
         if (p <= proto::kMaxPlayers && o.kill_credited.insert(p).second) {
-            send.push_back(proto::KillCredit{proto::kPlayerSelf, p, o.name});
+            SendCredit(p, o.name, send);
         }
     }
     if (theirs && credit_self) {
         credit_self(o.name);
     }
-    notes_.emplace_back(std::string("shared kill (a boss the game keeps dead): credited to every player in the scene") +
+    notes_.emplace_back(std::string("shared kill (a boss the game keeps dead, or a mini-boss fight): credited to every player in the scene") +
                         (theirs ? " and to us" : "") + ": " + o.name);
 }
 
@@ -7444,8 +7683,12 @@ void Sync::Poses(std::uint64_t now_us, std::vector<PoseWrite>& out, bool draws) 
             blend.Reset();
         }
         bl::V3 shown_speed{};
+        const std::uint32_t blends_before = blend.blends;
         w.position = blend.Draw(at.position, moving ? at.velocity : bl::V3{}, explained, now_us,
                                   IsBossOrPart(o.name) ? bl::kBlendMaxBossM : bl::kBlendMaxM, &shown_speed);
+        if (draws && blend.blends != blends_before) {
+            CoopSmoothStats::Instance().Blend(bl::Length(blend.offset));  // design-sync-smoothness-0152 P0
+        }
         if ((moving || blend.offset != bl::V3{}) && Finite(shown_speed)) {
             w.velocity = shown_speed;  // the derivative actually shown
         }

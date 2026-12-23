@@ -714,6 +714,16 @@ std::uint32_t Get32(Mem& m, std::uint64_t a) {
     return v;
 }
 
+// A live actor for a starter (coop_actor_live.h): its record names it with its generation.
+void PutStarter(Mem& m, std::uint64_t actor) {
+    const std::uint64_t record = actor + 0x10000;
+    m.Put32(actor + 0x18, 77);
+    m.Put32(actor + 0x2c, 4);
+    m.Put64(actor + 0x1b0, record);
+    m.Put64(record + 0x40, actor);
+    m.Put32(record + 0x48, 77);
+}
+
 } // namespace
 
 TEST_CASE("live events: an event with arguments and a starter, as the game's map change is asked") {
@@ -723,6 +733,7 @@ TEST_CASE("live events: an event with arguments and a starter, as the game's map
     m.Put64(kHolder, kManager);
     CoopLiveEvents::Requester r;
     constexpr std::uint64_t kLink = 0x9500000000;
+    PutStarter(m, kLink);
     r.WantWith("Dm_SY_BancChangeGo",
                {Arg{"NextBanc", std::string("HyruleField_Child"), false},
                 Arg{"NextStartPos", std::string("HyruleField_FrontOfLostWoodBridge"), false},
@@ -785,6 +796,30 @@ TEST_CASE("live events: an event with arguments and a starter, as the game's map
         call = r.Step(m, true, RunWithArgs(m, *call, 8), kMain);
     }
     CHECK(order == std::vector<std::uint64_t>{addr::kArgBuild, addr::kRequest, addr::kStringFree, addr::kStringFree});
+}
+
+TEST_CASE("live events: a given starter that went while the ask waited is never linked, the event is asked without it") {
+    // fix-crash-gohma-fight-update-0152: its memory in use again (the record names another), or no longer mapped.
+    for (const bool reused : {true, false}) {
+        Mem m;
+        m.Put64(kMain + addr::kManagerPtr, kHolder);
+        m.Put64(kHolder, kManager);
+        constexpr std::uint64_t kLink = 0x9500000000;
+        if (reused) {
+            PutStarter(m, kLink);
+            m.Put64(kLink + 0x10000 + 0x40, 0x9600000000);
+        }
+        CoopLiveEvents::Requester r;
+        r.WantWith("Dm_SY_BancChangeGo", {}, kLink);
+        std::vector<std::uint64_t> order;
+        auto call = r.Step(m, false, 0, kMain);
+        while (call) {
+            order.push_back(call->function - kMain);
+            call = r.Step(m, true, RunWithArgs(m, *call, 8), kMain);
+        }
+        CHECK(order == std::vector<std::uint64_t>{addr::kMalloc, addr::kArgBuild, addr::kRequest, addr::kStringFree,
+                                                  addr::kStringFree});
+    }
 }
 
 TEST_CASE("live events: arguments that do not fit the request are not asked, and what was built is freed") {
@@ -1404,4 +1439,66 @@ TEST_CASE("fix-twinrova-merge-0144: an ask by body passes Expire with the event 
         CHECK(n.find("SageOfSpirit_BossChange dropped") == std::string::npos);
     }
     CHECK(dropped);
+}
+
+TEST_CASE("design-ruto-meeting-under-way-0153: the way back asks through the scene's own asker, or not at all") {
+    Mem m;
+    m.Put64(kMain + addr::kManagerPtr, kHolder);
+    m.Put64(kHolder, kManager);
+    ActorList list(m);
+    const std::string kRuto = "Get_StoneOfWater_MeetRuto", kJabu = "InsideJabuJabuBelly";
+    constexpr std::array<float, 3> kPlace{1.5f, 95.5f, -73.5f};
+    constexpr std::uint64_t kAsker = 0x9800000000, kParts = 0x9840000000, kPerformer = 0x9850000000;
+    list.Add(0x9880000000, "EventRequestActor", {9.0f, 95.5f, -73.5f});  // another scene's asker in that room
+
+    std::vector<std::uint64_t> order;
+    std::uint64_t performer = 0;
+    std::string name;
+    const auto run = [&](CoopLiveEvents::Requester& r) {
+        order.clear();
+        auto call = r.Step(m, false, 0, kMain);
+        while (call) {
+            order.push_back(call->function - kMain);
+            if (call->function == kMain + addr::kPerformerRequest) {
+                performer = call->x[0];
+                name = m.Str(m.Get64(call->x[1]));
+            }
+            call = r.Step(m, true, Run(m, *call), kMain);
+        }
+    };
+    const auto said = [](CoopLiveEvents::Requester& r, const std::string& what) {
+        int n = 0;
+        for (const auto& line : r.TakeNotes()) n += line.find(what) != std::string::npos ? 1 : 0;
+        return n;
+    };
+
+    // Its asker is not here: never asked by name alone, nor through the other one.
+    CoopLiveEvents::Requester r;
+    r.WantByAsker(kRuto, kJabu, 0, 3'000'000, kPlace);
+    run(r);
+    CHECK(order == std::vector<std::uint64_t>{addr::kMalloc});
+    CHECK(r.Waiting() == 0);
+    CHECK(said(r, "its starter EventRequestActor is not here") == 1);
+
+    list.Add(kAsker, "EventRequestActor", {1.52f, 95.48f, -73.5f});
+    m.Put64(kAsker + CoopPuppet::addr::kActorParts, kParts);
+    m.Put64(kParts + addr::kPerformerSlot, kPerformer);
+    m.Put64(kPerformer + addr::kPerformerActor, kAsker);
+    m.Put32(kPerformer + addr::kPerformerState, 0);
+    r.WantByAsker(kRuto, kJabu, 0, 3'000'000, kPlace);
+    run(r);
+    CHECK(order == std::vector<std::uint64_t>{addr::kPerformerRequest});
+    CHECK(performer == kPerformer);
+    CHECK(name == kRuto);
+    CHECK(said(r, "asked by its starter EventRequestActor itself (result 1)") == 1);
+
+    // Waiting behind another event: dropped once the scene is over for the group, or after its max age.
+    r.WantByAsker(kRuto, kJabu, 0, 3'000'000, kPlace);
+    r.Expire(kJabu, 1'000'000, [](const std::string&) { return false; });
+    CHECK(r.Waiting() == 1);
+    r.Expire(kJabu, 1'000'000, [&](const std::string& n) { return n == kRuto; });
+    CHECK(r.Waiting() == 0);
+    r.WantByAsker(kRuto, kJabu, 0, 3'000'000, kPlace);
+    r.Expire(kJabu, 3'000'000, [](const std::string&) { return false; });
+    CHECK(r.Waiting() == 0);
 }

@@ -1473,6 +1473,46 @@ TEST_CASE("object samples carry a boss Shooter's calls, component 30 (rows 222, 
   CHECK(decode_bytes(raw) == Error::bad_value);
 }
 
+TEST_CASE("object samples carry where a boss turns its look-IK bones, component 45 (fix-twinrova-beam)") {
+  CHECK(static_cast<int>(ObjectComponent::look_ik) == 45);
+  ObjectSample s{0, test::kPlacedId, 3, {}};
+  s.state.time = {100, 1};
+  const Bytes none = must_encode(s);
+  LookIkSlot broom{0x11111111, 0, 1, {1.5f, 2.0f, -3.0f}, {0.0f, 0.5f, 0.0f}, 0, true, 1};
+  LookIkSlot head{0x22222222, 7, 1, {4.0f, 5.0f, 6.0f}, {}, 1, false, 3};
+  s.state.look_ik = BossLookIk{{broom, head}};
+  const Bytes bytes = must_encode(s);
+  CHECK(bytes.size() == none.size() + 4 + 1 + 2 * 39);
+  Message back;
+  REQUIRE(decode(bytes, back) == Error::none);
+  CHECK(std::get<ObjectSample>(back) == s);
+  REQUIRE(decode(none, back) == Error::none);
+  CHECK_FALSE(std::get<ObjectSample>(back).state.look_ik);
+  Bytes out;
+  const auto refused = [&](auto&& change) {
+    ObjectSample bad = s;
+    change(bad.state.look_ik->slots);
+    return encode(bad, out) == Error::bad_value;
+  };
+  using Slots = std::vector<LookIkSlot>;
+  CHECK(refused([](Slots& l) { l.clear(); }));
+  CHECK(refused([](Slots& l) { l.resize(5, l[0]); }));
+  CHECK(refused([](Slots& l) { l[1] = l[0]; }));
+  CHECK(refused([](Slots& l) { l[0].controller = 0; }));
+  CHECK(refused([](Slots& l) { l[0].index = 8; }));
+  CHECK(refused([](Slots& l) { l[0].at[1] = std::numeric_limits<float>::infinity(); }));
+  CHECK(refused([](Slots& l) { l[0].offset[0] = std::numeric_limits<float>::quiet_NaN(); }));
+  // The decoder refuses a count over 4 and an `active` that is no bool.
+  const std::size_t at = none.size() + 4;
+  REQUIRE(bytes[at] == 2);
+  Bytes bad = bytes;
+  bad[at] = 5;
+  CHECK(decode(bad, back) != Error::none);
+  bad = bytes;
+  bad[at + 1 + 37] = 2;
+  CHECK(decode(bad, back) != Error::none);
+}
+
 TEST_CASE("object samples carry the bodies of a boss Shooter's calls, component 39 (design-ganon-copy-shots-0144)") {
   CHECK(static_cast<int>(ObjectComponent::shooter_body) == 39);
   ObjectSample s{0, test::kPlacedId, 3, {}};
@@ -2893,6 +2933,32 @@ TEST_CASE("flag load: type 136, progress channel, both ways, room and load numbe
   CHECK(type_of(back) == MessageType::flag_load);
   out.pop_back();  // 8 bytes of body, no fewer
   CHECK(decode(out, back) != Error::none);
+}
+
+TEST_CASE("flag delta and its ack: types 137 and 138, progress channel, one count change with its numbers") {
+  CHECK(static_cast<int>(MessageType::flag_delta) == 137);
+  CHECK(static_cast<int>(MessageType::flag_delta_ack) == 138);
+  for (const MessageType t : {MessageType::flag_delta, MessageType::flag_delta_ack}) {
+    CHECK(channel_of(t) == kChannelProgress);
+    CHECK(allowed_on_channel(t, kChannelProgress));
+    CHECK_FALSE(allowed_on_channel(t, kChannelSession));
+    CHECK(may_send(Sender::client, t));
+    CHECK(may_send(Sender::server, t));
+  }
+  CHECK(type_name(137) == "FLAG_DELTA");
+  CHECK(type_name(138) == "FLAG_DELTA_ACK");
+  const FlagEntry up{7, 0, FlagKind::count_delta, 1};
+  const FlagEntry total{7, 0, FlagKind::int32, 3};
+  std::vector<std::uint8_t> out;
+  CHECK(encode(Message{FlagDelta{0, 1, 1, 0, up}}, out) == Error::none);
+  CHECK(encode(Message{FlagDelta{0, 0, 1, 0, up}}, out) != Error::none);     // no stream
+  CHECK(encode(Message{FlagDelta{0, 1, 0, 0, up}}, out) != Error::none);     // no number
+  CHECK(encode(Message{FlagDelta{0, 1, 1, 0, total}}, out) != Error::none);  // a value is no change
+  CHECK(encode(Message{FlagDelta{0, 1, 1, 0, FlagEntry{7, 0, FlagKind::count_delta, 0}}}, out) != Error::none);
+  CHECK(encode(Message{FlagDeltaAck{1, 1, 1, total}}, out) == Error::none);
+  CHECK(encode(Message{FlagDeltaAck{0, 1, 1, total}}, out) != Error::none);  // for nobody
+  CHECK(encode(Message{FlagDeltaAck{1, 1, 1, up}}, out) != Error::none);     // a change is no total
+  CHECK(encode(Message{FlagDeltaAck{1, 1, 1, FlagEntry{7, 0, FlagKind::boolean, 1}}}, out) != Error::none);
 }
 
 TEST_CASE("save ask and save part: types 206 and 207, session channel, both ways, parts checked") {
@@ -4941,6 +5007,81 @@ TEST_CASE("player form + form moves: types 570/571, session and samples channels
   CHECK(decode(short_moves, back) != Error::none);
 }
 
+TEST_CASE("scene enemies: SCENE_ENEMIES 482, from the server only, every refused field") {
+  CHECK(static_cast<std::uint16_t>(MessageType::scene_enemies) == 482);
+  CHECK(kProtocolVersion == 30);  // no bump: an older game skips it, an older server never sends it
+  CHECK(channel_of(MessageType::scene_enemies) == kChannelSession);
+  CHECK(may_send(Sender::server, MessageType::scene_enemies));
+  CHECK_FALSE(may_send(Sender::client, MessageType::scene_enemies));
+  Bytes out;
+  Message back;
+  const auto refused = [&](const Message& m) { return encode(m, out) == Error::bad_value; };
+  const auto reads = [&](const Message& m) { return decode(must_encode(m), back) == Error::none && back == m; };
+  CHECK(reads(SceneEnemies{}));
+  CHECK(reads(SceneEnemies{"Field", 0}));
+  CHECK(reads(SceneEnemies{"Field", 101}));
+  CHECK(reads(SceneEnemies{"Field", kMaxCountPct}));
+  CHECK(refused(SceneEnemies{"Field", 1}));
+  CHECK(refused(SceneEnemies{"Field", 100}));
+  CHECK(refused(SceneEnemies{"Field", kMaxCountPct + 1}));
+  CHECK(refused(SceneEnemies{"", 150}));  // a count of no scene
+  Bytes b = must_encode(Message{SceneEnemies{"Field", 150}});
+  b[b.size() - 2] = 100;
+  CHECK(decode(b, back) == Error::bad_value);
+  // An older game: a type of this block it does not know is skipped whole, nothing else happens.
+  Message old;
+  CHECK(stage0_decode(must_encode(Message{SceneEnemies{"Field", 150}}), old) == Error::unknown_type);
+}
+
+TEST_CASE("heroes villains: MALICE_STATE 600 and RAISE_ASK 601 (protocol 30), who sends what, every refused field") {
+  CHECK(static_cast<std::uint16_t>(MessageType::malice_state) == 600);
+  CHECK(static_cast<std::uint16_t>(MessageType::raise_ask) == 601);
+  CHECK(kProtocolVersion >= 30);
+  for (MessageType type : {MessageType::malice_state, MessageType::raise_ask}) {
+    CHECK(channel_of(type) == kChannelSession);
+    CHECK(allowed_on_channel(type, kChannelSession));
+    CHECK_FALSE(allowed_on_channel(type, kChannelOwnership));
+  }
+  CHECK(may_send(Sender::server, MessageType::malice_state));
+  CHECK_FALSE(may_send(Sender::client, MessageType::malice_state));
+  CHECK(may_send(Sender::client, MessageType::raise_ask));
+  CHECK_FALSE(may_send(Sender::server, MessageType::raise_ask));
+
+  Bytes out;
+  Message back;
+  const auto refused = [&](const Message& m) { return encode(m, out) == Error::bad_value; };
+  const auto reads = [&](const Message& m) { return decode(must_encode(m), back) == Error::none && back == m; };
+  CHECK(reads(MaliceState{2, 0, 0, PossessReason::none}));
+  CHECK(reads(MaliceState{2, kMaxMalicePoints, 255, PossessReason::no_malice}));
+  CHECK(check_received(Message{MaliceState{2, 1, 0, PossessReason::none}}, Sender::server, kChannelSession) ==
+        Error::none);
+  CHECK(refused(MaliceState{0, 0, 0, PossessReason::none}));                          // nobody's
+  CHECK(refused(MaliceState{2, kMaxMalicePoints + 1, 0, PossessReason::none}));
+  CHECK(refused(MaliceState{2, 0, 0, PossessReason::no_malice}));                     // a reason with no ask
+  CHECK(refused(MaliceState{2, 0, 1, static_cast<PossessReason>(kMaxRaiseReason + 1)}));
+  Bytes state = must_encode(Message{MaliceState{2, 0, 1, PossessReason::range}});
+  state.back() = kMaxRaiseReason + 1;
+  CHECK(decode(state, back) == Error::bad_value);
+
+  const RaiseAsk ask{0, 1, "Enemy_Moblin", {1.0f, 0.0f, -2.0f}};
+  CHECK(reads(ask));
+  CHECK(check_received(Message{ask}, Sender::client, kChannelSession) == Error::none);
+  RaiseAsk bad = ask;
+  bad.ask = 0;
+  CHECK(refused(bad));
+  bad = ask;
+  bad.kind.clear();
+  CHECK(refused(bad));
+  bad.kind = std::string(kMaxActorNameChars + 1, 'x');
+  CHECK(encode(Message{bad}, out) != Error::none);
+  bad = ask;
+  bad.at[2] = std::numeric_limits<float>::quiet_NaN();
+  CHECK(refused(bad));
+  // The new reason is a raise's only: POSSESS_STATE still refuses it.
+  CHECK(refused(PossessState{2, ObjectId{ObjectKind::placed, 0, 7}, 0, PossessStatus::refused, PossessReason::no_malice,
+                             0, 0}));
+}
+
 TEST_CASE("heroes villains: types 580 to 584, session channel, who sends what, every refused field") {
   CHECK(static_cast<std::uint16_t>(MessageType::side_pick) == 580);
   CHECK(static_cast<std::uint16_t>(MessageType::round_state) == 584);
@@ -5056,6 +5197,25 @@ TEST_CASE("heroes villains: types 580 to 584, session channel, who sends what, e
   round.winner = RoundWinner::villains;
   REQUIRE(decode(must_encode(Message{round}), back) == Error::none);
   CHECK(back == Message{round});
+}
+
+TEST_CASE("kill owed: type 574, session channel, both ways, numbered, never to the sender (fix-kill-credit-sent-once-0153)") {
+  CHECK(static_cast<std::uint16_t>(MessageType::kill_owed) == 574);
+  CHECK(channel_of(MessageType::kill_owed) == channel_of(MessageType::kill_credit));  // in order after its KILL_CREDIT
+  CHECK(may_send(Sender::client, MessageType::kill_owed));
+  CHECK(may_send(Sender::server, MessageType::kill_owed));
+  Message back;
+  const KillOwed k{0, 2, 7, 1, true, "Enemy_Stalchild_Big"};
+  Bytes b = must_encode(Message{k});
+  REQUIRE(decode(b, back) == Error::none);
+  CHECK(back == Message{k});
+  b[4 + 1 + 1 + 8 + 4] = 2;  // settled is 0 or 1
+  CHECK(decode(b, back) == Error::bad_value);
+  Bytes out;
+  for (const KillOwed& bad : {KillOwed{0, 0, 7, 1, false, "E"}, KillOwed{3, 3, 7, 1, false, "E"}, KillOwed{0, 2, 0, 1, false, "E"},
+                              KillOwed{0, 2, 7, 0, false, "E"}, KillOwed{0, 2, 7, 1, false, ""}}) {
+    CHECK(encode(Message{bad}, out) == Error::bad_value);
+  }
 }
 
 TEST_CASE("kill credit: type 572, session channel, both ways, the killer never the sender (row 342 P3)") {
@@ -5462,6 +5622,21 @@ TEST_CASE("object samples carry the owner's boss guard, component 38 (design-bos
   CHECK_FALSE(std::get<ObjectSample>(back).state.guard);
 }
 
+TEST_CASE("object samples carry who has returned a ball in a boss's final volley, component 44") {
+  CHECK(static_cast<int>(ObjectComponent::rally_done) == 44);
+  ObjectSample s{0, test::kPlacedId, 3, {}};
+  s.state.time = {100, 1};
+  const Bytes plain = must_encode(s);
+  s.state.rally_done = std::uint16_t{0x8001};  // players 1 and 16
+  const Bytes wire = must_encode(s);
+  CHECK(wire.size() == plain.size() + 6);
+  Message back;
+  REQUIRE(decode(wire, back) == Error::none);
+  CHECK(std::get<ObjectSample>(back) == s);
+  REQUIRE(decode(plain, back) == Error::none);
+  CHECK_FALSE(std::get<ObjectSample>(back).state.rally_done);
+}
+
 TEST_CASE("mirror body: type 670, samples channel (off on the session one too), both ways (design-boss-darklink-morpha-0144 B2)") {
   CHECK(static_cast<std::uint16_t>(MessageType::mirror_body) == 670);
   CHECK(type_name(670) == "MIRROR_BODY");
@@ -5540,6 +5715,25 @@ TEST_CASE("object samples carry a boss's play count per slot, component 41 (desi
   m.state.anim_plays = std::vector<std::uint8_t>{};
   CHECK(encode(Message{m}, out) == Error::bad_value);
   m.state.anim_plays = std::vector<std::uint8_t>(1 + kMaxObjectSlots + 1, 1);
+  CHECK(encode(Message{m}, out) == Error::bad_value);
+}
+
+TEST_CASE("object samples carry their enemy's kind, component 43 (fix-brain-root-null-c9a58-0152)") {
+  CHECK(static_cast<int>(ObjectComponent::actor) == 43);
+  static_assert(ActorKind("Enemy_SkullKid") != ActorKind("Enemy_Spike"));
+  ObjectSample m{0, test::kPlacedId, 2, {}};
+  m.state.time = {120, 2};
+  const Bytes none = must_encode(m);
+  m.state.actor = ActorKind("Enemy_SkullKid");
+  const Bytes bytes = must_encode(m);
+  CHECK(bytes.size() == none.size() + 4 + 4);
+  Message back;
+  REQUIRE(decode(bytes, back) == Error::none);
+  CHECK(std::get<ObjectSample>(back) == m);
+  REQUIRE(decode(none, back) == Error::none);  // (an older sender: none)
+  CHECK_FALSE(std::get<ObjectSample>(back).state.actor);
+  Bytes out;
+  m.state.actor = 0;
   CHECK(encode(Message{m}, out) == Error::bad_value);
 }
 

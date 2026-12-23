@@ -1,5 +1,7 @@
 #include "options.hpp"
 
+#include "test_link.hpp"
+
 #include <charconv>
 #include <cstddef>
 #include <limits>
@@ -56,6 +58,8 @@ std::optional<Options> parse_options(const std::vector<std::string>& args,
         error = "--seconds must be 0 to 604800";
         return std::nullopt;
       }
+    } else if (arg == "--stop-file") {
+      if (!value(options.stop_file)) return std::nullopt;
     } else if (arg == "--port") {
       if (!value(text)) return std::nullopt;
       if (!parse_number<std::uint16_t>(text, options.port, 0, 65535)) {
@@ -102,6 +106,16 @@ std::optional<Options> parse_options(const std::vector<std::string>& args,
       options.name = text;
     } else if (arg == "--player-id") {
       options.player_id = true;
+    } else if (arg == "--profile") {
+      if (!value(text)) return std::nullopt;
+      if (text == "all") {
+        for (const auto& p : coop::server::kLinkProfiles) options.profiles.emplace_back(p.name);
+      } else if (coop::server::find_link_profile(text) != nullptr) {
+        options.profiles.push_back(text);
+      } else {
+        error = "--profile must be lan, online, relay, bad or all";
+        return std::nullopt;
+      }
     } else {
       error = "unknown option " + arg;
       return std::nullopt;
@@ -133,6 +147,7 @@ const char* usage() {
          "  --connect HOST:PORT  only clients, to that server\n"
          "  --clients N          clients in this process, 1 to 4 (default 2)\n"
          "  --seconds N          how long to send, 0 for until Ctrl+C (default 10)\n"
+         "  --stop-file PATH     the clients also stop once this file is there\n"
          "  --port N             the server's port, 0 for any free one (default 27510)\n"
          "  --report-every N     also report every N seconds, 0 for never (default 10)\n"
          "  --name TEXT          nickname prefix, 1 to 15 characters (default test)\n"
@@ -140,6 +155,9 @@ const char* usage() {
          "                       the server's)\n"
          "  --player-id          send a fresh player id and this PC's id parts (PLAYER_ID)\n"
          "                       as a game does; without it, an older game to the server\n"
+         "  --profile NAME       lan, online, relay, bad or all: the clients each behind a\n"
+         "                       test line of that profile, one table row a profile\n"
+         "                       (design-sync-smoothness-0152 P0; --seconds 60 for a minute each)\n"
          "  --help               this text\n"
          "\n"
          "Exits 1 if a reliable message was lost, a client was refused or dropped,\n"

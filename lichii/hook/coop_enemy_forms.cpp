@@ -329,6 +329,25 @@ std::optional<float> FacingDeg(const std::array<float, 9>& rows) {
     return BearingDeg(rows[2], rows[8]);
 }
 
+void ReactionEnd::Step(std::int32_t verb, std::optional<std::uint32_t> word, std::uint64_t asks) {
+    if (verb != verb_) {
+        Reset();
+        verb_ = verb;
+        asks_ = asks;
+    }
+    const bool finished = word && (*word == 2 || *word == 3);
+    const bool idle = (finished || (word && *word == 4)) && asks == asks_;
+    done_run_ = finished ? done_run_ + 1 : 0;
+    idle_run_ = idle ? idle_run_ + 1 : 0;
+    asks_ = asks;
+}
+
+bool ReactionEnd::Done() const {
+    const bool hit = verb_ == verb::kInterruptSmallHit || verb_ == verb::kInterruptMediumHit ||
+                     verb_ == verb::kInterruptHugeHit || verb_ == verb::kInterruptRepelled;
+    return done_run_ >= kDoneFrames || (hit && idle_run_ >= kIdleFrames);
+}
+
 std::optional<Driver::EndBy> Driver::AnimEnd(Play& now, const Pad& pad, std::uint64_t frames) {
     if (now.hit) {
         return frames >= now.frames ? std::optional<EndBy>(EndBy::count) : std::nullopt;
@@ -690,6 +709,9 @@ std::optional<Move> Driver::Step(const Pad& pad, std::uint64_t frame, std::optio
                            now.clips,   now.asks,          now.carry_refused, HeldBound(now), now.stepped};
             playing_.reset();
             loco_ = 0;  // (the want is asked again once the reaction is left)
+            if (kept_) {
+                kept_->in_hop = false;  // (the hop was cut: its press ages as any other)
+            }
             if (press) {
                 kept_ = Kept{*press, frame, dir};
             }
@@ -702,7 +724,7 @@ std::optional<Move> Driver::Step(const Pad& pad, std::uint64_t frame, std::optio
         }
         if (!by) {
             if (press) {
-                kept_ = Kept{*press, frame, dir};
+                kept_ = Kept{*press, frame, dir, k.hop && now.verb == k.walk};
             }
             // design-forms-487 R1 (1): the move is asked again every frame while it plays (start_over off, changed 0,
             // the same verb, plug and place), as an AI asks its current action: the game steps it only then. Not a
@@ -743,7 +765,7 @@ std::optional<Move> Driver::Step(const Pad& pad, std::uint64_t frame, std::optio
     if (!press && after_) {
         press = after_->button;  // (the press that asked a pose's leave: its move now, whatever its age)
         press_dir = after_->dir;
-    } else if (!press && kept_ && frame - kept_->frame <= kPressKeepFrames) {
+    } else if (!press && kept_ && (kept_->in_hop || frame - kept_->frame <= kPressKeepFrames)) {
         press = kept_->button;
         press_dir = kept_->dir;
     }
@@ -1075,13 +1097,52 @@ NoStart CanStart(const StartWorld& w) {
     if (w.menu) {
         return NoStart::menu;
     }
-    if (!w.on_ground) {
-        return NoStart::in_air;
+    if (w.riding_horse) {
+        return NoStart::riding;
+    }
+    switch (w.link) {  // design-form-start-link-states-0153
+    case LinkAt::ride: return NoStart::riding;
+    case LinkAt::climb: return NoStart::climbing;
+    case LinkAt::crawl: return NoStart::crawling;
+    case LinkAt::swim: return NoStart::swimming;
+    case LinkAt::air: return NoStart::in_air;
+    case LinkAt::busy: return NoStart::busy;
+    case LinkAt::ground: break;
     }
     if (!w.child && !w.adult_ok) {
         return NoStart::adult;
     }
     return NoStart::none;
+}
+
+NoStart NextFormRefused(bool form_on, bool possession, const StartWorld& next) {
+    return form_on && !possession ? CanStart(next) : NoStart::none;
+}
+
+std::string_view NoStartSays(NoStart n) {
+    switch (n) {
+    case NoStart::none:
+    case NoStart::pack_held: return {};
+    case NoStart::switch_off: return "Enemy forms are turned off.";
+    case NoStart::not_in_pack: return "This form is not in your installed puppet pack.";
+    case NoStart::not_killed: return "Defeat more of this enemy to unlock its form.";
+    case NoStart::event:
+    case NoStart::menu: return "You can't change form right now.";
+    case NoStart::in_air: return "You can't change form until you stand on the ground.";
+    case NoStart::riding: return "You can't change form while you ride a horse.";
+    case NoStart::swimming: return "You can't change form while you swim.";
+    case NoStart::climbing: return "You can't change form while you climb or hang.";
+    case NoStart::crawling: return "You can't change form in a crawlspace.";
+    case NoStart::busy: return "You can't change form in the middle of an action.";
+    case NoStart::adult: return "Only child Link can take this form.";
+    case NoStart::dead: return "You can't change form with no hearts left.";
+    case NoStart::carrying: return "You can't change form while you hold something.";
+    case NoStart::carried: return "You can't change form while another player carries you.";
+    case NoStart::held: return "You can't change form while an enemy holds you.";
+    case NoStart::stunned: return "You can't change form while you are stunned.";
+    case NoStart::downed: return "You can't change form while you are down.";
+    }
+    return {};
 }
 
 std::string_view NoStartName(NoStart n) {
@@ -1093,6 +1154,11 @@ std::string_view NoStartName(NoStart n) {
     case NoStart::event: return "an event";
     case NoStart::menu: return "a menu";
     case NoStart::in_air: return "not on the ground";
+    case NoStart::riding: return "riding";
+    case NoStart::swimming: return "swimming";
+    case NoStart::climbing: return "climbing or hanging";
+    case NoStart::crawling: return "in a crawlspace";
+    case NoStart::busy: return "in the middle of an action";
     case NoStart::adult: return "adult Link (this form is the child's: the Stalchild)";
     case NoStart::dead: return "no life";
     case NoStart::carrying: return "holding something";
@@ -1299,6 +1365,11 @@ KeepVerdictOut KeepVerdict(const StartWorld& w, const KeepSeen& seen) {
     case NoStart::event:
     case NoStart::menu:
     case NoStart::in_air:
+    case NoStart::riding:
+    case NoStart::swimming:
+    case NoStart::climbing:
+    case NoStart::crawling:
+    case NoStart::busy:
     case NoStart::carrying:
     case NoStart::carried:
     case NoStart::held:
@@ -1439,8 +1510,10 @@ Keep::Out Keep::Step(const StartWorld& w, const KeepSeen& seen, std::uint64_t no
     const int settle_most = again_ == Again::on_arrival ? kArriveSettle : kEventSettle;
     if (verdict.verdict == KeepWait::wait) {
         settle_ = 0;
-        if (!verdict.load) {
-            hide_ = false;  // (an event, a menu, ...: Link shown at once, the kind stays owed)
+        if (!verdict.load && verdict.no_start != NoStart::in_air) {
+            // (an event, a menu, ...: Link shown at once, the kind stays owed. An arrival that drops him in lands in a
+            // moment: kept hidden, as the load's own waits, at most kHideMostMs)
+            hide_ = false;
         }
     } else if (++settle_ >= settle_most) {
         out.start = true;

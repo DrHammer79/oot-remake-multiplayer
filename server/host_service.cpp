@@ -234,10 +234,6 @@ void save_known_players(KeptBans& bans) {
   }
 }
 
-void HostService::set_ngplus(std::uint8_t level) {
-  if (server_) server_->session().set_ngplus(level);
-}
-
 void HostService::set_steam_member(std::uint16_t port, std::uint64_t member) {
   if (server_) server_->session().set_steam_member(port, member);
 }
@@ -688,6 +684,10 @@ void HostService::stop() {
   // design-reset-fence-seq-0144: timed out above 0 means a guest's FLAG_LOAD was lost (read the order on that path).
   say("save load fence: refused " + count(stats.reset_fenced) + ", acks " + count(stats.load_acks) + ", acks refused " +
       count(stats.load_ack_refused) + ", timed out " + count(stats.reset_fence_timed_out));
+  // design-progress-loss-0152 phase 3: keys, tokens and heart pieces other players found or used.
+  say("count changes: settled " + count(stats.count_acks) + ", sent again after that " + count(stats.count_repeats) +
+      ", made before a save load " + count(stats.count_fenced) + ", before the host's table was in " +
+      count(stats.count_early));
   // fix-scene-relay-order-0143: switches, gimmicks and platforms from a scene their sender had left, and the ones sent
   // again to a player who came into their scene just after.
   say("scene relays late dropped " + count(stats.scene_relay_late) + ", sent again to players coming in " +

@@ -288,6 +288,12 @@ public:
     // Asked exactly once: no build, no link, no by-name fallback.
     void WantByBody(std::string name, std::string scene, std::uint64_t at_us, std::uint64_t max_age_us,
                     std::string body);
+    // design-ruto-meeting-under-way-0153: a story scene our game was held back from (coop_scene_hold.h), asked through
+    // the performer of the EventRequestActor within kAskerNearM of `place`, as WantByBody: its flow warps the player to an
+    // anchor it finds through the starter's links, so never by name alone. None there: not asked. Unlike WantByBody's it
+    // is dropped by Expire's `played` (the hook answers for these names with the flag that ends the scene's areas).
+    void WantByAsker(std::string name, std::string scene, std::uint64_t at_us, std::uint64_t max_age_us,
+                     std::array<float, 3> place);
     // deku-switches-b (0.10.1 playtest, Deku Tree): a room gimmick event started by our room's own asker. The room
     // graph acts on the asker's outputs, not on the event: the compass room's lifts rise from
     // `EventRequestActor.EventBool` (IsOn <- OR(EventBool, flag AND plate)), the slingshot ladder falls from it, the web
@@ -405,6 +411,7 @@ private:
         bool own = false;         // WantOwn, WantByBody: never dropped as played
         std::string body = {};    // WantByBody: asked through this actor's performer only
         bool busy_noted = false;  // WantByBody: its performer's busy note given
+        std::optional<std::array<float, 3>> asker_at = std::nullopt;  // WantByAsker: `body` is the one placed there
     };
     bool paused_ = false;  // cutscene-bleed (#197): our teleport is under way (Pause)
     bool current_room_asker_ = false;  // current_starter_ is a room asker: checked again just before the link

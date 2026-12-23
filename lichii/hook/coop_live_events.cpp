@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <cstring>
 
+#include "coop_actor_live.h"  // fix-crash-gohma-fight-update-0152
 #include "coop_fairy.h"
 
 namespace CoopLiveEvents {
@@ -437,6 +438,18 @@ void Requester::WantByBody(std::string name, std::string scene, std::uint64_t at
     }
 }
 
+void Requester::WantByAsker(std::string name, std::string scene, std::uint64_t at_us, std::uint64_t max_age_us,
+                            std::array<float, 3> place) {
+    const std::string key = name;
+    WantByBody(std::move(name), std::move(scene), at_us, max_age_us, std::string(kAskerNames[0]));
+    for (Wanted& w : wanted_) {
+        if (w.name == key) {
+            w.asker_at = place;
+            w.own = false;  // the scene may be over for the group while it waits: dropped then
+        }
+    }
+}
+
 bool Requester::WriteArgs(CoopPuppet::Guest& guest) {
     std::uint32_t capacity = 0, count = 0;
     std::uint64_t entries = 0;
@@ -574,6 +587,14 @@ std::optional<CoopPuppet::Call> Requester::Step(CoopPuppet::Guest& guest, bool a
                                  "(by name alone it would only hold our game; it stays held until we leave or load)");
                 return FreeFirst(guest, main);  // the build made its members: free them
             }
+            if (current_starter_ != 0 && !current_room_asker_ && !CoopActorLive::LiveIn(guest, current_starter_)) {
+                // fix-crash-gohma-fight-update-0152: a starter given with the ask (our Link, a boss door) waits as long
+                // as another event runs, a save load included. Gone: no link, as the game's Set leaves it for an actor
+                // being deleted.
+                notes_.push_back("live event " + current_ + ": its starter is gone (its record names it no more): asked "
+                                 "with no starter");
+                current_starter_ = 0;
+            }
             if (current_starter_ != 0) {
                 c.function = main + addr::kSetLink;
                 c.x[0] = block_ + addr::kArgMember2;
@@ -659,13 +680,18 @@ std::optional<CoopPuppet::Call> Requester::Step(CoopPuppet::Guest& guest, bool a
         // fix-ganon-p2-starter-0144 P1: through our own body's performer, or not at all (WantByBody).
         const std::string body = pick->body;
         std::uint64_t actor = 0;
-        CoopFairy::WalkActors(guest, main, [&](std::uint64_t a) {
-            if (CoopFairy::ActorPresent(guest, a) && CoopFairy::ActorNamed(guest, a, body)) {
-                actor = a;
-                return true;
-            }
-            return false;
-        });
+        if (pick->asker_at) {  // WantByAsker: a room has many of that name, only the one placed there is the scene's
+            const std::string_view names[] = {body};
+            actor = NearestActor(guest, main, names, *pick->asker_at, kAskerNearM);
+        } else {
+            CoopFairy::WalkActors(guest, main, [&](std::uint64_t a) {
+                if (CoopFairy::ActorPresent(guest, a) && CoopFairy::ActorNamed(guest, a, body)) {
+                    actor = a;
+                    return true;
+                }
+                return false;
+            });
+        }
         const std::uint64_t performer = actor != 0 ? PerformerOf(guest, actor) : 0;
         if (performer == 0) {
             notes_.push_back("live event " + pick->name + ": its starter " + body +

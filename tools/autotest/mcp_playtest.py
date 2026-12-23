@@ -27,6 +27,7 @@ import kit_look  # noqa: E402
 import kit_move  # noqa: E402
 import kit_route  # noqa: E402
 import kit_screens  # noqa: E402
+import kit_session  # noqa: E402
 import kit_swim  # noqa: E402
 import kit_setup  # noqa: E402
 import kit_songs  # noqa: E402
@@ -108,7 +109,7 @@ TOOLS = [
      "stays held), e.g. while the server is down.",
      "inputSchema": {"type": "object", "required": ["seconds"],
                      "properties": {"seconds": {"type": "number", "minimum": 0, "maximum": 600}}}},
-]
+] + kit_session.TOOLS
 
 
 PLAYER = {"type": "string", "enum": list(pc.PLAYERS)}
@@ -256,7 +257,8 @@ ACT_TOOLS = [
                                     "wait_frames": {"type": "integer", "minimum": 0, "maximum": 600}}}},
     {"name": "hit", "description": "Hit an actor for N quarter hearts: `actor` is its NAME from get_world. `id` and the "
      "answer are as for kill (no `id`: the nearest of that name with a life; up to 12 frames pass). `real`: as a hit "
-     "record through the game's damage step, so a boss's own hit reaction runs (Phantom Ganon's phase change). " + ACT_NOTE,
+     "record through the game's damage step, so a boss's own hit reaction runs (Phantom Ganon's phase change); "
+     "refused while no sword or arrow could hit that boss, with what to wait for. " + ACT_NOTE,
      "inputSchema": {"type": "object", "required": ["actor", "amount"],
                      "properties": {"actor": {"type": "string"}, "id": {"type": ["integer", "string"]},
                                     "amount": {"type": "integer", "minimum": 1, "maximum": 80},
@@ -392,14 +394,19 @@ MOVE_TOOLS = [
      "inputSchema": {"type": "object", "properties": {
          "up": {"type": "boolean"}, "to_y": {"type": "number"}, "face_x": {"type": "number"},
          "face_z": {"type": "number"}, "max_frames": {"type": "integer", "minimum": 8, "maximum": kit_move.MAX_FRAMES}}}},
-    {"name": "push", "description": "Push a block (`id` + `name` from get_world) `distance_m` metres along world yaw "
-     "`yaw` (0 = +z, 90 = +x; none: from Link toward the block). Link walks to the block's far side from the push, "
-     "turns to it with the stick, leans on it until A offers \"Grab\", holds A 30 frames to grab it, then pushes at full "
-     "stick. `grab` says what A offered and whether it was held. `result`: pushed, stuck (it did not move for 48 frames "
-     "while Link pushed: blocked, at its end, not a moving block; or Link went up onto it), slipped (Link slid off its side), stopped (a move was refused: no camera; no "
-     "frame ran), not reached (the walk to its side stopped), gone, or a stop. `moved_m` is how far it went along the push. Needs the world list." + MOVE_NOTE,
-     "inputSchema": {"type": "object", "required": ["id", "name", "distance_m"], "properties": dict(
+    {"name": "push", "description": "Grab a block (`id` + `name` from get_world) and push it, or `pull` it, "
+     "`distance_m` metres or `steps` (0.75 m each) along world yaw `yaw`, the way the block goes (0 = +z, 90 = +x; "
+     "none: the compass way nearest to Link's side of it, away from him, or toward him with `pull`; give it for a block "
+     "not square to the compass). Link walks to the face, "
+     "steps onto its middle line (the game offers Grab only within about 0.1 m of it, feet 0 to 0.25 m above the "
+     "block's base), turns square, leans until A offers \"Grab\", holds A 30 frames, pushes with A held, lets go. "
+     "`result`: pushed, pulled, no prompt (`grab` and `reason` say where he stood), not grabbed, stuck (grabbed, but it "
+     "did not move for 48 frames: blocked or at its end), slipped, stopped (a move was refused; no frame ran), not "
+     "reached (the walk to the face stopped), gone, or a stop. `moved_m` is how far the block really went, measured "
+     "after the let-go. Needs the world list." + MOVE_NOTE,
+     "inputSchema": {"type": "object", "required": ["id", "name"], "properties": dict(
          ACTOR_ARGS, distance_m={"type": "number", "minimum": 0.1, "maximum": 20}, yaw={"type": "number"},
+         steps={"type": "integer", "minimum": 1, "maximum": 20}, pull={"type": "boolean"},
          max_frames={"type": "integer", "minimum": 8, "maximum": kit_move.MAX_FRAMES})}},
     {"name": "jump", "description": "Run straight at (`x`, `z`) at full stick so Link jumps off the edge by himself (a "
      "run off a ledge jumps; a walk only drops), with no side steps, until he is on the ground near the point. "
@@ -591,8 +598,9 @@ PLAYER_TOOLS = [
                      "properties": {"scene": {"type": "string"}, "entrance": {"type": "string"},
                                     "timeout": {"type": "number", "minimum": 1, "maximum": 600}}}},
     {"name": "flag", "description": "Set a game flag (a GameData flag name or a 0x hash) to a value: a number, "
-     "true/false, or an enum value's name. Done inside the held frame; replies with the old value (was).",
-     "inputSchema": {"type": "object", "required": ["name"],
+     "true/false, or an enum value's name. Done inside the held frame; replies with the old value (was). "
+     "It always writes: `value` must be given; to read a flag use `flag_read`.",
+     "inputSchema": {"type": "object", "required": ["name", "value"],
                      "properties": {"name": {"type": "string"},
                                     "value": {"type": ["integer", "boolean", "string"]}}}},
     {"name": "flag_read", "description": "Read one game flag (a GameData flag name, a 0x hash or key64:0xKEY); "
@@ -697,9 +705,10 @@ class Game:
     """One game's tools: its bridge client, which player it is, and the run's log folder (shared by every game's
     server, so desync_check sees them all)."""
 
-    def __init__(self, player, client, log_dir, session=None):
+    def __init__(self, player, client, log_dir, session=None, fresh=True):
         self.player, self.client, self.log_dir, self.session = player.lower(), client, log_dir, session
-        kit_setup.forget_setup(log_dir, self.player)   # a new server starts with no setup to put back
+        if fresh:
+            kit_setup.forget_setup(log_dir, self.player)   # a new server starts with no setup to put back
         self.match_offsets = {}   # one cursor per `log` match (the plain cursor is not moved by a match)
         self.recorder = None   # a route being recorded (record_route)
         self.route_dir = kit_route.DATA_DIR
@@ -894,7 +903,8 @@ class Game:
                 face = (num("face_x"), num("face_z"))
             out = kit_move.climb(c, up=args.get("up", True) is not False, to_y=num("to_y"), face=face, max_frames=frames)
         elif name == "push":
-            out = kit_move.push(c, _need_id(args), num("distance_m", 0.1, 20), who, yaw=num("yaw"), max_frames=frames)
+            out = kit_move.push(c, _need_id(args), num("distance_m", 0.1, 20), who, yaw=num("yaw"), max_frames=frames,
+                                pull=args.get("pull") is True, steps=num("steps", 1, 20))
         else:
             out = kit_move.jump(c, num("x"), num("z"), land_y=num("land_y"), tolerance=num("tolerance", 0.2, 5, 0.6),
                                 max_frames=frames)
@@ -1007,7 +1017,9 @@ class Game:
             kit_setup.refuse_event(c, "the warp")
             return c.warp(args["scene"], args.get("entrance"), _bounded(args, "timeout", 60, 1, 600))
         if name == "flag":
-            return c.flag(args["name"], args.get("value", 1))
+            if args.get("value") is None:
+                raise ValueError("flag writes: give a value (to read a flag, use flag_read); nothing was written")
+            return c.flag(args["name"], args["value"])
         if name == "flag_read":
             return c.flag_read(args["name"])
         if name == "give":
@@ -1105,10 +1117,11 @@ CALLS_FILE = "calls.jsonl"
 # Two games from one server (--pair): every PLAYER_TOOLS tool with a `player`; the frames one game runs, the other runs too.
 NO_FRAME_TOOLS = frozenset(("get_state", "look", "get_world", "get_actor", "get_text", "checkpoint", "desync_check",
                             "pause", "resume", "log", "check_logs", "session_status"))
-def _refuse_unknown_args(name, args):
+
+def _refuse_unknown_args(name, args, tools=None):
     """An argument the tool's schema does not list is an error, never ignored: `button` for `buttons` pressed nothing
     and said ok. `player` (a pair's) and `_shared` (the pair's own) are not the tester's."""
-    for t in PLAYER_TOOLS:
+    for t in (PLAYER_TOOLS if tools is None else tools):
         if t["name"] == name:
             known = set((t.get("inputSchema") or {}).get("properties") or {}) | {"player", "_shared"}
             bad = sorted(k for k in args if k not in known)
@@ -1201,7 +1214,42 @@ class Args:
         self.__dict__.update(kw)
 
 
+def bridge_port(session, player, lane=None):
+    """A player's bridge port: the lane's when given, else the one the session's game was started with."""
+    if session and not lane:
+        games = (live.read_json(live.session_file(session), {}) or {}).get("games") or {}
+        port = (games.get(live.TAGS[pc.player_index(player) - 1]) or {}).get("playtest_port") \
+            if pc.player_index(player) <= len(live.TAGS) else None
+        if port:
+            return port
+    return pc.port_for(player, lane)
+
+
+def session_player_call(session):
+    """player_call(player or None, tool, args) for the session tools that need a player tool (None: in every game of
+    the session). The ports are the session's own: without one it is an error, never the default port."""
+    def run(player, tool, args):
+        s = live.open_session(session)
+        tags = live.session_tags(s) if player is None else [live.TAGS[pc.player_index(player) - 1]]
+        ports = {"p%d" % (live.TAGS.index(x) + 1): kit_session._port(s, x) for x in tags}
+        games = {}
+        try:
+            for q, port in ports.items():
+                games[q] = Game(q, pc.Client(port), session, session, fresh=False)
+            if len(games) == 2:
+                return Pair(games).answer(tool, args)
+            return next(iter(games.values())).call(tool, args)
+        finally:
+            for g in games.values():
+                g.client.close()   # (a held game runs on)
+    return run
+
+
 def call(session, name, args):
+    _refuse_unknown_args(name, args, TOOLS)
+    if name in kit_session.NAMES:
+        return _done(kit_session.call(session, name, args, refuse=refuse_face,
+                                      player_call=session_player_call(os.path.abspath(session))))
     if name == "state":
         return live.state(Args(session=session, player=args.get("player"), since=_since(args)))
     if name == "act":
@@ -1300,7 +1348,8 @@ def serve(session, game=None, calllog=None):
                 if calllog and isinstance(params.get("name"), str):
                     calllog.write(params["name"], params.get("arguments"), False, "%s: %s" % (e.__class__.__name__, e),
                                   t=began)
-                reply(id_, {"content": [{"type": "text", "text": "%s: %s" % (e.__class__.__name__, e)}],
+                text = kit_session.with_hint("%s: %s" % (e.__class__.__name__, e))
+                reply(id_, {"content": [{"type": "text", "text": text}],
                             "isError": True})
         elif method == "ping":
             reply(id_, {})
@@ -1323,12 +1372,15 @@ def main(argv=None):
     p.add_argument("--call-log", metavar="FILE", help="write every call here, for `live.py replay` (default: %s in "
                    "the session folder, else in --log-dir)" % CALLS_FILE)
     p.add_argument("--no-call-log", action="store_true", help="write no call log")
+    p.add_argument("--keep-setup", action="store_true", help="remember the last `setup` of this --log-dir (for a caller "
+                   "that starts a server for each call; default: a new server starts with none)")
     a = p.parse_args(argv)
     if a.pair:
         if a.player or a.port:
             p.error("--pair takes both games' ports from --lane (or the default ports): no --player or --port")
         session = os.path.abspath(a.session) if a.session else None
-        serve(None, Pair({q: Game(q, pc.Client(pc.port_for(q, a.lane)), os.path.abspath(a.log_dir), session)
+        serve(None, Pair({q: Game(q, pc.Client(bridge_port(session, q, a.lane)), os.path.abspath(a.log_dir), session,
+                                  fresh=not a.keep_setup)
                           for q in ("p1", "p2")}),
               calllog=None if a.no_call_log else kit_tools.CallLog(
                   a.call_log or call_log_path(session, os.path.abspath(a.log_dir)), "oot-pair"))
@@ -1341,8 +1393,8 @@ def main(argv=None):
             a.call_log or call_log_path(session, None), "oot-playtest"))
         return 0
     session = os.path.abspath(a.session) if a.session else None
-    serve(None, Game(a.player, pc.Client(a.port or pc.port_for(a.player, a.lane)), os.path.abspath(a.log_dir),
-                     session),
+    serve(None, Game(a.player, pc.Client(a.port or bridge_port(session, a.player, a.lane)), os.path.abspath(a.log_dir),
+                     session, fresh=not a.keep_setup),
           calllog=None if a.no_call_log else kit_tools.CallLog(
               a.call_log or call_log_path(session, os.path.abspath(a.log_dir)), "oot-" + a.player))
     return 0

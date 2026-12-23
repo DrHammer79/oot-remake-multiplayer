@@ -9,9 +9,14 @@
 //
 // - The area of a boss is its room and the room before its door: the room's
 //   circle (CoopBoss::Inside) grown by kAnteGrow, its height band by kAnteHigh.
-//   Elsewhere (Ganondorf and Ganon have no room in the table; the boss rush's
+//   Elsewhere (Ganondorf has no room in the table; the boss rush's
 //   stages, GohmaStage, DodongoStage...) it is the starter's scene within
-//   kNoRoomRange of the starter, and nobody is moved.
+//   kNoRoomRange of the starter, and nobody is moved. Ganon's last field is
+//   his area whole (Here): only the phase of his fight is shared, never his
+//   intro (Boss::own_intro): every game plays its own, whose flow alone makes
+//   that game's fight. One that comes late says so with its intro_start, the
+//   others answer with the stages they are past, and it asks those itself.
+//   His death heard before that game has his second half is kept (DueStep).
 // - Intro: the first game whose own game takes the boss's intro event is its
 //   starter and sends BOSS_SCENE intro_start. Every game in the area asks its
 //   game for the same event at once, and each joiner is put at its own spot
@@ -58,6 +63,8 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
+#include <map>
 #include <mutex>
 #include <optional>
 #include <span>
@@ -90,6 +97,10 @@ struct Boss {
     // the death to ask read them from that one table by the row's actor (coop_boss_scenes.cpp kBossActors).
     std::array<std::string_view, 2> intro_asks{};
     std::array<std::string_view, 2> outro_asks{};
+    // design-final-intro-late-0153 (Ganon): every game plays its own intro, the only maker of its fight (the quest's
+    // step, his body, the sword out of the pouch): told to the others, never held, joined or skipped. Its intro_start
+    // asks "which stages are you past?" (HeardOwnIntro), and a stage they are past is asked here (CatchUpStage).
+    bool own_intro = false;
 };
 
 inline constexpr std::size_t kBossCount = 13;  // 10 bosses and 3 mid-fight stage changes
@@ -135,6 +146,17 @@ struct Local {
     // true while one is there with life left; nothing when unread). Nobody is moved in where
     // CoopBoss::MayMoveIn says no: that move skips the door's appear event, the only maker of the boss.
     std::optional<bool> boss_made;
+    // fix-phantom-intro-replay-0152: our game has no body of him any more (CoopObjects::LastBossGone). boss_made stays
+    // true for a boss deleted alive (no death), as when our Link walked out of his room.
+    bool boss_gone = false;
+    // design-final-intro-late-0153: whether the boss's later half (Ganon's second, the fused Twinrova) stands in our
+    // game now (CoopObjects::LastBossOnWalk). Read where the scene's boss has one; nothing elsewhere. For Ganon
+    // boss_made is "his first half stands, the later one does not". (Not twinrova_walked: that keeps a reading for
+    // 10 s after the body is gone, longer than the load after a wipe can take.)
+    std::optional<bool> boss_later;
+    // ... and whether our Link is dead (his life last read at 0: a Game Over), so that half is no fight of ours any more.
+    bool link_dead = false;
+    bool title = false;  // the title screen is up (CoopSave::OnTitle): the next file played may be another one
     // design-boss-door-entry-0142: whether the room's boss door actor is on our actor list (found by its place;
     // nothing: not read yet). A door entry is asked only at a door that is there.
     std::optional<bool> boss_door;
@@ -198,7 +220,9 @@ struct Actions {
     // our game, our Link is still in its area and no event runs, so any later ask of it by our game is refused at
     // the request (RefuseAsk: the manager's own "not taken"), whoever asks (its own death logic, late). While an
     // event runs the manager refuses such asks itself (the boss's logic asks every frame during its death).
-    std::uint16_t refuse_deaths = 0;
+    // fix-phantom-intro-replay-0152: bit b + 16: boss row b's intro, over in our game in this fight with that boss still
+    // there. Asked again it would play over the running fight (never a first ask: Fight::intro_over).
+    std::uint32_t refuse_deaths = 0;
     // build-boss-rally-pd: the asks to hold at the event request (HeldAsks' layout).
     std::uint32_t hold = 0;
     // fix-boss-end-hold-0144: the boss-asked settings (CoopBossWatch::kAskScenes: its Die, or Appear) of a fight whose
@@ -214,12 +238,23 @@ struct Actions {
 static_assert(kBossCount <= 16);
 
 // The glue publishes the last Tick's refuse_deaths here; the game's event request (any game thread) reads it.
-std::atomic<std::uint16_t>& RefusedDeaths();
+std::atomic<std::uint32_t>& RefusedDeaths();
 // build-boss-rally-pd: the last Tick's held asks (bit b: boss row b's intro, bit b + 16: its death); RefuseAsk
 // refuses them too, so our game's own ask waits for the area's shared start.
 std::atomic<std::uint32_t>& HeldAsks();
-// Whether our game's ask of `name` is refused now: the death (flow or setting) of a boss in RefusedDeaths.
+// Whether our game's ask of `name` is refused now: the death (flow or setting) of a boss in RefusedDeaths,
+// or the intro of a fight our game is in already.
 bool RefuseAsk(std::string_view name);
+// fix-phantom-intro-replay-0152: the "the game asked the event" lines. A room whose ask is refused asks again every
+// frame (18,229 lines in 6 minutes): an event's refusal is said once, and again only when who refused it changed
+// (`by_us`: RefuseAsk) or the event was taken in between. A taken ask is always said. One caller thread.
+class AskLines {
+public:
+    std::optional<std::string> Line(std::string_view name, bool taken, bool by_us);
+
+private:
+    std::map<std::string, bool, std::less<>> refused_;  // the event -> by_us as last said
+};
 // fix-ganon-p2-starter-0144 P1: the boss body whose performer must ask `setting` in our game, as the boss's own
 // StartEvent does (its flow finds an anchor through the starter's links; by name alone it waits there, black):
 // GetMasterSword -> Enemy_DungeonBoss_Ganon; BossDie_2 and BossBind0 -> Enemy_DungeonBoss_Ganon_SecondHalfBattle.
@@ -229,8 +264,10 @@ std::string_view StarterBody(std::string_view setting);
 class Director {
 public:
     static constexpr std::uint64_t kJoinUs = 3'000'000;      // a start we could not join in time is missed
+    static constexpr std::uint64_t kStagesWaitUs = 10'000'000;  // fix-twinrova-wipe-catch-up-0153: StagesAsk
     static constexpr std::uint64_t kIntroMaxUs = 90'000'000;  // no intro end heard: nobody waits
     static constexpr std::uint64_t kSkipEveryUs = 500'000;
+    static constexpr std::uint64_t kIntroUnmadeUs = 1'000'000;  // no boss read this long: gone, not a missed walk
     static constexpr std::uint64_t kSkipForUs = 6'000'000;
     static constexpr std::uint64_t kMoveEveryUs = 3'000'000;
     static constexpr unsigned kMoveTries = 3;
@@ -305,9 +342,10 @@ public:
     Phase phase(std::uint8_t boss) const { return boss < fights_.size() ? fights_[boss].phase : Phase::none; }
     std::uint8_t starter(std::uint8_t boss) const { return boss < fights_.size() ? fights_[boss].starter : 0; }
     // Row 136: whether our game's own death of `boss` may still run here: an outro_start of it not yet taken (the
-    // next Tick joins it), our ask of it within kJoinUs, its event playing, the wait for our copy to read dead, or
-    // any event running in our game (last Tick). Otherwise nothing of ours will run it: CoopBossBeaten::Apply gives
-    // the boss's beaten set in its area then. Present thread (the inbox under its lock).
+    // next Tick joins it), the wait for its shared start (our held ask, or our join of another's), our ask of it within
+    // kJoinUs, its event playing, the wait for our copy to read dead, or any event running in our game (last
+    // Tick). Otherwise nothing of ours will run it: CoopBossBeaten::Apply gives the boss's beaten set in its area
+    // then. Present thread (the inbox under its lock).
     bool DeathMayRun(std::uint8_t boss) const;
     // U14: the same, as the hold's name for the log (nullptr: nothing of ours will run it).
     const char* DeathHold(std::uint8_t boss) const;
@@ -325,6 +363,9 @@ public:
     // bsc-scenes-fix-close-0144: whether the boss's death is under way or over as our game heard it (any game's), and
     // whether our game heard of this fight only at its death or after (Fight::late). Present thread.
     bool DeathBegun(std::uint8_t boss) const { return boss < fights_.size() && fights_[boss].phase >= Phase::outro; }
+    // design-final-intro-late-0153 phase 2: his death was heard before our game has his last stage: kept until then
+    // (DueStep). The first half here is not dying (CoopBoss::DyingBodies): the sword scene takes it. Present thread.
+    bool DeathDue(std::uint8_t boss) const { return boss < fights_.size() && fights_[boss].death_due; }
     bool Late(std::uint8_t boss) const { return boss < fights_.size() && fights_[boss].late; }
     // T1 (design-boss-twinrova-ganondorf-0144): whether our game plays a mid-fight stage change now (a kBosses row with
     // no death event: Twinrova's merge, Ganon's sword and bind). CoopBoss::Local::stage_scene. Present thread.
@@ -353,6 +394,13 @@ private:
         std::uint64_t stage_refused_since = 0;  // fix-ganondorf-end-black-0144: our ask of a stage death first refused
         std::uint32_t stage_asks = 0;           // ... and asked again since
         bool unmade_said = false;           // row 361: the no-move line was logged (once per fight)
+        // fix-phantom-intro-replay-0152: our game's intro of this fight is over (played or skipped) and its event-appear
+        // boss has been there since: a second ask is a replay, refused. Off once the boss is gone kIntroUnmadeUs (a
+        // reload, a walk out): the next ask makes him again, so it plays (player report #30). unmade_since: 0 not gone.
+        bool intro_over = false;
+        std::uint64_t unmade_since = 0;
+        bool intro_refused = false;       // the last Tick refused a second ask of it
+        bool intro_refused_said = false;  // ... and the log said so (once per fight)
         bool intro_ran = false, outro_ran = false;  // bsc-scenes-ledger: our game ran its intro / death event
         // bsc-scenes-fix-close-0144: the fight was unknown here (phase none) when its death or heart came: our game
         // joined or rejoined (a Reset at a reconnect) after its start, so no intro could run here (report 898).
@@ -390,6 +438,8 @@ private:
         std::uint64_t own_wait_since = 0;
         bool flow_fallback = false;
         std::uint32_t not_taken = 0;
+        bool death_due = false;  // design-final-intro-late-0153 phase 2 (Boss::own_intro only): DeathDue
+        std::vector<std::uint8_t> death_done_by;  // ... whose games played that death: their next intro is a new fight
     };
     struct Playing {
         std::uint8_t boss = 0;
@@ -423,7 +473,32 @@ private:
     // fix-twinrova-join-stage2-0144: a stage change the others went past while our game was not there (it joined,
     // came back or walked in late) and that our game, still in the stage before, never ran: its own event asked here.
     void CatchUpStage(std::uint8_t s, const Local& local, std::uint64_t now_us, Actions& out);
-    void ForgetStages(std::uint8_t boss, bool ours_again);
+    void ForgetStages(std::uint8_t boss);
+    // fix-twinrova-wipe-catch-up-0153: past a stage is what stands (or plays) in our game now, told on another game's
+    // question; asked each time our game makes the boss again in a fight that is on.
+    bool PastStage(std::size_t st, const Local& local) const;
+    void TellStagesPast(const coop::protocol::BossScene& s, const Local& local, Actions& out) const;
+    void AskStages(std::uint8_t b, const Local& local, Actions& out);
+    // ... a question asked once that our game cannot answer this moment (no scene read: a menu, a load; or the merge just
+    // over and the fused body not walked yet): answered once that body stands here, within kStagesWaitUs.
+    struct StagesAsk {
+        coop::protocol::BossScene ask{};
+        std::uint64_t until = 0;
+    };
+    void StagesUnsure(const coop::protocol::BossScene& s, const Local& local, std::uint64_t now_us);
+    void StagesAskedStep(const Local& local, std::uint64_t now_us, Actions& out);
+    std::vector<StagesAsk> stages_asked_;
+    // design-final-intro-late-0153 (Boss::own_intro): our game took its own intro; another game took its own.
+    void OwnIntro(std::uint8_t b, const Local& local, std::uint64_t now_us, Actions& out);
+    void HeardOwnIntro(const coop::protocol::BossScene& s, const Local& local, std::uint64_t now_us, Actions& out);
+    // ... phase 2: his death heard before our second half stands: kept (DueDeath), the stages before it marked past
+    // (StagesPast), asked once they ran here (DueStep, once a Tick).
+    bool DeathComesLater(const coop::protocol::BossScene& s, const Local& local, std::uint64_t now_us) const;
+    void DueDeath(const coop::protocol::BossScene& s, const Local& local, std::uint64_t now_us, Actions& out);
+    void StagesPast(std::uint8_t b, std::uint64_t now_us);
+    void DueStep(std::uint8_t b, const Local& local, std::uint64_t now_us, Actions& out);
+    // ... and dropped when a player whose game played it starts the fight again (HeardOwnIntro).
+    void DropDueForNewFight(std::uint8_t b, std::uint8_t player, const Local& local, std::uint64_t now_us, Actions& out);
     // fix-twinrova-merge-0144: the sisters' merge when both died with no hit read (MergeStep, once a Tick).
     void MergeStep(const Local& local, std::uint64_t now_us, Actions& out);
     struct MergeWait {

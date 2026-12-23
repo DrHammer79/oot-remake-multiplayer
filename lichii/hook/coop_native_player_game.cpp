@@ -9,7 +9,9 @@
 #include <cstdlib>
 #include <mutex>
 #include <optional>
+#include <string>
 #include <string_view>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -19,6 +21,7 @@
 #include "coop/host/session.hpp"
 #include "coop/net/client.hpp"
 #include "coop_camera.h"
+#include "coop_local_game.h"
 #include "coop_native_guard.h"
 #include "coop_native_input.h"
 #include "coop_native_player.h"
@@ -39,6 +42,7 @@ struct Glue {
     std::array<CoopNativeInput::Receiver, CoopPlayerInput::Wraps::kMaxPlayers + 1> receivers;
     View ours{};                       // our camera on the ground (present thread writes; network thread reads)
     bool connected = false;
+    bool solo_due = false;  // Frame ran since SoloFrame last finished (OnFrame's thread)
 };
 
 Glue& TheGlue() {
@@ -55,6 +59,45 @@ std::uint64_t NowMs() {
 // design-native-copies-uses-0144 U1: a copy's buttons read gets only what its player's ConfirmGate gives.
 CoopPlayerInput::Frame GiveLive(std::uint8_t number, const CoopPlayerInput::Frame& raw) {
     return CoopNativeInput::TheGates().Give(number, raw, NowMs());
+}
+
+using CopyActors = std::array<std::uint64_t, CoopPlayerInput::Wraps::kMaxPlayers + 1>;
+
+// The pad sites' and wraps' list of the other players' real Players, from the Director's slots. Returns each player's
+// actor; `left`: any is in the game, or a stray of one. The present thread: the slots as of the last game frame
+// (SlotsSeen). A copy made since is not listed yet: an unknown Player, which never gets our pad (Wraps::WhoIs).
+CopyActors ListCopies(Glue& g, const std::vector<CoopPuppet::Director::SlotView>& slots, bool on, bool& left) {
+    // Which actor is each player's real Player here: every Player_<Age> slot of the Director that has an actor in
+    // the game (creating, live or deleting), so none of them ever reads our pad (review of the first run: a copy
+    // the wraps did not know got the game's own read, our buttons, and its reads went out as our Link's input).
+    // Only a live one that is not parked, in a session with no failure, gets its player's input; the rest a still
+    // pad. Their strays (still being deleted) a still pad too.
+    CopyActors actors{};
+    std::array<bool, CoopPlayerInput::Wraps::kMaxPlayers + 1> parked{};  // row 11 animations: no input then
+    std::vector<std::uint64_t> still;
+    for (const auto& slot : slots) {
+        if (slot.number < 1 || slot.number > CoopPlayerInput::Wraps::kMaxPlayers) continue;
+        still.insert(still.end(), slot.stray_players.begin(), slot.stray_players.end());
+        if (slot.actor == 0 || !CoopNativePlayer::IsPlayerActor(slot.actor_name) ||
+            (slot.phase != CoopPuppet::Phase::creating && slot.phase != CoopPuppet::Phase::live &&
+             slot.phase != CoopPuppet::Phase::deleting)) {
+            continue;
+        }
+        actors[slot.number] = slot.actor;
+        parked[slot.number] = slot.parked || slot.horse_seated || slot.phase != CoopPuppet::Phase::live || !on;
+    }
+    g.input.SetStill(still);
+    left = !still.empty();
+    static CopyActors gate_actors{};
+    for (std::uint8_t n = 1; n <= CoopPlayerInput::Wraps::kMaxPlayers; ++n) {
+        g.input.SetParked(n, parked[n]);
+        g.input.SetRemote(n, actors[n]);
+        // U1: a parked, gone or new copy keeps nothing waiting or held (its queue is cleared the same way).
+        if (parked[n] || actors[n] != gate_actors[n]) CoopNativeInput::TheGates().Reset(n);
+        gate_actors[n] = actors[n];
+        left = left || actors[n] != 0;
+    }
+    return actors;
 }
 
 }  // namespace
@@ -145,6 +188,33 @@ void OnEvent(const coop::net::Event& event) {
     }
 }
 
+void SoloFrame(const std::function<std::uint64_t()>& link, const std::function<std::string()>& scene) {
+    Glue& g = TheGlue();
+    if (!g.solo_due) return;
+    // fix-solo-frame-leaked-totals-0153: with no session (and no extra local players) nothing publishes to the Director:
+    // it kept the session's last scene, so its late creates and strays never saw the load that ends them.
+    // (No scene read is no load: the last one is kept, so nothing still in the game is let go.)
+    if (!CoopLocalGame::HasSeats()) {
+        if (std::string now = scene(); !now.empty()) CoopPuppet::TheDirector().SetScene(std::move(now));
+    }
+    // A create still under way or landing late may put a copy in the game that no slot lists yet. A stray the game kept
+    // stays listed (ListCopies) until it is gone. Not CoopBodyCount's leak totals: those never go down.
+    // (Asked before the slots and after: a create going late, or a late one landing, between the two is seen by one.)
+    // One copy for both: with two, a create that landed between them is in neither (no actor yet, then creating no more).
+    const bool late = CoopPuppet::TheDirector().LatePlayerLeft();
+    const auto slots = CoopPuppet::TheDirector().SlotsSeen();
+    bool left = false;
+    ListCopies(g, slots, false, left);
+    left = left || late;
+    for (const auto& slot : slots) {
+        left = left || (slot.number >= 1 && slot.number <= CoopPlayerInput::Wraps::kMaxPlayers &&
+                        slot.phase == CoopPuppet::Phase::creating);
+    }
+    left = left || CoopPuppet::TheDirector().LatePlayerLeft();
+    g.input.SetLocalSolo(left, left ? link() : 0);
+    g.solo_due = left;
+}
+
 void Frame(coop::host::Session* session, std::uint64_t main_base) {
     Glue& g = TheGlue();
     if (!Switch() || !g.wraps.Present()) {
@@ -172,35 +242,9 @@ void Frame(coop::host::Session* session, std::uint64_t main_base) {
     CoopPuppet::SetNativeAllowed(session != nullptr && On() ? 0x1fffeu : 0u);
     std::optional<View> view;
     if (const auto cam = CoopCamera::Latest()) view = CoopNativeInput::ViewOf(cam->clip_from_world);
-    // Which actor is each player's real Player here: every Player_<Age> slot of the Director that has an actor in
-    // the game (creating, live or deleting), so none of them ever reads our pad (review of the first run: a copy
-    // the wraps did not know got the game's own read, our buttons, and its reads went out as our Link's input).
-    // Only a live one that is not parked, in a session with no failure, gets its player's input; the rest a still
-    // pad. Their strays (still being deleted) a still pad too.
-    std::array<std::uint64_t, CoopPlayerInput::Wraps::kMaxPlayers + 1> actors{};
-    std::array<bool, CoopPlayerInput::Wraps::kMaxPlayers + 1> parked{};  // row 11 animations: no input then
-    std::vector<std::uint64_t> still;
-    const bool on = On();
-    for (const auto& slot : CoopPuppet::TheDirector().Slots()) {
-        if (slot.number < 1 || slot.number > CoopPlayerInput::Wraps::kMaxPlayers) continue;
-        still.insert(still.end(), slot.stray_players.begin(), slot.stray_players.end());
-        if (slot.actor == 0 || !CoopNativePlayer::IsPlayerActor(slot.actor_name) ||
-            (slot.phase != CoopPuppet::Phase::creating && slot.phase != CoopPuppet::Phase::live &&
-             slot.phase != CoopPuppet::Phase::deleting)) {
-            continue;
-        }
-        actors[slot.number] = slot.actor;
-        parked[slot.number] = slot.parked || slot.horse_seated || slot.phase != CoopPuppet::Phase::live || !on;
-    }
-    g.input.SetStill(still);
-    static std::array<std::uint64_t, CoopPlayerInput::Wraps::kMaxPlayers + 1> gate_actors{};
-    for (std::uint8_t n = 1; n <= CoopPlayerInput::Wraps::kMaxPlayers; ++n) {
-        g.input.SetParked(n, parked[n]);
-        g.input.SetRemote(n, actors[n]);
-        // U1: a parked, gone or new copy keeps nothing waiting or held (its queue is cleared the same way).
-        if (parked[n] || actors[n] != gate_actors[n]) CoopNativeInput::TheGates().Reset(n);
-        gate_actors[n] = actors[n];
-    }
+    bool left = false;
+    const CopyActors actors = ListCopies(g, CoopPuppet::TheDirector().SlotsSeen(), On(), left);
+    g.solo_due = true;  // (SoloFrame, once no session is left)
     // Row 11 G1: a player with no real Player in the game here has no copy table listed (the Director lists the
     // present remote ones, coop_puppet.cpp); one still being deleted, or of a failed session, stays listed until
     // its actor is gone, so the game's queries never take it for the player meanwhile.

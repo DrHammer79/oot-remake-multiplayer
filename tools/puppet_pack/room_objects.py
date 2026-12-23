@@ -52,13 +52,18 @@ from .eye_switches import SWITCH, _int, _place, _prefix, load_guard, read_graph,
 
 PARTS = ("ElevatorLift", "_Elevator_", "MoveFloor", "RotateFloor", "RotateBlade", "MoveSpike",
          "ExtendingPlatform", "_lift_", "ElevatorMirror", "ElevatorPit", "UpDown",
-         "FloatFloor_HookShot")
+         "FloatFloor_HookShot", "MoveClimbWall")
 # design-sync-holes-sweep-0152 phase 4: hazards whose loop is timed by a pause counter (ExecuteGenericCounter in their
 # pack's root AI: the Shadow Temple guillotines' top and bottom waits, the spike boards' wait, the fans' on/off). They are
 # no clock driver (CoopPlatforms::IsDriver leaves them out); they get a placement so CoopCounters knows which wait a pause
 # is and lines it up pause by pause (AlignPause), and their wired inputs say whether their own player drives them.
-PAUSE_PARTS = ("ShadowTemple_Guillotine_", "ShadowTemple_SpikeBoard_", "Obj_Fan_")
-NOT_DRIVING = {"Logic_Create", "Logic_Delete", "RespawnTrigger", "ForceWarp", "IisForceWarp"}
+# design-census-families-rest-0152 phase 13: the falling ceilings (Forest and Shadow Temple), whose rise-and-wait and
+# fall-and-ground times are ExecuteGenericCounterByPlug nodes of one loop.
+PAUSE_PARTS = ("ShadowTemple_Guillotine_", "ShadowTemple_SpikeBoard_", "Obj_Fan_", "Temple_FallingCeiling_")
+# EnableClumbBlock (the Spirit Temple's sliding climb walls): it only adds or removes the wall's ClimbBlocker body for the
+# local climber; the wall's looping animation moves it, whatever the input says.
+NOT_DRIVING = {"Logic_Create", "Logic_Delete", "RespawnTrigger", "ForceWarp", "IisForceWarp", "EnableClumbBlock"}
+PLAYER_INPUTS = ("RideOnPlayer", "RideOnCharacter", "IsInPlayer", "IsTargetFloor", "PlayerSensor")
 RIDER_PLUG = "RideOnPlayer"
 # sync-holes p1 (design-sync-holes-sweep-0152, phase 1): the fire plugs a player's own action sets. Each family's AI
 # lights it from a player's fire (QueryChemicalIsContactFire / QueryChemicalIsContactPlayerEmitChemicalE /
@@ -93,6 +98,20 @@ def is_light(name, plug):
     return any(rx.match(name) and plug == p for rx, p in LIGHT_PLUGS)
 
 
+# census-families-rest p10 (design-census-families-rest-0152, phase 10): the four eyes of the Gerudo Training Ground's
+# statue. Its AI writes each IsOn_* every frame from its own eye state, set by a hit of its own player
+# (QuerySensorHitIsHitTgExtention in its root.ainb) and cleared when the statue goes down; nothing saves them, and the
+# room asks its event only when one game sees all four. The same case as a room's torches: fire_lines makes the lines.
+EYE_PLUGS = (
+    (re.compile(r"^Obj_Gerudo_StoneStatue_[A-Z]_\d\d$"), ("IsOn_Xm", "IsOn_Xp", "IsOn_Zm", "IsOn_Zp")),
+)
+
+
+def is_eye(name, plug):
+    """An eye plug of a statue the switch share carries (EYE_PLUGS)."""
+    return any(rx.match(name) and plug in plugs for rx, plugs in EYE_PLUGS)
+
+
 def is_driver(name):
     """CoopPlatforms::IsDriver."""
     if name.startswith(("GroundControlActor_", "GrouondControlActor_")):
@@ -110,6 +129,11 @@ def is_paused_hazard(name):
 def is_placed(name):
     """A name kPlacements lists: a platform driver or a paused hazard."""
     return is_driver(name) or is_paused_hazard(name)
+
+
+def player_driven(why):
+    """CoopRoomObjects::PlayerDriven: that game's own player moves it, so CoopCounters never lines it up."""
+    return any(p in why for p in PLAYER_INPUTS)
 
 
 def wired_inputs(node):
@@ -290,7 +314,18 @@ def leaf_kind(leaf, eye_lines):
     return f"{ntype}: own logic node"
 
 
-def room_switches(romfs, eye_lines=frozenset(), dicts=None, shared_flags=None, fire=None):
+def mirror_pairs(raises, lowers):
+    """{line: opposite line} of the switch plugs that raise an unshared flag whose other plug lowers it (leaves() of the
+    flag's setters; a line is (scene, switch, place, plug)): the flag only mirrors that switch. The first plug is the
+    press; the second is on while nobody presses. When a room object reads that one too (through the flag), it is no
+    press to share but the line's `clears` (kept 0 while the first is held), or our own switch, still up, would answer
+    the hold by lowering the flag (Jabu-Jabu room 7)."""
+    up = {x[1:5] for x in raises if x[0] == "actor" and SWITCH.match(x[2])}
+    down = {x[1:5] for x in lowers if x[0] == "actor" and SWITCH.match(x[2])}
+    return {u: d for u in up for d in down if u[:3] == d[:3] and u[3] != d[3]}
+
+
+def room_switches(romfs, eye_lines=frozenset(), dicts=None, shared_flags=None, fire=None, clears=None):
     """(shared switch plugs, delivery) from the room graphs.
 
     `shared_flags` (coop_dungeon.cpp's flag names, g3-objects): a flag leaf not in it is followed on to its setters' inputs
@@ -304,6 +339,7 @@ def room_switches(romfs, eye_lines=frozenset(), dicts=None, shared_flags=None, f
     "stops": set}} for every fire plug (is_fire) and light plug (is_light) that any node of a room graph reads (an object, a gate's flag setter, a room step, an event
     asker), other than the plug's own object: readers what reads it, asks the events of the askers it raises,
     stops the flags that delete those askers.
+    clears: when a dict, filled with mirror_pairs() of the unshared flags the walk followed.
     """
     if dicts is None:
         dicts = zs.Dicts.from_romfs(romfs)
@@ -336,9 +372,9 @@ def room_switches(romfs, eye_lines=frozenset(), dicts=None, shared_flags=None, f
                 nodes, multi = g_
                 if src <= -100:
                     return [x for a, b in multi(-100 - src, outp) for x in leaves(pre, g_, a, b, depth + 1, seen)]
-                if src < 0 or src >= len(nodes) or depth > 16 or (id(g_), src) in seen:
+                if src < 0 or src >= len(nodes) or depth > 16 or (id(g_), src, outp) in seen:
                     return []
-                seen.add((id(g_), src))
+                seen.add((id(g_), src, outp))  # by output: one object can drive a gate with several plugs (a statue's eyes)
                 node = nodes[src]
                 outs = node["out"]["bool"]
                 plug = outs[outp] if 0 <= outp < len(outs) else ""
@@ -368,14 +404,18 @@ def room_switches(romfs, eye_lines=frozenset(), dicts=None, shared_flags=None, f
                 if flag and shared_flags is not None and flag not in shared_flags:
                     # g3-objects: a flag each game keeps on its own reaches no follower; what sets it in this group
                     # (its setters' inputs: a switch plug, a sensor) is what must reach it.
-                    found = []
+                    found, lowers = [], []
                     for spre, slogic, _ in mods:
                         sg = graph(slogic) if slogic else None
                         for setter in (sg[0] if sg else []):
                             if setter["type"].startswith("TriggerGameDataSetBool") and \
                                     setter["sdef"].get("GameDataNameBool") == flag:
+                                down = setter["type"].startswith("TriggerGameDataSetBoolFalse")
                                 for _, a, b in setter["in"]["bool"]:
-                                    found += leaves(spre, sg, a, b, depth + 1, seen)
+                                    (lowers if down else found).extend(leaves(spre, sg, a, b, depth + 1, seen))
+                    if clears is not None:
+                        clears.update(mirror_pairs(found, lowers))
+                    found += lowers
                     return found or [("node", node["type"], dict(node["imm"]))]
                 wired = [(a, b) for _, a, b in node["in"]["bool"] if a >= 0 or a <= -100]
                 if not wired:
@@ -388,7 +428,8 @@ def room_switches(romfs, eye_lines=frozenset(), dicts=None, shared_flags=None, f
                     if not (a >= 0 or a <= -100):
                         continue
                     for x in leaves(pre, g_, a, b, 0, set()):
-                        if x[0] != "actor" or not (is_fire(x[2], x[4]) or is_light(x[2], x[4])) or (x[2], x[3]) == me:
+                        if x[0] != "actor" or (x[2], x[3]) == me or not (
+                                is_fire(x[2], x[4]) or is_light(x[2], x[4]) or is_eye(x[2], x[4])):
                             continue
                         got = fire.setdefault((x[1], x[2], x[3], x[4]), {"readers": set(), "asks": set(), "stops": set()})
                         if node["type"] in ASKERS:
@@ -562,6 +603,27 @@ def fire_lines(fire, by_flag=None):
 LIGHT_HEADER = "    // sync-holes p2: the light plugs that raise no event asker (LIGHT_PLUGS, light_lines)."
 
 
+# Plugs a room object reads that have no line on purpose, each with why (fix-census-open-plugs-0153, from the room graphs).
+# The Water Temple's two are toggle crystals (SwitchHit_ToggleWeak, SwitchHit.root.ainb): one of their plugs is on all the
+# time, so a hold never ends and turns the other player's hit back. Their graph writes the plugs into a saved flag both
+# ways and the switch's BootUp reads that flag with ForceControl 1: the shared flag alone turns every game's switch.
+OPEN_PLUGS = {
+    ("InsideTheDekuTree", "Obj_StepSwitch_A_05", (-10.2, 79.4, -9.0), "OnState"):
+        "its first press goes by FirstOn (CoopEyeSwitch); from then on its BootUp reads the shared flag 0x0f8f3fa3 "
+        "(coop_dungeon.cpp AutogenFlags), which keeps OnState on in every game",
+    ("WaterTemple", "Obj_SwitchHit_A_06", (-28.5, 111.5, 3.5), "OffState"):
+        "a toggle: BootUp <- WaterTemple_Room10_01, shared both ways",
+    ("WaterTemple", "Obj_SwitchHit_A_06", (-28.5, 111.5, 3.5), "OnState"):
+        "a toggle: BootUp <- WaterTemple_Room10_01, shared both ways",
+    ("WaterTemple", "Obj_SwitchHit_A_06", (52.1, 110.0, -23.2), "OffState"):
+        "a toggle: BootUp <- WaterTemple_Room04_01, shared both ways",
+}
+
+
+EYE_HEADER = ("    // census-families-rest p10: the statue's eyes (EYE_PLUGS), guard \"own\" as a torch: held only while an eye our\n"
+              "    // own player hit is on.")
+
+
 def light_lines(light, known=frozenset(), shared=frozenset(), by_flag=None):
     """(kSwitchPlugs lines, not held comment lines) of room_switches' light plugs, sorted.
 
@@ -607,8 +669,8 @@ def main(argv=None):
     rows, riders = room_objects(args.romfs)
     eye = eye_switch_lines(args.eye_switches) if args.eye_switches else frozenset()
     flags = shared_names(args.dungeon) if args.dungeon else None
-    fire = {}
-    switches, delivery = room_switches(args.romfs, eye, shared_flags=flags, fire=fire)
+    fire, clears = {}, {}
+    switches, delivery = room_switches(args.romfs, eye, shared_flags=flags, fire=fire, clears=clears)
     if args.delivery:
         for scene, name, p, why in rows:
             if why and not why.startswith("with "):
@@ -628,18 +690,24 @@ def main(argv=None):
     askers = {}
     switch_events(args.romfs, wiring=wiring, askers=askers)
     asking = asking_lines(wiring, eye)
+    read = {s[:4] for s in switches}
+    clears = {u: d for u, d in clears.items() if d in read}
     not_held = []
     for scene, name, p, plug, users in switches:
         key = (scene, name, p, plug)
+        if key in OPEN_PLUGS or key in clears.values():
+            continue
         if key not in asking:
-            print(f'    {{"{scene}", "{name}", {{{p[0]}f, {p[1]}f, {p[2]}f}}, "{plug}", "", ""}},  // {users}')
+            opposite = f', "{clears[key][3]}"' if key in clears else ""
+            print(f'    {{"{scene}", "{name}", {{{p[0]}f, {p[1]}f, {p[2]}f}}, "{plug}", "", ""{opposite}}},  // {users}')
             continue
         guards, events, native = asking_plug(key, wiring, flags or set())
         if guards is None:
             not_held.append((key, users, events, native))
             continue
+        opposite = f', "{clears[key][3]}"' if key in clears else ""
         print(f'    {{"{scene}", "{name}", {{{p[0]}f, {p[1]}f, {p[2]}f}}, "{plug}", "{"+".join(guards)}", '
-              f'"{"+".join(events)}"}},  '
+              f'"{"+".join(events)}"{opposite}}},  '
               f'// {users}; asks {"+".join(events)}')
     print(FIRE_HEADER)
     by_flag = flag_asks(askers)
@@ -652,10 +720,16 @@ def main(argv=None):
     print(LIGHT_HEADER)
     for line in held:
         print(line)
+    print(EYE_HEADER)
+    for line in fire_lines({k: v for k, v in fire.items() if is_eye(k[1], k[3])}, by_flag):
+        print(line)
     print("// read by room objects, but the plug also raises an event asker that no flag stops: not held")
     for (scene, name, p, plug), users, events, native in not_held:
         how = ", ".join(f"{inp} <- {flag}" for inp, flag in native) or "OPEN: no shared flag reaches the switch"
         print(f"//   {scene} {name} {{{p[0]}, {p[1]}, {p[2]}}} {plug}: {users}; asks {'+'.join(events)}; {how}")
+    print("// read by room objects, no line on purpose (OPEN_PLUGS)")
+    for (scene, name, p, plug), why in sorted(OPEN_PLUGS.items()):
+        print(f"//   {scene} {name} {{{p[0]}, {p[1]}, {p[2]}}} {plug}: {why}")
     print("// light plugs with no line here or in coop_eye_switch.cpp: each raises an event asker, not held")
     for line in light_not_held:
         print(line)

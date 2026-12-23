@@ -93,7 +93,24 @@ enum class ObjectComponent : std::uint16_t {
   // record's kind words (as `strike`). Sent only with `aim`; a hit without an entry has no kind (its game's plain
   // hurt). Older builds skip it by its length.
   aim_kinds = 42,
+  // fix-twinrova-beam: where the owner's boss turns its look-IK bones (BossLookIk).
+  look_ik = 45,
+  // fix-brain-root-null-c9a58-0152: which enemy its owner's game has at this placed id: u32 ActorKind of its actor name
+  // (never 0). A placed id is the placement's hash alone, and a game with other enemies there (a randomizer seed or a
+  // mod on one side only) took this one's moves: a brain verb its own AI has no case for is a crash. A copy of another
+  // kind takes nothing (CoopObjects::Sync, docs/objects.md). Older builds skip it by its length.
+  actor = 43,
+  // A boss's final rally volley: who has sent a ball back (ObjectState::rally_done). Older builds skip it by its
+  // length (no version change).
+  rally_done = 44,
 };
+
+// Component 43's value: FNV-1a (32 bits) of the actor name, never 0.
+constexpr std::uint32_t ActorKind(std::string_view name) {
+  std::uint32_t h = 2166136261u;
+  for (const char c : name) h = (h ^ static_cast<std::uint8_t>(c)) * 16777619u;
+  return h != 0 ? h : 1;
+}
 
 struct ObjectLife {
   std::int32_t life = 0;
@@ -327,6 +344,26 @@ constexpr std::size_t BossShooterTailOnWire(BossShooterKind kind) {
                                           : 0;
 }
 
+// fix-twinrova-beam: a boss's look-IK slots that its AI gave a place (Koume's and Kotake's broom, Volvagia's head). The
+// whole state each time, the ended ones too (active false), so a late joiner and a lost sample are right by the next.
+inline constexpr std::size_t kMaxLookIkSlots = 4;
+struct LookIkSlot {
+  std::uint32_t controller = 0;     // the controller's name hash (not 0)
+  std::uint32_t variation = 0;      // its parameter variation's name hash (0: none)
+  std::uint32_t word = 0;           // the slot's plain word
+  std::array<float, 3> at{};        // the place it looks at (the world)
+  std::array<float, 3> offset{};    // added to it
+  std::uint8_t index = 0;           // arbiter index (0 to 7)
+  bool active = false;
+  std::uint8_t mode = 0;            // ended: how (the game's own value)
+  bool operator==(const LookIkSlot&) const = default;
+};
+struct BossLookIk {
+  std::vector<LookIkSlot> slots;    // 1 to 4, one per controller and index
+  bool operator==(const BossLookIk&) const = default;
+};
+bool ValidLookIkSlot(const LookIkSlot& s);
+
 // Component 39 (design-ganon-copy-shots-0144, protocol 27): what differs from one node's params block to another's, for
 // the prepare and shoot calls of component 30 (the same `seq`), so a copy builds the block itself
 // (lichii/hook/coop_boss_shooter.h BuildPrepare, BuildShoot). `cls`: 0 a prepare, else the shoot params' class.
@@ -524,8 +561,11 @@ struct ObjectState {
   std::optional<ObjectSlot> slot{};                 // design-child-ids-0142 P1: a made child's maker slot (37)
   std::optional<std::uint8_t> guard{};              // design-boss-owner-model-0144 P2: object_guard bits (38)
   std::optional<BossShooterBodies> shooter_body{};  // design-ganon-copy-shots-0144: the shooter calls' bodies (39)
+  std::optional<std::uint16_t> rally_done{};        // the final rally volley: bit n - 1 player n returned a ball (44)
   std::optional<std::uint8_t> shot_look{};          // design-trial-weapon-looks-0144 P5: its Trial look bits (40)
   std::optional<std::vector<std::uint8_t>> anim_plays{};  // design-boss-copy-smooth-0151 S1: play count per slot (41)
+  std::optional<BossLookIk> look_ik{};              // fix-twinrova-beam: where its look-IK bones turn (45)
+  std::optional<std::uint32_t> actor{};              // fix-brain-root-null-c9a58-0152: a placed enemy's ActorKind (43)
   bool operator==(const ObjectState&) const = default;
 };
 // The server's keep rule for components 25-28: each of s's keyed lists merged onto kept's (MergeKeyed); a list s
@@ -689,7 +729,30 @@ enum class DamageCause : std::uint8_t {
   // copy boss's Shooter made from the owner's shot). Amount 0; Damage::rally names the owner's shooter record. The
   // server relays it to the owner and nothing else (no hit, no stun hand-over); the owner's game decides it.
   rally_return = 15,
+  // design-cool-abilities-owner-request-0152: an area ability of the sender's (Trial of Courage) reached its copy of the
+  // owner's enemy: it asks the owner's game to start the game's condition on the real one (burning, frozen, stunned).
+  // Amount 0, no hit record. The server relays it to the owner and nothing else (no fight mark, no stun hand-over); the
+  // owner's game decides it by the sender's picks and the enemy's own setting. A game without it drops it.
+  area_burn = 16,
+  area_freeze = 17,
+  area_stun = 18,
 };
+// The game's BadCondition type an area cause asks for (Burning 0, Frozen 1, stun 6); -1: no area cause.
+constexpr int area_cond_type(std::uint8_t cause) {
+  switch (static_cast<DamageCause>(cause)) {
+    case DamageCause::area_burn: return 0;
+    case DamageCause::area_freeze: return 1;
+    case DamageCause::area_stun: return 6;
+    default: return -1;
+  }
+}
+// The area cause that asks for condition `type` (unknown: none does).
+constexpr DamageCause area_cause(int type) {
+  return type == 0   ? DamageCause::area_burn
+         : type == 1 ? DamageCause::area_freeze
+         : type == 6 ? DamageCause::area_stun
+                     : DamageCause::unknown;
+}
 // DAMAGE rally_return's ball (protocol 28, after hit_record on the wire; 16 bytes): the shooter key, the OWNER's
 // record of it (the copy maps its own), the owner's shoot seq the sender knew (the ball's id: one return each), and
 // how far the sender's Link was from the ball on its screen (metres).
@@ -875,6 +938,10 @@ struct BossScene {
 // An intro_start whose start_in_ms is this asks the boss's owner to start it (the design, C2: a copy's game asked its
 // boss's start first): the owner's game asks its own and starts it for the area at a shared time; others wait for it.
 inline constexpr std::uint16_t kBossSceneAskOwner = 0xffff;
+// An intro_start whose start_in_ms is this starts nothing: the sender's game made the boss again in a fight that is on
+// and asks which of its later stages the others are past (fix-twinrova-wipe-catch-up-0153). A game with such a stage in
+// it now answers with intro_end of that stage's row; every other game ignores it.
+inline constexpr std::uint16_t kBossSceneAskStages = 0xfffe;
 
 // BOSS_HEART: one shared heart container per boss. A client sends a claim
 // (given false) when its own game's maximum life rose in a beaten boss's

@@ -128,6 +128,8 @@ def _prefix(path):
 # A switch's inputs that put it ON through its own AI (deku-ladder, A #39): a forced, first-on or cleared input, or
 # BootUp where the room graph boots the switch from its saved flag.
 ON_INPUTS = ("ForceControl", "FirstOn", "isCleared", "IsSkipLight", "Active", "BootUp")
+# The graph's NOT nodes: the module and the game's own node.
+INVERTERS = ("InvBool", "OperateInvertBool")
 # The asker's outputs a room result can hang on (Dead and Logic_Alive are its own life).
 ASKER_OUTPUTS = ("EventBool", "EventBoolEX1", "EventBoolEX2", "EventFinish")
 # Results on the asker's outputs that change nothing kept by the room: a save prompt, Navi's balloon, the dungeon
@@ -264,11 +266,12 @@ def switch_events(romfs, dicts=None, wiring=None, askers=None, world=None, perfo
                     return [("flag-once" if once else "flag", name, plug, neg, alone)] if name else []
                 if not node["in"]["bool"]:
                     return [("node", node["type"], plug, neg, alone)]
-                # A gate, or a module call (InvBool, ...): its False output (or an inverter) negates.
-                flip = plug == "False" or "InvBool" in node["type"]
+                # A gate, or a module call: its False output, or an inverter (INVERTERS), negates.
+                flip = (plug == "False") != node["type"].startswith(INVERTERS)
                 is_or = "OR" in node["type"].upper().replace("OPERATE", "")[:2] or node["type"].startswith("OperateOR")
                 once = once or node.get("bdef", {}).get("UpdateOnce") == 1
                 wired = sum(b if a <= -100 else int(a >= 0) for name, a, b in node["in"]["bool"] if name != "UpdateOnce")
+                is_or = is_or and wired > 1  # an OR with one wired input only passes it on (Jabu-Jabu room 1's asker)
                 anded = anded or (not is_or and wired > 1)
                 found = []
                 for name, a, b in node["in"]["bool"]:
@@ -374,7 +377,7 @@ def switch_events(romfs, dicts=None, wiring=None, askers=None, world=None, perfo
                 name = str(node["sdef"].get("GameDataNameBool", ""))
                 if node["type"].startswith("HoldGameDataGetBool") and name.startswith("HavePlayedEvent."):
                     return {name[len("HavePlayedEvent."):]}
-                if not (node["type"].startswith("Operate") or "InvBool" in node["type"]):
+                if not node["type"].startswith(("Operate", *INVERTERS)):
                     return set()
                 return {e for n, a, b in node["in"]["bool"] if n != "UpdateOnce" for e in played_of(g_, a, b, depth + 1)}
 
@@ -472,6 +475,95 @@ def switch_events(romfs, dicts=None, wiring=None, askers=None, world=None, perfo
 
 
 LOAD_GUARD = "load:"  # asker_guards(): a flag the room reads only when it loads (kind "flag-once")
+
+
+PLAYED = "HavePlayedEvent."
+
+
+def _askers_behind(graph, src, out, seen):
+    """{(asker InstanceName, output plug)} that drive (src, out) through Operate gates."""
+    nodes, multi = graph
+    found = set()
+    for a, b in (multi(-100 - src, out) if src <= -100 else [(src, out)]):
+        if a < 0 or a >= len(nodes) or (a, b) in seen:
+            continue
+        seen.add((a, b))
+        node = nodes[a]
+        if node["type"] == "ActorLogicEventRequestActor":
+            outs = node["out"]["bool"]
+            found.add((node["imm"].get("InstanceName"), outs[b] if b < len(outs) else ""))
+        elif node["type"].startswith("Operate"):
+            for _, x, y in node["in"]["bool"]:
+                if x != -1:
+                    found |= _askers_behind(graph, x, y, seen)
+    return found
+
+
+def asker_sets(graph, events):
+    """[(flag, event, plug)]: every flag a TriggerGameDataSetBoolTrue of this room graph sets from an asker's output
+    (through gates). events: {asker InstanceName: its RequestEventName}."""
+    out = []
+    for node in graph[0]:
+        flag = node["sdef"].get("GameDataNameBool")
+        if node["type"] != "TriggerGameDataSetBoolTrue" or not flag:
+            continue
+        for name, a, b in node["in"]["bool"]:
+            if name != "IsDrive" or a == -1:
+                continue
+            for instance, plug in sorted(_askers_behind(graph, a, b, set()), key=str):
+                if events.get(instance):
+                    out.append((flag, events[instance], plug))
+    return out
+
+
+def played_markers(sets):
+    """fix-forest-0013-sets-0014-played-0153. sets: asker_sets() of every room graph of one scene. [(event, its
+    played mark, the writer)]: an event whose HavePlayedEvent flag ANOTHER event's asker sets (the Forest Temple's
+    painting scene sets the box puzzle's, the Ice Cavern's blue fire scene the room 6 unlock's), so that flag is no
+    proof the event ran. Its mark is the flag its own asker's EventFinish sets ("?" when it sets none: read the room
+    by hand)."""
+    out = []
+    for flag, writer, _ in sets:
+        event = flag[len(PLAYED):] if flag.startswith(PLAYED) else None
+        if not event or writer == event:
+            continue
+        own = sorted({f for f, e, plug in sets if e == event and plug == "EventFinish" and not f.startswith(PLAYED)})
+        out.append((event, own[0] if own else "?", writer))
+    return sorted(set(out))
+
+
+def scene_asker_sets(romfs, dicts=None):
+    """{scene: asker_sets() of all its room graphs} (the romfs walk of switch_events, askers only)."""
+    if dicts is None:
+        dicts = zs.Dicts.from_romfs(romfs)
+    out = {}
+    for folder in sorted(glob.glob(os.path.join(romfs, "Banc", "*"))):
+        actors, groups = [], []
+        for path in glob.glob(os.path.join(folder, "*.bcett.byml.zs")):
+            with open(path, "rb") as f:
+                root = byml.loads(dicts.decompress(f.read()))
+            actors += root.get("Actors", []) or []
+            groups += root.get("AiGroups", []) or []
+        by_hash = {_int(a["Hash"]): a for a in actors if "Hash" in a}
+        sets = []
+        for g in groups:
+            refs = g.get("References", []) or []
+            mods = [("", g.get("Logic", ""))] + [(_prefix(r["Path"]), r["Logic"]) for r in refs if "Logic" in r]
+            for pre, logic in mods:
+                path = os.path.join(romfs, "Logic", os.path.basename(str(logic)) + "b")
+                if not logic or not os.path.exists(path):
+                    continue
+                events = {}
+                for r in refs:
+                    actor = by_hash.get(_int(r["Reference"])) if "Reference" in r else None
+                    event = ((actor or {}).get("Dynamic") or {}).get("RequestEventName")
+                    if event and _prefix(r["Path"]) == pre:
+                        events[r["Id"]] = str(event)
+                with open(path, "rb") as f:
+                    sets += asker_sets(read_graph(f.read()), events)
+        if sets:
+            out[os.path.basename(folder)] = sets
+    return out
 
 
 def load_guard(guard):
@@ -664,6 +756,14 @@ def clear_events(askers, locks):
     return out
 
 
+def inert(wire):
+    """An asker that names an event but has no trigger wired and no output read (design-census-ship-0152: the Shadow
+    Temple ship's ShadowTemple_Gimmick_Departure, beside the nameless proxy that really starts the ship). With no result
+    to miss it read as "live": a false green. The 17 others of the shipped live places are leftovers too, each room read by
+    hand (docs/dungeon.md "Leftover askers"): a new one needs the same look."""
+    return "trigger" in wire and not wire["trigger"] and not wire.get("outputs") and not wire["results"]
+
+
 def asker_class(key, wire, shared, plays=()):
     """(class, why) of one asker for result only (row 98(2), owner 07:40 UTC 2026-11-17: a gimmick event another
     player played is never replayed here). "live": every room result of the asker reaches the room through a shared
@@ -671,8 +771,11 @@ def asker_class(key, wire, shared, plays=()):
     hangs on our asker's outputs (an actor input, an unshared flag, a flag the room reads only at its load), so our
     asker's outputs are set (the game's set-bool, what the event flow's EventTriggerSetEventBool does) before its held
     flags land. `plays` (performer_plays(), row 165): a performer's AS is a result no shared flag gives (the room reads
-    the played state only at its load), so such an asker is "asker" too."""
+    the played state only at its load), so such an asker is "asker" too. "inert" (inert()): it asks and gives nothing,
+    so its event is never a live place."""
     event, scene, at = key
+    if inert(wire):
+        return "inert", "a leftover: no trigger wired, no output read; its room's own graph carries the result"
     cls, _, why = classify((event, scene, "", at, "", at), {"on": [], "results": wire["results"],
                                                              "delete": wire["delete"]}, shared, locks=True)
     if plays:
@@ -814,8 +917,10 @@ def trigger_guards(askers, keep, shared, keys, one_way, plugs, world=None):
             if near and all(guard == "own" for _, guard in near):
                 # sync-holes p1 (coop_room_objects.h kOwnGuard): the hold can complete our trigger, but only when our
                 # own player lit part of it: our own play of the event, no replay.
-                proofs.add((event, scene, f"{name}.{plug}: held by the switch share only while our own player's torch "
-                                          "of this event burns (our player took part: our own play)"))
+                what = ("our own player's torch of this event burns" if plug in ("Burning", "isBurning")
+                        else "an eye of this event our own player hit is on")
+                proofs.add((event, scene, f"{name}.{plug}: held by the switch share only while {what} "
+                                          "(our player took part: our own play)"))
             elif near and all(guard for _, guard in near):
                 # g3-objects' guarded line: the share holds the plug only once the guard flags are all on in our
                 # game, and those disarm our asker, so the shared plug cannot make it ask the event.
@@ -856,12 +961,13 @@ def one_way_flags(path):
 def switch_plugs(path):
     """{(scene, switch name): [(place, plug, guard)]} of lichii/hook/coop_room_objects.cpp kSwitchPlugs. All line
     forms: {scene, name, {x, y, z}, plug}, g3-objects' {scene, name, {x, y, z}, plug, guard} (guard "" = none;
-    flags joined by '+', "load:<flag>" allowed; "own" a fire plug) and the one with the askers' events after it."""
+    flags joined by '+', "load:<flag>" allowed; "own" a fire plug), the one with the askers' events after
+    it and the one with the opposite plug after those."""
     out = {}
     if path and os.path.exists(path):
         with open(path, encoding="utf-8") as f:
             for scene, name, x, y, z, plug, guard in re.findall(
-                    r'\{"(\w+)", "(\w+)", \{([-\d.]+)f, ([-\d.]+)f, ([-\d.]+)f\}, "(\w+)"(?:, "([^"]*)")?(?:, "[^"]*")?\}', f.read()):
+                    r'\{"(\w+)", "(\w+)", \{([-\d.]+)f, ([-\d.]+)f, ([-\d.]+)f\}, "(\w+)"(?:, "([^"]*)"(?:, "[^"]*"){0,2})?\}', f.read()):
                 out.setdefault((scene, name), []).append(((float(x), float(y), float(z)), plug, guard))
     return out
 
@@ -887,10 +993,19 @@ def main(argv=None):
     ap.add_argument("--room-objects", help="coop_room_objects.cpp (the switch share's plugs; default: beside --dungeon)")
     ap.add_argument("--results", action="store_true",
                     help="print every asker of a live-place event with its result class (needs --dungeon)")
+    ap.add_argument("--played-writers", action="store_true",
+                    help="print the events whose played flag another event's asker sets (kPlayedMarkers)")
     ap.add_argument("--classify", action="store_true",
                     help="print the A/B class of each line whose plug does not latch (needs --dungeon)")
     args = ap.parse_args(argv)
     keep = live_places(args.places) if args.places else None
+    if args.played_writers:
+        print("// kPlayedMarkers (event, scene, its played mark, the other event whose asker sets its played flag)")
+        for scene, sets in sorted(scene_asker_sets(args.romfs).items()):
+            for event, mark, writer in played_markers(sets):
+                if keep is None or (event, scene) in keep:
+                    print(f'    {{"{event}", "{scene}", "{mark}", "{writer}"}},')
+        return 0
     shared = shared_flags(args.dungeon) if args.dungeon else None
     wiring = {} if args.classify else None
     askers = {} if args.results else None

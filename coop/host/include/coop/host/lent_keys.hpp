@@ -18,8 +18,8 @@
 // own and shows as usual. A total the group writes is written plus the lent
 // keys, so a lent key is not lost to another player's spend.
 //
-// lend(), give_back(), forget() and take_spent() may be called from any
-// thread; frame() and the store run on the game's thread, before the watcher.
+// lend(), give_back(), forget(), save_load() and take_spent() may be called from
+// any thread; frame(), give_all_back() and the store run on the game's thread, before the watcher.
 // Reads see a write still in the game's queue (game_flags.hpp), so a change
 // is counted the frame it is made.
 #include <cstdint>
@@ -42,6 +42,10 @@ class LentKeys {
   // A save load or a new session: the counts are the save's or the group's
   // now. Lent keys are forgotten, nothing is written.
   void forget();
+  // The game started to load a save, or has loaded one: the counts held here are of the game before it. Told at once,
+  // also while not connected (the caller's forget() comes with the session's report): give_all_back() after it takes
+  // no key out of the save.
+  void save_load();
   // The lent keys our game spent since the last call, one entry each.
   std::vector<FlagKey> take_spent();
 
@@ -49,6 +53,9 @@ class LentKeys {
   // lend() and give_back() asked into `game` (the item store, below the
   // watcher), and sees our game's own spends. Log lines for what it did.
   std::vector<std::string> frame(FlagStore& game);
+  // Instead of frame(), on the ended session's last frame and a new session's first one: every lent key our game still
+  // holds goes back, what lend() and give_back() asked is dropped, and all is forgotten. A second call does nothing.
+  std::vector<std::string> give_all_back(FlagStore& game);
 
   // Lent keys our game holds for this count now.
   std::int32_t lent(FlagKey count) const;
@@ -64,12 +71,17 @@ class LentKeys {
   // Returns what the watcher sees.
   std::int32_t observe(FlagKey key, std::int32_t game);
   void note_written(FlagKey key, std::int32_t game);
+  void observe_all(FlagStore& game);  // our game's own spends since the last frame
+  // Up to `keys` lent keys of this count out of our game, never below 0. Its log lines.
+  void take_back(FlagStore& game, FlagKey key, Count& c, std::int32_t keys, const char* why,
+                 std::vector<std::string>& lines);
 
   mutable std::mutex mutex_;
   std::map<FlagKey, Count> counts_;
   std::vector<FlagKey> asked_lends_;
   std::vector<FlagKey> asked_backs_;
   std::vector<FlagKey> spent_;
+  bool save_load_ = false;  // save_load(), while counts from before it are held
 };
 
 // The flag watcher's view of `inner`: counts with lent keys show without
@@ -85,6 +97,8 @@ class LentKeyStore final : public FlagStore {
   bool is_count(FlagKey key) override { return inner_.is_count(key); }
   bool is_max(FlagKey key) override { return inner_.is_max(key); }
   bool holds(FlagKey key) override { return inner_.holds(key); }
+  bool holds_exact(const protocol::FlagEntry& entry) override { return inner_.holds_exact(entry); }
+  const char* refusal() override { return inner_.refusal(); }
   bool busy(FlagKey key) override { return inner_.busy(key); }
   Known known(FlagKey key) override { return inner_.known(key); }  // row 1180
   bool is_one_way(FlagKey key) override { return inner_.is_one_way(key); }

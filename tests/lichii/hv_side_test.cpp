@@ -6,6 +6,7 @@
 
 #include "coop_form_anchor.h"
 #include "coop_hv_side.h"
+#include "coop_pvp.h"
 #include "coop_pvp_native.h"
 
 namespace proto = coop::protocol;
@@ -109,6 +110,22 @@ TEST_CASE("hv side: sides as the server tells them, and their lines") {
     CHECK(lines == std::vector<std::string>{"You change sides when the round ends."});
     CHECK(b.SideLine(2, true).find("you are a Hero") != std::string::npos);
     CHECK(b.SideLine(2, false).find("off") != std::string::npos);
+}
+
+TEST_CASE("hv side: a Villain picked before the Start is a Hero in the game until it") {
+    Book b;
+    b.Reset();
+    const auto name = [](std::uint8_t n) { return "P" + std::to_string(n); };
+    using E = proto::SideEntry;
+    b.OnSides({{E{1, proto::HvSide::hero}, E{2, proto::HvSide::hero}}}, 2, name, true);
+    const auto lines = b.OnSides({{E{1, proto::HvSide::hero}, E{2, proto::HvSide::villain}}}, 2, name, true);
+    REQUIRE_FALSE(lines.empty());
+    CHECK(lines[0].find("You are a Villain once the host starts") == 0);
+    CHECK(b.SideOf(2) == proto::HvSide::villain);  // the pick, for the setup page
+    CHECK(b.SideInForce(2, false) == proto::HvSide::hero);  // staged: revived and counted as in plain co-op
+    CHECK(b.Heroes(2, false) == 2);
+    CHECK(b.SideInForce(2, true) == proto::HvSide::villain);  // started
+    CHECK(b.Heroes(2, true) == 1);
 }
 
 TEST_CASE("hv side: Infection's lines, for the one taken out and the others") {
@@ -275,4 +292,38 @@ TEST_CASE("hv side: issue 400, a form's aim skips a player who is not up") {
     CHECK(CoopHvSide::AimAtBody(true, s, HvSide::hero, HvSide::hero, true));
     CHECK_FALSE(CoopHvSide::AimAtBody(true, s, HvSide::hero, HvSide::hero, false));
     CHECK_FALSE(CoopHvSide::AimAtBody(false, s, HvSide::hero, HvSide::hero, true));
+}
+
+// fix-hv-pvp-off-rest-0153: the games feed the rules CoopPvp::On, true all the time the mode is on (HitsOn).
+TEST_CASE("hv pvp off rest: with the mode on only the sides decide, whatever the PvP switch says") {
+    using proto::HvSide;
+    proto::HvSettings s{};
+    for (const bool pvp_switch : {false, true}) {
+        CAPTURE(pvp_switch);
+        s = proto::HvSettings{};
+        s.on = true;
+        const bool on = CoopPvp::HitsOn(pvp_switch, s.on);
+        const auto sword_open = [&](HvSide mine, HvSide other) {  // their copy's sword may hit our Link
+            CoopPvpNative::GateInput in;
+            in.pvp_on = CoopHvSide::PvpFor(on, s, mine, other);
+            in.wanted = true;
+            return CoopPvpNative::GateOpen(in);
+        };
+        CHECK(sword_open(HvSide::hero, HvSide::villain));
+        CHECK(sword_open(HvSide::villain, HvSide::hero));
+        CHECK_FALSE(sword_open(HvSide::hero, HvSide::hero));
+        CHECK_FALSE(sword_open(HvSide::villain, HvSide::villain));
+        // A threat beside us (down but not out): the other side, up; never our own side, friendly fire or not.
+        s.friendly_fire = true;
+        CHECK(sword_open(HvSide::hero, HvSide::hero));
+        CHECK_FALSE(sword_open(HvSide::villain, HvSide::villain));
+        CHECK(CoopHvSide::AimAtBody(on, s, HvSide::hero, HvSide::villain, true));
+        CHECK_FALSE(CoopHvSide::AimAtBody(on, s, HvSide::hero, HvSide::villain, false));
+        CHECK_FALSE(CoopHvSide::AimAtBody(on, s, HvSide::hero, HvSide::hero, true));
+        // No mode: the switch alone, as before.
+        s = proto::HvSettings{};
+        const bool off_mode = CoopPvp::HitsOn(pvp_switch, s.on);
+        CHECK(CoopHvSide::PvpFor(off_mode, s, HvSide::hero, HvSide::hero) == pvp_switch);
+        CHECK(CoopHvSide::AimAtBody(off_mode, s, HvSide::hero, HvSide::hero, true) == pvp_switch);
+    }
 }

@@ -96,11 +96,17 @@ TEST_CASE("heroes villains: the host's settings from MOD_SETTINGS, defaults, ran
                         "Enemy_Octorok", "Enemy_Dekubaba", "Enemy_Stinger", "Enemy_Skulltula", "Enemy_Poe_Joelle",
                         // design-forms-missing-kinds-0152 phase 1.
                         "Enemy_IronKnuckle_Black", "Enemy_IronKnuckle_Silver", "Enemy_IronKnuckle_White",
-                        "Enemy_LikeLike"}) {
+                        "Enemy_LikeLike",
+                        // design-forms-missing-kinds-0152 phase 2.
+                        "Enemy_Poe_Sharp", "Enemy_Poe_Flat",
+                        // design-forms-missing-kinds-0152 phase 3.
+                        "Enemy_Bubble_Green_Big", "Enemy_Bari",
+                        // design-forms-missing-kinds-0152 phase 4.
+                        "Enemy_DeadHand"}) {
     CHECK_MESSAGE(hv_kind(k), k);
   }
   for (const char* k : {"Enemy_MiddleBoss_Lizalfos", "Enemy_MiddleBoss_BigOcto", "Enemy_MiddleBoss_IronKnuckle_Nabooru",
-                        "Enemy_MiddleBoss_DarkLink", "Enemy_MiddleBoss_Poe_Meg", "Enemy_Peahat", "Enemy_DekuBaba", ""}) {
+                        "Enemy_MiddleBoss_DarkLink", "Enemy_MiddleBoss_Poe_Meg", "Enemy_Poe_Big", "Enemy_Poe_Hyrule", "Enemy_SkullKid", "Enemy_Scrub_Mad", "Enemy_Peahat", "Enemy_DekuBaba", ""}) {
     CHECK_FALSE_MESSAGE(hv_kind(k), k);
   }
 }
@@ -619,6 +625,102 @@ TEST_CASE("heroes villains: Infection, back by the host, a Villain asked for, an
   CHECK(hv.side(2) == HvSide::villain);
 }
 
+TEST_CASE("heroes villains: the Malice meter is told to its Villain alone, on a new meter and on each whole raise") {
+  HvSettings s = on();
+  HeroesVillains hv = with(3, s);
+  const auto told = [&](std::uint64_t now) { return all_of<MaliceState>(hv.tick(now), 2); };
+  CHECK(hv.tick(0).out.empty());  // no Villain, nothing to tell
+  hv.pick(2, 1, 0);
+  CHECK(told(0) == std::vector<MaliceState>{{2, 100, 0, PossessReason::none}});
+  CHECK(told(kS).empty());
+  CHECK(told(119 * kS).empty());
+  CHECK(told(120 * kS) == std::vector<MaliceState>{{2, 200, 0, PossessReason::none}});
+  CHECK(all_of<MaliceState>(hv.tick(240 * kS), 0).empty());  // to nobody else (this tick told 2 its third)
+  CHECK(told(1000 * kS).empty());                            // full: no more
+  // A Hero again, then a Villain: a new meter.
+  hv.pick(2, 0, 1000 * kS);
+  CHECK(told(1000 * kS).empty());
+  hv.pick(2, 1, 1001 * kS);
+  CHECK(told(1001 * kS) == std::vector<MaliceState>{{2, 100, 0, PossessReason::none}});
+  // A round's start gives every Villain a new one, told though it is one raise again.
+  s.rounds = true;
+  hv.set_settings(s, 1002 * kS);
+  HvResult r;
+  REQUIRE(hv.round_from(true, 1, 1003 * kS, r));
+  CHECK(told(1003 * kS) == std::vector<MaliceState>{{2, 100, 0, PossessReason::none}});
+  // Malice spawns off: nothing told; on again: told.
+  r = {};
+  REQUIRE(hv.round_from(true, 0, 1004 * kS, r));
+  s.malice = false;
+  hv.set_settings(s, 1004 * kS);
+  CHECK(told(1004 * kS).empty());
+  s.malice = true;
+  hv.set_settings(s, 1005 * kS);
+  CHECK(told(1005 * kS).size() == 1);
+  hv.stop(1006 * kS);
+  CHECK(told(1300 * kS).empty());
+}
+
+TEST_CASE("heroes villains: a raise is refused by each rule and paid only when allowed") {
+  HvSettings s = on();
+  s.villain_lives = 1;
+  HeroesVillains hv = with(3, s);
+  const auto why = [&](const HvTarget& t, std::string_view kind = "Enemy_Moblin", std::uint8_t who = 2,
+                       std::uint64_t now = 0) { return hv.check_raise(who, kind, t, now); };
+  HvTarget here;  // (a raise names no enemy: known and dead are not read)
+  here.in_reach = true;
+  hv.pick(2, 1, 0);
+  hv.tick(0);
+  CHECK(why(here) == PossessReason::none);
+  CHECK(why(here, "Enemy_Moblin", 1) == PossessReason::not_villain);
+  CHECK(why(here, "Enemy_Moblin", 9) == PossessReason::not_villain);
+  CHECK(why(here, "Enemy_DungeonBoss_PhantomGanon") == PossessReason::kind);
+  HvTarget t = here;
+  t.in_reach = false;
+  CHECK(why(t) == PossessReason::range);
+  for (bool HvTarget::* flag : {&HvTarget::outside, &HvTarget::boss_room, &HvTarget::busy}) {
+    t = here;
+    t.*flag = true;
+    CHECK(why(t) == PossessReason::event_or_boss_room);
+  }
+  t = here;
+  t.hero_m = 6.0;
+  CHECK(why(t) == PossessReason::near_hero);
+  t.hero_m = 6.1;
+  CHECK(why(t) == PossessReason::none);
+  t.shielded_m = 5.0;
+  CHECK(why(t) == PossessReason::near_hero);
+
+  // Allowed: 100 points, told by the answer alone.
+  CHECK(all_of<MaliceState>(hv.raise_answer(2, 7, PossessReason::none, 60 * kS), 2) ==
+        std::vector<MaliceState>{{2, 50, 7, PossessReason::none}});
+  CHECK(hv.tick(60 * kS).out.empty());
+  CHECK(why(here, "Enemy_Moblin", 2, 60 * kS) == PossessReason::no_malice);
+  // A refusal costs nothing, and an allowed one with no points left is a refusal.
+  CHECK(all_of<MaliceState>(hv.raise_answer(2, 8, PossessReason::range, 60 * kS), 2) ==
+        std::vector<MaliceState>{{2, 50, 8, PossessReason::range}});
+  CHECK(all_of<MaliceState>(hv.raise_answer(2, 9, PossessReason::none, 60 * kS), 2) ==
+        std::vector<MaliceState>{{2, 50, 9, PossessReason::no_malice}});
+  CHECK(all_of<MaliceState>(hv.tick(120 * kS), 2) == std::vector<MaliceState>{{2, 100, 0, PossessReason::none}});
+
+  // One a second; a dropped one does not push the next back.
+  CHECK(hv.raise_due(2, 130 * kS));
+  CHECK_FALSE(hv.raise_due(2, 130 * kS + kS / 2));
+  CHECK(hv.raise_due(2, 131 * kS));
+  CHECK_FALSE(hv.raise_due(9, 131 * kS));
+
+  hv.took(2, kEnemy, 1, 140 * kS);
+  CHECK(why(here, "Enemy_Moblin", 2, 140 * kS) == PossessReason::taken);
+  HvResult r;
+  REQUIRE(hv.from_owner(2, from_game(PossessStatus::died, 1), 141 * kS, r));
+  CHECK(why(here, "Enemy_Moblin", 2, 200 * kS) == PossessReason::lives_spent);
+  s.malice = false;
+  hv.set_settings(s, 200 * kS);
+  CHECK(why(here, "Enemy_Moblin", 2, 200 * kS) == PossessReason::mode_off);
+  hv.stop(201 * kS);
+  CHECK(why(here, "Enemy_Moblin", 2, 201 * kS) == PossessReason::mode_off);
+}
+
 TEST_CASE("heroes villains: Malice starts with a raise, grows with time, losses and hits, and pays for a raise") {
   HvSettings s = on();
   HeroesVillains hv = with(2, s);
@@ -771,4 +873,171 @@ TEST_CASE("heroes villains setup: a place is fixed at the Start, its rounds are 
   s.on = false;
   hv.set_settings(s, 0);
   CHECK(hv.place().empty());
+}
+
+// design-player-left-hold-0153 phase 3: a dropped player's place waits for its rejoin.
+TEST_CASE("heroes villains: a dropped Villain keeps its side and lives, and holds the round") {
+  HvSettings s = on();
+  s.rounds = true;
+  s.villain_lives = 3;
+  HeroesVillains hv = with(3, s);
+  hv.pick(3, 1, 0);
+  HvResult r;
+  REQUIRE(hv.round_from(true, 1, 0, r));
+  hv.took(3, kEnemy, 1, 0);
+  HvResult died;
+  REQUIRE(hv.from_owner(3, from_game(PossessStatus::died, 1), 1 * kS, died));
+  REQUIRE(hv.left(3) == 2);
+  hv.took(3, kEnemy, 2, 10 * kS);
+
+  r = hv.away(3, 12 * kS);
+  REQUIRE(all_of<PossessState>(r).size() == 1);
+  CHECK(all_of<PossessState>(r)[0].status == PossessStatus::released);
+  CHECK(r.unlock == std::vector<ObjectId>{kEnemy});
+  CHECK(all_of<SideState>(r).empty());   // (the sides did not change: no line in any chat)
+  CHECK(hv.phase() == RoundPhase::running);
+  r = hv.back(3, 30 * kS);
+  CHECK(hv.side(3) == HvSide::villain);
+  CHECK(hv.left(3) == 2);
+  REQUIRE(all_of<SideState>(r).size() == 1);
+  CHECK(all_of<RoundState>(r).size() == 1);
+
+  // Not back: the hold's end is a leave, and the round has no Villain.
+  hv.away(3, 40 * kS);
+  CHECK(hv.phase() == RoundPhase::running);
+  hv.leave(3, 70 * kS);
+  CHECK(hv.phase() == RoundPhase::ended);
+  // A player with no place kept comes in as any other.
+  hv.back(3, 71 * kS);
+  CHECK(hv.side(3) == HvSide::hero);
+}
+
+TEST_CASE("heroes villains: no round starts for a Villain who is not there") {
+  HvSettings s = on();
+  s.rounds = true;
+  HeroesVillains hv = with(3, s);
+  hv.pick(3, 1, 0);
+  hv.away(3, 0);
+  HvResult r;
+  CHECK_FALSE(hv.round_from(true, 1, 1 * kS, r));
+  hv.back(3, 2 * kS);
+  CHECK(hv.round_from(true, 1, 3 * kS, r));
+}
+
+TEST_CASE("heroes villains: a dropped Hero comes back up, and pays for the state it dropped in once") {
+  HvSettings s = on();
+  s.rounds = true;
+  s.hero_respawns = 2;
+  HeroesVillains hv = with(3, s);
+  hv.pick(3, 1, 0);
+  HvResult r;
+  REQUIRE(hv.round_from(true, 1, 0, r));
+  REQUIRE(hv.left(2) == 2);
+
+  // Dropped downed, back up: its game tells nothing, and it is up.
+  hv.dbno(2, DbnoState::downed, 1 * kS);
+  hv.away(2, 2 * kS);
+  CHECK(hv.shielded(2, 3 * kS));
+  hv.back(2, 5 * kS);
+  hv.status(2, 0, 5 * kS);
+  CHECK_FALSE(hv.shielded(2, 60 * kS));
+  CHECK(hv.left(2) == 2);
+
+  // Dropped downed, back spectating: one respawn.
+  hv.dbno(2, DbnoState::downed, 61 * kS);
+  hv.away(2, 62 * kS);
+  hv.back(2, 63 * kS);
+  hv.dbno(2, DbnoState::spectating, 63 * kS);
+  CHECK(hv.left(2) == 1);
+
+  // Dropped spectating (twice, before its game said a word), back spectating: paid already.
+  hv.away(2, 64 * kS);
+  hv.back(2, 65 * kS);
+  hv.away(2, 66 * kS);
+  hv.back(2, 67 * kS);
+  hv.dbno(2, DbnoState::spectating, 67 * kS);
+  CHECK(hv.left(2) == 1);
+  // The next one is a new one.
+  hv.dbno(2, DbnoState::up, 68 * kS);
+  hv.dbno(2, DbnoState::spectating, 69 * kS);
+  CHECK(hv.left(2) == 0);
+
+  // Out (spectating with none left): out again when it says so, and with the other Hero out the Villains win.
+  hv.dbno(2, DbnoState::up, 70 * kS);
+  hv.dbno(2, DbnoState::spectating, 71 * kS);
+  hv.away(2, 72 * kS);
+  hv.back(2, 73 * kS);
+  hv.dbno(1, DbnoState::spectating, 74 * kS);
+  hv.dbno(1, DbnoState::up, 75 * kS);
+  hv.dbno(1, DbnoState::spectating, 76 * kS);
+  hv.dbno(1, DbnoState::up, 77 * kS);
+  hv.dbno(1, DbnoState::spectating, 78 * kS);
+  CHECK(hv.phase() == RoundPhase::running);
+  hv.dbno(2, DbnoState::spectating, 79 * kS);
+  CHECK(hv.phase() == RoundPhase::ended);
+}
+
+TEST_CASE("heroes villains: a dropped Hero is not up when the time runs out") {
+  for (const bool returns : {true, false}) {
+    CAPTURE(returns);
+    HvSettings s = on();
+    s.rounds = true;
+    s.round_min = 5;
+    HeroesVillains hv = with(2, s);
+    hv.pick(2, 1, 0);
+    HvResult r;
+    REQUIRE(hv.round_from(true, 1, 0, r));
+    hv.away(1, 290 * kS);
+    if (returns) hv.back(1, 295 * kS);
+    r = hv.tick(300 * kS);
+    REQUIRE(all_of<RoundState>(r).size() == 1);
+    CHECK(all_of<RoundState>(r)[0].winner == (returns ? RoundWinner::heroes : RoundWinner::villains));
+  }
+}
+
+TEST_CASE("heroes villains: a dropped Villain earns no Malice, and is told its meter once back") {
+  HvSettings s = on();
+  s.malice = true;
+  s.malice_start = 1;
+  s.malice_s = 60;
+  HeroesVillains hv = with(2, s);
+  hv.pick(2, 1, 0);
+  REQUIRE(all_of<MaliceState>(hv.tick(1 * kS), 2).size() == 1);
+  const std::uint16_t before = hv.malice(2, 10 * kS);
+  hv.away(2, 10 * kS);
+  CHECK(all_of<MaliceState>(hv.tick(20 * kS), 2).empty());
+  CHECK(hv.malice(2, 39 * kS) == before);
+  hv.back(2, 39 * kS);
+  CHECK(hv.malice(2, 39 * kS) == before);
+  CHECK(all_of<MaliceState>(hv.tick(39 * kS), 2).size() == 1);
+  CHECK(hv.malice(2, 69 * kS) > before);
+}
+
+TEST_CASE("heroes villains: a dropped Hero's time outside the round's area stands still") {
+  HvSettings s = on();
+  s.rounds = true;
+  s.round_area = true;
+  s.hero_respawns = 0;
+  HeroesVillains hv = with(3, s);
+  hv.pick(3, 1, 0);
+  for (std::uint8_t p = 1; p <= 3; ++p) hv.place(p, "Temple");
+  HvResult r;
+  REQUIRE(hv.round_from(true, 1, 0, r, "Temple"));
+  hv.dbno(2, DbnoState::spectating, 0);   // (player 1 decides the round)
+  hv.place(1, "Field");
+  hv.tick(1 * kS);
+  hv.away(1, 11 * kS);        // 10 s outside
+  hv.tick(36 * kS);
+  hv.back(1, 40 * kS);
+  hv.tick(41 * kS);
+  hv.place(1, "Temple");      // back inside in time
+  hv.tick(42 * kS);
+  hv.place(1, "Field");
+  hv.tick(43 * kS);
+  hv.away(1, 44 * kS);
+  hv.back(1, 70 * kS);
+  hv.tick(98 * kS);
+  CHECK(hv.phase() == RoundPhase::running);
+  hv.tick(100 * kS);          // 30 s outside with the game in
+  CHECK(hv.phase() == RoundPhase::ended);
 }

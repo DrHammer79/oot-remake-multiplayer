@@ -9,7 +9,7 @@
 // (OnState, OffState) the room graph reads through its own timer (HoldGeneralTimerSwitch), delay or gates, with no
 // event and no saved flag. Dodongo's Cavern's moving ground and shortcut floor (Obj_StepSwitch_A_01 OnState through a
 // timer), its fire walls and shutters, the Forest Temple's lamp, air wall and torch, the GTG and Water Temple's
-// shutters and fountain: 12 plugs (CoopRoomObjects::SwitchPlugs, generated from the room graphs). g3-objects: 4 more
+// shutters: 10 plugs (CoopRoomObjects::SwitchPlugs, generated from the room graphs). g3-objects: 4 more
 // whose plug also raises an event asker (Jabu-Jabu room 1's shutters, the Deku Tree room D lifts, GTG room 5's chest,
 // Spirit room 19's mirror), held only once their guard flags are on in our game (Seen::armed): the result, no replay.
 //
@@ -44,6 +44,10 @@
 // sync-holes p2 (phase 2): and the Spirit Temple's big mirror (LightHit), which raises no asker: held like a timed
 // switch, so the beam it throws (Obj_SpiritTemple_RayShaft_A_06) is there in every game while one game's light falls on
 // it. Log: "sync: light from P<n>: ...".
+//
+// census-families-rest p10: and the four eyes of the Gerudo Training Ground's statue (IsOn_*), with the guard "own"
+// as a room's torches: two players who each hit some of them finish it in both games. The statue's AI writes each plug
+// every frame from its own eye state, so a hold that is let go reads 0 again. Log: "sync: eye from P<n>: ...".
 //
 // Solo: no other player in the scene, nothing is sent; no SWITCH_STATE received, nothing is held. Reads only.
 // LICHII_COOP_SWITCH_SHARE=0 turns it off; =probe sends and logs but never sets. No emulator code
@@ -92,10 +96,12 @@ struct Seen {
     std::optional<bool> asker_here;
 };
 
-// A plug to set this frame (another player's switch is on, ours is not).
+// A plug to set this frame (another player's switch is on, ours is not). `value` 0: a line's opposite plug
+// (SwitchPlug::clears), kept off while the hold is on.
 struct Hold {
     std::uint64_t address = 0;
     std::uint32_t key = 0;
+    std::uint8_t value = 1;
     bool operator==(const Hold&) const = default;
 };
 

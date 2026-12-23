@@ -5,6 +5,7 @@
 import contextlib
 import io
 import os
+import re
 import random
 import shutil
 import struct
@@ -1523,15 +1524,15 @@ class MergeRowsBetweenModsTest(MergeRowsTest):
     def link(self, mod):
         return self.rows(mod)[0]
 
-    def test_a_row_both_changed_takes_the_largest_heap_sizes_and_the_winners_other_fields(self):
+    def test_a_row_both_changed_adds_the_heap_sizes_up_and_keeps_the_winners_other_fields(self):
         cs, seed = self.heap_mods()
         self.assertEqual(self.run_all()[0], 0)
         got = self.link(self.HAND)
         self.assertEqual({k: mt._num(v) for k, v in got.items()},
-                         dict(self.LINK, InstanceHeapSize=200, PreActorRenderInfoHeapSize=40, Item=1))
+                         dict(self.LINK, InstanceHeapSize=210, PreActorRenderInfoHeapSize=40, Item=1))   # (100 + 100 + 10)
         self.assertIsInstance(got["InstanceHeapSize"], byml.UInt)   # (the winner's kind of number kept)
-        self.assertTrue(any("changed Player_Child too: its own kept. More than one changed Player_Child: the largest "
-                            "heap sizes of them kept." in line for line in self.lines))
+        self.assertTrue(any("changed Player_Child too: its own kept. More than one changed Player_Child: the heap "
+                            "sizes they add put together." in line for line in self.lines))
         self.assertEqual(read(self.path(self.CS, "romfs", "RSDB", AI)), cs)
         before = read(self.path(self.HAND, "romfs", "RSDB", AI))
         self.assertEqual(self.run_all()[0], 0)
@@ -1540,12 +1541,12 @@ class MergeRowsBetweenModsTest(MergeRowsTest):
         mt.undo(self.mods, self.say)
         self.assertEqual(read(self.path(self.HAND, "romfs", "RSDB", AI)), seed)
 
-    def test_the_other_order_keeps_the_larger_heap_sizes_too(self):
+    def test_the_other_order_adds_the_same_heap_sizes_up(self):
         cs, _ = self.heap_mods()
         self.write_list(f"on {self.CS}\non {self.HAND}\n")
         self.assertEqual(self.run_all()[0], 0)
-        self.assertEqual(self.link(self.CS), dict(self.LINK, InstanceHeapSize=200, PreActorRenderInfoHeapSize=40))
-        self.assertFalse(any("largest heap sizes" in line for line in self.lines))   # (its own were the largest)
+        self.assertEqual(self.link(self.CS), dict(self.LINK, InstanceHeapSize=210, PreActorRenderInfoHeapSize=40))
+        self.assertTrue(any("heap sizes they add" in line for line in self.lines))
 
     def test_a_row_only_one_mod_changed_keeps_its_own_heap_sizes(self):
         """A smaller heap than the game's is the mod's own choice: the game's row is not a copy that counts."""
@@ -1554,16 +1555,55 @@ class MergeRowsBetweenModsTest(MergeRowsTest):
         self.put_rows(self.HAND, [dict(self.LINK, InstanceHeapSize=90), {"__RowId": "Rando_Item", "Heap": 5}])
         self.assertEqual(self.run_all()[0], 0)
         self.assertEqual(self.link(self.HAND), dict(self.LINK, InstanceHeapSize=90))
-        self.assertFalse(any("largest heap sizes" in line for line in self.lines))
+        self.assertFalse(any("heap sizes they add" in line for line in self.lines))
 
-    def test_two_lower_mods_that_changed_a_row_give_it_their_largest_heap_sizes(self):
+    def test_two_lower_mods_that_changed_a_row_give_it_both_their_heap_sizes(self):
         self.heap_mods()
         self.put_rows(self.HAND, [dict(self.LINK), {"__RowId": "Rando_Item", "Heap": 5}])   # (Link's row as the game's)
         self.put_rows(self.THIRD, [dict(self.LINK, InstanceHeapSize=300, Model="Other")])
         self.write_list(f"on {self.HAND}\non {self.CS}\non {self.THIRD}\n")
         self.assertEqual(self.run_all()[0], 0)
-        # The row of the mod nearer the winner, with the largest heap size of each.
-        self.assertEqual(self.link(self.HAND), dict(self.LINK, InstanceHeapSize=300, PreActorRenderInfoHeapSize=40))
+        # The row of the mod nearer the winner, with the game's heap size plus what each adds (100 + 100 + 200).
+        self.assertEqual(self.link(self.HAND), dict(self.LINK, InstanceHeapSize=400, PreActorRenderInfoHeapSize=40))
+
+    def test_what_counts_as_an_addition_to_a_heap(self):
+        def heap(own, others, game=100):
+            rows = [{"InstanceHeapSize": v} for v in [own] + others]
+            row, raised = mt.added_heaps(rows[0], [[r] for r in rows], None if game is None else {"InstanceHeapSize": game})
+            return row["InstanceHeapSize"], raised
+        F = ["InstanceHeapSize"]
+        self.assertEqual(heap(110, [130, 150]), (190, F))
+        self.assertEqual(heap(90, [130]), (130, F))     # (a smaller one takes nothing from the other's addition)
+        self.assertEqual(heap(80, [90]), (90, F))       # (nobody raised it: the largest)
+        self.assertEqual(heap(110, [100]), (110, []))
+        self.assertEqual(heap(110, [130], None), (130, F))   # (a row the game does not have: the largest)
+        self.assertEqual(mt.added_heaps({"Model": "x"}, [[{"Model": "x"}], [{"InstanceHeapSize": 9}]], {})[1], [])
+
+    def test_the_pack_and_character_select_are_one_change(self):
+        """The pack is built with Character Select's rows in its own: Link's heaps never grow by them twice."""
+        self.heap_mods()
+        link = dict(self.LINK, InstanceHeapSize=200, PreActorRenderInfoHeapSize=40)
+        self.put_rows(PACK, [link, {"__RowId": "CoopPuppet_Child", "Heap": 3}])
+        with open(self.path(self.CS, "characters.json"), "w") as f:
+            f.write('{"mod": "OoT Character Select", "format": 1}')
+        # Whichever wins, no seed: the sizes as Character Select's own (the largest, as before heaps were added up).
+        for order in ((self.CS, PACK), (PACK, self.CS)):
+            with self.subTest(order=order):
+                self.write_list("".join(f"on {m}\n" for m in order) + f"off {self.HAND}\n")
+                self.assertEqual(self.run_all()[0], 0)
+                self.assertEqual(self.link_of(order[0]), link)
+                self.assertFalse(any("heap sizes they add" in line for line in self.lines))
+        # And a seed that adds 10 of its own: theirs once, and the seed's.
+        self.write_list(f"on {self.HAND}\non {self.CS}\non {PACK}\n")
+        self.assertEqual(self.run_all()[0], 0)
+        self.assertEqual(self.link_of(self.HAND), dict(link, InstanceHeapSize=210, Item=1))
+        # The pack alone and the seed: two changes.
+        self.write_list(f"on {self.HAND}\non {PACK}\noff {self.CS}\n")
+        self.assertEqual(self.run_all()[0], 0)
+        self.assertEqual(self.link_of(self.HAND), dict(link, InstanceHeapSize=210, Item=1))
+
+    def link_of(self, mod):
+        return {k: mt._num(v) for r in self.rows(mod) if r["__RowId"] == "Player_Child" for k, v in r.items()}
 
     def test_a_table_merged_before_the_heap_rule_is_merged_again_once(self):
         _, seed = self.heap_mods()
@@ -1575,7 +1615,7 @@ class MergeRowsBetweenModsTest(MergeRowsTest):
             f.write(stamp.replace(f"rule {mt.ROWS_RULE}\n", ""))   # (as an earlier kit wrote it)
         self.assertEqual(self.run_all()[0], 0)
         self.assertFalse(any("already" in line for line in self.lines if line.startswith("Actor tables")))
-        self.assertEqual(mt._num(self.link(self.HAND)["InstanceHeapSize"]), 200)
+        self.assertEqual(mt._num(self.link(self.HAND)["InstanceHeapSize"]), 210)
         self.assertIn(f"\nrule {mt.ROWS_RULE}\n", read(stamp_path).decode("utf-8"))
         self.assertEqual(self.run_all()[0], 0)
         self.assertTrue(any("already" in line for line in self.lines if line.startswith("Actor tables")))
@@ -2184,7 +2224,7 @@ class OneTimeKeysTest(unittest.TestCase):
 
     def listed(self):
         text = read(os.path.join(self.mods, mt.ONE_TIME_FILE)).decode("utf-8").split("\n")
-        self.assertEqual(text[0], "coop-one-time-keys 4")
+        self.assertEqual(text[0], "coop-one-time-keys 5")
         return (text[2], [int(l[7:], 16) for l in text if l.startswith("pickup ")],
                 [int(l[7:], 16) for l in text if l.startswith("holder ")])
 
@@ -2225,13 +2265,13 @@ class OneTimeKeysTest(unittest.TestCase):
                          ["heart 0000000000000019 container", "heart 0000000000000010 piece"])
         self.assertIn("1 heart pieces (0 in chests, 0 rewards), 1 heart containers; 0 heart map anchors", self.lines[0])
         # A list an older kit wrote (head 2 or 3: no heart lines, no chest/reward lines) is written again.
-        for old in ("coop-one-time-keys 2", "coop-one-time-keys 3"):
+        for old in ("coop-one-time-keys 2", "coop-one-time-keys 3", "coop-one-time-keys 4"):
             with open(os.path.join(self.mods, mt.ONE_TIME_FILE), "w", encoding="utf-8", newline="\n") as f:
                 f.write("\n".join([old] + text[1:]))
             self.run_it()
             self.assertNotIn("listed already", self.lines[0])
             self.assertEqual(read(os.path.join(self.mods, mt.ONE_TIME_FILE)).decode("utf-8").split("\n")[0],
-                             "coop-one-time-keys 4")
+                             "coop-one-time-keys 5")
 
     def test_heart_map_anchors_name_chest_and_reward_pieces(self):
         """Design-fix-heart-restore phase 2: the game's heart piece map anchors (HeartPieceAnchor) give every piece:
@@ -2339,6 +2379,56 @@ class OneTimeKeysTest(unittest.TestCase):
         os.remove(os.path.join(seed, "GameData", GD))
         self.run_it()
         self.assertEqual(self.twin_lines(), ([], []))
+
+    def chest_lines(self):
+        text = read(os.path.join(self.mods, mt.ONE_TIME_FILE)).decode("utf-8").split("\n")
+        return [l for l in text if l.startswith("chest ")]
+
+    def test_every_chest_a_seed_can_fill_is_shared(self):
+        """A seed makes a chest of a trap chest and of a boss's heart container, and gives it an unused saved Bool of
+        its own pick, so CoopChests::OpenedFlags cannot have it: the opened flag was shared by no list, and each
+        player took the item there. Every location of a seed (seed_chests.txt) must be in OpenedFlags or be
+        listed here from the seed's own opened table; only the Treasure Chest Game's are left to each player."""
+        here = os.path.dirname(os.path.abspath(__file__))
+        spots = {}
+        for l in read(os.path.join(here, "seed_chests.txt")).decode("utf-8").splitlines():
+            if l and not l.startswith("#"):
+                kind, h, name = l.split(" ", 2)
+                spots[int(h, 16)] = (kind, name)
+        src = read(os.path.join(here, "..", "..", "..", "lichii", "hook", "coop_chests.cpp")).decode("utf-8")
+        own = {int(h, 16): int(f, 16) for f, h in re.findall(r"\{0x([0-9a-f]{8}), 0x([0-9a-f]{16}), ", src)}
+        self.assertEqual(len(own), 194)
+        made = sorted(h for h, (kind, _) in spots.items() if kind == "made")
+        game = [h for h, (kind, _) in spots.items() if kind == "game"]
+        self.assertEqual((len(spots), len(made), len(game)), (204, 14, 11))
+        murmur = mt.autogen_flags.murmur3
+
+        def opened(flags):
+            return [{"Hash": byml.UInt(mt.CHEST_OPENED), "DefaultValue": [
+                {"Hash": byml.UInt(murmur(str(h))), "Value": byml.UInt(f)} for h, f in flags.items()]}]
+        # The game's table: its own chests and the Treasure Chest Game's. The seed's: + one Bool for each made chest.
+        table = {**own, **{h: 0x100 + i for i, h in enumerate(game)}}
+        spare = {h: 0x200 + i for i, h in enumerate(made)}
+        self.put(os.path.join(self.romfs, "Banc", "HyruleField", "HyruleField_Static.bcett.byml.zs"), {"Actors": [
+            {"Gyaml": "Obj_TBox_A_04", "Hash": byml.UInt64(h)} for h in spots]})
+        base, served = self.rows(set()), self.rows(set())
+        base["Data"]["Struct"] = opened(table)
+        served["Data"]["Struct"] = opened({**table, **spare, 0xdead: 0x300})   # 0xdead: no placement of the game
+        self.put(os.path.join(self.romfs, "GameData", GD), base)
+        self.assertEqual(self.run_it(), 0)
+        self.assertEqual(self.chest_lines(), [])   # (no seed: nothing more is shared)
+        seed_list = os.path.join(self.mods, self.SEED, "romfs", "GameData", GD)
+        self.put(seed_list, served)
+        self.assertEqual(self.run_it(), 0)
+        listed = {int(l.split(" ")[2], 16): int(l.split(" ")[1], 16) for l in self.chest_lines()}
+        self.assertEqual(listed, spare)
+        gaps = [name for h, (kind, name) in spots.items() if kind != "game" and h not in own and h not in listed]
+        self.assertEqual(gaps, [])
+        self.assertIn("14 chests the seed made listed, 1 not matched", self.lines[0])
+        # A seed that leaves the trap chests and boss hearts alone adds none.
+        self.put(seed_list, base)
+        self.run_it()
+        self.assertEqual(self.chest_lines(), [])
 
     def test_a_seed_that_is_off_is_not_served(self):
         self.put(os.path.join(self.mods, self.SEED, "romfs", "GameData", GD), self.rows({0x13}))
@@ -3237,6 +3327,36 @@ class MergeMembersTest(unittest.TestCase):
         line = next(l for l in self.lines if common in l and self.HAND in l)
         self.assertIn("Both changed %s: co-op's part made on" % pm.SYSTEM_LAYOUT, line)
 
+    def common_with(self, seed_layout, name="Seed.buil", game=None):
+        common = mt.pause_menu.COMMON_ARCHIVE
+        game = dict({"Z.buil": b"game Z"}, **(game or {}))
+        self.put(os.path.join(self.romfs, *common.split("/")), self.archive(game))
+        self.put(os.path.join(self.pack, "romfs", *common.split("/")), self.archive(dict(game, **{"Z.buil": b"pack Z"})))
+        self.put(os.path.join(self.mods, self.HAND, "romfs", *common.split("/")), self.archive(
+            dict(game, **{name: seed_layout})))
+        self.assertEqual(self.merge()[0], 0)
+        raw = read(os.path.join(self.mods, self.HAND, "romfs", *common.split("/")))
+        return sarc.read(zstandard.ZstdDecompressor().decompressobj().decompress(raw))
+
+    def test_a_seeds_layout_with_shared_objects_is_repaired_and_said(self):
+        # fix-seed-layout-boot-crash-0152: a seed's PaSystemMenu_00.buil with one list for two parts crashed every start
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import test_snail_layout as tsl
+        got = self.common_with(tsl.shared_list())
+        self.assertEqual(mt.snail_layout.own_objects(got["Seed.buil"]), (got["Seed.buil"], 0))
+        mt.snail_layout.Layout(got["Seed.buil"])
+        self.assertEqual(got["Z.buil"], b"pack Z")
+        self.assertTrue(any("damaged layout" in l and "Seed.buil" in l and "repaired" in l for l in self.lines))
+
+    def test_a_seeds_layout_that_cannot_be_repaired_is_the_games_own(self):
+        from unittest import mock
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import test_snail_layout as tsl
+        with mock.patch.object(mt.snail_layout, "own_objects", side_effect=ValueError("x")):
+            got = self.common_with(tsl.shared_list(), "S.buil", {"S.buil": b"game S"})
+        self.assertEqual(got["S.buil"], b"game S")
+        self.assertTrue(any("the game's own is used" in l and "S.buil" in l for l in self.lines))
+
     def test_a_seed_that_wins_common_keeps_co_ops_tabs_on_the_character_mods_strip(self):
         # Row 346 (owner 11-29, 0.12.0): a Mods-tab seed wins UI/Layout2Archive/Common with the Character Select mod
         # under it; both that mod and the pack change MenuOverlay_00.buil. The mod's strip alone was served (its
@@ -3565,6 +3685,45 @@ class MergeMembersTest(unittest.TestCase):
         got = self.served_by(PACK)
         self.assertEqual((got["Char.msbt"], got["Hdr.msbt"], got["Coop.msbt"]),
                          (b"mod only", b"pack header", b"pack only"))
+
+    def put_save_warp(self):
+        """(a seed whose System page has a Save Warp button of its own, Pa_Button_05: its messages; the pack's have
+        co-op's words under every name its button can have)"""
+        from test_ui_pack import make_msbt
+        pm = mt.pause_menu
+        words = [("Pa_System_00-Pa_Button_04-T_Btn_00", "Title Screen")]
+        game = {pm.PAGES_MSG: make_msbt(words)}
+        ours = pm.button_labels({pm.BUTTON_LABELS[0]: "Longshot Settings"})
+        self.put(os.path.join(self.romfs, *MALS.split("/")), self.archive(game))
+        self.put(os.path.join(self.pack, "romfs", *MALS.split("/")), self.archive(
+            {pm.PAGES_MSG: ui_pack.add_labels(game[pm.PAGES_MSG], ours)}))
+        self.put(os.path.join(self.mod, "romfs", *MALS.split("/")), self.archive(
+            {pm.PAGES_MSG: make_msbt(words + [(pm.BUTTON_LABELS[0], "Save Warp")])}))
+
+    def check_save_warp(self, served):
+        pm = mt.pause_menu
+        text = mt.msbt.read(served[pm.PAGES_MSG]).text
+        self.assertEqual([text(n) for n in pm.BUTTON_LABELS],
+                         [["Save Warp"], ["Longshot Settings"], ["Longshot Settings"]])
+        self.assertNotIn("A label both changed", "\n".join(self.lines))
+
+    def test_a_seeds_own_system_button_keeps_its_words_when_the_seed_wins(self):
+        self.put_save_warp()
+        self.assertEqual(self.merge()[0], 0)
+        self.check_save_warp(self.served_by(os.path.relpath(self.mod, self.mods)))
+
+    def test_a_seeds_own_system_button_keeps_its_words_when_the_pack_wins(self):
+        self.pack_wins_common()
+        self.put_save_warp()
+        self.assertEqual(self.merge_strip()[0], 0)
+        self.check_save_warp(self.served_by(PACK))
+
+    def test_co_ops_words_made_on_a_seeds_messages_leave_its_button_alone(self):
+        from test_ui_pack import make_msbt
+        pm = mt.pause_menu
+        d = make_msbt([(pm.BUTTON_LABELS[0], "Save Warp")])
+        text = mt.msbt.read(mt.pack_edit(MALS, pm.PAGES_MSG, {pm.PAGES_MSG: [d]})[0]).text
+        self.assertEqual([text(n) for n in pm.BUTTON_LABELS[:2]], [["Save Warp"], ["Longshot Settings"]])
 
     def pack_wins_common(self):
         """(the pack wins UI/Layout2Archive/Common over a mod that changed the - strip too: Longshot 4's profile
@@ -5589,6 +5748,73 @@ class V4PackSwapRowsTest(MergeRowsTest):
         mt.merge_rows(self.mods, self.romfs, self.say)
         self.assertTrue(self.mark_holds())
         self.assertFalse([l for l in self.lines if "is not on in the mods list" in l])
+
+
+@unittest.skipIf(zstandard is None, "needs zstandard")
+class EnemyBasesTest(unittest.TestCase):
+    """design-enhanced-enemies-shared 5: a seed's custom enemies and the game's own enemy each is a copy of."""
+    SEED = "randomizer-1"
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp(prefix="enemy_bases_test_")
+        self.mods, self.lines = os.path.join(self.dir, "mods"), []
+        os.makedirs(self.mods)
+        self.out = os.path.join(self.mods, mt.ENEMY_BASES_FILE)
+
+    def tearDown(self):
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+    def put(self, name, parent, mod=SEED, raw=None):
+        p = os.path.join(self.mods, mod, "romfs", "Pack", "Actor", name + ".pack.zs")
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        if raw is None:
+            param = {"$parent": f"Work/Actor/{parent}.engine__actor__ActorParam.gyml", "Components": {}} if parent \
+                else {"Components": {}}
+            raw = zstandard.ZstdCompressor(write_content_size=True).compress(sarc.write({
+                f"Actor/{name}.engine__actor__ActorParam.bgyml": byml.dumps(param),
+                "Actor/Enemy_Other.engine__actor__ActorParam.bgyml": byml.dumps({"$parent": "Work/Actor/Wrong.gyml"})}))
+        with open(p, "wb") as f:
+            f.write(raw)
+
+    def run_it(self):
+        self.lines = []
+        return mt.enemy_bases(self.mods, "", self.lines.append)
+
+    def test_each_custom_enemy_is_listed_with_the_games_own(self):
+        self.put("Enemy_C_BigOcto", "Enemy_MiddleBoss_BigOcto")
+        self.put("Enemy_C_XL_BigOcto", "Enemy_C_BigOcto")           # (a sized copy of a custom enemy)
+        self.put("Enemy_C_S_Stalfos", "Enemy_Stalfos")
+        self.put("Enemy_C_MimicGossipStone", "Obj_GossipStone_A_01")   # (no enemy: its own name)
+        self.put("Enemy_C_NoParent", None)
+        self.put("Enemy_C_L_Gone", "Enemy_C_NotHere")
+        self.put("Enemy_Moblin", "Enemy_Base")                       # (a changed pack of the game's own)
+        want = {"Enemy_C_BigOcto": "Enemy_MiddleBoss_BigOcto", "Enemy_C_XL_BigOcto": "Enemy_MiddleBoss_BigOcto",
+                "Enemy_C_S_Stalfos": "Enemy_Stalfos"}
+        self.assertEqual(self.run_it(), want)
+        text = read(self.out).decode("utf-8").split("\n")
+        self.assertEqual(text[0], "coop-enemy-bases 1")
+        self.assertEqual(text[2:-1], [f"base {n} {b}" for n, b in sorted(want.items())])
+        self.assertEqual(self.run_it(), want)
+        self.assertIn("already", self.lines[0])
+        self.put("Enemy_C_S_Stalfos", "Enemy_Stalfos_Weak")         # (another seed)
+        self.assertEqual(self.run_it()["Enemy_C_S_Stalfos"], "Enemy_Stalfos_Weak")
+        mt.undo(self.mods, self.lines.append)
+        self.assertFalse(os.path.exists(self.out))
+
+    def test_without_a_custom_enemy_there_is_no_file_and_no_word(self):
+        self.put("Enemy_Moblin", "Enemy_Base")
+        with open(self.out, "w") as f:
+            f.write("an old seed's")
+        self.assertEqual((self.run_it(), self.lines), ({}, []))
+        self.assertFalse(os.path.exists(self.out))
+
+    def test_a_broken_pack_is_said_left_out_and_tried_again(self):
+        self.put("Enemy_C_Dodongo", "Enemy_Dodongo")
+        self.put("Enemy_C_Anubis", None, raw=b"\x28\xb5\x2f\xfdbroken")
+        self.assertEqual(self.run_it(), {"Enemy_C_Dodongo": "Enemy_Dodongo"})
+        self.assertIn("Not read: Enemy_C_Anubis", self.lines[0])
+        self.put("Enemy_C_Anubis", "Enemy_Anubis")
+        self.assertEqual(self.run_it()["Enemy_C_Anubis"], "Enemy_Anubis")
 
 
 if __name__ == "__main__":
