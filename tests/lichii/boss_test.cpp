@@ -732,6 +732,25 @@ TEST_CASE("boss: fix-boss-intro-unmade-0143: our own fight's floor is kept, an i
     CHECK(stale.Check(std::string("ForestTemple"), Forest().arrive, is_set, true).empty());
 }
 
+TEST_CASE("boss: Phantom Ganon's appear flag from another player is put back in a save that never met him") {
+    CoopBoss::StaleBossFlags stale;
+    std::set<std::string> set{"ForestTemple_SageOfForest_BossAppearance", "SageOfForest_IsBefore_Step08"};
+    const auto is_set = [&](std::string_view n) { return set.contains(std::string(n)); };
+    const auto load = [&](const Vec& at, bool session = true) {
+        stale.Check(std::nullopt, std::nullopt, is_set);
+        return stale.Check(std::string("ForestTemple"), at, is_set, session);
+    };
+    const Vec outside{0.0f, 0.0f, 0.0f};
+    const auto out = load(outside);
+    REQUIRE(out.size() == 1);
+    CHECK(out[0] == "ForestTemple_SageOfForest_BossAppearance");
+    CHECK_FALSE(CoopBoss::StaleBossFlags::IsIntroMend(out[0]));
+    CHECK(load(outside, false).empty());      // solo or co-op idle: nothing changes
+    CHECK(load(Forest().arrive).empty());     // in the boss room: maybe a real fight
+    set.erase("SageOfForest_IsBefore_Step08");  // met here (a Game Over in the fight, or beaten): his own flag
+    CHECK(load(outside).empty());
+}
+
 TEST_CASE("boss: the boss's bodies are the boss actor, and Koume and Kotake for Twinrova") {
     for (const auto& room : CoopBoss::Rooms()) {
         const auto bodies = CoopBoss::Bodies(room);
