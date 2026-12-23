@@ -121,6 +121,42 @@ std::vector<CoopLiveEvents::Requester::Arg> BancChangeArgs(std::string_view scen
             Arg{"BootEventName", ArrivalEvent(scene, start), false}, Arg{"IsCheckAir", std::nullopt, false}};
 }
 
+// fix-mapchange-refused-0152: the event manager's state behind an answer of 0 (CoopTeleport::Refusal), read on the game's
+// thread right after its request returned. manager = [[main + kManagerPtr]]; `link`: the starter we linked (0: none).
+constexpr std::uint64_t kManagerRunning = 0x68;   // the event that runs (0: none)
+constexpr std::uint64_t kManagerFlags = 0xb8;     // u32: bit 11 or bit 0 set: every request answers 0
+constexpr std::uint64_t kManagerPending = 0xc0;   // char*: the event the manager waits for ("": none)
+constexpr std::uint64_t kStarterWord30 = 0x30;    // u32, bit 16 set: the request of this starter answers 0
+constexpr std::uint64_t kStarterWord4ac = 0x4ac;  // u32, & 3 not 0: the same
+Refusal ReadRefusal(CoopPuppet::Guest& guest, std::uint64_t main, std::uint64_t link) {
+    Refusal r;
+    std::uint64_t holder = 0, manager = 0, running = 0, name = 0;
+    std::uint32_t flags = 0;
+    if (main == 0 || !guest.Read(main + CoopLiveEvents::addr::kManagerPtr, &holder, 8) || holder == 0 ||
+        !guest.Read(holder, &manager, 8) || manager == 0 || !guest.Read(manager + kManagerFlags, &flags, 4) ||
+        !guest.Read(manager + kManagerRunning, &running, 8) || !guest.Read(manager + kManagerPending, &name, 8)) {
+        return r;
+    }
+    r.read = true;
+    r.flags = flags;
+    r.running = running != 0;
+    char text[64] = {};
+    if (name != 0 && guest.Read(name, text, sizeof text - 1)) {
+        const std::string_view seen(text);
+        // (an event's name: letters, digits, '_'; anything else is not a name we would ask)
+        if (std::all_of(seen.begin(), seen.end(), [](char c) {
+                return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_';
+            })) {
+            r.pending = seen;
+        }
+    }
+    std::uint32_t w30 = 0, w4ac = 0;
+    if (link != 0 && guest.Read(link + kStarterWord30, &w30, 4) && guest.Read(link + kStarterWord4ac, &w4ac, 4)) {
+        r.starter_gate = StarterGate(w30, w4ac);
+    }
+    return r;
+}
+
 // A map-hiding area sets this saved Bool and clears it on its own exit; a teleport skips that exit, so it stays
 // set and the minimap stays hidden in every later scene (Longshot issues 2217, 2588; its teleport clears it the
 // same way). Cleared through the game's Bool setter (queued: live value and the save's copy) when we ask the map
@@ -297,6 +333,11 @@ struct Glue {
     // was not put to the game yet): fix-arrival-giveup-residual-0152.
     std::atomic<std::uint64_t> steps{0};
     std::atomic<int> answer_seen{-1};
+    // fix-mapchange-refused-0152 (under event_mutex): the manager's state read after the last answer of 0, the starter
+    // linked to the last ask, and the arrival events our last map changes reserved (the newest last, 4 at most).
+    Refusal refusal;
+    std::uint64_t event_link = 0;
+    std::vector<std::string> arrivals;
     GameClock clock;
 
     const char* AnswerText() const {
@@ -321,6 +362,7 @@ struct Glue {
                 for (const auto& note : events.TakeNotes()) {
                     if (note.find(" asked of the game (result ") != std::string::npos) {
                         answer_seen = note.ends_with("(result 0)") ? 0 : 1;
+                        refusal = answer_seen == 0 ? ReadRefusal(guest, main, event_link) : Refusal{};
                     }
                     LOG_INFO(Core, "coop: teleport: {}", note);
                 }
@@ -1077,6 +1119,17 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<co
     std::optional<std::pair<std::string, std::string>> want_map;
     bool map_retry = false;
     int map_try = 0;
+    AskForm map_form = AskForm::map_change;
+    std::string map_pending;
+    // fix-mapchange-refused-0152: what the game's manager showed at the last answer of 0, and our arrival events.
+    Refusal map_refusal;
+    std::vector<std::string> map_arrivals;
+    {
+        std::lock_guard lock(g.event_mutex);
+        if (g.answer_seen.load() == 0) map_refusal = g.refusal;
+        map_arrivals = g.arrivals;
+    }
+    const std::string map_refusal_text = RefusalText(map_refusal);
     {
         std::lock_guard lock(g.mutex);
         // rca-trial-start-warp-0144: held while no Link stands (a run file's load: the place is read ~90 frames
@@ -1087,17 +1140,26 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<co
         case MapAsk::Act::ask:
             want_map = std::make_pair(g.map_ask.scene(), g.map_ask.start());
             map_retry = g.map_ask.retry();
+            map_form = g.map_ask.form();
+            map_pending = g.map_ask.pending();
             g.map_ask.Asked(game_now);
             map_try = g.map_ask.asks();
             break;
         case MapAsk::Act::again:
+        {
+            // fix-mapchange-refused-0152: the next ask is the one the manager's state lets through.
+            const AskForm next = NextAskForm(map_refusal, map_arrivals);
+            g.map_ask.Refused(next, map_refusal.pending);
             LOG_WARNING(Core, "coop: teleport: map change to {} at {}: not taken {} s after its ask: asked again on "
-                        "the next free frame ({} of {}); {}", g.map_ask.scene(), g.map_ask.start(),
-                        MapAsk::kAgainUs / 1'000'000, g.map_ask.asks() + 1, MapAsk::kMaxAsks, g.AnswerText());
+                        "the next free frame ({} of {}); {}{}{}; next: {}", g.map_ask.scene(), g.map_ask.start(),
+                        MapAsk::kAgainUs / 1'000'000, g.map_ask.asks() + 1, MapAsk::kMaxAsks, g.AnswerText(),
+                        map_refusal_text.empty() ? "" : ": ", map_refusal_text, AskFormText(g.map_ask.form()));
+        }
             break;
         case MapAsk::Act::failed:
-            LOG_WARNING(Core, "coop: teleport: map change to {} at {}: given up, {}; {}", g.map_ask.scene(),
-                        g.map_ask.start(), g.map_ask.why(), g.AnswerText());
+            LOG_WARNING(Core, "coop: teleport: map change to {} at {}: given up, {}; {}{}{}", g.map_ask.scene(),
+                        g.map_ask.start(), g.map_ask.why(), g.AnswerText(), map_refusal_text.empty() ? "" : ": ",
+                        map_refusal_text);
             break;
         case MapAsk::Act::none:
             if (phase == MapAsk::Phase::asked && g.map_ask.phase() == MapAsk::Phase::taken) {
@@ -1180,10 +1242,13 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<co
             map.start = want_map->second;
             map.start_event = true;
             map.no_starter = map_retry;
+            map.no_link = map_form == AskForm::no_link;
+            if (map_form == AskForm::pending_event) map.pending_event = map_pending;
             all.push_back(std::move(map));
             g.entrance_until_us = now + Glue::kEntranceOpenUs;
-            LOG_INFO(Core, "coop: teleport: map change to {} at {} ({}, ask {} of {})", want_map->first,
-                     want_map->second, map_retry ? "arrival watch retry" : "map change", map_try, MapAsk::kMaxAsks);
+            LOG_INFO(Core, "coop: teleport: map change to {} at {} ({}, ask {} of {}: {})", want_map->first,
+                     want_map->second, map_retry ? "arrival watch retry" : "map change", map_try, MapAsk::kMaxAsks,
+                     AskFormText(map_form));
         }
     }
     for (const auto& a : answers) {
@@ -1304,9 +1369,28 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<co
                             link == 0 ? "our Link's actor was not found" : "no scene or start point");
                 // An arrival watch retry not asked here: the watch still waits for it (retry_pending) and gives it
                 // up with its line after kRetryWaitUs, never in silence.
+            } else if (!act.pending_event.empty()) {
+                // fix-mapchange-refused-0152: the manager waits for an arrival event of ours that never began and
+                // refuses every other event meanwhile: that event itself, by name with no starter, as the game's
+                // own AfterChangeBanc asks it for a start with no entrance actor. No new map change: the arrival
+                // watch of the load before it stays as it is and sees this event begin.
+                LOG_WARNING(Core, "coop: teleport: the game waits for the arrival event {} of a map change of ours, "
+                            "which never began, and refuses every other event: asking that event itself with no "
+                            "starter (then the map change to {} at {}, if it is still wanted)", act.pending_event,
+                            g.event_scene, g.event_start);
+                std::lock_guard lock(g.event_mutex);
+                g.answer_seen = -1;
+                g.refusal = {};
+                g.event_link = 0;
+                g.events.WantWith(act.pending_event, {}, 0);
             } else {
-                LOG_INFO(Core, "coop: teleport: asking the game's map change event {} for {} at {} (arrival {})",
-                         kBancChangeEvent, g.event_scene, g.event_start, ArrivalEvent(g.event_scene, g.event_start));
+                // The refusal was read kAgainUs ago: with no starter only while our Link's gate still stands.
+                const bool no_link = act.no_link &&
+                                     StarterGate(coop::host::read_u32(memory, link + kStarterWord30).value_or(0),
+                                                 coop::host::read_u32(memory, link + kStarterWord4ac).value_or(0));
+                LOG_INFO(Core, "coop: teleport: asking the game's map change event {} for {} at {} (arrival {}{})",
+                         kBancChangeEvent, g.event_scene, g.event_start, ArrivalEvent(g.event_scene, g.event_start),
+                         no_link ? "; with no starter: our Link's actor starts no event now" : "");
                 if (coop::host::GameFlags(memory).get_bool(kMapIconHidden).value_or(false)) {
                     const bool cleared = coop::host::GameFlags::set_bool(memory, kMapIconHidden, false);
                     LOG_INFO(Core, "coop: teleport: the area left had hidden the minimap "
@@ -1314,7 +1398,14 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<co
                 }
                 std::lock_guard lock(g.event_mutex);
                 g.answer_seen = -1;
-                g.events.WantWith(kBancChangeEvent, BancChangeArgs(g.event_scene, g.event_start), link);
+                g.refusal = {};
+                g.event_link = no_link ? 0 : link;
+                if (std::string arrival = ArrivalEvent(g.event_scene, g.event_start); !arrival.empty()) {
+                    std::erase(g.arrivals, arrival);
+                    g.arrivals.push_back(std::move(arrival));
+                    if (g.arrivals.size() > 4) g.arrivals.erase(g.arrivals.begin());
+                }
+                g.events.WantWith(kBancChangeEvent, BancChangeArgs(g.event_scene, g.event_start), g.event_link);
                 g.watch.Begin(g.event_scene, g.event_start, game_now, act.no_starter);
                 if (g.fix_starter || act.no_starter) {
                     // The watch's retry empties the starter whatever the start: the arrival never began with it.
