@@ -14683,6 +14683,7 @@ TEST_CASE("objects: a copy puts the child its boss's AI holds for good to sleep,
     Tick(sync, back, {Morpha()});
     Tick(sync, back + 10 * kMs, {Morpha()});
     Own(sync, kBigLeever, 2, 2);
+    Tick(sync, back + 20 * kMs, {Morpha()});  // the owner's word is taken after the walk
     Tick(sync, back + 1000 * kMs, fight);
     Tick(sync, back + 1000 * kMs + Sync::kSlotWaitUs, fight);
     CHECK(sync.Removes().empty());
@@ -14700,6 +14701,7 @@ TEST_CASE("objects: a held child bound to its owner's sleeps when the owner's go
         s.actor = kTentacle;
         s.state.slot->holder = kTentacleHolder;
         sync.Receive(s);
+        Tick(sync, 15 * kMs, {Morpha()});  // the spawn is taken after the walk
         Tick(sync, 20 * kMs, fight);
         REQUIRE(sync.IdOf(0x200));
         CHECK(*sync.IdOf(0x200) == s.id);

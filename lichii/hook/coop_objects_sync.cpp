@@ -4345,6 +4345,7 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
         }
     }
     std::set<std::uint64_t> refused;
+    std::set<std::uint64_t> resting;
     std::sort(fresh.begin(), fresh.end(), [](const Seen* a, const Seen* b) {
         return std::tie(a->name, a->position[0], a->position[2]) <
                std::tie(b->name, b->position[0], b->position[2]);
@@ -4461,6 +4462,9 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
                                                                : "deleted"));
             }
             refused.insert(s->address);
+            if (BossHoldsForGood(s->name)) {
+                resting.insert(s->address);  // only here: the slot says its maker's holder has this very actor
+            }
             continue;
         } else if (const auto made = share_made_.find(s->address);
                    made != share_made_.end() && made->second.name == s->name) {
@@ -4693,12 +4697,7 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
         }
     }
     refused_ = std::move(refused);
-    resting_.clear();
-    for (const Seen& s : seen) {
-        if (refused_.contains(s.address) && BossHoldsForGood(s.name)) {
-            resting_.insert(s.address);
-        }
-    }
+    resting_ = std::move(resting);
 
     self_ = self;
     HoldEncounters(now_us);
