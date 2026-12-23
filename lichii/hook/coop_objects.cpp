@@ -1107,7 +1107,9 @@ public:
     // LICHII_COOP_OBJECTS_RELEASE=0).
     // `no_replay`: bosses on the brain path (CoopBossNative::Table::RunsOwnMoveWhenOurs, row 178): their own AI
     // goes on through the Table, no animation is played over their move.
-    void Release(const std::vector<u64>& actors, const std::vector<u64>& no_replay = {}) {
+    // `rests`: the rest animation of those that have one (Sync::RestAnimationOf): never played over their move.
+    void Release(const std::vector<u64>& actors, const std::vector<u64>& no_replay = {},
+                 const std::unordered_map<u64, std::string>& rests = {}) {
         std::lock_guard lock(mutex_);
         for (const u64 a : actors) {
             if (releases_.size() < 64) {
@@ -1136,7 +1138,13 @@ public:
                     LOG_INFO(Core, "coop: objects: {:#x} became ours: a boss on the brain path, its own AI goes "
                                    "on (no '{}' replay, row 178)", a, w->second.first);
                 }
-                if (replay && SteadyMs() - w->second.second <= kWakeReplayMs && wakes_.size() < 64) {
+                const auto rest = rests.find(a);
+                const bool gives = rest == rests.end() || Sync::GivesOwnPlayBack(w->second.first, rest->second);
+                if (replay && !gives) {
+                    LOG_INFO(Core, "coop: objects: {:#x} became ours: its own AI's '{}' is its rest: not played over "
+                                   "its move (fix-plant-stays-hidden-0152)", a, w->second.first);
+                }
+                if (replay && gives && SteadyMs() - w->second.second <= kWakeReplayMs && wakes_.size() < 64) {
                     wakes_.emplace_back(a, w->second.first);
                 }
                 wanted_.erase(w);
@@ -11566,12 +11574,16 @@ private:
         }
         if (const auto ours = sync_.TakeOursNow(); release_ && !ours.empty()) {
             std::vector<u64> no_replay;
+            std::unordered_map<u64, std::string> rests;
             for (const u64 a : ours) {
+                if (std::string rest = sync_.RestAnimationOf(a); !rest.empty()) {
+                    rests.emplace(a, std::move(rest));
+                }
                 if (CoopBossNative::TheTable().RunsOwnMoveWhenOurs(a)) {
                     no_replay.push_back(a);
                 }
             }
-            TheMover().Release(ours, no_replay);
+            TheMover().Release(ours, no_replay, rests);
         }
         // Design enemy-sync phase 3: no own wake on a copy (report 109's give-back and NoteOwnWake are gone): a
         // copy that wakes under a resting owner is handed to us at once (Sync::OwnerRests) and its AI runs here.

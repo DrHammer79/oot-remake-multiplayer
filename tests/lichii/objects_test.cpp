@@ -5847,6 +5847,22 @@ TEST_CASE("objects: fix-gohma-start-0144: a copy Gohma whose own AI found our Li
     CHECK_FALSE(run(true, "Pre_Battle_Ceiling_Wait", 2, "Enemy_Gohma_Larva"));  // no boss
 }
 
+TEST_CASE("objects: a copy made ours gets its own wake back, never its rest (fix-plant-stays-hidden-0152)") {
+    // Owner, rc3: a Deku Baba handed over in the middle of its rise was put back into its buried 'Wait' for good.
+    CHECK_FALSE(Sync::GivesOwnPlayBack("Wait", "Wait"));
+    CHECK_FALSE(Sync::GivesOwnPlayBack("Wait_LOD", "Wait"));
+    CHECK_FALSE(Sync::GivesOwnPlayBack("", "Wait"));
+    CHECK(Sync::GivesOwnPlayBack("GetUp", "Wait"));
+    CHECK(Sync::GivesOwnPlayBack("TakeOffAnticipation", "GroundWait"));  // issue 157: the Peahat's rise
+    CHECK(Sync::GivesOwnPlayBack("Wait", ""));                           // rest not known: as before
+    // The rest is the first animation seen, whatever plays later.
+    Sync sync;
+    Tick(sync, 0, {Acting(0x100, 0x11, 2, 5.0f, "Wait")});
+    Tick(sync, 66 * kMs, {Acting(0x100, 0x11, 2, 5.0f, "GetUp")});
+    CHECK(sync.RestAnimationOf(0x100) == "Wait");
+    CHECK(sync.RestAnimationOf(0x200).empty());
+}
+
 TEST_CASE("objects: a copy whose wake the Mover put back once is flagged targeting (issue 157)") {
     // A buried Peahat's AI asks for its rise once; the Mover plays the
     // owner's ground animation over it on the next game frame, so every walk
