@@ -1168,6 +1168,13 @@ enum class NoStart : std::uint8_t {
 };
 NoStart CanStart(const StartWorld& w);
 std::string_view NoStartName(NoStart n);
+// fix-form-refused-pick-silent-0153: the same reason in the player's words, the chat line of a refused pick (English, a
+// CoopI18n key). Empty for none and for pack_held (the hold has its own line: coop_rando.h SayHeld).
+std::string_view NoStartSays(NoStart n);
+// ... and a pick of another kind while a form is on: why the picked one (`next`, its own StartWorld) could not start
+// now, asked before the form that is on is ended. Not none: that form stays on. As Link (no form on) the Session answers
+// the press itself; a possession (Heroes vs Villains) keeps its own rules: none.
+NoStart NextFormRefused(bool form_on, bool possession, const StartWorld& next);
 
 // design-fix-496 F3 (row 497): the swap strip's pick is dropped (no toggle, no restart, no switch) while the form that
 // is on is dying (its life 0, the Die playing: World::form_died) or while Link's lethal loss is owed (StartWorld::dying).

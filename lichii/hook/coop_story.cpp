@@ -109,6 +109,17 @@ namespace {
 //   (Logic/Common_LinkBedSet_dd50, Land_Kokiri_House_A_Prefab_9406, flow
 //   LinkSleepInBed): it never came for that player. Nothing else in the romfs
 //   reads it, so it takes no scene and no gift from anyone.
+//   One event inside a dungeon: the meeting with Ruto in Jabu-Jabu,
+//   HavePlayedEvent.Get_StoneOfWater_MeetRuto. Its three trigger areas and an
+//   air wall at the hole go away on this flag alone, read live
+//   (Logic/InsideJabuJabuBelly_Level_Room_02_Prefab_d81f nodes 2 to 5 and 11).
+//   The event waits for Ruto's own AI (coop_story_requests.inc, class npc), so
+//   a second player who walked in there while Ruto was the first player's copy
+//   could hang in it. All it sets is shared (the hole, the light, the quest
+//   step) or given by the effects (Meet_Ruto_First, Room 02's map step). Here
+//   and not in coop_dungeon.cpp: a played flag there is held until our Link
+//   leaves the dungeon (CoopDungeon::HeldIn), and its event is told to the
+//   others to play (EventOf), which is the hang again.
 // talk: a talk Alex's play-test asked to be shared (2026-11-12): the Kokiri
 //   Shop keeper's first talk and her Deku Shield talk. Other talks stay each
 //   player's own.
@@ -217,6 +228,7 @@ constexpr std::array kFlags = std::to_array<Flag>({
     {0x62e6144cu, Kind::scene, "HavePlayedEvent.GoTo_DeathMountainCrater_FromGoronCity"},
     {0x6359aec6u, Kind::scene, "HavePlayedEvent.Dm_ZoraRiver_0000"},
     {0x64a8681cu, Kind::scene, "HavePlayedEvent.Goto_LakeHylia"},
+    {0x64d3877fu, Kind::scene, "HavePlayedEvent.Get_StoneOfWater_MeetRuto"},  // its trigger areas and wall go by it, live
     {0x65135953u, Kind::world, "HountedWasteland_TreasureBoxAppear"},
     {0x6768c297u, Kind::world, "GatheringTokenGold_Father_BacktoHuman"},
     {0x67f2941fu, Kind::scene, "HavePlayedEvent.Dm_Kakariko_0010"},
@@ -569,6 +581,15 @@ std::span<const Mend, kMends> Mends() {
 
 bool ZeldaMetMend(std::optional<bool> last_scene, std::optional<bool> met) {
     return last_scene == true && met == false;
+}
+
+bool RutoMetMend(std::optional<bool> hole_open, std::optional<std::uint32_t> step, std::optional<bool> met) {
+    // Get_StoneOfWater from the step the meeting sets: Step10, 11, 12, 13, 13_01, 14, Complete.
+    constexpr std::array<std::uint32_t, 7> kFromMeeting{0x0be69809u, 0x02428c32u, 0xc25a29d8u,
+                                                        0x2f0ed242u, 0xa6447454u, 0x84be6ff1u,
+                                                        0x4c0a63f4u};
+    return hole_open == true && met == false && step &&
+           std::find(kFromMeeting.begin(), kFromMeeting.end(), *step) != kFromMeeting.end();
 }
 
 namespace {

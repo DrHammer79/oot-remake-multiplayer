@@ -43,6 +43,10 @@ inline constexpr const char* kHostEndedHeader = "Session ended";
 inline constexpr const char* kGaveUpSays =
     "The connection was lost and could not be made again. Co-op stopped: choose Join again to retry.";
 inline constexpr const char* kLinkLostHeader = "Connection lost";
+// fix-left-guest-save-words-0153: the last line of every "co-op stopped" note while the game plays on in the co-op
+// folder (CoopSave::PlaysCoopSave), and once in the chat: the title does not offer that folder, the next join empties it.
+inline constexpr const char* kStillInCoopSave =
+    "You are still in your friend's save. For your own saves go to the title screen: what you play here is not kept.";
 
 
 // The game's screens, by their class's vtable (offsets in main, build e0f3ccfaf50065ae; docs/game-ui.md).
@@ -1661,6 +1665,18 @@ struct SystemButtonSeen {
 // Screen question (player report 261). Two at it (the mouse moved the focus just before its click): the one under the
 // mouse (`mouse`: x, y in the layout's units), else the one the focus is coming to (1), else none.
 int SystemButtonOf(const std::vector<SystemButtonSeen>& seen, std::optional<std::pair<float, float>> mouse);
+
+// --- System's button of ours beside another mod's (fix-seed-system-button-0153) ---
+// The names it can have (tools/puppet_pack/pause_menu.py SETTINGS_BUTTONS): Pa_Button_05, or the next one where a
+// randomizer seed's layout has a button of its own there (its Save Warp).
+inline constexpr int kOwnButtonFirst = 5, kOwnButtonNames = 3;   // (Pa_Button_05..07)
+// Which one is ours: the last the layout has; -1 none. `framed`: the layout has the pack's part (Pa_CoopHelp_00, made
+// with the button, all or nothing); without it every button there is another mod's.
+int OurSystemButton(bool framed, const std::array<bool, kOwnButtonNames>& have);
+// The step between System's lower rows (Options and down) when `rows` of them show from `top` (y up): the game's own
+// `step`, or less where the last would sit lower than kLowestRowY (five rows: 160 apart, as 0.11.8's five were).
+inline constexpr float kLowestRowY = -780.0f;
+float SystemRowStep(float top, float step, int rows);
 
 // --- One cursor a page (player report 276: the outline on another row or line than the one lit) ---
 // A page's focus frame (the game's own W_Select_00 and the button's Select animation, on a row or on a line of the

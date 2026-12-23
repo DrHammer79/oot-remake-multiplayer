@@ -96,7 +96,9 @@ bool MapShown(const coop::protocol::HvSettings& s, coop::protocol::HvSide viewer
 // PVP_MODE, so without this a Villain's form copy on a Hero's game is the plain one and its attack never hurts.
 bool PvpWith(const coop::protocol::HvSettings& s, coop::protocol::HvSide mine, coop::protocol::HvSide other);
 
-// PvP with `other` on this game: the session's PVP_MODE or the mode's sides (PvpWith). Every PvP gate for one
+// PvP with `other` on this game, as the server's Session::pvp_between: with the mode on its sides alone (PvpWith),
+// off the session's PvP. `pvp_on` is CoopPvp::On, which is true all the time the mode is on, so it must not count
+// then (fix-hv-pvp-off-rest-0153: it did, and every player of our own side passed the gates). Every PvP gate for one
 // player uses this: the copy choice, our strikes on their copy, their copy's sword gate and the strike decision
 // (Row 4 R4 2026-12-09: with /pvp off a Hero's sword on a Villain's form copy was dropped as "PvP off").
 bool PvpFor(bool pvp_on, const coop::protocol::HvSettings& s, coop::protocol::HvSide mine, coop::protocol::HvSide other);

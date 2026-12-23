@@ -208,6 +208,10 @@ struct Queued {
     int level = 0;
     int tries = 0;
 };
+// owner-trial-pick-while-downed-0152: a heart gift of a downed or spectating Link waits (Frame).
+bool WaitsWhileDown(const Queued& q, bool down) {
+    return down && (q.id == lv::kGrantHeart || q.id == lv::kFillerHeart);
+}
 
 struct State {
     std::mutex mutex;
@@ -462,7 +466,7 @@ bool Wanted() {
     return s.on;
 }
 
-std::vector<std::string> Frame(coop::host::FlagStore& game, CoopCheatGive::LinkLife* link) {
+std::vector<std::string> Frame(coop::host::FlagStore& game, CoopCheatGive::LinkLife* link, bool down) {
     std::vector<std::string> lines;
     State& s = The();
     std::deque<Queued> todo;
@@ -471,12 +475,18 @@ std::vector<std::string> Frame(coop::host::FlagStore& game, CoopCheatGive::LinkL
         std::lock_guard lock(s.mutex);
         if (!s.on) return lines;
         todo.swap(s.queue);
-        refresh = !s.held.known || s.frames++ % kHeldEveryFrames == 0 || !todo.empty();
+        // (a heart that waits for the revive is no work: the held view keeps its own pace while we are down)
+        const bool work = std::any_of(todo.begin(), todo.end(), [down](const Queued& q) { return !WaitsWhileDown(q, down); });
+        refresh = !s.held.known || s.frames++ % kHeldEveryFrames == 0 || work;
     }
     CoopCheatGive::LinkBackedFlags store(game, link);
     std::deque<Queued> again;
     bool age_up = false;
     for (Queued q : todo) {
+        if (WaitsWhileDown(q, down)) {
+            again.push_back(q);   // (up again first: revived or back with the next wave)
+            continue;
+        }
         const Result r = Apply(store, q.id, q.level);
         const std::string what = "rogue: grant " + NameOf(q.id) + " lv " + std::to_string(q.level);
         // (a fairy part given is asked again: FairyRoom finds the same slot, the done writes stand)

@@ -306,7 +306,10 @@ TEST_CASE("enemy forms: a form starts only from plain play, as a child, with the
                       NoStart::menu, NoStart::in_air, NoStart::adult, NoStart::dead, NoStart::carrying,
                       NoStart::carried, NoStart::held, NoStart::stunned, NoStart::downed, NoStart::pack_held}) {
         CHECK(NoStartName(n) != "?");
+        // fix-form-refused-pick-silent-0153: each has its chat line, but none and the hold (its own line)
+        CHECK(NoStartSays(n).empty() == (n == NoStart::none || n == NoStart::pack_held));
     }
+    CHECK(NoStartSays(NoStart::carrying) == "You can't change form while you hold something.");
     CHECK(NoStartName(NoStart::held) == "held by an enemy (riding its grab)");
     CHECK(NoStartName(NoStart::carrying) == "holding something");
     CHECK(NoStartName(NoStart::carried) == "being carried");
@@ -3775,6 +3778,55 @@ TEST_CASE("fix-497 F3: a pick is dropped while the form dies or the loss is owed
     CHECK(DeathEndsRestart(Leave::link_dead));
     CHECK_FALSE(DeathEndsRestart(Leave::button));
     CHECK_FALSE(DeathEndsRestart(Leave::none));
+}
+
+TEST_CASE("fix-form-refused-pick-silent-0153: a refused form to form pick keeps the form that is on") {
+    Session s;
+    Session::In i;
+    i.start.form_in_pack = true;
+    i.start.link_life = 12;
+    i.link_known = true;
+    i.toggle = true;
+    REQUIRE(s.Step(i, 0).want);
+    i.toggle = false;
+    i.form_live = i.node = true;
+    REQUIRE(s.Step(i, 10).want);
+    // As the game side does: the picked kind's start rules first, the toggle (the end of this form) only on none.
+    const auto pick = [&](const StartWorld& next, std::uint64_t now) {
+        const NoStart why = NextFormRefused(s.On(), false, next);
+        i.start = next;
+        i.toggle = why == NoStart::none;
+        const auto out = s.Step(i, now);
+        i.toggle = false;
+        CHECK(out.want == (why != NoStart::none));
+        CHECK(out.left == (why == NoStart::none ? Leave::button : Leave::none));
+        return why;
+    };
+    const StartWorld fine = i.start;
+    auto w = fine;
+    w.stunned = true;
+    CHECK(pick(w, 20) == NoStart::stunned);
+    w = fine;
+    w.carried = true;
+    CHECK(pick(w, 30) == NoStart::carried);
+    w = fine;
+    w.killed = false;
+    CHECK(pick(w, 40) == NoStart::not_killed);
+    w = fine;
+    w.pack_held = true;
+    CHECK(pick(w, 50) == NoStart::pack_held);
+    CHECK(s.On());
+    CHECK(pick(fine, 60) == NoStart::none);
+    CHECK_FALSE(s.On());
+    // As Link the Session answers the press itself; a possession keeps its own rules.
+    w = fine;
+    w.stunned = true;
+    CHECK(NextFormRefused(false, false, w) == NoStart::none);
+    CHECK(NextFormRefused(true, true, w) == NoStart::none);
+    i.start = w;
+    i.toggle = true;
+    CHECK(s.Step(i, 70).refused == NoStart::stunned);
+    CHECK_FALSE(s.On());
 }
 
 TEST_CASE("fix-497 F4: Link downed while formed ends the form as link_dead, never during the form's own death") {
