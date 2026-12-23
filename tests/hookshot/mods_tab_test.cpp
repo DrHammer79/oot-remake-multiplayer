@@ -1080,7 +1080,7 @@ TEST_CASE("mods tab (owner6 review): a fixed mod with nothing to pick still show
         CHECK(v.selected == -1);
         CHECK(RowNamed(v, "On") < 0);
         CHECK(RowNamed(v, "About") < 0);
-        CHECK(PageText(v).find("Always on") != std::string::npos);   // (its note: why it cannot be switched)
+        CHECK(PageText(v).find("Its own On setting is its switch.") != std::string::npos);   // (its note: why it cannot be switched)
         if (std::string(page) == "Fixed Thing") CHECK(RowNamed(v, "Makes grass blue.") > 0);   // (its description)
         for (const auto& r : v.rows) CHECK((r.kind == RowKind::kHeading || r.kind == RowKind::kNote));
         tab.Press(Input::kBack);
@@ -1104,7 +1104,7 @@ TEST_CASE("mods tab (owner6 review): a fixed mod whose settings all have their o
     INFO(PageText(v));
     CHECK(RowNamed(v, "Makes grass blue.") > 0);                   // (the description, a note where About stood)
     CHECK(RowNamed(v, "Makes grass blue.") < RowNamed(v, "Tint"));
-    CHECK(PageText(v).find("Always on") != std::string::npos);
+    CHECK(PageText(v).find("Its own On setting is its switch.") != std::string::npos);
     REQUIRE(v.selected == RowNamed(v, "Tint"));
     CHECK(v.help == "Bluer still.");                               // (the setting keeps its own help)
 }

@@ -684,8 +684,7 @@ void Menu::HostRuleLines(std::vector<Line>& out, bool guest) const {
     const std::string dbno_help =
         !live   ? std::string("Not in a game: nothing to switch. Every game you host starts with it on; change it there (as /dbno on and /dbno off).")
         : guest ? std::string(session_.no_host ? kServerSetsThis : kHostSetsThis)
-                : std::string("On: a player who loses their last heart goes down and crawls instead of a Game Over, "
-                              "and another player holds A beside them to revive them (as /dbno on and /dbno off).");
+                : std::string("On: at no hearts a player goes down instead of a Game Over. Hold A beside them to revive them.");
     if (dbno_read) dbno = Info(dbno);
     if (!live) dbno.value.clear();
     out.push_back({dbno, Act::kDbno, dbno_help, false, dbno_read});
@@ -809,8 +808,7 @@ void Menu::TrialLines(std::vector<Line>& out) const {
         r.fixed = !pick;
         r.left = r.right = pick;
         Line arena{r, Act::kTrialArena,
-                   "Where the run is fought: a sealed room the game itself uses for fights, or a circle in Hyrule "
-                   "Field at dusk (a story file that has reached the field)."};
+                   "Where the run is fought: a sealed room, or Hyrule Field at dusk if your story has reached it."};
         arena.read = !pick;
         out.push_back(arena);
     }
