@@ -185,9 +185,10 @@ TEST_CASE("rogue chest: its place: where it fell, else a free floor point within
     g.floor = floor;
     CHECK(ch::PlaceFor({0, 0, 0}, g) == Point{0, 0, 0});
     g.players = {Point{0.5f, 0, 0}};
-    CHECK(ch::PlaceFor({0, 0, 0}, g) == std::nullopt);   // (2 m is 1.5 m off him exactly: not nearer than that)
+    CHECK(ch::PlaceFor({0, 0, 0}, g) == Point{2, 0, 0});   // (1.5 m off him exactly: not nearer than that)
+    g.players = {Point{0.6f, 0, 0}};
+    CHECK_FALSE(ch::PlaceFor({0, 0, 0}, g).has_value());   // (the next is past 3 m, the last another floor)
     g.players = {Point{0.4f, 0, 0}};
-    CHECK(ch::PlaceFor({0, 0, 0}, g) == Point{2, 0, 0});
     g.free = [](const Point& p) { return p[0] != 2.0f; };
     CHECK_FALSE(ch::PlaceFor({0, 0, 0}, g).has_value());
     ch::Ground field;
