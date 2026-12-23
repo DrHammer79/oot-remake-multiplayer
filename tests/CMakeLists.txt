@@ -617,6 +617,7 @@ set(coop_tests_per_build_files
   lichii/hook/coop_drops.cpp lichii/hook/coop_chests.cpp lichii/hook/coop_dungeon.cpp lichii/hook/coop_story.cpp
   lichii/hook/coop_quests.cpp lichii/hook/coop_puppet_config.cpp lichii/hook/coop_ocarina_sound.cpp
   lichii/hook/coop_look_share.cpp lichii/hook/coop_voice.cpp lichii/hook/coop_link_sound.cpp
+  lichii/hook/coop_mod_data.cpp
   lichii/hook/coop_testinput.cpp)
 set(coop_tests_repo "${CMAKE_CURRENT_SOURCE_DIR}/..")
 cmake_path(NORMAL_PATH coop_tests_repo)
