@@ -844,6 +844,7 @@ void Director::LeaverStep(std::uint8_t b, std::uint64_t now_us, Actions& out) {
 }
 
 void Director::Settle(std::uint8_t b, const Local& local, Actions& out) {
+    if (b >= kBossCount) return;  // (gcc: StageParent takes a row past the table)
     Fight& f = fights_[b];
     if (f.phase == Phase::outro && f.outro_left && StageParent(b) < 0 && !kBosses[b].own_intro) {
         // Whose death it was left during it, so their end never comes. Done (the death was real) once nobody is in the
