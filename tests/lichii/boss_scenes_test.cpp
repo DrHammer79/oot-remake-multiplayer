@@ -2687,11 +2687,24 @@ TEST_CASE("fix-stage-change-start-0152: a copy's own ask of a stage change is he
         CHECK_FALSE(refused(out));
         CHECK(out.play == std::optional<std::string>(stage));
         // Our Link out of the starter's area: we will not ask it at that time, so our game's own ask is not held.
+        // (design-final-intro-late-0153: the area of Ganon's sword moment, row 11, is the whole last field: there a
+        // Link far from the starter is held too and joins at the time; only another scene is out of it.)
         Director away;
         Local far = l;
         far.position = Vec{row.at.x + 200.0f, row.at.y, row.at.z};
         away.Receive(start);
-        CHECK_FALSE(refused(away.Tick(far, {}, 30'000'000)));
+        if (row.stage == 11) {
+            CHECK(refused(away.Tick(far, {}, 30'000'000)));
+            out = away.Tick(far, {}, 30'172'000);
+            CHECK_FALSE(refused(out));
+            CHECK(out.play == std::optional<std::string>(stage));
+            Director elsewhere;
+            far.scene = "HyruleField";
+            elsewhere.Receive(start);
+            CHECK_FALSE(refused(elsewhere.Tick(far, {}, 30'000'000)));
+        } else {
+            CHECK_FALSE(refused(away.Tick(far, {}, 30'000'000)));
+        }
     }
 }
 
