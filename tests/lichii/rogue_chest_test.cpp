@@ -692,6 +692,7 @@ struct LidGame {
     std::string name{CoopRogueProp::kChestSmall};
     std::uint64_t now = 1000;
     std::vector<std::string> played{};
+    std::vector<std::uint64_t> texts{};   // where each played name stands
     int mallocs = 0;
     int marks = 0;
     bool locked = false;      // the game's setter leaves the key alone
@@ -742,6 +743,7 @@ struct LidGame {
                 std::string s;
                 for (char c = 0; guest.Read(text + s.size(), &c, 1) && c != '\0';) s += c;
                 played.push_back(s);
+                texts.push_back(text);
             }
             call = lid.Next(guest, true, result, now, kMain, facts);
         }
@@ -795,6 +797,7 @@ TEST_CASE("rogue chest lid: another player's opening plays the chest's own, then
         CHECK(g.guest.bytes[0x7500] == 0);
         g.Frame(ch::kLidMs);
         CHECK(g.played == std::vector<std::string>{opening, "OpenWait"});
+        CHECK(g.texts[0] != g.texts[1]);   // (the slot may still hold the first name's pointer)
         g.pose = "OpenWait";
         g.Frame(5000);
         CHECK(g.played.size() == 2);
