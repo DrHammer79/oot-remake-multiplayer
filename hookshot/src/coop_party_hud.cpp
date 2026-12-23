@@ -317,7 +317,9 @@ bool Hud::Find(Game& game, std::uint64_t layout, std::vector<std::string>* log) 
     labels_ = {};
     foe_looked_ = foe_found_ = foe_lit_ = false;   // (the enemy hearts' set: looked for at the first foe on this layout)
     bar_ = {};
-    bars_looked_ = bars_found_ = bars_lit_ = false;   // (the bars: at the first player with Party health on Bar)
+    // The bars: looked for at the first player with Party health on Bar. bars_lit_ is kept: the screen is Resident, so a
+    // bar lit when a load began comes through it lit, and Step puts it out when its player is gone.
+    bars_looked_ = bars_found_ = false;
     for (auto& t : label_texts_) t.Leave(steps_, now_ms_);   // (row 411: the boxes found before may still be drawn)
     if (block_ == 0) {
         const auto block = game.Call(game.At(CoopNativeUi::addr::kMalloc), {kBlockBytes, 0, 0, 0, 0});
@@ -1066,7 +1068,8 @@ void Hud::ShowBar(Game& game, Bar& bar, const std::vector<int>& quarters, float 
 }
 
 void Hud::HideBar(Game& game, Bar& bar) {
-    if (bar.alpha > 0.0f) Light(game, bar.pane, bar.lit, bar.alpha, 0.0f);   // (never lit: the pack's alpha 0 as it is)
+    // (no bar lit yet: the pack's alpha 0 as it is; else a pane found again, alpha -1, is written once whatever it had)
+    if (bar.alpha > 0.0f || bars_lit_) Light(game, bar.pane, bar.lit, bar.alpha, 0.0f);
 }
 
 // design-enemy-health-display phase 3: the enemy hearts' own set of the pack (party_hud.py foe_names), looked for once
@@ -1195,9 +1198,9 @@ bool Hud::Step(Game& game, const std::vector<Block>& blocks, std::optional<doubl
     } else {
         Hide(game, labels_[kSelf]);
     }
-    if (bars_ && !blocks.empty() && !bars_looked_) FindBars(game, log);
+    if (((bars_ && !blocks.empty()) || bars_lit_) && !bars_looked_) FindBars(game, log);   // (bars_lit_: a load, Find)
     const bool bars = bars_ && bars_found_;
-    if (!bars && bars_lit_) {   // (switched back to Hearts)
+    if (bars_lit_ && (!bars || blocks.empty())) {   // (switched back to Hearts, or nobody left)
         for (Bar& bar : bar_) HideBar(game, bar);
         bars_lit_ = false;
     }
