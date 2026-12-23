@@ -2541,6 +2541,31 @@ TEST_CASE("flag watcher: a held flag the own save already has right is not put b
   }
 }
 
+TEST_CASE("flag watcher: the host's Try Again keeps a held flag when the hold ends inside the load") {
+  FakeStore game_store = game();
+  bool hold = false;
+  HoldFlagStore store(game_store, [&hold](FlagKey key) { return hold && key == kDoor; });
+  FlagWatcher w(shared(), FlagRole::host);
+  w.set_native_loads(true);
+  w.frame(store);
+  game_store.set(kDoor, 1);
+  w.frame(store);
+  hold = true;
+  w.note_save_load_start();
+  game_store.set(kDoor, 0);
+  for (int i = 0; i < 3; ++i) w.frame(store);
+  w.note_save_loaded(true, true);
+  for (int i = 0; i < 3; ++i) w.frame(store);
+  game_store.set(kDoor, 1);
+  w.frame(store);
+  hold = false;  // the window is still open
+  w.frame(store);
+  CHECK(game_store.get(kDoor) == 1);
+  link_back(w, store);
+  for (int i = 0; i < 3; ++i) w.frame(store);
+  CHECK(game_store.get(kDoor) == 1);
+}
+
 namespace {
 
 // Row 275's guest: joined at the title (no join snapshot), its own save loads, the host's save load (FLAG_RESET)
@@ -4746,6 +4771,32 @@ TEST_CASE("flag watcher: the host's save lowers a quest step a guest holds in a 
   game_store.values[kQuestStep] = entry(kQuestStep, 9, proto::FlagKind::int32);
   CHECK(w.frame(store).empty());
   CHECK(game_store.get(kQuestStep) == 6u);
+}
+
+TEST_CASE("flag watcher: the host's load puts a held number back to the group's, not to the cleared table's 0") {
+  bool retry = false;
+  SUBCASE("Try Again") { retry = true; }
+  SUBCASE("a save behind the group") {}
+  QuestStore game_store = quest_game(2);
+  bool hold = false;
+  HoldFlagStore store(game_store, [&hold](FlagKey key) { return hold && key == kQuestStep; });
+  FlagWatcher w(SharedFlags({kQuestStep}), FlagRole::host);
+  w.set_native_loads(true);
+  w.frame(store);
+  const auto set = [&](std::uint32_t v) { game_store.values[kQuestStep] = entry(kQuestStep, v, proto::FlagKind::int32); };
+  set(5);
+  w.frame(store);
+  hold = true;
+  w.note_save_load_start();
+  set(0);  // the table cleared for the load
+  for (int i = 0; i < 3; ++i) w.frame(store);
+  w.note_save_loaded(retry, true);
+  for (int i = 0; i < 3; ++i) w.frame(store);
+  set(3);  // the save's
+  link_back(w, store);
+  hold = false;
+  for (int i = 0; i < 3; ++i) w.frame(store);
+  CHECK(game_store.get(kQuestStep) == 5u);
 }
 
 TEST_CASE("flag watcher: the host's save raising a held quest step still waits, then lands exactly (row 159)") {
