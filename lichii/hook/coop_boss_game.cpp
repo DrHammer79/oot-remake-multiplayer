@@ -861,8 +861,9 @@ bool Glue::Scenes(Core::System& system, std::uint64_t main, const Local& local, 
             }
         }
     }
-    CoopObjects::SetDyingBosses(dying, std::move(told));
-    CoopBossNative::TheTable().SetDying(std::move(dying));
+    // The table first: it releases the copy's Life step, which would swallow a told body's last life (given once).
+    CoopBossNative::TheTable().SetDying(dying);
+    CoopObjects::SetDyingBosses(std::move(dying), std::move(told));
     for (const auto& line : a.log) {
         LOG_INFO(Core, "coop: boss: {}", line);
     }
