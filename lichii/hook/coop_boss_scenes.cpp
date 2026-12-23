@@ -1967,6 +1967,13 @@ bool Director::AppearDue(std::uint8_t boss) const {
     return boss < fights_.size() && !AskedSetting(boss, "Appear").empty() && !fights_[boss].appear_taken;
 }
 
+Director::Owed Director::AppearOwed(std::uint8_t boss, std::optional<bool> pre_battle, bool event_running) const {
+    if (!AppearDue(boss) || (in_[boss] & 1u) == 0 || pre_battle != true) {
+        return {};
+    }
+    return {event_running || event_ || playing_ ? Owed::What::wait : Owed::What::ask, AskedSetting(boss, "Appear")};
+}
+
 bool Director::DeathMayRun(std::uint8_t boss) const {
     return DeathHold(boss) != nullptr;
 }

@@ -3785,6 +3785,36 @@ TEST_CASE("fix-gohma-intro-twice-0152: Gohma's own Appear plays once a fight whi
     }
 }
 
+TEST_CASE("fix-gohma-host-no-drop-scene-0152: her Appear is owed to a player in her room who did not look up, once") {
+    using What = Director::Owed::What;
+    Director d;
+    d.Tick(At(kFar, 1), {}, 1'000'000);
+    CHECK(d.AppearOwed(kGohma, true, false).what == What::none);  // not in her room
+    d.Receive(proto::BossRoom{2, kDeku, kGohma, proto::BossState::intro_end});
+    d.Tick(GohmaAt(false), {}, 2'000'000);
+    const auto owed = d.AppearOwed(kGohma, true, false);
+    CHECK(owed.what == What::ask);
+    CHECK(owed.setting == kGohmaAppear);
+    CHECK(d.AppearOwed(kGohma, true, true).what == What::wait);           // an event of ours runs
+    CHECK(d.AppearOwed(kGohma, false, false).what == What::none);         // a late arrival: she fights already
+    CHECK(d.AppearOwed(kGohma, std::nullopt, false).what == What::none);  // not read
+    for (std::uint8_t b = 1; b < 8; ++b) {
+        CHECK(d.AppearOwed(b, true, false).what == What::none);
+    }
+    CHECK_FALSE(d.Tick(GohmaAt(false, true), Took(kGohmaAppear), 3'000'000).skip);
+    CHECK(d.AppearOwed(kGohma, true, true).what == What::none);  // it plays
+    d.Tick(GohmaAt(false, true), {}, 4'000'000);
+    const Actions out = d.Tick(GohmaAt(false), {}, 24'000'000);
+    CHECK(d.AppearOwed(kGohma, true, false).what == What::none);  // it played: never twice
+    CHECK((out.refuse_deaths & kGohmaIntroBit) != 0);
+    // The next try after dying (a load): owed again.
+    Local load = GohmaAt(false);
+    load.title = true;
+    d.Tick(load, {}, 25'000'000);
+    d.Tick(GohmaAt(false), {}, 26'000'000);
+    CHECK(d.AppearOwed(kGohma, true, false).what == What::ask);
+}
+
 TEST_CASE("fix-gohma-intro-twice-0152: a late joiner gets her Appear once, the other bosses ask none of their own") {
     Director d;
     d.Receive(Scene(2, kGohma, proto::BossSceneKind::intro_start, kInRoom));

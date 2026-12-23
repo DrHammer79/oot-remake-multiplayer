@@ -1160,7 +1160,19 @@ CoopBossWatch::Asks& TheAsks() {
 }
 std::uint64_t asks_cursor = 0;
 
-void Asks(bool session) {
+// fix-gohma-host-no-drop-scene-0152: what our game owes of this copy's own Appear (Director::AppearOwed), only while our
+// game's requests are seen by name (else a taken Appear is not known, and it could play twice).
+CoopBossScenes::Director::Owed AppearOwed(const std::string& actor, bool event_running) {
+    if (!TheGlue().scenes_on || !CoopLiveEvents::TheGameRequests().Live()) return {};
+    for (const auto& room : CoopBoss::Rooms()) {
+        const auto bodies = Bodies(room);
+        if (std::find(bodies.begin(), bodies.end(), actor) == bodies.end()) continue;
+        return TheGlue().scenes.AppearOwed(room.index, CoopObjects::LastBossPreBattle(bodies), event_running);
+    }
+    return {};
+}
+
+void Asks(bool session, bool event_running) {
     if (!session) {
         std::lock_guard lock(watch_mutex);
         TheAsks().Forget();
@@ -1181,7 +1193,20 @@ void Asks(bool session) {
             }
         }
         // Its owner asked and our copy did not within 1.5 s: its own flag is set (its own AI asks the scene).
-        for (const auto& b : CoopBossAsk::TheBook().Due(now_us)) {
+        using Owed = CoopBossScenes::Director::Owed;
+        const auto can = [event_running](const CoopBossAsk::Boss& b) {
+            return AppearOwed(b.actor, event_running).what != Owed::What::wait;
+        };
+        for (const auto& b : CoopBossAsk::TheBook().Due(now_us, can)) {
+            // Her Appear: asked through our copy's own performer, as her own AI asks it. (The flag below is on the ask
+            // module's own blackboard, not found on the boss's: no log has a rise of it read, so none was ever set.)
+            // The gate lets it through as the copy's request of this ask, once.
+            if (const Owed owed = AppearOwed(b.actor, event_running); owed.what == Owed::What::ask) {
+                LOG_INFO(Core, "coop: boss ask: {} (copy): its owner's game began {} and our copy did not ask it: asked "
+                         "through our copy", b.actor, owed.setting);
+                TheGlue().body_asks.emplace_back(std::string(owed.setting), b.actor);
+                continue;
+            }
             static bool guessed = false;
             if (!std::exchange(guessed, true)) {
                 LOG_INFO(Core, "coop: boss ask guess: setting a copy's IsRequestEvent from outside starts its own "
@@ -1265,7 +1290,7 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<st
     TheGlue().Frame(system, main_base, scene, position, event_running, shut_in, session, server_now_us, in_menu,
                     boss_beaten);
     Watch(event_running, scene);
-    Asks(session != nullptr);
+    Asks(session != nullptr, event_running);
     RushEndStep(session != nullptr, scene);
     if (const auto line = CoopBossSisters::Step(
             CoopBossOrders::TheTable(), CoopBossNative::TheTable(), CoopBrainState::TheTable(),

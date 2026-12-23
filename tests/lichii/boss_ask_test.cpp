@@ -197,6 +197,48 @@ TEST_CASE("fix-boss-end-hold-0144: our boss's own request is its owner's ask: th
     }
 }
 
+TEST_CASE("fix-gohma-host-no-drop-scene-0152: one start per owner ask, by the copy itself or by our glue") {
+    const char* kAppear = "InsideTheDekuTree_BossAppear";
+    const std::vector<Boss> copy{{kGohma, "Enemy_DungeonBoss_Gohma", true}};
+    const std::vector<Boss> ours{{kGohma, "Enemy_DungeonBoss_Gohma", false}};
+    Book b;
+    b.Publish(copy);
+    SUBCASE("our Link looks up too: its own request went through, so nothing is asked for it after 1.5 s") {
+        CHECK(b.Gate(kAppear, 9 * kS) == Verdict::hold);
+        b.MarkIn(kGohma, 1, 10 * kS, 2);
+        CHECK(b.Gate(kAppear, 10 * kS) == Verdict::owner_asked);
+        CHECK(b.Due(12 * kS).empty());
+    }
+    SUBCASE("our Link does not look up: due once, and while an event of ours runs it waits") {
+        b.MarkIn(kGohma, 1, 10 * kS, 2);
+        CHECK(b.Due(12 * kS, [](const Boss&) { return false; }).empty());
+        CHECK(b.Due(14 * kS, [](const Boss&) { return true; }).size() == 1);
+        CHECK(b.Due(15 * kS).empty());
+        CHECK(b.Gate(kAppear, 14 * kS) == Verdict::owner_asked);  // the glue's request passes as this ask's
+    }
+    SUBCASE("she becomes ours while our copy's ask is held (her owner left or died): the next request passes") {
+        CHECK(b.Gate(kAppear, 9 * kS) == Verdict::hold);
+        b.Publish(ours);
+        CHECK(b.Gate(kAppear, 9 * kS + 16'000) == Verdict::pass);
+        CHECK(b.OutFor(kGohma, 9 * kS + 16'000, nullptr));  // and it is said to the others
+    }
+    SUBCASE("another copy of hers after a wipe: its hold starts anew, not from the first try's") {
+        CHECK(b.Gate(kAppear, 1 * kS) == Verdict::hold);
+        b.Publish(std::vector<Boss>{{0x1100, "Enemy_DungeonBoss_Gohma", true}});
+        CHECK(b.Gate(kAppear, 1 * kS + CoopBossAsk::kHoldMaxUs) == Verdict::hold);
+        CHECK(b.Gate(kAppear, 1 * kS + 2 * CoopBossAsk::kHoldMaxUs) == Verdict::held_too_long);
+    }
+    SUBCASE("no word of her owner ever comes: held 90 s at most") {
+        CHECK(b.Gate(kAppear, 1 * kS) == Verdict::hold);
+        CHECK(b.Gate(kAppear, 1 * kS + CoopBossAsk::kHoldMaxUs) == Verdict::held_too_long);
+    }
+    SUBCASE("Solo: nothing published, every request passes") {
+        b.Publish({});
+        CHECK(b.Gate(kAppear, 9 * kS) == Verdict::pass);
+        CHECK(b.Due(20 * kS).empty());
+    }
+}
+
 TEST_CASE("fix-boss-end-hold-0144: a dead copy's held end passes at 5 s, a live one is still held at 60 s") {
     Book b;
     std::vector<Boss> bosses{{kGohma, "Enemy_DungeonBoss_Gohma", true, true}};

@@ -710,7 +710,12 @@ our event request wrap holds the copy's own request of one of that boss's scenes
 within 10 s, at most 90 s (`boss ask: request '<setting>' of a boss copy: held / let through ...`); a scene our glue
 asks itself because another game started it passes for 30 s; every other request passes untouched. When the owner
 asked and the copy's flag has not risen within 1.5 s, the copy's IsRequestEvent is set through the game's own setter
-(`CoopBrainState::Table::ForceAsk`, note `boss ask: IsRequestEvent set by us`). Phase changes ride the same rule (the
+(`CoopBrainState::Table::ForceAsk`, note `boss ask: IsRequestEvent set by us`), unless its own request already went
+through for this ask. That flag is the module's own blackboard's, so it is not found on the boss's and no log has shown
+it read or set: Gohma's Appear is therefore asked through our copy's own performer (`Director::AppearOwed`), so a
+player who does not look up at her sees it too. Every time of the ask book is our own steady clock
+(`CoopEvery::NowUs`), never the server's: until fix-gohma-host-no-drop-scene-0152 the walk aged the marks by the
+server's clock, so no mark ever went out and every copy's scene waited for its backstop or for its owner's state. Phase changes ride the same rule (the
 sisters' merge, Ganon's bind); Bongo Bongo and Ganondorf have no phase-change `StartEvent`, so none. Phase 3: the
 boss-asked settings left the scene name lists (`coop_boss_scenes.cpp` reads them from `kAskScenes` by
 `kBossActors`); the 3 s intro branch is unchanged, as no boss that asks its own appear uses it (Gohma's room has the
