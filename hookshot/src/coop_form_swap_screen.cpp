@@ -221,6 +221,10 @@ bool Screen::Fill(nui::Game& game, std::uint64_t screen, const Shown& s, bool al
         if (all || !shown_ || pictured(*shown_, i) != pic) show(picture_[i], pic);
         if (pic && set_[i] != s.pictures[i] && CoopNativeIcon::Set(game, icon_[i], s.pictures[i], block_ + kIconAt)) {
             set_[i] = s.pictures[i];
+            // (fix-trial-images-0152: sized to its box, as the pick cards' pictures)
+            if (!CoopNativeIcon::FitTile(game, layout, SlotPath(i), s.pictures[i], block_ + kIconAt)) {
+                Say("picture " + s.pictures[i] + " not sized");
+            }
             if (!pictures_said_ && !first_set) {
                 first_set = true;
                 pictures_slot_ = i;
