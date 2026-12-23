@@ -555,6 +555,10 @@ attack of his own, in both halves (`lichii/hook/coop_combos_ganon.h`; the idea i
   not readable: no combo there, and the log says so.
 - A hit, a stun, a scene or another state of mind ends a combo at once; the second part does not come late. A new owner starts
   with the 20 s rest.
+- **His moves** (read from the game's data, not seen in a run): verbs Turn 22, Wait 40, GetAngry 41 (the roar, animation
+  "Intimidation"), BasicAttack 112 (variations RightHand, RightHand_Weak, CutBack), JumpAttack 114, RushAttack 116, SpinAttack
+  117. The first half has no RushAttack; the second (`Enemy_DungeonBoss_Ganon_SecondHalfBattle`) adds it and ChargeAttack, and
+  waits 0.7 times as long between attacks. CutBack turns him while it swings.
 - Log: `coop: combo: ... : returning blade`, `coop: combo: Ganon's hands: ...`. Tests: `tests/lichii/combos_ganon_test.cpp`.
   Not yet seen in a game.
 
