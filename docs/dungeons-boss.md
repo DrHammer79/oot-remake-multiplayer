@@ -969,7 +969,10 @@ name the copy still lost ice shots and aimed its floors at neither Link:
 - Related cases, all by the same code (every boss and mini-boss on the native sync, no name list): Koume's and Kotake's
   own shots before the fusion, the fused Twinrova's fire, ice and feints, every move a boss asks by plug name in more
   than one variation (StartBattle and other named moves keep working: a node whose last ask was another move never
-  conflicts), the resync and the restart of a move (same AskFor with the variation). Plain enemies are not on this path.
+  conflicts), the resync and the restart of a move (same AskFor with the variation).
+- Plain enemies are on this path too, since enemy-sync phase 7: every plain `Enemy_` (`OnBrainPath`,
+  `coop_objects_sync.cpp`) sends its variation names as a boss does. A name is up to 32 printable ASCII characters and
+  the last 8 are sent. A name the game itself does not have, added by a mod, is not yet proven in a game.
 - Tests: boss_native_test (a plug ask's places go with its variation; AskFor never picks a node that chose another
   variation; a copy puts `Ice` in through a node that did not choose Fire, with the owner's place; then plain through
   its shot node), codec_test (component 24 places: round trip, none on a plain name, finite only).
