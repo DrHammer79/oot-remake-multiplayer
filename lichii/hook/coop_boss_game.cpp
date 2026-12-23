@@ -72,7 +72,9 @@
 #include "coop_puppet.h"
 #include "coop_svc.h"
 #include "coop_frame_top.h"
+#include "coop_event_result.h"  // boss-door-2: PlayedHash
 #include "coop_every.h"
+#include "coop_scene_hold.h"  // boss-door-2: RowOf
 #include "coop_rogue_director.h"  // design-rogue-bosses B3: RunOn (no boss story in a run)
 #include "coop_rush_end.h"  // build-rush-end-p1-0144: a boss rush stage's end asked of our game
 #ifdef COOP_HOOKSHOT
@@ -822,6 +824,15 @@ bool Glue::Scenes(Core::System& system, std::uint64_t main, const Local& local, 
             here.others = c.players().size() > 1;
             if (const auto rtt = c.round_trip_us()) here.rtt_ms = static_cast<std::uint32_t>(*rtt / 1000);
             return 0;
+        });
+    }
+    if (here.others) {
+        // boss-door-2: read as the requester's drop reads it (coop_hook.cpp, Requester::Expire).
+        CoopHook::EmulatorMemory memory(system.ApplicationMemory(), main);
+        coop::host::GameFlags flags(memory);
+        here.played_asks = CoopBossScenes::PlayedAsks([&](std::string_view n) {
+            const auto* held = CoopSceneHold::RowOf(n);
+            return flags.get_bool(held ? held->done : CoopEventResult::PlayedHash(n)).value_or(false);
         });
     }
     CoopBossScenes::Actions a = scenes.Tick(here, ours, now_us);
