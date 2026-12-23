@@ -53,3 +53,19 @@ index b2d98b774..4277e9ce1 100644
      #[test]
      fn the_dir_switch_reads_the_sources() {
          let d = MemDisk::new();
+diff --git a/game/crates/modtool/src/cmd/state/tests.rs b/game/crates/modtool/src/cmd/state/tests.rs
+index c4e3cad1f..77cf2ec9d 100644
+--- a/game/crates/modtool/src/cmd/state/tests.rs
++++ b/game/crates/modtool/src/cmd/state/tests.rs
+@@ -173,6 +173,11 @@ fn installed_on_a_built_profile_lists_the_script_built_in_mods() {
+     for e in table.mods.iter() {
+         let id = format!("system/{}", e.name);
+         let rows: Vec<&Value> = mods.iter().filter(|m| m["id"] == id.as_str()).collect();
++        // (co-op patch 0021: never looked at in a Squadala build, so never listed)
++        if e.name == api::system::SQUADALA_OFF {
++            assert!(rows.is_empty(), "{id} is off in a Squadala build");
++            continue;
++        }
+         assert_eq!(rows.len(), 1, "{id} is listed once, not {} times", rows.len());
+         let m = rows[0];
+         assert_eq!(

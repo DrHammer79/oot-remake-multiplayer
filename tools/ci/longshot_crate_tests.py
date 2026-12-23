@@ -24,6 +24,17 @@ ALWAYS = ("crash",)
 # on the unpatched pin too, or one that fails by the runner's timing. fix-ci-longshot-crates-tests-0144; re-check each at
 # a new PIN-v4 (drop the entry once upstream fixed it).
 SKIP = {
+    "game-core": [
+        ("particles::ids::tests::a_set_past_the_ones_the_make_takes_is_not_answered",
+         "upstream runs each test in a process of its own (cargo-nextest); in cargo test's one process it finds state "
+         "another test left. Fails so on the unpatched v4.3.0 too (6 runs of 6, one thread as well), passes alone; no patch touches particles/"),
+        ("particles::tests::a_full_pool_or_system_region_refuses_a_name",
+         "upstream runs each test in a process of its own (cargo-nextest); in cargo test's one process it finds state "
+         "another test left. Fails so on the unpatched v4.3.0 too (6 runs of 6, one thread as well), passes alone; no patch touches particles.rs"),
+        ("prompts::tests::the_engine_callbacks_find_the_font_and_rewrite_the_texts",
+         "upstream runs each test in a process of its own (cargo-nextest); in cargo test's one process it finds state "
+         "another test left. Fails so on the unpatched v4.3.0 too (6 runs of 6, one thread as well), passes alone; no patch touches prompts"),
+    ],
     "modtool": [
         ("testing_game::tests::a_system_mod_inspects_the_mods_beside_it_and_its_controls_are_listed",
          "stale upstream at the pin: Longshot 5d1c896db raised script::limits::MOD_FRAME_FAULT_NS from 8 to 50 ms and "
