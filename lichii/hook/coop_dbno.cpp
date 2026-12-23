@@ -360,8 +360,19 @@ bool Machine::OwnRespawn(const Input& in) const {
            (own_paid_ || in.respawns_left > 0);
 }
 
-bool Machine::NoRespawn(const Input& in) const {
-    return (in.hv_free_play || in.hv_round) && in.connected && !in.villain && !in.run.on && in.respawns_left == 0;
+bool Machine::NoRespawn(const Input& in) {
+    const bool on = in.hv_free_play || in.hv_round;
+    if (on || !in.connected) {
+        mode_off_since_us_ = 0;
+    } else if (mode_off_since_us_ == 0) {
+        mode_off_since_us_ = std::max<std::uint64_t>(in.now_us, 1);
+    }
+    if (in.villain || in.run.on || (mode_off_since_us_ != 0 && in.now_us >= mode_off_since_us_ + kModeOffUs)) {
+        none_left_ = false;
+    } else if (on && in.connected) {
+        none_left_ = in.respawns_left == 0;
+    }
+    return none_left_;   // (offline, or back and not told yet: what was heard last)
 }
 
 bool Machine::TeamRespawn(const Input& in) const {
@@ -463,7 +474,8 @@ Output Machine::Frame(const Input& in) {
     }
     const bool round = in.hv_round && in.connected && !in.villain && !run;
     // Heroes vs Villains: a Hero past their respawns watches until the count is full again, a round starts or ends, or
-    // the mode goes off (docs/heroes-villains.md). A dropped connection is none of these.
+    // the mode goes off (docs/heroes-villains.md). A dropped connection is none of these,
+    // nor is a new one that has not heard of the mode yet.
     const bool no_respawn = NoRespawn(in);
     if (spent_ && in.connected && (!no_respawn || (in.hv_round && !in_round_))) {
         spent_ = false;
