@@ -117,7 +117,8 @@ inline bool HeroInBossRoom(const CoopBoss::Room& room, const CoopDbno::Vec3& p) 
 
 // Whether a boss door lets the spirit at `at` through, or what holds it. Out of the room: always. In: once a Hero is
 // past the door; and never past a door whose own event makes the boss (Jabu-Jabu's) before our game has made it
-// (`made`, as CoopBoss::MayMoveIn): the room would be empty. The boss door entry (coop_boss_door.h) brings us in there.
+// (`made`, as CoopBoss::MayMoveIn): the room would be empty. The boss door entry
+// (coop_boss_door.h) brought us in there; it is off by default (boss-door-2), so the spirit then stays outside.
 enum class BossDoorHold : std::uint8_t { open, no_hero, boss_not_made };
 inline BossDoorHold HoldAtBossDoor(const CoopBoss::Room& room, const CoopDbno::Vec3& at, bool hero_past,
                                    std::optional<bool> made) {
