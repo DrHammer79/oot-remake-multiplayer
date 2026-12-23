@@ -42,7 +42,7 @@ import pair as P
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(HERE)))
 DROPIN = os.path.join(REPO, "hookshot", "dropin")
-PIN_V4 = os.path.join(REPO, "hookshot", "PIN-v4")   # the Longshot release co-op ships on (v4.2.0)
+PIN_V4 = os.path.join(REPO, "hookshot", "PIN-v4")   # the Longshot release co-op ships on (v4.3.0)
 ROOT_ENV = "BT_DROPIN_ROOT"
 EXPECT_ENV = "BT_DROPIN_EXPECT"          # else --expect-commit: the sha THIS checkout must be at (no lane here, so it pins the tree)
 SETUP_ONLY_ENV = "BT_DROPIN_SETUP_ONLY"   # =1: steps 1-2 only (no game start), ends NO-REF: the preflight's real set-up run
