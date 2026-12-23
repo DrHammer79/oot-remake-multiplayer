@@ -3589,6 +3589,24 @@ TEST_CASE("client seed gate: REFUSED wrong_world is reported with the host's wor
   CHECK(server.connects == 1);
 }
 
+TEST_CASE("client enemy gate: a refusal for the enemy files says so, and no word of a seed") {
+  Event e;
+  e.kind = EventKind::refused;
+  e.refuse_reason = proto::RefuseReason::wrong_world;
+  e.world.emplace();
+  e.world->mismatch = proto::WorldMismatch::enemies;
+  for (const bool menu : {false, true}) {
+    for (const bool on_linux : {false, true}) {
+      e.from_menu = menu;
+      CHECK(refuse_text(e, on_linux).starts_with("your enemy files differ from the host's:"));
+      CHECK(refuse_text(e, on_linux).find("seed") == std::string::npos);
+      CHECK(refuse_next_step(e, on_linux) == "Update to the host's Squadala version, then Join again.");
+    }
+  }
+  e.world->mismatch = proto::WorldMismatch::missing;   // (a seed's stays as it was)
+  CHECK(refuse_text(e) == refuse_reason_text(proto::RefuseReason::wrong_world));
+}
+
 TEST_CASE("client race mode: the host's setting stops world messages both ways, chat goes on") {
   FakeServer server;
   Client client(config_for(server));

@@ -80,6 +80,7 @@ std::atomic<std::int32_t> g_life_now{0};
 // design-trial-cool-abilities-0152 P2 farores_step: the next enemy hit on our Link may be dropped (the Loadout's
 // StepReady as of its last Step), and one was (the Step does the rest: Loadout::Stepped).
 rl::StepGate g_step;
+std::atomic<std::uint32_t> g_hits_taken{0};   // design-trial-momentum-0153: TakeHits
 
 struct Job {
     enum class Kind : std::uint8_t { look, ward_on, ward_off };
@@ -110,6 +111,7 @@ struct State {
     std::uint64_t now_ms = 0;
     std::uint64_t magic_at = 0;     // our Link's magic record value (0: not found)
     std::uint64_t magic_link = 0;   // ... found on this actor
+    bool momentum_look = false;     // SetMomentumLook
     std::set<std::string> missing;  // keys our user does not have (said once)
     CoopWeaponLook::Wants looks{};  // the weapon look's wanted bits a piece (Step)
     std::uint64_t said_warded = 0, said_fortified = 0, said_mighty = 0, said_frosted = 0;
@@ -227,7 +229,8 @@ std::optional<CoopPuppet::Call> AuraStep(State& s, CoopPuppet::Guest& guest, con
     const au::Kinds want =
         here.hold.in_form ? 0
                           : static_cast<au::Kinds>(au::KindsOwned([&s](std::string_view id) { return s.loadout.Level(id); }) |
-                                                   au::KindsOwnedGrants(grant));  // (P3: a grant pick's kinds too)
+                                                   au::KindsOwnedGrants(grant) |  // (P3: a grant pick's kinds too)
+                                                   (s.momentum_look ? au::Bit(au::Kind::stride) : 0));
     if (want == 0 && !CoopRogueAuraGame::Busy()) {
         return std::nullopt;  // (idle: no run, no kind, nothing of ours playing: no call)
     }
@@ -426,6 +429,22 @@ rl::Mods Mods() {
     return s.loadout.mods();
 }
 
+void SetBonus(rl::Source source, const rl::Bonus& bonus) {
+    State& s = TheState();
+    std::lock_guard lock(s.mutex);
+    s.loadout.SetBonus(source, bonus);
+}
+
+void SetMomentumLook(bool on) {
+    State& s = TheState();
+    std::lock_guard lock(s.mutex);
+    s.momentum_look = on;
+}
+
+std::uint32_t TakeHits() {
+    return g_hits_taken.exchange(0, std::memory_order_acq_rel);
+}
+
 void SetMagicMost(std::optional<std::int32_t> most) {
     g_mp_most.store(most ? *most : -1, std::memory_order_release);
 }
@@ -621,10 +640,10 @@ std::optional<CoopPuppet::Call> After(CoopPuppet::Guest& guest, std::uint64_t re
     return WorkOrLook(s, guest);
 }
 
-std::int32_t OnOurLink(std::int32_t sum, std::uint64_t attacker, bool ours) {
-    if (sum <= 0 || ours) {
-        return sum;  // (our own made actors' hits: P0a's rule)
-    }
+namespace {
+
+// What our Link takes of a hit that is not our own made actor's. `enemy`: it is an enemy's.
+std::int32_t Judged(std::int32_t sum, bool enemy) {
     if (const std::uint64_t until = g_ward_until.load(std::memory_order_acquire); until != 0 && SteadyMs() < until) {
         g_warded.fetch_add(1, std::memory_order_relaxed);
         return 0;  // Nayru's Ward takes every hit
@@ -633,14 +652,8 @@ std::int32_t OnOurLink(std::int32_t sum, std::uint64_t attacker, bool ours) {
     const std::uint32_t iron = g_iron_every.load(std::memory_order_acquire);
     const bool embrace = g_embrace_ready.load(std::memory_order_acquire);
     const bool step = g_step.Ready();
-    if ((pct == 100 && iron == 0 && !embrace && !step) || attacker == 0) {
-        return sum;  // (no attacker: not an enemy's hit)
-    }
-    if (CoopPvp::On()) {
-        const auto by = CoopDifficulty::TheKinds().Of(attacker);
-        if (!CoopDifficulty::HitsAsEnemy(by)) {
-            return sum;  // (PvP: another player's hit is not an enemy's)
-        }
+    if ((pct == 100 && iron == 0 && !embrace && !step) || !enemy) {
+        return sum;
     }
     if (step && g_step.Take()) {
         return 0;  // cool-abilities P2 farores_step: this enemy hit dodged (the ward and look at the next Step)
@@ -662,6 +675,22 @@ std::int32_t OnOurLink(std::int32_t sum, std::uint64_t attacker, bool ours) {
             g_embraced.store(true, std::memory_order_release);
             return saved.took;  // P2b embrace: the killing blow leaves our Link at 3 hearts
         }
+    }
+    return took;
+}
+
+}  // namespace
+
+std::int32_t OnOurLink(std::int32_t sum, std::uint64_t attacker, bool ours) {
+    if (sum <= 0 || ours) {
+        return sum;  // (our own made actors' hits: P0a's rule)
+    }
+    // No attacker: not an enemy's hit. PvP: another player's hit is not one either.
+    const bool enemy = attacker != 0 &&
+                       (!CoopPvp::On() || CoopDifficulty::HitsAsEnemy(CoopDifficulty::TheKinds().Of(attacker)));
+    const std::int32_t took = Judged(sum, enemy);
+    if (enemy && took > 0) {
+        g_hits_taken.fetch_add(1, std::memory_order_acq_rel);
     }
     return took;
 }

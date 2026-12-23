@@ -1858,3 +1858,144 @@ TEST_CASE("row 2207: a prepare our own AI's node carried and the game refused is
     CHECK(t.GetCounts().refused == 0);
     CHECK(t.GetCounts().asked_again == 1);
 }
+
+// Row 2297 (Ganondorf: "refused our prepare of key 0x22c6d8cd ... 0 held for the owner ... record states 2"): the light
+// ball has one record, and the last ball still flew here after it had ended in the owner's game.
+namespace {
+
+// The light ball's records here: `states`, no more.
+void Records(FakeGuest& g, const std::vector<std::uint8_t>& states) {
+    namespace R = CoopShotReflect::addr;
+    for (std::size_t i = 0; i < states.size(); ++i) {
+        RecordIs(g, static_cast<std::int32_t>(i), states[i]);
+    }
+    const std::uint64_t slot = g.Get<std::uint64_t>(kShooter + R::kShooterMap);
+    g.Put<std::uint32_t>(slot + R::kEntryCount, static_cast<std::uint32_t>(states.size()));
+}
+
+// A copy that shot the owner's ball (its record 0, our `local`): it flies here.
+void CopyFlying(Table& t, FakeGuest& g, std::uint64_t local) {
+    g.Boss(kBoss, kShooter);
+    t.Publish(Part(Role::copy));
+    OwnPrepare(t, g, kLightBall, kNone, 100);  // the key's prepare block
+    t.Receive(kBoss, List(0, {}));
+    g.Put<std::uint32_t>(kParams + addr::kShootKey, kLightBall);
+    Seen own;
+    REQUIRE(t.OnCall(ReaderOf(g), Kind::shoot, kShooter, kParams, 0, false, &own).skip);  // and its shoot block
+    t.Receive(kBoss, List(2, {PrepareShot(1, kLightBall, 0), ShootShot(2, kLightBall, 0)}));
+    REQUIRE(t.Step(g, false, 0, kMain, 1000));           // malloc
+    REQUIRE(t.Step(g, true, kBlock, kMain, 1000));       // prepare
+    REQUIRE(t.Step(g, true, local, kMain, 1000));        // shoot
+    REQUIRE_FALSE(t.Step(g, true, 1, kMain, 1000));
+    REQUIRE(t.GetCounts().made == 2);
+}
+
+}  // namespace
+
+TEST_CASE("row 2297: the owner's next prepare of a record whose last shot still flies here ends it, then is made") {
+    for (const std::uint8_t state : {std::uint8_t{2}, std::uint8_t{4}}) {
+        Table t;
+        t.SetOn(true);
+        FakeGuest g;
+        CopyFlying(t, g, 0);
+        Records(g, {state});
+        CHECK_FALSE(t.Step(g, false, 0, kMain, 1500));  // nothing asked for: the ball flies on
+        t.Receive(kBoss, List(4, {PrepareShot(3, kLightBall, 0), ShootShot(4, kLightBall, 0)}));
+        REQUIRE(t.Step(g, false, 0, kMain, 2000));
+        CHECK_FALSE(t.Step(g, true, kNone, kMain, 2000));  // refused: its one record is in the air
+        auto call = t.Step(g, false, 0, kMain, 2016);
+        REQUIRE(call);
+        CHECK(call->function == kMain + addr::kSleep);
+        CHECK(call->x[1] == kLightBall);
+        CHECK(static_cast<std::int32_t>(call->x[2]) == 0);
+        RecordIs(g, 0, state, 0);  // asked to sleep
+        call = t.Step(g, true, 1, kMain, 2016);
+        REQUIRE(call);
+        CHECK(call->function == kMain + addr::kPrepare);
+        CHECK_FALSE(t.Step(g, true, kNone, kMain, 2016));  // its bullet sleeps in a later frame
+        RecordIs(g, 0, 0);
+        call = t.Step(g, false, 0, kMain, 2032);
+        REQUIRE(call);
+        CHECK(call->function == kMain + addr::kPrepare);
+        call = t.Step(g, true, 0, kMain, 2032);
+        REQUIRE(call);  // and the ball the player missed before
+        CHECK(call->function == kMain + addr::kShoot);
+        CHECK_FALSE(t.Step(g, true, 1, kMain, 2032));
+        CHECK(t.GetCounts().old_shot_ended == 1);
+        CHECK(t.GetCounts().refused == 0);
+        CHECK(t.GetCounts().made == 4);
+    }
+}
+
+TEST_CASE("row 2297: a shot from before this owner's list is ended only after kUnnamedMs, another live one never") {
+    Table t;
+    t.SetOn(true);
+    FakeGuest g;
+    CopyFlying(t, g, 1);      // the owner's 0 is our 1
+    Records(g, {2, 2});       // our 0 flies too: no owner's record
+    t.Receive(kBoss, List(3, {PrepareShot(3, kLightBall, 1)}));  // the owner's other record
+    REQUIRE(t.Step(g, false, 0, kMain, 2000));
+    CHECK_FALSE(t.Step(g, true, kNone, kMain, 2000));
+    auto call = t.Step(g, false, 0, kMain, 2016);
+    REQUIRE(call);
+    CHECK(call->function == kMain + addr::kPrepare);
+    CHECK_FALSE(t.Step(g, true, kNone, kMain, 2016));
+    call = t.Step(g, false, 0, kMain, 2000 + Table::kUnnamedMs);
+    REQUIRE(call);
+    CHECK(call->function == kMain + addr::kSleep);
+    CHECK(static_cast<std::int32_t>(call->x[2]) == 0);
+}
+
+TEST_CASE("row 2297: no shot is ended while a record is free or held, or when the game would refuse the sleep") {
+    const std::vector<std::vector<std::uint8_t>> cases{{2, 0}, {1}, {5}};
+    for (const auto& states : cases) {
+        Table t;
+        t.SetOn(true);
+        FakeGuest g;
+        CopyFlying(t, g, 0);
+        Records(g, states);
+        t.Receive(kBoss, List(3, {PrepareShot(3, kLightBall, 0)}));
+        for (std::uint64_t now = 2000; now <= 2000 + Table::kRetryMs; now += 100) {
+            const auto call = t.Step(g, false, 0, kMain, now);
+            REQUIRE(call);
+            CHECK(call->function == kMain + addr::kPrepare);
+            CHECK_FALSE(t.Step(g, true, kNone, kMain, now));
+        }
+        CHECK(t.GetCounts().old_shot_ended == 0);
+        CHECK(t.GetCounts().refused == 1);
+    }
+}
+
+TEST_CASE("row 2297: a prepare our own AI carried into a sent back ball's record is a new ball, not that one") {
+    Table t;
+    t.SetOn(true);
+    FakeGuest g;
+    CopyShot(t, g);
+    Shot reflect = ShootShot(7, kLightBall, 2);
+    reflect.kind = Kind::reflect;
+    t.Receive(kBoss, List(7, {reflect}));
+    REQUIRE(t.Step(g, false, 0, kMain, 1100));
+    REQUIRE_FALSE(t.Step(g, true, 1, kMain, 1100));
+    REQUIRE(t.GetCounts().reflect_made == 1);
+    // That ball ended unsaid; our node's own prepare carries the owner's next one into the same record.
+    t.Receive(kBoss, List(8, {PrepareShot(8, kLightBall, 2)}));
+    g.Prepare(kParams, kLightBall, -1, 8.5f);
+    Seen seen;
+    REQUIRE_FALSE(t.OnCall(ReaderOf(g), Kind::prepare, kShooter, kParams, 0, false, &seen, WriterOf(g)).skip);
+    REQUIRE(seen.carry);
+    t.OnDone(seen, 7, 1200);
+    RecordIs(g, 7, 1);
+    At(g, kBoss, 0.0f);
+    At(g, kBall, 1.0f);  // charged at the boss
+    CHECK_FALSE(t.Step(g, false, 0, kMain, 1300));
+    CHECK(t.GetCounts().reflect_ended == 0);
+}
+
+TEST_CASE("row 2297: our record made for another of the owner's records is no more its old one's") {
+    IndexMap m;
+    m.Took(kLightBall, 0, 7);
+    m.Took(kLightBall, 1, 7);
+    CHECK_FALSE(m.Local(kLightBall, 0));
+    CHECK(m.Local(kLightBall, 1) == 7);
+    CHECK(m.Owner(kLightBall, 7) == 1);
+}

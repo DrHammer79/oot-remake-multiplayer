@@ -295,6 +295,9 @@ struct Shared {
     // carry-form: our Link's own lift verbs say he picks up, holds or lets go of something (a pot, a rock, a cucco, a
     // player's copy; CoopLiftPlayer::LiftOfVerbs != none); false when not read.
     std::atomic<bool> link_lifts{false};
+    // design-form-start-link-states-0153: our Link's main action verb (-1: not read) and his Rider riding a horse.
+    std::atomic<std::int32_t> link_main_verb{-1};
+    std::atomic<bool> link_riding_horse{false};
     // design-form-grab phase 1 (4.4, n4; review-0140-e-2 F1): our Link's Rider rides something that is not a horse
     // (a Foe copy's grab, a real ReDead / Like Like, Morpha's tentacle); false when not read. Read here: this caller
     // runs solo too.
@@ -678,6 +681,8 @@ private:
             PublishView(0);
             s.link_lifts.store(false, std::memory_order_release);
             s.link_held_riding.store(false, std::memory_order_release);
+            s.link_main_verb.store(-1, std::memory_order_release);
+            s.link_riding_horse.store(false, std::memory_order_release);
             FormHides(false, ef::action::kNone);
             CoopLinkSound::SetFormBody(0, {});  // design-form-sound: no body kept past a walk
             ef::ClearFormShared(s);             // row 510 F2: no stale "in a form" while our Link is gone
@@ -708,6 +713,8 @@ private:
             PublishView(0);
             s.link_lifts.store(false, std::memory_order_release);
             s.link_held_riding.store(false, std::memory_order_release);
+            s.link_main_verb.store(-1, std::memory_order_release);
+            s.link_riding_horse.store(false, std::memory_order_release);
             FormHides(false, ef::action::kNone);
             CoopLinkSound::SetFormBody(0, {});  // design-form-sound: no body kept past a walk
             ef::ClearFormShared(s);             // row 510 F2: no stale "in a form" while our Link is gone
@@ -766,6 +773,7 @@ private:
                                          sizeof sub_verb);
             s.link_lifts.store(read && CoopLiftPlayer::LiftOfVerbs(main_verb, sub_verb) != CoopLiftPlayer::OurLift::none,
                                std::memory_order_release);
+            s.link_main_verb.store(read ? main_verb : -1, std::memory_order_release);
         }
         // design-form-grab phase 1 (F1): our Link's Rider (G11): riding by the game's own rule (state 1 + the link at
         // rider+0x20, CoopPuppet::ReadRider; fix-epona-seat-p3-drop-0144: the old +0x190 read never saw a ride) and
@@ -785,6 +793,7 @@ private:
                 }
             }
             s.link_held_riding.store(CoopFormGrab::HeldRiding(rider_read), std::memory_order_release);
+            s.link_riding_horse.store(rider_read.rides_any && rider_read.ridden_is_horse, std::memory_order_release);
         }
 
         // The form.
@@ -3843,6 +3852,18 @@ void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, boo
     if (s.press_hit.exchange(false, std::memory_order_acq_rel)) {
         s.press_held_until.store(now_ms + ef::kPossessNoLeaveMs, std::memory_order_release);
     }
+    // design-form-start-link-states-0153: read once, so the kept kind's verdict and the start of the same frame agree.
+    // Not asked for a possession (the form is made at the taken enemy), nor from a form to another, through the frames
+    // between the two (the hidden Link may read Swim or Fall where the form stands).
+    const std::int32_t link_verb = s.link_main_verb.load(std::memory_order_acquire);
+    const bool link_state_counts = !s.skip_gate.load(std::memory_order_acquire) && !f.session.On() && !f.restart &&
+                                   !f.switching;
+    const bool link_rides_horse = link_state_counts && s.link_riding_horse.load(std::memory_order_acquire);
+    const ef::LinkAt link_at_now = link_state_counts ? ef::LinkStateOf(link_verb) : ef::LinkAt::ground;
+    const auto link_text = [&s, link_verb] {
+        return "link verb " + std::to_string(link_verb) + ", state " +
+               std::to_string(s.link_state.load(std::memory_order_acquire));
+    };
     // The start rules' world for a kind: this frame's start, and design-form-keep-over-load-0143's kept kind.
     const auto start_for = [&](const ef::Kind& k) {
         ef::StartWorld w;
@@ -3855,7 +3876,8 @@ void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, boo
                    s.skip_gate.load(std::memory_order_acquire);  // (a possession: no gate)
         w.event = event;
         w.menu = menu;
-        w.on_ground = true;  // (not read yet: a form made in the air falls, as any actor)
+        w.link = link_at_now;
+        w.riding_horse = link_rides_horse;
         w.child = s.link_child.load(std::memory_order_acquire);
         if (const std::int32_t life = s.link_life.load(std::memory_order_acquire); life >= 0) {
             w.link_life = life;
@@ -3876,14 +3898,14 @@ void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, boo
     };
     // fix-form-refused-pick-silent-0153: a refused pick or press of the player's: the log's reason, and one line in the
     // chat through the module (TakeHeldRefusal for the pack's hold, TakeRefusal for every other reason).
-    const auto refuse = [](ef::NoStart why, const ef::Kind& k, std::string_view after) {
+    const auto refuse = [&link_text](ef::NoStart why, const ef::Kind& k, std::string_view after) {
         if (why == ef::NoStart::pack_held) {
             Say("not now: " + std::string(ef::NoStartName(why)) + " (" + std::string(k.actor) + ": " +
                 CoopPuppet::CreatesHeldWhy() + ")" + std::string(after));
             g_held_refusal.store(true, std::memory_order_release);  // (the module says the hold's line in the chat)
             return;
         }
-        Say("not now: " + std::string(ef::NoStartName(why)) + std::string(after));
+        Say("not now: " + std::string(ef::NoStartName(why)) + " (" + link_text() + ")" + std::string(after));
         g_refusal.store(why, std::memory_order_release);
     };
     bool player_pick = false;  // (design-form-keep-over-load-0143: any pick drops an owed kind)
@@ -4194,7 +4216,8 @@ void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, boo
         refuse(out.refused, kind, "");
     }
     if (out.left != ef::Leave::none) {
-        Say("back to Link: " + std::string(ef::LeaveName(out.left)));
+        // (design-form-start-link-states-0153 phase 2: what the hidden Link was in; the game's own judgment takes him on)
+        Say("back to Link: " + std::string(ef::LeaveName(out.left)) + ", " + link_text());
     }
     if (out.left != ef::Leave::none) {
         s.last_leave.store(static_cast<std::uint8_t>(out.left), std::memory_order_release);
