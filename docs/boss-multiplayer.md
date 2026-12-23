@@ -386,6 +386,8 @@ own death. Dark Link runs his own AI in each game (the mirror), so two co-op cas
   board is 480 frames (8 s) instead of 330 (5.5 s). It lets go by itself then. The game reads the time as a hold
   starts, so a hold that has begun keeps its time when the friend leaves. Otherwise the game's own value
   (`coop_boss_pieces.h`; tests: `tests/lichii/boss_pieces_test.cpp`, `objects_test.cpp`).
+- **To check in the game:** the same data has `MaxRestraintFrame` (360, 6 s). What reads it is not known; if it ends
+  a hold, the 8 seconds stop at 6.
 
 ## Whole-game survey (2026-11-21): every enemy, room event and push puzzle
 
