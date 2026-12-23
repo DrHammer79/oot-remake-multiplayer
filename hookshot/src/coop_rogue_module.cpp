@@ -45,6 +45,7 @@
 #include "coop_rogue_elite.h"      // P2: the champion wave's clock hold
 #include "coop_rogue_features.h"   // design-trial-six-merge-0153: the run's features (FeaturesFrame)
 #include "coop_rogue_kit.h"
+#include "coop_rogue_kits.h"
 #include "coop_rogue_records.h"
 #include "coop_mod_data.h"
 #include "coop_local_net.h"     // design-trial-seats-0145 S3: our seats' session numbers (trial_seats)
@@ -155,6 +156,13 @@ int g_said_count = 0;             // the countdown's last number said (3, 2, 1)
 // 4.4: "Run idle = no frame work beyond one bool").
 std::atomic<bool> g_busy{false};
 std::uint8_t g_arena = 0;   // the next run's arena id (SetArena: coop-options.ini's trial_arena)
+// design-trial-hero-kits-0153: the kit our last run file was made with and its run (0: none). A rejoin of that run gets
+// it again, whatever the settings say now.
+std::uint8_t g_run_kit = 0;
+std::uint32_t g_run_kit_run = 0;
+std::uint8_t KitFor(std::uint32_t run_id) {
+    return run_id != 0 && run_id == g_run_kit_run ? g_run_kit : CoopRogueKits::Choice();
+}
 // The run's base, kept from its Start for Again (design 4.1: "each game rewrites its run file").
 struct Base {
     std::string own_dir, slot_dir;
@@ -697,7 +705,9 @@ void KitToTitle(State& s, std::uint64_t now) {
     // design-rogue-core-p2-rows-0145 phase D (one load): a run's file also says where it loads, the arena row's scene and
     // place by age, so Continue loads it straight in the arena (KitIn's scene check). A dev /trial kit: the story's place.
     const auto place = s.run ? CoopRogue::ArenaPlace(g_run.Now(NowMs()).arena, s.age) : std::nullopt;
-    const auto run = CoopRogue::KitSlot(*slot, s.age, CoopRogue::DefaultKit(), &n, place);
+    const std::uint32_t run_id = s.run ? g_run.Now(RunMs()).run_id : 0;
+    const std::uint8_t hero = KitFor(run_id);
+    const auto run = CoopRogue::KitSlot(*slot, s.age, CoopRogue::KitOf(hero), &n, place);
     const fs::path trial = save::trial_dir_of(s.own_dir);
     // (design REVIEW FIX: written while the trial folder is NOT mounted; mounted only after, SetTrial(true). The settings
     // files come from the player's own folder, also for a guest that plays the host's save in its co-op folder)
@@ -708,6 +718,11 @@ void KitToTitle(State& s, std::uint64_t now) {
     }
     CoopTitle::LoadHostSaveOnTitle(false, true);
     s.kit_values = n;
+    if (s.run) {
+        g_run_kit = hero, g_run_kit_run = run_id;
+        CoopRogueFeatures::SetMyKit(hero);
+    }
+    Log("kit: " + std::string(CoopRogueKits::Of(hero).name));
     s.step = Step::kit_loading;
     s.t0 = now;
     Log("kit: run file written (" + std::to_string(n) + " kit values, " +
@@ -2101,6 +2116,7 @@ MenuTrial MenuState() {
     t.wave = r.wave;
     t.elapsed_ms = r.elapsed_ms;
     t.arena = std::string(CoopRogue::ArenaName(g_run.Idle() ? g_arena : r.arena));
+    t.kit = KitFor(g_run.Idle() ? 0 : r.run_id);
     t.shown = CoopCoreSwitches::TrialSwitch();   // (LICHII_COOP_TRIAL=0: no row anywhere)
     // rca-trial-stale-run-rejoin-0144: a run of ours on (not the way home: a guest's own end, Drop, is an owner there too)
     t.own = !g_run.Idle() && g_run.Owner() && r.state != CoopRogue::RunState::leaving;
@@ -2126,6 +2142,7 @@ MenuTrial MenuState() {
         if (const auto h = HostRun(); CoopRogue::OutRunOf(h, g_done_run_id) != 0) {
             t.host_state = static_cast<int>(h->state);
             t.host_wave = h->wave;
+            t.kit = KitFor(h->run_id);
             t.never_in = g_late_run_id != 0 && g_late_run_id == g_done_run_id;
         }
     }

@@ -24,6 +24,7 @@
 #include "coop_pause_menu.h"
 #include "coop_menu_tint.h"
 #include "coop_rogue_feats.h"
+#include "coop_rogue_kits.h"
 #include "coop_testinput.h"
 #include "hos_coop_host.h"
 #include "hos_coop_menu.h"
@@ -5828,7 +5829,7 @@ TEST_CASE("pause menu: Trial of Courage > Feats: last row in every state, two pa
         m.SetTitle(title);
         m.SetSession(WithFeats(Session{}));
         m.Open(Page::kTrial);
-        CHECK(Names(m) == std::vector<std::string>{"Arena", "Start run", "Feats"});
+        CHECK(Names(m) == std::vector<std::string>{"Arena", "Kit", "Start run", "Feats"});
         CHECK(RowNamed(m.view(), "Feats")->value == "1 / 11");
         SelectRow(m, "Feats");
         m.Press(Input::kDecide);
@@ -5940,7 +5941,7 @@ TEST_CASE("pause menu: Game modes > Trial of Courage: solo Start run, its refusa
     CHECK(RowNamed(m.view(), "Trial of Courage")->value == "Off");
     m.Open(Page::kTrial);
     CHECK(std::string(PageWord(m.page())) == "trial");
-    CHECK(Names(m) == std::vector<std::string>{"Arena", "Start run"});
+    CHECK(Names(m) == std::vector<std::string>{"Arena", "Kit", "Start run"});
     CHECK(RowNamed(m.view(), "Arena")->value == "Sealed room");
     CHECK_FALSE(RowNamed(m.view(), "Start run")->fixed);
     SelectRow(m, "Start run");
@@ -5962,7 +5963,7 @@ TEST_CASE("pause menu: Game modes > Trial of Courage: solo Start run, its refusa
     solo.trial.wave = 4;
     solo.trial.elapsed_ms = 75000;
     m.SetSession(solo);
-    CHECK(Names(m) == std::vector<std::string>{"Arena", "Wave 4   1:15", "End run"});
+    CHECK(Names(m) == std::vector<std::string>{"Arena", "Kit", "Wave 4   1:15", "End run"});
     SelectRow(m, "End run");
     m.Press(Input::kDecide);
     r = m.TakeRequest();
@@ -5998,7 +5999,7 @@ TEST_CASE("pause menu: Trial of Courage: a guest reads the host's run, an emulat
         Session s = TrialShown(Joined());
         g.SetSession(s);
         g.Open(Page::kTrial);
-        CHECK(Names(g) == std::vector<std::string>{"Arena", "The host starts the run."});
+        CHECK(Names(g) == std::vector<std::string>{"Arena", "Kit", "The host starts the run."});
     }
     {
         Menu e;
@@ -6017,7 +6018,7 @@ TEST_CASE("pause menu: Trial of Courage: a guest reads the host's run, an emulat
         Session s = TrialShown(Hosting(2));
         h.SetSession(s);
         h.Open(Page::kTrial);
-        CHECK(Names(h) == std::vector<std::string>{"Arena", "Start run"});
+        CHECK(Names(h) == std::vector<std::string>{"Arena", "Kit", "Start run"});
     }
 }
 
@@ -6031,7 +6032,7 @@ TEST_CASE("pause menu: rca-trial-stale-run-rejoin-0144: a guest that owns its ru
     s.trial.own = true;
     m.SetSession(s);
     m.Open(Page::kTrial);
-    CHECK(Names(m) == std::vector<std::string>{"Arena", "Wave 4   1:15", "End run"});
+    CHECK(Names(m) == std::vector<std::string>{"Arena", "Kit", "Wave 4   1:15", "End run"});
     SelectRow(m, "End run");
     m.Press(Input::kDecide);
     auto r = m.TakeRequest();
@@ -6058,7 +6059,7 @@ TEST_CASE("pause menu: rca-trial-stale-run-rejoin-0144: a guest that owns its ru
     s.trial.state = 3;
     s.trial.result.clear();
     m.SetSession(s);
-    CHECK(Names(m) == std::vector<std::string>{"Arena", "Wave 4   1:15", "Leave run"});
+    CHECK(Names(m) == std::vector<std::string>{"Arena", "Kit", "Wave 4   1:15", "Leave run"});
     CHECK(RowNamed(m.view(), "End run") == nullptr);
 }
 
@@ -6072,7 +6073,7 @@ TEST_CASE("pause menu: Trial of Courage on the title's first page, with no Host 
     SelectRow(m, "Trial of Courage");
     m.Press(Input::kDecide);
     CHECK(m.page() == Page::kTrial);
-    CHECK(Names(m) == std::vector<std::string>{"Arena", "Start run"});
+    CHECK(Names(m) == std::vector<std::string>{"Arena", "Kit", "Start run"});
     m.Press(Input::kBack);
     CHECK(m.page() == Page::kMain);
     // (in a session the title's first page keeps its rows; the host reaches the page by Game rules)
@@ -6122,23 +6123,23 @@ TEST_CASE("pause menu: Trial of Courage: a guest's page says the run's state, 0 
     s.trial.elapsed_ms = 65000;
     g.SetSession(s);
     g.Open(Page::kTrial);
-    CHECK(Names(g) == std::vector<std::string>{"Arena", "The host starts the run."});
+    CHECK(Names(g) == std::vector<std::string>{"Arena", "Kit", "The host starts the run."});
     s.no_host = true;
     g.SetSession(s);
-    CHECK(Names(g) == std::vector<std::string>{"Arena", "Not in a game without a host."});
+    CHECK(Names(g) == std::vector<std::string>{"Arena", "Kit", "Not in a game without a host."});
     s.no_host = false;
     s.trial.state = 1;
     g.SetSession(s);
-    CHECK(Names(g) == std::vector<std::string>{"Arena", "Travelling", "Leave run"});
+    CHECK(Names(g) == std::vector<std::string>{"Arena", "Kit", "Travelling", "Leave run"});
     s.trial.state = 2;
     g.SetSession(s);
-    CHECK(Names(g) == std::vector<std::string>{"Arena", "Get ready", "Leave run"});
+    CHECK(Names(g) == std::vector<std::string>{"Arena", "Kit", "Get ready", "Leave run"});
     s.trial.state = 3;
     g.SetSession(s);
-    CHECK(Names(g) == std::vector<std::string>{"Arena", "Wave 3   1:05", "Leave run"});
+    CHECK(Names(g) == std::vector<std::string>{"Arena", "Kit", "Wave 3   1:05", "Leave run"});
     s.trial.state = 4;
     g.SetSession(s);
-    CHECK(Names(g) == std::vector<std::string>{"Arena", "Over", "Leave run"});
+    CHECK(Names(g) == std::vector<std::string>{"Arena", "Kit", "Over", "Leave run"});
     s.trial.state = 5;
     s.trial.result = "Wave 3   1:05   4 kills";
     g.SetSession(s);
@@ -6146,14 +6147,14 @@ TEST_CASE("pause menu: Trial of Courage: a guest's page says the run's state, 0 
                                                "The host chooses Again or Back.", "Back"});
     s.trial.state = 6;
     g.SetSession(s);
-    CHECK(Names(g) == std::vector<std::string>{"Arena", "Going back", "Back to your story file."});
+    CHECK(Names(g) == std::vector<std::string>{"Arena", "Kit", "Going back", "Back to your story file."});
     // the host's page in the same run: End run as before
     Session h = TrialShown(Hosting(2));
     h.trial.state = 3;
     h.trial.wave = 3;
     h.trial.elapsed_ms = 65000;
     g.SetSession(h);
-    CHECK(Names(g) == std::vector<std::string>{"Arena", "Wave 3   1:05", "End run"});
+    CHECK(Names(g) == std::vector<std::string>{"Arena", "Kit", "Wave 3   1:05", "End run"});
 }
 
 // design-trial-guest-page-0145 P2: Leave run at 1-4 (fixed while the trip cannot be left), Back at 5, none at 6, Rejoin
@@ -6205,7 +6206,7 @@ TEST_CASE("pause menu: Trial of Courage: a guest's Leave run, Back and Rejoin ru
     s.trial.host_state = 3;
     s.trial.host_wave = 5;
     g.SetSession(s);
-    CHECK(Names(g) == std::vector<std::string>{"Arena", "You left the run.", "The host's run: Wave 5", "Rejoin run"});
+    CHECK(Names(g) == std::vector<std::string>{"Arena", "Kit", "You left the run.", "The host's run: Wave 5", "Rejoin run"});
     SelectRow(g, "Rejoin run");
     g.Press(Input::kDecide);
     r = g.TakeRequest();
@@ -6213,12 +6214,12 @@ TEST_CASE("pause menu: Trial of Courage: a guest's Leave run, Back and Rejoin ru
     CHECK(r->kind == Request::Kind::kTrialRejoin);
     s.trial.host_state = 1;
     g.SetSession(s);
-    CHECK(Names(g) == std::vector<std::string>{"Arena", "You left the run.", "The host's run: Travelling", "Rejoin run"});
+    CHECK(Names(g) == std::vector<std::string>{"Arena", "Kit", "You left the run.", "The host's run: Travelling", "Rejoin run"});
     // design-trial-midrun-players-0152 P2: a run on when we came: Join run, the same request
     s.trial.host_state = 3;
     s.trial.never_in = true;
     g.SetSession(s);
-    CHECK(Names(g) == std::vector<std::string>{"Arena", "A run is on.", "The host's run: Wave 5", "Join run"});
+    CHECK(Names(g) == std::vector<std::string>{"Arena", "Kit", "A run is on.", "The host's run: Wave 5", "Join run"});
     SelectRow(g, "Join run");
     g.Press(Input::kDecide);
     r = g.TakeRequest();
@@ -6231,7 +6232,7 @@ TEST_CASE("pause menu: Trial of Courage: a guest's Leave run, Back and Rejoin ru
     // the host's run is ending: fixed, nothing asked
     s.trial.host_state = 5;
     g.SetSession(s);
-    CHECK(Names(g) == std::vector<std::string>{"Arena", "You left the run.", "The host's run: Result", "Rejoin run"});
+    CHECK(Names(g) == std::vector<std::string>{"Arena", "Kit", "You left the run.", "The host's run: Result", "Rejoin run"});
     CHECK(RowNamed(g.view(), "Rejoin run")->fixed);
     SelectRow(g, "Rejoin run");
     CHECK(g.view().help == "The run is ending: wait for the host's next one.");
@@ -6243,11 +6244,11 @@ TEST_CASE("pause menu: Trial of Courage: a guest's Leave run, Back and Rejoin ru
     h.trial.wave = 2;
     h.trial.host_state = 3;
     g.SetSession(h);
-    CHECK(Names(g) == std::vector<std::string>{"Arena", "Wave 2   0:00", "End run"});
+    CHECK(Names(g) == std::vector<std::string>{"Arena", "Kit", "Wave 2   0:00", "End run"});
     Session solo = TrialShown(Session{});
     solo.trial.host_state = 3;
     g.SetSession(solo);
-    CHECK(Names(g) == std::vector<std::string>{"Arena", "Start run"});
+    CHECK(Names(g) == std::vector<std::string>{"Arena", "Kit", "Start run"});
 }
 
 TEST_CASE("design-trial-midrun-players-0152 P3: the run's owner gone: its line and Back, with or without a session") {
@@ -6558,6 +6559,87 @@ TEST_CASE("pause menu: Trial of Courage's Arena: Sealed room, Ganon's Tower or H
     g.Press(Input::kLeft);
     CHECK(g.options().trial_arena.empty());
     CHECK_FALSE(g.TakeRequest().has_value());
+}
+
+// design-trial-hero-kits-0153 phase 1: the Kit row under Arena, each player's own, fixed in a run and for a rejoin.
+TEST_CASE("pause menu: Trial of Courage's Kit: every kit in turn, saved, a guest's own too, fixed in a run and while Rejoin run stands") {
+    const auto value = [](const Menu& m) { return RowNamed(m.view(), "Kit")->value; };
+    for (const bool guest : {false, true}) {
+        for (const bool title : {false, true}) {
+            if (guest && title) continue;
+            CAPTURE(guest);
+            CAPTURE(title);
+            Session s = guest ? Joined() : Session{};
+            s.trial.shown = true;
+            Menu m;
+            m.Show(CoopTitleMenu::Options{});
+            m.SetTitle(title);
+            m.SetSession(s);
+            m.Open(Page::kTrial);
+            CHECK(Names(m)[1] == "Kit");
+            CHECK(value(m) == "Starter kit");
+            CHECK_FALSE(RowNamed(m.view(), "Kit")->fixed);
+            SelectRow(m, "Kit");
+            std::vector<std::string> seen;
+            for (int i = 0; i < 5; ++i) {
+                m.Press(i % 2 == 0 ? Input::kRight : Input::kDecide);
+                seen.push_back(value(m) + "=" + m.options().trial_kit);
+                const auto r = m.TakeRequest();
+                REQUIRE(r.has_value());
+                CHECK(r->kind == Request::Kind::kSave);
+            }
+            CHECK(seen == std::vector<std::string>{"Slingshot=slingshot", "Bombs=bombs", "Deku Sticks=sticks",
+                                                   "Magic=magic", "Starter kit="});
+            m.Press(Input::kLeft);
+            CHECK(value(m) == "Magic");
+            CHECK(m.view().help.find("Din's Fire") != std::string::npos);
+            CHECK(RowNamed(m.view(), "Arena")->value == "Sealed room");
+        }
+    }
+    // our kit of the run on, whatever the settings say; nothing turns it
+    CoopTitleMenu::Options o;
+    o.trial_kit = "bombs";
+    Session s = Joined();
+    s.trial.shown = true;
+    s.trial.kit = 2;
+    Menu m;
+    m.Show(o);
+    const auto fixed = [&](const char* kit) {
+        m.SetSession(s);
+        m.Open(Page::kTrial);
+        CHECK(value(m) == kit);
+        const bool is = RowNamed(m.view(), "Kit")->fixed;
+        SelectRow(m, "Kit");
+        m.Press(Input::kRight);
+        m.Press(Input::kDecide);
+        const bool turned = m.options().trial_kit != "bombs" || m.TakeRequest().has_value();
+        CHECK(is != turned);
+        return is;
+    };
+    s.trial.state = 3;
+    s.trial.wave = 2;
+    CHECK(fixed("Slingshot"));
+    s.trial.state = 0;
+    s.trial.host_state = 3;   // (Rejoin run: the kit we left with)
+    CHECK(fixed("Slingshot"));
+    s.trial.never_in = true;  // (Join run: our own choice still)
+    CHECK_FALSE(fixed("Bombs"));
+}
+
+TEST_CASE("options: trial_kit is written, read and left out for the Starter kit") {
+    CoopTitleMenu::Options o;
+    std::string coop, options;
+    o.trial_kit = "sticks";
+    o.Write(coop, options);
+    CHECK(options.find("trial_kit") != std::string::npos);
+    CHECK(CoopTitleMenu::Options::Read(coop, options, false).trial_kit == "sticks");
+    o.trial_kit.clear();
+    o.Write(coop, options);
+    CHECK(options.find("trial_kit") == std::string::npos);
+    // a word this version does not know (a newer one's kit): the Starter kit, and the line stays as it is
+    const auto newer = CoopTitleMenu::Options::Read("", "trial_kit = moon\n", false);
+    CHECK(newer.trial_kit == "moon");
+    CHECK(CoopRogueKits::ByKey(newer.trial_kit) == 0);
 }
 
 // fix-seed-builds-old-one-0144 (a player's logs, v0.14.3): a join made on the title closes its page; the refusal's offer
