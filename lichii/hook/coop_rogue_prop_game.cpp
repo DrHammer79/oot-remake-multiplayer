@@ -75,6 +75,7 @@ Out Props::Step(const Walk& walk) {
     owner_ = walk.run.owner;
     look_ = {walk.scene, walk.link, walk.floor};
     if (list_.Scene(walk.scene)) {
+        no_floor_.clear();
         tested_.clear();  // (its unload took them; a probe cut off begins again)
         doomed_.clear();
         probe_ = {};
@@ -102,12 +103,18 @@ Out Props::Step(const Walk& walk) {
             const auto at = walk.place(p.address);
             if (at && (*at)[1] < std::min(p.at[1], walk.link->at[1]) - kLostM) {
                 lost.push_back(p.key);
+                if (rp::Flat(*at, p.at) < kStraightDownM) no_floor_.push_back(p.at);  // (nobody threw it)
                 out.lines.push_back("rogue: prop " + p.actor + " fell out of the arena, now at " + At(*at) +
                                     ": taken away");
             }
         }
         for (const std::uint64_t key : lost) list_.Delete(key);
     }
+    std::erase_if(look_.floor, [&](const Marker& m) {
+        return std::any_of(no_floor_.begin(), no_floor_.end(), [&](const Point& p) {
+            return rp::Flat(m.at, p) < kStraightDownM && std::abs(m.at[1] - p[1]) < kStraightDownM;
+        });
+    });
 
     // Every shared prop here: the sync's in a session, our own list's in solo.
     standing_ = walk.shared;
@@ -239,6 +246,7 @@ void Props::Reset() {
     list_.Reset();
     standing_.clear();
     look_ = {};
+    no_floor_.clear();
     doom_standing_.clear();
     doomed_.clear();
     events_.clear();

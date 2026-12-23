@@ -268,6 +268,17 @@ TEST_CASE("rogue pots: one that breaks as it lands is nobody's, whoever the sync
     CHECK(host.PotsUp().size() == 4);
 }
 
+TEST_CASE("rogue pots: a player's own hit on one just made is a break like any other") {
+    Game host(true, 1, true);
+    while (host.PotsUp().size() < 4) host.Step();
+    host.Step();
+    host.Break(host.PotsUp()[0], 2, 2);
+    host.Run(20);
+    CHECK(host.Said("broke by itself") == 0);
+    CHECK(host.Said("broken by P2") == 1);
+    CHECK(host.PotsUp().size() == 3);
+}
+
 TEST_CASE("rogue pots: an older pot that outlived a refill is not made again before the next one") {
     Game g;
     g.Settled();
