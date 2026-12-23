@@ -216,6 +216,7 @@
 #include "coop_scene_flow.h"
 #include "coop_scene_hold.h"  // design-ruto-meeting-under-way-0153: one game at a time
 #include "coop_joint_log.h"
+#include "coop_scene_heap_log.h"   // fix-crash-placement-stack-0152: the running scene's heap
 #include "coop_step_memory_log.h"  // fix-crash-havok-oom-0152: the physics worlds' block memory
 #include "coop_ui_heap.h"
 #include "coop_event_run.h"
@@ -4093,6 +4094,22 @@ static void JointLog(std::string_view when) {
     }
 }
 
+// fix-crash-placement-stack-0152 (coop_scene_heap_log.h): `coop: memory: scene heap free N KB, largest block N KB of N KB, N
+// heaps in it; its parent ...`: `always` once a minute and at a load's start and end; else (twice a second while a scene
+// loads) only a new scene heap and its first read under 1 MB. Every read is kept for the next crash record's note. Called off
+// the frame only; plain guest reads; build e0f3ccfa only; a failed read = no line. Solo too.
+static void SceneHeapLog(std::string_view when, bool always) {
+    if (g_api == nullptr || CoopRuntime::MainBuildHex().rfind("e0f3ccfaf50065ae", 0) != 0) {
+        return;
+    }
+    const CoopSceneHeapLog::Reading r = CoopSceneHeapLog::Read(
+        [](std::uint64_t a, void* out, std::size_t n) { return CoopRuntime::Read(a, out, n); }, CoopRuntime::MainBase());
+    const std::string say = CoopSceneHeapLog::TheWatch().Sample(r);
+    if (const std::string line = always ? CoopSceneHeapLog::Line(r) : say; !line.empty()) {
+        LOG_INFO(Core, "coop: memory: {}{}", when, line);
+    }
+}
+
 // Rows 436 + 83 (coop_local_pace.h): this game is in play for the local pace's log line: past the title and not in a scene
 // load (Sequence_IsLoadingBanc, as the native UI's scene load below keeps it each frame: no second guest read). Once a
 // second, solo too.
@@ -4148,7 +4165,15 @@ void Frame(void* ctx, int site) {
                 }
                 UiHeapLog(false);   // row 500 Part B: the UI screens' heap, on this same off-frame thread
                 JointLog("");       // design-joint-budget-0153: the physics joint tables' fill, same thread
+                SceneHeapLog("", true);   // fix-crash-placement-stack-0152: the running scene's heap, same thread
             });
+        }
+        // fix-crash-placement-stack-0152: the scene's heap twice a second while a scene loads, off the frame.
+        static std::uint64_t next_scene_heap_ms = 0;
+        static CoopOffFrame::Slot scene_heap_read;
+        if (CoopNativeUi::SceneLoading() && SteadyMs() >= next_scene_heap_ms) {
+            next_scene_heap_ms = SteadyMs() + 500;
+            scene_heap_read.Start([] { SceneHeapLog("while a scene loads: ", false); });
         }
     }
     if (site == HOS_COOP_SITE_FRAME) {
@@ -4222,10 +4247,14 @@ void Frame(void* ctx, int site) {
                     ui_heap_read.Start([] {
                         UiHeapLog(true);
                         JointLog("at a scene load's start: ");   // (the scene left: its fill at the end)
+                        SceneHeapLog("at a scene load's start: ", true);
                     });
                 } else {
                     static CoopOffFrame::Slot joint_read;
-                    joint_read.Start([] { JointLog("at a scene load's end: "); });
+                    joint_read.Start([] {
+                        JointLog("at a scene load's end: ");
+                        SceneHeapLog("at a scene load's end: ", true);
+                    });
                 }
             }
             CoopNativeUi::SetSceneLoading(loading);
