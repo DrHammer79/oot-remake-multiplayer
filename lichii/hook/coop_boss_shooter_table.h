@@ -377,6 +377,8 @@ private:
     bool AskAgain(Entry& e, Todo t, std::uint64_t now_ms, bool front_in_flight);
     // Row 2297 (mutex_ held): once a frame, a copy: the shot that keeps a refused prepare's key full is put to sleep.
     void EndOldShot(CoopPuppet::Guest& guest, Entry& e, std::uint64_t now_ms);
+    // The owner's prepare made in our `local` is a new ball: nothing said of the one before counts for it.
+    static void NewBall(Entry& e, RecordKey record, std::int32_t local);
     // A held return's ball is still the one that was sent back: not slept, not shot or prepared anew (mutex_ held).
     static bool HeldFlies(const Entry& e, const Todo& t);
     void DropGame();               // (mutex_ held)

@@ -1966,6 +1966,31 @@ TEST_CASE("row 2297: no shot is ended while a record is free or held, or when th
     }
 }
 
+TEST_CASE("row 2297: a prepare our own AI carried into a sent back ball's record is a new ball, not that one") {
+    Table t;
+    t.SetOn(true);
+    FakeGuest g;
+    CopyShot(t, g);
+    Shot reflect = ShootShot(7, kLightBall, 2);
+    reflect.kind = Kind::reflect;
+    t.Receive(kBoss, List(7, {reflect}));
+    REQUIRE(t.Step(g, false, 0, kMain, 1100));
+    REQUIRE_FALSE(t.Step(g, true, 1, kMain, 1100));
+    REQUIRE(t.GetCounts().reflect_made == 1);
+    // That ball ended unsaid; our node's own prepare carries the owner's next one into the same record.
+    t.Receive(kBoss, List(8, {PrepareShot(8, kLightBall, 2)}));
+    g.Prepare(kParams, kLightBall, -1, 8.5f);
+    Seen seen;
+    REQUIRE_FALSE(t.OnCall(ReaderOf(g), Kind::prepare, kShooter, kParams, 0, false, &seen, WriterOf(g)).skip);
+    REQUIRE(seen.carry);
+    t.OnDone(seen, 7, 1200);
+    RecordIs(g, 7, 1);
+    At(g, kBoss, 0.0f);
+    At(g, kBall, 1.0f);  // charged at the boss
+    CHECK_FALSE(t.Step(g, false, 0, kMain, 1300));
+    CHECK(t.GetCounts().reflect_ended == 0);
+}
+
 TEST_CASE("row 2297: our record made for another of the owner's records is no more its old one's") {
     IndexMap m;
     m.Took(kLightBall, 0, 7);
