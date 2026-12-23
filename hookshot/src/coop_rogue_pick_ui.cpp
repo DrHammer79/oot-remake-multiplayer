@@ -657,6 +657,7 @@ void Dev::Request() {
 
 pk::Pick Dev::DevPick(int level, std::uint32_t reroll, std::string& ids) {
     lv::Me me;
+    me.opened = ~std::uint32_t{0};   // (a dev's page: no row waits for a feat)
     auto offers = lv::Roll(seed_, 1, level, reroll, me, kDevTable);
     if (const std::uint8_t id = reroll == 0 ? TakeForced() : 0; id != 0) {   // ('/rogue offer': the one table's rules)
         const std::string why = lv::ForceFirst(offers, id, me, lv::Table());

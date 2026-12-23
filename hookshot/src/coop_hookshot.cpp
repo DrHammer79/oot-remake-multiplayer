@@ -2478,6 +2478,7 @@ std::atomic<bool> g_party_native{false};     // the game's HUD showed the blocks
 // (LICHII_COOP_ENEMY_HEARTS=1 in coop-options.ini, read at the module's start; SetEnemyHearts at once); off, the
 // default, neither side touches it (no read, no call: the game as before).
 std::atomic<bool> g_enemy_hearts_on{false};
+std::atomic<bool> g_party_bars{false};   // Settings > Map > Party health: Bar (LICHII_COOP_PARTY_BAR, SetPartyBar)
 std::atomic<std::uint32_t> g_enemy_hearts_turns{0};   // (each turn on: EnemyHpFrame starts from nothing)
 bool EnemyHeartsOn() { return g_enemy_hearts_on.load(std::memory_order_relaxed); }
 struct EnemyHearts {
@@ -2608,6 +2609,7 @@ void PartyStep(NativeGame& game, void* ctx, std::uint64_t now) {
     PartyGame party(game, ctx);
     static const bool no_pack = EnvOn("COOP_TEST_PARTY_HUD_NO_PACK");   // scenario hs-party-hud-probe: as without a pack
     hud.IgnorePack(no_pack);
+    hud.ShowBars(g_party_bars.load(std::memory_order_relaxed));   // (Settings > Map > Party health)
     std::vector<std::string> log;
     std::optional<CoopPartyHud::Foe> foe;
     if (EnemyHeartsOn()) {
@@ -3293,6 +3295,12 @@ void SetMapOptions(bool players, bool names) {
     g_map_names.store(names);
 }
 
+void SetPartyBar(bool on) {
+    if (g_party_bars.exchange(on) == on) return;
+    if (on) { LOG_INFO(Core, "coop: party hud: health as bars (Settings > Map > Party health)"); }
+    else { LOG_INFO(Core, "coop: party hud: health as hearts (Settings > Map > Party health)"); }
+}
+
 void SetEnemyHearts(bool on) {
     if (g_enemy_hearts_on.exchange(on) == on) return;
     if (on) {
@@ -3887,6 +3895,7 @@ bool Start(const HosCoopApi* api) {
     CoopHook::SetNameTags(!EnvOff("LICHII_COOP_NAME_TAGS"));   // (player-markers-toggle-0144: the same)
     CoopAimStick::Seats::SetAll(CoopAimStick::FromKey(Env("LICHII_COOP_AIM_STICK")));   // (design-n64-aim-stick-0152)
     SetEnemyHearts(EnvOn("LICHII_COOP_ENEMY_HEARTS"));   // (design-enemy-health-display P3: off unless the line says 1)
+    SetPartyBar(EnvOn("LICHII_COOP_PARTY_BAR"));   // (Party health: hearts unless the line says 1)
     CoopFiles::CheckName();  // never the PC's user or PC name as the co-op name (coop_name_privacy.h), before coop.ini is read
     const auto ini = CoopFiles::CoopIni();
     std::vector<std::string> errors;
@@ -6443,6 +6452,21 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
             if (const std::uint8_t copy = CoopNativeGuard::CopyOfBsa(x[0])) {
                 if (const auto copy_ask = CoopBossNative::ActionFromRequest(r);
                     copy_ask && CoopNativeGuard::CopySkipsVerb(copy_ask->verb)) {
+                    // fix-morpha-stuck-0153: not skipped into a swim for ever: its player is on land, so it waits.
+                    std::int32_t swim_verb = 0;
+                    std::uint64_t swim_bits = 0;
+                    if (CoopRuntime::Read(CoopBossNative::addr::ActionVerbAt(x[0], 0), &swim_verb, sizeof swim_verb) &&
+                        CoopRuntime::Read(CoopBossNative::addr::ActionAttributesAt(x[0], swim_verb), &swim_bits,
+                                          sizeof swim_bits) &&
+                        CoopNativeGuard::CopyLeavesSwim(copy, copy_ask->verb, copy_ask->slot,
+                                                        CoopBossNative::addr::IsSwim(swim_bits))) {
+                        CoopBossNative::Request wait = r;
+                        CoopLiftPlayer::RequestToWait(wait);
+                        if (CoopRuntime::Write(x[1], wait.data(), wait.size())) {
+                            CoopNativeGuard::NoteCopyLeftSwim(copy, swim_verb);
+                            return 0;  // (the game takes its own request, now Wait)
+                        }
+                    }
                     CoopNativeGuard::NoteCopyVerbSkipped(copy, copy_ask->verb);
                     x[0] = CoopBossNative::addr::kActionTaken;
                     return 1;
