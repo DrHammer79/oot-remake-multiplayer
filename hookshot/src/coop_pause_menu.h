@@ -62,6 +62,13 @@ inline constexpr const char* kLocalLeaveHelp =
     "Local co-op starts its own game: stop hosting or leave this game on the Your game page.";
 inline constexpr const char* kSettingsHelp = "Your name, Link's look, players, voice, the chat key, controls and the map.";
 inline constexpr const char* kCustomizeHelp = "A colour for each part of your gear. Left and Right try colours; A picks your own.";
+// guest-leave-to-title-0153: a guest's Leave that walks to the title (Session::leave_to_title), a migrated host's, and
+// the Title screen row (Session::title_row).
+inline constexpr const char* kLeaveToTitleHelp =
+    "Leaves your friend's game and returns to the title screen and your own saves.";
+inline constexpr const char* kLeaveHostNowToTitleHelp = "Leaves the game and returns to the title screen and your own saves.";
+inline constexpr const char* kTitleRowHelp =
+    "You are still in your friend's save. Returns to the title screen and your own saves.";
 // design-join-in-game-save-first-0153: Join a game's rows while the player's own file is loaded (Session::save_first).
 // One sentence each: both of the design's ran past the caption's 4 lines.
 inline constexpr const char* kJoinSavesHelp =
@@ -186,7 +193,8 @@ struct Request {
                       // `text` "on" or "off" (options().steam set too); "on\n<code>": a Steam code join that waited
                       // for the answer goes on
                       kSteam,
-                      kJoinUnsaved   // design-join-in-game-save-first-0153: the join whose save was refused, without it
+                      kJoinUnsaved,   // design-join-in-game-save-first-0153: the join whose save was refused, without it
+                      kToTitle        // guest-leave-to-title-0153: the Title screen row
     };
     Kind kind = Kind::kHost;
     std::string text;
@@ -217,6 +225,10 @@ struct Session {
     // Join NAME again goes back into the game whose link kept dropping (CoopAutoRejoin::WayBack): it saves nothing first
     // and keeps the game being played.
     bool rejoin_keeps = false;
+    // guest-leave-to-title-0153: a guest's own Leave walks to the title now (the file played is the friend's save);
+    // `title_row`: that save is still played, so once out of the game the first page has a Title screen row.
+    bool leave_to_title = false;
+    bool title_row = false;
     bool by_launcher = false;  // co-op came with the game's start (Host.bat, Join.bat, coop.ini): not stopped here
     // kJoined: why Resync from host is held off now ("" it can be pressed: CoopSave::ResyncHeld). The page's state is
     // the join's; this is the save's own answer (row 620: a host migration, a reconnect, a fixed save folder, race mode).
@@ -654,7 +666,8 @@ private:
         kTrialLeave, kTrialRejoin,   // design-trial-guest-page-0145 P2: a guest's rows
         kOpenTrialFeats, kTrialFeatsPage,   // design-trial-feats-0153: the Trial page's last row, its page's Page row
         kSteam,   // steam-opt-in-0151: Settings' Use Steam row, and the question page that asks it first
-        kJoinUnsaved   // design-join-in-game-save-first-0153: Join a game's Join without saving
+        kJoinUnsaved,   // design-join-in-game-save-first-0153: Join a game's Join without saving
+        kToTitle        // guest-leave-to-title-0153: the first page's Title screen, still in a friend's save
     };
     struct Line;   // a row, what it does and its help
     std::vector<Line> Lines() const;

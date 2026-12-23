@@ -658,7 +658,7 @@ std::optional<std::int32_t> CoopObjects::OurLinkLife() { return 12; }
 bool CoopRogueEffectsGame::LinkFell(std::uint32_t) { return g_game != nullptr && g_game->fell; }
 bool CoopObjects::AskRoguePullBack() { return false; }
 bool CoopPauseTab::GameMenuUp() noexcept { return g_game->menu; }
-void CoopPauseTab::ToTitle() noexcept {
+void CoopPauseTab::ToTitle(const char*) noexcept {
     ++g_game->title_asks;
     if (g_game->refuse > 0) {   // (the menu trip gave up: the cursor never got there)
         g_game->refused = true;
