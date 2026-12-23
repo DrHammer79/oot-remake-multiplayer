@@ -399,7 +399,7 @@ private:
     void StepFoe(Game& game, const Foe& foe, std::uint64_t now_ms);
     bool foe_shown_ = false;
     bool foe_looked_ = false, foe_found_ = false, foe_lit_ = false;
-    bool foe_left_ = false, bars_left_ = false;   // lit when the layout was found again: put out by the next Step
+    bool foe_left_ = false;   // lit when the layout was found again: put out by the next Step
     struct Bar {
         std::uint64_t pane = 0, fill = 0, trace = 0, max = 0;   // (trace, max: 0 not found, left as they are)
         std::int32_t fill_last = 0, trace_last = 0, max_last = 0;
