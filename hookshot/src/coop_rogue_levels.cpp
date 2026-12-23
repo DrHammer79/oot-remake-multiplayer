@@ -35,6 +35,7 @@
 #include "coop_rogue_run.h"
 #include "coop_rogue_screens.h"
 #include "coop_rogue_shrine_game.h"
+#include "coop_teleport_game.h"   // MapUnderway
 
 namespace CoopRogueLevels {
 namespace {
@@ -670,7 +671,8 @@ bool StepLocked(nui::Game& game, std::uint64_t now_ms, std::string_view build, b
 
     CoopHook::MapView v;
     const bool event = !down && CoopHook::CurrentMapView(v) && v.event;
-    const bool held = down || event || CoopPauseTab::GameMenuUp() || CoopEnemyFormsGame::StripOpen() ||
+    const bool load = CoopTeleport::MapUnderway();   // (an area load asked, running or arriving: its fade covers us)
+    const bool held = down || load || event || CoopPauseTab::GameMenuUp() || CoopEnemyFormsGame::StripOpen() ||
                       nui::ScreenShows(game, nui::kGameTalkVtable);
     const bool made = L.life.Now() == CoopRogueScreens::State::made;
     if (made) {
@@ -723,13 +725,14 @@ bool StepLocked(nui::Game& game, std::uint64_t now_ms, std::string_view build, b
     // (my picks still to open count too, while this game can open them: lv::Choosing)
     const bool picking = lv::Choosing(open, L.picker.Waiting(), L.owed.size(),
                                       held || life == CoopRogueScreens::State::failed);
-    const bool party = playing && !down && L.party.Step(picking, L.others_choosing, now_ms);
+    const bool party = pk::HoldsWorld(L.party, playing, down, load, picking, L.others_choosing, now_ms);
     if (party != L.party_on) {
         L.party_on = party;
         L.party_line.clear();
         Log(party ? std::string("rogue: party pause: on (") + (open ? "my pick" : "another player's pick") +
                         "): enemies and the run's clock wait"
-                  : std::string("rogue: party pause: off (every player has picked)"));
+                  : std::string("rogue: party pause: off (") +
+                        (down || load ? "an area load of ours" : "every player has picked") + ")");
     }
     CoopPauseWorld::g_party_hold.store(party, std::memory_order_release);
     CoopRogue::SetPartyHeld(party);   // (down but not out: no clock of a downed player runs meanwhile)
