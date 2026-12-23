@@ -3,7 +3,8 @@
 // ours in flight. A crash inside a game function the module called (the bridge sets lr 0) showed only the frame site's
 // chain: which caller, which function and which x0 were not in the record. The note is the boss table's text (the
 // rest, CoopCrashNote::Frame), then, only while one of our calls runs, one line:
-//   own call: caller <order> main+0x<off> x0 0x<x0>
+//   own call caller <order> main+0x<off> x0 0x<x0>
+// (no ':', '/', '\\' or '@' in a line: Longshot's crash record writes such a line as "redacted".)
 // Begin hands the rest + that line over, End hands the rest alone back, so a crash after the call returned names no
 // call. One fixed buffer, no allocation per call; the sink copies it (hos_crash_note). The calc thread only.
 #pragma once
@@ -59,7 +60,7 @@ public:
             std::snprintf(who, sizeof who, "%d", order);
         }
         const bool in_main = main_base != 0 && function >= main_base;
-        const int n = std::snprintf(at, kLineCap, "%sown call: caller %s %s0x%llx x0 0x%llx%s\n", sep, who,
+        const int n = std::snprintf(at, kLineCap, "%sown call caller %s %s0x%llx x0 0x%llx%s\n", sep, who,
                                     in_main ? "main+" : "", static_cast<unsigned long long>(in_main ? function - main_base : function),
                                     static_cast<unsigned long long>(x0), copy_game ? " (copy game)" : "");
         line_ = n <= 0 ? 0 : (static_cast<std::size_t>(n) < kLineCap ? static_cast<std::size_t>(n) : kLineCap - 1);

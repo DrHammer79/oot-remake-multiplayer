@@ -456,7 +456,8 @@ TEST_CASE("auto-rejoin: the player's Join after the link kept dropping keeps the
     std::ifstream file(std::filesystem::path(COOP_TEST_SOURCE_DIR) / ".." / "hookshot" / "src" / "coop_pause.cpp", std::ios::binary);
     const std::string pause((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
     CHECK(pause.find("g_join_keeps = keeps_game || g_way_back.Keeps(text);") != std::string::npos);
-    CHECK(pause.find("g_way_back.Looped(") != std::string::npos);
+    // (not while the walk to the title is still on: the file played is the player's own, CoopOwnFile)
+    CHECK(pause.find("g_way_back.Looped(CoopOwnFile::TheHold().Waiting() ? std::string()") != std::string::npos);
     CHECK(pause.find("if (CoopTitle::Up()) g_way_back.Forget();") != std::string::npos);
 }
 
@@ -626,4 +627,28 @@ TEST_CASE("join decision: a mode left from the session before is not this one's"
     CHECK_FALSE(ToldForJoin(4, 4, true));
     CHECK_FALSE(ToldForJoin(4, 5, false));
     CHECK(ToldForJoin(4, 5, true));
+}
+
+TEST_CASE("before a join: only the player's own join, with their own file loaded and not saved yet, saves first") {
+    const auto save_first = BeforeJoin::save_first, join_now = BeforeJoin::join_now;
+    CHECK(BeforeJoined(true, false, false, true, false) == save_first);
+    CHECK(BeforeJoined(false, false, false, true, false) == join_now);   // (auto-rejoin, a taken name's "(2)")
+    CHECK(BeforeJoined(true, true, false, true, false) == join_now);     // (the way back: the game goes on)
+    CHECK(BeforeJoined(true, false, true, true, false) == join_now);     // (on the title: nothing is played)
+    CHECK(BeforeJoined(true, false, false, false, false) == join_now);   // (a friend's save, a Trial run)
+    CHECK(BeforeJoined(true, false, false, true, true) == join_now);     // (saved, or Join without saving)
+}
+
+TEST_CASE("a join's drive to the title: dropped with its session, never another asker's") {
+    for (const bool going : {false, true}) {
+        for (const bool joined : {false, true}) {
+            for (const bool title : {false, true}) CHECK(JoinTripStep(false, going, joined, title) == JoinTrip::keep);
+        }
+    }
+    CHECK(JoinTripStep(true, true, true, false) == JoinTrip::keep);     // (walking, also over a drop being tried again)
+    CHECK(JoinTripStep(true, true, false, false) == JoinTrip::cancel);  // (left, turned away, host ended, tries given up)
+    CHECK(JoinTripStep(true, true, true, true) == JoinTrip::clear);     // (the title is up)
+    CHECK(JoinTripStep(true, true, false, true) == JoinTrip::clear);
+    CHECK(JoinTripStep(true, false, true, false) == JoinTrip::clear);   // (it gave up: the next drive is not ours)
+    CHECK(JoinTripStep(true, false, false, false) == JoinTrip::clear);
 }

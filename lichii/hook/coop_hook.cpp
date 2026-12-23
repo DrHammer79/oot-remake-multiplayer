@@ -168,6 +168,7 @@
 #include "coop_ride.h"
 #include "coop_ride_start.h"
 #include "coop_enemy_base.h"  // design-enhanced-enemies-shared 5
+#include "coop_enemy_set.h"   // design-enhanced-enemies-squadala-side-0153
 #include "coop_enemy_forms.h"
 #include "coop_enemy_forms_game.h"
 #include "coop_rogue_effects_game.h"
@@ -906,6 +907,11 @@ public:
         // design-enhanced-enemies-shared 5: a seed's custom enemies by their bases (the kit's start lists them).
         if (const std::size_t bases = CoopEnemyBase::Load(EnvString(CoopEnemyBase::kEnv)); bases != 0) {
             LOG_INFO(Core, "coop: enemies: {} custom enemies known by their base", bases);
+        }
+        // design-enhanced-enemies-squadala-side-0153: the enemy files this game plays with and their cloned shots (said
+        // again only when the file changed since the module read it).
+        if (CoopEnemySet::Load(EnvString(CoopEnemySet::kEnv))) {
+            for (const std::string& line : CoopEnemySet::Lines()) LOG_INFO(Core, "coop: enemies: {}", line);
         }
         one_time_.reset();
         heart_check_.Arm();  // rows 514/515: the host's save in the game now is checked too (host only, below)
@@ -2278,8 +2284,18 @@ public:
                 chat_.Add(std::move(line), true);
             }
         }
-        switch (long_window_.Frame(report.window_for, g_new_file_opening.load())) {
+#ifdef COOP_HOOKSHOT
+        const bool window_title = CoopSave::OnTitle();   // (a page of the title, Options, too)
+#else
+        const bool window_title = false;
+#endif
+        switch (long_window_.Frame(report.window_for, g_new_file_opening.load(), window_title)) {
         case CoopStuckLoad::WindowLine::none:
+            break;
+        case CoopStuckLoad::WindowLine::title:
+            LOG_INFO(Core, "coop: flags: the title screen is up ({} s of this load window so far): our own flag changes "
+                           "are sent once Link is in the world",
+                     report.window_for / 60);
             break;
         case CoopStuckLoad::WindowLine::opening:
             LOG_INFO(Core, "coop: flags: a new file's opening is playing ({} s so far): our own flag changes are sent "
@@ -2287,11 +2303,6 @@ public:
                      report.window_for / 60);
             break;
         case CoopStuckLoad::WindowLine::warn: {
-#ifdef COOP_HOOKSHOT
-            const bool title = CoopSave::OnTitle();   // (a page of the title, Options, too)
-#else
-            const bool title = false;
-#endif
             // Row 645: the line names what holds the window (FlagWatcher::window_hold), not this frame's Link read:
             // a window whose hold (no Link of ours, e.g. a long cutscene) ran almost a minute reaches the minute in
             // its settle frames, Link read and our changes already sent again.
@@ -2312,8 +2323,9 @@ public:
             // reader misses holds a few frames in many stretches, our changes sent between them), the reader's
             // misses since the last line and the step the last failed at, and the scene last read.
             const std::string held = fmt::format(
-                "held {:.1f} s of it in {} stretch(es); reader misses since the last line {} (last at: {}); scene {}",
-                static_cast<double>(report.window_held_frames) / 60.0, report.window_stretches, read_misses_,
+                "held {:.1f} s of it in {} stretch(es), {} s of it at the title; reader misses since the last line {} (last at: {}); scene {}",
+                static_cast<double>(report.window_held_frames) / 60.0, report.window_stretches,
+                long_window_.TitleFrames() / 60, read_misses_,
                 read_miss_step_ != nullptr ? read_miss_step_ : "none", hold_scene_.empty() ? "unread" : hold_scene_);
             read_misses_ = 0;
             if (report.window_hold == Hold::settle) {
@@ -2323,7 +2335,7 @@ public:
             } else {
                 LOG_WARNING(Core, "coop: flags: a load window open for {} s (held by {}; title menu up: {}): our own "
                                   "flag changes are not sent while it lasts ({})",
-                            report.window_for / 60, why(report.window_hold), title ? "yes" : "no", held);
+                            report.window_for / 60, why(report.window_hold), window_title ? "yes" : "no", held);
             }
             break;
         }
