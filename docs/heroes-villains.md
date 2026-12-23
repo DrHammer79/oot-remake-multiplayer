@@ -424,6 +424,12 @@ setting:
   since); so do the infected and a
   Villain who had asked out, once that round has ended. The last Villain leaving still ends the round, no winner. An
   extra local player comes back a Hero.
+  A Hero is known the same way: the respawns used stay used, so quitting is no way around the limit, and the counts of
+  the other side stay too (Hero respawns and Villain lives both). Left while downed counts as not revived: a respawn, or
+  out with none left (the game that left still in that down when it is back: not yet). A Hero who was out watches again:
+  the server says so with a `DBNO_STATE` of their own number, state spectating (in a round with Infection they come back
+  a Villain). All of it is forgotten when everyone's counts are full again: a round starts or ends, the host changes the
+  number, stops or restarts the mode. A kicked player and an extra local player start with full counts.
 - **Down but not out with Villains**: Villains are never counted as "up" (a spirit revives nobody and is no one to
   come up beside). When every Hero is down at once, DBNO's out (state 2, every game's Game Over) is kept in free play
   only if no Hero has a respawn left: a Hero with one comes back at the entrance after three seconds with nobody up

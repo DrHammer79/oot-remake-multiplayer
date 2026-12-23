@@ -361,6 +361,8 @@ struct Input {
     // The server told that no round runs (over, stopped, the mode off). Not the same as !hv_round: a new connection
     // knows neither yet.
     bool hv_no_round = false;
+    // The server told this frame that we left as a Hero who is out (its DBNO_STATE of our own number): we watch again.
+    bool hv_put_out = false;
     // design-dbno-boss-revive-grow-0142: our boss fight runs (CoopBoss::Fighting: its intro, fight or outro).
     bool boss_fight = false;
     // design-boss-owner-model-0144 P5 (rule 7): boss_fight with the boss_down_spectate key on (coop_dbno_game.cpp
@@ -414,6 +416,8 @@ enum class Event : std::uint8_t {
     // design-boss-owner-model-0144 P5: spectating in a boss fight (Input::boss_spectate): we watch until the boss
     // falls (once per spectating spell, when the hold first applies).
     boss_watch,
+    // Heroes vs Villains: back in the session as a Hero who was out when we left (Input::hv_put_out).
+    still_out,
 };
 
 // Why we watch, and what brings us back up: the held banner line says both once (coop_dbno_draw.h).
@@ -539,6 +543,7 @@ private:
     bool round_over_ = false;
     // Heroes vs Villains (NoticeRespawns).
     bool own_paid_ = false;             // spectating with a respawn that was left when it began
+    bool put_out_ = false;              // told to watch (Input::hv_put_out), or left for the title screen as one who is out
     bool spent_ = false;                // spectating with none left when it began: we watch, nothing brings us up
     std::uint64_t hold_wait_us_ = 0;    // how long we have waited for another Hero's respawn (kRespawnHoldUs)
     struct Paid {
