@@ -152,7 +152,7 @@ Refusal ReadRefusal(CoopPuppet::Guest& guest, std::uint64_t main, std::uint64_t 
     }
     std::uint32_t w30 = 0, w4ac = 0;
     if (link != 0 && guest.Read(link + kStarterWord30, &w30, 4) && guest.Read(link + kStarterWord4ac, &w4ac, 4)) {
-        r.starter_gate = ((w30 >> 16) & 1) != 0 || (w4ac & 3) != 0;
+        r.starter_gate = StarterGate(w30, w4ac);
     }
     return r;
 }
@@ -1384,9 +1384,13 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<co
                 g.event_link = 0;
                 g.events.WantWith(act.pending_event, {}, 0);
             } else {
+                // The refusal was read kAgainUs ago: with no starter only while our Link's gate still stands.
+                const bool no_link = act.no_link &&
+                                     StarterGate(coop::host::read_u32(memory, link + kStarterWord30).value_or(0),
+                                                 coop::host::read_u32(memory, link + kStarterWord4ac).value_or(0));
                 LOG_INFO(Core, "coop: teleport: asking the game's map change event {} for {} at {} (arrival {}{})",
                          kBancChangeEvent, g.event_scene, g.event_start, ArrivalEvent(g.event_scene, g.event_start),
-                         act.no_link ? "; with no starter: our Link's actor starts no event now" : "");
+                         no_link ? "; with no starter: our Link's actor starts no event now" : "");
                 if (coop::host::GameFlags(memory).get_bool(kMapIconHidden).value_or(false)) {
                     const bool cleared = coop::host::GameFlags::set_bool(memory, kMapIconHidden, false);
                     LOG_INFO(Core, "coop: teleport: the area left had hidden the minimap "
@@ -1395,7 +1399,7 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<co
                 std::lock_guard lock(g.event_mutex);
                 g.answer_seen = -1;
                 g.refusal = {};
-                g.event_link = act.no_link ? 0 : link;
+                g.event_link = no_link ? 0 : link;
                 if (std::string arrival = ArrivalEvent(g.event_scene, g.event_start); !arrival.empty()) {
                     std::erase(g.arrivals, arrival);
                     g.arrivals.push_back(std::move(arrival));

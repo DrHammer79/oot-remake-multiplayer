@@ -920,6 +920,7 @@ std::string RefusalText(const Refusal& refusal) {
     std::string text;
     const auto add = [&](const std::string& part) { text += (text.empty() ? "" : ", ") + part; };
     if (refusal.AllRefused()) add("its event manager takes no event now");
+    if ((refusal.flags & (1u << 3)) != 0) add("its main events are switched off");
     if (refusal.running) add("an event runs");
     if (!refusal.pending.empty()) add("its event manager waits for the event " + refusal.pending + ", which has not begun");
     if (refusal.starter_gate) add("our Link's actor starts no event now");
