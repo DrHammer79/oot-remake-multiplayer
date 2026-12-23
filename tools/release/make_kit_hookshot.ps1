@@ -29,7 +29,7 @@
 #   Uninstall Squadala.bat  Squadala's Longshot 4 install off this PC (scripts\uninstall.ps1; asks to keep the saves)
 #   Choose Game File.bat    another game file (.nup) for the game: Start Squadala.bat -ChooseGame (a list of the .nup files found, or one dragged in)
 #   server\                 coop_server.exe and the Visual C++ runtime
-#   hookshot\               hookshot_coop.dll (the co-op module), the runtime, TOOLS.txt (the pack tool's Python), OOTRR.txt, CHARACTER-SELECT.txt;
+#   hookshot\               hookshot_coop.dll (the co-op module), the runtime, TOOLS.txt (the pack tool's Python), OOTRR.txt, enemies-extra\, CHARACTER-SELECT.txt;
 #                           squadala-steam-link.exe + steam_appid.txt (the Steam link, MIT); steam_api64.dll (Valve's, release kits: -SteamSdk)
 #   scripts\                everything else the launcher runs; collect-logs.cmd for bug reports
 #   tools\puppet_pack\      builds the other players' Link from the player's own game
@@ -286,6 +286,15 @@ if (Test-KitVersionStamp $Release) {
 }
 Copy-Text (Join-Path $src 'hookshot\TOOLS.txt') (Join-Path $hsKit 'TOOLS.txt')   # (the pack tool's Python: puppet-pack.ps1)
 Copy-Text (Join-Path $src 'hookshot\OOTRR.txt') (Join-Path $hsKit 'OOTRR.txt')   # (the randomizer the build fetches)
+# (the extra enemy files, enemies/extra: longshot-install.ps1 gives them to the randomizer when OOTRR.txt says extra_behaviors=1)
+$extraSrc = (Resolve-Path -LiteralPath (Join-Path $repo 'enemies\extra')).Path.TrimEnd('\')
+$extraKit = Join-Path $hsKit 'enemies-extra'
+if (Test-Path -LiteralPath $extraKit) { Remove-Item -LiteralPath $extraKit -Recurse -Force }
+foreach ($f in @(Get-ChildItem -LiteralPath $extraSrc -Recurse -File)) {
+    $to = Join-Path $extraKit $f.FullName.Substring($extraSrc.Length + 1)
+    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $to) | Out-Null
+    Copy-Text $f.FullName $to
+}
 Copy-Text (Join-Path $src 'hookshot\CHARACTER-SELECT.txt') (Join-Path $hsKit 'CHARACTER-SELECT.txt')   # (Snail's mod the start fetches, asked first)
 # (build-legacy-glitches-0144: the mods the kit carries whole, byte for byte: hookshot\mods\<folder>, Legacy Glitches by
 # Layz; longshot-install.ps1 Install-SquadalaBundledMods puts each into the profile, off)

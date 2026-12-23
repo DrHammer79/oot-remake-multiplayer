@@ -122,6 +122,8 @@ TEST_CASE("upgrade aura table: all 8 kinds, every row and grant mapped or named 
     for (const auto& row : CoopRogueArsenal::kRows) {
         if (row.kind == CoopRogueArsenal::Kind::item) {
             CHECK_MESSAGE(au::KindsOf(row.id) == 0, row.id);
+        } else if (std::find(au::kRowsNone.begin(), au::kRowsNone.end(), row.id) != au::kRowsNone.end()) {
+            CHECK_MESSAGE(au::KindsOf(row.id) == 0, row.id);   // (named none)
         } else {
             CHECK_MESSAGE(au::KindsOf(row.id) != 0, row.id);
         }
