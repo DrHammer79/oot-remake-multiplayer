@@ -1351,6 +1351,7 @@ public:
     static constexpr std::size_t kMaxOwnBrains = 16;   // brain verbs whose own asks are kept per copy
     static constexpr std::uint64_t kReleasedSteps = 30;  // boss-3p G1: steps a released copy (EndSession) waits for its call
     static constexpr std::uint64_t kMaxStreamNotes = 240;  // row 177's action stream lines per game
+    static constexpr std::uint64_t kMaxVariationNotes = 2000;  // NoteVariation's lines per game: a long fight's
 
 private:
     struct Entry {
@@ -1417,6 +1418,8 @@ private:
         // Row 177's log: the action stream's last kind (who, slot, verb, changed, plug or node source) and its run.
         std::string stream_last;
         std::uint64_t stream_run = 0;
+        // NoteVariation: verb -> plain starts since the one that has its line (a named start or a new owner ends it).
+        std::map<std::int32_t, std::uint64_t> plain_runs{};
         // Copy: its own changes skipped lately (step, change), and those to
         // make late; the step until which its own run (our hit); whether its
         // own ran last step (then the owner's state again).
@@ -1739,8 +1742,9 @@ private:
     void Stream(Entry& e, std::string kind);
     // feint-test-log-0153: one line per move that has a named variation (a feint) and per plain start of that same move
     // after it, with the owner's seq: "variation sent" in the owner's log, "variation put in" in a copy's. The same seq
-    // names the same move in both games, so two logs show whether both ran the swing or the feint. Capped as Stream.
-    void NoteVariation(const Entry& e, std::int32_t verb, const std::string& variant, std::uint32_t seq,
+    // names the same move in both games, so two logs show whether both ran the swing or the feint. Plain starts in a
+    // row have one line (the next named one says how many more came); capped (kMaxVariationNotes).
+    void NoteVariation(Entry& e, std::int32_t verb, const std::string& variant, std::uint32_t seq,
                        std::string_view what);
     std::set<std::pair<std::string, std::int32_t>> same_move_said_;  // A253: (kind, verb) said by SameMoveDiffers
     std::set<std::pair<std::string, std::int32_t>> named_moves_;  // (kind, verb) seen with a name

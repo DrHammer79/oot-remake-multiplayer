@@ -96,6 +96,7 @@ struct Row {
     // A grant whose level is only what my inventory holds now, never my own takes (MeOf): the Bottled Fairy, which the
     // game's death uses up.
     bool held_only = false;
+    std::uint8_t kit = 0;   // a hero kit's bonus row (the arsenal's .kit): never offered, KitRows gives it
     // design-trial-feats-0153: the feat (coop_rogue_feats.h, its id below 32) this row waits for (0: open for all).
     std::uint8_t feat = 0;
 };
@@ -108,6 +109,7 @@ struct Me {
     bool hearts_low = false;         // at or below half
     std::uint32_t items = 0;         // the items my inventory has (bit = item number; coop_rogue_grants ItemsHeld)
     bool rows_full = false;          // my picks hold kMaxPickRows rows: a new row could not be stored, so none is offered
+    std::uint8_t kit = 0;            // my hero kit (coop_rogue_kits.h): its items' rows and its first pick weigh x2
     std::uint32_t opened = 0;        // the feats open for me (bit = id, CoopRogueFeats::OpenedBits): their rows are offered
     int Owned(std::uint8_t id) const;
     bool Opens(std::uint8_t feat) const { return feat == 0 || (feat < 32 && ((opened >> feat) & 1u) != 0); }
@@ -207,7 +209,16 @@ std::vector<std::pair<std::uint8_t, std::uint8_t>> Gained(const Picks& was, cons
 // (row id, level); a row counts at the higher of its pick and its held level. `items` (item upgrades P1b): the items
 // my inventory has (coop_rogue_grants Held::items).
 Me MeOf(const Picks& p, std::uint8_t age, bool hearts_low,
-        std::span<const std::pair<std::uint8_t, int>> held = {}, std::uint32_t items = 0);
+        std::span<const std::pair<std::uint8_t, int>> held = {}, std::uint32_t items = 0, std::uint8_t kit = 0);
+
+// design-trial-hero-kits-0153 phase 2: my hero kit's own rows, ordinary rows of my picks: its first pick at level 1 (once:
+// mine already stays as it is) and its bonus row at CoopRogueKits::BonusLevel of the party's level; 'adult' (Adult Link
+// taken): the kit's adult rows too, the child's stay and rest. Returns the rows new or higher now (to arm), none with
+// nothing to do or no room (kMaxPickRows).
+std::vector<std::pair<std::uint8_t, std::uint8_t>> KitRows(Picks& p, std::uint8_t kit, int party_level, bool adult);
+// Gained as the watchers' notices say it: what the player took. A kit's bonus row is never one, nor is a row owned before
+// the first level was answered (the kit's first pick).
+std::vector<std::pair<std::uint8_t, std::uint8_t>> Taken(const Picks& was, const Picks& now);
 
 // What one player owes (design 4.0 pick queue, 4.4 join mid-way). The first party level my game sees in a run says
 // what came before me: a joiner at level L owes the picks of levels 2..L, at most kJoinMostPicks of them (the newest;
