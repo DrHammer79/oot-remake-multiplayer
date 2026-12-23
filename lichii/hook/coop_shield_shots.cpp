@@ -89,7 +89,7 @@ void Shields::OnDone(const CoopBossShooter::Seen& seen, std::uint64_t x0, std::u
                 Note("our Mirror Shield's beam goes to the others");
             }
         }
-    } else if (seen.kind == Kind::sleep && out_ && out_->first == seen.key) {
+    } else if (seen.kind == Kind::sleep && (x0 & 0xff) != 0 && out_ && out_->first == seen.key) {
         out_.reset();
         own_aim_.reset();
     }
