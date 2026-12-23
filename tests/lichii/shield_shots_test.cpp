@@ -348,13 +348,12 @@ TEST_CASE("shield shots: a beam whose body is not found is never shot (it could 
     CHECK(f.p2.GetCounts().hidden == 1);
 }
 
-TEST_CASE("twinrova-beam-both: a beam whose record sleeps or is not read here is given up, and its end still comes") {
+TEST_CASE("twinrova-beam-both: a beam whose record is not read here is given up, and its end still comes") {
     Fight f;
     f.Reflect(2000);
     f.Send(2020);
     Frame(f.p2, f.g2, 2030, f.in2, kP2.link);  // the prepare
-    SUBCASE("asleep, no body") { kP1.State(f.g2, 1, 0, false); }
-    SUBCASE("not read") { f.g2.Put<std::uint32_t>(kP1.link + 0x50000 + ra::kEntryCount, 1); }
+    f.g2.Put<std::uint32_t>(kP1.link + 0x50000 + ra::kEntryCount, 1);
     // Theirs ends while the shoot still waits here.
     Own(f.p1, f.g1, Kind::sleep, 1, 2300);
     kP1.State(f.g1, 0, 0);
@@ -367,6 +366,29 @@ TEST_CASE("twinrova-beam-both: a beam whose record sleeps or is not read here is
     CHECK(CountOf(made, sa::kShoot) == 0);
     CHECK(CountOf(made, sa::kSleep) == 1);
     CHECK(f.p2.GetCounts().hidden == 1);
+}
+
+TEST_CASE("twinrova-beam-both: a beam put back before its shot is prepared again, harmless first, and ended with theirs") {
+    Fight f;
+    f.Reflect(2000);
+    f.Send(2020);
+    for (const std::uint64_t now : {2030, 2060}) Frame(f.p2, f.g2, now, f.in2, kP2.link);  // prepared, its layer asked
+    kP1.State(f.g2, 1, 0, false);
+    std::uint64_t prepared = 0, shot = 0;
+    for (std::uint64_t now = 2093; now < 2700; now += 33) {
+        const auto made = Frame(f.p2, f.g2, now, f.in2, kP2.link);
+        if (CountOf(made, sa::kPrepare) != 0) prepared = now;
+        if (CountOf(made, sa::kShoot) != 0) shot = now;
+    }
+    REQUIRE(prepared == 2093);
+    REQUIRE(shot != 0);
+    CHECK(shot - prepared > kLayerLandMs);  // the new body's own layer holds: asked a frame after its prepare
+    CHECK(f.p2.GetCounts().shown == 1);
+    Own(f.p1, f.g1, Kind::sleep, 1, 2710);
+    kP1.State(f.g1, 0, 0);
+    Frame(f.p1, f.g1, 2720, f.in1, kP1.link);
+    f.Send(2720);
+    CHECK(CountOf(f.Rest(2730), sa::kSleep) == 1);
 }
 
 TEST_CASE("twinrova-beam-both: our beam's record is not read any more: its end goes to the others") {
