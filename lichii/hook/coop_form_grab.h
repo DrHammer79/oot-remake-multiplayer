@@ -35,7 +35,7 @@ inline std::optional<std::uint8_t> Held(const RiderRead& r) {
 }
 
 // n4 (CanStart's held_riding): the Rider rides something that is not a horse: any grab (a Foe copy's, a real ReDead's
-// or Like Like's, Morpha's tentacle). Riding Epona is not a hold (the form starter's own horse rules apply).
+// or Like Like's, Morpha's tentacle). Riding Epona is not a hold: CanStart refuses it by its own rule (NoStart::riding).
 inline bool HeldRiding(const RiderRead& r) {
     return r.rides_any && !r.ridden_is_horse;
 }

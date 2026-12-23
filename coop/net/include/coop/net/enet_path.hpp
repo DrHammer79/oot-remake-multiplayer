@@ -83,6 +83,16 @@ inline constexpr std::uint32_t kDisconnectHostEnded = 0x48454E44u;  // "HEND"
 // Disconnect data from the server: "a reliable message for you could not be sent" (ENet refused it: EnetServer::send_now,
 // fix-net-silent-drops-0143). What it holds has a hole now; the normal rejoin brings the whole state again.
 inline constexpr std::uint32_t kDisconnectSendRefused = 0x52534E44u;  // "RSND"
+// Disconnect data from the game: "I am joining again by myself" (Client::end_attempt). Its Leave, and every end it does
+// not come back from by itself, says 0. An older server does not read it (a leave to it, as before).
+inline constexpr std::uint32_t kDisconnectRetry = 0x52545259u;  // "RTRY"
+// Whether a connection closed with `code`, by either side, is a drop its game comes back from by itself: the others are
+// told timed_out, and what is kept for a lost connection's rejoin is kept. 0 (a Leave, a refusal, a kick) and the
+// host's own end are not.
+inline constexpr bool is_drop_code(std::uint32_t code) {
+  return code == kDisconnectRetry || code == kDisconnectSmallDatagrams || code == kDisconnectBacklog ||
+         code == kDisconnectSendRefused;
+}
 
 // True when a datagram of `command` alone (ENet header, its command header
 // and its data) is larger than kSmallDatagramBytes: resending it at a small

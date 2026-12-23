@@ -64,6 +64,7 @@ struct SeatIn {
     Vec3 position{};
     std::span<const Teammate> team;       // LocalTeam + the session's players
     Input::Run run;                       // the frame's one wave start / revive-all (never taken twice)
+    bool world_held = false;              // Input::world_held: the seat's clocks stand still too
 };
 
 struct SeatOut {

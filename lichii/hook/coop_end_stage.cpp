@@ -12,6 +12,10 @@ Stage Follow(std::string_view scene, bool ganondorf_dead, bool ganon_dead, bool 
     return scene == kCastle ? Stage::escape : Stage::none;
 }
 
+bool OnField(const std::optional<std::string>& scene, bool loading) {
+    return scene && *scene == kField && !loading;
+}
+
 std::string_view Follower::NewVisit() {
     const std::string_view asked = asked_scene_;
     Reset();
