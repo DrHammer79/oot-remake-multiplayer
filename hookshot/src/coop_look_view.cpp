@@ -414,7 +414,9 @@ std::optional<Angles> Steer::Step(Angles now, int state, bool asked) {
         const auto follows = [](double r) { return std::fabs(r) >= kRatioMin && std::fabs(r) <= kRatioMax; };
         if (!follows(ratio_yaw) || !follows(ratio_pitch)) {
             char why[96];
-            std::snprintf(why, sizeof why, "the eye turned %.2f and %.2f times the camera", ratio_yaw, ratio_pitch);
+            // (+ 0.0: a camera that did not turn at all says 0.00, never -0.00)
+            std::snprintf(why, sizeof why, "the eye turned %.2f and %.2f times the camera", ratio_yaw + 0.0,
+                          ratio_pitch + 0.0);
             Lose(why);
             return Restore();
         }
