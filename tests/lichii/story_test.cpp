@@ -12,6 +12,7 @@
 
 #include "coop_chests.h"
 #include "coop_dungeon.h"
+#include "coop_fight_count.h"
 #include "coop_quests.h"
 #include "coop_scrub_sale.h"
 #include "coop_shop_sale.h"
@@ -1165,6 +1166,9 @@ TEST_CASE("story: the clock gate's two flags are on no shared list (docs/time.md
     CHECK(host::flag_hash("HyruleField_ArriveEntrance") == 0x804aec99u);
     CHECK_FALSE(all->contains(Key("HrlField_HasEnteredFirstTime_Adult")));
     CHECK_FALSE(all->contains(Key("HyruleField_ArriveEntrance")));
+    // The fight's player count (coop_fight_count.h): each game writes its own, no game ever gets another's.
+    CHECK(host::flag_hash(CoopFightCount::kFlag) == CoopFightCount::kFlagHash);
+    CHECK_FALSE(all->contains(host::FlagKey(CoopFightCount::kFlagHash, std::uint16_t{0})));
 }
 
 TEST_CASE("story: saved overworld results no list named are shared, a player's own stay out (sync-holes sweep p3)") {

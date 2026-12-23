@@ -71,6 +71,7 @@
 #include "coop_cheat_items.h"
 #include "coop_colors.h"
 #include "coop_status.h"  // design-enemy-status-looks P0
+#include "coop_fight_count.h"
 #include "coop_flags.h"
 #include "coop_hold.h"
 #include "coop_horse_guard.h"
@@ -3640,6 +3641,100 @@ public:
                  pick == CoopPivot::kActionGrab ? std::string() : CoopDbno::Body::DescribeAttention(*list) + ")");
     }
 
+    // coop_fight_count.h: the players in our game's fight, written to the game's own flag. Once per objects walk; a
+    // game whose data has no such flag gets nothing (said once a session).
+    void FightCount(Core::System& system, coop::host::Session* session, const std::string& scene, u8 self,
+                    u64 server_now_us, const std::vector<Seen>& seen) {
+        if (main_ == 0) {
+            return;
+        }
+        CoopHook::EmulatorMemory memory(system.ApplicationMemory(), main_);
+        if (!coop::host::GameFlags(memory).get_int(CoopFightCount::kFlagHash)) {
+            if (!std::exchange(fight_absent_said_, true)) {
+                LOG_INFO(Core, "coop: enemies: no {} in this game's data: no enemy move here asks for it",
+                         CoopFightCount::kFlag);
+            }
+            return;
+        }
+        if (scene != fight_scene_) {
+            // Another scene: 1 first, counted again from the next walk.
+            fight_scene_ = scene;
+            fight_counter_.Reset();
+            WriteFightCount(memory, 1);
+            return;
+        }
+        CoopFightCount::Input in;
+        in.now_us = CoopEvery::NowUs();
+        in.multiplayer = CoopFightCount::Multiplayer();
+        const auto life = OurLinkLife();
+        in.self_up = player_.has_value() && CoopDbno::OurState() == CoopDbno::State::up && (!life || *life > 0);
+        const auto vec = [](const coop::protocol::Vec3& p) { return CoopBoss::Vec{p[0], p[1], p[2]}; };
+        const CoopBoss::Room* room = nullptr;  // the boss room our Link stands in, its boss alive
+        if (in.self_up) {
+            in.fights = sync_.OurFights(server_now_us);
+            if (const auto boss = CoopBoss::BossOfScene(scene)) {
+                if (boss->room != nullptr) {
+                    if (CoopBoss::StillInside(*boss->room, vec(*player_)) && LastBossAlive(boss->bodies) == true) {
+                        room = boss->room;
+                    }
+                } else {
+                    // Ganondorf and Ganon have no room in the table: near the living boss is in it.
+                    for (const Seen& s : seen) {
+                        const auto is = [&s](std::string_view n) { return s.name == n; };
+                        if ((std::ranges::any_of(boss->bodies, is) || std::ranges::any_of(boss->later, is)) && s.life &&
+                            s.life->life > 0 &&
+                            std::hypot((*player_)[0] - s.position[0], (*player_)[1] - s.position[1],
+                                       (*player_)[2] - s.position[2]) <= CoopFightCount::kNearM) {
+                            in.fights.push_back(s.position);
+                        }
+                    }
+                }
+            }
+        }
+        in.in_boss_room = room != nullptr;
+        const std::map<u8, coop::protocol::Vec3> places = sync_.OtherPlacesHere(server_now_us);
+        session->with_client([&](coop::net::Client& c) {
+            for (const auto& p : c.players()) {
+                if (p.number == 0 || p.number == self) {
+                    continue;
+                }
+                CoopFightCount::Other o;
+                o.number = p.number;
+                if (const auto at = places.find(p.number); at != places.end()) {
+                    o.at = at->second;
+                    o.up = CoopEventResult::AbleToPlay(true, CoopDbno::StateOfPlayer(p.number) == CoopDbno::State::up,
+                                                       p.status.value_or(0));
+                    o.in_boss_room = room != nullptr && CoopBoss::StillInside(*room, vec(at->second));
+                }
+                in.others.push_back(o);
+            }
+            return 0;
+        });
+        WriteFightCount(memory, fight_counter_.Count(in));
+    }
+
+    void WriteFightCount(CoopHook::EmulatorMemory& memory, int count) {
+        const auto did = fight_writer_.Write(
+            count, [&memory] { return coop::host::GameFlags(memory).get_int(CoopFightCount::kFlagHash); },
+            [&memory](std::int32_t n) { return coop::host::GameFlags::set_int(memory, CoopFightCount::kFlagHash, n); });
+        if (did == CoopFightCount::Writer::Did::wrote) {
+            LOG_INFO(Core, "coop: enemies: {} player{} in our fight", count, count == 1 ? "" : "s");
+        }
+    }
+
+    // No session, or no scene: nobody is in our fight. Solo from the start: nothing was raised, nothing is read.
+    void FightCountEnd(Core::System& system, bool ended) {
+        fight_scene_.clear();
+        if (ended) {
+            fight_absent_said_ = false;
+        }
+        fight_counter_.Reset();
+        if (fight_writer_.Raised() && Ready(system) && main_ != 0) {
+            CoopHook::EmulatorMemory memory(system.ApplicationMemory(), main_);
+            WriteFightCount(memory, 1);
+        }
+    }
+
     // Present thread, after the session's frame. Not connected, or no scene:
     // forgets what it shared.
     void Share(Core::System& system, coop::host::Session* session,
@@ -3651,6 +3746,7 @@ public:
             extras_loaded_ = true;  // no Link (the `loading` of our status): a load, in a session or not
         }
         if (session == nullptr || !scene || scene->empty() || server_now_us == 0) {
+            FightCountEnd(system, session == nullptr);
             if (sharing_) {
                 if (scene && !scene->empty() && Ready(system)) {
                     // Row 127: the session ended with our game still in its scene (we left, the server dropped:
@@ -4101,6 +4197,7 @@ public:
                                          main_, SteadyNowMs());
         world_.SetEnding(sync_.Endings());
         CoopFrameTop::Here("objects-sync-tick");
+        FightCount(system, session, *scene, self, server_now_us, seen);
         {
             // bsc-watch (design-boss-sync-complete phase 1): this walk's bosses for coop_boss_game's watch.
             // The watch measures how long a difference lasts: our steady clock, never the server estimate (it steps
@@ -12001,6 +12098,10 @@ private:
     std::map<u64, int> capstan_unread_;               // by actor: looks in a row that read no keys
     u64 capstan_ms_ = 0;                              // its next look
     u64 capstan_look_ms_ = 0;                         // its next search of the actor list
+    CoopFightCount::Counter fight_counter_;           // FightCount
+    CoopFightCount::Writer fight_writer_;
+    std::string fight_scene_;         // the scene it counts in
+    bool fight_absent_said_ = false;  // "no such flag", said this session
     CoopEvery::Every cheat_every_{CoopEvery::kSecondUs};
     CoopCheatItems::State cheat_state_;
     CoopEvery::Every share_every_{CoopEvery::kTwoFramesUs};
