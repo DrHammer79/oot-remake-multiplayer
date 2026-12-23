@@ -2456,6 +2456,14 @@ class RunTeleportLine(unittest.TestCase):  # tooling-problem-filter-run-teleport
             self.assertEqual(pr.line_kind(line), "problem", line)
 
 
+class RelayRoomTakenLine(unittest.TestCase):  # tooling-problem-filter-room-taken-0152 (rows 2229, 2328)
+    def test_taken_room_name_is_routine_other_refusals_count(self):
+        said = "[hos host] coop: host: relay: the relay refused this host: "
+        tail = "; trying again every 30 seconds"
+        self.assertEqual(pr.line_kind(said + "another host has this room name (a host that just stopped keeps it for 30 seconds)" + tail), "")
+        self.assertEqual(pr.line_kind(said + "the relay is full" + tail), "problem")
+
+
 class SteamLobbyRefusedLine(unittest.TestCase):
     def test_refused_lobby_is_context_other_steam_failures_count(self):
         why = "Steam did not let this game into that lobby (a wrong code, the host left, or not friends)"
