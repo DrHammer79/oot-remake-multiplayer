@@ -1259,3 +1259,23 @@ TEST_CASE("boss helpers: a hit draws the helper that was hit, and it is not move
     CHECK(Loads(share.Choose(std::vector{Small(1, 0.0f, players), Small(2, 0.0f, players)})) ==
           std::map<std::uint8_t, int>{{0, 1}, {2, 1}});
 }
+
+TEST_CASE("boss helpers: a third player joins, then the hitter leaves, while larvae live and die") {
+    HelperShare share;
+    const auto larvae = [](std::uint64_t first, std::uint64_t last, std::vector<Candidate> c,
+                           std::optional<std::uint8_t> hitter = {}) {
+        std::vector<HelperShare::Helper> out;
+        for (std::uint64_t k = first; k <= last; ++k) out.push_back(Small(k, 0.0f, c, k == first ? hitter : std::nullopt));
+        return out;
+    };
+    CHECK(Loads(share.Choose(larvae(1, 6, {At(0, 2.0f), At(2, 4.0f)}))) == std::map<std::uint8_t, int>{{0, 3}, {2, 3}});
+    std::vector<std::optional<CoopBossAim::Pick>> picks;
+    for (int i = 0; i < 6; ++i) picks = share.Choose(larvae(1, 6, {At(0, 2.0f), At(2, 4.0f), At(3, 6.0f)}));
+    CHECK(Loads(picks) == std::map<std::uint8_t, int>{{0, 2}, {2, 2}, {3, 2}});
+    // P2 hit one and leaves with the mark still fresh: every larva of theirs has another player in that same frame.
+    picks = share.Choose(larvae(1, 6, {At(0, 2.0f), At(3, 6.0f)}, 2));
+    CHECK(Loads(picks) == std::map<std::uint8_t, int>{{0, 3}, {3, 3}});
+    // Two larvae die and two hatch: still even once they settle.
+    for (int i = 0; i < 6; ++i) picks = share.Choose(larvae(3, 8, {At(0, 2.0f), At(3, 6.0f)}));
+    CHECK(Loads(picks) == std::map<std::uint8_t, int>{{0, 3}, {3, 3}});
+}
