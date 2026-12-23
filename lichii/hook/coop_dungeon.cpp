@@ -40,7 +40,8 @@ namespace {
 //   InsideTheDekuTree_BossArea_ShutIn, InsideTheDekuTree_BossArea_ChangeENVForBoss,
 //   ShadowTemple_Level_StartBossBattle, InsideGanonCastle_IsEnterBossRoom,
 //   DodongoCavern_BossGroundChange, FireTemple_BossGroundChange (the arena's
-//   floor as the fight starts: the same kind as ChangeENVForBoss).
+//   floor, warp and heart container after the boss's death: each game's own death sets it, and the beaten set
+//   gives it to a game that did not see the death, coop_boss_beaten.inc).
 // The boss beaten (..._Boss_Defeat and the heart container) and a boss door's
 // lock opened with the boss key (ForestTemple_BossRoom_LockOpne) stay shared.
 // Left out too, but not in the list below (an own fight sets it for good): ForestTemple_SageOfForest_BossAppearance,

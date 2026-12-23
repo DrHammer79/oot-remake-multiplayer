@@ -159,6 +159,9 @@ bool Inside(const Room& room, const Vec& p);
 // The room before the door, around the room's circle (CoopBossScenes' area), and its height band's growth.
 inline constexpr float kAnteGrow = 14.0f;
 inline constexpr float kAnteHigh = 6.0f;
+// boss-fight-reset: our Link dead and no scene read this long is the load after a Game Over. Shorter is a frame that
+// could not be read (a bottled fairy's revive holds his life at 0 for about 6 s): he is still in the fight.
+inline constexpr std::uint64_t kDeadLoadUs = 1'000'000;
 inline constexpr float kDoorSlack = 1.0f;  // StillInside: this far out past the boss door's plane still counts
 // build-boss-morpha-room-0144 (design-boss-darklink-morpha-0144 A1): whether a Link who was in the room is still in
 // it. The circle is only a guess at the walls: Morpha's room is a square (walls at +-20.4 from the centre), its
@@ -207,6 +210,7 @@ struct Actions {
 // This game's Link, read this frame.
 struct Local {
     std::optional<std::string> scene;  // nothing while loading
+    bool title = false;                // boss-fight-reset: the title screen is up: our Link is in no room
     std::optional<Vec> position;
     bool event = false;                // an event (cutscene) runs
     std::uint8_t self = 0;             // our player number, 1 to 4 (0 unknown)
@@ -381,6 +385,7 @@ private:
     // Our Link died in this room (the Game Over, then a continue or a reload): until he is up
     // again with no event, no event of ours is taken for the intro or the boss's death.
     bool died_ = false;
+    std::optional<std::uint64_t> dead_unread_since_;  // our Link dead and no scene read since (kDeadLoadUs)
     std::uint64_t outro_at_ = 0;
     std::uint64_t fight_at_ = 0;  // when our fight phase began (kMinFightUs)
     Phase phase_ = Phase::none;
