@@ -94,7 +94,8 @@ struct Bonus {
 };
 enum class Source : std::uint8_t { momentum, shrine, spare_a, spare_b };
 inline constexpr std::size_t kSources = 4;
-// The caps on rows and Bonuses together. No row alone reaches one (tests/lichii/rogue_effects_link_test.cpp).
+// The caps on rows and Bonuses together. No row alone is past one; iron_hide is at 40
+// (tests/lichii/rogue_effects_link_test.cpp).
 inline constexpr std::uint32_t kMightMostPct = 250;
 inline constexpr std::uint32_t kFortitudeLeastPct = 40;
 inline constexpr std::uint32_t kHasteLeastPermille = 500;
