@@ -1474,6 +1474,7 @@ class Kit(unittest.TestCase):
             "[hos sead::MainThread] warning: coop: server refused: the host banned you from this game: you cannot join it again until the host stops hosting",
             "[hos Presentation Thread] coop: bosses: Boss_Goma: ours held 'Wait' (brain 3, action 12, life 6) 20 s with no hit: stuck, its AI chooses again (1 of 3)",
             "[hos Presentation Thread] coop: bosses: Boss_Dodongo: ours held 'Roll' (brain 2, action none, life 12) 20 s with no hit: stuck, its AI chooses again (3 of 3)",
+            "[hos Presentation Thread] coop: bosses: Enemy_Bari: ours held 'AttackLoop_R' (brain 12, action 112, life 2) 8 s with no hit, moved 0.0 m: stuck, its AI chooses again (1 of 1)",
             "[hos host] warning: coop: save: our game is in its autosave cooldown for longer than the wait and its last save is more than 30 s old: sending our last save on disk at once, not the game as it is now",
             "[hos host] coop: host: refused a connection, reason 3",
             "[hos host] coop: host: refused a connection, reason 3: 4 players wait for the host's answer already",
@@ -1491,6 +1492,7 @@ class Kit(unittest.TestCase):
         for line in [
             "[hos host] warning: coop: server refused: wrong game build",
             "[hos Presentation Thread] coop: bosses: Boss_Goma: ours held 'Wait' 60 s with no hit: stuck, its AI gave up",
+            "[hos Presentation Thread] coop: bosses: Boss_Goma: ours held 'Wait' 60 s with no hit, moved 0.0 m: stuck, its AI gave up",
             "[hos host] warning: coop: save: could not send our save to player 2",
             "[hos host] coop: host: refused a connection, reason 13",
             "[hos sead::MainThread] warning: coop: voice: microphone USB Audio Device could not be opened",
