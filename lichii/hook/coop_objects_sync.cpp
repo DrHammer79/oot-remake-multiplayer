@@ -3352,6 +3352,8 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
         return !e.second.dead && now_us >= e.second.heard_us + kEncounterStaleUs;
     });
 
+    FreeBoundForGood(self);
+
     // What this walk shows: new enemies get ids, known ones their life and
     // place; a drop of life on a copy we do not own is our hit.
     // A pickup taken elsewhere (taken_, from the last Apply) is hidden.
@@ -4783,7 +4785,7 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
     self_ = self;
     HoldEncounters(now_us);
     Apply(self, now_us, send, writes);
-    WakeHeldForGood(self);
+    FreeRefusedForGood(self);
     NoteThrones();  // design-boss-softlocks-0144 P3: an owner's dead remove applied just now
     // Copies their owner saw die that are still here after the grace.
     dead_.clear();
@@ -8151,32 +8153,41 @@ std::vector<std::uint64_t> Sync::Removes() const {
     return out;
 }
 
-void Sync::WakeHeldForGood(std::uint8_t self) {
-    // A boss's own child we put to sleep (Sleeps), and the boss is ours now: our AI uses that actor, so no other
-    // game's word holds it any more, it is asked to sleep no more, and its hold as a copy ends (as OBJECT_OWNER does
-    // for a part it names). Forgotten here, the next walk finds it new and shares it as ours.
-    const auto ours = [this](std::uint64_t address) {
-        if (ours_now_.size() < 64) {
-            ours_now_.push_back(address);
-        }
-    };
+bool Sync::HeldForGood(std::uint64_t key) const {
+    const auto d = decided_.find(key);
+    return d != decided_.end() && d->second.removed && !d->second.killed && d->second.slot &&
+           BossHoldsForGood(d->second.name);
+}
+
+// A boss's own child we put to sleep (Sleeps), and the boss is ours now: our AI uses that actor, so no other game's
+// word holds it any more, and its hold as a copy ends (as OBJECT_OWNER does for a part it names).
+void Sync::FreeRefusedForGood(std::uint8_t self) {
     for (auto it = resting_.begin(); it != resting_.end();) {
         if (OwnerOf(it->second) != self) {
             ++it;
             continue;
         }
-        ours(it->first);
+        if (ours_now_.size() < 64) {
+            ours_now_.push_back(it->first);
+        }
         refused_.erase(it->first);  // (left there it would be deleted: Removes)
         it = resting_.erase(it);
     }
+}
+
+// The same for one bound to its old owner's. Forgotten just before the walk, which finds it new and shares it as ours:
+// never a walk without it, or the native boss table drops its entry and it never goes from copy to ours there (row 149).
+// Till then Sleeps leaves it out.
+void Sync::FreeBoundForGood(std::uint8_t self) {
     for (auto it = slot_bound_.begin(); it != slot_bound_.end();) {
         const auto d = decided_.find(it->second);
-        if (d == decided_.end() || !d->second.removed || d->second.killed || !d->second.slot ||
-            !BossHoldsForGood(d->second.name) || OwnerOf(d->second.slot->maker) != self) {
+        if (!HeldForGood(it->second) || OwnerOf(d->second.slot->maker) != self) {
             ++it;
             continue;
         }
-        ours(it->first);
+        if (ours_now_.size() < 64) {
+            ours_now_.push_back(it->first);
+        }
         d->second.slot_bound = false;
         d->second.address = 0;
         owners_.erase(d->second.id);
@@ -8192,8 +8203,7 @@ std::vector<std::uint64_t> Sync::Sleeps() const {
         out.push_back(address);
     }
     for (const auto& [address, key] : slot_bound_) {
-        if (const auto d = decided_.find(key);
-            d != decided_.end() && d->second.removed && !d->second.killed && BossHoldsForGood(d->second.name)) {
+        if (HeldForGood(key) && OwnerOf(decided_.at(key).slot->maker) != self_) {
             out.push_back(address);
         }
     }
