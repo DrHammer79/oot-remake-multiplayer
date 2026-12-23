@@ -269,5 +269,7 @@ struct LostDogHere {
     std::optional<std::uint32_t> clock_s;    // the game's clock, seconds of the day
 };
 std::string LostDogLine(const LostDogHere& here);
+// The child's Market by the game's own scene name (Market_Child; plain "Market" is no scene).
+inline bool InLostDogScene(const std::optional<std::string>& scene) { return scene && *scene == "Market_Child"; }
 
 } // namespace CoopQuests

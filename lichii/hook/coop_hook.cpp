@@ -1473,8 +1473,7 @@ public:
                     // row 117: Ruto's Letter spent once shown in any game
                     MendLetters(*memory, reading && reading->event_running.has_value() &&
                                              !*reading->event_running);
-                    SayLostDog(*memory, reading && reading->age == coop::protocol::Age::child &&
-                                            reading->scene && *reading->scene == "Market");
+                    SayLostDog(*memory, reading && CoopQuests::InLostDogScene(reading->scene));
                     if (CoopStory::On()) {
                         CatchUpQuest(*memory, reading && reading->event_running.has_value() &&
                                                   !*reading->event_running);  // issue 130: the Kokiri Shop opens
