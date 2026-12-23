@@ -40,14 +40,14 @@ inline constexpr float kReachM = 3.0f;                 // our Link opened it: he
 inline constexpr float kSameM = 2.0f;                  // a chest standing this near the value's place is that chest
 inline constexpr float kEdgeInsideM = 3.0f;            // a circle arena: this far inside its edge
 inline constexpr std::uint32_t kDeleteMs = 4000;       // after it was opened
-inline constexpr std::uint32_t kDeleteMostMs = 15000;  // ... and while its opener's opening still plays, at most
+inline constexpr std::uint32_t kDeleteMostMs = 75000;  // ... and while its opener's opening still plays, at most
 inline constexpr std::uint32_t kGoneMs = 2000;         // from "gone" to its delete: an ask on its way still wins
 inline constexpr std::uint64_t kRemakeMs = 3000;       // it should stand here and does not: made again
 inline constexpr int kRemakes = 2;
 inline constexpr std::uint64_t kGotWaitMs = 2000;      // the line waits this long for what the opener got
 inline constexpr std::uint64_t kNoEventMs = 1500;      // an opening with no event of our Link's
-inline constexpr std::uint64_t kOpeningMs = 6000;      // the invincibility at most: the small chest
-inline constexpr std::uint64_t kOpeningBigMs = 10000;  // ... the big one (its opening is the long one)
+inline constexpr std::uint64_t kOpeningMs = 60000;     // the invincibility at most: the opening's box waits for A, and
+                                                       // the other players' enemies go on meanwhile
 
 enum class Size : std::uint8_t { none = 0, small = 1, big = 2 };
 enum class State : std::uint8_t { none = 0, standing = 1, opened = 2, gone = 3 };
@@ -225,6 +225,7 @@ private:
     std::uint16_t number_ = 0;        // the last number of this run
     std::uint32_t state_run_ms_ = 0;  // chest_'s state since, on the run's clock
     std::uint64_t opened_ms_ = 0;     // ... opened, on the wall
+    std::uint16_t lid_told_ = 0;   // the opened chest whose lid this game was told to show
     bool present_ = false;            // (the owner) not deleted yet
     std::uint16_t last_wave_ = 0;     // (the owner) the last wave that left one
     std::optional<Drop> drop_{};

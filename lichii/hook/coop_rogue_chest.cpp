@@ -231,7 +231,7 @@ void Chests::OurOpening(const In& in) {
             ask_ = Ask{};
             ask_.number = chest_.number;
             ask_.seat = *who;
-            opening_ = Open{in.now_ms, chest_.size == Size::big ? kOpeningBigMs : kOpeningMs, false};
+            opening_ = Open{in.now_ms, kOpeningMs, false};
         }
     }
     if (opening_) {
@@ -364,13 +364,17 @@ void Chests::Edges(const In& in, Out& out) {
             } else if (asked) {
                 out.lines.push_back({Line::What::first, chest_.size, chest_.opener, chest_.seat, {}});
             } else {
-                out.show_lid = true;
                 waiting_ = Waiting{in.now_ms, chest_.opener, chest_.seat, chest_.number};
             }
         } else if (chest_.state == State::gone && !opened) {
             out.lines.push_back({Line::What::gone, chest_.size, 0, 0, {}});
         }
         seen_ = chest_;
+    }
+    // Opened, and not here: our copy opens too, also one a joiner finds, so nobody opens it a second time.
+    if (chest_.state == State::opened && ask_.number != chest_.number && lid_told_ != chest_.number) {
+        lid_told_ = chest_.number;
+        out.show_lid = true;
     }
     if (waiting_) {
         const auto a = asks_.find(waiting_->player);
