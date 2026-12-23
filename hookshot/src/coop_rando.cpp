@@ -1205,6 +1205,30 @@ std::optional<std::string> LayoutsWithOurs(const fs::path& mods_root, const std:
     return std::nullopt;   // (another mod's own, or no tabs known in it: nothing is expected, the page is not held)
 }
 
+std::optional<std::string> MenuWithoutPage(const fs::path& mods_root, const std::vector<CoopMods::Row>& rows,
+                                           const std::vector<std::string>* indexed, CharactersCode code) {
+    if (code == CharactersCode::none) return std::nullopt;
+    const auto file_of = [&](const std::string& name) {
+        return mods_root / CoopMods::FromUtf8(Slashed(name)) / "romfs" / "Sequence" / "MinusMenu.module.ainb";
+    };
+    std::string winner = WinnerOf(rows, indexed, [&](const std::string& name) {
+        std::error_code ec;
+        return fs::is_regular_file(file_of(name), ec);
+    });
+    if (winner.empty()) return std::nullopt;
+    std::ifstream in(file_of(winner), std::ios::binary);
+    if (!in) return std::nullopt;
+    const std::string bytes{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+    if (bytes.find("CharacterMenu.module") != std::string::npos) return std::nullopt;
+    return winner;
+}
+
+std::string MenuWithoutPageLine(std::string_view mod) {
+    return "Co-op: the Characters page is held. The mod \"" + ShortName(mod) +
+           "\" has its own - menu, without the way to that page, so opening it would lock the menu. Close the game and "
+           "start it with Start Squadala (it merges them).";
+}
+
 std::string LayoutsLine(std::string_view mod) {
     return "Co-op: the Characters page is held. The mod \"" + ShortName(mod) +
            "\" has its own menu layouts, without the page's, so opening it would crash the game. Close the game and "
@@ -1999,6 +2023,20 @@ void Rando::Start() {
             layouts_mod_ = *layouts;
             lines_.push_back(ChatSafe(LayoutsLine(layouts_mod_), 300));
         }
+        if (const auto menu = MenuWithoutPage(loader_.Root(), loader_.Rows(),
+                                              loader_.ExeReadsList() ? &indexed : nullptr,
+                                              hooks_.characters_code ? hooks_.characters_code()
+                                                                     : CharactersCode::none)) {
+            const bool held = layouts_out_.exchange(true);   // (the layouts' line is said already)
+            if (hooks_.log) {
+                hooks_.log("randomizer: the game reads Sequence/MinusMenu.module.ainb of the mod " + *menu +
+                           ", without a way to the Characters page: opening the page would lock the - menu; it is held "
+                           "this run");
+            }
+            const std::lock_guard lock(mutex_);
+            sequence_mod_ = *menu;
+            if (!held) lines_.push_back(ChatSafe(MenuWithoutPageLine(sequence_mod_), 300));
+        }
         const auto ours = LayoutsWithOurs(loader_.Root(), loader_.Rows(), loader_.ExeReadsList() ? &indexed : nullptr,
                                           hooks_.characters_code ? hooks_.characters_code() : CharactersCode::none);
         const std::lock_guard lock(mutex_);
@@ -2132,6 +2170,8 @@ void Rando::SayLayouts() {
     const std::lock_guard lock(mutex_);
     if (!layouts_mod_.empty()) {
         lines_.push_back(ChatSafe(LayoutsLine(layouts_mod_), 300));
+    } else if (!sequence_mod_.empty()) {
+        lines_.push_back(ChatSafe(MenuWithoutPageLine(sequence_mod_), 300));
     } else if (layouts_out_.load()) {
         lines_.push_back(ChatSafe(kStripWithoutOursLine, 300));
     }
