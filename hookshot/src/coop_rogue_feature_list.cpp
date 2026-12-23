@@ -6,6 +6,7 @@
 #include "coop_rogue_feats.h"
 #include "coop_rogue_feats_game.h"
 #include "coop_rogue_features.h"
+#include "coop_rogue_pots_game.h"
 #include "coop_rogue_chest_game.h"
 #include "coop_rogue_prop_game.h"
 #include "coop_rogue_shrine_game.h"
@@ -17,6 +18,7 @@ std::span<const Feature> List() {
         // The prop helper: the other games' versions, whether a shared chest or pot may stand.
         Feature{.name = "props",
                 .on_step = [](const Now& n) { CoopRoguePropGame::TheProps().SetVersions(n.versions); }},
+        CoopRoguePotsGame::Line(),   // design-trial-pots-and-drops-0153
         // The spoils chests: the owner's chest, and each player's ask for it (coop_rogue_chest_game.h).
         Feature{.name = "chests", .key = CoopRogueWire::kChestKey, .prop = true, .least = CoopRogueChest::kChestBody,
                 .pack = &CoopRogueChestGame::PackChest, .on_value = &CoopRogueChestGame::OnChest,

@@ -88,6 +88,15 @@ Wear WearOf(Age age);
 // has (WearOf). Returns how many values were written (0: not a save, or none of them in it).
 int PutAge(std::vector<std::uint8_t>& progress, Age age);
 
+// The game opens its get-item box at the first of a pickup (its Bool IsGet.<actor> is 0), which holds Link in the middle
+// of a wave. A run file starts with those of a pot's drops set. These say only that the box was seen: an item's own flag
+// (IsGet.Item_Bomb) is not among them. PutSeen: how many that save has.
+inline constexpr std::string_view kSeenPickups[] = {
+    "Obj_Rupee_Green",      "Obj_Rupee_Blue",        "Obj_Rupee_Red",       "Obj_Rupee_Purple", "Obj_Rupee_Gold",
+    "Obj_Heart",            "Obj_MagicJar_Small",    "Obj_MagicJar_Large",  "Obj_DekuSeed",     "Obj_Fairy",
+    "Obj_ArrowBundle_Small", "Obj_ArrowBundle_Medium", "Obj_ArrowBundle_Large"};
+int PutSeen(std::vector<std::uint8_t>& progress);
+
 // The values kit() writes for 'age': every kit-scope item flag, in item_flags() order, at its row or NotOwned.
 std::vector<coop::host::save::OwnValue> KitValues(Age age, const KitTable& table);
 // The run file's progress.sav: 'progress' with KitValues written where that save has each value
