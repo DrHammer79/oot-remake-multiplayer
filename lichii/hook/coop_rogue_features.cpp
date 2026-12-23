@@ -111,6 +111,13 @@ void Driver::Step(const Now& now, std::uint64_t wall, const Io& io) {
     // Whose the run is. A guest that ends its own run alone is its owner from then on, in leaving (Run::Drop): it wrote
     // nothing and starts nothing now.
     if (!now.owner) {
+        if (ours_) {   // (we hosted it: whatever its new owner has is news, no value too, after kKeepMs)
+            for (Slot& s : slots_) {
+                s.heard.assign(1, 0);   // (version 0: never a value)
+                s.heard_from = 0;
+                s.gone_at.reset();
+            }
+        }
         ours_ = false;
     } else if (!ours_ && now.run.state != RS::leaving) {
         ours_ = true;
