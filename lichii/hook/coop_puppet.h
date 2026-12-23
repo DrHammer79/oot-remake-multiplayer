@@ -2133,6 +2133,10 @@ private:
     // look-donor-room: another player's own shown body still has to be made (for at most kDonorAfterOwnMs from when it
     // was first missing), so `player`'s donor leaves it the last room.
     bool OwnBodyToCome(std::uint8_t player, std::uint64_t now_ms) const;
+    // A wanted body that is not live is still given its kDonorAfterOwnMs (0: lost in this very step).
+    static bool StillAwaited(const Slot& s, std::uint64_t now_ms) {
+        return s.missing_since_ms == 0 || now_ms < s.missing_since_ms + kDonorAfterOwnMs;
+    }
     // Once a second: a shown body waiting for room gets that of the donor of a player who is not shown here; with none
     // waiting, a player whose real Player was given up for a wait is tried again when there is room.
     void LookRoomStep(Guest& guest, std::uint64_t now_ms);
