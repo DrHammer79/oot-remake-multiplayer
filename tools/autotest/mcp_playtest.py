@@ -1554,8 +1554,12 @@ def session_player_call(session):
 
 def _one_game(session, name, args):
     """A two-game tool in a session with one game (`live.py attach` of one, `start --only`): `player` defaults to that
-    game, and a tool that needs two says so instead of failing somewhere inside."""
-    games = live.load(os.path.abspath(session)).get("games") or {}
+    game, and a tool that needs two says so instead of failing somewhere inside. A folder with no session.json (desync_check
+    reads a plain log folder) is left to the tool, which says itself what it misses."""
+    try:
+        games = live.load(os.path.abspath(session)).get("games") or {}
+    except FileNotFoundError:
+        return args
     tags = [x for x in live.TAGS if x in games]
     if len(tags) == 1:
         if name == "compare":
