@@ -66,7 +66,7 @@ Output Spirit::Step(const Input& in) {
     bool hurt = in.void_out && !in.formed;
     if (in.life) {
         if (!held_life_) {
-            if (*in.life > 0) held_life_ = in.life;
+            if (*in.life > 0 && !in.life_owed) held_life_ = in.life;
         } else if (*in.life != *held_life_) {
             out.set_life = held_life_;
             hurt = hurt || (*in.life < *held_life_ && !in.formed);
