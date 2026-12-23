@@ -78,6 +78,7 @@
 #include "coop_actor_events.h"
 #include "coop_boss_native.h"
 #include "coop_boss_guard.h"
+#include "coop_weak_point_log.h"  // build-boss-weak-points-p0-0152: log lines only
 #include "coop_boss_look.h"
 #include "coop_burn_look_game.h"
 #include "coop_boss_sisters.h"
@@ -5812,6 +5813,7 @@ public:
     };
     std::vector<OwnMob> own_mobs_;
     CoopStatus::Probe status_probe_;  // design-enemy-status-looks P0a: the bodies' bad conditions, log only
+    CoopWeakPointLog::FlagReader weak_point_flags_;  // build-boss-weak-points-p0-0152: bosses' own flags, log only
     bool ocarina_probe_on_ = false;           // issue 152: LICHII_COOP_OCARINA_PROBE=1
     CoopOcarina::OcarinaProbe ocarina_probe_;
     CoopOcarina::HoldProbe ocarina_hold_probe_;
@@ -8281,9 +8283,11 @@ private:
                 }
                 // design-boss-owner-model-0144 P2: a boss or part's own "takes no hit now", sent by its owner
                 // (component 38) for its copies' weak point (CoopBossGuard).
+                CoopBossNative::HitGuard weak_point_guard;  // (as read here, for the weak-point lines below)
                 if (CoopObjects::IsBossOrPart(s.name)) {
                     if (const CoopBossNative::HitGuard hg = ReadHitGuard(r, a); hg.read) {
                         s.guard = hg.GuardBits();  // fix-boss-copy-nonleader-0151: both bits
+                        weak_point_guard = hg;
                     }
                 }
                 // fix-copy-asleep-hit-doubled-0144: what its Life step took of a kept change, read before its life.
@@ -8298,6 +8302,9 @@ private:
                         max_read = r.Get<s32>(life_value->second + 8);
                     }
                 });
+                if (CoopObjects::IsBossOrPart(s.name)) {
+                    NoteWeakPoint(r, a, s, weak_point_guard);  // log lines only (coop_weak_point_log.h)
+                }
                 // design-enemy-status-looks P0a: its bad condition (frozen, burning, shocked ...), log only. Our
                 // form's actor is noted in the Link branch above (once a walk, one name), not here.
                 if (a != CoopEnemyFormsGame::OurFormActor()) {
@@ -8763,7 +8770,56 @@ private:
                          known != names_.end() ? known->second.first : std::string("?"), kind);
             }
         }
+        NoteHitRecord(r, *life, attacker, s);  // log lines only (coop_weak_point_log.h)
         return *life;
+    }
+
+    // build-boss-weak-points-p0-0152 (log lines only, in a session only; coop_weak_point_log.h): the record of a hit of
+    // our own game's on an enemy, said once per kind of hit.
+    void NoteHitRecord(Reader& r, u64 life, u64 attacker, const Seen& s) {
+        if (!sharing_ || sync_.Self() == 0 || !s.hit_record || !s.name.starts_with("Enemy_")) {
+            return;
+        }
+        std::array<u32, CoopHitReplay::kRecKindEnd - CoopHitReplay::kRecKind> words{};
+        for (std::size_t i = 0; i < words.size(); ++i) {
+            words[i] = (*s.hit_record)[CoopHitReplay::kRecKind + i];
+        }
+        const auto shot = CoopProjectiles::TheOwnShots().NewestIn(~0u, CoopEvery::NowUs());
+        CoopWeakPointLog::TheLog().HitRecord(s.name, attacker != 0 ? r.Name(attacker) : std::string("nobody"),
+                                             s.hit_ours.value_or(false), shot ? static_cast<int>(shot->cause) : -1,
+                                             words, (*s.hit_record)[CoopHitReplay::kRecStrength],
+                                             r.Get<s32>(life + kHitAmount).value_or(0));
+    }
+    // The same: a boss or part as this walk read it (its guard, its own weak-point flags, its hit record's ids).
+    void NoteWeakPoint(Reader& r, u64 a, const Seen& s, const CoopBossNative::HitGuard& hg) {
+        if (!sharing_ || sync_.Self() == 0) {
+            return;
+        }
+        const std::uint64_t now = CoopEvery::NowUs();
+        CoopWeakPointLog::Boss b;
+        b.actor = a;
+        b.name = s.name;
+        b.at = s.position;
+        b.animation = s.animation ? s.animation->name : std::string();
+        b.owner = sync_.OwnerOf(a).value_or(0);
+        b.ours = b.owner != 0 && b.owner == sync_.Self();
+        b.guard.read = hg.read;
+        b.guard.names = hg.invincible_names;
+        b.guard.other = hg.invincible_other;
+        b.guard.life_flags = hg.life_flags;
+        b.guard.bodies = hg.bodies;
+        b.guard.no_hit_bodies = hg.no_hit_bodies;
+        b.guard.takes_no_hit = hg.TakesNoHit();
+        const auto table = r.Ptr(a + kActorComponents);
+        if (const auto life = table ? r.Ptr(*table + kComponentLife) : std::nullopt) {
+            b.waiting_id = r.Get<u32>(*life + kHitRecord + 4 * CoopHitReplay::kRecIdAgain);
+            b.taken_id = r.Get<u32>(*life + kLastRecordId);
+        }
+        b.hit = s.own_hit;
+        b.flags = weak_point_flags_.Get(a, s.name, now, [&r](std::uint64_t address, void* out, std::size_t size) {
+            return r.Read(address, out, size);
+        });
+        CoopWeakPointLog::TheLog().See(std::move(b), now);
     }
     // The incoming hit record its Life component holds (+0x240, 38 words), with the attacker pointer and the
     // present flag cleared: those are this game's own, the receiver puts its own in (CoopHitReplay::Write).
