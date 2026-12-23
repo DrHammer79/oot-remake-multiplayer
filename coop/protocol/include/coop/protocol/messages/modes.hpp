@@ -71,13 +71,15 @@ struct EnhanceFight {
   bool operator==(const EnhanceFight&) const = default;
 };
 
-// BOSS_RING (docs/protocol.md, "Multiplayer fights"): a fire ring of a boss fight, to the players in the sender's
+// BOSS_RING (docs/protocol.md, "Multiplayer fights"): a fire or ice ring of a boss fight, to the players in the sender's
 // place. The boss's game places one or calls it off; a game whose Link touched it says so, and every game hurts its
 // own Link once for that id.
 enum class BossRingWhat : std::uint8_t { place = 1, touched = 2, cancelled = 3 };
+enum class BossRingKind : std::uint8_t { fire = 0, ice = 1 };
 struct BossRing {
   std::uint8_t player_number = 0;  // the sender (0 from a client, filled in by the server)
   BossRingWhat what = BossRingWhat::place;
+  BossRingKind kind = BossRingKind::fire;
   std::uint32_t id = 0;
   std::uint8_t boss = 0;  // BOSS_SCENE's boss index
   Vec3 at{};              // its middle, on the ground

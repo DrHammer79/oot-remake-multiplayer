@@ -3253,8 +3253,8 @@ TEST_CASE("spawn: another player's DinFire is shown as the stand-in at their pup
     CHECK(CoopSpawn::StandInsIn("{\"shots\": [{\"actor\": \"CoopFx_DinFire\"}]}") ==
           std::set<std::string>{"CoopFx_DinFire"});
     // A boss fight's fire ring takes the same path on its own stand-in, the fire and the end with their sound.
-    CoopSpawn::PushFieldCast({CoopSpawn::kFireRingPlayer, std::string(CoopSpawn::kFireRingWarning), false, {1.0f, 2.0f, 3.0f}});
-    CoopSpawn::PushFieldCast({CoopSpawn::kFireRingPlayer, std::string(CoopSpawn::kFireRingBurning), false, {1.0f, 2.0f, 3.0f}});
+    CoopSpawn::PushFieldCast({CoopSpawn::kBossRingPlayer, std::string(CoopSpawn::kFireRingWarning), false, {1.0f, 2.0f, 3.0f}});
+    CoopSpawn::PushFieldCast({CoopSpawn::kBossRingPlayer, std::string(CoopSpawn::kFireRingBurning), false, {1.0f, 2.0f, 3.0f}});
     copies.clear();
     sync.Tick(kScene, 2, 9'000'000, {}, none, send, copies);
     std::vector<CoopSpawn::Copy> rings;
@@ -3267,6 +3267,20 @@ TEST_CASE("spawn: another player's DinFire is shown as the stand-in at their pup
     CHECK(rings[1].effect == "FireField_Start");
     CHECK(rings[1].sound == "FireField_Start");
     CHECK(CoopSpawn::StandInsIn("{\"actor\": \"CoopFx_FireRing\"}") == std::set<std::string>{"CoopFx_FireRing"});
+    // The ice ring on its own.
+    CoopSpawn::PushFieldCast({CoopSpawn::kBossRingPlayer, std::string(CoopSpawn::kIceRingWarning), false, {1.0f, 2.0f, 3.0f}});
+    CoopSpawn::PushFieldCast({CoopSpawn::kBossRingPlayer, std::string(CoopSpawn::kIceRingEnd), false, {1.0f, 2.0f, 3.0f}});
+    copies.clear();
+    sync.Tick(kScene, 2, 9'100'000, {}, none, send, copies);
+    std::vector<CoopSpawn::Copy> ice;
+    for (const auto& c : copies) {
+        if (c.actor == CoopSpawn::kIceRingActor) ice.push_back(c);
+    }
+    REQUIRE(ice.size() == 2);
+    CHECK(ice[0].effect == "IceField_Omen");
+    CHECK(ice[0].sound.empty());
+    CHECK(ice[1].sound == "IceField_End");
+    CHECK(CoopSpawn::StandInsIn("{\"actor\": \"CoopFx_IceRing\"}") == std::set<std::string>{"CoopFx_IceRing"});
 }
 
 TEST_CASE("spawn: row 390: only a bomb's copy is blown on the owner's fuse, a bombchu's never (it has none)") {

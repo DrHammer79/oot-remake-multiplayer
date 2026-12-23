@@ -302,10 +302,11 @@ IMPACTS = (
 # the field's ELink param and its LOD only (no model: the field has none), the shared defaults, and the field's
 # ActorInfo row less its model and name fields (as the impacts'). No AI: the hook plays `DinFire` on it with the
 # game's own search and emit, once (CoopSpawn::CastFieldStandIn, Copy::effect). (stand-in name, source actor)
-# A boss fight's fire ring (CoopSpawn::kFireRingActor): Twinrova's burning floor field the same way, with its SLink user
-# too (its fire and its end are heard); its attack, AI, chemical and physics stay out, so it hurts nobody by itself.
-FIELD_STAND_INS = (("CoopFx_DinFire", "ExpandFireField"), ("CoopFx_FireRing", "Twinrova_Bullet_FireField"))
-FIELD_WITH_SOUND = ("CoopFx_FireRing",)
+# A boss fight's fire and ice rings (CoopSpawn::kFireRingActor, kIceRingActor): Twinrova's burning and frozen floor
+# fields the same way, with their SLink user too (the start and the end are heard); attack, AI, chemical and physics stay out, so they hurt nobody.
+FIELD_STAND_INS = (("CoopFx_DinFire", "ExpandFireField"), ("CoopFx_FireRing", "Twinrova_Bullet_FireField"),
+                   ("CoopFx_IceRing", "Twinrova_Bullet_IceField"))
+FIELD_WITH_SOUND = ("CoopFx_FireRing", "CoopFx_IceRing")
 FIELD_COMPONENTS = ("ELinkRef", "LODRef")
 IMPACT_SOURCE = "Shootable_ScrubBusinessSees"
 IMPACT_TEMPLATE = "AI/Shootable_ScrubBusinessSees_PostUpdateMatrix.root.ainb"

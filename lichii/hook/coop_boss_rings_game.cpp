@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "coop_boss_rings_game.h"
 
+#include <algorithm>
 #include <cmath>
 #include <mutex>
 #include <string_view>
@@ -33,6 +34,7 @@ struct Glue {
     std::string scene;               // the walk's
     std::uint64_t living_us = 0;     // the last walk with a living body of the scene's boss
     Look shown = Look::none;
+    Kind shown_kind = Kind::fire;
     std::uint32_t shown_id = 0;
     Vec3 shown_at{};
 };
@@ -54,11 +56,12 @@ CoopEnhance::Key KeyOf(const CoopBoss::SceneBoss& boss) {
 
 CoopBoss::Vec VecOf(const Vec3& at) { return {at[0], at[1], at[2]}; }
 
-std::string_view KeyOfLook(Look look) {
+std::string_view KeyOfLook(Look look, Kind kind) {
+    const bool ice = kind == Kind::ice;
     switch (look) {
-    case Look::warning: return CoopSpawn::kFireRingWarning;
-    case Look::burning: return CoopSpawn::kFireRingBurning;
-    case Look::going_out: return CoopSpawn::kFireRingEnd;
+    case Look::warning: return ice ? CoopSpawn::kIceRingWarning : CoopSpawn::kFireRingWarning;
+    case Look::burning: return ice ? CoopSpawn::kIceRingBurning : CoopSpawn::kFireRingBurning;
+    case Look::going_out: return ice ? CoopSpawn::kIceRingEnd : CoopSpawn::kFireRingEnd;
     default: return {};
     }
 }
@@ -66,19 +69,22 @@ std::string_view KeyOfLook(Look look) {
 void Show(Glue& g) {
     const Look look = g.rings.look();
     if (look == g.shown && g.rings.id() == g.shown_id) return;
-    if (const auto old = KeyOfLook(g.shown); !old.empty()) {
-        CoopSpawn::PushFieldCast({CoopSpawn::kFireRingPlayer, std::string(old), true, g.shown_at});
+    if (const auto old = KeyOfLook(g.shown, g.shown_kind); !old.empty()) {
+        CoopSpawn::PushFieldCast({CoopSpawn::kBossRingPlayer, std::string(old), true, g.shown_at});
     }
-    if (const auto now = KeyOfLook(look); !now.empty()) {
-        CoopSpawn::PushFieldCast({CoopSpawn::kFireRingPlayer, std::string(now), false, g.rings.at()});
+    if (const auto now = KeyOfLook(look, g.rings.kind()); !now.empty()) {
+        CoopSpawn::PushFieldCast({CoopSpawn::kBossRingPlayer, std::string(now), false, g.rings.at()});
     }
-    LOG_INFO(Core, "coop: fire ring {}: {}", look == Look::none ? g.shown_id : g.rings.id(),
+    LOG_INFO(Core, "coop: {} ring {}: {}",
+             (look == Look::none ? g.shown_kind : g.rings.kind()) == Kind::ice ? "ice" : "fire",
+             look == Look::none ? g.shown_id : g.rings.id(),
              look == Look::warning     ? "warning"
              : look == Look::burning   ? "burning"
              : look == Look::going_out ? "going out"
                                        : "gone");
     g.shown = look;
     g.shown_id = g.rings.id();
+    g.shown_kind = g.rings.kind();
     g.shown_at = g.rings.at();
 }
 
@@ -135,12 +141,14 @@ void Frame(const std::optional<std::string>& scene, const std::optional<Vec3>& p
         // Every game in the fight asks, so its values outlive the one that leads. (Open: the object walk tells his first
         // damage, Ganon's too, so a second player who comes before it still makes it the group's fight.)
         in.on = CoopEnhance::ForFight(KeyOf(*boss), proto::kMaxPlayers, true).on;
-        in.shown = CoopSpawn::FireRingHere();
+        const bool ice = std::ranges::any_of(CoopBoss::AllBodies(*boss),
+                                             [](std::string_view body) { return Sends(body, Kind::ice); });
+        in.shown = CoopSpawn::BossRingsHere(ice);
         in.may_be_hurt = CoopDbno::OurState() == CoopDbno::State::up && !event_running;
         in.ours = position;
         // (a combo's holds and its opening are his Wait: to a ring they are an attack like any other)
         if (event_running || CoopBossOneAtATime::combo_up) in.judged.mood = Mood::busy;
-        if (in.on && in.judged.lead) {
+        if (in.on && (in.judged.fire.ours || in.judged.ice.ours)) {
             std::uint8_t self = 0;
             session->with_client([&](coop::net::Client& client) { self = client.player_number(); });
             if (in.may_be_hurt) in.targets.push_back({self, *position});
@@ -162,15 +170,18 @@ void Frame(const std::optional<std::string>& scene, const std::optional<Vec3>& p
     }
     Out out;
     Vec3 middle{};
+    Kind kind = Kind::fire;
     {
         std::lock_guard lock(g.mutex);
         middle = g.rings.at();
+        kind = g.rings.kind();
         out = g.rings.Step(in);
         Show(g);
         CoopBossOneAtATime::ring_up = g.rings.look() != Look::none;
     }
     if (out.hurt_quarters != 0 && in.ours) {
-        LOG_INFO(Core, "coop: fire ring: our Link loses {} quarter hearts", out.hurt_quarters);
+        LOG_INFO(Core, "coop: {} ring: our Link loses {} quarter hearts", kind == Kind::ice ? "ice" : "fire",
+                 out.hurt_quarters);
         Hurt(out.hurt_quarters, *in.ours, middle);
     }
     if (out.send.empty() || session == nullptr) return;

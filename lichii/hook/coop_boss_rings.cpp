@@ -64,6 +64,11 @@ Mood MoodOf(std::string_view actor, std::string_view animation) {
     return Mood::busy;
 }
 
+bool Sends(std::string_view actor, Kind kind) {
+    if (actor == "Enemy_DungeonBoss_Twinrova") return true;
+    return (actor == "Enemy_DungeonBoss_Kotake") == (kind == Kind::ice);
+}
+
 Judged Judge(std::span<const CoopBossWatch::Read> reads, std::span<const std::string_view> bodies) {
     Judged out;
     bool any = false;
@@ -74,7 +79,10 @@ Judged Judge(std::span<const CoopBossWatch::Read> reads, std::span<const std::st
             const auto& life = r.copy ? r.life_owner : r.life_ours;
             const auto& animation = r.copy ? r.anim_owner : r.anim_ours;
             if ((life && *life <= 0) || !animation) continue;   // (beaten, or not in the fight yet)
-            if (!any) out.lead = !r.copy && r.owner != 0;
+            const bool ours = !r.copy && r.owner != 0;
+            if (!any) out.lead = ours;
+            if (!out.fire.living && Sends(body, Kind::fire)) out.fire = {true, ours};
+            if (!out.ice.living && Sends(body, Kind::ice)) out.ice = {true, ours};
             any = true;
             mood = std::max(mood, r.event || r.attacking == true ? Mood::busy : MoodOf(r.actor, *animation));
         }
@@ -84,8 +92,9 @@ Judged Judge(std::span<const CoopBossWatch::Read> reads, std::span<const std::st
     return out;
 }
 
-void Rings::Start(std::uint32_t id, const Vec3& at, std::uint64_t now_us) {
-    ring_ = Ring{id, at, now_us, std::nullopt, false, false, false};
+void Rings::Start(std::uint32_t id, Kind kind, const Vec3& at, std::uint64_t now_us) {
+    ring_ = Ring{id, kind, at, now_us, std::nullopt, false, false, false};
+    turn_ = kind == Kind::fire ? Kind::ice : Kind::fire;
     look_ = Look::warning;
 }
 
@@ -106,7 +115,7 @@ void Rings::Take(const proto::BossRing& m, std::uint64_t now_us) {
     if (m.what == proto::BossRingWhat::place) {
         // One at a time. Two games that both started one (a hand-over between them) end with the same: the lower id.
         const bool crossed = ring_ && look_ == Look::warning && m.id < ring_->id;
-        if (!ring_ || ring_->out_us || crossed) Start(m.id, m.at, now_us);
+        if (!ring_ || ring_->out_us || crossed) Start(m.id, m.kind, m.at, now_us);
         return;
     }
     if (!ring_ || ring_->id != m.id) return;   // (we came in after it started: not ours)
@@ -139,8 +148,10 @@ Out Rings::Step(const In& in) {
         calm_since_ = in.now_us;
     }
 
-    if (ring_ && !ring_->out_us && in.judged.lead && in.judged.mood == Mood::busy) {
-        out.send.push_back({0, proto::BossRingWhat::cancelled, ring_->id, *boss_, ring_->at});
+    // (a beaten sister's ring goes with her)
+    if (ring_ && !ring_->out_us && in.judged.lead &&
+        (in.judged.mood == Mood::busy || !in.judged.of(ring_->kind).living)) {
+        out.send.push_back({0, proto::BossRingWhat::cancelled, ring_->kind, ring_->id, *boss_, ring_->at});
         GoOut(in.now_us, true);
     }
     if (ring_) {
@@ -152,7 +163,7 @@ Out Rings::Step(const In& in) {
             std::hypot((*in.ours)[0] - r.at[0], (*in.ours)[2] - r.at[2]) <= kRadiusM &&
             std::abs((*in.ours)[1] - r.at[1]) <= kHeightM) {
             r.touched = true;
-            out.send.push_back({0, proto::BossRingWhat::touched, r.id, *boss_, r.at});
+            out.send.push_back({0, proto::BossRingWhat::touched, r.kind, r.id, *boss_, r.at});
         }
         if (r.touched && !r.settled) {
             r.settled = true;
@@ -164,7 +175,10 @@ Out Rings::Step(const In& in) {
         }
     }
 
-    if (ring_ || !in.on || !in.shown || !in.judged.lead || !calm_since_ || in.now_us - *calm_since_ < kCalmUs ||
+    // Both kinds: in turn, each placed by the game that owns its sender. One kind: always that one.
+    const Kind other = turn_ == Kind::fire ? Kind::ice : Kind::fire;
+    const Kind kind = in.judged.of(turn_).living ? turn_ : other;
+    if (ring_ || !in.on || !in.shown || !in.judged.of(kind).ours || !calm_since_ || in.now_us - *calm_since_ < kCalmUs ||
         in.now_us < next_us_) {
         return out;
     }
@@ -175,8 +189,8 @@ Out Rings::Step(const In& in) {
     if (standing.empty()) return out;
     const auto id = static_cast<std::uint32_t>(in.now_us / 1000);
     const Vec3 at = standing[id % standing.size()]->at;
-    Start(id, at, in.now_us);
-    out.send.push_back({0, proto::BossRingWhat::place, id, *boss_, at});
+    Start(id, kind, at, in.now_us);
+    out.send.push_back({0, proto::BossRingWhat::place, kind, id, *boss_, at});
     return out;
 }
 

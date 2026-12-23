@@ -7853,7 +7853,7 @@ bool Session::place_only(const Message& m) {
   return std::holds_alternative<LinkSound>(m) || std::holds_alternative<LinkEffect>(m) ||
          std::holds_alternative<EnemySound>(m) || std::holds_alternative<NaviSample>(m) ||
          std::holds_alternative<NaviState>(m) ||
-         std::holds_alternative<BossRing>(m) ||    // (a boss fight's fire ring)
+         std::holds_alternative<BossRing>(m) ||    // (a boss fight's fire or ice ring)
          std::holds_alternative<MirrorBody>(m);  // (design-boss-darklink-morpha-0144 B2: a Dark Link body)
 }
 

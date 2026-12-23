@@ -32,8 +32,8 @@ struct Party {
     Party() {
         in_a.boss = in_b.boss = std::uint8_t{1};
         in_a.on = in_b.on = in_a.may_be_hurt = in_b.may_be_hurt = in_a.shown = in_b.shown = true;
-        in_a.judged = {Mood::calm, true, true};
-        in_b.judged = {Mood::calm, true, false};
+        in_a.judged = {Mood::calm, true, true, {true, true}, {}};
+        in_b.judged = {Mood::calm, true, false, {true, false}, {}};
         in_a.ours = Vec3{0, 70, 0};
         in_b.ours = Vec3{30, 70, 0};
         in_a.targets = in_b.targets = {{1, {0, 70, 0}}};
@@ -123,6 +123,75 @@ TEST_CASE("boss rings: every living body must be calm, and one game leads") {
     CHECK_FALSE(Judge(reads, bodies).living);
 }
 
+TEST_CASE("boss rings: Koume sends fire, Kotake ice, the joined Twinrova both, the others fire only") {
+    for (const std::string_view actor : {"Enemy_DungeonBoss_Dodongo", "Enemy_DungeonBoss_Volvagia",
+                                         "Enemy_DungeonBoss_Koume", "Enemy_DungeonBoss_Ganon",
+                                         "Enemy_DungeonBoss_Ganon_SecondHalfBattle"}) {
+        CAPTURE(std::string(actor));
+        CHECK(Sends(actor, Kind::fire));
+        CHECK_FALSE(Sends(actor, Kind::ice));
+    }
+    CHECK(Sends("Enemy_DungeonBoss_Kotake", Kind::ice));
+    CHECK_FALSE(Sends("Enemy_DungeonBoss_Kotake", Kind::fire));
+    CHECK(Sends("Enemy_DungeonBoss_Twinrova", Kind::fire));
+    CHECK(Sends("Enemy_DungeonBoss_Twinrova", Kind::ice));
+
+    // Koume ours, Kotake the other game's: each places her own.
+    const std::string_view bodies[] = {"Enemy_DungeonBoss_Twinrova", "Enemy_DungeonBoss_Koume", "Enemy_DungeonBoss_Kotake"};
+    std::vector reads{read_of("Enemy_DungeonBoss_Koume", "Wait"), read_of("Enemy_DungeonBoss_Kotake", "Fly", true)};
+    Judged j = Judge(reads, bodies);
+    CHECK((j.fire.living && j.fire.ours && j.ice.living && !j.ice.ours));
+    reads[0].life_ours = 0;   // Koume beaten: no fire any more
+    j = Judge(reads, bodies);
+    CHECK((!j.fire.living && !j.fire.ours && j.ice.living && !j.ice.ours));
+    reads = {read_of("Enemy_DungeonBoss_Twinrova", "Fly")};
+    j = Judge(reads, bodies);
+    CHECK((j.fire.ours && j.ice.ours));
+}
+
+TEST_CASE("boss rings: two sisters in two games take turns, a beaten one's ring goes with her") {
+    Party p;
+    p.in_a.boss = p.in_b.boss = std::uint8_t{7};
+    p.in_a.may_be_hurt = p.in_b.may_be_hurt = false;
+    p.in_b.targets = p.in_a.targets;
+    p.in_a.judged = {Mood::calm, true, true, {true, true}, {true, false}};    // Koume is a's
+    p.in_b.judged = {Mood::calm, true, false, {true, false}, {true, true}};   // Kotake is b's
+    p.run(kFirstUs + 3 * (kWarnUs + kBurnUs + kPauseUs));
+    REQUIRE(p.sent.size() >= 3);
+    CHECK(p.sent[0].kind == Kind::fire);
+    CHECK(p.sent[1].kind == Kind::ice);
+    CHECK(p.sent[2].kind == Kind::fire);
+    CHECK(p.a.kind() == p.b.kind());
+
+    Party q;   // the joined Twinrova: one game sends both, in turn
+    q.in_a.boss = q.in_b.boss = std::uint8_t{7};
+    q.in_a.judged.ice = {true, true};
+    q.in_b.judged.ice = {true, false};
+    q.in_a.may_be_hurt = q.in_b.may_be_hurt = false;
+    q.run(kFirstUs + kWarnUs + kBurnUs + kPauseUs + 200'000);
+    REQUIRE(q.sent.size() == 2);
+    CHECK(q.sent[0].kind == Kind::fire);
+    CHECK(q.sent[1].kind == Kind::ice);
+    CHECK(q.b.kind() == Kind::ice);
+    // Only fire is left: the ice goes out, and the next one is fire though it was not its turn otherwise.
+    q.in_a.judged.ice = q.in_b.judged.ice = {};
+    q.run(kAfterCancelUs + kOutUs + 200'000);
+    REQUIRE(q.sent.size() == 4);
+    CHECK(q.sent[2].what == What::cancelled);
+    CHECK(q.sent[2].kind == Kind::ice);
+    CHECK(q.sent[3].kind == Kind::fire);
+
+    Party r;   // Twinrova's hearts, the same for ice
+    r.in_a.boss = r.in_b.boss = std::uint8_t{7};
+    r.in_a.judged = {Mood::calm, true, true, {}, {true, true}};
+    r.in_b.judged = {Mood::calm, true, false, {}, {true, false}};
+    r.run(kFirstUs + kWarnUs + 1'000'000);
+    REQUIRE_FALSE(r.sent.empty());
+    CHECK(r.sent[0].kind == Kind::ice);
+    CHECK(r.hurt_a == 12);
+    CHECK(r.hurt_b == 12);
+}
+
 TEST_CASE("boss rings: the warning hurts nobody, then a touch hurts everyone once") {
     Party p;
     p.to_ring();
@@ -210,7 +279,7 @@ TEST_CASE("boss rings: a hand-over keeps the ring, a joiner is not hurt by it, a
     Rings joiner;
     In in = p.in_b;
     joiner.Step(in);
-    joiner.Take({1, What::touched, p.a.id(), 1, {}}, in.now_us);
+    joiner.Take({1, What::touched, Kind::fire, p.a.id(), 1, {}}, in.now_us);
     CHECK(joiner.Step(in).hurt_quarters == 0);
     CHECK(joiner.look() == Look::none);
     p.in_a.boss.reset();
@@ -224,7 +293,7 @@ TEST_CASE("boss rings: a hand-over keeps the ring, a joiner is not hurt by it, a
     In ix = p.in_a;
     x.Step(ix);
     y.Step(ix);
-    const proto::BossRing first{1, What::place, 10, 1, {1, 70, 1}}, second{2, What::place, 11, 1, {5, 70, 5}};
+    const proto::BossRing first{1, What::place, Kind::fire, 10, 1, {1, 70, 1}}, second{2, What::place, Kind::fire, 11, 1, {5, 70, 5}};
     x.Take(first, ix.now_us);
     x.Take(second, ix.now_us);
     y.Take(second, ix.now_us);

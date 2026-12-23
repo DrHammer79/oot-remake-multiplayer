@@ -18007,9 +18007,9 @@ TEST_CASE("a boss's fire ring goes to the sender's place only, with its number")
   h.receive(2, sample_in("FireTemple"), kChannelPlayerSamples);
   h.receive(3, sample_in("KokiriForest"), kChannelPlayerSamples);
   h.clear();
-  h.receive(1, BossRing{0, BossRingWhat::place, 42, 4, {-82.0f, 102.0f, 0.0f}}, kChannelSession);
+  h.receive(1, BossRing{0, BossRingWhat::place, BossRingKind::ice, 42, 4, {-82.0f, 102.0f, 0.0f}}, kChannelSession);
   CHECK(messages_to<BossRing>(h, 2) ==
-        std::vector<BossRing>{BossRing{1, BossRingWhat::place, 42, 4, {-82.0f, 102.0f, 0.0f}}});
+        std::vector<BossRing>{BossRing{1, BossRingWhat::place, BossRingKind::ice, 42, 4, {-82.0f, 102.0f, 0.0f}}});
   CHECK(messages_to<BossRing>(h, 3).empty());
   CHECK(messages_to<BossRing>(h, 1).empty());
 }

@@ -1565,7 +1565,8 @@ class BuildPackTest(unittest.TestCase):
             "AI/AIInfo/ExpandFireField.engine__actor__AIInfo.bgyml": byml.dumps({}),
         }
         self.assertEqual(build.FIELD_STAND_INS, (("CoopFx_DinFire", "ExpandFireField"),   # CoopSpawn::CastFieldStandIn
-                                                 ("CoopFx_FireRing", "Twinrova_Bullet_FireField")))  # kFireRingActor
+                                                 ("CoopFx_FireRing", "Twinrova_Bullet_FireField"),  # kFireRingActor
+                                                 ("CoopFx_IceRing", "Twinrova_Bullet_IceField")))  # kIceRingActor
         pack, ap, names = build.build_field_stand_in(members, "ExpandFireField", "CoopFx_DinFire")
         comps = byml.loads(ap)["Components"]
         self.assertEqual(comps["ELinkRef"], field["Components"]["ELinkRef"])
@@ -1582,12 +1583,12 @@ class BuildPackTest(unittest.TestCase):
         self.assertEqual(row["ELinkUserName"], "ExpandFireField")
         self.assertNotIn("ActorName", row)
         self.assertEqual(row["__RowId"], "CoopFx_DinFire")
-        # The fire ring keeps its sound user too; Din's Fire (above, given one here) does not.
+        # The fire and ice rings keep their sound user too; Din's Fire (above, given one here) does not.
         ring = {"Components": dict(field["Components"],
                                    SLinkRef="?Component/SLink/F.engine__component__SLinkParam.bgyml")}
         members["Actor/ExpandFireField.engine__actor__ActorParam.bgyml"] = byml.dumps(ring)
         members["Component/SLink/F.engine__component__SLinkParam.bgyml"] = byml.dumps({"UserName": "F"})
-        for name, heard in (("CoopFx_FireRing", True), ("CoopFx_DinFire", False)):
+        for name, heard in (("CoopFx_FireRing", True), ("CoopFx_IceRing", True), ("CoopFx_DinFire", False)):
             comps = byml.loads(build.build_field_stand_in(members, "ExpandFireField", name)[1])["Components"]
             self.assertEqual("SLinkRef" in comps, heard)
             self.assertNotIn("SensorHitRef", comps)
@@ -5780,7 +5781,7 @@ class NupTest(unittest.TestCase):
                                                                    build.ATTENTION_SOURCE)} |
                          {f"AS/Player_{asb_carry.CARRY_VARIANTS[0]}.root.asb.zs",    # build.py's carry_src
                           asb_carry.RUTO_MODEL + ".zs"} |   # (puppet-carry-0121: asb_carry.RUTO_SKELETON's source)
-                         {f"Pack/Actor/{src}.pack.zs" for _, src in build.FIELD_STAND_INS} |  # Din's Fire, the fire ring
+                         {f"Pack/Actor/{src}.pack.zs" for _, src in build.FIELD_STAND_INS} |  # Din's Fire, the rings
                          {native_copy.PLAYER_DEATH_TABLE,     # 0.13.0 gate: the native copies' death table,
                           tag_table.GLOB} |                    # the _Pvp players' tags (NupFilesCoverTest)
                          # design-native-copies-uses-0144 U2: the gear twins' items the looks do not extract, and

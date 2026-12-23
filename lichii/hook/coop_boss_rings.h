@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// Fire rings in boss fights (docs/boss-multiplayer.md, "Fire rings"): a multiplayer change of the fights, on only where
+// Fire and ice rings in boss fights (docs/boss-multiplayer.md, "Fire rings"): a multiplayer change of the fights, on only where
 // CoopEnhance says so. The game that owns the boss picks the moment and a player's place; every game runs the same ring
 // from BOSS_RING, judges its own Link, and a touch hurts everyone who is up, once a ring.
 //
@@ -22,6 +22,7 @@
 namespace CoopBossRings {
 
 using Vec3 = coop::protocol::Vec3;
+using Kind = coop::protocol::BossRingKind;
 
 inline constexpr std::uint64_t kWarnUs = 1'500'000;      // the warning: hurts nobody
 inline constexpr std::uint64_t kGraceUs = 300'000;       // burning, not judged yet (the flames may show a little late)
@@ -33,7 +34,8 @@ inline constexpr std::uint64_t kPauseUs = 15'000'000;    // between two rings
 inline constexpr std::uint64_t kAfterCancelUs = 5'000'000;
 inline constexpr std::uint64_t kSteadyUs = 300'000;      // a player at one height this long stands on the ground
 inline constexpr float kSteadyM = 0.1f;
-// The touch, a little inside the drawn flames (Twinrova_Bullet_FireField: its sensor is 5 m; the lane measures them).
+// The touch, a little inside the drawn flames or ice (Twinrova_Bullet_FireField and _IceField: their sensor is 5 m; the
+// lane measures them).
 inline constexpr float kRadiusM = 4.0f;
 inline constexpr float kHeightM = 1.0f;
 
@@ -45,11 +47,22 @@ std::int32_t QuartersOf(std::uint8_t boss);
 enum class Mood : std::uint8_t { calm, between, busy };
 Mood MoodOf(std::string_view actor, std::string_view animation);
 
+// The kinds of ring a boss sends: Koume fire, Kotake ice, the joined Twinrova both, every other boss fire.
+bool Sends(std::string_view actor, Kind kind);
+
+// One kind of ring in the fight now.
+struct Source {
+    bool living = false; // a living body sends it
+    bool ours = false;   // this game places it (it owns the first such body)
+};
+
 // The fight's bosses as this game reads them.
 struct Judged {
     Mood mood = Mood::busy;
     bool living = false; // one of them is in the fight
-    bool lead = false;   // this game decides (it owns the first living body: one game, also after a hand-over)
+    bool lead = false;   // this game calls a ring off (it owns the first living body: one game, also after a hand-over)
+    Source fire, ice;    // who places which kind: the sisters may belong to two games
+    const Source& of(Kind kind) const { return kind == Kind::ice ? ice : fire; }
 };
 Judged Judge(std::span<const CoopBossWatch::Read> reads, std::span<const std::string_view> bodies);
 
@@ -85,10 +98,12 @@ public:
     Look look() const { return look_; }
     Vec3 at() const { return ring_ ? ring_->at : Vec3{}; }
     std::uint32_t id() const { return ring_ ? ring_->id : 0; }
+    Kind kind() const { return ring_ ? ring_->kind : Kind::fire; }
 
 private:
     struct Ring {
         std::uint32_t id = 0;
+        Kind kind = Kind::fire;
         Vec3 at{};
         std::uint64_t start_us = 0;
         std::optional<std::uint64_t> out_us;   // it goes (or went) out then
@@ -100,12 +115,13 @@ private:
         float y = 0.0f;
         std::uint64_t since_us = 0;
     };
-    void Start(std::uint32_t id, const Vec3& at, std::uint64_t now_us);
+    void Start(std::uint32_t id, Kind kind, const Vec3& at, std::uint64_t now_us);
     void GoOut(std::uint64_t now_us, bool cancelled);
 
     std::optional<std::uint8_t> boss_;
     std::optional<Ring> ring_;
     Look look_ = Look::none;
+    Kind turn_ = Kind::fire;                   // the next ring's, where both can come: the other than the last one's
     std::uint64_t next_us_ = 0;                // no ring before
     std::optional<std::uint64_t> calm_since_;
     std::map<std::uint8_t, Height> heights_;

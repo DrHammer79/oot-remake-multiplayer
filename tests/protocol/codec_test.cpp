@@ -3096,13 +3096,13 @@ TEST_CASE("boss ring: type 677, the session channel, both sides, bad values refu
   CHECK(channel_of(MessageType::boss_ring) == kChannelSession);
   CHECK(may_send(Sender::client, MessageType::boss_ring));
   CHECK(may_send(Sender::server, MessageType::boss_ring));
-  const Message ring = BossRing{2, BossRingWhat::place, 0x01020304u, 7, {1.5f, 142.0f, -157.0f}};
+  const Message ring = BossRing{2, BossRingWhat::place, BossRingKind::ice, 0x01020304u, 7, {1.5f, 142.0f, -157.0f}};
   const Bytes b = must_encode(ring);
-  REQUIRE(b.size() == kHeaderSize + 19);
+  REQUIRE(b.size() == kHeaderSize + 20);
   Message back;
   REQUIRE(decode(b, back) == Error::none);
   CHECK(back == ring);
-  for (const auto& [at, value] : std::vector<std::pair<std::size_t, int>>{{0, kMaxPlayers + 1}, {1, 0}, {1, 4}}) {
+  for (const auto& [at, value] : std::vector<std::pair<std::size_t, int>>{{0, kMaxPlayers + 1}, {1, 0}, {1, 4}, {2, 2}}) {
     CAPTURE(at);
     Bytes bad = b;
     bad[kHeaderSize + at] = static_cast<std::uint8_t>(value);

@@ -690,7 +690,13 @@ No other fight has one. Code: `lichii/hook/coop_boss_rings.{h,cpp}` (rules), `co
 - **What is shown:** the game's own burning floor of Twinrova (`Twinrova_Bullet_FireField`: effects `FireField_Omen`,
   `FireField_Start`, `FireField_End`, with the last two's sounds) on the pack's stand-in `CoopFx_FireRing`, which has its
   effect and sound users only. A pack without the stand-in: that game starts no ring and does not judge its own touch.
-- **When:** the game that owns the first living body decides. Every living body must have been in a known quiet animation
+- **Ice rings (Twinrova only, 2026-12-23):** the same ring from the game's own frozen floor (`Twinrova_Bullet_IceField`:
+  `IceField_Omen`, `IceField_Start`, `IceField_End`) on the stand-in `CoopFx_IceRing`; same times, calm rule and hearts,
+  and it does not freeze. Koume sends fire and Kotake ice, each only while she lives: the game that owns a sister places
+  her rings, and a beaten sister's ring goes out with her. With both alive, and with the joined Twinrova, the kinds
+  take turns, fire first; every game knows the last one from `BOSS_RING`. The other bosses send fire only.
+- **When:** the game that owns the body which sends the ring's kind places it; the one that owns the first living body
+  calls it off. Every living body must have been in a known quiet animation
   (`MoodOf`: waiting, walking, flying about) for 0.5 s, not attacking, in no event. An animation not listed counts as an
   attack. First ring 12 s into the fight, then 15 s between two (5 s after one that was called off), one at a time.
 - **An attack or an opening starts:** the ring is called off in every game (`BOSS_RING` cancelled), a warning before it burns.
@@ -702,4 +708,4 @@ No other fight has one. Code: `lichii/hook/coop_boss_rings.{h,cpp}` (rules), `co
   game then hurts its own Link through the game's own hit. Down, gone or in a cutscene: not hurt, not waited for.
 - **Hand-over, joiner, wipe:** the ring runs by itself in every game, so a new owner changes nothing; one who comes in
   later has no part in it; leaving the fight forgets it.
-- **Not seen in a game yet:** the drawn size against the 4 m, and that the animation names read are the listed ones.
+- **Not seen in a game yet:** the drawn size of the fire and of the ice against the 4 m, and that the animation names read are the listed ones.

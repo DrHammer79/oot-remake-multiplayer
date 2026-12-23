@@ -4409,16 +4409,18 @@ Error decode_body(Reader& r, EnhanceFight& m) {
   return check_enhance_fight(m);
 }
 
-// BOSS_RING: u8 player, u8 what (1 place, 2 touched, 3 cancelled), u32 id, u8 boss, 3 f32 place.
+// BOSS_RING: u8 player, u8 what (1 place, 2 touched, 3 cancelled), u8 kind (0 fire, 1 ice), u32 id, u8 boss, 3 f32 place.
 Error check_boss_ring(const BossRing& m) {
   const bool what = m.what >= BossRingWhat::place && m.what <= BossRingWhat::cancelled;
-  return m.player_number <= kMaxPlayers && what && all_finite(m.at) ? Error::none : Error::bad_value;
+  const bool kind = m.kind <= BossRingKind::ice;
+  return m.player_number <= kMaxPlayers && what && kind && all_finite(m.at) ? Error::none : Error::bad_value;
 }
 
 Error encode_body(const BossRing& m, Writer& w) {
   COOP_TRY(check_boss_ring(m));
   w.u8(m.player_number);
   w.u8(static_cast<std::uint8_t>(m.what));
+  w.u8(static_cast<std::uint8_t>(m.kind));
   w.u32(m.id);
   w.u8(m.boss);
   for (const float f : m.at) w.f32(f);
@@ -4428,12 +4430,15 @@ Error encode_body(const BossRing& m, Writer& w) {
 Error decode_body(Reader& r, BossRing& m) {
   m = BossRing{};
   std::uint8_t what = 0;
+  std::uint8_t kind = 0;
   COOP_READ(r.u8(m.player_number));
   COOP_READ(r.u8(what));
+  COOP_READ(r.u8(kind));
   COOP_READ(r.u32(m.id));
   COOP_READ(r.u8(m.boss));
   for (float& f : m.at) COOP_READ(r.f32(f));
   m.what = static_cast<BossRingWhat>(what);
+  m.kind = static_cast<BossRingKind>(kind);
   return check_boss_ring(m);
 }
 
