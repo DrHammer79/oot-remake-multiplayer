@@ -1176,6 +1176,27 @@ TEST_CASE("rogue hud icons: the buttons found, pictures made once, set, levels i
     CHECK(g.Count(At(CoopNativeIcon::addr::kCtor)) == 8);
 }
 
+TEST_CASE("rogue hud parts: after a load or the title nothing is asked of the old layout before our screen is found") {
+    IconGame g;
+    hud::Icons icons;
+    hud::Bar bar;
+    constexpr std::uint64_t kOurScreen = 0x71000000;
+    const auto step = [&](std::uint64_t screen, std::uint64_t t) {
+        hud::StepParts(g, bar, icons, true, screen, IconGame::kLay, true, 15, 60, Two(), t);
+    };
+    step(kOurScreen, 1000);
+    REQUIRE(icons.Slots() == 4);
+    bar.Step(g, 0, 0, 0);   // (the load, as StepHud does)
+    icons.Drop();
+    const std::size_t n = g.calls.size();
+    step(0, 2000);          // (kept-screen-close-0153: the texts are wanted, our screen not found yet)
+    CHECK(g.calls.size() == n);
+    step(kOurScreen, 2016);   // found: written again, the picture objects kept
+    CHECK(icons.Slots() == 4);
+    CHECK(g.calls.size() > n);
+    CHECK(g.Count(At(CoopNativeIcon::addr::kCtor)) == 4);
+}
+
 TEST_CASE("rogue hud icons: the names line: every button hidden") {
     IconGame g;
     hud::Icons icons;
