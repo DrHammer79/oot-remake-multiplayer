@@ -229,9 +229,10 @@ TEST_CASE("rogue prop: a run's arrival probes each actor once, out of the sync, 
     g.Run(5);
     CHECK(g.lines.empty());  // not in the arena yet
     g.walk.run.in_arena = true;
-    g.Run(4);
+    g.Step();  // made, not bound yet: the next walk's probe deletes it at once
+    REQUIRE(g.ActorOf(rp::kTorch) != 0);
     CHECK(g.props.KeepsFromSync(g.ActorOf(rp::kTorch), rp::kTorch));
-    g.Run(300);
+    g.Run(303);
     CHECK(g.Said("rogue: prop probe Obj_CandleStick_A_02 GanondorfStage ok") == 1);
     CHECK(g.Said("rogue: prop probe Obj_TBox_A_01 GanondorfStage ok") == 1);
     CHECK(g.Said("rogue: prop probe Obj_TBox_A_02 GanondorfStage refused") == 1);
@@ -354,7 +355,7 @@ TEST_CASE("rogue prop: /trial props, solo: every line the hand test needs, and i
     CHECK(g.Said("broken, it stood") == 1);
     CHECK(g.Said("no drop of the game's own in 2 s") == 1);
     CHECK(g.ActorOf("Obj_Heart") != 0);
-    g.Run(120);
+    g.Run(150);  // lit and out twice, 27 s from its making
     CHECK(g.Said("rogue: prop torch lit") == 2);
     CHECK(g.Said("rogue: prop torch gone (our delete)") == 1);
     REQUIRE(g.props.OnChat("/trial props clear").has_value());
