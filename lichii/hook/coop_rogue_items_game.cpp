@@ -33,6 +33,7 @@
 #include "coop_pvp_native.h"
 #include "coop_rogue_effects.h"
 #include "coop_rogue_effects_game.h"
+#include "coop_rogue_effects_link_game.h"
 #include "coop_rogue_items.h"
 #include "coop_rogue_items_owner.h"
 #include "coop_rogue_level.h"
@@ -600,7 +601,17 @@ std::uint8_t MadeLookBits(std::string_view parent) {
     }
     return 0;
 }
-bool Busy() { return g_busy.load(std::memory_order_acquire) || ro::Pending(); }
+bool Busy() {
+    return g_busy.load(std::memory_order_acquire) || ro::Pending() || CoopRogueEffectsLinkGame::RaisesHits();
+}
+
+bool IsOurs(std::uint64_t attacker) {
+    if (attacker == 0) return false;
+    if (CoopProjectiles::TheOwnShots().Find(attacker, CoopEvery::NowUs())) return true;
+    State& s = TheState();
+    std::lock_guard lock(s.mutex);
+    return s.pieces.contains(attacker) || (s.solo && s.shots.contains(attacker));
+}
 
 std::string Arm(std::string_view id, int level, bool dev) {
     State& s = TheState();
