@@ -1502,6 +1502,33 @@ TEST_CASE("count changes: a host gone before its ack: the new host gets the chan
   }
 }
 
+// rehost-newer-save onto progress-loss: one step at a host's leave does both.
+TEST_CASE("the host leaves: the next host's table counts as not in yet, and the saves offered to the old host are over") {
+  Harness h;
+  h.join(1, "Link");
+  h.join(2, "Zelda");
+  h.join(3, "Saria");
+  h.receive(1, FlagSnapshot{0, 1, {count_total(8, 2)}}, kChannelProgress);
+  h.receive(3, SaveOffer{0, 5, 0xabcdefu, 60, 1000, 0x77, 1, false}, kChannelSession);
+  REQUIRE(h.session.stats().save_offers == 1);
+  h.clear();
+  h.receive(3, count_change(0xaau, 1, 1), kChannelProgress);
+  REQUIRE(messages_of<FlagDelta>(h, 1).size() == 1);  // (the first host's table is in)
+  h.session.disconnected(1, h.now);
+  h.clear();
+  const auto early = h.session.stats().count_early;
+  h.receive(3, count_change(0xaau, 1, 1), kChannelProgress);
+  CHECK(messages_of<FlagDelta>(h, 2).empty());  // set_host: player 2's table is not in
+  CHECK(h.session.stats().count_early == early + 1);
+  h.receive(2, SaveOfferAnswer{3, 5, SaveAnswer::take}, kChannelSession);  // offered to the host who left
+  CHECK(messages_of<SaveOfferAnswer>(h, 3).empty());
+  h.receive(3, SaveOffer{0, 5, 0xabcdefu, 60, 1000, 0x77, 1, false}, kChannelSession);  // to the new one
+  CHECK(messages_of<SaveOffer>(h, 2).size() == 1);
+  h.receive(2, FlagSnapshot{0, 1, {count_total(8, 2)}}, kChannelProgress);
+  h.receive(3, count_change(0xaau, 1, 1), kChannelProgress);
+  CHECK(messages_of<FlagDelta>(h, 2).size() == 1);
+}
+
 TEST_CASE("count changes: made before a host save load that set the count: settled with the save's count") {
   Harness h;
   h.join(1, "Link");

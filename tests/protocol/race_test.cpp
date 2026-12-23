@@ -28,6 +28,8 @@ TEST_CASE("own file: the live world stays out, the flags, the saves and what a j
   CHECK_FALSE(proto::own_file_private(proto::FlagLoad{}));
   CHECK_FALSE(proto::own_file_private(proto::SaveAsk{}));
   CHECK_FALSE(proto::own_file_private(proto::SavePart{}));
+  CHECK_FALSE(proto::own_file_private(proto::SaveOffer{}));  // rehost-newer-save: its kept copy, on the way to the title too
+  CHECK_FALSE(proto::own_file_private(proto::SaveOfferAnswer{}));
   CHECK_FALSE(proto::own_file_private(proto::BossScene{}));
   CHECK_FALSE(proto::own_file_private(proto::BossAlive{}));
   CHECK_FALSE(proto::own_file_private(proto::Chat{}));
