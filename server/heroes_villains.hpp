@@ -192,6 +192,7 @@ class HeroesVillains {
     bool dropped_out = false;                 // (out, with that state)
     // join(): it left while downed, which counted as not revived. Still downed in its game: not counted yet.
     bool left_downed = false;
+    std::uint64_t in_at = 0;                  // join() or back(): both wait for its game's word from here (kStillUs)
     std::uint8_t banished = 0;                // this round's score
     std::uint8_t taken_out = 0;
   };
@@ -208,6 +209,10 @@ class HeroesVillains {
   bool place_gone(const Gone& g, std::size_t taken) const;
 
   bool limited(const Player& p) const;  // its respawns or lives are limited, so there is something to keep
+  // A game still in the state it left in says so as soon as it is in. One silent for this long is a new game with its
+  // Link up: what it tells next is new. (Out is kept until its game speaks: it may still be loading.)
+  static constexpr std::uint64_t kStillUs = 5'000'000;
+  static void settle(Player& p, std::uint64_t now_us);
   // The game of a Hero who is out may be a new one, with its Link up: told to watch again.
   static void tell_out(std::uint8_t player, HvResult& r);
 

@@ -882,7 +882,8 @@ Output Machine::Frame(const Input& in) {
         return out;
     }
     proto::DbnoStatus status;
-    status.state = state_;
+    // Out, with no Link in the game (the title screen, a load): still out to the others and the server.
+    status.state = state_ == State::up && put_out_ ? State::spectating : state_;
     if (state_ == State::downed) {
         status.left_tenths = static_cast<std::uint16_t>(
             std::min<std::uint64_t>((left_us_ + 99'999) / 100'000, proto::kDbnoMaxLeftTenths));
@@ -892,13 +893,13 @@ Output Machine::Frame(const Input& in) {
     }
     bool due = false;
     if (!sent_) {
-        due = state_ != State::up;
+        due = status.state != State::up;
     } else if (sent_->state != status.state || sent_->reviver != status.reviver) {
         due = true;
     } else if (*sent_ != status) {
         due = in.now_us >= sent_us_ + (reviver_ != 0 ? kStateSendRevivingUs : kStateSendUs);
     }
-    if (tell_again_ && state_ != State::up) {
+    if (tell_again_ && status.state != State::up) {
         due = true;
     }
     tell_again_ = false;

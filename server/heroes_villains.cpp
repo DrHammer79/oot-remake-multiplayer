@@ -361,6 +361,7 @@ HvResult HeroesVillains::join(std::uint8_t player, std::uint64_t now_us, const H
   Player p;
   p.hero_left = hv_hero_respawns(rules());
   p.villain_left = rules().villain_lives;
+  p.in_at = now_us;
   bool out = false;
   if (const auto gone = take_gone(who); gone && on()) {
     // In a round no side is picked: whose place had gone was dropped as it started (round_from).
@@ -403,6 +404,12 @@ HvResult HeroesVillains::join(std::uint8_t player, std::uint64_t now_us, const H
   if (wanted_) tell_in(player, now_us, r);
   if (out) tell_out(player, r);
   return r;
+}
+
+void HeroesVillains::settle(Player& p, std::uint64_t now_us) {
+  if (p.dropped_at.value_or(now_us) < p.in_at + kStillUs) return;  // (away: nothing could be heard since)
+  p.left_downed = false;
+  if (!p.dropped_out) p.dropped_as.reset();
 }
 
 void HeroesVillains::tell_out(std::uint8_t player, HvResult& r) {
@@ -449,6 +456,8 @@ HvResult HeroesVillains::back(std::uint8_t player, std::uint64_t now_us, const H
   if (it == players_.end() || !it->second.dropped_at) return join(player, now_us, who);
   HvResult r;
   Player& p = it->second;
+  settle(p, now_us);
+  p.in_at = now_us;
   const std::uint64_t gone = now_us - *p.dropped_at;
   p.dropped_at.reset();
   p.malice_at = now_us;
@@ -474,6 +483,7 @@ HvResult HeroesVillains::leave(std::uint8_t player, std::uint64_t now_us, const 
   release(player, PossessReason::none, 0, now_us, r);
   if (Player& p = players_[player]; on() && !who.empty() && (p.side == HvSide::villain || limited(p))) {
     add_malice(p, 0, now_us);  // (settles the time so far)
+    settle(p, now_us);
     if (p.dropped_as) {  // (its game never told its state since it came back)
       p.dbno = p.left_downed ? DbnoState::spectating : *p.dropped_as;  // (that down is paid for)
       p.out = p.dropped_out;
@@ -584,6 +594,7 @@ HvResult HeroesVillains::dbno(std::uint8_t player, DbnoState state, std::uint64_
   auto it = players_.find(player);
   if (it == players_.end()) return r;
   Player& p = it->second;
+  settle(p, now_us);
   const DbnoState before = p.dbno;
   p.dbno = state;
   if (std::exchange(p.left_downed, false) && p.dropped_as && state == DbnoState::downed) {

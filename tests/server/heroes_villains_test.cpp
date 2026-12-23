@@ -423,6 +423,32 @@ TEST_CASE("heroes villains: a Hero who leaves and rejoins keeps the respawns use
     hv.leave(2, 70, {"khero"});
     CHECK(told_out(hv.join(2, 80, {"khero"}), 2));
   }
+  SUBCASE("left while downed, back with a new game: its next down is a new one") {
+    hv.dbno(2, DbnoState::downed, 0);
+    hv.leave(2, 10, {"khero"});
+    hv.join(2, 20, {"khero"});
+    REQUIRE(hv.left(2) == 1);
+    SUBCASE("downed") {
+      hv.dbno(2, DbnoState::downed, 30 * kS);
+      CHECK(hv.left(2) == 1);
+      hv.dbno(2, DbnoState::spectating, 60 * kS);
+    }
+    SUBCASE("nobody near: spectating at once") { hv.dbno(2, DbnoState::spectating, 30 * kS); }
+    CHECK(hv.left(2) == 0);
+  }
+  SUBCASE("dropped while watching, back with a new game: its next down is a new one") {
+    hv.dbno(2, DbnoState::spectating, 0);
+    REQUIRE(hv.left(2) == 1);
+    hv.away(2, 1 * kS);
+    hv.back(2, 20 * kS, {"khero"});
+    SUBCASE("in one go") {}
+    SUBCASE("dropped again later") {
+      hv.away(2, 40 * kS);
+      hv.back(2, 41 * kS, {"khero"});
+    }
+    hv.dbno(2, DbnoState::spectating, 60 * kS);
+    CHECK(hv.left(2) == 0);
+  }
   SUBCASE("a new round, a changed setting or a new match: full") {
     spend(2);
     hv.leave(2, 10, {"khero"});
