@@ -444,9 +444,9 @@ TEST_CASE("rogue arsenal W2: an effect row names a weapon row (.of), is live onl
     int effects = 0;
     for (const ra::Row& r : ra::kRows) {
         INFO(r.id);
-        CHECK((r.item == ra::Item::effect) != r.of.empty());
+        if (r.kit == 0) CHECK((r.item == ra::Item::effect) != r.of.empty());
         if (r.of.empty()) continue;
-        ++effects;
+        effects += r.kit == 0 ? 1 : 0;   // (kit_bombs: beside its own item, the six-merge test)
         const ra::Row* of = ra::Find(r.of);
         REQUIRE(of != nullptr);
         CHECK(of->kind == ra::Kind::weapon);   // (never an item row: an item row's blast is never an effect row's hit)
@@ -473,7 +473,7 @@ TEST_CASE("rogue arsenal W2: an effect row names a weapon row (.of), is live onl
     r.of = "nothing_here";
     CHECK_FALSE(ra::RowOk(r));
     r = *ra::Find("heavy_bombs");
-    r.of = "bomb_bloom";               // .of only on an effect row
+    r.of = "bomb_bloom";               // .of only on an effect row (or a kit's bonus)
     CHECK_FALSE(ra::RowOk(r));
 }
 
@@ -505,7 +505,7 @@ TEST_CASE("rogue arsenal P1: N1 rows are live through the area carrier (16 live,
         CHECK_FALSE((r.live && r.trial));
         trial += r.trial ? 1 : 0;
     }
-    CHECK(trial == 18);   // (was 24: design F1; the 8 above + P2's fairy_guardian, N6 + the six-merge's 9 stubs)
+    CHECK(trial == 11);   // (was 24: design F1; the 8 above + P2's fairy_guardian, N6 + the six-merge's 2 stubs, a pot's)
 }
 
 TEST_CASE("rogue arsenal P1: Carrier swaps PlayerShockWave to Item_Bomb + cond 6 while kBareShootableLive false") {

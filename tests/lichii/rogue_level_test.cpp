@@ -664,6 +664,7 @@ TEST_CASE("rogue level W2: an effect row is offered only while I own its .of row
     CHECK(echo.of == bomb.id);
     CHECK(powder.max_level == 2);
     for (const auto& r : table) {   // (design-trial-cool-abilities-0152 P1: their weapons are live, so they are offered)
+        if (r.kit != 0) continue;    // (kit_bombs: never offered)
         if (r.kind != lv::Kind::item || r.item != static_cast<std::uint8_t>(ar::Item::effect)) CHECK(r.of == 0);
     }
     CHECK(ByArsenal("ember_heart").of == ByArsenal("dins_ember").id);
