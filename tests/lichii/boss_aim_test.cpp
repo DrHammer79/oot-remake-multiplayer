@@ -3,10 +3,12 @@
 #include <doctest/doctest.h>
 
 #include <algorithm>
+#include <cstddef>
 #include <iterator>
 #include <map>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -764,6 +766,13 @@ TEST_CASE("boss aim: Bongo Bongo's hands follow their body's pick, each with its
     CHECK_FALSE(CoopBossAim::HandKeepsOurLink(CoopBossAim::kHandClap, true, true));
     // The clench is over but its order still stands in the blackboard: the pick again.
     CHECK_FALSE(CoopBossAim::HandKeepsOurLink(CoopBossAim::kHandClench, false, false));
+}
+
+TEST_CASE("boss aim: a hand listed before its body is picked for after it") {
+    const std::vector<std::string_view> actors{CoopBossAim::kBongoLeftHand, "Enemy_DungeonBoss_Gohma",
+                                               CoopBossAim::kBongo, CoopBossAim::kBongoRightHand};
+    CHECK(CoopBossAim::RootsFirst(actors) == std::vector<std::size_t>{1, 2, 0, 3});
+    CHECK(CoopBossAim::RootsFirst({}).empty());
 }
 
 TEST_CASE("boss aim: a pick that changes in a hand's attack waits for its end, the grab takes our Link at once") {

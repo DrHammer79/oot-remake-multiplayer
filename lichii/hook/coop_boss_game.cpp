@@ -1410,13 +1410,8 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
     };
     // The owner's side: who each steered boss of ours goes at. Roots first: a part that follows its root
     // (Bongo Bongo's hands) takes the root's pick of this frame.
-    std::vector<const CoopBossWatch::AimRead*> order;
-    for (const auto& r : reads) {
-        if (!CoopBossAim::FollowsRoot(r.actor)) order.push_back(&r);
-    }
-    for (const auto& r : reads) {
-        if (CoopBossAim::FollowsRoot(r.actor)) order.push_back(&r);
-    }
+    std::vector<std::string_view> read_actors;
+    for (const auto& r : reads) read_actors.push_back(r.actor);
     struct RootPick {
         std::optional<std::uint8_t> player;
         std::uint64_t key = 0;  // the root (its blackboard holds each part's order)
@@ -1425,7 +1420,8 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
     static const bool grab_any = Env("LICHII_COOP_BOSS_GRAB_ANY") != "0";  // B-GRAB
     const std::uint32_t in_water = g_in_water.load(std::memory_order_relaxed);
     const auto who = [](std::uint8_t p) { return p == 0 ? std::string("our Link") : "P" + std::to_string(p); };
-    for (const auto& r : reads) {
+    for (const std::size_t i : CoopBossAim::RootsFirst(read_actors)) {
+        const auto& r = reads[i];
         if (!CoopBossAim::Steered(r.actor)) {
             SayNotSteered(r.key, r.actor);
             continue;
