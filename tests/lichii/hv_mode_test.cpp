@@ -3,6 +3,7 @@
 // mode, it is in force only once the server says the host's Start went through (HV_SETUP, started).
 #include <doctest/doctest.h>
 
+#include "coop/protocol/race.hpp"
 #include "coop_hv_mode.h"
 #include "coop_race_mode.h"
 
@@ -105,4 +106,30 @@ TEST_CASE("race mode: off once the session is over, back on a reconnect") {
     CHECK_FALSE(r::InForce());
     CHECK(r::Choice());
     r::SetChoice(false);   // (the other tests see no race)
+}
+
+// fix-race-join-to-title-0153: a join waits for the race mode of its own session (CoopAutoRejoin::JoinDecision).
+TEST_CASE("race mode: told and off is not the same as not told, each welcome and rejoin moves the epoch") {
+    CoopRaceMode::SetChoice(false);
+    const std::uint32_t before = CoopRaceMode::Epoch();
+    CoopRaceMode::OnWelcomed(false);
+    CHECK(CoopRaceMode::Epoch() == before + 1);
+    CHECK_FALSE(CoopRaceMode::Told());
+    CoopRaceMode::OnHostSettings({});   // (an older host without the setting)
+    CHECK_FALSE(CoopRaceMode::Told());
+    CoopRaceMode::OnHostSettings({coop::protocol::race_setting(false)});
+    CHECK(CoopRaceMode::Told());
+    CHECK_FALSE(CoopRaceMode::InForce());
+    CoopRaceMode::OnHostSettings({coop::protocol::race_setting(true)});
+    CHECK(CoopRaceMode::InForce());
+    CoopRaceMode::OnLeft();
+    CHECK_FALSE(CoopRaceMode::Told());
+    CHECK(CoopRaceMode::Epoch() == before + 1);
+    CoopRaceMode::OnRejoined();
+    CHECK(CoopRaceMode::Told());
+    CHECK(CoopRaceMode::InForce());
+    CHECK(CoopRaceMode::Epoch() == before + 2);
+    CoopRaceMode::OnWelcomed(false);   // (the other tests see no race)
+    CHECK_FALSE(CoopRaceMode::Told());
+    CoopRaceMode::OnLeft();
 }

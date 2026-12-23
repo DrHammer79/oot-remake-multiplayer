@@ -1197,6 +1197,17 @@ public:
         bool horse_seated = false;
     };
     std::vector<SlotView> Slots() const;  // the calc thread, or tests
+    // fix-director-slots-cross-thread-0153: any thread: Slots() as they were at the start of the calc thread's last
+    // frame (KeepSlotsSeen). The present thread's readers use this one: slots_ changes under them.
+    std::vector<SlotView> SlotsSeen() const;
+    // fix-solo-frame-leaked-totals-0153: whether a real Player asked for in this scene may still land with no slot
+    // listing it: a timed-out create still watched, or one no longer watched (a load ends them all), or one asked
+    // for since SlotsSeen's copy was made (the next frame's copy lists it as creating). Any thread (the
+    // present thread asks it; the calc thread works it out each frame, LatePlayerNow).
+    bool LatePlayerLeft() const { return late_player_left_.load(); }
+    // The same: our scene with no session and no extra local players, when nothing calls SetInput any more ("" none
+    // read): the last session's clean-up still sees the loads.
+    void SetScene(std::string scene);
     // Every live puppet, for co-op's own Customize colours (coop_char_colours.h): its actor, its block's dress
     // cells, its player's options (Target::custom, 0 for Link) and whether it is a character's puppet that the
     // mod's own routine dresses (Dress, verified at its place). The calc thread.
@@ -2007,8 +2018,12 @@ private:
             std::string name;          // the actor made, read back when the game has it
             std::uint64_t next_ms = 0; // the next delete call
             int deletes = 0;
+            std::string scene{};       // given_up only: where it was given up ("" not known)
         };
         std::vector<Stray> strays;
+        // fix-solo-frame-leaked-totals-0153: strays given up on (kStrayMaxDeletes) that are real Players: no more delete
+        // calls, but listed (SlotView::stray_players, a still pad) until the game has let them go.
+        std::vector<Stray> given_up;
         // A create that timed out before the game gave its actor (stall 352b): its handle slot still holds the request
         // and the game may still make it. Watched until it is gone: taken when ready, then this slot's copy again when
         // it is still the one wanted here (adopted), else a stray (deleted); dropped or failed: forgotten. Its handle
@@ -2092,6 +2107,10 @@ private:
     // Strays gone, reused or given up are dropped; the next delete call for one, if due.
     std::string StrayCheck(const Slot::Stray& s, Guest& guest) const;
     void KeepStrays(Slot& slot, Guest& guest);
+    void KeepSlotsSeen();  // SlotsSeen's copy made again, once a frame (the calc thread)
+    bool LatePlayerNow() const;  // LatePlayerLeft from the slots and late_lost_ (the calc thread)
+    void WatchLate(Slot& slot, std::uint64_t now_ms);  // the slot's create timed out: watched as Slot::Late
+    void LateUnwatched(const Slot::Late& late);  // counted (row 953), and a real Player's scene kept (late_lost_)
     std::optional<Call> DeleteStray(Slot& slot, Guest& guest, std::uint64_t now_ms);
 
     void NewFrame(Guest& guest, std::uint64_t now_ms);
@@ -2388,6 +2407,9 @@ private:
     mutable std::mutex input_mutex_;
     Input next_input_;  // guarded
 
+    mutable std::mutex seen_slots_mutex_;  // held for the copy or the swap only, never across a game call
+    std::vector<SlotView> seen_slots_{};   // guarded: SlotsSeen()
+
     // The calc thread only.
     Input input_;
     CoopFollow::Cadence cadence_;  // jitter-2: the game frames' time made even (coop_follow.h)
@@ -2402,6 +2424,8 @@ private:
     std::uint64_t our_user_named_ = 0;    // debug: our Link's sound user last logged (row 319)
     Pending pending_ = Pending::none;
     std::uint8_t pending_slot_ = 0;
+    std::atomic<bool> late_player_left_{false};  // LatePlayerLeft()
+    std::vector<std::string> late_lost_{};  // the scenes with a real Player's create no longer watched (LatePlayerLeft)
     std::uint64_t stray_actor_ = 0;  // the stray a Pending::stray call deletes
     std::uint64_t stray_frame_ = ~std::uint64_t{0};  // the frame of the last stray delete
     int calls_ = 0;  // this frame

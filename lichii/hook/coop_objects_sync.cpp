@@ -15,11 +15,13 @@
 #include "coop_bomb_share.h"
 #include "coop_boss.h"
 #include "coop_dungeon.h"
+#include "coop_enemy_base.h"  // design-enhanced-enemies-shared 5: a custom enemy by its base
 #include "coop_enemy_forms_unlock.h"
 #include "coop_enemy_shots.h"
 #include "coop_gold_mode.h"
 #include "coop_guard.h"
 #include "coop_kill_gate.h"
+#include "coop_kill_owed.h"  // fix-kill-credit-sent-once-0153
 #include "coop_pickups.h"
 #include "coop_rogue_arena.h"
 #include "coop_rogue_items_owner.h"  // design-rogue-item-upgrades-0144 P2: COND by the enemy's owner
@@ -27,6 +29,7 @@
 #include "coop_world.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>  // std::getenv (BossPlaysByFrame)
@@ -879,7 +882,7 @@ std::optional<bool> AttackWithRally(const Seen& s, const std::vector<std::string
         return s.attacking;
     }
     for (const std::string_view m : rally_makers) {
-        if (s.name.starts_with(m)) {
+        if (CoopEnemyBase::Of(s.name).starts_with(m)) {
             return true;
         }
     }
@@ -895,6 +898,7 @@ std::string_view PackFamily(std::string_view name) {
     if (name.find("_Dictionary") != std::string_view::npos || name.find("_Haribote") != std::string_view::npos) {
         return {};
     }
+    name = CoopEnemyBase::Of(name);
     if (name.starts_with("Enemy_Lizalfos") || name.starts_with("Enemy_Dinolfos")) return "lizalfos";
     // lizalfos-sync-0131 (Arc, Dodongo's Cavern): the mid-boss pair runs the same pair AI (its actor pack loads
     // Enemy_Lizalfos.brain.root and Lizalfos.action.CoopSwitch: reports/enemy-forms-342-ai.txt:1298-1310, 2512): one
@@ -996,7 +1000,7 @@ std::optional<Sync::ThronePartner> Sync::ThronePartnerDead(std::uint64_t address
 bool KeepsTarget(std::string_view name) {
     // Enemy survey: Anubis mirrors its target's moves; passed between players every attack, nobody can line it up.
     // No attack read is sent, so the server never turns it: it stays with whoever moves it (the near rule).
-    return name.starts_with("Enemy_Anubis");
+    return CoopEnemyBase::Of(name).starts_with("Enemy_Anubis");
 }
 
 bool RidesThePaintings(std::string_view name, std::string_view animation) {
@@ -1006,6 +1010,11 @@ bool RidesThePaintings(std::string_view name, std::string_view animation) {
 
 bool IsBossOrPart(std::string_view name) {
     if (name.find("_Dictionary") != std::string_view::npos) return false;
+    if (const std::string_view base = CoopEnemyBase::Of(name); base != name) {
+        // A custom copy of a boss is a boss as its base is. One of a boss's PART (a hand, an egg) is placed on its own,
+        // with no boss to follow: a plain enemy, as PartOf (by the actor's own name) has it.
+        return IsBossOrPart(base) && !IsBossPart(base);
+    }
     if (name.starts_with("Enemy_DungeonBoss_") || name.starts_with("Enemy_MiddleBoss_")) {
         return true;
     }
@@ -1017,6 +1026,7 @@ bool IsBossOrPart(std::string_view name) {
 }
 
 bool TurnsAsEnemy(std::string_view name) {
+    name = CoopEnemyBase::Of(name);
     // Every variant the game has (romfs Pack/Actor, 2026-11-24; not the _Dictionary display models, the _Haribote
     // decoys or the club's shock wave). There is no plain "Enemy_IronKnuckle": each one is Black, White or Silver.
     static constexpr std::string_view kKinds[] = {
@@ -1063,7 +1073,7 @@ std::optional<std::size_t> RootInWalk(const GroupPart& part, const proto::Vec3& 
         std::optional<std::size_t> best;
         float best_d2 = 0.0f;
         for (std::size_t i = 0; i < names.size(); ++i) {
-            if (names[i] != root) continue;
+            if (CoopEnemyBase::Of(names[i]) != root) continue;
             float d2 = 0.0f;
             for (std::size_t k = 0; k < 3; ++k) {
                 const float d = places[i][k] - at[k];
@@ -1097,6 +1107,7 @@ std::optional<std::size_t> OrdersRoot(std::string_view part, const proto::Vec3& 
 }
 
 std::optional<std::uint8_t> OrdersPartIndex(std::string_view root, std::string_view part) {
+    root = CoopEnemyBase::Of(root);
     std::vector<std::string_view> names;
     for (const PartRule& rule : PartRules()) {
         if (std::find(rule.part.roots.begin(), rule.part.roots.end(), root) == rule.part.roots.end()) continue;
@@ -1136,6 +1147,8 @@ std::vector<proto::ObjectGroupEntry> GroupsOf(
                 // A mid-boss pair (MiddleBossPair) is one fight in one arena: every one of its family in the walk,
                 // at any distance (its waiting half stands at its safe place, away from the fight).
                 const bool boss_pair = MiddleBossPair(family);
+                // (custom ones are placed anywhere, not in one arena: a pair within the pack's reach)
+                const bool any_reach = boss_pair && !CoopEnemyBase::Known(m.name);
                 const GroupInput* root = nullptr;
                 if (const auto was = linked.find(m.id); was != linked.end()) {
                     for (const GroupInput& r : walk) {
@@ -1143,7 +1156,7 @@ std::vector<proto::ObjectGroupEntry> GroupsOf(
                         const float keep = kPackReach * kGroupKeep;
                         const float d2 = dist2(r, m);
                         if (PackFamily(r.name) == family && !(m.id < r.id) && std::isfinite(d2) &&
-                            (boss_pair || d2 <= keep * keep)) {
+                            (any_reach || d2 <= keep * keep)) {
                             root = &r;
                         }
                         break;
@@ -1154,7 +1167,7 @@ std::vector<proto::ObjectGroupEntry> GroupsOf(
                     for (const GroupInput& r : walk) {
                         if (!(r.id < root->id) || PackFamily(r.name) != family) continue;
                         const float d2 = dist2(r, m);
-                        if (std::isfinite(d2) && (boss_pair || d2 <= kPackReach * kPackReach)) root = &r;
+                        if (std::isfinite(d2) && (any_reach || d2 <= kPackReach * kPackReach)) root = &r;
                     }
                 }
                 if (boss_pair) {
@@ -1198,7 +1211,7 @@ std::vector<proto::ObjectGroupEntry> GroupsOf(
         for (std::size_t n = 0; root == nullptr && n < part->roots.size(); ++n) {
             float best = 0.0f;
             for (const GroupInput& r : walk) {
-                if (r.name != part->roots[n] || r.id == m.id) continue;
+                if (CoopEnemyBase::Of(r.name) != part->roots[n] || r.id == m.id) continue;
                 const float d2 = dist2(r, m);
                 if (!std::isfinite(d2)) continue;
                 if (part->reach > 0.0f && d2 > part->reach * part->reach) continue;
@@ -1346,7 +1359,8 @@ bool IsLateEncounter(std::string_view name) {
 bool IsRunTimeSpawn(std::string_view name) {
     if (!name.starts_with("Enemy_") || name.find("_Dictionary") != std::string_view::npos) return false;
     // The boss sync's own: bosses, mini-bosses, their parts and battle managers.
-    if (name.starts_with("Enemy_DungeonBoss_") || name.starts_with("Enemy_MiddleBoss_") || IsBossOrPart(name) ||
+    if (name.starts_with("Enemy_DungeonBoss_") || name.starts_with("Enemy_MiddleBoss_") ||
+        (IsBossOrPart(name) && !CoopEnemyBase::Known(name)) ||  // (a custom one made at run time: a spawn, by its name)
         IsBattleManager(name) || InBossRoomTable(name)) {
         return false;
     }
@@ -2304,7 +2318,7 @@ const Sync::Object* Sync::HeldByItsBoss(const Object& o) const {
     }
     const GroupPart* part = PartOf(o.name);
     for (const auto& [address, other] : objects_) {
-        if (std::find(part->roots.begin(), part->roots.end(), other.name) == part->roots.end()) {
+        if (std::find(part->roots.begin(), part->roots.end(), CoopEnemyBase::Of(other.name)) == part->roots.end()) {
             continue;
         }
         // Its boss, here and alive: not dead by its life, and no death said or begun for it.
@@ -2336,7 +2350,7 @@ std::vector<std::uint64_t> Sync::BossesWithPartsDying() const {
         }
         const GroupPart* part = PartOf(o.name);
         for (const auto& [boss_address, boss] : objects_) {
-            if (std::find(part->roots.begin(), part->roots.end(), boss.name) != part->roots.end() &&
+            if (std::find(part->roots.begin(), part->roots.end(), CoopEnemyBase::Of(boss.name)) != part->roots.end() &&
                 std::find(out.begin(), out.end(), boss_address) == out.end()) {
                 out.push_back(boss_address);
             }
@@ -2534,7 +2548,7 @@ std::vector<CoopBossWatch::Read> Sync::BossWatchReads(std::uint64_t now_us) cons
         for (const auto& [pa, p] : objects_) {
             const GroupPart* pp = PartOf(p.name);
             if (pa == address || pp == nullptr || IsBoss(p.name) ||
-                std::find(pp->roots.begin(), pp->roots.end(), std::string_view(o.name)) == pp->roots.end()) {
+                std::find(pp->roots.begin(), pp->roots.end(), CoopEnemyBase::Of(o.name)) == pp->roots.end()) {
                 continue;
             }
             ++parts;
@@ -7413,7 +7427,25 @@ void Sync::CreditKill(Object& o, std::uint8_t killer, std::uint8_t self, std::ve
     // design-form-unlock-counts 2b step 1 (review n2): marked in the same call, before our enemy's death procedure
     // can run, so the count gate refuses our own game's count of it (rule 4); the killer's game adds it.
     CoopKillGate::TheTable().MarkCredited(o.address);
-    send.push_back(proto::KillCredit{proto::kPlayerSelf, killer, o.name});
+    SendCredit(killer, o.name, send);
+}
+
+std::optional<proto::KillOwed> Sync::OweKill(const proto::KillCredit& credit) {
+    const auto now_ms = static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
+                                                       std::chrono::steady_clock::now().time_since_epoch())
+                                                       .count());
+    auto& kills = CoopKillOwed::TheKills();
+    std::lock_guard lock(kills.mutex);
+    return kills.ledger.Note(credit, CoopEnemyFormsUnlock::SharedKill(credit.enemy), now_ms);
+}
+
+void Sync::SendCredit(std::uint8_t player, const std::string& enemy, std::vector<proto::Message>& send) const {
+    const proto::KillCredit credit{proto::kPlayerSelf, player, enemy};
+    send.push_back(credit);
+    // After it, never before: that game counts the credit, then takes its number (coop_kill_owed.h Taken).
+    if (const auto owed = owe_kill ? owe_kill(credit) : std::nullopt) {
+        send.push_back(*owed);
+    }
 }
 
 void Sync::CreditOurCounter(const std::string& enemy) {
@@ -7448,7 +7480,7 @@ void Sync::ShareKill(Object& o, std::uint8_t self, std::uint64_t now_us, std::ve
     }
     for (const std::uint8_t p : PlayersInOurScene(self, now_us)) {
         if (p <= proto::kMaxPlayers && o.kill_credited.insert(p).second) {
-            send.push_back(proto::KillCredit{proto::kPlayerSelf, p, o.name});
+            SendCredit(p, o.name, send);
         }
     }
     if (theirs && credit_self) {
