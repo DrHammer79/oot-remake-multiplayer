@@ -39,6 +39,7 @@ struct Game {
     std::set<std::uint64_t> lit;
     std::vector<std::string> lines, notices;
     std::vector<rg::Out::Share> shared;
+    std::set<std::uint64_t> struck;
     std::uint64_t next = 0x1000;
 
     Game() {
@@ -82,6 +83,7 @@ struct Game {
         }
         made = keep;
         lit = {out.lit.begin(), out.lit.end()};
+        struck = out.struck;
         lines.insert(lines.end(), out.lines.begin(), out.lines.end());
         notices.insert(notices.end(), out.notices.begin(), out.notices.end());
         shared.insert(shared.end(), out.share.begin(), out.share.end());
@@ -363,6 +365,66 @@ TEST_CASE("rogue prop: a pot we delete beside our Link is nobody's break, a brok
     CHECK(gone[0].by == 1);
 }
 
+TEST_CASE("rogue prop: whose hit or throw a pot took, by the game's records, never by who stood near") {
+    Game g;
+    g.walk.session = true;
+    g.walk.self = 1;
+    g.walk.run.on = true;
+    g.props.SetVersions({2});
+    rg::Hit hit = rg::Hit::none;
+    bool held = false;
+    g.walk.last_hit = [&hit](std::uint64_t) { return hit; };
+    g.walk.lifted = [&held](std::uint64_t) { return held; };
+    g.Step();
+    REQUIRE(g.props.Make(Kind::pot, Mode::shared, rp::kPot, {12, 0, 0}) != 0);
+    g.Run(3);
+    REQUIRE(g.shared.size() == 1);
+    const std::uint64_t a = g.shared[0].address;
+    CHECK_FALSE(g.props.Struck(a));
+    hit = rg::Hit::itself;   // it fell
+    g.Step();
+    CHECK_FALSE(g.struck.contains(a));
+    hit = rg::Hit::other;    // an enemy's
+    g.Step();
+    CHECK_FALSE(g.props.Struck(a));
+    hit = rg::Hit::ours;
+    g.Step();
+    CHECK(g.struck.contains(a));
+    CHECK(g.props.Struck(a));
+    hit = rg::Hit::none;
+    held = true;             // in his hands, then thrown: it breaks by its own fall
+    g.Step();
+    held = false;
+    hit = rg::Hit::itself;
+    g.Step();
+    CHECK(g.props.Struck(a));
+    hit = rg::Hit::other;    // (an enemy's hit in between is his)
+    g.Step();
+    CHECK_FALSE(g.props.Struck(a));
+    hit = rg::Hit::itself;
+    g.walk.now_ms += rg::Props::kThrownMs + 1;   // put down long ago
+    g.Step();
+    CHECK_FALSE(g.props.Struck(a));
+    // The word goes with its leaving: ours, another player's, or nobody's.
+    hit = rg::Hit::ours;
+    g.Step();
+    g.walk.gone = {{Kind::pot, std::string(rp::kPot), 9, 1, {0, 0, 0}, 0, false, a}};
+    g.Step();
+    auto gone = g.props.TakeGone();
+    REQUIRE(gone.size() == 1);
+    CHECK(gone[0].struck == 1);
+    CHECK(gone[0].by == 1);
+    CHECK(gone[0].broken);
+    g.walk.gone = {{Kind::pot, std::string(rp::kPot), 9, 1, {0, 0, 0}, 2, true, 0x7777, 2},
+                   {Kind::pot, std::string(rp::kPot), 9, 1, {0, 0, 0}, 2, true, 0x7778}};
+    g.Step();
+    gone = g.props.TakeGone();
+    REQUIRE(gone.size() == 2);
+    CHECK(gone[0].struck == 2);
+    CHECK(gone[1].struck == 0);
+    CHECK(gone[1].by == 2);
+}
+
 TEST_CASE("rogue prop: a feature takes its own kind's events, the others' stay for theirs") {
     Game g;
     g.Step();  // (the first walk names the scene, which forgets what was asked before it)
@@ -469,62 +531,4 @@ TEST_CASE("rogue prop: /trial props in a session says why it cannot") {
     CHECK(g.Said("refused: only the run's host makes them") == 6);
     g.Run(3);
     CHECK(g.actors.size() == 1);  // the torch: each game's own
-}
-
-TEST_CASE("rogue prop: whose hit or throw a pot took, by the game's records, never by who stood near") {
-    Game g;
-    g.walk.session = true;
-    g.walk.self = 1;
-    g.walk.run.on = true;
-    g.props.SetVersions({2});
-    rg::Hit hit = rg::Hit::none;
-    bool held = false;
-    g.walk.last_hit = [&hit](std::uint64_t) { return hit; };
-    g.walk.lifted = [&held](std::uint64_t) { return held; };
-    g.Step();
-    REQUIRE(g.props.Make(Kind::pot, Mode::shared, rp::kPot, {0, 0, 0}) != 0);
-    g.Run(3);
-    REQUIRE(g.shared.size() == 1);
-    const std::uint64_t a = g.shared[0].address;
-    CHECK_FALSE(g.props.Struck(a));
-    hit = rg::Hit::itself;   // it fell
-    CHECK_FALSE(g.Step().struck.contains(a));
-    hit = rg::Hit::other;    // an enemy's
-    g.Step();
-    CHECK_FALSE(g.props.Struck(a));
-    hit = rg::Hit::ours;
-    CHECK(g.Step().struck.contains(a));
-    CHECK(g.props.Struck(a));
-    hit = rg::Hit::none;
-    held = true;             // in his hands, then thrown: it breaks by its own fall
-    g.Step();
-    held = false;
-    hit = rg::Hit::itself;
-    g.Step();
-    CHECK(g.props.Struck(a));
-    hit = rg::Hit::other;    // (an enemy's hit in between is his)
-    g.Step();
-    CHECK_FALSE(g.props.Struck(a));
-    hit = rg::Hit::itself;
-    g.walk.now_ms += rg::Props::kThrownMs + 1;   // put down long ago
-    g.Step();
-    CHECK_FALSE(g.props.Struck(a));
-    // The word goes with its leaving: ours, another player's, or nobody's.
-    hit = rg::Hit::ours;
-    g.Step();
-    g.walk.gone = {{Kind::pot, std::string(rp::kPot), 9, 1, {0, 0, 0}, 0, false, a}};
-    g.Step();
-    auto gone = g.props.TakeGone();
-    REQUIRE(gone.size() == 1);
-    CHECK(gone[0].struck == 1);
-    CHECK(gone[0].by == 1);
-    CHECK(gone[0].broken);
-    g.walk.gone = {{Kind::pot, std::string(rp::kPot), 9, 1, {0, 0, 0}, 2, true, 0x7777, 2},
-                   {Kind::pot, std::string(rp::kPot), 9, 1, {0, 0, 0}, 2, true, 0x7778}};
-    g.Step();
-    gone = g.props.TakeGone();
-    REQUIRE(gone.size() == 2);
-    CHECK(gone[0].struck == 2);
-    CHECK(gone[1].struck == 0);
-    CHECK(gone[1].by == 2);
 }
