@@ -255,4 +255,21 @@ class StepLatch {
 // The log text of a change.
 const char* LatchText(StepLatch::Why why);
 
+// fix-seed-lost-dog-ready-0153: the Lost Dog's lady is in the child's Market at night, once SubEvent_FindRichard is past
+// NotReady. The game's own quest manager makes it Ready as soon as Npc_Hylia_Soldier_003_GateOpen reads 1 (the quest's
+// DependFlagName, looked at again and again, main+0x2cf3e60), and only Zelda's Letter shown to the Kakariko guard sets
+// that Bool: going past the gate another way (the Lost Woods to Goron City) opens the gate, not the quest. So nothing is
+// asked here; one line a visit says which of the three was missing.
+inline constexpr std::uint32_t kLostDog = 0x93e84ee3u;       // SubEvent_FindRichard, the saved step
+inline constexpr std::uint32_t kLostDogLive = 0xe4c8e6f3u;   // the same quest in the manager (CoopQuest::LiveStep)
+struct LostDogHere {
+    std::optional<bool> letter_shown;        // Npc_Hylia_Soldier_003_GateOpen
+    std::optional<std::uint32_t> saved;      // kLostDog's step
+    std::optional<std::uint32_t> live;       // the manager's step
+    std::optional<std::uint32_t> clock_s;    // the game's clock, seconds of the day
+};
+std::string LostDogLine(const LostDogHere& here);
+// The child's Market by the game's own scene name (Market_Child; plain "Market" is no scene).
+inline bool InLostDogScene(const std::optional<std::string>& scene) { return scene && *scene == "Market_Child"; }
+
 } // namespace CoopQuests

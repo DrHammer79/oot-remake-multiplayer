@@ -825,8 +825,10 @@ public:
         if (flag_error.empty() && seed_gifts_) {
             CoopShopSale::MergeSeedGifts(session.shared);  // (two are story flags too: already in the list)
             const std::size_t ends = CoopQuests::MergeSeedQuests(session.shared, CoopQuests::On());
+            const std::size_t marks = CoopShopSale::MergeSeedMarks(session.shared);
             LOG_INFO(Core, "coop: gifts: randomizer: sharing {} paid flags and {} quest ends (diving game, Treasure "
-                           "Chest Game, 100 tokens, Lost Dog, Lake Hylia's sun, potion shop)", CoopShopSale::kSeedGifts.size(), ends);
+                           "Chest Game, 100 tokens, Lost Dog, Lake Hylia's sun, potion shop) and {} tracker marks",
+                     CoopShopSale::kSeedGifts.size(), ends, marks);
         }
         if (flag_error.empty() && shop_sale_) {
             const std::size_t added = CoopShopSale::Merge(session.shared);
@@ -1174,6 +1176,9 @@ public:
             for (const auto& f : CoopShopSale::kSeedGifts) {
                 session_->share_pickup_named(coop::protocol::FlagKey(f.hash, std::uint16_t{0}));
             }
+            for (const auto& f : CoopShopSale::kSeedMarks) {  // done once, marked in everyone's tracker
+                session_->share_pickup_named(coop::protocol::FlagKey(f.hash, std::uint16_t{0}));
+            }
         }
         if (item_pickups_) {  // issue 89: every Gold Skulltula's key, and the token count guarded by them
             std::vector<coop::protocol::FlagKey> skulltulas;
@@ -1468,6 +1473,7 @@ public:
                     // row 117: Ruto's Letter spent once shown in any game
                     MendLetters(*memory, reading && reading->event_running.has_value() &&
                                              !*reading->event_running);
+                    SayLostDog(*memory, reading && CoopQuests::InLostDogScene(reading->scene));
                     if (CoopStory::On()) {
                         CatchUpQuest(*memory, reading && reading->event_running.has_value() &&
                                                   !*reading->event_running);  // issue 130: the Kokiri Shop opens
@@ -1785,9 +1791,10 @@ public:
                     return true;  // a one-time gift another player got waits while our event runs (kOnceGifts)
                 }
                 if (seed_on && (CoopShopSale::SeedGiftWaits(key.hash, seed_here) ||
+                                CoopShopSale::SeedMarkWaits(key.hash, seed_here.in_event) ||
                                 (seed_here.in_event && CoopQuests::IsSeedQuest(key.hash)) ||
                                 std::find(seed_unready.begin(), seed_unready.end(), key.hash) != seed_unready.end())) {
-                    return true;  // a seed's prize another player got waits (kSeedGifts, SeedQuests)
+                    return true;  // a seed's prize another player got waits (kSeedGifts, kSeedMarks, SeedQuests)
                 }
                 if (rewards_on && coop::host::rewards::waits(key.hash, sale_here.in_event)) {
                     return true;  // bombchu bowling's clears: our own prize is paid and counted first
@@ -6172,6 +6179,28 @@ private:
         }
     }
     std::optional<coop::host::RutoWait> ruto_why_;  // issue 58, the last reason logged
+
+    // fix-seed-lost-dog-ready-0153: why the Lost Dog's lady is or is not here, once a visit to the child's Market and at
+    // each change there (coop_quests.h LostDogLine). Read only.
+    void SayLostDog(EmulatorMemory& memory, bool in_market) {
+        if (!in_market) {
+            lost_dog_said_.clear();
+            return;
+        }
+        coop::host::GameFlags flags(memory);
+        CoopQuests::LostDogHere here;
+        here.letter_shown = flags.get_bool(coop::host::letters::kGateOpen);
+        here.saved = flags.get_enum(CoopQuests::kLostDog);
+        here.live = CoopQuest::LiveStep(
+            [&memory](std::uint64_t a, void* out, std::size_t n) { return ReadGuest(&memory, a, out, n); }, base_,
+            CoopQuests::kLostDogLive);
+        here.clock_s = CoopTime::ClockSeconds();
+        if (std::string line = CoopQuests::LostDogLine(here); line != lost_dog_said_) {
+            LOG_INFO(Core, "coop: quests: {}", line);
+            lost_dog_said_ = std::move(line);
+        }
+    }
+    std::string lost_dog_said_;  // the last line of this visit
 
     // Issue 130 (docs/flags.md, "Story and cutscenes"): raises our own
     // Meet_DekuTree quest to what the shared story says (Mido let someone by:
