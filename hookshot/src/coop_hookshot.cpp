@@ -6443,6 +6443,21 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
             if (const std::uint8_t copy = CoopNativeGuard::CopyOfBsa(x[0])) {
                 if (const auto copy_ask = CoopBossNative::ActionFromRequest(r);
                     copy_ask && CoopNativeGuard::CopySkipsVerb(copy_ask->verb)) {
+                    // fix-morpha-stuck-0153: not skipped into a swim for ever: its player is on land, so it waits.
+                    std::int32_t swim_verb = 0;
+                    std::uint64_t swim_bits = 0;
+                    if (CoopRuntime::Read(CoopBossNative::addr::ActionVerbAt(x[0], 0), &swim_verb, sizeof swim_verb) &&
+                        CoopRuntime::Read(CoopBossNative::addr::ActionAttributesAt(x[0], swim_verb), &swim_bits,
+                                          sizeof swim_bits) &&
+                        CoopNativeGuard::CopyLeavesSwim(copy, copy_ask->verb, copy_ask->slot,
+                                                        CoopBossNative::addr::IsSwim(swim_bits))) {
+                        CoopBossNative::Request wait = r;
+                        CoopLiftPlayer::RequestToWait(wait);
+                        if (CoopRuntime::Write(x[1], wait.data(), wait.size())) {
+                            CoopNativeGuard::NoteCopyLeftSwim(copy, swim_verb);
+                            return 0;  // (the game takes its own request, now Wait)
+                        }
+                    }
                     CoopNativeGuard::NoteCopyVerbSkipped(copy, copy_ask->verb);
                     x[0] = CoopBossNative::addr::kActionTaken;
                     return 1;
