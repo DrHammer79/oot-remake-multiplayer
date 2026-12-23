@@ -425,6 +425,20 @@ AliveBits AliveInSave(const std::function<std::optional<std::uint32_t>(std::uint
     return bits;
 }
 
+std::optional<bool> BeatenInGame(std::uint8_t room,
+                                 const std::function<std::optional<std::uint32_t>(std::uint32_t)>& read_enum) {
+    const BeatenSet* set = ForRoom(room);
+    const std::optional<std::uint32_t> step = set != nullptr ? read_enum(set->quest) : std::nullopt;
+    if (!step) {
+        return std::nullopt;
+    }
+    if (std::find(set->below.begin(), set->below.end(), *step) != set->below.end()) {
+        return false;
+    }
+    const CoopQuests::Quest* quest = CoopQuests::Find(set->quest);
+    return quest != nullptr && CoopQuests::Rank(*quest, *step) ? std::optional<bool>(true) : std::nullopt;
+}
+
 void HostAliveBox::Put(const coop::protocol::BossAlive& m) {
     std::lock_guard lock(mutex_);
     pending_ = m;

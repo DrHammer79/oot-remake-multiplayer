@@ -948,6 +948,206 @@ TEST_CASE("boss: an intro that begins after the door's flag is told when it begi
     CHECK(told == 1);
 }
 
+namespace {
+// In `room` where its boss is beaten in our game's save (Gohma's room keeps its saved shut-in flag), no boss there.
+Local BeatenAt(const CoopBoss::Room& room, bool event) {
+    Local l = At(std::string(room.scene).c_str(), room.arrive, event);
+    l.boss_made = false;
+    l.boss_alive = false;
+    l.beaten = true;
+    if (!CoopBoss::ShutInFlag(room).empty()) l.shut_in = true;
+    return l;
+}
+} // namespace
+
+TEST_CASE("boss: a room whose boss is beaten in the loaded save is no fight, for every boss (fix-gohma-guest-pulled-0152)") {
+    for (const CoopBoss::Room& room : CoopBoss::Rooms()) {
+        for (const bool late : {false, true}) {   // (the quest unread in the first moments)
+            CAPTURE(room.scene);
+            CAPTURE(late);
+            Sync host;
+            Sync guest;
+            bool told = false;
+            for (int i = 0; i < 120; ++i) {
+                const std::uint64_t t = 1 * kS + static_cast<std::uint64_t>(i) * kS / 4;
+                Local l = BeatenAt(room, i < 3);   // the game's own start event, 0.6 s
+                if (late && i < 2) l.beaten.reset();
+                const Actions a = host.Tick(l, t);
+                CHECK(a.beaten_here == nullptr);
+                CHECK_FALSE(Has(a, proto::BossState::defeated));
+                if (!late) {
+                    CHECK(a.intro_here == nullptr);
+                    CHECK(a.send.empty());
+                }
+                if (i >= 2) CHECK(host.phase() == Sync::Phase::done);
+                told = told || a.intro_here != nullptr;
+                Relay(a, guest);
+                Local g = At(std::string(room.scene).c_str(), Vec{room.arrive.x, room.arrive.y - 500.0f, room.arrive.z}, false, 2);
+                g.beaten = true;
+                if (i >= 2) CHECK_FALSE(guest.Tick(g, t).pull.has_value());
+            }
+            if (!late) CHECK_FALSE(told);
+        }
+    }
+}
+
+TEST_CASE("boss: a boss that stands is a fight whatever the save's quest says, and its death here still counts") {
+    Sync a;
+    Local l = BeatenAt(Forest(), false);
+    a.Tick(l, 1 * kS);
+    CHECK(a.phase() == Sync::Phase::done);
+    l.boss_alive = true;   // (a shared quest ahead of the room)
+    CHECK(Has(a.Tick(l, 2 * kS), proto::BossState::in_room));
+    CHECK(a.phase() == Sync::Phase::waiting);
+    std::uint64_t t = 3 * kS;
+    for (; t < 40 * kS; t += kS) a.Tick(l, t);
+    CHECK(a.phase() == Sync::Phase::fight);
+
+    // One alive in the save: her death sets the quest, which must not end the fight unsaid.
+    Sync b;
+    l.beaten = false;
+    for (t = 1 * kS; t < 5 * kS; t += kS) b.Tick(l, t);
+    l.event = true;
+    for (int i = 0; i < 5; ++i) b.Tick(l, t += kS);
+    l.event = false;
+    for (int i = 0; i < 20; ++i) b.Tick(l, t += kS);
+    CHECK(b.phase() == Sync::Phase::fight);
+    l.beaten = true;
+    l.boss_alive = false;
+    l.boss_read_dead = true;
+    b.Tick(l, t += kS / 4);
+    CHECK(b.phase() == Sync::Phase::fight);
+    l.event = true;
+    const Actions died = b.Tick(l, t += kS / 4);
+    CHECK(Has(died, proto::BossState::defeated));
+    CHECK(died.beaten_here == &Forest());
+}
+
+TEST_CASE("boss: the group's progress put back late makes the empty room no fight, an unread boss's death does not") {
+    Sync a;
+    Local l = BeatenAt(Forest(), false);
+    l.beaten = false;
+    a.Tick(l, 1 * kS);
+    CHECK(a.phase() == Sync::Phase::waiting);
+    l.beaten = true;
+    a.Tick(l, 2 * kS);
+    CHECK(a.phase() == Sync::Phase::done);
+
+    Sync b;
+    l.beaten = false;
+    l.boss_alive.reset();
+    b.Tick(l, 1 * kS);
+    l.beaten = true;
+    b.Tick(l, 2 * kS);
+    CHECK(b.phase() == Sync::Phase::waiting);
+}
+
+TEST_CASE("boss: others who fight in the room keep it a fight, though our own save has the boss beaten") {
+    Sync a;
+    a.Receive(From(2, Forest(), proto::BossState::intro_end));
+    a.Tick(BeatenAt(Forest(), false), 1 * kS);
+    CHECK(a.phase() == Sync::Phase::waiting);
+    a.Receive(From(2, Forest(), proto::BossState::left));
+    const Actions over = a.Tick(BeatenAt(Forest(), false), 2 * kS);
+    CHECK(a.phase() == Sync::Phase::done);
+    CHECK(Has(over, proto::BossState::left));
+}
+
+TEST_CASE("boss: a kept save load ends the fight we stood in, with no kill told (fix-gohma-guest-pulled-0152)") {
+    // System > Load in the fight: the same room's scene comes back with a short start event, the boss not there.
+    for (const bool beaten : {false, true}) {
+        CAPTURE(beaten);
+        Sync a;
+        CoopBoss::OwnLoads loads;
+        const auto tick = [&](Local l, std::uint64_t t) {
+            l.title = loads.Out(l.scene.has_value(), t);
+            return a.Tick(l, t);
+        };
+        Local l = DekuAt(Deku().arrive, true, true, 1);
+        l.boss_alive = true;
+        l.beaten = false;
+        std::uint64_t t = 1 * kS;
+        tick(l, t);
+        l.event = false;
+        for (; t < 30 * kS; t += kS) tick(l, t);
+        REQUIRE(a.phase() == Sync::Phase::fight);
+        Local none;
+        none.self = 1;
+        tick(none, t += kS / 4);
+        loads.Loaded();
+        CHECK(Has(tick(none, t += kS / 4), proto::BossState::left));
+        CHECK_FALSE(a.InRoom());
+        CHECK(tick(none, t += kS / 4).send.empty());
+        l.boss_alive = false;
+        l.beaten = beaten;
+        for (int i = 0; i < 40; ++i) {
+            l.event = i < 3;
+            const Actions out = tick(l, t += kS / 4);
+            CHECK_FALSE(Has(out, proto::BossState::defeated));
+            CHECK(out.beaten_here == nullptr);
+        }
+        CHECK(a.phase() == (beaten ? Sync::Phase::done : Sync::Phase::fight));
+    }
+}
+
+TEST_CASE("boss: our own save loads: out of the room once, and only the last load's fight is kept at the reset") {
+    CoopBoss::OwnLoads l;
+    CHECK_FALSE(l.Out(true, 1 * kS));
+    l.Loaded();
+    CHECK(l.Out(false, 1 * kS));
+    CHECK_FALSE(l.Out(false, 1 * kS + 1));
+    l.Loaded();   // the old scene still reads: held till it goes, never for long
+    CHECK(l.Out(true, 2 * kS));
+    CHECK(l.Out(true, 3 * kS));
+    CHECK(l.Out(false, 3 * kS + 1));
+    CHECK_FALSE(l.Out(true, 3 * kS + 2));
+    l.Loaded();
+    CHECK(l.Out(true, 10 * kS));
+    CHECK(l.Out(true, 10 * kS + CoopBoss::OwnLoads::kOutUs));
+    CHECK_FALSE(l.Out(true, 11 * kS + CoopBoss::OwnLoads::kOutUs));
+
+    CHECK_FALSE(l.Keeps(false, true));   // no load of ours
+    const auto load = [&] {
+        l.Loaded();
+        l.Decides();
+        CHECK(l.Out(false, 20 * kS));
+    };
+    load();
+    CHECK(l.Keeps(false, true));
+    CHECK_FALSE(l.Keeps(false, true));   // once
+    load();
+    CHECK_FALSE(l.Keeps(false, false));  // in no room
+    load();
+    CHECK_FALSE(l.Keeps(true, true));    // the host's reset, taken as a guest
+    load();
+    l.Loaded();                          // a second load in the same window: the first one's fight is not kept
+    CHECK_FALSE(l.Keeps(false, true));
+    CHECK(l.Out(false, 21 * kS));
+    load();
+    l.Loaded();
+    CHECK(l.Out(false, 22 * kS));
+    CHECK(l.Keeps(false, true));         // ... its own fight is
+}
+
+TEST_CASE("boss: beaten in our game by its quest: before the death no, from it on yes, anything else unread") {
+    for (const CoopBossBeaten::BeatenSet& set : CoopBossBeaten::Sets()) {
+        if (set.room >= CoopBoss::Rooms().size()) continue;
+        CAPTURE(set.quest_name);
+        std::optional<std::uint32_t> step;
+        const auto read = [&](std::uint32_t hash) { return hash == set.quest ? step : std::nullopt; };
+        CHECK_FALSE(CoopBossBeaten::BeatenInGame(set.room, read).has_value());
+        for (const std::uint32_t below : set.below) {
+            step = below;
+            CHECK(CoopBossBeaten::BeatenInGame(set.room, read) == std::optional<bool>(false));
+        }
+        step = set.step;
+        CHECK(CoopBossBeaten::BeatenInGame(set.room, read) == std::optional<bool>(true));
+        step = 1;   // (no step of the quest)
+        CHECK_FALSE(CoopBossBeaten::BeatenInGame(set.room, read).has_value());
+    }
+    CHECK_FALSE(CoopBossBeaten::BeatenInGame(200, [](std::uint32_t) { return std::optional<std::uint32_t>(1); }).has_value());
+}
+
 TEST_CASE("boss: shut in while the intro runs says intro_start, then intro_end at its end") {
     Sync a;
     a.Tick(DekuAt(Deku().arrive, false, false, 1), 1 * kS);

@@ -526,6 +526,11 @@ void Sync::Commit(Actions& out, const char* why, bool event) {
     out.log.push_back(std::string("past the door (") + why + "): the others are moved in");
 }
 
+bool Sync::NoFight(const Local& local, std::uint64_t now_us) {
+    boss_lived_ = boss_lived_ || local.boss_alive.value_or(!local.beaten.value_or(true));
+    return local.beaten.value_or(false) && !boss_lived_ && !FightActive(*here_, now_us);
+}
+
 void Sync::Say(Actions& out, const Room& room, proto::BossState state) {
     proto::BossRoom m;
     m.scene = std::string(room.scene);
@@ -679,12 +684,19 @@ Actions Sync::Step(const Local& local, std::uint64_t now_us) {
         committed_ = false;
         own_intro_played_ = false;
         intro_told_ = false;
+        boss_lived_ = false;
+        empty_room_ = false;
         phase_ = Phase::none;
         if (here_ != nullptr) {
             ForgetPulls();
             if (beaten(*here_)) {
                 phase_ = Phase::done;
                 out.log.push_back("in the boss room of " + std::string(here_->scene) + " (boss beaten)");
+            } else if (NoFight(local, now_us)) {
+                phase_ = Phase::done;
+                empty_room_ = true;
+                out.log.push_back("in the boss room of " + std::string(here_->scene) +
+                                  " (boss beaten in this save: no fight)");
             } else {
                 phase_ = Phase::waiting;
                 Say(out, *here_, proto::BossState::in_room);
@@ -702,6 +714,24 @@ Actions Sync::Step(const Local& local, std::uint64_t now_us) {
             }
         }
     } else if (here_ != nullptr) {
+        // fix-gohma-guest-pulled-0152: the quest may be read late, and a boss may stand all the same (a shared quest
+        // ahead of the room): both ways, until the room says which.
+        if (const bool none = NoFight(local, now_us); none != empty_room_ && !beaten(*here_)) {
+            if (!none) {
+                empty_room_ = false;
+                phase_ = local.event ? Phase::intro : Phase::waiting;
+                entered_at_ = intro_at_ = now_us;
+                Say(out, *here_, proto::BossState::in_room);
+                sent_at_ = now_us;
+                out.log.push_back("a fight here after all: " + std::string(here_->boss));
+            } else if (phase_ == Phase::waiting || phase_ == Phase::intro || phase_ == Phase::fight) {
+                empty_room_ = true;
+                phase_ = Phase::done;
+                committed_ = false;
+                Say(out, *here_, proto::BossState::left);
+                out.log.push_back("the boss is beaten in this save: no fight");
+            }
+        }
         // Our Link died (a Game Over): its events are not the boss's; a fight
         // that is on goes on for the others.
         if (local.link_dead.value_or(false) && !died_) {
