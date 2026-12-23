@@ -76,6 +76,7 @@
 #include "coop_teleport_game.h"   // design-unstuck-row-0143: UnstuckHeld
 #include "coop_rogue_module.h"   // design-rogue-core P1b: Game modes > Trial of Courage
 #include "coop_rogue_run.h"
+#include "coop_rogue_feats.h"   // design-trial-feats-0153: Feats > Feat rewards
 #include "coop_pvp_game.h"
 #include "coop_party_wait_game.h"
 #include "coop_room_list.h"
@@ -1667,6 +1668,7 @@ void Save() {
     if (kit) {
         ok = CoopTitle::WriteKitOptions(options, &failed) && ok;
     }
+    CoopRogueFeats::SetAllOpen(g_menu.options().trial_feats_all);   // our own Trial feats' rewards: at once
     const bool live = g_coop_on || g_doing == "hosting" || g_doing == "joined";
     if (!live) {
         CoopFiles::SetCoopEnvironment(g_menu.options());   // co-op has not started: they count for this run

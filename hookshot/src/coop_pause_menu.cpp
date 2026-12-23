@@ -890,8 +890,9 @@ void Menu::TrialLines(std::vector<Line>& out) const {
                    "Ends the run: back to your story file as it was saved."});
 }
 
-// design-trial-feats-0153: every feat, its number or Done; read only, the same for everyone (each game its own).
-constexpr std::size_t kFeatRows = 6;   // (under Page: 7 rows)
+// design-trial-feats-0153: every feat, its number or Done, and what it gives; the switch over what they give. The same
+// for everyone, a guest too (each game its own).
+constexpr std::size_t kFeatRows = 5;   // (under Page and Feat rewards: 7 rows)
 
 int Menu::TrialFeatsPages() const {
     return std::max(1, static_cast<int>((session_.trial.feats.size() + kFeatRows - 1) / kFeatRows));
@@ -902,6 +903,9 @@ void Menu::TrialFeatsLines(std::vector<Line>& out) const {
     const int page = std::clamp(trial_feats_page_, 0, TrialFeatsPages() - 1);
     out.push_back({Choice("Page", std::to_string(page + 1) + "/" + std::to_string(TrialFeatsPages())),
                    Act::kTrialFeatsPage, "Left and Right (or A) turn the page of feats."});
+    out.push_back({Choice("Feat rewards", options_.trial_feats_all ? "All open" : "Earned"), Act::kTrialFeatRewards,
+                   "Yours alone. Earned: a feat gives its reward once it is done. All open: you have every reward now, "
+                   "and the feats still count."});
     const std::size_t from = static_cast<std::size_t>(page) * kFeatRows;
     for (std::size_t i = from; i < feats.size() && i < from + kFeatRows; ++i) {
         const auto at = CoopRogueFeats::IndexOf(feats[i].id);
@@ -911,7 +915,8 @@ void Menu::TrialFeatsLines(std::vector<Line>& out) const {
                                                      : std::to_string(feats[i].have) + " / " + std::to_string(feat.need)));
         r.own_value = !feats[i].done;   // (a number, never looked up)
         if (feats[i].done) r.tint = CoopMenuTint::kGold;
-        Line line{r, Act::kNone, feat.help};
+        const std::string gives(CoopRogueFeats::GivesText(feat));
+        Line line{r, Act::kNone, std::string(feat.help) + " Gives: " + (gives.empty() ? "a mark on this list." : gives)};
         line.read = true;
         out.push_back(line);
     }
@@ -3289,6 +3294,7 @@ void Menu::Decide(Act act) {
     case Act::kTrialFeatsPage: Change(act, 1); break;
     case Act::kTrialArena: Change(act, 1); break;   // (design-rogue-field-arena F1: A turns it as Right does)
     case Act::kTrialInfo: break;   // (read only)
+    case Act::kTrialFeatRewards: Change(act, 0); break;
     case Act::kTrialAgain:   // (design-rogue-core P1c: at the result, host/solo)
         if (session_.trial.state == 5 && !Guest()) request_ = Request{Request::Kind::kTrialAgain, {}};
         break;
@@ -3725,6 +3731,13 @@ void Menu::Change(Act act, int step) {
                          HvSetupPages();
         Clamp();
         break;
+    case Act::kTrialFeatRewards: {
+        const bool want = step > 0 ? true : step < 0 ? false : !options_.trial_feats_all;
+        if (want == options_.trial_feats_all) break;
+        options_.trial_feats_all = want;
+        request_ = Request{Request::Kind::kSave, {}};
+        break;
+    }
     case Act::kTrialFeatsPage:   // (round at both ends)
         trial_feats_page_ = (std::clamp(trial_feats_page_, 0, TrialFeatsPages() - 1) +
                              (step < 0 ? TrialFeatsPages() - 1 : 1)) % TrialFeatsPages();
