@@ -1390,6 +1390,62 @@ function Test-KitOotrrRuns([string]$Exe, [int]$WaitMs = 1500) {
     return ''
 }
 
+# The folder of extra enemy files beside an OOTRR program (extra-behaviors: enemies/extra in the repository), '' when there
+# is none or it holds no enemy file (a .json that is not one of the builder's two own names). There: every seed build with
+# that program gets --extra-behaviors <it> (coop_rando.cpp ExtraBehaviors, lib.sh kit_extra_behaviors: one rule).
+function Get-KitExtraBehaviors([string]$Ootrr) {
+    $dir = Join-Path (Split-Path -Parent $Ootrr) 'extra-behaviors'
+    foreach ($f in @(Get-ChildItem -LiteralPath $dir -File -Filter '*.json' -ErrorAction SilentlyContinue)) {
+        if (@('fight_cards.json', 'multiplayer.schema.json') -notcontains $f.Name) { return $dir }
+    }
+    return ''
+}
+
+# A folder's files, one "<path, '/'> <sha256>" line each in ordinal order ('' for no folder or an empty one).
+function Get-KitFolderText([string]$Dir) {
+    if (-not (Test-Path -LiteralPath $Dir -PathType Container)) { return '' }
+    $root = ([System.IO.Path]::GetFullPath($Dir)).TrimEnd('\') + '\'
+    $rows = [string[]]@(Get-ChildItem -LiteralPath $root -Recurse -File | ForEach-Object {
+        "$($_.FullName.Substring($root.Length) -replace '\\', '/') $((Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant())"
+    })
+    [Array]::Sort($rows, [StringComparer]::Ordinal)
+    return ($rows -join "$([char]10)")
+}
+
+# The kit's extra enemy files (hookshot\enemies-extra) into <OotrrDir>\extra-behaviors, or that folder away: they go in
+# only when the pin says extra_behaviors=1 (its release knows the option) and hold an enemy file. '' or why it failed
+# (the folder is then as it was).
+function Set-KitExtraBehaviors([string]$From, [string]$OotrrDir, [bool]$On) {
+    $to = Join-Path $OotrrDir 'extra-behaviors'
+    $new = Join-Path $OotrrDir 'extra-behaviors.new'
+    $old = Join-Path $OotrrDir 'extra-behaviors.old'
+    try {
+        # (a swap stopped between its two moves: the old folder goes back first)
+        if (-not (Test-Path -LiteralPath $to) -and (Test-Path -LiteralPath $old)) { [System.IO.Directory]::Move($old, $to) }
+        foreach ($d in $new, $old) { if (Test-Path -LiteralPath $d) { Remove-Item -LiteralPath $d -Recurse -Force -ErrorAction Stop } }
+        $want = ''
+        if ($On -and (Test-Path -LiteralPath $From -PathType Container)) {
+            Copy-Item -LiteralPath $From -Destination $new -Recurse -Force -ErrorAction Stop
+            # (the same rule as the builds', asked of the copy)
+            $hasEnemy = @(Get-ChildItem -LiteralPath $new -File -Filter '*.json' | Where-Object { @('fight_cards.json', 'multiplayer.schema.json') -notcontains $_.Name }).Count -gt 0
+            if ($hasEnemy) { $want = Get-KitFolderText $new }
+        }
+        if ($want -cne (Get-KitFolderText $to) -or (-not $want -and (Test-Path -LiteralPath $to))) {
+            if (Test-Path -LiteralPath $to) { [System.IO.Directory]::Move($to, $old) }
+            if ($want) {
+                try { [System.IO.Directory]::Move($new, $to) }
+                catch { if (Test-Path -LiteralPath $old) { [System.IO.Directory]::Move($old, $to) }; throw }
+            }
+        }
+        foreach ($d in $new, $old) { if (Test-Path -LiteralPath $d) { Remove-Item -LiteralPath $d -Recurse -Force -ErrorAction SilentlyContinue } }
+    } catch {
+        $msg = if ($_.Exception.InnerException) { $_.Exception.InnerException.Message } else { $_.Exception.Message }
+        if (Test-Path -LiteralPath $new) { Remove-Item -LiteralPath $new -Recurse -Force -ErrorAction SilentlyContinue }
+        return "$msg".Trim()
+    }
+    return ''
+}
+
 # The randomizer the kit pins (hookshot\OOTRR.txt) into <ExeDir>\tools\ootrr, all or nothing: the zip is downloaded
 # (or taken from $Downloads when its SHA-256 is the pinned one), unpacked into tools\ootrr.new, tried
 # (Test-KitOotrrRuns), and only then swapped for the old folder. A failure at any step leaves the OOTRR that was
@@ -1398,10 +1454,11 @@ function Test-KitOotrrRuns([string]$Exe, [int]$WaitMs = 1500) {
 # back first. Never touches saves, seeds or other mods. Returns @{ Ok; Why; Release; Had; Lines }:
 #   Ok  $true when the pinned OOTRR is in place (already, or now); Why '' or why not ('offline': no internet, no try)
 #   Had the release that was there before ('' for none); Lines what to show.
+#   ExtraHad, Extra: the extra enemy files that release had and has now (Get-KitFolderText of tools\ootrr\extra-behaviors).
 # $ExeDir is the folder that gets tools\ootrr: the game folder on 0.13, the Squadala home on Longshot 4
 # (design-v4-kit-mods P3; the module looks there: coop_rando.cpp FindOotrr, OotrrMissingText).
 function Install-KitOotrr([string]$Kit, [string]$ExeDir, [string]$Downloads = '') {
-    $r = @{ Ok = $false; Why = ''; Release = ''; Had = ''; Lines = @() }
+    $r = @{ Ok = $false; Why = ''; Release = ''; Had = ''; ExtraHad = ''; Extra = ''; Lines = @() }
     $pin = Join-Path $Kit 'hookshot\OOTRR.txt'
     if (-not (Test-Path -LiteralPath $pin)) { $r.Ok = $true; return $r }   # (a kit without OOTRR brings none)
     $op = @{}
@@ -1427,9 +1484,19 @@ function Install-KitOotrr([string]$Kit, [string]$ExeDir, [string]$Downloads = ''
     }
     $have = if (Test-Path -LiteralPath $stamp) { "$(Get-Content -LiteralPath $stamp -TotalCount 1)".Trim() } else { '' }
     $r.Had = if ($have) { ($have -split ' ')[0] } else { '' }
+    $extraDir = Join-Path $dir 'extra-behaviors'
+    $r.ExtraHad = Get-KitFolderText $extraDir
+    $r.Extra = $r.ExtraHad
+    # (once the pinned OOTRR is in place)
+    $putExtra = {
+        $bad = Set-KitExtraBehaviors (Join-Path $Kit 'hookshot\enemies-extra') $dir ("$($op.extra_behaviors)" -eq '1')
+        if ($bad) { $r.Lines += "The extra enemy files could not be put in place ($bad): close the game and start again." }
+        $r.Extra = Get-KitFolderText $extraDir
+    }
     if ($have -eq $want -and (Test-Path -LiteralPath (Join-Path $dir 'ootrr.exe'))) {
         $r.Ok = $true
         $r.Lines += "randomizer: OOTRR $($op.release) -> $dir (there already)"
+        . $putExtra
         Write-KitOotrrStatus $ExeDir "ok $($op.release)"
         return $r
     }
@@ -1488,6 +1555,7 @@ function Install-KitOotrr([string]$Kit, [string]$ExeDir, [string]$Downloads = ''
     } else {
         $r.Ok = $true
         $r.Lines += "randomizer: OOTRR $($op.release) -> $dir"
+        . $putExtra
         Write-KitOotrrStatus $ExeDir "ok $($op.release)"
     }
     return $r
@@ -2987,15 +3055,22 @@ function Get-KitOtherSizeTables([string]$ModsDir) {
 # Longshot 4 (design-v4-kit-mods P3, round 2 R2): the seeds are in the profile's mods ($ModsDir) and each one is an entry
 # of Longshot's list, so $RemoveSeed (a scriptblock taking the seed folder's name, '' when gone, else why not) removes
 # it with Longshot's own `mod remove` (entry and folder together); deleting the folder by hand would leave a stale entry.
-function Remove-KitRandoSeeds([string]$ExeDir, [string]$Release, [string]$Was = '', [string]$ModsDir = '', [scriptblock]$RemoveSeed = $null) {
+# $Enemies: the same OOTRR, but its extra enemy files are others than before (Install-KitOotrr ExtraHad / Extra): the seeds
+# are made again the same way, as the same worlds; a seed kept before (coop-seed-kept.txt) stays as it is.
+function Remove-KitRandoSeeds([string]$ExeDir, [string]$Release, [string]$Was = '', [string]$ModsDir = '', [scriptblock]$RemoveSeed = $null, [switch]$Enemies) {
     $lines = @()
     $mods = if ($ModsDir) { $ModsDir } else { Join-Path $ExeDir 'mods' }
     $control = Join-Path $mods 'oot-remake-randomizer'
     foreach ($d in @(Get-ChildItem -LiteralPath $mods -Directory -Filter 'randomizer-*' -ErrorAction SilentlyContinue)) {
         if (-not (Test-Path -LiteralPath (Join-Path $d.FullName 'coop-seed.txt'))) { continue }
         if (-not (Test-Path -LiteralPath (Join-Path $d.FullName 'coop-rando.txt'))) { continue }   # (put in by hand)
+        if ($Enemies -and (Test-Path -LiteralPath (Join-Path $d.FullName $script:KitSeedKeptFile))) { continue }
         if (-not (Test-Path -LiteralPath (Join-Path $control "$($d.Name).ootrr"))) {
             Set-KitSeedKeptMark $d.FullName
+            if ($Enemies) {
+                $lines += "randomizer: seed $($d.Name) kept (made with other extra enemy files, and this PC has no seed file to make it again): it may not match the other players' any more; type its seed $(Get-KitSeedWord $d.FullName) in Mods > Randomizer."
+                continue
+            }
             $lines += "randomizer: seed $($d.Name) kept (made with OOTRR $(if ($Was) { $Was } else { 'of before' }), and this PC has no seed file to make it again with $Release): it may not match the other players' any more; ask the host for the seed made with the new OOTRR, or type its seed $(Get-KitSeedWord $d.FullName) in Mods > Randomizer."
             continue
         }
@@ -3004,7 +3079,9 @@ function Remove-KitRandoSeeds([string]$ExeDir, [string]$Release, [string]$Was = 
         else { Remove-Item -LiteralPath $d.FullName -Recurse -Force -ErrorAction SilentlyContinue }
         Remove-Item -LiteralPath (Join-Path $control "$($d.Name).ootrr") -Force -ErrorAction SilentlyContinue
         Remove-Item -LiteralPath (Join-Path $control "$($d.Name).spoiler.txt") -Force -ErrorAction SilentlyContinue
-        if ($notGone -or (Test-Path -LiteralPath $d.FullName)) { $lines += "randomizer: seed $($d.Name) could not be removed for OOTRR $Release$(if ($notGone) { " ($notGone)" })" }
+        $for = if ($Enemies) { 'the new extra enemy files' } else { "OOTRR $Release" }
+        if ($notGone -or (Test-Path -LiteralPath $d.FullName)) { $lines += "randomizer: seed $($d.Name) could not be removed for $for$(if ($notGone) { " ($notGone)" })" }
+        elseif ($Enemies) { $lines += "randomizer: seed $($d.Name) removed for $for`: the game makes it again at its next start (the same world)" }
         else { $lines += "randomizer: seed $($d.Name) removed for OOTRR $Release`: the game makes it again at its next start (another world: start a new save)" }
     }
     return $lines
@@ -3181,7 +3258,9 @@ function Update-KitRandoSeeds([string]$ExeDir, [string]$Ootrr = '', [string]$Mod
                     Copy-Item -LiteralPath $t.FullName -Destination (Join-Path $to $t.Name)
                     $n++
                 }
-                & $ootrr build $seedFile $romfs $stage $name --host hookshot *> (Join-Path $control 'last-build.txt')
+                $extra = Get-KitExtraBehaviors $ootrr
+                $extraArgs = @(if ($extra) { '--extra-behaviors', $extra })
+                & $ootrr build $seedFile $romfs $stage $name --host hookshot @extraArgs *> (Join-Path $control 'last-build.txt')
                 $code = $LASTEXITCODE
                 $built = Join-Path $stage $name
                 if ($code -eq 0 -and (Test-Path -LiteralPath (Join-Path $built 'coop-seed.txt'))) {

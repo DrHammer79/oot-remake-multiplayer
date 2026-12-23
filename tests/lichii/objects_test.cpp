@@ -293,6 +293,21 @@ TEST_CASE("objects: the owner sends samples at most 20 a second, once a second w
     CHECK(All<proto::ObjectSample>(Tick(sync, 1500 * kMs, {Enemy(0x100, 0x11, 2, 2.0f)})).size() == 1);
 }
 
+TEST_CASE("objects: the fights the player count asks about are our own living enemies hit lately") {
+    Sync sync;
+    Tick(sync, 0, {Enemy(0x100, 0x11, 6, 3.0f), Enemy(0x200, 0x22, 6, 9.0f)});
+    Own(sync, *sync.IdOf(0x100), 1, 1);
+    Own(sync, *sync.IdOf(0x200), 2, 1);
+    Tick(sync, 10 * kMs, {Enemy(0x100, 0x11, 6, 3.0f), Enemy(0x200, 0x22, 6, 9.0f)});
+    CHECK(sync.OurFights(10 * kMs).empty());
+    // Both hit: only ours is our fight.
+    Tick(sync, 20 * kMs, {Enemy(0x100, 0x11, 5, 3.0f), Enemy(0x200, 0x22, 5, 9.0f)});
+    const auto fights = sync.OurFights(20 * kMs);
+    REQUIRE(fights.size() == 1);
+    CHECK(fights[0][0] == doctest::Approx(3.0f));
+    CHECK(sync.OurFights(20 * kMs + Sync::kFightUs).empty());
+}
+
 TEST_CASE("objects: a hit on a copy goes to the owner as DAMAGE, summed over 100 ms") {
     Sync sync;
     Tick(sync, 0, {Enemy(0x100, 0x11, 6)});

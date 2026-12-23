@@ -14,6 +14,10 @@
 # conflict table (section 2.4: OOTRR x co-op x the game). A new OOTRR button on a stick press (co-op's forms button) or
 # on a D-pad button while in a form needs a design first. A new file OOTRR's quick gear writes goes into
 # tools/puppet_pack/tests/test_ootrr_files.py, so the co-op packs never ship it either.
+# Pin-move checklist, enemy files (design-enhanced-enemies-squadala-side-0153): a line extra_behaviors=1 below gives the
+# kit's extra enemy files (enemies/extra in the repository, hookshot\enemies-extra in the kit) to every seed build
+# (ootrr build --extra-behaviors). Add it only with a release that knows the option (0.9.1 does not: its build would stop),
+# and take a release whose presets turn Enhanced enemies on only after the two-screen feint test passed.
 release=v0.9.1
 url=https://github.com/ootrando/ootrr/releases/download/v0.9.1
 windows=OOTRR-0.9.1-windows-x64-portable.zip
