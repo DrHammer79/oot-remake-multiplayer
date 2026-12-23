@@ -3002,6 +3002,7 @@ void NativeStep(void* ctx) {
             }
         }
         c.while_down = use == CoopDbno::BannerUse::while_down;
+        c.quiet = l.notice && CoopHvSideGame::BannerOff(l.text);
         in.push_back(std::move(c));
     }
     // (P3: CoopChatLog::RouteOf; log_mode false = 0.14.2's routing exactly)
