@@ -108,6 +108,7 @@ std::optional<std::uint32_t> Book::OutFor(std::uint64_t key, std::uint64_t now_u
     if (it->second.sent != it->second.seq) {
         it->second.sent = it->second.seq;
         if (fresh != nullptr) *fresh = true;
+        Say("boss ask: our boss's mark " + std::to_string(it->second.seq) + " goes out on its samples");
     }
     return it->second.seq;
 }
@@ -123,6 +124,7 @@ void Book::MarkIn(std::uint64_t key, std::uint32_t seq, std::uint64_t now_us, st
     }
     if (seq == 0 || seq == c.seq) return;
     c.seq = seq;
+    Say("boss ask: mark " + std::to_string(seq) + " came from player " + std::to_string(owner) + ", the boss's owner");
     c.asked_at = std::max<std::uint64_t>(now_us, 1);
     c.marked_at = c.asked_at;
     c.forced = false;

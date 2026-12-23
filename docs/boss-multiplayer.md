@@ -153,6 +153,15 @@ except the split shots below.
   `Book::Reloaded`) makes every boss a new one, so after a wipe an ask is for her new start. Every ask that is kept, dropped or held has a log line
   with its reason. No other boss has this: theirs is one intro that their room asks (`intro_asks`), and a stage change
   has a row of its own. No message changed. Tests: "gohma-start-2" in the same two files. Not yet seen in a game.
+- **The owner's mark never left its game (gohma-start-2, 2026-12-23):** in two lane runs only her owner saw the drop:
+  the other game's ask was held until she walked. The event wrap and the glue stamp the ask book with our game's steady
+  clock (`CoopEvery::NowUs`), but the object walk read it (`Book::OutFor`, `Book::MarkIn`) with the server's, which is 0
+  when the server starts: every mark looked as if it came from later, and was not sent. So no boss's mark (Gohma's start,
+  every boss's death, the sisters' merge, Ganon's bind) ever reached a copy; those waited out the hold or came with the
+  scene glue's own ask. The aim board had the same mix: a last hitter never counted for the pick, and a hit on a copy's
+  Link stayed on the samples past its 1.5 s. The walk now gives both our game's clock. Log: `boss ask: our boss's mark N
+  goes out on its samples`, `boss ask: mark N came from player P, the boss's owner`. Test: "gohma-start-2" in
+  `objects_test.cpp` (two clocks). Not yet seen in a game.
 - **Her shut-in intro is skipped for nobody (gohma-start-2, 2026-12-23):** for the other bosses the end of one player's
   intro force skips everybody else's. In a lane run that skip hit the game that owned her: still inside the shut-in
   event she went from the wait on the ceiling to her walk, and her start was asked in no game. That the skip is the
