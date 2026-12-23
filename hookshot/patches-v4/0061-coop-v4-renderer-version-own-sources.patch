@@ -118,7 +118,7 @@ index 83bddad65..9bb25d20a 100644
      for n in &p.notes {
          r.log(n.as_str());
 diff --git a/builder/crates/build-compile/src/plan.rs b/builder/crates/build-compile/src/plan.rs
-index c7740cad1..6788140f6 100644
+index c7740cad1..59eaea5dc 100644
 --- a/builder/crates/build-compile/src/plan.rs
 +++ b/builder/crates/build-compile/src/plan.rs
 @@ -205,10 +205,12 @@ pub struct Inputs<'a> {
@@ -152,6 +152,14 @@ index c7740cad1..6788140f6 100644
              api_version: "-DA".into(),
              shader_stamp: None,
              vk_pgo: Pgo::Off,
+@@ -1308,6 +1311,7 @@ mod tests {
+             layout: &l,
+             version: "-DV".into(),
+             api_version: "-DA".into(),
++            renderer_version: "-DR".into(),
+             shader_stamp: None,
+             vk_pgo: Pgo::Off,
+         };
 diff --git a/builder/crates/build-compile/tests/version.rs b/builder/crates/build-compile/tests/version.rs
 index ab0cc7eb5..8a54378cd 100644
 --- a/builder/crates/build-compile/tests/version.rs

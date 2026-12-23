@@ -110,7 +110,7 @@ index 360a5e82e..d576e7aab 100644
  }
  
 diff --git a/builder/crates/build-compile/src/plan.rs b/builder/crates/build-compile/src/plan.rs
-index 6788140f6..2ac442d57 100644
+index 59eaea5dc..d7e2dca9f 100644
 --- a/builder/crates/build-compile/src/plan.rs
 +++ b/builder/crates/build-compile/src/plan.rs
 @@ -1222,7 +1222,6 @@ mod tests {
@@ -121,6 +121,14 @@ index 6788140f6..2ac442d57 100644
          };
          let l = Layout::of(&o);
          plan(&Inputs {
+@@ -1302,7 +1301,6 @@ mod tests {
+             cpu: s(&["-march=x86-64-v3"]),
+             third_party_cpu: s(&["-march=x86-64-v3"]),
+             native_cpu: None,
+-            nm: None,
+         };
+         let l = Layout::of(&o);
+         let inputs = Inputs {
 diff --git a/builder/crates/build-compile/src/rust.rs b/builder/crates/build-compile/src/rust.rs
 index 2a524c7bb..8187fe363 100644
 --- a/builder/crates/build-compile/src/rust.rs
