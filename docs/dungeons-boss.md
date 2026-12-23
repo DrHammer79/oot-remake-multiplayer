@@ -1364,6 +1364,31 @@ a brain re-choice, mid-attack still the start-over). **Not proven in game.** Che
 `made ours mid-move: its move (slot 0 verb 1|104) starts over`, the row 325 line instead; KD's y stays 73.2-73.5
 (no `diag 325` / roll centre at y 75.03) and every roll ends; screenshots on both games.
 
+## Morpha stops for good after a hand-over between attacks: her ride records (NEXT2-158 step 3)
+
+**Cause** (read from the game's code, build e0f3ccfaf50065ae; addresses in `lichii/hook/coop_morpha_ride.h`). Her actor
+holds a native block, `DungeonBossMorphaCustom`: 16 records, one per tentacle, each with a state and a "ridden" flag. It
+is no blackboard key, so the carried move state (row 149) does not cover it. Her attack (verb 112) flags the tentacle she
+goes into. Her brain picks the ride (verb 24) while any record is flagged and any has state 2 (ready), but the ride starts
+only when one record is both, and is given up only when none is flagged. Only the ride's own end clears the flags. A copy
+runs her attack's body, so it flags a tentacle; the ride and its end ran in the old owner's game. Taken over then, she
+asks verb 24 for good. Choosing again (row 325) asks the same records and gets the same answer.
+
+**Fix.** At every way she becomes ours (between moves, mid-move, by a hit, after a short event of ours, at the session's
+end) her records are cleared before her AI chooses, as the game leaves a sleeping tentacle's; the game fills them again
+from the tentacles' own messages. They are kept only when her old owner was in the ride and it can go on here. Log:
+`made ours, her old owner in verb V, ride records here ...: cleared, no ride of ours`.
+**Last net.** Our Morpha in verb 24 with a tentacle flagged and none that is flagged and ready, for 15 s without a break
+(`kRideWaitSteps`): cleared, and her AI chooses again (`waited 15 s for a ride that cannot start`). It asks for that
+exact state, so an intro, a stun, a down or another move never counts, nor does any event or her death; with co-op idle
+nothing is watched.
+
+**Other bosses.** Two more have a native block. Volvagia's names her holes; its readers found so far ask for hole places,
+none waits. Phantom Ganon's holds one byte of bits for his painting ride (main+0x27820c4 sets bit 0 from a painting's
+message, main+0x2784f24 waits for it); a take-over in his ride already starts the ride again (row 287), and a bit left
+over from the old owner's ride was not looked for. What else a boss waits for between moves is in blackboard keys
+(carried) or has its own rule (rows 325, 361, the Twinrova sisters' lock flag). **Not proven in a game.** Tests: `boss_native_test` ("Morpha hand-over", "our Morpha waiting").
+
 ## Blackboard move state: a boss made ours goes on from its old owner's state (tracker row 149, 0.12.0)
 
 **Seen.** Geno, 0.11.12 (2026-11-24): "Dodongo dragon boss bugged out on us and kept rolling in the lava". Row 325's

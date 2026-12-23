@@ -587,6 +587,8 @@ inferred (fix-morpha-stuck-0153; the fix is not yet seen in a game). Still open:
 nothing, so one whose own search took another player's copy still asks for its end when that copy goes away (the player
 leaves, or the copy is made again), and she could stick again if the attack does wait on it. The steered mid-bosses'
 AI (Big Octo, the Poes, Flare Dancer, Lizalfos, Nabooru's Iron Knuckle) was not read for the same check.
+Her stop after a hand-over between two attacks (verb 24 for good) is her ride records: docs/dungeons-boss.md, "Morpha
+stops for good after a hand-over between attacks".
 Her other stop, action verb 116 (the rush at a swimmer): LandBattle's `SelectorMorphaBattleFeeling` takes `TargetSwim`
 (verb 40 for 200 frames, then 116) while slot 0's target swims (`QueryTargetIsSwim`: attribute 14 of any of the
 target's five current action verbs) or its last place is 0.5 m or more below her home. A player's copy that left the

@@ -13,6 +13,7 @@
 #include <string>
 #include <thread>
 
+#include "../../lichii/hook/coop_morpha_ride.h"
 #include "coop_boss_native.h"
 
 using namespace CoopBossNative;
@@ -9960,4 +9961,181 @@ TEST_CASE("native boss: fix-enemy-verb233-cause p2: flips at the far edge restar
     CHECK(calls == 0);
     CHECK(t.Totals().wake_resyncs == 10);
     CHECK(t.Totals().wake_lod_asks == 0);
+}
+
+// NEXT2-158 step 3: Morpha taken over between two attacks never attacked again (coop_morpha_ride.h).
+namespace {
+
+constexpr std::uint64_t kRideBlock = 0x5000000;
+
+std::uint64_t RideRecord(std::size_t i) {
+    return kRideBlock + CoopMorphaRide::addr::kRecords + CoopMorphaRide::addr::kRecordSize * i;
+}
+
+// Her actor's blackboard with two native blocks, hers the second.
+void WriteMorphaBoard(FakeGuest& g) {
+    const auto put = [&g](std::uint64_t at, auto v) { g.Write(at, &v, sizeof v); };
+    const auto text = [&g](std::uint64_t at, std::string_view t) { g.Write(at, t.data(), t.size()); };
+    put(kActor + CoopMorphaRide::addr::kActorComponents, std::uint64_t{0x5100000});
+    put(0x5100000, std::uint64_t{0x5200000});
+    put(0x5200000 + CoopMorphaRide::addr::kHolderBlackboard, std::uint64_t{0x5300000});
+    put(0x5300000 + CoopMorphaRide::addr::kBlockNameCount, std::int32_t{2});
+    put(0x5300000 + CoopMorphaRide::addr::kBlockNames, std::uint64_t{0x5400000});
+    put(0x5300000 + CoopMorphaRide::addr::kBlockCount, std::int32_t{2});
+    put(0x5300000 + CoopMorphaRide::addr::kBlocks, std::uint64_t{0x5500000});
+    put(0x5400000, std::uint64_t{0x5600000});
+    put(0x5400008, std::uint64_t{0x5600100});
+    text(0x5600000, "SomeOtherBlock");
+    text(0x5600100, CoopMorphaRide::kBlockName);
+    put(0x5500000, std::uint64_t{0x5700000});
+    put(0x5500008, kRideBlock);
+}
+
+void SetRide(FakeGuest& g, std::size_t i, std::int32_t state, bool ridden) {
+    const std::uint8_t flag = ridden ? 1 : 0;
+    g.Write(RideRecord(i) + CoopMorphaRide::addr::kLastState, &state, 4);
+    g.Write(RideRecord(i) + CoopMorphaRide::addr::kState, &state, 4);
+    g.Write(RideRecord(i) + CoopMorphaRide::addr::kRidden, &flag, 1);
+}
+
+Boss Morpha(Role role) {
+    Boss b = Phantom(role);
+    b.name = "Enemy_DungeonBoss_Morpha";
+    b.animation = "Swim";
+    b.attacking = false;
+    return b;
+}
+
+void SetVerb(FakeGuest& g, std::int32_t verb) { g.Write(addr::ActionVerbAt(kBsa, 0), &verb, 4); }
+
+// A copy of her whose owner's last move was `verb`; its own AI last asked `own`.
+void MorphaCopyIn(Table& t, FakeGuest& g, std::int32_t verb, std::int32_t own) {
+    const std::int32_t brain = 6;
+    g.Write(kBsa + addr::kBsaBrainVerb, &brain, 4);
+    WriteMorphaBoard(g);
+    auto move = ActionFromRequest(GameRequest(verb, 0));
+    REQUIRE(move);
+    move->flags = 0;
+    t.SetOn(true, true);
+    t.SetTurns(true);
+    t.Publish({Morpha(Role::copy)});
+    CHECK_FALSE(t.OnActionVerb(kBsa, GameRequest(own, kNode), true, false));
+    t.Receive(kActor, BossBsa{3, 6, move, {}});
+    REQUIRE(t.Step(g, false, 0, kMain));
+    REQUIRE(t.Step(g, true, kBlock, kMain));
+    CHECK_FALSE(t.Step(g, true, 0, kMain));
+}
+
+std::string RideText(FakeGuest& g) { return CoopMorphaRide::Text(*CoopMorphaRide::Read(g, kRideBlock)); }
+
+} // namespace
+
+TEST_CASE("Morpha hand-over: made ours between attacks, her stale ride is cleared before her AI chooses") {
+    // The run's moves after her last attack, and the ride itself. {owner's move, own ask}: another ask is the
+    // re-choice (row 325), the same ask is 'its own AI goes on'.
+    for (const std::int32_t verb : {4, 96, 188, 24}) {
+        for (const std::int32_t own : {verb, 1}) {
+            CAPTURE(verb);
+            CAPTURE(own);
+            FakeGuest g;
+            Table t;
+            MorphaCopyIn(t, g, verb, own);
+            SetRide(g, 3, 1, true);   // flagged by her copied attack, its tentacle gone since
+            SetRide(g, 5, 2, false);  // another one's last message
+            t.Publish({Morpha(Role::owner)});
+            CHECK(RideText(g) == "3:1r 5:2");
+            const auto c = t.Step(g, false, 0, kMain);
+            CHECK(RideText(g) == "none");  // before the brain's call runs
+            CHECK(c.has_value() == (own != verb));
+            if (c) {
+                CHECK(c->function == kMain + addr::kSetBrainVerb);
+            }
+            CHECK(t.Totals().rides_cleared == 1);
+            // Once: what her own attack flags from now on is hers.
+            SetRide(g, 2, 1, true);
+            t.Step(g, true, 0, kMain);
+            CHECK(RideText(g) == "2:1r");
+        }
+    }
+}
+
+TEST_CASE("Morpha hand-over: a ride that can go on is kept, a flag left behind another move is not") {
+    for (const std::int32_t verb : {24, 4}) {
+        CAPTURE(verb);
+        FakeGuest g;
+        Table t;
+        MorphaCopyIn(t, g, verb, 1);
+        SetRide(g, 3, 2, true);
+        t.Publish({Morpha(Role::owner)});
+        t.Step(g, false, 0, kMain);
+        CHECK(RideText(g) == (verb == 24 ? "3:2r" : "none"));
+        CHECK(t.Totals().rides_kept == (verb == 24 ? 1u : 0u));
+    }
+}
+
+TEST_CASE("Morpha hand-over: the session's end clears the stale ride too, also when her own AI goes on") {
+    for (const std::int32_t own : {4, 1}) {
+        CAPTURE(own);
+        FakeGuest g;
+        Table t;
+        MorphaCopyIn(t, g, 4, own);
+        SetRide(g, 3, 2, true);
+        t.EndSession();
+        t.Publish({});
+        const auto c = t.Step(g, false, 0, kMain);
+        CHECK(RideText(g) == "none");
+        CHECK(c.has_value() == (own == 1));
+    }
+}
+
+TEST_CASE("Morpha hand-over: a copy's records and another boss's memory are left alone") {
+    FakeGuest g;
+    Table t;
+    MorphaCopyIn(t, g, 4, 1);
+    SetRide(g, 3, 2, true);
+    t.Step(g, false, 0, kMain);
+    CHECK(RideText(g) == "3:2r");  // still a copy
+    Table other;
+    other.SetOn(true, true);
+    other.SetTurns(true);
+    other.Publish({Phantom(Role::copy)});
+    other.Publish({Phantom(Role::owner)});
+    other.Step(g, false, 0, kMain);
+    CHECK(RideText(g) == "3:2r");
+}
+
+TEST_CASE("our Morpha waiting for a ride that cannot start: her AI chooses again after kRideWaitSteps, no other wait") {
+    enum class Case { stuck, ready, no_flag, other_move, event };
+    for (const Case k : {Case::stuck, Case::ready, Case::no_flag, Case::other_move, Case::event}) {
+        CAPTURE(static_cast<int>(k));
+        FakeGuest g;
+        const std::int32_t brain = 6;
+        g.Write(kBsa + addr::kBsaBrainVerb, &brain, 4);
+        WriteMorphaBoard(g);
+        Table t;
+        t.SetOn(true, true);
+        t.SetTurns(true);
+        t.Publish({Morpha(Role::owner)});
+        if (k == Case::event) {
+            t.SetEvent(true);
+        }
+        SetVerb(g, k == Case::other_move ? 4 : 24);
+        SetRide(g, 3, k == Case::ready ? 2 : 1, k != Case::no_flag);
+        SetRide(g, 5, 2, false);
+        int calls = 0;
+        std::uint64_t at = 0;
+        for (std::uint64_t i = 1; i <= Table::kRideWaitSteps + 10; ++i) {
+            if (const auto c = t.Step(g, false, 0, kMain); c && c->function == kMain + addr::kSetBrainVerb) {
+                ++calls;
+                at = i;
+                t.Step(g, true, 0, kMain);
+            }
+        }
+        CHECK(calls == (k == Case::stuck ? 1 : 0));
+        CHECK(t.Totals().rides_stuck == (k == Case::stuck ? 1u : 0u));
+        if (k == Case::stuck) {
+            CHECK(at >= Table::kRideWaitSteps);
+            CHECK(RideText(g) == "none");
+        }
+    }
 }
