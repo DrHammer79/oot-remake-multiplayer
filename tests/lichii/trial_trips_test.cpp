@@ -66,7 +66,9 @@
 #include "coop_race_mode.h"
 #include "coop_rogue_arena.h"
 #include "coop_rogue_director.h"
+#include "coop_rogue_effects_game.h"
 #include "coop_rogue_elite.h"
+#include "coop_rogue_feats_game.h"
 #include "coop_rogue_kit.h"
 #include "coop_rogue_module.h"
 #include "coop_rogue_records.h"
@@ -95,6 +97,27 @@ struct coop_trial_clock {
 #include "../../lichii/hook/coop_save.cpp"
 #include "../../hookshot/src/coop_rogue_module.cpp"
 #undef steady_clock
+
+// The run's features here: one that says what it is told (the game's own list, coop_rogue_feature_list.cpp, needs the
+// features' game code). Its value is empty, so no other test sends one.
+namespace {
+std::vector<std::uint8_t> g_feature_body;
+std::vector<std::string> g_feature_calls;
+}  // namespace
+namespace CoopRogueFeatures {
+std::span<const Feature> List() {
+    static const std::array<Feature, 1> list{Feature{
+        .name = "test", .key = CoopRogueWire::kChestKey, .prop = true, .least = 1,
+        .pack = [](const Now&) { return g_feature_body; },
+        .on_value = [](const Now&, std::uint8_t player, std::span<const std::uint8_t> body) {
+            g_feature_calls.push_back("value " + std::to_string(player) + " " + std::to_string(body.size()));
+        },
+        .on_wave_start = [](const Now& n) { g_feature_calls.push_back("wave " + std::to_string(n.run.wave)); },
+        .on_run_end = [](const Now&) { g_feature_calls.push_back("end"); },
+        .on_take_over = [](const Now&) { g_feature_calls.push_back("ours"); }}};
+    return list;
+}
+}  // namespace CoopRogueFeatures
 
 namespace {
 
@@ -243,6 +266,7 @@ struct Game {
     bool formed = false, form_ends = true, never_write = false;
     int leave_frames = 0, end_forms = 0, asks_formed = 0;
     int title_asks = 0, loads = 0;
+    bool fell = false;                 // design-trial-feats-0153: our Link was down in this run's waves
     unsigned next_slot = 1;
     std::uint32_t mark = 100;          // the story as it is played now (what its next save holds)
     std::uint32_t loaded_mark = 0;
@@ -477,6 +501,7 @@ struct World {
             g_other_host = false, g_other_host_at = 0, g_run_host = 0;
             g_waiting = false, g_arrived_wave = 0, g_ours_run_id = 0, g_late_run_id = 0, g_late_said = 0, g_late_wave = 0;
         }
+        CoopRogueFeatsGame::Reset();
         CoopRogue::SetRunOn(false, false);
         CoopRogue::SetFlagsLocal(false);
         CoopRogue::SetTripSafe(false);
@@ -608,6 +633,7 @@ void CoopHook::LocalNotice(std::string line) {
     if (g_game != nullptr) g_game->notices.push_back(std::move(line));
 }
 std::optional<std::int32_t> CoopObjects::OurLinkLife() { return 12; }
+bool CoopRogueEffectsGame::LinkFell(std::uint32_t) { return g_game != nullptr && g_game->fell; }
 bool CoopObjects::AskRoguePullBack() { return false; }
 bool CoopPauseTab::GameMenuUp() noexcept { return g_game->menu; }
 void CoopPauseTab::ToTitle() noexcept {
@@ -697,6 +723,55 @@ TEST_CASE("trial trips: solo with co-op off, the rotated autosave is the story t
     CHECK(Tree(g.own) == story);
     for (const auto& [name, bytes] : before) CHECK(story.at(name) == bytes);   // every older save as it was
     CHECK(g.mounts == std::vector<fs::path>{save::trial_dir_of(g.own), g.own});
+}
+
+namespace {
+std::string TextOf(const fs::path& p) {
+    std::ifstream in(p, std::ios::binary);
+    return std::string(std::istreambuf_iterator<char>(in), {});
+}
+CoopRogueModule::MenuTrial::Feat FeatNow(std::uint8_t id) {
+    for (const auto& f : CoopRogueModule::MenuState().feats) {
+        if (f.id == id) return f;
+    }
+    FAIL("no such feat");
+    return {};
+}
+}  // namespace
+
+TEST_CASE("design-trial-feats-0153: solo: a feat is said and written when it is done, kept after a restart") {
+    World w("coop_trial_trips_feats");
+    Here here(w);
+    Game& g = w.game;
+    const fs::path file = g.own.parent_path() / "coop-trial-records.txt";
+    const std::string old = "v2 a line of another version\nfeat1 5 40 -\n";
+    WriteFile(file, Bytes(old.begin(), old.end()));
+    w.Frames(3);
+    CHECK(FeatNow(5).have == 40);   // (before any run, with no session)
+    CHECK_FALSE(FeatNow(1).done);
+    CoopRogueModule::MenuStart();
+    REQUIRE(w.Until([&] { return World::Run() == RS::waves; }));
+    w.Frames(10);
+    CHECK_FALSE(g.Said("Feat done"));
+    g.fell = true;
+    CoopRogueModule::g_run.SetWave(5);
+    REQUIRE(w.Until([&] { return g.Said("Feat done: Reach wave 5."); }, 40));
+    CHECK(TextOf(file).find("v2 a line of another version\n") == 0);
+    CHECK(TextOf(file).find("feat1 1 5 20") != std::string::npos);   // (at once, not at the run's end)
+    CHECK(TextOf(file).find("feat1 7 1 -") != std::string::npos);    // (wave 1 before the fall, never 5)
+    CoopRogueModule::g_run.SetWave(6);
+    w.Frames(20);
+    CHECK(TextOf(file).find("feat1 2 6 -") == std::string::npos);
+    CoopRogueModule::MenuEnd();
+    REQUIRE(w.Until([&] { return w.Home(); }));
+    CHECK(TextOf(file).find("feat1 2 6 -") != std::string::npos);    // (the rest when the run ends, whichever way)
+    CHECK(TextOf(file).find("feat1 5 40 -") != std::string::npos);
+    CHECK(std::count_if(g.notices.begin(), g.notices.end(),
+                        [](const std::string& n) { return n.find("Feat done") != std::string::npos; }) == 1);
+    CoopRogueFeatsGame::Reset();   // the game closed and opened again
+    CHECK(FeatNow(1).done);
+    CHECK(FeatNow(2).have == 6);
+    CHECK_FALSE(fs::exists(file.string() + ".new"));
 }
 
 TEST_CASE("trial trips: the objects' side sees in_arena only once our trip is in, not during the run file's load") {
@@ -2390,4 +2465,63 @@ TEST_CASE("fix-trial-title-answered-stuck-0144: guest in phase 1-2 at the host's
     CHECK(g.presses == presses);
     CHECK(save::is_coop_dir(g.mounted));
     CHECK_FALSE(g.Said("did not reach the title"));
+}
+
+TEST_CASE("design-trial-six-merge-0153: solo, a feature hears the first wave and the run's end, and nothing is sent") {
+    World w("coop_trial_trips_features_solo");
+    Here here(w);
+    w.Frames(3);
+    g_feature_calls.clear();
+    g_feature_body = {1, 2};
+    CoopRogueModule::MenuStart();
+    REQUIRE(w.Until([&] { return World::Run() == RS::waves; }));
+    w.Frames(3);
+    CHECK(g_feature_calls == std::vector<std::string>{"wave 1"});
+    CHECK_FALSE(CoopModData::Get(0, CoopRogueWire::kModId, CoopRogueWire::kChestKey));
+    CoopRogueModule::MenuEnd();
+    REQUIRE(w.Until([&] { return w.Home(); }, 1400));
+    w.Frames(3);
+    CHECK(g_feature_calls.back() == "end");
+    CHECK(std::count(g_feature_calls.begin(), g_feature_calls.end(), "end") == 1);
+    g_feature_body.clear();
+}
+
+TEST_CASE("design-trial-six-merge-0153: the host's feature value is in the session for the run, away while an older game is in it") {
+    World w("coop_trial_trips_features_host");
+    Here here(w);
+    Game& g = w.game;
+    w.StartServer();
+    w.Join();
+    REQUIRE(w.WeHost());
+    w.Frames(5);
+    g_feature_calls.clear();
+    g_feature_body = {1, 2};
+    const auto value = [] { return CoopModData::Get(0, CoopRogueWire::kModId, CoopRogueWire::kChestKey); };
+    CoopRogueModule::MenuStart();
+    REQUIRE(w.Until([&] { return World::Run() == RS::waves; }));
+    w.Frames(5);
+    REQUIRE(value());
+    CHECK(*value() == CoopRogueWire::Pack(CoopRogueModule::g_run.Now(0).run_id, g_feature_body));
+    // 0.15.1's trial_me: 8 bytes, version 1. On its way (and waiting in the arena, where it says so too): no props.
+    Peer& old = w.AddPeer("old");
+    old.SetValue("trial_me", {1, static_cast<std::uint8_t>(CoopRogue::Phase::travelling), 0, 0, 0, 0, 0, 0});
+    w.Frames(60);
+    CHECK_FALSE(value());
+    CHECK(Logged("run: no shrine, chest or pot while an older game is in the run (old)"));
+    old.SetValue("trial_me", {1, static_cast<std::uint8_t>(CoopRogue::Phase::idle), 0, 0, 0, 0, 0, 0});
+    w.Frames(60);
+    CHECK(value());
+    CoopRogueModule::MenuEnd();
+    REQUIRE(w.Until([&] { return w.Home(); }, 1400));
+    w.Frames(5);
+    CHECK_FALSE(value());   // (cleared with trial_run)
+    CHECK(g_feature_calls.back() == "end");
+    // ... and Start is grey while he is here.
+    w.Frames(400);
+    CHECK(CoopRogueModule::MenuState().problem == "old needs the update.");
+    old.SetValue("trial_me", CoopRogue::PackMe({}));
+    w.Frames(400);
+    CHECK(CoopRogueModule::MenuState().problem.empty());
+    CHECK_FALSE(g.title);
+    g_feature_body.clear();
 }
