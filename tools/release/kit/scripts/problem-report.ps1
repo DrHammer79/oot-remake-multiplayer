@@ -89,7 +89,11 @@ $script:ProblemContext = 'coop: link ended: |coop: rejoin try \d+ failed: |coop:
     'coop: server refused: the host did not let you in|coop: host: refused a connection, reason \d+: the game speaks protocol \d+, older than this server''s \d+|coop: look: no puppet pack at [^\n]*(?:a whole new pack waits in _coop-puppet\.new|the kit''s start said: made while a Squadala game was running)|coop: voice: microphone .*\((?:only silence|Off in Longshot)\): the others hear nothing\s*$|' +
     'coop: teleport: stopped: the connection was lost\s*$|' +
     # filter-37 (0144): the designed keep of a dungeon event start after a lost connection
-    'coop: dungeon: our game started the event \S+: not sent \(reconnecting\): kept until we are back\s*$|coop: dungeon: our event \S+ begun while not connected: not sent \(its event is over\)\s*$'
+    'coop: dungeon: our game started the event \S+: not sent \(reconnecting\): kept until we are back\s*$|coop: dungeon: our event \S+ begun while not connected: not sent \(its event is over\)\s*$|' +
+    # quiet-cutscene-theirs-0152: the designed keep of a cutscene another player started here first (row 176)
+    'coop: cutscene: our game started the story cutscene \S+, which player \d+ started here earlier \(held for us\): theirs, not sent\s*$|' +
+    # tooling-problem-filter-steam-lobby-0152 (row 2224): a refused Steam lobby join is shown to the player
+    'coop: (?:host|multiplayer tab): Steam: Steam did not let this game into that lobby \(a wrong code, the host left, or not friends\)\s*$'
 $script:ProblemPair = 'coop: puppet: P\d+: request 0x\w+ in handle slot 0x\w+ timed out before it gave an actor'
 $script:ProblemPairNeeds = 'its create timed out'
 # CENSUS lines (flag census, design-flag-census-0142): the flags the game wrote that no list of ours has. Never a problem
@@ -116,9 +120,10 @@ $script:ProblemCrashTailLines = 30
 $script:ProblemCrashTailRuns = 3
 # (tooling-crash-record-boss-brains-0144, row 1313: every boss brain line of the run before the crash goes with them, the
 # newest $ProblemCrashBrainLines, in the log's order: the 523 discriminator "a copy's brain verb is N, the owner's M", "its
-# own AI started again (brain 0)", "put back ... refused", "held from the owner's first state", "ours held ... (brain N")
+# own AI started again (brain 0)", "put back ... refused", "held from the owner's first state", "ours held ... (brain N"; fix-crash-gohma-fight-update-0152: and
+# whom a boss was set at, its refills and a target that was gone, "boss aim: ...": the crash in a Target slot's link)
 $script:ProblemCrashBrainLines = 60
-$script:ProblemCrashBrainRx = [regex]'coop: bosses: .*(?:brain verb|\(brain \d|started again|put back|owner''s first state)'
+$script:ProblemCrashBrainRx = [regex]'coop: bosses: .*(?:brain verb|\(brain \d|started again|put back|owner''s first state)|coop: boss aim: .*(?: refill|refill: | is gone| goes at |lost its target)'
 # fix-crash-record-fatal-text-0144 (rca-crash-hos-fatal-ai-0144): Longshot's own start lines of the mods' switched ExeFS
 # patches ('mods: <mod>: its ExeFS patches are on/off at this start (built in behind a switch)', then 'mods: ExeFS patches:
 # N of M switched mods on; ...') go with them too: which code mods were on in the run that crashed. The run's first
@@ -263,6 +268,8 @@ function Protect-ProblemNames([string]$Text, [System.Collections.Generic.HashSet
 function Get-ProblemFingerprint([string]$Masked, [switch]$Exact) {
     $s = $Masked -replace '^\[[^\]]*\]\s*', ''
     if (-not $Exact) {
+        # design-boss-takeover-stuck-0153 P0: a stuck take-over's own state ("; plan ...") is no kind of its own
+        $s = $s -replace '(take-over stuck: restarted \([^)]*?); plan [^)]*\)', '$1)'
         $s = $s -replace '<([a-z]+)-\d+>', '<$1>'
         $s = $s -replace '0x[0-9a-fA-F]+|\b[0-9a-f]{8,}\b', '#'
         $s = $s -replace '\d+(\.\d+)?', '#'
@@ -387,7 +394,7 @@ function Read-ProblemRun([string]$Path, [hashtable]$Mask, [string]$UserName = $e
                     elseif ($line.Contains('coop:')) {
                         $coopTail.Enqueue([System.Tuple]::Create($lineNo, $line))
                         if ($coopTail.Count -gt $script:ProblemCrashTailLines) { [void]$coopTail.Dequeue() }
-                        if ($line.Contains('coop: bosses: ') -and $script:ProblemCrashBrainRx.IsMatch($line)) {
+                        if ($line.Contains('coop: boss') -and $script:ProblemCrashBrainRx.IsMatch($line)) {
                             $brainTail.Enqueue([System.Tuple]::Create($lineNo, $line))
                             if ($brainTail.Count -gt $script:ProblemCrashBrainLines) { [void]$brainTail.Dequeue() }
                         }
