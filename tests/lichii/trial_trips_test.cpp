@@ -490,6 +490,7 @@ struct World {
             g_title_up = g_suspended = false, g_decided_client = nullptr, g_decided_host = false, g_home_failed.clear();
             g_group_save = g_own_race = g_race_now = g_ended = g_live = g_over_now = g_use = false;
             g_set_read = g_set_applied = true, g_mp_saves = false, g_list_stale = g_restage_due = false;
+            g_heard.clear();
             g_race_dir.clear(), g_playthroughs.reset(), g_playthrough_slot.reset(), g_playthrough_new = false;
             ResetTrip();
             NoteTitleScreen(false);
@@ -1043,6 +1044,40 @@ TEST_CASE("save folder: a guest left with a file loaded plays the co-op save unt
         w.Frames(10);
         CHECK_FALSE(CoopSave::PlaysCoopSave());
     }
+}
+
+TEST_CASE("fix-slow-handler-event5-0152: the network thread and the frame never wait for the save lock's file work") {
+    World w("coop_save_lock_busy");
+    Here here(w);
+    w.StartServer();
+    w.Join();
+    w.Frames(3);
+    REQUIRE(w.WeHost());
+    CoopSave::g_heard.clear();
+    net::Event pose;
+    pose.kind = net::EventKind::message;
+    pose.message = coop::protocol::PlayerPose{};
+    net::Event ask;
+    ask.kind = net::EventKind::message;
+    ask.message = coop::protocol::SaveAsk{.player_number = 2};
+    std::atomic<bool> through{false};
+    std::unique_lock held(CoopSave::g_mutex);   // (the title fixes the slots on disk, a folder is switched)
+    std::thread network([&] {
+        CoopSave::OnEvent(pose, *w.us);
+        CoopSave::OnEvent(ask, *w.us);
+        CoopSave::OnFrame(*w.us, false, false);
+        through = true;
+    });
+    for (int i = 0; i < 1000 && !through; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    const bool went_through = through;
+    const std::size_t kept = CoopSave::g_heard.size();
+    held.unlock();
+    network.join();
+    CHECK(went_through);
+    CHECK(kept == 1);   // the ask alone, still there: the frame came while the lock was busy
+    CHECK(CoopSave::g_planner.idle());
+    CoopSave::OnFrame(*w.us, false, false);
+    CHECK(CoopSave::g_heard.empty());
 }
 
 TEST_CASE("trial trips: the run file cannot be mounted: the story is loaded again, nothing of it lost") {

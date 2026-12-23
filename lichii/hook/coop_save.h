@@ -240,7 +240,8 @@ std::string SaveDirectory(const std::string& path, bool account_save);
 void NoteSaveDir(const std::string& real_path);
 
 // Network thread, under the session's lock: SAVE_ASK (host) and SAVE_PART
-// (guest), PLAYER_LEFT (a waiting ask goes), and a new connection (a guest asks).
+// (guest), PLAYER_LEFT (a waiting ask goes). Only kept here, for the next OnFrame: never g_mutex, whose holders do file
+// work (fix-slow-handler-event5-0152).
 void OnEvent(const coop::net::Event& event, coop::net::Client& client);
 
 // Emulator thread, each frame, with the client under the session's lock:
