@@ -17,6 +17,9 @@
 #include "coop/protocol/difficulty.hpp"
 #include "coop_colors.h"
 #include "coop_difficulty.h"
+#include "coop_i18n.h"
+#include "coop_pause_tab.h"
+#include "coop_title_native.h"
 #include "coop_hook.h"   // (CoopHook::KeepShownTags: player-markers-toggle-0144)
 #include "coop_lobby_tab.h"
 #include "coop_mods.h"
@@ -29,6 +32,7 @@
 #include "hos_coop_host.h"
 #include "hos_coop_menu.h"
 #include "mod_temp.h"
+#include "row_fit.h"
 
 using namespace CoopPauseMenu;
 using State = Session::State;
@@ -210,7 +214,7 @@ TEST_CASE("pause tab: Host a game opens its page, Start hosting hosts, then Your
     SelectRow(m, "Stop hosting");
     m.Press(Input::kDecide);
     CHECK(m.page() == Page::kQuestion);
-    CHECK(Names(m) == std::vector<std::string>{"Stop hosting?", "Everyone in your game is sent back to their own game.",
+    CHECK(Names(m) == std::vector<std::string>{"Stop hosting?", "Everyone goes back to their own game.",
                                                "No, stay", "Yes"});
     CHECK(m.view().rows[0].kind == RowKind::kHeading);
     CHECK(m.view().rows[1].kind == RowKind::kNote);
@@ -718,7 +722,7 @@ TEST_CASE("pause tab: a guest in the friend's save: Leave says it goes to the ti
     SelectRow(m, "Leave the game");
     CHECK(m.view().help == CoopPauseMenu::kLeaveToTitleHelp);
     m.Press(Input::kDecide);
-    CHECK(Has(m, "You go back to the title screen and your own saves."));   // (seen with the cursor still on No)
+    CHECK(Has(m, "Back to the title and your own saves."));   // (seen with the cursor still on No)
     m.Press(Input::kDown);
     CHECK(Selected(m) == "Yes");
     CHECK(m.view().help == CoopPauseMenu::kLeaveToTitleHelp);
@@ -768,7 +772,7 @@ TEST_CASE("pause tab: co-op that came with the game's start: Your game works as 
     CHECK(Has(m, "Leave the game"));   // (design 4.4: Your game works as a guest's)
     CHECK_FALSE(m.TakeRequest().has_value());
     // Host and Join (only by Open: F-keys, the title): one NOTE, nothing to press, nothing started
-    const std::vector<std::string> launcher{"This game was started in co-op. Restart the game to change it."};
+    const std::vector<std::string> launcher{"Started in co-op: restart to change it."};
     m.Open(Page::kHost);
     CHECK(Names(m) == launcher);
     CHECK(m.view().selected == -1);
@@ -1129,7 +1133,7 @@ TEST_CASE("pause tab: Local co-op: the launcher's count, another game's session,
     e.SetLocal(extra);
     const View v = e.view();
     REQUIRE(v.rows.size() == 3);
-    CHECK(v.rows[0].name == "This game is player 3 of this PC's games.");
+    CHECK(v.rows[0].name == "This game is player 3 on this PC.");
     for (const auto& row : v.rows) CHECK(row.kind == RowKind::kNote);
     CHECK(v.help.find("game 1 hosts") != std::string::npos);
 }
@@ -1145,7 +1149,7 @@ TEST_CASE("pause tab: Local co-op lists the experimental split screen steps") {
         CHECK(row.kind == RowKind::kNote);
     }
     CHECK(v.rows[0].name.find("experimental") != std::string::npos);
-    CHECK(v.rows[2].name.find("Settings > Controls > Controller") != std::string::npos);
+    CHECK(v.rows[2].name.find("Settings, Controls") != std::string::npos);
     CHECK(v.rows[4].name.find("docs/play-lan.md") != std::string::npos);   // (M7: the kit ships no PLAY-LAN.md)
     CHECK(v.selected == -1);   // nothing to choose
     CHECK(v.help.find("10 GB") != std::string::npos);   // the help box says what it costs
@@ -2573,21 +2577,24 @@ TEST_CASE("pause tab: with Character Select's code in the game, Link's colours h
     m.Press(Input::kDecide);
     REQUIRE(m.page() == Page::kCustomize);
     View v = m.view();
-    REQUIRE(v.rows.size() == 2);   // Your name, and the note: no part rows, no second place for the colours
+    // Your name, and the note over the rows it needs: no part rows, no second place for the colours
+    const std::size_t rows = v.rows.size();
+    REQUIRE(rows == 3);
     CHECK(v.rows[0].name == "Your name");
     CHECK(v.rows[1].kind == RowKind::kNote);
-    CHECK(v.rows[1].name == Menu::kSnailHomeNote);
+    CHECK(v.rows[1].name + " " + v.rows[2].name == Menu::kSnailHomeNote);
+    RowFit::NothingCut(v, "Customize, Link's colours elsewhere");
     CHECK(v.selected == 0);
     // The pad stays on Your name; nothing reaches the hidden part rows.
     m.Press(Input::kDown);
     m.Press(Input::kRight);
     m.Press(Input::kUp);
-    CHECK(m.view().rows.size() == 2);
+    CHECK(m.view().rows.size() == rows);
     CHECK(m.view().selected == 0);
     CHECK_FALSE(m.TakeRequest().has_value());
     m.Select(1);
     m.Click(1, 1);
-    CHECK(m.view().rows.size() == 2);
+    CHECK(m.view().rows.size() == rows);
     CHECK_FALSE(m.TakeRequest().has_value());
     m.Press(Input::kBack);
     CHECK(m.page() == Page::kMain);
@@ -2995,8 +3002,8 @@ TEST_CASE("pause tab: Co-op settings' host rows while hosting: the rules in forc
     CHECK(chat(Input::kRight) == "/dbno hold 5.5");
     SelectRow(m, "Revive hearts");
     CHECK(chat(Input::kRight) == "/dbno hearts 3.5");
-    SelectRow(m, "Revives take longer in boss fights");   // design-dbno-boss-revive-grow-0142: default On
-    CHECK(RowNamed(m.view(), "Revives take longer in boss fights")->on);
+    SelectRow(m, "Longer revives in boss fights");   // design-dbno-boss-revive-grow-0142: default On
+    CHECK(RowNamed(m.view(), "Longer revives in boss fights")->on);
     CHECK(chat(Input::kDecide) == "/dbno boss off");
     s.dbno_boss = false;
     m.SetSession(s);
@@ -4056,14 +4063,14 @@ TEST_CASE("pause tab: fix-host-migration-page-0141: a migrated host sees a host'
     m.Press(Input::kDecide);
     REQUIRE(m.page() == Page::kYourGame);
     CHECK(Names(m) ==
-          std::vector<std::string>{"You host this game now: its server runs elsewhere.", "Players", "Game rules", "Unstuck", "Auto-rejoin", "Leave the game"});
+          std::vector<std::string>{"You host now; the server runs elsewhere.", "Players", "Game rules", "Unstuck", "Auto-rejoin", "Leave the game"});
     CHECK(m.view().rows[1].value == "3");   // (the server's count; no "of N": the player cap is the first host's)
     CHECK(Selected(m) == "Players");
     SelectRow(m, "Leave the game");
     m.Press(Input::kDecide);
     REQUIRE(m.page() == Page::kQuestion);
     CHECK(m.view().rows[0].name == "Leave the game?");   // (not Stop hosting: leaving hands hosting on, the game goes on)
-    CHECK(m.view().rows[1].name == "The game goes on without you: the player in it longest hosts it.");
+    CHECK(m.view().rows[1].name == "The player in it longest hosts it next.");
     // A join asked of it (the server's JoinKnock goes to the host now): the Let in row first
     moved.asking = {"Saria"};
     Menu a;
@@ -4122,7 +4129,7 @@ TEST_CASE("pause tab: fix-handover-host-page-0145: a launcher game the server na
     CHECK(m.view().rows[0].value == "Hosting");
     m.Open(Page::kYourGame);
     CHECK(Names(m) ==
-          std::vector<std::string>{"You host this game now: its server runs elsewhere.", "Players", "Game rules", "Unstuck", "Auto-rejoin", "Leave the game"});
+          std::vector<std::string>{"You host now; the server runs elsewhere.", "Players", "Game rules", "Unstuck", "Auto-rejoin", "Leave the game"});
     Menu g;
     g.Show(CoopTitleMenu::Options{});
     Session trial = moved;
@@ -4345,7 +4352,7 @@ TEST_CASE("pause tab: G2: Game rules in the design's order, Down but not out, Sh
     m.Press(Input::kDecide);
     CHECK(m.page() == Page::kDownButNotOut);
     CHECK(Names(m) == std::vector<std::string>{"Down but not out", "Bleed-out time", "Revive hold", "Revive hearts",
-                                               "Revives take longer in boss fights"});
+                                               "Longer revives in boss fights"});
     m.Press(Input::kBack);
     CHECK(Selected(m) == "Down but not out");
     SelectRow(m, "Difficulty");
@@ -5716,6 +5723,116 @@ std::vector<Menu::Found> ManyRooms(int n) {
 }
 }  // namespace
 
+// menu-cut-texts: no text of ours is cut, on the - page's list (row_fit.h), on the pause's tree buttons for the first
+// page, or on the title's buttons; in every language we ship.
+namespace {
+// The most rows the page has in any language we ship: a note breaks into other rows in each.
+std::size_t MostRows(const Menu& m) {
+    std::size_t most = 0;
+    for (const char* code : {"en", "zh-Hans", "zh-Hant"}) {
+        CoopI18n::ForceLanguage(code);
+        most = std::max(most, m.view().rows.size());
+    }
+    CoopI18n::ForceLanguage(nullptr);
+    return most;
+}
+
+void NothingCut(const Menu& m, const std::string& where, bool title) {
+    const View v = m.view();
+    if (!title) RowFit::NothingCut(v, where);
+    for (const char* code : {"en", "zh-Hans", "zh-Hant"}) {
+        CoopI18n::ForceLanguage(code);
+        INFO(where << " " << code);
+        if (title) {
+            for (const auto& r : v.rows) {
+                if (r.own_name && r.kind != RowKind::kNote) continue;   // (a room's name is cut before its players)
+                const std::string shown = CoopTitleNative::RowText(r);
+                CHECK_MESSAGE((!RowFit::EndsCut(shown) || RowFit::EndsCut(CoopI18n::Tr(r.name)) || RowFit::EndsCut(r.value)),
+                              r.name);
+            }
+        } else if (m.page() == Page::kMain) {
+            for (const std::string& b : CoopPauseTab::TreeRows(v).rows) CHECK_MESSAGE(!RowFit::EndsCut(b), b);
+        }
+    }
+    CoopI18n::ForceLanguage(nullptr);
+}
+}  // namespace
+
+TEST_CASE("pause tab: no row of a question, of local co-op or of a session's state is cut") {
+    const auto ask = [](Session s, const char* row, bool title) {
+        Menu m;
+        m.Show(CoopTitleMenu::Options{});
+        if (title) m.SetTitle(true);
+        m.SetSession(s);
+        m.Open(Page::kYourGame);
+        if (!Has(m, row)) return;
+        SelectRow(m, row);
+        m.Press(Input::kDecide);
+        REQUIRE(m.page() == Page::kQuestion);
+        NothingCut(m, row, title);
+    };
+    Session moved = Joined();
+    moved.host_now = true;
+    Session walks = Joined();   // (its Leave goes to the title: other words)
+    walks.leave_to_title = walks.title_row = true;
+    Session over;   // (out of the game, still in the friend's save: the Title screen row)
+    over.title_row = true;
+    Menu first;
+    first.Show(CoopTitleMenu::Options{});
+    first.SetSession(over);
+    REQUIRE(Has(first, "Title screen"));
+    NothingCut(first, "first page, Title screen row", false);
+    CHECK(MostRows(first) <= kSheetRows);
+    for (const bool title : {false, true}) {
+        ask(Hosting(4), "Stop hosting", title);
+        ask(walks, "Leave the game", title);
+        ask(Joined(), "Leave the game", title);
+        ask(moved, "Leave the game", title);
+        Session s;
+        s.steam_here = true;
+        Menu steam;
+        steam.Show(CoopTitleMenu::Options{});
+        if (title) steam.SetTitle(true);
+        steam.SetSession(s);
+        steam.Open(Page::kJoin);
+        REQUIRE(steam.page() == Page::kQuestion);
+        NothingCut(steam, "Use Steam", title);
+
+        // The state's own words, longer than a row: rows of their own on Connection, within the sheet.
+        // (the longest ones CoopTitleMenu::PlainStatus has for a host)
+        for (const char* line : {"Your router sends this port to another device: undo that there.",
+                                 "Your router may block friends: if so, turn on UPnP in its settings.",
+                                 "No code could be made: your internet connection blocks it."}) {
+            Session h = Hosting(2);
+            h.lines = {line};
+            Menu c;
+            c.Show(CoopTitleMenu::Options{});
+            if (title) c.SetTitle(true);
+            c.SetSession(h);
+            c.Open(Page::kConnection);
+            if (c.page() != Page::kConnection) continue;
+            NothingCut(c, "Connection", title);
+            if (!title) CHECK(MostRows(c) <= kSheetRows);
+        }
+
+        // A refusal longer than its row says where the whole is: in the help.
+        const std::string why = "Turned away: the host is not in yet (this server keeps a ban list)";
+        Menu j;
+        j.Show(CoopTitleMenu::Options{});
+        if (title) j.SetTitle(true);
+        j.SetSession(Session{});
+        j.Open(Page::kJoin);
+        j.SetNote({why});
+        NothingCut(j, "Turned away", title);
+        CHECK(j.view().help.find(why) != std::string::npos);
+        for (const char* code : {"zh-Hans", "zh-Hant"}) {   // (its own words, not the "Turned away: {}" shape's half)
+            CoopI18n::ForceLanguage(code);
+            CHECK(CoopI18n::Tr("Turned away: the help says why.").find("help") == std::string::npos);
+        }
+        CoopI18n::ForceLanguage(nullptr);
+    }
+}
+
 TEST_CASE("pause tab: M12: every Multiplayer page in every role fits the sheet's 7 rows") {
     struct Role {
         const char* what;
@@ -5737,8 +5854,12 @@ TEST_CASE("pause tab: M12: every Multiplayer page in every role fits the sheet's
     launcher_migrated.by_launcher = true;
     Session no_host = guest;   // (design-official-game-host-rows-0145: the official game, whoever HOST names)
     no_host.no_host = true;
+    Session saving;   // (a join that saves this player's own game first, and one whose save was refused)
+    saving.save_first = saving.saving = true;
+    Session unsaved;
+    unsaved.save_first = unsaved.unsaved = true;
     std::vector<Role> roles = {
-        {"no host", no_host},
+        {"no host", no_host}, {"saving first", saving}, {"save refused", unsaved},
         {"solo", Session{}},          {"host", host},                  {"guest", guest},    {"migrated host", migrated},
         {"launcher host", launcher_host}, {"launcher guest", launcher_guest}, {"launcher migrated host", launcher_migrated},
         {"local game 1", Session{}, false, 0}, {"local game 2", guest, false, 2},
@@ -5776,8 +5897,19 @@ TEST_CASE("pause tab: M12: every Multiplayer page in every role fits the sheet's
                     m.Press(Input::kDecide);   // (shown: its lines, a row each)
                 }
                 const View v = m.view();
+                NothingCut(m, where, false);
+                {   // (the title's own page of the same name)
+                    Menu t;
+                    t.Show(o);
+                    t.SetTitle(true);
+                    t.SetSession(role.s);
+                    if (role.local_player >= 0) t.SetLocalKnown(role.local_player, role.local_player == 0);
+                    t.SetFound(ManyRooms(20), "");
+                    t.Open(p);
+                    if (t.page() == p) NothingCut(t, where + " title", true);
+                }
                 if (p == Page::kCommands) continue;
-                CHECK_MESSAGE(v.rows.size() <= kSheetRows, [&] {
+                CHECK_MESSAGE(MostRows(m) <= kSheetRows, [&] {
                     std::string names;
                     for (const auto& r : v.rows) names += r.name + " | ";
                     return names;
@@ -6144,6 +6276,43 @@ TEST_CASE("pause menu: Trial of Courage > Feats: a guest and a result have it to
     e.SetSession(kit);
     e.Open(Page::kTrial);
     CHECK(Names(e) == std::vector<std::string>{"Not on this version."});
+}
+
+TEST_CASE("pause tab: no row of the Trial of Courage and its Feats is cut, within the sheet's 7 rows") {
+    for (const bool title : {false, true}) {
+        for (int state = 0; state <= 6; ++state) {
+            for (const bool guest : {false, true}) {
+                for (const int host_state : {0, 3}) {
+                    Session s = WithFeats(guest ? Joined() : Session{});
+                    for (auto& f : s.trial.feats) f = {f.id, 4999, false};   // (the widest counts)
+                    s.trial.state = state;
+                    s.trial.wave = 100;
+                    s.trial.elapsed_ms = 7199000;
+                    s.trial.host_state = host_state;
+                    s.trial.host_wave = 100;
+                    if (state == 5) {
+                        s.trial.result = "Wave 100   119:59   12345 kills";
+                        s.trial.record = true;
+                    }
+                    Menu m;
+                    m.Show(CoopTitleMenu::Options{});
+                    if (title) m.SetTitle(true);
+                    m.SetSession(s);
+                    m.Open(Page::kTrial);
+                    REQUIRE(m.page() == Page::kTrial);
+                    const std::string where = "Trial, state " + std::to_string(state) + (guest ? " guest" : "");
+                    NothingCut(m, where, title);
+                    if (!title) CHECK(MostRows(m) <= kSheetRows);
+                    m.Open(Page::kTrialFeats);
+                    REQUIRE(m.page() == Page::kTrialFeats);
+                    NothingCut(m, where + " Feats", title);
+                    SelectRow(m, "Page");
+                    m.Press(Input::kRight);
+                    NothingCut(m, where + " Feats 2", title);
+                }
+            }
+        }
+    }
 }
 
 TEST_CASE("pause menu: Trial of Courage hidden with LICHII_COOP_TRIAL=0: no row, no page, no Start") {
@@ -7439,7 +7608,7 @@ TEST_CASE("pause tab: Use Steam: asked before Join a game, B is No, No keeps eve
     m.SetSession(s);
     m.Open(Page::kJoin);
     REQUIRE(m.page() == Page::kQuestion);
-    CHECK(Names(m) == std::vector<std::string>{"Use Steam?", "Steam finds your Steam friends' games and links players. They can see you play.", "No", "Yes"});
+    CHECK(Names(m) == std::vector<std::string>{"Use Steam?", "Links players and finds friends' games.", "Your Steam friends can see you play.", "No", "Yes"});
     CHECK(Selected(m) == "No");
     CHECK_FALSE(m.TakeRequest().has_value());   // (nothing kept, nothing started before the answer)
     m.Press(Input::kBack);   // (B: No)
