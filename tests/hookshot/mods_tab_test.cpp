@@ -721,6 +721,25 @@ TEST_CASE("mods tab: a help page ends where a sentence does (rc4: the list's hel
     CHECK_MESSAGE(zh[0].compare(zh[0].size() - stop.size(), stop.size(), stop) == 0, zh[0] << " / " << zh[1]);
 }
 
+TEST_CASE("mods tab: a first page is never only the notice put in front of a long help") {
+    // (the row shows page 1 alone: "A: more." or the notice by itself said nothing about the setting)
+    std::string sentence = "Shuffles";
+    for (int i = 0; i < 60; ++i) sentence += " words";
+    sentence += ".";
+    for (const std::string lead : {"A: more. ", "The host sets the seed, so this list is locked.\n"}) {
+        const std::string text = lead + sentence;
+        const auto pages = CoopModsTab::HelpPages(text, lead.size());
+        REQUIRE(pages.size() >= 2);
+        CHECK_MESSAGE(pages.front().find("Shuffles words") != std::string::npos, pages.front());
+        for (const auto& p : pages) CHECK(FitsHelpBox(p));
+    }
+    // a mod's own text: a number's or a short word's stop at the start ends no page
+    CHECK(CoopModsTab::HelpPages("1. " + sentence).front().find("Shuffles words") != std::string::npos);
+    // a lead that fills the page still ends at its own sentence
+    const std::string full = "First sentence of a long notice. " + sentence;
+    CHECK(CoopModsTab::HelpPages(full + " Help.", full.size() + 1) == CoopModsTab::HelpPages(full + " Help."));
+}
+
 TEST_CASE("mods tab: a mod's title, settings and text are its author's own words, never looked up in the translation table") {
     Mods m;
     Tab tab({m.loader.get(), nullptr, nullptr});
