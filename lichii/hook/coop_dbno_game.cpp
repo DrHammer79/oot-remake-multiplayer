@@ -794,7 +794,7 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
                 client->send(*threat);
             }
             for (const Event e : out.events) {
-                if (auto line = OwnLine(e, name_of(client, out.by))) {
+                if (auto line = OwnLine(e, name_of(client, out.by), out.back == Back::spent)) {
                     lines.push_back(std::move(*line));
                 }
                 LOG_INFO(Core, "coop: dbno: our Link: event {} (by P{})", static_cast<int>(e), out.by);

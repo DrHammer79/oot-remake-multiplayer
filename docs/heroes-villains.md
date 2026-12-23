@@ -377,6 +377,10 @@ setting:
   respawns and Villain lives are unlimited unless the host sets a number; a player past their number spectates
   (Hero: DBNO state 3 with no respawn; Villain: a spirit that cannot take an enemy) until the host turns the mode
   off and on, or a round starts.
+  Such a Hero stays the one who watches also while another Hero is up: neither the quiet around the one watched nor
+  their leaving brings them back, and the banner says "no respawns left". Downed with nobody near they lie there
+  until the clock runs out (a Hero with a respawn left goes to the entrance at once); a revive before that counts as
+  ever (`Machine::NoRespawn` in `coop_dbno.cpp`).
 - **Rounds** (optional, good for dungeons): the host starts a round (`/round` or the Start round row). Every Hero
   has the Hero respawns, every Villain the Villain lives. A round ends:
   - **Villains win** when no Hero is up and none has a respawn left (all downed or spectating with 0 left);

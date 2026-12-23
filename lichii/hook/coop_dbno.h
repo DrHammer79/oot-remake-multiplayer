@@ -418,7 +418,8 @@ enum class Event : std::uint8_t {
 
 // Why we watch, and what brings us back up: the held banner line says both once (coop_dbno_draw.h).
 enum class Why : std::uint8_t { none, gave_up, bled_out, boss };   // boss: the fight began to hold us after that
-enum class Back : std::uint8_t { quiet, boss, wave };   // no enemy near; the boss falls; the run's next wave
+// no enemy near; the boss falls; the run's next wave; Heroes vs Villains, no respawn left: a round's start or end
+enum class Back : std::uint8_t { quiet, boss, wave, spent };
 
 struct Output {
     State state = State::up;
@@ -488,6 +489,7 @@ private:
     // the last one is at 0 while its Hero is on the way back up).
     void NoticeRespawns(const Input& in);
     bool OwnRespawn(const Input& in) const;                      // we have one left, or ours is under way
+    bool NoRespawn(const Input& in) const;                       // the mode is on and we have none: no way up by one
     bool TeamRespawn(const Input& in) const;                     // another Hero has
     proto::DbnoStatus Status() const;
     void Enter(State state, std::uint64_t now_us);
@@ -537,6 +539,7 @@ private:
     bool round_over_ = false;
     // Heroes vs Villains (NoticeRespawns).
     bool own_paid_ = false;             // spectating with a respawn that was left when it began
+    bool spent_ = false;                // spectating with none left when it began: we watch, nothing brings us up
     std::uint64_t hold_wait_us_ = 0;    // how long we have waited for another Hero's respawn (kRespawnHoldUs)
     struct Paid {
         std::uint8_t left = 0;          // the count last seen
@@ -788,7 +791,8 @@ std::string Clock(std::uint64_t left_us);
 // "3 hearts", "1/2 heart" for the rules line.
 std::string RulesLine(const Rules& rules, std::uint8_t self, std::string_view by_name);
 // A chat notice for our own event; nothing for one that needs none.
-std::optional<std::string> OwnLine(Event event, std::string_view by_name);
+// `spent`: Heroes vs Villains, watching with no respawn left (Back::spent): no word of coming back.
+std::optional<std::string> OwnLine(Event event, std::string_view by_name, bool spent = false);
 // What the game's banner does with one of our notices (its English, before the player's language): an ordinary page,
 // or nothing, as the held line says it (went_down, bled_out, gave_up, boss_watch). As a page such a line waited behind
 // the held line of the same moment and was never seen: we were up again first. The chat's history keeps every line.
