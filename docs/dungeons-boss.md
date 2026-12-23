@@ -1339,7 +1339,7 @@ empty slot is why it stays there is likely, not proven. What the code does now, 
   refuse a dead player.
 - **A new target after a hand-over** (`Table::OurFights`, `CoopBossAim::TakenWatch`): an enemy our game took over
   in a fight at most 60 s ago whose slot 0 names nobody it can fight for 3 s, with our Link up and within 20 m, gets
-  our Link in slot 0 by the game's own SetTargetInfo, at most 3 times a loss. After 10 s with a good target it is left to its own AI.
+  our Link in slot 0 by the game's own set-from-actor call (main+0x88efe0), at most 3 times a loss. After 10 s with a good target it is left to its own AI.
   "Cannot fight" is dead, down, paused, in a menu or loading (`UnfightablePlayers`): an enemy taken over from a player
   who only paused turns to our Link too, on purpose. Steered bosses keep their own rule; Dark Link and the sisters'
   manager are left out.
@@ -1352,6 +1352,12 @@ empty slot is why it stays there is likely, not proven. What the code does now, 
 - **One swing is one move**: a plain enemy's move asked again every frame with only a moved place is sent at most every
   0.25 s. A boss's is sent as before (Twinrova's aim). The first such repeat of a move says once in the log which part
   differed (`asked again with other places`, `flags` or `extra`).
+
+- **The new target's place is followed** (third run: the knight was given our Link, was asked to walk and stood in `Wait`
+  for 60 s with him 4 m away). The call used before put our Link's name in slot 0 but the place 0,0,0, and without the
+  slot's follow bit (+0x12c bit 0) the game never renews it; his AI walks to and measures from that place. The call used
+  now takes the place at once and follows the actor while the enemy senses him, as the game's own targets. The same call
+  serves every steered boss's refill ([boss-multiplayer.md](boss-multiplayer.md), Refill).
 
 Unit tests only; not yet seen in a game.
 

@@ -253,7 +253,7 @@ inline constexpr std::uint64_t kIdleAvoidUs = 10'000'000;
 inline constexpr std::uint64_t kLostUs = 3'000'000;
 // design-boss-twinrova-ganondorf-0144 phase G1 (a player's Ganondorf stood minutes with nobody to go at): a steered boss
 // in its fight never stays without an actor in slot 0. Lost for kLostUs = refill (Said::refill: Steer puts a player
-// back with the game's own SetTargetInfo), again every kRefillUs while it lasts; judged by the slot, never by
+// back with the game's own set-from-actor), again every kRefillUs while it lasts; judged by the slot, never by
 // stillness. Not while quiet (an event, its stun). The permission risk (coop_boss_native.h KeepsLinkAsAttacker, N2):
 // a second idle at the same player's copy with no act at it since the first keeps that copy out for kIdleAvoidLongUs.
 // An act at a player = its sign changed or a hit while slot 0 named that player for kAimSettledUs (the walk carries
@@ -267,25 +267,25 @@ inline constexpr float kMovedM = 1.0f;
 // its, coop_boss_native.h KeepsLinkAsAttacker), else the policy's pick; nobody: none.
 std::optional<std::uint8_t> RefillWho(bool our_link_up, const std::optional<Pick>& pick);
 
-// G1: the game's own "this actor is the target" put into an empty slot 0, as OneShotTargetSetTargetInfoByPtr does:
-// main+0x9dfe50 (slot, const slot* src) clears the slot, takes src's kind (+0x12a) and, for kind 2, tail-calls
-// main+0x9df6c0, which copies src's ActorLink (+0x08, bound only while its generation holds), its id (+0x00, checked
-// against the actor's +0x458) and its +0x20..+0xdf (affiliation +0xdf). Read from the main dump with capstone. Our src
-// is a block of our own (the game's malloc, once): the image of a slot the game's own clear leaves (+0xa4/+0xb4/
-// +0xc4 1.0f, +0xd0..+0xdb -1, +0xdd 2, +0xde 1), affiliation 3 (Player: the clear's own value, the perception
-// path's), kind 2, the actor's id, an unbound link (generation -1), which ActorLink::Set (link, actor, 0: no hold)
-// then binds. Two calls, two frames: Set, then SetTargetInfo. One ask at a time; each step waits for its call.
+// G1: the game's own "this actor is the target" put into an empty slot 0, as its node OneShotTargetSetFromActor does:
+// main+0x88efe0 (slot, const ActorLink*, const options*) clears the slot, binds the link, takes the actor's id, kind 2,
+// affiliation and places, and with options.follow sets the slot's bit 0 at +0x12c. The game's tick of the slots
+// (main+0xd4680) renews an actor slot's places (+0x20.., the AI's LastUpdatedPos) only while that bit is set. A261: the
+// call used before (main+0x9dfe50, a copy of another slot) with a block of ours left the places 0,0,0 and the bit clear:
+// an Iron Knuckle taken over walked at the map's origin and stood there, our Link beside it and named in its slot 0.
+// The link is one of our own (the game's malloc, once): unbound (generation -1), then ActorLink::Set (link, actor, 0:
+// no hold) binds it. Two calls, two frames: Set, then SetFromActor. One ask at a time; each step waits for its call.
 inline constexpr std::uint64_t kMalloc = 0x14c6c90;          // main+, as coop_boss_native.h
-inline constexpr std::uint64_t kSetFromTargetInfo = 0x9dfe50;  // main+, CoopBossWatch::aim_addr
-inline constexpr std::uint64_t kActorId = 0x458;              // u32: the id a slot's +0x00 names (main+0x9df8d4)
+inline constexpr std::uint64_t kSetFromActor = 0x88efe0;  // main+
 inline constexpr std::uint64_t kActorGeneration = 0x18;       // u32: what a bound link's generation equals
-inline constexpr std::size_t kScratchSize = 0x130;            // one Target slot
+inline constexpr std::size_t kScratchOptions = 0x20;          // in our block: SetFromActor's options, after the link
+inline constexpr std::size_t kScratchSize = 0x28;             // our block: a link at kSlotLink, the options
 inline constexpr std::uint64_t kStepUs = 1'000'000;           // a step whose call never came back is dropped
 struct RefillCall {
     std::uint64_t function = 0;  // absolute
     std::array<std::uint64_t, 3> x{};
 };
-std::array<std::uint8_t, kScratchSize> ScratchImage(std::uint32_t actor_id);
+std::array<std::uint8_t, kScratchSize> ScratchImage();
 class Refiller {
 public:
     using Read = std::function<bool(std::uint64_t, void*, std::size_t)>;

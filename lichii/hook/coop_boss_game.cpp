@@ -1854,7 +1854,7 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
                 static std::uint32_t asked = 0;
                 if (++asked <= 16 || asked % 100 == 0) {
                     LOG_INFO(Core, "coop: boss aim: {} refill: slot 0 holds no actor (kind {}): {} put back with the "
-                             "game's SetTargetInfo ({} so far)", r.actor, r.kind,
+                             "game's SetFromActor ({} so far)", r.actor, r.kind,
                              *who == 0 ? std::string("our Link") : "P" + std::to_string(*who) + "'s copy", asked);
                 }
             }
@@ -1908,7 +1908,7 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
             static std::uint32_t asked = 0;
             if (++asked <= 32 || asked % 100 == 0) {
                 LOG_INFO(Core, "coop: boss aim: {} ({}), slot 0 names {} (kind {}): our Link put in it "
-                         "with the game's SetTargetInfo ({} so far)", r.actor,
+                         "with the game's SetFromActor ({} so far)", r.actor,
                          handed ? "taken over in a fight" : "ours in a fight",
                          r.target == 0 ? std::string("no actor") : "P" + std::to_string(r.player) + ", down or away",
                          r.kind, asked);
@@ -1916,7 +1916,7 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
         }
         taken_watch.Keep(kept);
     }
-    // G1: the refill's step of this frame (a malloc once, then ActorLink::Set, then SetTargetInfo), when no Set is.
+    // G1: the refill's step of this frame (a malloc once, then ActorLink::Set, then SetFromActor), when no Set is.
     if (!call) {
         std::string said;
         const auto read = [&guest](std::uint64_t a, void* o, std::size_t n) { return guest.Read(a, o, n); };
@@ -1929,6 +1929,7 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
             return CoopBossAim::Refiller::Now{!here || l == slot_links.end() ? 0 : l->second - CoopBossAim::kSlotLink,
                                               player == 0 ? link : copy_of(player)};
         };
+        static std::pair<std::uint64_t, std::uint64_t> placed{};  // the slot last refilled, when to look at it
         if (const auto step = TheRefiller().Next(main_base, now_us, resolve, read, write, &said)) {
             CoopPuppet::Call c;
             c.function = step->function;
@@ -1936,8 +1937,21 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
             c.x[1] = step->x[1];
             c.x[2] = step->x[2];
             call = c;
+            if (step->function == main_base + CoopBossAim::kSetFromActor) placed = {step->x[0], now_us + 1'000'000};
         }
         if (!said.empty()) LOG_INFO(Core, "coop: boss aim: refill: {}", said);
+        // A261: 1 s after a refill, once: the place its AI goes at and whether the game follows the player with it.
+        if (placed.first != 0 && now_us >= placed.second) {
+            const std::uint64_t slot = std::exchange(placed.first, 0);
+            const auto same = [slot](const auto& l) { return l.second - CoopBossAim::kSlotLink == slot; };
+            std::array<float, 3> at{};
+            std::uint8_t follow = 0;
+            if (std::any_of(slot_links.begin(), slot_links.end(), same) && read(slot + 0x20, at.data(), sizeof at) &&
+                read(slot + 0x12c, &follow, 1)) {
+                LOG_INFO(Core, "coop: boss aim: refill: 1 s later its target's place is {:.1f},{:.1f},{:.1f}, {}", at[0],
+                         at[1], at[2], (follow & 1) != 0 ? "followed" : "NOT followed");
+            }
+        }
     }
     TheAimPolicy().Keep(steered);
     TheFirstPick().Keep(steered);

@@ -612,14 +612,13 @@ TEST_CASE("boss aim: A261: an enemy that goes at a dead player's body is given o
     }
 }
 
-TEST_CASE("boss aim refill: a fake guest sees malloc once, then ActorLink::Set, then SetTargetInfo, one a frame") {
+TEST_CASE("boss aim refill: a fake guest sees malloc once, then ActorLink::Set, then SetFromActor, one a frame") {
     using CoopBossAim::Refiller;
     constexpr std::uint64_t kMain = 0x8000000;
     constexpr std::uint64_t kSlot = 0x50000;
     constexpr std::uint64_t kActor = 0x60000;
     constexpr std::uint64_t kBlock = 0x70000;
     FakeGuest g;
-    g.Put32(kActor + CoopBossAim::kActorId, 0x1234);
     g.Put32(kActor + CoopBossAim::kActorGeneration, 77);
     const Refiller::Read read = [&g](std::uint64_t a, void* o, std::size_t n) { return g.Read(a, o, n); };
     const Refiller::Write write = [&g](std::uint64_t a, const void* i, std::size_t n) { return g.Write(a, i, n); };
@@ -640,20 +639,20 @@ TEST_CASE("boss aim refill: a fake guest sees malloc once, then ActorLink::Set, 
     CHECK(set->x[0] == kBlock + CoopBossAim::kSlotLink);
     CHECK(set->x[1] == kActor);
     CHECK(set->x[2] == 0);
-    // The scratch is the game's cleared slot: kind 2, affiliation 3 (Player), the actor's id, an unbound link.
-    CHECK(g.Get32(kBlock) == 0x1234);
-    CHECK(g.Get32(kBlock + 0x18) == 0xffffffffu);
-    CHECK(g.bytes[kBlock + 0x12a] == 2);
-    CHECK(g.bytes[kBlock + 0xdf] == 3);
-    CHECK(g.bytes[kBlock + 0xdd] == 2);
-    CHECK(g.bytes[kBlock + 0xde] == 1);
+    CHECK(g.Get32(kBlock + 0x18) == 0xffffffffu);  // an unbound link
     g.Put32(kBlock + 0x18, 77);  // the game's Set bound it
     r.Done(1);
     const auto put = r.Next(kMain, 4, same, read, write);
     REQUIRE(put);
-    CHECK(put->function == kMain + CoopBossAim::kSetFromTargetInfo);
+    // A261: the call that takes the actor's place and keeps following it (main+0x88efe0): slot, our link, the options.
+    CHECK(put->function == kMain + 0x88efe0);
     CHECK(put->x[0] == kSlot);
-    CHECK(put->x[1] == kBlock);
+    CHECK(put->x[1] == kBlock + CoopBossAim::kSlotLink);
+    REQUIRE(put->x[2] == kBlock + 0x20);
+    CHECK(g.bytes[put->x[2]] == 0);      // the slot's flags are not kept
+    CHECK(g.bytes[put->x[2] + 1] == 1);  // follow the actor
+    CHECK(g.bytes[put->x[2] + 2] == 0);  // only while its sense has it, as the game's own targets
+    CHECK(g.Get32(put->x[2] + 4) == 1);  // that sense
     r.Done(0);
     CHECK(r.Refilled() == 1);
     CHECK_FALSE(r.Next(kMain, 5, same, read, write).has_value());  // done
