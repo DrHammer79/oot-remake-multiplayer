@@ -1636,6 +1636,13 @@ constexpr std::uint64_t kAutoSaveRetryUs = 250'000;
 // GameDataList). Read only.
 constexpr std::uint32_t kAutoSaveOffBool = 0x7c138e1f;
 constexpr std::uint64_t kTestAutoSaveUs = 30'000'000;
+// The gate's step 4: the u16 at +0x50 of the game system's component 28 (the list the Navi manager is read from,
+// coop_navi_override.h); with both bits of 0x48 set the gate refuses. Read for the log only.
+constexpr std::uint64_t kSystemComponents = 0x1f0;       // system: -> its component list
+constexpr std::uint64_t kComponentCount = 0x50;          // list: s32
+constexpr std::uint64_t kComponentArray = 0x58;          // list: -> the component pointers
+constexpr std::uint64_t kPlayerStateIndex = 28;
+constexpr std::uint64_t kPlayerState = 0x50;             // component: u16
 
 struct AutoSaveAsk {   // the calc thread's ask still open (RequestHostAutoSave only)
     CoopSave::SaveRequest kind = CoopSave::SaveRequest::none;
@@ -1666,6 +1673,27 @@ std::uint64_t AutoSaveNowUs() {
             .count());
 }
 
+// The player state the gate's step 4 tests, in the log's words ("0x2ce8", or "unread"). No ')' in it: the problem
+// report reads the refusal line up to the first one.
+std::string AutoSavePlayerState() {
+    const auto read64 = [](std::uint64_t at) {
+        std::uint64_t v = 0;
+        return at != 0 && g_api->read(at, &v, sizeof v) != 0 ? v : 0;
+    };
+    const std::uint64_t system = read64(read64(CoopRuntime::MainBase() + kGameSystemGot));
+    const std::uint64_t list = system != 0 ? read64(system + kSystemComponents) : 0;
+    std::int32_t count = 0;
+    if (list == 0 || g_api->read(list + kComponentCount, &count, sizeof count) == 0 ||
+        count <= static_cast<std::int32_t>(kPlayerStateIndex)) {
+        return "unread";
+    }
+    const std::uint64_t array = read64(list + kComponentArray);
+    const std::uint64_t component = array != 0 ? read64(array + kPlayerStateIndex * 8) : 0;
+    std::uint16_t state = 0;
+    if (component == 0 || g_api->read(component + kPlayerState, &state, sizeof state) == 0) return "unread";
+    return fmt::format("{:#x}", state);
+}
+
 // The gate's inputs we can read (main+0xba72d0): which of its steps refused (save::Planner::refusal, in the gate's
 // order), and the log's words for it. An unreadable Bool counts as 0 (row 620: then step 4, the player state).
 coop::host::save::Planner::Refusal AutoSaveRefusalStep(std::uint64_t mgr, std::string* why) {
@@ -1690,8 +1718,8 @@ coop::host::save::Planner::Refusal AutoSaveRefusalStep(std::uint64_t mgr, std::s
             break;
         case Refusal::player:
             *why = fmt::format("step 4, a player state it does not save in (a talk or a cutscene), +0x158 = {:#x}, "
-                               "Bool {:#x} clear, no cooldown",
-                               off, kAutoSaveOffBool);
+                               "Bool {:#x} clear, no cooldown, player state {}",
+                               off, kAutoSaveOffBool, AutoSavePlayerState());
             break;
         }
     }
@@ -1780,10 +1808,11 @@ void RequestHostAutoSave(void* ctx) {
     }
     if (marked(state)) {
         LOG_INFO(Core, "coop: save: our game's gate took the autosave ask{} after {} refusals: it saves at its own "
-                       "next step{}",
+                       "next step{}; player state {}",
                  before ? " (an earlier ask was still marked)" : "", g_autosave_ask.refusals,
                  test ? "" : fmt::format(" (the end of a talk or a cutscene): the guests wait for that save, at most {} s",
-                                         coop::host::save::Planner::kFreshSaveCapUs / 1'000'000));
+                                         coop::host::save::Planner::kFreshSaveCapUs / 1'000'000),
+                 AutoSavePlayerState());
         // row 600/620: the round waits for that save past its first 6 s, up to the cap (guests' asks only)
         if (!test) CoopSave::NoteSaveTaken();
         if (test) CoopSave::NoteOwnAutoSave(CoopSave::OwnAutoSave::Gate::taken);
