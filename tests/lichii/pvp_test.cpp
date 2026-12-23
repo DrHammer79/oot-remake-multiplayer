@@ -1,4 +1,5 @@
 // Tests for player against player (lichii/hook/coop_pvp.cpp).
+#include <algorithm>
 #include <doctest/doctest.h>
 
 #include <cmath>
@@ -254,7 +255,7 @@ TEST_CASE("pvp: a monster's hit while a replayed PvP hit waits is not booked as 
     w.Reset();
     gives = {PendingGive{4, 2, 100, true}};
     w.Follow(gives, 6, 0, true, false, true);
-    CHECK(gives[0].expect == 0);
+    CHECK(CoopPvp::LifeAfter(gives[0]) == 0);
 }
 
 namespace {
@@ -306,19 +307,25 @@ TEST_CASE("pvp: a player's refused hit is still written, and a dropped enemy hit
     gives = {Asked({}, 12, 4, 100, Refused::drop)};
     gives.push_back(Asked(gives, 12, 2, 120, Refused::write));
     CHECK(gives[1].expect == 6);
-    CoopPvp::DropRefused(gives, 0, 12);
+    CoopPvp::DropRefused(gives, 0);
     REQUIRE(gives.size() == 1);
     CHECK(gives[0].expect == 10);
-    // Near death the player's hit is still a whole one.
-    gives = {Asked({}, 2, 4, 100, Refused::drop)};
-    gives.push_back(Asked(gives, 2, 4, 120, Refused::write));
-    CoopPvp::DropRefused(gives, 0, 2);
-    CHECK(gives[0].expect == 0);
+    // Near death (less life than both take) the player's hit is still a whole one, its replay in our Link's Life
+    // (`written`) and refused too.
+    for (const std::int32_t life : {2, 4, 6}) {
+        CAPTURE(life);
+        gives = {Asked({}, life, 4, 100, Refused::drop)};
+        gives.push_back(Asked(gives, life, 4, 120, Refused::write));
+        gives[0].written = gives[1].written = true;
+        CoopPvp::DropRefused(gives, 0);
+        CHECK(CoopPvp::StepOf(gives[0], life, 520, 400) == GiveStep::write);
+        CHECK(CoopPvp::LifeAfter(gives[0]) == std::max(0, life - 4));
+    }
     // The player's hit landed meanwhile (life 10): taken, not dealt again.
     gives = {Asked({}, 12, 4, 100, Refused::drop)};
     gives.push_back(Asked(gives, 12, 2, 120, Refused::write));
     gives[1].written = true;
-    CoopPvp::DropRefused(gives, 0, 10);
+    CoopPvp::DropRefused(gives, 0);
     CHECK(CoopPvp::StepOf(gives[0], 10, 200, 400) == GiveStep::taken);
 }
 
@@ -431,7 +438,7 @@ TEST_CASE("pvp: hurts waiting together expect lives after each other") {
     // A waiting hurt already landed this read (expect above life): the new one starts from the life.
     gives = {PendingGive{2, 10, 100, true}};
     CHECK(CoopPvp::NextExpect(gives, 9, 3) == 6);
-    CHECK(CoopPvp::NextExpect({}, 2, 3) == 0);  // never below 0
+    CHECK(CoopPvp::LifeAfter(PendingGive{3, CoopPvp::NextExpect({}, 2, 3), 100, true}) == 0);  // never below 0
     // The first lands; the second still waits for its own.
     CoopPvp::LinkLifeWatch w;
     gives = {PendingGive{4, 8, 100, true}, PendingGive{4, 4, 100, true}};
