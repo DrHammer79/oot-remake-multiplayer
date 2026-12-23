@@ -37,7 +37,8 @@ void Book::Publish(std::span<const Boss> bosses) {
     const auto gone = [&](const auto& e) {
         return std::none_of(bosses_.begin(), bosses_.end(), [&](const Boss& b) { return b.key == e.first; });
     };
-    std::erase_if(copies_, gone);
+    // A copy gone (a load, a wipe): its next one's hold starts anew, not from the last try's first ask.
+    if (std::erase_if(copies_, gone) != 0) held_since_.clear();
     std::erase_if(owned_, gone);
     for (const Boss& b : bosses_) {
         if (b.copy) {
@@ -68,6 +69,7 @@ std::optional<std::uint32_t> Book::OutFor(std::uint64_t key, std::uint64_t now_u
     if (it->second.sent != it->second.seq) {
         it->second.sent = it->second.seq;
         if (fresh != nullptr) *fresh = true;
+        Say("boss ask: our boss's ask " + std::to_string(it->second.seq) + " goes out to its copies");
     }
     return it->second.seq;
 }
@@ -85,6 +87,8 @@ void Book::MarkIn(std::uint64_t key, std::uint32_t seq, std::uint64_t now_us, st
     c.seq = seq;
     c.asked_at = std::max<std::uint64_t>(now_us, 1);
     c.forced = false;
+    Say("boss ask: player " + std::to_string(owner) + "'s game asked a scene of its boss (ask " + std::to_string(seq) +
+        "): our copy's request may pass");
 }
 
 void Book::CopyRose(std::uint64_t key, std::uint64_t now_us) {
@@ -92,7 +96,7 @@ void Book::CopyRose(std::uint64_t key, std::uint64_t now_us) {
     copies_[key].rose_at = std::max<std::uint64_t>(now_us, 1);
 }
 
-std::vector<Boss> Book::Due(std::uint64_t now_us) {
+std::vector<Boss> Book::Due(std::uint64_t now_us, const std::function<bool(const Boss&)>& can) {
     std::lock_guard lock(mutex_);
     std::vector<Boss> due;
     for (auto& [key, c] : copies_) {
@@ -104,8 +108,12 @@ std::vector<Boss> Book::Due(std::uint64_t now_us) {
         if (c.rose_at != 0 && c.rose_at + kForceAfterUs >= c.asked_at) {
             continue;
         }
-        c.forced = true;
+        if (c.passed_at != 0 && c.passed_seq == c.seq) {
+            continue;  // its own request went through for this ask (a flag's rise is not always read)
+        }
         const auto b = std::find_if(bosses_.begin(), bosses_.end(), [key](const Boss& x) { return x.key == key; });
+        if (b != bosses_.end() && can && !can(*b)) continue;
+        c.forced = true;
         if (b != bosses_.end()) due.push_back(*b);
     }
     return due;

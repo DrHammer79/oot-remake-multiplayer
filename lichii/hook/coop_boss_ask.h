@@ -13,6 +13,7 @@
 // No session (Solo): nothing is fed, the gate has no copy listed and lets every request through.
 
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <mutex>
 #include <optional>
@@ -55,6 +56,9 @@ enum class Verdict : std::uint8_t {
 inline constexpr std::uint64_t kGlueAskUs = 30'000'000;  // a scene our glue asks passes the gate this long
 std::string_view VerdictName(Verdict v);
 
+// Every time here is our own steady clock (CoopEvery::NowUs), never the session's server clock: the gate stamps an ask
+// on the game's thread, the object walk reads its age, and a mark aged by the other clock is never sent
+// (fix-gohma-host-no-drop-scene-0152).
 class Book {
 public:
     // Every frame (the walk's bosses, owner and copy, dead ones too: the death is asked by a dead boss).
@@ -69,7 +73,9 @@ public:
     // Our copy's own flag rose.
     void CopyRose(std::uint64_t key, std::uint64_t now_us);
     // The copies whose flag is to be set now (each owner ask at most once), with their names.
-    std::vector<Boss> Due(std::uint64_t now_us);
+    // fix-gohma-host-no-drop-scene-0152: never one whose own request this ask let through already (it plays the scene).
+    // `can` (none: always): false keeps a due copy for a later call, while its owner's ask is fresh.
+    std::vector<Boss> Due(std::uint64_t now_us, const std::function<bool(const Boss&)>& can = {});
     // Our scene glue asks for `request` itself now (coop_boss_scenes.h Actions::play: another game started it).
     void Allow(std::string_view request, std::uint64_t now_us);
     // The wrap (any game thread): our game asks for the event `request`. fix-boss-end-hold-0144: OUR boss's own request
