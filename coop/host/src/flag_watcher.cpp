@@ -1672,6 +1672,19 @@ void FlagWatcher::end_window(FlagStore& store, std::vector<Outgoing>& out) {
     // A room's own switch state the game resets itself (one way) is the
     // room's: never reset for the group, never put back.
     if (one_way_.contains(key)) continue;
+    // last_ may be what the load showed on the way, not the group's: a held flag read 0 in the cleared table while the
+    // group's 1 waited, then our save came in with the 1 itself and the waiting write was dropped. That 0 put 'back'
+    // left our game without a flag the group has, again on every later load. The group's value is group_.
+    if (const auto group = group_.find(key); group != group_.end() && !store.is_count(key)) {
+      if (role_ == FlagRole::player && !own_save) {
+        it->second = group->second;
+        if (it->second == *now) continue;
+      } else if (role_ == FlagRole::host && window_retry_ && group->second == *now) {
+        it->second = *now;
+        raised[key] = *now;  // it may have waited here unsaid: no diff sees it now, so it is said
+        continue;
+      }
+    }
     if (role_ == FlagRole::host && window_retry_) {
       // Game Over's Try Again: not a save the host chose. The group's values (last_: the host's game had them
       // before the load) go back into our game, as a guest's load does; nothing goes out.
