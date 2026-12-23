@@ -1281,6 +1281,8 @@ class Session {
     std::uint64_t active_at = 0;
     std::optional<protocol::Vec3> active_place;
     std::string nickname;
+    // The enemy files its HELLO named (protocol 31); the host's are what a joiner's are checked against.
+    std::optional<protocol::EnemyFiles> enemies{};
     // Its last MOD_LIST, with its number (docs/protocol.md, "Mods").
     std::optional<protocol::ModList> mods;
     std::uint64_t mods_differ_since = 0;  // mods gate: when its list was first seen to differ from the host's; 0 none
@@ -1303,7 +1305,7 @@ class Session {
     protocol::spawn_guard::Budget spawn_budget;
     std::uint64_t spawn_refused_logged_us = 0;
     std::uint64_t spawn_refused_unlogged = 0;
-    // Item 3: its DROP_SPAWNs' and its room events' (DUNGEON_EVENT, SWITCH_STATE, STORY_END) rates, and every refusal
+    // Item 3: its DROP_SPAWNs' and its room events' (DUNGEON_EVENT, SWITCH_STATE, STORY_END, STORY_RUNS) rates, and every refusal
     // of the guard it took (spawns, drops, floods, unkept boss deaths), for moderation (guard_refusals).
     protocol::spawn_guard::Rate drop_rate;
     protocol::spawn_guard::Rate room_event_rate;
@@ -1702,6 +1704,10 @@ class Session {
   std::size_t counted_players(std::uint8_t boss_room) const;
   void on_boss_hit(const Connection& c);
   void tell_boss_difficulty();
+  // A scene's enemy count, one for every game in it (docs/protocol.md, "Difficulty", SCENE_ENEMIES).
+  bool fix_scene_enemies(const std::string& scene);
+  void fix_all_scene_enemies();
+  void tell_scene_enemies(ConnectionId id, const Connection& c);
   void on_mods(ConnectionId id, Connection& c, protocol::Message& message, std::uint64_t now_us);
   // Seed gate (SessionConfig::seed_gate): the gate for a joiner against the host now; what REFUSED wrong_world says of
   // the host; the joiners who wait for the host's seed check, admitted or refused again (after the host's MOD_LIST,
@@ -1862,6 +1868,7 @@ class Session {
                 std::uint64_t now_us);
   void forget_empty_world(const std::string& scene);
   void forget_empty_dead(const std::string& scene);
+  void forget_empty_enemies(const std::string& scene);
   // A scene a player dropped from: kept until drop_kept_ says (scene_kept), even if the others walk out.
   void keep_dropped_scene(const std::string& scene, std::uint64_t now_us);
   void forget_dropped_scene(const std::string& scene);
@@ -2408,7 +2415,7 @@ class Session {
   // sourced DROP_SPAWN (its roller); forgotten with the grass (forget_empty_grass), at most kMaxDropSources a scene.
   std::map<std::string, std::map<protocol::ObjectId, std::uint8_t>> drop_sources_;
   static constexpr std::size_t kMaxDropSources = 1024;
-  // fix-scene-relay-order-0143: DUNGEON_EVENT and SWITCH_STATE relayed in the last scene_relay_late_us, oldest first,
+  // fix-scene-relay-order-0143: DUNGEON_EVENT, SWITCH_STATE and STORY_RUNS relayed in the last scene_relay_late_us, oldest first,
   // with the players that had them (relay_to_scene, replay_scene_relays).
   struct SceneRelay {
     std::string scene;
@@ -2432,6 +2439,9 @@ class Session {
   };
   std::map<std::string, std::map<protocol::ObjectId, Dead>> dead_;
   static constexpr std::size_t kMaxDeadPerScene = 1024;
+  // The enemy count every game in a scene plans its extra enemies with (fix_scene_enemies). Kept as dead_: until
+  // nobody is in the scene. Not save state: a host's save load leaves it.
+  std::map<std::string, std::uint16_t> scene_enemies_;
   // Scenes whose last player dropped, and until when their breaks, grass and kills are kept for its rejoin
   // (drop_keep_us). At most kMaxDropKept: the one ending first goes.
   std::map<std::string, std::uint64_t> drop_kept_;

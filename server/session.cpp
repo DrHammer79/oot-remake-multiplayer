@@ -563,6 +563,7 @@ void Session::admit(ConnectionId id, Connection& c, const Hello& hello,
     ++stats_.world_refused;
     const char* what = check.mismatch == WorldMismatch::missing       ? " lacks the host's randomizer seed "
                        : check.mismatch == WorldMismatch::other_files ? " has the host's randomizer seed built unlike it: "
+                       : check.mismatch == WorldMismatch::enemies     ? " has other enemy files than the host"
                                                                       : " plays a randomizer seed the host does not: ";
     refuse(id, c, RefuseReason::wrong_world, now_us, hello.nickname + what + check.seed,
            host_world(check.mismatch));
@@ -740,6 +741,7 @@ void Session::admit(ConnectionId id, Connection& c, const Hello& hello,
   c.active_at = now_us;
   c.number = welcome.player_number;
   c.nickname = hello.nickname;
+  c.enemies = hello.enemies;
   c.player_key = player_key;
   // The Lobby: a key another player in has too (a kit copied to a friend):
   // this one is known by name, so a mute or ban of one never takes both.
@@ -829,6 +831,11 @@ void Session::admit(ConnectionId id, Connection& c, const Hello& hello,
   }
   // The difficulty in force, always: with this player in, and the others
   // are told when one more player moved the automatic scaler.
+  // SCENE_ENEMIES with no scene goes first: before this game knows a count above 100 it knows that a scene's extra
+  // enemies wait for the scene's own number here (a server before 0.15.2 never says it).
+  if (const auto c = connections_.find(id); c != connections_.end() && !c->second.parent) {
+    send(id, kChannelSession, SceneEnemies{});
+  }
   send(id, kChannelSession, difficulty());
   tell_difficulty_change(id);
   // Mods: everyone else's list and the host's shared mod settings.
@@ -1426,7 +1433,7 @@ void Session::dispatch_player_message(ConnectionId id, Connection& c, std::uint8
     return;
   }
   if (std::holds_alternative<DungeonEvent>(message) || std::holds_alternative<SwitchState>(message) ||
-      std::holds_alternative<StoryEnd>(message)) {
+      std::holds_alternative<StoryEnd>(message) || std::holds_alternative<StoryRuns>(message)) {
     // fix-spawn-grief-0144 item 3: a player's room events at a game's rate, not a flood forced on its scene.
     if (!c.room_event_rate.Take(now_us, protocol::spawn_guard::kRoomEventBurst,
                                 protocol::spawn_guard::kRoomEventRefillUs)) {
@@ -1435,17 +1442,20 @@ void Session::dispatch_player_message(ConnectionId id, Connection& c, std::uint8
       guard_refused(c,
                     std::string(std::holds_alternative<DungeonEvent>(message)  ? "DUNGEON_EVENT"
                                 : std::holds_alternative<SwitchState>(message) ? "SWITCH_STATE"
+                                : std::holds_alternative<StoryRuns>(message)   ? "STORY_RUNS"
                                                                                : "STORY_END") +
                         ": too fast",
                     now_us, /*toward_kick=*/false);
       return;
     }
   }
-  if (std::holds_alternative<DungeonEvent>(message) || std::holds_alternative<SwitchState>(message)) {
-    // deku-dungeon-2, room-objects: relayed to the others in the sender's scene, never kept.
+  if (std::holds_alternative<DungeonEvent>(message) || std::holds_alternative<SwitchState>(message) ||
+      std::holds_alternative<StoryRuns>(message)) {
+    // deku-dungeon-2, room-objects, story-start-after-entry: relayed to the others in the sender's scene, never kept.
     set_sender(message, c.number);
     const std::string& scene = std::holds_alternative<DungeonEvent>(message) ? std::get<DungeonEvent>(message).scene
-                                                                             : std::get<SwitchState>(message).scene;
+                               : std::holds_alternative<SwitchState>(message) ? std::get<SwitchState>(message).scene
+                                                                              : std::get<StoryRuns>(message).scene;
     if (!scene_ok) {  // late, from the scene it left (fix-scene-relay-order-0143: as it came, not as it left the queue)
       ++stats_.scene_relay_late;
       withhold(c, type_of(message));
@@ -1936,6 +1946,7 @@ void Session::tell_difficulty_all() {
   for (const auto& [id, c] : connections_) {
     if (c.state == State::joined) actions_.push_back(SendAction{id, kChannelSession, bytes});
   }
+  fix_all_scene_enemies();
 }
 
 // The host chooses the difficulty for everyone. Anyone else's is ignored
@@ -1960,6 +1971,7 @@ void Session::on_difficulty(ConnectionId id, Connection& c, const Difficulty& m)
   send(id, kChannelSession, now);
   send_to_others(id, kChannelSession, now);
   tell_boss_difficulty();
+  fix_all_scene_enemies();
   log("difficulty set by player " + std::to_string(c.number) + ": " +
       std::string(now.preset == DifficultyPreset::easy     ? "easy"
                   : now.preset == DifficultyPreset::normal ? "normal"
@@ -2036,6 +2048,43 @@ void Session::tell_difficulty_change(ConnectionId except) {
   if (now.values == difficulty_told_) return;
   difficulty_told_ = now.values;
   send_to_others(except, kChannelSession, now);
+  fix_all_scene_enemies();
+}
+
+// A scene's extra enemies are planned by every game in it with one number, the server's (docs/protocol.md,
+// "Difficulty"): the first enemy count above 100% in force while someone is there, kept until the scene is empty.
+// True when it got its number now; every game in it is told then.
+bool Session::fix_scene_enemies(const std::string& scene) {
+  if (scene_enemies_.contains(scene) || !scene_has_player(scene)) return false;
+  const std::uint16_t count = difficulty().values.count_pct;
+  if (count <= 100) return false;
+  scene_enemies_[scene] = count;
+  log("scene " + scene + ": enemies " + std::to_string(count) + "% while anyone is there");
+  for (const auto& [id, c] : connections_) {
+    if (c.state == State::joined && !c.parent && c.scene == scene) {
+      send(id, kChannelSession, SceneEnemies{scene, count});
+    }
+  }
+  return true;
+}
+
+// The count in force moved: scenes with players that stood at 100% until now.
+void Session::fix_all_scene_enemies() {
+  std::set<std::string> scenes;
+  for (const auto& [id, c] : connections_) {
+    if (c.state == State::joined && !c.scene.empty()) scenes.insert(c.scene);
+  }
+  for (const std::string& scene : scenes) fix_scene_enemies(scene);
+}
+
+// A game that came into its scene, or loaded it again: the scene's number, or 0 for none. On the title (no scene): no
+// scene and 0, so the number of the scene it left does not plan its next load there, which may be given another. (A
+// split-screen player's game is told with its own player.)
+void Session::tell_scene_enemies(ConnectionId id, const Connection& c) {
+  if (c.parent) return;
+  const auto fixed = scene_enemies_.find(c.scene);
+  send(id, kChannelSession,
+       SceneEnemies{c.scene, fixed != scene_enemies_.end() ? fixed->second : std::uint16_t{0}});
 }
 
 // Mods (docs/protocol.md, "Mods"). A MOD_LIST is kept per player and passed
@@ -2151,7 +2200,7 @@ void Session::mods_gate_check(std::uint64_t now_us) {
 JoinCheck Session::world_check(const Hello& hello) const {
   if (!config_.seed_gate || !host_) return {};
   const Connection& host = connections_.at(*host_);
-  return join_check(host.mods ? &*host.mods : nullptr, hello.seeds);
+  return join_check(host.mods ? &*host.mods : nullptr, hello.seeds, host.enemies, hello.enemies);
 }
 
 JoinWorld Session::host_world(WorldMismatch mismatch) const {
@@ -2163,6 +2212,7 @@ JoinWorld Session::host_world(WorldMismatch mismatch) const {
     const Connection& host = connections_.at(*host_);
     w.host_name = host.nickname;
     if (host.mods) w.host_seeds = seed_entries(*host.mods);
+    w.host_enemies = host.enemies;
   }
   if (w.host_name.empty()) w.host_name = "host";
   if (mod_settings_) {
@@ -2908,9 +2958,12 @@ void Session::new_room() {
   count_order_.clear();
   for (auto& [id, c] : connections_) {
     c.load_acked = 0;
+    c.missing_acked = 0;
     // The host heard of the old room at its join; the guests hear of the new one after this (judge_game).
     if (host_ == id) send(id, kChannelProgress, FlagLoad{room_id_, load_seq_});
   }
+  // Dropped players too: their old number would say they have a host load of this room they missed (resync_rejoiner).
+  for (Departed& d : departed_) d.load_acked = 0;
   log("another game than the last session's: a new room, nothing owed to the last one is taken");
 }
 
@@ -3138,6 +3191,7 @@ bool Session::set_scene(ConnectionId id, Connection& c, const std::string& scene
       ++stats_.same_scene_reloads;
       log("player " + std::to_string(c.number) + " loaded " + scene +
           " again (no scene change): its spawns are sent again at its next list");
+      tell_scene_enemies(id, c);
     }
     c.load_scene.clear();
   }
@@ -3174,6 +3228,8 @@ bool Session::set_scene(ConnectionId id, Connection& c, const std::string& scene
   forget_empty_grass(left);
   forget_empty_world(left);
   forget_empty_dead(left);
+  forget_empty_enemies(left);
+  if (!fix_scene_enemies(scene)) tell_scene_enemies(id, c);
   // What was broken and moved here before this player came (docs/world.md).
   for (const Message& m : world_.replay(scene)) {
     send(id, kChannelSession, m);
@@ -3216,6 +3272,7 @@ bool Session::name_scene(Connection& c, const std::string& scene) {
 bool Session::arrival_scene_ok(Connection& c, const Message& message) {
   if (const auto* e = std::get_if<DungeonEvent>(&message)) return name_scene(c, e->scene);
   if (const auto* s = std::get_if<SwitchState>(&message)) return name_scene(c, s->scene);
+  if (const auto* r = std::get_if<StoryRuns>(&message)) return name_scene(c, r->scene);
   if (const auto* p = std::get_if<PlatformClock>(&message)) return name_scene(c, p->scene);
   if (const auto* k = std::get_if<PlatformCounter>(&message)) return name_scene(c, k->scene);
   return true;
@@ -3979,6 +4036,10 @@ void Session::forget_empty_dead(const std::string& scene) {
   if (!scene_kept(scene)) dead_.erase(scene);  // the games load it anew
 }
 
+void Session::forget_empty_enemies(const std::string& scene) {
+  if (!scene_kept(scene)) scene_enemies_.erase(scene);  // the next one in gives it the count in force then
+}
+
 // A player in it, or its last player dropped a moment ago: an auto-rejoin keeps that game in the room
 // (AfterJoin::stay), nothing loaded anew, so its breaks and kills still stand there and must for a later entrant.
 bool Session::scene_kept(const std::string& scene) const {
@@ -4009,6 +4070,7 @@ void Session::forget_dropped_scene(const std::string& scene) {
   forget_empty_grass(scene);
   forget_empty_world(scene);
   forget_empty_dead(scene);
+  forget_empty_enemies(scene);
   ++stats_.drop_kept_forgotten;
   log("forgot scene " + scene + ": nobody came back in time");
 }
@@ -7277,6 +7339,7 @@ void Session::remove_player(ConnectionId id, LeaveReason reason, std::uint64_t n
   forget_empty_grass(c.scene);
   forget_empty_world(c.scene);
   forget_empty_dead(c.scene);
+  forget_empty_enemies(c.scene);
   log("player " + std::to_string(c.number) + " left: " + c.nickname +
       (!why.empty() ? " (" + why + ")" : reason == LeaveReason::timed_out ? " (timed out)" : ""));
   if (player_count() == 0) {
@@ -7319,6 +7382,7 @@ void Session::remove_player(ConnectionId id, LeaveReason reason, std::uint64_t n
     drop_sources_.clear();
     world_.clear();
     dead_.clear();
+    scene_enemies_.clear();
     drop_kept_.clear();
     scene_relays_.clear();
     boss_hearts_.clear();  // as the flags: a new group (a new save) has its own containers
@@ -8245,7 +8309,10 @@ bool Session::spawn_allowed(Connection& c, const ObjectSpawn& spawn, protocol::s
   namespace guard = protocol::spawn_guard;
   // design-rogue-bosses B0: a Trial boss wave's mini-boss is a made boss only while the host's run is on; in story
   // play (or on the official game) it is refused as any other boss body.
-  if (kind == guard::Kind::trial_boss && !trial_run_on()) kind = guard::Kind::refused;
+  // design-trial-six-merge-0153: the run's chests and pots too.
+  if ((kind == guard::Kind::trial_boss || kind == guard::Kind::trial_prop) && !trial_run_on()) {
+    kind = guard::Kind::refused;
+  }
   // fix-dmt-rocks-spawn-guard-0152: the trail's rocks only from a player on the trail.
   if (kind == guard::Kind::trail_rock && !guard::IsTrailRockScene(c.scene)) kind = guard::Kind::refused;
   std::size_t live = 0;
@@ -8256,7 +8323,8 @@ bool Session::spawn_allowed(Connection& c, const ObjectSpawn& spawn, protocol::s
       }
     }
   }
-  const bool trial = (kind == guard::Kind::enemy || kind == guard::Kind::trial_boss) && trial_run_on();
+  const bool trial = (kind == guard::Kind::enemy || kind == guard::Kind::trial_boss || kind == guard::Kind::trial_prop) &&
+                     trial_run_on();
   // fix-placed-announce-burst-0151: Link distance only for what a game makes at its own Link (ReachJudged); a place
   // that is not finite is refused for every kind.
   if (kind != guard::Kind::refused && spawn_far(c, spawn, now_us) &&

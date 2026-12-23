@@ -743,7 +743,8 @@ TEST_CASE("rogue level: the cool-abilities P2 rows are offered (the trial one ne
         }
         return nullptr;
     };
-    for (const char* id : {"storm_call", "frost_nova", "fire_trail", "spin_tempest", "farores_step", "boomerang_orbit"}) {
+    for (const char* id : {"storm_call", "frost_nova", "fire_trail", "spin_tempest", "farores_step", "boomerang_orbit",
+                           "goron_tumble", "full_stride", "sure_footing"}) {
         INFO(id);
         const lv::Row* r = row(id);
         REQUIRE(r != nullptr);
@@ -757,6 +758,9 @@ TEST_CASE("rogue level: the cool-abilities P2 rows are offered (the trial one ne
     CHECK(lv::AboutOf(*row("thunderclap"), 1).find("Stuns 6 foes, 400% blasts every 2.4 s") != std::string::npos);
     CHECK(lv::AboutOf(*row("blazing_stride"), 1).find("Moving burns 5 foes; effects fire 35% sooner") != std::string::npos);
     CHECK(lv::AboutOf(*row("chu_stampede"), 1).find("5 Bombchus every 4 s; effects fire 35% sooner") != std::string::npos);
+    CHECK(lv::AboutOf(*row("goron_tumble"), 5).find("Rolling into a foe stuns it, once every 1.5 s") != std::string::npos);
+    CHECK(lv::AboutOf(*row("full_stride"), 3).find("At full Momentum, weapons make 1 more for 8 s") != std::string::npos);
+    CHECK(lv::AboutOf(*row("sure_footing"), 1).find("A hit costs 4 levels of Momentum, not all") != std::string::npos);
     CHECK(lv::AboutOf(*row("farores_step"), 5).find("Dodges one hit every 8 s, then a 1.5 s ward") != std::string::npos);
 }
 

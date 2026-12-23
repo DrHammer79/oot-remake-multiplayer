@@ -292,6 +292,21 @@ TEST_CASE("objects: the owner sends samples at most 20 a second, once a second w
     CHECK(All<proto::ObjectSample>(Tick(sync, 1500 * kMs, {Enemy(0x100, 0x11, 2, 2.0f)})).size() == 1);
 }
 
+TEST_CASE("objects: the fights the player count asks about are our own living enemies hit lately") {
+    Sync sync;
+    Tick(sync, 0, {Enemy(0x100, 0x11, 6, 3.0f), Enemy(0x200, 0x22, 6, 9.0f)});
+    Own(sync, *sync.IdOf(0x100), 1, 1);
+    Own(sync, *sync.IdOf(0x200), 2, 1);
+    Tick(sync, 10 * kMs, {Enemy(0x100, 0x11, 6, 3.0f), Enemy(0x200, 0x22, 6, 9.0f)});
+    CHECK(sync.OurFights(10 * kMs).empty());
+    // Both hit: only ours is our fight.
+    Tick(sync, 20 * kMs, {Enemy(0x100, 0x11, 5, 3.0f), Enemy(0x200, 0x22, 5, 9.0f)});
+    const auto fights = sync.OurFights(20 * kMs);
+    REQUIRE(fights.size() == 1);
+    CHECK(fights[0][0] == doctest::Approx(3.0f));
+    CHECK(sync.OurFights(20 * kMs + Sync::kFightUs).empty());
+}
+
 TEST_CASE("objects: a hit on a copy goes to the owner as DAMAGE, summed over 100 ms") {
     Sync sync;
     Tick(sync, 0, {Enemy(0x100, 0x11, 6)});
@@ -13751,6 +13766,111 @@ TEST_CASE("hv raise: every raised kind is made in the other games, and is no twi
     CHECK(b.IdOf(0x200) == from_b[0].id);
 }
 
+TEST_CASE("rogue prop: a run's chest and pot are shared as made ids of their kind, and are no run enemies") {
+    using Prop = CoopRogueProp::Kind;
+    const std::string chest(CoopRogueProp::kChestSmall), pot(CoopRogueProp::kPot);
+    const std::uint64_t none = 0;
+    auto chest_seen = Enemy(0x100, none, 1, 0.0f, chest);
+    chest_seen.life.reset();
+    Sync host;  // player 1, the run's owner
+    host.SetRogueRun(true, 0);
+    host.SetPlayer(proto::Vec3{6.0f, 0.0f, 0.0f});
+    // A chest nobody made for the run is no shared object: a story chest is a flag.
+    CHECK(All<proto::ObjectSpawn>(Tick(host, 0, {chest_seen}, 1)).empty());
+    host.ShareProp(0x100, chest, Prop::chest);
+    host.ShareProp(0x200, pot, Prop::pot);
+    CHECK(host.IsPropAt(0x100));
+    const auto spawns =
+        All<proto::ObjectSpawn>(Tick(host, 5 * kMs, {chest_seen, Enemy(0x200, none, 1, 8.0f, pot)}, 1));
+    REQUIRE(spawns.size() == 2);
+    for (const auto& s : spawns) {
+        CHECK(Sync::PropKind(s.id) == (s.actor == chest ? Prop::chest : Prop::pot));
+        CHECK_FALSE(host.IsRogue(s.id));
+        CHECK_FALSE(Sync::IsRaised(s.id));
+    }
+    CHECK(host.PropsHere().size() == 2);
+    CHECK(host.RogueCounts().total == 0);
+
+    // A guest in the run makes both, as the game's own and never again once gone.
+    Sync guest;  // player 2
+    guest.SetRogueRun(true, 0);
+    Tick(guest, 0, {}, 2);
+    for (const auto& s : spawns) guest.Receive(s);
+    Tick(guest, 5 * kMs, {}, 2);
+    REQUIRE(guest.Creates().size() == 2);
+    for (const auto& c : guest.Creates()) {
+        CHECK(c.prop);
+        CHECK(c.remakes == 0);
+    }
+    // Out of a run (story play), or with a kind that is not its actor's, neither is made.
+    Sync story;
+    Tick(story, 0, {}, 2);
+    for (const auto& s : spawns) story.Receive(s);
+    Tick(story, 5 * kMs, {}, 2);
+    CHECK(story.Creates().empty());
+    Sync wrong;
+    wrong.SetRogueRun(true, 0);
+    Tick(wrong, 0, {}, 2);
+    auto odd = spawns[0];
+    odd.id.value ^= CoopRogueProp::KindBits(Prop::torch);
+    wrong.Receive(odd);
+    Tick(wrong, 5 * kMs, {}, 2);
+    CHECK(wrong.Creates().empty());
+}
+
+TEST_CASE("rogue prop: a broken pot names its breaker once, also one a leaving maker handed to us") {
+    using Prop = CoopRogueProp::Kind;
+    const std::string pot(CoopRogueProp::kPot);
+    const std::uint64_t none = 0;
+    Sync host;
+    host.SetRogueRun(true, 0);
+    host.SetPlayer(proto::Vec3{50.0f, 0.0f, 0.0f});  // far: not broken by us
+    Tick(host, 0, {}, 1);
+    host.ShareProp(0x200, pot, Prop::pot);
+    const auto spawns = All<proto::ObjectSpawn>(Tick(host, 5 * kMs, {Enemy(0x200, none, 1, 0.0f, pot)}, 1));
+    REQUIRE(spawns.size() == 1);
+    proto::Damage hit;
+    hit.player_number = 3;
+    hit.id = spawns[0].id;
+    hit.amount = 1;
+    host.Receive(hit);
+    Tick(host, 10 * kMs, {Enemy(0x200, none, 1, 0.0f, pot)}, 1);
+    std::vector<Sync::PropGone> gone;
+    for (int i = 1; i <= 4; ++i) {
+        Tick(host, (10 + 5 * static_cast<std::uint64_t>(i)) * kMs, {}, 1);
+        for (auto& g : host.TakePropsGone()) gone.push_back(g);
+    }
+    REQUIRE(gone.size() == 1);
+    CHECK(gone[0].by == 3);
+    CHECK(gone[0].broken);
+    CHECK(gone[0].id == spawns[0].id);
+
+    // Player 1's pot, player 2's to answer for since player 1 left; player 2's Link smashes it.
+    Sync heir;
+    heir.SetRogueRun(true, 0);
+    heir.SetPlayer(proto::Vec3{1.0f, 0.0f, 0.0f});
+    Tick(heir, 0, {}, 2);
+    heir.Receive(spawns[0]);
+    Tick(heir, 5 * kMs, {}, 2);
+    REQUIRE(heir.Creates().size() == 1);
+    const std::uint64_t key = heir.Creates()[0].key;
+    heir.Bind({{key, 0x300}});
+    CHECK(heir.IsPropAt(0x300));
+    Tick(heir, 10 * kMs, {Enemy(0x300, none, 1, 0.0f, pot)}, 2);
+    Own(heir, spawns[0].id, 2);
+    Tick(heir, 15 * kMs, {Enemy(0x300, none, 1, 0.0f, pot)}, 2);
+    std::size_t removes = 0;
+    gone.clear();
+    for (int i = 1; i <= 4; ++i) {
+        const auto out = Tick(heir, (15 + 5 * static_cast<std::uint64_t>(i)) * kMs, {}, 2);
+        removes += All<proto::ObjectRemove>(out).size();
+        for (auto& g : heir.TakePropsGone()) gone.push_back(g);
+    }
+    REQUIRE(gone.size() == 1);
+    CHECK(gone[0].by == 2);
+    CHECK(removes == 1);  // gone for everyone
+}
+
 TEST_CASE("build-trial-counts-0144 6b: a rogue id counts only while its object lives here, whatever removed it") {
     const std::string kind = "Enemy_Moblin";
     Sync guest;
@@ -15548,4 +15668,61 @@ TEST_CASE("kill owed: waits grow to a minute, a rename is followed, another room
     for (std::size_t i = 0; i < Ledger::kMost + 5; ++i) a.Note(credit, false, 0);
     CHECK(a.Size() == Ledger::kMost);
     CHECK(a.Due(5'000).front().seq == 2);  // the boss's (the second kill noted) is still owed
+}
+
+TEST_CASE("kill owed: with the forms off no kill is owed and nothing goes again") {
+    KillOwer a;
+    KillTaker b;
+    a.ledger.Forms(false);
+    Tick(a.sync, 0, {Enemy(0x100, 0x11, 3, 0.0f, KillTaker::kBoss)});
+    const proto::ObjectId id = *a.sync.IdOf(0x100);
+    Own(a.sync, id, 1);
+    a.sync.Receive(Hit(id, 2, 5));
+    const auto step = Tick(a.sync, 10 * kMs, {Enemy(0x100, 0x11, 3, 0.0f, KillTaker::kBoss)});
+    int credits = 0, owed = 0;
+    for (const auto& m : step.send) {
+        credits += std::holds_alternative<proto::KillCredit>(m) ? 1 : 0;
+        owed += std::holds_alternative<proto::KillOwed>(m) ? 1 : 0;
+    }
+    CHECK(credits == 1);  // as before
+    CHECK(owed == 0);
+    CHECK(a.ledger.Size() == 0);
+    CHECK(a.ledger.Due(9'000'000).empty());
+
+    a.ledger.Forms(true);  // the host turns them on: only the kills from now on are owed
+    CHECK(a.ledger.Due(9'000'000).empty());
+    CHECK(a.ledger.Note(proto::KillCredit{0, 2, KillTaker::kBoss}, true, 9'000'000));
+    a.ledger.Forms(false);  // our own rejoin: off until the host's settings are here again
+    CHECK(a.ledger.Due(9'005'000).empty());
+    a.ledger.Forms(true);
+    const auto due = a.ledger.Due(9'006'000);
+    REQUIRE(due.size() == 1);
+    CHECK(b.Get(due[0]));
+    CHECK(b.counter == 1);
+}
+
+TEST_CASE("kill owed: a kill nobody answers for is dropped after five full waits, a boss's is kept") {
+    using CoopKillOwed::Ledger;
+    Ledger a(77);
+    a.Session({{2, "Zelda"}}, 5);
+    CHECK(a.Note({0, 2, "Enemy_Stalchild"}, false, 0));
+    CHECK(a.Note({0, 2, KillTaker::kBoss}, true, 0));
+    std::vector<std::uint64_t> sent, boss;
+    for (std::uint64_t ms = 0; ms <= 500'000; ms += 1'000) {
+        for (const auto& k : a.Due(ms)) (k.seq == 1 ? sent : boss).push_back(ms);
+    }
+    CHECK(sent == std::vector<std::uint64_t>{5'000, 10'000, 20'000, 40'000, 80'000, 140'000, 200'000, 260'000, 320'000});
+    CHECK(boss.back() == 500'000);
+    CHECK(a.Size() == 1);
+
+    // A player who is away is waited for, and back again the waits start over.
+    Ledger c(78);
+    c.Session({{2, "Zelda"}, {3, "Saria"}}, 5);
+    CHECK(c.Note({0, 2, "Enemy_Stalchild"}, false, 0));
+    for (std::uint64_t ms = 0; ms <= 330'000; ms += 1'000) c.Due(ms);
+    c.Session({{3, "Saria"}}, 5);
+    CHECK(c.Due(900'000).empty());
+    CHECK(c.Size() == 1);
+    c.Session({{2, "Zelda"}, {3, "Saria"}}, 5);
+    CHECK(c.Due(900'001).size() == 1);
 }

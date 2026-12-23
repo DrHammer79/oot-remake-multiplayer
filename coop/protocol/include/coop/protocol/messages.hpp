@@ -90,6 +90,7 @@ enum class MessageType : std::uint16_t {
   door_play = 590,  // 590 to 594: a door another player opens, seen moving (docs/protocol.md, "Doors seen opening")
   pickup_share = 595,  // 595 to 599: shared item pickups (docs/protocol.md, "Shared item pickups"; 596 to 599 kept)
   story_end = 365,  // 365 to 369: shared story cutscenes (docs/protocol.md, "Story cutscene end")
+  story_runs = 366,  // (docs/protocol.md, "Story cutscene said again")
   player_ride = 385,  // 385 to 389: riding Epona (docs/protocol.md, "Riding")
   platform_clock = 400,  // 400 to 404: moving platforms' clocks (docs/protocol.md, "Moving platforms")
   platform_counter = 401,  // looping platforms' pause counters (docs/protocol.md, "Moving platforms")
@@ -99,6 +100,7 @@ enum class MessageType : std::uint16_t {
   dbno_threat = 473,
   difficulty = 480,  // 480 to 489: difficulty (docs/protocol.md, "Difficulty")
   boss_difficulty = 481,
+  scene_enemies = 482,
   voice_frame = 420,  // 420 to 424: proximity voice chat (docs/protocol.md, "Voice")
   mod_list = 490,  // 490 to 499: mods (docs/protocol.md, "Mods")
   mod_settings = 491,
@@ -184,7 +186,7 @@ using Message = std::variant<Hello, Welcome, Refused, PlayerJoined, PlayerLeft,
                              JoinChallenge, JoinProof, SaveAsk, SavePart, PlayerLife,
                              PvpMode, PvpHit, PvpHurt, FishLure, RejoinToken, RejoinClaim, DungeonEvent, DoorPlay, PlayerRide,
                              OcarinaNote, PlatformClock, PlatformCounter,
-                             DbnoMode, DbnoStatus, DbnoRevive, DbnoThreat, Difficulty, BossDifficulty, VoiceFrame,
+                             DbnoMode, DbnoStatus, DbnoRevive, DbnoThreat, Difficulty, BossDifficulty, SceneEnemies, VoiceFrame,
                              ModList, ModSettings, ModData, LobbyAction, LobbyMutes, LobbyResult,
                              LocalJoin, LocalJoined, LocalLeave, LocalSample, LocalMessage, LinkSound, LinkEffect,
                              BossScene, BossHeart, PlayerLook, SwitchState, JoinKnock, JoinAllow, HostId, PlayerId,
@@ -192,7 +194,7 @@ using Message = std::variant<Hello, Welcome, Refused, PlayerJoined, PlayerLeft,
                              LiftShare, PvpStrike, PvpResult, PvpNative, BossAlive, Emote, PartyWaitMode, NaviSample, NaviState,
                              PlayerInput, PlayerForm, FormMoves, KillCredit, HorseHit, PlayerName,
                              OcarinaSound, SidePick, SideState, PossessAsk, PossessState, RoundState, SideSet, HvScore,
-                             OcarinaBend, StoryEnd, Whisper, FlagDigest, FlagDigestAsk, PickupShare, FlagLoad,
+                             OcarinaBend, StoryEnd, StoryRuns, Whisper, FlagDigest, FlagDigestAsk, PickupShare, FlagLoad,
                              FlagDelta, FlagDeltaAck,
                              HvReady, HvPreflight, HvSetup, GrabState, EventRing, EnemySound,
                              PeerOffer, PeerLink, PeerEnd, SteamHere, SteamPath, MirrorBody,

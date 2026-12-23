@@ -120,7 +120,8 @@ std::optional<Fire> Runner::Step(std::uint64_t now_ms, const Hold& hold, std::si
         Fire f;
         f.row = e.row;
         f.level = e.level;
-        f.count = std::min<std::uint32_t>(CoopRogueArsenal::At(row, row.count, e.level) + extra_,
+        f.count = std::min<std::uint32_t>(CoopRogueArsenal::At(row, row.count, e.level) + extra_ +
+                                              (row.aim == CoopRogueArsenal::Aim::orbit ? 0 : burst_),
                                           static_cast<std::uint32_t>(room));
         f.pct = CoopRogueArsenal::At(row, row.pct, e.level);
         e.last = now_ms;

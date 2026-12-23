@@ -247,12 +247,22 @@ bool other_release(proto::RefuseReason reason) {
   return reason == proto::RefuseReason::wrong_protocol_version || reason == proto::RefuseReason::wrong_coop_version;
 }
 
+// wrong_world for the enemy files alone: the seeds are the host's, so no word about a seed.
+bool other_enemies(const Event& event) {
+  return event.refuse_reason == proto::RefuseReason::wrong_world && event.world &&
+         event.world->mismatch == proto::WorldMismatch::enemies;
+}
+
 // The reason's words before its next step ("wrong join password").
 std::string head_of(std::string_view text) { return std::string(text.substr(0, text.find(':'))); }
 
 }  // namespace
 
 std::string refuse_text(const Event& event, bool on_linux) {
+  if (other_enemies(event)) {
+    return "your enemy files differ from the host's: only games with the same enemy files join; both need the same "
+           "Squadala version and the same enemy settings";
+  }
   const bool launcher_bat = !event.from_menu && !on_linux;   // (Join.bat and Update.bat are the Windows kit's)
   if (other_release(event.refuse_reason) && !launcher_bat) {
     const bool protocol = event.refuse_reason == proto::RefuseReason::wrong_protocol_version;
@@ -278,6 +288,7 @@ std::string refuse_text(const Event& event, bool on_linux) {
 }
 
 std::string refuse_next_step(const Event& event, bool on_linux) {
+  if (other_enemies(event)) return "Update to the host's Squadala version, then Join again.";
   const bool bad_password = event.refuse_reason == proto::RefuseReason::bad_password;
   if (!event.from_menu) {
     if (other_release(event.refuse_reason)) {
@@ -1167,6 +1178,10 @@ void Client::on_connected_message(proto::Message message, std::uint8_t channel) 
     lanes_.off(lane_of(proto::type_of(message)));
     return;
   }
+  if (own_file_ && proto::own_file_private(message)) {  // (after the ring count: it came, so it is no loss)
+    ++own_file_dropped_;
+    return;
+  }
   if (const auto* pong = std::get_if<proto::Pong>(&message)) {
     // Only an echo of a PING sent on this connection counts.
     const std::uint64_t now = now_us();
@@ -1630,6 +1645,10 @@ bool Client::answer_challenge(const proto::JoinChallenge& challenge,
 bool Client::send_raw(const proto::Message& message, std::uint8_t channel) {
   if (race_ && proto::race_private(message)) {  // race mode: kept in our game, done as far as the caller goes
     ++race_dropped_;
+    return true;
+  }
+  if (own_file_ && proto::own_file_private(message)) {  // the player's own file: the same
+    ++own_file_dropped_;
     return true;
   }
   std::vector<std::uint8_t> bytes;

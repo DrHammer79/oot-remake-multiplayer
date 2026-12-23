@@ -264,11 +264,9 @@ std::string Hex(std::uint64_t v) {
     return text;
 }
 
-// The same switch as our own form, or Heroes vs Villains on (fc::CopiesOn) (coop_enemy_forms.h SwitchOn: the Mods tab's Enemy forms, default off, in co-op the
-// host's; LICHII_COOP_ENEMY_FORMS "0" / "1" over it; always off while CoopEnemyForms::kBuilt is false). Off: a peer's
-// PLAYER_FORM, FORM_MOVES and KILL_CREDIT are dropped unread in OnEvent, and Frame's Stop deletes every copy and shows
-// their Link again (forms-default-off-0140: read live, the switch may change mid-game).
-bool SwitchOnNow() {
+// The same switch as our own form (coop_enemy_forms.h SwitchOn: the Mods tab's Enemy forms, default off, in co-op the
+// host's; LICHII_COOP_ENEMY_FORMS "0" / "1" over it; always off while CoopEnemyForms::kBuilt is false).
+bool FormsSwitchNow() {
     static const std::optional<std::string> env = []() -> std::optional<std::string> {
 #ifdef _WIN32
         char* value = nullptr;
@@ -284,8 +282,14 @@ bool SwitchOnNow() {
         return value == nullptr ? std::nullopt : std::optional<std::string>(value);
 #endif
     }();
-    return fc::CopiesOn(CoopEnemyForms::SwitchOn(env ? env->c_str() : nullptr, CoopEnemyForms::TabSwitch()),
-                        CoopHvMode::InForce().on);
+    return CoopEnemyForms::SwitchOn(env ? env->c_str() : nullptr, CoopEnemyForms::TabSwitch());
+}
+
+// That, or Heroes vs Villains on (fc::CopiesOn). Off: a peer's PLAYER_FORM, FORM_MOVES and KILL_CREDIT are dropped
+// unread in OnEvent, and Frame's Stop deletes every copy and shows their Link again (forms-default-off-0140: read live,
+// the switch may change mid-game).
+bool SwitchOnNow() {
+    return fc::CopiesOn(FormsSwitchNow(), CoopHvMode::InForce().on);
 }
 
 std::set<std::string> InstalledCopies() {
@@ -1701,8 +1705,9 @@ void KillsEvent(const coop::net::Event& event) {
     }
 }
 
-// The present thread, each frame of a session: the kills owed to us are counted and answered (with no save in play or
-// the forms off: not answered, they come again), and the ones we owe go again until answered.
+// The present thread, each frame of a session: the kills owed to us are counted and answered (with no save in play:
+// not answered, they come again), and the ones we owe go again until answered. With the forms off none is owed (a
+// Heroes vs Villains session with the forms off too: its kills are not counted).
 void KillsFrame(coop::host::Session& session) {
     std::vector<proto::KillOwed> send;
     std::vector<std::string> lines;
@@ -1717,6 +1722,7 @@ void KillsFrame(coop::host::Session& session) {
         auto& kills = CoopKillOwed::TheKills();
         {
             std::lock_guard lock(kills.mutex);
+            kills.ledger.Forms(FormsSwitchNow());
             kills.ledger.Session(players, c.room());
             const bool in_play = CoopEnemyFormsUnlock::InPlay();
             for (const auto& owed : std::exchange(kills.in, {})) {

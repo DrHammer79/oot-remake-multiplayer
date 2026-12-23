@@ -48,6 +48,7 @@
 #include "coop_callers.h"
 #include "coop_camera.h"
 #include "coop_enemy_base.h"
+#include "coop_enemy_set.h"
 #include "coop_enemy_forms.h"
 #include "coop_cheats.h"
 #include "coop_core_switches.h"
@@ -83,6 +84,7 @@
 #include "coop_difficulty.h"
 #include "coop_rogue_director.h"   // design-rogue-hordes P1: RunOn (the kill gate's rule rogue)
 #include "coop_rogue_effects_game.h"
+#include "coop_rogue_prop_game.h"
 #include "coop_rogue_items_game.h"
 #include "coop_actor_events.h"
 #include "coop_boss_down.h"
@@ -216,6 +218,8 @@
 #include "coop_pause_world.h"
 #include "coop_scene_flow.h"
 #include "coop_scene_hold.h"  // design-ruto-meeting-under-way-0153: one game at a time
+#include "coop_joint_log.h"
+#include "coop_step_memory_log.h"  // fix-crash-havok-oom-0152: the physics worlds' block memory
 #include "coop_ui_heap.h"
 #include "coop_event_run.h"
 #include "coop_longshot_settings.h"
@@ -1052,7 +1056,8 @@ void LogBossShooter() {
         c.kept_sent == said.kept_sent && c.prepare_carried == said.prepare_carried && c.parked == said.parked &&
         c.orphan_kept == said.orphan_kept && c.orphan_taken == said.orphan_taken &&
         c.orphan_put_back == said.orphan_put_back && c.asked_again == said.asked_again &&
-        c.owner_put_back == said.owner_put_back && c.remade == said.remade && c.reclaimed == said.reclaimed) {
+        c.owner_put_back == said.owner_put_back && c.remade == said.remade && c.reclaimed == said.reclaimed &&
+        c.old_shot_ended == said.old_shot_ended) {
         return;
     }
     said_ms = now;
@@ -1066,12 +1071,12 @@ void LogBossShooter() {
                    "records our own AI held at a copy change: {} kept awake, {} taken by the owner's prepare, {} put "
                    "back; {} made from the owner's body, {} carried with it; prepares refused at first: {} asked "
                    "again, {} over meanwhile; records put back by the game itself: {} of ours sent, {} of a copy's "
-                   "prepared again, {} the owner freed unsaid",
+                   "prepared again, {} the owner freed unsaid; {} old shots still flying here ended for the owner's next",
              c.owner_kept, c.owner_refused, c.copy_skipped, c.copy_own_ran, c.made, c.refused, c.no_template,
              c.not_prepared, c.dropped, c.restarts, c.put_back, c.own_given, c.own_carried, c.own_shot, c.kept_given,
              c.own_put_back, c.kept_sent, c.open_made, c.prepare_carried, c.parked, c.orphan_kept, c.orphan_taken,
              c.orphan_put_back, c.body_made, c.body_carried, c.asked_again, c.prepare_over, c.owner_put_back, c.remade,
-             c.reclaimed);
+             c.reclaimed, c.old_shot_ended);
 }
 
 // Row 222: how many plugs of the action-verb wrap read as a name (the owner's variations), and how many did not.
@@ -1569,6 +1574,10 @@ void RunCalls(void* ctx) {
     // fix-form-held-pack-0141 (row 576): a form swap refused because the pack is held (solo too): the chat says why.
     if (CoopEnemyFormsGame::TakeHeldRefusal()) {
         if (CoopRando::Rando* r = CoopModsRuntime::Rando(); r != nullptr) r->SayHeld();
+    }
+    // fix-form-refused-pick-silent-0153: ... and for any other reason (holding something, carried, held, stunned).
+    if (const std::string_view why = CoopEnemyFormsGame::TakeRefusal(); !why.empty()) {
+        CoopHook::LocalNotice(std::string(why));
     }
     {   // design-element-fx-0152 P2: call()'s x8 is (sp - 0xb0) & ~0xf and scratch()'s place (sp - 0x1c0) & ~0xf of the
         // hook's sp (patch 0004, v4 0002: bridge_call, bridge_scratch), so always 0x110 further on.
@@ -3340,6 +3349,10 @@ static CoopDraw::Scene BuildScene() {
         std::erase_if(s.markers->items, [](const CoopHook::Marker& m) { return !m.self; });
     }
     s.dbno = CoopDbno::Shown();  // down but not out: one line (coop_dbno_draw.h)
+    // fix-revive-b-in-menu-0153: under the game's - or + menu B is the menu's, so no "Hold B to revive" there.
+    if (s.dbno && s.dbno->kind == CoopDbno::View::Kind::reviving && GameMenuCovers()) {
+        s.dbno.reset();
+    }
     // With the game's own UI up (coop_native_ui.h: the banner is found and works), the line is held on the game's
     // banner (SimpleInfo_00) and nothing is drawn; let go when down ends. Without it (LICHII_COOP_NATIVE_UI=0, a game
     // that gave no memory): the drawn line, text only.
@@ -3827,6 +3840,15 @@ bool Start(const HosCoopApi* api) {
         CoopFiles::SetEnv(CoopEnemyBase::kEnv,
                           CoopFiles::Utf8Path(CoopProfileMods::LoaderModsDir(CoopRuntime::GameDir()) / CoopEnemyBase::kFile));
     }
+    // design-enhanced-enemies-squadala-side-0153: the enemy files' hashes and cloned shots, listed there too (enemy_set).
+    // Read here as well as at a session's start, so a game played alone says in its log what it has.
+    if (Env(CoopEnemySet::kEnv).empty()) {
+        CoopFiles::SetEnv(CoopEnemySet::kEnv,
+                          CoopFiles::Utf8Path(CoopProfileMods::LoaderModsDir(CoopRuntime::GameDir()) / CoopEnemySet::kFile));
+    }
+    if (CoopEnemySet::Load(Env(CoopEnemySet::kEnv))) {
+        for (const std::string& line : CoopEnemySet::Lines()) LOG_INFO(Core, "coop: enemies: {}", line);
+    }
     // fix-local-coop-profile-files-0141 (row 543): what this game's start merge said (each v4 profile's game runs its
     // own: coop_start_merge.h), for the hook's refusal lines when the list or our Link's LiftableRef is missing.
     if (Env(CoopPickups::kStartMergeOutEnv).empty()) {
@@ -4040,6 +4062,40 @@ static void UiHeapLog(bool at_load) {
     last = std::move(now);
 }
 
+// design-joint-budget-0153 phase 0 (coop_joint_log.h): `coop: physics: constraints N of 3584, most M (world 0); ...`, how
+// full the game's physics joint tables are; once a run each a line when a world passed 2500 and 3200. Called off the
+// frame only, as UiHeapLog. Plain guest reads; build e0f3ccfa only; a failed read = no line. Solo too.
+static void JointLog(std::string_view when) {
+    if (g_api == nullptr || CoopRuntime::MainBuildHex().rfind("e0f3ccfaf50065ae", 0) != 0) {
+        return;
+    }
+    static std::mutex mutex;
+    static CoopJointLog::Marks marks;
+    std::lock_guard lock(mutex);
+    const CoopJointLog::Reading r = CoopJointLog::Read(
+        [](std::uint64_t a, void* out, std::size_t n) { return CoopRuntime::Read(a, out, n); }, CoopRuntime::MainBase());
+    if (const std::string line = CoopJointLog::Line(r); !line.empty()) {
+        LOG_INFO(Core, "coop: physics: {}{}", when, line);
+    }
+    for (const std::string& line : marks.Passed(r)) {
+        LOG_INFO(Core, "coop: physics: {}", line);
+    }
+    // fix-crash-havok-oom-0152 (coop_step_memory_log.h): `coop: physics: step memory N KB in use of N KB held, most N KB,
+    // limit 10240 KB (world 0); ...`, what each physics world took from the physics heap for its steps; a warning once a
+    // run when a world holds more than the game's limit (and at 2, 4, 8 times it); the line is kept for the next crash
+    // record's note. Same reads, same gate, solo too.
+    static CoopStepMemoryLog::Marks step_marks;
+    const CoopStepMemoryLog::Reading s = CoopStepMemoryLog::Read(
+        [](std::uint64_t a, void* out, std::size_t n) { return CoopRuntime::Read(a, out, n); }, CoopRuntime::MainBase());
+    if (const std::string line = CoopStepMemoryLog::Line(s); !line.empty()) {
+        LOG_INFO(Core, "coop: physics: {}{}", when, line);
+        CoopStepMemoryLog::TheLast().Set(line);
+    }
+    for (const std::string& line : step_marks.Passed(s)) {
+        LOG_WARNING(Core, "coop: physics: {}", line);
+    }
+}
+
 // Rows 436 + 83 (coop_local_pace.h): this game is in play for the local pace's log line: past the title and not in a scene
 // load (Sequence_IsLoadingBanc, as the native UI's scene load below keeps it each frame: no second guest read). Once a
 // second, solo too.
@@ -4094,6 +4150,7 @@ void Frame(void* ctx, int site) {
                     }
                 }
                 UiHeapLog(false);   // row 500 Part B: the UI screens' heap, on this same off-frame thread
+                JointLog("");       // design-joint-budget-0153: the physics joint tables' fill, same thread
             });
         }
     }
@@ -4165,7 +4222,13 @@ void Frame(void* ctx, int site) {
                                  : "screens handed out once the game's HUD screen has run");
                 if (loading) {   // row 500 Part B: the UI screens' heap as the load starts, read off the frame
                     static CoopOffFrame::Slot ui_heap_read;
-                    ui_heap_read.Start([] { UiHeapLog(true); });
+                    ui_heap_read.Start([] {
+                        UiHeapLog(true);
+                        JointLog("at a scene load's start: ");   // (the scene left: its fill at the end)
+                    });
+                } else {
+                    static CoopOffFrame::Slot joint_read;
+                    joint_read.Start([] { JointLog("at a scene load's end: "); });
                 }
             }
             CoopNativeUi::SetSceneLoading(loading);
@@ -7345,7 +7408,15 @@ namespace {
 // act 'chat' alike): /trial (LICHII_COOP_TRIAL_DEV=1), /rogue pick and /rogue offer (LICHII_COOP_ROGUE_DEV=1). Both
 // say false without their switch: a player's line goes on as before. The pick's lines are said at once (its Step drains
 // them only while no run is on).
+// /trial props (either switch): the one hand test of a run's torches, chests and pots (coop_rogue_prop_game.h). Before
+// the module's /trial, which refuses every other line while a run is on.
 bool LocalCommands(const std::string& text) {
+    if (CoopRogueModule::DevOn() || CoopRogueEffectsGame::DevOn()) {
+        if (auto answer = CoopRoguePropGame::TheProps().OnChat(text)) {
+            CoopHook::LocalNotice(std::move(*answer));
+            return true;
+        }
+    }
     if (CoopRogueModule::OnChat(text)) return true;
     if (!CoopRoguePickUi::OnChat(text)) return false;
     for (const auto& l : CoopRoguePickUi::TheDev().TakeLines()) LOG_INFO(Core, "coop: {}", l);

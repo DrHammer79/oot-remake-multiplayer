@@ -182,7 +182,7 @@ std::string_view PictureOf(std::uint8_t id, int level) {
     default: break;
     }
     // (P2 combos: a partner's picture; fairy_fountain and embrace: the stand-ins above)
-    static constexpr std::array<std::pair<std::string_view, std::string_view>, 78> kArsenal{{
+    static constexpr std::array<std::pair<std::string_view, std::string_view>, 90> kArsenal{{
         {"bomb_bloom", "Item_Bomb"},
         {"megaton_tremor", "Item_Hammer"},
         {"dins_ember", "Item_DinFire"},
@@ -213,6 +213,20 @@ std::string_view PictureOf(std::uint8_t id, int level) {
         {"avalanche", "Item_Arrow_Ice"},
         {"thunderclap", "Item_Arrow_Light"},
         {"blazing_stride", "Item_Arrow_Fire"},
+        // design-trial-momentum-0153 (the Bunny Hood is Momentum's own picture on the HUD)
+        {"goron_tumble", "Armor_Child_Mask_Goron"},
+        {"full_stride", "Armor_Adult_HoverBoot"},
+        {"sure_footing", "Armor_Adult_HeavyBoot"},
+        // design-trial-six-merge-0153: the kits' item, the drops' item
+        {"kit_sword", "Weapon_Sword_Kokiri"},
+        {"kit_seeds", "Weapon_Range_SlingShot"},
+        {"kit_arrows", "Weapon_Range_Bow"},
+        {"kit_bombs", "Item_Bomb"},
+        {"kit_stick", "Item_DekuStick"},
+        {"kit_hammer", "Item_Hammer"},
+        {"kit_magic", "Item_FairyBless_MP"},
+        {"power_flash", "Item_DekuNut"},
+        {"power_ember", "Item_DinFire"},
         // item upgrades (design-rogue-item-upgrades appendix A2): the item's own picture
         {"razor_boomerang", "Item_Boomerang"},
         {"frost_boomerang", "Item_Boomerang"},
