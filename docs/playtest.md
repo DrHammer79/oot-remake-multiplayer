@@ -413,33 +413,12 @@ or tests while it runs.
 
 ## Rules for a tester
 
-- With the play-test bridge on ([Bridge protocol](#bridge-protocol)) the games are held between calls: nothing
-  happens unless you act. Without it (the older `act` path) they run in real time between steps: put the moves that
-  must happen together in one `act`.
-- A `warp` asked while a talk is open waits for that event (a sign is likely the same, not tried): the game takes the
-  scene request only after the event ends, so the verb answers `timeout` (held, `event` still true) meanwhile, and no
-  press reaches the game during that call. End the talk first (press A or B until `state.event` is false), then warp.
-  Seen in a two-game run: a Market soldier's talk, a `warp` with `timeout` 40 and another with 60 both gave `timeout`;
-  after about ten rounds of A and B, sent between calls, the game took the request and Link arrived with an arrival
-  event (about 200 frames, a fresh Link sample every frame).
-- Set a test up with `place` and `setflag`; do not walk across Hyrule to reach it. `warp` in free play goes by Longshot's teleport (maps of its list, no entrance); with an entrance or a map outside the list, and no event running, it answers `not_in_event`: restart the session with a boot script that warps there. `warp` takes a real scene name (`Market_Child`, not `Market`); an unknown one is refused with an `unknown scene` line and nothing is written ([testing.md](testing.md)).
-- The pause menu's Key Items and Threads of Time tabs read `???` until the save has a key item and the owl's flag
-  (`UI_IsFinishChallengeMenuOpenEvent`): that is the game's own masked tab ([game-ui.md](game-ui.md), "The tab strip"),
-  not missing text. Set the flag, and `give` `PouchData.Item_PocketEgg.StockNum`, `Item_OddMushroom`, `Item_Stone_Forest`,
-  `Item_Ocarina_Fairy` and `Item_Medal_Forest` (all five, the same `PouchData.<item>.StockNum` form) first when a test needs the
-  tab names. Seen in a two-game run: with all five the Key Items tab is named, and the Zelda's Letter alone leaves it `???`
-  (so the Letter is not a Key Items item for the tab). Which of the five is enough was not tried one by one. In a session the flag is shared, so the other game
-  follows.
-- Take a `checkpoint` on both games after every action that should sync, then run `desync_check`.
-- Use `state` to look; `shot` only when the picture matters (a puppet in the wrong place, a door drawn open). A
-  checkpoint takes its own shots: anything visible is proven by them, never by flags or log lines alone.
-- A report says: the scenario, the steps, what was expected, what happened, and the first checkpoint that differs.
-- A test run reports; it does not change the mod. Fixing is a separate session, so a run cannot quietly hide what it
-  was meant to catch.
+They are in [playtest-agents.md](playtest-agents.md), the one page of instructions for a tester. This page is how the
+bridge and the tools work.
 
 ## Proven (2026-11-22)
 
-On the v3 layout (`longshot.exe` in the game folder). On Longshot 4 none of this is proven yet: see "Not there yet".
+On the v3 layout (`longshot.exe` in the game folder).
 
 Both test copies booted into the Forest Temple and left open (`live.py start`); `state` read both games (map, place,
 life, rupees, age); `do A "goto ..."` walked A to within 0.4 m of the point; `checkpoint` wrote 1204 shared flags
@@ -447,15 +426,17 @@ from each game; `setflag ForestTemple_Room18_Picture_Shot 1` in A alone was 1 in
 `desync_check` said every checkpoint agreed. The MCP server answered `initialize`, `tools/list` and real `state` and
 `desync_check` calls against the running games.
 
+On Longshot 4: `live.py start` boots both games, and these tools have been called in two-game test runs and answered:
+`look`, `brief`, `get_state`, `get_world`, `get_actor`, `setup`, `preset`, `flag`, `warp`, `place`, `press`, `walk_to`,
+`step`, `wait_until`, `both`, `act`, `mark`, `lines`, `wait`, `watch`, `compare`, `checkpoint`, `desync_check`,
+`screenshot`, `shots`, `check_logs`, `log`, `longshot`. An answer is not proof that every case of a tool works.
+
 ## Not there yet
 
-- **Longshot 4.** `live.py start` starts a Longshot 4 home ("Longshot 4 games" under "Setting up a run"); this is
-  unit-tested only. No tool call (`look`, `walk_to`, `press`, `checkpoint`) has run against a Longshot 4 game yet.
-- **Frame step in a game.** The play-test bridge holds the game in the module ([Bridge protocol](#bridge-protocol));
-  that is not proven in a game yet. `tools/autotest/bridge_proof.py` on a test lane checks it first.
-- **World list and the actor compare in a game.** `get_world`, `get_actor` and the actor compare of `desync_check` are
-  built and unit-tested. None has run in a game: the list needs a lane run (connected games, an enemy in the room), and
-  the compare's numbers (0.2 m, 40 m, 60 frames) and the helpers' limits are guesses until then.
+- **Tools with a known fault, or not used in a game.** The known faults are under the tables in
+  [playtest-agents.md](playtest-agents.md), "Which tool for which step". A tool not in the list above may not have run
+  in a game: check its first answer with a screenshot.
+- **The compare's numbers** (0.2 m, 40 m, 60 frames) and the helpers' limits are still guesses.
 - **More than two games** (the runner starts A and B).
 - **Lag on purpose.** The runner's `--test-delay-ms` and `--test-jitter-ms` give the server a delay; a live session
   can pass them through `start` once it takes them.
@@ -494,7 +475,7 @@ only, no `pip install`.
 | `mount [id name]` | Walks to the nearest `Animal_Epona_Adult` (or the actor given) within 1.5 m, turns to her, presses A 12 frames and waits up to 150 frames for `riding` (the old Epona rows' way, `tools/autotest/ingame/test_epona.py`); two tries. `result`: `mounted`, `already riding`, `no horse`, `not reached`, `not mounted`, `no read`. Needs the world list |
 | `ride x z [spur] [tolerance]` | The stick toward the point while `riding` stays true; `spur` presses A before each push; without it A follows a look with no progress (`spurs`), and the horse has 8 looks, not 4, before `stuck`. Progress is judged by the horse's place in the world list (`pos_from`), since Link's sampled place was seen not to change while riding; `horse_pos` and `move` (reads, stick) show what moved. On her the spur is A with the stick (she turns on the spot first; a centred stick ends the turn) and each push is a 30-frame `move`, its stick re-aimed at every pad read with that frame's camera: the camera swings round behind her as she turns, so one stick held for a push turned her on and on (#401); `steer` is `move`. `stuck` also when she moved under 0.5 m in the last 60 frames (a wall, a ledge). `result`: `arrived`, `stuck`, `left` (off the horse), `not riding`, `no read`, or a stop |
 | `dismount` | No stick until the horse stands still (up to 240 frames, `settled`; A while she moves is a spur), B for 12, then up to 120 frames for `riding` false; then the same with A (#388: A on a standing horse stayed Ride). `buttons`, `prompts` (the A prompt before each press) and `verbs` show each try. `result`: `dismounted`, `still riding`, `not riding`, `no read` |
-| `push id name distance_m [yaw]` | Walks to the block's far side from the push (1.2 m from its centre), turns to it with the stick, leans on it until A offers something (the game's "Grab", 24 frames at most), holds A 30 frames to grab it (a short tap climbs onto the block instead), then pushes at full stick with A still held (a frame without A lets go of the block; the stick is worked out from the state's `view` by the bridge's own `move` rule) until the block moved `distance_m` along `yaw` (none: from Link toward it). `grab` says what A offered, whether it was held and the prompt after. `result`: `pushed`, `stuck` (it did not move for 48 frames: blocked, at its end, not a block that moves; or Link went up onto it), `slipped` (Link slid off its side), `stopped` (a move was refused, such as no camera, or after the grab there is no camera view in the state for the stick; no frame ran), `not reached`, `gone`, or a stop. Needs the world list |
+| `push id name [distance_m or steps] [yaw] [pull]` | Grabs a block and pushes it, or pulls it, `distance_m` metres or `steps` of 0.75 m along `yaw`, the way the block goes (none: the compass way nearest to Link's side of it; the list has no turn of a block, so give `yaw` for one that is not square to the compass). The game offers "Grab" only near the middle of a face, so Link walks to the face (1.2 m from the centre), steps sideways onto its middle line (within 0.05 m), turns square to it (within 5 degrees) and leans on it, 4 frames a look, until A offers Grab or he stands against it. Then A is held 30 frames (a tap climbs), the stick pushes or pulls with A still held (a frame without A lets go), A is let go and the block is measured again 30 frames later. Without the prompt he never leans on (that climbs the block): he tries once more, then stops. `result`: `pushed`, `pulled`, `no prompt` (`grab` and the reason give his place against the face: `side_m`, `gap_m`, `above_base_m`, `facing_off`), `not grabbed`, `stuck` (grabbed, but it did not move for 48 frames: blocked or at its end), `slipped`, `stopped` (a move was refused; no frame ran), `not reached`, `gone`, or a stop. `moved_m` is how far the block really went. Push and pull were run in a game once (2026-12-22, the Deku Tree basement block, both players); one step moved that block 1.5 m, not 0.75 m. Otherwise the grab, pull and steps are checked against the fake game in the tests |
 | `jump x z [land_y] [tolerance]` | Runs straight at the point at full stick, no side steps, so Link jumps off the edge by himself (a run off a ledge jumps, a walk drops). `result`: `landed`, `fell` (on the ground more than 1 m below `land_y`), `respawned` (put back more than 3 m: a pit, a void), `stuck` (no nearer for 4 looks on the ground; a long fall that carries Link past the point is not counted), `stopped` (a move was refused, such as no camera; no frame ran), or a stop. On the ground means two looks in a row with a steady height; within `tolerance` of the point and down (one steady look, or within 0.15 m of `land_y`) the stick lets go, so Link stops there and does not run on past it; over a gap it stays full. `airborne` says if the height moved on the way |
 | `record_route action` | `start` samples Link's place from every reply of this game (a point every 2 m, at most 40, same scene only); `save` with `name` (lowercase words with hyphens) and `note` writes the points as route NAME in `tools/playtest/data/<scene>.json` (points NAME-1, NAME-2 ...; the file must pass `kit_library.py check`); `cancel` drops it. Every `move`, `step` and `press` reply of this game while recording adds Link's place, whichever tool walked, so the corners of a walk are kept. Only places Link walked through are saved. A replay and `save_script` leave it out |
 | `fight id name [max_frames] [lock] [sword] [shield] [min_life]` | Fight ONE enemy and end with a `look`: walk to sword reach, then slash with the lock-on held (`ZL`+`Y` for 4 frames, then `Y` let go for 8, `ZL` still held), guard for one round after Link is hit (`ZL` held alone: the shield), repeat. `ZL` stays held from one round to the next (each round is one `input`, with no `step` between that would let it go); only a walk up lets it go. Ends as `dead` (its life seen at 0), `gone` (left the list: perhaps dead, the look says), `low` (Link at `min_life` quarter hearts or less, default 4: he backs off and the fight ends), `stopped` (scene change, load, event, stale list, a walk-up the game refused, or `stuck`: four walk-ups in a row that got no 0.3 m nearer; it never says `gone` then, and it presses nothing during an event: wait a cutscene out first, for example `step_until "event == false"`) or `alive` (`max_frames` used: 600 by default, 1200 at most; no round starts that would pass it, a back-off when low adds 14; `hint` when its life never moved). Also `hits`, `hurt`, `slashes`, `guards`, `rounds`. The buttons are Longshot's own map (its `host/nn_hid.c`: the mouse's left button is `Y`, attack; its right button is `ZL`, shield and lock-on; a logged Longshot run held the shield with `ZL`): lock-on `ZL`, sword `Y`, shield `ZL`. Longshot's Toggle ZL/ZR setting must be off (it latches `ZL` on one press). The enemy's life is the world list's `life` (the objects walk's Life read, `kComponentLife` in [addresses.md](addresses.md)). Gohma takes the sword only in her eye while stunned: a Deku Seed first (`use_item`), then `fight` |
@@ -510,7 +491,7 @@ only, no `pip install`.
 | `setup` (hearts, max_hearts, magic, rupees, small_keys, boss_keys, maps, compasses, items, flags, age, warp, place) | A whole test start in one call: the spec's parts run in order (items, magic, rupees, keys, flags, max life, life, then the warp, then the sword and shield the items gave put on (`wear weapon` / `wear shield`), then the place), one answer per step; a warp is refused before anything is written when a talk is open (`screen` is `talk`, a text box left at its choices: close it first; a cutscene warp still goes by the event route); it stops at the first refused call and says which. Hearts are written as quarter hearts (`PlayerStatus.Life`, `MaxLife`: the game may write `MaxLife` back, [items.md](items.md)); magic is `give Item_FairyBless_MP` (and `_MPDouble`); keys are `DungeonInfo.<Dungeon>.SmallKeyNum` / `IsGetBossKey`. Code: `tools/autotest/kit_setup.py` (the same spec is a preset file's body). Needs the verb gate. Names only, nothing from the game. Unproven in a game |
 | `preset name` | `setup` from a named, versioned data file in `tools/playtest/data/presets/` (`deku-start`, `deku-before-gohma`, `before-dodongo`, `before-barinade`, `before-phantom-ganon`, `before-volvagia`, `before-morpha`, `before-bongo-bongo`, `before-twinrova`, `before-ganondorf`, `before-ganon`). A file is `{preset, version: 1, title, spec, notes}`; `spec` is the `setup` spec. `deku-before-gohma` warps into the Deku Tree and places Link in the corridor before Gohma's door (`place`); walk through the door so the game's own trigger and intro make Gohma (a free-play warp into the rush room `GohmaStage` left both games black with no control). The seven other boss presets do the same in their dungeon (the entrance, the boss key, the intro's played flag and the boss's quest step and Bools put back), then `place` Link at the boss room's arrival point from [dungeons-boss.md](dungeons-boss.md); the place before each boss door is not in the repository and is set once a lane run has measured it. `before-ganon` loads the final battle field. A preset's `age` (`child` or `adult`) is set with `Sequence_IsChildhood` and 30 frames before the warp, so a save of either age works. A `before-<boss>` preset makes the boss alive the way the host-reset put-back does ([dungeons-boss.md](dungeons-boss.md), the boss set table): the shared quest goes back to the step of the fight, and the boss's Bools to their before values. Unproven in a game |
 | `save_point tag` / `load_point tag` | A test point to retry a fight: `save_point` is a `checkpoint` (shared flags plus Link's scene, place and life); `load_point` writes every flag that differs first, then loads the scene again (also when Link is already in it: a room reads its boss state when it loads, so a beaten room comes back only by a load), places Link, sets his life and dumps again; `reloaded` is false when the scene did not change and Link did not move after the warp (no load could be told); `exact` is true only when reloaded and the second dump equals the saved one, `left` names what still differs. The flags `dump` lists are saved from the dump. The names the LAST `setup` or `preset` of this server wrote that the dump does not list (a boss quest, a boss key) are read by `save_point` with `flag_read` and kept under the tag at their values at save time (`setup_flags`; a name the game has no flag for is in `setup_flags_unread`). `load_point` writes them first and reads them again at the end: `setup_flags_checked` is true only when every one matches, a mismatch is in `left` and `setup_flags_left` (want and now), and `exact` needs them all. An enum read in an earlier game run is refused by `flag` (`setup_flags_refused`) and is not checked. A new server starts with none, and a name the dump lists takes the saved dump value. A scene outside Longshot's teleport list uses the map change event (see `warp`). Proved on the test lane (2026-11-23), with the old `deku-before-gohma` that warped into the rush room GohmaStage (now replaced: a later lane run found that warp black, with no control): Gohma was alive, `load_point` put Link's place and the boss key back. `reloaded` stays false while Link has not left the room's start (the 0.5 m check cannot see a load there): move first. Not proven: a retry after a real fight |
-| `flag name [value]` | Sets a flag (name or `0x` hash; a number, true/false or an enum name) inside the held frame; replies with the old value |
+| `flag name value` | Sets a flag (name or `0x` hash; a number, true/false or an enum name) inside the held frame; replies with the old value. With no value it is refused (`flag_read` reads) |
 | `give item` | Gives the item at once (the item, its `IsGet` and its ammo); the reply's `result` says what changed, and `get_state` with `inventory` true shows it with no step |
 | `kill actor [id]`, `hit actor amount [id]` (`actor` is the **name**. With no `id` the game takes the nearest actor of that name with a life. With the `id` and `name` `get_world` gave, it takes exactly that actor, and answers `refused: actor 7 (NAME) is gone` when the walk's list has no actor with that id and that name; an id is refused in solo. The tool steps up to 12 frames, looking every 2, for the answer in `state.strike`: `ok`, `refused: ...`, or `unknown: no result after 12 frames (the strike may still land: look with get_world)`. For a `kill` that struck, with an id, it then waits up to `wait_frames` more frames (default 36, a guess: S8 saw one die only after Link came near it; 0 to 600) for the actor to be gone, not alive or at life 0: `ok` with `died` true. If it is still alive: `struck: the hit landed, but NAME still lives after N frames` with `died` false (a far actor may not die until Link is near it, S8). With no id, or with no world list to look in, the answer is `struck: ...` with `died` null (not checked). A `hit` is `ok` when it struck. It never retries, because a second strike could land twice) | One `act` line each, then the wait above. |
 | `hurt quarter_hearts`, `place x y z [facing or face_x face_z]` (with a facing in degrees, 0 = +z, 90 = +x, or a point to look at, Link is placed and then turned by the test `face` line, 2 frames each: a chest or a talk needs no walk; both ways together are refused), `wear part name`, `dress [part]`, `assign item`, `chat text`, `menu page`, `set_time time` (`settime`: a clock time, seconds, or night, midnight, dawn, day, noon, dusk) | One `act` line each (the arguments are checked here first: no spaces in a name, `amount` and `quarter_hearts` 1 to 80, `part` one of weapon, shield, head, armor, boots, hand, `page` customize, close, host, paste, leave or main: main opens co-op's Multiplayer page and presses nothing). Same gate and refusal text as `act`. They take effect on the next frames: `step`, then `get_state` |
@@ -666,7 +647,7 @@ Run it before a run (and when a run does not start): one line per check, `OK`, `
 
 ### Check in game (first lane run of the strike by id, the helpers and the held list)
 
-Nothing here has run in a game. The first run checks:
+Not checked one by one in a game yet:
 
 - Hold the game (any `state`), wait 3 s, run `get_world`: the list is still there and `stale` is false. Then `kill`
   with an `id` and `name` from it: `ok` (the strike landed and the actor was then seen dead, `died` true) or `struck: ...
@@ -874,22 +855,8 @@ compared with every other game's, under these rules (code: `compare_world` in `d
 - **Older logs.** A checkpoint with no `world` (written before this) is compared on its flags only, with the same
   output as before.
 
-Not proven in a game: the 0.2 m, 40 m and 60 frame numbers are guesses from the design, and no run has compared a real
-world yet.
-
-### Rules for a tester on the bridge
-
-- The games are held between calls. Nothing happens unless you act. Hold **every** game: a game whose server
-  you have not called yet still runs (call `get_state` on each first).
-- Set a test up with `place`, `flag` and `give`; `warp` in free play goes by Longshot's teleport (a map of its list, no entrance, unproven); for an entrance or another map start the session with a boot script that warps. Do not walk across Hyrule.
-- Take a `checkpoint` with the same tag on **every** game after each action that should sync. Let the other game
-  run a few frames first (`step 30`): a flag reaches it over the network, and a held game receives nothing. Then
-  run `desync_check`.
-- Use `get_state` to look and `screenshot` only when the picture matters. Anything visible is proven by a picture,
-  never by flags alone.
-- A bug report has: the scenario, the steps (tool calls), what was expected, what happened, the first tag that
-  differs with each game's frame, and the shots.
-- Never edit the mod's source during a test run. Report; fixing is a separate session.
+Not proven in a game: the 0.2 m, 40 m and 60 frame numbers are guesses from the design. `compare` and `desync_check`
+have been called in two-game runs, but no run has shown that these numbers report real differences and only those.
 
 ## Lag on purpose
 
