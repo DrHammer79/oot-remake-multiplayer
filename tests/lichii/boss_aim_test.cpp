@@ -1482,7 +1482,7 @@ struct NoAttack {
             const auto now = turns.See(kBoss, t, attacking, w);
             auto who = c;
             for (auto& x : who) {
-                if ((fit >> x.player & 1u) == 0 || now.out == x.player) x.ok = false;
+                if ((fit >> x.player & 1u) == 0 || (now.out >> x.player & 1u) != 0) x.ok = false;
             }
             if (now.settled) policy.Adopt(kBoss, slot);
             const auto pick = policy.Choose(kBoss, {}, who, {}, now.hold, CoopBossAim::kStageMarginM);
@@ -1493,7 +1493,7 @@ struct NoAttack {
             g.current = 0xA0u + slot;
             g.attacking = attacking;
             g.close = pick->close;
-            g.drop = now.out == slot;
+            g.drop = (now.out >> slot & 1u) != 0;
             if (gate.Judge(kBoss, t, g) == CoopBossAim::TargetGate::Verdict::set) {
                 gate.Did(kBoss, g.want, t);
                 slot = pick->player;
@@ -1542,6 +1542,20 @@ TEST_CASE("boss aim drum: the 10 s count in a reaction's tail too, never in a st
     alone.fit = 0b101;   // another climbs up: 10 s from now
     alone.Run(9.0, false, true);
     CHECK(alone.slot == 0);
+}
+
+TEST_CASE("boss aim drum: two at the edge with no attack at either, the third gets the pick") {
+    NoAttack s;
+    s.c = {{0, coop::protocol::Vec3{5.0f, 0.0f, 0.0f}, true},
+           {1, coop::protocol::Vec3{6.0f, 0.0f, 0.0f}, true},
+           {2, coop::protocol::Vec3{20.0f, 0.0f, 0.0f}, true}};
+    s.fit = 0b111;
+    s.Run(10.5, false, true);
+    CHECK(s.slot == 1);
+    s.Run(10.5, false, true);
+    CHECK(s.slot == 2);
+    s.Run(10.5, false, true);   // nobody else is left: all but the held one again
+    CHECK(s.slot == 0);
 }
 
 TEST_CASE("boss aim drum: attacks as usual never count as none") {

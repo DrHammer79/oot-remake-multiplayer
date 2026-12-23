@@ -398,13 +398,15 @@ PickTurns::Now PickTurns::See(std::uint64_t boss, std::uint64_t now_us, std::opt
     } else if (wait.waiting && wait.held) {
         s.waited += step;
     }
-    if (wait.own_attack || (s.out && others(*s.out) == 0)) s.out.reset();
+    if (wait.own_attack || (wait.fit & ~s.out) == 0) s.out = 0;
     if (s.waited >= kNoAttackUs) {
         s.waited = 0;
-        s.out = wait.held;
+        const std::uint32_t bit = *wait.held < 32 ? 1u << *wait.held : 0;
+        s.out |= bit;
+        if ((wait.fit & ~s.out) == 0) s.out = bit;
         s.changed = false;
     }
-    if (s.out && s.out == wait.held) return {false, false, s.out};
+    if (wait.held && *wait.held < 32 && (s.out >> *wait.held & 1u) != 0) return {false, false, s.out};
     const bool settled = s.attacking || now_us - s.open_at >= kTurnUs;
     return {settled || s.changed, settled, s.out};
 }
