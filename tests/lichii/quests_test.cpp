@@ -1183,3 +1183,23 @@ TEST_CASE("quests: the store passes on what the ones under it know and refuse (r
     CHECK_FALSE(store.write({host::FlagKey(CoopQuests::Quests().front().hash, 0), proto::FlagKind::int32, 1}));
     CHECK(std::string(store.refusal()).starts_with("CoopQuests::Store"));
 }
+
+TEST_CASE("quests: the Lost Dog's line says what is missing (fix-seed-lost-dog-ready-0153)") {
+    CHECK(proto::flag_hash("SubEvent_FindRichard") == CoopQuests::kLostDogLive);
+    CHECK(CoopQuests::SeedQuests().size() == 3);
+    CHECK(CoopQuests::IsSeedQuest(CoopQuests::kLostDog));
+    const std::string head =
+        "Lost Dog in the Market (at night, once Zelda's Letter was shown to the Kakariko guard): letter ";
+    const std::uint32_t not_ready = host::flag_hash("NotReady"), ready = host::flag_hash("Ready");
+    // The report's case: past the gate by the Lost Woods, the letter never shown.
+    CHECK(CoopQuests::LostDogLine({false, not_ready, not_ready, 20u * 3600u}) ==
+          head + "not shown, quest NotReady (live NotReady), night");
+    CHECK(CoopQuests::LostDogLine({true, ready, ready, 14u * 3600u}) == head + "shown, quest Ready (live Ready), day");
+    CHECK(CoopQuests::LostDogLine({true, ready, ready, 6u * 3600u - 1}) == head + "shown, quest Ready (live Ready), night");
+    CHECK(CoopQuests::LostDogLine({true, ready, ready, 18u * 3600u}) == head + "shown, quest Ready (live Ready), night");
+    // A letter shown with the quest still NotReady: our game's own manager did not move it.
+    CHECK(CoopQuests::LostDogLine({true, not_ready, not_ready, 0u}) ==
+          head + "shown, quest NotReady (live NotReady), night");
+    CHECK(CoopQuests::LostDogLine({}) == head + "not read, quest not read (live not read), the time is not read");
+    CHECK(CoopQuests::LostDogLine({true, 0x1234u, ready, 0u}) == head + "shown, quest another step (live Ready), night");
+}
