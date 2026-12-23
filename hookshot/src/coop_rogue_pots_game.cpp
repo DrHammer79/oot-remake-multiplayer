@@ -8,12 +8,9 @@
 
 #include "common/logging.h"
 #include "coop/protocol/messages.hpp"
-#include "coop_dbno_game.h"
-#include "coop_enemy_forms_game.h"
 #include "coop_mod_data.h"
 #include "coop_puppet.h"
 #include "coop_rogue_arena.h"
-#include "coop_rogue_grants.h"
 #include "coop_rogue_pots.h"
 #include "coop_rogue_prop_game.h"
 #include "coop_rogue_spawn.h"
@@ -40,10 +37,7 @@ void OnStep(const Now& n) {
     f.session = n.session;
     f.props = n.props;
     f.self = n.session ? CoopModData::MyNumber() : std::uint8_t{0};
-    f.can_take = CoopDbno::OurLinkState() == CoopDbno::State::up && !CoopEnemyFormsGame::OurFormStarted() &&
-                 !CoopEnemyFormsGame::OurFormOn();
     f.now_ms = SteadyMs();
-    if (const auto held = CoopRogueGrants::Snapshot(); held.known) f.stock = held.stock;
     if (n.session) {
         for (std::uint8_t p = 1; p <= coop::protocol::kMaxPlayers; ++p) {
             if (p == f.self) continue;
