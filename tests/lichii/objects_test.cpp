@@ -26,6 +26,8 @@
 #include "coop_copy_gate.h"
 #include "coop_enemy_shots.h"
 #include "coop_boss.h"
+#include "coop_boss_ask.h"
+#include "coop_every.h"
 #include "coop_boss_native.h"  // (row 178: Table::kFallBelowStart)
 #include "coop_gold_mode.h"
 #include "coop_guard.h"
@@ -454,6 +456,47 @@ proto::ObjectSample LifeSample(const proto::ObjectId& id, std::int32_t life, std
     return s;
 }
 }  // namespace
+
+TEST_CASE("fix-gohma-host-no-drop-scene-0152: the owner's Appear ask reaches a copy held before it (t5-rc4-gohma-2128)") {
+    // The host's copy asks first and is held (A log :19720); then the owner's game takes the Appear (B :20088). The walk
+    // runs on the server's clock (370 s after its start), the gate on our own steady clock: the mark must go all the same.
+    using CoopBossAsk::Boss;
+    using CoopBossAsk::Verdict;
+    const std::string kBoss = "Enemy_DungeonBoss_Gohma";
+    const char* kAppear = "InsideTheDekuTree_BossAppear";
+    auto& book = CoopBossAsk::TheBook();
+    for (const std::uint64_t server : {370'000 * kMs, std::uint64_t{1} << 60}) {  // younger, older than our own clock
+        CAPTURE(server);
+        book.Forget();
+        Sync owner;
+        Tick(owner, server, {Enemy(0x200, 0x11, 21, 0.0f, kBoss)}, 2);
+        const proto::ObjectId id = *owner.IdOf(0x200);
+        Own(owner, id, 2, 1);
+        book.Publish(std::vector<Boss>{{0x200, kBoss, false}});
+        for (const auto& s : All<proto::ObjectSample>(Tick(owner, server + 10 * kMs, {Enemy(0x200, 0x11, 21, 0.0f, kBoss)}, 2))) {
+            CHECK_FALSE(s.state.ask);  // nothing asked yet
+        }
+        REQUIRE(book.Gate(kAppear, CoopEvery::NowUs()) == Verdict::pass);
+        // At once, not with the next still sample (1 s): the scenes start together.
+        const auto sent = All<proto::ObjectSample>(Tick(owner, server + 80 * kMs, {Enemy(0x200, 0x11, 21, 0.0f, kBoss)}, 2));
+        REQUIRE(sent.size() == 1);
+        REQUIRE(sent[0].state.ask);
+
+        book.Forget();  // the host's game
+        Sync copy;
+        Tick(copy, server, {Enemy(0x100, 0x11, 21, 0.0f, kBoss)});
+        Own(copy, *copy.IdOf(0x100), 2, 1);
+        Tick(copy, server + 10 * kMs, {Enemy(0x100, 0x11, 21, 0.0f, kBoss)});
+        book.Publish(std::vector<Boss>{{0x100, kBoss, true}});
+        CHECK(book.Gate(kAppear, CoopEvery::NowUs()) == Verdict::hold);
+        proto::ObjectSample in = sent[0];
+        in.player_number = 2;
+        copy.Receive(in);
+        Tick(copy, server + 120 * kMs, {Enemy(0x100, 0x11, 21, 0.0f, kBoss)});
+        CHECK(book.Gate(kAppear, CoopEvery::NowUs()) == Verdict::owner_asked);
+    }
+    book.Forget();
+}
 
 TEST_CASE("objects: our own hit on a boss copy while the owner's refused replay waits is sent, not booked as it") {
     // Probe boss-handover 20261117-114108: Gohma's copy in A's game waited all fight on B's replayed hit (her game

@@ -2,6 +2,7 @@
 #include "coop_boss_aim.h"  // design-boss-target-steer-0142 P1
 #include "coop_boss_rally.h"  // fix-phantom-ganon-rally-0152: HasRally
 #include "coop_boss_ask.h"  // design-boss-event-flag-0142 P1
+#include "coop_every.h"     // (the boss asks' own clock)
 #include "coop_objects_sync.h"
 #include "coop_smooth_stats.h"  // design-sync-smoothness-0152 P0
 
@@ -5235,8 +5236,10 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
             bool aim_fresh = false;
             const auto aim = CoopBossAim::TheBoard().Out(address, now_us, &aim_fresh);
             // design-boss-event-flag-0142 P1: our boss asked for a scene of its own: its copies may play it.
+            // fix-gohma-host-no-drop-scene-0152: by the clock the gate stamped it with (CoopEvery::NowUs). now_us here is
+            // the server's (0 at its start): by it no ask was ever fresh, so no mark was ever sent.
             bool ask_fresh = false;
-            const auto ask = CoopBossAsk::On() ? CoopBossAsk::TheBook().OutFor(address, now_us, &ask_fresh)
+            const auto ask = CoopBossAsk::On() ? CoopBossAsk::TheBook().OutFor(address, CoopEvery::NowUs(), &ask_fresh)
                                                : std::nullopt;
             // gohma-drop-copy: an enemy that stopped is said at once. Its place is the one last sent, so only the 1 s still
             // sample said it, and until then the copies rested where the last speed ran them on to.
@@ -6821,7 +6824,7 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
             if (sample->state.ask && CoopBossAsk::On()) {
                 // design-boss-event-flag-0142 P1: its owner's boss asked for a scene (samples only: a spawn's or a
                 // hand-over's kept mark is an old ask, never a new one).
-                CoopBossAsk::TheBook().MarkIn(o->address, sample->state.ask->seq, now_us,
+                CoopBossAsk::TheBook().MarkIn(o->address, sample->state.ask->seq, CoopEvery::NowUs(),
                                               own != owners_.end() ? own->second.player : 0);
             }
             if (sample->state.aim) {  // design-boss-target-steer-0142 P1: the owner's pick; its hits on our Link
