@@ -459,6 +459,12 @@ game could never finish: a black screen, no fade back, no warp.
   boss, and not while the owner's still lives. Log: `its owner's is dead and its death has begun here: its life N
   given to its own Life step`; the share line counts `dying copies finished N`. That step goes past the copy's own
   life stops (above).
+- **The told death is the owner's word too (boss-guest-kill-end, every boss).** A guest struck Volvagia's last blow and
+  got no heart container and no warp. The copy was held at life 1. Since a boss's life 0 counts only once it lasted
+  500 ms (boss-zero-life-lasting), and a still boss is sampled once a second, the owner's word could come later than
+  the 1.5 s the Director waits; the dead remove comes only after the owner's cutscene. So the death flow played alone.
+  Now the owner's outro_start is enough: while the Director waits for our copy (`Director::CopyAwaited`), the copy gets
+  its last life on the next share (`Sync::SetDying`'s `told`), reads dead, and the boss's own death setting is asked.
 - **The setting waits for the copy to read dead (boss-0113 fallback, boss-0114-a).** Another's death while our walk
   reads our copy alive (`boss_ours` false, `boss_alive` true) never asks the setting at once: its flow would wait for
   that copy's death. The copy is released and finished right after that tick (the glue runs SetDying after

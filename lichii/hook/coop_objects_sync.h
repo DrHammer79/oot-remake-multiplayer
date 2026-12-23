@@ -1845,7 +1845,12 @@ public:
     // The boss actors whose death has begun (the boss glue; player report #105). A hit such a boss's game did
     // not take (its owner's killing hit, refused outside Gohma's weak point) is given to its Life step as its
     // life after the wait, as for any other enemy: its death plays out here (CoopBossNative lets it die).
-    void SetDying(std::vector<std::string> names) { dying_ = std::move(names); }
+    // `told`: those of them whose owner's game said the death itself (its BOSS_SCENE outro_start) while our copy still
+    // lives: they get their last life at once, not only when the owner's samples stayed at 0 (boss-guest-kill-end).
+    void SetDying(std::vector<std::string> names, std::vector<std::string> told = {}) {
+        dying_ = std::move(names);
+        dying_told_ = std::move(told);
+    }
     // Dying copy bosses whose owner said dead, given their remaining life once (review-boss-0114).
     unsigned DyingFinished() const { return dying_finished_; }
     static constexpr float kWakeM = 10.0f;
@@ -3161,6 +3166,7 @@ private:
     bool mirror_boss_ = true;   // SetMirrorBoss
     bool shares_orders_ = false;  // SetSharesOrders
     std::vector<std::string> dying_;  // SetDying
+    std::vector<std::string> dying_told_;  // SetDying's `told`
     // enemies-dying-01111: a copy boss whose death has begun here (SetDying: the director's outro in its area), or,
     // for a boss or part no boss room names (InBossRoomTable: every mini-boss, Meg, Dead Hand, Dark Link, Big Octo,
     // Stalfos...), whose owner says it is dead (its samples' life 0, or its dead remove): no director ever names

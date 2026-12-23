@@ -831,6 +831,7 @@ bool Glue::Scenes(Core::System& system, std::uint64_t main, const Local& local, 
     // Player report #105 (a black screen after Gohma's death): once her death has begun in any game, our copy is
     // no copy any more; its own game runs its death (the setting we ask it, its warp and its container).
     std::vector<std::string> dying;
+    std::vector<std::string> told;  // boss-guest-kill-end: the death told by another's game, our copy still alive
     if (local.scene) {
         for (const auto& room : CoopBoss::Rooms()) {
             // enemies-dying-01111: also where the director's own area is not the room's dungeon scene (the boss
@@ -838,7 +839,10 @@ bool Glue::Scenes(Core::System& system, std::uint64_t main, const Local& local, 
             // blow on it ~50 times, run 20261122-092813).
             if (scenes.phase(room.index) >= CoopBossScenes::Director::Phase::outro &&
                 (room.scene == *local.scene || scenes.DeathBegunHere(room.index, here))) {
-                for (const auto body : CoopBoss::Bodies(room)) dying.emplace_back(body);
+                for (const auto body : CoopBoss::Bodies(room)) {
+                    dying.emplace_back(body);
+                    if (scenes.CopyAwaited(room.index)) told.emplace_back(body);
+                }
             }
         }
         // build-boss-ganondorf-end-0144: Ganondorf and Ganon (no room): the same, from their death scenes.
@@ -846,11 +850,14 @@ bool Glue::Scenes(Core::System& system, std::uint64_t main, const Local& local, 
             const auto sb = CoopBoss::BossOfScene(death_scene);
             if (sb && scenes.phase(sb->row) >= CoopBossScenes::Director::Phase::outro &&
                 (death_scene == *local.scene || scenes.DeathBegunHere(sb->row, here))) {
-                for (const auto body : CoopBoss::DyingBodies(*sb, scenes.DeathDue(sb->row))) dying.emplace_back(body);
+                for (const auto body : CoopBoss::DyingBodies(*sb, scenes.DeathDue(sb->row))) {
+                    dying.emplace_back(body);
+                    if (scenes.CopyAwaited(sb->row)) told.emplace_back(body);
+                }
             }
         }
     }
-    CoopObjects::SetDyingBosses(dying);
+    CoopObjects::SetDyingBosses(dying, std::move(told));
     CoopBossNative::TheTable().SetDying(std::move(dying));
     for (const auto& line : a.log) {
         LOG_INFO(Core, "coop: boss: {}", line);
