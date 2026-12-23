@@ -444,6 +444,44 @@ TEST_CASE("pause tab: Join: Cancel join while the game is saved first, Join with
     CHECK_FALSE(Has(m, "Join without saving"));
 }
 
+TEST_CASE("pause tab: Join: the rows that join say the game is saved first, only while it would be") {
+    Menu m;
+    CoopTitleMenu::Options o;
+    o.relay = "relay.example.net:27530";
+    m.Show(o);
+    CoopPauseMenu::Menu::Found pub{"forest-4821", "Public game, Players 1/8", "forest-4821", 0, true, "forest-4821",
+                                   1, 8, true, true, false, {}};
+    CoopPauseMenu::Menu::Found priv{"kokiri (Saria)", "Needs the host's password, Players 1/4", "kokiri", 0, true,
+                                    "Saria", 1, 4, true, false, false, {}};
+    const auto help = [&m](const std::string& row) {
+        SelectRow(m, row);
+        return m.view().help;
+    };
+    for (const bool first : {false, true, false}) {
+        CAPTURE(first);
+        Session s;
+        s.save_first = first;
+        m.SetSession(s);
+        m.Open(Page::kJoin);
+        m.SetRejoin("Saria", "ABCDE-FGHJK");
+        CHECK((help("Paste code and join") == CoopPauseMenu::kPasteSavesHelp) == first);
+        CHECK((help("Join Saria again") == CoopPauseMenu::kRejoinSavesHelp) == first);
+        s.rejoin_keeps = true;   // (back into the game whose link kept dropping: nothing is saved, the game goes on)
+        m.SetSession(s);
+        CHECK(help("Join Saria again").find("Joins the last game you were in") == 0);
+        CHECK((help("Paste code and join") == CoopPauseMenu::kPasteSavesHelp) == first);
+        m.SetFound({pub, priv}, "");
+        SelectRow(m, "Public games");
+        m.Press(Input::kDecide);
+        REQUIRE(m.page() == Page::kFind);
+        CHECK((help("forest-4821") == CoopPauseMenu::kJoinSavesHelp) == first);
+        CHECK(help("kokiri (Saria)").find("Fills in the Join page") == 0);   // (this press joins nothing yet)
+        m.Press(Input::kDecide);
+        REQUIRE(m.page() == Page::kAddress);
+        CHECK(help("Join") == (first ? CoopPauseMenu::kJoinSavesHelp : "Joins your friend's game."));
+    }
+}
+
 TEST_CASE("pause tab: Join offers the last game again under Paste, one press") {
     Menu m;
     m.Show(CoopTitleMenu::Options{});

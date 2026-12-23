@@ -525,6 +525,7 @@ CoopPauseMenu::Session SessionNow() {
     s.unsaved = g_unsaved.has_value();
     s.save_first = CoopAutoRejoin::BeforeJoined(true, false, CoopSave::OnTitle(), OwnSaveFolder(), false) ==
                    CoopAutoRejoin::BeforeJoin::save_first;
+    s.rejoin_keeps = g_way_back.Keeps(g_menu.rejoin_code());
     // (design-steam-relay-0144 phase 2: Join a game's Steam friends row; the program and the switch do not change
     // while the game runs)
     // steam-opt-in-0151: the program is looked for once; whether it may run is the player's Use Steam answer, now
