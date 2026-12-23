@@ -3980,7 +3980,7 @@ bool TestMenu(const std::string& page) {
         OpenAsPlayer(CoopPauseMenu::Page::kMain);
         return true;
     }
-    if (page == "window") {   // (the Squadala window, as F1 asks for it; its key needs the game's window in front)
+    if (page == "window") {   // (the Squadala window, as its own key does: F1 on v3, F2 on v4; that key needs the game's window in front)
         WantMultiplayerTab();
         LOG_INFO(Core, "coop: test menu: the Squadala window asked for");
         return true;
