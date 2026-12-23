@@ -214,6 +214,7 @@
 #include "coop_scene_flow.h"
 #include "coop_scene_hold.h"  // design-ruto-meeting-under-way-0153: one game at a time
 #include "coop_joint_log.h"
+#include "coop_step_memory_log.h"  // fix-crash-havok-oom-0152: the physics worlds' block memory
 #include "coop_ui_heap.h"
 #include "coop_event_run.h"
 #include "coop_longshot_settings.h"
@@ -4063,6 +4064,20 @@ static void JointLog(std::string_view when) {
     }
     for (const std::string& line : marks.Passed(r)) {
         LOG_INFO(Core, "coop: physics: {}", line);
+    }
+    // fix-crash-havok-oom-0152 (coop_step_memory_log.h): `coop: physics: step memory N KB in use of N KB held, most N KB,
+    // limit 10240 KB (world 0); ...`, what each physics world took from the physics heap for its steps; a warning once a
+    // run when a world holds more than the game's limit (and at 2, 4, 8 times it); the line is kept for the next crash
+    // record's note. Same reads, same gate, solo too.
+    static CoopStepMemoryLog::Marks step_marks;
+    const CoopStepMemoryLog::Reading s = CoopStepMemoryLog::Read(
+        [](std::uint64_t a, void* out, std::size_t n) { return CoopRuntime::Read(a, out, n); }, CoopRuntime::MainBase());
+    if (const std::string line = CoopStepMemoryLog::Line(s); !line.empty()) {
+        LOG_INFO(Core, "coop: physics: {}{}", when, line);
+        CoopStepMemoryLog::TheLast().Set(line);
+    }
+    for (const std::string& line : step_marks.Passed(s)) {
+        LOG_WARNING(Core, "coop: physics: {}", line);
     }
 }
 
