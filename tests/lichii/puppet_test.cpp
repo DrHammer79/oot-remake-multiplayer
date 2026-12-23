@@ -7032,6 +7032,27 @@ TEST_CASE("look donor room: a real Player given up for a wait is tried again in 
     CHECK(w.Dressed(1));
 }
 
+TEST_CASE("look donor room: no try again in a scene where the game dropped a create for want of memory, only after a load") {
+    NativeReset reset;
+    RoomWorld w(3);
+    const auto gate = std::make_shared<CoopCreateGate::Gate>();
+    w.d.SetCreateGate(gate);
+    w.Join(1);
+    w.Run(5);
+    REQUIRE(w.Dressed(1));
+    gate->Dropped(w.scene, w.now);
+    CoopPuppet::NativeLookFailed(1, 1, true);
+    w.Run(15);
+    const int made = w.creates;
+    w.Run(300);
+    CHECK(w.creates == made);   // (the plain copy stays; no more heavy creates into the full scene)
+    CHECK(w.Seen() == 1);
+    CHECK_FALSE(w.Dressed(1));
+    w.Reload("HyruleField_Child");
+    w.Run(20);
+    CHECK(w.Dressed(1));
+}
+
 TEST_CASE("PlayerOf: a donor's slot number is its player's, any other number its own") {
     CHECK(CoopPuppet::PlayerOf(0) == 0);
     CHECK(CoopPuppet::PlayerOf(3) == 3);

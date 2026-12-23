@@ -3750,6 +3750,10 @@ void Director::LookRoomStep(Guest& guest, std::uint64_t now_ms) {
         }
         return;
     }
+    // A try is two heavy creates. Not while the PC is nearly out of memory, and not in a scene where the game dropped a
+    // create for want of memory (coop_create_gate.h): that player stays the plain copy until our next scene load.
+    // (WaitLeft first: it makes the gate's count this scene's)
+    if (memory_low_ || create_gate_->WaitLeft(input_.scene, now_ms) != 0 || create_gate_->DropsHere() != 0) return;
     eh::Reading heap;
     bool read = false;
     for (std::uint8_t n = 1; n < look_retry_.size(); ++n) {

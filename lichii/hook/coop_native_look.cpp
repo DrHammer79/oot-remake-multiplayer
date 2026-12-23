@@ -256,7 +256,7 @@ std::size_t Dresser::Frame(const CoopCharColours::Game& game, const std::vector<
             k.refused = true;
             if (say) {
                 say("native look: " + p + " " + why + ": the plain copy instead" +
-                    (transient ? " (tried again after the next scene load)" : ""));
+                    (transient ? " (tried again when there is room, or after the next scene load)" : ""));
             }
             if (fail) fail(w.number, w.look_key, why, transient);
         };
