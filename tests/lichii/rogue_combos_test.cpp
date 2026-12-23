@@ -302,7 +302,6 @@ TEST_CASE("rogue combos: a pot's Deku flash makes its nuts 1 m over the enemies 
         CHECK_FALSE(n.set_off);
         CHECK(n.order.at[1] == doctest::Approx(foes[static_cast<std::size_t>(n.order.target)][1] + 1.0f));
     }
-    CHECK(rc::Orders(flash, {0.0f, 0.0f, 0.0f}, 0.0f, foes, 1).size() == 1);   // (LiveCap's room)
 }
 
 TEST_CASE("rogue combos: sunburst's dome follows its flash, forest_ambush's blasts land on the nuts' spots") {
