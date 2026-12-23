@@ -141,8 +141,6 @@ class Props {
 public:
     static constexpr float kDropM = 0.5f;              // a pot is made this far up and settles by its own physics
     static constexpr std::uint64_t kProofMs = 180'000;  // /trial props: gone by themselves after this
-    static constexpr std::uint64_t kThrownMs = 3000;    // a pot is our Link's throw this long after it left his hands
-    static constexpr std::uint64_t kTouchKeepMs = 5000; // one that left is still answered for
 
     // ---- the walk ----
     Out Step(const Walk& walk);
@@ -179,6 +177,8 @@ public:
     // Whether our Link's own hit or throw reached the pot at 'address', also a few seconds after it left (solo: there is no
     // Gone; in a session Gone::struck says it for everyone).
     bool Struck(std::uint64_t address) const;
+    static constexpr std::uint64_t kThrownMs = 3000;     // a pot is our Link's throw this long after it left his hands
+    static constexpr std::uint64_t kTouchKeepMs = 5000;  // one that left is still answered for
     // The last walk as a feature places by it (the module's frame is not the walk's).
     Look LastLook() const;
 
