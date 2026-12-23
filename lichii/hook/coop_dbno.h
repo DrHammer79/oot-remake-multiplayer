@@ -715,6 +715,25 @@ Pad ReviverPad(const Pad& in);
 inline Pad ReviverPadFor(const Pad& in, bool strip_open) {
     return strip_open ? in : ReviverPad(in);
 }
+// fix-revive-b-in-menu-0153: the pad of an up player, a downed teammate in reach (`reviver`) or not, while a game menu
+// may be up (`menu`). Under the menu the read goes whole: B is the menu's back and close. Only a B the revive had taken
+// before the menu came up stays kept from the game until let go: given then, it would read as a new press and shut the
+// menu just opened. With no menu: ReviverPadFor beside a downed teammate, else the read as it is. Pad thread only.
+class UpPad {
+public:
+    Pad Step(const Pad& in, bool reviver, bool menu, bool strip_open) {
+        const bool b = (in.buttons & pad::revive) != 0;
+        if (menu) {
+            taken_ = taken_ && b;
+            return taken_ ? ReviverPad(in) : in;
+        }
+        taken_ = reviver && b && !strip_open;
+        return reviver ? ReviverPadFor(in, strip_open) : in;
+    }
+
+private:
+    bool taken_ = false;  // the B held now was taken for the revive with no menu up
+};
 
 // --- What the screen shows ---
 

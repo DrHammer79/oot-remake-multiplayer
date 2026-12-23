@@ -49,6 +49,7 @@
 #include <tuple>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <span>
 #include <string>
 #include <string_view>
@@ -1353,6 +1354,9 @@ private:
             std::optional<std::string> variant = std::nullopt;  // row 222 part 2: an action's, the owner's (nothing: not known)
             std::array<std::optional<coop::protocol::Vec3>, 3> variant_places{};  // row 222: a named ask's places
             std::optional<std::uint32_t> variant_kind = std::nullopt;  // row 222: the owner's places' kind (nothing: not known)
+            // feint-test-log-0153: the seq its owner said this move with; a state's (resync) seq can be a later brain
+            // verb's. Log only.
+            std::optional<std::uint32_t> variant_seq = std::nullopt;
         };
         std::deque<Due> due;
         std::uint32_t queued_seq = 0;  // the owner's newest change queued (or made)
@@ -1707,6 +1711,13 @@ private:
     void Note(std::string line);
     // Row 177's log: one line when the stream's kind changes (the last kind's run length with it), capped.
     void Stream(Entry& e, std::string kind);
+    // feint-test-log-0153: one line per move that has a named variation (a feint) and per plain start of that same move
+    // after it, with the owner's seq: "variation sent" in the owner's log, "variation put in" in a copy's. The same seq
+    // names the same move in both games, so two logs show whether both ran the swing or the feint. Capped as Stream.
+    void NoteVariation(const Entry& e, std::int32_t verb, const std::string& variant, std::uint32_t seq,
+                       std::string_view what);
+    std::set<std::pair<std::string, std::int32_t>> named_moves_;  // (kind, verb) seen with a name
+    std::uint64_t variation_notes_ = 0;
     std::uint64_t stream_notes_ = 0;
     std::uint64_t hold_notes_ = 0;  // the start holds' lines (at most kMaxStreamNotes)
     std::vector<std::string> lod_kinds_;     // fix-enemy-verb233-cause-0153: kinds said "not synced" once (per session)
