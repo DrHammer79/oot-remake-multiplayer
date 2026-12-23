@@ -308,7 +308,9 @@ a victim that is not native.
 | 191 | `JOIN_CHALLENGE` | 0 | server | 32-byte nonce (protocol 9, "Join password"; 191 to 195 kept for it) |
 | 192 | `JOIN_PROOF` | 0 | client | 32-byte HMAC-SHA256(password, nonce) |
 | 206 | `SAVE_ASK` | 0 | both | `u8` player field: a guest asks the host for its save (protocol 9; types 206 to 215 are for the save transfer, below) |
-| 207 | `SAVE_PART` | 0 | both | `u8` player field, `u8` to player (0 every guest), `u32` transfer id, `u8` reason (1 join, 2 host load), `u32` total size (1 to 1 MiB), `u32` CRC-32 of all of it, `u16` index, `u16` count, then the part's bytes (below) |
+| 207 | `SAVE_PART` | 0 | both | `u8` player field, `u8` to player (0 every guest), `u32` transfer id, `u8` reason (1 join, 2 host load, 3 offered: a guest's, to the host), `u32` total size (1 to 1 MiB), `u32` CRC-32 of all of it, `u16` index, `u16` count, then the part's bytes (below) |
+| 208 | `SAVE_OFFER` | 0 | both | `u8` player field, `u32` offer id (not 0), `u64` game id (not 0), `u32` age in seconds, `u32` total size (1 to 1 MiB), `u32` CRC-32 of the packed slot, `u32` CRC-32 of the host's packed slot it was played on from, `u8` led (0 or 1), `u8` Gold Skulltulas (1: Not shared, the save holds the guest's own; else 0): a guest has a newer save of this game ("A guest's newer save", below) |
+| 209 | `SAVE_OFFER_ANSWER` | 0 | both | `u8` to player (1 to 4), `u32` offer id, `u8` answer (1 take, 2 keep): the host's player answered |
 | 320 | `FISH_LURE` | 2 | client | `u8` player field, `u16` count (0 to 256), then per fish: object id (10 bytes), `u16` centimetres from the sender's nearest cast lure (`0xffff`: none within 6 m), `u8` flags (bit 0 hooked, bit 1 drawn; both 0 with `0xffff`); no fish twice. Not relayed (protocol 10; types 320 to 324 are for fishing, "Fish and lures" below) |
 | 345 | `REJOIN_TOKEN` | 0 | server | 32-byte random token, sent right after `WELCOME` (protocol 10, "Rejoin after a crash"; 345 to 349 kept for it) |
 | 346 | `REJOIN_CLAIM` | 0 | client | 32-byte token from the last `REJOIN_TOKEN`, sent before `HELLO` on a new connection |
@@ -409,6 +411,14 @@ Issue 167: a guest plays from the host's save file, not its own. The data is one
 - Parts: the packed slot cut into 16384-byte parts (the last one the rest), `count` = ceil(total / 16384), at most 64 parts for 1 MiB. Every part carries the whole header, so each is checked alone: the codec refuses a wrong count, index, part size, reason, a size over 1 MiB, and reason 1 to player 0. The host sends a part a frame; the server takes `SAVE_PART` from the host only (outside the host's byte and message budgets: a dropped part would leave the transfer unfinished) and passes it to the named player, or to every other player for 0; a part for a player who is not there is dropped.
 - A guest keeps the parts of one transfer id (a newer id starts again), takes them out of order or twice, refuses a part not from the host or whose header differs from the transfer's, and checks the CRC-32 (zlib's) when all are in: a damaged save is dropped and the next one waited for.
 - A build without these messages refuses them as unknown types, so the server and every game must be protocol 9.
+
+**A guest's newer save** (design-rehost-newer-save-0153, `SAVE_OFFER` and `SAVE_OFFER_ANSWER`, no protocol bump): the group played on without its first host, which hosts again from its older save. What a guest kept of that game ([flags.md](flags.md)) is offered to it, and comes only when the host's player says Take.
+
+- A host that takes offers has the entry `coop` / `group_save` = `1` in its `MOD_SETTINGS`: it hosts its own session, not in race mode, its `group_save_offer` is on and it knows which save the group follows. Without it a guest offers nothing, so an older host never gets the messages.
+- The guest sends what it has of the game id the session plays, once a session: its newest copy saved while it led the group and its newest other one, of the session's seeds. Only what they are: never the file, never a clock time (an age, so two PCs' clocks never meet). The server passes it to the host only, at most 2 a connection; a split-screen seat and the host offer nothing.
+- The host judges (`save::OfferBook`): newer than the save its load decided on, by the CRC-32 of the file it was played on from or by at least 60 s, and saved before this host began to host. Else nothing shows.
+- Take: the server lets that guest's `SAVE_PART`s with reason 3 through to the host for 60 s, in order, with the offered size and CRC-32, outside the guest's budgets; everything else of the kind is refused (`save_refused`). Damaged, or no part for 15 s: the host answers take once more (the server allows two), then the offer is over. When the host leaves, all offers are over.
+- In race mode both types stay out, as the rest of the save transfer.
 
 ### Shared flags (stage 1 step 4)
 

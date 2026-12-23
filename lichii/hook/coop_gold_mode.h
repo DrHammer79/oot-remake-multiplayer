@@ -132,6 +132,16 @@ GoldKept KeepRaceIn(std::vector<std::uint8_t>& host, const Race* race,
                     std::span<const std::uint64_t> skulltula_keys, std::uint32_t count_hash,
                     std::uint32_t get_hash, std::span<const std::uint32_t> flag_hashes = {});
 
+// The race a save (a progress.sav) holds: its taken Skulltulas (`skulltula_keys` and their twins), the count, IsGet and
+// the flags of `flag_hashes` that are not 0. Nullopt: not read (`why`). design-rehost-newer-save-0153 phase 4: a save
+// taken for the group gets the race of the host's own slots, never the one of the player who played it on.
+std::optional<Race> RaceInSave(const std::vector<std::uint8_t>& progress, std::span<const std::uint64_t> skulltula_keys,
+                               std::uint32_t count_hash, std::uint32_t get_hash,
+                               std::span<const std::uint32_t> flag_hashes, std::string& why);
+// The count raised to the Skulltulas taken (both keys set): two parts of one race, each with its own, were joined. Not
+// with a randomizer seed, whose tokens are elsewhere.
+void CountTaken(Race& race, std::span<const std::uint64_t> skulltula_keys);
+
 // The race id: the host's game, 16 hex digits. Each game's own id is a tag of its player key
 // (coop::protocol::player_key_tag); a Not shared host sends the session's id in its MOD_SETTINGS coop entry
 // (key kRaceKey). A guest takes the host's; a host takes its own, unless a host before it told the session one (a
@@ -165,12 +175,15 @@ public:
     std::string OnSend(const std::string& slot, const std::string& played) {
         return played.empty() ? OnSlot(slot, false) : std::string();
     }
+    // design-rehost-newer-save-0153: `slot`, not there yet, will hold a save of the playthrough in force. False: none is
+    // in force, or it could not be kept (the slot must not be written then).
+    bool Adopt(const std::string& slot);
     void OnTitle() { new_game_ = false; }
     const std::string& Current() const { return current_; }
     const std::map<std::string, std::string>& Slots() const { return slots_; }
 
 private:
-    void Save() const;
+    bool Save() const;   // false: not written (no folder: nothing to write, true)
     std::filesystem::path dir_;
     std::map<std::string, std::string> slots_;
     std::string current_;   // the playthrough in force ("" : none known yet)
@@ -193,6 +206,13 @@ bool RaceSendDue();
 // (CoopOwnRecord), so a first join has the host's values and a rejoin its own. Never in a log, chat line or lobby.
 inline constexpr std::string_view kGameKey = "game";
 std::optional<coop::protocol::ModSetting> GameSetting();   // the host's entry: any mode, with a known id
+// design-rehost-newer-save-0153 phase 3: the host takes offers of a newer save (SAVE_OFFER): its coop entry kGroupSaveKey
+// "1", only while SetGroupSave says so (CoopSave) and it hosts its own session. HostTakesGroupSave, a guest: the host's
+// last settings had it (a host from before it never does, so nothing is offered to one).
+inline constexpr std::string_view kGroupSaveKey = "group_save";
+void SetGroupSave(bool takes);
+std::optional<coop::protocol::ModSetting> GroupSaveSetting();
+bool HostTakesGroupSave();
 // A host of its own session whose game id is not sent yet: its save waits (as RaceSendDue, in every mode), so a guest
 // has the id before the save it keeps its own values in. MarkRaceSent covers both keys (one id).
 bool GameIdSendDue();
@@ -207,6 +227,9 @@ void SetRaceDir(std::filesystem::path dir);
 std::filesystem::path RaceDir();
 Race TheRace();
 bool GrowRace(const Race& seen);
+// The same for the race with the game `id`, the session's or not (phase 4: what a guest took after its session ended is
+// only in its kept copy of that game).
+bool GrowRaceOf(const std::string& id, const Race& seen);
 
 // The game's Gold Skulltula state through `game` (read), and the race put back into it (write): each key of the race
 // not set in the game is set, the count raised to the race's, IsGet set, each of the race's flags raised to its
