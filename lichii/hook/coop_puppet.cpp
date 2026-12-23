@@ -596,6 +596,7 @@ std::vector<Director::LookView> Director::NativeLooks() const {
             if (d.number == kDonorBase + s.number && d.phase == Phase::live && d.actor_name == t->donor) {
                 v.donor = d.actor;
             }
+            if (d.number == kDonorBase + s.number && d.phase == Phase::idle && d.elink_wait_said_ms != 0) v.room_wait = true;
         }
         out.push_back(std::move(v));
     }
@@ -664,6 +665,7 @@ std::optional<Call> Director::Step(Guest& guest, bool after_call, std::uint64_t 
     for (const auto& t : input_.targets) {
         SlotFor(t.number);
     }
+    LookRoomStep(guest, now_ms);
     // The frame's call budget goes round the puppets: each frame starts one
     // slot further on, so with many puppets (up to 15) the last ones are not
     // starved by the first ones' calls.
@@ -986,6 +988,7 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
     if (const std::uint32_t loads = NativeSceneLoads(); loads != native_scene_loads_) {
         native_scene_loads_ = loads;
         RetryNativeCharacters(false);  // fix-carry-refused-custom-models-0144: our zone loaded
+        for (auto& r : look_retry_) r.Reset();
     }
     if (pending_ == Pending::dress && ++dress_not_made_ >= kDressNotMade && character_apply_state_ == 1) {
         character_apply_state_ = 2;
@@ -3649,9 +3652,14 @@ bool Director::ELinkRoomWait(Slot& slot, const Target& target, Guest& guest, std
     if (elink_need_ == 0) elink_need_ = eh::kNeedDefault;
     const eh::Reading heap =
         eh::Read([&guest](std::uint64_t a, void* out, std::size_t n) { return guest.Read(a, out, n); }, input_.main_base);
-    // The body that SHOWS this player (its own slot, wanted shown) vs a hidden one (a donor, a fresh spare, one made
-    // parked): the hidden one leaves the last user's room to the shown one.
-    const bool shown = target.show != Show::hide && slot.number < kDonorBase;
+    // The body that SHOWS this player (its own slot, or its donor standing in, wanted shown) vs a hidden one (a parked
+    // donor, a fresh spare, one made parked): the hidden one leaves the last user's room to the shown one.
+    const std::uint8_t player = PlayerOf(slot.number);
+    const eh::BodyKind kind = player != slot.number       ? eh::BodyKind::donor
+                              : slot.number < kDonorBase ? eh::BodyKind::own
+                                                         : eh::BodyKind::spare;
+    const bool shown = eh::LastRoom(kind, target.show != Show::hide,
+                                    kind == eh::BodyKind::donor && OwnBodyToCome(player, now_ms));
     const std::string who = "P" + std::to_string(slot.number) + ": ";
     const std::string body = target.actor + (shown ? " (shown)" : " (hidden)");
     const std::string line = eh::Line(heap, elink_need_, LivePlayerEffectBodies());
@@ -3684,6 +3692,67 @@ bool Director::ELinkRoomWait(Slot& slot, const Target& target, Guest& guest, std
     }
     slot.elink_free_before = heap.free;
     return false;
+}
+
+bool Director::OwnBodyToCome(std::uint8_t player, std::uint64_t now_ms) const {
+    for (const auto& s : slots_) {
+        if (s.number == player || s.number == 0 || s.number >= kDonorBase || s.phase == Phase::live) continue;
+        const Target* t = Wanted(s.number);
+        if (t == nullptr || t->show == Show::hide || !CoopELinkHeap::IsPlayerEffectActor(t->actor)) continue;
+        // (its slot has not seen this target yet: just wanted)
+        if (s.wanted_actor != t->actor || now_ms - s.wanted_since_ms < kDonorAfterOwnMs) return true;
+    }
+    return false;
+}
+
+void Director::LookRoomStep(Guest& guest, std::uint64_t now_ms) {
+    namespace eh = CoopELinkHeap;
+    if (input_.scene.empty() || now_ms - look_room_ms_ < kELinkWaitMs) return;
+    look_room_ms_ = now_ms;
+    const auto busy = [](std::uint8_t n, const Target& t) { return CopyBusy(n, t); };
+    std::uint8_t waits = 0;   // a player whose own shown body waits for room
+    for (const auto& s : slots_) {
+        const Target* t = Wanted(s.number);
+        if (s.number >= 1 && s.number < kDonorBase && s.phase == Phase::idle && s.elink_wait_said_ms != 0 && t != nullptr &&
+            t->show != Show::hide) {
+            waits = s.number;
+        }
+    }
+    if (waits != 0) {
+        for (const auto& d : slots_) {
+            const std::uint8_t n = PlayerOf(d.number);
+            if (n == d.number || d.phase != Phase::live || !eh::IsPlayerEffectActor(d.actor_name)) continue;
+            const Target* own = Wanted(n);
+            if (own == nullptr || own->donor.empty() || own->show != Show::hide || busy(n, *own)) continue;
+            // By the look's own give-up: the donor and the real Player that wears its textures go together.
+            NativeLookFailed(n, own->look_key, true);
+            Say("P" + std::to_string(n) + ": not shown here: its look donor gives its room to P" + std::to_string(waits));
+            return;   // (one at a time: the next only if that was not enough)
+        }
+        return;
+    }
+    eh::Reading heap;
+    bool read = false;
+    for (std::uint8_t n = 1; n < look_retry_.size(); ++n) {
+        const bool waited = NativeLookWaited(n);
+        const Target* t = waited ? Wanted(n) : nullptr;
+        bool room = t != nullptr && eh::IsPlayerEffectActor(t->actor) && !input_.local_event && !busy(n, *t);
+        if (room) {
+            if (!read) {
+                read = true;
+                heap = eh::Read([&guest](std::uint64_t a, void* out, std::size_t size) { return guest.Read(a, out, size); },
+                                input_.main_base);
+            }
+            room = eh::Decide(heap, t->show != Show::hide, elink_need_ != 0 ? elink_need_ : eh::kNeedDefault) !=
+                   eh::Verdict::wait;
+        }
+        // (a player not wanted here is no Due: another director's, or gone)
+        if (waited && t == nullptr) continue;
+        if (!look_retry_[n].Due(waited, room, now_ms)) continue;
+        Say("P" + std::to_string(n) + ": there is room: its real Player is tried again");
+        NativeLookRetry(n);
+        return;
+    }
 }
 
 void Director::ELinkTook(Slot& slot, Guest& guest) {
@@ -11836,6 +11905,14 @@ void NativeLookSceneLoaded() {
         }
     }
     g_native_scene_loads.fetch_add(1, std::memory_order_relaxed);  // (Director: its failed characters tried again)
+}
+
+bool NativeLookWaited(std::uint8_t number) {
+    return number >= 1 && number < g_look_waited.size() && g_look_waited[number].load(std::memory_order_relaxed) != 0;
+}
+
+void NativeLookRetry(std::uint8_t number) {
+    if (number >= 1 && number < g_look_waited.size()) g_look_waited[number].store(0, std::memory_order_relaxed);
 }
 
 bool NativeLookRefused(std::uint8_t number, std::uint64_t look_key) {
