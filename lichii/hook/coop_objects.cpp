@@ -9352,13 +9352,12 @@ private:
                 if (step == CoopPvp::GiveStep::settled) {
                     LOG_INFO(Core, "coop: pvp native: the carried hit of {} is settled (life {})", it->take, life);
                 } else {
-                    if (!TheMover().DropQueuedHit(link, it->take)) {
-                        WithdrawPvpReplay(r, link_life, it->replayed);
-                    }
+                    // (never DropQueuedHit: one still queued now is a newer hit, the queue throws old ones away)
+                    WithdrawPvpReplay(r, link_life, it->replayed);
                     LOG_INFO(Core, "coop: pvp native: the game did not take the hit of {} (life {}); nothing written",
                              it->take, life);
                     const auto index = it - pvp_.begin();
-                    CoopPvp::DropRefused(pvp_, static_cast<std::size_t>(index), life);
+                    CoopPvp::DropRefused(pvp_, static_cast<std::size_t>(index));
                     it = pvp_.begin() + index;
                     continue;
                 }
@@ -9369,7 +9368,7 @@ private:
                 // Down but not out (player report 34): the write takes what the Life step would. The
                 // game's own hit may have been taken already and held back by the guard (life 1: downed),
                 // and a downed Link takes nothing; writing `expect` past it killed a downed Link.
-                const s32 to = CoopDbno::GuardedWrite(CoopDbno::TheGuard(), life, it->expect);
+                const s32 to = CoopDbno::GuardedWrite(CoopDbno::TheGuard(), life, CoopPvp::LifeAfter(*it));
                 if (to >= life) {
                     LOG_INFO(Core, "coop: pvp: our Link's life stays {}: down but not out holds the hit back",
                              life);
