@@ -13964,6 +13964,39 @@ TEST_CASE("rogue prop: a run's chest and pot are shared as made ids of their kin
     CHECK(wrong.Creates().empty());
 }
 
+TEST_CASE("rogue prop: a removed chest our Link is opening goes when that event is over") {
+    using Prop = CoopRogueProp::Kind;
+    const std::string chest(CoopRogueProp::kChestBig);
+    const std::uint64_t none = 0;
+    Sync guest;
+    guest.SetRogueRun(true, 0);
+    guest.SetPlayer(proto::Vec3{1.0f, 0.0f, 0.0f});
+    Tick(guest, 0, {}, 2);
+    proto::ObjectSpawn spawn;
+    spawn.id = {proto::ObjectKind::made, 1, CoopRogueProp::KindBits(Prop::chest) | 1};
+    spawn.actor = chest;
+    spawn.state.position = proto::Vec3{0.0f, 0.0f, 0.0f};
+    guest.Receive(spawn);
+    Tick(guest, 5 * kMs, {}, 2);
+    REQUIRE(guest.Creates().size() == 1);
+    guest.Bind({{guest.Creates()[0].key, 0x300}});
+    auto seen = Enemy(0x300, none, 1, 0.0f, chest);
+    seen.life.reset();
+    Tick(guest, 10 * kMs, {seen}, 2);
+    guest.SetEvent(true, 11 * kMs);
+    proto::ObjectRemove remove;
+    remove.player_number = 1;
+    remove.id = spawn.id;
+    remove.reason = proto::RemoveReason::gone;
+    guest.Receive(remove);
+    Tick(guest, 15 * kMs, {seen}, 2);
+    REQUIRE(guest.Creates().size() == 1);
+    CHECK_FALSE(guest.Creates()[0].removed);
+    guest.SetEvent(false, 20 * kMs);
+    REQUIRE(guest.Creates().size() == 1);
+    CHECK(guest.Creates()[0].removed);
+}
+
 TEST_CASE("rogue prop: a pot its maker comes back to is made here, and a restarted game takes no number twice (larvae-return)") {
     using Prop = CoopRogueProp::Kind;
     const std::string pot(CoopRogueProp::kPot);
