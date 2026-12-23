@@ -19,7 +19,12 @@ namespace {
 constexpr std::string_view kCoolP2[]{"storm_call",  "frost_nova",      "fire_trail",    "spin_tempest",
                                      "farores_step", "boomerang_orbit", "fairy_guardian",
                                      // P3's combos
-                                     "avalanche", "thunderclap", "blazing_stride"};
+                                     "avalanche", "thunderclap", "blazing_stride",
+                                     // design-trial-momentum-0153 P2
+                                     "goron_tumble", "full_stride", "sure_footing"};
+// design-trial-six-merge-0153: the stubs, last, in the merge's one order.
+constexpr std::string_view kSixMerge[]{"kit_sword", "kit_seeds",  "kit_arrows",  "kit_bombs",  "kit_stick",
+                                       "kit_hammer", "kit_magic", "power_flash", "power_ember"};
 bool IsCoolP2(std::string_view id) {
     for (const std::string_view c : kCoolP2) {
         if (c == id) return true;
@@ -153,10 +158,11 @@ TEST_CASE("rogue arsenal: item rows (design-rogue-item-upgrades-0144 appendix A2
             CHECK(r.item == ra::Item::none);
             CHECK(r.on_hit.block == ra::HitBlock::none);
             // (no item row before a row of another kind, but the cool-abilities P2 rows APPENDED after them)
-            CHECK((items == 0 || IsCoolP2(r.id)));
+            CHECK((items == 0 || IsCoolP2(r.id) || i + std::size(kSixMerge) >= ra::kRows.size()));
             continue;
         }
         INFO(r.id);
+        if (r.kit != 0) continue;   // (a kit's bonus row: its own test below)
         ++items;
         CHECK((r.max_level == 3 || (r.item == ra::Item::effect && r.max_level == 2)));   // (W2: Big Bloom & co: 2)
         CHECK(r.live != r.trial);
@@ -499,7 +505,7 @@ TEST_CASE("rogue arsenal P1: N1 rows are live through the area carrier (16 live,
         CHECK_FALSE((r.live && r.trial));
         trial += r.trial ? 1 : 0;
     }
-    CHECK(trial == 9);   // (was 24: design F1; the 8 above + P2's fairy_guardian, N6)
+    CHECK(trial == 18);   // (was 24: design F1; the 8 above + P2's fairy_guardian, N6 + the six-merge's 9 stubs)
 }
 
 TEST_CASE("rogue arsenal P1: Carrier swaps PlayerShockWave to Item_Bomb + cond 6 while kBareShootableLive false") {
@@ -571,14 +577,14 @@ TEST_CASE("rogue arsenal P2 (cool abilities): the new rows, 5 levels each, live 
     // appended after the last item row: the levelup ids (index + 1) of every row before them stay where they were
     std::size_t last_item = 0;
     for (std::size_t i = 0; i < ra::kRows.size(); ++i) {
-        if (ra::kRows[i].kind == ra::Kind::item) last_item = i;
+        if (ra::kRows[i].kind == ra::Kind::item && ra::kRows[i].kit == 0) last_item = i;
     }
     for (std::size_t k = 0; k < std::size(kCoolP2); ++k) {
         INFO(kCoolP2[k]);
         REQUIRE(last_item + 1 + k < ra::kRows.size());
         CHECK(ra::kRows[last_item + 1 + k].id == kCoolP2[k]);
     }
-    CHECK(ra::kRows.size() == last_item + 1 + std::size(kCoolP2));
+    CHECK(ra::kRows.size() == last_item + 1 + std::size(kCoolP2) + std::size(kSixMerge));
     struct Want {
         std::string_view id;
         ra::Block block;
@@ -662,6 +668,51 @@ TEST_CASE("rogue arsenal P2 (cool abilities): the new rows, 5 levels each, live 
     CHECK_FALSE(ra::LinkSideToo(*ra::Find("avalanche")));
     // farores_step: its ward after a dodge
     CHECK(ra::Find("farores_step")->ward_ms == ra::Levels{1000, 1000, 1250, 1250, 1500});
+}
+
+TEST_CASE("rogue arsenal: the six-merge's stubs come last in the one order, never offered (design-trial-six-merge-0153)") {
+    const std::size_t from = ra::kRows.size() - std::size(kSixMerge);
+    CHECK(ra::kRows[from - 1].id == "sure_footing");
+    constexpr std::uint8_t kKit[]{1, 2, 2, 3, 4, 4, 5, 0, 0};
+    for (std::size_t i = 0; i < std::size(kSixMerge); ++i) {
+        const ra::Row& r = ra::kRows[from + i];
+        INFO(r.id);
+        CHECK(r.id == kSixMerge[i]);
+        CHECK(ra::RowOk(r));
+        CHECK(r.trial);
+        CHECK_FALSE(r.live);
+        CHECK(r.kit == kKit[i]);
+        for (const auto& row : CoopRogueLevel::Table()) CHECK(CoopRogueLevel::ArsenalId(row.id) != r.id);
+    }
+    for (std::size_t i = 0; i < from; ++i) CHECK(ra::kRows[i].kit == 0);
+    for (const ra::Row& r : ra::kRows) CHECK(r.feat == 0);   // (no row waits for a feat yet)
+    CHECK(ra::Find("power_flash")->area_cond == 6);
+    CHECK(ra::Find("power_ember")->area_cond == 0);
+}
+
+TEST_CASE("rogue arsenal: Momentum's rows (design-trial-momentum-0153)") {
+    const ra::Row& tumble = *ra::Find("goron_tumble");
+    CHECK(tumble.kind == ra::Kind::ability);
+    CHECK(tumble.block == ra::Block::scale);
+    CHECK(tumble.area_cond == 6);
+    CHECK(tumble.touch_dm == 10);
+    CHECK(tumble.live == CoopCondProofs::Live(6));
+    CHECK(tumble.cooldown_ms == ra::Levels{3000, 2600, 2200, 1800, 1500});
+    ra::Row r = tumble;
+    r.cooldown_ms = {};
+    CHECK_FALSE(ra::RowOk(r));  // a roll's touch has its gap
+    r = tumble;
+    r.area_cond = -1;
+    CHECK_FALSE(ra::RowOk(r));
+    for (const char* id : {"full_stride", "sure_footing"}) {
+        INFO(id);
+        const ra::Row& u = *ra::Find(id);
+        CHECK(u.kind == ra::Kind::upgrade);
+        CHECK(u.max_level == 3);
+        CHECK(u.live);
+        CHECK(ra::RowOk(u));
+        CHECK_FALSE(ra::LinkSideToo(u));
+    }
 }
 
 TEST_CASE("rogue arsenal P2: RowOk's new rules (touch on an orbit make only, moving_only on a fired row, a look gap needs a look)") {
