@@ -1761,6 +1761,7 @@ private:
         // that keeps the body's speed, and gravity scale 0 only stops it growing (rc0130: 20,100 put-backs).
         bool native_still_owed = false;
         bool native_still_no_said = false;  // its controller is not the proven class: said once
+        std::uint64_t fireproof_shield = 0;  // the shield piece RefuseShieldFire last asked (said once a piece)
         // sync-lag-0131-2: where the park last put it (Pose). Only a move off THAT spot is a drift that wants gravity 0
         // again; their walking moves the park spot itself and is only followed (no gravity call, no line a frame).
         std::optional<Vec3> native_park_at;
@@ -2277,6 +2278,9 @@ private:
     std::vector<PieceActor> Pieces(Slot& slot, Guest& guest) const;
     // The present piece in equipment slot `s` (0 to 7), or 0.
     std::uint64_t PieceIn(Slot& slot, Guest& guest, std::uint32_t s) const;
+    // fix-trial-torch-burns-shield-0153: once a frame, the shield each other player's body wears here takes no fire
+    // (CoopTorchFlame::RefuseFire). Whether a Deku Shield burns up is its player's own game's to say.
+    void RefuseShieldFire(Guest& guest);
     void DrawAt(Slot& slot, Guest& guest, const Target& target, std::uint64_t now_ms);
     // Native puppets phase 1 (coop_puppet_body.h).
     static void ResetBody(Slot& slot);

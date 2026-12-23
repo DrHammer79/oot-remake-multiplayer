@@ -34,6 +34,7 @@
 #include "coop_spawn.h"  // row 343: CastFieldStandIn, PushFieldCast
 #include "coop_platform_carry.h"
 #include "coop_status.h"  // design-enemy-status-looks P0c: the bodies line
+#include "coop_torch_flame.h"  // fix-trial-torch-burns-shield-0153: RefuseFire
 #include "coop_rogue_aura_call.h"  // design-trial-upgrade-aura-0144 P2: their upgrade looks on their body
 
 #include <algorithm>
@@ -632,6 +633,7 @@ std::optional<Call> Director::Step(Guest& guest, bool after_call, std::uint64_t 
         KeepSlotsSeen();
         late_player_left_.store(LatePlayerNow());  // (a create timing out later in this frame: WatchLate)
         PoseFrame(guest, now_ms);
+        RefuseShieldFire(guest);
         if (as_vars_probe_on_) {
             AsVarsProbeFrame(guest, now_ms);
         }
@@ -6003,6 +6005,28 @@ std::uint64_t Director::PieceIn(Slot& slot, Guest& guest, std::uint32_t s) const
         return 0;
     }
     return piece;
+}
+
+// The shield on another player's body is the game's own item actor, with its own AI and chemistry: near a fire in OUR
+// world the wooden one caught, burned up and its AI (Weapon_Shield_Deku.root.ainb BurnOutShieldDeku) told OUR player
+// "Your Deku Shield burned up", though neither player lost one (a Trial shrine, run live-r2-1347). It burns away a
+// frame after it catches (FixedBurningDuration 1), so it must not catch: asked every frame, any shield (the metal ones
+// do not burn). A local co-op player's real Player wears a real shield: left alone.
+void Director::RefuseShieldFire(Guest& guest) {
+    constexpr int kShield = kGearSlots[1];
+    static_assert(kShield == 4);
+    for (Slot& slot : slots_) {
+        if (slot.phase != Phase::live || slot.actor == 0 || CoopStandIn::IsStandIn(slot.actor_name) ||
+            (slot.native && !RemoteNative(slot))) {
+            continue;
+        }
+        const std::uint64_t piece = PieceIn(slot, guest, static_cast<std::uint32_t>(kShield));
+        if (piece == 0 || CoopTorchFlame::RefuseFire(guest, piece) == 0) continue;
+        if (slot.fireproof_shield != piece) {
+            slot.fireproof_shield = piece;
+            Say("P" + std::to_string(slot.number) + " shield " + Hex(piece) + " takes no fire in our game");
+        }
+    }
 }
 
 void Director::Park(Slot& slot, Guest& guest, const Vec3& position, std::uint64_t now_ms) {
