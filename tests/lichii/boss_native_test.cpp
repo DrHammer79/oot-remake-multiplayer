@@ -10100,3 +10100,33 @@ TEST_CASE("native boss: fix-enemy-verb233-cause p2: flips at the far edge restar
     CHECK(t.Totals().wake_resyncs == 10);
     CHECK(t.Totals().wake_lod_asks == 0);
 }
+
+// fix-phantom-ganon-rally-0152: the returned ball's knock-down, asked of our own boss as the game asks a move.
+TEST_CASE("native boss: fix-phantom-ganon-rally-0152: a knock-down asks InterruptWeakPointHit of our own boss alone") {
+    FakeGuest g;
+    const std::int32_t brain = 14;
+    g.Write(kBsa + addr::kBsaBrainVerb, &brain, 4);
+    Table t;
+    t.SetOn(true, true);
+    t.Publish({Phantom(Role::owner)});
+    CHECK_FALSE(t.KnockDown(kActor));  // its AI asked nothing yet: no node to name
+    CHECK_FALSE(t.OnActionVerb(kBsa, GameRequest(7, kNode), true, false));
+    CHECK_FALSE(t.KnockDown(kActor + 8));
+    REQUIRE(t.KnockDown(kActor));
+    auto c = t.Step(g, false, 0, kMain);
+    REQUIRE(c);
+    if (c->function == kMain + addr::kMalloc) {
+        c = t.Step(g, true, kBlock, kMain);
+        REQUIRE(c);
+    }
+    CHECK(c->function == kMain + addr::kRequestActionVerb);
+    CHECK(g.Get<std::int32_t>(kBlock + addr::kReqVerb) == addr::kInterruptWeakPointHit);
+    CHECK(g.Get<std::uint64_t>(kBlock + addr::kReqNode) == kNode);
+    CHECK((g.Get<std::uint16_t>(kBlock + addr::kReqFlags) & addr::kReqStartOver) != 0);
+
+    Table copy;
+    copy.SetOn(true, true);
+    copy.Publish({Phantom(Role::copy)});
+    CHECK_FALSE(copy.OnActionVerb(kBsa, GameRequest(7, kNode), true, false));
+    CHECK_FALSE(copy.KnockDown(kActor));
+}

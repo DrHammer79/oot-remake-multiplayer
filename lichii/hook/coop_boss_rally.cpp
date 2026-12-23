@@ -2,6 +2,7 @@
 // design-boss-rally-0151 P-C (header).
 #include "coop_boss_rally.h"
 #include <algorithm>
+#include <cstdlib>
 #include <utility>
 
 namespace CoopBossRally {
@@ -10,8 +11,32 @@ std::uint8_t NextPick(std::span<const std::uint8_t> fit, std::uint8_t returner, 
     return fit.empty() ? returner : fit[random % fit.size()];
 }
 
-bool HasRally(std::string_view boss) {
-    return boss == "Enemy_DungeonBoss_PhantomGanon" || boss == "Enemy_DungeonBoss_Ganondorf";
+bool FinalVolleyOn() {
+    static const bool on = [] {
+        const char* v = std::getenv("LICHII_COOP_BOSS_FINAL_VOLLEY");
+        return v != nullptr && std::string_view(v) == "1";
+    }();
+    return on;
+}
+
+void OurReturns::Note(std::uint64_t ball, bool by_owner, std::uint64_t now_ms) {
+    std::erase_if(balls_, [now_ms](const auto& b) { return now_ms - b.second > kKeepMs; });
+    if (ball != 0 && (!by_owner || balls_.contains(ball))) {
+        balls_[ball] = now_ms;
+    }
+}
+
+bool OurReturns::Hit(std::uint64_t boss, std::uint64_t attacker, std::uint64_t now_ms) const {
+    return std::any_of(balls_.begin(), balls_.end(), [&](const auto& b) {
+        return now_ms - b.second <= kKeepMs && (attacker == 0 || attacker == boss || attacker == b.first);
+    });
+}
+
+bool Rally::BallHit(std::string_view boss, float metres, std::uint64_t now_ms) const {
+    std::lock_guard lock(mutex_);
+    const auto it = bosses_.find(boss);
+    return it != bosses_.end() && it->second.ball_ms != 0 && now_ms - it->second.ball_ms <= kBallHitMs &&
+           metres > kBallHitM;
 }
 
 void FirstPick::Ball(std::uint64_t boss) { state_[boss] = {}; }

@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "coop_actor_live.h"
+#include "coop_aim_leave.h"
 #include "coop_boss_aim.h"
 #include "coop_brain_state.h"
 
@@ -1565,4 +1566,38 @@ TEST_CASE("boss aim drum: attacks as usual never count as none") {
         s.Run(7.0, true, false, true);
         CHECK(s.slot == 0);
     }
+}
+
+// fix-phantom-ganon-rally-0152: the copy a boss aims at was deleted under him (its player down or gone): he idled for
+// the rest of the fight.
+TEST_CASE("boss aim: a copy a boss aims at is deleted only once he aims at another player") {
+    constexpr std::uint64_t kCopy = 0x100, kOther = 0x200;
+    CoopAimLeave::Leaving l;
+    CHECK_FALSE(l.Hold(kCopy, 1000));  // no boss
+    const std::vector<std::uint64_t> at_copy{kCopy}, at_other{kOther};
+    l.Aimed(at_copy, 1000);
+    CHECK_FALSE(l.Leaves(kCopy, 1000));
+    CHECK_FALSE(l.Hold(kOther, 1000));
+    CHECK(l.Hold(kCopy, 1010));
+    CHECK(l.Leaves(kCopy, 1016));  // the aim walk moves him off it
+    l.Aimed(at_other, 1033);
+    CHECK_FALSE(l.Hold(kCopy, 1033));  // deleted now
+    CHECK_FALSE(l.Leaves(kCopy, 1300));
+}
+
+TEST_CASE("boss aim: the wait for his next pick is bounded, and no word from the aim walk is no wait") {
+    constexpr std::uint64_t kCopy = 0x100;
+    const std::vector<std::uint64_t> at_copy{kCopy};
+    CoopAimLeave::Leaving l;
+    std::uint64_t t = 1000;
+    for (; t < 1000 + CoopAimLeave::kHoldMs; t += 20) {
+        l.Aimed(at_copy, t);
+        CHECK(l.Hold(kCopy, t));
+    }
+    l.Aimed(at_copy, t);
+    CHECK_FALSE(l.Hold(kCopy, t));
+    // Another actor there much later has its own wait.
+    l.Aimed(at_copy, 5000);
+    CHECK(l.Hold(kCopy, 5000));
+    CHECK_FALSE(l.Hold(kCopy, 5001 + CoopAimLeave::kFreshMs));  // (no boss read any more: a load, his end)
 }

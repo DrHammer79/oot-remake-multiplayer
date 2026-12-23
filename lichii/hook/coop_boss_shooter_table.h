@@ -266,6 +266,9 @@ public:
                         std::optional<std::uint8_t> target, std::uint64_t now_ms, bool hold = false);
     // R2: the next pick of `actor`'s rally is in its target slot 0 (CoopBossRally, Steer): its waiting reflects go.
     void Picked(std::uint64_t actor);
+    // fix-phantom-ganon-rally-0152: a copy's ball that flies back because its owner's reflect was made here (not our
+    // Link's return). False for a ball of no copy.
+    bool SentBackByOwner(CoopPuppet::Guest& guest, std::uint64_t ball) const;
     // Our Link sent back `ball` (the walk: its Shootable state went to Reflected, or our Link's hit is in its lists).
     // Its record is looked up in each part's shooter (CoopShotReflect::FindRecord). The owner: the game did it,
     // listed as a reflect (once per shoot). A copy: said to the owner (TakeReturns), with the owner's record and
