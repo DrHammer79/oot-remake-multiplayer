@@ -1121,17 +1121,19 @@ def stuck_lines(logs):
 
 
 DEVLOST_TAIL = 60
-DEVLOST_GPU_MAX = 22
+DEVLOST_GPU_MAX = 25
 # (as problem-send.ps1's DevLostGpuFirst / DevLostGpuLast: the first line of each start line that names the GPU's path, and
 # the run's last line of each memory kind before the loss; fix-devlost-writeback-gap-0144, rows 957 and 1152, added the
 # sparse mirrors', imports', write-backs left out and drawn parts lines and the device-lost report's memory line;
-# fix-local-games-vram-over-allowance-0144, row 1542: the start's switches line and the last share read in play)
+# fix-local-games-vram-over-allowance-0144, row 1542: the start's switches line and the last share read in play;
+# fix-devlost-w5700-record-r3-0153, row 2262: the mesh fallback's records area grown or refused, its last other line, its cuts)
 DEVLOST_GPU_FIRST = ("vk: native matrix multiplies", "vk: GPU hang watch", "vk: RX_VK_CHECKPOINTS", "vk: integrated GPU or AMD RDNA 3:",
                      "vk: switches set (", "vk: fault map:")
 DEVLOST_GPU_LAST = ("vk: over the driver's video-memory allowance", "mem: commit_free=", "vk: sparse mirrors:", "vk: imports:",
                     "vk: write-backs left out", "vk: drawn parts", "vk: device lost: memory:",
                     "vk: test allowance (RX_VK_TEST_ALLOWED_FILE)", "vk: device lost: heaps:", "vk: device lost: give-backs:",
-                    "vk: device lost: sparse:", "vk: the driver's allowance is the count itself")
+                    "vk: device lost: sparse:", "vk: the driver's allowance is the count itself",
+                    "vk: fallback: the mesh records area", "vk: fallback:", "vk: mesh fallback cuts so far")
 _DEVLOST_RE = re.compile(r"device[ _]lost|vulkan fatal", re.I)
 
 
