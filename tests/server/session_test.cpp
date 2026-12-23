@@ -17319,7 +17319,7 @@ struct TrialPropHarness : Harness {
   void list(ConnectionId id) { receive(id, present_in(arena, {chest, pot}), kChannelOwnership); }
   void carry(ConnectionId id) {
     receive(id, flagged_present(arena, {pot}, object_presence::grabbed_here), kChannelOwnership);
-    run(500'000);  // (an ask nobody answers ends by itself)
+    run(2 * kSecond);  // (an ask nobody answers ends by itself)
   }
   void stand_at(ConnectionId id, float x) { receive(id, standing(arena, x), kChannelPlayerSamples); }
 };
