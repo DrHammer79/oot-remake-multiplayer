@@ -343,7 +343,7 @@ $script:DevLostGpuFirst = @('vk: native matrix multiplies', 'vk: GPU hang watch'
 $script:DevLostGpuLast = @("vk: over the driver's video-memory allowance", 'mem: commit_free=', 'vk: sparse mirrors:', 'vk: imports:',
     'vk: write-backs left out', 'vk: drawn parts', 'vk: device lost: memory:', 'vk: test allowance (RX_VK_TEST_ALLOWED_FILE)',
     'vk: device lost: heaps:', 'vk: device lost: give-backs:', 'vk: device lost: sparse:', "vk: the driver's allowance is the count itself",
-    'vk: fallback: the mesh records area', 'vk: fallback:', 'vk: mesh fallback')
+    'vk: fallback: the mesh records area', 'vk: fallback:', 'vk: mesh fallback cuts so far')
 $script:DevLostEventMinutes = 10
 $script:DevLostEventMax = 20
 # (how the System log is read; a test puts a stand-in here: param($Filter) gives events with TimeCreated, Id, ProviderName)
