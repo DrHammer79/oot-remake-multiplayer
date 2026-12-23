@@ -135,7 +135,10 @@ TargetGate::Verdict TargetGate::Judge(std::uint64_t boss, std::uint64_t now_us, 
         if (f.current == s.ours) s.overwritten = false;  // ours again (the game chose it back)
     }
     s.seen = f.current;
+    if (f.own_target) return Verdict::none;  // fix-morpha-stuck-0153
     if (f.want == 0 || (f.want == f.current && !f.force)) return Verdict::none;
+    // bongo-poison-idle: at once, but not again while our own Set of it may still be on its way to slot 0.
+    if (f.drop && (f.want != s.put || now_us - s.changed_at >= kReassertUs)) return Verdict::set;
     if (f.want == s.ours && s.overwritten) {
         // T1b (b): our pick again over the game's write, between attacks, once per kReassertUs.
         if (f.attacking == true) return Verdict::held_attack;
@@ -332,7 +335,7 @@ std::string_view WhyName(Why why) {
 }
 
 std::optional<Pick> Policy::Choose(std::uint64_t boss, const proto::Vec3& boss_at, std::span<const Candidate> candidates,
-                                   const Mood& mood, bool hold) {
+                                   const Mood& mood, bool hold, float margin) {
     struct Seen {
         const Candidate* who = nullptr;
         float m = 0.0f;
@@ -401,8 +404,52 @@ std::optional<Pick> Policy::Choose(std::uint64_t boss, const proto::Vec3& boss_a
     if (hold && kept.who != nullptr) return take(kept, why);  // C1: within an attack
     if (volley.who != nullptr && (!is_close(kept) || is_close(volley))) return take(volley, Why::volley);
     if (hitter.who != nullptr && (!is_close(kept) || s.hit_leads)) return take(hitter, Why::hitter);
-    if (kept.who != nullptr && kept.m <= nearest.m + kHysteresisM) return take(kept, why);
+    if (kept.who != nullptr && kept.m <= nearest.m + margin) return take(kept, why);
     return take(nearest, why);
+}
+
+PickTurns::Now PickTurns::See(std::uint64_t boss, std::uint64_t now_us, std::optional<bool> attacking, const Wait& wait) {
+    if (!attacking) {
+        state_.erase(boss);
+        return {};
+    }
+    auto [it, fresh] = state_.try_emplace(boss);
+    State& s = it->second;
+    if (fresh || (s.attacking && !*attacking)) {
+        s.open_at = now_us;
+        s.changed = false;
+    }
+    s.attacking = *attacking;
+    // A frame counts for a tenth of a second at most (the game stood still).
+    const std::uint64_t step = fresh ? 0 : std::min<std::uint64_t>(now_us - s.seen_at, 100'000);
+    s.seen_at = now_us;
+    const auto others = [&wait](std::uint8_t p) { return p < 32 ? wait.fit & ~(1u << p) : wait.fit; };
+    if (wait.own_attack || (wait.held && others(*wait.held) == 0)) {
+        s.waited = 0;
+    } else if (wait.waiting && wait.held) {
+        s.waited += step;
+    }
+    if (wait.own_attack || (wait.fit & ~s.out) == 0) s.out = 0;
+    if (s.waited >= kNoAttackUs) {
+        s.waited = 0;
+        const std::uint32_t bit = *wait.held < 32 ? 1u << *wait.held : 0;
+        s.out |= bit;
+        if ((wait.fit & ~s.out) == 0) s.out = bit;
+        s.changed = false;
+    }
+    if (wait.held && *wait.held < 32 && (s.out >> *wait.held & 1u) != 0) return {false, false, s.out};
+    const bool settled = s.attacking || now_us - s.open_at >= kTurnUs;
+    return {settled || s.changed, settled, s.out};
+}
+
+void PickTurns::Changed(std::uint64_t boss) {
+    if (const auto it = state_.find(boss); it != state_.end()) it->second.changed = true;
+}
+
+void PickTurns::Keep(std::span<const std::uint64_t> bosses) {
+    std::erase_if(state_, [bosses](const auto& e) {
+        return std::find(bosses.begin(), bosses.end(), e.first) == bosses.end();
+    });
 }
 
 void Policy::Keep(std::span<const std::uint64_t> bosses) {
@@ -414,9 +461,35 @@ void Policy::Keep(std::span<const std::uint64_t> bosses) {
 bool LandOnly(std::string_view actor) { return actor == kMorpha; }
 
 std::optional<std::string_view> FollowsRoot(std::string_view actor) {
-    if (actor == kMorphaTentacle) return kMorpha;
+    if (actor == kBongoLeftHand || actor == kBongoRightHand) return kBongo;
     return std::nullopt;
 }
+
+std::vector<std::size_t> RootsFirst(std::span<const std::string_view> actors) {
+    std::vector<std::size_t> order;
+    order.reserve(actors.size());
+    for (const bool parts : {false, true}) {
+        for (std::size_t i = 0; i < actors.size(); ++i) {
+            if (FollowsRoot(actors[i]).has_value() == parts) order.push_back(i);
+        }
+    }
+    return order;
+}
+
+bool KeepsOwnTarget(std::string_view actor) { return actor == kMorphaTentacle; }
+
+std::optional<std::string_view> PartOrderKey(std::string_view part) {
+    if (part == kBongoLeftHand) return "Enemy_DungeonBoss_BongoBongo_LeftHandState";
+    if (part == kBongoRightHand) return "Enemy_DungeonBoss_BongoBongo_RightHandState";
+    return std::nullopt;
+}
+
+bool HandKeepsOurLink(std::int32_t order, std::optional<bool> attacking, bool clap_any) {
+    if (attacking == false) return false;  // the order is over (nothing resets it)
+    return order == kHandClench || (order == kHandClap && !clap_any);
+}
+
+bool PartPickAtOnce(bool our_link, std::optional<bool> attacking) { return our_link || attacking == false; }
 
 bool KeepsOurLink(std::string_view actor, std::optional<std::int32_t> now_attack) {
     return (actor == kMorpha || actor == kMorphaTentacle) && now_attack == kMorphaSpin;
@@ -427,6 +500,35 @@ void FilterLand(std::span<Candidate> candidates, std::uint32_t in_water) {
         if (c.player != 0 && c.player < 32 && (in_water >> c.player & 1u) != 0) c.ok = false;
     }
 }
+
+std::optional<Stage> StageOf(std::string_view actor) {
+    // The drum's middle (docs/dungeons-boss.md) and BongoBongoParam's DamageStageRadius.
+    if (actor == kBongo) return Stage{{-138.3f, -11.5f, 22.0f}, 12.0f, 1.0f};
+    return std::nullopt;
+}
+
+bool OnStage(const Stage& stage, const coop::protocol::Vec3& at) {
+    const float dx = at[0] - stage.centre[0], dz = at[2] - stage.centre[2];
+    return dx * dx + dz * dz <= stage.radius * stage.radius && at[1] >= stage.centre[1] - stage.below;
+}
+
+std::uint32_t FilterStage(std::span<Candidate> candidates, const Stage& stage, bool our_link_up) {
+    std::uint32_t on = 0;
+    for (const Candidate& c : candidates) {
+        if (c.ok && c.player < 32 && (c.player != 0 || our_link_up) && OnStage(stage, c.at)) on |= 1u << c.player;
+    }
+    if (on == 0) return 0;
+    for (Candidate& c : candidates) {
+        if (!StageAllows(on, c.player)) c.ok = false;
+    }
+    return on;
+}
+
+bool StageAllows(std::uint32_t on, std::uint8_t player) {
+    return on == 0 || (player < 32 && (on >> player & 1u) != 0);
+}
+
+bool StageDrops(std::uint32_t on, std::optional<std::uint8_t> held) { return held && !StageAllows(on, *held); }
 
 void FilterOurLink(std::span<Candidate> candidates) {
     for (Candidate& c : candidates) {
@@ -444,11 +546,6 @@ void FilterVillains(std::span<Candidate> candidates, std::uint32_t villains) {
     for (Candidate& c : candidates) {
         if (c.player < 32 && (villains >> c.player & 1u) != 0) c.ok = false;
     }
-}
-
-std::optional<std::uint8_t> CopyRootPick(std::optional<std::uint8_t> aimed, std::uint8_t self) {
-    if (self == 0 || !aimed || *aimed != self) return std::nullopt;
-    return std::uint8_t{0};
 }
 
 bool InWaterBits(std::uint32_t as_move_bits) {
