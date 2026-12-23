@@ -535,9 +535,13 @@ struct Glue {
                 // there on every screen. Only a copy's: our own boss in our event is the cutscene rule's (server).
                 const bool copy_in_event = CoopBossNative::TheTable().CopyInOwnEvent(Bodies(*room));
                 readiness.Visit(sync.Visits());  // fix-boss-gohma-intro-0151: per visit, not per scene
+                // fix-gohma-intro-twice-0152: her own Appear still to come here (known only while our game's requests
+                // are seen by name).
+                const bool appear_due =
+                    scenes_on && CoopLiveEvents::TheGameRequests().Live() && scenes.AppearDue(room->index);
                 const bool ready =
                     readiness.Step(room->index, intro, CoopObjects::LastBossPreBattle(Bodies(*room)), in_intro,
-                                   CoopObjects::LastBossHurt(Bodies(*room))) &&
+                                   CoopObjects::LastBossHurt(Bodies(*room)), appear_due) &&
                     !copy_in_event;
                 if (readiness.TakeFoughtNews() && intro.has_value() && !*intro) {
                     LOG_INFO(Core, "coop: boss: our boss left its pre-battle phase or lost life here: ready to own it "
@@ -553,6 +557,8 @@ struct Glue {
                              unready.empty() ? "ready to own the boss"
                              : in_intro      ? "not ready to own the boss: our game plays its intro now"
                              : copy_in_event ? "not ready to own the boss: our copy of it runs our event"
+                             : appear_due && intro.value_or(true)
+                                 ? "not ready to own the boss: its own Appear is not played here"
                                              : "not ready to own the boss: its intro is not played here",
                              room->intro);
                 }

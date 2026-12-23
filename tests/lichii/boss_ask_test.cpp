@@ -2,6 +2,7 @@
 // design-boss-event-flag-0142: the boss ask rules (coop_boss_ask.h).
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <string>
 #include <vector>
 
@@ -64,6 +65,9 @@ TEST_CASE("boss ask P1: our scene glue's own ask of a death another game started
     b.Publish(bosses);
     b.Allow("InsideTheDekuTree_BossDie", 5 * kS);
     CHECK(b.Gate(kDie, 5 * kS) == Verdict::glue_asked);
+    const auto lines = b.TakeLines();  // fix-gohma-intro-twice-0152: a copy's pass is said
+    CHECK(std::any_of(lines.begin(), lines.end(),
+                      [](const std::string& l) { return l.find("our scene glue asked it") != std::string::npos; }));
     CHECK(b.Gate(kDie, 5 * kS + CoopBossAsk::kGlueAskUs - 1) == Verdict::glue_asked);
     CHECK(b.Gate(kDie, 5 * kS + CoopBossAsk::kGlueAskUs) == Verdict::hold);
     CHECK(b.Gate("InsideTheDekuTree_BossAppear", 6 * kS) == Verdict::hold);  // another scene: not allowed

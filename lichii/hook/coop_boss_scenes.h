@@ -377,6 +377,8 @@ public:
     // intro starts a new fight). Present thread.
     bool IntroRan(std::uint8_t boss) const { return boss < fights_.size() && fights_[boss].intro_ran; }
     bool OutroRan(std::uint8_t boss) const { return boss < fights_.size() && fights_[boss].outro_ran; }
+    // fix-gohma-intro-twice-0152: `boss` asks an Appear of its own (Gohma) that our game has not taken in this fight.
+    bool AppearDue(std::uint8_t boss) const;
     // design-unstuck-row-0143: the boss room of a fight in its intro or fight phase (ours or a partner's) whose room is
     // in that scene, or null. Present thread.
     const CoopBoss::Room* FightRoomIn(std::string_view scene) const;
@@ -423,6 +425,10 @@ private:
         bool intro_refused = false;       // the last Tick refused a second ask of it
         bool intro_refused_said = false;  // ... and the log said so (once per fight)
         bool intro_ran = false, outro_ran = false;  // bsc-scenes-ledger: our game ran its intro / death event
+        // fix-gohma-intro-twice-0152: our game took the boss's own Appear in this fight (AppearDue), and it ended here:
+        // our copy's next ask of it is refused. Both forgotten once our Link is out of the fight (a wipe, a walk out).
+        bool appear_taken = false;
+        bool appear_over = false;
         // bsc-scenes-fix-close-0144: the fight was unknown here (phase none) when its death or heart came: our game
         // joined or rejoined (a Reset at a reconnect) after its start, so no intro could run here (report 898).
         bool late = false;
@@ -470,6 +476,7 @@ private:
         // Our game asked it as the boss's own setting (Gohma's InsideTheDekuTree_BossAppear), not the flow:
         // the fight's own start in our game, never skipped (boss-fix, player report #30).
         bool own_setting = false;
+        bool own_appear = false;  // ... and it is her own Appear (kAskScenes), not a room's appear setting
         bool kept_said = false;  // logged once that it is not skipped
         std::uint64_t started_at = 0;  // the design, C3: when our game took it
         std::uint64_t skip_since = 0, skip_at = 0;
