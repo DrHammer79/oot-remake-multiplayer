@@ -490,7 +490,8 @@ CoopRogueResult::Words ResultWords() {
     return {CoopI18n::Tr("Wave"),     CoopI18n::Tr("Time"),  CoopI18n::Tr("Defeated"),
             CoopI18n::Tr("Level"),    CoopI18n::Tr("picks"), CoopI18n::Tr("more"),
             CoopI18n::Tr("A: Again"), CoopI18n::Tr("B: Back"), CoopI18n::Tr("A: Close"),
-            CoopI18n::Tr("The host chooses Again or Back.")};
+            CoopI18n::Tr("The host chooses Again or Back."),
+            CoopRogueResult::ShrineTail(CoopRogueShrineGame::Total(), CoopI18n::Tr("shrine"), CoopI18n::Tr("shrines"))};
 }
 
 // design-trial-run-pages-0153 P2: what this player's A and B do on the card.
