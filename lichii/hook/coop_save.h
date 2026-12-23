@@ -114,6 +114,12 @@ bool HostHasNoSave();
 // so): no host's save is asked or comes, so nothing may wait for one. LICHII_COOP_TEST_OWN_SAVE (a test) is not this.
 bool KeepsOwnSaves();
 
+// The file our game plays now is the group's save in the co-op folder (the title does not list that folder once the
+// session is over, and the next join as a guest empties it), and the title brings this game back to its own saves.
+// Whether a session is still on is not looked at: the menu asks as it ends one (CoopPause's "Co-op stopped" notes).
+// False on the title, on its own saves (the usual host, a race guest), in a Trial of Courage trip, and on the emulator.
+bool PlaysCoopSave();
+
 // Hookshot: a session has chosen its save folder and is still connected (false before that, and once it ended:
 // the host dropped, the link went, Leave). A title waiting for the host's save stops when it goes off.
 bool SessionLive();
