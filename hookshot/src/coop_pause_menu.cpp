@@ -1723,13 +1723,11 @@ std::vector<Menu::Line> Menu::Lines() const {
         if (page_ == Page::kSetControls) {
             out.push_back({PageRow("Commands", ChatKeyWords(options_.chat_key)), Act::kOpenCommands, kCommandsHelp});
             out.push_back({PageRow("D-pad", options_.dpad == CoopDpadSlots::Choices{} ? "Standard" : "Custom"), Act::kOpenDpad,
-                           "Choose what each D-pad direction does, as a child and as an adult, and four more with L held."});
+                           "What the D-pad does as a child and as an adult, also with L held."});
             // design-n64-aim-stick-0152: this player's own setting (never sent); counts at once. Last, so the presses to
             // the rows before it stay as they were.
             out.push_back({Choice("Aim with the left stick", AimStickWords(options_.aim_stick[0])), Act::kAimStick,
-                           "For a controller with one stick: while the slingshot, bow, boomerang, hookshot or longshot "
-                           "is out, the left stick aims instead of moving Link. Inverted: up and down swapped while "
-                           "aiming. Off: the left stick always moves Link."});
+                           "For one stick: with a ranged item out, the left stick aims. Inverted: up is down."});
             // One more for each extra player in this game (split screen); the row names keep within the page's width.
             static constexpr std::array<const char*, CoopAimStick::kSeats> kNames{
                 "", "Player 2: left stick aim", "Player 3: left stick aim", "Player 4: left stick aim"};
@@ -1758,17 +1756,14 @@ std::vector<Menu::Line> Menu::Lines() const {
         out.push_back({Choice("Age", dpad_age_ == ds::kChild ? "Child" : "Adult"), Act::kDpadAge,
                        "Child and adult Link each have their own directions."});
         out.push_back({Choice("Buttons", dpad_layer_ == ds::kPlain ? "D-pad" : "L + D-pad"), Act::kDpadLayer,
-                       "L + D-pad: four more, used with L held. Once one is set, L no longer opens the item choice at this "
-                       "age: R does."});
+                       "Used with L held. Once one is set, R opens the item choice at this age, not L."});
         static constexpr std::array<const char*, ds::kDirCount> kNames{"Up", "Down", "Left", "Right"};
         for (std::size_t d = 0; d < ds::kDirCount; ++d) {
             out.push_back({Choice(kNames[d], std::string(ds::Words(options_.dpad.at[dpad_age_][dpad_layer_][d]))),
                            static_cast<Act>(static_cast<int>(Act::kDpadUp) + static_cast<int>(d)),
                            d == ds::kRight
-                               ? "An action, or an item you have: it goes on ZR and is used at once. The game's D-pad "
-                                 "picture has room for Navi only here: anything else shows none."
-                               : "An action, or an item you have: it goes on ZR and is used at once. Navi always keeps "
-                                 "one direction without L."});
+                               ? "An action or item, used at once on ZR. The D-pad picture shows only Navi here."
+                               : "An action or item, used at once on ZR. Navi keeps one direction without L."});
         }
         break;
     }

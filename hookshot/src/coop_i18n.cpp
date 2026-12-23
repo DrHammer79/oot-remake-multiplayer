@@ -1395,12 +1395,12 @@ constexpr Entry kzh_Hans[] = {
     {"Zora Mask", "佐拉面具"},
     {"Gerudo Mask", "格鲁德面具"},
     {"Mask of Truth", "真实面具"},
-    {"Choose what each D-pad direction does, as a child and as an adult, and four more with L held.", "设置幼年和成年时十字键各方向的功能，按住 L 还有四个。"},
+    {"What the D-pad does as a child and as an adult, also with L held.", "设置幼年和成年时十字键各方向的功能，按住 L 还有四个。"},
     {"Left and Right (or A) turn the page of Controls.", "左右键（或 A）翻到操作的另一页。"},
     {"Child and adult Link each have their own directions.", "幼年和成年林克各有自己的方向设置。"},
-    {"L + D-pad: four more, used with L held. Once one is set, L no longer opens the item choice at this age: R does.", "L + 十字键：按住 L 时的另外四个。本年龄设了其中一个后，道具选择改用 R 打开，不再用 L。"},
-    {"An action, or an item you have: it goes on ZR and is used at once. The game's D-pad picture has room for Navi only here: anything else shows none.", "动作或已有的道具：放到 ZR 并立即使用。游戏的十字键图案在这一格只能画娜薇，其他的不显示。"},
-    {"An action, or an item you have: it goes on ZR and is used at once. Navi always keeps one direction without L.", "动作或已有的道具：放到 ZR 并立即使用。娜薇总会保留一个不按 L 的方向。"},
+    {"Used with L held. Once one is set, R opens the item choice at this age, not L.", "L + 十字键：按住 L 时的另外四个。本年龄设了其中一个后，道具选择改用 R 打开，不再用 L。"},
+    {"An action or item, used at once on ZR. The D-pad picture shows only Navi here.", "动作或已有的道具：放到 ZR 并立即使用。游戏的十字键图案在这一格只能画娜薇，其他的不显示。"},
+    {"An action or item, used at once on ZR. Navi keeps one direction without L.", "动作或已有的道具：放到 ZR 并立即使用。娜薇总会保留一个不按 L 的方向。"},
     {"Navi must keep one direction. Put her on another one first, then change this one.", "娜薇必须保留一个方向。请先把她放到别的方向，再改这一个。"},
 };
 
@@ -2737,12 +2737,12 @@ constexpr Entry kzh_Hant[] = {
     {"Zora Mask", "佐拉面具"},
     {"Gerudo Mask", "格魯德面具"},
     {"Mask of Truth", "真實面具"},
-    {"Choose what each D-pad direction does, as a child and as an adult, and four more with L held.", "設定幼年和成年時十字鍵各方向的功能，按住 L 還有四個。"},
+    {"What the D-pad does as a child and as an adult, also with L held.", "設定幼年和成年時十字鍵各方向的功能，按住 L 還有四個。"},
     {"Left and Right (or A) turn the page of Controls.", "左右鍵（或 A）翻到操作的另一頁。"},
     {"Child and adult Link each have their own directions.", "幼年和成年林克各有自己的方向設定。"},
-    {"L + D-pad: four more, used with L held. Once one is set, L no longer opens the item choice at this age: R does.", "L + 十字鍵：按住 L 時的另外四個。本年齡設了其中一個後，道具選擇改用 R 開啟，不再用 L。"},
-    {"An action, or an item you have: it goes on ZR and is used at once. The game's D-pad picture has room for Navi only here: anything else shows none.", "動作或已有的道具：放到 ZR 並立即使用。遊戲的十字鍵圖案在這一格只能畫娜薇，其他的不顯示。"},
-    {"An action, or an item you have: it goes on ZR and is used at once. Navi always keeps one direction without L.", "動作或已有的道具：放到 ZR 並立即使用。娜薇總會保留一個不按 L 的方向。"},
+    {"Used with L held. Once one is set, R opens the item choice at this age, not L.", "L + 十字鍵：按住 L 時的另外四個。本年齡設了其中一個後，道具選擇改用 R 開啟，不再用 L。"},
+    {"An action or item, used at once on ZR. The D-pad picture shows only Navi here.", "動作或已有的道具：放到 ZR 並立即使用。遊戲的十字鍵圖案在這一格只能畫娜薇，其他的不顯示。"},
+    {"An action or item, used at once on ZR. Navi keeps one direction without L.", "動作或已有的道具：放到 ZR 並立即使用。娜薇總會保留一個不按 L 的方向。"},
     {"Navi must keep one direction. Put her on another one first, then change this one.", "娜薇必須保留一個方向。請先把她放到別的方向，再改這一個。"},
 };
 
