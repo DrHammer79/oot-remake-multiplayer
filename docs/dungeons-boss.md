@@ -1324,6 +1324,7 @@ When a prepare is refused, and what puts a record back unseen (row 2207, Barinad
 
 - prepare takes a record only when its bullet sleeps (actor state 3 or 6), its state (+0xde) is 0 and nothing is asked of the actor (main+0x3036610). A sleep asked now ends in a later frame, so a prepare in the same frame is refused; the game's own Prepare node asks again each frame, and so does our caller now (`Table::AskAgain`, 1.5 s at most).
 - main+0x2eb2850 (AI node OneShotPrapreShooterSleep, run when the attack is left: Barinade, Ganon, Ganondorf, Phantom Ganon, Koume, Kotake) puts back every prepared record without the wrapped sleep. The table looks at the records' states once a frame (`Table::Follow`): the owner lists it as a sleep, a copy prepares again what the owner still holds.
+- a shot bullet that ends by itself (main+0x3036530) puts its record back with no sleep call, so the owner's list does not say it. A copy's ball can still fly then (state 2), and its record takes no prepare: Ganondorf's and Phantom Ganon's light ball (one record) was not made at the owner's next throw (row 2297). The owner's prepare of a record proves its last shot of it is over, so a copy whose prepare is refused puts its own old one to sleep first (`Table::EndOldShot`; main+0x2eb2760 takes a sleep in any state but 5).
 
 ## Not known yet (for the in-game check)
 
