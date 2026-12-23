@@ -1715,6 +1715,17 @@ class Kit(unittest.TestCase):
         ):
             self.assertTrue(pr.is_problem(line), line)
 
+    def test_customize_camera_lost_why_0152(self):
+        head = "[hos BaseProcExecutor1] coop: look: the game camera is not turned by the Customize picture (the camera hook hands in state 4, the page is asked, a wanted direction: yes, the steer gave up on it for this opening (lost, no tries left; try 4 of 4 ended with: "
+        tail = ")): the probe starts only in states 3 and 4 with a wanted direction"
+        eye = head + "the eye turned 0.31 and 0.02 times the camera" + tail
+        off = head + "off by 41 degrees across and 3 up for 45 frames" + tail
+        for line in (eye, off):
+            self.assertTrue(pr.is_problem(line), line)
+            self.assertLess(len(line), pr.line_cut(line))   # (the reason and the line's end are not cut off)
+        self.assertEqual(pr.fingerprint(eye), pr.fingerprint(eye.replace("0.31 and 0.02", "1.20 and 0.41")))
+        self.assertNotEqual(pr.fingerprint(eye), pr.fingerprint(off))
+
     def test_older_sessions_not_read_filter10(self):
         old = self.log("longshot_log.8.txt", "8" * 32, ["[hos host] coop: net: CRASH: exception 0xc0000005 at longshot.exe+0xf9f3dae"])
         new = self.log("longshot_log.9.txt", "9" * 32, ["[hos host] coop: flags: could not apply a flag of this kit"])
@@ -2407,6 +2418,28 @@ class DeniedJoinAndLiveUseLines(unittest.TestCase):
         self.assertEqual(pr.line_kind(said + ": send failed"), "problem")
         self.assertEqual(pr.line_kind("[hos sead::MainThread] coop: puppet: live use: P2 family bow off until the scene "
                                       "changes (3 mismatches in 10 s): their donor shows it"), "context")
+
+
+class ZzlLines(unittest.TestCase):  # tooling-problem-filter-zzl-0152 (row 2267)
+    def test_designed_lines_are_routine_near_misses_count(self):
+        for line in (
+            "[hos host] coop: navi state: ours type 3 lock 1 hidden 0 target none, sending NAVI_STATE (not sent)",
+            "[hos host] coop: navi state: ours type 2 lock 0 hidden 0 target P2 (1.00 -2.50 0.00 from their body), sending NAVI_STATE (not sent)",
+            "[hos host] coop: navi: our Npc_Navi is out at 12.00 -3.50 0.25 from our Link, sending NAVI_SAMPLE (not sent)",
+            "[hos host] coop: unstuck: you kept falling: refused: unstuck: not while you are down (the ask was refused, in spot04)",
+            "[hos host] coop: unstuck: refused: unstuck: not while you are down",
+            "[hos host] coop: boss aim: Boss_Goma lost its target: slot 0 holds no actor for 1500 ms (kind 2): its own AI picks again (a slot is set from outside only while it holds an actor)",
+            "[hos host] coop: bosses: Boss_Goma: copy key eyeState (0x1a2b): 40 put back, 3 lag pairs, 34 catch-ups, 0 uncancelled, 0 refused",
+        ):
+            self.assertEqual(pr.line_kind(line), "", line)
+        for line in (
+            "[hos host] coop: unstuck: you kept falling: refused: unstuck: not during a cutscene or a talk (the ask was refused, in spot04)",
+            "[hos host] coop: bosses: Boss_Goma: copy key eyeState (0x1a2b): 40 put back, 3 lag pairs, 34 catch-ups, 0 uncancelled, 1 refused",
+            "[hos host] coop: bosses: Boss_Goma: copy key eyeState (0x1a2b): 40 put back, 3 lag pairs, 33 catch-ups, 1 uncancelled, 0 refused",
+        ):
+            self.assertEqual(pr.line_kind(line), "problem", line)
+        # (the lost target stays in the crash tail of a crashed run)
+        self.assertIsNotNone(pr.CRASH_BRAIN.search("[hos host] coop: boss aim: Boss_Goma lost its target: slot 0 holds no actor for 1500 ms (kind 2): its own AI picks again (a slot is set from outside only while it holds an actor)"))
 
 
 class SteamLobbyRefusedLine(unittest.TestCase):
