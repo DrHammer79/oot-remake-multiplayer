@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "coop_boss_aim.h"  // design-boss-target-steer-0142 P1
+#include "coop_boss_rally.h"  // fix-phantom-ganon-rally-0152: HasRally
 #include "coop_boss_ask.h"  // design-boss-event-flag-0142 P1
 #include "coop_objects_sync.h"
 #include "coop_smooth_stats.h"  // design-sync-smoothness-0152 P0
@@ -7021,6 +7022,9 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
             if (damage->cause == static_cast<std::uint8_t>(proto::DamageCause::rally_return)) {
                 // P-A: another game's Link sent a rally ball back: a notice for the boss shooter table (ApplyReturn
                 // decides), never a hit or a stun.
+                if (damage->rally && damage->player_number != self) {
+                    o->ball_back_at[damage->player_number] = now_us;  // (its hit on their copy follows: a stun, below)
+                }
                 if (damage->rally && damage->player_number != self && rally_in_.size() < 16) {
                     rally_in_.push_back({o->address, *damage->rally, damage->player_number});
                 }
@@ -7062,6 +7066,8 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
                     o->stun_in_record = damage->hit_record;
                     o->stun_in_from = damage->player_number;
                     o->stun_in_place = damage->hit_at;  // fix-owner-boss-guest-stun-0152 (ReplayStuns lands it there)
+                    const auto ball = o->ball_back_at.find(damage->player_number);
+                    o->stun_in_ball = ball != o->ball_back_at.end() && now_us - ball->second <= kBallFlightUs;
                 }
                 continue;
             }
@@ -7333,6 +7339,14 @@ void Sync::StunGuessNotes(Object& o, const Seen& s, std::uint8_t self, std::uint
             notes_.emplace_back("boss stun: " + who + "'s replayed stun stunned our " + s.name + " here ('" + shown +
                                 "')");
             o.stun_watch_until = 0;
+        } else if (now_us >= o.stun_watch_until && o.stun_watch_ball) {
+            // fix-phantom-ganon-rally-0152: a player's returned ball must put him down, whatever he does just now: his
+            // own knock-down move is asked of him instead (TakeKnockDowns).
+            notes_.emplace_back("boss stun: " + who + "'s replayed ball hit on our " + s.name +
+                                " played no stun (now '" + (s.animation ? s.animation->name : std::string("?")) +
+                                "'): his own knock-down move is asked");
+            knock_downs_.push_back(o.address);
+            o.stun_watch_until = 0;
         } else if (now_us >= o.stun_watch_until) {
             notes_.emplace_back("boss stun guess D: " + who + "'s replayed stun on our " + s.name +
                                 " was written, but our game played no stun in 1.5 s (now '" +
@@ -7385,6 +7399,7 @@ void Sync::ReplayStuns(std::uint8_t self, std::uint64_t now_us, std::vector<Life
         const std::uint8_t from = o.stun_in_from;
         const std::optional<proto::HitRecord> record = std::exchange(o.stun_in_record, std::nullopt);
         const std::optional<proto::Vec3> place = std::exchange(o.stun_in_place, std::nullopt);
+        const bool ball = std::exchange(o.stun_in_ball, false) && CoopBossRally::HasRally(o.name);
         o.stun_in_at = 0;
         o.stun_in_from = 0;
         const auto owner = owners_.find(o.id);
@@ -7410,6 +7425,15 @@ void Sync::ReplayStuns(std::uint8_t self, std::uint64_t now_us, std::vector<Life
             }
             continue;
         }
+        if (CoopBossRally::HasRally(o.name)) {
+            // fix-phantom-ganon-rally-0152: he is down already (our own return, or another player's): a second hit
+            // would start his fall over.
+            if (const std::string shown = StunShownBy(o); !shown.empty()) {
+                notes_.emplace_back(who + "'s stun on its copy of our " + o.name + ": he is down already ('" + shown +
+                                    "'), not replayed");
+                continue;
+            }
+        }
         LifeWrite w;
         w.address = o.address;
         w.life = *o.life;  // (no life change: the hit alone)
@@ -7432,7 +7456,8 @@ void Sync::ReplayStuns(std::uint8_t self, std::uint64_t now_us, std::vector<Life
         }
         if (IsBossOrPart(o.name) && StunShownBy(o).empty()) {
             // fix-boss-stun-0152: did our game stun it? (guess D; not told apart when it is in a stun already)
-            o.stun_watch_until = now_us + kStunWatchUs;
+            o.stun_watch_until = now_us + (ball ? kRallyStunWatchUs : kStunWatchUs);
+            o.stun_watch_ball = ball;
             o.stun_watch_from = from;
         }
         writes.push_back(w);

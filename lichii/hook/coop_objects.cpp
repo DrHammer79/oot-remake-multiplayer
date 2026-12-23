@@ -8605,6 +8605,12 @@ private:
         // distance: CoopBossShooter::Table::OurReturn, sent by the boss copy's Tick). No copy runs an answer of its
         // own (NoteOwnRally gone).
         for (std::size_t i = 0; i < rally_returned_at.size(); ++i) {
+            {   // fix-phantom-ganon-rally-0152: its hit on our copy of him is ours then (NewHits)
+                ReaderGuest guest(r);
+                our_returns_.Note(rally_returned_at[i],
+                                  CoopBossShooter::TheTable().SentBackByOwner(guest, rally_returned_at[i]),
+                                  SteadyNowMs());
+            }
             if (std::find(rally_said_.begin(), rally_said_.end(), rally_returned_at[i]) == rally_said_.end()) {
                 float distance = std::numeric_limits<float>::infinity();
                 if (player) {
@@ -8801,6 +8807,19 @@ private:
                 const auto known = names_.find(a);
                 LOG_INFO(Core, "coop: actors: form hit on {:#x} '{}': ours (attacker our form, {})", a,
                          known != names_.end() ? known->second.first : std::string("?"), kind);
+            }
+        }
+        // fix-phantom-ganon-rally-0152: the ball our Link sent back hit him (Phantom Ganon, Ganondorf): our hit. The
+        // game names the ball or its maker, so it was nobody's and his owner was never told of the stun.
+        if (!*s.hit_ours) {
+            const auto known = names_.find(a);
+            if (known != names_.end() && CoopBossRally::HasRally(known->second.first)) {
+                const bool ball = our_returns_.Hit(a, attacker, SteadyNowMs());
+                if (ball) s.hit_ours = true;
+                const auto by = names_.find(attacker);
+                LOG_INFO(Core, "coop: objects: a hit on {} by '{}' ({:#x}): {}", known->second.first,
+                         by != names_.end() ? by->second.first : std::string(attacker == 0 ? "none" : "?"), attacker,
+                         ball ? "the ball our Link sent back, our hit" : "not a ball of ours");
             }
         }
         NoteHitRecord(r, *life, attacker, s);  // log lines only (coop_weak_point_log.h)
@@ -11502,6 +11521,10 @@ private:
         }
         // The enemies' brain path: a plain copy whose own brain asked for another phase than its owner's wants
         // to act on our Link (issue 101; no play to give back: its brain is let run instead).
+        for (const u64 a : sync_.TakeKnockDowns()) {  // fix-phantom-ganon-rally-0152
+            LOG_INFO(Core, "coop: objects: knock-down of our boss {:#x}: {}", a,
+                     CoopBossNative::TheTable().KnockDown(a) ? "asked" : "not possible now");
+        }
         for (const u64 a : CoopBossNative::TheTable().TakeOwnWants()) {
             sync_.NoteOwnBrainWant(a, now_us);
         }
@@ -12425,6 +12448,7 @@ private:
     CoopRogueArena::AsleepWatch rogue_asleep_;    // field arena F2 rule 3: our own asleep run enemies
     CoopRogueSpawn::PullCheck rogue_pull_;
     bool rogue_field_said_ = false;
+    CoopBossRally::OurReturns our_returns_;  // fix-phantom-ganon-rally-0152
     std::vector<u64> rally_said_;    // rows 177/211: the rally balls sent back by our Link in the last walk (said once)
     u64 share_now_us_ = 0;  // this Share's server time (WriteLife)
     // The scene the save's Gold Skulltula keys were fed for (issue 89, Share's
@@ -13358,7 +13382,7 @@ void NoteBosses(const std::vector<Seen>& seen, const std::vector<std::pair<u64, 
         g_boss_scene = scene;
     }
     for (const Seen& s : g_bosses) {
-        if (s.life) CoopBossRally::TheRally().Life(s.name, s.life->life, s.life->max);  // (the final volley)
+        if (s.life && CoopBossRally::FinalVolleyOn()) CoopBossRally::TheRally().Life(s.name, s.life->life, s.life->max);  // (the final volley)
         // Every boss body's death as our walk reads it (the LANE1 checks look for this line in each game).
         // Once per body: by its own last reading (row 191: several eggs share the name).
         const BossLifeSeen* was = BossLifeOf(g_boss_lives, s.name, s.address);

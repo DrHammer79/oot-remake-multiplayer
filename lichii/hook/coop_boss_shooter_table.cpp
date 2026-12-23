@@ -1137,6 +1137,20 @@ bool Table::OurReturn(CoopPuppet::Guest& guest, std::uint64_t ball, float link_d
     return false;
 }
 
+bool Table::SentBackByOwner(CoopPuppet::Guest& guest, std::uint64_t ball) const {
+    std::lock_guard lock(mutex_);
+    for (const auto& [actor, e] : entries_) {
+        if (!e.leftover && e.member.role == Role::copy && !e.reflected.empty()) {
+            if (const auto found = CoopShotReflect::FindRecord(guest, actor, ball)) {
+                return std::any_of(e.reflected.begin(), e.reflected.end(), [&found](const auto& x) {
+                    return x.first.first == found->key && x.second.local == found->index;
+                });
+            }
+        }
+    }
+    return false;
+}
+
 std::vector<Table::Return> Table::TakeReturns() {
     std::lock_guard lock(mutex_);
     return std::exchange(returns_, {});
