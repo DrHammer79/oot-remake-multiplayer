@@ -282,9 +282,11 @@ namespace {
 struct Lines {
     WindowLog log;
     int opening = 0, warn = 0;
-    void For(std::uint64_t from, std::uint64_t to, bool is_opening) {
+    int title = 0;
+    void For(std::uint64_t from, std::uint64_t to, bool is_opening, bool is_title = false) {
         for (std::uint64_t f = from; f < to; ++f) {
-            switch (log.Frame(f, is_opening)) {
+            switch (log.Frame(f, is_opening, is_title)) {
+            case WindowLine::title: ++title; break;
             case WindowLine::opening: ++opening; break;
             case WindowLine::warn: ++warn; break;
             case WindowLine::none: break;
@@ -299,7 +301,7 @@ TEST_CASE("load window line: a window that is no opening warns every minute, as 
     l.For(1, 4 * kLongWindowFrames + 1, false);
     CHECK(l.warn == 4);
     CHECK(l.opening == 0);
-    l.log.Frame(0, false);   // (the window closed: the next one counts from 0 again)
+    l.log.Frame(0, false, false);   // (the window closed: the next one counts from 0 again)
     l.For(1, kLongWindowFrames + 1, false);
     CHECK(l.warn == 5);
 }
@@ -309,7 +311,7 @@ TEST_CASE("load window line: a new file's opening (rows 557/621: 240 s) is one i
     l.For(1, 240 * 60 + 1, true);
     CHECK(l.opening == 1);
     CHECK(l.warn == 0);
-    l.log.Frame(0, false);   // Link in the world: the window ends; the next window is plain again
+    l.log.Frame(0, false, false);   // Link in the world: the window ends; the next window is plain again
     l.For(1, kLongWindowFrames + 1, false);
     CHECK(l.warn == 1);
 }
@@ -331,19 +333,38 @@ TEST_CASE("load window line: the settle after the opening never warns, a window 
     CHECK(l.opening == 1);
     l.For(179 * 60 + 30 + 150, 179 * 60 + 30 + kLongWindowFrames + 1, false);   // still open a minute after the opening
     CHECK(l.warn == 1);
-    l.log.Frame(0, false);   // the window closed: a later stuck load after the opening warns as any window
+    l.log.Frame(0, false, false);   // the window closed: a later stuck load after the opening warns as any window
     l.For(1, 2 * kLongWindowFrames + 1, false);
     CHECK(l.warn == 3);
     CHECK(l.opening == 1);
 }
 
-TEST_CASE("load window line: minutes at the title before the opening warn as before, the opening then does not") {
+TEST_CASE("load window line: minutes at the title before the opening do not warn, nor does the opening then") {
     Lines l;
-    l.For(1, 3 * kLongWindowFrames + 1, false);   // three minutes at the title / file select first: warned as before
-    CHECK(l.warn == 3);
+    l.For(1, 3 * kLongWindowFrames + 1, false, true);   // three minutes at the title / file select first
+    CHECK(l.warn == 0);
+    CHECK(l.title == 1);
     l.For(3 * kLongWindowFrames + 1, 3 * kLongWindowFrames + 300 * 60, true);
-    CHECK(l.warn == 3);
+    CHECK(l.warn == 0);
     CHECK(l.opening == 1);
+}
+
+TEST_CASE("load window line: Continue after 17 minutes at the title is no 1020 s load (row 2264)") {
+    Lines l;
+    constexpr std::uint64_t left = 1010 * 60;   // the file is picked 10 s before a minute mark
+    l.For(1, left + 1, false, true);
+    CHECK(l.title == 1);
+    l.For(left + 1, left + 20 * 60, false);     // its load and the settle run over the mark (1020 s)
+    CHECK(l.warn == 0);
+    CHECK(l.log.TitleFrames() == left);
+    l.For(left + 20 * 60, left + kLongWindowFrames, false);
+    CHECK(l.warn == 0);
+    l.For(left + kLongWindowFrames, left + 2 * kLongWindowFrames + 1, false);   // a load that hangs warns each minute
+    CHECK(l.warn == 2);
+    l.log.Frame(0, false, false);   // the window closed: nothing of the title is left for the next one
+    CHECK(l.log.TitleFrames() == 0);
+    l.For(1, kLongWindowFrames + 1, false);
+    CHECK(l.warn == 3);
 }
 
 // fix-stuck-load-title-subscreen-0144 (rows 1287 1297 1336 1343 1348): a page of the boot title held minutes is no load.
