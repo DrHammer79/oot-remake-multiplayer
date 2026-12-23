@@ -540,7 +540,7 @@ kit_offline() {
 # merge_tables.py merges it so it cannot abort the game), never removed.
 kit_rebuild_stale_seeds() {
     local mods=$1 ootrr=$2 src=$3 pack_table=$4 KIT_SEED_MODS=$1
-    local seed_tables_now seed_dir seed_name seed_table control stage old ootrr_bin ok why had_file seed_word seed_settings n t keep
+    local seed_tables_now seed_dir seed_name seed_table control stage old ootrr_bin ok why had_file seed_word seed_settings n t keep extra
     seed_tables_now=''
     for seed_dir in "$mods"/randomizer-*/; do
         # (only seeds the game built, coop-rando.txt: one put in by hand gets the pack's entries from merge_tables.py)
@@ -594,7 +594,9 @@ kit_rebuild_stale_seeds() {
                     [[ -n $t ]] || continue
                     mkdir -p "$stage/$n/romfs/System/Resource" && cp "$t" "$stage/$n/romfs/System/Resource/" && n=$((n + 1))
                 done < <(rando_tables)
+                extra=$(kit_extra_behaviors "$ootrr_bin")
                 if "$ootrr_bin" build "$control/$seed_name.ootrr" "$src" "$stage" "$seed_name" --host hookshot \
+                    ${extra:+--extra-behaviors "$extra"} \
                     >"$control/last-build.txt" 2>&1 && [[ -f $stage/$seed_name/coop-seed.txt ]]; then
                     # the game's own files OOTRR's build does not write: the preset, and the spoiler log and settings
                     # string the players share. A seed made here just now takes them from that generate (proven the same
@@ -632,6 +634,54 @@ kit_rebuild_stale_seeds() {
     done
 }
 
+# kit_extra_behaviors OOTRR: the folder of extra enemy files beside that program (extra-behaviors: enemies/extra in the
+# repository), nothing when there is none or it holds no enemy file (a .json that is not one of the builder's two own
+# names). There: every seed build with that program gets --extra-behaviors <it> (coop_rando.cpp ExtraBehaviors,
+# kit-paths.ps1 Get-KitExtraBehaviors: one rule).
+kit_extra_behaviors() {
+    local d f
+    d=$(dirname "$1")/extra-behaviors
+    for f in "$d"/*.json; do
+        [[ -f $f && ${f##*/} != fight_cards.json && ${f##*/} != multiplayer.schema.json ]] || continue
+        printf '%s\n' "$d"
+        return 0
+    done
+    return 0
+}
+
+# kit_folder_text DIR: its files, one "<path> <sha256>" line each in order (nothing for no folder).
+kit_folder_text() {
+    local f
+    [[ -d $1 ]] || return 0
+    while IFS= read -r f; do printf '%s %s\n' "${f#"$1/"}" "$(sha256_of "$f")"; done < <(find "$1" -type f | LC_ALL=C sort)
+}
+
+# kit_put_extra_behaviors FROM OOTRR_DIR ON: the kit's extra enemy files (FROM, data/longshot/enemies-extra) into
+# OOTRR_DIR/extra-behaviors, or that folder away: they go in only when ON is 1 (the pin's extra_behaviors=1: its release
+# knows the option) and hold an enemy file. Fails when they could not be put in place (the folder is then as it was).
+kit_put_extra_behaviors() {
+    local from=$1 to=$2/extra-behaviors new=$2/extra-behaviors.new old=$2/extra-behaviors.old on=$3 want=''
+    # (a swap stopped between its two moves: the old folder goes back first)
+    if [[ ! -e $to && -d $old ]]; then mv "$old" "$to" || return 1; fi
+    rm -rf "$new" "$old" || return 1
+    if [[ $on == 1 && -d $from ]]; then
+        cp -R "$from" "$new" || { rm -rf "$new"; return 1; }
+        # (the same rule as the builds', asked of the copy)
+        if [[ -n $(find "$new" -maxdepth 1 -type f -name '*.json' ! -name fight_cards.json ! -name multiplayer.schema.json) ]]; then
+            want=$(kit_folder_text "$new")
+        fi
+    fi
+    if [[ $want != "$(kit_folder_text "$to")" || ( -z $want && -e $to ) ]]; then
+        if [[ -e $to ]]; then mv "$to" "$old" || { rm -rf "$new"; return 1; }; fi
+        if [[ -n $want ]] && ! mv "$new" "$to"; then
+            [[ -d $old ]] && mv "$old" "$to"
+            rm -rf "$new"
+            return 1
+        fi
+    fi
+    rm -rf "$new" "$old"
+}
+
 # kit_ootrr_install PIN HOME DOWNLOADS [OFFLINE] [FETCH_LOCAL]: the randomizer the kit pins (PIN, data/longshot/OOTRR.txt:
 # its release and SHA-256) into HOME/tools/ootrr, where the co-op module finds it with no setting (coop_rando.cpp
 # FindOotrr): HOME is the game folder on 0.13 (build.sh), the Squadala home on Longshot 4 (longshot-install.sh
@@ -640,11 +690,14 @@ kit_rebuild_stale_seeds() {
 # so a failure keeps the OOTRR that was there (the old way deleted it first, player report 2026-11-19). How it went goes
 # into HOME/tools/ootrr-setup.txt (the game's chat and collect-logs read it). A failed download only warns: co-op plays
 # without it, and the next start tries again. OFFLINE: OOT_COOP_OFFLINE as kit_offline reads it; FETCH_LOCAL: tests.
+# With the pinned OOTRR in place, the kit's extra enemy files beside PIN (enemies-extra) go in with it
+# (kit_put_extra_behaviors); KIT_OOTRR_EXTRA is 1 when they are others than before (its seeds are then built again).
 # Leaves KIT_OOTRR_REL (the pinned release), KIT_OOTRR_HAD (the stamp there before, "<release> <sha>", '' for none) and
 # KIT_OOTRR_WHY ('' when the pinned OOTRR is in place, 'offline', else why not). 0 when it is in place (or no PIN).
 kit_ootrr_install() {
     local pin=$1 home=$2 dl=$3 offline=${4-} fetch_local=${5-} url file sha dir want tgz get=0 new old why=''
-    KIT_OOTRR_REL='' KIT_OOTRR_HAD='' KIT_OOTRR_WHY=''
+    local extra_had extra_on
+    KIT_OOTRR_REL='' KIT_OOTRR_HAD='' KIT_OOTRR_WHY='' KIT_OOTRR_EXTRA=''
     [[ -f $pin ]] || return 0
     KIT_OOTRR_REL=$(pin_get "$pin" release || true) url=$(pin_get "$pin" url || true)
     file=$(pin_get "$pin" linux || true) sha=$(pin_get "$pin" linux_sha256 || true)
@@ -658,10 +711,14 @@ kit_ootrr_install() {
     # (a swap stopped between its two moves: the old folder goes back first)
     [[ ! -d $dir && -f $old/ootrr ]] && mv "$old" "$dir"
     KIT_OOTRR_HAD=$(cat "$dir/coop-ootrr.txt" 2>/dev/null || true)
+    extra_had=$(kit_folder_text "$dir/extra-behaviors") extra_on=$(pin_get "$pin" extra_behaviors || true)
     mkdir -p "$home/tools"
     if [[ -x $dir/ootrr && $KIT_OOTRR_HAD == "$want" ]]; then
         printf 'ok %s\n' "$KIT_OOTRR_REL" >"$home/tools/ootrr-setup.txt"
         say "  randomizer: OOTRR $KIT_OOTRR_REL -> $dir (there already)"
+        kit_put_extra_behaviors "$(dirname "$pin")/enemies-extra" "$dir" "$extra_on" ||
+            warn 'the extra enemy files could not be put in place: close the game and start again.'
+        [[ $(kit_folder_text "$dir/extra-behaviors") == "$extra_had" ]] || KIT_OOTRR_EXTRA=1
         return 0
     fi
     mkdir -p "$dl"
@@ -710,6 +767,9 @@ kit_ootrr_install() {
     fi
     printf 'ok %s\n' "$KIT_OOTRR_REL" >"$home/tools/ootrr-setup.txt"
     say "  randomizer: OOTRR $KIT_OOTRR_REL -> $dir"
+    kit_put_extra_behaviors "$(dirname "$pin")/enemies-extra" "$dir" "$extra_on" ||
+        warn 'the extra enemy files could not be put in place: close the game and start again.'
+    [[ $(kit_folder_text "$dir/extra-behaviors") == "$extra_had" ]] || KIT_OOTRR_EXTRA=1
     return 0
 }
 

@@ -49,13 +49,44 @@ your applications menu. Each start checks for a new co-op version and offers it;
    typing an invite code in the Join page. Game Mode has no clipboard tool: the invite code is shown in the
    Multiplayer tab to read out or type.
 
-Updates: the first start after a new version asks in the terminal (no answer in 60 s: yes); in Game Mode or from a
+**A Steam Deck kit on 0.15.1 needs one update from a terminal** (Desktop Mode: `bash start-squadala.sh`): Game
+Mode does not install it.
+
+Updates: the first start after a new version asks in the terminal (no answer in 60 s: yes); from 0.15.2 on, in Game Mode or from a
 desktop shortcut there is no terminal, so the start updates by itself (`auto_update = no` in `data/coop-options.ini`
 turns that off; a kit you took back to an older version stays on it). Each start writes what its update step did in one line (`update: checked|skipped|failed: why`) to
 `data/logs/update-starts.txt`, and problem reports carry the newest three. A kit older than 0.11.3 (started with
 `start-oot-coop.sh`) updates in two steps: to 0.11.3 first, then to the newest on the next start. From 0.11.4 the kit has
 one start file, `start-squadala.sh`: the update moves your menu entry and Steam entry over to it (if Steam was open,
 restart it once).
+
+## NixOS
+
+**Not yet tried on a real NixOS PC**: our checks run it on Ubuntu with Nix, without the game or a graphics card. Please
+say how it went on the [Squadala! Discord](https://discord.gg/GwtRKAqng5).
+
+The repository has a Nix flake that starts the kit inside a common Linux environment (the loader, the libraries and the
+programs the kit's scripts and downloads expect). It does not replace the kit: it downloads and builds nothing of
+Squadala or the game itself, and nothing of your game goes into `/nix/store`.
+
+1. Do step 1 of [Steps](#steps): unzip the Linux zip to a folder of your own.
+2. In that folder, instead of `bash start-squadala.sh`:
+
+   ```
+   nix --extra-experimental-features "nix-command flakes" run github:daurosk/oot-remake-multiplayer
+   ```
+
+   With flakes switched on in your system, `nix run github:daurosk/oot-remake-multiplayer` is enough. Options go after
+   `--`: `nix run github:daurosk/oot-remake-multiplayer -- --logs`.
+3. The rest is as on this page. Where it says `bash <file>`, run it inside the environment:
+   `nix run github:daurosk/oot-remake-multiplayer#squadala-env -- bash Tools/revert.sh`.
+
+- Local co-op: `nix run github:daurosk/oot-remake-multiplayer#local-coop`.
+- From another folder: set `SQUADALA_KIT` to the kit's folder.
+- The menu entries start through the flake too (a kit from 0.15.2 on; an older kit's entries start without it).
+- No graphics driver found, or an error that names `GLIBC_`: your system may be newer than the flake's own nixpkgs. Add
+  `--override-input nixpkgs nixpkgs` after `run`: it then uses your system's.
+- To have a `squadala-env` command that stays: add the flake's `packages.x86_64-linux.squadala-env` to your system.
 
 ## With your Longshot 4
 

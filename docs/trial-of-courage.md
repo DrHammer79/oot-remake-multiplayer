@@ -11,7 +11,7 @@ in a game from start to end. A report with your log helps (Report a problem).
 - **Alone:** the title's first page has a **Trial of Courage** row (no Host or Join needed). In a game: the - menu,
   Game rules > Game modes > Trial of Courage.
 - **With others:** the host opens the same page. Everyone in the game who has not left the run goes with them. Every
-  player needs 0.15.0 or newer: with an older game in, Start is grey and its help names who needs the update.
+  player needs the same version: 0.15.2 (protocol 31) plays only with 0.15.2.
 - **Arena:** a sealed room the game itself uses for fights, or a circle in Hyrule Field at dusk (only a story file
   that has reached the field). The host (or you, alone) picks it before Start; during a run it is fixed.
 - **Start run:** close the menu. Your game saves first, then goes to the title screen and loads the run file. If the
@@ -24,6 +24,11 @@ in a game from start to end. A report with your log helps (Report a problem).
 - Whoever is in the arena first reads who is still on the way ("Waiting for Saria"). Then a short countdown, then waves. The screen shows the wave, the time, the kills and the party's level bar.
 - Some enemies are elites: more life, harder hits, more experience. An elite shows it with the enemy's own effect:
   a Torch Slug's eyes glow red, a Gibdo's or ReDead's eyes light up. Only these kinds can be elites.
+- **Momentum:** roll, side hop, back flip or jump strike close to an enemy without being hurt. Each one adds a level, up to
+  5: wisps trail from your heels, a Bunny Hood with the level stands after your picks on the screen, and your picks fire
+  up to 15 % sooner. A few seconds without such a move takes a level away; an enemy hit that hurts takes them all. The
+  others see the wisps too. An enemy form has no Momentum. Three picks build on it: Goron Tumble, Full Stride and Sure
+  Footing.
 - A level up opens a pick screen with cards; enemies cannot hurt you while it is open.
   The others' world stands still meanwhile and their screen says who is choosing.
 - Every 10th wave is a boss wave.
@@ -62,6 +67,19 @@ in a game from start to end. A report with your log helps (Report a problem).
   alone) presses **A** for **Again**, another run from the same story save, or **B** for **Back**. A guest's **A** closes the
   card and **B** takes only that guest back. The Trial of Courage page has the same choices.
 - Then everyone goes back to the story file they left: the same save, the same place, the same items as before the run.
+
+## Feats
+
+- The last row of the Trial of Courage page is **Feats**: goals of your own, each with how far you are ("6 / 10") or
+  **Done**. It can be read on the title, in a run and as a guest.
+- The goals: reach wave 5, 10, 20 and 30; defeat 1000 and 5000 enemies; wave 10 without falling; wave 5 in three
+  arenas; party level 15 in a run; a pick at its top level; a combo.
+- A goal of one run needs the whole run: in the arena from wave 1 on. The enemies the party defeats while you are in the
+  arena add up over all your runs, also when you joined late or left early.
+- A feat that is done says so once on the banner and stays done. For now it is a mark on the list: nothing is locked
+  behind it.
+- Each player's game keeps its own in `coop-trial-records.txt` (beside `coop-options.ini`), with the records. Nothing of
+  it is sent. Split-screen players share the PC's feats; "without falling" looks at the first player's Link.
 
 ## Turning it off
 

@@ -88,6 +88,15 @@ TEST_CASE("form anchor: the controller's Free move state is asked, kept and give
     // Ours but the game changed it itself before we left: left as the game set it.
     CHECK(m.Step(true, addr::kStateGround) == Do::free);
     CHECK(m.Step(false, 1) == Do::none);
+    // design-form-start-link-states-0153 phase 2: the end never waits for ground and never sets a state of its own: a
+    // state unread at the end is left, and the next spell starts afresh.
+    CHECK(m.Step(true, addr::kStateGround) == Do::free);
+    CHECK(m.Step(false, std::nullopt) == Do::none);
+    CHECK(m.Step(false, addr::kStateFree) == Do::back);  // (read the frame after: still ours, given back once)
+    CHECK(m.Step(true, addr::kStateGround) == Do::free);
+    CHECK(m.Step(false, addr::kStateGround) == Do::none);  // (the game put him on the ground itself)
+    CHECK_FALSE(m.Ours());
+    CHECK(m.Step(false, addr::kStateFree) == Do::none);
 }
 
 TEST_CASE("form anchor: the fake node gives the Free node's functions our actor") {
