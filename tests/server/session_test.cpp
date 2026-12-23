@@ -17365,6 +17365,30 @@ TEST_CASE("fix-trial-props-host-reload-0152: a prop the host's game no longer li
   CHECK(messages_to<ObjectRemove>(h, 2).size() == 2);
 }
 
+TEST_CASE("fix-trial-props-host-reload-0152: the host's own delete reaches every copy, whoever stands beside it or owns it") {
+  // (a time-out, a wave change, the run's end, /trial props clear: all are the host's game deleting its actor)
+  TrialPropHarness h;
+  h.stand_at(1, 60);
+  h.stand_at(2, 3);
+  h.run(8 * kSecond);  // the guest beside them, the host far off
+  SUBCASE("the host's word for each") {
+    h.clear();
+    h.receive(1, ObjectRemove{0, h.chest, 0, RemoveReason::gone, {}}, kChannelOwnership);
+    h.receive(1, ObjectRemove{0, h.pot, 0, RemoveReason::gone, {}}, kChannelOwnership);
+  }
+  SUBCASE("the run is over first, and a guest carries the pot: no word for that one, it just leaves the host's list") {
+    h.carry(2);
+    REQUIRE(h.session.object_owner(h.pot) == owned(2, 1));
+    h.receive(1, ModData{0, "coop", "trial_run", {}}, kChannelSession);
+    h.clear();
+    h.receive(1, ObjectRemove{0, h.chest, 0, RemoveReason::gone, {}}, kChannelOwnership);
+    h.receive(1, present_in(h.arena, {}), kChannelOwnership);
+    h.run(2 * kSecond);
+  }
+  CHECK(messages_to<ObjectRemove>(h, 2).size() == 2);
+  CHECK(messages_to<ObjectRemove>(h, 3).size() == 2);
+}
+
 TEST_CASE("fix-trial-props-host-reload-0152: a guest's load, place or hit takes no prop from the host") {
   TrialPropHarness h;
   SUBCASE("a guest's arena loads again: sent to them again, nothing removed") {
