@@ -1,0 +1,45 @@
+# The programs the Linux kit's scripts call (tools/release/kit/linux-longshot), one a line: <program> <nixpkgs attribute>.
+# flake.nix puts them in its NixOS environment. "-": not put there; the scripts take the player's own when there is one and
+# do without otherwise. tools/release/tests/nix_programs_test.sh fails when a script looks for a program that is not here.
+bash bash
+sha256sum coreutils
+timeout coreutils
+df coreutils
+find findutils
+sed gnused
+awk gawk
+grep gnugrep
+tar gnutar
+gzip gzip
+curl curl
+wget wget
+unzip unzip
+zip zip
+bsdtar libarchive
+zstd zstd
+flock util-linux
+setsid util-linux
+mountpoint util-linux
+ps procps
+pgrep procps
+ip iproute2
+lspci pciutils
+vulkaninfo vulkan-tools
+xrandr xrandr
+zenity zenity
+notify-send libnotify
+xdg-user-dir xdg-user-dirs
+# the game's Copy button (hookshot/src/coop_clipboard_posix.cpp)
+wl-copy wl-clipboard
+xclip xclip
+# flake.nix adds python3 itself, with the packages the pack tool needs
+python3 python3
+# the desktop's own, and the optional signature check of an update
+kdialog -
+gh -
+konsole -
+gnome-terminal -
+kgx -
+xfce4-terminal -
+x-terminal-emulator -
+xterm -

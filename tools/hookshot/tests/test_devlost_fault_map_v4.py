@@ -12,6 +12,11 @@ map: not offered by this driver (...)' and the game goes on; the give-back sites
 table is compiled from the patch's header with a C++ compiler when there is one: a live hit with its offset, a hit in a range
 unbound with its age, past the end, none, the ring's wrap, an overlapping rebinding.
 
+FaultMapReachV4: patches-v4 0098 (fix-devlost-w5700-record-r3-0153; reports/rca-devlost-w5700-r3-0153.md section 3, rows 2147 and
+2262), on 0086's and 0094's header: the ring of 16384 and its wrap, how far back it reaches, the nearest live range on either
+side of an address in no known range, the live ranges by type, the unbinds no live range had, the binds inside a sparse mirror;
+the raw-address buffers' tags; nothing the renderer does is changed.
+
     python tools/hookshot/tests/test_devlost_fault_map_v4.py
 """
 import os
@@ -21,8 +26,12 @@ import subprocess
 import tempfile
 import unittest
 
+from test_devlost_give_backs_v4 import hunks, patched
+
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 PATCH = os.path.join(REPO, "hookshot", "patches-v4", "0086-coop-v4-fault-map.patch")
+GIVE_BACKS = os.path.join(REPO, "hookshot", "patches-v4", "0094-coop-v4-devlost-give-backs.patch")
+REACH = os.path.join(REPO, "hookshot", "patches-v4", "0098-coop-v4-devlost-fault-map-reach.patch")
 
 
 def read(path):
@@ -261,6 +270,175 @@ class FaultMapV4(unittest.TestCase):
             r = subprocess.run([exe], capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(r.stdout.splitlines(), EXPECTED)
+
+
+HARNESS_REACH = r"""
+#include "fault_map.h"
+#include <cstdio>
+#include <cstring>
+using namespace fault_map;
+static char s[512];
+static void say(Table& t, uint64_t a, int64_t now = 400000) {
+    line(s, sizeof s, a, t.find(a, 90000, now));
+    puts(s);
+}
+static bool counts(Table& t, int64_t now) {
+    Counts c;
+    if (!t.counts(&c, now)) return false;
+    counts_line(s, sizeof s, c), puts(s);
+    kinds_line(s, sizeof s, c), puts(s);
+    return true;
+}
+int main() {
+    // (nothing bound yet; a ring that was not made: the unbinds are counted, none is kept)
+    static Table bare;
+    say(bare, 0x1000);
+    bare.unbind(0x1000, 0x1000, "buffer", "compaction", 1, 1);
+    if (!counts(bare, 5000)) return 2;
+    say(bare, 0x1800);
+
+    static Table t;
+    if (t.start() != kRing || t.start() != kRing) return 3;   // (made once)
+    if (!counts(t, 5000)) return 2;
+    // (neighbours: below only, above only, both; the one ending nearest, not the one that starts nearest)
+    t.bind(0x400000000ull, 0x10000000ull, "memory", nullptr);
+    t.bind(0x400100000ull, 0x1000ull, "buffer", "mesh args");
+    say(t, 0x500000000ull);
+    say(t, 0x300000000ull);
+    t.bind(0x600000000ull, 0x8000000ull, "buffer", "mesh records", false);
+    say(t, 0x500000000ull);
+    say(t, 0x410000010ull);   // (past the end within 1 MB: as before)
+    // (by type; a type of its own is with the objects; binds inside a mirror; an unbind of no live range: base or size not known)
+    t.bind(0x700000000ull, 0x400000ull, "image", "textures");
+    t.bind(0x710000000ull, 0x200000ull, "driver object", nullptr);
+    t.bind(0x720000000ull, 0x100000ull, "acceleration structure", nullptr);
+    t.bind(0x730000000ull, 0x100000ull, "object", nullptr, true);
+    t.unbind(0x730000000ull, 0x200000ull, "object", nullptr, 5, 1000);
+    t.unbind(0x740000000ull, 0x100000ull, "object", nullptr, 5, 1100);
+    if (!counts(t, 5000)) return 2;
+    // (the deep ring: 300 unbinds after it the first is still there, which 256 lost; the wrap: with the two above, 16384 later)
+    for (uint64_t i = 0; i < kRing; i++) {
+        t.bind(0x800000000ull + i * 0x10000ull, 0x10000ull, "buffer", "staging arenas");
+        t.unbind(0x800000000ull + i * 0x10000ull, 0x10000ull, "buffer", "compaction", 100 + i, 2000 + (int64_t)i * 17);
+        if (i == 300) say(t, 0x800000010ull, 10000);
+    }
+    say(t, 0x800000010ull);
+    say(t, 0x740000010ull);
+    if (!counts(t, 400000)) return 2;
+    t.bind(0x900000000ull + 0x100000000ull, 0x10000ull, "buffer", nullptr);
+    t.unbind(0x900000000ull + 0x100000000ull, 0x10000ull, "buffer", "target pool", 90000, 399000);
+    say(t, 0x800000010ull);
+    say(t, 0x800010010ull);
+    if (!counts(t, 400000)) return 2;
+    // (a mirror holds the addresses from its base up to its end, while it lives)
+    Mirrors m;
+    const uint8_t has[2] = {1, 0};
+    m.made(7, 0x100000, 0x20000, 0x10000, has, 2);
+    printf("%d%d%d%d", m.holds(0xfffff), m.holds(0x100000), m.holds(0x11ffff), m.holds(0x120000));
+    m.gone(7);
+    printf("%d\n", m.holds(0x100000));
+    // (a short buffer is cut, never overrun, and the length told is the whole one's)
+    Found f = t.find(0x500000000ull, 0, 0);
+    const int whole = line(s, sizeof s, 0x500000000ull, f);
+    for (size_t n = 0; n < 200; n++) {
+        char cut[201];
+        memset(cut, '#', sizeof cut);
+        if (line(cut, n, 0x500000000ull, f) != whole || cut[n] != '#' || (n && strlen(cut) != (n - 1 < (size_t)whole ? n - 1 : (size_t)whole))) return 4;
+    }
+    return 0;
+}
+"""
+
+MAP = "vk: device fault: map: "
+NO_KINDS = "live by type: buffer 0 (0 MB), image 0 (0 MB), memory 0 (0 MB), driver object 0 (0 MB), object 0 (0 MB); "
+KINDS = "live by type: buffer 2 (128 MB), image 1 (4 MB), memory 1 (256 MB), driver object 1 (2 MB), object 2 (2 MB); "
+EXPECTED_REACH = [MAP + l for l in (
+    "0x1000 in no known range; nearest live below: none; above: none",
+    "0 ranges live, 0 bound and 1 unbound so far (the last 0 kept, the ring reaches back 0 ms; 0 bound past a full table)",
+    NO_KINDS + "1 unbinds of no live range; 0 binds inside a sparse mirror",
+    "0x1800 in no known range; nearest live below: none; above: none",
+    "0 ranges live, 0 bound and 0 unbound so far (the last 16384 kept, the ring reaches back 0 ms, every one so far; 0 bound past a full table)",
+    NO_KINDS + "0 unbinds of no live range; 0 binds inside a sparse mirror",
+    "0x500000000 in no known range; nearest live below: memory (untagged) 268435456 bytes, ends 4026531840 bytes under; above: none",
+    "0x300000000 in no known range; nearest live below: none; above: memory (untagged), starts 4294967296 bytes over",
+    "0x500000000 in no known range; nearest live below: memory (untagged) 268435456 bytes, ends 4026531840 bytes under; above: "
+    "buffer mesh records, starts 4294967296 bytes over",
+    "0x410000010 16 bytes past the end of live memory (untagged) (268435456 bytes at 0x400000000)",
+    "7 ranges live, 7 bound and 2 unbound so far (the last 16384 kept, the ring reaches back 4000 ms, every one so far; 0 bound past a full table)",
+    KINDS + "2 unbinds of no live range; 1 binds inside a sparse mirror",
+    "0x800000010 in a range unbound 8000 ms / 89900 recordings ago by compaction (buffer staging arenas +0x10 of 65536 bytes at 0x800000000)",
+    "0x800000010 in a range unbound 398000 ms / 89900 recordings ago by compaction (buffer staging arenas +0x10 of 65536 bytes at 0x800000000)",
+    "0x740000010 in no known range; nearest live below: object (untagged) 1048576 bytes, ends 267386896 bytes under; above: none",
+    "7 ranges live, 16391 bound and 16386 unbound so far (the last 16384 kept, the ring reaches back 398000 ms; 0 bound past a full table)",
+    KINDS + "2 unbinds of no live range; 1 binds inside a sparse mirror",
+    "0x800000010 in no known range; nearest live below: object (untagged) 1048576 bytes, ends 3488612368 bytes under; above: none",
+    "0x800010010 in a range unbound 397983 ms / 89899 recordings ago by compaction (buffer staging arenas +0x10 of 65536 bytes at 0x800010000)",
+    "7 ranges live, 16392 bound and 16387 unbound so far (the last 16384 kept, the ring reaches back 397983 ms; 0 bound past a full table)",
+    KINDS + "2 unbinds of no live range; 1 binds inside a sparse mirror",
+)] + ["01100"]
+
+
+class FaultMapReachV4(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.text = read(REACH)
+        old = patched("\n".join(lines(file_part(read(PATCH), "gpu/vk/fault_map.h"), "+")) + "\n",
+                      file_part(read(GIVE_BACKS), "gpu/vk/fault_map.h"))
+        cls.header = patched(old, file_part(cls.text, "gpu/vk/fault_map.h"))
+
+    def test_renderer_files_only(self):
+        self.assertEqual(sorted(files(self.text)), ["gpu/vk/fault_map.h", "gpu/vk/vk_draw.cpp", "gpu/vk/vk_main.cpp"])
+        self.assertIn("Base: Longshot v4.2.0 (2843429fd) + patches-v4 0001-0097.", self.text)
+
+    def test_record_only(self):
+        # (outside the map's header: tags, the report's two lines, the ring's start and the bind's look over the mirrors)
+        for l in added(self.text, "gpu/vk/vk_draw.cpp"):
+            if l.strip():
+                self.assertRegex(l, r'^\s*(const fault_map::Scope map_site\("[a-z ]+"\);'
+                                    r"|if \(fault_map::Counts c; fault_map::table\(\)\.counts\(&c, ms\)\) \{|char s\[512\];|\}"
+                                    r'|fault_map::(counts|kinds)_line\(s, sizeof s, c\), logf\("%s", s\);)\s*$', l)
+        self.assertEqual([l.strip() for l in added(self.text, "gpu/vk/vk_main.cpp") if l.strip()], [
+            "fault_map::table().bind(b->baseAddress, b->size, what, fault_map::tag(), fault_map::mirrors().holds(b->baseAddress));",
+            "const uint32_t ring = fault_map::table().start();", "ring);"])
+        # (the ring is made before the messenger, whose callback writes it)
+        main = file_part(self.text, "gpu/vk/vk_main.cpp")
+        self.assertLess(main.index("table().start()"), main.index("VkDebugUtilsMessengerEXT messenger"))
+
+    def test_locks(self):
+        h = "\n".join(code(l) for l in self.header.split("\n"))
+        self.assertEqual(len(re.findall(r"std::mutex \w+;", h)), 2)                                # (the table's, the mirrors')
+        self.assertEqual(len(re.findall(r"std::unique_lock lk\(mu_, std::try_to_lock\);", h)), 3)   # (find, counts, say)
+        self.assertEqual(len(re.findall(r"std::unique_lock", h)), 3)
+
+    def test_raw_address_buffers_tagged(self):
+        got = []
+        for head, rest in hunks(self.text, "gpu/vk/vk_draw.cpp"):
+            for tag in re.findall(r'^\+ *const fault_map::Scope map_site\("([^"]+)"\)', rest, re.M):
+                after = rest[rest.index(f'map_site("{tag}")'):]
+                self.assertRegex(after, r"create_(device_)?buffer(_cached)?\(|^.*\n.*(MeshCensus|RecordingRes::Arena|BatchRecords)", tag)
+                got.append(tag)
+        self.assertEqual(sorted(got), ["mesh args", "mesh census", "mesh payload", "mesh payload", "mesh records", "mesh records",
+                                       "recording arena"])
+
+    def test_lines_start_device_fault(self):
+        for f in re.findall(r'"(vk: [^"]*)"', "\n".join(code(l) for l in self.header.split("\n"))):
+            self.assertTrue(f.startswith("vk: device fault: map: "), f)   # (the crash record's tail takes them)
+
+    def test_table(self):
+        cxx = next((c for c in ("c++", "g++", "clang++") if shutil.which(c)), None)
+        if not cxx:
+            self.skipTest("no C++ compiler")
+        with tempfile.TemporaryDirectory() as d:
+            src, exe = os.path.join(d, "t.cpp"), os.path.join(d, "t.exe")
+            for path, text in ((os.path.join(d, "fault_map.h"), self.header), (src, HARNESS_REACH)):
+                with open(path, "w", encoding="utf-8") as f:
+                    f.write(text)
+            subprocess.run([cxx, "-std=c++20", "-Wall", "-Wextra", "-Werror", "-Wno-format-truncation", "-pthread", "-I", d, "-o", exe, src],
+                           check=True)
+            r = subprocess.run([exe], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.maxDiff = None
+        self.assertEqual(r.stdout.splitlines(), EXPECTED_REACH)
 
 
 if __name__ == "__main__":
