@@ -1877,6 +1877,7 @@ void Sync::Reset() {
     objects_.clear();
     throne_dead_.clear();  // design-boss-softlocks-0144 P3
     share_made_.clear();  // Trial of Courage P0: (actors of the scene before)
+    props_gone_.clear();
     rogue_ids_.clear();
     rogue_deaths_.clear();
     rogue_dead_.clear();
@@ -2147,7 +2148,36 @@ std::vector<EnemyCopy> Sync::Creates() const {
         }
         // Trial P2 (N4): a made id with the elite bit is a run's elite (no other id has a counter that high).
         const bool elite = d.id.kind == proto::ObjectKind::made && (d.id.value & kRogueEliteBit) != 0;
-        out.push_back({key, d.name, d.position, d.removed, d.dead ? std::uint8_t{0} : kRemakes, elite});
+        // A Trial run's chest or pot: one that went (a pot thrown here) is broken, whatever its owner still says.
+        const bool prop = PropKind(d.id) != CoopRogueProp::Kind::none;
+        out.push_back({key, d.name, d.position, d.removed, d.dead || prop ? std::uint8_t{0} : kRemakes, elite, prop});
+    }
+    return out;
+}
+
+bool Sync::IsPropAt(std::uint64_t address) const {
+    if (const auto o = objects_.find(address); o != objects_.end()) {
+        return PropKind(o->second.id) != CoopRogueProp::Kind::none;
+    }
+    if (const auto m = share_made_.find(address); m != share_made_.end()) {
+        return m->second.prop != CoopRogueProp::Kind::none;
+    }
+    const auto b = bound_.find(address);
+    if (b == bound_.end()) {
+        return false;
+    }
+    const auto d = decided_.find(b->second);
+    return d != decided_.end() && PropKind(d->second.id) != CoopRogueProp::Kind::none;
+}
+
+std::vector<Sync::PropHere> Sync::PropsHere() const {
+    std::vector<PropHere> out;
+    for (const auto& [address, o] : objects_) {
+        if (address == 0 || PropKind(o.id) == CoopRogueProp::Kind::none) {
+            continue;
+        }
+        const auto owner = owners_.find(o.id);
+        out.push_back({address, o.id, owner != owners_.end() ? owner->second.player : std::uint8_t{0}, o.name, o.position});
     }
     return out;
 }
@@ -3647,7 +3677,8 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
         }
         // Two reasons not to share it: row 212 (the fortress's carpenters are each game's own), and
         // fix-brain-root-null-c9a58-0152 (another enemy than its owner's here: our own game's).
-        if (!IsShared(s.name) || IsOwnInScene(s.name, scene_) || OtherKindHere(s)) {
+        // (a Trial run's chest is shared though no chest is by its name: IsPropAt)
+        if ((!IsShared(s.name) && !IsPropAt(s.address)) || IsOwnInScene(s.name, scene_) || OtherKindHere(s)) {
             // fix-area-ability-unshared-enemy-0152: no other game has it, so our item hit's cond rows are rolled here.
             if (s.own_hit && (s.hit_cause != 0 || !s.hit_of.empty())) {
                 CoopRogueItemsOwner::Note(self, s.hit_cause, s.address, true, s.hit_of);
@@ -4143,6 +4174,37 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
         // others delete their copies.
         const Object& o = it->second;
         const auto owner = owners_.find(o.id);
+        if (PropKind(o.id) != CoopRogueProp::Kind::none && owner != owners_.end() && owner->second.player == self) {
+            // design-trial-six-merge-0153: a prop we answer for left: who broke it goes to its feature. A thrown or
+            // smashed pot can go with its life never read at 0, so one gone by our Link was broken by us (as Flush).
+            PropGone g{o.id, o.name, o.position, o.prop_hit_by, o.prop_hit_by != 0 || (o.life && *o.life <= 0),
+                       o.address};
+            const bool by_us = g.by == 0 && (o.ours_hit_at != 0 ||
+                                             (o.breakable && player_ && Distance(o.position, *player_) <= kBreakNearM));
+            if (by_us) {
+                g.by = self;
+                g.broken = g.broken || o.breakable;
+            }
+            props_gone_.push_back(std::move(g));
+            if (o.id.maker != self) {
+                // Handed to us by a maker who left: gone for everyone, and our copy is not made again.
+                proto::ObjectRemove r;
+                r.id = o.id;
+                r.epoch = owner->second.epoch;
+                r.reason = o.life && *o.life <= 0 ? proto::RemoveReason::dead : proto::RemoveReason::gone;
+                r.position = o.position;
+                send.emplace_back(r);
+                for (auto& [key, d] : decided_) {
+                    if (d.id == o.id) {
+                        d.removed = true;
+                        d.dead = true;
+                    }
+                }
+                owners_.erase(owner);
+                it = objects_.erase(it);
+                continue;
+            }
+        }
         // churn-b: alive, no delete request, a placed id with an owner: away, not gone.
         if (delete_events_ && !deleted && o.id.kind == proto::ObjectKind::placed && owner != owners_.end() &&
             owner->second.player != 0 && o.dead_at == 0 && !o.dead_said && !(o.life && *o.life <= 0 && ZeroIsDeath(o)) &&
@@ -4184,7 +4246,7 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
             r.position = o.position;
             send.emplace_back(r);
             if (r.reason == proto::RemoveReason::dead && rogue_ids_.contains(o.id) && rogue_dead_.insert(o.id).second) {
-                rogue_deaths_.push_back({o.id, o.name});   // (Trial of Courage P1: a kill of the run)
+                rogue_deaths_.push_back({o.id, o.name, o.position});   // (Trial of Courage P1: a kill of the run)
             }
             if (rogue_ids_.contains(o.id)) {
                 rogue_ended_.insert(o.id);  // (field arena F2: RogueCounts)
@@ -4446,12 +4508,15 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
             // at once (not the run-time spawn rule's late wait or SpawnTwin: it is no spawn of the game's).
             // design-hv-open-options-0152 M2 (ShareRaised): or the one our Malice raised.
             const bool raised = made->second.raised;
-            const std::uint64_t bits = (made->second.elite ? kRogueEliteBit : 0) | (raised ? kRaisedBit : 0);
+            const CoopRogueProp::Kind prop = made->second.prop;  // design-trial-six-merge-0153 (ShareProp)
+            const bool is_prop = prop != CoopRogueProp::Kind::none;
+            const std::uint64_t bits = (made->second.elite ? kRogueEliteBit : 0) | (raised ? kRaisedBit : 0) |
+                                       CoopRogueProp::KindBits(prop);
             share_made_.erase(made);
             o.id = {proto::ObjectKind::made, self, ++made_counter_ | bits};
             o.spawned_us = now_us;
             owners_[o.id] = {self, 0};
-            if (!raised) {
+            if (!raised && !is_prop) {
                 rogue_ids_.insert(o.id);
             }
             proto::ObjectSpawn spawn;
@@ -4459,7 +4524,9 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
             spawn.actor = o.name;
             spawn.state = StateOf(o, now_us);
             send.emplace_back(std::move(spawn));
-            notes_.emplace_back((raised ? "hv raise: shared " : "rogue: made here: shared ") + s->name);
+            notes_.emplace_back((raised    ? "hv raise: shared "
+                                 : is_prop ? "rogue: prop: shared "
+                                           : "rogue: made here: shared ") + s->name);
         } else if (s->hash != 0 && s->hash != kNoHash) {
             o.id = {proto::ObjectKind::placed, 0, s->hash};
             o.late = (IsAnnounced(s->name) && now_us - scene_since_ >= kLateUs) || IsLateEncounter(s->name);
@@ -5920,10 +5987,15 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
                 made && rogue_run_on_ && coop::protocol::spawn_guard::IsTrialBoss(spawn->actor);
             // design-hv-open-options-0152 M2: a Villain's Malice raise, any kind a Villain may take.
             const bool raised = IsRaised(spawn->id) && proto::hv_kind(spawn->actor);
+            // design-trial-six-merge-0153: a chest or a pot of the run's owner (spawn_guard kTrialProps, its kind in its
+            // id), made here only while a run is on.
+            const bool prop = made && rogue_run_on_ && PropKind(spawn->id) != CoopRogueProp::Kind::none &&
+                              PropKind(spawn->id) == CoopRogueProp::KindOfActor(spawn->actor) &&
+                              coop::protocol::spawn_guard::IsTrialProp(spawn->actor);
             if (made && (spawn->id.maker == self || spawn->id.maker == 0 ||
                          !(by_slot || raised || IsRolled(spawn->actor) || IsHatchling(spawn->actor) ||
                            IsSplitPart(spawn->actor) || !MinionMaker(spawn->actor).empty() ||
-                           IsRunTimeSpawn(spawn->actor) || trial_boss))) {
+                           IsRunTimeSpawn(spawn->actor) || trial_boss || prop))) {
                 continue;
             }
             if (made) {
@@ -5936,12 +6008,14 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
                 std::size_t live = 0;
                 for (const auto& [key, d] : decided_) {
                     if (!d.removed && d.id.kind == proto::ObjectKind::made && d.id.maker == spawn->id.maker &&
-                        (kind != guard::Kind::trial_boss || guard::IsTrialBoss(d.name))) {
-                        ++live;  // (a Trial boss: counted among its maker's Trial bosses only)
+                        (kind != guard::Kind::trial_boss || guard::IsTrialBoss(d.name)) &&
+                        guard::IsTrialProp(d.name) == (kind == guard::Kind::trial_prop)) {
+                        ++live;  // (a Trial boss, a Trial prop: counted among its maker's own kind only)
                     }
                 }
                 constexpr std::size_t kSlack = 8;  // a remove that comes after the next spawn
-                const bool allowed = kind == guard::Kind::enemy || (kind == guard::Kind::trial_boss && trial_boss);
+                const bool allowed = kind == guard::Kind::enemy || (kind == guard::Kind::trial_boss && trial_boss) ||
+                                     (kind == guard::Kind::trial_prop && prop);
                 const bool refuse = !allowed || live >= guard::LimitsFor(kind, rogue_run_on_).live + kSlack;
                 if (refuse) {
                     std::uint64_t& noted = spawn_guard_noted_[spawn->id.maker];
@@ -6163,7 +6237,8 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
                 if (dead != nullptr) {
                     dead->rogue_death_said = true;  // (fix-trial-p2-kills-count-0144: died, not lost)
                 }
-                rogue_deaths_.push_back({remove->id, dead != nullptr ? dead->name : std::string()});
+                rogue_deaths_.push_back({remove->id, dead != nullptr ? dead->name : std::string(),
+                                         dead != nullptr ? dead->position : remove->position});
             }
             for (auto& [key, d] : decided_) {
                 if (d.id == remove->id) {
@@ -6856,6 +6931,9 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
             // design-rogue-item-upgrades-0144 P2: another player's item hit with a cond row of theirs on it (its
             // cause, filled only then): our owner path rolls their cond rows on our real enemy.
             CoopRogueItemsOwner::Note(damage->player_number, damage->cause, o->address, false);
+            if (PropKind(o->id) != CoopRogueProp::Kind::none) {
+                o->prop_hit_by = damage->player_number;  // (who broke it: PropGone)
+            }
             std::int32_t amount = damage->amount;
             if (o->blast_credit > 0 && now_us < o->blast_until) {
                 // A copy bomb here took this hit already.
@@ -7503,7 +7581,7 @@ void Sync::NoteRogueDeath(Object& o) {
     }
     o.rogue_death_said = true;
     if (rogue_dead_.insert(o.id).second) {
-        rogue_deaths_.push_back({o.id, o.name});
+        rogue_deaths_.push_back({o.id, o.name, o.position});
         notes_.emplace_back("rogue: a run enemy's death said here (" + std::to_string(o.id.maker) + "." +
                             std::to_string(o.id.value) + "): a kill of the run: " + o.name);
     }
@@ -7593,6 +7671,10 @@ void Sync::Poses(std::uint64_t now_us, std::vector<PoseWrite>& out, bool draws) 
         if (owner == owners_.end() || owner->second.player == 0 || owner->second.player == self_) {
             blend.Reset();
             continue;
+        }
+        if (PropKind(o.id) == CoopRogueProp::Kind::chest) {
+            blend.Reset();
+            continue;  // it stands where it was made; its lid is its own game's to play (Plays)
         }
         if (ActsInOurEvent(o)) {
             blend.Reset();
@@ -7863,6 +7945,11 @@ void Sync::Plays(std::uint64_t now_us, std::vector<PlayWish>& out) const {
         }
         const auto owner = owners_.find(o.id);
         if (owner == owners_.end() || owner->second.player == 0 || owner->second.player == self_) {
+            continue;
+        }
+        // A Trial run's chest is opened in the game of the Link who opens it: its owner's closed pose played on a copy
+        // would shut the lid over that Link's opening. What the others see of it is its feature's to play.
+        if (PropKind(o.id) == CoopRogueProp::Kind::chest) {
             continue;
         }
         // Our event waits for the animation it gave it: the owner's frame set on it at each sample put Ganon's Crystal
