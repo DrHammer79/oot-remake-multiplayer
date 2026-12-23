@@ -593,7 +593,7 @@ std::vector<Row> Loader::Rows() const {
         } else if (const auto skip = skipped_.find(m->name); skip != skipped_.end()) {
             r.note = skip->second;
         } else if (m->folder_off) {
-            r.note = "Off by its folder's name (a name starting with '-' or '_'): rename the folder to use it.";
+            r.note = "Off by its folder's name (a name starting with '-'): rename the folder to use it.";
         } else if (!m->listable) {
             r.note = "Its folder's name has characters the mods list cannot hold: rename it with plain letters to "
                      "switch or move it.";

@@ -130,7 +130,7 @@ struct Mod {
     // its .ips and .pchtxt files there (host/mods.c exefs_status counts the same): file name, FNV-1a 32 of the bytes
     std::vector<std::pair<std::string, unsigned long>> exefs_patches;
     bool internal = false;          // co-op's own packs: always on, not listed, not compared
-    bool folder_off = false;        // Hookshot's own switch: a folder name starting with '-' or '_'
+    bool folder_off = false;        // Hookshot's own switch: a folder name starting with '-' (one with '_' is not listed)
     bool listable = false;          // its name can go into coop-mods.list (plain ASCII, short enough)
     std::filesystem::path code;     // the library to load, checked to be a file inside the folder; empty: none
     std::string problem;            // why its mod.json or its code is left out, in plain English; empty: fine
