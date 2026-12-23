@@ -469,13 +469,21 @@ TEST_CASE("co-op ended: every note goes through SetEndNote, and the chat has the
         for (auto at = pause.find(what); at != std::string::npos; at = pause.find(what, at + 1)) ++n;
         return n;
     };
-    CHECK(count("SetEndNote({\"Co-op stopped. You play on alone.\"") == 2);   // (Leave, the launcher's session left)
+    // (Leave, the launcher's session left, a walk to the title that did not get there)
+    CHECK(count("SetEndNote({\"Co-op stopped. You play on alone.\"") == 3);
     CHECK(count("SetEndNote({CoopPauseTab::kHostEndedSays});") == 1);
     CHECK(count("SetEndNote({CoopPauseTab::kGaveUpSays});") == 1);
     CHECK(count("SetEndNote({says});") == 1);   // (the link loop)
     CHECK(count("SetEndNote({\"Turned away: \"") == 1);
     CHECK(count("SetNote({\"Co-op stopped") == 0);
-    CHECK(count("    SaySaveInChat();") == 3);   // (Leave, LeaveNow's launcher, the tries given up)
+    CHECK(count("    SaySaveInChat();") == 4);   // (Leave, LeaveNow's launcher, the tries given up, the walk not there)
+    // guest-leave-to-title-0153: only the player's own Leave and the Title screen row walk; the three ends nobody asked
+    // for (the link loop, the host ended, turned away) call Leave() as it is.
+    CHECK(count("Leave(LeaveWalks());") == 1);
+    CHECK(count("Leave(true);") == 1);
+    CHECK(count("            Leave();\n") == 3);
+    CHECK(count("return WalkToTitle();") == 2);   // (Leave, LeaveNow's launcher)
+    CHECK(count("return g_doing != \"hosting\" && CoopSave::PlaysCoopSave() && !CoopRaceMode::InForce();") == 1);
 }
 
 TEST_CASE("auto-rejoin: the host ended the session: no reconnect tries, with reconnect on and Auto-rejoin on or off") {
@@ -637,6 +645,20 @@ TEST_CASE("before a join: only the player's own join, with their own file loaded
     CHECK(BeforeJoined(true, false, true, true, false) == join_now);     // (on the title: nothing is played)
     CHECK(BeforeJoined(true, false, false, false, false) == join_now);   // (a friend's save, a Trial run)
     CHECK(BeforeJoined(true, false, false, true, true) == join_now);     // (saved, or Join without saving)
+}
+
+TEST_CASE("a guest's Leave walks to the title: kept until there, dropped by hosting, said when it did not get there") {
+    for (const bool going : {false, true}) {
+        for (const bool title : {false, true}) CHECK(LeaveTripStep(false, going, title, false, false) == LeaveTrip::keep);
+    }
+    CHECK(LeaveTripStep(true, true, false, false, false) == LeaveTrip::keep);
+    CHECK(LeaveTripStep(true, true, false, true, false) == LeaveTrip::keep);        // (a new join: the title is its way too)
+    CHECK(LeaveTripStep(true, true, false, false, true) == LeaveTrip::cancel);      // (hosting: this file plays on)
+    CHECK(LeaveTripStep(true, false, true, false, false) == LeaveTrip::clear);      // (there)
+    CHECK(LeaveTripStep(true, true, true, false, true) == LeaveTrip::clear);
+    CHECK(LeaveTripStep(true, false, false, false, false) == LeaveTrip::not_there);
+    CHECK(LeaveTripStep(true, false, false, true, false) == LeaveTrip::clear);      // (in co-op again: nothing to say)
+    CHECK(LeaveTripStep(true, false, false, false, true) == LeaveTrip::clear);
 }
 
 TEST_CASE("a join's drive to the title: dropped with its session, never another asker's") {

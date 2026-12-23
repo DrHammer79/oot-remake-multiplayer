@@ -47,6 +47,8 @@ inline constexpr const char* kLinkLostHeader = "Connection lost";
 // folder (CoopSave::PlaysCoopSave), and once in the chat: the title does not offer that folder, the next join empties it.
 inline constexpr const char* kStillInCoopSave =
     "You are still in your friend's save. For your own saves go to the title screen: what you play here is not kept.";
+// guest-leave-to-title-0153: the note and the chat line of a guest's own Leave, which walks to the title by itself.
+inline constexpr const char* kLeftToTitle = "Co-op stopped. Back to the title screen and your own saves.";
 
 
 // The game's screens, by their class's vtable (offsets in main, build e0f3ccfaf50065ae; docs/game-ui.md).
@@ -1369,7 +1371,8 @@ std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4]) noexcept;
 // does not count), not counting the time an event in our game held it with the pause menu shut (the menu cannot open
 // then; the player's buttons reach the game meanwhile, so a talk can end). Any thread.
 inline constexpr std::uint64_t kToTitleMs = 25000;
-void ToTitle() noexcept;
+// `why`: the log line's words.
+void ToTitle(const char* why = "a join with a file loaded (the host's save is loaded there)") noexcept;
 bool GoingToTitle() noexcept;
 // The drive's phase: 0 none, 1 to System's Title Screen, 2 Title Screen pressed (the question comes), 3 answered. While
 // a map change is underway (CoopSceneFlow::Underway) the drive holds, as for an event (rows 860 890). Any thread.
