@@ -68,6 +68,7 @@
 #include "coop_rogue_director.h"
 #include "coop_rogue_effects_game.h"
 #include "coop_rogue_elite.h"
+#include "coop_rogue_feats.h"
 #include "coop_rogue_feats_game.h"
 #include "coop_rogue_kit.h"
 #include "coop_rogue_module.h"
@@ -759,6 +760,11 @@ TEST_CASE("design-trial-feats-0153: solo: a feat is said and written when it is 
     CHECK(TextOf(file).find("v2 a line of another version\n") == 0);
     CHECK(TextOf(file).find("feat1 1 5 20") != std::string::npos);   // (at once, not at the run's end)
     CHECK(TextOf(file).find("feat1 7 1 -") != std::string::npos);    // (wave 1 before the fall, never 5)
+    CHECK(CoopRogueFeats::Opened(1));   // (told to what asks for it, at once)
+    CHECK_FALSE(CoopRogueFeats::Opened(2));
+    const auto run_id = CoopRogueModule::RunNow()->info.run_id;
+    CHECK(CoopRogueFeatsGame::DoneIn(run_id) == std::vector<std::uint8_t>{1});   // (the result card's line)
+    CHECK(CoopRogueFeatsGame::DoneIn(run_id + 1).empty());
     CoopRogueModule::g_run.SetWave(6);
     w.Frames(20);
     CHECK(TextOf(file).find("feat1 2 6 -") == std::string::npos);

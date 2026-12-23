@@ -659,3 +659,34 @@ TEST_CASE("rogue pick: an auto-pick with no page up keeps nothing from Link") {
     CHECK(p.AutoNow(20).has_value());
     CHECK(Pad(p, pk::kPadB, 30, c) == pk::kPadB);
 }
+
+TEST_CASE("design-trial-feats-0153: a feat's reroll: 3 in the run, each its own seed, at most 4 with every bonus") {
+    pk::Picker p;
+    p.Clear();
+    CHECK(p.Most() == pk::kRerolls);
+    p.SetMost(p.Most() + 1);
+    CHECK(p.RerollsLeft() == 3);
+    std::optional<pk::Chosen> c;
+    p.Queue(Three(2));
+    p.Step(1000, true);
+    std::uint64_t at = 1010;
+    for (std::uint32_t n = 1; n <= 3; ++n) {
+        at += 2000;
+        p.Step(at, true);
+        Later(p, pk::kPadX, at, c);
+        const auto asked = p.TakeReroll();
+        REQUIRE(asked.has_value());
+        CHECK(*asked == n);
+        p.Reroll(Three(2));
+        Later(p, 0, at + 1000, c);
+    }
+    CHECK(p.RerollsLeft() == 0);
+    p.SetMost(9);   // (those used stay used)
+    CHECK(p.Most() == pk::kMostRerolls);
+    CHECK(p.RerollsLeft() == 1);
+    p.Clear();      // (another run: as without a feat until it gives again)
+    CHECK(p.RerollsLeft() == pk::kRerolls);
+    p.SetMost(3);   // (a rejoin: what the run gave, then what I had left)
+    p.KeepRerolls(3);
+    CHECK(p.RerollsLeft() == 3);
+}
