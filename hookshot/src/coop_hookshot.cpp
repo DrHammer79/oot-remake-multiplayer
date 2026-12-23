@@ -4248,6 +4248,7 @@ void Frame(void* ctx, int site) {
                         UiHeapLog(true);
                         JointLog("at a scene load's start: ");   // (the scene left: its fill at the end)
                         SceneHeapLog("at a scene load's start: ", true);
+                        CoopSceneHeapLog::TheWatch().NewLoad();
                     });
                 } else {
                     static CoopOffFrame::Slot joint_read;
