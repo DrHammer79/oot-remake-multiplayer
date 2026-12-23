@@ -275,7 +275,15 @@ def apply(client, spec, warp_timeout=60, shared=True, log_dir=None, player=None,
             if call[0] == "give":
                 reply = client.give(call[1])
             elif call[0] == "flag":
-                reply = client.flag(call[1], call[2])
+                try:
+                    reply = client.flag(call[1], call[2])
+                except pc.BridgeError:
+                    have = pc.game_of(client.state()).get("max_life") if call[1] == "PlayerStatus.MaxLife" else None
+                    if not isinstance(have, (int, float)) or have < call[2]:
+                        raise
+                    # the hearts of the save, or the other players' (the highest is shared), are more: the game keeps them
+                    reply = {"ok": True, "warning": "MaxLife stays %s (asked %s): the game keeps the higher one"
+                                                    % (have, call[2])}
             elif call[0] == "place":
                 here = pc.game_of(client.state()).get("scene") if scene else None
                 if here and not _same_scene(here, scene):

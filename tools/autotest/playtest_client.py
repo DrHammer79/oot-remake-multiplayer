@@ -185,7 +185,8 @@ class Client:
         return self.request("state")
 
     def step(self, frames=1):
-        return self.request("step", frames=_frames(frames))
+        frames = _frames(frames)   # (3600 frames at 60 fps are longer than the plain 30 s)
+        return self.request("step", reply_timeout=self.timeout + frames / 20.0, frames=frames)
 
     def input(self, stick=None, buttons=(), frames=1, rstick=None):
         """Holds the pad for `frames` frames, then the game is held again. A stick is [angle, strength]: degrees

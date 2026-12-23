@@ -1400,6 +1400,14 @@ DOWNED_NOTE = ("life is still 1: this Link is downed, and co-op holds a downed p
 NO_FRAME_TOOLS = frozenset(("get_state", "look", "get_world", "get_actor", "get_text", "checkpoint", "desync_check",
                             "pause", "resume", "log", "check_logs", "session_status"))
 
+ARGUMENT_HINTS = {   # wrong arguments seen most in the lane's call logs -> the right form
+    ("get_actor", "name"): 'get_actor takes the `id` from look or get_world: {"id": 123}',
+    ("get_actor", "actor"): 'get_actor takes the `id` from look or get_world: {"id": 123}',
+    ("press", "button"): 'write {"buttons": ["A"], "frames": 4}',
+    ("fight", "budget_s"): "fight is limited by `max_frames` (1200 at most), not by seconds",
+}
+
+
 def _refuse_unknown_args(name, args, tools=None):
     """An argument the tool's schema does not list is an error, never ignored: `button` for `buttons` pressed nothing
     and said ok. `player` (a pair's) and `_shared` (the pair's own) are not the tester's."""
@@ -1408,8 +1416,9 @@ def _refuse_unknown_args(name, args, tools=None):
             known = set((t.get("inputSchema") or {}).get("properties") or {}) | {"player", "_shared"}
             bad = sorted(k for k in args if k not in known)
             if bad:
-                raise ValueError("no argument %s for %s (it takes: %s)" % (", ".join(bad), name,
-                                                                          ", ".join(sorted(known - {"player", "_shared"})) or "none"))
+                raise ValueError("no argument %s for %s (it takes: %s)%s" % (
+                    ", ".join(bad), name, ", ".join(sorted(known - {"player", "_shared"})) or "none",
+                    "".join("; " + ARGUMENT_HINTS[(name, k)] for k in bad if (name, k) in ARGUMENT_HINTS)))
             return
 
 
@@ -1493,7 +1502,8 @@ class Pair:
                 return {"games": out}
             return {"games": {p: g.call(name, dict(rest)) for p, g in self.games.items()}}
         if player not in self.games:
-            raise ValueError("player is one of %s" % ", ".join(self.games))
+            raise ValueError("player is one of %s: %s is for one game at a time: ask p1 or p2, or give "
+                             "\"player\": \"p1\"" % (", ".join(self.games), name))
         game, other = self.games[player], self._other(player)
         if name in NO_FRAME_TOOLS:
             return game.call(name, rest)

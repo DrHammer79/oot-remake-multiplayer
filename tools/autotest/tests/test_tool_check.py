@@ -7,6 +7,7 @@ import unittest
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 sys.path.insert(0, HERE)
+import kit_setup  # noqa: E402
 import mcp_playtest as m  # noqa: E402
 import playtest_client as pc  # noqa: E402
 import tool_check as tc  # noqa: E402
@@ -119,6 +120,28 @@ class ToolCheck(unittest.TestCase):
             path = os.path.join(self.dir, "p.png")
             tc.proof.write_png(path, 64, 64, [colour * 64] * 64)
             self.assertEqual(tc.picture_shows(path) < 0.1, black)
+
+    def test_wrong_arguments_seen_in_runs_are_told_the_right_form(self):
+        for tool, args, says in (("press", {"button": "A"}, '"buttons"'), ("get_actor", {"name": "X"}, "`id`"),
+                                 ("fight", {"name": "X", "budget_s": 5}, "max_frames")):
+            ok, text = self.call("p1", tool, args)
+            self.assertFalse(ok)
+            self.assertIn(says, text)
+
+    def test_a_long_step_waits_longer_and_a_higher_max_life_is_kept(self):
+        c, waits = self.tools["p1"].client, []
+        real = c.request
+        c.request = lambda cmd, **kw: waits.append(kw.get("reply_timeout")) or real(cmd, **kw)
+        c.step(3000)
+        self.assertGreaterEqual(waits[0], 150)
+
+        def refuse(name, value=1):
+            raise pc.BridgeError({"error": "did_not_stick", "message": "the game put it back"})
+        c.flag = refuse
+        done = kit_setup.apply(c, {"max_hearts": 3})          # (the fake game's Link has 12)
+        self.assertIn("MaxLife stays 12", done[0]["reply"]["warning"])
+        with self.assertRaises(RuntimeError):
+            kit_setup.apply(c, {"max_hearts": 5})
 
 
 if __name__ == "__main__":
