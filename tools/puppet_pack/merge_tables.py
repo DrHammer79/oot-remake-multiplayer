@@ -68,9 +68,9 @@ import time
 
 if __package__ in (None, ""):
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-    from puppet_pack import autogen_flags, byml, charsel_names, msbt, nup, party_hud, pause_menu, rstb, sarc, size_guard, snail_layout, tag_table, title_menu, tunic, tunic_extra, ui_pack, zs  # noqa: E402
+    from puppet_pack import ainb, autogen_flags, byml, charsel_names, msbt, nup, party_hud, pause_menu, rstb, sarc, size_guard, snail_layout, tag_table, title_menu, tunic, tunic_extra, ui_pack, zs  # noqa: E402
 else:
-    from . import autogen_flags, byml, charsel_names, msbt, nup, party_hud, pause_menu, rstb, sarc, size_guard, snail_layout, tag_table, title_menu, tunic, tunic_extra, ui_pack, zs
+    from . import ainb, autogen_flags, byml, charsel_names, msbt, nup, party_hud, pause_menu, rstb, sarc, size_guard, snail_layout, tag_table, title_menu, tunic, tunic_extra, ui_pack, zs
 
 LIST_FILE = "coop-mods.list"
 KEEP_DIR = "_coop-size-table"
@@ -115,7 +115,9 @@ MEMBERS_KEEP = "_coop-archives"   # a mod's own copies of archives the pack's me
 # (own_layouts): a kit merged before served it as it was, so it re-merges once from its kept copies)
 # (8: fix-ootrr-menu-0152, a mod that asks to load last wins (loads_last), a layout held several times is combined copy
 # by copy, and the stamp says whether co-op's tabs are in the strip (STAMP_TABS): a kit merged before re-merges once)
-MEMBERS_HEAD = "coop-members 8"
+# (9: fix-ootrr-menu-3, the menus' sequence files (SEQUENCE_DIR) are merged: a kit merged before served the seed's alone,
+# without the way to the Characters page, so it merges once more)
+MEMBERS_HEAD = "coop-members 9"
 # Row 356: the game's layout category table (which archive holds each layout). The pack adds co-op's chat window
 # (coop_talk.py: CoopTalk_00 under Common); the Character Select mod ships his own copy (his four layouts under
 # Common) and wins it, so the game never loaded CoopTalk_00 and chat stayed on the banner. merge_members merges it like
@@ -130,6 +132,9 @@ CATEGORY_FILE = "UI/LayoutArchiveCategory.Product.100.byml.zs"   # (coop_menu.CA
 # goes into the winner's copy (the pack's lists win: they are the mod's remade from the player's own game, whose own
 # voice archives the kit deleted), every list another mod under the winner added where the winner has the game's.
 BARSLIST_DIR = "Sound/ResourceListPack"
+# fix-ootrr-menu-3: the menus' sequence files, one AI file each (ainb.py merge_sequence): MinusMenu.module.ainb says which
+# page the - menu opens from which. A seed's and Character Select's each change it.
+SEQUENCE_DIR, SEQUENCE_TAIL = "Sequence", ".module.ainb"
 BARSLIST_RE = re.compile(r"^Sound/ResourceListPack/BarslistPack\.Product\.[0-9]+\.byml\.zs$")
 
 
@@ -1335,6 +1340,17 @@ def barslist_files(mod_path):
     return [f"{BARSLIST_DIR}/{n}" for n in files_in(d) if is_barslist(f"{BARSLIST_DIR}/{n}")]
 
 
+def is_sequence(rel):
+    """A menu's sequence file (SEQUENCE_DIR)."""
+    return rel.startswith(SEQUENCE_DIR + "/") and rel.count("/") == 1 and rel.endswith(SEQUENCE_TAIL)
+
+
+def sequence_files(mod_path):
+    """The menus' sequence files a mod ships (romfs paths with '/'), [] when none."""
+    d = os.path.join(mod_path, "romfs", SEQUENCE_DIR)
+    return [f"{SEQUENCE_DIR}/{n}" for n in files_in(d) if n.endswith(SEQUENCE_TAIL)]
+
+
 def files_in(d):
     """The names of the files in folder `d` (sorted; [] when it cannot be listed): one listing, where os.listdir and an
     os.path.isfile for each name asked Windows once more for every file (speed-game-boot-0144)."""
@@ -1487,9 +1503,9 @@ def menus_first(files):
     Characters): the game's start merge (coop_start_merge_module.cpp) is cut at its time limit, and the layout archives
     and the layout category table came after all seventeen Mals archives, so a cut start left the pack's MenuOverlay_00
     (no Character Select header: the strip's slot 3, the Map, hidden) and no Common stamp (the Characters page held).
-    The UI files go first, in their own order; then the sound list table (fix-puppet-voices-0144: one small table, the
+    The UI files (and the menus' small sequence files) go first, in their own order; then the sound list table (fix-puppet-voices-0144: one small table, the
     other players' voices); the rest keep theirs."""
-    return sorted(files, key=lambda rel: 0 if rel.startswith("UI/") else 1 if is_barslist(rel) else 2)
+    return sorted(files, key=lambda rel: 0 if rel.startswith("UI/") or is_sequence(rel) else 1 if is_barslist(rel) else 2)
 
 
 def merge_members(root, romfs, say=print):
@@ -1505,7 +1521,7 @@ def _merge_members(root, romfs, say=print):
     changed from the game's own archive (romfs) where the winner left that member as the game has it; a member both
     changed gets the pack's edit made on the mod's copy (pack_edit), whichever of the two wins (fix-map-tab-missing-0142:
     the pack winning too), else stays the winner's and is named. Its own copy is kept in
-    `<mod>/_coop-archives/<path>` with `<path>.txt` (`coop-members 8` / `out <the file written>` / `in <the pack's
+    `<mod>/_coop-archives/<path>` with `<path>.txt` (`coop-members 9` / `out <the file written>` / `in <the pack's
     copy>` / `fit <size path> <size>` / STAMP_TABS), so the next start merges again only when one of them changed, from the kept
     copy; --undo puts it back. Needs the game's romfs (to tell which member changed); without it nothing is merged.
     Texture archives two mods ship go to merge_textures_one (TEXTURES_NOTE), kept and stamped in the same place.
@@ -1527,6 +1543,8 @@ def _merge_members(root, romfs, say=print):
         files.append(CATEGORY_FILE)
     # fix-puppet-voices-0144: the pack's sound list table (each puppet's own voice list), where another mod wins it.
     files += [rel for rel in (barslist_files(pack_path) if pack_path else []) if rel not in files]
+    # fix-ootrr-menu-3: the menus' sequence files, the pack's (co-op's own Characters tab) and every mod's.
+    files += sorted({rel for _, p in order for rel in sequence_files(p)} - set(files))
     files = menus_first(files)
     codec = Codec(romfs)
     failed, fit = 0, {}
@@ -1910,6 +1928,8 @@ def lost_with(rel):
     """What is missing when the pack's copy of `rel` is not merged into the winner's (the end of the line said)."""
     if is_barslist(rel):
         return "the other players' characters speak with Link's voice (or the viewer's pick) with it on."
+    if is_sequence(rel):
+        return "a menu page the pack adds cannot be opened with it on."
     if rel in MODEL_ARCHIVES:
         return "the pause menu shows Link, not the model you wear, with it on."
     return "the co-op menus' text and panes are missing with it on."
@@ -2699,6 +2719,25 @@ def merge_members_one(root, codec, rel, win_name, win_path, pack_path, game, say
         say(f"Voices: the game reads {win_name}'s {rel}; merged in {whose} sound lists ({len(put)}"
             + (f": {shown}" if shown else "") + f"), so each player's character speaks with its own voice. "
             f"Its own copy is kept in {win_name}/{MEMBERS_KEEP}.")
+        return need
+    if is_sequence(rel):   # (fix-ootrr-menu-3: an AI file, stored as it is)
+        datas, lengths = [], []
+        for mod_path, file in list(reversed([(p, t) for (_, p), t in zip(others, more)])) + (
+                [(pack_path, pack_file)] if pack_file else []):
+            d = read_named(codec, file, mod_label(root, file, who.get(mod_path, "a mod's")))
+            datas.append(d)
+            lengths.append((mod_path, len(d)))
+        data, put = ainb.merge_sequence(win_data, game_data, datas)
+        need = size_needed(root, codec, rel, len(data), lengths + [(win_path, len(win_data))])
+        stamp = f"{MEMBERS_HEAD}\nout {os.path.relpath(path, root).replace(os.sep, '/')} {len(data)} {fnv64_bytes(data)}\n{ins}"
+        if need:
+            stamp += f"fit {rel} {need}\n"
+        stamp += prev_line(root, path, ours)
+        write_atomic(stamp_path, stamp.encode("utf-8"))   # (the stamp first, as merge_rows_one)
+        write_atomic(path, data)
+        say(f"Menus: the game reads {win_name}'s {rel}; "
+            + (f"merged in how {whose} menus go from page to page" if put else f"it has all {whose} changes already")
+            + f". Its own copy is kept in {win_name}/{MEMBERS_KEEP}.")
         return need
     games, _ = _members(game_data)
     served = win_data if pack_wins else own_layouts(win_data, games, f"{win_name}'s", rel, say)
@@ -4904,12 +4943,14 @@ def undo(root, say=print):
 GAME_FILES_DIR = "coop-game-files"
 GAME_FILES_STAMP = "coop-game-files.txt"
 GAME_FILES_USER = "coop-game-files.user"   # (+pid, in a <key>.part a start merges from where it is: not moved while it runs)
-GAME_FILES_HEAD = "coop-game-files 2"   # (2: fix-puppet-voices-0144, the sound list table: a copy taken before is taken again)
+GAME_FILES_HEAD = "coop-game-files 3"   # (2: fix-puppet-voices-0144, the sound list table; 3: fix-ootrr-menu-3, the
+                                          # menus' sequence files: a copy taken before is taken again)
 # (what the steps read from the game: dictionaries, RSDB tables, saved values, the size table, the menu archives, the
 # layout category table and the sound list table (merge_members), the actor packs (other_actor_fit); GAME_TREES whole:
 # one_time_keys' scenes)
 GAME_FILES = ("Pack/ZsDic.pack.zs", "RSDB/*", "GameData/*", "System/Resource/*", "Mals/*", "UI/Layout2Archive/*",
-              CATEGORY_FILE, "Pack/Actor/*.pack.zs", BARSLIST_DIR + "/BarslistPack.Product.*.byml.zs")
+              CATEGORY_FILE, "Pack/Actor/*.pack.zs", BARSLIST_DIR + "/BarslistPack.Product.*.byml.zs",
+              SEQUENCE_DIR + "/*" + SEQUENCE_TAIL)
 GAME_TREES = ("Banc",)
 
 

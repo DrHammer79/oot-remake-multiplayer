@@ -3498,6 +3498,38 @@ TEST_CASE("rando: a - menu without co-op's tabs where they should be holds the C
     run(true);
 }
 
+TEST_CASE("rando (fix-ootrr-menu-3): a - menu without the way to the Characters page holds the page and says so") {
+    World w;
+    const fs::path menu = fs::path("Sequence") / "MinusMenu.module.ainb";
+    using Code = CharactersCode;
+    PlaysSeed(w, "randomizer-S1", 7);
+    const auto held = [&](Code code, std::vector<std::string>& said) {
+        CoopMods::Loader loader(w.mods, {nullptr, 7, nullptr, nullptr});
+        loader.Start();
+        Rando::Hooks h = w.Hooks();
+        h.characters_code = [code] { return code; };
+        Rando rando(loader, h);
+        rando.Start();
+        rando.Wait();
+        rando.TakeLines();
+        rando.SayLayouts();   // (the page asked for)
+        said = rando.TakeLines();
+        return rando.LayoutsMissing();
+    };
+    std::vector<std::string> said;
+    const std::string line = ChatSafe(MenuWithoutPageLine("randomizer-S1"), 300);
+    CHECK(line.find("Start Squadala") != std::string::npos);   // (not cut off)
+    Put(w.mods / kPackFolder / "romfs" / menu, "nodes, CharacterMenu.module, nodes");
+    CHECK_FALSE(held(Code::pack, said));                       // only the pack's own: the way is there
+    Put(w.mods / "randomizer-S1" / "romfs" / menu, "the seed's nodes");
+    CHECK(held(Code::pack, said));
+    CHECK(Count(said, line) == 1);
+    CHECK_FALSE(held(Code::none, said));                       // (no Characters code in the game: no page)
+    Put(w.mods / "randomizer-S1" / "romfs" / menu, "the seed's nodes, CharacterMenu.module");   // merged by the kit
+    CHECK_FALSE(held(Code::pack, said));
+    CHECK(Count(said, line) == 0);
+}
+
 TEST_CASE("rando (row 288): a run without the Characters page's layouts says so and holds the page") {
     World w;
     Put(w.mods / kPackFolder / "romfs" / kLayouts, "game layouts + co-op's");

@@ -767,6 +767,11 @@ bool CharselCodeBuiltIn(std::string_view list) {
     });
 }
 
+bool NameStuck(int strip_state, std::uint64_t open_ms, float own, float text) {
+    const auto real = [](float a) { return std::isfinite(a) && a >= 0.0f && a <= 1.0f; };
+    return strip_state == 2 && open_ms > kNameFadeMs && real(own) && real(text) && (own < 1.0f || text < 1.0f);
+}
+
 std::vector<float> TabRowX(float first, float step, int game, const std::vector<float>& widths) {
     const int n = static_cast<int>(widths.size());
     std::vector<float> x(static_cast<std::size_t>(n), first);

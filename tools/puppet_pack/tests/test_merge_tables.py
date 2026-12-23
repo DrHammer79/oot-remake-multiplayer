@@ -2452,6 +2452,30 @@ class OneTimeKeysTest(unittest.TestCase):
         self.assertFalse(os.path.exists(os.path.join(self.mods, mt.ONE_TIME_FILE)))
 
 
+def menu_sequence(root="old", more=(), links=(), modules=()):
+    """A small menu sequence file of our own: the nodes "old" and "items" (a page), `more` new ones, `links` [(from, to)]
+    by a "Prev" transition, `modules` more modules used; the menu starts at `root`."""
+    from puppet_pack import ainb
+    s = ainb.Sequence()
+    s.version, s.pool, s.name = 0x408, b"\0", "TestMenu"
+    s.header = {a: 0 for a in (0x14, 0x18, 0x1C, 0x44, 0x54, 0x58, 0x60, 0x64)}
+    s.fixed = {h: bytes(4) for h in ainb._FIXED}
+
+    def guid(name):
+        return name.encode()[:16].ljust(16, b"_")
+    s.nodes = {}
+    for name in ("old", "items", *more):
+        s.nodes[guid(name)] = {
+            "kind": 1, "more": 0, "flags": 0, "name": name, "hash": 0, "zero": 0, "extra": (0,) * 5,
+            "immediates": [[] for _ in range(6)], "inputs": [[] for _ in range(6)],
+            "outputs": [[] for _ in range(6)], "links": [[] for _ in range(ainb.PLUGS)]}
+    for a, b in links:
+        s.nodes[guid(a)]["links"][ainb.TRANSITION].append((guid(b), (0x80000000, "Prev"), ()))
+    s.commands = [("Root", guid("cmd"), guid(root), -1)]
+    s.modules = [(m, "Sequence", 1) for m in ("Items.module.ainb", *modules)]
+    return ainb.write_sequence(s)
+
+
 class MergeMembersTest(unittest.TestCase):
     """merge_members: the pack's menu archives into another mod's copy that wins them (the Character Select mod ships
     Mals/USen and the Common layout archive too; the game read the mod's whole file and the co-op menus lost theirs)."""
@@ -3701,6 +3725,48 @@ class MergeMembersTest(unittest.TestCase):
         self.assertIn("already", next(l for l in self.lines if cat in l))
         mt.undo(self.mods, say=self.lines.append)            # --undo: his own table back
         self.assertEqual(read(os.path.join(self.mod, "romfs", *cat.split("/"))), his_raw)
+
+    def test_a_seeds_menu_sequence_keeps_the_way_to_the_characters_page(self):
+        # fix-ootrr-menu-3: an OOTRR seed that says order = "last" and Character Select each ship the - menu's sequence.
+        # The seed's was served whole: L onto Characters went to a page nothing opens, and the menu took no button.
+        from puppet_pack import ainb
+        rel, page = "Sequence/MinusMenu.module.ainb", "CharacterMenu.module"
+        his = menu_sequence(more=[page], links=[("items", page)], modules=[page + ".ainb"])
+        seed_raw = menu_sequence(root="reload", more=["reload"], links=[("reload", "old")])
+        seed = os.path.join(self.mods, "randomizer-S1")       # (by name after Character Select: its files win)
+        path = os.path.join(seed, "romfs", *rel.split("/"))
+        self.put(os.path.join(self.romfs, *rel.split("/")), menu_sequence())
+        self.put(os.path.join(self.mod, "romfs", *rel.split("/")), his)
+        self.put(path, seed_raw)
+        failed, _ = self.merge()
+        self.assertEqual(failed, 0, self.lines)
+        got = ainb.read_sequence(read(path))
+        by_name = {n["name"]: (g, n) for g, n in got.nodes.items()}
+        self.assertEqual(sorted(by_name), sorted(["old", "items", "reload", page]))
+        self.assertEqual(got.commands[0][2], by_name["reload"][0])                     # the seed's start
+        self.assertEqual([x[0] for x in by_name["items"][1]["links"][ainb.TRANSITION]], [by_name[page][0]])
+        self.assertIn(page + ".ainb", [m[0] for m in got.modules])
+        self.assertTrue(any(line.startswith("Menus: the game reads ") and rel in line for line in self.lines), self.lines)
+        self.assertEqual(read(mt.mod_original(seed, rel)), seed_raw)
+        merged = read(path)
+        self.merge()                                          # the next start: nothing new
+        self.assertEqual(read(path), merged)
+        mt.undo(self.mods, say=self.lines.append)             # --undo: its own file back
+        self.assertEqual(read(path), seed_raw)
+
+    def test_merge_sequence_rules(self):
+        from puppet_pack import ainb
+        game = menu_sequence()
+        page = menu_sequence(more=["page"], links=[("items", "page")])
+        self.assertEqual(ainb.merge_sequence(page, game, [game, page]), (page, 0))   # nothing new: as it was
+        two, put = ainb.merge_sequence(page, game, [menu_sequence(more=["shop"], links=[("items", "shop")])])
+        self.assertEqual(put, 1)                                                      # both add a way: both stay
+        self.assertEqual([len(n["links"][ainb.TRANSITION]) for n in ainb.read_sequence(two).nodes.values()
+                          if n["name"] == "items"], [2])
+        with self.assertRaises(ainb.AinbError):                                       # two starts: neither is guessed
+            ainb.merge_sequence(menu_sequence(root="a", more=["a"]), game, [menu_sequence(root="b", more=["b"])])
+        with self.assertRaises(ainb.AinbError):
+            ainb.read_sequence(game + b"more")
 
     def test_the_sound_lists_the_mod_wins_get_each_puppets_voice_list(self):
         # fix-puppet-voices-0144 (owner, 0.14.3: every other player spoke with Link's voice): Character Select ships

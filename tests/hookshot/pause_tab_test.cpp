@@ -1174,6 +1174,16 @@ TEST_CASE("exefs_patches.txt: a code patch the game was built with") {
   CHECK(GameTabsShown(true, CharselCodeBuiltIn(ours)) == 4);
 }
 
+TEST_CASE("the - strip: a name of the game's its fade never showed is shown, once the fade is over (fix-ootrr-menu-3)") {
+  CHECK(NameStuck(2, kNameFadeMs + 1, 1.0f, 0.0f));        // (an OOTRR seed's strip: the fade never ran)
+  CHECK(NameStuck(2, kNameFadeMs + 1, 0.0f, 1.0f));
+  CHECK_FALSE(NameStuck(2, kNameFadeMs, 1.0f, 0.4f));      // still fading in
+  CHECK_FALSE(NameStuck(2, 5000, 1.0f, 1.0f));             // shown by the game
+  CHECK_FALSE(NameStuck(3, 5000, 1.0f, 0.5f));             // closing: the game fades it out
+  CHECK_FALSE(NameStuck(2, 5000, 1.0f, std::nanf("")));    // not an alpha: left alone
+  CHECK_FALSE(NameStuck(2, 5000, 7.0f, 0.0f));
+}
+
 TEST_CASE("the - strip's tabs: one compact row by their words, centred where the game's were") {
   // (four game tabs 400 apart from x -600: Characters, Key Items, Threads of Time, Map; then Multiplayer, Lobby, Mods)
   const std::vector<float> w = {280.0f, 250.0f, 313.0f, 159.0f, 325.0f, 201.0f, 180.0f};

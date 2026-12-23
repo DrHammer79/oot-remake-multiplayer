@@ -408,6 +408,14 @@ std::optional<std::string> OutsideLayouts(const std::filesystem::path& mods_root
 std::optional<std::string> LayoutsWithOurs(const std::filesystem::path& mods_root,
                                            const std::vector<CoopMods::Row>& rows,
                                            const std::vector<std::string>* indexed, CharactersCode code);
+// fix-ootrr-menu-3: the mod whose Sequence/MinusMenu.module.ainb (which page the - menu opens from which) the game reads
+// without a way to the Characters page (CharacterMenu.module): an OOTRR seed's own, not merged by the kit. L onto the
+// page then goes to a page nothing opens and the menu takes no button any more, so the page is held. None when the way
+// is in it, no mod ships the file, or no Characters code is in the game. Read from the file, not from a stamp.
+std::optional<std::string> MenuWithoutPage(const std::filesystem::path& mods_root,
+                                           const std::vector<CoopMods::Row>& rows,
+                                           const std::vector<std::string>* indexed, CharactersCode code);
+std::string MenuWithoutPageLine(std::string_view mod);
 // Its chat line (at the start, and again when the page is asked for).
 std::string LayoutsLine(std::string_view mod);
 // This game's chat line for it (it repeats when joining), and the line the other players get (at most kTellChars).
@@ -702,6 +710,7 @@ private:
     std::string rows_mod_, rows_table_;  // that mod and table (mutex_): empty when none
     std::atomic<bool> layouts_out_{false};  // a layout archive wins without the Characters page's (LayoutsMissing)
     std::string layouts_mod_;         // that mod (mutex_): empty when none
+    std::string sequence_mod_;        // MenuWithoutPage at Start (mutex_): empty when none
     std::string layouts_ours_;        // LayoutsWithOurs at Start (mutex_): empty when none
     bool outside_tell_ = false;       // OutsideTellLine not sent yet (mutex_)
     std::string bad_settings_;        // the "settings" value said to be no settings string (mutex_)
