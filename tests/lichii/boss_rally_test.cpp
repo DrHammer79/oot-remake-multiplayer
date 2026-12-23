@@ -318,3 +318,45 @@ TEST_CASE("boss rally: the final volley does not wait forever for a player who i
     next.Handed(kBoss, 0b011, 1, over);
     CHECK(next.Hold(kBoss, 2, over));
 }
+
+// fix-phantom-ganon-rally-0152: a ball sent back by a player who does not own him puts him down.
+TEST_CASE("boss rally: the ball our Link sent back is our hit on him, another player's is not") {
+    constexpr std::uint64_t kHim = 0x1000, kBall = 0x2000, kArrow = 0x3000;
+    CoopBossRally::OurReturns ours;
+    CHECK_FALSE(ours.Hit(kHim, kBall, 100));  // no ball
+    ours.Note(kBall, false, 1000);
+    ours.Note(kBall, false, 3500);  // it flies for seconds, seen each walk
+    for (const std::uint64_t attacker : {std::uint64_t{0}, kHim, kBall}) {
+        CHECK(ours.Hit(kHim, attacker, 3600));
+    }
+    CHECK_FALSE(ours.Hit(kHim, kArrow, 3600));
+    CHECK_FALSE(ours.Hit(kHim, kBall, 3500 + CoopBossRally::OurReturns::kKeepMs + 1));
+    // The owner's reflect made here: not ours; but after our own return it stays ours.
+    CoopBossRally::OurReturns theirs;
+    theirs.Note(kBall, true, 1000);
+    CHECK_FALSE(theirs.Hit(kHim, kBall, 1000));
+    theirs.Note(kBall, false, 1100);
+    theirs.Note(kBall, true, 1200);
+    CHECK(theirs.Hit(kHim, kBall, 2150));
+}
+
+TEST_CASE("boss rally: a far hit while his ball flies is the ball's, a near one or a later one his own") {
+    Rally r;
+    CHECK_FALSE(r.BallHit(kBoss, 20.0f, 1000));
+    r.See(kBoss, 1000);
+    CHECK_FALSE(r.BallHit(kBoss, 20.0f, 1000));  // no ball yet
+    const std::vector<std::string_view> makers{"Enemy_DungeonBoss_Ganondorf"};
+    r.Balls(makers, 1000);
+    CHECK(r.BallHit(kBoss, 20.0f, 1000 + CoopBossRally::kBallHitMs));
+    CHECK_FALSE(r.BallHit(kBoss, 3.0f, 1100));
+    CHECK_FALSE(r.BallHit(kBoss, 20.0f, 1001 + CoopBossRally::kBallHitMs));
+}
+
+TEST_CASE("boss rally: the final volley is off, so no ball is held") {
+    CHECK_FALSE(CoopBossRally::FinalVolleyOn());
+    Rally r;  // (the glue says no life then)
+    r.See(kBoss, 1000);
+    r.Fit(kBoss, {0, 1});
+    r.Returned(kBoss, 1, 1000);
+    CHECK_FALSE(r.Hold(kBoss, 1, 1000));
+}

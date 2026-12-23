@@ -1308,6 +1308,12 @@ public:
     // fix-boss-stun-0152: how long a stun replayed on our boss is watched for its own stun animation, how long a boss
     // copy is off its owner's place (kOffPlaceM) or animation before it is said, and how often each is said.
     static constexpr std::uint64_t kStunWatchUs = 1'500'000;
+    // fix-phantom-ganon-rally-0152: the same for a boss with a ball rally; then his own knock-down is asked.
+    // Only for the hit of a ball that player sent back: its return (DAMAGE rally_return, said at the swing) came at most
+    // kBallFlightUs before the hit. Any other hit that takes no life (an arrow, a bomb, the sword) puts him down only if
+    // his own game does so.
+    static constexpr std::uint64_t kRallyStunWatchUs = 600'000;
+    static constexpr std::uint64_t kBallFlightUs = 6'000'000;
     static constexpr std::uint64_t kOffSayAfterUs = 1'000'000;
     static constexpr std::uint64_t kOffSayEveryUs = 10'000'000;
     static constexpr float kOffPlaceM = 2.0f;
@@ -2082,6 +2088,8 @@ public:
         std::uint8_t from = 0;
     };
     std::vector<RallyIn> TakeRallyIn() { return std::exchange(rally_in_, {}); }
+    // fix-phantom-ganon-rally-0152: our bosses (addresses) a player's returned ball hit but did not put down.
+    std::vector<std::uint64_t> TakeKnockDowns() { return std::exchange(knock_downs_, {}); }
     // Row 63 (Gold Skulltulas Shared): placed Gold Skulltulas whose owner said they died, since the last
     // call, with where our copy was: the world sync owes this game their tokens (WorldSync::OweToken).
     struct GoldDeath {
@@ -2547,6 +2555,11 @@ private:
         // animation (off_since; off_said_at: the last such line).
         std::uint64_t stun_watch_until = 0;
         std::uint8_t stun_watch_from = 0;
+        // fix-phantom-ganon-rally-0152: when each other player last sent a rally ball of our boss back, and whether the
+        // stun that came (stun_in_*) and the one being watched are such a ball's.
+        std::map<std::uint8_t, std::uint64_t> ball_back_at{};
+        bool stun_in_ball = false;
+        bool stun_watch_ball = false;
         std::uint64_t not_ours_said_at = 0;
         std::uint64_t off_since = 0;
         std::uint64_t off_said_at = 0;
@@ -3211,6 +3224,7 @@ private:
     };
     std::vector<LateDamage> late_damage_;  // kLateDamageKeepUs
     std::vector<RallyIn> rally_in_;  // P-A (TakeRallyIn)
+    std::vector<std::uint64_t> knock_downs_;  // TakeKnockDowns
     // design-copy-most-life-0142 P0: the count (totals, and the window the 30 s count line said last).
     static constexpr std::uint64_t kMostHoldUs = 2'000'000;
     static constexpr std::uint64_t kMostCountUs = 30'000'000;

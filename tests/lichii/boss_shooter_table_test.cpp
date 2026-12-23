@@ -1591,6 +1591,7 @@ TEST_CASE("boss rally P-A: a copy says its Link's return with the owner's record
     FakeGuest g;
     CopyShot(t, g);  // the owner's record 2 is our 7
     MapRecord(g, kLightBall, 7, kBall);
+    CHECK_FALSE(t.SentBackByOwner(g, kBall));
     CHECK(t.OurReturn(g, kBall, 3.0f, 1200));
     CHECK_FALSE(t.OurReturn(g, kBall, 3.0f, 1210));  // said already
     const auto out = t.TakeReturns();
@@ -1624,6 +1625,7 @@ TEST_CASE("boss rally P-A: a copy makes the owner's reflect, ends it at its boss
     // Our walk's return of the owner's ball is not said back to it.
     MapRecord(g, kLightBall, 7, kBall);
     CHECK_FALSE(t.OurReturn(g, kBall, 0.0f, 1150));
+    CHECK(t.SentBackByOwner(g, kBall));  // fix-phantom-ganon-rally-0152: its hit is not ours
     // Still 4 m out: flies on. At 1 m from the boss: ended here with its sleep.
     At(g, kBoss, 0.0f);
     At(g, kBall, 4.0f);
