@@ -10,12 +10,15 @@
 #include <string_view>
 #include <vector>
 
+#include "coop_enemy_base.h"
+
 namespace CoopBossMirror {
 
 inline constexpr std::string_view kBoss = "Enemy_MiddleBoss_DarkLink";
 
 // The mirror boss's body or one of its parts (Enemy_MiddleBoss_DarkLink_EffectLocater).
-constexpr bool MirrorsOwnLink(std::string_view name) {
+inline bool MirrorsOwnLink(std::string_view name) {
+    name = CoopEnemyBase::Of(name);
     return name == kBoss || (name.size() > kBoss.size() && name.substr(0, kBoss.size()) == kBoss &&
                              name[kBoss.size()] == '_');
 }

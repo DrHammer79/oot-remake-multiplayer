@@ -186,6 +186,8 @@ std::uint64_t g_room_fallback_ms = 0;
 constexpr std::uint64_t kPcTryMs = 6000;
 std::string g_join_text;     // the code (or address) this join used: remembered once connected
 bool g_join_saved = false;
+CoopAutoRejoin::JoinDecision g_after_join;   // (what the join does once in, when the race mode is told)
+std::uint32_t g_join_epoch = 0;              // (CoopRaceMode::Epoch at the Join)
 std::vector<std::string> g_lan_lines;   // "Same network"'s or "VPN"'s lines while they are shown
 std::string g_lan_password;             // the join password those lines hold (a new one: they are old)
 std::uint64_t g_next_session_ms = 0;
@@ -398,11 +400,19 @@ void Joined() {
     coop = CoopTitleMenu::IniSet(coop, "last_invite", g_join_text, true);
     coop = CoopTitleMenu::IniSet(coop, "last_host", host, true);
     WriteText(CoopIni(), coop);
-    // Row 378b: race mode (this session's setting, told with the welcome: what the folder choice reads): its own save,
-    // so no save to load at the title, and no way back to the title for one. The title says it (SaveWait's own saves).
     const bool title = CoopTitle::StartSaveWait(host);
     if (title) g_wanted = HOS_COOP_MENU_WANT_CLOSE;
-    switch (CoopAutoRejoin::AfterJoined(CoopRaceMode::InForce(), title, g_join_keeps)) {
+    // The rest waits for the session's race mode (Tick, StepAfterJoin): the host's MOD_SETTINGS tell it, after the welcome.
+    g_after_join.Start(NowMs(), title, g_join_keeps);
+    if (!CoopAutoRejoin::ToldForJoin(g_join_epoch, CoopRaceMode::Epoch(), CoopRaceMode::Told())) {
+        LOG_INFO(Core, "coop: multiplayer tab: joined: the race mode is not told yet");
+    }
+}
+
+// Row 378b: in race mode this game plays its own save, so no save to load at the title, and no way back to the title
+// for one. The title says it (SaveWait's own saves).
+void AfterJoin(CoopAutoRejoin::AfterJoin what) {
+    switch (what) {
     case CoopAutoRejoin::AfterJoin::own_save:
         LOG_INFO(Core, "coop: multiplayer tab: joined in race mode: this game plays its own save");
         break;
@@ -421,6 +431,30 @@ void Joined() {
         LOG_INFO(Core, "coop: multiplayer tab: joined in the game: the host's save is used from the title on");
         break;
     }
+}
+
+// A join that is in and has not done its AfterJoin yet: asked every update, answered once.
+void StepAfterJoin(bool connected) {
+    if (!g_after_join.Waiting()) return;
+    if (g_doing != "joined") {
+        g_after_join.Cancel();
+        return;
+    }
+    if (!connected) {
+        g_after_join.Hold(NowMs());
+        return;
+    }
+    // (the epoch first, then told, then the mode, each its own statement: the network thread sets them the other way
+    // round, so a welcome between two reads never passes the last session's "told" off as this one's)
+    const std::uint32_t epoch = CoopRaceMode::Epoch();
+    const bool told = CoopAutoRejoin::ToldForJoin(g_join_epoch, epoch, CoopRaceMode::Told());
+    const auto what = g_after_join.Tick(NowMs(), told, CoopRaceMode::InForce(), CoopSave::TitleUp());
+    if (!what) return;
+    if (g_after_join.TimedOut()) {
+        LOG_INFO(Core, "coop: multiplayer tab: joined: the host's settings did not come in {} ms: taken as no race",
+                 CoopAutoRejoin::kRaceToldWaitMs);
+    }
+    AfterJoin(*what);
 }
 
 // What co-op is doing, for the tab.
@@ -805,6 +839,7 @@ void Follow(const HosCoopStatus& st) {
         Lobby().connected) {
         Joined();
     }
+    StepAfterJoin(st.state == HOS_COOP_CONNECTED && Lobby().connected);
     const std::uint64_t now = NowMs();
     // Games on this network (coop_lan.h): a hosting game says it is there (its name, port, players, room; never the
     // join password), every CoopLan::kEveryMs.
@@ -1318,6 +1353,8 @@ bool Join(const std::string& text_in, bool keeps_game, const std::string& asker)
     g_room_fallback = fallback;
     g_room_fallback_ms = NowMs();
     g_join_saved = false;
+    g_after_join.Cancel();
+    g_join_epoch = CoopRaceMode::Epoch();
     ++g_session;
     g_answer_copied = false;
     g_answer_copy_tried = false;
@@ -2062,7 +2099,9 @@ void Act(const Request& r) {
     case Request::Kind::kNgPlus: {   // (Navi) New Game+ (coop_ngplus.h)
         CoopNgPlus::SetLevel(std::atoi(r.text.c_str()));
         g_menu.SetNgPlus(CoopNgPlus::Level(), CoopNgPlus::Unlocked(), CoopNgPlus::Hearts());
+        const std::string where = CoopNgPlus::WhereLine(CoopNgPlus::Here(), CoopNgPlus::Level());
         g_menu.SetNote({CoopNgPlus::Level() == 0 ? std::string("New Game+ off.")
+                        : !where.empty()         ? where   // (our level does not count in this session)
                                                  : "New Game+ " + std::to_string(CoopNgPlus::Level()) +
                                                        ": start a new file to play it (your hearts carry over)."});
         break;

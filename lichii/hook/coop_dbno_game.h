@@ -106,6 +106,9 @@ State StateOfPlayer(std::uint8_t number);
 // Any thread: our own DBNO state from the last frame (StateOfPlayer of our number); up with no session (solo), before
 // the first frame, or with DBNO off. design-fix-496 F1 (row 497): the forms read "downed" here (no session there).
 State OurState();
+// Any thread: the same with no session too: our Link's own state in a run solo or with split-screen seats (no player
+// number there, so OurState says up).
+State OurLinkState();
 
 // --- Spectating ---
 
@@ -149,6 +152,7 @@ struct SeatsFrameIn {
     std::optional<std::int32_t> max_life;
     std::span<const Teammate> remotes;   // the session's players
     Input::Run run_now;                  // the frame's one wave start / revive-all
+    bool world_held = false;             // Input::world_held
     bool adult = false;                  // player 1's Link is Player_Adult (the seats are made at its age)
     std::span<const Fallen> remote_fallen;   // design S3 (3): the session's downed players a seat may revive
     bool tell_again = false;             // design S3: a newcomer: each Seat tells its state again

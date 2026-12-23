@@ -5055,6 +5055,41 @@ Error decode_body(Reader& r, KillCredit& m) {
   return check_kill_credit(m);
 }
 
+// KILL_OWED: u8 player, u8 to (1 to kMaxPlayers, not the player when both are known), u64 stream (not 0), u32 seq (not
+// 0), u8 settled (0 or 1), enemy (string 1 to 64).
+Error check_kill_owed(const KillOwed& m) {
+  if (!valid_player_or_self(m.player_number) || !valid_player(m.to) || m.to == m.player_number || m.stream == 0 ||
+      m.seq == 0 || m.enemy.empty()) {
+    return Error::bad_value;
+  }
+  return check_string(m.enemy, kMaxActorNameChars);
+}
+
+Error encode_body(const KillOwed& m, Writer& w) {
+  COOP_TRY(check_kill_owed(m));
+  w.u8(m.player_number);
+  w.u8(m.to);
+  w.u64(m.stream);
+  w.u32(m.seq);
+  w.u8(m.settled ? 1 : 0);
+  w.str(m.enemy);
+  return Error::none;
+}
+
+Error decode_body(Reader& r, KillOwed& m) {
+  m = KillOwed{};
+  std::uint8_t settled = 0;
+  COOP_READ(r.u8(m.player_number));
+  COOP_READ(r.u8(m.to));
+  COOP_READ(r.u64(m.stream));
+  COOP_READ(r.u32(m.seq));
+  COOP_READ(r.u8(settled));
+  if (settled > 1) return Error::bad_value;
+  m.settled = settled == 1;
+  COOP_TRY(r.str(m.enemy, kMaxActorNameChars));
+  return check_kill_owed(m);
+}
+
 // GRAB_STATE: u8 player, u8 holder (1 to kMaxPlayers, not the player when both are known), u32 epoch (not 0), u16 seq,
 // u8 flags (bit 0 on, bits 1-3 the end, 0 while on; bits 4-7 0).
 Error check_grab_state(const GrabState& m) {
@@ -5953,7 +5988,7 @@ MessageType type_of(const Message& message) {
       MessageType::peer_offer, MessageType::peer_link, MessageType::peer_end,
       MessageType::steam_here, MessageType::steam_path, MessageType::mirror_body,
       MessageType::lobby_bans, MessageType::lobby_ban_edit,
-      MessageType::malice_state, MessageType::raise_ask,
+      MessageType::malice_state, MessageType::raise_ask, MessageType::kill_owed,
       MessageType::enhance_mode, MessageType::enhance_fight,
   };
   static_assert(std::size(kTypes) == std::variant_size_v<Message>);
@@ -6078,6 +6113,7 @@ std::string type_name(std::uint16_t type) {
     case MessageType::player_form: return "PLAYER_FORM";
     case MessageType::form_moves: return "FORM_MOVES";
     case MessageType::kill_credit: return "KILL_CREDIT";
+    case MessageType::kill_owed: return "KILL_OWED";
     case MessageType::grab_state: return "GRAB_STATE";
     case MessageType::horse_hit: return "HORSE_HIT";
     case MessageType::side_pick: return "SIDE_PICK";
@@ -6268,6 +6304,7 @@ bool allowed_on_channel(MessageType type, std::uint8_t channel) {
     case MessageType::emote:
     case MessageType::player_form:
     case MessageType::kill_credit:
+    case MessageType::kill_owed:
     case MessageType::grab_state:
     case MessageType::boss_scene:
     case MessageType::boss_heart:
@@ -6489,6 +6526,7 @@ bool may_send(Sender from, MessageType type) {
     case MessageType::player_form:
     case MessageType::form_moves:
     case MessageType::kill_credit:
+    case MessageType::kill_owed:
     case MessageType::grab_state:
     case MessageType::horse_hit:
     case MessageType::possess_state:
@@ -6546,6 +6584,7 @@ auto* player_field(M& message) {
                       std::is_same_v<T, PvpStrike> || std::is_same_v<T, PvpResult> ||
                       std::is_same_v<T, PvpNative> || std::is_same_v<T, PlayerForm> ||
                       std::is_same_v<T, FormMoves> || std::is_same_v<T, KillCredit> || std::is_same_v<T, GrabState> ||
+                      std::is_same_v<T, KillOwed> ||
                       std::is_same_v<T, HorseHit> || std::is_same_v<T, PossessAsk> ||
                       std::is_same_v<T, PossessState> || std::is_same_v<T, PlayerName> ||
                       std::is_same_v<T, MaliceState> || std::is_same_v<T, RaiseAsk> ||
@@ -6761,6 +6800,7 @@ Error decode(std::span<const std::uint8_t> bytes, Message& out) {
     case MessageType::player_form: return decode_as<PlayerForm>(body, out);
     case MessageType::form_moves: return decode_as<FormMoves>(body, out);
     case MessageType::kill_credit: return decode_as<KillCredit>(body, out);
+    case MessageType::kill_owed: return decode_as<KillOwed>(body, out);
     case MessageType::grab_state: return decode_as<GrabState>(body, out);
     case MessageType::horse_hit: return decode_as<HorseHit>(body, out);
     case MessageType::side_pick: return decode_as<SidePick>(body, out);

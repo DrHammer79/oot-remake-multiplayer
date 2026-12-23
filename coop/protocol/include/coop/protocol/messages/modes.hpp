@@ -421,6 +421,22 @@ struct KillCredit {
   bool operator==(const KillCredit&) const = default;
 };
 
+// KILL_OWED (fix-kill-credit-sent-once-0153): the kill of a KILL_CREDIT with a number of its own, sent right after it and
+// again until the player's game answers. Not settled, from the enemy's game to `to` (1 to kMaxPlayers, not the sender):
+// kill `seq` (from 1) of `stream` (that game run's random number, not 0) is theirs; `enemy` as in KILL_CREDIT. Settled,
+// back from the player's game to the enemy's (`to`): the same stream, seq and enemy, it has that kill. Their game counts
+// each kill once, by either message (lichii/hook/coop_kill_owed.h). Channel 0; relayed to everyone, read only by `to`.
+// An older reader skips the type and goes by KILL_CREDIT alone.
+struct KillOwed {
+  std::uint8_t player_number = kPlayerSelf;
+  std::uint8_t to = 0;
+  std::uint64_t stream = 0;
+  std::uint32_t seq = 0;
+  bool settled = false;
+  std::string enemy;
+  bool operator==(const KillOwed&) const = default;
+};
+
 // GRAB_STATE (573, design-form-grab phase 2): the sender's Link is held by `holder`'s enemy form (their game's ReDead /
 // Gibdo / Like Like, our game's Foe copy of it: the game's own grab, the sender's game owns the hold) or that hold ended.
 // `epoch` is the holder's PLAYER_FORM epoch the hold belongs to (not 0); `seq` counts the sender's holds' changes (a

@@ -332,6 +332,10 @@ bool TakeWaveStart();
 // The run's result (the module, while state = result or leaving): every Link up again.
 void SetReviveAll(bool on);
 bool ReviveAll();
+// fix-trial-bleed-out-in-pick-0153: the party's pause holds the world (a player of the run has a pick open; the level
+// glue, with CoopPauseWorld::g_party_hold): the down clocks stand still, as the run's own clock does.
+void SetPartyHeld(bool on);
+bool PartyHeld();
 // rca-trial-guest-again-0144 F1: the run's safe window: its result, its way home, and our own trip to the title out of
 // a run (the start's, Again's, Back's). In it every Link is up (ReviveAll) and our Link is shielded (coop_dbno_game.cpp:
 // the event shield's own path) with no PvP hit. No run: false whatever the step (solo story play untouched).
