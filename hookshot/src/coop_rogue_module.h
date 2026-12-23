@@ -60,6 +60,7 @@ struct MenuTrial {
     int wave = 0;
     std::uint32_t elapsed_ms = 0;
     std::string arena;            // the scene the run is (or would be) fought in
+    std::uint8_t kit = 0;         // our own hero kit: this run's (also of one we left and may rejoin), else the next one's
     std::string problem;          // StartProblem now ("" Start can be pressed)
     std::string result;           // at the result: "Wave 5   3:07   14 kills" (design 4.5)
     bool record = false;          // and it is a new record
