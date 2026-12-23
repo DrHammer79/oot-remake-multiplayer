@@ -195,6 +195,8 @@ struct Local {
         std::optional<Vec> position;
     };
     std::vector<Place> others_at;
+    // boss-door-2: the asks our save has played already (PlayedAsks; HeldAsks' layout): never held.
+    std::uint32_t played_asks = 0;
 };
 
 // One of our game's own event requests since the last tick.
@@ -263,6 +265,10 @@ std::atomic<std::uint32_t>& RefusedDeaths();
 // build-boss-rally-pd: the last Tick's held asks (bit b: boss row b's intro, bit b + 16: its death); RefuseAsk
 // refuses them too, so our game's own ask waits for the area's shared start.
 std::atomic<std::uint32_t>& HeldAsks();
+// boss-door-2: the rows (HeldAsks' layout) with an ask that `played` says our save has played already. A held ask is
+// asked again by name, and the requester drops a played name (Requester::Expire): the starter got no boss. Without the
+// asks that go through a boss's own performer (StarterBody): those are never dropped.
+std::uint32_t PlayedAsks(const std::function<bool(std::string_view)>& played);
 // Whether our game's ask of `name` is refused now: the death (flow or setting) of a boss in RefusedDeaths,
 // or the intro of a fight our game is in already.
 bool RefuseAsk(std::string_view name);

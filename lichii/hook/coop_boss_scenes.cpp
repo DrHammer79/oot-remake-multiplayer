@@ -1618,7 +1618,15 @@ std::uint32_t Director::Holds(const Local& local) const {
             hold |= 1u << (b + 16);
         }
     }
-    return hold;
+    // boss-door-2: not an ask our save has played already (a retry after a wipe, a beaten save): asked again by name at
+    // the shared start it is dropped as played, and the starter has no boss. It goes through now; the others start on
+    // hearing. (One held already keeps its hold until its time.)
+    std::uint32_t played = local.played_asks;
+    for (std::uint8_t b = 0; b < kBossCount; ++b) {
+        const Fight& f = fights_[b];
+        if (!f.held.empty() && !f.held_done) played &= ~(1u << (b + (f.held_kind == Kind::intro ? 0 : 16)));
+    }
+    return hold & ~played;
 }
 
 void Director::StartHeld(std::uint8_t b, Kind kind, const Request& r, const Local& local, std::uint64_t now_us,
@@ -2137,6 +2145,23 @@ std::string_view OwnAppearSetting(std::uint8_t row) {
 
 std::atomic<std::uint32_t>& HeldAsks() {
     static std::atomic<std::uint32_t> mask{0};
+    return mask;
+}
+
+std::uint32_t PlayedAsks(const std::function<bool(std::string_view)>& played) {
+    std::uint32_t mask = 0;
+    const auto look = [&](std::string_view name, std::size_t bit) {
+        if (!name.empty() && (mask >> bit & 1u) == 0 && StarterBody(name).empty() && played(name)) mask |= 1u << bit;
+    };
+    for (std::size_t i = 0; i < kBosses.size(); ++i) {
+        const Boss& b = kBosses[i];
+        look(b.intro, i);
+        look(b.outro, i + 16);
+        for (const std::string_view name : b.intro_asks) look(name, i);
+        for (const std::string_view name : b.outro_asks) look(name, i + 16);
+        for (std::size_t n = 0; !AskedSetting(i, "Appear", n).empty(); ++n) look(AskedSetting(i, "Appear", n), i);
+        for (std::size_t n = 0; !AskedSetting(i, "Die", n).empty(); ++n) look(AskedSetting(i, "Die", n), i + 16);
+    }
     return mask;
 }
 

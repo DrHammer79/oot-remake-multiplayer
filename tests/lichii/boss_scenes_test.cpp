@@ -2076,6 +2076,49 @@ TEST_CASE("build-boss-rally-pd: all members ask at T, the starter's own ask held
     CHECK(out.send[0].start_in_ms == 0);
 }
 
+TEST_CASE("boss-door-2: an ask our save has played already is not held: asked again by name it would be dropped") {
+    // Every setting a hold can ask again by name, and whether the requester would drop it: PlayedAsks.
+    const auto only = [](std::string_view one) {
+        return CoopBossScenes::PlayedAsks([one](std::string_view n) { return n == one; });
+    };
+    CHECK(CoopBossScenes::PlayedAsks([](std::string_view) { return false; }) == 0);
+    CHECK(only("SageOfFire_BossAppear") == kIntroBit);
+    CHECK(only("Dm_FireTemple_BossIn") == kIntroBit);
+    CHECK(only("SageOfFire_DefeatBoss") == kDeathBit);
+    CHECK(only("Get_StoneOfFire_AppearBoss") == 1u << 1);
+    CHECK(only("Dm_InsideGanonCastle_BossIn") == 1u << 8);
+    CHECK(only("SageOfSpirit_BossChange") == 1u << 10);
+    CHECK(only("InsideGanonCastle_Dungeon_Boss_GetMasterSword") == 0);  // through Ganon's performer: never dropped
+    CHECK(only("InsideGanonCastle_Dungeon_BossBind0") == 0);
+
+    // The retry after a wipe in a save that kept the event: the starter's own ask goes through at once.
+    Director a;
+    Local la = FireAt(VolvRoom(), 1);
+    la.boss_made = false;
+    la.boss_ours = true;
+    CHECK((a.Tick(la, {}, 1'000'000).hold & (kIntroBit | kDeathBit)) == (kIntroBit | kDeathBit));
+    la.played_asks = kIntroBit | (1u << 10);
+    Actions out = a.Tick(la, {}, 1'100'000);
+    CHECK((out.hold & kIntroBit) == 0);
+    CHECK((out.hold & (1u << 10)) == 0);
+    CHECK((out.hold & kDeathBit) != 0);  // the others as before
+    CHECK((out.hold & (1u << 11)) != 0);
+    la.event = true;
+    out = a.Tick(la, Took("SageOfFire_BossAppear"), 1'200'000);
+    REQUIRE(out.send.size() == 1);  // the others still hear it
+    CHECK(out.send[0].kind == proto::BossSceneKind::intro_start);
+    CHECK(out.send[0].start_in_ms == 0);
+    CHECK_FALSE(out.skip);
+    CHECK_FALSE(out.play);
+    CHECK(a.HoldsOn());
+    // The death too.
+    Director d;
+    Local ld = FireAt(VolvRoom(), 1);
+    ld.boss_made = ld.boss_ours = ld.boss_alive = true;
+    ld.played_asks = kDeathBit;
+    CHECK((d.Tick(ld, {}, 1'000'000).hold & kDeathBit) == 0);
+}
+
 TEST_CASE("build-boss-rally-pd: a member with no boss made during an intro is put in the room and asks the intro setting at T, no door entry") {
     // Guest 21775 (rc-0151-2): "not played here: our game has not made the boss; door entry instead" and no movie.
     const auto* room = CoopBoss::RoomByIndex(kVolv);
