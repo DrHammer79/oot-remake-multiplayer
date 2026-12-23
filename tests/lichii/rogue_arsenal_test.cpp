@@ -19,7 +19,9 @@ namespace {
 constexpr std::string_view kCoolP2[]{"storm_call",  "frost_nova",      "fire_trail",    "spin_tempest",
                                      "farores_step", "boomerang_orbit", "fairy_guardian",
                                      // P3's combos
-                                     "avalanche", "thunderclap", "blazing_stride"};
+                                     "avalanche", "thunderclap", "blazing_stride",
+                                     // design-trial-momentum-0153 P2
+                                     "goron_tumble", "full_stride", "sure_footing"};
 bool IsCoolP2(std::string_view id) {
     for (const std::string_view c : kCoolP2) {
         if (c == id) return true;
@@ -662,6 +664,31 @@ TEST_CASE("rogue arsenal P2 (cool abilities): the new rows, 5 levels each, live 
     CHECK_FALSE(ra::LinkSideToo(*ra::Find("avalanche")));
     // farores_step: its ward after a dodge
     CHECK(ra::Find("farores_step")->ward_ms == ra::Levels{1000, 1000, 1250, 1250, 1500});
+}
+
+TEST_CASE("rogue arsenal: Momentum's rows (design-trial-momentum-0153)") {
+    const ra::Row& tumble = *ra::Find("goron_tumble");
+    CHECK(tumble.kind == ra::Kind::ability);
+    CHECK(tumble.block == ra::Block::scale);
+    CHECK(tumble.area_cond == 6);
+    CHECK(tumble.touch_dm == 10);
+    CHECK(tumble.live == CoopCondProofs::Live(6));
+    CHECK(tumble.cooldown_ms == ra::Levels{3000, 2600, 2200, 1800, 1500});
+    ra::Row r = tumble;
+    r.cooldown_ms = {};
+    CHECK_FALSE(ra::RowOk(r));  // a roll's touch has its gap
+    r = tumble;
+    r.area_cond = -1;
+    CHECK_FALSE(ra::RowOk(r));
+    for (const char* id : {"full_stride", "sure_footing"}) {
+        INFO(id);
+        const ra::Row& u = *ra::Find(id);
+        CHECK(u.kind == ra::Kind::upgrade);
+        CHECK(u.max_level == 3);
+        CHECK(u.live);
+        CHECK(ra::RowOk(u));
+        CHECK_FALSE(ra::LinkSideToo(u));
+    }
 }
 
 TEST_CASE("rogue arsenal P2: RowOk's new rules (touch on an orbit make only, moving_only on a fired row, a look gap needs a look)") {

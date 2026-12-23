@@ -111,6 +111,11 @@ inline constexpr std::array kRowKinds{
     RowKinds{"farores_step", Bit(Kind::guard)},
     RowKinds{"boomerang_orbit", Bit(Kind::arsenal)},
     RowKinds{"fairy_guardian", Bit(Kind::life)},
+    // design-trial-momentum-0153 P2's rows. (stride is also Momentum's own look, a level over 0: SetMomentumLook; so
+    // none of these lights it, else the wisps would not say the level is gone)
+    RowKinds{"goron_tumble", Bit(Kind::power)},
+    RowKinds{"full_stride", Bit(Kind::tide)},
+    RowKinds{"sure_footing", Bit(Kind::guard)},
 };
 
 constexpr Kinds KindsOfBase(std::string_view row_id) {
