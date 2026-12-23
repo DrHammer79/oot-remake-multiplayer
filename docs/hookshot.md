@@ -523,6 +523,13 @@ and at 2, 4 and 8 times it. The last line is also the first `coop_note` line of 
 `:`, the record redacts a line with one), so a game that closed with the physics heap's "Out of memory" says whether the steps took the heap or something else did.
 Tests: `tests/hookshot/step_memory_log_test.cpp`.
 
+How full the running scene's heap is (`hookshot/src/coop_scene_heap_log.h`, read at the same times): `coop: memory: scene heap free
+<n> KB, largest block <n> KB of <n> KB, <n> heaps in it; its parent free ...`. While a scene loads it is read twice a second, and said
+once for each new scene heap and once when no free block of 1 MB is left. The last read is also a `coop_note` line of a crash record
+(`scene heap ...`). For one crash (row 2314): the game's `PlacementMgr` thread gets its 128 KB stack from what is left there and does
+not check it, so without room it runs on a stack at address 0 and faults at guest `0x1ffb0`. A low number for one read is normal: the
+game takes a whole heap for a moment and gives the rest back. Tests: `tests/hookshot/scene_heap_log_test.cpp`.
+
 ## Create memory guard
 
 Patch 0094 (`nx2/coop_create_oom_guard.py`, fix-create-oom-crash-0144). While the game creates an actor (its BaseProcCreateAndDeleteThread: main+0x3bcdd78 ->
