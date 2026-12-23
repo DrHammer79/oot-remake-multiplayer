@@ -688,6 +688,11 @@ class Client {
   // received). While on, no world message is sent or taken in; race_dropped() counts them.
   bool race() const { return race_; }
   std::size_t race_dropped() const { return race_dropped_; }
+  // fix-own-save-host-flags-0153: this guest still plays its own file, not the session's (the hook says when it
+  // changes): the live world is neither sent nor taken in (coop::protocol::own_file_private). Kept over a reconnect.
+  void set_own_file(bool on) { own_file_ = on; }
+  bool own_file() const { return own_file_; }
+  std::size_t own_file_dropped() const { return own_file_dropped_; }
   // A Trial of Courage run is its own world (coop/protocol/scene_world.hpp, rca-trial-bystander-0144 fix 5): the hook
   // sets it every frame (its game plays its run file). Scenes go out as the wire has them and come in as this game
   // holds them (the other world's "~" + name). A TIME_OF_DAY from a player whose newest sample is in the other world
@@ -850,6 +855,8 @@ class Client {
   void send_ring(std::uint64_t now);
   bool race_ = false;
   std::size_t race_dropped_ = 0;
+  bool own_file_ = false;
+  std::size_t own_file_dropped_ = 0;
   bool run_world_ = false;
   // Each player's world as its newest sample named it on the wire: 0 not known, 1 the story, 2 a run.
   std::array<std::uint8_t, protocol::kMaxPlayers + 1> world_of_{};

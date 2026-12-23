@@ -181,6 +181,8 @@ void SetLocalCommands(bool (*commands)(const std::string& text));
 // A notice line in this game's chat only (nothing sent): the session's chat, or with no session the solo lines the chat
 // box shows (as SendTypedChat's "not sent" notice). Any thread.
 void LocalNotice(std::string line);
+// The same, for a line said as the session ends: it goes to the solo lines at once, as the session's chat goes with it.
+void EndNotice(std::string line);
 // A private line (WHISPER, protocol 26) to player `number`, typed by the player: shown here as "you -> Saria: ..."
 // (CoopChat::Channel::whisper), and in that player's game only. Not sent: a notice says why, as SendTypedChat's
 // (not connected, the rate, nobody with that number, ourselves or a seat of our own game). The chat line "/w <player>

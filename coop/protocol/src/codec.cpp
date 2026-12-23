@@ -5503,6 +5503,26 @@ Error decode_body(Reader& r, BossDifficulty& m) {
   return check_boss_difficulty(m);
 }
 
+// SCENE_ENEMIES: the scene (empty with 0 only), u16 enemy count in percent (0 none, else 101 to kMaxCountPct).
+Error check_scene_enemies(const SceneEnemies& m) {
+  if (m.count_pct != 0 && (m.scene.empty() || m.count_pct <= 100 || m.count_pct > kMaxCountPct)) {
+    return Error::bad_value;
+  }
+  return check_string(m.scene, kMaxSceneChars);
+}
+Error encode_body(const SceneEnemies& m, Writer& w) {
+  COOP_TRY(check_scene_enemies(m));
+  w.str(m.scene);
+  w.u16(m.count_pct);
+  return Error::none;
+}
+Error decode_body(Reader& r, SceneEnemies& m) {
+  m = SceneEnemies{};
+  COOP_TRY(r.str(m.scene, kMaxSceneChars));
+  COOP_READ(r.u16(m.count_pct));
+  return check_scene_enemies(m);
+}
+
 // DIFFICULTY: u8 set by (0 nobody, else a player), u8 scales with players
 // (0 or 1), u8 preset, the values in force (u16 life, u16 damage, u16 count in
 // percent, within the sliders; u16 boss life, 25 to 1600; u16 boss damage,
@@ -5882,7 +5902,7 @@ MessageType type_of(const Message& message) {
       MessageType::dbno_mode,   MessageType::dbno_state, MessageType::dbno_revive,
       MessageType::dbno_threat,
       MessageType::difficulty,
-      MessageType::boss_difficulty,
+      MessageType::boss_difficulty, MessageType::scene_enemies,
       MessageType::voice_frame,
       MessageType::mod_list,      MessageType::mod_settings, MessageType::mod_data,
       MessageType::lobby_action,  MessageType::lobby_mutes, MessageType::lobby_result,
@@ -6004,6 +6024,7 @@ std::string type_name(std::uint16_t type) {
     case MessageType::dbno_threat: return "DBNO_THREAT";
     case MessageType::difficulty: return "DIFFICULTY";
     case MessageType::boss_difficulty: return "BOSS_DIFFICULTY";
+    case MessageType::scene_enemies: return "SCENE_ENEMIES";
     case MessageType::voice_frame: return "VOICE_FRAME";
     case MessageType::mod_list: return "MOD_LIST";
     case MessageType::mod_settings: return "MOD_SETTINGS";
@@ -6211,6 +6232,7 @@ bool allowed_on_channel(MessageType type, std::uint8_t channel) {
     case MessageType::party_wait_mode:
     case MessageType::difficulty:
     case MessageType::boss_difficulty:
+    case MessageType::scene_enemies:
     case MessageType::mod_list:
     case MessageType::mod_settings:
     case MessageType::mod_data:
@@ -6365,6 +6387,7 @@ bool may_send(Sender from, MessageType type) {
     case MessageType::hv_score:
     case MessageType::hv_preflight:
     case MessageType::malice_state:
+    case MessageType::scene_enemies:
     case MessageType::peer_offer:
     case MessageType::peer_end:
     case MessageType::steam_path:
@@ -6655,6 +6678,7 @@ Error decode(std::span<const std::uint8_t> bytes, Message& out) {
     case MessageType::party_wait_mode: return decode_as<PartyWaitMode>(body, out);
     case MessageType::difficulty: return decode_as<Difficulty>(body, out);
     case MessageType::boss_difficulty: return decode_as<BossDifficulty>(body, out);
+    case MessageType::scene_enemies: return decode_as<SceneEnemies>(body, out);
     case MessageType::pvp_hit: return decode_as<PvpHit>(body, out);
     case MessageType::pvp_hurt: return decode_as<PvpHurt>(body, out);
     case MessageType::dbno_mode: return decode_as<DbnoMode>(body, out);

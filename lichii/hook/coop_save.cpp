@@ -777,6 +777,12 @@ bool KeepsOwnSaves() {
     return g_own_race;
 }
 
+bool PlaysCoopSave() {
+    std::lock_guard lock(g_mutex);
+    // (the title's pages, Options too: a Link read there is its own scene's, no file played: OnTitleLocked)
+    return g_remount && g_in_game && !OnTitleLocked() && !TripHeldLocked() && save::is_coop_dir(g_dir);
+}
+
 bool SessionLive() {
     std::lock_guard lock(g_mutex);
     return g_live;
