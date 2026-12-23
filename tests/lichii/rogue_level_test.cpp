@@ -10,6 +10,7 @@
 #include "coop_cheat_give.h"
 #include "coop_rogue_arsenal.h"
 #include "coop_rogue_grants.h"
+#include "coop_rogue_kits.h"
 #include "coop_rogue_level.h"
 #include "coop_rogue_waves.h"
 
@@ -819,4 +820,130 @@ TEST_CASE("build-trial-xp-strength-0152: the pace: every wave 1-20 levels as bef
             CHECK(after[10] <= before[10] * 1.15);
         }
     }
+}
+
+// ---- design-trial-hero-kits-0153 phase 2: the kits' own rows, the tilt ----
+
+TEST_CASE("rogue kits: each kit's rows are live, of its id, of their age, and its help names its first pick") {
+    namespace kits = CoopRogueKits;
+    CHECK(kits::Of(0).child_rows.start.empty());
+    CHECK(kits::Said(0).empty());
+    CHECK(kits::Said(3) == "Bombs");
+    CHECK(kits::Said(31).empty());   // (a newer version's kit: no name to say)
+    std::set<std::string_view> bonus;
+    for (std::uint8_t id = 1; id < kits::kCount; ++id) {
+        const kits::Kit& k = kits::Of(id);
+        CAPTURE(k.name);
+        CHECK(kits::Known(id) == id);   // (offered)
+        for (const bool grown : {false, true}) {
+            const auto* start = CoopRogueArsenal::Find(k.rows(grown).start);
+            const auto* own = CoopRogueArsenal::Find(k.rows(grown).bonus);
+            REQUIRE(start != nullptr);
+            REQUIRE(own != nullptr);
+            CHECK(start->live);
+            CHECK(start->kit == 0);
+            CHECK(own->live);
+            CHECK(own->kit == id);
+            CHECK(own->max_level == CoopRogueArsenal::kMaxLevel);
+            bonus.insert(own->id);
+            for (const auto* r : {start, own}) {
+                CHECK((r->ages == CoopRogueArsenal::Ages::both ||
+                       r->ages == (grown ? CoopRogueArsenal::Ages::adult : CoopRogueArsenal::Ages::child)));
+            }
+            CHECK(k.help.find(start->name) != std::string_view::npos);
+        }
+    }
+    for (const auto& r : CoopRogueArsenal::kRows) CHECK((r.kit == 0 || bonus.count(r.id) == 1));
+    CHECK(kits::BonusLevel(0) == 1);
+    CHECK(kits::BonusLevel(1) == 1);
+    CHECK(kits::BonusLevel(4) == 1);
+    CHECK(kits::BonusLevel(5) == 2);
+    CHECK(kits::BonusLevel(9) == 3);
+    CHECK(kits::BonusLevel(17) == 5);
+    CHECK(kits::BonusLevel(99) == 5);
+}
+
+TEST_CASE("rogue kits: KitRows: the first pick once, the bonus with the party's level, the adult rows with Adult Link") {
+    using Rows = std::vector<std::pair<std::uint8_t, std::uint8_t>>;
+    const auto id = [](std::string_view row) { return ByArsenal(row).id; };
+    lv::Picks none;
+    CHECK(lv::KitRows(none, 0, 20, true).empty());    // (the Starter kit)
+    CHECK(lv::KitRows(none, 31, 20, true).empty());   // (a kit we do not know)
+    CHECK(none.rows.empty());
+
+    lv::Picks p;
+    const Rows first{{id("hard_seeds"), 1}, {id("kit_seeds"), 1}};
+    CHECK(lv::KitRows(p, 2, 1, false) == first);
+    CHECK(p.rows == first);
+    CHECK(p.answered == 1);                           // (no pick answered: the card counts none)
+    CHECK(lv::KitRows(p, 2, 4, false).empty());
+    CHECK(lv::Take(p, id("hard_seeds")) == 2);        // (its next level is an ordinary pick, never undone)
+    CHECK(lv::KitRows(p, 2, 5, false) == Rows{{id("kit_seeds"), 2}});
+    CHECK(lv::KitRows(p, 2, 1, false).empty());       // (never down)
+    CHECK(p.Level(id("hard_seeds")) == 2);
+    CHECK(p.Level(id("kit_seeds")) == 2);
+    CHECK(lv::KitRows(p, 2, 5, true) == Rows{{id("keen_arrows"), 1}, {id("kit_arrows"), 2}});
+    CHECK(p.Level(id("kit_seeds")) == 2);             // (the child's rows stay and rest)
+    CHECK(lv::KitRows(p, 2, 5, true).empty());        // (a rejoin with these picks: nothing twice)
+
+    // a joiner in a late run: the bonus at the party's level at once; one kit's rows are both ages'
+    lv::Picks late;
+    CHECK(lv::KitRows(late, 3, 18, false) == Rows{{id("bomb_bloom"), 1}, {id("kit_bombs"), 5}});
+    CHECK(lv::KitRows(late, 3, 18, true).empty());
+
+    // no room: nothing put in, nothing said
+    lv::Picks full;
+    for (std::uint8_t i = 0; i < lv::kMaxPickRows; ++i) full.rows.emplace_back(static_cast<std::uint8_t>(200 + i), 1);
+    CHECK(lv::KitRows(full, 5, 1, false).empty());
+    CHECK(full.rows.size() == lv::kMaxPickRows);
+}
+
+TEST_CASE("rogue kits: the roll: a kit's items weigh x2, every other row as before, a bonus row is never offered") {
+    for (std::uint8_t kit = 0; kit < CoopRogueKits::kCount; ++kit) {
+        for (const std::uint8_t age : {lv::kAgeChild, lv::kAgeAdult}) {
+            CAPTURE(int(kit));
+            CAPTURE(int(age));
+            const lv::Me plain = lv::MeOf({}, age, false, {}, 0xFFFFFFFFu);
+            const lv::Me mine = lv::MeOf({}, age, false, {}, 0xFFFFFFFFu, kit);
+            const auto& k = CoopRogueKits::Of(kit);
+            int doubled = 0;
+            for (const lv::Row& r : lv::Table()) {
+                CAPTURE(r.name);
+                const std::uint32_t was = lv::Weight(r, plain, lv::Table()), now = lv::Weight(r, mine, lv::Table());
+                if (r.kit != 0) {
+                    CHECK(was == 0);
+                    CHECK(now == 0);
+                    continue;
+                }
+                bool want = lv::ArsenalId(r.id) != "" &&
+                            (lv::ArsenalId(r.id) == k.child_rows.start || lv::ArsenalId(r.id) == k.adult_rows.start);
+                for (const auto item : k.favours) {
+                    want = want || (item != CoopRogueArsenal::Item::none && r.kind == Kind::item && r.of == 0 &&
+                                    CoopRogueArsenal::FamilyOf(static_cast<CoopRogueArsenal::Item>(r.item)) == item);
+                }
+                CHECK(now == (want ? was * 2 : was));
+                CHECK((now == 0) == (was == 0));      // (no row lost, none added)
+                doubled += want && now > 0 ? 1 : 0;
+            }
+            CHECK((doubled > 0) == (kit != 0));
+        }
+    }
+    // the bonus I own is no row I built with (else its item's rows would weigh x4)
+    lv::Picks p;
+    lv::KitRows(p, 1, 1, false);
+    const std::uint32_t with = lv::Weight(ByArsenal("kokiri_edge"), lv::MeOf(p, lv::kAgeChild, false, {}, 0xFFFFFFFFu, 1),
+                                          lv::Table());
+    std::erase_if(p.rows, [](const auto& r) { return lv::Find(r.first)->kit != 0; });
+    CHECK(with == lv::Weight(ByArsenal("kokiri_edge"), lv::MeOf(p, lv::kAgeChild, false, {}, 0xFFFFFFFFu, 1), lv::Table()));
+}
+
+TEST_CASE("rogue kits: the others hear what I took, never my kit's own rows") {
+    lv::Picks was, now;
+    lv::KitRows(now, 3, 1, false);
+    CHECK(lv::Taken(was, now).empty());               // (the start of the run: nothing taken)
+    was = now;
+    now.answered = 5;
+    lv::Take(now, ByArsenal("might").id);
+    lv::KitRows(now, 3, 5, false);
+    CHECK(lv::Taken(was, now) == std::vector<std::pair<std::uint8_t, std::uint8_t>>{{ByArsenal("might").id, 1}});
 }

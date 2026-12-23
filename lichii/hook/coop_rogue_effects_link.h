@@ -16,7 +16,8 @@
 //     might / fortitude percent of our hits on an enemy / of an enemy's hit on our Link (Mods; the Life step).
 //     haste / bloom    the timers' cooldowns and the make rows' count (Mods; the Runner's Tune).
 //     heart_vessel     amount hearts more, filled on the pick; taken back when the row goes (the dev command's off).
-//     magic_font       amount percent of the most magic back every cooldown_ms (not a fired effect: no Haste).
+//     magic_font       amount percent of the most magic back every cooldown_ms (not a fired effect: no Haste);
+//                      kit_magic (the Magic kit's bonus) the same, both together their sum.
 // - Holds (design 4.1): nothing fires while our Link is downed, in an event, in a menu, in a load or in an enemy
 //   form; a timer due then is kept ready, a wave's gift and a Heart Vessel wait. A ward up ends on its time even then.
 // - Taken: a percent of a hit with the parts carried to the next hit (as CoopDifficulty::LinkTakes), so a 55%

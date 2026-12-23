@@ -26,15 +26,15 @@ std::vector<std::string> Panes() {
 
 namespace {
 
-// The name cut (at a whole character) until "<name>: <rest>" fits.
+// The name cut (at a whole character) until "<name><rest>" fits.
 std::string PlayerLine(const std::string& name, const std::string& rest) {
     std::string n = nui::Clean(name, 64);
-    while (!n.empty() && nui::Width(n + ": " + rest) > kLineWidth) {
+    while (!n.empty() && nui::Width(n + rest) > kLineWidth) {
         n.pop_back();
         while (!n.empty() && (static_cast<unsigned char>(n.back()) & 0xc0) == 0x80) n.pop_back();   // (UTF-8 tail)
         if (!n.empty() && static_cast<unsigned char>(n.back()) >= 0xc0) n.pop_back();             // (its lead)
     }
-    return n + ": " + rest;
+    return n + rest;
 }
 
 }  // namespace
@@ -60,7 +60,8 @@ std::vector<std::string> TextsFor(const CoopRogue::RunInfo& run, const std::vect
     const std::size_t n = players.size(), lines = kPlayers;
     const std::size_t shown = n > lines ? lines - 1 : n;
     for (std::size_t i = 0; i < shown; ++i) {
-        t.push_back(PlayerLine(players[i].name, std::to_string(std::max(players[i].picks, 0)) + " " + words.picks));
+        t.push_back(PlayerLine(players[i].name, (players[i].kit.empty() ? "" : " (" + players[i].kit + ")") + ": " +
+                                                    std::to_string(std::max(players[i].picks, 0)) + " " + words.picks));
     }
     if (n > shown) t.push_back("+" + std::to_string(n - shown) + " " + words.more);
     while (t.size() < lines + 1) t.emplace_back();

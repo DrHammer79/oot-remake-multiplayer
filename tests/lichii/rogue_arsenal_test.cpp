@@ -670,7 +670,7 @@ TEST_CASE("rogue arsenal P2 (cool abilities): the new rows, 5 levels each, live 
     CHECK(ra::Find("farores_step")->ward_ms == ra::Levels{1000, 1000, 1250, 1250, 1500});
 }
 
-TEST_CASE("rogue arsenal: the six-merge's stubs come last in the one order, never offered (design-trial-six-merge-0153)") {
+TEST_CASE("rogue arsenal: the six-merge's rows come last in the one order: the kits' live, a pot's stubs (design-trial-six-merge-0153)") {
     const std::size_t from = ra::kRows.size() - std::size(kSixMerge);
     CHECK(ra::kRows[from - 1].id == "sure_footing");
     constexpr std::uint8_t kKit[]{1, 2, 2, 3, 4, 4, 5, 0, 0};
@@ -679,12 +679,19 @@ TEST_CASE("rogue arsenal: the six-merge's stubs come last in the one order, neve
         INFO(r.id);
         CHECK(r.id == kSixMerge[i]);
         CHECK(ra::RowOk(r));
-        CHECK(r.trial);
-        CHECK_FALSE(r.live);
+        CHECK(r.live == (kKit[i] != 0));   // (a kit's bonus: KitRows gives it, the roll never: rogue_level_test)
+        CHECK(r.trial != r.live);
         CHECK(r.kit == kKit[i]);
-        for (const auto& row : CoopRogueLevel::Table()) CHECK(CoopRogueLevel::ArsenalId(row.id) != r.id);
+        bool in_table = false;
+        for (const auto& row : CoopRogueLevel::Table()) in_table = in_table || CoopRogueLevel::ArsenalId(row.id) == r.id;
+        CHECK(in_table == r.live);
     }
     for (std::size_t i = 0; i < from; ++i) CHECK(ra::kRows[i].kit == 0);
+    // .of beside an item only on a kit's bonus
+    ra::Row bombs = *ra::Find("kit_bombs");
+    CHECK(bombs.of == "bomb_bloom");
+    bombs.kit = 0;
+    CHECK_FALSE(ra::RowOk(bombs));
     for (const ra::Row& r : ra::kRows) CHECK(r.feat == 0);   // (no row waits for a feat yet)
     CHECK(ra::Find("power_flash")->area_cond == 6);
     CHECK(ra::Find("power_ember")->area_cond == 0);

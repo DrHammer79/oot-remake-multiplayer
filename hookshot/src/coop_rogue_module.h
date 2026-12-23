@@ -118,6 +118,7 @@ struct RunView {
     bool host_guest = false;  // our game owns the run, its session names another player the host: Back, never Again
     bool waiting = false;     // P3: in the arena, but in the run only from the next wave (came while a wave ran)
     GatherWait gather_wait = {};   // ... in the gather, once we are in the arena
+    std::optional<std::uint8_t> kit = std::nullopt;   // the hero kit this run's file was made with (none: not made yet)
 };
 std::optional<RunView> RunNow();
 // A kill's XP into the party's pool (design-rogue-hordes "OnKill(kind, elite, xp) to levelup's party pool"; host or

@@ -6581,15 +6581,16 @@ TEST_CASE("pause menu: Trial of Courage's Kit: every kit in turn, saved, a guest
             CHECK_FALSE(RowNamed(m.view(), "Kit")->fixed);
             SelectRow(m, "Kit");
             std::vector<std::string> seen;
-            for (int i = 0; i < 5; ++i) {
+            for (int i = 0; i < 6; ++i) {
                 m.Press(i % 2 == 0 ? Input::kRight : Input::kDecide);
+                CHECK(m.view().help.size() <= 160);   // (the caption's room)
                 seen.push_back(value(m) + "=" + m.options().trial_kit);
                 const auto r = m.TakeRequest();
                 REQUIRE(r.has_value());
                 CHECK(r->kind == Request::Kind::kSave);
             }
-            CHECK(seen == std::vector<std::string>{"Slingshot=slingshot", "Bombs=bombs", "Deku Sticks=sticks",
-                                                   "Magic=magic", "Starter kit="});
+            CHECK(seen == std::vector<std::string>{"Sword=sword", "Slingshot / Bow=slingshot", "Bombs=bombs",
+                                                   "Sticks / Hammer=sticks", "Magic=magic", "Starter kit="});
             m.Press(Input::kLeft);
             CHECK(value(m) == "Magic");
             CHECK(m.view().help.find("Din's Fire") != std::string::npos);
@@ -6618,10 +6619,10 @@ TEST_CASE("pause menu: Trial of Courage's Kit: every kit in turn, saved, a guest
     };
     s.trial.state = 3;
     s.trial.wave = 2;
-    CHECK(fixed("Slingshot"));
+    CHECK(fixed("Slingshot / Bow"));
     s.trial.state = 0;
     s.trial.host_state = 3;   // (Rejoin run: the kit we left with)
-    CHECK(fixed("Slingshot"));
+    CHECK(fixed("Slingshot / Bow"));
     s.trial.never_in = true;  // (Join run: our own choice still)
     CHECK_FALSE(fixed("Bombs"));
 }

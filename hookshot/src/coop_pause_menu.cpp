@@ -820,7 +820,7 @@ void Menu::TrialLines(std::vector<Line>& out) const {
         Row r = Choice("Kit", std::string(kit.name));
         r.fixed = !pick;
         r.left = r.right = pick;
-        Line line{r, Act::kTrialKit, "What you start a run with; every player picks their own. " + std::string(kit.help)};
+        Line line{r, Act::kTrialKit, "Every player picks their own. " + std::string(kit.help)};
         line.read = !pick;
         out.push_back(line);
     }
