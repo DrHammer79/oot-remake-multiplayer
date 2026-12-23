@@ -180,7 +180,7 @@ class Manifest(unittest.TestCase):
             m = json.load(f)
         self.assertEqual(sorted(m["platforms"]), ["linux-x64", "windows-x64"])
 
-    def test_manifest_four_deltas_on_the_repo_pin(self):
+    def test_manifest_a_delta_from_every_base_of_the_repo_pin(self):
         # (longshot-v430 P3: every base of hookshot/PIN-v4 gets its delta, per platform, in PIN order)
         d = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, d)
@@ -198,7 +198,7 @@ class Manifest(unittest.TestCase):
                                       "--deltas", d, "--release-url", "https://x", "--out", out]), 0)
             with open(out, encoding="utf-8") as f:
                 deltas = json.load(f)["platforms"][p]["deltas"]
-            self.assertEqual(len(want), 4, p)
+            self.assertEqual(len(want), 5, p)
             self.assertEqual(sorted(deltas), sorted(b[2] for b in want), p)
             self.assertEqual([deltas[b[2]]["base"] for b in want], ["v4.3.1", "v4.3.0", "v4.2.0", "v4.1.0", "v4.0.0"], p)
             for _, tag, sha, _ in want:
