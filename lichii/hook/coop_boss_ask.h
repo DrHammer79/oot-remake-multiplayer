@@ -25,6 +25,7 @@ namespace CoopBossAsk {
 
 inline constexpr std::uint64_t kOwnerAskUs = 10'000'000;   // an owner's ask lets its copies' requests through this long
 inline constexpr std::uint64_t kForceAfterUs = 1'500'000;  // its copy's flag is set when it has not risen by then
+inline constexpr std::uint64_t kSameAskUs = 1'000'000;     // a flag's rise this soon after Gate's mark is the same ask
 inline constexpr std::uint64_t kHoldMaxUs = 90'000'000;    // a held copy request is let through after this (never stuck)
 // fix-boss-end-hold-0144: shorter backstops. A copy whose death is said (its owner's life 0 or dead remove: the owner's
 // boss IS dead) holds its own Die / Death ask at most kHoldDeadUs. An Appear or
@@ -91,6 +92,7 @@ public:
     // gohma-start-2: our game's event manager took `request`. A boss's own start (Appear): it is never played here again
     // for kStartPlayedUs, and the others hear of it whoever owns her: played by a copy without its owner's ask, or lost
     // to another owner within kMarkUs, it is told (AskOwner); made ours within kMarkUs, our samples carry the mark.
+    // Another scene (a death, a stage change) taken for a copy: a mark that comes within kMarkUs does not force it again.
     void StartTaken(std::string_view request, std::uint64_t now_us);
     // gohma-start-2: our game loaded a scene or a save (Game Over's Try Again): every boss is a new one, so no start
     // counts as played here (a new body can stand at the old one's address with no walk between).
@@ -125,6 +127,7 @@ private:
         std::uint64_t passed_at = 0;
         std::uint64_t forced_at = 0;  // boss-start-ask: when Due set its flag (0: not for this ask, or Late took it)
         std::uint64_t marked_at = 0;  // gohma-start-2: when `seq` came (asked_at moves on while our game is busy)
+        std::uint64_t taken_at = 0;  // gohma-start-2: our game took its death or stage change then (StartTaken; 0: not)
         std::uint64_t played_alone_at = 0;  // boss-start-ask: its start was let through without its owner (0: not)
     };
     struct Owned {

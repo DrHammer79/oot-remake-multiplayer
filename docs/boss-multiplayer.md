@@ -161,7 +161,9 @@ except the split shots below.
   scene glue's own ask. The aim board had the same mix: a last hitter never counted for the pick, and a hit on a copy's
   Link stayed on the samples past its 1.5 s. The walk now gives both our game's clock. Log: `boss ask: our boss's mark N
   goes out on its samples`, `boss ask: mark N came from player P, the boss's owner`. Test: "gohma-start-2" in
-  `objects_test.cpp` (two clocks). Not yet seen in a game.
+  `objects_test.cpp` (two clocks). Now that marks arrive: a death or stage change our game took (our glue asked it) up to
+  10 s before the mark is not set again, and the flag's rise within 1 s of the request's own mark makes no second mark.
+  Not yet seen in a game.
 - **Her shut-in intro is skipped for nobody (gohma-start-2, 2026-12-23):** for the other bosses the end of one player's
   intro force skips everybody else's. In a lane run that skip hit the game that owned her: still inside the shut-in
   event she went from the wait on the ceiling to her walk, and her start was asked in no game. That the skip is the

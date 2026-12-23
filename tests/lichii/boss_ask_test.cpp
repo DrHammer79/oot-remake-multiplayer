@@ -446,3 +446,40 @@ TEST_CASE("gohma-start-2: a late joiner's ask gets the owner's mark again, the o
     joiner.MarkAgain("Enemy_DungeonBoss_Gohma", 21 * kS);
     CHECK_FALSE(joiner.OutFor(kGohma, 21 * kS, nullptr));
 }
+
+TEST_CASE("gohma-start-2: a stage change our glue played before the mark came is not set again") {
+    struct Case {
+        std::string boss;
+        const char* scene;
+    };
+    for (const Case& c : {Case{"Enemy_DungeonBoss_Koume", "SageOfSpirit_BossChange"},
+                          Case{"Enemy_DungeonBoss_Ganon", "InsideGanonCastle_Dungeon_BossBind0"}}) {
+        CAPTURE(c.scene);
+        Book b;
+        b.Publish(std::vector<Boss>{{0x6000, c.boss, true}});
+        b.Allow(c.scene, 10 * kS);
+        CHECK(b.Gate(c.scene, 10 * kS) == Verdict::glue_asked);
+        b.StartTaken(c.scene, 10 * kS);
+        b.MarkIn(0x6000, 1, 11 * kS, 1);
+        CHECK(b.Due(11 * kS + CoopBossAsk::kForceAfterUs).empty());
+        // A later ask of its owner, and one after a reload, are new ones.
+        b.MarkIn(0x6000, 2, 60 * kS, 1);
+        CHECK(b.Due(60 * kS + CoopBossAsk::kForceAfterUs).size() == 1);
+        b.StartTaken(c.scene, 70 * kS);
+        b.Reloaded();
+        b.MarkIn(0x6000, 3, 72 * kS, 1);
+        CHECK(b.Due(72 * kS + CoopBossAsk::kForceAfterUs).size() == 1);
+    }
+}
+
+TEST_CASE("gohma-start-2: the flag's rise right after the request is the same ask: one mark") {
+    Book b;
+    b.Publish(std::vector<Boss>{{0x6000, "Enemy_DungeonBoss_Koume", false}});
+    CHECK(b.Gate("SageOfSpirit_BossChange", 5 * kS) == Verdict::pass);
+    const auto first = b.OutFor(0x6000, 5 * kS, nullptr);
+    REQUIRE(first);
+    b.OwnerRose(0x6000, 5 * kS + 20'000);
+    CHECK(b.OutFor(0x6000, 5 * kS + 20'000, nullptr) == first);
+    b.OwnerRose(0x6000, 20 * kS);
+    CHECK(b.OutFor(0x6000, 20 * kS, nullptr) != first);
+}

@@ -87,6 +87,8 @@ void Book::OwnerRose(std::uint64_t key, std::uint64_t now_us) {
         return;
     }
     Owned& o = owned_[key];
+    // gohma-start-2: Gate marked this very ask a moment ago: a second mark would bring its copies the scene again.
+    if (o.rose_at != 0 && now_us - std::min(now_us, o.rose_at) < kSameAskUs) return;
     o.seq = ++next_seq_;
     o.rose_at = std::max<std::uint64_t>(now_us, 1);
 }
@@ -146,6 +148,8 @@ std::vector<Boss> Book::Due(std::uint64_t now_us) {
         const auto b = std::find_if(bosses_.begin(), bosses_.end(), [key](const Boss& x) { return x.key == key; });
         // gohma-start-2: alive, its ask is its start, and our game played that moments ago.
         if (b != bosses_.end() && !b->dead && PlayedHere(key, now_us, kStartPlayedUs)) continue;
+        // gohma-start-2: our game took its scene (our glue asked it) shortly before the mark came: it is that ask's.
+        if (c.taken_at != 0 && c.taken_at + kMarkUs >= c.asked_at) continue;
         // Its own flag rose since shortly before the owner's ask (the copy asks on its own: nothing to set).
         if (c.rose_at != 0 && c.rose_at + kForceAfterUs >= c.asked_at) {
             continue;
@@ -318,8 +322,14 @@ bool Book::PlayedHere(std::uint64_t key, std::uint64_t now_us, std::uint64_t wit
 
 void Book::StartTaken(std::string_view request, std::uint64_t now_us) {
     const std::string_view setting = CoopBossWatch::SettingOf(request);
-    if (!IsStart(setting)) return;
     std::lock_guard lock(mutex_);
+    if (!IsStart(setting)) {
+        for (const Boss& b : bosses_) {
+            const auto scene = b.copy ? CoopBossWatch::SceneOf(b.actor, setting) : std::nullopt;
+            if (scene && !PerPlayer(*scene)) copies_[b.key].taken_at = std::max<std::uint64_t>(now_us, 1);
+        }
+        return;
+    }
     for (const Boss& b : bosses_) {
         if (b.dead || StartOf(b.actor) != setting) continue;
         played_[b.key] = std::max<std::uint64_t>(now_us, 1);
@@ -335,6 +345,7 @@ void Book::StartTaken(std::string_view request, std::uint64_t now_us) {
 void Book::Reloaded() {
     std::lock_guard lock(mutex_);
     played_.clear();
+    for (auto& [key, c] : copies_) c.taken_at = 0;
 }
 
 void Book::MarkAgain(std::string_view actor, std::uint64_t now_us) {
