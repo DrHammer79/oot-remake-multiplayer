@@ -8,6 +8,7 @@
 // One decision maker: only the boss OWNER's game picks; a copy's game only shows the same pick (its copy boss faces
 // that player) and takes the hits aimed at its own Link. No session (Solo): nothing here is called.
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -141,6 +142,7 @@ inline std::optional<Candidate> FromPlace(std::uint8_t player, bool unfightable,
 struct Mood {
     std::optional<std::uint8_t> hitter;  // who hit it within kHitterUs (0 = our Link)
     std::uint64_t hit_at = 0;            // when that hit was (Policy tells a new hit from an old one by it)
+    std::uint64_t newest_at = 0;         // the last hit by anybody, one who waits for a turn too (0: not known)
     bool stunned = false;                // its own stun animation plays (IsStunFor): the nearest, not the hitter
     std::optional<std::uint8_t> volley;  // a boss with a ball rally: its random pick (CoopBossRally::FirstPick)
     // The final volley (bit n: player n, bit 0 our Link): not one of those it still waits for, so being close does not
@@ -186,6 +188,7 @@ private:
         std::uint32_t close = 0;             // bit n: player n is close
         std::optional<std::pair<std::uint8_t, std::uint64_t>> hit;  // the last hit seen (who, Mood::hit_at)
         bool hit_leads = false;  // that hit came after the last player who took the pick by coming close
+        std::uint64_t came_after = 0;  // Mood::newest_at when that player came close
     };
     std::map<std::uint64_t, State> state_;
 };
@@ -371,7 +374,9 @@ class Keeper {
 public:
     struct Seen {
         std::uint64_t sign = 0;        // its animation + brain verb + life this frame (any change = it acts)
-        bool hit = false;              // it hit someone or was hit (the aim board's hitter, a contact)
+        // It hit someone (a contact). Not a hit on it: one it does not answer is no act of its own, and a boss stuck at
+        // one player would never be given another while the players hit it (a hit that takes life changes the sign).
+        bool hit = false;
         bool actor_target = false;     // slot 0 holds an actor (kind 2) whose link still holds
         std::optional<std::uint8_t> aimed;  // whom the policy has it go at now
         std::uint8_t kind = 0;         // slot 0's kind byte (said with a loss)
@@ -639,12 +644,13 @@ private:
     struct Marks {
         std::uint8_t hitter = 0;
         std::uint64_t hit_at = 0;  // 0: no hit
-        std::uint64_t since = 0;   // when `hitter` took over
+        std::uint64_t since = 0;   // when `hitter` took over (a whole turn from here, however long its hit waited)
         std::uint8_t next = 0;     // another player who hit it since
         std::uint64_t next_at = 0;  // 0: none waits
         bool stunned = false;
     };
-    static bool Counts(std::uint64_t hit_at, std::uint64_t now_us);  // a hit within kHitterUs
+    static bool Counts(std::uint64_t at, std::uint64_t now_us);  // within kHitterUs
+    static bool HasTurn(const Marks& m, std::uint64_t now_us) { return Counts(std::max(m.hit_at, m.since), now_us); }
     static void TakeOver(Marks& m, std::uint64_t now_us);
     std::map<std::uint64_t, Marks> marks_;
     std::vector<Given> ours_;

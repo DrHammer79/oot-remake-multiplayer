@@ -353,9 +353,13 @@ std::optional<Pick> Policy::Choose(std::uint64_t boss, const proto::Vec3& boss_a
         s.hit_leads = false;
     } else if (const std::pair hit(*mood.hitter, mood.hit_at); s.hit != hit) {
         s.hit = hit;
-        s.hit_leads = true;
+        // A hit that waited for its turn (Board::HitBy) while somebody came close is older than that.
+        s.hit_leads = s.came_after == 0 || mood.hit_at > s.came_after;
     }
-    if (kept_came) s.hit_leads = false;  // the kept one (an attack holds it) came close after the hit
+    if (kept_came) {  // the kept one (an attack holds it) came close after the hit
+        s.hit_leads = false;
+        s.came_after = mood.newest_at;
+    }
     const Why why = mood.stunned ? Why::stunned : Why::nearest;
     // at_once: only the close rule's own pick (the gate lets it in at once); every other pick waits for the gate.
     const auto take = [&s](const Seen& p, Why w, bool at_once = false) {
@@ -368,6 +372,7 @@ std::optional<Pick> Policy::Choose(std::uint64_t boss, const proto::Vec3& boss_a
     const Seen& closest = hitter.who != nullptr && s.hit_leads ? came : near;
     if (closest.who != nullptr && !is_close(kept)) {
         s.hit_leads = false;
+        if (closest.who == came.who) s.came_after = mood.newest_at;
         return take(closest, why, true);
     }
     if (hold && kept.who != nullptr) return take(kept, why);  // C1: within an attack
@@ -688,7 +693,7 @@ void Board::HitBy(std::uint64_t boss, std::uint8_t player, std::uint64_t now_us)
     std::lock_guard lock(mutex_);
     Marks& m = marks_[boss];
     now_us = std::max<std::uint64_t>(now_us, 1);
-    if (m.hitter == player && Counts(m.hit_at, now_us)) {
+    if (m.hitter == player && HasTurn(m, now_us)) {
         m.hit_at = now_us;
     } else {
         m.next = player;
@@ -697,15 +702,16 @@ void Board::HitBy(std::uint64_t boss, std::uint8_t player, std::uint64_t now_us)
     TakeOver(m, now_us);
 }
 
-bool Board::Counts(std::uint64_t hit_at, std::uint64_t now_us) {
-    return hit_at != 0 && now_us >= hit_at && now_us - hit_at < kHitterUs;
+bool Board::Counts(std::uint64_t at, std::uint64_t now_us) {
+    return at != 0 && now_us >= at && now_us - at < kHitterUs;
 }
 
 void Board::TakeOver(Marks& m, std::uint64_t now_us) {
-    if (m.next_at == 0 || (Counts(m.hit_at, now_us) && now_us - m.since < kHitterUs)) return;
+    if (m.next_at == 0 || (HasTurn(m, now_us) && now_us - m.since < kHitterUs)) return;
     if (Counts(m.next_at, now_us)) {
         m.hitter = m.next;
-        m.hit_at = m.since = now_us;  // a whole turn, however long it waited
+        m.hit_at = m.next_at;  // (its own time: a player who came close after it keeps the boss, Policy)
+        m.since = now_us;
     }
     m.next_at = 0;
 }
@@ -723,9 +729,10 @@ Mood Board::MoodOf(std::uint64_t boss, std::uint64_t now_us) {
     if (it == marks_.end()) return mood;
     mood.stunned = it->second.stunned;
     TakeOver(it->second, now_us);
-    if (Counts(it->second.hit_at, now_us)) {
+    if (HasTurn(it->second, now_us)) {
         mood.hitter = it->second.hitter;
         mood.hit_at = it->second.hit_at;
+        mood.newest_at = std::max(it->second.hit_at, it->second.next_at);
     }
     return mood;
 }

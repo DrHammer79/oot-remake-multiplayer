@@ -283,6 +283,32 @@ TEST_CASE("fix-boss-aim-clock-mix-0153: a hitter keeps the boss 4 s, then the ne
     CHECK(b.MoodOf(kBoss, 31 * kS).hitter == P(2));
 }
 
+TEST_CASE("fix-boss-aim-clock-mix-0153: a hit that waited for its turn does not take the boss from one who came close since") {
+    constexpr std::uint64_t kS = 1'000'000;
+    for (const bool hit_again : {false, true}) {
+        CAPTURE(hit_again);
+        Board b;
+        Policy p;
+        std::vector<Candidate> c{At(0, 10.0f), At(1, 12.0f), At(2, 14.0f)};
+        const auto pick = [&](std::uint64_t t) {
+            const auto got = p.Choose(kBoss, {0, 0, 0}, c, b.MoodOf(kBoss, t));
+            REQUIRE(got);
+            return static_cast<int>(got->player);
+        };
+        b.HitBy(kBoss, 1, 10 * kS);
+        CHECK(pick(10 * kS) == 1);
+        b.HitBy(kBoss, 2, 11 * kS);  // waits for P1's 4 s
+        CHECK(pick(11 * kS) == 1);
+        c[0] = At(0, 1.0f);
+        CHECK(pick(12 * kS) == 0);  // our Link comes close after both hits
+        if (hit_again) b.HitBy(kBoss, 2, 13 * kS);
+        CHECK(pick(14 * kS - 1) == 0);
+        CHECK(pick(14 * kS) == (hit_again ? 2 : 0));  // P2's turn: only a hit made since leads
+        CHECK(pick(18 * kS - 1) == (hit_again ? 2 : 0));
+        CHECK(pick(18 * kS) == 0);
+    }
+}
+
 TEST_CASE("fix-boss-aim-clock-mix-0153: 1, 2 and 4 players who all hit: the boss goes at each, no more than a change per 4 s") {
     using CoopBossAim::TargetGate;
     using V = TargetGate::Verdict;
