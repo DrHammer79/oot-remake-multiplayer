@@ -75,8 +75,9 @@ inline constexpr int kSlotClose = 6;                          // vtable slot: cl
 inline constexpr std::uint64_t kSetPaneText = 0x43b970;       // f_8045b970 (layout, "Pane", &ref, 1, 0): @ alias too
 inline constexpr std::uint64_t kPaneByName = 0x76e2b0;        // f_8078e2b0 (layout, "Pane") -> the pane, or 0
 inline constexpr std::uint64_t kPaneFlags = 0xa8;             // u32: bits 22..25 the kind, 2 a text pane
-inline constexpr std::uint64_t kPaneSetSize = 0x152b220;      // f_8154b220 (pane, const float size[2]): at least 0,
-                                                              // marks the pane dirty (docs/game-ui.md)
+inline constexpr std::uint64_t kPaneSizeDirty = 0x152b260;    // f_8154b260 (pane): its size marked changed. The end of
+                                                              // the game's SetSize, f_8154b220 (pane, s0 w, s1 h), whose
+                                                              // s1 our call cannot give (docs/game-ui.md)
 inline constexpr std::uint64_t kPaneSizeAt = 0x58;            // f32 x2: a pane's own width, height (CoopPauseTab)
 inline constexpr std::uint64_t kSetColour0 = 0x150c740;       // f_8152c740 (text box, float rgba[4]): +0x1d4
 inline constexpr std::uint64_t kSetColour1 = 0x150c810;       // f_8152c810 (text box, float rgba[4]): +0x1e4
@@ -164,7 +165,7 @@ inline constexpr std::size_t kBannerWidth = 2600, kBannerLines = 1;
 // owner-top-text-cut-short-0152 (owner, v0.15.1 shot: "Wolf got the Deku Nuts, the ..."; "The text should go across
 // the screen"): kBannerWidth is the game's own pane (about half the picture), so a notice of ours was paged at 26 em
 // and its first page ended " ..." far from the screen's edge. While a line of ours is up, Banner widens the game's own
-// T_Text_00 and its frame W_Bg_00 by the game's SetSize (f_8154b220; their sizes given back for the game's own lines),
+// T_Text_00 and its frame W_Bg_00 as the game's SetSize does (f_8154b220; their sizes given back for the game's own lines),
 // so our line has kBannerWideWidth: 40 em, T_Text_00 2100 -> about 3230 of the 3840 picture, the frame grown as much.
 inline constexpr std::size_t kBannerWideWidth = 4000;
 // The room a line of ours has on the banner now: kBannerWideWidth once the banner's two panes were found with their

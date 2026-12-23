@@ -39,7 +39,7 @@ struct FakeGame final : ui::Game {
     // The text box the game's pane setter writes: it keeps the text's pointer at +0xf0 (f_80459680), or a copy's
     // (copy_to) when a game kept its own.
     std::uint64_t set_box = 0, copy_to = 0;
-    bool keep_size = true;   // the SetSize call keeps the size it is given (false: a game that does not)
+    bool keep_size = true;   // the pane keeps the size it was given (false: a game that puts another there)
 
     bool Read(std::uint64_t a, void* out, std::size_t n) override {
         auto* o = static_cast<std::uint8_t*>(out);
@@ -63,9 +63,13 @@ struct FakeGame final : ui::Game {
             if (text == 0) Read(x[2], &text, sizeof text);   // (the Ref's first word)
             Put<std::uint64_t>(set_box + ui::addr::kBoxText, text);
         }
-        if (f == kMain + ui::addr::kPaneSetSize && keep_size) {   // (the game's SetSize: the size kept at +0x58)
-            float size[2] = {};
-            if (Read(x[1], size, sizeof size)) Write(x[0] + ui::addr::kPaneSizeAt, size, sizeof size);
+        if (f == kMain + 0x152b220) {   // (the game's SetSize: w, h in s0, s1, which this call does not give: 0)
+            const float size[2] = {};
+            Write(x[0] + ui::addr::kPaneSizeAt, size, sizeof size);
+        }
+        if (f == kMain + ui::addr::kPaneSizeDirty && !keep_size) {
+            const float size[2] = {};
+            Write(x[0] + ui::addr::kPaneSizeAt, size, sizeof size);
         }
         if (f == kMain + ui::addr::kPaneByName && !panes.empty()) {
             const auto p = panes.find({x[0], x[1]});
@@ -1184,6 +1188,11 @@ TEST_CASE("native ui: a line of ours goes across the screen on the widened banne
             CHECK(w.g.Get<float>(kFrame + ui::addr::kPaneSizeAt) == doctest::Approx(1880.0f + tw - 2100.0f));
             CHECK(w.g.Get<float>(kFrame + ui::addr::kPaneSizeAt) <= 0.95f * 3840.0f);
             CHECK(w.g.Get<float>(kFrame + ui::addr::kPaneSizeAt + 4) == 136.0f);   // (the height its own)
+            // The game told of both, once each.
+            const auto told = w.g.CallsTo(At(ui::addr::kPaneSizeDirty));
+            REQUIRE(told.size() == 2);
+            CHECK(told[0].x[0] == kPane);
+            CHECK(told[1].x[0] == kFrame);
             // A load while ours is wide (no banner screen), then the same banner object back: the panes still at our
             // wide size are not taken as their own (review on top): the game's own line still gets 2100 / 1880 back.
             const auto vt = w.g.Get<std::uint64_t>(kBanner);
@@ -1195,6 +1204,7 @@ TEST_CASE("native ui: a line of ours goes across the screen on the widened banne
             b.Step(w.g, w.ring, std::nullopt, 1100);
             CHECK(w.g.Get<float>(kPane + ui::addr::kPaneSizeAt) == 2100.0f);
             CHECK(w.g.Get<float>(kFrame + ui::addr::kPaneSizeAt) == 1880.0f);
+            CHECK(w.g.CallsTo(At(ui::addr::kPaneSizeDirty)).size() == 4);   // (told of these too)
         } else {
             // Not kept: both their own size, and the line stays the game's width from now on.
             CHECK(ui::BannerWidth() == ui::kBannerWidth);
