@@ -820,7 +820,7 @@ The rupees, hearts and ammo that an enemy, a pot, grass or a rock leaves ([objec
 | 37 | `DROP_TAKE` | 2 | both | `u8` player field, object id (kind made, or since version 10 kind placed: a bush's or grass tuft's fixed loot by its placement hash), `u8` reason (0 picked up, 1 blinked out; others refused) |
 | 38 | `DROP_ASK` | 2 | both | `u8` player field, scene (string, 1 to 64): the sender came into this scene and asks for its drops |
 
-Type 39 is kept for drops and not used. A `DROP_SPAWN` told again may come from any game that still shows the drop, so the maker in its id need not be the sender.
+Type 39 is kept for drops and not used. A `DROP_SPAWN` told again may come from any game that still shows the drop, so the maker in its id need not be the sender. A sourced one told again counts as its maker's for the one-game-per-source rule, whoever tells it (fix-drops-own-number-rejoin-0153): it reaches a player who came in after the roller left, and the roller itself when it comes back.
 
 ### Gimmick events (`DUNGEON_EVENT`)
 

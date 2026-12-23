@@ -6182,7 +6182,12 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
             // no twin of ours (row 348): two shares make the same kind side by side by design.
             const bool rogue_share = made && rogue_run_on_ && CoopRogueArena::RowOf(rogue_arena_).Circle() &&
                                      CoopRogueWaves::FindKind(spawn->actor) != nullptr;
-            if (rogue_share || trial_boss) {
+            // fix-trial-no-enemies-after-host-load-0153: our own run enemy back after our arena loaded again (another
+            // game's now, larvae-return): a run enemy as before the load, in a room too. Else the caps did not count it
+            // and its death was no kill of the run.
+            const bool rogue_back = returned && rogue_run_on_ && !by_slot && !raised && !prop &&
+                                    CoopRogueWaves::FindKind(spawn->actor) != nullptr;
+            if (rogue_share || trial_boss || rogue_back) {
                 rogue_ids_.insert(spawn->id);  // (design-rogue-bosses: a Trial boss is a run enemy: kill gate, clean-up)
             }
             if (made && !by_slot && IsRunTimeSpawn(spawn->actor) && !rogue_share && !raised && !returned &&

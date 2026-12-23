@@ -597,6 +597,7 @@ std::vector<Director::LookView> Director::NativeLooks() const {
             if (d.number == kDonorBase + s.number && d.phase == Phase::live && d.actor_name == t->donor) {
                 v.donor = d.actor;
             }
+            if (d.number == kDonorBase + s.number && d.phase == Phase::idle && d.elink_wait_said_ms != 0) v.room_wait = true;
         }
         out.push_back(std::move(v));
     }
@@ -665,6 +666,14 @@ std::optional<Call> Director::Step(Guest& guest, bool after_call, std::uint64_t 
     for (const auto& t : input_.targets) {
         SlotFor(t.number);
     }
+    for (auto& s : slots_) {
+        if (s.phase == Phase::live || Wanted(s.number) == nullptr) {
+            s.missing_since_ms = 0;
+        } else if (s.missing_since_ms == 0) {
+            s.missing_since_ms = now_ms == 0 ? 1 : now_ms;
+        }
+    }
+    LookRoomStep(guest, now_ms);
     // The frame's call budget goes round the puppets: each frame starts one
     // slot further on, so with many puppets (up to 15) the last ones are not
     // starved by the first ones' calls.
@@ -987,6 +996,7 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
     if (const std::uint32_t loads = NativeSceneLoads(); loads != native_scene_loads_) {
         native_scene_loads_ = loads;
         RetryNativeCharacters(false);  // fix-carry-refused-custom-models-0144: our zone loaded
+        for (auto& r : look_retry_) r.Reset();
     }
     if (pending_ == Pending::dress && ++dress_not_made_ >= kDressNotMade && character_apply_state_ == 1) {
         character_apply_state_ = 2;
@@ -3632,34 +3642,40 @@ int Director::LivePlayerEffectBodies() const {
 // fix-create-oom-crash-0144: true while this create waits at the scene's gate (coop_create_gate.h). A heavy body (a
 // Player-effect body: puppet copy or real Player copy; or a Navi look copy) that may go holds the gate's claim until it is
 // answered (Next gives it back), so never two heavy creates are in flight; a donor's heavy body is asked after its
-// player's own heavy body is live (or kDonorAfterOwnMs after that one was wanted), so a remote player in a full scene
-// costs one heavy actor, not two at once.
+// player's own heavy body is live (or was missing for kDonorAfterOwnMs), so a remote player in a full scene costs one
+// heavy actor, not two at once. While the own body waits for room in the effect heap the donor waits too, however long:
+// it would take that very room, and the real Player could then never be made.
 bool Director::CreateGateWait(Slot& slot, const Target& target, std::uint64_t now_ms) {
     // fix-regress-lichii-0144: players' bodies before Navi looks: a player's body that waits here keeps a look copy from
     // taking the claim (CoopCreateGate::kPlayerFirstMs).
     const bool player_body = CoopELinkHeap::IsPlayerEffectActor(target.actor);
     // (not while its ELinkUserCreate heap wait runs: that body asks nothing then, so a look copy may go meanwhile and a
     // player whose body cannot fit is still shown by Navi)
-    if (player_body && now_ms >= slot.elink_wait_until) create_gate_->WantPlayerBody(now_ms);
-    if (create_gate_->WaitLeft(input_.scene, now_ms) != 0) return true;  // (said with the drop that began it)
     const auto heavy = [](std::string_view name) {
         return CoopELinkHeap::IsPlayerEffectActor(name) || IsLookCopy(name);
     };
-    if (!heavy(target.actor)) return false;
-    if (const std::uint8_t player = PlayerOf(slot.number); player != slot.number) {
+    const Target* behind = nullptr;   // its player's own body, which this donor waits for
+    if (const std::uint8_t player = PlayerOf(slot.number); player != slot.number && heavy(target.actor)) {
         for (const auto& own : slots_) {
             if (own.number != player) continue;
             const Target* own_target = Wanted(player);
             if (own_target != nullptr && heavy(own_target->actor) && own.phase != Phase::live &&
-                now_ms - own.wanted_since_ms < kDonorAfterOwnMs) {
-                if (!slot.donor_wait_said) {
-                    slot.donor_wait_said = true;
-                    Say("P" + std::to_string(slot.number) + ": " + target.actor + " waits for P" +
-                        std::to_string(player) + "'s own body (" + own_target->actor + ") to be live first");
-                }
-                return true;
+                (StillAwaited(own, now_ms) || (own.phase == Phase::idle && own.elink_wait_said_ms != 0))) {
+                behind = own_target;
             }
         }
+    }
+    // (nor while it is held behind that body: it asks nothing then either)
+    if (player_body && behind == nullptr && now_ms >= slot.elink_wait_until) create_gate_->WantPlayerBody(now_ms);
+    if (create_gate_->WaitLeft(input_.scene, now_ms) != 0) return true;  // (said with the drop that began it)
+    if (!heavy(target.actor)) return false;
+    if (behind != nullptr) {
+        if (!slot.donor_wait_said) {
+            slot.donor_wait_said = true;
+            Say("P" + std::to_string(slot.number) + ": " + target.actor + " waits for P" +
+                std::to_string(PlayerOf(slot.number)) + "'s own body (" + behind->actor + ") to be live first");
+        }
+        return true;
     }
     slot.donor_wait_said = false;
     return !create_gate_->Claim(this, slot.number, now_ms, !player_body);
@@ -3672,9 +3688,14 @@ bool Director::ELinkRoomWait(Slot& slot, const Target& target, Guest& guest, std
     if (elink_need_ == 0) elink_need_ = eh::kNeedDefault;
     const eh::Reading heap =
         eh::Read([&guest](std::uint64_t a, void* out, std::size_t n) { return guest.Read(a, out, n); }, input_.main_base);
-    // The body that SHOWS this player (its own slot, wanted shown) vs a hidden one (a donor, a fresh spare, one made
-    // parked): the hidden one leaves the last user's room to the shown one.
-    const bool shown = target.show != Show::hide && slot.number < kDonorBase;
+    // The body that SHOWS this player (its own slot, or its donor standing in, wanted shown) vs a hidden one (a parked
+    // donor, a fresh spare, one made parked): the hidden one leaves the last user's room to the shown one.
+    const std::uint8_t player = PlayerOf(slot.number);
+    const eh::BodyKind kind = player != slot.number       ? eh::BodyKind::donor
+                              : slot.number < kDonorBase ? eh::BodyKind::own
+                                                         : eh::BodyKind::spare;
+    const bool shown = eh::LastRoom(kind, target.show != Show::hide,
+                                    kind == eh::BodyKind::donor && OwnBodyToCome(player, now_ms));
     const std::string who = "P" + std::to_string(slot.number) + ": ";
     const std::string body = target.actor + (shown ? " (shown)" : " (hidden)");
     const std::string line = eh::Line(heap, elink_need_, LivePlayerEffectBodies());
@@ -3693,6 +3714,7 @@ bool Director::ELinkRoomWait(Slot& slot, const Target& target, Guest& guest, std
             Say(who + line + ": creates are not held on it this run");
         }
         slot.elink_free_before = 0;
+        slot.elink_wait_said_ms = 0;   // (it waits no more)
         return false;
     case eh::Verdict::make:
         break;
@@ -3707,6 +3729,71 @@ bool Director::ELinkRoomWait(Slot& slot, const Target& target, Guest& guest, std
     }
     slot.elink_free_before = heap.free;
     return false;
+}
+
+bool Director::OwnBodyToCome(std::uint8_t player, std::uint64_t now_ms) const {
+    for (const auto& s : slots_) {
+        if (s.number == player || s.number == 0 || s.number >= kDonorBase || s.phase == Phase::live) continue;
+        const Target* t = Wanted(s.number);
+        if (t == nullptr || t->show == Show::hide || !CoopELinkHeap::IsPlayerEffectActor(t->actor)) continue;
+        if (StillAwaited(s, now_ms)) return true;
+    }
+    return false;
+}
+
+void Director::LookRoomStep(Guest& guest, std::uint64_t now_ms) {
+    namespace eh = CoopELinkHeap;
+    if (input_.scene.empty() || now_ms - look_room_ms_ < kELinkWaitMs) return;
+    look_room_ms_ = now_ms;
+    const auto busy = [](std::uint8_t n, const Target& t) { return CopyBusy(n, t); };
+    std::uint8_t waits = 0;   // a player whose shown body waits for room: their own, or the donor that stands in
+    for (const auto& s : slots_) {
+        const Target* t = Wanted(s.number);
+        if (t == nullptr || t->show == Show::hide || s.phase != Phase::idle || s.elink_wait_said_ms == 0) continue;
+        const std::uint8_t n = PlayerOf(s.number);
+        const bool own = s.number >= 1 && s.number < kDonorBase;
+        // (a donor held to two rooms for another player's own body gets no room this way)
+        if (own || (n != s.number && !OwnBodyToCome(n, now_ms))) waits = n;
+    }
+    if (waits != 0) {
+        for (const auto& d : slots_) {
+            const std::uint8_t n = PlayerOf(d.number);
+            if (n == d.number || d.phase != Phase::live || !eh::IsPlayerEffectActor(d.actor_name)) continue;
+            const Target* own = Wanted(n);
+            if (own == nullptr || own->donor.empty() || own->show != Show::hide || busy(n, *own)) continue;
+            // By the look's own give-up: the donor and the real Player that wears its textures go together.
+            NativeLookFailed(n, own->look_key, true);
+            Say("P" + std::to_string(n) + ": not shown here: its look donor gives its room to P" + std::to_string(waits));
+            return;   // (one at a time: the next only if that was not enough)
+        }
+        return;
+    }
+    // A try is two heavy creates. Not while the PC is nearly out of memory, and not in a scene where the game dropped a
+    // create for want of memory (coop_create_gate.h): that player stays the plain copy until our next scene load.
+    // (WaitLeft first: it makes the gate's count this scene's)
+    if (memory_low_ || create_gate_->WaitLeft(input_.scene, now_ms) != 0 || create_gate_->DropsHere() != 0) return;
+    eh::Reading heap;
+    bool read = false;
+    for (std::uint8_t n = 1; n < look_retry_.size(); ++n) {
+        const bool waited = NativeLookWaited(n);
+        const Target* t = waited ? Wanted(n) : nullptr;
+        bool room = t != nullptr && eh::IsPlayerEffectActor(t->actor) && !input_.local_event && !busy(n, *t);
+        if (room) {
+            if (!read) {
+                read = true;
+                heap = eh::Read([&guest](std::uint64_t a, void* out, std::size_t size) { return guest.Read(a, out, size); },
+                                input_.main_base);
+            }
+            room = eh::Decide(heap, t->show != Show::hide, elink_need_ != 0 ? elink_need_ : eh::kNeedDefault) !=
+                   eh::Verdict::wait;
+        }
+        // (a player not wanted here is no Due: another director's, or gone)
+        if (waited && t == nullptr) continue;
+        if (!look_retry_[n].Due(waited, room, now_ms)) continue;
+        Say("P" + std::to_string(n) + ": there is room: its real Player is tried again");
+        NativeLookRetry(n);
+        return;
+    }
 }
 
 void Director::ELinkTook(Slot& slot, Guest& guest) {
@@ -11934,6 +12021,14 @@ void NativeLookSceneLoaded() {
         }
     }
     g_native_scene_loads.fetch_add(1, std::memory_order_relaxed);  // (Director: its failed characters tried again)
+}
+
+bool NativeLookWaited(std::uint8_t number) {
+    return number >= 1 && number < g_look_waited.size() && g_look_waited[number].load(std::memory_order_relaxed) != 0;
+}
+
+void NativeLookRetry(std::uint8_t number) {
+    if (number >= 1 && number < g_look_waited.size()) g_look_waited[number].store(0, std::memory_order_relaxed);
 }
 
 bool NativeLookRefused(std::uint8_t number, std::uint64_t look_key) {
