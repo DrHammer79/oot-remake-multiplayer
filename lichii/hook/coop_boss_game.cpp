@@ -1344,7 +1344,7 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
         event = aim_event;
     }
     const auto want_set = [&](const CoopBossWatch::AimRead& r, std::uint64_t want, std::string_view whom,
-                              bool force = false, bool close = false) {
+                              bool force = false, bool close = false, bool drop = false) {
         // Only while the AI already goes at an actor (kind 2: its fight, not an intro or a place), and never two
         // Sets in one frame (the next frame sets the next boss). force (phase 1b, an idle boss with nobody else to
         // go at): the same actor is set again.
@@ -1358,6 +1358,7 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
         gf.force = force;
         gf.own_target = CoopBossAim::KeepsOwnTarget(r.actor);
         gf.close = close;  // fix-boss-target-t1b-0151: a new close pick goes in at once
+        gf.drop = drop;    // bongo-poison-idle: slot 0's player is off the stage, the pick is on it
         const auto verdict = TheAimGate().Judge(r.key, now_us, gf);
         if (verdict == CoopBossAim::TargetGate::Verdict::held_attack ||
             verdict == CoopBossAim::TargetGate::Verdict::held_dwell) {
@@ -1415,8 +1416,15 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
     struct RootPick {
         std::optional<std::uint8_t> player;
         std::uint64_t key = 0;  // the root (its blackboard holds each part's order)
+        std::uint32_t on_stage = 0;  // FilterStage's bits (0: no stage, or nobody on it)
     };
     std::map<std::string_view, RootPick> root_picks;
+    // The player slot 0 holds now (0 our Link), nothing for no player.
+    const auto held = [](const CoopBossWatch::AimRead& r) -> std::optional<std::uint8_t> {
+        if (r.who == CoopBossWatch::AimWho::ours) return std::uint8_t{0};
+        if (r.who == CoopBossWatch::AimWho::copy) return r.player;
+        return std::nullopt;
+    };
     static const bool grab_any = Env("LICHII_COOP_BOSS_GRAB_ANY") != "0";  // B-GRAB
     const std::uint32_t in_water = g_in_water.load(std::memory_order_relaxed);
     const auto who = [](std::uint8_t p) { return p == 0 ? std::string("our Link") : "P" + std::to_string(p); };
@@ -1443,6 +1451,9 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
             }
             const auto a = attacks.find(r.key);
             const std::optional<bool> attacking = a == attacks.end() ? std::nullopt : a->second;
+            // bongo-poison-idle: our Link off the drum while another is on it: no hand goes at it, the grab too.
+            const std::uint32_t on_stage = rpick->second.on_stage;
+            const bool our_link_fits = CoopBossAim::StageAllows(on_stage, 0);
             bool order_read = false;
             bool our_link = false;
             bool at_once = false;
@@ -1457,7 +1468,8 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
                     }
                 }
                 order_read = hand_order.has_value();
-                our_link = hand_order && CoopBossAim::HandKeepsOurLink(*hand_order, attacking, clap_any);
+                our_link = our_link_fits && hand_order &&
+                           CoopBossAim::HandKeepsOurLink(*hand_order, attacking, clap_any);
                 at_once = CoopBossAim::PartPickAtOnce(our_link, attacking);
                 static std::map<std::uint64_t, std::pair<std::int32_t, std::uint8_t>> hand_said;
                 static std::uint32_t hand_lines = 0;
@@ -1466,21 +1478,22 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
                     it->second = now;
                     if (++hand_lines <= 64 || hand_lines % 100 == 0) {
                         LOG_INFO(Core, "coop: boss aim: {} order {}: goes at {} ({})", r.actor, now.first,
-                                 !order_read ? std::string("its own search's") : who(now.second),
+                                 !order_read && our_link_fits ? std::string("its own search's") : who(now.second),
                                  !order_read ? "the order not read"
                                  : our_link  ? "it may take hold of the player: our Link"
                                              : "its body's pick");
                     }
                 }
             }
-            if (!order_read) {
+            if (!order_read && our_link_fits) {
                 CoopBossAim::TheBoard().Own(r.key, std::nullopt);
                 continue;
             }
             const std::uint8_t p = our_link ? 0 : *rpick->second.player;
             CoopBossAim::TheBoard().Own(r.key, p);
             const std::uint64_t want = p == 0 ? link : copy_of(p);
-            want_set(r, want, p == 0 ? std::string("our Link") : who(p) + "'s copy", false, at_once);
+            want_set(r, want, p == 0 ? std::string("our Link") : who(p) + "'s copy", false, at_once,
+                     CoopBossAim::StageDrops(on_stage, held(r)));
             continue;
         }
         const auto boss_at = PlaceOf(guest, r.key);
@@ -1583,6 +1596,19 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
         // (kAreaM) stands for the room: Ganondorf's scene is the whole castle, and a player's room is not known.
         // In his final volley: those of them who have not returned a ball yet (Rally::StillToReturn).
         const bool we_are_up = CoopDbno::OurState() == CoopDbno::State::up;
+        if (const auto stage = CoopBossAim::StageOf(r.actor)) {
+            root.on_stage = CoopBossAim::FilterStage(candidates, *stage, we_are_up);
+            static std::map<std::uint64_t, std::uint32_t> stage_said;
+            static std::uint32_t stage_lines = 0;
+            if (auto [it, fresh] = stage_said.try_emplace(r.key, root.on_stage);
+                candidates.size() > 1 && (fresh || it->second != root.on_stage)) {
+                it->second = root.on_stage;
+                if (++stage_lines <= 64 || stage_lines % 100 == 0) {
+                    LOG_INFO(Core, "coop: boss aim: {}: players on his stage (bits {:#x}, bit 0 our Link): {}", r.actor,
+                             root.on_stage, root.on_stage != 0 ? "only they are his targets" : "nobody, the game's own rule");
+                }
+            }
+        }
         const auto up_and_here = [&candidates, &boss_at, we_are_up] {
             std::vector<std::uint8_t> fit;
             for (const auto& c : candidates) {
@@ -1712,7 +1738,7 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
         }
         if (refill) {
             // G1: our Link first when it is up and here (its attack permission is sure), else the policy's pick.
-            const bool link_up = link != 0 && (villains & 1u) == 0 &&
+            const bool link_up = link != 0 && (villains & 1u) == 0 && CoopBossAim::StageAllows(root.on_stage, 0) &&
                                  CoopDbno::OurState() == CoopDbno::State::up &&
                                  std::any_of(candidates.begin(), candidates.end(),
                                              [](const CoopBossAim::Candidate& c) { return c.player == 0; });
@@ -1737,7 +1763,7 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
         }
         const std::uint64_t want = pick->player == 0 ? link : copy_of(pick->player);
         want_set(r, want, pick->player == 0 ? std::string("our Link") : "P" + std::to_string(pick->player) + "'s copy",
-                 force, pick->close);
+                 force, pick->close, CoopBossAim::StageDrops(root.on_stage, held(r)));
     }
     // Her hits on a real-Player copy: to that player's game (the boss's samples, ObjectComponent::aim).
     for (const auto& c : contacts) {

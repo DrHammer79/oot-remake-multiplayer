@@ -137,6 +137,8 @@ TargetGate::Verdict TargetGate::Judge(std::uint64_t boss, std::uint64_t now_us, 
     s.seen = f.current;
     if (f.own_target) return Verdict::none;  // fix-morpha-stuck-0153
     if (f.want == 0 || (f.want == f.current && !f.force)) return Verdict::none;
+    // bongo-poison-idle: at once, but not again while our own Set of it may still be on its way to slot 0.
+    if (f.drop && (f.want != s.put || now_us - s.changed_at >= kReassertUs)) return Verdict::set;
     if (f.want == s.ours && s.overwritten) {
         // T1b (b): our pick again over the game's write, between attacks, once per kReassertUs.
         if (f.attacking == true) return Verdict::held_attack;
@@ -423,6 +425,35 @@ void FilterLand(std::span<Candidate> candidates, std::uint32_t in_water) {
         if (c.player != 0 && c.player < 32 && (in_water >> c.player & 1u) != 0) c.ok = false;
     }
 }
+
+std::optional<Stage> StageOf(std::string_view actor) {
+    // The drum's middle (docs/dungeons-boss.md) and BongoBongoParam's DamageStageRadius.
+    if (actor == kBongo) return Stage{{-138.3f, -11.5f, 22.0f}, 12.0f, 1.0f};
+    return std::nullopt;
+}
+
+bool OnStage(const Stage& stage, const coop::protocol::Vec3& at) {
+    const float dx = at[0] - stage.centre[0], dz = at[2] - stage.centre[2];
+    return dx * dx + dz * dz <= stage.radius * stage.radius && at[1] >= stage.centre[1] - stage.below;
+}
+
+std::uint32_t FilterStage(std::span<Candidate> candidates, const Stage& stage, bool our_link_up) {
+    std::uint32_t on = 0;
+    for (const Candidate& c : candidates) {
+        if (c.ok && c.player < 32 && (c.player != 0 || our_link_up) && OnStage(stage, c.at)) on |= 1u << c.player;
+    }
+    if (on == 0) return 0;
+    for (Candidate& c : candidates) {
+        if (!StageAllows(on, c.player)) c.ok = false;
+    }
+    return on;
+}
+
+bool StageAllows(std::uint32_t on, std::uint8_t player) {
+    return on == 0 || (player < 32 && (on >> player & 1u) != 0);
+}
+
+bool StageDrops(std::uint32_t on, std::optional<std::uint8_t> held) { return held && !StageAllows(on, *held); }
 
 void FilterOurLink(std::span<Candidate> candidates) {
     for (Candidate& c : candidates) {

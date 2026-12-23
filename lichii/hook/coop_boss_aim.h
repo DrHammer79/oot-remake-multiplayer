@@ -335,6 +335,8 @@ private:
 // once, mid-attack and within the dwell. (b) Reassert: when the game's own perception writes another body over our
 // pick (it puts our own Link back), our pick is set again on the next frame between attacks, at most once per
 // kReassertUs (the old put-back wrote kSetsPerSecond a second against it), and counted (the fight's end line).
+// bongo-poison-idle: (c) slot 0 holds a player who is off the boss's stage while another is on it (Frame::drop): the
+// pick goes in at once, over the game's own write too.
 inline constexpr std::uint64_t kGateDwellUs = 4'000'000;
 inline constexpr std::uint64_t kReassertUs = 1'000'000;
 class TargetGate {
@@ -346,6 +348,7 @@ public:
         bool force = false;                  // the keeper's idle: the same actor again
         bool close = false;                  // T1b: the pick is within kCloseM (Pick::close)
         bool own_target = false;             // KeepsOwnTarget: never set
+        bool drop = false;                   // StageDrops: slot 0 holds a player who may not be its target
     };
     // reassert: set (b) above, our pick again over the game's own write.
     enum class Verdict : std::uint8_t { none, set, held_attack, held_dwell, reassert };
@@ -434,6 +437,23 @@ bool HandKeepsOurLink(std::int32_t order, std::optional<bool> attacking, bool cl
 bool PartPickAtOnce(bool our_link, std::optional<bool> attacking);
 // LandOnly: every other player whose bit is set in `in_water` (bit n: player n) is not ok. Our Link (0) stays.
 void FilterLand(std::span<Candidate> candidates, std::uint32_t in_water);
+// bongo-poison-idle: a boss that attacks only a target on its stage. Bongo Bongo's selector asks each frame whether
+// slot 0's target is on the drum (main+0x2b146f0: within DamageStageRadius of the middle on the floor plane, and not
+// more than 1 m below it) and starts his 5 s wait again while it is not. So a target in the poison stops his attacks at
+// everybody. With a player on the drum only those on it are his targets; with nobody on it nothing changes.
+struct Stage {
+    coop::protocol::Vec3 centre;
+    float radius = 0.0f;
+    float below = 0.0f;  // this far under the centre is still on it
+};
+std::optional<Stage> StageOf(std::string_view actor);
+bool OnStage(const Stage& stage, const coop::protocol::Vec3& at);
+// The ok candidates on the stage (bit n: player n, bit 0 our Link, only while `our_link_up`). When there is one, every
+// other candidate is not ok; none (0): the candidates stay as they are.
+std::uint32_t FilterStage(std::span<Candidate> candidates, const Stage& stage, bool our_link_up);
+// FilterStage's bits: may this player be the target; and must slot 0's present one go (nothing: not a player, no).
+bool StageAllows(std::uint32_t on, std::uint8_t player);
+bool StageDrops(std::uint32_t on, std::optional<std::uint8_t> held);
 // KeepsOurLink: only our Link stays ok.
 void FilterOurLink(std::span<Candidate> candidates);
 // B-GRAB (section 10, Part of #150): in the Spin the grab is real only on the Link of the game that runs the tentacle

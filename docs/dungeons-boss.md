@@ -1751,6 +1751,21 @@ actor; that the selector [1]'s input key is the hand's `ActionState` (a blackboa
 and whether it still picks the clap with one hand dead; HandIndex 1's branch (main+0x28bc5c0, read as RightHand); who writes
 `IsInterruptLeftHand`/`IsInterruptRightHand` (native main+0x264c728, owner class not named). Not seen in a game.
 
+### Bongo Bongo's on-stage check (bongo-poison-idle, read only)
+
+Read from main (build e0f3ccfa) and `BongoBongoParam`; not seen in a game.
+- `SelectorBongoBongoActionSeq`'s update (main+0x2b13d40) calls main+0x2b146f0 at +0x2b13f20 and +0x2b13fb8 and puts the
+  answer in its output `IsOnStage` [node+0x198].
+- True when all three hold: the distance on the floor plane from the stage's centre [node+0xd4..0xdc] to `TargetPos`
+  [node+0x178] is at most a float of `BongoBongoParam` (taken to be `DamageStageRadius`, 12.0 m: the only stage radius in
+  it); the target is not more than 1.0 m below the centre; slot 0's target is not in state 7 (main+0x3062550; what that
+  state is, is not known).
+- `TargetPos` is the place of slot 0's target. The owner's own Link is not asked for.
+- The centre is the body's blackboard Vec3 `Enemy_DungeonBoss_BongoBongo_CenterPos`. Who writes it was not found; the
+  drum's middle (-138.3, -11.5, 22.0) is used for it.
+- While it is false in the Wait child, the wait counter [node+0x20] (300 frames, 5 s) is set back to full every frame.
+  So he attacks only after 5 s in a row with a target on the drum. Solo: Link off the drum, no attacks.
+
 ## Gohma's intro skipped and her AI restarted on a second visit (fix-boss-gohma-intro-0151, 0.15.1)
 
 **Seen.** Owner, rc-0151-2 boss tour (local co-op): "after the entering cutscene the Gohma introduction never plays";
