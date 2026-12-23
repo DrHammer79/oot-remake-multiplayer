@@ -13410,6 +13410,71 @@ TEST_CASE("objects: fix-owner-boss-guest-stun-0152: a boss copy's stun carries i
     }
 }
 
+// fix-phantom-ganon-rally-0152: a ball sent back by a player who does not own him: his copy's hit goes to his owner,
+// whose game plays it; if that puts him not down, his own knock-down is asked; down already: nothing.
+TEST_CASE("objects: fix-phantom-ganon-rally-0152: another player's returned ball always puts him down once") {
+    const proto::HitRecord rec = StunRecord();
+    const std::pair<const char*, const char*> bosses[] = {
+        {"Enemy_DungeonBoss_PhantomGanon", "DownTimeReaction_Start"},
+        {"Enemy_DungeonBoss_Ganondorf", "LightBallDamage_Start"}};
+    for (const auto& [name, fall] : bosses) {
+        CAPTURE(name);
+        {   // The copy (player 1; the owner is player 2): the hit read as ours goes out as a DAMAGE of 0.
+            Sync copy;
+            copy.SetHurt(true);
+            const Seen c = Enemy(0x200, 0x11, 2, 0.0f, name);
+            Tick(copy, 0, {c}, 1);
+            Own(copy, *copy.IdOf(0x200), 2, 4);
+            Tick(copy, 50 * kMs, {c}, 1);
+            Seen hit = c;
+            hit.own_hit = true;
+            hit.boss_hit_ours = true;
+            hit.hit_record = rec;
+            Tick(copy, 100 * kMs, {hit});
+            const auto damage = All<proto::Damage>(Tick(copy, 210 * kMs, {c}));
+            REQUIRE(damage.size() == 1);
+            CHECK(damage[0].amount == 0);
+            CHECK(damage[0].hit_record);
+        }
+        enum class Case { replay_works, replay_fails, down_already };
+        for (const Case k : {Case::replay_works, Case::replay_fails, Case::down_already}) {
+            CAPTURE(static_cast<int>(k));
+            Sync owner;
+            owner.SetHurt(true);
+            const Seen up = Enemy(0x100, 0x11, 2, 0.0f, name);
+            Seen down = up;
+            down.animation = proto::Animation{fall, 0.0f, 1.0f};
+            const Seen& before = k == Case::down_already ? down : up;
+            Tick(owner, 0, {before}, 1);
+            const proto::ObjectId id = *owner.IdOf(0x100);
+            Own(owner, id, 1, 4);
+            Tick(owner, 50 * kMs, {before});
+            proto::Damage d;
+            d.id = id;
+            d.epoch = 4;
+            d.amount = 0;
+            d.player_number = 2;
+            d.hit_record = rec;
+            owner.Receive(d);
+            Tick(owner, 100 * kMs, {before});
+            const auto writes = StunWrites(Tick(owner, 410 * kMs, {before}));
+            CHECK(writes.size() == (k == Case::down_already ? 0 : 1));
+            Tick(owner, 600 * kMs, {k == Case::replay_works ? down : before});
+            CHECK(owner.TakeKnockDowns().empty());  // (not before its time)
+            Tick(owner, 1'100 * kMs, {k == Case::replay_works ? down : before});
+            const auto asked = owner.TakeKnockDowns();
+            if (k == Case::replay_fails) {
+                REQUIRE(asked.size() == 1);
+                CHECK(asked[0] == 0x100);
+            } else {
+                CHECK(asked.empty());
+            }
+            Tick(owner, 2'500 * kMs, {before});
+            CHECK(owner.TakeKnockDowns().empty());  // once
+        }
+    }
+}
+
 // review-fix-boss-guest-hit-kd-0151: our hit on a boss copy held at 1 (its Life step cut it: no fall shows) took
 // life: it goes whole as its DAMAGE (OwedHeld), never as a DAMAGE 0 too (the owner would replay its record twice).
 TEST_CASE("objects: fix-boss-guest-hit-kd-0151: a held hit on a boss copy is its DAMAGE, no stun too") {
