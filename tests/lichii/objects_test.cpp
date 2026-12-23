@@ -14272,6 +14272,146 @@ TEST_CASE("rogue prop: a broken pot names its breaker once, also one a leaving m
     CHECK(removes == 1);  // gone for everyone
 }
 
+TEST_CASE("rogue prop: a guest tells the owner its own Link's hit or throw on a pot, not that he only stood near") {
+    using Prop = CoopRogueProp::Kind;
+    const std::string pot(CoopRogueProp::kPot);
+    const std::uint64_t none = 0;
+    for (const bool struck : {false, true}) {
+        CAPTURE(struck);
+        Sync host;
+        host.SetRogueRun(true, 0);
+        host.SetPlayer(proto::Vec3{50.0f, 0.0f, 0.0f});
+        Tick(host, 0, {}, 1);
+        host.ShareProp(0x200, pot, Prop::pot);
+        const auto spawns = All<proto::ObjectSpawn>(Tick(host, 5 * kMs, {Enemy(0x200, none, 1, 0.0f, pot)}, 1));
+        REQUIRE(spawns.size() == 1);
+        Sync guest;
+        guest.SetRogueRun(true, 0);
+        // (his throw lands far from him; without one he only stands beside it)
+        guest.SetPlayer(struck ? proto::Vec3{20.0f, 0.0f, 0.0f} : proto::Vec3{1.0f, 0.0f, 0.0f});
+        Tick(guest, 0, {}, 2);
+        guest.Receive(spawns[0]);
+        Tick(guest, 5 * kMs, {}, 2);
+        REQUIRE(guest.Creates().size() == 1);
+        guest.Bind({{guest.Creates()[0].key, 0x300}});
+        Own(guest, spawns[0].id, 1);
+        Tick(guest, 10 * kMs, {Enemy(0x300, none, 1, 0.0f, pot)}, 2);
+        if (struck) guest.SetPropsStruck({0x300});
+        std::vector<proto::Damage> told;
+        for (int i = 1; i <= 4; ++i) {
+            for (const auto& d : All<proto::Damage>(Tick(guest, (10 + 5 * static_cast<std::uint64_t>(i)) * kMs, {}, 2))) {
+                told.push_back(d);
+            }
+        }
+        REQUIRE(told.size() == 1);
+        CHECK((told[0].cause == static_cast<std::uint8_t>(proto::DamageCause::prop_hit)) == struck);
+        told[0].player_number = 2;
+        host.Receive(told[0]);
+        Tick(host, 40 * kMs, {Enemy(0x200, none, 1, 0.0f, pot)}, 1);
+        std::vector<Sync::PropGone> gone;
+        for (int i = 1; i <= 4; ++i) {
+            Tick(host, (40 + 5 * static_cast<std::uint64_t>(i)) * kMs, {}, 1);
+            for (auto& g : host.TakePropsGone()) gone.push_back(g);
+        }
+        REQUIRE(gone.size() == 1);
+        CHECK(gone[0].by == 2);
+        CHECK(gone[0].struck == (struck ? 2 : 0));
+    }
+}
+
+namespace {
+// Player 1's pot in player 2's game, at 0x300 there.
+struct GuestPot {
+    const std::string pot{CoopRogueProp::kPot};
+    Sync guest;
+    proto::ObjectId id{};
+    std::uint64_t at = 10 * kMs;
+    explicit GuestPot(float from_him) {
+        Sync host;
+        host.SetRogueRun(true, 0);
+        Tick(host, 0, {}, 1);
+        host.ShareProp(0x200, pot, CoopRogueProp::Kind::pot);
+        const auto spawns = All<proto::ObjectSpawn>(Tick(host, 5 * kMs, {Enemy(0x200, 0, 1, 0.0f, pot)}, 1));
+        REQUIRE(spawns.size() == 1);
+        id = spawns[0].id;
+        guest.SetRogueRun(true, 0);
+        guest.SetPlayer(proto::Vec3{from_him, 0.0f, 0.0f});
+        Tick(guest, 0, {}, 2);
+        guest.Receive(spawns[0]);
+        Tick(guest, 5 * kMs, {}, 2);
+        REQUIRE(guest.Creates().size() == 1);
+        guest.Bind({{guest.Creates()[0].key, 0x300}});
+        Own(guest, id, 1);
+        Stands();
+    }
+    void Stands(std::int32_t life = 1) { Tick(guest, at += 5 * kMs, {Enemy(0x300, 0, life, 0.0f, pot)}, 2); }
+    // It is off his walk from here: what his game says of its end.
+    std::vector<proto::ObjectRemove> Goes() {
+        std::vector<proto::ObjectRemove> out;
+        for (int i = 0; i < 5; ++i) {
+            for (const auto& r : All<proto::ObjectRemove>(Tick(guest, at += 5 * kMs, {}, 2))) out.push_back(r);
+        }
+        return out;
+    }
+};
+}  // namespace
+
+TEST_CASE("fix-trial-pot-power-lost-0153: a pot handed to a guest: his word says whose own hit or throw broke it") {
+    std::uint8_t by = 0;
+    bool own_hit = false;
+    float from_him = 50.0f;
+    bool his = false;
+    std::uint8_t others = 0;
+    std::int32_t life = 1;
+    auto cause = proto::DamageCause::prop_hit;
+    SUBCASE("his own hit, beside it") { from_him = 1.0f; his = true; by = 2; own_hit = true; }
+    SUBCASE("his throw, bomb or shot, far off") { his = true; by = 2; own_hit = true; }
+    SUBCASE("the host's hit") { others = 1; by = 1; own_hit = true; }
+    SUBCASE("a third player's hit, the guest beside it") { from_him = 1.0f; others = 3; by = 3; own_hit = true; }
+    SUBCASE("a third player only stood near") { others = 3; cause = proto::DamageCause::unknown; by = 3; }
+    SUBCASE("the guest only stood near") { from_him = 1.0f; by = 2; }
+    SUBCASE("an enemy") { life = 0; }
+    GuestPot g(from_him);
+    Own(g.guest, g.id, 2, 1);
+    g.Stands();
+    if (his) g.guest.SetPropsStruck({0x300});
+    if (others != 0) {
+        proto::Damage d;
+        d.player_number = others;
+        d.id = g.id;
+        d.epoch = 1;
+        d.amount = 1;
+        d.cause = static_cast<std::uint8_t>(cause);
+        g.guest.Receive(d);
+        g.Stands();
+    }
+    if (life == 0) g.Stands(0);
+    const auto said = g.Goes();
+    REQUIRE(said.size() == 1);
+    CHECK(said[0].reason == proto::RemoveReason::dead);
+    CHECK(said[0].breaker == by);
+    CHECK(said[0].own_hit == own_hit);
+}
+
+TEST_CASE("fix-trial-pot-power-lost-0153: a pot that broke in the guest's game as it was handed to him is still told") {
+    for (const bool struck : {false, true}) {
+        CAPTURE(struck);
+        GuestPot g(struck ? 50.0f : 1.0f);
+        if (struck) g.guest.SetPropsStruck({0x300});
+        CHECK(g.Goes().empty());   // (the host's to say)
+        Own(g.guest, g.id, 2, 1);
+        const auto said = g.Goes();
+        REQUIRE(said.size() == 1);
+        CHECK(said[0].epoch == 1);
+        CHECK(said[0].reason == proto::RemoveReason::dead);
+        CHECK(said[0].breaker == 2);
+        CHECK(said[0].own_hit == struck);
+        CHECK(g.guest.OwnerOf(g.id) == 0);
+        Own(g.guest, g.id, 2, 2);
+        CHECK(g.Goes().empty());   // once
+    }
+}
+
 TEST_CASE("fix-trial-no-enemies-after-host-load-0153: our run enemies back after our load are run enemies again") {
     std::string kind = "Enemy_BabyDodongo";
     bool run = true, counted = true;
@@ -14359,6 +14499,39 @@ TEST_CASE("fix-trial-pot-host-keeps-broken-0152: our own pot broken in the guest
         CHECK(All<proto::Damage>(after).empty());
     }
     CHECK(host.TakePropsGone().empty());
+}
+
+TEST_CASE("fix-trial-pot-power-lost-0153: the host hears whose own hit broke the pot it handed over") {
+    const std::string pot(CoopRogueProp::kPot);
+    const auto seen = Enemy(0x200, 0, 1, 0.0f, pot);
+    for (const bool left : {false, true}) {   // (ours broke before the word came)
+        for (const bool crossed : {false, true}) {   // (his DAMAGE came to us, his game's word names nobody)
+            CAPTURE(left);
+            CAPTURE(crossed);
+            Sync host;
+            host.SetPlayer(proto::Vec3{50.0f, 0.0f, 0.0f});
+            const auto id = HandedProp(host, CoopRogueProp::Kind::pot, seen);
+            if (crossed) {
+                proto::Damage d;
+                d.player_number = 2;
+                d.id = id;
+                d.amount = 1;
+                d.cause = static_cast<std::uint8_t>(proto::DamageCause::prop_hit);
+                host.Receive(d);
+            }
+            Tick(host, 15 * kMs, {seen}, 1);
+            for (std::uint64_t i = 4; left && i <= 7; ++i) Tick(host, i * 5 * kMs, {}, 1);
+            CHECK(host.TakePropsGone().empty());
+            host.Receive(proto::ObjectRemove{2, id, 1, proto::RemoveReason::dead, {},
+                                             crossed ? std::uint8_t{0} : std::uint8_t{2}, !crossed});
+            Tick(host, 40 * kMs, left ? std::vector<Seen>{} : std::vector<Seen>{seen}, 1);
+            const auto gone = host.TakePropsGone();
+            REQUIRE(gone.size() == 1);
+            CHECK(gone[0].by == 2);
+            CHECK(gone[0].struck == 2);
+            CHECK(gone[0].broken);
+        }
+    }
 }
 
 TEST_CASE("fix-trial-pot-host-keeps-broken-0152: our own prop gone in the guest's game with no break goes here at once") {

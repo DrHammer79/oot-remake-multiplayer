@@ -1817,10 +1817,14 @@ Error encode_body(const ObjectRemove& m, Writer& w) {
     return Error::bad_value;
   }
   if (!all_finite(m.position) || !valid_player_or_self(m.breaker)) return Error::bad_value;
+  if (m.own_hit ? (m.breaker == 0 || m.reason != RemoveReason::dead)
+                : (m.breaker != 0 && m.reason == RemoveReason::hit)) {
+    return Error::bad_value;  // (reason hit with a breaker is how own_hit is written)
+  }
   w.u8(m.player_number);
   write_object_id(m.id, w);
   w.u16(m.epoch);
-  w.u8(static_cast<std::uint8_t>(m.reason));
+  w.u8(static_cast<std::uint8_t>(m.own_hit ? RemoveReason::hit : m.reason));
   for (float f : m.position) w.f32(f);
   if (m.breaker != 0) w.u8(m.breaker);
   return Error::none;
@@ -3207,6 +3211,10 @@ Error decode_body(Reader& r, ObjectRemove& m) {
   if (r.left() != 0) {
     COOP_READ(r.u8(m.breaker));
     if (m.breaker == 0 || !valid_player_or_self(m.breaker)) return Error::bad_value;  // (0 is never written)
+    if (m.reason == RemoveReason::hit) {
+      m.reason = RemoveReason::dead;
+      m.own_hit = true;
+    }
   }
   return Error::none;
 }
