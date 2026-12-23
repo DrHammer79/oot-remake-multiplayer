@@ -21,7 +21,7 @@ namespace {
 
 constexpr std::uint64_t kMain = 0x80020000;
 constexpr std::uint64_t kBlock = 0x90000000, kManager = 0x91000000, kScreens = 0x92000000, kSwap = 0x93000000,
-                        kLayout = 0x94000000, kPart = 0x96000000, kTable = 0x97000000,
+                        kLayout = 0x94000000, kPick = 0x93800000, kPickLayout = 0x94800000, kPart = 0x96000000, kTable = 0x97000000,
                         kOpenFn = 0x804d6100, kCloseFn = 0x802f6990;
 
 std::uint64_t At(std::uint64_t off) { return kMain + off; }
@@ -45,7 +45,7 @@ struct FakeGame final : nui::Game {
         std::string text;   // the path or name string at x[0] / x[1] when the call reads one
     };
     std::vector<Made> calls;
-    bool has_list = true;   // the screen's layout has Pa_SlideListB_00 (the pack made CoopFormSwap_00)
+    bool has_own = true;   // kSwap's layout has our Pa_FormSlot_00 (the pack made CoopFormSwap_00)
     bool icon_fail = false;   // the picture object's ctor makes no texture holder
     std::uint64_t next_obj = 0x9a000000;
     std::string last_path;
@@ -79,13 +79,10 @@ struct FakeGame final : nui::Game {
         if (f == At(nui::addr::kMalloc)) {
             r = kBlock;
         } else if (f == At(fs::addr::kFindPane)) {
-            if (x[1] == At(fs::addr::kNamePa_SlideListB_00)) {
-                m.text = "Pa_SlideListB_00";
-                r = has_list ? PaneOf(m.text) : 0;
-            } else {
-                m.text = Text(x[1]);
-                r = PaneOf(m.text);
-            }
+            m.text = Text(x[1]);
+            // (the pick page: the same list part, none of our slots)
+            const bool own = m.text.rfind("Pa_FormSlot_", 0) == 0;
+            r = own && (x[0] == kPickLayout || !has_own) ? 0 : PaneOf(m.text);
         } else if (f == At(fs::addr::kPathFind)) {
             m.text = last_path = Text(x[0]);
             Put<std::uint64_t>(x[2], kPart);
@@ -105,9 +102,9 @@ struct FakeGame final : nui::Game {
             Read(x[1], &p, sizeof p);
             m.text = Text(p);
         } else if (f == kOpenFn) {
-            Put<std::uint8_t>(kSwap + nui::addr::kScreenState, nui::addr::kStateOpen);
+            Put<std::uint8_t>(x[0] + nui::addr::kScreenState, nui::addr::kStateOpen);
         } else if (f == kCloseFn) {
-            Put<std::uint8_t>(kSwap + nui::addr::kScreenState, 0);
+            Put<std::uint8_t>(x[0] + nui::addr::kScreenState, 0);
         }
         calls.push_back(m);
         return r;
@@ -189,6 +186,29 @@ struct FakeGame final : nui::Game {
         PutUiHeap(8ull << 20);
         Put<std::uint64_t>(PaneOf(fs::kNamePath) + fs::addr::kPaneMsgAttrs, 0x1234);
     }
+    // The Trial's pick page made (CoopRoguePick_00: the banner's class, the same game layout), before ours in the table.
+    void MakePick() {
+        Put<std::uint32_t>(kManager + nui::addr::kUiCount, 2);
+        Put<std::uint64_t>(kScreens, kPick);
+        Put<std::uint64_t>(kScreens + 8, kSwap);
+        Put<std::uint64_t>(kPick, At(nui::addr::kInfoVtable));
+        Put<std::uint64_t>(kPick + nui::addr::kScreenLayout, kPickLayout);
+        Put<std::uint8_t>(kPick + nui::addr::kScreenState, 0);
+        Put<std::int8_t>(kPick + nui::addr::kScreenRequest, 0);
+    }
+    void UnloadPick() {
+        Put<std::uint32_t>(kManager + nui::addr::kUiCount, 1);
+        Put<std::uint64_t>(kScreens, kSwap);
+    }
+    // Every open and close went to our screen, and nothing was looked up in the pick page but our own pane's name.
+    bool PickUntouched() const {
+        for (const auto& c : calls) {
+            if ((c.function == kOpenFn || c.function == kCloseFn) && c.x[0] != kSwap) return false;
+            if (c.function == At(fs::addr::kPathFind) && c.x[1] == kPickLayout) return false;
+            if (c.function == At(fs::addr::kFindPane) && c.x[0] == kPickLayout && c.text != fs::kOwnPane) return false;
+        }
+        return true;
+    }
     std::string LastName() {
         const auto sets = To(At(fs::addr::kPaneSetMsg));
         if (sets.empty()) return {};
@@ -263,7 +283,7 @@ TEST_CASE("P-MENU swap screen: opens on the strip, its slots, name and arrows se
 TEST_CASE("P-MENU swap screen: a pack without CoopFormSwap_00 opens nothing and writes no pane") {
     FakeGame g;
     g.Setup();
-    g.has_list = false;   // (only the banner and the chat window: no layout with Pa_SlideListB_00)
+    g.has_own = false;   // (no layout with Pa_FormSlot_00)
     fs::Screen s;
     s.Step(g, View(0, {"Link", "Stalchild"}));
     CHECK(g.To(kOpenFn).empty());
@@ -278,6 +298,55 @@ TEST_CASE("P-MENU swap screen: a pack without CoopFormSwap_00 opens nothing and 
     const auto lines = s.TakeLines();
     REQUIRE(lines.size() == 1);
     CHECK(lines[0].find("not found") != std::string::npos);
+}
+
+TEST_CASE("fix-trial-swap-opens-picks-0152: the strip opens its own screen, never the Trial's pick page") {
+    FakeGame g;
+    g.Setup();
+    g.MakePick();   // (a run: the page is made and shut, no pick open)
+    fs::Screen s;
+    s.Publish(g, 0);
+    CHECK(s.can_show());
+    s.Step(g, View(1, {"Link", "Stalchild"}));
+    REQUIRE(g.To(kOpenFn).size() == 1);
+    CHECK(g.To(kOpenFn)[0].x[0] == kSwap);
+    CHECK(g.LastName() == "Stalchild");
+    s.Step(g, std::nullopt);
+    REQUIRE(g.To(kCloseFn).size() == 1);
+    CHECK(g.To(kCloseFn)[0].x[0] == kSwap);
+    CHECK(g.PickUntouched());
+}
+
+TEST_CASE("fix-trial-swap-opens-picks-0152: the page made or gone under an open strip changes nothing for it") {
+    FakeGame g;
+    g.Setup();
+    fs::Screen s;
+    s.Step(g, View(0, {"Link", "Stalchild"}));   // (outside a run)
+    g.MakePick();                                // (the run's page comes)
+    s.Step(g, View(1, {"Link", "Stalchild"}));
+    CHECK(g.LastName() == "Stalchild");
+    s.Step(g, std::nullopt);
+    s.Step(g, View(1, {"Link", "Stalchild"}));   // (again in the run)
+    g.UnloadPick();                              // (the run ends)
+    s.Step(g, std::nullopt);
+    s.Step(g, View(0, {"Link", "Stalchild"}));   // (after the run)
+    CHECK(g.LastName() == "Link");
+    CHECK(g.To(kOpenFn).size() == 3);
+    CHECK(g.To(kCloseFn).size() == 2);
+    CHECK(g.PickUntouched());
+}
+
+TEST_CASE("fix-trial-swap-opens-picks-0152: a pack with the pick page and no swap screen opens nothing") {
+    FakeGame g;
+    g.Setup();
+    g.MakePick();
+    g.has_own = false;
+    fs::Screen s;
+    s.Publish(g, 0);
+    CHECK_FALSE(s.can_show());   // (the strip's line stays on the banner)
+    s.Step(g, View(0, {"Link", "Stalchild"}));
+    CHECK(g.To(kOpenFn).empty());
+    CHECK(g.To(At(fs::addr::kPaneSetMsg)).empty());
 }
 
 TEST_CASE("P-MENU swap screen: what a view shows") {
