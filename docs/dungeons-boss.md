@@ -1414,6 +1414,14 @@ A second player's create wrap (docs/objects.md, phase 2) can still stop such a c
 logs read. **Not proven in a game.** Tests: `objects_test` ("a copy puts the child", "a held child bound"),
 `boss_parts_test`.
 
+**Still open: she idles after a hand-over in 'Wait' (2026-12-23).** In a later game a copy was made ours between moves and
+only ever asked verb 40. Her Target slot 0 named our Link, but its time stood at 0.0 for minutes; on the other game, in
+the same fight, it ran before and after her copy life. The game's BSA update runs that time on, in the Target component's
+own update (main+0xd4680), only without an update gate on the actor and with bit 0 of the component's byte +0x20 set
+(main+0xcc7dc). Which of these stopped is not known: no line said it. Her core on the floor is probably a result (nothing
+holds her up then), not the cause. The log now says it: `boss update:` (`UpdateWatch`), for a boss of ours or a copy,
+when its gate, its update kind, the component's switch or the slot's time changes. It changes nothing in the game.
+
 ## Phantom Ganon stays in 'Run' for good: a painting still waits for him (NEXT2-158 step 3, related case)
 
 **Cause** (read from the game's code; addresses in `lichii/hook/coop_phantom_painting.h`). His ride is a chain: 'Run' and
