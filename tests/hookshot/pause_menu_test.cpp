@@ -412,6 +412,79 @@ TEST_CASE("pause tab: Join: A on Room or address pastes an invite code or an add
     CHECK(b.join_text() == "ABCDE-FGHJK-LMNPQ-RSTUV-WXYZ2-34567");
 }
 
+TEST_CASE("pause tab: Join: Cancel join while the game is saved first, Join without saving once that was refused") {
+    Menu m;
+    m.Show(CoopTitleMenu::Options{});
+    m.Open(Page::kJoin);
+    CHECK_FALSE(Has(m, "Cancel join"));
+    CHECK_FALSE(Has(m, "Join without saving"));
+    Session s;
+    s.save_first = s.saving = true;
+    m.SetSession(s);
+    CHECK(Names(m) == std::vector<std::string>{"Cancel join", "Paste code and join", "Games near you", "Public games",
+                                               "Type an address"});
+    CHECK(Selected(m) == "Paste code and join");   // (the row pressed keeps the cursor: a second A does not cancel)
+    SelectRow(m, "Cancel join");
+    m.Press(Input::kDecide);
+    CHECK(m.page() == Page::kJoin);   // (no question page: nothing has started)
+    auto r = m.TakeRequest();
+    REQUIRE(r.has_value());
+    CHECK(r->kind == Request::Kind::kLeave);
+    s.saving = false;
+    s.unsaved = true;
+    m.SetSession(s);
+    CHECK(Selected(m) == "Paste code and join");   // (an A meant for Cancel join never joins without the save)
+    CHECK_FALSE(Has(m, "Cancel join"));
+    CHECK(Names(m)[0] == "Join without saving");
+    SelectRow(m, "Join without saving");
+    CHECK(m.view().help.find("since your last save is lost") != std::string::npos);
+    m.Press(Input::kDecide);
+    r = m.TakeRequest();
+    REQUIRE(r.has_value());
+    CHECK(r->kind == Request::Kind::kJoinUnsaved);
+    s.unsaved = false;
+    m.SetSession(s);
+    CHECK_FALSE(Has(m, "Join without saving"));
+}
+
+TEST_CASE("pause tab: Join: the rows that join say the game is saved first, only while it would be") {
+    Menu m;
+    CoopTitleMenu::Options o;
+    o.relay = "relay.example.net:27530";
+    m.Show(o);
+    CoopPauseMenu::Menu::Found pub{"forest-4821", "Public game, Players 1/8", "forest-4821", 0, true, "forest-4821",
+                                   1, 8, true, true, false, {}};
+    CoopPauseMenu::Menu::Found priv{"kokiri (Saria)", "Needs the host's password, Players 1/4", "kokiri", 0, true,
+                                    "Saria", 1, 4, true, false, false, {}};
+    const auto help = [&m](const std::string& row) {
+        SelectRow(m, row);
+        return m.view().help;
+    };
+    for (const bool first : {false, true, false}) {
+        CAPTURE(first);
+        Session s;
+        s.save_first = first;
+        m.SetSession(s);
+        m.Open(Page::kJoin);
+        m.SetRejoin("Saria", "ABCDE-FGHJK");
+        CHECK((help("Paste code and join") == CoopPauseMenu::kPasteSavesHelp) == first);
+        CHECK((help("Join Saria again") == CoopPauseMenu::kRejoinSavesHelp) == first);
+        s.rejoin_keeps = true;   // (back into the game whose link kept dropping: nothing is saved, the game goes on)
+        m.SetSession(s);
+        CHECK(help("Join Saria again").find("Joins the last game you were in") == 0);
+        CHECK((help("Paste code and join") == CoopPauseMenu::kPasteSavesHelp) == first);
+        m.SetFound({pub, priv}, "");
+        SelectRow(m, "Public games");
+        m.Press(Input::kDecide);
+        REQUIRE(m.page() == Page::kFind);
+        CHECK((help("forest-4821") == CoopPauseMenu::kJoinSavesHelp) == first);
+        CHECK(help("kokiri (Saria)").find("Fills in the Join page") == 0);   // (this press joins nothing yet)
+        m.Press(Input::kDecide);
+        REQUIRE(m.page() == Page::kAddress);
+        CHECK(help("Join") == (first ? CoopPauseMenu::kJoinSavesHelp : "Joins your friend's game."));
+    }
+}
+
 TEST_CASE("pause tab: Join offers the last game again under Paste, one press") {
     Menu m;
     m.Show(CoopTitleMenu::Options{});
@@ -631,6 +704,53 @@ TEST_CASE("pause tab: a guest sees the friend's game and Leave, a blocked way in
     CHECK(m.view().rows[0].value == "Joined");
     m.Open(Page::kInvite);
     CHECK_FALSE(Has(m, "Copy invite code"));
+}
+
+TEST_CASE("pause tab: a guest in the friend's save: Leave says it goes to the title, any other end leaves a Title screen row") {
+    Menu m;
+    m.Show(CoopTitleMenu::Options{});
+    Session s = Joined();
+    s.leave_to_title = s.title_row = true;
+    s.lines.clear();   // (they stand in for the rows' help on Your game)
+    m.SetSession(s);
+    CHECK_FALSE(Has(m, "Title screen"));   // (in the game: Leave is the way)
+    m.Open(Page::kYourGame);
+    SelectRow(m, "Leave the game");
+    CHECK(m.view().help == CoopPauseMenu::kLeaveToTitleHelp);
+    m.Press(Input::kDecide);
+    CHECK(Has(m, "You go back to the title screen and your own saves."));   // (seen with the cursor still on No)
+    m.Press(Input::kDown);
+    CHECK(Selected(m) == "Yes");
+    CHECK(m.view().help == CoopPauseMenu::kLeaveToTitleHelp);
+    m.Press(Input::kBack);
+    // the host ended it, turned away, the link lost: the row, never under the cursor by itself
+    Session over;
+    over.title_row = true;
+    m.Open(Page::kMain);
+    m.SetSession(over);
+    CHECK(Names(m) == std::vector<std::string>{"Host a game", "Join a game", "Title screen", "Local co-op", "Customize Link",
+                                               "Settings"});
+    CHECK(Selected(m) != "Title screen");
+    SelectRow(m, "Title screen");
+    CHECK(m.view().help == CoopPauseMenu::kTitleRowHelp);
+    m.Press(Input::kDecide);
+    const auto r = m.TakeRequest();
+    REQUIRE(r.has_value());
+    CHECK(r->kind == Request::Kind::kToTitle);
+    // on the title, on the player's own save, a host and a race guest: as before
+    m.SetTitle(true);
+    CHECK_FALSE(Has(m, "Title screen"));
+    m.SetTitle(false);
+    m.SetSession(Session{});
+    CHECK_FALSE(Has(m, "Title screen"));
+    s = Joined();
+    s.lines.clear();
+    m.SetSession(s);
+    m.Open(Page::kYourGame);
+    SelectRow(m, "Leave the game");
+    CHECK(m.view().help == "Leaves your friend's game (asks first).");
+    m.Press(Input::kDecide);
+    CHECK(Has(m, "Your friend's game goes on without you."));
 }
 
 TEST_CASE("pause tab: co-op that came with the game's start: Your game works as a guest's, Host and Join say why not") {

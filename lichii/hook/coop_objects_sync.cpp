@@ -2085,10 +2085,33 @@ std::size_t Sync::PlayersNear(const proto::Vec3& at, std::uint64_t now_us) const
 }
 
 std::vector<proto::Vec3> Sync::OthersHere(std::uint64_t now_us) const {
+    std::vector<proto::Vec3> out;
+    for (const auto& [player, at] : OtherPlacesHere(now_us)) {
+        out.push_back(at);
+    }
+    return out;
+}
+
+std::vector<proto::Vec3> Sync::OurFights(std::uint64_t now_us) const {
+    std::vector<proto::Vec3> out;
+    for (const auto& [address, o] : objects_) {
+        if (o.dead_said || !o.name.starts_with("Enemy_") || (o.life && *o.life <= 0) ||
+            (o.fight_until <= now_us && o.chase_until <= now_us)) {
+            continue;
+        }
+        const auto owner = owners_.find(o.id);
+        if (owner != owners_.end() && owner->second.player != 0 && owner->second.player == self_) {
+            out.push_back(o.position);
+        }
+    }
+    return out;
+}
+
+std::map<std::uint8_t, proto::Vec3> Sync::OtherPlacesHere(std::uint64_t now_us) const {
     const auto fresh = [now_us](std::uint64_t t) {
         return t <= now_us ? now_us - t < kSceneStaleUs : t - now_us < kSceneStaleUs;
     };
-    std::vector<proto::Vec3> out;
+    std::map<std::uint8_t, proto::Vec3> out;
     std::lock_guard lock(inbox_mutex_);
     for (const auto& [player, seen] : scenes_) {
         if (player == self_ || player == 0 || !fresh(seen.second) || seen.first != scene_) {
@@ -2096,7 +2119,7 @@ std::vector<proto::Vec3> Sync::OthersHere(std::uint64_t now_us) const {
         }
         const auto place = places_.find(player);
         if (place != places_.end() && fresh(place->second.second)) {
-            out.push_back(place->second.first);
+            out.emplace(player, place->second.first);
         }
     }
     return out;
