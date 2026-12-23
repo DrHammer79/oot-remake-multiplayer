@@ -211,7 +211,7 @@ constexpr Entry kzh_Hans[] = {
     {"Friends on the same home network or VPN can still join.",
      "同屋或同一 VPN 的朋友仍然能加入。"},
     {"Your router may block friends: if so, turn on UPnP in its settings.",
-     "路由器可能挡住朋友：如果他们进不来，在路由器设置里打开 UPnP。"},
+     "路由器可能挡住朋友：可在其设置里打开 UPnP。"},
     {"Hosting did not start.", "房间没有开起来。"},
     {"Check that this PC is online, then press Host again.",
      "先确认这台电脑联网，再按一次「创建房间」。"},
@@ -1055,6 +1055,7 @@ constexpr Entry kzh_Hans[] = {
     // (0.11.8's screens, DrHammer79's PR #308: the Multiplayer page, co-op's menu, the Original game switch)
     {"Co-op failed", "联机失败"},
     {"Turned away", "被拒"},
+    {"Turned away: the help says why.", "被拒：原因见说明。"},
     {"Starting to host...", "正在开房…"},
     {"Browse games", "浏览房间"},
     {"Settings and look", "设置与外观"},
@@ -1518,7 +1519,7 @@ constexpr Entry kzh_Hant[] = {
     {"Friends on the same home network or VPN can still join.",
      "同屋或同一 VPN 的朋友仍然能加入。"},
     {"Your router may block friends: if so, turn on UPnP in its settings.",
-     "路由器可能擋住朋友：如果他們進不來，在路由器設定裡打開 UPnP。"},
+     "路由器可能擋住朋友：可在其設定裡打開 UPnP。"},
     {"Hosting did not start.", "房間沒有開起來。"},
     {"Check that this PC is online, then press Host again.",
      "先確認這台電腦連網，再按一次「建立房間」。"},
@@ -2352,6 +2353,7 @@ constexpr Entry kzh_Hant[] = {
     // (0.11.8's screens, DrHammer79's PR #308: the Multiplayer page, co-op's menu, the Original game switch)
     {"Co-op failed", "連線失敗"},
     {"Turned away", "被拒"},
+    {"Turned away: the help says why.", "被拒：原因見說明。"},
     {"Starting to host...", "正在開房…"},
     {"Browse games", "瀏覽房間"},
     {"Settings and look", "設定與外觀"},

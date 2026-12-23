@@ -5589,6 +5589,17 @@ std::vector<Menu::Found> ManyRooms(int n) {
 // menu-cut-texts: no text of ours is cut, on the - page's list (row_fit.h), on the pause's tree buttons for the first
 // page, or on the title's buttons; in every language we ship.
 namespace {
+// The most rows the page has in any language we ship: a note breaks into other rows in each.
+std::size_t MostRows(const Menu& m) {
+    std::size_t most = 0;
+    for (const char* code : {"en", "zh-Hans", "zh-Hant"}) {
+        CoopI18n::ForceLanguage(code);
+        most = std::max(most, m.view().rows.size());
+    }
+    CoopI18n::ForceLanguage(nullptr);
+    return most;
+}
+
 void NothingCut(const Menu& m, const std::string& where, bool title) {
     const View v = m.view();
     if (!title) RowFit::NothingCut(v, where);
@@ -5653,7 +5664,7 @@ TEST_CASE("pause tab: no row of a question, of local co-op or of a session's sta
             c.Open(Page::kConnection);
             if (c.page() != Page::kConnection) continue;
             NothingCut(c, "Connection", title);
-            if (!title) CHECK(c.view().rows.size() <= kSheetRows);
+            if (!title) CHECK(MostRows(c) <= kSheetRows);
         }
 
         // A refusal longer than its row says where the whole is: in the help.
@@ -5666,6 +5677,11 @@ TEST_CASE("pause tab: no row of a question, of local co-op or of a session's sta
         j.SetNote({why});
         NothingCut(j, "Turned away", title);
         CHECK(j.view().help.find(why) != std::string::npos);
+        for (const char* code : {"zh-Hans", "zh-Hant"}) {   // (its own words, not the "Turned away: {}" shape's half)
+            CoopI18n::ForceLanguage(code);
+            CHECK(CoopI18n::Tr("Turned away: the help says why.").find("help") == std::string::npos);
+        }
+        CoopI18n::ForceLanguage(nullptr);
     }
 }
 
@@ -5745,7 +5761,7 @@ TEST_CASE("pause tab: M12: every Multiplayer page in every role fits the sheet's
                     if (t.page() == p) NothingCut(t, where + " title", true);
                 }
                 if (p == Page::kCommands) continue;
-                CHECK_MESSAGE(v.rows.size() <= kSheetRows, [&] {
+                CHECK_MESSAGE(MostRows(m) <= kSheetRows, [&] {
                     std::string names;
                     for (const auto& r : v.rows) names += r.name + " | ";
                     return names;
@@ -6101,7 +6117,7 @@ TEST_CASE("pause tab: no row of the Trial of Courage and its Feats is cut, withi
                     REQUIRE(m.page() == Page::kTrial);
                     const std::string where = "Trial, state " + std::to_string(state) + (guest ? " guest" : "");
                     NothingCut(m, where, title);
-                    if (!title) CHECK(m.view().rows.size() <= kSheetRows);
+                    if (!title) CHECK(MostRows(m) <= kSheetRows);
                     m.Open(Page::kTrialFeats);
                     REQUIRE(m.page() == Page::kTrialFeats);
                     NothingCut(m, where + " Feats", title);

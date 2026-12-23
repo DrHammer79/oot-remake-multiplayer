@@ -138,8 +138,8 @@ struct Mod {
 };
 
 // Every mod under the folder, sorted by name as Hookshot sorts them. As host/mods.c finds them (a folder holding a
-// romfs or exefs folder, at most four levels down, names starting with '.' skipped), and also a folder holding a
-// mod.json (a code-only mod), and the folders Hookshot's own '-' / '_' rule turns off. Two mods with one id: the
+// romfs or exefs folder, at most four levels down, names starting with '.' or '_' skipped), and also a folder holding a
+// mod.json (a code-only mod), and the folders Hookshot's own '-' rule turns off. Two mods with one id: the
 // later one gets a problem and "<id>-2". A folder that cannot be read is skipped.
 std::vector<Mod> Scan(const std::filesystem::path& mods_root);
 
