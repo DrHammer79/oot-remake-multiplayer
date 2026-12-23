@@ -60,6 +60,14 @@ inline constexpr const char* kLocalLeaveHelp =
     "Local co-op starts its own game: stop hosting or leave this game on the Your game page.";
 inline constexpr const char* kSettingsHelp = "Your name, Link's look, players, voice, the chat key, controls and the map.";
 inline constexpr const char* kCustomizeHelp = "A colour for each part of your gear. Left and Right try colours; A picks your own.";
+// design-join-in-game-save-first-0153: Join a game's rows while the player's own file is loaded (Session::save_first).
+// One sentence each: both of the design's ran past the caption's 4 lines.
+inline constexpr const char* kJoinSavesHelp =
+    "Saves your game, joins, then loads your friend's save from the title screen.";
+inline constexpr const char* kPasteSavesHelp =
+    "Pastes the code, saves your game, joins, then loads your friend's save at the title.";
+inline constexpr const char* kRejoinSavesHelp =
+    "Saves your game, joins your last co-op game, then loads your friend's save at the title.";
 inline constexpr const char* kCommandsHelp = "The chat's commands, and the key that opens the chat.";
 // The word the play-test bridge's `menu` state member shows for a page (docs/playtest.md): "main", "host", "join",
 // "local", "settings", "commands", "customize", "find", and G2b's "your-game", "invite", "connection", "rules",
@@ -200,6 +208,9 @@ struct Session {
     bool save_first = false;
     bool saving = false;
     bool unsaved = false;
+    // Join NAME again goes back into the game whose link kept dropping (CoopAutoRejoin::WayBack): it saves nothing first
+    // and keeps the game being played.
+    bool rejoin_keeps = false;
     bool by_launcher = false;  // co-op came with the game's start (Host.bat, Join.bat, coop.ini): not stopped here
     // kJoined: why Resync from host is held off now ("" it can be pressed: CoopSave::ResyncHeld). The page's state is
     // the join's; this is the save's own answer (row 620: a host migration, a reconnect, a fixed save folder, race mode).
@@ -448,6 +459,7 @@ public:
     // The last code this game joined with, offered first on the Join page as
     // "Join <host> again" (one press). An empty code: no such row.
     void SetRejoin(std::string host, std::string code);
+    const std::string& rejoin_code() const { return rejoin_code_; }
     // Seed gate (docs/seed-gate.md): the offer after a join refused for the randomizer seed; the Join page shows it
     // (and opens on it when it comes) until the player answers (kSeedYes / kSeedNo) or it is set to nullopt. Its state
     // follows what the module does with a Yes (SetSeedOffer again with the new state and status).

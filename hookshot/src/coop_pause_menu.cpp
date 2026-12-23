@@ -1399,11 +1399,14 @@ std::vector<Menu::Line> Menu::Lines() const {
                                "Joins now. What you did since your last save is lost."});
             }
             out.push_back({Action("Paste code and join", "Paste", off), Act::kPasteJoin,
-                           "Pastes the invite code or address your friend sent you and joins their game."});
+                           session_.save_first ? kPasteSavesHelp
+                                               : "Pastes the invite code or address your friend sent you and joins their game."});
             if (!rejoin_code_.empty()) {
                 out.push_back({NamedAction("Join ", rejoin_host_, " again", "Join", off), Act::kRejoin,
-                               "Joins the last game you were in, with the same code. It works while your friend is still "
-                               "hosting that game."});
+                               session_.save_first && !session_.rejoin_keeps
+                                   ? kRejoinSavesHelp
+                                   : "Joins the last game you were in, with the same code. It works while your friend is still "
+                                     "hosting that game."});
             }
             // (a list's count once it was heard: the kind listed last; the other says nothing until it is opened)
             const auto count = [this](bool online) {
@@ -4762,8 +4765,11 @@ void Menu::FoundLines(std::vector<Line>& out) const {
         const std::size_t per = static_cast<std::size_t>(FindPerPage()), first = static_cast<std::size_t>(page) * per;
         for (std::size_t i = first; i < games.size() && i < first + per; ++i) {
             const Found& g = games[i];
+            // (the press joins at once, as kFindGame's Decide does: a public game of the relay's list or a Steam friend's)
+            const bool at_once = g.is_public && (g.steam ? CoopTitleMenu::RoomNameOk(g.steam_room) : section_ == Section::kPublic);
             out.push_back({Action(g.name, g.players, !g.joinable), Act::kFindGame,
-                           g.joinable ? "Fills in the Join page with this game: then Join (with its password, if "
+                           g.joinable && at_once && session_.save_first ? kJoinSavesHelp
+                           : g.joinable ? "Fills in the Join page with this game: then Join (with its password, if "
                                         "it asks one)."
                                       : g.why.empty() ? "This game is full, or runs another version of co-op." : g.why});
         }
@@ -4812,7 +4818,9 @@ void Menu::JoinFormLines(std::vector<Line>& out, bool off) const {
                        Act::kJoinPassword,
                        "The host's join password: they see it on their Your game page (Who can join)."});
         out.push_back({Action("Join", "Join", off || Trim(join_).empty()), Act::kJoinNow,
-                       Trim(join_).empty() ? "Type the room name or address first." : "Joins your friend's game."});
+                       Trim(join_).empty() ? "Type the room name or address first."
+                       : session_.save_first ? kJoinSavesHelp
+                                             : "Joins your friend's game."});
         }   // (Port, Password and Join: once a room or address is in)
 }
 
