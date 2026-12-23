@@ -31,6 +31,9 @@ in a game from start to end. A report with your log helps (Report a problem).
   Footing.
 - A level up opens a pick screen with cards; enemies cannot hurt you while it is open.
   The others' world stands still meanwhile and their screen says who is choosing.
+- **Pots:** four pots stand in a closed arena, eight in Hyrule Field. Some hold a heart, magic or ammo, whatever the one
+  who broke it is short of, and only that player can take it. The broken ones are back, elsewhere, every third wave,
+  never at a boss wave. With a player on an older version in the run there are none.
 - Every 10th wave is a boss wave.
 - A player who falls can be revived by the others. When nobody in the arena is standing, the run is over.
 - **End run** (on the Trial of Courage page) gives up at any time.

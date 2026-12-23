@@ -31,13 +31,11 @@ struct Ammo {
     std::string_view count, got, member;
 };
 constexpr Ammo kSticks{"PouchData.Item_DekuStick.StockNum", "IsGet.Item_DekuStick", "DekuStick"};
-constexpr Ammo kAmmo[] = {
-    {"PouchData.Item_Arrow_Normal.StockNum", "IsGet.Item_Arrow_Normal", "Arrow"},
-    {"PouchData.Item_DekuSeed.StockNum", "IsGet.Item_DekuSeed", "DekuSeed"},
-    {"PouchData.Item_Bomb.StockNum", "IsGet.Item_Bomb", "Bomb"},
-    {"PouchData.Item_DekuNut.StockNum", "IsGet.Item_DekuNut", "DekuNut"},
-    kSticks,
-};
+constexpr Ammo kArrows{"PouchData.Item_Arrow_Normal.StockNum", "IsGet.Item_Arrow_Normal", "Arrow"};
+constexpr Ammo kSeeds{"PouchData.Item_DekuSeed.StockNum", "IsGet.Item_DekuSeed", "DekuSeed"};
+constexpr Ammo kBombs{"PouchData.Item_Bomb.StockNum", "IsGet.Item_Bomb", "Bomb"};
+constexpr Ammo kNuts{"PouchData.Item_DekuNut.StockNum", "IsGet.Item_DekuNut", "DekuNut"};
+constexpr Ammo kAmmo[] = {kArrows, kSeeds, kBombs, kNuts, kSticks};
 
 std::string Add(const std::string& so_far, const std::string& what) {
     return so_far.empty() ? what : so_far + "; " + what;
@@ -437,6 +435,28 @@ bool HeartsLow(coop::host::FlagStore& game) {
     return life && most && *most > 0 && *life * 2 <= *most;
 }
 
+Stock ReadStock(coop::host::FlagStore& game) {
+    Stock s;
+    s.life = ReadInt(game, kLife).value_or(0);
+    s.life_most = ReadInt(game, kMaxLife).value_or(0);
+    s.magic = ReadInt(game, kMP).value_or(0);
+    s.magic_most = ReadInt(game, kMPMax).value_or(0);
+    s.child = Has(game, "Sequence_IsChildhood");
+    const auto ammo = [&game](const Ammo& a) {
+        Stock::Ammo out;
+        const auto cap = CapacityOf(a.member);
+        out.count = ReadInt(game, a.count).value_or(0);
+        out.most = cap ? ReadInt(game, cap->hash).value_or(0) : 0;
+        out.owned = Has(game, a.got) && out.most > 0;
+        return out;
+    };
+    s.arrows = ammo(kArrows);
+    s.seeds = ammo(kSeeds);
+    s.bombs = ammo(kBombs);
+    s.nuts = ammo(kNuts);
+    return s;
+}
+
 void SetOn(bool on) {
     State& s = The();
     std::lock_guard lock(s.mutex);
@@ -505,6 +525,7 @@ std::vector<std::string> Frame(coop::host::FlagStore& game, CoopCheatGive::LinkL
         held.known = true;
         held.hearts_low = HeartsLow(game);
         held.items = ItemsHeld(game);
+        held.stock = ReadStock(game);
         for (const lv::Row& row : lv::Table()) {
             if (row.kind != lv::Kind::grant || row.filler) continue;
             if (const int l = HeldLevel(game, row.id); l > 0) held.levels.emplace_back(row.id, l);
