@@ -5480,21 +5480,30 @@ TEST_CASE("native boss: A253: a plain enemy taken over in a fight is listed for 
         t.Receive(kActor, BossBsa{8, 4, a, {BossChange{8, a}}}, BossVariants{{BossVariant{8, ""}}});
         FakeGuest g;
         (void)t.Step(g, false, 0, kMain);
-        CHECK(t.TakenOverFights().empty());  // a copy
+        CHECK(t.OurFights().empty());  // a copy
         t.Publish({enemy(Role::owner, false)});
-        CHECK(t.TakenOverFights().size() == (fought ? 1u : 0u));
+        CHECK(t.OurFights().size() == (fought ? 1u : 0u));
         if (!fought) continue;
-        CHECK(t.TakenOverFights()[0].actor == kActor);
+        CHECK(t.OurFights()[0].actor == kActor);
+        CHECK(t.OurFights()[0].taken);
         // A minute later it is its own AI's: one that went home is not sent at a Link who walks by.
         for (std::uint64_t i = 0; i < Table::kTakenSteps; ++i) (void)t.Step(g, false, 0, kMain);
-        CHECK(t.TakenOverFights().size() == 1);
+        CHECK(t.OurFights().size() == 1);
         (void)t.Step(g, false, 0, kMain);
-        CHECK(t.TakenOverFights().empty());
+        CHECK(t.OurFights().empty());
     }
-    Table own;  // ours from the start: its own AI's
+    // A261: ours from the start: in a fight while it attacked in the last kFoughtSteps, never a taken-over one.
+    Table own;
     own.SetOn(true, true);
     own.Publish({enemy(Role::owner, true)});
-    CHECK(own.TakenOverFights().empty());
+    REQUIRE(own.OurFights().size() == 1);
+    CHECK_FALSE(own.OurFights()[0].taken);
+    own.Publish({enemy(Role::owner, false)});
+    FakeGuest g;
+    for (std::uint64_t i = 0; i < Table::kFoughtSteps; ++i) (void)own.Step(g, false, 0, kMain);
+    CHECK(own.OurFights().size() == 1);
+    (void)own.Step(g, false, 0, kMain);
+    CHECK(own.OurFights().empty());
 }
 
 TEST_CASE("native boss: A253: what differs when a move is asked again without a start") {

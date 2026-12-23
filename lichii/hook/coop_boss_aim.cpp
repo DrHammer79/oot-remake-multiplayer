@@ -206,14 +206,24 @@ std::array<std::uint8_t, kScratchSize> ScratchImage(std::uint32_t actor_id) {
     return s;
 }
 
-bool TakenWatch::See(std::uint64_t enemy, std::uint64_t now_us, bool good, bool link_near) {
+bool TakenWatch::See(std::uint64_t enemy, std::uint64_t now_us, Slot slot, bool link_near, bool taken, bool may_ask) {
+    const bool unfit = slot == Slot::unfit;
+    if (!taken && !unfit) {
+        const auto known = state_.find(enemy);
+        if (known == state_.end() || !known->second.body) return false;  // (its own AI's)
+    }
     State& s = state_[enemy];
+    if (unfit) {
+        s.body = true;
+        s.settled = false;
+    }
     if (s.settled) return false;
-    if (good) {
+    if (slot == Slot::good) {
         if (s.good_at == 0) s.good_at = now_us;
         s.lost_at = s.refill_at = 0;
         s.refills = 0;
         s.settled = now_us - s.good_at >= kTakenSettledUs;
+        if (s.settled) s.body = false;
         return false;
     }
     s.good_at = 0;
@@ -222,12 +232,12 @@ bool TakenWatch::See(std::uint64_t enemy, std::uint64_t now_us, bool good, bool 
         return false;
     }
     if (s.lost_at == 0) s.lost_at = now_us;
-    if (now_us - s.lost_at < kLostUs || s.refills >= kTakenRefills ||
+    if (!may_ask || now_us - s.lost_at < kLostUs || (!unfit && s.refills >= kTakenRefills) ||
         (s.refill_at != 0 && now_us - s.refill_at < kRefillUs)) {
         return false;
     }
     s.refill_at = now_us;
-    ++s.refills;
+    if (!unfit) ++s.refills;
     return true;
 }
 

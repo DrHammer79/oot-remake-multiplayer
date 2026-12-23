@@ -554,30 +554,61 @@ struct FakeGuest {
 TEST_CASE("boss aim: A253: a taken-over enemy with nobody to fight in slot 0 is given our Link") {
     using namespace CoopBossAim;
     constexpr std::uint64_t kEnemy = 0x9000, t0 = 1'000'000;
+    using Slot = TakenWatch::Slot;
     TakenWatch w;
-    CHECK_FALSE(w.See(kEnemy, t0, true, true));  // the old owner's body, still up
-    CHECK_FALSE(w.See(kEnemy, t0 + 1, false, true));
-    CHECK_FALSE(w.See(kEnemy, t0 + kLostUs, false, true));  // (3 s less a tick)
-    CHECK(w.See(kEnemy, t0 + 1 + kLostUs, false, true));
-    CHECK_FALSE(w.See(kEnemy, t0 + 2 + kLostUs, false, true));  // its steps run
+    CHECK_FALSE(w.See(kEnemy, t0, Slot::good, true, true, true));  // the old owner's body, still up
+    CHECK_FALSE(w.See(kEnemy, t0 + 1, Slot::nobody, true, true, true));
+    CHECK_FALSE(w.See(kEnemy, t0 + kLostUs, Slot::nobody, true, true, true));  // (3 s less a tick)
+    CHECK(w.See(kEnemy, t0 + 1 + kLostUs, Slot::nobody, true, true, true));
+    CHECK_FALSE(w.See(kEnemy, t0 + 2 + kLostUs, Slot::nobody, true, true, true));  // its steps run
     std::uint64_t now = t0 + 1 + kLostUs;
-    for (int i = 1; i < kTakenRefills; ++i) CHECK(w.See(kEnemy, now += kRefillUs, false, true));
-    CHECK_FALSE(w.See(kEnemy, now += kRefillUs, false, true));  // no more this loss
+    for (int i = 1; i < kTakenRefills; ++i) CHECK(w.See(kEnemy, now += kRefillUs, Slot::nobody, true, true, true));
+    CHECK_FALSE(w.See(kEnemy, now += kRefillUs, Slot::nobody, true, true, true));  // no more this loss
 
     SUBCASE("our Link far off or down: nothing, counted from when it is back") {
         TakenWatch far;
-        CHECK_FALSE(far.See(kEnemy, t0, false, false));
-        CHECK_FALSE(far.See(kEnemy, t0 + 10 * kLostUs, false, true));
-        CHECK(far.See(kEnemy, t0 + 11 * kLostUs, false, true));
+        CHECK_FALSE(far.See(kEnemy, t0, Slot::nobody, false, true, true));
+        CHECK_FALSE(far.See(kEnemy, t0 + 10 * kLostUs, Slot::nobody, true, true, true));
+        CHECK(far.See(kEnemy, t0 + 11 * kLostUs, Slot::nobody, true, true, true));
     }
     SUBCASE("a good target held for a while: its own AI's from then on, until it is taken over again") {
-        CHECK_FALSE(w.See(kEnemy, now, true, true));
-        CHECK_FALSE(w.See(kEnemy, now += kTakenSettledUs, true, true));
-        CHECK_FALSE(w.See(kEnemy, now += 1, false, true));
-        CHECK_FALSE(w.See(kEnemy, now += 2 * kLostUs, false, true));
+        CHECK_FALSE(w.See(kEnemy, now, Slot::good, true, true, true));
+        CHECK_FALSE(w.See(kEnemy, now += kTakenSettledUs, Slot::good, true, true, true));
+        CHECK_FALSE(w.See(kEnemy, now += 1, Slot::nobody, true, true, true));
+        CHECK_FALSE(w.See(kEnemy, now += 2 * kLostUs, Slot::nobody, true, true, true));
         w.Keep({});  // (not ours now)
-        CHECK_FALSE(w.See(kEnemy, now, false, true));
-        CHECK(w.See(kEnemy, now + kLostUs, false, true));
+        CHECK_FALSE(w.See(kEnemy, now, Slot::nobody, true, true, true));
+        CHECK(w.See(kEnemy, now + kLostUs, Slot::nobody, true, true, true));
+    }
+}
+
+TEST_CASE("boss aim: A261: an enemy that goes at a dead player's body is given our Link, whoever had it, as often as needed") {
+    using namespace CoopBossAim;
+    using Slot = TakenWatch::Slot;
+    constexpr std::uint64_t kEnemy = 0x9000;
+    std::uint64_t now = 1'000'000;
+    for (const bool taken : {true, false}) {
+        CAPTURE(taken);
+        TakenWatch w;
+        // It fought that player long enough to be left alone; an empty slot then is its own AI's.
+        CHECK_FALSE(w.See(kEnemy, now, Slot::good, true, taken, true));
+        CHECK_FALSE(w.See(kEnemy, now += kTakenSettledUs, Slot::good, true, taken, true));
+        CHECK_FALSE(w.See(kEnemy, now += 2 * kLostUs, Slot::nobody, true, taken, true));
+        CHECK_FALSE(w.See(kEnemy, now += 2 * kLostUs, Slot::nobody, true, taken, true));
+        // The player dies there: our Link after kLostUs, and again each time it goes back to the body.
+        CHECK_FALSE(w.See(kEnemy, now += 1, Slot::unfit, true, taken, true));
+        CHECK_FALSE(w.See(kEnemy, now += kLostUs, Slot::unfit, true, taken, false));  // (another's refill runs: waits)
+        CHECK(w.See(kEnemy, now += 1, Slot::unfit, true, taken, true));
+        for (int i = 0; i < 3 * kTakenRefills; ++i) {
+            CHECK(w.See(kEnemy, now += kRefillUs, Slot::unfit, true, taken, true));
+        }
+        // The dead player goes on and the slot is empty: still ours to fill, the limited way.
+        CHECK(w.See(kEnemy, now += kRefillUs, Slot::nobody, true, taken, true));
+        CHECK_FALSE(w.See(kEnemy, now += 1, Slot::good, true, taken, true));
+        CHECK_FALSE(w.See(kEnemy, now += kTakenSettledUs, Slot::good, true, taken, true));
+        // Settled on our Link: an empty slot is its own AI's again.
+        CHECK_FALSE(w.See(kEnemy, now += 1, Slot::nobody, true, taken, true));
+        CHECK_FALSE(w.See(kEnemy, now += 2 * kLostUs, Slot::nobody, true, taken, true));
     }
 }
 

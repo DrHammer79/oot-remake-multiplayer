@@ -309,6 +309,7 @@ public:
     Step Pending() const { return pending_; }
     std::uint64_t Block() const { return block_; }
     std::uint32_t Refilled() const { return refilled_; }
+    bool Busy() const { return ask_.has_value(); }  // an ask waits or runs: another now would replace or lose one
     void Forget() {  // the block stays (one per session)
         ask_.reset();
         pending_ = Step::none;
@@ -332,13 +333,20 @@ private:
 // asks its wait for ever. Without a target it can fight for kLostUs while our Link is up and within kTakenNearM: our
 // Link is put in slot 0 (Refiller), at most kTakenRefills times a loss. Once it held a good target for kTakenSettledUs
 // it is its own AI's again: an enemy that loses sight of the players later goes home as in the game.
+// A261 (an Iron Knuckle struck a dead player's body for 44 s with our Link beside it, then waited when that player
+// went on): a slot 0 that names a player who cannot fight is a loss for EVERY enemy of ours in a fight, however long
+// it is ours, settled or not, and as often as it goes back to the body. Once it named one, an empty slot after it (the
+// player went on) counts as a loss too, until it settles on a good target.
 inline constexpr float kTakenNearM = 20.0f;
 inline constexpr int kTakenRefills = 3;
 inline constexpr std::uint64_t kTakenSettledUs = 10'000'000;
 class TakenWatch {
 public:
-    // Its slot 0 this frame: `good` = an actor of a player who can fight. True: put our Link in it now.
-    bool See(std::uint64_t enemy, std::uint64_t now_us, bool good, bool link_near);
+    enum class Slot : std::uint8_t { good, nobody, unfit };  // slot 0: a live actor, none, a player who cannot fight
+    // Its slot 0 this frame. `taken`: ours by a hand-over in a fight (else an enemy we had all along: only a body
+    // counts). `may_ask`: the Refiller is free (else the refill waits, not counted). True: put our Link in it now.
+    bool See(std::uint64_t enemy, std::uint64_t now_us, Slot slot, bool link_near, bool taken, bool may_ask);
+    bool Watches(std::uint64_t enemy) const { return state_.contains(enemy); }
     void Keep(std::span<const std::uint64_t> enemies);  // enemies not listed are forgotten
     void Forget() { state_.clear(); }
 
@@ -347,6 +355,7 @@ private:
         std::uint64_t good_at = 0, lost_at = 0, refill_at = 0;  // 0: not
         int refills = 0;
         bool settled = false;
+        bool body = false;  // A261: it named a player who cannot fight, and has not settled since
     };
     std::map<std::uint64_t, State> state_;
 };
