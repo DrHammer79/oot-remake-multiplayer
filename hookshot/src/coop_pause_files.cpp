@@ -23,6 +23,7 @@
 #include "coop_switch_stand_mode.h"
 #include "coop_pickup_share.h"
 #include "coop_rogue_kits.h"
+#include "coop_save.h"
 #include "coop_name_privacy.h"
 #include "coop_runtime.h"
 #include "coop_host_sym.h"
@@ -277,6 +278,7 @@ CoopTitleMenu::Options ReadOptions() {
     CoopRogueFeats::SetAllOpen(o.trial_feats_all);   // (our own Trial feats' rewards, a guest's too)
     CoopSwitchStandMode::SetChoice(o.floor_switches);   // (shared floor switches too)
     CoopPickupShare::SetChoice(o.pickups_shared);       // (and item pickups, design-shared-pickups-0143)
+    CoopSave::SetGroupSaveOffer(o.group_save_offer);    // (design-rehost-newer-save-0153: on without the line)
     CoopPauseWorldMode::SetChoice(o.pause_world);       // (and the world runs in menus, row 299)
     CoopHvMode::SetChoice(o.hv);                        // (Heroes vs Villains)
     CoopRogueKits::SetChoice(o.trial_kit);              // (our own kit of a Trial run, a guest's too)

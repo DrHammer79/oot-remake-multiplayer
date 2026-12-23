@@ -19,6 +19,7 @@
 #include <fmt/format.h>
 
 #include "common/logging.h"
+#include "coop/host/save_transfer.hpp"
 #include "coop/protocol/os_random.hpp"
 #include "coop_auto_press.h"
 #include "coop_game_clock.h"
@@ -89,6 +90,13 @@ constexpr std::uint64_t kCaptionState = 0x8c;         // u8: 0 cleared, 1-3 read
 constexpr std::uint64_t kCaptionLatest = 0x88;        // s32: the latest slot, -1 none
 constexpr std::uint64_t kCaptionAnySave = 0x8e;       // u8: a save exists (Continue)
 constexpr std::uint64_t kCaptionAnyMq = 0x8f;         // u8: a Master Quest save exists
+// The list's two tables, one per quest (its idle test main+0x33ad380 and its reset main+0xbb0010 walk them): {s32 count,
+// s32 places, the entries' pointers}. An entry's init is main+0xbaff10. More places with Longshot's save slots mod, which
+// points the tables at larger arrays of the same shape.
+constexpr std::uint64_t kCaptionNormal = 0x8;         // the normal game's table
+constexpr std::uint64_t kCaptionMaster = 0x48;        // Master Quest's table
+constexpr std::uint64_t kCaptionEntrySlot = 0x4;      // s32: the entry's slot in its quest, from 0
+constexpr std::uint64_t kCaptionEntryFound = 0x280;   // u8 bit 0: its file was found (a save to show)
 // The title's buttons as OpenTitle.module arranges them (CoopTitleMenu::ArrangementFor), through the functions its
 // nodes end in (read from main): SeqOneShotRequestStopAnimationScreen queues a request on the screen's queue (+0xb8),
 // which the screen's update carries out with the layout of the object at the screen's +0xf0 (CoopTitleMenu::
@@ -453,6 +461,34 @@ std::string CaptionLine(std::uint64_t mgr) {
     CoopRuntime::Read(mgr + kCaptionLatest, &latest, sizeof latest);
     return fmt::format("a save {}, a Master Quest save {}, latest slot {}", any != 0 ? "yes" : "no",
                        mq != 0 ? "yes" : "no", latest);
+}
+
+// How many slots the game's list has a place for in one of its tables (0: not read, or no table as we know it).
+int CaptionPlaces(std::uint64_t mgr, std::uint64_t table) {
+    std::int32_t count = 0;
+    if (mgr == 0 || !CoopRuntime::Read(mgr + table, &count, sizeof count)) return 0;
+    return count > 0 && count <= coop::host::save::kMaxQuestSlots ? count : 0;
+}
+
+// The slot folders the game's list has a save for (read only).
+std::vector<std::string> CaptionSaves(std::uint64_t mgr) {
+    std::vector<std::string> out;
+    for (const std::uint64_t table : {kCaptionNormal, kCaptionMaster}) {
+        const std::uint64_t entries = Read64(mgr + table + 8);
+        for (int i = 0, n = entries != 0 ? CaptionPlaces(mgr, table) : 0; i < n; ++i) {
+            const std::uint64_t entry = Read64(entries + 8 * static_cast<std::uint64_t>(i));
+            std::int32_t slot = -1;
+            std::uint8_t found = 0;
+            if (entry == 0 || !CoopRuntime::Read(entry + kCaptionEntrySlot, &slot, sizeof slot) ||
+                !CoopRuntime::Read(entry + kCaptionEntryFound, &found, 1) || (found & 1) == 0) {
+                continue;
+            }
+            if (std::string name = coop::host::save::slot_folder({table == kCaptionMaster, slot}); !name.empty()) {
+                out.push_back(std::move(name));
+            }
+        }
+    }
+    return out;
 }
 
 // One game call from the title's step: x0 back (nothing when it could not be made).
@@ -1408,6 +1444,10 @@ void RefreshSaveList(void* ctx) {
     // while the game is not reading its list; the switch marks the list stale, read again just below
     if (found && CoopSave::RestageDue()) {
         const auto busy = GameCall(ctx, Main(kCaptionBusy), mgr);
+        // (a newer save taken: written first, into a slot the list has a place for; the folder is then mounted with it)
+        if (busy && (*busy & 1) == 0 && CoopSave::ImportDue()) {
+            CoopSave::ImportNewerSave({CaptionPlaces(mgr, kCaptionNormal), CaptionPlaces(mgr, kCaptionMaster)});
+        }
         if (busy && (*busy & 1) == 0) CoopSave::RestageSaveFolder();
     }
     R::Input in;
@@ -1467,6 +1507,7 @@ void RefreshSaveList(void* ctx) {
         g_list_open = g_list.pending();   // (a switch during the read: asked again at the next step, not ready)
         LOG_INFO(Core, "coop: title: save list: read again by the game after {} ms: {}", in.now_ms - asked_ms,
                  CaptionLine(mgr));
+        if (CoopSave::SaveListAwaited() && !g_list_open) CoopSave::NoteSaveList(CaptionSaves(mgr));
         if (g_menu.load()) {
             std::lock_guard lock(g_mutex);   // (the title's own menu: its look, for the new list, at the next steps)
             g_apply_until = NowMs() + kApplyForMs, g_apply_next = 0;
