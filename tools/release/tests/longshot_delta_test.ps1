@@ -204,6 +204,15 @@ try {
         $r = Install-SquadalaBuilder -Manifest $m3 -OutDir $out10 -Zstd $Zstd -Platform 'windows-x64' -Download $fetch -Say $quiet
         Check ($r.Via -eq 'full' -and $null -ne (Get-SquadalaReleasedBytes (Join-Path $out10 'Longshot.exe') $oursSha)) 'a failed delta from the earlier program and no Longshot: the whole file'
 
+        # 11. An update to a newer Longshot: a new, empty version folder; Squadala's program is in the old one (-Before).
+        $old11 = Join-Path $tmp 'home11\longshot-3.9.0'; $out11 = Join-Path $tmp 'home11\longshot-4.0.0'
+        New-Item -ItemType Directory -Force -Path $old11 | Out-Null
+        [System.IO.File]::WriteAllBytes((Join-Path $old11 'Longshot.exe'), $pw)
+        $oldSha11 = Get-FileSha (Join-Path $old11 'Longshot.exe')
+        $r = Install-SquadalaBuilder -Manifest $m2 -OutDir $out11 -Zstd $Zstd -Before @((Join-Path $old11 'Longshot.exe'), (Join-Path $old11 'Longshot.exe.previous')) -Platform 'windows-x64' -Download $fetch -Say $quiet
+        Check ($r.Via -eq 'delta' -and $r.BaseTag -eq 'squadala-0.13.9' -and $null -ne (Get-SquadalaReleasedBytes (Join-Path $out11 'Longshot.exe') $oursSha)) 'an update to a newer Longshot is made from the old version folder''s program'
+        Check ((Get-FileSha (Join-Path $old11 'Longshot.exe')) -eq $oldSha11) 'the old version folder''s program is only read'
+
         # --- CI: the real stock program and our release files.
         if ($Stock -and $Manifest -and $Files) {
             $rm = Read-SquadalaBuilders $Manifest
