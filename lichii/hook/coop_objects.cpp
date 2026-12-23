@@ -8744,18 +8744,30 @@ private:
             return std::nullopt;
         }
         const CoopHitReplay::StepLook before = std::exchange(it->second, now);
-        const CoopHitReplay::StepMoves moved = CoopHitReplay::MovesSince(before, now, TheMover().ReplayPrint(*life));
+        CoopHitReplay::StepMoves moved = CoopHitReplay::MovesSince(before, now, TheMover().ReplayPrint(*life));
         s.replay_hit = moved.replay;
+        // guest-stun-3: a hit that came and was cleared between two walks can leave the same emptied copy as before it
+        // (lane 12-23, Big Octo: 3 of 4 guest hits missed): the hook's table still has it.
+        std::optional<CoopHitReplay::KeptHit> kept;
         if (!moved.replay && !moved.own) {
-            return std::nullopt;
+            const auto copy = CoopHitReplay::ReadTakenCopy(
+                *life, [&r](std::uint64_t at, void* out, std::size_t size) { return r.Read(at, out, size); });
+            if (copy && CoopHitReplay::Emptied(*copy)) {
+                kept = TheMover().Kept().Take(*life, CoopDifficulty::SteadyMs());
+            }
+            if (!kept) {
+                return std::nullopt;
+            }
+            moved.own = true;
         }
         // Protocol 14 (every hit shows on every screen): the hit its damage step took, as it took it (our own on
         // a copy goes with our DAMAGE; any on our own enemy, replays too, goes in its samples for the copies).
         s.hit_record = ReadHitRecord(r, *life);
         // guest-stun-3: the game cleared the record already. The hook kept the hit we missed; none kept: the clearing
         // itself was the change (the walk before had the hit, or it was our replay's), no hit.
-        std::optional<CoopHitReplay::KeptHit> kept;
-        if (s.hit_record && CoopHitReplay::Emptied(CoopHitReplay::CopyOf(*s.hit_record))) {
+        if (kept) {
+            s.hit_record = kept->record;
+        } else if (s.hit_record && CoopHitReplay::Emptied(CoopHitReplay::CopyOf(*s.hit_record))) {
             if (moved.own) kept = TheMover().Kept().Take(*life, CoopDifficulty::SteadyMs());
             if (kept) {
                 s.hit_record = kept->record;

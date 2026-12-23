@@ -13462,7 +13462,13 @@ TEST_CASE("objects: fix-boss-stun-0152: each boss stun and copy cause guess is a
         CHECK_FALSE(StunWrites(Tick(owner, 600 * kMs, {boss})).empty());
         Tick(owner, 1'000 * kMs, {boss});
         CHECK_FALSE(Said(owner, "boss stun guess D"));
-        Tick(owner, 2'200 * kMs, {boss});
+        // guest-stun-3: no guess while he still eats the bomb, however long; the wait starts when he is done.
+        Seen eats = boss;
+        eats.animation = proto::Animation{"BombEat", 0.0f, 1.0f};
+        Tick(owner, 2'200 * kMs, {eats});
+        Tick(owner, 3'000 * kMs, {boss});
+        CHECK_FALSE(Said(owner, "boss stun guess D"));
+        Tick(owner, 3'800 * kMs, {boss});
         CHECK(Said(owner, "boss stun guess D"));
         owner.Receive(stun(id, true));
         Tick(owner, 4'700 * kMs, {boss});
