@@ -11,6 +11,9 @@
 // and a late one. The hit itself stays (flinch, flash, sound): only the life it takes is cut. Every game follows the
 // boss, a copy too, so a new owner knows what the down under way began with; nothing is sent for it.
 //
+// A share begins with a down and ends when he has been up for kDownGapMs. A hit outside a down is the game's own: it
+// takes no share. Only for the two rally bosses it stops where it would save the group a down (UpFloor), at 1 at last.
+//
 // boss-down-limit-rest: the other main bosses have it too (kRest). They have no volley: a hit outside a down is the
 // game's own, and any down that begins at its share or less may kill. A boss whose down is not read has no limit.
 #ifndef COOP_BOSS_DOWN_H
@@ -31,7 +34,7 @@ struct Limit {
     std::string_view boss;
     std::int32_t down_life;  // the most life one down takes; a volley that starts at this or less is the final one
     std::int32_t downs;      // the downs of a fight at full damage: the solo count
-    bool rally = false;      // his last down needs a final volley, and nothing outside a down takes life
+    bool rally = false;      // his last down needs a final volley, and no hit outside a down takes one of his downs
 };
 inline constexpr Limit kPhantomGanon{"Enemy_DungeonBoss_PhantomGanon", 14, 3, true};
 inline constexpr Limit kGanondorf{"Enemy_DungeonBoss_Ganondorf", 14, 5, true};
@@ -54,10 +57,17 @@ inline constexpr Limit kRest[] = {
 
 // No down animation for this long: the down is over (his own knockdown goes from one animation into the next).
 inline constexpr std::uint64_t kDownGapMs = 2000;
+// One share holds for this long at most (the longest opening in the game's files is 1088 frames, Ganon's second half).
+// A group that brings him down again within kDownGapMs, or keeps him flinching, would else hold him at a used-up share
+// for ever. Counted in the walk's own steps of at most kWalkStepMs, so a menu in which the walk stands still is not in it.
+inline constexpr std::uint64_t kShareMaxMs = 40'000;
+inline constexpr std::uint64_t kWalkStepMs = 1000;
 
 const Limit* LimitOf(std::string_view boss);
 // A volley that starts at this life is the final one.
 bool FinalAt(std::string_view boss, std::int32_t life);
+// A rally boss is up with `downs` still to come: the least life a hit may leave him, so that it takes none of them.
+std::int32_t UpFloor(const Limit& limit, std::int32_t downs);
 
 class Budget {
 public:
@@ -78,19 +88,25 @@ public:
     std::uint64_t Guarded() const { return guarded_.load(std::memory_order_acquire); }
     // The owner's Life step: what a sum of `hurt` may take from `life`.
     std::int32_t Step(std::uint64_t actor, std::int32_t life, std::int32_t hurt) const;
+    // Why Step cuts a hit on him now, for the log (empty: he is not known).
+    std::string_view Why(std::uint64_t actor) const;
     void Forget();
 
 private:
     struct State {
         std::uint64_t actor = 0;
         bool began = false;       // the first ball or down was seen
+        bool rally = false;
         std::int32_t start = 0;   // his life when the last down began
         std::int32_t floor = 0;   // no hit takes him under this
         bool down = false;
+        bool lies = false;        // he plays a down animation now (`down` goes on for kDownGapMs after it)
         bool killable = false;    // this down may finish him
         bool ours = false;
         bool others = false;
         std::uint64_t down_ms = 0;
+        std::uint64_t seen_ms = 0;
+        std::uint64_t held_ms = 0;  // how long this share holds already
     };
     mutable std::mutex mutex_;
     std::map<std::string, State, std::less<>> bosses_;

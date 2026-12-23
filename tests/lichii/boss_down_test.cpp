@@ -41,8 +41,8 @@ TEST_CASE("boss down: many players' hits take one share a down, the last down on
     Fight f;
     f.look.ball = true;
     f.See();
-    f.Hit(8);  // an arrow before his first down
-    CHECK(f.look.life == 42);
+    f.Hit(8);  // the game's own hit before his first down: no share has begun, so it takes its life
+    CHECK(f.look.life == 34);
     int downs = 0;
     while (f.look.life > 14) {
         f.Down();
@@ -50,14 +50,16 @@ TEST_CASE("boss down: many players' hits take one share a down, the last down on
         for (int hit = 0; hit < 10; ++hit) {
             f.Hit(8);
         }
+        CHECK(f.look.life == 34 - 14 * downs);
+        f.look.down = false;
+        f.Hit(8);  // a late hit as he gets up: still this down's
+        CHECK(f.look.life == 34 - 14 * downs);
         CHECK_FALSE(f.Up());
-        f.Hit(8);  // a late hit after he got up
-        CHECK(f.look.life == 42 - 14 * downs);
     }
     CHECK(downs == CoopBossDown::kPhantomGanon.downs - 1);
     CHECK(CoopBossDown::FinalAt(kGanon, f.look.life));
-    f.Hit(20);  // between the downs, before the final volley
-    CHECK(f.look.life == 14);
+    f.Hit(20);  // between the downs, before the final volley: never his last life
+    CHECK(f.look.life == 1);
     // A light arrow's down, no volley completed: he lives.
     f.Down();
     f.Hit(20);
@@ -323,4 +325,86 @@ TEST_CASE("boss down: solo or the option off, a main boss is the game's own") {
     CHECK(f.budget.Guarded() == 0);
     f.Hit(30);
     CHECK(f.look.life < 1);
+}
+
+// down-limit-4: a hit outside a down belongs to no share, and nothing may leave a boss who cannot die.
+TEST_CASE("boss down: hits outside the downs take life, but never one of a rally boss's downs") {
+    for (const CoopBossDown::Limit* limit : {&CoopBossDown::kPhantomGanon, &CoopBossDown::kGanondorf}) {
+        CAPTURE(limit->boss);
+        const std::int32_t full = limit->down_life * limit->downs;
+        for (const std::int32_t between : {0, 1, 5, 100}) {
+            for (const std::int32_t in_down : {1, 5, 100}) {
+                CAPTURE(between);
+                CAPTURE(in_down);
+                Main f(std::string(limit->boss), full);
+                f.look.ball = true;
+                f.See();
+                int downs = 0;
+                while (f.look.life > 0 && downs < 100) {
+                    f.Hit(between);
+                    REQUIRE(f.look.life > 0);  // never dead outside a down
+                    f.look.passed = CoopBossDown::FinalAt(limit->boss, f.look.life);
+                    f.Down();
+                    ++downs;
+                    f.Hit(in_down);
+                    f.Up();
+                }
+                CHECK(f.look.life <= 0);  // he can always die
+                CHECK(downs >= limit->downs);
+                if (in_down == 100) {
+                    CHECK(downs == limit->downs);
+                }
+            }
+        }
+    }
+    // The hit of the play-test: 1 at life 39, while he flew before his first down.
+    Main seen(std::string(CoopBossDown::kPhantomGanon.boss), 42);
+    seen.look.life = 39;
+    seen.look.ball = true;
+    seen.See();
+    seen.Hit(1);
+    CHECK(seen.look.life == 38);
+}
+
+TEST_CASE("boss down: a group that never lets him up gets a new share, so no boss stays undying") {
+    for (const CoopBossDown::Limit& limit : CoopBossDown::kRest) {
+        for (const bool reaction : {false, true}) {  // down again at once, or flinching at every hit
+            CAPTURE(limit.boss);
+            CAPTURE(reaction);
+            Main f(std::string(limit.boss), 60);
+            f.Down();
+            f.look.down = !reaction;
+            f.look.reaction = reaction;
+            int tenths = 0;
+            while (f.look.life > 0 && tenths < 6000) {
+                f.Hit(4);
+                ++tenths;
+            }
+            CHECK(f.look.life <= 0);
+        }
+    }
+    Main f("Enemy_DungeonBoss_Gohma", 21);  // the walk stands still in a menu: that time is none of his down's
+    f.Down();
+    f.Hit(30);
+    f.See(120'000);
+    f.Hit(30);
+    CHECK(f.look.life == 14);
+}
+
+TEST_CASE("boss down: the log's reason for a cut hit is the one that holds") {
+    Fight f;
+    f.look.ball = true;
+    f.See();
+    CHECK(f.budget.Why(kActor) == "he is up: the rest is kept for the downs to come");
+    f.Down();
+    CHECK(f.budget.Why(kActor) == "this down's share is used up");
+    f.Hit(30);
+    f.look.down = false;
+    f.See();
+    CHECK(f.budget.Why(kActor) == "he just got up: the last down's share is used up");
+    f.Up();
+    f.look.life = 14;
+    f.Down();
+    CHECK(f.budget.Why(kActor) == "no final volley is completed yet: he keeps 1");
+    CHECK(f.budget.Why(0x2000).empty());
 }

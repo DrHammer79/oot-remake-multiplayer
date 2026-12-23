@@ -5017,8 +5017,8 @@ int World(std::uint32_t event, std::uint64_t a, std::uint64_t b) {
                                           value != 0 && CoopRuntime::Write(value + 8, &raised, sizeof raised);
                         static std::atomic<std::uint32_t> down_said{0};
                         if (down_said.fetch_add(1, std::memory_order_relaxed) < 64) {
-                            LOG_INFO(Core, "coop: boss down: a hit of {} at life {} takes {}: this down's share is used up{}",
-                                     *sum, *life, allowed, kept ? "" : " (not written)");
+                            LOG_INFO(Core, "coop: boss down: a hit of {} at life {} takes {}: {}{}", *sum, *life, allowed,
+                                     CoopBossDown::TheBudget().Why(boss), kept ? "" : " (not written)");
                         }
                         if (!kept) {
                             *sum = allowed;

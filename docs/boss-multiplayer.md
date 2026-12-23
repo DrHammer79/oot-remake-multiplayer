@@ -161,8 +161,11 @@ except the split shots below.
     the final volley). Read in the game's files: Phantom Ganon has 42 life and three rally steps, Ganondorf 70 and five,
     so 14 a step for both; the game's down gives extra time for 12 damage, then he gets up by himself. Chosen from that:
     one down takes at most 14 (`kPhantomGanon`, `kGanondorf`), which keeps the solo count, 3 and 5 downs at full damage
-    (weaker hits make more). Only a down after a completed final volley can kill him. Hits outside a down cannot take
-    more than the last down left over, and nothing before his first down.
+    (weaker hits make more). Only a down after a completed final volley can kill him. A share begins with a down and ends
+    when he has been up for 2 s. A hit outside a down that the game itself allows takes life and no share; it stops only
+    where it would save the group a down (`UpFloor`: before the first down of Phantom Ganon at 29, then 15, then 1).
+    - The log says why a hit was cut: `coop: boss down: a hit of N at life N takes N: ` and the reason (this down's share
+      is used up, he just got up, he is up, or no final volley is completed yet).
     - His owner's game applies it in his Life step, to every hit alike (ours, another player's, a late one). The hit
       keeps its full sum, so he flinches and flashes; what is over the share is put on his life before the step.
     - He gets up through his own down's timer (`DungeonBossCommon.action.interruptchancetime.module`), nothing of ours.
@@ -178,6 +181,8 @@ except the split shots below.
     - They have no volley: a hit outside a down is the game's own (from 2 s after it), a down that begins at its share or
       less may kill, and a boss whose down is not read has no limit. So none can become unkillable.
     - A hit reaction (`Damage`) keeps a down going and starts none.
+    - One share holds for 40 s at most (`kShareMaxMs`; the longest opening in the game's files is 1088 frames). A group
+      that brings a boss down again within 2 s, or keeps him flinching, would else hold him at a used-up share for ever.
     - Only with another player up within 40 m of the boss. Not proven in game yet.
   - **On or off:** the host's **Multiplayer fights** option ([play-online.md](play-online.md); protocol.md,
     "Multiplayer fights"). `CoopBossDown::TheFights()` says for each fight whether it has the multiplayer changes (this

@@ -24,6 +24,10 @@ bool FinalAt(std::string_view boss, std::int32_t life) {
     return limit != nullptr && life > 0 && life <= limit->down_life;
 }
 
+std::int32_t UpFloor(const Limit& limit, std::int32_t downs) {
+    return std::max(0, downs - 1) * limit.down_life + 1;
+}
+
 bool Budget::See(std::string_view boss, const Look& look, std::uint64_t now_ms) {
     const Limit* limit = LimitOf(boss);
     if (limit == nullptr) {
@@ -39,13 +43,22 @@ bool Budget::See(std::string_view boss, const Look& look, std::uint64_t now_ms) 
         s = State{};  // another body, or the fight begins again
         s.actor = look.actor;
     }
+    s.rally = limit->rally;
+    s.lies = look.down;
+    if (s.down) {
+        s.held_ms += std::min(now_ms - s.seen_ms, kWalkStepMs);
+    }
+    s.seen_ms = now_ms;
+    const bool spent = s.down && !s.killable && s.held_ms > kShareMaxMs;  // (no share holds for ever)
+    const auto downs_at = [limit](std::int32_t life) { return (life + limit->down_life - 1) / limit->down_life; };
     const auto lowest = [limit](std::int32_t from) { return std::max(1, from - limit->down_life); };
     const bool passed = look.passed || !limit->rally;  // (no volley to complete: his last down kills)
     bool over = false;
     if (look.down) {
-        if (!s.down) {
+        if (!s.down || spent) {
             const bool joined = !s.began && !look.ours;  // (we came in the middle of the fight, perhaps of this down)
             s.down = true;
+            s.held_ms = 0;
             s.others = look.others;
             s.start = look.life;
             if (joined) {
@@ -62,20 +75,23 @@ bool Budget::See(std::string_view boss, const Look& look, std::uint64_t now_ms) 
         s.began = true;
         s.down_ms = now_ms;
         s.others = s.others || look.others;
-    } else if (s.down && look.reaction && now_ms - s.down_ms <= kDownGapMs) {
+    } else if (s.down && !spent && look.reaction && now_ms - s.down_ms <= kDownGapMs) {
         s.down_ms = now_ms;  // (hit after hit: his down's own animation does not show between them)
         s.others = s.others || look.others;
     } else {
-        if (s.down && now_ms - s.down_ms > kDownGapMs) {
+        if (s.down && (spent || now_ms - s.down_ms > kDownGapMs)) {
             over = limit->rally && s.killable && look.life > 0;
             s.down = false;
             s.killable = false;
             s.began = limit->rally;  // (the others: the game's own until the next down)
+            if (limit->rally) {
+                s.floor = UpFloor(*limit, downs_at(s.start) - 1);
+            }
         }
         if (!s.began && look.ball && limit->rally) {
             s.began = true;
             s.start = look.life;
-            s.floor = std::max(1, look.life);  // before his first down nothing takes life
+            s.floor = UpFloor(*limit, downs_at(look.life));
         }
         s.others = s.down ? s.others || look.others : look.others;
     }
@@ -102,6 +118,22 @@ std::int32_t Budget::Step(std::uint64_t actor, std::int32_t life, std::int32_t h
         return s.killable ? hurt : std::min(hurt, std::max(0, life - s.floor));
     }
     return hurt;
+}
+
+std::string_view Budget::Why(std::uint64_t actor) const {
+    std::lock_guard lock(mutex_);
+    for (const auto& [name, s] : bosses_) {
+        if (actor == 0 || s.actor != actor) {
+            continue;
+        }
+        if (s.rally && s.floor <= 1 && !s.killable && FinalAt(name, s.start)) {
+            return "no final volley is completed yet: he keeps 1";
+        }
+        return !s.down  ? "he is up: the rest is kept for the downs to come"
+               : s.lies ? "this down's share is used up"
+                        : "he just got up: the last down's share is used up";
+    }
+    return {};
 }
 
 void Budget::Forget() {
