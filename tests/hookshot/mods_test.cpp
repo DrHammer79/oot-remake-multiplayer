@@ -329,6 +329,8 @@ TEST_CASE("mods: the folder is scanned as Hookshot's host/mods.c finds mods") {
     t.Romfs("-switched-off");                     // Hookshot's own switch
     t.Romfs("coop-puppet-pack");                  // co-op's own: internal
     t.Romfs(".hidden");
+    t.Romfs("_coop-puppet.new");                  // set aside (a kit's half-made copy): not listed
+    t.Romfs("group/_old");
     t.Romfs("a/b/c/d/too-deep");                  // five levels: not a mod
     t.Json("code-only", R"({"id": "dup", "code": "x.dll"})");
     Put(t.root / "code-only" / "x.dll", "MZ");

@@ -723,11 +723,13 @@ void Find(const fs::path& dir, const std::string& name, int depth, bool off, std
             continue;
         }
         const std::string leaf = ToUtf8(it->path().filename());
-        if (leaf.empty() || leaf.front() == '.') {
+        // ('_': a folder set aside, a kit's half-made or old copy ("_coop-puppet.new"); the game reads none of it, and
+        // a copy listed here could take the real mod's id)
+        if (leaf.empty() || leaf.front() == '.' || leaf.front() == '_') {
             continue;
         }
         Find(it->path(), name.empty() ? leaf : name + "/" + leaf, depth + 1,
-             off || leaf.front() == '-' || leaf.front() == '_', out);
+             off || leaf.front() == '-', out);
     }
 }
 

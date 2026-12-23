@@ -11,7 +11,7 @@ The randomizer (OOTRR) is built in.
 
 ### Where mods go
 
-Put each mod in its own folder under the game's `mods` folder. From 0.14.0 that is `%LOCALAPPDATA%\Squadala\profile\mods` (Squadala's own profile, outside the kit folder; paste the path into Explorer's address bar). In 0.13 kits it was `hookshot\game\bin\mods` in the kit (or the folder `HOS_MODS` names):
+Put each mod in its own folder under the game's `mods` folder. From 0.14.0 that is `%LOCALAPPDATA%\Squadala\profile\mods` (Squadala's own profile, outside the kit folder; paste the path into Explorer's address bar). In 0.13 kits it was `hookshot\game\bin\mods` in the kit (or the folder `HOS_MODS` names): A folder whose name starts with `_` is set aside: the game reads nothing of it and the Mods tab does not list it. One whose name starts with `-` is listed as off.
 
 ```
 mods\

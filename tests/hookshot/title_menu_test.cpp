@@ -272,7 +272,7 @@ TEST_CASE("title menu: Host and Join in plain words, nothing about ports or pass
     h.invite_done = false;
     h.problem = HOS_COOP_PROBLEM_UPNP_REFUSED;   // (what no row says stays)
     CHECK(PlainStatus(h) == std::vector<std::string>{
-                                "Your router may block friends: if they cannot join, turn on UPnP in the router's settings."});
+                                "Your router may block friends: if so, turn on UPnP in its settings."});
     // UPnP error 718: UPnP is on, an old forward of the port is in the way, so not "turn on UPnP". No longer than the
     // refused line it stands in for (the page's lines fit it).
     const std::string refused_line = PlainStatus(h)[0];
