@@ -551,7 +551,7 @@ jobs:
         run: python tools/hookshot/tests/test_devlost_dispatch_grid_v4.py -v
       - name: Late-value free fence and the device-lost late recordings line (patches-v4 0085, patches 0100) tests
         run: python tools/hookshot/tests/test_devlost_late_value_v4.py -v
-      - name: Fault-address map after a lost device, RX_VK_FAULT_MAP (patches-v4 0086) tests
+      - name: Fault-address map after a lost device, RX_VK_FAULT_MAP (patches-v4 0086, 0098) tests
         run: python tools/hookshot/tests/test_devlost_fault_map_v4.py -v
       - name: Device-lost heaps, give-backs and sparse lines (patches-v4 0094) tests
         run: python tools/hookshot/tests/test_devlost_give_backs_v4.py -v

@@ -328,19 +328,22 @@ function Get-ProblemStuckLines([string[]]$Logs) {
 # the log's other GPU / driver / VRAM lines fill the rest, in the log's order. fix-devlost-writeback-gap-0144 (rows 957,
 # 1152): DevLostGpuLast also holds the last sparse mirrors', imports', write-backs left out and drawn parts lines and the
 # device-lost report's memory line (patches-v4 0060). fix-local-games-vram-over-allowance-0144 (row
-# 1542): the start's switches line (a local game's share of the card) and the last share read in play (vram-share.txt). Events (Windows): the System log's display
+# 1542): the start's switches line (a local game's share of the card) and the last share read in play (vram-share.txt).
+# fix-devlost-w5700-record-r3-0153 (row 2262): the mesh fallback's last lines: its records area grown or refused, the last other
+# word of it, what it cut (its records area's line has a prefix of its own: a later 'vk: fallback:' line would hide it). Events (Windows): the System log's display
 # events of the 10 minutes before the record's 'when:' (else the UTC stamp in its name): id 4101 (the display driver
 # stopped responding and was reset) and any of the source nvlddmkm, each as its UTC time (20261212T095830Z), id and source only (no message
 # text, which may hold the PC's or user's name), at most 20 (Get-ProblemDisplayEvents).
 # The run is found by Get-ProblemCrashedRun; without its log the display events still come (DevLost: such a record). Only the record's reason:/run_id:/log: lines are
 # read (player text is data). Empty for another reason or no such log.
 $script:DevLostTail = 60
-$script:DevLostGpuMax = 22
+$script:DevLostGpuMax = 25
 $script:DevLostGpuFirst = @('vk: native matrix multiplies', 'vk: GPU hang watch', 'vk: RX_VK_CHECKPOINTS', 'vk: integrated GPU or AMD RDNA 3:',
     'vk: switches set (', 'vk: fault map:')
 $script:DevLostGpuLast = @("vk: over the driver's video-memory allowance", 'mem: commit_free=', 'vk: sparse mirrors:', 'vk: imports:',
     'vk: write-backs left out', 'vk: drawn parts', 'vk: device lost: memory:', 'vk: test allowance (RX_VK_TEST_ALLOWED_FILE)',
-    'vk: device lost: heaps:', 'vk: device lost: give-backs:', 'vk: device lost: sparse:', "vk: the driver's allowance is the count itself")
+    'vk: device lost: heaps:', 'vk: device lost: give-backs:', 'vk: device lost: sparse:', "vk: the driver's allowance is the count itself",
+    'vk: fallback: the mesh records area', 'vk: fallback:', 'vk: mesh fallback')
 $script:DevLostEventMinutes = 10
 $script:DevLostEventMax = 20
 # (how the System log is read; a test puts a stand-in here: param($Filter) gives events with TimeCreated, Id, ProviderName)
