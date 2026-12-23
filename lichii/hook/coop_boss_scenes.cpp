@@ -545,7 +545,7 @@ void Director::Join(std::uint8_t b, Kind kind, const Local& local, std::uint64_t
     if (const CoopBoss::Room* room = RoomOf(boss);
         kind == Kind::intro && room != nullptr && local.scene == room->scene &&
         !CoopBoss::MayMoveIn(*room, local.boss_made)) {
-        if (f.start_at != 0 && !boss.intro_asks[0].empty()) {
+        if (room_ask_ && f.start_at != 0 && !boss.intro_asks[0].empty()) {  // (off by default: SetRoomAsk)
             // build-boss-rally-pd (design-boss-rally-0151 part 4, guest 21775): a shared start: our Link is put at
             // its spot inside the room and our game asks the intro setting there (the one ask that makes the boss
             // and plays the movie), not the door entry, which left this game with no movie.
@@ -564,13 +564,16 @@ void Director::Join(std::uint8_t b, Kind kind, const Local& local, std::uint64_t
                               std::to_string(f.starter) + " started it)");
             return;
         }
-        if (!std::exchange(f.chatted, true)) {
+        // (A Link past the door already is told nothing: his own game's event in the room makes the boss.)
+        const bool at_door = AtBossDoor(boss, *local.scene, *local.position);
+        if (at_door && !std::exchange(f.chatted, true)) {
             out.chat.push_back({f.starter, "started the fight with " + std::string(boss.name) +
                                                ": walk in through the boss door"});
         }
-        out.log.push_back(std::string(boss.intro) +
-                          ": not played here: our game has not made the boss (only our own door's event makes it); "
-                          "walk in through the boss door (player " + std::to_string(f.starter) + " started it)");
+        out.log.push_back(std::string(boss.intro) + ": not played here: our game has not made the boss (" +
+                          (at_door ? "only our own door's event makes it); walk in through the boss door (player "
+                                   : "our Link is past its door: our own game's event in the room makes it) (player ") +
+                          std::to_string(f.starter) + " started it)");
         return;
     }
     // The death setting only when our game has the boss (our walk saw its body): a save that beat it already
@@ -1346,7 +1349,15 @@ std::uint32_t Director::Holds(const Local& local) const {
             hold |= 1u << (b + 16);
         }
     }
-    return hold;
+    // boss-door-2: not an ask our save has played already (a retry after a wipe, a beaten save): asked again by name at
+    // the shared start it is dropped as played, and the starter has no boss. It goes through now; the others start on
+    // hearing. (One held already keeps its hold until its time.)
+    std::uint32_t played = local.played_asks;
+    for (std::uint8_t b = 0; b < kBossCount; ++b) {
+        const Fight& f = fights_[b];
+        if (!f.held.empty() && !f.held_done) played &= ~(1u << (b + (f.held_kind == Kind::intro ? 0 : 16)));
+    }
+    return hold & ~played;
 }
 
 void Director::StartHeld(std::uint8_t b, Kind kind, const Request& r, const Local& local, std::uint64_t now_us,
@@ -1465,16 +1476,32 @@ void Director::ScheduleStep(std::uint8_t b, const Local& local, std::uint64_t no
         }
     }
     // A late arrival: in the area after the shared start, during the intro: it waits at the boss door (one line)
-    // and comes in by the fight's rules once the starter's intro is over.
+    // and comes in by the fight's rules once the starter's intro is over. boss-door-2: that is for a game that has the
+    // boss. One that has not made it is never moved in (MayMoveIn), so nobody would call it in after the wait: it is
+    // told to walk in through the door at once, and not stood anywhere. Past the door already: nothing to say.
     const CoopBoss::Room* room = RoomOf(boss);
     if (f.phase == Phase::intro && f.start_at != 0 && now_us >= f.start_at && !f.joined && f.join_at == 0 &&
-        f.starter != local.self && room != nullptr && Here(b, local) && !std::exchange(f.late_said, true)) {
+        f.starter != local.self && room != nullptr && Here(b, local) && !f.late_said) {
+        const bool past_door = local.position &&
+                               (InRoom(boss, f.scene, f.starter_at, *local.scene, *local.position) ||
+                                CoopBoss::StillInside(*room, *local.position));
+        if (!CoopBoss::MayMoveIn(*room, local.boss_made)) {
+            // (AtBossDoor, not past_door: Jabu-Jabu's door stands inside its room's circle.)
+            if (AtBossDoor(boss, *local.scene, *local.position)) {
+                f.late_said = true;
+                out.chat.push_back({f.starter, "started the fight with " + std::string(boss.name) +
+                                                   ": walk in through the boss door"});
+                out.log.push_back(std::string(boss.intro) + ": we came in after its start and our game has not made "
+                                  "the boss: walk in through the boss door");
+            }
+            return;
+        }
+        f.late_said = true;
         out.chat.push_back({0, "The intro of " + std::string(boss.name) + " is playing: wait at the boss door"});
         out.log.push_back(std::string(boss.intro) + ": we came in after its start: held at the boss door until the " +
                           "starter's intro is over");
         const CoopLiveEvents::BossDoor* door = CoopBossDoor::RowFor(room->index);
-        if (door != nullptr && local.position && !out.move_to &&
-            !InRoom(boss, f.scene, f.starter_at, *local.scene, *local.position)) {
+        if (door != nullptr && local.position && !out.move_to && !past_door) {  // past it: never put back outside
             out.move_to = CoopBossDoor::StandFor(*door, local.self);
         }
     }
@@ -1805,6 +1832,23 @@ std::string_view StarterBody(std::string_view setting) {
 
 std::atomic<std::uint32_t>& HeldAsks() {
     static std::atomic<std::uint32_t> mask{0};
+    return mask;
+}
+
+std::uint32_t PlayedAsks(const std::function<bool(std::string_view)>& played) {
+    std::uint32_t mask = 0;
+    const auto look = [&](std::string_view name, std::size_t bit) {
+        if (!name.empty() && (mask >> bit & 1u) == 0 && StarterBody(name).empty() && played(name)) mask |= 1u << bit;
+    };
+    for (std::size_t i = 0; i < kBosses.size(); ++i) {
+        const Boss& b = kBosses[i];
+        look(b.intro, i);
+        look(b.outro, i + 16);
+        for (const std::string_view name : b.intro_asks) look(name, i);
+        for (const std::string_view name : b.outro_asks) look(name, i + 16);
+        for (std::size_t n = 0; !AskedSetting(i, "Appear", n).empty(); ++n) look(AskedSetting(i, "Appear", n), i);
+        for (std::size_t n = 0; !AskedSetting(i, "Die", n).empty(); ++n) look(AskedSetting(i, "Die", n), i + 16);
+    }
     return mask;
 }
 

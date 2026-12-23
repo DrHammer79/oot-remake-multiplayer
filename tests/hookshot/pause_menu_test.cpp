@@ -3794,6 +3794,9 @@ TEST_CASE("co-op settings: reconnect on unless turned off, the in-game Host's ro
     CHECK(Options::Read("", "reconnect = on").reconnect);
     CHECK_FALSE(Options::Read("", "reconnect = off").reconnect);
     CHECK_FALSE(Options::Read("", "reconnect = 0").reconnect);
+    CHECK(Options::Read("", "").group_save_offer);   // (design-rehost-newer-save-0153 phase 4: on unless turned off)
+    CHECK(Options::Read("", "group_save_offer = on").group_save_offer);
+    CHECK_FALSE(Options::Read("", "group_save_offer = off").group_save_offer);
     std::string coop_ini, options_ini;
     Options::Read("", "").Write(coop_ini, options_ini);
     CHECK(options_ini.find("reconnect") == std::string::npos);
@@ -6824,15 +6827,16 @@ TEST_CASE("pause menu: Trial of Courage's Kit: every kit in turn, saved, a guest
             CHECK_FALSE(RowNamed(m.view(), "Kit")->fixed);
             SelectRow(m, "Kit");
             std::vector<std::string> seen;
-            for (int i = 0; i < 5; ++i) {
+            for (int i = 0; i < 6; ++i) {
                 m.Press(i % 2 == 0 ? Input::kRight : Input::kDecide);
+                CHECK(m.view().help.size() <= 160);   // (the caption's room)
                 seen.push_back(value(m) + "=" + m.options().trial_kit);
                 const auto r = m.TakeRequest();
                 REQUIRE(r.has_value());
                 CHECK(r->kind == Request::Kind::kSave);
             }
-            CHECK(seen == std::vector<std::string>{"Slingshot=slingshot", "Bombs=bombs", "Deku Sticks=sticks",
-                                                   "Magic=magic", "Starter kit="});
+            CHECK(seen == std::vector<std::string>{"Sword=sword", "Slingshot / Bow=slingshot", "Bombs=bombs",
+                                                   "Sticks / Hammer=sticks", "Magic=magic", "Starter kit="});
             m.Press(Input::kLeft);
             CHECK(value(m) == "Magic");
             CHECK(m.view().help.find("Din's Fire") != std::string::npos);
@@ -6861,10 +6865,10 @@ TEST_CASE("pause menu: Trial of Courage's Kit: every kit in turn, saved, a guest
     };
     s.trial.state = 3;
     s.trial.wave = 2;
-    CHECK(fixed("Slingshot"));
+    CHECK(fixed("Slingshot / Bow"));
     s.trial.state = 0;
     s.trial.host_state = 3;   // (Rejoin run: the kit we left with)
-    CHECK(fixed("Slingshot"));
+    CHECK(fixed("Slingshot / Bow"));
     s.trial.never_in = true;  // (Join run: our own choice still)
     CHECK_FALSE(fixed("Bombs"));
 }
@@ -7547,4 +7551,90 @@ TEST_CASE("pause tab: a pasted Steam code joins by Steam, never as a room on the
     CHECK(p.join_ip() == "S-031G002RERX1F");
     CHECK(p.join_text() == "S-031G002RERX1F Forest7");
     CHECK_FALSE(CoopTitleMenu::BareJoinName(p.join_text()).has_value());
+}
+
+TEST_CASE("rehost-newer-save p2: the host's row Newer save on this PC: Take / Keep, only while one waits") {
+    Menu m;
+    m.Show(CoopTitleMenu::Options{});
+    Session s = Hosting(2);
+    m.SetSession(s);
+    m.Open(Page::kYourGame);
+    const auto without = Names(m);
+    CHECK(RowNamed(m.view(), "Newer save on this PC") == nullptr);
+    s.newer_save = "12ab34cd";
+    s.newer_save_help = "Saved 2 hours after the one you loaded.";
+    m.SetSession(s);
+    CHECK(Names(m).front() == "Newer save on this PC");
+    CHECK(m.view().rows.size() <= 7u);
+    const auto row = RowNamed(m.view(), "Newer save on this PC");
+    REQUIRE(row != nullptr);
+    CHECK(Fits(*row));
+    CHECK(row->value == "Take");
+    SelectRow(m, "Newer save on this PC");
+    m.Press(Input::kRight);
+    CHECK_FALSE(m.TakeRequest().has_value());   // (choosing is not answering)
+    CHECK(RowNamed(m.view(), "Newer save on this PC")->value == "Keep");
+    m.Press(Input::kDecide);
+    auto r = m.TakeRequest();
+    REQUIRE(r.has_value());
+    CHECK(r->kind == Request::Kind::kNewerSave);
+    CHECK(r->text == "keep 12ab34cd");
+    m.Press(Input::kDecide);
+    r = m.TakeRequest();
+    REQUIRE(r.has_value());
+    CHECK(r->text == "take 12ab34cd");
+    // Phase 3: on a guest's PC. The row has its name.
+    s.newer_save_from = "Zelda";
+    m.SetSession(s);
+    CHECK(Names(m).front() == "Newer save: Zelda");
+    CHECK(RowNamed(m.view(), "Newer save on this PC") == nullptr);
+    s.newer_save_from = "WWWWWWWWWWWWWWWW";   // (the longest)
+    m.SetSession(s);
+    CHECK(Fits(m.view().rows.front()));
+    s.newer_save_from.clear();
+    m.SetSession(s);
+    // Phase 4: Keep answered before: no row here, one on Shared items that brings it back (a host's only).
+    const auto shared = [&](const Session& now) {
+        m.SetSession(now);
+        m.Open(Page::kSharedItems);
+        return RowNamed(m.view(), "Newer save turned down");
+    };
+    CHECK(shared(s) == nullptr);
+    s.newer_save_down = true;
+    const auto down = shared(s);
+    REQUIRE(down != nullptr);
+    CHECK(Fits(*down));
+    SelectRow(m, "Newer save turned down");
+    m.Press(Input::kDecide);
+    r = m.TakeRequest();
+    REQUIRE(r.has_value());
+    CHECK(r->kind == Request::Kind::kNewerSave);
+    CHECK(r->text == "ask");
+    s.newer_save_down = false;
+    CHECK(shared(s) == nullptr);
+    m.Open(Page::kYourGame);
+    // Someone asks to join: that row first, this one after it is answered.
+    s.asking = {"Saria"};
+    m.SetSession(s);
+    CHECK(Names(m).front() == "Saria asks to join");
+    CHECK(RowNamed(m.view(), "Newer save on this PC") == nullptr);
+    s.asking.clear();
+    s.newer_save.clear();
+    m.SetSession(s);
+    CHECK(Names(m) == without);
+    // The first player on a server that runs elsewhere hosts too: the same rows (and none in a game without a host).
+    Session there;
+    there.state = State::kJoined;
+    there.host_now = true;
+    there.newer_save = "12ab34cd";
+    m.SetSession(there);
+    CHECK(RowNamed(m.view(), "Newer save on this PC") != nullptr);
+    CHECK(m.view().rows.size() <= 7u);
+    there.newer_save_down = true;
+    CHECK(shared(there) != nullptr);
+    there.host_now = false;
+    there.no_host = true;
+    CHECK(shared(there) == nullptr);
+    m.Open(Page::kYourGame);
+    CHECK(RowNamed(m.view(), "Newer save on this PC") == nullptr);
 }

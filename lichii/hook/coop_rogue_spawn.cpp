@@ -221,6 +221,13 @@ std::optional<Point> PickSpot(std::span<const Marker> candidates, std::span<cons
     return std::nullopt;
 }
 
+namespace {
+// A body the scene has not placed yet stands still at 0 0 0 (our Link's while an arena loads): no floor.
+bool Unplaced(const Point& at) {
+    return std::fabs(at[0]) < 0.01f && std::fabs(at[1]) < 0.01f && std::fabs(at[2]) < 0.01f;
+}
+}  // namespace
+
 void Spots::Scene(std::string_view scene) {
     if (scene != scene_) {
         learned_.clear();
@@ -231,6 +238,9 @@ void Spots::Scene(std::string_view scene) {
 
 void Spots::Learn(std::string_view scene, const Point& grounded) {
     Scene(scene);
+    if (Unplaced(grounded)) {
+        return;
+    }
     if (!learned_.empty() && Full(learned_.back(), grounded) < kLearnEveryM) {
         return;
     }
@@ -244,6 +254,10 @@ bool Spots::Watch(std::string_view scene, std::uint64_t id, const Point& at, std
                   const std::optional<Point>& from) {
     Scene(scene);
     std::erase_if(tracks_, [&](const auto& t) { return now_ms - t.second.seen_ms > kForgetMs; });
+    if (Unplaced(at)) {
+        tracks_.erase(id);
+        return false;
+    }
     auto [it, fresh] = tracks_.try_emplace(id);
     Track& t = it->second;
     if (fresh || std::fabs(at[1] - t.y) > kSteadyDyM) {
