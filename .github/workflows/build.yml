@@ -726,6 +726,10 @@ jobs:
         run: python tools/rando/tests/test_check_presets.py -v
       - name: Randomizer kit presets decoded with the pinned OOTRR (row 53; downloads it, fails when it cannot)
         run: python tools/rando/check_presets.py
+      - name: Extra enemy files check tests (design-enhanced-enemies-squadala-side-0153)
+        run: python tools/rando/tests/test_check_enemies_extra.py -v
+      - name: Extra enemy files (enemies/extra) checked with no game files
+        run: python tools/rando/check_enemies_extra.py
       # Test files no step named before (tools/check_content.py now fails any test_*.py under tools/ that no workflow names).
       - name: Steps file tests
         run: python tools/autotest/tests/test_hs_steps.py -v
