@@ -101,6 +101,28 @@ constexpr AfterJoin AfterJoined(bool race, bool title_up, bool keeps_game) {
     return keeps_game ? AfterJoin::stay : AfterJoin::to_title;
 }
 
+// What a Join does before anything of it is started (design-join-in-game-save-first-0153): the player's own join of a
+// friend's game while they play their own file ends in a trip to the title (AfterJoin::to_title), so their game is saved
+// first. Before the connect: once connected, the host's flags are applied to the file being played.
+enum class BeforeJoin { join_now, save_first };
+// `players_own`: the player pressed it (not the planner). `keeps_game`: as AfterJoined's. `own_folder`: the game saves
+// into the player's own folder now (not a friend's save's, not a Trial run's). `saved_or_waived`: the save was made, or
+// the player chose to join without it.
+constexpr BeforeJoin BeforeJoined(bool players_own, bool keeps_game, bool on_title, bool own_folder, bool saved_or_waived) {
+    return players_own && !keeps_game && !on_title && own_folder && !saved_or_waived ? BeforeJoin::save_first
+                                                                                     : BeforeJoin::join_now;
+}
+
+// The drive to the title a join asked for (AfterJoin::to_title) has an owner, that join: dropped when its session is
+// over before the game left, so the player stays in their game. `ours`: the join asked for the drive; `going`: a drive
+// runs; `joined`: the session is not over (a drop that is being tried again is not the end).
+enum class JoinTrip { keep, clear, cancel };
+constexpr JoinTrip JoinTripStep(bool ours, bool going, bool joined, bool on_title) {
+    if (!ours) return JoinTrip::keep;
+    if (on_title || !going) return JoinTrip::clear;   // (done, or given up: a later drive is not ours)
+    return joined ? JoinTrip::keep : JoinTrip::cancel;
+}
+
 // The session's race mode is told: by this session, not left from the one before (CoopRaceMode::Epoch at the Join and
 // now, CoopRaceMode::Told).
 constexpr bool ToldForJoin(std::uint32_t epoch_at_join, std::uint32_t epoch_now, bool told) {
