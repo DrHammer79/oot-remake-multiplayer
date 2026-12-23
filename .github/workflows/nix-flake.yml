@@ -47,6 +47,7 @@ jobs:
       - name: The flake and its lock
         run: nix flake check --no-update-lock-file --print-build-logs
       - name: Build the environment
+        id: env
         run: nix build --no-update-lock-file --print-build-logs .#squadala-env
       - name: The two starts
         run: bash tools/release/tests/nix_start_test.sh
@@ -57,10 +58,22 @@ jobs:
           tag=$(gh release list --repo daurosk/oot-remake-multiplayer --limit 20 --json tagName --jq '[.[].tagName | select(startswith("builders-"))][0]')
           gh release download "$tag" --repo daurosk/oot-remake-multiplayer --pattern 'squadala-builder-*-linux-x64' --output "$RUNNER_TEMP/squadala-longshot"
           chmod +x "$RUNNER_TEMP/squadala-longshot"
-      - name: Programs, libraries, Longshot's clang and Squadala's program inside
-        run: ./result/bin/squadala-env bash tools/release/tests/nix_env_test.sh "$RUNNER_TEMP/squadala-longshot"
-      - name: The Linux kit's tests inside
+      # (by git, as tools/ci/longshot_v4_tree.sh: that server serves no raw files to a script)
+      - name: Get Longshot's tools.lock (hookshot/PIN-v4)
         run: |
+          pin() { sed -n "s/^$1=//p" hookshot/PIN-v4 | tr -d '\r'; }
+          git init -q "$RUNNER_TEMP/longshot"
+          git -C "$RUNNER_TEMP/longshot" remote add origin "$(pin repo).git"
+          git -C "$RUNNER_TEMP/longshot" fetch -q --depth 1 --filter=blob:none origin "$(pin commit)"
+          git -C "$RUNNER_TEMP/longshot" show "$(pin commit):tools.lock" >"$RUNNER_TEMP/tools.lock"
+      - name: Programs, libraries, Longshot's clang and Squadala's program inside
+        run: ./result/bin/squadala-env bash tools/release/tests/nix_env_test.sh "$RUNNER_TEMP/squadala-longshot" "$RUNNER_TEMP/tools.lock"
+      # git and a C compiler: for the tests themselves (they make a kit from this repo), not for the kit, so not in the flake.
+      - name: The Linux kit's tests inside
+        if: ${{ !cancelled() && steps.env.outcome == 'success' }}
+        run: |
+          test_tools=$(nix build --no-link --print-out-paths --inputs-from . 'nixpkgs#git^out' 'nixpkgs#gcc^out' 'nixpkgs#binutils^out')
+          for d in $test_tools; do PATH=$d/bin:$PATH; done
           failed=0
           for t in linux_longshot_kit linux_local_coop linux_longshot_find linux_longshot_install linux_uninstall appimage_python; do
             echo "::group::$t"

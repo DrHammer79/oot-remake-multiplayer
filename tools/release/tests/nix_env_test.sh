@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # Runs INSIDE flake.nix's environment (.github/workflows/nix-flake.yml: result/bin/squadala-env bash <this>): it has what
-# the Linux kit's scripts, the programs the kit downloads and the game need. Downloads Longshot's compiler (the release
-# in hookshot/PIN-v4, SHA-256 from its tools.lock). No game, no graphics card.
-#   bash tools/release/tests/nix_env_test.sh [Squadala's Linux Longshot program]
+# the Linux kit's scripts, the programs the kit downloads and the game need. Downloads Longshot's compiler (URL and
+# SHA-256 from the tools.lock given). No game, no graphics card.
+#   bash tools/release/tests/nix_env_test.sh <Squadala's Linux Longshot program> <Longshot's tools.lock>
 set -uo pipefail
 repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)
-program=${1-}
+program=${1:?} tools_lock=${2:?}
 failed=0
 check() { local what=$1; shift; if "$@"; then echo "ok   $what"; else echo "FAIL $what"; failed=$((failed + 1)); fi; }
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
@@ -24,11 +24,9 @@ for lib in libstdc++.so.6 libz.so.1 libvulkan.so.1 libEGL.so.1 libGL.so.1 libgbm
 done
 
 # Longshot's own clang, as its builder downloads it: compiles a line of C++ in here.
-pin() { sed -n "s/^$1=//p" "$repo/hookshot/PIN-v4" | tr -d '\r'; }
 clang_runs() {
-    local url sha
-    curl -fsSL --retry 3 -o "$tmp/tools.lock" "$(pin repo)/raw/commit/$(pin commit)/tools.lock" || return 1
-    read -r sha url < <(awk '$1 == "tool" && $2 == "llvm" && $4 == "linux-x64" { print $5, $NF }' "$tmp/tools.lock") || return 1
+    local url sha clang
+    read -r sha url < <(awk '$1 == "tool" && $2 == "llvm" && $4 == "linux-x64" { print $5, $NF }' "$tools_lock") || return 1
     curl -fsSL --retry 3 -o "$tmp/llvm" "$url" && sha256sum -c --quiet <<<"$sha  $tmp/llvm" || return 1
     mkdir "$tmp/tools" && bsdtar -xf "$tmp/llvm" -C "$tmp/tools" || return 1
     clang=$(find "$tmp/tools" -path '*/bin/*' \( -name clang++ -o -name clang \) | sort | tail -n 1)
@@ -37,10 +35,8 @@ clang_runs() {
 }
 check "Longshot's downloaded clang compiles" clang_runs
 
-if [[ -n $program ]]; then
-    libs=$(ldd "$program" 2>&1); echo "$libs"
-    check "Squadala's Longshot program: every library is there" bash -c '! grep -q "not found" <<<"$1"' _ "$libs"
-    check "Squadala's Longshot program runs" "$program" --version
-fi
+libs=$(ldd "$program" 2>&1); echo "$libs"
+check "Squadala's Longshot program: every library is there" bash -c '! grep -q "not found" <<<"$1"' _ "$libs"
+check "Squadala's Longshot program runs" "$program" --version
 ((failed == 0)) && echo 'nix_env_test: all passed'
 exit "$((failed > 0))"
