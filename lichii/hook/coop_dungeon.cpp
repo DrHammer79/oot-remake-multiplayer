@@ -43,6 +43,10 @@ namespace {
 //   floor as the fight starts: the same kind as ChangeENVForBoss).
 // The boss beaten (..._Boss_Defeat and the heart container) and a boss door's
 // lock opened with the boss key (ForestTemple_BossRoom_LockOpne) stay shared.
+// Left out too, but not in the list below (an own fight sets it for good): ForestTemple_SageOfForest_BossAppearance,
+// Phantom Ganon's appear flag, as King Dodongo's and Volvagia's Enemy_DungeonBoss_*_BossAppear. The boss room reads
+// it to make the boss; shared, the second player's room made him before that player's own appear event. A save that
+// got it from another player: CoopBoss::StaleBossFlags (kAppearMends).
 constexpr std::array<std::string_view, 6> kNotShared{
     "InsideTheDekuTree_BossArea_ShutIn", "InsideTheDekuTree_BossArea_ChangeENVForBoss",
     "ShadowTemple_Level_StartBossBattle", "InsideGanonCastle_IsEnterBossRoom",
@@ -294,7 +298,6 @@ constexpr std::array kFlags = std::to_array<Flag>({
     {0xa2befb49, false, "ForestTemple_Room_13_AppearTreasureChest"},
     {0xee0a514f, false, "ForestTemple_Room_18_AppearTreasureChest"},
     {0x65f404d8, false, "ForestTemple_SageOfForest_Appearance_Enemy_MiddleBoss_Poe_Meg"},
-    {0xd99e718a, false, "ForestTemple_SageOfForest_BossAppearance"},
     {0x0ec037d6, false, "ForestTemple_SageOfForest_ElevatorSwitch_01"},
     {0x9fa20f98, false, "ForestTemple_SageOfForest_ElevatorSwitch_02"},
     {0x4ab5937a, false, "ForestTemple_SageOfForest_HaveSearchedTimeBlock"},
