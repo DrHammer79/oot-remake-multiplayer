@@ -6638,6 +6638,9 @@ void LocalFrameOff(Core::System& system, bool writes) {
     if (CoopTeleport::WantsSoloFrame()) {
         CoopTeleport::Frame(system, base, full ? full : reader.read(), nullptr);
     }
+    // forms-solo-0153: Enemy forms with no session. Turned off: a few seconds more, for a form on to be cleared.
+    static u64 forms_until = 0;  // 0: not on lately
+    const bool forms = CoopEnemyFormsGame::SwitchOn() || forms_until != 0;
     // rca-trial-no-enemies-0144: a Trial of Courage run played alone. No run: these loads only.
     static u64 rogue_until = 0;  // 0: no run lately
     if (const bool rogue = CoopRogue::RunOn() || CoopObjects::RogueBusy(); rogue || rogue_until != 0) {
@@ -6649,12 +6652,10 @@ void LocalFrameOff(Core::System& system, bool writes) {
         auto reading = full ? full : reader.read();
         if (reading) reading->event_whose = solo_whose;
         RogueSoloFrame(system, base, memory, reading);
-    } else {
-        RogueSoloIdle();
+    } else if (!forms) {
+        RogueSoloIdle();  // (forms on: SoloFormsFrame tells the director itself, its gate shut during a load)
     }
-    // forms-solo-0153: Enemy forms with no session. Turned off: a few seconds more, for a form on to be cleared.
-    static u64 forms_until = 0;  // 0: not on lately
-    if (CoopEnemyFormsGame::SwitchOn() || forms_until != 0) {
+    if (forms) {
         constexpr u64 kAfterMs = 5000;
         const u64 now = SteadyMs();
         if (CoopEnemyFormsGame::SwitchOn()) forms_until = now + kAfterMs;
