@@ -2,6 +2,9 @@
 #include "coop_rogue_pots_game.h"
 
 #include <chrono>
+#include <cstdint>
+#include <span>
+#include <string>
 
 #include "common/logging.h"
 #include "coop/protocol/messages.hpp"
