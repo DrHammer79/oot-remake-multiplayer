@@ -5,7 +5,9 @@
 //  - Read: a made chest has no placement, so no flag says it was opened. It plays its closed idle ("Close") until its
 //    own opening begins: the first frame it left that by itself, a Link of this game opened it.
 //  - Played: another player opened his copy. Ours plays the chest's own opening command, then its open idle, by the
-//    game's play call (as the objects sync does for a story chest another player opened).
+//    game's play call (as the objects sync does for a story chest another player opened). A play alone leaves the chest
+//    closed for its own AI, which offered "Open" again and paid a second time (run-trial-props-0152 finding 2), so its
+//    blackboard Bool IsOpened is set too, by the game's own setter.
 // The chest's actor is checked by its name each frame before anything is read or called. No emulator code
 // (tests/lichii/rogue_chest_test.cpp).
 #pragma once
@@ -16,6 +18,7 @@
 #include <mutex>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "coop_puppet.h"
@@ -24,6 +27,8 @@
 namespace CoopRogueChest {
 
 inline constexpr std::uint64_t kLidMs = 1500;     // the opening, then the open idle over it (Sync::kChestLidUs)
+inline constexpr std::string_view kOpenedKey = "IsOpened";   // the chest's blackboard Bool (docs/items.md, "Chests")
+inline constexpr unsigned kMarkTries = 3;
 inline constexpr std::uint64_t kLidTryMs = 1000;  // an opening that did not take is played once more
 
 class LidPlayer {
@@ -44,6 +49,10 @@ private:
     enum class Play : std::uint8_t { none, asked, lid, done };
     std::optional<CoopPuppet::Call> PlayAs(CoopPuppet::Guest& guest, const std::string& command, std::uint64_t main);
 
+    std::optional<CoopPuppet::Call> Lift(CoopPuppet::Guest& guest, std::uint64_t now_ms, std::uint64_t main,
+                                         const std::string& pose);
+    std::optional<CoopPuppet::Call> Mark(CoopPuppet::Guest& guest, std::uint64_t main);
+
     mutable std::mutex mutex_;
     std::uint64_t address_ = 0;
     std::uint16_t number_ = 0;
@@ -54,6 +63,8 @@ private:
     Play play_ = Play::none;
     unsigned plays_ = 0;
     std::uint64_t played_ms_ = 0;
+    bool marked_ = false;       // IsOpened is set, or given up
+    unsigned marks_ = 0;
     std::uint64_t block_ = 0;
     bool asked_malloc_ = false;
     std::vector<std::string> notes_{};

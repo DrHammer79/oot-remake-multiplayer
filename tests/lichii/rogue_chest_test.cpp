@@ -10,6 +10,7 @@
 #include <utility>
 #include <vector>
 
+#include "coop_brain_state.h"
 #include "coop_objects_sync.h"
 #include "coop_rogue_chest.h"
 #include "coop_rogue_chest_lid.h"
@@ -366,15 +367,15 @@ TEST_CASE("rogue chest: solo: our Link opens it: one gift, invincible while the 
     CHECK(g.lines.size() == 1);   // (the levels say our own line)
 }
 
-TEST_CASE("rogue chest: the invincibility ends by itself, and a long opening keeps its chest, not for ever") {
+TEST_CASE("rogue chest: safe while the opening's box waits for A, and its chest stays, not for ever") {
     Game g;
     g.Chest();
     g.Open();
-    g.Step(ch::kDeleteMs + 100);
+    g.Step(30000);                // (the box is still up, the others' enemies go on)
     CHECK(g.chests.Opening());
-    CHECK(g.removes == 0);        // (our opening still plays)
-    g.Step(2000);
-    CHECK_FALSE(g.chests.Opening());   // (6 s at most)
+    CHECK(g.removes == 0);
+    g.Step(ch::kOpeningMs);
+    CHECK_FALSE(g.chests.Opening());
     CHECK(g.removes == 1);
     // No event of our Link's at all: off after 1.5 s.
     Game none;
@@ -530,6 +531,8 @@ TEST_CASE("rogue chest: a joiner finds the one that stands, one opened before hi
     late.chests.Hear(ch::PackChest({ch::Size::small, 3, 6, ch::State::opened, 4, 0, {5, 0, 0}}));
     late.Step();   // (it was ours before we left the run)
     CHECK(late.lines.empty());
+    CHECK(late.out.show_lid);   // (his copy is new, so closed: it opens, or he would open it again)
+    late.Step();
     CHECK_FALSE(late.out.show_lid);
     CHECK_FALSE(late.chests.TakeGrant().has_value());
     // An older game in the run: the value is cleared and comes back: nothing is said twice.
@@ -615,6 +618,60 @@ TEST_CASE("rogue chest: a seat of ours opens it: the ask names the seat, a form 
     CHECK(ask->opening);
 }
 
+TEST_CASE("rogue chest: the host opens it: the guest's copy opens too and pays nothing") {
+    Game host(1, true), guest(2, false);
+    host.Chest();
+    host.Tell(guest);
+    guest.stands = host.stands;
+    guest.in.lid = ch::Lid::closed;
+    guest.Step();
+    host.Open();
+    CHECK(host.chests.TakeGrant().has_value());
+    CHECK_FALSE(host.out.show_lid);
+    host.Tell(guest);
+    guest.Step();
+    CHECK(guest.out.show_lid);
+    CHECK_FALSE(guest.chests.TakeGrant().has_value());
+    // He presses A all the same: no second gift, and the chest stays the host's.
+    guest.Open();
+    guest.Tell(host);
+    host.Step();
+    host.Tell(guest);
+    guest.Step();
+    CHECK(host.chests.Now().opener == 1);
+    CHECK_FALSE(guest.chests.TakeGrant().has_value());
+    CHECK_FALSE(host.chests.TakeGrant().has_value());
+}
+
+TEST_CASE("rogue chest: host and guest open it in the same moment: one gift between them, whoever is nearer") {
+    for (const bool guest_nearer : {false, true}) {
+        Game host(1, true), guest(2, false);
+        host.Chest();
+        host.Tell(guest);
+        guest.stands = host.stands;
+        guest.in.lid = ch::Lid::closed;
+        guest.Step();
+        guest.Open();
+        guest.Tell(host);   // (his ask and our Link's opening come in one step)
+        const Point at = host.chests.Now().at;
+        host.in.player_at = [=](std::uint8_t) {
+            return std::optional<Point>(Point{at[0] + (guest_nearer ? 0.5f : 2.0f), at[1], at[2]});
+        };
+        host.in.link = Point{at[0] + 1.0f, at[1], at[2]};
+        host.in.lid = ch::Lid::left;
+        host.in.event = true;
+        host.Step();
+        host.Tell(guest);
+        guest.Step();
+        const int host_got = host.chests.TakeGrant().has_value(), guest_got = guest.chests.TakeGrant().has_value();
+        CHECK(host_got + guest_got == 1);
+        CHECK((guest_got == 1) == guest_nearer);
+        CHECK(host.Count(What::first) + guest.Count(What::first) == 1);
+        CHECK_FALSE(host.out.show_lid);    // (both lids opened by themselves)
+        CHECK_FALSE(guest.out.show_lid);
+    }
+}
+
 namespace {
 constexpr std::uint64_t kMain = 0x80000000, kActor = 0x5000, kMem = 0x9000;
 struct Guest : CoopPuppet::Guest {
@@ -636,6 +693,27 @@ struct LidGame {
     std::uint64_t now = 1000;
     std::vector<std::string> played{};
     int mallocs = 0;
+    int marks = 0;
+    bool locked = false;      // the game's setter leaves the key alone
+    LidGame() { Board("IsOpened"); }
+    template <typename V>
+    void Put(std::uint64_t at, V v) { guest.Write(at, &v, sizeof v); }
+    // The chest's blackboard: two bools, the second named 'key'.
+    void Board(const std::string& key) {
+        namespace bb = CoopBrainState::addr;
+        Put<std::uint64_t>(kActor + bb::kActorComponents, 0x6000);
+        Put<std::uint64_t>(0x6000, 0x6100);
+        Put<std::uint64_t>(0x6100 + bb::kHolderBlackboard, 0x7000);
+        Put<std::int32_t>(0x7000 + bb::kBoolNameCount, 2);
+        Put<std::int32_t>(0x7000 + bb::kBoolValueCount, 2);
+        Put<std::uint64_t>(0x7000 + bb::kBoolNames, 0x7400);
+        Put<std::uint64_t>(0x7000 + bb::kBoolValues, 0x7500);
+        Put<std::uint64_t>(0x7400, 0x7600);
+        Put<std::uint64_t>(0x7408, 0x7700);
+        guest.Write(0x7600, "IsOpenedOnce", 13);
+        guest.Write(0x7700, key.c_str(), key.size() + 1);
+    }
+    bool Opened() { return guest.bytes[0x7501] != 0; }
     // One frame; the play call's command as the game would read it.
     void Frame(std::uint64_t ms = 16) {
         now += ms;
@@ -648,6 +726,13 @@ struct LidGame {
             if (call->function == kMain + CoopPuppet::addr::kMalloc) {
                 ++mallocs;
                 result = kMem;
+            } else if (call->function == kMain + CoopBrainState::addr::kSetBool) {
+                ++marks;
+                CHECK(call->x[0] == 0x7000);
+                CHECK(call->x[1] == 0x7408);
+                std::uint8_t v = 0;
+                guest.Read(call->x[2], &v, 1);
+                if (!locked) guest.bytes[0x7501] = v;
             } else {
                 REQUIRE(call->function == kMain + CoopPuppet::addr::kPlayAs);
                 std::uint64_t actor = 0, text = 0;
@@ -685,6 +770,7 @@ TEST_CASE("rogue chest lid: our own opening is seen once it left its closed pose
     g.Frame(5000);
     CHECK(g.played.empty());
     CHECK(g.mallocs == 0);
+    CHECK(g.marks == 0);
     g.pose = "CloseWait";
     g.Watch(2);                  // the next chest
     g.Frame();
@@ -705,11 +791,14 @@ TEST_CASE("rogue chest lid: another player's opening plays the chest's own, then
         g.pose = opening;
         g.Frame(500);
         CHECK(g.played.size() == 1);
+        CHECK(g.Opened());         // (its own AI takes it as opened: no "Open" here, no second pay)
+        CHECK(g.guest.bytes[0x7500] == 0);
         g.Frame(ch::kLidMs);
         CHECK(g.played == std::vector<std::string>{opening, "OpenWait"});
         g.pose = "OpenWait";
         g.Frame(5000);
         CHECK(g.played.size() == 2);
+        CHECK(g.marks == 1);
         CHECK(g.lid.Now() == ch::Lid::closed);   // (never "left": nobody here opened it)
     }
 }
@@ -729,4 +818,38 @@ TEST_CASE("rogue chest lid: an opening that does not take is tried twice, anothe
     other.Frame();
     other.Frame();
     CHECK(other.played.empty());
+}
+
+TEST_CASE("rogue chest lid: a copy that comes after the opening opens too, and a key the game keeps is given up") {
+    LidGame g;
+    g.lid.Watch(0, 1, {}, {});   // (another player's chest, our copy not made yet)
+    g.lid.Show();
+    g.Frame();
+    CHECK(g.played.empty());
+    g.Watch();
+    for (int i = 0; i < 4; ++i) g.Frame();
+    CHECK(g.played.size() == 1);
+    CHECK(g.Opened());
+    // Made again, closed: opened again.
+    g.guest.bytes[0x7501] = 0;
+    g.lid.Watch(0, 1, {}, {});
+    g.Watch();
+    for (int i = 0; i < 4; ++i) g.Frame();
+    CHECK(g.played.size() == 2);
+    CHECK(g.Opened());
+    // The game keeps the key, or the chest has none: a few tries, one note.
+    LidGame locked;
+    locked.locked = true;
+    locked.Watch();
+    locked.lid.Show();
+    for (int i = 0; i < 10; ++i) locked.Frame();
+    CHECK(locked.marks == static_cast<int>(ch::kMarkTries));
+    CHECK(locked.lid.TakeNotes().size() == 1);
+    LidGame none;
+    none.Board("IsOpen");
+    none.Watch();
+    none.lid.Show();
+    for (int i = 0; i < 10; ++i) none.Frame();
+    CHECK(none.marks == 0);
+    CHECK(none.lid.TakeNotes().size() == 1);
 }
