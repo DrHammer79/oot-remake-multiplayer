@@ -3637,6 +3637,30 @@ TEST_CASE("a grass cut goes to the players in its scene, once") {
   CHECK(h.session.stats().grass_repeated == 1);
 }
 
+// fix-drops-own-number-rejoin-0153: the drop is its roller's, whoever says it again.
+TEST_CASE("a sourced drop told again by another game reaches its maker who came back") {
+  ObjectHarness h;
+  h.receive(1, sample_in("Graveyard"), kChannelPlayerSamples);
+  h.receive(2, sample_in("Graveyard"), kChannelPlayerSamples);
+  h.receive(3, sample_in("Graveyard"), kChannelPlayerSamples);
+  DropSpawn d{0, ObjectId{ObjectKind::made, 1, 1}, "Graveyard", "Obj_Rupee_Blue", {1.0f, 0.0f, 0.0f}, 5,
+              drop_spawn::sourced};
+  d.source = ObjectId{ObjectKind::placed, 0, 0x77};
+  h.receive(1, d, kChannelOwnership);
+  h.clear();
+  d.flags = drop_spawn::sourced | drop_spawn::again;
+  h.receive(2, d, kChannelOwnership);
+  CHECK(messages_to<DropSpawn>(h, 1).size() == 1);
+  CHECK(messages_to<DropSpawn>(h, 3).size() == 1);
+  CHECK(h.session.stats().drop_source_withheld == 0);
+  // Told again, a drop another game rolled for that source stays withheld.
+  h.clear();
+  d.id = ObjectId{ObjectKind::made, 2, 9};
+  h.receive(2, d, kChannelOwnership);
+  CHECK(messages_to<DropSpawn>(h, 1).empty());
+  CHECK(h.session.stats().drop_source_withheld == 1);
+}
+
 TEST_CASE("a source's sourced drops come from its first game only (design-drop-owner-roll-0142 P1)") {
   ObjectHarness h;
   h.receive(1, sample_in("Graveyard"), kChannelPlayerSamples);
