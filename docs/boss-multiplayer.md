@@ -593,7 +593,10 @@ target's five current action verbs) or its last place is 0.5 m or more below her
 water kept its swim: its own `PreAbyss` asks are answered as taken, which leaves the old verb running. Now such an ask
 becomes the game's Wait while its player is out of the water (`CoopNativeGuard::CopyLeavesSwim`), and a copy the game
 still reads as swimming is no candidate (`SwimsForTheGame`). That the copy held a swim verb is inferred (its height
-rules the other input out; the verb was not logged); not yet seen in a game. While her carried
+rules the other input out; the verb was not logged); not yet seen in a game.
+Two readings that help with other bosses: `QueryGenericMultiBool` mode 0 is OR, mode 1 AND (main+0x2a07560); and her
+brain's own target search (`brain.root` [21]) runs only while slot 0 holds nothing or its target is not valid, so a
+valid copy set there stays until something sets another. While her carried
 `NowTentacleAttack` is 2, the Spin (the grab: the tentacle root's case 2, `MorphaTentacleSpin`, which acts on the real
 Link), she goes at the owner's Link (`KeepsOurLink`). Her pick changes only between attacks: when
 `NowTentacleAttack` / `NextTentacleAttack` change and 0.5 s
