@@ -154,3 +154,28 @@ TEST_CASE("elink heap: the actors whose row names Link's effect user") {
     CHECK_FALSE(eh::IsPlayerEffectActor("CoopShot_Seed"));
     CHECK_FALSE(eh::IsPlayerEffectActor(""));
 }
+
+TEST_CASE("elink heap: who may take the last room (a donor that stands in is the body shown)") {
+    using eh::BodyKind;
+    CHECK(eh::LastRoom(BodyKind::own, true, false));
+    CHECK(eh::LastRoom(BodyKind::own, true, true));
+    CHECK(eh::LastRoom(BodyKind::donor, true, false));
+    CHECK_FALSE(eh::LastRoom(BodyKind::donor, true, true));   // another player's own body comes first
+    CHECK_FALSE(eh::LastRoom(BodyKind::spare, true, false));
+    for (const BodyKind k : {BodyKind::own, BodyKind::donor, BodyKind::spare}) CHECK_FALSE(eh::LastRoom(k, false, false));
+}
+
+TEST_CASE("elink heap: a look given up for a wait is tried again when there is room, with a growing gap") {
+    eh::LookRetry r;
+    std::uint64_t now = 1000;
+    for (; now < 61000; now += 1000) CHECK_FALSE(r.Due(true, false, now));   // no room
+    CHECK(r.Due(true, true, now));
+    int tries = 0;
+    for (const std::uint64_t end = now + 3600000; now < end; now += 1000) tries += r.Due(true, true, now);
+    CHECK(tries >= 15);
+    CHECK(tries <= 20);   // (an hour of failures)
+    r.Reset();
+    CHECK_FALSE(r.Due(true, true, now));
+    CHECK(r.Due(true, true, now + eh::LookRetry::kGapMs));
+    CHECK_FALSE(r.Due(false, true, now + 100000));
+}

@@ -788,6 +788,9 @@ public:
     void SetBlowOwn(const std::vector<Doomed>& blow);
     std::size_t Deleted() const;  // enemy shots deleted so far
     std::map<std::uint64_t, std::uint64_t> Live() const;  // key to actor
+    // True while a long-lived copy (an enemy) would wait for a slot: the test of the create step itself. A copy being
+    // made counts, a prop of any game does not (its slots are its own; its key alone does not say it is a prop).
+    bool EnemySlotsFull() const;
     // anim-sync-all P2: the live copies another player's poses drive (Copy::pose_of of the last SetInput), as
     // CoopPose targets (order: the key; Sync's keys grow, so the newest shot of one model wins, B2).
     std::vector<CoopPose::CopyTarget> PoseTargets() const;
@@ -919,6 +922,9 @@ private:
     std::optional<CoopPuppet::Call> CreateIn(CoopPuppet::Guest& guest, const Copy& copy, std::size_t i,
                                              std::uint64_t manager, std::uint64_t create_default,
                                              std::uint64_t now_ms, int tries);
+
+    std::size_t UsedCopySlots(bool shots) const;  // slots busy with no prop in them, with or without the shot lane's
+    bool LongLivedFull() const;                   // (both: mutex_ held)
 
     Log log_;
     std::function<void(std::uint64_t key)> on_made_;  // SetOnMade
