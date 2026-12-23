@@ -111,6 +111,7 @@
 #include "coop_dbno_game.h"
 #include "coop_pvp_native.h"
 #include "coop_heroes_villains_game.h"
+#include "coop_hv_side.h"
 #include "coop_hv_side_game.h"
 #include "coop_hv_spirit_game.h"
 #include "coop_rogue_levels.h"
@@ -3007,6 +3008,7 @@ void NativeStep(void* ctx) {
         }
         c.while_down = use == CoopDbno::BannerUse::while_down;
         c.quiet = l.notice && CoopHvSideGame::BannerOff(l.text);
+        c.keep = l.notice && l.text == CoopHvSide::kVillainsWon;
         in.push_back(std::move(c));
     }
     // (P3: CoopChatLog::RouteOf; log_mode false = 0.14.2's routing exactly)
@@ -3254,8 +3256,17 @@ void NativeStep(void* ctx) {
             LOG_INFO(Core, "coop: native ui: form unlock notice: {}", text);
         }
     }
-    std::optional<CoopNativeUi::Shown> line = g_native.feed.Next(now);
+    // The loss line comes with the last Hero's Game Over (docs/heroes-villains.md): its page ran out behind the death
+    // and nobody read it. It waits for free play: no event, no Game Over screen, no load, no menu.
+    const bool hold = g_native.feed.Keeps() && TalkBlocked(game);
+    static bool held_loss = false;
+    if (hold && !std::exchange(held_loss, true)) LOG_INFO(Core, "coop: native ui: the match's loss line waits for free play");
+    std::optional<CoopNativeUi::Shown> line = g_native.feed.Next(now, hold);
     if (!line) return;
+    if (line->keep) {
+        held_loss = false;
+        LOG_INFO(Core, "coop: native ui: the match's loss line goes to the banner");
+    }
     if (g_native.banner.Show(game, g_native.ring, *line, now)) {
         static bool said = false;
         if (!std::exchange(said, true)) {
