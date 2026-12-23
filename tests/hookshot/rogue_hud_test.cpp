@@ -627,6 +627,39 @@ TEST_CASE("rogue hud: the text screen made, opened direct, written, never into a
     CHECK(life.Now() == rs::State::none);
 }
 
+// kept-screen-close-0153: the run left by the pause menu's Title Screen with its screens open. No step of the text screen
+// runs while the title is up; the first one after it closes.
+TEST_CASE("rogue hud: open over a load or the title: a freed screen is never called, one still there is closed") {
+    for (const bool freed : {true, false}) {
+        CAPTURE(freed);
+        FakeGame g;
+        rs::Lifetime life{hud::kScreen, hud::kOwnPane};
+        hud::TextScreen screen{"hud", hud::Panes(), nui::addr::kInfoOpenDirect};
+        const auto texts = hud::TextsFor(Run(1, 1, 0, 6, 0, 0), {}, {});
+        std::uint64_t t = 1000;
+        for (int i = 0; i < 10 && !screen.IsOpen(); ++i, t += 16) {
+            g.Frame();
+            screen.Step(g, life.Screen(), life.Now() == rs::State::made ? std::optional(texts) : std::nullopt, t);
+            life.Step(g, true, kBuild, t);
+        }
+        REQUIRE(screen.IsOpen());
+        nui::SetTitleUp(true);   // (its memory still reads as an open screen)
+        if (freed) {
+            g.made = false;
+            g.List();
+        }
+        nui::SetTitleUp(false);
+        nui::SetRunningScreens(std::vector<std::uint64_t>{}, true);
+        CHECK(life.Screen() == 0);   // (even with no step of its own while the title was up)
+        for (int i = 0; i < 5; ++i, t += 16) {   // (still made: the run's screen stays, only closed)
+            screen.Step(g, life.Screen(), std::nullopt, t);
+            life.Step(g, true, kBuild, t);
+        }
+        CHECK_FALSE(screen.IsOpen());
+        CHECK(g.Count(kCloseFn) == (freed ? 0 : 1));
+    }
+}
+
 // ---- P5: the level bar ----
 
 namespace {
