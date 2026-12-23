@@ -1414,6 +1414,10 @@ void Director::Ours(const Request& r, const Local& local, std::uint64_t now_us, 
     }
     playing_ = Playing{b, kind};
     playing_->own_setting = r.name != flow;
+    playing_->own_appear = kind == Kind::intro && IsAsked(b, "Appear", r.name);
+    if (playing_->own_appear && local.boss_ours == false) {
+        out.log.push_back(label + ": our copy of the boss asked its own Appear, taken");
+    }
     playing_->started_at = now_us;
     if (kind == Kind::intro && kBosses[b].own_intro) {
         OwnIntro(b, local, now_us, out);  // (never a replay: each run of it makes the fight again)
@@ -1724,12 +1728,17 @@ Actions Director::Tick(const Local& local, const std::vector<Request>& ours, std
     OursIn(local, now_us);
     EndDrops(local, now_us);
     for (std::size_t b = 0; b < fights_.size(); ++b) Settle(static_cast<std::uint8_t>(b), local, out);
+    for (std::size_t b = 0; b < fights_.size() && !playing_; ++b) {
+        if ((in_[b] & 1u) == 0) fights_[b].appear_taken = fights_[b].appear_over = false;  // out of it: due again
+    }
     for (const auto& m : in) {
         Take(m, local, now_us, out);
     }
     for (const auto& r : ours) {
         Ours(r, local, now_us, out);
     }
+
+    if (playing_ && playing_->own_appear) fights_[playing_->boss].appear_taken = true;
 
     // Our boss event ended. Only once it was seen running: the door's own event can end on the very
     // tick our game takes the intro, before the intro runs.
@@ -1742,6 +1751,7 @@ Actions Director::Tick(const Local& local, const std::vector<Request>& ours, std
         if (playing_->kind == Kind::intro) {
             f.intro_over = true;  // fix-phantom-intro-replay-0152
             f.unmade_since = 0;
+            f.appear_over = f.appear_over || playing_->own_appear;
             if (f.phase == Phase::intro && f.starter == local.self) {
                 f.phase = Phase::fight;
                 f.at = now_us;
@@ -1921,6 +1931,14 @@ Actions Director::Tick(const Local& local, const std::vector<Request>& ours, std
     for (std::size_t i = 0; i < fights_.size(); ++i) {
         Fight& f = fights_[i];
         f.intro_refused = false;
+        // fix-gohma-intro-twice-0152: nor her own Appear, once it ended here, while she is another player's: her copy's
+        // AI, put back into her wait by the owner's state, asked it again and all of it played a second time. Ours: her
+        // own ask starts her fight, so it is let through.
+        if (f.appear_over && local.boss_ours == false && !local.event && !playing_ &&
+            (f.phase == Phase::intro || f.phase == Phase::fight) && Here(static_cast<std::uint8_t>(i), local)) {
+            f.intro_refused = true;
+            out.refuse_deaths |= 1u << (i + 16);
+        }
         if (!f.intro_over) {
             continue;
         }
@@ -1943,6 +1961,10 @@ Actions Director::Tick(const Local& local, const std::vector<Request>& ours, std
     out.hold = Holds(local);  // build-boss-rally-pd
     last_hold_ = out.hold;
     return out;
+}
+
+bool Director::AppearDue(std::uint8_t boss) const {
+    return boss < fights_.size() && !AskedSetting(boss, "Appear").empty() && !fights_[boss].appear_taken;
 }
 
 bool Director::DeathMayRun(std::uint8_t boss) const {

@@ -1013,6 +1013,34 @@ TEST_CASE("spawn: enemy copies never take the shot lane: a shot is made with 16 
     d.SetInput(base, shots);
     for (int i = 0; i < 30; ++i) frame();
     CHECK(count("Shootable_HookLong") == int(D::kShotSlots));
+    // fix-trial-powers-0152: with every enemy, prop and shot slot busy, what the powers make, a drop and a form come at
+    // once, each at most its own share, and take none of the others'.
+    const auto more = [&](std::uint64_t bit, const char* actor, std::size_t n) {
+        std::vector<Copy> out;
+        for (std::uint64_t i = 1; i <= n; ++i) {
+            Copy c;
+            c.key = bit | i;
+            c.actor = actor;
+            c.place = false;
+            c.real = true;
+            out.push_back(c);
+        }
+        return out;
+    };
+    d.SetRogue(base, more(D::kRogueKeyBit, "Item_Bomb", D::kRunnerSlots + 2));
+    d.SetDrops(base, more(1ULL << 62, "Obj_Heart", D::kDropSlots + 2));
+    d.SetForms(base, more(D::kFormKeyBit, "CoopForm_Stalfos", 1));
+    for (int i = 0; i < 150; ++i) frame();
+    CHECK(count("Item_Bomb") == int(D::kRunnerSlots));
+    CHECK(count("Obj_Heart") == int(D::kDropSlots));
+    CHECK(count("CoopForm_Stalfos") == 1);
+    CHECK(count("Enemy_Tektite_Blue") == int(D::kCopySlots - D::kShotSlots));
+    CHECK(d.EnemySlotsFull());
+    CHECK(D::LaneOf(D::kRogueKeyBit | 1, false) == D::Lane::runner);
+    CHECK(D::LaneOf((1ULL << 63) | (1ULL << 61) | 1, false) == D::Lane::enemy);  // (the hordes')
+    CHECK(D::LaneOf((1ULL << 63) | (1ULL << 56) | 1, false) == D::Lane::enemy);
+    CHECK(D::LaneOf((1ULL << 61) | 1, false) == D::Lane::body);
+    CHECK(D::LaneOf(D::kFormCopyKeyBit | 1, false) == D::Lane::body);
     CHECK(D::ShotLane(7));
     CHECK_FALSE(D::ShotLane((1ULL << 63) | 1));
     CHECK_FALSE(D::ShotLane((1ULL << 62) | 1));  // drops

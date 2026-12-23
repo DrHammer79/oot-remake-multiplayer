@@ -12855,6 +12855,42 @@ TEST_CASE("design-boss-softlocks-0144 4a: a finder whose intro never ends gives 
   CHECK(h.session.stats().boss_to_ready == 1);
 }
 
+TEST_CASE("fix-gohma-intro-twice-0152: a boss taken from an unready owner does not go back while her new owner plays her "
+          "Appear, at most boss_finder_intro_us") {
+  SessionConfig config = quiet_config();
+  config.boss_finder_intro_us = 10 * kSecond;
+  OwnerHarness h(config);
+  // Player 1's game plays Gohma's Appear (unready); player 2's is ready (it skipped its own, or runs v0.15.1).
+  h.receive(1, ObjectGroup{0, {{placed(7), placed(7), object_group::boss}}}, kChannelOwnership);
+  h.receive(1, boss_presence(object_presence::awake | object_presence::unready), kChannelOwnership);
+  h.receive(2, boss_presence(object_presence::awake), kChannelOwnership);
+  h.stand(1, 3);
+  h.stand(2, 5);
+  h.clear();
+  h.run(250'000);
+  REQUIRE(messages_to<HandoverAsk>(h, 1) == std::vector<HandoverAsk>{{placed(7), 0, 2}});
+  ObjectState appear = state_at(0, 12);
+  appear.animation = Animation{"C03-Enemy_DungeonBoss_Gohma-A-0", 1.0f, 1.0f};
+  h.receive(1, HandoverState{0, placed(7), 0, appear}, kChannelOwnership);
+  REQUIRE(h.session.object_owner(placed(7)) == owned(2, 1));
+  // Player 2's game plays the Appear now; player 1's ended (ready).
+  h.receive(2, boss_presence(object_presence::awake | object_presence::unready), kChannelOwnership);
+  h.receive(1, boss_presence(object_presence::awake), kChannelOwnership);
+  h.clear();
+  for (std::uint64_t t = 0; t < 8 * kSecond; t += 250'000) {
+    h.receive(2, ObjectSample{0, placed(7), 1, appear}, kChannelObjectSamples);
+    h.run(250'000);
+  }
+  CHECK(messages_to<HandoverAsk>(h, 2).empty());
+  CHECK(h.session.stats().boss_kept_in_event > 0);
+  // An Appear that never ends there holds nobody for ever: to the ready game after the limit.
+  for (std::uint64_t t = 0; t < 3 * kSecond; t += 250'000) {
+    h.receive(2, ObjectSample{0, placed(7), 1, appear}, kChannelObjectSamples);
+    h.run(250'000);
+  }
+  CHECK(messages_to<HandoverAsk>(h, 2) == std::vector<HandoverAsk>{{placed(7), 1, 1}});
+}
+
 TEST_CASE("issue 150: a boss in its owner's intro, and just after it, is not asked away by a chase or a nearer player") {
   SessionConfig config = quiet_config();
   // lane-2 NEXT2-47: player 1's Link found Gohma and its game plays her intro (C01..C03, out of a fight: her

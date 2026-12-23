@@ -78,6 +78,7 @@
 #include "coop_actor_events.h"
 #include "coop_boss_native.h"
 #include "coop_boss_guard.h"
+#include "coop_weak_point_log.h"  // build-boss-weak-points-p0-0152: log lines only
 #include "coop_boss_look.h"
 #include "coop_burn_look_game.h"
 #include "coop_boss_sisters.h"
@@ -1107,7 +1108,9 @@ public:
     // LICHII_COOP_OBJECTS_RELEASE=0).
     // `no_replay`: bosses on the brain path (CoopBossNative::Table::RunsOwnMoveWhenOurs, row 178): their own AI
     // goes on through the Table, no animation is played over their move.
-    void Release(const std::vector<u64>& actors, const std::vector<u64>& no_replay = {}) {
+    // `rests`: the rest animation of those that have one (Sync::RestAnimationOf): never played over their move.
+    void Release(const std::vector<u64>& actors, const std::vector<u64>& no_replay = {},
+                 const std::unordered_map<u64, std::string>& rests = {}) {
         std::lock_guard lock(mutex_);
         for (const u64 a : actors) {
             if (releases_.size() < 64) {
@@ -1125,6 +1128,7 @@ public:
             CoopCopyGate::TheTable().Lift(a);
             CoopCctGate::TheTable().Lift(a);  // design-boss-rally-0151 P-B: its own CCT asks run as ours at once
             handover_.Released(a, want_seq_ + 1, SteadyMs());
+            shown_.erase(a);
             // Issue 157 (peahat autotest 2026-11-12): the Peahat's own AI
             // started 'TakeOffAnticipation' for our Link, the copy was put
             // back to 'GroundWait', and once it became ours it never tried
@@ -1136,7 +1140,13 @@ public:
                     LOG_INFO(Core, "coop: objects: {:#x} became ours: a boss on the brain path, its own AI goes "
                                    "on (no '{}' replay, row 178)", a, w->second.first);
                 }
-                if (replay && SteadyMs() - w->second.second <= kWakeReplayMs && wakes_.size() < 64) {
+                const auto rest = rests.find(a);
+                const bool gives = rest == rests.end() || Sync::GivesOwnPlayBack(w->second.first, rest->second);
+                if (replay && !gives) {
+                    LOG_INFO(Core, "coop: objects: {:#x} became ours: its own AI's '{}' is its rest: not played over "
+                                   "its move (fix-plant-stays-hidden-0152)", a, w->second.first);
+                }
+                if (replay && gives && SteadyMs() - w->second.second <= kWakeReplayMs && wakes_.size() < 64) {
                     wakes_.emplace_back(a, w->second.first);
                 }
                 wanted_.erase(w);
@@ -1690,6 +1700,16 @@ public:
                     ++boss_anim->replays;
                 }
             }
+            if (p.slot == 0) {
+                // The owner plays what the copy's own AI had asked for: that ask is answered, never given back later.
+                if (const auto w = wanted_.find(p.address);
+                    w != wanted_.end() && AnimationBase(w->second.first) == AnimationBase(p.name)) {
+                    wanted_.erase(w);
+                }
+                if (shows) {
+                    shown_[p.address] = p.name;
+                }
+            }
             if (shows && !replay) {
                 auto& checked = checked_sample_[key];
                 if (checked == p.sample) {
@@ -1773,9 +1793,12 @@ public:
             }
             // Remembered even on the first play we make on this copy (the
             // peahat rerun: its rise was the first thing the Mover put back,
-            // so the check above had nothing to compare with).
-            if (p.slot == 0 && !slot_name.empty() &&
-                AnimationBase(slot_name) != AnimationBase(p.name)) {
+            // so the check above had nothing to compare with). Never the owner's own last animation (shown_): it is
+            // what the owner moved on from, no ask of this copy's AI (review-plant-stays-hidden-0152).
+            const auto shown = shown_.find(p.address);
+            if (p.slot == 0 &&
+                Sync::IsOwnAsk(slot_name, p.name, shown != shown_.end() ? std::string_view(shown->second)
+                                                                        : std::string_view())) {
                 if (wanted_.size() >= 256) {
                     std::erase_if(wanted_, [now_ms](const auto& e) {
                         return now_ms - e.second.second > kWakeReplayMs;
@@ -1802,6 +1825,9 @@ public:
                 continue;
             }
             ++played_;
+            if (p.slot == 0) {
+                shown_[p.address] = p.name;
+            }
             if (p.play_count >= 0) {
                 play_counts_[key] = {p.owner, p.play_count};  // S1: this play is the owner's count's
             }
@@ -2499,6 +2525,13 @@ private:
             CoopMemProbe::TrimToLive(checked_sample_, CoopMemProbe::kNoteCap, is_live);
             CoopMemProbe::TrimToLive(played_at_, CoopMemProbe::kNoteCap, is_live);
         }
+        if (shown_.size() > CoopMemProbe::kNoteCap) {
+            std::unordered_set<u64> live;
+            for (const PlayWish& w : plays_) {
+                live.insert(w.address);
+            }
+            std::erase_if(shown_, [&live](const auto& e) { return !live.contains(e.first); });
+        }
         if (play_counts_.size() > CoopMemProbe::kNoteCap) {  // design-boss-copy-smooth-0151 S1
             std::unordered_set<u64> live;
             for (const PlayWish& w : plays_) {
@@ -2585,6 +2618,7 @@ private:
     // back (name, steady ms), and the ones to give back once it is ours.
     static constexpr u64 kWakeReplayMs = 8000;
     std::unordered_map<u64, std::pair<std::string, u64>> wanted_;
+    std::unordered_map<u64, std::string> shown_;  // the owner's animation each copy's slot 0 last showed
     std::vector<std::pair<u64, std::string>> wakes_;
     std::vector<std::pair<u64, std::string>> work_wakes_;
     std::size_t next_wake_ = 0;
@@ -5812,6 +5846,7 @@ public:
     };
     std::vector<OwnMob> own_mobs_;
     CoopStatus::Probe status_probe_;  // design-enemy-status-looks P0a: the bodies' bad conditions, log only
+    CoopWeakPointLog::FlagReader weak_point_flags_;  // build-boss-weak-points-p0-0152: bosses' own flags, log only
     bool ocarina_probe_on_ = false;           // issue 152: LICHII_COOP_OCARINA_PROBE=1
     CoopOcarina::OcarinaProbe ocarina_probe_;
     CoopOcarina::HoldProbe ocarina_hold_probe_;
@@ -8281,9 +8316,11 @@ private:
                 }
                 // design-boss-owner-model-0144 P2: a boss or part's own "takes no hit now", sent by its owner
                 // (component 38) for its copies' weak point (CoopBossGuard).
+                CoopBossNative::HitGuard weak_point_guard;  // (as read here, for the weak-point lines below)
                 if (CoopObjects::IsBossOrPart(s.name)) {
                     if (const CoopBossNative::HitGuard hg = ReadHitGuard(r, a); hg.read) {
                         s.guard = hg.GuardBits();  // fix-boss-copy-nonleader-0151: both bits
+                        weak_point_guard = hg;
                     }
                 }
                 // fix-copy-asleep-hit-doubled-0144: what its Life step took of a kept change, read before its life.
@@ -8298,6 +8335,9 @@ private:
                         max_read = r.Get<s32>(life_value->second + 8);
                     }
                 });
+                if (CoopObjects::IsBossOrPart(s.name)) {
+                    NoteWeakPoint(r, a, s, weak_point_guard);  // log lines only (coop_weak_point_log.h)
+                }
                 // design-enemy-status-looks P0a: its bad condition (frozen, burning, shocked ...), log only. Our
                 // form's actor is noted in the Link branch above (once a walk, one name), not here.
                 if (a != CoopEnemyFormsGame::OurFormActor()) {
@@ -8763,7 +8803,56 @@ private:
                          known != names_.end() ? known->second.first : std::string("?"), kind);
             }
         }
+        NoteHitRecord(r, *life, attacker, s);  // log lines only (coop_weak_point_log.h)
         return *life;
+    }
+
+    // build-boss-weak-points-p0-0152 (log lines only, in a session only; coop_weak_point_log.h): the record of a hit of
+    // our own game's on an enemy, said once per kind of hit.
+    void NoteHitRecord(Reader& r, u64 life, u64 attacker, const Seen& s) {
+        if (!sharing_ || sync_.Self() == 0 || !s.hit_record || !s.name.starts_with("Enemy_")) {
+            return;
+        }
+        std::array<u32, CoopHitReplay::kRecKindEnd - CoopHitReplay::kRecKind> words{};
+        for (std::size_t i = 0; i < words.size(); ++i) {
+            words[i] = (*s.hit_record)[CoopHitReplay::kRecKind + i];
+        }
+        const auto shot = CoopProjectiles::TheOwnShots().NewestIn(~0u, CoopEvery::NowUs());
+        CoopWeakPointLog::TheLog().HitRecord(s.name, attacker != 0 ? r.Name(attacker) : std::string("nobody"),
+                                             s.hit_ours.value_or(false), shot ? static_cast<int>(shot->cause) : -1,
+                                             words, (*s.hit_record)[CoopHitReplay::kRecStrength],
+                                             r.Get<s32>(life + kHitAmount).value_or(0));
+    }
+    // The same: a boss or part as this walk read it (its guard, its own weak-point flags, its hit record's ids).
+    void NoteWeakPoint(Reader& r, u64 a, const Seen& s, const CoopBossNative::HitGuard& hg) {
+        if (!sharing_ || sync_.Self() == 0) {
+            return;
+        }
+        const std::uint64_t now = CoopEvery::NowUs();
+        CoopWeakPointLog::Boss b;
+        b.actor = a;
+        b.name = s.name;
+        b.at = s.position;
+        b.animation = s.animation ? s.animation->name : std::string();
+        b.owner = sync_.OwnerOf(a).value_or(0);
+        b.ours = b.owner != 0 && b.owner == sync_.Self();
+        b.guard.read = hg.read;
+        b.guard.names = hg.invincible_names;
+        b.guard.other = hg.invincible_other;
+        b.guard.life_flags = hg.life_flags;
+        b.guard.bodies = hg.bodies;
+        b.guard.no_hit_bodies = hg.no_hit_bodies;
+        b.guard.takes_no_hit = hg.TakesNoHit();
+        const auto table = r.Ptr(a + kActorComponents);
+        if (const auto life = table ? r.Ptr(*table + kComponentLife) : std::nullopt) {
+            b.waiting_id = r.Get<u32>(*life + kHitRecord + 4 * CoopHitReplay::kRecIdAgain);
+            b.taken_id = r.Get<u32>(*life + kLastRecordId);
+        }
+        b.hit = s.own_hit;
+        b.flags = weak_point_flags_.Get(a, s.name, now, [&r](std::uint64_t address, void* out, std::size_t size) {
+            return r.Read(address, out, size);
+        });
+        CoopWeakPointLog::TheLog().See(std::move(b), now);
     }
     // The incoming hit record its Life component holds (+0x240, 38 words), with the attacker pointer and the
     // present flag cleared: those are this game's own, the receiver puts its own in (CoopHitReplay::Write).
@@ -11566,12 +11655,16 @@ private:
         }
         if (const auto ours = sync_.TakeOursNow(); release_ && !ours.empty()) {
             std::vector<u64> no_replay;
+            std::unordered_map<u64, std::string> rests;
             for (const u64 a : ours) {
+                if (std::string rest = sync_.RestAnimationOf(a); !rest.empty()) {
+                    rests.emplace(a, std::move(rest));
+                }
                 if (CoopBossNative::TheTable().RunsOwnMoveWhenOurs(a)) {
                     no_replay.push_back(a);
                 }
             }
-            TheMover().Release(ours, no_replay);
+            TheMover().Release(ours, no_replay, rests);
         }
         // Design enemy-sync phase 3: no own wake on a copy (report 109's give-back and NoteOwnWake are gone): a
         // copy that wakes under a resting owner is handed to us at once (Sync::OwnerRests) and its AI runs here.

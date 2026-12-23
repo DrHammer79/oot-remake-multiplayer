@@ -719,12 +719,39 @@ public:
     // drawn 0 ms" for every shot in a Water Temple session. Now kShotSlots of them are kept for the shot lane
     // (ShotLane: the spawn sync's own copies), and the long-lived kinds keep their 16.
     static constexpr std::size_t kShotSlots = 4;
-    static constexpr std::size_t kCopySlots = 16 + kShotSlots;  // every kind but the props
+    static constexpr std::size_t kCopySlots = 16 + kShotSlots;  // the shared enemies and the shot lane
     // fix-trial-prop-base-run-faults-0152: a Trial wave's enemies held all 16 for the whole wave, so game 2 made 45 of
     // the 90 chests and pots it was told of. The props (Copy::prop) have slots of their own, as many as one player may
     // have standing (spawn_guard's trial_prop), and take none of the others'. An empty slot costs a frame nothing.
     static constexpr std::size_t kPropSlots = 16;
-    static constexpr std::size_t kSlots = kCopySlots + kPropSlots;
+    // fix-trial-powers-0152: a Trial wave's enemies of the other game held all 16 for the whole wave, so nothing the
+    // powers make came in a guest's game (Spin Burst: 4 of 4 blasts "not made in 5000 ms"), and a drop, another
+    // player's horse or form and our own form waited behind the same enemies. Each of these has slots of its own (LaneOf).
+    //   kRunnerSlots: the Effect Runner's made actors and the others' circling ones, CoopRogueEffects::kCapAll (12)
+    //                 at once, and 4 for those the game is still taking away.
+    //   kBodySlots:   rides, forms and form copies: one a player (protocol kMaxPlayers).
+    //   kDropSlots:   CHOICE: as many as every kind together had before.
+    static constexpr std::size_t kRunnerSlots = 16;
+    static constexpr std::size_t kBodySlots = 16;
+    static constexpr std::size_t kDropSlots = 16;
+    static constexpr std::size_t kSlots = kCopySlots + kPropSlots + kRunnerSlots + kBodySlots + kDropSlots;
+    enum class Lane : std::uint8_t { shot, enemy, prop, runner, body, drop };
+    static constexpr Lane LaneOf(std::uint64_t key, bool prop) {
+        return prop                     ? Lane::prop
+               : ShotLane(key)          ? Lane::shot
+               : (key >> 63 & 1u) != 0  ? Lane::enemy
+               : (key >> 62 & 1u) != 0  ? Lane::drop
+               : (key >> 57) == 1       ? Lane::runner
+                                        : Lane::body;
+    }
+    // The slots of a lane that shares none (0: the shots and the enemies, which share kCopySlots).
+    static constexpr std::size_t OwnSlots(Lane lane) {
+        return lane == Lane::prop     ? kPropSlots
+               : lane == Lane::runner ? kRunnerSlots
+               : lane == Lane::body   ? kBodySlots
+               : lane == Lane::drop   ? kDropSlots
+                                      : 0;
+    }
     // The shot lane: the spawn sync's copies (shots, thrown bombs, lures, Farore's point, cast fields, hit carriers),
     // keyed by its own counter with no kind bit. Every other kind (enemies 63, drops 62, rides 61, forms 59, form
     // copies 58, the run's own 57, rogue enemies 56) has a key bit of 56-63 set; those never take the last
@@ -923,7 +950,7 @@ private:
                                              std::uint64_t manager, std::uint64_t create_default,
                                              std::uint64_t now_ms, int tries);
 
-    std::size_t UsedCopySlots(bool shots) const;  // slots busy with no prop in them, with or without the shot lane's
+    std::size_t UsedCopySlots(bool shots) const;  // slots busy with a shared enemy, with or without the shot lane's
     bool LongLivedFull() const;                   // (both: mutex_ held)
 
     Log log_;
