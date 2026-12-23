@@ -1018,6 +1018,11 @@ TEST_CASE("spawn: enemy copies never take the shot lane: a shot is made with 16 
     CHECK_FALSE(D::ShotLane((1ULL << 62) | 1));  // drops
     CHECK_FALSE(D::ShotLane(D::kRogueKeyBit | 1));
     CHECK_FALSE(D::ShotLane((1ULL << 63) | (1ULL << 56) | 1));  // rogue enemies
+    // fix-spawn-slots-full-thread-0153: still full with the shots and props in, and room again once the enemies are gone.
+    CHECK(d.EnemySlotsFull());
+    d.SetEnemies(base, pots);
+    for (int i = 0; i < 60; ++i) frame();
+    CHECK_FALSE(d.EnemySlotsFull());
 }
 
 TEST_CASE("spawn: a rolled enemy copy that went by itself is made again, at most remakes times") {
