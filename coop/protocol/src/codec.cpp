@@ -3719,6 +3719,36 @@ Error decode_body(Reader& r, StoryEnd& m) {
   return check_story_end(m);
 }
 
+// STORY_RUNS: u8 player, scene, name, 3 x f32 place, u8 bits.
+Error check_story_runs(const StoryRuns& m) {
+  if (!valid_player_or_self(m.player_number) || m.scene.empty() || m.name.empty() || !all_finite(m.place) ||
+      (m.bits & ~story_runs::running) != 0) {
+    return Error::bad_value;
+  }
+  COOP_TRY(check_string(m.scene, kMaxSceneChars));
+  return check_string(m.name, kMaxEventNameChars);
+}
+
+Error encode_body(const StoryRuns& m, Writer& w) {
+  COOP_TRY(check_story_runs(m));
+  w.u8(m.player_number);
+  w.str(m.scene);
+  w.str(m.name);
+  for (const float f : m.place) w.f32(f);
+  w.u8(m.bits);
+  return Error::none;
+}
+
+Error decode_body(Reader& r, StoryRuns& m) {
+  m = StoryRuns{};
+  COOP_READ(r.u8(m.player_number));
+  COOP_TRY(r.str(m.scene, kMaxSceneChars));
+  COOP_TRY(r.str(m.name, kMaxEventNameChars));
+  for (float& f : m.place) COOP_READ(r.f32(f));
+  COOP_READ(r.u8(m.bits));
+  return check_story_runs(m);
+}
+
 // SWITCH_STATE: u8 player, scene, name, 3 x f32 place, u32 plug, u8 on.
 Error check_switch_state(const SwitchState& m) {
   if (!valid_player_or_self(m.player_number) || m.scene.empty() || m.name.empty() || m.plug == 0 ||
@@ -5935,7 +5965,7 @@ MessageType type_of(const Message& message) {
       MessageType::possess_state, MessageType::round_state, MessageType::side_set,
       MessageType::hv_score,
       MessageType::ocarina_bend,
-      MessageType::story_end, MessageType::whisper,
+      MessageType::story_end, MessageType::story_runs, MessageType::whisper,
       MessageType::flag_digest, MessageType::flag_digest_ask,
       MessageType::pickup_share, MessageType::flag_load,
       MessageType::flag_delta, MessageType::flag_delta_ack,
@@ -6088,6 +6118,7 @@ std::string type_name(std::uint16_t type) {
     case MessageType::flag_digest_ask: return "FLAG_DIGEST_ASK";
     case MessageType::player_name: return "PLAYER_NAME";
     case MessageType::story_end: return "STORY_END";
+    case MessageType::story_runs: return "STORY_RUNS";
     case MessageType::whisper: return "WHISPER";
     case MessageType::event_ring: return "EVENT_RING";
     case MessageType::peer_offer: return "PEER_OFFER";
@@ -6226,6 +6257,7 @@ bool allowed_on_channel(MessageType type, std::uint8_t channel) {
     case MessageType::dungeon_event:
     case MessageType::door_play:
     case MessageType::story_end:
+    case MessageType::story_runs:
     case MessageType::save_ask:
     case MessageType::save_part:
     case MessageType::pvp_mode:
@@ -6444,6 +6476,7 @@ bool may_send(Sender from, MessageType type) {
     case MessageType::dungeon_event:
     case MessageType::door_play:
     case MessageType::story_end:
+    case MessageType::story_runs:
     case MessageType::save_ask:
     case MessageType::save_part:
     case MessageType::pvp_mode:
@@ -6519,6 +6552,7 @@ auto* player_field(M& message) {
                       std::is_same_v<T, SavePart> || std::is_same_v<T, PlayerLife> ||
                       std::is_same_v<T, PvpHit> || std::is_same_v<T, PvpHurt> ||
                       std::is_same_v<T, DungeonEvent> || std::is_same_v<T, SwitchState> || std::is_same_v<T, StoryEnd> ||
+                      std::is_same_v<T, StoryRuns> ||
                       std::is_same_v<T, DoorPlay> ||
                       std::is_same_v<T, PlayerRide> || std::is_same_v<T, NaviSample> || std::is_same_v<T, NaviState> || std::is_same_v<T, MirrorBody> ||
                       std::is_same_v<T, PlayerInput> ||
@@ -6713,6 +6747,7 @@ Error decode(std::span<const std::uint8_t> bytes, Message& out) {
     case MessageType::dungeon_event: return decode_as<DungeonEvent>(body, out);
     case MessageType::door_play: return decode_as<DoorPlay>(body, out);
     case MessageType::story_end: return decode_as<StoryEnd>(body, out);
+    case MessageType::story_runs: return decode_as<StoryRuns>(body, out);
     case MessageType::switch_state: return decode_as<SwitchState>(body, out);
     case MessageType::platform_clock: return decode_as<PlatformClock>(body, out);
     case MessageType::platform_counter: return decode_as<PlatformCounter>(body, out);
