@@ -48,6 +48,7 @@
 #include "coop_callers.h"
 #include "coop_camera.h"
 #include "coop_enemy_base.h"
+#include "coop_enemy_set.h"
 #include "coop_enemy_forms.h"
 #include "coop_cheats.h"
 #include "coop_core_switches.h"
@@ -83,6 +84,7 @@
 #include "coop_difficulty.h"
 #include "coop_rogue_director.h"   // design-rogue-hordes P1: RunOn (the kill gate's rule rogue)
 #include "coop_rogue_effects_game.h"
+#include "coop_rogue_prop_game.h"
 #include "coop_rogue_items_game.h"
 #include "coop_actor_events.h"
 #include "coop_boss_native.h"
@@ -3829,6 +3831,15 @@ bool Start(const HosCoopApi* api) {
         CoopFiles::SetEnv(CoopEnemyBase::kEnv,
                           CoopFiles::Utf8Path(CoopProfileMods::LoaderModsDir(CoopRuntime::GameDir()) / CoopEnemyBase::kFile));
     }
+    // design-enhanced-enemies-squadala-side-0153: the enemy files' hashes and cloned shots, listed there too (enemy_set).
+    // Read here as well as at a session's start, so a game played alone says in its log what it has.
+    if (Env(CoopEnemySet::kEnv).empty()) {
+        CoopFiles::SetEnv(CoopEnemySet::kEnv,
+                          CoopFiles::Utf8Path(CoopProfileMods::LoaderModsDir(CoopRuntime::GameDir()) / CoopEnemySet::kFile));
+    }
+    if (CoopEnemySet::Load(Env(CoopEnemySet::kEnv))) {
+        for (const std::string& line : CoopEnemySet::Lines()) LOG_INFO(Core, "coop: enemies: {}", line);
+    }
     // fix-local-coop-profile-files-0141 (row 543): what this game's start merge said (each v4 profile's game runs its
     // own: coop_start_merge.h), for the hook's refusal lines when the list or our Link's LiftableRef is missing.
     if (Env(CoopPickups::kStartMergeOutEnv).empty()) {
@@ -7345,7 +7356,15 @@ namespace {
 // act 'chat' alike): /trial (LICHII_COOP_TRIAL_DEV=1), /rogue pick and /rogue offer (LICHII_COOP_ROGUE_DEV=1). Both
 // say false without their switch: a player's line goes on as before. The pick's lines are said at once (its Step drains
 // them only while no run is on).
+// /trial props (either switch): the one hand test of a run's torches, chests and pots (coop_rogue_prop_game.h). Before
+// the module's /trial, which refuses every other line while a run is on.
 bool LocalCommands(const std::string& text) {
+    if (CoopRogueModule::DevOn() || CoopRogueEffectsGame::DevOn()) {
+        if (auto answer = CoopRoguePropGame::TheProps().OnChat(text)) {
+            CoopHook::LocalNotice(std::move(*answer));
+            return true;
+        }
+    }
     if (CoopRogueModule::OnChat(text)) return true;
     if (!CoopRoguePickUi::OnChat(text)) return false;
     for (const auto& l : CoopRoguePickUi::TheDev().TakeLines()) LOG_INFO(Core, "coop: {}", l);
