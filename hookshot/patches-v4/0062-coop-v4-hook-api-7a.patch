@@ -2329,7 +2329,7 @@ index ee4e4accb..606571cec 100644
              let hash = crate::layout::player::FLAG_RUPEES;
              let c = FlagKind::Int.container();
 diff --git a/game/crates/game-core/src/edits.rs b/game/crates/game-core/src/edits.rs
-index 26f766d9c..95f911199 100644
+index 26f766d9c..952362b83 100644
 --- a/game/crates/game-core/src/edits.rs
 +++ b/game/crates/game-core/src/edits.rs
 @@ -33,7 +33,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -2444,12 +2444,18 @@ index 26f766d9c..95f911199 100644
      #[test]
      fn a_count_goes_from_any_32_bit_value_to_any_other() {
          // (BeanBot's F20 on #2421: -1 to i32::MAX is a change of 2^31, past the 32 bits the adder takes, and was refused)
-@@ -1276,6 +1329,8 @@ mod tests {
-         let data = GameData::at(MGR);
+@@ -1273,9 +1326,13 @@ mod tests {
+         use crate::actors::testing::{actor, put_actor, put_life, world};
+         use crate::actors::{life_now, max_life_now};
+         const ADDER: u64 = 0x8e00_7000;
+-        let data = GameData::at(MGR);
++        // (a manager of its own beside the fake actors, which lie where MGR is)
++        const HIS: u64 = 0xa000_0000;
++        let data = GameData::at(HIS);
          let own = &mut crate::call::OwnThread;
          world();
-+        fake::map(MGR, 0x2000);
-+        crate::flags::fake_queues(MGR, 64);
++        fake::map(HIS, 0x2000);
++        crate::flags::fake_queues(HIS, 64);
          fake::set_own_sp(Some(0x8400_8000));
          put_actor(1, 1);
          put_life(1, "Player", 12, 12);
