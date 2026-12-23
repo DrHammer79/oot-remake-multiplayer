@@ -2391,10 +2391,13 @@ TEST_CASE("dbno hv: the title screen is no way around the respawn limit") {
     SUBCASE("while watching") { g.Run(11 * kS); }
     g.life = std::nullopt;
     g.Run(CoopDbno::kGoneUs + kS);
+    REQUIRE(g.machine.Now() == State::up);
+    CHECK(g.sent.back().state == State::spectating);  // the others and the server: still out
     g.life = 12;  // the save loaded again
     const Output o = g.Run(2 * kS);
     CHECK(o.state == State::spectating);
     CHECK(o.back == CoopDbno::Back::spent);
+    for (const proto::DbnoStatus& s : g.sent) CHECK(s.state != State::up);
 }
 
 TEST_CASE("dbno hv: a Hero with no respawn left watches on after a dropped connection, the mode is told last") {

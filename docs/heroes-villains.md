@@ -417,6 +417,8 @@ setting:
   round stays one). A player who joins mid-round is a Hero;
   a Villain who left comes back a Villain ("Leaving and coming back"). A round does not start with every player a Villain. The
   taken out player's own game gets them up at once (`coop_dbno.h`: a Villain is never down).
+- **The title screen** is no way around the limit for a Hero who is out: their game keeps telling `spectating`, and they
+  watch again once a save is loaded. Known gap: going there while downed with a respawn left costs none.
 - **Leaving and coming back**: a Villain who leaves while the mode runs (quits, or is not back within the 30 s of a drop) and
   joins again is a Villain again, with the lives, cooldown and Malice they left with. The server knows them by their
   player key or their rejoin token, never by name; a new player is a Hero. They come back a Hero if the host kicked
@@ -426,7 +428,8 @@ setting:
   extra local player comes back a Hero.
   A Hero is known the same way: the respawns used stay used, so quitting is no way around the limit, and the counts of
   the other side stay too (Hero respawns and Villain lives both). Left while downed counts as not revived: a respawn, or
-  out with none left (the game that left still in that down when it is back: not yet). A Hero who was out watches again:
+  out with none left (the game that left still in that down when it is back says so at once: not yet; after 5 s of
+  silence the next down is a new one). A Hero who was out watches again:
   the server says so with a `DBNO_STATE` of their own number, state spectating (in a round with Infection they come back
   a Villain). All of it is forgotten when everyone's counts are full again: a round starts or ends, the host changes the
   number, stops or restarts the mode. A kicked player and an extra local player start with full counts.
