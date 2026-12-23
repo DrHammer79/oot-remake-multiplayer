@@ -191,12 +191,19 @@ Out Props::Step(const Walk& walk) {
 // fix-trial-props-host-reload-0152: the scene's name stayed, so List::Scene saw nothing, and the list went on with
 // addresses of actors long gone: whatever the game had put there since was read as a pot that fell out of the arena.
 void Props::AfterLoad(const Walk& walk, Out& out) {
+    std::vector<std::uint64_t> stand;
     const std::size_t went = list_.Loaded([&](const Prop& p) {
-        return walk.actors.contains(p.address) && walk.name && walk.name(p.address) == p.actor;
+        if (!walk.actors.contains(p.address) || !walk.name || walk.name(p.address) != p.actor) return false;
+        // Our Link was away with no load (Character Select's swap in the field makes only him again): the sync forgot its
+        // ids and the server took the others' copies, as at a load. A shared one is made anew for everyone, as after one.
+        if (!walk.session || p.mode != Mode::shared) return true;
+        if (p.seen) stand.push_back(p.address);  // (one no walk showed yet: the director deletes it with its ask)
+        return false;
     });
     if (went == 0) return;
     out.lines.push_back("rogue: prop: our game loaded " + walk.scene + " again: " + std::to_string(went) +
-                        " of ours went with it");
+                        " of ours went with it" +
+                        (stand.empty() ? std::string() : ", " + std::to_string(stand.size()) + " still stood: deleted"));
     if (probe_.key != 0 && list_.Find(probe_.key) == nullptr) {  // (the one it was at begins again)
         probe_.key = 0;
         probe_.tries = 0;
@@ -205,7 +212,7 @@ void Props::AfterLoad(const Walk& walk, Out& out) {
     std::erase_if(tested_, [&](const Tested& t) { return list_.Find(t.key) == nullptr; });
     if (list_.Find(pickup_key_) == nullptr) pickup_key_ = 0;
     std::erase_if(doomed_, [&](std::uint64_t a) { return !walk.actors.contains(a); });
-    doom_standing_.clear();
+    doom_standing_ = std::move(stand);
     chests_.clear();
     breaks_.clear();
     came_.clear();
