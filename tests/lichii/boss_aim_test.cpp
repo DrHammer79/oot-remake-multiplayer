@@ -733,9 +733,8 @@ TEST_CASE("boss aim C1: Morpha and her tentacles are steered with boss_steer_all
     CHECK_FALSE(CoopBossAim::NotSteeredWhy(CoopBossAim::kMorpha).has_value());
     CHECK(CoopBossAim::LandOnly(CoopBossAim::kMorpha));
     CHECK_FALSE(CoopBossAim::LandOnly("Enemy_DungeonBoss_Gohma"));
-    CHECK_FALSE(CoopBossAim::LandOnly(CoopBossAim::kMorphaTentacle));  // it follows her pick
-    REQUIRE(CoopBossAim::FollowsRoot(CoopBossAim::kMorphaTentacle));
-    CHECK(*CoopBossAim::FollowsRoot(CoopBossAim::kMorphaTentacle) == CoopBossAim::kMorpha);
+    CHECK_FALSE(CoopBossAim::LandOnly(CoopBossAim::kMorphaTentacle));  // its own search
+    CHECK_FALSE(CoopBossAim::FollowsRoot(CoopBossAim::kMorphaTentacle));
     CHECK_FALSE(CoopBossAim::FollowsRoot(CoopBossAim::kMorpha));
     CHECK_FALSE(CoopBossAim::FollowsRoot("Enemy_DungeonBoss_BongoBongo"));
 }
@@ -791,6 +790,28 @@ TEST_CASE("boss aim: a pick that changes in a hand's attack waits for its end, t
     gate.Did(kHand, kLink, t);
     t += 100'000;
     CHECK(judge(kP3, kLink, false, false) == V::set);  // and back to the pick before the next attack
+}
+
+TEST_CASE("boss aim: a Morpha tentacle's target is never set from outside (it would end itself)") {
+    using Gate = CoopBossAim::TargetGate;
+    const auto judge = [](std::string_view actor, std::uint64_t at, bool force, bool close) {
+        Gate gate;
+        Gate::Frame f;
+        f.want = 0x5000;
+        f.current = 0x4000;  // awake, at the target of its own search
+        f.attacking = false;
+        f.force = force;
+        f.close = close;
+        f.own_target = CoopBossAim::KeepsOwnTarget(actor);
+        return gate.Judge(kBoss, at, f);
+    };
+    for (const bool force : {false, true}) {
+        for (const bool close : {false, true}) {
+            CHECK(judge(CoopBossAim::kMorphaTentacle, 1'000'000, force, close) == Gate::Verdict::none);
+            CHECK(judge(CoopBossAim::kMorpha, 1'000'000, force, close) == Gate::Verdict::set);  // her body: as before
+        }
+    }
+    CHECK_FALSE(CoopBossAim::KeepsOwnTarget("Enemy_DungeonBoss_Volvagia"));
 }
 
 TEST_CASE("boss aim C1: a swimmer is filtered out, nobody on land -> our own Link") {
@@ -853,12 +874,6 @@ TEST_CASE("boss aim B-GRAB: in the Spin she may pick a player who runs a tentacl
     c = {At(0, 30.0f), At(40, 1.0f)};
     CoopBossAim::FilterGrab(c, 0xffffffffu);
     CHECK_FALSE(c[1].ok);
-    // The tentacle in P2's game (body a copy there): our Link when her owner picked P2, else its own search.
-    CHECK(CoopBossAim::CopyRootPick(std::uint8_t{2}, 2) == std::optional<std::uint8_t>{0});
-    CHECK_FALSE(CoopBossAim::CopyRootPick(std::uint8_t{1}, 2));   // the owner's Link: never at a copy
-    CHECK_FALSE(CoopBossAim::CopyRootPick(std::uint8_t{3}, 2));
-    CHECK_FALSE(CoopBossAim::CopyRootPick(std::nullopt, 2));      // no pick heard
-    CHECK_FALSE(CoopBossAim::CopyRootPick(std::uint8_t{0}, 0));   // self not known
 }
 
 TEST_CASE("boss aim C1: the pick is kept through an attack, chosen anew between attacks") {

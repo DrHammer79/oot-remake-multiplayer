@@ -259,7 +259,7 @@ for every row unless the row says otherwise:
 | Phantom Ganon | light balls (stage 2) | shooter ball: every copy's Shooter makes the owner's shot; a return goes to the owner and comes back as a reflect call | coop_enemy_shots.cpp IsShooterBall, coop_boss_shooter_table.h, design-boss-rally-0151 P-A | one ball, same place on every screen | **not seen in a game** (the #150 report: "light orbs go at player 1" was before 0.11.9) |
 | Volvagia | flight + fire breath | turn rule + perception; the breath is a lasting beam that follows the body | coop_enemy_shots.cpp:15-19 | the breath points where the owner's body points | - |
 | Volvagia | falling rocks | each game's arena, at its own Link | "Volvagia's falling rocks" below (row 234) | rocks fall on every player | whether a copy's Volvagia switches its arena on: not checked in a game |
-| Morpha | tentacle grab | every tentacle runs in her owner's game (boss_parts_follow_root); with boss_steer_all each goes at her pick, the Spin (the grab) at the owner's Link (design-boss-darklink-morpha-0144 C1). B-GRAB: a tentacle run in another player's game (own_owner) goes at that player's Link when her owner picked them, and in the Spin her owner may pick a player who runs a tentacle (FilterGrab), so the grab happens in the grabbed player's game; the owner's own tentacles keep the owner's Link. `LICHII_COOP_BOSS_GRAB_ANY=0` turns it off | coop_boss_game.cpp Steer, coop_boss_aim.h FollowsRoot / KeepsOurLink / FilterGrab / CopyRootPick | slams at every player on land; the owner's Link is grabbed, and a player whose game runs a tentacle (not proven in a game) | - |
+| Morpha | tentacle grab | every tentacle runs in her owner's game (boss_parts_follow_root); each goes at the target of its own search, never set by us (`KeepsOwnTarget`: a set is followed by its end); in the Spin (the grab) her body goes at the owner's Link (design-boss-darklink-morpha-0144 C1). B-GRAB: in the Spin her owner may pick a player who runs a tentacle (FilterGrab). `LICHII_COOP_BOSS_GRAB_ANY=0` turns it off | coop_boss_game.cpp Steer, coop_boss_aim.h KeepsOwnTarget / KeepsOurLink / FilterGrab | slams at the player each tentacle's own search found; in the Spin that player too: our Link is grabbed, a Spin at another player's copy most likely misses (the catch is somebody riding the tentacle; read, not seen in a game) | - |
 | Bongo Bongo | punch, swipe, crush, clap, clench (both hands) | both hands run in the body's owner's game (boss_parts_follow_root) and, with boss_steer_all, go at the body's pick; the clench (the grab) and the clap go at the owner's Link | coop_boss_aim.h FollowsRoot, HandKeepsOurLink; "Bongo Bongo's hands" below | the punch, swipe and crush go at the picked player on every screen | not seen in a game; a guest is never clapped or grabbed; what the clap does to another player's copy is not known |
 | Twinrova (sisters) | fire and ice beams | each sister has her own player (own_owner, server `pick_part_owner`) and aims in that player's game; every game makes the bullet (split) at the owner's prepared place (shooter table) | coop_objects_sync.cpp:451-462; coop_boss_shooter_table.h:12-16, 37 | each sister goes at her own player on both screens | not seen in a game |
 | Twinrova (fused) | fire, ice, mixed shots | turn rule (4 ends, 12 s) + perception; split, at the owner's place | boss_turns.hpp:33-34; coop_boss_shots.cpp:37 | she shoots at the turn's player on both screens | - |
@@ -580,10 +580,23 @@ the same copy with no act at it since the first keeps that copy out 60 s instead
 Morpha (design-boss-darklink-morpha-0144 phase C1, in `kSteeredAllBosses`): her `QueryTargetIsSwim` picks her attack
 from her target's swimming, so another player is a candidate only while their own game says they are on land (the
 `InWater` bit of their sample's `as_move`; an older sender: on land); our own Link always is. Her tentacles
-(`Enemy_DungeonBoss_Morpha_Tentacle`) take her pick of the same frame (`FollowsRoot`). While her carried
+(`Enemy_DungeonBoss_Morpha_Tentacle`) keep the target of their own search (`KeepsOwnTarget`): a tentacle asks
+for its own end when its target is not valid, and in a two-player run all 32 whose slot 0 changed while awake slept 5
+to 8 frames later. Her attack (action verb 112) once did not end after that; that it waits on the lost tentacle is
+inferred (fix-morpha-stuck-0153; the fix is not yet seen in a game). Still open: a tentacle searches only while slot 0 holds
+nothing, so one whose own search took another player's copy still asks for its end when that copy goes away (the player
+leaves, or the copy is made again), and she could stick again if the attack does wait on it. The steered mid-bosses'
+AI (Big Octo, the Poes, Flare Dancer, Lizalfos, Nabooru's Iron Knuckle) was not read for the same check.
+Her other stop, action verb 116 (the rush at a swimmer): LandBattle's `SelectorMorphaBattleFeeling` takes `TargetSwim`
+(verb 40 for 200 frames, then 116) while slot 0's target swims (`QueryTargetIsSwim`: attribute 14 of any of the
+target's five current action verbs) or its last place is 0.5 m or more below her home. A player's copy that left the
+water kept its swim: its own `PreAbyss` asks are answered as taken, which leaves the old verb running. Now such an ask
+becomes the game's Wait while its player is out of the water (`CoopNativeGuard::CopyLeavesSwim`), and a copy the game
+still reads as swimming is no candidate (`SwimsForTheGame`). That the copy held a swim verb is inferred (its height
+rules the other input out; the verb was not logged); not yet seen in a game. While her carried
 `NowTentacleAttack` is 2, the Spin (the grab: the tentacle root's case 2, `MorphaTentacleSpin`, which acts on the real
-Link), she and her tentacles go at the owner's Link (`KeepsOurLink`); keys not read: her tentacles keep their own
-search. Her pick changes only between attacks: when `NowTentacleAttack` / `NextTentacleAttack` change and 0.5 s
+Link), she goes at the owner's Link (`KeepsOurLink`). Her pick changes only between attacks: when
+`NowTentacleAttack` / `NextTentacleAttack` change and 0.5 s
 after (`AttackHold`; keys unchanged for 10 s: not held). Lines: `boss aim: Enemy_DungeonBoss_Morpha attack now ...`,
 `... players in the water (bits ...)`, then `goes at P<n>` and the friend's `the owner's boss hit our real-Player
 copy` line. **Not proven in a game:** that a slam on a friend's copy hurts that friend; the Spin value read from the
@@ -592,7 +605,7 @@ tentacle's AI (not from a run). Tests: `boss_aim_test.cpp` (boss aim C1).
 Bongo Bongo's hands (2026-12-22, in `kSteeredAllBosses`): the server keeps both hands in the body's owner's game
 (`boss_parts_follow_root`), where each hand's own search finds only the owner's Link. Steering only the body therefore
 changed his pick and nothing else: every hand attack still went at his owner. Now each hand takes the body's pick
-(`FollowsRoot`), like Morpha's tentacles. Two orders keep the owner's Link (`HandKeepsOurLink`), judged for each hand
+(`FollowsRoot`; Morpha's tentacles do not: they keep their own search's target). Two orders keep the owner's Link (`HandKeepsOurLink`), judged for each hand
 by its own order (the body's carried `RightHandState` / `LeftHandState`):
 - 9, the clench: the grab (`OneShotEnemyRequestPredationEatDamageToPlayer`).
 - 3, the clap: it can seat the player in the hand too (`QueryRidableIsRidden`). What it does to another player's copy is

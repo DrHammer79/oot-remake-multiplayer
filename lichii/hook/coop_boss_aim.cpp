@@ -3,6 +3,7 @@
 #include "coop_boss_aim.h"
 
 #include "coop_core_switches.h"
+#include "coop_enemy_base.h"
 
 #include <algorithm>
 #include <cmath>
@@ -14,7 +15,8 @@ namespace proto = coop::protocol;
 
 bool Steered(std::string_view actor, bool all) {
     // docs/boss-multiplayer.md "Boss target steer", N4 per boss: only the clean rows (phase 1b: kSteeredAllBosses
-    // too; the failed ones are kNotSteered).
+    // too; the failed ones are kNotSteered). A custom enemy: its base's row.
+    actor = CoopEnemyBase::Of(actor);
     for (const std::string_view steered : kSteeredBosses) {
         if (actor == steered) return true;
     }
@@ -31,6 +33,7 @@ bool Steered(std::string_view actor) {
 }
 
 std::optional<std::string_view> NotSteeredWhy(std::string_view actor) {
+    actor = CoopEnemyBase::Of(actor);
     for (const NotSteered& n : kNotSteered) {
         if (actor == n.actor) return n.why;
     }
@@ -132,6 +135,7 @@ TargetGate::Verdict TargetGate::Judge(std::uint64_t boss, std::uint64_t now_us, 
         if (f.current == s.ours) s.overwritten = false;  // ours again (the game chose it back)
     }
     s.seen = f.current;
+    if (f.own_target) return Verdict::none;  // fix-morpha-stuck-0153
     if (f.want == 0 || (f.want == f.current && !f.force)) return Verdict::none;
     if (f.want == s.ours && s.overwritten) {
         // T1b (b): our pick again over the game's write, between attacks, once per kReassertUs.
@@ -380,10 +384,11 @@ void Policy::Keep(std::span<const std::uint64_t> bosses) {
 bool LandOnly(std::string_view actor) { return actor == kMorpha; }
 
 std::optional<std::string_view> FollowsRoot(std::string_view actor) {
-    if (actor == kMorphaTentacle) return kMorpha;
     if (actor == kBongoLeftHand || actor == kBongoRightHand) return kBongo;
     return std::nullopt;
 }
+
+bool KeepsOwnTarget(std::string_view actor) { return actor == kMorphaTentacle; }
 
 std::optional<std::string_view> PartOrderKey(std::string_view part) {
     if (part == kBongoLeftHand) return "Enemy_DungeonBoss_BongoBongo_LeftHandState";
@@ -424,11 +429,6 @@ void FilterVillains(std::span<Candidate> candidates, std::uint32_t villains) {
     for (Candidate& c : candidates) {
         if (c.player < 32 && (villains >> c.player & 1u) != 0) c.ok = false;
     }
-}
-
-std::optional<std::uint8_t> CopyRootPick(std::optional<std::uint8_t> aimed, std::uint8_t self) {
-    if (self == 0 || !aimed || *aimed != self) return std::nullopt;
-    return std::uint8_t{0};
 }
 
 bool InWaterBits(std::uint32_t as_move_bits) {

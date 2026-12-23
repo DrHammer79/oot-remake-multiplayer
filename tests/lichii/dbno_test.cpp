@@ -79,6 +79,7 @@ struct Game {
     bool boss_fight = false;      // design-dbno-boss-revive-grow-0142: CoopBoss::Fighting
     bool boss_spectate = false;   // design-boss-owner-model-0144 P5: the fight with boss_down_spectate on
     Input::Run run{};             // design-rogue-core P1c: a Trial of Courage run (wave_start: one frame)
+    bool world_held = false;      // fix-trial-bleed-out-in-pick-0153: the party's pick holds every world
     // Teammate::here as the glue's ShownHere gives it outside a dungeon (in
     // the game, our place, a position); false: the test sets it itself.
     bool auto_here = true;
@@ -112,6 +113,7 @@ struct Game {
         in.boss_fight = boss_fight;
         in.boss_spectate = boss_spectate;
         in.run = run;
+        in.world_held = world_held;
         run.wave_start = false;
         Output out = machine.Frame(in);
         if (out.move_beside != 0) {
@@ -2734,6 +2736,154 @@ TEST_CASE("dbno: a split-screen seat's own number (past every session number) is
     s.state = State::downed;
     roster.Set(s, 1);
     CHECK(roster.StateOf(seat) == State::downed);
+}
+
+// --- fix-trial-bleed-out-in-pick-0153: the party's pick holds the world ---
+
+TEST_CASE("dbno held: a pick takes nothing off the bleed-out, and it runs on after") {
+    Game g;
+    g.run.on = true;
+    g.Down();
+    const std::uint64_t before = g.Run(5 * kS).left_us;
+    g.world_held = true;
+    const Output held = g.Run(60 * kS);  // four picks in a row, longer than the whole bleed-out
+    CHECK(held.state == State::downed);
+    CHECK(held.left_us == before);
+    CHECK_FALSE(g.Saw(Event::bled_out));
+    g.world_held = false;
+    CHECK(g.Run(10 * kS).left_us == before - 10 * kS);
+    CHECK(g.Run(before).state == State::spectating);
+    CHECK(g.Saw(Event::bled_out));
+}
+
+TEST_CASE("dbno held: a revive under way keeps its share and goes on after the pick") {
+    Game g;
+    g.run.on = true;
+    g.Down();
+    const auto hold = [&g](std::uint64_t us) {
+        Output o;
+        for (std::uint64_t t = 0; t < us; t += kFrame) {
+            g.machine.Hold(1, true, g.now);
+            o = g.Step();
+        }
+        return o;
+    };
+    const Output half = hold(2 * kS);
+    REQUIRE(half.reviver == 1);
+    // The pick page has the reviver's pad: no hold reaches us for the whole pick.
+    g.world_held = true;
+    const Output held = g.Run(15 * kS);
+    CHECK(held.state == State::downed);
+    CHECK(held.reviver == 1);
+    CHECK(held.progress == half.progress);
+    CHECK(held.left_us == half.left_us);
+    // Nor does one held through the pick fill the ring while nothing moves.
+    CHECK(hold(15 * kS).progress == half.progress);
+    g.world_held = false;
+    g.machine.Hold(1, false, g.now);  // let go for the pick, pressed again half a second after it
+    g.world_held = true;
+    g.Step();
+    g.world_held = false;
+    CHECK(g.Run(kS / 2).progress >= half.progress);
+    CHECK(hold(kS).state == State::downed);
+    CHECK(hold(2 * kS).state == State::up);
+    CHECK(g.Saw(Event::revived));
+}
+
+TEST_CASE("dbno held: all down waits for the pick") {
+    Game g;
+    g.run.on = true;
+    g.Down();
+    g.team = {Mate(1, {1, 0, 0}, State::downed)};
+    g.world_held = true;
+    CHECK_FALSE(g.Run(15 * kS).all_down);
+    g.world_held = false;
+    CHECK(g.Run(CoopDbno::kWipeGraceUs + kS).all_down);
+}
+
+TEST_CASE("dbno held: the A that picks a card never gives up, not when held past the pick either") {
+    Game g;
+    g.run.on = true;
+    g.Down();
+    g.Run(kS);
+    g.world_held = true;
+    g.give_up = true;
+    CHECK(g.Run(10 * kS).give_up == 0.0f);
+    g.world_held = false;
+    CHECK(g.Run(5 * kS).give_up == 0.0f);
+    CHECK(g.machine.Now() == State::downed);
+    g.give_up = false;
+    g.Step();
+    g.give_up = true;  // a fresh press counts as ever
+    g.Run(CoopDbno::kGiveUpUs + kFrame);
+    CHECK(g.Saw(Event::gave_up));
+}
+
+TEST_CASE("dbno held: the shield after a revive and a bottled fairy's time last over the pick") {
+    Game g;
+    g.run.on = true;
+    g.Down();
+    for (std::uint64_t t = 0; t < 6 * kS && g.machine.Now() == State::downed; t += kFrame) {
+        g.machine.Hold(1, true, g.now);
+        g.Step();
+    }
+    REQUIRE(g.machine.Now() == State::up);
+    g.world_held = true;
+    CHECK(g.Run(15 * kS).guard == Guard::shielded);
+    g.world_held = false;
+    CHECK(g.Run(kS).guard == Guard::shielded);
+    CHECK(g.Run(2 * kS).guard == Guard::last_stand);
+
+    Game f;  // the game's own death at no life, its fairy frozen by the pick
+    f.run.on = true;
+    f.bottled_fairy = true;
+    f.life = 0;
+    f.Run(2 * kS);
+    f.world_held = true;
+    CHECK(f.Run(20 * kS).state == State::up);
+    f.world_held = false;
+    CHECK(f.Run(3 * kS).state == State::up);
+    f.life = 40;
+    CHECK(f.Step().state == State::up);
+    CHECK_FALSE(f.Saw(Event::died));
+}
+
+TEST_CASE("dbno held: the reviver's view of a downed player's clock takes no time off for the pick, nor after it") {
+    CoopDbno::Roster roster;
+    roster.Set(proto::DbnoStatus{2, State::downed, 300, 0, 0, 50}, 5 * kS);
+    for (std::uint64_t t = 5 * kS; t <= 25 * kS; t += kFrame) roster.Held(t);   // (no DBNO_STATE comes meanwhile)
+    REQUIRE(roster.Downed(2));
+    CHECK(CoopDbno::Roster::LeftUs(*roster.Downed(2), 25 * kS) == 30 * kS);
+    CHECK(CoopDbno::Roster::LeftUs(*roster.Downed(2), 27 * kS) == 28 * kS);
+}
+
+TEST_CASE("dbno held: a reviver who leaves in the pick is dropped after it, and the bleed-out runs on") {
+    Game g;
+    g.run.on = true;
+    g.Down();
+    for (int i = 0; i < 20; ++i) {
+        g.machine.Hold(1, true, g.now);
+        g.Step();
+    }
+    g.world_held = true;
+    const Output held = g.Run(5 * kS);
+    REQUIRE(held.reviver == 1);
+    g.team = {Mate(2, {50, 0, 0})};
+    g.Run(5 * kS);
+    g.world_held = false;
+    const Output after = g.Run(2 * kS);
+    CHECK(after.reviver == 0);
+    CHECK(after.progress == 0.0f);
+    CHECK(after.left_us < held.left_us);
+}
+
+TEST_CASE("dbno held: no run, no pick: the party flag is off until the level glue sets it") {
+    CHECK_FALSE(CoopRogue::PartyHeld());
+    CHECK_FALSE(Input{}.world_held);
+    CoopRogue::SetPartyHeld(true);
+    CHECK(CoopRogue::PartyHeld());
+    CoopRogue::SetPartyHeld(false);
+    CHECK_FALSE(CoopRogue::PartyHeld());
 }
 
 TEST_CASE("owner-trial-pick-while-downed-0152: a B pressed under a run's page is no revive until let go") {
