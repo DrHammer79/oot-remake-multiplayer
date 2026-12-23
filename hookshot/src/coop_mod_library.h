@@ -106,12 +106,13 @@ Manifest PlainManifest(std::string_view folder_name);
 // write_mod_toml: id "local/<the seed folder's name in lower case>", name, version, description; an old mod.json is
 // deleted). Longshot 4 then names the seed's row by that id (loader/mod.rs find_mods), no longer local/<folder>.
 inline constexpr const char* kTomlManifestFile = "mod.toml";
-// What co-op reads of a mod.toml: its top-level "id", "name" and "version" strings (the first of each, before any
+// What co-op reads of a mod.toml: its top-level "id", "name", "version" and "order" strings (the first of each, before any
 // [table]); a key that is not there, or not a plain one-line string, is empty. Not a TOML reader: Longshot's is.
 struct TomlManifest {
     std::string id;
     std::string name;
     std::string version;
+    std::string order;   // "last": below every mod that does not say so, so its files win (loader/mod.rs put_last)
 };
 TomlManifest ReadTomlManifest(std::string_view text);
 // Whether a mod.toml id can be a Longshot row's id as co-op sends it: "<owner>/<name>", both parts non-empty, of
@@ -135,6 +136,7 @@ struct Mod {
     std::filesystem::path code;     // the library to load, checked to be a file inside the folder; empty: none
     std::string problem;            // why its mod.json or its code is left out, in plain English; empty: fine
     std::string toml_id;            // its mod.toml's id when TomlIdOk (Longshot 4 names its row so); empty: none
+    bool loads_last = false;        // that mod.toml says order = "last"
 };
 
 // Every mod under the folder, sorted by name as Hookshot sorts them. As host/mods.c finds them (a folder holding a

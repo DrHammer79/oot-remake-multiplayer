@@ -124,7 +124,8 @@ void FolderRows(const CoopProfileMods::List& list, const std::vector<Mod>& mods,
 // said the game read the listed 'Fierce Deity Mask - OG''s, without them: everyone a fairy). Co-op's own packs (the
 // puppet pack) are rows like any other (the state never names them, Normalize: internal): one the list names goes to
 // its entry's place, one it lists off is not indexed (lane-v4, mod order: "OoT Character Select" listed before
-// coop-puppet). A list that cannot be read: every row by id, as v4 orders them with no list.
+// coop-puppet). A mod whose mod.toml says order = "last" (a randomizer seed) goes below every row that does not, wherever
+// the list has it (put_last): its files win. A list that cannot be read: every row by id, as v4 orders them with no list.
 std::vector<std::string> LongshotOrder(std::vector<std::string> order, const CoopProfileMods::List& list,
                                        const std::vector<Mod>& mods) {
     const auto id_of = [&](const std::string& name) -> std::string {
@@ -151,6 +152,7 @@ std::vector<std::string> LongshotOrder(std::vector<std::string> order, const Coo
         if (list.entries[static_cast<std::size_t>(at)].on) order.push_back(m.name);
     }
     struct Placed {
+        bool last;              // it asks to load last
         std::ptrdiff_t entry;   // -1: not named
         std::string key;        // its id, ASCII case folded
         std::string name;
@@ -164,9 +166,12 @@ std::vector<std::string> LongshotOrder(std::vector<std::string> order, const Coo
         for (char& c : key) {
             if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
         }
-        placed.push_back({at, std::move(key), std::move(name)});
+        const bool last = std::any_of(mods.begin(), mods.end(),
+                                      [&](const Mod& m) { return m.loads_last && NameSame(m.name, name); });
+        placed.push_back({last, at, std::move(key), std::move(name)});
     }
     std::stable_sort(placed.begin(), placed.end(), [](const Placed& a, const Placed& b) {
+        if (a.last != b.last) return b.last;
         if ((a.entry < 0) != (b.entry < 0)) return a.entry >= 0;   // (the named rows first: the unnamed ones win)
         return a.entry >= 0 ? a.entry < b.entry : a.key < b.key;
     });
