@@ -4,7 +4,7 @@ How Squadala gets onto a player's Longshot 4, where its menus live, how the engi
 what the first two porting phases showed. The code comments cite the designs behind this page by name; this is the
 cleaned copy of them. Where the code and a design differ, this page follows the code and says so.
 
-"v4" is Longshot v4.2.0 (v4.1.0 up to 0.14.3, v4.0.0 before 0.14.0; the commit and the stock programs' SHA-256 are in `hookshot/PIN-v4`). A path that starts with
+"v4" is Longshot v4.3.0 (v4.2.0 from 0.15.0 to 0.15.2, v4.1.0 up to 0.14.3, v4.0.0 before 0.14.0; the commit and the stock programs' SHA-256 are in `hookshot/PIN-v4`). A path that starts with
 `game/`, `builder/`, `host/`, `gpu/` or `docs/modding/` is in Longshot's tree with our patches applied. **module** is
 `hookshot_coop` (`hookshot/src`); **bridge** is `host/coop_bridge.c`, added by `hookshot/patches-v4`.
 
@@ -64,7 +64,7 @@ Player-facing text: [setup.md](setup.md), [setup-linux.md](setup-linux.md).
 
 ### Install 2: the one mechanism
 
-Squadala is a **version folder of its own** holding **our `Longshot.exe`** (v4.2.0 plus patches-v4). It has to be our
+Squadala is a **version folder of its own** holding **our `Longshot.exe`** (v4.3.0 plus patches-v4). It has to be our
 program: the host C changes could be compiled by a stock builder, but the game-side Rust (the trampolines every hook
 site needs, and the Squadala window mod) is prebuilt inside the program, and a stock builder links it only for the tree
 it carries.
@@ -264,7 +264,7 @@ attached on Linux yet.
 
 **2.3 Pads and split screen.** Per-game pad choice, extra local players and narrow pictures. A split game may be as
 narrow as 1:2: only when `HOS_ASPECT` is set, which the kit does for local games alone. v4 no longer has
-`HOS_OUTPUT_RES`; the kit adds `system/graphics:output_res` to the run's settings from the same size. On v4.2.0
+`HOS_OUTPUT_RES`; the kit adds `system/graphics:output_res` to the run's settings from the same size. From v4.2.0
 `HOS_ASPECT` takes W:H, W/H or a number (the kit sends W:H).
 
 **2.4 Camera, 2.5 textures.** The module may turn the player camera (and keep it awake on the Customize page) and
