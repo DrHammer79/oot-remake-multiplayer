@@ -29,6 +29,9 @@
 // own 4th rescue does: IsInFirstPlace and the card scene Meet_FourCarpenter_ClearEvent, asked by name (the
 // live-event requester, as the shared story scenes are joined), once our Link is in the fortress, no event runs and
 // the state has held kStuckUs (the rescuer's own scene sets WarpPoint0N_ClearEvent before it plays the card scene).
+// The rescuer may be another player who reads slowly (lane run 2026-12-23: the host was pulled into a second card
+// scene while the guest still read the first). So the wait also starts again while any other player is in an event in
+// the fortress (OtherInEvent: their PLAYER_STATUS). Their scene's end shares its played flag, and nothing is asked.
 // Pure: no game memory here (tests/lichii/carpenters_test.cpp).
 #pragma once
 
@@ -38,6 +41,8 @@
 #include <optional>
 #include <string_view>
 
+#include "coop/protocol/messages/player.hpp"  // status
+
 namespace CoopCarpenters {
 
 inline constexpr std::uint32_t kHelped = 0x290a6222u;        // GerudoFortress_Meet_FourCarpenter_NumOfCarpenterHelped
@@ -46,7 +51,7 @@ inline constexpr std::uint32_t kFirstPlace = 0xb749c6cbu;    // GerudoFortress_N
 inline constexpr std::uint32_t kCardScene = 0x754f6228u;     // HavePlayedEvent.Meet_FourCarpenter_ClearEvent
 inline constexpr std::string_view kCardSceneName = "Meet_FourCarpenter_ClearEvent";
 inline constexpr int kCells = 4;
-inline constexpr std::uint64_t kStuckUs = 90'000'000;  // the rescuer's thank-you and card scene take under this
+inline constexpr std::uint64_t kStuckUs = 90'000'000;  // out of events, ours and every other player's here
 
 // One cell (N = 1..4 holds Npc_Hylia_01(2+N)_Adult): rescued when either of its shared end flags is set.
 struct Cell {
@@ -101,18 +106,29 @@ inline Follow FollowRescues(const ReadBool& flag, const ReadInt& value, bool in_
     return f;
 }
 
+inline bool InFortress(std::string_view scene) { return scene.starts_with("GerudoFortress"); }
+
+// Whether another player (their scene, their PLAYER_STATUS bits) is in an event in the fortress: it may be the 4th
+// rescue or the card scene itself.
+inline bool OtherInEvent(std::string_view scene, std::uint8_t status) {
+    return InFortress(scene) && (status & coop::protocol::status::in_cutscene) != 0;
+}
+
 // The stuck save: all four rescued, the card scene not played. Asked once the state held kStuckUs with our Link in
-// the fortress and no event running; the wait starts again whenever one of those is not so, and after each ask: the
-// requester drops an ask that could not start in time (Requester::Expire: kJoinUs behind another event, a teleport
-// pause, a door), so while the scene is still unplayed it is asked again every kStuckUs (review-c123-21).
+// the fortress and no event running, here or in another player's game there; the wait starts again whenever one of
+// those is not so, and after each ask: the requester drops an ask that could not start in time (Requester::Expire:
+// kJoinUs behind another event, a teleport pause, a door), so while the scene is still unplayed it is asked again
+// every kStuckUs (review-c123-21).
 class Mender {
 public:
     // True on the tick our game should get IsInFirstPlace and the card scene.
-    bool Tick(const ReadBool& flag, std::string_view scene, bool in_event, std::uint64_t now_us) {
+    // `other_in_event`: OtherInEvent of any other player.
+    bool Tick(const ReadBool& flag, std::string_view scene, bool in_event, bool other_in_event,
+              std::uint64_t now_us) {
         const auto n = Rescued(flag);
         const auto played = flag(kCardScene);
         const bool stuck = n == kCells && played == false;
-        if (!stuck || in_event || !scene.starts_with("GerudoFortress")) {
+        if (!stuck || in_event || other_in_event || !InFortress(scene)) {
             since_us_ = 0;
             return false;
         }

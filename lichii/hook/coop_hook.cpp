@@ -5492,7 +5492,19 @@ private:
             coop::host::GameFlags flags(*memory);
             const CoopCarpenters::ReadBool flag = [&](std::uint32_t h) { return flags.get_bool(h); };
             const bool in_event = !(reading && reading->event_running.has_value() && !*reading->event_running);
-            if (carpenter_mender_.Tick(flag, here.scene, in_event, now_us)) {
+            // Not while another player in the fortress is in an event: it may be the card scene, read slowly.
+            const bool other_in_event =
+                CoopCarpenters::InFortress(here.scene) && session_->with_presence([&](coop::presence::Presence& p) {
+                    for (const std::uint8_t n : p.players()) {
+                        const auto* player = p.player(n);
+                        if (player != nullptr && player->scene() &&
+                            CoopCarpenters::OtherInEvent(*player->scene(), player->flags())) {
+                            return true;
+                        }
+                    }
+                    return false;
+                });
+            if (carpenter_mender_.Tick(flag, here.scene, in_event, other_in_event, now_us)) {
                 const bool placed = coop::host::GameFlags::set_bool(*memory, CoopCarpenters::kFirstPlace, true);
                 {
                     std::lock_guard lock(live_mutex_);
