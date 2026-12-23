@@ -24,6 +24,7 @@
 #include "coop_pause_menu.h"
 #include "coop_menu_tint.h"
 #include "coop_rogue_feats.h"
+#include "coop_rogue_kits.h"
 #include "coop_testinput.h"
 #include "hos_coop_host.h"
 #include "hos_coop_menu.h"
@@ -1230,7 +1231,7 @@ TEST_CASE("pause tab: Settings: name, Link's look, players and voice chat (off b
     CHECK(m.view().rows[0].kind == RowKind::kToggle);
     CHECK_FALSE(m.view().rows[0].on);
     m.Open(Page::kSetMap);
-    CHECK(Names(m) == std::vector<std::string>{"Show players on map", "Names on map", "Name tags"});
+    CHECK(Names(m) == std::vector<std::string>{"Show players on map", "Names on map", "Name tags", "Party health"});
     m.Open(Page::kSetControls);
     CHECK(Names(m) == std::vector<std::string>{"Commands", "Aim with the left stick"});   // (no patch 0015: no input rows)
     m.Open(Page::kSetYou);
@@ -1311,7 +1312,7 @@ TEST_CASE("pause tab: Settings: players on the map and their names, on unless tu
     m.Show(o);
     m.Open(Page::kSetMap);
     View v = m.view();
-    REQUIRE(v.rows.size() == 3);   // (Settings > Map: the two map rows, then Name tags)
+    REQUIRE(v.rows.size() == 4);   // (Settings > Map: the two map rows, then Name tags and Party health)
     CHECK(v.rows[0].kind == RowKind::kToggle);
     CHECK(v.rows[0].on);
     CHECK(v.rows[1].on);
@@ -1328,6 +1329,27 @@ TEST_CASE("pause tab: Settings: players on the map and their names, on unless tu
     CHECK(m.TakeRequest()->kind == Request::Kind::kSave);
     m.Press(Input::kRight);
     CHECK(m.options().map_names);
+}
+
+TEST_CASE("pause tab: Settings > Map > Party health: Hearts unless switched to Bar, alone, saved") {
+    Menu m;
+    m.Show(CoopTitleMenu::Options{});
+    m.Open(Page::kSetMap);
+    SelectRow(m, "Party health");
+    const auto row = [&] { return m.view().rows[static_cast<std::size_t>(m.view().selected)]; };
+    CHECK(row().value == "Hearts");
+    CHECK_FALSE(m.options().party_bar);
+    m.Press(Input::kDecide);
+    CHECK(m.options().party_bar);
+    CHECK(row().value == "Bar");
+    CHECK(m.TakeRequest()->kind == Request::Kind::kSave);
+    m.Press(Input::kLeft);
+    CHECK_FALSE(m.options().party_bar);
+    CHECK(m.TakeRequest()->kind == Request::Kind::kSave);
+    m.Press(Input::kRight);
+    CHECK(m.options().party_bar);
+    CHECK(m.options().name_tags);   // (its own option: nothing else moves)
+    CHECK_FALSE(m.options().enemy_hearts);
 }
 
 TEST_CASE("pause tab: Settings > Map > Name tags (player-markers-toggle-0144): on unless turned off, alone, saved") {
@@ -4704,6 +4726,70 @@ TEST_CASE("pause tab: audit-v4-21: Save writes only what this game changed, a ne
     CHECK(CoopTitleMenu::IniGet(options, "approve_joins") != "on");
 }
 
+TEST_CASE("pause tab: a save puts in force only what this menu changed, a start option stays") {
+    using Live = CoopTitleMenu::Options::Live;
+    Menu m;
+    CHECK(m.options().LiveChanges(m.in_force()) == Live{});   // never shown yet (the Steam answer's save)
+    m.Show(CoopTitleMenu::Options::Read("", "pvp = on\n"));   // no Party health line: started with the variable
+    CHECK(m.options().LiveChanges(m.in_force()) == Live{});   // Host's save: nothing changed, the bars stay
+    CoopTitleMenu::Options o = m.options();
+    o.relay_room = "forest-4821";
+    m.Edit(o);
+    CHECK(m.options().LiveChanges(m.in_force()) == Live{});   // another setting saved
+    o.party_bar = true;
+    m.Edit(o);
+    CHECK(m.options().LiveChanges(m.in_force()) == Live{.party_bar = true});   // the row itself: at once
+    m.PutInForce();
+    m.Saved();
+    CHECK(m.options().LiveChanges(m.in_force()) == Live{});
+    o.party_bar = false;   // back to hearts, and the neighbours
+    o.enemy_hearts = !o.enemy_hearts;
+    o.map_names = !o.map_names;
+    o.name_tags = !o.name_tags;
+    o.voice_ptt = !o.voice_ptt;
+    o.voice_mic = "Desk";
+    o.chat_key = "Y";
+    o.come_back = !o.come_back;
+    m.Edit(o);
+    CHECK(m.options().LiveChanges(m.in_force()) ==
+          Live{.voice = true, .voice_mic = true, .chat_key = true, .map = true, .name_tags = true, .enemy_hearts = true,
+               .party_bar = true, .come_back = true});
+}
+
+TEST_CASE("pause tab: a setting changed back after a failed save is put in force again") {
+    using Live = CoopTitleMenu::Options::Live;
+    Menu m;
+    const CoopTitleMenu::Options files = CoopTitleMenu::Options::Read("", "pvp = on\n");
+    m.Show(files);
+    CoopTitleMenu::Options o = files;
+    o.voice = !o.voice;
+    o.voice_mic = "Desk";
+    o.chat_key = "Y";
+    o.map_players = !o.map_players;
+    o.name_tags = !o.name_tags;
+    o.aim_stick = CoopAimStick::FromKey("on");
+    o.enemy_hearts = !o.enemy_hearts;
+    o.party_bar = !o.party_bar;
+    o.come_back = !o.come_back;
+    const Live all{.voice = true, .voice_mic = true, .chat_key = true, .map = true, .name_tags = true, .aim_stick = true,
+                   .enemy_hearts = true, .party_bar = true, .come_back = true};
+    m.Edit(o);
+    CHECK(m.options().LiveChanges(m.in_force()) == all);
+    m.PutInForce();   // (the file could not be written: no Saved)
+    CHECK(m.options().LiveChanges(m.in_force()) == Live{});
+    m.Edit(files);
+    CHECK(m.options().LiveChanges(m.in_force()) == all);   // changed back: all nine count
+    m.Show(files);   // or the menu opened again, with what the files still say
+    CHECK(m.options().LiveChanges(m.in_force()) == all);
+    m.PutInForce();
+    CHECK(m.options().LiveChanges(m.in_force()) == Live{});
+    // another game of this PC wrote the shared file: this game follows at its next save
+    o = files;
+    o.party_bar = !o.party_bar;
+    m.Show(o);
+    CHECK(m.options().LiveChanges(m.in_force()) == Live{.party_bar = true});
+}
+
 TEST_CASE("pause tab: Local co-op: audit-v4-21: while it works, the Start row says what was pressed") {
     Menu m;
     m.Show(CoopTitleMenu::Options{});
@@ -5250,6 +5336,7 @@ const MapLine kMapMultiplayer[] = {
     {"Settings > Map > Show players on map", MapSet::kNone, "D4 A D3 A", "D4 A D3 A", "D3 A D3 A"},
     {"Settings > Map > Names on map", MapSet::kNone, "D4 A D3 A D", "D4 A D3 A D", "D3 A D3 A D"},
     {"Settings > Map > Name tags", MapSet::kNone, "D4 A D3 A D2", "D4 A D3 A D2", "D3 A D3 A D2"},
+    {"Settings > Map > Party health", MapSet::kNone, "D4 A D3 A D3", "D4 A D3 A D3", "D3 A D3 A D3"},
     {"Settings > Hosting > Players when you host", MapSet::kNone, "D4 A D4 A", "D4 A D4 A", "D3 A D4 A"},
     {"Settings > Hosting > Port when you host", MapSet::kNone, "D4 A D4 A D", "D4 A D4 A D", "D3 A D4 A D"},
     {"Settings > Hosting > Relay", MapSet::kNone, "D4 A D4 A D2", "D4 A D4 A D2", "D3 A D4 A D2"},
@@ -5930,7 +6017,8 @@ TEST_CASE("pause menu: Trial of Courage shown by default: Game modes row, the ti
     CHECK(RowNamed(t.view(), "Trial of Courage") != nullptr);
 }
 
-// design-trial-feats-0153 phase 1: the Feats row last on the Trial page, its page: 6 feats a page, numbers or Done.
+// design-trial-feats-0153 phase 1: the Feats row last on the Trial page, its page: 5 feats a page, numbers or Done.
+// Phase 2: the Feat rewards switch, and what each feat gives in its help.
 Session WithFeats(Session s) {
     s.trial.shown = true;
     s.trial.feats.clear();
@@ -5940,7 +6028,7 @@ Session WithFeats(Session s) {
     return s;
 }
 
-TEST_CASE("pause menu: Trial of Courage > Feats: last row in every state, two pages, read only, Back to its row") {
+TEST_CASE("pause menu: Trial of Courage > Feats: last row in every state, pages, read only, Back to its row") {
     for (const bool title : {true, false}) {
         CAPTURE(title);
         Menu m;
@@ -5948,36 +6036,72 @@ TEST_CASE("pause menu: Trial of Courage > Feats: last row in every state, two pa
         m.SetTitle(title);
         m.SetSession(WithFeats(Session{}));
         m.Open(Page::kTrial);
-        CHECK(Names(m) == std::vector<std::string>{"Arena", "Start run", "Feats"});
-        CHECK(RowNamed(m.view(), "Feats")->value == "1 / 11");
+        CHECK(Names(m) == std::vector<std::string>{"Arena", "Kit", "Start run", "Feats"});
+        CHECK(RowNamed(m.view(), "Feats")->value == "1 / 15");
         SelectRow(m, "Feats");
         m.Press(Input::kDecide);
         CHECK(std::string(PageWord(m.page())) == "trial-feats");
-        CHECK(Names(m) == std::vector<std::string>{"Page", "Reach wave 5", "Reach wave 10", "Reach wave 20", "Reach wave 30",
-                                                   "Defeat 1000 enemies", "Defeat 5000 enemies"});
-        CHECK(RowNamed(m.view(), "Page")->value == "1/2");
+        CHECK(Names(m) == std::vector<std::string>{"Page", "Feat rewards", "Reach wave 5", "Reach wave 10",
+                                                   "Reach wave 20", "Reach wave 30", "Defeat 1000 enemies"});
+        CHECK(RowNamed(m.view(), "Page")->value == "1/3");
         CHECK(RowNamed(m.view(), "Reach wave 5")->value == "Done");
         CHECK(RowNamed(m.view(), "Reach wave 5")->tint == CoopMenuTint::kGold);
         CHECK(RowNamed(m.view(), "Reach wave 10")->value == "6 / 10");
         CHECK(RowNamed(m.view(), "Reach wave 10")->tint == CoopMenuTint::kNone);
         SelectRow(m, "Reach wave 10");
         CHECK(m.view().help.find("from wave 1 on") != std::string::npos);
+        CHECK(m.view().help.find("Gives: +1 reroll each run.") != std::string::npos);
         m.Press(Input::kDecide);   // (nothing to press on a feat)
         CHECK_FALSE(m.TakeRequest().has_value());
         CHECK(m.page() == Page::kTrialFeats);
         SelectRow(m, "Page");
         m.Press(Input::kRight);
-        CHECK(Names(m).size() == 6);
+        CHECK(Names(m).size() == 7);
+        m.Press(Input::kRight);
+        CHECK(Names(m) == std::vector<std::string>{"Page", "Feat rewards", "Make a combo", "Defeat 300 Stalchildren",
+                                                   "Defeat 100 Wolfos", "Defeat 50 elites", "Beat 5 boss waves"});
         CHECK(RowNamed(m.view(), "Make a combo")->value == "0 / 1");
         m.Press(Input::kRight);   // (round)
-        CHECK(RowNamed(m.view(), "Page")->value == "1/2");
+        CHECK(RowNamed(m.view(), "Page")->value == "1/3");
         m.Press(Input::kLeft);
-        CHECK(RowNamed(m.view(), "Page")->value == "2/2");
+        CHECK(RowNamed(m.view(), "Page")->value == "3/3");
         m.Press(Input::kBack);
         CHECK(m.page() == Page::kTrial);
         CHECK(Selected(m) == "Feats");
         m.Open(Page::kTrialFeats);   // (a page word: through the Trial page)
         CHECK(m.page() == Page::kTrialFeats);
+    }
+}
+
+TEST_CASE("pause menu: Trial of Courage > Feats > Feat rewards: each player's own switch, a guest's too, saved at once") {
+    CHECK_FALSE(CoopTitleMenu::Options::Read("", "").trial_feats_all);
+    CHECK(CoopTitleMenu::Options::Read("", "trial_feat_rewards = all\n").trial_feats_all);
+    CHECK_FALSE(CoopTitleMenu::Options::Read("", "trial_feat_rewards = earned\n").trial_feats_all);
+    for (const bool guest : {false, true}) {
+        for (const int state : {0, 3}) {
+            CAPTURE(guest);
+            CAPTURE(state);
+            Menu m;
+            m.Show(CoopTitleMenu::Options{});
+            Session s = WithFeats(guest ? Joined() : Session{});
+            s.trial.state = state;
+            m.SetSession(s);
+            m.Open(Page::kTrialFeats);
+            CHECK(RowNamed(m.view(), "Feat rewards")->value == "Earned");
+            SelectRow(m, "Feat rewards");
+            m.Press(Input::kDecide);
+            CHECK(RowNamed(m.view(), "Feat rewards")->value == "All open");
+            CHECK(m.options().trial_feats_all);
+            const auto r = m.TakeRequest();
+            REQUIRE(r.has_value());
+            CHECK(r->kind == Request::Kind::kSave);
+            m.Press(Input::kRight);   // (there already)
+            CHECK_FALSE(m.TakeRequest().has_value());
+            CHECK(RowNamed(m.view(), "Reach wave 10")->value == "6 / 10");   // (it marks nothing done)
+            m.Press(Input::kDecide);
+            CHECK(RowNamed(m.view(), "Feat rewards")->value == "Earned");
+            CHECK_FALSE(m.options().trial_feats_all);
+        }
     }
 }
 
@@ -6060,7 +6184,7 @@ TEST_CASE("pause menu: Game modes > Trial of Courage: solo Start run, its refusa
     CHECK(RowNamed(m.view(), "Trial of Courage")->value == "Off");
     m.Open(Page::kTrial);
     CHECK(std::string(PageWord(m.page())) == "trial");
-    CHECK(Names(m) == std::vector<std::string>{"Arena", "Start run"});
+    CHECK(Names(m) == std::vector<std::string>{"Arena", "Kit", "Start run"});
     CHECK(RowNamed(m.view(), "Arena")->value == "Sealed room");
     CHECK_FALSE(RowNamed(m.view(), "Start run")->fixed);
     SelectRow(m, "Start run");
@@ -6082,7 +6206,7 @@ TEST_CASE("pause menu: Game modes > Trial of Courage: solo Start run, its refusa
     solo.trial.wave = 4;
     solo.trial.elapsed_ms = 75000;
     m.SetSession(solo);
-    CHECK(Names(m) == std::vector<std::string>{"Arena", "Wave 4   1:15", "End run"});
+    CHECK(Names(m) == std::vector<std::string>{"Arena", "Kit", "Wave 4   1:15", "End run"});
     SelectRow(m, "End run");
     m.Press(Input::kDecide);
     r = m.TakeRequest();
@@ -6118,7 +6242,7 @@ TEST_CASE("pause menu: Trial of Courage: a guest reads the host's run, an emulat
         Session s = TrialShown(Joined());
         g.SetSession(s);
         g.Open(Page::kTrial);
-        CHECK(Names(g) == std::vector<std::string>{"Arena", "The host starts the run."});
+        CHECK(Names(g) == std::vector<std::string>{"Arena", "Kit", "The host starts the run."});
     }
     {
         Menu e;
@@ -6137,7 +6261,7 @@ TEST_CASE("pause menu: Trial of Courage: a guest reads the host's run, an emulat
         Session s = TrialShown(Hosting(2));
         h.SetSession(s);
         h.Open(Page::kTrial);
-        CHECK(Names(h) == std::vector<std::string>{"Arena", "Start run"});
+        CHECK(Names(h) == std::vector<std::string>{"Arena", "Kit", "Start run"});
     }
 }
 
@@ -6151,7 +6275,7 @@ TEST_CASE("pause menu: rca-trial-stale-run-rejoin-0144: a guest that owns its ru
     s.trial.own = true;
     m.SetSession(s);
     m.Open(Page::kTrial);
-    CHECK(Names(m) == std::vector<std::string>{"Arena", "Wave 4   1:15", "End run"});
+    CHECK(Names(m) == std::vector<std::string>{"Arena", "Kit", "Wave 4   1:15", "End run"});
     SelectRow(m, "End run");
     m.Press(Input::kDecide);
     auto r = m.TakeRequest();
@@ -6178,7 +6302,7 @@ TEST_CASE("pause menu: rca-trial-stale-run-rejoin-0144: a guest that owns its ru
     s.trial.state = 3;
     s.trial.result.clear();
     m.SetSession(s);
-    CHECK(Names(m) == std::vector<std::string>{"Arena", "Wave 4   1:15", "Leave run"});
+    CHECK(Names(m) == std::vector<std::string>{"Arena", "Kit", "Wave 4   1:15", "Leave run"});
     CHECK(RowNamed(m.view(), "End run") == nullptr);
 }
 
@@ -6192,7 +6316,7 @@ TEST_CASE("pause menu: Trial of Courage on the title's first page, with no Host 
     SelectRow(m, "Trial of Courage");
     m.Press(Input::kDecide);
     CHECK(m.page() == Page::kTrial);
-    CHECK(Names(m) == std::vector<std::string>{"Arena", "Start run"});
+    CHECK(Names(m) == std::vector<std::string>{"Arena", "Kit", "Start run"});
     m.Press(Input::kBack);
     CHECK(m.page() == Page::kMain);
     // (in a session the title's first page keeps its rows; the host reaches the page by Game rules)
@@ -6242,23 +6366,23 @@ TEST_CASE("pause menu: Trial of Courage: a guest's page says the run's state, 0 
     s.trial.elapsed_ms = 65000;
     g.SetSession(s);
     g.Open(Page::kTrial);
-    CHECK(Names(g) == std::vector<std::string>{"Arena", "The host starts the run."});
+    CHECK(Names(g) == std::vector<std::string>{"Arena", "Kit", "The host starts the run."});
     s.no_host = true;
     g.SetSession(s);
-    CHECK(Names(g) == std::vector<std::string>{"Arena", "Not in a game without a host."});
+    CHECK(Names(g) == std::vector<std::string>{"Arena", "Kit", "Not in a game without a host."});
     s.no_host = false;
     s.trial.state = 1;
     g.SetSession(s);
-    CHECK(Names(g) == std::vector<std::string>{"Arena", "Travelling", "Leave run"});
+    CHECK(Names(g) == std::vector<std::string>{"Arena", "Kit", "Travelling", "Leave run"});
     s.trial.state = 2;
     g.SetSession(s);
-    CHECK(Names(g) == std::vector<std::string>{"Arena", "Get ready", "Leave run"});
+    CHECK(Names(g) == std::vector<std::string>{"Arena", "Kit", "Get ready", "Leave run"});
     s.trial.state = 3;
     g.SetSession(s);
-    CHECK(Names(g) == std::vector<std::string>{"Arena", "Wave 3   1:05", "Leave run"});
+    CHECK(Names(g) == std::vector<std::string>{"Arena", "Kit", "Wave 3   1:05", "Leave run"});
     s.trial.state = 4;
     g.SetSession(s);
-    CHECK(Names(g) == std::vector<std::string>{"Arena", "Over", "Leave run"});
+    CHECK(Names(g) == std::vector<std::string>{"Arena", "Kit", "Over", "Leave run"});
     s.trial.state = 5;
     s.trial.result = "Wave 3   1:05   4 kills";
     g.SetSession(s);
@@ -6266,14 +6390,14 @@ TEST_CASE("pause menu: Trial of Courage: a guest's page says the run's state, 0 
                                                "The host chooses Again or Back.", "Back"});
     s.trial.state = 6;
     g.SetSession(s);
-    CHECK(Names(g) == std::vector<std::string>{"Arena", "Going back", "Back to your story file."});
+    CHECK(Names(g) == std::vector<std::string>{"Arena", "Kit", "Going back", "Back to your story file."});
     // the host's page in the same run: End run as before
     Session h = TrialShown(Hosting(2));
     h.trial.state = 3;
     h.trial.wave = 3;
     h.trial.elapsed_ms = 65000;
     g.SetSession(h);
-    CHECK(Names(g) == std::vector<std::string>{"Arena", "Wave 3   1:05", "End run"});
+    CHECK(Names(g) == std::vector<std::string>{"Arena", "Kit", "Wave 3   1:05", "End run"});
 }
 
 // design-trial-guest-page-0145 P2: Leave run at 1-4 (fixed while the trip cannot be left), Back at 5, none at 6, Rejoin
@@ -6325,7 +6449,7 @@ TEST_CASE("pause menu: Trial of Courage: a guest's Leave run, Back and Rejoin ru
     s.trial.host_state = 3;
     s.trial.host_wave = 5;
     g.SetSession(s);
-    CHECK(Names(g) == std::vector<std::string>{"Arena", "You left the run.", "The host's run: Wave 5", "Rejoin run"});
+    CHECK(Names(g) == std::vector<std::string>{"Arena", "Kit", "You left the run.", "The host's run: Wave 5", "Rejoin run"});
     SelectRow(g, "Rejoin run");
     g.Press(Input::kDecide);
     r = g.TakeRequest();
@@ -6333,12 +6457,12 @@ TEST_CASE("pause menu: Trial of Courage: a guest's Leave run, Back and Rejoin ru
     CHECK(r->kind == Request::Kind::kTrialRejoin);
     s.trial.host_state = 1;
     g.SetSession(s);
-    CHECK(Names(g) == std::vector<std::string>{"Arena", "You left the run.", "The host's run: Travelling", "Rejoin run"});
+    CHECK(Names(g) == std::vector<std::string>{"Arena", "Kit", "You left the run.", "The host's run: Travelling", "Rejoin run"});
     // design-trial-midrun-players-0152 P2: a run on when we came: Join run, the same request
     s.trial.host_state = 3;
     s.trial.never_in = true;
     g.SetSession(s);
-    CHECK(Names(g) == std::vector<std::string>{"Arena", "A run is on.", "The host's run: Wave 5", "Join run"});
+    CHECK(Names(g) == std::vector<std::string>{"Arena", "Kit", "A run is on.", "The host's run: Wave 5", "Join run"});
     SelectRow(g, "Join run");
     g.Press(Input::kDecide);
     r = g.TakeRequest();
@@ -6351,7 +6475,7 @@ TEST_CASE("pause menu: Trial of Courage: a guest's Leave run, Back and Rejoin ru
     // the host's run is ending: fixed, nothing asked
     s.trial.host_state = 5;
     g.SetSession(s);
-    CHECK(Names(g) == std::vector<std::string>{"Arena", "You left the run.", "The host's run: Result", "Rejoin run"});
+    CHECK(Names(g) == std::vector<std::string>{"Arena", "Kit", "You left the run.", "The host's run: Result", "Rejoin run"});
     CHECK(RowNamed(g.view(), "Rejoin run")->fixed);
     SelectRow(g, "Rejoin run");
     CHECK(g.view().help == "The run is ending: wait for the host's next one.");
@@ -6363,11 +6487,11 @@ TEST_CASE("pause menu: Trial of Courage: a guest's Leave run, Back and Rejoin ru
     h.trial.wave = 2;
     h.trial.host_state = 3;
     g.SetSession(h);
-    CHECK(Names(g) == std::vector<std::string>{"Arena", "Wave 2   0:00", "End run"});
+    CHECK(Names(g) == std::vector<std::string>{"Arena", "Kit", "Wave 2   0:00", "End run"});
     Session solo = TrialShown(Session{});
     solo.trial.host_state = 3;
     g.SetSession(solo);
-    CHECK(Names(g) == std::vector<std::string>{"Arena", "Start run"});
+    CHECK(Names(g) == std::vector<std::string>{"Arena", "Kit", "Start run"});
 }
 
 TEST_CASE("design-trial-midrun-players-0152 P3: the run's owner gone: its line and Back, with or without a session") {
@@ -6678,6 +6802,87 @@ TEST_CASE("pause menu: Trial of Courage's Arena: Sealed room, Ganon's Tower or H
     g.Press(Input::kLeft);
     CHECK(g.options().trial_arena.empty());
     CHECK_FALSE(g.TakeRequest().has_value());
+}
+
+// design-trial-hero-kits-0153 phase 1: the Kit row under Arena, each player's own, fixed in a run and for a rejoin.
+TEST_CASE("pause menu: Trial of Courage's Kit: every kit in turn, saved, a guest's own too, fixed in a run and while Rejoin run stands") {
+    const auto value = [](const Menu& m) { return RowNamed(m.view(), "Kit")->value; };
+    for (const bool guest : {false, true}) {
+        for (const bool title : {false, true}) {
+            if (guest && title) continue;
+            CAPTURE(guest);
+            CAPTURE(title);
+            Session s = guest ? Joined() : Session{};
+            s.trial.shown = true;
+            Menu m;
+            m.Show(CoopTitleMenu::Options{});
+            m.SetTitle(title);
+            m.SetSession(s);
+            m.Open(Page::kTrial);
+            CHECK(Names(m)[1] == "Kit");
+            CHECK(value(m) == "Starter kit");
+            CHECK_FALSE(RowNamed(m.view(), "Kit")->fixed);
+            SelectRow(m, "Kit");
+            std::vector<std::string> seen;
+            for (int i = 0; i < 5; ++i) {
+                m.Press(i % 2 == 0 ? Input::kRight : Input::kDecide);
+                seen.push_back(value(m) + "=" + m.options().trial_kit);
+                const auto r = m.TakeRequest();
+                REQUIRE(r.has_value());
+                CHECK(r->kind == Request::Kind::kSave);
+            }
+            CHECK(seen == std::vector<std::string>{"Slingshot=slingshot", "Bombs=bombs", "Deku Sticks=sticks",
+                                                   "Magic=magic", "Starter kit="});
+            m.Press(Input::kLeft);
+            CHECK(value(m) == "Magic");
+            CHECK(m.view().help.find("Din's Fire") != std::string::npos);
+            CHECK(RowNamed(m.view(), "Arena")->value == "Sealed room");
+        }
+    }
+    // our kit of the run on, whatever the settings say; nothing turns it
+    CoopTitleMenu::Options o;
+    o.trial_kit = "bombs";
+    Session s = Joined();
+    s.trial.shown = true;
+    s.trial.kit = 2;
+    Menu m;
+    m.Show(o);
+    const auto fixed = [&](const char* kit) {
+        m.SetSession(s);
+        m.Open(Page::kTrial);
+        CHECK(value(m) == kit);
+        const bool is = RowNamed(m.view(), "Kit")->fixed;
+        SelectRow(m, "Kit");
+        m.Press(Input::kRight);
+        m.Press(Input::kDecide);
+        const bool turned = m.options().trial_kit != "bombs" || m.TakeRequest().has_value();
+        CHECK(is != turned);
+        return is;
+    };
+    s.trial.state = 3;
+    s.trial.wave = 2;
+    CHECK(fixed("Slingshot"));
+    s.trial.state = 0;
+    s.trial.host_state = 3;   // (Rejoin run: the kit we left with)
+    CHECK(fixed("Slingshot"));
+    s.trial.never_in = true;  // (Join run: our own choice still)
+    CHECK_FALSE(fixed("Bombs"));
+}
+
+TEST_CASE("options: trial_kit is written, read and left out for the Starter kit") {
+    CoopTitleMenu::Options o;
+    std::string coop, options;
+    o.trial_kit = "sticks";
+    o.Write(coop, options);
+    CHECK(options.find("trial_kit") != std::string::npos);
+    CHECK(CoopTitleMenu::Options::Read(coop, options, false).trial_kit == "sticks");
+    o.trial_kit.clear();
+    o.Write(coop, options);
+    CHECK_FALSE(CoopTitleMenu::IniGet(options, "trial_kit").has_value());   // (its line stands as a comment)
+    // a word this version does not know (a newer one's kit): the Starter kit, and the line stays as it is
+    const auto newer = CoopTitleMenu::Options::Read("", "trial_kit = moon\n", false);
+    CHECK(newer.trial_kit == "moon");
+    CHECK(CoopRogueKits::ByKey(newer.trial_kit) == 0);
 }
 
 // fix-seed-builds-old-one-0144 (a player's logs, v0.14.3): a join made on the title closes its page; the refusal's offer
