@@ -2123,6 +2123,109 @@ TEST_CASE("boss-door-2: an ask our save has played already is not held: asked ag
     CHECK((d.Tick(ld, {}, 1'000'000).hold & kDeathBit) == 0);
 }
 
+TEST_CASE("played-ask-drops: a boss ask our save has played already is asked for our game alone, with the boss in our game") {
+    const std::vector<std::string_view> beaten = CoopBossScenes::PlayedNames([](std::string_view) { return true; });
+    const auto has = [&](std::string_view n) { return std::find(beaten.begin(), beaten.end(), n) != beaten.end(); };
+    CHECK(has("Dm_FireTemple_BossIn"));
+    CHECK(has("SageOfFire_BossAppear"));
+    CHECK(has("SageOfFire_DefeatBoss"));
+    CHECK(has("SageOfSpirit_BossChange"));
+    CHECK_FALSE(has("InsideGanonCastle_Dungeon_Boss_GetMasterSword"));  // through Ganon's performer
+    CHECK(CoopBossScenes::PlayedNames([](std::string_view) { return false; }).empty());
+    const proto::BossScene intro = Scene(1, kVolv, proto::BossSceneKind::intro_start, VolvRoom(), kFire);
+    const proto::BossScene death = Scene(1, kVolv, proto::BossSceneKind::outro_start, VolvRoom(), kFire);
+
+    SUBCASE("the follower's intro") {
+        Local l = FireAt(VolvRoom(), 2);
+        l.boss_made = true;
+        l.boss_ours = false;
+        Director fresh;
+        fresh.Receive(intro);
+        Actions out = fresh.Tick(l, {}, 1'000'000);
+        CHECK(out.play == std::optional<std::string>("Dm_FireTemple_BossIn"));
+        CHECK_FALSE(out.play_own);  // not played before: the played filter stays
+        l.played_names = beaten;
+        Director again;
+        again.Receive(intro);
+        out = again.Tick(l, {}, 1'000'000);
+        CHECK(out.play == std::optional<std::string>("Dm_FireTemple_BossIn"));
+        CHECK(out.play_own);
+    }
+    SUBCASE("no boss in our game: dropped as before") {
+        proto::BossScene gohma = Scene(1, kGohma, proto::BossSceneKind::intro_start, kInRoom);
+        Local l = At(kInRoom, 2);
+        l.played_names = beaten;
+        Director d;
+        d.Receive(gohma);
+        CHECK_FALSE(d.Tick(l, {}, 1'000'000).play_own);
+    }
+    SUBCASE("the follower's death: our boss's own ask ends it, the flow alone after the wait") {
+        Local l = FireAt(VolvRoom(), 2);
+        l.boss_made = true;
+        l.boss_ours = false;
+        l.boss_alive = true;
+        l.played_names = beaten;
+        Director d;
+        d.Receive(death);
+        Actions out = d.Tick(l, {}, 1'000'000);
+        CHECK_FALSE(out.play);
+        CHECK(std::find(out.let_ask.begin(), out.let_ask.end(), "SageOfFire_DefeatBoss") != out.let_ask.end());
+        l.boss_alive = false;
+        CHECK_FALSE(d.Tick(l, {}, 1'000'000 + Director::kCopyWaitUs).play);  // never the setting by name
+        Local gone = l;
+        gone.boss_ours = std::nullopt;  // its body left our walk
+        gone.boss_alive = std::nullopt;
+        gone.boss_made = std::nullopt;
+        out = d.Tick(gone, {}, 1'000'000 + Director::kOwnAskWaitUs);
+        CHECK(out.play == std::optional<std::string>("Dm_FireTemple_BossOut"));
+        CHECK(out.play_own);
+        // Its own ask taken: nothing more.
+        Director own;
+        own.Receive(death);
+        own.Tick(l, {}, 1'000'000);
+        l.event = true;
+        own.Tick(l, Took("SageOfFire_DefeatBoss"), 1'200'000);
+        CHECK_FALSE(own.Tick(l, {}, 1'200'000 + Director::kOwnAskWaitUs).play);
+    }
+    SUBCASE("a copy's ask at the owner whose save has the appear event played") {
+        proto::BossScene ask = Scene(2, kVolv, proto::BossSceneKind::intro_start, VolvRoom(), kFire);
+        ask.start_in_ms = proto::kBossSceneAskOwner;
+        Local owner = FireAt(VolvRoom(), 1);
+        owner.boss_made = true;
+        owner.boss_ours = true;
+        owner.played_names = beaten;
+        owner.played_asks = kIntroBit | kDeathBit;
+        Director a;
+        a.Receive(ask);
+        Actions out = a.Tick(owner, {}, 1'000'000);
+        CHECK(out.play == std::optional<std::string>("Dm_FireTemple_BossIn"));
+        CHECK(out.play_own);
+        owner.event = true;
+        out = a.Tick(owner, Took("Dm_FireTemple_BossIn"), 1'050'000);
+        REQUIRE(out.send.size() == 1);  // the copy hears the start
+        CHECK(out.send[0].kind == proto::BossSceneKind::intro_start);
+        CHECK(out.send[0].start_in_ms == 0);
+        // Its boss not made: nothing asked, the copy starts it itself.
+        owner.event = false;
+        owner.boss_made = false;
+        Director b;
+        b.Receive(ask);
+        CHECK_FALSE(b.Tick(owner, {}, 1'000'000).play);
+    }
+    SUBCASE("our own held ask, played while it was held") {
+        Local l = FireAt(VolvRoom(), 1);
+        l.boss_made = false;
+        Director a;
+        a.Tick(l, {}, 1'000'000);
+        a.Tick(l, {Request{"Dm_FireTemple_BossIn", false}}, 1'050'000);
+        l.played_names = beaten;
+        l.played_asks = kIntroBit;
+        const Actions out = a.Tick(l, {}, 1'050'000 + 700'000);
+        CHECK(out.play == std::optional<std::string>("Dm_FireTemple_BossIn"));
+        CHECK(out.play_own);
+    }
+}
+
 TEST_CASE("build-boss-rally-pd: a member with no boss made during an intro is put in the room and asks the intro setting at T, no door entry") {
     // Guest 21775 (rc-0151-2): "not played here: our game has not made the boss; door entry instead" and no movie.
     const auto* room = CoopBoss::RoomByIndex(kVolv);

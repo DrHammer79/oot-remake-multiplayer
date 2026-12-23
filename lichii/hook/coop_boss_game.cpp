@@ -334,6 +334,7 @@ struct Glue {
     std::vector<std::string> wanted;               // events for the live-event requester (TakeWantedEvents)
     // design-boss-door-entry-0142: door events for the requester, each with its starter actor (TakeDoorAsks).
     std::vector<std::pair<std::string, std::uint64_t>> door_asks;
+    std::vector<std::string> own_asks;             // played-ask-drops: for the requester (TakeOwnAsks)
     std::vector<std::string> rush_end_asks;        // build-rush-end-p1-0144: for the requester (TakeRushEndAsks)
     // fix-ganon-p2-starter-0144 P1: events our boss body's performer asks (CoopBossScenes::StarterBody, TakeBodyAsks).
     std::vector<std::pair<std::string, std::string>> body_asks;
@@ -830,9 +831,12 @@ bool Glue::Scenes(Core::System& system, std::uint64_t main, const Local& local, 
         // boss-door-2: read as the requester's drop reads it (coop_hook.cpp, Requester::Expire).
         CoopHook::EmulatorMemory memory(system.ApplicationMemory(), main);
         coop::host::GameFlags flags(memory);
-        here.played_asks = CoopBossScenes::PlayedAsks([&](std::string_view n) {
+        here.played_names = CoopBossScenes::PlayedNames([&](std::string_view n) {
             const auto* held = CoopSceneHold::RowOf(n);
             return flags.get_bool(held ? held->done : CoopEventResult::PlayedHash(n)).value_or(false);
+        });
+        here.played_asks = CoopBossScenes::PlayedAsks([&](std::string_view n) {
+            return std::find(here.played_names.begin(), here.played_names.end(), n) != here.played_names.end();
         });
     }
     CoopBossScenes::Actions a = scenes.Tick(here, ours, now_us);
@@ -890,7 +894,7 @@ bool Glue::Scenes(Core::System& system, std::uint64_t main, const Local& local, 
             LOG_INFO(Core, "coop: boss: {}: asked through our {}'s performer (its starter), not by name", *a.play, body);
             body_asks.emplace_back(std::move(*a.play), std::string(body));
         } else {
-            wanted.push_back(std::move(*a.play));
+            (a.play_own ? own_asks : wanted).push_back(std::move(*a.play));  // played-ask-drops
         }
     }
     for (const auto& line : a.door_log) {
@@ -2069,6 +2073,10 @@ std::vector<std::string> TakeWantedEvents() {
 
 std::vector<std::pair<std::string, std::uint64_t>> TakeDoorAsks() {
     return std::exchange(TheGlue().door_asks, {});
+}
+
+std::vector<std::string> TakeOwnAsks() {
+    return std::exchange(TheGlue().own_asks, {});
 }
 
 std::vector<std::string> TakeRushEndAsks() {

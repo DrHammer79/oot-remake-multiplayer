@@ -2101,6 +2101,12 @@ public:
                 live_requester_.Want(std::move(name), view.scene.value_or(std::string()), CoopEvery::NowUs(),
                                      CoopBossScenes::Director::kJoinUs);
             }
+            // played-ask-drops: the same, one our save has played before (a retry, a beaten boss): not dropped as played.
+            for (auto& name : CoopBoss::TakeOwnAsks()) {
+                std::lock_guard lock(live_mutex_);
+                live_requester_.WantOwn(std::move(name), view.scene.value_or(std::string()), CoopEvery::NowUs(),
+                                        CoopBossScenes::Director::kJoinUs, 0);
+            }
             // fix-ganon-p2-starter-0144 P1: Ganon's settings through our own body's performer (their flows wait on
             // the starter's anchor: by name alone the follower stayed black).
             for (auto& [name, body] : CoopBoss::TakeBodyAsks()) {

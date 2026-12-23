@@ -140,6 +140,11 @@ bool StageDeath(const Boss& b, std::string_view setting) {
     return RoomOf(b) == nullptr && !b.outro.empty() && setting != b.outro;
 }
 
+// played-ask-drops: whether our save has played `name` already.
+bool Played(const Local& local, std::string_view name) {
+    return std::find(local.played_names.begin(), local.played_names.end(), name) != local.played_names.end();
+}
+
 bool Finite(const Vec& p) {
     return std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(p.z);
 }
@@ -602,6 +607,18 @@ void Director::Join(std::uint8_t b, Kind kind, const Local& local, std::uint64_t
                           std::to_string(kOwnAskWaitUs / 1'000'000) + " s");
         return;
     }
+    // played-ask-drops: a save that beat this boss before. Its death setting by name would be dropped as played, and
+    // asked past that filter its step could set a finished quest back (King Dodongo's, Barinade's): our boss's own
+    // death ask ends it here, as alone; the death flow alone if none is taken (WaitForOwnAsk).
+    if (kind == Kind::outro && !stage && setting != boss.outro && local.boss_ours.has_value() &&
+        Played(local, setting)) {
+        f.own_wait_since = std::max<std::uint64_t>(now_us, 1);
+        out.log.push_back(std::string(setting) + ": player " + std::to_string(f.outro_by) +
+                          "'s boss died; our save has played this before: our boss's own death ask ends it, the death "
+                          "flow alone only if none is taken within " +
+                          std::to_string(kOwnAskWaitUs / 1'000'000) + " s");
+        return;
+    }
     if (kind == Kind::outro && copy_alive && setting != boss.outro) {
         f.wait_copy_since = now_us;
         out.log.push_back(std::string(setting) + ": player " + std::to_string(f.outro_by) +
@@ -657,6 +674,36 @@ void Director::WaitForCopy(std::uint8_t b, const Local& local, std::uint64_t now
                           " started it), the death flow alone: our copy of the boss still lives (its own death "
                           "setting would wait for it); one death cutscene here, nothing asked again");
     }
+}
+
+bool Director::HasBoss(std::uint8_t b, const Local& local) {
+    const auto walked = [&](std::size_t row) { return ((local.boss_walked >> row) & 1u) != 0; };
+    const int parent = StageParent(b);
+    if (walked(b) || (parent >= 0 && walked(static_cast<std::size_t>(parent)))) {
+        return true;
+    }
+    // (boss_ours and boss_made are of the boss of the scene we are in)
+    const CoopBoss::Room* room = RoomOf(kBosses[b]);
+    return room != nullptr && local.scene == room->scene && (local.boss_ours.has_value() || local.boss_made == true);
+}
+
+void Director::PlayOwn(const Local& local, Actions& out) {
+    // The requester drops a name our save has played (Requester::Expire: it guards against a second run of an event our
+    // game took meanwhile). A boss fight is played again (a retry after a wipe, a save that beat it before), so an ask
+    // that was played before the fight asked it is meant. Only with the boss in our game, or our game's own held ask.
+    if (!out.play || !Played(local, *out.play)) {
+        return;
+    }
+    const auto of = OfEvent(*out.play);
+    if (!of) {
+        return;
+    }
+    Fight& f = fights_[of->first];
+    out.play_own = f.had_boss || f.held == *out.play || f.asked_owner_name == *out.play;
+    if (std::exchange(f.own_said, true)) return;
+    out.log.push_back(*out.play + (out.play_own ? ": our save has played it before: asked for our game alone"
+                                                : ": our save has played it before and our game has no boss here: "
+                                                  "the requester drops it"));
 }
 
 void Director::WaitForOwnAsk(std::uint8_t b, const Local& local, std::uint64_t now_us, Actions& out) {
@@ -757,7 +804,20 @@ void Director::Take(const proto::Message& m, const Local& local, std::uint64_t n
             if (f.phase == Phase::none && local.boss_ours == true && local.scene && local.scene == s->scene && in_area &&
                 !out.play) {
                 const std::string_view own = AskedSetting(s->boss, "Appear");
-                out.play = std::string(!own.empty() ? own : !bb.intro_asks[0].empty() ? bb.intro_asks[0] : bb.intro);
+                std::string_view ask = !own.empty() ? own : !bb.intro_asks[0].empty() ? bb.intro_asks[0] : bb.intro;
+                if (s->boss < kHeldRows && ask != bb.intro && Played(local, ask)) {
+                    // played-ask-drops: the appear setting would be dropped as played (and could set a finished quest
+                    // back): the intro alone where our boss stands already; otherwise the asker starts it itself.
+                    if (const CoopBoss::Room* room = RoomOf(bb);
+                        room != nullptr && !CoopBoss::MayMoveIn(*room, local.boss_made)) {
+                        out.log.push_back(std::string(bb.intro) + ": player " + std::to_string(s->player_number) +
+                                          "'s copy asked it first: our save has played " + std::string(ask) +
+                                          " and our boss is not made: not asked, their game starts it");
+                        break;
+                    }
+                    ask = bb.intro;
+                }
+                out.play = std::string(ask);
                 out.log.push_back(std::string(bb.intro) + ": player " + std::to_string(s->player_number) +
                                   "'s copy asked it first: our game (the owner) asks " + *out.play);
             }
@@ -1465,7 +1525,8 @@ void Director::ScheduleStep(std::uint8_t b, const Local& local, std::uint64_t no
     }
     if (f.setting_at != 0 && now_us >= f.setting_at && !out.play) {
         f.setting_at = 0;
-        if (f.phase == Phase::intro && !(playing_ && playing_->boss == b)) {
+        // (played-ask-drops: one our save has played is not asked: dropped before, and never past the filter)
+        if (!Played(local, boss.intro_asks[0]) && f.phase == Phase::intro && !(playing_ && playing_->boss == b)) {
             f.asked_at = now_us;
             out.play = std::string(boss.intro_asks[0]);
             out.log.push_back(std::string(boss.intro) + ": in the room: asking " + *out.play +
@@ -1767,6 +1828,13 @@ Actions Director::Tick(const Local& local, const std::vector<Request>& ours, std
         }
     }
     MergeStep(local, now_us, out);  // fix-twinrova-merge-0144
+    for (std::size_t i = 0; i < fights_.size(); ++i) {
+        // (kept through a fight: at its death the body may be gone from our walk)
+        Fight& f = fights_[i];
+        const bool on = f.phase == Phase::intro || f.phase == Phase::fight || f.phase == Phase::outro;
+        f.had_boss = (on && f.had_boss) || HasBoss(static_cast<std::uint8_t>(i), local);
+    }
+    PlayOwn(local, out);
     out.hold = Holds(local);  // build-boss-rally-pd
     last_hold_ = out.hold;
     return out;
@@ -1829,6 +1897,27 @@ std::string_view StarterBody(std::string_view setting) {
 std::atomic<std::uint32_t>& HeldAsks() {
     static std::atomic<std::uint32_t> mask{0};
     return mask;
+}
+
+std::vector<std::string_view> PlayedNames(const std::function<bool(std::string_view)>& played) {
+    std::vector<std::string_view> names;
+    const auto look = [&](std::string_view name) {
+        if (!name.empty() && StarterBody(name).empty() &&
+            std::find(names.begin(), names.end(), name) == names.end() && played(name)) {
+            names.push_back(name);
+        }
+    };
+    for (std::size_t i = 0; i < kBosses.size(); ++i) {
+        const Boss& b = kBosses[i];
+        look(b.intro);
+        look(b.outro);
+        for (const std::string_view name : b.intro_asks) look(name);
+        for (const std::string_view name : b.outro_asks) look(name);
+        for (const std::string_view key : {std::string_view("Appear"), std::string_view("Die")}) {
+            for (std::size_t n = 0; !AskedSetting(i, key, n).empty(); ++n) look(AskedSetting(i, key, n));
+        }
+    }
+    return names;
 }
 
 std::uint32_t PlayedAsks(const std::function<bool(std::string_view)>& played) {

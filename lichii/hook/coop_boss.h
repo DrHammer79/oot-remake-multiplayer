@@ -559,6 +559,9 @@ std::vector<std::string> TakeWantedEvents();
 // design-boss-door-entry-0142: a boss door's own event for our game, with its starter actor (our Link or the door),
 // for the live-event requester's WantOwn (per player: never the shared played-event path). Present thread.
 std::vector<std::pair<std::string, std::uint64_t>> TakeDoorAsks();
+// played-ask-drops: boss events our save has played already that this fight needs (CoopBossScenes::Actions::play_own),
+// for the requester's WantOwn (no starter): never dropped as played. Present thread.
+std::vector<std::string> TakeOwnAsks();
 // build-rush-end-p1-0144: a boss rush stage's end for our game alone (coop_rush_end.h), for the requester's WantOwn
 // (no starter, CoopRushEnd::kMaxAgeUs). Present thread.
 std::vector<std::string> TakeRushEndAsks();
