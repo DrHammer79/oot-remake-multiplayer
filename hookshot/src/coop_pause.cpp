@@ -39,6 +39,7 @@
 #include "coop_pause_world_mode.h"
 #include "coop_switch_stand_mode.h"
 #include "coop_pickup_share.h"
+#include "coop_enemy_set.h"    // design-enhanced-enemies-squadala-side-0153: this game's enemy files, for the log
 #include "coop_file_write.h"   // design-custom-models-0145: coop-model.txt
 #include "coop_hook.h"
 #include "coop_hookshot.h"
@@ -1827,7 +1828,12 @@ bool SeedGateStep(std::optional<coop::protocol::JoinWorld> world, const std::vec
     g_seed_join = g_join_text;
     g_seed_run.reset();
     g_seed_since_ms = 0;
-    LOG_INFO(Core, "coop: seed gate: the host's game refused this one for the randomizer seed: {}", g_seed->title);
+    if (g_seed->action == CoopSeedGate::Action::kEnemiesDiffer) {
+        LOG_INFO(Core, "coop: seed gate: the host's game refused this one for its enemy files: {} ({})", g_seed->title,
+                 CoopSeedGate::EnemyDiff(world->host_enemies, CoopEnemySet::ForHello()));
+    } else {
+        LOG_INFO(Core, "coop: seed gate: the host's game refused this one for the randomizer seed: {}", g_seed->title);
+    }
     g_menu.SetSeedOffer(SeedOfferOf(*g_seed, CoopPauseMenu::SeedOffer::State::kAsk));
     g_seed_came = true;
     return true;

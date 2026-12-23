@@ -8304,6 +8304,52 @@ TEST_CASE("seed gate: on the host's seed you join, and without it, with other fi
   CHECK(messages_of<PlayerJoined>(h, 1).size() == 1);
 }
 
+TEST_CASE("enemy gate: only games with the host's enemy files join, the next host's after it leaves") {
+  EnemyFiles files;
+  files.built.fill(1);
+  files.extra.fill(2);
+  files.bits = EnemyFiles::kExtra;
+  EnemyFiles other = files;
+  other.extra[0] = 9;
+  const auto join = [](Harness& h, ConnectionId id, const char* name, std::optional<EnemyFiles> enemies) {
+    h.connect(id);
+    Hello hello = hello_from(name);
+    hello.enemies = std::move(enemies);
+    h.receive(id, hello, kChannelSession);
+    return h.to(id);
+  };
+  for (const std::optional<EnemyFiles>& host : {std::optional<EnemyFiles>(), std::optional(files)}) {
+    CAPTURE(host.has_value());
+    Harness h({}, false, /*seed_gate=*/true);
+    CHECK(welcomed(join(h, 1, "Link", host)));   // the first player hosts: never checked
+    // Its MOD_LIST is not in yet: the joiner waits, as for a seed, and is then checked.
+    const auto early = join(h, 2, "Zelda", host);
+    CHECK_FALSE(welcomed(early));
+    CHECK_FALSE(refused_of(early));
+    const auto wrong = join(h, 3, "Saria", other);
+    CHECK_FALSE(refused_of(wrong));
+    h.receive(1, ModList{0, {}}, kChannelSession);
+    CHECK(welcomed(h.to(2)));
+    const auto r = refused_of(h.to(3));
+    REQUIRE(r);
+    CHECK(r->reason == RefuseReason::wrong_world);
+    REQUIRE(r->world);
+    CHECK(r->world->mismatch == WorldMismatch::enemies);
+    CHECK(r->world->host_name == "Link");
+    CHECK(r->world->host_enemies == host);
+    // The host has some and the joiner none, or the other way round.
+    const auto lacks = refused_of(join(h, 4, "Darunia", host ? std::nullopt : std::optional(files)));
+    REQUIRE(lacks);
+    CHECK(lacks->world->mismatch == WorldMismatch::enemies);
+    CHECK(h.session.stats().world_refused == 2);
+    CHECK(h.session.player_count() == 2);
+    // The host leaves: the next one's own files decide.
+    h.receive(2, ModList{0, {}}, kChannelSession);
+    h.session.disconnected(1, h.now);
+    CHECK(welcomed(join(h, 5, "Ruto", host)));
+  }
+}
+
 TEST_CASE("seed gate: a host on the base game takes only games on the base game") {
   Harness h({}, false, /*seed_gate=*/true);
   h.join(1, "Link");
