@@ -1179,7 +1179,8 @@ std::vector<std::string> MenuHelps() {
     for (const auto& session : sessions) {
         for (const auto& [page, options] : std::vector<std::pair<Page, CoopTitleMenu::Options>>{
                  {Page::kMain, {}}, {Page::kHost, {}}, {Page::kJoin, {}}, {Page::kLocal, {}}, {Page::kSettings, {}},
-                 {Page::kSettings, voice_on}, {Page::kCommands, {}}, {Page::kCustomize, {}}, {Page::kFind, {}}}) {
+                 {Page::kSettings, voice_on}, {Page::kCommands, {}}, {Page::kCustomize, {}}, {Page::kFind, {}},
+                 {Page::kSetControls, {}}, {Page::kDpad, {}}}) {
             CoopPauseMenu::Menu m;
             m.Show(options);
             m.SetSession(session);
