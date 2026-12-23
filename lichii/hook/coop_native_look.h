@@ -111,11 +111,14 @@ struct Wearer {
     std::string donor_name;         // another donor actor: the copy starts anew
     std::uint64_t look_key = 0;     // passed to `fail`
     std::uint32_t idle_handles = 0; // Copy's `idle_handles` (Director::LookView::idle_handles)
+    bool room_wait = false;         // no donor because the effect heap has no room for it (LookView::room_wait)
 };
 
 class Dresser {
 public:
-    // A donor not live, or a model not there, this long after the real Player came: that player is refused.
+    // A donor not live, or a model not there, this long after the real Player came: that player is refused. Not while
+    // the donor waits for room (Wearer::room_wait): the plain copy needs the same room, so it could not be made either.
+    // A donor that goes (made again) starts its real Player anew.
     static constexpr std::uint64_t kWaitMs = 15000;
     // A body mismatch seen this long without a break: refused. A gear difference seen this long (a donor still
     // putting its gear on) never refuses: the real Player is dressed with that piece left as it is (Undressed).
@@ -157,6 +160,7 @@ private:
         std::uint64_t gear_ms = 0;        // a gear difference seen since; 0 none
         std::uint32_t undressed = 0;      // the differing handles said (Undressed)
         bool dressed = false;             // matched once (said)
+        bool had_donor = false;           // its donor was live
         bool refused = false;             // failed (said once)
         bool said_failed = false;         // a failed read/call said once
     };

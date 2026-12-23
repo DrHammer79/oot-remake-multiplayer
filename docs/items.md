@@ -230,7 +230,7 @@ From the event flows, not traced in code:
 
 - `Event/EventFlow/Dm_SY_Get.bfevfl` is the get-item scene. The item is a guest actor (`PouchContentGuestPerformer`); `PouchSystemActor` runs `EventTriggerAddOwnToPouch` (adds it to `PouchData`), `SoundSystemActor` plays the fanfare (`EventTriggerSoundStartFanfare`, music `BGM_ItemGet_Small/Medium/Large`), `EventTriggerSetOwnNameToMessage` puts the name in the message, and `UISystemActor` opens the window (`EventTriggerRequestOpenPickUpWindow`). It ends with `EventTriggerRequestAutoSave`.
 - `Dm_SY_Get_WithoutPlayer` is the same without Link's animation, and `Dm_SY_GetInEvent` the one used inside other events.
-- `HavePlayedGetEvent.<item>` (Bool) and `HavePlayedGetEventAtShop.<item>` mark that the long scene was seen.
+- `HavePlayedGetEvent.<item>` (Bool) and `HavePlayedGetEventAtShop.<item>` mark that the long scene was seen. The first is what the game goes by: a pickup plays the scene while it is 0, also with `IsGet.<item>` 1, and the game sets it then (Trial runs, 2026-12-23). Rupees, hearts, magic jars and fairies have it under the pickup's name (`Obj_Rupee_Green`), ammo under the item's (`Item_Arrow_Normal` for the arrow bundles, `Item_DekuSeed` for `Obj_DekuSeed`, `Item_DekuNut`, `Item_DekuStick`, `Item_Bomb`, `Item_Bombchu`). A Trial run file starts with them set (`coop_rogue_kit.h` `kPlayedGets`); no other save is touched.
 
 For a shared item the cheapest notice is our own overlay line ("Player 2 got the Hookshot"). Using the game's own window would mean starting `Dm_SY_Get_WithoutPlayer` with the item as the guest actor, which needs the event system from the host; not tried.
 
