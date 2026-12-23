@@ -67,6 +67,9 @@ stay, the module is unchanged, and the port is one merge again (rollback as abov
   wheel before a mod's action, #4199).
 - *Give-back sites new in 4.3.0:* the shading rate images got a fault-map tag (0086), and the capture spares trimmed at a refused
   submit are counted in the device-lost record (0094).
+- *Upstream tests left out* of the longshot-crates job, run again on the unpatched v4.3.0: the two of modtool and the examples
+  expressions and statues pass now and run again; the ones of api and longshot-game are still red there, and three of game-core
+  are new (they need a process each, upstream runs them so).
 - *Compile check:* `host_compile_check_v4.py` passes upstream's new `-mtls-dialect=gnu2` on Linux.
 - *Switches back to 4.2's behaviour, for comparing only:* `HOS_NVN_REC_HANDOVER=0`, `RX_VK_DISPATCH_WAIT=1`, `RX_VK_MESH_CONV=2`.
 
