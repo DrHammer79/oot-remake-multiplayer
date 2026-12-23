@@ -497,11 +497,13 @@ struct World {
         {
             using namespace CoopRogueModule;
             g_state = State{}, g_run = CoopRogue::Run{}, g_in_arena = false, g_said_state = RS::idle;
-            g_busy = false, g_base = Base{}, g_problem_at = 0, g_done_run_id = 0, g_me_set = false, g_poll_at = 0;
+            g_busy = false, g_base = Base{}, g_run_kit = 0, g_run_kit_run = 0, g_problem_at = 0, g_done_run_id = 0, g_me_set = false, g_poll_at = 0;
             g_view_on = false, g_view.reset(), g_local_frames = 0, g_local_since = 0;
             g_other_host = false, g_other_host_at = 0, g_run_host = 0;
             g_waiting = false, g_arrived_wave = 0, g_ours_run_id = 0, g_late_run_id = 0, g_late_said = 0, g_late_wave = 0;
         }
+        CoopRogueKits::SetChoice("");
+        CoopRogueFeatures::SetMyKit(0);
         CoopRogueFeatsGame::Reset();
         CoopRogue::SetRunOn(false, false);
         CoopRogue::SetFlagsLocal(false);
@@ -778,6 +780,42 @@ TEST_CASE("design-trial-feats-0153: solo: a feat is said and written when it is 
     CHECK(FeatNow(1).done);
     CHECK(FeatNow(2).have == 6);
     CHECK_FALSE(fs::exists(file.string() + ".new"));
+}
+
+namespace {
+std::uint32_t MagicOf(const Game& g) {   // the run file's MPMax, as mounted (the fake story has the value)
+    const auto slot = save::read_slot(g.mounted / "slot_00");
+    REQUIRE(slot);
+    const Bytes& p = slot->files.front().bytes;
+    const auto at = save::save_value_at(p, H("PlayerStatus.MPMax"));
+    REQUIRE(at);
+    return p[at->offset] | static_cast<std::uint32_t>(p[at->offset + 1]) << 8;
+}
+}  // namespace
+
+TEST_CASE("design-trial-hero-kits-0153: solo: the run file holds the kit picked, the next run the kit picked then") {
+    World w("coop_trial_trips_kit");
+    Here here(w);
+    Game& g = w.game;
+    w.Frames(3);
+    CoopRogueKits::SetChoice("magic");
+    CHECK(CoopRogueModule::MenuState().kit == 5);
+    CoopRogueModule::MenuStart();
+    REQUIRE(w.Until([&] { return World::InArena(); }));
+    CHECK(MagicOf(g) == 240);
+    CHECK(CoopRogueModule::MeNow().kit == 5);
+    CoopRogueKits::SetChoice("bombs");   // (a file edited by hand: this run's kit stays)
+    CHECK(CoopRogueModule::MenuState().kit == 5);
+    CoopRogueModule::MenuEnd();
+    REQUIRE(w.Until([&] { return w.Home(); }));
+    CoopRogueKits::SetChoice("");
+    CHECK(CoopRogueModule::MenuState().kit == 0);
+    CoopRogueModule::MenuStart();
+    REQUIRE(w.Until([&] { return World::InArena(); }));
+    CHECK(MagicOf(g) == 0);
+    CHECK(CoopRogueModule::MeNow().kit == 0);
+    CoopRogueModule::MenuEnd();
+    REQUIRE(w.Until([&] { return w.Home(); }));
 }
 
 TEST_CASE("trial trips: the objects' side sees in_arena only once our trip is in, not during the run file's load") {
@@ -1560,6 +1598,42 @@ TEST_CASE("design-trial-midrun-players-0152 P2: a run on when we came: a banner,
         CHECK_FALSE(CoopRogue::TripSafe());
         CHECK(CoopRogueModule::g_run.Now(0).run_id == 8);
     }
+}
+
+TEST_CASE("design-trial-hero-kits-0153: a guest's own kit, Rejoin run brings the kit it left with, the next run the new one") {
+    World w("coop_trial_trips_kit_guest");
+    Here here(w);
+    Game& g = w.game;
+    w.StartServer();
+    Peer& host = w.AddPeer("host");
+    host.SendRun(RS::waves, 7, 4);
+    JoinLate(w, host);
+    CoopRogueKits::SetChoice("magic");
+    const auto in = [&](std::uint16_t wave) {
+        CoopRogueModule::MenuRejoin();
+        REQUIRE(w.Until([&] {
+            host.SendRun(RS::waves, 7, wave);
+            w.Frames(10);
+            return CoopRogueModule::g_waiting;
+        }, 400));
+        host.SendRun(RS::waves, 7, static_cast<std::uint16_t>(wave + 1));
+        w.Frames(40);
+        REQUIRE(World::InArena());
+    };
+    in(5);
+    CHECK(MagicOf(g) == 240);
+    CHECK(SentMe().kit == 5);
+    CoopRogueModule::MenuLeave();
+    REQUIRE(w.Until([&] { return w.Home(); }));
+    CoopRogueKits::SetChoice("");
+    CHECK(CoopRogueModule::MenuState().kit == 5);   // (the fixed row's: the run it may rejoin)
+    in(6);
+    CHECK(MagicOf(g) == 240);
+    host.SendRun(RS::result, 7);
+    w.Frames(20);
+    host.SendRun(RS::gather, 8);
+    REQUIRE(w.Until([&] { return World::InArena() && CoopRogueModule::g_run.Now(0).run_id == 8; }));
+    CHECK(MagicOf(g) == 0);
 }
 
 TEST_CASE("design-trial-midrun-players-0152 P2: a guest there for the gather is never asked, also when it was still on its way home") {

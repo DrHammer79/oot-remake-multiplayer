@@ -317,6 +317,7 @@ struct Session {
             bool operator==(const Feat&) const = default;
         };
         std::vector<Feat> feats = {};
+        std::uint8_t kit = 0;         // design-trial-hero-kits-0153: our own kit in this run (coop_rogue_kits.h)
         bool operator==(const Trial&) const = default;
     };
     Trial trial;
@@ -660,7 +661,7 @@ private:
         kHvPlace,  // (Phase 2: the setup's Place row)
         kHvCopy,   // (Phase 3: the checklist's Copy setup)
         // design-rogue-core P1b: Game modes' Trial of Courage row and its page's rows
-        kOpenTrial, kTrialArena, kTrialStart, kTrialEnd, kTrialInfo, kTrialAgain, kTrialBack,
+        kOpenTrial, kTrialArena, kTrialKit, kTrialStart, kTrialEnd, kTrialInfo, kTrialAgain, kTrialBack,
         kTrialLeave, kTrialRejoin,   // design-trial-guest-page-0145 P2: a guest's rows
         kOpenTrialFeats, kTrialFeatsPage,   // design-trial-feats-0153: the Trial page's last row, its page's Page row
         kTrialFeatRewards,                  // ... and its Feat rewards row
@@ -700,6 +701,7 @@ private:
     bool RaceBlocksHv() const;   // Race mode on (chosen, or this session's)
     void HvLines(std::vector<Line>& out, bool guest) const;   // More rules
     bool TrialOn() const { return session_.trial.state != 0; }   // a Trial of Courage run is on (design-rogue-core 4.6)
+    bool TrialKitPick() const;                                    // the Kit row can be turned now
     Line TrialRow() const;                                        // Game modes' Trial of Courage row
     void TrialLines(std::vector<Line>& out) const;                // its page
     int TrialFeatsPages() const;

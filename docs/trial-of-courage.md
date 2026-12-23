@@ -1,7 +1,7 @@
 # Trial of Courage (in Squadala!, new in 0.15.0)
 
 Waves of enemies in an arena, alone or with the players in your game. Your story save is not changed: the run is played
-from its own run file with a starter kit, and at the end you go back to your story where you pressed Start.
+from its own run file with a kit you pick, and at the end you go back to your story where you pressed Start.
 
 Status (2026-12-17): on by default from 0.15.0. Each step is covered by unit tests; a whole run has not yet been seen
 in a game from start to end. A report with your log helps (Report a problem).
@@ -14,6 +14,10 @@ in a game from start to end. A report with your log helps (Report a problem).
   player needs the same version: 0.15.2 (protocol 31) plays only with 0.15.2.
 - **Arena:** a sealed room the game itself uses for fights, or a circle in Hyrule Field at dusk (only a story file
   that has reached the field). The host (or you, alone) picks it before Start; during a run it is fixed.
+- **Kit:** what you start with. The Starter kit is your first sword and shield and three hearts; the others add a
+  slingshot with a full bag of seeds, a small bomb bag (full), Deku Sticks, or a full magic meter with Din's Fire.
+  Every player picks their own, a guest too; two may pick the same. It is fixed during a run, and **Rejoin run**
+  brings you back with the kit you left with.
 - **Start run:** close the menu. Your game saves first, then goes to the title screen and loads the run file. If the
   game could not save (for example its autosave is off), there is no run and your story goes on: the chat says why.
   In an enemy form, Start run ends the form first: you go in as Link.
@@ -46,7 +50,7 @@ in a game from start to end. A report with your log helps (Report a problem).
   at the next wave's start, with 3 hearts. A boss wave lasts until its boss is down, at most 3 minutes.
 - A friend who joins the game while a run is on is not pulled into it: a banner says which wave it is at, at most three
   times, and their story goes on. **Join run** (Game rules > Game modes > Trial of Courage) saves, goes to the title
-  screen and brings them to the arena with a starter kit. They cannot be hurt until the next wave starts; from then
+  screen and brings them to the arena with their kit. They cannot be hurt until the next wave starts; from then
   on they are in the run, with the picks of the party's newest 5 levels. That wave was sized without them; the one after
   counts them. Again takes everyone in the game along, as Start run does.
 - A player who left (**Leave run**, or a lost connection) can pick **Rejoin run** on the Trial of Courage page. They

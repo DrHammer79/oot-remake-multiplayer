@@ -142,6 +142,9 @@ struct Options {
     // trial_arena = <scene> (design-rogue-core 3: Trial of Courage's arena; no line: BarinadeStage). From
     // design-rogue-field-arena F1 the Arena row writes it: HyruleField, or no line.
     std::string trial_arena;
+    // trial_kit = <key> (design-trial-hero-kits-0153: the kit of our own next run, coop_rogue_kits.h; no line: the
+    // Starter kit). Each player's own, a guest's too.
+    std::string trial_kit;
     coop::protocol::HvSettings hv;   // heroes_villains, hv_* (the host's Heroes vs Villains: coop_hv_mode.h; no line:
                                      // the default)
     bool same_network_open = true;    // the host's: on, the default, players from a private address join without
