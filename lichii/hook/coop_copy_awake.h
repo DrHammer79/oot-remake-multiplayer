@@ -293,7 +293,8 @@ private:
     Why Reason(const Copy& c, const State& st, std::uint64_t now_us) const;
     void Release(std::uint64_t address, State& st, Why why, std::uint64_t now_us, std::vector<Line>& out);
     // Makes room for `in` (near, far-skipped): the farthest held copy that is not near goes, a form body last; all
-    // near: the farthest plain one we do not target, when `in` is kSeatGapM nearer. False: every seat stays.
+    // near: the farthest plain one we do not target, when `in` is kSeatGapM nearer or is our target. False: every seat
+    // stays.
     bool GiveSeat(const State& in, std::uint64_t now_us, std::vector<Line>& out);
 
     std::unordered_map<std::uint64_t, State> state_;

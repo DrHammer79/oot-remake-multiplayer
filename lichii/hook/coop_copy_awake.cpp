@@ -135,13 +135,15 @@ void Rule::Release(std::uint64_t address, State& st, Why why, std::uint64_t now_
 }
 
 bool Rule::GiveSeat(const State& in, std::uint64_t now_us, std::vector<Line>& out) {
-    // Who goes first: a far plain one, a far form body, a near plain one; of the same kind the farthest.
+    // Who goes first: a far plain one, a far form body, a near plain one; of the same kind the farthest. The one we
+    // target takes a near one's seat at any distance (else a target past six near ones stays unshown).
     const auto rank = [](const State& s) { return s.near ? 0 : s.form ? 1 : 2; };
     std::uint64_t address = 0;
     State* go = nullptr;
     for (auto& [a, s] : state_) {
         if (!s.held) continue;
-        if (s.near && (s.form || s.targeted || s.near_metres < in.near_metres + kSeatGapM)) continue;
+        if (s.near && (s.form || s.targeted)) continue;
+        if (s.near && !in.targeted && s.near_metres < in.near_metres + kSeatGapM) continue;
         if (go == nullptr || rank(s) > rank(*go) || (rank(s) == rank(*go) && s.near_metres > go->near_metres)) {
             address = a;
             go = &s;
@@ -268,6 +270,7 @@ std::vector<Line> Rule::Step(const std::vector<Copy>& walk, std::uint8_t self, s
             const State& y = *b.second;
             if (x.form != y.form) return x.form;
             if (x.needs != y.needs) return x.needs;
+            if (x.needs && x.targeted != y.targeted) return x.targeted;
             if (x.needs && x.near_metres != y.near_metres) return x.near_metres < y.near_metres;
             if (life_fresh(x) != life_fresh(y)) return life_fresh(x);
             if (x.metres != y.metres) return x.metres < y.metres;
