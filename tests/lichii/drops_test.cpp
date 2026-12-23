@@ -208,6 +208,30 @@ TEST_CASE("drops: a new scene asks, our game's drop is told once") {
     CHECK(a.sync.Live() == 1);
 }
 
+TEST_CASE("drops: a pickup made for our own player alone is never told") {
+    Game g(1);
+    g.Tick();
+    g.sync.SetLocalPickups({{0, kHeart, {5.0f, 0.0f, 0.0f}}});  // asked, its actor not known yet
+    g.seen = {Lying(0x100, 5.5f, kHeart), Lying(0x200, 50.0f, kHeart)};
+    for (int i = 0; i < 3; ++i) {
+        g.Tick();
+        for (const auto& s : Of<proto::DropSpawn>(g.send)) CHECK(s.position[0] == 50.0f);  // a roll elsewhere is told
+    }
+    CHECK_FALSE(g.sync.IdOf(0x100));
+    CHECK(g.sync.IdOf(0x200));
+    g.sync.SetLocalPickups({{0x100, kHeart, {5.0f, 0.0f, 0.0f}}});
+    g.Tick();
+    g.sync.SetLocalPickups({});  // the list lets go of it as it leaves: still ours
+    g.Tick();
+    CHECK_FALSE(g.sync.IdOf(0x100));
+    g.player = Vec3{5.0f, 0.0f, 0.0f};
+    g.seen = {Lying(0x200, 50.0f, kHeart)};  // our Link took it: nobody is told
+    for (int i = 0; i < 40; ++i) {
+        g.Tick();
+        CHECK(Of<proto::DropTake>(g.send).empty());
+    }
+}
+
 TEST_CASE("drops: another game's drop is made here, then let go of") {
     Game b(2);
     b.Tick();
