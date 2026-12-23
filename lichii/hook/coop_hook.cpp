@@ -1776,7 +1776,9 @@ public:
         // The title's menu up: a guest's load through it is a save load (player report #96, docs/flags.md "Saves").
         // fix-stuck-load-title-subscreen-0144: a page of the title (Options) is the title too: its own scene's Link
         // is never sampled for the others nor taken as play (CoopSave::OnTitle).
-        session_->set_title_up(CoopSave::OnTitle());
+        // (read once a frame: the own-file hold below ends only in a frame the watcher takes as the title too)
+        const bool on_title = CoopSave::OnTitle();
+        session_->set_title_up(on_title);
         // Patch 0024: every save the game loads, from its own load nodes (docs/flags.md, "A load window").
         session_->set_native_save_loads(CoopSave::NativeSaveLoads());
         // design-rogue-core P1d: a Trial of Courage run keeps flags local, from before the trip to the title until
@@ -1786,7 +1788,7 @@ public:
             const bool connected = session_->with_client(
                 [](coop::net::Client& c) { return c.state() == coop::net::State::connected; });
             own_file = own.Frame({.connected = connected,
-                                  .on_title = CoopSave::OnTitle(),
+                                  .on_title = on_title,
                                   .race = CoopRaceMode::InForce(),
                                   .run = run_flags});
             if (own_file != own_file_told_) {

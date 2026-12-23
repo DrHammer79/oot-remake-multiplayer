@@ -113,6 +113,31 @@ TEST_CASE("own file: a new join with a file loaded writes nothing of the host's 
   CHECK(g.flags_sent == 1);
 }
 
+TEST_CASE("own file: the game's own load nodes: the own file's values never land in the host's save") {
+  Guest g;
+  g.game.values = {{kChest, 1}, {kDoor, 1}, {kBoss, 0}};   // the own file is ahead in the chest and the door
+  g.w.set_native_loads(true);
+  g.hold.NewJoin();
+  g.Welcome();
+  g.Frames(100);
+  g.in.on_title = true;   // the own file's flags still in the game at the title's first frames
+  g.Frames(20);
+  g.w.receive(proto::FlagState{1, {entry(kDoor, 1)}});   // live at the title: newer than the join's table
+  g.Frames(20);
+  g.in.on_title = false;
+  g.Frames(3);   // the title gone, the load not started yet, the flags cleared
+  g.game.values = {{kChest, 0}, {kDoor, 0}, {kBoss, 0}};
+  g.w.note_save_load_start();
+  g.Frames(30);
+  g.w.note_save_loaded();
+  g.Frames(FlagWatcher::kSettleFrames + 5);
+  CHECK(g.game.values == std::map<FlagKey, std::uint32_t>{{kChest, 0}, {kDoor, 1}, {kBoss, 1}});
+  CHECK(g.flags_sent == 0);
+  g.game.values[kChest] = 1;
+  g.Frame();
+  CHECK(g.flags_sent == 1);
+}
+
 TEST_CASE("own file: a link lost on the way and joined again by itself still plays the player's own file") {
   Guest g;
   g.game.values = {{kChest, 1}, {kDoor, 0}, {kBoss, 0}};
