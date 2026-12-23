@@ -111,8 +111,8 @@ constexpr Entry kzh_Hans[] = {
      "hosting that game.",
      "用同一邀请码回到上次的房间（朋友仍在开房时有效）。"},
     {"Joins your friend's game.", "加入朋友的房间。"},
-    {"Split screen (experimental): two full games on this PC.", "分屏（实验性）：在这台电脑上运行两个完整游戏。"},
-    {"1. Two kits (or Nucleus Co-op), each started once.", "1. 两个套件（或 Nucleus Co-op），各启动一次。"},
+    {"Split screen (experimental): two full games.", "分屏（实验性）：在这台电脑上运行两个完整游戏。"},
+    {"1. Two kits (or Nucleus), each started once.", "1. 两个套件（或 Nucleus Co-op），各启动一次。"},
     {"3. Host in one game, Join in the other.", "3. 一个游戏里创建房间，另一个里加入。"},
 
     // ---- The Commands page -----------------------------------------------
@@ -347,7 +347,7 @@ constexpr Entry kzh_Hans[] = {
     {"Looking for the host's game...", "正在寻找房主的游戏…"},
     {"Invite", "邀请"},
     
-    {"Only the host has the invite code: ask them for it.", "只有房主有邀请码：向他要。"},
+    {"Only the host has the invite code: ask them.", "只有房主有邀请码：向他要。"},
     {"Host", "房主"},
     {"You stop hearing them. Only in your game: nobody is told.", "你不再听到他说话。只在你这边生效，不会通知任何人。"},
     {"Their chat lines stop showing in your game. Nobody is told.", "他的聊天不再显示在你的游戏里。不会通知任何人。"},
@@ -1436,8 +1436,8 @@ constexpr Entry kzh_Hant[] = {
      "hosting that game.",
      "用同一邀請碼回到上次的房間（朋友仍在開房時有效）。"},
     {"Joins your friend's game.", "加入朋友的房間。"},
-    {"Split screen (experimental): two full games on this PC.", "分割畫面（實驗性）：在這台電腦上執行兩個完整遊戲。"},
-    {"1. Two kits (or Nucleus Co-op), each started once.", "1. 兩個套件（或 Nucleus Co-op），各啟動一次。"},
+    {"Split screen (experimental): two full games.", "分割畫面（實驗性）：在這台電腦上執行兩個完整遊戲。"},
+    {"1. Two kits (or Nucleus), each started once.", "1. 兩個套件（或 Nucleus Co-op），各啟動一次。"},
     {"3. Host in one game, Join in the other.", "3. 一個遊戲裡建立房間，另一個裡加入。"},
 
     {"Lists the other players, with their numbers.", "列出其他玩家及編號。"},
@@ -1657,7 +1657,7 @@ constexpr Entry kzh_Hant[] = {
     {"Looking for the host's game...", "正在尋找房主的遊戲…"},
     {"Invite", "邀請"},
     
-    {"Only the host has the invite code: ask them for it.", "只有房主有邀請碼：向他要。"},
+    {"Only the host has the invite code: ask them.", "只有房主有邀請碼：向他要。"},
     {"Host", "房主"},
     {"You stop hearing them. Only in your game: nobody is told.", "你不再聽到他說話。只在你這邊生效，不會通知任何人。"},
     {"Their chat lines stop showing in your game. Nobody is told.", "他的聊天不再顯示在你的遊戲裡。不會通知任何人。"},
