@@ -540,6 +540,10 @@ private:
     void Settle(std::uint8_t b, const Local& local, Actions& out);
     std::array<std::uint32_t, kBossCount> in_{};    // bit: player number (0: our own Link)
     std::array<std::uint32_t, kBossCount> near_{};  // ... said in_room only
+    // A dropped connection (PLAYER_LEFT timed_out): they may be back within the server's seat hold, still in the room,
+    // so they stay in (near_) that long unless their place says otherwise. 0: not dropped. Index: player number.
+    void EndDrops(const Local& local, std::uint64_t now_us);
+    std::array<std::uint64_t, 32> dropped_until_{};
     bool ours_dead_ = false;                        // our Link's life read 0: the next load is a Game Over's
 
     std::array<Fight, kBossCount> fights_{};  // one per Bosses() entry

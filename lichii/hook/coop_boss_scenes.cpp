@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "coop_boss_scenes.h"
 
+#include "coop/net/link_end.hpp"  // boss-fight-reset: kSeatHoldMs
 #include "coop_boss_watch.h"  // design-boss-event-flag-0142 P3: kAskScenes
 #include "coop_boss_beaten.h"  // fix-ganondorf-end-black-0144: DeathScene (Ganondorf's and Ganon's)
 #include "coop_end_stage.h"    // design-final-intro-late-0153: kEscape
@@ -249,6 +250,7 @@ void Director::Reset() {
     fights_ = {};
     in_ = {};
     near_ = {};
+    dropped_until_ = {};
     ours_dead_ = false;
     merge_ = MergeWait{};
     holds_on_ = true;
@@ -771,6 +773,19 @@ void Director::HeardRoom(const proto::BossRoom& m, const Local& local, Actions& 
     }
 }
 
+void Director::EndDrops(const Local& local, std::uint64_t now_us) {
+    for (std::size_t n = 1; n < dropped_until_.size(); ++n) {
+        if (dropped_until_[n] == 0 || now_us < dropped_until_[n]) continue;
+        dropped_until_[n] = 0;
+        const bool back = std::any_of(local.others_at.begin(), local.others_at.end(),
+                                      [&](const Local::Place& p) { return p.player == n; });
+        if (back) continue;  // (their place and their BOSS_ROOM tell, as for everybody)
+        const std::uint32_t bit = 1u << n;
+        for (auto& in : in_) in &= ~bit;
+        for (auto& near : near_) near &= ~bit;
+    }
+}
+
 bool Director::AnyIn(std::uint8_t b, const Local& local) const {
     std::uint32_t in = in_[b] | near_[b];
     const Fight& f = fights_[b];
@@ -825,6 +840,10 @@ void Director::Take(const proto::Message& m, const Local& local, std::uint64_t n
         return;
     }
     if (const auto* left = std::get_if<proto::PlayerLeft>(&m)) {
+        const bool dropped = left->reason == proto::LeaveReason::timed_out;
+        if (left->player_number < dropped_until_.size()) {
+            dropped_until_[left->player_number] = dropped ? now_us + coop::net::kSeatHoldMs * 1000 : 0;
+        }
         for (std::size_t b = 0; b < fights_.size(); ++b) {
             Fight& f = fights_[b];
             std::erase(f.death_done_by, left->player_number);  // (that number may be another player's next)
@@ -838,8 +857,13 @@ void Director::Take(const proto::Message& m, const Local& local, std::uint64_t n
             if (left->player_number < 32) {
                 const auto row = static_cast<std::uint8_t>(b);
                 Settle(row, local, out);
-                in_[b] &= ~(1u << left->player_number);
-                near_[b] &= ~(1u << left->player_number);
+                const std::uint32_t bit = 1u << left->player_number;
+                if (dropped) {
+                    near_[b] |= in_[b] & bit;  // (EndDrops, or their place once they are back)
+                } else {
+                    near_[b] &= ~bit;
+                }
+                in_[b] &= ~bit;
                 Settle(row, local, out);
             }
         }
@@ -1675,6 +1699,7 @@ Actions Director::Tick(const Local& local, const std::vector<Request>& ours, std
     }
     // boss-fight-reset: before the messages and our own asks: a fight all have left is no fight a new start joins.
     OursIn(local);
+    EndDrops(local, now_us);
     for (std::size_t b = 0; b < fights_.size(); ++b) Settle(static_cast<std::uint8_t>(b), local, out);
     for (const auto& m : in) {
         Take(m, local, now_us, out);
