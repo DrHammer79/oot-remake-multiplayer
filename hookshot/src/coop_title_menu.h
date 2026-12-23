@@ -137,6 +137,8 @@ struct Options {
     bool trial_feats_all = false;  // trial_feat_rewards = all (design-trial-feats-0153: our own Trial of Courage feats give
                                    // what they give without being done, coop_rogue_feats.h; no line: earned)
     bool floor_switches = true;    // floor_switches = off (the host's: coop_switch_stand_mode.h; no line: on)
+    bool group_save_offer = true;    // group_save_offer = off (host and guest: a newer save of the host's game is offered
+                                     // to it, CoopSave::SetGroupSaveOffer; no line: on; no menu row)
     bool pickups_shared = false;   // pickups = shared (the host's item pickup rule: coop_pickup_share.h; no line: not)
     bool pause_world = true;       // pause_world = off (the host's: coop_pause_world_mode.h; no line: on)
     // trial_arena = <scene> (design-rogue-core 3: Trial of Courage's arena; no line: BarinadeStage). From

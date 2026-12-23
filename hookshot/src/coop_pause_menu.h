@@ -172,6 +172,9 @@ struct Request {
                       kOpenLobby,   // (G2b) Your game's Players row: the module shows the Lobby tab; text "let-in":
                                     // the "NAME asks to join" row, the Lobby's Let in page (Let in / Refuse)
                       kResync,      // (G2b) a guest's Resync from host
+                      // design-rehost-newer-save-0153: the host's answer on a newer save kept on this PC: "take <id>" or
+                      // "keep <id>" (CoopSave::AnswerNewerSave); "ask": the ones turned down again (AskNewerSaveAgain)
+                      kNewerSave,
                       kUnstuck,     // design-unstuck-row-0143: Your game's Unstuck (the module sends "/unstuck")
                       // design-rogue-core P1b: Game modes > Trial of Courage's Start run / End run (CoopRogueModule)
                       kTrialStart, kTrialEnd,
@@ -230,6 +233,11 @@ struct Session {
     // kJoined: why Resync from host is held off now ("" it can be pressed: CoopSave::ResyncHeld). The page's state is
     // the join's; this is the save's own answer (row 620: a host migration, a reconnect, a fixed save folder, race mode).
     std::string resync_held;
+    // hosting: a newer save of this game waits for the player's answer (CoopSave::NewerSaveOffer; "" none) and its help.
+    // newer_save_from: the guest whose PC has it ("" this PC).
+    // newer_save_down: there is one the player answered Keep for (Shared items: Ask again).
+    std::string newer_save, newer_save_help, newer_save_from;
+    bool newer_save_down = false;
     // design-unstuck-row-0143: in a live session, why Unstuck is held off now ("" it can be pressed:
     // CoopTeleport::UnstuckHeld, the hook's last plan).
     std::string unstuck_held;
@@ -647,7 +655,7 @@ private:
         kSeedYes, kSeedNo, kSeedOk, kSeedView, kOpenRando,
         kOpenYourGame, kOpenInvite, kOpenConnection, kOpenRules,
         kOpenSetYou, kOpenSetVoice, kOpenSetControls, kOpenSetMap, kOpenSetHosting, kOpenSetGame,
-        kYes, kNo, kPasteJoin, kOpenLobby, kResync, kUnstuck,
+        kYes, kNo, kPasteJoin, kOpenLobby, kResync, kNewerSave, kNewerSaveAsk, kUnstuck,
         kOpenLetIn, kOpenWhoCanJoin, kOpenDownButNotOut, kOpenSharedItems, kOpenDifficulty,
         kOpenGameModes, kHvPage, kHvSide, kHvRoundGo, kHv, kHvPreset, kHvLook, kHvArea, kHvSwap, kHvHearts, kHvScore, kHvFanfare, kHvVillains, kHvLives, kHvRespawns, kHvBonus, kHvFriendlyFire, kHvRounds, kHvGoal,
         kHvRoundMin, kHvInfection, kHvEject, kHvLeave, kHvHop, kHvNear, kHvSeeHeroes, kHvShowNames,
@@ -709,6 +717,8 @@ private:
     void FoundLines(std::vector<Line>& out) const;   // the games found, a page of them (Games near you, Public games)
     void JoinFormLines(std::vector<Line>& out, bool off) const;   // Type an address's rows
     void YourGameLines(std::vector<Line>& out, bool host) const;
+    void NewerSaveLine(std::vector<Line>& out) const;   // the host's Take / Keep row, only while a newer save waits
+    bool newer_keep_ = false;                           // its value shown: Keep (else Take); A answers with it
     void WhoCanJoinLines(std::vector<Line>& out) const;   // (hosting: Your game > Who can join)
     // Who can join (design-lobby-sections-0144 phase 2): kKindPrivate (friends with the code), kKindSteam (Steam friends
     // only: only with session_.steam_link), kKindPublic. NextKind: the next host's choice; HostedKind: the session's.
