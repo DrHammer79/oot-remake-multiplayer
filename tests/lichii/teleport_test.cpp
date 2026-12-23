@@ -210,6 +210,23 @@ TEST_CASE("teleport: the same scene moves Link at once") {
         // A typed /teleport after it speaks again.
         CHECK(Has(own.Start(2, "Saria", here, 2 * kS).lines, "asking Saria"));
     }
+    {
+        // The same into another scene, a dungeon: silent too, unless the player has to talk or read a sign for it.
+        for (const bool map_event : {true, false}) {
+            for (const bool ours : {true, false}) {
+                Trip far(map_event);
+                far.Start(2, "Saria", here, 0, false, ours);
+                const auto o = far.Accepted(2, Target("InsideTheDekuTree", 0, 0, 0), here, kS);
+                REQUIRE(o.scene);
+                const bool silent = ours && map_event;
+                CHECK(o.lines.empty() == silent);
+                const auto& said = silent ? o.notes : o.lines;
+                CHECK(Has(said, "going to Saria in InsideTheDekuTree"));
+                CHECK(Has(said, "is in a dungeon"));
+                CHECK(Has(said, "talk to someone or read a sign") == !map_event);
+            }
+        }
+    }
     // A late second answer does nothing.
     CHECK_FALSE(trip.Accepted(2, Target("Kokiri", 5, 1, 6), here, kS).move);
 }

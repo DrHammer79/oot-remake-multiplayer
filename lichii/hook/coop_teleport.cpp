@@ -657,12 +657,14 @@ Trip::Actions Trip::Accepted(std::uint8_t number, const coop::protocol::JoinTarg
     a.scene = scene_;
     a.start = start_;
     a.start_event = event_now;  // no event runs here (Accepted refuses during one)
-    a.lines.push_back("teleport: going to " + name_ + " in " + scene_);
+    // Our own move is silent, except when the player has to act for it (no event of ours: the talk or sign).
+    auto& steps = ours_ && map_event_ ? a.notes : a.lines;
+    steps.push_back("teleport: going to " + name_ + " in " + scene_);
     if (!map_event_) {
-        a.lines.push_back("teleport: talk to someone or read a sign within a minute to go there");
+        steps.push_back("teleport: talk to someone or read a sign within a minute to go there");
     }
     if (CoopDungeon::IsDungeonScene(scene_)) {
-        a.lines.push_back("teleport: " + name_ + " is in a dungeon: you may need its items to get on from there");
+        steps.push_back("teleport: " + name_ + " is in a dungeon: you may need its items to get on from there");
     }
     return a;
 }

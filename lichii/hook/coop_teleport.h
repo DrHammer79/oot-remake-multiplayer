@@ -418,7 +418,8 @@ public:
     // The command: refused (a line, nothing to send) or asked (`ask` set).
     // same_scene_only (design-unstuck-row-0143 phase 2, the fall loop's Beside): an answer from another scene ends the
     // trip with no scene change (nothing loads; the asker takes its own fallback).
-    // ours: the mod asked (Beside), not the player: "asking", "next to" are steps for the log (Actions::notes).
+    // ours: the mod asked (Beside), not the player: "asking", "next to" and "going to" are steps for the log
+    // (Actions::notes).
     Actions Start(std::uint8_t number, std::string name, const Local& local, std::uint64_t now_us,
                   bool same_scene_only = false, bool ours = false);
     // That player's answers. Answers from another player than ours are dropped.
