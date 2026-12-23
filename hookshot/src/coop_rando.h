@@ -465,7 +465,8 @@ const char* OotrrName();
 // else OOT_ROMFS (a named place is that place or none: never passed over), else Longshot 4's game file (game_file: the
 // .nup of Squadala's profile, profile.json "game"; empty on v3), else <game>\romfs or <game>\..\romfs (the files the
 // v3 kit's build unpacked). A folder counts when it has Pack and System; a named file when it ends .nup or .nx (any
-// case); game_file when it is an existing file (OOTRR checks the package itself and says "game: <why>"). OOTRR only reads.
+// case); game_file when it is an existing file (OOTRR checks the package itself and says "game: <why>"), or its romfs when
+// it is a folder with romfs and exefs (an earlier kit's game files). OOTRR only reads.
 std::optional<std::filesystem::path> FindOotrr(const std::string& setting, const std::filesystem::path& game_dir,
                                                const std::filesystem::path& mods_root,
                                                const std::filesystem::path& squadala_home = {});

@@ -60,6 +60,7 @@ struct MenuTrial {
     int wave = 0;
     std::uint32_t elapsed_ms = 0;
     std::string arena;            // the scene the run is (or would be) fought in
+    std::uint8_t kit = 0;         // our own hero kit: this run's (also of one we left and may rejoin), else the next one's
     std::string problem;          // StartProblem now ("" Start can be pressed)
     std::string result;           // at the result: "Wave 5   3:07   14 kills" (design 4.5)
     bool record = false;          // and it is a new record
@@ -118,6 +119,7 @@ struct RunView {
     bool host_guest = false;  // our game owns the run, its session names another player the host: Back, never Again
     bool waiting = false;     // P3: in the arena, but in the run only from the next wave (came while a wave ran)
     GatherWait gather_wait = {};   // ... in the gather, once we are in the arena
+    std::optional<std::uint8_t> kit = std::nullopt;   // the hero kit this run's file was made with (none: not made yet)
 };
 std::optional<RunView> RunNow();
 // A kill's XP into the party's pool (design-rogue-hordes "OnKill(kind, elite, xp) to levelup's party pool"; host or
