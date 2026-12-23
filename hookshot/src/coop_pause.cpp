@@ -987,7 +987,10 @@ void Follow(const HosCoopStatus& st) {
         names_taken_seen = seen.names_taken;
         if (f.turned_away && seen.link_loop && !seen.connected) {
             // (co-op from the game's start: its server line, which the player's own Join takes out of coop.ini)
-            g_way_back.Looped(!g_coop_on ? g_join_text
+            // (the walk to the title was still on: the file played is the player's own, never that game's. Nothing to go
+            // back into with it: the next Join is a new one, saved first and walked to the title)
+            g_way_back.Looped(CoopOwnFile::TheHold().Waiting() ? std::string()
+                              : !g_coop_on ? g_join_text
                                          : CoopTitleMenu::LocalSeatJoinLine(ReadText(CoopIni())).value_or(std::string()));
         }
         // A join the host turned away (a wrong join password, a full game, a ban): co-op stops by itself and the Join
