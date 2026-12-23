@@ -3804,6 +3804,145 @@ TEST_CASE("native boss: row 222, a copy puts the owner's 'Ice' in through a node
     CHECK_FALSE(t.Step(g, true, 0, kMain));
 }
 
+TEST_CASE("native boss: a feint and the plain swing after it are named by the same seq in the owner's and the copy's log") {
+    constexpr std::uint64_t kPlug = 0x5000000;
+    const auto lines = [](Table& t) {
+        std::vector<std::string> out;
+        for (const std::string& n : t.TakeNotes()) {
+            if (const auto at = n.find(": variation "); at != std::string::npos) out.push_back(n.substr(at + 2));
+        }
+        return out;
+    };
+    Table owner;
+    owner.SetOn(true, true);
+    owner.Publish({Boss{kActor, kBsa, Role::owner, "Enemy_IronKnuckle_White", 1}});
+    owner.OnActionVerb(kBsa, GameRequest(112, kNode), true, false);                    // seq 1: no name seen yet
+    owner.OnActionVerb(kBsa, PlugRequest(112, kNode, kPlug), true, false, "Feint");    // seq 2
+    owner.OnActionVerb(kBsa, GameRequest(112, kNode), true, false);                    // seq 3
+    CHECK(lines(owner) == std::vector<std::string>{"variation sent: verb 112 'Feint' (seq 2)",
+                                                   "variation sent: verb 112 plain (seq 3)"});
+
+    Table copy;
+    copy.SetOn(true, true);
+    copy.Publish({Boss{kActor, kBsa, Role::copy, "Enemy_IronKnuckle_White", 1}});
+    FakeGuest g;
+    const std::int32_t brain = 2;
+    g.Write(kBsa + addr::kBsaBrainVerb, &brain, 4);
+    copy.OnActionVerb(kBsa, GameRequest(112, kNode), true, false, std::string{});      // its own AI: the plain swing
+    BossAction a = *ActionFromRequest(GameRequest(112, 0));
+    a.changed = true;
+    copy.Receive(kActor, BossBsa{2, 2, a, {BossChange{2, a}}}, BossVariants{{{2, "Feint"}}});
+    REQUIRE(copy.Step(g, false, 0, kMain));  // the block
+    REQUIRE(copy.Step(g, true, kBlock, kMain));
+    CHECK(CString(g, g.Get<std::uint64_t>(kBlock + addr::kReqPlug)) == "Feint");
+    CHECK_FALSE(copy.Step(g, true, 0, kMain));
+    copy.Receive(kActor, BossBsa{3, 2, a, {BossChange{2, a}, BossChange{3, a}}}, BossVariants{{{2, "Feint"}, {3, ""}}});
+    REQUIRE(copy.Step(g, false, 0, kMain));
+    CHECK_FALSE(copy.Step(g, true, 0, kMain));
+    CHECK(lines(copy) == std::vector<std::string>{"variation put in: verb 112 'Feint' (seq 2)",
+                                                  "variation put in: verb 112 plain (seq 3)"});
+
+    // A joiner's first state is newer than the move (a brain verb came after it): still the owner's "sent" seq.
+    Table late;
+    late.SetOn(true, true);
+    late.Publish({Boss{kActor, kBsa, Role::copy, "Enemy_IronKnuckle_White", 1}});
+    FakeGuest g2;
+    g2.Write(kBsa + addr::kBsaBrainVerb, &brain, 4);
+    late.OnActionVerb(kBsa, GameRequest(112, kNode), true, false, std::string{});
+    late.Receive(kActor, BossBsa{3, 2, a, {BossChange{2, a}, BossChange{3, BossBrain{2, true}}}},
+                 BossVariants{{{2, "Feint"}}});
+    REQUIRE(late.Step(g2, false, 0, kMain));  // the block
+    REQUIRE(late.Step(g2, true, kBlock, kMain));
+    CHECK_FALSE(late.Step(g2, true, 0, kMain));
+    CHECK(lines(late) == std::vector<std::string>{"variation put in: verb 112 'Feint' (seq 2)"});
+}
+
+TEST_CASE("native boss: plain starts in a row have one variation line, and every feint after them its own") {
+    constexpr std::uint64_t kPlug = 0x5000000;
+    std::vector<std::string> out;
+    const auto take = [&out](Table& t) {
+        for (const std::string& n : t.TakeNotes()) {
+            if (const auto at = n.find(": variation "); at != std::string::npos) out.push_back(n.substr(at + 2));
+        }
+    };
+    Table t;
+    t.SetOn(true, true);
+    t.Publish({Boss{kActor, kBsa, Role::owner, "Enemy_IronKnuckle_Black", 1}});
+    const auto plain = [&](std::int32_t verb) {
+        t.OnActionVerb(kBsa, GameRequest(verb, kNode), true, false);
+        take(t);
+    };
+    const auto feint = [&](std::int32_t verb, const char* name) {
+        t.OnActionVerb(kBsa, PlugRequest(verb, kNode, kPlug), true, false, name);
+        take(t);
+    };
+    feint(112, "Feint");                    // seq 1
+    for (int i = 0; i < 5; ++i) plain(112);  // seq 2-6
+    feint(112, "Feint2");                   // seq 7: a new name after repeats
+    plain(112);                             // seq 8: a new run
+    CHECK(out == std::vector<std::string>{"variation sent: verb 112 'Feint' (seq 1)",
+                                          "variation sent: verb 112 plain (seq 2)",
+                                          "variation sent: verb 112 'Feint2' (seq 7) after 4 more plain",
+                                          "variation sent: verb 112 plain (seq 8)"});
+    // Two moves asked in turns: each verb has its own run.
+    out.clear();
+    feint(113, "Low");                      // seq 9
+    for (int i = 0; i < 10; ++i) {
+        plain(112);
+        plain(113);
+    }
+    CHECK(out == std::vector<std::string>{"variation sent: verb 113 'Low' (seq 9)",
+                                          "variation sent: verb 113 plain (seq 11)"});
+    // Handed over and back: the first plain move after it has its line, though no feint came between.
+    out.clear();
+    t.Publish({Boss{kActor, kBsa, Role::copy, "Enemy_IronKnuckle_Black", 2}});
+    t.Publish({Boss{kActor, kBsa, Role::owner, "Enemy_IronKnuckle_Black", 1}});
+    take(t);
+    for (int i = 0; i < 5; ++i) plain(112);
+    CHECK(out.size() == 1);
+    CHECK(std::count_if(out.begin(), out.end(), [](const std::string& l) {
+              return l.starts_with("variation sent: verb 112 plain");
+          }) == 1);
+    // 30 minutes of plain asks every frame, a feint every 5 s: every feint has its line.
+    out.clear();
+    for (int i = 0; i < 30 * 60 * 30; ++i) {
+        if (i % 150 == 0) {
+            feint(112, "Feint");
+        } else {
+            plain(112);
+        }
+    }
+    CHECK(std::count_if(out.begin(), out.end(),
+                        [](const std::string& l) { return l.find("'Feint'") != std::string::npos; }) == 360);
+    CHECK(out.size() == 720);
+}
+
+TEST_CASE("native boss: the variation lines and their cap start again with each session") {
+    constexpr std::uint64_t kPlug = 0x5000000;
+    const auto run = [](Table& t, int asks) {
+        t.SetOn(true, true);
+        t.Publish({Boss{kActor, kBsa, Role::owner, "Enemy_IronKnuckle_White", 1}});
+        int n = 0;
+        const auto count = [&] {
+            for (const std::string& line : t.TakeNotes()) n += line.find(": variation sent") != std::string::npos ? 1 : 0;
+        };
+        for (int i = 0; i < asks; ++i) {
+            t.OnActionVerb(kBsa, PlugRequest(112, kNode, kPlug), true, false, i % 2 == 0 ? "FeintA" : "FeintB");
+            count();
+        }
+        return n;
+    };
+    Table t;
+    CHECK(run(t, 2100) == 2000);  // the cap
+    t.Reset();
+    CHECK(run(t, 3) == 3);
+    t.Reset();
+    t.SetOn(true, true);
+    t.Publish({Boss{kActor, kBsa, Role::owner, "Enemy_IronKnuckle_White", 1}});
+    t.OnActionVerb(kBsa, GameRequest(112, kNode), true, false);  // plain, no name seen in this session: no line
+    for (const std::string& line : t.TakeNotes()) CHECK(line.find(": variation ") == std::string::npos);
+}
+
 TEST_CASE("native boss: row 222, a named move made ours mid-move starts over with its places (row 178 restart)") {
     // Review-01112-h: put_action has no places for a named ask (bsa leaves them out), so the restart dropped them.
     FakeGuest g;

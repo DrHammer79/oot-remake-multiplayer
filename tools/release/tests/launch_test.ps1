@@ -1069,6 +1069,37 @@ try {
     $r = Install-KitOotrr $ik $ig
     Check ($r.Ok -and $r.Had -eq 'v0.5.0' -and (Get-Content -LiteralPath (Join-Path $ig 'tools\ootrr\coop-ootrr.txt') -TotalCount 1).Trim() -eq "v0.7.0 $goodSha" -and
            -not (Test-Path -LiteralPath (Join-Path $ig 'tools\ootrr.old'))) "OOTRR install: a stopped swap is put back first, then the new release goes in [$($r.Lines -join ' | ')]"
+    # The extra enemy files (hookshot\enemies-extra -> tools\ootrr\extra-behaviors): in only with the pin's
+    # extra_behaviors=1 and an enemy file; changed ones replace the folder and say so (ExtraHad / Extra); out without the line.
+    $ex = Join-Path $ig 'tools\ootrr\extra-behaviors'; $exPin = Join-Path $ik 'hookshot\OOTRR.txt'; $exPinWas = [System.IO.File]::ReadAllText($exPin)
+    $exExe = Join-Path $ig 'tools\ootrr\ootrr.exe'
+    Write-File (Join-Path $ik 'hookshot\enemies-extra\multiplayer.schema.json') '{}'
+    Write-File (Join-Path $ik 'hookshot\enemies-extra\cards\gate.json') '{}'
+    Write-File $exPin "$($exPinWas)extra_behaviors=1`n"
+    $r = Install-KitOotrr $ik $ig
+    Check ($r.Ok -and $r.ExtraHad -ceq '' -and $r.Extra -ceq '' -and -not (Test-Path -LiteralPath $ex) -and (Get-KitExtraBehaviors $exExe) -eq '') 'extra enemy files: none in the kit -> no folder'
+    Write-File (Join-Path $ik 'hookshot\enemies-extra\001-gohma.json') '{"a": 1}'
+    Write-File $exPin $exPinWas
+    $r = Install-KitOotrr $ik $ig
+    Check ($r.Ok -and $r.Extra -ceq '' -and -not (Test-Path -LiteralPath $ex)) 'extra enemy files: a pin without extra_behaviors=1 -> not put in (as before)'
+    Write-File $exPin "$($exPinWas)extra_behaviors=1`n"
+    $r = Install-KitOotrr $ik $ig
+    Check ($r.Ok -and $r.ExtraHad -ceq '' -and $r.Extra -match '^001-gohma\.json [0-9a-f]{64}\ncards/gate\.json ' -and (Test-Path -LiteralPath (Join-Path $ex 'cards\gate.json')) -and
+           (Get-KitExtraBehaviors $exExe) -eq $ex) "extra enemy files: extra_behaviors=1 -> in, beside ootrr.exe [$($r.Lines -join ' | ')]"
+    $r = Install-KitOotrr $ik $ig
+    Check ($r.Ok -and $r.Extra -and $r.ExtraHad -ceq $r.Extra) 'extra enemy files: the same again -> unchanged'
+    Write-File (Join-Path $ik 'hookshot\enemies-extra\001-gohma.json') '{"a": 2}'
+    Remove-Item -LiteralPath (Join-Path $ik 'hookshot\enemies-extra\cards') -Recurse -Force
+    $r = Install-KitOotrr $ik $ig
+    Check ($r.Ok -and $r.Extra -and $r.ExtraHad -cne $r.Extra -and -not (Test-Path -LiteralPath (Join-Path $ex 'cards')) -and
+           (Get-Content -Raw -LiteralPath (Join-Path $ex '001-gohma.json')).Trim() -eq '{"a": 2}') 'extra enemy files: a new kit''s ones replace the folder, told by ExtraHad / Extra'
+    $hold = [System.IO.File]::Open((Join-Path $ex '001-gohma.json'), 'Open', 'Read', 'None')
+    Write-File (Join-Path $ik 'hookshot\enemies-extra\001-gohma.json') '{"a": 3}'
+    try { $bad = Set-KitExtraBehaviors (Join-Path $ik 'hookshot\enemies-extra') (Join-Path $ig 'tools\ootrr') $true } finally { $hold.Close() }
+    Check ($bad -and (Get-Content -Raw -LiteralPath (Join-Path $ex '001-gohma.json')).Trim() -eq '{"a": 2}' -and -not (Test-Path -LiteralPath "$ex.new")) "extra enemy files: a held file keeps the folder, says why [$bad]"
+    Write-File $exPin $exPinWas
+    $r = Install-KitOotrr $ik $ig
+    Check ($r.Ok -and $r.ExtraHad -and $r.Extra -ceq '' -and -not (Test-Path -LiteralPath $ex)) 'extra enemy files: the line gone -> the folder goes'
     # Offline with no zip here: no try, the old one kept, said.
     $offWas = $env:OOT_COOP_OFFLINE; $env:OOT_COOP_OFFLINE = '1'
     Write-File (Join-Path $ik 'hookshot\OOTRR.txt') "# pin`nrelease=v0.8.0`nurl=https://example.invalid/ootrr`nwindows=OOTRR-none.zip`nwindows_sha256=$('0' * 64)`n"
@@ -1826,6 +1857,23 @@ exit 0
     $ba = @((Get-Content -LiteralPath (Join-Path $hk 'v4-build-args.txt') -TotalCount 1) -split '\|')
     Check ($lines.Count -eq 1 -and $lines[0] -match 'built again' -and (Get-Content -Raw -LiteralPath (Join-Path $v4m "randomizer-AB\$rst")).Trim() -eq 'new' -and
            $ba[2] -eq $v4nup -and $ba[3] -eq (Join-Path $v4m 'oot-remake-randomizer\_seed-build') -and $ba[4] -eq 'randomizer-AB') "rando seeds v4: built again in profile\mods from the .nup [$($ba -join ' ')] [$($lines -join ' | ')]"
+    Check ($ba.Count -eq 7) 'rando seeds v4: no extra enemy files beside OOTRR -> the build arguments as before'
+    # The extra enemy files beside the OOTRR that builds go into the build; other ones than before: the seeds go
+    # (-Enemies: the same world made again), a kept one stays as it is, one with no seed file here is kept and said.
+    Write-File (Join-Path $hk 'extra-behaviors\001-gohma.json') '{}'
+    Write-File (Join-Path $v4m 'randomizer-AB\coop-seed-tables.txt') 'other tables'
+    $env:FAKE_BUILD_ARGS = Join-Path $hk 'v4-build-args2.txt'
+    try { $lines = @(Update-KitRandoSeeds $v4h $fake $v4m $v4nup) } finally { $env:FAKE_BUILD_ARGS = ''; Remove-Item -LiteralPath (Join-Path $hk 'extra-behaviors') -Recurse -Force }
+    $ba = @((Get-Content -LiteralPath (Join-Path $hk 'v4-build-args2.txt') -TotalCount 1) -split '\|')
+    Check ($lines.Count -eq 1 -and $ba.Count -eq 9 -and $ba[7] -eq '--extra-behaviors' -and $ba[8] -eq (Join-Path $hk 'extra-behaviors')) "rando seeds v4: the extra enemy files go into the build [$($ba -join ' ')]"
+    $xm = Join-Path $hk 'extra-mods'
+    foreach ($s in 'randomizer-GO', 'randomizer-KE', 'randomizer-NF') { Write-File (Join-Path $xm "$s\coop-seed.txt") 'W'; Write-File (Join-Path $xm "$s\coop-rando.txt") 'default' }
+    foreach ($s in 'randomizer-GO', 'randomizer-KE') { Write-File (Join-Path $xm "oot-remake-randomizer\$s.ootrr") '{}' }
+    Write-File (Join-Path $xm 'randomizer-KE\coop-seed-kept.txt') 'note'
+    $lines = @(Remove-KitRandoSeeds 'unused' 'v1' 'v1' $xm $null -Enemies)
+    Check ($lines.Count -eq 2 -and ($lines -join ' ') -match 'randomizer-GO removed for the new extra enemy files: .*the same world' -and ($lines -join ' ') -match 'randomizer-NF kept' -and
+           -not (Test-Path -LiteralPath (Join-Path $xm 'randomizer-GO')) -and (Get-Content -Raw -LiteralPath (Join-Path $xm 'randomizer-KE\coop-seed-kept.txt')).Trim() -eq 'note' -and
+           (Test-Path -LiteralPath (Join-Path $xm 'randomizer-NF\coop-seed-kept.txt'))) "rando seeds: new extra enemy files [$($lines -join ' | ')]"
     # Row 474: a host's tab seed copied by hand (coop-rando.txt, settings.txt, spoiler.txt; no seed file in this PC's
     # control folder), older than the pack. Made again from its settings string + word only when proven the same world.
     $cpName = 'randomizer-N8B-full_open-e0f7'

@@ -13,6 +13,7 @@
 
 #include "coop_list_pages.h"
 #include "coop_pause_tab.h"
+#include "coop/net/link_end.hpp"
 #include "hos_coop_host.h"
 
 namespace {
@@ -375,6 +376,40 @@ TEST_CASE("pause tab: a screen update nested on the same thread is told so, othe
     }
     const ScreenGuard after;
     CHECK_FALSE(after.Nested());
+}
+
+TEST_CASE("pause tab: co-op ended in the friend's save: the note keeps its header and the save's line shows whole") {
+    const std::string loop = std::string(coop::net::kLinkLoopSays) +
+                             " (closed by the host's server). Co-op stopped: choose Join again to retry.";
+    const struct {
+        std::string note, header;
+    } ends[] = {{kHostEndedSays, kHostEndedHeader},
+                {kGaveUpSays, kLinkLostHeader},
+                {loop, kLinkLostHeader},
+                {"Turned away: the host took you out of the game Check the room and the join password, then Join again.",
+                 "Could not start"}};
+    for (const auto& e : ends) {
+        CAPTURE(e.note);
+        SessionView v;
+        v.version = "Squadala! v0.11.6";
+        const auto text = [&v] {
+            std::string all;
+            const auto lines = DetailLines(v);
+            for (std::size_t i = 1; i < lines.size(); ++i) {
+                if (lines[i].name.empty() || !lines[i].value.empty()) continue;   // (the Release row has a value)
+                if (!all.empty()) all += ' ';
+                all += lines[i].name;
+                while (!all.empty() && all.back() == ' ') all.pop_back();
+            }
+            return all;
+        };
+        v.says = e.note;
+        CHECK(DetailLines(v)[0].name == e.header);
+        CHECK(text() == e.note);
+        v.says = e.note + " " + kStillInCoopSave;   // (SayOnPage: the note's lines, a space between)
+        CHECK(DetailLines(v)[0].name == e.header);
+        CHECK(text() == v.says);   // (all of it: nothing cut with "...")
+    }
 }
 
 TEST_CASE("pause tab: the details list on the right: the session, why co-op failed, the release") {
@@ -1172,6 +1207,16 @@ TEST_CASE("exefs_patches.txt: a code patch the game was built with") {
   CHECK_FALSE(CharselCodeBuiltIn("contents/0400486024DEC000/coop-puppet-old\tE0.ips\t1\tcode\t\n"));
   CHECK_FALSE(CharselCodeBuiltIn("Other mod\tE0.ips\t1\tcode\t\n"));
   CHECK(GameTabsShown(true, CharselCodeBuiltIn(ours)) == 4);
+}
+
+TEST_CASE("the - strip: a name of the game's its fade never showed is shown, once the fade is over (fix-ootrr-menu-3)") {
+  CHECK(NameStuck(2, kNameFadeMs + 1, 1.0f, 0.0f));        // (an OOTRR seed's strip: the fade never ran)
+  CHECK(NameStuck(2, kNameFadeMs + 1, 0.0f, 1.0f));
+  CHECK_FALSE(NameStuck(2, kNameFadeMs, 1.0f, 0.4f));      // still fading in
+  CHECK_FALSE(NameStuck(2, 5000, 1.0f, 1.0f));             // shown by the game
+  CHECK_FALSE(NameStuck(3, 5000, 1.0f, 0.5f));             // closing: the game fades it out
+  CHECK_FALSE(NameStuck(2, 5000, 1.0f, std::nanf("")));    // not an alpha: left alone
+  CHECK_FALSE(NameStuck(2, 5000, 7.0f, 0.0f));
 }
 
 TEST_CASE("the - strip's tabs: one compact row by their words, centred where the game's were") {

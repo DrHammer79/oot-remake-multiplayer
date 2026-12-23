@@ -3048,35 +3048,44 @@ std::optional<CoopPuppet::Call> Director::Next(CoopPuppet::Guest& guest, std::ui
                                        [](const Slot& s) { return s.key == 0; });
         // fix-longshot-water-unmade-0144: a long-lived kind (an enemy, a drop, ...) never takes the shot lane's
         // kShotSlots, so another player's shot is made even while those fill their own slots for a whole scene.
-        const bool lane_kept =
-            free != slots_.end() && !ShotLane(copy.key) &&
-            std::size_t(std::count_if(slots_.begin(), slots_.end(), [](const Slot& s) {
-                return s.key != 0 && !ShotLane(s.key);
-            })) >= kSlots - kShotSlots;
-        if (free == slots_.end() || lane_kept) {
+        // fix-trial-prop-base-run-faults-0152: the Trial's props have kPropSlots, and no other kind takes those.
+        const auto used = [this](auto of) {
+            return std::size_t(std::count_if(slots_.begin(), slots_.end(),
+                                             [&](const Slot& s) { return s.key != 0 && of(s); }));
+        };
+        const bool share_full =
+            copy.prop ? used([](const Slot& s) { return s.prop; }) >= kPropSlots
+                      : used([](const Slot& s) { return !s.prop; }) >= kCopySlots ||
+                            (!ShotLane(copy.key) &&
+                             used([](const Slot& s) { return !s.prop && !ShotLane(s.key); }) >= kCopySlots - kShotSlots);
+        if (free == slots_.end() || share_full) {
             // design-copy-giveup-retry-0141 (case F): asked the frame a slot frees; a long wait is said once.
             if (slots_full_since_ == 0) {
                 slots_full_since_ = now_ms;
             } else if (!slots_full_said_ && now_ms - slots_full_since_ > kSlotsFullSayMs) {
                 slots_full_said_ = true;
-                const auto busy = [this](std::initializer_list<Phase> phases) {
-                    return std::count_if(slots_.begin(), slots_.end(), [&](const Slot& s) {
-                        return std::find(phases.begin(), phases.end(), s.phase) != phases.end();
+                const auto busy = [&](std::initializer_list<Phase> phases) {
+                    return used([&](const Slot& s) {
+                        return s.prop == copy.prop && std::find(phases.begin(), phases.end(), s.phase) != phases.end();
                     });
                 };
-                const auto waiting = std::count_if(copies_.begin(), copies_.end(),
-                                                   [&](const Copy& w) { return Due(w, now_ms); });
-                Say(std::to_string(waiting) + " copies wait for a free slot (" +
+                const auto waiting = std::count_if(copies_.begin(), copies_.end(), [&](const Copy& w) {
+                    return w.prop == copy.prop && Due(w, now_ms);
+                });
+                Say(std::to_string(waiting) + (copy.prop ? " props" : " copies") + " wait for a free slot (" +
                     std::to_string(busy({Phase::creating, Phase::waiting, Phase::live})) + " of " +
-                    std::to_string(kSlots) + " busy: " +
+                    std::to_string(copy.prop ? kPropSlots : kCopySlots) + " busy: " +
                     std::to_string(busy({Phase::creating, Phase::waiting})) + " being made, " +
-                    std::to_string(busy({Phase::live})) + " live; " + std::to_string(kShotSlots) +
-                    " kept for shots)");
+                    std::to_string(busy({Phase::live})) + " live" +
+                    (copy.prop ? std::string(")") : "; " + std::to_string(kShotSlots) + " kept for shots)"));
             }
-            if (lane_kept) {
-                continue;  // the shot lane's slots: a shot later in the list may still take one
+            if (free == slots_.end()) {
+                return std::nullopt;  // all busy: next frame
             }
-            return std::nullopt;  // all busy: next frame
+            continue;  // this kind's share is full: another kind later in the list may still have room
+        }
+        if (copy.prop) {  // (the others may still wait: their clock goes on)
+            return CreateIn(guest, copy, std::size_t(free - slots_.begin()), manager, create_default, now_ms, 1);
         }
         slots_full_since_ = 0;
         slots_full_said_ = false;
@@ -3157,6 +3166,7 @@ std::optional<CoopPuppet::Call> Director::CreateIn(CoopPuppet::Guest& guest, con
     slot.key = copy.key;
     slot.actor = name;
     slot.copy_of = copy.actor;
+    slot.prop = copy.prop;
     slot.stand_in = !stand_in.empty();
     slot.effects = effects;
     slot.trail = trail;

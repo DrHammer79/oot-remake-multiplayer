@@ -23,8 +23,21 @@ std::uint32_t Mods::Cooldown(std::uint32_t ms) const {
     return Permille(ms, haste_permille);
 }
 
+std::uint32_t Mods::WardCooldown(std::uint32_t ms) const {
+    return Permille(ms, std::max(haste_permille, kWardFloorPermille));
+}
+
 std::uint32_t Mods::MakePermille() const {
     return Permille(haste_permille, bloom_permille);
+}
+
+Mods Capped(Mods m) {
+    m.might_pct = std::min(m.might_pct, kMightMostPct);
+    m.fortitude_pct = std::max(m.fortitude_pct, kFortitudeLeastPct);
+    m.haste_permille = std::max(m.haste_permille, kHasteLeastPermille);
+    m.bloom_permille = std::max(m.bloom_permille, kBloomLeastPermille);
+    m.stride_pct = std::min(m.stride_pct, kStrideMostPct);
+    return m;
 }
 
 Loadout::Owned* Loadout::Find(std::string_view id) {
@@ -108,7 +121,10 @@ Mods Loadout::mods() const {
         } else if (r.id == "heart_vessel") {
             m.vessel_quarters = static_cast<std::int32_t>(ra::At(r, r.amount, o.level)) * 4;
         } else if (r.id == "magic_font") {
-            m.font_pct = ra::At(r, r.amount, o.level);
+            m.font_pct += ra::At(r, r.amount, o.level);
+            m.font_every_ms = ra::At(r, r.cooldown_ms, o.level);
+        } else if (r.id == "kit_magic") {   // (Magic Font's own step, both at once: their period is one, rogue_effects_link_test)
+            m.font_pct += ra::At(r, r.amount, o.level);
             m.font_every_ms = ra::At(r, r.cooldown_ms, o.level);
         } else if (r.id == "iron_hide") {
             m.might_pct = ra::At(r, r.pct, o.level);
@@ -123,9 +139,25 @@ Mods Loadout::mods() const {
             m.stride_pct = ra::At(r, r.amount, o.level);
         } else if (r.id == "ice_arrow") {
             m.frost_pct = ra::At(r, r.pct, o.level);
+        } else if (r.id == "sure_footing") {
+            m.hit_levels = static_cast<int>(ra::At(r, r.amount, o.level));
+        } else if (r.id == "full_stride") {
+            m.full_stride_ms = ra::At(r, r.amount, o.level);
+        } else if (r.id == "goron_tumble") {
+            m.tumble_ms = ra::At(r, r.cooldown_ms, o.level);
+            m.tumble_dm = r.touch_dm;
         }
     }
-    return m;
+    std::int32_t vessel = 0;
+    for (const Bonus& b : bonus_) {
+        m.might_pct = m.might_pct * b.might_pct / 100;
+        m.fortitude_pct = m.fortitude_pct * b.fortitude_pct / 100;
+        m.haste_permille = Permille(m.haste_permille, b.haste_permille);
+        m.stride_pct = m.stride_pct * b.stride_pct / 100;
+        vessel += b.vessel_quarters;
+    }
+    m.vessel_quarters += std::clamp(vessel, 0, kBonusVesselMost);
+    return Capped(m);
 }
 
 std::string Loadout::Show() const {
@@ -213,7 +245,7 @@ Orders Loadout::Step(std::uint64_t now_ms, const Hold& hold, const std::optional
             continue;  // (phase C: a row on Link's own body rests in a form, its timer kept)
         }
         if (r.id == "nayrus_ward") {
-            if (Due(o, now_ms, m.Cooldown(ra::At(r, r.cooldown_ms, o.level)))) {
+            if (Due(o, now_ms, m.WardCooldown(ra::At(r, r.cooldown_ms, o.level)))) {
                 o.last = now_ms;
                 StartWard(out, now_ms, ra::At(r, r.amount, o.level));
                 out.lines.push_back("nayrus_ward: up " + std::to_string(ra::At(r, r.amount, o.level)) + " ms (level " +
@@ -222,7 +254,7 @@ Orders Loadout::Step(std::uint64_t now_ms, const Hold& hold, const std::optional
         } else if (r.ward_every_ms[0] != 0) {
             // P2: a make combo's own ward (ward_breaker, goddess_wrath), with its looks. Phase C: a ward is Link's own
             // body, so none starts in a form (one would also take the form death's lethal loss: OnOurLink).
-            if (!hold.in_form && Due(o, now_ms, m.Cooldown(ra::At(r, r.ward_every_ms, o.level)))) {
+            if (!hold.in_form && Due(o, now_ms, m.WardCooldown(ra::At(r, r.ward_every_ms, o.level)))) {
                 o.last = now_ms;
                 StartWard(out, now_ms, ra::At(r, r.ward_ms, o.level));
                 for (const std::string_view k : r.ward_looks) {

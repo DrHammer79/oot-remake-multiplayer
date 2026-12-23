@@ -313,12 +313,15 @@ class Masking(unittest.TestCase):
                           ("ended with 0 after 900 ms", False)]:
             with tempfile.TemporaryDirectory() as tmp:
                 log = Path(tmp) / "longshot_log.txt"
-                lines = ["[hos host] coop: merge: step %s of the tool" % c for c in "abcdefg"]
+                lines = ["[hos host] coop: merge: Game files: not read: OoT.nup is gone"]   # (the first line, still kept)
+                lines += ["[hos host] coop: merge: step %s of the tool" % c for c in "abcdefg"]
                 lines += ["[hos host] coop: merge: " + end, "[hos host] warning: coop: flags: could not apply"]
                 log.write_text("\n".join(lines) + "\n", encoding="utf-8")
                 events = pr.read_run(str(log), pr.Mask(), USER, PC, [])[1].values()
                 steps = [e["line"].split("step ")[1][0] for e in events if "step " in e["line"]]
                 self.assertEqual(steps, list("cdefg") if kept else [], end)
+                game = [e for e in events if "Game files:" in e["line"]]
+                self.assertEqual([(e["kind"], e["count"]) for e in game], [("context", 1)] if kept else [], end)
                 self.assertTrue(all(e["kind"] == "context" and e["count"] == 1 for e in events if "step " in e["line"]))
 
     def test_filter18_lines_0142(self):
@@ -1224,6 +1227,29 @@ class Kit(unittest.TestCase):
             self.assertIn(f"vk: device lost: {p}", pr.DEVLOST_GPU_LAST)
         self.assertLessEqual(len(gpu), pr.DEVLOST_GPU_MAX)
 
+    def test_devlost_mesh_fallback_lines(self):
+        # fix-devlost-w5700-record-r3-0153 (row 2262): the mesh fallback's records area refused, though another 'vk: fallback:'
+        # line came after it, and its last cuts
+        log = self.log("longshot_log.7.txt", "7" * 32, [
+            "[hos host] vulkan: GPU: Test 5700",
+            "[hos GameMain] vk: fallback: the mesh records area grows from 32 MB to 64 MB for a recording thread",
+            "[hos GameMain] vk: mesh fallback cuts so far (600 frames): 1 mesh workgroups",
+            "[hos GameMain] vk: mesh fallback cuts so far (1200 frames): 2 mesh workgroups",
+            # (the renderer's own words: they name the cuts line, which must not take its place)
+            "[hos GameMain] vk: fallback: the mesh records area stays 64 MB, not 128 MB: 3197 MB of the GPU's memory in use, "
+            "2877 MB allowed; what does not fit is cut, and counted (vk: mesh fallback cuts); asked again in 600 frames",
+            "[hos GameMain] vk: fallback: 0000000000000001's descriptors built again after a dispatch"]
+            + [f"[hos host] line {i}" for i in range(70)] + ["[hos Presentation Thread] error: VK_ERROR_DEVICE_LOST (VkResult -4)"])
+        pend = self.game / "bug-reports" / "pending"
+        pend.mkdir(parents=True, exist_ok=True)
+        rec = pend / "crash-20261212T120100Z.txt"
+        rec.write_text(f"when: 2026-12-12T12:00:00Z\nreason: device lost\nrun_id: {'7' * 32}\n")
+        g = "\n".join(pr.devlost_lines(rec, [log])[1])
+        for want in ("area stays 64 MB", "built again", "1200 frames", "Test 5700"):
+            self.assertIn(want, g)
+        for old in ("area grows", "(600 frames"):
+            self.assertNotIn(old, g)
+
     def test_unclean_device_lost_sent_like_a_crash(self):
         # tooling-devlost-send-0141: an unclean-*.txt with 'log_tail_device_lost: yes' is sent (once) with the log lines; 'no' is not.
         pr.set_choice(self.kit, True)
@@ -1691,6 +1717,17 @@ class Kit(unittest.TestCase):
             "[hos host] coop: labels: label_set refused: a slot is 0 to 7",
         ):
             self.assertTrue(pr.is_problem(line), line)
+
+    def test_customize_camera_lost_why_0152(self):
+        head = "[hos BaseProcExecutor1] coop: look: the game camera is not turned by the Customize picture (the camera hook hands in state 4, the page is asked, a wanted direction: yes, the steer gave up on it for this opening (lost, no tries left; try 4 of 4 ended with: "
+        tail = ")): the probe starts only in states 3 and 4 with a wanted direction"
+        eye = head + "the eye turned 0.31 and 0.02 times the camera" + tail
+        off = head + "off by 41 degrees across and 3 up for 45 frames" + tail
+        for line in (eye, off):
+            self.assertTrue(pr.is_problem(line), line)
+            self.assertLess(len(line), pr.line_cut(line))   # (the reason and the line's end are not cut off)
+        self.assertEqual(pr.fingerprint(eye), pr.fingerprint(eye.replace("0.31 and 0.02", "1.20 and 0.41")))
+        self.assertNotEqual(pr.fingerprint(eye), pr.fingerprint(off))
 
     def test_older_sessions_not_read_filter10(self):
         old = self.log("longshot_log.8.txt", "8" * 32, ["[hos host] coop: net: CRASH: exception 0xc0000005 at longshot.exe+0xf9f3dae"])
@@ -2384,6 +2421,39 @@ class DeniedJoinAndLiveUseLines(unittest.TestCase):
         self.assertEqual(pr.line_kind(said + ": send failed"), "problem")
         self.assertEqual(pr.line_kind("[hos sead::MainThread] coop: puppet: live use: P2 family bow off until the scene "
                                       "changes (3 mismatches in 10 s): their donor shows it"), "context")
+
+
+class ZzlLines(unittest.TestCase):  # tooling-problem-filter-zzl-0152 (row 2267)
+    def test_designed_lines_are_routine_near_misses_count(self):
+        for line in (
+            "[hos host] coop: navi state: ours type 3 lock 1 hidden 0 target none, sending NAVI_STATE (not sent)",
+            "[hos host] coop: navi state: ours type 2 lock 0 hidden 0 target P2 (1.00 -2.50 0.00 from their body), sending NAVI_STATE (not sent)",
+            "[hos host] coop: navi: our Npc_Navi is out at 12.00 -3.50 0.25 from our Link, sending NAVI_SAMPLE (not sent)",
+            "[hos host] coop: unstuck: you kept falling: refused: unstuck: not while you are down (the ask was refused, in spot04)",
+            "[hos host] coop: unstuck: refused: unstuck: not while you are down",
+            "[hos host] coop: boss aim: Boss_Goma lost its target: slot 0 holds no actor for 1500 ms (kind 2): its own AI picks again (a slot is set from outside only while it holds an actor)",
+            "[hos host] coop: bosses: Boss_Goma: copy key eyeState (0x1a2b): 40 put back, 3 lag pairs, 34 catch-ups, 0 uncancelled, 0 refused",
+        ):
+            self.assertEqual(pr.line_kind(line), "", line)
+        for line in (
+            "[hos host] coop: unstuck: you kept falling: refused: unstuck: not during a cutscene or a talk (the ask was refused, in spot04)",
+            "[hos host] coop: bosses: Boss_Goma: copy key eyeState (0x1a2b): 40 put back, 3 lag pairs, 34 catch-ups, 0 uncancelled, 1 refused",
+            "[hos host] coop: bosses: Boss_Goma: copy key eyeState (0x1a2b): 40 put back, 3 lag pairs, 33 catch-ups, 1 uncancelled, 0 refused",
+        ):
+            self.assertEqual(pr.line_kind(line), "problem", line)
+        # (the lost target stays in the crash tail of a crashed run)
+        self.assertIsNotNone(pr.CRASH_BRAIN.search("[hos host] coop: boss aim: Boss_Goma lost its target: slot 0 holds no actor for 1500 ms (kind 2): its own AI picks again (a slot is set from outside only while it holds an actor)"))
+
+
+class RunTeleportLine(unittest.TestCase):  # tooling-problem-filter-run-teleport-0152 (row 2316)
+    def test_refusal_in_a_run_is_routine_other_refusals_count(self):
+        self.assertEqual(pr.line_kind("[hos host] coop: rogue: /teleport refused: a run is on"), "")
+        for line in (
+            "[hos host] coop: rogue: /teleport refused: the target is gone",
+            "[hos host] warning: coop: teleport: stopped: the new scene did not settle: failed",
+            "[hos host] coop: teleport: B asked to come here: refused, reason 4",
+        ):
+            self.assertEqual(pr.line_kind(line), "problem", line)
 
 
 class SteamLobbyRefusedLine(unittest.TestCase):

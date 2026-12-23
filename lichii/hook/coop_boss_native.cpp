@@ -419,6 +419,36 @@ void Table::Stream(Entry& e, std::string kind) {
     e.stream_run = 1;
 }
 
+void Table::NoteVariation(Entry& e, std::int32_t verb, const std::string& variant, std::uint32_t seq,
+                          std::string_view what) {
+    std::uint64_t repeats = 0;
+    if (variant.empty()) {
+        // fix-feint-log-limit-0152: its AI may ask the plain move anew every frame: the first has its line, the rest
+        // are counted (whether taken or not: a copy's "put in" and "not taken yet" take turns in such a run).
+        if (const auto run = e.plain_runs.find(verb); run != e.plain_runs.end()) {
+            ++run->second;
+            return;
+        }
+        if (!named_moves_.contains({e.name, verb})) {
+            return;  // (a move with no named variation so far)
+        }
+        e.plain_runs.emplace(verb, 0);
+    } else {
+        named_moves_.insert({e.name, verb});
+        if (const auto run = e.plain_runs.find(verb); run != e.plain_runs.end()) {
+            repeats = run->second;
+            e.plain_runs.erase(run);
+        }
+    }
+    if (variation_notes_ >= kMaxVariationNotes) {
+        return;
+    }
+    ++variation_notes_;
+    Note(e.name + ": variation " + std::string(what) + ": verb " + std::to_string(verb) + " " +
+         (variant.empty() ? std::string("plain") : "'" + variant + "'") + " (seq " + std::to_string(seq) + ")" +
+         (repeats == 0 ? std::string() : " after " + std::to_string(repeats) + " more plain"));
+}
+
 void Table::Publish(const std::vector<Boss>& bosses) {
     std::lock_guard lock(mutex_);
     std::map<std::uint64_t, Entry> next;
@@ -509,6 +539,7 @@ void Table::Publish(const std::vector<Boss>& bosses) {
                 }
                 e.own_hit_first.reset();
                 e.own_hit_last.reset();
+                e.plain_runs.clear();  // (NoteVariation: the new owner's first plain move has its own line)
                 e.resumed_at.reset();
                 e.roll_rechoose = false;
                 // Row 361 (3-player Phantom Ganon idle in his phase-2 Fly, no light ball): "its own AI asked that same
@@ -1539,6 +1570,7 @@ bool Table::OnActionVerb(std::uint64_t bsa, const Request& request, bool changed
                     entry.places = PlacesOf(request);  // row 222: its places (bsa's action has none for a plug ask)
                 }
                 entry.kind = Get<std::uint32_t>(request, addr::kReqKind3);  // row 222: its places' kind (KindFor)
+                NoteVariation(*e, e->mine.action->verb, entry.name, entry.seq, "sent");
                 e->mine_variants.push_back(entry);
                 e->mine_action_variant = std::move(entry);
                 ++counts_.owner_variants;
@@ -1950,6 +1982,7 @@ void Table::QueueMoveNow(Entry& e) {
     }
     if (entry != nullptr) {
         d.variant_kind = entry->kind;  // (row 222: the owner's places' kind)
+        d.variant_seq = entry->seq;    // (NoteVariation: the owner's "sent" line)
     }
     e.due.push_back(std::move(d));
 }
@@ -2845,6 +2878,7 @@ void Table::Resync(Entry& e, const BossBsa& state) {
             }
             if (entry != nullptr) {
                 d.variant_kind = entry->kind;  // (row 222: the owner's places' kind)
+                d.variant_seq = entry->seq;    // (NoteVariation: the owner's "sent" line)
             }
             e.due.push_back(std::move(d));
         }
@@ -3831,6 +3865,11 @@ void Table::Made(bool made, bool late_ran) {
             e->put_variant = e->due.front().variant;  // (row 222 part 2: with its variation)
             e->put_variant_places = e->due.front().variant_places;  // (row 222: and a named ask's places)
             e->put_variant_kind = e->due.front().variant_kind;      // (row 222: and the places' kind)
+            if (e->put_variant) {
+                NoteVariation(*e, action->verb, *e->put_variant,
+                              e->due.front().variant_seq.value_or(e->due.front().change.seq),
+                              e->put_taken ? "put in" : "put in, not taken yet");
+            }
             e->own_action_ran = false;
         }
         e->due.pop_front();
@@ -4125,6 +4164,8 @@ void Table::Reset() {
     dying_.clear();
     shot_ends_.clear();
     stream_notes_ = 0;
+    variation_notes_ = 0;  // feint-test-log-0153 (the same: the next session has its own lines)
+    named_moves_.clear();
     update_held_kinds_.clear();  // (said once per kind per session)
     asleep_kinds_.clear();       // build-enemy-copy-asleep-0145 (the same)
     lod_kinds_.clear();          // fix-enemy-verb233-cause-0153 (the same)

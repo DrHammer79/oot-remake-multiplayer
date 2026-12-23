@@ -74,7 +74,8 @@ std::optional<std::int32_t> TakeLifeWrite();
 
 // The game's input thread, each poll: what the game gets from the pad. fix-menu-while-down-0144: `menu` (a game menu
 // is up, CoopPauseTab::GameMenuUp): downed or spectating, the read goes to the game whole (DownOrWatchPad) and the rules
-// take no A / B / stick from it (MenuPress); reviver and game modes as before.
+// take no A / B / stick from it (MenuPress). fix-revive-b-in-menu-0153: up beside a downed teammate, B under it is the
+// menu's too, no revive (UpPad, MenuPress).
 // owner-trial-pick-while-downed-0152: `page` (a run's pick or result card is open): downed or spectating as a game menu;
 // up, a B pressed under it is the page's, no revive (PagePress).
 Pad OnPad(const Pad& in, bool menu = false, bool page = false);
@@ -95,6 +96,8 @@ struct View {
     bool elsewhere = false;    // spectating: the one watched is where our camera cannot follow (another scene or room)
     bool can_give_up = false;  // downed (row 330): a teammate is up and nobody revives us: holding A gives up
     float give_up = 0.0f;      // downed: how far that hold is, 0 to 1
+    Why why = Why::none;       // spectating: said for its first seconds in place of `name` (CoopDbnoDraw::BannerHold)
+    Back back = Back::quiet;   // spectating: what brings us back up
 };
 
 // What to draw now; nothing when there is nothing. Any thread.
@@ -186,6 +189,8 @@ bool HoldSeat(std::uint8_t number, std::uint8_t from, bool holding, std::uint64_
 bool GuardedComponent(std::uint64_t component);
 // LifeStep for a component that is not our Link's: the seat's own guard (any other: the game's sum).
 std::int32_t SeatLifeStep(std::uint64_t component, std::int32_t life, std::int32_t sum);
+// Any thread: where the seats in a run that are up stand (feet), as their last frame read them. None: no run, no seat.
+std::vector<Vec3> SeatsUp();
 // The action verb wrap (any game thread): the seat (1 to 3) whose Link's BSA is `bsa`; 0 for any other.
 int SeatOfBsa(std::uint64_t bsa);
 // The action verb wrap: seat `seat`'s Player asked PreDie (a life the guard did not hold: a script, the guard off).

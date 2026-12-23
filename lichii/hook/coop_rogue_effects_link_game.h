@@ -54,6 +54,14 @@ bool Busy();
 CoopRogueEffectsLink::Mods Mods();
 // The present thread: the game data's most magic (PlayerStatus.MPMax), none when not read.
 void SetMagicMost(std::optional<std::int32_t> most);
+// design-trial-six-merge-0153: a source's Bonus on our Link's numbers, from the next Mods().
+void SetBonus(CoopRogueEffectsLink::Source source, const CoopRogueEffectsLink::Bonus& bonus);
+// design-trial-momentum-0153: our Link wears the stride look (the wisps at his heels) while his Momentum is over 0; the
+// others see it as every upgrade look (PLAYER_EQUIP component 20).
+void SetMomentumLook(bool on);
+// The enemy hits that took life from our Link since the last call (a hit the ward, Farore's Step or Iron Knuckle's Hide
+// took is none, nor is another player's in PvP, a fall or our own bomb).
+std::uint32_t TakeHits();
 
 // The calc thread, inside the rogue caller: once a frame (Step), then After for each call made.
 struct Here {

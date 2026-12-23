@@ -108,6 +108,17 @@ struct Harness {
   std::map<ConnectionId, Bytes> player_id_override;   // sent as this connection's PLAYER_ID instead (a copy)
   // Every DIFFICULTY sent since the last clear(), in order (not in `sent`).
   std::vector<std::pair<ConnectionId, Difficulty>> difficulties;
+  // Every SCENE_ENEMIES sent since the last clear() (not in `sent`: one goes with every join and scene entry), and
+  // whether one with no scene came before that connection's first DIFFICULTY.
+  std::vector<std::pair<ConnectionId, SceneEnemies>> scene_counts;
+  std::set<ConnectionId> scene_counts_said, difficulty_first;
+  std::vector<SceneEnemies> scene_counts_to(ConnectionId id) const {
+    std::vector<SceneEnemies> out;
+    for (const auto& [to, m] : scene_counts) {
+      if (to == id) out.push_back(m);
+    }
+    return out;
+  }
   std::vector<Difficulty> difficulty_to(ConnectionId id) const {
     std::vector<Difficulty> out;
     for (const auto& [to, d] : difficulties) {
@@ -175,6 +186,13 @@ struct Harness {
         if (const auto* difficulty = std::get_if<Difficulty>(&m)) {
           CHECK(s->channel == kChannelSession);
           difficulties.push_back({s->to, *difficulty});
+          if (!scene_counts_said.contains(s->to)) difficulty_first.insert(s->to);
+          continue;
+        }
+        if (const auto* count = std::get_if<SceneEnemies>(&m)) {
+          CHECK(s->channel == kChannelSession);
+          scene_counts.push_back({s->to, *count});
+          scene_counts_said.insert(s->to);
           continue;
         }
         // Kept apart too (design-reset-fence-seq-0144): every joiner is told the room and load number. `at`: how many
@@ -292,6 +310,7 @@ struct Harness {
     sent.clear();
     dropped.clear();
     difficulties.clear();
+    scene_counts.clear();
   }
 };
 
@@ -1483,6 +1502,33 @@ TEST_CASE("count changes: a host gone before its ack: the new host gets the chan
   }
 }
 
+// rehost-newer-save onto progress-loss: one step at a host's leave does both.
+TEST_CASE("the host leaves: the next host's table counts as not in yet, and the saves offered to the old host are over") {
+  Harness h;
+  h.join(1, "Link");
+  h.join(2, "Zelda");
+  h.join(3, "Saria");
+  h.receive(1, FlagSnapshot{0, 1, {count_total(8, 2)}}, kChannelProgress);
+  h.receive(3, SaveOffer{0, 5, 0xabcdefu, 60, 1000, 0x77, 1, false}, kChannelSession);
+  REQUIRE(h.session.stats().save_offers == 1);
+  h.clear();
+  h.receive(3, count_change(0xaau, 1, 1), kChannelProgress);
+  REQUIRE(messages_of<FlagDelta>(h, 1).size() == 1);  // (the first host's table is in)
+  h.session.disconnected(1, h.now);
+  h.clear();
+  const auto early = h.session.stats().count_early;
+  h.receive(3, count_change(0xaau, 1, 1), kChannelProgress);
+  CHECK(messages_of<FlagDelta>(h, 2).empty());  // set_host: player 2's table is not in
+  CHECK(h.session.stats().count_early == early + 1);
+  h.receive(2, SaveOfferAnswer{3, 5, SaveAnswer::take}, kChannelSession);  // offered to the host who left
+  CHECK(messages_of<SaveOfferAnswer>(h, 3).empty());
+  h.receive(3, SaveOffer{0, 5, 0xabcdefu, 60, 1000, 0x77, 1, false}, kChannelSession);  // to the new one
+  CHECK(messages_of<SaveOffer>(h, 2).size() == 1);
+  h.receive(2, FlagSnapshot{0, 1, {count_total(8, 2)}}, kChannelProgress);
+  h.receive(3, count_change(0xaau, 1, 1), kChannelProgress);
+  CHECK(messages_of<FlagDelta>(h, 2).size() == 1);
+}
+
 TEST_CASE("count changes: made before a host save load that set the count: settled with the save's count") {
   Harness h;
   h.join(1, "Link");
@@ -1598,6 +1644,49 @@ TEST_CASE("owed counts: the next group on the server, another save hosted: a new
     CHECK(h.session.stats().reset_fenced == 0);
     h.receive(12, count_change(0xbbu, 1, 1), kChannelProgress);
     CHECK(messages_of<FlagDelta>(h, 11).size() == 1);
+  }
+}
+
+// fix-new-room-departed-acked-0152: the last room's load number, said while the room still waited, is no load of the
+// new room: a player dropped with it is given the host load it missed.
+TEST_CASE("owed counts: a new room forgets the load numbers of the last one for dropped players too") {
+  // Zelda drops before the host names its game, or is back in by then (still waiting) and drops after it.
+  for (const bool back_before : {false, true}) {
+    CAPTURE(back_before);
+    Harness h;
+    first_group(h);
+    const std::uint32_t old = h.room();
+    const auto rejoin = [&](ConnectionId id, ConnectionId last) {
+      const RejoinTokenBytes token = h.tokens.at(last);
+      h.clear();
+      h.connect(id);
+      h.receive(id, RejoinClaim{token}, kChannelSession);
+      h.receive(id, hello_from("Zelda"), kChannelSession);
+    };
+    h.join(11, "Saria");
+    h.join(12, "Zelda");
+    h.receive(12, FlagLoad{old, 1}, kChannelProgress);  // its game has that load of the last group's
+    REQUIRE(h.session.stats().load_ack_refused == 0);
+    h.session.disconnected(12, h.now, {}, true);  // lost, not left: its place is kept
+    ConnectionId last = 12;
+    if (back_before) {
+      rejoin(13, last);
+      last = 13;
+    }
+    h.receive(11, plays(kGameC), kChannelSession);
+    const std::uint32_t room = loads_of(h, 11).back().room;
+    REQUIRE(room != old);
+    h.receive(11, FlagSnapshot{0, 1, {count_total(8, 5), flag(5, 1)}}, kChannelProgress);
+    if (back_before) h.session.disconnected(last, h.now, {}, true);
+    h.receive(11, FlagReset{0, {flag(5, 0)}}, kChannelProgress);  // load 1 of the new room, Zelda away
+    rejoin(14, last);
+    REQUIRE(loads_of(h, 14).size() == 1);
+    CHECK(loads_of(h, 14).back().room == room);
+    CHECK(loads_of(h, 14).back().load == 1);
+    const auto resets = messages_of<FlagReset>(h, 14);
+    REQUIRE(resets.size() == 1);
+    CHECK(std::find(resets[0].flags.begin(), resets[0].flags.end(), flag(5, 0)) != resets[0].flags.end());
+    CHECK(h.session.stats().rejoin_load_resyncs == 1);
   }
 }
 
@@ -7235,6 +7324,115 @@ TEST_CASE("join password: 4 wrong guesses, then a minute without, start the coun
   CHECK(h.session.stats().password_blocked == 0);
 }
 
+namespace {
+SavePart offered_part(std::uint8_t to, std::uint32_t transfer, std::uint16_t index, std::uint32_t crc = 0x77) {
+  SavePart p;   // of a save of 3 parts
+  p.to_player = to;
+  p.transfer_id = transfer;
+  p.reason = SaveReason::offered;
+  p.total_size = 2 * kMaxSavePart + 5;
+  p.crc32 = crc;
+  p.index = index;
+  p.count = 3;
+  p.data.assign(save_part_size(p.total_size, index), 9);
+  return p;
+}
+SaveOffer offer_of(std::uint32_t id, std::uint32_t crc = 0x77) {
+  return SaveOffer{0, id, 0xabcdefu, 60, static_cast<std::uint32_t>(2 * kMaxSavePart + 5), crc, 1, false};
+}
+}  // namespace
+
+TEST_CASE("a guest's newer save: offered to the host only, its parts pass once the host took it, and only those") {
+  Harness h;
+  h.join(1, "Link");  // the first player hosts
+  h.join(2, "Zelda");
+  h.join(3, "Saria");
+  h.clear();
+  const auto& stats = h.session.stats();
+
+  h.receive(1, offer_of(1), kChannelSession);  // the host offers itself nothing
+  CHECK(h.sent.empty());
+  CHECK(stats.save_refused == 1);
+  h.receive(2, offer_of(5), kChannelSession);
+  const auto got = only_message_to<SaveOffer>(h, 1);
+  REQUIRE(got.has_value());
+  CHECK(got->player_number == 2);
+  CHECK(got->offer_id == 5);
+  CHECK(h.to(3).empty());
+  h.clear();
+  h.receive(2, offer_of(5), kChannelSession);      // the same number again
+  h.receive(2, offer_of(6, 0x88), kChannelSession);
+  h.receive(2, offer_of(7, 0x99), kChannelSession);  // a third one
+  CHECK(messages_to<SaveOffer>(h, 1).size() == 1);
+  CHECK(stats.save_offers == 2);
+  CHECK(stats.save_refused == 3);
+  h.clear();
+
+  h.receive(2, offered_part(1, 1, 0), kChannelSession);  // not taken
+  CHECK(h.sent.empty());
+  h.receive(3, SaveOfferAnswer{2, 5, SaveAnswer::take}, kChannelSession);  // not the host's answer
+  h.receive(1, SaveOfferAnswer{3, 5, SaveAnswer::take}, kChannelSession);  // not who offered it
+  h.receive(1, SaveOfferAnswer{2, 9, SaveAnswer::take}, kChannelSession);  // no such offer
+  CHECK(h.sent.empty());
+  h.receive(1, SaveOfferAnswer{2, 5, SaveAnswer::take}, kChannelSession);
+  const auto answer = only_message_to<SaveOfferAnswer>(h, 2);
+  REQUIRE(answer.has_value());
+  CHECK(answer->answer == SaveAnswer::take);
+  CHECK(h.to(3).empty());
+  h.clear();
+
+  SUBCASE("each part once, in order, to the host") {
+    const auto refused = stats.save_refused;
+    h.receive(3, offered_part(1, 1, 0), kChannelSession);        // another guest
+    h.receive(2, offered_part(3, 1, 0), kChannelSession);        // to another guest
+    h.receive(2, offered_part(1, 1, 0, 0x88), kChannelSession);  // the other save
+    h.receive(2, offered_part(1, 1, 1), kChannelSession);        // not the next part
+    CHECK(h.sent.empty());
+    for (std::uint16_t i = 0; i < 3; ++i) h.receive(2, offered_part(1, 1, i), kChannelSession);
+    const auto parts = messages_to<SavePart>(h, 1);
+    REQUIRE(parts.size() == 3);
+    CHECK(parts[2].player_number == 2);
+    CHECK(parts[2].index == 2);
+    CHECK(h.to(3).empty());
+    h.clear();
+    h.receive(2, offered_part(1, 2, 0), kChannelSession);  // whole: over
+    CHECK(h.sent.empty());
+    CHECK(stats.save_offer_parts == 3);
+    CHECK(stats.save_refused == refused + 5);
+    // It did not arrive whole: once more, and that was the last time.
+    h.receive(1, SaveOfferAnswer{2, 5, SaveAnswer::take}, kChannelSession);
+    h.receive(2, offered_part(1, 2, 0), kChannelSession);
+    CHECK(messages_to<SavePart>(h, 1).size() == 1);
+    h.clear();
+    h.receive(1, SaveOfferAnswer{2, 5, SaveAnswer::take}, kChannelSession);
+    CHECK(h.sent.empty());
+  }
+  SUBCASE("60 s after the take nothing passes") {
+    h.receive(2, offered_part(1, 1, 0), kChannelSession);
+    CHECK(messages_to<SavePart>(h, 1).size() == 1);
+    h.clear();
+    h.now += 60'000'000;
+    h.receive(2, offered_part(1, 1, 1), kChannelSession);
+    CHECK(messages_to<SavePart>(h, 1).empty());
+  }
+  SUBCASE("Keep closes it, and a host never sends an offered part") {
+    h.receive(1, SaveOfferAnswer{2, 5, SaveAnswer::keep}, kChannelSession);
+    CHECK(messages_to<SaveOfferAnswer>(h, 2).size() == 1);
+    h.clear();
+    h.receive(2, offered_part(1, 1, 0), kChannelSession);
+    h.receive(1, offered_part(2, 1, 0), kChannelSession);
+    CHECK(h.sent.empty());
+  }
+  SUBCASE("the host leaves: what was offered to it is over") {
+    h.session.disconnected(1, h.now);
+    h.collect();
+    h.clear();
+    h.receive(3, offered_part(2, 1, 0), kChannelSession);
+    h.receive(2, offered_part(2, 1, 0), kChannelSession);
+    CHECK(h.sent.empty());
+  }
+}
+
 TEST_CASE("the host's save: SAVE_ASK goes to the host, SAVE_PART from the host to the asker or everyone") {
   Harness h;
   h.join(1, "Link");  // the first player hosts
@@ -7363,6 +7561,110 @@ TEST_CASE("difficulty: automatic by the number of players until the host chooses
   CHECK(h.difficulty_to(1) == std::vector<Difficulty>{two});
   CHECK(h.difficulty_to(2) == std::vector<Difficulty>{two});
   CHECK(h.session.difficulty() == two);
+}
+
+// design-extras-same-in-every-game-0153 P1: a scene's extra enemies are planned with one number in every game.
+TEST_CASE("scene enemies: a scene's count is the first above 100% and stays while anyone is in it") {
+  using Told = std::vector<SceneEnemies>;
+  Harness h;
+  h.join(1, "Link");
+  CHECK(h.scene_counts_to(1) == Told{SceneEnemies{}});  // this server says them
+  CHECK_FALSE(h.difficulty_first.contains(1));          // said before any count was
+  h.join(2, "Zelda");
+  CHECK_FALSE(h.difficulty_first.contains(2));
+  h.receive(1, sample_in("Field"), kChannelPlayerSamples);
+  h.receive(2, sample_in("Field"), kChannelPlayerSamples);
+  h.clear();
+
+  SUBCASE("a third joins: the scene keeps 125 for all, a scene entered empty gets 150") {
+    h.join(3, "Saria");
+    CHECK(h.session.difficulty().values.count_pct == 150);
+    CHECK(h.scene_counts_to(1).empty());
+    CHECK(h.scene_counts_to(2).empty());
+    h.clear();
+    h.receive(3, sample_in("Lake"), kChannelPlayerSamples);
+    CHECK(h.scene_counts_to(3) == Told{{"Lake", 150}});  // once
+    h.clear();
+    h.receive(3, sample_in("Field"), kChannelPlayerSamples);
+    CHECK(h.scene_counts_to(3) == Told{{"Field", 125}});
+    h.receive(3, present_in("Field", {}), kChannelOwnership);
+    CHECK(h.scene_counts_to(3).size() == 1);
+    // It leaves the session: nobody is told a thing, the scene keeps its number.
+    h.clear();
+    h.session.disconnected(3, h.now);
+    h.collect();
+    CHECK(h.scene_counts.empty());
+  }
+  SUBCASE("the last one out: forgotten, the next entry takes the count then") {
+    h.receive(1, sample_in("Lake"), kChannelPlayerSamples);
+    h.join(3, "Saria");
+    h.receive(2, sample_in("Lake"), kChannelPlayerSamples);
+    CHECK(h.scene_counts_to(2) == Told{{"Lake", 125}});
+    h.clear();
+    h.receive(2, sample_in("Field"), kChannelPlayerSamples);
+    CHECK(h.scene_counts_to(2) == Told{{"Field", 150}});
+  }
+  SUBCASE("lowered to 100: a scene with players keeps its number, one entered now has none") {
+    h.receive(1, Difficulty{0, false, DifficultyPreset::normal, {}}, kChannelSession);
+    CHECK(h.session.difficulty().values.count_pct == 100);
+    CHECK(h.scene_counts.empty());
+    h.receive(2, sample_in("Lake"), kChannelPlayerSamples);
+    CHECK(h.scene_counts_to(2) == Told{{"Lake", 0}});
+    h.receive(2, sample_in("Field"), kChannelPlayerSamples);
+    CHECK(h.scene_counts_to(2).back() == SceneEnemies{"Field", 125});
+  }
+  SUBCASE("the same scene loaded again: told again, once") {
+    h.receive(2, present_in("Field", {}), kChannelOwnership);  // (its entry is done)
+    CHECK(h.scene_counts_to(2).empty());
+    h.receive(2, PlayerStatus{0, status::loading}, kChannelSession);
+    h.receive(2, PlayerStatus{0, 0}, kChannelSession);
+    h.receive(2, present_in("Field", {}), kChannelOwnership);
+    h.receive(2, present_in("Field", {}), kChannelOwnership);
+    CHECK(h.scene_counts_to(2) == Told{{"Field", 125}});
+    CHECK(h.scene_counts_to(1).empty());
+  }
+  SUBCASE("to the title and back into the same scene: the old number is taken back, the entry tells the new one") {
+    h.receive(1, sample_in("Lake"), kChannelPlayerSamples);
+    h.receive(2, present_in("Field", {}), kChannelOwnership);
+    h.join(3, "Saria");
+    h.clear();
+    h.receive(2, present_in("", {}), kChannelOwnership);
+    CHECK(h.scene_counts_to(2) == Told{SceneEnemies{}});
+    h.clear();
+    h.receive(2, present_in("Field", {}), kChannelOwnership);
+    CHECK(h.scene_counts_to(2) == Told{{"Field", 150}});
+  }
+  SUBCASE("a game cannot say it") {
+    h.receive(2, SceneEnemies{"Field", 300}, kChannelSession);
+    CHECK(h.scene_counts.empty());
+    h.join(3, "Saria");
+    h.receive(3, sample_in("Field"), kChannelPlayerSamples);
+    CHECK(h.scene_counts_to(3).back() == SceneEnemies{"Field", 125});
+  }
+}
+
+TEST_CASE("scene enemies: a scene at 100% with players gets its number when the count rises, the same for all") {
+  using Told = std::vector<SceneEnemies>;
+  Harness h;
+  h.join(1, "Link");
+  h.receive(1, sample_in("Field"), kChannelPlayerSamples);
+  CHECK(h.scene_counts_to(1) == Told{SceneEnemies{}, {"Field", 0}});  // alone: the game as it is
+  h.clear();
+  h.join(2, "Zelda");
+  CHECK(h.scene_counts_to(1) == Told{{"Field", 125}});
+  h.receive(2, sample_in("Field"), kChannelPlayerSamples);
+  CHECK(h.scene_counts_to(2) == Told{SceneEnemies{}, {"Field", 125}});
+  // The host's level too, for a scene with two players at 100%.
+  Harness g;
+  g.join(1, "Link");
+  g.receive(1, Difficulty{0, false, DifficultyPreset::normal, {}}, kChannelSession);
+  g.join(2, "Zelda");
+  g.receive(1, sample_in("Field"), kChannelPlayerSamples);
+  g.receive(2, sample_in("Field"), kChannelPlayerSamples);
+  g.clear();
+  g.receive(1, Difficulty{0, false, DifficultyPreset::hard, {}}, kChannelSession);
+  CHECK(g.scene_counts_to(1) == Told{{"Field", 150}});
+  CHECK(g.scene_counts_to(2) == Told{{"Field", 150}});
 }
 
 // The owner (2026-11-25): the host picks the difficulty when making the lobby (HosCoopHostOptions::difficulty,
@@ -7963,6 +8265,33 @@ TEST_CASE("mods: each player's list is passed on and given to joiners, and share
   CHECK(messages_to<ModSettings>(h, 5).empty());
 }
 
+// design-trial-six-merge-0153: the Trial of Courage features' own mod id beside "coop": no mod of that id is in any
+// MOD_LIST, and the server needs none.
+TEST_CASE("mod data: coop.trial is relayed, kept for a joiner beside coop's 8 keys, and cleared") {
+  Harness h;
+  h.join(1, "Link");
+  h.join(2, "Zelda");
+  for (int i = 0; i < 8; ++i) {
+    h.now += kSecond;
+    h.receive(1, ModData{0, "coop", "key" + std::to_string(i), {1}}, kChannelSession);
+  }
+  h.clear();
+  h.now += kSecond;
+  const std::vector<std::uint8_t> tally(64, 7);
+  h.receive(1, ModData{0, "coop.trial", "tally", tally}, kChannelSession);
+  CHECK(only_message_to<ModData>(h, 2) == ModData{1, "coop.trial", "tally", tally});
+  CHECK(h.session.stats().mod_data_refused == 0);
+  h.clear();
+  h.join(3, "Saria");
+  const auto told = messages_to<ModData>(h, 3);
+  CHECK(told.size() == 9);
+  CHECK(std::find(told.begin(), told.end(), ModData{1, "coop.trial", "tally", tally}) != told.end());
+  h.clear();
+  h.now += kSecond;
+  h.receive(1, ModData{0, "coop.trial", "tally", {}}, kChannelSession);
+  CHECK(only_message_to<ModData>(h, 2) == ModData{1, "coop.trial", "tally", {}});
+}
+
 // MOD_DATA (protocol 18, issue 250): each player's own values, kept by the server per player, mod and key.
 TEST_CASE("mod data: relayed with the sender's number, kept for joiners, cleared, forgotten when the player leaves") {
   Harness h;
@@ -8293,6 +8622,52 @@ TEST_CASE("seed gate: on the host's seed you join, and without it, with other fi
   CHECK(messages_of<PlayerJoined>(h, 1).size() == 1);
 }
 
+TEST_CASE("enemy gate: only games with the host's enemy files join, the next host's after it leaves") {
+  EnemyFiles files;
+  files.built.fill(1);
+  files.extra.fill(2);
+  files.bits = EnemyFiles::kExtra;
+  EnemyFiles other = files;
+  other.extra[0] = 9;
+  const auto join = [](Harness& h, ConnectionId id, const char* name, std::optional<EnemyFiles> enemies) {
+    h.connect(id);
+    Hello hello = hello_from(name);
+    hello.enemies = std::move(enemies);
+    h.receive(id, hello, kChannelSession);
+    return h.to(id);
+  };
+  for (const std::optional<EnemyFiles>& host : {std::optional<EnemyFiles>(), std::optional(files)}) {
+    CAPTURE(host.has_value());
+    Harness h({}, false, /*seed_gate=*/true);
+    CHECK(welcomed(join(h, 1, "Link", host)));   // the first player hosts: never checked
+    // Its MOD_LIST is not in yet: the joiner waits, as for a seed, and is then checked.
+    const auto early = join(h, 2, "Zelda", host);
+    CHECK_FALSE(welcomed(early));
+    CHECK_FALSE(refused_of(early));
+    const auto wrong = join(h, 3, "Saria", other);
+    CHECK_FALSE(refused_of(wrong));
+    h.receive(1, ModList{0, {}}, kChannelSession);
+    CHECK(welcomed(h.to(2)));
+    const auto r = refused_of(h.to(3));
+    REQUIRE(r);
+    CHECK(r->reason == RefuseReason::wrong_world);
+    REQUIRE(r->world);
+    CHECK(r->world->mismatch == WorldMismatch::enemies);
+    CHECK(r->world->host_name == "Link");
+    CHECK(r->world->host_enemies == host);
+    // The host has some and the joiner none, or the other way round.
+    const auto lacks = refused_of(join(h, 4, "Darunia", host ? std::nullopt : std::optional(files)));
+    REQUIRE(lacks);
+    CHECK(lacks->world->mismatch == WorldMismatch::enemies);
+    CHECK(h.session.stats().world_refused == 2);
+    CHECK(h.session.player_count() == 2);
+    // The host leaves: the next one's own files decide.
+    h.receive(2, ModList{0, {}}, kChannelSession);
+    h.session.disconnected(1, h.now);
+    CHECK(welcomed(join(h, 5, "Ruto", host)));
+  }
+}
+
 TEST_CASE("seed gate: a host on the base game takes only games on the base game") {
   Harness h({}, false, /*seed_gate=*/true);
   h.join(1, "Link");
@@ -8595,6 +8970,42 @@ TEST_CASE("a story cutscene's end goes to the others in the sender's scene only,
   h.clear();
   h.receive(3, sample_in("KokiriForest"), kChannelPlayerSamples);
   CHECK(messages_to<StoryEnd>(h, 3).empty());
+}
+
+TEST_CASE("a story start said again goes to the sender's scene, also to a game coming in within the second (0153)") {
+  ObjectHarness h;
+  h.join(4, "Darunia");
+  h.receive(1, sample_in("SacredForestMeadow"), kChannelPlayerSamples);  // it came from there (the late one below)
+  h.receive(1, sample_in("ForestTemple"), kChannelPlayerSamples);
+  h.receive(2, sample_in("ForestTemple"), kChannelPlayerSamples);
+  h.receive(3, sample_in("SacredForestMeadow"), kChannelPlayerSamples);
+  h.receive(4, sample_in("SacredForestMeadow"), kChannelPlayerSamples);
+  h.clear();
+  StoryRuns r{0, "ForestTemple", "Dm_ForestTemple_0015", {0.0f, 100.0f, -3.5f}, story_runs::running};
+  h.receive(1, r, kChannelSession);
+  REQUIRE(messages_to<StoryRuns>(h, 2).size() == 1);
+  CHECK(messages_to<StoryRuns>(h, 2).front().player_number == 1);
+  CHECK(messages_to<StoryRuns>(h, 2).front().place == r.place);
+  CHECK(messages_to<StoryRuns>(h, 1).empty());
+  CHECK(messages_to<StoryRuns>(h, 3).empty());
+  // Player 3 comes in half a second later: sent to it once; player 4 past the second: the next word.
+  h.clear();
+  h.now += 500'000;
+  h.receive(3, sample_in("ForestTemple"), kChannelPlayerSamples);
+  CHECK(messages_to<StoryRuns>(h, 3).size() == 1);
+  CHECK(messages_to<StoryRuns>(h, 2).empty());
+  h.clear();
+  h.now += 1'500'000;
+  h.receive(4, sample_in("ForestTemple"), kChannelPlayerSamples);
+  CHECK(messages_to<StoryRuns>(h, 4).empty());
+  h.receive(1, r, kChannelSession);
+  CHECK(messages_to<StoryRuns>(h, 4).size() == 1);
+  // Late, from the scene the sender left: withheld.
+  h.clear();
+  r.scene = "SacredForestMeadow";
+  h.receive(1, r, kChannelSession);
+  for (const ConnectionId id : {1, 2, 3, 4}) CHECK(messages_to<StoryRuns>(h, id).empty());
+  CHECK(h.session.stats().scene_relay_late == 1);
 }
 
 TEST_CASE("a switch state goes to the others in the sender's scene only, never kept (room-objects)") {
@@ -15226,6 +15637,7 @@ TEST_CASE("a room left empty by a drop keeps its breaks, grass and kills for the
   h.receive(9, present_in("DekuTree", {placed(8)}), kChannelOwnership);
   h.walk_in();
   CHECK(h.told_all());
+  CHECK(h.scene_counts_to(1) == std::vector<SceneEnemies>{{"DekuTree", 125}});  // its enemy count too
   // The window over, nothing is forgotten while players are in the room.
   h.pass(120'000'000, 9);
   CHECK(h.session.stats().drop_kept_forgotten == 0);
@@ -17025,6 +17437,22 @@ TEST_CASE("design-rogue-bosses B0: a Trial boss is made only while the host's ru
   CHECK(h.session.stats().spawn_refused_actor == 2);
 }
 
+TEST_CASE("design-trial-six-merge-0153: a Trial run's chest and pot reach the others only while the host's run is on") {
+  GuardHarness h;
+  const auto made = [](std::uint64_t v) { return ObjectId{ObjectKind::made, 1, (std::uint64_t{2} << 42) | v}; };
+  h.receive(1, ObjectSpawn{0, made(1), "Obj_Pot_A_01", 0, state_at(1, 1)}, kChannelOwnership);
+  CHECK(h.session.object_count() == 0);
+  CHECK(h.session.stats().spawn_refused_actor == 1);
+  h.receive(1, ModData{0, "coop", "trial_run", {1, 2, 3}}, kChannelSession);  // the host's run is on
+  h.receive(1, ObjectSpawn{0, made(2), "Obj_Pot_A_01", 0, state_at(1, 1)}, kChannelOwnership);
+  h.receive(1, ObjectSpawn{0, made(3), "Obj_TBox_A_01", 0, state_at(1, 1)}, kChannelOwnership);
+  CHECK(h.session.object_count() == 2);
+  REQUIRE(messages_to<ObjectSpawn>(h, 2).size() == 2);
+  CHECK(messages_to<ObjectSpawn>(h, 2)[0].id == made(2));  // the kind's bits come through
+  h.receive(1, ObjectSpawn{0, made(4), "Obj_TBox_A_06", 0, state_at(1, 1)}, kChannelOwnership);  // no prop of a run
+  CHECK(h.session.stats().spawn_refused_actor == 2);
+}
+
 TEST_CASE("fix-spawn-grief-0144: a flood of made enemies is capped by rate and by live count") {
   GuardHarness h;
   std::uint64_t n = 0;
@@ -17134,6 +17562,9 @@ TEST_CASE("fix-spawn-grief-0144: a flood of DUNGEON_EVENT / SWITCH_STATE / STORY
   h.now += 1'000'000;
   h.receive(3, StoryEnd{0, 7, 0}, kChannelSession);
   CHECK(messages_to<StoryEnd>(h, 1).size() == 41);
+  // STORY_RUNS is of the same count (0153): 19 of the second's 20 are left.
+  for (int i = 0; i < 30; ++i) h.receive(3, StoryRuns{0, "Graveyard", "Dm_Kakariko_0040", {}, 0}, kChannelSession);
+  CHECK(messages_to<StoryRuns>(h, 1).size() == 19);
 }
 
 TEST_CASE("fix-spawn-grief-0144: a boss death from a game not in that scene is relayed but never kept for joiners") {

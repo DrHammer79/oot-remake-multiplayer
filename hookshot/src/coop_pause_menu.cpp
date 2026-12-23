@@ -17,6 +17,9 @@
 #include "coop/protocol/difficulty.hpp"
 #include "coop_i18n.h"
 #include "coop_list_pages.h"
+#include "coop_menu_tint.h"
+#include "coop_rogue_feats.h"
+#include "coop_rogue_kits.h"
 #include "coop_rogue_run.h"
 #include "coop_steam_link.h"
 
@@ -465,6 +468,7 @@ const char* PageWord(Page page) {
     case Page::kAddress: return "address";
     case Page::kFindOptions: return "find-options";
     case Page::kTrial: return "trial";
+    case Page::kTrialFeats: return "trial-feats";
     case Page::kCustomDifficulty: return "custom-difficulty";
     }
     return "unknown";
@@ -788,7 +792,14 @@ Menu::Line Menu::TrialRow() const {
                                                        : std::string("Off"));
     r.own_value = t.state == 3;   // ("Wave 3": a number, never looked up)
     return {r, Act::kOpenTrial,
-            "Waves of enemies in a sealed arena, with a starter kit. Your story save is not changed."};
+            "Waves of enemies in a sealed arena, with a kit you pick. Your story save is not changed."};
+}
+
+// Each player's own kit, a guest's too: turned while no run is on, and not while the run we left may take us back (we
+// come back with the kit we left with).
+bool Menu::TrialKitPick() const {
+    const Session::Trial& t = session_.trial;
+    return t.shown && t.offered && !TrialOn() && (t.host_state == 0 || t.never_in);
 }
 
 void Menu::TrialLines(std::vector<Line>& out) const {
@@ -810,6 +821,16 @@ void Menu::TrialLines(std::vector<Line>& out) const {
                    "Field at dusk (a story file that has reached the field)."};
         arena.read = !pick;
         out.push_back(arena);
+    }
+    if (t.state != 5) {   // design-trial-hero-kits-0153 (not at the result: its lines fill the page, Again keeps the kit)
+        const bool pick = TrialKitPick();
+        const auto& kit = CoopRogueKits::Of(pick ? CoopRogueKits::ByKey(options_.trial_kit) : t.kit);
+        Row r = Choice("Kit", std::string(kit.name));
+        r.fixed = !pick;
+        r.left = r.right = pick;
+        Line line{r, Act::kTrialKit, "Every player picks their own. " + std::string(kit.help)};
+        line.read = !pick;
+        out.push_back(line);
     }
     if (TrialOn()) {
         static constexpr const char* kStates[] = {"Off", "Travelling", "Get ready", "Wave", "Over", "Result", "Going back"};
@@ -851,9 +872,9 @@ void Menu::TrialLines(std::vector<Line>& out) const {
             out.push_back({Action(t.never_in ? "Join run" : "Rejoin run", "", ending), Act::kTrialRejoin,
                            ending ? std::string("The run is ending: wait for the host's next one.")
                            : t.never_in
-                               ? std::string("Saves, then the title screen and a starter kit. You join at the next "
+                               ? std::string("Saves, then the title screen and your kit. You join at the next "
                                              "wave and get the picks the party has earned.")
-                               : std::string("Saves, then the title screen and a fresh starter kit. You keep your "
+                               : std::string("Saves, then the title screen and your kit, fresh. You keep your "
                                              "picks.")});
             return;
         }
@@ -879,20 +900,52 @@ void Menu::TrialLines(std::vector<Line>& out) const {
     }
     if (session_.trial.state == 5) {
         if (!Guest()) {
-            out.push_back({Action("Again", ""), Act::kTrialAgain, "A fresh run from wave 1, with the starter kit again."});
+            out.push_back({Action("Again", ""), Act::kTrialAgain, "A fresh run from wave 1, with your kit again."});
         }
         out.push_back({Action("Back", ""), Act::kTrialBack, "Back to your story file as it was saved."});
         return;
     }
     if (!TrialOn()) {
         out.push_back({Action("Start run", "", !t.problem.empty()), Act::kTrialStart,
-                       t.problem.empty() ? std::string("Saves, goes to the title and loads a run file with a "
-                                                       "starter kit, then the arena. Your story save stays as it was.")
+                       t.problem.empty() ? std::string("Saves, goes to the title and loads a run file with "
+                                                       "your kit, then the arena. Your story save stays as it was.")
                                          : t.problem});
         return;
     }
     out.push_back({Action("End run", "", session_.trial.state == 6), Act::kTrialEnd,
                    "Ends the run: back to your story file as it was saved."});
+}
+
+// design-trial-feats-0153: every feat, its number or Done, and what it gives; the switch over what they give. The same
+// for everyone, a guest too (each game its own).
+constexpr std::size_t kFeatRows = 5;   // (under Page and Feat rewards: 7 rows)
+
+int Menu::TrialFeatsPages() const {
+    return std::max(1, static_cast<int>((session_.trial.feats.size() + kFeatRows - 1) / kFeatRows));
+}
+
+void Menu::TrialFeatsLines(std::vector<Line>& out) const {
+    const auto& feats = session_.trial.feats;
+    const int page = std::clamp(trial_feats_page_, 0, TrialFeatsPages() - 1);
+    out.push_back({Choice("Page", std::to_string(page + 1) + "/" + std::to_string(TrialFeatsPages())),
+                   Act::kTrialFeatsPage, "Left and Right (or A) turn the page of feats."});
+    out.push_back({Choice("Feat rewards", options_.trial_feats_all ? "All open" : "Earned"), Act::kTrialFeatRewards,
+                   "Yours alone. Earned: a feat gives its reward once it is done. All open: you have every reward now, "
+                   "and the feats still count."});
+    const std::size_t from = static_cast<std::size_t>(page) * kFeatRows;
+    for (std::size_t i = from; i < feats.size() && i < from + kFeatRows; ++i) {
+        const auto at = CoopRogueFeats::IndexOf(feats[i].id);
+        if (!at) continue;
+        const CoopRogueFeats::Row& feat = CoopRogueFeats::kFeats[*at];
+        Row r = Info(Choice(feat.goal, feats[i].done ? std::string("Done")
+                                                     : std::to_string(feats[i].have) + " / " + std::to_string(feat.need)));
+        r.own_value = !feats[i].done;   // (a number, never looked up)
+        if (feats[i].done) r.tint = CoopMenuTint::kGold;
+        const std::string gives(CoopRogueFeats::GivesText(feat));
+        Line line{r, Act::kNone, std::string(feat.help) + " Gives: " + (gives.empty() ? "a mark on this list." : gives)};
+        line.read = true;
+        out.push_back(line);
+    }
 }
 
 int Menu::HvPages() const { return kHvPages; }
@@ -1311,6 +1364,7 @@ std::vector<Menu::Line> Menu::Lines() const {
                            "Starts a game on this PC and makes a code. Friends paste it in Join a game."});
             out.push_back({PageRow("Join a game", "Off"), Act::kOpenJoin,
                            "Joins a friend's game with their code. You play on their save; yours are not touched."});
+            if (session_.title_row && !title_) out.push_back({Action("Title screen", ""), Act::kToTitle, kTitleRowHelp});
         }
         if (InSession() && local_.asked == 0 && local_.player < kLocalFewest) {   // (a friend's game or an online one:
                                                                                   // local co-op hosts its own)
@@ -1327,7 +1381,8 @@ std::vector<Menu::Line> Menu::Lines() const {
             out.push_back({Choice("Model", model_.empty() ? std::string("Link") : model_), Act::kModel,
                            "Your Link as a custom model from your coop-models folder, from the next start. Players with "
                            "the same model installed see it; the others see Link."});
-            if (!SameModel(model_, model_worn_)) {
+            // (not beside the Title screen row: the page is <= 7 rows)
+            if (!SameModel(model_, model_worn_) && !(session_.title_row && !title_ && !InSession())) {
                 out.push_back({Action("Restart to wear it", model_restart_armed_ ? std::string("Press again") : std::string()),
                                Act::kModelRestart,
                                "The model applies at the next start. Press twice to restart the game now (save first)."});
@@ -1400,12 +1455,21 @@ std::vector<Menu::Line> Menu::Lines() const {
             const bool off = host;
             // (the last join's answer, a refusal, as a line of the page; gone with the next press)
             if (!note_.empty() && note_[0].rfind("Turned away", 0) == 0) out.push_back({Note(note_[0]), Act::kNone, {}});
+            if (session_.saving) {
+                out.push_back({Action("Cancel join", ""), Act::kLeave, "Stays in your game: nothing is joined."});
+            } else if (session_.unsaved) {
+                out.push_back({Action("Join without saving", "Join", off), Act::kJoinUnsaved,
+                               "Joins now. What you did since your last save is lost."});
+            }
             out.push_back({Action("Paste code and join", "Paste", off), Act::kPasteJoin,
-                           "Pastes the invite code or address your friend sent you and joins their game."});
+                           session_.save_first ? kPasteSavesHelp
+                                               : "Pastes the invite code or address your friend sent you and joins their game."});
             if (!rejoin_code_.empty()) {
                 out.push_back({NamedAction("Join ", rejoin_host_, " again", "Join", off), Act::kRejoin,
-                               "Joins the last game you were in, with the same code. It works while your friend is still "
-                               "hosting that game."});
+                               session_.save_first && !session_.rejoin_keeps
+                                   ? kRejoinSavesHelp
+                                   : "Joins the last game you were in, with the same code. It works while your friend is still "
+                                     "hosting that game."});
             }
             // (a list's count once it was heard: the kind listed last; the other says nothing until it is opened)
             const auto count = [this](bool online) {
@@ -1608,6 +1672,9 @@ std::vector<Menu::Line> Menu::Lines() const {
         out.push_back({Toggle("Name tags", options_.name_tags), Act::kNameTags,
                        "The other players' names over their heads. Off: you see no name tags; nothing changes for "
                        "the others."});
+        out.push_back({Choice("Party health", options_.party_bar ? "Bar" : "Hearts"), Act::kPartyHealth,
+                       "The other players' health at the left of the screen: rows of hearts, or one small bar each. "
+                       "Your own hearts stay as they are."});
         if (!models_.empty()) {   // (design-custom-models-0145 phase 2)
             out.push_back({Toggle("Show others' custom models", options_.others_models), Act::kOthersModels,
                            "Other players in a custom model you have installed too show as that model. Off: they "
@@ -1753,6 +1820,17 @@ std::vector<Menu::Line> Menu::Lines() const {
         break;
     case Page::kTrial:
         TrialLines(out);
+        // design-trial-feats-0153: last on the page whoever reads it and whatever the run does (at most 7 rows)
+        if (session_.trial.offered && !session_.trial.feats.empty()) {
+            const auto& feats = session_.trial.feats;
+            const auto done = std::count_if(feats.begin(), feats.end(), [](const auto& f) { return f.done; });
+            Row r = PageRow("Feats", std::to_string(done) + " / " + std::to_string(feats.size()));
+            r.own_value = true;
+            out.push_back({r, Act::kOpenTrialFeats, "Goals of your own over all your runs: how far you are, and which are done."});
+        }
+        break;
+    case Page::kTrialFeats:
+        TrialFeatsLines(out);
         break;
     case Page::kRules: case Page::kDownButNotOut: case Page::kSharedItems: case Page::kDifficulty:
     case Page::kGameModes: case Page::kHvSetup: case Page::kHvRules: {
@@ -1773,6 +1851,10 @@ std::vector<Menu::Line> Menu::Lines() const {
         }
         if (page_ == Page::kSharedItems) {
             take({Act::kGoldSkulltulas, Act::kFloorSwitches, Act::kPickups});
+            if ((session_.hosting || host_now) && !guest && session_.newer_save_down) {   // (design-rehost-newer-save-0153)
+                out.push_back({Action("Newer save turned down", "Ask again"), Act::kNewerSaveAsk,
+                               "You kept your older save. Brings the question back: Your game, Take or Keep."});
+            }
             break;
         }
         // (Heroes vs Villains: the first host's values, set as it hosted; a migrated host sees them as a guest does)
@@ -1851,12 +1933,15 @@ std::vector<Menu::Line> Menu::Lines() const {
         }
         out.push_back({Note(session_.hosting ? "Everyone in your game is sent back to their own game."
                             : host_now       ? "The game goes on without you: the player in it longest hosts it."
-                                             : "Your friend's game goes on without you."),
+                            // (guest-leave-to-title-0153: said here, as Your game's own help gives way to the session's lines)
+                            : session_.leave_to_title ? "You go back to the title screen and your own saves."
+                                                      : "Your friend's game goes on without you."),
                        Act::kNone, {}});
         out.push_back({Action("No, stay"), Act::kNo, "Keeps the game going."});
         out.push_back({Action("Yes"), Act::kYes, session_.hosting ? "Ends your game for everyone in it."
-                                                 : host_now       ? "Leaves the game."
-                                                                  : "Leaves your friend's game."});
+                                                 : host_now ? (session_.leave_to_title ? kLeaveHostNowToTitleHelp : "Leaves the game.")
+                                                 : session_.leave_to_title ? kLeaveToTitleHelp
+                                                                           : "Leaves your friend's game."});
         break;
     }
     case Page::kCustomize:   // (its own rows: coop_look_menu.h)
@@ -2138,6 +2223,7 @@ void Menu::TitleHostLines(std::vector<Line>& out, bool host, bool guest) const {
         out.push_back({NamedAction("Let in ", who, "", ""), Act::kLetIn, CoopI18n::TrAround("", who, " asks to join your game."), true});
         out.push_back({NamedAction("Refuse ", who, "", ""), Act::kRefuse, CoopI18n::TrAround("Turns ", who, " away. They can ask again."), true});
     }
+    NewerSaveLine(out);
     const std::string players =
         std::to_string(std::max(1, session_.players)) + "/" + std::to_string(options_.max_players);
     if (session_.public_game) {
@@ -2207,7 +2293,7 @@ bool Menu::BackLeaves() const {
     case Page::kMain: return true;
     case Page::kJoin: return !seed_offer_ && (!title_ || InSession());   // (the title's Join page: back to the list; a seed offer: No)
     case Page::kFind: return title_;
-    case Page::kAddress: case Page::kFindOptions: case Page::kTrial: return true;
+    case Page::kAddress: case Page::kFindOptions: case Page::kTrial: case Page::kTrialFeats: return true;
     case Page::kCustomize: return false;
     case Page::kHost:
     case Page::kLocal:
@@ -2303,6 +2389,10 @@ void Menu::Move(int step) {
 void Menu::Show(const CoopTitleMenu::Options& options) {
     options_ = options;
     shown_ = options;
+    if (!in_force_read_) {
+        in_force_ = options;
+        in_force_read_ = true;
+    }
     typing_ = false;
     typing_act_ = Act::kNone;
     typing_fresh_ = false;
@@ -2351,6 +2441,7 @@ void Menu::Open(Page page) {
     case Page::kDifficulty: Open(Page::kRules); Decide(Act::kOpenDifficulty); return;
     case Page::kGameModes: Open(Page::kRules); Decide(Act::kOpenGameModes); return;
     case Page::kTrial: Open(trial_from_ == Page::kHost ? Page::kHost : Page::kGameModes); Decide(Act::kOpenTrial); return;
+    case Page::kTrialFeats: Open(Page::kTrial); Decide(Act::kOpenTrialFeats); return;
     case Page::kHvSetup: Open(hv_setup_from_); Decide(Act::kOpenHvSetup); return;
     case Page::kHvRules: Open(Page::kHvSetup); Decide(Act::kOpenHvRules); return;
     case Page::kCustomDifficulty: Open(Page::kDifficulty); Decide(Act::kOpenCustomDifficulty); return;
@@ -2368,7 +2459,11 @@ void Menu::SetSession(Session session) {
         return;
     }
     const auto before = Lines();
-    const Act act = selected_ < before.size() ? before[selected_].act : Act::kNone;
+    Act act = selected_ < before.size() ? before[selected_].act : Act::kNone;
+    // (Cancel join goes with its wait, and Join without saving may come in its place: an A meant for the one never
+    // presses the other)
+    if (act == Act::kLeave && session_.saving && !session.saving && session.unsaved) act = Act::kPasteJoin;
+    const auto game = GameChosen();   // (the game rows share one Act)
     session_ = std::move(session);
     const auto after = Lines();
     if (typing_ &&
@@ -2390,6 +2485,7 @@ void Menu::SetSession(Session session) {
         selected_ = 0;
     }
     Clamp();
+    KeepGame(game);
     const bool in_game_page = page_ == Page::kYourGame || page_ == Page::kInvite || page_ == Page::kConnection ||
                               (page_ == Page::kQuestion && question_act_ != Act::kLocalStart &&
                                question_act_ != Act::kSteam) ||
@@ -2420,6 +2516,7 @@ void Menu::SetNote(std::vector<std::string> lines) {
     // never a note)
     const auto before = Lines();
     const Act act = selected_ < before.size() ? before[selected_].act : Act::kNone;
+    const auto game = GameChosen();
     note_ = std::move(lines);
     if (act != Act::kNone) {
         const auto after = Lines();
@@ -2431,6 +2528,7 @@ void Menu::SetNote(std::vector<std::string> lines) {
         }
     }
     Clamp();
+    KeepGame(game);
 }
 
 // Seed gate (docs/seed-gate.md): the offer's rows. Its words are the module's own (names, seed words): shown as they are.
@@ -2483,12 +2581,14 @@ void Menu::SetRejoin(std::string host, std::string code) {
     // A row that comes now is chosen (one press joins again); else the row chosen stays.
     const bool came = title_ && rejoin_code_.empty() && !Trim(code).empty() && !typing_;   // (P2: the pause Join keeps its cursor)
     const Act act = came ? Act::kRejoin : selected_ < before.size() ? before[selected_].act : Act::kNone;
+    const auto game = came ? std::nullopt : GameChosen();
     rejoin_host_ = Trim(host).empty() ? std::string("your friend") : std::string(Trim(host));
     rejoin_code_ = std::string(Trim(code));
     const auto after = Lines();
     const auto same = std::find_if(after.begin(), after.end(), [act](const Line& l) { return l.act == act; });
     selected_ = same != after.end() ? static_cast<std::size_t>(same - after.begin()) : 0;
     Clamp();
+    KeepGame(game);
 }
 
 void Menu::SetVoiceStatus(std::string words, std::string note) {
@@ -2982,6 +3082,7 @@ bool Menu::Press(Input input) {
         case Page::kDifficulty: Go(Page::kRules, Act::kOpenDifficulty); break;
         case Page::kGameModes: Go(Page::kRules, Act::kOpenGameModes); break;
         case Page::kTrial: Go(trial_from_, Act::kOpenTrial); break;
+        case Page::kTrialFeats: Go(Page::kTrial, Act::kOpenTrialFeats); break;
         case Page::kHvSetup: Go(hv_setup_from_, Act::kOpenHvSetup); break;
         case Page::kHvRules: Go(Page::kHvSetup, Act::kOpenHvRules); break;
         case Page::kCustomDifficulty: Go(custom_from_, Act::kOpenCustomDifficulty); break;
@@ -3128,6 +3229,10 @@ void Menu::Decide(Act act) {
         request_ = Request{Request::Kind::kCopyVpn, {}};
         break;
     case Act::kLeave:
+        if (session_.saving) {   // (Cancel join: nothing has started, nothing to ask)
+            request_ = Request{Request::Kind::kLeave, {}};
+            break;
+        }
         Ask(Act::kLeave);   // (a question page, No first: design-menu-ux 3.1; no "press again" timer)
         break;
     case Act::kYes: {
@@ -3205,6 +3310,12 @@ void Menu::Decide(Act act) {
         Go(Page::kCustomDifficulty);
         break;
     case Act::kResync: request_ = Request{Request::Kind::kResync, {}}; break;
+    case Act::kNewerSave:
+        if (session_.newer_save.empty()) break;
+        request_ = Request{Request::Kind::kNewerSave, (newer_keep_ ? "keep " : "take ") + session_.newer_save};
+        newer_keep_ = false;   // (the next one starts on Take again)
+        break;
+    case Act::kNewerSaveAsk: request_ = Request{Request::Kind::kNewerSave, "ask"}; break;
     case Act::kUnstuck: request_ = Request{Request::Kind::kUnstuck, {}}; break;
     case Act::kOpenTrial:
         if (!session_.trial.shown) break;   // (LICHII_COOP_TRIAL=0: an old page word lands on Game modes)
@@ -3220,8 +3331,16 @@ void Menu::Decide(Act act) {
         // (rca-trial-stale-run-rejoin-0144: a guest that owns its run too)
         if (TrialOn() && (!Guest() || session_.trial.own)) request_ = Request{Request::Kind::kTrialEnd, {}};
         break;
+    case Act::kOpenTrialFeats:
+        if (!session_.trial.shown || page_ != Page::kTrial) break;   // (an old page word with the Trial off)
+        trial_feats_page_ = 0;
+        Go(Page::kTrialFeats);
+        break;
+    case Act::kTrialFeatsPage: Change(act, 1); break;
+    case Act::kTrialKit: Change(act, 1); break;
     case Act::kTrialArena: Change(act, 1); break;   // (design-rogue-field-arena F1: A turns it as Right does)
     case Act::kTrialInfo: break;   // (read only)
+    case Act::kTrialFeatRewards: Change(act, 0); break;
     case Act::kTrialAgain:   // (design-rogue-core P1c: at the result, host/solo)
         if (session_.trial.state == 5 && !Guest()) request_ = Request{Request::Kind::kTrialAgain, {}};
         break;
@@ -3297,6 +3416,12 @@ void Menu::Decide(Act act) {
         typing_act_ = Act::kHostPort;
         typing_fresh_ = true;
         break;
+    case Act::kJoinUnsaved:
+        request_ = Request{Request::Kind::kJoinUnsaved, {}};
+        break;
+    case Act::kToTitle:
+        request_ = Request{Request::Kind::kToTitle, {}};
+        break;
     case Act::kJoinNow:
         request_ = Request{Request::Kind::kJoin, join_};
         break;
@@ -3365,15 +3490,9 @@ void Menu::Decide(Act act) {
         typing_fresh_ = false;
         break;
     case Act::kFindGame: {
-        // (which game: the game rows before the selected one, in the order Lines put them)
-        const auto lines = Lines();
-        std::size_t k = 0;
-        for (std::size_t i = 0; i < selected_ && i < lines.size(); ++i) k += lines[i].act == Act::kFindGame ? 1 : 0;
-        const bool title_list = title_;
-        const std::vector<Found> games = title_list ? TitleFound() : FoundShown();
-        if (!title_list) k += static_cast<std::size_t>(FindPage(games.size()) * FindPerPage());   // (the page's first)
-        if (k >= games.size()) break;
-        const Found& g = games[k];
+        const auto chosen = GameChosen();
+        if (!chosen) break;
+        const Found& g = *chosen;
         if (g.steam && g.is_public && CoopTitleMenu::RoomNameOk(g.steam_room)) {
             // A friend's public game (design-lobby-sections-0144): its Steam code with its room's public password,
             // joined at once as a public game on the list is. Nothing of the password is shown or kept.
@@ -3497,6 +3616,7 @@ void Menu::Decide(Act act) {
     case Act::kMapPlayers:
     case Act::kMapNames:
     case Act::kNameTags:
+    case Act::kPartyHealth:
     case Act::kOthersModels:
     case Act::kModel:
     case Act::kEnemyHearts:
@@ -3659,6 +3779,18 @@ void Menu::Change(Act act, int step) {
                          HvSetupPages();
         Clamp();
         break;
+    case Act::kTrialFeatRewards: {
+        const bool want = step > 0 ? true : step < 0 ? false : !options_.trial_feats_all;
+        if (want == options_.trial_feats_all) break;
+        options_.trial_feats_all = want;
+        request_ = Request{Request::Kind::kSave, {}};
+        break;
+    }
+    case Act::kTrialFeatsPage:   // (round at both ends)
+        trial_feats_page_ = (std::clamp(trial_feats_page_, 0, TrialFeatsPages() - 1) +
+                             (step < 0 ? TrialFeatsPages() - 1 : 1)) % TrialFeatsPages();
+        Clamp();
+        break;
     case Act::kHvPage:   // (round at both ends, as Find a game's)
         hv_page_ = (std::clamp(hv_page_, 0, HvPages() - 1) + (step < 0 ? HvPages() - 1 : 1)) % HvPages();
         Clamp();
@@ -3783,6 +3915,10 @@ void Menu::Change(Act act, int step) {
         options_.auto_rejoin = step > 0 ? true : step < 0 ? false : !options_.auto_rejoin;
         request_ = Request{Request::Kind::kSave, {}};
         break;
+    case Act::kPartyHealth:   // (Hearts, Bar)
+        options_.party_bar = step > 0 ? true : step < 0 ? false : !options_.party_bar;
+        request_ = Request{Request::Kind::kSave, {}};
+        break;
     case Act::kEnemyHearts:
         options_.enemy_hearts = step > 0 ? true : step < 0 ? false : !options_.enemy_hearts;
         request_ = Request{Request::Kind::kSave, {}};
@@ -3834,6 +3970,12 @@ void Menu::Change(Act act, int step) {
         request_ = Request{Request::Kind::kSave, {}};
         break;
     }
+    case Act::kTrialKit:
+        if (!TrialKitPick()) break;
+        options_.trial_kit =
+            std::string(CoopRogueKits::Of(CoopRogueKits::Next(CoopRogueKits::ByKey(options_.trial_kit), step)).key);
+        request_ = Request{Request::Kind::kSave, {}};
+        break;
     case Act::kRace: {
         const bool want = step > 0 ? true : step < 0 ? false : !options_.race;
         if (want && !options_.race && options_.hv.on) break;   // (its row says why)
@@ -3974,6 +4116,9 @@ void Menu::Change(Act act, int step) {
                                   : Request{Request::Kind::kSave, {}};
         break;
     }
+    case Act::kNewerSave:
+        newer_keep_ = step > 0 ? true : step < 0 ? false : !newer_keep_;
+        break;
     case Act::kPartyWait: {
         const bool now = session_.rules ? session_.party_wait : options_.party_wait;
         const bool want = step > 0 ? true : step < 0 ? false : !now;
@@ -4492,6 +4637,7 @@ View Menu::view() const {
     case Page::kAddress: v.help_title = CoopI18n::Tr("Type an address"); break;
     case Page::kFindOptions: v.help_title = CoopI18n::Tr("List options"); break;
     case Page::kTrial: v.help_title = CoopI18n::Tr("Trial of Courage"); break;
+    case Page::kTrialFeats: v.help_title = CoopI18n::Tr("Feats"); break;
     }
     if (page_ == Page::kJoin && seed_offer_) {   // (seed gate: its lines are the rows; the help line only says why)
         v.help = !title_ && !seed_offer_->menu_help.empty() ? seed_offer_->menu_help
@@ -4559,9 +4705,66 @@ void Menu::SetLook(const CoopLook::Look& look) {
 
 void Menu::SetFound(std::vector<Found> games, std::string state) {
     if (games == found_ && state == found_state_) return;
+    // (the cursor stays on its game, not on its row's number: another game sliding under it would be the one A joins)
+    const auto game = GameChosen();
+    const auto lines = Lines();
+    // (the title's rows under the games, Search and Enter a code: they come and go above them. The first games heard keep
+    // the row's number: the page opened on such a row only because there was no game yet)
+    const Act chosen = page_ == Page::kFind && title_ && !found_.empty() && selected_ < lines.size() ? lines[selected_].act
+                                                                                                   : Act::kNone;
     found_ = std::move(games);
     found_state_ = std::move(state);
-    if (page_ == Page::kFind && !typing_) Clamp();
+    if (page_ != Page::kFind || typing_) return;
+    if (chosen == Act::kFindSearch || chosen == Act::kOpenJoin) {
+        const auto after = Lines();
+        const auto same = std::find_if(after.begin(), after.end(), [chosen](const Line& l) { return l.act == chosen; });
+        if (same != after.end()) selected_ = static_cast<std::size_t>(same - after.begin());
+    }
+    Clamp();
+    KeepGame(game);
+}
+
+std::optional<Menu::Found> Menu::GameChosen() const {
+    if (page_ != Page::kFind) return std::nullopt;
+    const auto lines = Lines();
+    if (selected_ >= lines.size() || lines[selected_].act != Act::kFindGame) return std::nullopt;
+    // (the game rows before the chosen one, in the order Lines put them, after the pages before this one)
+    std::size_t k = 0;
+    for (std::size_t i = 0; i < selected_; ++i) k += lines[i].act == Act::kFindGame ? 1 : 0;
+    const std::vector<Found> games = title_ ? TitleFound() : FoundShown();
+    if (!title_) k += static_cast<std::size_t>(FindPage(games.size()) * FindPerPage());
+    if (k >= games.size()) return std::nullopt;
+    return games[k];
+}
+
+void Menu::KeepGame(const std::optional<Found>& game) {
+    if (!game || page_ != Page::kFind || typing_) return;
+    const std::vector<Found> games = title_ ? TitleFound() : FoundShown();
+    // (what the join uses, never the name or the count shown: they change while it is the same game)
+    auto at = std::find_if(games.begin(), games.end(), [&](const Found& g) {
+        return g.join == game->join && g.port == game->port && g.steam == game->steam && g.online == game->online;
+    });
+    if (at == games.end()) {   // (the title's All: a public room now listed as the Steam friend's who hosts it, or back)
+        const auto room = [](const Found& g) { return g.steam ? g.steam_room : g.online ? g.join : std::string(); };
+        const std::string was = room(*game);
+        if (!was.empty()) {
+            at = std::find_if(games.begin(), games.end(), [&](const Found& g) { return SameModel(room(g), was); });
+        }
+    }
+    if (at == games.end()) return;
+    std::size_t k = static_cast<std::size_t>(at - games.begin());
+    if (!title_) {
+        const std::size_t per = static_cast<std::size_t>(FindPerPage());
+        find_page_ = static_cast<int>(k / per);
+        k %= per;
+    }
+    const auto lines = Lines();
+    for (std::size_t i = 0; i < lines.size(); ++i) {
+        if (lines[i].act == Act::kFindGame && k-- == 0) {
+            selected_ = i;
+            return;
+        }
+    }
 }
 
 int Menu::FindPage(std::size_t games) const {
@@ -4763,8 +4966,11 @@ void Menu::FoundLines(std::vector<Line>& out) const {
         const std::size_t per = static_cast<std::size_t>(FindPerPage()), first = static_cast<std::size_t>(page) * per;
         for (std::size_t i = first; i < games.size() && i < first + per; ++i) {
             const Found& g = games[i];
+            // (the press joins at once, as kFindGame's Decide does: a public game of the relay's list or a Steam friend's)
+            const bool at_once = g.is_public && (g.steam ? CoopTitleMenu::RoomNameOk(g.steam_room) : section_ == Section::kPublic);
             out.push_back({Action(g.name, g.players, !g.joinable), Act::kFindGame,
-                           g.joinable ? "Fills in the Join page with this game: then Join (with its password, if "
+                           g.joinable && at_once && session_.save_first ? kJoinSavesHelp
+                           : g.joinable ? "Fills in the Join page with this game: then Join (with its password, if "
                                         "it asks one)."
                                       : g.why.empty() ? "This game is full, or runs another version of co-op." : g.why});
         }
@@ -4813,7 +5019,9 @@ void Menu::JoinFormLines(std::vector<Line>& out, bool off) const {
                        Act::kJoinPassword,
                        "The host's join password: they see it on their Your game page (Who can join)."});
         out.push_back({Action("Join", "Join", off || Trim(join_).empty()), Act::kJoinNow,
-                       Trim(join_).empty() ? "Type the room name or address first." : "Joins your friend's game."});
+                       Trim(join_).empty() ? "Type the room name or address first."
+                       : session_.save_first ? kJoinSavesHelp
+                                             : "Joins your friend's game."});
         }   // (Port, Password and Join: once a room or address is in)
 }
 
@@ -4851,6 +5059,17 @@ void Menu::WhoCanJoinLines(std::vector<Line>& out) const {
         }
 }
 
+// design-rehost-newer-save-0153: left and right choose, A answers; the row goes with the answer.
+void Menu::NewerSaveLine(std::vector<Line>& out) const {
+    if (session_.newer_save.empty()) return;
+    Row row = Choice("Newer save on this PC", newer_keep_ ? "Keep" : "Take");
+    if (!session_.newer_save_from.empty()) {
+        row.name = CoopI18n::TrAround("Newer save: ", session_.newer_save_from, "");   // (30 characters at most)
+        row.own_name = true;   // (it holds a player's name: never looked up)
+    }
+    out.push_back({std::move(row), Act::kNewerSave, session_.newer_save_help});
+}
+
 void Menu::YourGameLines(std::vector<Line>& out, bool host) const {
     // design-unstuck-row-0143: the Unstuck row, only while the session is live (a guest joined, an own host hosting, a
     // migrated host) and not on the title (no Link there)
@@ -4874,7 +5093,10 @@ void Menu::YourGameLines(std::vector<Line>& out, bool host) const {
         // (owner8: no invite code in a session that makes none, local co-op's: no row that only says "Starting...")
         // (design-unstuck-row-0143: while the ask row shows, Copy invite code yields its place (7 rows); its other home,
         // the first page's Invite a friend, is always there for a host)
-        const bool ask_row = (!own || session_.state == State::kHosting) && !session_.asking.empty();
+        // (the newer save's row takes that place too, and waits while someone asks to join)
+        const bool asked = (!own || session_.state == State::kHosting) && !session_.asking.empty();
+        if (!asked) NewerSaveLine(out);
+        const bool ask_row = asked || !session_.newer_save.empty();
         if (own && (session_.public_game || session_.friends_only || !session_.no_code) && !(ask_row && !title_)) {
             SteamCodeLine(out);
             if (!session_.friends_only) {   // (Steam friends only: the Steam code is the one way in)
@@ -4937,7 +5159,8 @@ void Menu::YourGameLines(std::vector<Line>& out, bool host) const {
         out.push_back({PageRow("Game rules", ""), Act::kOpenRules,
                        session_.no_host ? "This game's rules, set by its server." : "The host's rules for this game, to read."});
     }
-    out.push_back({PageRow("Leave the game", ""), Act::kLeave, "Leaves your friend's game (asks first)."});
+    out.push_back({PageRow("Leave the game", ""), Act::kLeave,
+                   session_.leave_to_title ? kLeaveToTitleHelp : "Leaves your friend's game (asks first)."});
 }
 
 const char* Menu::QuestionTitle() const {
@@ -4988,7 +5211,7 @@ Page Menu::SettingsGroup(Act act) {
     case Act::kController: case Act::kKeyboard: case Act::kOpenCommands:
     case Act::kAimStick: case Act::kAimStick2: case Act::kAimStick3: case Act::kAimStick4:
         return Page::kSetControls;
-    case Act::kMapPlayers: case Act::kMapNames: case Act::kNameTags:
+    case Act::kMapPlayers: case Act::kMapNames: case Act::kNameTags: case Act::kPartyHealth:
         return Page::kSetMap;
     case Act::kOthersModels:
         return Page::kSetYou;
@@ -5016,6 +5239,7 @@ std::optional<Page> Menu::Opens(Act act) {
     case Act::kOpenAddress: return Page::kAddress;
     case Act::kOpenFindOptions: return Page::kFindOptions;
     case Act::kOpenTrial: return Page::kTrial;
+    case Act::kOpenTrialFeats: return Page::kTrialFeats;
     case Act::kOpenYourGame: return Page::kYourGame;
     case Act::kOpenInvite: return Page::kInvite;
     case Act::kOpenConnection: return Page::kConnection;

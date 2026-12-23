@@ -139,6 +139,7 @@ struct Probe {
 struct State {
     std::mutex mutex;
     ri::Loadout loadout;
+    std::uint32_t kit_carry = 0;   // (ri::Scale's: what our kit's bonus left over of our last hit)
     std::uint64_t seed = 0;
     // What the calc thread's walk read (for the Life step).
     std::uint64_t main = 0;   // the game's main base (design-rogue-stun-burn-0145 B1: the burn look's calls)
@@ -629,6 +630,7 @@ void Disarm() {
     std::lock_guard lock(s.mutex);
     if (s.loadout.Any()) LOG_INFO(Core, "coop: rogue: item rows off ({})", s.loadout.Show());
     s.loadout.Disarm();
+    s.kit_carry = 0;
     s.strikes.clear();
     s.causes.clear();
     s.zero.Clear();
@@ -723,7 +725,7 @@ std::int32_t OnHit(std::uint64_t life, std::int32_t sum, std::uint64_t attacker,
         SayWord(s, blow.weapon, *read);
     }
     std::vector<const ra::Row*> said;
-    const std::int32_t out = ri::Scale(s.loadout.All(), item, sum, &said, blow);
+    const std::int32_t out = ri::Scale(s.loadout.All(), item, sum, &said, blow, &s.kit_carry);
     for (const ra::Row* r : said) {
         if (Said(++s.scale_lines)) {
             Line(s, "rogue: item " + std::string(r->id) + " sum " + std::to_string(sum) + " -> " + std::to_string(out));
@@ -766,7 +768,7 @@ std::int32_t OnMadeHit(std::uint64_t life, std::int32_t sum, std::uint64_t attac
     std::lock_guard lock(s.mutex);
     const ri::Blow blow{ri::kWeaponNone, 0, of};
     std::vector<const ra::Row*> said;
-    const std::int32_t out = ri::Scale(s.loadout.All(), ri::Item::effect, sum, &said, blow);
+    const std::int32_t out = ri::Scale(s.loadout.All(), ri::Item::effect, sum, &said, blow, &s.kit_carry);
     for (const ra::Row* r : said) {
         if (Said(++s.scale_lines)) {
             Line(s, "rogue: item " + std::string(r->id) + " (" + std::string(of) + ") sum " + std::to_string(sum) +

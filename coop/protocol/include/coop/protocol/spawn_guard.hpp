@@ -11,7 +11,9 @@
 //   trial_boss: design-rogue-bosses B0: one of the mini-bosses a Trial of Courage boss wave makes (kTrialBosses),
 //          accepted only while the host's Trial run is on, at most 2 alive per maker;
 //   trail_rock: fix-dmt-rocks-0144: a rolling rock of Death Mountain Trail's spawners, sent by the trail's rock owner
-//          (coop_spawn.cpp), accepted only from a player on the trail.
+//          (coop_spawn.cpp), accepted only from a player on the trail;
+//   trial_prop: design-trial-six-merge-0153: a chest or a pot the owner of the host's Trial run puts into the arena
+//          (kTrialProps), accepted only while that run is on.
 // Anything else (a boss body, an NPC, an object, a picture-book actor) is refused. A legal kind is still capped per
 // player: live count and rate (a burst, then one each refill), higher while the host's Trial of Courage run is on.
 // tests/lichii/spawn_guard_tables_test.cpp keeps these lists equal to the module's tables.
@@ -24,7 +26,7 @@
 
 namespace coop::protocol::spawn_guard {
 
-enum class Kind : std::uint8_t { refused = 0, shot = 1, enemy = 2, trial_boss = 3, trail_rock = 4 };
+enum class Kind : std::uint8_t { refused = 0, shot = 1, enemy = 2, trial_boss = 3, trail_rock = 4, trial_prop = 5 };
 
 // The class of a made actor. by_slot: the spawn names its maker slot (ObjectState::slot, design-child-ids-0142).
 Kind KindOf(std::string_view actor, bool by_slot);
@@ -37,6 +39,9 @@ std::span<const std::string_view> BossMinions();
 // design-rogue-bosses: the mini-bosses a Trial run's boss wave may make (the module's CoopRogueWaves::kBossKinds).
 std::span<const std::string_view> TrialBosses();
 bool IsTrialBoss(std::string_view actor);
+// design-trial-six-merge-0153: the props a Trial run's owner shares (the module's CoopRogueProp chest and pot names).
+std::span<const std::string_view> TrialProps();
+bool IsTrialProp(std::string_view actor);
 // fix-dmt-rocks-spawn-guard-0152: the two rocks Death Mountain Trail's spawners make, and the scenes they are in (the
 // module's CoopEnemyShots::IsTrailRock and IsRockScene read these). Any other rolling rock is placed, never made.
 std::span<const std::string_view> TrailRocks();
@@ -73,7 +78,7 @@ class Rate {
 // DROP_SPAWN per player: a pot row, a boss's drop shower (32 at once), then 10 a second.
 inline constexpr std::uint32_t kDropBurst = 32;
 inline constexpr std::uint64_t kDropRefillUs = 100'000;
-// DUNGEON_EVENT, SWITCH_STATE, STORY_END per player: 40 at once, then 20 a second (a room's switches as it loads).
+// DUNGEON_EVENT, SWITCH_STATE, STORY_END, STORY_RUNS per player: 40 at once, then 20 a second (a room's switches as it loads).
 inline constexpr std::uint32_t kRoomEventBurst = 40;
 inline constexpr std::uint64_t kRoomEventRefillUs = 50'000;
 
@@ -147,6 +152,7 @@ class Budget {
   Rate enemies_;
   Rate bosses_;  // trial_boss
   Rate rocks_;   // trail_rock
+  Rate props_;   // trial_prop
 };
 
 }  // namespace coop::protocol::spawn_guard

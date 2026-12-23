@@ -156,6 +156,9 @@ inline std::vector<Message> object_messages() {
   all.push_back(Difficulty{1, true, DifficultyPreset::custom, {150, 125, 200}, {175, 150, 125, 200, 75}});
   all.push_back(BossDifficulty{});
   all.push_back(BossDifficulty{16, 1600, 400});
+  all.push_back(SceneEnemies{});
+  all.push_back(SceneEnemies{"HyruleField", 0});
+  all.push_back(SceneEnemies{"HyruleField", 300});
   all.push_back(PvpHit{0, 2, static_cast<std::uint8_t>(DamageCause::sword), 4, {1.0f, 2.0f, 3.0f}, {0.5f, 2.0f, 3.5f}});
   all.push_back(PvpHit{3, 1, 200, kMaxPvpLife, {0.0f, 0.0f, 0.0f}, {-1.0f, -2.0f, -3.0f}});
   all.push_back(PvpHurt{0, 1, 4, 8, 0});
@@ -193,6 +196,7 @@ inline std::vector<Message> every_message() {
   all.push_back(PickupShare{0, 1, 0, 8, kMaxPickupShareAmount});
   all.push_back(StoryEnd{1, 0x12345678u, story_end::skipped});
   all.push_back(StoryEnd{0, 7, 0});
+  all.push_back(StoryRuns{1, "ForestTemple", "Dm_ForestTemple_0015", {0.0f, 100.0f, -3.5f}, story_runs::running});
   all.push_back(BossScene{2, "InsideTheDekuTree", 0, BossSceneKind::intro_start, {6.7f, 47.0f, 67.6f}});
   all.push_back(BossScene{0, "InsideGanonCastle", 9, BossSceneKind::outro_end, {}});
   all.push_back(BossHeart{0, 3, false, 16});
@@ -256,6 +260,10 @@ inline std::vector<Message> every_message() {
     all.push_back(MaliceState{2, 250, 0, PossessReason::none});
     all.push_back(MaliceState{3, 40, 7, PossessReason::no_malice});
     all.push_back(RaiseAsk{0, 255, "Enemy_Moblin", {1.0f, 2.0f, 3.0f}});
+    all.push_back(SaveOffer{0, 1, 0x0123456789abcdefull, 7200, 170'000, 0xDEADBEEFu, 0x1234u, true});
+    all.push_back(SaveOffer{3, 9, 1, 0, 1, 0, 0, false, true});
+    all.push_back(SaveOfferAnswer{2, 1, SaveAnswer::take});
+    all.push_back(SaveOfferAnswer{4, 9, SaveAnswer::keep});
     all.push_back(HvReady{3, 0});
     all.push_back(HvReady{0, 3});
     all.push_back(HvPreflight{0x05, {{1, 0}, {2, 0x11}}});

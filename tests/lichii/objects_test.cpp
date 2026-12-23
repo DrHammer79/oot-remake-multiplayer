@@ -292,6 +292,21 @@ TEST_CASE("objects: the owner sends samples at most 20 a second, once a second w
     CHECK(All<proto::ObjectSample>(Tick(sync, 1500 * kMs, {Enemy(0x100, 0x11, 2, 2.0f)})).size() == 1);
 }
 
+TEST_CASE("objects: the fights the player count asks about are our own living enemies hit lately") {
+    Sync sync;
+    Tick(sync, 0, {Enemy(0x100, 0x11, 6, 3.0f), Enemy(0x200, 0x22, 6, 9.0f)});
+    Own(sync, *sync.IdOf(0x100), 1, 1);
+    Own(sync, *sync.IdOf(0x200), 2, 1);
+    Tick(sync, 10 * kMs, {Enemy(0x100, 0x11, 6, 3.0f), Enemy(0x200, 0x22, 6, 9.0f)});
+    CHECK(sync.OurFights(10 * kMs).empty());
+    // Both hit: only ours is our fight.
+    Tick(sync, 20 * kMs, {Enemy(0x100, 0x11, 5, 3.0f), Enemy(0x200, 0x22, 5, 9.0f)});
+    const auto fights = sync.OurFights(20 * kMs);
+    REQUIRE(fights.size() == 1);
+    CHECK(fights[0][0] == doctest::Approx(3.0f));
+    CHECK(sync.OurFights(20 * kMs + Sync::kFightUs).empty());
+}
+
 TEST_CASE("objects: a hit on a copy goes to the owner as DAMAGE, summed over 100 ms") {
     Sync sync;
     Tick(sync, 0, {Enemy(0x100, 0x11, 6)});
@@ -6807,6 +6822,9 @@ TEST_CASE("objects: a boss off the walk reads by its last life and its delete re
     CHECK_FALSE(CoopObjects::BossGone({}, kGanon, last));  // (away: his body is still our game's)
     CoopObjects::NoteBossRemoved(0x900, last);
     CHECK(BossAliveKept({}, kGanon, last) == std::optional<bool>(true));
+    // design-final-intro-late-0153: ... but he does not stand here (Ganon's first half, deleted at 1 % life).
+    CHECK_FALSE(CoopObjects::BossOnWalk({}, kGanon));
+    CHECK(CoopObjects::BossOnWalk({boss}, kGanon));
     CHECK(CoopObjects::BossGone({}, kGanon, last));  // (no body of him left: his room makes him again)
     // Back on the walk (a new reading): as read.
     CoopObjects::NoteBossLives({boss}, last);
@@ -6824,6 +6842,65 @@ TEST_CASE("objects: a boss off the walk reads by its last life and its delete re
     Seen unread = boss;
     unread.life.reset();
     CHECK_FALSE(BossAliveKept({unread}, kGanon, last).has_value());
+}
+
+TEST_CASE("objects: fix-ganon-first-half-bodies-0153: Ganon's second half is the boss only once it was read here") {
+    constexpr std::array<std::string_view, 1> kFirst{"Enemy_DungeonBoss_Ganon"};
+    constexpr std::array<std::string_view, 1> kSecond{"Enemy_DungeonBoss_Ganon_SecondHalfBattle"};
+    using CoopObjects::BossAliveKept;
+    using CoopObjects::BossLaterIsBoss;
+    CoopObjects::BossLives last;
+    std::map<std::string, CoopObjects::BossOwnership, std::less<>> owners;
+    Seen first = Chest(0xA00, 0);
+    first.name = "Enemy_DungeonBoss_Ganon";
+    first.life = coop::protocol::ObjectLife{80, 100};
+    Seen second = Chest(0xB00, 0);
+    second.name = "Enemy_DungeonBoss_Ganon_SecondHalfBattle";
+    second.life = coop::protocol::ObjectLife{50, 100};
+    // The readings the glue takes, of the half it picks.
+    const auto picked = [&](const std::vector<Seen>& walk) {
+        return BossLaterIsBoss(walk, kFirst, kSecond, last) ? std::span<const std::string_view>(kSecond)
+                                                            : std::span<const std::string_view>(kFirst);
+    };
+    const auto ours = [&](const std::vector<Seen>& walk, std::vector<std::uint64_t> mine, std::uint64_t now_us) {
+        return CoopObjects::BossOurs(walk, mine, picked(walk), now_us, owners);
+    };
+    // Nothing read yet.
+    CHECK_FALSE(BossLaterIsBoss({}, kFirst, kSecond, last));
+    // The first half stands, the walk is fresh, the second half was never seen. Its "alive" has a value all the same:
+    // that was the old test, and the boss read as dead with no owner for the whole first half.
+    CoopObjects::NoteBossLives({first}, last);
+    CHECK(BossAliveKept({first}, kSecond, last) == std::optional<bool>(false));
+    CHECK_FALSE(BossLaterIsBoss({first}, kFirst, kSecond, last));
+    CHECK(BossAliveKept({first}, picked({first}), last) == std::optional<bool>(true));
+    CHECK(ours({first}, {}, 1'000'000) == std::optional<bool>(false));       // a copy
+    CHECK(ours({first}, {0xA00}, 1'100'000) == std::optional<bool>(true));  // the owner's game
+    // Deleted at 1 % life in the sword scene, the second half not made yet: still the first half's.
+    CoopObjects::NoteBossRemoved(0xA00, last);
+    CHECK_FALSE(BossLaterIsBoss({}, kFirst, kSecond, last));
+    // The second half stands (also with the first one still there).
+    CoopObjects::NoteBossLives({second}, last);
+    CHECK(BossLaterIsBoss({second}, kFirst, kSecond, last));
+    CHECK(BossLaterIsBoss({first, second}, kFirst, kSecond, last));
+    CHECK(BossAliveKept({second}, picked({second}), last) == std::optional<bool>(true));
+    CHECK(ours({second}, {0xB00}, 60'000'000) == std::optional<bool>(true));
+    // Off the walk with life left (an event), or deleted alive: still the second half's, its owner kept.
+    CHECK(BossLaterIsBoss({}, kFirst, kSecond, last));
+    CHECK(ours({}, {}, 61'000'000) == std::optional<bool>(true));
+    // The end: a copy's death is read there (what WaitForCopy waits for), on the walk and once it is gone.
+    CoopObjects::BossLives dead = last;
+    second.life = coop::protocol::ObjectLife{0, 100};
+    CoopObjects::NoteBossLives({second}, dead);
+    CHECK(BossAliveKept({second}, picked({second}), dead) == std::optional<bool>(false));
+    CoopObjects::NoteBossRemoved(0xB00, dead);
+    CHECK(BossLaterIsBoss({}, kFirst, kSecond, dead));
+    CHECK(BossAliveKept({}, kSecond, dead) == std::optional<bool>(false));
+    // A wipe in the second half: it was deleted alive, and the new try's first half is the boss again.
+    CoopObjects::NoteBossRemoved(0xB00, last);
+    first.address = 0xC00;
+    CoopObjects::NoteBossLives({first}, last);
+    CHECK_FALSE(BossLaterIsBoss({first}, kFirst, kSecond, last));
+    CHECK(ours({first}, {}, 70'000'000) == std::optional<bool>(false));
 }
 
 TEST_CASE("objects: row 191: bodies of one name are read each by its own address (Gohma's eggs)") {
@@ -8092,6 +8169,149 @@ TEST_CASE("objects: an egg that hatches here shares its larva and ends the egg (
     CHECK(removes[0].reason == proto::RemoveReason::gone);
     CHECK(All<proto::ObjectRemove>(Tick(a, 400 * kMs, {Enemy(0x200, 0, 1, 1.0f, kLarva)}, 1, kDeku)).empty());
     CHECK(a.Hatched() == 1);
+}
+
+// larvae-return (NEXT2-173): player 2 owned Gohma and made her nine larvae, left by a warp, player 1 took them over,
+// player 2 came back: the server's replay names player 2 as their maker, player 1 as their owner.
+namespace {
+
+std::vector<proto::ObjectSpawn> LarvaeOf2(Sync& b, std::vector<Seen>& room, int n) {
+    std::vector<Seen> eggs;
+    for (int i = 0; i < n; ++i) eggs.push_back(Enemy(0x100 + i, 0, 1, 10.0f * i, kEgg));
+    Tick(b, 0, eggs, 2, kDeku);
+    for (const Seen& e : eggs) Own(b, *b.IdOf(e.address), 2, 1);
+    Tick(b, 100 * kMs, eggs, 2, kDeku);
+    std::vector<Seen> both = eggs;
+    for (int i = 0; i < n; ++i) {
+        room.push_back(Enemy(0x200 + i, 0, 1, 10.0f * i + 1.0f, kLarva));
+        both.push_back(room.back());
+    }
+    auto spawns = All<proto::ObjectSpawn>(Tick(b, 200 * kMs, both, 2, kDeku));
+    Tick(b, 300 * kMs, room, 2, kDeku);
+    for (auto& s : spawns) {  // as the server sends them again: from their owner now, settled
+        s.player_number = 1;
+        s.flags |= proto::object_spawn::settled;
+    }
+    return spawns;
+}
+
+} // namespace
+
+TEST_CASE("objects: the maker of the larvae leaves and comes back: another game's now, all made here (larvae-return)") {
+    Sync b;
+    std::vector<Seen> room;
+    const auto spawns = LarvaeOf2(b, room, 9);
+    REQUIRE(spawns.size() == 9);
+    CHECK(spawns[0].id.maker == 2);
+
+    // Still here (the same scene listed again): never a second one, and the log says why.
+    b.TakeNotes();
+    b.Receive(spawns[0]);
+    Tick(b, 400 * kMs, room, 2, kDeku);
+    CHECK(b.Creates().empty());
+    const auto notes = b.TakeNotes();
+    CHECK(std::any_of(notes.begin(), notes.end(), [](const std::string& n) {
+        return n.starts_with("spawn not made: Enemy_Gohma_Larva 2:") && n.ends_with("it is here");
+    }));
+
+    Tick(b, 1000 * kMs, {}, 2, "HyruleField");
+    Tick(b, 5000 * kMs, {}, 2, kDeku);
+    for (const auto& s : spawns) {
+        b.Receive(s);
+        Own(b, s.id, 1, 1);
+    }
+    Tick(b, 5100 * kMs, {}, 2, kDeku);
+    const auto creates = b.Creates();
+    REQUIRE(creates.size() == 9);
+    CHECK(creates[0].name == kLarva);
+    CHECK(b.OwnerOf(spawns[0].id) == 1);
+
+    // Made and bound: the owner's enemy, nothing said by us; its end there ends it here.
+    b.Bind({{creates[0].key, 0x900}});
+    const std::vector<Seen> copy = {Enemy(0x900, 0, 1, 1.0f, kLarva)};
+    CHECK(All<proto::ObjectSpawn>(Tick(b, 5200 * kMs, copy, 2, kDeku)).empty());
+    REQUIRE(b.IdOf(0x900));
+    CHECK(*b.IdOf(0x900) == spawns[0].id);
+    CHECK(b.DirectorMade(0x900));
+
+    // Ours again (player 1 left), then gone: said once and never made again.
+    Own(b, spawns[0].id, 2, 2);
+    Tick(b, 5300 * kMs, copy, 2, kDeku);
+    std::size_t removes = 0;
+    for (int i = 0; i < 4; ++i) removes += All<proto::ObjectRemove>(Tick(b, (5400 + 100 * i) * kMs, {}, 2, kDeku)).size();
+    CHECK(removes == 1);
+    for (const auto& c : b.Creates()) {
+        if (c.key == creates[0].key) CHECK(c.removed);
+    }
+}
+
+TEST_CASE("objects: a Stalchild its maker comes back to is made here, and a restarted game takes no number twice (larvae-return)") {
+    Sync b;  // the game started again: its own count is 0
+    Tick(b, 0, {}, 2, "HyruleField");
+    proto::ObjectSpawn s;
+    s.player_number = 1;
+    s.id = {proto::ObjectKind::made, 2, 5};
+    s.actor = "Enemy_Stalchild";
+    s.state.position = proto::Vec3{1.0f, 0.0f, 0.0f};
+    b.Receive(s);
+    Tick(b, 100 * kMs, {}, 2, "HyruleField");
+    REQUIRE(b.Creates().size() == 1);
+    b.Bind({{b.Creates()[0].key, 0x900}});
+    const Seen copy = Enemy(0x900, 0, 1, 1.0f, "Enemy_Stalchild");
+    Tick(b, 200 * kMs, {copy}, 2, "HyruleField");
+    const auto ours = All<proto::ObjectSpawn>(
+        Tick(b, 10'000 * kMs, {copy, Enemy(0x910, 0, 1, 60.0f, "Enemy_Stalchild")}, 2, "HyruleField"));
+    REQUIRE(ours.size() == 1);
+    CHECK(ours[0].id.value > 5);
+}
+
+TEST_CASE("objects: Littles their maker comes back to are no brood of ours when another Floormaster splits (larvae-return)") {
+    const std::string little = "Enemy_Floormaster_Little";
+    const auto spawn = [&](std::uint8_t from, std::uint8_t maker, std::uint64_t value, float x) {
+        proto::ObjectSpawn s;
+        s.player_number = from;
+        s.id = {proto::ObjectKind::made, maker, value};
+        s.actor = little;
+        s.state.position = proto::Vec3{x, 0.0f, 0.0f};
+        return s;
+    };
+    for (const std::uint8_t other : {std::uint8_t{1}, std::uint8_t{3}}) {
+        CAPTURE(other);
+        Sync b;  // player 2, back in: player 1 has the Little player 2's game split off
+        Tick(b, 0, {}, 2, "HyruleField");
+        const auto back = spawn(1, 2, 5, 1.0f);
+        b.Receive(back);
+        Own(b, back.id, 1, 1);
+        Tick(b, 100 * kMs, {}, 2, "HyruleField");
+        REQUIRE(b.Creates().size() == 1);
+        b.Bind({{b.Creates()[0].key, 0x900}});
+        const Seen copy = Enemy(0x900, ~0ULL, 2, 1.0f, little);
+        Tick(b, 200 * kMs, {copy}, 2, "HyruleField");
+        REQUIRE(b.IdOf(0x900));
+
+        // Another player's Floormaster splits near it: its Little is made here, the copy stays its owner's.
+        b.Receive(spawn(other, other, 9, 6.0f));
+        const Step after = Tick(b, 300 * kMs, {copy}, 2, "HyruleField");
+        CHECK(All<proto::ObjectRemove>(after).empty());
+        CHECK(b.Creates().size() == 2);
+        CHECK(b.OwnerOf(back.id) == 1);
+    }
+}
+
+TEST_CASE("objects: the line drops with our larva still standing: back in, it is the owner's copy, no second one (larvae-return)") {
+    Sync b;
+    std::vector<Seen> room;
+    const auto spawns = LarvaeOf2(b, room, 1);
+    REQUIRE(spawns.size() == 1);
+    b.Reset();
+    b.Reset();  // (every frame without a session)
+    Tick(b, 5000 * kMs, room, 2, kDeku);
+    b.Receive(spawns[0]);
+    Tick(b, 5100 * kMs, room, 2, kDeku);
+    CHECK(b.Creates().empty());
+    REQUIRE(b.IdOf(0x200));
+    CHECK(*b.IdOf(0x200) == spawns[0].id);
+    CHECK(b.OwnerOf(spawns[0].id) == 1);
 }
 
 TEST_CASE("objects: a larva that comes after its egg left still ends the egg (gohma-larva)") {
@@ -13658,6 +13878,134 @@ TEST_CASE("hv raise: every raised kind is made in the other games, and is no twi
     CHECK(b.IdOf(0x200) == from_b[0].id);
 }
 
+TEST_CASE("rogue prop: a run's chest and pot are shared as made ids of their kind, and are no run enemies") {
+    using Prop = CoopRogueProp::Kind;
+    const std::string chest(CoopRogueProp::kChestSmall), pot(CoopRogueProp::kPot);
+    const std::uint64_t none = 0;
+    auto chest_seen = Enemy(0x100, none, 1, 0.0f, chest);
+    chest_seen.life.reset();
+    Sync host;  // player 1, the run's owner
+    host.SetRogueRun(true, 0);
+    host.SetPlayer(proto::Vec3{6.0f, 0.0f, 0.0f});
+    // A chest nobody made for the run is no shared object: a story chest is a flag.
+    CHECK(All<proto::ObjectSpawn>(Tick(host, 0, {chest_seen}, 1)).empty());
+    host.ShareProp(0x100, chest, Prop::chest);
+    host.ShareProp(0x200, pot, Prop::pot);
+    CHECK(host.IsPropAt(0x100));
+    const auto spawns =
+        All<proto::ObjectSpawn>(Tick(host, 5 * kMs, {chest_seen, Enemy(0x200, none, 1, 8.0f, pot)}, 1));
+    REQUIRE(spawns.size() == 2);
+    for (const auto& s : spawns) {
+        CHECK(Sync::PropKind(s.id) == (s.actor == chest ? Prop::chest : Prop::pot));
+        CHECK_FALSE(host.IsRogue(s.id));
+        CHECK_FALSE(Sync::IsRaised(s.id));
+    }
+    CHECK(host.PropsHere().size() == 2);
+    CHECK(host.RogueCounts().total == 0);
+
+    // A guest in the run makes both, as the game's own and never again once gone.
+    Sync guest;  // player 2
+    guest.SetRogueRun(true, 0);
+    Tick(guest, 0, {}, 2);
+    for (const auto& s : spawns) guest.Receive(s);
+    Tick(guest, 5 * kMs, {}, 2);
+    REQUIRE(guest.Creates().size() == 2);
+    for (const auto& c : guest.Creates()) {
+        CHECK(c.prop);
+        CHECK(c.remakes == 0);
+    }
+    // Out of a run (story play), or with a kind that is not its actor's, neither is made.
+    Sync story;
+    Tick(story, 0, {}, 2);
+    for (const auto& s : spawns) story.Receive(s);
+    Tick(story, 5 * kMs, {}, 2);
+    CHECK(story.Creates().empty());
+    Sync wrong;
+    wrong.SetRogueRun(true, 0);
+    Tick(wrong, 0, {}, 2);
+    auto odd = spawns[0];
+    odd.id.value ^= CoopRogueProp::KindBits(Prop::torch);
+    wrong.Receive(odd);
+    Tick(wrong, 5 * kMs, {}, 2);
+    CHECK(wrong.Creates().empty());
+}
+
+TEST_CASE("rogue prop: a pot its maker comes back to is made here, and a restarted game takes no number twice (larvae-return)") {
+    using Prop = CoopRogueProp::Kind;
+    const std::string pot(CoopRogueProp::kPot);
+    const std::uint64_t none = 0;
+    Sync b;  // player 2 made pot 5, its game started again (its own count is 0); player 1 has the pot now
+    b.SetRogueRun(true, 0);
+    Tick(b, 0, {}, 2);
+    proto::ObjectSpawn s;
+    s.player_number = 1;
+    s.id = {proto::ObjectKind::made, 2, 5 | CoopRogueProp::KindBits(Prop::pot)};
+    s.actor = pot;
+    s.state.position = proto::Vec3{1.0f, 0.0f, 0.0f};
+    b.Receive(s);
+    Tick(b, 5 * kMs, {}, 2);
+    REQUIRE(b.Creates().size() == 1);
+    CHECK(b.Creates()[0].prop);
+    CHECK(b.OwnerOf(s.id) == 1);
+    b.ShareProp(0x200, pot, Prop::pot);
+    const auto ours = All<proto::ObjectSpawn>(Tick(b, 10 * kMs, {Enemy(0x200, none, 1, 8.0f, pot)}, 2));
+    REQUIRE(ours.size() == 1);
+    CHECK(ours[0].id.value == (6 | CoopRogueProp::KindBits(Prop::pot)));
+}
+
+TEST_CASE("rogue prop: a broken pot names its breaker once, also one a leaving maker handed to us") {
+    using Prop = CoopRogueProp::Kind;
+    const std::string pot(CoopRogueProp::kPot);
+    const std::uint64_t none = 0;
+    Sync host;
+    host.SetRogueRun(true, 0);
+    host.SetPlayer(proto::Vec3{50.0f, 0.0f, 0.0f});  // far: not broken by us
+    Tick(host, 0, {}, 1);
+    host.ShareProp(0x200, pot, Prop::pot);
+    const auto spawns = All<proto::ObjectSpawn>(Tick(host, 5 * kMs, {Enemy(0x200, none, 1, 0.0f, pot)}, 1));
+    REQUIRE(spawns.size() == 1);
+    proto::Damage hit;
+    hit.player_number = 3;
+    hit.id = spawns[0].id;
+    hit.amount = 1;
+    host.Receive(hit);
+    Tick(host, 10 * kMs, {Enemy(0x200, none, 1, 0.0f, pot)}, 1);
+    std::vector<Sync::PropGone> gone;
+    for (int i = 1; i <= 4; ++i) {
+        Tick(host, (10 + 5 * static_cast<std::uint64_t>(i)) * kMs, {}, 1);
+        for (auto& g : host.TakePropsGone()) gone.push_back(g);
+    }
+    REQUIRE(gone.size() == 1);
+    CHECK(gone[0].by == 3);
+    CHECK(gone[0].broken);
+    CHECK(gone[0].id == spawns[0].id);
+
+    // Player 1's pot, player 2's to answer for since player 1 left; player 2's Link smashes it.
+    Sync heir;
+    heir.SetRogueRun(true, 0);
+    heir.SetPlayer(proto::Vec3{1.0f, 0.0f, 0.0f});
+    Tick(heir, 0, {}, 2);
+    heir.Receive(spawns[0]);
+    Tick(heir, 5 * kMs, {}, 2);
+    REQUIRE(heir.Creates().size() == 1);
+    const std::uint64_t key = heir.Creates()[0].key;
+    heir.Bind({{key, 0x300}});
+    CHECK(heir.IsPropAt(0x300));
+    Tick(heir, 10 * kMs, {Enemy(0x300, none, 1, 0.0f, pot)}, 2);
+    Own(heir, spawns[0].id, 2);
+    Tick(heir, 15 * kMs, {Enemy(0x300, none, 1, 0.0f, pot)}, 2);
+    std::size_t removes = 0;
+    gone.clear();
+    for (int i = 1; i <= 4; ++i) {
+        const auto out = Tick(heir, (15 + 5 * static_cast<std::uint64_t>(i)) * kMs, {}, 2);
+        removes += All<proto::ObjectRemove>(out).size();
+        for (auto& g : heir.TakePropsGone()) gone.push_back(g);
+    }
+    REQUIRE(gone.size() == 1);
+    CHECK(gone[0].by == 2);
+    CHECK(removes == 1);  // gone for everyone
+}
+
 TEST_CASE("build-trial-counts-0144 6b: a rogue id counts only while its object lives here, whatever removed it") {
     const std::string kind = "Enemy_Moblin";
     Sync guest;
@@ -14575,6 +14923,55 @@ TEST_CASE("objects: a copy maker's own fill waits for the owner's word, then goe
     CHECK(std::find(removes.begin(), removes.end(), 0x200) != removes.end());
 }
 
+TEST_CASE("objects: Barinade's jellyfish in his slots, their maker leaves and comes back: bound, not deleted (larvae-return)") {
+    // NEXT2-181: player 2 shared three jellyfish by their slots, left, player 1 took them over. Back in, the replayed
+    // words were dropped (player 2 is their maker), and the ones its own Barinade made waited and were deleted.
+    const std::string kBoss = "Enemy_DungeonBoss_Barinade";
+    const std::string kJelly = "Enemy_DungeonBoss_Barinade_Jellyfish";
+    const std::string kJabu = "InsideJabuJabuBelly";
+    const auto walk = [&](std::uint64_t at) {
+        std::vector<Seen> out{Enemy(0x100, 0x11, 15, 0.0f, kBoss)};
+        for (std::uint8_t i = 0; i < 3; ++i) {
+            Seen s = Enemy(at + i, 0, 1, 2.0f + i, kJelly);
+            s.child_slot = CoopObjects::ChildSlotSeen{0x100, 0x1234u, i};
+            out.push_back(s);
+        }
+        return out;
+    };
+    Sync b;
+    const std::vector<Seen> boss{Enemy(0x100, 0x11, 15, 0.0f, kBoss)};
+    Tick(b, 0, boss, 2, kJabu);
+    const proto::ObjectId boss_id = *b.IdOf(0x100);
+    Own(b, boss_id, 2, 1);
+    Tick(b, 50 * kMs, boss, 2, kJabu);
+    auto spawns = All<proto::ObjectSpawn>(Tick(b, 100 * kMs, walk(0x200), 2, kJabu));
+    std::erase_if(spawns, [&](const auto& s) { return s.actor != kJelly; });
+    REQUIRE(spawns.size() == 3);
+
+    Tick(b, 1000 * kMs, {}, 2, "HyruleField");
+    Tick(b, 5000 * kMs, boss, 2, kJabu);
+    Own(b, boss_id, 1, 2);
+    for (auto& s : spawns) {
+        REQUIRE(s.state.slot);
+        s.player_number = 1;
+        s.flags |= proto::object_spawn::settled;
+        b.Receive(s);
+        Own(b, s.id, 1, 1);
+    }
+    Tick(b, 5100 * kMs, boss, 2, kJabu);
+    Tick(b, 5200 * kMs, walk(0x300), 2, kJabu);
+    Tick(b, 5300 * kMs + Sync::kSlotWaitUs, walk(0x300), 2, kJabu);
+    for (std::uint8_t i = 0; i < 3; ++i) {
+        REQUIRE(b.IdOf(0x300 + i));
+        CHECK(b.OwnerOf(*b.IdOf(0x300 + i)) == 1);
+        CHECK(std::any_of(spawns.begin(), spawns.end(), [&](const auto& s) {
+            return s.id == *b.IdOf(0x300 + i) && s.state.slot->item == i;
+        }));
+    }
+    CHECK(b.Removes().empty());
+    CHECK(b.Creates().empty());
+}
+
 TEST_CASE("objects: an announced slot our maker never fills is made by name (design-child-ids-0142 P1)") {
     Sync sync;
     Tick(sync, 10 * kMs, {BigLeever()});
@@ -15442,4 +15839,61 @@ TEST_CASE("kill owed: waits grow to a minute, a rename is followed, another room
     for (std::size_t i = 0; i < Ledger::kMost + 5; ++i) a.Note(credit, false, 0);
     CHECK(a.Size() == Ledger::kMost);
     CHECK(a.Due(5'000).front().seq == 2);  // the boss's (the second kill noted) is still owed
+}
+
+TEST_CASE("kill owed: with the forms off no kill is owed and nothing goes again") {
+    KillOwer a;
+    KillTaker b;
+    a.ledger.Forms(false);
+    Tick(a.sync, 0, {Enemy(0x100, 0x11, 3, 0.0f, KillTaker::kBoss)});
+    const proto::ObjectId id = *a.sync.IdOf(0x100);
+    Own(a.sync, id, 1);
+    a.sync.Receive(Hit(id, 2, 5));
+    const auto step = Tick(a.sync, 10 * kMs, {Enemy(0x100, 0x11, 3, 0.0f, KillTaker::kBoss)});
+    int credits = 0, owed = 0;
+    for (const auto& m : step.send) {
+        credits += std::holds_alternative<proto::KillCredit>(m) ? 1 : 0;
+        owed += std::holds_alternative<proto::KillOwed>(m) ? 1 : 0;
+    }
+    CHECK(credits == 1);  // as before
+    CHECK(owed == 0);
+    CHECK(a.ledger.Size() == 0);
+    CHECK(a.ledger.Due(9'000'000).empty());
+
+    a.ledger.Forms(true);  // the host turns them on: only the kills from now on are owed
+    CHECK(a.ledger.Due(9'000'000).empty());
+    CHECK(a.ledger.Note(proto::KillCredit{0, 2, KillTaker::kBoss}, true, 9'000'000));
+    a.ledger.Forms(false);  // our own rejoin: off until the host's settings are here again
+    CHECK(a.ledger.Due(9'005'000).empty());
+    a.ledger.Forms(true);
+    const auto due = a.ledger.Due(9'006'000);
+    REQUIRE(due.size() == 1);
+    CHECK(b.Get(due[0]));
+    CHECK(b.counter == 1);
+}
+
+TEST_CASE("kill owed: a kill nobody answers for is dropped after five full waits, a boss's is kept") {
+    using CoopKillOwed::Ledger;
+    Ledger a(77);
+    a.Session({{2, "Zelda"}}, 5);
+    CHECK(a.Note({0, 2, "Enemy_Stalchild"}, false, 0));
+    CHECK(a.Note({0, 2, KillTaker::kBoss}, true, 0));
+    std::vector<std::uint64_t> sent, boss;
+    for (std::uint64_t ms = 0; ms <= 500'000; ms += 1'000) {
+        for (const auto& k : a.Due(ms)) (k.seq == 1 ? sent : boss).push_back(ms);
+    }
+    CHECK(sent == std::vector<std::uint64_t>{5'000, 10'000, 20'000, 40'000, 80'000, 140'000, 200'000, 260'000, 320'000});
+    CHECK(boss.back() == 500'000);
+    CHECK(a.Size() == 1);
+
+    // A player who is away is waited for, and back again the waits start over.
+    Ledger c(78);
+    c.Session({{2, "Zelda"}, {3, "Saria"}}, 5);
+    CHECK(c.Note({0, 2, "Enemy_Stalchild"}, false, 0));
+    for (std::uint64_t ms = 0; ms <= 330'000; ms += 1'000) c.Due(ms);
+    c.Session({{3, "Saria"}}, 5);
+    CHECK(c.Due(900'000).empty());
+    CHECK(c.Size() == 1);
+    c.Session({{2, "Zelda"}, {3, "Saria"}}, 5);
+    CHECK(c.Due(900'001).size() == 1);
 }

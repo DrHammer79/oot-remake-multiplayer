@@ -2345,3 +2345,134 @@ TEST_CASE("come back: a guest kept in the Forest Temple is not sent there while 
     const auto* plan = std::get_if<CoopTeleport::ComeBackPlan>(&r);
     CHECK_FALSE((plan != nullptr && plan->map_change && plan->scene == "ForestTemple"));
 }
+
+// fix-mapchange-refused-0152 (rows 2299 2104 2202 2206 2208 2217 2271): the game's event manager refuses every other
+// event while it waits for one, and the starter's own gate.
+TEST_CASE("map ask refusal: the next ask is the one the manager's state lets through") {
+    using CoopTeleport::AskForm;
+    using CoopTeleport::NextAskForm;
+    using CoopTeleport::Refusal;
+    const std::vector<std::string> ours{"Dm_DodongoCave_BossOut", "Dm_Arrive_Entrance"};
+    Refusal r;
+    CHECK(NextAskForm(r, ours) == AskForm::map_change);  // nothing read: as before
+    r.read = true;
+    CHECK(NextAskForm(r, ours) == AskForm::map_change);  // no gate seen: as before
+    r.pending = "Dm_DodongoCave_BossOut";                // the black picture: our arrival, reserved, never begun
+    CHECK(NextAskForm(r, ours) == AskForm::pending_event);
+    r.starter_gate = true;                               // (asked by name with no starter: the starter gate is not in its way)
+    CHECK(NextAskForm(r, ours) == AskForm::pending_event);
+    r.running = true;                                    // it began after all: nothing of ours into a running event
+    CHECK(NextAskForm(r, ours) == AskForm::map_change);
+    r.running = false;
+    r.pending = "Dm_Boss_Appear";                        // an event that is not ours: the game's to begin, never asked by us
+    CHECK(NextAskForm(r, ours) == AskForm::map_change);
+    CHECK(NextAskForm(r, {}) == AskForm::map_change);
+    r.pending.clear();                                   // only our Link's actor in the way: the same ask with no starter
+    CHECK(NextAskForm(r, ours) == AskForm::no_link);
+    r.flags = 1u << 11;                                  // every request answers 0: no other form helps
+    CHECK(NextAskForm(r, ours) == AskForm::map_change);
+    r.flags = 1u;
+    r.pending = "Dm_DodongoCave_BossOut";
+    CHECK(NextAskForm(r, ours) == AskForm::map_change);
+}
+
+TEST_CASE("map ask refusal: the warning names what the manager showed") {
+    using CoopTeleport::Refusal;
+    using CoopTeleport::RefusalText;
+    CHECK(RefusalText(Refusal{}).empty());
+    Refusal r;
+    r.read = true;
+    r.flags = 0x4000;
+    CHECK(RefusalText(r) == "no gate of its event manager seen (manager flags 0x4000)");
+    r.pending = "Dm_DodongoCave_BossOut";
+    r.starter_gate = true;
+    const std::string text = RefusalText(r);
+    CHECK(text.find("waits for the event Dm_DodongoCave_BossOut, which has not begun") != std::string::npos);
+    CHECK(text.find("our Link's actor starts no event now") != std::string::npos);
+    r.flags = 0x800;
+    CHECK(RefusalText(r).find("takes no event now") != std::string::npos);
+    CHECK(RefusalText(r).find("switched off") == std::string::npos);
+    r.flags = 0x8;
+    CHECK(RefusalText(r).find("its main events are switched off") != std::string::npos);
+    CHECK_FALSE(r.AllRefused());
+}
+
+TEST_CASE("map ask refusal: the starter's gate is bit 16 of +0x30 or the low two bits of +0x4ac") {
+    using CoopTeleport::StarterGate;
+    CHECK_FALSE(StarterGate(0, 0));
+    CHECK_FALSE(StarterGate(0xfffeffffu, 0xfffffffcu));
+    CHECK(StarterGate(1u << 16, 0));
+    CHECK(StarterGate(0, 1));
+    CHECK(StarterGate(0, 2));
+}
+
+TEST_CASE("map ask refusal: the arrival the game waits for is asked once, beside the three map change asks") {
+    using CoopTeleport::AskForm;
+    using CoopTeleport::MapAsk;
+    MapAsk a;
+    std::uint64_t t = 10 * kS;
+    a.Want("DodongoCavern", "Entrance", false, t);
+    Local l = At("DodongoCavern", 1, 2, 3);
+    l.link = true;
+    std::vector<AskForm> forms;
+    MapAsk::Act last = MapAsk::Act::none;
+    for (int i = 0; i < 4000 && last != MapAsk::Act::failed; ++i) {   // the manager waits for our arrival every time
+        t += 16'667;
+        last = a.Tick(l, true, t);
+        if (last == MapAsk::Act::ask) {
+            forms.push_back(a.form());
+            if (a.form() == AskForm::pending_event) {
+                CHECK(a.pending() == "Dm_DodongoCave_BossOut");
+            }
+            a.Asked(t);
+            CHECK(a.form() == AskForm::map_change);
+            CHECK(a.pending().empty());
+        } else if (last == MapAsk::Act::again) {
+            a.Refused(AskForm::pending_event, "Dm_DodongoCave_BossOut");
+        }
+    }
+    // The first refusal's next ask is the arrival event, not counted; a second pending ask counts as any other.
+    REQUIRE(forms.size() == 4);
+    CHECK(forms[0] == AskForm::map_change);
+    CHECK(forms[1] == AskForm::pending_event);
+    CHECK(forms[2] == AskForm::pending_event);
+    CHECK(forms[3] == AskForm::pending_event);
+    CHECK(last == MapAsk::Act::failed);
+    CHECK(a.why() == "not taken after 3 asks");
+
+    // The arrival begins after the pending ask (an event runs): the map change is asked after it, as a plain one.
+    MapAsk b;
+    t = 10 * kS;
+    b.Want("DodongoCavern", "Entrance", false, t);
+    REQUIRE(b.Tick(l, true, t) == MapAsk::Act::ask);
+    b.Asked(t);
+    t += MapAsk::kAgainUs;
+    REQUIRE(b.Tick(l, true, t) == MapAsk::Act::again);
+    b.Refused(AskForm::pending_event, "Dm_DodongoCave_BossOut");
+    REQUIRE(b.Tick(l, true, t) == MapAsk::Act::ask);
+    CHECK(b.form() == AskForm::pending_event);
+    b.Asked(t);
+    CHECK(b.asks() == 1);
+    Local ev = l;
+    ev.event = true;
+    for (int i = 0; i < 300; ++i) {
+        t += 16'667;
+        CHECK(b.Tick(ev, true, t) == MapAsk::Act::none);
+    }
+    t += MapAsk::kAgainUs;
+    REQUIRE(b.Tick(l, true, t) == MapAsk::Act::again);
+    // (an event ran since the ask: whatever the refusal showed is out of date, the arrival is never asked twice)
+    b.Refused(AskForm::pending_event, "Dm_DodongoCave_BossOut");
+    REQUIRE(b.Tick(l, true, t) == MapAsk::Act::ask);
+    CHECK(b.form() == AskForm::map_change);
+    b.Asked(t);
+    CHECK(b.asks() == 2);
+    // A pending form with no name is the same ask; a new Want forgets the form.
+    b.Want("DodongoCavern", "Entrance", false, t);
+    b.Refused(AskForm::pending_event, "");
+    CHECK(b.form() == AskForm::map_change);
+    b.Refused(AskForm::no_link);
+    CHECK(b.form() == AskForm::no_link);
+    b.Want("DodongoCavern", "Entrance", true, t);
+    CHECK(b.form() == AskForm::map_change);
+}

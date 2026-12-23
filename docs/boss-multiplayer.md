@@ -112,7 +112,7 @@ except the split shots below.
 | Turn length | per boss: every attack, every second attack, every N s | in (server table `boss_turns.hpp`; not seen in a game) |
 | Split shot | an attack's shot made in **every** game, aimed at that game's own Link: each player gets the ball / the rock / the beam at the same moment | in for every name in `kSplit` (`coop_enemy_shots.cpp`: Phantom Ganon, Twinrova, Ganondorf, Ganon, King Dodongo's fire and more; #308, `CoopEnemyShots::IsSplitShot`); see "Who each boss attack goes at" |
 | Half split | a split shot in half the games, the other half the next time (every other attack) | to build on split shot |
-| Part targets | a boss of several bodies (Bongo Bongo's hands, Twinrova's sisters, Morpha's tentacles) gives each body its own target player | in for Morpha's tentacles and Twinrova's sisters (own_owner parts, server `boss_parts.hpp` `pick_part_owner`; not seen in a game); Bongo Bongo's hands to build |
+| Part targets | a boss of several bodies (Bongo Bongo's hands, Twinrova's sisters, Morpha's tentacles) gives each body its own target player | in for Morpha's tentacles and Twinrova's sisters (own_owner parts, server `boss_parts.hpp` `pick_part_owner`; not seen in a game). Bongo Bongo's hands both follow his body's pick ("Bongo Bongo's hands" below); a player of its own for each hand is not built |
 | Stun for all | a stun in one game stuns the boss for everyone (the stun hand-over already moves him to the stunner) | in |
 
 ## Boss by boss
@@ -280,8 +280,8 @@ for every row unless the row says otherwise:
 | Phantom Ganon | light balls (stage 2) | shooter ball: every copy's Shooter makes the owner's shot; a return goes to the owner and comes back as a reflect call | coop_enemy_shots.cpp IsShooterBall, coop_boss_shooter_table.h, design-boss-rally-0151 P-A | one ball, same place on every screen | **not seen in a game** (the #150 report: "light orbs go at player 1" was before 0.11.9) |
 | Volvagia | flight + fire breath | turn rule + perception; the breath is a lasting beam that follows the body | coop_enemy_shots.cpp:15-19 | the breath points where the owner's body points | - |
 | Volvagia | falling rocks | each game's arena, at its own Link | "Volvagia's falling rocks" below (row 234) | rocks fall on every player | whether a copy's Volvagia switches its arena on: not checked in a game |
-| Morpha | tentacle grab | every tentacle runs in her owner's game (boss_parts_follow_root); with boss_steer_all each goes at her pick, the Spin (the grab) at the owner's Link (design-boss-darklink-morpha-0144 C1). B-GRAB: a tentacle run in another player's game (own_owner) goes at that player's Link when her owner picked them, and in the Spin her owner may pick a player who runs a tentacle (FilterGrab), so the grab happens in the grabbed player's game; the owner's own tentacles keep the owner's Link. `LICHII_COOP_BOSS_GRAB_ANY=0` turns it off | coop_boss_game.cpp Steer, coop_boss_aim.h FollowsRoot / KeepsOurLink / FilterGrab / CopyRootPick | slams at every player on land; the owner's Link is grabbed, and a player whose game runs a tentacle (not proven in a game) | - |
-| Bongo Bongo | slam, clap, punch (both hands) | both hands follow the body's owner; the turn rule turns the group at either hand's end | coop_objects_sync.cpp:444-446; boss_turns.hpp:42-44 | both hands go at players picked in one game | own hands per player: design-boss-part-targets phase 6 (to build); clap aim not known (read-bpt-5) |
+| Morpha | tentacle grab | every tentacle runs in her owner's game (boss_parts_follow_root); each goes at the target of its own search, never set by us (`KeepsOwnTarget`: a set is followed by its end); in the Spin (the grab) her body goes at the owner's Link (design-boss-darklink-morpha-0144 C1). B-GRAB: in the Spin her owner may pick a player who runs a tentacle (FilterGrab). `LICHII_COOP_BOSS_GRAB_ANY=0` turns it off | coop_boss_game.cpp Steer, coop_boss_aim.h KeepsOwnTarget / KeepsOurLink / FilterGrab | slams at the player each tentacle's own search found; in the Spin that player too: our Link is grabbed, a Spin at another player's copy most likely misses (the catch is somebody riding the tentacle; read, not seen in a game) | - |
+| Bongo Bongo | punch, swipe, crush, clap, clench (both hands) | both hands run in the body's owner's game (boss_parts_follow_root) and, with boss_steer_all, go at the body's pick; the clench (the grab) and the clap go at the owner's Link | coop_boss_aim.h FollowsRoot, HandKeepsOurLink; "Bongo Bongo's hands" below | the punch, swipe and crush go at the picked player on every screen | not seen in a game; a guest is never clapped or grabbed; what the clap does to another player's copy is not known |
 | Twinrova (sisters) | fire and ice beams | each sister has her own player (own_owner, server `pick_part_owner`) and aims in that player's game; every game makes the bullet (split) at the owner's prepared place (shooter table) | coop_objects_sync.cpp:451-462; coop_boss_shooter_table.h:12-16, 37 | each sister goes at her own player on both screens | not seen in a game |
 | Twinrova (fused) | fire, ice, mixed shots | turn rule (4 ends, 12 s) + perception; split, at the owner's place | boss_turns.hpp:33-34; coop_boss_shots.cpp:37 | she shoots at the turn's player on both screens | - |
 | Ganondorf | energy balls, multi-ball | light/charge balls shared (one ball, the owner's), other shots split | coop_enemy_shots.cpp IsSplitShot (IsRallyBall), design-boss-rally-0151 P-A | one ball; a non-owner's charge-ball return is P-C (IsReflect) | **not seen in a game** |
@@ -292,7 +292,7 @@ for every row unless the row says otherwise:
 | Big Octo | facing, spin, Shabom | turn rule + perception; Shaboms are owner-made minions | coop_objects_sync.cpp:465-466; "Mini-bosses" below | he turns to the turn's player | - |
 
 No row keeps "always player 1". What is left of #150: attacks aimed at one player while others wait (Bongo Bongo's
-hands). Dark Link mirrors each game's own Link (row above). Barinade's beam is each game's own aim (row above).
+clap and clench: the owner's Link only). Dark Link mirrors each game's own Link (row above). Barinade's beam is each game's own aim (row above).
 
 ## Findings of the every-stage runs (2026-11-21, two games, the boss rush stages)
 
@@ -554,7 +554,7 @@ name):
 | Phantom Ganon | none by name; `PlayerOnlyBoss` today (held his phase 2 with a puppet, coop_dbno_game.cpp) | open |
 | Volvagia | none (event only) | clean |
 | Morpha | `QueryTargetIsSwim` (actionseq.root) | met by a land filter (C1 below): steered with boss_steer_all |
-| Bongo Bongo | body: `QueryGetPlayerStatusIsActiveGlassTruth`; hands: `OneShotEnemyRequestPredationEatDamageToPlayer`, `QueryBongoBongoCatchPosition` (the grab), `QueryTargetIsAfterRevivalFairyInvincible` | open |
+| Bongo Bongo | body: `QueryGetPlayerStatusIsActiveGlassTruth`; hands: `OneShotEnemyRequestPredationEatDamageToPlayer`, `QueryBongoBongoCatchPosition` (the grab), `QueryTargetIsAfterRevivalFairyInvincible` | hands: follow the body's pick, the clench and the clap keep the owner's Link ("Bongo Bongo's hands" below) |
 | Twinrova (Kotake, Koume) | `QueryTargetGetTargetEquipedMirrorShieldAbsorbElement` (the manager's actionseq and utility) | open |
 | Ganondorf | none by name; `PlayerOnlyBoss` today | open |
 | Ganon | none by name | clean |
@@ -601,14 +601,71 @@ the same copy with no act at it since the first keeps that copy out 60 s instead
 Morpha (design-boss-darklink-morpha-0144 phase C1, in `kSteeredAllBosses`): her `QueryTargetIsSwim` picks her attack
 from her target's swimming, so another player is a candidate only while their own game says they are on land (the
 `InWater` bit of their sample's `as_move`; an older sender: on land); our own Link always is. Her tentacles
-(`Enemy_DungeonBoss_Morpha_Tentacle`) take her pick of the same frame (`FollowsRoot`). While her carried
+(`Enemy_DungeonBoss_Morpha_Tentacle`) keep the target of their own search (`KeepsOwnTarget`): a tentacle asks
+for its own end when its target is not valid, and in a two-player run all 32 whose slot 0 changed while awake slept 5
+to 8 frames later. Her attack (action verb 112) once did not end after that; that it waits on the lost tentacle is
+inferred (fix-morpha-stuck-0153; the fix is not yet seen in a game). Still open: a tentacle searches only while slot 0 holds
+nothing, so one whose own search took another player's copy still asks for its end when that copy goes away (the player
+leaves, or the copy is made again), and she could stick again if the attack does wait on it. The steered mid-bosses'
+AI (Big Octo, the Poes, Flare Dancer, Lizalfos, Nabooru's Iron Knuckle) was not read for the same check.
+Her other stop, action verb 116 (the rush at a swimmer): LandBattle's `SelectorMorphaBattleFeeling` takes `TargetSwim`
+(verb 40 for 200 frames, then 116) while slot 0's target swims (`QueryTargetIsSwim`: attribute 14 of any of the
+target's five current action verbs) or its last place is 0.5 m or more below her home. A player's copy that left the
+water kept its swim: its own `PreAbyss` asks are answered as taken, which leaves the old verb running. Now such an ask
+becomes the game's Wait while its player is out of the water (`CoopNativeGuard::CopyLeavesSwim`), and a copy the game
+still reads as swimming is no candidate (`SwimsForTheGame`). That the copy held a swim verb is inferred (its height
+rules the other input out; the verb was not logged); not yet seen in a game. While her carried
 `NowTentacleAttack` is 2, the Spin (the grab: the tentacle root's case 2, `MorphaTentacleSpin`, which acts on the real
-Link), she and her tentacles go at the owner's Link (`KeepsOurLink`); keys not read: her tentacles keep their own
-search. Her pick changes only between attacks: when `NowTentacleAttack` / `NextTentacleAttack` change and 0.5 s
+Link), she goes at the owner's Link (`KeepsOurLink`). Her pick changes only between attacks: when
+`NowTentacleAttack` / `NextTentacleAttack` change and 0.5 s
 after (`AttackHold`; keys unchanged for 10 s: not held). Lines: `boss aim: Enemy_DungeonBoss_Morpha attack now ...`,
 `... players in the water (bits ...)`, then `goes at P<n>` and the friend's `the owner's boss hit our real-Player
 copy` line. **Not proven in a game:** that a slam on a friend's copy hurts that friend; the Spin value read from the
 tentacle's AI (not from a run). Tests: `boss_aim_test.cpp` (boss aim C1).
+
+Bongo Bongo's hands (2026-12-22, in `kSteeredAllBosses`): the server keeps both hands in the body's owner's game
+(`boss_parts_follow_root`), where each hand's own search finds only the owner's Link. Steering only the body therefore
+changed his pick and nothing else: every hand attack still went at his owner. Now each hand takes the body's pick
+(`FollowsRoot`; Morpha's tentacles do not: they keep their own search's target). Two orders keep the owner's Link (`HandKeepsOurLink`), judged for each hand
+by its own order (the body's carried `RightHandState` / `LeftHandState`):
+- 9, the clench: the grab (`OneShotEnemyRequestPredationEatDamageToPlayer`).
+- 3, the clap: it can seat the player in the hand too (`QueryRidableIsRidden`). What it does to another player's copy is
+  not known. `LICHII_COOP_BONGO_CLAP_ANY=1` in the owner's game lets it follow the pick, for a test.
+
+Nothing resets an order when its attack ends, so it counts only while the hand is not known to be between attacks. A
+pick that changes in a hand's attack waits for that attack's end; the change to the owner's Link for a grab does not
+wait, and between a part's attacks the 4 s dwell is not applied a second time (`PartPickAtOnce`). An order not read: the hand keeps its own search.
+
+**Only players on the drum (bongo-poison-idle, 2026-12-22).** His selector attacks only while slot 0's target is on the
+drum and starts its 5 s wait again in every frame it is not (dungeons-boss.md, "Bongo Bongo's on-stage check"). It looks
+at slot 0's target, never at the owner's own Link. The pick had no such rule: it went back and forth between the owner in
+the poison and a player on the drum, no 5 s ever passed, and he attacked nobody for about 80 s. Now, while a living
+player is on the drum, only those on it are picked (`StageOf`, `FilterStage`; the game's own place test), the owner's
+Link too, and a downed or dead Link counts as off. A target that leaves the drum is replaced at once, in an attack too
+(`StageDrops`, `TargetGate::Frame::drop`); who climbs back can be picked again. The hands follow the same rule, in the
+clench and the clap too, and so does the refill of an empty slot 0. With nobody on the drum, or solo, nothing changes.
+Line: `boss aim: Enemy_DungeonBoss_BongoBongo: players on his stage (bits ...)`.
+
+**One pick per attack (`PickTurns`).** His pause between two attacks is about 238 frames, as long as `kGateDwellUs` (4 s),
+so a change that waited at the gate went into slot 0 just as the next attack started, and the attack ended in the same
+moment (verb 112, then 40). His body sways, so two players who stand still traded the nearest place by more than 2 m. Now
+the pick is made in the second after an attack ends (`kTurnUs`), changes at most once there, needs 4 m
+(`kStageMarginM`), and then stays until the next attack ends. After that second the pick is the player slot 0 holds, so
+the hands go at the same one. A player who leaves the drum still loses it at once, and one who comes within 3 m of his
+body still takes it, in an attack too. When he waits 10 s (`kNoAttackUs`) without an attack of his own and another player
+is on the drum, the held player is left out until his next attack and slot 0 goes to another at once: our place test is
+read from his code, so a player at the edge can be on the drum for us and not for him. No
+attack at that one for 10 s either: that one is out too. A stun, an event or any other move
+does not count (only main verb 40 without the Attack and Interrupt attributes does). Line: `no attack in 10 s of waiting`.
+**Not proven in a game:** that he keeps
+attacking, that no attack breaks off any more, and what the clench and the clap do to the owner's Link in the poison when they close on another player's copy
+(the grab's damage node names no target).
+
+Lines: `boss aim: Enemy_DungeonBoss_BongoBongo_LeftHand order
+<n>: goes at ...`. Still not steered, with their reasons in `kNotSteered`: Twinrova and her sisters (the target's
+Mirror Shield; each sister runs in her own player's game), Dead Hand (his hands are plain enemies, each in its nearest
+player's game), the Gerudo thieves and Dark Link (they read the player's own moves). **Not proven in a game.** Tests:
+`boss_aim_test.cpp`.
 
 ## Who asks which scene (design-boss-event-flag-0142 phase 0, 2026-12-12)
 

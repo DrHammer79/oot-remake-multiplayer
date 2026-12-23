@@ -395,6 +395,10 @@ enum class Event : std::uint8_t {
     boss_watch,
 };
 
+// Why we watch, and what brings us back up: the held banner line says both once (coop_dbno_draw.h).
+enum class Why : std::uint8_t { none, gave_up, bled_out, boss };   // boss: the fight began to hold us after that
+enum class Back : std::uint8_t { quiet, boss, wave };   // no enemy near; the boss falls; the run's next wave
+
 struct Output {
     State state = State::up;
     Guard guard = Guard::off;
@@ -409,6 +413,8 @@ struct Output {
     // Spectating: whom the camera watches (0 nobody). Bled out and respawned
     // name that player in `by`.
     std::uint8_t watching = 0;
+    Why why = Why::none;
+    Back back = Back::quiet;
     // Spectating, ready to come back: move our Link beside this player first
     // (the /teleport trip); or, that failed, to the entrance (the game's own
     // scene start). The respawn follows once Input::moved says done.
@@ -499,6 +505,7 @@ private:
     std::uint64_t boss_fight_us_ = 0;
     // design-boss-owner-model-0144 P5: Event::boss_watch told in this spectating spell.
     bool boss_told_ = false;
+    Why why_ = Why::none;   // spectating: what began this spell
 };
 
 // --- The other players' states (DBNO_STATE), for the screen and the reviver ---
@@ -715,6 +722,25 @@ Pad ReviverPad(const Pad& in);
 inline Pad ReviverPadFor(const Pad& in, bool strip_open) {
     return strip_open ? in : ReviverPad(in);
 }
+// fix-revive-b-in-menu-0153: the pad of an up player, a downed teammate in reach (`reviver`) or not, while a game menu
+// may be up (`menu`). Under the menu the read goes whole: B is the menu's back and close. Only a B the revive had taken
+// before the menu came up stays kept from the game until let go: given then, it would read as a new press and shut the
+// menu just opened. With no menu: ReviverPadFor beside a downed teammate, else the read as it is. Pad thread only.
+class UpPad {
+public:
+    Pad Step(const Pad& in, bool reviver, bool menu, bool strip_open) {
+        const bool b = (in.buttons & pad::revive) != 0;
+        if (menu) {
+            taken_ = taken_ && b;
+            return taken_ ? ReviverPad(in) : in;
+        }
+        taken_ = reviver && b && !strip_open;
+        return reviver ? ReviverPadFor(in, strip_open) : in;
+    }
+
+private:
+    bool taken_ = false;  // the B held now was taken for the revive with no menu up
+};
 
 // --- What the screen shows ---
 
@@ -725,10 +751,9 @@ std::string RulesLine(const Rules& rules, std::uint8_t self, std::string_view by
 // A chat notice for our own event; nothing for one that needs none.
 std::optional<std::string> OwnLine(Event event, std::string_view by_name);
 // What the game's banner does with one of our notices (its English, before the player's language): an ordinary page,
-// or a page only while we are down or watching (went_down, bled_out, gave_up, boss_watch: its pages still waiting
-// once we are up are dropped; they wait behind the held line, and came after it, when we were up again).
-// The chat's history keeps every line.
-enum class BannerUse : std::uint8_t { page, while_down };
+// or nothing, as the held line says it (went_down, bled_out, gave_up, boss_watch). As a page such a line waited behind
+// the held line of the same moment and was never seen: we were up again first. The chat's history keeps every line.
+enum class BannerUse : std::uint8_t { page, held };
 BannerUse BannerUseOf(std::string_view own_line);
 // A chat notice for another player's change of state: "Saria is down",
 // "Mido revived Saria", "Saria is out". Nothing when it is no news.

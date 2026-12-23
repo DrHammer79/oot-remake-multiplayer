@@ -6,6 +6,7 @@
 
 #include "coop_rogue_arsenal.h"
 #include "coop_rogue_combos.h"
+#include "coop_rogue_kits.h"
 
 namespace CoopRogueLevel {
 
@@ -114,7 +115,8 @@ bool OwnsOtherOfFamily(const Row& row, const Me& me, std::span<const Row> table,
     for (const auto& [id, level] : me.owned) {
         if (id == row.id || level <= 0) continue;
         const Row* r = RowOf(table, id);
-        if (r != nullptr && r->kind == Kind::item && Family(r->item) == Family(row.item) && r->of == row.of &&
+        // (a kit's bonus is no row I built with: its items' rows weigh x2 by the kit already)
+        if (r != nullptr && r->kit == 0 && r->kind == Kind::item && Family(r->item) == Family(row.item) && r->of == row.of &&
             (!element_only || r->element != kNoElement)) {
             return true;
         }
@@ -122,16 +124,29 @@ bool OwnsOtherOfFamily(const Row& row, const Me& me, std::span<const Row> table,
     return false;
 }
 
+// design-trial-hero-kits-0153: a row of one of my kit's items, or my kit's first pick (its next levels).
+bool Favoured(const Row& row, std::uint8_t kit) {
+    const CoopRogueKits::Kit& k = CoopRogueKits::Of(kit);
+    if (row.kind == Kind::item && row.of == 0) {
+        for (const CoopRogueArsenal::Item item : k.favours) {
+            if (item != CoopRogueArsenal::Item::none && Family(row.item) == item) return true;
+        }
+    }
+    const std::string_view id = ArsenalId(row.id);
+    return !id.empty() && (id == k.child_rows.start || id == k.adult_rows.start);
+}
+
 }  // namespace
 
 std::uint32_t Weight(const Row& row, const Me& me, std::span<const Row> table) {
-    if (row.filler || (row.ages & me.age) == 0) return 0;
+    if (row.filler || row.kit != 0 || (row.ages & me.age) == 0) return 0;
     const int have = me.Owned(row.id);
     if (row.kind == Kind::grant) {
         if (row.cap > 0 && have >= row.cap) return 0;
     } else if (have >= row.max_level) {
         return 0;
     }
+    if (have == 0 && !me.Opens(row.feat)) return 0;   // (a row I took goes on, whatever the switch says since)
     // (it would arm but never be stored; a held_only row is given and leveled by what I hold, not by its stored row)
     if (have == 0 && me.rows_full && !row.held_only) return 0;
     if (have == 0 && row.kind == Kind::weapon && Used(me, table, Kind::weapon) >= me.weapon_slots) return 0;
@@ -151,6 +166,7 @@ std::uint32_t Weight(const Row& row, const Me& me, std::span<const Row> table) {
     if (row.kind == Kind::item && OwnsOtherOfFamily(row, me, table, false)) w *= 2;   // (build into one item)
     if (PairsWithMine(row, me, table)) w *= 3;
     if (row.kind == Kind::grant && me.hearts_low) w *= 2;
+    if (me.kit != 0 && Favoured(row, me.kit)) w *= 2;
     return w;
 }
 
@@ -185,6 +201,7 @@ std::string ForceFirst(std::vector<Offer>& offers, std::uint8_t id, const Me& me
     if (w == 0) {
         if ((row->ages & me.age) == 0) return "not for this age";
         const int have = me.Owned(id);
+        if (have == 0 && !me.Opens(row->feat)) return "its feat is not done";
         if (row->kind == Kind::grant ? (row->cap > 0 && have >= row->cap) : have >= row->max_level) {
             return row->held_only ? "held now (the roll offers it only while none is held)" : "at its most";
         }
@@ -248,6 +265,8 @@ struct Built {
             r.partner_b = IdOf(a.partner_b);
             r.name = a.name;
             r.caption = a.caption;
+            r.kit = a.kit;
+            r.feat = a.feat;
             if (a.kind == ar::Kind::item) {   // (item upgrades P1b: the item it acts on, its element)
                 static_assert(static_cast<int>(ar::Item::effect) < kMostItems, "coop_rogue_level: Me::items");
                 r.item = static_cast<std::uint8_t>(a.item);
@@ -364,9 +383,45 @@ std::vector<std::pair<std::uint8_t, std::uint8_t>> Gained(const Picks& was, cons
     return out;
 }
 
+std::vector<std::pair<std::uint8_t, std::uint8_t>> Taken(const Picks& was, const Picks& now) {
+    if (now.answered <= 1) return {};
+    auto out = Gained(was, now);
+    std::erase_if(out, [](const auto& g) {
+        const Row* row = Find(g.first);
+        return row != nullptr && row->kit != 0;
+    });
+    return out;
+}
+
+std::vector<std::pair<std::uint8_t, std::uint8_t>> KitRows(Picks& p, std::uint8_t kit, int party_level, bool adult) {
+    std::vector<std::pair<std::uint8_t, std::uint8_t>> out;
+    if (CoopRogueKits::Known(kit) == 0) return out;
+    const auto put = [&](std::string_view arsenal, int level) {   // (never down, never past its max)
+        const std::uint8_t id = IdOf(arsenal);
+        const Row* row = Find(id);
+        if (row == nullptr) return;
+        const auto want = static_cast<std::uint8_t>(std::min(level, row->max_level));
+        for (auto& [i, l] : p.rows) {
+            if (i != id) continue;
+            if (l < want) out.emplace_back(id, l = want);
+            return;
+        }
+        if (p.rows.size() >= kMaxPickRows) return;
+        out.emplace_back(p.rows.emplace_back(id, want));
+    };
+    const CoopRogueKits::Kit& k = CoopRogueKits::Of(kit);
+    for (const bool grown : {false, true}) {
+        if (grown && !adult) break;
+        put(k.rows(grown).start, 1);
+        put(k.rows(grown).bonus, CoopRogueKits::BonusLevel(party_level));
+    }
+    return out;
+}
+
 Me MeOf(const Picks& p, std::uint8_t age, bool hearts_low, std::span<const std::pair<std::uint8_t, int>> held,
-        std::uint32_t items) {
+        std::uint32_t items, std::uint8_t kit) {
     Me me;
+    me.kit = kit;
     me.age = age;
     me.items = items;
     me.hearts_low = hearts_low;
