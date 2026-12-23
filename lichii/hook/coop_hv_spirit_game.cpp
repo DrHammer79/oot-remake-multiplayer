@@ -573,6 +573,7 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<st
     in.thrown_out = g.was_formed && !formed && CoopEnemyFormsGame::OurFormDied();
     in.boss_room_alone = boss_alone;
     in.life = CoopObjects::OurLinkLife();
+    in.life_owed = CoopDbno::OurLifeOwed();  // (a Hero turned while down: his raise lands after his state is up)
     if (g.hop_asked) {
         in.moved = CoopTeleport::TakeRespawnMove(CoopTeleport::Asker::hv_spirit);
         if (in.moved) g.hop_asked = false;
