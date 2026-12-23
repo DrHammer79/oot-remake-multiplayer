@@ -14217,6 +14217,39 @@ TEST_CASE("fix-trial-pot-power-lost-0153: a pot that broke in the guest's game a
     }
 }
 
+TEST_CASE("fix-trial-no-enemies-after-host-load-0153: our run enemies back after our load are run enemies again") {
+    std::string kind = "Enemy_BabyDodongo";
+    bool run = true, counted = true;
+    SUBCASE("in a room arena") {}
+    SUBCASE("no run on") { run = counted = false; }
+    SUBCASE("no kind of the waves") {
+        kind = "Enemy_Gohma_Larva";
+        counted = false;
+    }
+    Sync host;  // player 1 made it, its arena loaded again, player 2 has it now
+    host.SetRogueRun(run, 0);
+    Tick(host, 0, {}, 1);
+    proto::ObjectSpawn s;
+    s.player_number = 2;
+    s.id = {proto::ObjectKind::made, 1, 5};
+    s.actor = kind;
+    s.state.position = proto::Vec3{1.0f, 0.0f, 0.0f};
+    host.Receive(s);
+    Tick(host, 5 * kMs, {}, 1);
+    CHECK(host.IsRogue(s.id) == counted);
+    if (!counted) return;
+    REQUIRE(host.Creates().size() == 1);
+    host.Bind({{host.Creates()[0].key, 0x300}});
+    const auto here = Enemy(0x300, 0, 1, 1.0f, kind);
+    Tick(host, 10 * kMs, {here}, 1);
+    CHECK(host.RogueCounts().own == 1);   // (the cap says full, not that nothing could be made)
+    host.Receive(OwnerSample(s.id, 2, 15 * kMs, 1.0f, 0, "Die"));  // killed in player 2's game
+    Tick(host, 20 * kMs, {here}, 1);
+    const auto deaths = host.TakeRogueDeaths();
+    REQUIRE(deaths.size() == 1);
+    CHECK(deaths[0].id == s.id);
+}
+
 namespace {
 // Our game's own pot or chest at 0x200, shared by player 1 (us) and handed to player 2.
 proto::ObjectId HandedProp(Sync& host, CoopRogueProp::Kind kind, const Seen& seen) {

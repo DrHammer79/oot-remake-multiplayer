@@ -9,7 +9,8 @@ diff headers: builder/crates/<dir>/ or game/crates/<dir>/), one crate per invoca
 crates must not see, so crates are never unified), with the pinned Rust and the crates Cargo.lock pins, offline, as
 Longshot's own scripts/longshot_builder.py packages (same toolchain, linker, sysroot, shaderc). Every crate is run even
 when an earlier one fails; exits 1 if any failed, naming each one. A FLAKY test that is a crate's only failure runs again
-alone (at most twice), and the log says so. A WAITS test's one-shot check waits for its event while cargo runs.
+alone (at most twice), and the log says so. A WAITS line of an upstream test (a one-shot check, a fixture that keeps
+another test's state) is mended while cargo runs.
 --list prints the crates and runs nothing.
 Python's standard library only (plus Longshot's scripts/, put on the path here)."""
 import argparse
@@ -65,7 +66,20 @@ ASIDE = "test.ci-skipped"
 # On Linux the lock (flock) belongs to the open file, and a child another test is starting has a copy of it from its fork
 # to its exec, so the lock lets go a moment after the drop (as upstream's own single.rs and build-driver's layout.rs
 # tests say, and wait for). The game's start already waits so: build-driver play.rs takes it with take_within, SAVE_WAIT.
+# The same way, a test fixture that starts from what the test before it left (fix-ci-crates-pause-button-race-0153: Build
+# full 51385154842 on dev f1f62cc29, game-core's only failure of 983, green on the same sha in 51385326632):
+# pause_buttons' two_on_a_page empties the buttons but adds 5 and 6 with the last test's page still in the process-wide
+# STATE, and add() prefers a slot that page made. Right after a_replacement_takes_the_slot_whose_page_object_exists (only
+# slot 1 made) 5 goes to slot 1, so the button that replaces it is on no page and its press counts for nothing: red in
+# a_replaced_button_is_not_pressed_before_its_label_is_given and a_button_added_again_on_a_made_page_shows_at_once, by the
+# order cargo's threads take the lock in. In the game on_gone empties the page with its screen. Upstream's, no patch of ours.
 WAITS = {
+    "game-core": [
+        ("game/crates/game-core/src/pause_buttons/mod.rs",
+         "s.buttons = [None, None];",
+         "s.buttons = Default::default(); s.page = Page::default();",
+         "pause_buttons' tests start from an empty page, not the one the test before left"),
+    ],
     "longshot-builder": [
         ("builder/crates/longshot-builder/src/main.rs",
          "assert!(build_base::lock::SaveLock::take(&pack).unwrap().is_some());",
