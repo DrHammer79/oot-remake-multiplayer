@@ -2179,6 +2179,12 @@ std::vector<EnemyCopy> Sync::Creates() const {
         if (d.slot && (d.slot_bound || (d.address == 0 && last_tick_us_ < d.got_us + kSlotWaitUs))) {
             continue;
         }
+        // guest-stun-3 (lane 12-23): Barinade's arm hangs on her body by her own holder, so one made by name is no arm
+        // of hers. Made while our Barinade was still in her intro, it took the owner's word, and the real arm she
+        // filled the slot with after was deleted: a boomerang had no arm to cut here. We wait for hers (SlotCall::bind).
+        if (d.slot && child_slots_on_ && d.name == "Enemy_DungeonBoss_Barinade_Arm") {
+            continue;
+        }
         // Trial P2 (N4): a made id with the elite bit is a run's elite (no other id has a counter that high).
         const bool elite = d.id.kind == proto::ObjectKind::made && (d.id.value & kRogueEliteBit) != 0;
         // A Trial run's chest or pot: one that went (a pot thrown here) is broken, whatever its owner still says.
