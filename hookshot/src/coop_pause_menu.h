@@ -683,6 +683,8 @@ private:
     std::vector<Found> FoundShown() const;   // the Find page's games the search keeps, in its order
     std::vector<Found> TitleFound() const;   // the title's list: the games its Search keeps, in the order handed
     int FindPage(std::size_t games) const;   // find_page_ within the pages `games` take now
+    std::optional<Found> GameChosen() const;   // the game whose row is chosen on the Find page, if one is
+    void KeepGame(const std::optional<Found>& game);   // its row chosen again (its page turned to); gone: nothing changes
     void UpdateJoinFromIpPort();
     bool InSession() const;
     bool Guest() const;   // in a friend's game, by the menu or the launcher
