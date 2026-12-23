@@ -62,8 +62,9 @@ inline constexpr const char* kHostOffFile = "host-switched-off.txt";
 // In kFolder: the host's hand-put seed folder a host's world switched ON in this guest's game (it had it off), switched
 // off again when it plays alone (Want::host_on, Plan::remember_on / forget).
 inline constexpr const char* kHostOnFile = "host-switched-on.txt";
-// fix-rando-old-seed-merge-0144 (rows 1240, 1260): in kFolder, the one seed folder the start merge may read
-// (Plan::merge_seed; merge_tables.py SEED_KEEP_FILE). Every other seed folder that is on is left out of the merge.
+// fix-rando-old-seed-merge-0144 (rows 1240, 1260): in kFolder, the one seed folder this game keeps (Plan::merge_seed;
+// merge_tables.py SEED_KEEP_FILE). With another seed still on above it the start merge goes into that one, whose files
+// the game reads, and names this one as the seed the settings ask for (row 2308).
 inline constexpr const char* kMergeSeedFile = "merge-seed.txt";
 inline constexpr const char* kTablesFile = "coop-tables.txt";      // in a seed: the size tables it was built beside
 // In a seed, for the players to share (player report: no spoiler log to post): OOTRR's own spoiler log (`generate
@@ -181,7 +182,7 @@ struct Plan {
     std::vector<std::string> remember_on;  // a guest: the host's hand-put seed switched on, into kHostOnFile
     bool forget = false;                // kHostOffFile and kHostOnFile are done with (removed)
     // fix-rando-old-seed-merge-0144: the seed folder this game keeps (folder; a guest's host hand-put seed: Want::keep),
-    // "" none. Written to kMergeSeedFile: the start merge reads only that seed (two seeds' saved values: "room twice").
+    // "" none. Written to kMergeSeedFile (the start merge names it when another seed is on above it).
     std::string merge_seed;
 };
 // What the game must do for `want`, given the seeds built and which mods are on now (Loader rows). `tables`: the
@@ -407,6 +408,22 @@ enum class CharactersCode { none, character_select, pack };  // whose Characters
 std::optional<std::string> OutsideLayouts(const std::filesystem::path& mods_root,
                                           const std::vector<CoopMods::Row>& rows,
                                           const std::vector<std::string>* indexed, CharactersCode code);
+// The mod (or the pack) whose layout archive should win with co-op's own - menu tabs in it: one the kit merged whose
+// stamp says so (`tabs co-op`), or the pack's own when its coop_puppet.json does ("minus_tabs"). None when another mod's
+// own copy wins, when the tabs are not known to be in it (the pack off or made without them, a strip edit that failed,
+// an older kit), or when no Characters code is in the game. When the - menu then opens
+// without those tabs, the game reads another file than this order says (Rando::StripWithoutOurs).
+std::optional<std::string> LayoutsWithOurs(const std::filesystem::path& mods_root,
+                                           const std::vector<CoopMods::Row>& rows,
+                                           const std::vector<std::string>* indexed, CharactersCode code);
+// fix-ootrr-menu-3: the mod whose Sequence/MinusMenu.module.ainb (which page the - menu opens from which) the game reads
+// without a way to the Characters page (CharacterMenu.module): an OOTRR seed's own, not merged by the kit. L onto the
+// page then goes to a page nothing opens and the menu takes no button any more, so the page is held. None when the way
+// is in it, no mod ships the file, or no Characters code is in the game. Read from the file, not from a stamp.
+std::optional<std::string> MenuWithoutPage(const std::filesystem::path& mods_root,
+                                           const std::vector<CoopMods::Row>& rows,
+                                           const std::vector<std::string>* indexed, CharactersCode code);
+std::string MenuWithoutPageLine(std::string_view mod);
 // Its chat line (at the start, and again when the page is asked for).
 std::string LayoutsLine(std::string_view mod);
 // This game's chat line for it (it repeats when joining), and the line the other players get (at most kTellChars).
@@ -624,6 +641,10 @@ public:
     // Row 288: another mod's layout archive wins without the Characters page's layouts this run (OutsideLayouts): the
     // page must not be opened (the pause tab keeps the game from it: coop_pause_tab.h CharactersHold). Set at Start.
     bool LayoutsMissing() const { return layouts_out_.load(); }
+    // The - menu's strip opened without co-op's tabs. Where they had to be there (LayoutsWithOurs) the game reads some
+    // other archive, so the Characters page's layouts are not known to be in it either: the page is held from now on
+    // (opening it would lock the menu or crash). True when this call held it. Any thread.
+    bool StripWithoutOurs();
     // LayoutsLine into the chat again (the page was asked for). Any thread.
     void SayLayouts();
     // fix-form-held-pack-0141 (row 576): a form swap was refused because the pack is held (HoldPack): the line that
@@ -697,6 +718,8 @@ private:
     std::string rows_mod_, rows_table_;  // that mod and table (mutex_): empty when none
     std::atomic<bool> layouts_out_{false};  // a layout archive wins without the Characters page's (LayoutsMissing)
     std::string layouts_mod_;         // that mod (mutex_): empty when none
+    std::string sequence_mod_;        // MenuWithoutPage at Start (mutex_): empty when none
+    std::string layouts_ours_;        // LayoutsWithOurs at Start (mutex_): empty when none
     bool outside_tell_ = false;       // OutsideTellLine not sent yet (mutex_)
     std::string bad_settings_;        // the "settings" value said to be no settings string (mutex_)
     std::string restart_;             // the restart line until this game restarts (mutex_): empty when none

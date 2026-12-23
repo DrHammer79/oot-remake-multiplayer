@@ -15,7 +15,7 @@ namespace {
 // join it), it plays once for the group, and its end (`done`) is shared.
 constexpr Row kOneGame[] = {
     // Its three areas and the air wall at the hole go by its own played flag (Level_Room_02_Prefab_d81f), a shared
-    // story flag since 0.15.3 (coop_story.cpp).
+    // story flag since 0.15.2 (coop_story.cpp).
     {"Get_StoneOfWater_MeetRuto", "InsideJabuJabuBelly", {1.5f, 95.5f, -73.5f}, 0x64d3877fu},
     // Mido after the Deku Tree: HavePlayedEvent.Dm_Kokiri_0145, the scene inside it (KokiriForest_Child_Level_All_02_35ae).
     {"KokiriForest_Get_StoneOfForest_Completed_Event", "KokiriForest", {19.1f, 116.0f, 3.6f}, 0x4fb5bc83u},
