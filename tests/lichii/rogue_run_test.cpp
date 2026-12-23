@@ -362,6 +362,7 @@ TEST_CASE("rogue run: an older game keeps Start grey, and the props out of a run
         MeInfo now;
         now.phase = p;
         CHECK(KnowsProps(now));
+        CHECK(OnTheRun(now) == (p == Phase::travelling || p == Phase::in_arena));
     }
 }
 

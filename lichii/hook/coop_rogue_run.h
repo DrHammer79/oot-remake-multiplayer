@@ -128,12 +128,12 @@ inline std::uint16_t OutRunOf(const std::optional<RunInfo>& host, std::uint32_t 
 inline bool OutOf(const MeInfo& m, std::uint32_t run_id) { return m.out_run != 0 && m.out_run == OutTag(run_id); }
 // Start: a player's game can take part (its trial_me; nothing: a game without the mode).
 inline bool MayStart(const std::optional<MeInfo>& m) { return m && m->version >= kStartMeVersion; }
+// A player who is in the run or on his way in. (On his way counts: a game says travelling while it already stands in the
+// arena waiting for the next wave, ArriveAt.)
+inline bool OnTheRun(const MeInfo& m) { return m.phase == Phase::travelling || m.phase == Phase::in_arena; }
 // Whether the props of a run may stand with this player in the session: his game knows them (version 2), or he is not in
-// the run. An older game that came by its own Join run counts from its trip on: it says travelling while it already
-// stands in the arena waiting for the next wave (ArriveAt).
-inline bool KnowsProps(const MeInfo& m) {
-    return m.version >= 2 || (m.phase != Phase::travelling && m.phase != Phase::in_arena);
-}
+// the run (an older game comes in by its own Join run).
+inline bool KnowsProps(const MeInfo& m) { return m.version >= 2 || !OnTheRun(m); }
 
 // ---- design-trial-guest-page-0145 P2: a guest's own way out (Leave run) is the disconnect path (Run::Drop) asked by a
 // menu row; one gate for it and the owner's End run. ----

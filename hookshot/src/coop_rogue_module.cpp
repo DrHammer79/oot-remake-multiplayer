@@ -1262,29 +1262,38 @@ void Publish(std::uint64_t now) {
     g_run.Sent(now);
 }
 
-// Every game in the run knows its props (CoopRogue::KnowsProps), looked at 4 times a second.
-bool PropsKnown(std::uint64_t now) {
-    static bool known = true;
+// The trial_me versions of the other players in the run (CoopRogue::OnTheRun; a player with no trial_me is in no run),
+// and whether each of their games knows the props (CoopRogue::KnowsProps): looked at 4 times a second.
+struct RunGames {
+    std::vector<std::uint8_t> versions;
+    bool props = true;
+};
+const RunGames& GamesInRun(std::uint64_t now) {
+    static RunGames games;
     static std::uint64_t at = 0;
     if (!CoopSave::SessionLive()) {
         at = 0;
-        return known = true;
+        games = RunGames{};
+        return games;
     }
-    if (at != 0 && now - at < kPollMs) return known;
+    if (at != 0 && now - at < kPollMs) return games;
     at = now;
+    games.versions.clear();
     const std::uint8_t me = CoopModData::MyNumber();
     std::string who;
     for (const auto& [n, name] : CoopModData::Players()) {
         if (n == me) continue;
         const auto b = CoopModData::Get(n, CoopModData::kCoopModId, "trial_me");
         const auto m = b ? CoopRogue::UnpackMe(*b) : std::nullopt;
+        if (m && CoopRogue::OnTheRun(*m)) games.versions.push_back(m->version);
         if (m && !CoopRogue::KnowsProps(*m)) who += (who.empty() ? "" : ", ") + name;
     }
-    if (who.empty() != known) {
+    if (who.empty() != games.props) {
         Log(who.empty() ? std::string("run: every game in the run knows the shrines, chests and pots")
                         : "run: no shrine, chest or pot while an older game is in the run (" + who + ")");
     }
-    return known = who.empty();
+    games.props = who.empty();
+    return games;
 }
 
 // (under g_mutex) design-trial-six-merge-0153: the run's features, from this one place: their values under mod
@@ -1317,7 +1326,9 @@ void FeaturesFrame(std::uint64_t now) {
         v.owner = g_run.Owner();
         v.in_arena = g_in_arena;
         v.session = CoopSave::SessionLive();
-        v.props = PropsKnown(now);
+        const RunGames& games = GamesInRun(now);
+        v.props = games.props;
+        v.versions = games.versions;
         v.from = v.owner ? std::uint8_t{0} : g_run_host;
     }
     driver.Step(v, now, io);

@@ -22,6 +22,8 @@ struct Seen {
     Bytes tally{};
     Bytes ask{};        // our own ask
     std::vector<std::string> calls{};
+    int steps = 0;
+    std::size_t versions = 0;
 };
 Seen g;
 
@@ -48,7 +50,12 @@ const std::vector<fe::Feature>& TestList() {
                     .on_value = [](const fe::Now&, std::uint8_t p, std::span<const std::uint8_t> b) {
                         g.calls.push_back("ask " + std::to_string(p) + " [" + Hex(b) + "]");
                     }},
-        fe::Feature{.name = "hooks only"},   // (no key, no call: nothing)
+        fe::Feature{.name = "hooks only",   // (no key: no value)
+                    .on_step = [](const fe::Now& n) {
+                        ++g.steps;
+                        g.versions = n.versions.size();
+                    }},
+        fe::Feature{.name = "nothing"},
     };
     return list;
 }
@@ -98,10 +105,14 @@ using Calls = std::vector<std::string>;
 TEST_CASE("rogue features: solo: a wave starts once, the run ends once, nothing is sent") {
     World w;
     CHECK(w.Step().empty());   // (no run)
+    CHECK(g.steps == 0);
     w.now.owner = true;
+    w.now.versions = {2, 2};
     g.body = {5, 6};
     w.Run(RS::gather, 7);
     CHECK(w.Step().empty());   // (our own Start is no take-over)
+    CHECK(g.steps == 1);
+    CHECK(g.versions == 2);
     w.Run(RS::countdown, 7);
     CHECK(w.Step().empty());
     w.Run(RS::waves, 7, 1);
