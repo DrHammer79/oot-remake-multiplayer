@@ -825,8 +825,10 @@ public:
         if (flag_error.empty() && seed_gifts_) {
             CoopShopSale::MergeSeedGifts(session.shared);  // (two are story flags too: already in the list)
             const std::size_t ends = CoopQuests::MergeSeedQuests(session.shared, CoopQuests::On());
+            const std::size_t marks = CoopShopSale::MergeSeedMarks(session.shared);
             LOG_INFO(Core, "coop: gifts: randomizer: sharing {} paid flags and {} quest ends (diving game, Treasure "
-                           "Chest Game, 100 tokens, Lost Dog, Lake Hylia's sun, potion shop)", CoopShopSale::kSeedGifts.size(), ends);
+                           "Chest Game, 100 tokens, Lost Dog, Lake Hylia's sun, potion shop) and {} tracker marks",
+                     CoopShopSale::kSeedGifts.size(), ends, marks);
         }
         if (flag_error.empty() && shop_sale_) {
             const std::size_t added = CoopShopSale::Merge(session.shared);
@@ -1172,6 +1174,9 @@ public:
         }
         if (sharing_ && seed_gifts_) {  // a seed's prizes (coop_shop_sale.h kSeedGifts): paid once for everyone
             for (const auto& f : CoopShopSale::kSeedGifts) {
+                session_->share_pickup_named(coop::protocol::FlagKey(f.hash, std::uint16_t{0}));
+            }
+            for (const auto& f : CoopShopSale::kSeedMarks) {  // done once, marked in everyone's tracker
                 session_->share_pickup_named(coop::protocol::FlagKey(f.hash, std::uint16_t{0}));
             }
         }
@@ -1785,9 +1790,10 @@ public:
                     return true;  // a one-time gift another player got waits while our event runs (kOnceGifts)
                 }
                 if (seed_on && (CoopShopSale::SeedGiftWaits(key.hash, seed_here) ||
+                                CoopShopSale::SeedMarkWaits(key.hash, seed_here.in_event) ||
                                 (seed_here.in_event && CoopQuests::IsSeedQuest(key.hash)) ||
                                 std::find(seed_unready.begin(), seed_unready.end(), key.hash) != seed_unready.end())) {
-                    return true;  // a seed's prize another player got waits (kSeedGifts, SeedQuests)
+                    return true;  // a seed's prize another player got waits (kSeedGifts, kSeedMarks, SeedQuests)
                 }
                 if (rewards_on && coop::host::rewards::waits(key.hash, sale_here.in_event)) {
                     return true;  // bombchu bowling's clears: our own prize is paid and counted first
