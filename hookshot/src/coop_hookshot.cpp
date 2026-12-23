@@ -5109,7 +5109,7 @@ int World(std::uint32_t event, std::uint64_t a, std::uint64_t b) {
         };
         // The sum stays (a 0 has no flinch, and a boss's own down counts it): what is over `allowed` is put on his life
         // before the step reads it, so the step ends where `allowed` would.
-        const auto take_only = [a, sum](std::int32_t life, std::int32_t allowed, const char* why) {
+        const auto take_only = [a, sum](std::int32_t life, std::int32_t allowed, std::string_view why) {
             if (allowed == *sum) return;
             const std::int32_t raised = life + (*sum - allowed);
             std::uint64_t value = 0;
@@ -5125,12 +5125,10 @@ int World(std::uint32_t event, std::uint64_t a, std::uint64_t b) {
         if (const std::uint64_t boss = CoopBossDown::TheBudget().Guarded();
             *sum > 0 && boss != 0 && !finishing && is_life_of(boss)) {
             if (const auto life = life_now()) {
-                take_only(*life,
-                          CoopBossDown::TheBudget().Step(
-                              boss, *life, *sum,
-                              CoopBossGroup::TheCounter().Enough(CoopBossDown::TheBudget().BossOf(boss),
-                                                                 CoopEvery::NowUs() / 1000)),
-                          "this down's share is used up");
+                const bool enough = CoopBossGroup::TheCounter().Enough(CoopBossDown::TheBudget().BossOf(boss),
+                                                                       CoopEvery::NowUs() / 1000);
+                take_only(*life, CoopBossDown::TheBudget().Step(boss, *life, *sum, enough),
+                          CoopBossDown::TheBudget().Why(boss, enough));
             }
         }
         // boss-group-hits: Koume and Kotake keep 1 life until enough players have sent a beam back.
