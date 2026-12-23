@@ -2479,7 +2479,7 @@ def carry_in_place(game, mod, target):
     it, each run where the game's bytes around it are found exactly once in target, as they are or with the offsets
     among them moved (find_moved: a layout that grew has its strings further on). Only the bytes mod changed are written: an
     offset between two of them stays as target has it. None (nothing guessed) when mod's size is not the game's, a run is
-    not found exactly once, or mod changed an offset itself: one that moved in target, or, target another size, one now
+    not found exactly once, the place found belongs to another pane or part (_same_part), or mod changed an offset itself: one that moved in target, or, target another size, one now
     naming another place."""
     if len(game) != len(mod):
         return None
@@ -2491,9 +2491,10 @@ def carry_in_place(game, mod, target):
             else:
                 runs.append([i, i + 1])
     src, out = bytes(target), bytearray(target)
+    marks = _shared_marks(game, src) if runs else None
     for a, b in runs:
         at = _place_of(game, a, b, src)
-        if at is None:
+        if at is None or not _same_part(marks, a, at):
             return None
         for w in range(a & ~7, min(b, len(game) - 7), 8):
             (was,), (now,) = struct.unpack_from("<Q", game, w), struct.unpack_from("<Q", mod, w)
@@ -2507,6 +2508,37 @@ def carry_in_place(game, mod, target):
             if game[i] != mod[i]:
                 out[at + i - a] = mod[i]
     return bytes(out)
+
+
+def _shared_marks(game, src):
+    """[(where it is in game, where it is in src)] in game's order for what both layouts have: their start, each pane's
+    and part's record by its name, the string pool. None when game is not a layout (nothing to tell by), [] when only
+    src is not one."""
+    def marks(d):
+        panes, parts = ui_pack.read_layout(d)
+        out = {("pool", ""): ui_pack.sections(d)["StringPool"][1]}
+        for kind, entries in (("pane", panes), ("part", parts)):
+            out.update(((kind, e.name), e.record) for e in entries)
+        return out
+    try:
+        ours = marks(game)
+    except (ui_pack.UiPackError, ValueError, KeyError, IndexError, struct.error):
+        return None
+    try:
+        theirs = marks(src)
+    except (ui_pack.UiPackError, ValueError, KeyError, IndexError, struct.error):
+        return []
+    return [(0, 0)] + sorted((at, theirs[k]) for k, at in ours.items() if k in theirs)
+
+
+def _same_part(marks, a, at):
+    """Whether place `at` of the other layout is as far behind the last thing both have (_shared_marks) as place a is in
+    the game's. A mod that adds a copy of a pane and changes the pane itself leaves the game's bytes only at the copy:
+    found once, but the wrong pane."""
+    if marks is None:
+        return True
+    before = [m for m in marks if m[0] <= a]
+    return bool(before) and at - before[-1][1] == a - before[-1][0]
 
 
 def _place_of(game, a, b, src):
