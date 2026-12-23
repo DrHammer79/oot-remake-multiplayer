@@ -242,6 +242,7 @@ void NoteHeldCopyStilled(u64 actor);  // rows 435/436 (CoopLiftPlayer::HeldCopyG
 std::mutex g_unready_mutex;
 std::vector<std::string> g_unready;
 std::vector<std::string> g_dying;  // SetDyingBosses (same mutex)
+std::vector<std::string> g_dying_told;  // its `told`
 // bsc-watch: the newest walk's boss reads, not taken yet (TakeBossWatch).
 std::mutex g_watch_mutex;
 std::optional<BossWatchWalk> g_watch;
@@ -4168,7 +4169,7 @@ public:
             sync_.SetTakeoverPlace(CoopBossNative::TheTable().TakeoverWatchOn());  // design-boss-owner-model-0144 P1c
             sync_.SetMirrorBoss(CoopBossNative::TheTable().MirrorOn());  // design-150-darklink-mirror-0141
             sync_.SetSharesOrders(CoopBossOrders::TheTable().On());  // row 222: option A, else C's flag
-            sync_.SetDying(g_dying);
+            sync_.SetDying(g_dying, g_dying_told);
         }
         sync_.SetAwayHeld(AwayHeld(r));  // sweep-fix-b2: actors off the list our game still holds keep their owner
         {
@@ -4950,6 +4951,7 @@ public:
                 c.place = false;
                 c.remakes = e.remakes;  // issue 124: a copy that sank by itself comes back
                 c.real = e.prop;  // a Trial run's chest or pot is opened and broken here too: never a stand-in
+                c.prop = e.prop;  // (in the props' own slots: the wave's enemies fill the others)
                 if (e.elite) {
                     // Trial P2 (N4): another game's elite carries its kind's tell, played once on our copy when made.
                     c.effect = std::string(CoopRogueElite::TellKey(e.name).value_or(""));
@@ -6334,6 +6336,7 @@ private:
             horde_.Reset();
             rogue_.Reset();  // Trial of Courage P0: the dev command's too
             CoopRoguePropGame::TheProps().Reset();
+            CoopDrops::SetLocalPickups({});
             CoopHvGame::ForgetRaised();
             rogue_spots_.Reset();
             gs_items_.Clear();  // coop_gs_item.h: the old game's actors
@@ -9517,7 +9520,7 @@ private:
             ++alive;
             const auto id = sync_.IdOf(s.address);
             if (!id || id->kind != coop::protocol::ObjectKind::made || id->maker != self || horde_.Ours(s.address) ||
-                Sync::IsRaised(*id)) {
+                sync_.DirectorMade(s.address) || Sync::IsRaised(*id)) {
                 continue;  // another game's roll (a copy here), or one we made or raised: no horde of its own
             }
             const bool dead = s.life && s.life->life <= 0;
@@ -10137,8 +10140,15 @@ private:
             c.place = false;  // it stands, falls and is carried by the game's own physics
             c.remakes = 0;
             c.real = true;
+            c.prop = true;
             list.push_back(std::move(c));
         }
+        // Our own pickups are never told to the others (published before the director is asked for a new one).
+        std::vector<CoopDrops::LocalPickup> pickups;
+        for (CoopRogueProp::Prop& p : CoopRoguePropGame::TheProps().LocalPickups()) {
+            pickups.push_back({p.address, std::move(p.actor), {p.at[0], p.at[1], p.at[2]}});
+        }
+        CoopDrops::SetLocalPickups(std::move(pickups));
         RoguePropFlames(system, out.lit, now);
     }
     // The run's torches burn by the game's own ignite (coop_torch_flame.h), apart from the switch share's held ones: that
@@ -13346,9 +13356,10 @@ std::optional<BossWatchWalk> TakeBossWatch() {
     return std::exchange(g_watch, std::nullopt);
 }
 
-void SetDyingBosses(std::vector<std::string> bodies) {
+void SetDyingBosses(std::vector<std::string> bodies, std::vector<std::string> told) {
     std::lock_guard lock(g_unready_mutex);
     g_dying = std::move(bodies);
+    g_dying_told = std::move(told);
 }
 
 std::optional<bool> LastBossHurt(std::span<const std::string_view> bodies) {

@@ -751,6 +751,18 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
             std::any_of(waiting_.begin(), waiting_.end(), [&](const Waiting& w) { return w.address == s.address; })) {
             continue;
         }
+        // A pickup made for our own player alone. One not known by its actor yet is looked at again next walk.
+        const auto local = std::find_if(local_pickups_.begin(), local_pickups_.end(), [&](const LocalPickup& p) {
+            return p.name == s.name && (p.address != 0 ? p.address == s.address
+                                                       : Distance(p.position, s.position) < kLocalPickupM);
+        });
+        if (local != local_pickups_.end()) {
+            if (local->address != 0) {
+                own_.insert(s.address);
+                Note("own " + s.name + " kept: made for our player alone");
+            }
+            continue;
+        }
         // A drop of ours that was unloaded here and is listed again: the same drop, not a new roll.
         if (const auto u = unloaded_.find(s.address); u != unloaded_.end()) {
             const Unloaded was = u->second;
@@ -1099,6 +1111,19 @@ bool On() {
     return on;
 }
 
+std::mutex& LocalPickupsMutex() {
+    static std::mutex mutex;
+    return mutex;
+}
+std::vector<LocalPickup>& LocalPickupsHeld() {
+    static std::vector<LocalPickup> held;
+    return held;
+}
+std::vector<LocalPickup> LocalPickups() {
+    std::lock_guard lock(LocalPickupsMutex());
+    return LocalPickupsHeld();
+}
+
 Remover& TheRemover() {
     static Remover remover;
     return remover;
@@ -1164,6 +1189,7 @@ public:
         std::vector<coop::protocol::Message> send;
         std::vector<Create> creates;
         std::vector<Remove> removes;
+        sync_.SetLocalPickups(LocalPickups());
         sync_.AddRolls(TheMakers().TakeRolls(SteadyMs()));  // design-drop-owner-roll-0142 P1: our rolls' sources
         sync_.Tick(*scene, self, now_us, seen, player, made, send, creates, removes);
         if (sync_.Sourced() != sourced_logged_) {
@@ -1440,6 +1466,11 @@ void Frame(Core::System& system, coop::host::Session* session,
     }();
     (void)registered;
     TheGlue().Frame(system, session, scene, server_now_us);
+}
+
+void SetLocalPickups(std::vector<LocalPickup> pickups) {
+    std::lock_guard lock(LocalPickupsMutex());
+    LocalPickupsHeld() = std::move(pickups);
 }
 
 std::vector<Sync::Picked> TakePicked() {

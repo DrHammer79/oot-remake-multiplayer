@@ -50,6 +50,10 @@ bool Planner::Tick(const Facts& f, std::uint64_t now_ms) {
         }
     }
     if (!drop_wanted) next_ms_ = 0;   // (turned off while a drop is tried: no more tries)
+    if (f.saving) {   // (a try that waits for the player's game to be saved is still that try)
+        if (next_ms_ != 0) next_ms_ = now_ms + kRetryMs;
+        return false;
+    }
     if (!start_done_ && !wanted && !start_once) {
         // (off at the start's moment: that join is spent. Turned on later in the game, it waits for a drop: a run
         // showed the switch joining the last game at once otherwise)
