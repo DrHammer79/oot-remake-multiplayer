@@ -959,6 +959,15 @@ float WideTextWidth(float own) {
 }
 constexpr float kPicture = 3840.0f;   // the layout's width (3840x2160)
 
+// kWideNames in game memory (g_wide_block), once.
+bool WideNames(Game& game) {
+    if (g_wide_block != 0) return true;
+    const auto block = game.Call(game.At(addr::kMalloc), {64, 0, 0, 0, 0});
+    if (!block || *block == 0 || !game.Write(*block, kWideNames, sizeof kWideNames)) return false;
+    g_wide_block = *block;
+    return true;
+}
+
 // What the game's SetSize (f_8154b220) does to `pane`: the size kept at +0x58, then the game's own "size changed"
 // (f_8154b260). Not a call of SetSize itself: it takes the width and height in s0 and s1, and a call of ours gives s0
 // alone (given a pointer instead, it kept 0 as the width: no banner was ever widened). Read back: false when the game
@@ -972,6 +981,12 @@ bool SetSize(Game& game, std::uint64_t pane, float w, float h) {
     return false;
 }
 }  // namespace
+
+std::uint64_t BannerFrame(Game& game, std::uint64_t screen) {
+    const std::uint64_t layout = ScreenLayout(game, screen);
+    if (layout == 0 || !WideNames(game)) return 0;
+    return game.Call(game.At(addr::kPaneByName), {layout, g_wide_block, 0, 0, 0}).value_or(0);
+}
 
 std::size_t BannerWidth() { return g_banner_wide.load() ? kBannerWideWidth : kBannerWidth; }
 void ResetBannerWidth() {
@@ -997,13 +1012,9 @@ bool Banner::FindWide(Game& game, std::uint64_t screen) {
         AddLine("wide line: T_Text_00 not found with a size (the line stays " + std::to_string(kBannerWidth) + ")");
         return false;
     }
-    if (g_wide_block == 0) {
-        const auto block = game.Call(game.At(addr::kMalloc), {64, 0, 0, 0, 0});
-        if (!block || *block == 0 || !game.Write(*block, kWideNames, sizeof kWideNames)) {
-            g_banner_wide = false;
-            return false;
-        }
-        g_wide_block = *block;
+    if (!WideNames(game)) {
+        g_banner_wide = false;
+        return false;
     }
     const auto frame = game.Call(game.At(addr::kPaneByName), {layout, g_wide_block, 0, 0, 0});
     float f[2] = {};

@@ -368,6 +368,9 @@ std::uint64_t ScreenByVtableName(Game& game, std::uint64_t vtable_offset, std::u
 // text; the talk layout and its parts have none), the chat window the one whose layout has T_Message_00 (SimpleInfo_00
 // has none). Read from the 1.1.1 layouts (reports/chat-box-340.md). Every banner path goes through BannerScreen.
 std::uint64_t BannerScreen(Game& game);
+// The banner's frame, W_Bg_00: where the banner is on the picture. NOT its text pane: T_Text_00 is drawn into a capture
+// (C_Capture_00) that lies at the middle of the layout, and shown by P_Capture_00 inside the frame. 0: none.
+std::uint64_t BannerFrame(Game& game, std::uint64_t screen);
 std::uint64_t TalkScreen(Game& game);   // 0: none (a pack without it: chat stays on the banner)
 // design-chat-global-private-0143 P1: the pack's CoopChat_00 (tools/puppet_pack/coop_chat.py) is one more screen of
 // the banner's class (a 0.14.3 pack's on the talk window's layout, so with T_Message_00 too). It is told apart by a pane only
