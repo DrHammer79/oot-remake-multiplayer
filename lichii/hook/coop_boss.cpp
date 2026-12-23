@@ -596,7 +596,14 @@ Actions Sync::Step(const Local& local, std::uint64_t now_us) {
     }
     // boss-fight-reset: the title, or the load after our Link's death (Try Again): out of the room now, said at once.
     // The game may never read a scene again (the title), or puts him back inside, where no left would be said.
-    if (here_ != nullptr && (local.title || (died_ && !local.scene))) {
+    if (!died_) {
+        dead_unread_since_.reset();
+    } else if (!local.scene && !dead_unread_since_) {
+        dead_unread_since_ = now_us;
+    }
+    const bool dead_load = dead_unread_since_ && now_us - *dead_unread_since_ >= kDeadLoadUs;
+    if (local.scene || dead_load) dead_unread_since_.reset();
+    if (here_ != nullptr && (local.title || dead_load)) {
         Say(out, *here_, proto::BossState::left);
         out.log.push_back("left the boss room of " + std::string(here_->scene) +
                           (local.title ? " (the title)" : " (the load after our Link's death)"));

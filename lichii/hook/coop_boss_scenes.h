@@ -540,7 +540,7 @@ private:
     // the door, their place decides; left: out), PLAYER_LEFT, and for our own Link (bit 0) read from our game. A fight
     // nobody is in any more is over for every game, also one elsewhere: its record goes back to none, so the next one
     // has its shared start. A player who is loading or in a menu stays in until their game says left.
-    void OursIn(const Local& local);
+    void OursIn(const Local& local, std::uint64_t now_us);
     void HeardRoom(const coop::protocol::BossRoom& m, const Local& local, Actions& out);
     bool AnyIn(std::uint8_t b, const Local& local) const;
     void Settle(std::uint8_t b, const Local& local, Actions& out);
@@ -551,6 +551,7 @@ private:
     void EndDrops(const Local& local, std::uint64_t now_us);
     std::array<std::uint64_t, 32> dropped_until_{};
     bool ours_dead_ = false;                        // our Link's life read 0: the next load is a Game Over's
+    std::optional<std::uint64_t> dead_unread_since_;  // ... and no scene read since (CoopBoss::kDeadLoadUs)
 
     std::array<Fight, kBossCount> fights_{};  // one per Bosses() entry
     std::optional<Playing> playing_;  // the boss event our game runs now

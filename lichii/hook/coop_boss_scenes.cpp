@@ -252,6 +252,7 @@ void Director::Reset() {
     near_ = {};
     dropped_until_ = {};
     ours_dead_ = false;
+    dead_unread_since_.reset();
     merge_ = MergeWait{};
     holds_on_ = true;
     last_hold_ = 0;
@@ -709,12 +710,19 @@ void Director::LetAsk(std::uint8_t b, const Local& local, Actions& out) const {
     }
 }
 
+// boss-fight-reset: row b's room when its fight is there; none for a fight elsewhere (the boss rush's DodongoStage),
+// which has no boss door and no BOSS_ROOM: judged by the starter's place, as Ganondorf's.
+static const CoopBoss::Room* FightRoom(std::uint8_t b, std::string_view fight_scene) {
+    const CoopBoss::Room* room = RoomOf(kBosses[b]);
+    return room != nullptr && (fight_scene.empty() || fight_scene == room->scene) ? room : nullptr;
+}
+
 // boss-fight-reset: whether a Link at `p` is in row b's fight: past the boss door. A row with no room (Ganondorf): the
 // starter's scene, twice the area's range (he drives a Link about).
 static bool InFight(std::uint8_t b, std::string_view fight_scene, const std::optional<Vec>& starter,
                     std::string_view scene, const Vec& p) {
     const Boss& boss = kBosses[b];
-    if (const CoopBoss::Room* room = RoomOf(boss)) {
+    if (const CoopBoss::Room* room = FightRoom(b, fight_scene)) {
         return scene == room->scene && InArea(boss, room->scene, std::nullopt, scene, p) && !AtBossDoor(boss, scene, p);
     }
     if (scene != fight_scene || !starter || !Finite(p)) return false;
@@ -722,12 +730,15 @@ static bool InFight(std::uint8_t b, std::string_view fight_scene, const std::opt
     return dx * dx + dy * dy + dz * dz <= 4.0f * kNoRoomRange * kNoRoomRange;
 }
 
-void Director::OursIn(const Local& local) {
-    if (local.title || (!local.scene && ours_dead_)) {
+void Director::OursIn(const Local& local, std::uint64_t now_us) {
+    if (!local.scene && ours_dead_ && !dead_unread_since_) dead_unread_since_ = now_us;
+    const bool dead_load = dead_unread_since_ && now_us - *dead_unread_since_ >= CoopBoss::kDeadLoadUs;
+    if (local.scene || dead_load) dead_unread_since_.reset();
+    if (local.title || dead_load) {
         // The title, or the load after a Game Over: our Link is in no fight, wherever the game puts him next.
         for (auto& in : in_) in &= ~1u;
         ours_dead_ = false;
-        return;
+        return;  // (read again already: in from the next tick, so Settle sees the empty fight)
     }
     if (!local.scene) return;  // (a load, a menu: as it was)
     ours_dead_ = local.link_dead;
@@ -736,7 +747,7 @@ void Director::OursIn(const Local& local) {
         const auto b = static_cast<std::uint8_t>(i);
         if (StageParent(i) >= 0 || kBosses[i].own_intro) continue;
         const Fight& f = fights_[i];
-        const CoopBoss::Room* room = RoomOf(kBosses[i]);
+        const CoopBoss::Room* room = FightRoom(b, f.scene);
         const std::string_view scene = room != nullptr ? room->scene : std::string_view(f.scene);
         if (*local.scene == scene && (local.event || playing_)) continue;  // (a cutscene may place our Link anywhere)
         if (!InFight(b, f.scene, f.starter_at, *local.scene, *local.position)) {
@@ -792,7 +803,7 @@ void Director::EndDrops(const Local& local, std::uint64_t now_us) {
 bool Director::AnyIn(std::uint8_t b, const Local& local) const {
     std::uint32_t in = in_[b] | near_[b];
     const Fight& f = fights_[b];
-    const CoopBoss::Room* room = RoomOf(kBosses[b]);
+    const CoopBoss::Room* room = FightRoom(b, f.scene);
     for (const Local::Place& p : local.others_at) {
         if (p.player == 0 || p.player >= 32 || p.player == local.self || !p.scene) continue;
         const std::uint32_t bit = 1u << p.player;
@@ -1710,7 +1721,7 @@ Actions Director::Tick(const Local& local, const std::vector<Request>& ours, std
         in.swap(inbox_);
     }
     // boss-fight-reset: before the messages and our own asks: a fight all have left is no fight a new start joins.
-    OursIn(local);
+    OursIn(local, now_us);
     EndDrops(local, now_us);
     for (std::size_t b = 0; b < fights_.size(); ++b) Settle(static_cast<std::uint8_t>(b), local, out);
     for (const auto& m : in) {
