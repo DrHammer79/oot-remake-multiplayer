@@ -26,10 +26,8 @@ namespace CoopBossRally {
 inline constexpr std::uint64_t kLockKeepMs = 1500;   // no ball of the boss seen this long: the lock ends
 inline constexpr std::uint64_t kSteeredKeepMs = 2000;  // Steer has not seen the boss this long: not ours
 
-// The final volley: at this part of his full life or less, a volley goes to every player before he is done with it
-// (Rally::StillToReturn). The next down state may finish him there. His down damage is not known, so it is a part of his
-// life.
-inline constexpr std::int64_t kFinalLifePart = 4;  // a quarter
+// The final volley: at the life one down state may take or less (CoopBossDown::FinalAt), a volley goes to every player
+// before he is done with it (Rally::StillToReturn). The next down state may finish him there.
 // The final volley waits this long at most for the next player to send one back, counted from the last one who did. A
 // player who stands idle or far off, or never hits a ball, then holds him up no longer: the next return reaches him.
 inline constexpr std::uint64_t kWaitForOthersMs = 45'000;
@@ -88,9 +86,16 @@ public:
     void Aimed(std::string_view boss, std::uint8_t player, std::uint64_t now_ms);
     // The object walk: bosses whose next pick was set since the last ask (their owner's reflect may go now, R2).
     std::vector<std::string> TakePicked();
-    // The object walk: a boss's life as our game reads it. Above 1/kFinalLifePart of it no volley is final, and the
+    // The object walk: a boss's life as our game reads it. Above what one down may take no volley is final, and the
     // returns counted so far are dropped.
-    void Life(std::string_view boss, std::int32_t life, std::int32_t max);
+    void Life(std::string_view boss, std::int32_t life);
+    // A final volley was completed (everyone returned one, or its wait was over) and no down has used it up yet: the
+    // next down may finish him (CoopBossDown::Budget).
+    bool Passed(std::string_view boss) const;
+    // That down is over and he lives: the next volley is a final one again.
+    void UsedUp(std::string_view boss);
+    // Another player is up in the room of our boss.
+    bool OthersUp(std::string_view boss, std::uint64_t now_ms) const;
     // Steer: `boss` is in its down state: the next volley counts anew.
     void Down(std::string_view boss);
     // Steer, each frame: the fit players now. Who went down, left or is gone is not in it, so is not waited for.
@@ -123,12 +128,14 @@ private:
         std::optional<std::uint8_t> returner;
         std::uint64_t leg_ms = 0;
         bool final_volley = false;
+        bool passed = false;            // Passed
         std::vector<std::uint8_t> fit;   // Steer's fit players, all of them
         std::vector<std::uint8_t> done;  // who returned a ball in the final volley, once for each ball
         std::uint64_t counted_ms = 0;    // when `done` last got a new player
     };
     static bool Locked(const State& s, std::uint64_t now_ms);
     static bool Done(const State& s, std::uint8_t player);
+    static bool Missing(const State& s, std::uint8_t from);  // a fit player other than `from` has not returned one
     static bool Waits(const State& s, std::uint64_t now_ms);  // the final volley, and its wait is not over
     mutable std::mutex mutex_;
     std::map<std::string, State, std::less<>> bosses_;

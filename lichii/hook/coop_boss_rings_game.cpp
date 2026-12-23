@@ -52,6 +52,8 @@ CoopEnhance::Key KeyOf(const CoopBoss::SceneBoss& boss) {
     return {CoopEnhance::Kind::enemy, id};
 }
 
+CoopBoss::Vec VecOf(const Vec3& at) { return {at[0], at[1], at[2]}; }
+
 std::string_view KeyOfLook(Look look) {
     switch (look) {
     case Look::warning: return CoopSpawn::kFireRingWarning;
@@ -124,14 +126,15 @@ void Frame(const std::optional<std::string>& scene, const std::optional<Vec3>& p
         std::lock_guard lock(g.mutex);
         const bool living = g.living_us != 0 && in.now_us - g.living_us < kWalkOldUs;
         if (boss && QuartersOf(boss->row) != 0 && living && g.scene == *scene &&
-            (boss->room == nullptr || (CoopBoss::Fighting() && CoopBoss::StillInside(*boss->room, *position)))) {
+            (boss->room == nullptr || (CoopBoss::Fighting() && CoopBoss::StillInside(*boss->room, VecOf(*position))))) {
             in.boss = boss->row;
             in.judged = g.judged;
         }
     }
     if (in.boss) {
-        // Every game in the fight asks, so its values outlive the one that leads.
-        in.on = CoopEnhance::ForFight(KeyOf(*boss), proto::kMaxPlayers).on;
+        // Every game in the fight asks, so its values outlive the one that leads. (Open: the object walk tells his first
+        // damage, Ganon's too, so a second player who comes before it still makes it the group's fight.)
+        in.on = CoopEnhance::ForFight(KeyOf(*boss), proto::kMaxPlayers, true).on;
         in.shown = CoopSpawn::FireRingHere();
         in.may_be_hurt = CoopDbno::OurState() == CoopDbno::State::up && !event_running;
         in.ours = position;
@@ -152,7 +155,7 @@ void Frame(const std::optional<std::string>& scene, const std::optional<Vec3>& p
                     const auto pose = p.shown(n, server_now_us);
                     if (!pose) continue;
                     const Vec3 at{pose->position[0], pose->position[1], pose->position[2]};
-                    if (boss->room == nullptr || CoopBoss::Inside(*boss->room, at)) in.targets.push_back({n, at});
+                    if (boss->room == nullptr || CoopBoss::Inside(*boss->room, VecOf(at))) in.targets.push_back({n, at});
                 }
             });
         }

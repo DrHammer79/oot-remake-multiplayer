@@ -93,6 +93,8 @@ enum class ObjectComponent : std::uint16_t {
   // record's kind words (as `strike`). Sent only with `aim`; a hit without an entry has no kind (its game's plain
   // hurt). Older builds skip it by its length.
   aim_kinds = 42,
+  // fix-twinrova-beam: where the owner's boss turns its look-IK bones (BossLookIk).
+  look_ik = 45,
   // fix-brain-root-null-c9a58-0152: which enemy its owner's game has at this placed id: u32 ActorKind of its actor name
   // (never 0). A placed id is the placement's hash alone, and a game with other enemies there (a randomizer seed or a
   // mod on one side only) took this one's moves: a brain verb its own AI has no case for is a crash. A copy of another
@@ -342,6 +344,26 @@ constexpr std::size_t BossShooterTailOnWire(BossShooterKind kind) {
                                           : 0;
 }
 
+// fix-twinrova-beam: a boss's look-IK slots that its AI gave a place (Koume's and Kotake's broom, Volvagia's head). The
+// whole state each time, the ended ones too (active false), so a late joiner and a lost sample are right by the next.
+inline constexpr std::size_t kMaxLookIkSlots = 4;
+struct LookIkSlot {
+  std::uint32_t controller = 0;     // the controller's name hash (not 0)
+  std::uint32_t variation = 0;      // its parameter variation's name hash (0: none)
+  std::uint32_t word = 0;           // the slot's plain word
+  std::array<float, 3> at{};        // the place it looks at (the world)
+  std::array<float, 3> offset{};    // added to it
+  std::uint8_t index = 0;           // arbiter index (0 to 7)
+  bool active = false;
+  std::uint8_t mode = 0;            // ended: how (the game's own value)
+  bool operator==(const LookIkSlot&) const = default;
+};
+struct BossLookIk {
+  std::vector<LookIkSlot> slots;    // 1 to 4, one per controller and index
+  bool operator==(const BossLookIk&) const = default;
+};
+bool ValidLookIkSlot(const LookIkSlot& s);
+
 // Component 39 (design-ganon-copy-shots-0144, protocol 27): what differs from one node's params block to another's, for
 // the prepare and shoot calls of component 30 (the same `seq`), so a copy builds the block itself
 // (lichii/hook/coop_boss_shooter.h BuildPrepare, BuildShoot). `cls`: 0 a prepare, else the shoot params' class.
@@ -542,6 +564,7 @@ struct ObjectState {
   std::optional<std::uint16_t> rally_done{};        // the final rally volley: bit n - 1 player n returned a ball (44)
   std::optional<std::uint8_t> shot_look{};          // design-trial-weapon-looks-0144 P5: its Trial look bits (40)
   std::optional<std::vector<std::uint8_t>> anim_plays{};  // design-boss-copy-smooth-0151 S1: play count per slot (41)
+  std::optional<BossLookIk> look_ik{};              // fix-twinrova-beam: where its look-IK bones turn (45)
   std::optional<std::uint32_t> actor{};              // fix-brain-root-null-c9a58-0152: a placed enemy's ActorKind (43)
   bool operator==(const ObjectState&) const = default;
 };

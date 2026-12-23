@@ -143,6 +143,7 @@
 #include "coop_quests.h"
 #include "coop_eye_switch.h"
 #include "coop_event_keep.h"
+#include "coop_left_hold.h"
 #include "coop_live_events.h"
 #include "coop_local_game.h"
 #include "coop_local_net.h"
@@ -165,6 +166,7 @@
 #include "coop_puppet_own.h"
 #include "coop_ride.h"
 #include "coop_ride_start.h"
+#include "coop_enemy_base.h"  // design-enhanced-enemies-shared 5
 #include "coop_enemy_forms.h"
 #include "coop_enemy_forms_game.h"
 #include "coop_rogue_effects_game.h"
@@ -696,6 +698,12 @@ void ApplyEventOwner(coop::host::PlayerReading& reading) {
 
 void SoloNotice(std::string line);   // (below: g_solo_chat)
 
+// See Coop::lent_keys_.
+coop::host::LentKeys& TheLentKeys() {
+    static coop::host::LentKeys keys;
+    return keys;
+}
+
 class Coop {
 public:
     // main's address in a game process (split screen with co-op off: LocalFrameOff below).
@@ -875,6 +883,10 @@ public:
         // reload, and a copy another game still has loaded goes (CoopPickups::IsOneTime). Row 471: + gold twins.
         CoopPickups::SetOneTime({});
         CoopChests::SetSeedOpened({});
+        // design-enhanced-enemies-shared 5: a seed's custom enemies by their bases (the kit's start lists them).
+        if (const std::size_t bases = CoopEnemyBase::Load(EnvString(CoopEnemyBase::kEnv)); bases != 0) {
+            LOG_INFO(Core, "coop: enemies: {} custom enemies known by their base", bases);
+        }
         one_time_.reset();
         heart_check_.Arm();  // rows 514/515: the host's save in the game now is checked too (host only, below)
         // fix-local-coop-profile-files-0141 (row 543): why this session has no list (with heart lines), for the
@@ -1494,7 +1506,11 @@ public:
                     lent_keys_.lend(coop::protocol::FlagKey{count, 0});
                 }
             }
-            for (const std::string& line : lent_keys_.frame(*store)) {
+            // fix-lent-key-kept-at-leave-0153: an ended session's last frame (OnFrameBody) takes every lent key still
+            // held out of our game, before the next save keeps it; nothing after it would. A session's first frame
+            // does the same for one that ended with no such frame (another Host or Join came right after it).
+            const bool all_back = !std::exchange(lent_begun_, true) || stop_;
+            for (const std::string& line : all_back ? lent_keys_.give_all_back(*store) : lent_keys_.frame(*store)) {
                 LOG_INFO(Core, "coop: {}", line);
             }
             lent_view.emplace(*store, lent_keys_);
@@ -1767,6 +1783,7 @@ public:
         // the story save's load is over (CoopRogue::FlagsLocal).
         session_->set_run(CoopRogue::FlagsLocal());
         if (const auto loads = CoopSave::TakeGameSaveLoads(); loads.starts != 0 || loads.loads != 0) {
+            lent_keys_.save_load();  // a session that ends before the report below takes no key from this save
             if (loads.starts != 0) {
                 session_->note_save_load_start();
                 lent_pouch_.forget();  // design-rush-no-end-0144 P2 (as at the load's end below)
@@ -3029,8 +3046,8 @@ public:
         const auto rogue_magic_most = memory ? RogueMagicMost(*memory) : std::nullopt;
         CoopRogueEffectsGame::Frame(view.game ? base_ : 0, view.scene,
                                     reading && reading->event_running.value_or(false),
-                                    reading && reading->in_menu.value_or(false), 1 + view.others.size(), 0,
-                                    rogue_magic_most);
+                                    reading && reading->in_menu.value_or(false), 1 + view.others.size(),
+                                    report.connected ? report.server_now_us : 0, rogue_magic_most);
         // Heroes vs Villains step 3: a Villain in no enemy is a spirit (after the forms: its fairy's SetOurs wins).
         CoopHvSpiritGame::Frame(system, view.game ? base_ : 0, view.scene, view.position, view.age,
                                 view.game && reading && !reading->event_running.value_or(false) &&
@@ -3246,7 +3263,7 @@ public:
         // (Navi) New Game+ (coop_ngplus.h): Ganon's death unlocks it; with a level on, the kept hearts.
         if (memory) {
             CoopNgPlus::Frame(*memory, reading.has_value(), !report.connected || report.hosting,  // host or alone
-                              CoopSave::OnTitle());
+                              CoopSave::OnTitle(), report.connected ? session_.get() : nullptr);
         }
         for (auto& line : CoopNgPlus::TakeLines()) {
             chat_.Add(std::move(line), true);
@@ -4318,6 +4335,7 @@ private:
             }
             session_->with_client([](coop::net::Client& c) { CoopPose::Send(c, SteadyMs()); });
             RoomView room = session_->with_client([&](coop::net::Client& c) {
+                SayLeft(c);
                 return RoomView{c.state(), c.player_number(), c.round_trip_us(), c.players(),
                                 note_, c.encrypted()};
             });
@@ -4575,6 +4593,7 @@ private:
             const std::string line = coop::net::link_loop_text(event) + ". Co-op stopped: choose Join again to retry.";
             chat_.Add(line, true);
             SoloNotice(line);   // (the menu ends this session a moment later, and its chat with it)
+            left_hold_.Clear();
             break;
         }
         case EventKind::disconnected:
@@ -4588,10 +4607,16 @@ private:
                           : "connection lost, reconnecting",
                       true);
             break;
-        case EventKind::refused:
-            chat_.Add(event.refuse_reason == coop::protocol::RefuseReason::host_ended ? note_ : "server " + note_,
-                      true);
+        case EventKind::refused: {
+            const std::string line =
+                event.refuse_reason == coop::protocol::RefuseReason::host_ended ? note_ : "server " + note_;
+            chat_.Add(line, true);
+            // design-player-left-hold-0153: taken out of a session (kicked, banned, the host ended it): why stays
+            // readable once the menu ended it, as link_loop's line does. The server's own words name who did it.
+            if (welcomed_once_) SoloNotice(event.text.empty() ? line : event.text);
+            left_hold_.Clear();
             break;
+        }
         case EventKind::chat:
             if (event.player == 0) {  // the server's own line (a vote, a kick: fix-public-automod-0144)
                 chat_.Add("server: " + event.text, true);
@@ -4611,10 +4636,16 @@ private:
             }
             break;
         case EventKind::player_joined:
-            chat_.Add(name(event.player, event.nickname) + " joined", true);
+            if (const auto who = name(event.player, event.nickname); left_hold_.Joined(who)) {
+                chat_.Add(who + " joined", true);
+            }
             break;
         case EventKind::player_left:
-            chat_.Add(name(event.player, event.nickname) + " left", true);
+            // design-player-left-hold-0153: after a drop the line waits for their return (SayLeft).
+            if (const auto who = name(event.player, event.nickname);
+                left_hold_.Left(who, event.leave_reason, SteadyMs())) {
+                chat_.Add(who + " left", true);
+            }
             break;
         case EventKind::player_renamed:
             if (event.rename_refused) {
@@ -4627,6 +4658,18 @@ private:
             break;
         default:
             break;
+        }
+    }
+
+    // "X left" for whoever dropped and did not come back in time (coop_left_hold.h). Same thread and lock as Chat.
+    void SayLeft(const coop::net::Client& client) {
+        const auto here = [&](const std::string& who) {
+            const auto& players = client.players();
+            return std::any_of(players.begin(), players.end(), [&](const auto& p) { return p.nickname == who; });
+        };
+        for (const auto& who :
+             left_hold_.Due(SteadyMs(), client.state() == coop::net::State::connected, here)) {
+            chat_.Add(who + " left", true);
         }
     }
 
@@ -4888,7 +4931,10 @@ private:
     CoopStuckLoad::WindowLog long_window_;        // the load window line (a new file's opening: info once)
     CoopScrubTalk::Hold scrub_talk_;  // issue 144: scrub destroy flags wait for our event
     std::uint8_t scrub_near_ = 0;     // issue 144: the scrub groups near our Link (for the log)
-    coop::host::LentKeys lent_keys_;  // dungeon-sync-b (#75): keys lent at another player's lock
+    // dungeon-sync-b (#75): keys lent at another player's lock. One for the run, not one a session: a key an ended
+    // session left in our game is known to the next one (fix-lent-key-kept-at-leave-0153).
+    coop::host::LentKeys& lent_keys_ = TheLentKeys();
+    bool lent_begun_ = false;  // this session's first frame with the flags ran
     coop::host::LentPouch lent_pouch_;  // design-rush-no-end-0144 P2: the Boss Rush hall's lent pouch, not shared
     bool own_record_hall_ = false;      // design-rush-no-end-0144 P2: our scene is a hall scene (own record waits)
     bool scrub_talk_on_ = EnvString("LICHII_COOP_SCRUB_TALK_HOLD") != "0";  // =0: off (the old softlock)
@@ -5948,6 +5994,7 @@ private:
     std::atomic<std::uint8_t> last_whisperer_ = 0;  // /r: the last player whose private line reached us
     std::atomic<int> refusal_ = -1;  // the last typed line's CoopChat::NotSent when it was refused here, else -1
     std::atomic<bool> welcomed_once_ = false;
+    CoopLeftHold::LeftHold left_hold_;      // network thread only: who dropped, their "left" not said yet
     CoopSessionEnd::LeaveTold leave_told_;  // the network thread (OnSessionEvent, Run's end)
     std::atomic<bool> sources_reset_ = false;  // deku-sync-fix: welcomed or reconnected (network thread)
     // Network thread (Run): the "no packets from the server" warning is out (issue 143).
@@ -6244,7 +6291,8 @@ void LocalFrameOff(Core::System& system, bool writes) {
     coop::host::PlayerReader reader(memory);
     std::optional<coop::host::PlayerReading> full;
     // fix-solo-input-after-leave-0152: our Link reads our pad after a session too, whichever actor the game makes him.
-    CoopNativePlayerGame::SoloFrame([&reader] { return reader.find_player_actor().value_or(0); });
+    CoopNativePlayerGame::SoloFrame([&reader] { return reader.find_player_actor().value_or(0); },
+                                    [&reader] { return reader.read_scene().value_or(std::string()); });
     CoopLocalGame::Facts facts;
     if (writes && step.FullRead(CoopLocalGame::HasSeats())) {
         full = reader.read();
@@ -6266,7 +6314,7 @@ void LocalFrameOff(Core::System& system, bool writes) {
     if (writes) {
         CoopLocalGame::Frame(facts);
         // (Navi) New Game+ alone (coop_ngplus.h): no chat box here, the log and the Settings page say it.
-        CoopNgPlus::Frame(memory, facts.position.has_value(), true, CoopSave::OnTitle());
+        CoopNgPlus::Frame(memory, facts.position.has_value(), true, CoopSave::OnTitle(), nullptr);
         for (const auto& line : CoopNgPlus::TakeLines()) {
             LOG_INFO(Core, "coop: {}", line);
         }
@@ -6872,7 +6920,7 @@ void RogueGrantsFrame(Core::System& system) {
             return coop::host::GameFlags::set_enum(memory, hash, value);
         });
     CoopLinkLife::GameLinkLife link(system, base);
-    for (const auto& line : CoopRogueGrants::Frame(game, &link)) {
+    for (const auto& line : CoopRogueGrants::Frame(game, &link, CoopDbno::OurState() != CoopDbno::State::up)) {
         if (line.find("NOT given") != std::string::npos) {
             LOG_WARNING(Core, "coop: {}", line);
         } else {
@@ -6941,6 +6989,7 @@ void OnFrameBody(Core::System& system) {
         // but no frame came after End. The ended session gets that one frame once End has stopped and kept it.
         if (Coop* ended = last.Take(LastEnded(), g_mod_refused)) {
             ended->Frame(system);
+            TheLentKeys().forget();  // (given back in that frame; solo from here, and its save loads tell nothing)
         }
     }
     // The game's main may be patched (or refused for a code mod) after co-op

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // design-boss-rally-0151 P-C (header).
 #include "coop_boss_rally.h"
+
+#include "coop_boss_down.h"
 #include <algorithm>
 #include <utility>
 
@@ -67,6 +69,7 @@ bool Rally::Returned(std::string_view boss, std::uint8_t player, std::uint64_t n
         s.ball_ms = now_ms;  // (the ball flies on: the lock holds through the parry)
         s.returner = player;
         if (s.final_volley) {
+            s.passed = s.passed || !Waits(s, now_ms) || !Missing(s, player);
             if (!Done(s, player)) {
                 s.counted_ms = now_ms;  // (the same player again does not renew the wait)
             }
@@ -137,24 +140,53 @@ std::vector<std::string> Rally::TakePicked() {
     return std::exchange(picked_, {});
 }
 
-void Rally::Life(std::string_view boss, std::int32_t life, std::int32_t max) {
+void Rally::Life(std::string_view boss, std::int32_t life) {
     std::lock_guard lock(mutex_);
     const auto it = bosses_.find(boss);
     if (it == bosses_.end()) {
         return;
     }
     State& s = it->second;
-    s.final_volley = life > 0 && max > 0 && life * kFinalLifePart <= max;
+    s.final_volley = CoopBossDown::FinalAt(boss, life);
     if (!s.final_volley) {
         s.done.clear();
+        s.passed = false;
     }
 }
 
 void Rally::Down(std::string_view boss) {
     std::lock_guard lock(mutex_);
     if (const auto it = bosses_.find(boss); it != bosses_.end()) {
-        it->second.done.clear();
+        State& s = it->second;
+        // (a new owner has only the count, not `passed`)
+        s.passed = s.passed || (s.final_volley && !s.done.empty() && !Missing(s, s.done.back()));
+        s.done.clear();
     }
+}
+
+bool Rally::Passed(std::string_view boss) const {
+    std::lock_guard lock(mutex_);
+    const auto it = bosses_.find(boss);
+    return it != bosses_.end() && it->second.passed;
+}
+
+void Rally::UsedUp(std::string_view boss) {
+    std::lock_guard lock(mutex_);
+    if (const auto it = bosses_.find(boss); it != bosses_.end()) {
+        it->second.passed = false;
+    }
+}
+
+bool Rally::OthersUp(std::string_view boss, std::uint64_t now_ms) const {
+    std::lock_guard lock(mutex_);
+    const auto it = bosses_.find(boss);
+    return it != bosses_.end() && now_ms - it->second.steered_ms <= kSteeredKeepMs &&
+           std::any_of(it->second.fit.begin(), it->second.fit.end(), [](std::uint8_t player) { return player != 0; });
+}
+
+bool Rally::Missing(const State& s, std::uint8_t from) {
+    return std::any_of(s.fit.begin(), s.fit.end(),
+                       [&s, from](std::uint8_t player) { return player != from && !Done(s, player); });
 }
 
 std::vector<std::uint8_t> Rally::StillToReturn(std::string_view boss, std::span<const std::uint8_t> fit,
@@ -189,9 +221,7 @@ bool Rally::Hold(std::string_view boss, std::uint8_t from, std::uint64_t now_ms)
     return std::any_of(bosses_.begin(), bosses_.end(), [&](const auto& entry) {
         const State& s = entry.second;
         return std::string_view(entry.first).starts_with(boss) && now_ms - s.steered_ms <= kSteeredKeepMs &&
-               Waits(s, now_ms) && std::any_of(s.fit.begin(), s.fit.end(), [&s, from](std::uint8_t player) {
-                   return player != from && !Done(s, player);
-               });
+               Waits(s, now_ms) && Missing(s, from);
     });
 }
 

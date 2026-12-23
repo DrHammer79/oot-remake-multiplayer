@@ -28,6 +28,8 @@
 #include "coop_boss_scenes.h"
 #include "coop_boss_watch.h"
 #include "coop_boss_aim.h"  // design-boss-target-steer-0142 phase 1
+#include "coop_boss_down.h"
+#include "coop_enhance_game.h"
 #include "coop_boss_rally.h"  // design-boss-rally-0151 P-C
 #include "coop_hv_mode.h"  // a Villain is no target of a rally ball
 #include "coop_hv_side_game.h"
@@ -1551,11 +1553,13 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
         if (CoopBossAim::TheBoard().MoodOf(r.key, now_us).stunned) CoopBossRally::TheRally().Down(r.actor);
         const auto rally = CoopBossRally::TheRally().See(r.actor, now_ms);
         CoopBossRally::TheRally().Fit(r.actor, up_and_here());
+        const bool changes = CoopBossDown::TheFights().On(r.actor);  // (off: back at whoever returned it)
         if (rally.locked) {
             static std::uint32_t rally_said = 0;
             TheFirstPick().Ball(r.key);
             if (rally.returner) {
-                const std::uint8_t next = CoopBossRally::NextPick(rally_fit(), *rally.returner, RallyRandom());
+                const std::uint8_t next = CoopBossRally::NextPick(
+                    changes ? rally_fit() : std::vector<std::uint8_t>{}, *rally.returner, RallyRandom());
                 const std::uint64_t want = next == 0 ? link : copy_of(next);
                 const auto l = slot_links.find(r.key);
                 if (!call && (main_base == 0 || want == 0 || l == slot_links.end() ||
@@ -1627,7 +1631,7 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
             TheAimKeeper().Filter(r.key, now_us, candidates);
             force = TheAimKeeper().TakeForce(r.key);
         }
-        if (CoopBossRally::HasRally(r.actor)) {
+        if (changes && CoopBossRally::HasRally(r.actor)) {
             const auto a = attacks.find(r.key);
             const auto fit = rally_fit();
             const auto first = TheFirstPick().Of(r.key, fit, a == attacks.end() ? std::nullopt : a->second,
@@ -1997,6 +2001,8 @@ void ForgetFights(bool guest) {
         aim_forget.store(true, std::memory_order_release);  // the calc thread's own (Steer): policy, first pick, ...
         g_forget_refill.store(true);  // fix-crash-gohma-fight-update-0152: G1's ask of the old save's boss
         CoopBossRally::TheRally().Forget();  // design-boss-rally-0151 P-C
+        CoopBossDown::TheBudget().Forget();   // the downs' starts are the old save's
+        CoopBossDown::ForgetFights();
         CoopBossAim::TheBoard().Forget();
         CoopBossAsk::TheBook().Forget();  // design-boss-event-flag-0142 P1
     }
@@ -2071,3 +2077,43 @@ std::vector<std::string> TakeLines() {
 }
 
 } // namespace CoopBoss
+
+namespace CoopBossDown {
+namespace {
+
+// The boss's room, or for Ganondorf, who has none in the table, an id of his name (FNV-1a; the server keeps it per
+// scene).
+CoopEnhance::Key KeyOf(std::string_view boss) {
+    for (const CoopBoss::Room& room : CoopBoss::Rooms()) {
+        for (const std::string_view body : CoopBoss::Bodies(room)) {
+            if (body == boss) return {CoopEnhance::Kind::boss_room, room.index};
+        }
+    }
+    std::uint64_t id = 0xcbf29ce484222325;
+    for (const char c : boss) id = (id ^ static_cast<std::uint8_t>(c)) * 0x100000001b3;
+    return {CoopEnhance::Kind::enemy, id};
+}
+
+}  // namespace
+
+void WalkFights(std::vector<Fights::Body> here) {
+    const bool fight_runs = CoopBoss::TheGlue().sync.phase() == CoopBoss::Sync::Phase::fight;
+    for (Fights::Body& b : here) {
+        if (KeyOf(b.boss).kind == CoopEnhance::Kind::boss_room) b.begun = fight_runs;
+    }
+    for (const std::string& boss : TheFights().Walk(here)) CoopEnhance::End(KeyOf(boss));
+    for (const Fights::Body& b : here) {
+        // (Ganondorf: everyone in his scene counts, the server never takes more than are there)
+        if (TheFights().Begun(b.boss)) {
+            TheFights().Told(b.boss, CoopEnhance::ForFight(KeyOf(b.boss), coop::protocol::kMaxPlayers, true).on);
+        }
+    }
+}
+
+void HurtFight(std::string_view boss) { CoopEnhance::Hurt(KeyOf(boss)); }
+
+void ForgetFights() {
+    for (const std::string& boss : TheFights().Forget()) CoopEnhance::End(KeyOf(boss));
+}
+
+}  // namespace CoopBossDown
