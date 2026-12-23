@@ -31,6 +31,7 @@
 #include "coop_rogue_result.h"
 #include "coop_rogue_run.h"
 #include "coop_rogue_screens.h"
+#include "coop_rogue_shrine_game.h"
 
 namespace CoopRogueLevels {
 namespace {
@@ -478,6 +479,9 @@ CoopRogueHud::Status HudStatus(const Levels& L, const CoopRogueModule::RunView& 
     } else if (L.party_on && !L.picks.choosing) {
         s.kind = CoopRogueHud::Status::Kind::choosing;
         s.names = L.choosing_names;
+    } else if (std::string line = CoopRogueShrineGame::HudLine(); !line.empty()) {
+        s.kind = CoopRogueHud::Status::Kind::shrine;   // (the lowest: design-trial-six-merge-0153 section 2)
+        s.line = std::move(line);
     }
     return s;
 }

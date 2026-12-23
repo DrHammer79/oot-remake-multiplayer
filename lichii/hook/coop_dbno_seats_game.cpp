@@ -316,6 +316,12 @@ std::int32_t SeatLifeStep(std::uint64_t component, std::int32_t life, std::int32
     return sum;
 }
 
+State SeatState(int seat) {
+    if (seat < 1 || seat > kMostSeats) return State::up;
+    const SeatsGlue& g = TheSeatsGlue();
+    return g.on[Index(seat)] ? g.said[Index(seat)] : State::up;
+}
+
 int SeatOfBsa(std::uint64_t bsa) {
     SeatsGlue& g = TheSeatsGlue();
     if (bsa == 0 || !g.any.load(std::memory_order_acquire)) return 0;
