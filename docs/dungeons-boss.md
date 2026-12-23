@@ -1863,7 +1863,7 @@ height and the distance worked out this way match the guest's log line; the spee
 Test: "gohma-drop-copy" in `tests/lichii/objects_test.cpp`. **Not yet seen in a game.** The players' report that Gohma
 "hangs in the air" at the start may be another fault: this one puts her too low.
 
-## A copy "does not take verb 233": the far-distance move is each game's own (fix-enemy-verb233-cause-0153, 0.15.3)
+## A copy "does not take verb 233": the far-distance move is each game's own (fix-enemy-verb233-cause-0153, 0.15.2)
 
 Many reports said "the owner's move (verb 233) was asked again 3 times, not taken", for every kind of enemy, mostly
 with the copy's slot in verb 40. The game names its 282 action verbs in one table (main+0x4b4abc8, a string pointer per

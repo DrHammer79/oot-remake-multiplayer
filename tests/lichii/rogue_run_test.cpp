@@ -311,7 +311,7 @@ TEST_CASE("rogue run: trial_me round trip and bad bytes") {
     const MeInfo m{Phase::in_arena, 513, 3, 2, 0};
     const Bytes b = PackMe(m);
     REQUIRE(b.size() == kMeWireSize);
-    CHECK(b == Bytes{1, 2, 0x01, 0x02, 3, 2, 0, 0});
+    CHECK(b == Bytes{2, 2, 0x01, 0x02, 3, 2, 0, 0, 0});
     CHECK(UnpackMe(b) == m);
     CHECK_FALSE(UnpackMe(Bytes{}));
     CHECK_FALSE(UnpackMe(Bytes(b.begin(), b.end() - 1)));
@@ -323,12 +323,55 @@ TEST_CASE("rogue run: trial_me round trip and bad bytes") {
     CHECK_FALSE(UnpackMe(bad));
 }
 
+TEST_CASE("rogue run: trial_me version 2 has the kit, versions 1 and 3 are read (design-trial-six-merge-0153)") {
+    MeInfo m{Phase::in_arena, 513, 3, 2, 9};
+    m.kit = 4;
+    const Bytes b = PackMe(m);
+    CHECK(b == Bytes{2, 2, 0x01, 0x02, 3, 2, 9, 0, 4});
+    REQUIRE(UnpackMe(b));
+    CHECK(UnpackMe(b)->kit == 4);
+    CHECK(UnpackMe(b)->version == 2);
+    // 0.15.1's value: its 8 bytes, the Starter kit, version 1
+    const Bytes old{1, 2, 0x01, 0x02, 3, 2, 9, 0};
+    REQUIRE(UnpackMe(old));
+    CHECK(UnpackMe(old)->version == 1);
+    CHECK(UnpackMe(old)->kit == 0);
+    CHECK(UnpackMe(old)->out_run == 9);
+    CHECK_FALSE(UnpackMe(Bytes{1, 2, 0x01, 0x02, 3, 2, 9, 0, 4}));   // (version 1 is 8 bytes)
+    CHECK_FALSE(UnpackMe(Bytes{2, 2, 0x01, 0x02, 3, 2, 9, 0}));      // (version 2 is 9 at least)
+    CHECK(UnpackMe(Bytes{3, 2, 0x01, 0x02, 3, 2, 9, 0, 5, 77})->kit == 5);
+    // 0.15.1's own rule (its UnpackMe) takes ours: any version but its own by the first 8 bytes.
+    CHECK((b.size() >= 8 && b[0] != 0 && (b[0] != 1 || b.size() == 8) && b[1] < 4));
+    // trial_run is as it was
+    RunInfo r;
+    r.state = RunState::gather;
+    CHECK(PackRun(r).size() == 39);
+    CHECK(PackRun(r)[0] == 1);
+}
+
+TEST_CASE("rogue run: an older game keeps Start grey, and the props out of a run it is in") {
+    MeInfo old;
+    old.version = 1;
+    CHECK_FALSE(MayStart(std::nullopt));
+    CHECK_FALSE(MayStart(old));
+    CHECK(MayStart(MeInfo{}));
+    for (const Phase p : {Phase::idle, Phase::travelling, Phase::in_arena, Phase::result_seen}) {
+        old.phase = p;
+        // (travelling too: it says so while it waits in the arena for the next wave)
+        CHECK(KnowsProps(old) == (p == Phase::idle || p == Phase::result_seen));
+        MeInfo now;
+        now.phase = p;
+        CHECK(KnowsProps(now));
+        CHECK(OnTheRun(now) == (p == Phase::travelling || p == Phase::in_arena));
+    }
+}
+
 TEST_CASE("rogue run: a cancelled guest's trial_me says out of the host's run in the old spare bytes") {
     // build-trial-edge-gate-0144: no new phase (an older game's UnpackMe refuses one: 'needs an update' at Start).
     const MeInfo out{Phase::idle, 0, 0, 0, OutTag(7)};
     const Bytes b = PackMe(out);
     REQUIRE(b.size() == kMeWireSize);
-    CHECK(b == Bytes{1, 0, 0, 0, 0, 0, 8, 0});
+    CHECK(b == Bytes{2, 0, 0, 0, 0, 0, 8, 0, 0});
     CHECK(UnpackMe(b) == out);
     CHECK(UnpackMe(Bytes{1, 0, 0, 0, 0, 0, 0, 0})->out_run == 0);   // an older game: spare 0, never out
     CHECK(OutOf(out, 7));

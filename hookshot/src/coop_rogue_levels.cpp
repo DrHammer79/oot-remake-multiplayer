@@ -454,7 +454,8 @@ CoopRogueHud::SlotList HudSlots(const Levels& L) {
         }
         return p;
     };
-    return CoopRogueHud::SlotsFor(L.picks.rows, find_row, picture_of, L.icons.Slots());
+    return CoopRogueHud::WithMomentum(CoopRogueHud::SlotsFor(L.picks.rows, find_row, picture_of, L.icons.Slots()),
+                                      CoopRogueEffectsGame::MomentumLevel(), L.icons.Slots());
 }
 
 CoopRogueHud::Words HudWords() {
