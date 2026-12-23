@@ -251,7 +251,7 @@ def hud_places(timer):
 
 
 def _bar_piece(gauge, name):
-    """(left, right) of PaMpGauge_00's pane 'name' from the part's origin, at the gauge's full length."""
+    """(left, right, top) of PaMpGauge_00's pane 'name' from the part's origin, at the gauge's full length."""
     from . import snail_layout, snail_uiedit
     try:
         rects = snail_uiedit.pane_rects(snail_layout.Layout(bytes(gauge)), hidden=True)
@@ -260,10 +260,10 @@ def _bar_piece(gauge, name):
                            (HUD_BAR_LAYOUT, type(e).__name__, e)) from e
     if name not in rects:
         raise RogueUiError("%s has no %s" % (HUD_BAR_LAYOUT, name))
-    x0, _, x1, _ = rects[name][:4]
+    x0, _, x1, y1 = rects[name][:4]
     if not x1 > x0:
         raise RogueUiError("%s's %s has no width" % (HUD_BAR_LAYOUT, name))
-    return x0, x1
+    return x0, x1, y1
 
 
 def bar_body_x(gauge):
@@ -271,24 +271,29 @@ def bar_body_x(gauge):
     The magic gauge is drawn RIGHT of its part's origin (its pieces sit on N_Gauge_01 at x 194 and grow rightwards
     from their left edge; 1.1.1: frame -218 .. 614, middle +198), so a part placed at the frame's x shows the gauge
     that far right of centre. Its stored records are GaugeMax's last frame (the full length the module stops it at)."""
-    x0, x1 = _bar_piece(gauge, HUD_BAR_BODY)
+    x0, x1, _ = _bar_piece(gauge, HUD_BAR_BODY)
     return (x0 + x1) / 2
 
 
-def bar_seen_width(gauge):
-    """How wide the level bar is seen (HUD_BAR_SEEN), None when there is no bar to line up with."""
+def bar_seen(gauge):
+    """(width, top over the part's origin) of the level bar as seen (HUD_BAR_SEEN), (None, None) when there is no bar
+    to line up with."""
     try:
-        x0, x1 = _bar_piece(gauge, HUD_BAR_SEEN)
+        x0, x1, top = _bar_piece(gauge, HUD_BAR_SEEN)
     except RogueUiError:
-        return None
-    return x1 - x0
+        return None, None
+    return x1 - x0, top
 
 
-def bar_place(timer, bar_size, body_x=0.0, bottom=None):
+def bar_place(timer, bar_size, body_x=0.0, bottom=None, seen_top=None):
     """(x, y) of the level bar part: the gauge's body (body_x right of the part's origin, bar_body_x) centred on the
-    frame, under the last HUD line (or under bottom, the icon row's lower edge, when given)."""
+    frame, under the last HUD line (or under bottom, the icon row's lower edge, when given). seen_top: how far over
+    the part's origin the bar's seen body (HUD_BAR_SEEN) reaches: under the row the bar goes by that, not by its part's
+    155 high box, most of it empty (fix-trial-images-0152: by the box it ran through the pick screen's heading)."""
     x, y = hud_places(timer)[-1]
     _, h = HUD_LINE_SIZE
+    if bottom is not None and seen_top is not None:
+        return x - body_x, bottom - 2 * HUD_BAR_GAP - seen_top
     if bottom is None:
         bottom = y - h / 2
     return x - body_x, bottom - HUD_BAR_GAP - bar_size[1] / 2
@@ -297,7 +302,7 @@ def bar_place(timer, bar_size, body_x=0.0, bottom=None):
 def icon_row(timer, size, scale, width=None):
     """Phase 1: (n, scale, [(x, y)] of the n buttons, (x, y, width) of the "+k" line, the row's lower edge) for buttons
     of pane size 'size' (as wide as the button is; the height past that is its key prompt's, hidden here) at the
-    record's 'scale': the row fills 'width' (the level bar's, bar_seen_width; None: the timer's frame) centred under
+    record's 'scale': the row fills 'width' (the level bar's, bar_seen; None: the timer's frame) centred under
     the frame, HUD_ICON_GAP apart, with as few buttons as keep each no higher than the timer's frame HUD_FRAME and no
     larger than the game's own (at most HUD_ICON_MAX), its top on the picks line's top; "+k" right after it.
     (fix-trial-images-0152: they were sized to fill the 1600 wide picks line instead, 218 wide with a 294 wide picture
@@ -377,7 +382,7 @@ def bar_pane(status, timer, gauge, bottom=None):
                                (HUD_BAR_HOST, HUD_BAR_TEMPLATE))
         new = host.new_part(HUD_BAR_TEMPLATE, HUD_BAR, HUD_BAR_LAYOUT, size=size)
         nv = new.view
-        nv.pos, nv.scale, nv.visible = bar_place(timer, size, body_x, bottom), (1.0, 1.0), False
+        nv.pos, nv.scale, nv.visible = bar_place(timer, size, body_x, bottom, bar_seen(gauge)[1]), (1.0, 1.0), False
         return new
     except _EDITOR_ERRORS as e:
         raise RogueUiError("%s: %s: %s" % (HUD_BAR_HOST, type(e).__name__, e)) from e
@@ -388,7 +393,7 @@ def make_hud_layout(timer, status=None, gauge=None, icons=False):
     and gauge (PaMpGauge_00's) the P5 level bar too; with status and icons the Phase 1 buttons too."""
     _need(timer, (HUD_TIME, HUD_FRAME, HUD_LINE_SOURCE) + HUD_HIDE, HUD_SOURCE)
     places = hud_places(timer)
-    width = bar_seen_width(gauge) if gauge is not None else None
+    width = bar_seen(gauge)[0] if gauge is not None else None
     row = icon_panes(status, timer, width) if icons and status is not None else None
     bar = bar_pane(status, timer, gauge, row[2] if row else None) if status is not None and gauge is not None else None
     ed = _editor(timer, HUD_SOURCE)
