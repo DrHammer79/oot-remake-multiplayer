@@ -3026,7 +3026,9 @@ private:
     bool MadeRogue(const coop::protocol::ObjectId& id) const { return id.maker == self_ && self_ != 0; }
     std::uint8_t decider_ = 0;
     std::set<std::uint64_t> refused_;  // our own rolls, to delete
-    std::set<std::uint64_t> resting_;  // those of refused_ to put to sleep instead (BossHoldsForGood)
+    // Those of refused_ to put to sleep instead (BossHoldsForGood), with the boss that made each.
+    std::map<std::uint64_t, coop::protocol::ObjectId> resting_;
+    void WakeHeldForGood(std::uint8_t self);  // after Apply: the ones whose boss is ours now
     std::size_t refused_count_ = 0;
     // Row 231: when each boss minion name was last refused here (new actors only), and the names refused in a loop
     // (over kMinionLoopMax within kMinionLoopUs): logged once a scene, still refused.

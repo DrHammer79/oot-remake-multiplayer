@@ -14810,6 +14810,28 @@ TEST_CASE("objects: a copy puts the child its boss's AI holds for good to sleep,
     CHECK(sync.Sleeps() == std::vector<std::uint64_t>{0x200});
 }
 
+TEST_CASE("objects: a held child refused here is not put to sleep once its boss is ours, from that Tick on") {
+    const std::vector<Seen> fight{Morpha(), OwnTentacle(24)};
+    Sync sync;
+    Tick(sync, 10 * kMs, {Morpha()});
+    Own(sync, kBigLeever, 2);
+    Tick(sync, 20 * kMs, fight);
+    Tick(sync, 20 * kMs + Sync::kSlotWaitUs, fight);
+    REQUIRE(sync.Sleeps() == std::vector<std::uint64_t>{0x200});
+    // Ours while it is still awake.
+    sync.TakeOursNow();
+    Own(sync, kBigLeever, 1, 1);
+    Tick(sync, 30 * kMs + Sync::kSlotWaitUs, fight);
+    CHECK(sync.Sleeps().empty());
+    CHECK(sync.Removes().empty());  // nor deleted
+    const auto ours = sync.TakeOursNow();
+    CHECK(std::count(ours.begin(), ours.end(), 0x200) == 1);
+    Tick(sync, 40 * kMs + Sync::kSlotWaitUs, fight);
+    REQUIRE(sync.IdOf(0x200));
+    CHECK(sync.IdOf(0x200)->maker == 1);
+    CHECK(sync.Sleeps().empty());
+}
+
 TEST_CASE("objects: a held child bound to its owner's sleeps when the owner's goes, and goes when it was killed") {
     const std::vector<Seen> fight{Morpha(), OwnTentacle(24)};
     for (const bool killed : {false, true}) {
@@ -14832,8 +14854,12 @@ TEST_CASE("objects: a held child bound to its owner's sleeps when the owner's go
         if (killed) continue;
         // Made ours while it is still awake: it is our AI's now, not put to sleep under it.
         Own(sync, kBigLeever, 1, 1);
+        sync.TakeOursNow();
         Tick(sync, 40 * kMs, fight);
-        Tick(sync, 50 * kMs, fight);  // the owner's word is taken after the walk
+        CHECK(sync.Sleeps().empty());  // from the very Tick that brings the word
+        CHECK(sync.Removes().empty());
+        CHECK(sync.TakeOursNow() == std::vector<std::uint64_t>{0x200});  // its hold as a copy ends
+        Tick(sync, 50 * kMs, fight);
         CHECK(sync.Sleeps().empty());
         REQUIRE(sync.IdOf(0x200));
         CHECK(sync.IdOf(0x200)->maker == 1);  // shared as ours

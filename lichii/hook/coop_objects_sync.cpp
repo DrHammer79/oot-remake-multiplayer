@@ -3352,23 +3352,6 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
         return !e.second.dead && now_us >= e.second.heard_us + kEncounterStaleUs;
     });
 
-    // A boss's own child put to sleep for its old owner's word (Sleeps), and the boss is ours now: our AI uses that
-    // actor, so no other game's word holds it any more. Forgotten here, this walk finds it new and shares it as ours.
-    for (auto it = slot_bound_.begin(); it != slot_bound_.end();) {
-        const auto d = decided_.find(it->second);
-        if (d == decided_.end() || !d->second.removed || d->second.killed || !d->second.slot ||
-            !BossHoldsForGood(d->second.name) || OwnerOf(d->second.slot->maker) != self) {
-            ++it;
-            continue;
-        }
-        d->second.slot_bound = false;
-        d->second.address = 0;
-        owners_.erase(d->second.id);
-        objects_.erase(it->first);
-        bound_.erase(it->first);
-        it = slot_bound_.erase(it);
-    }
-
     // What this walk shows: new enemies get ids, known ones their life and
     // place; a drop of life on a copy we do not own is our hit.
     // A pickup taken elsewhere (taken_, from the last Apply) is hidden.
@@ -4447,7 +4430,7 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
         }
     }
     std::set<std::uint64_t> refused;
-    std::set<std::uint64_t> resting;
+    std::map<std::uint64_t, proto::ObjectId> resting;
     std::sort(fresh.begin(), fresh.end(), [](const Seen* a, const Seen* b) {
         return std::tie(a->name, a->position[0], a->position[2]) <
                std::tie(b->name, b->position[0], b->position[2]);
@@ -4556,7 +4539,7 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
             }
             refused.insert(s->address);
             if (BossHoldsForGood(s->name)) {
-                resting.insert(s->address);  // only here: the slot says its maker's holder has this very actor
+                resting.emplace(s->address, slot->maker);  // only here: the slot says its maker's holder has this very actor
             }
             continue;
         } else if (const auto made = share_made_.find(s->address);
@@ -4800,6 +4783,7 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
     self_ = self;
     HoldEncounters(now_us);
     Apply(self, now_us, send, writes);
+    WakeHeldForGood(self);
     NoteThrones();  // design-boss-softlocks-0144 P3: an owner's dead remove applied just now
     // Copies their owner saw die that are still here after the grace.
     dead_.clear();
@@ -8153,7 +8137,8 @@ std::set<std::uint64_t> Sync::Endings() const {
 
 std::vector<std::uint64_t> Sync::Removes() const {
     std::vector<std::uint64_t> out(hidden_.begin(), hidden_.end());
-    std::set_difference(refused_.begin(), refused_.end(), resting_.begin(), resting_.end(), std::back_inserter(out));
+    std::copy_if(refused_.begin(), refused_.end(), std::back_inserter(out),
+                 [this](std::uint64_t a) { return !resting_.contains(a); });
     out.insert(out.end(), dead_.begin(), dead_.end());
     // design-child-ids-0142 phase 1: our own actor bound to a slot whose owner removed it (the director never made
     // it, so it is not the director's to delete).
@@ -8166,8 +8151,46 @@ std::vector<std::uint64_t> Sync::Removes() const {
     return out;
 }
 
+void Sync::WakeHeldForGood(std::uint8_t self) {
+    // A boss's own child we put to sleep (Sleeps), and the boss is ours now: our AI uses that actor, so no other
+    // game's word holds it any more, it is asked to sleep no more, and its hold as a copy ends (as OBJECT_OWNER does
+    // for a part it names). Forgotten here, the next walk finds it new and shares it as ours.
+    const auto ours = [this](std::uint64_t address) {
+        if (ours_now_.size() < 64) {
+            ours_now_.push_back(address);
+        }
+    };
+    for (auto it = resting_.begin(); it != resting_.end();) {
+        if (OwnerOf(it->second) != self) {
+            ++it;
+            continue;
+        }
+        ours(it->first);
+        refused_.erase(it->first);  // (left there it would be deleted: Removes)
+        it = resting_.erase(it);
+    }
+    for (auto it = slot_bound_.begin(); it != slot_bound_.end();) {
+        const auto d = decided_.find(it->second);
+        if (d == decided_.end() || !d->second.removed || d->second.killed || !d->second.slot ||
+            !BossHoldsForGood(d->second.name) || OwnerOf(d->second.slot->maker) != self) {
+            ++it;
+            continue;
+        }
+        ours(it->first);
+        d->second.slot_bound = false;
+        d->second.address = 0;
+        owners_.erase(d->second.id);
+        objects_.erase(it->first);
+        bound_.erase(it->first);
+        it = slot_bound_.erase(it);
+    }
+}
+
 std::vector<std::uint64_t> Sync::Sleeps() const {
-    std::vector<std::uint64_t> out(resting_.begin(), resting_.end());
+    std::vector<std::uint64_t> out;
+    for (const auto& [address, maker] : resting_) {
+        out.push_back(address);
+    }
     for (const auto& [address, key] : slot_bound_) {
         if (const auto d = decided_.find(key);
             d != decided_.end() && d->second.removed && !d->second.killed && BossHoldsForGood(d->second.name)) {
