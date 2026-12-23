@@ -1473,6 +1473,46 @@ TEST_CASE("object samples carry a boss Shooter's calls, component 30 (rows 222, 
   CHECK(decode_bytes(raw) == Error::bad_value);
 }
 
+TEST_CASE("object samples carry where a boss turns its look-IK bones, component 45 (fix-twinrova-beam)") {
+  CHECK(static_cast<int>(ObjectComponent::look_ik) == 45);
+  ObjectSample s{0, test::kPlacedId, 3, {}};
+  s.state.time = {100, 1};
+  const Bytes none = must_encode(s);
+  LookIkSlot broom{0x11111111, 0, 1, {1.5f, 2.0f, -3.0f}, {0.0f, 0.5f, 0.0f}, 0, true, 1};
+  LookIkSlot head{0x22222222, 7, 1, {4.0f, 5.0f, 6.0f}, {}, 1, false, 3};
+  s.state.look_ik = BossLookIk{{broom, head}};
+  const Bytes bytes = must_encode(s);
+  CHECK(bytes.size() == none.size() + 4 + 1 + 2 * 39);
+  Message back;
+  REQUIRE(decode(bytes, back) == Error::none);
+  CHECK(std::get<ObjectSample>(back) == s);
+  REQUIRE(decode(none, back) == Error::none);
+  CHECK_FALSE(std::get<ObjectSample>(back).state.look_ik);
+  Bytes out;
+  const auto refused = [&](auto&& change) {
+    ObjectSample bad = s;
+    change(bad.state.look_ik->slots);
+    return encode(bad, out) == Error::bad_value;
+  };
+  using Slots = std::vector<LookIkSlot>;
+  CHECK(refused([](Slots& l) { l.clear(); }));
+  CHECK(refused([](Slots& l) { l.resize(5, l[0]); }));
+  CHECK(refused([](Slots& l) { l[1] = l[0]; }));
+  CHECK(refused([](Slots& l) { l[0].controller = 0; }));
+  CHECK(refused([](Slots& l) { l[0].index = 8; }));
+  CHECK(refused([](Slots& l) { l[0].at[1] = std::numeric_limits<float>::infinity(); }));
+  CHECK(refused([](Slots& l) { l[0].offset[0] = std::numeric_limits<float>::quiet_NaN(); }));
+  // The decoder refuses a count over 4 and an `active` that is no bool.
+  const std::size_t at = none.size() + 4;
+  REQUIRE(bytes[at] == 2);
+  Bytes bad = bytes;
+  bad[at] = 5;
+  CHECK(decode(bad, back) != Error::none);
+  bad = bytes;
+  bad[at + 1 + 37] = 2;
+  CHECK(decode(bad, back) != Error::none);
+}
+
 TEST_CASE("object samples carry the bodies of a boss Shooter's calls, component 39 (design-ganon-copy-shots-0144)") {
   CHECK(static_cast<int>(ObjectComponent::shooter_body) == 39);
   ObjectSample s{0, test::kPlacedId, 3, {}};
@@ -4967,6 +5007,32 @@ TEST_CASE("player form + form moves: types 570/571, session and samples channels
   CHECK(decode(short_moves, back) != Error::none);
 }
 
+TEST_CASE("scene enemies: SCENE_ENEMIES 482, from the server only, every refused field") {
+  CHECK(static_cast<std::uint16_t>(MessageType::scene_enemies) == 482);
+  CHECK(kProtocolVersion == 30);  // no bump: an older game skips it, an older server never sends it
+  CHECK(channel_of(MessageType::scene_enemies) == kChannelSession);
+  CHECK(may_send(Sender::server, MessageType::scene_enemies));
+  CHECK_FALSE(may_send(Sender::client, MessageType::scene_enemies));
+  Bytes out;
+  Message back;
+  const auto refused = [&](const Message& m) { return encode(m, out) == Error::bad_value; };
+  const auto reads = [&](const Message& m) { return decode(must_encode(m), back) == Error::none && back == m; };
+  CHECK(reads(SceneEnemies{}));
+  CHECK(reads(SceneEnemies{"Field", 0}));
+  CHECK(reads(SceneEnemies{"Field", 101}));
+  CHECK(reads(SceneEnemies{"Field", kMaxCountPct}));
+  CHECK(refused(SceneEnemies{"Field", 1}));
+  CHECK(refused(SceneEnemies{"Field", 100}));
+  CHECK(refused(SceneEnemies{"Field", kMaxCountPct + 1}));
+  CHECK(refused(SceneEnemies{"", 150}));  // a count of no scene
+  Bytes b = must_encode(Message{SceneEnemies{"Field", 150}});
+  b[b.size() - 2] = 100;
+  CHECK(decode(b, back) == Error::bad_value);
+  // An older game: a type of this block it does not know is skipped whole, nothing else happens.
+  Message old;
+  CHECK(stage0_decode(must_encode(Message{SceneEnemies{"Field", 150}}), old) == Error::unknown_type);
+}
+
 TEST_CASE("heroes villains: MALICE_STATE 600 and RAISE_ASK 601 (protocol 30), who sends what, every refused field") {
   CHECK(static_cast<std::uint16_t>(MessageType::malice_state) == 600);
   CHECK(static_cast<std::uint16_t>(MessageType::raise_ask) == 601);
@@ -5131,6 +5197,25 @@ TEST_CASE("heroes villains: types 580 to 584, session channel, who sends what, e
   round.winner = RoundWinner::villains;
   REQUIRE(decode(must_encode(Message{round}), back) == Error::none);
   CHECK(back == Message{round});
+}
+
+TEST_CASE("kill owed: type 574, session channel, both ways, numbered, never to the sender (fix-kill-credit-sent-once-0153)") {
+  CHECK(static_cast<std::uint16_t>(MessageType::kill_owed) == 574);
+  CHECK(channel_of(MessageType::kill_owed) == channel_of(MessageType::kill_credit));  // in order after its KILL_CREDIT
+  CHECK(may_send(Sender::client, MessageType::kill_owed));
+  CHECK(may_send(Sender::server, MessageType::kill_owed));
+  Message back;
+  const KillOwed k{0, 2, 7, 1, true, "Enemy_Stalchild_Big"};
+  Bytes b = must_encode(Message{k});
+  REQUIRE(decode(b, back) == Error::none);
+  CHECK(back == Message{k});
+  b[4 + 1 + 1 + 8 + 4] = 2;  // settled is 0 or 1
+  CHECK(decode(b, back) == Error::bad_value);
+  Bytes out;
+  for (const KillOwed& bad : {KillOwed{0, 0, 7, 1, false, "E"}, KillOwed{3, 3, 7, 1, false, "E"}, KillOwed{0, 2, 0, 1, false, "E"},
+                              KillOwed{0, 2, 7, 0, false, "E"}, KillOwed{0, 2, 7, 1, false, ""}}) {
+    CHECK(encode(Message{bad}, out) == Error::bad_value);
+  }
 }
 
 TEST_CASE("kill credit: type 572, session channel, both ways, the killer never the sender (row 342 P3)") {

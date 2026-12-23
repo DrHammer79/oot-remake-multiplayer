@@ -540,6 +540,10 @@ TakeResult TakeBack(const TakeIo& io, const Snapshot& s, std::uint32_t key);
 // under it would let ours go and the world run), and the run's clock waits (coop_rogue_module.cpp RunMs).
 inline constexpr std::uint32_t kPartyHoldKey = 0xba597383u;   // GamePause (kMenuHolds' second)
 inline std::atomic<bool> g_party_hold{false};
+// fix-rogue-lost-kinds-0152: in a run's arena one of the game's own pause holds (kMenuHolds) is in now: the party's
+// pause above, or a menu that stops the world (solo, or a session with "World runs in menus" off). The spawner asks for
+// no enemy meanwhile (coop_rogue_spawn.h WorldHeld). Set each step by coop_rogue_levels.cpp; no run: false.
+inline std::atomic<bool> g_run_world_held{false};
 struct PartyHoldResult {
     bool taken = false;   // our count is in the hold now
     std::string line;     // what changed, or why it could not ("" nothing)

@@ -22,6 +22,7 @@
 #include <vector>
 
 #include "coop_difficulty.h"
+#include "coop_joint_costs.h"
 #include "coop_rogue_waves.h"
 
 namespace CoopRogueSpawn {
@@ -193,6 +194,9 @@ public:
         bool gone = false;          // left the walk, died, or given up: never made again
         bool given_up = false;
         bool died = false;          // gone with its life at 0 in the walk (P1: a kill)
+        bool seen = false;          // its actor was on a walk once (Keep; fix-rogue-lost-kinds-0152)
+        bool lying = false;         // gone, but its actor is still on the walk (dead, or its delete not done yet)
+        unsigned joints = 0;        // the physics joints it takes (coop_joint_costs.h)
         std::size_t batch = 0;
     };
     struct Batch {
@@ -246,7 +250,32 @@ public:
                                                              std::uint64_t now_ms);
     // A whole walk's actors and the dead among them: a bound one not among them, or dead, is gone; an ask not bound
     // kBindWaitMs after it was asked is given up.
+    // fix-rogue-lost-kinds-0152: a bound one that was never on a walk is not gone while the world is held (WorldHeld).
     void Keep(const std::vector<std::uint64_t>& actors, const std::set<std::uint64_t>& dead, std::uint64_t now_ms);
+    // fix-rogue-lost-kinds-0152: the game's world is held now (the party's pause while a player picks a card, or a
+    // menu that stops the world: the same GamePause holds, CoopPauseWorld::g_run_world_held). The game still makes the
+    // actor we ask for but puts it on its actor list only when the world runs again, so Keep read each new one as 'left our walk alive': recycled, deleted by our own withdrawn ask, made
+    // again every pulse, and after 3 times its entry was dropped (owner log 12-20: all 33 recycles and 7 drops of the
+    // run lie inside the two long pick pauses, none outside). While held, and kHeldGraceMs after (the first frames
+    // list them): Pulse asks nothing, and Keep waits for a bound one that was never on a walk.
+    static constexpr std::uint64_t kHeldGraceMs = 1000;
+    void WorldHeld(bool held, std::uint64_t now_ms) {
+        if (held) {
+            held_ = true;
+            held_ms_ = now_ms;
+        } else if (held_ && now_ms - held_ms_ >= kHeldGraceMs) {
+            held_ = false;
+        }
+    }
+    bool Held() const { return held_; }
+    // The bound ones not gone that no walk has shown yet (the hold's line).
+    std::size_t Unseen() const {
+        std::size_t n = 0;
+        for (const Made& m : made_) {
+            n += !m.gone && m.address != 0 && !m.seen ? 1 : 0;
+        }
+        return n;
+    }
     // Whether a made actor of this name with no actor bound yet may be one of ours (the walk keeps it out of the
     // sync until it is bound, as Extras::Holds).
     bool Holds(std::string_view name, std::uint64_t now_ms) const;
@@ -284,6 +313,13 @@ public:
     std::optional<RingFill> TakeRingFill() { return std::exchange(ring_, std::nullopt); }
     // The live cap in this list's scene: kMostLive, kMostLiveField in a field scene (F1's 48).
     std::size_t MostLive() const;
+    // design-joint-budget-0153 phase 2: the physics joints ours may take together, beside the live cap (JointRoom): an
+    // ask that would pass it waits for the next pulse, in order.
+    void SetJointRoom(unsigned joints) { joint_room_ = joints; }
+    // The joints ours hold: the live ones (Live), and each dead or deleted one until its actor has left the walk.
+    unsigned Joints(std::uint64_t now_ms) const;
+    // Whether the actor at 'address' is counted in Joints (Ours, or one of ours gone and still lying).
+    bool Holding(std::uint64_t address) const;
     void Reset();
 
 private:
@@ -294,9 +330,18 @@ private:
     std::uint64_t pulse_ms_ = 0;
     std::vector<RunEvent> run_events_;
     unsigned bound_since_pulse_ = 0;
+    bool held_ = false;              // WorldHeld
+    std::uint64_t held_ms_ = 0;      // the last step the world was held
     std::optional<RingFill> ring_;
     std::string refusals_;
+    unsigned joint_room_ = CoopJoints::kJointBudget;
 };
+
+// design-joint-budget-0153 phase 2: what the budget leaves our made enemies in 'scene': kJointBudget less the enemies the
+// game places there and less 'others' (the bodies the other players' games and the game's own rolls have in our walk).
+// A circle arena counts the placed ones within CoopJoints::kJointReachM of the circle (rules' centre and r_m; flat): the
+// rest of an open field is not in the world while the players are in the circle. No circle: the whole area's.
+unsigned JointRoom(std::string_view scene, const SpotRules& rules, unsigned others);
 
 // ---- design-rogue-field-arena phase F0 (measure only; LICHII_COOP_ROGUE_DEV / LICHII_COOP_TRIAL_DEV, solo) ----
 // The four logs that answer F1-F5 and F7 in HyruleField_Child / _Adult; nothing here changes play.

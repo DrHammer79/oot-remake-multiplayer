@@ -213,6 +213,7 @@ TEST_CASE("forms gate: Frame reads every kReadMs, nothing with forms off or no s
     CHECK(Frame(false, true, kinds, read, save.Writer(), 1000, false).empty());
     CHECK(reads == 0);
     CHECK(Frame(true, false, kinds, read, save.Writer(), 1000, false).empty());  // no save in play
+    CHECK_FALSE(InPlay());
     CHECK(reads == 0);
     CHECK(Frame(true, true, kinds, read, save.Writer(), 1000, false).empty());
     CHECK(reads == 1);

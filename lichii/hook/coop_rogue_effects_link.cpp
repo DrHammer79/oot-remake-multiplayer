@@ -174,8 +174,10 @@ Orders Loadout::Step(std::uint64_t now_ms, const Hold& hold, const std::optional
         v.reset();  // (no Life component read: nothing written)
     }
     step_ready_ = false;  // (farores_step: set again below while owned and due)
-    if (hold.Any()) {
-        return out;  // (a held wave's gift waits; a Heart Vessel never fills a downed Link)
+    // (hearts taken back do not wait for the revive; a Heart Vessel never fills a downed Link, nor touches a dead one)
+    const bool take_back = hold.OnlyDowned() && v && v->life > 0 && m.vessel_quarters < vessel_target_;
+    if (hold.Any() && !take_back) {
+        return out;  // (a held wave's gift waits)
     }
     // Heart Vessel: what is in force follows the level (filled on the pick), and goes when the row goes.
     if (v && m.vessel_quarters != vessel_target_) {
@@ -201,6 +203,9 @@ Orders Loadout::Step(std::uint64_t now_ms, const Hold& hold, const std::optional
         vessel_target_ = m.vessel_quarters;
         out.max = v->max;
         out.life = v->life;
+    }
+    if (hold.Any()) {
+        return out;  // (down: the hearts taken back were all)
     }
     for (Owned& o : owned_) {
         const Row& r = *o.row;

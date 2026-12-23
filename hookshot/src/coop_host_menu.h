@@ -77,8 +77,6 @@ struct Hooks {
     // Tests: a room's direct way counts as dead after this long with nothing back (design-room-direct-way-0144 C).
     // 0: the game client's own limits (ClientConfig timeout_ms while connecting, link_timeout_ms once in).
     std::uint64_t direct_silence_ms = 0;
-    // (Navi) This game's New Game+ level (coop_ngplus.h), told to our server each round for everyone. Empty: 0.
-    std::function<std::uint8_t()> ngplus_level;
     // The host changed the join password while hosting: this game's own client takes it for its reconnects.
     std::function<void(const std::string&)> password_changed;
     // The Steam link program (CoopSteamLink::HelperFile: squadala-steam-link next to the module), or "" for none:
