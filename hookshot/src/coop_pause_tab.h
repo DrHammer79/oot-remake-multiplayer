@@ -106,6 +106,12 @@ inline constexpr std::uint64_t kPaneOwnY = 0x70, kPaneScreenX = 0x4c, kPaneScree
 // strip's "text in" animation fades, from 0 to 1 in about 250 ms as the strip opens (seen in a run, 2026-11-19, on the
 // fourth tab's N_MenuChangeTextIn_00). kPaneAlpha takes it as its pane.
 inline constexpr std::uint64_t kTextAlphaBlock = 0xb0, kTextAlpha = 0xb0 + 0x74;
+// fix-ootrr-menu-3: how long after the strip is open (state 2) its names may still be fading in; a name of the game's
+// below full alpha later than this was never faded in and is shown by us (NameStuck).
+inline constexpr std::uint64_t kNameFadeMs = 600;
+// Whether a game tab's name must be shown by us: the strip open for `open_ms` and one of its two alphas (its own, its
+// "text in" fade's) still below 1. An alpha that cannot be read (not finite, below 0 or above 1) is left alone.
+bool NameStuck(int strip_state, std::uint64_t open_ms, float own, float text);
 inline constexpr float kFollowMost = 200.0f;   // the most our tab is moved from its own place to follow the fourth
 // (pane): the pane's place marked changed (bit 0x40 of its first word) and its matrices made again, as the game's own
 // place setter (main+0x20a3e0: (pane, x, y, z)) ends for a part after storing x and y at +0x6c; nothing for a pane whose
