@@ -309,14 +309,16 @@ TEST_CASE("look steer: the gate line's reason is the last try's, a drive's too")
     Steer steer;
     Camera cam;
     cam.frozen = true;
-    // Frozen until the last try, which starts to follow and then stops.
+    // Frozen until the last try, which starts to follow and then stops while the orbit wants another side.
     int tries = 1;
+    double yaw = 150.0;
     Steer::Phase was = Steer::Phase::idle;
     for (int f = 0; f < 3000; ++f) {
         if (steer.Driving()) {
             cam.frozen = true;
+            yaw = -30.0;
         }
-        Frame(steer, cam, Direction{Wrap(150.0), 30.0});
+        Frame(steer, cam, Direction{yaw, 30.0});
         const auto now = steer.phase();
         if (was == Steer::Phase::lost && now == Steer::Phase::probe && ++tries == Steer::kRetries + 1) {
             cam.frozen = false;
