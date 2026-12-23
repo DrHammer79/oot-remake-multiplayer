@@ -83,7 +83,7 @@ $script:ProblemContext = 'coop: link ended: |coop: rejoin try \d+ failed: |coop:
     'warning: coop: the game was not started with Start Squadala|warning: coop: memory: low: |warning: coop: this game''s network thread ran \d+ ms late|warning: coop: host: the server''s thread ran \d+ ms late|' +
     'warning: coop: no packets from the server for \d+ ms|warning: coop: connection lost; reconnecting|coop: host: player \d+ left: .*\(timed out|' +
     '(?:server refused: |Multiplayer page says: Turned away: |the join was turned away \()(?:wrong join password|this host asks for its join password on its own network too)|' +
-    'coop: host: refused a connection, reason 6\b|too many wrong join passwords from one address: it is turned away for \d+ s\s*$|' +
+    'coop: host: refused a connection, reason 6\b|too many wrong join passwords from one (?:address|Steam player|relayed player): it is turned away for \d+ s\s*$|' +
     'coop: host: refused a connection, reason 9: .*''s knock was replaced by a new one from the same address\s*$|' +
     'coop: host: UPnP: could not remove the forward of UDP port \d+: remove it in the router''s page|' +
     'coop: host: UPnP: could not forward UDP port \d+: the router already forwards it to another device|' +
