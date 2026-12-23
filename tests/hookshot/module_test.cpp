@@ -2240,6 +2240,9 @@ TEST_CASE("hookshot: a guest's ask makes the host's game save first, with the ca
     CHECK(module.find("constexpr std::uint32_t kAutoSaveOffBool = 0x7c138e1f;") != std::string::npos);
     CHECK(module.find("CoopHookshot::GameBoolNow(kAutoSaveOffBool) == 1") != std::string::npos);
     CHECK(ask.find("if (!test) CoopSave::NoteSaveTaken();") < ask.find("std::string why;"));
+    // both answers name the player state step 4 tests, so a refusal can be compared with an ask that was taken
+    CHECK(module.find("no cooldown, player state {}\",") != std::string::npos);
+    CHECK(ask.find("next step{}; player state {}\",") != std::string::npos);
     const auto off_at = ask.find("if (!test && step == Refusal::off) {");
     REQUIRE(off_at != std::string::npos);
     CHECK(ask.find("CoopSave::NoteSaveOff();", off_at) < ask.find("if (!test && step == Refusal::player", off_at));
