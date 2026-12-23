@@ -460,6 +460,9 @@ struct Glue {
             CoopBossScenes::RefusedDeaths().store(0, std::memory_order_release);
             readiness.Reset();
             CoopBossNative::TheTable().SetNotBegun({});
+            // boss-guest-kill-end: a death told in the session left must not end a living boss of the next one.
+            CoopBossNative::TheTable().SetDying({});
+            CoopObjects::SetDyingBosses({});
             max_life_cap.reset();
         }
         if (step != CoopSessionGate::Step::join && step != CoopSessionGate::Step::run) {
