@@ -2728,6 +2728,19 @@ TEST_CASE("gohma-start-2: an ask that comes after our start is answered with the
     CHECK(Has(out, "player 2"));
 }
 
+TEST_CASE("gohma-start-2: an ask for the new boss after a wipe starts her, it is no late ask for the old one") {
+    Director owner;
+    ShutIn(owner, Room(1));
+    owner.Tick(Room(1), Took(kOwnAppear.c_str()), 3'000'000);
+    Local again = Room(1);  // both died, Try Again: a new Gohma waits on the ceiling in the owner's game
+    again.loads = 1;
+    again.own_waits = 1;
+    owner.Receive(AskOwner(2));
+    const Actions out = owner.Tick(again, {}, 50'000'000);
+    CHECK_FALSE(out.mark_again);
+    CHECK(out.start_flag == std::optional<std::string>("Enemy_DungeonBoss_Gohma"));
+}
+
 TEST_CASE("gohma-start-2: an ask kept says why it waits, once per reason") {
     Director d;
     ShutIn(d, Room(2));

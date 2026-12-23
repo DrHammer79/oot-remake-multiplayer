@@ -1290,6 +1290,16 @@ Actions Director::Tick(const Local& local, const std::vector<Request>& ours, std
     Actions out;
     now_us = std::max(now_us, last_now_);
     last_now_ = now_us;
+    if (std::exchange(loads_, local.loads) != local.loads) {
+        // gohma-start-2: every boss is a new one (a wipe's Try Again leaves the row in its fight): an ask that comes now
+        // is for her start, not a late one for the old boss's, and our own start is no replay.
+        own_played_at_ = {};
+        for (Fight& f : fights_) {
+            f.own_start_at = 0;
+            f.own_start_seen = 0;
+            f.start_late_said = 0;
+        }
+    }
     std::vector<proto::Message> in;
     {
         std::lock_guard lock(inbox_mutex_);

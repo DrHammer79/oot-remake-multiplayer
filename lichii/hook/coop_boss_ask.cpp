@@ -330,6 +330,11 @@ void Book::StartTaken(std::string_view request, std::uint64_t now_us) {
     }
 }
 
+void Book::Reloaded() {
+    std::lock_guard lock(mutex_);
+    played_.clear();
+}
+
 void Book::MarkAgain(std::string_view actor, std::uint64_t now_us) {
     std::lock_guard lock(mutex_);
     for (const Boss& b : bosses_) {

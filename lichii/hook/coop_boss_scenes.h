@@ -169,6 +169,8 @@ struct Local {
     // its fight / its fight has begun (CoopBossAim::FightNotBegun); neither bit: not ours, or its animation unread.
     std::uint16_t own_waits = 0;
     std::uint16_t own_begun = 0;
+    // gohma-start-2: our game's scene loads and save loads so far: a change means every boss is a new one.
+    std::uint64_t loads = 0;
 };
 
 // One of our game's own event requests since the last tick.
@@ -515,6 +517,7 @@ private:
     bool event_ = false;
     std::optional<std::int32_t> max_life_;  // last tick's
     std::uint64_t last_now_ = 0;
+    std::uint64_t loads_ = 0;  // Local::loads at the last tick
     bool door_entry_ = true;
     std::string door_starter_ = "link";
     bool holds_on_ = true;  // build-boss-rally-pd: off for the session once a held ask was not taken

@@ -149,7 +149,8 @@ except the split shots below.
   that played it as a copy without the mark tells her owner once (`Book::StartTaken`), and marks her itself when she is
   made its own within 10 s (`Book::OutFor`). An owner that played it and is asked again within 60 s marks her again
   (`Book::MarkAgain`): the asker plays it, everybody who has played it skips it for 90 s. A mark that comes while an
-  event runs here waits for its end (`Book::Busy`, 90 s at most). Every ask that is kept, dropped or held has a log line
+  event runs here waits for its end (`Book::Busy`, 90 s at most). A scene or save load (`Local::loads`,
+  `Book::Reloaded`) makes every boss a new one, so after a wipe an ask is for her new start. Every ask that is kept, dropped or held has a log line
   with its reason. No other boss has this: theirs is one intro that their room asks (`intro_asks`), and a stage change
   has a row of its own. No message changed. Tests: "gohma-start-2" in the same two files. Not yet seen in a game.
 - **No steering before her fight (fix-boss-idle-handover, 2026-12-22):** with two players in her room the boss aim

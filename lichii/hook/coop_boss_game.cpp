@@ -71,6 +71,7 @@
 #include "coop_dungeon.h"  // build-boss-rooms-0144: LockDoorFlags (a boss door's lock)
 #include "coop_flags.h"
 #include "coop_puppet.h"
+#include "coop_save.h"  // SaveLoadStarts
 #include "coop_svc.h"
 #include "coop_frame_top.h"
 #include "coop_every.h"
@@ -697,6 +698,10 @@ bool Glue::Scenes(Core::System& system, std::uint64_t main, const Local& local, 
         LOG_INFO(Core, "coop: boss: intros and deaths are shared with the boss's area (our game's event requests "
                        "are seen by name)");
     }
+    // gohma-start-2: before the requests below: a start taken after the load is the new boss's.
+    const std::uint64_t loads = CoopPuppet::NativeSceneLoads() + CoopSave::SaveLoadStarts();
+    static std::uint64_t loads_seen = loads;
+    if (std::exchange(loads_seen, loads) != loads) CoopBossAsk::TheBook().Reloaded();
     std::vector<CoopBossScenes::Request> ours;
     for (const auto& r : requests.Since(requests_cursor)) {
         if (debug) {
@@ -813,6 +818,7 @@ bool Glue::Scenes(Core::System& system, std::uint64_t main, const Local& local, 
         here.own_waits = g_own_waits.load(std::memory_order_relaxed);
         here.own_begun = g_own_begun.load(std::memory_order_relaxed);
     }
+    here.loads = loads;
     CoopBossScenes::Actions a = scenes.Tick(here, ours, now_us);
     // (one death cutscene per game: the event request refuses a played death while we are in its area)
     CoopBossScenes::RefusedDeaths().store(a.refuse_deaths, std::memory_order_release);

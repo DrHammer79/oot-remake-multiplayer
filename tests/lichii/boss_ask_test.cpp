@@ -385,6 +385,21 @@ TEST_CASE("gohma-start-2: an owner who loses her right after her start tells the
     CHECK(b.Gate(kAppear, 50 * kS) == Verdict::owner_asked);
 }
 
+TEST_CASE("gohma-start-2: after a reload her start is a new one, also at the same address with no walk between") {
+    Book b;
+    b.Publish(kCopy);
+    b.MarkIn(kGohma, 1, 1 * kS, 2);
+    CHECK(b.Gate(kAppear, 1 * kS) == Verdict::owner_asked);
+    b.StartTaken(kAppear, 1 * kS);
+    b.Reloaded();
+    b.Publish(kCopy);
+    CHECK(b.Gate(kAppear, 50 * kS) == Verdict::hold);
+    CHECK(b.AskOwner(50 * kS) == std::vector<std::string>{kAppear});  // her owner hears it: a new start
+    b.MarkIn(kGohma, 2, 51 * kS, 2);
+    CHECK(b.Due(51 * kS + CoopBossAsk::kForceAfterUs).size() == 1);
+    CHECK(b.Gate(kAppear, 53 * kS) == Verdict::owner_asked);
+}
+
 TEST_CASE("gohma-start-2: a mark that comes during our own shut-in intro waits for its end") {
     Book b;
     b.Publish(kCopy);

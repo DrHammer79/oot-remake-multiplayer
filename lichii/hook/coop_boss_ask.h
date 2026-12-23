@@ -92,6 +92,9 @@ public:
     // for kStartPlayedUs, and the others hear of it whoever owns her: played by a copy without its owner's ask, or lost
     // to another owner within kMarkUs, it is told (AskOwner); made ours within kMarkUs, our samples carry the mark.
     void StartTaken(std::string_view request, std::uint64_t now_us);
+    // gohma-start-2: our game loaded a scene or a save (Game Over's Try Again): every boss is a new one, so no start
+    // counts as played here (a new body can stand at the old one's address with no walk between).
+    void Reloaded();
     // gohma-start-2: a copy asks the start our game played moments ago: our living boss of this name carries a new mark
     // (nothing when one is still out, or she is not ours). The games that played it keep it at that.
     void MarkAgain(std::string_view actor, std::uint64_t now_us);
