@@ -1434,7 +1434,9 @@ fi
 rm -f "$D/game/longshot_log.txt" "$D"/game/longshot_log.[1-4].txt "$D/logs/game-output.log" "$kit"/coop-logs-*.zip
 
 # --- The real make_kit_linux.sh: its MANIFEST.txt lists only files that are in the kit (Linux only: ELF stand-ins) ---
-if [[ $(uname -s) == Linux ]]; then
+# (KIT_TEST_NO_MAKE_KIT=1 leaves them out: making a kit needs a compiler, git and a common Linux's files, which the Nix
+# environment that only starts a kit does not have; .github/workflows/nix-flake.yml)
+if [[ $(uname -s) == Linux && -z ${KIT_TEST_NO_MAKE_KIT-} ]]; then
     mk=$tmp/mk
     mkdir -p "$mk/build/_deps/enet-src" "$mk/build/_deps/fmt-src" "$mk/build/_deps/speexdsp-src"
     echo MIT >"$mk/build/_deps/enet-src/LICENSE"
@@ -1528,7 +1530,7 @@ if [[ $(uname -s) == Linux ]]; then
         fi
     done
 else
-    echo "skip make_kit_linux.sh cases (not Linux)"
+    echo "skip make_kit_linux.sh cases (not Linux, or KIT_TEST_NO_MAKE_KIT)"
 fi
 
 # --- The scripts parse ---------------------------------------------------------------------
