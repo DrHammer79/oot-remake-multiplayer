@@ -252,12 +252,14 @@ feeds them is MVP step 3.
    beyond loads as for Link, because the game loads rooms around him and that move is the one `/teleport` already
    uses into another dungeon room **[game, U15]**. Crawlspaces and ladders are used as Link uses them.
 6. **Boss rooms** (human decision 2026-12-23: a spirit enters every door): a boss door lets a fairy in and out, also
-   with no Hero past it. While no Hero is past the door (`BOSS_ROOM`: their intro started or their fight is on; or a
-   Hero's place in the room) the fairy is alone (`CoopHvSpiritGame::LoneRoom`): its game's own asks for that boss's
+   with no Hero past it. While no Hero is past the door (`BOSS_ROOM`: their intro started or their fight is on; or, for
+   a fight that began with no intro, a Hero's place past the door for 12 s: `HeroStays`) the fairy is alone (`CoopHvSpiritGame::LoneRoom`): its game's own asks for that boss's
    intro, and for Gohma's shut-in, are refused (`CoopBossScenes::LoneRooms`, `RefuseAsk`), so no boss appears and the
    intro is not used up, and its game says nothing of the room (`lone_villain`). Once a Hero is past the door the asks
    go through and the fairy shares the fight until it leaves the room **[game]**. With a living boss and no Hero in
    there (a fight broken off, or a save that makes the boss at once; `FightLeftOver`) the fairy is moved to a Hero.
+   Ganondorf has no room in the table: in `InsideGanonCastle` a Villain's game asks no intro of his until another game
+   has started his fight (`LoneHall`, `CoopBossScenes::HallFight`); no send-back there **[game]**.
    Jabu-Jabu's door makes Barinade by its own event: with a Hero past it and until our game has made him, that door
    holds, as for the other co-op moves (`CoopBoss::MayMoveIn`), and a fairy that was already inside is put out in front
    of it (`PutOut`) **[game]**. It is the one door a

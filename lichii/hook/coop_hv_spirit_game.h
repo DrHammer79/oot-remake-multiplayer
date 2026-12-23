@@ -26,6 +26,7 @@
 
 #include "coop/protocol/messages/base.hpp"
 #include "coop_boss.h"
+#include "coop_boss_beaten.h"
 #include "coop_boss_door.h"
 #include "coop_enemy_forms_game.h"
 #include "coop_hv_spirit.h"
@@ -154,6 +155,27 @@ struct LoneRoom {
         return !shared;
     }
 };
+// ... and a Hero whose fight began with no intro never says he is past the door (CoopBoss::Sync: in_room only, as from
+// in front of it): his place past it for longer than Sync::kNoIntroUs says so. Not at once: our game's ask would then
+// start the intro before his.
+struct HeroStays {
+    const CoopBoss::Room* room = nullptr;
+    std::optional<std::uint64_t> since;
+    bool Step(const CoopBoss::Room* here, bool hero_placed_in, std::uint64_t now_ms) {
+        if (here != room || !hero_placed_in) since.reset();
+        room = here;
+        if (here == nullptr || !hero_placed_in) return false;
+        if (!since) since = now_ms;
+        return (now_ms - *since) * 1000 > CoopBoss::Sync::kNoIntroUs + 2'000'000;
+    }
+};
+// Ganondorf has no boss room in the table: a Villain in his scene is alone until another game has started his fight
+// (CoopBossScenes::HallFight). The bit is his row's in LoneRooms.
+inline constexpr std::uint32_t kGanondorfRow = 8;
+inline std::uint32_t LoneHall(bool villain, std::string_view scene, bool fight_on) {
+    const auto hall = CoopBossBeaten::DeathScene(kGanondorfRow);
+    return villain && !fight_on && hall && scene == *hall ? 1u << kGanondorfRow : 0u;
+}
 
 // ... and a boss alive in there with no Hero is one of a fight broken off (or, event-appear, made at once by a save that
 // has seen him): the spirit goes back to a Hero, so his game lets that body go and the next fight starts anew. Gohma is

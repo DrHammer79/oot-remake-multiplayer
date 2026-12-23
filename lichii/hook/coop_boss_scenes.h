@@ -262,6 +262,8 @@ std::uint32_t PlayedAsks(const std::function<bool(std::string_view)>& played);
 // asks again; the glue keeps those refused asks from the Director (DropLoneAsks), which would start the fight for them.
 std::atomic<std::uint32_t>& LoneRooms();
 bool LoneAsk(std::string_view name, std::uint32_t rooms);
+// Whether Ganondorf's intro or fight is on in the area as of the last Tick (Director::phase of his row, the glue's).
+std::atomic<bool>& HallFight();
 // `rooms`: LoneRooms now and at the last Tick (an ask refused just before a Hero came in).
 void DropLoneAsks(std::vector<Request>& ours, std::uint32_t rooms);
 // Whether our game's ask of `name` is refused now: the death (flow or setting) of a boss in RefusedDeaths,
