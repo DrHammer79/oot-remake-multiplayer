@@ -13094,7 +13094,7 @@ TEST_CASE("objects: friendly fire: a stun an enemy's hit made on a copy is not a
         hit.own_hit = true;
         hit.hit_by_enemy = by_enemy;
         Tick(copy, 100 * kMs, {hit}, 1);
-        c.animation = proto::ObjectAnimation{};
+        c.animation = proto::Animation{};
         c.animation->name = "Stun_Lp";
         std::size_t asked = 0;
         for (const std::uint64_t t : {150, 260, 400}) asked += All<proto::Damage>(Tick(copy, t * kMs, {c}, 1)).size();
