@@ -121,7 +121,7 @@ compares per command buffer call; a job on its own buffer runs as before. The ex
 other and its picked pad plays it. Behind, `host/nn_hid.c` gave the pads to the game with the Insert menu open (Link
 moved while the player used the menu opened from the pause tab's Longshot Settings), and the menu's `begin()` took no
 pad, so - and + together, the controller's menu button and B did nothing there. Now the pads take one path in front and
-behind (`pads_to_game`): the open menu's own, each input waiting until let go after the close; with the pads not this
+behind (Longshot's `pads_for_game` from v4.3.0 on): the open menu's own, each input waiting until let go after the close; with the pads not this
 game's the menu sees none. The window's keys keep their focus test. The exe only: no game rebuild beyond it.
 
 **The device-lost report after the last write-back (v4, rows 957 and 1152).** `0060`: on NVIDIA a game closed in play

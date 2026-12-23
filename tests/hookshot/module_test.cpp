@@ -799,8 +799,8 @@ TEST_CASE("hookshot: the chat box gets Hookshot's keys first, and the game none 
           std::string::npos);
     // (Longshot's own WM_CHAR for the Insert menu's text fields: the module is asked first, the menu closed)
     CHECK(patch.find("+        if (!trail && !menu_open && !hos_text_focus() && hos_coop_char((unsigned)wp)) return 0;") != std::string::npos);
-    CHECK(patch.find("+    return !hos_input_held() && keyboard_counts(vk) && (GetAsyncKeyState(vk) & 0x8000) != 0 && !hos_coop_keys_taken();") !=
-          std::string::npos);
+    CHECK(patch.find("+    return !hos_input_held() && !hos_popout_focused() && keyboard_counts(vk) && (GetAsyncKeyState(vk) & 0x8000) != 0 &&\n"
+                     "+           !hos_coop_keys_taken();") != std::string::npos);
     CHECK(patch.find("coop_sym(coop_module, \"hos_coop_keys_taken\")") != std::string::npos);
     const std::string module = ReadFile(kRepo / "hookshot" / "src" / "coop_hookshot.cpp");
     CHECK(module.find("COOP_HOOKSHOT_EXPORT int hos_coop_key(uint32_t vk, int repeat)") != std::string::npos);
@@ -835,7 +835,8 @@ TEST_CASE("hookshot: on Linux the window's keys, typed text and mouse reach co-o
     CHECK(patch.find("+                        if (cvk && !menu_open && !hos_text_focus() && hos_coop_key((unsigned)cvk, e.repeat)) {") !=
           std::string::npos);
     CHECK(patch.find("+                        coop_text(e.text);") != std::string::npos);
-    CHECK(V4("0063-coop-v4-chat-wheel.patch").find("coop_wheel(ptr_ev_x, ptr_ev_y, (int)(e.wheel * 120));") != std::string::npos);
+    CHECK(V4("0063-coop-v4-chat-wheel.patch").find("+                    else if (coop_wheel(ptr_ev_x, ptr_ev_y, (int)(e.wheel * 120))) {}") !=
+          std::string::npos);
     // The key state for F6, F7 and the closing keys (patches-v4 0002).
     CHECK(V4("0002-coop-v4-frame-sites.patch").find("+    api.key_down = bridge_key_down;") != std::string::npos);
 }
@@ -1079,7 +1080,7 @@ TEST_CASE("hookshot: the Discord status header in patch 0026 is hookshot/src's, 
     const std::string patch = V4("0021-coop-v4-discord-off.patch");
     CHECK(patch.find("+pub const SQUADALA_OFF: &str = \"discord\";") != std::string::npos);
     CHECK(patch.find("+    if entry.name == SQUADALA_OFF {\n+        return true;") != std::string::npos);
-    CHECK(FilesIn(patch) == 1);
+    CHECK(FilesIn(patch) == 2);   // system.rs, and modtool's test that lists the system mods (new in v4.3.0)
     {   // the application's id: the kit's (tools/release/kit/scripts/discord_status.py APP_ID, its one place)
         const std::string kit = ReadFile(kRepo / "tools" / "release" / "kit" / "scripts" / "discord_status.py");
         const auto at = kit.find("\nAPP_ID = \"");
@@ -1347,17 +1348,18 @@ TEST_CASE("hookshot: Longshot Settings on v4 opens the Insert menu through host_
 
 TEST_CASE("hookshot: the Insert menu takes the pads the game would, whichever window is in front (patch 0039, report 261)") {
     // patches-v4 0058 (v3 0039 on Longshot 4): the menu's pads come from the host with no front test; the host decides
-    // which are the game's (hos_pad_raw), in front and behind through one function.
+    // which are the game's (hos_pad_raw), in front and behind through one function: Longshot's own pads_for_game from
+    // v4.3.0 on (its host/tests/pads runs it), so the patch adds no function of its own.
     const std::string patch = V4("0058-coop-v4-menu-pads-behind.patch");
-    CHECK(patch.find("+static uint64_t pads_to_game(uint64_t *buttons, int32_t stick[4], int *deck_builtin_input, int front) {") !=
-          std::string::npos);
+    CHECK(patch.find("\n+static uint64_t pads_") == std::string::npos);
     // The host: behind other windows the pads take the menu's path, or none at all.
-    CHECK(patch.find("+            pads_to_game(buttons, stick, NULL, 0);") != std::string::npos);
-    CHECK(patch.find("+    down = pads_to_game(buttons, stick, &deck_builtin_input, 1);") != std::string::npos);
+    CHECK(patch.find("\n             pads_for_game(buttons, stick, ps, NULL);") != std::string::npos);
+    CHECK(patch.find("+        // (oot-remake-multiplayer, patch-v4 0058) the pads with no focus test") != std::string::npos);
+    CHECK(patch.find("\n+        let pads = i.pad;") != std::string::npos);
     CHECK(patch.find("+        } else InterlockedExchange(&pad_raw_now, 0);") != std::string::npos);
-    // Only what the Linux AppImage ships (no tests/): the behaviour test is ours, compiling pads_to_game from the patch.
+    // Only what the Linux AppImage ships (no tests/): the patch's test is ours.
     CHECK(patch.find("diff --git a/tests/") == std::string::npos);
-    CHECK(ReadFile(kRepo / "tools" / "hookshot" / "tests" / "test_menu_pads_behind_v4.py").find("pads_to_game") !=
+    CHECK(ReadFile(kRepo / "tools" / "hookshot" / "tests" / "test_menu_pads_behind_v4.py").find("pads_for_game") !=
           std::string::npos);
 }
 
@@ -2117,7 +2119,7 @@ TEST_CASE("hookshot: typing in a co-op field keeps the keyboard from the menu (p
     // while the Insert menu is closed, so the menu keeps its own keys.
     const std::string patch = V4("0041-coop-v4-typing-keys.patch");
     REQUIRE_FALSE(patch.empty());
-    CHECK(patch.find("+    if (hos_input_held() || hos_coop_keys_taken()) return 1;") != std::string::npos);
+    CHECK(patch.find("+    if (hos_input_held() || hos_popout_focused() || hos_coop_keys_taken()) return 1;") != std::string::npos);
     CHECK(patch.find("!menu_open && !hos_text_focus() && hos_coop_key((unsigned)wp,") != std::string::npos);
     CHECK(patch.find("!menu_open && !hos_text_focus() && hos_coop_key((unsigned)cvk,") != std::string::npos);
     // the module says so while a field of its tab is typed into
