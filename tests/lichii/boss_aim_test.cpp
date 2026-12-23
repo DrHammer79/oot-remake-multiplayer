@@ -1376,3 +1376,88 @@ TEST_CASE("boss aim drum: a target off the drum is replaced past the attack, the
     t += 16'666;
     CHECK(judge(kP2, kLink, true) == V::set);  // the game put the one off the drum back: ours again at once
 }
+
+namespace {
+// Two players stand still on the drum and his body sways between them. 60 frames a second, 238 frames between two
+// attacks, 425 in one, the attack read 6 frames late: as seen in a two-player fight.
+struct Sway {
+    int changes = 0;       // the pick
+    int sets = 0;          // slot 0
+    int sets_at_start = 0; // slot 0 set within half a second of an attack's start, or in it
+};
+Sway RunSway(bool turns, float sway_m) {
+    using CoopBossAim::TargetGate;
+    Policy policy;
+    TargetGate gate;
+    CoopBossAim::PickTurns pick_turns;
+    Sway out;
+    constexpr std::uint64_t kActor[] = {0xA0, 0xB0};
+    std::uint8_t slot = 0;
+    constexpr int kPause = 238, kRound = 238 + 425, kLate = 6;
+    for (int f = 0; f < kRound * 20; ++f) {
+        const std::uint64_t t = 1'000'000 + static_cast<std::uint64_t>(f) * 16'667;
+        const auto attacks = [](int frame) { return frame >= 0 && frame % kRound >= kPause; };
+        const bool read = attacks(f - kLate);
+        // Turns over every 320 frames: nearer to the one, then nearer to the other.
+        const coop::protocol::Vec3 body{(f / 320) % 2 == 0 ? sway_m : -sway_m, 0.0f, 0.0f};
+        const std::vector<Candidate> c{{0, coop::protocol::Vec3{-18.0f, 0.0f, 0.0f}, true}, {1, coop::protocol::Vec3{18.0f, 0.0f, 0.0f}, true}};
+        CoopBossAim::PickTurns::Now turn;
+        if (turns) {
+            turn = pick_turns.See(kBoss, t, read);
+            if (turn.settled) policy.Adopt(kBoss, slot);
+        }
+        const auto pick = policy.Choose(kBoss, body, c, {}, turn.hold,
+                                        turns ? CoopBossAim::kStageMarginM : CoopBossAim::kHysteresisM);
+        REQUIRE(pick);
+        if (pick->changed) {
+            pick_turns.Changed(kBoss);
+            if (f > 0) ++out.changes;
+        }
+        TargetGate::Frame g;
+        g.want = kActor[pick->player];
+        g.current = kActor[slot];
+        g.attacking = read;
+        if (gate.Judge(kBoss, t, g) == TargetGate::Verdict::set) {
+            gate.Did(kBoss, g.want, t);
+            slot = pick->player;
+            ++out.sets;
+            if (f % kRound >= kPause - 30) ++out.sets_at_start;
+        }
+    }
+    return out;
+}
+}  // namespace
+
+TEST_CASE("boss aim drum: his sway does not change the pick, and no attack starts with a new target") {
+    const Sway before = RunSway(false, 1.5f);
+    CHECK(before.changes > 20);       // the fault: he goes back and forth
+    CHECK(before.sets_at_start > 0);  // and the change that waited goes in as an attack starts
+    const Sway small = RunSway(true, 1.5f);
+    CHECK(small.changes <= 1);
+    CHECK(small.sets_at_start == 0);
+    // A real difference still changes the pick, between attacks only.
+    const Sway big = RunSway(true, 4.0f);
+    CHECK(big.sets > 1);
+    CHECK(big.sets <= 20);
+    CHECK(big.sets_at_start == 0);
+}
+
+TEST_CASE("boss aim drum: one pick per attack, and who may not be the target still loses it at once") {
+    CoopBossAim::PickTurns turns;
+    CHECK_FALSE(turns.See(kBoss, 1'000'000, std::nullopt).hold);  // the attack not read: as before
+    CHECK_FALSE(turns.See(kBoss, 1'000'000, false).hold);
+    turns.Changed(kBoss);
+    CHECK(turns.See(kBoss, 1'100'000, false).hold);  // changed once: no more in this turn
+    CHECK_FALSE(turns.See(kBoss, 1'100'000, false).settled);
+    CHECK(turns.See(kBoss, 2'000'000, false).settled);
+    CHECK(turns.See(kBoss, 5'000'000, true).settled);
+    CHECK_FALSE(turns.See(kBoss, 9'000'000, false).hold);  // the attack ended: a new choice
+    // Held through an attack, but the one held fell off the drum (not ok): the other one now.
+    Policy p;
+    const coop::protocol::Vec3 at{};
+    std::vector<Candidate> c{{0, coop::protocol::Vec3{10.0f, 0.0f, 0.0f}, true}, {2, coop::protocol::Vec3{20.0f, 0.0f, 0.0f}, true}};
+    p.Adopt(kBoss, 2);
+    CHECK(p.Choose(kBoss, at, c, {}, true)->player == 2);
+    c[1].ok = false;
+    CHECK(p.Choose(kBoss, at, c, {}, true)->player == 0);
+}

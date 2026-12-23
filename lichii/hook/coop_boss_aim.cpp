@@ -304,7 +304,7 @@ std::string_view WhyName(Why why) {
 }
 
 std::optional<Pick> Policy::Choose(std::uint64_t boss, const proto::Vec3& boss_at, std::span<const Candidate> candidates,
-                                   const Mood& mood, bool hold) {
+                                   const Mood& mood, bool hold, float margin) {
     struct Seen {
         const Candidate* who = nullptr;
         float m = 0.0f;
@@ -373,8 +373,34 @@ std::optional<Pick> Policy::Choose(std::uint64_t boss, const proto::Vec3& boss_a
     if (hold && kept.who != nullptr) return take(kept, why);  // C1: within an attack
     if (volley.who != nullptr && (!is_close(kept) || is_close(volley))) return take(volley, Why::volley);
     if (hitter.who != nullptr && (!is_close(kept) || s.hit_leads)) return take(hitter, Why::hitter);
-    if (kept.who != nullptr && kept.m <= nearest.m + kHysteresisM) return take(kept, why);
+    if (kept.who != nullptr && kept.m <= nearest.m + margin) return take(kept, why);
     return take(nearest, why);
+}
+
+PickTurns::Now PickTurns::See(std::uint64_t boss, std::uint64_t now_us, std::optional<bool> attacking) {
+    if (!attacking) {
+        state_.erase(boss);
+        return {};
+    }
+    auto [it, fresh] = state_.try_emplace(boss);
+    State& s = it->second;
+    if (fresh || (s.attacking && !*attacking)) {
+        s.open_at = now_us;
+        s.changed = false;
+    }
+    s.attacking = *attacking;
+    const bool settled = s.attacking || now_us - s.open_at >= kTurnUs;
+    return {settled || s.changed, settled};
+}
+
+void PickTurns::Changed(std::uint64_t boss) {
+    if (const auto it = state_.find(boss); it != state_.end()) it->second.changed = true;
+}
+
+void PickTurns::Keep(std::span<const std::uint64_t> bosses) {
+    std::erase_if(state_, [bosses](const auto& e) {
+        return std::find(bosses.begin(), bosses.end(), e.first) == bosses.end();
+    });
 }
 
 void Policy::Keep(std::span<const std::uint64_t> bosses) {
