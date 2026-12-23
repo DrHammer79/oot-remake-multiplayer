@@ -905,6 +905,8 @@ is out, its target; every other game makes the calls on the shield their copy we
   least) until that holds. A body not found in 500 ms: the beam is not shown. Only the reflecting player's own beam hits
   the sister, and that hit reaches her owner once, as before (DAMAGE, row 178).
 - **Late.** A player who comes while a beam is out does not see that one, and sees the next.
+- **End.** A beam that ends by itself makes no sleep call: its player's game sees the record free and lists a sleep. A
+  list that is gone or starts again (the shield taken off or changed) ends the shown beam with the game's sleep.
 - **Alone** nothing is kept, sent or asked.
 - Code `coop_shield_shots.{h,cpp}`. Log: `coop: shield shots: ...`. Tests: shield_shots_test, codec_test (components 14
   and 15), sampler_test. Not yet shown by a run.
