@@ -986,6 +986,10 @@ std::uint32_t RallyRandom() {
 }
 
 // design-boss-darklink-morpha-0144 C1: Morpha's pick changes only between attacks (calc thread only).
+CoopBossAim::PickTurns& TheAimTurns() {
+    static CoopBossAim::PickTurns turns;
+    return turns;
+}
 CoopBossAim::AttackHold& TheAimHold() {
     static CoopBossAim::AttackHold hold;
     return hold;
@@ -1329,6 +1333,7 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
         TheAimPolicy().Forget();  // phase 1
         TheFirstPick().Forget();
         TheAimKeeper().Forget();  // design-boss-owner-model-0144 phase 1b
+        TheAimTurns().Forget();   // bongo-poison-idle
         TheAimHold().Forget();    // design-boss-darklink-morpha-0144 C1
         TheAimGate().Forget();    // fix-boss-owner-fight-0151
     }
@@ -1719,7 +1724,22 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
                 if (p < 32 && std::find(fit.begin(), fit.end(), p) == fit.end()) mood.not_close |= 1u << p;
             }
         }
-        const auto pick = TheAimPolicy().Choose(r.key, *boss_at, candidates, mood, hold);
+        // bongo-poison-idle: a boss with a stage gets one pick per attack (PickTurns).
+        const bool turns = CoopBossAim::StageOf(r.actor).has_value();
+        CoopBossAim::PickTurns::Now turn;
+        const auto held_now = held(r);
+        const bool held_fits = held_now && !CoopBossAim::StageDrops(root.on_stage, held_now) &&
+                               std::any_of(candidates.begin(), candidates.end(), [&](const CoopBossAim::Candidate& c) {
+                                   return c.ok && c.player == *held_now;
+                               });
+        if (turns) {
+            const auto a = attacks.find(r.key);
+            turn = TheAimTurns().See(r.key, now_us, a == attacks.end() ? std::nullopt : a->second);
+            if (turn.settled && held_fits) TheAimPolicy().Adopt(r.key, *held_now);
+        }
+        const auto pick = TheAimPolicy().Choose(r.key, *boss_at, candidates, mood, hold || turn.hold,
+                                                turns ? CoopBossAim::kStageMarginM : CoopBossAim::kHysteresisM);
+        if (turns && pick && pick->changed) TheAimTurns().Changed(r.key);
         CoopBossAim::TheBoard().Own(r.key, pick ? std::optional(pick->player) : std::nullopt);
         if (pick) root.player = pick->player;
         // design-boss-rally-0151 P-C: whom slot 0 holds now (the pick may wait at the gate): the ball shot next
@@ -1807,6 +1827,7 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
     TheFirstPick().Keep(steered);
     TheAimKeeper().Keep(steered);
     TheAimHold().Keep(steered);
+    TheAimTurns().Keep(steered);
     CoopBossAim::TheBoard().KeepOwned(steered);
     // A copy's side: our copy of another's steered boss goes at the player its owner picked (us: our Link).
     const std::uint8_t self = CoopBossAim::TheBoard().Self();

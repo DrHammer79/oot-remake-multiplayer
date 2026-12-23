@@ -172,7 +172,10 @@ public:
     // has it. A hit takes it from the close player until kHitterUs after the last hit; a player who comes close after
     // the hit takes it until the next hit. A random volley pick never takes it from a close player.
     std::optional<Pick> Choose(std::uint64_t boss, const coop::protocol::Vec3& boss_at,
-                               std::span<const Candidate> candidates, const Mood& mood = {}, bool hold = false);
+                               std::span<const Candidate> candidates, const Mood& mood = {}, bool hold = false,
+                               float margin = kHysteresisM);
+    // PickTurns: the pick is the player slot 0 holds (a change the gate did not let in is given up).
+    void Adopt(std::uint64_t boss, std::uint8_t player) { state_[boss].player = player; }
     void Keep(std::span<const std::uint64_t> bosses);  // bosses not listed are forgotten
     void Forget() { state_.clear(); }
 
@@ -187,6 +190,35 @@ private:
 };
 
 float Distance(const coop::protocol::Vec3& a, const coop::protocol::Vec3& b);
+
+// bongo-poison-idle (NEXT2-160 flaws 1 and 2): a boss with a stage (Bongo Bongo) gets one pick per attack, made right
+// after the last attack ended. His pause between two attacks is about 4 s, as long as kGateDwellUs: a change that waited
+// at the gate went in just as the next attack started, and that attack ended in the same moment. His body sways, so two
+// players who stand still trade the nearest place by more than kHysteresisM: kStageMarginM for him.
+// hold: the pick stays (Policy::Choose). settled: slot 0 is not set any more for this attack, and the pick is the player
+// it holds. Not for a held player who may not be the target any more (StageDrops, a Candidate not ok).
+inline constexpr float kStageMarginM = 4.0f;
+inline constexpr std::uint64_t kTurnUs = 1'000'000;
+class PickTurns {
+public:
+    struct Now {
+        bool hold = false;
+        bool settled = false;
+    };
+    // attacking: the boss's own attack sequence; nothing (not read): no turns, as before.
+    Now See(std::uint64_t boss, std::uint64_t now_us, std::optional<bool> attacking);
+    void Changed(std::uint64_t boss);  // the pick changed: no second change in this turn
+    void Keep(std::span<const std::uint64_t> bosses);  // bosses not listed are forgotten
+    void Forget() { state_.clear(); }
+
+private:
+    struct State {
+        bool attacking = false;
+        bool changed = false;
+        std::uint64_t open_at = 0;  // the last attack ended (or the boss was first seen)
+    };
+    std::map<std::uint64_t, State> state_;
+};
 
 // design-boss-owner-model-0144 phase 1b (Coordinator #413 20:12, a player's Ganondorf stood ~3 min hitting nobody):
 // a steered boss always has someone to go at. Idle = slot 0 holds an actor but the boss's animation, brain verb and

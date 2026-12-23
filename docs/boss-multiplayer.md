@@ -623,8 +623,15 @@ player is on the drum, only those on it are picked (`StageOf`, `FilterStage`; th
 Link too, and a downed or dead Link counts as off. A target that leaves the drum is replaced at once, in an attack too
 (`StageDrops`, `TargetGate::Frame::drop`); who climbs back can be picked again. The hands follow the same rule, in the
 clench and the clap too, and so does the refill of an empty slot 0. With nobody on the drum, or solo, nothing changes.
-Line: `boss aim: Enemy_DungeonBoss_BongoBongo: players on his stage (bits ...)`. **Not proven in a game:** that he keeps
-attacking, and what the clench and the clap do to the owner's Link in the poison when they close on another player's copy
+Line: `boss aim: Enemy_DungeonBoss_BongoBongo: players on his stage (bits ...)`.
+
+**One pick per attack (`PickTurns`).** His pause between two attacks is about 238 frames, as long as `kGateDwellUs` (4 s),
+so a change that waited at the gate went into slot 0 just as the next attack started, and the attack ended in the same
+moment (verb 112, then 40). His body sways, so two players who stand still traded the nearest place by more than 2 m. Now
+the pick is made in the second after an attack ends (`kTurnUs`), changes at most once there, needs 4 m
+(`kStageMarginM`), and then stays until the next attack ends. After that second the pick is the player slot 0 holds, so
+the hands go at the same one. A player who leaves the drum still loses it at once. **Not proven in a game:** that he keeps
+attacking, that no attack breaks off any more, and what the clench and the clap do to the owner's Link in the poison when they close on another player's copy
 (the grab's damage node names no target).
 
 Lines: `boss aim: Enemy_DungeonBoss_BongoBongo_LeftHand order
