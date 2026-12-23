@@ -1787,8 +1787,8 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
             CoopBossAim::Keeper::Seen seen;
             const auto sign = signs.find(r.key);
             seen.sign = sign == signs.end() ? 0 : sign->second;
-            seen.hit = mood.hitter.has_value() ||
-                       std::any_of(contacts.begin(), contacts.end(),
+            // Not mood.hitter (Keeper::Seen::hit).
+            seen.hit = std::any_of(contacts.begin(), contacts.end(),
                                    [&r](const CoopBossWatch::AimContact& c) { return c.boss == r.key && c.sum > 0; });
             seen.actor_target = r.kind == CoopBossWatch::aim_addr::kKindActor && r.target != 0;
             if (r.who == CoopBossWatch::AimWho::ours) seen.aimed = 0;
