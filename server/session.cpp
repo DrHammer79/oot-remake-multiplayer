@@ -3833,7 +3833,6 @@ void Session::on_damage(ConnectionId id, Connection& c, Damage& d, std::uint64_t
   }
 
   if (o.ask || o.root || o.projectile || o.fish || busy(c) || !has_loaded(id, o)) return;
-  if (const auto keeper = prop_keeper(o); keeper && o.owner == keeper) return;  // (the host's to break, whoever hit it)
   if (puzzle_root(o)) return;  // design-deku-scrubs-231-0144: a stun never moves an order puzzle (its owner's manager)
   const std::uint64_t cooldown_us = d.amount == 0 ? config_.stun_handover_cooldown_us : config_.handover_cooldown_us;
   if (o.changed_at != 0 && now_us - o.changed_at < cooldown_us) return;
@@ -4156,10 +4155,10 @@ void Session::drop_presence(ConnectionId id, std::uint8_t number, const ObjectId
       forget(it);
       send_to_scene(scene, id, kChannelOwnership, r);
     };
-    // fix-trial-props-host-reload-0152: a Trial run's chest or pot is its host's. The host's game unloaded it (its
-    // arena loaded again) and makes its own anew: this one is gone everywhere, whoever answered for it. Handed on, it
-    // stayed with the other players as a second chest the run knew nothing of. A host who left is in no connection any
-    // more: theirs goes on with a player who has a copy, as below.
+    // fix-trial-props-host-reload-0152: a Trial run's chest or pot is its host's, whoever answers for it now (it is
+    // handed to a player nearer to it, or while the host's game loads). Once it left the host's game (their run deleted
+    // it, or the arena loaded again and the run makes its own anew) it is gone everywhere: else it stayed with the
+    // others as one the run knew nothing of. A host who left is in no connection any more: theirs goes on, as below.
     if (const auto keeper = prop_keeper(o)) {
       if (*keeper == id) {
         gone_for_all();
@@ -5437,27 +5436,6 @@ void Session::run_ownership(std::uint64_t now_us) {
     if (auto holder = carry_owner(o, owner)) {
       if (ask_handover(oid, o, *holder, now_us, "its holder's Link carries it (row 306)")) ++stats_.carried_to_holder;
       continue;
-    }
-
-    // fix-trial-props-host-reload-0152: a Trial run's chest or pot stays with the host, whose run makes, counts and
-    // deletes it: also while their game loads or is paused, and whoever stands nearer. Only a Link who carries a pot
-    // takes it (above), and it goes back once it is out of their hands. With no copy in the host's game: the rules below.
-    if (const auto keeper = prop_keeper(o)) {
-      if (owner == *keeper) {
-        o.candidate.reset();
-        continue;
-      }
-      if (has_loaded(*keeper, o)) {
-        if (o.grabbed.contains(owner)) {
-          o.candidate.reset();
-        } else if (o.candidate != keeper) {
-          o.candidate = keeper;
-          o.candidate_since = now_us;
-        } else if (now_us - o.candidate_since >= config_.prop_back_us) {
-          ask_handover(oid, o, *keeper, now_us, "a Trial run's prop goes back to the host");
-        }
-        continue;
-      }
     }
 
     // SH5 (design-boss-sync-adult1): a boss part with a player of its own (Morpha's tentacles). In its dying boss's
