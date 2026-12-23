@@ -269,6 +269,7 @@ private:
     std::vector<CoopTextSlots::Rotation<kSlotsPerPane>> rot_;
     std::vector<std::optional<std::string>> set_;   // what each pane shows of ours
     bool open_ = false;
+    bool close_due_ = false;   // closed for us, its screen not found again yet: shut once it is
     std::vector<std::string> lines_, said_;
 };
 

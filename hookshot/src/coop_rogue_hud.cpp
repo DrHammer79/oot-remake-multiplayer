@@ -583,16 +583,26 @@ void TextScreen::Step(nui::Game& game, std::uint64_t screen, const std::optional
     if (!texts) {
         if (open_) {
             open_ = false;
-            if (nui::ScreenLive(open_screen_) && UpOrAsked(game, open_screen_)) {
-                CallSlot(game, open_screen_, nui::addr::kSlotClose, ~0ull);
-            }
+            // kept-screen-close-0153: never the screen we opened: this step does not run while a load or the title is up,
+            // and the title frees every play screen (ScreenLive says yes for any address once the HUD runs again).
+            // `screen` is the one CoopRogueScreens::Lifetime found since; not found yet (0): closed once it is.
+            close_due_ = true;
             open_screen_ = 0;
             LeaveAll(now_ms);
             lines_.push_back("rogue: " + tag_ + " screen: closed");
         }
+        if (close_due_ && screen != 0) {
+            close_due_ = false;
+            if (nui::ScreenLive(screen) && UpOrAsked(game, screen)) {
+                CallSlot(game, screen, nui::addr::kSlotClose, ~0ull);
+            }
+        }
         return;
     }
-    if (screen == 0) return;   // (not made yet, or a load: shown when it is there)
+    if (screen == 0) {   // (not made yet, or a load: shown when it is there)
+        open_screen_ = 0;   // (found again: perhaps another at the same address, so its panes are looked up again)
+        return;
+    }
     if (block_ == 0) {
         const auto block = game.Call(game.At(nui::addr::kMalloc), {BlockBytes(), 0, 0, 0, 0});
         if (!block || *block == 0) {
@@ -620,6 +630,7 @@ void TextScreen::Step(nui::Game& game, std::uint64_t screen, const std::optional
             return;
         }
         open_ = true;
+        close_due_ = false;
         open_screen_ = screen;
         lines_.push_back("rogue: " + tag_ + " screen: opened");
     }
