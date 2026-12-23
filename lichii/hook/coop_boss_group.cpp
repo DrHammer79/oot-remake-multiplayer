@@ -116,7 +116,9 @@ bool Counter::See(std::string_view boss, const Look& look, std::uint64_t now_ms)
     s.on = s.on || look.on;  // (the same for the whole fight)
     if (rule->counts == Counts::caught) return SeeCaught(*rule, s, look, now_ms);
     if (!look.down) {
-        if (s.down && look.reaction && now_ms - s.down_ms <= CoopBossDown::kDownGapMs) s.down_ms = now_ms;
+        if (s.down && !look.spent && look.reaction && now_ms - s.down_ms <= CoopBossDown::kDownGapMs) {
+            s.down_ms = now_ms;
+        }
         if (s.down && now_ms - s.down_ms > CoopBossDown::kDownGapMs) {
             s.down = false;
             if (look.ours && look.life > 0 && !Met(s, now_ms)) SayMissed(*rule, s);

@@ -90,7 +90,9 @@ bool Budget::See(std::string_view boss, const Look& look, std::uint64_t now_ms) 
         s.down_ms = now_ms;  // (hit after hit: his down's own animation does not show between them)
         s.others = s.others || look.others;
     } else {
-        if (s.down && (spent || now_ms - s.down_ms > kDownGapMs)) {
+        // (A share used up for 40 s ends with the next down seen, where the group count begins its new opening too, or
+        // here: a hit reaction does not keep it.)
+        if (s.down && now_ms - s.down_ms > kDownGapMs) {
             over = limit->rally && s.killable && look.life > 0;
             s.down = false;
             s.killable = false;

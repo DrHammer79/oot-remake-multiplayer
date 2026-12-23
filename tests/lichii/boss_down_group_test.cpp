@@ -209,6 +209,35 @@ TEST_CASE("boss down and group: a boss who is never let up can die, and only by 
     }
 }
 
+TEST_CASE("boss down and group: down and flinching by turns without end, only everyone finishes him") {
+    for (const Row& row : kRows) {
+        const auto* rule = CoopBossGroup::RuleOf(row.boss);
+        for (const bool reaction : {false, true}) {  // (between two downs: a flinch, or no animation read)
+            for (const int half : {6, 8, 10, 12, 14, 18}) {  // walks of 100 ms
+                CAPTURE(row.boss);
+                CAPTURE(reaction);
+                CAPTURE(half);
+                World w(row.boss, row.life, 2);
+                const auto run = [&](const std::vector<int>& hitters, int walks) {
+                    for (int i = 0; i < walks && w.life > 0; ++i) {
+                        w.down = i / half % 2 == 0;
+                        w.reaction = !w.down && reaction;
+                        if (i % 3 == 0) {
+                            w.Hit(hitters[static_cast<std::size_t>(i / 3) % hitters.size()], 4);
+                        } else {
+                            w.See();
+                        }
+                    }
+                };
+                run({1}, 4000);
+                if (rule != nullptr && rule->last != CoopBossGroup::Last::none && !w.Caught()) CHECK(w.life > 0);
+                run({1, 2}, 6000);
+                CHECK(w.life <= 0);
+            }
+        }
+    }
+}
+
 TEST_CASE("boss down and group: alone there is neither, one hit in any down may finish him") {
     for (const Row& row : kRows) {
         CAPTURE(row.boss);
