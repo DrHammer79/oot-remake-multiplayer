@@ -270,6 +270,19 @@ A seed's custom enemy (`Enemy_C_...`) is a copy of one of the game's own enemies
 
 Not proven: nothing of this has run in a game with such a seed.
 
+#### The enemy files a game plays with, and their cloned shots (`coop_enemy_set.h`)
+
+A randomizer build that changes enemies writes `enemies-manifest.json` beside its mod. The kit's start turns the one of the seed that is on (else of the kit's own `squadala-enemies` folder) into `coop-enemies.txt` beside the mods (`merge_tables.py` `enemy_set`): two hashes of the enemy files, the flags the build added, and one `shot <actor> <maker> <word>` line per projectile it cloned. A manifest of another `foundation_version` is not used. The hook reads the list when the game starts and again at a session's start (log: `coop: enemies: from <folder>: ...`, or `coop: enemies: none`). No manifest: no file, and nothing changes.
+
+A clone is named after its donor (`Octorok_Bullet_Enemy_Moblin_Club`), so its own line comes before the shot tables' name starts, which would give it the donor's maker. A name the tables hold whole stays theirs. Its word says how it is shared:
+
+- `shared`: like an Octorok's rock, by its maker's owner (the maker is that one enemy, or a custom copy of it).
+- `per_player`: a split shot, each game keeps its own and none is sent.
+- `lasting_beam`: never a shot nor a shared object, like `BeamosBeam`.
+- Any other word: as `per_player`, said in the log. So is a `shared` clone whose name the spawn guard does not take as a shot (`spawn_guard::KindOf`): the server would refuse it.
+
+Not proven: nothing of this has run in a game with such a build.
+
 #### Shots sent back (row 177, branch `shot-reflect`, `coop_shot_reflect.h`)
 
 A shot goes back by its own Shootable: Link's sword (Phantom Ganon's and Ganondorf's light ball) or shield (an Octorok's rock, a Deku Scrub's nut) hits it and its state goes to Reflected. A copy never does that (it is placed on the owner's path), and on the owner's game the other player is a puppet with no sword or shield of the game's own, so only the owner's Link ever sent a shot back (row 177: a guest could not return the light ball).
