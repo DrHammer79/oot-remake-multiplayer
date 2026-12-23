@@ -610,7 +610,7 @@ void CoopHook::LocalNotice(std::string line) {
 std::optional<std::int32_t> CoopObjects::OurLinkLife() { return 12; }
 bool CoopObjects::AskRoguePullBack() { return false; }
 bool CoopPauseTab::GameMenuUp() noexcept { return g_game->menu; }
-void CoopPauseTab::ToTitle() noexcept {
+void CoopPauseTab::ToTitle(const char*) noexcept {
     ++g_game->title_asks;
     if (g_game->refuse > 0) {   // (the menu trip gave up: the cursor never got there)
         g_game->refused = true;
