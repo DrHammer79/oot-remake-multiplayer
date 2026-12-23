@@ -413,6 +413,79 @@ TEST_CASE("pause tab: Join: A on Room or address pastes an invite code or an add
     CHECK(b.join_text() == "ABCDE-FGHJK-LMNPQ-RSTUV-WXYZ2-34567");
 }
 
+TEST_CASE("pause tab: Join: Cancel join while the game is saved first, Join without saving once that was refused") {
+    Menu m;
+    m.Show(CoopTitleMenu::Options{});
+    m.Open(Page::kJoin);
+    CHECK_FALSE(Has(m, "Cancel join"));
+    CHECK_FALSE(Has(m, "Join without saving"));
+    Session s;
+    s.save_first = s.saving = true;
+    m.SetSession(s);
+    CHECK(Names(m) == std::vector<std::string>{"Cancel join", "Paste code and join", "Games near you", "Public games",
+                                               "Type an address"});
+    CHECK(Selected(m) == "Paste code and join");   // (the row pressed keeps the cursor: a second A does not cancel)
+    SelectRow(m, "Cancel join");
+    m.Press(Input::kDecide);
+    CHECK(m.page() == Page::kJoin);   // (no question page: nothing has started)
+    auto r = m.TakeRequest();
+    REQUIRE(r.has_value());
+    CHECK(r->kind == Request::Kind::kLeave);
+    s.saving = false;
+    s.unsaved = true;
+    m.SetSession(s);
+    CHECK(Selected(m) == "Paste code and join");   // (an A meant for Cancel join never joins without the save)
+    CHECK_FALSE(Has(m, "Cancel join"));
+    CHECK(Names(m)[0] == "Join without saving");
+    SelectRow(m, "Join without saving");
+    CHECK(m.view().help.find("since your last save is lost") != std::string::npos);
+    m.Press(Input::kDecide);
+    r = m.TakeRequest();
+    REQUIRE(r.has_value());
+    CHECK(r->kind == Request::Kind::kJoinUnsaved);
+    s.unsaved = false;
+    m.SetSession(s);
+    CHECK_FALSE(Has(m, "Join without saving"));
+}
+
+TEST_CASE("pause tab: Join: the rows that join say the game is saved first, only while it would be") {
+    Menu m;
+    CoopTitleMenu::Options o;
+    o.relay = "relay.example.net:27530";
+    m.Show(o);
+    CoopPauseMenu::Menu::Found pub{"forest-4821", "Public game, Players 1/8", "forest-4821", 0, true, "forest-4821",
+                                   1, 8, true, true, false, {}};
+    CoopPauseMenu::Menu::Found priv{"kokiri (Saria)", "Needs the host's password, Players 1/4", "kokiri", 0, true,
+                                    "Saria", 1, 4, true, false, false, {}};
+    const auto help = [&m](const std::string& row) {
+        SelectRow(m, row);
+        return m.view().help;
+    };
+    for (const bool first : {false, true, false}) {
+        CAPTURE(first);
+        Session s;
+        s.save_first = first;
+        m.SetSession(s);
+        m.Open(Page::kJoin);
+        m.SetRejoin("Saria", "ABCDE-FGHJK");
+        CHECK((help("Paste code and join") == CoopPauseMenu::kPasteSavesHelp) == first);
+        CHECK((help("Join Saria again") == CoopPauseMenu::kRejoinSavesHelp) == first);
+        s.rejoin_keeps = true;   // (back into the game whose link kept dropping: nothing is saved, the game goes on)
+        m.SetSession(s);
+        CHECK(help("Join Saria again").find("Joins the last game you were in") == 0);
+        CHECK((help("Paste code and join") == CoopPauseMenu::kPasteSavesHelp) == first);
+        m.SetFound({pub, priv}, "");
+        SelectRow(m, "Public games");
+        m.Press(Input::kDecide);
+        REQUIRE(m.page() == Page::kFind);
+        CHECK((help("forest-4821") == CoopPauseMenu::kJoinSavesHelp) == first);
+        CHECK(help("kokiri (Saria)").find("Fills in the Join page") == 0);   // (this press joins nothing yet)
+        m.Press(Input::kDecide);
+        REQUIRE(m.page() == Page::kAddress);
+        CHECK(help("Join") == (first ? CoopPauseMenu::kJoinSavesHelp : "Joins your friend's game."));
+    }
+}
+
 TEST_CASE("pause tab: Join offers the last game again under Paste, one press") {
     Menu m;
     m.Show(CoopTitleMenu::Options{});
@@ -2433,21 +2506,24 @@ TEST_CASE("pause tab: with Character Select's code in the game, Link's colours h
     m.Press(Input::kDecide);
     REQUIRE(m.page() == Page::kCustomize);
     View v = m.view();
-    REQUIRE(v.rows.size() == 2);   // Your name, and the note: no part rows, no second place for the colours
+    // Your name, and the note over the rows it needs: no part rows, no second place for the colours
+    const std::size_t rows = v.rows.size();
+    REQUIRE(rows == 3);
     CHECK(v.rows[0].name == "Your name");
     CHECK(v.rows[1].kind == RowKind::kNote);
-    CHECK(v.rows[1].name == Menu::kSnailHomeNote);
+    CHECK(v.rows[1].name + " " + v.rows[2].name == Menu::kSnailHomeNote);
+    RowFit::NothingCut(v, "Customize, Link's colours elsewhere");
     CHECK(v.selected == 0);
     // The pad stays on Your name; nothing reaches the hidden part rows.
     m.Press(Input::kDown);
     m.Press(Input::kRight);
     m.Press(Input::kUp);
-    CHECK(m.view().rows.size() == 2);
+    CHECK(m.view().rows.size() == rows);
     CHECK(m.view().selected == 0);
     CHECK_FALSE(m.TakeRequest().has_value());
     m.Select(1);
     m.Click(1, 1);
-    CHECK(m.view().rows.size() == 2);
+    CHECK(m.view().rows.size() == rows);
     CHECK_FALSE(m.TakeRequest().has_value());
     m.Press(Input::kBack);
     CHECK(m.page() == Page::kMain);
@@ -5563,7 +5639,7 @@ TEST_CASE("pause tab: no row of a question, of local co-op or of a session's sta
 
         // The state's own words, longer than a row: rows of their own on Connection, within the sheet.
         // (the longest ones CoopTitleMenu::PlainStatus has for a host)
-        for (const char* line : {"Your router already forwards this port to another device: remove that in its settings.",
+        for (const char* line : {"Your router sends this port to another device: undo that there.",
                                  "Your router may block friends: if so, turn on UPnP in its settings.",
                                  "No code could be made: your internet connection blocks it."}) {
             Session h = Hosting(2);
@@ -5612,8 +5688,12 @@ TEST_CASE("pause tab: M12: every Multiplayer page in every role fits the sheet's
     launcher_migrated.by_launcher = true;
     Session no_host = guest;   // (design-official-game-host-rows-0145: the official game, whoever HOST names)
     no_host.no_host = true;
+    Session saving;   // (a join that saves this player's own game first, and one whose save was refused)
+    saving.save_first = saving.saving = true;
+    Session unsaved;
+    unsaved.save_first = unsaved.unsaved = true;
     std::vector<Role> roles = {
-        {"no host", no_host},
+        {"no host", no_host}, {"saving first", saving}, {"save refused", unsaved},
         {"solo", Session{}},          {"host", host},                  {"guest", guest},    {"migrated host", migrated},
         {"launcher host", launcher_host}, {"launcher guest", launcher_guest}, {"launcher migrated host", launcher_migrated},
         {"local game 1", Session{}, false, 0}, {"local game 2", guest, false, 2},

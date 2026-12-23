@@ -278,7 +278,7 @@ TEST_CASE("title menu: Host and Join in plain words, nothing about ports or pass
     const std::string refused_line = PlainStatus(h)[0];
     h.problem = HOS_COOP_PROBLEM_UPNP_PORT_TAKEN;
     CHECK(PlainStatus(h) == std::vector<std::string>{
-                                "Your router already forwards this port to another device: remove that in its settings."});
+                                "Your router sends this port to another device: undo that there."});
     CHECK(PlainStatus(h)[0].size() <= refused_line.size());
     h.state = HOS_COOP_STARTING;
     h.problem = HOS_COOP_PROBLEM_NONE;

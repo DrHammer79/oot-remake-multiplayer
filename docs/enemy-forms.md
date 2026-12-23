@@ -119,10 +119,16 @@ them on needs no new pack. Solo and in a session alike (nothing needs Host or Jo
   `CoopForm_<Enemy>`, at Link's place; the director deletes it when the player is back to Link. From one form straight
   to another, Link stays hidden between the two.
 - **When a form does not start**: an event or a menu, Link dead or downed, carried by another player or carrying
-  something, held by an enemy's grab, stunned by PvP, a Stalchild as adult Link, a pack without that form, a form the
-  Randomizer holds back for this run, or, with the kill gate on, too few kills of the kind. A pick refused for one of
-  these says why in one chat line, solo too ("You can't change form while you hold something."). Picked while in
-  another form, a refused form leaves the player in the form they are in.
+  something, held by an enemy's grab, stunned by PvP, Link not in plain play on the ground (next point), a Stalchild as
+  adult Link, a pack without that form, a form the Randomizer holds back for this run, or, with the kill gate on, too
+  few kills of the kind. A pick refused for one of these says why in one chat line, solo too ("You can't change form
+  while you hold something."). Picked while in another form, a refused form leaves the player in the form they are in.
+- **Only from the ground** (`LinkStateOf`, Link's main action verb as the game has it now): refused while he rides a
+  horse (also by his Rider), climbs, hangs from a ledge or clambers, is in a crawlspace, swims or dives, is in the air or
+  sliding, or is in the middle of an action (the hookshot, an aim, the Ocarina, the fishing rod, a pushed block, a door,
+  an item). He goes on with what he was doing. Shielding, locking on, rolling and the sword are ground play. Any verb not
+  in the table starts as before. Not asked from one form to another, nor for a Heroes vs Villains possession. The log
+  names it: `not now: swimming (link verb 84, state S)`.
 - **Its moves**: the form has no AI, so the pad's moves are asked with no AI node on the main action slot. The form's
   own other asks are answered as taken and never run; falls, landings, hit reactions and death still run. The left
   stick walks the enemy (Walk; Run from a stick length of 0.75 on the kinds that have both, left again under 0.60;
@@ -183,7 +189,18 @@ them on needs no new pack. Solo and in a session alike (nothing needs Host or Jo
 
 ### Leaving a form
 
-Link is shown again where the form was. Each end is one `coop: enemy form: back to Link: ...` log line.
+Link is shown again where the form was. Each end is one `coop: enemy form: back to Link: <why>, link verb N, state S` log
+line (the hidden Link's main verb and his controller's move state: 0 ground, 2 Free, which is ours under a form).
+
+Nothing waits for ground: from there the game's own judgment takes him, the same for every end:
+
+| Where the form ends | What the game does with Link |
+|---|---|
+| Ground | He stands (Wait) |
+| Deep water | He swims; with the Iron Boots on he sinks |
+| In the air | He falls and lands, with the game's fall damage |
+| Over a pit | He falls into the game's own void respawn (which place it picks after a form is not checked yet) |
+| A steep slope | He slides |
 
 - The forms menu (Link), or the hold itself where there is no menu to show.
 - **A** at a door, a ladder or ivy, a crawlspace, a talk or an opening (a prompt alone never ends the form).
@@ -196,8 +213,8 @@ Link is shown again where the form was. Each end is one `coop: enemy form: back 
   actor going, a void out or an event, when a load follows within 2 s) is owed again: the old Link stays hidden, the
   arriving Link is hidden from the frame he is found, and 10 frames after the start rules allow it the same kind is
   started as a press would start it (a new form, at Link's place). Link is shown again if nothing is live 3 s after he
-  was found, or at once when an event, a menu or another wait comes first (the kind stays owed). One try: a refused or
-  failed start leaves plain Link. Never owed after the button, a pick, death, downed, the form's death, the switch off or
+  was found, or at once when an event, a menu or another wait (he swims, climbs, rides) comes first (the kind stays
+  owed); a drop to the ground on arrival keeps him hidden. One try: a refused or failed start leaves plain Link. Never owed after the button, a pick, death, downed, the form's death, the switch off or
   a Heroes vs Villains possession; dropped at the title, after 60 s with no reading, on any forms input (the button,
   the strip, a pick), and when the new place refuses the kind (age, kills, the randomizer's held pack, with its chat
   line). Log lines: `form end facts`, `owed again`, `taken again`, `not taken again`, `after act`, `keep guess`.
@@ -582,7 +599,7 @@ handle kill after `kEffectMaxMs` (3 s) at most. Nothing is added to the pack or 
 
 - Whether a form far from its home is deleted (`SweepOutRef`, `GameLifeCondition`; the form keeps the enemy's).
 - A void out has no rule of its own for a form, and neither has deep water (only the Stalchild has the game's drown
-  move). A form's start does not check that Link is on the ground.
+  move).
 - Whether the form camera's wall rule (1.5 m / 2 m) keeps the eye out of walls in tight rooms (row 458 phase 1: from
   the owner's play and the logged distances).
 - Whether a kill by a form counts as the Player's for rewards checked by killer (Gold Skulltula tokens, Big Poes: their

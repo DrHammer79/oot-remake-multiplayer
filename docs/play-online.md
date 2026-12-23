@@ -286,7 +286,7 @@ Instead of step 2, the server asks the router itself: Host.bat does this by defa
 - `router forward: ... PCP / NAT-PMP`: when UPnP does not open the port, the server asks the router the other two ways routers take (PCP and the older NAT-PMP, used by Apple and many other routers), under the same switch (`upnp = no` turns all three off). Same rules: only the game's UDP port, only to this PC, a 10-minute lease renewed while the server runs, removed when it stops. The router may give another outside port; the invite code then holds that one. The line says `the router now forwards UDP port ... (PCP)` or `(NAT-PMP)`.
 - `no router answered`: UPnP, PCP and NAT-PMP are off on the router (many have them off, some players turn them off on purpose: Host.bat never turns them on for you). Forward the port by hand (step 2) or use a VPN.
 - `the router's own internet address is 100.x / 192.168.x / 10.x`: your router is behind your provider's (CGNAT) or another router; no forward on it can let anyone in. The invite code may still get through with an answer code; otherwise use a VPN.
-- `UPnP: could not forward UDP port 27510: the router already forwards it to another device (or to an old address of this PC)` (UPnP error 718): an old forward, by hand or for an earlier address of this PC, holds the port. The server window then says `the router did not open the port: it already forwards it to another device`, the Host page says `Your router already forwards this port to another device: remove that in its settings.` and the pause tab's port row says `UDP 27510 forwarded elsewhere`. Remove that forward on the router's page, or use another port. When PCP or NAT-PMP still opens the port, this is not shown.
+- `UPnP: could not forward UDP port 27510: the router already forwards it to another device (or to an old address of this PC)` (UPnP error 718): an old forward, by hand or for an earlier address of this PC, holds the port. The server window then says `the router did not open the port: it already forwards it to another device`, the Host page says `Your router sends this port to another device: undo that there.` and the pause tab's port row says `UDP 27510 forwarded elsewhere`. Remove that forward on the router's page, or use another port. When PCP or NAT-PMP still opens the port, this is not shown.
 
 The firewall rule (step 4) is still needed, and stays your choice: the kit prints it and never adds it.
 
@@ -388,6 +388,8 @@ Everyone plays from the host's save: when you join, the host's game sends the sa
 1. **"Host save loading, don't load a save."** The host's save is on its way. Wait on the title screen (it takes a few seconds).
 2. **"Success, load any save."** It is in: press Continue (or pick any save in Load). At the title every save there is the host's.
 3. During play (you joined while playing, or the host loaded another save) it says **"Success, load any save for changes to occur."**: load a save (Load in the menu) to stand where the host's save starts.
+
+**Joining from the pause menu while you play your own file.** Your game is saved first, into your own slots: press Join, then close the menu. The chat says `Saving your game, then joining. Close the menu.` Once the save is made your game joins, goes to the title screen by itself and loads the host's save. (In race mode you stay in your own file.) If your game saved a moment ago, the next save takes some seconds of play: the chat says how long, keep the menu closed. **Cancel join** (first row of Join a game) stops the wait, and nothing has changed. If your game cannot be saved, nothing is joined: the chat and the page say why, and **Join without saving** joins anyway, without what you did since your last save. A join on the title screen, an auto-rejoin after a drop, and a join from a friend's save save nothing first.
 
 If you load a save before Success, the chat says so: the host's save still comes in while you play, and when you go back to the title screen the chat says Success and you load it from there. A save that comes late is still kept and announced. If the host's game ends before the save came, the title says so and Continue plays your own save. The title's bottom-left line says the same while it waits.
 
@@ -662,6 +664,16 @@ After a refusal the game says `Turned away: <reason>` (on the title screen: `You
 | `Turned away: the host took you out of the game` or `... banned you ...` | See the kick and ban rows above. |
 | High ping (over about 150 ms), others jump around | Distance or a slow line. With a VPN, try port forwarding instead. |
 | Others show as a fairy, or only as a name, not as Link | Their Link models are not in this game: close it and start it again with `Start Squadala`. If the chat says a mod is in the way, turn that mod off. |
+
+### Joining while you play your own file
+
+| What you see | What to do |
+|---|---|
+| `Saving your game, then joining. Close the menu.` | Close the menu and play on: your game saves, then joins. See [Playing from the host's save](#playing-from-the-hosts-save). |
+| `The game's autosave is off, so your game was not saved. Save in System, then Join again.` | Save by hand in the pause menu's System page, then choose **Join without saving**: your hand-made save has it all. Or turn the game's autosave on and join again. |
+| `Your game could not save just now. Stand still on the ground as Link, then Join again.` | The game does not save in the air, in a talk or in a cutscene. Stand still and join again. |
+| `Your game could not save. Leave your enemy form, then Join again.` | Be Link again, then join again. |
+| `The menu stayed open, so your game could not save. Join again and close the menu.` | Join again and close the menu right after. |
 
 ### After the session
 

@@ -835,9 +835,10 @@ void Menu::TrialLines(std::vector<Line>& out) const {
         out.push_back({info, Act::kTrialInfo, {}});
     }
     if (session_.trial.state == 5 && !t.result.empty()) {   // (P1c: the result, design 4.5)
-        Row res = Note(t.result);
-        res.own_name = true;
-        out.push_back({res, Act::kTrialInfo, {}});
+        for (Row& r : NoteRows(t.result, title_)) {
+            r.own_name = true;
+            out.push_back({std::move(r), Act::kTrialInfo, {}});
+        }
         if (t.record) out.push_back({Note("A new record!"), Act::kTrialInfo, {}});
     }
     // design-trial-midrun-players-0152 P3: the run's owner is gone: our own result, then home; with or without a session
@@ -1416,12 +1417,21 @@ std::vector<Menu::Line> Menu::Lines() const {
             const bool off = host;
             // (the last join's answer, a refusal, as a line of the page; gone with the next press)
             if (TurnedAway(note_)) out.push_back({TurnedAwayRow(note_[0], title_), Act::kNone, {}});
+            if (session_.saving) {
+                out.push_back({Action("Cancel join", ""), Act::kLeave, "Stays in your game: nothing is joined."});
+            } else if (session_.unsaved) {
+                out.push_back({Action("Join without saving", "Join", off), Act::kJoinUnsaved,
+                               "Joins now. What you did since your last save is lost."});
+            }
             out.push_back({Action("Paste code and join", "Paste", off), Act::kPasteJoin,
-                           "Pastes the invite code or address your friend sent you and joins their game."});
+                           session_.save_first ? kPasteSavesHelp
+                                               : "Pastes the invite code or address your friend sent you and joins their game."});
             if (!rejoin_code_.empty()) {
                 out.push_back({NamedAction("Join ", rejoin_host_, " again", "Join", off), Act::kRejoin,
-                               "Joins the last game you were in, with the same code. It works while your friend is still "
-                               "hosting that game."});
+                               session_.save_first && !session_.rejoin_keeps
+                                   ? kRejoinSavesHelp
+                                   : "Joins the last game you were in, with the same code. It works while your friend is still "
+                                     "hosting that game."});
             }
             // (a list's count once it was heard: the kind listed last; the other says nothing until it is opened)
             const auto count = [this](bool online) {
@@ -2387,7 +2397,10 @@ void Menu::SetSession(Session session) {
         return;
     }
     const auto before = Lines();
-    const Act act = selected_ < before.size() ? before[selected_].act : Act::kNone;
+    Act act = selected_ < before.size() ? before[selected_].act : Act::kNone;
+    // (Cancel join goes with its wait, and Join without saving may come in its place: an A meant for the one never
+    // presses the other)
+    if (act == Act::kLeave && session_.saving && !session.saving && session.unsaved) act = Act::kPasteJoin;
     const auto game = GameChosen();   // (the game rows share one Act)
     session_ = std::move(session);
     const auto after = Lines();
@@ -3153,6 +3166,10 @@ void Menu::Decide(Act act) {
         request_ = Request{Request::Kind::kCopyVpn, {}};
         break;
     case Act::kLeave:
+        if (session_.saving) {   // (Cancel join: nothing has started, nothing to ask)
+            request_ = Request{Request::Kind::kLeave, {}};
+            break;
+        }
         Ask(Act::kLeave);   // (a question page, No first: design-menu-ux 3.1; no "press again" timer)
         break;
     case Act::kYes: {
@@ -3321,6 +3338,9 @@ void Menu::Decide(Act act) {
         typing_ = true;
         typing_act_ = Act::kHostPort;
         typing_fresh_ = true;
+        break;
+    case Act::kJoinUnsaved:
+        request_ = Request{Request::Kind::kJoinUnsaved, {}};
         break;
     case Act::kJoinNow:
         request_ = Request{Request::Kind::kJoin, join_};
@@ -4392,7 +4412,7 @@ View Menu::view() const {
         name.own_value = true;   // (the player's own name: never looked up, "Link" stays "Link")
         name.kind = RowKind::kAction;
         v.rows.push_back(std::move(name));
-        v.rows.push_back(Note(kSnailHomeNote));
+        for (Row& r : NoteRows(kSnailHomeNote, title_)) v.rows.push_back(std::move(r));
         v.selected = 0;
         v.typing = typing_;
         v.field = Field();
@@ -4831,8 +4851,11 @@ void Menu::FoundLines(std::vector<Line>& out) const {
         const std::size_t per = static_cast<std::size_t>(FindPerPage()), first = static_cast<std::size_t>(page) * per;
         for (std::size_t i = first; i < games.size() && i < first + per; ++i) {
             const Found& g = games[i];
+            // (the press joins at once, as kFindGame's Decide does: a public game of the relay's list or a Steam friend's)
+            const bool at_once = g.is_public && (g.steam ? CoopTitleMenu::RoomNameOk(g.steam_room) : section_ == Section::kPublic);
             out.push_back({Action(g.name, g.players, !g.joinable), Act::kFindGame,
-                           g.joinable ? "Fills in the Join page with this game: then Join (with its password, if "
+                           g.joinable && at_once && session_.save_first ? kJoinSavesHelp
+                           : g.joinable ? "Fills in the Join page with this game: then Join (with its password, if "
                                         "it asks one)."
                                       : g.why.empty() ? "This game is full, or runs another version of co-op." : g.why});
         }
@@ -4881,7 +4904,9 @@ void Menu::JoinFormLines(std::vector<Line>& out, bool off) const {
                        Act::kJoinPassword,
                        "The host's join password: they see it on their Your game page (Who can join)."});
         out.push_back({Action("Join", "Join", off || Trim(join_).empty()), Act::kJoinNow,
-                       Trim(join_).empty() ? "Type the room name or address first." : "Joins your friend's game."});
+                       Trim(join_).empty() ? "Type the room name or address first."
+                       : session_.save_first ? kJoinSavesHelp
+                                             : "Joins your friend's game."});
         }   // (Port, Password and Join: once a room or address is in)
 }
 
