@@ -18,6 +18,22 @@ TEST_CASE("race mode: the host's setting is read from the coop entry only") {
   CHECK(proto::race_of({proto::race_setting(true)}) == true);
 }
 
+TEST_CASE("own file: the live world stays out, the flags, the saves and what a join tells once come in") {
+  CHECK(proto::own_file_private(proto::ObjectSample{}));
+  CHECK(proto::own_file_private(proto::DropTake{}));
+  CHECK(proto::own_file_private(proto::DungeonEvent{}));
+  CHECK(proto::own_file_private(proto::StoryEnd{}));
+  CHECK(proto::own_file_private(proto::PickupShare{}));
+  CHECK_FALSE(proto::own_file_private(proto::FlagSnapshot{}));
+  CHECK_FALSE(proto::own_file_private(proto::FlagLoad{}));
+  CHECK_FALSE(proto::own_file_private(proto::SaveAsk{}));
+  CHECK_FALSE(proto::own_file_private(proto::SavePart{}));
+  CHECK_FALSE(proto::own_file_private(proto::BossScene{}));
+  CHECK_FALSE(proto::own_file_private(proto::BossAlive{}));
+  CHECK_FALSE(proto::own_file_private(proto::Chat{}));
+  CHECK_FALSE(proto::own_file_private(proto::PlayerSample{}));
+}
+
 TEST_CASE("race mode: world messages stay in each game, the players' own do not") {
   CHECK(proto::race_private(proto::FlagSet{}));
   CHECK(proto::race_private(proto::FlagSnapshot{}));

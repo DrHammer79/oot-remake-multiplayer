@@ -71,6 +71,7 @@
 #include "coop_gold_mode.h"
 #include "coop_own_record.h"
 #include "coop_race_mode.h"
+#include "coop_own_file.h"
 #include "coop_boss_beaten.h"
 #include "coop_end_stage.h"
 #include "coop_frame_clock.h"
@@ -876,6 +877,7 @@ public:
         pickups_given_ = 0;
         sword_mended_ = false;  // fix-chest-item-not-shared-0143: a new session may equip a shared sword once
         gold_local_ = false;  // a new session's watcher shares them until the mode says not
+        own_file_told_ = false;  // fix-own-save-host-flags-0153: a new client is told anew
         race_loaded_.clear();  // row 63: our race is kept only once the race save is loaded
         race_read_at_ = 0;
         // Called by service() on the network thread, with the client.
@@ -1795,6 +1797,8 @@ public:
             });
         }
         session_->set_typing(g_typing.load(std::memory_order_relaxed));  // SetTyping (row 341)
+        // fix-own-save-host-flags-0153: a guest that joined with a file loaded still plays its own file (coop_own_file.h).
+        bool own_file = false;
         if (memory) {  // docs/flags.md, "Saves": no scene for a while is the title screen
             const bool scene_reads = coop::host::PlayerReader(*memory).read_scene().has_value();
             session_->set_scene_readable(scene_reads);
@@ -1808,12 +1812,32 @@ public:
         // The title's menu up: a guest's load through it is a save load (player report #96, docs/flags.md "Saves").
         // fix-stuck-load-title-subscreen-0144: a page of the title (Options) is the title too: its own scene's Link
         // is never sampled for the others nor taken as play (CoopSave::OnTitle).
-        session_->set_title_up(CoopSave::OnTitle());
+        // (read once a frame: the own-file hold below ends only in a frame the watcher takes as the title too)
+        const bool on_title = CoopSave::OnTitle();
+        session_->set_title_up(on_title);
         // Patch 0024: every save the game loads, from its own load nodes (docs/flags.md, "A load window").
         session_->set_native_save_loads(CoopSave::NativeSaveLoads());
         // design-rogue-core P1d: a Trial of Courage run keeps flags local, from before the trip to the title until
         // the story save's load is over (CoopRogue::FlagsLocal).
-        session_->set_run(CoopRogue::FlagsLocal());
+        const bool run_flags = CoopRogue::FlagsLocal();
+        if (CoopOwnFile::Hold& own = CoopOwnFile::TheHold(); own.Waiting() || own_file_told_) {
+            const bool connected = session_->with_client(
+                [](coop::net::Client& c) { return c.state() == coop::net::State::connected; });
+            own_file = own.Frame({.connected = connected,
+                                  .on_title = on_title,
+                                  .race = CoopRaceMode::InForce(),
+                                  .run = run_flags});
+            if (own_file != own_file_told_) {
+                own_file_told_ = own_file;
+                session_->with_client([&](coop::net::Client& c) { c.set_own_file(own_file); });
+                LOG_INFO(Core, "coop: save: {}",
+                         own_file ? "the file being played is this player's own, not the session's: nothing of the "
+                                    "group is written into it and nothing of it is sent, until the title"
+                                  : "the player's own file is not played in this session any more (the title, race "
+                                    "mode or a run): shared as usual");
+            }
+        }
+        session_->set_run(run_flags || own_file);
         if (const auto loads = CoopSave::TakeGameSaveLoads(); loads.starts != 0 || loads.loads != 0) {
             lent_keys_.save_load();  // a session that ends before the report below takes no key from this save
             if (loads.starts != 0) {
@@ -2518,7 +2542,8 @@ public:
                 }};
             const auto read_flag = [&](std::uint32_t hash) { return CoopBossBeaten::Read(boss_io, hash); };
             // Row 159: the host's BOSS_ALIVE (guests), and ours to send after our own save load (host).
-            if (const auto alive = CoopBossBeaten::TheHostAlive().Take()) {
+            // (not into the player's own file: both wait for the host's save)
+            if (const auto alive = own_file ? std::nullopt : CoopBossBeaten::TheHostAlive().Take()) {
                 boss_beaten_.HostAlive(alive->known, alive->alive, CoopQuests::On());
             }
             // Row 669: due until a send is taken (a drop refuses it: asked again, with the bits read then), and only
@@ -2548,7 +2573,7 @@ public:
                 }
             }
             const CoopBossBeaten::Record& record = CoopBossBeaten::TheRecord();
-            const std::vector<std::uint8_t> beaten = record.Rooms();
+            const std::vector<std::uint8_t> beaten = own_file ? std::vector<std::uint8_t>{} : record.Rooms();
             const auto near_boss = [&](std::uint8_t room) {
                 const auto bosses = CoopBossScenes::Bosses();
                 if (!at || !view.scene || room >= bosses.size()) {
@@ -2600,7 +2625,7 @@ public:
                 const auto dead = [&](std::uint8_t boss) {
                     return std::find(beaten.begin(), beaten.end(), boss) != beaten.end();
                 };
-                const bool story = report.connected && !report.race && !CoopRogue::RunOn() &&
+                const bool story = report.connected && !report.race && !own_file && !CoopRogue::RunOn() &&
                                    !CoopHvSideGame::RoundRunning();
                 // fix-final-follow-escape-complete-0152: on the last field in the story's end (CatchUpQuests gives
                 // the last gate's result to a game that came by the party's gate).
@@ -2720,7 +2745,7 @@ public:
                     : std::nullopt,
                 session_ ? session_->group_int(coop::protocol::FlagKey{0xfbe01da1u, 0}) : std::nullopt,
                 session_ && session_->held_lower(coop::protocol::FlagKey{0xfbe01da1u, 0}).has_value(),
-                CoopRogue::FlagsLocal());
+                CoopRogue::FlagsLocal() || own_file);
             {
                 static std::int32_t held_logged = -1;  // the session frame's thread only
                 if (walk.held_story && *walk.held_story != held_logged) {
@@ -3091,7 +3116,8 @@ public:
                                 report.connected ? session_.get() : nullptr, report.server_now_us);
         // Race mode (coop/protocol/race.hpp): the world's parts run as alone, so this game owns all its enemies,
         // bosses, drops, spawns and its clock; the players still see each other, chat and talk.
-        coop::host::Session* const world = report.connected && !report.race ? session_.get() : nullptr;
+        // The same while a guest still plays its own file (own_file): what it picks up and beats is its own.
+        coop::host::Session* const world = report.connected && !report.race && !own_file ? session_.get() : nullptr;
         CoopFrameTop::Here("enemy-forms");  // fix-283: the part that just ran (coop_frame_top.h)
         // jitter-b: stamped with the game frame the objects were read from (coop_frame_clock.h).
         CoopObjects::Share(system, world, view.scene,
@@ -5161,6 +5187,7 @@ private:
     std::uint64_t presents_ = 0;
     coop::host::LoadMend load_mend_;  // issue 138: when ItemFlagStore grants and mends
     CoopSilverCount::Counter silver_count_;  // a seed's silver rupee rooms (coop_silver_count.h)
+    bool own_file_told_ = false;           // fix-own-save-host-flags-0153: what the client was told (set_own_file)
     CoopPickupShare::Share pickup_share_;  // design-shared-pickups-0143: item pickups shared (the host's rule)
     // P2 part B: every chest's opened flag as last read (empty: read again first), and the ones the flag share
     // wrote here for another player lately (steady us).
@@ -7437,6 +7464,8 @@ void LocalNotice(std::string line) {
         g_solo_chat.Add(std::move(line), true);
     }
 }
+
+void EndNotice(std::string line) { SoloNotice(std::move(line)); }
 
 std::vector<ChatLine> ChatHistory() {
     if (g_mod_refused) {
