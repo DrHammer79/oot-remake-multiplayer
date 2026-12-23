@@ -42,7 +42,7 @@ enum class Page { kMain, kHost, kJoin, kLocal, kSettings, kCommands, kCustomize,
                   kAddress, kFindOptions,
                   // design-rogue-core P1b: Game rules > Game modes > Trial of Courage (Arena, Start run / End run)
                   kTrial,
-                  // design-trial-feats-0153: Trial of Courage > Feats (goals, progress, Done), pages of 7 rows
+                  // design-trial-feats-0153: Trial of Courage > Feats (goals, progress, Done, what they give), pages of 7 rows
                   kTrialFeats,
                   // design-hv-setup-menu-0144: Heroes vs Villains' setup page (from Game modes and the title's Host a
                   // game) and its More rules (the values' pages)
@@ -645,6 +645,7 @@ private:
         kOpenTrial, kTrialArena, kTrialStart, kTrialEnd, kTrialInfo, kTrialAgain, kTrialBack,
         kTrialLeave, kTrialRejoin,   // design-trial-guest-page-0145 P2: a guest's rows
         kOpenTrialFeats, kTrialFeatsPage,   // design-trial-feats-0153: the Trial page's last row, its page's Page row
+        kTrialFeatRewards,                  // ... and its Feat rewards row
         kSteam,   // steam-opt-in-0151: Settings' Use Steam row, and the question page that asks it first
         kJoinUnsaved   // design-join-in-game-save-first-0153: Join a game's Join without saving
     };
