@@ -9987,6 +9987,11 @@ private:
             counts.own = sc.own + unbound;
             counts.total = sc.total + unbound;
         }
+        const auto made_here = CoopSpawn::TheDirector().Live();
+        counts.slots_full =
+            static_cast<std::size_t>(std::count_if(made_here.begin(), made_here.end(), [](const auto& c) {
+                return !CoopSpawn::Director::ShotLane(c.first) && !IsRoguePropKey(c.first);
+            })) >= CoopSpawn::Director::kCopySlots - CoopSpawn::Director::kShotSlots;
         const bool swap = CoopRogueArena::SwapNightKind(circle, CoopTime::ClockSeconds(), share.n);
         rogue_run_.SetPlanOptions({run.bosses, run.arena, run.arena_boss}, run.owner);  // design-rogue-bosses B1, B3
         const std::vector<CoopRogueDirector::Ask> asks =
@@ -10010,10 +10015,6 @@ private:
         facts.counts = counts;
         facts.caps = caps;
         facts.ours_alive = ours_alive + unbound;
-        const auto made_here = CoopSpawn::TheDirector().Live();
-        facts.slots_full = static_cast<std::size_t>(std::count_if(made_here.begin(), made_here.end(), [](const auto& c) {
-                               return !CoopSpawn::Director::ShotLane(c.first) && !IsRoguePropKey(c.first);
-                           })) >= CoopSpawn::Director::kCopySlots - CoopSpawn::Director::kShotSlots;
         if (session && counts.own > facts.ours_alive) {
             facts.own_ids = sync_.RogueOwnIdsText();  // (6c: which ids hold the own count; only when it is above ours)
         }

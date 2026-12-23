@@ -455,6 +455,9 @@ std::optional<BarrenWave> Director::Barren(std::uint64_t now_ms, const WaveFacts
         why = "no spot (" + std::to_string(facts.candidates) + " candidates, our Link at " + at +
               (facts.refusals.empty() ? std::string() : "; " + facts.refusals) + ")";
         out.notice = "No room for enemies here: move around.";
+    } else if (facts.counts.slots_full) {
+        why = "no free slot (the other games' enemies hold them all)";
+        out.notice.clear();
     } else if (!queue_.empty() && !MayMake(facts.counts, facts.caps)) {
         const auto of = [](std::size_t n, std::size_t most) { return std::to_string(n) + "/" + std::to_string(most); };
         why = "cap awake " + of(facts.counts.awake, facts.caps.awake) + " own " + of(facts.counts.own, facts.caps.own) +
@@ -463,9 +466,6 @@ std::optional<BarrenWave> Director::Barren(std::uint64_t now_ms, const WaveFacts
             why += " (own counts " + std::to_string(facts.counts.own) + ", ours alive " +
                    std::to_string(facts.ours_alive) + ", ids " + (facts.own_ids.empty() ? "none" : facts.own_ids) + ")";
         }
-        out.notice.clear();
-    } else if (facts.slots_full) {
-        why = "asked, no free slot (the other games' enemies hold them all)";
         out.notice.clear();
     } else {
         why = "asked, not made";
