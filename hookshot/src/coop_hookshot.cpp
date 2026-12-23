@@ -3258,7 +3258,8 @@ void NativeStep(void* ctx) {
     }
     // The loss line comes with the last Hero's Game Over (docs/heroes-villains.md): its page ran out behind the death
     // and nobody read it. It waits for free play: no event, no Game Over screen, no load, no menu.
-    const bool hold = g_native.feed.Keeps() && TalkBlocked(game);
+    // (CoopDbno out: the death event has not begun yet)
+    const bool hold = g_native.feed.Keeps() && (TalkBlocked(game) || CoopDbno::OurState() == CoopDbno::State::out);
     static bool held_loss = false;
     if (hold && !std::exchange(held_loss, true)) LOG_INFO(Core, "coop: native ui: the match's loss line waits for free play");
     std::optional<CoopNativeUi::Shown> line = g_native.feed.Next(now, hold);
