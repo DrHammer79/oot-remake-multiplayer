@@ -530,6 +530,12 @@ once for each new scene heap and once when no free block of 1 MB is left. The la
 not check it, so without room it runs on a stack at address 0 and faults at guest `0x1ffb0`. A low number for one read is normal: the
 game takes a whole heap for a moment and gives the rest back. Tests: `tests/hookshot/scene_heap_log_test.cpp`.
 
+How much room the heap of our actor copies has (`hookshot/src/coop_copies_heap_log.h`): `coop: memory: copies' heap
+"ActorInstanceHeap" free <n> KB, largest block <n> KB of <n> KB, <n> live copies (<n> in it); since the load: lowest free <n> KB with
+<n> copies, lowest largest block <n> KB, most copies <n>`. This is the heap the game makes actors in when a create names none, as
+ours do; the scene heap above says nothing about it. Read four times a second off the frame while co-op is on, and said after a
+load, for each new lowest a step lower (5 %, at least 256 KB) and once a minute. Tests: `tests/hookshot/copies_heap_log_test.cpp`.
+
 ## Create memory guard
 
 Patch 0094 (`nx2/coop_create_oom_guard.py`, fix-create-oom-crash-0144). While the game creates an actor (its BaseProcCreateAndDeleteThread: main+0x3bcdd78 ->
