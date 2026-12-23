@@ -9,7 +9,7 @@
 #pragma once
 
 #include <cstdint>
-#include <string_view>
+#include <functional>
 #include <optional>
 #include <span>
 #include <string_view>
@@ -156,6 +156,13 @@ std::span<const LockDoor> LocksOfDoorFlag(std::uint32_t flag);
 // scene the flag belongs to ("" for a gimmick event of no one dungeon: held
 // in any dungeon), or nothing for a flag that is not held.
 std::optional<std::string_view> HeldIn(std::uint32_t hash);
+
+// Whether a flag from another player waits now, with our Link in `scene`:
+// HeldIn, less two cases its scene alone does not tell (held-scenes-rest).
+// `room`: our Link's dungeon room, if known (unknown: held, as HeldIn).
+// `ours`: a Bool of our own save by its hash.
+bool HoldsHere(std::uint32_t hash, std::string_view scene, std::optional<int> room,
+               const std::function<bool(std::uint32_t)>& ours);
 
 // The played event a held flag stands for ("HavePlayedEvent.<event>" ->
 // "<event>"), or "" when the flag is not one (issue 129, live events).

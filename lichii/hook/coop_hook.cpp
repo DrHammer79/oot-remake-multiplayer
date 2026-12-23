@@ -71,6 +71,7 @@
 #include "coop_gold_mode.h"
 #include "coop_own_record.h"
 #include "coop_race_mode.h"
+#include "coop_own_file.h"
 #include "coop_boss_beaten.h"
 #include "coop_end_stage.h"
 #include "coop_frame_clock.h"
@@ -145,6 +146,7 @@
 #include "coop_live_events.h"
 #include "coop_local_game.h"
 #include "coop_local_net.h"
+#include "coop_scene_hold.h"
 #include "coop_shared_scenes.h"
 #include "coop_solo_view.h"
 #include "coop_session_end.h"
@@ -488,6 +490,8 @@ struct MendClocks {
     std::array<std::uint64_t, CoopStory::kStepFloors> floors{};  // row 145
     std::uint64_t zelda = 0;     // CoopStory::ZeldaMetMend's hold
     bool zelda_mended = false;  // once per load
+    std::uint64_t ruto = 0;     // CoopStory::RutoMetMend's hold
+    bool ruto_mended = false;   // once per load
     std::uint64_t effects = 0;
     CoopStory::EffectsGiven given;  // once per flag per load (review of owl-time)
     std::array<std::uint64_t, CoopStory::kGiftsMax> gifts{};  // rows 195/204: hold clocks
@@ -501,6 +505,8 @@ struct MendClocks {
         floors = {};
         zelda = 0;
         zelda_mended = false;
+        ruto = 0;
+        ruto_mended = false;
         effects = 0;
         given.NewLoad();
     }
@@ -628,6 +634,20 @@ void MendStory(EmulatorMemory& memory, MendClocks& clocks, bool idle) {
         clocks.zelda_mended = true;
         LOG_INFO(Core, "coop: story: the meeting with Zelda was played by the group but not marked here: set to 1 "
                        "(the beds' dream world)");
+    }
+    // Only outside events too: the meeting opens the hole a while before its own flag is set at its end.
+    if (!idle || clocks.ruto_mended ||
+        !CoopStory::RutoMetMend(flags.get_bool(CoopStory::ruto::kHoleOpen), flags.get_enum(CoopStory::ruto::kQuest),
+                                flags.get_bool(CoopStory::ruto::kMet))) {
+        clocks.ruto = 0;
+    } else if (clocks.ruto == 0) {
+        clocks.ruto = now_us;
+    } else if (now_us - clocks.ruto >= kHoldUs &&
+               coop::host::GameFlags::set_bool(memory, CoopStory::ruto::kMet, true)) {
+        clocks.ruto = 0;
+        clocks.ruto_mended = true;
+        LOG_INFO(Core, "coop: story: the meeting with Ruto was played by the group but not marked here: set to 1 "
+                       "(it does not start again)");
     }
     MendGifts(memory, flags, clocks, idle, now_us, kHoldUs);
     std::array<const CoopStory::Effect*, CoopStory::kEffectsMax> due{};
@@ -857,6 +877,7 @@ public:
         pickups_given_ = 0;
         sword_mended_ = false;  // fix-chest-item-not-shared-0143: a new session may equip a shared sword once
         gold_local_ = false;  // a new session's watcher shares them until the mode says not
+        own_file_told_ = false;  // fix-own-save-host-flags-0153: a new client is told anew
         race_loaded_.clear();  // row 63: our race is kept only once the race save is loaded
         race_read_at_ = 0;
         // Called by service() on the network thread, with the client.
@@ -1234,7 +1255,20 @@ public:
         } else if (event.kind == coop::net::EventKind::welcomed) {
             for (std::uint8_t n = 1; n <= coop::protocol::kMaxPlayers; ++n) CoopPuppet::ForgetNative(n);
         }
-        if (event.kind == coop::net::EventKind::message) {  // deku-dungeon-2
+        // design-ruto-meeting-under-way-0153 (coop_scene_hold.h): a scene only its starter can play goes to the holds
+        // alone, never to the joiner or the decider. Here, not on the frame: their queues need a hold or shared scenes.
+        // A connection lost for a moment forgets nothing: the others' holds end by silence, ours is said again.
+        bool scene_held = false;
+        if (left || event.kind == coop::net::EventKind::welcomed || event.kind == coop::net::EventKind::refused) {
+            CoopSceneHold::TheBook().Forget();
+        } else if (shared_scenes_ && event.kind == coop::net::EventKind::message) {
+            if (const auto* e = std::get_if<coop::protocol::DungeonEvent>(&event.message)) {
+                scene_held = CoopSceneHold::TheBook().Heard(e->player_number, e->name, e->scene, CoopEvery::NowUs());
+            } else if (const auto* end = std::get_if<coop::protocol::StoryEnd>(&event.message)) {
+                CoopSceneHold::TheBook().Ended(end->player_number, end->name, CoopEvery::NowUs());
+            }
+        }
+        if (event.kind == coop::net::EventKind::message && !scene_held) {  // deku-dungeon-2
             if (const auto* e = std::get_if<coop::protocol::DungeonEvent>(&event.message)) {
                 std::lock_guard lock(dungeon_events_mutex_);
                 // A story cutscene's start (coop_shared_scenes.h) has its own queue.
@@ -1646,7 +1680,7 @@ public:
             if (live_events_ && !hold_scene_.empty()) {
                 const std::function<bool(const std::string&)> played = [&memory](const std::string& n) {
                     return coop::host::GameFlags(*memory)
-                        .get_bool(coop::host::flag_hash("HavePlayedEvent." + n))
+                        .get_bool(CoopEventResult::PlayedHash(n))
                         .value_or(false);
                 };
                 // Our game's value of a placement key (a silver rupee token: the counter's largest missing one waits).
@@ -1700,8 +1734,13 @@ public:
                                         .value_or(false);
                 }
             }
+            const std::optional<int> our_room = OurDungeonRoom(view);
+            const std::function<bool(std::uint32_t)> own_flag = [&memory](std::uint32_t h) {
+                return coop::host::GameFlags(*memory).get_bool(h).value_or(false);
+            };
             hold.emplace(*shop_view, [link, scene, talk, near, sale_here, sale_scene, sale_on, shop_on, gift_on,
-                                   seed_on, seed_here, seed_unready, rewards_on, result_hold, gifts_held, quest_held](coop::protocol::FlagKey key) {
+                                   seed_on, seed_here, seed_unready, rewards_on, result_hold, gifts_held, quest_held,
+                                   our_room, own_flag](coop::protocol::FlagKey key) {
                 if (key.kind == coop::protocol::FlagKeyKind::key64) {
                     // Row 98(2) trigger guards: a shared key that would raise our asker's trigger (a silver rupee
                     // counter's key, its last token, an ice block) waits until our game has played the event.
@@ -1754,11 +1793,12 @@ public:
                 if (result_hold.Waits(key.hash)) {
                     return true;  // row 98(2): it would delete our asker before our result is set
                 }
-                const auto in = CoopDungeon::HeldIn(key.hash);
-                return in && (in->empty() ? CoopDungeon::IsDungeonScene(*scene) : *scene == *in);
+                return CoopDungeon::HoldsHere(key.hash, *scene, our_room, own_flag);
             });
         }
         session_->set_typing(g_typing.load(std::memory_order_relaxed));  // SetTyping (row 341)
+        // fix-own-save-host-flags-0153: a guest that joined with a file loaded still plays its own file (coop_own_file.h).
+        bool own_file = false;
         if (memory) {  // docs/flags.md, "Saves": no scene for a while is the title screen
             const bool scene_reads = coop::host::PlayerReader(*memory).read_scene().has_value();
             session_->set_scene_readable(scene_reads);
@@ -1772,12 +1812,32 @@ public:
         // The title's menu up: a guest's load through it is a save load (player report #96, docs/flags.md "Saves").
         // fix-stuck-load-title-subscreen-0144: a page of the title (Options) is the title too: its own scene's Link
         // is never sampled for the others nor taken as play (CoopSave::OnTitle).
-        session_->set_title_up(CoopSave::OnTitle());
+        // (read once a frame: the own-file hold below ends only in a frame the watcher takes as the title too)
+        const bool on_title = CoopSave::OnTitle();
+        session_->set_title_up(on_title);
         // Patch 0024: every save the game loads, from its own load nodes (docs/flags.md, "A load window").
         session_->set_native_save_loads(CoopSave::NativeSaveLoads());
         // design-rogue-core P1d: a Trial of Courage run keeps flags local, from before the trip to the title until
         // the story save's load is over (CoopRogue::FlagsLocal).
-        session_->set_run(CoopRogue::FlagsLocal());
+        const bool run_flags = CoopRogue::FlagsLocal();
+        if (CoopOwnFile::Hold& own = CoopOwnFile::TheHold(); own.Waiting() || own_file_told_) {
+            const bool connected = session_->with_client(
+                [](coop::net::Client& c) { return c.state() == coop::net::State::connected; });
+            own_file = own.Frame({.connected = connected,
+                                  .on_title = on_title,
+                                  .race = CoopRaceMode::InForce(),
+                                  .run = run_flags});
+            if (own_file != own_file_told_) {
+                own_file_told_ = own_file;
+                session_->with_client([&](coop::net::Client& c) { c.set_own_file(own_file); });
+                LOG_INFO(Core, "coop: save: {}",
+                         own_file ? "the file being played is this player's own, not the session's: nothing of the "
+                                    "group is written into it and nothing of it is sent, until the title"
+                                  : "the player's own file is not played in this session any more (the title, race "
+                                    "mode or a run): shared as usual");
+            }
+        }
+        session_->set_run(run_flags || own_file);
         if (const auto loads = CoopSave::TakeGameSaveLoads(); loads.starts != 0 || loads.loads != 0) {
             lent_keys_.save_load();  // a session that ends before the report below takes no key from this save
             if (loads.starts != 0) {
@@ -1904,6 +1964,7 @@ public:
             // Try Again comes here with no title between.
             event_result_.Leave();
             live_decider_.Leave();
+            CoopSceneHold::TheBook().Loaded();
             if (report.hosting) heart_check_.Arm();  // rows 514/515: our own load (Try Again too): check again
             // Row 63: a loaded race save gets our race back, then keeps it. Another save (the player's own, still
             // in the game at the title) is never read into the race.
@@ -1939,7 +2000,7 @@ public:
                     continue;
                 }
                 if (e.scene == hold_scene_ &&
-                    CoopDungeon::HeldIn(coop::host::flag_hash("HavePlayedEvent." + e.name))) {
+                    CoopDungeon::HeldIn(CoopEventResult::PlayedHash(e.name))) {
                     LOG_INFO(Core, "coop: dungeon: player {} started the event {} in this scene", e.player_number,
                              e.name);
                     live_decider_.Started(e.name, e.scene);
@@ -1953,7 +2014,7 @@ public:
                 // basement water, the torch room) would only add a cutscene.
                 std::vector<std::string_view> names;
                 for (const std::string_view e : CoopLiveEvents::EventsIn(hold_scene_)) {
-                    if (CoopDungeon::HeldIn(coop::host::flag_hash("HavePlayedEvent." + std::string(e)))) {
+                    if (CoopDungeon::HeldIn(CoopEventResult::PlayedHash(e))) {
                         names.push_back(e);
                     }
                 }
@@ -2055,8 +2116,9 @@ public:
             std::lock_guard lock(live_mutex_);
             live_requester_.Expire(view.scene.value_or(std::string()), CoopEvery::NowUs(),
                                    [&](const std::string& n) {
+                                       const auto* held = CoopSceneHold::RowOf(n);  // its areas' flag instead
                                        return coop::host::GameFlags(*memory)
-                                           .get_bool(coop::host::flag_hash("HavePlayedEvent." + n))
+                                           .get_bool(held ? held->done : CoopEventResult::PlayedHash(n))
                                            .value_or(false);
                                    },
                                    [&](int room) { return OurLinkAwayFrom(view, room); });
@@ -2067,7 +2129,7 @@ public:
             if (memory) {
                 played = [&](const std::string& n) {
                     return coop::host::GameFlags(*memory)
-                        .get_bool(coop::host::flag_hash("HavePlayedEvent." + n))
+                        .get_bool(CoopEventResult::PlayedHash(n))
                         .value_or(false);
                 };
             }
@@ -2480,7 +2542,8 @@ public:
                 }};
             const auto read_flag = [&](std::uint32_t hash) { return CoopBossBeaten::Read(boss_io, hash); };
             // Row 159: the host's BOSS_ALIVE (guests), and ours to send after our own save load (host).
-            if (const auto alive = CoopBossBeaten::TheHostAlive().Take()) {
+            // (not into the player's own file: both wait for the host's save)
+            if (const auto alive = own_file ? std::nullopt : CoopBossBeaten::TheHostAlive().Take()) {
                 boss_beaten_.HostAlive(alive->known, alive->alive, CoopQuests::On());
             }
             // Row 669: due until a send is taken (a drop refuses it: asked again, with the bits read then), and only
@@ -2510,7 +2573,7 @@ public:
                 }
             }
             const CoopBossBeaten::Record& record = CoopBossBeaten::TheRecord();
-            const std::vector<std::uint8_t> beaten = record.Rooms();
+            const std::vector<std::uint8_t> beaten = own_file ? std::vector<std::uint8_t>{} : record.Rooms();
             const auto near_boss = [&](std::uint8_t room) {
                 const auto bosses = CoopBossScenes::Bosses();
                 if (!at || !view.scene || room >= bosses.size()) {
@@ -2562,7 +2625,7 @@ public:
                 const auto dead = [&](std::uint8_t boss) {
                     return std::find(beaten.begin(), beaten.end(), boss) != beaten.end();
                 };
-                const bool story = report.connected && !report.race && !CoopRogue::RunOn() &&
+                const bool story = report.connected && !report.race && !own_file && !CoopRogue::RunOn() &&
                                    !CoopHvSideGame::RoundRunning();
                 // fix-final-follow-escape-complete-0152: on the last field in the story's end (CatchUpQuests gives
                 // the last gate's result to a game that came by the party's gate).
@@ -2576,7 +2639,9 @@ public:
                     end.party_on_field = session_->with_presence([](coop::presence::Presence& p) {
                         for (const std::uint8_t n : p.players()) {
                             const auto* player = p.player(n);
-                            if (player != nullptr && player->scene() == CoopEndStage::kField) {
+                            if (player != nullptr &&
+                                CoopEndStage::OnField(player->scene(),
+                                                      player->has_flag(coop::protocol::status::loading))) {
                                 return true;
                             }
                         }
@@ -2680,7 +2745,7 @@ public:
                     : std::nullopt,
                 session_ ? session_->group_int(coop::protocol::FlagKey{0xfbe01da1u, 0}) : std::nullopt,
                 session_ && session_->held_lower(coop::protocol::FlagKey{0xfbe01da1u, 0}).has_value(),
-                CoopRogue::FlagsLocal());
+                CoopRogue::FlagsLocal() || own_file);
             {
                 static std::int32_t held_logged = -1;  // the session frame's thread only
                 if (walk.held_story && *walk.held_story != held_logged) {
@@ -3051,7 +3116,8 @@ public:
                                 report.connected ? session_.get() : nullptr, report.server_now_us);
         // Race mode (coop/protocol/race.hpp): the world's parts run as alone, so this game owns all its enemies,
         // bosses, drops, spawns and its clock; the players still see each other, chat and talk.
-        coop::host::Session* const world = report.connected && !report.race ? session_.get() : nullptr;
+        // The same while a guest still plays its own file (own_file): what it picks up and beats is its own.
+        coop::host::Session* const world = report.connected && !report.race && !own_file ? session_.get() : nullptr;
         CoopFrameTop::Here("enemy-forms");  // fix-283: the part that just ran (coop_frame_top.h)
         // jitter-b: stamped with the game frame the objects were read from (coop_frame_clock.h).
         CoopObjects::Share(system, world, view.scene,
@@ -5019,6 +5085,7 @@ private:
     std::uint64_t story_cursor_ = 0, story_scan_only_ = 0, story_refused_ = 0;
     std::vector<coop::protocol::StoryEnd> story_ends_in_;  // under dungeon_events_mutex_ (story-skip-together)
     CoopSharedScenes::SkipTogether skip_together_;
+    std::uint64_t hold_cursor_ = 0;  // SceneHolds: the game's requests read so far (coop_scene_hold.h)
     // The force skip asked for a joined cutscene, waiting for its outcome (CoopBoss::LastSkip) for the log.
     struct SkipAsked {
         std::uint32_t seq = 0;
@@ -5120,6 +5187,7 @@ private:
     std::uint64_t presents_ = 0;
     coop::host::LoadMend load_mend_;  // issue 138: when ItemFlagStore grants and mends
     CoopSilverCount::Counter silver_count_;  // a seed's silver rupee rooms (coop_silver_count.h)
+    bool own_file_told_ = false;           // fix-own-save-host-flags-0153: what the client was told (set_own_file)
     CoopPickupShare::Share pickup_share_;  // design-shared-pickups-0143: item pickups shared (the host's rule)
     // P2 part B: every chest's opened flag as last read (empty: read again first), and the ones the flag share
     // wrote here for another player lately (steady us).
@@ -5318,6 +5386,7 @@ private:
                 return 0;
             });
         }
+        SceneHolds(here, reading, memory, now_us);
         // In a dungeon only a starter in our own room is joined (the other
         // rooms are not loaded here: a black picture until the cutscene ends).
         if (shared_joiner_.Waiting() != 0 && here.link && CoopDungeon::IsDungeonScene(here.scene)) {
@@ -5434,6 +5503,63 @@ private:
                                "(row 333): the card Gerudo at her place ({}) and {} asked",
                          placed ? "set" : "not set", CoopCarpenters::kCardSceneName);
             }
+        }
+    }
+
+    // design-ruto-meeting-under-way-0153 (coop_scene_hold.h): a scene only its starter's game can play. Ours is said to
+    // the others in this scene (DUNGEON_EVENT, repeated) and its end (STORY_END); one we were held back from is asked
+    // again through its asker once nobody plays it and it is still open. Once a frame.
+    void SceneHolds(const CoopSharedScenes::Here& here, const std::optional<coop::host::PlayerReading>& reading,
+                    std::optional<EmulatorMemory>& memory, std::uint64_t now_us) {
+        namespace proto = coop::protocol;
+        CoopSceneHold::Frame frame;
+        frame.scene = here.scene;
+        if (here.link) {
+            frame.link = CoopSceneHold::Vec3{(*here.link)[0], (*here.link)[1], (*here.link)[2]};
+        }
+        if (reading) {
+            frame.event_running = reading->event_running;
+        }
+        frame.can_start = here.can_start;
+        frame.now_us = now_us;
+        for (const auto& r : CoopLiveEvents::TheGameRequests().Since(hold_cursor_)) {
+            if (r.taken) {
+                frame.taken.emplace_back(r.name);
+            }
+        }
+        auto& book = CoopSceneHold::TheBook();
+        const auto step = book.Tick(frame, [&](std::uint32_t h) {
+            return memory ? coop::host::GameFlags(*memory).get_bool(h) : std::optional<bool>{};
+        });
+        for (const auto& line : book.TakeLines()) {
+            LOG_INFO(Core, "coop: {}", line);
+        }
+        if (step.say != nullptr) {
+            proto::DungeonEvent e;
+            e.scene = std::string(step.say->scene);
+            e.name = std::string(step.say->name);
+            session_->with_client([&](coop::net::Client& c) {
+                const bool sent = c.send(proto::Message{e});  // (not sent: said again in kRepeatUs)
+                if (step.first) {
+                    LOG_INFO(Core, "coop: scene hold: our game plays {}: {}", e.name,
+                             sent ? std::string("the others wait") : "not told yet (" + NotSentOf(c).reason + ")");
+                }
+                return 0;
+            });
+        }
+        if (step.over != nullptr) {
+            const std::uint32_t name = coop::host::flag_hash(step.over->name);
+            session_->with_client([&](coop::net::Client& c) {
+                const bool sent = c.send(proto::Message{proto::StoryEnd{proto::kPlayerSelf, name, 0}});
+                LOG_INFO(Core, "coop: scene hold: our {} is over: {}", step.over->name,
+                         sent ? std::string("the others told") : "not sent (" + NotSentOf(c).reason + ")");
+                return 0;
+            });
+        }
+        if (step.ask != nullptr) {
+            std::lock_guard lock(live_mutex_);
+            live_requester_.WantByAsker(std::string(step.ask->name), std::string(step.ask->scene), now_us,
+                                        CoopSceneHold::kAskAgeUs, step.ask->asker);
         }
     }
 
@@ -6906,7 +7032,8 @@ void RogueGrantsFrame(Core::System& system) {
             return coop::host::GameFlags::set_enum(memory, hash, value);
         });
     CoopLinkLife::GameLinkLife link(system, base);
-    for (const auto& line : CoopRogueGrants::Frame(game, &link, CoopDbno::OurState() != CoopDbno::State::up)) {
+    // (OurLinkState, not OurState: a split-screen run with no session has no player number, OurState says up there)
+    for (const auto& line : CoopRogueGrants::Frame(game, &link, CoopDbno::OurLinkState() != CoopDbno::State::up)) {
         if (line.find("NOT given") != std::string::npos) {
             LOG_WARNING(Core, "coop: {}", line);
         } else {

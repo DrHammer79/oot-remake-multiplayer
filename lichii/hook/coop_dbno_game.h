@@ -74,7 +74,8 @@ std::optional<std::int32_t> TakeLifeWrite();
 
 // The game's input thread, each poll: what the game gets from the pad. fix-menu-while-down-0144: `menu` (a game menu
 // is up, CoopPauseTab::GameMenuUp): downed or spectating, the read goes to the game whole (DownOrWatchPad) and the rules
-// take no A / B / stick from it (MenuPress); reviver and game modes as before.
+// take no A / B / stick from it (MenuPress). fix-revive-b-in-menu-0153: up beside a downed teammate, B under it is the
+// menu's too, no revive (UpPad, MenuPress).
 // owner-trial-pick-while-downed-0152: `page` (a run's pick or result card is open): downed or spectating as a game menu;
 // up, a B pressed under it is the page's, no revive (PagePress).
 Pad OnPad(const Pad& in, bool menu = false, bool page = false);

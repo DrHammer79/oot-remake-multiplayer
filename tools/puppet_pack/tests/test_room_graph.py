@@ -157,6 +157,93 @@ class SwitchEventsTest(unittest.TestCase):
         self.assertEqual(wiring[lines[0]]["guards"], ["load:Room_Flag"])
 
 
+class OneInputOrTest(unittest.TestCase):
+    """Jabu-Jabu room 1's asker (fix-census-open-plugs-0153): AND(plate, OR(Room_Flag).False). An OR with one wired
+    input only passes it on, so the flag read negated through it stops the asker; with a second one it may not."""
+
+    def guards(self, ored):
+        nodes = [
+            {"type": "ActorLogicEventRequestActor", "imm": {"InstanceName": "Asker"},
+             "bool": [("EventRequestTrigger", 4, 1, 0)], "out": ["Dead", "EventBool"]},
+            {"type": "ActorLogicStepSwitchSteppingOn", "imm": {"InstanceName": "Switch"}, "out": ["OffState", "OnState"]},
+            {"type": "HoldGameDataGetBoolSimple", "string": [("GameDataNameBool", "Room_Flag")], "out": ["Bool"]},
+            {"type": "OperateOR", "bool": [("BoolMulti", -102, ored, 0), ("UpdateOnce", -1, 0, 0)],
+             "out": ["False", "True"]},
+            {"type": "OperateAND", "bool": [("BoolMulti", -100, 2, 0), ("UpdateOnce", -1, 0, 0)], "out": ["False", "True"]},
+            {"type": "HoldGameDataGetBoolSimple", "string": [("GameDataNameBool", "Other_Flag")], "out": ["Bool"]},
+        ]
+        with tempfile.TemporaryDirectory() as romfs:
+            os.makedirs(os.path.join(romfs, "Logic"))
+            os.makedirs(os.path.join(romfs, "Banc", "Scene"))
+            with open(os.path.join(romfs, "Logic", "Room.logic.module.ainb"), "wb") as f:
+                f.write(ainb(nodes, multi=[(3, 0), (1, 1), (2, 0), (5, 0)]))
+            actors = [{"Hash": 1, "Gyaml": "EventRequestActor", "Dynamic": {"RequestEventName": "Ev"},
+                       "Translate": [1.0, 0.0, 0.0]},
+                      {"Hash": 2, "Gyaml": "Obj_StepSwitch_A_01", "Translate": [0.0, 0.0, 0.0]}]
+            groups = [{"Logic": "Work/Logic/Room.logic.module.ain",
+                       "References": [{"Path": "Asker", "Id": "Asker", "Reference": 1},
+                                      {"Path": "Switch", "Id": "Switch", "Reference": 2}]}]
+            with open(os.path.join(romfs, "Banc", "Scene", "Room.bcett.byml.zs"), "wb") as f:
+                f.write(byml.dumps({"Actors": actors, "AiGroups": groups}))
+            wiring = {}
+            eye_switches.switch_events(romfs, dicts=_Plain(), wiring=wiring)
+            return [w["guards"] for w in wiring.values()]
+
+    def test_an_or_with_one_input_is_no_or(self):
+        self.assertEqual(self.guards(1), [["Room_Flag"]])
+        self.assertEqual(self.guards(2), [[]])
+
+
+class InverterTest(unittest.TestCase):
+    """The Forest Temple box puzzle's asker (fix-eye-switches-invert-bool-0153): AND(plate, NOT Room_Flag), the NOT a
+    node of the game (OperateInvertBool) or a module (InvBool.module). The flag only lowers the trigger."""
+
+    def scan(self, *inverters):
+        """(guards, trigger guards, proofs) of the room whose trigger ANDs the plate with Room_Flag behind inverters."""
+        nodes = [
+            {"type": "ActorLogicEventRequestActor", "imm": {"InstanceName": "Asker"},
+             "bool": [("EventRequestTrigger", 3, 1, 0)], "out": ["Dead", "EventBool"]},
+            {"type": "ActorLogicStepSwitchSteppingOn", "imm": {"InstanceName": "Switch"}, "out": ["OffState", "OnState"]},
+            {"type": "HoldGameDataGetBoolSimple", "string": [("GameDataNameBool", "Room_Flag")], "out": ["Bool"]},
+            {"type": "OperateAND", "bool": [("BoolMulti", -100, 2, 0), ("UpdateOnce", -1, 0, 0)], "out": ["False", "True"]},
+        ]
+        last = 2
+        for type_ in inverters:
+            nodes.append({"type": type_, "bool": [("Bool", last, 0, 0)], "out": ["Bool"]})
+            last = len(nodes) - 1
+        with tempfile.TemporaryDirectory() as romfs:
+            os.makedirs(os.path.join(romfs, "Logic"))
+            os.makedirs(os.path.join(romfs, "Banc", "Scene"))
+            with open(os.path.join(romfs, "Logic", "Room.logic.module.ainb"), "wb") as f:
+                f.write(ainb(nodes, multi=[(1, 1), (last, 0)]))
+            actors = [{"Hash": 1, "Gyaml": "EventRequestActor", "Dynamic": {"RequestEventName": "Ev"},
+                       "Translate": [1.0, 0.0, 0.0]},
+                      {"Hash": 2, "Gyaml": "Obj_StepSwitch_A_01", "Translate": [0.0, 0.0, 0.0]}]
+            groups = [{"Logic": "Work/Logic/Room.logic.module.ain",
+                       "References": [{"Path": "Asker", "Id": "Asker", "Reference": 1},
+                                      {"Path": "Switch", "Id": "Switch", "Reference": 2}]}]
+            with open(os.path.join(romfs, "Banc", "Scene", "Room.bcett.byml.zs"), "wb") as f:
+                f.write(byml.dumps({"Actors": actors, "AiGroups": groups}))
+            askers = {}
+            _, guards, _, _ = eye_switches.switch_events(romfs, dicts=_Plain(), askers=askers)
+        held, proofs = eye_switches.trigger_guards(askers, None, {"Room_Flag"}, set(), set(), {})
+        return guards, [g[:4] for g in held if g[0] == "flag"], [p[2] for p in proofs if "Room_Flag" in p[2]]
+
+    def test_an_inverted_flag_is_read_negated(self):
+        for type_ in ("OperateInvertBool", "InvBool.module"):
+            with self.subTest(type_):
+                guards, held, proofs = self.scan(type_)
+                self.assertEqual(guards, [("Room_Flag", "Scene", "Ev", "the trigger reads it negated")])
+                self.assertEqual(held, [])  # another game's 1 cannot raise the trigger: nothing waits
+                self.assertEqual(len(proofs), 1)
+                self.assertIn("read negated", proofs[0])
+
+    def test_no_inverter_or_two_leave_the_sense(self):
+        for chain in ((), ("OperateInvertBool", "InvBool.module")):
+            with self.subTest(chain):
+                self.assertEqual(self.scan(*chain), ([], [("flag", "Scene", "Ev", "Room_Flag")], []))
+
+
 def lift_room(flag_alone):
     """A lift whose IsOn ORs the asker's EventBool with Room_Flag: alone (flag_alone) or ANDed with the switch (the
     Deku Tree compass lifts' OR(asker, AND(RoomD_StepSwitch_On_01, plate)))."""
@@ -408,6 +495,46 @@ class TriggerGuardsTest(unittest.TestCase):
         text = ResultsOutputTest().run_main(0)
         self.assertIn("// kTriggers", text)
         self.assertIn("// a trigger leaf shared state cannot raise, and why", text)
+
+
+def puzzle_room(writer_sets_played):
+    """Two askers: Scene's EventFinish sets a flag through an OR; Puzzle's EventFinish sets Puzzle_Solved."""
+    played = "HavePlayedEvent.Puzzle" if writer_sets_played else "Scene_Done"
+    outs = ["Dead", "EventBool", "EventBoolEX1", "EventBoolEX2", "EventFinish"]
+    return [
+        {"type": "ActorLogicEventRequestActor", "imm": {"InstanceName": "SceneAsker"}, "out": outs},
+        {"type": "ActorLogicEventRequestActor", "imm": {"InstanceName": "PuzzleAsker"}, "out": outs},
+        {"type": "HoldGameDataGetBoolSimple", "string": [("GameDataNameBool", played)], "out": ["Bool"]},
+        {"type": "OperateOR", "bool": [("BoolMulti", -100, 2, 0)], "out": ["False", "True"]},
+        {"type": "TriggerGameDataSetBoolTrue", "string": [("GameDataNameBool", played)],
+         "bool": [("IsDrive", 3, 1, 0)]},
+        {"type": "TriggerGameDataSetBoolTrue", "string": [("GameDataNameBool", "Puzzle_Solved")],
+         "bool": [("IsDrive", 1, 4, 0)]},
+    ]
+
+
+class PlayedMarkersTest(unittest.TestCase):
+    """fix-forest-0013-sets-0014-played-0153: a played flag another event's asker sets."""
+    EVENTS = {"SceneAsker": "Scene", "PuzzleAsker": "Puzzle"}
+
+    def sets(self, writer_sets_played):
+        graph = eye_switches.read_graph(ainb(puzzle_room(writer_sets_played), multi=[(0, 4), (2, 0)]))
+        return eye_switches.asker_sets(graph, self.EVENTS)
+
+    def test_another_askers_finish_setting_the_played_flag_is_found_with_the_events_own_mark(self):
+        sets = self.sets(True)
+        self.assertIn(("HavePlayedEvent.Puzzle", "Scene", "EventFinish"), sets)
+        self.assertIn(("Puzzle_Solved", "Puzzle", "EventFinish"), sets)
+        self.assertEqual(eye_switches.played_markers(sets), [("Puzzle", "Puzzle_Solved", "Scene")])
+
+    def test_a_plain_flag_or_an_events_own_played_flag_is_no_marker(self):
+        self.assertEqual(eye_switches.played_markers(self.sets(False)), [])
+        own = [("HavePlayedEvent.Puzzle", "Puzzle", "EventBool"), ("Puzzle_Solved", "Puzzle", "EventFinish")]
+        self.assertEqual(eye_switches.played_markers(own), [])
+
+    def test_an_event_with_no_flag_of_its_own_is_marked_for_a_hand_read(self):
+        self.assertEqual(eye_switches.played_markers([("HavePlayedEvent.Puzzle", "Scene", "EventBool")]),
+                         [("Puzzle", "?", "Scene")])
 
 
 if __name__ == "__main__":
