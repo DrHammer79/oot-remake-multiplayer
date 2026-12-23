@@ -487,7 +487,8 @@ Output Machine::Frame(const Input& in) {
     // Told to watch: the word comes before the mode itself does, so it waits for it. Then the same ends it, but the
     // first round seen on this connection is the one we are out of, not a new one.
     const bool mode_on = in.hv_free_play || in.hv_round;
-    put_out_ = (put_out_ || in.hv_put_out) && in.connected && !in.villain && !run && !ModeOff(in) &&
+    // Down but not out turned off ends it too: nobody watches then, and nobody is told that we do.
+    put_out_ = (put_out_ || in.hv_put_out) && in.connected && in.rules.on && !in.villain && !run && !ModeOff(in) &&
                !(mode_on && (!no_respawn || (in.hv_round && !in_round_ && mode_seen_)));
     mode_seen_ = in.connected && mode_on;
     if (in.connected) {

@@ -2393,6 +2393,16 @@ TEST_CASE("dbno hv: the title screen is no way around the respawn limit") {
     g.Run(CoopDbno::kGoneUs + kS);
     REQUIRE(g.machine.Now() == State::up);
     CHECK(g.sent.back().state == State::spectating);  // the others and the server: still out
+    SUBCASE("down but not out turned off meanwhile: up, and told so") {
+        g.rules.on = false;
+        g.Run(kS);
+        g.life = 12;
+        g.Run(2 * kS);
+        CHECK(g.machine.Now() == State::up);
+        CHECK(g.sent.back().state == State::up);
+        return;
+    }
+    SUBCASE("and back") {}
     g.life = 12;  // the save loaded again
     const Output o = g.Run(2 * kS);
     CHECK(o.state == State::spectating);
