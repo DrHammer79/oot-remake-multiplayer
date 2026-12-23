@@ -132,6 +132,34 @@ static inline int hos_coop_mods_own(const char *name) {
     return 0;
 }
 
+/* A folder the kit makes or keeps beside a mod (its last part): never a mod of the player's, so no list shows it.
+   Every one starts with '_', which Longshot skips:
+     _coop-puppet.new, _coop-puppet.old, _coop-puppet.old-<n>   the pack being made or waiting, and the one before it
+     _coop-puppet<...>                                          a second copy set aside (merge_tables.py park_own_copies)
+     _squadala-sync-<mod>                                       local co-op's copy in the making (local-coop.ps1, .sh)
+     _<kit mod>.new, _<kit mod>.prev, _<kit mod>.old            the mods the kit installs, by their folder names
+   Any other '_' folder is a mod its player switched off by its name: listed, as off. */
+static inline int hos_coop_mods_kit_folder(const char *name) {
+    static const char *const kit_mods[] = {"oot character select", "legacy-glitches"};
+    static const char *const kept[] = {".new", ".prev", ".old"};
+    static const char sync[] = "_squadala-sync-";
+    const char *leaf = name, *p;
+    size_t i, j, k;
+    for (p = name; *p; p++)
+        if (*p == '/' || *p == '\\') leaf = p + 1;
+    if (leaf[0] != '_') return 0;
+    if (hos_coop_mods_own(leaf + 1)) return 1;
+    for (k = 0; sync[k] && hos_coop_mods_fold((unsigned char)leaf[k]) == sync[k]; k++) {}
+    if (!sync[k]) return 1;
+    for (i = 0; i < sizeof kit_mods / sizeof kit_mods[0]; i++) {
+        for (k = 0; kit_mods[i][k] && hos_coop_mods_fold((unsigned char)leaf[1 + k]) == kit_mods[i][k]; k++) {}
+        if (kit_mods[i][k]) continue;
+        for (j = 0; j < sizeof kept / sizeof kept[0]; j++)
+            if (hos_coop_mods_same(leaf + 1 + k, kept[j])) return 1;
+    }
+    return 0;
+}
+
 /* A mod's code against the game's build (player report: a code mod switched in the Mods tab, then the game started from
    longshot.exe, which does not build). The game is compiled ahead of time, and a mod's ExeFS patches go into it only when
    it is built (the kit's Start Squadala builds again when they changed). The build lists what it took in

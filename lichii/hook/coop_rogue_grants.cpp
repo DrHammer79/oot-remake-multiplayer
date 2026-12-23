@@ -11,6 +11,7 @@
 #include "coop/host/game_items.hpp"
 #include "coop_cheat_give.h"
 #include "coop_rogue_arsenal.h"
+#include "coop_rogue_kits.h"
 #include "coop_rogue_level.h"
 
 namespace CoopRogueGrants {
@@ -306,6 +307,21 @@ std::vector<std::string_view> FlagsOf(std::uint8_t id, int level) {
     default:
         return {};
     }
+}
+
+std::vector<std::uint8_t> AdultGear(std::uint8_t kit) {
+    std::vector<std::uint8_t> out;
+    const CoopRogueKits::Kit& k = CoopRogueKits::Of(kit);
+    for (const std::string_view item : k.adult) {
+        if (item.empty() || std::find(k.child.begin(), k.child.end(), item) != k.child.end()) continue;
+        const std::string flag = "PouchData." + std::string(item) + ".StockNum";
+        for (const lv::Row& row : lv::Table()) {
+            if (row.kind != lv::Kind::grant || row.filler || row.id == lv::kGrantAdult) continue;
+            const auto flags = FlagsOf(row.id, 1);
+            if (!flags.empty() && flags.front() == flag) out.push_back(row.id);
+        }
+    }
+    return out;
 }
 
 Result Apply(coop::host::FlagStore& store, std::uint8_t id, int level) {

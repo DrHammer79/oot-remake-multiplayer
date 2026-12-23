@@ -2199,6 +2199,8 @@ TEST_CASE("hookshot: a guest that joins with a file loaded asks for the host's s
     const auto first = pending.find("save::old_coop_first(");
     REQUIRE(first != std::string::npos);
     CHECK(pending.find("RemountLocked(own)", first) < pending.find("save::clear_coop_slots(g_pending)", first));
+    CHECK(pending.find("const bool safe = KeepGroupLocked(g_pending, true, true);", first) <
+          pending.find("safe ? save::clear_coop_slots(g_pending) : 0", first));
     CHECK(pending.find("g_remount(") == std::string::npos);
 }
 
