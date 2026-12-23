@@ -77,6 +77,7 @@ Out Props::Step(const Walk& walk) {
     if (list_.Scene(walk.scene)) {
         tested_.clear();  // (its unload took them; a probe cut off begins again)
         doomed_.clear();
+        leaving_.clear();
         probe_ = {};
     }
     if (walk.loaded) AfterLoad(walk, out);
@@ -180,6 +181,15 @@ Out Props::Step(const Walk& walk) {
     for (const std::uint64_t a : std::exchange(doom_standing_, {})) {
         if (walk.actors.contains(a)) out.doomed.push_back(a);
     }
+    std::erase_if(leaving_, [&](auto& l) {
+        auto& [a, left] = l;
+        if (!walk.actors.contains(a) || !walk.name || walk.name(a) != left.actor || list_.At(a) != nullptr) return true;
+        if (left.asked_ms == 0 || walk.now_ms - left.asked_ms >= rp::List::kDeleteAgainMs) {
+            left.asked_ms = std::max<std::uint64_t>(walk.now_ms, 1);
+            out.doomed.push_back(a);
+        }
+        return false;
+    });
     if (walk.session) doomed_.insert(out.doomed.begin(), out.doomed.end());
     for (const Prop& p : list_.All()) {
         out.asks.push_back({p.key, p.actor, p.at, p.address != 0});
@@ -191,19 +201,22 @@ Out Props::Step(const Walk& walk) {
 // fix-trial-props-host-reload-0152: the scene's name stayed, so List::Scene saw nothing, and the list went on with
 // addresses of actors long gone: whatever the game had put there since was read as a pot that fell out of the arena.
 void Props::AfterLoad(const Walk& walk, Out& out) {
-    std::vector<std::uint64_t> stand;
+    std::size_t stand = 0;
     const std::size_t went = list_.Loaded([&](const Prop& p) {
         if (!walk.actors.contains(p.address) || !walk.name || walk.name(p.address) != p.actor) return false;
         // Our Link was away with no load (Character Select's swap in the field makes only him again): the sync forgot its
         // ids and the server took the others' copies, as at a load. A shared one is made anew for everyone, as after one.
         if (!walk.session || p.mode != Mode::shared) return true;
-        if (p.seen) stand.push_back(p.address);  // (one no walk showed yet: the director deletes it with its ask)
+        if (p.seen) {  // (one no walk showed yet: the director deletes it with its ask)
+            leaving_[p.address] = {p.actor, 0};
+            ++stand;
+        }
         return false;
     });
     if (went == 0) return;
     out.lines.push_back("rogue: prop: our game loaded " + walk.scene + " again: " + std::to_string(went) +
                         " of ours went with it" +
-                        (stand.empty() ? std::string() : ", " + std::to_string(stand.size()) + " still stood: deleted"));
+                        (stand == 0 ? std::string() : ", " + std::to_string(stand) + " still stood: deleted"));
     if (probe_.key != 0 && list_.Find(probe_.key) == nullptr) {  // (the one it was at begins again)
         probe_.key = 0;
         probe_.tries = 0;
@@ -212,7 +225,7 @@ void Props::AfterLoad(const Walk& walk, Out& out) {
     std::erase_if(tested_, [&](const Tested& t) { return list_.Find(t.key) == nullptr; });
     if (list_.Find(pickup_key_) == nullptr) pickup_key_ = 0;
     std::erase_if(doomed_, [&](std::uint64_t a) { return !walk.actors.contains(a); });
-    doom_standing_ = std::move(stand);
+    doom_standing_.clear();
     chests_.clear();
     breaks_.clear();
     came_.clear();
@@ -220,7 +233,7 @@ void Props::AfterLoad(const Walk& walk, Out& out) {
 
 bool Props::Busy() const {
     std::lock_guard lock(mutex_);
-    return !list_.Empty() || ask_proof_ || ask_clear_ || run_on_;
+    return !list_.Empty() || !leaving_.empty() || ask_proof_ || ask_clear_ || run_on_;
 }
 
 bool Props::KeepsFromSync(std::uint64_t address, std::string_view actor) const {
@@ -239,6 +252,7 @@ void Props::Reset() {
     look_ = {};
     doom_standing_.clear();
     doomed_.clear();
+    leaving_.clear();
     events_.clear();
     gone_.clear();
     elites_.clear();

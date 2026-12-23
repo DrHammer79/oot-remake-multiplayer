@@ -40,6 +40,8 @@ struct Game {
     std::vector<std::string> lines, notices;
     std::vector<rg::Out::Share> shared;
     std::uint64_t next = 0x1000;
+    bool drops_deletes = false;  // the director lets a delete go while one of its creates is under way
+    int deletes = 0;
 
     Game() {
         walk.scene = "GanondorfStage";
@@ -66,7 +68,10 @@ struct Game {
         for (const auto& [a, name] : actors) walk.actors.insert(a);
         walk.live = made;
         rg::Out out = props.Step(walk);
-        for (const std::uint64_t a : out.doomed) Remove(a);
+        for (const std::uint64_t a : out.doomed) {
+            ++deletes;
+            if (!drops_deletes) Remove(a);
+        }
         std::map<std::uint64_t, std::uint64_t> keep;
         for (const auto& ask : out.asks) {
             if (ask.bound || refuses.contains(ask.actor)) continue;
@@ -425,6 +430,34 @@ TEST_CASE("rogue prop: a moment without our Link and no load: a shared prop is m
     g.Run(3);
     CHECK(g.props.TakeEvents().empty());
     CHECK(g.Said("1 still stood: deleted") == (g.walk.session ? 1 : 0));
+}
+
+TEST_CASE("rogue prop: a delete after a moment without our Link that the game dropped is asked again") {
+    Game g;
+    g.walk.session = true;
+    g.walk.self = 1;
+    g.walk.run.on = true;
+    g.props.SetVersions({2});
+    g.Step();
+    CHECK(g.props.Make(Kind::pot, Mode::shared, rp::kPot, {0, 0, 10}) != 0);
+    g.Run(3);
+    const std::uint64_t old = g.ActorOf(rp::kPot);
+    REQUIRE(old != 0);
+    const int before = g.deletes;
+    g.drops_deletes = true;
+    g.walk.loaded = true;
+    g.Step();
+    g.walk.loaded = false;
+    CHECK(g.deletes == before + 1);
+    g.Run(5);
+    CHECK(g.deletes == before + 1);  // (not every walk)
+    CHECK(g.actors.contains(old));
+    g.drops_deletes = false;
+    g.Step(rp::List::kDeleteAgainMs);
+    CHECK_FALSE(g.actors.contains(old));
+    CHECK(g.deletes == before + 2);
+    g.Step(rp::List::kDeleteAgainMs);
+    CHECK(g.deletes == before + 2);  // gone: not asked any more
 }
 
 TEST_CASE("rogue prop: a load in the arena's probe: the probe goes on and every actor is known") {
