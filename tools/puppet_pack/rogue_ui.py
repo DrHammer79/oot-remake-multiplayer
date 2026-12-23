@@ -51,11 +51,10 @@ others are still made; the module then finds none of it and says so):
   design-trial-hud-icons-0152 Phase 1 (my picks as the game's HUD item buttons): CoopRogueHud_00 also gets up to
       HUD_ICON_MAX copies of PlayerStatus_00's Pa_SelectItem_00 (the game's HUD item button, a PaItemBtn_00 part with
       its picture Pa_ReplaceIcon_00 and count digits T_ItemNum_00) under our names HUD_ICON, STORED HIDDEN (the module
-      shows the used ones, coop_rogue_hud.h Icons), in one row left-aligned in the picks line's box, at the record's
-      own scale (0.85 in 1.1.1) or, when fewer than HUD_ICON_MIN_SLOTS would fit, the scale that fits that many
-      (icon_row; the pack log says "hud icons: N slots of WxH"); the picks line T_RogueHud_02 moves to the row's right
-      end (HUD_MORE_WIDTH wide) and shows only "+k"; a row taller than the line takes its own height and the bar goes
-      under it. All or nothing for the buttons: any trouble and the HUD is made as before (the names line), logged.
+      shows the used ones, coop_rogue_hud.h Icons), in one row under the timer's frame from its left end, each as
+      high as that frame (icon_row; the pack log says "hud icons: N slots of WxH"); the picks line T_RogueHud_02 moves
+      to the row's right end (HUD_MORE_WIDTH wide) and shows only "+k"; the bar goes under the row. All or nothing for
+      the buttons: any trouble and the HUD is made as before (the names line), logged.
       The manifest's "hud_icons" says how many (0: none).
   Both rows have the pick row's keys: Common, UISimpleInfoScreen, Name = BodyLayoutFile, NO LifetimeGroup (made by the
   module for a run, coop_rogue_screens.h).
@@ -103,9 +102,8 @@ HUD_ICON = "Pa_RogueIcon_%02d"          # Phase 1 icons (coop_rogue_hud.h IconPa
 HUD_ICON_TEMPLATE = "Pa_SelectItem_00"  # PlayerStatus_00's HUD item button: the record the copies are made from
 HUD_ICON_LAYOUT = "PaItemBtn_00"        # the game's item button part
 HUD_ICON_MAX = 10                       # CoopRogueHud::kMaxIcons
-HUD_ICON_MIN_SLOTS = 6                  # fewer at the record's scale: scaled down to fit this many
 HUD_ICON_GAP = 8.0
-HUD_MORE_WIDTH = 240.0                  # the "+k" line's box at the row's right end
+HUD_MORE_WIDTH = 120.0                  # the "+k" line's box at the row's right end
 HUD_ICONS_LEFT = "hud icons"            # make()'s left key for the buttons
 PART_TYPE = 6                          # a part pane's kind (snail_uiedit.TYPE_DICT: its records in dict 0xC0)
 RESULT = "CoopRogueResult_00"          # hookshot/src/coop_rogue_result.h kScreen
@@ -281,28 +279,29 @@ def bar_place(timer, bar_size, body_x=0.0, bottom=None):
 
 def icon_row(timer, size, scale):
     """Phase 1: (n, scale, [(x, y)] of the n buttons, (x, y, width) of the "+k" line, the row's lower edge) for buttons
-    of pane size 'size' at the record's 'scale': left-aligned in the picks line's box with HUD_MORE_WIDTH left for
-    "+k", HUD_ICON_GAP apart; under HUD_ICON_MIN_SLOTS at that scale: the scale that fits that many; at most
-    HUD_ICON_MAX. The row's middle on the line's when it is not taller, else its top on the line's top."""
+    of pane size 'size' (as wide as the button is; the height past that is its key prompt's, hidden here) at the
+    record's 'scale': each button as high as the timer's frame HUD_FRAME, never larger than the game's own; the row
+    starts at the frame's left end, HUD_ICON_GAP apart, as many as the frame is wide (at most HUD_ICON_MAX), its top
+    on the picks line's top; "+k" right after it. (fix-trial-images-0152: they were sized to fill the 1600 wide picks
+    line instead, 218 wide with a 294 wide picture each: far too large.)"""
     w, h = size
     if not (w > 0 and h > 0 and scale > 0):
         raise RogueUiError("%s's %s has no size or scale" % (HUD_BAR_HOST, HUD_ICON_TEMPLATE))
     lx, ly = hud_places(timer)[-1]
-    lw, lh = HUD_LINE_SIZE
-    room = lw - HUD_MORE_WIDTH
-    n = int(room // (w * scale + HUD_ICON_GAP))
-    if n < HUD_ICON_MIN_SLOTS:
-        scale = (room / HUD_ICON_MIN_SLOTS - HUD_ICON_GAP) / w
-        n = HUD_ICON_MIN_SLOTS
-    n = min(HUD_ICON_MAX, n)
-    sw, sh = w * scale, h * scale
-    mid = ly if sh <= lh else ly + lh / 2 - sh / 2
-    left = lx - lw / 2
-    places = [(left + i * (sw + HUD_ICON_GAP) + sw / 2, mid) for i in range(n)]
-    more_left = left + n * (sw + HUD_ICON_GAP)
-    right = lx + lw / 2
-    more = ((more_left + right) / 2, mid, right - more_left)
-    return n, scale, places, more, min(ly - lh / 2, mid - sh / 2)
+    try:
+        _, _, fw, fh = fs.pane(timer, HUD_FRAME, HUD_SOURCE)
+    except fs.FormSwapError as e:
+        raise _err(e) from e
+    scale = min(scale, fh / w)
+    side = w * scale
+    step = side + HUD_ICON_GAP
+    n = min(HUD_ICON_MAX, int((fw + HUD_ICON_GAP) // step))
+    if n < 1:
+        raise RogueUiError("%s's %s is too narrow for a button" % (HUD_SOURCE, HUD_FRAME))
+    mid = ly + HUD_LINE_SIZE[1] / 2 - side / 2
+    left = lx - fw / 2
+    places = [(left + i * step + side / 2, mid) for i in range(n)]
+    return n, scale, places, (left + n * step + HUD_MORE_WIDTH / 2, mid, HUD_MORE_WIDTH), mid - side / 2
 
 
 def icon_panes(status, timer):

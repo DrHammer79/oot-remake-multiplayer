@@ -303,6 +303,11 @@ TEST_CASE("fix-form-swap-screen-0144: each enemy slot shows its picture, set thr
     // one object per slot, made on the slot's picture part as the game's part make makes it
     REQUIRE(g.wide.size() == eui::kSwapSlots);
     for (const auto& c : g.To(At(CoopNativeIcon::addr::kCtor))) CHECK(c.text == "P_ReplaceIcon_00");
+    int hidden = 0;   // (fix-trial-images-0152: each slot's pictureless shadow pane, a black box, hidden)
+    for (const auto& c : g.To(At(fs::addr::kSetVisible))) {
+        if (c.x[0] == PaneOf("P_ReplaceIconSh_00")) hidden += c.x[1] == 0 ? 1 : 1000;
+    }
+    CHECK(hidden == static_cast<int>(eui::kSwapSlots));
     CHECK(g.wide[0][1] == kPart);
     CHECK(g.wide[0][3] == FakeGame::kUiHeap);   // (fault 9c: the name buffer and holder from the UI heap, never 0)
     CHECK(g.wide[0][5] == 0x40);
