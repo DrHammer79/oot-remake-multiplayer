@@ -108,6 +108,9 @@ bool NameOk(std::string_view name);
 // characters.
 bool PasswordOk(std::string_view password);
 
+// Trial of Courage: whether a run has arena shrines with no trial_shrines line (coop_rogue_shrine_game.h).
+inline constexpr bool kTrialShrinesByDefault = false;
+
 struct Options {
     std::string name = "Player";   // coop.ini name
     std::string colour;            // coop-options.ini color ("": the player number's); a tunic name, or the
@@ -140,6 +143,9 @@ struct Options {
     // trial_arena = <scene> (design-rogue-core 3: Trial of Courage's arena; no line: BarinadeStage). From
     // design-rogue-field-arena F1 the Arena row writes it: HyruleField, or no line.
     std::string trial_arena;
+    // trial_shrines = on / off (design-trial-arena-shrines-0153: arena shrines in the runs this game starts; the Shrines
+    // row; no line: the default)
+    bool trial_shrines = kTrialShrinesByDefault;
     coop::protocol::HvSettings hv;   // heroes_villains, hv_* (the host's Heroes vs Villains: coop_hv_mode.h; no line:
                                      // the default)
     bool same_network_open = true;    // the host's: on, the default, players from a private address join without

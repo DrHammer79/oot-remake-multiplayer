@@ -82,11 +82,7 @@ std::string At(const Point& p) {
 
 const sh::BoonRow& RowOf(sh::Boon boon) { return sh::kRows[static_cast<std::size_t>(boon)]; }
 
-bool Option() {
-    const auto line = CoopTitleMenu::IniGet(CoopTitle::ReadKitOptions(), "trial_shrines");
-    if (!line || line->empty()) return kOnByDefault;
-    return *line != "0" && *line != "off";
-}
+bool Option() { return CoopTitleMenu::Options::Read("", CoopTitle::ReadKitOptions(), false).trial_shrines; }
 
 // The other PCs' players in the arena: their trial_me says so, a seat by the game that lists it.
 void LookWho(const Now& n, std::uint64_t wall) {

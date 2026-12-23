@@ -7,7 +7,7 @@
 // buttons and background captures stored hidden, on a screen of the banner's class. It is made at MY result (the run's
 // over/result, from core's run end), only after the pick screen and the HUD are unloaded, and only while the game's own
 // Game Over is not up; it shows:
-//   T_Text_00:            "Wave 7   Time 12:34   Defeated 85   Level 6"
+//   T_Text_00:            "Wave 7   Time 12:34   Defeated 85   Level 6", with shrines filled "..., 3 shrines"
 //   T_RogueResult_00..03: one line per player, "Saria: 5 picks" (from 5 players on 3 of them and "+2 more"),
 //   T_RogueResult_04:     what to press (design-trial-run-pages-0153): "A: Again   B: Back" for who owns the run, "The host
 //                         chooses Again or Back.   A: Close   B: Back" for a guest.
@@ -47,7 +47,10 @@ struct Words {   // (the glue gives them through CoopI18n::Tr)
     std::string wave = "Wave", time = "Time", defeated = "Defeated", level = "Level", picks = "picks",
                 more = "more";
     std::string again = "A: Again", back = "B: Back", close = "A: Close", host = "The host chooses Again or Back.";
+    std::string shrines = "";   // the run line's tail (ShrineTail)
 };
+// ", 3 shrines": the shrines the run filled (none: "").
+std::string ShrineTail(unsigned filled, const std::string& one, const std::string& many);
 // What this player can do on the card. chooser: his game owns the run (solo, host): Again or Back, once the run's state is
 // result (ready; not in the seconds of 'over'); no Again for an owner its session names a guest (as the menu's page has
 // it). guest: the host chooses (before the result: he can close the card only); orphan: the owner is gone, nobody does.
