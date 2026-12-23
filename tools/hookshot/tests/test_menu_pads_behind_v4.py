@@ -39,7 +39,7 @@ class MenuPadsBehindV4(unittest.TestCase):
     def test_read_input_one_pad_path(self):
         added = "\n".join(lines(self.hid, "+"))
         # (Longshot's own function, in the hunk's context: no second copy of it here)
-        self.assertIn("            pads_for_game(buttons, stick, ps, NULL);", lines(self.hid, " "))
+        self.assertIn("             pads_for_game(buttons, stick, ps, NULL);", self.hid.split("\n"))
         self.assertNotIn("pads_to_game(", added)
         self.assertIn("else InterlockedExchange(&pad_raw_now, 0);", added)
         self.assertIn("if (hos_input_keyboard_mode() == 1 && !hos_input_held()) keys_behind(buttons, stick);", added)
