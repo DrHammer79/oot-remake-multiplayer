@@ -144,6 +144,8 @@ public:
     static constexpr float kDropM = 0.05f;
     // A pot this far under both its place and our Link fell out of the arena: it is taken away.
     static constexpr float kLostM = 10.0f;
+    // It fell from where it was made when it is still this near over the ground plan: that place is no floor.
+    static constexpr float kStraightDownM = 1.0f;
     static constexpr std::uint64_t kProofMs = 180'000;  // /trial props: gone by themselves after this
 
     // ---- the walk ----
@@ -261,6 +263,7 @@ private:
     CoopRogueProp::List list_;
     std::vector<Shared> standing_;
     Look look_;
+    std::vector<Point> no_floor_;  // where a pot fell straight through in this scene: no place for another
     std::vector<std::uint64_t> doom_standing_;
     std::set<std::uint64_t> doomed_;  // (a session) asked of the game's delete, the sync's Gone not here yet
     std::vector<Event> events_;

@@ -320,13 +320,14 @@ void Pots::Settle(std::size_t i, std::uint8_t by, bool known, bool hit, const Fr
     Slot& s = slots_[i];
     // Gone before it had settled: it broke by itself as it landed, whoever the sync names (the one who stood near).
     const std::uint64_t stood = (s.is == Is::left ? s.left_ms : f.now_ms) - s.bound_ms;
-    if (s.bound_ms != 0 && stood < kSettleMs && s.remakes < kRemakes) {
+    // (a player's own hit on one just made is a break like any other)
+    if (!hit && s.bound_ms != 0 && stood < kSettleMs && s.remakes < kRemakes) {
         lines.push_back(PotName(i) + " broke by itself " + std::to_string(stood) + " ms after it was made: made again");
         s = Slot{.is = Is::wanted, .remakes = s.remakes + 1};
         ++shuffle_;
         return;
     }
-    known = known && (s.bound_ms == 0 || stood >= kSettleMs);
+    known = known && (hit || s.bound_ms == 0 || stood >= kSettleMs);
     // (one that a refill found gone was of the set before)
     const bool holds = !s.again && wire_.powers != 0 && PowerPot(f.run.seed, wire_.set, slots_.size()) == i;
     if (s.again) {

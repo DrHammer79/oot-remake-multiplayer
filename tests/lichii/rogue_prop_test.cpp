@@ -561,6 +561,16 @@ TEST_CASE("rogue prop: a pot that falls out of the arena is taken away") {
     g.Run(3);
     CHECK_FALSE(g.actors.contains(pot));
     CHECK(g.Said("fell out of the arena") == 1);
+    // It fell straight down: no other pot is made there, one a little off is.
+    CHECK(g.props.Make(Kind::pot, Mode::shared, rp::kPot, {12, 0, 0}) == 0);
+    REQUIRE(g.props.Make(Kind::pot, Mode::shared, rp::kPot, {0, 0, 10}) != 0);
+    g.Run(3);
+    const std::uint64_t thrown = g.ActorOf(rp::kPot);
+    REQUIRE(thrown != 0);
+    g.places[thrown] = {20, -40, 10};  // thrown over the edge: its own place stays good
+    g.Run(3);
+    CHECK_FALSE(g.actors.contains(thrown));
+    CHECK(g.props.Make(Kind::pot, Mode::shared, rp::kPot, {0, 0, 10}) != 0);
 }
 
 TEST_CASE("rogue prop: /trial props puts its pots on known floor only") {
