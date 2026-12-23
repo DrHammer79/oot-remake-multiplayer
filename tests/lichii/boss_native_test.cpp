@@ -5483,7 +5483,13 @@ TEST_CASE("native boss: A253: a plain enemy taken over in a fight is listed for 
         CHECK(t.TakenOverFights().empty());  // a copy
         t.Publish({enemy(Role::owner, false)});
         CHECK(t.TakenOverFights().size() == (fought ? 1u : 0u));
-        if (fought) CHECK(t.TakenOverFights()[0].actor == kActor);
+        if (!fought) continue;
+        CHECK(t.TakenOverFights()[0].actor == kActor);
+        // A minute later it is its own AI's: one that went home is not sent at a Link who walks by.
+        for (std::uint64_t i = 0; i < Table::kTakenSteps; ++i) (void)t.Step(g, false, 0, kMain);
+        CHECK(t.TakenOverFights().size() == 1);
+        (void)t.Step(g, false, 0, kMain);
+        CHECK(t.TakenOverFights().empty());
     }
     Table own;  // ours from the start: its own AI's
     own.SetOn(true, true);

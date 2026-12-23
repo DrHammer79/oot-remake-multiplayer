@@ -1338,9 +1338,11 @@ empty slot is why it stays there is likely, not proven. What the code does now, 
   `dead` is set while the screen is opening, open or closing, whatever Life reads. The server's owner rules already
   refuse a dead player.
 - **A new target after a hand-over** (`Table::TakenOverFights`, `CoopBossAim::TakenWatch`): an enemy our game took over
-  in a fight whose slot 0 names nobody it can fight for 3 s, with our Link up and within 20 m, gets our Link in slot 0
-  by the game's own SetTargetInfo, at most 3 times a loss. After 10 s with a good target it is left to its own AI.
-  Steered bosses keep their own rule; Dark Link and the sisters' manager are left out.
+  in a fight at most 60 s ago whose slot 0 names nobody it can fight for 3 s, with our Link up and within 20 m, gets
+  our Link in slot 0 by the game's own SetTargetInfo, at most 3 times a loss. After 10 s with a good target it is left to its own AI.
+  "Cannot fight" is dead, down, paused, in a menu or loading (`UnfightablePlayers`): an enemy taken over from a player
+  who only paused turns to our Link too, on purpose. Steered bosses keep their own rule; Dark Link and the sisters'
+  manager are left out.
 - **One swing is one move**: a plain enemy's move asked again every frame with only a moved place is sent at most every
   0.25 s. A boss's is sent as before (Twinrova's aim). The first such repeat of a move says once in the log which part
   differed (`asked again with other places`, `flags` or `extra`).
