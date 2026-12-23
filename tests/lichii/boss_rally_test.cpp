@@ -133,13 +133,13 @@ TEST_CASE("boss rally: the final volley waits for every player, one goes down in
     Rally r;
     r.See(kBoss, 1000);
     r.Fit(kBoss, three);
-    // More than a quarter of his life: any player, and every return reaches him.
-    r.Life(kBoss, 26, 100);
+    // More than one down may take: any player, and every return reaches him.
+    r.Life(kBoss, 15);
     CHECK_FALSE(r.Hold(kBoss, 2, 1000));
     CHECK(r.Returned(kBoss, 2, 1000));
     CHECK(r.StillToReturn(kBoss, three, 1000) == three);
-    // A quarter: the final volley. Only its own returns count; our Link last.
-    r.Life(kBoss, 25, 100);
+    // What one down may take: the final volley. Only its own returns count; our Link last.
+    r.Life(kBoss, 14);
     CHECK(r.StillToReturn(kBoss, three, 1100) == Players{2, 3});
     CHECK(r.Hold(kBoss, 2, 1100));
     CHECK(r.Returned(kBoss, 2, 1100));
@@ -174,7 +174,7 @@ TEST_CASE("boss rally: a hand-over in the final volley keeps who has returned a 
     using Players = std::vector<std::uint8_t>;
     Rally old_owner;  // P1's game
     old_owner.See(kBoss, 1000);
-    old_owner.Life(kBoss, 20, 100);
+    old_owner.Life(kBoss, 12);
     CHECK_FALSE(old_owner.DoneMask(kBoss, 1));
     old_owner.Returned(kBoss, 0, 1000);
     old_owner.Returned(kBoss, 3, 1100);
@@ -184,7 +184,7 @@ TEST_CASE("boss rally: a hand-over in the final volley keeps who has returned a 
     Rally next;  // P3's game: its own Link is 0 there
     next.Handed(kBoss, *mask, 3, 8900);
     next.See(kBoss, 9000);
-    next.Life(kBoss, 20, 100);
+    next.Life(kBoss, 12);
     next.Fit(kBoss, Players{0, 1, 2});
     CHECK(next.StillToReturn(kBoss, Players{0, 1, 2}, 9000) == Players{2});
     CHECK(next.Hold(kBoss, 0, 9000));
@@ -221,7 +221,7 @@ TEST_CASE("boss rally: a Villain is never the ball's target and never waited for
         // The final volley: both Heroes have returned one, so the last return is not held for the Villain.
         Rally r;
         r.See(kBoss, 1000);
-        r.Life(kBoss, 25, 100);
+        r.Life(kBoss, 14);
         r.Fit(kBoss, fit(at));
         CHECK(r.Hold(kBoss, 3, 1000));
         CHECK(r.Returned(kBoss, 3, 1000));
@@ -265,7 +265,7 @@ TEST_CASE("boss rally: a held return the game did not end is not counted") {
     Rally r;
     r.See(kBoss, 1000);
     r.Fit(kBoss, two);
-    r.Life(kBoss, 25, 100);
+    r.Life(kBoss, 14);
     CHECK(r.Returned(kBoss, 2, 1000));
     CHECK_FALSE(r.Hold(kBoss, 0, 1010));
     r.NotHeld(kBoss, 2);
@@ -285,7 +285,7 @@ TEST_CASE("boss rally: the final volley does not wait forever for a player who i
     Rally r;
     r.See(kBoss, 1000);
     r.Fit(kBoss, three);
-    r.Life(kBoss, 20, 100);
+    r.Life(kBoss, 12);
     CHECK(r.Hold(kBoss, 2, 1000));
     r.Returned(kBoss, 2, 1000);
     // Our Link's, late: a new one counted, so P3 gets the whole wait again.
@@ -313,7 +313,7 @@ TEST_CASE("boss rally: the final volley does not wait forever for a player who i
     next.Handed(kBoss, 0b010, 1, 30'000);
     next.See(kBoss, over);
     next.Fit(kBoss, three);
-    next.Life(kBoss, 20, 100);
+    next.Life(kBoss, 12);
     CHECK_FALSE(next.Hold(kBoss, 2, over));
     next.Handed(kBoss, 0b011, 1, over);
     CHECK(next.Hold(kBoss, 2, over));
