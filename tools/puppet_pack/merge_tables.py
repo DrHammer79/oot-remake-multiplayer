@@ -4699,6 +4699,99 @@ def enemy_bases(root, romfs, say=print):
     return bases
 
 
+# design-enhanced-enemies-squadala-side-0153 phase 1: what the randomizer's builder says about the enemy files it made
+# (enemies-manifest.json beside the mod: fight/manifest.rs), in the module's own words (lichii/hook/coop_enemy_set.h).
+# One source at most: the seed that is on, else the kit's own standalone build.
+ENEMY_SET_FILE = "coop-enemies.txt"   # beside the mods (the module's CoopEnemySet::kFile)
+ENEMY_SET_HEAD = "coop-enemies 1"
+ENEMY_MANIFEST = "enemies-manifest.json"
+ENEMY_FOUNDATION = 1                  # (the manifest's foundation_version; another may mean other keys)
+OWN_ENEMIES = "squadala-enemies"      # the kit's standalone build's folder
+ENEMY_SET_SHOTS = 64                  # (CoopEnemySet::kMaxShots)
+_SHA256 = re.compile(r"[0-9a-f]{64}")
+_ENEMY_WORD = re.compile(r"[!-~]{1,64}")
+
+
+def enemy_set_lines(manifest, source):
+    """coop-enemies.txt's lines for one manifest. ValueError: not a manifest this kit knows."""
+    if not isinstance(manifest, dict):
+        raise ValueError("not a list of names")
+    version = manifest.get("foundation_version")
+    if type(version) is not int or version != ENEMY_FOUNDATION:
+        raise ValueError(f"foundation version {version!r}, this kit knows {ENEMY_FOUNDATION}")
+
+    def rows(key):
+        value = manifest.get(key)
+        if not isinstance(value, list) or not all(isinstance(r, dict) for r in value):
+            raise ValueError(f"{key} is not a list of rows")
+        return value
+
+    def word(value):
+        return value if isinstance(value, str) and _ENEMY_WORD.fullmatch(value) else None
+
+    def digest(key, none_ok=False):
+        value = manifest.get(key)
+        if none_ok and key in manifest and value is None:
+            return None
+        if not isinstance(value, str) or not _SHA256.fullmatch(value.lower()):
+            raise ValueError(f"{key} is no SHA-256")
+        return value.lower()
+
+    built, extra = digest("built_files_sha256"), digest("extra_behaviors_sha256", none_ok=True)
+    bits = 0
+    for key, bit in (("custom", 1), ("enhanced", 2)):
+        if not isinstance(manifest.get(key), bool):
+            raise ValueError(f"{key} is neither true nor false")
+        bits |= bit if manifest[key] else 0
+    skipped = rows("skipped")
+    lines = [ENEMY_SET_HEAD, "source " + " ".join(source.split()), f"built {built}", f"extra {extra or '-'}",
+             f"bits {bits | (4 if extra else 0)}", f"skipped {len(skipped)}"]
+    lines += ["skip " + "".join(c if " " <= c <= "~" else "?" for c in str(r.get("file")))[:100] for r in skipped[:8]]
+    lines += [f"flag {n}" for n in sorted({word(r.get("name")) for r in rows("gamedata_flags")} - {None})]
+    shots, bad = set(), 0
+    for r in rows("projectiles"):
+        actor, maker, sync = word(r.get("actor")), word(r.get("maker")), r.get("sync")
+        if actor is None or maker is None or not maker.startswith("Enemy_"):
+            bad += 1
+            continue
+        # (a word the module does not know, or none, is still listed: it then leaves the shot to each game and says so)
+        shots.add(f"shot {actor} {maker} {word(sync) or '-'}")
+    bad += max(0, len(shots) - ENEMY_SET_SHOTS)
+    return lines + sorted(shots)[:ENEMY_SET_SHOTS], bad
+
+
+def enemy_set(root, say=print):
+    """Writes <mods>/coop-enemies.txt from the manifest of the enemy source that is on. No manifest, or one this kit
+    does not know: no file. True when there is one. Never a reason to call the merge failed: nothing else needs it."""
+    out_path = os.path.join(root, ENEMY_SET_FILE)
+    on = [(n, p) for n, p in load_order(root) if os.path.isfile(os.path.join(p, ENEMY_MANIFEST))]
+    source = (next(((n, p) for n, p in reversed(on) if is_seed(n, p)), None)
+              or next(((n, p) for n, p in reversed(on) if fold(n).rsplit("/", 1)[-1] == OWN_ENEMIES), None))
+    lines = None
+    if source:
+        name, path = source
+        try:
+            with open(os.path.join(path, ENEMY_MANIFEST), encoding="utf-8-sig") as f:
+                lines, bad = enemy_set_lines(json.load(f), name)
+            say(f"Enemy files: {name}'s list read ({ENEMY_SET_FILE})."
+                + (f" {bad} of its projectiles left out (no usable names, or more than {ENEMY_SET_SHOTS})." if bad else ""))
+        except (OSError, ValueError, RecursionError) as e:   # (ValueError: broken JSON and text too)
+            say(f"Enemy files: {name}'s {ENEMY_MANIFEST} not used ({e}): the game goes on as without it.")
+    if lines is None:
+        if os.path.isfile(out_path):
+            os.remove(out_path)
+        return False
+    data = ("\n".join(lines) + "\n").encode("utf-8")
+    try:
+        with open(out_path, "rb") as f:
+            if f.read() == data:
+                return True
+    except OSError:
+        pass
+    write_atomic(out_path, data)
+    return True
+
+
 def undo(root, say=print):
     """Puts each kept original back, but only over the table the merge wrote: a new seed put into the folder since
     keeps its own table (the kept one is the old seed's). The kept folder and the mark go either way."""
@@ -4708,6 +4801,8 @@ def undo(root, say=print):
         os.remove(os.path.join(root, ONE_TIME_FILE))
     if os.path.isfile(os.path.join(root, ENEMY_BASES_FILE)):   # (enemy_bases: written again at the next start)
         os.remove(os.path.join(root, ENEMY_BASES_FILE))
+    if os.path.isfile(os.path.join(root, ENEMY_SET_FILE)):   # (enemy_set: written again at the next start)
+        os.remove(os.path.join(root, ENEMY_SET_FILE))
     if os.path.isfile(os.path.join(root, OTHER_ACTORS_FILE)):   # (other_actor_fit: read again at the next start)
         os.remove(os.path.join(root, OTHER_ACTORS_FILE))
     for name, path in find_mods(root).items():
@@ -5133,6 +5228,10 @@ def _merge_steps(a, game, packed):
             enemy_bases(a.mods, a.romfs)
         except Exception as e:   # (its own line; nothing the other steps write depends on it)
             print(f"Custom enemies: not listed ({type(e).__name__}: {e}).")
+        try:
+            enemy_set(a.mods)
+        except Exception as e:   # (as above)
+            print(f"Enemy files: not listed ({type(e).__name__}: {e}).")
         failed = 0
         if any(line.split(": ", 1)[0].endswith(TAIL) for line in won):
             # (a merged archive is larger than the winner's: with a store mod's size table nothing can make room for it,
