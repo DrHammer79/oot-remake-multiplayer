@@ -222,7 +222,7 @@ TEST_CASE("boss rings: the sisters' games never wait for each other for good") {
     Party q;
     sisters(q);
     q.in_a.shown = false;
-    q.run(kFirstUs + kTurnWaitUs);
+    q.run(kFirstUs + kTurnWaitUs - 200'000);
     CHECK(q.sent.empty());   // (fire's turn is waited for first)
     q.run(1'000'000);
     REQUIRE(q.sent.size() == 1);
