@@ -113,6 +113,11 @@ HUD_ICON_TEMPLATE = "Pa_SelectItem_00"  # PlayerStatus_00's HUD item button: the
 HUD_ICON_LAYOUT = "PaItemBtn_00"        # the game's item button part
 HUD_ICON_MAX = 10                       # CoopRogueHud::kMaxIcons
 HUD_ICON_GAP = 8.0
+HUD_ICON_TILE = 298.0                   # the button's tile as seen, of its 380 (the picture: 1.1.1's textures)
+# How far the row's top stands over the picks line's box: the tiles then lie between the level line's letters (down to
+# y 720) and the dark strip of the game's banner (SimpleInfo_00's P_Capture_00, from y 615), which comes on every wave
+# and covered the row's lower edge with the level digits.
+HUD_ICON_RISE = 18.0
 HUD_MORE_WIDTH = 120.0                  # the "+k" line's box at the row's right end
 HUD_ICONS_LEFT = "hud icons"            # make()'s left key for the buttons
 PART_TYPE = 6                          # a part pane's kind (snail_uiedit.TYPE_DICT: its records in dict 0xC0)
@@ -304,7 +309,7 @@ def icon_row(timer, size, scale, width=None):
     of pane size 'size' (as wide as the button is; the height past that is its key prompt's, hidden here) at the
     record's 'scale': the row fills 'width' (the level bar's, bar_seen; None: the timer's frame) centred under
     the frame, HUD_ICON_GAP apart, with as few buttons as keep each no higher than the timer's frame HUD_FRAME and no
-    larger than the game's own (at most HUD_ICON_MAX), its top on the picks line's top; "+k" right after it.
+    larger than the game's own (at most HUD_ICON_MAX), its top HUD_ICON_RISE over the picks line's top; "+k" right after it.
     (fix-trial-images-0152: they were sized to fill the 1600 wide picks line instead, 218 wide with a 294 wide picture
     each: far too large.)"""
     w, h = size
@@ -323,7 +328,7 @@ def icon_row(timer, size, scale, width=None):
     if not side > 0:
         raise RogueUiError("%s's %s has no room under it" % (HUD_SOURCE, HUD_FRAME))
     step = side + HUD_ICON_GAP
-    mid = ly + HUD_LINE_SIZE[1] / 2 - side / 2
+    mid = ly + HUD_LINE_SIZE[1] / 2 + HUD_ICON_RISE - side / 2
     left = lx - width / 2
     places = [(left + i * step + side / 2, mid) for i in range(n)]
     return n, side / w, places, (left + n * step + HUD_MORE_WIDTH / 2, mid, HUD_MORE_WIDTH), mid - side / 2
