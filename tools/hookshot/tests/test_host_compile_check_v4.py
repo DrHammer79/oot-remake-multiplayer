@@ -171,6 +171,21 @@ class HostCompileCheckV4(unittest.TestCase):
         self.assertEqual(cmds["host/good.c"][0], clang)
         self.assertNotIn("--driver-mode=g++", cmds["host/good.c"])
 
+    def test_linux_renderer_files_use_tlsdesc(self):
+        """Longshot v4.3.0's plan_renderer(): -mtls-dialect=gnu2 on Linux x86_64, on the renderer's own files alone (not
+        on eden/ and sirit/, its third-party units, nor on host/ and game/); never on Windows."""
+        for rel in ("gpu/vk/vk_a.cpp", "gpu/vk/settings/caps.cpp", "gpu/vk/eden/e.cpp", "gpu/vk/sirit/src/s.cpp"):
+            self.put(rel, "int a;\n")
+        self.put("patches/0001-x.patch", "+++ b/gpu/vk/eden/e.cpp\n+++ b/gpu/vk/sirit/src/s.cpp\n")
+        hd = self.headers()
+        for target, want in (("linux", {"gpu/vk/vk_a.cpp", "gpu/vk/settings/caps.cpp"}), ("windows", set())):
+            ns = hc.argparse.Namespace(tree=self.tree, target=target, cc=self.cc, cxx=None, sysroot=None, include=[],
+                                       headers=hd, patches=os.path.join(self.tree, "patches"))
+            cmds = dict(hc.jobs(ns))
+            self.assertIn("gpu/vk/eden/e.cpp", cmds)
+            self.assertIn("gpu/vk/sirit/src/s.cpp", cmds)
+            self.assertEqual({s for s, c in cmds.items() if "-mtls-dialect=gnu2" in c}, want, target)
+
     def test_clangxx_beside_is_taken(self):
         b = self.llvm(["clang", "clang++"])
         for target in ("linux", "windows"):

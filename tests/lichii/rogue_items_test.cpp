@@ -620,3 +620,42 @@ TEST_CASE("rogue items P4: zero rows arm by the dev command, are seen by AnyZero
     CHECK_FALSE(hook.conds.empty());
     for (const auto& c : hook.conds) CHECK_FALSE(c.row->on_hit.on_attacker);
 }
+
+TEST_CASE("design-trial-hero-kits-0153: a kit's bonus counts at every level, on hits of 1 too, and Bomb Bloom's bombs") {
+    struct Case {
+        std::string_view id;
+        Item item;
+        std::int32_t base;
+    };
+    for (const Case& c : {Case{"kit_sword", Item::sword, 1}, Case{"kit_seeds", Item::slingshot, 1},
+                          Case{"kit_arrows", Item::bow, 2}, Case{"kit_bombs", Item::bombs, 2},
+                          Case{"kit_stick", Item::stick, 2}, Case{"kit_hammer", Item::hammer, 4}}) {
+        for (int level = 1; level <= 5; ++level) {
+            CAPTURE(c.id);
+            CAPTURE(level);
+            ri::Loadout l;
+            REQUIRE(l.Arm(c.id, level, false) == ri::Loadout::Armed::ok);
+            std::uint32_t carry = 0;
+            std::int64_t all = 0;
+            for (int i = 0; i < 100; ++i) {
+                const std::int32_t hit = ri::Scale(l.All(), c.item, c.base, nullptr, {}, &carry);
+                CHECK(hit >= c.base);
+                all += hit;
+            }
+            CHECK(all == c.base * (100 + 10 * level));
+            CHECK(ri::Scale(l.All(), c.item, 0, nullptr, {}, &carry) == 0);
+            CHECK(ri::Scale(l.All(), Item::boomerang, 7, nullptr, {}, &carry) == 7);
+        }
+    }
+    ri::Loadout l;
+    REQUIRE(l.Arm("kit_bombs", 5, false) == ri::Loadout::Armed::ok);
+    CHECK(ri::Scale(l.All(), Item::effect, 4, nullptr, ri::Blow{ri::kWeaponNone, 0, "bomb_bloom"}) == 6);
+    CHECK(ri::Scale(l.All(), Item::effect, 4, nullptr, ri::Blow{ri::kWeaponNone, 0, "chu_pack"}) == 4);
+    CHECK(ri::Scale(l.All(), Item::effect, 4) == 4);
+    // an ordinary row beside it rounds as before
+    ri::Loadout seeds;
+    seeds.Arm("hard_seeds", 1, false);
+    std::uint32_t carry = 50;
+    CHECK(ri::Scale(seeds.All(), Item::slingshot, 1, nullptr, {}, &carry) == 2);
+    CHECK(carry == 50);
+}
