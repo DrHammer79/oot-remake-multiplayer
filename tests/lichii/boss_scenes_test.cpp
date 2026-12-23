@@ -746,22 +746,50 @@ TEST_CASE("boss scenes: fix-boss-intro-unmade-0143: no intro where our game has 
     SUBCASE("boss not made, door entry off (unread or read gone): no intro, one chat line naming the starter") {
         Director c;
         c.SetDoorEntry(false);  // build-boss-rooms-0144: every event-appear room takes the door entry when on
+        const auto* door = CoopBossDoor::RowFor(kVolvagia);
+        REQUIRE(door != nullptr);
+        const auto outside = [&](std::uint8_t self) { return At(CoopBossDoor::StandFor(*door, self), self, false, fire); };
         c.Receive(start);
-        Actions out = c.Tick(at(2), {}, 1'100'000);
+        Actions out = c.Tick(outside(2), {}, 1'100'000);
         CHECK_FALSE(out.play);
         REQUIRE(out.chat.size() == 1);
         CHECK(out.chat[0].player == 1);
         CHECK(out.chat[0].text == "started the fight with Volvagia: walk in through the boss door");
         CHECK(c.phase(kVolvagia) == Phase::intro);
-        CHECK(c.Tick(at(2), {}, 1'200'000).chat.empty());  // once per fight
+        CHECK(c.Tick(outside(2), {}, 1'200'000).chat.empty());  // once per fight
         Director d;
         d.SetDoorEntry(false);
         d.Receive(start);
-        Local gone = at(3);
+        Local gone = outside(3);
         gone.boss_made = false;
         Actions out3 = d.Tick(gone, {}, 1'100'000);
         CHECK_FALSE(out3.play);
         CHECK(out3.chat.size() == 1);
+        // In the room already (he walked in beside the starter): not told to walk in.
+        Director e;
+        e.Receive(start);
+        Actions in = e.Tick(at(2), {}, 1'100'000);
+        CHECK_FALSE(in.play);
+        CHECK_FALSE(in.move_to);
+        CHECK(in.chat.empty());
+        // Before Jabu-Jabu's door, inside her room's circle: told, at the start and late.
+        const auto* jabu_room = CoopBoss::RoomByIndex(2);
+        const auto* jabu_door = CoopBossDoor::RowFor(2);
+        REQUIRE(jabu_room != nullptr);
+        REQUIRE(jabu_door != nullptr);
+        const std::string jabu(jabu_room->scene);
+        const Vec stand = CoopBossDoor::StandFor(*jabu_door, 2);
+        REQUIRE(CoopBoss::Inside(*jabu_room, stand));
+        proto::BossScene barinade = Scene(1, 2, proto::BossSceneKind::intro_start, CoopBoss::ArrivalFor(*jabu_room, 1), jabu);
+        Director g;
+        g.Receive(barinade);
+        CHECK(g.Tick(At(stand, 2, false, jabu), {}, 1'100'000).chat.size() == 1);
+        barinade.start_in_ms = 250;
+        Director h;
+        h.Receive(barinade);
+        h.Tick(At(stand, 2, false, "LakeHylia"), {}, 1'000'000);
+        h.Tick(At(stand, 2, false, "LakeHylia"), {}, 1'300'000);
+        CHECK(h.Tick(At(stand, 2, false, jabu), {}, 5'000'000).chat.size() == 1);
     }
     SUBCASE("boss not made, door entry on (phase 2, build-boss-rooms-0144): no intro, no chat, the door entry instead") {
         Director c;
