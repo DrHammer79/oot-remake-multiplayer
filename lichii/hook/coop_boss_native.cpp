@@ -2,6 +2,7 @@
 #include "coop_boss_native.h"
 #include "coop/protocol/animation_words.hpp"
 #include "coop_morpha_ride.h"
+#include "coop_phantom_painting.h"
 #include "coop_objects_sync.h"
 
 #include <algorithm>
@@ -2298,6 +2299,30 @@ void Table::MorphaRide(CoopPuppet::Guest& guest, std::uint64_t bsa, Entry& e) {
     }
 }
 
+void Table::PhantomPainting(CoopPuppet::Guest& guest, Entry& e) {
+    if (e.name != CoopPhantomPainting::kPhantomGanon) {
+        return;
+    }
+    const auto block =
+        e.dying || e.event_held ? std::nullopt : CoopPhantomPainting::Find(guest, e.actor);
+    if (!block || !CoopPhantomPainting::WaitsForPainting(guest, *block).value_or(false)) {
+        e.painting_waited_ms = 0;
+        return;
+    }
+    // (A menu that stops the world counts too: a notification more is one his painting got already, or gets a little
+    // early. It changes no choice of his.)
+    e.painting_waited_ms += step_ms_;
+    if (e.painting_waited_ms < kPaintingWaitMs) {
+        return;
+    }
+    e.painting_waited_ms = 0;
+    if (CoopPhantomPainting::SendDisappear(guest, *block)) {
+        ++counts_.paintings_freed;
+        Note(e.name + ": waited " + std::to_string(kPaintingWaitMs / 1000) +
+             " s for his next painting (his way into the last one was cut): that one told he is in it");
+    }
+}
+
 void Table::PlanAfterEvent(Entry& e, const Boss& b) {
     // fix-boss-takeover-edges-0145 (2): made ours inside our own event (or its after-time), which held every plan.
     // Its own AI ran its body all that time (OwnTime: its asks made, its skipped ones made late at the event's start),
@@ -3176,6 +3201,7 @@ bool Table::StepOne(CoopPuppet::Guest& guest, std::uint64_t bsa, Entry& e, std::
     }
     if (e.role == Role::owner) {
         MorphaRide(guest, bsa, e);  // (before any choice of its AI's below)
+        PhantomPainting(guest, e);
         // What we send as the brain now is what our game's boss is in
         // (also right after we took the boss over from a copy).
         // Not during our event: its verbs are the cutscene's; once it is

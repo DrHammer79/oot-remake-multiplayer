@@ -80,8 +80,9 @@ inline bool KeepAtTakeover(const Records& r, std::optional<std::int32_t> owner_v
     return owner_verb == kRideVerb && CanRide(r);
 }
 
-// The block's address, none when not read.
-inline std::optional<std::uint64_t> Find(CoopPuppet::Guest& guest, std::uint64_t actor) {
+// The address of the actor's native block of this name (hers), none when not read.
+inline std::optional<std::uint64_t> Find(CoopPuppet::Guest& guest, std::uint64_t actor,
+                                         std::string_view block_name = kBlockName) {
     const auto pointer = [&guest](std::uint64_t at) {
         std::uint64_t v = 0;
         return guest.Read(at, &v, sizeof v) && v != ~std::uint64_t{0} ? v : std::uint64_t{0};
@@ -105,9 +106,9 @@ inline std::optional<std::uint64_t> Find(CoopPuppet::Guest& guest, std::uint64_t
     }
     for (std::int32_t i = 0; i < names && i < blocks; ++i) {
         const std::uint64_t name = pointer(name_list + 8 * static_cast<std::uint64_t>(i));
-        std::array<char, kBlockName.size() + 1> text{};
+        std::string text(block_name.size() + 1, '\0');
         if (name != 0 && guest.Read(name, text.data(), text.size()) && text.back() == '\0' &&
-            std::string_view(text.data(), kBlockName.size()) == kBlockName) {
+            std::string_view(text.data(), block_name.size()) == block_name) {
             const std::uint64_t block = pointer(block_list + 8 * static_cast<std::uint64_t>(i));
             return block != 0 ? std::optional(block) : std::nullopt;
         }

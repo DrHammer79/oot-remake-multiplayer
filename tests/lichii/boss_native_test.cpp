@@ -14,6 +14,7 @@
 #include <thread>
 
 #include "../../lichii/hook/coop_morpha_ride.h"
+#include "../../lichii/hook/coop_phantom_painting.h"
 #include "coop_boss_native.h"
 
 using namespace CoopBossNative;
@@ -9973,7 +9974,7 @@ std::uint64_t RideRecord(std::size_t i) {
 }
 
 // Her actor's blackboard with two native blocks, hers the second.
-void WriteMorphaBoard(FakeGuest& g) {
+void WriteMorphaBoard(FakeGuest& g, std::string_view block_name = CoopMorphaRide::kBlockName) {
     const auto put = [&g](std::uint64_t at, auto v) { g.Write(at, &v, sizeof v); };
     const auto text = [&g](std::uint64_t at, std::string_view t) { g.Write(at, t.data(), t.size()); };
     put(kActor + CoopMorphaRide::addr::kActorComponents, std::uint64_t{0x5100000});
@@ -9986,7 +9987,7 @@ void WriteMorphaBoard(FakeGuest& g) {
     put(0x5400000, std::uint64_t{0x5600000});
     put(0x5400008, std::uint64_t{0x5600100});
     text(0x5600000, "SomeOtherBlock");
-    text(0x5600100, CoopMorphaRide::kBlockName);
+    text(0x5600100, block_name);
     put(0x5500000, std::uint64_t{0x5700000});
     put(0x5500008, kRideBlock);
 }
@@ -10146,6 +10147,59 @@ TEST_CASE("our Morpha waiting for a ride that cannot start: her AI chooses again
         if (frees) {
             CHECK(at - 1000 >= Table::kRideWaitMs);
             CHECK(RideText(g) == "none");
+        }
+    }
+}
+
+TEST_CASE("our Phantom Ganon waiting for his next painting: the one he left gets its notification, no other wait") {
+    // taken_over: a copy made ours inside his 'disappear' (verb 96); his own: a hit cut it, nobody handed him over.
+    // short_wait: the painting ends its show after 4 s, as in a healthy ride.
+    enum class Case { taken_over, his_own, short_wait, no_request, copy, event };
+    for (const Case k : {Case::taken_over, Case::his_own, Case::short_wait, Case::no_request, Case::copy, Case::event}) {
+        CAPTURE(static_cast<int>(k));
+        FakeGuest g;
+        const std::int32_t brain = 6;
+        g.Write(kBsa + addr::kBsaBrainVerb, &brain, 4);
+        WriteMorphaBoard(g, CoopPhantomPainting::kBlockName);
+        const std::uint64_t at = kRideBlock + CoopPhantomPainting::kRequests;
+        const auto set = [&](std::uint8_t v) { g.Write(at, &v, 1); };
+        const auto get = [&] {
+            std::uint8_t v = 0;
+            g.Read(at, &v, 1);
+            return v;
+        };
+        Table t;
+        std::uint64_t now = 1000;
+        t.SetClock([&now] { return now; });
+        t.SetOn(true, true);
+        t.SetTurns(true);
+        t.Publish({Phantom(k == Case::taken_over || k == Case::copy ? Role::copy : Role::owner)});
+        SetVerb(g, 96);
+        t.Step(g, false, 0, kMain);
+        if (k == Case::taken_over) {
+            t.Publish({Phantom(Role::owner)});
+        }
+        if (k == Case::event) {
+            t.SetEvent(true);
+        }
+        SetVerb(g, 40);
+        constexpr std::uint8_t kOther = 1;  // another request bit: left alone
+        set(k == Case::no_request ? kOther : kOther | CoopPhantomPainting::kNextPainting);
+        const std::uint64_t start = now;
+        while (get() < CoopPhantomPainting::kSendDisappear && now < start + Table::kPaintingWaitMs + 1000) {
+            now += 16;
+            if (k == Case::short_wait && now >= start + 4000) {
+                set(kOther);
+            }
+            t.Step(g, false, 0, kMain);
+        }
+        const bool frees = k == Case::taken_over || k == Case::his_own;
+        CHECK(t.Totals().paintings_freed == (frees ? 1u : 0u));
+        CHECK(((get() & CoopPhantomPainting::kSendDisappear) != 0) == frees);
+        CHECK((get() & kOther) != 0);
+        if (frees) {
+            CHECK((get() & CoopPhantomPainting::kNextPainting) != 0);  // his request goes on by itself
+            CHECK(now - start >= Table::kPaintingWaitMs);
         }
     }
 }

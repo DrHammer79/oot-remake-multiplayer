@@ -708,6 +708,7 @@ struct Counts {
     std::uint64_t owner_stalls = 0;   // row 149: our boss held one move kStallSteps with no life change: re-chosen
     std::uint64_t rides_cleared = 0;  // Morpha made ours: her stale ride records cleared (coop_morpha_ride.h)
     std::uint64_t rides_kept = 0;     // the same, her old owner's ride goes on here
+    std::uint64_t paintings_freed = 0;  // our Phantom Ganon waited kPaintingWaitMs for his next painting: freed
     std::uint64_t rides_stuck = 0;    // our Morpha waited kRideWaitMs for a ride that cannot start: re-chosen
     std::uint64_t owner_rechosen = 0; // its brain verb set again by our caller (a stall, or a copy just made ours)
     std::uint64_t owner_restarted = 0; // row 178: a copy made ours mid-move: that move started over as ours
@@ -863,7 +864,7 @@ public:
     // one is here; replayed hits name our Link): each player gets the boss in their own game by its turns. Off: only
     // FightsPlayerOnly's two (Phantom Ganon, Ganondorf), as before.
     void SetTurns(bool on);
-    // The clock (ms, steady) of MorphaRide's wait; a test gives its own.
+    // The clock (ms, steady) of MorphaRide's and PhantomPainting's waits; a test gives its own.
     void SetClock(std::function<std::uint64_t()> now_ms);
     bool TurnsOn() const;
     // design-boss-owner-model-0144 P1c (LICHII_COOP_BOSS_TAKEOVER_WATCH, TakeoverWatchSwitch): our boss that holds one
@@ -1263,6 +1264,9 @@ public:
     // menu with the world standing still counts nothing); one step counts kRideStepMaxMs at most (a hitch, a load).
     static constexpr std::uint64_t kRideSettleSteps = 60;
     static constexpr std::uint64_t kRideWaitMs = 15000;
+    // Phantom Ganon's next painting (coop_phantom_painting.h): how long our own may wait for it before the painting he
+    // left is told he is in it. It waits only while that painting plays its end (a second or two).
+    static constexpr std::uint64_t kPaintingWaitMs = 5000;
     static constexpr std::uint64_t kRideStepMaxMs = 100;
     static constexpr int kMaxStallRechoices = 3;  // per held move; then left (the server's hand-over is next)
     // rca-enemy-watch-pairs-0145 3.B: a body that moved more than this from where its held stretch began travels (King
@@ -1473,6 +1477,7 @@ private:
         bool rechoose = false;
         std::uint64_t ride_settle_until = 0;  // Morpha made ours: her ride records are looked at until this step (0: no)
         std::optional<std::int32_t> ride_owner_verb;  // the action verb her old owner was in then
+        std::uint64_t painting_waited_ms = 0;  // ours, his next painting asked and none picked, for this long
         std::uint64_t ride_waited_ms = 0;  // ours, asking a ride that cannot start, for this long
         // fix-enemy-frozen-until-hit-0144: a plain copy's own brain's last ask of a phase other than its owner's (skipped
         // and told, OnBrainVerb's plain_wants); none once it asks the owner's phase again or its role changes.
@@ -1678,6 +1683,9 @@ private:
     // her AI chooses; our Morpha in a ride that cannot start is the last net's.
     void ArmRideSettle(Entry& e, std::string_view name);
     void MorphaRide(CoopPuppet::Guest& guest, std::uint64_t bsa, Entry& e);
+    // Our Phantom Ganon whose 'disappear' was cut (a hand-over, a hit) owes a painting its notification: sent by his own
+    // game code after kPaintingWaitMs (coop_phantom_painting.h).
+    void PhantomPainting(CoopPuppet::Guest& guest, Entry& e);
     // fix-boss-takeover-edges-0145 (2): Entry::event_plan's plan, once, when our event and its after-time are over.
     void PlanAfterEvent(Entry& e, const Boss& b);
     void Fall(Entry& e, const Boss& b);   // row 178's fall guard (Publish; a boss, owner or copy: its start)
