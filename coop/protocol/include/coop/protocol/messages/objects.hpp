@@ -976,6 +976,10 @@ struct BossScene {
 // An intro_start whose start_in_ms is this asks the boss's owner to start it (the design, C2: a copy's game asked its
 // boss's start first): the owner's game asks its own and starts it for the area at a shared time; others wait for it.
 inline constexpr std::uint16_t kBossSceneAskOwner = 0xffff;
+// An intro_start whose start_in_ms is this starts nothing: the sender's game made the boss again in a fight that is on
+// and asks which of its later stages the others are past (fix-twinrova-wipe-catch-up-0153). A game with such a stage in
+// it now answers with intro_end of that stage's row; every other game ignores it.
+inline constexpr std::uint16_t kBossSceneAskStages = 0xfffe;
 
 // BOSS_HEART: one shared heart container per boss. A client sends a claim
 // (given false) when its own game's maximum life rose in a beaten boss's

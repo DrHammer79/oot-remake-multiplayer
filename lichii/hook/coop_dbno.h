@@ -356,6 +356,10 @@ struct Input {
         bool revive_all = false;   // the result: every Link up again, so the trip home can run
         bool operator==(const Run&) const = default;
     } run;
+    // fix-trial-bleed-out-in-pick-0153: the whole party's world is held (a Trial of Courage pick: every game of the
+    // run holds its world until each player has picked, CoopRogue::PartyHeld), so no Link can move to help. No down
+    // clock takes time meanwhile. Never set for a hold of one game only (a menu, an event, a load): the others move on.
+    bool world_held = false;
 };
 
 // The rules in a run (design-rogue-core 4.4): on; bleed-out and revive hold the session's (the host's DBNO values);
@@ -514,6 +518,9 @@ public:
     // Bleed-out time left now: what they said, less the time since (it stands
     // still while someone revives them).
     static std::uint64_t LeftUs(const Entry& entry, std::uint64_t now_us);
+    // The party's world held this frame (Input::world_held): no time since what they said. Each held frame, so our
+    // view goes on from there after it (they send nothing while their clock stands still).
+    void Held(std::uint64_t now_us);
     // design-dbno-boss-revive-grow-0142: the hold the downed game counts (its DBNO_STATE hold_tenths), the pace of
     // our ring; before it has told one (no entry, or 0): the rules' hold.
     static std::uint64_t HoldUs(const std::optional<Entry>& entry, const Rules& rules);
@@ -680,6 +687,25 @@ public:
 
 private:
     bool held_ = false;
+};
+// owner-trial-pick-while-downed-0152: one button (B, the revive) while a page of a run (its pick, its result card) may
+// be open: one pressed under the page is the page's until let go (B skips the pick, never a revive). One held from
+// before it opened goes on (the revive under way is not cut off). With no page: the button as it is held. Pad thread.
+class PagePress {
+public:
+    bool Step(bool pressed, bool page) {
+        if (!pressed) {
+            page_ = false;
+        } else if (page && !was_) {
+            page_ = true;
+        }
+        was_ = pressed;
+        return pressed && !page_;
+    }
+
+private:
+    bool was_ = false;
+    bool page_ = false;
 };
 // What it gets from a player beside a downed one: everything but the revive button (pad::revive); A goes to the
 // game (its Lift of a downed young teammate, row 317).

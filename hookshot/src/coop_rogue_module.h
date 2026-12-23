@@ -91,11 +91,22 @@ void MenuRejoin();
 
 // ---- design-rogue-levelup P1 (coop_rogue_levels.h) ----
 // The run as the level glue sees it (any thread, never waits on the trip's steps): nothing while idle (one load).
+// design-trial-run-pages-0153 P3: who the gather waits for, as our game counts it (coop_rogue_module.cpp PartyNow): the
+// players (their split-screen seats too) not in the arena yet, and the names of those players.
+struct GatherWait {
+    int count = 0;
+    std::vector<std::string> names = {};
+};
 struct RunView {
     CoopRogue::RunInfo info;
     bool owner = true;      // solo / host: our game owns the run
     bool in_arena = false;  // trial_me phase in_arena (design-rogue-levelup: the pick screen is made from here on)
     bool left = false;      // a guest whose run ended by its own way out (Leave run, a lost link: GuestDrop), till home
+    // design-trial-run-pages-0153: at the result (the card's choices)
+    bool orphaned = false;    // the run's owner is gone: nobody chooses Again or Back
+    bool host_guest = false;  // our game owns the run, its session names another player the host: Back, never Again
+    bool waiting = false;     // P3: in the arena, but in the run only from the next wave (came while a wave ran)
+    GatherWait gather_wait = {};   // ... in the gather, once we are in the arena
 };
 std::optional<RunView> RunNow();
 // A kill's XP into the party's pool (design-rogue-hordes "OnKill(kind, elite, xp) to levelup's party pool"; host or
