@@ -4481,6 +4481,7 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
             notes_.emplace_back((raised ? "hv raise: shared " : "rogue: made here: shared ") + s->name);
         } else if (s->hash != 0 && s->hash != kNoHash) {
             o.id = {proto::ObjectKind::placed, 0, s->hash};
+            std::erase_if(was_ours_, [&](const auto& w) { return w.second.first == s->address; });  // (another actor there)
             o.late = (IsAnnounced(s->name) && now_us - scene_since_ >= kLateUs) || IsLateEncounter(s->name);
             held_.erase(o.id);  // our own one: no copy needed
             // Our own one of an announced copy came: the copy goes.
@@ -6174,7 +6175,7 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
                 if (Object* own = OwnHatchling(*spawn->state.position, now_us); own != nullptr) {
                     own->id = spawn->id;
                     own->own_hatch_us = 0;
-                    owners_[spawn->id] = {spawn->id.maker, 0};
+                    owners_[spawn->id] = {returned ? spawn->player_number : spawn->id.maker, 0};
                     notes_.emplace_back("our own hatchling is player " + std::to_string(spawn->id.maker) +
                                         "'s: " + spawn->actor);
                     continue;
