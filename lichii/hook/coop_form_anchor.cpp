@@ -582,6 +582,7 @@ std::optional<CoopPuppet::Call> Anchor::Next(CoopPuppet::Guest& guest) {
                 break;
             case MoveState::Do::back:
                 say_("anchor: our Link's controller back on the ground move state");
+                frees_ = 0;  // (the next spell says its Free asks again)
                 if (auto c = FreeCall(guest, addr::kFreeLeave)) {
                     return c;
                 }
