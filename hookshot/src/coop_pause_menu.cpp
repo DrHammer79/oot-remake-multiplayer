@@ -19,6 +19,7 @@
 #include "coop_list_pages.h"
 #include "coop_menu_tint.h"
 #include "coop_rogue_feats.h"
+#include "coop_rogue_kits.h"
 #include "coop_rogue_run.h"
 #include "coop_steam_link.h"
 
@@ -783,7 +784,14 @@ Menu::Line Menu::TrialRow() const {
                                                        : std::string("Off"));
     r.own_value = t.state == 3;   // ("Wave 3": a number, never looked up)
     return {r, Act::kOpenTrial,
-            "Waves of enemies in a sealed arena, with a starter kit. Your story save is not changed."};
+            "Waves of enemies in a sealed arena, with a kit you pick. Your story save is not changed."};
+}
+
+// Each player's own kit, a guest's too: turned while no run is on, and not while the run we left may take us back (we
+// come back with the kit we left with).
+bool Menu::TrialKitPick() const {
+    const Session::Trial& t = session_.trial;
+    return t.shown && t.offered && !TrialOn() && (t.host_state == 0 || t.never_in);
 }
 
 void Menu::TrialLines(std::vector<Line>& out) const {
@@ -805,6 +813,16 @@ void Menu::TrialLines(std::vector<Line>& out) const {
                    "Field at dusk (a story file that has reached the field)."};
         arena.read = !pick;
         out.push_back(arena);
+    }
+    if (t.state != 5) {   // design-trial-hero-kits-0153 (not at the result: its lines fill the page, Again keeps the kit)
+        const bool pick = TrialKitPick();
+        const auto& kit = CoopRogueKits::Of(pick ? CoopRogueKits::ByKey(options_.trial_kit) : t.kit);
+        Row r = Choice("Kit", std::string(kit.name));
+        r.fixed = !pick;
+        r.left = r.right = pick;
+        Line line{r, Act::kTrialKit, "What you start a run with; every player picks their own. " + std::string(kit.help)};
+        line.read = !pick;
+        out.push_back(line);
     }
     if (TrialOn()) {
         static constexpr const char* kStates[] = {"Off", "Travelling", "Get ready", "Wave", "Over", "Result", "Going back"};
@@ -846,9 +864,9 @@ void Menu::TrialLines(std::vector<Line>& out) const {
             out.push_back({Action(t.never_in ? "Join run" : "Rejoin run", "", ending), Act::kTrialRejoin,
                            ending ? std::string("The run is ending: wait for the host's next one.")
                            : t.never_in
-                               ? std::string("Saves, then the title screen and a starter kit. You join at the next "
+                               ? std::string("Saves, then the title screen and your kit. You join at the next "
                                              "wave and get the picks the party has earned.")
-                               : std::string("Saves, then the title screen and a fresh starter kit. You keep your "
+                               : std::string("Saves, then the title screen and your kit, fresh. You keep your "
                                              "picks.")});
             return;
         }
@@ -874,15 +892,15 @@ void Menu::TrialLines(std::vector<Line>& out) const {
     }
     if (session_.trial.state == 5) {
         if (!Guest()) {
-            out.push_back({Action("Again", ""), Act::kTrialAgain, "A fresh run from wave 1, with the starter kit again."});
+            out.push_back({Action("Again", ""), Act::kTrialAgain, "A fresh run from wave 1, with your kit again."});
         }
         out.push_back({Action("Back", ""), Act::kTrialBack, "Back to your story file as it was saved."});
         return;
     }
     if (!TrialOn()) {
         out.push_back({Action("Start run", "", !t.problem.empty()), Act::kTrialStart,
-                       t.problem.empty() ? std::string("Saves, goes to the title and loads a run file with a "
-                                                       "starter kit, then the arena. Your story save stays as it was.")
+                       t.problem.empty() ? std::string("Saves, goes to the title and loads a run file with "
+                                                       "your kit, then the arena. Your story save stays as it was.")
                                          : t.problem});
         return;
     }
@@ -1646,6 +1664,9 @@ std::vector<Menu::Line> Menu::Lines() const {
         out.push_back({Toggle("Name tags", options_.name_tags), Act::kNameTags,
                        "The other players' names over their heads. Off: you see no name tags; nothing changes for "
                        "the others."});
+        out.push_back({Choice("Party health", options_.party_bar ? "Bar" : "Hearts"), Act::kPartyHealth,
+                       "The other players' health at the left of the screen: rows of hearts, or one small bar each. "
+                       "Your own hearts stay as they are."});
         if (!models_.empty()) {   // (design-custom-models-0145 phase 2)
             out.push_back({Toggle("Show others' custom models", options_.others_models), Act::kOthersModels,
                            "Other players in a custom model you have installed too show as that model. Off: they "
@@ -2354,6 +2375,10 @@ void Menu::Move(int step) {
 void Menu::Show(const CoopTitleMenu::Options& options) {
     options_ = options;
     shown_ = options;
+    if (!in_force_read_) {
+        in_force_ = options;
+        in_force_read_ = true;
+    }
     typing_ = false;
     typing_act_ = Act::kNone;
     typing_fresh_ = false;
@@ -3292,6 +3317,7 @@ void Menu::Decide(Act act) {
         Go(Page::kTrialFeats);
         break;
     case Act::kTrialFeatsPage: Change(act, 1); break;
+    case Act::kTrialKit: Change(act, 1); break;
     case Act::kTrialArena: Change(act, 1); break;   // (design-rogue-field-arena F1: A turns it as Right does)
     case Act::kTrialInfo: break;   // (read only)
     case Act::kTrialFeatRewards: Change(act, 0); break;
@@ -3570,6 +3596,7 @@ void Menu::Decide(Act act) {
     case Act::kMapPlayers:
     case Act::kMapNames:
     case Act::kNameTags:
+    case Act::kPartyHealth:
     case Act::kOthersModels:
     case Act::kModel:
     case Act::kEnemyHearts:
@@ -3867,6 +3894,10 @@ void Menu::Change(Act act, int step) {
         options_.auto_rejoin = step > 0 ? true : step < 0 ? false : !options_.auto_rejoin;
         request_ = Request{Request::Kind::kSave, {}};
         break;
+    case Act::kPartyHealth:   // (Hearts, Bar)
+        options_.party_bar = step > 0 ? true : step < 0 ? false : !options_.party_bar;
+        request_ = Request{Request::Kind::kSave, {}};
+        break;
     case Act::kEnemyHearts:
         options_.enemy_hearts = step > 0 ? true : step < 0 ? false : !options_.enemy_hearts;
         request_ = Request{Request::Kind::kSave, {}};
@@ -3918,6 +3949,12 @@ void Menu::Change(Act act, int step) {
         request_ = Request{Request::Kind::kSave, {}};
         break;
     }
+    case Act::kTrialKit:
+        if (!TrialKitPick()) break;
+        options_.trial_kit =
+            std::string(CoopRogueKits::Of(CoopRogueKits::Next(CoopRogueKits::ByKey(options_.trial_kit), step)).key);
+        request_ = Request{Request::Kind::kSave, {}};
+        break;
     case Act::kRace: {
         const bool want = step > 0 ? true : step < 0 ? false : !options_.race;
         if (want && !options_.race && options_.hv.on) break;   // (its row says why)
@@ -5129,7 +5166,7 @@ Page Menu::SettingsGroup(Act act) {
     case Act::kController: case Act::kKeyboard: case Act::kOpenCommands:
     case Act::kAimStick: case Act::kAimStick2: case Act::kAimStick3: case Act::kAimStick4:
         return Page::kSetControls;
-    case Act::kMapPlayers: case Act::kMapNames: case Act::kNameTags:
+    case Act::kMapPlayers: case Act::kMapNames: case Act::kNameTags: case Act::kPartyHealth:
         return Page::kSetMap;
     case Act::kOthersModels:
         return Page::kSetYou;

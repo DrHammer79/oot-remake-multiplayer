@@ -22,6 +22,7 @@
 #include "coop_pause_world_mode.h"
 #include "coop_switch_stand_mode.h"
 #include "coop_pickup_share.h"
+#include "coop_rogue_kits.h"
 #include "coop_name_privacy.h"
 #include "coop_runtime.h"
 #include "coop_host_sym.h"
@@ -278,6 +279,7 @@ CoopTitleMenu::Options ReadOptions() {
     CoopPickupShare::SetChoice(o.pickups_shared);       // (and item pickups, design-shared-pickups-0143)
     CoopPauseWorldMode::SetChoice(o.pause_world);       // (and the world runs in menus, row 299)
     CoopHvMode::SetChoice(o.hv);                        // (Heroes vs Villains)
+    CoopRogueKits::SetChoice(o.trial_kit);              // (our own kit of a Trial run, a guest's too)
     if (o.name.empty() && !g_fallback_name.empty()) {
         o.name = g_fallback_name;
     }
