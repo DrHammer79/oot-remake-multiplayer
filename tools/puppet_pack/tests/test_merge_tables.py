@@ -2453,6 +2453,30 @@ class OneTimeKeysTest(unittest.TestCase):
         self.assertFalse(os.path.exists(os.path.join(self.mods, mt.ONE_TIME_FILE)))
 
 
+def menu_sequence(root="old", more=(), links=(), modules=()):
+    """A small menu sequence file of our own: the nodes "old" and "items" (a page), `more` new ones, `links` [(from, to)]
+    by a "Prev" transition, `modules` more modules used; the menu starts at `root`."""
+    from puppet_pack import ainb
+    s = ainb.Sequence()
+    s.version, s.pool, s.name = 0x408, b"\0", "TestMenu"
+    s.header = {a: 0 for a in (0x14, 0x18, 0x1C, 0x44, 0x54, 0x58, 0x60, 0x64)}
+    s.fixed = {h: bytes(4) for h in ainb._FIXED}
+
+    def guid(name):
+        return name.encode()[:16].ljust(16, b"_")
+    s.nodes = {}
+    for name in ("old", "items", *more):
+        s.nodes[guid(name)] = {
+            "kind": 1, "more": 0, "flags": 0, "name": name, "hash": 0, "zero": 0, "extra": (0,) * 5,
+            "immediates": [[] for _ in range(6)], "inputs": [[] for _ in range(6)],
+            "outputs": [[] for _ in range(6)], "links": [[] for _ in range(ainb.PLUGS)]}
+    for a, b in links:
+        s.nodes[guid(a)]["links"][ainb.TRANSITION].append((guid(b), (0x80000000, "Prev"), ()))
+    s.commands = [("Root", guid("cmd"), guid(root), -1)]
+    s.modules = [(m, "Sequence", 1) for m in ("Items.module.ainb", *modules)]
+    return ainb.write_sequence(s)
+
+
 class MergeMembersTest(unittest.TestCase):
     """merge_members: the pack's menu archives into another mod's copy that wins them (the Character Select mod ships
     Mals/USen and the Common layout archive too; the game read the mod's whole file and the co-op menus lost theirs)."""
@@ -3479,6 +3503,126 @@ class MergeMembersTest(unittest.TestCase):
         self.assertEqual(mt.combine_layouts(game, [bytes(mod), target]), got)          # (the nearer's onto the other)
         self.assertIsNone(mt.combine_layouts(game, [target, b"x" + game]))             # (neither in place)
 
+    def test_carry_in_place_finds_a_run_whose_offsets_moved_in_a_grown_layout(self):
+        # (animation keys: an offset to a name, then the value. The other mod's layout grew, so its names are further on)
+        def keys(shift, at=lambda i: 0x400 + 16 * i, value=lambda i: 0):
+            return b"".join(struct.pack("<QII", at(i) + shift, 0, value(i)) for i in range(64))
+        game = keys(0) + b"names of the game".ljust(0x400, b".")
+        mod = bytearray(game)
+        mod[16 * 20 + 12:16 * 20 + 16] = struct.pack("<f", 3.0)
+        target = b"new pane" * 4 + keys(0x40) + b"names of the game and more".ljust(0x500, b".")
+        want = bytearray(target)
+        want[32 + 16 * 20 + 12:32 + 16 * 20 + 16] = struct.pack("<f", 3.0)
+        # (every key looks like every other but for its name's offset: a single one is found by the kind before it)
+        got = mt.carry_in_place(game, bytes(mod), target)
+        self.assertIsNone(got)   # (one distance fits several places: never guessed)
+        head = struct.pack("<QQ", 0x28, 77)
+        game2, target2 = head + game, target[:32] + head + target[32:]
+        mod2 = bytearray(game2)
+        mod2[16 + 12:16 + 16] = struct.pack("<f", 3.0)
+        want2 = bytearray(target2)
+        want2[48 + 12:48 + 16] = struct.pack("<f", 3.0)
+        self.assertEqual(mt.carry_in_place(game2, bytes(mod2), target2), bytes(want2))
+
+    def test_carry_in_place_never_writes_a_moved_offset_back(self):
+        # (review of the first fix: a run over an offset target has moved wrote the game's own value back)
+        def layout(at, a=1, b=2, size=0x400):
+            return (b"head of a pane, once in it".ljust(32, b"-") + struct.pack("<QQQ", a, at, b)
+                    + b"tail of a pane, once in it".ljust(32, b"+")).ljust(size, b".")
+        game = layout(0x200)
+        grown = layout(0x240, size=0x440)
+        self.assertEqual(mt.carry_in_place(game, layout(0x200, 5, 6), grown), layout(0x240, 5, 6, 0x440))
+        self.assertIsNone(mt.carry_in_place(game, layout(0x210), grown))         # (the moved offset itself changed)
+        self.assertIsNone(mt.carry_in_place(game, layout(0x210, 5, 6), grown))   # (... inside a longer run)
+        self.assertIsNone(mt.carry_in_place(game, layout(0x210), layout(0x200, size=0x440)))   # (may have moved)
+        self.assertEqual(mt.carry_in_place(game, layout(0x210), game[:-1] + b"!"),
+                         layout(0x210)[:-1] + b"!")   # (same size: nothing moved)
+
+    def test_the_stamp_says_whether_our_tabs_are_in_the_strip(self):
+        # (the game holds its Characters page only by this line: coop_rando.cpp LayoutsWithOurs)
+        from unittest import mock
+        rel, strip = mt.pause_menu.COMMON_ARCHIVE, mt.pause_menu.OVERLAY_LAYOUT
+        with mock.patch.object(mt.pause_menu, "has_tabs", lambda d: d.endswith(b"+tabs")):
+            self.assertEqual(mt.tabs_line(rel, [("A", b"a"), (strip, b"his+tabs"), (strip, b"his+tabs")]),
+                             mt.STAMP_TABS + "\n")
+            self.assertEqual(mt.tabs_line(rel, [(strip, b"his+tabs"), (strip, b"his")]), "")   # (an edit that failed)
+            self.assertEqual(mt.tabs_line(rel, [("A", b"a")]), "")
+            self.assertEqual(mt.tabs_line(MALS, [(strip, b"his+tabs")]), "")
+        self.assertFalse(mt.pause_menu.has_tabs(b"not a layout"))
+        for rest in ("", "fit x 1\n", mt.STAMP_TABS + "\n", "fit x 1\n" + mt.STAMP_TABS + "\nprev a 1 2\n"):
+            self.assertTrue(mt.stamp_holds("head\n" + rest, "head\n"), rest)
+        self.assertFalse(mt.stamp_holds("head\nin another\n", "head\n"))
+
+    def test_the_partys_bars_only_with_a_pack_that_has_their_layout(self):
+        from unittest import mock
+        n, seen = mt.party_hud.LAYOUT, []
+        with mock.patch.object(mt.party_hud, "RED_BAR", "PaCoopBar_00", create=True), \
+                mock.patch.object(mt.party_hud, "add_party", lambda d, bars=True: seen.append(bars) or d):
+            for pack in ({"PaCoopBar_00.buil": [b""]}, {}):
+                mt.pack_edit(mt.pause_menu.COMMON_ARCHIVE, n, {n: [b"seed"]}, None, pack)
+        self.assertEqual(seen, [True, False])
+
+    def test_the_hud_layout_a_seed_changed_gets_the_party_too(self):
+        # (the seed's own counters on PlayerStatus_00: kept, with the other players' hearts made on each of its copies)
+        n = mt.party_hud.LAYOUT
+        with mock.patch.object(mt.party_hud, "add_party", lambda d: d + b" + party"):
+            got = mt.pack_edit(mt.pause_menu.COMMON_ARCHIVE, n, {n: [b"seed 1", b"seed 2"]}, [b"pack"])
+        self.assertEqual(got, [b"seed 1 + party", b"seed 2 + party"])
+
+    def test_a_layout_the_archive_holds_four_times_is_carried_too(self):
+        # (the game's Common has each layout four times: the carry left those out, and Character Select's header was lost)
+        game = bytes(range(200))
+        his = bytearray(game)
+        his[100] = 0xEE
+        seed = b"grown" + game
+        n = "MenuOverlay_00.buil"
+        both = b"grown" + bytes(his)
+        got = mt.carry_layouts({n: [game] * 4}, ("seed", {n: [seed] * 4}), [("cs", "cs", {n: [bytes(his)] * 4})],
+                               lambda p: p == "cs")
+        self.assertEqual(got, {n: ([both] * 4, ["seed", "cs"], [])})
+        got = mt.carry_layouts({n: [game] * 4}, ("seed", {n: [seed]}), [("cs", "cs", {n: [bytes(his)] * 4})],
+                               lambda p: p == "cs")
+        self.assertEqual(got[n], ([bytes(his)] * 4, ["cs"], ["seed"]))   # (not combined: his, so his menu works)
+
+    def test_carry_in_place_never_writes_into_an_added_copy_of_a_pane(self):
+        # (a mod adds a copy of a part and changes the part itself: the game's bytes are then found once, at the copy)
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import test_snail_layout as tsl
+        game = tsl.make_layout()
+        rec = {p.name: p.record for p in mt.ui_pack.read_layout(game)[0]}["Pa_Src_00"]
+        his = bytearray(game)
+        struct.pack_into("<f", his, rec + 0x1c, 12.0)
+        grown = mt.ui_pack.clone_part(game, "Pa_Src_00", "Pa_New_00")
+        want = bytearray(grown)
+        struct.pack_into("<f", want, rec + 0x1c, 12.0)
+        got = mt.carry_in_place(game, bytes(his), grown)
+        self.assertIn(got, (None, bytes(want)))      # (the part itself or nowhere)
+        seed = bytearray(grown)
+        struct.pack_into("<f", seed, rec + 0x20, 77.0)
+        found = mt._place_of(game, rec + 0x1c, rec + 0x20, bytes(seed))
+        self.assertIsNotNone(found)
+        self.assertNotEqual(found, rec + 0x1c)       # (the search alone takes the copy)
+        self.assertIsNone(mt.carry_in_place(game, bytes(his), bytes(seed)))
+
+    def test_a_repaired_layout_still_takes_another_mods_changes(self):
+        # (own_layouts writes a seed's damaged layout anew before the carry: what another mod changed in place in the
+        # game's still finds its place in it, and the result is whole)
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import test_snail_layout as tsl
+        n = "MenuOverlay_00.buil"
+        game, seed = tsl.make_layout(), tsl.shared_list()   # (the seed's: grown, two parts with one list)
+        mended, shared = mt.snail_layout.own_objects(seed)
+        self.assertGreater(shared, 0)
+        self.assertGreater(len(mended), len(game))
+        at = game.index(struct.pack("<ff", 10.0, -5.0))     # (Pa_Src_00's place)
+        self.assertEqual(mended.count(struct.pack("<ff", 10.0, -5.0)), 1)
+        his = game[:at] + struct.pack("<f", 12.0) + game[at + 4:]
+        got, kept, lost = mt.carry_layouts({n: [game]}, ("seed", {n: [mended]}), [("cs", "cs", {n: [his]})],
+                                           lambda p: p == "cs")[n]
+        self.assertEqual((kept, lost), (["seed", "cs"], []))
+        self.assertEqual(got, [mended.replace(struct.pack("<ff", 10.0, -5.0), struct.pack("<ff", 12.0, -5.0))])
+        self.assertEqual(mt.snail_layout.own_objects(got[0]), (got[0], 0))
+
     def test_two_mods_without_the_pack_are_merged_too(self):
         self.put_seed()
         shutil.rmtree(self.pack)
@@ -3602,6 +3746,48 @@ class MergeMembersTest(unittest.TestCase):
         self.assertIn("already", next(l for l in self.lines if cat in l))
         mt.undo(self.mods, say=self.lines.append)            # --undo: his own table back
         self.assertEqual(read(os.path.join(self.mod, "romfs", *cat.split("/"))), his_raw)
+
+    def test_a_seeds_menu_sequence_keeps_the_way_to_the_characters_page(self):
+        # fix-ootrr-menu-3: an OOTRR seed that says order = "last" and Character Select each ship the - menu's sequence.
+        # The seed's was served whole: L onto Characters went to a page nothing opens, and the menu took no button.
+        from puppet_pack import ainb
+        rel, page = "Sequence/MinusMenu.module.ainb", "CharacterMenu.module"
+        his = menu_sequence(more=[page], links=[("items", page)], modules=[page + ".ainb"])
+        seed_raw = menu_sequence(root="reload", more=["reload"], links=[("reload", "old")])
+        seed = os.path.join(self.mods, "randomizer-S1")       # (by name after Character Select: its files win)
+        path = os.path.join(seed, "romfs", *rel.split("/"))
+        self.put(os.path.join(self.romfs, *rel.split("/")), menu_sequence())
+        self.put(os.path.join(self.mod, "romfs", *rel.split("/")), his)
+        self.put(path, seed_raw)
+        failed, _ = self.merge()
+        self.assertEqual(failed, 0, self.lines)
+        got = ainb.read_sequence(read(path))
+        by_name = {n["name"]: (g, n) for g, n in got.nodes.items()}
+        self.assertEqual(sorted(by_name), sorted(["old", "items", "reload", page]))
+        self.assertEqual(got.commands[0][2], by_name["reload"][0])                     # the seed's start
+        self.assertEqual([x[0] for x in by_name["items"][1]["links"][ainb.TRANSITION]], [by_name[page][0]])
+        self.assertIn(page + ".ainb", [m[0] for m in got.modules])
+        self.assertTrue(any(line.startswith("Menus: the game reads ") and rel in line for line in self.lines), self.lines)
+        self.assertEqual(read(mt.mod_original(seed, rel)), seed_raw)
+        merged = read(path)
+        self.merge()                                          # the next start: nothing new
+        self.assertEqual(read(path), merged)
+        mt.undo(self.mods, say=self.lines.append)             # --undo: its own file back
+        self.assertEqual(read(path), seed_raw)
+
+    def test_merge_sequence_rules(self):
+        from puppet_pack import ainb
+        game = menu_sequence()
+        page = menu_sequence(more=["page"], links=[("items", "page")])
+        self.assertEqual(ainb.merge_sequence(page, game, [game, page]), (page, 0))   # nothing new: as it was
+        two, put = ainb.merge_sequence(page, game, [menu_sequence(more=["shop"], links=[("items", "shop")])])
+        self.assertEqual(put, 1)                                                      # both add a way: both stay
+        self.assertEqual([len(n["links"][ainb.TRANSITION]) for n in ainb.read_sequence(two).nodes.values()
+                          if n["name"] == "items"], [2])
+        with self.assertRaises(ainb.AinbError):                                       # two starts: neither is guessed
+            ainb.merge_sequence(menu_sequence(root="a", more=["a"]), game, [menu_sequence(root="b", more=["b"])])
+        with self.assertRaises(ainb.AinbError):
+            ainb.read_sequence(game + b"more")
 
     def test_the_sound_lists_the_mod_wins_get_each_puppets_voice_list(self):
         # fix-puppet-voices-0144 (owner, 0.14.3: every other player spoke with Link's voice): Character Select ships
@@ -4990,8 +5176,8 @@ class MergeTexturesTest(unittest.TestCase):
         self.assertTrue(self.said(f"{self.CS} resized or took out Logo_USEU_00: another mod's change of it is "
                                   "missing."), self.lines)
 
-    def test_a_format_change_or_a_change_outside_the_images_counts_as_reshaping(self):
-        seed_raw = self.put_tex(self.SEED, self.with_tex(self.GAME, "Logo_USEU_00", self.logo, fmt=0x2d02))
+    def test_a_resized_image_or_a_change_outside_the_textures_counts_as_reshaping(self):
+        seed_raw = self.put_tex(self.SEED, self.with_tex(self.GAME, "Logo_USEU_00", self.logo + b"longer"))
         self.merge()
         self.assertEqual(read(self.path(self.SEED)), seed_raw)   # (both reshape: nothing merged)
         self.assertTrue(self.said("each add, take out or resize textures"))
@@ -4999,6 +5185,14 @@ class MergeTexturesTest(unittest.TestCase):
         self.merge()
         self.assertEqual(read(self.path(self.SEED)), seed_raw)
         self.assertTrue(self.said("each add, take out or resize textures"))
+
+    def test_a_texture_whose_record_changed_in_place_goes_into_the_adding_copy_with_its_record(self):
+        # (an OOTRR nightly's Flair sets one texture's channel order: counted as reshaping, the portraits were lost)
+        self.put_tex(self.SEED, self.with_tex(self.GAME, "Logo_USEU_00", self.logo, fmt=0x2d02))
+        self.assertEqual(self.merge()[0], 0)
+        self.assertEqual(self.served(self.SEED), self.expected())
+        got = mt.bntx_layout(zstandard.ZstdDecompressor().decompressobj().decompress(read(self.path(self.SEED))))
+        self.assertEqual(struct.unpack_from("<I", got["Logo_USEU_00"][0], 0x1C - 0x10)[0], 0x2d02)
 
     def test_a_texture_archive_anywhere_in_romfs_is_merged(self):
         rel = "Tex/Npc_Test.bntx.zs"
@@ -5133,6 +5327,27 @@ class ProfileOrderTest(unittest.TestCase):
         self.assertEqual(self.order(), [fierce, nested])   # (both unnamed: by id, local/majoras... last)
         self.write_profile([{"id": f"local/{fierce}", "path": f"mods/{fierce}"}], mods_recorded=True)
         self.assertEqual(self.order(), [fierce])            # (recorded: the nested one was copied in since: off)
+
+    def test_a_mod_that_asks_to_load_last_goes_below_every_other(self):
+        # (fix-ootrr-menu-0152: a randomizer seed's mod.toml says order = "last". Longshot 4 puts such a mod below every
+        # other row, the ones the list does not name too, each group in the list's order (loader/mod.rs put_last), so its
+        # files win wherever the list has it; the merge wrote into Character Select's, which the game did not read)
+        for m in ("seed", "cs", "tail", "free"):
+            self.put_table(m, {len(m): 1})
+        for m, body in (("seed", 'id = "local/seed"\norder = "last"   # wins\n'),
+                        ("tail", "id = 'local/tail'\norder = 'last'\n"),
+                        ("cs", 'id = "local/cs"\norder = "normal"\n[x]\norder = "last"\n')):
+            with open(self.path(m, "mod.toml"), "w") as f:
+                f.write(body)
+        self.write_profile([{"id": "local/seed"}, {"id": "local/tail"}, {"id": "local/cs"}])
+        self.assertEqual(self.order(), ["cs", "free", "seed", "tail"])
+        self.write_profile([{"id": "local/tail"}, {"id": "local/cs"}, {"id": "local/seed"}])
+        self.assertEqual(self.order(), ["cs", "free", "tail", "seed"])
+        # (a mod.toml without an id Longshot takes is no manifest: its order is not read)
+        with open(self.path("seed", "mod.toml"), "w") as f:
+            f.write('order = "last"\n')
+        self.write_profile([{"id": "local/seed"}, {"id": "local/cs"}], mods_recorded=1)
+        self.assertEqual(self.order(), ["seed", "cs"])
 
     def test_a_folder_under_a_mod_toml_folder_is_no_mod(self):
         # (Longshot v4 code_mods::walk and the module's Find stop at a folder with mod.toml: a romfs under it is never
