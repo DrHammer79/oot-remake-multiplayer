@@ -1777,6 +1777,17 @@ TEST_CASE("bad object messages are refused") {
   CHECK(std::get<ObjectRemove>(back).breaker == 0);
   REQUIRE(decode(named, back) == Error::none);
   CHECK(std::get<ObjectRemove>(back).breaker == 3);
+  CHECK_FALSE(std::get<ObjectRemove>(back).own_hit);
+  // By his own hit: the same bytes but the reason (hit), which a game that does not know it reads too.
+  Bytes own;
+  const ObjectRemove hit{2, test::kMadeId, 1, RemoveReason::dead, {1, 2, 3}, 3, true};
+  REQUIRE(encode(hit, own) == Error::none);
+  CHECK(own.size() == named.size());
+  REQUIRE(decode(own, back) == Error::none);
+  CHECK(std::get<ObjectRemove>(back) == hit);
+  CHECK(encode(ObjectRemove{2, test::kMadeId, 1, RemoveReason::dead, {}, 0, true}, out) == Error::bad_value);
+  CHECK(encode(ObjectRemove{2, test::kMadeId, 1, RemoveReason::gone, {}, 3, true}, out) == Error::bad_value);
+  CHECK(encode(ObjectRemove{2, test::kMadeId, 1, RemoveReason::hit, {}, 3}, out) == Error::bad_value);
   CHECK(encode(ObjectRemove{0, test::kMadeId, 0, RemoveReason::dead, {}, kMaxPlayers + 1}, out) == Error::bad_value);
   ObjectSample s{0, test::kMadeId, 0, {}};
   s.state.fuse = nan;

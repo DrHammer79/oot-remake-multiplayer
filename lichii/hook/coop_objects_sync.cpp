@@ -2205,6 +2205,44 @@ bool Sync::OpensProp(const proto::ObjectId& id, const proto::Vec3& at) const {
            Distance(at, *player_) <= kPropOpenReachM;
 }
 
+// design-trial-six-merge-0153: who broke a prop that left our walk goes to its feature. A thrown or smashed pot can go with
+// its life never read at 0, so one gone by our Link was broken by us (as Flush).
+Sync::PropGone Sync::PropLeft(const Object& o, std::uint8_t self) const {
+    PropGone g{o.id, o.name, o.position, o.prop_hit_by, o.prop_hit_by != 0 || (o.life && *o.life <= 0),
+               o.address, o.prop_struck_by};
+    const bool by_us = g.by == 0 && (o.ours_hit_at != 0 ||
+                                     (o.breakable && player_ && Distance(o.position, *player_) <= kBreakNearM));
+    if (by_us) {
+        g.by = self;
+        g.broken = g.broken || o.breakable;
+    }
+    if (g.struck == 0 && o.prop_struck) {
+        g.struck = self;
+    }
+    if (g.struck != 0) {  // (a hit outranks who stood near)
+        g.by = g.struck;
+        g.broken = true;
+    }
+    return g;
+}
+
+void Sync::SayPropEnded(const PropGone& g, std::uint16_t epoch, std::vector<proto::Message>& send) {
+    proto::ObjectRemove r;
+    r.id = g.id;
+    r.epoch = epoch;
+    r.reason = g.broken ? proto::RemoveReason::dead : proto::RemoveReason::gone;
+    r.position = g.at;
+    r.breaker = g.broken ? g.by : std::uint8_t{0};  // (its maker's run gives what was in it)
+    r.own_hit = r.breaker != 0 && r.breaker == g.struck;
+    send.emplace_back(r);
+    for (auto& [key, d] : decided_) {
+        if (d.id == g.id) {
+            d.removed = true;
+            d.dead = true;
+        }
+    }
+}
+
 // fix-trial-pot-host-keeps-broken-0152: a Trial run's chest or pot ended in the game that answered for it. A copy the
 // director made goes with its decided entry; the one our own game made was in no rule of the remove (only copies,
 // placed things and eggs were), so it stood on here, owned by a game that had none.
@@ -2219,14 +2257,18 @@ void Sync::PropRemoved(const proto::ObjectRemove& remove, std::uint8_t self, std
     if (!mine && OwnerOf(remove.id) == self) {
         return;  // (a copy we answer for: told as it leaves our walk)
     }
-    // Who broke it, for the run: its owner's word. Ours may have left our walk before that word came.
-    if (o != nullptr && o->dead_at == 0) {
-        props_gone_.push_back({o->id, o->name, o->position, remove.breaker, dead, o->address});
-    } else if (o == nullptr && left != props_left_.end()) {
-        PropGone g = left->second;
-        g.by = remove.breaker;
-        g.broken = dead;
+    // Who broke it, for the run: its owner's word. Ours may have left our walk before that word came. Whose own hit it
+    // was may be known here alone: a DAMAGE that reached us as the hand-over went out.
+    const auto tell = [&](PropGone g) {
+        if (remove.own_hit) g.struck = remove.breaker;
+        g.by = g.struck != 0 ? g.struck : remove.breaker;
+        g.broken = dead || g.struck != 0;
         props_gone_.push_back(std::move(g));
+    };
+    if (o != nullptr && o->dead_at == 0) {
+        tell({o->id, o->name, o->position, 0, false, o->address, o->prop_struck_by});
+    } else if (o == nullptr && left != props_left_.end()) {
+        tell(left->second);
     }
     if (left != props_left_.end()) {
         props_left_.erase(left);
@@ -2275,6 +2317,14 @@ std::vector<Sync::PropHere> Sync::PropsHere() const {
         out.push_back({address, o.id, owner != owners_.end() ? owner->second.player : std::uint8_t{0}, o.name, o.position});
     }
     return out;
+}
+
+void Sync::SetPropsStruck(const std::set<std::uint64_t>& struck) {
+    for (auto& [address, o] : objects_) {
+        if (PropKind(o.id) != CoopRogueProp::Kind::none) {
+            o.prop_struck = struck.contains(address);
+        }
+    }
 }
 
 std::optional<proto::ObjectId> Sync::IdOf(std::uint64_t address) const {
@@ -4287,37 +4337,14 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
             owner->second.player != self) {
             // Broken here first (our hit goes to its owner): the owner's word on who broke it comes after (PropRemoved).
             if (props_left_.size() >= kPropsLeftMax) props_left_.erase(props_left_.begin());
-            props_left_[o.id] = {o.id, o.name, o.position, 0, false, o.address};
+            props_left_[o.id] = PropLeft(o, self);
         }
         if (PropKind(o.id) != CoopRogueProp::Kind::none && owner != owners_.end() && owner->second.player == self) {
-            // design-trial-six-merge-0153: a prop we answer for left: who broke it goes to its feature. A thrown or
-            // smashed pot can go with its life never read at 0, so one gone by our Link was broken by us (as Flush).
-            PropGone g{o.id, o.name, o.position, o.prop_hit_by, o.prop_hit_by != 0 || (o.life && *o.life <= 0),
-                       o.address};
-            const bool by_us = g.by == 0 && (o.ours_hit_at != 0 ||
-                                             (o.breakable && player_ && Distance(o.position, *player_) <= kBreakNearM));
-            if (by_us) {
-                g.by = self;
-                g.broken = g.broken || o.breakable;
-            }
-            const bool broken = g.broken;
-            const std::uint8_t by = g.by;
-            props_gone_.push_back(std::move(g));
+            PropGone g = PropLeft(o, self);
+            props_gone_.push_back(g);
             if (o.id.maker != self) {
                 // Handed to us (its maker left, or we stood nearer): gone for everyone, and our copy is not made again.
-                proto::ObjectRemove r;
-                r.id = o.id;
-                r.epoch = owner->second.epoch;
-                r.reason = broken ? proto::RemoveReason::dead : proto::RemoveReason::gone;
-                r.position = o.position;
-                r.breaker = broken ? by : std::uint8_t{0};  // (its maker's run gives what was in it)
-                send.emplace_back(r);
-                for (auto& [key, d] : decided_) {
-                    if (d.id == o.id) {
-                        d.removed = true;
-                        d.dead = true;
-                    }
-                }
+                SayPropEnded(g, owner->second.epoch, send);
                 owners_.erase(owner);
                 it = objects_.erase(it);
                 continue;
@@ -5075,7 +5102,9 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
                 d.amount = o.hit_sum;
                 // design-rogue-item-upgrades-0144 P2: our item's cause when a cond row of ours covers it (the owner's
                 // game rolls our cond rows by it); else unknown, as before. Only killed / reflected mean more to a game.
-                d.cause = o.hit_cause != 0 ? o.hit_cause : static_cast<std::uint8_t>(proto::DamageCause::unknown);
+                d.cause = o.prop_struck    ? static_cast<std::uint8_t>(proto::DamageCause::prop_hit)
+                          : o.hit_cause != 0 ? o.hit_cause
+                                             : static_cast<std::uint8_t>(proto::DamageCause::unknown);
                 d.position = o.position;
                 d.hit_at = std::exchange(o.hit_place, std::nullopt);
                 d.hit_record = std::exchange(o.hit_record, std::nullopt);
@@ -5881,7 +5910,8 @@ void Sync::Flush(std::uint8_t self, std::uint64_t now_us, std::vector<Object>& g
             const float mz = o.position[2] - o.first_position[2];
             const bool moved = std::sqrt(mx * mx + my * my + mz * mz) >= 0.5f;
             const float from_link = std::sqrt(dx * dx + dy * dy + dz * dz);
-            broken_here = from_link <= (moved ? kBreakNearM : kBreakReachM);
+            // (a Trial's pot our Link threw: his wherever it lands)
+            broken_here = from_link <= (moved ? kBreakNearM : kBreakReachM) || o.prop_struck;
         }
         // Issue 133: a copy whose life cannot be read that died here (its own death animation as it left).
         const bool own_death_recent =
@@ -5972,6 +6002,7 @@ void Sync::Flush(std::uint8_t self, std::uint64_t now_us, std::vector<Object>& g
             d.epoch = owner->second.epoch;
             d.amount = broken_here ? std::max(o.life.value_or(1), o.hit_sum) : std::max(o.hit_sum, died_here ? 1 : 0);
             d.cause = died_here      ? static_cast<std::uint8_t>(proto::DamageCause::killed)
+                      : o.prop_struck ? static_cast<std::uint8_t>(proto::DamageCause::prop_hit)
                       : o.hit_cause != 0 ? o.hit_cause   // (design-rogue-item-upgrades-0144 P2)
                                          : static_cast<std::uint8_t>(proto::DamageCause::unknown);
             if (died_here) {
@@ -6594,6 +6625,20 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
                 continue;  // an older change, late
             }
             owners_[owner->id] = {owner->owner, owner->epoch};
+            if (const auto left = props_left_.find(owner->id);
+                left != props_left_.end() && owner->owner == self && find(owner->id) == nullptr) {
+                // A pot that broke here just before it was handed to us: no walk of ours will miss it any more, and the
+                // hit we sent went to a game that no longer answered for it. So we say it now.
+                const PropGone g = std::exchange(left->second, {});
+                props_left_.erase(left);
+                if (g.broken) {
+                    props_gone_.push_back(g);
+                    SayPropEnded(g, owner->epoch, send);
+                    owners_.erase(owner->id);
+                    notes_.emplace_back("rogue: prop: broke here before it was handed to us, said now: " + g.name);
+                    continue;
+                }
+            }
             if (Object* h = find(owner->id); h != nullptr) {
                 // The news a HANDOVER_STATE waited for (or a later one): our hits on it count again from here,
                 // to whoever owns it now (a stun hands it on within the old 2 s, and every hit there was lost).
@@ -7134,9 +7179,13 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
             }
             // design-rogue-item-upgrades-0144 P2: another player's item hit with a cond row of theirs on it (its
             // cause, filled only then): our owner path rolls their cond rows on our real enemy.
-            CoopRogueItemsOwner::Note(damage->player_number, damage->cause, o->address, false);
             if (PropKind(o->id) != CoopRogueProp::Kind::none) {
                 o->prop_hit_by = damage->player_number;  // (who broke it: PropGone)
+                if (damage->cause == static_cast<std::uint8_t>(proto::DamageCause::prop_hit)) {
+                    o->prop_struck_by = damage->player_number;
+                }
+            } else {
+                CoopRogueItemsOwner::Note(damage->player_number, damage->cause, o->address, false);
             }
             std::int32_t amount = damage->amount;
             if (o->blast_credit > 0 && now_us < o->blast_until) {
