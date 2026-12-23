@@ -423,6 +423,7 @@ private:
     // again with no event, no event of ours is taken for the intro or the boss's death.
     bool died_ = false;
     bool boss_lived_ = false;   // this visit: the boss may have lived here (NoFight)
+    bool no_boss_ = false;      // this visit: beaten in our game and never read alive (NoFight), whoever else fights
     bool empty_room_ = false;   // Phase::done by NoFight, not by a fight's end: taken back when it no longer holds
     std::optional<std::uint64_t> dead_unread_since_;  // our Link dead and no scene read since (kDeadLoadUs)
     std::uint64_t outro_at_ = 0;

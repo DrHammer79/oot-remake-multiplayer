@@ -1053,6 +1053,68 @@ TEST_CASE("boss: others who fight in the room keep it a fight, though our own sa
     CHECK(Has(over, proto::BossState::left));
 }
 
+TEST_CASE("boss: two players with the boss beaten in a third's fight: neither ends it, nor keeps it on once it is left") {
+    Sync a;
+    Sync c;
+    for (int i = 0; i < 120; ++i) {
+        const std::uint64_t t = 1 * kS + static_cast<std::uint64_t>(i) * kS / 4;
+        if (i < 80 && i % 8 == 0) {
+            a.Receive(From(3, Deku(), proto::BossState::intro_end));
+            c.Receive(From(3, Deku(), proto::BossState::intro_end));
+        } else if (i == 80) {
+            a.Receive(From(3, Deku(), proto::BossState::left));
+            c.Receive(From(3, Deku(), proto::BossState::left));
+        }
+        // The start event, then one in the fight (a chest, a text).
+        Local l = BeatenAt(Deku(), (i >= 4 && i < 7) || (i >= 60 && i < 64));
+        const Actions from_a = a.Tick(l, t);
+        for (auto m : from_a.send) {
+            m.player_number = 1;
+            c.Receive(m);
+        }
+        l.self = 2;
+        const Actions from_c = c.Tick(l, t);
+        for (auto m : from_c.send) {
+            m.player_number = 2;
+            a.Receive(m);
+        }
+        for (const Actions* out : {&from_a, &from_c}) {
+            CHECK_FALSE(Committed(*out));
+            CHECK_FALSE(Has(*out, proto::BossState::defeated));
+            CHECK(out->intro_here == nullptr);
+            CHECK_FALSE(out->skip_intro);
+        }
+        if (i == 79) CHECK(a.phase() == Sync::Phase::fight);
+        if (i >= 81) {
+            CHECK(a.phase() == Sync::Phase::done);
+            CHECK(c.phase() == Sync::Phase::done);
+        }
+    }
+}
+
+TEST_CASE("boss: two players past the door before their quest was read do not hold each other in a fight") {
+    Sync a;
+    Sync c;
+    for (int i = 0; i < 20; ++i) {
+        const std::uint64_t t = 1 * kS + static_cast<std::uint64_t>(i) * kS / 4;
+        Local l = BeatenAt(Deku(), false);
+        if (i < 4) l.beaten.reset();
+        for (auto m : a.Tick(l, t).send) {
+            m.player_number = 1;
+            c.Receive(m);
+        }
+        l.self = 2;
+        for (auto m : c.Tick(l, t).send) {
+            m.player_number = 2;
+            a.Receive(m);
+        }
+        if (i >= 6) {
+            CHECK(a.phase() == Sync::Phase::done);
+            CHECK(c.phase() == Sync::Phase::done);
+        }
+    }
+}
+
 TEST_CASE("boss: a kept save load ends the fight we stood in, with no kill told (fix-gohma-guest-pulled-0152)") {
     // System > Load in the fight: the same room's scene comes back with a short start event, the boss not there.
     for (const bool beaten : {false, true}) {
