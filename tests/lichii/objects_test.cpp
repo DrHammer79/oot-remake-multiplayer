@@ -5863,6 +5863,16 @@ TEST_CASE("objects: a copy made ours gets its own wake back, never its rest (fix
     CHECK(sync.RestAnimationOf(0x200).empty());
 }
 
+TEST_CASE("objects: the owner's last animation is no ask of the copy's own AI (review-plant-stays-hidden-0152)") {
+    // An enemy handed over while it hides must not get the move before it again (it stood up over its hide).
+    CHECK_FALSE(Sync::IsOwnAsk("Idle", "GetDown", "Idle"));
+    CHECK_FALSE(Sync::IsOwnAsk("Idle_LOD", "GetDown", "Idle"));
+    CHECK_FALSE(Sync::IsOwnAsk("Idle", "Idle", ""));
+    CHECK_FALSE(Sync::IsOwnAsk("", "GetDown", "Idle"));
+    CHECK(Sync::IsOwnAsk("TakeOffAnticipation", "GroundWait", "GroundWait"));  // issue 157
+    CHECK(Sync::IsOwnAsk("TakeOffAnticipation", "GroundWait", ""));            // our first play on this copy
+}
+
 TEST_CASE("objects: a copy whose wake the Mover put back once is flagged targeting (issue 157)") {
     // A buried Peahat's AI asks for its rise once; the Mover plays the
     // owner's ground animation over it on the next game frame, so every walk
