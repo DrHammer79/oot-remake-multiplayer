@@ -83,6 +83,9 @@ struct Shared {
     std::atomic<bool> raise_was{false};  // Y: the pad thread's edge, latched for Frame as A's
     std::atomic<bool> raise_ask{false};
     std::atomic<std::size_t> enemies_live{0};
+    // For the X / B hold's line: our Link's controller move state (2 = Free; -1 unread) and the speed calls made.
+    std::atomic<std::int32_t> link_state{-1};
+    std::atomic<std::uint32_t> speed_calls{0};
     // Frame -> caller, and the walk -> caller.
     std::mutex mutex;
     std::uint64_t main = 0;
@@ -284,6 +287,7 @@ private:
 
     void Velocity(CoopPuppet::Guest& guest) {
         if (!active_ || yield_ || link_ == 0 || block_ == 0) return;
+        TheShared().link_state.store(anchor_.LinkState(guest).value_or(-1), std::memory_order_relaxed);
         const auto controller = Controller(guest, tv::kSlotSetLinearVelocity, true);
         if (!controller || !guest.Write(block_ + kBlockVelocity, velocity_.data(), sizeof velocity_)) return;
         CoopPuppet::Call c;
@@ -291,6 +295,7 @@ private:
         c.x[0] = controller->first;
         c.x[1] = block_ + kBlockVelocity;
         calls_.push_back(c);
+        TheShared().speed_calls.fetch_add(1, std::memory_order_relaxed);
     }
 
     // The game's perception switch on our Link's emitter, as CoopDbno::Body's unseen, with our own key.
@@ -355,6 +360,7 @@ struct Game {
     bool boss_alone = false;                    // alone in a boss room (said once)
     int vertical = 0;              // fix-hv-spirit-415-0141: X held (1), B held (-1), neither (0)
     std::uint64_t hold_ms = 0;     // ... since
+    std::uint32_t hold_calls = 0;  // Shared::speed_calls then
     std::optional<float> hold_y;   // ... our Link's height then
     // fix-hv-barrier (lane NEXT2-110: the spirit held at every height by something unseen): the stick or X/B asks to
     // move and our Link makes little of that way (sp::Stuck): said once with what the lane needs.
@@ -722,10 +728,13 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<st
         if (g.vertical != 0 && position && g.hold_y) {
             Say(std::string(g.vertical > 0 ? "X" : "B") + " held " + std::to_string(now - g.hold_ms) +
                 " ms: height " + std::to_string((*position)[1] - *g.hold_y) + " m (asked " +
-                std::to_string(g.vertical * sp::kRiseMps) + " m/s)");
+                std::to_string(g.vertical * sp::kRiseMps) + " m/s; move state " +
+                std::to_string(s.link_state.load(std::memory_order_relaxed)) + ", " +
+                std::to_string(s.speed_calls.load(std::memory_order_relaxed) - g.hold_calls) + " speed calls)");
         }
         g.vertical = vertical;
         g.hold_ms = now;
+        g.hold_calls = s.speed_calls.load(std::memory_order_relaxed);
         g.hold_y = position ? std::optional<float>((*position)[1]) : std::nullopt;
     }
     const sp::FairyStep fairy = sp::FairyStepOf(active, position.has_value(), g.was_active);
