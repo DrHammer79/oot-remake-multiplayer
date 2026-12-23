@@ -5109,9 +5109,13 @@ GAME_TREES = ("Banc",)
 NO_GAME_FILES = "merged without the game's own files"
 
 
-def _why(e):
-    """An error's words without the path it names (the lines go into problem reports)."""
-    return f"{type(e).__name__}: {getattr(e, 'strerror', None) or e}"
+def _why(e, path=""):
+    """An error's words without the path it names (the lines go into problem reports): `path` by its name only (a
+    NupError starts with the .nup's full path)."""
+    words = str(getattr(e, "strerror", None) or e)
+    if path:
+        words = words.replace(path, os.path.basename(os.path.normpath(path)))
+    return f"{type(e).__name__}: {words}"
 
 
 def profile_game(profile_dir, say=lambda line: None):
@@ -5337,7 +5341,7 @@ def game_romfs(game, home, say=print, wait=None):
                 lock.close()
         return os.path.join(out, "romfs")
     except (OSError, ValueError, KeyError, struct.error, ImportError, nup.NupError) as e:
-        say(f"Game files: not read from {name} ({_why(e)}): {NO_GAME_FILES}.")
+        say(f"Game files: not read from {name} ({_why(e, game)}): {NO_GAME_FILES}.")
         return ""
 
 
