@@ -79,6 +79,7 @@ struct Game {
     bool hv_free_play = false;    // Heroes vs Villains, no round running
     bool hv_round = false;        // a round runs
     bool hv_no_round = false;     // the server told that none does
+    bool hv_put_out = false;      // the server told that we left as a Hero who is out (one frame)
     std::uint8_t respawns_left = 0;
     bool boss_fight = false;      // design-dbno-boss-revive-grow-0142: CoopBoss::Fighting
     bool boss_spectate = false;   // design-boss-owner-model-0144 P5: the fight with boss_down_spectate on
@@ -117,6 +118,7 @@ struct Game {
         in.hv_free_play = hv_free_play;
         in.hv_round = hv_round;
         in.hv_no_round = hv_no_round;
+        in.hv_put_out = std::exchange(hv_put_out, false);
         in.respawns_left = respawns_left;
         in.boss_fight = boss_fight;
         in.boss_spectate = boss_spectate;
@@ -2342,6 +2344,56 @@ TEST_CASE("dbno hv: a round's all down is no Game Over, and its end brings every
 
 // docs/heroes-villains.md: a Hero past their respawns watches until a round starts or ends or the mode goes off, also
 // while another Hero is up (A Hero revived while still downed is up as ever).
+TEST_CASE("dbno hv: a Hero who left with no respawn left watches again once back in") {
+    Game g;
+    g.team = {VillainMate(2), Mate(3, {5, 0, 0})};
+    bool round = false;
+    SUBCASE("in free play") {}
+    SUBCASE("in a round") { round = true; }
+    Round(g, round, 0);
+    g.life = std::nullopt;  // still loading when the server says it
+    g.hv_put_out = true;
+    g.Run(5 * kS);
+    CHECK(g.machine.Now() == State::up);
+    g.life = 12;
+    const Output o = g.Run(60 * kS);
+    CHECK(o.state == State::spectating);
+    CHECK(o.back == CoopDbno::Back::spent);
+    CHECK(o.watching == 3);
+    CHECK(g.Saw(Event::still_out));
+    g.respawns_left = 1;  // full again
+    g.Run(CoopDbno::kQuietUs + 3 * kFrame);
+    CHECK(g.machine.Now() == State::up);
+    // Told, and the count is full before our Link is there: nothing.
+    g.respawns_left = 0;
+    g.life = std::nullopt;
+    g.hv_put_out = true;
+    g.Step();
+    g.respawns_left = 1;
+    g.Step();
+    g.respawns_left = 0;
+    g.life = 12;
+    g.Run(5 * kS);
+    CHECK(g.machine.Now() == State::up);
+}
+
+TEST_CASE("dbno hv: the title screen is no way around the respawn limit") {
+    Game g;
+    g.rules.bleed_s = 10;
+    g.team = {VillainMate(2), Mate(3, {5, 0, 0})};
+    Round(g, false, 0);
+    g.Step();
+    g.Down();
+    SUBCASE("while down") {}
+    SUBCASE("while watching") { g.Run(11 * kS); }
+    g.life = std::nullopt;
+    g.Run(CoopDbno::kGoneUs + kS);
+    g.life = 12;  // the save loaded again
+    const Output o = g.Run(2 * kS);
+    CHECK(o.state == State::spectating);
+    CHECK(o.back == CoopDbno::Back::spent);
+}
+
 TEST_CASE("dbno hv: a Hero with no respawn left watches while another Hero is up") {
     Game g;
     g.rules.bleed_s = 10;

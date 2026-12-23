@@ -465,9 +465,10 @@ Output Machine::Frame(const Input& in) {
     // Heroes vs Villains: a Hero past their respawns watches until the count is full again, a round starts or ends, or
     // the mode goes off (docs/heroes-villains.md). A dropped connection is none of these.
     const bool no_respawn = NoRespawn(in);
-    if (spent_ && in.connected && (!no_respawn || (in.hv_round && !in_round_))) {
-        spent_ = false;
+    if (in.connected && (!no_respawn || (in.hv_round && !in_round_))) {
+        spent_ = put_out_ = false;
     }
+    put_out_ = in.connected && no_respawn && (put_out_ || in.hv_put_out);
     if (in.connected) {
         if (in_round_ && in.hv_no_round) {
             round_over_ = !run && (state_ == State::downed || state_ == State::spectating);
@@ -523,7 +524,12 @@ Output Machine::Frame(const Input& in) {
 
     switch (state_) {
     case State::up:
-        if (active && in.lethal && someone_up && !AnyNearby(in) && !run && !no_respawn) {
+        if (active && put_out_ && in.life && *in.life > 0) {
+            Enter(State::spectating, in.now_us);
+            watch_ = PickWatch(in);
+            out.by = watch_;
+            out.events.push_back(Event::still_out);
+        } else if (active && in.lethal && someone_up && !AnyNearby(in) && !run && !no_respawn) {
             // Row 334: nobody nearby could revive us: no downed wait, the
             // row 318 respawn at once (our entrance, then up). Nobody up
             // anywhere is the downed path below, so the wipe check stands.
@@ -573,6 +579,7 @@ Output Machine::Frame(const Input& in) {
         }
         if (gone_since_us_ != 0 && in.now_us >= gone_since_us_ + kGoneUs) {
             Enter(State::up, in.now_us);  // left the game: the next save's life stands
+            put_out_ = no_respawn;        // (Heroes vs Villains, it was the last respawn: we watch once back)
             break;
         }
         // Offline (a blip, or the rules not yet heard) nobody is counted:
@@ -687,6 +694,7 @@ Output Machine::Frame(const Input& in) {
             break;
         }
         if (gone_since_us_ != 0 && in.now_us >= gone_since_us_ + kGoneUs) {
+            put_out_ = spent_;   // (the title screen is no way around the limit: we watch again once back)
             Enter(State::up, in.now_us);
             break;
         }
@@ -804,6 +812,9 @@ Output Machine::Frame(const Input& in) {
         break;
     }
 
+    if (state_ != State::up) {
+        put_out_ = false;
+    }
     if (state_ != State::spectating) {
         own_paid_ = spent_ = false;
     } else if (before != State::spectating) {
@@ -1188,6 +1199,8 @@ std::optional<std::string> OwnLine(Event event, std::string_view by_name, bool s
     case Event::boss_watch:
         return "The boss fight goes on: you watch " + std::string(by_name.empty() ? "a teammate" : by_name) +
                " until the boss falls";
+    case Event::still_out:
+        return "You left with no respawns left: you watch until they are full again";
     case Event::died:
     case Event::alone:  // the respawned line that follows says it
         break;
