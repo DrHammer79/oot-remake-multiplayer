@@ -36,6 +36,11 @@ in a game from start to end. A report with your log helps (Report a problem).
 - Whoever is in the arena first reads who is still on the way ("Waiting for Saria"). Then a short countdown, then waves. The screen shows the wave, the time, the kills and the party's level bar.
 - Some enemies are elites: more life, harder hits, more experience. An elite shows it with the enemy's own effect:
   a Torch Slug's eyes glow red, a Gibdo's or ReDead's eyes light up. Only these kinds can be elites.
+- **Chests:** an elite that falls leaves a treasure chest where it fell, at most one a wave. Open it as any chest. It gives
+  one level on a pick you already have, with no page to choose from, so nobody waits; with nothing left to raise it
+  refills hearts and magic. Whoever opens it first gets it, and everyone reads who and what. Enemies cannot hurt you
+  while it opens. A champion (waves 5, 15, 25...) leaves a big one: two levels. A chest nobody opens goes at the end of
+  the next wave, or when a boss wave begins. An enemy form cannot open one: turn back into Link.
 - **Momentum:** roll, side hop, back flip or jump strike close to an enemy without being hurt. Each one adds a level, up to
   5: wisps trail from your heels, a Bunny Hood with the level stands after your picks on the screen, and your picks fire
   up to 15 % sooner. A few seconds without such a move takes a level away; an enemy hit that hurts takes them all. The
