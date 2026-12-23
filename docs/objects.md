@@ -491,7 +491,7 @@ An **object id** is 10 bytes: `u8` kind (0 placed, 1 made), `u8` maker player (0
 | `HANDOVER_STATE` | client, then server | `u8` player field, object id, `u16` epoch, then sample components (below). The old owner sends it; the server relays it to the new owner and then sends `OBJECT_OWNER` to all |
 | `OBJECT_SPAWN` | both | `u8` player field, object id (kind 1, maker = sender), actor kind (string, the game's actor name, up to 64), `u8` flags (bit 0 projectile), then sample components; `OBJECT_OWNER` is implied: the maker, epoch 0 |
 | `OBJECT_SAMPLE` | both | `u8` player field, object id, `u16` epoch, then the components below |
-| `OBJECT_REMOVE` | both | `u8` player field, object id, `u16` epoch, `u8` reason (0 gone, 1 dead, 2 exploded, 3 hit, 4 picked up), position (3 x f32) |
+| `OBJECT_REMOVE` | both | `u8` player field, object id, `u16` epoch, `u8` reason (0 gone, 1 dead, 2 exploded, 3 hit, 4 picked up), position (3 x f32), then only when known `u8` breaker: who broke a Trial run's pot or chest |
 | `OBJECT_GROUP` | client | `u8` player field, `u16` count, then per entry: member id, root id, `u8` flags (bit 0: the member is a boss). Not relayed |
 | `DAMAGE` | both | `u8` player field, object id, `u16` epoch the hitter knew, `s32` amount (0 or more), `u8` cause (0 unknown, 1 sword, 2 arrow, 3 fire arrow, 4 ice arrow, 5 light arrow, 6 seed, 7 bomb, 8 nut, 9 boomerang, 10 hookshot, 11 hammer, 12 magic, others kept), position (3 x f32) |
 

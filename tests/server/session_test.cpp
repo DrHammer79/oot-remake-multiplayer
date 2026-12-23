@@ -17383,6 +17383,17 @@ TEST_CASE("fix-trial-props-host-reload-0152: the host's own delete reaches every
   }
 }
 
+TEST_CASE("fix-trial-pot-host-keeps-broken-0152: the guest's word on a pot it broke reaches its maker, with the breaker") {
+  TrialPropHarness h;
+  h.hand_to_guest();
+  h.receive(2, ObjectRemove{0, h.pot, 1, RemoveReason::dead, {3, 0, 0}, 3}, kChannelOwnership);
+  REQUIRE(messages_to<ObjectRemove>(h, 1).size() == 1);
+  CHECK(messages_to<ObjectRemove>(h, 1)[0].player_number == 2);
+  CHECK(messages_to<ObjectRemove>(h, 1)[0].breaker == 3);
+  CHECK(messages_to<ObjectRemove>(h, 3).size() == 1);
+  CHECK(h.session.object_count() == 1);
+}
+
 TEST_CASE("fix-trial-props-host-reload-0152: a guest's load takes no prop from the others") {
   TrialPropHarness h;
   SUBCASE("the host's") {}
