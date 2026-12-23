@@ -26,6 +26,7 @@
 #include "coop_rogue_feats.h"
 #include "coop_rogue_kits.h"
 #include "coop_testinput.h"
+#include "coop_text_fit.h"
 #include "hos_coop_host.h"
 #include "hos_coop_menu.h"
 #include "mod_temp.h"
@@ -38,6 +39,8 @@ namespace {
 std::vector<std::string> Names(const Menu& m) {
     std::vector<std::string> out;
     for (const auto& r : m.view().rows) {
+        // (every page a test looks at: a note of ours fits its row, or the list cuts it with "...")
+        if (r.kind == RowKind::kNote && !r.own_value) CHECK(CoopTextFit::Fit(r.name, CoopLobbyTab::kNoteRowLetters) == r.name);
         out.push_back(r.name);
     }
     return out;
@@ -210,7 +213,7 @@ TEST_CASE("pause tab: Host a game opens its page, Start hosting hosts, then Your
     SelectRow(m, "Stop hosting");
     m.Press(Input::kDecide);
     CHECK(m.page() == Page::kQuestion);
-    CHECK(Names(m) == std::vector<std::string>{"Stop hosting?", "Everyone in your game is sent back to their own game.",
+    CHECK(Names(m) == std::vector<std::string>{"Stop hosting?", "Everyone goes back to their own game.",
                                                "No, stay", "Yes"});
     CHECK(m.view().rows[0].kind == RowKind::kHeading);
     CHECK(m.view().rows[1].kind == RowKind::kNote);
@@ -718,7 +721,7 @@ TEST_CASE("pause tab: a guest in the friend's save: Leave says it goes to the ti
     SelectRow(m, "Leave the game");
     CHECK(m.view().help == CoopPauseMenu::kLeaveToTitleHelp);
     m.Press(Input::kDecide);
-    CHECK(Has(m, "You go back to the title screen and your own saves."));   // (seen with the cursor still on No)
+    CHECK(Has(m, "You go back to the title and your own saves."));   // (seen with the cursor still on No)
     m.Press(Input::kDown);
     CHECK(Selected(m) == "Yes");
     CHECK(m.view().help == CoopPauseMenu::kLeaveToTitleHelp);
@@ -768,7 +771,7 @@ TEST_CASE("pause tab: co-op that came with the game's start: Your game works as 
     CHECK(Has(m, "Leave the game"));   // (design 4.4: Your game works as a guest's)
     CHECK_FALSE(m.TakeRequest().has_value());
     // Host and Join (only by Open: F-keys, the title): one NOTE, nothing to press, nothing started
-    const std::vector<std::string> launcher{"This game was started in co-op. Restart the game to change it."};
+    const std::vector<std::string> launcher{"Started in co-op: restart the game to change."};
     m.Open(Page::kHost);
     CHECK(Names(m) == launcher);
     CHECK(m.view().selected == -1);
@@ -2576,7 +2579,7 @@ TEST_CASE("pause tab: with Character Select's code in the game, Link's colours h
     REQUIRE(v.rows.size() == 2);   // Your name, and the note: no part rows, no second place for the colours
     CHECK(v.rows[0].name == "Your name");
     CHECK(v.rows[1].kind == RowKind::kNote);
-    CHECK(v.rows[1].name == Menu::kSnailHomeNote);
+    CHECK(v.rows[1].name == Menu::kSnailHomeRow);
     CHECK(v.selected == 0);
     // The pad stays on Your name; nothing reaches the hidden part rows.
     m.Press(Input::kDown);
@@ -4056,14 +4059,14 @@ TEST_CASE("pause tab: fix-host-migration-page-0141: a migrated host sees a host'
     m.Press(Input::kDecide);
     REQUIRE(m.page() == Page::kYourGame);
     CHECK(Names(m) ==
-          std::vector<std::string>{"You host this game now: its server runs elsewhere.", "Players", "Game rules", "Unstuck", "Auto-rejoin", "Leave the game"});
+          std::vector<std::string>{"You host now: its server runs elsewhere.", "Players", "Game rules", "Unstuck", "Auto-rejoin", "Leave the game"});
     CHECK(m.view().rows[1].value == "3");   // (the server's count; no "of N": the player cap is the first host's)
     CHECK(Selected(m) == "Players");
     SelectRow(m, "Leave the game");
     m.Press(Input::kDecide);
     REQUIRE(m.page() == Page::kQuestion);
     CHECK(m.view().rows[0].name == "Leave the game?");   // (not Stop hosting: leaving hands hosting on, the game goes on)
-    CHECK(m.view().rows[1].name == "The game goes on without you: the player in it longest hosts it.");
+    CHECK(m.view().rows[1].name == "The player in it longest hosts the game then.");
     // A join asked of it (the server's JoinKnock goes to the host now): the Let in row first
     moved.asking = {"Saria"};
     Menu a;
@@ -4122,7 +4125,7 @@ TEST_CASE("pause tab: fix-handover-host-page-0145: a launcher game the server na
     CHECK(m.view().rows[0].value == "Hosting");
     m.Open(Page::kYourGame);
     CHECK(Names(m) ==
-          std::vector<std::string>{"You host this game now: its server runs elsewhere.", "Players", "Game rules", "Unstuck", "Auto-rejoin", "Leave the game"});
+          std::vector<std::string>{"You host now: its server runs elsewhere.", "Players", "Game rules", "Unstuck", "Auto-rejoin", "Leave the game"});
     Menu g;
     g.Show(CoopTitleMenu::Options{});
     Session trial = moved;
@@ -7449,7 +7452,7 @@ TEST_CASE("pause tab: Use Steam: asked before Join a game, B is No, No keeps eve
     m.SetSession(s);
     m.Open(Page::kJoin);
     REQUIRE(m.page() == Page::kQuestion);
-    CHECK(Names(m) == std::vector<std::string>{"Use Steam?", "Steam finds your Steam friends' games and links players. They can see you play.", "No", "Yes"});
+    CHECK(Names(m) == std::vector<std::string>{"Use Steam?", "Steam finds friends' games and links players.", "Your Steam friends can see you play.", "No", "Yes"});
     CHECK(Selected(m) == "No");
     CHECK_FALSE(m.TakeRequest().has_value());   // (nothing kept, nothing started before the answer)
     m.Press(Input::kBack);   // (B: No)
