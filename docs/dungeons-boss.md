@@ -1379,15 +1379,30 @@ end) her records are cleared before her AI chooses, as the game leaves a sleepin
 from the tentacles' own messages. They are kept only when her old owner was in the ride and it can go on here. Log:
 `made ours, her old owner in verb V, ride records here ...: cleared, no ride of ours`.
 **Last net.** Our Morpha in verb 24 with a tentacle flagged and none that is flagged and ready, for 15 s without a break
-(`kRideWaitMs`, real time, counted only while her AI asks the ride: a frame cap or a menu that stops the world does not shorten it): cleared, and her AI chooses again (`waited 15 s for a ride that cannot start`). It asks for that
+(`kRideWaitMs`, real time, counted only while her AI asks the ride: a frame cap or a menu that stops the world does not
+shorten it): cleared, and her AI chooses again (`waited 15 s for a ride that cannot start`). It asks for that
 exact state, so an intro, a stun, a down or another move never counts, nor does any event or her death; with co-op idle
 nothing is watched.
 
 **Other bosses.** Two more have a native block. Volvagia's names her holes; its readers found so far ask for hole places,
-none waits. Phantom Ganon's holds one byte of bits for his painting ride (main+0x27820c4 sets bit 0 from a painting's
-message, main+0x2784f24 waits for it); a take-over in his ride already starts the ride again (row 287), and a bit left
-over from the old owner's ride was not looked for. What else a boss waits for between moves is in blackboard keys
+none waits. Phantom Ganon had the same kind of fault: the next section. Meg's brain waits for no message
+(only her dummies listen, to her), and Dead Hand's wait for a hand's message has timers and other ways out. What else a boss waits for between moves is in blackboard keys
 (carried) or has its own rule (rows 325, 361, the Twinrova sisters' lock flag). **Not proven in a game.** Tests: `boss_native_test` ("Morpha hand-over", "our Morpha waiting").
+
+## Phantom Ganon stays in 'Run' for good: a painting still waits for him (NEXT2-158 step 3, related case)
+
+**Cause** (read from the game's code; addresses in `lichii/hook/coop_phantom_painting.h`). His ride is a chain: 'Run' and
+a request for the next painting, the jump out, his attack, 'disappear' (verb 96) into a painting. 'Disappear' tells the
+painting to take him in at its first frame and sends "he is in" about 37 frames later. Until then that painting is busy,
+and no next painting is picked while one is busy. Made ours between the two (his turn may pass there), his AI starts its
+chain from the top (row 287) and nobody sends "he is in": the request stays open and he is in 'Run' for good. Row 287's
+one take-over that hung in 'Run' for minutes, with new choices of his AI that did not help, fits this; so may a hit that
+cuts 'disappear' with no hand-over.
+**Fix.** Our Phantom Ganon whose request for a next painting stays open for 5 s (`kPaintingWaitMs`, real time) has his own
+game code send the message he owes (request bit 2 of his native block `PhantomGanonCustomType`). The painting plays its
+end and the ride goes on by itself. Copies, events, his death and co-op idle are left alone. Log: `waited 5 s for his next
+painting`. **Not proven in a game**; that this is what row 287's hang was is inferred. Test: `boss_native_test` ("our
+Phantom Ganon waiting").
 
 ## Blackboard move state: a boss made ours goes on from its old owner's state (tracker row 149, 0.12.0)
 
