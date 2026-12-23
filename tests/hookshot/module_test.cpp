@@ -3641,10 +3641,10 @@ TEST_CASE("hookshot: design-rogue-core-p2-rows-0145 phase D: KitIn skips MapChan
     // the run's file is written with the arena row's place (kit()); a dev /trial kit keeps the story's
     const auto to_title = rogue.find("void KitToTitle(State& s, std::uint64_t now) {");
     REQUIRE(to_title != std::string::npos);
-    const std::string kt = rogue.substr(to_title, 4000);
+    const std::string kt = rogue.substr(to_title, 5000);
     CHECK(kt.find("const auto place = s.run ? CoopRogue::ArenaPlace(g_run.Now(NowMs()).arena, s.age) : std::nullopt;") !=
           std::string::npos);
-    CHECK(kt.find("CoopRogue::KitSlot(*slot, s.age, CoopRogue::DefaultKit(), &n, place)") != std::string::npos);
+    CHECK(kt.find("CoopRogue::KitSlot(*slot, s.age, CoopRogue::KitOf(hero), &n, place)") != std::string::npos);
     CHECK(kt.find("\"kit: place \"") != std::string::npos);
     CHECK(kt.find("the arena by map change") != std::string::npos);
     // KitIn: loaded in the arena's scene -> straight to ArenaStep, no map change; else today's trip with its line

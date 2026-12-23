@@ -4670,11 +4670,13 @@ def make_ui(out, say, rec, romfs, dicts, stages, title_rows, pause_tab, charsel_
             left(e, f"co-op's - menu screen: left out ({e}); the - menu's tabs keep their page in the strip")
     stages.start("ui-pause-tab")
     pause_files = []
+    minus_tabs = False
     if pause_tab:
         try:
             pause_files = pause_menu.build(romfs, out_romfs, dicts, table,
                                            lambda root, r, data: write(os.path.join(root, r), data), recompress, log,
                                            run=ui_run, minus_page=not coop_screen)
+            minus_tabs = pause_menu.COMMON_ARCHIVE in pause_files
         except (pause_menu.PauseMenuError, OSError, ValueError, KeyError, IndexError, struct.error) as e:
             left(e, f"pause menu: the Multiplayer tab left out ({e}); the pause menu keeps its four")
             coop_screen = False
@@ -4770,7 +4772,7 @@ def make_ui(out, say, rec, romfs, dicts, stages, title_rows, pause_tab, charsel_
     stages.start("pick-icons")
     pick_files = write_pick_icons(romfs, out_romfs, dicts, table, log, game_reader) if pause_tab else []
     return {"charsel_native": charsel_files, "title_menu": title_files, "pause_menu": pause_files,
-            "coop_screen": coop_screen, "talk_window": talk_window, "chat_log": chat_log, "form_swap": form_swap,
+            "minus_tabs": minus_tabs, "coop_screen": coop_screen, "talk_window": talk_window, "chat_log": chat_log, "form_swap": form_swap,
             "form_icons": icon_files, "pick_icons": pick_files,
             "hud_icons": rogue_made.get("hud_icons", 0)}, not soft
 
@@ -4975,6 +4977,7 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
                                                                                 "pause_menu", "form_icons"))
     coop_screen, talk_window, chat_log, form_swap = (made_ui[k] for k in ("coop_screen", "talk_window", "chat_log",
                                                                           "form_swap"))
+    minus_tabs = made_ui.get("minus_tabs", False)   # (an older ui part does not say: not promised)
     pick_files = made_ui.get("pick_icons", [])   # (a ui part kept by an older make has no list: none made then)
     hud_icons = made_ui.get("hud_icons", 0)      # (design-trial-hud-icons-0152; an older ui part: none)
     if only is not None:
@@ -5115,6 +5118,7 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
         "title_rows": bool(title_rows),  # asked for (--title-rows); title_menu: what was made
         "title_menu": title_files,
         "pause_menu": pause_files,
+        "minus_tabs": minus_tabs,   # (the - menu's strip in Common has our tabs: coop_rando.cpp LayoutsWithOurs)
         "coop_screen": coop_screen,   # (co-op's own - menu screen CoopMenu_00 made: coop_menu.py)
         "talk_window": talk_window,   # (co-op's chat window CoopTalk_00 made: coop_talk.py)
         "chat_log": chat_log,   # (co-op's chat log CoopChat_00 made: coop_chat.py)

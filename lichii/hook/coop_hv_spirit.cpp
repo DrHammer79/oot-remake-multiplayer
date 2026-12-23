@@ -121,7 +121,10 @@ Output Spirit::Step(const Input& in) {
         // A spirit's press: the next Hero by player number. The wait after leaving an enemy does not count here.
         if (wait_left > 0) {
             out.wait_ms = wait_left;
-        } else if (in.free && !heroes.empty()) {
+            out.refused = HopRefused::wait;
+        } else if (in.free && heroes.empty()) {
+            out.refused = HopRefused::no_hero;
+        } else if (in.free) {
             auto next = std::find_if(heroes.begin(), heroes.end(), [&](const auto* t) { return t->number > at_; });
             at_ = (next == heroes.end() ? heroes.front() : *next)->number;
             out.hop_to = at_;
@@ -176,9 +179,22 @@ Output Spirit::Step(const Input& in) {
     }
     at_ = (best != nullptr ? best : heroes.front())->number;
     out.hop_to = at_;
+    out.refused = HopRefused::none;  // (moved all the same)
     to_nearest_ = pick_ = false;
     asked_auto_ = true;
     return out;
+}
+
+std::string HopLine(const Output& out) {
+    switch (out.refused) {
+    case HopRefused::wait:
+        return "Hop: wait " + std::to_string((out.wait_ms + 999) / 1000) + " s";
+    case HopRefused::no_hero:
+        return "Hop: no Hero to go to right now";
+    case HopRefused::none:
+        break;
+    }
+    return {};
 }
 
 std::string_view YieldName(YieldWhy why) {
