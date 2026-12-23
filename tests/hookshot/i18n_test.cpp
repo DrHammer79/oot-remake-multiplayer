@@ -1260,6 +1260,18 @@ TEST_CASE("coop i18n (help pages): the caption's lines end by the letters' width
                    "players can pick it. Never your join password. Off: only players who know the name find it.");
 }
 
+TEST_CASE("coop i18n (help pages): the note of co-op ended in the friend's save: nothing cut, its first page says so") {
+    const std::string line = CoopPauseTab::kStillInCoopSave;
+    const std::string left = "Co-op stopped. You play on alone. " + line;   // (Leave's note, coop_pause.cpp)
+    CoopPauseTab::HelpPager pager;
+    std::string first = pager.Shown(left, 0);
+    std::replace(first.begin(), first.end(), '\n', ' ');
+    CHECK(first == "Co-op stopped. You play on alone. You are still in your friend's save.");
+    CHECK(CheckHelpPages(left) == 2);
+    CheckHelpPages(CoopPauseTab::kHostEndedSays + (" " + line));
+    CheckHelpPages(CoopPauseTab::kGaveUpSays + (" " + line));
+}
+
 TEST_CASE("coop i18n (help pages): a help longer than the caption turns its pages, round again, a new one at page 1") {
     CoopPauseTab::HelpPager pager;
     CHECK(pager.Shown("", 0).empty());

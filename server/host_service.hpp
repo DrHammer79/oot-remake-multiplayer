@@ -156,9 +156,6 @@ class HostService {
   std::string memory_line() const;
   // The console's moderation (Session::admin); "not hosting" when not running.
   std::string admin(const std::string& line);
-  // (Navi) New Game+: the hosting game's level (Session::set_ngplus). Between
-  // service() calls, on the same thread.
-  void set_ngplus(std::uint8_t level);
   // The host's Steam helper's "PEER <n> in <port> <member>" / "out" (Session::set_steam_member; member 0 forgets).
   // Between service() calls, on the same thread.
   void set_steam_member(std::uint16_t port, std::uint64_t member);

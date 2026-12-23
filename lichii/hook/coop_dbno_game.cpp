@@ -452,6 +452,11 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
         in.run.on = true;
         in.run.wave_start = CoopRogue::TakeWaveStart();
         in.run.revive_all = CoopRogue::ReviveAll();
+        in.world_held = CoopRogue::PartyHeld();   // (a pick holds every game of the run; no run: never held)
+        if (in.world_held) {
+            std::lock_guard lock(g.mutex);
+            g.roster.Held(now_us);   // (the others' clocks stand still too: our view counts on from here after it)
+        }
         if (!g.run_said) {
             g.run_said = true;
             // (Not proven 3, the probable answer from the code: this frame runs solo too and the guard is live)
@@ -521,6 +526,7 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
         s.max_life = in.max_life;
         s.remotes = team;
         s.run_now = in.run;
+        s.world_held = in.world_held;
         s.adult = g.adult.load(std::memory_order_acquire);
         s.remote_fallen = fallen;   // (the session's downed players; ours are added below)
         s.tell_again = tell_again;
@@ -830,7 +836,9 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
                     }
                 }
                 // P4: the ring fills from our press, pulled to the downed game's value (coop_dbno.h ReviveRing).
-                v.progress = g.ring.Frame(now_us, rev.target, rev.holding, hold_us, told, told_at_us);
+                // (the party's world held: the downed game counts no hold, so the ring shows its value)
+                v.progress =
+                    g.ring.Frame(now_us, rev.target, rev.holding && !in.world_held, hold_us, told, told_at_us);
                 view = std::move(v);
             }
         };
@@ -903,6 +911,8 @@ State OurState() {
     const std::uint8_t self = TheGlue().own_number.load(std::memory_order_relaxed);
     return self != 0 ? StateOfPlayer(self) : State::up;
 }
+
+State OurLinkState() { return static_cast<State>(TheGlue().own_state.load(std::memory_order_relaxed)); }
 
 void NoteEnemiesNear(bool any) {
     TheGlue().enemies_near.store(any, std::memory_order_relaxed);
@@ -983,9 +993,12 @@ Pad OnPad(const Pad& in, bool menu, bool page) {
     const PadMode mode = g.pad_mode.load(std::memory_order_relaxed);
     // fix-menu-while-down-0144 (RC fault 18): downed or spectating under a game menu, the menu's buttons are the menu's:
     // A on a row is never next player or give up, B never a revive, and one held over the menu's close is no new press
-    // until let go (MenuPress). With no menu (or up / reviving) the buttons as they are held, as before.
+    // until let go (MenuPress). With no menu the buttons as they are held, as before.
     // (owner-trial-pick-while-downed-0152: a run's open pick or result card is such a menu)
     const bool menu_down = (menu || page) && (mode == PadMode::downed || mode == PadMode::spectating);
+    // fix-revive-b-in-menu-0153: B the same for an up player beside a downed teammate: under the menu it is the menu's
+    // back and close, never the revive hold (one under way ends as the menu comes up); UpPad gives the game the read.
+    const bool menu_b = menu || menu_down;
     static MenuPress a_press, b_press;  // (pad thread only)
     g.button.store(a_press.Step((in.buttons & pad::a) != 0, menu_down), std::memory_order_relaxed);
     // design-form-buttons-0143 R5a: with the forms' swap strip open, B is its cancel: no revive, ReviverPad not applied.
@@ -994,8 +1007,10 @@ Pad OnPad(const Pad& in, bool menu, bool page) {
     static CoopPadClaims::ReviveGate gate;  // (pad thread only)
     static PagePress page_b;  // (pad thread only)
     const bool b = page_b.Step((in.buttons & pad::revive) != 0, page);
-    g.revive_button.store(gate.Step(b_press.Step((in.buttons & pad::revive) != 0, menu_down) && b, strip_open),
+    g.revive_button.store(gate.Step(b_press.Step((in.buttons & pad::revive) != 0, menu_b) && b, strip_open),
                           std::memory_order_relaxed);
+    static UpPad up_pad;  // (pad thread only; stepped on every read so a B let go while down is not kept)
+    const Pad up = up_pad.Step(in, mode == PadMode::reviver, menu, strip_open);
     if (menu_down) {
         // The whole read to the game (the - menu's R reaches the Map's sequence, + menu rows move); no crawl from the
         // stick that moves the menu's cursor. Before the U13 Ocarina pulse: no put-away B into a menu.
@@ -1025,13 +1040,13 @@ Pad OnPad(const Pad& in, bool menu, bool page) {
                               Body::TheCrawl().GameCrawl());
     }
     case PadMode::reviver:
-        return ReviverPadFor(in, strip_open);
+        return up;
     case PadMode::spectating:
         return DownOrWatchPad(State::spectating, g.own_event_pad.load(std::memory_order_acquire), in);
     case PadMode::game:
         break;
     }
-    return in;
+    return up;
 }
 
 }  // namespace CoopDbno

@@ -1122,11 +1122,9 @@ class Session {
   protocol::Difficulty difficulty() const;
   // The session's choice now (the room list's listing shows it: protocol/difficulty.hpp with_listed_difficulty).
   const protocol::DifficultyChoice& difficulty_choice() const { return difficulty_; }
-  // (Navi) New Game+: the hosting game's level (protocol/difficulty.hpp
-  // ngplus_difficulty), on top of the difficulty in force; a change is told
-  // to everyone at once. 0: none. Only the in-game host's server sets it.
-  void set_ngplus(std::uint8_t level);
-  std::uint8_t ngplus() const { return ngplus_; }
+  // (Navi) New Game+: the host's level, its MOD_DATA "coop" "ngplus" (protocol/difficulty.hpp ngplus_difficulty), on
+  // top of the difficulty in force. 0: none, no host, or a server with no hosting game (nobody holds a host's powers).
+  std::uint8_t ngplus_now() const;
   // The join password from now on: a player who joins after this needs the new
   // one; players already in keep their keys and stay in. A player who was in at
   // the change and drops keeps a way back: its game still knows the password it
@@ -1685,6 +1683,10 @@ class Session {
   std::size_t counted_players(std::uint8_t boss_room) const;
   void on_boss_hit(const Connection& c);
   void tell_boss_difficulty();
+  // A scene's enemy count, one for every game in it (docs/protocol.md, "Difficulty", SCENE_ENEMIES).
+  bool fix_scene_enemies(const std::string& scene);
+  void fix_all_scene_enemies();
+  void tell_scene_enemies(ConnectionId id, const Connection& c);
   void on_mods(ConnectionId id, Connection& c, protocol::Message& message, std::uint64_t now_us);
   // Seed gate (SessionConfig::seed_gate): the gate for a joiner against the host now; what REFUSED wrong_world says of
   // the host; the joiners who wait for the host's seed check, admitted or refused again (after the host's MOD_LIST,
@@ -1845,6 +1847,7 @@ class Session {
                 std::uint64_t now_us);
   void forget_empty_world(const std::string& scene);
   void forget_empty_dead(const std::string& scene);
+  void forget_empty_enemies(const std::string& scene);
   // A scene a player dropped from: kept until drop_kept_ says (scene_kept), even if the others walk out.
   void keep_dropped_scene(const std::string& scene, std::uint64_t now_us);
   void forget_dropped_scene(const std::string& scene);
@@ -2096,6 +2099,7 @@ class Session {
   void log(const std::string& line) const;
   // fix-spawn-grief-0144: whether the host's Trial of Courage run is on (its MOD_DATA "coop" "trial_run").
   bool trial_run_on() const;
+  void log_ngplus();   // (Navi) New Game+: a log line when ngplus_now() moved
   // fix-spawn-grief-0144: a made OBJECT_SPAWN's check (spawn_guard): false = refused, counted, logged once a minute.
   bool spawn_allowed(Connection& c, const protocol::ObjectSpawn& spawn, protocol::spawn_guard::Kind kind,
                      std::uint64_t now_us);
@@ -2298,7 +2302,7 @@ class Session {
   protocol::DifficultyValues difficulty_told_;
   // The boss fights on now: boss room -> the players counted at its first hit.
   std::map<std::uint8_t, std::size_t> boss_fights_;
-  std::uint8_t ngplus_ = 0;  // (Navi) New Game+ level (set_ngplus)
+  std::uint8_t ngplus_logged_ = 0;  // (Navi) the New Game+ level the log said last (log_ngplus)
   // The host's last MOD_SETTINGS (docs/protocol.md, "Mods"): kept when the
   // host leaves until the new host sends its own; forgotten when the session
   // empties.
@@ -2393,6 +2397,9 @@ class Session {
   };
   std::map<std::string, std::map<protocol::ObjectId, Dead>> dead_;
   static constexpr std::size_t kMaxDeadPerScene = 1024;
+  // The enemy count every game in a scene plans its extra enemies with (fix_scene_enemies). Kept as dead_: until
+  // nobody is in the scene. Not save state: a host's save load leaves it.
+  std::map<std::string, std::uint16_t> scene_enemies_;
   // Scenes whose last player dropped, and until when their breaks, grass and kills are kept for its rejoin
   // (drop_keep_us). At most kMaxDropKept: the one ending first goes.
   std::map<std::string, std::uint64_t> drop_kept_;

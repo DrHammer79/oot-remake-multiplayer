@@ -108,6 +108,17 @@ struct Harness {
   std::map<ConnectionId, Bytes> player_id_override;   // sent as this connection's PLAYER_ID instead (a copy)
   // Every DIFFICULTY sent since the last clear(), in order (not in `sent`).
   std::vector<std::pair<ConnectionId, Difficulty>> difficulties;
+  // Every SCENE_ENEMIES sent since the last clear() (not in `sent`: one goes with every join and scene entry), and
+  // whether one with no scene came before that connection's first DIFFICULTY.
+  std::vector<std::pair<ConnectionId, SceneEnemies>> scene_counts;
+  std::set<ConnectionId> scene_counts_said, difficulty_first;
+  std::vector<SceneEnemies> scene_counts_to(ConnectionId id) const {
+    std::vector<SceneEnemies> out;
+    for (const auto& [to, m] : scene_counts) {
+      if (to == id) out.push_back(m);
+    }
+    return out;
+  }
   std::vector<Difficulty> difficulty_to(ConnectionId id) const {
     std::vector<Difficulty> out;
     for (const auto& [to, d] : difficulties) {
@@ -175,6 +186,13 @@ struct Harness {
         if (const auto* difficulty = std::get_if<Difficulty>(&m)) {
           CHECK(s->channel == kChannelSession);
           difficulties.push_back({s->to, *difficulty});
+          if (!scene_counts_said.contains(s->to)) difficulty_first.insert(s->to);
+          continue;
+        }
+        if (const auto* count = std::get_if<SceneEnemies>(&m)) {
+          CHECK(s->channel == kChannelSession);
+          scene_counts.push_back({s->to, *count});
+          scene_counts_said.insert(s->to);
           continue;
         }
         // Kept apart too (design-reset-fence-seq-0144): every joiner is told the room and load number. `at`: how many
@@ -292,6 +310,7 @@ struct Harness {
     sent.clear();
     dropped.clear();
     difficulties.clear();
+    scene_counts.clear();
   }
 };
 
@@ -1598,6 +1617,49 @@ TEST_CASE("owed counts: the next group on the server, another save hosted: a new
     CHECK(h.session.stats().reset_fenced == 0);
     h.receive(12, count_change(0xbbu, 1, 1), kChannelProgress);
     CHECK(messages_of<FlagDelta>(h, 11).size() == 1);
+  }
+}
+
+// fix-new-room-departed-acked-0152: the last room's load number, said while the room still waited, is no load of the
+// new room: a player dropped with it is given the host load it missed.
+TEST_CASE("owed counts: a new room forgets the load numbers of the last one for dropped players too") {
+  // Zelda drops before the host names its game, or is back in by then (still waiting) and drops after it.
+  for (const bool back_before : {false, true}) {
+    CAPTURE(back_before);
+    Harness h;
+    first_group(h);
+    const std::uint32_t old = h.room();
+    const auto rejoin = [&](ConnectionId id, ConnectionId last) {
+      const RejoinTokenBytes token = h.tokens.at(last);
+      h.clear();
+      h.connect(id);
+      h.receive(id, RejoinClaim{token}, kChannelSession);
+      h.receive(id, hello_from("Zelda"), kChannelSession);
+    };
+    h.join(11, "Saria");
+    h.join(12, "Zelda");
+    h.receive(12, FlagLoad{old, 1}, kChannelProgress);  // its game has that load of the last group's
+    REQUIRE(h.session.stats().load_ack_refused == 0);
+    h.session.disconnected(12, h.now, {}, true);  // lost, not left: its place is kept
+    ConnectionId last = 12;
+    if (back_before) {
+      rejoin(13, last);
+      last = 13;
+    }
+    h.receive(11, plays(kGameC), kChannelSession);
+    const std::uint32_t room = loads_of(h, 11).back().room;
+    REQUIRE(room != old);
+    h.receive(11, FlagSnapshot{0, 1, {count_total(8, 5), flag(5, 1)}}, kChannelProgress);
+    if (back_before) h.session.disconnected(last, h.now, {}, true);
+    h.receive(11, FlagReset{0, {flag(5, 0)}}, kChannelProgress);  // load 1 of the new room, Zelda away
+    rejoin(14, last);
+    REQUIRE(loads_of(h, 14).size() == 1);
+    CHECK(loads_of(h, 14).back().room == room);
+    CHECK(loads_of(h, 14).back().load == 1);
+    const auto resets = messages_of<FlagReset>(h, 14);
+    REQUIRE(resets.size() == 1);
+    CHECK(std::find(resets[0].flags.begin(), resets[0].flags.end(), flag(5, 0)) != resets[0].flags.end());
+    CHECK(h.session.stats().rejoin_load_resyncs == 1);
   }
 }
 
@@ -7365,6 +7427,110 @@ TEST_CASE("difficulty: automatic by the number of players until the host chooses
   CHECK(h.session.difficulty() == two);
 }
 
+// design-extras-same-in-every-game-0153 P1: a scene's extra enemies are planned with one number in every game.
+TEST_CASE("scene enemies: a scene's count is the first above 100% and stays while anyone is in it") {
+  using Told = std::vector<SceneEnemies>;
+  Harness h;
+  h.join(1, "Link");
+  CHECK(h.scene_counts_to(1) == Told{SceneEnemies{}});  // this server says them
+  CHECK_FALSE(h.difficulty_first.contains(1));          // said before any count was
+  h.join(2, "Zelda");
+  CHECK_FALSE(h.difficulty_first.contains(2));
+  h.receive(1, sample_in("Field"), kChannelPlayerSamples);
+  h.receive(2, sample_in("Field"), kChannelPlayerSamples);
+  h.clear();
+
+  SUBCASE("a third joins: the scene keeps 125 for all, a scene entered empty gets 150") {
+    h.join(3, "Saria");
+    CHECK(h.session.difficulty().values.count_pct == 150);
+    CHECK(h.scene_counts_to(1).empty());
+    CHECK(h.scene_counts_to(2).empty());
+    h.clear();
+    h.receive(3, sample_in("Lake"), kChannelPlayerSamples);
+    CHECK(h.scene_counts_to(3) == Told{{"Lake", 150}});  // once
+    h.clear();
+    h.receive(3, sample_in("Field"), kChannelPlayerSamples);
+    CHECK(h.scene_counts_to(3) == Told{{"Field", 125}});
+    h.receive(3, present_in("Field", {}), kChannelOwnership);
+    CHECK(h.scene_counts_to(3).size() == 1);
+    // It leaves the session: nobody is told a thing, the scene keeps its number.
+    h.clear();
+    h.session.disconnected(3, h.now);
+    h.collect();
+    CHECK(h.scene_counts.empty());
+  }
+  SUBCASE("the last one out: forgotten, the next entry takes the count then") {
+    h.receive(1, sample_in("Lake"), kChannelPlayerSamples);
+    h.join(3, "Saria");
+    h.receive(2, sample_in("Lake"), kChannelPlayerSamples);
+    CHECK(h.scene_counts_to(2) == Told{{"Lake", 125}});
+    h.clear();
+    h.receive(2, sample_in("Field"), kChannelPlayerSamples);
+    CHECK(h.scene_counts_to(2) == Told{{"Field", 150}});
+  }
+  SUBCASE("lowered to 100: a scene with players keeps its number, one entered now has none") {
+    h.receive(1, Difficulty{0, false, DifficultyPreset::normal, {}}, kChannelSession);
+    CHECK(h.session.difficulty().values.count_pct == 100);
+    CHECK(h.scene_counts.empty());
+    h.receive(2, sample_in("Lake"), kChannelPlayerSamples);
+    CHECK(h.scene_counts_to(2) == Told{{"Lake", 0}});
+    h.receive(2, sample_in("Field"), kChannelPlayerSamples);
+    CHECK(h.scene_counts_to(2).back() == SceneEnemies{"Field", 125});
+  }
+  SUBCASE("the same scene loaded again: told again, once") {
+    h.receive(2, present_in("Field", {}), kChannelOwnership);  // (its entry is done)
+    CHECK(h.scene_counts_to(2).empty());
+    h.receive(2, PlayerStatus{0, status::loading}, kChannelSession);
+    h.receive(2, PlayerStatus{0, 0}, kChannelSession);
+    h.receive(2, present_in("Field", {}), kChannelOwnership);
+    h.receive(2, present_in("Field", {}), kChannelOwnership);
+    CHECK(h.scene_counts_to(2) == Told{{"Field", 125}});
+    CHECK(h.scene_counts_to(1).empty());
+  }
+  SUBCASE("to the title and back into the same scene: the old number is taken back, the entry tells the new one") {
+    h.receive(1, sample_in("Lake"), kChannelPlayerSamples);
+    h.receive(2, present_in("Field", {}), kChannelOwnership);
+    h.join(3, "Saria");
+    h.clear();
+    h.receive(2, present_in("", {}), kChannelOwnership);
+    CHECK(h.scene_counts_to(2) == Told{SceneEnemies{}});
+    h.clear();
+    h.receive(2, present_in("Field", {}), kChannelOwnership);
+    CHECK(h.scene_counts_to(2) == Told{{"Field", 150}});
+  }
+  SUBCASE("a game cannot say it") {
+    h.receive(2, SceneEnemies{"Field", 300}, kChannelSession);
+    CHECK(h.scene_counts.empty());
+    h.join(3, "Saria");
+    h.receive(3, sample_in("Field"), kChannelPlayerSamples);
+    CHECK(h.scene_counts_to(3).back() == SceneEnemies{"Field", 125});
+  }
+}
+
+TEST_CASE("scene enemies: a scene at 100% with players gets its number when the count rises, the same for all") {
+  using Told = std::vector<SceneEnemies>;
+  Harness h;
+  h.join(1, "Link");
+  h.receive(1, sample_in("Field"), kChannelPlayerSamples);
+  CHECK(h.scene_counts_to(1) == Told{SceneEnemies{}, {"Field", 0}});  // alone: the game as it is
+  h.clear();
+  h.join(2, "Zelda");
+  CHECK(h.scene_counts_to(1) == Told{{"Field", 125}});
+  h.receive(2, sample_in("Field"), kChannelPlayerSamples);
+  CHECK(h.scene_counts_to(2) == Told{SceneEnemies{}, {"Field", 125}});
+  // The host's level too, for a scene with two players at 100%.
+  Harness g;
+  g.join(1, "Link");
+  g.receive(1, Difficulty{0, false, DifficultyPreset::normal, {}}, kChannelSession);
+  g.join(2, "Zelda");
+  g.receive(1, sample_in("Field"), kChannelPlayerSamples);
+  g.receive(2, sample_in("Field"), kChannelPlayerSamples);
+  g.clear();
+  g.receive(1, Difficulty{0, false, DifficultyPreset::hard, {}}, kChannelSession);
+  CHECK(g.scene_counts_to(1) == Told{{"Field", 150}});
+  CHECK(g.scene_counts_to(2) == Told{{"Field", 150}});
+}
+
 // The owner (2026-11-25): the host picks the difficulty when making the lobby (HosCoopHostOptions::difficulty,
 // coop_server --difficulty): in force from the first player on, and the lobby's again when the session empties.
 TEST_CASE("difficulty: the lobby's choice from the start, and again when the session empties") {
@@ -7470,6 +7636,104 @@ TEST_CASE("difficulty: without scaling the host's choice is fixed, whoever joins
   h.clear();
   h.join(6, "Nabooru");
   CHECK(h.difficulty_to(6) == std::vector<Difficulty>{Difficulty{}});
+}
+
+// design-ngplus-dedicated-0153: the host's New Game+ level is its MOD_DATA "coop" "ngplus", on every server with a host.
+TEST_CASE("ngplus: the host's level counts for everyone, a guest's changes nothing") {
+  Harness h;
+  h.join(1, "Link");
+  h.join(2, "Zelda");
+  h.clear();
+  const auto say = [&](ConnectionId id, std::vector<std::uint8_t> value) {
+    h.clear();
+    h.now += 1'000'000;
+    h.receive(id, ModData{0, "coop", "ngplus", std::move(value)}, kChannelSession);
+  };
+  const Difficulty plain{0, true, DifficultyPreset::normal, auto_difficulty(2)};
+  const auto at = [](std::uint8_t level, std::size_t players) {
+    return Difficulty{0, true, DifficultyPreset::normal, ngplus_difficulty(auto_difficulty(players), level)};
+  };
+  say(2, {9});
+  CHECK(h.difficulties.empty());
+  CHECK(h.session.ngplus_now() == 0);
+  say(1, {3});
+  CHECK(h.session.ngplus_now() == 3);
+  CHECK(h.difficulty_to(1) == std::vector<Difficulty>{at(3, 2)});
+  CHECK(h.difficulty_to(2) == std::vector<Difficulty>{at(3, 2)});
+  say(1, {3});  // the same again: nothing told
+  CHECK(h.difficulties.empty());
+  h.clear();
+  h.join(3, "Saria");  // a joiner's first DIFFICULTY holds it
+  CHECK(h.difficulty_to(3) == std::vector<Difficulty>{at(3, 3)});
+  h.session.disconnected(3, h.now);
+  h.collect();
+  say(1, {});  // off
+  CHECK(h.difficulty_to(1) == std::vector<Difficulty>{plain});
+  CHECK(h.difficulty_to(2) == std::vector<Difficulty>{plain});
+  say(1, {200});  // past the highest: the highest
+  CHECK(h.difficulty_to(2) == std::vector<Difficulty>{at(kMaxNgPlus, 2)});
+  say(1, {0});  // no level, and a value that is not one byte
+  CHECK(h.difficulty_to(2) == std::vector<Difficulty>{plain});
+  say(1, {2, 2});
+  CHECK(h.difficulties.empty());
+  CHECK(h.session.ngplus_now() == 0);
+}
+
+TEST_CASE("ngplus: the next host's own level counts from the change of host, told once") {
+  Harness h;
+  h.join(1, "Link");
+  h.join(2, "Zelda");
+  h.join(3, "Saria");
+  h.receive(1, ModData{0, "coop", "ngplus", {1}}, kChannelSession);
+  h.receive(2, ModData{0, "coop", "ngplus", {4}}, kChannelSession);
+  CHECK(h.session.ngplus_now() == 1);
+  h.clear();
+  h.session.disconnected(1, h.now);
+  h.collect();
+  CHECK(h.session.host() == 2);
+  CHECK(h.session.ngplus_now() == 4);
+  const Difficulty now{0, true, DifficultyPreset::normal, ngplus_difficulty(auto_difficulty(2), 4)};
+  CHECK(h.difficulty_to(2) == std::vector<Difficulty>{now});
+  CHECK(h.difficulty_to(3) == std::vector<Difficulty>{now});
+  // Everyone leaves: the next group starts without it.
+  h.session.disconnected(2, h.now);
+  h.session.disconnected(3, h.now);
+  h.collect();
+  CHECK(h.session.ngplus_now() == 0);
+  h.clear();
+  h.join(4, "Darunia");
+  CHECK(h.difficulty_to(4) == std::vector<Difficulty>{Difficulty{}});
+}
+
+TEST_CASE("ngplus: on a server with no hosting game no player's level counts") {
+  SessionConfig config;
+  config.dedicated = true;
+  Harness h(config);
+  h.join(1, "Link");
+  h.join(2, "Zelda");
+  h.clear();
+  h.receive(1, ModData{0, "coop", "ngplus", {3}}, kChannelSession);
+  CHECK(h.session.ngplus_now() == 0);
+  CHECK(h.difficulties.empty());
+  CHECK(messages_to<ModData>(h, 2).size() == 1);  // kept and relayed as any value
+}
+
+TEST_CASE("ngplus: a boss fight's values hold the host's level, also changed mid-fight") {
+  Harness h;
+  h.join(1, "Link");
+  h.receive(1, ModData{0, "coop", "ngplus", {1}}, kChannelSession);
+  h.receive(1, sample_in("InsideTheDekuTree"), kChannelPlayerSamples);
+  h.receive(1, BossRoom{0, "InsideTheDekuTree", 0, BossState::in_room}, kChannelSession);
+  h.clear();
+  h.receive(1, BossDifficulty{}, kChannelSession);
+  const auto fight = [](std::uint8_t level) {
+    const DifficultyValues v = ngplus_difficulty({}, level);
+    return BossDifficulty{1, v.boss_hp_pct, v.boss_damage_pct};
+  };
+  CHECK(messages_to<BossDifficulty>(h, 1) == std::vector<BossDifficulty>{fight(1)});
+  h.clear();
+  h.receive(1, ModData{0, "coop", "ngplus", {2}}, kChannelSession);
+  CHECK(messages_to<BossDifficulty>(h, 1) == std::vector<BossDifficulty>{fight(2)});
 }
 
 TEST_CASE("difficulty: a scaled level grows with a join mid-game and shrinks with a leave, Custom kept") {
@@ -15006,6 +15270,7 @@ TEST_CASE("a room left empty by a drop keeps its breaks, grass and kills for the
   h.receive(9, present_in("DekuTree", {placed(8)}), kChannelOwnership);
   h.walk_in();
   CHECK(h.told_all());
+  CHECK(h.scene_counts_to(1) == std::vector<SceneEnemies>{{"DekuTree", 125}});  // its enemy count too
   // The window over, nothing is forgotten while players are in the room.
   h.pass(120'000'000, 9);
   CHECK(h.session.stats().drop_kept_forgotten == 0);

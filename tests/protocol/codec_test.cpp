@@ -5007,6 +5007,32 @@ TEST_CASE("player form + form moves: types 570/571, session and samples channels
   CHECK(decode(short_moves, back) != Error::none);
 }
 
+TEST_CASE("scene enemies: SCENE_ENEMIES 482, from the server only, every refused field") {
+  CHECK(static_cast<std::uint16_t>(MessageType::scene_enemies) == 482);
+  CHECK(kProtocolVersion == 30);  // no bump: an older game skips it, an older server never sends it
+  CHECK(channel_of(MessageType::scene_enemies) == kChannelSession);
+  CHECK(may_send(Sender::server, MessageType::scene_enemies));
+  CHECK_FALSE(may_send(Sender::client, MessageType::scene_enemies));
+  Bytes out;
+  Message back;
+  const auto refused = [&](const Message& m) { return encode(m, out) == Error::bad_value; };
+  const auto reads = [&](const Message& m) { return decode(must_encode(m), back) == Error::none && back == m; };
+  CHECK(reads(SceneEnemies{}));
+  CHECK(reads(SceneEnemies{"Field", 0}));
+  CHECK(reads(SceneEnemies{"Field", 101}));
+  CHECK(reads(SceneEnemies{"Field", kMaxCountPct}));
+  CHECK(refused(SceneEnemies{"Field", 1}));
+  CHECK(refused(SceneEnemies{"Field", 100}));
+  CHECK(refused(SceneEnemies{"Field", kMaxCountPct + 1}));
+  CHECK(refused(SceneEnemies{"", 150}));  // a count of no scene
+  Bytes b = must_encode(Message{SceneEnemies{"Field", 150}});
+  b[b.size() - 2] = 100;
+  CHECK(decode(b, back) == Error::bad_value);
+  // An older game: a type of this block it does not know is skipped whole, nothing else happens.
+  Message old;
+  CHECK(stage0_decode(must_encode(Message{SceneEnemies{"Field", 150}}), old) == Error::unknown_type);
+}
+
 TEST_CASE("heroes villains: MALICE_STATE 600 and RAISE_ASK 601 (protocol 30), who sends what, every refused field") {
   CHECK(static_cast<std::uint16_t>(MessageType::malice_state) == 600);
   CHECK(static_cast<std::uint16_t>(MessageType::raise_ask) == 601);

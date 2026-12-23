@@ -460,6 +460,23 @@ TEST_CASE("auto-rejoin: the player's Join after the link kept dropping keeps the
     CHECK(pause.find("if (CoopTitle::Up()) g_way_back.Forget();") != std::string::npos);
 }
 
+TEST_CASE("co-op ended: every note goes through SetEndNote, and the chat has the save's line once per end") {
+    std::ifstream file(std::filesystem::path(COOP_TEST_SOURCE_DIR) / ".." / "hookshot" / "src" / "coop_pause.cpp", std::ios::binary);
+    const std::string pause((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+    const auto count = [&pause](const std::string& what) {
+        int n = 0;
+        for (auto at = pause.find(what); at != std::string::npos; at = pause.find(what, at + 1)) ++n;
+        return n;
+    };
+    CHECK(count("SetEndNote({\"Co-op stopped. You play on alone.\"") == 2);   // (Leave, the launcher's session left)
+    CHECK(count("SetEndNote({CoopPauseTab::kHostEndedSays});") == 1);
+    CHECK(count("SetEndNote({CoopPauseTab::kGaveUpSays});") == 1);
+    CHECK(count("SetEndNote({says});") == 1);   // (the link loop)
+    CHECK(count("SetEndNote({\"Turned away: \"") == 1);
+    CHECK(count("SetNote({\"Co-op stopped") == 0);
+    CHECK(count("    SaySaveInChat();") == 3);   // (Leave, LeaveNow's launcher, the tries given up)
+}
+
 TEST_CASE("auto-rejoin: the host ended the session: no reconnect tries, with reconnect on and Auto-rejoin on or off") {
     for (const bool setting : {false, true}) {
         CAPTURE(setting);
