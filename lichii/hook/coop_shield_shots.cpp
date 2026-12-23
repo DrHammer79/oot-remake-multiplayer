@@ -209,11 +209,15 @@ void Shields::Begin(CoopPuppet::Guest& guest, std::uint64_t main_base, std::uint
         const auto state = shooters.contains(shooter) ? CoopShotReflect::RecordState(guest, shooter, key, index)
                                                       : std::nullopt;
         // One that still waits for its shot stays, whatever its record says: NextShot gives it up after kLayerWaitMs.
-        // Erased here its wait began again for ever, and its owner's sleep behind it was never made (NEXT222).
+        // Erased here for a record that is not read, its wait began again each frame, and its owner's sleep behind it
+        // was never made.
         const bool waits = !it->second.out && !it->second.ending && now_ms - it->second.asked_ms <= kLayerWaitMs;
         if (!shooters.contains(shooter) || (state.value_or(0) == 0 && !waits)) {
             it = beams_.erase(it);
             continue;
+        }
+        if (state == 0) {
+            it->second.layered_ms = 0;  // put back: the table prepares it again (Follow), with a body not on the layer yet
         }
         if (it->second.ending) {
             extras_.push_back({it->first, 0, std::nullopt});

@@ -924,10 +924,12 @@ is out, its target; every other game makes the calls on the shield their copy we
 - **Late.** A player who comes while a beam is out does not see that one, and sees the next.
 - **End.** A beam that ends by itself makes no sleep call: its player's game sees the record free and lists a sleep. A
   list that is gone or starts again (the shield taken off or changed) ends the shown beam with the game's sleep.
-  Seen on 2026-12-23: a shown beam's actor stayed about 55 s after its owner's was gone. A beam whose record was asleep
-  or not readable began its 500 ms wait anew each frame, so its shoot was never given up and the sleep behind it never
-  made. The wait runs on now (log: `not shown ... state N`), and the owner lists the end too when the record of its
-  beam cannot be read any more. Why that record was asleep is not known.
+  Seen on 2026-12-23: a shown beam's actor stayed about 55 s after its owner's was gone. A beam whose record
+  cannot be read began its 500 ms wait anew each frame, so its shoot was never given up and the sleep behind it never
+  made. This is the only such wait found in the code; that run's log does not show whether it happened. The wait runs on
+  now (log: `not shown ... state not read`), and the owner lists the end too when the record of its beam cannot be read
+  any more. A record that sleeps before its shot does not hang: it is prepared again once, its new body goes on NoHit
+  first, and the beam is shown and ended.
 - **Alone** nothing is kept, sent or asked.
 - Code `coop_shield_shots.{h,cpp}`. Log: `coop: shield shots: ...`. Tests: shield_shots_test, codec_test (components 14
   and 15), sampler_test. Not yet shown by a run.
