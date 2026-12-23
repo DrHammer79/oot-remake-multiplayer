@@ -3524,6 +3524,39 @@ TEST_CASE("boss-fight-reset: the last one quits, also during a load") {
     CHECK(c.d.starter(kPhantom) == 4);
 }
 
+TEST_CASE("boss-fight-reset: a dropped connection keeps its player in the fight for the seat's hold") {
+    ForestGame c{{}, 3};
+    c.ToFight(false);
+    c.places = {{1, std::string("ForestTemple"), kForestIn}};
+    c.Tick(c.Here(kForestFar));
+    c.d.Receive(proto::PlayerLeft{1, proto::LeaveReason::timed_out});
+    c.places.clear();
+    c.Tick(c.Here(kForestFar));
+    c.t += 28'000'000;
+    c.Tick(c.Here(kForestFar));
+    CHECK(c.d.phase(kPhantom) == Phase::fight);
+    SUBCASE("back inside: the fight goes on, and we come in late, with no shared intro") {
+        c.places = {{1, std::string("ForestTemple"), kForestIn}};
+        c.Says(1, proto::BossState::in_room);
+        c.t += 10'000'000;
+        c.Tick(c.Here(kForestFar));
+        CHECK(c.d.phase(kPhantom) == Phase::fight);
+        const Actions out = c.Tick(c.Here(kForestIn, true), Took("Dm_ForestTemple_BossIn"));
+        CHECK(out.skip);
+        CHECK(c.d.phase(kPhantom) == Phase::fight);
+    }
+    SUBCASE("not back in time: over") {
+        c.t += 3'000'000;
+        c.Tick(c.Here(kForestFar));
+        CHECK(c.d.phase(kPhantom) == Phase::none);
+    }
+    SUBCASE("back elsewhere: over at once") {
+        c.places = {{1, std::string("HyruleField"), kForestFar}};
+        c.Tick(c.Here(kForestFar));
+        CHECK(c.d.phase(kPhantom) == Phase::none);
+    }
+}
+
 TEST_CASE("boss-fight-reset: one who only says in_room counts by where they stand") {
     ForestGame c{{}, 3};
     c.ToFight(false);
