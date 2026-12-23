@@ -7974,6 +7974,33 @@ TEST_CASE("mods: each player's list is passed on and given to joiners, and share
   CHECK(messages_to<ModSettings>(h, 5).empty());
 }
 
+// design-trial-six-merge-0153: the Trial of Courage features' own mod id beside "coop": no mod of that id is in any
+// MOD_LIST, and the server needs none.
+TEST_CASE("mod data: coop.trial is relayed, kept for a joiner beside coop's 8 keys, and cleared") {
+  Harness h;
+  h.join(1, "Link");
+  h.join(2, "Zelda");
+  for (int i = 0; i < 8; ++i) {
+    h.now += kSecond;
+    h.receive(1, ModData{0, "coop", "key" + std::to_string(i), {1}}, kChannelSession);
+  }
+  h.clear();
+  h.now += kSecond;
+  const std::vector<std::uint8_t> tally(64, 7);
+  h.receive(1, ModData{0, "coop.trial", "tally", tally}, kChannelSession);
+  CHECK(only_message_to<ModData>(h, 2) == ModData{1, "coop.trial", "tally", tally});
+  CHECK(h.session.stats().mod_data_refused == 0);
+  h.clear();
+  h.join(3, "Saria");
+  const auto told = messages_to<ModData>(h, 3);
+  CHECK(told.size() == 9);
+  CHECK(std::find(told.begin(), told.end(), ModData{1, "coop.trial", "tally", tally}) != told.end());
+  h.clear();
+  h.now += kSecond;
+  h.receive(1, ModData{0, "coop.trial", "tally", {}}, kChannelSession);
+  CHECK(only_message_to<ModData>(h, 2) == ModData{1, "coop.trial", "tally", {}});
+}
+
 // MOD_DATA (protocol 18, issue 250): each player's own values, kept by the server per player, mod and key.
 TEST_CASE("mod data: relayed with the sender's number, kept for joiners, cleared, forgotten when the player leaves") {
   Harness h;
@@ -17034,6 +17061,22 @@ TEST_CASE("design-rogue-bosses B0: a Trial boss is made only while the host's ru
   CHECK(h.session.stats().spawn_refused_many == 1);
   // Never a boss outside the list, run on or not.
   h.receive(3, ObjectSpawn{0, made(5), "Enemy_DungeonBoss_Ganon", 0, state_at(1, 1)}, kChannelOwnership);
+  CHECK(h.session.stats().spawn_refused_actor == 2);
+}
+
+TEST_CASE("design-trial-six-merge-0153: a Trial run's chest and pot reach the others only while the host's run is on") {
+  GuardHarness h;
+  const auto made = [](std::uint64_t v) { return ObjectId{ObjectKind::made, 1, (std::uint64_t{2} << 42) | v}; };
+  h.receive(1, ObjectSpawn{0, made(1), "Obj_Pot_A_01", 0, state_at(1, 1)}, kChannelOwnership);
+  CHECK(h.session.object_count() == 0);
+  CHECK(h.session.stats().spawn_refused_actor == 1);
+  h.receive(1, ModData{0, "coop", "trial_run", {1, 2, 3}}, kChannelSession);  // the host's run is on
+  h.receive(1, ObjectSpawn{0, made(2), "Obj_Pot_A_01", 0, state_at(1, 1)}, kChannelOwnership);
+  h.receive(1, ObjectSpawn{0, made(3), "Obj_TBox_A_01", 0, state_at(1, 1)}, kChannelOwnership);
+  CHECK(h.session.object_count() == 2);
+  REQUIRE(messages_to<ObjectSpawn>(h, 2).size() == 2);
+  CHECK(messages_to<ObjectSpawn>(h, 2)[0].id == made(2));  // the kind's bits come through
+  h.receive(1, ObjectSpawn{0, made(4), "Obj_TBox_A_06", 0, state_at(1, 1)}, kChannelOwnership);  // no prop of a run
   CHECK(h.session.stats().spawn_refused_actor == 2);
 }
 
