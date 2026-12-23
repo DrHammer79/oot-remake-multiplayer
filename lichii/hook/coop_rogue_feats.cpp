@@ -262,7 +262,7 @@ PickFacts FactsOf(const CoopRogueLevel::Picks& picks) {
     PickFacts out;
     for (const auto& [id, level] : picks.rows) {
         const CoopRogueLevel::Row* row = CoopRogueLevel::Find(id);
-        if (row == nullptr) continue;
+        if (row == nullptr || row->kit != 0) continue;   // (a kit's bonus grows by itself: no pick)
         if (row->kind == CoopRogueLevel::Kind::combo) out.combo = true;
         // (a grant is a gift of the game's own, some with one level only: having it is no climb)
         const bool climbs = !row->filler && row->kind != CoopRogueLevel::Kind::grant && row->max_level > 1;

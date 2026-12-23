@@ -9,6 +9,7 @@
 #include "coop/protocol/codec.hpp"
 #include "coop_boss.h"
 #include "coop_kill_gate.h"
+#include "coop_rogue_pick.h"
 #include "coop_teleport.h"
 
 namespace proto = coop::protocol;
@@ -2475,4 +2476,98 @@ TEST_CASE("map ask refusal: the arrival the game waits for is asked once, beside
     CHECK(b.form() == AskForm::no_link);
     b.Want("DodongoCavern", "Entrance", true, t);
     CHECK(b.form() == AskForm::map_change);
+}
+
+// ---- fix-trial-age-pick-black-screen-0152: the party's pause and an area load of ours ----
+TEST_CASE("map ask: the party's pause holds the world: nothing is asked nor counted until it lets go") {
+    using CoopTeleport::MapAsk;
+    MapAsk a;
+    std::uint64_t t = 10 * kS;
+    a.Want("BarinadeStage", "BarinadeStage", false, t);
+    Local l = At("BarinadeStage", 1, 2, 3);
+    l.link = true;
+    l.world_held = true;
+    bool none = true;
+    for (int i = 0; i < 60 * 120; ++i) {   // two minutes: past every cap
+        t += 16'667;
+        none = none && a.Tick(l, true, t) == MapAsk::Act::none;
+    }
+    CHECK(none);
+    CHECK(a.phase() == MapAsk::Phase::held);
+    l.world_held = false;
+    t += 16'667;
+    REQUIRE(a.Tick(l, true, t) == MapAsk::Act::ask);
+    a.Asked(t);
+    l.world_held = true;                   // a pause that slipped in behind the ask: not a refusal
+    for (int i = 0; i < 60 * 30; ++i) {
+        t += 16'667;
+        none = none && a.Tick(l, true, t) == MapAsk::Act::none;
+    }
+    CHECK(none);
+    CHECK(a.phase() == MapAsk::Phase::asked);
+    CHECK(a.asks() == 1);
+}
+
+TEST_CASE("load under way: from the ask to the arrival event's end, a stray reservation of the game's for 30 s at most") {
+    CoopTeleport::LoadUnderway u;
+    std::uint64_t t = 10 * kS;
+    Local l = At("BarinadeStage", 1, 2, 3);
+    CHECK_FALSE(u.Tick(false, l, t));
+    CHECK(u.Tick(true, l, t));             // our ask, starter or arrival watch
+    l.event = true;                        // an event that reserves nothing (a talk): no load
+    CHECK_FALSE(u.Tick(false, l, t));
+    l.reserved_banc = std::string("BarinadeStage");
+    CHECK(u.Tick(false, l, t));            // the arrival event: the reservation still stands
+    l.event = false;
+    CHECK_FALSE(u.Tick(false, l, t));      // over; a reservation left of the scene we are in is no load
+    l.reserved_banc = std::string("Kakariko");
+    CHECK(u.Tick(false, l, t));
+    CHECK(u.Tick(false, l, t + CoopTeleport::LoadUnderway::kGameMostUs - 1));
+    CHECK_FALSE(u.Tick(false, l, t + CoopTeleport::LoadUnderway::kGameMostUs));
+    CHECK(u.Tick(true, l, t + CoopTeleport::LoadUnderway::kGameMostUs));
+}
+
+TEST_CASE("Adult Link taken with another pick owed, or while another player still chooses: the arena loads and arrives") {
+    // A boss stage's arena (no entrance actor): the arrival begins only when ArrivalStarter empties the starter. The
+    // game stands still while the pause holds it, our clocks run on (live-r2-1347: black for good).
+    namespace pk = CoopRoguePick;
+    for (const std::uint64_t asked_at_ms : {0ull, 20'000ull}) {   // asked at once (the race), or once the pause is off
+        pk::PartyPause party;
+        CoopTeleport::ArrivalStarter starter;
+        CoopTeleport::LoadUnderway load;
+        CoopTeleport::MapAsk ask;
+        std::uint64_t t = 10 * kS;
+        const std::uint64_t t0 = t;
+        ask.Want("BarinadeStage", "BarinadeStage", false, t);
+        Local l = At("BarinadeStage", 1, 2, 3);
+        l.link = true;
+        bool held = asked_at_ms != 0, underway = false, arrived = false;
+        int fade = 0, loading = 0;
+        std::string at;
+        for (; t - t0 < 90 * kS && !arrived; t += 33'333) {
+            const std::uint64_t ms = (t - t0) / 1000;
+            const bool choosing = ms < 20'000 || ms > 40'000;   // somebody's page is up for 20 s, and again later
+            l.world_held = held;
+            if (ask.Tick(l, true, t) == CoopTeleport::MapAsk::Act::ask) {
+                CHECK_FALSE(held);
+                ask.Asked(t);
+                starter.Begin(l.scene.value(), "BarinadeStage", t);
+                fade = 1;
+            }
+            if (!held && fade > 0 && ++fade == 45) {            // the game's event, its fade, its load
+                l.reserved_banc = std::string("BarinadeStage");
+                at = "BarinadeStage";
+                loading = 60;
+                fade = 0;
+            }
+            if (loading > 0) --loading;
+            l.loading_banc = loading > 0;
+            if (starter.Tick(l.reserved_banc, at, l.loading_banc, t)) at.clear();
+            arrived = l.reserved_banc.has_value() && !l.loading_banc && at.empty();
+            underway = load.Tick(ask.phase() == CoopTeleport::MapAsk::Phase::asked || starter.active(), l, t);
+            held = pk::HoldsWorld(party, true, l.loading_banc, underway, false, choosing, ms);
+        }
+        CHECK(arrived);
+        CHECK(starter.writes() > 0);
+    }
 }
