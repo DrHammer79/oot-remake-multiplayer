@@ -370,6 +370,7 @@ In 0.11.8. Watched working in a two-game run (marked *seen*): the Gold Skulltula
 
 ## Not yet checked in a game, or only partly
 
+- **A player who comes back to a boss room** ([#150](https://github.com/daurosk/oot-remake-multiplayer/issues/150)): with the game's effect memory nearly full, a returning player could stay a simpler copy that bosses do not pick as a target. Changed in the code, checked in unit tests only; three or more players in such a room are the case to watch.
 - **Minigames with two players** (0.15.2): a round is each player's own, so a friend can stand in the room or play the same game at the same time, and the world does not pause for either. A prize that is given once is given once for the group; the next player gets the game's later prize. In the code and unit tests, **not yet seen in a game**:
   - **Bombchu Bowling**: each player has their own targets. A friend's bombchu is seen in your round but hits nothing of yours. The first clear (bombchus), the second (bomb bag) and the third (heart piece) are each given once for the group.
   - **Shooting galleries** (Market, Kakariko): own targets; the seed bag and the quiver come once.
