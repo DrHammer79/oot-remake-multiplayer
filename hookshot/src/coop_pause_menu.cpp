@@ -1303,6 +1303,7 @@ std::vector<Menu::Line> Menu::Lines() const {
                            "Starts a game on this PC and makes a code. Friends paste it in Join a game."});
             out.push_back({PageRow("Join a game", "Off"), Act::kOpenJoin,
                            "Joins a friend's game with their code. You play on their save; yours are not touched."});
+            if (session_.title_row && !title_) out.push_back({Action("Title screen", ""), Act::kToTitle, kTitleRowHelp});
         }
         if (InSession() && local_.asked == 0 && local_.player < kLocalFewest) {   // (a friend's game or an online one:
                                                                                   // local co-op hosts its own)
@@ -1319,7 +1320,8 @@ std::vector<Menu::Line> Menu::Lines() const {
             out.push_back({Choice("Model", model_.empty() ? std::string("Link") : model_), Act::kModel,
                            "Your Link as a custom model from your coop-models folder, from the next start. Players with "
                            "the same model installed see it; the others see Link."});
-            if (!SameModel(model_, model_worn_)) {
+            // (not beside the Title screen row: the page is <= 7 rows)
+            if (!SameModel(model_, model_worn_) && !(session_.title_row && !title_ && !InSession())) {
                 out.push_back({Action("Restart to wear it", model_restart_armed_ ? std::string("Press again") : std::string()),
                                Act::kModelRestart,
                                "The model applies at the next start. Press twice to restart the game now (save first)."});
@@ -1855,8 +1857,9 @@ std::vector<Menu::Line> Menu::Lines() const {
                        Act::kNone, {}});
         out.push_back({Action("No, stay"), Act::kNo, "Keeps the game going."});
         out.push_back({Action("Yes"), Act::kYes, session_.hosting ? "Ends your game for everyone in it."
-                                                 : host_now       ? "Leaves the game."
-                                                                  : "Leaves your friend's game."});
+                                                 : host_now ? (session_.leave_to_title ? kLeaveHostNowToTitleHelp : "Leaves the game.")
+                                                 : session_.leave_to_title ? kLeaveToTitleHelp
+                                                                           : "Leaves your friend's game."});
         break;
     }
     case Page::kCustomize:   // (its own rows: coop_look_menu.h)
@@ -3312,6 +3315,9 @@ void Menu::Decide(Act act) {
         break;
     case Act::kJoinUnsaved:
         request_ = Request{Request::Kind::kJoinUnsaved, {}};
+        break;
+    case Act::kToTitle:
+        request_ = Request{Request::Kind::kToTitle, {}};
         break;
     case Act::kJoinNow:
         request_ = Request{Request::Kind::kJoin, join_};
@@ -5001,7 +5007,8 @@ void Menu::YourGameLines(std::vector<Line>& out, bool host) const {
         out.push_back({PageRow("Game rules", ""), Act::kOpenRules,
                        session_.no_host ? "This game's rules, set by its server." : "The host's rules for this game, to read."});
     }
-    out.push_back({PageRow("Leave the game", ""), Act::kLeave, "Leaves your friend's game (asks first)."});
+    out.push_back({PageRow("Leave the game", ""), Act::kLeave,
+                   session_.leave_to_title ? kLeaveToTitleHelp : "Leaves your friend's game (asks first)."});
 }
 
 const char* Menu::QuestionTitle() const {
