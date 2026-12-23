@@ -169,6 +169,7 @@ public:
         since_us_ = 0;
     }
     std::int32_t Take() noexcept { return to_.exchange(-1, std::memory_order_acq_rel); }
+    bool Pending() const noexcept { return to_.load(std::memory_order_acquire) >= 0; }
 
 private:
     std::atomic<std::int32_t> to_{-1};
@@ -314,10 +315,19 @@ bool Standing(const Teammate& t);
 // the reach.
 bool InReach(const Vec3& self, const Vec3& at, float slack = 1.0f);
 
+// Whether the rules left nothing on our Link: up, no shield (kMercyUs after a revive) and no hearts on their way.
+// A session's end is stepped solo until then (coop_hook.cpp AfterSession).
+constexpr bool Settled(State state, Guard guard, bool life_pending) {
+    return state == State::up && guard == Guard::off && !life_pending;
+}
+
 struct Input {
     std::uint64_t now_us = 0;
     Rules rules;
     bool connected = false;               // and this connection has heard its DBNO_MODE
+    // The session is over (left, kicked, refused, the host gone), not a drop the client mends by itself: nobody can
+    // help us up any more, so a downed or spectating Link gets up (a Trial of Courage run keeps its own rules).
+    bool session_over = false;
     bool guard_live = false;              // LifeGuard::Live
     bool lethal = false;                  // LifeGuard::TakeLethal
     std::optional<std::int32_t> life;     // our Link's life, quarter hearts; nothing: no Link to read
