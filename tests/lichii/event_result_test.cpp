@@ -220,6 +220,39 @@ TEST_CASE("event result: the hold: a result guard waits until our result is set 
     CHECK_FALSE(h.Waits(cleared));  // only in its scene
 }
 
+TEST_CASE("event result: fix-forest-0013: a marked event's played mark is what its own asker sets") {
+    const std::string kPuzzle = "Dm_ForestTemple_0014";
+    const std::string kUnlock = "IceCavern_Room06_SilverToken_Unlock";
+    const auto solved = coop::protocol::flag_hash("ForestTemple_AmyPuzzleBoxCleard");
+    const auto unlocked = coop::protocol::flag_hash("IceCavern_Room06_Unlocked");
+    CHECK(CoopEventResult::PlayedFlag(kPuzzle) == "ForestTemple_AmyPuzzleBoxCleard");
+    CHECK(CoopEventResult::PlayedHash(kPuzzle) == solved);
+    CHECK(CoopEventResult::PlayedHash(kUnlock) == unlocked);
+    CHECK(CoopEventResult::PlayedFlag(kLadder) == "HavePlayedEvent." + kLadder);
+    CHECK(CoopEventResult::MarkerOf(kLadder) == nullptr);
+    REQUIRE(CoopEventResult::MarkerOf(kPuzzle) != nullptr);
+    CHECK(CoopEventResult::MarkerOf(kPuzzle)->writer == "Dm_ForestTemple_0013");
+
+    // Our result set: the mark lands, not the other scene's flag (which is not held at all).
+    const auto none = [](const std::string&) { return false; };
+    auto h = CoopEventResult::HoldFor("ForestTemple", {kPuzzle}, none);
+    CHECK(h.Releases(solved));
+    CHECK_FALSE(h.Releases(coop::protocol::flag_hash("HavePlayedEvent." + kPuzzle)));
+    h = CoopEventResult::HoldFor("IceCavern", {}, none);
+    CHECK(h.Waits(unlocked));  // the mark is its result guard too: one hold, one release
+    h = CoopEventResult::HoldFor("IceCavern", {kUnlock}, none);
+    CHECK(h.Releases(unlocked));
+    CHECK_FALSE(h.Waits(unlocked));
+
+    // The box puzzle's corner keeper waits while the puzzle is not SOLVED in our game (the hook's played() reads the
+    // mark), not only until the painting scene set it up: another game's pushes alone never complete ours.
+    CHECK_FALSE(CoopEventResult::FollowKeepers("ForestTemple", none).empty());
+    const auto before = CoopEventResult::FollowKeepers("ForestTemple", none).size();
+    const auto after =
+        CoopEventResult::FollowKeepers("ForestTemple", [&](const std::string& e) { return e == kPuzzle; }).size();
+    CHECK(after + 1 == before);
+}
+
 TEST_CASE("event result: the eye switch path's guards wait only for a class-asker event") {
     const auto none = [](const std::string&) { return false; };
     // GTG room 03's step switch (the trigger reads it negated): its shutter event hangs on our asker.
@@ -805,6 +838,29 @@ TEST_CASE("event result: a wanted event is dropped once our game played it or we
     CHECK_FALSE(s.Applied().contains(kLadder));
 }
 
+TEST_CASE("event result: fix-forest-0013: our own set of a marked event's EventFinish raises its mark: still counts as set") {
+    // The mark is what our asker's EventFinish sets, so "played" turns true in the middle of our own set.
+    for (const bool deleted : {false, true}) {  // room 06's graph also deletes its asker by the mark
+        const std::string event = deleted ? "IceCavern_Room06_SilverToken_Unlock" : "Dm_ForestTemple_0014";
+        const std::string scene = deleted ? "IceCavern" : "ForestTemple";
+        Cave cave;
+        cave.asker.Build(cave.g);
+        CoopEventResult::Setter s(cave.Finder());
+        const auto played = [&](const std::string& e) { return e == event && cave.Value(1) == 1; };
+        s.Visit(scene, played);
+        REQUIRE(s.Want(event, scene));
+        std::uint64_t now = 1000;
+        for (int f = 0; f < 20 && !s.Applied().contains(event); ++f) {
+            s.Visit(scene, played);
+            cave.Frame(s, now += 16);
+            if (deleted && cave.Value(1) == 1) cave.present = false;
+        }
+        CHECK(s.Applied().contains(event));
+        CHECK(cave.executes == 2);
+        CHECK_FALSE(Noted(s.TakeNotes(), "not set here"));
+    }
+}
+
 namespace {
 constexpr std::uint64_t kGtg02Counter = 0xb1f683aa91daf209ULL;
 const std::vector<std::uint64_t> kGtg02Tokens = {0x0e741bc26e2c0697ULL, 0x1da71f60ac02ec12ULL, 0x4ab44ec9fa62841eULL,
@@ -821,7 +877,10 @@ TEST_CASE("event result: the trigger table covers silver rupees, kills and share
             if (t.kind == CoopEventResult::Trigger::key) counter = counter || t.id == kGtg02Counter;
             if (t.kind == CoopEventResult::Trigger::token && t.group == kGtg02Counter) tokens.insert(t.id);
         }
-        if (t.kind == CoopEventResult::Trigger::flag && t.name == "ForestTemple_DefeatAmy") flag = true;
+        if (t.kind == CoopEventResult::Trigger::flag && t.name == "ForestTemple_After_Appearance_TreasureChest") flag = true;
+        // fix-eye-switches-invert-bool-0153: read through an inverter, these only lower their trigger: no line
+        CHECK(t.name != "ForestTemple_AmyPuzzleBoxCleard");
+        CHECK(t.name != "ForestTemple_DefeatAmy");
         // g3-objects shares Jabu room 14's water flags: the upper switch's trigger reads one, so it waits too
         if (t.kind == CoopEventResult::Trigger::flag && t.name == "Gimmick_Insidejabujabu_Updown_MoveWater" &&
             t.event == "InsideJabuJabuBellyRoom14StepSwitch")
@@ -883,6 +942,10 @@ TEST_CASE("event result: a shared trigger flag waits until our game played the e
     REQUIRE(CoopEventResult::IsEnemyClear("ForestTemple_Room25_CandleLight_ShutterOpen"));
     CHECK_FALSE(CoopEventResult::HoldFor("ForestTemple", {}, [](const std::string&) { return false; })
                     .Waits(coop::protocol::flag_hash("ForestTemple_DefeatAmy")));
+    // the solved flag of the Forest Temple's box puzzle, which its trigger reads negated: not held for the trigger (in
+    // the temple it still waits as its event's played mark: PlayedMarkers, CoopDungeon::HeldIn)
+    CHECK_FALSE(CoopEventResult::HoldFor("ForestTemple", {}, [](const std::string&) { return false; })
+                    .Waits(coop::protocol::flag_hash("ForestTemple_AmyPuzzleBoxCleard")));
     // a class-asker event's counter: our result set this visit but the played flag not landed yet: still waits
     const auto h = CoopEventResult::HoldFor("GerudoTrainingGround", {"GerudoTrainingGround_02_SilverToken_Unlock"},
                                             [](const std::string&) { return false; });

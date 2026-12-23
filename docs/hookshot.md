@@ -501,6 +501,12 @@ heap comes out of; free and largest only for the heap classes whose numbers are 
 the last time (at most 3000 such lines a run). Plain guest reads off the game's thread: no lock, no game call, no write;
 build e0f3ccfa only; a failed read writes nothing. Solo too. Tests: `tests/hookshot/ui_heap_test.cpp`.
 
+How full the game's physics joint tables are (`hookshot/src/coop_joint_log.h`, read the same way): once a minute and as each scene
+load starts and ends, `coop: physics: constraints <n> of 3584, most <n> (world 0); ... (world 1)`; "most" is the highest slot the
+world ever used. Once a run each, `coop: physics: constraints passed 2500 of 3584 (world 0)` and the same at 3200. The 3584 is the
+game's own fixed size; co-op's extra enemies are planned under 2500 (`lichii/hook/coop_joint_costs.h`).
+Tests: `tests/hookshot/joint_log_test.cpp`.
+
 ## Create memory guard
 
 Patch 0094 (`nx2/coop_create_oom_guard.py`, fix-create-oom-crash-0144). While the game creates an actor (its BaseProcCreateAndDeleteThread: main+0x3bcdd78 ->
