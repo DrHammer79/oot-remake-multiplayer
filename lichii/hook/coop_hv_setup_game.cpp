@@ -118,9 +118,10 @@ void OnEvent(const coop::net::Event& event, coop::net::Client& client) {
     if (const auto* s = std::get_if<proto::HvSetup>(&event.message)) {
         CoopHvMode::OnSetup(*s);
         CoopHvPlaceGame::OnSetup(*s, client.is_host());   // (Phase 2: a started setup's place, once per number)
-        std::string line;
+        std::string line, told;
         {
             std::lock_guard lock(g.mutex);
+            told = CoopHvSetup::PlayerLine(g.view.stage, g.view.number, *s);
             g.view.stage = s->stage;
             g.view.number = s->number;
             g.view.starting = false;
@@ -141,7 +142,7 @@ void OnEvent(const coop::net::Event& event, coop::net::Client& client) {
         LOG_INFO(Core, "coop: {}", line);
         std::lock_guard lock(g.mutex);
         if (s->stage == proto::HvStage::started) g.started_line = line;
-        g.Line(std::move(line));
+        if (!told.empty()) g.Line(std::move(told));
     } else if (const auto* p = std::get_if<proto::HvPreflight>(&event.message)) {
         std::lock_guard lock(g.mutex);
         const std::uint8_t self = client.player_number();
@@ -152,9 +153,11 @@ void OnEvent(const coop::net::Event& event, coop::net::Client& client) {
         }
         // Once per failing check: the line in this player's chat, with what to change.
         const std::vector<std::string> own = CoopHvSetup::OwnLines(*p, self);
+        bool said = false;
         for (const std::string& line : own) {
             if (std::find(g.own_told.begin(), g.own_told.end(), line) != g.own_told.end()) continue;
-            g.Line("Heroes vs Villains: your game is not ready: " + line);
+            if (!std::exchange(said, true)) g.Line("Your game is not ready for Heroes vs Villains.");
+            g.Line(line);
         }
         g.own_told = own;
         g.names.clear();
@@ -207,7 +210,7 @@ bool OnChat(std::string_view text, coop::host::Session& session) {
     const View v = Now();
     if (*command == Kind::start || *command == Kind::start_alone) {
         if (v.stage == proto::HvStage::off) {
-            line = "Heroes vs Villains is off: turn it on first (Host a game or Game modes > Heroes vs Villains).";
+            line = "Turn Heroes vs Villains on first: Host a game, or Game modes.";
         } else if (v.stage == proto::HvStage::started) {
             line = "Heroes vs Villains is already running.";
         } else if (Start(session, *command == Kind::start_alone ? proto::kHvSetupTestAlone : 0)) {

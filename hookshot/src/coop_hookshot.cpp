@@ -2942,7 +2942,7 @@ void NativeStep(void* ctx) {
         g_native_chat = true;
         LOG_INFO(Core, "coop: native ui: chat on the game's banner (SimpleInfo_00; texts at {:#x})", *block);
     }
-    const auto lines = CoopHook::ChatLines();
+    const auto lines = CoopHook::ChatLines(CoopChat::kFeed);
     const auto players = CoopHook::PlayerList();
     const Colours colours = SpeakerColours(players);
     std::uint8_t self_number = 0;
@@ -3042,7 +3042,13 @@ void NativeStep(void* ctx) {
         }
         c.quiet = l.notice && CoopHvSideGame::BannerOff(l.text);
         c.held = use == CoopDbno::BannerUse::held;
-        c.keep = l.notice && l.text == CoopHvSide::kVillainsWon;
+        c.keep = l.notice && CoopHvSide::EndLine(l.text);
+        c.hold = c.keep && l.text == CoopHvSide::kVillainsWon;
+        if (l.notice) {
+            const CoopHvSide::OwnSide own = CoopHvSide::OwnSideLine(l.text);
+            c.topic = own == CoopHvSide::OwnSide::none ? 0 : 1;
+            c.fresh = own == CoopHvSide::OwnSide::first;
+        }
         in.push_back(std::move(c));
     }
     // (P3: CoopChatLog::RouteOf; log_mode false = 0.14.2's routing exactly)
@@ -3285,12 +3291,12 @@ void NativeStep(void* ctx) {
     // The loss line comes with the last Hero's Game Over (docs/heroes-villains.md): its page ran out behind the death
     // and nobody read it. It waits for free play: no event, no Game Over screen, no load, no menu.
     // (CoopDbno out: the death event has not begun yet)
-    const bool hold = g_native.feed.Keeps() && (TalkBlocked(game) || CoopDbno::OurState() == CoopDbno::State::out);
+    const bool hold = g_native.feed.Holds() && (TalkBlocked(game) || CoopDbno::OurState() == CoopDbno::State::out);
     static bool held_loss = false;
     if (hold && !std::exchange(held_loss, true)) LOG_INFO(Core, "coop: native ui: the match's loss line waits for free play");
     std::optional<CoopNativeUi::Shown> line = g_native.feed.Next(now, hold);
     if (!line) return;
-    if (line->keep) {
+    if (line->hold) {
         held_loss = false;
         LOG_INFO(Core, "coop: native ui: the match's loss line goes to the banner");
     }

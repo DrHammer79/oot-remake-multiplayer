@@ -93,9 +93,10 @@ TEST_CASE("hv side: sides as the server tells them, and their lines") {
     CHECK(b.SideOf(1) == proto::HvSide::villain);
     // We pick Villain: ours, said our way; a full side keeps us a Hero
     lines = b.OnSides({{E{1, proto::HvSide::villain}, E{2, proto::HvSide::villain}}}, 2, name);
-    REQUIRE(lines.size() == 2);
-    CHECK(lines[0].find("You are a Villain") == 0);
-    CHECK(lines[1].find("Left stick press") == 0);
+    REQUIRE(lines.size() == 3);
+    CHECK(lines[0] == "You are a Villain now.");
+    CHECK(lines[1] == CoopHvSide::kTakeLine);
+    CHECK(lines[2] == CoopHvSide::kLeaveLine);
     CHECK(b.SideOf(2) == proto::HvSide::villain);
     lines = b.OnSides({{E{1, proto::HvSide::hero}, E{2, proto::HvSide::villain}}}, 2, name);
     CHECK(lines == std::vector<std::string>{"P1 is a Hero now."});
@@ -140,7 +141,12 @@ TEST_CASE("hv side: Infection's lines, for the one taken out and the others") {
     lines = b.OnSides({{E{1, proto::HvSide::villain, proto::SideReason::infected},
                         E{2, proto::HvSide::villain, proto::SideReason::infected}}}, 1, name);
     REQUIRE_FALSE(lines.empty());
-    CHECK(lines[0].find("You were taken out") == 0);
+    CHECK(lines == std::vector<std::string>{"You were taken out: you are a Villain now.", std::string(CoopHvSide::kTakeLine),
+                                            std::string(CoopHvSide::kLeaveLine)});
+    CHECK(CoopHvSide::OwnSideLine(lines[0]) == CoopHvSide::OwnSide::first);
+    CHECK(CoopHvSide::OwnSideLine(lines[1]) == CoopHvSide::OwnSide::more);
+    CHECK(CoopHvSide::OwnSideLine(lines[2]) == CoopHvSide::OwnSide::more);
+    CHECK(CoopHvSide::OwnSideLine("Ann was taken out and joins the Villains.") == CoopHvSide::OwnSide::none);
 }
 
 TEST_CASE("hv side: a round starts, nears its end, is won, and a stop") {
@@ -161,7 +167,7 @@ TEST_CASE("hv side: a round starts, nears its end, is won, and a stop") {
     CHECK(b.RoundLine(true) == "round: 1:00 left. The host ends it with /round stop");
     r.phase = proto::RoundPhase::ended;
     r.winner = proto::RoundWinner::villains;
-    CHECK(b.OnRound(r, 1) == std::vector<std::string>{"The round is over: the Villains win. Your side won."});
+    CHECK(b.OnRound(r, 1) == std::vector<std::string>{"The round is over: the Villains win.", "Your side won."});
     r.phase = proto::RoundPhase::running;
     r.winner = proto::RoundWinner::none;
     b.OnRound(r, 1);

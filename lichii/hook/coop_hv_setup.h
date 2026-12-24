@@ -43,6 +43,9 @@ struct SetupFacts {
 // difficulty Normal seed none mods 2" (one line; "test alone" after the number with that flag, "ready to start" for a
 // staged setup).
 std::string SetupLine(const SetupFacts& f);
+// What the players are told of an HV_SETUP, in one banner page ("" nothing new): the setup line above is for the log and
+// Copy setup only (on the banner it was several pages and held back every line after it).
+std::string PlayerLine(coop::protocol::HvStage was, std::uint32_t was_number, const coop::protocol::HvSetup& now);
 
 // The checks that turned red since the last HV_PREFLIGHT (none before: every one is new), each
 // "hv preflight: <name> <check> fail"; name_of names a player number.

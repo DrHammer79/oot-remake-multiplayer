@@ -11,7 +11,7 @@ in a session. One page, three parts turned by its Page row:
   on Start everyone goes to its entrance), the level, Rules (Casual, Hunt, Match or Custom; More rules holds every value)
   and **Start**. Turning the mode on only gets it ready: nothing changes in the game until the host presses Start. Start
   stays grey, with the first reason as its help, until every check passes; then it puts the mode in force for everyone at
-  once and every log and chat gets one `hv setup:` line with every value. Running, the row is Stop. Alone, Test alone
+  once: every log gets one `hv setup:` line with every value, the players read "Heroes vs Villains has started." Running, the row is Stop. Alone, Test alone
   starts it anyway.
 - **The players:** Sides (Players pick or Host assigns) and each player's Hero or Villain.
 - **The checklist:** what the server checks for each player: the puppet pack (the spirit and every kind it can take),
@@ -215,8 +215,8 @@ loads dungeon rooms around him, takes loading zones and holds the camera; the fa
   speed of ours is written, and the fairy rides along with hidden Link until he has stood on the ground again for 10
   frames (or 1 s when the climb never started; a void-out ends it at once). Link stays hidden and no-hit throughout.
   The log says "hv spirit: yield on (event_or_menu | act)" and "yield off".
-- **Buttons line**: becoming a spirit puts "Spirit: stick flies, X up, B down, A at a ladder or crawlspace, left stick
-  press hops to a Hero" in the chat (not again within 30 s). Stairs and ledges do not lift a spirit by themselves: X
+- **Buttons line**: becoming a spirit puts "Spirit: stick flies, X up, B down, left stick press hops to a Hero" and
+  "Spirit: A goes up a ladder or through a crawlspace" in the chat (not again within 30 s). Stairs and ledges do not lift a spirit by themselves: X
   rises.
 
 ### The spirit's movement (human decisions 2026-12-08)
@@ -390,6 +390,10 @@ type** (key `hv_rounds`) says which of two:
     respawn left. Everyone gets the banner "The Villains stopped the Heroes!"; a Hero in the Game Over (or anyone in an
     event, a load or a menu) gets it once back in play, where it can be read. The match stays on:
     the Heroes go on from their save, and the respawns are full again once one of them is up.
+
+  Lines that tell who won (these two and a round's end, `CoopHvSide::EndLine`) wait their turn on the banner for up to
+  5 minutes; other lines are dropped after 20 s. Each line of the mode is one banner page. A change of your own side
+  drops your old side's lines still waiting, and takes one off the banner (`CoopHvSide::OwnSideLine`).
 
   A Hero taken out respawns by down but not out as today (spectate,
   then up beside a teammate); a Villain whose enemy dies is ejected and takes another after the cooldown. Hero

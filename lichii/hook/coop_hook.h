@@ -205,7 +205,7 @@ struct ChatLine {
     std::uint8_t sender = 0;  // who wrote it (colour by this number, not by the text); 0 for a notice
     std::uint8_t peer = 0;    // a private line: whom it is for (our number, a seat of ours, or whom we wrote to)
 };
-std::vector<ChatLine> ChatLines();
+std::vector<ChatLine> ChatLines(std::size_t most = CoopChat::kKeep);
 // The session's chat and notices so far (at most CoopChat::kHistory, oldest
 // first; none when no session: a new session starts with none). Row 282: the
 // - menu's Players view lists them.

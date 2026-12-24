@@ -438,6 +438,10 @@ void ChatFeed::Again(const std::vector<ChatIn>& lines, std::uint64_t now_ms) {
 
 void ChatFeed::Queue(const ChatIn& line, std::uint64_t came) {
     {
+        if (line.fresh && line.topic != 0) {
+            std::erase_if(waiting_, [&](const Shown& s) { return s.topic == line.topic; });
+            if (showing_ == line.topic) busy_until_ = 0;
+        }
         std::string speaker, text;
         if (line.notice) {
             text = Clean(line.text, kTextBytes);
@@ -458,6 +462,8 @@ void ChatFeed::Queue(const ChatIn& line, std::uint64_t came) {
             shown.seconds = talk_ ? TalkSeconds(Columns(shown.text)) : Seconds(Columns(BannerText(shown)));
             shown.came_ms = came;
             shown.keep = line.keep;
+            shown.hold = line.hold;
+            shown.topic = line.topic;
             waiting_.push_back(std::move(shown));
         }
         // Too many waiting: the oldest line goes, all of it (never half a line).
@@ -480,7 +486,7 @@ std::optional<Shown> ChatFeed::Next(std::uint64_t now_ms, bool hold) {
     if (Busy(now_ms)) return std::nullopt;
     for (auto it = waiting_.begin(); it != waiting_.end();) {
         const bool stale = it->first && now_ms > it->came_ms + (it->keep ? kKeepMs : kStaleMs);
-        if (hold && it->keep && !stale) {
+        if (hold && it->hold && !stale) {
             ++it;
             continue;
         }
@@ -493,6 +499,7 @@ std::optional<Shown> ChatFeed::Next(std::uint64_t now_ms, bool hold) {
             continue;
         }
         busy_until_ = now_ms + static_cast<std::uint64_t>(w.seconds * 1000.0f);
+        showing_ = w.topic;
         return w;
     }
     return std::nullopt;

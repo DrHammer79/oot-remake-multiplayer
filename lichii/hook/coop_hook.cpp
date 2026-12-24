@@ -3659,10 +3659,10 @@ public:
 
     void Notice(std::string line) { chat_.Add(std::move(line), true); }
 
-    std::vector<ChatLine> ChatLines(bool history = false) const {
+    std::vector<ChatLine> ChatLines(std::size_t most) const {
         std::vector<ChatLine> out;
         const auto now = CoopChat::Clock::now();
-        for (auto& l : history ? chat_.History() : chat_.Lines()) {
+        for (auto& l : chat_.Lines(most)) {
             const auto age = std::chrono::duration_cast<std::chrono::milliseconds>(now - l.at);
             out.push_back({std::move(l.text), l.notice, static_cast<std::uint64_t>(age.count()), l.channel, l.sender,
                            l.peer});
@@ -7568,18 +7568,18 @@ std::vector<ChatLine> ChatHistory() {
         return {};
     }
     if (auto* coop = Get()) {
-        return coop->ChatLines(true);
+        return coop->ChatLines(CoopChat::kHistory);
     }
     return {};
 }
 
-std::vector<ChatLine> ChatLines() {
+std::vector<ChatLine> ChatLines(std::size_t most) {
     if (auto* coop = g_mod_refused ? nullptr : Get()) {
-        return coop->ChatLines();
+        return coop->ChatLines(most);
     }
     std::vector<ChatLine> out;   // no session: SendTypedChat's notices (Solo, co-op off)
     const auto now = CoopChat::Clock::now();
-    for (auto& l : g_solo_chat.Lines()) {
+    for (auto& l : g_solo_chat.Lines(most)) {
         const auto age = std::chrono::duration_cast<std::chrono::milliseconds>(now - l.at);
         out.push_back({std::move(l.text), l.notice, static_cast<std::uint64_t>(age.count())});
     }
