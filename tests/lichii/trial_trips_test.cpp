@@ -49,6 +49,7 @@
 #include "coop/host/save_transfer.hpp"
 #include "coop/net/client.hpp"
 #include "coop/protocol/messages.hpp"
+#include "coop_background_scan.h"   // (its <condition_variable> before the clock below takes steady_clock's name)
 #include "coop_boss.h"
 #include "coop_boundary.h"
 #include "coop_core_switches.h"
