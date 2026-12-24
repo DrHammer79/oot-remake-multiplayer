@@ -166,12 +166,25 @@ TEST_CASE("teleport: a Link of the scene before is not in the new one, though it
     // Made while the scene has no name yet: the first name is his.
     CHECK_FALSE(home.Here("", 0x30, 0x868));
     CHECK(home.Here("BarinadeStage", 0x30, 0x868));
-    // Without ids (the teleport's frame): seen gone, then new.
-    CoopTeleport::LinkHome frame;
-    CHECK(frame.Here("A", 1, 0));
-    CHECK_FALSE(frame.Here("B", 1, 0));
-    CHECK_FALSE(frame.Here("B", 0, 0));
-    CHECK(frame.Here("B", 1, 0));
+    // Not read for a moment during the load, then the old one again: still not the new scene's.
+    CoopTeleport::LinkHome gap;
+    CHECK(gap.Here("A", 1, 7));
+    CHECK_FALSE(gap.Here("B", 1, 7));
+    CHECK_FALSE(gap.Here("B", 0, 0));
+    CHECK_FALSE(gap.Here("B", 1, 0));
+    CHECK_FALSE(gap.Here("B", 1, 7));
+    CHECK(gap.Here("B", 1, 8));
+    // Not asked over a load (left the session, walked on alone, hosted again): the Link there now is that scene's.
+    CHECK(gap.Here("C", 1, 9));
+    // Split screen: each Link is known by itself, whichever a walk lists last while the load takes them away.
+    CoopTeleport::LinkHome seats;
+    CHECK(seats.Here("A", 1, 7));
+    CHECK(seats.Here("A", 2, 8));
+    CHECK_FALSE(seats.Here("B", 1, 7));
+    CHECK_FALSE(seats.Here("B", 2, 8));
+    CHECK(seats.Here("B", 1, 20));
+    CHECK_FALSE(seats.Here("B", 2, 8));
+    for (std::uint32_t id = 30; id < 60; ++id) CHECK(seats.Here("B", 1, id));
 }
 
 TEST_CASE("teleport: the answer is refused when busy, in a boss fight or not grounded") {

@@ -293,13 +293,17 @@ struct Local {
 // a new Link (a new actor id; the address often comes back), so a Link seen under one scene is never in another.
 class LinkHome {
 public:
-    // Our Link's actor now (address 0: none) and the scene read with it ("": no name). True: he stands in it.
+    // Our Link's actor now and its id (either 0: none, or not read) and the scene read with it ("": no name). True: he
+    // stands in it. The calls may stop for a while (no session): another id is another Link, seen going or not.
     bool Here(std::string_view scene, std::uint64_t address, std::uint32_t id);
 
 private:
-    std::uint64_t address_ = 0;
-    std::uint32_t id_ = 0;
-    std::string scene_;
+    struct Seen {
+        std::uint64_t address = 0;
+        std::uint32_t id = 0;
+        std::string scene;
+    };
+    std::vector<Seen> seen_;  // the newest last: ours, and split screen's other Links, which a walk lists by the same names
 };
 
 // Row 329: the game has reserved a scene load that has not begun yet

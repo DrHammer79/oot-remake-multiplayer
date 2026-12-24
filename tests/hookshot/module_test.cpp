@@ -3692,7 +3692,7 @@ TEST_CASE("hookshot: rca-trial-start-warp-0144: the trial's steps wait for our L
     CHECK(glue.find("local.link = reading->link_actor;") != std::string::npos);
     // fix-trial-first-shrine-elsewhere-0152: a Link of the scene before is no Link of the arena's walk, in a session and
     // solo; the walk's own Link, never the last one's address.
-    CHECK(glue.find("local.not_here = !g.link_home.Here(") != std::string::npos);
+    CHECK(glue.find("local.not_here = !g.link_home.Here(local.scene.value_or(\"\"), link, id);") != std::string::npos);
     const std::string walk = ReadFile(kRepo / "lichii" / "hook" / "coop_objects.cpp");
     CHECK(walk.find("RogueLink(r, scene, rogue_link_, rogue_link_here_, walk);") != std::string::npos);
     CHECK(walk.find("RogueLink(r, *scene, link, here, walk);") != std::string::npos);
