@@ -436,6 +436,16 @@ private:
 };
 std::string_view VerdictName(TargetGate::Verdict v);
 
+// fix-gohma-retry-freeze-0152: a boss that still waits for its fight (Gohma on the ceiling: a pre-battle animation as
+// CoopObjects::LastBossPreBattle reads it, and no life lost) is not steered: slot 0 is her own search's, on her owner's
+// game and on every copy. Her wait watches slot 0: an actor put there from outside ends it at once with no find, so
+// no Appear is asked and nobody gets her drop (gohma-1d8-run5 B15872-15873, gohma-4313-dieretry1 A31752-31759: 'slot 0
+// set to P2's copy', then out of her wait in the same frames), and on a copy the same Set reads as its own AI's find
+// and claims her (dieretry1 A28705-28706 and six more: her owner changed every few seconds). Not read: not waiting.
+constexpr bool WaitsForFight(std::optional<bool> pre_battle, std::optional<bool> hurt) noexcept {
+    return pre_battle == true && hurt != true;
+}
+
 // design-boss-darklink-morpha-0144 phase C1: Morpha and her tentacles go at every player on land.
 // - LandOnly: her QueryTargetIsSwim (LandBattle actionseq.root [4]) picks her attack from her target's swimming, which a
 //   friend's real-Player copy may not show. So another player is a candidate only while their own game says they are
