@@ -102,7 +102,7 @@ TEST_CASE("design-boss-owner-model-0144 P2: a copy is held unhittable while its 
     calls = Frame(t, g);
     REQUIRE(calls.size() == 1);  // only 0xb2 was held by us alone; the game's own bits stay
     CHECK(calls[0].x[0] == 0xb2);
-    CHECK(calls[0].x[1] == 0);
+    CHECK(calls[0].x[1] == 0);  // (another player's body, Want::player: the same marks, other lines)
     CHECK(g.Get<std::uint32_t>(kValues) == 2u);
     CHECK(g.Get<std::uint32_t>(kValues + 4 * 2) == 0u);
     CHECK(g.Get<std::uint32_t>(kValues + 4 * 3) == 1u);

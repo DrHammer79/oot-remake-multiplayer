@@ -251,6 +251,16 @@ public:
     // (the bosses' LightBallSpeed, LightBallSpeedAtStrongParry): up to 1.3 m more at 30 fps, 1.9 m at 20 fps.
     static constexpr float kNearM = 4.0f;
     static constexpr float kEndM = 1.5f;    // a copy: a reflected ball ends this near its boss (PA-5)
+    // fix/boss-rally-fable-0152: the ball flies at his body, not at his root: Phantom Ganon's ball passed 2 m over his
+    // root and never came within kEndM, so it flew through him and out of the arena. It has reached him too when it is
+    // over or under his root (kEndM sideways, kEndDownM below to kEndUpM above), or when it was within kPassM of him and
+    // is kPassGrowM farther again (it flies past him).
+    static constexpr float kEndUpM = 5.0f;
+    static constexpr float kEndDownM = 1.0f;
+    static constexpr float kPassM = 6.0f;
+    static constexpr float kPassGrowM = 0.5f;
+    // `nearest`: the least distance seen so far (start it far; kept by the caller between frames).
+    static bool AtBoss(const std::array<float, 3>& ball, const std::array<float, 3>& boss, float& nearest);
     static constexpr std::uint64_t kReflectedKeepMs = 5000;  // a copy: a reflected ball not ended is let go
     // design-boss-rally-0151 P-C (R2): the owner's reflect of another player's return waits this long at most for
     // the next pick to be in its target slot 0 (Picked), so the boss's parry goes at the next player.
@@ -269,6 +279,8 @@ public:
     // fix-phantom-ganon-rally-0152: a copy's ball that flies back because its owner's reflect was made here (not our
     // Link's return). False for a ball of no copy.
     bool SentBackByOwner(CoopPuppet::Guest& guest, std::uint64_t ball) const;
+    // fix-rally-ball-dies-on-copy-0152: the shot actor in record `index` of `key` of our boss `actor` (0: none).
+    static std::uint64_t BallOf(CoopPuppet::Guest& guest, std::uint64_t actor, std::uint32_t key, std::int32_t index);
     // Our Link sent back `ball` (the walk: its Shootable state went to Reflected, or our Link's hit is in its lists).
     // Its record is looked up in each part's shooter (CoopShotReflect::FindRecord). The owner: the game did it,
     // listed as a reflect (once per shoot). A copy: said to the owner (TakeReturns), with the owner's record and
@@ -316,6 +328,10 @@ private:
         std::int32_t local = -1;     // our record
         std::uint64_t since_ms = 0;
         bool ending = false;         // our end of it is queued
+        // fix/boss-rally-fable-0152: our own Link sent it back here (the owner's reflect has not come, or never comes:
+        // its ball was gone). It ends at our boss all the same; SentBackByOwner does not count it.
+        bool own = false;
+        float nearest = 1.0e9f;      // AtBoss
     };
     struct Returned {
         std::uint32_t seq = 0;       // the owner's shoot seq of the ball

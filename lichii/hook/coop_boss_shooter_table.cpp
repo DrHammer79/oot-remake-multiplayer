@@ -1103,7 +1103,7 @@ bool Table::OurReturn(CoopPuppet::Guest& guest, std::uint64_t ball, float link_d
         }
         // A copy: the owner's record and seq of our record.
         const bool by_owner = std::any_of(e.reflected.begin(), e.reflected.end(), [&found](const auto& x) {
-            return x.first.first == found->key && x.second.local == found->index;
+            return x.first.first == found->key && x.second.local == found->index && !x.second.own;
         });
         const auto owner_index = e.records.Owner(found->key, found->index);
         const auto seq = owner_index ? SeqOf(e.shoot_seq, {found->key, *owner_index}) : std::nullopt;
@@ -1118,6 +1118,13 @@ bool Table::OurReturn(CoopPuppet::Guest& guest, std::uint64_t ball, float link_d
             return false;
         }
         e.returned[record] = Returned{*seq, now_ms};
+        {   // fix/boss-rally-fable-0152: it ends at our boss (PA-5), whether or not the owner's reflect ever comes.
+            Reflected mine;
+            mine.local = found->index;
+            mine.since_ms = now_ms;
+            mine.own = true;
+            e.reflected[record] = mine;
+        }
         Return out;
         out.actor = actor;
         out.rally.key = found->key;
@@ -1137,18 +1144,38 @@ bool Table::OurReturn(CoopPuppet::Guest& guest, std::uint64_t ball, float link_d
     return false;
 }
 
+std::uint64_t Table::BallOf(CoopPuppet::Guest& guest, std::uint64_t actor, std::uint32_t key, std::int32_t index) {
+    std::uint64_t components = 0, shooter = 0;
+    return actor != 0 && guest.Read(actor + addr::kActorComponents, &components, sizeof components) &&
+                   components != 0 && guest.Read(components + addr::kComponentShooter, &shooter, sizeof shooter)
+               ? CoopShotReflect::RecordShot(guest, shooter, key, index)
+               : 0;
+}
+
 bool Table::SentBackByOwner(CoopPuppet::Guest& guest, std::uint64_t ball) const {
     std::lock_guard lock(mutex_);
     for (const auto& [actor, e] : entries_) {
         if (!e.leftover && e.member.role == Role::copy && !e.reflected.empty()) {
             if (const auto found = CoopShotReflect::FindRecord(guest, actor, ball)) {
                 return std::any_of(e.reflected.begin(), e.reflected.end(), [&found](const auto& x) {
-                    return x.first.first == found->key && x.second.local == found->index;
+                    return x.first.first == found->key && x.second.local == found->index && !x.second.own;
                 });
             }
         }
     }
     return false;
+}
+
+bool Table::AtBoss(const std::array<float, 3>& ball, const std::array<float, 3>& boss, float& nearest) {
+    const float dx = ball[0] - boss[0], dy = ball[1] - boss[1], dz = ball[2] - boss[2];
+    const float flat2 = dx * dx + dz * dz;
+    const float d = std::sqrt(flat2 + dy * dy);
+    if (!std::isfinite(d)) {
+        return false;
+    }
+    const bool passed = nearest <= kPassM && d >= nearest + kPassGrowM;
+    nearest = std::min(nearest, d);
+    return d <= kEndM || (flat2 <= kEndM * kEndM && dy >= -kEndDownM && dy <= kEndUpM) || passed;
 }
 
 std::vector<Table::Return> Table::TakeReturns() {
@@ -1255,7 +1282,7 @@ std::optional<CoopPuppet::Call> Table::Step(CoopPuppet::Guest& guest, bool after
                     } else if (took) {
                         e.reflected[owner_record] = Reflected{t.local, now_ms};
                     }
-                    if (counts_.reflect_made + counts_.reflect_refused <= 4 || !took) {
+                    {   // (every one: a game run must show each step of a rally)
                         Note(e.member.name + ": shots: " + (e.member.role == Role::owner ? "a return" : "the owner's reflect") +
                              " of key " + Hex(t.shot.key) + " (owner record " + std::to_string(t.shot.asked) +
                              ", ours " + std::to_string(t.local) + ") " + (took ? "made" : "refused by the game"));
@@ -1389,12 +1416,16 @@ std::optional<CoopPuppet::Call> Table::Step(CoopPuppet::Guest& guest, bool after
                     !guest.Read(shot + addr::kActorPosition, ball.data(), sizeof ball)) {
                     continue;
                 }
-                float d2 = 0.0f;
-                for (std::size_t i = 0; i < 3; ++i) {
-                    d2 += (ball[i] - boss[i]) * (ball[i] - boss[i]);
-                }
-                if (!std::isfinite(d2) || d2 > kEndM * kEndM) {
+                if (!AtBoss(ball, boss, r.nearest)) {
                     continue;
+                }
+                {
+                    char m[112];
+                    std::snprintf(m, sizeof m, "%.1f m from his root, %.1f m above it, nearest %.1f m",
+                                  static_cast<double>(std::hypot(ball[0] - boss[0], ball[1] - boss[1], ball[2] - boss[2])),
+                                  static_cast<double>(ball[1] - boss[1]), static_cast<double>(r.nearest));
+                    Note(e.member.name + ": rally: the ball " + (r.own ? "our Link" : "the owner") +
+                         " sent back is at our boss (" + m + "): ended here, his owner's game answers it");
                 }
                 Todo t;
                 t.shot.kind = Kind::sleep;
