@@ -209,7 +209,8 @@ struct FakeGame final : party::Game {
             if (x[1] != 0 && (a == alphas.end() || a->second != 0.0f)) ++show_while_lit;
             if (x[1] != 0) ++show_calls[x[0]];
             for (const auto& [n, p] : panes) {
-                if (p == x[0] && n.rfind("Pa_Coop", 0) == 0) ++(x[1] != 0 ? pack_shows : pack_hides);
+                // (a part itself: the band's own texts, "part/A_Align_00", are hidden for good and never shown)
+                if (p == x[0] && n.rfind("Pa_Coop", 0) == 0 && n.find('/') == std::string::npos) ++(x[1] != 0 ? pack_shows : pack_hides);
             }
             shown[x[0]] = static_cast<int>(x[1]);
             std::uint32_t flags = 0;   // (bit 0 of +0xa8: what Hud reads)
@@ -500,6 +501,7 @@ TEST_CASE("party hud: shows, sets and hides the copies") {
     for (const auto& [name, pane] : game.panes) CHECK_FALSE(game.Shown(name));
     REQUIRE(hud.Step(game, {}, 0.15, &log));       // (row 434: out by their own alpha, never hidden: still calculated)
     for (const auto& [name, pane] : game.panes) {
+        if (name.find('/') != std::string::npos) continue;   // (a pane inside a part: goes with its part)
         CHECK(game.shown[pane] == 1);
         CHECK(game.alphas[pane] == 0.0f);
     }
@@ -1404,11 +1406,11 @@ TEST_CASE("party hud: row 434, an older pack: primed once at alpha 0, lit from t
         REQUIRE(hud.Step(game, k % 2 ? one : std::vector<party::Block>{}, 0.15, &log));
         game.Frame();
     }
-    CHECK(game.pack_shows == 5);    // (once per pane per layout)
+    CHECK(game.pack_shows == 6);    // (once per pane per layout)
     CHECK(game.pack_hides == 0);
     CHECK(game.show_while_lit == 0);
     for (const auto& [pane, n] : game.show_calls) CHECK(n == 1);
-    CHECK(game.drawn_uncalculated == 5);   // (the one primed frame each, at alpha 0: an older pack only)
+    CHECK(game.drawn_uncalculated == 6);   // (the one primed frame each, at alpha 0: an older pack only)
     int said = 0;
     for (const auto& l : log) said += l.find("older pack stores our parts hidden") != std::string::npos;
     CHECK(said == 1);
