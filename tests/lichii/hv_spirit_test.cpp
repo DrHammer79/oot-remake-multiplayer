@@ -398,6 +398,26 @@ TEST_CASE("hv spirit: A reaches climbs and crawls only") {
     CHECK_FALSE(sp::AReachesGame(action::kNone));      // a roll
 }
 
+TEST_CASE("hv spirit: the game's prompt shows only where a spirit's A reaches the game") {
+    CHECK(sp::HidesPrompt(true, false, false));        // 'Pick Up' beside a player, 'Open' at a door flown through
+    CHECK_FALSE(sp::HidesPrompt(true, false, true));   // a ladder, a crawlspace, a door the spirit opens
+    CHECK_FALSE(sp::HidesPrompt(true, true, false));   // an event, a menu, a climb: the game's
+    CHECK_FALSE(sp::HidesPrompt(false, false, false));  // no spirit: the game's
+}
+
+TEST_CASE("hv spirit: X and B move the height a step a frame from where he is") {
+    sp::Rise rise;
+    CHECK_FALSE(rise.Step(10.0f, 0.0f, 1000));          // no button: nothing written
+    CHECK_FALSE(rise.Step(10.0f, sp::kRiseMps, 1016));  // the press starts
+    CHECK(rise.Step(10.0f, sp::kRiseMps, 1036).value() == doctest::Approx(10.08f));
+    // a ceiling pushed him back: the next step is from there, never further on
+    CHECK(rise.Step(10.0f, sp::kRiseMps, 1056).value() == doctest::Approx(10.08f));
+    CHECK(rise.Step(10.0f, -sp::kRiseMps, 1076).value() == doctest::Approx(9.92f));
+    CHECK(rise.Step(10.0f, sp::kRiseMps, 9000).value() == doctest::Approx(10.2f));  // a load: one longest step
+    CHECK_FALSE(rise.Step(10.2f, 0.0f, 9016));          // let go: the height stays, nothing written
+    CHECK_FALSE(rise.Step(50.0f, sp::kRiseMps, 20000));  // a new press starts from nothing
+}
+
 TEST_CASE("hv spirit: flies along the camera, X up and B down") {
     // The camera looks down -Z: forward on the stick goes -Z, right goes +X.
     const CoopDbno::Vec3 ahead = sp::Velocity(0.0f, 1.0f, 0.0f, -1.0f, true, false);

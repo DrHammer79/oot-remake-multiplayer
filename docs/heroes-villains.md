@@ -208,6 +208,7 @@ loads dungeon rooms around him, takes loading zones and holds the camera; the fa
 - **The pad**: the stick flies, **X rises, B sinks**, the camera stick, Z-target, the pause buttons and the forms button
   (hop, below). Y, R items and the shield are kept from the game. A is let through only at a ladder, climb or crawl
   prompt (and at a boss door that only opens by hand, "Boss rooms" below), so a spirit never talks, opens, lifts or picks up: a Villain changes no story flag and no item.
+  The game's action prompt is hidden wherever A does nothing (`CoopHvSpirit::HidesPrompt`, patch 0062's word).
 - **The spirit yields** (design-hv-villain-world-0143 V1, rows 941 942; `CoopHvSpirit::Yield`): while the game owns
   our Link the spirit takes its hands off. In an event or a menu (a text box, a pickup's text, a shop, the pause menu)
   the whole pad but the forms button goes to the game, so the text closes with A or B. A at a ladder, vine or
@@ -239,8 +240,11 @@ feeds them is MVP step 3.
 3. **Flight**: free in all directions, 7 m/s along the camera's ground and 4 m/s up or down. Walls, floors and
    ceilings stay solid, because it is Link's own controller that flies: its gravity scale is 0 (the game's
    `SetGravityScale`, as for a carried player), its controller is in the game's Free move state as under a form (issue
-   415: in the ground state the game kept him on the floor and X and B did nothing) and its speed is set each frame,
-   X and B as its y **[game, U14]**. Let go, the speed's y is 0 and the height stays. Asking to move (stick, X or B)
+   415: in the ground state the game kept him on the floor) and its speed along the ground is set each frame. X and B
+   move his height by place, a step a frame from where he is, through the game's own setter (`CoopHvSpirit::Rise`):
+   the Free state does add a speed's y (main+0x728c60), but Link's own walk sets the speed again after ours, flat, so
+   X held for 4 s rose 0 m **[game, U14: the steps are not yet seen in a game]**. Let go, nothing is written and the
+   height stays. Asking to move (stick, X or B)
    while making less than a quarter of that way for 1.5 s logs one "hv spirit: stuck at" line, sliding along a wall
    included. A load is no end of the spirit: our fairy stays put for the others until it really ends.
    Gravity is the game's again in an enemy, on a ladder or crawl, and as a Hero.
