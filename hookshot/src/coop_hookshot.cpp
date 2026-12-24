@@ -98,6 +98,7 @@
 #include "coop_every.h"
 #include "coop_boss_scenes.h"
 #include "coop_boss_ask.h"  // design-boss-event-flag-0142 P1: the copy's ask gate
+#include "coop_boss_beaten.h"  // fix-boss-retry-cannot-exit-0152: RefuseNoEscape
 #include "coop_rogue_boss.h"  // design-rogue-bosses B0: a Trial run's mini-boss starts no event
 #include "coop_shooter_probe.h"
 #include "coop_drop_probe.h"
@@ -4769,8 +4770,6 @@ int World(std::uint32_t event, std::uint64_t a, std::uint64_t b) {
                 // The record's attacker word is a handle (CoopHitReplay::ResolveAttacker): the actor the game
                 // takes.
                 const std::uint64_t attacker = CoopHitReplay::ResolveAttacker(rec, CoopRuntimeRead);
-                CoopPvpNative::Vec3 from{};
-                std::memcpy(from.data(), &rec[CoopHitReplay::kRecFrom], sizeof from);
                 std::optional<std::int32_t> life_before;
                 std::uint64_t value = 0;
                 std::int32_t life = 0;
@@ -4783,7 +4782,7 @@ int World(std::uint32_t event, std::uint64_t a, std::uint64_t b) {
                 if (CoopFormCopiesGame::RefuseOwnFormBite(attacker)) {
                     *sum = 0;
                 } else {
-                    *sum = CoopPvpNativeGame::OnOurLinkStep(attacker, from, *sum, life_before,
+                    *sum = CoopPvpNativeGame::OnOurLinkStep(attacker, *sum, life_before,
                                                             rec[CoopHitReplay::kRecStrength]);
                 }
                 CoopObjects::NoteOurLinkStepHit(id, rec, *sum);
@@ -5645,6 +5644,17 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
                     x[0] = 0;
                     return 1;
                 }
+            }
+            // fix-boss-retry-cannot-exit-0152: after our save load, until its quests were read once and a fight the
+            // manager kept was moved out, the no-escape warp waits (GameSafetyMgr asks again every frame).
+            if (named && CoopBossBeaten::RefuseNoEscape(name, CoopEvery::NowUs())) {
+                static std::atomic<int> said{0};
+                if (said.fetch_add(1) < 8) {
+                    LOG_INFO(Core, "coop: no-escape box: the game's OutOfNoEscapeArea waits: our save load's quest "
+                                   "check is not over (said 8 times at most)");
+                }
+                x[0] = 0;
+                return 1;
             }
             // One death cutscene per game (coop_boss_scenes.h refuse_deaths): a boss's death asked again after it
             // played here is not run; x0 0 is the manager's own "not taken" (phase 1 still reports it).
