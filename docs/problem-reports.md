@@ -224,6 +224,22 @@ never carries a crash record or the whole log. Formats and golden files: `tests/
 
 Tests: `tools/release/tests/player_report_test.ps1` and `test_problem_report_py.py` (PlayerReport).
 
+### From the Squadala window
+
+The same report with no game running, for a game that does not start or was closed already. Windows: **Report a problem** in
+`Squadala.exe` (`scripts\player-report.cmd`, `player-report.ps1 -PlayerForm`); its old log zip is the button beside it, **Make a full log
+zip** (`collect-logs.cmd`). Linux: the menu entry **Squadala - Report a problem** or `bash start-squadala.sh --report`
+(`problem_report.py player-form`: zenity, else kdialog, else the terminal); the entry's right-click action makes the full log zip.
+
+- The form asks what it is about and what happened (500 characters, no picture). Nothing is written or sent before **Send**
+  (zenity and kdialog: OK; the terminal: `y`).
+- Send writes a request like the game's to `logs/player-form/bug-reports/coop-player/<id>/` (Linux `data/logs/...`), with `"from":"window"` and no
+  place, position or session, and the kit takes it as any other: the same masking, gate, queue, day limit and `result.txt`.
+  Only the player's own reports go then, never an automatic one.
+- No game writes a marker line for it, so its log lines are the end of the newest game log. In the report the place reads
+  `Squadala window` and what only a game knows is `?`. Golden files: `request-window-v1.json`, `upload-window-v1.txt`.
+- Closed before it was sent, or no internet: the next start sends it.
+
 ## Sending
 
 **Only release kits send by themselves.** The after-game and at-start sending (and the queue's retry) happen only when
