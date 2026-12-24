@@ -7671,6 +7671,7 @@ COOP_HOOKSHOT_EXPORT void hos_coop_stop(void) {
     static CoopBoundary::Site site{"hos_coop_stop"};
     CoopExportGuard::Guard(site, [&] {
         CoopUiIpc::StopServer();   // (joined first: its thread calls the menu exports)
+        CoopPause::StopReports();  // (joined: the Report a problem page's files)
         CoopDiscordRpc::Stop();    // (joined: its thread asks the lobby for the line)
         CoopHookshot::Stop();
     });
@@ -8036,6 +8037,22 @@ static void StartUiWindow() {
     menu.set_text = [](int tab, int row, const std::vector<std::uint32_t>& text) {
         static CoopBoundary::Site site{"coop_menu_set_text"};
         return CoopExportGuard::Guard(site, false, [&]() -> bool { return g_on && CoopPause::SetText(tab, row, text); });
+    };
+    // design-ingame-bug-report-0153: the window's Report a problem key, and the page's small picture.
+    menu.report = [](std::optional<std::string> picture) {
+        static CoopBoundary::Site site{"coop_menu_report"};
+        CoopExportGuard::Guard(site, 0, [&]() -> int {
+            if (g_on) CoopPause::ReportKey(std::move(picture));
+            return 0;
+        });
+    };
+    menu.preview = [](int tab) {
+        static CoopBoundary::Site site{"coop_menu_preview"};
+        return CoopExportGuard::Guard(site, std::shared_ptr<const CoopPlayerReport::Preview>{},
+                                      [&]() -> std::shared_ptr<const CoopPlayerReport::Preview> {
+                                          if (!g_on) return nullptr;
+                                          return CoopPause::ReportPreview(tab);
+                                      });
     };
     // The Mods page's edits through mods-host (design-longshot4-p4 2.9 P-A, coop_mods_edits.h).
     menu.mods = &CoopModsEdits::Global();
