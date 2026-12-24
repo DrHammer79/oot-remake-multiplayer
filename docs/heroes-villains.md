@@ -242,12 +242,13 @@ feeds them is MVP step 3.
    `SetGravityScale`, as for a carried player), its controller is in the game's Free move state as under a form (issue
    415: in the ground state the game kept him on the floor) and its speed along the ground is set each frame. X and B
    are the controller's own up input (`CoopHvSpirit::Lift`): the Free state goes speed x (direction x scale + its up x
-   up input) (main+0x728c60; mover +0x1d8, +0x1c0, +0x1dc, +0x1cc, +0x1e4). Link's own walk sets the direction and the
-   speed after ours, flat and 0 at rest, so a speed up never moved him (X held for 4 s rose 0 m). With X or B held the
-   game gets a full stick, for a speed (once our scale is in), and the scale holds the way along the ground to what the
-   player asks, 0 with the stick at rest. Let go, the scale stays 0 until his walk has stopped (at most 1 s), then scale
-   1 and up input 0 are put back; at once for a yield, a hop or the end of the spirit **[game, U14: not yet seen in a
-   game]**. Asking to move (stick, X or B)
+   up input) (main+0x728c60; mover +0x1d8, +0x1c0, +0x1dc, +0x1cc, +0x1e4). Link's own actions write the direction and
+   the speed every frame (main+0x9352f0), 0 at rest, so scale and up input alone gave no height (lane NEXT283: they
+   stayed ours, the speed was 0.00). With X or B held the speed is ours too, always 7 m/s; the scale holds the way along
+   the ground to what the player asks, 0 with the stick at rest, and the game's own speed writes for our Link are skipped
+   (the wrap of main+0x9352f0, `TheLiftMover`, as for a thrown Link). Let go, or at a yield, a hop or the end of the
+   spirit: the speed asked for (0 at rest), then scale 1 and up input 0 **[game, U14: not yet seen in a game]**.
+   Asking to move (stick, X or B)
    while making less than a quarter of that way for 1.5 s logs one "hv spirit: stuck at" line, sliding along a wall
    included. A load is no end of the spirit: our fairy stays put for the others until it really ends.
    Gravity is the game's again in an enemy, on a ladder or crawl, and as a Hero.

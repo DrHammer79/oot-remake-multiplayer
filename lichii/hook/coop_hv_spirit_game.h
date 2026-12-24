@@ -30,6 +30,7 @@
 #include "coop_boss_door.h"
 #include "coop_enemy_forms_game.h"
 #include "coop_hv_spirit.h"
+#include "coop_lift_player.h"
 #include "coop_live_events.h"
 
 namespace Core {
@@ -45,6 +46,13 @@ struct Event;
 namespace CoopHvSpiritGame {
 
 namespace pad = CoopEnemyFormsGame::pad;
+
+// X or B held: the game's own speed writes for our spirit Link's work are skipped (HOS_COOP_WRAP_STEER_MOVE), as for a
+// thrown Link; our own speed goes by the controller's setter, not by that function.
+inline CoopLiftPlayer::thrown_fly::Mover& TheLiftMover() {
+    static CoopLiftPlayer::thrown_fly::Mover mover;
+    return mover;
+}
 
 // What a spirit's pad gives the game: the stick directions, the camera stick (and its press), ZL and the pause
 // buttons; A only when `a_reaches` (CoopHvSpirit::AReachesGame). X, B (rise, sink), the forms button (hop), Y, R,

@@ -170,34 +170,19 @@ CoopDbno::Vec3 Velocity(float stick_x, float stick_y, float forward_x, float for
 
 // A291: X and B, by the character controller's own up input. In the Free move state the controller goes (main+0x728c60)
 //   speed (+0x1d8) x (direction (+0x1c0) x scale (+0x1dc) + its up (+0x1cc) x up input (+0x1e4))
-// a second, and its collision holds him at floors and ceilings. Link's own walk sets the direction and the speed after
-// ours, flat and 0 with the stick at rest (lanes NEXT2-105, NEXT250: X held for 4 s, height 0.000); that it leaves the
-// scale and the up input alone is read, not seen. The speed must not be 0 or small: with X or B held the game gets a full
-// stick (PushedStick), and the scale carries the way along the ground the player asks for (0 with the stick at rest).
+// a second, and its collision holds him at floors and ceilings. The scale and the up input stay as we set them; the
+// speed does not: Link's own actions write it every frame (main+0x9352f0), 0 with the stick at rest (lane NEXT283: scale
+// and up input ours, speed 0.00, height 0). So while X or B is held the speed is ours too, always the full kFlyMps
+// (LiftSpeed), the game's own writes for him are skipped, and the scale carries the way along the ground.
 struct Lift {
     float scale = 1.0f;  // of the way along the ground (the game's own: 1)
     float up = 0.0f;     // -1..1 (the game's own: 0)
     bool operator==(const Lift&) const = default;
 };
-// `asked`: the speed the pad asks for (Velocity); `speed`: the controller's wanted speed now (m/s).
-Lift LiftOf(const CoopDbno::Vec3& asked, float speed);
-// The stick the game gets with X or B alone held (not both): full, the player's own way, or forward with it at rest.
-// Nothing: the pad's own stick.
-std::optional<std::array<float, 2>> PushedStick(float stick_x, float stick_y, bool up, bool down);
-
-// What the controller is given each game frame. Let go with the stick at rest, the scale stays 0 until his walk has
-// stopped (kStillMps, at most kSettleMs), so the pushed stick's last speed does not slide him.
-inline constexpr float kStillMps = 0.1f;
-inline constexpr std::uint64_t kSettleMs = 1000;
-class Lifter {
-public:
-    // `can`: the spirit flies (no yield, no hop under way); `given`: values of ours are in the controller. The values
-    // to set, Lift{} = the game's own back at once, or nothing to do.
-    std::optional<Lift> Step(bool can, const CoopDbno::Vec3& asked, float speed, bool given, std::uint64_t now_ms);
-
-private:
-    std::optional<std::uint64_t> let_go_ms_;
-};
+// `asked`: the speed the pad asks for (Velocity). No X, no B: the game's own values.
+Lift LiftOf(const CoopDbno::Vec3& asked);
+// The speed to set with it: kFlyMps along the ground the asked way, or any way with the stick at rest (scale 0).
+CoopDbno::Vec3 LiftSpeed(const CoopDbno::Vec3& asked);
 
 // What a frame does with our own fairy (the PLAYER_FORM said and the copy on our game). A spirit whose place is not
 // known this frame (a load) keeps both as they are: only leaving the spirit clears them.

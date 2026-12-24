@@ -405,44 +405,37 @@ TEST_CASE("hv spirit: the game's prompt shows only where a spirit's A reaches th
     CHECK_FALSE(sp::HidesPrompt(false, false, false));  // no spirit: the game's
 }
 
-TEST_CASE("hv spirit: X and B are the controller's up input, with a full stick") {
+TEST_CASE("hv spirit: X and B are the controller's up input at a full speed of ours") {
     using V = CoopDbno::Vec3;
-    CHECK(sp::LiftOf(V{5.0f, 0.0f, 0.0f}, 7.0f) == sp::Lift{});  // no X, no B: the game's own values
-    // The stick at rest: no way along the ground, straight up or down at kRiseMps.
-    const sp::Lift up = sp::LiftOf(V{0.0f, sp::kRiseMps, 0.0f}, 8.0f);
-    CHECK(up.scale == 0.0f);
-    CHECK(up.up * 8.0f == doctest::Approx(sp::kRiseMps));
-    CHECK(sp::LiftOf(V{0.0f, -sp::kRiseMps, 0.0f}, 8.0f).up == doctest::Approx(-up.up));
-    // A still walk: the most the inputs take, never more.
-    CHECK(sp::LiftOf(V{1.0f, sp::kRiseMps, 0.0f}, 0.0f) == sp::Lift{1.0f, 1.0f});
-
-    CHECK(sp::PushedStick(0.0f, 0.0f, true, false) == std::array{0.0f, 1.0f});
-    CHECK(sp::PushedStick(0.0f, 0.0f, false, true) == std::array{0.0f, 1.0f});
-    CHECK_FALSE(sp::PushedStick(0.0f, 0.0f, true, true));    // X and B: nothing asked
-    CHECK_FALSE(sp::PushedStick(0.3f, 0.0f, false, false));  // the pad's own stick
-    // A small tilt: a full stick that way, the scale gives the small speed, the rise is whole.
-    const auto pushed = sp::PushedStick(0.0f, -0.3f, true, false);
-    REQUIRE(pushed);
-    CHECK((*pushed)[1] == doctest::Approx(-1.0f));
-    const V asked = sp::Velocity(0.0f, -0.3f, 0.0f, 1.0f, true, false);
-    const sp::Lift tilt = sp::LiftOf(asked, 8.0f);
-    CHECK(tilt.scale * 8.0f == doctest::Approx(std::abs(asked[2])));
-    CHECK(tilt.up * 8.0f == doctest::Approx(sp::kRiseMps));
+    // What the Free move state makes of it: speed x (direction x scale + up x up input).
+    const auto goes = [](const V& asked) {
+        const sp::Lift l = sp::LiftOf(asked);
+        const V v = sp::LiftSpeed(asked);
+        CHECK(std::sqrt(v[0] * v[0] + v[2] * v[2]) == doctest::Approx(sp::kFlyMps));  // never 0: no speed, no height
+        CHECK(v[1] == 0.0f);
+        CHECK(std::abs(l.up) <= 1.0f);
+        return V{v[0] * l.scale, sp::kFlyMps * l.up, v[2] * l.scale};
+    };
+    const V still = sp::Velocity(0.0f, 0.0f, 0.0f, 1.0f, true, false);
+    const V tilt = sp::Velocity(0.2f, -0.3f, 0.0f, 1.0f, false, true);
+    const V full = sp::Velocity(0.0f, 1.0f, 0.0f, 1.0f, true, false);
+    for (const V& asked : {still, tilt, full}) {
+        const V got = goes(asked);
+        for (int i = 0; i < 3; ++i) CHECK(got[i] == doctest::Approx(asked[i]));
+    }
+    CHECK(still[1] == sp::kRiseMps);
+    CHECK(sp::LiftOf(V{5.0f, 0.0f, 0.0f}) == sp::Lift{});  // no X, no B: the game's own values
 }
 
-TEST_CASE("hv spirit: let go of X, no slide, then the game's own values") {
-    using V = CoopDbno::Vec3;
-    const V still{}, rise{0.0f, sp::kRiseMps, 0.0f};
-    sp::Lifter l;
-    CHECK_FALSE(l.Step(true, still, 0.0f, false, 1000));             // nothing given, nothing to do
-    CHECK(l.Step(true, rise, 8.0f, false, 1016)->up > 0.0f);
-    CHECK(l.Step(true, still, 8.0f, true, 1032) == sp::Lift{0.0f, 0.0f});  // his walk still has speed
-    CHECK(l.Step(true, still, 0.0f, true, 1048) == sp::Lift{});      // stopped
-    CHECK(l.Step(true, still, 8.0f, true, 1032 + sp::kSettleMs) == sp::Lift{});  // never stops: not for ever
-    CHECK_FALSE(l.Step(true, still, 0.0f, false, 3000));
-    CHECK(l.Step(true, V{5.0f, 0.0f, 0.0f}, 8.0f, true, 3016) == sp::Lift{});  // the stick: he flies on
-    CHECK(l.Step(false, still, 8.0f, true, 3032) == sp::Lift{});     // a yield, a hop, no spirit: at once
-    CHECK(l.Step(false, rise, 8.0f, true, 3048) == sp::Lift{});
+TEST_CASE("hv spirit: X or B held skips the game's own speed writes for our Link only, and not for long") {
+    CoopLiftPlayer::thrown_fly::Mover& m = CoopHvSpiritGame::TheLiftMover();
+    CHECK_FALSE(m.Skip(0x1000, 0x20, 5));
+    m.Renew(0x1000, 0, 1'000'000);
+    CHECK(m.Skip(0x1000, 0x20, 1'016'000));
+    CHECK_FALSE(m.Skip(0x2000, 0x20, 1'016'000));  // another character
+    CHECK_FALSE(m.Skip(0x1000, 0x20, 1'200'000));  // not renewed: a load
+    m.Clear();
+    CHECK_FALSE(m.Skip(0x1000, 0x20, 1'016'000));
 }
 
 TEST_CASE("hv spirit: flies along the camera, X up and B down") {
