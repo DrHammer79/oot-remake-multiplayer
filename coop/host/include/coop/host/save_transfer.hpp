@@ -742,6 +742,11 @@ class GuestNotices {
   bool over_ = false;           // the ask is over: no kWaiting any more
 };
 
+// A slot write is slot_NN -> slot_NN.old, slot_NN.part -> slot_NN. The game dying between the two leaves the save only
+// as slot_NN.old, which nothing lists: put back here, before the folder's slots are listed or written. Only in a co-op
+// or a trial folder (no other is written that way). Returns the slots put back.
+int restore_cut_slots(const std::filesystem::path& dir);
+
 // The slot_NN folders of a co-op save folder taken away, so it holds nothing until the host's save comes (a guest
 // switching to it must not find an older host's save and load that). The guest's own values are kept first
 // (keep_own_values, row 249). Refuses a folder that is not a co-op one.

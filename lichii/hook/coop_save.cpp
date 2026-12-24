@@ -618,8 +618,10 @@ SaveFixFn g_save_fix;   // SetSaveFix (g_mutex)
 // a save set switched to, a host's save written before this fix). Only a slot that changes is written, whole, through a
 // temporary file.
 int FixSlotsLocked(const fs::path& dir) {
-    int fixed = 0;   // (the slots written: the caller re-mounts a folder already mounted, RestageSaveFolder)
-    if (!g_save_fix || dir.empty()) return 0;
+    // (the slots written: the caller re-mounts a folder already mounted, RestageSaveFolder)
+    int fixed = save::restore_cut_slots(dir);
+    if (fixed > 0) LOG_WARNING(Core, "coop: save: {} slot(s) of a write cut off before put back", fixed);
+    if (!g_save_fix || dir.empty()) return fixed;
     std::error_code ec;
     for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
         std::error_code dec;
