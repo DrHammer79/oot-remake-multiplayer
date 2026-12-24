@@ -221,10 +221,14 @@ public:
     // One frame, every helper of ours at once; the picks in the same order (none: nobody may be chosen). A helper not
     // listed is forgotten.
     std::vector<std::optional<Pick>> Choose(std::span<const Helper> helpers);
-    void Forget() { last_.clear(); }
+    void Forget() {
+        last_.clear();
+        hit_.clear();
+    }
 
 private:
     std::map<std::uint64_t, std::uint8_t> last_;
+    std::map<std::uint64_t, std::uint8_t> hit_;  // helper -> the hitter it goes at (Pick::hit_new)
 };
 
 // bongo-poison-idle (NEXT2-160 flaws 1 and 2): a boss with a stage (Bongo Bongo) gets one pick per attack, made right

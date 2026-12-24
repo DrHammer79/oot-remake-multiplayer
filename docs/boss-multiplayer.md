@@ -566,6 +566,18 @@ larvae-targets-2, **not yet proven in a game**:
   until its next attack is over (for boss turns). The share-out reads this frame's attack or reaction only
   (`Seen::own_attack`), so it can turn between two bites; what the samples send is unchanged.
 
+Second game run (NEXT2-204, 2026-12-23): the share was right in the log, and the larvae still ran at the nearest player.
+Their AI chooses again and again (`EnemyCommonTargetSearchAndSetModule`, update main+0x837f80 -> main+0x838170) and writes
+its choice into slot 0 with main+0x88eb10, over what we had set; the gate then left the game's own choice alone for 4 s.
+Now that write is answered (`lichii/hook/coop_target_hold.h`; Hookshot wrap 21, patches-v4 0101, so it needs a game built
+with it): while slot 0 of a shared helper holds the player its share gives it, the choice of **another player** is not
+run. All other slots, actors and targets (a bomb a baby eats) run as shipped. The hold ends in the frame the share moves
+to another player, when the held player is down, away, a spirit or gone, when the helper is gone, when nobody else is
+here, and by itself 0.5 s after the last share-out. `LICHII_COOP_TARGET_HOLD=0` turns it off. A hit by the player a helper
+goes at already is told too (`Pick::hit_new`: `goes at ... (hit it, ...)`). Lines: `boss helper: the game's own choice of a
+target is wrapped / is not wrapped`, `... the game's own choice of another player refused <n> times`. Tests:
+`target_hold_test.cpp`, `boss_aim_test.cpp`, `module_test.cpp`. **Not yet proven in a game.**
+
 **One bite hurts once** (larvae-targets; bosses and small enemies). The copy in the hurt player's own game can hit their
 Link itself, and the owner's word of the same hit then comes inside the invincible frames of the first. The game refuses
 it, and `GivePvp` wrote it to the life all the same (row 388, a rule for players' hits). A hit from `TakeOurs` is now
