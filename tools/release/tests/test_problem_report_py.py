@@ -2305,6 +2305,37 @@ class PlayerReport(unittest.TestCase):
             self.assertIn(want, t)
         self.assertLessEqual(max(len(l) for l in t.split("\r\n")), 300)
 
+    def test_codes_and_own_name(self):
+        f = self.request(text="Join HPAJ-ZC7K or s-0abcdefghjkmn or abcde-fghjk-lmnpq-rstuv-wx, says Cucco-5515. Door-side Wall-Trap ok",
+                         log=["[hos host] coop: name: none in coop.ini: now Cucco-5515",
+                              "[hos host] coop: host: relay: join code HPAJ-ZC7K. Give your friends HPAJ-ZC7K@203.0.113.9:27530 "
+                              "(Join.bat takes it as the server address)",
+                              '[hos host] coop: join: room "lake-gang" found on the relay: connecting through it'])
+        self.look(self.sent)
+        self.assertEqual(self.result(f), "sent 42")
+        t = self.sent_text()
+        self.assertIsNone(re.search(r"HPAJ|0abcdef|lmnpq|Cucco|lake-gang|203\.0", t), t)
+        self.assertIn("Said: Join <code> or <code> or <code>, says <name>. Door-side Wall-Trap ok", t)
+        self.assertIn("join code <code>. Give your friends <code>@<public-", t)
+
+    def test_mark_with_no_zip(self):
+        f = self.request()
+        self.kit.send_dir.mkdir(parents=True, exist_ok=True)
+        (self.kit.send_dir / f"20260101-000000-{f.name}.zip.player").write_text(str(f), encoding="utf-8")
+        self.look(self.sent)
+        self.assertEqual(self.result(f), "sent 42")
+        self.assertEqual(list(self.kit.send_dir.glob("*.player")), [])
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "flock")
+    def test_the_next_game_has_its_own_watch(self):
+        """The game before is closed and its watch still sends: the next game's watch looks all the same."""
+        looks, starts = [], ["7", "7", "8"]
+        with pr.Lock(self.kit.logs, "player-watch-1", 0):
+            pr.player_watch(self.kit, 2, "v", USER, PC, sleep=lambda s: None, start=lambda pid: starts.pop(0),
+                            look=lambda kit, version, dirs, pending=False, **k: looks.append(pending))
+        self.assertEqual(looks, [False, True])
+        self.assertFalse((self.kit.logs / ".problem-player-watch-2.lock").exists())
+
     def test_nothing_typed_and_a_long_log(self):
         self.request(text="", picture=None, role="solo", players=1, log=[f"[hos host] coop: line {i} " + "z" * 270 for i in range(1, 901)])
         self.look(self.sent)

@@ -2404,6 +2404,15 @@ def player_log(logs, rid):
     return None
 
 
+def protect_codes(text):
+    """Join codes and room names out of a text: the relay's (HPAJ-ZC7K), Steam's (S- and 13 letters), an invite or answer
+    code (groups of five) and room "name" (player-report.ps1 Protect-PlayerCodes)."""
+    text = re.sub(r"(?i)(?<![\w-])[A-Z2-9]{5}(?:-[A-Z2-9]{5}){3,}(?:-[A-Z2-9]{1,5})?(?![\w-])", "<code>", text)
+    text = re.sub(r"(?i)(?<![\w-])S-[0-9A-Z]{13}(?![\w-])", "<code>", text)
+    text = re.sub(r"(?<![\w-])[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}(?![\w-])", "<code>", text)
+    return re.sub(r'(\broom )"[^"]+"', r'\1"<code>"', text)
+
+
 def player_log_lines(lines, mask, user, pc, names):
     """The last PLAYER_LOG_LINES lines with 'coop:' in them or a problem, masked as every log line, cut, and none that is
     not as the masking leaves it (the gate would hold the whole report for it)."""
@@ -2415,7 +2424,7 @@ def player_log_lines(lines, mask, user, pc, names):
             take.append(l)
     out = []
     for l in reversed(take):
-        m = protect_names(protect(re.sub(r"[\x00-\x08\x0a-\x1f\x7f]", "", l), mask, user, pc), names)[:PLAYER_LOG_CUT]
+        m = protect_names(protect(protect_codes(re.sub(r"[\x00-\x08\x0a-\x1f\x7f]", "", l)), mask, user, pc), names)[:PLAYER_LOG_CUT]
         out.append(PLAYER_LEFT_OUT if has_address(m) or protect(m, Mask(), user, pc) != m else m)
     return out
 
@@ -2456,7 +2465,7 @@ def player_text(report, version, picture, lines, user="", pc="", names=None):
            f"Session: {of(report.get('role'), ('solo', 'host', 'guest'), '?')}, {num(report.get('players'))} players, "
            f"slot {num(report.get('slot'))}, seed {yes(report.get('seed'))}"]
     text = report.get("text")
-    note = mask_note(text if isinstance(text, str) else "", user, pc, names)
+    note = mask_note(protect_codes(text if isinstance(text, str) else ""), user, pc, names)
     said = ["Said: " + l for l in textwrap.wrap(note, NOTE_LINE - len("Said: "), break_on_hyphens=False)]
     out += [l if protect(l, Mask(), user, pc) == l and not has_address(l) else "Said: (a part with an address was left out)"
             for l in said] or ["Said: (nothing typed)"]
@@ -2494,6 +2503,10 @@ def new_player_zip(folder, out, version="", logs=(), user="", pc="", wait=False)
     names = set()
     if log:
         log_names([log[0]], names)
+        for l in log[1]:   # (this player's own name, as the module wrote it into coop.ini: coop_pause_files.cpp)
+            m = re.search(r"coop: name: [^:]+: now (.+?)(?: \(coop\.ini could not|$)", l)
+            if m and len(m.group(1).strip()) >= 2:
+                names.add(m.group(1).strip())
     picture, data = "no", None
     if report.get("picture") is True:
         picture = "no (not taken)"
@@ -2582,10 +2595,12 @@ def player_reports(kit, version="", game_dirs=None, pending=False, logs=None, se
         for f in sorted(new, key=lambda f: (f / "report.json").stat().st_mtime):
             if not player_new(f):
                 continue
-            if list(kit.send_dir.glob(f"*-{f.name}.zip.player")):   # (the last look ended before it was sent)
+            if list(kit.send_dir.glob(f"*-{f.name}.zip")):   # (the last look ended before it was sent)
                 queued.append(f)
                 continue
             try:
+                for old in kit.send_dir.glob(f"*-{f.name}.zip.player"):   # (or before its zip was there)
+                    old.unlink()
                 if logs is None:
                     logs = player_logs(kit)
                 name = f"{time.strftime('%Y%m%d-%H%M%S')}-{f.name}.zip"
@@ -2638,9 +2653,10 @@ def process_start(pid):
 
 def player_watch(kit, pid, version="", user="", pc="", sleep=time.sleep, start=process_start, look=None):
     """Beside the game until process pid (start.sh, the same through a restart from the game's menu) ends: every 3 s one
-    look for a request the player sent. One a kit: a second one ends at once."""
+    look for a request the player sent. One a game: a second one for the same pid ends at once (one of the game before,
+    still sending, holds up nothing: the 'player' lock lets one look at a time)."""
     look = player_reports if look is None else look
-    with Lock(kit.logs, "player-watch", 0) as lock:
+    with Lock(kit.logs, f"player-watch-{pid}", 0) as lock:
         if lock is None:
             return
         began, dirs, asked = start(pid), [], None
@@ -2656,6 +2672,10 @@ def player_watch(kit, pid, version="", user="", pc="", sleep=time.sleep, start=p
         try:   # (a report sent just before the game closed, and those kept while there was no network)
             look(kit, version, dirs or None, pending=True, user=user, pc=pc)
         except Exception:  # noqa: BLE001
+            pass
+        try:
+            lock.path.unlink()
+        except OSError:   # (Windows, tests: open)
             pass
 
 
