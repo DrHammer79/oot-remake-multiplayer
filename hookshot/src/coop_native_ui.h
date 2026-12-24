@@ -569,6 +569,7 @@ public:
 
 private:
     bool page_ = false;
+    bool left_open_ = false;   // a page of ours was up when a load took the window: still to be shut
     std::uint64_t ours_ = 0;   // T_Message_00's text pointer after our last set
     std::uint64_t since_ = 0, until_ = 0;
     TextTint tint_;            // the name plate's colour
