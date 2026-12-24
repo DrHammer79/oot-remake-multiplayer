@@ -158,6 +158,8 @@ Share Counts(const Mod& mod);
 bool Matched(const Mod& mod, bool host_lists_it);
 // The mod's place in co-op as the log says it: "looks or sound only (12 files)", "counts for everyone: rsdb/x.byml".
 std::string CountsLine(const Mod& mod);
+// The same for the player, the help of the mod's row in the Mods tab; empty when there is nothing to say (no game files).
+std::string CountsNote(const Mod& mod);
 
 // Every mod under the folder, sorted by name as Hookshot sorts them. As host/mods.c finds them (a folder holding a
 // romfs or exefs folder, at most four levels down, names starting with '.' and the kit's own make and keep folders
