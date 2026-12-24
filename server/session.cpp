@@ -3436,7 +3436,8 @@ void Session::on_object_present(ConnectionId id, Connection& c, const ObjectPres
     // enemy it knows.
     // design-sync-smoothness-0152 P6: a game that loaded its scene again forgot the owners too (no scene change said so).
     const bool copy_anew = (fresh || entered) && o.owner && !same_game(*o.owner, id);
-    if (refresh || copy_anew || (fresh && !(o.made && o.owner == id))) {
+    // Its own placed ones too: else nobody sampled them until the 10 s refresh, and they stood still for the others.
+    if (refresh || copy_anew || (entered && !o.made) || (fresh && !(o.made && o.owner == id))) {
       send(id, kChannelOwnership, owner_message(oid, o));
     }
     if (copy_anew) replay_sample(id, c, oid, o, now_us);  // after its owner: the news of an owner starts a copy anew
