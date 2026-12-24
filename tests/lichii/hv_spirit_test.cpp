@@ -256,6 +256,48 @@ TEST_CASE("hv spirit: after a load the spirit yields until the arrival event is 
     CHECK(sp::PadIsGames(sp::YieldWhy::act));
 }
 
+TEST_CASE("hv spirit: an event or a menu changes nothing on our Link's body (A324)") {
+    using W = sp::BodyWant;
+    const W hero{}, flying{true, true}, grounded{true, false};
+    // The order in the log of the game that fell: the box open, then the side; it closes.
+    {
+        sp::BodyHold b;
+        CHECK(b.Step(false, false, 1, hero) == hero);
+        CHECK(b.Step(true, false, 1, hero) == hero);
+        for (int i = 0; i < 300; ++i) CHECK(b.Step(true, false, 1, grounded) == hero);  // (as the game has him)
+        CHECK_FALSE(b.Held());
+        CHECK(b.Step(false, false, 1, flying) == flying);
+        // A box over the spirit in flight: he hovers. A Hero again under it: given back once it is over.
+        CHECK(b.Step(true, false, 1, grounded) == flying);
+        CHECK(b.Step(true, false, 1, hero) == flying);
+        CHECK(b.Held());
+        CHECK(b.Step(false, false, 1, hero) == hero);
+        CHECK_FALSE(b.Held());
+    }
+    // A climb or an arrival (on the ground), then an event: the ground stays.
+    {
+        sp::BodyHold b;
+        b.Step(false, false, 1, grounded);
+        CHECK(b.Step(true, false, 1, grounded) == grounded);
+        // ... a load under the event: the new Link flies.
+        CHECK(b.Step(true, false, 2, grounded) == flying);
+        CHECK(b.Step(true, false, 2, grounded) == flying);
+    }
+    // In an enemy as it opens: the form's anchor has him, and its end under the event is flight.
+    {
+        sp::BodyHold b;
+        b.Step(false, true, 1, grounded);
+        CHECK(b.Step(true, true, 1, grounded) == grounded);
+        CHECK(b.Step(true, false, 1, grounded) == flying);
+    }
+    // A Hero's own form (nothing hidden by the spirit) ending under one: never ours.
+    {
+        sp::BodyHold b;
+        b.Step(false, true, 1, hero);
+        CHECK(b.Step(true, false, 2, hero) == hero);
+    }
+}
+
 TEST_CASE("hv spirit: the side change line (L2) and the buttons line") {
     CHECK(sp::SideLine(true, std::nullopt, 2, 1, 7, 7) ==
           "hv side: now villain; moved no; difficulty count 2 -> 1; enemies live 7 / 7");

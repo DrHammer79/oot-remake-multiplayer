@@ -120,9 +120,10 @@ private:
 // design-hv-villain-world-0143 V1 (rows 941 942): the spirit YIELDS while the game owns our Link: in an event or a
 // menu (a text box, a shop, a pickup's text: closed with the game's own A / B) and during one of Link's own acts
 // started by A at a Climb or Crawl prompt (a ladder, a vine, a crawlspace). Yielding, the whole pad goes to the game,
-// his controller is not in the Free move state, his gravity is 1 and no speed is written; Link stays hidden and no-hit,
-// the fairy rides along. An act lasts until his main verb has been one of the ground's (CoopBoss::MovableVerb) for
-// kActGroundFrames frames after leaving it, or kActNeverMs when it never left the ground (the climb did not start).
+// no speed of ours is written, the fairy rides along. In an act or an arrival his controller is not in the Free move
+// state and his gravity is 1, Link hidden and no-hit; an event or a menu leaves all that as it was (BodyHold).
+// An act lasts until his main verb has been one of the ground's (CoopBoss::MovableVerb) for kActGroundFrames frames
+// after leaving it, or kActNeverMs when it never left the ground (the climb did not start).
 inline constexpr int kActGroundFrames = 10;
 inline constexpr std::uint64_t kActNeverMs = 1000;
 // After a load (another scene, or the scene unread for kArrivalBlankMs and back) the spirit yields too, until the event
@@ -167,6 +168,47 @@ private:
     std::optional<std::uint64_t> blank_from_ms_;
     std::uint64_t landed_ms_ = 0;
 };
+
+// A324 (lane NEXT2-257: made a Villain with a text box open, he fell through the floor until it closed): what the
+// spirit does to our Link's own body (hidden and no-hit; flight = the Free move state and gravity 0) never changes
+// while an event or a menu has him. He stays what he was as it opened: a Hero made a Villain stands there as the game
+// has him, a flying spirit hovers, one on the ground (a climb, an arrival) keeps the ground, one who is a Hero again
+// is given back once it is over. Two of his changes do not wait, and both end in flight, where nothing pulls him down:
+// the possession that ends under the event (its form's anchor gives him the ground back) and a new Link after a load.
+struct BodyWant {
+    bool hide = false;
+    bool fly = false;
+    bool operator==(const BodyWant&) const = default;
+};
+class BodyHold {
+public:
+    // Once a frame. `event`: an event or a menu. `formed`: an enemy form of ours started or live (its own anchor has
+    // Link). `arrivals`: Yield::Arrivals. `want`: this frame's state were there no event.
+    BodyWant Step(bool event, bool formed, std::uint32_t arrivals, BodyWant want) {
+        if (!event) {
+            now_ = want;
+            from_form_ = formed;
+        } else if (formed) {
+            from_form_ = true;
+            now_.fly = false;
+        } else if (now_.hide && (from_form_ || arrivals != arrivals_)) {
+            now_.fly = true;
+            from_form_ = false;
+        }
+        arrivals_ = arrivals;
+        return now_;
+    }
+    // Something of ours is still on him.
+    bool Held() const { return now_.hide || now_.fly; }
+
+private:
+    BodyWant now_;
+    bool from_form_ = false;
+    std::uint32_t arrivals_ = 0;
+};
+// Frames a spirit's speed is held at 0 as he starts to yield in flight, so the last push does not carry him on; then
+// the speed is the game's (an event may walk him).
+inline constexpr int kHoverFrames = 10;
 
 // The spell of our fairy (its PLAYER_FORM epoch and its body's key). A new one for each spirit, and for a spirit after
 // each load (A314): the load deletes the fairy's actor, and a body's key is made once (CoopSpawn::Director), so under
