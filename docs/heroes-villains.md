@@ -215,6 +215,9 @@ loads dungeon rooms around him, takes loading zones and holds the camera; the fa
   crawlspace prompt starts Link's own climb or crawl: his controller leaves the Free move state, his gravity is 1 and no
   speed of ours is written, and the fairy rides along with hidden Link until he has stood on the ground again for 10
   frames (or 1 s when the climb never started; a void-out ends it at once). Link stays hidden and no-hit throughout.
+  An event or a menu changes nothing on our Link's body (`CoopHvSpirit::BodyHold`): a spirit in flight hovers where he
+  is, and a Hero made a Villain (or a Villain made a Hero) while one is open changes once it is closed. Changed under a
+  text box, he fell through the floor until it closed **[game]**.
   After a load he yields as well until the event the game plays on arrival is over (4 s when there is none): flying in
   between, he sank through the floor when that event took him over. The pad stays the spirit's then.
   The log says "hv spirit: yield on (event_or_menu | act | arrival)" and "yield off".

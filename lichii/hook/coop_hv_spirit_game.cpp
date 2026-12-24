@@ -73,6 +73,7 @@ struct Shared {
     // fix-hv-link-never-shown-0143: our Link kept hidden (CoopFormAnchor::SpiritHidesLink): flying, or a Villain's
     // possession started or live (Frame's).
     std::atomic<bool> hide{false};
+    std::atomic<bool> fly{false};  // the Free move state and gravity 0 (A324: hide and fly are sp::BodyHold's)
     // Heroes vs Villains on, or a spirit still to undo (Frame's): off, the caller does nothing (Solo and plain co-op).
     std::atomic<bool> on{false};
     // The pad thread's.
@@ -217,6 +218,8 @@ private:
         active_ = main != 0 && s.active.load(std::memory_order_acquire);
         yield_ = active_ && s.yield.load(std::memory_order_acquire);
         hide_ = main != 0 && s.hide.load(std::memory_order_acquire);
+        fly_ = main != 0 && s.fly.load(std::memory_order_acquire);
+        hover_ = !yield_ ? 0 : std::min(hover_ + 1, sp::kHoverFrames + 1);
         if (!active_) CoopLiftPrompt::SetSpiritHides(false);  // (no spirit: the game's prompt)
         link_ = main != 0 ? CoopObjects::OurLinkActor().value_or(0) : 0;
         door_actors_ = std::move(door_actors);
@@ -227,11 +230,11 @@ private:
         done_ = nullptr;
         // fix-hv-spirit-415-0141 (issue 415: X and B never changed the height): his controller in the game's Free move
         // state as under a form; in the ground state the game kept him on the floor and the speed we set lost its up.
-        // design-hv-villain-world-0143 V1: not while the spirit yields (an event, a menu, a climb or crawl of his own):
-        // the anchor gives the ground state back and the game's own moves hold; Link stays hidden.
+        // design-hv-villain-world-0143 V1: not during a climb or crawl of his own, nor on arrival: the anchor gives the
+        // ground state back and the game's own moves hold; Link stays hidden. An event or a menu changes nothing (A324).
         // fix-hv-link-never-shown-0143: a Villain's possession keeps him hidden (no Show while the form is made), with
         // no flight (the Free move state only while the spirit flies; the form's anchor asks its own once live).
-        anchor_.BeginHidden(guest, main_, link_, hide_ && link_ != 0, active_ && !yield_);
+        anchor_.BeginHidden(guest, main_, link_, hide_ && link_ != 0, fly_);
     }
 
     void Build(CoopPuppet::Guest& guest) {
@@ -302,7 +305,7 @@ private:
         if (gravity_link_ != 0 && gravity_link_ != link_) {
             gravity_link_ = 0;  // (another Link: the game's own 1)
         }
-        const bool weightless = active_ && !yield_;  // (yielding: the game's gravity 1 for its own climb or event)
+        const bool weightless = fly_;  // (his own climb, an arrival: the game's gravity 1)
         if (!weightless && gravity_link_ == 0) return;
         const auto controller = Controller(guest, cg::kSlotSetGravityScale, false);
         if (!controller) return;
@@ -323,7 +326,8 @@ private:
     }
 
     void Velocity(CoopPuppet::Guest& guest) {
-        if (!active_ || yield_ || link_ == 0 || block_ == 0) return;
+        // (yielding in flight: still for the first frames, then the speed is the game's)
+        if (!fly_ || hover_ > sp::kHoverFrames || link_ == 0 || block_ == 0) return;
         TheShared().link_state.store(anchor_.LinkState(guest).value_or(-1), std::memory_order_relaxed);
         const auto controller = Controller(guest, tv::kSlotSetLinearVelocity, true);
         const std::array<float, 3> flat{velocity_[0], 0.0f, velocity_[2]};  // (X and B: Height)
@@ -341,7 +345,7 @@ private:
     void Height(CoopPuppet::Guest& guest) {
         std::array<float, 3> at{};
         const std::uint64_t place = link_ + CoopPuppet::addr::kActorPosition;
-        const bool flying = active_ && !yield_ && link_ != 0 && block_ != 0 && guest.Read(place, at.data(), sizeof at);
+        const bool flying = active_ && fly_ && !yield_ && link_ != 0 && block_ != 0 && guest.Read(place, at.data(), sizeof at);
         const float y = at[1];
         const auto to = rise_.Step(y, flying ? velocity_[1] : 0.0f, NowMs());
         if (!to) return;
@@ -412,6 +416,8 @@ private:
     std::uint64_t unseen_emitter_ = 0;  // the emitter our key is in (0: none)
     bool active_ = false, yield_ = false, malloc_asked_ = false, built_ = false;
     bool hide_ = false;  // (fix-hv-link-never-shown-0143: Shared::hide this frame)
+    bool fly_ = false;   // (Shared::fly this frame)
+    int hover_ = 0;      // frames yielding so far (up to kHoverFrames + 1)
     std::array<float, 3> velocity_{};
     sp::Rise rise_;
     std::optional<bool> ray_known_;  // this game's ray cast is the one we know (unset: not looked yet)
@@ -457,6 +463,8 @@ struct Game {
     // design-hv-villain-world-0143 V1: the yield, the buttons line's last time, and L2 (a side change's line).
     sp::Yield yield;
     sp::YieldWhy yield_why = sp::YieldWhy::none;
+    sp::BodyHold body;  // A324
+    bool body_waits = false;
     std::optional<std::uint64_t> buttons_line_ms;
     std::optional<std::uint64_t> hop_line_ms;  // the last refused hop said (sp::HopLine)
     std::optional<proto::HvSide> side;
@@ -560,11 +568,12 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<st
     Shared& s = TheShared();
     Game& g = TheGame();
     const proto::HvSettings settings = CoopHvMode::InForce();
-    if (!settings.on && !g.was_active && !g.hop_asked) {
+    if (!settings.on && !g.was_active && !g.hop_asked && !g.body.Held()) {
         // Mode off and no spirit to undo: nothing collected, no caller (Solo and plain co-op pay nothing).
         s.on.store(false, std::memory_order_release);
         s.active.store(false, std::memory_order_release);
         s.hide.store(false, std::memory_order_release);
+        s.fly.store(false, std::memory_order_release);
         // Not a Villain: the spirit's own state starts again, and the hearts held for one go back to our Link.
         sp::Input hero;
         hero.life = CoopObjects::OurLinkLife();
@@ -603,7 +612,6 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<st
                                                CoopLiftPlayerGame::Carried() || CoopLiftPlayerGame::OurInputOff(),
                                                CoopLiftPlayerGame::Lifting());
     s.active.store(active, std::memory_order_release);
-    s.hide.store(CoopFormAnchor::SpiritHidesLink(active, villain, formed), std::memory_order_release);
 
     // design-hv-villain-world-0143 V1 (rows 941 942): the spirit yields to the game in an event or a menu and during
     // Link's own climb or crawl (sp::Yield): text boxes close, ladders, vines and crawlspaces work.
@@ -624,6 +632,19 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<st
         }
         s.yield.store(why != sp::YieldWhy::none, std::memory_order_release);
         s.yield_pad.store(sp::PadIsGames(why), std::memory_order_release);
+        // A324: his body and his flight change only while no event or menu has him (no game: nothing is held).
+        const sp::BodyWant want{CoopFormAnchor::SpiritHidesLink(active, villain, formed),
+                                active && why == sp::YieldWhy::none};
+        const sp::BodyWant is = g.body.Step(!free && main_base != 0, formed, g.yield.Arrivals(), want);
+        s.hide.store(is.hide, std::memory_order_release);
+        s.fly.store(is.fly, std::memory_order_release);
+        if (const bool waits = is.hide != want.hide; waits != g.body_waits) {
+            g.body_waits = waits;
+            if (waits) {
+                Say(std::string("our Link is ") + (want.hide ? "hidden" : "shown again") +
+                    " once the event or menu is over");
+            }
+        }
     }
     const bool yielding = g.yield_why != sp::YieldWhy::none;
 
