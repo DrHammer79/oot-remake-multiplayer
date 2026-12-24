@@ -2526,59 +2526,6 @@ TEST_CASE("native boss: a boss resumed between moves gets the play its own AI wa
     }
 }
 
-TEST_CASE("native boss: Twinrova resumed between moves gets the play of the move her body runs, none with her own start held") {
-    constexpr std::uint64_t kShotNode = 0x4000100;
-    BossAction a = *ActionFromRequest(GameRequest(121, 0, true));
-    a.changed = true;
-    const auto begin = [&](Table& t, FakeGuest& g) {
-        const std::int32_t brain = 2;
-        g.Write(kBsa + addr::kBsaBrainVerb, &brain, 4);
-        t.SetOn(true, true);
-        t.SetTurns(true);
-        t.Publish({Twinrova(Role::copy)});
-        (void)t.OnActionVerb(kBsa, GameRequest(121, kShotNode), true, false, std::string{});
-        t.Receive(kActor, BossBsa{1, 2, a, {BossChange{1, a}}}, BossVariants{{BossVariant{1, ""}}});
-        CHECK(PutIns(t, g) == std::vector<std::int32_t>{121});
-        t.NoteRefusedPlay(kActor, "Attack_End");
-    };
-    for (const bool session_end : {false, true}) {
-        for (const bool attacking : {true, false}) {
-            CAPTURE(session_end);
-            CAPTURE(attacking);
-            const auto ours = [&](Table& t) {
-                if (session_end) {
-                    t.EndSession();
-                } else {
-                    Boss b = Twinrova(Role::owner);
-                    b.attacking = attacking;
-                    t.Publish({b});
-                }
-                return t.TakeStartPlays();
-            };
-            {
-                // Her AI's start of Fly (80) held, answered busy: it asks again and plays its own.
-                FakeGuest g;
-                Table t;
-                begin(t, g);
-                std::uint64_t answer = addr::kActionTaken;
-                CHECK(t.OnActionVerb(kBsa, GameRequest(80, kShotNode), true, false, std::string{}, nullptr, &answer));
-                CHECK(answer == addr::kActionSlotBusy);
-                CHECK(ours(t).empty());
-            }
-            if (attacking) {
-                // Answered taken (past the hold): nothing asks again, her body's move waits on its play.
-                FakeGuest g;
-                Table t;
-                begin(t, g);
-                CHECK(t.OnActionVerb(kBsa, GameRequest(80, kShotNode), true, false, std::string{}));
-                const auto plays = ours(t);
-                REQUIRE(plays.size() == 1);
-                CHECK(plays[0].command == "Attack_End");
-            }
-        }
-    }
-}
-
 TEST_CASE("native boss: row 178: a boss on the brain path gets no issue-157 animation replay, a plain enemy does") {
     Table t;
     t.Publish({Phantom(Role::copy)});
@@ -4371,6 +4318,59 @@ std::vector<std::int32_t> PutIns(Table& t, FakeGuest& g, std::vector<std::uint64
 }
 
 } // namespace
+
+TEST_CASE("native boss: Twinrova resumed between moves gets the play of the move her body runs, none with her own start held") {
+    constexpr std::uint64_t kShotNode = 0x4000100;
+    BossAction a = *ActionFromRequest(GameRequest(121, 0, true));
+    a.changed = true;
+    const auto begin = [&](Table& t, FakeGuest& g) {
+        const std::int32_t brain = 2;
+        g.Write(kBsa + addr::kBsaBrainVerb, &brain, 4);
+        t.SetOn(true, true);
+        t.SetTurns(true);
+        t.Publish({Twinrova(Role::copy)});
+        (void)t.OnActionVerb(kBsa, GameRequest(121, kShotNode), true, false, std::string{});
+        t.Receive(kActor, BossBsa{1, 2, a, {BossChange{1, a}}}, BossVariants{{BossVariant{1, ""}}});
+        CHECK(PutIns(t, g) == std::vector<std::int32_t>{121});
+        t.NoteRefusedPlay(kActor, "Attack_End");
+    };
+    for (const bool session_end : {false, true}) {
+        for (const bool attacking : {true, false}) {
+            CAPTURE(session_end);
+            CAPTURE(attacking);
+            const auto ours = [&](Table& t) {
+                if (session_end) {
+                    t.EndSession();
+                } else {
+                    Boss b = Twinrova(Role::owner);
+                    b.attacking = attacking;
+                    t.Publish({b});
+                }
+                return t.TakeStartPlays();
+            };
+            {
+                // Her AI's start of Fly (80) held, answered busy: it asks again and plays its own.
+                FakeGuest g;
+                Table t;
+                begin(t, g);
+                std::uint64_t answer = addr::kActionTaken;
+                CHECK(t.OnActionVerb(kBsa, GameRequest(80, kShotNode), true, false, std::string{}, nullptr, &answer));
+                CHECK(answer == addr::kActionSlotBusy);
+                CHECK(ours(t).empty());
+            }
+            if (attacking) {
+                // Answered taken (past the hold): nothing asks again, her body's move waits on its play.
+                FakeGuest g;
+                Table t;
+                begin(t, g);
+                CHECK(t.OnActionVerb(kBsa, GameRequest(80, kShotNode), true, false, std::string{}));
+                const auto plays = ours(t);
+                REQUIRE(plays.size() == 1);
+                CHECK(plays[0].command == "Attack_End");
+            }
+        }
+    }
+}
 
 TEST_CASE("native boss: Twinrova hand-over, a former owner's nodes are not the copy's (NEXT36)") {
     // NEXT36: a copy that kept the nodes its own AI named while it was the owner put the owner's Attack_R in through
