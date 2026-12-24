@@ -1540,7 +1540,8 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
     const auto fighters = [&] {
         std::vector<CoopBossAim::Candidate> candidates;
         const std::uint32_t unfightable = CoopPuppet::UnfightablePlayers();  // design 4.4: downed or away
-        if (const auto at = PlaceOf(guest, link)) candidates.push_back({0, *at, true});
+        const auto link_at = PlaceOf(guest, link);
+        if (link_at) candidates.push_back({0, *link_at, true});
         // larvae-targets-2 (run NEXT2-204: a player was out for a moment and no line said why): each player's state, said
         // when it changes. (One thread: the calc thread's walk.)
         static std::array<const char*, coop::protocol::kMaxPlayers + 1> said{};
@@ -1561,12 +1562,18 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
                                       : "out: their copy is parked or hidden (event, loading, another room)";
             }
         }
-        for (std::size_t p = 1; p < state.size(); ++p) {
+        if (!bodies.empty()) {  // (index 0: our own Link)
+            state[0] = !link_at ? "out: no live Link of ours"
+                       : CoopDbno::OurState() != CoopDbno::State::up ? "out: downed or away (for the helpers)"
+                                                                     : "in";
+        }
+        for (std::size_t p = 0; p < state.size(); ++p) {
             const char* now = state[p] ? state[p] : said[p] ? "out: no real Player copy here" : nullptr;
             if (now == said[p]) continue;
             static std::uint32_t lines = 0;
             if (++lines <= 64 || lines % 100 == 0) {
-                LOG_INFO(Core, "coop: boss fighters: P{} {} (was {})", p, now, said[p] ? said[p] : "not seen");
+                LOG_INFO(Core, "coop: boss fighters: {} {} (was {})",
+                         p == 0 ? std::string("our Link") : "P" + std::to_string(p), now, said[p] ? said[p] : "not seen");
             }
             said[p] = now;
         }
@@ -1931,6 +1938,7 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
                  force, pick->close,
                  CoopBossAim::StageDrops(root.on_stage, held_now) || held_out);
     }
+    std::vector<CoopTargetHold::Entry> holds;  // larvae-targets-2: ours and our copies of another's
     // larvae-targets: the small enemies of the fight, shared out among the players in it (after the bosses: one Set a
     // frame, theirs first).
     if (!helper_reads.empty()) {
@@ -1950,7 +1958,6 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
             of.push_back(&r);
         }
         const auto picks = TheHelperShare().Choose(helpers);
-        std::vector<CoopTargetHold::Entry> holds;
         for (std::size_t i = 0; i < picks.size(); ++i) {
             const auto& pick = picks[i];
             const auto& r = *of[i];
@@ -1970,23 +1977,8 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
             if (slot != slot_links.end()) holds.push_back({slot->second - CoopBossAim::kSlotLink, want});
             want_set(r, want, whom, false, pick->close);
         }
-        // larvae-targets-2: from here the AI's own choice of another player is not written over it (this Set runs through
-        // ActorLink::Set, not through the wrapped write).
-        std::vector<std::uint64_t> players{link};
-        for (const auto& b : bodies) players.push_back(b.actor);
-        CoopTargetHold::Table& hold = CoopTargetHold::TheTable();
-        hold.Update(holds, players, now_us);
-        static std::uint64_t refused_said = 0, refused_at = 0;
-        if (const std::uint64_t n = hold.Refused(); n != refused_said && now_us - refused_at >= 5'000'000) {
-            LOG_INFO(Core, "coop: boss helper: the game's own choice of another player refused {} times ({} more; {} held "
-                     "now; last asked from main+{:#x})", n, n - refused_said, hold.Count(),
-                     hold.LastCaller() - main_base);
-            refused_said = n;
-            refused_at = now_us;
-        }
     } else {
         TheHelperShare().Forget();
-        CoopTargetHold::TheTable().Clear();
     }
     // Her hits on a real-Player copy: to that player's game (the boss's samples, ObjectComponent::aim).
     for (const auto& c : contacts) {
@@ -2038,7 +2030,32 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
         const auto p = CoopBossAim::TheBoard().AimedAt(r.key);
         if (!p || self == 0) continue;
         const std::uint64_t want = *p == self ? link : copy_of(*p);
+        // (its AI chooses here too: held as the owner's is)
+        const auto slot = slot_links.find(r.key);
+        if (CoopBossAim::SharedHelper(r.actor) && slot != slot_links.end()) {
+            holds.push_back({slot->second - CoopBossAim::kSlotLink, want});
+        }
         want_set(r, want, *p == self ? std::string("our Link") : "P" + std::to_string(*p) + "'s copy");
+    }
+    // larvae-targets-2: from here the AI's own choice of another player is not written over it (our Set runs through
+    // ActorLink::Set, not through the wrapped write).
+    if (CoopTargetHold::Table& hold = CoopTargetHold::TheTable(); holds.empty()) {
+        hold.Clear();
+    } else {
+        std::vector<std::uint64_t> players{link};
+        for (const auto& b : bodies) players.push_back(b.actor);
+        hold.Update(holds, players, now_us);
+        static std::uint64_t refused_said = 0, let_said = 0, said_at = 0;
+        const std::uint64_t n = hold.Refused(), let = hold.NoPlayer() + hold.NotOurs();
+        if ((n != refused_said || let != let_said) && now_us - said_at >= 5'000'000) {
+            LOG_INFO(Core, "coop: boss helper: the game's own choice of another player refused {} times ({} more; {} held "
+                     "now; last asked from main+{:#x}); let through: {} no player, {} into a slot without our pick", n,
+                     n - refused_said, hold.Count(), n == 0 ? 0 : hold.LastCaller() - main_base, hold.NoPlayer(),
+                     hold.NotOurs());
+            refused_said = n;
+            let_said = let;
+            said_at = now_us;
+        }
     }
     {
         // fix-boss-owner-fight-0151: the gate keeps the bosses read this frame, ours and copies.
@@ -2129,7 +2146,13 @@ std::optional<CoopPuppet::Call> AimFrame(CoopPuppet::Guest& guest, std::uint64_t
     std::vector<CoopBossWatch::AimRead> reads, copy_reads, helper_reads;
     std::vector<std::uint64_t> keys;
     std::map<std::uint64_t, std::uint64_t> slot_links;  // boss -> its slot 0's ActorLink (phase 1's Set)
-    const std::uint64_t link = LiveCopy(guest, CoopObjects::OurLinkActor().value_or(0), 0);
+    // Run NEXT268: after each hold of the game our Link was nobody's for a frame, and its helpers went to P2 for good.
+    static std::uint64_t last_link = 0;  // (one thread: the calc thread)
+    const std::uint64_t link = LiveCopy(
+        guest,
+        CoopActorLive::NowOrLast(CoopObjects::OurLinkActor().value_or(0), last_link,
+                                 [&guest](std::uint64_t at, void* out, std::size_t n) { return guest.Read(at, out, n); }),
+        0);
     const auto read_slot = [&](std::uint64_t key, const std::string& name) -> std::optional<CoopBossWatch::AimRead> {
         std::uint64_t table = 0, target = 0;
         std::array<std::uint8_t, A::kSlotSize> slot{};

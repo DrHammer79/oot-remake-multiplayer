@@ -586,6 +586,14 @@ player's own game is in an event or loads they may not be chosen, so their helpe
 when they do. The line says why now: `goes at ... (its share: <why>, ...)`, and
 `boss fighters: P<n> in / out: <cause>` tells each time a player may or may not be chosen any more.
 
+Third game run (NEXT268, 2026-12-24): the wrap was asked 3202 times and refused nothing. main+0x88eb10's data holds at
++0xd0 not the actor but the game's perceived object (its id at +0x10, an ActorLink in it: record +0x210, generation
++0x218); the actor is read through that link now (`CoopTargetHold::ChosenActor`). The hold also covers a guest's copies of
+the helpers, whose own AI chose over the owner's pick in the same way. In that run our own Link was no fighter in the
+first frame after the game had stood still (its address is trusted for 1.5 s of wall clock), and its larva went to the
+other player for good: the last address counts on while its record still names it (`CoopActorLive::NowOrLast`). The
+`refused` line also counts the writes let through, and `boss fighters: our Link in / out: <cause>` is said too.
+
 **One bite hurts once** (larvae-targets; bosses and small enemies). The copy in the hurt player's own game can hit their
 Link itself, and the owner's word of the same hit then comes inside the invincible frames of the first. The game refuses
 it, and `GivePvp` wrote it to the life all the same (row 388, a rule for players' hits). A hit from `TakeOurs` is now

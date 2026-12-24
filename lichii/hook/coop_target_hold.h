@@ -6,7 +6,7 @@
 //
 // Their AI chooses again and again: EnemyCommonTargetSearchAndSetModule (its update main+0x837f80 -> main+0x838170) takes
 // the best actor it perceives and writes it into Target slot 0 with main+0x88eb10 (x0 the slot, x1 the perceived actor's
-// data, its actor at +0xd0). Our ActorLink::Set put the shared-out player in, the AI's next choice wrote the nearest Link
+// data; whose data it is: ChosenActor below). Our ActorLink::Set put the shared-out player in, the AI's next choice wrote the nearest Link
 // over it, and the gate leaves the game's own choice alone for kGateDwellUs: the whole brood ran at the nearest player.
 //
 // The choice itself is answered (Hookshot wrap 21, patches-v4 0101, hos_coop_target_set.h): while such a slot holds the
@@ -31,7 +31,29 @@
 #include <cstdint>
 #include <span>
 
+#include "coop_boss_watch.h"  // SlotLinkActor
+
 namespace CoopTargetHold {
+
+// Run NEXT268 (the write was asked 3202 times and refused never): data+0xd0 is not the actor. It is the game's perceived
+// object: its id at +0x10 (main+0x88eb10 stores it at slot+0xd0), and the actor behind an ActorLink in it: main+0x88eb10
+// hands object+0x200 to main+0x37ad80, which reads the record at +0x10 and the generation at +0x18 of that.
+inline constexpr std::uint64_t kDataObject = 0xd0;               // u64 (hos_coop_target_set.h's HOS_COOP_TARGET_SET_ACTOR)
+inline constexpr std::uint64_t kObjectLinkRecord = 0x210;        // u64
+inline constexpr std::uint64_t kObjectLinkGeneration = 0x218;    // u32, -1 none
+
+// The actor the game is about to write, from main+0x88eb10's x1. 0: none, gone or not readable.
+template <class Read>
+std::uint64_t ChosenActor(std::uint64_t data, Read&& read) {
+    std::uint64_t object = 0, record = 0;
+    std::uint32_t generation = 0;
+    if (!read(data + kDataObject, &object, sizeof object) || object == 0 ||
+        !read(object + kObjectLinkRecord, &record, sizeof record) ||
+        !read(object + kObjectLinkGeneration, &generation, sizeof generation)) {
+        return 0;
+    }
+    return CoopBossWatch::SlotLinkActor(CoopBossWatch::aim_addr::kKindActor, record, generation, read).value_or(0);
+}
 
 inline constexpr std::uint64_t kValidUs = 500'000;
 
@@ -78,7 +100,15 @@ public:
             const std::uint64_t want = want_[i].load(std::memory_order_acquire);
             const std::uint64_t stamp = stamp_.load(std::memory_order_acquire);
             if (now_us > stamp && now_us - stamp > kValidUs) return false;
-            if (chosen == want || !Player(chosen) || holds() != want) return false;
+            if (chosen == want) return false;
+            if (!Player(chosen)) {
+                no_player_.fetch_add(1, std::memory_order_relaxed);
+                return false;
+            }
+            if (holds() != want) {
+                not_ours_.fetch_add(1, std::memory_order_relaxed);
+                return false;
+            }
             caller_.store(caller, std::memory_order_relaxed);
             refused_.fetch_add(1, std::memory_order_relaxed);
             return true;
@@ -88,6 +118,9 @@ public:
 
     std::size_t Count() const { return count_.load(std::memory_order_acquire); }
     std::uint64_t Refused() const { return refused_.load(std::memory_order_relaxed); }
+    // Writes into a held helper's slot let through: the choice is no player; the slot did not hold our player.
+    std::uint64_t NoPlayer() const { return no_player_.load(std::memory_order_relaxed); }
+    std::uint64_t NotOurs() const { return not_ours_.load(std::memory_order_relaxed); }
     std::uint64_t LastCaller() const { return caller_.load(std::memory_order_relaxed); }
     void SetOn(bool on) { on_.store(on, std::memory_order_relaxed); }
     bool On() const { return on_.load(std::memory_order_relaxed); }
@@ -104,6 +137,7 @@ private:
     std::atomic<std::uint64_t> stamp_{0};
     std::atomic<std::size_t> count_{0};
     std::atomic<std::uint64_t> refused_{0};
+    std::atomic<std::uint64_t> no_player_{0}, not_ours_{0};
     std::atomic<std::uint64_t> caller_{0};
     std::atomic<bool> on_{false};  // (on when the game has the wrap: SetBossOrders)
 };
