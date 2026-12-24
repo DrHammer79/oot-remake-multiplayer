@@ -10293,17 +10293,25 @@ TEST_CASE("our Morpha waiting for a ride that cannot start: her AI chooses again
 TEST_CASE("our Phantom Ganon in his painting ride after a take-over: still in one place, never started over as stuck") {
     // NEXT2-229: taken over in 'Run' the watch started his ride over at 3 s and again 3 s later. The other two: taken
     // over in his attack, the ride entered as ours (8 s, NEXT2-180), and a held move that is no ride (still freed).
+    // The ride goes by its verbs (96, 40, 4): verb 40 played 'Wait' and was started over too; verb 103's 'Wait' is none.
     struct Case {
         const char* handed;
         const char* held;
+        std::int32_t verb;  // the move he holds
         bool freed;
     };
-    for (const Case& k : {Case{"Run", "Run", false}, Case{"RideJumpAttack_End", "RideJumpAttack_End", false},
-                          Case{"RideJumpAttack_Attack", "Run", false}, Case{"Appear", "Appear", true}}) {
+    for (const Case& k :
+         {Case{"Run", "Run", 40, false}, Case{"RideJumpAttack_End", "RideJumpAttack_End", 96, false},
+          Case{"RideJumpAttack_Attack", "Run", 40, false}, Case{"Run", "Wait", 40, false},
+          Case{"Run", "RideJumpAttack_Start", 4, false}, Case{"Run", "Wait", 103, true},
+          Case{"Appear", "Appear", 103, true}}) {
         CAPTURE(k.handed);
+        CAPTURE(k.held);
+        CAPTURE(k.verb);
         FakeGuest g;
         const std::int32_t brain = 6;
         g.Write(kBsa + addr::kBsaBrainVerb, &brain, 4);
+        SetVerb(g, k.verb);
         Table t;
         t.SetOn(true, true);
         const auto at = [](Role role, const char* animation) {

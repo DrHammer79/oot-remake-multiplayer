@@ -1484,6 +1484,7 @@ private:
         bool rechoose = false;
         std::uint64_t ride_settle_until = 0;  // Morpha made ours: her ride records are looked at until this step (0: no)
         std::optional<std::int32_t> ride_owner_verb;  // the action verb her old owner was in then
+        std::optional<std::int32_t> phantom_verb;  // our Phantom Ganon's main action verb as the last step read it
         std::uint64_t painting_waited_ms = 0;  // ours, his next painting asked and none picked, for this long
         std::uint64_t ride_waited_ms = 0;  // ours, asking a ride that cannot start, for this long
         // fix-enemy-frozen-until-hit-0144: a plain copy's own brain's last ask of a phase other than its owner's (skipped
@@ -1692,7 +1693,7 @@ private:
     void MorphaRide(CoopPuppet::Guest& guest, std::uint64_t bsa, Entry& e);
     // Our Phantom Ganon whose 'disappear' was cut (a hand-over, a hit) owes a painting its notification: sent by his own
     // game code after kPaintingWaitMs (coop_phantom_painting.h).
-    void PhantomPainting(CoopPuppet::Guest& guest, Entry& e);
+    void PhantomPainting(CoopPuppet::Guest& guest, std::uint64_t bsa, Entry& e);
     // fix-boss-takeover-edges-0145 (2): Entry::event_plan's plan, once, when our event and its after-time are over.
     void PlanAfterEvent(Entry& e, const Boss& b);
     void Fall(Entry& e, const Boss& b);   // row 178's fall guard (Publish; a boss, owner or copy: its start)

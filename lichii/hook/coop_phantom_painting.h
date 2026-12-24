@@ -25,6 +25,10 @@ inline constexpr std::uint64_t kRequests = 0x2c;         // one byte
 inline constexpr std::uint8_t kNextPainting = 1u << 1;   // set when 'Run' starts, cleared when one is picked
 inline constexpr std::uint8_t kSendDisappear = 1u << 2;  // his 'disappear' sets it (main+0x28fe410)
 
+// His ride by the move he is in: into a painting (96), in it (40, asked with 'Run' and at times played as 'Wait'), out of
+// it (4). By the move, not the animation: verb 103 plays 'Wait' too and is no ride.
+constexpr bool RideVerb(std::int32_t verb) { return verb == 96 || verb == 40 || verb == 4; }
+
 inline std::optional<std::uint64_t> Find(CoopPuppet::Guest& guest, std::uint64_t actor) {
     return CoopMorphaRide::Find(guest, actor, kBlockName);
 }

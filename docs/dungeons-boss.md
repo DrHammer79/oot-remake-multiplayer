@@ -1441,7 +1441,10 @@ painting`. That this is what row 287's hang was is inferred. Test: `boss_native_
 **Seen in a game** (NEXT2-229, two owners killed after verb 96): he came out and attacked both times, but 26 s after the
 hand-over; his attacks are 19 s apart in a healthy fight. The take-over watch (`StillWatch`) took his ride for a held
 move, as he stands in one place in his painting, and started it over at 3 to 5 s and again 3 s later. It leaves his ride
-alone now (`RideStartsInOwnGame`). The 5 s wait stays: how long a painting's end takes in a healthy ride is not known.
+alone now, by the move he is in and not by its animation (`CoopPhantomPainting::RideVerb`: verbs 96, 40 and 4; verb 40
+plays 'Run', at times 'Wait', and verb 103 plays 'Wait' too but is no ride). None of the ride's moves has the Attack
+attribute, so the watch's 20 s limit, `Hold` and the server's 40 s check do not look at it either: only the 5 s painting
+release above frees a stuck ride. The 5 s wait stays: how long a painting's end takes in a healthy ride is not known.
 
 ## Blackboard move state: a boss made ours goes on from its old owner's state (tracker row 149, 0.12.0)
 

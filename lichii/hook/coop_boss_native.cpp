@@ -1088,10 +1088,12 @@ void Table::StillWatch(Entry& e, const Boss& b, bool member_waits) {
     if (!same) {
         e.still_since = 0;  // (a new stretch: the one before keeps no watch open, TakeoverWatched)
     }
-    // Phantom Ganon's ride (RideStartsInOwnGame) is a wait in one place by itself: he stands in his painting for about
-    // 10 s until the next one is picked (NEXT2-229). Cut short here he only starts the same ride over, twice, and comes
-    // out some 6 s later. A ride that cannot end is PhantomPainting's to free; the whole fight's limit stays.
-    const bool takeover = TakeoverWatched(e) && !RideStartsInOwnGame(b.name, b.animation);
+    // Phantom Ganon's ride (RideVerb) is a wait in one place by itself: he stands in his painting for about 10 s until
+    // the next one is picked (NEXT2-229). Cut short here he only starts the same ride over, twice, and comes out some
+    // 6 s later. None of the ride's moves has the Attack attribute, so the 20 s limit below, Hold and the server's 40 s
+    // check pass it by too: a ride that cannot end is freed by PhantomPainting alone.
+    const bool riding = e.phantom_verb && CoopPhantomPainting::RideVerb(*e.phantom_verb);
+    const bool takeover = TakeoverWatched(e) && !riding;
     // design-boss-takeover-stuck-0153 P3: short only for the hold it was handed over in; a state its AI entered as
     // ours (a knock-down, a wait for its partner) may be meant to last.
     const std::uint64_t limit =
@@ -2335,10 +2337,12 @@ void Table::MorphaRide(CoopPuppet::Guest& guest, std::uint64_t bsa, Entry& e) {
     }
 }
 
-void Table::PhantomPainting(CoopPuppet::Guest& guest, Entry& e) {
+void Table::PhantomPainting(CoopPuppet::Guest& guest, std::uint64_t bsa, Entry& e) {
     if (e.name != CoopPhantomPainting::kPhantomGanon) {
         return;
     }
+    std::int32_t verb = 0;
+    e.phantom_verb = guest.Read(addr::ActionVerbAt(bsa, 0), &verb, sizeof verb) ? std::optional(verb) : std::nullopt;
     const auto block =
         e.dying || e.event_held ? std::nullopt : CoopPhantomPainting::Find(guest, e.actor);
     if (!block || !CoopPhantomPainting::WaitsForPainting(guest, *block).value_or(false)) {
@@ -3238,7 +3242,7 @@ bool Table::StepOne(CoopPuppet::Guest& guest, std::uint64_t bsa, Entry& e, std::
     }
     if (e.role == Role::owner) {
         MorphaRide(guest, bsa, e);  // (before any choice of its AI's below)
-        PhantomPainting(guest, e);
+        PhantomPainting(guest, bsa, e);
         // What we send as the brain now is what our game's boss is in
         // (also right after we took the boss over from a copy).
         // Not during our event: its verbs are the cutscene's; once it is
