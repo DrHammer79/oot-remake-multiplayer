@@ -14,6 +14,8 @@
 #include <string>
 #include <vector>
 
+#include "coop/net/client.hpp"
+#include "coop/net/link_end.hpp"
 #include "coop_i18n.h"
 #include "coop_list_pages.h"
 #include "coop_look_menu.h"
@@ -22,6 +24,7 @@
 #include "coop_pause_menu.h"
 #include "coop_pause_tab.h"
 #include "coop_text_fit.h"
+#include "coop_title_menu.h"
 #include "coop_title_native.h"
 
 namespace {
@@ -1381,4 +1384,64 @@ TEST_CASE("coop i18n: the lines of a new name") {
     CHECK(CoopI18n::Tr(hans, "that name is in use here or not allowed: you are still Saria") ==
           "这个名字这里有人在用，或者不允许：你还叫 Saria");
     CHECK(CoopI18n::Tr(hant, "Saved. Your new name counts now.") == "已儲存。新名字現在就生效。");
+}
+
+// The Join page's note (its row and help), the title's line and the chat's, for every way a join is turned away: a
+// sentence the tables lack was shown in English, whole or as the shape's middle.
+TEST_CASE("coop i18n: every refusal and what to do next are in the menu's language") {
+    using coop::protocol::RefuseReason;
+    std::vector<std::string> lines = {CoopPauseTab::kHostEndedSays, CoopPauseTab::kGaveUpSays,
+                                      "Match the host's mods (Mods tab), then Join again.",
+                                      "Check the room and the join password, then Join again."};
+    std::vector<std::string> reasons;
+    for (int r = 0; r < 256; ++r) {   // (every byte: not_encrypted is 200)
+        coop::net::Event e;
+        e.refuse_reason = static_cast<RefuseReason>(r);
+        if (coop::net::refuse_reason_text(e.refuse_reason) == "unknown reason") continue;
+        for (int way = 0; way < 32; ++way) {
+            e.from_menu = (way & 1) != 0;
+            e.same_network_key = (way & 2) != 0;
+            e.reconnecting = (way & 4) != 0;
+            e.world.reset();
+            if ((way & 8) != 0) e.world.emplace().mismatch = coop::protocol::WorldMismatch::enemies;
+            const bool on_linux = (way & 16) != 0;
+            reasons.push_back(coop::net::refuse_text(e, on_linux));
+            if (std::string next = coop::net::refuse_next_step(e, on_linux); !next.empty()) lines.push_back(next);
+        }
+    }
+    REQUIRE(reasons.size() >= 16 * 32);
+    for (int d = 0; d < 7; ++d) {
+        for (const bool silent : {false, true}) {
+            coop::net::Event e;
+            e.drop_reason = static_cast<coop::net::DropReason>(d);
+            e.silent = silent;
+            if (e.drop_reason == coop::net::DropReason::none) continue;   // (no such drop)
+            lines.push_back(coop::net::link_loop_text(e) + ". Co-op stopped: choose Join again to retry.");
+        }
+    }
+    const auto unique = [](std::vector<std::string>& v) {
+        std::sort(v.begin(), v.end());
+        v.erase(std::unique(v.begin(), v.end()), v.end());
+    };
+    unique(lines);
+    unique(reasons);
+    const std::regex english("[a-z]+ [a-z]+");   // (two English words in a row: a file's name is one)
+    for (const char* code : {"zh-Hans", "zh-Hant"}) {
+        CAPTURE(code);
+        const CoopI18n::Lang* lang = ByCode(code);
+        const auto check = [&](const std::string& en) {
+            const std::string text = CoopI18n::Tr(lang, en);
+            CAPTURE(en);
+            CAPTURE(text);
+            CHECK(text != en);
+            CHECK_FALSE(std::regex_search(text, english));
+        };
+        for (const std::string& line : lines) check(line);
+        for (const std::string& reason : reasons) {
+            check(reason);
+            check("refused: " + reason);
+            check(CoopTitleMenu::TurnedAwayLine(reason));
+            check(CoopTitleMenu::RefusedLine(reason));
+        }
+    }
 }
