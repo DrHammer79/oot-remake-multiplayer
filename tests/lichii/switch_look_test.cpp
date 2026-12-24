@@ -147,10 +147,13 @@ struct Switch {
     }
     void Bool(std::size_t i, std::uint8_t v) { g.Put<std::uint8_t>(kBools + i, v); }
 
+    bool ours = false;                        // our own player is on it too
+    std::vector<CoopSwitchLook::Look> here;   // the other switches of the walk
+
     void Want(bool on) {
         std::vector<CoopSwitchLook::Look> looks;
-        if (on) looks.push_back({kActor, name});
-        looker.Want(looks, kMain, now);
+        if (on) looks.push_back({kActor, name, ours});
+        looker.Want(looks, here, kMain, now);
     }
     // One game frame; each call is done as the game would.
     void Frame() {
@@ -237,6 +240,24 @@ TEST_CASE("switch look: a timed plate is held by its input and let go with the o
     s.Frames(3, false);
     CHECK(s.g.Get<std::uint8_t>(Switch::kBootUp) == 0);
     CHECK(s.calls == Calls{"ForceOff=1"});
+    s.Bool(0, 0);  // its AI's Off branch clears it
+    s.Frames(20, false);
+    CHECK(s.calls.size() == 1);
+    // Not cleared by the AI: cleared here, or it would end the next press.
+    Switch stuck("Obj_StepSwitch_A_02", {}, {"ForceOff"});
+    stuck.Frames(3, true);
+    stuck.Frames(20, false);
+    CHECK(stuck.calls == Calls{"ForceOff=1", "ForceOff=0"});
+    // Our own player stood on it during the hold: only the input is let go, its own time runs.
+    Switch both("Obj_StepSwitch_A_02", {}, {"ForceOff"});
+    both.Frames(2, true);
+    both.ours = true;
+    both.Frames(2, true);
+    both.ours = false;
+    both.Frames(2, true);
+    both.Frames(20, false);
+    CHECK(both.g.Get<std::uint8_t>(Switch::kBootUp) == 0);
+    CHECK(both.calls.empty());
     Switch weight("Obj_InsideJabu_Jabu_StepSwitch_A_03", {}, {});
     weight.Frames(3, true);
     CHECK(weight.g.Get<std::uint8_t>(Switch::kBootUp) == 1);
@@ -245,6 +266,30 @@ TEST_CASE("switch look: a timed plate is held by its input and let go with the o
     weight.Frame();
     CHECK(weight.g.Get<std::uint8_t>(Switch::kBootUp) == 0);
     CHECK(weight.calls.empty());
+}
+
+TEST_CASE("switch look: an input another switch of its kind shares is left alone") {
+    constexpr std::string_view kName = "Obj_InsideJabu_Jabu_StepSwitch_A_03";
+    constexpr std::uint64_t kOther = 0x200000;
+    for (const bool shared : {true, false}) {
+        CAPTURE(shared);
+        Switch s(kName, {}, {});
+        s.g.Put<std::uint32_t>(kOther + CoopFairy::addr::kActorState, CoopFairy::addr::kStatePresent);
+        const std::uint64_t parts = kOther + 0x1000, inner = kOther + 0x3000, table = kOther + 0x4000,
+                            holder = kOther + 0x4800, root = kOther + 0x5000;
+        s.g.Put<std::uint64_t>(kOther + p::kActorLogic, parts);
+        s.g.Put<std::uint64_t>(parts + p::kLogicInner, inner);
+        s.g.Put<std::uint64_t>(inner + p::kLogicState, 5);
+        s.g.Put<std::uint64_t>(inner + p::kLogicTable, table);
+        s.g.Put<std::uint64_t>(table + p::kTableRootHolder, holder);
+        s.g.Put<std::uint64_t>(holder + p::kRoot, root);
+        s.g.Put<std::uint32_t>(root + p::kKey, proto::flag_hash("BootUp") ^ 7u);
+        s.g.Put<std::uint8_t>(root + p::kType, CoopLogicSet::kInputType);
+        s.g.Put<std::uint64_t>(root + p::kValue, shared ? Switch::kBootUp : kOther + 0x6000);
+        s.here = {{kActor, kName}, {kOther, kName}};
+        s.Frames(3, true);
+        CHECK(s.g.Get<std::uint8_t>(Switch::kBootUp) == (shared ? 0 : 1));
+    }
 }
 
 TEST_CASE("switch look: a timed eye shuts while the other's is shut, by its own animations") {

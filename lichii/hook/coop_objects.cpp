@@ -6484,7 +6484,26 @@ private:
             auto looks = CoopSwitchShare::TheSharer().TakeLooks();
             EventLooks(system, scene, !sync_.OthersHere(server_now_us).empty(), looks);
             auto& looker = CoopSwitchLook::TheLooker();
-            looker.Want(looks, main_, SteadyNowMs());
+            std::vector<CoopSwitchLook::Look> here;
+            for (const ShareSwitch& s : share_switches_) here.push_back({s.address, s.name});
+            const u64 link = OurLinkActor().value_or(0);
+            if (link != 0 && !looks.empty()) {  // our own player on it too: its let-go is not forced
+                const auto at = [&r](u64 actor) {
+                    coop::protocol::Vec3 v{};
+                    for (std::size_t i = 0; i < 3; ++i) {
+                        v[i] = r.Get<float>(actor + kActorPosition + 4 * i).value_or(0.0f);
+                    }
+                    return v;
+                };
+                const std::vector<coop::protocol::Vec3> us{at(link)};
+                for (CoopSwitchLook::Look& look : looks) {
+                    CoopLiftRide::Lift l;
+                    l.address = look.address;
+                    l.position = at(look.address);
+                    look.ours = look.ours || !CoopLiftRide::Stood({l}, us).empty();
+                }
+            }
+            looker.Want(looks, here, main_, SteadyNowMs());
             for (const auto& line : looker.TakeNotes()) {
                 LOG_INFO(Core, "coop: {}", line);
             }
