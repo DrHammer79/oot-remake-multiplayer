@@ -1366,6 +1366,13 @@ empty slot is why it stays there is likely, not proven. What the code does now, 
   slot's follow bit (+0x12c bit 0) the game never renews it; his AI walks to and measures from that place. The call used
   now takes the place at once and follows the actor while the enemy senses him, as the game's own targets. The same call
   serves every steered boss's refill ([boss-multiplayer.md](boss-multiplayer.md), Refill).
+- **Followed with a sense the enemy has** (fifth run: the knight took player 2 at once, then struck the floor where they
+  had stood for 2 minutes). The follow bit renews the place only while the enemy's sense named in the call has the
+  player. We named sense 1, sight; an Iron Knuckle has no sight (`UseSight` false in its `PerceptionReceiverParam`, as
+  Lizalfos and Morpha), so its place was never renewed. The call now names sense 0, the one every enemy's brain searches
+  with. An enemy with no sense 0 follows the player unseen. The log says `boss aim: refill: n s later its target's
+  place is ..., m from the target itself` at 1, 5 and 15 s: near 0 m while the player moves means it follows. **Not yet
+  proven in a game.**
 - **It runs in every session, PvP or not** (fourth run: the knight struck the body for 2 minutes and then stood in
   `Wait`; no refill ran). The step that watches slot 0 (`CoopBoss::AimFrame`) was asked inside the caller that keeps
   the `_Pvp` bodies alive, and that caller does nothing until this game has seen a first `_Pvp` body. The new owner's

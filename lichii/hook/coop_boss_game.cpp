@@ -1948,7 +1948,9 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
             return CoopBossAim::Refiller::Now{!here || l == slot_links.end() ? 0 : l->second - CoopBossAim::kSlotLink,
                                               player == 0 ? link : copy_of(player)};
         };
-        static std::pair<std::uint64_t, std::uint64_t> placed{};  // the slot last refilled, when to look at it
+        // The slot last refilled, when to look at it (1, 5 and 15 s after).
+        static std::pair<std::uint64_t, std::uint64_t> placed{};
+        static std::uint32_t look = 0;
         if (const auto step = TheRefiller().Next(main_base, now_us, resolve, read, write, &said)) {
             CoopPuppet::Call c;
             c.function = step->function;
@@ -1956,19 +1958,34 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
             c.x[1] = step->x[1];
             c.x[2] = step->x[2];
             call = c;
-            if (step->function == main_base + CoopBossAim::kSetFromActor) placed = {step->x[0], now_us + 1'000'000};
+            if (step->function == main_base + CoopBossAim::kSetFromActor) {
+                placed = {step->x[0], now_us + 1'000'000};
+                look = 0;
+            }
         }
         if (!said.empty()) LOG_INFO(Core, "coop: boss aim: refill: {}", said);
-        // A261: 1 s after a refill, once: the place its AI goes at and whether the game follows the player with it.
+        // A261: after a refill, three times: the place its AI goes at against where that player is (0 m: it follows).
         if (placed.first != 0 && now_us >= placed.second) {
-            const std::uint64_t slot = std::exchange(placed.first, 0);
+            const std::uint64_t slot = placed.first;
+            static constexpr std::array<std::uint32_t, 3> kLookS{1, 5, 15};
+            const std::uint32_t after = kLookS[look];
+            if (++look < kLookS.size()) {
+                placed.second += (kLookS[look] - after) * std::uint64_t{1'000'000};
+            } else {
+                placed.first = 0;
+            }
             const auto same = [slot](const auto& l) { return l.second - CoopBossAim::kSlotLink == slot; };
-            std::array<float, 3> at{};
+            coop::protocol::Vec3 at{};
             std::uint8_t follow = 0;
+            std::uint64_t record = 0, target = 0;
             if (std::any_of(slot_links.begin(), slot_links.end(), same) && read(slot + 0x20, at.data(), sizeof at) &&
-                read(slot + 0x12c, &follow, 1)) {
-                LOG_INFO(Core, "coop: boss aim: refill: 1 s later its target's place is {:.1f},{:.1f},{:.1f}, {}", at[0],
-                         at[1], at[2], (follow & 1) != 0 ? "followed" : "NOT followed");
+                read(slot + 0x12c, &follow, 1) && read(slot + 0x10, &record, sizeof record) && record != 0 &&
+                read(record + 0x40, &target, sizeof target) && target != 0) {
+                if (const auto real = PlaceOf(guest, target)) {
+                    LOG_INFO(Core, "coop: boss aim: refill: {} s later its target's place is {:.1f},{:.1f},{:.1f}, {:.1f} m "
+                             "from the target itself, {}", after, at[0], at[1], at[2], CoopBossAim::Distance(at, *real),
+                             (follow & 1) != 0 ? "follow bit set" : "follow bit CLEAR");
+                }
             }
         }
     }

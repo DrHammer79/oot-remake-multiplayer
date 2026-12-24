@@ -285,7 +285,18 @@ struct RefillCall {
     std::uint64_t function = 0;  // absolute
     std::array<std::uint64_t, 3> x{};
 };
-std::array<std::uint8_t, kScratchSize> ScratchImage();
+// A261 (an Iron Knuckle given our Link went on striking the floor where he stood at that moment): with the follow bit
+// the tick renews the places only while the enemy's own sense of the options has the actor. Senses are at
+// [[actor+0x270]+0x330]+0x40, 8 bytes each: 0 is the one every enemy's brain searches with (SenseType 0 in the AI files,
+// enemies with sight and without), 1 is sight, which an Iron Knuckle, a Lizalfos and Morpha do not have (UseSight
+// false): asked for sight, theirs was never renewed. So sense 0. An enemy without it follows the actor unseen (+0xdc
+// bit 2, the options' third byte, as two of the game's own callers give it): a place that never moves is no target.
+inline constexpr std::uint64_t kSlotsBeforeFirst = 0x28;    // slot 0 - this: the target component; its actor at +0x18
+inline constexpr std::uint64_t kOwnerActor = 0x18;
+inline constexpr std::uint64_t kActorComponents = 0x270;
+inline constexpr std::uint64_t kComponentPerception = 0x330;
+inline constexpr std::uint64_t kPerceptionSenses = 0x40;    // sense 0's pointer (0: none)
+std::array<std::uint8_t, kScratchSize> ScratchImage(bool unseen);
 class Refiller {
 public:
     using Read = std::function<bool(std::uint64_t, void*, std::size_t)>;
@@ -306,6 +317,8 @@ public:
     std::optional<RefillCall> Next(std::uint64_t main, std::uint64_t now_us, const Resolve& resolve, const Read& read,
                                    const Write& write, std::string* said = nullptr);
     void Done(std::uint64_t result);  // the call of this frame came back (x0)
+    // Whether the enemy whose slot 0 this is has sense 0 (kPerceptionSenses).
+    static bool HasSense(std::uint64_t slot, const Read& read);
     Step Pending() const { return pending_; }
     std::uint64_t Block() const { return block_; }
     std::uint32_t Refilled() const { return refilled_; }

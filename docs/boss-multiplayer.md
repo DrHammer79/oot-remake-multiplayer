@@ -572,7 +572,8 @@ this fight and holds none for 3 s gets a player put back, again every 3 s while 
 stun; judged by the slot, never by stillness), also with nobody else here. Our own Link first when it is up (its attack
 permission is sure), else the policy's pick. The game's own call: main+0x88efe0 (slot, link, options), as
 its node `OneShotTargetSetFromActor` runs it, with a link of ours (the game's malloc, once) bound by ActorLink::Set (two
-calls, two frames) and the options of the game's own tick (follow the actor, sense 1). It takes id, affiliation and
+calls, two frames) and the options follow the actor, sense 0 (every enemy has it; sense 1 is sight, which
+Morpha, an Iron Knuckle and a Lizalfos lack; A261). It takes id, affiliation and
 places from the actor and sets bit 0 of the slot's +0x12c; the game's tick of the slots (main+0xd4680) renews the places
 (+0x20.., the AI's `LastUpdatedPos`) only with that bit, while the enemy senses the actor. The call used before
 (main+0x9dfe50, a copy of another slot) left the places 0,0,0 and the bit clear, so a refilled enemy or boss named a
