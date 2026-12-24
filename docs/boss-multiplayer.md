@@ -541,11 +541,44 @@ name):
 
 A boss with an open N4 keeps its turn row and is not steered (design section 2).
 
+**The small enemies of a fight** (larvae-targets, 2026-12-23; `CoopBossAim::kSharedHelpers`, `HelperShare`). Gohma's
+larvae and King Dodongo's babies all run in the boss owner's game, and their own search keeps the first Link it sees, so
+a whole brood went at one player. Their hits on another player's copy were dropped too (only bosses were listed). While
+a boss of their group lives on the walk and another player's body is here, the owner's game shares them out: whoever hit
+one has it for 4 s, else it keeps its player, else it takes the one with the fewest (the nearest of those); one helper a
+frame moves over while two players differ by 2 or more, so a player who comes back gets a share. The pick goes into slot
+0 through the same gate and ActorLink::Set as a boss's (bosses first, one Set a frame), and the pick and the hits ride
+the helper's own samples (`aim`, `aim_kinds`). No keeper, refill, fight place or watch line. Alone: the game's own choice.
+Lines: `boss helper: <actor> goes at P<n>'s copy (its share, ...)`. Tests: `boss_aim_test.cpp` ("boss helpers"),
+`objects_test.cpp` (larvae-targets).
+
+First game run (NEXT2-193, 2026-12-23): the larvae were shared out with the players well apart; three faults, fixed in
+larvae-targets-2, **not yet proven in a game**:
+
+- *Whoever hit one was never followed.* The hits were stamped with the server's clock and asked for on our steady clock,
+  so a hit was never "of the last 4 s". The aim board now runs on our steady clock only (`CoopEvery::NowUs`). This was so
+  for every steered boss too: the "last hitter" rule works from now on, and a hit on another player's copy is no longer
+  dropped (or kept too long) when the server's clock is ahead of (or behind) ours. A helper's hitter goes in at once
+  (`Pick::close`): the wait of 4 s after a change is as long as the hit counts.
+- *King Dodongo's babies got no share.* His fight's babies are `Enemy_DungeonBoss_Dodongo_SpawnBabyDodongo`, which was
+  not listed, and their reach 0 (any distance) was read as 0 m.
+- *A helper that was hit kept its player through a whole bite.* The attack its samples send stays on after a reaction
+  until its next attack is over (for boss turns). The share-out reads this frame's attack or reaction only
+  (`Seen::own_attack`), so it can turn between two bites; what the samples send is unchanged.
+
 **One bite hurts once** (larvae-targets; bosses and small enemies). The copy in the hurt player's own game can hit their
 Link itself, and the owner's word of the same hit then comes inside the invincible frames of the first. The game refuses
 it, and `GivePvp` wrote it to the life all the same (row 388, a rule for players' hits). A hit from `TakeOurs` is now
 asked with `CoopPvp::Refused::drop`: a refused one is not written and its waiting replay is withdrawn. Players' hits are
 written as before. Line: `the game did not take the hit of <q> ...; nothing written`. Tests: `pvp_test.cpp`.
+
+| Small enemy | Target nodes of its AI | Shared out |
+|---|---|---|
+| `Enemy_Gohma_Larva` | place, direction, distance, validity | yes |
+| `Enemy_BabyDodongo` | the same; `QueryPerceptionFilterConditionIsPlayerInteracted` is its bomb pick | yes |
+| `Enemy_DungeonBoss_Dodongo_SpawnBabyDodongo` | not read apart; in the run they dig out, run at a Link and bite | yes (no target slot: nothing is set) |
+| Barinade's jellyfish and arms, `Enemy_Shabom_BigOctoChild` | none: no target slot in their AI | nothing to share |
+| `Enemy_MiddleBoss_Poe_Meg_Dummy` | slot used to go round with Meg (`ExecutePoeMegFollowMoveTargetPos`) | no: they follow Meg |
 
 Built (build-boss-aim-0144, phases 1-3): the steered bosses are `CoopBossAim::kSteeredBosses` (Gohma, King Dodongo,
 Barinade, Volvagia, Ganon and his second half), each with a no-turn row (`TurnRule::steered`). In the owner's game

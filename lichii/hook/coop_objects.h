@@ -261,6 +261,7 @@ void SetDyingBosses(std::vector<std::string> bodies, std::vector<std::string> to
 struct BossWatchWalk {
     std::uint64_t at_us = 0;
     std::vector<CoopBossWatch::Read> reads;
+    std::vector<CoopBossWatch::Read> helpers;  // larvae-targets: Sync::BossHelperReads (never in reads)
 };
 std::optional<BossWatchWalk> TakeBossWatch();
 // Small keys to give back to our game (the SmallKeyNum flag of the dungeon,

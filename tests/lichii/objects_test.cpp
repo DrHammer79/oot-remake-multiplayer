@@ -24,7 +24,9 @@
 #include "coop_actor_events.h"
 #include "coop_bomb_share.h"
 #include "coop_copy_gate.h"
+#include "coop_boss_aim.h"
 #include "coop_enemy_shots.h"
+#include "coop_every.h"
 #include "coop_boss.h"
 #include "coop_boss_native.h"  // (row 178: Table::kFallBelowStart)
 #include "coop_gold_mode.h"
@@ -8171,6 +8173,26 @@ TEST_CASE("objects: an egg that hatches here shares its larva and ends the egg (
     CHECK(a.Hatched() == 1);
 }
 
+TEST_CASE("objects: a fight's larvae are listed for the target share-out, apart from the bosses (larvae-targets)") {
+    const std::string boss = "Enemy_DungeonBoss_Gohma";
+    Sync a;
+    const auto all = [&](float larva_x) {
+        return std::vector{Enemy(0x100, 0, 24, 0.0f, boss.c_str()), Enemy(0x200, 0, 1, larva_x, kLarva)};
+    };
+    Tick(a, 0, all(3.0f), 1, kDeku);
+    Tick(a, 100 * kMs, all(3.0f), 1, kDeku);
+    auto helpers = a.BossHelperReads(100 * kMs);
+    REQUIRE(helpers.size() == 1);
+    CHECK(helpers[0].key == 0x200);
+    CHECK(helpers[0].actor == kLarva);
+    for (const auto& r : a.BossWatchReads(100 * kMs)) CHECK(r.actor != kLarva);  // the boss watch sees bosses only
+    // No boss of its fight on the walk: a small enemy like any other, left to its own search.
+    Sync b;
+    Tick(b, 0, {Enemy(0x200, 0, 1, 3.0f, kLarva)}, 1, kDeku);
+    Tick(b, 100 * kMs, {Enemy(0x200, 0, 1, 3.0f, kLarva)}, 1, kDeku);
+    CHECK(b.BossHelperReads(100 * kMs).empty());
+}
+
 // larvae-return (NEXT2-173): player 2 owned Gohma and made her nine larvae, left by a warp, player 1 took them over,
 // player 2 came back: the server's replay names player 2 as their maker, player 1 as their owner.
 namespace {
@@ -8319,6 +8341,51 @@ TEST_CASE("objects: the line drops with our larva still standing: back in, it is
     REQUIRE(helpers.size() == 1);
     CHECK(helpers[0].owner == 1);
     CHECK(helpers[0].copy);
+}
+
+TEST_CASE("objects: King Dodongo's babies are listed for the share-out however far he is (larvae-targets-2)") {
+    const std::string baby = "Enemy_DungeonBoss_Dodongo_SpawnBabyDodongo";
+    Sync a;
+    const auto walk = [&](std::optional<bool> sequence, std::optional<bool> own) {
+        Seen small = Enemy(0x200, 0, 1, 60.0f, baby.c_str());
+        small.attacking = sequence;
+        small.own_attack = own;
+        return std::vector{Enemy(0x100, 0, 40, 0.0f, "Enemy_DungeonBoss_Dodongo"), small};
+    };
+    Tick(a, 0, walk(false, false), 1);
+    Tick(a, 100 * kMs, walk(false, false), 1);
+    REQUIRE(a.BossHelperReads(100 * kMs).size() == 1);
+    CHECK(a.BossHelperReads(100 * kMs)[0].actor == baby);
+    // Hit: its attack sequence stays on until its next attack is over (boss turns); between two bites it may turn.
+    Tick(a, 200 * kMs, walk(true, true), 1);
+    CHECK(a.BossHelperReads(200 * kMs)[0].attacking == std::optional(true));
+    Tick(a, 300 * kMs, walk(true, false), 1);
+    CHECK(a.BossHelperReads(300 * kMs)[0].attacking == std::optional(false));
+}
+
+TEST_CASE("objects: the aim board keeps our steady clock, whatever the server's clock says (larvae-targets-2)") {
+    auto& board = CoopBossAim::TheBoard();
+    Sync a;
+    a.SetHurt(true);
+    // The server started a moment ago: a hit applied now is a hit of now for the aim steer (it asks on NowUs()).
+    constexpr std::uint64_t kLarvaAt = 0x7a200;
+    Tick(a, 0, {Enemy(kLarvaAt, 0x11, 4, 0.0f, kLarva)}, 1, kDeku);
+    const proto::ObjectId id = *a.IdOf(kLarvaAt);
+    Own(a, id, 1);
+    Tick(a, 100 * kMs, {Enemy(kLarvaAt, 0x11, 4, 0.0f, kLarva)}, 1, kDeku);
+    proto::Damage d;
+    d.player_number = 2;
+    d.id = id;
+    d.amount = 1;
+    a.Receive(d);
+    Tick(a, 200 * kMs, {Enemy(kLarvaAt, 0x11, 4, 0.0f, kLarva)}, 1, kDeku);
+    CHECK(board.MoodOf(kLarvaAt, CoopEvery::NowUs()).hitter == std::optional<std::uint8_t>(2));
+    // A server clock far ahead of ours: a hit on another player's copy still goes out with the samples.
+    board.Own(kLarvaAt, std::uint8_t{2});
+    board.Hit(kLarvaAt, 2, 2, {}, CoopEvery::NowUs());
+    Tick(a, CoopEvery::NowUs() + 3'600'000 * kMs, {Enemy(kLarvaAt, 0x11, 3, 0.0f, kLarva)}, 1, kDeku);
+    CHECK_FALSE(board.Out(kLarvaAt, CoopEvery::NowUs(), nullptr)->hits.empty());
+    board.Forget();
 }
 
 TEST_CASE("objects: a larva that comes after its egg left still ends the egg (gohma-larva)") {
@@ -15193,6 +15260,39 @@ TEST_CASE("objects: an announced slot our maker never fills is made by name (des
     const auto creates = sync.Creates();
     REQUIRE(creates.size() == 1);
     CHECK(creates[0].name == "Enemy_Leever");
+}
+
+TEST_CASE("objects: a copy made by name for a slot stays listed when it leaves our walk (larvae-targets-2)") {
+    Sync sync;
+    Tick(sync, 10 * kMs, {BigLeever()});
+    Own(sync, kBigLeever, 2);
+    sync.Receive(OwnersLeever(1, 3.0f, 0));
+    Tick(sync, 20 * kMs, {BigLeever()});
+    const std::uint64_t made = 20 * kMs + Sync::kSlotWaitUs;
+    Tick(sync, made, {BigLeever()});
+    const auto creates = sync.Creates();
+    REQUIRE(creates.size() == 1);
+    const Seen copy = Enemy(0x300, 0, 2, 3.0f, "Enemy_Leever");
+    sync.Bind({{creates[0].key, 0x300}});
+    Tick(sync, made + 100 * kMs, {BigLeever(), copy});
+    REQUIRE(sync.Creates().size() == 1);
+    // Our Link was moved: two walks without it (gone). Not listed, the director deleted the copy and never made it again.
+    Tick(sync, made + 200 * kMs, {BigLeever()});
+    Tick(sync, made + 250 * kMs, {BigLeever()});
+    CHECK(sync.Creates().size() == 1);
+    sync.Bind({{creates[0].key, 0x300}});
+    Tick(sync, made + 300 * kMs, {BigLeever(), copy});
+    REQUIRE(sync.IdOf(0x300));
+    CHECK(*sync.IdOf(0x300) == proto::ObjectId{proto::ObjectKind::made, 2, 1});
+    CHECK(sync.Removes().empty());
+    // Its owner says it is gone: that still takes it away.
+    proto::ObjectRemove gone;
+    gone.id = {proto::ObjectKind::made, 2, 1};
+    gone.reason = proto::RemoveReason::gone;
+    sync.Receive(gone);
+    Tick(sync, made + 400 * kMs, {BigLeever(), copy});
+    const auto after = sync.Creates();
+    CHECK(std::none_of(after.begin(), after.end(), [](const auto& c) { return !c.removed; }));
 }
 
 TEST_CASE("objects: a child named by its slot follows the maker that holds it, not the nearest (design-child-ids-0142 P1)") {

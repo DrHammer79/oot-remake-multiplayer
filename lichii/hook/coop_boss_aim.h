@@ -191,6 +191,41 @@ private:
 
 float Distance(const coop::protocol::Vec3& a, const coop::protocol::Vec3& b);
 
+// larvae-targets: the small enemies a boss makes in its fight (parts of its group, all run by the boss's owner). Their
+// own search takes the first Link it sees and keeps them, so a whole brood goes at one player. The owner's game
+// shares them out among the players in the fight (HelperShare) and puts each one's player in its Target slot 0 as a
+// steered boss's (same gate, same ActorLink::Set, same samples for the pick and the hits). They are no steered boss:
+// no keeper, no refill, no fight place, no watch lines. Only with another player here: alone the game's own choice.
+// N4 (docs/boss-multiplayer.md): both read their target's place, distance and validity only (the baby's
+// IsPlayerInteracted is its bomb pick, as King Dodongo's). Barinade's jellyfish and arms and Big Octo's bubbles have
+// no Target slot in their AI, Meg's dummies use theirs to go round with her: nothing to share out.
+// The babies of King Dodongo's own fight are Enemy_DungeonBoss_Dodongo_SpawnBabyDodongo (run NEXT2-193: they dig out,
+// run and bite); Enemy_BabyDodongo is the same small enemy of the rooms, listed for a fight that has one.
+inline constexpr std::string_view kSharedHelpers[] = {"Enemy_Gohma_Larva", "Enemy_BabyDodongo",
+                                                     "Enemy_DungeonBoss_Dodongo_SpawnBabyDodongo"};
+bool SharedHelper(std::string_view actor);
+
+// Who each helper goes at: whoever hit it within kHitterUs; else the player it has, while they may be chosen (ok, within
+// kAreaM); else the one with the fewest helpers, the nearest of those. When two players' numbers differ by 2 or more
+// (a player came back, a hit is old) one helper a frame moves to the player with fewer. A hitter's pick is `close`: the
+// gate lets it in at once (the hit cut what it did, and a wait of kGateDwellUs is as long as the hit counts).
+class HelperShare {
+public:
+    struct Helper {
+        std::uint64_t key = 0;
+        coop::protocol::Vec3 at{};
+        std::vector<Candidate> candidates;
+        std::optional<std::uint8_t> hitter;  // Mood::hitter
+    };
+    // One frame, every helper of ours at once; the picks in the same order (none: nobody may be chosen). A helper not
+    // listed is forgotten.
+    std::vector<std::optional<Pick>> Choose(std::span<const Helper> helpers);
+    void Forget() { last_.clear(); }
+
+private:
+    std::map<std::uint64_t, std::uint8_t> last_;
+};
+
 // bongo-poison-idle (NEXT2-160 flaws 1 and 2): a boss with a stage (Bongo Bongo) gets one pick per attack, made right
 // after the last attack ended. His pause between two attacks is about 4 s, as long as kGateDwellUs: a change that waited
 // at the gate went in just as the next attack started, and that attack ended in the same moment. His body sways, so two
