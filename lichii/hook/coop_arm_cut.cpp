@@ -188,9 +188,10 @@ std::optional<CoopPuppet::Call> Cutter::Stump(CoopPuppet::Guest& guest) {
         std::uint64_t actor, name;
         std::int32_t slot;
         float rate, unset[2];
+        std::uint64_t skip_if_same, node;
     };
-    static_assert(sizeof(Request) == addr::kRequestSize);
-    const Request request{now_.boss, main_ + kItems[item_].stump, 0, 1.0f, {-1.0f, -1.0f}};
+    static_assert(sizeof(Request) == addr::kRequestSize && addr::kRequest + sizeof(Request) <= addr::kNames);
+    const Request request{now_.boss, main_ + kItems[item_].stump, 0, 1.0f, {-1.0f, -1.0f}, 0, 0};
     if (Component(guest, now_.boss, addr::kAnimation) == 0 || !Put(guest, block_ + addr::kRequest, request)) {
         Say(now_, item_, "has no animation of hers to play: her upper arm stays shown");
         return std::nullopt;

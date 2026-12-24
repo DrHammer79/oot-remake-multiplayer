@@ -112,6 +112,7 @@ struct World {
             if (call->function == kMain + CoopLogicSet::addr::kMalloc) {
                 ++blocks;
                 result = kBlock;
+                for (std::uint64_t at = 0; at < call->x[0]; ++at) g.Put(kBlock + at, std::uint8_t{0xff});  // not cleared
             } else if (call->function == kHeldActor) {
                 CHECK(call->x[1] == kBoss);
                 result = Arm((call->x[0] - kEntries) / 0x100);
@@ -156,6 +157,8 @@ TEST_CASE("arm cut: each arm off before we came gets her own cut, its targets of
         CHECK(w.g.Get<float>(request + 0x14) == 1.0f);
         CHECK(w.g.Get<float>(request + 0x18) == -1.0f);
         CHECK(w.g.Get<float>(request + 0x1c) == -1.0f);
+        CHECK(w.g.Get<std::uint64_t>(request + 0x20) == 0);
+        CHECK(w.g.Get<std::uint64_t>(request + 0x28) == 0);
         CHECK(w.Frame().empty());
     }
 }
