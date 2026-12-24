@@ -553,6 +553,7 @@ TEST_CASE("chat feed: every Heroes vs Villains line is one banner page") {
                 r.winner = winner;
                 const auto end = b.OnRound(r, 1, rounds);
                 CHECK(CoopHvSide::EndLine(end.at(0)));
+                CHECK(CoopHvSide::EndLine("Your side won."));   // (follows it)
                 add(end);
             }
         }
