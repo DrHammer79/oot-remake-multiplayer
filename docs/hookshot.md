@@ -65,7 +65,7 @@ no Longshot file is edited). It is a renderer only: the module serves protocol "
 process, the named pipe `squadala-ui-<hi>-<lo>` (the pid's high and low 16 bits; this user only, no remote clients) or a 0600 unix socket of
 that name in `$XDG_RUNTIME_DIR`, `$TMPDIR` or `/tmp`, from its own thread (`coop_ui_ipc_os.cpp`, started with co-op
 and joined at `hos_coop_stop`), which calls the `hos_coop_menu_*` exports as Hookshot's menu tick did on v3 and never
-waits on the game's thread. Messages: `hello`/`hello_r` (tabs), `show`/`hide`, `input`/`input_r` (the menu events),
+waits on the game's thread. Messages: `hello`/`hello_r` (tabs), `show`/`hide` (a `want close` that closed the window is answered with `hide` too), `input`/`input_r` (the menu events),
 `page` (sent only when it changed; menu-ux G6: a row's `tint` (coop_menu_tint.h) with the page's `tint_rgb`, a
 HEADING's `value` drawn right and dim, `end` 1 for the chat (the window opens at its newest rows and follows them), and
 `cut` when a page over 50000 bytes lost its oldest messages), `text` (the window's text field sets the typed row whole: `CoopPause::SetText`),
@@ -77,7 +77,12 @@ square over the help card; a live one draws nothing there: the window sends `rec
 Mods tab's Reset game) carries `how` and the question; the window asks it once more, and on Restart now the module
 restarts a kit game itself (`coop_ui_restart_os.cpp`: Windows starts the kit's `Start Squadala.bat` as v3's patch 0072
 did, then v4's close with exit code 0; Linux closes with 75 for `start.sh`), and any other game restarts through
-Longshot Builder (`modsHost.restartToApply`). Logs: `restart: through the kit's start file (...)`. The window docks at the screen's start, opens
+Longshot Builder (`modsHost.restartToApply`). Logs: `restart: through the kit's start file (...)`. Report a problem:
+the mod's second key (`report`, F7 by default) takes Longshot's own screenshot (`gfx.screenshot`, the next frame without
+the mods' windows) and sends `report` with the file's path, or null; the module opens its Report a problem page (also a
+row of the first page), answers with `preview` (the picture at 96x54, base64 RGB; `w` 0 = none) and on Send writes
+`coop-player/<id>/` in Longshot's bug-reports folder (`coop_player_report.h`; format: `tests/fixtures/player-report`), which
+the kit sends. Logs: `coop: player report ...`. The window docks at the screen's start, opens
 when the module wants it (the title's Multiplayer rows: Host, Join, Settings) or on its key (**Open Squadala**, F2 by default), with co-op's
 tabs in free play too (`CoopMenuTabsRule::WindowTabs`; only Longshot's own menu has none there), and B or
 Esc is the module's Back (the window stays when Back went somewhere, closes when not). Logs: `coop: Squadala window:
