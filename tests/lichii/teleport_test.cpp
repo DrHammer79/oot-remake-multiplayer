@@ -1529,8 +1529,8 @@ TEST_CASE("unstuck: each refusal alone (cases 1 to 7)") {
     in = ok;
     in.main_verb.reset();  // an unread verb counts as ground (as the boss pull)
     CHECK_FALSE(No(in));
-    CHECK(CoopTeleport::UnstuckLine(UnstuckNo::not_ground, ok) == "unstuck: stand on the ground first");
-    CHECK(CoopTeleport::UnstuckLine(UnstuckNo::event, ok) == "unstuck: not during a cutscene or a talk");
+    CHECK(CoopTeleport::UnstuckLine(UnstuckNo::not_ground, ok) == "Stand on the ground first, then use Unstuck");
+    CHECK(CoopTeleport::UnstuckLine(UnstuckNo::event, ok) == "No Unstuck during a cutscene or a talk");
 }
 
 TEST_CASE("unstuck phase 3: swim, dive and a fall held 3 s are let through, the switch off refuses them") {
@@ -1622,9 +1622,9 @@ TEST_CASE("unstuck: cooldown: refused at 29.9 s after a move, free at 30 s") {
     in.last_move_us = 500 * kS;
     in.now_us = in.last_move_us + 29'900'000;
     CHECK(No(in) == UnstuckNo::cooldown);
-    CHECK(CoopTeleport::UnstuckLine(UnstuckNo::cooldown, in) == "unstuck: wait 1 s");
+    CHECK(CoopTeleport::UnstuckLine(UnstuckNo::cooldown, in) == "Unstuck is ready again in 1 s");
     in.now_us = in.last_move_us + kS;
-    CHECK(CoopTeleport::UnstuckLine(UnstuckNo::cooldown, in) == "unstuck: wait 29 s");
+    CHECK(CoopTeleport::UnstuckLine(UnstuckNo::cooldown, in) == "Unstuck is ready again in 29 s");
     in.now_us = in.last_move_us + CoopTeleport::kUnstuckCooldownUs;
     CHECK_FALSE(No(in));
     // A refusal never starts it: PlanUnstuck reads the last move only; the hook sets it after a move it asked
@@ -1650,7 +1650,7 @@ TEST_CASE("unstuck: 8a: a fight here and our game made its boss: our own arrival
             CHECK(p.place.x == want.x);
             CHECK(p.place.y == want.y);
             CHECK(p.place.z == want.z);
-            CHECK(CoopTeleport::UnstuckDoneLine(p) == "unstuck: at your spot in the boss room");
+            CHECK(CoopTeleport::UnstuckDoneLine(p) == "You are back at your spot in the boss room");
         }
         // A fight room of another scene is no fight here
         UnstuckIn other = Free("IceCavern", 0, 100, 0);
@@ -1681,7 +1681,7 @@ TEST_CASE("unstuck: 8b: our game has not made the boss: a start point outside th
             CHECK(p.start != room.start);
             CHECK_FALSE(CoopBoss::Inside(room, CoopBoss::Vec{p.place.x, p.place.y, p.place.z}));
             CHECK(CoopTeleport::UnstuckDoneLine(p) ==
-                  "unstuck: at the entrance of this place: walk in through the boss door");
+                  "You are back at the entrance: walk in through the boss door");
         }
     }
     CHECK(planned > 0);
@@ -1691,7 +1691,7 @@ TEST_CASE("unstuck: 8c: our boss fight with no room of it here is refused") {
     UnstuckIn in = Free("IceCavern", 0, 100, 0);
     in.local.fighting = true;
     CHECK(No(in) == UnstuckNo::boss_fight);
-    CHECK(CoopTeleport::UnstuckLine(UnstuckNo::boss_fight, in) == "unstuck: not during your boss fight");
+    CHECK(CoopTeleport::UnstuckLine(UnstuckNo::boss_fight, in) == "No Unstuck during your boss fight");
 }
 
 TEST_CASE("unstuck: 8d: the entrance respawn's start point, Spirit Temple and Ice Cavern only their front door") {
@@ -1707,7 +1707,7 @@ TEST_CASE("unstuck: 8d: the entrance respawn's start point, Spirit Temple and Ic
     CHECK(p.place.x == respawn->place->x);
     CHECK(p.place.y == respawn->place->y);
     CHECK(p.place.z == respawn->place->z);
-    CHECK(CoopTeleport::UnstuckDoneLine(p) == "unstuck: at the entrance of this place");
+    CHECK(CoopTeleport::UnstuckDoneLine(p) == "You are back at the entrance");
     // review fix 2: standing at the hand / back-door exits, still the front door (never a forward skip)
     CHECK(Plan(Free("SpiritTemple", -55.75f, 132.12f, 39.25f)).start == "SpiritTemple_Entrance");
     CHECK(Plan(Free("SpiritTemple", 55.75f, 132.12f, 39.25f)).start == "SpiritTemple_Entrance");
@@ -2001,12 +2001,19 @@ TEST_CASE("unstuck fall loop: a same-scene-only Beside never loads: an answer fr
     CHECK(a.scene);
 }
 
+TEST_CASE("unstuck: the log keeps the words the problem report's filters read, the player sees a sentence") {
+    UnstuckIn in;
+    CHECK(CoopTeleport::UnstuckLogText(UnstuckNo::down, in) == "unstuck: not while you are down");
+    CHECK(CoopTeleport::UnstuckLogText(UnstuckNo::event, in) == "unstuck: not during a cutscene or a talk");
+    CHECK(CoopTeleport::UnstuckLine(UnstuckNo::down, in) == "No Unstuck while you are down");
+}
+
 TEST_CASE("unstuck fall loop: the chat line of its placing") {
     UnstuckPlan p;
     p.kind = UnstuckPlan::Kind::entrance;
-    CHECK(CoopTeleport::FallDoneLine(p) == "unstuck: you kept falling: at the entrance");
+    CHECK(CoopTeleport::FallDoneLine(p) == "You kept falling: back at the entrance");
     p.kind = UnstuckPlan::Kind::fight_arrival;
-    CHECK(CoopTeleport::FallDoneLine(p) == "unstuck: you kept falling: at your spot in the boss room");
+    CHECK(CoopTeleport::FallDoneLine(p) == "You kept falling: back at your spot in the boss room");
 }
 
 TEST_CASE("come back (design-join-load-place-0142 phase 3): the kept place, its age, a day, the dungeon entrance") {

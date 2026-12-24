@@ -355,6 +355,15 @@ TEST_CASE("coop i18n: the commands' help, the save notices and the teleport refu
     CHECK(CoopI18n::Tr(hans, "teleport: 4090 refused (reason 3)") == "传送：4090 拒绝了（原因 3）");
 }
 
+TEST_CASE("coop i18n: Unstuck's and Come back's lines") {
+    const CoopI18n::Lang* hans = ByCode("zh-Hans");
+    const CoopI18n::Lang* hant = ByCode("zh-Hant");
+    CHECK(CoopI18n::Tr(hans, "You kept falling: back at the entrance") == "你一直掉下去：已回到入口");
+    CHECK(CoopI18n::Tr(hant, "You kept falling: now beside Saria") == "你一直掉下去：已到 Saria 身邊");
+    CHECK(CoopI18n::Tr(hans, "Unstuck is ready again in 12 s") == "12 秒后才能再次脱困");
+    CHECK(CoopI18n::Tr(hant, "You are back where you left off") == "你回到了上次離開的地方");
+}
+
 TEST_CASE("coop i18n: the saves that switch folders, and the settings' own labels") {
     const CoopI18n::Lang* hans = ByCode("zh-Hans");
     const CoopI18n::Lang* hant = ByCode("zh-Hant");
