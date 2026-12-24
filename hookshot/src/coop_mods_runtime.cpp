@@ -286,13 +286,11 @@ void MatchJoined() {
     }
 }
 
-// In a played file (not the title, whose own scene has a Link).
+// In a played file (not the title, whose own scene has a Link), with a session or none (a start that hosts and joins
+// nothing: CurrentMapView then reads our own Link; PlayerList has no row at all).
 bool MatchInFile() {
-    if (CoopSave::OnTitle()) return false;
-    for (const auto& row : CoopHook::PlayerList()) {
-        if (row.self) return row.scene.has_value() && !row.scene->empty();
-    }
-    return false;
+    CoopHook::MapView view;
+    return !CoopSave::OnTitle() && CoopHook::CurrentMapView(view) && !view.scene.empty();
 }
 
 // The mods this game has that are matched to the host's (CoopMods::Matched), on (wanted) or off, by MOD_LIST id; with
@@ -436,7 +434,11 @@ void MatchTick() {
         left.in_file = !v.connected && MatchInFile();
         left.auto_rejoin = g_match_auto_rejoin;
         left.now_ms = now;
-        if (std::string line = g_match_leftover.Tick(left); !line.empty()) MatchLine(std::move(line));
+        if (std::string line = g_match_leftover.Tick(left); !line.empty()) {
+            // (LocalNotice, not MatchLine: those lines wait for a session's frame, and alone there may be none)
+            CoopRuntime::Log("coop: mods: match host: " + line);
+            CoopHook::LocalNotice(std::move(line));
+        }
     }
     CoopMatchHost::Out out = g_matcher.Tick(f, plan);
     for (std::string& l : out.lines) MatchLine(std::move(l));
