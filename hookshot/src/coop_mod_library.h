@@ -81,6 +81,7 @@ struct Manifest {
     int api = 0;              // the plugin interface the code was written for (0: not said)
     Share share = Share::Everyone;
     bool share_said = false;  // the file itself has "coop" (else `share` is only the default)
+    bool code_said = false;   // the file itself has "code" (also when it is only for the other system)
     std::vector<Setting> settings;
     // "file_select": true: the code is a save screen's file select that the title's Continue and New Game both open
     // (mod API v2 menu screens): the title's own menu then has one Start row for both (CoopTitleMenu::MenuFor).
@@ -139,9 +140,9 @@ struct Mod {
     std::string problem;            // why its mod.json or its code is left out, in plain English; empty: fine
     std::string toml_id;            // its mod.toml's id when TomlIdOk (Longshot 4 names its row so); empty: none
     bool loads_last = false;        // that mod.toml says order = "last"
-    // Its files alone (LooksOnly): game files that are all of an own kind (OwnKind), no exefs folder, no code. Then
-    // `look_files` is how many. Else `world_file` is the first other thing found ("exefs", "code", a romfs path in
-    // lower case; empty: no game files at all).
+    // Its files alone (LooksOnly): game files that are all of an own kind (OwnKind), no code or script, no other folder
+    // Longshot loads (exefs, cheats, patches, ...). Then `look_files` is how many. Else `world_file` is the first other
+    // thing found ("exefs", "code", a romfs path in lower case; empty: no game files at all).
     bool looks_only = false;
     std::size_t look_files = 0;
     std::string world_file;
