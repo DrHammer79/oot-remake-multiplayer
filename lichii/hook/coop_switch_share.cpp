@@ -59,6 +59,7 @@ std::vector<Hold> Sharer::Tick(const std::string& scene, const std::vector<Seen>
         repulses_.clear();
     }
     flames_.clear();
+    looks_.clear();
     std::vector<Hold> holds;
     ++tick_;
     // sync-holes p1 (kOwnGuard): the events one of our own player's torches burns for now. A torch's own state is read
@@ -191,12 +192,16 @@ std::vector<Hold> Sharer::Tick(const std::string& scene, const std::vector<Seen>
             if (!s.held) s.held_since_ms = now_ms;
             // sync-holes p6: a torch out when the hold began, or since (our player's own fire ended under it), burns
             // for the other player from now on.
-            if (CoopRoomObjects::FireLine(*v.line) && (s.held ? v.on == std::optional<bool>(false)
-                                                              : v.on != std::optional<bool>(true))) {
+            // switch-look: so is a switch that stays on once it was told of the other's press.
+            const CoopSwitchLook::Kind look = CoopSwitchLook::KindOf(v.line->name);
+            if ((CoopRoomObjects::FireLine(*v.line) || CoopSwitchLook::Latches(look)) &&
+                (s.held ? v.on == std::optional<bool>(false)
+                        : v.on != std::optional<bool>(true))) {
                 s.lit_for_other = true;
             }
             s.held = true;
             if (CoopRoomObjects::FireLine(*v.line)) flames_.push_back({v.address, v.line});
+            if (look != CoopSwitchLook::Kind::none) looks_.push_back({v.address, v.line->name});
             if (v.on != std::optional<bool>(true)) holds.push_back(Hold{v.address, PlugKey(v.line->plug)});
             if (!v.line->clears.empty()) holds.push_back(Hold{v.address, PlugKey(v.line->clears), 0});
             if (!s.told_held) {
@@ -285,6 +290,13 @@ std::vector<CoopTorchFlame::Torch> Sharer::TakeFlames() {
     return out;
 }
 
+std::vector<CoopSwitchLook::Look> Sharer::TakeLooks() {
+    std::lock_guard lock(mutex_);
+    std::vector<CoopSwitchLook::Look> out;
+    out.swap(looks_);
+    return out;
+}
+
 void Sharer::SetsPlugs(bool on) {
     std::lock_guard lock(mutex_);
     sets_plugs_ = on;
@@ -297,6 +309,7 @@ void Sharer::Clear() {
     scene_.clear();
     repulses_.clear();
     flames_.clear();
+    looks_.clear();
 }
 
 void Setter::Want(const std::vector<Hold>& holds, std::uint64_t main, std::uint64_t now_ms) {
