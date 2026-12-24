@@ -3233,6 +3233,34 @@ TEST_CASE("native boss: fix-scrub-brother-stays-down-0152: a copy's skipped wake
         CHECK(c->x[1] == static_cast<std::uint32_t>(kBrainWait));
     }
     {
+        // Its own AI started again since (brain 0: its targets are cleared): that old wake is over.
+        Table t;
+        copy_of(t, true, false);
+        CHECK(t.OnBrainVerb(kBsa, kBrainLandBattle, false, false, kBrainWait));
+        CHECK_FALSE(t.OnBrainVerb(kBsa, kBrainWait, false, false, 0));
+        t.Publish({ours});
+        const auto c = t.Step(g, false, 0, kMain);
+        REQUIRE(c);
+        CHECK(c->x[1] == static_cast<std::uint32_t>(kBrainWait));
+        CHECK_FALSE(t.Step(g, true, 0, kMain));
+        CHECK(t.Totals().made_ours_wakes == 0);
+    }
+    {
+        // Whether its move is an attack was not read: its wake is made, its wait move is not started over (row 178).
+        Table t;
+        copy_of(t, true, true);
+        CHECK(t.OnBrainVerb(kBsa, kBrainLandBattle, false, false));
+        Boss unread = ours;
+        unread.attacking.reset();
+        t.Publish({unread});
+        const auto c = t.Step(g, false, 0, kMain);
+        REQUIRE(c);
+        CHECK(c->function == kMain + addr::kSetBrainVerb);
+        CHECK(c->x[1] == static_cast<std::uint32_t>(kBrainLandBattle));
+        CHECK_FALSE(t.Step(g, true, 0, kMain));
+        CHECK(t.Totals().made_ours_wakes == 1);
+    }
+    {
         // Its owner fought and went back to waiting since: the copy entered its wait phase anew (targets cleared).
         Table t;
         copy_of(t, true, false);

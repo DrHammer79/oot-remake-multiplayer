@@ -644,7 +644,8 @@ void Table::Publish(const std::vector<Boss>& bosses) {
                         Note(b.name + ": made ours mid-attack (verb " + std::to_string(e.put_action->verb) +
                              "): her attack was her old manager's order, its after-attack verb " +
                              std::to_string(kSisterAfterAttackVerb) + " goes in first, then its AI chooses again");
-                    } else if (plan == MadeOurs::restart_move) {
+                    } else if (plan == MadeOurs::restart_move && !e.own_wake) {
+                        // (a skipped wake is made instead, as in EndSession: fix-scrub-brother-stays-down-0152)
                         // Row 178: made ours in the middle of the owner's move (Phantom Ganon handed over mid
                         // RushAttack when his owner went down): that move starts over as ours (SetRestart).
                         SetRestart(e);
@@ -1437,6 +1438,9 @@ bool Table::OnBrainVerb(std::uint64_t bsa, std::int32_t verb, bool force, bool o
     }
     if (OwnTime(*e)) {
         ++counts_.copy_own_run;  // our event or our own hit: the game's own change runs
+        if (!now || *now != verb) {
+            e->own_wake = false;  // (fix-scrub-brother-stays-down-0152: it enters another phase by itself)
+        }
         return false;
     }
     if (now && *now == 0) {
@@ -1449,6 +1453,7 @@ bool Table::OnBrainVerb(std::uint64_t bsa, std::int32_t verb, bool force, bool o
         ++e->own_starts;
         e->held = true;
         e->zero_steps = 0;
+        e->own_wake = false;  // (fix-scrub-brother-stays-down-0152: started anew, its targets are cleared)
         if (!std::exchange(e->start_noted, true)) {
             Note(e->name + " (BSA " + Hex(bsa) + "): its own AI started again (brain 0): its start runs, then the "
                  "owner's state");
