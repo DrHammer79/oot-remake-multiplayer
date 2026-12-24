@@ -183,8 +183,23 @@ std::optional<Age> AgeOfScene(std::string_view scene) {
     return std::nullopt;
 }
 
+bool LinkHome::Here(std::string_view scene, std::uint64_t address, std::uint32_t id) {
+    if (address != address_ || id != id_) {
+        address_ = address;
+        id_ = id;
+        scene_.clear();
+    }
+    if (address == 0 || scene.empty()) {
+        return false;
+    }
+    if (scene_.empty()) {
+        scene_ = std::string(scene);
+    }
+    return scene_ == scene;
+}
+
 void Grounded::Add(const Local& local, std::uint64_t now_us) {
-    if (!local.scene || !local.position || local.event) {
+    if (!local.scene || !local.position || local.event || local.not_here) {
         prev_.reset();
         return;
     }

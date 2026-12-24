@@ -321,6 +321,7 @@ struct Glue {
     std::optional<std::string> saved_start;
     bool saved_read = false;
     Grounded grounded;
+    LinkHome link_home;   // (Local::not_here)
     // The arrival's starter of the map change event asked last (present thread only).
     bool fix_starter = StarterByEnv();
     ArrivalStarter starter;
@@ -512,8 +513,8 @@ void ComeBackFrame(Core::System& system, std::uint64_t main_base, const Local& l
     }
     const bool down = CoopDbno::Shown().has_value();
     // (rca-trial-start-warp-0144: and our Link's actor: the place outlives him after the load, Local::link)
-    const bool free = main_base != 0 && local.scene && local.position && local.link && !local.loading_banc &&
-                      !local.event && !local.menu && !LoadReserved(local) && !down &&
+    const bool free = main_base != 0 && local.scene && local.position && local.link && !local.not_here &&
+                      !local.loading_banc && !local.event && !local.menu && !LoadReserved(local) && !down &&
                       g.trip.phase() == Trip::Phase::idle;
     const auto wall_ms = [] {
         return static_cast<std::int64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -522,7 +523,8 @@ void ComeBackFrame(Core::System& system, std::uint64_t main_base, const Local& l
     };
     if (!g.come_back) {
         const auto b = CoopOwnRecord::Guest();
-        if (!b || !local.scene || !local.position || local.loading_banc || local.event || LoadReserved(local) || down) {
+        if (!b || !local.scene || !local.position || local.not_here || local.loading_banc || local.event ||
+            LoadReserved(local) || down) {
             return;
         }
         if (g.place_scene == *local.scene && g.place_written_us != 0 && now - g.place_written_us < Glue::kPlaceEveryUs) {
@@ -1050,6 +1052,9 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<co
         local.menu = GameMenuUp();
         local.world_held = CoopRogue::PartyHeld();
         local.link = reading->link_actor;   // rca-trial-start-warp-0144: the place outlives Link (issue #341)
+    }
+    if (main_base != 0) {  // (this runs each frame, so the Link of the scene before is seen going: no id needed)
+        local.not_here = !g.link_home.Here(local.scene.value_or(""), local.link ? 1 : 0, 0);
     }
     g.grounded.Add(local, now);
     bool load_runs = local.loading_banc;
