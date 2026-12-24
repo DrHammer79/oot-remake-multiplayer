@@ -70,18 +70,26 @@ SeatOut Seat::Frame(const SeatIn& s) {
     // Both ways through the game's own Life step, as player 1's (coop_dbno_game.cpp Frame): less as its damage, more
     // (a wave start, the result) as a negative sum, its heal; not taken in time, written.
     if (r.out.write_life) {
-        if (in.life && *r.out.write_life < *in.life) {
+        // (up is only ever a raise, whatever an old read says: A274, coop_dbno_game.cpp)
+        if (r.out.state != State::up && in.life && *r.out.write_life < *in.life) {
             raise_.Drop();
             r.write = take_to_.Ask(*r.out.write_life, in.now_us);
-        } else if (in.life && in.guard_live) {
+        } else if (r.out.state == State::up && in.life && in.guard_live) {
             take_to_.Drop();
             raise_.Start(*r.out.write_life, in.now_us);
         } else {
             take_to_.Drop();
             r.write = r.out.write_life;
+            if (r.out.state == State::up) {
+                raise_.Start(*r.out.write_life, in.now_us);  // (asked until read there: A274)
+            } else {
+                raise_.Drop();
+            }
         }
     } else if (r.out.state == State::up) {
         take_to_.Drop();
+    } else {
+        raise_.Drop();
     }
     if (const auto late = raise_.Frame(in.life, in.now_us)) r.write = late;
     state_.store(r.out.state, std::memory_order_release);
