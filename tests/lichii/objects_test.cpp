@@ -7926,6 +7926,17 @@ TEST_CASE("objects: a copy that stood still when it became ours has its leftover
     CHECK(run(0.0f) == std::vector<std::uint64_t>{0x100});  // dug in at home
     CHECK(run(0.2f).empty());                               // 4 m/s: handed over mid-flight, it runs on
 
+    // The session ends while it is dug in: no owner change comes, it is our own AI's all the same. Ours was no copy.
+    Sync ended;
+    const std::vector<Seen> both{Enemy(0x100, 0x11, 2, 0.0f, scrub), Enemy(0x200, 0x22, 2, 0.0f, scrub)};
+    Tick(ended, 0, both);
+    Own(ended, *ended.IdOf(0x100), 2, 1);
+    Own(ended, *ended.IdOf(0x200), 1, 1);
+    Tick(ended, 50 * kMs, both);
+    CHECK(ended.TakeOursStanding().empty());
+    ended.ListStandingCopies();
+    CHECK(ended.TakeOursStanding() == std::vector<std::uint64_t>{0x100});
+
     CHECK(CoopFormDrive::LeftoverSpeed(true, 4.0f));
     CHECK_FALSE(CoopFormDrive::LeftoverSpeed(false, 4.0f));
     CHECK_FALSE(CoopFormDrive::LeftoverSpeed(true, 0.0f));
