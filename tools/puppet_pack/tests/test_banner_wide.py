@@ -44,7 +44,9 @@ class BannerWideTest(unittest.TestCase):
                          dict(SIZES, C_Capture_00=bw.WIDTH, P_Capture_00=bw.WIDTH))
         self.assertEqual(len(out), len(d))
         self.assertLessEqual(sum(a != b for a, b in zip(d, out)), 8)
-        self.assertGreaterEqual(bw.WIDTH, 2100 * 4000 / 2600 * 0.8)   # (the module's wide line fits: FindWide)
+        # The module's wide line fits between the mask's faded ends, on the 3840 picture.
+        self.assertGreaterEqual(bw.WIDTH * (1 - 2 * bw.FADE), bw.TEXT_WIDTH)
+        self.assertLess(bw.WIDTH, 3840)
 
     def test_refused(self):
         for d in (banner(dict(SIZES, P_Capture_00=1600.0)), banner(tree=TREE[:-1]), cm.rename(banner(), "Other_00")):
