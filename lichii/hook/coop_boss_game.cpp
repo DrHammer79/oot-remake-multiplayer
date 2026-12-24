@@ -1462,6 +1462,8 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
         gf.own_target = CoopBossAim::KeepsOwnTarget(r.actor);
         gf.close = close;  // fix-boss-target-t1b-0151: a new close pick goes in at once
         gf.drop = drop;    // bongo-poison-idle: slot 0's player is off the stage, the pick is on it
+        gf.held = CoopBossAim::SharedHelper(r.actor) && CoopTargetHold::TheTable().On();  // larvae-targets-2
+        gf.other = r.who == CoopBossWatch::AimWho::other;
         const auto verdict = TheAimGate().Judge(r.key, now_us, gf);
         if (verdict == CoopBossAim::TargetGate::Verdict::held_attack ||
             verdict == CoopBossAim::TargetGate::Verdict::held_dwell) {
@@ -1939,7 +1941,9 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
             static std::uint32_t said = 0;
             if ((pick->changed || pick->hit_new) && (++said <= 48 || said % 100 == 0)) {
                 LOG_INFO(Core, "coop: boss helper: {} {:#x} goes at {} ({}, {:.1f} m; {} helpers here)", r.actor, r.key,
-                         whom, pick->why == CoopBossAim::Why::hitter ? "hit it" : "its share", pick->metres,
+                         whom, pick->why == CoopBossAim::Why::hitter ? std::string("hit it")
+                                                                     : "its share: " + std::string(CoopBossAim::MovedName(pick->moved)),
+                         pick->metres,
                          picks.size());
             }
             const std::uint64_t want = pick->player == 0 ? link : copy_of(pick->player);

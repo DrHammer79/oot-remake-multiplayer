@@ -4,6 +4,7 @@
 
 #include <vector>
 
+#include "coop_boss_aim.h"
 #include "coop_target_hold.h"
 
 namespace {
@@ -64,4 +65,67 @@ TEST_CASE("target hold: larvae-targets: the hold ends with the share, the player
     t.SetOn(false);
     CHECK_FALSE(t.Refuse(kSlotA, kLink, kT, 0, [] { return kP2; }));
     CHECK_FALSE(Table{}.On());
+}
+
+namespace {
+// The gate and the table together, as CoopBoss::Steer runs them: one helper, its AI's slot, 60 frames a second.
+struct Helper {
+    using V = CoopBossAim::TargetGate::Verdict;
+    Table table;
+    CoopBossAim::TargetGate gate;
+    std::uint64_t slot = 0, now = kT;
+    int sets = 0;
+    Helper() { table.SetOn(true); }
+    void Ai(std::uint64_t chosen) { Write(table, kSlotA, slot, chosen, now); }
+    void Frame(std::uint64_t want, bool attacking = false) {
+        now += 16'666;
+        table.Update(std::vector<Entry>{{kSlotA, want}}, kPlayers, now);
+        CoopBossAim::TargetGate::Frame f;
+        f.want = want;
+        f.current = slot;
+        f.attacking = attacking;
+        f.held = table.On();
+        f.other = slot != 0 && slot != kLink && slot != kP2;
+        const V v = gate.Judge(1, now, f);
+        if (slot == 0 || (v != V::set && v != V::reassert)) return;  // (want_set: only while the AI goes at an actor)
+        gate.Did(1, want, now);
+        slot = want;
+        ++sets;
+    }
+};
+}  // namespace
+
+TEST_CASE("target hold: larvae-targets: an AI that empties its slot and chooses again every second gets our player") {
+    Helper h;
+    for (int second = 0; second < 10; ++second) {
+        h.slot = 0;
+        for (int f = 0; f < 5; ++f) h.Frame(kP2);
+        h.Ai(kLink);
+        h.Frame(kP2);
+        h.Frame(kP2);
+        CHECK(h.slot == kP2);  // in within two frames, and kept against the AI's next choices
+        for (int f = 0; f < 53; ++f) {
+            h.Ai(kLink);
+            h.Frame(kP2);
+            CHECK(h.slot == kP2);
+        }
+    }
+    CHECK(h.sets == 10);  // one for each time the AI emptied it
+}
+
+TEST_CASE("target hold: larvae-targets: not in its attack, our own changes 4 s apart, a bomb left alone") {
+    Helper h;
+    h.Ai(kLink);
+    for (int f = 0; f < 60; ++f) h.Frame(kP2, true);
+    CHECK(h.slot == kLink);
+    h.Frame(kP2);
+    CHECK(h.slot == kP2);
+    // The share moves it to our Link: 4 s after our last Set, as before.
+    for (int f = 0; f < 200; ++f) h.Frame(kLink);
+    CHECK(h.slot == kP2);
+    for (int f = 0; f < 60; ++f) h.Frame(kLink);
+    CHECK(h.slot == kLink);
+    h.Ai(kBomb);
+    for (int f = 0; f < 600; ++f) h.Frame(kLink);
+    CHECK(h.slot == kBomb);
 }
