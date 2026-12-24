@@ -165,6 +165,22 @@ void Puzzle::Look(const std::string& scene, const std::vector<Seen>& seen,
         brothers = true;
         const auto it = animation_.find(s.address);
         const std::string before = it != animation_.end() ? it->second : std::string();
+        const auto send_hit = [&] {
+            given_[b->hash] = now_us;  // our own hit: our manager took it itself
+            proto::WorldHit h;
+            h.scene = scene;
+            h.hash = b->hash;
+            h.at = s.position;
+            h.from = player.value_or(s.position);
+            out.send.push_back(std::move(h));
+            out.notes.push_back("scrubs: " + Label(*b) + " hit here (order " + std::to_string(b->order) +
+                                "): sending");
+        };
+        // fix-shield-nut-r2-0152: our Link's hit on a copy goes out at the hit (Seen::our_hit), once per try.
+        if (s.copy && s.our_hit && it != animation_.end() && !IsHitAnimation(before, hit_animations_) &&
+            !given_.contains(b->hash) && !solved_.contains(b->manager)) {
+            send_hit();
+        }
         if (!s.animation.empty() && s.animation != before) {
             // Issue 144: the last right hit (here or given) on the last brother in
             // order: the manager is solved. A SmallHit on another brother (a wrong
@@ -191,20 +207,14 @@ void Puzzle::Look(const std::string& scene, const std::vector<Seen>& seen,
                 if (echo != echo_until_.end() && now_us < echo->second) {
                     out.notes.push_back("scrubs: " + Label(*b) +
                                         " hit by another game's hit given here: not sent back");
+                } else if (s.copy && given_.contains(b->hash)) {
+                    out.notes.push_back("scrubs: " + Label(*b) + " stunned by our own hit: sent already");
                 } else if (s.copy && !s.own_hit) {
                     // design-deku-scrubs-231-0144: its owner's stun shown on our copy; the owner's game sends it.
                     out.notes.push_back("scrubs: " + Label(*b) + " stunned in its owner P" + std::to_string(s.owner) +
                                         "'s game: shown here, not sent");
                 } else {
-                    given_[b->hash] = now_us;  // our own hit: our manager took it itself
-                    proto::WorldHit h;
-                    h.scene = scene;
-                    h.hash = b->hash;
-                    h.at = s.position;
-                    h.from = player.value_or(s.position);
-                    out.send.push_back(std::move(h));
-                    out.notes.push_back("scrubs: " + Label(*b) + " hit here (order " + std::to_string(b->order) +
-                                        "): sending");
+                    send_hit();
                 }
             }
         }
