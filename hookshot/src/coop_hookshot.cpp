@@ -6203,18 +6203,13 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
         // own writes for its work (Fall's every-frame one, main+0x27da9b0) are skipped; ours run.
         const std::uint64_t ours = CoopDbno::Body::TheCrawl().SteerWork();
         const std::uint64_t flying = CoopLiftPlayer::thrown_fly::TheMover().Work();
-        // A291 (CoopHvSpiritGame::TheLiftMover): and for our spirit Link while X or B is held, his speed being ours.
-        const std::uint64_t spirit = CoopHvSpiritGame::TheLiftMover().Work();
-        if (x[0] == 0 || (x[0] != ours && x[0] != flying && x[0] != spirit)) {
+        if (x[0] == 0 || (x[0] != ours && x[0] != flying)) {
             return 0;
         }
         const std::uint64_t now_us = static_cast<std::uint64_t>(
             std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now().time_since_epoch())
                 .count());
         if (x[0] == flying && CoopLiftPlayer::thrown_fly::TheMover().Skip(x[0], x[1], now_us)) {
-            return 1;
-        }
-        if (x[0] == spirit && CoopHvSpiritGame::TheLiftMover().Skip(x[0], x[1], now_us)) {
             return 1;
         }
         return x[0] == ours && CoopDbno::Body::TheCrawl().SkipMove(x[0], x[1], now_us) ? 1 : 0;

@@ -26,7 +26,7 @@
 #include "coop_form_camera.h"
 #include "coop_form_copies.h"
 #include "coop_form_copies_game.h"
-#include "coop_form_drive.h"
+#include "coop_ground_ray.h"
 #include "coop_heroes_villains_game.h"
 #include "coop_hv_mode.h"
 #include "coop_hv_side_game.h"
@@ -52,9 +52,8 @@ namespace body = CoopDbno::Body::addr;
 constexpr std::uint32_t kUnseenKey = 0xC0DB0D02u;  // our own key in our Link's emitter (down but not out's is ..01)
 constexpr std::uint64_t kBlockVelocity = 0;        // the block: 3 floats, then the key
 constexpr std::uint64_t kBlockKey = 12;
-// The controller's own setters, each clamped by the game to -1..1 (its vtable main+0x4c34f10, slots 0x80 and 0xa0).
-constexpr std::uint64_t kSetScale = 0x3894390;     // main+ (controller, s0): mover+0x1dc
-constexpr std::uint64_t kSetUpInput = 0x3894410;   // main+ (controller, s0): mover+0x1e4
+constexpr std::uint64_t kBlockRay = 16;  // then the ray of X and B
+constexpr std::uint64_t kBlockBytes = kBlockRay + CoopGroundRay::kBytes;
 constexpr std::uint64_t kEpochBase = 0x40000000;   // our fairy's PLAYER_FORM epochs (the forms' own are small)
 constexpr std::uint64_t kDoorGapMs = 1000;         // after a pass through a door: none again this soon
 constexpr std::uint64_t kHeldLineMs = 5000;        // held at a boss door: said again after this
@@ -86,7 +85,6 @@ struct Shared {
     // design-hv-villain-world-0143 V1: the spirit yields (Frame's), the pad thread's A edge at a Climb / Crawl prompt
     // (for Frame), and the objects walk's count of live enemies (L2).
     std::atomic<bool> yield{false};
-    std::atomic<bool> moving{false};  // a teleport of ours under way (a hop, Frame's): X and B wait
     std::atomic<bool> a_was{false};
     std::atomic<bool> a_act{false};
     std::atomic<bool> raise_was{false};  // Y: the pad thread's edge, latched for Frame as A's
@@ -95,7 +93,7 @@ struct Shared {
     // For the X / B hold's line: our Link's controller move state (2 = Free; -1 unread) and the speed calls made.
     std::atomic<std::int32_t> link_state{-1};
     std::atomic<std::uint32_t> speed_calls{0};
-    std::atomic<float> speed_left{0.0f};  // X / B held: the controller's speed as the game's frame left it (ours: 7)
+    std::atomic<std::uint32_t> steps{0}, ray_hits{0};  // of X and B: height steps made, rays that hit
     // Frame -> caller, and the walk -> caller.
     std::mutex mutex;
     std::uint64_t main = 0;
@@ -142,7 +140,7 @@ public:
             } else if (pending_ == Pending::anchor) {
                 anchor_.Answer(result);
             } else if (pending_ == Pending::own && done_) {
-                std::exchange(done_, nullptr)();
+                std::exchange(done_, nullptr)(guest);
             }
             pending_ = Pending::none;
         } else {
@@ -154,7 +152,7 @@ public:
             malloc_asked_ = true;
             CoopPuppet::Call c;
             c.function = main_ + tv::kMalloc;
-            c.x[0] = tv::kBlockSize;
+            c.x[0] = kBlockBytes;
             pending_ = Pending::malloc;
             return c;
         }
@@ -178,11 +176,11 @@ public:
 
 private:
     enum class Pending : std::uint8_t { none, malloc, anchor, own };
-    // A call of ours and what is known once the game has answered it: a call the frame had no room for changes nothing,
+    // A call of ours and what is done once the game has answered it: a call the frame had no room for changes nothing,
     // so the next frame asks it again.
     struct Queued {
         CoopPuppet::Call call;
-        std::function<void()> done;
+        std::function<void(CoopPuppet::Guest&)> done;
     };
 
     bool Idle() {
@@ -190,7 +188,7 @@ private:
         // (review-fix-hv-spirit-415-0141: the Free move state we set stays ours until it is given back to the ground,
         // as a state unread on the spirit's last frame would otherwise leave him in Free with the caller idle)
         if (s.on.load(std::memory_order_acquire) || active_ || anchor_.Hidden() || anchor_.FreeOurs() ||
-            gravity_link_ != 0 || lift_link_ != 0 || unseen_emitter_ != 0) {
+            gravity_link_ != 0 || unseen_emitter_ != 0) {
             return false;
         }
         std::lock_guard lock(s.mutex);
@@ -210,8 +208,8 @@ private:
         }
         if (main != main_) {
             block_ = 0;  // (the old game's heap)
+            ray_known_.reset();
             gravity_link_ = 0;
-            lift_link_ = 0;
             unseen_emitter_ = 0;
         }
         main_ = main;
@@ -246,7 +244,8 @@ private:
         Doors(guest);
         Life(guest);
         Gravity(guest);
-        Flight(guest);
+        Velocity(guest);
+        Height(guest);
         Unseen(guest);
     }
 
@@ -316,78 +315,66 @@ private:
             calls_.push_back({c, nullptr});
             return;
         }
-        calls_.push_back({c, [this] {
+        calls_.push_back({c, [this](CoopPuppet::Guest&) {
                               Say("flight off (gravity 1)");
                               gravity_link_ = 0;
                           }});
     }
 
-    // The speed along the ground each frame. A291: X or B held, the controller's own scale and up input too, at a speed of
-    // ours (sp::LiftOf, sp::LiftSpeed), the game's own speed writes skipped (TheLiftMover); let go, yielding, hopping or no
-    // spirit: the game's own back, the speed first so nothing slides.
-    void Flight(CoopPuppet::Guest& guest) {
-        Shared& s = TheShared();
-        const bool flying = active_ && !yield_;
-        const bool lifts = flying && velocity_[1] != 0.0f && !s.moving.load(std::memory_order_acquire);
-        if (!lifts) TheLiftMover().Clear();
-        if (link_ == 0 || block_ == 0) return;  // (unread: what was given stays known)
-        if (flying) s.link_state.store(anchor_.LinkState(guest).value_or(-1), std::memory_order_relaxed);
-        if (lift_link_ != 0 && lift_link_ != link_) lift_link_ = 0;  // (another Link: the game's own)
-        const bool back = !lifts && lift_link_ != 0;
-        if (!flying && !back) return;
-        const auto controller = Controller(guest, tv::kSlotSetLinearVelocity, true);  // (the proven class only)
-        if (!controller) return;
-        const CoopDbno::Vec3 asked{velocity_[0], velocity_[1], velocity_[2]};
-        const CoopDbno::Vec3 speed = lifts    ? sp::LiftSpeed(asked)
-                                     : flying ? CoopDbno::Vec3{asked[0], 0.0f, asked[2]}
-                                              : CoopDbno::Vec3{};
-        const std::array<float, 3> flat{speed[0], speed[1], speed[2]};
-        if (!guest.Write(block_ + kBlockVelocity, flat.data(), sizeof flat)) return;
-        CoopPuppet::Call go;
-        go.function = controller->second;
-        go.x[0] = controller->first;
-        go.x[1] = block_ + kBlockVelocity;
-        s.speed_calls.fetch_add(1, std::memory_order_relaxed);
-        if (!lifts) calls_.push_back({go, nullptr});
-        if (!lifts && !back) return;
-
-        const sp::Lift lift = lifts ? sp::LiftOf(asked) : sp::Lift{};
-        if (lifts) {
-            LiftWrites(guest, controller->first);
-            if (lift_link_ == 0) Say(fmt::format("up input {:.2f}, scale {:.2f}", lift.up, lift.scale));
-            lift_link_ = link_;
-        }
+    void Velocity(CoopPuppet::Guest& guest) {
+        if (!active_ || yield_ || link_ == 0 || block_ == 0) return;
+        TheShared().link_state.store(anchor_.LinkState(guest).value_or(-1), std::memory_order_relaxed);
+        const auto controller = Controller(guest, tv::kSlotSetLinearVelocity, true);
+        const std::array<float, 3> flat{velocity_[0], 0.0f, velocity_[2]};  // (X and B: Height)
+        if (!controller || !guest.Write(block_ + kBlockVelocity, flat.data(), sizeof flat)) return;
         CoopPuppet::Call c;
+        c.function = controller->second;
         c.x[0] = controller->first;
-        c.function = main_ + kSetScale;
-        c.s0 = lift.scale;
+        c.x[1] = block_ + kBlockVelocity;
         calls_.push_back({c, nullptr});
-        c.function = main_ + kSetUpInput;
-        c.s0 = lift.up;
-        calls_.push_back({c, [this, back] {
-                              if (back) lift_link_ = 0;
-                          }});
-        if (lifts) calls_.push_back({go, nullptr});  // (after the scale: no step along the ground at full speed)
+        TheShared().speed_calls.fetch_add(1, std::memory_order_relaxed);
     }
 
-    // The game's own speed writes for our Link skipped another moment, and the speed its last frame left, for the hold's
-    // line.
-    void LiftWrites(CoopPuppet::Guest& guest, std::uint64_t controller) {
-        const auto parts = ReadAt(guest, link_ + body::kActorComponents);
-        const auto work = parts ? ReadAt(guest, *parts + body::kComponentWork) : std::nullopt;
-        if (work) {
-            TheLiftMover().Renew(*work, 0, static_cast<std::uint64_t>(
-                                               std::chrono::duration_cast<std::chrono::microseconds>(
-                                                   std::chrono::steady_clock::now().time_since_epoch())
-                                                   .count()));
-        } else {
-            TheLiftMover().Clear();
+    // A291: X and B, one step a frame (sp::Rise): the game's ray first, then its own setter as far as the ray is free
+    // (sp::RiseTo). The height alone is written: x and z stay where his walk has taken him. No ray, no step.
+    void Height(CoopPuppet::Guest& guest) {
+        std::array<float, 3> at{};
+        const std::uint64_t place = link_ + CoopPuppet::addr::kActorPosition;
+        const bool flying = active_ && !yield_ && link_ != 0 && block_ != 0 && guest.Read(place, at.data(), sizeof at);
+        const float y = at[1];
+        const auto to = rise_.Step(y, flying ? velocity_[1] : 0.0f, NowMs());
+        if (!to) return;
+        if (!ray_known_) {
+            ray_known_ = CoopGroundRay::Known(guest, main_);
+            Say(*ray_known_ ? "X and B: the game's ray cast is known" : "X and B off: the game's ray cast is not the known one");
         }
-        float left = 0.0f;
-        const auto mover = ReadAt(guest, controller + CoopFormDrive::addr::kMover);
-        if (mover && guest.Read(*mover + CoopFormDrive::addr::kMoverSpeed, &left, sizeof left)) {
-            TheShared().speed_left.store(left, std::memory_order_relaxed);
+        const sp::RiseRay ray = sp::RayOf(y, *to);
+        const std::uint64_t ray_at = block_ + kBlockRay;
+        if (!*ray_known_ || !CoopGroundRay::Write(guest, main_, ray_at, {at[0], ray.from, at[2]}, {at[0], ray.to, at[2]})) {
+            return;
         }
+        CoopPuppet::Call cast;
+        cast.function = main_ + CoopGroundRay::kCast;
+        cast.x[0] = ray_at;
+        cast.x[1] = 0;
+        calls_.push_back({cast, [this, y, to = *to, ray_at, place](CoopPuppet::Guest& now) {
+                              std::uint8_t hit = 0;
+                              float fraction = -1.0f;
+                              if (!now.Read(ray_at + CoopGroundRay::kHit, &hit, sizeof hit) ||
+                                  !now.Read(ray_at + CoopGroundRay::kFraction, &fraction, sizeof fraction)) {
+                                  return;
+                              }
+                              const bool held = (hit & 1) != 0;
+                              if (held) TheShared().ray_hits.fetch_add(1, std::memory_order_relaxed);
+                              const auto end = sp::RiseTo(y, to, held, fraction);
+                              if (!end || !now.Write(place + 4, &*end, sizeof *end)) return;
+                              TheShared().steps.fetch_add(1, std::memory_order_relaxed);
+                              CoopPuppet::Call put;
+                              put.function = main_ + CoopPuppet::addr::kSetMatrix;
+                              put.x[0] = link_;
+                              put.x[1] = 0;
+                              calls_.push_front({put, nullptr});
+                          }});
     }
 
     // The game's perception switch on our Link's emitter, as CoopDbno::Body's unseen, with our own key.
@@ -409,7 +396,7 @@ private:
         c.x[0] = emitter + body::kEmitterKeys;
         c.x[1] = block_ + kBlockKey;
         c.x[2] = want ? 0 : 1;  // IsEnable
-        calls_.push_back({c, [this, want, emitter] {
+        calls_.push_back({c, [this, want, emitter](CoopPuppet::Guest&) {
                               unseen_emitter_ = want ? emitter : 0;
                               Say(want ? "unseen by enemies" : "seen again");
                           }});
@@ -417,7 +404,7 @@ private:
 
     CoopFormAnchor::Anchor anchor_;
     std::deque<Queued> calls_;
-    std::function<void()> done_;  // of the call the game runs now
+    std::function<void(CoopPuppet::Guest&)> done_;  // of the call the game runs now
     Pending pending_ = Pending::none;
     std::uint64_t main_ = 0, link_ = 0, block_ = 0;
     std::uint64_t gravity_link_ = 0;    // the Link given gravity 0 (0: none)
@@ -425,7 +412,8 @@ private:
     bool active_ = false, yield_ = false, malloc_asked_ = false, built_ = false;
     bool hide_ = false;  // (fix-hv-link-never-shown-0143: Shared::hide this frame)
     std::array<float, 3> velocity_{};
-    std::uint64_t lift_link_ = 0;  // the Link given our scale and up input (0: none)
+    sp::Rise rise_;
+    std::optional<bool> ray_known_;  // this game's ray cast is the one we know (unset: not looked yet)
     std::optional<std::int32_t> set_life_;
     std::vector<std::uint64_t> door_actors_;
 };
@@ -460,6 +448,7 @@ struct Game {
     int vertical = 0;              // fix-hv-spirit-415-0141: X held (1), B held (-1), neither (0)
     std::uint64_t hold_ms = 0;     // ... since
     std::uint32_t hold_calls = 0;  // Shared::speed_calls then
+    std::uint32_t hold_steps = 0, hold_hits = 0;  // Shared::steps and ray_hits then
     std::optional<float> hold_y;   // ... our Link's height then
     // fix-hv-barrier (lane NEXT2-110: the spirit held at every height by something unseen): the stick or X/B asks to
     // move and our Link makes little of that way (sp::Stuck): said once with what the lane needs.
@@ -497,7 +486,7 @@ bool Active() noexcept {
     return TheShared().active.load(std::memory_order_acquire);
 }
 
-std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4]) noexcept {
+std::uint64_t OnPad(std::uint64_t buttons, const std::int32_t stick[4]) noexcept {
     Shared& s = TheShared();
     s.opener.store((buttons & CoopEnemyForms::OpenerBit(CoopEnemyForms::OpenerNow())) != 0, std::memory_order_relaxed);
     if (!s.active.load(std::memory_order_acquire) || stick == nullptr) {
@@ -752,8 +741,8 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<st
         s.lines.push_back(std::move(line));
     }
 
-    // Flight: the stick along the camera's ground, X up, B down (Caller::Flight, the controller's own
-    // up input; it is in the Free move state, so nothing puts him back on the floor and its collision holds him).
+    // Flight: the stick along the camera's ground, X up, B down (Caller::Height, by small steps of the place;
+    // the controller in the Free move state, so nothing puts him back on the floor).
     proto::Vec3 velocity{};
     if (active && !yielding) {  // (yielding: the game's own moves, no speed of ours)
         const float yaw = CoopFormCamera::LatestViewYaw().value_or(0.0f);
@@ -761,13 +750,12 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<st
                                 static_cast<float>(s.stick_y.load(std::memory_order_relaxed)) / pad::kStickMax,
                                 std::sin(yaw), std::cos(yaw), asks.up, asks.down);
     }
-    const bool moving = CoopTeleport::Underway();
-    s.moving.store(moving, std::memory_order_release);
     std::vector<sp::Door> doors;
     {
         std::lock_guard lock(s.mutex);
         s.main = main_base;
-        s.velocity = {velocity[0], moving ? 0.0f : velocity[1], velocity[2]};  // (a hop under way: no X, no B)
+        // (a hop under way: no X, no B)
+        s.velocity = {velocity[0], CoopTeleport::Underway() ? 0.0f : velocity[1], velocity[2]};
         if (out.set_life) s.set_life = out.set_life;
         doors = s.doors;
     }
@@ -882,12 +870,15 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<st
                 " ms: height " + std::to_string((*position)[1] - *g.hold_y) + " m (asked " +
                 std::to_string(g.vertical * sp::kRiseMps) + " m/s; move state " +
                 std::to_string(s.link_state.load(std::memory_order_relaxed)) + ", " +
-                std::to_string(s.speed_calls.load(std::memory_order_relaxed) - g.hold_calls) + " speed calls, speed left " +
-                std::to_string(s.speed_left.load(std::memory_order_relaxed)) + ")");
+                std::to_string(s.speed_calls.load(std::memory_order_relaxed) - g.hold_calls) + " speed calls, " +
+                std::to_string(s.steps.load(std::memory_order_relaxed) - g.hold_steps) + " steps, " +
+                std::to_string(s.ray_hits.load(std::memory_order_relaxed) - g.hold_hits) + " rays hit)");
         }
         g.vertical = vertical;
         g.hold_ms = now;
         g.hold_calls = s.speed_calls.load(std::memory_order_relaxed);
+        g.hold_steps = s.steps.load(std::memory_order_relaxed);
+        g.hold_hits = s.ray_hits.load(std::memory_order_relaxed);
         g.hold_y = position ? std::optional<float>((*position)[1]) : std::nullopt;
     }
     const sp::FairyStep fairy = sp::FairyStepOf(active, position.has_value(), g.was_active);

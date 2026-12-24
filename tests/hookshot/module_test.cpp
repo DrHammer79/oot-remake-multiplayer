@@ -2001,9 +2001,6 @@ TEST_CASE("hookshot: the game's mover (patch 0056, rows 44 + 337) is one row aft
     CHECK(branch.find("SteerWork()") < branch.find("steady_clock"));
     CHECK(branch.find("x[0] != ours") < branch.find("steady_clock"));
     CHECK(branch.find("SkipMove(x[0], x[1], now_us) ? 1 : 0") != std::string::npos);
-    // A291: a spirit Link's too, with X or B held.
-    CHECK(branch.find("CoopHvSpiritGame::TheLiftMover().Work()") < branch.find("steady_clock"));
-    CHECK(branch.find("CoopHvSpiritGame::TheLiftMover().Skip(x[0], x[1], now_us)") != std::string::npos);
     CHECK(branch.find("Read(") == std::string::npos);
     CHECK(branch.find("Write(") == std::string::npos);
     // The hello tells the dbno body whether it may steer, and logs it.

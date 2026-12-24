@@ -287,16 +287,30 @@ std::optional<CoopDbno::Vec3> PassDoor(const Door& door, const CoopDbno::Vec3& a
                           door.foot[2] + side * door.face_x + out * door.face_z};
 }
 
-Lift LiftOf(const CoopDbno::Vec3& asked) {
-    if (asked[1] == 0.0f) return {};
-    const float ground = std::sqrt(asked[0] * asked[0] + asked[2] * asked[2]);
-    return {std::min(ground / kFlyMps, 1.0f), asked[1] / kFlyMps};
+std::optional<float> Rise::Step(float y, float speed, std::uint64_t now_ms) {
+    if (speed == 0.0f) {
+        last_ms_.reset();
+        return std::nullopt;
+    }
+    const std::uint64_t last = last_ms_.value_or(now_ms);
+    last_ms_ = now_ms;
+    const std::uint64_t dt = now_ms > last ? std::min(now_ms - last, kRiseStepMaxMs) : 0;
+    if (dt == 0) return std::nullopt;  // (the first frame of a press)
+    return y + speed * static_cast<float>(dt) / 1000.0f;
 }
 
-CoopDbno::Vec3 LiftSpeed(const CoopDbno::Vec3& asked) {
-    const float ground = std::sqrt(asked[0] * asked[0] + asked[2] * asked[2]);
-    if (ground == 0.0f) return {0.0f, 0.0f, kFlyMps};
-    return {asked[0] / ground * kFlyMps, 0.0f, asked[2] / ground * kFlyMps};
+RiseRay RayOf(float y, float to) {
+    return {y + kRayMiddleM, to > y ? to + kRayHeadM + kRayGapM : to - kRayGapM};
+}
+
+std::optional<float> RiseTo(float y, float to, bool hit, float fraction) {
+    if (!hit) return to;
+    if (!(fraction >= 0.0f && fraction <= 1.0f)) return std::nullopt;  // (not an answer: stay)
+    const RiseRay ray = RayOf(y, to);
+    const float at = ray.from + (ray.to - ray.from) * fraction;
+    const float end = to > y ? std::min(to, at - kRayHeadM - kRayGapM) : std::max(to, at + kRayGapM);
+    if (to > y ? end <= y : end >= y) return std::nullopt;
+    return end;
 }
 
 bool AReachesGame(std::uint32_t do_action) {

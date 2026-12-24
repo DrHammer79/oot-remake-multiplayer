@@ -241,13 +241,12 @@ feeds them is MVP step 3.
    ceilings stay solid, because it is Link's own controller that flies: its gravity scale is 0 (the game's
    `SetGravityScale`, as for a carried player), its controller is in the game's Free move state as under a form (issue
    415: in the ground state the game kept him on the floor) and its speed along the ground is set each frame. X and B
-   are the controller's own up input (`CoopHvSpirit::Lift`): the Free state goes speed x (direction x scale + its up x
-   up input) (main+0x728c60; mover +0x1d8, +0x1c0, +0x1dc, +0x1cc, +0x1e4). Link's own actions write the direction and
-   the speed every frame (main+0x9352f0), 0 at rest, so scale and up input alone gave no height (lane NEXT283: they
-   stayed ours, the speed was 0.00). With X or B held the speed is ours too, always 7 m/s; the scale holds the way along
-   the ground to what the player asks, 0 with the stick at rest, and the game's own speed writes for our Link are skipped
-   (the wrap of main+0x9352f0, `TheLiftMover`, as for a thrown Link). Let go, or at a yield, a hop or the end of the
-   spirit: the speed asked for (0 at rest), then scale 1 and up input 0 **[game, U14: not yet seen in a game]**.
+   move his height by place, a step a frame from where he is, through the game's own setter (`CoopHvSpirit::Rise`): his
+   controller gave no height for a speed up, nor for its own up input at a full speed (lanes NEXT250, NEXT283: 0 m). The
+   setter goes through floors and ceilings (lane NEXT281), so the game's own ray against the scene's ground is cast
+   first (main+0xe66730, `coop_ground_ray.h`) and the step ends short of what it hits (`RiseTo`). One ray, up or down the
+   middle of his body: a ledge's edge beside the middle is left to his controller. Let go, nothing is written and the
+   height stays **[game, U14: the steps rise; the stop is not yet seen in a game]**.
    Asking to move (stick, X or B)
    while making less than a quarter of that way for 1.5 s logs one "hv spirit: stuck at" line, sliding along a wall
    included. A load is no end of the spirit: our fairy stays put for the others until it really ends.
