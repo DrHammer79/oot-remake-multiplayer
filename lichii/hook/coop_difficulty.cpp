@@ -1014,7 +1014,9 @@ bool Extras::Remake(const std::vector<Original>& walk, std::uint16_t count_pct, 
         reloaded_ = true;                       // (what is owed still is from the load before)
     } else if (reloaded_) {
         owed_.clear();
-        if (count_pct != planned_pct_ && by_address_.empty()) {
+        // (not with one still asleep: forgotten, it would wake beside the new ones as a second enemy)
+        if (count_pct != planned_pct_ && by_address_.empty() &&
+            std::none_of(extras_.begin(), extras_.end(), [](const Extra& e) { return e.asleep; })) {
             return true;
         }
     }
@@ -1048,6 +1050,7 @@ void Extras::Bind(const std::map<std::uint64_t, std::uint64_t>& live) {
                 by_address_.erase(e.address);
             }
             e.address = it->second;
+            e.body.reset();  // (another actor: Keep reads its own)
             by_address_[e.address] = Bound{e.hash, e.name};
         }
     }

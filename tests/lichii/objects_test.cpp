@@ -13180,6 +13180,28 @@ TEST_CASE("objects: an enemy with no placement hash that slept off the walk come
         CHECK(spawns[0].id.kind == proto::ObjectKind::made);
         CHECK(*b.IdOf(0x200) == id2);
     }
+    SUBCASE("one that left dead and is alive again: a spawner's next enemy, a new one") {
+        Tick(b, 21'000 * kMs, {b1, b2}, 2);
+        Seen dead = b1;
+        dead.life->life = 0;
+        Tick(b, 21'500 * kMs, {dead, b2}, 2);
+        for (std::uint64_t t = 22'000; t <= 30'000; t += 500) Tick(b, t * kMs, {b2}, 2);
+        const auto spawns = All<proto::ObjectSpawn>(Tick(b, 31'000 * kMs, {b1, b2}, 2));
+        REQUIRE(spawns.size() == 1);
+        CHECK_FALSE(*b.IdOf(0x100) == id1);
+        CHECK(*b.IdOf(0x200) == id2);
+    }
+    SUBCASE("its body read only after it was first seen: known all the same") {
+        Sync c;
+        Seen early = b1;
+        early.body.reset();
+        Tick(c, 0, {early}, 2);
+        const proto::ObjectId id = *c.IdOf(0x100);
+        Tick(c, 500 * kMs, {b1}, 2);
+        for (std::uint64_t t = 1000; t <= 20'000; t += 500) Tick(c, t * kMs, {}, 2);
+        CHECK(All<proto::ObjectSpawn>(Tick(c, 21'000 * kMs, {b1}, 2)).empty());
+        CHECK(*c.IdOf(0x100) == id);
+    }
     SUBCASE("another scene since: nothing is kept") {
         Tick(b, 21'000 * kMs, {}, 2, "Other");
         Tick(b, 22'000 * kMs, {}, 2);
