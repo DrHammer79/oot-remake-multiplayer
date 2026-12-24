@@ -3892,6 +3892,14 @@ TEST_CASE("port-save-queue-rc4-0152: a guest: the host takes its newer save whil
         REQUIRE(w.Until([&] { return !host.offered_got.empty(); }));
         CHECK(host.offered_got == std::vector<std::uint32_t>{700});
     }
+    SUBCASE("our connection dropped and came back before a frame: that answer was the old one's, it is offered again") {
+        Tell(w, net::EventKind::disconnected);
+        Tell(w, net::EventKind::reconnected);
+        busy.Release();
+        REQUIRE(w.Until([&] { return host.offers.size() == 2; }));
+        w.Frames(10);
+        CHECK(host.offered_got.empty());
+    }
     SUBCASE("the host left and we host now: nothing is sent, our copy stays") {
         w.peers.clear();
         BusyUntil(w, [&] { return w.us->is_host(); });
