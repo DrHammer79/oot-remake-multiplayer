@@ -2873,6 +2873,18 @@ TEST_CASE("weak point: no take from behind him, of a held bomb, with the share o
     }
 }
 
+TEST_CASE("weak point: a copy that went off here before its owner's remove came is not asked for") {
+    BombRun run;
+    run.sync.SetBombShare(true);
+    run.Tick();
+    const std::uint64_t key = TheirBomb(run);
+    run.live.erase(key);  // it went by itself: its place is still in front of him
+    run.sync.SetMouth(CoopWeakPoint::Mouth{{10.0f, 0.0f, -4.0f}, {0.0f, 0.0f, 1.0f}});
+    run.Tick();
+    run.Tick();
+    CHECK(Of<proto::BombTake>(run.send).empty());
+}
+
 TEST_CASE("weak point: our Link lifts a bomb our boss had asked for: it is held") {
     BombRun run;
     run.sync.SetBombShare(true);
