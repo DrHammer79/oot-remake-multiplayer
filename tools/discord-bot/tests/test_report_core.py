@@ -90,6 +90,27 @@ class AppendRow(TempDir):
         self.assertEqual(core.append_row(p, lambda n: f"| {n} | r |"), 1)
         self.assertEqual(p.read_text(encoding="utf-8"), "| 1 | r |\n")
 
+    def test_first_goes_above_the_rows(self):
+        p = self.dir / "player-reports.md"
+        p.write_bytes(HEADER.encode("utf-8"))
+        self.assertEqual(core.append_row(p, lambda n: f"| {n} | player |", first=True), 123)
+        self.assertEqual(core.append_row(p, lambda n: f"| {n} | auto |"), 124)
+        self.assertEqual(core.append_row(p, lambda n: f"| {n} | newer |", first=True), 125)
+        raw = p.read_bytes()
+        self.assertEqual(raw.count(b"\xef\xbb\xbf"), 1)
+        lines = raw.decode("utf-8-sig").splitlines()
+        i = lines.index("| 125 | newer |")
+        self.assertTrue(lines[i - 1].startswith("|--"))
+        self.assertEqual(lines[i + 1], "| 123 | player |")
+        self.assertEqual(lines[-1], "| 124 | auto |")
+        self.assertEqual([l for l in lines if l not in ("| 123 | player |", "| 124 | auto |", "| 125 | newer |")],
+                         HEADER[1:].splitlines())
+
+    def test_first_without_a_table(self):
+        p = self.dir / "player-reports.md"
+        self.assertEqual(core.append_row(p, lambda n: f"| {n} | r |", first=True), 1)
+        self.assertEqual(p.read_text(encoding="utf-8"), "| 1 | r |\n")
+
 
 class UpdateRow(TempDir):
     """update_row: only row N's Report cell changes; the BOM, line endings and every other line stay as they were."""
