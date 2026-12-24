@@ -422,6 +422,11 @@ TEST_CASE("teleport: no map change event between life 0 and the end of the Game 
     CHECK(dying.Tick(12, false, false, 3 * kS));
     CHECK(dying.Tick(12, false, true, 4 * kS));
     CHECK(dying.Tick(12, false, true, 40 * kS));
+    Local over = l;   // (longer than an ask's busy frames)
+    over.event = true;
+    for (int i = 0; i < 2 * MapAsk::kBusyFrames; ++i) {
+        REQUIRE(ask.Tick(over, true, 4 * kS + static_cast<std::uint64_t>(i) * 16'000) == MapAsk::Act::none);
+    }
     l.dying = dying.Tick(12, false, false, 41 * kS);
     CHECK_FALSE(l.dying);
     CHECK(trip.Tick(l, 41 * kS).start_event);

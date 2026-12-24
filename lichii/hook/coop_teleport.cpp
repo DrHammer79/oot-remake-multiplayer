@@ -1073,6 +1073,11 @@ MapAsk::Act MapAsk::Tick(const Local& local, bool game, std::uint64_t now_us) {
             }
             return Act::none;
         }
+        if (local.dying && !retry_) {  // (A322: the Game Over is still to come, or its event or menu runs: only the time is used up)
+            if (now_us - since_us_ < kHoldUs) return Act::none;
+            Fail("no free frame in " + std::to_string(kHoldUs / 1'000'000) + " s (our Link's life is out)");
+            return Act::failed;
+        }
         if (local.event || local.menu || LoadReserved(local)) {
             if (--busy_left_ <= 0) {
                 Fail(std::string("no free frame for 5 s (") +
@@ -1084,11 +1089,6 @@ MapAsk::Act MapAsk::Tick(const Local& local, bool game, std::uint64_t now_us) {
         }
         if (local.landing && !retry_) {
             return Act::none;  // (A314: its arrival event is still to come; Landing ends by itself)
-        }
-        if (local.dying && !retry_) {  // (A322: the Game Over's event is still to come)
-            if (now_us - since_us_ < kHoldUs) return Act::none;
-            Fail("no free frame in " + std::to_string(kHoldUs / 1'000'000) + " s (our Link's life is out)");
-            return Act::failed;
         }
         return Act::ask;
     }
