@@ -376,6 +376,7 @@ TEST_CASE("switch look: NEXT2-222: a timed plate the share only waits for is sho
     Switch s("Obj_StepSwitch_A_02", {}, {"ForceOff"});
     s.Slots({"Wait", "Lock_Wait", "Button_Wait"});
     s.look_only = true;
+    s.looker.ShowWaiting(true);
     s.Frames(60, true);
     CHECK(s.g.Get<std::uint8_t>(Switch::kBootUp) == 0);  // (it would write OnState and raise our asker)
     CHECK(s.calls == Calls{"AS Button_Pushed on 2", "AS Lock_Locked on 1"});
@@ -385,6 +386,7 @@ TEST_CASE("switch look: NEXT2-222: a timed plate the share only waits for is sho
     Switch again("Obj_StepSwitch_A_02", {}, {"ForceOff"});
     again.Slots({"Wait", "Lock_Wait", "Button_Wait"});
     again.look_only = true;
+    again.looker.ShowWaiting(true);
     again.Frames(5, true);
     again.Shows(2, "Button_Wait");
     again.Frames(40, true);
@@ -402,9 +404,29 @@ TEST_CASE("switch look: NEXT2-222: a timed plate the share only waits for is sho
     Switch weight("Obj_InsideJabu_Jabu_StepSwitch_A_03", {}, {});
     weight.Slots({"Wait", "Button_Wait"});
     weight.look_only = true;
+    weight.looker.ShowWaiting(true);
     weight.Frames(5, true);
     weight.Frames(30, false);
     CHECK(weight.calls == Calls{"AS Button_Pushed on 1", "AS Button_Wait on 1"});
+}
+
+TEST_CASE("switch look: NEXT2-235: a timed plate the share only waits for is left alone, a held one is still told") {
+    Switch s("Obj_StepSwitch_A_02", {}, {"ForceOff"});
+    s.Slots({"Wait", "Lock_Wait", "Button_Wait"});
+    s.look_only = true;
+    s.Frames(60, true);
+    s.Frames(30, false);
+    CHECK(s.calls.empty());
+    CHECK(s.looker.Awake(s.now).empty());
+    CHECK(s.looker.TakeNotes().empty());
+    s.look_only = false;
+    s.Frames(5, true);
+    CHECK(s.g.Get<std::uint8_t>(Switch::kBootUp) == 1);
+    s.look_only = true;  // only waited for from now on: still told, and let go when the press ends
+    s.Frames(5, true);
+    CHECK(s.g.Get<std::uint8_t>(Switch::kBootUp) == 1);
+    s.Frames(20, false);
+    CHECK(s.g.Get<std::uint8_t>(Switch::kBootUp) == 0);
 }
 
 TEST_CASE("switch look: review of NEXT2-222: the other player's weight on our plate is not our own press") {
@@ -412,6 +434,7 @@ TEST_CASE("switch look: review of NEXT2-222: the other player's weight on our pl
     Switch s("Obj_StepSwitch_A_02", {}, {"ForceOff"});
     s.Slots({"Wait", "Lock_Wait", "Button_Wait"});
     s.look_only = true;
+    s.looker.ShowWaiting(true);
     s.On(1);
     s.Frames(5, true);
     CHECK(s.calls == Calls{"AS Button_Pushed on 2", "AS Lock_Locked on 1"});
@@ -428,6 +451,7 @@ TEST_CASE("switch look: review of NEXT2-222: the other player's weight on our pl
     Switch own("Obj_StepSwitch_A_02", {}, {"ForceOff"});
     own.Slots({"Wait", "Lock_Locked", "Button_Pushed"});
     own.look_only = true;
+    own.looker.ShowWaiting(true);
     own.On(1);
     own.Frames(5, true);
     own.Frames(20, false);
@@ -442,6 +466,7 @@ TEST_CASE("switch look: review of NEXT2-222: pressed again before the let-go is 
     Switch s("Obj_StepSwitch_A_02", {}, {"ForceOff"});
     s.Slots({"Wait", "Lock_Wait", "Button_Wait"});
     s.look_only = true;
+    s.looker.ShowWaiting(true);
     s.Frames(5, true);
     s.Frames(2, false);
     s.Frames(5, true);
