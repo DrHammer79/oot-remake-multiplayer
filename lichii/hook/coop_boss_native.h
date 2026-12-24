@@ -773,6 +773,7 @@ struct Counts {
     // F2: her copied move still held at the cap, ended by her Fly move's own start play (each hand-out).
     std::uint64_t after_attack_puts = 0;
     std::uint64_t takeover_start_plays = 0;
+    std::uint64_t refused_plays_given = 0;  // a resumed boss's own refused play handed out (NoteRefusedPlay)
     std::uint64_t idle_stuck = 0;      // design-boss-owner-model-0144 P1c: still kIdleStillSteps with no hit: re-chosen
     std::uint64_t throne_stood = 0;    // design-boss-softlocks-0144 P3: a knuckle of ours seated past its partner's death: stood up
     std::uint64_t made_ours_mid_stun = 0;  // fix-kd-down-stall-0144: made ours in its old owner's stun: re-chosen
@@ -1012,7 +1013,8 @@ public:
     bool TestMove(std::string_view name, std::int32_t verb);
     // Row 178: whether this actor is a boss (never a plain enemy) on the brain path: a copy of it made ours
     // goes on through its own AI here (its move started over as ours, or its AI chooses again), so the Mover's
-    // issue-157 replay of the animation its AI wanted as a copy is not played over it. That replay put
+    // issue-157 replay of the animation its AI wanted as a copy is not played over it (a boss resumed between moves
+    // gets it from the Table: NoteRefusedPlay). That replay put
     // SpearAttack_Ready over Phantom Ganon's running RushAttack: its module waits for the dive's AS hold events
     // to return up, they never came, and he fell ~3 km (Geno's log). Plain enemies keep the replay (issue 157).
     bool RunsOwnMoveWhenOurs(std::uint64_t actor) const;
@@ -1163,6 +1165,12 @@ public:
     // fix-twinrova-hostquit-koume-hangs-0144 F2: (actor, command) start plays handed out since the last call, for the
     // objects' wake path (coop_objects.cpp Mover::PlayStart: the game's own play call, skip-if-same 0).
     std::vector<std::pair<std::uint64_t, std::string>> TakeStartPlays();
+    // A boss copy's own AI asked this body animation and the copy gate refused it (the objects' GateFrame). Its module
+    // plays an animation once, on entering a step, and then waits for its end. Made ours between moves its AI goes on
+    // in that step, so the play is handed out (TakeStartPlays): Volvagia stayed in 'InGroundWait' for good, her own
+    // 'Appear' refused just before the hand-over. Only the put move's own play counts (Made clears it), and only a
+    // resumed boss gets it: one whose move starts over or that chooses again plays its own (row 178).
+    void NoteRefusedPlay(std::uint64_t actor, std::string_view name);
     // P2 (coop_boss_sisters.h): this boss is alive and fighting here (its fight begun, no event on it, not dying).
     bool FightRuns(std::uint64_t actor) const;
     // P2: ours and fighting: its AI chooses again from its root brain verb, `wait` steps from now (at least
@@ -1553,6 +1561,7 @@ private:
         // since, asks nothing: the copy runs that move already (asking it again started King Dodongo's roll
         // over after every sword hit, on every hitter's screen).
         std::optional<BossAction> put_action;
+        std::string refused_play;  // its own AI's last refused play in the put move (NoteRefusedPlay)
         std::optional<std::string> put_variant;  // row 222 part 2: the variation it was put in with
         // Row 222 (review-01112-h): that named ask's places (bsa's action has none for it), for its restart (row 178).
         std::array<std::optional<coop::protocol::Vec3>, 3> put_variant_places{};
