@@ -512,8 +512,9 @@ void Director::Skip(const char* why, std::uint64_t now_us, Actions& out) {
         return;
     }
     if (ours_now_ && playing_->kind == Kind::intro && !AskedSetting(playing_->boss, "Appear").empty()) {
-        // fix-gohma-one-starter-0152: the skipped door cutscene left her out of her wait in her owner's game
-        // ('Walk_Start'): she fought from there in every game, and nobody's look-up started her Appear.
+        // fix-gohma-one-starter-0152: a skipped cutscene left her out of her wait in her owner's game ('Walk_Start').
+        // fix-gohma-no-drop-0152: that cutscene was her drop flow, which a joiner no longer plays (Join); what runs here
+        // now is our own door's event, and her owner's game still lets it end by itself (short; her body is in it).
         if (!std::exchange(playing_->kept_said, true)) {
             out.log.push_back(std::string(kBosses[playing_->boss].intro) + ": " + why +
                               ", but she is ours and waits only at its end: not skipped");
@@ -590,6 +591,22 @@ void Director::Join(std::uint8_t b, Kind kind, const Local& local, std::uint64_t
         out.log.push_back(std::string(boss.intro) + ": not played here: our game has not made the boss (" +
                           (at_door ? "only our own door's event makes it); walk in through the boss door (player "
                                    : "our Link is past its door: our own game's event in the room makes it) (player ") +
+                          std::to_string(f.starter) + " started it)");
+        return;
+    }
+    if (const CoopBoss::Room* own = RoomOf(boss); kind == Kind::intro && !AskedSetting(b, "Appear").empty() &&
+                                                  own != nullptr && (f.scene.empty() || f.scene == own->scene) &&
+                                                  local.boss_ours != false) {
+        // fix-gohma-no-drop-0152: in her own room her intro flow (Dm_Deku_BossIn) is not the door's cutscene but her
+        // drop from the ceiling itself, the scene her Appear asks. As a movie on our COPY it shows the starter's start
+        // (the copy runs its own in our event and is put back after). On her OWN body it ran the drop in her owner's
+        // game (gohma-1d8-run2 A14054 'C01-...', A15085 'Walk_Start'): the Appear was used up as a plain flow, asked by
+        // no boss and told to no copy, and she fought with no drop on the other screens. So it is played only on a
+        // body known to be another player's. Ours (or not read yet): the door's own event (the room's ShutIn) plays
+        // in our game by itself, and her Appear stays ours to ask, owed to the fight (AppearOwedOurs).
+        out.log.push_back(std::string(boss.intro) + ": not played here: in her own room it is her drop from the " +
+                          "ceiling, and she is " + (local.boss_ours ? "ours" : "not known to be another player's") +
+                          " (her Appear is her owner's ask); our own door's event plays (player " +
                           std::to_string(f.starter) + " started it)");
         return;
     }
@@ -1457,7 +1474,7 @@ void Director::Ours(const Request& r, const Local& local, std::uint64_t now_us, 
             Say(out, b, proto::BossSceneKind::intro_start, local);
             out.log.push_back(label + ": our game started it: the others in the area play it too" +
                               (AppearDue(b) && !playing_->own_appear && local.boss_ours
-                                   ? std::string(*local.boss_ours ? " (she is ours)" : " (she is another player's: claimed)")
+                                   ? std::string(*local.boss_ours ? " (she is ours)" : " (she is another player's)")
                                    : std::string()));
             ForgetStages(b);  // a new fight: none of its stages is past
         } else if (f.phase == Phase::intro) {
@@ -1976,21 +1993,9 @@ Actions Director::Tick(const Local& local, const std::vector<Request>& ours, std
         }
     }
     MergeStep(local, now_us, out);  // fix-twinrova-merge-0144
-    out.claim = StarterClaim(local);
     out.hold = Holds(local);  // build-boss-rally-pd
     last_hold_ = out.hold;
     return out;
-}
-
-std::optional<std::uint8_t> Director::StarterClaim(const Local& local) const {
-    for (std::uint8_t b = 0; b < fights_.size(); ++b) {
-        const Fight& f = fights_[b];
-        if (f.phase == Phase::intro && f.starter != 0 && f.starter == local.self && AppearDue(b) &&
-            FightRoom(b, f.scene) != nullptr && Here(b, local)) {
-            return b;
-        }
-    }
-    return std::nullopt;
 }
 
 bool Director::AppearDue(std::uint8_t boss) const {
@@ -2010,11 +2015,26 @@ void Director::NoteWait(std::uint8_t boss, std::optional<bool> pre_battle, bool 
     }
 }
 
-Director::Owed Director::AppearOwed(std::uint8_t boss, bool event_running) const {
-    if (!AppearDue(boss) || (in_[boss] & 1u) == 0 || wait_[boss] == false) {
+Director::Owed Director::AppearOwed(std::uint8_t boss, bool event_running, bool hurt) const {
+    // fix-gohma-no-drop-0152: "she fights already" is lost life, never an animation: within its owner's ask our copy
+    // shows the owner's scene or move, and a copy read "not in her wait" then lost its drop for good.
+    if (!AppearDue(boss) || (in_[boss] & 1u) == 0 || hurt) {
         return {};
     }
     const bool wait = !wait_[boss] || event_running || event_ || playing_;
+    return {wait ? Owed::What::wait : Owed::What::ask, AskedSetting(boss, "Appear")};
+}
+
+Director::Owed Director::AppearOwedOurs(std::uint8_t boss, bool event_running, bool hurt) const {
+    if (boss >= fights_.size() || !ours_now_ || !AppearDue(boss) || (in_[boss] & 1u) == 0 || hurt ||
+        wait_[boss] != false) {
+        return {};  // (her wait, or not read: her own AI finds our Link and asks it)
+    }
+    if (const CoopBoss::Room* room = RoomOf(kBosses[boss]);
+        room == nullptr || (!fights_[boss].scene.empty() && fights_[boss].scene != room->scene)) {
+        return {};  // (a boss rush stage: its own asker asks her Appear)
+    }
+    const bool wait = event_running || event_ || playing_;
     return {wait ? Owed::What::wait : Owed::What::ask, AskedSetting(boss, "Appear")};
 }
 
