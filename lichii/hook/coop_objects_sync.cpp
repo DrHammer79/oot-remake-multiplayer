@@ -2188,9 +2188,13 @@ std::vector<EnemyCopy> Sync::Creates() const {
         if (d.slot && (d.slot_bound || (d.address == 0 && last_tick_us_ < d.got_us + kSlotWaitUs))) {
             continue;
         }
+        if (last_tick_us_ < d.prop_wait_us) {
+            continue;  // (RemakeProp)
+        }
         // Trial P2 (N4): a made id with the elite bit is a run's elite (no other id has a counter that high).
         const bool elite = d.id.kind == proto::ObjectKind::made && (d.id.value & kRogueEliteBit) != 0;
-        // A Trial run's chest or pot: one that went (a pot thrown here) is broken, whatever its owner still says.
+        // A Trial run's chest or pot: one that went (a pot thrown here) is broken, whatever its owner still says. The
+        // director never makes it again by itself; one nobody broke comes back under a new key (RemakeProp).
         const bool prop = PropKind(d.id) != CoopRogueProp::Kind::none;
         // fix-trial-props-host-reload-0152: one our Link stands at in an event of theirs (they open it) goes when that
         // event is over: the game's opening waits for its chest.
@@ -2210,8 +2214,10 @@ bool Sync::OpensProp(const proto::ObjectId& id, const proto::Vec3& at) const {
 Sync::PropGone Sync::PropLeft(const Object& o, std::uint8_t self) const {
     PropGone g{o.id, o.name, o.position, o.prop_hit_by, o.prop_hit_by != 0 || (o.life && *o.life <= 0),
                o.address, o.prop_struck_by};
-    const bool by_us = g.by == 0 && (o.ours_hit_at != 0 ||
-                                     (o.breakable && player_ && Distance(o.position, *player_) <= kBreakNearM));
+    g.broken = g.broken || o.prop_fell;
+    const bool by_us = g.by == 0 && !o.prop_fell &&
+                       (o.ours_hit_at != 0 ||
+                        (o.breakable && player_ && Distance(o.position, *player_) <= kBreakNearM));
     if (by_us) {
         g.by = self;
         g.broken = g.broken || o.breakable;
@@ -2224,6 +2230,44 @@ Sync::PropGone Sync::PropLeft(const Object& o, std::uint8_t self) const {
         g.broken = true;
     }
     return g;
+}
+
+bool Sync::BrokeAlone(const Object& o, const PropGone& g) const {
+    return PropKind(o.id) == CoopRogueProp::Kind::pot && g.broken && g.by == 0 && o.dead_at == 0 &&
+           (o.prop_fell || o.hit_sum == 0);  // (a hit still to be sent: its owner's breaks by it)
+}
+
+bool Sync::RemakeProp(const Object& o, std::uint64_t now_us) {
+    const auto it = std::find_if(decided_.begin(), decided_.end(), [&o](const auto& e) {
+        return e.second.id == o.id && e.second.address == o.address && !e.second.removed;
+    });
+    if (it == decided_.end()) {
+        return false;
+    }
+    const std::string how = o.prop_fell ? "its own fall broke it here" : "it broke here with nobody's hit";
+    if (it->second.prop_remakes >= kPropRemakes) {
+        notes_.emplace_back("rogue: prop: " + how + ", made again " + std::to_string(kPropRemakes) +
+                            " times already: left broken in our game only: " + o.name);
+        return false;
+    }
+    Decided d = it->second;
+    ++d.prop_remakes;
+    d.prop_wait_us = now_us + kPropRemakeUs;
+    d.address = 0;
+    d.dead = false;
+    d.got_us = d.prop_wait_us;
+    if (!o.received.empty()) {
+        d.position = o.received.back().position;  // (where it lies in its owner's game, not where it was made)
+    }
+    notes_.emplace_back("rogue: prop: " + how + ", its owner's (player " + std::to_string(OwnerOf(o.id)) +
+                        ") still stands: made again (" + std::to_string(d.prop_remakes) + " of " +
+                        std::to_string(kPropRemakes) + "): " + o.name);
+    // A new key: to the director it is another copy than the one that went.
+    const std::uint64_t old = it->first;
+    std::erase_if(bound_, [old](const auto& e) { return e.second == old; });
+    decided_.erase(it);
+    decided_.emplace(next_key_++, std::move(d));
+    return true;
 }
 
 void Sync::SayPropEnded(const PropGone& g, std::uint16_t epoch, std::vector<proto::Message>& send) {
@@ -2319,10 +2363,11 @@ std::vector<Sync::PropHere> Sync::PropsHere() const {
     return out;
 }
 
-void Sync::SetPropsStruck(const std::set<std::uint64_t>& struck) {
+void Sync::SetPropsStruck(const std::set<std::uint64_t>& struck, const std::set<std::uint64_t>& fell) {
     for (auto& [address, o] : objects_) {
         if (PropKind(o.id) != CoopRogueProp::Kind::none) {
             o.prop_struck = struck.contains(address);
+            o.prop_fell = !o.prop_struck && fell.contains(address);
         }
     }
 }
@@ -4379,8 +4424,11 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
         if (PropKind(o.id) != CoopRogueProp::Kind::none && owner != owners_.end() && owner->second.player != 0 &&
             owner->second.player != self) {
             // Broken here first (our hit goes to its owner): the owner's word on who broke it comes after (PropRemoved).
-            if (props_left_.size() >= kPropsLeftMax) props_left_.erase(props_left_.begin());
-            props_left_[o.id] = PropLeft(o, self);
+            PropGone g = PropLeft(o, self);
+            if (!BrokeAlone(o, g) || !RemakeProp(o, now_us)) {
+                if (props_left_.size() >= kPropsLeftMax) props_left_.erase(props_left_.begin());
+                props_left_[o.id] = std::move(g);
+            }
         }
         if (PropKind(o.id) != CoopRogueProp::Kind::none && owner != owners_.end() && owner->second.player == self) {
             PropGone g = PropLeft(o, self);
@@ -5137,8 +5185,9 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
         // Our hits on a copy, summed over 100 ms, go to the owner.
         if (o.hit_sum > 0 && now_us - o.hit_since >= kDamageSumUs &&
             (known || now_us - o.hit_since >= kHitKeepUs)) {
-            // (not between a HANDOVER_STATE and its owner news: it is ours already, the fall is in its life)
-            if (known && owner->second.player != self && now_us >= o.handed_until) {
+            // (not between a HANDOVER_STATE and its owner news: it is ours already, the fall is in its life; nor a
+            // pot's copy its own fall broke: no hit of ours)
+            if (known && owner->second.player != self && now_us >= o.handed_until && !o.prop_fell) {
                 proto::Damage d;
                 d.id = o.id;
                 d.epoch = owner->second.epoch;
@@ -5947,7 +5996,9 @@ void Sync::Flush(std::uint8_t self, std::uint64_t now_us, std::vector<Object>& g
             continue;
         }
         bool broken_here = false;
-        if (o.breakable && player_ && (!o.life || *o.life > 0)) {
+        if (o.prop_fell) {
+            o.hit_sum = 0;  // (no hit of ours: its owner's still stands)
+        } else if (o.breakable && player_ && (!o.life || *o.life > 0)) {
             const float dx = o.position[0] - (*player_)[0];
             const float dy = o.position[1] - (*player_)[1];
             const float dz = o.position[2] - (*player_)[2];

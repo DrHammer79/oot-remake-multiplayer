@@ -10292,7 +10292,7 @@ private:
             sync_.ShareProp(s.address, s.actor, s.kind);
         }
         if (session) {
-            sync_.SetPropsStruck(out.struck);
+            sync_.SetPropsStruck(out.struck, out.fell);
         }
         std::vector<CoopSpawn::Doomed> doomed;
         for (const u64 a : out.doomed) {

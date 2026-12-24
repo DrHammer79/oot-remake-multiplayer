@@ -119,9 +119,10 @@ struct Out {
     };
     std::vector<Ask> asks;                  // the director's list
     std::vector<std::uint64_t> doomed;      // to delete now
-    std::vector<Share> share;               // bound now: a made id each
+    std::vector<Share> share;               // to tell the others of from now on: a made id each
     std::vector<std::uint64_t> lit;         // torches that burn
     std::set<std::uint64_t> struck;         // the pots here our Link's own hit or throw reached (each game's own)
+    std::set<std::uint64_t> fell;           // ... and those their own fall broke, in nobody's hands
     std::vector<std::string> lines;
     std::vector<std::string> notices;
 };
@@ -155,8 +156,8 @@ public:
     Out Step(const Walk& walk);
     // Ours are listed, asked, or a command waits: the walk goes on for them with no run too.
     bool Busy() const;
-    // The objects sync leaves this actor alone this walk: a local one of ours, or one that may be ours and is not bound
-    // yet (made at run time, no placement).
+    // The objects sync leaves this actor alone this walk: a local one of ours, a pot of ours still falling, or one that
+    // may be ours and is not bound yet (made at run time, no placement).
     bool KeepsFromSync(std::uint64_t address, std::string_view actor) const;
     // A new game run: its actors are gone.
     void Reset();
@@ -252,6 +253,7 @@ private:
         std::uint64_t seen_ms = 0;
         std::uint64_t lifted_ms = 0;  // our Link held it last (0: never)
         bool struck = false;
+        bool fell = false;
     };
 
     bool AllowedLocked() const;
