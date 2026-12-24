@@ -34,6 +34,7 @@
 #include "coop_pose.h"  // anim-sync-all P2: CopyTarget
 #include "coop_projectiles.h"
 #include "coop_puppet.h"
+#include "coop_weak_point.h"
 
 namespace Core {
 class System;
@@ -165,6 +166,9 @@ struct Copy {
     // worked out at the present and written on later game frames a different time apart: uneven steps). Unset:
     // written where it is (an explosion's place, a copy our Link takes, enemies, drops, rides, forms).
     std::optional<Vec3> velocity;
+    // design-boss-weak-points-0153, with Act::release: the speed its rigid body is given once as the director lets go of
+    // it (it was moved by place writes, so its body has none), by the game's own call.
+    std::optional<Vec3> launch;
     // Row 414 step 2: held (`held`) in this player's hands (CoopLiftPlayer::object_hold::kPlayers: none). The
     // director makes it as the game's own bomb when that player's real Player can hold it (object_hold::
     // HeldBombIsGameBomb) and hands it to that Lifter (CoopPuppet::SetBombHolders); no place of ours while held.
@@ -215,6 +219,14 @@ public:
     // before the first Tick (the network thread reads it).
     void SetBombShare(bool on) { bomb_share_ = on; }
     bool BombShare() const { return bomb_share_; }
+    // design-boss-weak-points-0153, present thread, before Tick: our own King Dodongo inhaling (nullopt: not). Another
+    // player's bomb in front of his mouth is then taken with the bomb share's own hand-over (coop_weak_point.h).
+    void SetMouth(std::optional<CoopWeakPoint::Mouth> mouth) { mouth_ = std::move(mouth); }
+    // fix-king-dodongo-bomb-eaten-0152, after Tick: the live bombs taken for his mouth (asked for, then ours), for
+    // his bomb slot (coop_weak_point.h). A bomb our Link lifted is not one.
+    std::vector<CoopWeakPoint::MouthBomb> MouthBombs() const;
+    // Other players' shots that ended as a hit since the last call, each told once.
+    std::vector<CoopWeakPoint::ShotEnd> TakeShotEnds() { return std::exchange(shot_ends_, {}); }
     // Present thread, before Tick: the pouch's "Bomb" count (a stash).
     void SetPouch(std::optional<int> count, std::uint64_t now_us) { pouch_.Read(count, now_us); }
     // fix-owner5b-u4, present thread, before Tick: the pouch's "Bombchu" count (a bombchu put away).
@@ -449,6 +461,7 @@ private:
         // checks it is still the same actor).
         std::uint16_t epoch = 0;
         bool taken = false;
+        bool mouth = false;  // fix-king-dodongo-bomb-eaten-0152: taken for our boss's mouth (Remote::mouth)
         std::optional<std::uint64_t> blow_at;
         bool blown = false;
         std::uint64_t vtable = 0;
@@ -505,6 +518,12 @@ private:
         // Refused (or no answer): not asked again until its animation stops
         // saying Lifted (our Link let go of it).
         bool refused = false;
+        // design-boss-weak-points-0153: `taking` for our inhaling boss (not our Link's lift: never held here), and a
+        // take of that kind refused (not asked again for this bomb).
+        bool mouth = false;
+        bool mouth_refused = false;
+        std::uint64_t loose_at = 0;  // its owner's time of its first sample out of the hands (0: held)
+        Vec3 way{};  // its velocity when its owner's remove came (Track::Stop clears the track's)
         std::optional<coop::protocol::HandoverState> adopt;
         Vec3 Position() const { return track.Empty() ? Vec3{} : track.Last().position; }
     };
@@ -539,6 +558,8 @@ private:
     // handed copy, and a sample of our own for an answer.
     void Bombs(std::uint8_t self, std::uint64_t now_us, std::vector<coop::protocol::Message>& send);
     void Adopt(std::uint64_t now_us);
+    // design-boss-weak-points-0153: BOMB_TAKE for the copies in front of our inhaling boss.
+    void MouthTakes(std::uint64_t now_us, std::vector<coop::protocol::Message>& send);
     coop::protocol::ObjectState StateOf(const Own& m, std::uint64_t now_us) const;
     std::optional<float> FuseOf(const Own& m, std::uint64_t now_us) const;
 
@@ -627,6 +648,10 @@ private:
 
     // Phase 2 (bomb share).
     std::atomic<bool> bomb_share_{false};
+    std::optional<CoopWeakPoint::Mouth> mouth_;               // SetMouth
+    std::uint64_t mouth_at_ = 0;                              // the last walk with one
+    std::map<std::uint64_t, Vec3> launches_;                  // copy key -> Copy::launch, while in releasing_
+    std::vector<CoopWeakPoint::ShotEnd> shot_ends_;           // TakeShotEnds
     std::vector<coop::protocol::Message> bomb_inbox_;  // under inbox_mutex_
     CoopBombShare::Takes takes_;
     CoopBombShare::PouchWatch pouch_;
@@ -927,6 +952,7 @@ private:
         bool prop = false;    // Copy::prop: in the props' share
         bool reflected = false;  // row 177: our Link sent this shot copy back (said once)
         int hits_noted = 0;      // row 177: its hit lists logged (at most 3 times, when not empty)
+        bool launched = false;  // Copy::launch was given (or could not be) once
         std::uint64_t let_go_since_ms = 0;  // row 414 step 2: its delete waits for a holder's Lifter to let go
         // design-copy-giveup-retry-0141
         int tries = 0;                     // create calls made for this key in this round (1: the first)
@@ -941,7 +967,7 @@ private:
         std::uint64_t loading_said_ms = 0;  // played_ms at which "still loading" is said next
         bool link_gap = false;             // our Link left the world (same scene) while it was being made
     };
-    enum class Pending { none, malloc, create, take, drop, remove, search, emit };
+    enum class Pending { none, malloc, create, take, drop, remove, search, emit, launch };
 
     void NewFrame(CoopPuppet::Guest& guest, std::uint64_t now_ms);
     std::optional<CoopPuppet::Call> Next(CoopPuppet::Guest& guest, std::uint64_t now_ms);
@@ -955,6 +981,8 @@ private:
     // live copy with a Copy::effect not played yet.
     std::optional<CoopPuppet::Call> NextEmit(CoopPuppet::Guest& guest);
     std::optional<CoopPuppet::Call> EmitCall(CoopPuppet::Guest& guest, std::size_t i);
+    // Copy::launch: OneShotPhysicsRigidBodySetVelocityMps's own call for the live copy of slot `i`.
+    std::optional<CoopPuppet::Call> LaunchCall(CoopPuppet::Guest& guest, std::size_t i, const Vec3& speed);
     std::uint64_t NameCellOf(CoopPuppet::Guest& guest, const std::string& name);
     std::uint64_t ELinkUser(CoopPuppet::Guest& guest, std::uint64_t actor) const;
     // The SLink user (the sound's: XLink component + 0x78), or 0.
