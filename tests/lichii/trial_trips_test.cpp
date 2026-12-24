@@ -1166,6 +1166,24 @@ TEST_CASE("trial trips: the title is not reached at Start: the trip stops and th
     CHECK(g.loaded_mark == 160);
 }
 
+TEST_CASE("save folder: the choice of saves is read back after a restart, and one that cannot be kept is said") {
+    World w("coop_save_set_kept");
+    Game& g = w.game;
+    CoopSave::NoteTitle(true);
+    const auto restarted = [] {   // (what the next start reads)
+        CoopSave::g_set_read = false, CoopSave::g_mp_saves = false;
+        return CoopSave::MultiplayerSaves();
+    };
+    CHECK(CoopSave::ChooseSaveSet(true).find("could not") == std::string::npos);
+    CHECK(g.mounted.filename().string().ends_with("-mp"));
+    CHECK(restarted());
+    // (no new file can be made beside it, as on a full disk: the old one stays whole, and the player is told)
+    WriteFile(g.root / "coop-saves.ini.new" / "in the way", Bytes(1, 1));
+    CHECK(CoopSave::ChooseSaveSet(false).find("could not be kept") != std::string::npos);
+    CHECK(g.mounted == g.own);
+    CHECK(restarted());
+}
+
 TEST_CASE("save folder: a slot of a write cut off by the game's end is back before the title lists the saves") {
     World w("coop_save_cut_title");
     Game& g = w.game;
