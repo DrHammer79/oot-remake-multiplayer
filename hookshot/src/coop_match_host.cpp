@@ -269,6 +269,16 @@ std::string Leftover::Tick(const LeftFacts& f) {
 }
 
 Out Matcher::Tick(const Facts& f, const coop::protocol::MatchPlan& plan) {
+    Out out = Decide(f, plan);
+    if (out.why_not == why_not_) {
+        out.why_not.clear();   // (said)
+    } else {
+        why_not_ = out.why_not;
+    }
+    return out;
+}
+
+Out Matcher::Decide(const Facts& f, const coop::protocol::MatchPlan& plan) {
     Out out;
     if (!f.guest || !f.lists_known) {
         notice_from_ = 0;
@@ -277,6 +287,8 @@ Out Matcher::Tick(const Facts& f, const coop::protocol::MatchPlan& plan) {
             told_off_.clear();
             told_waiting_ = false;
             acted_.clear();
+        } else {
+            out.why_not = "the host's mod list, or this game's own, is not known yet";
         }
         return out;
     }
@@ -291,10 +303,16 @@ Out Matcher::Tick(const Facts& f, const coop::protocol::MatchPlan& plan) {
     }
     if (!plan.switches() || !f.option_on || key == acted_) {
         notice_from_ = 0;
+        out.why_not = !plan.switches() ? "nothing to switch (the Mods tab lists " +
+                                             Count(f.differences, "difference", "differences") + ")"
+                      : !f.option_on   ? std::string(kOptionKey) + " is off"
+                                       : std::string("these switches were asked for already in this session");
         return out;
     }
+    out.holds_load = true;
     if (!f.at_title) {
         notice_from_ = 0;
+        out.why_not = "not at the title";
         if (!told_waiting_) {
             told_waiting_ = true;
             out.lines.push_back("Your mods differ from the host's: they are matched at the title.");

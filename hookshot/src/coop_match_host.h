@@ -12,6 +12,7 @@
 // No game, no network here: the module glue is in coop_mods_runtime.cpp and coop_start_merge_module.cpp.
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <optional>
@@ -85,16 +86,21 @@ struct Facts {
     std::string host;                    // the host's name; empty: "the host"
     std::vector<std::string> off_names;  // plan.off as the Mods tab names them
     bool builds = false;                 // a mod to switch has code patches: the next start may build the game again
+    std::size_t differences = 0;         // what the Mods tab lists as differing (for why_not)
 };
 struct Out {
     std::vector<std::string> lines;   // for the chat, each once
     bool act = false;                 // record, AskOn each switch, rejoin_once, restart: now
+    bool holds_load = false;          // a match is on its way: the host's save must not load by itself before it
+    std::string why_not;              // for the log: why a guest's mods are not matched now, once per change
 };
 class Matcher {
 public:
     Out Tick(const Facts& f, const coop::protocol::MatchPlan& plan);
 
 private:
+    Out Decide(const Facts& f, const coop::protocol::MatchPlan& plan);
+    std::string why_not_;             // as last said
     std::string told_;                // the plan last told (its key)
     std::string told_off_;            // the plan whose OffLine was said (a notice started again does not repeat it)
     bool told_waiting_ = false;       // its "at the title" line said
