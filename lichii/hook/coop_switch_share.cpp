@@ -238,6 +238,12 @@ std::vector<Hold> Sharer::Tick(const std::string& scene, const std::vector<Seen>
             }
             continue;  // what our plug says now is our hold, not a press of ours
         }
+        // switch-look: not held, so our switch is only shown pressed (nothing that writes its OnState). A kind that stays
+        // on once told waits for its event instead.
+        if (const auto look = CoopSwitchLook::KindOf(v.line->name);
+            remote_on && look != CoopSwitchLook::Kind::none && !CoopSwitchLook::Latches(look)) {
+            looks_.push_back({v.address, v.line->name, s.sent_on, true});
+        }
         if (now_ms < s.echo_until_ms || !v.on || s.lit_for_other) continue;
         const auto message = [&](bool on) {
             coop::protocol::SwitchState m;

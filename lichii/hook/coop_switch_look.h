@@ -18,10 +18,18 @@
 //   weight_plate Obj_InsideJabu_Jabu_StepSwitch_A_03: its unwired input BootUp while the other's press lasts.
 //   eye          Obj_EyeSwitch_A_02, A_03, GlassTruth_A_02: board bools isActive and isInitActive (writes no output).
 //   timed_eye    Obj_EyeSwitch_A_05: its own animation commands OnWait and OffWait (writes no output).
+//   timed_plate and weight_plate while the switch share only waits (Look::look_only: our asker could still fire, and
+//                BootUp would make the plate write the OnState that raises it): its own animations Button_Pushed and
+//                Lock_Locked on their partial slots, let go with Button_Wait and Lock_Wait. The body does not move.
 //   hammer       Obj_HammerSwitch_A_01: board IsFirstOn 0, then CurrentState 1 (its press animation, then 2 itself).
 //   crystal      the SwitchHitOnce ones: board bool Active.
 //
-// Two sources: the lines the switch share holds (they are held only when no asker of ours can fire), and the room
+// Awake: the game skips the calc of a far actor (coop_copy_awake.h), and of the eye switches even in view (their LOD
+// setting AlwaysCalcSkipInFront): the value is set and no AI reads it, so the eye stayed open (lane run NEXT2-222). A
+// told switch is therefore kept awake for kAwakeMs (Looker::Awake, CoopCopyAwake::Table::PublishLooks). kCheckMs after
+// the telling it is read back: a value put back is set again, an eye that still shows open plays OnWait.
+//
+// Two sources: the lines the switch share holds or waits for (look_only), and the room
 // events of coop_eye_switch.h's table once our game has them played. latch_plate, hammer and crystal write OnState
 // themselves, so an event's switch of those kinds waits until our asker is gone or its guard flag is on: no replay.
 // An event played before we came to the switch changes nothing: the room's own load decides then, as in solo.
@@ -58,11 +66,15 @@ inline bool WaitsForAsker(Kind kind) { return Latches(kind); }
 inline constexpr std::uint64_t kFindMs = 1000;    // a value not found this long is given up
 inline constexpr std::uint64_t kSettleMs = 300;   // after a let-go: the switch's AI puts its own output back
 inline constexpr std::uint64_t kWantMs = 2000;    // no walk this long (a load): the holds are over
+inline constexpr std::uint64_t kAwakeMs = 5000;   // a switch told, or let go, is kept awake this long
+inline constexpr std::uint64_t kCheckMs = 1000;   // a told switch is read back this often
+inline constexpr int kRetells = 5;                // told again at most, one hold
 
 struct Look {
     std::uint64_t address = 0;
     std::string_view name;  // the actor's, of a static table
     bool ours = false;      // our own player pressed it too, or stands on it
+    bool look_only = false;  // the share does not hold it (our asker could fire): nothing that writes its OnState
     bool operator==(const Look&) const = default;
 };
 
@@ -93,6 +105,8 @@ public:
     std::optional<CoopPuppet::Call> Step(CoopPuppet::Guest& guest, bool after_call, std::uint64_t result,
                                          std::uint64_t now_ms);
     std::vector<std::string> TakeNotes();
+    // The switches to keep awake now (present thread, after Want).
+    std::vector<std::uint64_t> Awake(std::uint64_t now_ms);
 
 private:
     struct State {
@@ -101,7 +115,11 @@ private:
         bool held = false;
         bool let_go = false;           // the release has begun
         bool ours = false;             // Look::ours at any walk of this hold
+        bool look_only = false;        // Look::look_only; once told by its input it stays so
         std::size_t step = 0;          // of the kind's steps, done so far
+        int retells = 0;
+        bool checked = false;          // the read-back line is said
+        std::uint64_t check_ms = 0;    // the next read-back
         bool told = false;             // we changed something
         bool noted = false;
         std::uint64_t since_ms = 0;    // the hold or the let-go began
@@ -115,7 +133,12 @@ private:
                                              std::string_view key, bool is_s32, std::uint32_t value,
                                              std::uint64_t now_ms);
     void SetBootUp(CoopPuppet::Guest& guest, std::uint64_t actor, State& s, std::uint8_t value, std::uint64_t now_ms);
-    std::optional<CoopPuppet::Call> Play(CoopPuppet::Guest& guest, std::uint64_t actor, std::string_view command);
+    std::optional<CoopPuppet::Call> Play(CoopPuppet::Guest& guest, std::uint64_t actor, std::size_t command,
+                                         std::int32_t slot = 0);
+    std::optional<CoopPuppet::Call> PlayPart(CoopPuppet::Guest& guest, std::uint64_t actor, State& s, bool lock,
+                                             bool on, std::uint64_t now_ms);
+    std::optional<CoopPuppet::Call> Check(CoopPuppet::Guest& guest, std::uint64_t actor, State& s,
+                                          std::uint64_t now_ms);
     void Release(State& s, std::uint64_t now_ms);
     void Note(const State& s, const std::string& what);
 
@@ -125,8 +148,9 @@ private:
     std::uint64_t main_ = 0;
     std::uint64_t wanted_ms_ = 0;
     std::vector<std::string> notes_;
+    std::map<std::uint64_t, std::uint64_t> awake_;  // by actor: until when
     std::deque<std::uint64_t> frame_;  // still to look at this frame
-    std::uint64_t block_ = 0;          // for the animation call only
+    std::uint64_t block_ = 0;          // for the animation call only: the request, then a cell for each command
     bool asked_malloc_ = false;
     bool failed_ = false;
 };

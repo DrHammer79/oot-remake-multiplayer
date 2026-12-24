@@ -6504,6 +6504,7 @@ private:
                 }
             }
             looker.Want(looks, here, main_, SteadyNowMs());
+            CoopCopyAwake::TheTable().PublishLooks(looker.Awake(SteadyNowMs()));  // its AI runs, so it reads what it is told
             for (const auto& line : looker.TakeNotes()) {
                 LOG_INFO(Core, "coop: {}", line);
             }

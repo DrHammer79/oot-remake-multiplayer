@@ -1032,3 +1032,36 @@ TEST_CASE("switch share: switch-look: a held plate is given to the look, and sta
     REQUIRE(g.sent.size() == 1);
     CHECK(g.sent[0].on);
 }
+
+TEST_CASE("switch share: NEXT2-222: a timed plate that waits for its load guard is shown pressed, not held") {
+    const CoopRoomObjects::SwitchPlug* line = nullptr;
+    for (const auto& l : CoopRoomObjects::SwitchPlugs()) {
+        if (l.name == "Obj_StepSwitch_A_02" && l.scene == "InsideTheDekuTree") line = &l;
+    }
+    REQUIRE(line != nullptr);
+    Sharer b;
+    std::vector<proto::SwitchState> out;
+    std::vector<std::string> notes;
+    Seen seen{line, 0x2000, false, true, false, std::nullopt};  // its load guard is off
+    b.Tick("InsideTheDekuTree", {seen}, true, 2, 1000, out, notes);
+    CHECK(b.TakeLooks().empty());
+    proto::SwitchState m;
+    m.player_number = 1;
+    m.scene = "InsideTheDekuTree";
+    m.name = std::string(line->name);
+    m.place = line->place;
+    m.plug = PlugKey(line->plug);
+    m.on = true;
+    b.Receive(m, 1050);
+    CHECK(b.Tick("InsideTheDekuTree", {seen}, true, 2, 1100, out, notes).empty());
+    const auto looks = b.TakeLooks();
+    REQUIRE(looks.size() == 1);
+    CHECK(looks[0].address == 0x2000);
+    CHECK(looks[0].look_only);
+    CHECK_FALSE(looks[0].ours);
+    m.on = false;
+    b.Receive(m, 1150);
+    for (std::uint64_t now = 1200; now < 4000; now += 100) b.Tick("InsideTheDekuTree", {seen}, true, 2, now, out, notes);
+    CHECK(b.TakeLooks().empty());
+    CHECK(out.empty());
+}

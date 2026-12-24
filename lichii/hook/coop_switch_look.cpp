@@ -2,19 +2,26 @@
 #include "coop_switch_look.h"
 
 #include <array>
+#include <cstdio>
 #include <cstring>
 
 #include "coop/protocol/codec.hpp"
+#include "coop_copy_awake.h"
 #include "coop_fairy.h"
 #include "coop_logic_set.h"
+#include "coop_ocarina.h"
 #include "coop_pivot.h"
 
 namespace CoopSwitchLook {
 
 namespace {
 constexpr std::size_t kMaxNotes = 64;       // waiting for the walk at most
-constexpr std::size_t kPlaySize = 0x30;     // the play request (as coop_rogue_chest_lid.cpp), its text after it
+constexpr std::size_t kPlaySize = 0x30;     // the play request (as coop_rogue_chest_lid.cpp), its texts after it
 constexpr std::size_t kTextSize = 0x10;
+// A cell for each command: a slot keeps the pointer to its command's name, so a text in use is never overwritten.
+constexpr std::array<std::string_view, 6> kCommands{"OnWait",      "OffWait",     "Button_Pushed",
+                                                    "Button_Wait", "Lock_Locked", "Lock_Wait"};
+constexpr std::size_t kOnWait = 0, kOffWait = 1, kButtonPushed = 2, kButtonWait = 3, kLockLocked = 4, kLockWait = 5;
 
 struct Name {
     std::string_view actor;
@@ -43,6 +50,30 @@ constexpr Name kNames[] = {
 std::optional<std::uint8_t> OnState(CoopPuppet::Guest& guest, std::uint64_t actor) {
     const auto plug = CoopLogicSet::BoolPlug(guest, actor, coop::protocol::flag_hash("OnState"));
     return plug ? plug->value : std::nullopt;
+}
+
+std::vector<std::string> Commands(CoopPuppet::Guest& guest, std::uint64_t actor) {
+    return CoopOcarina::AsSlotCommands(
+        [&guest](std::uint64_t at) -> std::optional<std::uint64_t> {
+            std::uint64_t v = 0;
+            return guest.Read(at, &v, 8) ? std::optional(v) : std::nullopt;
+        },
+        actor);
+}
+
+// The slot of a plate's button or lock part, by the command it shows now.
+std::optional<std::size_t> PartSlot(const std::vector<std::string>& commands, bool lock) {
+    for (std::size_t i = 0; i < commands.size(); ++i) {
+        const std::string& c = commands[i];
+        if (lock ? c.starts_with("Lock") : c.starts_with("Button_") || c.starts_with("Push")) return i;
+    }
+    return std::nullopt;
+}
+
+std::string Joined(const std::vector<std::string>& commands) {
+    std::string out;
+    for (const std::string& c : commands) out += (out.empty() ? "" : ", ") + c;
+    return out.empty() ? "none read" : out;
 }
 }  // namespace
 
@@ -91,7 +122,10 @@ void Looker::Want(const std::vector<Look>& on, const std::vector<Look>& here, st
     for (auto& kv : states_) {
         bool still = false;
         for (const Look& l : on) still = still || (l.address == kv.first && l.name == kv.second.name);
-        if (kv.second.held && !still) Release(kv.second, now_ms);
+        if (kv.second.held && !still) {
+            Release(kv.second, now_ms);
+            if (kv.second.told) awake_[kv.first] = now_ms + kAwakeMs;
+        }
     }
     for (const Look& l : on) {
         const Kind kind = KindOf(l.name);
@@ -99,15 +133,31 @@ void Looker::Want(const std::vector<Look>& on, const std::vector<Look>& here, st
         State& s = states_[l.address];
         if (s.held && s.name == l.name) {
             s.ours = s.ours || l.ours;
+            if (s.look_only && !l.look_only) {  // held from now on: told by its input after all
+                s.look_only = false;
+                s.step = 0;
+                s.since_ms = now_ms;
+                awake_[l.address] = now_ms + kAwakeMs;
+            }
             continue;
         }
         s = State{};
         s.ours = l.ours;
+        s.look_only = l.look_only && (kind == Kind::timed_plate || kind == Kind::weight_plate);
         s.name = l.name;
         s.kind = kind;
         s.held = true;
         s.since_ms = now_ms;
+        awake_[l.address] = now_ms + kAwakeMs;
     }
+}
+
+std::vector<std::uint64_t> Looker::Awake(std::uint64_t now_ms) {
+    std::lock_guard lock(mutex_);
+    std::erase_if(awake_, [now_ms](const auto& a) { return now_ms > a.second; });
+    std::vector<std::uint64_t> out;
+    for (const auto& a : awake_) out.push_back(a.first);
+    return out;
 }
 
 std::vector<std::string> Looker::TakeNotes() {
@@ -173,15 +223,17 @@ void Looker::SetBootUp(CoopPuppet::Guest& guest, std::uint64_t actor, State& s, 
     ++s.step;
 }
 
-std::optional<CoopPuppet::Call> Looker::Play(CoopPuppet::Guest& guest, std::uint64_t actor, std::string_view command) {
+std::optional<CoopPuppet::Call> Looker::Play(CoopPuppet::Guest& guest, std::uint64_t actor, std::size_t command,
+                                             std::int32_t slot) {
+    if (block_ == 0) return std::nullopt;
     std::array<char, kTextSize> text{};
-    if (command.size() >= text.size()) return std::nullopt;
-    std::memcpy(text.data(), command.data(), command.size());
-    const std::uint64_t name = block_ + kPlaySize;
+    std::memcpy(text.data(), kCommands[command].data(), kCommands[command].size());
+    const std::uint64_t name = block_ + kPlaySize + kTextSize * command;
     std::array<std::uint8_t, kPlaySize> request{};
     const float rate = 1.0f, unset = -1.0f;
     std::memcpy(request.data(), &actor, 8);
     std::memcpy(request.data() + 0x08, &name, 8);
+    std::memcpy(request.data() + 0x10, &slot, 4);
     std::memcpy(request.data() + CoopPuppet::addr::kPlayRate, &rate, 4);
     std::memcpy(request.data() + 0x18, &unset, 4);
     std::memcpy(request.data() + 0x1c, &unset, 4);
@@ -194,8 +246,87 @@ std::optional<CoopPuppet::Call> Looker::Play(CoopPuppet::Guest& guest, std::uint
     return c;
 }
 
+// One part of a plate shown pressed or up by its own animation. Moves on when it is asked, shows it already, or the
+// plate has no such part.
+std::optional<CoopPuppet::Call> Looker::PlayPart(CoopPuppet::Guest& guest, std::uint64_t actor, State& s, bool lock,
+                                                 bool on, std::uint64_t now_ms) {
+    const std::size_t command = lock ? (on ? kLockLocked : kLockWait) : (on ? kButtonPushed : kButtonWait);
+    const auto shown = Commands(guest, actor);
+    const auto slot = PartSlot(shown, lock);
+    if (!slot) {
+        if (lock) {
+            ++s.step;
+        } else if (now_ms > s.since_ms + kFindMs) {
+            Note(s, "no button animation found (" + Joined(shown) + "): left as it is");
+            s.step = SIZE_MAX;
+        }
+        return std::nullopt;
+    }
+    if (shown[*slot] == kCommands[command]) {
+        ++s.step;
+        return std::nullopt;
+    }
+    const auto call = Play(guest, actor, command, static_cast<std::int32_t>(*slot));
+    if (call) {
+        s.told = s.told || on;
+        ++s.step;
+    }
+    return call;
+}
+
+// A told switch read back: said once, and told again when the game put it back.
+std::optional<CoopPuppet::Call> Looker::Check(CoopPuppet::Guest& guest, std::uint64_t actor, State& s,
+                                              std::uint64_t now_ms) {
+    s.check_ms = now_ms + kCheckMs;
+    const auto shown = Commands(guest, actor);
+    std::string values;
+    bool put_back = false;
+    if (s.kind == Kind::eye) {
+        const CoopPivot::ReadFn read = [&guest](std::uint64_t a, void* p, std::size_t n) { return guest.Read(a, p, n); };
+        for (const char* key : {"isActive", "isInitActive"}) {
+            const auto at = CoopPivot::FindAiKey(read, actor, key, false);
+            const auto v = at ? CoopPivot::BoardValue(read, at->board, at->index, false) : std::nullopt;
+            values += std::string(key) + " " + (v ? std::to_string(*v) : "?") + ", ";
+            put_back = put_back || v == 0;
+        }
+    }
+    if (!s.checked) {
+        s.checked = true;
+        std::uint32_t requests = 0;
+        guest.Read(actor + CoopCopyAwake::kActorRequests, &requests, sizeof requests);
+        char text[24];
+        std::snprintf(text, sizeof text, "%#x", static_cast<unsigned>(requests));
+        Note(s, "read back: " + values + "animations " + Joined(shown) + ", requests " + text);
+    }
+    if (s.retells >= kRetells) return std::nullopt;
+    if (s.look_only) {  // our own player's press ended while the other's lasts: its AI showed it up again
+        const auto slot = PartSlot(shown, false);
+        put_back = slot && shown[*slot] == kCommands[kButtonWait] && OnState(guest, actor) != std::uint8_t{1};
+    }
+    if (put_back) {
+        ++s.retells;
+        s.step = 0;
+        s.since_ms = now_ms;
+        awake_[actor] = now_ms + kAwakeMs;
+        return std::nullopt;
+    }
+    if (s.kind == Kind::eye && !shown.empty() && shown[0] != "OnWait" && shown[0] != "On" && shown[0] != "Close") {
+        ++s.retells;
+        awake_[actor] = now_ms + kAwakeMs;
+        return Play(guest, actor, kOnWait);
+    }
+    return std::nullopt;
+}
+
 Looker::Result Looker::Look1(CoopPuppet::Guest& guest, std::uint64_t actor, State& s, std::uint64_t now_ms) {
     if (!CoopFairy::ActorPresent(guest, actor) || !CoopFairy::ActorNamed(guest, actor, s.name)) return {{}, true};
+    if (s.let_go && s.look_only) {
+        if (!s.told) return {{}, true};
+        if (now_ms < s.since_ms + kSettleMs) return {};
+        // On by itself: our player's own press, its AI ends it.
+        if (OnState(guest, actor) == std::uint8_t{1} || s.step > 1) return {{}, true};
+        return {PlayPart(guest, actor, s, s.step == 1, false, now_ms), false};
+    }
     if (s.let_go) {
         switch (s.kind) {
         case Kind::weight_plate:
@@ -218,12 +349,16 @@ Looker::Result Looker::Look1(CoopPuppet::Guest& guest, std::uint64_t actor, Stat
             if (now_ms < s.since_ms + kSettleMs) return {};
             // On by itself now: our player's own shot, its AI opens it when its time is over.
             if (OnState(guest, actor) == std::uint8_t{1}) return {{}, true};
-            return {Play(guest, actor, "OffWait"), true};
+            return {Play(guest, actor, kOffWait), true};
         default:
             return {{}, true};  // it stays on, as after a local press
         }
     }
     Result out;
+    if (s.told && s.noted && now_ms >= s.check_ms) {
+        out.call = Check(guest, actor, s, now_ms);
+        if (out.call) return out;
+    }
     switch (s.kind) {
     case Kind::latch_plate:
         if (s.step == 0) out.call = SetBoard(guest, actor, s, "IsOn", false, 1, now_ms);
@@ -255,7 +390,12 @@ Looker::Result Looker::Look1(CoopPuppet::Guest& guest, std::uint64_t actor, Stat
         break;
     case Kind::timed_plate:
     case Kind::weight_plate:
-        if (s.step == 0) {
+        if (s.look_only) {
+            // (Down by our own player's press: nothing to show until that ends.)
+            if (s.step <= 1 && OnState(guest, actor) != std::uint8_t{1}) {
+                out.call = PlayPart(guest, actor, s, s.step == 1, true, now_ms);
+            }
+        } else if (s.step == 0) {
             SetBootUp(guest, actor, s, 1, now_ms);
         } else if (s.step == 1 && s.kind == Kind::timed_plate) {
             out.call = SetBoard(guest, actor, s, "ForceOff", false, 0, now_ms);  // pressed again in a let-go
@@ -263,7 +403,7 @@ Looker::Result Looker::Look1(CoopPuppet::Guest& guest, std::uint64_t actor, Stat
         break;
     case Kind::timed_eye:
         if (s.step == 0 && block_ != 0) {
-            out.call = Play(guest, actor, "OnWait");
+            out.call = Play(guest, actor, kOnWait);
             if (out.call) {
                 s.told = true;
                 ++s.step;
@@ -276,7 +416,11 @@ Looker::Result Looker::Look1(CoopPuppet::Guest& guest, std::uint64_t actor, Stat
     }
     if (s.told && !s.noted) {
         s.noted = true;
-        Note(s, "pressed for another player: ours is told too");
+        s.check_ms = now_ms + kCheckMs;
+        char at[24];
+        std::snprintf(at, sizeof at, "%#llx", static_cast<unsigned long long>(actor));
+        Note(s, std::string("on for the group: ") + at +
+                    (s.look_only ? " shows it (its look only: our asker waits)" : " is told"));
     }
     return out;
 }
@@ -288,23 +432,23 @@ std::optional<CoopPuppet::Call> Looker::Step(CoopPuppet::Guest& guest, bool afte
         block_ = result;
         if (result == 0) {
             failed_ = true;
-            notes_.emplace_back("switch look: the game's malloc gave nothing; the others' timed eyes stay open");
+            notes_.emplace_back("switch look: the game's malloc gave nothing; the others' timed switches look unpressed");
         }
     }
     if (!after_call) {
         frame_.clear();
-        bool eye = false;
+        bool play = false;
         for (auto& kv : states_) {
             if (kv.second.held && now_ms > wanted_ms_ + kWantMs) Release(kv.second, now_ms);
-            eye = eye || kv.second.kind == Kind::timed_eye;
+            play = play || kv.second.kind == Kind::timed_eye || kv.second.kind == Kind::eye || kv.second.look_only;
             frame_.push_back(kv.first);
         }
         if (main_ == 0) return std::nullopt;
-        if (eye && block_ == 0 && !failed_) {  // the malloc is asked at the start of a frame only
+        if (play && block_ == 0 && !failed_) {  // the malloc is asked at the start of a frame only
             asked_malloc_ = true;
             CoopPuppet::Call c;
             c.function = main_ + CoopPuppet::addr::kMalloc;
-            c.x[0] = kPlaySize + kTextSize;
+            c.x[0] = kPlaySize + kTextSize * kCommands.size();
             return c;
         }
     }
