@@ -362,6 +362,18 @@ export default {
     assert.equal(fake.got.filter((m) => m.t === "show").length, 2, "and says so");
   },
 
+  "want close with no window open says nothing: F1's - menu page keeps its note and its typing": async (game, assert) => {
+    const fake = await connected(game);
+    fake.send({ t: "want", what: "close" });
+    await game.frames(3);
+    assert.equal(fake.got.filter((m) => m.t === "hide").length, 0, "never opened");
+    await opened(game, fake);
+    fake.send({ t: "want", what: "close" });
+    fake.send({ t: "want", what: "close" });
+    await game.frames(3);
+    assert.equal(fake.got.filter((m) => m.t === "hide").length, 1, "closed once, said once");
+  },
+
   // ---- the Mods page's edits through mods-host (src/mods.ts, design-longshot4-p4 2.9 P-A) ----
 
   "hello says caps mods: this window edits the mods list": async (game, assert) => {

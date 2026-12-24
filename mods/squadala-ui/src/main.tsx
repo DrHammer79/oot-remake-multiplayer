@@ -310,15 +310,15 @@ function openWindow(tab: number, focus: boolean): void {
 }
 
 /** Closed by its key or by the module. The module hears `hide` both times: its page shows until then, so a page it had
- *  closed itself still counted as open, and the report key only closed it again */
+ *  closed itself still counted as open, and the report key only closed it again. With no window open, nothing: F1 in play
+ *  asks for the close too, and a `hide` then would clear the note and the typing of the - menu's page it opened */
 function closeWindow(): void {
   closeKey = "open";
-  if (win) {
-    closing = true;
-    win.unmount();
-    win = null;
-    closing = false;
-  }
+  if (!win) return;
+  closing = true;
+  win.unmount();
+  win = null;
+  closing = false;
   send({ t: "hide", tab: state.tab });
   sendRect();
 }
