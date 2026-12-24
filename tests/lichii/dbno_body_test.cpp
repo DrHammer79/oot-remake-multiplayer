@@ -631,6 +631,7 @@ TEST_CASE("dbno body (A278): a down that ends in an event leaves no rate 0 on ou
     c.Want(Want(false, false, true, kActor));    // up, the event over
     const auto f = Plays(RunFrame(c, g, 2000));
     REQUIRE(f.size() == 1);
+    CHECK(f[0].as == "Wait");  // the game's own command, not our stand-up
     CHECK(f[0].rate == 1.0f);
     CHECK(ReadSlot0(g, kActor)->rate == 1.0f);
     SetAs(g, "Wait", 1.0f);
