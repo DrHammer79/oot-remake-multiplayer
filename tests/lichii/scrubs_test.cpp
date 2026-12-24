@@ -467,9 +467,15 @@ TEST_CASE("scrubs: our hit on a copy goes out at the hit, with no animation of i
     p.Look(kScene, hit, std::nullopt, kSettled + 100'000, out);
     REQUIRE(out.send.size() == 1);
     CHECK(out.send[0].hash == kThree);
+    // Our own manager is told too, once: the copy's own hit move, which would tell it, is refused.
+    const auto told = Frame(p, m, kSettled + 110'000);
+    REQUIRE(told.size() == 1);
+    CHECK(told[0].x[0] == kThreeAt + addr::kTransceiver);
+    CHECK(m.Get32(kBlock + addr::kPayload) == 2);  // Three's DefeatedOrder
     out = {};
     p.Look(kScene, hit, std::nullopt, kSettled + 200'000, out);  // (the flag stays on for a second)
     CHECK(out.send.empty());
+    CHECK(Frame(p, m, kSettled + 200'000).empty());
     auto stunned = Copies(Room("Wait", "Paralysis_Start"));
     stunned[1].own_hit = stunned[1].our_hit = true;
     out = {};
@@ -484,6 +490,7 @@ TEST_CASE("scrubs: our hit on a copy goes out at the hit, with no animation of i
     own.Look(kScene, Room(), std::nullopt, 1'000, out);
     own.Look(kScene, room, std::nullopt, kSettled, out);
     CHECK(out.send.empty());
+    CHECK(own.Pending() == 0);
 }
 
 // design-deku-scrubs-231-0144 phase 2: a late joiner's manager is given the hits its owner's game shows stunned.
