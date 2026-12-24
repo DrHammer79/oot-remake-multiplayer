@@ -402,6 +402,22 @@ TEST_CASE("fix-held-intro-asker-0153: under the area's rules an intro counts as 
     }
 }
 
+TEST_CASE("fix-held-intro-asker-0153: an intro that ends before the next tick after its skip counts as skipped") {
+    const auto at = [&](bool event, bool skip) {
+        auto l = At("ForestTemple", Forest().arrive, event, 2);
+        l.area_rules = true;
+        l.area_skip = skip;
+        return l;
+    };
+    Sync s;
+    s.Tick(at(false, false), 1 * kS);
+    s.Tick(at(true, false), 2 * kS);
+    s.Tick(at(true, false), 12 * kS);  // the area's rules ask the skip after this tick
+    s.Tick(at(false, true), 12 * kS + 100'000);
+    REQUIRE(s.phase() == Sync::Phase::fight);
+    CHECK_FALSE(s.OwnIntroPlayed());
+}
+
 TEST_CASE("boss: our intro is skipped once another player's intro is over") {
     Sync s;
     s.Tick(At("ForestTemple", Forest().arrive, false, 2), 1 * kS);
