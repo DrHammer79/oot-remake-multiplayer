@@ -715,3 +715,11 @@ sisters' merge, Ganon's bind); Bongo Bongo and Ganondorf have no phase-change `S
 boss-asked settings left the scene name lists (`coop_boss_scenes.cpp` reads them from `kAskScenes` by
 `kBossActors`); the 3 s intro branch is unchanged, as no boss that asks its own appear uses it (Gohma's room has the
 shut-in flag). `LICHII_COOP_BOSS_ASK=0` turns gate, mark and forcing off.
+
+A Gerudo thief's catch (`Arrest`) is outside these rules (A272, 2026-12-24): it is the scene of the one Link she caught,
+asked in the game her blow landed in. Before, a copy's catch was held 10 s, so the caught player stood free that long.
+Her owner's catch also went out as an ask, because it raises the same `IsRequestEvent` as her death: for 10 s her copies'
+defeat scene could pass before she was beaten, and their flag was set from outside. Now the gate passes a catch
+untouched, and a thief's flag alone gives no mark; her death's mark comes from its request, which names the scene.
+Covers all four thieves. The other catches that throw a player out (Wallmaster's) are not asked this way and were never
+held. Read from the code and unit tests; not yet seen in a game.
