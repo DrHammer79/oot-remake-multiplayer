@@ -2226,8 +2226,9 @@ const LockDoor* LockDoorOf(std::uint64_t lock) {
 }
 
 bool IsOwnLock(std::uint64_t lock) {
-    const LockDoor* const door = LockDoorOf(lock);
-    return door != nullptr && IsGanondorfDoor(door->flag);
+    // Asked for every object of every walk: the two locks of IsGanondorfDoor's doors by name, no search of kLockDoors
+    // (dungeon_test checks them against the table).
+    return lock == 13270606936311844433ull || lock == 7934496846596328412ull;
 }
 
 std::span<const LockDoor> LocksOfDoorFlag(std::uint32_t flag) {
