@@ -1471,6 +1471,25 @@ TEST_CASE("chat-row-stuck: a chat window up when a load begins is shut after it,
     }
 }
 
+TEST_CASE("chat-row-stuck: a name's colour is put back only on a box that is still the screen's own") {
+    for (const bool new_box : {false, true}) {
+        CAPTURE(new_box);
+        TalkWorld w;
+        ui::TalkWindow t;
+        REQUIRE(t.Show(w.g, w.ring, Line("Saria", "hi there", 0xFF0000), 1000));
+        w.TalkUp();
+        const auto set = w.g.CallsTo(At(ui::addr::kSetColour0)).size();
+        REQUIRE(set == 1);
+        w.g.Put<std::uint64_t>(kScreens + 16, 0);
+        t.End(w.g, w.ring);
+        CHECK(w.g.CallsTo(At(ui::addr::kSetColour0)).size() == set);   // no screen: its box may be freed
+        w.g.Put<std::uint64_t>(kScreens + 16, kTalk);
+        if (new_box) w.g.Put<std::uint64_t>(kNamePane + 0x1000 + 8, kNameBox + 0x10000);
+        CHECK_FALSE(t.Step(w.g, w.ring, 9000));
+        CHECK(w.g.CallsTo(At(ui::addr::kSetColour0)).size() == set + (new_box ? 0 : 1));
+    }
+}
+
 TEST_CASE("native ui: chat-box-340: no chat window (an older pack): nothing shown, nothing called") {
     World w;   // (the banner only)
     w.g.panes[{kLayout, At(ui::addr::kNameT_Text_00)}] = kPane;

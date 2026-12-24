@@ -636,7 +636,9 @@ void Log::Step(CoopPartyHud::Game& game, const std::vector<Row>& rows, const Box
                 Hide(game, p);
             });
             if (dark) {
-                ui::ShutScreen(game, screen);
+                // (only one that is up or asked up: after play to the title the game has a new screen, shut)
+                const auto [state, request] = ui::ScreenLook(game, screen);
+                if (state != 0 || request >= 1) ui::ShutScreen(game, screen);
                 open_ = left_open_ = false;
             }
         }
