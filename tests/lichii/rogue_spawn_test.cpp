@@ -127,6 +127,16 @@ TEST_CASE("rogue spawn: learned points every 2.5 m, the newest 64, this scene on
     CHECK(spots.Learned() == 0);
 }
 
+TEST_CASE("rogue spawn: another scene's points are gone at its name, before anything is learned there") {
+    rs::Spots spots;
+    spots.Learn("KokiriForest_Child", {-46.1f, 118.4f, 15.3f});
+    spots.Scene("KokiriForest_Child");
+    CHECK(spots.Learned() == 1);
+    spots.Scene("BarinadeStage");
+    CHECK(spots.Learned() == 0);
+    CHECK(spots.Candidates().empty());
+}
+
 TEST_CASE("rogue spawn: a place that is no number of this world is no floor (fix-trial-powers-0152)") {
     CoopRogueSpawn::Spots spots;
     const Point wild{-0.6f, 2.47276541e20f, 0.0f};   // (the owner's shrine: "at -0.6 247276541096497250304.0 0.0")

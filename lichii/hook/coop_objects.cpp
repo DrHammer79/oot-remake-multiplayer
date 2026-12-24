@@ -6414,6 +6414,7 @@ private:
             CoopDrops::SetLocalPickups({});
             CoopHvGame::ForgetRaised();
             rogue_spots_.Reset();
+            link_home_ = {};  // (its actor ids count from the start again)
             gs_items_.Clear();  // coop_gs_item.h: the old game's actors
             {
                 ScrubsBox& box = TheScrubs();  // a new game run: its block is gone
@@ -7882,6 +7883,8 @@ private:
             }
             raises_waiting = std::move(walk.waiting);
         }
+        rogue_link_here_ = false;
+        rogue_link_ = 0;  // (this walk's; our_link_ keeps the last one, whose memory may be another's by now)
         const u64 now_ms = SteadyNowMs();
         std::vector<std::string> rally_balls;  // row 211: the boss balls a sword sends back, alive in this walk
         std::vector<CoopBossRally::ReturnWatch::Ball> rally_at;  // fix-rally-ball-dies-on-copy-0152: where they are
@@ -7982,6 +7985,12 @@ private:
             if (known.first.starts_with("Player_")) {  // our own Link, for coop_world
                 if (known.first == "Player_Child" || known.first == "Player_Adult") {
                     our_link_ = a;  // the ocarina probe (issue 152)
+                    // (each walk, a run on or not, and split screen's Links too: one first seen while the arena loads
+                    // would be taken for the arena's)
+                    rogue_link_ = a;
+                    rogue_link_here_ = collect_scene_ != nullptr &&
+                                       link_home_.Here(*collect_scene_, a,
+                                                       r.Get<u32>(a + CoopNativeGuard::kActorId).value_or(0));
                     TheLinkActor().store(a);  // the ocarina's equip (rows 93/103, OurLinkActor)
                     {
                         const u64 now = SteadyNowMs();
@@ -9792,8 +9801,13 @@ private:
     }
     // Our Link: where he stands and faces (column 2 of his rotation is the way he faces, as Drive's), and the floor
     // he stood on (CoopTeleport::Grounded, the teleport's landing rule: height steady for 300 ms, no event) learned.
-    void RogueLink(Reader& r, const std::string& scene, u64 link, RogueWalk& walk) {
-        if (link == 0) {
+    // fix-trial-first-shrine-elsewhere-0152: only a Link made for this scene (LinkHome). The one of the scene before,
+    // still standing under the arena's name while it loads, is no Link of this walk: nothing is learned, placed or
+    // picked by where he stands.
+    void RogueLink(Reader& r, const std::string& scene, u64 link, bool here, RogueWalk& walk) {
+        rogue_spots_.Scene(scene);
+        if (link == 0 || !here) {
+            rogue_grounded_.Add({}, SteadyNowMs() * 1000);  // (his steady time starts again)
             return;
         }
         const auto at = r.Get<std::array<float, 3>>(link + kActorPosition);
@@ -9950,7 +9964,7 @@ private:
             players.push_back(*walk.link);
         }
         const bool run_on = rogue_run_.Running();
-        if (run_on && session) {
+        if (run_on && session && walk.link) {  // (our Link not in this scene yet: nobody drawn here is either)
             // build-trial-spots-0144 fix 2c (R3): the teammates drawn here are players too (never near, their floor,
             // no cone: their facing is not read), and where they stand steady is floor.
             for (std::uint8_t p = 1; p <= coop::protocol::kMaxPlayers; ++p) {
@@ -9968,7 +9982,7 @@ private:
                 }
             }
         }
-        if (run_on) {
+        if (run_on && walk.link) {
             for (const auto& [id, at, from] : walk.floor) {
                 if (rogue_spots_.Watch(scene, id, at, now, from)) {  // fix 2: steady places are learned floor
                     LOG_INFO(Core, "coop: rogue: spot learned at {:.1f} {:.1f} {:.1f} from {} {:#x} ({} learned)", at[0],
@@ -10584,7 +10598,7 @@ private:
             RogueFloor(walk, s.address, s.name, walk.enemies.back(),
                        CoopRogueArena::RollIsRogue(run.on, run.arena, s.name) && !rogue_.Ours(s.address));
         }
-        RogueLink(r, scene, our_link_, walk);
+        RogueLink(r, scene, rogue_link_, rogue_link_here_, walk);
         const auto made = RogueStep(system, r, scene, walk, "player " + std::to_string(self), enemies, true);
         if (!made.empty()) {
             std::map<u64, u64> tags;  // (a run's: address to its entry; the dev command's have none)
@@ -10650,6 +10664,7 @@ private:
         }
         const CoopRogueDirector::RunView run = CoopRogueDirector::Current();
         u64 link = 0;
+        bool here = false;
         std::unordered_map<u64, std::pair<ActorStamp, std::string>> names;
         for (const u64 a : walk.actors) {
             const u64 name_at = r.Ptr(a + kActorName).value_or(0);
@@ -10663,6 +10678,7 @@ private:
             }
             if (name == "Player_Child" || name == "Player_Adult") {
                 link = a;
+                here = link_home_.Here(*scene, a, r.Get<u32>(a + CoopNativeGuard::kActorId).value_or(0));
             } else if (CoopDifficulty::IsEnemy(name, false)) {
                 const auto at = r.Get<std::array<float, 3>>(a + kActorPosition);
                 const auto value = LifeValue(r, a);
@@ -10695,7 +10711,7 @@ private:
         if (run.on && link != 0) {
             RogueOurLink(system, r, link, rogue_names_.at(link).second == "Player_Adult");
         }
-        RogueLink(r, *scene, link, walk);
+        RogueLink(r, *scene, link, here, walk);
         std::vector<CoopSpawn::Copy> enemies;
         RogueStep(system, r, *scene, walk, "solo", enemies, false);
         RogueKinds(r, *scene, link);
@@ -12547,6 +12563,9 @@ private:
     CoopRogueSpawn::Spots rogue_spots_;
     CoopRogueSpawn::FrameMeter rogue_frames_;
     CoopTeleport::Grounded rogue_grounded_;
+    CoopTeleport::LinkHome link_home_;  // which scene our Link was made for (each session walk; solo RogueSolo's)
+    u64 rogue_link_ = 0;                // our Link in this session walk (0: not listed), and whether he is in its scene
+    bool rogue_link_here_ = false;
     std::vector<u64> rogue_actors_;  // the session walk's actors (Collect)
     std::unordered_map<u64, std::pair<ActorStamp, std::string>> rogue_names_;  // RogueSolo's name cache
     u64 rogue_walk_ms_ = 0;

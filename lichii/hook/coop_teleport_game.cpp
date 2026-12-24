@@ -43,6 +43,7 @@
 #include "coop_hv_side_game.h"
 #include "coop_hv_spirit_game.h"
 #include "coop_lift_player_game.h"
+#include "coop_native_guard.h"  // kActorId
 #include "coop_objects.h"
 #include "coop_puppet.h"
 #include "coop_pvp.h"
@@ -321,6 +322,7 @@ struct Glue {
     std::optional<std::string> saved_start;
     bool saved_read = false;
     Grounded grounded;
+    LinkHome link_home;   // (Local::not_here)
     // The arrival's starter of the map change event asked last (present thread only).
     bool fix_starter = StarterByEnv();
     ArrivalStarter starter;
@@ -512,8 +514,8 @@ void ComeBackFrame(Core::System& system, std::uint64_t main_base, const Local& l
     }
     const bool down = CoopDbno::Shown().has_value();
     // (rca-trial-start-warp-0144: and our Link's actor: the place outlives him after the load, Local::link)
-    const bool free = main_base != 0 && local.scene && local.position && local.link && !local.loading_banc &&
-                      !local.event && !local.menu && !LoadReserved(local) && !down &&
+    const bool free = main_base != 0 && local.scene && local.position && local.link && !local.not_here &&
+                      !local.loading_banc && !local.event && !local.menu && !LoadReserved(local) && !down &&
                       g.trip.phase() == Trip::Phase::idle;
     const auto wall_ms = [] {
         return static_cast<std::int64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -522,7 +524,8 @@ void ComeBackFrame(Core::System& system, std::uint64_t main_base, const Local& l
     };
     if (!g.come_back) {
         const auto b = CoopOwnRecord::Guest();
-        if (!b || !local.scene || !local.position || local.loading_banc || local.event || LoadReserved(local) || down) {
+        if (!b || !local.scene || !local.position || local.not_here || local.loading_banc || local.event ||
+            LoadReserved(local) || down) {
             return;
         }
         if (g.place_scene == *local.scene && g.place_written_us != 0 && now - g.place_written_us < Glue::kPlaceEveryUs) {
@@ -1050,6 +1053,16 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<co
         local.menu = GameMenuUp();
         local.world_held = CoopRogue::PartyHeld();
         local.link = reading->link_actor;   // rca-trial-start-warp-0144: the place outlives Link (issue #341)
+    }
+    if (local.link) {  // (his id: with no session this does not run each frame, so his going may not be seen)
+        CoopHook::EmulatorMemory memory(system.ApplicationMemory(), main_base);
+        const std::uint64_t link = coop::host::PlayerReader(memory).find_player_actor().value_or(0);
+        const std::uint32_t id =
+            link != 0 ? coop::host::read_u32(memory, link + CoopNativeGuard::kActorId).value_or(0) : 0;
+        local.not_here = !g.link_home.Here(local.scene.value_or(""), link, id);
+    } else {
+        local.not_here = true;  // (only the place he left is there to read)
+        if (main_base == 0) g.link_home = {};  // (no game: the next one's actor ids count from the start again)
     }
     g.grounded.Add(local, now);
     bool load_runs = local.loading_banc;
