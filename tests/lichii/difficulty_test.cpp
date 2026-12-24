@@ -1332,6 +1332,15 @@ TEST_CASE("difficulty: an extra our game only put to sleep is the same extra whe
     x.Keep({kFirst, kSecond}, body_at);
     CHECK_FALSE(x.HashOf(kFirst, "Enemy_Dekubaba").has_value());
   }
+  SUBCASE("a load at another number with one still asleep: not forgotten") {
+    x.Loaded([](const auto&) { return false; });
+    for (auto& o : walk) o.address += 0x1000;
+    x.Keep({}, body_at);
+    x.Plan("Dungeon", walk, 300, false, 1100);
+    x.Keep({kFirst, kSecond}, body_at);
+    CHECK(x.HashOf(kFirst, "Enemy_Dekubaba") == first.hash);
+    CHECK(x.HashOf(kSecond, "Enemy_Dekubaba") == second.hash);
+  }
   SUBCASE("a load: one still asleep is not made a second time, one that went with it is") {
     x.Plan("Dungeon", walk, 200, false, 1000);
     x.Loaded([](const auto&) { return false; });

@@ -2029,7 +2029,7 @@ std::optional<proto::ObjectId> Sync::WokeAs(const Seen& s) {
     }
     const Slept was = std::move(it->second);
     slept_.erase(it);
-    if (!s.body || *s.body != was.body || s.name != was.name ||
+    if (!s.body || *s.body != was.body || s.name != was.name || (was.dead && s.life && s.life->life > 0) ||
         std::any_of(objects_.begin(), objects_.end(), [&was](const auto& e) { return e.second.id == was.id; })) {
         return std::nullopt;
     }
@@ -3990,6 +3990,9 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
             o.velocity = {};
         }
         o.seen_at = now_us;
+        if (s.body) {
+            o.body = s.body;  // (first seen before the game gave it its record: read since)
+        }
         o.position = s.position;
         o.rotation = s.rotation;
         // Issue 150: a boss copy whose own game went into a stun the owner's
@@ -4463,7 +4466,9 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
         // others delete their copies.
         const Object& o = it->second;
         if (o.body && o.id.kind == proto::ObjectKind::placed && !deleted) {
-            slept_[o.address] = {*o.body, o.id, o.name};  // (dead or deleted: that actor never comes back)
+            const bool dead = (o.life && *o.life <= 0 && ZeroIsDeath(o)) ||
+                              (o.animation && IsDeathAnimation(o.animation->name));
+            slept_[o.address] = {*o.body, o.id, o.name, dead};
         }
         const auto owner = owners_.find(o.id);
         if (PropKind(o.id) != CoopRogueProp::Kind::none && owner != owners_.end() && owner->second.player != 0 &&

@@ -2995,6 +2995,7 @@ private:
         CoopActorLive::Body body{};
         coop::protocol::ObjectId id{};
         std::string name{};
+        bool dead = false;  // it left dead: alive again, a spawner used the same actor for its next enemy, a new one
     };
     std::map<std::uint64_t, Slept> slept_;
     // The id the actor `s` had before it slept (nullopt: none, or another actor there now); forgotten once asked.
