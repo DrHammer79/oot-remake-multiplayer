@@ -39,6 +39,8 @@ struct Pc {
     Rules rules = CoopDbno::RunRules(Rules{}, true);
     std::int32_t seat_life = 12;
     std::int32_t first_life = 12;
+    std::optional<std::int32_t> seat_read;   // the seat's life as last read, when not the real one
+    bool step_runs = true;                   // the game's Life step (an event skips it)
     State first_state = State::up;
     std::optional<std::string> scene = "arena";
     Input::Run run{true, false, false};
@@ -62,7 +64,7 @@ struct Pc {
         in.now_us = now;
         in.rules = rules;
         in.guard_live = true;
-        in.life = seat_life;
+        in.life = seat_read ? *seat_read : seat_life;
         in.max_life = 40;
         in.scene = scene;
         in.position = Vec3{1, 0, 0};
@@ -71,7 +73,7 @@ struct Pc {
         in.world_held = world_held;
         SeatOut out = seat.Frame(in);
         if (out.write) seat_life = *out.write;
-        Hit(0);   // (the step each frame: a lowering or a raise asked is taken here)
+        if (step_runs) Hit(0);   // (the step each frame: a lowering or a raise asked is taken here)
         return out;
     }
     Output FirstStep(bool lethal = false) {
@@ -168,6 +170,29 @@ TEST_CASE("dbno seats: the run's result raises a downed seat") {
     pc.Frame();
     CHECK(pc.seat.Now() == State::up);
     CHECK(pc.seat_life == pc.rules.revive_life);
+}
+
+// A274: the life read when the raise is asked is from before the hit, at the revive's life or above it (then the raise
+// was taken for a lowering), and the Life step does not run (an event).
+TEST_CASE("dbno seats: a raise asked over an old life read still comes") {
+    for (const std::int32_t above : {0, 20}) {
+        CAPTURE(above);
+        Pc pc;
+        pc.Frame();
+        pc.Hit(20);
+        pc.Frame();
+        REQUIRE(pc.seat.Now() == State::downed);
+        REQUIRE(pc.seat_life == CoopDbno::kDownedLife);
+        pc.seat_read = pc.rules.revive_life + above;
+        pc.step_runs = false;
+        pc.run.revive_all = true;
+        pc.Frame();
+        CHECK(pc.seat.Now() == State::up);
+        pc.run.revive_all = false;
+        pc.seat_read.reset();
+        for (int i = 0; i < 10; ++i) pc.Frame();
+        CHECK(pc.seat_life == pc.rules.revive_life);
+    }
 }
 
 TEST_CASE("dbno seats: a Seat reset (no run, the seat left) holds nothing back: the game's own sum") {
