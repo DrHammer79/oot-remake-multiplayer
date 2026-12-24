@@ -16,6 +16,9 @@ to Longshot. A quiet session sends nothing.
   problem_report.py send-pending  send what is queued
   problem_report.py now           a report at once, whatever the answer
   problem_report.py on|off|send|nosend   the answers (start-squadala.sh --problem-reports ...): off turns sending off too
+  problem_report.py player-watch-bg PID  start.sh, right before the game: player-watch in the background
+  problem_report.py player-watch PID     beside the game: sends what the player reports from the game's Report page, whatever
+                                  the automatic reports' answer is (only a pressed Send makes a report)
   problem_report.py note-on|note-off     the "What happened?" box after a sent crash report (on unless turned off)
   problem_report.py fault-map     start.sh: exit 0 when a recent crash record says the GPU device was lost (RX_VK_FAULT_MAP=1)
 
@@ -243,6 +246,12 @@ SEND_MAX_DAYS = 30
 SEND_KEPT = 10
 SEND_NAMES = re.compile(r"^(?:problem-report\.txt|crash-record-[1-3]\.txt)$")
 MAX_CRASH_BYTES = 64 * 1024
+MAX_ZIP_BYTES = 200 * 1024
+# A report the player sent from the game (player_reports): its first line, and the picture that may go with it alone.
+PLAYER_HEADER = "Squadala! problem report: player report "
+PLAYER_ZIP_BYTES = 900 * 1024   # (the bot's own limit for these)
+PLAYER_TIMEOUT = 60             # (seconds: a picture on a slow line)
+PLAYER_PICTURE_BYTES = 800 * 1024
 COMMON_USERS = {"admin", "administrator", "user", "users", "owner", "player", "guest", "link", "zelda", "navi",
                 "default", "public", "deck"}
 
@@ -684,14 +693,15 @@ def read_run(path, mask, user, pc, known, names=None, crash_tail=None):
 
 
 def write_zip(files, out):
-    """files: {name: text}; a standard zip, '/' names, no folders. A half-written zip is removed."""
+    """files: {name: text or bytes}; a standard zip, '/' names, no folders. A half-written zip is removed."""
     out = Path(out)
     out.parent.mkdir(parents=True, exist_ok=True)
     tmp = out.with_name(out.name + ".part")
     try:
         with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as z:
             for name in sorted(files):
-                z.writestr(name, files[name].encode("utf-8"))
+                data = files[name]
+                z.writestr(name, data if isinstance(data, bytes) else data.encode("utf-8"))
         os.replace(tmp, out)
     finally:
         if tmp.exists():
@@ -1914,13 +1924,59 @@ def sent_crashes(zip_path):
             pass
 
 
+def picture_problem(data):
+    """A player report's picture: '' when it is a PNG of the one form the module makes, else why not (problem-send.ps1
+    Test-ProblemPicture): 8-bit RGB, not interlaced, at most 640x360; IHDR, IDAT, IEND last and nothing else."""
+    if not 57 <= len(data) <= PLAYER_PICTURE_BYTES:
+        return "size"
+    if data[:8] != b"\x89PNG\r\n\x1a\n":
+        return "not a PNG"
+    at, n, idat, end = 8, 0, 0, False
+    while at < len(data):
+        if end or at + 12 > len(data):
+            return "chunks"
+        size = int.from_bytes(data[at:at + 4], "big")
+        kind = data[at + 4:at + 8]
+        if at + 12 + size > len(data) or (kind == b"IHDR") != (n == 0):
+            return "chunks"
+        if kind == b"IHDR":
+            if size != 13:
+                return "chunks"
+            w, h = int.from_bytes(data[at + 8:at + 12], "big"), int.from_bytes(data[at + 12:at + 16], "big")
+            if not (1 <= w <= 640 and 1 <= h <= 360):
+                return "picture size"
+            if data[at + 16:at + 21] != b"\x08\x02\x00\x00\x00":
+                return "picture form"
+        elif kind == b"IDAT":
+            idat += 1
+        elif kind == b"IEND":
+            if size or not idat:
+                return "chunks"
+            end = True
+        else:
+            return "chunks"
+        at += 12 + size
+        n += 1
+    return "" if end else "chunks"
+
+
+def is_player_zip(z):
+    """Whether an open report zip is a player report: problem-report.txt's first line."""
+    try:
+        with z.open("problem-report.txt") as f:
+            first = f.readline(200).decode("utf-8").rstrip("\r\n")
+    except (KeyError, OSError, UnicodeDecodeError, zipfile.BadZipFile):
+        return False
+    return re.fullmatch(re.escape(PLAYER_HEADER) + r"[0-9a-f]{32}", first) is not None
+
+
 def check_zip(path, user="", pc=""):
     """The gate before an upload: '' when it may go, else why not (problem-send.ps1's Test-ProblemSendZip)."""
     try:
         size = os.path.getsize(path)
     except OSError:
         return "size"
-    if size <= 0 or size > 200 * 1024:
+    if size <= 0 or size > PLAYER_ZIP_BYTES:
         return "size"
     try:
         z = zipfile.ZipFile(path)
@@ -1932,7 +1988,22 @@ def check_zip(path, user="", pc=""):
             return "files"
         if "problem-report.txt" not in [i.filename for i in infos]:
             return "no problem-report.txt"
+        player = is_player_zip(z)   # (its picture may go too, and nothing else but the text)
+        if not player and size > MAX_ZIP_BYTES:
+            return "size"
+        if player and (len(infos) > 2 or any(i.filename not in ("problem-report.txt", "picture.png") for i in infos)):
+            return "files"
         for i in infos:
+            if player and i.filename == "picture.png":
+                if i.file_size > PLAYER_PICTURE_BYTES:
+                    return "size of picture.png"
+                try:
+                    why = picture_problem(z.read(i))
+                except (zipfile.BadZipFile, OSError):
+                    return "picture.png: damaged"
+                if why:
+                    return f"picture.png: {why}"
+                continue
             if not SEND_NAMES.match(i.filename):
                 return f"file name {i.filename}"
             if i.file_size > 120 * 1024:
@@ -1978,10 +2049,8 @@ def upload(path, url, install, report_id, timeout=SEND_TIMEOUT):
             j = json.loads(body)
         except ValueError:
             j = {}
-        if j.get("duplicate"):
-            return "duplicate", ""
         n = j.get("report")
-        return "sent", f"report #{n}" if isinstance(n, int) else ""
+        return "duplicate" if j.get("duplicate") else "sent", f"report #{n}" if isinstance(n, int) else ""
     if code in (400, 404, 405, 411, 413, 415, 422):
         return "refused", f"answer {code}"
     return "retry", f"answer {code}"
@@ -1992,7 +2061,22 @@ def write_result(kit, text):
     (kit.send_dir / "result.txt").write_text(f"{time.strftime('%Y-%m-%d %H:%M')} {text}\n", encoding="utf-8")
 
 
-def send_queue(kit, url=None, send=None, user="", pc="", wait=5):
+def write_player_result(folder, line):
+    """result.txt in a player report's request folder (gone: nothing), one line the game's Report page reads."""
+    try:
+        folder = Path(folder)
+        if folder.is_dir():
+            tmp = folder / "result.txt.new"
+            tmp.write_text(re.sub(r"[\r\n]+", " ", line) + "\n", encoding="utf-8")
+            os.replace(tmp, folder / "result.txt")
+    except OSError:
+        pass
+
+
+def send_queue(kit, url=None, send=None, user="", pc="", wait=5, player_only=False):
+    """Sends the queue, oldest first. A player report has a <zip>.player file beside it naming its request's folder: those
+    go only with player_only, which sends them whatever the automatic reports' answer is and nothing else; each one's
+    result is written into that folder."""
     url = kit.url() if url is None else url
     send = upload if send is None else send
     results = []
@@ -2000,11 +2084,15 @@ def send_queue(kit, url=None, send=None, user="", pc="", wait=5):
         if lock is None:
             return results
         state = read_send_state(kit.send_state)
-        if state["send"] != "on" or not state["install"]:
+        if (state["send"] != "on" and not player_only) or not state["install"]:
             return results
         for z in sorted(kit.send_dir.glob("*.zip")) if kit.send_dir.is_dir() else []:
             rid = z.stem.rsplit("-", 1)[-1]
             if not re.fullmatch(r"[0-9a-f]{32}", rid):
+                continue
+            player_file = z.with_name(z.name + ".player")
+            player = player_file.is_file()
+            if player != player_only:
                 continue
             move = ""
             why = check_zip(z, user, pc)
@@ -2013,8 +2101,12 @@ def send_queue(kit, url=None, send=None, user="", pc="", wait=5):
             elif not url:
                 result, why = "retry", "no address to send to in this kit yet"
             else:
-                result, why = send(z, url, state["install"], rid)
+                late = {"timeout": PLAYER_TIMEOUT} if player and send is upload else {}
+                result, why = send(z, url, state["install"], rid, **late)
                 move = "sent" if result in ("sent", "duplicate") else "held" if result == "refused" else ""
+                if player and result == "retry" and why == "answer 429":
+                    # (too many reports from this player: said on the page, which asks to try again later; the next one still goes)
+                    result, why, move = "limit", "the bot takes no more reports from this PC for now", "held"
             tries_file = z.with_name(z.name + ".tries")
             if not move:
                 try:
@@ -2024,7 +2116,22 @@ def send_queue(kit, url=None, send=None, user="", pc="", wait=5):
                 tries_file.write_text(str(t))
                 if t >= SEND_MAX_TRIES or z.stat().st_mtime < time.time() - SEND_MAX_DAYS * 86400:
                     result, why, move = "gave up", f"not sent after {t} tries", "held"
-            if move == "sent":
+            if player:
+                try:
+                    folder = player_file.read_text(encoding="utf-8").splitlines()[0]
+                except (OSError, UnicodeDecodeError, IndexError):
+                    folder = ""
+                if folder:
+                    write_player_result(folder, {
+                        "sent": f"sent {why.replace('report #', '')}".strip(),
+                        "duplicate": f"sent {why.replace('report #', '')}".strip(),
+                        "retry": "kept offline", "limit": "limit", "refused": "held bot too old"}.get(result, f"held {why}"))
+                if move:
+                    try:
+                        player_file.unlink()
+                    except OSError:
+                        pass
+            if move == "sent" and not player:
                 if sent_devlost(z):   # (row 2147: the record may be gone at the next start)
                     try:
                         kit.squadala_game()
@@ -2051,7 +2158,8 @@ def send_queue(kit, url=None, send=None, user="", pc="", wait=5):
                 "sent": f"Problem report sent to the Squadala! team{f' ({why})' if why else ''}: {z.name}",
                 "duplicate": f"Problem report sent to the Squadala! team (it had it already): {z.name}",
                 "retry": f"Problem report not sent yet ({why}); tried again after your next game or start: {z.name}",
-                "refused": f"Problem report not taken by the bot ({why}); kept in data/logs/problem-send/held: {z.name}",
+                "refused": f"Problem report not taken by the bot ({why}); kept in data/logs/problem-send/held: {z.name}"
+                           + (". Please send the zip of collect-logs.sh with /bugreport on Discord" if player else ""),
             }.get(result, f"Problem report not sent, {why}; kept in data/logs/problem-send/held: {z.name}")
             write_result(kit, text)
             results.append((z.name, result))
@@ -2228,10 +2336,333 @@ def after_game(kit, version="", user="", pc="", logs=None, game_dirs=None, ask_n
         return None
 
 
-def spawn(kit_path, command):
+# --- the player's own reports (docs/problem-reports.md, "A report from the game"; the Windows kit's player-report.ps1) ---
+# The module writes one folder a report, <game>/[diagnostics/]bug-reports/coop-player/<id>/ (report.json, picture.png), and one
+# marker line into the game's log. Here it becomes a masked zip, queued and sent as every report is, and result.txt in that
+# folder tells the game's page how it went. A kit with no release tag keeps the zip in problem-send/held instead. The
+# formats and their golden files: tests/fixtures/player-report.
+
+PLAYER_LOG_LINES = 400
+PLAYER_LOG_CUT = 300
+PLAYER_TEXT_BYTES = 96 * 1024
+PLAYER_DAY_LIMIT = 10
+PLAYER_LOG_WINDOW = 8 * 1024 * 1024   # (how far back from the marker lines are looked for; a log's end looked at first)
+PLAYER_MARKER_WAIT = 9                # (the marker can reach the log's file a moment after report.json)
+PLAYER_KINDS = ("enemy", "door", "item", "player", "boss", "menu", "crash", "other")
+PLAYER_LEFT_OUT = "(a line with an address was left out)"
+
+
+def player_folders(game_dirs):
+    """The request folders of these games (v3 <game>/bug-reports, v4 <game>/diagnostics/bug-reports)."""
+    out = []
+    for d in game_dirs:
+        for at in (Path(d) / "diagnostics" / "bug-reports" / "coop-player", Path(d) / "bug-reports" / "coop-player"):
+            try:
+                out += [f for f in at.iterdir() if re.fullmatch(r"[0-9a-f]{32}", f.name) and f.is_dir() and f not in out]
+            except OSError:
+                pass
+    return out
+
+
+def player_new(folder):
+    return (folder / "report.json").is_file() and not (folder / "result.txt").exists()
+
+
+def player_logs(kit):
+    """Every log a running game writes or wrote, oldest first: Longshot's own, and the kit's copy of the game's output."""
+    files = [Path(f) for f in kit.logs_to_read(running=False)] + list(kit.logs.glob("game-output*.log"))
+    return [str(f) for f in sorted(files, key=lambda f: f.stat().st_mtime)]
+
+
+def player_log(logs, rid):
+    """(the log that holds the report's marker line, the lines before it), or None. Every log's end first, then the
+    whole files (a report sent at a later start)."""
+    mark = f"coop: player report {rid} ".encode()
+    for whole in (False, True):
+        for log in reversed(logs):
+            try:
+                with open(log, "rb") as f:
+                    size = os.fstat(f.fileno()).st_size
+                    if whole:
+                        if size <= PLAYER_LOG_WINDOW:
+                            continue
+                    elif size > PLAYER_LOG_WINDOW:
+                        f.seek(size - PLAYER_LOG_WINDOW)
+                    have = b""
+                    while True:
+                        block = f.read(PLAYER_LOG_WINDOW)
+                        if not block:
+                            break
+                        have += block
+                        i = have.find(mark)
+                        if i >= 0:
+                            before = have[:have.rfind(b"\n", 0, i) + 1][-PLAYER_LOG_WINDOW:]
+                            return log, [l for l in re.split(r"\r?\n", before.decode("utf-8", "replace")) if l]
+                        have = have[-PLAYER_LOG_WINDOW:]   # (the marker may lie across two blocks)
+            except OSError:
+                pass
+    return None
+
+
+def player_log_lines(lines, mask, user, pc, names):
+    """The last PLAYER_LOG_LINES lines with 'coop:' in them or a problem, masked as every log line, cut, and none that is
+    not as the masking leaves it (the gate would hold the whole report for it)."""
+    take = []
+    for l in reversed(lines):
+        if len(take) >= PLAYER_LOG_LINES:
+            break
+        if "coop:" in l or is_problem(l):
+            take.append(l)
+    out = []
+    for l in reversed(take):
+        m = protect_names(protect(re.sub(r"[\x00-\x08\x0a-\x1f\x7f]", "", l), mask, user, pc), names)[:PLAYER_LOG_CUT]
+        out.append(PLAYER_LEFT_OUT if has_address(m) or protect(m, Mask(), user, pc) != m else m)
+    return out
+
+
+def player_text(report, version, picture, lines, user="", pc="", names=None):
+    """problem-report.txt of a request (report: report.json read; lines: those before the marker, None without a log).
+    Every value is made to its form here (a number, a word of a list, a short plain name), then masked like the rest."""
+    names = set() if names is None else names
+    mask = Mask()
+
+    def word(v, most):
+        t = re.sub(r"[^\w .:'()+-]", "", v if isinstance(v, str) else "").strip()[:most].strip()
+        t = protect(t, mask, user, pc)
+        return "?" if not t or has_address(t) else t
+
+    def num(v):
+        ok = isinstance(v, (int, float)) and not isinstance(v, bool) and abs(v) < 1e9
+        return str(int(v)) if ok else "?"
+
+    def yes(v):
+        return "yes" if v is True else "no"
+
+    def of(v, among, other):
+        return v if isinstance(v, str) and v in among else other
+
+    gap = " " * 6
+    pos = report.get("pos")
+    where = " ".join(num(v) for v in pos) if isinstance(pos, list) and len(pos) == 3 else "?"
+    about = report.get("about")
+    about = about if isinstance(about, str) and re.fullmatch(r"[0-9a-f]{32}", about) else "-"
+    out = [PLAYER_HEADER + report["id"],
+           f"Kit at send: {protect((version or '').strip(), mask, user, pc) or '?'}{gap}"
+           f"Module: {word(report.get('module'), 40)} (protocol {num(report.get('protocol'))})",
+           NOTE_MASKED,
+           f"Kind: {of(report.get('kind'), PLAYER_KINDS, 'other')}{gap}Picture: {picture}{gap}About: {about}",
+           f"Where: {word(report.get('scene'), 64)}, room {num(report.get('room'))}, at {where}, "
+           f"{of(report.get('age'), ('child', 'adult'), '?')}, form {word(report.get('form'), 40)}, paused {yes(report.get('paused'))}",
+           f"Session: {of(report.get('role'), ('solo', 'host', 'guest'), '?')}, {num(report.get('players'))} players, "
+           f"slot {num(report.get('slot'))}, seed {yes(report.get('seed'))}"]
+    text = report.get("text")
+    note = mask_note(text if isinstance(text, str) else "", user, pc, names)
+    said = ["Said: " + l for l in textwrap.wrap(note, NOTE_LINE - len("Said: "), break_on_hyphens=False)]
+    out += [l if protect(l, Mask(), user, pc) == l and not has_address(l) else "Said: (a part with an address was left out)"
+            for l in said] or ["Said: (nothing typed)"]
+    if lines is None:
+        out.append("Log: not found")
+    else:
+        got = player_log_lines(lines, mask, user, pc, names)
+        left = PLAYER_TEXT_BYTES - 80 - sum(len(l.encode("utf-8")) + 2 for l in out)
+        first = len(got)   # (the whole text at most PLAYER_TEXT_BYTES: the oldest log lines go first)
+        while first > 0:
+            left -= len(got[first - 1].encode("utf-8")) + 2
+            if left < 0:
+                break
+            first -= 1
+        got = got[first:]
+        out.append(f"Log: the last {len(got)} lines before the report (masked):")
+        out += got
+    return "\r\n".join(out) + "\r\n"
+
+
+def new_player_zip(folder, out, version="", logs=(), user="", pc="", wait=False):
+    """The zip of one request folder: ("zip", path), ("held", why) when the request cannot be one, or ("wait", "") when the
+    log's marker is not there yet and the request is only seconds old (never with wait False)."""
+    js = folder / "report.json"
+    try:
+        report = json.loads(js.read_text(encoding="utf-8")) if js.stat().st_size <= 64 * 1024 else None
+        made = js.stat().st_mtime
+    except (OSError, ValueError):
+        report = None
+    if not isinstance(report, dict) or report.get("v") != 1 or report.get("id") != folder.name:
+        return "held", "report not readable"
+    log = player_log(logs, folder.name)
+    if log is None and wait and time.time() - made < PLAYER_MARKER_WAIT:
+        return "wait", ""
+    names = set()
+    if log:
+        log_names([log[0]], names)
+    picture, data = "no", None
+    if report.get("picture") is True:
+        picture = "no (not taken)"
+        try:
+            at = folder / "picture.png"
+            if at.stat().st_size <= PLAYER_PICTURE_BYTES:
+                data = at.read_bytes()
+                if picture_problem(data):
+                    data = None
+                else:
+                    picture = "yes"
+        except OSError:
+            data = None
+    lines = log[1] if log else None
+    files = {"problem-report.txt": player_text(report, version, picture, lines, user, pc, names)}
+    if data:
+        files["picture.png"] = data
+    write_zip(files, out)
+    if data and out.stat().st_size > PLAYER_ZIP_BYTES:   # (the words and the log still go)
+        write_zip({"problem-report.txt": files["problem-report.txt"].replace("Picture: yes", "Picture: no (too large)", 1)}, out)
+    return "zip", out
+
+
+def player_day(kit, today=None):
+    """Counts one more report of today (problem-send/player-day.txt); False when today's PLAYER_DAY_LIMIT are used up."""
+    today = today or time.strftime("%Y-%m-%d")
+    f = kit.send_dir / "player-day.txt"
+    try:
+        m = re.fullmatch(re.escape(today) + r" (\d{1,4})", f.read_text(encoding="utf-8").strip())
+    except (OSError, UnicodeDecodeError):
+        m = None
+    n = int(m.group(1)) if m else 0
+    if n >= PLAYER_DAY_LIMIT:
+        return False
+    kit.send_dir.mkdir(parents=True, exist_ok=True)
+    f.write_text(f"{today} {n + 1}\n", encoding="utf-8")
+    return True
+
+
+def player_install(kit):
+    """This install's random id, made for a player who never turned sending on; the answer stays as it is."""
+    with Lock(kit.logs, "reports", 10):
+        s = read_send_state(kit.send_state)
+        if not s["install"]:
+            s["install"] = secrets.token_hex(16)
+            write_send_state(kit.send_state, s)
+        return s
+
+
+def clean_player_folders(kit, folders):
+    """Old request folders: 24 h after their result (one kept for no network: once its zip has left the queue), and one
+    that never got its report.json after 24 h."""
+    for f in folders:
+        try:
+            result = f / "result.txt"
+            if not result.exists() and (f / "report.json").exists():
+                continue
+            at = (result if result.exists() else f).stat().st_mtime
+            if time.time() - at >= 86400 and not list(kit.send_dir.glob(f"*-{f.name}.zip")):
+                shutil.rmtree(f)
+        except OSError:
+            pass
+
+
+def player_waiting(kit):
+    """Whether a start has something of the player's to send: a request with no result, or a queued zip of one."""
+    return any(kit.send_dir.glob("*.zip.player")) or any(player_new(f) for f in player_folders(kit.game_dirs()))
+
+
+def player_reports(kit, version="", game_dirs=None, pending=False, logs=None, send=None, url=None, user="", pc=""):
+    """One look: every request with no result becomes a queued zip and is sent, its result written. pending (the game
+    closed, a start): also what was kept for no network, and nothing is waited for longer. What send_queue returns."""
+    folders = player_folders(kit.game_dirs() if game_dirs is None else game_dirs)
+    new = [f for f in folders if player_new(f)]
+    kept = pending and any(kit.send_dir.glob("*.zip.player"))
+    if pending:
+        clean_player_folders(kit, folders)
+    if not new and not kept:
+        return []
+    with Lock(kit.logs, "player", 30 if pending else 0) as lock:   # (one at a time)
+        if lock is None:
+            return []
+        env_url = os.environ.get("OOT_COOP_PROBLEM_SEND_URL", "").strip()
+        test = not is_release_version(version) and not env_url and send is None
+        queued = []
+        for f in sorted(new, key=lambda f: (f / "report.json").stat().st_mtime):
+            if not player_new(f):
+                continue
+            if list(kit.send_dir.glob(f"*-{f.name}.zip.player")):   # (the last look ended before it was sent)
+                queued.append(f)
+                continue
+            try:
+                if logs is None:
+                    logs = player_logs(kit)
+                name = f"{time.strftime('%Y%m%d-%H%M%S')}-{f.name}.zip"
+                part = kit.send_dir / (name + ".new")
+                state, why = new_player_zip(f, part, version, logs, user, pc, wait=not pending)
+                if state == "wait":
+                    continue
+                if state == "held":
+                    write_player_result(f, f"held {why}")
+                    continue
+                if not player_day(kit):
+                    part.unlink()
+                    write_player_result(f, "limit")
+                    continue
+                if test:
+                    held = kit.send_dir / "held"
+                    held.mkdir(parents=True, exist_ok=True)
+                    os.replace(part, held / name)
+                    for old in sorted(held.glob("*.zip"), reverse=True)[SEND_KEPT:]:
+                        old.unlink()
+                    write_player_result(f, "kept dev")
+                    continue
+                (kit.send_dir / (name + ".player")).write_text(f"{f}\n", encoding="utf-8")
+                os.replace(part, kit.send_dir / name)
+                queued.append(f)
+            except (OSError, ValueError):
+                write_player_result(f, "held the kit could not make the zip")
+        if test or not (queued or kept):
+            return []
+        state = player_install(kit)
+        if url is None:
+            # (a start looks the address up only for a player who sends automatic reports)
+            if state["send"] != "on" and not env_url:
+                kit.update_address(send="on")
+            url = kit.url()
+        r = send_queue(kit, url, send, user, pc, wait=15, player_only=True)
+        for f in queued:
+            if player_new(f):   # (behind one that found no network)
+                write_player_result(f, "kept offline")
+        return r
+
+
+def process_start(pid):
+    """When process pid started (its /proc stat field), or None when it is gone: a process id is reused."""
+    try:
+        return Path(f"/proc/{pid}/stat").read_text(encoding="utf-8", errors="replace").rsplit(")", 1)[1].split()[19]
+    except (OSError, IndexError):
+        return None
+
+
+def player_watch(kit, pid, version="", user="", pc="", sleep=time.sleep, start=process_start, look=None):
+    """Beside the game until process pid (start.sh, the same through a restart from the game's menu) ends: every 3 s one
+    look for a request the player sent. One a kit: a second one ends at once."""
+    look = player_reports if look is None else look
+    with Lock(kit.logs, "player-watch", 0) as lock:
+        if lock is None:
+            return
+        began, dirs, asked = start(pid), [], None
+        while began is not None and start(pid) == began:
+            try:
+                now = time.monotonic()
+                if asked is None or now - asked >= 60:   # (the game's own folder shows once its process runs)
+                    asked, dirs = now, kit.game_dirs()
+                look(kit, version, dirs, user=user, pc=pc)
+            except Exception:  # noqa: BLE001 (the next look goes on)
+                pass
+            sleep(3)
+        try:   # (a report sent just before the game closed, and those kept while there was no network)
+            look(kit, version, dirs or None, pending=True, user=user, pc=pc)
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def spawn(kit_path, *command):
     """This script in the background, on its own (never waited for; it outlives start.sh)."""
     try:
-        subprocess.Popen([sys.executable, "-I", "-B", os.path.abspath(__file__), "--kit", str(kit_path), command],
+        subprocess.Popen([sys.executable, "-I", "-B", os.path.abspath(__file__), "--kit", str(kit_path), *command],
                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                          start_new_session=True, close_fds=True)
     except OSError:
@@ -2292,7 +2723,19 @@ def main(argv=None):
         if ss["send"] == "on" and is_release_version(version):
             after_game(kit, version, user, pc)
         return 0
+    if cmd in ("player-watch-bg", "player-watch"):
+        if len(argv) < 2 or not argv[1].isdigit():
+            return 1
+        if cmd == "player-watch-bg":
+            spawn(kit_path, "player-watch", argv[1])
+        else:
+            player_watch(kit, int(argv[1]), version, user, pc)
+        return 0
     if cmd == "send-pending":
+        try:   # (the player's own reports first: whatever the automatic reports' answer is; a test kit keeps them)
+            player_reports(kit, version, pending=True, user=user, pc=pc)
+        except Exception:  # noqa: BLE001 (the queue still goes)
+            pass
         if not is_release_version(version):
             return 0
         send_queue(kit, user=user, pc=pc)
@@ -2300,6 +2743,11 @@ def main(argv=None):
     if cmd == "at-start":
         try:
             show_crash_hint(kit, version)   # (the last crash in one line, kit-crash-next-start-hint-0143)
+        except Exception:  # noqa: BLE001 (never stops the start)
+            pass
+        waits = False   # (a report the player sent from the game with no kit beside it, or with no network: sent now)
+        try:
+            waits = player_waiting(kit)
         except Exception:  # noqa: BLE001 (never stops the start)
             pass
         # asked once per question version: never answered, or answered the default-no question, is asked again
@@ -2319,9 +2767,11 @@ def main(argv=None):
             except (OSError, IndexError):
                 pass
             add_report(kit, version, user=user, pc=pc, wait=5)
-            if kit.send_dir.is_dir() and any(kit.send_dir.glob("*.zip")):
+            if waits or (kit.send_dir.is_dir() and any(kit.send_dir.glob("*.zip"))):
                 spawn(kit_path, "send-pending")
             return 0
+        if waits:
+            spawn(kit_path, "send-pending")
         if read_report_state(kit.report_state)["choice"] != "on":
             return 0
     # at-start with local reports on, or now: the local report

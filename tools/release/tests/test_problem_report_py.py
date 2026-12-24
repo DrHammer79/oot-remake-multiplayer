@@ -2215,6 +2215,267 @@ class Note(unittest.TestCase):
         self.assertEqual((calls, len(sent)), ([], 1))
 
 
+class PlayerReport(unittest.TestCase):
+    """The reports a player sends from the game: the same checks as player_report_test.ps1, on the same golden files."""
+    FIXTURES = Path(__file__).resolve().parents[3] / "tests" / "fixtures" / "player-report"
+    RELEASE = "kit: Squadala-v0.15.3-windows (release v0.15.3)"   # (the golden file's kit line)
+
+    def setUp(self):
+        td = tempfile.TemporaryDirectory()
+        self.addCleanup(td.cleanup)
+        self.root = Path(td.name)
+        self.kit = pr.Kit(self.root / "kit")
+        self.kit.logs.mkdir(parents=True)
+        self.game = self.root / "game"
+        self.game.mkdir()
+        self.log = self.game / "longshot_log.txt"
+        self.golden = json.loads((self.FIXTURES / "request-v1" / "report.json").read_text(encoding="utf-8"))
+        self.calls = []
+        for k, v in (("OOT_COOP_PROBLEM_SEND_URL", None), ("OOT_COOP_PROBLEM_ADDRESS_LOOKUP", "off")):
+            old = os.environ.get(k)
+            self.addCleanup(lambda k=k, old=old: os.environ.pop(k, None) if old is None else os.environ.__setitem__(k, old))
+            os.environ.pop(k, None) if v is None else os.environ.__setitem__(k, v)
+
+    def request(self, rid=None, picture=None, under="diagnostics/bug-reports", log=None, age=0, **values):
+        rid = rid or self.golden["id"]
+        f = self.game / under / "coop-player" / rid
+        f.mkdir(parents=True)
+        f.joinpath("picture.png").write_bytes(picture or (self.FIXTURES / "request-v1" / "picture.png").read_bytes())
+        f.joinpath("report.json").write_text(json.dumps({**self.golden, "id": rid, **values}), encoding="utf-8")
+        if age:
+            os.utime(f / "report.json", (time.time() - age,) * 2)
+        text = (self.FIXTURES / "request-v1" / "game-log.txt").read_text(encoding="utf-8")
+        if log is not None:
+            text = "\n".join(log) + f"\n[hos host] coop: player report {self.golden['id']} sent to the kit\n"
+        self.log.write_text(text.replace(self.golden["id"], rid), encoding="utf-8")
+        return f
+
+    def sent(self, z, url, install, rid):
+        self.calls.append((install, rid))
+        return "sent", "report #42"
+
+    def look(self, send=None, version=RELEASE, **more):
+        return pr.player_reports(self.kit, version, [self.game], logs=[str(self.log)], send=send, url="https://x.example/v1",
+                                 user=USER, pc=PC, **more)
+
+    def result(self, f):
+        try:
+            return (f / "result.txt").read_text(encoding="utf-8").strip()
+        except OSError:
+            return ""
+
+    def zips(self, sub=""):
+        return sorted((self.kit.send_dir / sub).glob("*.zip"))
+
+    def sent_text(self):
+        with zipfile.ZipFile(self.zips("sent")[-1]) as z:
+            return z.read("problem-report.txt").decode("utf-8")
+
+    def test_golden(self):
+        f = self.request()
+        self.assertEqual([r for _, r in self.look(self.sent)], ["sent"])
+        self.assertEqual(self.result(f), "sent 42")
+        self.assertEqual(self.calls[0][1], self.golden["id"])
+        s = pr.read_send_state(self.kit.send_state)
+        self.assertEqual((s["send"], s["ask"], s["install"]), ("", 0, self.calls[0][0]))   # (automatic reports: still unanswered)
+        text = self.sent_text()
+        self.assertEqual(text.replace("\r\n", "\n"), (self.FIXTURES / "upload-v1.txt").read_text(encoding="utf-8"))
+        self.assertIsNone(re.search(r"(?<!\r)\n", text))
+        with zipfile.ZipFile(self.zips("sent")[0]) as z:
+            self.assertEqual(sorted(z.namelist()), ["picture.png", "problem-report.txt"])
+            self.assertEqual(z.read("picture.png"), (f / "picture.png").read_bytes())
+        self.assertEqual(self.look(self.sent), [])
+        self.assertEqual(len(self.calls), 1)
+        self.assertEqual(list(self.kit.send_dir.glob("*.player")), [])
+
+    def test_masked(self):
+        f = self.request(text="My friend Saria at 203.0.113.9 on testpc-01 said: invite code: ABCDE-FGHJK-LMNPQ. See "
+                              "myhost.duckdns.org. C:\\Users\\Bob\\x broke", scene="10.1.2.3 x", form="a\nb", module="v<1>",
+                         players="many", kind="other thing",
+                         log=["[hos host] coop: player 2 'Saria' joined", "[hos host] coop: lost 203.0.113.9:27510 of Saria",
+                              "[hos host] coop: relay myhost.duckdns.org:27510", "[hos host] vk: a frame",
+                              "[hos host] coop: " + "y" * 500, "[hos host] coop: bell\x07 testuser"])
+        self.look(self.sent)
+        self.assertEqual(self.result(f), "sent 42")
+        t = self.sent_text()
+        self.assertIsNone(re.search(r"Saria|203\.0\.113|testpc-01|ABCDE|duckdns|Bob|testuser|10\.1\.2\.3|\x07|vk: a frame", t), t)
+        self.assertIn("Said: My friend <name> at <public-1> on <pc> said: invite code: (removed)", t)
+        for want in ("a part with an address was left out", "Kind: other      Picture: yes      About: -", "? players", "form ab,",
+                     "Module: v1 (", "Log: the last 5 lines"):
+            self.assertIn(want, t)
+        self.assertLessEqual(max(len(l) for l in t.split("\r\n")), 300)
+
+    def test_nothing_typed_and_a_long_log(self):
+        self.request(text="", picture=None, role="solo", players=1, log=[f"[hos host] coop: line {i} " + "z" * 270 for i in range(1, 901)])
+        self.look(self.sent)
+        t = self.sent_text()
+        self.assertIn("Said: (nothing typed)\r\n", t)
+        self.assertIn("Session: solo, 1 players", t)
+        self.assertLessEqual(len(t.encode("utf-8")), 96 * 1024)
+        self.assertIn("line 900 ", t)
+        self.assertIn(f"Log: the last {t.count('coop: line')} lines", t)
+
+    def test_marker(self):
+        f = self.request()
+        self.log.write_text("[hos host] coop: no marker yet\n", encoding="utf-8")
+        self.assertEqual(self.look(self.sent), [])
+        self.assertEqual(self.result(f), "")
+        os.utime(f / "report.json", (time.time() - 20,) * 2)
+        self.look(self.sent)
+        self.assertIn("\r\nLog: not found\r\n", self.sent_text())
+
+    def test_marker_far_behind(self):
+        self.request()
+        self.addCleanup(setattr, pr, "PLAYER_LOG_WINDOW", pr.PLAYER_LOG_WINDOW)
+        pr.PLAYER_LOG_WINDOW = 4096
+        with open(self.log, "a", encoding="utf-8") as g:
+            g.write("[hos host] vk: later\n" * 2000)
+        self.look(self.sent)
+        self.assertIn("Log: the last 5 lines", self.sent_text())
+
+    def test_not_a_request(self):
+        f = self.request()
+        (f / "report.json").unlink()
+        self.assertEqual(self.look(self.sent), [])
+        self.assertEqual(self.result(f), "")
+        os.utime(f, (time.time() - 90000,) * 2)
+        self.look(self.sent, pending=True)
+        self.assertFalse(f.exists())
+        f = self.request()
+        (f / "report.json").write_text('{"v":1,"id":"x"', encoding="utf-8")
+        self.look(self.sent)
+        self.assertEqual(self.result(f), "held report not readable")
+
+    @staticmethod
+    def png(w, h, form=b"\x08\x02\0\0\0", extra=b"", data=bytes(20)):
+        def chunk(kind, d):
+            return len(d).to_bytes(4, "big") + kind + d + bytes(4)
+        return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", w.to_bytes(4, "big") + h.to_bytes(4, "big") + form) + extra
+                + chunk(b"IDAT", data) + chunk(b"IEND", b""))
+
+    def test_picture_rules(self):
+        png = self.png
+        self.assertEqual(pr.picture_problem(png(640, 360)), "")
+        self.assertEqual(pr.picture_problem((self.FIXTURES / "request-v1" / "picture.png").read_bytes()), "")
+        text = (3).to_bytes(4, "big") + b"tEXtA\0B" + bytes(4)
+        for bad in (png(641, 360), png(640, 361), png(0, 5), png(8, 6, b"\x08\x06\0\0\0"), png(8, 6, b"\x10\x02\0\0\0"),
+                    png(8, 6, b"\x08\x02\0\0\x01"), png(8, 6, extra=text), png(8, 6) + b"abc", png(8, 6)[:61], bytes(100),
+                    png(8, 6, data=bytes(819200))):
+            self.assertNotEqual(pr.picture_problem(bad), "")
+
+    def test_picture_left_out(self):
+        self.request(picture=self.png(641, 360))
+        self.look(self.sent)
+        self.assertIn("Picture: no (not taken)", self.sent_text())
+        for z in self.zips("sent"):
+            z.unlink()
+        big = self.png(640, 360, data=os.urandom(700000))
+        f = self.request("d" * 32, picture=big)
+        self.look(self.sent)
+        self.assertEqual(self.result(f), "sent 42")
+        self.assertIn("Picture: yes", self.sent_text())   # (it does not shrink, and still fits the bot's 900 KB)
+        for z in self.zips("sent"):
+            z.unlink()
+        self.addCleanup(setattr, pr, "PLAYER_ZIP_BYTES", pr.PLAYER_ZIP_BYTES)
+        pr.PLAYER_ZIP_BYTES = 512 * 1024
+        f = self.request("c" * 32, picture=big)
+        self.look(self.sent)
+        self.assertEqual(self.result(f), "sent 42")
+        self.assertIn("Picture: no (too large)", self.sent_text())
+
+    def test_gate(self):
+        z = pr.write_zip({"problem-report.txt": "Squadala! problem report: 1 new problem(s)\r\n", "picture.png": self.png(8, 6)}, self.root / "a.zip")
+        self.assertTrue(pr.check_zip(z).startswith("file name"))
+        head = pr.PLAYER_HEADER + self.golden["id"] + "\r\n"
+        z = pr.write_zip({"problem-report.txt": head, "crash-record-1.txt": "x"}, self.root / "b.zip")
+        self.assertEqual(pr.check_zip(z), "files")
+        z = pr.write_zip({"problem-report.txt": head, "picture.png": self.png(8, 6)}, self.root / "c.zip")
+        self.assertEqual(pr.check_zip(z), "")
+
+    def test_offline_then_sent(self):
+        f = self.request()
+        never = lambda *a: self.fail("must not be called")  # noqa: E731
+        self.look(lambda *a: ("retry", "no answer"))
+        self.assertEqual(self.result(f), "kept offline")
+        self.assertEqual(self.look(never), [])
+        auto = pr.write_zip({"problem-report.txt": "Squadala! problem report: 1 new problem(s)\r\n"},
+                            self.kit.send_dir / f"20261121-000000-{'b' * 32}.zip")
+        self.assertTrue(pr.player_waiting(self.kit))
+        self.assertEqual([r for _, r in self.look(self.sent, pending=True)], ["sent"])
+        self.assertEqual(self.result(f), "sent 42")
+        self.assertTrue(auto.exists())   # (automatic reports are not on)
+        pr.set_choice(self.kit, True)
+        mark = auto.with_name(auto.name + ".player")
+        mark.write_text(str(f), encoding="utf-8")
+        self.assertEqual(pr.send_queue(self.kit, "https://x.example/v1", never), [])
+        mark.unlink()
+        self.assertEqual(len(pr.send_queue(self.kit, "https://x.example/v1", self.sent)), 1)
+        os.utime(f / "result.txt", (time.time() - 90000,) * 2)
+        self.look(self.sent, pending=True)
+        self.assertFalse(f.exists())
+
+    def test_the_bots_other_answers(self):
+        f = self.request()
+        self.look(lambda *a: ("refused", "answer 422"))
+        self.assertEqual(self.result(f), "held bot too old")
+        self.assertIn("collect-logs", (self.kit.send_dir / "result.txt").read_text(encoding="utf-8"))
+        a, b = self.request("c" * 32, age=40), self.request("d" * 32, under="bug-reports", age=20)
+        answers = [("retry", "answer 429"), ("duplicate", "report #9")]
+        self.look(lambda *_: answers.pop(0))
+        self.assertEqual({self.result(a), self.result(b)}, {"limit", "sent 9"})
+
+    def test_day_limit_and_test_kit(self):
+        for _ in range(10):
+            self.assertTrue(pr.player_day(self.kit))
+        f = self.request()
+        self.look(lambda *a: self.fail("must not be called"))
+        self.assertEqual((self.result(f), self.zips()), ("limit", []))
+        self.assertTrue(pr.player_day(self.kit, "2099-01-01"))
+        (self.kit.send_dir / "player-day.txt").unlink()
+        f = self.request("c" * 32)
+        self.assertEqual(self.look(None, "kit: test"), [])
+        self.assertEqual((self.result(f), self.zips(), len(self.zips("held"))), ("kept dev", [], 1))
+
+    def test_logs_and_watch(self):
+        (self.kit.logs / "game-output.log").write_text("x\n")
+        (self.kit.logs / "game-output-player2.log").write_text("x\n")
+        self.assertEqual({Path(f).name for f in pr.player_logs(self.kit)}, {"game-output.log", "game-output-player2.log"})
+        looks, starts = [], ["7", "7", "7", "8"]   # (the process id is another process's at the fourth look)
+        pr.player_watch(self.kit, 1, "v", USER, PC, sleep=lambda s: None, start=lambda pid: starts.pop(0),
+                        look=lambda kit, version, dirs, pending=False, **k: looks.append(pending))
+        self.assertEqual(looks, [False, False, True])
+
+    def test_start_sh_starts_the_watch(self):
+        text = (Path(pr.__file__).parent / "start.sh").read_text(encoding="utf-8")
+        self.assertIn('player-watch-bg "$$"', text)
+        self.assertEqual(len(re.findall(r"^ +kit_player_watch$", text, re.M)), 2)   # (one game, local co-op)
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "/proc and flock")
+    def test_watch_as_the_kit_runs_it(self):
+        (self.root / "kit" / "VERSION.txt").write_text(self.RELEASE + "\n")
+        self.game = self.root / "kit" / "data" / "game"
+        self.game.mkdir()
+        self.log = self.game / "longshot_log.txt"
+        pr.set_choice(self.kit, False)
+        env = {**os.environ, "OOT_COOP_PROBLEM_SEND_URL": "http://127.0.0.1:1/v1/problem-report"}
+        cmd = [sys.executable, "-I", "-B", pr.__file__, "--kit", str(self.root / "kit"), "player-watch"]
+        with subprocess.Popen(["sleep", "60"]) as game:
+            w = subprocess.Popen(cmd + [str(game.pid)], env=env)
+            try:
+                time.sleep(1)
+                self.assertEqual(subprocess.run(cmd + [str(game.pid)], env=env, timeout=20).returncode, 0)   # (a second one ends)
+                f = self.request()
+                end = time.monotonic() + 30
+                while not self.result(f) and time.monotonic() < end:
+                    time.sleep(0.2)
+                self.assertEqual(self.result(f), "kept offline")
+                self.assertIsNone(w.poll())
+            finally:
+                game.kill()
+                game.wait()
+            self.assertEqual(w.wait(20), 0)
+
+
 class PackTail(unittest.TestCase):
     """fix-pack-make-crash-0144: the failed pack make's kept lines (longshot-install.sh squadala_pack_fail_tail) go into a
     report that has the game's 'no puppet pack' line, masked, under their heading; never into one without it."""

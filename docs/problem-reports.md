@@ -195,6 +195,35 @@ Beside it goes one `coop: smooth:` line for the same time (`lichii/hook/coop_smo
 `tools/net_hop.py P1=a.log P2=b.log ...` reads these lines from the logs of one session's players: per pair, the
 server path one way as (both round trips) / 2, the median over the lines after the first, upload backlog lines left out.
 
+## A report from the game
+
+From 0.15.3 a player can report a problem from inside the game (its **Report a problem** page): what it was about, a few
+words and a small picture. The page and its picture are the module's; the kit sends them. **Only a pressed Send makes a
+report**, so it goes whatever the answer about automatic reports is (that answer, and the question, stay as they were), and it
+never carries a crash record or the whole log. Formats and golden files: `tests/fixtures/player-report` (its README).
+
+- **The request.** The module writes `<bug-reports>/coop-player/<id>/` (`<id>`: 32 hex, also the upload's report id):
+  `picture.png` first, `report.json` last (a folder without it is not looked at), and one line into the game's log,
+  `coop: player report <id> sent to the kit`. The kit answers in `result.txt` there, one line: `sent <number>`,
+  `kept offline`, `kept dev`, `limit` or `held <why>`. A folder goes 24 hours after its result (`kept offline`: once its zip left
+  the queue).
+- **Who takes it.** A small process beside every game: Windows `problem-send.ps1 -PlayerWatch` (a hidden window
+  `Start-KitV4Play` opens, ending with the game), Linux `problem_report.py player-watch` (`start.sh`). It lists that one folder every
+  3 seconds. A game with no kit beside it: the next start takes it.
+- **What is sent.** `problem-report.txt`: the kit's and module's version, what it was about, the place and position, how many
+  players, whether a randomizer seed is on, the words as `Said:` lines, and the last 400 lines before the marker line that hold
+  `coop:` or are a problem (each cut at 300 characters; the whole text at most 96 KB). Words and lines are masked as a
+  note's and a log's are. With it `picture.png`, when the player left it on.
+- **The gate** ("Sending", The gate) lets a picture through only beside a player report's text, and only an 8-bit RGB PNG of at most
+  640x360 and 800 KB with no other chunk than IHDR, IDAT and IEND. The zip is at most 900 KB (the bot's limit), else it goes without the picture.
+- **The queue** is the one below. A player's report goes only through its own look (`<zip>.player` beside it names the request's
+  folder): at Send, and what was kept again when a game closes and at each start. At most 10 a day; the bot's own limit is said
+  as `limit`. A bot that does not know these reports yet refuses them: `held bot too old`, and the kit's result line names collect-logs.
+- A dev or test kit (no release tag) keeps the zip in `logs/problem-send/held` and sends nothing, unless
+  `OOT_COOP_PROBLEM_SEND_URL` is set.
+
+Tests: `tools/release/tests/player_report_test.ps1` and `test_problem_report_py.py` (PlayerReport).
+
 ## Sending
 
 **Only release kits send by themselves.** The after-game and at-start sending (and the queue's retry) happen only when
