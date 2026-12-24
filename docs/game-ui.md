@@ -780,9 +780,13 @@ keyboard of its own. These layouts of `Common` can frame one (pane names, kind 1
 - The line is not drawn on the screen itself: `T_Text_00` (2100 at 0.8) is a child of the capture pane `C_Capture_00`
   (1700 x 90), and the picture `P_Capture_00` (1700 x 90, under `N_In_00` with the frame) shows that texture. A line
   wider than 1700 is cut at both ends however wide `T_Text_00` is (seen in the game 2026-12-23), so the pack stores both
-  panes 3480 wide (`tools/puppet_pack/banner_wide.py`) and the module widens the line only when both have the room. The
-  strip's mask picture `SimpleInfoMask_00` is stretched with it and always fades the outer eighth on each side, so the
-  strip is that much wider than our widest line (at 2606 the first and last letters were faint).
+  panes 2606 wide (`tools/puppet_pack/banner_wide.py`) and the module widens the line only when both have the room.
+- `P_Capture_00`'s material has two masks, `SimpleInfoMask_00` and the same mirrored: a ramp from clear to full, 128
+  units long, laid from the pane's middle at its own size, **not** stretched over the pane. Their texture matrices' x (in tiles
+  of 128) moves them out: at 8 the line fades from 960 to 1088 from the middle, whatever the strip's width. (checked:
+  the layout, the texture, and pictures at 2606 and 3480 with the same fade.) The `In` animation holds that x at 8, `Out`
+  runs it from 7.5 to -0.5 while it closes `W_Bg_00` from 1880 to 480: the closing wipe. The pack stores 11 in the
+  material and in `In` (fade from 1344), and leaves `Out`.
 - `f_83419b10(screen, type, &str, flag)` shows one: `Type` to its end for type `0x1d`, else to its first frame; the
   text from `LayoutMsg/SimpleInfo_00` by type into `T_Text_00` (`f_80a87d30`); then slot 5 with mode 2 (flag bit 0
   set) or 3. Its slots 96 and 98 do nothing. (checked) Co-op's text: `Type` to its first frame, `T_Text_00` through
