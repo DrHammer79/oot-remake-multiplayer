@@ -633,11 +633,12 @@ void KitToTitle(State& s, std::uint64_t now) {
     if (!slot) return Abort(s, "the story slot could not be read: no run file made");
     const CoopRogue::Marker m{fs::path(s.slot_dir), CoopRogue::FolderHash(s.slot_dir)};
     const fs::path marker = CoopRogue::MarkerPath(s.own_dir);
-    const std::string text = CoopRogue::MarkerText(m);
-    std::FILE* f = std::fopen(marker.string().c_str(), "wb");
-    const bool ok = f != nullptr && std::fwrite(text.data(), 1, text.size(), f) == text.size();
-    if (f != nullptr) std::fclose(f);
-    if (!ok || m.files.empty()) return Abort(s, "could not keep the story slot's marker in " + marker.string());
+    if (m.files.empty()) return Abort(s, "the story slot could not be read: no run file made");
+    // (written whole: a marker cut off by a full disk would be read back as one with fewer files)
+    CoopFileWrite::Failure why;
+    if (!CoopFileWrite::WriteWhole(marker, CoopRogue::MarkerText(m), &why)) {
+        return Abort(s, "could not keep the story slot's marker: " + why.Text());
+    }
     Log("kit: story slot hashed (" + std::to_string(m.files.size()) + " files) into " + marker.string());
     int n = 0;
     // design-rogue-core-p2-rows-0145 phase D (one load): a run's file also says where it loads, the arena row's scene and
