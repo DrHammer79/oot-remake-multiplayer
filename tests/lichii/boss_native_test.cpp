@@ -2794,6 +2794,29 @@ TEST_CASE("fix-pr-511-handover-r2-0152: a covered play, a late read ask, and the
         CHECK(t.TakeStartPlays().empty());
     }
     {
+        // Her body is a step ahead of her AI (A 54318-54374): the owner's 'InGroundWait' was shown, 'Appear' runs.
+        // Nothing is played over it. Another slot's is its own; a play shown in the move before counts no more.
+        Table t;
+        copy_in(t);
+        t.NoteShownPlay(kActor, "InGroundWait");
+        t.NoteShownPlay(kActor, "InGroundWait");
+        t.NoteShownPlay(kActor, "Appear");
+        t.NoteRefusedPlay(kActor, "InGroundWait");
+        t.NoteRefusedPlay(kActor, "Appear", 2);
+        t.Publish({boss(Role::owner, "Appear")});
+        const auto plays = t.TakeStartPlays();
+        REQUIRE(plays.size() == 1);
+        CHECK(plays[0].slot == 2);
+        Table u;
+        copy_in(u);
+        u.NoteShownPlay(kActor, "Appear");
+        CHECK(u.OnActionVerb(kBsa, GameRequest(96, kNode), true, false));
+        put(u, 4, 96);
+        u.NoteRefusedPlay(kActor, "Appear");
+        u.Publish({boss(Role::owner)});
+        CHECK(u.TakeStartPlays().size() == 1);
+    }
+    {
         // Refused before the lift, read after she became ours: given back in the next frame. Much later: none.
         Table t;
         copy_in(t);

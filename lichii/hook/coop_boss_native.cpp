@@ -696,6 +696,9 @@ void Table::Publish(const std::vector<Boss>& bosses) {
                 }
                 EndStartHold(e, "role changed");
                 e.refused_plays.clear();
+                if (b.role == Role::copy) {
+                    e.shown_plays.clear();  // (kept as ours: an ask read after this still asks it)
+                }
                 e.own_last_verb.clear();
                 e.own_brain_want.reset();  // (fix-enemy-frozen-until-hit-0144: judged once, at this take-over)
                 e.hold_since = steps_;
@@ -1124,12 +1127,12 @@ void Table::StillWatch(Entry& e, const Boss& b, bool member_waits) {
     }
     const std::uint64_t held_since = std::exchange(e.still_since, steps_);
     if (takeover && !e.takeover_left && !e.given_play.empty() && e.given_play != b.animation) {
-        // fix-pr-511-handover-r2-0152: its AI waits on the play given back at the hand-over, and the body never showed
-        // it. A re-choice sets the brain verb it is in again: its action goes on in the same step and plays nothing
+        // fix-pr-511-handover-r2-0152: its AI waits on the last play it asked as a copy, and the body, as ours, never
+        // showed it. A re-choice sets the brain verb it is in again: its action goes on in the same step and plays nothing
         // (Volvagia, 3 s and 6 s). So that play first, once; the re-choice is next.
         ++e.takeover_rechoices;
         ++counts_.takeover_stuck;
-        Note(b.name + ": take-over stuck: its own play '" + e.given_play + "' never showed ('" + b.animation + "' " +
+        Note(b.name + ": take-over stuck: its own play '" + e.given_play + "' is not on its body ('" + b.animation + "' " +
              std::to_string(limit) + " frames in one place with no hit, " +
              std::to_string((steps_ - e.made_ours_at) / 60) + " s after it was made ours" +
              TakeoverProof(e, b, held_since) + "): played again (" + std::to_string(e.takeover_rechoices) + " of " +
@@ -2876,6 +2879,24 @@ void Table::NoteRefusedPlay(std::uint64_t actor, std::string_view name, std::int
     }
 }
 
+void Table::NoteShownPlay(std::uint64_t actor, std::string_view name, std::int32_t slot) {
+    std::lock_guard lock(mutex_);
+    if (!brain_on_ || name.empty()) {
+        return;
+    }
+    for (auto& [bsa, e] : by_bsa_) {
+        if (e.actor != actor || e.role != Role::copy || e.plain || e.released) {
+            continue;
+        }
+        if (e.shown_plays.size() < kMaxShownPlays &&
+            std::none_of(e.shown_plays.begin(), e.shown_plays.end(),
+                         [&](const auto& s) { return s.first == slot && s.second == name; })) {
+            e.shown_plays.emplace_back(slot, std::string{name});
+        }
+        return;
+    }
+}
+
 void Table::NoteCoveredPlay(std::uint64_t actor, std::string_view name, std::int32_t slot) {
     std::lock_guard lock(mutex_);
     if (!brain_on_ || name.empty()) {
@@ -2902,12 +2923,17 @@ void Table::GiveBackPlay(Entry& e, std::string_view name, std::uint64_t actor) {
         return;  // (Twinrova: her AI asks her held start again; the put move's play would land over it)
     }
     for (auto& [slot, play] : std::exchange(e.refused_plays, {})) {
+        if (slot == 0) {
+            e.given_play = play;  // (StillWatch: once more, or for the first time, if nothing follows)
+        }
+        if (std::find(e.shown_plays.begin(), e.shown_plays.end(), std::pair(slot, play)) != e.shown_plays.end()) {
+            Note(std::string{name} + ": its own AI's last play '" + play + "' (slot " + std::to_string(slot) +
+                 ") was refused while it was a copy, but its body showed the owner's in this move: not played again");
+            continue;
+        }
         Note(std::string{name} + ": its own AI waits on its play '" + play + "' (slot " + std::to_string(slot) +
              "), refused while it was a copy: given back");
         ++counts_.refused_plays_given;
-        if (slot == 0) {
-            e.given_play = play;
-        }
         start_plays_.push_back({actor, play, slot, {}, true});
     }
 }
@@ -4312,6 +4338,7 @@ void Table::Made(bool made, bool late_ran) {
             const bool goes_on = !over && (body_runs_put ? same(e->put_action->slot, e->put_action->verb) : own_runs);
             if (!goes_on) {
                 e->refused_plays.clear();  // (another move, or this one from its start: the old one's play is over)
+                e->shown_plays.clear();
             }
             if (!body_runs_put || !goes_on) {
                 e->put_continues = goes_on;
