@@ -17,6 +17,8 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+sys.path.insert(0, os.path.join(HERE, "..", "hookshot"))
+import hs  # noqa: E402  (run_quiet starts a console child with no window)
 import kit_move  # noqa: E402
 import proof  # noqa: E402
 
@@ -46,9 +48,9 @@ def caller(session):
                 {"jsonrpc": "2.0", "method": "notifications/initialized"},
                 {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": tool, "arguments": args}}]
         try:
-            p = subprocess.run([sys.executable, os.path.join(HERE, "mcp_playtest.py"), *who, "--session", session,
-                                "--log-dir", session], input="".join(json.dumps(m) + "\n" for m in msgs),
-                               capture_output=True, text=True, encoding="utf-8", timeout=CALL_S)
+            p = hs.run_quiet([sys.executable, os.path.join(HERE, "mcp_playtest.py"), *who, "--session", session,
+                              "--log-dir", session], input="".join(json.dumps(m) + "\n" for m in msgs),
+                             capture_output=True, text=True, encoding="utf-8", timeout=CALL_S)
         except subprocess.TimeoutExpired:
             return False, "no answer in %d s" % CALL_S
         for line in p.stdout.splitlines():
