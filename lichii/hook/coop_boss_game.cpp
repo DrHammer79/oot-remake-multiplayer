@@ -1541,15 +1541,34 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
         std::vector<CoopBossAim::Candidate> candidates;
         const std::uint32_t unfightable = CoopPuppet::UnfightablePlayers();  // design 4.4: downed or away
         if (const auto at = PlaceOf(guest, link)) candidates.push_back({0, *at, true});
+        // larvae-targets-2 (run NEXT2-204: a player was out for a moment and no line said why): each player's state, said
+        // when it changes. (One thread: the calc thread's walk.)
+        static std::array<const char*, coop::protocol::kMaxPlayers + 1> said{};
+        std::array<const char*, coop::protocol::kMaxPlayers + 1> state{};
         for (const auto& b : bodies) {
             // Only a real-Player copy wearing their look (NativeDressedActor): never a pack puppet, a _Pvp donor or a
             // body parked away (design 4.4). design-boss-target-all-0151 T1: placed by their sampled place while it is
             // shown or kept in place for the fight (FIGHT KEEP), so their action frames no longer drop them.
             if (!b.real) continue;
-            const bool away = b.player < 32 && (unfightable >> b.player & 1u) != 0;
-            if (const auto c = CoopBossAim::FromPlace(b.player, away, CoopPuppet::FightCandidatePlace(b.player))) {
-                candidates.push_back(*c);
+            const bool unfit = b.player < 32 && (unfightable >> b.player & 1u) != 0;
+            const auto place = CoopPuppet::FightCandidatePlace(b.player);
+            if (const auto c = CoopBossAim::FromPlace(b.player, unfit, place)) candidates.push_back(*c);
+            if (b.player < state.size()) {
+                state[b.player] = unfit   ? "out: downed or away"
+                                  : place ? "in"
+                                  : CoopPuppet::FightNotPut(b.player)
+                                      ? "out: their copy was put away (a throw, a horse)"
+                                      : "out: their copy is parked or hidden (event, loading, another room)";
             }
+        }
+        for (std::size_t p = 1; p < state.size(); ++p) {
+            const char* now = state[p] ? state[p] : said[p] ? "out: no real Player copy here" : nullptr;
+            if (now == said[p]) continue;
+            static std::uint32_t lines = 0;
+            if (++lines <= 64 || lines % 100 == 0) {
+                LOG_INFO(Core, "coop: boss fighters: P{} {} (was {})", p, now, said[p] ? said[p] : "not seen");
+            }
+            said[p] = now;
         }
         return candidates;
     };

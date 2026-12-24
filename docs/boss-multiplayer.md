@@ -583,7 +583,8 @@ wait of the gate for a helper (`TargetGate::Frame::held`): our pick goes in on t
 again when the AI emptied the slot and chose someone else. Only our own changes stay 4 s apart. A slot that holds no
 player (a baby's bomb) is left alone. In that run the same larva went from one player to the other and back: while a
 player's own game is in an event or loads they may not be chosen, so their helpers go to the others, and one comes back
-when they do. The line says why now: `goes at ... (its share: <why>, ...)`.
+when they do. The line says why now: `goes at ... (its share: <why>, ...)`, and
+`boss fighters: P<n> in / out: <cause>` tells each time a player may or may not be chosen any more.
 
 **One bite hurts once** (larvae-targets; bosses and small enemies). The copy in the hurt player's own game can hit their
 Link itself, and the owner's word of the same hit then comes inside the invincible frames of the first. The game refuses

@@ -3361,6 +3361,8 @@ std::optional<float> FightAreaM(const Vec3& at);
 // Player 'number''s sampled place while their real Player is a body a boss may aim at (shown, or kept in place for a
 // fight: FightKeep), as of the last plan; none while it is parked away (a cutscene, lift reach, a carry...). Any thread.
 std::optional<Vec3> FightCandidatePlace(std::uint8_t number);
+// Kept by the plan, but the put parked it away (a throw, a horse): why FightCandidatePlace has nothing (a log line's).
+bool FightNotPut(std::uint8_t number);
 // The put's word: how far a kept real Player stood from its put spot (the 'fight keep' line's max). Any thread.
 void NoteFightKeepOff(std::uint8_t number, float metres);
 // The put's word (review B1): the plan kept player 'number' but the put parked it away (a throw, a horse): no candidate.

@@ -12297,6 +12297,10 @@ std::optional<Vec3> FightCandidatePlace(std::uint8_t number) {
     return g_fight_published[number];
 }
 
+bool FightNotPut(std::uint8_t number) {
+    return number < 32 && (g_fight_not_put.load(std::memory_order_relaxed) >> number & 1u) != 0;
+}
+
 void NoteFightKeepPut(std::uint8_t number, bool not_put) {
     if (number >= 32) return;
     if (not_put) {
