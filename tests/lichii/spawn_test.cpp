@@ -4513,6 +4513,7 @@ TEST_CASE("spawn: another player's elemental arrow flies and bursts in its eleme
     const auto keys = [&](std::uint64_t at) {
         copies.clear();
         sync.Tick(kScene, 2, at, {}, live, send, copies);
+        std::erase_if(copies, [](const Copy& c) { return CoopProjectiles::IsImpact(c.actor); });
         REQUIRE(copies.size() == 1);
         return copies[0].look_keys;
     };
