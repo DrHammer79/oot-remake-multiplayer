@@ -20,6 +20,7 @@
 
 #include "coop/host/player_reader.hpp"
 #include "coop/presence/presence.hpp"
+#include "coop_fresh.h"
 #include "coop_show_delay.h"
 #include "coop_char_colours.h"
 #include "coop_look_share.h"
@@ -11237,6 +11238,15 @@ TEST_CASE("fight keep T1: an action in a boss fight keeps their real Player at t
         CHECK(t.fight_keep == on);
         plan(now += 20);
         CHECK(CoopPuppet::FightCandidatePlace(2).has_value() == on);
+        if (on) {
+            // The game stood still for over a second (run NEXT268): no presents, still the same fight, still a candidate.
+            std::this_thread::sleep_for(std::chrono::milliseconds(1050));
+            CHECK(plan(now += 20).fight_keep);
+            // Presents went on without a word of a fight (a load): over.
+            for (std::uint64_t i = 0; i < CoopFresh::kWalkPresents; ++i) CoopFresh::Present();
+            CHECK_FALSE(plan(now += 20).fight_keep);
+            CoopPuppet::SetFightPlaces({CoopPuppet::Vec3{20.0f, 0.0f, 10.0f}});
+        }
         // N1: our Link within 3 m of them: parked as today (our Link's place stands for theirs).
         ours = {11.0f, 0.0f, 11.0f};
         CHECK_FALSE(plan(now += 20).fight_keep);

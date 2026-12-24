@@ -594,6 +594,11 @@ first frame after the game had stood still (its address is trusted for 1.5 s of 
 other player for good. What a walk saw of our Link (address, life, condition) and the hold itself are now stale only when
 the game also went on for 30 presents without a new reading (`CoopFresh::Stamp`), so a hitch no longer drops them. The
 `refused` line also counts the writes let through, and `boss fighters: our Link in / out: <cause>` is said too.
+The places of the bosses' fights (FIGHT KEEP: another player's copy stays at their place through an action) had the same
+clock, one second, and have the same rule now. An action within 3 m of our Link still parks their copy (N1), and then
+they are out for as long as it lasts: the `boss fighters` line names that cause too.
+King Dodongo's babies had no `goes at` line in that run because the larvae before them had used up the first lines: each
+kind of small enemy counts its own lines now, and one whose target slot does not read is told (`not shared out`).
 
 **One bite hurts once** (larvae-targets; bosses and small enemies). The copy in the hurt player's own game can hit their
 Link itself, and the owner's word of the same hit then comes inside the invincible frames of the first. The game refuses

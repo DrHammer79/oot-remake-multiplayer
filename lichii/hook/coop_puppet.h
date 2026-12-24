@@ -3354,7 +3354,7 @@ void SetDownedPlayers(std::uint32_t bits);
 // not up) or away (paused, loading, a cutscene, a menu, dead), as of the last Publish. Any thread.
 std::uint32_t UnfightablePlayers();
 // design-boss-target-all-0151 T1: the places of the steered bosses in their fight in our scene (ours and copies), from
-// the boss aim walk once a frame (CoopBoss::AimFrame); an old word (kFightPlacesMs) counts as no fight. Any thread.
+// the boss aim walk once a frame (CoopBoss::AimFrame); an old word (kFightPlacesMs and 30 presents) is no fight. Any thread.
 void SetFightPlaces(std::vector<Vec3> places);
 // The nearest fight place to 'at' in metres; none: no fight here.
 std::optional<float> FightAreaM(const Vec3& at);
