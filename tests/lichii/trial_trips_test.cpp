@@ -3911,6 +3911,58 @@ TEST_CASE("port-save-queue-rc4-0152: a guest: the host takes its newer save whil
     }
 }
 
+TEST_CASE("port-save-queue-rc4-0152: a guest: the host's next save comes while the save lock is busy: written once, or never") {
+    World w("coop_queue_host_save");
+    Here here(w);
+    Game& g = w.game;
+    const auto own_before = Tree(g.own);
+    w.StartServer();
+    Peer& host = w.AddPeer("host");
+    host.save_mark = 300;
+    g.GoTitle();
+    w.Join();
+    REQUIRE(w.Until([&] { return save::is_coop_dir(g.mounted); }));
+    const fs::path coop = g.mounted;
+    const auto mark = [&] {
+        const auto slot = save::newest_slot(coop);
+        return slot ? MarkOfSlot(*slot) : 0u;
+    };
+    REQUIRE(mark() == 300);
+    const auto coop_before = Tree(coop);
+    const auto coop_mounts = [&] { return std::count(g.mounts.begin(), g.mounts.end(), coop); };
+    const auto mounts = coop_mounts();
+    host.save_mark = 301;
+    const save::SaveSlot next{{{"progress.sav", SaveWith(301)}, {"caption.sav", Bytes(300, 1)}}};
+    const auto parts = save::split(save::pack(next), 1, proto::SaveReason::host_load, 0).size();
+    SaveLockHeld busy;
+    host.SendSave(proto::SaveReason::host_load, w.us->player_number());
+    BusyUntil(w, [&] { return Queued<proto::SavePart>() == parts; });
+    CHECK(Tree(coop) == coop_before);
+    SUBCASE("written and mounted once when the lock is free") {
+        busy.Release();
+        w.Frames(20);
+        CHECK(mark() == 301);
+        CHECK(g.mounted == coop);
+        CHECK(coop_mounts() == mounts + 1);
+    }
+    SUBCASE("a new session began before a frame: the last one's save is not written into it") {
+        Tell(w, net::EventKind::disconnected);
+        Tell(w, net::EventKind::welcomed);
+        busy.Release();
+        w.Frames(20);
+        CHECK(Tree(coop) == coop_before);
+        CHECK(coop_mounts() == mounts);
+    }
+    SUBCASE("we left before a frame: not written, back on our own saves") {
+        busy.Release();
+        w.us.reset();
+        w.Frames(20);
+        CHECK(Tree(coop) == coop_before);
+        CHECK(g.mounted == g.own);
+    }
+    CHECK(Tree(g.own) == own_before);
+}
+
 TEST_CASE("design-trial-six-merge-0153: solo, a feature hears the first wave and the run's end, and nothing is sent") {
     World w("coop_trial_trips_features_solo");
     Here here(w);
