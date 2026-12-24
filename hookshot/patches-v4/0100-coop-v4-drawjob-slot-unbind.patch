@@ -31,8 +31,8 @@ Changes, host/nvn_native.c only (no game site: sites inside these functions lost
    (read from the game's code). A slot that holds something else logs, at most one line every 10 s:
      nvn: a draw job's slot <slot> holds <x> at the job's end, not its context <ctx> (lr <lr>, <n> more since the last
      line): left as it is, row 2367 guard; coop: draw slots: H1|H2 (...)
-3. slot_rebind, after f_80084de0's six command buffer calls between naming the slot and the write (lr 0x800852c0,
-   0x800852e8, 0x80085314, 0x8008533c, 0x8008536c, 0x80085384; x0 is the own buffer = context + 0x188, checked by
+3. slot_rebind, after f_80084de0's seven command buffer calls between naming the slot and the write (lr 0x800852c0,
+   0x800852e8, 0x80085314, 0x8008533c, 0x8008536c, 0x80085384, 0x80086e9c; x0 is the own buffer = context + 0x188, checked by
    [context+0xd8]): a slot that names NO job (the later job on it ended and let go, rightly) is named this job's again
    (compare-and-swap from 0); one that names another job is left. Line:
      nvn: a draw job's slot <slot> named no job at its start (lr <lr>, ...): named its own <ctx> again, row 2367 guard; ...
@@ -46,7 +46,7 @@ diff --git a/host/nvn_native.c b/host/nvn_native.c
 index 04d74ce2f..df05e4346 100644
 --- a/host/nvn_native.c
 +++ b/host/nvn_native.c
-@@ -4962,162 +4962,248 @@ static void unimplemented(Ctx *c, void *name) {
+@@ -4962,162 +4962,249 @@ static void unimplemented(Ctx *c, void *name) {
  static uint64_t empty_recording;
  static uint64_t empty_recording_handle(void) {
      static SRWLOCK once = SRWLOCK_INIT;
@@ -212,14 +212,15 @@ index 04d74ce2f..df05e4346 100644
 +            "last line): left as it is, row 2367 guard%s", (unsigned long long)slot, (unsigned long long)was,
 +            (unsigned long long)ctx, (unsigned long long)lr, more, slots);
 +}
-+/* (row 2367, 0100) f_80084de0's six command buffer calls between naming its context in the slot (0x80085250) and the
++/* (row 2367, 0100) f_80084de0's seven command buffer calls between naming its context in the slot (0x80085250) and the
 +   write through it (0x80085390): Initialize, AddControlMemory, AddCommandMemory, BeginRecording and, with the debug bit,
-+   SetMemoryCallback and SetMemoryCallbackData. x0 is the job's own buffer (context + 0x188, [context+0xd8]). A slot
++   SetMemoryCallback and SetMemoryCallbackData, and one with bit 5 of [slot+0x58] (0x80086e98, which jumps back to
++   0x8008538c, straight before the write). x0 is the job's own buffer (context + 0x188, [context+0xd8]). A slot
 +   that names NO job by then (the later job that named itself there has ended and let go, as it should) is named this
 +   job's again, after the proc ran: the write finds a context. A slot that names another job is left: that job lives. */
 +static int slot_start_call(uint64_t lr) {
 +    return lr == 0x800852c0ull || lr == 0x800852e8ull || lr == 0x80085314ull || lr == 0x8008533cull || lr == 0x8008536cull ||
-+           lr == 0x80085384ull;
++           lr == 0x80085384ull || lr == 0x80086e9cull;
 +}
 +static void slot_rebind(const Ctx *c, uint64_t lr, uint64_t cb) {
 +    if (cb < 0x188) return;

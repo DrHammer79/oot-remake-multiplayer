@@ -13,7 +13,7 @@ compiler is found, the guard cut out of the patch's new text in a small harness 
   - slot_unbind at the three Finalize calls: a slot that names the job is cleared and [context+0x170] zeroed (the
     game's own clear then finds no slot); a slot that names another job, or none, is left and a line says so; an End
     call unbinds nothing; f_8007b520's context is sp+0x70;
-  - slot_rebind after f_80084de0's six start calls: a slot naming no job is named the job's own again; one naming
+  - slot_rebind after f_80084de0's seven start calls: a slot naming no job is named the job's own again; one naming
     another job is left; a buffer that is not its context's own does nothing;
   - f_80bd2690's calls are off the table (0035's and 0059's answers stay).
 
@@ -38,7 +38,7 @@ JOBS = {
     "f_80293890": ((0x80293BC8, 0x80293BE4, 0x80293BFC, 0x80293C3C), (0x1C8, 0, 0), False),
     "f_80457e68": ((0x80458084, 0x8045809C, 0x804580B4, 0x804580F4), (0x1B8, 0, 0), False),
 }
-START_CALLS = (0x800852C0, 0x800852E8, 0x80085314, 0x8008533C, 0x8008536C, 0x80085384)
+START_CALLS = (0x800852C0, 0x800852E8, 0x80085314, 0x8008533C, 0x8008536C, 0x80085384, 0x80086E9C)
 
 
 def patch_text():
@@ -208,8 +208,8 @@ int main(void) {
     own = bind(ctx, slot); wr(slot + 0x38, 0); nlines = 0;
     call(&begp, &c, h2g(own), 0x8008533c);
     CHECK(calls == 1 && got_x0 == h2g(own) && rd(slot + 0x38) == h2g(ctx) && saw("named no job at its start") && saw("taken 202 of 200"));
-    static const uint64_t starts[] = {0x800852c0, 0x800852e8, 0x80085314, 0x8008533c, 0x8008536c, 0x80085384};
-    for (int i = 0; i < 6; i++) { wr(slot + 0x38, 0); call(i ? &begp : &initp, &c, h2g(own), starts[i]); CHECK(calls == 1 && rd(slot + 0x38) == h2g(ctx)); }
+    static const uint64_t starts[] = {0x800852c0, 0x800852e8, 0x80085314, 0x8008533c, 0x8008536c, 0x80085384, 0x80086e9c};
+    for (int i = 0; i < 7; i++) { wr(slot + 0x38, 0); call(i ? &begp : &initp, &c, h2g(own), starts[i]); CHECK(calls == 1 && rd(slot + 0x38) == h2g(ctx)); }
     /* a slot that names another job is left; a buffer that is not its context's own does nothing; another lr neither */
     bind(ctx2, slot); call(&begp, &c, h2g(own), 0x8008533c); CHECK(rd(slot + 0x38) == h2g(ctx2));
     wr(slot + 0x38, 0); wr(ctx + 0xd8, h2g(oth)); call(&begp, &c, h2g(own), 0x8008533c); CHECK(rd(slot + 0x38) == 0);

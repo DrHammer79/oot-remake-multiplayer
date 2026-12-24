@@ -125,7 +125,7 @@ frame alone (sp + a fixed place, or the pointer at `[sp+0x88]` for `f_80084de0`;
 `[sp+0xb0]`, the slot at `[context+0x170]`); `f_80bd2690`, whose context is in x19 alone, leaves the table. And a job's
 end cleared the slot it took at its start whoever the slot named by then: at the Finalize call of the three jobs that
 end so (`f_8006cd60`, `f_8007b520`, `f_80084de0`) the host clears `[slot+0x38]` only while it holds that job's context
-(one compare-and-swap) and zeroes `[context+0x170]`, so the game's own clear finds no slot. After `f_80084de0`'s six
+(one compare-and-swap) and zeroes `[context+0x170]`, so the game's own clear finds no slot. After `f_80084de0`'s seven
 command buffer calls at its start, a slot that names no job is named the job's own again. Lines: "nvn: a draw job's
 slot ... holds ... at the job's end, not its context ..." and "... named no job at its start ...", both "row 2367
 guard", counted by the problem report. Left: two jobs on one slot still share its other fields for that frame (0035's
