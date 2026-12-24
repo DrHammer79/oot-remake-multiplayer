@@ -442,6 +442,36 @@ TEST_CASE("rogue run: a mirror that reads the same value each frame still counts
     CHECK(guest.Now(12000).state_left_ms == sent.state_left_ms - 3000);
 }
 
+// trial-hud-look: the same in waves, where the host sends about once a second: the clock stood still between two values.
+TEST_CASE("rogue run: a mirror that reads the same value each frame runs its clock on in waves") {
+    Run host = At(S::waves);
+    const std::uint64_t w = T0 + kCountdownMs;
+    const RunInfo sent = *UnpackRun(PackRun(host.Now(w + 10000)));
+    REQUIRE(sent.elapsed_ms == 10000);
+    Run guest;
+    for (std::uint32_t ms = 0; ms <= 1000; ms += 50) {
+        guest.Mirror(sent, 5000 + ms);
+        CHECK(guest.Now(5000 + ms).elapsed_ms == 10000 + ms);
+    }
+    // The next value came 80 ms late: the clock does not step back (it would show a second twice).
+    const RunInfo late = *UnpackRun(PackRun(host.Now(w + 11000)));
+    guest.Mirror(late, 6080);
+    CHECK(guest.Now(6080).elapsed_ms == 11080);
+    guest.Mirror(late, 6180);
+    CHECK(guest.Now(6180).elapsed_ms == 11180);
+    // The host stalls (a long load holds the run for everyone): the clock waits, never far ahead of the last value.
+    guest.Mirror(late, 60000);
+    CHECK(guest.Now(60000).elapsed_ms == 11080 + kMirrorAheadMs);
+    // The host goes on: its value counts, also when it is behind ours by more than a late value is.
+    const RunInfo on = *UnpackRun(PackRun(host.Now(w + 11500)));
+    guest.Mirror(on, 60100);
+    CHECK(guest.Now(60100).elapsed_ms == 11500);
+    // The host is lost for good: the result's time is at most that much past the last value.
+    guest.Mirror(on, 90000);
+    REQUIRE(guest.Orphan(90000, 90000));
+    CHECK(guest.Now(95000).elapsed_ms == 11500 + kMirrorAheadMs);
+}
+
 TEST_CASE("rogue run: trial_run's send rule") {
     Run r;
     CHECK_FALSE(r.SendDue(T0));                // idle, never sent: nothing
