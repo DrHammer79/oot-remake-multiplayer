@@ -13,7 +13,6 @@
 #include <string>
 #include <thread>
 
-#include "coop_boss.h"
 #include "coop_boss_native.h"
 
 using namespace CoopBossNative;
@@ -1420,14 +1419,17 @@ TEST_CASE("native boss: a copy in our event is named, so our game is not ready t
         CHECK(t.CopyInOwnEvent(gohma));
         CHECK_FALSE(t.CopyInOwnEvent(dodongo));  // another room's boss: not named
         CHECK_FALSE(t.CopyInOwnEvent(stalfos));  // our own boss in our event: the server's cutscene rule's
+        CHECK(t.CopiesInOwnEvent() == std::vector<std::uint64_t>{kActor});  // by actor: the copy only
         t.SetEvent(false);
         for (std::uint64_t i = 0; i < Table::kAfterEventSteps - 1; ++i) {
             (void)t.Step(g, false, 0, kMain);
         }
         CHECK(t.CopyInOwnEvent(gohma));  // its own still runs after the event: still no owner
+        CHECK(t.CopiesInOwnEvent().size() == 1);
         (void)t.Step(g, false, 0, kMain);
         (void)t.Step(g, false, 0, kMain);
         CHECK_FALSE(t.CopyInOwnEvent(gohma));
+        CHECK(t.CopiesInOwnEvent().empty());
     }
     SUBCASE("its death is no event of ours") {
         t.SetDying({"Enemy_DungeonBoss_Gohma"});
@@ -1442,50 +1444,6 @@ TEST_CASE("native boss: a copy in our event is named, so our game is not ready t
         t.SetEvent(true);
         t.SetOn(false, false);
         CHECK_FALSE(t.CopyInOwnEvent(gohma));
-    }
-}
-
-// Ganondorf and Ganon have no Room, so no Readiness: a player watching his intro read as ready, and the server gave
-// him to that player ("a copy chased its own player"): the intro's boss, on the floor, in the fighter's game.
-TEST_CASE("fix-ganondorf-intro-owner-0153: Ganondorf's and Ganon's copy in our event is not ours to own") {
-    struct Case {
-        const char* scene;
-        const char* body;
-        std::vector<std::string> unready;
-    };
-    const std::array<Case, 3> cases{
-        Case{"InsideGanonCastle", "Enemy_DungeonBoss_Ganondorf", {"Enemy_DungeonBoss_Ganondorf"}},
-        Case{"FinalBattleField", "Enemy_DungeonBoss_Ganon",
-             {"Enemy_DungeonBoss_Ganon", "Enemy_DungeonBoss_Ganon_SecondHalfBattle"}},
-        Case{"FinalBattleField", "Enemy_DungeonBoss_Ganon_SecondHalfBattle",
-             {"Enemy_DungeonBoss_Ganon", "Enemy_DungeonBoss_Ganon_SecondHalfBattle"}}};
-    for (const Case& c : cases) {
-        CAPTURE(c.body);
-        Table t;
-        t.SetOn(true, true);
-        t.Publish({Boss{kActor, kBsa, Role::copy, c.body, 1}});
-        t.Receive(kActor, BossBsa{3, 4, std::nullopt, {}});
-        FakeGuest g;
-        const std::int32_t at = 4;
-        g.Write(kBsa + addr::kBsaBrainVerb, &at, 4);
-        (void)t.Step(g, false, 0, kMain);
-        const auto unready = [&](std::string_view scene) {
-            return CoopBoss::UnreadyWithoutRoom(
-                scene, [&](std::span<const std::string_view> bodies) { return t.CopyInOwnEvent(bodies); });
-        };
-        CHECK(unready(c.scene).empty());  // following its owner: ready
-        t.SetEvent(true);
-        CHECK(unready(c.scene) == c.unready);
-        CHECK(unready("Kakariko").empty());
-        CHECK(unready("FireTemple").empty());  // a boss with a room goes by Readiness
-        t.SetEvent(false);
-        for (std::uint64_t i = 0; i < Table::kAfterEventSteps + 1; ++i) {
-            (void)t.Step(g, false, 0, kMain);
-        }
-        CHECK(unready(c.scene).empty());
-        t.SetEvent(true);
-        t.Publish({Boss{kActor, kBsa, Role::owner, c.body, 1}});
-        CHECK(unready(c.scene).empty());  // our own boss: the server's cutscene rule's
     }
 }
 

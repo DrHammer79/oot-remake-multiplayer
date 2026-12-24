@@ -149,12 +149,6 @@ struct SceneBoss {
 std::optional<SceneBoss> BossOfScene(std::string_view scene);
 // Every body of a SceneBoss (bodies + later), for the dying list.
 std::vector<std::string_view> AllBodies(const SceneBoss& boss);
-
-// fix-ganondorf-intro-owner-0153: the bodies our game may not own now in the scene of a boss that has no Room
-// (Ganondorf, Ganon): all of them while our copy of it runs our own event. `copy_in_event`:
-// CoopBossNative::Table::CopyInOwnEvent. Empty in every other scene (a room's boss goes by Readiness).
-std::vector<std::string> UnreadyWithoutRoom(
-    std::string_view scene, const std::function<bool(std::span<const std::string_view>)>& copy_in_event);
 // design-final-intro-late-0153: the bodies to name dying once his death was heard. `due` (CoopBossScenes DeathDue): only
 // the later half: a dying copy may be given its whole life as a hit, and our first half lives until the sword scene.
 std::vector<std::string_view> DyingBodies(const SceneBoss& boss, bool due);

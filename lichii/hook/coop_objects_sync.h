@@ -1811,6 +1811,10 @@ public:
     // here): listed with object_presence::unready, so the server keeps them
     // with a game whose boss is fighting.
     void SetUnready(std::vector<std::string> names) { unready_ = std::move(names); }
+    // fix-ganondorf-intro-owner-0153: the copies (actors) that run our own event now (Table::CopiesInOwnEvent). A boss
+    // or mid-boss of them is listed unready too, whatever its scene: its body is our event's, not the fight's. Not a
+    // boss's part (it follows its root, or has a player of its own), not the mirror Dark Link (each game's own).
+    void SetUnreadyActors(std::vector<std::uint64_t> actors) { unready_actors_ = std::move(actors); }
     // design-deku-scrubs-231-0144: whether our Link is in the Scrub Brothers' fight (CoopScrubs::Ready, from the
     // game's DekuScrubBrothers_IsBattle). Every brother (IsScrubBrother) is flagged battle_manager, and unready while
     // this is false, so the group's owner is a game whose Link fights them. Not SetUnready: the boss code sets that.
@@ -3171,6 +3175,7 @@ private:
     std::set<std::uint64_t> dead_;    // copies whose owner said dead kDeadGraceUs ago
     bool wake_ = true;
     std::vector<std::string> unready_;
+    std::vector<std::uint64_t> unready_actors_;  // SetUnreadyActors
     bool scrubs_ready_ = true;       // SetScrubsReady (design-deku-scrubs-231-0144)
     bool scrub_hits_shared_ = true;  // SetScrubHitsShared
     bool takes_turns_ = false;  // SetTakesTurns

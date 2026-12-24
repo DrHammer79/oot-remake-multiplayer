@@ -11903,6 +11903,41 @@ TEST_CASE("boss-turns-older-0119: a game that takes boss turns lists its bosses 
     }
 }
 
+// A game watching Ganondorf's intro (or a mid-boss's) read as ready to own him, and the server gave him to it ("a copy
+// chased its own player"): the intro's boss, on the floor, in the fighter's game.
+TEST_CASE("fix-ganondorf-intro-owner-0153: a boss or mid-boss copy in our own event is listed unready, by actor") {
+    const auto unready = [](std::string_view name, bool mirror) {
+        Sync sync;
+        sync.SetMirrorBoss(mirror);
+        sync.SetUnreadyActors({0x100});
+        const auto present = All<proto::ObjectPresent>(Tick(sync, 0,
+                                                            {Enemy(0x100, 0x11, 20, 1.0f, std::string(name)),
+                                                             Enemy(0x200, 0x22, 20, 5.0f, std::string(name))}));
+        REQUIRE(present.size() == 1);
+        REQUIRE(present[0].objects.size() == 2);
+        bool named = false;
+        for (const auto& e : present[0].objects) {
+            const bool un = (e.flags & proto::object_presence::unready) != 0;
+            if (e.id.value == 0x11) {
+                named = un;
+            } else {
+                CHECK_FALSE(un);  // another one of the same name, not in the event
+            }
+        }
+        return named;
+    };
+    for (const char* name : {"Enemy_DungeonBoss_Ganondorf", "Enemy_DungeonBoss_Ganon", "Enemy_MiddleBoss_FlareDancer",
+                             "Enemy_MiddleBoss_BigOcto", "Enemy_MiddleBoss_Poe_Meg", "Enemy_MiddleBoss_Lizalfos",
+                             "Enemy_MiddleBoss_IronKnuckle_Nabooru", "Enemy_DeadHand"}) {
+        CAPTURE(name);
+        CHECK(unready(name, true));
+    }
+    CHECK_FALSE(unready("Enemy_MiddleBoss_DarkLink", true));  // the mirror: each game's own
+    CHECK(unready("Enemy_MiddleBoss_DarkLink", false));       // one shared Dark Link: as the others
+    CHECK_FALSE(unready("Enemy_DungeonBoss_BongoBongo_LeftHand", true));  // a part
+    CHECK_FALSE(unready("Enemy_Keese", true));                            // a plain enemy: as before
+}
+
 TEST_CASE("objects: a Redead's scream reaches each Link in its reach, not only its owner's (row 230)") {
     CHECK(CoopObjects::IsScreamer("Enemy_ReDead"));
     CHECK(CoopObjects::IsScreamer("Enemy_ReDead_ClimaxOnly"));

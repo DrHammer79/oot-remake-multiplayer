@@ -4166,6 +4166,7 @@ public:
         {
             std::lock_guard lock(g_unready_mutex);
             sync_.SetUnready(g_unready);
+            sync_.SetUnreadyActors(CoopBossNative::TheTable().CopiesInOwnEvent());
             sync_.SetTakesTurns(CoopBossNative::TheTable().TurnsOn());
             sync_.SetTakeoverPlace(CoopBossNative::TheTable().TakeoverWatchOn());  // design-boss-owner-model-0144 P1c
             sync_.SetMirrorBoss(CoopBossNative::TheTable().MirrorOn());  // design-150-darklink-mirror-0141
