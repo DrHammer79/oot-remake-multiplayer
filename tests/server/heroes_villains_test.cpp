@@ -1267,6 +1267,17 @@ TEST_CASE("heroes villains: Open world, the Heroes stopped: up without a word, t
   hv.back(2, 4 * kS);
   CHECK(stops(hv.dbno(2, DbnoState::downed, 60 * kS)) == 0);   // up since its return, down again now
   CHECK(stops(hv.dbno(2, DbnoState::out, 61 * kS)) == 1);   // all out again: a new win
+  // The same when it drops before it tells anything: up until the drop.
+  hv.away(2, 100 * kS);
+  hv.back(2, 101 * kS);
+  CHECK(stops(hv.away(2, 160 * kS)) == 0);
+  hv.back(2, 161 * kS);
+  CHECK(stops(hv.dbno(2, DbnoState::downed, 162 * kS)) == 0);
+  CHECK(stops(hv.dbno(2, DbnoState::out, 163 * kS)) == 1);
+  // It leaves instead: only the Hero at the Game Over is still here, so that is the new win.
+  hv.away(2, 200 * kS);
+  hv.back(2, 201 * kS);
+  CHECK(stops(hv.leave(2, 260 * kS, {"khero", "ttoken"})) == 1);
 }
 
 // design-player-left-hold-0153 phase 3: a dropped player's place waits for its rejoin.

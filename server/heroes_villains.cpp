@@ -451,7 +451,9 @@ HvResult HeroesVillains::away(std::uint8_t player, std::uint64_t now_us) {
   release(player, PossessReason::none, 0, now_us, r);
   Player& p = it->second;
   add_malice(p, 0, now_us);  // the time up to the drop
+  const bool untold = p.dropped_as.has_value();
   settle(p, now_us);
+  if (untold && !p.dropped_as) check_open(now_us, r);  // as in dbno(): it was up until now
   p.dropped_at = now_us;
   if (p.dropped_as) {  // (dropped again before its game told its state: still the first drop's)
     p.dbno = *p.dropped_as;
@@ -495,7 +497,9 @@ HvResult HeroesVillains::leave(std::uint8_t player, std::uint64_t now_us, const 
   release(player, PossessReason::none, 0, now_us, r);
   if (Player& p = players_[player]; on() && !who.empty() && (p.side == HvSide::villain || limited(p))) {
     add_malice(p, 0, now_us);  // (settles the time so far)
+    const bool untold = p.dropped_as.has_value();
     settle(p, now_us);
+    if (untold && !p.dropped_as) check_open(now_us, r);  // as in dbno(): it was up until now
     if (p.dropped_as) {  // (its game never told its state since it came back)
       p.dbno = p.left_downed ? DbnoState::spectating : *p.dropped_as;  // (that down is paid for)
       p.out = p.dropped_out;
