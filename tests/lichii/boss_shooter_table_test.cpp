@@ -6,6 +6,7 @@
 #include <array>
 #include <cmath>
 #include <cstring>
+#include <limits>
 #include <map>
 #include <optional>
 #include <string>
@@ -2110,4 +2111,182 @@ TEST_CASE("row 2297: our record made for another of the owner's records is no mo
     CHECK_FALSE(m.Local(kLightBall, 0));
     CHECK(m.Local(kLightBall, 1) == 7);
     CHECK(m.Owner(kLightBall, 7) == 1);
+}
+
+// fix-rally-ball-origin-0152 (game run t22, Phantom Ganon, the other game's ball "at 0.00 0.00 0.00" after each parry):
+// the owner's game makes his parry as prepare + shoot of the ball in flight, and that prepare names no socket and has
+// no place (the game takes none for a bullet that is awake). Ours is asleep by then: the game would wake it at 0 0 0.
+namespace {
+constexpr std::uint64_t kNoName = 0x6000000;  // a name that is "" (the fake reads 0 there)
+
+Shot ParryPrepare(std::uint32_t seq, std::uint32_t key, std::int32_t index) {
+    Shot s = PrepareShot(seq, key, index);
+    s.asked = index;
+    s.tail.fill(0);
+    return s;
+}
+
+// Our caller's calls for the next 100 ms, each answered with `result`.
+std::vector<CoopPuppet::Call> Calls(Table& t, FakeGuest& g, std::uint64_t from_ms, std::uint64_t result) {
+    std::vector<CoopPuppet::Call> out;
+    for (std::uint64_t ms = from_ms; ms < from_ms + 100; ms += 10) {
+        auto call = t.Step(g, false, 0, kMain, ms);
+        while (call) {
+            out.push_back(*call);
+            call = t.Step(g, true, result, kMain, ms);
+        }
+    }
+    return out;
+}
+
+std::array<float, 3> PlaceIn(FakeGuest& g, const CoopPuppet::Call& prepare) {
+    return g.Get<std::array<float, 3>>(prepare.x[1] + addr::kPrepareTail);
+}
+}  // namespace
+
+TEST_CASE("rally ball origin: PlaceUnset is a prepare at 0 0 0, SetPlace gives it a place and a plain 3x3") {
+    Shot s = ParryPrepare(1, kLightBall, 0);
+    CHECK(PlaceUnset(s));
+    CHECK_FALSE(PlaceUnset(PrepareShot(1, kLightBall, 0)));  // 3.25
+    CHECK_FALSE(PlaceUnset(ShootShot(1, kLightBall, 0)));
+    SetPlace(s, {1.0f, 2.0f, 3.0f});
+    CHECK_FALSE(PlaceUnset(s));
+    std::array<float, 12> v{};
+    std::memcpy(v.data(), s.tail.data(), sizeof v);
+    CHECK(v == std::array<float, 12>{1.0f, 2.0f, 3.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f});
+    // A 3x3 the owner set stays.
+    Shot turned = ParryPrepare(1, kLightBall, 0);
+    const float half = 0.5f;
+    std::memcpy(turned.tail.data() + 12, &half, sizeof half);
+    SetPlace(turned, {1.0f, 2.0f, 3.0f});
+    std::memcpy(v.data(), turned.tail.data(), sizeof v);
+    CHECK(v[3] == 0.5f);
+    CHECK(v[7] == 0.0f);
+}
+
+TEST_CASE("rally ball origin: his parry's prepare of a ball we ended at our boss is made where it ended, not at 0 0 0") {
+    Table t;
+    t.SetOn(true);
+    FakeGuest g;
+    g.Put<std::uint64_t>(kParams + addr::kPrepareName, kNoName);
+    CopyShot(t, g);  // the owner's record 2 is our 7
+    RecordIs(g, 7, 4);
+    At(g, kBoss, 20.0f);
+    At(g, kBall, 21.0f);
+    CHECK(t.OurReturn(g, kBall, 1.0f, 1200));
+    REQUIRE(t.Step(g, false, 0, kMain, 1210));  // ended at our boss
+    CHECK_FALSE(t.Step(g, true, 1, kMain, 1210));
+    RecordIs(g, 7, 0);
+    At(g, kBall, 0.0f);  // (asleep: where the game keeps it says nothing)
+    t.Receive(kBoss, List(8, {PrepareShot(5, kLightBall, 2), ShootShot(6, kLightBall, 2), ParryPrepare(7, kLightBall, 2),
+                              ShootShot(8, kLightBall, 2)}));
+    const auto calls = Calls(t, g, 1300, 7);
+    REQUIRE(calls.size() == 2);
+    CHECK(calls[0].function == kMain + addr::kPrepare);
+    CHECK(PlaceIn(g, calls[0]) == std::array<float, 3>{21.0f, 0.0f, 0.0f});
+    CHECK(g.Get<float>(calls[0].x[1] + addr::kPrepareTail + 12) == 1.0f);  // the plain 3x3
+    CHECK(calls[1].function == kMain + addr::kShoot);
+    CHECK(t.GetCounts().placed == 1);
+    CHECK(Noted(t, "no place of its own, made here at 21.00 0.00 0.00 (where it was last seen here)"));
+}
+
+TEST_CASE("rally ball origin: a ball that ended far from our boss is made at our boss for his parry") {
+    Table t;
+    t.SetOn(true);
+    FakeGuest g;
+    g.Put<std::uint64_t>(kParams + addr::kPrepareName, kNoName);
+    CopyShot(t, g);
+    RecordIs(g, 7, 4);
+    At(g, kBoss, 20.0f);
+    At(g, kBall, 29.0f);  // sent back 9 m from him, and it bursts there in this game
+    CHECK(t.OurReturn(g, kBall, 1.0f, 1200));
+    CHECK_FALSE(t.Step(g, false, 0, kMain, 1210));
+    RecordIs(g, 7, 0);
+    t.Receive(kBoss, List(8, {PrepareShot(5, kLightBall, 2), ShootShot(6, kLightBall, 2), ParryPrepare(7, kLightBall, 2),
+                              ShootShot(8, kLightBall, 2)}));
+    const auto calls = Calls(t, g, 1300, 7);
+    REQUIRE_FALSE(calls.empty());
+    CHECK(calls[0].function == kMain + addr::kPrepare);
+    CHECK(PlaceIn(g, calls[0]) == std::array<float, 3>{20.0f, 0.0f, 0.0f});
+    CHECK(Noted(t, "(our boss's place)"));
+}
+
+TEST_CASE("rally ball origin: a copy that never saw the ball (joined in the volley) makes his parry's ball at our boss") {
+    Table t;
+    t.SetOn(true);
+    FakeGuest g;
+    g.Put<std::uint64_t>(kParams + addr::kPrepareName, kNoName);
+    StartedCopy(t, g, 6);
+    At(g, kBoss, 20.0f);
+    t.Receive(kBoss, List(8, {ParryPrepare(7, kLightBall, 2), ShootShot(8, kLightBall, 2)}));
+    const auto call = RunNext(t, g, 7, 1300);
+    REQUIRE(call);
+    CHECK(call->function == kMain + addr::kPrepare);
+    CHECK(PlaceIn(g, *call) == std::array<float, 3>{20.0f, 0.0f, 0.0f});
+}
+
+TEST_CASE("rally ball origin: a prepare with a place of its own, or on a named socket, is made as the owner sent it") {
+    SUBCASE("its own place") {
+        Table t;
+        t.SetOn(true);
+        FakeGuest g;
+        g.Put<std::uint64_t>(kParams + addr::kPrepareName, kNoName);
+        StartedCopy(t, g, 6);
+        At(g, kBoss, 20.0f);
+        t.Receive(kBoss, List(7, {PrepareShot(7, kLightBall, 2)}));
+        const auto call = RunNext(t, g, 7, 1300);
+        REQUIRE(call);
+        CHECK(PlaceIn(g, *call) == std::array<float, 3>{3.25f, 0.0f, 0.0f});
+        CHECK(t.GetCounts().placed == 0);
+    }
+    SUBCASE("a named socket: the game puts it there") {
+        Table t;
+        t.SetOn(true);
+        FakeGuest g;
+        g.Put<std::uint64_t>(kParams + addr::kPrepareName, kNoName);
+        g.Put<char>(kNoName, 'H');
+        StartedCopy(t, g, 6);
+        At(g, kBoss, 20.0f);
+        t.Receive(kBoss, List(7, {ParryPrepare(7, kLightBall, 2)}));
+        const auto call = RunNext(t, g, 7, 1300);
+        REQUIRE(call);
+        CHECK(PlaceIn(g, *call) == std::array<float, 3>{0.0f, 0.0f, 0.0f});
+        CHECK(t.GetCounts().placed == 0);
+    }
+}
+
+TEST_CASE("rally ball origin: with no place read here either, the ball is not made") {
+    Table t;
+    t.SetOn(true);
+    FakeGuest g;
+    g.Put<std::uint64_t>(kParams + addr::kPrepareName, kNoName);
+    StartedCopy(t, g, 6);
+    At(g, kBoss, std::numeric_limits<float>::quiet_NaN());
+    t.Receive(kBoss, List(7, {ParryPrepare(7, kLightBall, 2)}));
+    for (const auto& call : Calls(t, g, 1300, 7)) {
+        CHECK(call.function != kMain + addr::kPrepare);
+    }
+    CHECK(t.GetCounts().not_placed == 1);
+    CHECK(t.GetCounts().placed == 0);
+    CHECK(Noted(t, "has no place and our boss's was not read: not made"));
+}
+
+TEST_CASE("rally ball origin: our own AI's prepare that carries the owner's gets the place too") {
+    Table t;
+    t.SetOn(true);
+    FakeGuest g;
+    g.Boss(kBoss, kShooter);
+    t.Publish(Part(Role::copy));
+    At(g, kBoss, 20.0f);
+    t.Receive(kBoss, List(1, {}));
+    t.Receive(kBoss, List(2, {ParryPrepare(2, kLightBall, 4)}));
+    CHECK_FALSE(t.Step(g, false, 0, kMain, 1000));  // no block: our caller cannot make it
+    g.Prepare(kParams, kLightBall, 3, 0.0f);
+    g.Put<std::uint64_t>(kParams + addr::kPrepareName, kNoName);
+    Seen seen;
+    const Answer a = t.OnCall(ReaderOf(g), Kind::prepare, kShooter, kParams, 0, false, &seen, WriterOf(g));
+    CHECK_FALSE(a.skip);
+    CHECK(seen.carry);
+    CHECK(g.Get<std::array<float, 3>>(kParams + addr::kPrepareTail) == std::array<float, 3>{20.0f, 0.0f, 0.0f});
+    CHECK(t.GetCounts().placed == 1);
 }
