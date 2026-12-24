@@ -67,6 +67,7 @@ struct World {
         Present(kBoss);
         g.Put(kBoss + a::addr::kActorComponents, parts);
         g.Put(parts + a::addr::kHolder, holder);
+        g.Put(parts + a::addr::kAnimation, kBoss + 0x9000);
         g.Put(parts + a::addr::kPhysics, physics);
         g.Put(physics + a::addr::kPhysicsParts, list);
         g.Put(list + a::addr::kPartCount, std::int32_t{9});
@@ -126,7 +127,7 @@ struct World {
 
 }  // namespace
 
-TEST_CASE("arm cut: each arm off before we came gets her own cut and its targets off, once") {
+TEST_CASE("arm cut: each arm off before we came gets her own cut, its targets off and her upper arm hidden, once") {
     for (std::uint32_t i = 0; i < 3; ++i) {
         CAPTURE(i);
         World w;
@@ -134,7 +135,7 @@ TEST_CASE("arm cut: each arm off before we came gets her own cut and its targets
         CHECK(w.Frame().empty());  // our block
         CHECK(w.blocks == 1);
         const auto calls = w.Frame();
-        REQUIRE(calls.size() == 2);
+        REQUIRE(calls.size() == 3);
         CHECK(calls[0].function == kMain + a::addr::kCut);
         CHECK(calls[0].x[0] == kBoss);
         CHECK(calls[0].x[1] == 0);
@@ -146,6 +147,15 @@ TEST_CASE("arm cut: each arm off before we came gets her own cut and its targets
         CHECK(w.g.Get<std::uint64_t>(calls[1].x[1]) == kMain + a::kItems[i].upper);
         CHECK(w.g.Get<std::uint64_t>(calls[1].x[2]) == kMain + a::kItems[i].target);
         CHECK(calls[1].x[3] == i);
+        // NEXT2-223: her own model's upper arm, on her body's slot, as her cut plays it.
+        CHECK(calls[2].function == kMain + CoopPuppet::addr::kPlayAs);
+        const std::uint64_t request = calls[2].x[0];
+        CHECK(w.g.Get<std::uint64_t>(request) == kBoss);
+        CHECK(w.g.Get<std::uint64_t>(request + 8) == kMain + a::kItems[i].stump);
+        CHECK(w.g.Get<std::int32_t>(request + 0x10) == 0);
+        CHECK(w.g.Get<float>(request + 0x14) == 1.0f);
+        CHECK(w.g.Get<float>(request + 0x18) == -1.0f);
+        CHECK(w.g.Get<float>(request + 0x1c) == -1.0f);
         CHECK(w.Frame().empty());
     }
 }
@@ -156,10 +166,28 @@ TEST_CASE("arm cut: an arm off already, or cut just now, is left to her own cut"
     w.cutter.Want({{World::Arm(0), kBoss, 125.0f}, {World::Arm(1), kBoss, 3.0f}}, kMain, w.now);
     for (int i = 0; i < 20; ++i) CHECK(w.Frame().empty());
     w.Unbind(1);  // the owner's cut verb ran here
-    w.now += a::kWaitMs;
     w.cutter.Want({{World::Arm(0), kBoss, 125.0f}, {World::Arm(1), kBoss, 40.0f}}, kMain, w.now);
     CHECK(w.Frame().empty());
     CHECK(w.blocks == 0);
+}
+
+TEST_CASE("arm cut: the log of NEXT2-223, two arms off for a returner, one held at frame 4 on the cut's visit") {
+    World w;
+    w.cutter.Want({{World::Arm(0), kBoss, 126.2f}, {World::Arm(2), kBoss, 127.0f}}, kMain, w.now);
+    std::vector<std::uint64_t> shown;
+    for (int i = 0; i < 6; ++i) {
+        for (const auto& c : w.Frame()) {
+            if (c.function == kMain + CoopPuppet::addr::kPlayAs) shown.push_back(w.g.Get<std::uint64_t>(c.x[0] + 8));
+        }
+    }
+    CHECK(shown == std::vector<std::uint64_t>{kMain + a::kItems[0].stump, kMain + a::kItems[2].stump});
+
+    World first;  // the owner's Break still at 4.3 after over a second, our arm still bound
+    for (int i = 0; i < 60; ++i) {
+        first.cutter.Want({{World::Arm(0), kBoss, 4.3f}}, kMain, first.now);
+        CHECK(first.Frame().empty());
+    }
+    CHECK(first.blocks == 0);
 }
 
 TEST_CASE("arm cut: nothing while she is not loaded, her part is missing or the walk stopped") {
