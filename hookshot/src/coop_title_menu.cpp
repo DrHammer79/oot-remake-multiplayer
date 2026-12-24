@@ -805,6 +805,11 @@ std::string WithLaunchSwitches(
     return o;
 }
 
+bool ColourTaken(const std::optional<std::string>& had, const std::optional<std::string>& now,
+                 const std::optional<std::string>& given) {
+    return now != had || (given && *given != now.value_or(""));
+}
+
 std::vector<std::string> ChangedSwitches(const Options& shown, const Options& saved) {
     const auto was = shown.Environment();
     const auto now = saved.Environment();
