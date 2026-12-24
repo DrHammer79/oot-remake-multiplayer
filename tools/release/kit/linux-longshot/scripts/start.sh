@@ -304,6 +304,14 @@ kit_window_env() {
 # after-game-bg starts it on its own and returns at once; nothing waits for the upload).
 # 9>&-: the game and everything after it get no copy of the start lock's file (fd 9): a background report still running
 # after a restart from the game's menu would hold the lock, and the start after it would say "starting already".
+# kit_player_watch: beside the game (this script's process, the same through a restart from the game's menu) what the player
+# reports from the game's Report page is sent, whatever the automatic reports' answer is (problem_report.py player-watch,
+# docs/problem-reports.md "A report from the game"). A second one ends at once; it never stops the start.
+kit_player_watch() {
+    [[ -n ${py-} && -f $KIT/scripts/problem_report.py ]] || return 0
+    "$py" -I -B "$KIT/scripts/problem_report.py" --kit "$KIT" player-watch-bg "$$" >/dev/null 2>&1 9>&- || true
+}
+
 # kit_run_game COMMAND...: runs the game and ends this script with it.
 kit_run_game() {
     local code
@@ -428,6 +436,7 @@ kit_run_game() {
                 code=0 LOCAL_COOP_SOLO=
                 kit_memory_warn "$local_n"
                 memory_said=1
+                kit_player_watch
                 local_coop_start "$local_n" || code=$?
                 if [[ -z $LOCAL_COOP_SOLO ]]; then   # (LOCAL_COOP_SOLO=1: it said why it could not start; the solo game below)
                     if [[ -n $py && -f $KIT/scripts/problem_report.py ]] && grep -qs '"send": "on"' "$LOGS/problem-send.json"; then
@@ -439,6 +448,7 @@ kit_run_game() {
         fi
     fi
     [[ -n ${memory_said-} ]] || kit_memory_warn 1
+    kit_player_watch
     export OOT_COOP_RESTART_LOOP=1
     cd "${SQUADALA_PROGRAM%/*}"
     kit_run_game "$SQUADALA_PROGRAM" play --profile "$SQUADALA_PROFILE" --output user
