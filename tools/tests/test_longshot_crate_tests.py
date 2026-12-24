@@ -46,6 +46,23 @@ class CrateList(unittest.TestCase):
             self.assertEqual(names, ["crash", "longshot-sites", "host-sys"])
             self.assertEqual(missing, ["game/crates/gone"])
 
+    def test_the_pause_button_fixture_empties_the_page_too(self):
+        (path, old, new, why), = t.WAITS["game-core"]
+        self.assertTrue(why)
+        self.assertNotIn(old, new)  # else a killed run's leftover could not be told from the pin's own line
+        fixture = "        {\n            let mut s = state();\n            %s\n            s.taken = [0; SLOTS];\n"
+        with tempfile.TemporaryDirectory() as root:
+            full = os.path.join(root, *path.split("/"))
+            os.makedirs(os.path.dirname(full))
+            with open(full, "w", encoding="utf-8", newline="") as f:
+                f.write(fixture % old)
+            changed = t.put_waits(root, ["game-core"])
+            with open(full, encoding="utf-8", newline="") as f:
+                self.assertEqual(f.read(), fixture % new)
+            t.restore_waits(changed)
+            with open(full, encoding="utf-8", newline="") as f:
+                self.assertEqual(f.read(), fixture % old)
+
     def test_waits_are_put_in_and_put_back(self):
         path, old, new, why = t.WAITS["longshot-builder"][0]
         self.assertIn("take_within(", new)  # a wait for the lock, never a sleep

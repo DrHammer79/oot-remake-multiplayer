@@ -244,6 +244,9 @@ struct Local {
     // unread (no reading against it). A pull round given up starts again only after kMovableUs of this with a scene,
     // a place and no event.
     std::optional<bool> movable;
+    // hv-spirit-all-doors: we are a Villain in this boss scene and no Hero is past the boss door: our Link counts as in
+    // no boss room (nothing said, no intro or fight of ours).
+    bool lone_villain = false;
 };
 
 // fix-boss-entry-giveup-0143: whether our Link's main action verb (CoopPuppet::OurLinkMainVerb; nothing: unread) lets

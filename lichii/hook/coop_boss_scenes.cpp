@@ -750,7 +750,7 @@ void Director::OursIn(const Local& local, std::uint64_t now_us) {
         const CoopBoss::Room* room = FightRoom(b, f.scene);
         const std::string_view scene = room != nullptr ? room->scene : std::string_view(f.scene);
         if (*local.scene == scene && (local.event || playing_)) continue;  // (a cutscene may place our Link anywhere)
-        if (!InFight(b, f.scene, f.starter_at, *local.scene, *local.position)) {
+        if (local.lone_villain || !InFight(b, f.scene, f.starter_at, *local.scene, *local.position)) {
             in_[i] &= ~1u;
         } else if (!local.link_dead) {
             in_[i] |= 1u;
@@ -2036,7 +2036,37 @@ std::optional<std::string> AskLines::Line(std::string_view name, bool taken, boo
            (taken ? "(taken)" : by_us ? "(not taken): refused by co-op" : "(not taken)");
 }
 
+std::atomic<std::uint32_t>& LoneRooms() {
+    static std::atomic<std::uint32_t> mask{0};
+    return mask;
+}
+
+std::atomic<bool>& HallFight() {
+    static std::atomic<bool> on{false};
+    return on;
+}
+
+bool LoneAsk(std::string_view name, std::uint32_t rooms) {
+    if (rooms == 0) {
+        return false;
+    }
+    // (Gohma's shut-in, asked just past her door: it sets the room's flag and is the start of her fight.)
+    if (const CoopBoss::Room* room = CoopBoss::RoomByIndex(0);
+        room != nullptr && (rooms & 1u) != 0 && name == CoopBoss::ShutInFlag(*room)) {
+        return true;
+    }
+    const auto of = OfEvent(name);
+    return of && of->second == Kind::intro && (rooms >> of->first & 1u) != 0;
+}
+
+void DropLoneAsks(std::vector<Request>& ours, std::uint32_t rooms) {
+    std::erase_if(ours, [&](const Request& r) { return !r.taken && LoneAsk(r.name, rooms); });
+}
+
 bool RefuseAsk(std::string_view name) {
+    if (LoneAsk(name, LoneRooms().load(std::memory_order_acquire))) {
+        return true;
+    }
     const std::uint32_t mask = RefusedDeaths().load(std::memory_order_acquire);
     const std::uint32_t held = HeldAsks().load(std::memory_order_acquire);
     if (mask == 0 && held == 0) {

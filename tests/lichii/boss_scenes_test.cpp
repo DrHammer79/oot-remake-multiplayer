@@ -2860,6 +2860,42 @@ TEST_CASE("fix-phantom-intro-replay-0152: the room's second ask of the intro in 
     CoopBossScenes::RefusedDeaths().store(0);
 }
 
+TEST_CASE("hv-spirit-all-doors: a lone Villain's intro asks are refused and start no fight") {
+    const std::uint32_t forest = 1u << kPhantom;
+    CoopBossScenes::LoneRooms().store(forest);
+    CHECK(CoopBossScenes::RefuseAsk(kPhantomSetting));
+    CHECK(CoopBossScenes::RefuseAsk("Dm_ForestTemple_BossIn"));
+    CHECK_FALSE(CoopBossScenes::RefuseAsk("Dm_ForestTemple_BossOut"));
+    CHECK_FALSE(CoopBossScenes::RefuseAsk("SageOfFire_BossAppear"));
+    CoopBossScenes::LoneRooms().store(0);
+    CHECK_FALSE(CoopBossScenes::RefuseAsk(kPhantomSetting));
+    CHECK(CoopBossScenes::LoneAsk("InsideTheDekuTree_BossArea_ShutIn", 1u));
+    CHECK(CoopBossScenes::LoneAsk("InsideTheDekuTree_BossAppear", 1u));
+    CHECK_FALSE(CoopBossScenes::LoneAsk("InsideTheDekuTree_BossArea_ShutIn", forest));
+
+    // Ganondorf's too (no room: his row's bit); his death and Ganon's intro never.
+    CHECK(CoopBossScenes::LoneAsk("Dm_InsideGanonCastle_BossIn", 1u << 8));
+    CHECK_FALSE(CoopBossScenes::LoneAsk("InsideGanonCastle_Dungeon_BossDie_1", 1u << 8));
+    CHECK_FALSE(CoopBossScenes::LoneAsk("Dm_FinalBattle_BossIn", 1u << 8));
+
+    // The refused ask never reaches the Director, which would start the fight for the area with it.
+    const auto starts = [](bool drop) {
+        Director d;
+        Local l = PhantomAt(false, std::nullopt);
+        l.others = true;
+        l.lone_villain = true;
+        d.Tick(l, {}, 1'000'000);
+        std::vector<Request> asks{{kPhantomSetting, false}, {"Dm_Other", false}};
+        if (drop) {
+            CoopBossScenes::DropLoneAsks(asks, 1u << kPhantom);
+            CHECK(asks.size() == 1);
+        }
+        return !d.Tick(l, asks, 1'100'000).send.empty();
+    };
+    CHECK(starts(false));  // (why it is dropped)
+    CHECK_FALSE(starts(true));
+}
+
 TEST_CASE("fix-phantom-intro-replay-0152: a first ask in the fight, or one after a reload, still plays (report #30)") {
     const auto plays = [](Director& d, std::uint64_t t) {
         CHECK(d.Tick(PhantomAt(false, std::nullopt), {}, t).refuse_deaths == 0);
