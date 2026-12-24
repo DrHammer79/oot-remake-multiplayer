@@ -3481,7 +3481,7 @@ TEST_CASE("pause menu: every page has the word the play-test bridge's coop_menu 
     CHECK(std::string(PageWord(Page::kFind)) == "find");
     CHECK(std::string(PageWord(Page::kSetYou)) == "set-you");   // (G2b: words with '-', as kMenuPages has them)
     // Every page has a word: the enum walked up to the first value PageWord does not name (no hand list to forget).
-    CHECK(AllPages().size() == static_cast<std::size_t>(Page::kHvRules) + 1);
+    CHECK(AllPages().size() == static_cast<std::size_t>(Page::kReport) + 1);
     for (const Page p : AllPages()) CHECK(std::string(PageWord(p)) != "unknown");
 }
 
@@ -7878,4 +7878,153 @@ TEST_CASE("rehost-newer-save p2: the host's row Newer save on this PC: Take / Ke
     CHECK(shared(there) == nullptr);
     m.Open(Page::kYourGame);
     CHECK(RowNamed(m.view(), "Newer save on this PC") == nullptr);
+}
+
+// ---- design-ingame-bug-report-0153: Report a problem ----
+
+namespace {
+Menu::ReportState ReportHere() {
+    Menu::ReportState s;
+    s.here = true;
+    return s;
+}
+}  // namespace
+
+TEST_CASE("pause menu: report: the row is over Settings, the first page 7 rows at most, none without the module's word") {
+    for (const bool title : {false, true}) {
+        for (const bool in_game : {false, true}) {
+            for (const bool models : {false, true}) {
+                INFO(title, in_game, models);
+                Menu m;
+                m.Show(CoopTitleMenu::Options{});
+                m.SetTitle(title);
+                Session s = in_game ? Hosting(2) : Session{};
+                s.trial.shown = true;
+                m.SetSession(s);
+                if (models) m.SetModels({"zelda"}, "zelda");   // (worn, not chosen: the Restart row shows too)
+                CHECK_FALSE(Has(m, "Report a problem"));
+                m.Open(Page::kMain);
+                SelectRow(m, "Settings");
+                m.SetReport(ReportHere());
+                CHECK(Selected(m) == "Settings");   // (the row came: the cursor stays on its own)
+                CHECK(Names(m).size() <= 7u);
+                if (!models) CHECK(Index(m, "Report a problem") == Index(m, "Settings") - 1);
+                m.Open(Page::kReport);   // (the key opens it whatever the first page has room for)
+                CHECK(m.page() == Page::kReport);
+            }
+        }
+    }
+}
+
+TEST_CASE("pause menu: report: picked and typed, sent, cancelled") {
+    Menu m;
+    m.Show(CoopTitleMenu::Options{});
+    m.SetReport(ReportHere());
+    SelectRow(m, "Report a problem");
+    m.Press(Input::kDecide);
+    CHECK(m.page() == Page::kReport);
+    CHECK(m.TakeRequest()->kind == Request::Kind::kReportOpen);
+    CHECK(Names(m) == std::vector<std::string>{"About", "What happened?", "Picture", "What is sent", "Send", "Cancel"});
+    for (std::size_t i = 0; i < m.view().rows.size(); ++i) {
+        m.Select(i);
+        CHECK_FALSE(m.view().help.empty());
+    }
+    // nothing said yet: Send is dim and says what is missing
+    SelectRow(m, "Send");
+    CHECK(m.view().rows[4].fixed);
+    m.Press(Input::kDecide);
+    CHECK_FALSE(m.TakeRequest());
+    CHECK(m.view().help.find("Pick what it is about") != std::string::npos);
+    // no picture: its row is dim and names the key
+    SelectRow(m, "Picture");
+    CHECK(SelectedValue(m) == "None");
+    CHECK(m.view().rows[2].fixed);
+    CHECK(m.view().help.find("F7") != std::string::npos);
+    // About: round both ways
+    SelectRow(m, "About");
+    m.Press(Input::kLeft);
+    CHECK(SelectedValue(m) == "Other");
+    m.Press(Input::kRight);
+    CHECK(SelectedValue(m) == "Enemy");
+    CHECK_FALSE(m.view().rows[4].fixed);   // (that alone is enough)
+    // the words: 500 characters, kept when Esc ends the typing, the row's value never wider than its cell
+    SelectRow(m, "What happened?");
+    m.Press(Input::kDecide);
+    REQUIRE(m.typing());
+    CHECK(m.Field() == "");
+    m.SetTyped(std::vector<std::uint32_t>(600, 0xE9));
+    CHECK(CoopTitleMenu::CodePoints(m.report_draft().text) == 500);
+    CHECK(SelectedValue(m).size() <= 30u);
+    CHECK(m.Field() == m.report_draft().text);
+    m.Press(Input::kBack);
+    CHECK_FALSE(m.typing());
+    CHECK(CoopTitleMenu::CodePoints(m.report_draft().text) == 500);
+    m.Press(Input::kDecide);
+    m.SetTyped({'a'});
+    m.Press(Input::kPaste);   // (Ctrl+V: the clipboard asked for, then what it held)
+    CHECK(m.TakeRequest()->kind == Request::Kind::kPaste);
+    m.Paste("the door\nshut");
+    m.Press(Input::kDecide);
+    CHECK(m.report_draft().text == "athe door shut");
+    // a session that comes or goes keeps the page and the draft
+    m.SetSession(Joined());
+    m.SetSession(Session{});
+    CHECK(m.page() == Page::kReport);
+    // the picture's switch
+    Menu::ReportState s = ReportHere();
+    s.picture = Menu::ReportState::Picture::kReady;
+    s.taken_s = 20;
+    m.SetReport(s);
+    SelectRow(m, "Picture");
+    CHECK(SelectedValue(m) == "On, 20 s ago");
+    m.Press(Input::kRight);
+    CHECK(SelectedValue(m) == "Off");
+    CHECK_FALSE(m.report_draft().picture);
+    // Send; while it goes the row is dim, and how it ends is the gold line
+    SelectRow(m, "Send");
+    m.Press(Input::kDecide);
+    CHECK(m.TakeRequest()->kind == Request::Kind::kReportSend);
+    s.sending = true;
+    s.said = "Sending...";
+    m.SetReport(s);
+    CHECK(m.view().rows[4].fixed);
+    CHECK(m.view().gold == "Sending...");
+    // Cancel: the draft goes, the first page again on the row
+    SelectRow(m, "Cancel");
+    m.Press(Input::kDecide);
+    const auto r = m.TakeRequest();
+    CHECK(r->kind == Request::Kind::kReportCancel);
+    CHECK(r->text.empty());
+    CHECK(m.page() == Page::kMain);
+    CHECK(Selected(m) == "Report a problem");
+    CHECK(m.report_draft().kind == -1);
+    CHECK(m.report_draft().text.empty());
+    CHECK(m.report_draft().picture);
+}
+
+TEST_CASE("pause menu: report: opened by its key, Back and Cancel close the menu, and opened by its row they go back") {
+    Menu m;
+    m.Show(CoopTitleMenu::Options{});
+    m.SetReport(ReportHere());
+    m.Open(Page::kReport);
+    CHECK(m.BackTaken());
+    m.SetReportByKey(true);
+    CHECK_FALSE(m.BackTaken());
+    SelectRow(m, "What happened?");
+    m.Press(Input::kDecide);
+    CHECK(m.BackTaken());            // (the typing ends first)
+    m.Char('x');
+    CHECK(m.Press(Input::kBack));
+    CHECK_FALSE(m.Press(Input::kBack));
+    CHECK(m.page() == Page::kMain);
+    CHECK(m.report_draft().text == "x");   // (the draft waits)
+    m.Open(Page::kReport);
+    CHECK(m.BackTaken());
+    CHECK(m.Press(Input::kBack));
+    m.Open(Page::kReport);
+    m.SetReportByKey(true);
+    SelectRow(m, "Cancel");
+    (void)m.TakeRequest();
+    m.Press(Input::kDecide);
+    CHECK(m.TakeRequest()->text == "close");
 }
