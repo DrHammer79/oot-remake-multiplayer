@@ -3690,6 +3690,13 @@ TEST_CASE("hookshot: rca-trial-start-warp-0144: the trial's steps wait for our L
     CHECK(glue.find("map_retry &&") == std::string::npos);
     CHECK(glue.find("g.map_ask.Tick(local, main_base != 0, game_now)") != std::string::npos);
     CHECK(glue.find("local.link = reading->link_actor;") != std::string::npos);
+    // fix-trial-first-shrine-elsewhere-0152: a Link of the scene before is no Link of the arena's walk, in a session and
+    // solo; the walk's own Link, never the last one's address.
+    CHECK(glue.find("local.not_here = !g.link_home.Here(") != std::string::npos);
+    const std::string walk = ReadFile(kRepo / "lichii" / "hook" / "coop_objects.cpp");
+    CHECK(walk.find("RogueLink(r, scene, rogue_link_, rogue_link_here_, walk);") != std::string::npos);
+    CHECK(walk.find("RogueLink(r, *scene, link, here, walk);") != std::string::npos);
+    CHECK(walk.find("if (link == 0 || !here) {") != std::string::npos);
     CHECK(glue.find("if (CoopSave::OnTitle()) DropMapChange(") != std::string::npos);
     // Heroes vs Villains: the session over, another setup, arrived or given up: its ask ends too.
     const std::string place = ReadFile(kRepo / "lichii" / "hook" / "coop_hv_place_game.cpp");

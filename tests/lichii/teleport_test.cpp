@@ -133,6 +133,47 @@ TEST_CASE("teleport: the grounded place is where Link last stood on its feet") {
     CHECK(g.Last()->x == doctest::Approx(8.0f));
 }
 
+TEST_CASE("teleport: a Link of the scene before is not in the new one, though it is named (first shrine elsewhere)") {
+    // Run t1-trial-2030, the arena's load: "scene BarinadeStage, at -46.1 118.4 15.3, event false" for over a second.
+    CoopTeleport::LinkHome home;
+    Grounded g;
+    std::uint64_t t = 0;
+    const auto frames = [&](const char* scene, std::uint64_t link, std::uint32_t id, const Vec& at) {
+        for (int i = 0; i < 12; ++i, t += kS / 10) {
+            Local l = At(scene, at.x, at.y, at.z);
+            if (l.scene->empty()) l.scene.reset();
+            l.not_here = !home.Here(scene, link, id);
+            g.Add(l, t);
+        }
+    };
+    const Vec old{-46.1f, 118.4f, 15.3f}, arena{42.4f, 102.0f, -98.1f};
+    frames("KokiriForest_Child", 0x10, 0xbd, old);
+    REQUIRE(g.Scene() == "KokiriForest_Child");
+    frames("", 0x10, 0xbd, old);              // (the load: no name)
+    frames("BarinadeStage", 0x10, 0xbd, old);  // the arena's name, the old Link
+    CHECK(g.Scene() == "KokiriForest_Child");  // nothing taken for the arena
+    frames("BarinadeStage", 0, 0, old);        // he is gone, only the copied place is left
+    CHECK(g.Scene() == "KokiriForest_Child");
+    frames("BarinadeStage", 0x10, 0x3c0, arena);  // the new Link, at the old one's address
+    REQUIRE(g.Scene() == "BarinadeStage");
+    CHECK(g.Last()->x == doctest::Approx(42.4f));
+    // Home and in again, and a reload of the arena: each its own Link.
+    frames("KokiriForest_Child", 0x10, 0x3c0, arena);
+    CHECK(g.Scene() == "BarinadeStage");
+    frames("KokiriForest_Child", 0x20, 0x568, old);
+    CHECK(g.Scene() == "KokiriForest_Child");
+    CHECK(home.Here("KokiriForest_Child", 0x20, 0x600));
+    // Made while the scene has no name yet: the first name is his.
+    CHECK_FALSE(home.Here("", 0x30, 0x868));
+    CHECK(home.Here("BarinadeStage", 0x30, 0x868));
+    // Without ids (the teleport's frame): seen gone, then new.
+    CoopTeleport::LinkHome frame;
+    CHECK(frame.Here("A", 1, 0));
+    CHECK_FALSE(frame.Here("B", 1, 0));
+    CHECK_FALSE(frame.Here("B", 0, 0));
+    CHECK(frame.Here("B", 1, 0));
+}
+
 TEST_CASE("teleport: the answer is refused when busy, in a boss fight or not grounded") {
     Grounded g;
     Local here = At("Kokiri", 3.0f, 0.0f, 4.0f);
