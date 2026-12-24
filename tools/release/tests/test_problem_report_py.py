@@ -2147,6 +2147,13 @@ class Note(unittest.TestCase):
                 ("Join myhost:27510 then 203.0.113.9:27510 failed", "Join <address> then <public-1>:27510 failed"),
                 ("\u95e8example.com\u5f00", "\u95e8<address>\u5f00"),
                 ("Sur b\u00fccher.example.com la porte", "Sur <address> la porte"),
+                ("See https://myhost.example.org/x?y=1 or http://nas/x now", "See <address> or <address> now"),
+                ("At my_host.example.org, a/host.example.org and host.example.org- too", "At <address>, <address> and <address> too"),
+                ("Shared on \\\\MYNAS\\share\\x and v203.0.113.9 twice", "Shared on <address> and <address> twice"),
+                ("Sur caf\u00e9.example ou \u00e9.example.com la", "Sur <address> ou <address> la"),
+                ("To a.b@\u4f8b or host\u200b.example.org now", "To <address>\u4f8b or <address> now"),
+                ("\uff12\uff10\uff13\uff0e\uff10\uff0e\uff11\uff11\uff13\uff0e\uff19 fell", "<public-1> fell"),
+                ("It fell...then mods/foo.zip and/or v0.15.2 broke", "It fell...then mods/foo.zip and/or v0.15.2 broke"),
                 ("Look in coop.ini and longshot_log.txt @ the door", "Look in coop.ini and longshot_log.txt @ the door")):
             self.assertEqual(pr.mask_note(typed, USER, PC, set()), want)
 

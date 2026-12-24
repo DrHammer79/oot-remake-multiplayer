@@ -372,7 +372,7 @@ It never shows over a running game (it waits for the game to close, 6 h at most)
 Game Mode (gamescope), nor without one of those two tools. An untouched zenity box closes itself after 2 minutes;
 Cancel or an empty box sends nothing. The text is made one line, 500 characters at most, and masked sentence by
 sentence as the logs are (addresses, invite codes, the user and PC names, players' names from the logs; a word
-that is or holds a host name, a host with a port or an e-mail address becomes `<address>`, and a sentence still holding an address after that `(a part with an address was left out)`); names the logs never gave cannot be
+that is or holds a link, a host name, a host with a port, `\\pc\share` or an e-mail address becomes `<address>`, and a sentence still holding an address after that `(a part with an address was left out)`); names the logs never gave cannot be
 masked, so the box asks to leave names out. It is queued as its own zip after the report: `problem-report.txt` only,
 first line `Squadala! problem report: player note for report <report id>`, the kit line, the masking line, then the
 text as `Note: ` lines of 200 characters at most; the gate checks it as any zip. Turn the box off or on:
