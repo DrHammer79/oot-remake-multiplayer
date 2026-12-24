@@ -26,6 +26,7 @@
 #include "coop_event_refused.h"  // design-pause-run-v2 phase 3: BossEventHolds
 #include "coop_boss_scenes.h"
 #include "coop_boss_watch.h"
+#include "coop_target_hold.h"  // larvae-targets-2: the AI's own choice does not take a helper off its player
 #include "coop_boss_aim.h"  // design-boss-target-steer-0142 phase 1
 #include "coop_boss_rally.h"  // design-boss-rally-0151 P-C
 #include "coop_hv_mode.h"  // a Villain is no target of a rally ball
@@ -1427,6 +1428,7 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
     if (aim_forget.exchange(false, std::memory_order_acq_rel)) {
         TheAimPolicy().Forget();  // phase 1
         TheHelperShare().Forget();  // larvae-targets
+        CoopTargetHold::TheTable().Clear();
         TheFirstPick().Forget();
         TheAimKeeper().Forget();  // design-boss-owner-model-0144 phase 1b
         TheAimTurns().Forget();   // bongo-poison-idle
@@ -1463,7 +1465,8 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
         const auto verdict = TheAimGate().Judge(r.key, now_us, gf);
         if (verdict == CoopBossAim::TargetGate::Verdict::held_attack ||
             verdict == CoopBossAim::TargetGate::Verdict::held_dwell) {
-            static std::uint32_t held_said = 0;
+            static std::array<std::uint32_t, 2> held_lines{};  // (the helpers' lines counted apart from the bosses')
+            std::uint32_t& held_said = held_lines[CoopBossAim::SharedHelper(r.actor) ? 1 : 0];
             if (++held_said <= 16 || held_said % 500 == 0) {
                 LOG_INFO(Core, "coop: boss aim: {} goes at {} later ({}; the game's own choices so far {}): its AI "
                          "keeps its target until it is between moves", r.actor, whom,
@@ -1491,7 +1494,8 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
         n.last_put = want;
         TheAimGate().Did(r.key, want, now_us);  // fix-boss-owner-fight-0151
         if (verdict == CoopBossAim::TargetGate::Verdict::reassert) {
-            static std::uint32_t again_said = 0;
+            static std::array<std::uint32_t, 2> again_lines{};
+            std::uint32_t& again_said = again_lines[CoopBossAim::SharedHelper(r.actor) ? 1 : 0];
             if (++again_said <= 16 || again_said % 200 == 0) {
                 LOG_INFO(Core, "coop: boss aim: {}: the game wrote {:#x} over our pick: {} set again ({} this fight)",
                          r.actor, r.target, whom, TheAimGate().Reasserts(r.key));
@@ -1504,7 +1508,8 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
         c.x[1] = want;
         c.x[2] = 0;
         call = c;
-        static std::uint32_t said = 0;
+        static std::array<std::uint32_t, 2> set_lines{};
+        std::uint32_t& said = set_lines[CoopBossAim::SharedHelper(r.actor) ? 1 : 0];
         if (++said <= 16 || said % 200 == 0) {
             LOG_INFO(Core, "coop: boss aim: {} slot 0 set to {} ({:#x}; was {:#x}; {} so far)", r.actor, whom, want,
                      r.target, said);
@@ -1924,6 +1929,7 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
             of.push_back(&r);
         }
         const auto picks = TheHelperShare().Choose(helpers);
+        std::vector<CoopTargetHold::Entry> holds;
         for (std::size_t i = 0; i < picks.size(); ++i) {
             const auto& pick = picks[i];
             const auto& r = *of[i];
@@ -1931,15 +1937,33 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
             if (!pick) continue;
             const std::string whom = pick->player == 0 ? std::string("our Link") : who(pick->player) + "'s copy";
             static std::uint32_t said = 0;
-            if (pick->changed && (++said <= 48 || said % 100 == 0)) {
+            if ((pick->changed || pick->hit_new) && (++said <= 48 || said % 100 == 0)) {
                 LOG_INFO(Core, "coop: boss helper: {} {:#x} goes at {} ({}, {:.1f} m; {} helpers here)", r.actor, r.key,
                          whom, pick->why == CoopBossAim::Why::hitter ? "hit it" : "its share", pick->metres,
                          picks.size());
             }
-            want_set(r, pick->player == 0 ? link : copy_of(pick->player), whom, false, pick->close);
+            const std::uint64_t want = pick->player == 0 ? link : copy_of(pick->player);
+            const auto slot = slot_links.find(r.key);
+            if (slot != slot_links.end()) holds.push_back({slot->second - CoopBossAim::kSlotLink, want});
+            want_set(r, want, whom, false, pick->close);
+        }
+        // larvae-targets-2: from here the AI's own choice of another player is not written over it (this Set runs through
+        // ActorLink::Set, not through the wrapped write).
+        std::vector<std::uint64_t> players{link};
+        for (const auto& b : bodies) players.push_back(b.actor);
+        CoopTargetHold::Table& hold = CoopTargetHold::TheTable();
+        hold.Update(holds, players, now_us);
+        static std::uint64_t refused_said = 0, refused_at = 0;
+        if (const std::uint64_t n = hold.Refused(); n != refused_said && now_us - refused_at >= 5'000'000) {
+            LOG_INFO(Core, "coop: boss helper: the game's own choice of another player refused {} times ({} more; {} held "
+                     "now; last asked from main+{:#x})", n, n - refused_said, hold.Count(),
+                     hold.LastCaller() - main_base);
+            refused_said = n;
+            refused_at = now_us;
         }
     } else {
         TheHelperShare().Forget();
+        CoopTargetHold::TheTable().Clear();
     }
     // Her hits on a real-Player copy: to that player's game (the boss's samples, ObjectComponent::aim).
     for (const auto& c : contacts) {

@@ -491,8 +491,14 @@ std::vector<std::optional<Pick>> HelperShare::Choose(std::span<const Helper> hel
     }
     if (from) give(*from, to, Why::nearest);
     last_.clear();
+    const auto hit_before = std::exchange(hit_, {});
     for (std::size_t i = 0; i < helpers.size(); ++i) {
-        if (picks[i]) last_[helpers[i].key] = picks[i]->player;
+        if (!picks[i]) continue;
+        last_[helpers[i].key] = picks[i]->player;
+        if (picks[i]->why != Why::hitter) continue;
+        hit_[helpers[i].key] = picks[i]->player;
+        const auto was = hit_before.find(helpers[i].key);
+        picks[i]->hit_new = was == hit_before.end() || was->second != picks[i]->player;
     }
     return picks;
 }

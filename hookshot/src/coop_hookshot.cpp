@@ -237,7 +237,9 @@
 #include "hos_coop_boss_shield.h"
 #include "hos_coop_boss_tiles.h"
 #include "hos_coop_boss_hands.h"  // design-boss-part-targets P6b (patch 0099): Bongo Bongo's hands
+#include "hos_coop_target_set.h"  // larvae-targets-2 (patches-v4 0101): an enemy AI's choice of its target
 #include "hos_coop_cct_move.h"    // design-boss-rally-0151 P-B (patch 0102 / patches-v4 0093): a boss copy's CCT state
+#include "coop_target_hold.h"
 #include "coop_cct_gate.h"
 #include "hos_coop_boss_shooter.h"
 #include "hos_coop_crawl.h"
@@ -863,6 +865,17 @@ void SetBossOrders() {
                  cct ? "has one writer, its owner (wrap 63, patch 0102 / patches-v4 0093): its own asks refused"
                      : WrapIn(HOS_COOP_WRAP_CCT_MOVE) ? "wrapped, off by LICHII_COOP_CCT_GATE: its own asks run"
                                                       : "not wrapped in this hookshot.exe: its own asks run (put back each frame)");
+    }
+    // larvae-targets-2 (coop_target_hold.h): a boss's small enemies keep the player the share gives them.
+    const bool target = WrapIn(HOS_COOP_WRAP_TARGET_SET) && Env("LICHII_COOP_TARGET_HOLD") != "0";
+    static std::atomic<int> target_said{-1};
+    if (target_said.exchange(target ? 1 : 0) != (target ? 1 : 0)) {
+        CoopTargetHold::TheTable().SetOn(target);
+        LOG_INFO(Core, "coop: boss helper: the game's own choice of a target {}",
+                 target ? "is wrapped (wrap 21, patches-v4 0101): a small enemy keeps the player its share gives it"
+                 : WrapIn(HOS_COOP_WRAP_TARGET_SET)
+                     ? "is wrapped, off by LICHII_COOP_TARGET_HOLD: it takes them off their share"
+                     : "is not wrapped in this hookshot.exe: it takes them off their share");
     }
     const bool on = WrapIn(HOS_COOP_WRAP_BOSS_ORDER) && Env("LICHII_COOP_BOSS_ORDERS") != "0";
     CoopBossOrders::Table& t = CoopBossOrders::TheTable();
@@ -5392,6 +5405,32 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
             }
         }
     }
+    if (id == HOS_COOP_WRAP_TARGET_SET && phase != CoopPlayerInput::kPadPhase) {
+        // larvae-targets-2 (coop_target_hold.h): the game writes the actor it chose into a Target slot (x0 the slot, x1 the
+        // perceived actor's data). Before the pad's sites: 21 is theirs too, at phase 2. No small enemy held: one load.
+        CoopTargetHold::Table& t = CoopTargetHold::TheTable();
+        if (phase != 0 || t.Count() == 0 || t_own_call || x[1] < 0x100000) return 0;
+        std::uint64_t chosen = 0;
+        if (!CoopRuntime::Read(x[1] + HOS_COOP_TARGET_SET_ACTOR, &chosen, sizeof chosen)) return 0;
+        const std::uint64_t slot = x[0];
+        const auto holds = [slot]() -> std::uint64_t {
+            namespace A = CoopBossWatch::aim_addr;
+            std::uint64_t record = 0;
+            std::uint32_t generation = 0;
+            std::uint8_t kind = 0;
+            if (!CoopRuntime::Read(slot + A::kSlotLinkRecord, &record, sizeof record) ||
+                !CoopRuntime::Read(slot + A::kSlotLinkGeneration, &generation, sizeof generation) ||
+                !CoopRuntime::Read(slot + A::kSlotKind, &kind, sizeof kind)) {
+                return 0;
+            }
+            return CoopBossWatch::SlotLinkActor(kind, record, generation,
+                                                [](std::uint64_t at, void* out, std::size_t size) {
+                                                    return CoopRuntime::Read(at, out, size);
+                                                })
+                .value_or(0);
+        };
+        return t.Refuse(slot, chosen, CoopEvery::NowUs(), x[30], holds) ? 1 : 0;
+    }
     if (CoopPlayerInput::IsPadSite(id)) {
         // Rows 368/369: the Player's REAL pad read, main+0x574ab0 (patch 0017 r2's sites, C after an instruction,
         // phase 2): wraps 16-19 below never run in this game (getController and the input-off check are inlined
@@ -7615,6 +7654,7 @@ static_assert(CoopCopyCtx::kSites == HOS_COOP_SITE_COUNT);
 static_assert(HOS_COOP_WRAP_FEEL_FIRST > HOS_COOP_WRAP_SAVE_SET_W1 && HOS_COOP_WRAP_FEEL_LAST < 64);
 static_assert(HOS_COOP_WRAP_COPY_SHOOT > HOS_COOP_WRAP_FEEL_LAST && HOS_COOP_WRAP_COPY_SHOOT < 64);   // (patches-v4 0082)
 static_assert(HOS_COOP_WRAP_CCT_MOVE > HOS_COOP_WRAP_COPY_SHOOT && HOS_COOP_WRAP_CCT_MOVE < 64);   // (patch 0102, v4 0093)
+static_assert(HOS_COOP_WRAP_TARGET_SET == CoopPlayerInput::kPadSticks && CoopPlayerInput::kPadPhase == 2);  // (patches-v4 0101)
 static_assert(HOS_COOP_CCT_MOVE_VALUE == CoopMoveState::block::kValuePtr);   // (the node block's own words)
 static_assert(HOS_COOP_CCT_MOVE_STATE == CoopMoveState::block::kResult);
 static_assert(CoopNativeGuard::kSeatFirst == CoopLocalGame::LocalNumber(1));
