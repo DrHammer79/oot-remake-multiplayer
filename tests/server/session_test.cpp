@@ -16269,6 +16269,26 @@ TEST_CASE("automod: a mid-game mod change that makes the list the host's (the mo
   CHECK(h.session.player_count() == 1);  // away from the host's again: kicked
 }
 
+// The guest's half is CoopModShare::WithLooks: a looks-only mod it adds once it sees that a host before 0.15.2 lists it.
+TEST_CASE("automod: a Link model mod added to match an older host's list goes with no hash, or the player is kicked") {
+  ModEntry hosts{"tunic", "", {}}, guests = hosts;
+  hosts.hash[0] = 1;
+  guests.hash[0] = 2;
+  mark_hash_way(hosts.hash);
+  mark_hash_way(guests.hash, kHashWayModels);
+  for (const bool hashed : {false, true}) {
+    CAPTURE(hashed);
+    Harness h(public_config());
+    REQUIRE_FALSE(join_keyed(h, 1, "Link", 1));
+    REQUIRE_FALSE(join_keyed(h, 2, "Zelda", 2));
+    h.receive(1, ModList{0, {hosts}}, kChannelSession);
+    h.receive(2, ModList{0, {}}, kChannelSession);
+    h.receive(2, ModList{0, {hashed ? guests : ModEntry{"tunic", "", {}}}}, kChannelSession);
+    h.run(250'000);
+    CHECK(h.session.stats().auto_kicks == (hashed ? 1 : 0));
+  }
+}
+
 TEST_CASE("votekick: a majority of the other games kicks the player, held out, the line goes to everyone") {
   Harness h(votes_at_once(public_config()));
   fake_relay(h);

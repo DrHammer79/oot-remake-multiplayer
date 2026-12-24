@@ -48,7 +48,8 @@ std::vector<std::string> Compare(const coop::protocol::ModList& host, const coop
 
 // A guest's list for a host that lists some of the guest's looks-only mods (`looks`, Provider::look): `mine` with those
 // entries added. A host before 0.15.2 lists every mod it runs: a mod both run is then no difference, as between two such
-// games. A host from 0.15.2 lists none of them, so nothing is added. At most kMaxModEntries.
+// games. A host from 0.15.2 lists none of them, so nothing is added. One hashed another way than the host's goes with a
+// zero hash (not known). At most kMaxModEntries.
 coop::protocol::ModList WithLooks(coop::protocol::ModList mine, const coop::protocol::ModList& looks,
                                   const coop::protocol::ModList& host);
 
