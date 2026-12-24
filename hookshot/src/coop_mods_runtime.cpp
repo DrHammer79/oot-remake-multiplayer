@@ -325,7 +325,9 @@ void MatchAct(const coop::protocol::MatchPlan& plan, const std::vector<std::pair
         return {};
     };
     std::vector<std::pair<std::string, bool>> asks;
-    for (const std::string& id : plan.off) asks.emplace_back(name_of(id), false);
+    for (const auto& [i, n] : names) {   // (every folder with the id: two copies of a mod are two rows)
+        if (std::find(plan.off.begin(), plan.off.end(), i) != plan.off.end()) asks.emplace_back(n, false);
+    }
     for (const std::string& id : plan.on) asks.emplace_back(name_of(id), true);
     std::vector<CoopProfileMods::Switch> before;
     for (const auto& [name, on] : asks) {
@@ -336,6 +338,7 @@ void MatchAct(const coop::protocol::MatchPlan& plan, const std::vector<std::pair
     CoopMatchHost::Record record;
     if (std::optional<CoopMatchHost::Record> had = ReadMatchRecord()) record = std::move(*had);
     CoopMatchHost::Remember(record, host, before);
+    record.asked = CoopMatchHost::SwitchKey(plan);
     record.keep_next_start = true;   // (the restart's start keeps the match, also when the player joins by hand)
     if (!CoopMatchHost::WriteRecord(file, record)) {
         MatchLine("Your own mod choices could not be saved: nothing was switched.");
@@ -379,6 +382,8 @@ void MatchTick() {
         if (!kit || !CoopUiRestart::Restart([](const char* line) { CoopRuntime::Log(line); })) {
             g_match_holds_load = false;
             MatchLine("Restart Squadala to finish matching the host's mods.");
+        } else {
+            g_match_next_ms = now + 30000;   // (the game closes: the hold stays, or the save would load meanwhile)
         }
         return;
     }
@@ -426,6 +431,10 @@ void MatchTick() {
     std::vector<std::pair<std::string, std::string>> names;
     if (f.guest && f.lists_known) {
         plan = coop::protocol::match_plan(*v.host_list, MatchInstalled(*v.host_list, &names), mine ? &*mine : nullptr);
+    }
+    if (g_match_record && f.guest && f.lists_known) {
+        if (!plan.switches()) g_match_record->asked.clear();   // (they took: a later match is a new one)
+        f.asked_before = plan.switches() && g_match_record->asked == CoopMatchHost::SwitchKey(plan);
     }
     f.host = v.host_name;
     f.differences = v.differences.size();

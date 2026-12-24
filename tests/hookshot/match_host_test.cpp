@@ -357,6 +357,44 @@ TEST_CASE("match host: the host's save waits for the match, and every reason for
     CHECK(playing.Tick(f, plan).why_not == "not at the title");
 }
 
+TEST_CASE("match host: switches that did not take are not asked for again by a restart without end") {
+    const fs::path profile = ModTestDir("coop-match-host-again");
+    const fs::path home = profile / "squadala";
+    const proto::MatchPlan plan = Plan({"world-test"}, {"chests"});
+    CoopMatchHost::Record r;
+    CoopMatchHost::Remember(r, "Mika", {{"local/world-test", "mods/world-test", true}});
+    r.keep_next_start = true;
+    r.asked = CoopMatchHost::SwitchKey(plan);
+    REQUIRE(CoopMatchHost::WriteRecord(home / CoopMatchHost::kFile, r));
+    const auto start = [&] {
+        CoopMatchHost::BootRestore(profile, home, "rejoin_once = 1\n", "");
+        return CoopMatchHost::Parse(ReadFile(home / CoopMatchHost::kFile));
+    };
+    // The start right after the match still knows them: the same plan again is told, holds nothing and never acts.
+    auto now = start();
+    REQUIRE(now);
+    CHECK(now->asked == "-world-test;+chests;");
+    CoopMatchHost::Matcher m;
+    CoopMatchHost::Facts f;
+    f.guest = f.lists_known = f.at_title = true;
+    f.now_ms = 100;
+    f.asked_before = now->asked == CoopMatchHost::SwitchKey(plan);
+    auto out = m.Tick(f, plan);
+    REQUIRE(out.lines.size() == 1);
+    CHECK(out.lines[0] == "Your mods could not be matched to the host's: switch them in Squadala's Mods tab.");
+    CHECK(out.why_not == "the last match asked for these switches and they did not take");
+    CHECK_FALSE(out.holds_load);
+    f.now_ms += 2 * CoopMatchHost::kNoticeMs;
+    out = m.Tick(f, plan);
+    CHECK_FALSE(out.act);
+    CHECK(out.lines.empty());
+    // A later start may try once more.
+    now = start();
+    REQUIRE(now);
+    CHECK(now->asked.empty());
+    CHECK(SameOwn(now->own, r.own));
+}
+
 TEST_CASE("match host: the record is written whole over the old one, with no temp file left") {
     const fs::path home = ModTestDir("coop-match-host-write") / "squadala";
     const fs::path file = home / CoopMatchHost::kFile;

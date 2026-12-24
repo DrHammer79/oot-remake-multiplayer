@@ -39,8 +39,11 @@ struct Record {
     // this run was in somebody's game with the record there (set by the module, cleared by every BootRestore): an
     // Auto-rejoin start keeps the matched set only after such a run, so a host that is gone costs one start, not all
     bool joined = false;
+    // the switches the last match asked for (SwitchKey), kept through the start right after it: still to make then, they
+    // did not take, and another restart would not either
+    std::string asked;
 };
-// "coop-match-host 1", "host <name>", "keep 1" (keep_next_start), "joined 1" (joined), then
+// "coop-match-host 1", "host <name>", "keep 1" (keep_next_start), "joined 1" (joined), "asked <key>" (asked), then
 // "own<TAB>on|off<TAB><id><TAB><path>" lines.
 // Parse: nullopt when not one.
 std::string Text(const Record& r);
@@ -65,6 +68,8 @@ bool JoinPending(std::string_view coop_ini, std::string_view options_ini, bool j
 std::vector<std::string> BootRestore(const std::filesystem::path& profile, const std::filesystem::path& home,
                                      std::string_view coop_ini, std::string_view options_ini);
 
+// The plan's switches as one word ("-id;+id;"); empty: none.
+std::string SwitchKey(const coop::protocol::MatchPlan& plan);
 // The plan's lines for the chat: what the player must do by hand.
 std::vector<std::string> PlanLines(const coop::protocol::MatchPlan& plan, std::string_view host);
 // The line that names the mods the match switches off, why, and when they come back (`names`: as the Mods tab shows
@@ -82,6 +87,7 @@ struct Facts {
     // the public game's server closed this game for its mods (REFUSED mods_differ): `guest` stands for that last
     // session; after the restart the player joins again by hand (a refusal plans no join by itself)
     bool refused = false;
+    bool asked_before = false;   // the match before this start asked for these very switches (Record::asked): no restart
     std::uint64_t now_ms = 0;
     std::string host;                    // the host's name; empty: "the host"
     std::vector<std::string> off_names;  // plan.off as the Mods tab names them
