@@ -914,6 +914,7 @@ public:
     // fix-enemy-late-move-busy-r2-0152: a late move waits this many steps for a slot that took a request, with no
     // sign that its game stopped updating it (a holder no wrap saw taking it every frame); then kBusyAsks, then said.
     static constexpr std::uint64_t kLateHoldSteps = 120;
+    static constexpr std::uint64_t kLateHeldNotes = 8;  // the first waits said in the log (its wait and its end)
     static constexpr int kBusyAsks = 3;  // row 211: an owner's move answered busy, asked again on this many frames
     // B3 (design-b3-skulltula 3.3): a copy's put-in of the owner's move that was not taken, with no later change of
     // the owner's, is asked again every kHealSteps frames, at most kHealTries times per owner's state (wanted seq).
