@@ -872,6 +872,22 @@ TEST_CASE("mods: a mod with only looks, sound, screen or text files is the playe
     Put(t.root / "code" / "m.dll", "MZ");
     t.Romfs("lost code", "Tex/a.zs");
     t.Json("lost code", R"({"code": "gone.dll"})");
+    t.Romfs("other system's code", "Tex/a.zs");
+#ifdef _WIN32
+    t.Json("other system's code", R"({"code": {"linux": "m.so"}})");
+#else
+    t.Json("other system's code", R"({"code": {"windows": "m.dll"}})");
+#endif
+    // What Longshot 4 takes from a mod's folder beside romfs: a mod.toml's script, cheats, patches, more game files.
+    t.Romfs("script", "Tex/a.zs");
+    Put(t.root / "script" / kTomlManifestFile,
+        "id = \"me/script\"\nversion = \"1.0.0\"\nruntime = \"js\"\nentry = \"main.js\"\n");
+    t.Romfs("plain toml", "Tex/a.zs");
+    Put(t.root / "plain toml" / kTomlManifestFile, "id = \"me/plain\"\nversion = \"1.0.0\"\n");
+    for (const char* dir : {"cheats", "patches", "romfslite", "romfs_ext", "exefs_patches"}) {
+        t.Romfs(std::string("with ") + dir, "Tex/a.zs");
+        fs::create_directories(t.root / (std::string("with ") + dir) / dir);
+    }
     fs::create_directories(t.root / "empty" / "romfs" / "Tex");
     t.Romfs("silent json", "Tex/a.zs");
     t.Json("silent json", R"({"name": "Silent"})");
@@ -885,11 +901,13 @@ TEST_CASE("mods: a mod with only looks, sound, screen or text files is the playe
         REQUIRE_MESSAGE(m != mods.end(), name);
         return *m;
     };
-    for (const char* own : {"tex", "voices", "all kinds", "silent json", "said own"}) {
+    for (const char* own : {"tex", "voices", "all kinds", "silent json", "plain toml", "said own"}) {
         CHECK_MESSAGE(Counts(by(own)) == Share::Own, own);
     }
     for (const char* everyone : {"mixed", "collision", "effect links", "sound links", "unknown", "other system file",
-                                 "deep size table", "patch", "code", "lost code", "empty", "said everyone"}) {
+                                 "deep size table", "patch", "code", "lost code", "other system's code", "script",
+                                 "with cheats", "with patches", "with romfslite", "with romfs_ext", "with exefs_patches",
+                                 "empty", "said everyone"}) {
         CHECK_MESSAGE(Counts(by(everyone)) == Share::Everyone, everyone);
     }
     // The log's words: why a mod counts as it does.
@@ -898,6 +916,8 @@ TEST_CASE("mods: a mod with only looks, sound, screen or text files is the playe
     CHECK(CountsLine(by("mixed")) == "counts for everyone: rsdb/actorinfo.product.100.rstbl.byml.zs");
     CHECK(CountsLine(by("patch")) == "counts for everyone: exefs");
     CHECK(CountsLine(by("lost code")) == "counts for everyone: code");
+    CHECK(CountsLine(by("script")) == "counts for everyone: mod.toml's script");
+    CHECK(CountsLine(by("with cheats")) == "counts for everyone: cheats");
     CHECK(CountsLine(by("empty")) == "counts for everyone: no game files");
     CHECK(CountsLine(by("said own")) == "each player's own (its mod.json says so)");
     CHECK(CountsLine(by("said everyone")) == "counts for everyone (its mod.json says so)");
