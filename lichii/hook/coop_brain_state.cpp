@@ -275,6 +275,11 @@ void Table::Note(std::string text) {
     }
 }
 
+void Table::SetWaiting(std::vector<std::uint64_t> actors) {
+    std::lock_guard lock(mutex_);
+    waiting_ = std::move(actors);
+}
+
 void Table::Publish(std::span<const Member> members) {
     std::lock_guard lock(mutex_);
     std::map<std::uint64_t, Entry> next;
@@ -286,6 +291,7 @@ void Table::Publish(std::span<const Member> members) {
         }
         const bool seen = it != entries_.end();
         Entry e = seen ? std::move(it->second) : Entry{};
+        e.waits = std::find(waiting_.begin(), waiting_.end(), m.actor) != waiting_.end();
         if (!seen) {
             for (const Key& k : KeysOf(m.name)) {
                 e.slots.push_back(Slot{k, 0, 0});
@@ -326,15 +332,19 @@ void Table::Publish(std::span<const Member> members) {
             e.cct_stuck_said = false;
             // Made ours: the old owner's last values go in before our brain decides (Step). Made a copy: the new
             // owner's come.
-            e.due = m.role == Role::owner && !e.in.values.empty();
+            // fix-gohma-retry-freeze-0152: never into a body that still waits for its fight (SetWaiting).
+            const bool came = m.role == Role::owner && !e.in.values.empty();
+            e.due = came && !e.waits;
             if (m.role == Role::owner) {
                 ++counts_.made_ours;  // fix-528 phase 1
                 if (e.due) {
                     ++counts_.made_ours_state;
                 }
                 Note(m.name + ": blackboard: ours now: " +
-                     (e.due ? "player " + std::to_string(e.member.owner) + "'s move state is put in first"
-                            : std::string("no move state came from its old owner: our own stays")));
+                     (e.due  ? "player " + std::to_string(e.member.owner) + "'s move state is put in first"
+                      : came ? "it waits for its fight here: player " + std::to_string(e.member.owner) +
+                                   "'s move state is another fight's, our own stays (fix-gohma-retry-freeze-0152)"
+                             : std::string("no move state came from its old owner: our own stays")));
             }
         }
         e.member = m;
@@ -398,6 +408,14 @@ void Table::Receive(std::uint64_t actor, const BrainState& board) {
         return changed;
     });
     if (e.member.role == Role::owner && !board.values.empty()) {
+        if (e.waits) {
+            // fix-gohma-retry-freeze-0152: our body still waits for its fight: that state is another fight's.
+            if (!std::exchange(e.waits_said, true)) {
+                Note(e.member.name + ": blackboard: its old owner's move state came after it was ours, but it waits "
+                                     "for its fight here: another fight's, not put in (fix-gohma-retry-freeze-0152)");
+            }
+            return;
+        }
         // The hand-over state came after the news: put in as well.
         Note(e.member.name + ": blackboard: its old owner's move state came after it was ours: put in now");
         if (e.back_asked && !e.back) {
