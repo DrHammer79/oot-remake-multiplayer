@@ -8,6 +8,7 @@
 // One decision maker: only the boss OWNER's game picks; a copy's game only shows the same pick (its copy boss faces
 // that player) and takes the hits aimed at its own Link. No session (Solo): nothing here is called.
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -141,6 +142,7 @@ inline std::optional<Candidate> FromPlace(std::uint8_t player, bool unfightable,
 struct Mood {
     std::optional<std::uint8_t> hitter;  // who hit it within kHitterUs (0 = our Link)
     std::uint64_t hit_at = 0;            // when that hit was (Policy tells a new hit from an old one by it)
+    std::uint64_t newest_at = 0;         // the last hit by anybody, one who waits for a turn too (0: not known)
     bool stunned = false;                // its own stun animation plays (IsStunFor): the nearest, not the hitter
     std::optional<std::uint8_t> volley;  // a boss with a ball rally: its random pick (CoopBossRally::FirstPick)
     // The final volley (bit n: player n, bit 0 our Link): not one of those it still waits for, so being close does not
@@ -185,6 +187,7 @@ private:
         std::uint32_t close = 0;             // bit n: player n is close
         std::optional<std::pair<std::uint8_t, std::uint64_t>> hit;  // the last hit seen (who, Mood::hit_at)
         bool hit_leads = false;  // that hit came after the last player who took the pick by coming close
+        std::uint64_t came_after = 0;  // Mood::newest_at when that player came close
     };
     std::map<std::uint64_t, State> state_;
 };
@@ -272,9 +275,10 @@ std::optional<std::uint8_t> RefillWho(bool our_link_up, const std::optional<Pick
 // main+0x9df6c0, which copies src's ActorLink (+0x08, bound only while its generation holds), its id (+0x00, checked
 // against the actor's +0x458) and its +0x20..+0xdf (affiliation +0xdf). Read from the main dump with capstone. Our src
 // is a block of our own (the game's malloc, once): the image of a slot the game's own clear leaves (+0xa4/+0xb4/
-// +0xc4 1.0f, +0xd0..+0xdb -1, +0xdd 2, +0xde 1), affiliation 3 (Player: the clear's own value, the perception
-// path's), kind 2, the actor's id, an unbound link (generation -1), which ActorLink::Set (link, actor, 0: no hold)
-// then binds. Two calls, two frames: Set, then SetTargetInfo. One ask at a time; each step waits for its call.
+// +0xc4 1.0f, +0xd0..+0xd7 -1, +0xdd 2, +0xde 1), affiliation 3 (Player: the clear's own value, the perception
+// path's), kind 2, the actor's id at +0x00 and again at +0xd8 (the perception path writes both, main+0x88f2c8 and
+// main+0x88f190; the game's "is this actor the slot's target", main+0x30612e0, compares +0xd8), an unbound link
+// (generation -1), which ActorLink::Set (link, actor, 0: no hold) then binds. Two calls, two frames: Set, then SetTargetInfo. One ask at a time; each step waits for its call.
 inline constexpr std::uint64_t kMalloc = 0x14c6c90;          // main+, as coop_boss_native.h
 inline constexpr std::uint64_t kSetFromTargetInfo = 0x9dfe50;  // main+, CoopBossWatch::aim_addr
 inline constexpr std::uint64_t kActorId = 0x458;              // u32: the id a slot's +0x00 names (main+0x9df8d4)
@@ -307,6 +311,7 @@ public:
                                    const Write& write, std::string* said = nullptr);
     void Done(std::uint64_t result);  // the call of this frame came back (x0)
     Step Pending() const { return pending_; }
+    std::uint64_t AskedActor() const { return ask_ ? ask_->actor : 0; }  // 0: no ask
     std::uint64_t Block() const { return block_; }
     std::uint32_t Refilled() const { return refilled_; }
     void Forget() {  // the block stays (one per session)
@@ -331,7 +336,9 @@ class Keeper {
 public:
     struct Seen {
         std::uint64_t sign = 0;        // its animation + brain verb + life this frame (any change = it acts)
-        bool hit = false;              // it hit someone or was hit (the aim board's hitter, a contact)
+        // It hit someone (a contact). Not a hit on it: one it does not answer is no act of its own, and a boss stuck at
+        // one player would never be given another while the players hit it (a hit that takes life changes the sign).
+        bool hit = false;
         bool actor_target = false;     // slot 0 holds an actor (kind 2) whose link still holds
         std::optional<std::uint8_t> aimed;  // whom the policy has it go at now
         std::uint8_t kind = 0;         // slot 0's kind byte (said with a loss)
@@ -430,6 +437,16 @@ private:
     std::uint32_t game_choices_ = 0;
 };
 std::string_view VerdictName(TargetGate::Verdict v);
+
+// fix-gohma-retry-freeze-0152: a boss that still waits for its fight (Gohma on the ceiling: a pre-battle animation as
+// CoopObjects::LastBossPreBattle reads it, and no life lost) is not steered: slot 0 is her own search's, on her owner's
+// game and on every copy. Her wait watches slot 0: an actor put there from outside ends it at once with no find, so
+// no Appear is asked and nobody gets her drop (gohma-1d8-run5 B15872-15873, gohma-4313-dieretry1 A31752-31759: 'slot 0
+// set to P2's copy', then out of her wait in the same frames), and on a copy the same Set reads as its own AI's find
+// and claims her (dieretry1 A28705-28706 and six more: her owner changed every few seconds). Not read: not waiting.
+constexpr bool WaitsForFight(std::optional<bool> pre_battle, std::optional<bool> hurt) noexcept {
+    return pre_battle == true && hurt != true;
+}
 
 // design-boss-darklink-morpha-0144 phase C1: Morpha and her tentacles go at every player on land.
 // - LandOnly: her QueryTargetIsSwim (LandBattle actionseq.root [4]) picks her attack from her target's swimming, which a
@@ -538,6 +555,8 @@ private:
 
 // The owner's picks and hits (calc thread) for the object walk's samples, and the copy side's received picks and
 // hits for our Link (the walk's Apply). One mutex.
+// Every time here is our own steady clock (CoopEvery::NowUs), never the session's server clock (the object walk's
+// now_us): Steer stamps and reads with the steady one (fix-boss-aim-clock-mix-0153).
 class Board {
 public:
     struct Given {
@@ -564,9 +583,11 @@ public:
     std::optional<coop::protocol::BossAim> Out(std::uint64_t boss, std::uint64_t now_us, bool* fresh);
     void KeepOwned(std::span<const std::uint64_t> bosses);
     // Phase 2 (owner side, the object walk): a hit on our boss by a player (0 = our Link), and its stun now.
+    // The hitter keeps the boss for kHitterUs before another player's hit takes it over (the newest one waits): players
+    // who hit in turns do not trade the pick at every hit, in the samples and so in the copies' games too.
     void HitBy(std::uint64_t boss, std::uint8_t player, std::uint64_t now_us);
     void Stunned(std::uint64_t boss, bool stunned);
-    Mood MoodOf(std::uint64_t boss, std::uint64_t now_us) const;
+    Mood MoodOf(std::uint64_t boss, std::uint64_t now_us);  // (a waiting hitter whose turn it is takes over)
     // Copy side: the owner's component on the sample of our copy at `copy`. Hits for `self` not taken yet are kept for
     // TakeOurs; the pick is kept for AimedAt.
     // `owner`: the player whose sample carried it (its seqs are that game's own: another owner starts the count anew).
@@ -595,8 +616,14 @@ private:
     struct Marks {
         std::uint8_t hitter = 0;
         std::uint64_t hit_at = 0;  // 0: no hit
+        std::uint64_t since = 0;   // when `hitter` took over (a whole turn from here, however long its hit waited)
+        std::uint8_t next = 0;     // another player who hit it since
+        std::uint64_t next_at = 0;  // 0: none waits
         bool stunned = false;
     };
+    static bool Counts(std::uint64_t at, std::uint64_t now_us);  // within kHitterUs
+    static bool HasTurn(const Marks& m, std::uint64_t now_us) { return Counts(std::max(m.hit_at, m.since), now_us); }
+    static void TakeOver(Marks& m, std::uint64_t now_us);
     std::map<std::uint64_t, Marks> marks_;
     std::vector<Given> ours_;
     // Hit seqs rise across every boss and never restart in this game (an Owned entry is dropped whenever its boss

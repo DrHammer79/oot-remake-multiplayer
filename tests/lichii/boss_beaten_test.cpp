@@ -1358,6 +1358,63 @@ TEST_CASE("boss beaten: the host's BOSS_ALIVE stays due until a send is taken, n
 
 // Row 1949: a save holding a dungeon quest's fight step (shared into it by an older build, kept by the host's
 // autosave) is put at the step before the fight, or at the step the death sets when its death or outro played here.
+TEST_CASE("boss beaten: fix-boss-retry-cannot-exit-0152: a fight the manager kept over a save load goes to the save's step") {
+    using Step = std::optional<std::uint32_t>;
+    int checked = 0;
+    for (std::uint8_t room = 0; room < 8; ++room) {
+        const BeatenSet* set = CoopBossBeaten::ForRoom(room);
+        REQUIRE(set != nullptr);
+        CAPTURE(set->boss);
+        if (CoopQuests::Find(set->quest) == nullptr) continue;
+        const std::uint32_t fight = set->below.back();
+        const std::uint32_t before = CoopQuests::OutOfFight(set->quest, fight);
+        REQUIRE(before != fight);
+        ++checked;
+        // Try Again at the boss: the save is the autosave from before the fight, the manager still in the fight.
+        CHECK(CoopBossBeaten::KeptFightStep(set->quest, before, fight) == Step(before));
+        // A later save (the death's step) loaded from inside the fight: the save's too.
+        if (CoopQuests::OutOfFight(set->quest, set->step) == set->step) {
+            CHECK(CoopBossBeaten::KeptFightStep(set->quest, set->step, fight) == Step(set->step));
+        }
+        // They agree; the manager is in no fight; the save holds the fight (SavedFightStep's case); unread; no step.
+        CHECK(!CoopBossBeaten::KeptFightStep(set->quest, before, before));
+        CHECK(!CoopBossBeaten::KeptFightStep(set->quest, fight, fight));
+        CHECK(!CoopBossBeaten::KeptFightStep(set->quest, fight, before));
+        CHECK(!CoopBossBeaten::KeptFightStep(set->quest, std::nullopt, fight));
+        CHECK(!CoopBossBeaten::KeptFightStep(set->quest, before, std::nullopt));
+        CHECK(!CoopBossBeaten::KeptFightStep(set->quest, 0x12345678u, fight));
+    }
+    CHECK(checked >= 5);
+    // The run's own case (game-out-A.txt 22863): Gohma, the save at GoToBossRoom, the manager at DefeatBoss. Since A256
+    // that step is SavedFightStep's case (the game refuses to save there): both go to MeetBoss, after Try Again too
+    // ("A256: the manager is asked out once, and Try Again is put right too").
+    CHECK(!CoopBossBeaten::KeptFightStep(0x7d776b61u, coop::protocol::flag_hash("GoToBossRoom"),
+                                         coop::protocol::flag_hash("DefeatBoss")));
+    CHECK(!CoopBossBeaten::KeptFightStep(0xdeadbeefu, 1u, 2u));  // no quest of ours
+}
+
+TEST_CASE("boss beaten: fix-boss-retry-cannot-exit-0152: the no-escape request waits only while our load's check is open") {
+    CoopBossBeaten::EndLoadCheck();
+    CHECK(!CoopBossBeaten::RefuseNoEscape("OutOfNoEscapeArea", 1000));  // no load of ours: the game's own rule
+    CoopBossBeaten::ArmLoadCheck(1000);
+    CHECK(CoopBossBeaten::LoadCheckOpen(1000));
+    CHECK(CoopBossBeaten::RefuseNoEscape("OutOfNoEscapeArea", 1000));
+    CHECK(!CoopBossBeaten::RefuseNoEscape("InsideTheDekuTree_BossAppear", 1000));  // no other event
+    CHECK(CoopBossBeaten::RefuseNoEscape("OutOfNoEscapeArea", 1000 + CoopBossBeaten::kLoadCheckUs - 1));
+    CHECK(!CoopBossBeaten::RefuseNoEscape("OutOfNoEscapeArea", 1000 + CoopBossBeaten::kLoadCheckUs));  // never longer
+    CoopBossBeaten::ArmLoadCheck(1000);
+    CoopBossBeaten::EndLoadCheck();  // the quests were read, nothing kept (or it was moved out)
+    CHECK(!CoopBossBeaten::LoadCheckOpen(1000));
+    CHECK(!CoopBossBeaten::RefuseNoEscape("OutOfNoEscapeArea", 1001));
+    // The load's boot event comes after the read and before the ask: it does not end the check while the fight is kept.
+    CoopBossBeaten::ArmLoadCheck(1000);
+    CHECK(!CoopBossBeaten::EventEndsCheck(true, 1000));
+    CHECK(CoopBossBeaten::EventEndsCheck(false, 1000));  // moved out, or nothing kept: a boss's intro ends it
+    CHECK(CoopBossBeaten::EventEndsCheck(true, 1000 + CoopBossBeaten::kLoadCheckUs));
+    CoopBossBeaten::EndLoadCheck();
+    CHECK(CoopBossBeaten::EventEndsCheck(true, 1000));
+}
+
 TEST_CASE("boss beaten: row 1949: a save's fight step is put out of the fight") {
     for (std::uint8_t room = 0; room < 8; ++room) {
         const BeatenSet* set = CoopBossBeaten::ForRoom(room);
@@ -1532,5 +1589,69 @@ TEST_CASE("boss beaten: A256: the mend after a load runs with and without a sess
     CHECK(text.substr(solo, solo_end - solo).find("MendSavedFightsAlone(") != std::string::npos);
     const auto frame = text.substr(0, solo);
     CHECK(frame.find("NoteSavedFightsLoad();") != std::string::npos);
-    CHECK(frame.find("TheSavedFights().List(") != std::string::npos);
+    CHECK(frame.find("SavedFightWants(memory, base_, true)") != std::string::npos);
+    CHECK(frame.find("SavedFightWants(memory, base, false)") != std::string::npos);
+}
+
+// A256 with fix-boss-retry-cannot-exit-0152, one list for both.
+TEST_CASE("boss beaten: A256: the manager is asked out once, and Try Again is put right too") {
+    const auto h = [](const char* s) { return coop::protocol::flag_hash(s); };
+    constexpr std::uint32_t kStoneForest = 0x7d776b61u;
+    constexpr std::uint32_t kSageForest = 0xa9632ccau;
+    Flags f;
+    std::uint32_t manager = 0;  // Get_StoneOfForest's or SageOfForest's step in the game's ChallengeMgr
+    CoopBossBeaten::GameIo io;
+    io.read_bool = [](std::uint32_t) { return std::optional<std::uint32_t>(); };
+    io.read_enum = std::ref(f);
+    io.write_enum = [&](std::uint32_t k, std::uint32_t v) {
+        f.v[k] = v;
+        return true;
+    };
+    const CoopBossBeaten::SavedFights::Live live = [&](std::uint32_t) { return std::optional<std::uint32_t>(manager); };
+    CoopBossBeaten::SavedFights mend;
+
+    // Out once: Step07 set again by its area (no event) within the tries is our Link's own.
+    f.v[kSageForest] = manager = h("Step07");
+    mend.Loaded();
+    CHECK(mend.Unread());
+    REQUIRE(mend.List(io, live).size() == 1);
+    CHECK(mend.Still(live));
+    CHECK(mend.List(io, live).size() == 1);  // not taken yet: asked again
+    manager = h("NotReady");
+    CHECK(mend.List(io, live).size() == 1);  // not loaded yet
+    manager = f.v[kSageForest];
+    CHECK_FALSE(mend.Still(live));
+    CHECK(mend.List(io, live).empty());
+    manager = h("Step07");
+    CHECK(mend.List(io, live).empty());
+
+    // Try Again: a step at which the game refuses to save is put right, a fight step in the save is left alone.
+    for (const bool retry : {true, false}) {
+        CAPTURE(retry);
+        f.v.clear();
+        f.v[kStoneForest] = h("GoToBossRoom");
+        f.v[kSageForest] = h("Step08");
+        manager = h("DefeatBoss");  // the fight he died in: moved to the step the save is put at, not the save's own
+        mend.Loaded(retry);
+        const auto wants = mend.List(io, live, true);
+        REQUIRE_FALSE(wants.empty());
+        CHECK(wants[0].step == h("MeetBoss"));
+        CHECK(f.v[kStoneForest] == h("MeetBoss"));
+        CHECK(f.v[kSageForest] == h(retry ? "Step08" : "Step06_2"));
+    }
+
+    // The save holds a step before the fight and the manager kept the fight: only the manager moves, in a session only.
+    for (const char* kept : {"DefeatBoss", "GoToBossRoom"}) {
+        CAPTURE(kept);
+        f.v.clear();
+        f.v[kStoneForest] = h("MeetBoss");
+        manager = h(kept);
+        mend.Loaded(true);
+        const auto wants = mend.List(io, live, true);
+        REQUIRE(wants.size() == 1);
+        CHECK(wants[0].step == h("MeetBoss"));
+        CHECK(f.v[kStoneForest] == h("MeetBoss"));
+        mend.Loaded(true);
+        CHECK(mend.List(io, live).empty());
+    }
 }

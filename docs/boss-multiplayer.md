@@ -129,6 +129,7 @@ except the split shots below.
   part copy follows the same way (not Dark Link's mirror): with one owner per fight a non-leader's boss is never made
   ours, so its body kept its appear state (King Dodongo inside the floor, a Twinrova sister and Phantom Ganon unseen).
 - **Her look-up start in every game (fix-gohma-start-0144):** her fight starts when a Link looks up at her on the ceiling, from anywhere in the room. Her brain perceives only the Link of the game it runs in, and a copy's own asks are skipped at the wrap, so before this only her owner's look started it (row 303 claimed her only for a Link right under her, 4 m across). Now a boss copy's own AI asking another brain verb than the owner's, or starting another move, is told (`Table::TakeOwnFinds`), and while the owner's copy still waits on the ceiling (`WaitsOnCeilingForLink`) the Sync flags her targeting for 3 s (`Sync::NoteOwnFind`, `kCeilingFindKeepUs`). The server's row-303 rule gives her to that player (`chased_by`, never an unready game), whose game plays her find and intro; every other game's copy follows its verbs. Log: `bosses: Enemy_DungeonBoss_Gohma: our game's own AI found our Link while its owner's waits on the ceiling: claimed for our game, its fight starts here (fix-gohma-start-0144)`.
+- **Her drop is owed to the fight (fix-gohma-no-drop-0152, replaces the one-starter claim):** `Dm_Deku_BossIn` is not the door's cutscene but her drop from the ceiling (`C01`..`C03`), the flow her Appear (`InsideTheDekuTree_BossAppear`) asks; the door's cutscene is the room's `InsideTheDekuTree_BossArea_ShutIn`. A game that joins another's start in her own room is played that flow only as a movie on a body known to be another player's, never on her own body or one whose owner is not read yet (`Director::Join`): there its own door event plays, and she stays in her wait with her owner. Played on her own body, the flow ran the drop as a plain flow, asked by no boss and told to no copy (gohma-1d8-run2). Before her fight she moves only to a game whose Link she found (row 303; a copy whose own Appear is held keeps that find alive, `Book::TakeHeldAppears`); the starter no longer claims her (`Sync::SetStarter` is fed nothing). The Appear itself is owed: when she is ours, seen in her wait in this visit and out of it now, unhurt, and no Appear was taken in this fight, our game asks it through her own performer (`Director::AppearOwedOurs`, log `boss ask: ... (ours): out of her wait`), as after a hand-over in the middle of a find (gohma-1d8-run5); the ask gate marks it and each copy follows while she is unhurt, whatever animation it shows (`Director::AppearOwed`). "The fight has begun" is her Appear taken here, or lost life, never an animation (`CoopBoss::Readiness`). Her owner's game does not skip its door event at the starter's end (`Director::Skip`). A copy's Appear that passed with no owner's ask counts as the ask once she is made ours within 10 s (`Book::Publish`).
 - **No split shot (from the game's files):** Queen Gohma has no spit or other shot. Her pack's `ActorHolderParam` holds one made actor, `Enemy_DungeonBoss_Gohma_Egg` (her eggs, made by `DungeonBossGohma.action.spawn` through `OneShotActorHolderTryRequestCreateActor`, from the boss owner only, #178), and no `*_Bullet_*` actor of the game is hers. Her attacks are the claw (`action.basicattack`) and the jump off the ceiling, both on her own body.
 
 ### King Dodongo (Dodongo's Cavern, child)
@@ -152,7 +153,17 @@ except the split shots below.
   two Links): every copy's Shooter makes the owner's shot (one native ball per screen from the same call); a
   return goes to the owner, whose Ganon answers it (volley, knockdown), and comes back to every game as a reflect.
   Every ball goes to a random player in the room who is not down, the one who sent it back too (P-C).
-- **Stage 2, the final volley (asked for):** when he is almost dead, the volley goes to **every player in the room who
+  - **A return by a player who does not own him** (fix-phantom-ganon-rally-0152): his owner's ball is over by the time
+    that return arrives, so it cannot be sent back there. The returned ball hits his copy in that player's game; that
+    hit counts as theirs (`CoopBossRally::OurReturns`; the game names the ball or its maker as the attacker) and goes to
+    his owner as a stun with its hit record. The owner's game plays that hit; if he does not fall in 0.6 s, his own
+    knock-down move is asked of him (`CoopBossNative::Table::KnockDown`, verb 139), only when that player's return came in
+    the last 6 s: another hit that takes no life (an arrow, the sword) never forces it. Not proven in game yet.
+  - **His target goes down or leaves:** that player's copy is not deleted while he aims at it (0.5 s at most): he goes at
+    another player first (`coop_aim_leave.h`, every steered boss). Before, he aimed at nobody and never attacked again.
+  - **A ball's hit on another player's copy** is not said to that player: their own game's ball hits them.
+- **Stage 2, the final volley (asked for; off since fix-phantom-ganon-rally-0152, `LICHII_COOP_BOSS_FINAL_VOLLEY=1`
+  turns it on):** when he is almost dead, the volley goes to **every player in the room who
   is not down**, and he goes down only when all of them have sent theirs back. Every volley before it is one ball at
   random players.
   - **Which volley:** "almost dead" is a quarter of his full life or less (`kFinalLifePart`; the damage of his down
@@ -543,8 +554,10 @@ A boss with an open N4 keeps its turn row and is not steered (design section 2).
 
 Built (build-boss-aim-0144, phases 1-3): the steered bosses are `CoopBossAim::kSteeredBosses` (Gohma, King Dodongo,
 Barinade, Volvagia, Ganon and his second half), each with a no-turn row (`TurnRule::steered`). In the owner's game
-the policy picks, per boss and frame: while stunned the nearest; else whoever hit it within 4 s; else the nearest
-in 40 m, kept until another is 2 m nearer. The pick goes into slot 0 by the game's ActorLink::Set (main+0x2bc440),
+the policy picks, per boss and frame: while stunned the nearest; else whoever hit it within 4 s (a hitter keeps it 4 s,
+then the newest other hitter has a turn, but not over a player who came close after that hit; the owner's own hits count too); else the nearest in 40 m, kept until another
+is 2 m nearer. A boss with a ball rally takes its random pick before the hitter. The board's times are all our own
+steady clock (fix-boss-aim-clock-mix-0153: before, a hit was stamped with the server's and never counted). The pick goes into slot 0 by the game's ActorLink::Set (main+0x2bc440),
 only while the slot already holds an actor (kind 2), at most 4 sets a second. Hits on a real-Player copy go to that
 player in the boss's samples (object component 35, `aim`), taken there by HurtOurLink; copies face the same pick.
 Since fix-boss-target-t2-0151 the owner also sends each such hit's record kind words (component 42, `aim_kinds`), and
@@ -708,9 +721,16 @@ Built (build-boss-aim-0144, phases 1-3; `lichii/hook/coop_boss_ask.*`, tests/lic
 rise goes out in the boss's samples for 10 s (object component 36, `ask`: the owner's rise count). In a copy's game
 our event request wrap holds the copy's own request of one of that boss's scenes (this table) until its owner asked
 within 10 s, at most 90 s (`boss ask: request '<setting>' of a boss copy: held / let through ...`); a scene our glue
-asks itself because another game started it passes for 30 s; every other request passes untouched. When the owner
+asks itself because another game started it passes for 30 s (an Appear only in a stage, never in the boss's own room:
+there the intro another game started is the door's cutscene); every other request passes untouched. When the owner
 asked and the copy's flag has not risen within 1.5 s, the copy's IsRequestEvent is set through the game's own setter
-(`CoopBrainState::Table::ForceAsk`, note `boss ask: IsRequestEvent set by us`). Phase changes ride the same rule (the
+(`CoopBrainState::Table::ForceAsk`, note `boss ask: IsRequestEvent set by us`), unless its own request already went
+through for this ask. That flag is the module's own blackboard's, so it is not found on the boss's and no log has shown
+it read or set: Gohma's Appear is therefore asked through our copy's own performer (`Director::AppearOwed`), so a
+player who does not look up at her sees it too (by her wait as last read, `Director::NoteWait`: by then our copy already
+plays the owner's scene animation, which says nothing of it). Every time of the ask book is our own steady clock
+(`CoopEvery::NowUs`), never the server's: until fix-gohma-host-no-drop-scene-0152 the walk aged the marks by the
+server's clock, so no mark ever went out and every copy's scene waited for its backstop or for its owner's state. Phase changes ride the same rule (the
 sisters' merge, Ganon's bind); Bongo Bongo and Ganondorf have no phase-change `StartEvent`, so none. Phase 3: the
 boss-asked settings left the scene name lists (`coop_boss_scenes.cpp` reads them from `kAskScenes` by
 `kBossActors`); the 3 s intro branch is unchanged, as no boss that asks its own appear uses it (Gohma's room has the

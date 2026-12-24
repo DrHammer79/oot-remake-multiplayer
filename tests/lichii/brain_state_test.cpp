@@ -2291,3 +2291,46 @@ TEST_CASE("design-boss-rally-0151 P-B: a downed copy's own asks are refused: one
     CHECK(off >= 20);       // (the old path: a put after nearly every own ask)
     CHECK(fall_off >= 200); // (and the body met the frame in the fall state)
 }
+
+TEST_CASE("fix-gohma-retry-freeze-0152: a body that waits for its fight takes no old owner's move state") {
+    // gohma-4313-dieretry1 A22288-22588: both died; our game loaded first, its new Gohma was player 2's copy while
+    // their old fight still ran, then ours: the old fight's rows went into the new boss asleep on the ceiling.
+    Table t;
+    FakeGuest g;
+    King(g, 0, false);
+    Publish(t, Theirs());
+    t.Receive(kDodongo, State({C(2), R(1), S(0)}));
+    (void)Frame(t, g);
+    (void)Frame(t, g);
+    t.SetWaiting({kDodongo});
+    Publish(t, Ours());
+    (void)Frame(t, g);
+    CHECK(g.sets.empty());
+    CHECK(g.S32(kBoard, 2) == 0);
+    CHECK(t.GetCounts().handed == 0);
+    CHECK(t.OwnerBoard(kDodongo) == State({C(0), R(0), S(0)}));  // our own, as read: what our copies get
+    // The server's hand-over state after the news (A22525): the same fight's, left out too.
+    t.Receive(kDodongo, State({C(3), R(1), S(0)}));
+    Publish(t, Ours());
+    (void)Frame(t, g);
+    CHECK(g.sets.empty());
+    CHECK(g.S32(kBoard, 2) == 0);
+    CHECK(t.OwnerBoard(kDodongo) == State({C(0), R(0), S(0)}));
+    // Its fight begins: nothing of the old one goes in afterwards.
+    t.SetWaiting({});
+    Publish(t, Ours());
+    (void)Frame(t, g);
+    CHECK(g.sets.empty());
+    CHECK(g.S32(kBoard, 2) == 0);
+    // A boss in its fight made ours takes its old owner's state, as before.
+    Table u;
+    FakeGuest h;
+    King(h, 0, false);
+    Publish(u, Theirs());
+    u.Receive(kDodongo, State({C(2), R(1), S(0)}));
+    (void)Frame(u, h);
+    (void)Frame(u, h);
+    Publish(u, Ours());
+    (void)Frame(u, h);
+    CHECK(h.S32(kBoard, 2) == 2);
+}

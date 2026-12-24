@@ -712,6 +712,10 @@ const char* const kEnOnlyP2[] = {
     "Come back where I left",
     ("When you join a friend's game again, you go back to where you were in it (within a day), not where the host's "
      "save starts. Off: where the host's save starts."),
+    // design-mods-in-multiplayer-0152 phase 2 (no new zh lines)
+    "Match the host's mods",
+    ("On: mods that change the game are switched to the host's when you join, and come back when you host or play alone. "
+     "Looks and sound mods always stay yours. Public games need this on."),
 };
 bool EnOnlyP2(const std::string& s) {
     return std::find(std::begin(kEnOnlyP2), std::end(kEnOnlyP2), s) != std::end(kEnOnlyP2);
@@ -1244,6 +1248,12 @@ std::vector<std::string> MenuHelps() {
         m.Open(Page::kJoin);
         m.Select(0);
         out.push_back(m.view().help);   // (Cancel join, Join without saving)
+        if (saving) continue;
+        m.AskUnsaved("Your game could not save a moment ago.", "Your last save is 119 minutes old.");
+        for (const std::size_t row : {std::size_t{3}, std::size_t{4}}) {   // (No, stay; Yes)
+            m.Select(row);
+            out.push_back(m.view().help);
+        }
     }
     for (const auto& c : CoopPauseMenu::Commands()) out.emplace_back(c.help);
     // (Open the chat's help names the chat key: every key it can be, fix-menu-help-fit-0141)

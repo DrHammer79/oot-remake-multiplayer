@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "coop_actor_live.h"
+#include "coop_aim_leave.h"
 #include "coop_boss_aim.h"
 #include "coop_brain_state.h"
 
@@ -253,15 +254,106 @@ TEST_CASE("boss aim P2: the board keeps the hitter for kHitterUs and the stun as
     CHECK(b.MoodOf(kBoss, 1000 + CoopBossAim::kHitterUs - 1).hitter == std::optional<std::uint8_t>(2));
     CHECK(b.MoodOf(kBoss, 1000 + CoopBossAim::kHitterUs - 1).hit_at == 1000);
     CHECK_FALSE(b.MoodOf(kBoss, 1000 + CoopBossAim::kHitterUs).hitter);
-    b.HitBy(kBoss, 0, 2000);  // our Link
-    CHECK(b.MoodOf(kBoss, 2000).hitter == std::optional<std::uint8_t>(0));
+    const std::uint64_t t = 10'000'000;
+    b.HitBy(kBoss, 0, t);  // our Link
+    CHECK(b.MoodOf(kBoss, t).hitter == std::optional<std::uint8_t>(0));
     b.Stunned(kBoss, true);
-    CHECK(b.MoodOf(kBoss, 2000).stunned);
+    CHECK(b.MoodOf(kBoss, t).stunned);
     b.Stunned(kBoss, false);
-    CHECK_FALSE(b.MoodOf(kBoss, 2000).stunned);
+    CHECK_FALSE(b.MoodOf(kBoss, t).stunned);
     // A boss no longer steered here: forgotten.
     b.KeepOwned({});
-    CHECK_FALSE(b.MoodOf(kBoss, 2000).hitter);
+    CHECK_FALSE(b.MoodOf(kBoss, t).hitter);
+}
+
+TEST_CASE("fix-boss-aim-clock-mix-0153: a hitter keeps the boss 4 s, then the newest other hitter has a turn") {
+    using P = std::optional<std::uint8_t>;
+    constexpr std::uint64_t kS = 1'000'000;
+    Board b;
+    b.HitBy(kBoss, 1, 10 * kS);
+    b.HitBy(kBoss, 2, 11 * kS);
+    b.HitBy(kBoss, 3, 12 * kS);  // the newest waits
+    CHECK(b.MoodOf(kBoss, 14 * kS - 1).hitter == P(1));
+    CHECK(b.MoodOf(kBoss, 14 * kS).hitter == P(3));
+    CHECK(b.MoodOf(kBoss, 18 * kS - 1).hitter == P(3));  // a whole turn
+    CHECK_FALSE(b.MoodOf(kBoss, 18 * kS).hitter);
+    // One who hits alone keeps it while the hits come; another's hit after 4 s takes it at once.
+    for (int s = 20; s <= 30; ++s) b.HitBy(kBoss, 1, static_cast<std::uint64_t>(s) * kS);
+    CHECK(b.MoodOf(kBoss, 30 * kS).hitter == P(1));
+    b.HitBy(kBoss, 2, 31 * kS);
+    CHECK(b.MoodOf(kBoss, 31 * kS).hitter == P(2));
+}
+
+TEST_CASE("fix-boss-aim-clock-mix-0153: a hit that waited for its turn does not take the boss from one who came close since") {
+    constexpr std::uint64_t kS = 1'000'000;
+    for (const bool hit_again : {false, true}) {
+        CAPTURE(hit_again);
+        Board b;
+        Policy p;
+        std::vector<Candidate> c{At(0, 10.0f), At(1, 12.0f), At(2, 14.0f)};
+        const auto pick = [&](std::uint64_t t) {
+            const auto got = p.Choose(kBoss, {0, 0, 0}, c, b.MoodOf(kBoss, t));
+            REQUIRE(got);
+            return static_cast<int>(got->player);
+        };
+        b.HitBy(kBoss, 1, 10 * kS);
+        CHECK(pick(10 * kS) == 1);
+        b.HitBy(kBoss, 2, 11 * kS);  // waits for P1's 4 s
+        CHECK(pick(11 * kS) == 1);
+        c[0] = At(0, 1.0f);
+        CHECK(pick(12 * kS) == 0);  // our Link comes close after both hits
+        if (hit_again) b.HitBy(kBoss, 2, 13 * kS);
+        CHECK(pick(14 * kS - 1) == 0);
+        CHECK(pick(14 * kS) == (hit_again ? 2 : 0));  // P2's turn: only a hit made since leads
+        CHECK(pick(18 * kS - 1) == (hit_again ? 2 : 0));
+        CHECK(pick(18 * kS) == 0);
+    }
+}
+
+TEST_CASE("fix-boss-aim-clock-mix-0153: 1, 2 and 4 players who all hit: the boss goes at each, no more than a change per 4 s") {
+    using CoopBossAim::TargetGate;
+    using V = TargetGate::Verdict;
+    constexpr int kSeconds = 60;
+    for (const int players : {1, 2, 4}) {
+        for (const bool one_close : {false, true}) {
+            CAPTURE(players);
+            CAPTURE(one_close);
+            Board board;
+            Policy policy;
+            TargetGate gate;
+            std::vector<Candidate> c;
+            for (int p = 0; p < players; ++p) {
+                c.push_back(At(static_cast<std::uint8_t>(p), one_close && p == 0 ? 1.0f : 10.0f + static_cast<float>(p)));
+            }
+            std::uint64_t slot = 0xB0, t = 500'000'000;
+            int changes = 0, sets = 0;
+            std::map<int, int> frames;
+            for (int f = 0; f < 60 * kSeconds; ++f, t += 16'667) {
+                // Everybody hits, one after the other, twice a second in all.
+                if (f % 30 == 0) board.HitBy(kBoss, static_cast<std::uint8_t>(f / 30 % players), t);
+                const auto pick = policy.Choose(kBoss, {0, 0, 0}, c, board.MoodOf(kBoss, t));
+                REQUIRE(pick);
+                changes += pick->changed ? 1 : 0;
+                const std::uint64_t want = 0xA0u + pick->player;
+                const auto v = gate.Judge(kBoss, t, {want, slot, false, false, pick->close});
+                if (v == V::set || v == V::reassert) {
+                    gate.Did(kBoss, want, t);
+                    slot = want;
+                    ++sets;
+                }
+                ++frames[static_cast<int>(slot & 0xF)];
+            }
+            CHECK(changes <= kSeconds / 4 + 1);
+            CHECK(sets <= kSeconds / 4 + 1);
+            if (players == 1) {
+                CHECK(changes == 1);
+                CHECK(sets == 1);
+            } else {
+                CHECK(frames.size() >= 2);  // never one player only
+                CHECK(frames[0] < 60 * kSeconds * 3 / 4);
+            }
+        }
+    }
 }
 
 TEST_CASE("boss aim: a hit after the boss left the reads, or from a new owner, is still taken") {
@@ -1565,4 +1657,50 @@ TEST_CASE("boss aim drum: attacks as usual never count as none") {
         s.Run(7.0, true, false, true);
         CHECK(s.slot == 0);
     }
+}
+
+// fix-phantom-ganon-rally-0152: the copy a boss aims at was deleted under him (its player down or gone): he idled for
+// the rest of the fight.
+TEST_CASE("boss aim: a copy a boss aims at is deleted only once he aims at another player") {
+    constexpr std::uint64_t kCopy = 0x100, kOther = 0x200;
+    CoopAimLeave::Leaving l;
+    CHECK_FALSE(l.Hold(kCopy, 1000));  // no boss
+    const std::vector<std::uint64_t> at_copy{kCopy}, at_other{kOther};
+    l.Aimed(at_copy, 1000);
+    CHECK_FALSE(l.Leaves(kCopy, 1000));
+    CHECK_FALSE(l.Hold(kOther, 1000));
+    CHECK(l.Hold(kCopy, 1010));
+    CHECK(l.Leaves(kCopy, 1016));  // the aim walk moves him off it
+    l.Aimed(at_other, 1033);
+    CHECK_FALSE(l.Hold(kCopy, 1033));  // deleted now
+    CHECK_FALSE(l.Leaves(kCopy, 1300));
+}
+
+TEST_CASE("boss aim: the wait for his next pick is bounded, and no word from the aim walk is no wait") {
+    constexpr std::uint64_t kCopy = 0x100;
+    const std::vector<std::uint64_t> at_copy{kCopy};
+    CoopAimLeave::Leaving l;
+    std::uint64_t t = 1000;
+    for (; t < 1000 + CoopAimLeave::kHoldMs; t += 20) {
+        l.Aimed(at_copy, t);
+        CHECK(l.Hold(kCopy, t));
+    }
+    l.Aimed(at_copy, t);
+    CHECK_FALSE(l.Hold(kCopy, t));
+    // Another actor there much later has its own wait.
+    l.Aimed(at_copy, 5000);
+    CHECK(l.Hold(kCopy, 5000));
+    CHECK_FALSE(l.Hold(kCopy, 5001 + CoopAimLeave::kFreshMs));  // (no boss read any more: a load, his end)
+}
+
+TEST_CASE("fix-gohma-retry-freeze-0152: a boss that waits for its fight is not steered, a fighting or unread one is") {
+    using CoopBossAim::WaitsForFight;
+    // Gohma on the ceiling ('Sleep', 'Pre_Battle_Ceiling_Wait', '_Find'), no life lost: her own search keeps slot 0.
+    CHECK(WaitsForFight(true, false));
+    CHECK(WaitsForFight(true, std::nullopt));  // life not read: an unhurt wait all the same
+    // Out of her wait ('CeilingWait', 'Walk'), an event's animation or nothing read, or hurt: steered as before.
+    CHECK_FALSE(WaitsForFight(false, false));
+    CHECK_FALSE(WaitsForFight(std::nullopt, false));
+    CHECK_FALSE(WaitsForFight(std::nullopt, std::nullopt));
+    CHECK_FALSE(WaitsForFight(true, true));  // a hurt boss in a pre-battle animation is in a fight (a mid-fight copy)
 }

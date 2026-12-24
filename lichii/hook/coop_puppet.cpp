@@ -24,6 +24,7 @@
 #include "coop_carried_pose.h"
 #include "coop_dbno_body.h"  // rca-epona-seat-rider-floats-0144: CoopDbnoBody::Riding (the horse commands)
 #include "coop_boss_shield.h"  // fix-twinrova-0140: each player's Mirror Shield state
+#include "coop_aim_leave.h"  // fix-phantom-ganon-rally-0152
 #include "coop_boss_aim.h"  // fix-morpha-stuck-0153: InWaterBits
 #include "coop_boss_native.h"  // row 312 r5: the BSA action verbs (our Link's lift)
 #include "coop_pvp_native.h"
@@ -34,6 +35,7 @@
 #include "coop_spawn.h"  // row 343: CastFieldStandIn, PushFieldCast
 #include "coop_platform_carry.h"
 #include "coop_status.h"  // design-enemy-status-looks P0c: the bodies line
+#include "coop_torch_flame.h"  // fix-trial-torch-burns-shield-0153: RefuseFire
 #include "coop_rogue_aura_call.h"  // design-trial-upgrade-aura-0144 P2: their upgrade looks on their body
 
 #include <algorithm>
@@ -633,6 +635,7 @@ std::optional<Call> Director::Step(Guest& guest, bool after_call, std::uint64_t 
         KeepSlotsSeen();
         late_player_left_.store(LatePlayerNow());  // (a create timing out later in this frame: WatchLate)
         PoseFrame(guest, now_ms);
+        RefuseShieldFire(guest);
         if (as_vars_probe_on_) {
             AsVarsProbeFrame(guest, now_ms);
         }
@@ -3294,6 +3297,11 @@ std::optional<Call> Director::Next(Slot& slot, Guest& guest, std::uint64_t now_m
         // Row 445: a PvP mode change (downed / up again) keeps this actor drawn while its spare is made (FreshCopies).
         if (!PvpHold(slot, t, input_.scene) && !KindSwapping(slot) && (t == nullptr || t->actor != slot.actor_name ||
                                                  input_.scene != slot.scene || slot.remake)) {
+            // fix-phantom-ganon-rally-0152: a boss aims at this copy: he goes at another player first (coop_aim_leave.h).
+            if (slot.native && input_.scene == slot.scene &&
+                CoopAimLeave::TheLeaving().Hold(slot.actor, CoopAimLeave::NowMs())) {
+                return std::nullopt;
+            }
             // design-ocarina-songs-heard: its player's long Ocarina sounds stop before the copy goes (they play on
             // the game-wide Ocarina user, not on the copy: they would outlive it). Asked again until none sounds.
             if (auto c = OcarinaLongCall(slot, nullptr, guest, now_ms)) return c;
@@ -6090,6 +6098,28 @@ std::uint64_t Director::PieceIn(Slot& slot, Guest& guest, std::uint32_t s) const
         return 0;
     }
     return piece;
+}
+
+// The shield on another player's body is the game's own item actor, with its own AI and chemistry: near a fire in OUR
+// world the wooden one caught, burned up and its AI (Weapon_Shield_Deku.root.ainb BurnOutShieldDeku) told OUR player
+// "Your Deku Shield burned up", though neither player lost one (a Trial shrine, run live-r2-1347). It burns away a
+// frame after it catches (FixedBurningDuration 1), so it must not catch: asked every frame, any shield (the metal ones
+// do not burn). A local co-op player's real Player wears a real shield: left alone.
+void Director::RefuseShieldFire(Guest& guest) {
+    constexpr int kShield = kGearSlots[1];
+    static_assert(kShield == 4);
+    for (Slot& slot : slots_) {
+        if (slot.phase != Phase::live || slot.actor == 0 || CoopStandIn::IsStandIn(slot.actor_name) ||
+            (slot.native && !RemoteNative(slot))) {
+            continue;
+        }
+        const std::uint64_t piece = PieceIn(slot, guest, static_cast<std::uint32_t>(kShield));
+        if (piece == 0 || CoopTorchFlame::RefuseFire(guest, piece) == 0) continue;
+        if (slot.fireproof_shield != piece) {
+            slot.fireproof_shield = piece;
+            Say("P" + std::to_string(slot.number) + " shield " + Hex(piece) + " takes no fire in our game");
+        }
+    }
 }
 
 void Director::Park(Slot& slot, Guest& guest, const Vec3& position, std::uint64_t now_ms) {
