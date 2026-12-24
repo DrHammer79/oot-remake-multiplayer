@@ -380,7 +380,7 @@ private:
     void Light(Game& game, std::uint64_t pane, Lit& lit, float& alpha, float want);
     bool hide_own_ = false;            // (HideOwnHearts)
     std::uint64_t own_hearts_ = 0;     // Pa_HeartGauge_00 on this layout
-    float own_hearts_alpha_ = 1.0f;    // its alpha as we last set it
+    float own_hearts_alpha_ = 1.0f;    // its alpha as we last set it (1: never put out; -1: not known)
     int watch_lines_ = 0, watch_closes_ = 0, watch_state_ = -1;
     std::vector<std::string> watch_close_;   // our parts drawn during this pause close
     std::vector<float> watch_held_;          // each watched part's held alpha the frame before
