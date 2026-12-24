@@ -2,6 +2,7 @@
 #include "coop_boss_beaten.h"
 
 #include <algorithm>
+#include <atomic>
 #include <utility>
 #include <variant>
 
@@ -576,6 +577,37 @@ std::optional<std::uint32_t> SavedFightStep(std::uint32_t quest,
         }
     }
     return out;
+}
+
+std::optional<std::uint32_t> KeptFightStep(std::uint32_t quest, std::optional<std::uint32_t> saved,
+                                           std::optional<std::uint32_t> live) {
+    if (!saved || !live || *saved == *live) return std::nullopt;
+    if (CoopQuests::OutOfFight(quest, *live) == *live) return std::nullopt;    // the manager is in no fight
+    if (CoopQuests::OutOfFight(quest, *saved) != *saved) return std::nullopt;  // the save holds a fight: SavedFightStep
+    const CoopQuests::Quest* q = CoopQuests::Find(quest);
+    if (q == nullptr || !CoopQuests::Rank(*q, *saved)) return std::nullopt;    // a value read in the middle of a load
+    return saved;
+}
+
+namespace {
+std::atomic<std::uint64_t> g_load_check_until{0};  // 0: no check open
+}
+
+void ArmLoadCheck(std::uint64_t now_us) {
+    g_load_check_until.store(now_us + kLoadCheckUs, std::memory_order_relaxed);
+}
+
+void EndLoadCheck() {
+    g_load_check_until.store(0, std::memory_order_relaxed);
+}
+
+bool LoadCheckOpen(std::uint64_t now_us) {
+    const std::uint64_t until = g_load_check_until.load(std::memory_order_relaxed);
+    return until != 0 && now_us < until;
+}
+
+bool RefuseNoEscape(std::string_view event, std::uint64_t now_us) {
+    return event == "OutOfNoEscapeArea" && LoadCheckOpen(now_us);
 }
 
 bool WriteTo(const GameIo& io, const Write& w) {
