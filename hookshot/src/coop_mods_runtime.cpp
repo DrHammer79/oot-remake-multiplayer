@@ -425,7 +425,7 @@ void Hash(std::vector<CoopMods::Mod> mods) {
             return;  // stopped
         }
         coop::protocol::ModHash hash = Combined(*h);
-        if (hash != coop::protocol::ModHash{}) CoopModShare::MarkHashWay(hash);
+        if (hash != coop::protocol::ModHash{}) coop::protocol::mark_hash_way(hash, CoopRando::ShareHashWay(m.folder));
         list.mods.push_back(Entry(m, hash));
     }
     CoopRuntime::Log("coop: mods: " + std::to_string(list.mods.size()) + " shared mods ready for co-op");

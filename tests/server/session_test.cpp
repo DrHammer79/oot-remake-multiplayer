@@ -16890,6 +16890,33 @@ TEST_CASE("mods gate: a player who matches within the grace stays, and off (a pr
   CHECK_FALSE(refused_of(p.to(2)));
 }
 
+TEST_CASE("mods gate: the host's mod under another folder name stays in a public game (design-mods-in-multiplayer-0152)") {
+  SessionConfig config;
+  config.mods_gate = true;
+  config.silence_timeout_us = 600'000'000;
+  Harness h(config);
+  h.join(1, "Link");
+  h.join(2, "Zelda");
+  h.join(3, "Mika");
+  ModEntry swords{"big-swords", "", {}};
+  swords.hash[0] = 7;
+  ModEntry renamed = swords, other = swords;
+  renamed.id = "bigswords-v2";
+  other.id = "bigswords-v1";
+  other.hash[0] = 8;
+  h.receive(1, ModList{0, {swords}}, kChannelSession);
+  h.receive(2, ModList{0, {renamed}}, kChannelSession);
+  h.receive(3, ModList{0, {other}}, kChannelSession);   // renamed and other files: still differs
+  h.clear();
+  h.now += config.mods_grace_us;
+  h.session.tick(h.now);
+  h.collect();
+  CHECK_FALSE(refused_of(h.to(2)));
+  REQUIRE(refused_of(h.to(3)));
+  CHECK(refused_of(h.to(3))->reason == RefuseReason::mods_differ);
+  CHECK(h.session.player_count() == 2);
+}
+
 TEST_CASE("mods gate: a new host list gives a player who already differed its whole grace again") {
   SessionConfig config;
   config.mods_gate = true;
