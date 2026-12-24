@@ -11,6 +11,8 @@
 //   state     Light: a torch burns while asked, by the game's own ignite and extinguish (coop_torch_flame.h). Its
 //             Burning plug is only an output of that fire, so nothing is written to it.
 //   leaving   Delete: the game's delete request. The run's end deletes all of ours; another scene forgets them.
+//             A load of the same scene (an age pick, a death) takes them too (Walk::loaded): no event says so, Find
+//             just does not know them any more, and a session's server takes the host's from every game.
 //   standing  Standing: every shared prop in this game whoever made it, so a new owner finds the ones handed to it.
 //   the probe at each run's arrival in the arena one of each actor is made out of view and deleted: "rogue: prop probe
 //             <name> <scene> ok|refused". A refused one is off in that arena (Works), with one notice when a feature
@@ -72,6 +74,7 @@ struct Walk {
     std::uint64_t now_ms = 0;
     bool session = false;
     std::uint8_t self = 0;    // our player number (solo: 0)
+    bool loaded = false;      // our game was without its Link since the last walk: a load, maybe of the same scene
     bool held = false;        // a pause holds the world
     bool event = false;       // our Link is in an event
     CoopRogueDirector::RunView run{};
@@ -231,12 +234,20 @@ private:
     void ProofStep(const Walk& walk, const std::vector<Event>& events, Out& out);
     void WatchChests(const Walk& walk, Out& out);
     void WatchBreaks(const Walk& walk, Out& out);
+    void AfterLoad(const Walk& walk, Out& out);
 
     mutable std::mutex mutex_;
     CoopRogueProp::List list_;
     std::vector<Shared> standing_;
     Look look_;
     std::vector<std::uint64_t> doom_standing_;
+    struct Leaving {
+        std::string actor;
+        std::uint64_t asked_ms = 0;  // when its delete was last asked of the game
+    };
+    // Off our list but still standing (AfterLoad): the director may drop a delete (one of its creates was under way), so
+    // it is asked again until the actor went, as List::TakeDeletes does.
+    std::map<std::uint64_t, Leaving> leaving_;
     std::set<std::uint64_t> doomed_;  // (a session) asked of the game's delete, the sync's Gone not here yet
     std::vector<Event> events_;
     std::vector<Gone> gone_;

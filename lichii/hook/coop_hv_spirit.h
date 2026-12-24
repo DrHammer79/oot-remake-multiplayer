@@ -62,7 +62,7 @@ struct Input {
     bool button = false;     // the forms button (CoopEnemyForms::OpenerNow: a stick pressed in), as held
     bool thrown_out = false; // one frame: the enemy we were in died
     bool void_out = false;   // one frame: our Link fell out of the world
-    bool boss_room_alone = false;  // our Link is in a boss room that no Hero is in
+    bool boss_room_alone = false;  // our Link is in a boss room with a living boss and no Hero
     std::optional<std::int32_t> life;  // our Link's
     bool life_owed = false;  // down but not out still has his life (CoopDbno::OurLifeOwed): not one to hold
     std::optional<std::uint64_t> hit_at_ms;  // when the enemy we are in last took a hit

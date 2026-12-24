@@ -1765,6 +1765,7 @@ public:
     static constexpr float kBreakNearM = 8.0f;
     static constexpr float kBreakReachM = 3.0f;  // unmoved: within sword reach
     static constexpr int kMissedWalks = 2;
+    static constexpr float kPropOpenReachM = 3.0f;  // a Link opening a Trial run's chest stands this near (Creates)
 
     // Present thread, every frame, before the Mover puts the copies back
     // (issue 101): `put` is where the Mover put the actor at `address` last
@@ -2112,6 +2113,8 @@ public:
     // Whether the actor at `address` is a shared prop here: ours, or our copy of another player's. A chest is no shared
     // actor by its name (a story chest is a flag), so the walk lists these by this.
     bool IsPropAt(std::uint64_t address) const;
+    // Our Link stands at this Trial chest in an event of theirs (they open it): it is not deleted before that ends.
+    bool OpensProp(const coop::protocol::ObjectId& id, const coop::protocol::Vec3& at) const;
     struct PropHere {
         std::uint64_t address = 0;
         coop::protocol::ObjectId id{};
@@ -3008,6 +3011,11 @@ private:
     std::uint8_t rogue_arena_ = 0;
     std::vector<RogueDeath> rogue_deaths_;                 // TakeRogueDeaths
     std::vector<PropGone> props_gone_;                     // TakePropsGone
+    // Those another game answers for that left our walk, till its OBJECT_REMOVE names who broke them (PropRemoved).
+    static constexpr std::size_t kPropsLeftMax = 32;
+    std::map<coop::protocol::ObjectId, PropGone> props_left_;
+    void PropRemoved(const coop::protocol::ObjectRemove& remove, std::uint8_t self, std::uint64_t now_us,
+                     std::vector<LifeWrite>& writes);
     std::set<coop::protocol::ObjectId> rogue_dead_;        // (each id's death once)
     std::uint64_t samples_sent_ = 0;                       // SamplesSent
     std::uint64_t samples_in_ = 0;                         // SamplesIn

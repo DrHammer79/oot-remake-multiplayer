@@ -9,6 +9,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <optional>
 #include <set>
@@ -138,6 +139,9 @@ public:
     void DeleteAll();
     // Another scene than the list's: its unload took the actors, the list is forgotten. True then.
     bool Scene(std::string_view scene);
+    // Our game loaded since the last walk, maybe the same scene again: forgotten with no event (nobody broke or took
+    // them) but for the ones `still` says stand there. How many went.
+    std::size_t Loaded(const std::function<bool(const Prop&)>& still);
     // The director's live actors by our key: the ones bound now.
     std::vector<Prop> Bind(const std::map<std::uint64_t, std::uint64_t>& live);
     // A whole walk. held: a pause holds the world (the game lists no new actor meanwhile): nothing times out, and a
