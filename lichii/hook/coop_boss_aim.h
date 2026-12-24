@@ -287,10 +287,11 @@ struct RefillCall {
 };
 // A261 (an Iron Knuckle given our Link went on striking the floor where he stood at that moment): with the follow bit
 // the tick renews the places only while the enemy's own sense of the options has the actor. Senses are at
-// [[actor+0x270]+0x330]+0x40, 8 bytes each: 0 is the one every enemy's brain searches with (SenseType 0 in the AI files,
-// enemies with sight and without), 1 is sight, which an Iron Knuckle, a Lizalfos and Morpha do not have (UseSight
-// false): asked for sight, theirs was never renewed. So sense 0. An enemy without it follows the actor unseen (+0xdc
-// bit 2, the options' third byte, as two of the game's own callers give it): a place that never moves is no target.
+// [[actor+0x270]+0x330]+0x40, 8 bytes each: 1 is sight, which an Iron Knuckle, a Lizalfos and Morpha do not have (UseSight
+// false): asked for sight, theirs was never renewed. 0 is the system sense, the one the Iron Knuckle's brain searches
+// with, and King Dodongo's and Bongo Bongo's (SenseType 0 in the AI files). Others name 1 as well (Gohma, Twinrova,
+// Volvagia). So sense 0; its range for an enemy with sight is not known (not yet proven in a game).
+// An enemy without sense 0 follows the actor unseen (+0xdc bit 2, the options' third byte, as two of the game's own callers give it): a place that never moves is no target.
 inline constexpr std::uint64_t kSlotsBeforeFirst = 0x28;    // slot 0 - this: the target component; its actor at +0x18
 inline constexpr std::uint64_t kOwnerActor = 0x18;
 inline constexpr std::uint64_t kActorComponents = 0x270;
