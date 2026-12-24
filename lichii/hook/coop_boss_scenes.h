@@ -273,6 +273,11 @@ private:
 // GetMasterSword -> Enemy_DungeonBoss_Ganon; BossDie_2 and BossBind0 -> Enemy_DungeonBoss_Ganon_SecondHalfBattle.
 // Empty: any other setting, asked as before.
 std::string_view StarterBody(std::string_view setting);
+// fix-held-intro-asker-0153: the place of the room's EventRequestActor that asks `setting`, a boss's own appear setting
+// (CoopLiveEvents::BossDoors). Our ask of it goes through that actor's performer, as the room's own does. By name alone
+// the event has no starter: Phantom Ganon's then never went on to his intro movie, and the screen stayed black. Nothing:
+// any other setting, and Barinade's (her door asks it).
+std::optional<std::array<float, 3>> StarterAsker(std::string_view setting);
 
 class Director {
 public:
