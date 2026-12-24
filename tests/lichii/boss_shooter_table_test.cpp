@@ -1669,6 +1669,63 @@ TEST_CASE("boss rally: the ball our own Link sent back ends at our boss copy, wi
     CHECK(t.GetCounts().reflect_ended == 1);
 }
 
+// review-fable-boss-rally-0152: his parry shoots the same record again with no prepare (game run pg-548b: one ball actor
+// through three parries).
+TEST_CASE("boss rally: the owner's parry of a ball we ended at our boss makes it again here") {
+    Table t;
+    t.SetOn(true);
+    FakeGuest g;
+    CopyShot(t, g);  // the owner's record 2 is our 7
+    MapRecord(g, kLightBall, 7, kBall);
+    At(g, kBoss, 0.0f);
+    At(g, kBall, 1.0f);
+    CHECK(t.OurReturn(g, kBall, 1.0f, 1200));
+    REQUIRE(t.Step(g, false, 0, kMain, 1210));  // ended at our boss
+    CHECK_FALSE(t.Step(g, true, 1, kMain, 1210));
+    t.Receive(kBoss, List(7, {PrepareShot(5, kLightBall, 2), ShootShot(6, kLightBall, 2), ShootShot(7, kLightBall, 2)}));
+    std::optional<CoopPuppet::Call> call;
+    for (std::uint64_t ms = 1300; !call && ms < 1400; ms += 10) {
+        call = t.Step(g, false, 0, kMain, ms);
+    }
+    REQUIRE(call);
+    CHECK(call->function == kMain + addr::kPrepare);
+    call = t.Step(g, true, 7, kMain, 1400);  // our record 7 again
+    if (!call) {
+        call = t.Step(g, false, 0, kMain, 1410);
+    }
+    REQUIRE(call);
+    CHECK(call->function == kMain + addr::kShoot);
+    CHECK_FALSE(t.Step(g, true, 1, kMain, 1410));
+    // It flies away from him: not ended. Our Link's next return of it is said, with the new shoot's seq.
+    At(g, kBall, 3.0f);
+    CHECK_FALSE(t.Step(g, false, 0, kMain, 1500));
+    (void)t.TakeReturns();
+    CHECK(t.OurReturn(g, kBall, 1.0f, 1600));
+    const auto out = t.TakeReturns();
+    REQUIRE(out.size() == 1);
+    CHECK(out[0].rally.seq == 7);
+}
+
+TEST_CASE("boss rally: a parry's shoot of a ball still flying here lets it go at a player, not ended as past the boss") {
+    Table t;
+    t.SetOn(true);
+    FakeGuest g;
+    CopyShot(t, g);
+    MapRecord(g, kLightBall, 7, kBall);
+    At(g, kBoss, 0.0f);
+    At(g, kBall, 3.0f);
+    CHECK(t.OurReturn(g, kBall, 1.0f, 1200));
+    CHECK_FALSE(t.Step(g, false, 0, kMain, 1210));
+    t.Receive(kBoss, List(7, {PrepareShot(5, kLightBall, 2), ShootShot(6, kLightBall, 2), ShootShot(7, kLightBall, 2)}));
+    const auto call = t.Step(g, false, 0, kMain, 1300);
+    REQUIRE(call);
+    CHECK(call->function == kMain + addr::kShoot);
+    CHECK_FALSE(t.Step(g, true, 1, kMain, 1300));
+    At(g, kBall, 5.0f);
+    CHECK_FALSE(t.Step(g, false, 0, kMain, 1400));
+    CHECK(t.OurReturn(g, kBall, 1.0f, 1500));  // said again
+}
+
 TEST_CASE("boss rally: a ball is at the boss near his root, over it, or once it flies past him") {
     const std::array<float, 3> him{10.0f, 70.0f, -60.0f};
     const auto at = [&him](float dx, float dy, float dz) {

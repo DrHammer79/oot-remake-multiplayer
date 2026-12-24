@@ -2095,13 +2095,13 @@ public:
         std::uint8_t from = 0;
     };
     std::vector<RallyIn> TakeRallyIn() { return std::exchange(rally_in_, {}); }
-    // fix-phantom-ganon-rally-0152: our bosses (addresses) a player's returned ball hit but did not put down.
     // fix-rally-ball-dies-on-copy-0152: player `from`'s applied return whose ball ended before it reached our boss: his
     // own knock-down move is asked (TakeKnockDowns), unless he is down already or that player's stun is on its way.
     void BallLost(std::uint64_t address, std::uint8_t from, std::uint8_t self, std::uint64_t now_us);
     // fix/boss-rally-fable-0152: player `from`'s applied return whose ball reached our boss here. The game's own parry
     // or fall is watched for kStunWatchUs; neither (the ball flew through him): his own knock-down move is asked.
     void BallReached(std::uint64_t address, std::uint8_t from, std::uint8_t self, std::uint64_t now_us);
+    // fix-phantom-ganon-rally-0152: our bosses (addresses) a player's returned ball hit but did not put down.
     std::vector<std::uint64_t> TakeKnockDowns() { return std::exchange(knock_downs_, {}); }
     // Row 63 (Gold Skulltulas Shared): placed Gold Skulltulas whose owner said they died, since the last
     // call, with where our copy was: the world sync owes this game their tokens (WorldSync::OweToken).
@@ -2583,6 +2583,8 @@ private:
         // fall?), 2: asked a second time. 3: another player's returned ball reached him in our game (he must bat it
         // back or fall).
         std::uint8_t stun_watch_kind = 0;
+        // (kind 3) what he played as the ball reached him, until he plays another: the last leg's parry is no answer.
+        std::string stun_watch_was{};
         std::uint64_t not_ours_said_at = 0;
         std::uint64_t off_since = 0;
         std::uint64_t off_said_at = 0;
@@ -2778,6 +2780,8 @@ private:
     // fix-boss-stun-0152: the stun animation a boss or part shows as last read, its own or its boss's (a hit on
     // Barinade's part stuns Barinade); empty: none.
     std::string StunShownBy(const Object& o) const;
+    // A returned ball's stun of it is on its way or watched (an arrow's or a sword's does not count).
+    static bool BallStunOpen(const Object& o);
     // fix-boss-stun-0152 (3.7, 3.8): the cause-guess lines for a boss's stun and a boss copy off its owner.
     void StunGuessNotes(Object& o, const Seen& s, std::uint8_t self, std::uint64_t now_us);
     static std::string OwnerAnimationNow(const Object& o);  // its owner's newest sample's animation ("" none)

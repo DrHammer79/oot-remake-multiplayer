@@ -377,6 +377,9 @@ private:
         std::map<RecordKey, std::uint32_t> shoot_seq;  // the owner's seq of its newest shoot of the record
         std::map<RecordKey, Reflected> reflected;      // a copy: reflected by our caller, not slept yet
         std::set<RecordKey> ended;                     // a copy: ended at its boss by us; the owner's sleep is not made
+        // review-fable-boss-rally-0152: a copy: the owner's last prepare of a record. His parry shoots the same ball
+        // again with no prepare, so one we ended at our boss is prepared again first (Step).
+        std::map<RecordKey, Shot> last_prepare;
         std::map<RecordKey, Returned> returned;        // the owner: returns made; a copy: returns said
         bool leftover = false;  // boss-3p G2: the session ended: only its put-backs are left to make (EndSession)
     };

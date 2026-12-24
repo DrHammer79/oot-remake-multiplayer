@@ -7394,6 +7394,9 @@ void Sync::StunGuessNotes(Object& o, const Seen& s, std::uint8_t self, std::uint
         const std::string who = "P" + std::to_string(o.stun_watch_from);
         const std::uint8_t kind = o.stun_watch_kind;
         const std::string now_plays = s.animation ? s.animation->name : std::string("?");
+        if (now_plays != o.stun_watch_was) {
+            o.stun_watch_was.clear();  // (the parry of the leg before is over: a parry from now on is of this ball)
+        }
         if (own == owners_.end() || own->second.player != self || o.dead_at != 0) {
             o.stun_watch_until = 0;
         } else if (const std::string shown = StunShownBy(o); !shown.empty()) {
@@ -7403,7 +7406,7 @@ void Sync::StunGuessNotes(Object& o, const Seen& s, std::uint8_t self, std::uint
                                                         : "'s replayed stun stunned our ") +
                                 s.name + (kind == 1 || kind == 2 ? " made him fall here ('" : " here ('") + shown + "')");
             o.stun_watch_until = 0;
-        } else if (kind == 3 && now_plays.find("Parry") != std::string::npos &&
+        } else if (kind == 3 && o.stun_watch_was.empty() && now_plays.find("Parry") != std::string::npos &&
                    now_plays.find("Failure") == std::string::npos) {
             // fix/boss-rally-fable-0152: his own answer to the ball: the rally goes on, as in the game alone.
             notes_.emplace_back("boss stun: " + who + "'s returned ball: our " + s.name + " batted it back ('" +
@@ -7480,6 +7483,11 @@ void Sync::StunGuessNotes(Object& o, const Seen& s, std::uint8_t self, std::uint
                         std::string(ours) + "' while its owner plays '" + std::string(theirs) + "', for 1 s");
 }
 
+bool Sync::BallStunOpen(const Object& o) {
+    return (o.stun_in_at != 0 && o.stun_in_ball) ||
+           (o.stun_watch_until != 0 && (o.stun_watch_ball || o.stun_watch_kind != 0));
+}
+
 void Sync::BallLost(std::uint64_t address, std::uint8_t from, std::uint8_t self, std::uint64_t now_us) {
     const auto it = objects_.find(address);
     if (it == objects_.end() || !CoopBossRally::HasRally(it->second.name)) {
@@ -7493,7 +7501,7 @@ void Sync::BallLost(std::uint64_t address, std::uint8_t from, std::uint8_t self,
         notes_.emplace_back(who + ": " + o.name + " is not ours or dead by now: no knock-down asked");
     } else if (!shown.empty()) {
         notes_.emplace_back(who + ": " + o.name + " is down already ('" + shown + "'): no knock-down asked");
-    } else if (o.stun_in_at != 0 || o.stun_watch_until != 0) {
+    } else if (BallStunOpen(o)) {
         notes_.emplace_back(who + ": a stun of " + o.name + " is on its way: no knock-down asked");
     } else {
         notes_.emplace_back(who + " was lost here: " + o.name + "'s own knock-down move is asked");
@@ -7502,6 +7510,7 @@ void Sync::BallLost(std::uint64_t address, std::uint8_t from, std::uint8_t self,
         o.stun_watch_ball = false;
         o.stun_watch_from = from;
         o.stun_watch_kind = 1;
+        o.ball_back_at.erase(from);  // (that return is judged here now: their arrow after it is no ball)
     }
 }
 
@@ -7513,13 +7522,15 @@ void Sync::BallReached(std::uint64_t address, std::uint8_t from, std::uint8_t se
     Object& o = it->second;
     const auto owner = owners_.find(o.id);
     if (owner == owners_.end() || owner->second.player != self || o.dead_at != 0 || (o.life && *o.life <= 0) ||
-        !StunShownBy(o).empty() || o.stun_in_at != 0 || o.stun_watch_until != 0) {
+        !StunShownBy(o).empty() || BallStunOpen(o)) {
         return;  // (not ours, down already, or a stun of it is on its way and watched)
     }
     o.stun_watch_until = now_us + kStunWatchUs;
     o.stun_watch_ball = false;
     o.stun_watch_from = from;
     o.stun_watch_kind = 3;
+    o.stun_watch_was = o.animation && o.animation->name.find("Ready") == std::string::npos ? o.animation->name : "";
+    o.ball_back_at.erase(from);
 }
 
 void Sync::ReplayStuns(std::uint8_t self, std::uint64_t now_us, std::vector<LifeWrite>& writes) {
@@ -7585,7 +7596,8 @@ void Sync::ReplayStuns(std::uint8_t self, std::uint64_t now_us, std::vector<Life
                 w.from = place->second.first;
             }
         }
-        if (IsBossOrPart(o.name) && StunShownBy(o).empty()) {
+        if (IsBossOrPart(o.name) && StunShownBy(o).empty() &&
+            !(o.stun_watch_until != 0 && o.stun_watch_kind != 0)) {  // (a returned ball's watch goes on)
             // fix-boss-stun-0152: did our game stun it? (guess D; not told apart when it is in a stun already)
             o.stun_watch_until = now_us + (ball ? kRallyStunWatchUs : kStunWatchUs);
             o.stun_watch_ball = ball;

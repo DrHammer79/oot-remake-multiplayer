@@ -103,13 +103,14 @@ std::vector<ReturnWatch::Lost> ReturnWatch::See(
                 if (o.first < 0.0f) {
                     o.first = o.last;
                 }
-                if (o.last <= kReachM && o.last <= o.first - kCloserM) {
+                if (o.last <= kReachM) {
                     say("the ball reached him: his own parry or fall");
                     due.push_back({o.boss, o.from, true});
                     return true;
                 }
                 if (now_ms - o.at_ms > kGiveUpMs) {
-                    say("the ball still flies, not watched on");
+                    say("the ball still flies and never came near him: his fall is asked");
+                    due.push_back({o.boss, o.from, false});
                     return true;
                 }
                 return false;

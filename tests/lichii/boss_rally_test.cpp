@@ -420,13 +420,24 @@ TEST_CASE("boss rally: a returned ball that never reaches him still counts, one 
             CHECK(w.See(none, place, 4000).empty());
         }
     }
-    SUBCASE("it ended on the way, or near him without having flown at him") {
-        for (const float metres : {11.0f, 5.0f}) {
-            w.Applied(kHim, 3, kBall, 1000);
-            CHECK(w.See(at(metres), place, 1050).empty());
-            CHECK(w.See(none, place, 1100).empty());
-            CHECK(w.See(none, place, 2100).size() == 1);
-        }
+    SUBCASE("it ended on the way") {
+        w.Applied(kHim, 3, kBall, 1000);
+        CHECK(w.See(at(11.0f), place, 1050).empty());
+        CHECK(w.See(none, place, 1100).empty());
+        CHECK(w.See(none, place, 2100).size() == 1);
+    }
+    SUBCASE("sent back right in front of him: watched at once, it may end before it is seen nearer") {
+        w.Applied(kHim, 3, kBall, 1000);
+        const auto near = w.See(at(5.0f), place, 1050);
+        REQUIRE(near.size() == 1);
+        CHECK(near[0].reached);
+    }
+    SUBCASE("it flies on and never comes near him: lost, not forgotten") {
+        w.Applied(kHim, 3, kBall, 1000);
+        CHECK(w.See(at(20.0f), place, 1000 + ReturnWatch::kGiveUpMs).empty());
+        const auto due = w.See(at(30.0f), place, 1001 + ReturnWatch::kGiveUpMs);
+        REQUIRE(due.size() == 1);
+        CHECK_FALSE(due[0].reached);
     }
     SUBCASE("he is gone: nothing") {
         w.Applied(kHim, 2, kBall, 1000);

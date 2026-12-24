@@ -95,12 +95,11 @@ private:
 // return starts one, never an arrow or a sword. Presentation thread only.
 class ReturnWatch {
 public:
-    static constexpr float kReachM = 7.0f;             // this near to him, and nearer than it was: the game's own from here
-    static constexpr float kCloserM = 1.0f;
+    static constexpr float kReachM = 7.0f;  // this near to him: the game's own parry or fall from here (watched)
     // From the applied return to him. The return is applied a round trip and the next pick's wait after the swing, and
     // the returner's own ball is then well on its way (10 to 15 m at 7 to 19 m/s).
     static constexpr std::uint64_t kFlightMs = 700;
-    static constexpr std::uint64_t kGiveUpMs = 5000;
+    static constexpr std::uint64_t kGiveUpMs = 4000;  // it flies on and never came near him: counted as lost
     struct Ball {
         std::uint64_t actor = 0;
         std::array<float, 3> at{};
