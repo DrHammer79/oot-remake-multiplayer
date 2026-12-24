@@ -3987,3 +3987,69 @@ TEST_CASE("fix-gohma-intro-twice-0152: a late joiner gets her Appear once, the o
         CHECK_FALSE(d.AppearDue(b));
     }
 }
+
+TEST_CASE("fix-gohma-retry-freeze-0152: her Appear through our copy that only waits is ended, a playing one never") {
+    // gohma-4313-dieretry1 B34588-46077: asked through our copy, taken; the copy stays in 'Pre_Battle_Ceiling_Find'
+    // and our Link in the event for over 210 s.
+    constexpr std::uint64_t t0 = 3'000'000;
+    const auto begin = [&](Director& d, bool ours) {
+        d.Receive(proto::BossRoom{1, kDeku, kGohma, proto::BossState::intro_end});
+        d.Tick(GohmaAt(ours), {}, 1'000'000);
+        d.NoteWait(kGohma, true);
+        CHECK_FALSE(d.Tick(GohmaAt(ours, true), Took(kGohmaAppear), t0).skip);
+    };
+    {
+        Director d;
+        begin(d, false);
+        bool skipped = false;
+        for (std::uint64_t t = t0 + 100'000; t < t0 + Director::kAppearHangUs; t += 100'000) {
+            d.NoteWait(kGohma, true);  // 'Pre_Battle_Ceiling_Find', every frame
+            skipped = skipped || d.Tick(GohmaAt(false, true), {}, t).skip;
+        }
+        CHECK_FALSE(skipped);  // the find's own length and more: left alone
+        d.NoteWait(kGohma, true);
+        const Actions out = d.Tick(GohmaAt(false, true), {}, t0 + Director::kAppearHangUs + 200'000);
+        CHECK(out.skip);
+        CHECK(std::any_of(out.log.begin(), out.log.end(),
+                          [](const std::string& l) { return l.find("skipping ours") != std::string::npos; }));
+        CHECK(d.AppearOwed(kGohma, false).what == Director::Owed::What::none);  // taken: not asked again
+    }
+    {
+        // A copy that plays the scene: an event's animation is no reading ('C01-...'), the count starts over.
+        Director d;
+        begin(d, false);
+        bool skipped = false;
+        for (std::uint64_t t = t0 + 100'000; t < t0 + 25'000'000; t += 100'000) {
+            const bool find = t < t0 + 3'000'000 || (t > t0 + 9'000'000 && t < t0 + 9'500'000);
+            d.NoteWait(kGohma, find ? std::optional<bool>(true) : std::nullopt);
+            skipped = skipped || d.Tick(GohmaAt(false, true), {}, t).skip;
+        }
+        CHECK_FALSE(skipped);
+    }
+    {
+        // Her owner's own Appear is never skipped, whatever she shows.
+        Director d;
+        begin(d, true);
+        bool skipped = false;
+        for (std::uint64_t t = t0 + 100'000; t < t0 + 25'000'000; t += 100'000) {
+            d.NoteWait(kGohma, true);
+            skipped = skipped || d.Tick(GohmaAt(true, true), {}, t).skip;
+        }
+        CHECK_FALSE(skipped);
+    }
+}
+
+TEST_CASE("fix-gohma-retry-freeze-0152: the boss's death in its owner's game ends her Appear through our copy") {
+    Director d;
+    d.Receive(proto::BossRoom{2, kDeku, kGohma, proto::BossState::intro_end});
+    d.Tick(GohmaAt(false), {}, 1'000'000);
+    d.NoteWait(kGohma, true);
+    CHECK_FALSE(d.Tick(GohmaAt(false, true), Took(kGohmaAppear), 3'000'000).skip);
+    d.NoteWait(kGohma, std::nullopt);  // (it plays: no hang)
+    CHECK_FALSE(d.Tick(GohmaAt(false, true), {}, 4'000'000).skip);
+    d.Receive(Scene(2, kGohma, proto::BossSceneKind::outro_start, kInRoom));
+    Local l = GohmaAt(false, true);
+    l.boss_alive = true;
+    const Actions out = d.Tick(l, {}, 5'000'000);
+    CHECK(out.skip);
+}
