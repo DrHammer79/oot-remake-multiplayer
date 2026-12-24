@@ -971,16 +971,22 @@ TEST_CASE("party hud: a Villain in no enemy: the game's own heart row put out, a
     const std::vector<party::Block> blocks = {{"Saria", Quarters(11, 20)}};
     REQUIRE(hud.Step(game, blocks, 0.15, &log));
     CHECK(game.alphas.count(game.panes.at("Pa_HeartGauge_00")) == 0);  // (never touched for anyone else)
+    const auto row = [&game]() -> int& { return game.shown[game.panes.at("Pa_HeartGauge_00")]; };
+    row() = 1;
     hud.HideOwnHearts(true);
     REQUIRE(hud.Step(game, blocks, 0.15, &log));
     CHECK(game.Alpha("Pa_HeartGauge_00") == 0.0f);
+    CHECK(row() == 0);  // (not drawn, whatever alpha the game's own calc gives it)
     game.alphas[game.panes.at("Pa_HeartGauge_00")] = 1.0f;   // (the game sets it back, as after a warp)
+    row() = 1;
     REQUIRE(hud.Step(game, blocks, 0.15, &log));
     CHECK(game.Alpha("Pa_HeartGauge_00") == 0.0f);
+    CHECK(row() == 0);
     CHECK(game.Shown(HeartName(0, 0)));  // the other players' stay
     hud.HideOwnHearts(false);
     REQUIRE(hud.Step(game, blocks, 0.15, &log));
     CHECK(game.Alpha("Pa_HeartGauge_00") == 1.0f);
+    CHECK(row() == 1);
     // A Hero again (or the session ended) while the status screen was away in a load, back with the same layout.
     hud.HideOwnHearts(true);
     REQUIRE(hud.Step(game, blocks, 0.15, &log));
@@ -991,6 +997,7 @@ TEST_CASE("party hud: a Villain in no enemy: the game's own heart row put out, a
     game.Hud();
     REQUIRE(hud.Step(game, blocks, 0.15, &log));
     CHECK(game.Alpha("Pa_HeartGauge_00") == 1.0f);
+    CHECK(row() == 1);
 }
 
 TEST_CASE("party hud: run-time clones are off by default: the pack's slots and +N, no clone call") {
