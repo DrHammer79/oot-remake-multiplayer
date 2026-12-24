@@ -173,6 +173,10 @@ bool List::Scene(std::string_view scene) {
     return had;
 }
 
+std::size_t List::Loaded(const std::function<bool(const Prop&)>& still) {
+    return std::erase_if(props_, [&](const Prop& p) { return p.address == 0 || !still(p); });
+}
+
 std::vector<Prop> List::Bind(const std::map<std::uint64_t, std::uint64_t>& live) {
     std::vector<Prop> out;
     for (Prop& p : props_) {

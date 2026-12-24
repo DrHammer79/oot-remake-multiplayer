@@ -180,6 +180,13 @@ struct Local {
     // trip to the server (nothing: unknown).
     bool others = false;
     std::optional<std::uint32_t> rtt_ms;
+    // boss-fight-reset: where the other players' Links are, as presence last told (no scene: not known, a load).
+    struct Place {
+        std::uint8_t player = 0;
+        std::optional<std::string> scene;
+        std::optional<Vec> position;
+    };
+    std::vector<Place> others_at;
     // boss-door-2: the asks our save has played already (PlayedAsks; HeldAsks' layout): never held.
     std::uint32_t played_asks = 0;
 };
@@ -363,6 +370,9 @@ public:
     // dungeon scene, or elsewhere, as in the boss rush's DodongoStage, the starter's scene near the starter). Its
     // copy in our game is no copy any more then (SetDyingBosses).
     bool DeathBegunHere(std::uint8_t boss, const Local& local) const;
+    // boss-guest-kill-end: another's game told `boss`'s death and we wait for our living copy to die here
+    // (WaitForCopy): its last life is given to it now (SetDyingBosses' `told`).
+    bool CopyAwaited(std::uint8_t boss) const { return boss < fights_.size() && fights_[boss].wait_copy_since != 0; }
     // bsc-scenes-ledger: whether our game ran the intro / death event of boss index `boss` in this fight (a new
     // intro starts a new fight). Present thread.
     bool IntroRan(std::uint8_t boss) const { return boss < fights_.size() && fights_[boss].intro_ran; }
@@ -385,6 +395,7 @@ private:
     struct Fight {
         Phase phase = Phase::none;
         std::uint8_t starter = 0;  // the intro's starter (player number)
+        bool had_in = false;       // boss-fight-reset: somebody was seen in this fight (Settle)
         std::uint8_t outro_by = 0;
         std::string scene;
         std::optional<Vec> starter_at;
@@ -527,6 +538,23 @@ private:
     const CoopLiveEvents::BossDoor* DoorFor(const CoopBoss::Room& room) const {
         return door_entry_ ? CoopBossDoor::RowFor(room.index) : nullptr;
     }
+
+    // boss-fight-reset: who is in each boss's fight, told by BOSS_ROOM (past the door: in; in_room alone: maybe only at
+    // the door, their place decides; left: out), PLAYER_LEFT, and for our own Link (bit 0) read from our game. A fight
+    // nobody is in any more is over for every game, also one elsewhere: its record goes back to none, so the next one
+    // has its shared start. A player who is loading or in a menu stays in until their game says left.
+    void OursIn(const Local& local, std::uint64_t now_us);
+    void HeardRoom(const coop::protocol::BossRoom& m, const Local& local, Actions& out);
+    bool AnyIn(std::uint8_t b, const Local& local) const;
+    void Settle(std::uint8_t b, const Local& local, Actions& out);
+    std::array<std::uint32_t, kBossCount> in_{};    // bit: player number (0: our own Link)
+    std::array<std::uint32_t, kBossCount> near_{};  // ... said in_room only
+    // A dropped connection (PLAYER_LEFT timed_out): they may be back within the server's seat hold, still in the room,
+    // so they stay in (near_) that long unless their place says otherwise. 0: not dropped. Index: player number.
+    void EndDrops(const Local& local, std::uint64_t now_us);
+    std::array<std::uint64_t, 32> dropped_until_{};
+    bool ours_dead_ = false;                        // our Link's life read 0: the next load is a Game Over's
+    std::optional<std::uint64_t> dead_unread_since_;  // ... and no scene read since (CoopBoss::kDeadLoadUs)
 
     std::array<Fight, kBossCount> fights_{};  // one per Bosses() entry
     std::optional<Playing> playing_;  // the boss event our game runs now

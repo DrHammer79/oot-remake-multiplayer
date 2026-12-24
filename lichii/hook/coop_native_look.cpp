@@ -256,16 +256,30 @@ std::size_t Dresser::Frame(const CoopCharColours::Game& game, const std::vector<
             k.refused = true;
             if (say) {
                 say("native look: " + p + " " + why + ": the plain copy instead" +
-                    (transient ? " (tried again after the next scene load)" : ""));
+                    (transient ? " (tried again when there is room, or after the next scene load)" : ""));
             }
             if (fail) fail(w.number, w.look_key, why, transient);
         };
         if (w.donor == 0) {
+            if (k.had_donor) {   // (gone: the real Player waits undressed, not refused at once for its age)
+                Kept fresh;
+                fresh.number = k.number;
+                fresh.actor = k.actor;
+                fresh.donor_name = k.donor_name;
+                fresh.state.cell = w.cell;
+                fresh.since_ms = now_ms;
+                k = std::move(fresh);
+            }
+            if (w.room_wait) {
+                k.since_ms = now_ms;
+                continue;
+            }
             if (now_ms - k.since_ms >= kWaitMs) {
                 refuse("no look donor (" + w.donor_name + ") made in " + std::to_string(kWaitMs / 1000) + " s", true);
             }
             continue;
         }
+        k.had_donor = true;
         const Result r = Copy(game, k.state, w.donor, w.actor, std::min(kCallsPerWearer, kCallsPerFrame - calls),
                               w.idle_handles);
         calls += r.calls;

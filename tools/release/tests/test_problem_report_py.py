@@ -2456,6 +2456,24 @@ class RunTeleportLine(unittest.TestCase):  # tooling-problem-filter-run-teleport
             self.assertEqual(pr.line_kind(line), "problem", line)
 
 
+class RelayRoomTakenLine(unittest.TestCase):  # tooling-problem-filter-room-taken-0152 (rows 2229, 2328)
+    def test_taken_room_name_is_routine_other_refusals_count(self):
+        said = "[hos host] coop: host: relay: the relay refused this host: "
+        tail = "; trying again every 30 seconds"
+        self.assertEqual(pr.line_kind(said + "another host has this room name (a host that just stopped keeps it for 30 seconds)" + tail), "")
+        self.assertEqual(pr.line_kind(said + "the relay is full" + tail), "problem")
+
+
+class IntendedRefusalLines(unittest.TestCase):  # tool-problem-filter-refusals-0152 (row 2305)
+    def test_two_intended_refusals_are_routine_others_count(self):
+        hit = "[hos host] coop: test hit Boss_Ganondrof 0x21a3f0c0: "
+        intro = "[hos host] coop: boss: Dm_ForestTemple_BossAppear: our game asked it again 21 s after it ended here, not taken (refused at the request): one intro per fight"
+        for line in (hit + "refused, out of reach: it rides in a painting", intro, intro + " (asked as Dm_Other)"):
+            self.assertEqual(pr.line_kind(line), "", line)
+        for line in (hit + "refused, another reason", intro + ": our game did not take it"):
+            self.assertEqual(pr.line_kind(line), "problem", line)
+
+
 class SteamLobbyRefusedLine(unittest.TestCase):
     def test_refused_lobby_is_context_other_steam_failures_count(self):
         why = "Steam did not let this game into that lobby (a wrong code, the host left, or not friends)"
