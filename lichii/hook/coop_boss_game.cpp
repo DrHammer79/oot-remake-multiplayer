@@ -899,14 +899,6 @@ bool Glue::Scenes(Core::System& system, std::uint64_t main, const Local& local, 
     for (const auto& line : a.log) {
         LOG_INFO(Core, "coop: boss: {}", line);
     }
-    {
-        // fix-gohma-one-starter-0152: our game runs her door's cutscene as its starter: she is claimed for it.
-        std::vector<std::string> claim;
-        if (a.claim) {
-            for (const auto body : CoopBoss::Bodies(CoopBoss::Rooms()[*a.claim])) claim.emplace_back(body);
-        }
-        CoopObjects::SetStarterBosses(std::move(claim));
-    }
     for (const auto& s : a.let_ask) {  // fix-boss-end-hold-0144: our copy's own end of a death another game started
         CoopBossAsk::TheBook().Allow(s, CoopEvery::NowUs());
     }
@@ -1179,7 +1171,7 @@ CoopBossScenes::Director::Owed AppearOwed(const std::string& actor, bool event_r
     for (const auto& room : CoopBoss::Rooms()) {
         const auto bodies = Bodies(room);
         if (std::find(bodies.begin(), bodies.end(), actor) == bodies.end()) continue;
-        return TheGlue().scenes.AppearOwed(room.index, event_running);
+        return TheGlue().scenes.AppearOwed(room.index, event_running, CoopObjects::LastBossHurt(bodies) == true);
     }
     return {};
 }
@@ -1209,8 +1201,29 @@ void Asks(bool session, bool event_running) {
             const bool own_event = pre_battle && CoopBossNative::TheTable().CopyInOwnEvent(Bodies(room));
             TheGlue().scenes.NoteWait(room.index, pre_battle, own_event, now_us);
         }
-        // Its owner asked and our copy did not within 1.5 s: its own flag is set (its own AI asks the scene).
         using Owed = CoopBossScenes::Director::Owed;
+        // fix-gohma-no-drop-0152: her Appear is owed to the fight. Our own boss out of her wait, unhurt, with no Appear
+        // taken here: asked through her own performer, every frame until our game takes it (then it is not due).
+        if (TheGlue().scenes_on && CoopLiveEvents::TheGameRequests().Live()) {
+            static bool owed_said = false;
+            bool owed_now = false;
+            for (const auto& room : CoopBoss::Rooms()) {
+                const auto bodies = Bodies(room);
+                if (bodies.empty()) continue;
+                const Owed owed = TheGlue().scenes.AppearOwedOurs(room.index, event_running,
+                                                                  CoopObjects::LastBossHurt(bodies) == true);
+                if (owed.what != Owed::What::ask) continue;
+                owed_now = true;
+                if (!owed_said) {
+                    LOG_INFO(Core, "coop: boss ask: {} (ours): out of her wait, unhurt, and her {} was never taken in "
+                             "this fight: asked through her own performer (fix-gohma-no-drop-0152)",
+                             bodies.front(), owed.setting);
+                }
+                TheGlue().body_asks.emplace_back(std::string(owed.setting), std::string(bodies.front()));
+            }
+            owed_said = owed_now;
+        }
+        // Its owner asked and our copy did not within 1.5 s: its own flag is set (its own AI asks the scene).
         const auto can = [event_running](const CoopBossAsk::Boss& b) {
             return AppearOwed(b.actor, event_running).what != Owed::What::wait;
         };
