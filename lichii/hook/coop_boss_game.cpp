@@ -2146,13 +2146,7 @@ std::optional<CoopPuppet::Call> AimFrame(CoopPuppet::Guest& guest, std::uint64_t
     std::vector<CoopBossWatch::AimRead> reads, copy_reads, helper_reads;
     std::vector<std::uint64_t> keys;
     std::map<std::uint64_t, std::uint64_t> slot_links;  // boss -> its slot 0's ActorLink (phase 1's Set)
-    // Run NEXT268: after each hold of the game our Link was nobody's for a frame, and its helpers went to P2 for good.
-    static std::uint64_t last_link = 0;  // (one thread: the calc thread)
-    const std::uint64_t link = LiveCopy(
-        guest,
-        CoopActorLive::NowOrLast(CoopObjects::OurLinkActor().value_or(0), last_link,
-                                 [&guest](std::uint64_t at, void* out, std::size_t n) { return guest.Read(at, out, n); }),
-        0);
+    const std::uint64_t link = LiveCopy(guest, CoopObjects::OurLinkActor().value_or(0), 0);
     const auto read_slot = [&](std::uint64_t key, const std::string& name) -> std::optional<CoopBossWatch::AimRead> {
         std::uint64_t table = 0, target = 0;
         std::array<std::uint8_t, A::kSlotSize> slot{};

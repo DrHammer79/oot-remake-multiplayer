@@ -591,7 +591,8 @@ Third game run (NEXT268, 2026-12-24): the wrap was asked 3202 times and refused 
 +0x218); the actor is read through that link now (`CoopTargetHold::ChosenActor`). The hold also covers a guest's copies of
 the helpers, whose own AI chose over the owner's pick in the same way. In that run our own Link was no fighter in the
 first frame after the game had stood still (its address is trusted for 1.5 s of wall clock), and its larva went to the
-other player for good: the last address counts on while its record still names it (`CoopActorLive::NowOrLast`). The
+other player for good. What a walk saw of our Link (address, life, condition) and the hold itself are now stale only when
+the game also went on for 30 presents without a new reading (`CoopFresh::Stamp`), so a hitch no longer drops them. The
 `refused` line also counts the writes let through, and `boss fighters: our Link in / out: <cause>` is said too.
 
 **One bite hurts once** (larvae-targets; bosses and small enemies). The copy in the hurt player's own game can hit their

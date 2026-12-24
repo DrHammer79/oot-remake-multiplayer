@@ -81,10 +81,11 @@ struct LinkHearts {
 std::optional<LinkHearts> OurLife();
 // PvP (coop_pvp_game.cpp; needs LICHII_COOP_OBJECTS=1, on by default): our
 // Link's life in quarter hearts as the object walk last read it; nothing
-// when no walk saw our Link in the last 1.5 s. Any thread.
+// when no walk saw our Link in the last 1.5 s and 30 presents. Any thread.
 std::optional<std::int32_t> OurLinkLife();
 // Rows 93/103 (docs/items.md, "The game's own equip"): our Link's actor (Player_Child or Player_Adult) as the
-// object walk last saw it; nothing when no walk saw it in the last 1.5 s. Any thread.
+// object walk last saw it; nothing when no walk saw it in the last 1.5 s and
+// 30 presents (a game that stood still keeps it). Any thread.
 std::optional<std::uint64_t> OurLinkActor();
 // The actor in 'actor''s equipment slot 'slot' (0: the sword hand; 0..7 the hand slots) while present, else 0. Any
 // thread with a guest (design-rogue-item-upgrades-0144: the pieces our Link holds name his hits).
