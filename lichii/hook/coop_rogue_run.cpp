@@ -318,11 +318,17 @@ void Run::Mirror(const RunInfo& in, std::uint64_t now, std::uint64_t wall) {
         dirty_ = false;
         return;
     }
+    // trial-hud-look: read every frame, but sent on a change only in a countdown (SendDue): the same value again is the
+    // one heard before, and its time left goes on from then. Stamped anew each time, it stood still on a guest.
+    const bool heard_before = !owner_ && in.run_id == info_.run_id && in.state == info_.state &&
+                              in.state_left_ms == info_.state_left_ms;
     info_ = in;
     owner_ = false;
     level_party_ = 0;   // (the owner's; LevelParty finds it again after a TakeOver)
-    left_ms_ = in.state_left_ms;
-    state_at_ = now;
+    if (!heard_before) {
+        left_ms_ = in.state_left_ms;
+        state_at_ = now;
+    }
     clock_at_ = now;
     heard_at_ = wall;
     dirty_ = false;
