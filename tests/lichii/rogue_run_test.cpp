@@ -1210,6 +1210,6 @@ TEST_CASE("fix-trial-clock-in-hold-0145: the 10 s rule watches the link on the w
     CHECK(g.HostLost(1000 + kNoHostMs));   // (the guest's game held: its run clock stood, the wall did not)
     g.Mirror(host, 450, 20000);   // heard again
     CHECK_FALSE(g.HostLost(20000 + kNoHostMs - 1));
-    CHECK(g.Now(450).elapsed_ms == 0);
-    CHECK(g.Now(450 + 2000).elapsed_ms == 2000);   // (runs on by the run clock)
+    CHECK(g.Now(450).elapsed_ms == 50);   // (the same value read again: counted from when it first came)
+    CHECK(g.Now(450 + 2000).elapsed_ms == 2050);   // (runs on by the run clock)
 }
