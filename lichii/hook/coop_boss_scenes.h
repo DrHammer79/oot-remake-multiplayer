@@ -599,8 +599,9 @@ private:
     std::array<std::uint32_t, kBossCount> in_{};    // bit: player number (0: our own Link)
     std::array<std::optional<bool>, kBossCount> wait_{};  // NoteWait's last reading in this visit
     std::array<bool, kBossCount> waited_{};  // ... and whether one said "in her wait" in this visit
-    // NoteOwnerShows, in this visit: she waits; an event's animation came after (her drop); first seen past her wait.
-    enum class HerStart : std::uint8_t { unknown, waits, dropped, on_already };
+    // NoteOwnerShows, in this visit: she waits; an event's animation came after (her drop, or the door's cutscene); her
+    // fight followed it in that owner's game (dropped); first seen past her wait.
+    enum class HerStart : std::uint8_t { unknown, waits, dropping, dropped, on_already };
     std::array<HerStart, kBossCount> her_start_{};
     std::array<bool, kBossCount> wait_now_{};  // NoteWait's newest reading is "a pre-battle animation" (kAppearHangUs)
     std::array<std::uint64_t, kBossCount> own_event_at_{};  // NoteWait's own_event, last

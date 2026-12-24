@@ -4045,6 +4045,15 @@ TEST_CASE("fix-gohma-second-in-0152: a player back in the middle of her fight, m
         d.NoteOwnerShows(kGohma, "CeilingMove");
         CHECK(d.AppearOwedOurs(kGohma, false, false).what == What::ask);
     }
+    SUBCASE("her owner left in the middle of the drop, which our game never took: still owed (review)") {
+        d.NoteWait(kGohma, true);
+        d.NoteOwnerShows(kGohma, "Pre_Battle_Ceiling_Wait");
+        d.NoteOwnerShows(kGohma, "C01-Enemy_DungeonBoss_Gohma-A-0");
+        d.Tick(GohmaAt(true), {}, 2'000'000);
+        d.NoteWait(kGohma, false);
+        d.NoteOwnerShows(kGohma, "CeilingMove");  // our own body now
+        CHECK(d.AppearOwedOurs(kGohma, false, false).what == What::ask);
+    }
     SUBCASE("out of her room it is forgotten (a retry)") {
         d.NoteOwnerShows(kGohma, "Walk");
         d.Tick(At(kFar, 1), {}, 2'000'000);
