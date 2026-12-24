@@ -1837,9 +1837,17 @@ Sync::Object* Sync::HatchedSibling(std::uint8_t self, const proto::Vec3& at) {
 }
 
 void Sync::NoteStanding(const Object& o) {
-    if ((o.reacts || o.guard) && SpeedSq(o.velocity) <= kCopyMovingSq && ours_standing_.size() < 64) {
-        ours_standing_.push_back(o.address);
+    if (!(o.reacts || o.guard) || SpeedSq(o.velocity) > kCopyMovingSq || ours_standing_.size() >= 64) {
+        return;
     }
+    // Its owner's last word was "on the move" (an owner says a stop at once): the copy rests only because the samples
+    // ran out (its owner left, loads or crashed). Its move goes on as ours: King Dodongo's roll ends only at a wall
+    // (row 361), so with his speed taken he could roll on the spot for good.
+    if (!o.received.empty() && o.received.back().velocity && Finite(*o.received.back().velocity) &&
+        SpeedSq(*o.received.back().velocity) > kCopyMovingSq) {
+        return;
+    }
+    ours_standing_.push_back(o.address);
 }
 
 void Sync::ListStandingCopies() {
@@ -6600,6 +6608,9 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
             if (before != 0 && owner->owner != 0 && IsBoss(o->name)) {
                 ++entry_counts_.boss_owner_changes;  // fix-528 phase 1
             }
+            if (before != 0 && before != self && (owner->owner == self || owner->owner == 0)) {
+                NoteStanding(*o);  // scrub-owner-change-0152: (nobody's: our own AI runs it too); reads `received`
+            }
             // Another owner: its samples alone place the enemy from now on,
             // none of the old owner's are blended in. Its boss verbs too: the
             // new owner's first state is the one the copy starts from.
@@ -6642,9 +6653,6 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
             o->most_asked = 0;  // (P1: a write on its way is still read back by nobody: the new owner's samples decide)
             o->most_tries = 0;
             o->most_given_up = false;
-            if (before != 0 && before != self && (owner->owner == self || owner->owner == 0)) {
-                NoteStanding(*o);  // scrub-owner-change-0152: (nobody's: our own AI runs it too)
-            }
             if (owner->owner == self) {
                 o->sampled = true;  // design-sync-smoothness-0152 P0: ours: a later hand-over is no first sample
                 // Ours now, where it stands here: nothing pulls it. A hit of
