@@ -1150,7 +1150,9 @@ function Set-ProblemNoteChoice([string]$Kit, [bool]$On) {
 function Protect-ProblemNoteText([string]$Text, [System.Collections.Generic.HashSet[string]]$Names = $null,
                                  [string]$UserName = $env:USERNAME, [string]$PcName = $env:COMPUTERNAME) {
     if ($null -eq $Names) { $Names = New-Object 'System.Collections.Generic.HashSet[string]' }
-    $t = "$Text" -replace '[\r\n\t]+', ' ' -replace '[\x00-\x1f\x7f]', ''
+    $t = "$Text" -replace '[\r\n\t]+', ' ' -replace '[\x00-\x1f\x7f]|\p{Cf}|\p{Co}', ''
+    # (full-width letters, digits, . and @, as an East Asian keyboard types them, read as the plain ones)
+    $t = [regex]::Replace($t, '[\uFF0E\uFF10-\uFF19\uFF20-\uFF3A\uFF41-\uFF5A]', { param($m) [string][char]([int]$m.Value[0] - 0xFEE0) })
     $t = ($t -replace ' {2,}', ' ').Trim()
     if ($t.Length -gt $script:NoteMaxChars) { $t = $t.Substring(0, $script:NoteMaxChars).TrimEnd() }
     if (-not $t) { return @() }

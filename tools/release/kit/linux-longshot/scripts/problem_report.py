@@ -2237,11 +2237,15 @@ def note_due(kit, zip_path, today=None):
 def hide_addresses(text):
     """A player's words with each word that is or holds an address (a host name, host:port, an e-mail address) as
     <address>, the other words kept, after protect(). The whole word goes, up to a space or an East Asian letter: what
-    stands before the @ or after the / of an address says as much as the address. As Hide-ProblemAddresses (Windows)."""
+    stands before the @ or after the / of an address says as much as the address. Stricter than has_address, which passes a
+    host name after a / \\ or _ (a log's paths): a link (https://...), \\\\pc\\share and a host name in any part of the word go
+    too. As Hide-ProblemAddresses (Windows)."""
     def one(m):
         w = m.group(0)
-        # (each run of ASCII on its own: a letter such as an e with an accent right before a host name hides it from the test)
-        if not re.search(r"\S@\w", w) and not has_address(re.sub(r"[^\x21-\x7e]", " ", w)):
+        # (a letter such as an e with an accent is a letter of the name for the test, any other sign ends it)
+        bare = "".join("x" if c > "\x7f" and unicodedata.category(c)[0] in "LM" else c for c in w)
+        bare = re.sub(r"(?<![A-Za-z0-9])[.-]+|[.-]+(?![A-Za-z0-9])", " ", re.sub(r"[^A-Za-z0-9.:-]", " ", bare))
+        if not re.search(r"\S@(\w|$)|\w://|^\W{0,3}\\\\\w", w) and not has_address(bare):
             return w
         return "<address>" + re.search(r"[.,;:!?)]*$", w).group(0)
 
@@ -2254,6 +2258,8 @@ def mask_note(text, user="", pc="", names=None):
     (hide_addresses); a sentence still holding one is left out."""
     names = set() if names is None else names
     t = re.sub(r"\s+", " ", text or "")
+    # (full-width letters, digits, . and @, as an East Asian keyboard types them, read as the plain ones)
+    t = re.sub(r"[\uFF0E\uFF10-\uFF19\uFF20-\uFF3A\uFF41-\uFF5A]", lambda m: chr(ord(m.group(0)) - 0xFEE0), t)
     t = "".join(c for c in t if unicodedata.category(c) not in ("Cc", "Cf", "Cs", "Co")).strip()[:NOTE_MAX]
     mask = Mask()
     out = []

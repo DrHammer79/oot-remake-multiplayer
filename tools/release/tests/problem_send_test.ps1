@@ -615,6 +615,13 @@ foreach ($c in @(
         @('Join myhost:27510 then 203.0.113.9:27510 failed', 'Join <address> then <public-1>:27510 failed'),
         @(([string][char]0x95E8 + 'example.com' + [char]0x5F00), ([string][char]0x95E8 + '<address>' + [char]0x5F00)),
         @(('Sur b' + [char]0xFC + 'cher.example.com la porte'), 'Sur <address> la porte'),
+        @('See https://myhost.example.org/x?y=1 or http://nas/x now', 'See <address> or <address> now'),
+        @('At my_host.example.org, a/host.example.org and host.example.org- too', 'At <address>, <address> and <address> too'),
+        @('Shared on \\MYNAS\share\x and v203.0.113.9 twice', 'Shared on <address> and <address> twice'),
+        @(('Sur caf' + [char]0xE9 + '.example ou ' + [char]0xE9 + '.example.com la'), 'Sur <address> ou <address> la'),
+        @(('To a.b@' + [char]0x4F8B + ' or host' + [char]0x200B + '.example.org now'), ('To <address>' + [char]0x4F8B + ' or <address> now')),
+        @((-join [char[]](0xFF12, 0xFF10, 0xFF13, 0xFF0E, 0xFF10, 0xFF0E, 0xFF11, 0xFF11, 0xFF13, 0xFF0E, 0xFF19) + ' fell'), '<public-1> fell'),
+        @('It fell...then mods/foo.zip and/or v0.15.2 broke', 'It fell...then mods/foo.zip and/or v0.15.2 broke'),
         @('Look in coop.ini and longshot_log.txt @ the door', 'Look in coop.ini and longshot_log.txt @ the door'))) {
     $got = (@(Protect-ProblemNoteText $c[0] $null 'Testuser' 'TESTPC-01') -replace '^Note: ', '') -join ' '
     Check ($got -ceq $c[1]) "the note: '$($c[1])' (got '$got')"
