@@ -2129,7 +2129,7 @@ std::optional<proto::SaveOfferAnswer> OfferBook::take(const GroupOffer& offer, s
   for (Heard& h : heard_) {
     if (h.takes >= kMaxTakes || h.game != game_number(offer.save.tag.game) || hex8(h.crc) != offer.id()) continue;
     ++h.takes;
-    getting_.emplace();
+    getting_ = Getting{};  // (not emplace(): clang 18 has no default constructor for it there)
     getting_->player = h.player;
     getting_->id = h.id;
     getting_->last_us = now_us;

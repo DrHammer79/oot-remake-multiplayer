@@ -1,12 +1,12 @@
 coop: v4 player setup slots (rows 522 + 527): coop.playerLifeSlot/IdSlot replace sites, only our Link's setup writes M+0x468/0x480
 
-Base: Longshot v4.2.0 + patches-v4 0001-0015. Apply with: git apply hookshot/patches-v4/0016-coop-v4-player-id-slot.patch
+Base: Longshot v4.3.0 + patches-v4 0001-0015. Apply with: git apply hookshot/patches-v4/0016-coop-v4-player-id-slot.patch
 
 diff --git a/builder/crates/sites/tests/site_owners.txt b/builder/crates/sites/tests/site_owners.txt
-index bc5362344..dfe08d24c 100644
+index 5a4db6817..f1fba6cec 100644
 --- a/builder/crates/sites/tests/site_owners.txt
 +++ b/builder/crates/sites/tests/site_owners.txt
-@@ -393,6 +393,8 @@ coop.native.stepSwitchPlayer	core
+@@ -415,6 +415,8 @@ coop.native.stepSwitchPlayer	core
  coop.playerPos	core
  coop.playerDir	core
  coop.playerSlot	core
@@ -16,10 +16,10 @@ index bc5362344..dfe08d24c 100644
  coop.padButtons	core
  coop.padOffSticks	core
 diff --git a/game/crates/game-core/src/engine.rs b/game/crates/game-core/src/engine.rs
-index db25aef4d..4006fe416 100644
+index ebe13bbfd..793daccd4 100644
 --- a/game/crates/game-core/src/engine.rs
 +++ b/game/crates/game-core/src/engine.rs
-@@ -132,6 +132,8 @@ pub fn callbacks() -> Vec<EngineCallback> {
+@@ -143,6 +143,8 @@ pub fn callbacks() -> Vec<EngineCallback> {
          EngineCallback { site: "coop.playerPos", handler: Handler::C(host_sys::sites::coop_player_pos()) },
          EngineCallback { site: "coop.playerDir", handler: Handler::C(host_sys::sites::coop_player_dir()) },
          EngineCallback { site: "coop.playerSlot", handler: Handler::C(host_sys::sites::coop_player_slot()) },
@@ -29,7 +29,7 @@ index db25aef4d..4006fe416 100644
          EngineCallback { site: "coop.padButtons", handler: Handler::C(host_sys::sites::coop_pad_buttons()) },
          EngineCallback { site: "coop.padOffSticks", handler: Handler::C(host_sys::sites::coop_pad_off_sticks()) },
 diff --git a/game/crates/host-sys/src/ffi.rs b/game/crates/host-sys/src/ffi.rs
-index 7a10bab11..b0a9ef01b 100644
+index ccaf28cde..91417413c 100644
 --- a/game/crates/host-sys/src/ffi.rs
 +++ b/game/crates/host-sys/src/ffi.rs
 @@ -163,6 +163,12 @@ unsafe extern "C" {
@@ -45,7 +45,7 @@ index 7a10bab11..b0a9ef01b 100644
      /// host/coop_bridge.c: `coop.padOffButtons`, the Player's pad read handed to the co-op module (pad site 22); 0.
      pub fn hos_coop_site_pad_off_buttons(c: *mut Ctx) -> c_int;
      /// host/coop_bridge.c: `coop.padButtons`, the Player's pad read handed to the co-op module (pad site 20); 0.
-@@ -1121,4 +1127,7 @@ pub(crate) mod stub {
+@@ -1136,4 +1142,7 @@ pub(crate) mod stub {
      pub unsafe extern "C" fn hos_coop_site_guide_choice(_: *mut Ctx) -> c_int { 0 }
      pub unsafe extern "C" fn hos_coop_site_guide_remove(_: *mut Ctx) -> c_int { 0 }
      pub unsafe extern "C" fn hos_coop_site_fade_keep(_: *mut Ctx) -> c_int { 0 }
@@ -69,10 +69,10 @@ index c4f56c63e..5f7aa9960 100644
      coop_pad_off_buttons => hos_coop_site_pad_off_buttons;
      /// `coop.padButtons`: the Player's pad read, to the co-op module (host/coop_bridge.c).
 diff --git a/game/sites/sites.toml b/game/sites/sites.toml
-index b63a30ad7..72b4377cb 100644
+index 1cf44a7ae..a5fca9a6c 100644
 --- a/game/sites/sites.toml
 +++ b/game/sites/sites.toml
-@@ -6067,3 +6067,37 @@ offset = 0x44
+@@ -6314,3 +6314,37 @@ offset = 0x44
  to = 0xac
  at = "jump"
  builds.e0f3ccfa = { fn = "f_80e64720" }
@@ -189,10 +189,10 @@ index 13b3f9999..9b311281b 100644
     instructions; the registers go to the module as v3's Lifter.after did (host/coop_world.c hos_coop_wrap, phase 2 = a
     site, ids 20-23 as the module's CoopPlayerInput): it keeps the game's read for our Link and puts another player's
 diff --git a/host/game_host.h b/host/game_host.h
-index 6a1d56ea9..74f3f6441 100644
+index 114bd6d83..78169afbd 100644
 --- a/host/game_host.h
 +++ b/host/game_host.h
-@@ -226,6 +226,8 @@ int hos_coop_site_native_x9(Ctx *c);
+@@ -233,6 +233,8 @@ int hos_coop_site_native_x9(Ctx *c);
  int hos_coop_site_player_pos(Ctx *c);    /* (coop.playerPos/Dir/Slot: only our Link writes the one-player slots) */
  int hos_coop_site_player_dir(Ctx *c);
  int hos_coop_site_player_slot(Ctx *c);

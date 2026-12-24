@@ -1,6 +1,6 @@
 coop: v4 pads, local co-op and split screen shapes (v3 0015 0016 0050 0047; design-longshot4-p4 G3, 2.3)
 
-Base: Longshot v4.2.0 + patches-v4 0001-0025 (+0027). Apply with: git apply hookshot/patches-v4/0029-coop-v4-pads-split.patch
+Base: Longshot v4.3.0 + patches-v4 0001-0025 (+0027). Apply with: git apply hookshot/patches-v4/0029-coop-v4-pads-split.patch
 v4.1.0 port: Longshot #3481/#3501 (mouse_captured read atomically, ui_owns), #3459 (mouse_carried) and #3341 (HosSdlPadDiag): our checks kept beside them.
 
 Pads (v3 0015): host/pad_sdl.c pad_pick/keyboard_mode/pad_rank: which controllers are this game's (two games on
@@ -20,12 +20,13 @@ nn_applet.c only for a run's output_res (LONGSHOT_SET) with HOS_ASPECT; the wide
 wide_clamp_split and Picture::for_screen(.., split) (the 16:9 band still None), split = HOS_ASPECT set
 (sysmods.rs game_wide_picture). Tests: picture.rs/wide.rs rows, settings_now.rs run output_res 960x1080.
 v4.2.0 port: #4031 moved the picture's sizes into game/crates/wide-size (whole-number shapes; HOS_ASPECT read by Ratio::parse, "8:9" a shape): the split shapes are Ratio::clamp_split and picture_split there (within_shapes from 1:2), Picture::for_screen(.., headset, split); hos_aspect_parse and wide.rs wide_clamp_split are gone. pad_sdl.c's per-pad state on the new poll (vib_now, pad_used, HOS_PAD_TRIGGER_PRESSED); nn_hid.c: keyboard mode 2 after upstream's touchpad buttons.
+v4.3.0 port: Longshot #4466 moved the pads' read into pads_for_game and #4412 changed state_type's meaning: the chosen pad's read behind other windows goes through pads_for_game (its own menu hold included), the rest is unchanged.
 
 diff --git a/game/crates/longshot-game/src/settings_now.rs b/game/crates/longshot-game/src/settings_now.rs
-index 143c2d74c..76c5add63 100644
+index 1a80abed0..802803122 100644
 --- a/game/crates/longshot-game/src/settings_now.rs
 +++ b/game/crates/longshot-game/src/settings_now.rs
-@@ -2735,6 +2735,23 @@ fog_sky_scattering_percent = 150
+@@ -2883,6 +2883,23 @@ fog_sky_scattering_percent = 150
          assert!(has_line(&d, "output_res=3840x2160"));
      }
  
@@ -341,7 +342,7 @@ index 2058a3254..c9990a81c 100644
  /* (patch-v4 0024, design-longshot4-p4 2.5) The renderer (longshot_vk, a library of its own) reads a texture's storage
     through host/coop_texture.c's overlay, found by name in the executable (gpu/vk/vk_texture.cpp coop_texture::fns). On
 diff --git a/host/display.c b/host/display.c
-index d8a1abd32..39c93151a 100644
+index 163a1de39..e00421328 100644
 --- a/host/display.c
 +++ b/host/display.c
 @@ -57,6 +57,7 @@ int hos_window_minimized(void) {
@@ -352,7 +353,7 @@ index d8a1abd32..39c93151a 100644
  static int cursor_hidden;
  
  /* (nn_hid.c, the item carousel) captured at this moment, the motion left where it is */
-@@ -910,6 +911,8 @@ static LRESULT CALLBACK wndproc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
+@@ -914,6 +915,8 @@ static LRESULT CALLBACK wndproc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
              if (fullscreen) set_fullscreen(w,1); /* selection/hotplug changes, on the window thread */
          }
          pointer_update(w, 0, 0);
@@ -361,7 +362,7 @@ index d8a1abd32..39c93151a 100644
          /* (longshot) a controller is not input to Windows: playing with one, the display would go off at the power
             plan's timeout. While the game's window is in front and not minimized, the display's idle timer is reset every
             30 s (ES_DISPLAY_REQUIRED without ES_CONTINUOUS: nothing is held when the game is left or closed).
-@@ -960,7 +963,7 @@ static LRESULT CALLBACK wndproc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
+@@ -964,7 +967,7 @@ static LRESULT CALLBACK wndproc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
          if (ui_owns(w, lp, &due)) menu_press(w, lp, HOS_MOUSE_LEFT);
          else if (game_menu_open) game_menu_press(lp, HOS_MOUSE_LEFT);
          else if (due) menu_press(w, lp, HOS_MOUSE_LEFT);   /* (the UI's answer to its last click not in yet) */
@@ -371,10 +372,10 @@ index d8a1abd32..39c93151a 100644
      }
      case WM_KEYDOWN: {
 diff --git a/host/hos_sdl.c b/host/hos_sdl.c
-index d8c2c8165..1b8eff7c4 100644
+index 4f7d5c671..eb08aa58f 100644
 --- a/host/hos_sdl.c
 +++ b/host/hos_sdl.c
-@@ -1657,6 +1657,20 @@ const char *hos_sdl_pad_path(void *pad) {
+@@ -1644,6 +1644,20 @@ const char *hos_sdl_pad_path(void *pad) {
      const char *p = path_of && pad ? ((const char *(*)(void *))path_of)(pad) : NULL;
      return p ? p : "";
  }
@@ -432,10 +433,10 @@ index 689f34f03..a98c956dc 100644
  }
  #endif
 diff --git a/host/nn_applet.c b/host/nn_applet.c
-index 5bfce83ee..1621cb43c 100644
+index f57cc5b23..3187a6742 100644
 --- a/host/nn_applet.c
 +++ b/host/nn_applet.c
-@@ -177,15 +177,18 @@ static int handheld(void) {
+@@ -178,15 +178,18 @@ static int handheld(void) {
     the system's graphics scaling parameter (10, 20, 30) to it, and 0 is the full picture. 2048x1152 asks for tier 1, the game's
     own reduced size (what every run drew before, from x0 left at the call before's answer); each other size, and none chosen
     (hos_output_default), uses tier 0. */
@@ -457,7 +458,7 @@ index 5bfce83ee..1621cb43c 100644
              return 0;
          }
          if (a == 2048 && b == 1152) return 0;   /* (the game's own) */
-@@ -200,6 +203,9 @@ int hos_output_parse(const char *text, uint32_t *w, uint32_t *h) {   /* (an expl
+@@ -201,6 +204,9 @@ int hos_output_parse(const char *text, uint32_t *w, uint32_t *h) {   /* (an expl
      *w = old[i][0], *h = old[i][1];
      return 1;
  }
@@ -467,7 +468,7 @@ index 5bfce83ee..1621cb43c 100644
  static uint32_t output_w, output_h;   /* (the explicit size; 0: the game's own) */
  static int output_mode(void) {   /* (an explicit size: 1; the game's own: 0) */
      static int read;
-@@ -207,7 +213,11 @@ static int output_mode(void) {   /* (an explicit size: 1; the game's own: 0) */
+@@ -208,7 +214,11 @@ static int output_mode(void) {   /* (an explicit size: 1; the game's own: 0) */
          read = 1;
          char text[80] = "";
          const int chosen = ini_text("output_res", text, sizeof text);   /* (the run's value over the file's: LONGSHOT_SET) */
@@ -481,10 +482,10 @@ index 5bfce83ee..1621cb43c 100644
             hos_output_default; the menu's first start saves the same. A 2048 x 1152 screen: the game's own reduced size, as
             hos_output_parse reads what the menu saves for it. The window's thread made the window before the game's thread
 diff --git a/host/nn_hid.c b/host/nn_hid.c
-index 022b84c21..8893460fb 100644
+index 26fd7d092..d8d1faa79 100644
 --- a/host/nn_hid.c
 +++ b/host/nn_hid.c
-@@ -739,6 +739,22 @@ static uint64_t bound_pad_buttons(uint64_t raw) {
+@@ -750,6 +750,22 @@ static uint64_t bound_pad_buttons(uint64_t raw) {
      return buttons;
  }
  
@@ -507,7 +508,7 @@ index 022b84c21..8893460fb 100644
  static volatile LONG pad_raw_now;   /* the gamepads' inputs at the last read, 1 << HOS_PAD_* */
  static uint64_t pad_after_menu;     /* (the pads' inputs the Insert menu had, 1 << HOS_PAD_*: each waits until let go) */
  static uint64_t pad_raw_game;       /* (pads_read: the last read's inputs without the menu's Back+Start chord) */
-@@ -836,6 +852,8 @@ static int xinput_poll(int64_t now, uint64_t *out_raw, int32_t s[4]) {
+@@ -847,6 +863,8 @@ static int xinput_poll(int64_t now, uint64_t *out_raw, int32_t s[4]) {
          {XINPUT_GAMEPAD_DPAD_UP, HOS_PAD_UP}, {XINPUT_GAMEPAD_DPAD_RIGHT, HOS_PAD_RIGHT},
          {XINPUT_GAMEPAD_DPAD_DOWN, HOS_PAD_DOWN}};
      for (int p = 0; p < XUSER_MAX_COUNT && xinput_get; p++) {
@@ -516,10 +517,10 @@ index 022b84c21..8893460fb 100644
          if (now < retry[p]) continue;
          XINPUT_STATE xs;
          if (xinput_get((DWORD)p, &xs) != ERROR_SUCCESS) {
-@@ -1587,6 +1605,22 @@ static void aim_invert(uint64_t buttons, int32_t stick[4]) {
-    Controls tab's Walk mode on Toggle), to the Walk speed row's share of the way. Only the movement keys: the camera keys,
-    the mouse, the controllers and scripted input keep their tilt. The host reads the key (readable 0 while the keys are
-    not the game's: the menu open, the window behind another one) and hands it over; the mod decides */
+@@ -1625,6 +1643,22 @@ static uint64_t pads_for_game(uint64_t *buttons, int32_t stick[4], int32_t ps[4]
+     return pb;
+ }
+ 
 +/* (oot-remake-multiplayer's patch 0015, pad_sdl.c) this game's chosen pad (0 every pad, -1 none, n the n-th) and
 +   keyboard (0 with the window in front, 1 also behind other windows, 2 off), for two games on one PC */
 +int hos_input_pad_pick(void);
@@ -539,17 +540,17 @@ index 022b84c21..8893460fb 100644
  /* *taps: the host's own presses (hos_hid_tap), apart from the rest */
  static void read_input(uint64_t *buttons, uint64_t *taps, int32_t stick[4], int *reorder) {
      static int pause_chord_held;
-@@ -1655,7 +1689,8 @@ static void read_input(uint64_t *buttons, uint64_t *taps, int32_t stick[4], int
+@@ -1695,7 +1729,8 @@ static void read_input(uint64_t *buttons, uint64_t *taps, int32_t stick[4], int
          static const char *env;
          static int looked;
          if (!looked) looked = 1, env = getenv("HOS_INPUT_BACKGROUND");
 -        if (pads_in_background(env, PADS_IN_BACKGROUND_SETTING)) {
 +        /* (patch 0015) a pad chosen for this game is its own, in front or not; the keys too when asked */
 +        if (pads_in_background(env, PADS_IN_BACKGROUND_SETTING) || hos_input_pad_pick() > 0) {
-             uint64_t pb = 0;
              int32_t ps[4] = {0};
-             pads_read(&pb, ps, NULL);
-@@ -1669,6 +1704,10 @@ static void read_input(uint64_t *buttons, uint64_t *taps, int32_t stick[4], int
+             input_source = HS_SOURCE_BEHIND;
+             pads_for_game(buttons, stick, ps, NULL);
+@@ -1705,6 +1740,10 @@ static void read_input(uint64_t *buttons, uint64_t *taps, int32_t stick[4], int
          memset(mouse_counts, 0, sizeof mouse_counts);   /* (behind: a held press stops counting; the click that brings the window back is nobody's) */
          memset(mouse_armed, 0, sizeof mouse_armed);
          mouse_carried = 0;
@@ -560,7 +561,7 @@ index 022b84c21..8893460fb 100644
          game_walk_read(0, 0);   /* (behind: a toggled walk is kept) */
          goto done;
      }
-@@ -1713,6 +1752,13 @@ static void read_input(uint64_t *buttons, uint64_t *taps, int32_t stick[4], int
+@@ -1728,6 +1767,13 @@ static void read_input(uint64_t *buttons, uint64_t *taps, int32_t stick[4], int
              player_used();
      }
      *buttons |= pads_touch_buttons();   /* (longshot) the touchpad's Map and Pause, from the pads' reading just above */
@@ -574,7 +575,7 @@ index 022b84c21..8893460fb 100644
      for (int i = 0; i < HOS_SW_N; i++)
          if (bound_down(i, 0)) *buttons |= 1ULL << i, down |= 1ULL << i;
      /* (a button or a key counts as the player's input when it goes down, not at every read while it stays down: held, as
-@@ -1827,6 +1873,27 @@ static void npad_states(Ctx *c) {
+@@ -1845,6 +1891,27 @@ static void npad_states(Ctx *c) {
      uint64_t buttons = 0, taps = 0;
      int32_t stick[4] = {0};
      int connected = id == NPAD_NO1;
@@ -602,7 +603,7 @@ index 022b84c21..8893460fb 100644
      {
          static int64_t last_read;
          static uint32_t seen_ids[16];
-@@ -1842,7 +1909,8 @@ static void npad_states(Ctx *c) {
+@@ -1860,7 +1927,8 @@ static void npad_states(Ctx *c) {
          for (int i = 0; i < nseen; i++) known |= seen_ids[i] == id;
          if (!known && nseen < 16) {
              seen_ids[nseen++] = id;
@@ -612,7 +613,7 @@ index 022b84c21..8893460fb 100644
                      (unsigned long long)c->x[30]);
          }
      }
-@@ -1987,7 +2055,8 @@ static void npad_states(Ctx *c) {
+@@ -2005,7 +2073,8 @@ static void npad_states(Ctx *c) {
         stick pushed forward, bit 17, held one and A pressed while running forward did not roll. They work out the
         sticks' directions from the axes themselves) */
      /* (what the game is given: recorded here, or the recording's; HOS_INPUT_RECORD / HOS_INPUT_PLAY) */
@@ -622,7 +623,7 @@ index 022b84c21..8893460fb 100644
      const int reorder = played ? given.reorder : chord;
      if (played) {   /* (the frame's pad, with the cheats' inputs as it had them) */
          word = hos_pad_menu_played(given.bits, given.stick);
-@@ -2034,7 +2103,7 @@ static void npad_states(Ctx *c) {
+@@ -2052,7 +2121,7 @@ static void npad_states(Ctx *c) {
          G64(e) = (uint64_t)(s - i);
          G64(e + 8) = word;
          memcpy(GP(e + 16), stick, 16);
@@ -631,7 +632,7 @@ index 022b84c21..8893460fb 100644
      }
      if (connected) {
          input_snapshot_active = 0;
-@@ -2048,14 +2117,27 @@ HLE(_ZN2nn3hid13GetNpadStatesEPNS0_16NpadJoyDualStateEiRKj) { npad_states(c); }
+@@ -2066,14 +2135,27 @@ HLE(_ZN2nn3hid13GetNpadStatesEPNS0_16NpadJoyDualStateEiRKj) { npad_states(c); }
  HLE(_ZN2nn3hid13GetNpadStatesEPNS0_16NpadJoyLeftStateEiRKj) { npad_states(c); }
  HLE(_ZN2nn3hid13GetNpadStatesEPNS0_17NpadJoyRightStateEiRKj) { npad_states(c); }
  /* GetNpadStyleSet(unsigned int const&) -> BitFlagSet<32, NpadStyleTag> */
@@ -661,7 +662,7 @@ index 022b84c21..8893460fb 100644
  HLE(_ZN2nn3hid24SetSupportedNpadStyleSetENS_4util10BitFlagSetILi32ENS0_12NpadStyleTagEEE) {}
  HLE(_ZN2nn3hid18StartSixAxisSensorERKNS0_19SixAxisSensorHandleE) {}
  
-@@ -2320,3 +2402,25 @@ HLE(_ZN2nn3hid20GetTouchScreenStatesILm16EEEiPNS0_16TouchScreenStateIXT_EEEi) {
+@@ -2347,3 +2429,25 @@ HLE(_ZN2nn3hid20GetTouchScreenStatesILm16EEEiPNS0_16TouchScreenStateIXT_EEEi) {
      G64(ARG(0)) = (uint64_t)InterlockedIncrement64(&sampling);
      RET(1);
  }
@@ -820,7 +821,7 @@ index 000000000..f417282e5
 +
 +#endif
 diff --git a/host/pad_sdl.c b/host/pad_sdl.c
-index 5fdac03dd..c1b8103f1 100644
+index 2eee7a83b..1b3c31479 100644
 --- a/host/pad_sdl.c
 +++ b/host/pad_sdl.c
 @@ -37,6 +37,7 @@
@@ -831,7 +832,7 @@ index 5fdac03dd..c1b8103f1 100644
  #include "sandbox.h"
  #include "../game/game.h"   /* (game_builder_pads_remote: the pads are the builder's when it serves them, builder_link/pads.rs) */
  #include "../gpu/vk/vk_api.h"   /* (HOS_PAD_*) */
-@@ -123,6 +124,22 @@ static int state_count;
+@@ -124,6 +125,22 @@ static int state_count;
  static int64_t state_sample_ns, motion_sample_ns;
  static int state_deck_builtin;   /* (longshot) the Deck's built-in controls gave gameplay input in that poll */
  static char state_name[128];   /* the first controller's name (host/prompts.c: the button prompts' Auto) */
@@ -851,10 +852,10 @@ index 5fdac03dd..c1b8103f1 100644
 +    ReleaseSRWLockShared(&state_lock);
 +    return taken;
 +}
- static int state_type, state_sdl;   /* and its SDL type (the loaded SDL's numbers, 0 unknown), and that SDL (3, 2; 0 none) */
+ static int state_type, state_sdl;   /* and its type (hos_prompts_type_of_pad), and the SDL its numbers are (3, 2; 0 none) */
  static int state_switch2_pro;   /* the controller used last is a Switch 2 Pro Controller */
  static volatile LONG rumble_low, rumble_high;   /* 0..65535, set by the vibration HLE */
-@@ -484,6 +501,59 @@ static int motion_calibration_complete(const char *src_name) {
+@@ -485,6 +502,59 @@ static int motion_calibration_complete(const char *src_name) {
      return 1;
  }
  
@@ -914,7 +915,7 @@ index 5fdac03dd..c1b8103f1 100644
  /* (motion) the sensors on while Motion controls is on (motion_controls, on without the game's settings), off otherwise; the pad with
     them that was used last read into the filter. count: the pads open */
  static void motion_poll(int64_t now, int count) {
-@@ -527,7 +597,8 @@ static void motion_poll(int64_t now, int count) {
+@@ -528,7 +598,8 @@ static void motion_poll(int64_t now, int count) {
                  pads[i].motion_retry_ns = now + 2000000000LL;
              }
          }
@@ -924,7 +925,7 @@ index 5fdac03dd..c1b8103f1 100644
      }
      /* (longshot) the builder's HID reader runs while Motion controls is on, beside a pad SDL reads the sensors of
         (Windows' SDL opens a Steam Controller itself, its gyro its own, beside Steam's stand-in pads), and whichever had
-@@ -539,8 +610,8 @@ static void motion_poll(int64_t now, int count) {
+@@ -540,8 +611,8 @@ static void motion_poll(int64_t now, int count) {
             (28de:11ff) is another controller than the Deck's own (build_core::hid_imu) */
          int stand = -1;
          for (int i = 0; i < MAX_PADS; i++)
@@ -935,7 +936,7 @@ index 5fdac03dd..c1b8103f1 100644
                  stand = i;
          static int said_stand = -1;   /* (the log: which stand-in is the one used last, when that changes) */
          static uint32_t said_serial;
-@@ -556,8 +627,14 @@ static void motion_poll(int64_t now, int count) {
+@@ -557,8 +628,14 @@ static void motion_poll(int64_t now, int count) {
      uint32_t hid_serial = 0;
      int64_t hid_input_ns = 0;
      uint32_t hid_device = 0, hid_pad = 0;
@@ -951,7 +952,7 @@ index 5fdac03dd..c1b8103f1 100644
      /* (the reader's controller over SDL's pad only when its own input is the newer, and never when it is a pad SDL reads
         the sensors of: the builder names the pad on its node, host/hid_imu.h) */
      const int hid_pad_index = hid_sdl_pad_index(hid_pad);
-@@ -1118,6 +1195,101 @@ static int trigger_pull(int i, int t, int a, int64_t now) {
+@@ -1119,6 +1196,101 @@ static int trigger_pull(int i, int t, int a, int64_t now) {
  }
  
  /* one poll: controllers plugged in or gone (each second), then every open one's buttons, sticks and rumble */
@@ -1053,7 +1054,7 @@ index 5fdac03dd..c1b8103f1 100644
  static void pads_poll(void) {
      static int64_t next_scan = 0;
      if (vib_force < 0) vib_force = vibration_force(getenv("HOS_RUMBLE_BACKEND"));
-@@ -1138,6 +1310,8 @@ static void pads_poll(void) {
+@@ -1139,6 +1311,8 @@ static void pads_poll(void) {
                      pads[i].motion = pads[i].motion_on = pads[i].motion_enabled = 0;
                      pads[i].motion_retry_ns = pads[i].motion_on_ns = pads[i].motion_rearm_ns = 0;
                      pads[i].motion_live = 0;
@@ -1062,7 +1063,7 @@ index 5fdac03dd..c1b8103f1 100644
                  }
              int32_t ids[32];
              int opens[32];
-@@ -1199,6 +1373,30 @@ static void pads_poll(void) {
+@@ -1200,6 +1374,30 @@ static void pads_poll(void) {
                      pads[slot].wireless, pads[slot].virtual_pad, hos_sdl_pad_type(gc), pads[slot].vib_kind,
                      hos_sdl_pad_battery(gc), pads[slot].motion, pads[slot].steam != 0,
                  });
@@ -1093,7 +1094,7 @@ index 5fdac03dd..c1b8103f1 100644
              }
              {   /* (longshot) the controller speaker follows the DualSense that is open (host/pad_speaker.c) */
                  void *dualsense = NULL;
-@@ -1225,6 +1423,8 @@ static void pads_poll(void) {
+@@ -1226,6 +1424,8 @@ static void pads_poll(void) {
          uint64_t b = 0;
          int32_t s[4] = {0};
          int count = 0;
@@ -1102,7 +1103,7 @@ index 5fdac03dd..c1b8103f1 100644
          const VibNow vn = vib_now(now);
          int strength = vn.strength, mode = vn.mode;
          const int testing = vn.testing, modding = vn.modding;
-@@ -1297,6 +1497,15 @@ static void pads_poll(void) {
+@@ -1298,6 +1498,15 @@ static void pads_poll(void) {
          for (int i = 0; i < MAX_PADS; i++) {
              void *gc = pads[i].gc;
              if (!gc) continue;
@@ -1118,7 +1119,7 @@ index 5fdac03dd..c1b8103f1 100644
              /* (longshot) a real Valve pad beside its Steam stand-in: its motion is read (motion_poll), its buttons and
                 sticks come through the stand-in as the player's Steam layout maps them, so they are not merged twice,
                 and its rumble goes through Steam too. Its own presses still mark it the pad used last, for motion */
-@@ -1328,17 +1537,17 @@ static void pads_poll(void) {
+@@ -1329,17 +1538,17 @@ static void pads_poll(void) {
              /* The paddle buttons follow MISC1 in SDL, and the triggers in HOS_PAD_*. */
              for (int k = BTN_RPADDLE1; k <= BTN_LPADDLE2; k++)
                  if (hos_sdl_pad_button(gc, k)) sig |= 1ULL << (HOS_PAD_RPADDLE1 + k - BTN_RPADDLE1);
@@ -1139,7 +1140,7 @@ index 5fdac03dd..c1b8103f1 100644
              }
              const int inv_x = HOS_SETTING(invert_camera_x, 0);
              const int inv_y = HOS_SETTING(invert_camera_y, 0);
-@@ -1373,8 +1582,19 @@ static void pads_poll(void) {
+@@ -1374,8 +1583,19 @@ static void pads_poll(void) {
                 toggling the setting admits a held phantom axis, which stays admitted after the setting is restored. */
              if (inv_x) v[2] = -v[2];
              if (inv_y) v[3] = -v[3];

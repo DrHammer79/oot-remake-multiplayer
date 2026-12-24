@@ -65,13 +65,13 @@ class Pin(unittest.TestCase):
         pin = sb.read_pin(os.path.join(REPO, "hookshot", "PIN-v4"))
         w = sb.bases(pin, "windows-x64")
         self.assertEqual(w[0][1], pin["tag"], "the first Windows base is the pinned release (its pack is reused)")
-        self.assertEqual(w[0][3], "longshot-builder-v4.2.0-windows-x64.exe")
+        self.assertEqual(w[0][3], "longshot-builder-v4.3.1-windows-x64.exe")
         # (the stock file P0 downloaded and checked against the release's SHA256SUMS: builder= says the same)
         self.assertIn(w[0][2], pin["builder"])
-        self.assertEqual(sb.bases(pin, "linux-x64")[0][3], "longshot-builder-v4.2.0-linux-x64")
-        # (v4.1.0 and v4.0.0 stay bases: a player still on either gets a delta too)
-        self.assertEqual([b[1] for b in w], ["v4.2.0", "v4.1.0", "v4.0.0"])
-        self.assertEqual([b[1] for b in sb.bases(pin, "linux-x64")], ["v4.2.0", "v4.1.0", "v4.0.0"])
+        self.assertEqual(sb.bases(pin, "linux-x64")[0][3], "longshot-builder-v4.3.1-linux-x64")
+        # (v4.2.0, v4.1.0 and v4.0.0 stay bases: a player still on one of them gets a delta too)
+        self.assertEqual([b[1] for b in w], ["v4.3.1", "v4.3.0", "v4.2.0", "v4.1.0", "v4.0.0"])
+        self.assertEqual([b[1] for b in sb.bases(pin, "linux-x64")], ["v4.3.1", "v4.3.0", "v4.2.0", "v4.1.0", "v4.0.0"])
         url, sha, member = sb.zstd_pin(pin)
         self.assertTrue(url.startswith("https://github.com/facebook/zstd/releases/download/"))
         self.assertEqual((len(sha), member.endswith("zstd.exe")), (64, True))
@@ -180,8 +180,8 @@ class Manifest(unittest.TestCase):
             m = json.load(f)
         self.assertEqual(sorted(m["platforms"]), ["linux-x64", "windows-x64"])
 
-    def test_manifest_three_deltas_on_the_repo_pin(self):
-        # (longshot-v420 P4: every base of hookshot/PIN-v4 gets its delta, per platform, in PIN order)
+    def test_manifest_a_delta_from_every_base_of_the_repo_pin(self):
+        # (longshot-v430 P3: every base of hookshot/PIN-v4 gets its delta, per platform, in PIN order)
         d = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, d)
         pin = os.path.join(REPO, "hookshot", "PIN-v4")
@@ -198,9 +198,9 @@ class Manifest(unittest.TestCase):
                                       "--deltas", d, "--release-url", "https://x", "--out", out]), 0)
             with open(out, encoding="utf-8") as f:
                 deltas = json.load(f)["platforms"][p]["deltas"]
-            self.assertEqual(len(want), 3, p)
+            self.assertEqual(len(want), 5, p)
             self.assertEqual(sorted(deltas), sorted(b[2] for b in want), p)
-            self.assertEqual([deltas[b[2]]["base"] for b in want], ["v4.2.0", "v4.1.0", "v4.0.0"], p)
+            self.assertEqual([deltas[b[2]]["base"] for b in want], ["v4.3.1", "v4.3.0", "v4.2.0", "v4.1.0", "v4.0.0"], p)
             for _, tag, sha, _ in want:
                 self.assertEqual(deltas[sha]["name"], sb.delta_name("0.15.0", p, tag))
 
