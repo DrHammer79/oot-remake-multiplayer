@@ -724,6 +724,21 @@ coop::host::LentKeys& TheLentKeys() {
     return keys;
 }
 
+#ifdef COOP_HOOKSHOT
+// The D-pad's own slots, in a session (Coop's frame) and alone (LocalFrameOff): free play only (no event, menu, item
+// choice, ocarina notes or forms strip). `reading`: none while not in the game, or not needed (nothing changed).
+void DpadFrame(EmulatorMemory* memory, const std::optional<coop::host::PlayerReading>& reading,
+               std::optional<bool> adult) {
+    const auto screens = CoopMapPage::MenuState();
+    const bool ocarina = screens && screens->screens_known &&
+                         CoopPauseWorld::OcarinaOpen(screens->screens.data(), screens->screen_count);
+    CoopDpad::Frame(memory,
+                    reading && !reading->event_running.value_or(false) && !reading->in_menu.value_or(false) &&
+                        !ocarina && !CoopEnemyFormsGame::StripOpen(),
+                    adult, SteadyMs());
+}
+#endif
+
 class Coop {
 public:
     // main's address in a game process (split screen with co-op off: LocalFrameOff below).
@@ -3130,19 +3145,10 @@ public:
                                                                  .count()),
                                   reading && reading->equipment ? reading->equipment->armor : std::nullopt);
 #ifdef COOP_HOOKSHOT
-        {   // The D-pad's own slots, solo too: free play only (no event, menu, item choice, ocarina notes or forms strip)
-            const auto screens = CoopMapPage::MenuState();
-            const bool ocarina = screens && screens->screens_known &&
-                                 CoopPauseWorld::OcarinaOpen(screens->screens.data(), screens->screen_count);
-            CoopDpad::Frame(memory ? &*memory : nullptr,
-                            view.game && reading && !reading->event_running.value_or(false) &&
-                                !reading->in_menu.value_or(false) && !ocarina && !CoopEnemyFormsGame::StripOpen(),
-                            reading && reading->age ? std::optional<bool>(*reading->age == coop::protocol::Age::adult)
-                                                    : std::nullopt,
-                            static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
-                                                           std::chrono::steady_clock::now().time_since_epoch())
-                                                           .count()));
-        }
+        // The D-pad's own slots (alone: LocalFrameOff).
+        DpadFrame(memory ? &*memory : nullptr, view.game ? reading : std::nullopt,
+                  reading && reading->age ? std::optional<bool>(*reading->age == coop::protocol::Age::adult)
+                                          : std::nullopt);
 #endif
         // Trial of Courage P0a (coop_rogue_effects_game.h): the dev command's Effect Runner, solo too; returns at once
         // while nothing is armed (LICHII_COOP_ROGUE_DEV=1 and /rogue effect only).
@@ -6603,6 +6609,16 @@ void LocalFrameOff(Core::System& system, bool writes) {
     if (CoopTeleport::WantsSoloFrame()) {
         CoopTeleport::Frame(system, base, full ? full : reader.read(), nullptr);
     }
+#ifdef COOP_HOOKSHOT
+    {   // A281: the D-pad's own slots alone. Nothing changed: only the age and the items owned, for the settings page.
+        const bool game = facts.position.has_value();
+        std::optional<coop::host::PlayerReading> reading;
+        if (game && CoopDpad::Changed()) reading = full ? full : reader.read();
+        const auto age = !game ? std::nullopt : reading ? reading->age : reader.read_age();
+        DpadFrame(game ? &memory : nullptr, reading,
+                  age ? std::optional<bool>(*age == coop::protocol::Age::adult) : std::nullopt);
+    }
+#endif
     // rca-trial-no-enemies-0144: a Trial of Courage run played alone. No run: these loads only.
     static u64 rogue_until = 0;  // 0: no run lately
     if (const bool rogue = CoopRogue::RunOn() || CoopObjects::RogueBusy(); rogue || rogue_until != 0) {

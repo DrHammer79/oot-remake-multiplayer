@@ -8,6 +8,8 @@
 //    direction, shows no picture (a known limit).
 //  - The game's icon object (coop_native_icon.h) is found in its screen's icon list: [[layout+0x28]+0x280] holds two
 //    lists (loaded, loading) of the objects, linked at object+8; ours is the one on our pane with the icon's vtable.
+//  - With nothing of its own for a direction (no mask, boots or ocarina) the game hides that direction's parts and gives
+//    no name: they are shown while our picture is there, and hidden again after it if the game still has nothing (A281).
 //  - A name the game sets itself is kept as the game's own (for the way back, and for the masks, boots or ocarina put on
 //    another direction) and ours is set again.
 #pragma once
@@ -58,13 +60,24 @@ private:
         std::uint64_t pane = 0;               // hidden while the direction is blank
         std::string game_name, ours;
         bool hidden = false;
+        struct Part {
+            const char* path = "";
+            std::uint64_t pane = 0;
+            bool opened = false;   // the game had it hidden, we show it
+        };
+        std::vector<Part> parts;               // what the picture sits in, outside first
+        std::string closed_name;               // the game's name when it had them hidden
+        int said = 0;                          // the log's steps: 0 nothing opened yet
     };
     bool Find(CoopNativeUi::Game& game, std::uint64_t layout);
     std::uint64_t Path(CoopNativeUi::Game& game, std::uint64_t layout, const std::string& path, std::uint64_t& holder);
     std::uint64_t IconOn(CoopNativeUi::Game& game, std::uint64_t holder, std::uint64_t pane);
     std::string NameOf(CoopNativeUi::Game& game, std::uint64_t icon);
     void SetName(CoopNativeUi::Game& game, Dir& dir, const std::string& name);
+    void ClearName(CoopNativeUi::Game& game, Dir& dir);
     void Hide(CoopNativeUi::Game& game, Dir& dir, bool hide);
+    void Open(CoopNativeUi::Game& game, Dir& dir);
+    void Close(CoopNativeUi::Game& game, Dir& dir);
 
     std::array<Dir, CoopDpadSlots::kDirCount> dirs_;
     std::uint64_t block_ = 0, layout_ = 0;

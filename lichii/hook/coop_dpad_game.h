@@ -20,7 +20,10 @@ namespace CoopDpad {
 // The choices (LICHII_COOP_DPAD), at once. Any thread.
 void SetChoices(const CoopDpadSlots::Choices& choices);
 
-// Present thread, each frame. `memory` null or `play` false: the whole pad is the game's.
+// Any choice is not the game's own. Any thread.
+bool Changed();
+
+// Present thread, each frame, in a session and alone (coop_hook.cpp DpadFrame). `memory` null or `play` false: the whole pad is the game's.
 void Frame(coop::host::WritableGameMemory* memory, bool play, std::optional<bool> adult, std::uint64_t now_ms);
 
 // Pad thread: what the game gets.

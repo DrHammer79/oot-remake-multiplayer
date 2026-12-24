@@ -48,7 +48,9 @@ struct Slot {
 inline Slot Item(std::string_view name) { return {Kind::item, std::string(name)}; }
 
 // The items a slot can hold: the item button's value name (PlayerStatus.AssignableItem), the words shown, the ages that
-// can use it and the flag that says the player has it (coop/host game_items.cpp).
+// can use it and the flag that says the player has it (coop/host game_items.cpp). No masks, boots or Lens: their value
+// names exist, but the game's item table (RSDB PouchActorInfo, AssignableItem) gives them no item button entry, so ZR
+// stays empty with them, however they were got (A281). They are the actions mask and boots.
 struct ItemRow {
     std::string_view name, words;
     bool child, adult;
@@ -68,7 +70,6 @@ inline constexpr auto kItems = std::to_array<ItemRow>({
     {"Hookshot", "Hookshot", false, true, "IsGet.Item_Hookshot"},
     {"Longshot", "Longshot", false, true, "IsGet.Item_Longshot"},
     {"Hammer", "Megaton Hammer", false, true, "IsGet.Item_Hammer"},
-    {"GlassTruth", "Lens of Truth", true, true, "IsGet.Armor_GlassTruth"},
     {"DinFire", "Din's Fire", true, true, "IsGet.Item_DinFire"},
     {"FaroreWind", "Farore's Wind", true, true, "IsGet.Item_FaroreWind"},
     {"NayruLove", "Nayru's Love", true, true, "IsGet.Item_NayruLove"},
@@ -77,16 +78,6 @@ inline constexpr auto kItems = std::to_array<ItemRow>({
     {"BottleB", "Bottle 2", true, true, "PlayerStatus.AssignableItem.BottleInfo.BottleB.IsValid"},
     {"BottleC", "Bottle 3", true, true, "PlayerStatus.AssignableItem.BottleInfo.BottleC.IsValid"},
     {"BottleD", "Bottle 4", true, true, "PlayerStatus.AssignableItem.BottleInfo.BottleD.IsValid"},
-    {"KeatonMask", "Keaton Mask", true, false, "IsGet.Armor_Child_Mask_Keaton"},
-    {"SkullMask", "Skull Mask", true, false, "IsGet.Armor_Child_Mask_Skull"},
-    {"SpookyMask", "Spooky Mask", true, false, "IsGet.Armor_Child_Mask_Spooky"},
-    {"BunnyMask", "Bunny Hood", true, false, "IsGet.Armor_Child_Mask_Bunny"},
-    {"GoronMask", "Goron Mask", true, false, "IsGet.Armor_Child_Mask_Goron"},
-    {"ZoraMask", "Zora Mask", true, false, "IsGet.Armor_Child_Mask_Zora"},
-    {"GerudoMask", "Gerudo Mask", true, false, "IsGet.Armor_Child_Mask_Gerudo"},
-    {"TruthMask", "Mask of Truth", true, false, "IsGet.Armor_Child_Mask_Truth"},
-    {"HeavyBoot", "Iron Boots", false, true, "IsGet.Armor_Adult_HeavyBoot"},
-    {"HoverBoot", "Hover Boots", false, true, "IsGet.Armor_Adult_HoverBoot"},
 });
 static_assert(kItems.size() <= 64);   // (Owned: one bit each)
 inline constexpr std::uint64_t kAllItems = (1ull << kItems.size()) - 1;

@@ -171,5 +171,15 @@ TEST_CASE("dpad slots: the page's choices go round through the actions and the a
     CHECK(Next(Item("Bow"), kAdult, owned, 1).kind == Kind::mask);
     CHECK(Next({Kind::mask, {}}, kChild, owned, -1) == Item("Boomerang"));
     CHECK(Next(Item("Hookshot"), kAdult, owned, -1).kind == Kind::navi);
-    CHECK(Words(Item("BunnyMask")) == "Bunny Hood");
+    CHECK(Words(Item("BottleA")) == "Bottle 1");
+}
+
+TEST_CASE("dpad slots: A281: only what the game's item button can hold is offered") {
+    // The game's item table gives masks, boots and the Lens no item button entry: ZR stays empty with them.
+    for (const char* name : {"KeatonMask", "SkullMask", "SpookyMask", "BunnyMask", "GoronMask", "ZoraMask", "GerudoMask",
+                             "TruthMask", "GlassTruth", "HeavyBoot", "HoverBoot"}) {
+        CAPTURE(name);
+        CHECK_FALSE(ItemIndex(name).has_value());
+        CHECK(Read("child.up:" + std::string(name)) == Choices{});   // (an older file: the direction is the game's again)
+    }
 }

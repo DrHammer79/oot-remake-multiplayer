@@ -18,6 +18,16 @@ namespace {
 constexpr std::array<const char*, ds::kDirCount> kPart{
     "Pa_GuideCross_00/Pa_Up_00/Pa_ReplaceIcon_00/", "Pa_GuideCross_00/Pa_Down_00/Pa_ReplaceIcon_00/",
     "Pa_GuideCross_00/Pa_ReplaceIcon_00/", ""};
+// What the picture sits in, and the game can hide (its layout's IsHeadVisible, IsBootVisible, IsOcarinaVisible: the first
+// of each; IsVisible: N_Item_00). Never the whole cross: that one is the game's to hide.
+const std::array<std::vector<const char*>, ds::kDirCount> kParts{{
+    {"Pa_GuideCross_00/N_Up_00", "Pa_GuideCross_00/Pa_Up_00", "Pa_GuideCross_00/Pa_Up_00/N_Item_00",
+     "Pa_GuideCross_00/Pa_Up_00/Pa_ReplaceIcon_00"},
+    {"Pa_GuideCross_00/N_Down_00", "Pa_GuideCross_00/Pa_Down_00", "Pa_GuideCross_00/Pa_Down_00/N_Item_00",
+     "Pa_GuideCross_00/Pa_Down_00/Pa_ReplaceIcon_00"},
+    {"Pa_GuideCross_00/N_Ocarina_00", "Pa_GuideCross_00/Pa_ReplaceIcon_00"},
+    {}}};
+constexpr int kSayAgainSteps = 60;   // the parts are logged again so long after the first opening
 constexpr const char* kPicture = "P_ReplaceIcon_00";
 constexpr const char* kShadow = "P_ReplaceIconSh_00";
 constexpr const char* kPictureNode = "N_ReplaceIcon_00";
@@ -111,6 +121,47 @@ void Hud::SetName(nui::Game& game, Dir& dir, const std::string& name) {
     }
 }
 
+// The game has no name for the direction: ours is taken off the objects, or it would be read as the game's own later. The
+// game's set is not asked for an empty name (it would load a picture without one).
+void Hud::ClearName(nui::Game& game, Dir& dir) {
+    for (const std::uint64_t icon : {dir.icon, dir.shadow}) {
+        std::uint64_t at = 0;
+        const char none = '\0';
+        if (ReadValue(game, icon != 0 ? icon + addr::kNameAt : 0, at) && at != 0) game.Write(at, &none, sizeof none);
+    }
+}
+
+// Each frame while our picture is there: the game may hide them again.
+void Hud::Open(nui::Game& game, Dir& dir) {
+    std::string opened;
+    for (Dir::Part& p : dir.parts) {
+        std::uint8_t flags = 0;
+        if (!ReadValue(game, p.pane != 0 ? p.pane + fsa::kPaneFlags : 0, flags) || (flags & 1) != 0) continue;
+        game.Call(game.At(fsa::kSetVisible), {p.pane, 1, 0, 0, 0});
+        p.opened = true;
+        dir.closed_name = dir.game_name;
+        opened += std::string(" ") + p.path;
+    }
+    if (dir.said == 0 && opened.empty()) return;
+    if (dir.said == 0) lines_.push_back("dpad: HUD: the game had these hidden, shown for our picture:" + opened);
+    if (dir.said > kSayAgainSteps || ++dir.said <= kSayAgainSteps) return;
+    std::string now = "dpad: HUD: a little later (alpha):";
+    for (const Dir::Part& p : dir.parts) {
+        float alpha = -1.0f;
+        ReadValue(game, p.pane != 0 ? p.pane + fsa::kPaneAlphaAll : 0, alpha);
+        now += std::string(" ") + p.path + "=" + std::to_string(alpha);
+    }
+    lines_.push_back(now + (opened.empty() ? "; still shown" : "; the game hid again:" + opened));
+}
+
+void Hud::Close(nui::Game& game, Dir& dir) {
+    for (Dir::Part& p : dir.parts) {
+        // (another name since: the game has something to show there now)
+        if (p.opened && dir.game_name == dir.closed_name) game.Call(game.At(fsa::kSetVisible), {p.pane, 0, 0, 0, 0});
+        p.opened = false;
+    }
+}
+
 void Hud::Hide(nui::Game& game, Dir& dir, bool hide) {
     if (dir.pane == 0 || (!hide && !dir.hidden)) return;
     if (hide) {   // (each frame: the game may show it again)
@@ -157,6 +208,12 @@ bool Hud::Find(nui::Game& game, std::uint64_t layout) {
         const std::uint64_t shadow = Path(game, layout, at + kShadow, holder);
         dir.shadow = IconOn(game, holder, shadow);
         dir.pane = Path(game, layout, at + kPictureNode, holder);
+        dir.parts.clear();
+        for (std::size_t i = 0; i < kParts[d].size(); ++i) {
+            const std::uint64_t pane = Path(game, layout, kParts[d][i], holder);
+            const bool opened = i < before.parts.size() && before.parts[i].pane == pane && before.parts[i].opened;
+            dir.parts.push_back({kParts[d][i], pane, opened});
+        }
         if (dir.icon != before.icon) dir.game_name.clear(), dir.ours.clear();   // (made again: the game's name is on it)
         said += dir.icon != 0 && dir.shadow != 0 ? " " + NameOf(game, dir.icon) : " (none)";
     }
@@ -175,7 +232,10 @@ void Hud::Step(nui::Game& game, std::uint64_t layout, const Shows& shows) {
         stale_ = true;
     }
     if (shows == Shows{} &&
-        std::none_of(dirs_.begin(), dirs_.end(), [](const Dir& d) { return d.hidden || !d.ours.empty(); })) {
+        std::none_of(dirs_.begin(), dirs_.end(), [](const Dir& d) {
+            return d.hidden || !d.ours.empty() ||
+                   std::any_of(d.parts.begin(), d.parts.end(), [](const Dir::Part& p) { return p.opened; });
+        })) {
         return;
     }
     if (stale_) {
@@ -196,13 +256,22 @@ void Hud::Step(nui::Game& game, std::uint64_t layout, const Shows& shows) {
         if (show.kind == Show::Kind::icon) want = show.icon;
         if (show.kind == Show::Kind::game) want = dirs_[show.from].game_name;
         // (no picture to show there: hidden, never one that is not true)
-        const bool blank = show.kind == Show::Kind::blank ||
+        const bool own = show.kind == Show::Kind::own;
+        // (the game's own, and it has none: its last picture was ours, so it stays hidden until the game names one)
+        const bool none = own && dir.icon != 0 && dir.game_name.empty() && (dir.hidden || !dir.ours.empty());
+        if (none && !dir.ours.empty()) {
+            ClearName(game, dir);
+            dir.ours.clear();
+        }
+        const bool blank = none || show.kind == Show::Kind::blank ||
                            (show.kind != Show::Kind::own && (want.empty() || dir.icon == 0 || dir.shadow == 0));
         if (!blank && want != dir.ours) {
             SetName(game, dir, want.empty() ? dir.game_name : want);
             dir.ours = want;
         }
         Hide(game, dir, blank);
+        if (own || blank) Close(game, dir);
+        else Open(game, dir);
     }
 }
 

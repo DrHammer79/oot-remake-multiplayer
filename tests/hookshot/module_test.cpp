@@ -2925,6 +2925,23 @@ TEST_CASE("hookshot: rca-trial-no-enemies-0144: a Trial run played alone runs it
     CHECK(objects.substr(busy, objects.find("\n}\n", busy) - busy).find("Instance()") == std::string::npos);
 }
 
+TEST_CASE("hookshot: A281: the D-pad's own slots run with no session") {
+    // Only the session's frame called CoopDpad::Frame, so alone the choices did nothing and the page knew no items.
+    const std::string hook = ReadFile(kRepo / "lichii" / "hook" / "coop_hook.cpp");
+    const std::string head = "void LocalFrameOff(Core::System& system, bool writes) {";
+    const auto at = hook.find(head);
+    REQUIRE(at != std::string::npos);
+    const std::string solo = hook.substr(at, hook.find("\n}\n", at) - at);
+    const auto call = solo.find("DpadFrame(");
+    REQUIRE(call != std::string::npos);
+    CHECK(call > solo.find("return;  // a code mod: only the reading above"));
+    CHECK(call < solo.find("if (!step.Publish(CoopLocalGame::HasSeats())) return;"));
+    // One function for both, so the rule for free play is the same.
+    std::size_t calls = 0;
+    for (auto p = hook.find("CoopDpad::Frame("); p != std::string::npos; p = hook.find("CoopDpad::Frame(", p + 1)) ++calls;
+    CHECK(calls == 1);
+}
+
 TEST_CASE("hookshot: chat-box-340 (B #185): the unread notice counts only the lines H shows again") {
     const std::string module = ReadFile(kRepo / "hookshot" / "src" / "coop_hookshot.cpp");
     CHECK(module.find("const std::size_t shown = std::min<std::size_t>(g_native.missed, kReplay);") != std::string::npos);
