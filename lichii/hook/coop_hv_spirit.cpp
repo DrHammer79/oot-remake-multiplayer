@@ -289,17 +289,35 @@ std::optional<CoopDbno::Vec3> PassDoor(const Door& door, const CoopDbno::Vec3& a
 
 Lift LiftOf(const CoopDbno::Vec3& asked, float speed) {
     if (asked[1] == 0.0f) return {};
-    Lift lift;
-    lift.scale = asked[0] == 0.0f && asked[2] == 0.0f ? 0.0f : 1.0f;
-    // (a speed under ours cannot give kRiseMps: the most the input takes)
-    const float part = speed > kRiseMps ? kRiseMps / speed : 1.0f;
-    lift.up = asked[1] > 0.0f ? part : -part;
-    return lift;
+    // (a speed under what is asked cannot give it: the most the inputs take)
+    const auto part = [speed](float want) { return speed > want ? want / speed : 1.0f; };
+    const float ground = std::sqrt(asked[0] * asked[0] + asked[2] * asked[2]);
+    const float up = part(kRiseMps);
+    return {ground == 0.0f ? 0.0f : part(ground), asked[1] > 0.0f ? up : -up};
 }
 
-bool PushesStick(float stick_x, float stick_y, bool up, bool down) {
+std::optional<std::array<float, 2>> PushedStick(float stick_x, float stick_y, bool up, bool down) {
     const CoopDbno::Vec3 asked = Velocity(stick_x, stick_y, 0.0f, 1.0f, up, down);
-    return asked[1] != 0.0f && asked[0] == 0.0f && asked[2] == 0.0f;
+    if (asked[1] == 0.0f) return std::nullopt;
+    if (asked[0] == 0.0f && asked[2] == 0.0f) return std::array{0.0f, 1.0f};
+    const float length = std::sqrt(stick_x * stick_x + stick_y * stick_y);
+    return std::array{stick_x / length, stick_y / length};
+}
+
+std::optional<Lift> Lifter::Step(bool can, const CoopDbno::Vec3& asked, float speed, bool given, std::uint64_t now_ms) {
+    if (can && asked[1] != 0.0f) {
+        let_go_ms_.reset();
+        return LiftOf(asked, speed);
+    }
+    if (!given) {
+        let_go_ms_.reset();
+        return std::nullopt;
+    }
+    if (can && asked[0] == 0.0f && asked[2] == 0.0f && speed > kStillMps) {
+        if (!let_go_ms_) let_go_ms_ = now_ms;
+        if (now_ms - *let_go_ms_ < kSettleMs) return Lift{0.0f, 0.0f};
+    }
+    return Lift{};
 }
 
 bool AReachesGame(std::uint32_t do_action) {
