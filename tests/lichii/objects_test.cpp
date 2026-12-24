@@ -6122,7 +6122,12 @@ TEST_CASE("objects: boss-copy-smooth S2: a boss copy's own asks on its other slo
     CHECK(t.TakeSlotRefused(0x2000) == 2);
     CHECK(t.TakeSlotRefused(0x2000) == 0);
     CHECK(t.RefusedSlotsTotal() == 2);
-    CHECK(t.Take().empty());  // never a slot-0 takeover note
+    const auto asks = t.Take();  // (with their slots: never a slot-0 takeover note)
+    REQUIRE(asks.size() == 2);
+    CHECK(asks[0].address == 0x100);
+    CHECK(asks[0].name == "EyeGuard");
+    CHECK(asks[0].slot == 1);
+    CHECK(asks[1].slot == 3);
     // Made ours: its own plays run on every slot.
     CHECK(t.Update({{0x3010, 0x200, {}}}) == 1);
     CHECK_FALSE(t.Refuse(0x2000, 1, false, "EyeGuard", none));

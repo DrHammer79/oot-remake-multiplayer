@@ -1162,15 +1162,23 @@ public:
     // chooses again (since the last call): their lock flag is to be cleared (CoopBrainState::Table::ClearLock). The
     // brain verb waits kUnlockWaitSteps for it, so the flag goes in first.
     std::vector<std::uint64_t> TakeLockClears();
-    // fix-twinrova-hostquit-koume-hangs-0144 F2: (actor, command) start plays handed out since the last call, for the
+    struct StartPlay {
+        std::uint64_t actor = 0;
+        std::string command;
+        std::int32_t slot = 0;
+    };
+    // fix-twinrova-hostquit-koume-hangs-0144 F2: start plays handed out since the last call, for the
     // objects' wake path (coop_objects.cpp Mover::PlayStart: the game's own play call, skip-if-same 0).
-    std::vector<std::pair<std::uint64_t, std::string>> TakeStartPlays();
+    std::vector<StartPlay> TakeStartPlays();
     // A boss copy's own AI asked this body animation and the copy gate refused it (the objects' GateFrame). Its module
     // plays an animation once, on entering a step, and then waits for its end. Made ours between moves its AI goes on
     // in that step, so the play is handed out (TakeStartPlays): Volvagia stayed in 'InGroundWait' for good, her own
     // 'Appear' refused just before the hand-over. Only the put move's own play counts (Made clears it), and only a
-    // resumed boss gets it: one whose move starts over or that chooses again plays its own (row 178).
-    void NoteRefusedPlay(std::uint64_t actor, std::string_view name);
+    // resumed boss gets it: one whose move starts over or that chooses again plays its own (row 178). Each AS slot's
+    // last one is kept (the gate refuses a boss copy's every slot). A Twinrova whose own start is held (answered busy)
+    // gets none: her AI asks that start again and it plays its own; past the hold (answered taken) the put move's
+    // module still runs in her body and gets it.
+    void NoteRefusedPlay(std::uint64_t actor, std::string_view name, std::int32_t slot = 0);
     // P2 (coop_boss_sisters.h): this boss is alive and fighting here (its fight begun, no event on it, not dying).
     bool FightRuns(std::uint64_t actor) const;
     // P2: ours and fighting: its AI chooses again from its root brain verb, `wait` steps from now (at least
@@ -1561,7 +1569,7 @@ private:
         // since, asks nothing: the copy runs that move already (asking it again started King Dodongo's roll
         // over after every sword hit, on every hitter's screen).
         std::optional<BossAction> put_action;
-        std::string refused_play;  // its own AI's last refused play in the put move (NoteRefusedPlay)
+        std::map<std::int32_t, std::string> refused_plays;  // AS slot -> its own AI's last refused play in the put move
         std::optional<std::string> put_variant;  // row 222 part 2: the variation it was put in with
         // Row 222 (review-01112-h): that named ask's places (bsa's action has none for it), for its restart (row 178).
         std::array<std::optional<coop::protocol::Vec3>, 3> put_variant_places{};
@@ -1674,6 +1682,7 @@ private:
               int max_rechoices = kMaxStallRechoices);   // the owner's stall check (Publish)
     // build-twinrova-sisters-idle-0144 P1: a sister made ours mid-fight gets her lock clear queued (lock_clears_), her
     // re-choice waiting for it (Publish, EndSession, PlanAfterEvent: one rule).
+    void GiveBackPlay(Entry& e, std::string_view name, std::uint64_t actor);  // (a resumed boss: NoteRefusedPlay)
     void QueueLockClear(Entry& e, std::string_view name, std::uint64_t actor);
     // fix-boss-takeover-edges-0145 (2): Entry::event_plan's plan, once, when our event and its after-time are over.
     void PlanAfterEvent(Entry& e, const Boss& b);
@@ -1762,7 +1771,7 @@ private:
     bool Dying(std::string_view name) const;
     static bool FightRuns(const Entry& e, bool not_begun);
     std::vector<std::uint64_t> lock_clears_;  // (TakeLockClears)
-    std::vector<std::pair<std::uint64_t, std::string>> start_plays_;  // (TakeStartPlays)
+    std::vector<StartPlay> start_plays_;  // (TakeStartPlays)
     std::uint64_t sister_attacks_ = 0;        // (TakeSisterAttackStarts)
     std::vector<std::string> not_begun_;  // the bodies whose fight has not begun here (SetNotBegun)
     bool NotBegun(std::string_view name) const;
