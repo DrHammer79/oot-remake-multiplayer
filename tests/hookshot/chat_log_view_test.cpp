@@ -63,7 +63,7 @@ struct FakeGame final : CoopPartyHud::Game {
         const std::set<std::string> talk = {"RootPane", "N_Pos_00", "T_Name_00", "T_Message_00", "Pa_ABtn_00"};
         layout_panes[kTalkLayout] = talk;
         std::set<std::string> chat = talk;
-        for (const char* p : {"Pa_CoopChatBg_0", "Pa_CoopChatScroll_0", "Pa_CoopChatInput_0"}) chat.insert(p);
+        for (const char* p : {"Pa_CoopChatBack_0", "Pa_CoopChatBg_0", "Pa_CoopChatScroll_0", "Pa_CoopChatInput_0"}) chat.insert(p);
         for (int i = 0; i < 8; ++i) {
             chat.insert("Pa_CoopChatName_" + std::to_string(i));
             chat.insert("Pa_CoopChatText_" + std::to_string(i));
@@ -157,6 +157,12 @@ struct FakeGame final : CoopPartyHud::Game {
         }
         if (f == kMain + hud::kPaneShow) {
             shown[x[0]] = static_cast<int>(x[1]);
+            return 0;
+        }
+        if (f == kMain + ui::addr::kPaneSetSize) {
+            std::array<float, 2> size{};
+            Read(x[1], size.data(), sizeof size);
+            Put(x[0] + ui::addr::kPaneSizeAt, size);
             return 0;
         }
         if (f == kMain + hud::kPaneSetMsg) {
@@ -335,6 +341,9 @@ TEST_CASE("chat log: rows set, shown dark then lit, faded and the screen closed,
     CHECK(g.shown.count(g.Pane(kChatLayout, "Pa_CoopChatText_2")) == 0);   // (no third row)
     log.Step(g, rows, 1233, &said);
     CHECK(g.alpha[row0] == 1.0f);   // (lit)
+    const std::uint64_t band = g.Pane(kChatLayout, "Pa_CoopChatBack_0");
+    CHECK(g.shown[band] == 1);
+    CHECK(g.alpha[band] == 1.0f);
     // (the boot line once the screen is open, state 2)
     const auto has = [&](const char* s) {
         for (const auto& l : said) {
@@ -342,7 +351,7 @@ TEST_CASE("chat log: rows set, shown dark then lit, faded and the screen closed,
         }
         return false;
     };
-    CHECK(has("CoopChat_00 found, 19 parts, open states"));
+    CHECK(has("CoopChat_00 found, 20 parts, open states"));
     CHECK(has("opened as the balloon step does"));   // (the pretend parts are closed: the N1 fallback opens them)
 
     CHECK(g.opens.size() == 1);     // (up: not opened again)
@@ -356,6 +365,7 @@ TEST_CASE("chat log: rows set, shown dark then lit, faded and the screen closed,
     // None left: every row dark first, the screen closed the step after.
     log.Step(g, {}, 20000, &said);
     CHECK(g.alpha[row0] == 0.0f);
+    CHECK(g.alpha[band] == 0.0f);
     CHECK(g.closes.empty());
     log.Step(g, {}, 20033, &said);
     REQUIRE(g.closes.size() == 1);
@@ -373,6 +383,22 @@ std::vector<cl::Line> History(int n, const char* who = "Saria") {
     return out;
 }
 }  // namespace
+
+TEST_CASE("chat log: the dark band covers every shown row and the typing line, the open box keeps one size") {
+    CHECK_FALSE(cl::BandOf({}, nullptr, false).has_value());
+    const auto [few, few_box] = cl::PlanBox(History(2), 0, true);
+    const auto [many, many_box] = cl::PlanBox(History(12), 0, true);
+    CHECK(cl::BandOf(few, nullptr, true) == cl::BandOf(many, nullptr, true));
+    const auto passive = cl::BandOf(few, nullptr, false);
+    REQUIRE(passive.has_value());
+    const float half = passive->size[1] * CoopPartyHud::kBackInnerY / 2.0f;
+    for (const auto& r : few) {
+        CHECK(r.y + CoopPartyHud::kLabelHeight / 2.0f <= passive->at[1] + half);
+        CHECK(r.y - CoopPartyHud::kLabelHeight / 2.0f >= passive->at[1] - half);
+    }
+    const auto typing = cl::TypingRow("All", "hello", false, "(not sent)", 0x40a0ffu);
+    CHECK(cl::BandOf(few, &typing, false)->size[1] > passive->size[1]);
+}
 
 TEST_CASE("chat log P5: the typing line stays one pane in its colour (no name pane), red after a refusal") {
     const auto r = cl::TypingRow("All", "hello", false, "(not sent)", 0x40a0ffu);

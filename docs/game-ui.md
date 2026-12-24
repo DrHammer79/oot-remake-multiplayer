@@ -218,6 +218,11 @@ of its text (`PaEnemyLocation_00`) under `N_ScaleL_00` (`tools/puppet_pack/party
 `Pa_CoopHeart_*`, `Pa_CoopGauge_*`, `Pa_CoopName_*`, the lines `Pa_CoopMore_0` and `Pa_CoopSelf_0`, and the enemy
 hearts' own set `Pa_CoopFoeName_0`, `Pa_CoopFoeHeart_00..19`, `Pa_CoopFoeGauge_0` (Settings > Game > Enemy hearts,
 the top middle; `hookshot/src/coop_party_hud.h`). A pack without the enemy set shows no enemy hearts.
+Two more, `Pa_CoopBack_0` (drawn under the players' set) and `Pa_CoopFoeBack_0` (under the enemy's line), are the game's
+dark band behind a line of text, `PaImportantInfo_00` with its picture `W_Bg_00`: `PaEnemyLocation_00` is light text with
+nothing dark behind it, lost on bright snow and grass. The module gives `W_Bg_00` the size of what shows (`BackingFor`)
+and hides the band's own texts (`A_Align_00`). The picture is clear in about its top and bottom tenth and fades over its
+left and right parts, so it is larger than what it covers. An older pack has no band.
 Three more copies, `Pa_CoopBar_0..2`, show `PaCoopBar_00`, the pack's copy of the game's magic gauge layout
 `PaMpGauge_00` made red: the players' health as a bar (Settings > Map > Party health). The gauge's pictures are green
 themselves, so the copy's materials get a red white colour and a red black colour (a multiply would only darken them);
