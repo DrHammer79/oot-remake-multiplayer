@@ -1003,3 +1003,32 @@ TEST_CASE("switch share: sync-holes p6: a torch lit for another player does not 
     walk(true, false);
     CHECK(walk(true, false).empty());
 }
+
+TEST_CASE("switch share: switch-look: a held plate is given to the look, and staying down is not our press") {
+    Game g;
+    g.self = 2;
+    proto::SwitchState m;
+    m.player_number = 1;
+    m.scene = kScene;
+    m.name = std::string(Plate()->name);
+    m.place = Plate()->place;
+    m.plug = PlugKey(Plate()->plug);
+    m.on = true;
+    g.sharer.Receive(m, 1000);
+    g.Tick(1000);
+    CHECK(g.sharer.TakeLooks() == std::vector<CoopSwitchLook::Look>{{0x1000, "Obj_StepSwitch_A_01"}});
+    g.on = true;  // its own AI keeps it on now
+    g.Tick(1100);
+    m.on = false;
+    g.sharer.Receive(m, 1200);
+    for (std::uint64_t now = 1200; now < 6000; now += 100) g.Tick(now);
+    CHECK(g.sharer.TakeLooks().empty());
+    CHECK(g.sent.empty());
+    // The room loaded again, the plate is up; our own press is sent.
+    g.on = false;
+    g.Tick(6000);
+    g.on = true;
+    g.Tick(6100);
+    REQUIRE(g.sent.size() == 1);
+    CHECK(g.sent[0].on);
+}

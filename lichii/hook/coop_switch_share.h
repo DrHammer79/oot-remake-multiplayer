@@ -41,6 +41,9 @@
 // began under a hold is never our player's: until the plug has read 0 once it is neither sent nor counted as a torch of
 // ours (State::lit_for_other), else two games would light each other's torch for ever.
 //
+// switch-look: a held switch also looks pressed (coop_switch_look.h; TakeLooks). A kind that then stays on by itself
+// (CoopSwitchLook::Latches) is lit_for_other too: its plug on is the other player's press, never sent as ours.
+//
 // sync-holes p2 (phase 2): and the Spirit Temple's big mirror (LightHit), which raises no asker: held like a timed
 // switch, so the beam it throws (Obj_SpiritTemple_RayShaft_A_06) is there in every game while one game's light falls on
 // it. Log: "sync: light from P<n>: ...".
@@ -66,6 +69,7 @@
 #include "coop/protocol/messages/world.hpp"
 #include "coop_puppet.h"
 #include "coop_room_objects.h"
+#include "coop_switch_look.h"
 #include "coop_torch_flame.h"
 
 namespace CoopSwitchShare {
@@ -138,6 +142,8 @@ public:
     void SetsPlugs(bool on);
     // Present thread, after Tick: the fire lines it holds, whatever their plug reads (sync-holes p6).
     std::vector<CoopTorchFlame::Torch> TakeFlames();
+    // The same for the switches it holds that can look pressed (coop_switch_look.h).
+    std::vector<CoopSwitchLook::Look> TakeLooks();
 
     void Clear();
 
@@ -178,6 +184,7 @@ private:
     std::map<const CoopRoomObjects::SwitchPlug*, State> states_;
     std::vector<Repulse> repulses_;
     std::vector<CoopTorchFlame::Torch> flames_;
+    std::vector<CoopSwitchLook::Look> looks_;
     bool sets_plugs_ = true;
 };
 

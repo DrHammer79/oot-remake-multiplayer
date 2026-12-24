@@ -1,0 +1,312 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Tests for another player's pressed switch looking pressed on ours (lichii/hook/coop_switch_look.cpp).
+#include <doctest/doctest.h>
+
+#include <cstdint>
+#include <cstring>
+#include <map>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "coop/protocol/codec.hpp"
+#include "coop_eye_switch.h"
+#include "coop_fairy.h"
+#include "coop_logic_probe.h"
+#include "coop_logic_set.h"
+#include "coop_pivot.h"
+#include "coop_room_objects.h"
+#include "coop_switch_look.h"
+
+namespace {
+
+using CoopSwitchLook::Kind;
+namespace a = CoopPivot::ai;
+namespace p = CoopLogicProbe::addr;
+namespace proto = coop::protocol;
+
+constexpr std::uint64_t kMain = 0x7100000000;
+constexpr std::uint64_t kBlock = 0x9000;
+constexpr std::uint64_t kActor = 0x100000;
+constexpr std::uint64_t kSetS32 = kMain + 0x111;
+constexpr std::uint64_t kSetBool = kMain + 0x222;
+
+class FakeGuest : public CoopPuppet::Guest {
+public:
+    bool Read(std::uint64_t address, void* out, std::size_t size) override {
+        auto* b = static_cast<std::uint8_t*>(out);
+        for (std::size_t i = 0; i < size; ++i) {
+            const auto it = bytes.find(address + i);
+            b[i] = it == bytes.end() ? std::uint8_t{0} : it->second;
+        }
+        return true;
+    }
+    bool Write(std::uint64_t address, const void* in, std::size_t size) override {
+        const auto* b = static_cast<const std::uint8_t*>(in);
+        for (std::size_t i = 0; i < size; ++i) bytes[address + i] = b[i];
+        return true;
+    }
+    template <typename T>
+    void Put(std::uint64_t address, T v) {
+        Write(address, &v, sizeof v);
+    }
+    template <typename T>
+    T Get(std::uint64_t address) {
+        T v{};
+        Read(address, &v, sizeof v);
+        return v;
+    }
+    void Text(std::uint64_t address, std::string_view s) {
+        Write(address, s.data(), s.size());
+        Put<char>(address + s.size(), '\0');
+    }
+    std::map<std::uint64_t, std::uint8_t> bytes;
+};
+
+// A switch actor: present, named, one AI graph whose board has `s32` and `bools`, one unwired input plug BootUp.
+struct Switch {
+    FakeGuest g;
+    CoopSwitchLook::Looker looker;
+    std::string_view name;
+    std::uint64_t now = 1000;
+    std::vector<std::string> calls;  // what was asked of the game, in order
+
+    static constexpr std::uint64_t kParts = kActor + 0x1000, kGraph = kActor + 0x20000, kBoard = kGraph + 0x800,
+                                   kS32 = kGraph + 0xa00, kBools = kGraph + 0xb00, kBootUp = kActor + 0x6000;
+
+    Switch(std::string_view actor, const std::vector<std::string>& s32, const std::vector<std::string>& bools)
+        : name(actor), s32_(s32), bools_(bools) {
+        g.Put<std::uint32_t>(kActor + CoopFairy::addr::kActorState, CoopFairy::addr::kStatePresent);
+        g.Put<std::uint64_t>(kActor + CoopFairy::addr::kActorName, kActor + 0xf000);
+        g.Text(kActor + 0xf000, actor);
+        g.Put<std::uint64_t>(kActor + a::kActorComponents, kParts);
+        g.Put<std::uint64_t>(kActor + p::kActorLogic, kParts);
+        Logic();
+        Graph();
+    }
+    void Logic() {
+        const std::uint64_t inner = kActor + 0x3000, table = kActor + 0x4000, holder = kActor + 0x4800, root = kActor + 0x5000;
+        g.Put<std::uint64_t>(kParts + p::kLogicInner, inner);
+        g.Put<std::uint64_t>(inner + p::kLogicState, 5);
+        g.Put<std::uint64_t>(inner + p::kLogicTable, table);
+        g.Put<std::uint64_t>(table + p::kTableRootHolder, holder);
+        g.Put<std::uint64_t>(holder + p::kRoot, root);
+        g.Put<std::uint32_t>(root + p::kKey, proto::flag_hash("BootUp") ^ 7u);
+        g.Put<std::uint8_t>(root + p::kType, CoopLogicSet::kInputType);
+        g.Put<std::uint64_t>(root + p::kValue, kBootUp);
+    }
+    void Graph() {
+        const std::uint64_t ai = kActor + 0x10000, list = ai + 0x100, entries = ai + 0x200, entry = ai + 0x300,
+                            runner = ai + 0x400, state_at = ai + 0x500, state = ai + 0x600, items = ai + 0x700,
+                            node = ai + 0x800, nodes = ai + 0x900, file = kGraph + 0x100, raw = kGraph + 0x200,
+                            names = kGraph + 0x600, vtable = kGraph + 0xd00;
+        g.Put<std::uint64_t>(kParts + a::kComponentObjAi, ai);
+        g.Put<std::uint64_t>(ai + a::kObjAiRunners, list);
+        g.Put<std::uint32_t>(list, 1);
+        g.Put<std::uint64_t>(list + a::kRunnersEntries, entries);
+        g.Put<std::uint64_t>(entries, entry);
+        g.Put<std::uint64_t>(entry + a::kEntryRunner, runner);
+        g.Put<std::uint64_t>(runner + a::kRunnerState, state_at);
+        g.Put<std::uint64_t>(state_at, state);
+        g.Put<std::int32_t>(state + a::kStateCount, 1);
+        g.Put<std::uint64_t>(state + a::kStateNodes, items);
+        g.Put<std::uint64_t>(items, node);
+        g.Put<std::uint32_t>(items + 8, 3);
+        g.Put<std::uint64_t>(node + a::kNodeGraph, kGraph);
+        g.Put<std::uint64_t>(nodes, node);
+        g.Put<std::uint64_t>(kGraph + a::kGraphFile, file);
+        g.Put<std::uint64_t>(kGraph + a::kGraphBoard, kBoard);
+        g.Put<std::uint32_t>(kGraph + a::kGraphNodeCount, 1);
+        g.Put<std::uint64_t>(kGraph + a::kGraphNodes, nodes);
+        g.Put<std::uint64_t>(file + a::kFileBytes, raw);
+        g.Put<std::uint64_t>(file + a::kFileNames, names);
+        g.Put<std::uint32_t>(raw + a::kBytesName, 0);
+        g.Put<std::int32_t>(raw + a::kBytesStrings, 0x100);
+        g.Text(raw + 0x100, "Switch.root");
+        const auto ns = static_cast<std::uint16_t>(s32_.size()), nb = static_cast<std::uint16_t>(bools_.size());
+        g.Put<std::uint16_t>(names + a::kNamesS32, ns);
+        g.Put<std::uint16_t>(names + a::kNamesBool, nb);
+        g.Put<std::uint16_t>(names + a::kNamesBool + 2, ns);
+        std::uint32_t k = 0;
+        for (const auto* group : {&s32_, &bools_}) {
+            for (const std::string& key : *group) {
+                const std::uint32_t off = 0x40 * (k + 1);
+                g.Put<std::uint32_t>(names + a::kNamesEntries + 8 * k, off);
+                g.Text(raw + 0x100 + off, key);
+                ++k;
+            }
+        }
+        g.Put<std::uint64_t>(kBoard, vtable);
+        g.Put<std::uint64_t>(vtable + a::kVtS32Set, kSetS32);
+        g.Put<std::uint64_t>(vtable + a::kVtBoolSet, kSetBool);
+        g.Put<std::uint64_t>(kBoard + a::kBoardFile, file);
+        g.Put<std::uint32_t>(kBoard + a::kBoardS32Count, ns);
+        g.Put<std::uint64_t>(kBoard + a::kBoardS32Values, kS32);
+        g.Put<std::uint32_t>(kBoard + a::kBoardBoolCount, nb);
+        g.Put<std::uint64_t>(kBoard + a::kBoardBoolValues, kBools);
+    }
+    void Bool(std::size_t i, std::uint8_t v) { g.Put<std::uint8_t>(kBools + i, v); }
+
+    void Want(bool on) {
+        std::vector<CoopSwitchLook::Look> looks;
+        if (on) looks.push_back({kActor, name});
+        looker.Want(looks, kMain, now);
+    }
+    // One game frame; each call is done as the game would.
+    void Frame() {
+        now += 33;
+        auto c = looker.Step(g, false, 0, now);
+        for (int i = 0; i < 8 && c; ++i) {
+            std::uint64_t result = 0;
+            if (c->function == kSetS32) {
+                calls.push_back(s32_[c->x[1]] + "=" + std::to_string(c->x[2]));
+                g.Put<std::int32_t>(kS32 + 4 * c->x[1], static_cast<std::int32_t>(c->x[2]));
+            } else if (c->function == kSetBool) {
+                calls.push_back(bools_[c->x[1]] + "=" + std::to_string(c->x[2]));
+                g.Put<std::uint8_t>(kBools + c->x[1], static_cast<std::uint8_t>(c->x[2]));
+            } else if (c->function == kMain + CoopPuppet::addr::kMalloc) {
+                result = kBlock;
+            } else if (c->function == kMain + CoopPuppet::addr::kPlayAs) {
+                std::string text;
+                for (std::uint64_t at = g.Get<std::uint64_t>(kBlock + 8); g.Get<char>(at) != '\0'; ++at) {
+                    text += g.Get<char>(at);
+                }
+                CHECK(g.Get<std::uint64_t>(kBlock) == kActor);
+                calls.push_back("AS " + text);
+            } else {
+                calls.push_back("?");
+            }
+            c = looker.Step(g, true, result, now);
+        }
+    }
+    void Frames(int n, bool on) {
+        for (int i = 0; i < n; ++i) {
+            Want(on);
+            Frame();
+        }
+    }
+
+private:
+    std::vector<std::string> s32_, bools_;
+};
+
+using Calls = std::vector<std::string>;
+
+}  // namespace
+
+TEST_CASE("switch look: a floor plate, a dive switch and a crystal are told once and stay on") {
+    for (const auto& [actor, key] : {std::pair{"Obj_StepSwitch_A_01", "IsOn"}, std::pair{"Obj_StepSwitch_A_05", "IsOn"},
+                                     std::pair{"Obj_DiveSwitch_A_01", "IsOn"},
+                                     std::pair{"Obj_SwitchHit_A_02", "Active"}}) {
+        CAPTURE(actor);
+        Switch s(actor, {}, {"Other", key});
+        s.Frames(5, true);
+        CHECK(s.calls == Calls{std::string(key) + "=1"});
+        CHECK(s.looker.TakeNotes().size() == 1);
+        s.Frames(30, false);  // the other player left: as after a local press, it stays
+        CHECK(s.calls.size() == 1);
+    }
+    // Pressed here already: nothing is asked, nothing is logged.
+    Switch own("Obj_StepSwitch_A_01", {}, {"IsOn"});
+    own.Bool(0, 1);
+    own.Frames(5, true);
+    CHECK(own.calls.empty());
+    CHECK(own.looker.TakeNotes().empty());
+}
+
+TEST_CASE("switch look: an eye shuts, a rusty switch plays its press") {
+    Switch eye("Obj_EyeSwitch_A_02", {}, {"isActive", "isInitActive"});
+    eye.Frames(5, true);
+    CHECK(eye.calls == Calls{"isActive=1", "isInitActive=1"});
+    Switch hammer("Obj_HammerSwitch_A_01", {"CurrentState"}, {"IsFirstOn"});
+    hammer.Bool(0, 1);
+    hammer.Frames(5, true);
+    CHECK(hammer.calls == Calls{"IsFirstOn=0", "CurrentState=1"});
+    Switch down("Obj_HammerSwitch_A_01", {"CurrentState"}, {"IsFirstOn"});
+    down.Bool(0, 1);
+    down.g.Put<std::int32_t>(Switch::kS32, 2);
+    down.Frames(5, true);
+    CHECK(down.calls.empty());
+}
+
+TEST_CASE("switch look: a timed plate is held by its input and let go with the other player's") {
+    Switch s("Obj_StepSwitch_A_02", {}, {"ForceOff"});
+    s.Frames(3, true);
+    CHECK(s.g.Get<std::uint8_t>(Switch::kBootUp) == 1);
+    CHECK(s.calls.empty());
+    s.Frames(3, false);
+    CHECK(s.g.Get<std::uint8_t>(Switch::kBootUp) == 0);
+    CHECK(s.calls == Calls{"ForceOff=1"});
+    Switch weight("Obj_InsideJabu_Jabu_StepSwitch_A_03", {}, {});
+    weight.Frames(3, true);
+    CHECK(weight.g.Get<std::uint8_t>(Switch::kBootUp) == 1);
+    // No walk for a while (a load): let go too.
+    weight.now += CoopSwitchLook::kWantMs + 1;
+    weight.Frame();
+    CHECK(weight.g.Get<std::uint8_t>(Switch::kBootUp) == 0);
+    CHECK(weight.calls.empty());
+}
+
+TEST_CASE("switch look: a timed eye shuts while the other's is shut, by its own animations") {
+    Switch s("Obj_EyeSwitch_A_05", {}, {});
+    s.Frames(10, true);
+    CHECK(s.calls == Calls{"AS OnWait"});
+    s.Frames(20, false);
+    CHECK(s.calls == Calls{"AS OnWait", "AS OffWait"});
+}
+
+TEST_CASE("switch look: a value the AI does not have is given up with one line, a gone actor is forgotten") {
+    Switch s("Obj_StepSwitch_A_01", {}, {"Other"});
+    s.Frames(60, true);
+    CHECK(s.calls.empty());
+    const auto notes = s.looker.TakeNotes();
+    REQUIRE(notes.size() == 1);
+    CHECK(notes[0].find("has no IsOn") != std::string::npos);
+    Switch gone("Obj_StepSwitch_A_01", {}, {"IsOn"});
+    gone.g.Put<std::uint32_t>(kActor + CoopFairy::addr::kActorState, 0);
+    gone.Frames(3, true);
+    CHECK(gone.calls.empty());
+}
+
+TEST_CASE("switch look: only an event played in front of us by a group presses its switch") {
+    CoopSwitchLook::Events e;
+    const auto walk = [&e](bool played, bool others) {
+        e.Begin();
+        const bool rose = e.Rose(0x10, "Event", played, others);
+        e.End();
+        return rose;
+    };
+    CHECK_FALSE(walk(false, true));
+    CHECK(walk(true, true));
+    CHECK(walk(true, false));  // it stays
+    e.Begin();
+    e.End();                          // the room went
+    CHECK_FALSE(walk(true, true));    // loaded with the event played: the room's own load decides
+    CoopSwitchLook::Events solo;
+    solo.Begin();
+    CHECK_FALSE(solo.Rose(0x10, "Event", false, false));
+    CHECK_FALSE(solo.Rose(0x10, "Event", true, false));
+}
+
+TEST_CASE("switch look: which switches of the two tables are told") {
+    // A new switch in either table must be thought about: these are the only ones left as they are.
+    const auto left_out = [](std::string_view n) {
+        return n.starts_with("Obj_SolarSwitch_") || n == "Obj_InsideJabu_Jabu_StepSwitch_A_04" ||
+               n == "Obj_SwitchHit_A_04" || n == "Obj_SwitchHit_A_06";
+    };
+    for (const auto& s : CoopEyeSwitch::Switches()) {
+        CAPTURE(std::string(s.actor));
+        CHECK((CoopSwitchLook::KindOf(s.actor) == Kind::none) == left_out(s.actor));
+    }
+    for (const auto& s : CoopRoomObjects::SwitchPlugs()) {
+        if (CoopRoomObjects::FireLine(s) || CoopRoomObjects::LightLine(s) || CoopRoomObjects::EyeLine(s)) {
+            CHECK(CoopSwitchLook::KindOf(s.name) == Kind::none);
+        } else {
+            CAPTURE(std::string(s.name));
+            CHECK((CoopSwitchLook::KindOf(s.name) == Kind::none) == left_out(s.name));
+        }
+    }
+    CHECK(CoopSwitchLook::WaitsForAsker(Kind::hammer));
+    CHECK_FALSE(CoopSwitchLook::WaitsForAsker(Kind::eye));
+    CHECK_FALSE(CoopSwitchLook::ForEvent(Kind::timed_plate));
+}
