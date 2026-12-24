@@ -3689,6 +3689,9 @@ public:
 
     void Notice(std::string line) { chat_.Add(std::move(line), true); }
 
+    // This Host or Join's own number in this run, from 1 (coop_hook.h, SessionSerial).
+    std::uint64_t Serial() const { return serial_; }
+
     // Our problem report's offer to the others (coop_hook.h). Any thread.
     bool SendReportOffer(const std::array<std::uint8_t, 16>& id) {
         return session_->with_client([&](coop::net::Client& c) {
@@ -6309,6 +6312,10 @@ private:
     CoopChat::Log chat_;  // locks itself
     CoopChat::Rate rate_;  // locks itself: both chats' send rate
     std::atomic<std::uint8_t> last_whisperer_ = 0;  // /r: the last player whose private line reached us
+    const std::uint64_t serial_ = [] {   // Serial
+        static std::atomic<std::uint64_t> last{0};
+        return ++last;
+    }();
     std::atomic<int> refusal_ = -1;  // the last typed line's CoopChat::NotSent when it was refused here, else -1
     std::atomic<bool> welcomed_once_ = false;
     CoopLeftHold::LeftHold left_hold_;      // network thread only: who dropped, their "left" not said yet
@@ -7674,9 +7681,14 @@ void LocalNotice(std::string line) {
 
 void EndNotice(std::string line) { SoloNotice(std::move(line)); }
 
-bool SendReportOffer(const std::array<std::uint8_t, 16>& id) {
+std::uint64_t SessionSerial() {
     auto* coop = g_mod_refused ? nullptr : Get();
-    return coop && coop->SendReportOffer(id);
+    return coop ? coop->Serial() : 0;
+}
+
+bool SendReportOffer(const std::array<std::uint8_t, 16>& id, std::uint64_t session) {
+    auto* coop = g_mod_refused ? nullptr : Get();
+    return coop && coop->Serial() == session && coop->SendReportOffer(id);
 }
 
 std::vector<ReportOfferIn> TakeReportOffers() {

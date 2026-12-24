@@ -738,7 +738,7 @@ Protocol 26 (design-chat-global-private-0143). `CHAT` is everyone in the room; `
 
 Protocol 31 (design-ingame-bug-report-0153 phase 2A; the report itself: [problem-reports.md](problem-reports.md#a-report-from-the-game)). A player's report never crosses this wire: only its random id does, so the others can put theirs beside it.
 
-- The sender's game sends it once, with player 0, when its kit's answer says the report was taken (`sent`), and only for a report that is not itself beside another's. Alone in the session, or a report kept on the PC: nothing is sent.
+- The sender's game sends it once, with player 0, when its kit's answer says the report was taken (`sent`), and only for a report that is not itself beside another's. Alone in the session, a report kept on the PC, or that session left before the answer came: nothing is sent.
 - The server relays it to everyone else with the sender's number, at most one a minute per player, and none of a player whose chat the host muted (`report_offers_dropped`). It is never kept: a player who joins later gets nothing.
 - A receiving game says so in its chat box (unless the player muted the sender's chat) and its Report a problem page gets the row **Together with** for half an hour. Nothing of that player's goes anywhere until they press Send themselves; the id then goes as `about` in their request.
 
