@@ -79,6 +79,18 @@ std::string SetupLine(const SetupFacts& f) {
     return line;
 }
 
+std::string PlayerLine(proto::HvStage was, std::uint32_t was_number, const proto::HvSetup& now) {
+    if (now.stage == was && (now.stage != proto::HvStage::started || now.number == was_number)) return {};
+    switch (now.stage) {
+    case proto::HvStage::started: return "Heroes vs Villains has started.";
+    case proto::HvStage::staged:
+        return was == proto::HvStage::started ? "Heroes vs Villains has stopped."
+                                              : "Heroes vs Villains is ready for the host to start.";
+    case proto::HvStage::off: break;
+    }
+    return "Heroes vs Villains is off.";
+}
+
 std::optional<Command> ParseCommand(std::string_view text) {
     while (!text.empty() && text.front() == ' ') text.remove_prefix(1);
     while (!text.empty() && text.back() == ' ') text.remove_suffix(1);

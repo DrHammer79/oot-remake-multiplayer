@@ -142,8 +142,9 @@ private:
 };
 
 // The chat line a player gets on becoming a spirit (Q5: no automatic rise on stairs or ledges, X rises).
-inline constexpr std::string_view kButtonsLine =
-    "Spirit: stick flies, X up, B down, A at a ladder or crawlspace, left stick press hops to a Hero";
+// Two lines: each one banner page.
+inline constexpr std::string_view kButtonsLine = "Spirit: stick flies, X up, B down, left stick press hops to a Hero";
+inline constexpr std::string_view kClimbLine = "Spirit: A goes up a ladder or through a crawlspace";
 // After it, with Malice spawns on (design-hv-open-options-0152 M2).
 inline constexpr std::string_view kRaiseLine = "Spirit: Y beside an enemy raises one more of it (Malice)";
 inline constexpr std::uint64_t kButtonsLineGapMs = 30000;  // (not again this soon: every possession's end is one)

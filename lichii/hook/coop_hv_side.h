@@ -44,6 +44,16 @@ inline constexpr std::string_view kHeroesWon = "The Heroes beat the game!";
 inline constexpr std::string_view kVillainsWon = "The Villains stopped the Heroes!";
 // `line` is one of them.
 bool MatchLine(std::string_view line);
+// `line` tells who won: MatchLine, or a round's end. Its banner page waits its turn however long the lines before it
+// take (CoopNativeUi::ChatIn::keep): the others go stale after 20 s.
+bool EndLine(std::string_view line);
+
+// Our own side's lines (OnSides) and what a Villain's or a spirit's follow with. A new side makes the ones before it
+// wrong: `first` begins such a set, `more` follows it (CoopNativeUi::ChatIn::topic).
+enum class OwnSide : std::uint8_t { none, first, more };
+OwnSide OwnSideLine(std::string_view line);
+inline constexpr std::string_view kTakeLine = "Run into an enemy to take it over.";
+inline constexpr std::string_view kLeaveLine = "Left stick press: leave an enemy, or hop to the next Hero.";
 
 // The session's sides and round, as the server last said. One per game (the glue keeps it under its mutex).
 class Book {

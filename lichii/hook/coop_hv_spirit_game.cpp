@@ -689,6 +689,7 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<st
             g.buttons_line_ms = now;
             std::lock_guard lock(s.mutex);
             s.lines.emplace_back(sp::kButtonsLine);
+            s.lines.emplace_back(sp::kClimbLine);
             if (settings.malice) s.lines.emplace_back(sp::kRaiseLine);
         }
     }

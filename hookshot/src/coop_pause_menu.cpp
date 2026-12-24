@@ -1078,7 +1078,7 @@ void Menu::HvSetupLines(std::vector<Line>& out, bool guest) const {
                            HvPlaceHeld(s.place).empty();
         if (alone && !starting) {
             out.push_back({Action("Test alone", ""), Act::kHvTestAlone,
-                           "Starts it with nobody else, to try it (the chat says \"hv setup: test alone\")."});
+                           "Starts it with nobody else, to try it."});
         }
         return;
     }

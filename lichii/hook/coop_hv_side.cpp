@@ -7,10 +7,20 @@
 #include <algorithm>
 #include <cctype>
 
+#include "coop_hv_spirit.h"
+
 namespace CoopHvSide {
 namespace {
 
 namespace proto = coop::protocol;
+
+constexpr std::string_view kLowered = "The host lowered the number of Villains: you are a Hero now.";
+constexpr std::string_view kModeOff = "Heroes vs Villains is off: you are a Hero again.";
+constexpr std::string_view kHeroNow = "You are a Hero now.";
+constexpr std::string_view kTakenOut = "You were taken out: you are a Villain now.";
+constexpr std::string_view kVillainOnStart = "You are a Villain once the host starts.";
+constexpr std::string_view kVillainNow = "You are a Villain now.";
+constexpr std::string_view kRoundOver = "The round is over";
 
 std::string Lower(std::string_view s) {
     std::string out(s);
@@ -179,18 +189,18 @@ std::vector<std::string> Book::OnSides(const proto::SideState& s, std::uint8_t s
         const bool changed = now[p] != sides_[p];
         if (p == self) {
             if (changed && own_reason == proto::SideReason::lowered) {
-                lines.push_back("The host lowered the number of Villains: you are a Hero now.");
+                lines.emplace_back(kLowered);
             } else if (changed && own_reason == proto::SideReason::mode_off) {
-                lines.push_back("Heroes vs Villains is off: you are a Hero again.");
+                lines.emplace_back(kModeOff);
             } else if (changed || (!told_ && now[p] == proto::HvSide::villain)) {
-                lines.push_back(now[p] != proto::HvSide::villain ? "You are a Hero now."
-                                : own_reason == proto::SideReason::infected
-                                    ? "You were taken out: you are a Villain now. Run into an enemy to take it over."
-                                : staged
-                                    ? "You are a Villain once the host starts: then run into an enemy to take it over."
-                                    : "You are a Villain: run into an enemy to take it over.");
+                // (one sentence a line, each one banner page: a longer line was cut mid-sentence)
+                lines.emplace_back(now[p] != proto::HvSide::villain              ? kHeroNow
+                                   : own_reason == proto::SideReason::infected ? kTakenOut
+                                   : staged                                    ? kVillainOnStart
+                                                                               : kVillainNow);
                 if (now[p] == proto::HvSide::villain) {
-                    lines.push_back("Left stick press: leave an enemy, or hop to the next Hero.");
+                    lines.emplace_back(kTakeLine);
+                    lines.emplace_back(kLeaveLine);
                 }
             } else if (own_reason == proto::SideReason::villains_full) {
                 lines.push_back("Every Villain place is taken: you stay a Hero.");
@@ -218,6 +228,21 @@ bool MatchLine(std::string_view line) {
     return line == kHeroesWon || line == kVillainsWon;
 }
 
+bool EndLine(std::string_view line) {
+    return MatchLine(line) || line.substr(0, kRoundOver.size()) == kRoundOver;
+}
+
+OwnSide OwnSideLine(std::string_view line) {
+    for (const std::string_view l : {kLowered, kModeOff, kHeroNow, kTakenOut, kVillainOnStart, kVillainNow}) {
+        if (line == l) return OwnSide::first;
+    }
+    for (const std::string_view l : {kTakeLine, kLeaveLine, CoopHvSpirit::kButtonsLine, CoopHvSpirit::kClimbLine,
+                                     CoopHvSpirit::kRaiseLine}) {
+        if (line == l) return OwnSide::more;
+    }
+    return OwnSide::none;
+}
+
 std::vector<std::string> Book::OnRound(const proto::RoundState& r, std::uint8_t self, bool rounds_on) {
     std::vector<std::string> lines;
     const proto::RoundPhase was = round_.phase;
@@ -229,14 +254,14 @@ std::vector<std::string> Book::OnRound(const proto::RoundState& r, std::uint8_t 
                         ", " + Clock(r.seconds_left) + ".");
     } else if (r.phase == proto::RoundPhase::ended && was != proto::RoundPhase::ended) {
         if (r.winner == proto::RoundWinner::none) {
-            lines.push_back("The round is over.");
+            lines.emplace_back(std::string(kRoundOver) + ".");
         } else if (!rounds_on) {
             lines.emplace_back(r.winner == proto::RoundWinner::heroes ? kHeroesWon : kVillainsWon);
         } else {
             const bool heroes = r.winner == proto::RoundWinner::heroes;
             const bool mine = (SideOf(self) == proto::HvSide::hero) == heroes;
-            lines.push_back(std::string("The round is over: the ") + (heroes ? "Heroes" : "Villains") + " win." +
-                            (mine ? " Your side won." : ""));
+            lines.push_back(std::string(kRoundOver) + ": the " + (heroes ? "Heroes" : "Villains") + " win.");
+            if (mine) lines.push_back("Your side won.");
         }
     } else if (r.phase == proto::RoundPhase::none && was == proto::RoundPhase::running) {
         lines.push_back("The host stopped the round.");
@@ -249,18 +274,26 @@ std::vector<std::string> Book::OnRound(const proto::RoundState& r, std::uint8_t 
 }
 
 std::vector<std::string> Book::OnScore(const proto::HvScore& s, const Names& name) {
-    std::string banished, taken;
-    const auto add = [&](std::string& to, std::uint8_t player, std::uint8_t count) {
-        if (count == 0) return;
-        to += (to.empty() ? "" : ", ") + name(player) + " " + std::to_string(count);
+    // Two names a line at most: a line of all sixteen was several banner pages, cut between a name and its count.
+    constexpr std::size_t kNames = 2;
+    std::vector<std::string> banished, taken;
+    const auto add = [&](std::vector<std::string>& to, std::uint8_t player, std::uint8_t count) {
+        if (count != 0) to.push_back(name(player) + " " + std::to_string(count));
     };
     for (const proto::ScoreEntry& e : s.players) {
         add(banished, e.player, e.banished);
         add(taken, e.player, e.taken_out);
     }
     std::vector<std::string> lines;
-    if (!banished.empty()) lines.push_back("Villains banished: " + banished + ".");
-    if (!taken.empty()) lines.push_back("Taken out: " + taken + ".");
+    const auto tell = [&](const std::string& what, const std::vector<std::string>& all) {
+        for (std::size_t i = 0; i < all.size(); i += kNames) {
+            std::string line = what;
+            for (std::size_t k = i; k < std::min(i + kNames, all.size()); ++k) line += (k == i ? "" : ", ") + all[k];
+            lines.push_back(line + ".");
+        }
+    };
+    tell("Villains banished: ", banished);
+    tell("Taken out: ", taken);
     return lines;
 }
 

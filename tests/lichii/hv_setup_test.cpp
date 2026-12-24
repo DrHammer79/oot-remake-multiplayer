@@ -75,3 +75,23 @@ TEST_CASE("heroes villains setup: the hv setup line and the preflight lines") {
     // Spirit and kinds missing are one line for the player: run Update.
     CHECK(CoopHvSetup::OwnLines(proto::HvPreflight{0, {{2, proto::kHvCheckNoSpirit | proto::kHvCheckKinds}}}, 2).size() == 1);
 }
+
+// The hv setup line is the log's: on the banner it was several pages.
+TEST_CASE("heroes villains setup: the players are told one short line, and only of a change") {
+    using CoopHvSetup::PlayerLine;
+    using Stage = proto::HvStage;
+    const auto setup = [](Stage stage, std::uint32_t number) {
+        proto::HvSetup s;
+        s.stage = stage;
+        s.number = number;
+        return s;
+    };
+    CHECK(PlayerLine(Stage::off, 0, setup(Stage::staged, 1)) == "Heroes vs Villains is ready for the host to start.");
+    CHECK(PlayerLine(Stage::staged, 1, setup(Stage::staged, 2)).empty());   // a changed value
+    CHECK(PlayerLine(Stage::staged, 2, setup(Stage::started, 2)) == "Heroes vs Villains has started.");
+    CHECK(PlayerLine(Stage::started, 2, setup(Stage::started, 2)).empty());
+    CHECK(PlayerLine(Stage::started, 2, setup(Stage::started, 3)) == "Heroes vs Villains has started.");
+    CHECK(PlayerLine(Stage::started, 3, setup(Stage::staged, 3)) == "Heroes vs Villains has stopped.");
+    CHECK(PlayerLine(Stage::staged, 3, setup(Stage::off, 3)) == "Heroes vs Villains is off.");
+    CHECK(PlayerLine(Stage::off, 0, setup(Stage::off, 0)).empty());
+}
