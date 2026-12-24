@@ -59,8 +59,9 @@ inline constexpr std::uint64_t kRowCount = 0x10;
 inline constexpr std::uint64_t kRowEntries = 0x18;
 inline constexpr std::uint64_t kEntryActor = 0xa8;    // an entry's vtable: (entry, holder's actor) -> the held actor
 inline constexpr std::uint64_t kAnimation = 0x40;     // components: her animation, asked by main+0xacd6d0
-// The play request (main+0x2022a0): +0 actor, +8 name, +0x10 slot (s32), +0x14 rate, +0x18 and +0x1c -1 (unset).
-inline constexpr std::uint64_t kRequestSize = 0x20;
+// The play request (main+0x2022a0): +0 actor, +8 name, +0x10 slot (s32), +0x14 rate, +0x18 and +0x1c -1 (unset),
+// +0x20 skip if it plays already, +0x28 the asking node: both 0, as in every play the Mover asks for.
+inline constexpr std::uint64_t kRequestSize = 0x30;
 // ModelBind: bound to something, as its unbind asks (main+0x960340).
 inline constexpr std::uint64_t kBindActorBone = 0x80;  // s32, -1 none
 inline constexpr std::uint64_t kBindLink = 0x20;
