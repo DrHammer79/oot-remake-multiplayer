@@ -2059,7 +2059,11 @@ void Director::NoteOwnerShows(std::uint8_t boss, std::string_view animation) {
     if (proto::anim::IsPreBattle(animation)) {
         s = HerStart::waits;
     } else if (proto::anim::IsEvent(animation)) {
-        s = HerStart::dropped;  // (the door's cutscene shows the same: her wait after it takes this back)
+        // (the door's cutscene shows the same: her wait after it takes this back)
+        if (s != HerStart::dropped && s != HerStart::on_already) s = HerStart::dropping;
+    } else if (s == HerStart::dropping) {
+        // Her owner left in the middle of it and she is ours now, our game never having taken it: still owed.
+        if (!ours_now_) s = HerStart::dropped;
     } else if (s == HerStart::unknown) {
         s = HerStart::on_already;
     }
