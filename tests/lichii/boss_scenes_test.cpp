@@ -3994,6 +3994,15 @@ TEST_CASE("fix-gohma-second-in-0152: second through her door: our door event alo
         d.Tick(GohmaAt(ours), {}, 10'000'000);
         CHECK(d.AppearDue(kGohma));  // her drop is still to come
     }
+    // Seen as asked by name all the same (not found by the search): still our door's event, not skipped (review).
+    Director n;
+    n.Receive(Scene(2, kGohma, proto::BossSceneKind::intro_start, kInRoom));
+    n.Tick(GohmaAt(false), {}, 1'000'000);
+    n.Tick(GohmaAt(false, true), Took("Dm_Deku_BossIn"), 1'200'000);
+    n.Receive(Scene(2, kGohma, proto::BossSceneKind::intro_end, kInRoom));
+    const Actions kept = n.Tick(GohmaAt(false, true), {}, 5'000'000);
+    CHECK_FALSE(kept.skip);
+    CHECK(Logged(kept, "but it is our own door's event, which ends by itself: not skipped"));
     // Another boss's intro is skipped as before, every 0.5 s until it is gone.
     Local in = FireAt(VolvRoom(), 2, true);
     in.boss_made = true;
