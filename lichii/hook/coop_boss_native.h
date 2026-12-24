@@ -1279,6 +1279,10 @@ public:
     // owner's was then put over: lost to its AI all the same (fix-pr-511-handover-r2-0152: Volvagia back at her first
     // owner, whose AI had played 'Appear' in the room alone, stayed down too). Not one left from before the put move.
     void NoteCoveredPlay(std::uint64_t actor, std::string_view name, std::int32_t slot = 0);
+    // The owner's animation on a copy's slot (the Mover, each game frame). One shown in the put move is not given back:
+    // the body is past it, its AI is a step behind and comes after by itself (A 54318-54374: 'Appear' at frame 45 on
+    // Volvagia, her AI's own refused play 'InGroundWait'; played, she sank again and came up a second time).
+    void NoteShownPlay(std::uint64_t actor, std::string_view name, std::int32_t slot = 0);
     // P2 (coop_boss_sisters.h): this boss is alive and fighting here (its fight begun, no event on it, not dying).
     bool FightRuns(std::uint64_t actor) const;
     // P2: ours and fighting: its AI chooses again from its root brain verb, `wait` steps from now (at least
@@ -1441,6 +1445,7 @@ public:
     // Row 287: the count is of falls in a row. A boss seen in its room for this many walks since its last fall is
     // guarded anew (tester-01111: after 3 falls the guard had left him for the rest of the fight).
     static constexpr int kFallCalmWalks = 600;
+    static constexpr std::size_t kMaxShownPlays = 32;
     static constexpr std::size_t kMaxWants = 64;
     static constexpr std::size_t kMaxSkippedKept = 8;
     static constexpr std::size_t kMaxHeld = 8;  // copy bosses held at once (more: not held)
@@ -1731,6 +1736,8 @@ private:
         // fix-pr-511-handover-r2-0152: its own AI was in the put move already when it was put in (its module goes on),
         // else the body's animation then (NoteCoveredPlay: left from the move before); the slot-0 play given back in
         // this take-over (StillWatch plays it once more if the body never left the animation it was handed over in).
+        // shown_plays: the owner's animations its slots showed in the put move (NoteShownPlay).
+        std::vector<std::pair<std::int32_t, std::string>> shown_plays{};
         bool put_continues = false;
         std::string put_over{};
         std::string given_play{};

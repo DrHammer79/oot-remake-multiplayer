@@ -1767,6 +1767,9 @@ public:
                     ++boss_anim->replays;
                 }
             }
+            if (p.boss && shows) {
+                CoopBossNative::TheTable().NoteShownPlay(p.address, p.name, p.slot);  // (a boss resumed: GiveBackPlay)
+            }
             if (p.slot == 0) {
                 // The owner plays what the copy's own AI had asked for: that ask is answered, never given back later.
                 if (const auto w = wanted_.find(p.address);
