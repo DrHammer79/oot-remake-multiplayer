@@ -98,6 +98,7 @@ std::atomic<std::uint64_t> g_hooks{0};
 std::mutex g_mine_mutex;
 std::optional<coop::protocol::ModList> g_mine;   // (the mods with zero hashes until g_hashed)
 bool g_hashed = false;                           // (g_mine_mutex)
+coop::protocol::ModList g_looks;   // the looks-only mods that are on (g_mine_mutex; zero hashes until read, after g_mine's)
 CoopExitThread::Thread g_hasher;   // (crash-age-0130: coop_exit_thread.h)
 std::atomic<bool> g_stop_hashing{false};
 // (mod API v2) The module's table and co-op's own busy answer (SetGame).
@@ -248,14 +249,19 @@ void MatchLine(std::string line) {
     if (g_match_lines.size() < 32) g_match_lines.push_back(std::move(line));
 }
 
-// The mods every player needs alike that this game has, on (wanted) or off, by MOD_LIST id; with their row names.
-std::vector<coop::protocol::InstalledMod> MatchInstalled(std::vector<std::pair<std::string, std::string>>* names) {
+// The mods this game has that are matched to the host's (CoopMods::Matched), on (wanted) or off, by MOD_LIST id; with
+// their row names.
+std::vector<coop::protocol::InstalledMod> MatchInstalled(const coop::protocol::ModList& host,
+                                                         std::vector<std::pair<std::string, std::string>>* names) {
+    const auto host_lists = [&](const std::string& id) {
+        return std::any_of(host.mods.begin(), host.mods.end(), [&](const auto& e) { return e.id == id; });
+    };
     std::vector<coop::protocol::InstalledMod> out;
     const std::vector<CoopMods::Mod> mods = g_loader->Mods();
     for (const CoopMods::Row& row : g_loader->Rows()) {
         for (const CoopMods::Mod& m : mods) {
             if (m.name != row.name || m.internal || m.folder_off || !m.listable ||
-                m.manifest.share != CoopMods::Share::Everyone) {
+                !CoopMods::Matched(m, host_lists(m.manifest.id))) {
                 continue;
             }
             out.push_back({m.manifest.id, m.manifest.version.substr(0, coop::protocol::kMaxModVersionChars), row.on});
@@ -347,6 +353,7 @@ void MatchTick() {
         const std::lock_guard lock(g_mine_mutex);
         mine = g_mine;
         hashed = g_hashed;
+        if (mine && v.host_list) mine = CoopModShare::WithLooks(std::move(*mine), g_looks, *v.host_list);
     }
     f.lists_known = v.host_list.has_value() && hashed;
     f.at_title = CoopTitle::Up();
@@ -359,7 +366,7 @@ void MatchTick() {
     coop::protocol::MatchPlan plan;
     std::vector<std::pair<std::string, std::string>> names;
     if (f.guest && f.lists_known) {
-        plan = coop::protocol::match_plan(*v.host_list, MatchInstalled(&names), mine ? &*mine : nullptr);
+        plan = coop::protocol::match_plan(*v.host_list, MatchInstalled(*v.host_list, &names), mine ? &*mine : nullptr);
     }
     CoopMatchHost::Out out = g_matcher.Tick(f, plan);
     for (std::string& l : out.lines) MatchLine(std::move(l));
@@ -369,17 +376,27 @@ void MatchTick() {
     }
 }
 
-// The mods every player needs alike: on in this run (its game files indexed, or its code to be loaded), not "own".
-std::vector<CoopMods::Mod> SharedMods() {
-    std::vector<CoopMods::Mod> out;
+// The mods on in this run (their game files indexed, or their code to be loaded): `shared`, those every player needs
+// alike, and `looks`, those that are the player's own by their files alone (one whose mod.json says "own" is in neither).
+struct ModsOn {
+    std::vector<CoopMods::Mod> shared;
+    std::vector<CoopMods::Mod> looks;
+};
+ModsOn SharedMods() {
+    ModsOn out;
     const std::vector<CoopMods::Mod> mods = g_loader->Mods();
     for (const CoopMods::Row& row : g_loader->Rows()) {
         if (!(row.on_now || (row.has_code && row.on))) {
             continue;
         }
         for (const CoopMods::Mod& m : mods) {
-            if (m.name == row.name && !m.internal && m.manifest.share == CoopMods::Share::Everyone) {
-                out.push_back(m);
+            if (m.name != row.name || m.internal) {
+                continue;
+            }
+            if (CoopMods::Counts(m) == CoopMods::Share::Everyone) {
+                out.shared.push_back(m);
+            } else if (!m.manifest.share_said) {
+                out.looks.push_back(m);
             }
         }
     }
@@ -407,7 +424,8 @@ coop::protocol::ModEntry Entry(const CoopMods::Mod& m, const coop::protocol::Mod
     return {m.manifest.id, m.manifest.version.substr(0, coop::protocol::kMaxModVersionChars), hash};
 }
 
-void Hash(std::vector<CoopMods::Mod> mods) {
+// The mods' entries with their hashes; nothing when the game ends meanwhile.
+std::optional<coop::protocol::ModList> HashList(const std::vector<CoopMods::Mod>& mods) {
     coop::protocol::ModList list;
     const std::function<bool()> stop = [] { return g_stop_hashing.load(); };
     for (const CoopMods::Mod& m : mods) {
@@ -422,16 +440,36 @@ void Hash(std::vector<CoopMods::Mod> mods) {
         };
         const auto h = CoopMods::HashMod(m, &stop, &stand_in);
         if (!h) {
-            return;  // stopped
+            return std::nullopt;  // stopped
         }
         coop::protocol::ModHash hash = Combined(*h);
         if (hash != coop::protocol::ModHash{}) coop::protocol::mark_hash_way(hash, CoopRando::ShareHashWay(m.folder));
         list.mods.push_back(Entry(m, hash));
     }
-    CoopRuntime::Log("coop: mods: " + std::to_string(list.mods.size()) + " shared mods ready for co-op");
+    return list;
+}
+
+void Hash(ModsOn mods) {
+    std::optional<coop::protocol::ModList> list = HashList(mods.shared);
+    if (!list) return;
+    CoopRuntime::Log("coop: mods: " + std::to_string(list->mods.size()) + " shared mods ready for co-op");
+    {
+        const std::lock_guard lock(g_mine_mutex);
+        g_mine = std::move(*list);
+        g_hashed = true;
+    }
+    // The looks-only mods after them, so nobody waits for these to join: only a host before 0.15.2 lists them.
+    list = HashList(mods.looks);
+    if (!list) return;
     const std::lock_guard lock(g_mine_mutex);
-    g_mine = std::move(list);
-    g_hashed = true;
+    g_looks = std::move(*list);
+}
+
+// Each mod's place in co-op, once per start (a player's log then says why a mod was matched).
+void LogCounts() {
+    for (const CoopMods::Mod& m : g_loader->Mods()) {
+        if (!m.internal) CoopRuntime::Log("coop: mods: " + m.name + ": " + CoopMods::CountsLine(m));
+    }
 }
 
 void StartSharing() {
@@ -439,6 +477,10 @@ void StartSharing() {
     p.mine = []() -> std::optional<coop::protocol::ModList> {
         const std::lock_guard lock(g_mine_mutex);
         return g_mine;
+    };
+    p.look = []() -> std::optional<coop::protocol::ModList> {
+        const std::lock_guard lock(g_mine_mutex);
+        return g_looks;
     };
     p.hashed = [] {
         const std::lock_guard lock(g_mine_mutex);
@@ -483,15 +525,20 @@ void StartSharing() {
     };
     // The mods (and the seed played) are known now, their hashes in a while: the others are told at once which seed
     // this game plays, so nobody on another one is let into its world meanwhile (row 281).
-    std::vector<CoopMods::Mod> mods = SharedMods();
-    coop::protocol::ModList early;
-    for (const CoopMods::Mod& m : mods) {
-        if (early.mods.size() == coop::protocol::kMaxModEntries) break;
-        early.mods.push_back(Entry(m, {}));
-    }
+    LogCounts();
+    ModsOn mods = SharedMods();
+    const auto early = [](const std::vector<CoopMods::Mod>& of) {
+        coop::protocol::ModList list;
+        for (const CoopMods::Mod& m : of) {
+            if (list.mods.size() == coop::protocol::kMaxModEntries) break;
+            list.mods.push_back(Entry(m, {}));
+        }
+        return list;
+    };
     {
         const std::lock_guard lock(g_mine_mutex);
-        g_mine = std::move(early);
+        g_mine = early(mods.shared);
+        g_looks = early(mods.looks);
     }
     CoopModShare::SetProvider(std::move(p));
     g_hasher = std::thread(Hash, std::move(mods));
