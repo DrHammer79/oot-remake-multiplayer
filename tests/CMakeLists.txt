@@ -504,6 +504,8 @@ target_sources(coop_tests PRIVATE hookshot/module_test.cpp hookshot/draw_test.cp
   hookshot/pause_tab_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_pause_tab.cpp
   hookshot/title_native_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_title_native.cpp
   hookshot/problem_ask_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_problem_ask.cpp
+  hookshot/player_report_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_player_report.cpp
+  hookshot/report_picture_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_report_picture.cpp
   hookshot/stuck_load_test.cpp
   hookshot/auto_press_test.cpp
   hookshot/navi_glow_test.cpp

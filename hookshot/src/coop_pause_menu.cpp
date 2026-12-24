@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "coop_pause_menu.h"
+#include "coop_player_report.h"   // design-ingame-bug-report-0153: its kinds and limits
 
 #include "coop_text_fit.h"
 
@@ -495,6 +496,7 @@ const char* PageWord(Page page) {
     case Page::kTrial: return "trial";
     case Page::kTrialFeats: return "trial-feats";
     case Page::kCustomDifficulty: return "custom-difficulty";
+    case Page::kReport: return "report";
     }
     return "unknown";
 }
@@ -1413,6 +1415,18 @@ std::vector<Menu::Line> Menu::Lines() const {
                                "The model applies at the next start. Press twice to restart the game now (save first)."});
             }
         }
+        // design-ingame-bug-report-0153: over Settings, where the page's 7 rows have the room (a custom model's Restart
+        // row or the title's extra rows take it for a while; the key opens the page all the same)
+        if (report_.here && out.size() + 2 + (title_ && !InSession() && session_.trial.shown ? 1 : 0) <= 7) {
+            // (another player's report went out: the row's own name says so, the - menu's buttons show names only)
+            if (report_.with.empty()) {
+                out.push_back({PageRow("Report a problem", ""), Act::kOpenReport, kReportHelp});
+            } else {
+                out.push_back({PageRow("Add your report", ""), Act::kOpenReport,
+                               CoopI18n::TrAround("", report_.with, " sent a problem report. Add yours, so the team sees both sides."),
+                               true});
+            }
+        }
         out.push_back({PageRow("Settings", ""), Act::kOpenSettings, kSettingsHelp});   // (M17: a button, no value)
         // design-rogue-core P1b: on the title (no file played, no Game rules page there) Trial of Courage starts from
         // here too, with no Host or Join; the pause tab reaches it by Game rules > Game modes.
@@ -1798,6 +1812,9 @@ std::vector<Menu::Line> Menu::Lines() const {
             out.push_back({Toggle("Use Steam", options_.steam == 1), Act::kSteam,
                            "On: Steam friends' games, Steam codes and Steam's relays. Off: nothing of Steam starts."});
         }
+        break;
+    case Page::kReport:
+        ReportLines(out);
         break;
     case Page::kYourGame:
         YourGameLines(out, host || (session_.by_launcher && (session_.hosting || host_now)));
@@ -2333,7 +2350,7 @@ bool Menu::BackLeaves() const {
     case Page::kMain: return true;
     case Page::kJoin: return !seed_offer_ && (!title_ || InSession());   // (the title's Join page: back to the list; a seed offer: No)
     case Page::kFind: return title_;
-    case Page::kAddress: case Page::kFindOptions: case Page::kTrial: case Page::kTrialFeats: return true;
+    case Page::kAddress: case Page::kFindOptions: case Page::kTrial: case Page::kTrialFeats: case Page::kReport: return true;
     case Page::kCustomize: return false;
     case Page::kHost:
     case Page::kLocal:
@@ -2464,6 +2481,7 @@ void Menu::Open(Page page) {
     case Page::kFind: act = Act::kOpenFind; break;
     case Page::kYourGame: act = Act::kOpenYourGame; break;
     case Page::kInvite: act = Act::kOpenInvite; break;
+    case Page::kReport: act = Act::kOpenReport; break;
     // (the deeper pages open through the page above them, so B goes back the way the rows would have come)
     case Page::kConnection: Open(Page::kYourGame); Decide(Act::kOpenConnection); return;
     case Page::kAddress: Open(Page::kJoin); Decide(Act::kOpenAddress); return;   // (P2: the pause Join's Type an address)
@@ -2648,6 +2666,95 @@ void Menu::SetSkipTitle(bool on) {
     if (same != after.end()) selected_ = static_cast<std::size_t>(same - after.begin());
 }
 
+// design-ingame-bug-report-0153: the Report a problem page.
+void Menu::SetReport(ReportState state) {
+    const auto before = Lines();
+    const Act act = selected_ < before.size() ? before[selected_].act : Act::kNone;
+    const bool answer = !state.said.empty() && !state.sending && state.said != report_.said;
+    report_ = std::move(state);
+    if (page_ != Page::kMain && page_ != Page::kReport) return;
+    // (how a Send ended shows on any row until the next press; the Send row keeps it: ReportLines)
+    if (answer && page_ == Page::kReport && !typing_) note_ = {report_.said};
+    const auto after = Lines();   // (a row came or went, here or on the page itself: the cursor stays on its row)
+    const auto same = std::find_if(after.begin(), after.end(), [act](const Line& l) { return l.act == act; });
+    if (same != after.end()) selected_ = static_cast<std::size_t>(same - after.begin());
+    Clamp();
+}
+
+void Menu::ClearReport() {
+    if (typing_act_ == Act::kReportText) EndTyping(true);
+    report_draft_ = {};
+}
+
+void Menu::ReportLines(std::vector<Line>& out) const {
+    const int kinds = static_cast<int>(CoopPlayerReport::kKinds.size());
+    const int kind = report_draft_.kind;
+    out.push_back({Choice("About", kind >= 0 && kind < kinds ? CoopPlayerReport::kKinds[static_cast<std::size_t>(kind)].label
+                                                             : "Choose"),
+                   Act::kReportAbout, "What went wrong: Left and Right pick the nearest one. That alone is enough to send."});
+    if (!report_.with.empty()) {   // phase 2A: another player's report went out; ours goes beside it unless they say no
+        Row with = Choice("Together with", report_draft_.with ? report_.with : "Nobody");
+        with.own_value = report_draft_.with;   // (their name)
+        out.push_back({std::move(with), Act::kReportWith,
+                       "This player just sent a report. Yours goes beside it, so the team sees both sides. Nobody: a report "
+                       "of its own."});
+    }
+    // (the row shows the text's end while it is typed, its start else; the window's field has it whole: Field)
+    constexpr std::size_t kShown = 24;
+    const std::string& text = report_draft_.text;
+    std::string value;
+    if (typing_ && typing_act_ == Act::kReportText) {
+        if (text.size() > kShown) {
+            std::size_t from = text.size() - kShown;
+            while (from < text.size() && (static_cast<unsigned char>(text[from]) & 0xC0) == 0x80) ++from;
+            value = "..." + text.substr(from);
+        } else {
+            value = text;
+        }
+        value += "_";
+    } else {
+        value = text.empty() ? Ph("Type") : text.size() > kShown ? text.substr(0, Utf8Start(text, kShown)) + "..." : text;
+    }
+    Row words = Action("What happened?", std::move(value));
+    words.own_value = true;
+    out.push_back({std::move(words), Act::kReportText,
+                   "Where were you? What were you doing? What should have happened? What happened instead? Please leave "
+                   "out names."});
+    using P = ReportState::Picture;
+    if (report_.picture == P::kNone) {
+        Row none = Choice("Picture", "None");
+        none.left = none.right = false;
+        none.fixed = true;
+        out.push_back({std::move(none), Act::kReportPicture,
+                       report_.menu_open ? "A menu was open, so no picture was taken: press the report key (F7) in play."
+                                         : "Press the report key (F7 unless you changed it) in play to take one."});
+    } else {
+        const int s = report_.taken_s;
+        const std::string when = report_.picture == P::kMaking ? "On"
+                                 : s < 10                       ? "On, just now"
+                                 : s < 60 ? "On, " + std::to_string(s / 10 * 10) + " s ago"
+                                          : "On, " + std::to_string(s / 60) + " min ago";
+        out.push_back({Choice("Picture", report_draft_.picture ? when : "Off"), Act::kReportPicture,
+                       "The game as it was when you pressed the key. It can show names on the screen: Off leaves it out."});
+    }
+    out.push_back({Action("What is sent", ""), Act::kReportWhat,
+                   "Your words, the picture, where you were, the version and the last co-op lines of the log. Names, "
+                   "addresses and codes are masked. Only the Squadala team gets it.",
+                   false, true});
+    const bool ready = CoopPlayerReport::CanSend(kind, text);
+    // How the last Send stands: in the row's cell and its help, which both the - menu's page and the window draw (the gold
+    // line only the window does). A new report picked or typed since: the row is that one's again.
+    const bool told = !report_.said.empty() && (report_.sending || report_.refused || !ready);
+    out.push_back({Action("Send", told ? report_.brief : "", !ready || report_.sending), Act::kReportSend,
+                   told     ? report_.said
+                   : !ready ? std::string(kReportNotReady)
+                   : InSession() && (report_.with.empty() || !report_draft_.with)
+                       ? "Sends this report to the Squadala team. The others in your game are told you sent one, so they can "
+                         "add theirs."
+                       : "Sends this report to the Squadala team. The game goes on."});
+    out.push_back({Action("Cancel", ""), Act::kReportCancel, "Drops this report. Nothing is sent."});
+}
+
 void Menu::SetMicrophones(std::optional<std::vector<std::string>> listed) {
     const auto before = Lines();
     const Act act = selected_ < before.size() ? before[selected_].act : Act::kNone;
@@ -2695,6 +2802,7 @@ std::string* Menu::Typed() {
     case Act::kJoinPassword: return &join_password_;
     case Act::kFindSearch: return &find_search_;
     case Act::kNewPassword: return &new_password_;
+    case Act::kReportText: return &report_draft_.text;
     case Act::kHostPort:
     case Act::kJoinPort: return &port_text_;
     default: break;
@@ -2773,6 +2881,7 @@ void Menu::EndTyping(bool keep) {
     drop_open_paste_ = std::exchange(paste_on_open_, false);
     typing_act_ = Act::kNone;
     typing_fresh_ = false;
+    if (act == Act::kReportText) return;   // (the report's words stay however the typing ends: Esc never loses them)
     if (act == Act::kRelay || act == Act::kRoom) {   // (the relay and the room name: saved when changed)
         std::string& field = act == Act::kRelay ? options_.relay : options_.relay_room;
         field = std::string(Trim(field));
@@ -3073,7 +3182,8 @@ bool Menu::Press(Input input) {
             return true;
         }
         if (line->row.fixed) {
-            note_ = {kNotNow, line->help};   // (the help alone is what selecting it showed: the press would look dead)
+            // (the help alone is what selecting it showed: the press would look dead)
+            note_ = {kNotNow, line->act == Act::kReportSend && !report_.sending ? std::string(kReportNotReady) : line->help};
             return true;
         }
         Decide(line->act);
@@ -3107,6 +3217,10 @@ bool Menu::Press(Input input) {
             Go(Page::kMain, Act::kOpenLocal);
             break;
         case Page::kSettings: Go(Page::kMain, Act::kOpenSettings); break;
+        case Page::kReport:
+            Go(Page::kMain, Act::kOpenReport);
+            if (std::exchange(report_by_key_, false)) return false;   // (opened over the game by its key: the menu closes)
+            break;
         case Page::kCommands: Go(Page::kSetControls, Act::kOpenCommands); break;
         case Page::kYourGame: Go(Page::kMain, Act::kOpenYourGame); break;
         case Page::kInvite: Go(Page::kMain, Act::kOpenInvite); break;
@@ -3169,6 +3283,32 @@ bool Menu::Press(Input input) {
 
 void Menu::Decide(Act act) {
     switch (act) {
+    case Act::kOpenReport:   // design-ingame-bug-report-0153
+        report_by_key_ = false;
+        Go(Page::kReport);
+        request_ = Request{Request::Kind::kReportOpen, {}};
+        break;
+    case Act::kReportText:
+        typing_ = true;
+        typing_act_ = Act::kReportText;
+        typing_fresh_ = false;
+        break;
+    case Act::kReportAbout:
+    case Act::kReportWith:
+    case Act::kReportPicture:
+        Change(act, 1);
+        break;
+    case Act::kReportWhat: break;   // (read only)
+    case Act::kReportSend:
+        request_ = Request{Request::Kind::kReportSend, {}};
+        break;
+    case Act::kReportCancel: {
+        ClearReport();
+        const bool by_key = std::exchange(report_by_key_, false);
+        Go(Page::kMain, Act::kOpenReport);
+        request_ = Request{Request::Kind::kReportCancel, by_key ? "close" : ""};
+        break;
+    }
     case Act::kSeedYes:
         if (seed_offer_ && seed_offer_->state == SeedOffer::State::kAsk && !seed_offer_->yes.empty()) {
             request_ = Request{Request::Kind::kSeedYes, {}};
@@ -3748,6 +3888,16 @@ void Menu::Decide(Act act) {
 
 void Menu::Change(Act act, int step) {
     switch (act) {
+    case Act::kReportAbout: {   // design-ingame-bug-report-0153
+        const int n = static_cast<int>(CoopPlayerReport::kKinds.size());
+        int& kind = report_draft_.kind;
+        kind = kind < 0 ? (step < 0 ? n - 1 : 0) : (kind + (step < 0 ? n - 1 : 1)) % n;
+        break;
+    }
+    case Act::kReportWith: report_draft_.with = !report_draft_.with; break;
+    case Act::kReportPicture:
+        if (report_.picture != ReportState::Picture::kNone) report_draft_.picture = !report_draft_.picture;
+        break;
     case Act::kLook: {
         const auto& list = CoopTitleMenu::Colours();
         const auto at = std::find(list.begin(), list.end(), options_.colour);
@@ -4399,6 +4549,10 @@ bool Menu::Char(std::uint32_t cp) {
     if (typing_act_ == Act::kNewPassword && add == " ") {
         return true;   // (a join password has no spaces)
     }
+    if (typing_act_ == Act::kReportText) {   // (counted in characters, as the name is)
+        if (CodePoints(*t) < CoopPlayerReport::kMaxChars) *t += add;
+        return true;
+    }
     const std::size_t max_bytes = typing_act_ == Act::kRoom || typing_act_ == Act::kFindSearch ? 24
                                   : typing_act_ == Act::kRelay         ? 128
                                   : typing_act_ == Act::kJoinIp        ? kMaxIpBytes
@@ -4556,7 +4710,7 @@ bool Menu::PasteText(std::string_view text) {
         const unsigned char c = static_cast<unsigned char>(line[i]);
         std::size_t n = c < 0x80 ? 1 : (c >> 5) == 6 ? 2 : (c >> 4) == 14 ? 3 : (c >> 3) == 30 ? 4 : 1;
         n = std::min(n, line.size() - i);
-        if (CodePoints(*t) >= CoopTitleMenu::kMaxNameChars) {
+        if (CodePoints(*t) >= (typing_act_ == Act::kReportText ? CoopPlayerReport::kMaxChars : CoopTitleMenu::kMaxNameChars)) {
             break;
         }
         *t += line.substr(i, n);
@@ -4696,6 +4850,7 @@ View Menu::view() const {
     case Page::kFindOptions: v.help_title = CoopI18n::Tr("List options"); break;
     case Page::kTrial: v.help_title = CoopI18n::Tr("Trial of Courage"); break;
     case Page::kTrialFeats: v.help_title = CoopI18n::Tr("Feats"); break;
+    case Page::kReport: v.help_title = CoopI18n::Tr("Report a problem"); break;
     }
     if (page_ == Page::kJoin && seed_offer_) {   // (seed gate: its lines are the rows; the help line only says why)
         v.help = !title_ && !seed_offer_->menu_help.empty() ? seed_offer_->menu_help
@@ -4741,7 +4896,12 @@ View Menu::view() const {
                                    line->act == Act::kRelay || line->act == Act::kRoom ||
                                    line->act == Act::kJoinIp || line->act == Act::kJoinPort ||
                                    line->act == Act::kJoinPassword || line->act == Act::kNewPassword;
-            v.confirm = line->row.value.empty() || line->row.right ? "Open" : typed_row ? "Type" : "Choose";
+            const bool report_row = line->act == Act::kReportSend || line->act == Act::kReportCancel;
+            v.confirm = report_row                                     ? "Choose"
+                        : line->act == Act::kReportText                ? "Type"
+                        : line->row.value.empty() || line->row.right ? "Open"
+                        : typed_row                                    ? "Type"
+                                                                       : "Choose";
         } else {
             v.change = "Change";
         }
@@ -5308,6 +5468,7 @@ std::optional<Page> Menu::Opens(Act act) {
     case Act::kOpenFindOptions: return Page::kFindOptions;
     case Act::kOpenTrial: return Page::kTrial;
     case Act::kOpenTrialFeats: return Page::kTrialFeats;
+    case Act::kOpenReport: return Page::kReport;
     case Act::kOpenYourGame: return Page::kYourGame;
     case Act::kOpenInvite: return Page::kInvite;
     case Act::kOpenConnection: return Page::kConnection;
