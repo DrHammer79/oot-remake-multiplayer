@@ -244,6 +244,10 @@ struct Local {
     // unread (no reading against it). A pull round given up starts again only after kMovableUs of this with a scene,
     // a place and no event.
     std::optional<bool> movable;
+    // fix-held-intro-asker-0153: the area's rules (CoopBossScenes) decide what is skipped, not this class: it asks no
+    // skip of its own, and an intro counts as skipped only when they skip it (area_skip, Director::Skipping).
+    bool area_rules = false;
+    bool area_skip = false;
 };
 
 // fix-boss-entry-giveup-0143: whether our Link's main action verb (CoopPuppet::OurLinkMainVerb; nothing: unread) lets

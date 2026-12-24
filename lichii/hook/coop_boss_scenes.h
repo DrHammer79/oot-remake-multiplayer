@@ -395,6 +395,8 @@ public:
     // T1 (design-boss-twinrova-ganondorf-0144): whether our game plays a mid-fight stage change now (a kBosses row with
     // no death event: Twinrova's merge, Ganon's sword and bind). CoopBoss::Local::stage_scene. Present thread.
     bool StageChangePlaying() const;
+    // Whether the cutscene that plays in our game now is being skipped to follow the others (Skip).
+    bool Skipping() const { return playing_ && playing_->skip; }
 
 private:
     struct Fight {
