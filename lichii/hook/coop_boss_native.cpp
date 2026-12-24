@@ -1088,7 +1088,10 @@ void Table::StillWatch(Entry& e, const Boss& b, bool member_waits) {
     if (!same) {
         e.still_since = 0;  // (a new stretch: the one before keeps no watch open, TakeoverWatched)
     }
-    const bool takeover = TakeoverWatched(e);
+    // Phantom Ganon's ride (RideStartsInOwnGame) is a wait in one place by itself: he stands in his painting for about
+    // 10 s until the next one is picked (NEXT2-229). Cut short here he only starts the same ride over, twice, and comes
+    // out some 6 s later. A ride that cannot end is PhantomPainting's to free; the whole fight's limit stays.
+    const bool takeover = TakeoverWatched(e) && !RideStartsInOwnGame(b.name, b.animation);
     // design-boss-takeover-stuck-0153 P3: short only for the hold it was handed over in; a state its AI entered as
     // ours (a knock-down, a wait for its partner) may be meant to last.
     const std::uint64_t limit =

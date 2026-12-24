@@ -10290,6 +10290,48 @@ TEST_CASE("our Morpha waiting for a ride that cannot start: her AI chooses again
     }
 }
 
+TEST_CASE("our Phantom Ganon in his painting ride after a take-over: still in one place, never started over as stuck") {
+    // NEXT2-229: taken over in 'Run' the watch started his ride over at 3 s and again 3 s later. The other two: taken
+    // over in his attack, the ride entered as ours (8 s, NEXT2-180), and a held move that is no ride (still freed).
+    struct Case {
+        const char* handed;
+        const char* held;
+        bool freed;
+    };
+    for (const Case& k : {Case{"Run", "Run", false}, Case{"RideJumpAttack_End", "RideJumpAttack_End", false},
+                          Case{"RideJumpAttack_Attack", "Run", false}, Case{"Appear", "Appear", true}}) {
+        CAPTURE(k.handed);
+        FakeGuest g;
+        const std::int32_t brain = 6;
+        g.Write(kBsa + addr::kBsaBrainVerb, &brain, 4);
+        Table t;
+        t.SetOn(true, true);
+        const auto at = [](Role role, const char* animation) {
+            Boss b = Phantom(role, 0.0f);
+            b.animation = animation;
+            b.attacking = false;
+            return b;
+        };
+        t.Publish({at(Role::copy, k.handed)});
+        t.Receive(kActor, BossBsa{3, brain, std::nullopt, {}});
+        while (t.Step(g, false, 0, kMain)) {
+            CHECK_FALSE(t.Step(g, true, 0, kMain));
+        }
+        t.Publish({at(Role::owner, k.handed)});
+        if (t.Step(g, false, 0, kMain)) {
+            CHECK_FALSE(t.OnBrainVerb(kBsa, brain, true, true));
+            CHECK_FALSE(t.Step(g, true, 0, kMain));
+        }
+        bool chosen = false;
+        for (std::uint64_t i = 0; i < Table::kTakeoverWatchSteps + Table::kTakeoverEnteredSteps && !chosen; ++i) {
+            t.Publish({at(Role::owner, k.held)});
+            chosen = t.Step(g, false, 0, kMain).has_value();
+        }
+        CHECK(chosen == k.freed);
+        CHECK(t.Totals().takeover_stuck == (k.freed ? 1u : 0u));
+    }
+}
+
 TEST_CASE("our Phantom Ganon waiting for his next painting: the one he left gets its notification, no other wait") {
     // taken_over: a copy made ours inside his 'disappear' (verb 96); his own: a hit cut it, nobody handed him over.
     // short_wait: the painting ends its show after 4 s, as in a healthy ride.
