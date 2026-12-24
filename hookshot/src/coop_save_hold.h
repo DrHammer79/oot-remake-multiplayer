@@ -120,7 +120,7 @@ inline std::string HeldBy(const Seen& s) {
         if ((s.work2b & 0x20) != 0) add("Link +0x2b bit 5");
         if ((s.work2c & 0x80000) != 0) add("Link +0x2c bit 19");
         if ((s.late & 1) != 0) add("Link +0x1c44 bit 0");
-        if ((s.state & 0x1182a04) != 0) add("Link's state +0x13d0");
+        if ((s.state & 0x1182a00) != 0) add("Link's state +0x13d0");
         if ((s.bits1c & 0xc8) != 0) add("Link +0x1c34");
         if (s.timer > 1.1920929e-07f) add("Link's timer +0x15d4");
         if (HoldingVerb(s)) add("Link's action verb");
