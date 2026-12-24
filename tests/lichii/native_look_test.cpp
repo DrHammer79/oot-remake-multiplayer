@@ -430,6 +430,18 @@ TEST_CASE("native look dresser: no donor made, or a mismatch that goes (gear sti
             CHECK(refused.size() == 1);
         }
     }
+    SUBCASE("the donor waits for room in the effect heap: not refused, the clock starts when it can be made") {
+        std::vector<Wearer> w = {{.number = 3, .actor = target.actor, .donor = 0, .cell = Guest::kCell,
+                                  .donor_name = "CoopPuppet_Adult_C002", .look_key = 5, .idle_handles = 0, .room_wait = true}};
+        std::uint64_t now = 0;
+        for (; now <= 4 * Dresser::kWaitMs; now += 1000) d.Frame(game, w, now, fail, nullptr);
+        CHECK(refused.empty());
+        w[0].room_wait = false;
+        d.Frame(game, w, now, fail, nullptr);
+        CHECK(refused.empty());
+        d.Frame(game, w, now + Dresser::kWaitMs, fail, nullptr);
+        CHECK(refused == std::vector<std::uint8_t>{3});
+    }
     SUBCASE("the donor's shield comes a second later: no refusal") {
         const auto shield_d = g.Model({{3}}, 0xD2000000), shield_t = g.Model({{3}}, 0xE2000000);
         g.Wear(target.actor, 3, shield_t.actor, 12);

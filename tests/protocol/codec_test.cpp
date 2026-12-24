@@ -1766,6 +1766,18 @@ TEST_CASE("bad object messages are refused") {
         Error::bad_value);
   CHECK(encode(ObjectRemove{0, test::kMadeId, 0, static_cast<RemoveReason>(5), {}}, out) ==
         Error::bad_value);
+  // The breaker of a Trial run's pot: a last byte only when known.
+  Bytes plain;
+  Bytes named;
+  REQUIRE(encode(ObjectRemove{2, test::kMadeId, 1, RemoveReason::dead, {1, 2, 3}}, plain) == Error::none);
+  REQUIRE(encode(ObjectRemove{2, test::kMadeId, 1, RemoveReason::dead, {1, 2, 3}, 3}, named) == Error::none);
+  CHECK(named.size() == plain.size() + 1);
+  Message back;
+  REQUIRE(decode(plain, back) == Error::none);
+  CHECK(std::get<ObjectRemove>(back).breaker == 0);
+  REQUIRE(decode(named, back) == Error::none);
+  CHECK(std::get<ObjectRemove>(back).breaker == 3);
+  CHECK(encode(ObjectRemove{0, test::kMadeId, 0, RemoveReason::dead, {}, kMaxPlayers + 1}, out) == Error::bad_value);
   ObjectSample s{0, test::kMadeId, 0, {}};
   s.state.fuse = nan;
   CHECK(encode(s, out) == Error::bad_value);
