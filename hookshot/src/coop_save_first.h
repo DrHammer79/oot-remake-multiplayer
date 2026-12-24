@@ -205,14 +205,20 @@ constexpr Refused RefusedBy(Wait::What what, bool formed) {
 
 inline constexpr std::uint64_t kHandSaveMs = 120000;   // a save made by hand this lately is the one the player was told to make
 
+// A refusal because of the place stands this long: later the fight may be won in the same room with no save since, so
+// the save is tried again before the player is asked to go without it.
+inline constexpr std::uint64_t kRefusalKeptMs = 120000;
+
 // save: ask our autosave (again); saved: join, the player saved by hand; ask: the question page, Join without saving?
 enum class NextJoin { save, saved, ask };
 // `by_itself`: a join the player did not press never asks and never goes without. `new_save_ms`: how long ago a slot was
-// written since that refusal (none: no slot was).
-constexpr NextJoin AfterRefusal(Refused why, bool by_itself, std::optional<std::uint64_t> new_save_ms) {
+// written since that refusal (none: no slot was). `refused_ms`: how long ago the refusal was.
+constexpr NextJoin AfterRefusal(Refused why, bool by_itself, std::optional<std::uint64_t> new_save_ms,
+                                std::uint64_t refused_ms) {
     if (by_itself || why == Refused::passing) return NextJoin::save;
     if (why == Refused::off) return new_save_ms && *new_save_ms <= kHandSaveMs ? NextJoin::saved : NextJoin::ask;
-    return new_save_ms ? NextJoin::save : NextJoin::ask;   // (the game saved since: it saves again where Link is now)
+    // (the game saved since: it saves again where Link is now)
+    return new_save_ms || refused_ms > kRefusalKeptMs ? NextJoin::save : NextJoin::ask;
 }
 
 // How long ago the folder's newest slot was written (none: no slot, or dated ahead of the PC's clock).

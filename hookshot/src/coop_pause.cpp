@@ -220,6 +220,7 @@ struct Unsaved {
     CoopSaveFirst::Refused why = CoopSaveFirst::Refused::passing;
     std::string folder = {};
     CoopSaveFirst::SlotTimes before = {};   // (the folder's slots when that save was asked)
+    std::uint64_t at_ms = 0;                // (when it was refused)
 };
 std::optional<Unsaved> g_unsaved;
 bool g_save_done = false;   // (the Join called now: the game was saved for it, or the player goes without)
@@ -1348,8 +1349,9 @@ bool LookUpThenJoin(const std::string& name, const std::string& text, bool keeps
 void NotSaved(SaveFirst p, CoopSaveFirst::Wait::What what) {
     using What = CoopSaveFirst::Wait::What;
     const bool formed = CoopEnemyFormsGame::OurFormStarted() || CoopEnemyFormsGame::OurFormOn();
-    // (a boss room refuses as long as its fight lasts: never "stand still"; the next Join asks, JoinAfterRefusal)
-    const char* says = "Your game cannot save here, so you have not joined. Choose Join again to go without saving.";
+    // (a boss room refuses as long as its fight lasts, a talk only for its own time, and the gate does not tell them
+    // apart: never "stand still", nor that no save can come here; the next Join asks, JoinAfterRefusal)
+    const char* says = "Your game could not save, so you have not joined. Choose Join again: it asks to join without saving.";
     const char* why = what == What::refused_held ? "the gate took the ask and no save came" : "no save in time";
     if (what == What::refused_off) {
         says = "The game's autosave is off, so your game was not saved. Save in System, then Join again.";
@@ -1362,7 +1364,7 @@ void NotSaved(SaveFirst p, CoopSaveFirst::Wait::What what) {
     }
     LOG_INFO(Core, "coop: multiplayer tab: join: not saved first ({}{}): not joined", why, formed ? ", in an enemy form" : "");
     g_unsaved = Unsaved{std::move(p.text), std::move(p.asker), CoopSaveFirst::RefusedBy(what, formed),
-                        std::move(p.folder), std::move(p.before)};
+                        std::move(p.folder), std::move(p.before), NowMs()};
     RefreshSession(true);
     g_menu.SetNote({says});
     if (p.auto_join && std::exchange(g_tries_said_unsaved, true)) return;
@@ -1382,13 +1384,13 @@ CoopSaveFirst::NextJoin JoinAfterRefusal(Unsaved last, const std::string& text, 
         // (dated ahead of the clock: there is one, but not known to be a fresh one)
         new_save = CoopSaveFirst::AgeMs(slot->second, clock).value_or(CoopSaveFirst::kHandSaveMs + 1);
     }
-    const NextJoin next = CoopSaveFirst::AfterRefusal(last.why, g_auto_join, new_save);
+    const NextJoin next = CoopSaveFirst::AfterRefusal(last.why, g_auto_join, new_save, NowMs() - last.at_ms);
     if (next == NextJoin::saved) {
         LOG_INFO(Core, "coop: multiplayer tab: join: the player saved by hand a moment ago: joined with that save");
     }
     if (next != NextJoin::ask) return next;
     const std::string age = CoopSaveFirst::LastSaveWords(CoopSaveFirst::LastSaveOf(CoopSaveFirst::SlotsOf(last.folder), clock));
-    const char* why = last.why == Refused::off ? "The game's autosave is off." : "Your game cannot save here.";
+    const char* why = last.why == Refused::off ? "The game's autosave is off." : "Your game could not save a moment ago.";
     LOG_INFO(Core, "coop: multiplayer tab: join: its save was refused before: the player is asked (Join without saving?) {} {}",
              why, age);
     last.text = text;
