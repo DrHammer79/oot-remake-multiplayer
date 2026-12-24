@@ -182,6 +182,7 @@ target_sources(core PRIVATE
     "${_coop_hook}/coop_switch_share.cpp"
     "${_coop_hook}/coop_torch_flame.cpp"
     "${_coop_hook}/coop_obstacle_end.cpp"
+    "${_coop_hook}/coop_arm_cut.cpp"
     "${_coop_hook}/coop_eye_switch.cpp"
     "${_coop_hook}/coop_event_result.cpp"
     "${_coop_hook}/coop_ride_start.cpp"

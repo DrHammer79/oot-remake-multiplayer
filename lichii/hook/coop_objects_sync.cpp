@@ -8260,6 +8260,20 @@ void Sync::ChestPlayHeld(std::uint64_t address, std::uint64_t now_us) {
     }
 }
 
+std::vector<CoopArmCut::Off> Sync::ArmsOff(const std::vector<PlayWish>& plays) const {
+    std::vector<CoopArmCut::Off> out;
+    const auto boss = std::find_if(objects_.begin(), objects_.end(),
+                                   [](const auto& e) { return e.second.name == CoopArmCut::kBoss; });
+    if (boss == objects_.end()) return out;
+    for (const PlayWish& p : plays) {
+        const auto o = objects_.find(p.address);
+        if (p.slot == 0 && p.name == CoopArmCut::kBreak && o != objects_.end() && o->second.name == CoopArmCut::kArm) {
+            out.push_back({p.address, boss->first, p.frame});
+        }
+    }
+    return out;
+}
+
 std::vector<CoopObstacleEnd::Ask> Sync::EndAsks(std::uint64_t now_us) const {
     std::vector<CoopObstacleEnd::Ask> out;
     for (const auto& [address, e] : endings_) {
