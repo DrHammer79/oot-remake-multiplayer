@@ -181,6 +181,7 @@ private:
     std::uint64_t png_turn_ = 0;
     std::filesystem::path waiting_;   // the request whose result is looked for (empty: none)
     std::int64_t waited_ms_ = 0;
+    Status told_{};              // its answer said last
 };
 
 }  // namespace CoopPlayerReport

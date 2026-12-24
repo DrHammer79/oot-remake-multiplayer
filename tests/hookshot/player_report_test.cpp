@@ -243,6 +243,16 @@ TEST_CASE("player report: the desk: a picture, Send, the kit's answer") {
     REQUIRE(Until([&] { return desk.Look().status.state == State::kKept; }));
     Write(dir / "result.txt", "kept offline\n");
     REQUIRE(Until([&] { return desk.Look().status.state == State::kOffline; }));
+    // the page opened again: the same answer is not said twice, nor over a new Send's refusal
+    desk.Clear();
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    CHECK(desk.Look().status.state == State::kNone);
+    Report soon = Golden();
+    soon.id = NewId();
+    desk.Send(root, soon);
+    REQUIRE(Until([&] { return desk.Look().status.state == State::kTooSoon; }));
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    CHECK(desk.Look().status.state == State::kTooSoon);
     Write(dir / "result.txt", "sent 77\n");
     REQUIRE(Until([&] { return desk.Look().status == Status{State::kSent, 77}; }));
     // the next one at once: refused, nothing written
