@@ -907,7 +907,9 @@ Actions Sync::Step(const Local& local, std::uint64_t now_us) {
     if (here_ != nullptr) {
         // Leave the intro with the others: skip ours once another player in
         // this room has finished theirs.
-        if (phase_ == Phase::intro && local.event && OtherFinishedIntro(*here_, now_us)) {
+        if (phase_ == Phase::intro && local.event && local.area_rules) {
+            skip_asked_ = skip_asked_ || local.area_skip;  // (the area's rules skip and log it)
+        } else if (phase_ == Phase::intro && local.event && OtherFinishedIntro(*here_, now_us)) {
             if (!skip_asked_) {
                 skip_asked_ = true;
                 skip_since_ = now_us;

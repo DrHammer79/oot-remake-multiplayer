@@ -380,6 +380,28 @@ TEST_CASE("boss: our own intro played here makes us ready to own, a skipped one 
     CHECK_FALSE(t.OwnIntroPlayed());
 }
 
+TEST_CASE("fix-held-intro-asker-0153: under the area's rules an intro counts as skipped only when they skip it") {
+    for (const bool skipped : {false, true}) {
+        CAPTURE(skipped);
+        const auto at = [&](bool event, bool skip) {
+            auto l = At("ForestTemple", Forest().arrive, event, 2);
+            l.area_rules = true;
+            l.area_skip = skip;
+            return l;
+        };
+        Sync s;
+        s.Tick(at(false, false), 1 * kS);
+        s.Tick(at(true, false), 2 * kS);
+        s.Receive(From(1, Forest(), proto::BossState::intro_end));
+        const auto a = s.Tick(at(true, skipped), 4 * kS);
+        CHECK_FALSE(a.skip_intro);
+        for (const auto& line : a.log) CHECK(line.find("skipping ours") == std::string::npos);
+        s.Tick(at(false, false), 12 * kS);
+        REQUIRE(s.phase() == Sync::Phase::fight);
+        CHECK(s.OwnIntroPlayed() == !skipped);
+    }
+}
+
 TEST_CASE("boss: our intro is skipped once another player's intro is over") {
     Sync s;
     s.Tick(At("ForestTemple", Forest().arrive, false, 2), 1 * kS);
