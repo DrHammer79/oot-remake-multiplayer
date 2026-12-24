@@ -14501,6 +14501,100 @@ TEST_CASE("fix-trial-pot-power-lost-0153: a pot handed to a guest: his word says
     CHECK(said[0].own_hit == own_hit);
 }
 
+TEST_CASE("fix-trial-guest-pot-breaks-landing-0152: a copy its own fall broke is made again, its owner's stays whole") {
+    const auto damages = [](GuestPot& g) {
+        std::size_t n = 0;
+        for (int i = 0; i < 5; ++i) n += All<proto::Damage>(Tick(g.guest, g.at += 5 * kMs, {}, 2)).size();
+        return n;
+    };
+    SUBCASE("far from him or beside him, its life read at 0 or not") {
+        for (const float from : {20.0f, 1.0f}) {
+            for (const std::int32_t life : {1, 0}) {
+                CAPTURE(from);
+                CAPTURE(life);
+                GuestPot g(from);
+                const auto key = g.guest.Creates()[0].key;
+                g.guest.SetPropsStruck({}, {0x300});
+                g.Stands(life);
+                CHECK(damages(g) == 0);            // (the host's would break by it)
+                CHECK(g.guest.Creates().empty());  // the owner's word comes first
+                g.at += Sync::kPropRemakeUs;
+                CHECK(g.Goes().empty());
+                REQUIRE(g.guest.Creates().size() == 1);
+                const auto again = g.guest.Creates()[0];
+                CHECK(again.key != key);
+                CHECK(again.prop);
+                CHECK_FALSE(again.removed);
+                g.guest.Bind({{again.key, 0x300}});  // (the address may come back)
+                g.guest.SetPropsStruck({});
+                g.Stands();
+                REQUIRE(g.guest.PropsHere().size() == 1);
+                CHECK(g.guest.PropsHere()[0].id == g.id);
+            }
+        }
+    }
+    SUBCASE("its owner's broke too: it is not made again") {
+        GuestPot g(20.0f);
+        g.guest.SetPropsStruck({}, {0x300});
+        g.Stands(0);
+        g.Goes();
+        proto::ObjectRemove r;
+        r.id = g.id;
+        r.reason = proto::RemoveReason::dead;
+        r.player_number = 1;
+        g.guest.Receive(r);
+        g.at += Sync::kPropRemakeUs;
+        g.Goes();
+        const auto creates = g.guest.Creates();
+        CHECK(std::none_of(creates.begin(), creates.end(), [](const auto& c) { return !c.removed; }));
+    }
+    SUBCASE("our Link's own hit: broken for good") {
+        GuestPot g(20.0f);
+        const auto key = g.guest.Creates()[0].key;
+        g.guest.SetPropsStruck({0x300}, {0x300});
+        g.Stands();
+        CHECK(damages(g) == 1);
+        g.at += Sync::kPropRemakeUs;
+        g.Goes();
+        const auto creates = g.guest.Creates();  // (the same key: the director is done with it)
+        CHECK(std::none_of(creates.begin(), creates.end(),
+                           [key](const auto& c) { return c.key != key || c.remakes != 0; }));
+    }
+    SUBCASE("handed to him while it waits: made again as his") {
+        GuestPot g(20.0f);
+        g.guest.SetPropsStruck({}, {0x300});
+        g.Stands(0);
+        CHECK(g.Goes().empty());
+        Own(g.guest, g.id, 2);
+        CHECK(g.Goes().empty());  // (never said broken: it is whole for the others)
+        g.at += Sync::kPropRemakeUs;
+        g.Goes();
+        CHECK(g.guest.Creates().size() == 1);
+    }
+    SUBCASE("it breaks each time: three more, then it is left") {
+        GuestPot g(20.0f);
+        for (int i = 0; i < Sync::kPropRemakes; ++i) {
+            g.guest.SetPropsStruck({}, {0x300});
+            g.Stands(0);
+            g.Goes();
+            g.at += Sync::kPropRemakeUs;
+            g.Goes();
+            REQUIRE(g.guest.Creates().size() == 1);
+            g.guest.Bind({{g.guest.Creates()[0].key, 0x300}});
+            g.guest.SetPropsStruck({});
+            g.Stands();
+        }
+        const auto last = g.guest.Creates()[0].key;
+        g.guest.SetPropsStruck({}, {0x300});
+        g.Stands(0);
+        g.Goes();
+        g.at += Sync::kPropRemakeUs;
+        g.Goes();
+        const auto creates = g.guest.Creates();
+        CHECK(std::none_of(creates.begin(), creates.end(), [last](const auto& c) { return c.key != last; }));
+    }
+}
+
 TEST_CASE("fix-trial-pot-power-lost-0153: a pot that broke in the guest's game as it was handed to him is still told") {
     for (const bool struck : {false, true}) {
         CAPTURE(struck);
