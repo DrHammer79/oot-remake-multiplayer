@@ -448,6 +448,7 @@ TEST_CASE("title hold: while our drive to the title is on, no menu hold is let g
 
 // item 3: both askers wait on held-and-quiet; the System page starts the latch (item 2).
 TEST_CASE("title hold: the answer waits while actors are made, passes once held and quiet, the answer line") {
+    Pass(1100);   // (no earlier test's menu inside the tail)
     const Session session = Fresh();
     g_notify_restores = false;
     g_drive_phase = 1;             // (the drive: the menu held from its open)
