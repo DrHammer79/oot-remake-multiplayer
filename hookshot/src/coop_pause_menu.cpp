@@ -1062,11 +1062,14 @@ void Menu::HvSetupLines(std::vector<Line>& out, bool guest) const {
         out.push_back({place, Act::kHvPlace,
                        guest     ? std::string(kHostOnly)
                        : running ? std::string("Running: a new place counts at the next Start.")
-                                 : std::string("Whole world: play where you are. A dungeon this save has entered: Start takes all there.")});
+                                 : std::string("Whole world: play where you are. A dungeon: Start takes everyone there.")});
         if (!InSession()) {   // (the lobby's difficulty, picked as it is made: as the Host page's row)
             std::vector<Line> difficulty;
             DifficultyLines(difficulty);
-            if (!difficulty.empty()) out.push_back(difficulty.front());
+            if (!difficulty.empty()) {   // (its values are on the Host page's row: one page of help here)
+                difficulty.front().help = "How tough the enemies are for everyone: Easy, Normal, Hard or Custom.";
+                out.push_back(difficulty.front());
+            }
         }
         const int preset = HvPresetOf(s);
         Row rules = Choice("Rules", preset < 0 ? "Custom" : kHvPresets[preset]);
