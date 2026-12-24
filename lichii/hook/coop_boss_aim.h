@@ -154,6 +154,7 @@ struct Pick {
     bool changed = false;  // another player than the frame before (or the first pick)
     Why why = Why::nearest;
     bool close = false;  // T1b: the close rule took this pick (within kCloseM, the last pick farther): the gate lets it in at once
+    bool hit_new = false;  // a helper's: whoever it goes at has just hit it (it may have gone at them already)
 };
 std::string_view WhyName(Why why);
 

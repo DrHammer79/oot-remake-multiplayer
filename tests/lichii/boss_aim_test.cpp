@@ -1291,6 +1291,17 @@ TEST_CASE("boss helpers: Gohma's larvae and Dodongo's babies are shared out, no 
     CHECK_FALSE(CoopBossAim::Steered("Enemy_Gohma_Larva", true));  // no boss: no keeper, no refill, no fight place
 }
 
+TEST_CASE("boss helpers: a hit by the player it goes at already is told once too") {  // run NEXT2-204: no "hit it" line
+    HelperShare share;
+    const std::vector<Candidate> players{At(0, 1.0f), At(2, 12.0f)};
+    CHECK_FALSE(share.Choose(std::vector{Small(1, 12.0f, players)})[0]->hit_new);
+    const auto hit = share.Choose(std::vector{Small(1, 12.0f, players, std::uint8_t{2})});
+    CHECK_FALSE(hit[0]->changed);
+    CHECK(hit[0]->hit_new);
+    CHECK_FALSE(share.Choose(std::vector{Small(1, 12.0f, players, std::uint8_t{2})})[0]->hit_new);
+    CHECK(share.Choose(std::vector{Small(1, 12.0f, players, std::uint8_t{0})})[0]->hit_new);  // the other one hits it
+}
+
 TEST_CASE("boss helpers: twelve larvae beside our Link go at every player, and keep them") {
     HelperShare share;
     const std::vector<Candidate> players{At(0, 1.0f), At(2, 12.0f), At(3, 20.0f)};
