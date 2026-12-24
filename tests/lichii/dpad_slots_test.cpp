@@ -175,7 +175,7 @@ TEST_CASE("dpad slots: the page's choices go round through the actions and the a
 }
 
 TEST_CASE("dpad slots: A281: only what the game's item button can hold is offered") {
-    // The game's item table gives masks, boots and the Lens no item button entry: ZR stays empty with them.
+    // The game's item table gives masks, boots and the Lens no item button entry (ZR stayed empty with one in a run).
     for (const char* name : {"KeatonMask", "SkullMask", "SpookyMask", "BunnyMask", "GoronMask", "ZoraMask", "GerudoMask",
                              "TruthMask", "GlassTruth", "HeavyBoot", "HoverBoot"}) {
         CAPTURE(name);

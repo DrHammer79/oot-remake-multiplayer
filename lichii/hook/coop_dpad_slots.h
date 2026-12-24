@@ -49,8 +49,9 @@ inline Slot Item(std::string_view name) { return {Kind::item, std::string(name)}
 
 // The items a slot can hold: the item button's value name (PlayerStatus.AssignableItem), the words shown, the ages that
 // can use it and the flag that says the player has it (coop/host game_items.cpp). No masks, boots or Lens: their value
-// names exist, but the game's item table (RSDB PouchActorInfo, AssignableItem) gives them no item button entry, so ZR
-// stays empty with them, however they were got (A281). They are the actions mask and boots.
+// names exist, but the game's item table (RSDB PouchActorInfo, AssignableItem) gives them no item button entry, and
+// ZR stayed empty with the Mask of Truth in a run (its flag set by the test; one got the normal way: not seen, A281).
+// They are the actions mask and boots.
 struct ItemRow {
     std::string_view name, words;
     bool child, adult;

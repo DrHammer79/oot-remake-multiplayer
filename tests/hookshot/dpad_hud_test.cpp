@@ -222,6 +222,22 @@ TEST_CASE("dpad HUD: A281: a direction the game shows nothing on is opened for o
     CHECK(g.Shown("Pa_Up_00/Pa_ReplaceIcon_00/N_ReplaceIcon_00"));
 }
 
+TEST_CASE("dpad HUD: A281: after a load the HUD's objects are found again, also at the same address") {
+    ds::Choices c;
+    CHECK(c.Set(ds::kChild, ds::kPlain, ds::kUp, ds::Item("DekuNut")));
+    const auto shows = dh::ShowsFor(c, ds::kChild, false, ds::kAllItems);
+    FakeGame g;
+    dh::Hud hud;
+    hud.Step(g, kLayout, shows);
+    hud.TakeLines();
+    hud.Step(g, kLayout, shows);
+    CHECK(hud.TakeLines().empty());
+    hud.Step(g, 0, dh::Shows{});   // (the load)
+    hud.Step(g, kLayout, shows);
+    CHECK_FALSE(hud.TakeLines().empty());   // (the finder's line)
+    CHECK(g.Name(ds::kUp) == "Item_DekuNut");
+}
+
 TEST_CASE("dpad HUD: A281: a mask got while our picture is up stays shown on the way back") {
     ds::Choices c;
     CHECK(c.Set(ds::kChild, ds::kPlain, ds::kUp, ds::Item("DekuNut")));

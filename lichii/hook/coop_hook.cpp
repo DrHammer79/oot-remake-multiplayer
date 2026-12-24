@@ -725,6 +725,28 @@ coop::host::LentKeys& TheLentKeys() {
 }
 
 #ifdef COOP_HOOKSHOT
+// A menu in front (PLAYER_STATUS's in_menu; the reader does not know it): a menu screen, or the quick-switch item menu,
+// which has no focused button, so menu_open never names it (CoopMapPage::QuickSwitchOpen). Nothing: not known.
+struct FrontMenu {
+    bool open = false, quick = false;   // quick: it is the quick-switch menu
+};
+std::optional<FrontMenu> FrontMenuNow() {
+    const auto menu = CoopMapPage::MenuState();
+    if (!menu) return std::nullopt;
+    const bool quick = !menu->menu_open && CoopMapPage::QuickSwitchOpen(*menu).value_or(false);
+    return FrontMenu{menu->menu_open || quick, quick};
+}
+#endif
+
+// The same for a reading made with no session (a session's: Coop's Read).
+void FillMenuAlone([[maybe_unused]] std::optional<coop::host::PlayerReading>& reading) {
+#ifdef COOP_HOOKSHOT
+    if (!reading) return;
+    if (const auto front = FrontMenuNow()) reading->in_menu = front->open;
+#endif
+}
+
+#ifdef COOP_HOOKSHOT
 // The D-pad's own slots, in a session (Coop's frame) and alone (LocalFrameOff): free play only (no event, menu, item
 // choice, ocarina notes or forms strip). `reading`: none while not in the game, or not needed (nothing changed).
 void DpadFrame(EmulatorMemory* memory, const std::optional<coop::host::PlayerReading>& reading,
@@ -4222,16 +4244,12 @@ private:
             // reader's own, PlayerReader::read_life): the game's menu screens (Longshot's patch 0018: one of them in
             // front, f_802f1380's screens).
 #ifdef COOP_HOOKSHOT
-            if (const auto menu = CoopMapPage::MenuState()) {
-                reading->in_menu = menu->menu_open;
+            if (const auto front = FrontMenuNow()) {
+                reading->in_menu = front->open;
                 // Row 164 follow-up (PR #316, pr-navi-01112): the quick-switch item menu (UIShortCutScreen) stops the
-                // world as the pause menu does but has no focused button, so menu_open never names it: read from
-                // the running screens (CoopMapPage::QuickSwitchOpen). A menu in front: in_menu, and paused out of
-                // our events (status_bits).
-                const bool quick = !menu->menu_open && CoopMapPage::QuickSwitchOpen(*menu).value_or(false);
-                if (quick) {
-                    reading->in_menu = true;
-                }
+                // world as the pause menu does (FrontMenuNow). A menu in front: in_menu, and paused out of our
+                // events (status_bits).
+                const bool quick = front->quick;
                 // Row 299: the world runs under the menu (the host's "World runs in menus", CoopPauseWorld): not away.
                 reading->menu_world_runs = reading->in_menu.value_or(false) && CoopPauseWorld::WorldRuns();
                 menu_world_runs_ = reading->menu_world_runs;
@@ -6614,6 +6632,7 @@ void LocalFrameOff(Core::System& system, bool writes) {
         const bool game = facts.position.has_value();
         std::optional<coop::host::PlayerReading> reading;
         if (game && CoopDpad::Changed()) reading = full ? full : reader.read();
+        FillMenuAlone(reading);
         const auto age = !game ? std::nullopt : reading ? reading->age : reader.read_age();
         DpadFrame(game ? &memory : nullptr, reading,
                   age ? std::optional<bool>(*age == coop::protocol::Age::adult) : std::nullopt);
@@ -6629,6 +6648,7 @@ void LocalFrameOff(Core::System& system, bool writes) {
         else if (now >= rogue_until) rogue_until = 0;
         auto reading = full ? full : reader.read();
         if (reading) reading->event_whose = solo_whose;
+        FillMenuAlone(reading);
         RogueSoloFrame(system, base, memory, reading);
     } else {
         RogueSoloIdle();
