@@ -10,6 +10,7 @@
 #include <variant>
 
 #include "coop_steam_link.h"
+#include "coop_i18n.h"
 #include "coop_title_menu.h"
 #include "hos_coop_host.h"
 
@@ -977,7 +978,7 @@ TEST_CASE("title menu: a join told to connect says joining until the session's w
     h.refused = "the host banned you from this game";
     h.banned = true;
     CHECK(PlainStatus(h) ==
-          std::vector<std::string>{"Your friend's game turned this one away: the host banned you from this game.",
+          std::vector<std::string>{"The host banned you from this game.",
                                    "Press Leave."});
     h.banned = false;
     h.refused.clear();
@@ -989,6 +990,20 @@ TEST_CASE("title menu: a refusal's row keeps the part before the first ':'") {
     CHECK(ShortReason("the session is full") == "the session is full");
     CHECK(ShortReason("a: b: c") == "a");
     CHECK(RefusedLine("x: y") == "Your friend's game turned this one away: x.");
+    // kicked or banned: what the host did, a sentence that does not read like an error
+    CHECK(RefusedLine("the host took you out of the game: you can join again") == "The host took you out of the game.");
+    CHECK(TurnedAwayLine("the host took you out of the game: you can join again") == "The host took you out of the game.");
+    CHECK(TurnedAwayLine("the host banned you from this game") == "The host banned you from this game.");
+    CHECK(TurnedAwayLine("server full") == "Turned away: server full");
+    CHECK(IsHostSentence("The host took you out of the game."));
+    CHECK_FALSE(IsHostSentence("The host ended the session."));
+    CHECK_FALSE(IsHostSentence(""));
+    for (const char* code : {"zh-Hans", "zh-Hant"}) {
+        for (const char* line : {"The host took you out of the game.", "The host banned you from this game.",
+                                 "You can Join again.", "Session ended"}) {
+            CHECK(CoopI18n::Tr(CoopI18n::ForCode(code), line) != line);
+        }
+    }
     CHECK(RefusedLine("The connection to the host keeps dropping (timeout)") ==
           "The connection to the host keeps dropping (timeout).");
 }

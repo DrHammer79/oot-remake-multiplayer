@@ -274,6 +274,10 @@ TEST_CASE("pause tab (0.11.9): the five entries' words, in at most a row's width
     turned.s.in_one = true;
     turned.turned_away = "full";
     CHECK(RowTexts(turned)[kRowJoin] == "Turned away");
+    SessionView kicked = turned;
+    kicked.turned_away = "the host took you out of the game";
+    CHECK(RowTexts(kicked)[kRowJoin] == kHostEndedHeader);
+    CHECK(DetailLines(kicked)[0].name == kHostEndedHeader);
     turned.link_loop = true;   // (nobody turned it away: the link kept dropping)
     CHECK(RowTexts(turned)[kRowJoin] == "Connection lost");
 
@@ -386,8 +390,8 @@ TEST_CASE("pause tab: co-op ended in the friend's save: the note keeps its heade
     } ends[] = {{kHostEndedSays, kHostEndedHeader},
                 {kGaveUpSays, kLinkLostHeader},
                 {loop, kLinkLostHeader},
-                {"Turned away: the host took you out of the game Check the room and the join password, then Join again.",
-                 "Could not start"}};
+                {"The host took you out of the game. You can Join again.", kHostEndedHeader},
+                {"Turned away: server full Join again when someone leaves.", "Could not start"}};
     for (const auto& e : ends) {
         CAPTURE(e.note);
         SessionView v;

@@ -4594,9 +4594,11 @@ private:
             link_up_ms_ = SteadyMs();
             break;
         case EventKind::refused:
-            note_ = (event.refuse_reason == coop::protocol::RefuseReason::host_ended ? std::string() : "refused: ") +
-                    coop::net::refuse_text(event);
-            LOG_WARNING(Core, "coop: server {}", note_);
+            note_ = coop::net::refuse_line(event);
+            // (the log keeps its words for every reason but the host's own end)
+            LOG_WARNING(Core, "coop: server {}{}",
+                        event.refuse_reason == coop::protocol::RefuseReason::host_ended ? "" : "refused: ",
+                        coop::net::refuse_text(event));
             LogLinkEnd(event);
             break;
         case EventKind::connect_failed:
@@ -4686,8 +4688,7 @@ private:
                       true);
             break;
         case EventKind::refused: {
-            const std::string line =
-                event.refuse_reason == coop::protocol::RefuseReason::host_ended ? note_ : "server " + note_;
+            const std::string line = note_.starts_with("refused: ") ? "server " + note_ : note_;
             chat_.Add(line, true);
             // design-player-left-hold-0153: taken out of a session (kicked, banned, the host ended it): why stays
             // readable once the menu ended it, as link_loop's line does. The server's own words name who did it.

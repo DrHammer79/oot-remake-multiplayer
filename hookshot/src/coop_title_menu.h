@@ -360,7 +360,13 @@ int ShownState(int state, bool host, bool in_session);
 int LauncherState(int state, bool launcher_live);
 // A refusal reason for one menu row: the part before its first ':' (the full text is in the chat and the log).
 std::string ShortReason(const std::string& reason);
-// The menus' line for a refusal: "Your friend's game turned this one away: <ShortReason>."
+// What the host did to this player, as a sentence of its own ("The host took you out of the game."): kicked or banned.
+// "" for every other reason, which turned a join away.
+std::string HostSentence(const std::string& reason);
+bool IsHostSentence(const std::string& line);   // (one of HostSentence's)
+// The end note's first line: HostSentence, else "Turned away: <ShortReason>".
+std::string TurnedAwayLine(const std::string& reason);
+// The menus' line for a refusal: HostSentence, else "Your friend's game turned this one away: <ShortReason>."
 std::string RefusedLine(const std::string& reason);
 
 // Friends on the host's home network or on a VPN (Radmin VPN, Hamachi, Tailscale) join by address, not by the
