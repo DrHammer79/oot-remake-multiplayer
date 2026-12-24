@@ -1186,6 +1186,13 @@ bool Hud::Step(Game& game, const std::vector<Block>& blocks, std::optional<doubl
         // hidden, and lit once when that ends (a load between the two or not).
         if (hide_own_) own_hearts_alpha_ = -1.0f;
         Alpha(game, own_hearts_, own_hearts_alpha_, hide_own_ ? 0.0f : 1.0f);
+        // Its visible flag too: we run after the layout's calc and before its draw, so an alpha the game sets in its calc
+        // (seen lit in the first frames after a warp) is drawn whatever we set here, a hidden pane is not. Not row 434's
+        // stale place: it was calculated where it belongs before it was hidden.
+        if (hide_own_ || own_hearts_hidden_) {
+            const bool done = game.Call(game.At(addr::kPaneShow), {own_hearts_, hide_own_ ? 0u : 1u, 0, 0, 0}).has_value();
+            if (hide_own_ || done) own_hearts_hidden_ = hide_own_;
+        }
     }
     if (!native_) return false;
     const bool own_shown = !own.empty() && !blocks.empty();
