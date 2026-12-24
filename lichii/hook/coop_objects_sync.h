@@ -2171,7 +2171,10 @@ public:
     std::vector<PropGone> TakePropsGone() { return std::exchange(props_gone_, {}); }
     // design-trial-pots-and-drops-0153 phase 2, each walk: the props our Link's own hit or throw reached
     // (CoopRoguePropGame::Out::struck). A copy's break is told to its owner as his (DamageCause::prop_hit).
-    void SetPropsStruck(const std::set<std::uint64_t>& struck);
+    // fell: the ones their own fall broke (Out::fell): nobody's, however near our Link stands.
+    void SetPropsStruck(const std::set<std::uint64_t>& struck, const std::set<std::uint64_t>& fell = {});
+    static constexpr std::uint8_t kPropRemakes = 3;             // a pot's copy that broke with nobody's hit
+    static constexpr std::uint64_t kPropRemakeUs = 1'000'000;   // its owner's word that his broke too comes first
     // Whether `id` is one of those (P1: the kill intake, the kill gate's rule).
     bool IsRogue(const coop::protocol::ObjectId& id) const { return rogue_ids_.contains(id); }
     // Field arena F1 (design-rogue-field-arena rule 4): the run as the walk reads it; while a run is on in a circle
@@ -2520,6 +2523,7 @@ private:
         std::uint8_t prop_hit_by = 0;    // a shared prop of ours: the other player whose DAMAGE reached it last
         std::uint8_t prop_struck_by = 0; // ... the one whose DAMAGE said it was his own hit (DamageCause::prop_hit)
         bool prop_struck = false;        // our own Link's hit or throw reached it (SetPropsStruck)
+        bool prop_fell = false;          // its own fall broke it (SetPropsStruck)
         std::uint64_t ours_hit_at = 0;   // issue 133: our Link's or projectile's newest hit on it (Seen::hit_ours)
         std::uint64_t own_hit_at = 0;    // design-deku-scrubs-231-0144: our game's last new own hit (Seen::own_hit)
         std::uint64_t own_death_at = 0;  // issue 133: its own death animation last read here (LifelessKillHere)
@@ -2880,6 +2884,10 @@ private:
         // fix-spawn-grief-0144 (review-0144-bj): made from another game's announce of a placement we lacked (a late
         // encounter, a Gold Skulltula): what its owner's announce cap counts.
         bool announced = false;
+        // fix-trial-guest-pot-breaks-landing-0152 (RemakeProp): a pot's copy that broke with nobody's hit: how often it
+        // was made again, and not before when.
+        std::uint8_t prop_remakes = 0;
+        std::uint64_t prop_wait_us = 0;
     };
     // design-child-ids-0142 phase 1: what a fresh child with a slot read is (SlotCallOf).
     enum class SlotCall { none, bind, share, hold, refuse };
@@ -3073,6 +3081,10 @@ private:
     std::map<coop::protocol::ObjectId, PropGone> props_left_;
     // What a prop that left our walk was broken by, as our game knows it.
     PropGone PropLeft(const Object& o, std::uint8_t self) const;
+    // A pot's copy left our walk broken, and no player's hit is known on it: its owner's still stands.
+    bool BrokeAlone(const Object& o, const PropGone& g) const;
+    // Then the director makes it again where its owner's is now. False: often enough, or no copy of the director's.
+    bool RemakeProp(const Object& o, std::uint64_t now_us);
     // One made by another game ended in ours, which answers for it: gone for everyone, never made here again.
     void SayPropEnded(const PropGone& g, std::uint16_t epoch, std::vector<coop::protocol::Message>& send);
     void PropRemoved(const coop::protocol::ObjectRemove& remove, std::uint8_t self, std::uint64_t now_us,

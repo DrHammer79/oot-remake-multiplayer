@@ -95,11 +95,17 @@ Out Props::Step(const Walk& walk) {
     for (const Prop& p : list_.Bind(walk.live)) {
         doomed_.erase(p.address);  // (a new actor where a deleted one was)
         touches_.erase(p.address);
-        if (p.mode == Mode::shared && walk.session) {
+    }
+    list_.Keep(walk.actors, walk.held, walk.now_ms);
+    // (alone nobody is told, and nothing waits)
+    const auto in_hand = [&walk](std::uint64_t a) {
+        return (walk.lifted && walk.lifted(a)) || (walk.last_hit && walk.last_hit(a) == Hit::ours);
+    };
+    for (const Prop& p : list_.Rested(walk.session ? walk.place : nullptr, in_hand, walk.held, walk.now_ms)) {
+        if (walk.session) {
             out.share.push_back({p.address, p.actor, p.kind});
         }
     }
-    list_.Keep(walk.actors, walk.held, walk.now_ms);
     // A pot that went over the edge (thrown, pushed) never comes back: it would fall for as long as the run lasts.
     if (walk.place && walk.link) {
         std::vector<std::uint64_t> lost;
@@ -263,8 +269,12 @@ void Props::Touches(const Walk& walk, Out& out) {
             const Hit hit = walk.last_hit ? walk.last_hit(s.address) : Hit::none;
             const bool thrown = t.lifted_ms != 0 && walk.now_ms - t.lifted_ms <= kThrownMs;
             t.struck = hit == Hit::ours || (thrown && hit != Hit::other);
+            if (const auto life = walk.life ? walk.life(s.address) : std::nullopt) {
+                t.fell = *life <= 0 && hit == Hit::itself && !t.struck;
+            }
         }
         if (t.struck) out.struck.insert(s.address);
+        if (t.fell) out.fell.insert(s.address);
     }
     std::erase_if(touches_, [&](const auto& e) { return walk.now_ms - e.second.seen_ms > kTouchKeepMs; });
 }
@@ -288,7 +298,7 @@ bool Props::Busy() const {
 bool Props::KeepsFromSync(std::uint64_t address, std::string_view actor) const {
     std::lock_guard lock(mutex_);
     if (const Prop* p = list_.At(address)) {
-        return p->mode == Mode::local;
+        return p->mode == Mode::local || !p->told;  // (a pot still falling: List::Rested)
     }
     return list_.Waits(actor) &&
            std::none_of(standing_.begin(), standing_.end(), [&](const Shared& s) { return s.address == address; });
