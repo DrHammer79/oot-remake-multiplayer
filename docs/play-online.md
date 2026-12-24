@@ -17,7 +17,7 @@ For players in different places. Every player has done [setup.md](setup.md) firs
 - [Lobby](#lobby)
 - [PvP: players hurting each other](#pvp-players-hurting-each-other)
 - [Heroes vs Villains (0.15.0)](#heroes-vs-villains-0150)
-- [Lifting a young player (0.13.0, row 317)](#lifting-a-young-player-0130-row-317)
+- [Lifting another player (0.13.0, row 317)](#lifting-another-player-0130-row-317)
 - [Down but not out](#down-but-not-out)
 - [Difficulty](#difficulty)
 - [Your name](#your-name)
@@ -454,15 +454,15 @@ Off unless the host turns it on. With PvP on, your sword, arrows, seeds and bomb
 ## Heroes vs Villains (0.15.0)
 
 The host sets it up on one page: the title's **Host a game > Heroes vs Villains** (before or after Start hosting), or **Game rules > Game modes > Heroes vs Villains** in a session. Pick the sides, the place and the rules, then **Start**: it stays grey, and says why, until every player's puppet pack, mods, randomizer seed and co-op release match the host's. A joiner sees the same page, fixed, with their own fix first ("Your mods differ: open the Mods tab"). With a dungeon as the place, a round starts only with the host inside it (the chat says so otherwise). **Copy setup** on the checklist copies the `hv setup:` line for a report. The rules: [heroes-villains.md](heroes-villains.md).
-## Lifting a young player (0.13.0, row 317)
+## Lifting another player (0.13.0, row 317)
 
-Any Link can pick up another player's **young** Link the way Link lifts Ruto: walk up to him and press **A** when
+Any Link can pick up any other player's Link, child or adult, the way Link lifts Ruto: walk up to him and press **A** when
 the game shows **Lift**. You carry him as you carry Ruto and can walk, set him down or throw him; on his screen his Link
-rises into your hands and follows you. He breaks free by mashing the stick and buttons, as from an enemy's grab. An
-adult Link is never lifted. **A downed teammate can be carried too** (to safety, or to the others): press A beside
+rises into your hands and follows you. He breaks free by mashing the stick and buttons, as from an enemy's grab.
+**A downed teammate can be carried too** (to safety, or to the others): press A beside
 him to lift him, B to revive him (no revive while you carry him; he can still break free by mashing, as any lifted player); set
-down or broken free, he crawls again where he lands. Nothing to set up: the kit's puppet pack makes the young copies liftable (with their own body), and the game has it
-on. While carried, his Link takes Ruto's own carried pose (should the game not make that pose's copy, it falls back to Link's own held pose for the session, one log line `carry twin ... -> the plain copies`). To turn it off on your PC, add `LICHII_COOP_LIFT_PLAYER=0` to the game's start
+down or broken free, he crawls again where he lands. Nothing to set up: the kit's puppet pack makes the copies, child and adult, liftable (with their own body), and the game has it
+on. While carried, a child Link takes Ruto's own carried pose (should the game not make that pose's copy, it falls back to Link's own held pose for the session, one log line `carry twin ... -> the plain copies`). To turn it off on your PC, add `LICHII_COOP_LIFT_PLAYER=0` to the game's start
 environment. Solo and co-op idle: there are no copies, so nothing of it runs.
 
 ## Down but not out
@@ -540,7 +540,7 @@ the randomizer's (OOTRR) stay as they are. Keys are Longshot's keyboard; the co-
 |---|---|---|
 | Left stick | Move | the game |
 | Right stick; pressed in | Rotate Camera; Reset Camera | the game |
-| A; B, X; Y; ZL; ZR | Actions (held: Dash; also lifts and throws another player: [Lifting](#lifting-a-young-player-0130-row-317)); Jump, Put Away and the like; Attack; Target; Use Item | the game |
+| A; B, X; Y; ZL; ZR | Actions (held: Dash; also lifts and throws another player: [Lifting](#lifting-another-player-0130-row-317)); Jump, Put Away and the like; Attack; Target; Use Item | the game |
 | L, R held | Quick Select Items | the game |
 | D-pad Up | tap: put a mask or the Lens on or off; **hold: the next mask or the Lens** | the game; the hold is OOTRR's |
 | D-pad Down | tap: Toggle Boots; **hold (adult): Iron and Hover Boots** | the game; the hold is OOTRR's |
