@@ -227,6 +227,16 @@ class Rates(unittest.TestCase):
             take(lim, INSTALL, None, player=True)
         take(lim, INSTALL, None)
 
+    def test_made_up_installs_are_not_kept(self):
+        lim = intake.Limits(clock=lambda: 0.0)
+        for i in range(intake.ADDRESS_LIMIT):
+            take(lim, INSTALL if i < 3 else f"{i:032x}", "a")
+        kept = [len(l._hits) for l in lim.install + lim.player]
+        for i in range(100):
+            with self.assertRaises(intake.Refused):
+                lim.begin(f"{i + 1000:032x}", "a")
+        self.assertEqual([len(l._hits) for l in lim.install + lim.player], kept)
+
     def test_a_refused_count_gives_the_sender_slots_back(self):
         lim = intake.Limits(clock=lambda: 0.0)
         for i in range(intake.PLAYER_LIMIT):

@@ -693,7 +693,7 @@ def file_player_report(logs_dir, tracker_path, seen, when, install, report_id, d
     same kind and place from this install in the last half hour)."""
     if player["id"] != report_id:
         raise Refused(422, "the report id differs from the header's")
-    if core.over_budget(core.stored_size(logs_dir), len(data)):
+    if core.over_budget(core.stored_size(logs_dir), len(data) + len(files.get(PICTURE_NAME, b""))):
         raise Refused(503, "the report box is full; try again later", retry_after=3600)
     row = seen.player_row(install, player, when)
     if row:

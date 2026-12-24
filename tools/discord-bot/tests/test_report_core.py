@@ -243,6 +243,9 @@ class DiskBudget(TempDir):
         a.mkdir()
         (a / "problem-report.zip").write_bytes(b"3" * 200)
         (a / "description.txt").write_bytes(b"4" * 50)
+        # A player report's picture and the files of the ones that joined it count too.
+        for name in ("picture.png", "picture-2.png", "problem-report-2.zip"):
+            (a / name).write_bytes(b"9" * 100)
         # The team's unpacked copies, loose files and hand-made folders do not count.
         (r / "logs").mkdir()
         (r / "logs" / "coop.log").write_bytes(b"5" * 10_000)
@@ -250,7 +253,7 @@ class DiskBudget(TempDir):
         (self.dir / "owner-sent").mkdir()
         (self.dir / "owner-sent" / "big.log").write_bytes(b"7" * 10_000)
         (self.dir / "loose.zip").write_bytes(b"8" * 10_000)
-        self.assertEqual(core.stored_size(self.dir), 1000)
+        self.assertEqual(core.stored_size(self.dir), 1300)
         self.assertGreater(core.dir_size(self.dir), 40_000)
 
 
