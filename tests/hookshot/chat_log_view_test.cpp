@@ -388,6 +388,13 @@ TEST_CASE("chat-row-stuck: a row up when a load begins is dark and its screen sh
         CHECK(g.closes == std::vector<std::uint64_t>{kChat});
         CHECK_FALSE(log.open());
     }
+    SUBCASE("the game has it shut (a new screen after the title): not shut again") {
+        g.Put(kChat + ui::addr::kScreenState, std::uint8_t{0});
+        g.Put(kChat + ui::addr::kScreenRequest, std::int8_t{0});
+        log.Step(g, {}, 20000, &said);
+        log.Step(g, {}, 20033, &said);
+        CHECK(g.closes.empty());
+    }
     SUBCASE("the line still lives: shown again, then ended as ever") {
         log.Step(g, rows, 2000, &said);
         CHECK(g.alpha[row0] == 0.0f);

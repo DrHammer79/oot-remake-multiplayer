@@ -2742,6 +2742,7 @@ void NativeTalk(CoopNativeUi::Game& game, std::uint64_t now, bool blocked, bool 
     if (blocked) {
         CutTalk(game, now);
         if (n.typing && n.typing_window) EndTyping(game);   // (the typed line goes to the banner meanwhile)
+        n.talk.Step(game, n.ring, now);   // (a page left open by a load is shut now, not after the arrival's cutscene)
         if (!std::exchange(n.talk_blocked, true)) LOG_DEBUG(Core, "coop: native ui: chat window waits (event, menu)");
         return;
     }
