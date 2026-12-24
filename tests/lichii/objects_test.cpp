@@ -16158,3 +16158,19 @@ TEST_CASE("fix-copy-end-boss-made-0153: the session's end empties every list of 
     CHECK(idle.empty());
     CHECK(holds.empty());
 }
+
+TEST_CASE("fix-copy-end-boss-made-0153: every list's copies count, and a play is given back only while its scene is there") {
+    struct Pose {
+        std::uint64_t actor;
+    };
+    std::vector<CoopObjects::PlayWish> plays(1);
+    plays[0].address = 2;
+    // A boss only on the idle gate or the hold list is a copy too (no replay over its own move).
+    CHECK(CoopObjects::CopiesOnLists(std::vector<Pose>{{1}}, plays, {1, 3}, {4}) ==
+          std::vector<std::uint64_t>{1, 2, 3, 4});
+    CHECK(CoopObjects::GivesPlayBack(true, false, 0));
+    CHECK(CoopObjects::GivesPlayBack(true, false, CoopObjects::kWakeReplayMs));
+    CHECK_FALSE(CoopObjects::GivesPlayBack(true, false, CoopObjects::kWakeReplayMs + 1));
+    CHECK_FALSE(CoopObjects::GivesPlayBack(true, true, 0));   // a boss on the brain path
+    CHECK_FALSE(CoopObjects::GivesPlayBack(false, false, 0));  // a load: another actor can have the address
+}

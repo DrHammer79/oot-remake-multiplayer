@@ -1137,24 +1137,23 @@ public:
     // Present thread: the copies on the lists now (EndCopies' `no_replay` is worked out from them).
     std::vector<u64> Copies() {
         std::lock_guard lock(mutex_);
-        std::vector<u64> out;
-        for (const Pose& p : poses_) out.push_back(p.actor);
-        for (const PlayWish& p : plays_) out.push_back(p.address);
-        return out;
+        return CopiesOnLists(poses_, plays_, idle_gate_, holds_);
     }
 
     // fix-copy-end-boss-made-0153: the session is over and our game goes on (we left, the host left): nobody hands in a
     // new list any more, and the last one was put on its actors again every game frame for good (lane run NEXT2-206:
     // Morpha stood still after a leave). Every list is emptied and each copy let go as Release does; none is dropped
-    // for room, as this comes once.
-    void EndCopies(const std::vector<u64>& no_replay) {
+    // for room, as this comes once. `scene_here` false (a load, the title: this end comes at every load of a session):
+    // no play is given back, the queued ones go too: they are by address, another actor's after the load.
+    void EndCopies(const std::vector<u64>& no_replay, bool scene_here) {
         std::lock_guard lock(mutex_);
         const std::vector<u64> actors = EndCopyLists(poses_, plays_, removes_, idle_gate_, holds_);
         for (const u64 a : actors) {
             releases_.push_back(a);
             handover_.Released(a, want_seq_ + 1, SteadyMs());
-            GiveBackPlay(a, no_replay);
+            GiveBackPlay(a, no_replay, scene_here);
         }
+        if (!scene_here) wakes_.clear();
         wanted_.clear();
         CoopCopyGate::TheTable().Clear();  // (its lift room is limited: the whole table; the CCT gate's caller clears)
         if (!actors.empty()) {
@@ -2426,17 +2425,17 @@ private:
     }
 
     // Under mutex_ (Release, EndCopies): the play of its own AI we took away from the copy `a`, once more.
-    void GiveBackPlay(u64 a, const std::vector<u64>& no_replay) {
+    void GiveBackPlay(u64 a, const std::vector<u64>& no_replay, bool scene_here = true) {
         const auto w = wanted_.find(a);
         if (w == wanted_.end()) {
             return;
         }
-        const bool replay = std::find(no_replay.begin(), no_replay.end(), a) == no_replay.end();
-        if (!replay) {
+        const bool own_move = std::find(no_replay.begin(), no_replay.end(), a) != no_replay.end();
+        if (own_move) {
             LOG_INFO(Core, "coop: objects: {:#x} became ours: a boss on the brain path, its own AI goes "
                            "on (no '{}' replay, row 178)", a, w->second.first);
         }
-        if (replay && SteadyMs() - w->second.second <= kWakeReplayMs && wakes_.size() < 64) {
+        if (GivesPlayBack(scene_here, own_move, SteadyMs() - w->second.second) && wakes_.size() < 64) {
             wakes_.emplace_back(a, w->second.first);
         }
         wanted_.erase(w);
@@ -2618,7 +2617,6 @@ private:
     std::vector<Pose> work_;
     // Issue 157: the animation each copy's own AI last chose that we put
     // back (name, steady ms), and the ones to give back once it is ours.
-    static constexpr u64 kWakeReplayMs = 8000;
     std::unordered_map<u64, std::pair<std::string, u64>> wanted_;
     std::vector<std::pair<u64, std::string>> wakes_;
     std::vector<std::pair<u64, std::string>> work_wakes_;
@@ -3807,7 +3805,8 @@ public:
                 for (const u64 a : TheMover().Copies()) {
                     if (CoopBossNative::TheTable().RunsOwnMoveWhenOurs(a)) no_replay.push_back(a);
                 }
-                if (scene && !scene->empty() && Ready(system)) {
+                const bool scene_here = scene && !scene->empty() && Ready(system);
+                if (scene_here) {
                     // Row 127: the session ended with our game still in its scene (we left, the server dropped:
                     // the host's game crashed). Our boss copies are no copies any more (Publish({}) below); one
                     // held at life 1 for its owner takes the owner's last life first, through its own Life step,
@@ -3867,7 +3866,7 @@ public:
                 CoopStance::TheStance().Publish({}, SteadyNowMs());  // (design-battle-stance P1: the answer word 0)
                 CoopCopyAwake::TheRule().Clear();   // design-enemy-copy-awake-0145 phase 2: nothing held (no session,
                 CoopCopyAwake::TheTable().Clear();  // no scene): the far-skip is never refused, its count 0
-                TheMover().EndCopies(no_replay);  // fix-copy-end-boss-made-0153: no copy is placed or played any more
+                TheMover().EndCopies(no_replay, scene_here);  // fix-copy-end-boss-made-0153: no copy is placed or played any more
                 TheMover().EndStuns();  // row 344: no copy shows another game's stun look any more
                 CoopBossShots::TheTable().Leave();       // no owner or copy: no shot is sent or counted
                 sharing_ = false;

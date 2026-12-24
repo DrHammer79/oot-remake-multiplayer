@@ -422,6 +422,9 @@ private:
         // reload, a walk out): the next ask makes him again, so it plays (player report #30). unmade_since: 0 not gone.
         bool intro_over = false;
         std::uint64_t unmade_since = 0;
+        // fix-copy-end-boss-made-0153: a body of his was on the walk at some tick since that end. Off the walk (away) he
+        // refuses the ask only then: a body of an earlier entry gone before the end was never this fight's boss.
+        bool made_since_intro = false;
         bool intro_refused = false;       // the last Tick refused a second ask of it
         bool intro_refused_said = false;  // ... and the log said so (once per fight)
         bool intro_ran = false, outro_ran = false;  // bsc-scenes-ledger: our game ran its intro / death event

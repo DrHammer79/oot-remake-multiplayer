@@ -238,23 +238,38 @@ struct Seen {
 // again at once, and `frame` is set after it (and again when a new sample
 // finds the copy more than a few frames off), so the copy's own AI cannot
 // pull it back for long and a replay never restarts it from frame 0.
-// fix-copy-end-boss-made-0153: the session is over: every list the Mover puts on its copies again each game frame is
-// emptied, and the actors that were on one of them are returned, each once, none lost (they are our game's own now).
+// fix-copy-end-boss-made-0153: the copies on any list the Mover puts on its actors each game frame, each once.
 // `Pose` has the member `actor`, `Play` the member `address`.
 template <class Pose, class Play>
-std::vector<std::uint64_t> EndCopyLists(std::vector<Pose>& poses, std::vector<Play>& plays,
-                                        std::vector<std::uint64_t>& removes, std::vector<std::uint64_t>& idle_gate,
-                                        std::vector<std::uint64_t>& holds) {
+std::vector<std::uint64_t> CopiesOnLists(const std::vector<Pose>& poses, const std::vector<Play>& plays,
+                                         const std::vector<std::uint64_t>& idle_gate,
+                                         const std::vector<std::uint64_t>& holds) {
     std::set<std::uint64_t> actors(idle_gate.begin(), idle_gate.end());
     actors.insert(holds.begin(), holds.end());
     for (const Pose& p : poses) actors.insert(p.actor);
     for (const Play& p : plays) actors.insert(p.address);
+    return {actors.begin(), actors.end()};
+}
+// fix-copy-end-boss-made-0153: the session is over: every list the Mover puts on its copies again each game frame is
+// emptied, and the actors that were on one of them are returned, each once, none lost (they are our game's own now).
+template <class Pose, class Play>
+std::vector<std::uint64_t> EndCopyLists(std::vector<Pose>& poses, std::vector<Play>& plays,
+                                        std::vector<std::uint64_t>& removes, std::vector<std::uint64_t>& idle_gate,
+                                        std::vector<std::uint64_t>& holds) {
+    std::vector<std::uint64_t> actors = CopiesOnLists(poses, plays, idle_gate, holds);
     poses.clear();
     plays.clear();
     removes.clear();
     idle_gate.clear();
     holds.clear();
-    return {actors.begin(), actors.end()};
+    return actors;
+}
+// Whether the play of its own AI we took away from a copy (issue 157) is given back as it becomes ours. Kept by address:
+// only while its scene is still there (after a load another actor can have that address), not for a boss whose own AI
+// goes on by itself (row 178), and only a recent one.
+constexpr std::uint64_t kWakeReplayMs = 8000;
+constexpr bool GivesPlayBack(bool scene_here, bool own_move, std::uint64_t age_ms) {
+    return scene_here && !own_move && age_ms <= kWakeReplayMs;
 }
 
 struct PlayWish {
