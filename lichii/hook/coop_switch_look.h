@@ -59,6 +59,9 @@ enum class Kind : std::uint8_t { none, latch_plate, timed_plate, weight_plate, e
 Kind KindOf(std::string_view actor);
 // Once told, the switch stays on by itself and writes its OnState: what its plug says then is not our player's press.
 bool Latches(Kind kind);
+// A plate whose button shows up (Button_Wait): nobody presses it in our game, whatever its OnState says (another
+// player's weight sets that alone, coop_lift_ride's stander). `shown`: its slots' commands. The share asks it too.
+bool ShowsUp(const std::vector<std::string>& shown);
 // Whether an event's switch of this kind is told at all, and whether it must wait for our asker (it writes OnState).
 bool ForEvent(Kind kind);
 inline bool WaitsForAsker(Kind kind) { return Latches(kind); }

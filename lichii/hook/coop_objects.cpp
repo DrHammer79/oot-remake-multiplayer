@@ -6432,6 +6432,24 @@ private:
                      std::vector<coop::protocol::Message>& send) {
         std::vector<CoopSwitchShare::Seen> seen;
         std::optional<CoopHook::EmulatorMemory> memory;
+        const u64 link = OurLinkActor().value_or(0);
+        // Our own player on the switch, and its plate not up: one answer for the share and the look.
+        const auto our_link_on = [&r, link](u64 actor) {
+            if (link == 0) return false;
+            const auto at = [&r](u64 a) {
+                coop::protocol::Vec3 v{};
+                for (std::size_t i = 0; i < 3; ++i) {
+                    v[i] = r.Get<float>(a + kActorPosition + 4 * i).value_or(0.0f);
+                }
+                return v;
+            };
+            CoopLiftRide::Lift l;
+            l.address = actor;
+            l.position = at(actor);
+            return !CoopLiftRide::Stood({l}, {at(link)}).empty() &&
+                   !CoopSwitchLook::ShowsUp(
+                       CoopOcarina::AsSlotCommands([&r](u64 a) { return r.Get<u64>(a); }, actor));
+        };
         for (const ShareSwitch& s : share_switches_) {
             for (const CoopRoomObjects::SwitchPlug* line : CoopRoomObjects::SwitchPlugsOf(scene, s.name, s.position)) {
                 CoopSwitchShare::Seen v;
@@ -6454,6 +6472,10 @@ private:
                             break;
                         }
                     }
+                }
+                if (line->plug == "OnState" && CoopLiftRide::IsStandSwitch(s.name)) {
+                    v.others_weight = CoopLiftRide::TheStander().OthersOnly(s.address, v.on.value_or(true),
+                                                                            our_link_on(s.address), SteadyNowMs());
                 }
                 seen.push_back(v);
             }
@@ -6486,22 +6508,8 @@ private:
             auto& looker = CoopSwitchLook::TheLooker();
             std::vector<CoopSwitchLook::Look> here;
             for (const ShareSwitch& s : share_switches_) here.push_back({s.address, s.name});
-            const u64 link = OurLinkActor().value_or(0);
-            if (link != 0 && !looks.empty()) {  // our own player on it too: its let-go is not forced
-                const auto at = [&r](u64 actor) {
-                    coop::protocol::Vec3 v{};
-                    for (std::size_t i = 0; i < 3; ++i) {
-                        v[i] = r.Get<float>(actor + kActorPosition + 4 * i).value_or(0.0f);
-                    }
-                    return v;
-                };
-                const std::vector<coop::protocol::Vec3> us{at(link)};
-                for (CoopSwitchLook::Look& look : looks) {
-                    CoopLiftRide::Lift l;
-                    l.address = look.address;
-                    l.position = at(look.address);
-                    look.ours = look.ours || !CoopLiftRide::Stood({l}, us).empty();
-                }
+            for (CoopSwitchLook::Look& look : looks) {  // our own player on it too: its let-go is not forced
+                look.ours = look.ours || our_link_on(look.address);
             }
             looker.Want(looks, here, main_, SteadyNowMs());
             CoopCopyAwake::TheTable().PublishLooks(looker.Awake(SteadyNowMs()));  // its AI runs, so it reads what it is told

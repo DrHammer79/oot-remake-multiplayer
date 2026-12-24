@@ -109,6 +109,8 @@ std::vector<Hold> Sharer::Tick(const std::string& scene, const std::vector<Seen>
             }
         }
         s.seen_tick = tick_;
+        // Our own player's: the plug without another player's weight (Seen::others_weight).
+        const std::optional<bool> own_on = v.others_weight ? std::optional<bool>(false) : v.on;
         if (!s.held && v.on == std::optional<bool>(false)) s.lit_for_other = false;  // sync-holes p6: it is out
         // Issue 194: a load guard off at the load still opens once our asker, seen this visit, is gone (deleted by its
         // own event's flow after our own press): it can no longer fire, so a hold is the result only (no replay). The
@@ -195,14 +197,14 @@ std::vector<Hold> Sharer::Tick(const std::string& scene, const std::vector<Seen>
             // switch-look: so is a switch that stays on once it was told of the other's press.
             const CoopSwitchLook::Kind look = CoopSwitchLook::KindOf(v.line->name);
             if ((CoopRoomObjects::FireLine(*v.line) || CoopSwitchLook::Latches(look)) &&
-                (s.held ? v.on == std::optional<bool>(false)
-                        : v.on != std::optional<bool>(true))) {
+                (s.held ? own_on == std::optional<bool>(false)
+                        : own_on != std::optional<bool>(true))) {
                 s.lit_for_other = true;
             }
             s.held = true;
             if (CoopRoomObjects::FireLine(*v.line)) flames_.push_back({v.address, v.line});
             if (look != CoopSwitchLook::Kind::none) looks_.push_back({v.address, v.line->name, s.sent_on});
-            if (v.on != std::optional<bool>(true)) holds.push_back(Hold{v.address, PlugKey(v.line->plug)});
+            if (own_on != std::optional<bool>(true)) holds.push_back(Hold{v.address, PlugKey(v.line->plug)});
             if (!v.line->clears.empty()) holds.push_back(Hold{v.address, PlugKey(v.line->clears), 0});
             if (!s.told_held) {
                 s.told_held = true;
@@ -244,7 +246,7 @@ std::vector<Hold> Sharer::Tick(const std::string& scene, const std::vector<Seen>
             remote_on && look != CoopSwitchLook::Kind::none && !CoopSwitchLook::Latches(look)) {
             looks_.push_back({v.address, v.line->name, s.sent_on, true});
         }
-        if (now_ms < s.echo_until_ms || !v.on || s.lit_for_other) continue;
+        if (now_ms < s.echo_until_ms || !own_on || s.lit_for_other) continue;
         const auto message = [&](bool on) {
             coop::protocol::SwitchState m;
             m.scene = scene;
@@ -255,7 +257,7 @@ std::vector<Hold> Sharer::Tick(const std::string& scene, const std::vector<Seen>
             send.push_back(std::move(m));
             s.last_send_ms = now_ms;
         };
-        if (*v.on) {
+        if (*own_on) {
             if (!others_here) continue;  // solo: nobody to tell
             if (!s.sent_on || now_ms >= s.last_send_ms + kResendMs) {
                 message(true);

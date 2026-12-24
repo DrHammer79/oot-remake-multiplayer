@@ -1065,3 +1065,43 @@ TEST_CASE("switch share: NEXT2-222: a timed plate that waits for its load guard 
     CHECK(b.TakeLooks().empty());
     CHECK(out.empty());
 }
+
+TEST_CASE("switch share: another player's weight on our plate is not sent back as our press") {
+    Sharer b;
+    std::vector<proto::SwitchState> out;
+    std::vector<std::string> notes;
+    const auto tick = [&](bool on, bool weight, std::uint64_t now) {
+        Seen seen{Plate(), 0x1000, on, true, true, std::nullopt};
+        seen.others_weight = weight;
+        return b.Tick(kScene, {seen}, true, 2, now, out, notes);
+    };
+    // The stander sets our OnState before the other player's message is here.
+    tick(false, false, 1000);
+    tick(true, true, 1100);
+    CHECK(out.empty());
+    proto::SwitchState m;
+    m.player_number = 1;
+    m.scene = kScene;
+    m.name = std::string(Plate()->name);
+    m.place = Plate()->place;
+    m.plug = PlugKey(Plate()->plug);
+    m.on = true;
+    b.Receive(m, 1150);
+    CHECK(tick(true, true, 1200).size() == 1);
+    const auto looks = b.TakeLooks();
+    REQUIRE(looks.size() == 1);
+    CHECK_FALSE(looks[0].ours);
+    // They step off. This plate stays on by itself: still not our press.
+    m.on = false;
+    b.Receive(m, 1300);
+    for (std::uint64_t now = 1300; now < 5000; now += 100) tick(true, false, now);
+    CHECK(out.empty());
+    // Up again (a new load), pressed by our own player, who steps off while the other stands on it: on, then off.
+    tick(false, false, 5000);
+    tick(true, false, 5100);
+    REQUIRE(out.size() == 1);
+    CHECK(out[0].on);
+    tick(true, true, 5200);
+    REQUIRE(out.size() == 2);
+    CHECK_FALSE(out[1].on);
+}

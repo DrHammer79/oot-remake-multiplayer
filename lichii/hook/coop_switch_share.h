@@ -53,6 +53,10 @@
 // as a room's torches: two players who each hit some of them finish it in both games. The statue's AI writes each plug
 // every frame from its own eye state, so a hold that is let go reads 0 again. Log: "sync: eye from P<n>: ...".
 //
+// The switch stander (coop_lift_ride.h) sets OnState too while another player stands on our copy, mostly before their
+// SWITCH_STATE is here. That is not our player's press (Seen::others_weight): sent back, it held the plate down in the
+// presser's game for seconds after they stepped off, and a plate that stays on would have counted as ours.
+//
 // Solo: no other player in the scene, nothing is sent; no SWITCH_STATE received, nothing is held. Reads only.
 // LICHII_COOP_SWITCH_SHARE=0 turns it off; =probe sends and logs but never sets. No emulator code
 // (tests/lichii/switch_share_test.cpp).
@@ -99,6 +103,8 @@ struct Seen {
     // Issue 194: an asker of the line's events (SwitchPlug::asks) is in our room now; nullopt not read (no load guard,
     // or no asks). Seen once this visit and gone later: our asker was deleted (its event's flow), the load latch opens.
     std::optional<bool> asker_here;
+    // The plug is on only by another player's weight on our copy (CoopLiftRide::Rider::OthersOnly): no press of ours.
+    bool others_weight = false;
 };
 
 // A plug to set this frame (another player's switch is on, ours is not). `value` 0: a line's opposite plug

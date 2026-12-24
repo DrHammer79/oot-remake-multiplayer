@@ -86,6 +86,11 @@ Kind KindOf(std::string_view actor) {
 
 bool Latches(Kind kind) { return kind == Kind::latch_plate || kind == Kind::hammer || kind == Kind::crystal; }
 
+bool ShowsUp(const std::vector<std::string>& shown) {
+    const auto slot = PartSlot(shown, false);
+    return slot && shown[*slot] == kCommands[kButtonWait];
+}
+
 bool ForEvent(Kind kind) { return Latches(kind) || kind == Kind::eye; }
 
 bool Events::Rose(std::uint64_t address, std::string_view event, bool played, bool others_here) {
@@ -310,8 +315,7 @@ std::optional<CoopPuppet::Call> Looker::Check(CoopPuppet::Guest& guest, std::uin
     }
     if (s.retells >= kRetells) return std::nullopt;
     if (s.look_only) {  // our own player's press ended while the other's lasts: its AI showed it up again
-        const auto slot = PartSlot(shown, false);
-        put_back = slot && shown[*slot] == kCommands[kButtonWait];
+        put_back = ShowsUp(shown);
     }
     if (put_back) {
         ++s.retells;
@@ -409,12 +413,8 @@ Looker::Result Looker::Look1(CoopPuppet::Guest& guest, std::uint64_t actor, Stat
         if (s.look_only) {
             // (Down by our own player's press: nothing to show until that ends. Told by what it shows: its OnState is
             // also set by another player's weight on it, coop_lift_ride's stander, with the plate still up.)
-            const auto up = [&] {
-                const auto shown = Commands(guest, actor);
-                const auto slot = PartSlot(shown, false);
-                return slot && shown[*slot] == kCommands[kButtonWait];
-            };
-            if (s.step == 1 || (s.step == 0 && (OnState(guest, actor) != std::uint8_t{1} || up()))) {
+            if (s.step == 1 ||
+                (s.step == 0 && (OnState(guest, actor) != std::uint8_t{1} || ShowsUp(Commands(guest, actor))))) {
                 out.call = PlayPart(guest, actor, s, s.step == 1, true, now_ms);
             }
         } else if (s.step == 0) {
