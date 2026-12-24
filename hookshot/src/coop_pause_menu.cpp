@@ -711,7 +711,7 @@ void Menu::HostRuleLines(std::vector<Line>& out, bool guest) const {
     const std::string dbno_help =
         !live   ? std::string("Not in a game: nothing to switch. Every game you host starts with it on; change it there (as /dbno on and /dbno off).")
         : guest ? std::string(session_.no_host ? kServerSetsThis : kHostSetsThis)
-                : std::string("On: at no hearts a player goes down, no Game Over. Hold A beside them to revive them.");
+                : std::string("On: at no hearts a player goes down, no Game Over. Hold B beside them to revive them.");
     if (dbno_read) dbno = Info(dbno);
     if (!live) dbno.value.clear();
     out.push_back({dbno, Act::kDbno, dbno_help, false, dbno_read});
