@@ -1103,20 +1103,24 @@ public:
         holding_ = true;
     }
 
-    // Present thread: copies that just became ours, to clear the setter's
-    // bit of at the next game frame (issues 150, 157; on unless
-    // LICHII_COOP_OBJECTS_RELEASE=0).
-    // `no_replay`: bosses on the brain path (CoopBossNative::Table::RunsOwnMoveWhenOurs, row 178): their own AI
-    // goes on through the Table, no animation is played over their move.
-    // `standing`: those that stood still as they became ours (Sync::TakeOursStanding): LeftoverCall.
-    void Release(const std::vector<u64>& actors, const std::vector<u64>& no_replay = {},
-                 const std::vector<u64>& standing = {}) {
+    // Present thread: copies our own AI runs from now on that stood still (Sync::TakeOursStanding): LeftoverCall.
+    // Handed in before the boss table hears of the new owner, so the clear is never after its AI's new choice.
+    void ClearLeftovers(const std::vector<u64>& standing) {
         std::lock_guard lock(mutex_);
         for (const u64 a : standing) {
             if (leftovers_.size() < 64) {
                 leftovers_.push_back(a);
             }
         }
+    }
+
+    // Present thread: copies that just became ours, to clear the setter's
+    // bit of at the next game frame (issues 150, 157; on unless
+    // LICHII_COOP_OBJECTS_RELEASE=0).
+    // `no_replay`: bosses on the brain path (CoopBossNative::Table::RunsOwnMoveWhenOurs, row 178): their own AI
+    // goes on through the Table, no animation is played over their move.
+    void Release(const std::vector<u64>& actors, const std::vector<u64>& no_replay = {}) {
+        std::lock_guard lock(mutex_);
         for (const u64 a : actors) {
             if (releases_.size() < 64) {
                 releases_.push_back(a);
@@ -3822,6 +3826,11 @@ public:
             FightCountEnd(system, session == nullptr);
             if (sharing_) {
                 if (scene && !scene->empty() && Ready(system)) {
+                    sync_.ListStandingCopies();  // scrub-owner-change-0152: they are our own AI's from here on (before
+                                                 // EndSession lets a boss choose again)
+                    if (const auto standing = sync_.TakeOursStanding(); release_ && !standing.empty()) {
+                        TheMover().ClearLeftovers(standing);
+                    }
                     // Row 127: the session ended with our game still in its scene (we left, the server dropped:
                     // the host's game crashed). Our boss copies are no copies any more (Publish({}) below); one
                     // held at life 1 for its owner takes the owner's last life first, through its own Life step,
@@ -4265,6 +4274,9 @@ public:
             return camera && CoopCopyAwake::InView(camera->clip_from_world, at);
         });
         sync_.Tick(*scene, self, server_now_us, seen, send, writes);
+        if (const auto standing = sync_.TakeOursStanding(); release_ && !standing.empty()) {
+            TheMover().ClearLeftovers(standing);  // scrub-owner-change-0152: before bosses.Publish below
+        }
         CoopObstacleEnd::TheEnder().Want(obstacle_end_on_ ? sync_.EndAsks(server_now_us)
                                                           : std::vector<CoopObstacleEnd::Ask>{},
                                          main_, SteadyNowMs());
@@ -11617,7 +11629,6 @@ private:
             TheMover().Hold(std::move(held), CoopHold::MasksFor(1));
             RegisterPvpShieldCaller(false);  // design-epona-p4-fail-0144 P2: the copies' ride prompt off, PvP off too
         }
-        const std::vector<u64> ours_standing = sync_.TakeOursStanding();
         if (const auto ours = sync_.TakeOursNow(); release_ && !ours.empty()) {
             std::vector<u64> no_replay;
             for (const u64 a : ours) {
@@ -11625,7 +11636,7 @@ private:
                     no_replay.push_back(a);
                 }
             }
-            TheMover().Release(ours, no_replay, ours_standing);
+            TheMover().Release(ours, no_replay);
         }
         // Design enemy-sync phase 3: no own wake on a copy (report 109's give-back and NoteOwnWake are gone): a
         // copy that wakes under a resting owner is handed to us at once (Sync::OwnerRests) and its AI runs here.

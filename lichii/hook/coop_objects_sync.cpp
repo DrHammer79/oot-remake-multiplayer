@@ -1872,6 +1872,21 @@ Sync::Object* Sync::OwnHatchling(const proto::Vec3& at, std::uint64_t now_us) {
     return best;
 }
 
+void Sync::NoteStanding(const Object& o) {
+    if ((o.reacts || o.guard) && SpeedSq(o.velocity) <= kCopyMovingSq && ours_standing_.size() < 64) {
+        ours_standing_.push_back(o.address);
+    }
+}
+
+void Sync::ListStandingCopies() {
+    for (const auto& [address, o] : objects_) {
+        const auto owner = owners_.find(o.id);
+        if (owner != owners_.end() && owner->second.player != 0 && owner->second.player != self_) {
+            NoteStanding(o);
+        }
+    }
+}
+
 void Sync::Reset() {
     scene_.clear();
     if (!objects_.empty()) {
@@ -6626,6 +6641,9 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
             o->most_asked = 0;  // (P1: a write on its way is still read back by nobody: the new owner's samples decide)
             o->most_tries = 0;
             o->most_given_up = false;
+            if (before != 0 && before != self && (owner->owner == self || owner->owner == 0)) {
+                NoteStanding(*o);  // scrub-owner-change-0152: (nobody's: our own AI runs it too)
+            }
             if (owner->owner == self) {
                 o->sampled = true;  // design-sync-smoothness-0152 P0: ours: a later hand-over is no first sample
                 // Ours now, where it stands here: nothing pulls it. A hit of
@@ -6640,9 +6658,6 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
                 o->sent_once = false;
                 if (before != 0 && (o->reacts || o->guard) && ours_now_.size() < 64) {
                     ours_now_.push_back(o->address);  // was a copy: its hold ends
-                    if (SpeedSq(o->velocity) <= kCopyMovingSq) {
-                        ours_standing_.push_back(o->address);  // scrub-owner-change-0152
-                    }
                 }
             } else if (before == self) {
                 // No longer ours: a hurt we were giving it as the owner is
