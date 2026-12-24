@@ -1577,7 +1577,12 @@ std::vector<ListLine> DetailLines(const SessionView& v) {
     // takes it when it needs it)
     // (the why lines above ("Forward UDP 27510 to this PC", the server's words) were composed in English here and
     // never went through add(), so they must be in the player's language before the wrap cuts them)
-    why = CoopI18n::Tr(why);
+    if (const std::size_t end = why.find(". "); host_did && end != std::string::npos) {
+        // (the note's two lines, joined by the page: the table has each sentence, not the pair)
+        why = CoopI18n::Tr(why.substr(0, end + 1)) + " " + CoopI18n::Tr(why.substr(end + 2));
+    } else {
+        why = CoopI18n::Tr(why);
+    }
     if (coop_save) why += (why.empty() ? "" : " ") + CoopI18n::Tr(kStillInCoopSave);
     const std::size_t left = lines.size() - at;
     if (!why.empty() && left > 0) {
