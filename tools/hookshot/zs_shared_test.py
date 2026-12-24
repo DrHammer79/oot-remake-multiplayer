@@ -2,10 +2,11 @@
 v4's source with our patches-v4 applied:
     python -I -B zs_shared_test.py <patched source> [--cc gcc]
 host/zs.c is compiled as is (its zstd and RomFS readers stubbed: only the writers are run). Checked: hos_zs_write writes a
-zstd frame of raw blocks through a stand-in of this process's own name ("<path>.<pid>.new") and leaves none; on Windows,
+zstd frame of raw blocks through a stand-in of this write's own name (Longshot 4.3.0's zs_temp: ".zs-<pid>-<stamp>.new"
+beside the file; two writes never share one) and leaves none; on Windows,
 with the target held open by a reader that lets nobody replace it (another game serving the file), hos_zs_write gives 0,
 leaves the target as it was and no stand-in, and hos_zs_write_shared gives 2, changes the path to this game's own copy
-(the stand-in, a whole frame) and leaves the target as it was; a path with no room for the stand-in's name is refused.
+(the stand-in, a whole frame) and leaves the target as it was; a path too long is refused.
 Exit status 0 when all hold.
 """
 import argparse
@@ -22,6 +23,7 @@ TEST = r'''
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <dirent.h>
 #ifdef _WIN32
 #include <windows.h>
 #else
@@ -57,23 +59,37 @@ static unsigned long pid(void) {
 #endif
 }
 
+static const char *folder;
+static int stand_ins(void) {   /* (the ".new" files in the cache folder) */
+    int n = 0;
+    DIR *d = opendir(folder);
+    assert(d);
+    for (struct dirent *e; (e = readdir(d));) {
+        const size_t k = strlen(e->d_name);
+        n += k > 4 && !strcmp(e->d_name + k - 4, ".new");
+    }
+    closedir(d);
+    return n;
+}
+
 int main(int argc, char **argv) {
     assert(argc == 2);
+    folder = argv[1];
     char path[4096], stand_in[4200];
     snprintf(path, sizeof path, "%s/rsizetable.zs", argv[1]);
-    snprintf(stand_in, sizeof stand_in, "%s.%lu.new", path, pid());
+    snprintf(stand_in, sizeof stand_in, "%s/.zs-%lu-", argv[1], pid());   /* (then its stamp and ".new") */
     const size_t n = 300000;
     uint8_t *data = (uint8_t *)malloc(n);
     for (size_t i = 0; i < n; i++) data[i] = (uint8_t)(i * 7);
     /* (written whole through this process's own stand-in, none left) */
     assert(hos_zs_write(path, data, n) == 1);
-    assert(frame_ok(path, n) && size_of(stand_in) == -1);
+    assert(frame_ok(path, n) && stand_ins() == 0);
     /* (shared, nothing holds it: the path itself) */
     char shared[4096];
     snprintf(shared, sizeof shared, "%s", path);
     assert(hos_zs_write_shared(shared, sizeof shared, data, 1000) == 1 && !strcmp(shared, path) && frame_ok(path, 1000));
-    assert(size_of(stand_in) == -1);
-    /* (a path with no room for ".<pid>.new" is refused, never cut) */
+    assert(stand_ins() == 0);
+    /* (a path too long is refused, never cut) */
     char long_path[5000];
     memset(long_path, 'a', sizeof long_path - 1);
     long_path[sizeof long_path - 1] = 0;
@@ -83,14 +99,14 @@ int main(int argc, char **argv) {
     HANDLE held = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
     assert(held != INVALID_HANDLE_VALUE);
     assert(hos_zs_write(path, data, n) == 0);
-    assert(frame_ok(path, 1000) && size_of(stand_in) == -1);
+    assert(frame_ok(path, 1000) && stand_ins() == 0);
     snprintf(shared, sizeof shared, "%s", path);
     assert(hos_zs_write_shared(shared, sizeof shared, data, n) == 2);
-    assert(!strcmp(shared, stand_in) && frame_ok(stand_in, n) && frame_ok(path, 1000));
+    assert(!strncmp(shared, stand_in, strlen(stand_in)) && frame_ok(shared, n) && frame_ok(path, 1000) && stand_ins() == 1);
     /* (no room in the caller's buffer for the copy's name: nothing kept, 0) */
     char small[4096];
     snprintf(small, strlen(path) + 1, "%s", path);
-    assert(hos_zs_write_shared(small, strlen(path) + 1, data, 10) == 0 && !strcmp(small, path) && frame_ok(path, 1000));
+    assert(hos_zs_write_shared(small, strlen(path) + 1, data, 10) == 0 && !strcmp(small, path) && frame_ok(path, 1000) && stand_ins() == 1);
     CloseHandle(held);
 #endif
     free(data);

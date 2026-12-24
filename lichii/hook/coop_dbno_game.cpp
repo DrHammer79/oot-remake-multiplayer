@@ -47,6 +47,7 @@
 #include "coop_teleport.h"
 #include "coop_teleport_game.h"
 #include "coop_pad_claims.h"  // design-form-buttons-0143 R3-R5a
+#include "coop_rogue_chest.h" // Opening: our Link opens a run's chest
 #include "coop_rogue_run.h"   // design-rogue-core P1c: the run's rules
 #include "coop_mod_data.h"    // audit-trial-run-0144 F8: each player's trial_me
 #include "coop_local_net.h"   // design-trial-seats-0145 S3: our seats' numbers and envelopes
@@ -662,11 +663,12 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
         CoopEventShield::NoteEventRunning(running);
         const bool held = reading && coop::host::our_link_in_event(running, reading->event_whose);
         const std::uint64_t now_ms = now_us / 1000;
-        // rca-trial-guest-again-0144 F1: and in a run's safe window (its result, its way home, our trip to the title).
+        // rca-trial-guest-again-0144 F1: and in a run's safe window (its result, its way home, our trip to the title);
+        // design-trial-spoils-chests-0153: and while he opens the run's chest.
         body.shielded = tail.Frame(CoopEventShield::LinkShielded(CoopPauseWorldMode::InForce(),
                                                                   CoopEventShield::GateLive().load(std::memory_order_relaxed),
                                                                   held) ||
-                                       CoopRogue::TripSafe(),
+                                       CoopRogue::TripSafe() || CoopRogueChest::Opening(),
                                    now_ms);
         CoopEventShield::ShieldOn().store(body.shielded, std::memory_order_relaxed);
     }

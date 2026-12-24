@@ -9,7 +9,8 @@ diff headers: builder/crates/<dir>/ or game/crates/<dir>/), one crate per invoca
 crates must not see, so crates are never unified), with the pinned Rust and the crates Cargo.lock pins, offline, as
 Longshot's own scripts/longshot_builder.py packages (same toolchain, linker, sysroot, shaderc). Every crate is run even
 when an earlier one fails; exits 1 if any failed, naming each one. A FLAKY test that is a crate's only failure runs again
-alone (at most twice), and the log says so. A WAITS test's one-shot check waits for its event while cargo runs.
+alone (at most twice), and the log says so. A WAITS line of an upstream test (a one-shot check, a fixture that keeps
+another test's state) is mended while cargo runs.
 --list prints the crates and runs nothing.
 Python's standard library only (plus Longshot's scripts/, put on the path here)."""
 import argparse
@@ -24,35 +25,36 @@ ALWAYS = ("crash",)
 # on the unpatched pin too, or one that fails by the runner's timing. fix-ci-longshot-crates-tests-0144; re-check each at
 # a new PIN-v4 (drop the entry once upstream fixed it).
 SKIP = {
-    "modtool": [
-        ("testing_game::tests::a_system_mod_inspects_the_mods_beside_it_and_its_controls_are_listed",
-         "stale upstream at the pin: Longshot 5d1c896db raised script::limits::MOD_FRAME_FAULT_NS from 8 to 50 ms and "
-         "left this test's budgetUsed at 0.25 (2 ms of 8; 0.04 of 50); no patch touches game/crates/script or "
-         "services/inspect.rs"),
-        # (Longshot v4.2.0: the fps-counter case fails on the unpatched pin too, Build 50438888507 on stock v4.2.0)
-        ("testing_game::tests::the_fps_counter_passes_its_tests_2",
-         "stale upstream at the pin: v4.2.0's fps-counter 'Off by default' finds the renderer asked to measure on the "
-         "fake game unpatched too; no patch touches game/mods/fps-counter or the testing game's renderer"),
+    "game-core": [
+        ("particles::ids::tests::a_set_past_the_ones_the_make_takes_is_not_answered",
+         "upstream runs each test in a process of its own (cargo-nextest); in cargo test's one process it finds state "
+         "another test left. Fails so on the unpatched v4.3.0 too (6 runs of 6, one thread as well), passes alone; no patch touches particles/"),
+        ("particles::tests::a_full_pool_or_system_region_refuses_a_name",
+         "upstream runs each test in a process of its own (cargo-nextest); in cargo test's one process it finds state "
+         "another test left. Fails so on the unpatched v4.3.0 too (6 runs of 6, one thread as well), passes alone; no patch touches particles.rs"),
+        ("prompts::tests::the_engine_callbacks_find_the_font_and_rewrite_the_texts",
+         "upstream runs each test in a process of its own (cargo-nextest); in cargo test's one process it finds state "
+         "another test left. Fails so on the unpatched v4.3.0 too (6 runs of 6, one thread as well), passes alone; no patch touches prompts"),
     ],
     "longshot-game": [
         ("run_set::tests::a_benchmark_preset_fixes_the_graphics_tab",
-         "the job's build has no glslang 16.6.0, so v4.2.0's api leaves system/crt out of the table (its warning) and "
-         "the preset has no crt_filter row; fails on the unpatched pin too (Build 50438888507)"),
+         "the job's build has no glslang 16.6.0, so Longshot's api leaves system/crt out of the table (its warning) and "
+         "the preset has no crt_filter row; fails on the unpatched v4.3.0 too (v4.2.0: Build 50438888507)"),
     ],
     "api": [
         ("settings::service::tests::the_aspect_ratio_and_the_output_resolution_move_each_other_from_the_menu",
-         "upstream test race at the pin (fails on the unpatched v4.2.0 too, ('1920x1080', '1') for ('1440x1080', '3'), "
-         "Build 50438888507): it reads host_sys::settings_link's process-wide fake capabilities that other api tests "
+         "upstream test race at the pin (fails on the unpatched v4.3.0 too, ('1920x1080', '1') for ('1440x1080', '3'), "
+         "as on v4.2.0 in Build 50438888507): it reads host_sys::settings_link's process-wide fake capabilities that other api tests "
          "set and clear in parallel; alone and in a --test-threads=1 run of the whole lib it passes "
          "(fix-ci-crates-aspect-ratio-v4-tree-0144). Left out, not FLAKY: two FLAKY tests of one crate red in one run "
          "stay red"),
     ],
 }
-# Upstream examples whose own tests fail on the unpatched pin (v4.2.0, Build 50438888507: expressions has 6 cases with no
-# slots, no Roll, no half speed; statues his head not tilted). The shard test of every example (every_example_passes_its_tests_N)
-# takes the folders that have a test/ folder, so while cargo runs these two are left out by moving their test/ aside
-# (restored after, no upstream file changed); the other examples of their shard run. Re-check at a new PIN-v4.
-BROKEN_EXAMPLES = ("expressions", "statues")
+# Upstream examples whose own tests fail on the unpatched pin. The shard test of every example
+# (every_example_passes_its_tests_N) takes the folders that have a test/ folder, so while cargo runs these are left out by
+# moving their test/ aside (restored after, no upstream file changed); the other examples of their shard run. None on
+# v4.3.0: v4.2.0's two (expressions, statues) pass there, with and without our patches. Re-check at a new PIN-v4.
+BROKEN_EXAMPLES = ()
 EXAMPLES_DIR = os.path.join("docs", "modding", "examples")
 ASIDE = "test.ci-skipped"
 
@@ -64,7 +66,20 @@ ASIDE = "test.ci-skipped"
 # On Linux the lock (flock) belongs to the open file, and a child another test is starting has a copy of it from its fork
 # to its exec, so the lock lets go a moment after the drop (as upstream's own single.rs and build-driver's layout.rs
 # tests say, and wait for). The game's start already waits so: build-driver play.rs takes it with take_within, SAVE_WAIT.
+# The same way, a test fixture that starts from what the test before it left (fix-ci-crates-pause-button-race-0153: Build
+# full 51385154842 on dev f1f62cc29, game-core's only failure of 983, green on the same sha in 51385326632):
+# pause_buttons' two_on_a_page empties the buttons but adds 5 and 6 with the last test's page still in the process-wide
+# STATE, and add() prefers a slot that page made. Right after a_replacement_takes_the_slot_whose_page_object_exists (only
+# slot 1 made) 5 goes to slot 1, so the button that replaces it is on no page and its press counts for nothing: red in
+# a_replaced_button_is_not_pressed_before_its_label_is_given and a_button_added_again_on_a_made_page_shows_at_once, by the
+# order cargo's threads take the lock in. In the game on_gone empties the page with its screen. Upstream's, no patch of ours.
 WAITS = {
+    "game-core": [
+        ("game/crates/game-core/src/pause_buttons/mod.rs",
+         "s.buttons = [None, None];",
+         "s.buttons = Default::default(); s.page = Page::default();",
+         "pause_buttons' tests start from an empty page, not the one the test before left"),
+    ],
     "longshot-builder": [
         ("builder/crates/longshot-builder/src/main.rs",
          "assert!(build_base::lock::SaveLock::take(&pack).unwrap().is_some());",
