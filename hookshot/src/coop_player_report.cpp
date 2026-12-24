@@ -252,7 +252,9 @@ void Desk::Run() {
                 job();
             } catch (const std::exception& e) {   // (a disk's or memory's error: never the game's end)
                 Log(std::string("coop: player report: ") + e.what());
-                Say({State::kFailed, 0});
+                std::lock_guard failed(mutex_);
+                if (seen_.status.state == State::kSending) seen_.status = {State::kFailed, 0};
+                if (seen_.picture == Picture::kMaking) seen_.picture = Picture::kNone;
             }
             lock.lock();
             continue;
@@ -371,6 +373,7 @@ void Desk::SendNow(const fs::path& reports, Report r) {
     if (!WriteAll(sent_file, SentAfter(sent, now))) Log("coop: player report: sent.txt could not be written");
     waiting_ = reports / "coop-player" / id;
     waited_ms_ = 0;
+    told_ = {};
     std::lock_guard lock(mutex_);
     seen_.written = id;
 }
@@ -378,7 +381,8 @@ void Desk::SendNow(const fs::path& reports, Report r) {
 void Desk::LookNow() {
     waited_ms_ += hooks_.step_ms;
     if (const auto result = ReadResult(ReadSmall(waiting_ / "result.txt"))) {
-        Say(*result);
+        // (each answer once: a kept one stays in the file, and the page may have been opened again since, or a new Send refused)
+        if (*result != told_) Say(told_ = *result);
         // (kept while there was no internet: it can still go, and the kit then writes the line again)
         if (result->state != State::kOffline) waiting_.clear();
     } else if (waited_ms_ >= hooks_.kept_ms && Look().status.state == State::kSending) {

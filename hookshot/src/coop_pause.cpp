@@ -2229,7 +2229,8 @@ std::atomic<bool> g_report_used{false};      // the page or the key was used in 
 std::atomic<bool> g_report_preview{false};   // the page shows, its picture On
 
 CoopPlayerReport::Desk& ReportDesk() {
-    static CoopPlayerReport::Desk desk([] {
+    // (never destroyed: StopReports ends its thread, and at exit() that runs after the statics made in play are gone)
+    static CoopPlayerReport::Desk& desk = *new CoopPlayerReport::Desk([] {
         CoopPlayerReport::Desk::Hooks h;
         h.log = [](const std::string& line) { LOG_INFO(Core, "{}", line); };
         h.room = [](const std::string& scene, const std::array<float, 3>& at) -> std::optional<int> {
