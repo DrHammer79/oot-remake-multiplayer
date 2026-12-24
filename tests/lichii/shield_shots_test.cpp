@@ -127,7 +127,7 @@ void Own(Shields& s, FakeGuest& g, Kind kind, std::uint64_t answer, std::uint64_
         g.Put<std::uint64_t>(kParams, kMain + kShootClass);
         List(g, kParams + 8);
         g.Put<std::uint32_t>(kParams + sa::kShootKey, kKey);
-        g.Put<std::int32_t>(kParams + sa::kShootIndex, 0);
+        g.Put<std::int32_t>(kParams + sa::kShootIndex, -1);  // "the first prepared one", as the game asks
     }
     CoopBossShooter::Seen seen;
     const auto read = [&g](std::uint64_t a, void* out, std::size_t n) { return g.Read(a, out, n); };
@@ -412,4 +412,51 @@ TEST_CASE("shield shots: alone or switched off nothing is kept, sent or called")
     CHECK_FALSE(s.Ours(1000));
     Own(s, g, Kind::prepare, 0, 1010);
     CHECK_FALSE(s.Ours(1020));
+}
+
+TEST_CASE("twinrova-beam-both-5: a copy hidden for a moment keeps its beam, and its end still comes once") {
+    Fight f;
+    f.Show();
+    const std::vector<Wearer> hidden{{3, kP3.link}};
+    for (const std::uint64_t now : {2160, 2500, 2900}) {
+        f.Send(now);
+        CHECK(CountOf(Frame(f.p2, f.g2, now, hidden, kP2.link), sa::kSleep) == 0);
+    }
+    Frame(f.p2, f.g2, 2930, f.in2, kP2.link);
+    Own(f.p1, f.g1, Kind::sleep, 1, 2950);
+    kP1.State(f.g1, 0, 0);
+    Frame(f.p1, f.g1, 2960, f.in1, kP1.link);
+    f.Send(2960);
+    CHECK(CountOf(f.Rest(2970), sa::kSleep) == 1);
+}
+
+TEST_CASE("twinrova-beam-both-5: a copy that is gone longer has its beam or its prepared record put to sleep") {
+    Fight f;
+    SUBCASE("shown") { f.Show(); }
+    SUBCASE("only prepared") {
+        f.Reflect(2000);
+        f.Send(2020);
+        Frame(f.p2, f.g2, 2130, f.in2, kP2.link);
+    }
+    std::vector<Made> made;
+    for (std::uint64_t now = 3200; now < 3400; now += 33) {
+        for (const Made& m : Frame(f.p2, f.g2, now, {{3, kP3.link}}, kP2.link)) made.push_back(m);
+    }
+    REQUIRE(CountOf(made, sa::kSleep) == 1);
+    CHECK(CountOf(made, sa::kShoot) == 0);
+    CHECK(f.g2.Get<std::uint8_t>(kP1.Record(1) + ra::kRecordState) == 0);
+}
+
+TEST_CASE("twinrova-beam-both-5: a beam not shown leaves no prepared record when its list starts again") {
+    Fight f;
+    f.Reflect(2000);
+    f.Send(2020);
+    Frame(f.p2, f.g2, 2030, f.in2, kP2.link);
+    kP1.State(f.g2, 1, 1, false);  // no body: never on NoHit
+    for (std::uint64_t now = 2060; now < 2800; now += 33) Frame(f.p2, f.g2, now, f.in2, kP2.link);
+    REQUIRE(f.p2.GetCounts().hidden == 1);
+    REQUIRE(f.g2.Get<std::uint8_t>(kP1.Record(1) + ra::kRecordState) == 1);
+    f.p2.Receive(1, std::nullopt, std::nullopt);
+    CHECK(CountOf(f.Rest(2850), sa::kSleep) == 1);
+    CHECK(f.g2.Get<std::uint8_t>(kP1.Record(1) + ra::kRecordState) == 0);
 }

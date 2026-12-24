@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "coop_shield_shots.h"
 
+#include <algorithm>
 #include <cmath>
+#include <iterator>
 #include <utility>
 
 #include "coop/host/mirror_shield.hpp"
@@ -50,6 +52,31 @@ std::uint64_t RecordAt(CoopPuppet::Guest& guest, std::uint64_t shooter, std::uin
         return records + static_cast<std::uint64_t>(index) * ra::kRecordSize;
     }
     return 0;
+}
+
+// The shield is still in the game with its own shooter (the game's resolve refuses an actor that is going away).
+bool Alive(CoopPuppet::Guest& guest, std::uint64_t shield) {
+    namespace ms = coop::host::mirror_shield;
+    const std::uint64_t shooter = ShooterOf(guest, shield);
+    std::uint64_t owner = 0;
+    std::uint32_t state = 0;
+    return shooter != 0 && guest.Read(shooter + sa::kShooterOwner, &owner, sizeof owner) && owner == shield &&
+           guest.Read(shield + ms::kActorState, &state, sizeof state) &&
+           (state < ms::kStateGoneFirst || state > ms::kStateGoneLast);
+}
+
+// The record a shoot that asks < 0 takes ("the first prepared one", as a Mirror Shield's own AI asks); -1: none yet.
+std::int32_t FirstPrepared(CoopPuppet::Guest& guest, std::uint64_t shooter, std::uint32_t key) {
+    for (std::int32_t i = 0; i < 32; ++i) {
+        const auto state = CoopShotReflect::RecordState(guest, shooter, key, i);
+        if (!state) {
+            break;
+        }
+        if (*state == 1) {
+            return i;
+        }
+    }
+    return -1;
 }
 
 bool Finite(const std::array<float, 3>& v) {
@@ -136,6 +163,60 @@ void Shields::Receive(std::uint8_t number, const std::optional<coop::protocol::S
     }
 }
 
+std::vector<std::uint64_t> Shields::List(CoopPuppet::Guest& guest, std::uint64_t now_ms,
+                                         std::span<const Wearer> others,
+                                         std::vector<CoopBossShooter::Member>& members) {
+    const auto read = [&guest](std::uint64_t a, void* out, std::size_t n) { return guest.Read(a, out, n); };
+    const std::map<std::uint64_t, std::uint8_t> before = std::exchange(shields_, {});
+    std::map<std::uint8_t, std::uint64_t> worn;  // 0: a body with no Mirror Shield
+    for (const Wearer& w : others) {
+        if (w.number == 0 || w.number >= aims_.size()) {
+            continue;
+        }
+        const std::uint64_t shield = coop::host::mirror_shield::shield_of(read, w.actor);
+        worn.emplace(w.number, ShooterOf(guest, shield) != 0 ? shield : 0);
+    }
+    std::vector<std::uint64_t> leaving;
+    for (const auto& [shield, number] : before) {
+        const auto now = worn.find(number);
+        if (now != worn.end() && now->second == shield) {
+            continue;
+        }
+        if (!Alive(guest, shield)) {
+            continue;
+        }
+        // A copy whose body is hidden for a moment (a late sample), or swapped for its other one while a beam is on
+        // this shield: the shield keeps its list. Dropped, the list began again and what was open stayed for good.
+        const std::uint64_t shooter = ShooterOf(guest, shield);
+        const bool beam = std::any_of(beams_.begin(), beams_.end(), [shooter](const auto& b) {
+            return std::get<0>(b.first) == shooter;
+        });
+        if (now_ms - worn_ms_[number] <= kBodyGapMs && (now == worn.end() || beam)) {
+            worn[number] = shield;
+            continue;
+        }
+        leaving.push_back(shield);
+        if (beam) {
+            left_.insert(shield);
+        }
+    }
+    for (const auto& [number, shield] : worn) {
+        if (shield == 0 || !shields_.emplace(shield, number).second) {
+            continue;
+        }
+        members.push_back({shield, Role::copy, number, "P" + std::to_string(number) + "'s shield"});
+        left_.erase(shield);
+    }
+    for (const Wearer& w : others) {
+        const auto it = worn.find(w.number);
+        if (it != worn.end() && it->second != 0 &&
+            it->second == coop::host::mirror_shield::shield_of(read, w.actor)) {
+            worn_ms_[w.number] = now_ms;
+        }
+    }
+    return leaving;
+}
+
 void Shields::Begin(CoopPuppet::Guest& guest, std::uint64_t main_base, std::uint64_t now_ms, std::uint64_t link,
                     std::span<const Wearer> others) {
     last_ = Last::none;
@@ -149,16 +230,13 @@ void Shields::Begin(CoopPuppet::Guest& guest, std::uint64_t main_base, std::uint
     }
     const auto read = [&guest](std::uint64_t a, void* out, std::size_t n) { return guest.Read(a, out, n); };
     std::vector<CoopBossShooter::Member> members;
-    shields_.clear();
-    for (const Wearer& w : others) {
-        const std::uint64_t shield = coop::host::mirror_shield::shield_of(read, w.actor);
-        if (w.number != 0 && w.number < aims_.size() && ShooterOf(guest, shield) != 0 &&
-            shields_.emplace(shield, w.number).second) {
-            members.push_back({shield, Role::copy, w.number, "P" + std::to_string(w.number) + "'s shield"});
-        }
+    const std::vector<std::uint64_t> leaving = List(guest, now_ms, others, members);
+    // Nobody else here (not only hidden for a moment): nothing of ours is kept or sent.
+    if (!others.empty()) {
+        others_ms_ = now_ms;
     }
-    // Nobody else here: nothing of ours is kept or sent.
-    std::uint64_t own = others.empty() ? 0 : coop::host::mirror_shield::shield_of(read, link);
+    const bool alone = others_ms_ == 0 || now_ms - others_ms_ > kBodyGapMs;
+    std::uint64_t own = alone ? 0 : coop::host::mirror_shield::shield_of(read, link);
     if (ShooterOf(guest, own) == 0 || shields_.contains(own)) {
         own = 0;
     }
@@ -166,11 +244,15 @@ void Shields::Begin(CoopPuppet::Guest& guest, std::uint64_t main_base, std::uint
         members.push_back({own, Role::owner, 0, "our shield"});
     }
     if (own != own_shield_) {
+        if (own_shield_ != 0 && ++own_changes_ <= 8) {
+            Note(std::string("our shield's list ends: ") +
+                 (alone ? "nobody else here" : link == 0 ? "no Link" : own == 0 ? "no Mirror Shield on our Link" : "another shield"));
+        }
         own_shield_ = own;
         prepared_.clear();
         out_.reset();
     }
-    table_.Publish(members, now_ms);
+    table_.Publish(members, now_ms, leaving);
     for (const auto& [shield, number] : shields_) {
         if (gone_[number]) {
             table_.OwnerGone(shield);
@@ -203,6 +285,18 @@ void Shields::Begin(CoopPuppet::Guest& guest, std::uint64_t main_base, std::uint
     std::map<std::uint64_t, std::uint8_t> shooters;
     for (const auto& [shield, number] : shields_) {
         shooters.emplace(ShooterOf(guest, shield), number);
+    }
+    // A shield no longer listed but still in the game: its shown beam is ended (it stayed for good).
+    for (auto it = left_.begin(); it != left_.end();) {
+        const std::uint64_t shooter = Alive(guest, *it) ? ShooterOf(guest, *it) : 0;
+        bool any = false;
+        for (auto& [at, beam] : beams_) {
+            if (shooter != 0 && std::get<0>(at) == shooter && (beam.out || beam.ending)) {
+                beam.ending = any = true;
+                shooters.emplace(shooter, beam.number);
+            }
+        }
+        it = any ? std::next(it) : left_.erase(it);
     }
     for (auto it = beams_.begin(); it != beams_.end();) {
         const auto& [shooter, key, index] = it->first;
@@ -316,6 +410,13 @@ std::optional<CoopPuppet::Call> Shields::NextShot(CoopPuppet::Guest& guest, bool
         guest.Read(c->x[1] + sa::kShootKey, &key, sizeof key);
         guest.Read(c->x[1] + sa::kShootIndex, &index, sizeof index);
         guest.Read(c->x[0] + sa::kShooterOwner, &shield, sizeof shield);
+        if (index < 0) {
+            // Named in the call too: the body on NoHit is the one that is shot.
+            const std::int32_t first = FirstPrepared(guest, c->x[0], key);
+            if (first >= 0 && guest.Write(c->x[1] + sa::kShootIndex, &first, sizeof first)) {
+                index = first;
+            }
+        }
         const BeamKey at{c->x[0], key, index};
         Beam& b = beams_[at];
         if (b.out || b.since_ms == 0) {
@@ -396,6 +497,9 @@ void Shields::Reset() {
     seqs_ = {};
     over_ = {};
     gone_ = {};
+    worn_ms_ = {};
+    left_.clear();
+    others_ms_ = 0;
     beams_.clear();
     extras_.clear();
     shooting_.reset();
