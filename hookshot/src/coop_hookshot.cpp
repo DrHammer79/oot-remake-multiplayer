@@ -113,6 +113,7 @@
 #include "coop_heroes_villains_game.h"
 #include "coop_hv_side.h"
 #include "coop_hv_side_game.h"
+#include "coop_hv_mode.h"
 #include "coop_hv_spirit_game.h"
 #include "coop_rogue_levels.h"
 #include "coop_rogue_module.h"
@@ -6837,7 +6838,8 @@ void NaviGlowFrame() {
     std::uint32_t first = 0;  // the first glow listed (the log line)
     const std::optional<std::uint32_t> own_glow = CoopLook::Worn()[CoopLook::Part::navi_glow];
     const bool own_hidden = CoopHvSpiritGame::OurNaviHidden();  // (a spirit in the Fairy look: her halo black, so none)
-    ever = ever || own_glow.has_value() || own_hidden;
+    // (Heroes vs Villains: her halo is emitted once, at her start, so it is kept from then on for the spirit's black)
+    ever = ever || own_glow.has_value() || CoopHvMode::InForce().on;
     if (ever) {
         const std::uint64_t now_ms = SteadyMs();
         if (own_navi != 0 && !CoopFairy::ActorNamed(guest, own_navi, "Npc_Navi")) {
