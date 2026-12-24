@@ -21,6 +21,7 @@ constexpr std::string_view kTakenOut = "You were taken out: you are a Villain no
 constexpr std::string_view kVillainOnStart = "You are a Villain once the host starts.";
 constexpr std::string_view kVillainNow = "You are a Villain now.";
 constexpr std::string_view kRoundOver = "The round is over";
+constexpr std::string_view kYourSide = "Your side won.";
 
 std::string Lower(std::string_view s) {
     std::string out(s);
@@ -229,7 +230,7 @@ bool MatchLine(std::string_view line) {
 }
 
 bool EndLine(std::string_view line) {
-    return MatchLine(line) || line.substr(0, kRoundOver.size()) == kRoundOver;
+    return MatchLine(line) || line == kYourSide || line.substr(0, kRoundOver.size()) == kRoundOver;
 }
 
 OwnSide OwnSideLine(std::string_view line) {
@@ -261,7 +262,7 @@ std::vector<std::string> Book::OnRound(const proto::RoundState& r, std::uint8_t 
             const bool heroes = r.winner == proto::RoundWinner::heroes;
             const bool mine = (SideOf(self) == proto::HvSide::hero) == heroes;
             lines.push_back(std::string(kRoundOver) + ": the " + (heroes ? "Heroes" : "Villains") + " win.");
-            if (mine) lines.push_back("Your side won.");
+            if (mine) lines.emplace_back(kYourSide);
         }
     } else if (r.phase == proto::RoundPhase::none && was == proto::RoundPhase::running) {
         lines.push_back("The host stopped the round.");
