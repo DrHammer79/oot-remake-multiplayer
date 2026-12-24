@@ -657,7 +657,8 @@ void Table::Publish(const std::vector<Boss>& bosses) {
                         Note(b.name + ": made ours mid-attack (verb " + std::to_string(e.put_action->verb) +
                              "): her attack was her old manager's order, its after-attack verb " +
                              std::to_string(kSisterAfterAttackVerb) + " goes in first, then its AI chooses again");
-                    } else if (plan == MadeOurs::restart_move) {
+                    } else if (plan == MadeOurs::restart_move && !e.own_wake) {
+                        // (a skipped wake is made instead, as in EndSession: fix-scrub-brother-stays-down-0152)
                         // Row 178: made ours in the middle of the owner's move (Phantom Ganon handed over mid
                         // RushAttack when his owner went down): that move starts over as ours (SetRestart).
                         SetRestart(e);
@@ -711,6 +712,11 @@ void Table::Publish(const std::vector<Boss>& bosses) {
                 }
                 e.own_last_verb.clear();
                 e.own_brain_want.reset();  // (fix-enemy-frozen-until-hit-0144: judged once, at this take-over)
+                e.wake_due = std::exchange(e.own_wake, false) && b.role == Role::owner && e.rechoose;
+                if (e.wake_due) {
+                    Note(b.name + ": made ours after its own brain found our Link as a copy (its wake was skipped): "
+                         "that wake is made now");
+                }
                 e.hold_since = steps_;
                 e.hold_asks = 0;
                 e.hold_rechoices = 0;
@@ -1470,6 +1476,9 @@ bool Table::OnBrainVerb(std::uint64_t bsa, std::int32_t verb, bool force, bool o
     }
     if (OwnTime(*e)) {
         ++counts_.copy_own_run;  // our event or our own hit: the game's own change runs
+        if (!now || *now != verb) {
+            e->own_wake = false;  // (fix-scrub-brother-stays-down-0152: it enters another phase by itself)
+        }
         return false;
     }
     if (now && *now == 0) {
@@ -1482,6 +1491,7 @@ bool Table::OnBrainVerb(std::uint64_t bsa, std::int32_t verb, bool force, bool o
         ++e->own_starts;
         e->held = true;
         e->zero_steps = 0;
+        e->own_wake = false;  // (fix-scrub-brother-stays-down-0152: started anew, its targets are cleared)
         if (!std::exchange(e->start_noted, true)) {
             Note(e->name + " (BSA " + Hex(bsa) + "): its own AI started again (brain 0): its start runs, then the "
                  "owner's state");
@@ -1496,6 +1506,7 @@ bool Table::OnBrainVerb(std::uint64_t bsa, std::int32_t verb, bool force, bool o
     if (e->plain) {
         // fix-enemy-frozen-until-hit-0144: kept for the take-over plan (PlainBrainElsewhere).
         e->own_brain_want = verb != e->wanted->brain_verb ? std::optional<std::int32_t>(verb) : std::nullopt;
+        e->own_wake = IsSkippedWake(e->plain, verb, e->wanted->brain_verb);
     }
     if (e->plain && verb != e->wanted->brain_verb) {
         ++counts_.plain_wants;
@@ -2408,7 +2419,8 @@ std::vector<std::uint64_t> Table::EndSession() {
     for (auto& [bsa, e] : by_bsa_) {
         // As Publish's hand-over to us: a copy that took the owner's state, no plain enemy, not in its death or its
         // own time (our event, our hit, its start: its own AI ran its body).
-        if (e.role != Role::copy || !e.wanted || e.plain || e.dying || OwnTime(e)) {
+        // fix-scrub-brother-stays-down-0152: a plain enemy only to make its skipped wake (else it waits on, alone).
+        if (e.role != Role::copy || !e.wanted || (e.plain && !e.own_wake) || e.dying || OwnTime(e)) {
             continue;
         }
         const auto own_last = e.put_action ? e.own_last_verb.find(e.put_action->slot) : e.own_last_verb.end();
@@ -2446,13 +2458,14 @@ std::vector<std::uint64_t> Table::EndSession() {
             what = "made ours mid-attack (verb " + std::to_string(e.put_action->verb) +
                    "): her attack was her old manager's order, its after-attack verb " +
                    std::to_string(kSisterAfterAttackVerb) + " goes in first, then its AI chooses again";
-        } else if (plan == MadeOurs::restart_move && !lost) {
+        } else if (plan == MadeOurs::restart_move && !lost && !e.own_wake) {
             SetRestart(e);
             what = "its move (verb " + std::to_string(e.put_action->verb) + ") starts over as ours (row 178)";
         } else {
             // (a roll whose own last ask was another move: no walk any more to wait for its wall, row 361)
             e.rechoose = true;
-            what = "its AI chooses again (row 149)";
+            e.wake_due = std::exchange(e.own_wake, false);  // fix-scrub-brother-stays-down-0152, as in Publish
+            what = e.wake_due ? "its wake, skipped as a copy, is made now" : "its AI chooses again (row 149)";
         }
         // fix-boss-takeover-edges-0145 (1): a sister's lock clear, as Publish's take-over queues it (her re-choice
         // waits for it). No session runs Share's consumer any more: the caller delivers the returned list now.
@@ -3682,6 +3695,7 @@ bool Table::StepOne(CoopPuppet::Guest& guest, std::uint64_t bsa, Entry& e, std::
                 // is not set again: an unread one waits a frame, one with no node is left to its own AI.
                 if (read) {
                     e.rechoose = false;
+                    e.wake_due = false;
                 }
             } else if (e.rechoose && !e.dying && steps_ >= e.unlock_until && e.after_attack_at == 0) {
                 // Row 149: the brain verb it is in, set again (force) through the game's own function. Our
@@ -3689,7 +3703,11 @@ bool Table::StepOne(CoopPuppet::Guest& guest, std::uint64_t bsa, Entry& e, std::
                 // fix-pr-511-handover-r3-0152: never its wait for a new target once it fights (LostFight): set again, it
                 // starts nothing. The verb its own brain sets when it finds one.
                 const bool lost = LostFight(e, own, e.seen_animation);
-                const std::int32_t verb = lost ? *FightBrainOf(e.name) : own;
+                // fix-scrub-brother-stays-down-0152: a plain enemy still waiting: its skipped wake instead (the verb it is
+                // in, set again, enters no phase: its search never finds the target it already has).
+                const bool wake = e.wake_due && own == kBrainWait;
+                e.wake_due = wake;  // (it left its wait by itself: nothing to make)
+                const std::int32_t verb = lost ? *FightBrainOf(e.name) : wake ? kBrainLandBattle : own;
                 if (lost) {
                     ++counts_.fight_put_back;
                     Note(e.name + ": brain " + std::to_string(verb) + " set, not its wait " + std::to_string(own) +
@@ -3815,6 +3833,9 @@ bool Table::StepOne(CoopPuppet::Guest& guest, std::uint64_t bsa, Entry& e, std::
             if (RefuseBrain(e, brain->verb, d.resync ? "the owner's state" : "the owner's change")) {
                 e.due.pop_front();  // (its verb stays; the owner's next one is put)
                 continue;
+            }
+            if (!read || now != brain->verb) {
+                e.own_wake = false;  // (it enters another phase: what its brain found in the last one is over)
             }
             CoopPuppet::Call c;
             c.function = main_base + addr::kSetBrainVerb;
@@ -4208,6 +4229,9 @@ std::optional<CoopPuppet::Call> Table::Step(CoopPuppet::Guest& guest, bool after
                 e->stand_due = false;  // design-boss-softlocks-0144 P3: the stand-up made (counted as throne_stood)
             } else if (e != nullptr && e->role == Role::owner) {
                 e->rechoose = false;
+                if (std::exchange(e->wake_due, false)) {
+                    ++counts_.made_ours_wakes;
+                }
                 ++counts_.owner_rechosen;
                 if (IsTwinrovaSister(e->name)) {
                     // rca-twinrova-first-takeover-0144: the in-game proof that her re-choice is made (then her next ask).
