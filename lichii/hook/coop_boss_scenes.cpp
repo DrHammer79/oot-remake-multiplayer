@@ -250,6 +250,7 @@ void Director::Reset() {
     fights_ = {};
     in_ = {};
     wait_ = {};
+    waited_ = {};
     own_event_at_ = {};
     near_ = {};
     dropped_until_ = {};
@@ -2010,8 +2011,10 @@ void Director::NoteWait(std::uint8_t boss, std::optional<bool> pre_battle, bool 
     }
     if ((in_[boss] & 1u) == 0) {
         wait_[boss].reset();
+        waited_[boss] = false;
     } else if (pre_battle) {
         wait_[boss] = pre_battle;
+        waited_[boss] = waited_[boss] || *pre_battle;
     }
 }
 
@@ -2027,8 +2030,10 @@ Director::Owed Director::AppearOwed(std::uint8_t boss, bool event_running, bool 
 
 Director::Owed Director::AppearOwedOurs(std::uint8_t boss, bool event_running, bool hurt) const {
     if (boss >= fights_.size() || !ours_now_ || !AppearDue(boss) || (in_[boss] & 1u) == 0 || hurt ||
-        wait_[boss] != false) {
-        return {};  // (her wait, or not read: her own AI finds our Link and asks it)
+        wait_[boss] != false || !waited_[boss]) {
+        // Her wait, or not read: her own AI finds our Link and asks it. Never seen in her wait in this visit: her fight
+        // was on before we knew of it (hosted, joined or connected again in the middle of it), its drop long played.
+        return {};
     }
     if (const CoopBoss::Room* room = RoomOf(kBosses[boss]);
         room == nullptr || (!fights_[boss].scene.empty() && fights_[boss].scene != room->scene)) {

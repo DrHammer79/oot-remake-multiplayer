@@ -394,7 +394,8 @@ public:
     // ("past her wait" dropped a copy that showed its owner's scene or move at that moment).
     Owed AppearOwed(std::uint8_t boss, bool event_running, bool hurt = false) const;
     // fix-gohma-no-drop-0152: the owner's side. Her Appear is owed to the fight: she is ours, in her own room with our
-    // Link in the fight, out of her wait (NoteWait read false), unhurt, and no Appear was taken here: her fight would
+    // Link in the fight, seen in her wait in this visit and out of it now (NoteWait), unhurt, and no Appear was taken here:
+    // her fight would
     // begin with no drop on any screen (a hand-over in the middle of a find: gohma-1d8-run5 B15873 'CeilingMove'). Our
     // game asks it through her own performer; the ask gate marks it for her copies. No timer: a state, asked until taken.
     Owed AppearOwedOurs(std::uint8_t boss, bool event_running, bool hurt) const;
@@ -581,6 +582,7 @@ private:
     void Settle(std::uint8_t b, const Local& local, Actions& out);
     std::array<std::uint32_t, kBossCount> in_{};    // bit: player number (0: our own Link)
     std::array<std::optional<bool>, kBossCount> wait_{};  // NoteWait's last reading in this visit
+    std::array<bool, kBossCount> waited_{};  // ... and whether one said "in her wait" in this visit
     std::array<std::uint64_t, kBossCount> own_event_at_{};  // NoteWait's own_event, last
     std::array<std::uint32_t, kBossCount> near_{};  // ... said in_room only
     // A dropped connection (PLAYER_LEFT timed_out): they may be back within the server's seat hold, still in the room,

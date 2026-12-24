@@ -3950,6 +3950,19 @@ TEST_CASE("fix-gohma-no-drop-0152: run5's order: handed over in the middle of a 
         d.NoteWait(kGohma, false);  // 'Walk_Start'
         CHECK(d.AppearOwedOurs(kGohma, false, false).what == What::none);
     }
+    SUBCASE("hosted or connected again in the middle of her fight, before anybody hurt her: no second drop") {
+        d.Tick(GohmaAt(true, true), Took(kGohmaAppear), 6'000'000);
+        d.Tick(GohmaAt(true), {}, 30'000'000);
+        d.Reset();  // the session ended; a new one begins in her room
+        CHECK(d.AppearOwedOurs(kGohma, false, false).what == What::none);
+        d.Tick(GohmaAt(true), {}, 40'000'000);
+        d.NoteWait(kGohma, false);  // 'CeilingMove'
+        REQUIRE(d.AppearDue(kGohma));
+        CHECK(d.AppearOwedOurs(kGohma, false, false).what == What::none);
+        d.NoteWait(kGohma, true);  // (a next try, back in her wait: owed as ever)
+        d.NoteWait(kGohma, false);
+        CHECK(d.AppearOwedOurs(kGohma, false, false).what == What::ask);
+    }
     SUBCASE("out of her room: nothing asked") {
         d.Tick(At(kFar, 1), {}, 6'000'000);
         d.NoteWait(kGohma, false);
