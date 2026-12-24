@@ -460,9 +460,9 @@ TEST_CASE("pause tab: Join without saving? asks with No first, Yes joins, No sta
         s.save_first = s.unsaved = true;
         m.SetSession(s);
         m.Open(Page::kJoin);
-        m.AskUnsaved("Your game cannot save here.", "Your last save is 3 minutes old.");
+        m.AskUnsaved("Your game could not save a moment ago.", "Your last save is 3 minutes old.");
         REQUIRE(m.page() == Page::kQuestion);
-        CHECK(Names(m) == std::vector<std::string>{"Join without saving?", "Your game cannot save here.",
+        CHECK(Names(m) == std::vector<std::string>{"Join without saving?", "Your game could not save a moment ago.",
                                                    "Your last save is 3 minutes old.", "No, stay", "Yes"});
         CHECK(Selected(m) == "No, stay");   // (a second A never joins)
         s.players = 3;
