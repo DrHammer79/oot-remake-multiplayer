@@ -895,7 +895,7 @@ TEST_CASE("boss beaten: BOSS_ALIVE leaves a boss alive in ours, a quest gone on 
         const std::vector<Write> w = b.Check(std::string("KokiriForest"), true, {}, std::ref(f), kAway);
         const Write* quest = EnumWrite(w, g.quest);
         REQUIRE(quest != nullptr);
-        CHECK(quest->value == coop::protocol::flag_hash("GoToBossRoom"));  // row 1949: before her fight, not in it
+        CHECK(quest->value == coop::protocol::flag_hash("MeetBoss"));  // row 1949, A256: before her room, not in it
     }
     {  // Reset (out of the session) drops it
         Flags f = BeatenThenReset(*morpha, morpha->step);
@@ -1391,4 +1391,55 @@ TEST_CASE("boss beaten: row 1949: a save's fight step is put out of the fight") 
     octo.v[0x5bca02a6u] = coop::protocol::flag_hash("Step12");
     CHECK(CoopBossBeaten::SavedFightStep(0x5bca02a6u, std::cref(octo)) ==
           std::optional<std::uint32_t>(coop::protocol::flag_hash("Step11")));
+}
+
+// A256: a save another player's step was shared into: at a step on the way to the boss where the game refuses to save.
+// Put back below it; Gohma's door trap (the only setter of GoToBossRoom) is asked only while her room's ShutIn is 0.
+TEST_CASE("boss beaten: A256: a save at a step that blocks saving is put before it, Gohma's door trap ready again") {
+    const auto h = [](const char* s) { return coop::protocol::flag_hash(s); };
+    constexpr std::uint32_t kStoneForest = 0x7d776b61u;
+    constexpr std::uint32_t kSageForest = 0xa9632ccau;
+    constexpr std::uint32_t kStorm = 0x7a5b9537u;
+    const std::uint32_t shut_in = h("InsideTheDekuTree_BossArea_ShutIn");
+    struct Row {
+        std::uint32_t quest;
+        const char* at;
+        const char* put;
+    };
+    for (const Row& r : {Row{kStoneForest, "GoToBossRoom", "MeetBoss"}, Row{kSageForest, "Step06_1_1", "Step06_1_0"},
+                         Row{kSageForest, "Step07", "Step06_2"}, Row{kStorm, "step04", "step03"}}) {
+        CAPTURE(r.at);
+        Flags f;
+        f.v[r.quest] = h(r.at);
+        f.v[shut_in] = 1;
+        const auto put = CoopBossBeaten::SavedFightStep(r.quest, std::cref(f));
+        CHECK(put == std::optional<std::uint32_t>(h(r.put)));
+        const auto clear = CoopBossBeaten::ShutInToClear(r.quest, h(r.put), std::cref(f));
+        CHECK(clear == (r.quest == kStoneForest ? std::optional<std::uint32_t>(shut_in) : std::nullopt));
+    }
+    Flags f;
+    f.v[shut_in] = 1;
+    CHECK_FALSE(CoopBossBeaten::ShutInToClear(kStoneForest, h("GoToWarpPoint"), std::cref(f)).has_value());  // beaten
+    f.v[shut_in] = 0;
+    CHECK_FALSE(CoopBossBeaten::ShutInToClear(kStoneForest, h("MeetBoss"), std::cref(f)).has_value());
+    f.v.erase(shut_in);
+    CHECK_FALSE(CoopBossBeaten::ShutInToClear(kStoneForest, h("MeetBoss"), std::cref(f)).has_value());  // unread
+
+    // The host loads a save with Gohma alive, she was beaten here: her door trap is ready again too, both ways.
+    const BeatenSet& g = Gohma();
+    for (const bool shared : {true, false}) {
+        CAPTURE(shared);
+        Flags b = BeatenThenReset(g, shared ? h("MeetBoss") : g.step);
+        b.v[shut_in] = 1;
+        Apply a;
+        if (shared) {
+            a.HostReset(true);
+        } else {
+            a.HostAlive(Bit(0), Bit(0), false);
+        }
+        const std::vector<Write> w = a.Check(std::string("KokiriForest"), true, {}, std::ref(b), kAway);
+        CHECK(std::count_if(w.begin(), w.end(), [&](const Write& x) {
+                  return x.hash == shut_in && !x.is_enum && x.value == 0 && x.revert;
+              }) == 1);
+    }
 }

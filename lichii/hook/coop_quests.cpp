@@ -93,8 +93,14 @@ namespace {
 // first player into the boss room put that step in every game's GameData (CoopQuest kept it from the live manager,
 // kHeld, but not from GameData), the host's autosave kept it, and the next load gave the manager a fight with our
 // Link outside its room: GameSafetyMgr asked for OutOfNoEscapeArea ("Cannot exit right now.") and warped Link into
-// the boss room at every continue. SageOfForest Step06 / Step06_1_1 stay shared: their setting
-// (SageOfForest_Step06) has IsCheckSafetyArea false, no box. Saves that already hold such a step: OutOfFight and
+// the boss room at every continue. SageOfForest Step06 stays shared: its setting
+// (SageOfForest_Step06) has IsCheckSafetyArea false, no box, and it is no IsMiniGame step.
+//
+// A256 (saving refused for good): at an IsMiniGame step GameSafetyMgr refuses every save, unless the step's setting
+// allows it (the after-boss steps' Common_DisableWarp does: they stay shared). The four on the way to a boss or a song
+// are own too: Get_StoneOfForest GoToBossRoom (Gohma's door trap sets it), SageOfForest Step06_1_1 and Step07 and
+// SubEvent_GetStormSong step04 (an area Link touches sets them). Shared, another player's save took the step and that
+// game could not save after the next load. Each game sets them itself from the step below. Saves that already hold such a step: OutOfFight and
 // CoopBossBeaten::SavedFightStep (mended at our own save load, coop_hook.cpp).
 //
 // Also writing quest Enums: CoopQuest (coop_quest.cpp, time-story, issue 173)
@@ -131,7 +137,8 @@ const std::vector<Quest>& Table() {
         {0x7a5b9537u, "SubEvent_GetStormSong",
          {"NotReady", "Ready", "ReadyForGetStormSong", "step02", "step03", "BeforeBossRoom", "step04",
           "step05", "Complete"},
-         0, false, {"BeforeBossRoom"}},  // row 1949: its own NoEscape box (SubEvent_GetStormSong_BeforeBossRoom)
+         // row 1949: BeforeBossRoom, its own NoEscape box (SubEvent_GetStormSong_BeforeBossRoom); A256: step04
+         0, false, {"BeforeBossRoom", "step04"}},
         {0x7a91dbd5u, "SageOfShadow",
          {"NotReady", "Ready", "GoToDungeon", "GotGlassTruth", "GetGlassTruth", "MeetBoss", "BattleOnShip",
           "BeforeBossRoom", "DefeatBoss", "GoToWarpPoint", "Complete"},
@@ -139,7 +146,7 @@ const std::vector<Quest>& Table() {
         {0x7d776b61u, "Get_StoneOfForest",
          {"NotReady", "Ready", "GoInside", "MeetBoss", "GoToBossRoom", "DefeatBoss", "GoToWarpPoint",
           "Complete"},
-         0, false, {"DefeatBoss"}},  // row 1949: Queen Gohma's fight
+         0, false, {"GoToBossRoom", "DefeatBoss"}},  // A256: shut in with her; row 1949: Queen Gohma's fight
         {0x92431c55u, "Get_Epona",
          {"NotReady", "Ready", "GuideToLonLonRanch", "GuideToLonLonRanchAdult", "ReadyForGetEponaSong",
           "AfterGetEponaSong", "ReadyForGambleRace", "AfterTalkMalon", "GambleRacePlaying",
@@ -151,7 +158,7 @@ const std::vector<Quest>& Table() {
         {0xa9632ccau, "SageOfForest",
          {"NotReady", "Ready", "Step01", "Step02", "Step03", "Step04", "Step05", "Step06", "Step06_1_0",
           "Step06_1_1", "Step06_1_2", "Step06_2", "Step07", "Step08", "Step09", "Complete"},
-         0, false, {"Step08"}},  // row 1949: Phantom Ganon's fight
+         0, false, {"Step06_1_1", "Step07", "Step08"}},  // A256: the first two; row 1949: Phantom Ganon's fight
         {0xdb89c1a9u, "Goto_HyruleCastle",
          {"NotReady", "Ready", "Step01", "Step02", "Step02_01", "Step03", "Step03_01", "Step03_02",
           "Step04", "Complete"},

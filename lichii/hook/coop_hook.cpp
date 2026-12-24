@@ -5764,9 +5764,13 @@ private:
                 read_any = read_any || was.has_value();
                 const auto put = CoopBossBeaten::SavedFightStep(quest.hash, read);
                 if (!put || !coop::host::GameFlags::set_enum(memory, quest.hash, *put)) continue;
-                LOG_INFO(Core, "coop: story: quest {} {:#x} -> {:#x}: this save held a boss fight's step with no fight "
-                               "here (shared by an older build): the game's no-escape box warped Link into the boss "
-                               "room at every load (row 1949)", quest.name, was.value_or(0), *put);
+                LOG_INFO(Core, "coop: story: quest {} {:#x} -> {:#x}: this save held a step of a boss fight or of the way "
+                               "to it (shared by an older build): the game warped Link into the boss room at every "
+                               "load (row 1949) or refused every save (A256)", quest.name, was.value_or(0), *put);
+                if (const auto shut = CoopBossBeaten::ShutInToClear(quest.hash, *put, read)) {
+                    LOG_INFO(Core, "coop: story: quest {}: the boss room's door trap is ready again {} (A256)", quest.name,
+                             coop::host::GameFlags::set_bool(memory, *shut, false) ? "(written)" : "(could not write)");
+                }
                 CoopQuest::StepWant w{coop::host::flag_hash(quest.name), *put, {}, quest.name, true};
                 for (const char* step : quest.steps) w.steps.push_back(coop::host::flag_hash(step));
                 saved_fight_wants_.push_back(std::move(w));
