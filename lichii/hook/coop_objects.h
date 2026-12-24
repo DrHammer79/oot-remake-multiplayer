@@ -16,6 +16,7 @@
 #include <utility>
 #include <vector>
 
+#include "coop_actor_live.h"
 #include "coop_boss_watch.h"  // bsc-watch: CoopBossWatch::Read
 #include "coop_hit_taken.h"  // CoopHitReplay::TakenCopy
 #include "coop_pvp.h"  // CoopPvp::Refused
@@ -87,6 +88,13 @@ std::optional<std::int32_t> OurLinkLife();
 // object walk last saw it; nothing when no walk saw it in the last 1.5 s and
 // 30 presents (a game that stood still keeps it). Any thread.
 std::optional<std::uint64_t> OurLinkActor();
+// The same, only while it is still that actor (CoopActorLive): after a load that stood still the last address stays until
+// a walk sees the new Link. For whoever writes through it or gives the game something read from it.
+template <class Guest>
+std::optional<std::uint64_t> OurLiveLinkActor(Guest& guest) {
+    const auto link = OurLinkActor();
+    return link && CoopActorLive::LiveIn(guest, *link) ? link : std::nullopt;
+}
 // The actor in 'actor''s equipment slot 'slot' (0: the sword hand; 0..7 the hand slots) while present, else 0. Any
 // thread with a guest (design-rogue-item-upgrades-0144: the pieces our Link holds name his hits).
 std::uint64_t HeldPiece(CoopPuppet::Guest& guest, std::uint64_t actor, std::uint32_t slot);
