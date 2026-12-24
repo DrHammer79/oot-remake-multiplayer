@@ -1353,6 +1353,55 @@ TEST_CASE("boss beaten: the host's BOSS_ALIVE stays due until a send is taken, n
 
 // Row 1949: a save holding a dungeon quest's fight step (shared into it by an older build, kept by the host's
 // autosave) is put at the step before the fight, or at the step the death sets when its death or outro played here.
+TEST_CASE("boss beaten: fix-boss-retry-cannot-exit-0152: a fight the manager kept over a save load goes to the save's step") {
+    using Step = std::optional<std::uint32_t>;
+    int checked = 0;
+    for (std::uint8_t room = 0; room < 8; ++room) {
+        const BeatenSet* set = CoopBossBeaten::ForRoom(room);
+        REQUIRE(set != nullptr);
+        CAPTURE(set->boss);
+        if (CoopQuests::Find(set->quest) == nullptr) continue;
+        const std::uint32_t fight = set->below.back();
+        const std::uint32_t before = CoopQuests::OutOfFight(set->quest, fight);
+        REQUIRE(before != fight);
+        ++checked;
+        // Try Again at the boss: the save is the autosave from before the fight, the manager still in the fight.
+        CHECK(CoopBossBeaten::KeptFightStep(set->quest, before, fight) == Step(before));
+        // A later save (the death's step) loaded from inside the fight: the save's too.
+        if (CoopQuests::OutOfFight(set->quest, set->step) == set->step) {
+            CHECK(CoopBossBeaten::KeptFightStep(set->quest, set->step, fight) == Step(set->step));
+        }
+        // They agree; the manager is in no fight; the save holds the fight (SavedFightStep's case); unread; no step.
+        CHECK(!CoopBossBeaten::KeptFightStep(set->quest, before, before));
+        CHECK(!CoopBossBeaten::KeptFightStep(set->quest, fight, fight));
+        CHECK(!CoopBossBeaten::KeptFightStep(set->quest, fight, before));
+        CHECK(!CoopBossBeaten::KeptFightStep(set->quest, std::nullopt, fight));
+        CHECK(!CoopBossBeaten::KeptFightStep(set->quest, before, std::nullopt));
+        CHECK(!CoopBossBeaten::KeptFightStep(set->quest, 0x12345678u, fight));
+    }
+    CHECK(checked >= 5);
+    // The run's own case (game-out-A.txt 22863): Gohma, the save at GoToBossRoom, the manager at DefeatBoss.
+    CHECK(CoopBossBeaten::KeptFightStep(0x7d776b61u, coop::protocol::flag_hash("GoToBossRoom"),
+                                        coop::protocol::flag_hash("DefeatBoss")) ==
+          Step(coop::protocol::flag_hash("GoToBossRoom")));
+    CHECK(!CoopBossBeaten::KeptFightStep(0xdeadbeefu, 1u, 2u));  // no quest of ours
+}
+
+TEST_CASE("boss beaten: fix-boss-retry-cannot-exit-0152: the no-escape request waits only while our load's check is open") {
+    CoopBossBeaten::EndLoadCheck();
+    CHECK(!CoopBossBeaten::RefuseNoEscape("OutOfNoEscapeArea", 1000));  // no load of ours: the game's own rule
+    CoopBossBeaten::ArmLoadCheck(1000);
+    CHECK(CoopBossBeaten::LoadCheckOpen(1000));
+    CHECK(CoopBossBeaten::RefuseNoEscape("OutOfNoEscapeArea", 1000));
+    CHECK(!CoopBossBeaten::RefuseNoEscape("InsideTheDekuTree_BossAppear", 1000));  // no other event
+    CHECK(CoopBossBeaten::RefuseNoEscape("OutOfNoEscapeArea", 1000 + CoopBossBeaten::kLoadCheckUs - 1));
+    CHECK(!CoopBossBeaten::RefuseNoEscape("OutOfNoEscapeArea", 1000 + CoopBossBeaten::kLoadCheckUs));  // never longer
+    CoopBossBeaten::ArmLoadCheck(1000);
+    CoopBossBeaten::EndLoadCheck();  // the quests were read, nothing kept (or it was moved out)
+    CHECK(!CoopBossBeaten::LoadCheckOpen(1000));
+    CHECK(!CoopBossBeaten::RefuseNoEscape("OutOfNoEscapeArea", 1001));
+}
+
 TEST_CASE("boss beaten: row 1949: a save's fight step is put out of the fight") {
     for (std::uint8_t room = 0; room < 8; ++room) {
         const BeatenSet* set = CoopBossBeaten::ForRoom(room);
