@@ -8,9 +8,9 @@
 // - A hit that would take our Link's last life leaves a quarter heart and
 //   downs him instead (LifeGuard, asked by the game's own Life step): he
 //   crawls slowly, uses nothing, takes no more damage, and bleeds out.
-// - A teammate standing beside him holds A (Reviver sends DBNO_REVIVE); the
+// - A teammate standing beside him holds B (Reviver sends DBNO_REVIVE); the
 //   downed player's own game counts the hold (Machine) and tells everyone
-//   (DBNO_STATE), so both see the same ring. A full hold: up again with the
+//   (DBNO_STATE), so both see the same percent. A full hold: up again with the
 //   rules' hearts.
 // - Bled out: spectating. The camera watches a player still up (A: the next
 //   one); once no enemy is near the players still up (beaten, or left behind),
@@ -219,7 +219,7 @@ inline constexpr float kReviveSlack = 1.3f;
 // reviver's own game keeps its target a little past the reach (Reviver::Frame):
 // both games judge the reach from the other one's late position, so at the
 // edge the downed game dropped the reviver for a frame now and then while the
-// reviver held on; each drop emptied the ring and the line flashed between
+// reviver held on; each drop put the percent at 0 and the line flashed between
 // "Saria is reviving you" and "You are down". The reviver's game lets go
 // itself (a DBNO_REVIVE not holding) once it is out of its own reach.
 inline constexpr float kReviveKeepSlack = 1.6f;
@@ -233,7 +233,7 @@ inline constexpr std::uint64_t kOutAgainUs = 500'000;   // out and still alive: 
 // again without a word, as the save that is loaded next decides the life.
 inline constexpr std::uint64_t kGoneUs = 20'000'000;
 inline constexpr std::uint64_t kStateSendUs = 500'000;  // DBNO_STATE while downed, with nobody reviving
-inline constexpr std::uint64_t kStateSendRevivingUs = 100'000;  // and while the ring fills
+inline constexpr std::uint64_t kStateSendRevivingUs = 100'000;  // and while a revive is held
 // Spectating: back up once no enemy has been near the players watched for
 // kQuietUs, and never before kSpectateMinUs (the camera shows where they are).
 inline constexpr std::uint64_t kQuietUs = 3'000'000;
@@ -529,7 +529,7 @@ public:
     // view goes on from there after it (they send nothing while their clock stands still).
     void Held(std::uint64_t now_us);
     // design-dbno-boss-revive-grow-0142: the hold the downed game counts (its DBNO_STATE hold_tenths), the pace of
-    // our ring; before it has told one (no entry, or 0): the rules' hold.
+    // our percent; before it has told one (no entry, or 0): the rules' hold.
     static std::uint64_t HoldUs(const std::optional<Entry>& entry, const Rules& rules);
 
 private:
@@ -589,9 +589,9 @@ private:
     std::uint64_t sent_us_ = 0;
 };
 
-// design-interactions-smooth P4: the ring on the reviver's screen. The downed game counts the hold and tells it in
-// DBNO_STATE (kStateSendRevivingUs), so a ring drawn from those alone started ~RTT + 100 ms after the press. While we
-// hold, the ring counts here from the first held frame (the frame of our first DBNO_REVIVE) at the downed game's pace
+// design-interactions-smooth P4: the percent on the reviver's screen ("ring" in names: it was drawn as one before 0.11.12). The downed game counts the hold and tells it in
+// DBNO_STATE (kStateSendRevivingUs), so a percent shown from those alone started ~RTT + 100 ms after the press. While we
+// hold, it counts here from the first held frame (the frame of our first DBNO_REVIVE) at the downed game's pace
 // (Rules::ReviveUs); each new DBNO_STATE pulls it: a larger downed value is taken, a smaller one by more than
 // kRingLeadMax is eased to in kRingEaseUs (a revive the downed game does not count, e.g. it took another reviver: its
 // value for us is 0); the local count never runs past the downed value by more than kRingLeadMax (5 s hold: 0.75 s,
@@ -603,7 +603,7 @@ class ReviveRing {
 public:
     // Each frame on the reviver. `target`/`holding`: Reviver::Out. `told`: the downed game's share for us (its
     // DBNO_STATE progress when it names us the reviver, else 0); `told_at_us`: when that DBNO_STATE came
-    // (Roster::Entry::at_us; 0 none). Returns the ring, 0 to 1.
+    // (Roster::Entry::at_us; 0 none). Returns the share shown, 0 to 1.
     float Frame(std::uint64_t now_us, std::uint8_t target, bool holding, std::uint64_t revive_us, float told,
                 std::uint64_t told_at_us);
     void Reset();
