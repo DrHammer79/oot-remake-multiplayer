@@ -115,6 +115,19 @@ try {
     Check ($text -match '(?m)^Said: My friend <name> at <public-1> on <pc> said: invite code: \(removed\)' -and $text -match 'a part with an address was left out') 'the words are masked, a part with a host name is left out'
     Check ($text -match '(?m)^Kind: other      Picture: yes      About: -' -and $text -match '\? players' -and $text -match 'form ab,' -and $text -match 'Module: v1 \(') 'a value of another form is made to its form'
     Check ($text -match '(?m)^Log: the last 5 lines' -and $text -notmatch 'vk: a frame' -and @($text -split "`r`n" | Where-Object { $_.Length -gt 300 }).Count -eq 0) "only the co-op lines, cut at 300 characters"
+    # Join codes, room names and this player's own name (review-build-ingame-bug-report-1b-0153)
+    $k = New-TestKit
+    $f = New-Request $k -Set @{ text = 'Join HPAJ-ZC7K or s-0abcdefghjkmn or abcde-fghjk-lmnpq-rstuv-wx, says Cucco-5515. Door-side Wall-Trap 1234-5678 ok' }
+    [void](New-GameLog $k -Before @('[hos host] coop: name: none in coop.ini: now Cucco-5515', '[hos host] coop: host: relay: join code HPAJ-ZC7K. Give your friends HPAJ-ZC7K@203.0.113.9:27530 (Join.bat takes it as the server address)', '[hos host] coop: join: room "lake-gang" found on the relay: connecting through it'))
+    [void](Look $k $sent)
+    $text = [System.Text.Encoding]::UTF8.GetString((Read-Zip (Zips $k 'sent')[0])['problem-report.txt'])
+    Check ((Result $f) -like 'sent*' -and $text -notmatch 'HPAJ|0abcdef|lmnpq|Cucco|lake-gang|203\.0' -and $text.Contains('Said: Join <code> or <code> or <code>, says <name>. Door-side Wall-Trap') -and $text.Contains('join code <code>. Give your friends <code>@<public-')) 'no join code, room name or own name is left'
+    # A window that ended between the queue's mark and its zip: made and sent anew, the old mark gone
+    $k = New-TestKit; $f = New-Request $k; [void](New-GameLog $k)
+    New-Item -ItemType Directory -Path (Get-ProblemSendDir $k) -Force | Out-Null
+    [System.IO.File]::WriteAllText((Join-Path (Get-ProblemSendDir $k) "20260101-000000-$($golden.id).zip.player"), $f, $utf8)
+    [void](Look $k $sent)
+    Check ((Result $f) -like 'sent*' -and @(Get-ChildItem (Get-ProblemSendDir $k) -Filter '*.player').Count -eq 0) 'a mark with no zip does not keep a report back'
     $k = New-TestKit; $f = New-Request $k -Set @{ text = ''; picture = $false; role = 'solo'; players = 1 }
     [void](New-GameLog $k -Before (1..900 | ForEach-Object { "[hos host] coop: line $_ " + ('z' * 270) }))
     [void](Look $k $sent)

@@ -79,6 +79,15 @@ function Find-PlayerReportLog([string[]]$Logs, [string]$Id) {
     $null
 }
 
+# Join codes and room names out of a text: the relay's (HPAJ-ZC7K), Steam's (S- and 13 letters), an invite or answer code
+# (groups of five) and room "name". collect-logs leaves the relay's in; this report's third line says codes are masked.
+function Protect-PlayerCodes([string]$Text) {
+    $t = [regex]::Replace($Text, '(?i)(?<![\w-])[A-Z2-9]{5}(?:-[A-Z2-9]{5}){3,}(?:-[A-Z2-9]{1,5})?(?![\w-])', '<code>')
+    $t = [regex]::Replace($t, '(?i)(?<![\w-])S-[0-9A-Z]{13}(?![\w-])', '<code>')
+    $t = [regex]::Replace($t, '(?<![\w-])[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}(?![\w-])', '<code>')
+    [regex]::Replace($t, '(\broom )"[^"]+"', '$1"<code>"')
+}
+
 # The lines a report takes of those before its marker: the last $PlayerLogLines with 'coop:' in them or a problem
 # (Test-ProblemLine), masked as every log line, cut, and none that is not as the masking leaves it (the gate would hold
 # the whole report for it).
@@ -89,7 +98,7 @@ function Get-PlayerReportLines([string[]]$Lines, $Mask, [string]$UserName, [stri
     }
     $take.Reverse()
     foreach ($l in $take) {
-        $m = Protect-ProblemNames (Protect-LogText ($l -replace '[\x00-\x08\x0a-\x1f\x7f]', '') $Mask $UserName $PcName) $Names
+        $m = Protect-ProblemNames (Protect-LogText (Protect-PlayerCodes ($l -replace '[\x00-\x08\x0a-\x1f\x7f]', '')) $Mask $UserName $PcName) $Names
         if ($m.Length -gt $script:PlayerLogCut) { $m = $m.Substring(0, $script:PlayerLogCut) -replace '[\uD800-\uDBFF]$', '' }
         if ((Test-ProblemHasAddress $m) -or (Protect-LogText $m (New-MaskState) $UserName $PcName) -cne $m) { $m = '(a line with an address was left out)' }
         $m
@@ -120,7 +129,7 @@ function Get-PlayerReportText($Report, [string]$Version, [string]$Picture, $Log,
     $lines.Add("Kind: $(& $of $Report.kind $script:PlayerKinds 'other')${gap}Picture: $Picture${gap}About: $about")
     $lines.Add("Where: $(& $word $Report.scene 64), room $(& $num $Report.room), at $where, $(& $of $Report.age @('child', 'adult') '?'), form $(& $word $Report.form 40), paused $(& $yes $Report.paused)")
     $lines.Add("Session: $(& $of $Report.role @('solo', 'host', 'guest') '?'), $(& $num $Report.players) players, slot $(& $num $Report.slot), seed $(& $yes $Report.seed)")
-    $said = @(Protect-ProblemNoteText "$($Report.text)" $Names $UserName $PcName | ForEach-Object { $_ -replace '^Note: ', 'Said: ' } |
+    $said = @(Protect-ProblemNoteText (Protect-PlayerCodes "$($Report.text)") $Names $UserName $PcName | ForEach-Object { $_ -replace '^Note: ', 'Said: ' } |
         ForEach-Object { if ((Protect-LogText $_ (New-MaskState) $UserName $PcName) -cne $_ -or (Test-ProblemHasAddress $_)) { 'Said: (a part with an address was left out)' } else { $_ } })
     if ($said.Count) { $lines.AddRange([string[]]$said) } else { $lines.Add('Said: (nothing typed)') }
     if ($Log) {
@@ -150,7 +159,13 @@ function New-PlayerReportZip([string]$Folder, [string]$OutZip, [string]$Version 
     $log = Find-PlayerReportLog $Logs $id
     if (-not $log -and -not $NoWait -and ([DateTime]::UtcNow - $json.LastWriteTimeUtc).TotalSeconds -lt $script:PlayerMarkerWait) { return @{ Wait = $true } }
     $names = New-Object 'System.Collections.Generic.HashSet[string]'
-    if ($log) { Get-ProblemLogNames @($log.File) $names }
+    if ($log) {
+        Get-ProblemLogNames @($log.File) $names
+        # (this player's own name, as the module wrote it into coop.ini: coop_pause_files.cpp)
+        foreach ($l in $log.Lines) {
+            if ($l.Contains('coop: name: ') -and $l -match 'coop: name: [^:]+: now (.+?)(?: \(coop\.ini could not|$)' -and $Matches[1].Trim().Length -ge 2) { [void]$names.Add($Matches[1].Trim()) }
+        }
+    }
     $picture = 'no'
     $from = Join-Path $Folder 'picture.png'
     $bytes = $null
@@ -244,7 +259,8 @@ function Invoke-PlayerReports([string]$Kit, [string]$Version = '', [string[]]$Ga
         foreach ($f in @($new | Sort-Object { (Get-Item -LiteralPath (Join-Path $_ 'report.json') -ErrorAction SilentlyContinue).LastWriteTimeUtc })) {
             if (-not (& $fresh $f)) { continue }   # (another window's, just now)
             $id = Split-Path -Leaf $f
-            if (@(Get-ChildItem -LiteralPath $dir -Filter "*-$id.zip.player" -File -ErrorAction SilentlyContinue).Count) { $queued += $f; continue }   # (this window ended before it was sent)
+            if (@(Get-ChildItem -LiteralPath $dir -Filter "*-$id.zip" -File -ErrorAction SilentlyContinue).Count) { $queued += $f; continue }   # (this window ended before it was sent)
+            Get-ChildItem -LiteralPath $dir -Filter "*-$id.zip.player" -File -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue   # (or before its zip was there)
             try {
                 if ($null -eq $Logs) { $Logs = @(Get-ProblemLogs $Kit -All) }
                 $name = (Get-Date -Format 'yyyyMMdd-HHmmss') + "-$id.zip"
