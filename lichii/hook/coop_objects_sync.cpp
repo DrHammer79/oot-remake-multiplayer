@@ -1836,6 +1836,21 @@ Sync::Object* Sync::HatchedSibling(std::uint8_t self, const proto::Vec3& at) {
     return best;
 }
 
+void Sync::NoteStanding(const Object& o) {
+    if ((o.reacts || o.guard) && SpeedSq(o.velocity) <= kCopyMovingSq && ours_standing_.size() < 64) {
+        ours_standing_.push_back(o.address);
+    }
+}
+
+void Sync::ListStandingCopies() {
+    for (const auto& [address, o] : objects_) {
+        const auto owner = owners_.find(o.id);
+        if (owner != owners_.end() && owner->second.player != 0 && owner->second.player != self_) {
+            NoteStanding(o);
+        }
+    }
+}
+
 bool Sync::CopyHatch(std::uint8_t self, const Seen& s, std::uint64_t now_us) const {
     // An egg whose owner is another game: its copy here runs its own AI (the
     // game's perception sees our Link and the other players' puppets), so it
@@ -1872,21 +1887,6 @@ Sync::Object* Sync::OwnHatchling(const proto::Vec3& at, std::uint64_t now_us) {
     return best;
 }
 
-void Sync::NoteStanding(const Object& o) {
-    if ((o.reacts || o.guard) && SpeedSq(o.velocity) <= kCopyMovingSq && ours_standing_.size() < 64) {
-        ours_standing_.push_back(o.address);
-    }
-}
-
-void Sync::ListStandingCopies() {
-    for (const auto& [address, o] : objects_) {
-        const auto owner = owners_.find(o.id);
-        if (owner != owners_.end() && owner->second.player != 0 && owner->second.player != self_) {
-            NoteStanding(o);
-        }
-    }
-}
-
 void Sync::Reset() {
     scene_.clear();
     if (!objects_.empty()) {
@@ -1917,6 +1917,7 @@ void Sync::Reset() {
     dead_.clear();
     order_.clear();
     owners_.clear();
+    ours_standing_.clear();  // scrub-owner-change-0152: actors of the scene before
     lost_ours_.clear();  // fix-527-boss K4
     other_kind_.clear();
     present_sent_.clear();
