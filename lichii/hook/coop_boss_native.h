@@ -1259,6 +1259,8 @@ public:
         std::uint64_t actor = 0;
         std::string command;
         std::int32_t slot = 0;
+        std::string over{};       // only while its slot still shows this animation (the take-over watch's)
+        bool given_back = false;  // a play refused or covered while it was a copy (GiveBackPlay)
     };
     // fix-twinrova-hostquit-koume-hangs-0144 F2: start plays handed out since the last call, for the
     // objects' wake path (coop_objects.cpp Mover::PlayStart: the game's own play call, skip-if-same 0).
@@ -1271,7 +1273,12 @@ public:
     // last one is kept (the gate refuses a boss copy's every slot). A Twinrova whose own start is held (answered busy)
     // gets none: her AI asks that start again and it plays its own; past the hold (answered taken) the put move's
     // module still runs in her body and gets it.
+    // Already ours and resumed (the ask was refused before the gate was lifted, and read after Publish): given back too.
     void NoteRefusedPlay(std::uint64_t actor, std::string_view name, std::int32_t slot = 0);
+    // The same for one the copy's own AI did play (ungated: our own event, no owner's sample for a moment) and the
+    // owner's was then put over: lost to its AI all the same (fix-pr-511-handover-r2-0152: Volvagia back at her first
+    // owner, whose AI had played 'Appear' in the room alone, stayed down too). Not one left from before the put move.
+    void NoteCoveredPlay(std::uint64_t actor, std::string_view name, std::int32_t slot = 0);
     // P2 (coop_boss_sisters.h): this boss is alive and fighting here (its fight begun, no event on it, not dying).
     bool FightRuns(std::uint64_t actor) const;
     // P2: ours and fighting: its AI chooses again from its root brain verb, `wait` steps from now (at least
@@ -1721,6 +1728,12 @@ private:
         // over after every sword hit, on every hitter's screen).
         std::optional<BossAction> put_action;
         std::map<std::int32_t, std::string> refused_plays;  // AS slot -> its own AI's last refused play in the put move
+        // fix-pr-511-handover-r2-0152: its own AI was in the put move already when it was put in (its module goes on),
+        // else the body's animation then (NoteCoveredPlay: left from the move before); the slot-0 play given back in
+        // this take-over (StillWatch plays it once more if the body never left the animation it was handed over in).
+        bool put_continues = false;
+        std::string put_over{};
+        std::string given_play{};
         // fix-phantom-guest-invisible-0152 (kAppearVerb, the header above): the show under way on a copy (owners: the
         // owner's Appear asked on; start, run: ours in the ball half), its asks left, and whether the copy was shown
         // in this ball half. show_ask: the node (and plug) its start named, which each repeat must name too.
