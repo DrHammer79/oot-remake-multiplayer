@@ -251,6 +251,7 @@ void Director::Reset() {
     in_ = {};
     wait_ = {};
     waited_ = {};
+    wait_now_ = {};
     own_event_at_ = {};
     near_ = {};
     dropped_until_ = {};
@@ -1447,6 +1448,7 @@ void Director::Ours(const Request& r, const Local& local, std::uint64_t now_us, 
     playing_ = Playing{b, kind};
     playing_->own_setting = r.name != flow;
     playing_->own_appear = kind == Kind::intro && IsAsked(b, "Appear", r.name);
+    playing_->copy_appear = playing_->own_appear && local.boss_ours == false;  // fix-gohma-retry-freeze-0152
     if (playing_->own_appear && local.boss_ours == false) {
         out.log.push_back(label + ": our copy of the boss asked its own Appear, taken");
     }
@@ -1947,6 +1949,32 @@ Actions Director::Tick(const Local& local, const std::vector<Request>& ours, std
         max_life_ = out.set_max_life.value_or(*local.max_life);  // what our game has once the write is done
     }
 
+    // fix-gohma-retry-freeze-0152 (kAppearHangUs): her Appear through our copy, and the copy only waits in it.
+    if (playing_ && playing_->copy_appear && !playing_->skip) {
+        const bool waits = local.event && local.boss_ours != true && playing_->boss < wait_now_.size() &&
+                           wait_now_[playing_->boss];
+        // Her owner's game began her death: no drop is left to play here, whatever our copy shows.
+        const Phase phase = fights_[playing_->boss].phase;
+        const bool dead = local.event && local.boss_ours != true && (phase == Phase::outro || phase == Phase::done);
+        if (!waits) {
+            playing_->wait_since = 0;
+        } else if (playing_->wait_since == 0) {
+            playing_->wait_since = std::max<std::uint64_t>(now_us, 1);
+        }
+        const bool hung = playing_->wait_since != 0 && now_us - playing_->wait_since >= kAppearHangUs;
+        if (dead || hung) {
+            playing_->skip = true;
+            playing_->skip_since = now_us;
+            playing_->skip_at = 0;
+            out.log.push_back(std::string(kBosses[playing_->boss].intro) +
+                              (dead ? std::string(": the boss died in its owner's game while its own Appear still runs "
+                                                  "through our copy")
+                                    : ": our copy of the boss has only waited in its own Appear for " +
+                                          std::to_string(kAppearHangUs / 1'000'000) + " s (no scene animation)") +
+                              ": it cannot end by itself and holds our Link: skipping ours, the copy takes its "
+                              "owner's state again (fix-gohma-retry-freeze-0152)");
+        }
+    }
     // Skipping: the game's own skip, a few times until the event is gone.
     if (playing_ && playing_->skip && local.event && now_us - playing_->skip_since <= kSkipForUs &&
         (playing_->skip_at == 0 || now_us - playing_->skip_at >= kSkipEveryUs)) {
@@ -2005,6 +2033,7 @@ bool Director::AppearDue(std::uint8_t boss) const {
 
 void Director::NoteWait(std::uint8_t boss, std::optional<bool> pre_battle, bool own_event, std::uint64_t now_us) {
     if (boss >= wait_.size()) return;
+    wait_now_[boss] = pre_battle == true;  // fix-gohma-retry-freeze-0152 (as read: not filtered, not kept)
     if (own_event) own_event_at_[boss] = std::max<std::uint64_t>(now_us, 1);
     if (pre_battle == false && own_event_at_[boss] != 0 && now_us < own_event_at_[boss] + kOwnEventStaleUs) {
         pre_battle.reset();

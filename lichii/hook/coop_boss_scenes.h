@@ -405,6 +405,14 @@ public:
     // it: 'Walk_Start'). "Not in her wait" then, or within kOwnEventStaleUs after it, says nothing of her fight.
     void NoteWait(std::uint8_t boss, std::optional<bool> pre_battle, bool own_event = false, std::uint64_t now_us = 0);
     static constexpr std::uint64_t kOwnEventStaleUs = 1'000'000;  // (put back into its owner's state, and read again)
+    // fix-gohma-retry-freeze-0152: nobody stays locked in her drop. Her own Appear asked through our COPY holds our
+    // Link while that copy plays it (the find, then C01 to C03: 21 s). A copy that never leaves its pre-battle
+    // animation in it plays nothing: the event cannot end (gohma-4313-dieretry1 B34740-46077: 'Pre_Battle_Ceiling_Find'
+    // at 60.0 m for over 210 s, our Link held, while her owner's game fought and beat her). After kAppearHangUs of that
+    // without a break it is ended with the game's own skip (the only release the game has); the copy then takes its
+    // owner's state again. Never her owner's own Appear (its skip leaves her fight half begun, player report #30), and
+    // never one whose copy showed an event's animation or was not read (NoteWait's reading: the count starts over).
+    static constexpr std::uint64_t kAppearHangUs = 10'000'000;
     // design-unstuck-row-0143: the boss room of a fight in its intro or fight phase (ours or a partner's) whose room is
     // in that scene, or null. Present thread.
     const CoopBoss::Room* FightRoomIn(std::string_view scene) const;
@@ -503,6 +511,10 @@ private:
         // the fight's own start in our game, never skipped (boss-fix, player report #30).
         bool own_setting = false;
         bool own_appear = false;  // ... and it is her own Appear (kAskScenes), not a room's appear setting
+        // fix-gohma-retry-freeze-0152: ... asked through our copy of another player's boss; and since when that copy
+        // has shown a pre-battle animation in it without a break (0: not now). AppearHang.
+        bool copy_appear = false;
+        std::uint64_t wait_since = 0;
         bool kept_said = false;  // logged once that it is not skipped
         std::uint64_t started_at = 0;  // the design, C3: when our game took it
         std::uint64_t skip_since = 0, skip_at = 0;
@@ -583,6 +595,7 @@ private:
     std::array<std::uint32_t, kBossCount> in_{};    // bit: player number (0: our own Link)
     std::array<std::optional<bool>, kBossCount> wait_{};  // NoteWait's last reading in this visit
     std::array<bool, kBossCount> waited_{};  // ... and whether one said "in her wait" in this visit
+    std::array<bool, kBossCount> wait_now_{};  // NoteWait's newest reading is "a pre-battle animation" (AppearHang)
     std::array<std::uint64_t, kBossCount> own_event_at_{};  // NoteWait's own_event, last
     std::array<std::uint32_t, kBossCount> near_{};  // ... said in_room only
     // A dropped connection (PLAYER_LEFT timed_out): they may be back within the server's seat hold, still in the room,
