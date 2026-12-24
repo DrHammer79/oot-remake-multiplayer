@@ -3754,6 +3754,7 @@ private:
             std::int32_t max_before = -1;  // the heart gauge's max before the first start of this run
             int state_start = -1;          // the magic gauge's state byte after the last start (-1: no magic gauge)
             bool form_find = false;        // design-form-damage D1: this frame's HUD lookup is FormGauge's own
+            int form_look = 0;             // frames this form's gauge was read (A314: its words logged once, settled)
             CoopLifeGauge::FormGaugeSteps form_steps;  // design-fix-496 G2 + owner8: refreshes asked for a stuck gauge
             int magic_asks = 0;            // owner5b U5: refreshes asked with the magic half (a co-op MP / MPMax write)
         };
@@ -3806,6 +3807,7 @@ private:
                     }
                 };
                 if (!pair) {
+                    s.form_look = 0;
                     if (!CoopLifeGauge::TheFormGauge().TakeEnd()) {
                         if (read && s.form_steps.DecideEnd(now) == CoopLifeGauge::FormGaugeSteps::Write::kRefresh) {
                             stuck_refresh();
@@ -3821,6 +3823,12 @@ private:
                     return;
                 }
                 if (!read) return;
+                // A314 (lane NEXT2-233: a form of 4 life drew 1 red and 19 white hearts, no "stuck" line): which word it is.
+                if (++s.form_look == 120) {
+                    LOG_INFO(Core, "coop: enemy form: form gauge: after 120 frames: form {} of {}, gauge {} of {}, shown "
+                                   "{:.0f} of {:.0f}, container timer {:.0f}", pair->life, pair->max, now.life, now.max,
+                             now.shown_life, now.shown_max, now.container_timer);
+                }
                 if (s.form_steps.Decide(now, *pair) == CoopLifeGauge::FormGaugeSteps::Write::kNone) return;
                 if (CoopLifeGauge::Holds(now, *pair)) {
                     stuck_refresh();

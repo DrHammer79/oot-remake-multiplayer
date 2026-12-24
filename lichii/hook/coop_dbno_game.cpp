@@ -95,6 +95,7 @@ struct Glue {
         bool enemy_near = false;
         std::uint64_t at_us = 0;
     };
+    std::array<bool, proto::kMaxPlayers + 1> mate_spent{};  // frame -> TheirLine (Machine::MateSpent)
     std::array<std::optional<ThreatIn>, proto::kMaxPlayers + 1> threats{};  // their DBNO_THREAT
     std::optional<SpectateFeet> spectate;  // frame -> the camera
     std::vector<std::string> lines;   // any thread -> chat
@@ -312,7 +313,8 @@ void OnEvent(const coop::net::Event& event, coop::net::Client& client) {
         }
         g.roster.Set(*s, now_us);
         const std::uint8_t reviver = was ? was->reviver : 0;
-        if (auto line = TheirLine(was, *s, NameOf(client, s->player_number), NameOf(client, reviver))) {
+        if (auto line = TheirLine(was, *s, NameOf(client, s->player_number), NameOf(client, reviver),
+                                  s->player_number <= proto::kMaxPlayers && g.mate_spent[s->player_number])) {
             g.Line(std::move(*line));
         }
         if (!was || was->state != s->state) {
@@ -573,6 +575,10 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
         in.moved = Moved::done;
     }
     const Output out = g.machine.Frame(in);
+    {
+        std::lock_guard lock(g.mutex);
+        for (std::uint8_t n = 1; n <= proto::kMaxPlayers; ++n) g.mate_spent[n] = g.machine.MateSpent(n);
+    }
     // A move beside a seat of ours (the wave start's, a run): one sealed room, no trip: up in place the next frame.
     const bool beside_seat = out.move_beside != 0 && std::find(seat_numbers.begin(), seat_numbers.end(),
                                                                out.move_beside) != seat_numbers.end();

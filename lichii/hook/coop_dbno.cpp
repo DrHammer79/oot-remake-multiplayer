@@ -330,10 +330,12 @@ std::uint8_t Machine::PickBeside(const Input& in) const {
 
 void Machine::NoticeRespawns(const Input& in) {
     if ((!in.hv_free_play && !in.hv_round) || !in.connected) {
+        paid_on_ = false;
         paid_.fill({});  // (own_paid_ stays: a respawn under way is ours over a dropped connection too)
         hold_wait_us_ = 0;
         return;
     }
+    paid_on_ = true;
     for (const Teammate& t : in.team) {
         if (!ValidPlayer(t.number)) {
             continue;
@@ -344,6 +346,7 @@ void Machine::NoticeRespawns(const Input& in) {
             p.spectating = false;
         }
         p.left = t.respawns_left;
+        p.seen = !t.villain;
         if (p.since_us == 0) {
             continue;
         }
@@ -353,6 +356,12 @@ void Machine::NoticeRespawns(const Input& in) {
             p.since_us = 0;  // back up (or down once more): that respawn is used
         }
     }
+}
+
+bool Machine::MateSpent(std::uint8_t number) const {
+    if (!ValidPlayer(number) || !paid_on_) return false;
+    const Paid& p = paid_[number];
+    return p.seen && p.left == 0 && p.since_us == 0;
 }
 
 bool Machine::OwnRespawn(const Input& in) const {
@@ -1243,7 +1252,7 @@ BannerUse BannerUseOf(std::string_view own_line) {
 
 std::optional<std::string> TheirLine(const std::optional<proto::DbnoStatus>& before,
                                      const proto::DbnoStatus& now, std::string_view name,
-                                     std::string_view reviver_name) {
+                                     std::string_view reviver_name, bool spent) {
     const State was = before ? before->state : State::up;
     if (was == now.state) {
         return std::nullopt;
@@ -1255,7 +1264,7 @@ std::optional<std::string> TheirLine(const std::optional<proto::DbnoStatus>& bef
     case State::out:
         return who + " is out";
     case State::spectating:
-        return who + " is watching: back once no enemy is near";
+        return spent ? who + " is watching: no respawns left" : who + " is watching: back once no enemy is near";
     case State::up:
         if (was == State::downed && before->reviver != 0) {
             return std::string(reviver_name.empty() ? "P" + std::to_string(before->reviver)

@@ -178,6 +178,31 @@ TEST_CASE("hv spirit: an act that never starts ends after a second, a void-out e
     CHECK_FALSE(y.InAct());
 }
 
+TEST_CASE("hv spirit: a load gives the spirit a new fairy (A314)") {
+    // Lane NEXT2-233: two map changes as one spirit, and the fairy was gone on both screens: its body's key is made once.
+    sp::Yield y;
+    sp::Spell s;
+    sp::YieldInput in;
+    in.free = true;
+    auto step = [&](const char* scene, bool spirit) {
+        in.now_ms += 16;
+        in.scene = scene;
+        in.spirit = spirit;
+        y.Step(in);
+        return s.Step(spirit, y.Arrivals());
+    };
+    CHECK(step("A", false) == 0);
+    CHECK(step("A", true) == 1);
+    CHECK(step("A", true) == 1);
+    CHECK(step("B", true) == 2);   // another scene
+    CHECK(step("B", true) == 2);
+    step("", true);
+    in.now_ms += sp::kArrivalBlankMs;
+    CHECK(step("B", true) == 3);   // the same one loaded again (Try Again)
+    CHECK(step("C", false) == 3);  // no spirit: none
+    CHECK(step("C", true) == 4);
+}
+
 TEST_CASE("hv spirit: after a load the spirit yields until the arrival event is over") {
     sp::Yield y;
     sp::YieldInput in;

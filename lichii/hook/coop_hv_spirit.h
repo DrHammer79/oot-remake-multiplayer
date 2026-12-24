@@ -144,6 +144,8 @@ class Yield {
 public:
     YieldWhy Step(const YieldInput& in);
     bool InAct() const { return act_; }
+    // Loads landed so far (counted as the new scene is first read): each took our fairy's actor with it.
+    std::uint32_t Arrivals() const { return arrivals_; }
 
 private:
     bool act_ = false;
@@ -155,8 +157,28 @@ private:
     enum class Arrival : std::uint8_t { none, loading, landed, event };
     Arrival arrival_ = Arrival::none;
     std::string scene_;
+    std::uint32_t arrivals_ = 0;
     std::optional<std::uint64_t> blank_from_ms_;
     std::uint64_t landed_ms_ = 0;
+};
+
+// The spell of our fairy (its PLAYER_FORM epoch and its body's key). A new one for each spirit, and for a spirit after
+// each load (A314): the load deletes the fairy's actor, and a body's key is made once (CoopSpawn::Director), so under
+// the old one no screen had a fairy again until the next possession.
+class Spell {
+public:
+    // Once a frame; the spell in force (0: none yet).
+    std::uint32_t Step(bool spirit, std::uint32_t arrivals) {
+        if (spirit && (!was_ || arrivals != arrivals_)) ++spell_;
+        was_ = spirit;
+        arrivals_ = arrivals;
+        return spell_;
+    }
+
+private:
+    bool was_ = false;
+    std::uint32_t arrivals_ = 0;
+    std::uint32_t spell_ = 0;
 };
 
 // The chat line a player gets on becoming a spirit (Q5: no automatic rise on stairs or ledges, X rises).

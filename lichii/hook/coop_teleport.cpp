@@ -642,7 +642,9 @@ Trip::Actions Trip::Accepted(std::uint8_t number, const coop::protocol::JoinTarg
     event_us_ = now_us;
     // teleport-load-0130: never under a game menu (Local::menu): its load would wait for the menu, and the trip be given
     // up meanwhile. Tick asks it at the first frame with no menu.
-    const bool event_now = map_event_ && !local.menu;
+    // A314: nor before a load's arrival is over, nor right after an event (kEventGapUs): Tick asks it then.
+    const bool gap = any_event_us_ != 0 && now_us < any_event_us_ + kEventGapUs;
+    const bool event_now = map_event_ && !local.menu && !local.landing && !gap;
     event_asks_ = event_now ? 1 : 0;
     if (map_event_ && !event_now) {
         event_us_ = now_us >= kEventAgainUs ? now_us - kEventAgainUs : 0;
@@ -715,6 +717,9 @@ Trip::Actions Trip::Left(std::uint8_t number) {
 
 Trip::Actions Trip::Tick(const Local& local, std::uint64_t now_us) {
     Actions a;
+    if (local.event) {
+        any_event_us_ = std::max<std::uint64_t>(now_us, 1);
+    }
     // A trip that ended (settle given up, left) in the middle of a load with
     // our request still there: emptied on the first tick outside a load, or a
     // request the game keeps taking would load the scene again and again.
@@ -824,8 +829,11 @@ Trip::Actions Trip::Tick(const Local& local, std::uint64_t now_us) {
             if (local.event) {
                 event_us_ = now_us;
             }
-            if (map_event_ && !local.menu && !local.event && !local.loading_banc && !reserved_ours && !LoadReserved(local) &&
-                now_us - event_us_ >= kEventAgainUs) {
+            // A314: nor before a load's arrival is over; the first ask not within kEventGapUs of an event's end.
+            const bool gap = any_event_us_ != 0 && now_us < any_event_us_ + kEventGapUs;
+            const bool due = event_asks_ == 0 ? !gap : now_us - event_us_ >= kEventAgainUs;
+            if (map_event_ && !local.menu && !local.event && !local.landing && !local.loading_banc && !reserved_ours &&
+                !LoadReserved(local) && due) {
                 if (event_asks_ >= kMaxEventAsks) {
                     phase_ = Phase::idle;
                     a.cancel_scene = requested_;
@@ -880,6 +888,44 @@ Trip::Actions Trip::Tick(const Local& local, std::uint64_t now_us) {
 bool LoadReserved(const Local& local) {
     return !local.loading_banc && local.reserved_banc && !local.reserved_banc->empty() &&
            (!local.scene || *local.reserved_banc != *local.scene);
+}
+
+bool Landing::Tick(const Local& local, bool load_runs, std::uint64_t now_us) {
+    if (load_runs || local.loading_banc) {
+        at_ = At::loading;
+    }
+    if (!local.scene) {
+        if (blank_us_ == 0) blank_us_ = std::max<std::uint64_t>(now_us, 1);
+        if (now_us >= blank_us_ + kBlankUs) at_ = At::loading;
+        return at_ != At::none;
+    }
+    blank_us_ = 0;
+    if (*local.scene != scene_) {
+        if (!scene_.empty()) at_ = At::loading;
+        scene_ = *local.scene;
+    }
+    const bool free = local.link && !local.event && !load_runs && !local.loading_banc;
+    switch (at_) {
+    case At::none:
+        break;
+    case At::loading:
+        if (free) {
+            at_ = At::landed;
+            landed_us_ = now_us;
+        }
+        break;
+    case At::landed:
+        if (local.event) {
+            at_ = At::event;
+        } else if (now_us >= landed_us_ + kNoEventUs) {
+            at_ = At::none;  // (no event on this arrival)
+        }
+        break;
+    case At::event:
+        if (free) at_ = At::none;
+        break;
+    }
+    return at_ != At::none;
 }
 
 bool LoadUnderway::Tick(bool ours, const Local& local, std::uint64_t now_us) {
@@ -998,6 +1044,9 @@ MapAsk::Act MapAsk::Tick(const Local& local, bool game, std::uint64_t now_us) {
                 return Act::failed;
             }
             return Act::none;
+        }
+        if (local.landing && !retry_) {
+            return Act::none;  // (A314: its arrival event is still to come; Landing ends by itself)
         }
         return Act::ask;
     }

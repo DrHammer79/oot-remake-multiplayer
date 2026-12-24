@@ -220,6 +220,7 @@ void Yield::StepArrival(const YieldInput& in) {
     if (blank || in.scene != scene_) {
         scene_ = in.scene;
         arrival_ = Arrival::loading;
+        ++arrivals_;
     }
     if (in.void_out) arrival_ = Arrival::none;
     switch (arrival_) {
