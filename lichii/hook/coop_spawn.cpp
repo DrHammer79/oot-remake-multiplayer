@@ -1356,7 +1356,7 @@ void Sync::MouthTakes(std::uint64_t now_us, std::vector<proto::Message>& send) {
     }
     for (auto& [id, r] : copies_) {
         if (!CoopBombShare::IsBomb(r.actor) || r.address == 0 || r.held || r.removed || r.taking || r.adopt ||
-            r.mouth_refused || r.explode_once_made || r.track.Empty() ||
+            r.mouth_refused || r.explode_once_made || r.blasted || r.track.Empty() ||
             !CoopWeakPoint::InFront(*mouth_, r.Position())) {
             continue;
         }
