@@ -287,16 +287,19 @@ std::optional<CoopDbno::Vec3> PassDoor(const Door& door, const CoopDbno::Vec3& a
                           door.foot[2] + side * door.face_x + out * door.face_z};
 }
 
-std::optional<float> Rise::Step(float y, float speed, std::uint64_t now_ms) {
-    if (speed == 0.0f) {
-        last_ms_.reset();
-        return std::nullopt;
-    }
-    const std::uint64_t last = last_ms_.value_or(now_ms);
-    last_ms_ = now_ms;
-    const std::uint64_t dt = now_ms > last ? std::min(now_ms - last, kRiseStepMaxMs) : 0;
-    if (dt == 0) return std::nullopt;  // (the first frame of a press)
-    return y + speed * static_cast<float>(dt) / 1000.0f;
+Lift LiftOf(const CoopDbno::Vec3& asked, float speed) {
+    if (asked[1] == 0.0f) return {};
+    Lift lift;
+    lift.scale = asked[0] == 0.0f && asked[2] == 0.0f ? 0.0f : 1.0f;
+    // (a speed under ours cannot give kRiseMps: the most the input takes)
+    const float part = speed > kRiseMps ? kRiseMps / speed : 1.0f;
+    lift.up = asked[1] > 0.0f ? part : -part;
+    return lift;
+}
+
+bool PushesStick(float stick_x, float stick_y, bool up, bool down) {
+    const CoopDbno::Vec3 asked = Velocity(stick_x, stick_y, 0.0f, 1.0f, up, down);
+    return asked[1] != 0.0f && asked[0] == 0.0f && asked[2] == 0.0f;
 }
 
 bool AReachesGame(std::uint32_t do_action) {

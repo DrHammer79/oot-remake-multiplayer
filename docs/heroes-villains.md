@@ -241,10 +241,11 @@ feeds them is MVP step 3.
    ceilings stay solid, because it is Link's own controller that flies: its gravity scale is 0 (the game's
    `SetGravityScale`, as for a carried player), its controller is in the game's Free move state as under a form (issue
    415: in the ground state the game kept him on the floor) and its speed along the ground is set each frame. X and B
-   move his height by place, a step a frame from where he is, through the game's own setter (`CoopHvSpirit::Rise`):
-   the Free state does add a speed's y (main+0x728c60), but Link's own walk sets the speed again after ours, flat, so
-   X held for 4 s rose 0 m **[game, U14: the steps are not yet seen in a game]**. Let go, nothing is written and the
-   height stays. Asking to move (stick, X or B)
+   are the controller's own up input (`CoopHvSpirit::Lift`): the Free state goes speed x (direction x scale + its up x
+   up input) (main+0x728c60; mover +0x1d8, +0x1c0, +0x1dc, +0x1cc, +0x1e4). Link's own walk sets the direction and the
+   speed after ours, flat and 0 at rest, so a speed up never moved him (X held for 4 s rose 0 m). With X or B held and
+   the stick at rest the game gets a pushed stick, for a speed, and scale 0, for no way along the ground; let go, scale
+   1 and up input 0 are put back once (also while a hop is under way) **[game, U14: not yet seen in a game]**. Asking to move (stick, X or B)
    while making less than a quarter of that way for 1.5 s logs one "hv spirit: stuck at" line, sliding along a wall
    included. A load is no end of the spirit: our fairy stays put for the others until it really ends.
    Gravity is the game's again in an enemy, on a ladder or crawl, and as a Hero.

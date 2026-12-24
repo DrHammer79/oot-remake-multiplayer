@@ -25,6 +25,7 @@
 #include "coop_form_camera.h"
 #include "coop_form_copies.h"
 #include "coop_form_copies_game.h"
+#include "coop_form_drive.h"
 #include "coop_heroes_villains_game.h"
 #include "coop_hv_mode.h"
 #include "coop_hv_side_game.h"
@@ -50,6 +51,10 @@ namespace body = CoopDbno::Body::addr;
 constexpr std::uint32_t kUnseenKey = 0xC0DB0D02u;  // our own key in our Link's emitter (down but not out's is ..01)
 constexpr std::uint64_t kBlockVelocity = 0;        // the block: 3 floats, then the key
 constexpr std::uint64_t kBlockKey = 12;
+// The controller's own setters, each clamped by the game to -1..1 (its vtable main+0x4c34f10, slots 0x80 and 0xa0).
+constexpr std::uint64_t kSetScale = 0x3894390;     // main+ (controller, s0): mover+0x1dc
+constexpr std::uint64_t kSetUpInput = 0x3894410;   // main+ (controller, s0): mover+0x1e4
+constexpr std::uint64_t kMoverUp = 0x1cc;          // mover+ its up (3 floats)
 constexpr std::uint64_t kEpochBase = 0x40000000;   // our fairy's PLAYER_FORM epochs (the forms' own are small)
 constexpr std::uint64_t kDoorGapMs = 1000;         // after a pass through a door: none again this soon
 constexpr std::uint64_t kHeldLineMs = 5000;        // held at a boss door: said again after this
@@ -81,6 +86,7 @@ struct Shared {
     // design-hv-villain-world-0143 V1: the spirit yields (Frame's), the pad thread's A edge at a Climb / Crawl prompt
     // (for Frame), and the objects walk's count of live enemies (L2).
     std::atomic<bool> yield{false};
+    std::atomic<bool> moving{false};  // a teleport of ours under way (a hop, Frame's): X and B wait
     std::atomic<bool> a_was{false};
     std::atomic<bool> a_act{false};
     std::atomic<bool> raise_was{false};  // Y: the pad thread's edge, latched for Frame as A's
@@ -174,7 +180,7 @@ private:
         // (review-fix-hv-spirit-415-0141: the Free move state we set stays ours until it is given back to the ground,
         // as a state unread on the spirit's last frame would otherwise leave him in Free with the caller idle)
         if (s.on.load(std::memory_order_acquire) || active_ || anchor_.Hidden() || anchor_.FreeOurs() ||
-            gravity_link_ != 0 || unseen_emitter_ != 0) {
+            gravity_link_ != 0 || lift_link_ != 0 || unseen_emitter_ != 0) {
             return false;
         }
         std::lock_guard lock(s.mutex);
@@ -195,6 +201,7 @@ private:
         if (main != main_) {
             block_ = 0;  // (the old game's heap)
             gravity_link_ = 0;
+            lift_link_ = 0;
             unseen_emitter_ = 0;
         }
         main_ = main;
@@ -229,7 +236,7 @@ private:
         Life(guest);
         Gravity(guest);
         Velocity(guest);
-        Height(guest);
+        UpInput(guest);
         Unseen(guest);
     }
 
@@ -303,7 +310,9 @@ private:
         if (!active_ || yield_ || link_ == 0 || block_ == 0) return;
         TheShared().link_state.store(anchor_.LinkState(guest).value_or(-1), std::memory_order_relaxed);
         const auto controller = Controller(guest, tv::kSlotSetLinearVelocity, true);
-        const std::array<float, 3> flat{velocity_[0], 0.0f, velocity_[2]};  // (X and B: Height)
+        const std::array<float, 3> flat{velocity_[0], 0.0f, velocity_[2]};  // (X and B: UpInput)
+        // (X or B with the stick at rest: the speed is his own walk's, from the pushed stick; a 0 here would stop it)
+        if (velocity_[1] != 0.0f && flat == std::array<float, 3>{}) return;
         if (!controller || !guest.Write(block_ + kBlockVelocity, flat.data(), sizeof flat)) return;
         CoopPuppet::Call c;
         c.function = controller->second;
@@ -313,19 +322,35 @@ private:
         TheShared().speed_calls.fetch_add(1, std::memory_order_relaxed);
     }
 
-    // A291: X and B, one step a frame through the game's own setter (sp::Rise). The height alone is written: x and z stay
-    // where his walk has taken him.
-    void Height(CoopPuppet::Guest& guest) {
-        float y = 0.0f;
-        const std::uint64_t at = link_ + CoopPuppet::addr::kActorPosition + 4;
-        const bool flying = active_ && !yield_ && link_ != 0 && guest.Read(at, &y, sizeof y);
-        const auto to = rise_.Step(y, flying ? velocity_[1] : 0.0f, NowMs());
-        if (!to || !guest.Write(at, &*to, sizeof *to)) return;
-        CoopPuppet::Call c;
-        c.function = main_ + CoopPuppet::addr::kSetMatrix;
-        c.x[0] = link_;
-        c.x[1] = 0;
-        calls_.push_back(c);
+    // A291: X and B through the controller's own scale and up input (sp::Lift). Set each frame while X or B is held; the
+    // game's own values are put back once, when let go, yielding or no spirit.
+    void UpInput(CoopPuppet::Guest& guest) {
+        if (link_ == 0) return;                                          // (unread: what was given stays known)
+        if (lift_link_ != 0 && lift_link_ != link_) lift_link_ = 0;      // (another Link: the game's own)
+        const bool lifts = active_ && !yield_ && velocity_[1] != 0.0f;
+        if (!lifts && lift_link_ == 0) return;
+        const auto controller = Controller(guest, tv::kSlotSetLinearVelocity, true);  // (the proven class only)
+        std::uint64_t mover = 0;
+        float speed = 0.0f;
+        std::array<float, 3> up{};
+        if (!controller || !guest.Read(controller->first + CoopFormDrive::addr::kMover, &mover, sizeof mover) ||
+            mover == 0 || !guest.Read(mover + CoopFormDrive::addr::kMoverSpeed, &speed, sizeof speed) ||
+            !guest.Read(mover + kMoverUp, up.data(), sizeof up)) {
+            return;
+        }
+        const sp::Lift lift = lifts ? sp::LiftOf({velocity_[0], velocity_[1], velocity_[2]}, speed) : sp::Lift{};
+        for (const auto& [function, value] : {std::pair{kSetScale, lift.scale}, std::pair{kSetUpInput, lift.up}}) {
+            CoopPuppet::Call c;
+            c.function = main_ + function;
+            c.x[0] = controller->first;
+            c.s0 = value;
+            calls_.push_back(c);
+        }
+        if (lifts && lift_link_ == 0) {
+            Say(fmt::format("up input {:.2f}, scale {:.0f}, speed {:.2f}, its up ({:.2f}, {:.2f}, {:.2f})", lift.up,
+                            lift.scale, speed, up[0], up[1], up[2]));
+        }
+        lift_link_ = lifts ? link_ : 0;
     }
 
     // The game's perception switch on our Link's emitter, as CoopDbno::Body's unseen, with our own key.
@@ -361,7 +386,7 @@ private:
     bool active_ = false, yield_ = false, malloc_asked_ = false, built_ = false;
     bool hide_ = false;  // (fix-hv-link-never-shown-0143: Shared::hide this frame)
     std::array<float, 3> velocity_{};
-    sp::Rise rise_;
+    std::uint64_t lift_link_ = 0;  // the Link given our scale and up input (0: none)
     std::optional<std::int32_t> set_life_;
     std::vector<std::uint64_t> door_actors_;
 };
@@ -433,7 +458,7 @@ bool Active() noexcept {
     return TheShared().active.load(std::memory_order_acquire);
 }
 
-std::uint64_t OnPad(std::uint64_t buttons, const std::int32_t stick[4]) noexcept {
+std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4]) noexcept {
     Shared& s = TheShared();
     s.opener.store((buttons & CoopEnemyForms::OpenerBit(CoopEnemyForms::OpenerNow())) != 0, std::memory_order_relaxed);
     if (!s.active.load(std::memory_order_acquire) || stick == nullptr) {
@@ -446,6 +471,12 @@ std::uint64_t OnPad(std::uint64_t buttons, const std::int32_t stick[4]) noexcept
     s.buttons.store(buttons, std::memory_order_relaxed);
     s.stick_x.store(stick[0], std::memory_order_relaxed);
     s.stick_y.store(stick[1], std::memory_order_relaxed);
+    // A291: X or B alone: a pushed stick, so his walk has a speed for the up input (the scale 0 keeps him in place).
+    if (!s.yield.load(std::memory_order_acquire) && !s.moving.load(std::memory_order_acquire) &&
+        sp::PushesStick(static_cast<float>(stick[0]) / pad::kStickMax, static_cast<float>(stick[1]) / pad::kStickMax,
+                        (buttons & pad::x) != 0, (buttons & pad::b) != 0)) {
+        stick[1] = static_cast<std::int32_t>(pad::kStickMax);
+    }
     const bool y_now = AsksOf(buttons).raise;
     if (y_now && !s.raise_was.exchange(y_now, std::memory_order_relaxed)) {
         s.raise_ask.store(true, std::memory_order_release);
@@ -688,8 +719,8 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<st
         s.lines.push_back(std::move(line));
     }
 
-    // Flight: the stick along the camera's ground, X up, B down (Caller::Height, by small steps of the place;
-    // the controller in the Free move state, so nothing puts him back on the floor).
+    // Flight: the stick along the camera's ground, X up, B down (Caller::UpInput, the controller's own
+    // up input; it is in the Free move state, so nothing puts him back on the floor and its collision holds him).
     proto::Vec3 velocity{};
     if (active && !yielding) {  // (yielding: the game's own moves, no speed of ours)
         const float yaw = CoopFormCamera::LatestViewYaw().value_or(0.0f);
@@ -697,11 +728,13 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<st
                                 static_cast<float>(s.stick_y.load(std::memory_order_relaxed)) / pad::kStickMax,
                                 std::sin(yaw), std::cos(yaw), asks.up, asks.down);
     }
+    const bool moving = CoopTeleport::Underway();
+    s.moving.store(moving, std::memory_order_release);
     std::vector<sp::Door> doors;
     {
         std::lock_guard lock(s.mutex);
         s.main = main_base;
-        s.velocity = {velocity[0], velocity[1], velocity[2]};
+        s.velocity = {velocity[0], moving ? 0.0f : velocity[1], velocity[2]};  // (a hop under way: no X, no B)
         if (out.set_life) s.set_life = out.set_life;
         doors = s.doors;
     }

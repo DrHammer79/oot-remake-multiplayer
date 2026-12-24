@@ -265,8 +265,8 @@ bool NoLifeOfOurOwn();
 // Such a Villain who is in no living enemy: no hearts on any screen (in an enemy: that enemy's life). Any thread.
 bool NoHeartsShown();
 // The pad thread, before CoopEnemyFormsGame::OnPad (coop_hookshot.cpp): a spirit's buttons (SpiritPad); the asks
-// are kept for Frame. Not a spirit: `buttons` as they are.
-std::uint64_t OnPad(std::uint64_t buttons, const std::int32_t stick[4]) noexcept;
+// are kept for Frame, and X or B alone gives the game a pushed stick (CoopHvSpirit::Lift). Not a spirit: `buttons` as they are.
+std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4]) noexcept;
 // The chat lines since the last call (the buttons line on becoming a spirit). Any thread.
 std::vector<std::string> TakeLines();
 // The objects walk (coop_objects.cpp), each walk: the actors and their names; the door candidates are kept.
