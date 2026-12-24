@@ -317,6 +317,46 @@ TEST_CASE("match host: leaving the title stops the count, the option off and a p
     CHECK_FALSE(told.Tick(f, missing).act);
 }
 
+TEST_CASE("match host: the host's save waits for the match, and every reason for none is said once") {
+    CoopMatchHost::Matcher m;
+    CoopMatchHost::Facts f;
+    const proto::MatchPlan plan = Plan({"world-test"}, {});
+    f.now_ms = 100;
+    auto out = m.Tick(f, plan);   // (solo or hosting: nothing at all)
+    CHECK(out.why_not.empty());
+    CHECK_FALSE(out.holds_load);
+    f.guest = f.at_title = true;
+    CHECK(m.Tick(f, plan).why_not == "the host's mod list, or this game's own, is not known yet");
+    CHECK(m.Tick(f, plan).why_not.empty());   // (once)
+    f.lists_known = true;
+    CHECK(m.Tick(f, Plan({}, {})).why_not == "nothing to switch (the Mods tab lists 0 differences)");
+    // The save comes about when the 5 s end: it must not load before the restart.
+    out = m.Tick(f, plan);
+    CHECK(out.holds_load);
+    CHECK(out.why_not.empty());
+    f.now_ms += CoopMatchHost::kNoticeMs - 1;
+    CHECK(m.Tick(f, plan).holds_load);
+    f.now_ms += 1;
+    out = m.Tick(f, plan);
+    CHECK(out.act);
+    CHECK(out.holds_load);
+    // Acted on: the module holds it until the restart; one that could not be made lets the save load.
+    f.now_ms += 250;
+    out = m.Tick(f, plan);
+    CHECK_FALSE(out.holds_load);
+    CHECK(out.why_not == "these switches were asked for already in this session");
+    CHECK(m.Tick(f, plan).why_not.empty());
+    CoopMatchHost::Matcher off;
+    f.option_on = false;
+    out = off.Tick(f, plan);
+    CHECK_FALSE(out.holds_load);
+    CHECK(out.why_not == "match_host_mods is off");
+    CoopMatchHost::Matcher playing;
+    f.option_on = true;
+    f.at_title = false;
+    CHECK(playing.Tick(f, plan).why_not == "not at the title");
+}
+
 TEST_CASE("match host: the record is written whole over the old one, with no temp file left") {
     const fs::path home = ModTestDir("coop-match-host-write") / "squadala";
     const fs::path file = home / CoopMatchHost::kFile;
