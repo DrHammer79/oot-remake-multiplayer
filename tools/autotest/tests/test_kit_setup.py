@@ -342,7 +342,7 @@ class Presets(unittest.TestCase):
         import re
         src = open(os.path.join(REPO, "lichii/hook/coop_quests.cpp"), encoding="utf-8").read()
         own = {}
-        for m in re.finditer(r'\{0x([0-9a-f]{8})u, "(\w+)",\s*\{([^}]*)\}([^{}]*)(?:\{([^}]*)\})?\}', src):
+        for m in re.finditer(r'\{0x([0-9a-f]{8})u, "(\w+)",\s*\{([^}]*)\}([^{}]*)(?:\{([^}]*)\}(?:, \{[^}]*\})?)?\}', src):
             own[int(m.group(1), 16)] = (m.group(2), re.findall(r'"(\w+)"', m.group(5) or ""))
         self.assertIn(0x7d776b61, own)
         self.assertEqual(own[0x7d776b61], ("Get_StoneOfForest", ["GoToBossRoom", "DefeatBoss"]))
