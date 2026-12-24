@@ -12,7 +12,7 @@ Written with the kit; the module's and the bot's tests read the same files. Made
 
 Forms the golden file does not show:
 
-- `Picture: yes` | `no` | `no (too large)` (the zip would pass 900 KB, so the kit left the picture out) | `no (not taken)`
+- `Picture: yes` | `no` | `no (too large)` (the zip would pass 512 KB, so the kit left the picture out) | `no (not taken)`
   (the file broke a rule above).
 - `Said: (nothing typed)`. More than one `Said: ` line when the words are longer than 194 characters.
 - `Log: not found` in place of the `Log: the last N lines ...` line and its lines.
