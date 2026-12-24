@@ -313,6 +313,9 @@ std::vector<Write> Apply::Check(const std::optional<std::string>& scene, bool pl
                 out.push_back(Write{room, b.hash, false, *alive ? 1u : 0u, b.name, true});
             }
         }
+        if (const auto shut = ShutInToClear(set->quest, *step, read)) {
+            out.push_back(Write{room, *shut, false, 0u, "ShutIn", true});  // A256: her door trap ready again
+        }
     }
     // Row 159: a boss alive in the host's save whose quest is each game's own: quest and Bools back together.
     for (auto it = rewinds_.begin(); it != rewinds_.end();) {
@@ -343,7 +346,7 @@ std::vector<Write> Apply::Check(const std::optional<std::string>& scene, bool pl
         if (!InBeatenRange(*set, *step)) {
             continue;  // alive in ours too, or our quest went on past it (we took the warp on): ours stays
         }
-        // Row 1949: the step a save made before the fight holds, not the fight's own (Get_StoneOfForest GoToBossRoom,
+        // Row 1949: the step a save made before the fight holds, not the fight's own (Get_StoneOfForest MeetBoss,
         // not DefeatBoss): a fight step outside the boss room arms the game's NoEscape box ("Cannot exit right
         // now." and a warp into the boss room); the boss's own appear event sets it when the fight starts again.
         const std::uint32_t back = CoopQuests::OutOfFight(set->quest, set->below.back());
@@ -353,6 +356,9 @@ std::vector<Write> Apply::Check(const std::optional<std::string>& scene, bool pl
             if (alive_value && now && (*now != 0) != *alive_value) {
                 out.push_back(Write{room, b.hash, false, *alive_value ? 1u : 0u, b.name, true});
             }
+        }
+        if (const auto shut = ShutInToClear(set->quest, back, read)) {
+            out.push_back(Write{room, *shut, false, 0u, "ShutIn", true});  // A256: her door trap ready again
         }
         // Two bosses of one quest (Ganondorf and Ganon, both alive in the host's save): one write, the earlier step.
         const auto same = std::find_if(out.begin(), out.end(),
@@ -562,6 +568,20 @@ std::optional<std::uint32_t> SavedFightStep(std::uint32_t quest,
         }
     }
     return out;
+}
+
+std::optional<std::uint32_t> ShutInToClear(std::uint32_t quest, std::uint32_t step,
+                                           const std::function<std::optional<std::uint32_t>(std::uint32_t)>& read) {
+    for (const BeatenSet& s : kSets) {
+        if (s.quest != quest || std::find(s.below.begin(), s.below.end(), step) == s.below.end()) continue;
+        const CoopBoss::Room* room = CoopBoss::RoomByIndex(s.room);
+        const std::string_view flag = room != nullptr ? CoopBoss::ShutInFlag(*room) : std::string_view();
+        if (flag.empty()) continue;
+        const std::uint32_t hash = coop::protocol::flag_hash(flag);
+        const std::optional<std::uint32_t> now = read(hash);
+        if (now && *now != 0) return hash;
+    }
+    return std::nullopt;
 }
 
 bool WriteTo(const GameIo& io, const Write& w) {

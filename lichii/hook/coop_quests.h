@@ -50,6 +50,7 @@ struct Quest {
     // Fight and warp steps (RSDB IsMiniGame / IsBossBattle) each game keeps:
     // a game at one reads as the last step below it that is not one, and is
     // not written to (busy, tried again) until its own fight moves it on.
+    // Also the steps before a boss at which the game refuses to save (A256).
     // Never written to another game. Empty: every step is shared.
     std::vector<const char*> own{};
 };
