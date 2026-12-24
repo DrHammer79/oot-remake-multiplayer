@@ -408,6 +408,13 @@ void Table::NewBall(Entry& e, RecordKey record, std::int32_t local) {
     e.ended.erase(record);
 }
 
+void Table::ShootRefused(Entry& e, RecordKey record) {
+    const auto h = record.second >= 0 ? e.held.find(record) : e.held.lower_bound({record.first, 0});
+    if (h != e.held.end() && h->first.first == record.first) {
+        h->second.remade = true;
+    }
+}
+
 void Table::EraseHeld(Entry& e, RecordKey record) {
     // A shoot or sleep that asked < 0 ("the first prepared one") ends the key's lowest record, as IndexMap::Local.
     auto h = record.second >= 0 ? e.held.find(record) : e.held.lower_bound({record.first, 0});
@@ -771,10 +778,11 @@ void Table::OnDone(const Seen& seen, std::uint64_t x0, std::uint64_t now_ms) {
                 Note(e.member.name + ": shots: our own AI's shoot carried the owner's (key " + Hex(seen.owner.key) +
                      ", owner seq " + std::to_string(seen.owner.seq) + ")");
             }
+            EraseHeld(e, record);
         } else {
             ++counts_.refused;
+            ShootRefused(e, record);
         }
-        EraseHeld(e, record);
         return;
     }
     const auto end_open = [](std::set<RecordKey>& open, Kind kind, std::uint32_t key, std::int32_t index) {
@@ -1302,12 +1310,8 @@ std::optional<CoopPuppet::Call> Table::Step(CoopPuppet::Guest& guest, bool after
                             e.records.Slept(record.first, record.second);  // (its shoot is not another bullet's)
                         }
                     } else {
-                        // A refused shoot leaves its record prepared: still held, so a restart puts it back (its body
-                        // stayed for good); not prepared again if our game puts it back itself.
-                        const auto held = record.second >= 0 ? e.held.find(record) : e.held.lower_bound({record.first, 0});
-                        if (t.shot.kind == Kind::shoot && !took && held != e.held.end() &&
-                            held->first.first == record.first) {
-                            held->second.remade = true;
+                        if (t.shot.kind == Kind::shoot && !took) {
+                            ShootRefused(e, record);
                         } else {
                             EraseHeld(e, record);
                         }

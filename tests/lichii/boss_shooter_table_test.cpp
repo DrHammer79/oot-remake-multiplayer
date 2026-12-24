@@ -710,6 +710,32 @@ TEST_CASE("twinrova-286: a shoot with no block waits off the queue for our own A
     CHECK(t.GetCounts().made == 3);
 }
 
+TEST_CASE("twinrova-beam-both-5: a shoot our own AI carried and our game refused keeps its record to put back") {
+    for (const bool took : {false, true}) {
+        CAPTURE(took);
+        Table t;
+        t.SetOn(true);
+        FakeGuest g;
+        g.Boss(kBoss, kShooter);
+        t.Publish(Part(Role::copy));
+        t.Receive(kBoss, List(1, {}));
+        t.Receive(kBoss, List(2, {PrepareShot(2, kLightBall, 4)}));
+        g.Prepare(kParams, kLightBall, 3, 8.5f);
+        Seen seen;
+        t.OnCall(ReaderOf(g), Kind::prepare, kShooter, kParams, 0, false, &seen, WriterOf(g));
+        REQUIRE(seen.carry);
+        t.OnDone(seen, 9, 1010);
+        t.Receive(kBoss, List(3, {PrepareShot(2, kLightBall, 4), ShootShot(3, kLightBall, 4)}));
+        g.Put<std::uint32_t>(kParams + addr::kShootKey, kLightBall);
+        g.Put<std::int32_t>(kParams + addr::kShootIndex, 9);
+        t.OnCall(ReaderOf(g), Kind::shoot, kShooter, kParams, 0, false, &seen, WriterOf(g));
+        REQUIRE(seen.carry);
+        t.OnDone(seen, took ? 1 : 0, 1100);
+        t.Publish(Part(Role::copy, 4), 1200);  // another owner: what we still hold waits for its prepare
+        CHECK(t.GetCounts().orphan_kept == (took ? 0 : 1));
+    }
+}
+
 TEST_CASE("twinrova-286: a parked shoot not carried in kKeepMs counts as no template") {
     Table t;
     t.SetOn(true);
