@@ -998,13 +998,12 @@ delay after the victim saw the blade pass. Now the victim's own game swings the 
 - **The gate** (`CoopPvpNative::GateOpen`, Frame): PvP on, the copy is the `_Pvp` actor, `KeptOff` false as for a
   strike of that player, our mercy not running, that player's net-paid second over.
 - **The Life step** (patch 0007's `HOS_COOP_WORLD_LIFE_STEP`, hookshot coop_hookshot.cpp, with row 230's read of our
-  Link's new hit): `CoopPvpNativeGame::OnOurLinkStep` matches the record's attacker word to a body or its sword
-  (else the attacker place within 1 m of a body; row 230's probe showed the word is a hit-sensor object, so in the
-  game the place is the match; our own replays name our Link and never match). Gate open: the game
-  takes its own count and a CREDIT is noted; gate closed while that player's sword may still be on 8 (the layer we
-  last asked is 8, or our 7 has not had `kLayerLandMs` to land: `BladeGate::Hot`), or the word is its sword or body:
-  the sum is 0 (the reaction plays, nothing is taken). A place match of a player whose sword is surely on 7 is an
-  enemy's hit beside its copy: untouched. The effect is the game's own enemy hit on our Link; nothing of ours is drawn.
+  Link's new hit): `CoopPvpNativeGame::OnOurLinkStep` matches the attacker the game names
+  (`CoopHitReplay::ResolveAttacker` of the record's handle) to a body or its sword, and nothing else: never by the
+  attacker's place (0.15.2: a Gohma larva's bite beside P2's copy was told as "P2 hit you", and an enemy's hit could be
+  refused). Gate open: the game takes its own count and a CREDIT is noted; gate closed: the sum is 0 (the reaction
+  plays, nothing is taken). A hit that names no player's copy (an enemy, a bomb, a shot) is the game's own: untouched,
+  no credit, no `PVP_HURT`. The effect is the game's own enemy hit on our Link; nothing of ours is drawn.
 - **The ledger** (`CoopPvpNative::NativeLedger`): a SWORD strike of a player with a credit (<= 2 s) only settles it
   (`DecidePathB`'s `ledger`: PVP_RESULT taken with the game's count, or guarded for 0; no replay, no rewind check);
   a credit no strike settles stays taken (logged); a sword strike path B takes closes that player's gate for 1 s, so a
