@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "coop_switch_look.h"
 
+#include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 
@@ -70,6 +72,50 @@ std::optional<std::size_t> PartSlot(const std::vector<std::string>& commands, bo
     return std::nullopt;
 }
 
+// The constraint of the plate's button, or 0.
+std::uint64_t SliderOf(CoopPuppet::Guest& guest, std::uint64_t actor) {
+    std::uint64_t at = actor;
+    for (const std::uint64_t step : {slider::kActorParts, slider::kPartPhysics, slider::kPhysics, slider::kConstraintSet,
+                                     slider::kConstraints}) {
+        if (!guest.Read(at + step, &at, 8) || at == 0) return 0;
+    }
+    std::int32_t count = 0;
+    std::uint64_t items = 0;
+    if (!guest.Read(at + slider::kListCount, &count, 4) || !guest.Read(at + slider::kListItems, &items, 8) || items == 0) {
+        return 0;
+    }
+    const std::uint32_t name = coop::protocol::flag_hash("SwitchSlider");
+    for (std::int32_t i = 0; i < count && i < 32; ++i) {
+        std::uint64_t item = 0, constraint = 0;
+        std::uint32_t hash = 0;
+        if (!guest.Read(items + 8 * static_cast<std::uint64_t>(i), &item, 8) || item == 0 ||
+            !guest.Read(item + slider::kItemName, &hash, 4) || hash != name) {
+            continue;
+        }
+        return guest.Read(item + slider::kItemConstraint, &constraint, 8) ? constraint : 0;
+    }
+    return 0;
+}
+
+std::optional<float> BodyY(CoopPuppet::Guest& guest, std::uint64_t constraint, std::size_t body) {
+    std::uint64_t at = 0;
+    float y = 0.0f;
+    if (constraint == 0 || !guest.Read(constraint + slider::kBodies[body], &at, 8) || at == 0 ||
+        !guest.Read(at + slider::kBodyY, &y, 4)) {
+        return std::nullopt;
+    }
+    return y;
+}
+
+// How far the button is below where it was (`before`): of its two bodies the one that moved.
+float Lowered(CoopPuppet::Guest& guest, std::uint64_t constraint, const float (&before)[2]) {
+    float low = 0.0f;
+    for (std::size_t i = 0; i < 2; ++i) {
+        if (const auto y = BodyY(guest, constraint, i)) low = std::max(low, before[i] - *y);
+    }
+    return low;
+}
+
 std::string Joined(const std::vector<std::string>& commands) {
     std::string out;
     for (const std::string& c : commands) out += (out.empty() ? "" : ", ") + c;
@@ -135,14 +181,11 @@ void Looker::Want(const std::vector<Look>& on, const std::vector<Look>& here, st
     for (const Look& l : on) {
         const Kind kind = KindOf(l.name);
         if (l.address == 0 || kind == Kind::none) continue;
-        const auto known = states_.find(l.address);
-        if (l.look_only && !show_waiting_ && (known == states_.end() || !known->second.held)) {
-            continue;  // left alone (a let-go under way plays on)
-        }
         State& s = states_[l.address];
         if (s.held && s.name == l.name) {
             s.ours = s.ours || l.ours;
-            if (s.look_only && !l.look_only) {  // held from now on: told by its input after all
+            s.on_it = l.ours;
+            if (s.look_only && !l.look_only && !s.no_input) {  // held from now on: told by its input after all
                 s.look_only = false;
                 s.step = 0;
                 s.since_ms = now_ms;
@@ -155,6 +198,13 @@ void Looker::Want(const std::vector<Look>& on, const std::vector<Look>& here, st
         s = State{};
         s.told = before.told;
         s.ours = l.ours || before.ours;
+        s.on_it = l.ours;
+        s.slid = before.slid;
+        s.up_end = before.up_end;
+        s.pressed_end = before.pressed_end;
+        s.y[0] = before.y[0];
+        s.y[1] = before.y[1];
+        s.rise_ms = before.rise_ms;
         s.look_only = l.look_only && (kind == Kind::timed_plate || kind == Kind::weight_plate) &&
                       !(before.told && !before.look_only && before.step == 0);  // (its BootUp is still 1)
         s.name = l.name;
@@ -177,11 +227,6 @@ std::vector<std::uint64_t> Looker::Awake(std::uint64_t now_ms) {
     }
     over_ = over;
     return out;
-}
-
-void Looker::ShowWaiting(bool on) {
-    std::lock_guard lock(mutex_);
-    show_waiting_ = on;
 }
 
 std::vector<std::string> Looker::TakeNotes() {
@@ -238,8 +283,11 @@ void Looker::SetBootUp(CoopPuppet::Guest& guest, std::uint64_t actor, State& s, 
     const char* why = !plug || !all ? "not a live plug" : CoopLogicSet::InputNotOwn(*plug, *all, others, main_);
     if (why != nullptr) {
         if (now_ms > s.since_ms + kFindMs) {
-            Note(s, std::string("its input BootUp is not set (") + why + "): left as it is");
-            s.step = SIZE_MAX;
+            const bool show = s.held;
+            Note(s, std::string("its input BootUp is not set (") + why + "): " + (show ? "shown only" : "left as it is"));
+            s.step = show ? 0 : SIZE_MAX;
+            s.look_only = s.no_input = show;
+            s.since_ms = now_ms;
         }
         return;
     }
@@ -298,6 +346,73 @@ std::optional<CoopPuppet::Call> Looker::PlayPart(CoopPuppet::Guest& guest, std::
     return call;
 }
 
+// The button of a plate that is only shown, held down by its slider (see the header), and put back.
+std::optional<CoopPuppet::Call> Looker::Slide(CoopPuppet::Guest& guest, std::uint64_t actor, State& s,
+                                              std::uint64_t now_ms) {
+    const bool down = s.held && s.look_only && !s.on_it && !s.no_slider &&
+                      (s.slid != Slid::no || (s.step >= 2 && s.step != SIZE_MAX));
+    if (down ? s.slid == Slid::down : s.slid == Slid::no) return std::nullopt;
+    const std::uint64_t constraint = SliderOf(guest, actor);
+    std::uint64_t data = 0;
+    if (constraint != 0) guest.Read(constraint + slider::kData, &data, 8);
+    if (data == 0) {
+        if (s.slid != Slid::no || now_ms > s.since_ms + kFindMs) {
+            Note(s, "no slider found: its button stays as it is");
+            s.no_slider = true;
+            s.slid = Slid::no;
+        }
+        return std::nullopt;
+    }
+    const auto set = [this, constraint](std::uint64_t setter, float end) {
+        CoopPuppet::Call c;
+        c.function = main_ + setter;
+        c.x[0] = constraint;
+        c.s0 = end;
+        return c;
+    };
+    if (down) {
+        if (s.slid == Slid::end_moved) {
+            s.slid = Slid::down;
+            return set(slider::kSetUpEnd, s.pressed_end);
+        }
+        float up = 0.0f, pressed = 0.0f;
+        if (!guest.Read(data + slider::kUpEnd, &up, 4) || !guest.Read(data + slider::kPressedEnd, &pressed, 4)) {
+            return std::nullopt;
+        }
+        const float stroke = pressed - up;
+        if (std::fabs(stroke) < kMinStroke) return std::nullopt;  // the plate's own On holds it down now
+        if (!(stroke > 0.0f && stroke < kMaxStroke)) {            // (a NaN too)
+            char text[96];
+            std::snprintf(text, sizeof text, "its slider reads %.3f to %.3f: its button stays as it is",
+                          static_cast<double>(up), static_cast<double>(pressed));
+            Note(s, text);
+            s.no_slider = true;
+            return std::nullopt;
+        }
+        s.up_end = up;
+        s.pressed_end = pressed;
+        for (std::size_t i = 0; i < 2; ++i) s.y[i] = BodyY(guest, constraint, i).value_or(0.0f);
+        s.slid = Slid::end_moved;
+        return set(slider::kSetPressedEnd, pressed + kPastPressed);
+    }
+    if (s.slid == Slid::down) {
+        s.slid = Slid::end_moved;
+        s.rise_ms = now_ms;
+        return set(slider::kSetUpEnd, s.up_end);
+    }
+    if (!s.held && !s.on_it) {  // near its pressed end the AI would turn it On: wait until it is up
+        const float half = (s.pressed_end - s.up_end) / 2;
+        const bool up = Lowered(guest, constraint, s.y) < half;
+        if (!up && now_ms < s.rise_ms + kRiseMs) {
+            awake_[actor] = now_ms + kAwakeMs;
+            return std::nullopt;
+        }
+        if (!up) Note(s, "its button did not come up");
+    }
+    s.slid = Slid::no;
+    return set(slider::kSetPressedEnd, s.pressed_end);
+}
+
 // A told switch read back: said once, and told again when the game put it back.
 std::optional<CoopPuppet::Call> Looker::Check(CoopPuppet::Guest& guest, std::uint64_t actor, State& s,
                                               std::uint64_t now_ms) {
@@ -320,7 +435,16 @@ std::optional<CoopPuppet::Call> Looker::Check(CoopPuppet::Guest& guest, std::uin
         guest.Read(actor + CoopCopyAwake::kActorRequests, &requests, sizeof requests);
         char text[24];
         std::snprintf(text, sizeof text, "%#x", static_cast<unsigned>(requests));
-        Note(s, "read back: " + values + "animations " + Joined(shown) + ", requests " + text);
+        std::string button;
+        if (s.slid == Slid::down) {
+            const float low = Lowered(guest, SliderOf(guest, actor), s.y);
+            char at[64];
+            std::snprintf(at, sizeof at, ", button %.2f of %.2f m lower%s", static_cast<double>(low),
+                          static_cast<double>(s.pressed_end - s.up_end),
+                          low < (s.pressed_end - s.up_end) / 2 ? " (NOT DOWN)" : "");
+            button = at;
+        }
+        Note(s, "read back: " + values + "animations " + Joined(shown) + button + ", requests " + text);
     }
     if (s.retells >= kRetells) return std::nullopt;
     if (s.look_only) {  // our own player's press ended while the other's lasts: its AI showed it up again
@@ -342,7 +466,11 @@ std::optional<CoopPuppet::Call> Looker::Check(CoopPuppet::Guest& guest, std::uin
 }
 
 Looker::Result Looker::Look1(CoopPuppet::Guest& guest, std::uint64_t actor, State& s, std::uint64_t now_ms) {
-    if (!CoopFairy::ActorPresent(guest, actor) || !CoopFairy::ActorNamed(guest, actor, s.name)) return {{}, true};
+    if (!CoopFairy::ActorPresent(guest, actor) || !CoopFairy::ActorNamed(guest, actor, s.name)) {
+        s.slid = Slid::no;  // its slider went with it
+        return {{}, true};
+    }
+    if (const auto slide = Slide(guest, actor, s, now_ms)) return {slide, false};
     if (s.let_go && s.look_only) {
         if (!s.told) return {{}, true};
         if (now_ms < s.since_ms + kSettleMs) return {};
@@ -489,7 +617,8 @@ std::optional<CoopPuppet::Call> Looker::Step(CoopPuppet::Guest& guest, bool afte
         const auto it = states_.find(actor);
         if (it == states_.end()) continue;
         const Result r = Look1(guest, actor, it->second, now_ms);
-        if (r.forget) states_.erase(it);  // (gone while held: wanted again by the next walk that sees it)
+        // (kept while its slider is still to be put back)
+        if (r.forget && it->second.slid == Slid::no) states_.erase(it);  // (gone while held: wanted again by the next walk that sees it)
         if (r.call) return r.call;
     }
     return std::nullopt;

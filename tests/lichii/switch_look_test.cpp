@@ -3,6 +3,7 @@
 #include <doctest/doctest.h>
 
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <map>
 #include <string>
@@ -173,6 +174,30 @@ struct Switch {
         g.Put<std::uint64_t>(at + CoopOcarina::OcarinaProbe::kSlotCommand, at + 0x80);
         g.Text(at + 0x80, command);
     }
+    // Its button on the slider SwitchSlider: up at 0, pressed at 0.25, a motor pushing it up.
+    static constexpr std::uint64_t kSlider = kActor + 0x60000, kButtonY = kSlider + 0x900 + 0x9c;
+    bool motor = true;
+    void Slider() {
+        namespace sl = CoopSwitchLook::slider;
+        static_assert(sl::kActorParts == a::kActorComponents);  // one list of components
+        const std::uint64_t constraint = kSlider + 0x400;
+        g.Put<std::uint64_t>(kParts + sl::kPartPhysics, kSlider);
+        g.Put<std::uint64_t>(kSlider + sl::kPhysics, kSlider + 0x100);
+        g.Put<std::uint64_t>(kSlider + 0x100 + sl::kConstraintSet, kSlider + 0x200);
+        g.Put<std::uint64_t>(kSlider + 0x200 + sl::kConstraints, kSlider + 0x300);
+        g.Put<std::int32_t>(kSlider + 0x300 + sl::kListCount, 2);
+        g.Put<std::uint64_t>(kSlider + 0x300 + sl::kListItems, kSlider + 0x340);
+        g.Put<std::uint64_t>(kSlider + 0x340, kSlider + 0x360);
+        g.Put<std::uint64_t>(kSlider + 0x348, kSlider + 0x3a0);
+        g.Put<std::uint32_t>(kSlider + 0x360, proto::flag_hash("Other"));
+        g.Put<std::uint32_t>(kSlider + 0x3a0, proto::flag_hash("SwitchSlider"));
+        g.Put<std::uint64_t>(kSlider + 0x3a0 + sl::kItemConstraint, constraint);
+        g.Put<std::uint64_t>(constraint + sl::kData, kSlider + 0x800);
+        g.Put<std::uint64_t>(constraint + sl::kBodies[1], kSlider + 0x900);
+        g.Put<float>(kSlider + 0x800 + sl::kPressedEnd, 0.25f);
+        Rise();
+    }
+    void Rise() { g.Put<float>(kButtonY, 5.0f - g.Get<float>(kSlider + 0x800 + CoopSwitchLook::slider::kUpEnd)); }
     void Bool(std::size_t i, std::uint8_t v) { g.Put<std::uint8_t>(kBools + i, v); }
 
     bool ours = false;                        // our own player is on it too
@@ -210,6 +235,16 @@ struct Switch {
                 g.Put<std::uint64_t>(kSlotAt + 0x100 * static_cast<std::uint64_t>(slot) +
                                          CoopOcarina::OcarinaProbe::kSlotCommand,
                                      g.Get<std::uint64_t>(kBlock + 8));
+            } else if (c->function == kMain + CoopSwitchLook::slider::kSetUpEnd ||
+                       c->function == kMain + CoopSwitchLook::slider::kSetPressedEnd) {
+                const bool up = c->function == kMain + CoopSwitchLook::slider::kSetUpEnd;
+                CHECK(c->x[0] == kSlider + 0x400);
+                char text[32];
+                std::snprintf(text, sizeof text, "%s=%.2f", up ? "up_end" : "pressed_end", static_cast<double>(c->s0));
+                calls.push_back(text);
+                const float before = g.Get<float>(kSlider + 0x864);
+                g.Put<float>(kSlider + (up ? 0x864 : 0x868), c->s0);
+                if (up && (motor || c->s0 > before)) Rise();
             } else {
                 calls.push_back("?");
             }
@@ -376,7 +411,6 @@ TEST_CASE("switch look: NEXT2-222: a timed plate the share only waits for is sho
     Switch s("Obj_StepSwitch_A_02", {}, {"ForceOff"});
     s.Slots({"Wait", "Lock_Wait", "Button_Wait"});
     s.look_only = true;
-    s.looker.ShowWaiting(true);
     s.Frames(60, true);
     CHECK(s.g.Get<std::uint8_t>(Switch::kBootUp) == 0);  // (it would write OnState and raise our asker)
     CHECK(s.calls == Calls{"AS Button_Pushed on 2", "AS Lock_Locked on 1"});
@@ -386,7 +420,6 @@ TEST_CASE("switch look: NEXT2-222: a timed plate the share only waits for is sho
     Switch again("Obj_StepSwitch_A_02", {}, {"ForceOff"});
     again.Slots({"Wait", "Lock_Wait", "Button_Wait"});
     again.look_only = true;
-    again.looker.ShowWaiting(true);
     again.Frames(5, true);
     again.Shows(2, "Button_Wait");
     again.Frames(40, true);
@@ -404,29 +437,84 @@ TEST_CASE("switch look: NEXT2-222: a timed plate the share only waits for is sho
     Switch weight("Obj_InsideJabu_Jabu_StepSwitch_A_03", {}, {});
     weight.Slots({"Wait", "Button_Wait"});
     weight.look_only = true;
-    weight.looker.ShowWaiting(true);
     weight.Frames(5, true);
     weight.Frames(30, false);
     CHECK(weight.calls == Calls{"AS Button_Pushed on 1", "AS Button_Wait on 1"});
 }
 
-TEST_CASE("switch look: NEXT2-235: a timed plate the share only waits for is left alone, a held one is still told") {
+TEST_CASE("switch look: NEXT2-235: the button of a timed plate the share only waits for is held down by its slider") {
+    const Calls down{"AS Button_Pushed on 2", "AS Lock_Locked on 1", "pressed_end=1.25", "up_end=0.25"};
     Switch s("Obj_StepSwitch_A_02", {}, {"ForceOff"});
     s.Slots({"Wait", "Lock_Wait", "Button_Wait"});
+    s.Slider();
     s.look_only = true;
     s.Frames(60, true);
-    s.Frames(30, false);
-    CHECK(s.calls.empty());
-    CHECK(s.looker.Awake(s.now).empty());
-    CHECK(s.looker.TakeNotes().empty());
-    s.look_only = false;
-    s.Frames(5, true);
-    CHECK(s.g.Get<std::uint8_t>(Switch::kBootUp) == 1);
-    s.look_only = true;  // only waited for from now on: still told, and let go when the press ends
-    s.Frames(5, true);
-    CHECK(s.g.Get<std::uint8_t>(Switch::kBootUp) == 1);
-    s.Frames(20, false);
+    CHECK(s.calls == down);  // (the up end last: at its own pressed end the AI would turn the plate On)
     CHECK(s.g.Get<std::uint8_t>(Switch::kBootUp) == 0);
+    bool said = false;
+    for (const auto& n : s.looker.TakeNotes()) said = said || n.find("button 0.25 of 0.25 m lower,") != std::string::npos;
+    CHECK(said);
+    // Let go: the pressed end only once the button is up.
+    s.motor = false;
+    s.calls.clear();
+    s.Frames(30, false);
+    CHECK(s.calls == Calls{"up_end=0.00", "AS Button_Wait on 2", "AS Lock_Wait on 1"});
+    s.motor = true;
+    s.Rise();
+    s.Frames(3, false);
+    CHECK(s.calls.back() == "pressed_end=0.25");
+    s.Frames(200, false);
+    CHECK(s.calls.size() == 4);
+    // Pressed again while it comes up: down again, by the slider's own ends.
+    s.Frames(60, true);
+    s.motor = false;
+    s.Frames(3, false);
+    s.calls.clear();
+    s.Frames(5, true);
+    CHECK(s.calls.front() == "up_end=0.25");
+    CHECK(s.g.Get<float>(Switch::kSlider + 0x868) == 1.25f);
+    // Our own player steps on it: the slider is the game's own at once, for their press.
+    s.calls.clear();
+    s.ours = true;
+    s.Frames(5, true);
+    CHECK(s.calls == Calls{"up_end=0.00", "pressed_end=0.25"});
+    // Held from now on: the slider first, then the input.
+    Switch held("Obj_StepSwitch_A_02", {}, {"ForceOff"});
+    held.Slots({"Wait", "Lock_Wait", "Button_Wait"});
+    held.Slider();
+    held.look_only = true;
+    held.Frames(10, true);
+    held.look_only = false;
+    held.calls.clear();
+    held.Frames(5, true);
+    CHECK(held.calls == Calls{"up_end=0.00", "pressed_end=0.25"});
+    CHECK(held.g.Get<std::uint8_t>(Switch::kBootUp) == 1);
+}
+
+TEST_CASE("switch look: NEXT2-235: a plate whose slider is pressed by its own AI, or makes no sense, is left alone") {
+    for (const float pressed : {0.0f, 50.0f, -0.25f}) {
+        CAPTURE(pressed);
+        Switch s("Obj_InsideJabu_Jabu_StepSwitch_A_03", {}, {});
+        s.Slots({"Wait", "Button_Wait"});
+        s.Slider();
+        s.g.Put<float>(Switch::kSlider + 0x868, pressed);
+        s.look_only = true;
+        s.Frames(60, true);
+        s.Frames(30, false);
+        CHECK(s.calls == Calls{"AS Button_Pushed on 1", "AS Button_Wait on 1"});
+    }
+}
+
+TEST_CASE("switch look: NEXT2-235 2b: a held plate whose input cannot be set is shown pressed all the same") {
+    Switch s("Obj_StepSwitch_A_02", {}, {"ForceOff"});
+    s.Slots({"Wait", "Lock_Wait", "Button_Wait"});
+    s.Slider();
+    s.g.Put<std::uint32_t>(kActor + 0x5000 + p::kKey, 0);  // no plug of that name
+    s.Frames(60, true);
+    CHECK(s.calls == Calls{"AS Button_Pushed on 2", "AS Lock_Locked on 1", "pressed_end=1.25", "up_end=0.25"});
+    s.calls.clear();
+    s.Frames(30, false);
+    CHECK(s.calls == Calls{"up_end=0.00", "pressed_end=0.25", "AS Button_Wait on 2", "AS Lock_Wait on 1"});
 }
 
 TEST_CASE("switch look: review of NEXT2-222: the other player's weight on our plate is not our own press") {
@@ -434,7 +522,6 @@ TEST_CASE("switch look: review of NEXT2-222: the other player's weight on our pl
     Switch s("Obj_StepSwitch_A_02", {}, {"ForceOff"});
     s.Slots({"Wait", "Lock_Wait", "Button_Wait"});
     s.look_only = true;
-    s.looker.ShowWaiting(true);
     s.On(1);
     s.Frames(5, true);
     CHECK(s.calls == Calls{"AS Button_Pushed on 2", "AS Lock_Locked on 1"});
@@ -451,7 +538,6 @@ TEST_CASE("switch look: review of NEXT2-222: the other player's weight on our pl
     Switch own("Obj_StepSwitch_A_02", {}, {"ForceOff"});
     own.Slots({"Wait", "Lock_Locked", "Button_Pushed"});
     own.look_only = true;
-    own.looker.ShowWaiting(true);
     own.On(1);
     own.Frames(5, true);
     own.Frames(20, false);
@@ -466,7 +552,6 @@ TEST_CASE("switch look: review of NEXT2-222: pressed again before the let-go is 
     Switch s("Obj_StepSwitch_A_02", {}, {"ForceOff"});
     s.Slots({"Wait", "Lock_Wait", "Button_Wait"});
     s.look_only = true;
-    s.looker.ShowWaiting(true);
     s.Frames(5, true);
     s.Frames(2, false);
     s.Frames(5, true);
