@@ -3,6 +3,7 @@
 
 #include "coop_body_count.h"  // row 953: our live puppets, strays and untracked actors
 #include "coop_mem_probe.h"   // fix-puppet-stray-storm-low-memory-0152: kLowMb / kRearmMb
+#include "coop_fresh.h"  // FightAreaM: a fight place older than its time AND many presents
 #include "coop_freeze_watch.h"  // fix-native-adopt-freeze-0144
 #include "coop_camera.h"
 #include "coop_cloth.h"
@@ -12261,10 +12262,15 @@ std::uint32_t UnfightablePlayers() { return g_unfightable.load(std::memory_order
 
 // design-boss-target-all-0151 T1 (FIGHT KEEP): the boss walk's fight places, the plan's candidate places.
 namespace {
-constexpr std::int64_t kFightPlacesMs = 1000;  // older: no fight (the walk stopped: a load, no boss of anyone's here)
+constexpr std::uint64_t kFightPlacesMs = 1000;  // older: no fight (the walk stopped: a load, no boss of anyone's here)
 std::mutex g_fight_mutex;
 std::vector<Vec3> g_fight_places;
-std::chrono::steady_clock::time_point g_fight_set{};
+CoopFresh::Stamp g_fight_set;  // (not by the clock alone: a game that stood still for a second is still in its fight)
+std::uint64_t FightNowMs() {
+    return static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
+                                          std::chrono::steady_clock::now().time_since_epoch())
+                                          .count());
+}
 // The plan under way writes 'pending'; the next plan's start hands it out as 'published' (the last whole plan).
 std::array<std::optional<Vec3>, coop::protocol::kMaxPlayers + 1> g_fight_pending{};
 std::array<std::optional<Vec3>, coop::protocol::kMaxPlayers + 1> g_fight_published{};
@@ -12273,13 +12279,12 @@ std::array<std::optional<Vec3>, coop::protocol::kMaxPlayers + 1> g_fight_publish
 void SetFightPlaces(std::vector<Vec3> places) {
     std::lock_guard lock(g_fight_mutex);
     g_fight_places = std::move(places);
-    g_fight_set = std::chrono::steady_clock::now();
+    g_fight_set.Set(FightNowMs());
 }
 
 std::optional<float> FightAreaM(const Vec3& at) {
     std::lock_guard lock(g_fight_mutex);
-    if (g_fight_places.empty() ||
-        std::chrono::steady_clock::now() - g_fight_set > std::chrono::milliseconds(kFightPlacesMs)) {
+    if (g_fight_places.empty() || g_fight_set.Old(FightNowMs(), kFightPlacesMs)) {
         return std::nullopt;
     }
     std::optional<float> best;

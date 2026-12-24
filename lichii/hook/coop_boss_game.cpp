@@ -1019,6 +1019,12 @@ CoopBossAim::Policy& TheAimPolicy() {
     return policy;
 }
 // larvae-targets: who each small enemy of the fight goes at (calc thread only).
+// A line's count so far: the bosses' together, each kind of small enemy its own (run NEXT268: Gohma's larvae used up the
+// first lines, so King Dodongo's babies had none).
+using LineCounts = std::map<std::string, std::uint32_t, std::less<>>;
+std::uint32_t& LinesOf(LineCounts& counts, const std::string& actor) {
+    return counts[CoopBossAim::SharedHelper(actor) ? actor : std::string()];
+}
 CoopBossAim::HelperShare& TheHelperShare() {
     static CoopBossAim::HelperShare share;
     return share;
@@ -1467,8 +1473,8 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
         const auto verdict = TheAimGate().Judge(r.key, now_us, gf);
         if (verdict == CoopBossAim::TargetGate::Verdict::held_attack ||
             verdict == CoopBossAim::TargetGate::Verdict::held_dwell) {
-            static std::array<std::uint32_t, 2> held_lines{};  // (the helpers' lines counted apart from the bosses')
-            std::uint32_t& held_said = held_lines[CoopBossAim::SharedHelper(r.actor) ? 1 : 0];
+            static LineCounts held_lines;
+            std::uint32_t& held_said = LinesOf(held_lines, r.actor);
             if (++held_said <= 16 || held_said % 500 == 0) {
                 LOG_INFO(Core, "coop: boss aim: {} goes at {} later ({}; the game's own choices so far {}): its AI "
                          "keeps its target until it is between moves", r.actor, whom,
@@ -1496,8 +1502,8 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
         n.last_put = want;
         TheAimGate().Did(r.key, want, now_us);  // fix-boss-owner-fight-0151
         if (verdict == CoopBossAim::TargetGate::Verdict::reassert) {
-            static std::array<std::uint32_t, 2> again_lines{};
-            std::uint32_t& again_said = again_lines[CoopBossAim::SharedHelper(r.actor) ? 1 : 0];
+            static LineCounts again_lines;
+            std::uint32_t& again_said = LinesOf(again_lines, r.actor);
             if (++again_said <= 16 || again_said % 200 == 0) {
                 LOG_INFO(Core, "coop: boss aim: {}: the game wrote {:#x} over our pick: {} set again ({} this fight)",
                          r.actor, r.target, whom, TheAimGate().Reasserts(r.key));
@@ -1510,8 +1516,8 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
         c.x[1] = want;
         c.x[2] = 0;
         call = c;
-        static std::array<std::uint32_t, 2> set_lines{};
-        std::uint32_t& said = set_lines[CoopBossAim::SharedHelper(r.actor) ? 1 : 0];
+        static LineCounts set_lines;
+        std::uint32_t& said = LinesOf(set_lines, r.actor);
         if (++said <= 16 || said % 200 == 0) {
             LOG_INFO(Core, "coop: boss aim: {} slot 0 set to {} ({:#x}; was {:#x}; {} so far)", r.actor, whom, want,
                      r.target, said);
@@ -1559,7 +1565,8 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
                                   : place ? "in"
                                   : CoopPuppet::FightNotPut(b.player)
                                       ? "out: their copy was put away (a throw, a horse)"
-                                      : "out: their copy is parked or hidden (event, loading, another room)";
+                                      : "out: their copy is parked or hidden (event, loading, another room, "
+                                        "an action within 3 m of our Link)";
             }
         }
         if (!bodies.empty()) {  // (index 0: our own Link)
@@ -1571,7 +1578,7 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
             const char* now = state[p] ? state[p] : said[p] ? "out: no real Player copy here" : nullptr;
             if (now == said[p]) continue;
             static std::uint32_t lines = 0;
-            if (++lines <= 64 || lines % 100 == 0) {
+            if (++lines <= 256 || lines % 100 == 0) {
                 LOG_INFO(Core, "coop: boss fighters: {} {} (was {})",
                          p == 0 ? std::string("our Link") : "P" + std::to_string(p), now, said[p] ? said[p] : "not seen");
             }
@@ -1964,7 +1971,8 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
             CoopBossAim::TheBoard().Own(r.key, pick ? std::optional(pick->player) : std::nullopt);
             if (!pick) continue;
             const std::string whom = pick->player == 0 ? std::string("our Link") : who(pick->player) + "'s copy";
-            static std::uint32_t said = 0;
+            static LineCounts pick_lines;
+            std::uint32_t& said = LinesOf(pick_lines, r.actor);
             if ((pick->changed || pick->hit_new) && (++said <= 48 || said % 100 == 0)) {
                 LOG_INFO(Core, "coop: boss helper: {} {:#x} goes at {} ({}, {:.1f} m; {} helpers here)", r.actor, r.key,
                          whom, pick->why == CoopBossAim::Why::hitter ? std::string("hit it")
@@ -2200,6 +2208,13 @@ std::optional<CoopPuppet::Call> AimFrame(CoopPuppet::Guest& guest, std::uint64_t
             if (auto r = read_slot(key, name)) {
                 helper_reads.push_back(std::move(*r));
                 keys.push_back(key);
+            } else {
+                static LineCounts unread_lines;
+                std::uint32_t& unread = LinesOf(unread_lines, name);
+                if (++unread <= 4 || unread % 1000 == 0) {
+                    LOG_INFO(Core, "coop: boss helper: {} {:#x} not shared out: its target slot does not read ({} so far)",
+                             name, key, unread);
+                }
             }
         }
         for (const auto& [key, name] : helper_copies) {
