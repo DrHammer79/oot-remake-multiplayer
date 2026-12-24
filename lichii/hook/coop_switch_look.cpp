@@ -141,9 +141,13 @@ void Looker::Want(const std::vector<Look>& on, const std::vector<Look>& here, st
             }
             continue;
         }
+        // Pressed again before the let-go was played: what we changed is still to be undone, by the way it was told.
+        const State before = s.let_go && s.name == l.name ? s : State{};
         s = State{};
-        s.ours = l.ours;
-        s.look_only = l.look_only && (kind == Kind::timed_plate || kind == Kind::weight_plate);
+        s.told = before.told;
+        s.ours = l.ours || before.ours;
+        s.look_only = l.look_only && (kind == Kind::timed_plate || kind == Kind::weight_plate) &&
+                      !(before.told && !before.look_only && before.step == 0);  // (its BootUp is still 1)
         s.name = l.name;
         s.kind = kind;
         s.held = true;
@@ -157,6 +161,12 @@ std::vector<std::uint64_t> Looker::Awake(std::uint64_t now_ms) {
     std::erase_if(awake_, [now_ms](const auto& a) { return now_ms > a.second; });
     std::vector<std::uint64_t> out;
     for (const auto& a : awake_) out.push_back(a.first);
+    const bool over = out.size() > CoopCopyAwake::kLookCap;
+    if (over && !over_) {
+        notes_.push_back("switch look: " + std::to_string(out.size()) + " switches to keep awake, only " +
+                         std::to_string(CoopCopyAwake::kLookCap) + " are: the rest may look unpressed when far");
+    }
+    over_ = over;
     return out;
 }
 
@@ -301,7 +311,7 @@ std::optional<CoopPuppet::Call> Looker::Check(CoopPuppet::Guest& guest, std::uin
     if (s.retells >= kRetells) return std::nullopt;
     if (s.look_only) {  // our own player's press ended while the other's lasts: its AI showed it up again
         const auto slot = PartSlot(shown, false);
-        put_back = slot && shown[*slot] == kCommands[kButtonWait] && OnState(guest, actor) != std::uint8_t{1};
+        put_back = slot && shown[*slot] == kCommands[kButtonWait];
     }
     if (put_back) {
         ++s.retells;
@@ -323,8 +333,14 @@ Looker::Result Looker::Look1(CoopPuppet::Guest& guest, std::uint64_t actor, Stat
     if (s.let_go && s.look_only) {
         if (!s.told) return {{}, true};
         if (now_ms < s.since_ms + kSettleMs) return {};
-        // On by itself: our player's own press, its AI ends it.
-        if (OnState(guest, actor) == std::uint8_t{1} || s.step > 1) return {{}, true};
+        if (s.step > 1) return {{}, true};
+        // Still on: our player's own press, which its AI ends, or another player's weight (coop_lift_ride's stander sets
+        // it too, a little longer than they stand). Put up once that is over, if it is not up by then.
+        if (OnState(guest, actor) == std::uint8_t{1}) {
+            s.since_ms = now_ms;
+            awake_[actor] = now_ms + kAwakeMs;
+            return {};
+        }
         return {PlayPart(guest, actor, s, s.step == 1, false, now_ms), false};
     }
     if (s.let_go) {
@@ -391,8 +407,14 @@ Looker::Result Looker::Look1(CoopPuppet::Guest& guest, std::uint64_t actor, Stat
     case Kind::timed_plate:
     case Kind::weight_plate:
         if (s.look_only) {
-            // (Down by our own player's press: nothing to show until that ends.)
-            if (s.step <= 1 && OnState(guest, actor) != std::uint8_t{1}) {
+            // (Down by our own player's press: nothing to show until that ends. Told by what it shows: its OnState is
+            // also set by another player's weight on it, coop_lift_ride's stander, with the plate still up.)
+            const auto up = [&] {
+                const auto shown = Commands(guest, actor);
+                const auto slot = PartSlot(shown, false);
+                return slot && shown[*slot] == kCommands[kButtonWait];
+            };
+            if (s.step == 1 || (s.step == 0 && (OnState(guest, actor) != std::uint8_t{1} || up()))) {
                 out.call = PlayPart(guest, actor, s, s.step == 1, true, now_ms);
             }
         } else if (s.step == 0) {

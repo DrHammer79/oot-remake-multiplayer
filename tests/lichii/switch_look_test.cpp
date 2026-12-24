@@ -73,7 +73,8 @@ struct Switch {
     std::vector<std::string> calls;  // what was asked of the game, in order
 
     static constexpr std::uint64_t kParts = kActor + 0x1000, kGraph = kActor + 0x20000, kBoard = kGraph + 0x800,
-                                   kS32 = kGraph + 0xa00, kBools = kGraph + 0xb00, kBootUp = kActor + 0x6000;
+                                   kS32 = kGraph + 0xa00, kBools = kGraph + 0xb00, kBootUp = kActor + 0x6000,
+                                   kOnState = kActor + 0x6010;
 
     Switch(std::string_view actor, const std::vector<std::string>& s32, const std::vector<std::string>& bools)
         : name(actor), s32_(s32), bools_(bools) {
@@ -95,7 +96,13 @@ struct Switch {
         g.Put<std::uint32_t>(root + p::kKey, proto::flag_hash("BootUp") ^ 7u);
         g.Put<std::uint8_t>(root + p::kType, CoopLogicSet::kInputType);
         g.Put<std::uint64_t>(root + p::kValue, kBootUp);
+        const std::uint64_t on = kActor + 0x5800;  // its output
+        g.Put<std::uint64_t>(root + p::kLeft, on);
+        g.Put<std::uint32_t>(on + p::kKey, proto::flag_hash("OnState") ^ 7u);
+        g.Put<std::uint8_t>(on + p::kType, CoopLogicProbe::kBool);
+        g.Put<std::uint64_t>(on + p::kValue, kOnState);
     }
+    void On(std::uint8_t v) { g.Put<std::uint8_t>(kOnState, v); }
     void Graph() {
         const std::uint64_t ai = kActor + 0x10000, list = ai + 0x100, entries = ai + 0x200, entry = ai + 0x300,
                             runner = ai + 0x400, state_at = ai + 0x500, state = ai + 0x600, items = ai + 0x700,
@@ -398,6 +405,57 @@ TEST_CASE("switch look: NEXT2-222: a timed plate the share only waits for is sho
     weight.Frames(5, true);
     weight.Frames(30, false);
     CHECK(weight.calls == Calls{"AS Button_Pushed on 1", "AS Button_Wait on 1"});
+}
+
+TEST_CASE("switch look: review of NEXT2-222: the other player's weight on our plate is not our own press") {
+    // coop_lift_ride's stander sets our OnState while the other stands on it, and a little longer.
+    Switch s("Obj_StepSwitch_A_02", {}, {"ForceOff"});
+    s.Slots({"Wait", "Lock_Wait", "Button_Wait"});
+    s.look_only = true;
+    s.On(1);
+    s.Frames(5, true);
+    CHECK(s.calls == Calls{"AS Button_Pushed on 2", "AS Lock_Locked on 1"});
+    s.Shows(2, "Button_Wait");  // put back by its AI: down again
+    s.Frames(40, true);
+    CHECK(s.calls.size() == 3);
+    s.calls.clear();
+    s.Frames(20, false);
+    CHECK(s.calls.empty());  // still stood on
+    s.On(0);
+    s.Frames(20, false);
+    CHECK(s.calls == Calls{"AS Button_Wait on 2", "AS Lock_Wait on 1"});
+    // Our own player's press: its AI shows it, and puts it up itself.
+    Switch own("Obj_StepSwitch_A_02", {}, {"ForceOff"});
+    own.Slots({"Wait", "Lock_Locked", "Button_Pushed"});
+    own.look_only = true;
+    own.On(1);
+    own.Frames(5, true);
+    own.Frames(20, false);
+    own.On(0);
+    own.Shows(1, "Lock_Wait");
+    own.Shows(2, "Button_Wait");
+    own.Frames(20, false);
+    CHECK(own.calls.empty());
+}
+
+TEST_CASE("switch look: review of NEXT2-222: pressed again before the let-go is played, it is still let go after") {
+    Switch s("Obj_StepSwitch_A_02", {}, {"ForceOff"});
+    s.Slots({"Wait", "Lock_Wait", "Button_Wait"});
+    s.look_only = true;
+    s.Frames(5, true);
+    s.Frames(2, false);
+    s.Frames(5, true);
+    CHECK(s.calls.size() == 2);
+    s.Frames(30, false);
+    CHECK(s.calls == Calls{"AS Button_Pushed on 2", "AS Lock_Locked on 1", "AS Button_Wait on 2", "AS Lock_Wait on 1"});
+    Switch held("Obj_StepSwitch_A_02", {}, {"ForceOff"});
+    held.Frames(3, true);
+    held.Want(false);  // two walks with no frame of the game in between
+    held.Want(true);
+    held.Frames(3, true);
+    held.Frames(20, false);
+    CHECK(held.g.Get<std::uint8_t>(Switch::kBootUp) == 0);
+    CHECK(held.calls == Calls{"ForceOff=1", "ForceOff=0"});
 }
 
 TEST_CASE("switch look: a value the AI does not have is given up with one line, a gone actor is forgotten") {
