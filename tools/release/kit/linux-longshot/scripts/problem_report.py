@@ -116,6 +116,9 @@ PROBLEM_ROUTINE = re.compile(
     r"coop: host: refused a connection, reason 9: the host did not let .* in(?: \(and keeps them out\))?\s*$|"
     # tooling-problem-filter-run-teleport-0152 (row 2316): /teleport is off while a run is on, by design
     r"coop: rogue: /teleport refused: a run is on\s*$|"
+    # tool-problem-filter-refusals-0152 (row 2305): the test script's hit out of a boss's reach; one intro per fight
+    r"coop: test hit \S+ 0x[0-9a-f]+: refused, out of reach: |"
+    r"coop: boss: \S+: our game asked it again \d+ s after it ended here, not taken \(refused at the request\): one intro per fight(?: \(asked as [^)]*\))?\s*$|"
     # tooling-problem-filter-zzl-0152 (row 2267): link-down navi notes, a fall rescue refused while down, the boss aim's own fallback
     r"coop: navi state: ours type \d+ lock \d+ hidden \d+ target (?:none|P\d+ \([^)]*\)), sending NAVI_STATE \(not sent\)\s*$|"
     r"coop: navi: our Npc_Navi is out at [-\d. ]+ from our Link, sending NAVI_SAMPLE \(not sent\)\s*$|"

@@ -1,6 +1,6 @@
 coop: v4 the renderer's version line is its own sources' alone, so our updates keep the prepared shaders (bs-16)
 
-Base: Longshot v4.2.0 (2843429fd) + patches-v4 0001-0060. Apply with: git apply hookshot/patches-v4/0061-coop-v4-renderer-version-own-sources.patch
+Base: Longshot v4.3.0 (19d540587) + patches-v4 0001-0060. Apply with: git apply hookshot/patches-v4/0061-coop-v4-renderer-version-own-sources.patch
 
 Row bs-16 (reports/design-build-seconds-0144.md 3.14, M30): 3 of the 4 rc first starts on the dev PC prepared all the
 shaders again (97.9 / 105.5 / 249.0 s), the fourth kept them. build-driver shaders.rs keys a preparation by the SHA-1
@@ -91,7 +91,7 @@ index e283d87f2..714ec5e4b 100644
              vk_pgo: Pgo::Off,
          };
 diff --git a/builder/crates/build-compile/src/lib.rs b/builder/crates/build-compile/src/lib.rs
-index 73afc6b10..e664c7986 100644
+index 83bddad65..9bb25d20a 100644
 --- a/builder/crates/build-compile/src/lib.rs
 +++ b/builder/crates/build-compile/src/lib.rs
 @@ -525,6 +525,12 @@ fn prepare(o: &Options, r: &Reporter) -> Result<Prepared> {
@@ -118,7 +118,7 @@ index 73afc6b10..e664c7986 100644
      for n in &p.notes {
          r.log(n.as_str());
 diff --git a/builder/crates/build-compile/src/plan.rs b/builder/crates/build-compile/src/plan.rs
-index f12bdcc17..9b87fbad0 100644
+index c7740cad1..59eaea5dc 100644
 --- a/builder/crates/build-compile/src/plan.rs
 +++ b/builder/crates/build-compile/src/plan.rs
 @@ -205,10 +205,12 @@ pub struct Inputs<'a> {
@@ -135,7 +135,7 @@ index f12bdcc17..9b87fbad0 100644
      /// The shader translator's stamp (when the renderer is built).
      pub shader_stamp: Option<String>,
      /// The renderer's profile: `RX_VK_PGO`'s, else the committed one this compiler reads (vk_profile.rs).
-@@ -834,7 +836,7 @@ fn plan_renderer(i: &Inputs, p: &mut Plan, tracy_flags: &[String]) -> Result<()>
+@@ -839,7 +841,7 @@ fn plan_renderer(i: &Inputs, p: &mut Plan, tracy_flags: &[String]) -> Result<()>
          let mut f = [vf.clone(), pgo_flags.clone()].concat();
          match base.as_str() {
              "vk_shader.cpp" => f.push(shader_stamp.clone()),
@@ -144,7 +144,7 @@ index f12bdcc17..9b87fbad0 100644
              "vk_main.cpp" => f.push(i.api_version.clone()),
              "vk_dlss.cpp" => f.extend(ngx_flags.iter().cloned()),
              "vk_fsr4.cpp" => f.extend(fsr_flags.iter().cloned()),
-@@ -1223,6 +1225,7 @@ mod tests {
+@@ -1228,6 +1230,7 @@ mod tests {
              tc: &tc,
              layout: &l,
              version: "-DV".into(),
@@ -152,6 +152,14 @@ index f12bdcc17..9b87fbad0 100644
              api_version: "-DA".into(),
              shader_stamp: None,
              vk_pgo: Pgo::Off,
+@@ -1308,6 +1311,7 @@ mod tests {
+             layout: &l,
+             version: "-DV".into(),
+             api_version: "-DA".into(),
++            renderer_version: "-DR".into(),
+             shader_stamp: None,
+             vk_pgo: Pgo::Off,
+         };
 diff --git a/builder/crates/build-compile/tests/version.rs b/builder/crates/build-compile/tests/version.rs
 index ab0cc7eb5..8a54378cd 100644
 --- a/builder/crates/build-compile/tests/version.rs
@@ -190,7 +198,7 @@ index ab0cc7eb5..8a54378cd 100644
 +    assert!(describe_renderer(&d, Some(&"v".repeat(200))).len() <= 80);
 +}
 diff --git a/docs/dev/developing.md b/docs/dev/developing.md
-index 6f9ac1027..c736fd243 100644
+index 805eec132..5fc03d10a 100644
 --- a/docs/dev/developing.md
 +++ b/docs/dev/developing.md
 @@ -42,8 +42,9 @@ Each stage is cached by exactly what makes it, and no key holds a path, the buil

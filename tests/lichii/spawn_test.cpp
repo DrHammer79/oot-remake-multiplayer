@@ -944,9 +944,38 @@ TEST_CASE("spawn: enemy copies never take the shot lane: a shot is made with 16 
     };
     const auto count = [&](const std::string& name) { return std::count(created.begin(), created.end(), name); };
 
-    for (int i = 0; i < 150; ++i) frame();  // 5 s: the long wait is said once
+    // fix-trial-slots-full-counts-prop-copies-0153: another game's pots (an enemy key, as the sync gives them) are no
+    // busy enemy slots: 8 of them and 8 enemies leave room for enemies.
+    constexpr std::size_t kPots = 8;
+    std::vector<Copy> pots;
+    for (std::uint64_t i = 1; i <= kPots; ++i) {
+        Copy p;
+        p.key = (1ULL << 63) | (1000 + i);
+        p.actor = "Obj_Pot_A_01";
+        p.place = false;
+        p.real = true;
+        p.prop = true;
+        pots.push_back(p);
+    }
+    REQUIRE(enemies.size() > D::kCopySlots - D::kShotSlots);
+    std::vector<Copy> few(enemies.begin(), enemies.begin() + 8);
+    few.insert(few.end(), pots.begin(), pots.end());
+    d.SetEnemies(base, few);
+    for (int i = 0; i < 60; ++i) frame();
+    REQUIRE(d.Live().size() == 8 + kPots);
+    CHECK_FALSE(d.EnemySlotsFull());
+    enemies.insert(enemies.end(), pots.begin(), pots.end());
+    d.SetEnemies(base, enemies);
+    bool while_made = false;  // full as soon as the last one is asked for, not only once it stands
+    for (int i = 0; i < 150; ++i) {  // 5 s: the long wait is said once
+        frame();
+        const bool all_asked = count("Enemy_Tektite_Blue") == int(D::kCopySlots - D::kShotSlots);
+        CHECK(d.EnemySlotsFull() == all_asked);
+        while_made |= all_asked && d.Live().size() < D::kCopySlots - D::kShotSlots + kPots;
+    }
+    CHECK(while_made);
     CHECK(count("Enemy_Tektite_Blue") == int(D::kCopySlots - D::kShotSlots));  // the long-lived kinds keep their 16
-    CHECK(d.Live().size() == D::kCopySlots - D::kShotSlots);
+    CHECK(d.Live().size() == D::kCopySlots - D::kShotSlots + kPots);
     CHECK(std::any_of(said.begin(), said.end(), [](const std::string& s) {
         return s.find("copies wait for a free slot") != std::string::npos &&
                s.find(std::to_string(D::kShotSlots) + " kept for shots") != std::string::npos;
@@ -966,7 +995,7 @@ TEST_CASE("spawn: enemy copies never take the shot lane: a shot is made with 16 
     CHECK(count("Enemy_Tektite_Blue") == int(D::kCopySlots - D::kShotSlots));
     // fix-trial-prop-base-run-faults-0152: the Trial's props have slots of their own while the enemies fill theirs, at
     // most kPropSlots, and leave the shot lane alone.
-    for (std::uint64_t i = 1; i <= D::kPropSlots + 2; ++i) {
+    for (std::uint64_t i = kPots + 1; i <= D::kPropSlots + 2; ++i) {
         Copy p;
         p.key = (1ULL << 63) | (1000 + i);
         p.actor = "Obj_Pot_A_01";

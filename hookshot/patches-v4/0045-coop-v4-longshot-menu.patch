@@ -1,6 +1,6 @@
 coop: v4 Longshot Settings opens the Insert menu (v3 0037): game_insert_menu_show through the bridge's host_sym
 
-Base: Longshot v4.2.0 + patches-v4 0001-0044. Apply with: git apply hookshot/patches-v4/0045-coop-v4-longshot-menu.patch
+Base: Longshot v4.3.0 + patches-v4 0001-0044. Apply with: git apply hookshot/patches-v4/0045-coop-v4-longshot-menu.patch
 
 The pause menu's System page has the co-op button Longshot Settings (oot-remake-multiplayer hookshot/src
 coop_pause_tab_module.cpp OpenLongshotMenu). On v3 it opens Longshot's own menu through hos_coop_menu_wanted's
@@ -12,7 +12,7 @@ game_insert_menu_show, and hands it to the module in HosCoopApi.host_sym's table
 any thread; the open is made at the menu's next begin (the next present).
 
 diff --git a/game/crates/longshot-game/src/menu_input.rs b/game/crates/longshot-game/src/menu_input.rs
-index aa8370290..366821a8b 100644
+index 2e1e959d9..778e83858 100644
 --- a/game/crates/longshot-game/src/menu_input.rs
 +++ b/game/crates/longshot-game/src/menu_input.rs
 @@ -20,6 +20,13 @@ pub extern "C" fn game_insert_menu_open() -> c_int {
@@ -30,10 +30,10 @@ index aa8370290..366821a8b 100644
  const BEGIN_FRONT: u32 = 1;
  const BEGIN_OFFSCREEN: u32 = 2;
 diff --git a/game/game.h b/game/game.h
-index e4891b4b9..6b8b45064 100644
+index 4e24be0f4..30e9fa5ee 100644
 --- a/game/game.h
 +++ b/game/game.h
-@@ -1255,6 +1255,9 @@ void game_settings_changed(char *out, size_t cap);
+@@ -1287,6 +1287,9 @@ void game_settings_changed(char *out, size_t cap);
  // Whether the Insert menu is open, 1 or 0. Any thread.
  int game_insert_menu_open(void);
  

@@ -1678,6 +1678,21 @@ std::map<std::uint64_t, std::uint64_t> Director::Live() const {
     return live_;
 }
 
+std::size_t Director::UsedCopySlots(bool shots) const {
+    return std::size_t(std::count_if(slots_.begin(), slots_.end(), [&](const Slot& s) {
+        return s.key != 0 && !s.prop && (shots || !ShotLane(s.key));
+    }));
+}
+
+bool Director::LongLivedFull() const {
+    return UsedCopySlots(true) >= kCopySlots || UsedCopySlots(false) >= kCopySlots - kShotSlots;
+}
+
+bool Director::EnemySlotsFull() const {
+    std::lock_guard lock(mutex_);
+    return LongLivedFull();
+}
+
 std::vector<CoopPose::CopyTarget> Director::PoseTargets() const {
     std::lock_guard lock(mutex_);
     return PoseTargetsOf(pose_of_, live_);
@@ -3038,10 +3053,9 @@ std::optional<CoopPuppet::Call> Director::Next(CoopPuppet::Guest& guest, std::ui
                                              [&](const Slot& s) { return s.key != 0 && of(s); }));
         };
         const bool share_full =
-            copy.prop ? used([](const Slot& s) { return s.prop; }) >= kPropSlots
-                      : used([](const Slot& s) { return !s.prop; }) >= kCopySlots ||
-                            (!ShotLane(copy.key) &&
-                             used([](const Slot& s) { return !s.prop && !ShotLane(s.key); }) >= kCopySlots - kShotSlots);
+            copy.prop              ? used([](const Slot& s) { return s.prop; }) >= kPropSlots
+            : ShotLane(copy.key) ? UsedCopySlots(true) >= kCopySlots
+                                 : LongLivedFull();
         if (free == slots_.end() || share_full) {
             // design-copy-giveup-retry-0141 (case F): asked the frame a slot frees; a long wait is said once.
             if (slots_full_since_ == 0) {

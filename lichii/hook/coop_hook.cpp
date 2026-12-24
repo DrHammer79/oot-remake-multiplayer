@@ -7132,7 +7132,9 @@ void RogueGrantsFrame(Core::System& system) {
             LOG_INFO(Core, "coop: {}", line);
         }
     }
-    if (CoopRogueGrants::TakeAgeUp()) RogueAgeUp(memory);
+    // fix-trial-age-pick-black-screen-0152: not while the party's pause holds the world (another pick owed, another player
+    // still choosing) nor under a game menu (its ask gives up after 5 s of it): the age and its load stay one step.
+    if (!CoopRogue::PartyHeld() && !CoopTeleport::MenuInFront() && CoopRogueGrants::TakeAgeUp()) RogueAgeUp(memory);
 }
 
 void OnFrameBody(Core::System& system) {
