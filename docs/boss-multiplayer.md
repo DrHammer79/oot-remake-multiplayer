@@ -159,6 +159,53 @@ except the split shots below.
     his owner as a stun with its hit record. The owner's game plays that hit; if he does not fall in 0.6 s, his own
     knock-down move is asked of him (`CoopBossNative::Table::KnockDown`, verb 139), only when that player's return came in
     the last 6 s: another hit that takes no life (an arrow, the sword) never forces it. Not proven in game yet.
+  - **The ball passes other players' bodies** (`CoopBossRally::BallPass`): whether it hits a player is judged in that
+    player's own game. A body takes no contact only while a ball that was shot is within 6 m of it
+    (fix-phantom-ball-wrong-player-0152). Held from the charge on, the game took that player out of his target slot at
+    once and every ball flew at the boss owner's Link. While the ball flies, slot 0 is put back to the ball's player
+    whenever no body is held and that player still fits (up, here, their copy not leaving), so his parry goes at them too.
+  - **A returned ball that is gone in the owner's game:** his knock-down move is asked in the owner's game alone, never
+    sent to the copies (they played the fall while the owner's boss kept its move). The copies show his fall when the
+    owner's game plays it. A ball still coming nearer to him is never counted as gone.
+  - **The asked knock-down lands** (fix-phantom-return-stall-0152): his AI asks its slot's move again every frame, before
+    our caller's turn, so the game answered our ask busy every time and he never fell. While the ask waits (30 frames at
+    most) his AI's own asks of that slot are answered busy and kept from the game, and a busy answer of ours is asked
+    again. While his fall plays **every** ask of his AI for another move is taken from it, a repeat too (fix-phantom-return-fall-r3-0152:
+    the game's request function puts any other verb in the slot whatever its "changed" argument, so his AI's repeat of
+    Fly replaced the taken knock-down after one frame, gpg-B 36073-36076; in the game's own hit reaction the ask carries
+    the interrupt flag, `addr::kReqInterrupt`, and his action sequence is not run at all). His death, the game's own
+    reaction and the knock-down's verb pass. At the fall's last animation (`KnockDownLastAnimation`) the move his AI asks
+    starts over as ours.
+    **His fall runs on** (fix-phantom-only-flies-r4-0152): the game runs a move's module only inside its request function,
+    when the slot's own verb is asked again (main+0xc0f44 -> 0xc100c -> main+0xc2090); its own reaction node asks the
+    reaction's verb every frame for that. Round 3 kept every ask away and asked nothing, so the fall stood at its first
+    step: `DownTimeReaction_Start` only, 4.1 m above the floor, until the 900 frame limit (581b5f208, both owner roles).
+    Now each ask of his AI for another move goes to the game as the knock-down's own repeat (`KnockFallRepeat`: verb
+    139, changed 0, the taken ask's node), written over the request by the wrap. Asked with the game's interrupt flag
+    from outside, the reaction would last one update only (main+0xcd570: no request for slot 0 inside the update ends it).
+    The test verb 139 goes the same way. Not proven in game yet.
+  - **A copy is shown** (fix-phantom-guest-invisible-0152, `Table::ShowStep`): for the same reason a copy's move runs one
+    update when its own AI asks another verb (the owner's verb is put in once). His Appear shows him, and ends his
+    no-hit bodies, only in its second update, and no move of the ball half does either: a guest could not see or hit him
+    there. The owner's Appear is now asked on for a few frames on a copy, and a copy that is in the ball half (the
+    owner's Fly, verb 7) and was not shown there yet runs his Appear once, then the owner's move again: after the phase
+    change, for a late joiner, after an event and with a new owner. Log: `show: ...`. Not proven in game yet.
+  - **The floor holds him in every game** (fix-phantom-owner-floor-0152, `FloorBodyDue`, `CoopBossGuard` `Want::floor`): his
+    hurt move (134) turns off the contact of his controller's own body, and only that move's PhaseChange step turns it on
+    again (his Appear leaves that body out). A copy never reached that step, so a game that took him over later let him
+    fall through the floor in every fall. In the ball half's Fly the game's own request is now taken off that body, ours
+    or a copy, by the game's own setter. Log: `guard: boss ... his controller body ... given back`. Not proven in game yet.
+  - **A return after its ball ended asks no reflect** (fix-phantom-only-flies-r4-0152, `CoopBossShooterTable::Table::NotFlying`):
+    the game's reflect request writes its asked state into any record, also one whose ball is asleep, and Phantom Ganon
+    picks his attack only while his one ball is at rest (`PickConditionShootableRest`), else he only flies. A record
+    read as asleep or only prepared is left alone in the owner's game and in a copy's; the return is still listed.
+  - **A ball that hit the player is no return** (`CoopBossRally::ReturnCounts`): the hit list of a ball that is asleep
+    may still hold that player's swing; said as a return, the owner asked a fall for a ball nobody sent back.
+  - **A flight with no attack ends** (fix-phantom-return-stall-0152): his 'Fly' waits on the game's attack permission
+    for his target. The stall check (row 149) judges that flight again although he travels and it is a wait (25 s:
+    his AI chooses again, 3 times at most), and the aim keeper counts no change of place as an act of a flying boss
+    (30 s: his target is put back whole with the game's SetTargetInfo, our Link first). Ganondorf's waits the same.
+    Why the permission is lost is not proven (both times the game's own node had put a pack puppet in slot 0).
   - **His target goes down or leaves:** that player's copy is not deleted while he aims at it (0.5 s at most): he goes at
     another player first (`coop_aim_leave.h`, every steered boss). Before, he aimed at nobody and never attacked again.
   - **A ball's hit on another player's copy** is not said to that player: their own game's ball hits them.
@@ -566,6 +613,17 @@ shock); a hit with no kind words, or with zero attack words, keeps the plain Hur
 `boss aim: our boss hit P<n>'s real-Player copy: sent as hit <seq> (<q> quarters, kind [<words>])`, the hurt
 player's `... we take <q> quarters (HurtOurLinkNative)`.
 `LICHII_COOP_BOSS_AIM=0` turns steering off. The guesses are logged once as `coop: boss aim guess:` lines.
+
+**Every write of slot 0 is the game's own target set (fix-phantom-target-set-r7-0152).** The two older ways above and
+below are replaced. ActorLink::Set on the slot's link left the slot's id (+0x00) and +0xd8 the old actor's: the game's
+slot update (main+0x37b140) asks first that the link's actor has that id (main+0x37a9e0), and when not it only adds
+the frame's time to +0xc8, so `IsTargetInfoUpToDate` (+0xc8 is 0) was false for good and Phantom Ganon's flight node,
+which waits on it, never ended (lane gbc7-pgA: 5 min, 0 attacks, no ball needed). main+0x9dfe50 copies another slot's
+info and is no set. Now Steer, the rally's next pick, its put back and the refill all ask the one Refiller: ActorLink::Set
+on our block's link, then main+0x88efe0 (slot, that link, the game's options at main+0x4d414a0), which is what the
+game's AI nodes and its own update call: clear, link, id, kind 2, +0xd8, the actor's side, one update with time 0.
+One ask at a time (two frames); the first asker of a frame keeps its turn. King Dodongo's bomb slot (Target slot 5) has
+a Refiller of its own, which keeps the copy main+0x9dfe50: his inhale only asks that slot which bomb it names.
 
 Close and reassert (fix-boss-target-t1b-0151): a fit player (a candidate: in the area, not downed or away) within 3 m
 of the boss (`kCloseM`) takes the pick at once while the current pick is farther than 3 m, before the attack hold, the
