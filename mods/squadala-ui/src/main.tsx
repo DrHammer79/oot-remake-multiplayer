@@ -20,6 +20,7 @@ import settingsHost from "longshot/settings-host";
 import modsHost from "longshot/mods-host";
 import { every } from "longshot/time";
 import { frame as gameFrame } from "longshot/game";
+import gfx from "longshot/gfx";
 import { info as logInfo } from "longshot/log";
 import { action } from "longshot/input";
 import { ButtonPrompt, Canvas, Pressable, Scroll, Text, Window, mount, screen, styles } from "longshot/ui";
@@ -27,10 +28,10 @@ import type { Mounted, UiNode } from "longshot/ui";
 import { Choice, Column, Row as KitRow, Tabs, TextInput } from "longshot/ui/kit";
 import {
   CAPS, CHOICE, DIM_OPACITY, Frames, HEADING, NOTE, TOGGLE, VERSION, choiceStep, endpoints, frame, liveRect, rgba,
-  fieldHint, fieldText, shapePoints, tintLook,
+  fieldHint, fieldText, previewStrips, shapePoints, tintLook,
 } from "./proto.ts";
 import { handle } from "./mods.ts";
-import type { FromModule, InputEv, Page, Picture, Row } from "./proto.ts";
+import type { FromModule, InputEv, Page, Picture, Preview, Row, Strip } from "./proto.ts";
 
 const MOD_VERSION = "0.1.0";
 const TITLE = "Squadala";
@@ -43,6 +44,8 @@ const RETRY_SECONDS = 2;
 const NO_MODULE_ROUNDS = 10;
 const NO_MODULE_NOTE = "Co-op is not running in this game. Start it with the Squadala kit.";
 const PICTURE_SIZE = 320;   // (virtual px: the flat picture's square over the help card)
+const CELL = 3;             // (virtual px a cell of the report's small picture: 96 cells, 288 px)
+const PREVIEW_ROOM = 480;   // (virtual px: a body shorter than this has no room for it)
 const CHROME = 8;           // (virtual px the window's border adds round its body)
 // fix-owner-rando-menu-cut-off-0152: a page taller than the screen ran off its bottom (the randomizer's settings: the
 // rows below Shops never showed, nothing scrolled to them). A docked window is as tall as its body and the engine only
@@ -87,11 +90,13 @@ interface State {
   tab: number;
   pages: Map<number, Page>;
   pictures: Map<number, Picture>;
+  /** The report's small picture (design-ingame-bug-report-0153), its tab and its strips */
+  preview: { tab: number; w: number; h: number; strips: Strip[] } | null;
   /** The module's restart question (`want restart`), while the window asks it */
   question: { text: string; how: "kit" | "longshot" } | null;
 }
 const state: State = {
-  connected: false, mismatch: false, tabs: [], tab: 0, pages: new Map(), pictures: new Map(), question: null,
+  connected: false, mismatch: false, tabs: [], tab: 0, pages: new Map(), pictures: new Map(), preview: null, question: null,
 };
 
 let conn: ReturnType<typeof ipc.connect> | null = null;
@@ -186,18 +191,24 @@ function receive(m: FromModule): void {
     case "picture":
       state.pictures.set(m.tab, m);
       break;
+    case "preview":
+      state.preview = previewOf(m);
+      break;
     case "input_r": {
       const tab = backs.get(m.seq);
       if (tab !== undefined) {
         backs.delete(m.seq);
         if (m.taken) openWindow(tab, true);   // (somewhere to go back to: the window stays)
-        else send({ t: "hide", tab });
+        else {
+          closeKey = "open";
+          send({ t: "hide", tab });
+        }
       }
       break;
     }
     case "want":
       if (m.what === "open" && m.tab !== undefined) openWindow(m.tab, true);
-      else if (m.what === "close") closeWindow(false);
+      else if (m.what === "close") closeWindow();
       else if (m.what === "longshot") openLongshot();
       else if (m.what === "restart") {
         state.question = { text: m.text || "Restart the game now?", how: m.how === "kit" ? "kit" : "longshot" };
@@ -213,6 +224,11 @@ function receive(m: FromModule): void {
       break;
   }
   render();
+}
+
+function previewOf(p: Preview): State["preview"] {
+  const strips = previewStrips(p);   // (once a picture, not once a render)
+  return strips.length > 0 ? { tab: p.tab, w: p.w, h: p.h, strips } : null;
 }
 
 function press(ev: InputEv, arg = 0, arg2 = 0): number {
@@ -279,6 +295,8 @@ every(1, () => {   // (no event says the game's window changed size: read it aga
 let win: Mounted | null = null;
 let version = 0;
 let closing = false;   // (the mod closes it itself: no Back)
+let closeKey: "open" | "report" = "open";   // (the key that closes the window: the one that opened it)
+let shooting = false;  // (a picture is on its way: the report key does nothing until it is there)
 
 function openWindow(tab: number, focus: boolean): void {
   if (tab < 0 || (state.tabs.length > 0 && tab >= state.tabs.length)) return;
@@ -291,13 +309,17 @@ function openWindow(tab: number, focus: boolean): void {
   sendRect();
 }
 
-function closeWindow(hide: boolean): void {
+/** Closed by its key or by the module. The module hears `hide` both times: its page shows until then, so a page it had
+ *  closed itself still counted as open, and the report key only closed it again. With no window open, nothing: F1 in play
+ *  asks for the close too, and a `hide` then would clear the note and the typing of the - menu's page it opened */
+function closeWindow(): void {
+  closeKey = "open";
   if (!win) return;
   closing = true;
   win.unmount();
   win = null;
   closing = false;
-  if (hide) send({ t: "hide", tab: state.tab });
+  send({ t: "hide", tab: state.tab });
   sendRect();
 }
 
@@ -312,14 +334,41 @@ function onClosed(): void {
     openWindow(state.tab, true);
     return;
   }
-  if (!state.connected) return;
+  if (!state.connected) {
+    closeKey = "open";
+    return;
+  }
   const n = press("back");
   backs.set(n, state.tab);
 }
 
 action("open").pressed.on(() => {
-  if (win?.isOpen) closeWindow(true);
+  if (win?.isOpen) closeWindow();
   else openWindow(state.tab, true);
+});
+
+// design-ingame-bug-report-0153: the picture is of the next frame, without the mods' windows, so it is taken before the
+// module opens the page (`want open`). Pressed again while the window has the focus, the window's own closeOn closes it (the
+// module's Back: the page keeps what was typed); while it has not, the module closes it. With no module there is nobody to
+// report to: no picture.
+action("report").pressed.on(() => {
+  if (!state.connected || state.mismatch || shooting) return;
+  shooting = true;
+  const say = (picture: string | null) => {
+    shooting = false;
+    if (!state.connected) return;
+    closeKey = "report";
+    send({ t: "report", picture });
+  };
+  try {
+    gfx.screenshot({ name: "report" }).then(say, (e: unknown) => {
+      logInfo(`squadala: no picture for the report: ${e}`);
+      say(null);
+    });
+  } catch (e) {
+    logInfo(`squadala: no picture for the report: ${e}`);
+    say(null);
+  }
 });
 
 function render(): void {
@@ -328,7 +377,7 @@ function render(): void {
 
 function Squadala(_: { v: number }): UiNode {
   return (
-    <Window title={TITLE} dock="start" closeOn="open" onClose={onClosed}>
+    <Window title={TITLE} dock="start" closeOn={closeKey} onClose={onClosed}>
       <Column style={[s.body, { maxSize: { height: (roomSeen = bodyRoom(screen())) } }]} onLayout={(size) => {
         if (size.width !== bodyWidth) {
           bodyWidth = size.width;
@@ -341,7 +390,8 @@ function Squadala(_: { v: number }): UiNode {
           : state.question ? <QuestionView text={state.question.text} />
           : <Tabs style={s.fill} titles={state.tabs} selected={state.tab} onChange={(i) => openWindow(i, false)}>
               {state.tabs.map((_, i) => (i === state.tab
-                ? <PageView key={i} page={state.pages.get(i)} picture={state.pictures.get(i)} /> : <Column key={i} />))}
+                ? <PageView key={i} page={state.pages.get(i)} picture={state.pictures.get(i)}
+                    preview={state.preview} /> : <Column key={i} />))}
             </Tabs>}
       </Column>
     </Window>
@@ -380,7 +430,18 @@ function PictureView({ picture }: { picture: Picture | undefined }): UiNode {
   );
 }
 
-function PageView({ page, picture }: { page: Page | undefined; picture: Picture | undefined }): UiNode {
+/** The report's small picture over the help card: the frame that will be sent, so the player sees what is on it */
+function PreviewView({ tab, preview: p }: { tab: number; preview: State["preview"] }): UiNode {
+  if (!p || p.tab !== tab || bodyRoom(screen()) < PREVIEW_ROOM) return null;
+  return (
+    <Canvas style={[s.keep, { size: { width: p.w * CELL, height: p.h * CELL }, alignSelf: "center" }]} onDraw={(d) => {
+      for (const c of p.strips) d.rect({ x: c.x * CELL, y: c.y * CELL, w: c.n * CELL, h: CELL, fill: c.color });
+    }} />
+  );
+}
+
+function PageView({ page, picture, preview }:
+  { page: Page | undefined; picture: Picture | undefined; preview: State["preview"] }): UiNode {
   if (!page) return <Text style={s.note}>...</Text>;
   return (
     <Column style={[s.fill, { gap: 4 }]}>
@@ -395,6 +456,7 @@ function PageView({ page, picture }: { page: Page | undefined; picture: Picture 
         </Scroll>
       )}
       <PictureView picture={picture} />
+      <PreviewView tab={page.tab} preview={preview} />
       {(page.help_title || page.help || page.hint || page.gold) ? (
         <Column style={[s.help, s.keep]}>
           {page.help_title ? <Text style={s.helpTitle}>{page.help_title}</Text> : null}

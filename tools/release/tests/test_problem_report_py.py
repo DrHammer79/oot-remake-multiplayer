@@ -4,6 +4,7 @@ checks as problem_report_test.ps1 and problem_send_test.ps1 for the Windows kit.
     python tools/release/tests/test_problem_report_py.py -v
 """
 
+import contextlib
 import http.server
 import io
 import json
@@ -122,6 +123,9 @@ class Masking(unittest.TestCase):
                 "[hos ModuleSystemWorker5] nvn: nvnCommandBufferFinalize with a finalized command buffer 0x1006c6ad88 (lr 0x80001234, 0 more since the last line): answered 0, row 1149 guard",
                 "[hos ModuleSystemWorker5] nvn: pool class 16 link 0x800000002 is not a block: a block written after its free (row 1149); that list dropped, its blocks from the heap",
                 "[hos ModuleSystemWorker5] nvn: BeginRecording while recording",
+                # (row 2367, patches-v4 0100) the row 2367 guard's two lines
+                "[hos ModuleSystemWorker2] nvn: a draw job's slot 0x10334641e0 holds 0x1006c6ac00 at the job's end, not its context 0x1006235c00 (lr 0x800867fc, 0 more since the last line): left as it is, row 2367 guard; coop: draw slots: H1: the table ran out (taken 202 of 200 a frame set, total 400, most 168, frame set 1 of 2, slot index 0)",
+                "[hos ModuleSystemWorker2] nvn: a draw job's slot 0x10334641e0 named no job at its start (lr 0x8008533c, 0 more since the last line): named its own 0x1006235c00 again, row 2367 guard",
                 "[hos ModuleSystemWorker5] nvn: command buffer 0x1006c6ad88 names slot 12, which is not its own: a new one",
         ):
             self.assertTrue(pr.is_problem(line), line)
@@ -1538,6 +1542,7 @@ class Kit(unittest.TestCase):
             "[hos host] coop: host: refused a connection, reason 3: 4 players wait for the host's answer already",
             "[hos sead::MainThread] warning: coop: voice: microphone USB Audio Device is not connected; silence until it is back",
             "[hos host] coop: save: our game's gate refused the autosave ask (step 4, a player state it does not save in (a talk or a cutscene), +0x158 = 0x0, Bool 0x1a2b clear, no cooldown): asked again every 500 ms for 25 s",
+            "[hos host] coop: save: our game's gate refuses the autosave ask for its player state alone (step 4, a player state it does not save in (a talk or a cutscene), +0x158 = 0x1, Bool 0x7c138e1f clear, no cooldown): asked again every 250 ms, the guests wait at most 25 s",
             "[hos host] warning: coop: save: our game did not save within 25 s of the ask (it took the ask or was in a talk or a cutscene the whole wait): sending our last save on disk, not the game as it is now",
             "[hos host] warning: coop: save: our game did not save within 60 s of the ask (it refused: a boss room, just saved at a door, or its own off bits): sending our last save on disk, not the game as it is now",
             "[hos host] warning: coop: save: our game's autosave is off (its own setting): sending our last save on disk at once, not the game as it is now",
@@ -1749,15 +1754,19 @@ class Kit(unittest.TestCase):
             "[hos host] coop: drops: asked for the drops of Spot04 (not sent)",
             "[hos host] coop: objects: rolled Enemy_Keese shared as made 7 (not sent)",
             "[hos host] coop: ocarina heard: our game started 'Note_A' on user 0x12 (cmd 'Wait'): note, not sent (our command is not playing the Ocarina)",
-            "[hos host] coop: objects: boss copy anim Enemy_X 0x12: plays 3 (owner replays 0), frame sets 1, gave up 0, own asks refused 0; sample spacing avg 50 max 60 ms",
+            "[hos host] coop: objects: boss copy anim Enemy_X 0x12: plays 3 (owner replays 0), frame sets 1, gave up 0, own asks refused 0; sample spacing avg 50 max 60 ms; draws 144: extrapolated 0%, starved 0%; x",
+            "[hos host] coop: objects: boss copy anim Enemy_X 0x12: plays 3 (owner replays 0), frame sets 1, gave up 0, own asks refused 16; sample spacing avg 50 max 60 ms; draws 144: extrapolated 0%, starved 0%; x",
+            "[hos host] coop: objects: boss copy anim Enemy_X 0x12: plays 3 (owner replays 0), frame sets 1, gave up 0, own asks refused 0; sample spacing avg 50 max 60 ms; draws 144: extrapolated 10%, starved 0%; x",
             "[hos host] coop: boss aim: Enemy_X not steered (N4 failed: no target): one owner, it goes at the owner's Link",
         ):
             self.assertFalse(pr.is_problem(line), line)
         for line in (
             "[hos host] coop: copy ctx: named 0x1a2b3c (Enemy_X, P2) wrote set(w3) hash 0x1234abcd at main+0x7ae3c4 (refused)",
             "[hos host] coop: enemy form: form move: slot B verb 112 asked, refused",
-            "[hos host] coop: objects: boss copy anim Enemy_X 0x12: plays 3 (owner replays 0), frame sets 1, gave up 2, own asks refused 0; sample spacing avg 50 max 60 ms",
-            "[hos host] coop: objects: boss copy anim Enemy_X 0x12: plays 3 (owner replays 0), frame sets 1, gave up 0, own asks refused 10; sample spacing avg 50 max 60 ms",
+            "[hos host] coop: objects: boss copy anim Enemy_X 0x12: plays 3 (owner replays 0), frame sets 1, gave up 2, own asks refused 0; sample spacing avg 50 max 60 ms; draws 144: extrapolated 0%, starved 0%; x",
+            "[hos host] coop: objects: boss copy anim Enemy_X 0x12: plays 3 (owner replays 0), frame sets 1, gave up 0, own asks refused 16; sample spacing avg 50 max 60 ms; draws 144: extrapolated 5%, starved 0%; x",
+            "[hos host] coop: objects: boss copy anim Enemy_X 0x12: plays 3 (owner replays 0), frame sets 1, gave up 0, own asks refused 16; sample spacing avg 50 max 60 ms; draws 144: extrapolated 0%, starved 3%; x",
+            "[hos host] coop: objects: boss copy anim Enemy_X 0x12: plays 3 (owner replays 0), frame sets 1, gave up 2, own asks refused 10; sample spacing avg 50 max 60 ms; draws 144: extrapolated 0%, starved 0%; x",
             "[hos host] coop: objects: share remove 0x1a reason 2 (not sent)",
             "[hos host] coop: drops: sent take P1#0x2 reason 1 (not sent)",
             "[hos host] coop: ocarina heard: our game started 'Song' on user 0x12 (cmd 'Wait'): id 4 not sent (limiter)",
@@ -2190,6 +2199,24 @@ class Note(unittest.TestCase):
         self.assertNotIn(("ask",), calls)
         self.assertEqual(sum(1 for c in calls if c[0] == "sleep"), pr.NOTE_GAME_CAP // pr.NOTE_GAME_POLL)
 
+    def test_address_words(self):
+        """Only the address goes, the words beside it stay (the same as problem_send_test.ps1's list)."""
+        for typed, want in (
+                ("TEST text a.b@example.com and the door shut", "TEST text <address> and the door shut"),
+                ("Mail me: me@home, or see (www.example.org/x?y=1).", "Mail me: <address>, or see <address>)."),
+                ("Join myhost:27510 then 203.0.113.9:27510 failed", "Join <address> then <public-1>:27510 failed"),
+                ("\u95e8example.com\u5f00", "\u95e8<address>\u5f00"),
+                ("Sur b\u00fccher.example.com la porte", "Sur <address> la porte"),
+                ("See https://myhost.example.org/x?y=1 or http://nas/x now", "See <address> or <address> now"),
+                ("At my_host.example.org, a/host.example.org and host.example.org- too", "At <address>, <address> and <address> too"),
+                ("Shared on \\\\MYNAS\\share\\x and v203.0.113.9 twice", "Shared on <address> and <address> twice"),
+                ("Sur caf\u00e9.example ou \u00e9.example.com la", "Sur <address> ou <address> la"),
+                ("To a.b@\u4f8b or host\u200b.example.org now", "To <address>\u4f8b or <address> now"),
+                ("\uff12\uff10\uff13\uff0e\uff10\uff0e\uff11\uff11\uff13\uff0e\uff19 fell", "<public-1> fell"),
+                ("It fell...then mods/foo.zip and/or v0.15.2 broke", "It fell...then mods/foo.zip and/or v0.15.2 broke"),
+                ("Look in coop.ini and longshot_log.txt @ the door", "Look in coop.ini and longshot_log.txt @ the door")):
+            self.assertEqual(pr.mask_note(typed, USER, PC, set()), want)
+
     def test_masking(self):
         names = {"Mido"}
         m = pr.mask_note("Mido hosted on 192.168.1.20.\tInvite code: ABCDE-FGHJK-LMNPQ! testuser on testpc-01 saw it?\x07 "
@@ -2197,7 +2224,7 @@ class Note(unittest.TestCase):
         for secret in ("Mido", "192.168", "ABCDE", "testuser", "testpc", "duckdns", "\x07", "\t"):
             self.assertNotIn(secret, m, secret)
         self.assertIn("<name> hosted on <lan-1>.", m)
-        self.assertIn("(a part with an address was left out)", m)
+        self.assertIn("Then <address> went away.", m)
         self.assertIn("<user> on <pc> saw it?", m)
         self.assertTrue(m.endswith("The end"))
         self.assertEqual(len(pr.mask_note("x" * 900)), pr.NOTE_MAX)
@@ -2265,6 +2292,397 @@ class Note(unittest.TestCase):
             pr.upload = old
             os.environ.pop("OOT_COOP_PROBLEM_SEND_URL", None)
         self.assertEqual((calls, len(sent)), ([], 1))
+
+
+class PlayerReport(unittest.TestCase):
+    """The reports a player sends from the game: the same checks as player_report_test.ps1, on the same golden files."""
+    FIXTURES = Path(__file__).resolve().parents[3] / "tests" / "fixtures" / "player-report"
+    RELEASE = "kit: Squadala-v0.15.3-windows (release v0.15.3)"   # (the golden file's kit line)
+
+    def setUp(self):
+        td = tempfile.TemporaryDirectory()
+        self.addCleanup(td.cleanup)
+        self.root = Path(td.name)
+        self.kit = pr.Kit(self.root / "kit")
+        self.kit.logs.mkdir(parents=True)
+        self.game = self.root / "game"
+        self.game.mkdir()
+        self.log = self.game / "longshot_log.txt"
+        self.golden = json.loads((self.FIXTURES / "request-v1" / "report.json").read_text(encoding="utf-8"))
+        self.calls = []
+        for k, v in (("OOT_COOP_PROBLEM_SEND_URL", None), ("OOT_COOP_PROBLEM_ADDRESS_LOOKUP", "off")):
+            old = os.environ.get(k)
+            self.addCleanup(lambda k=k, old=old: os.environ.pop(k, None) if old is None else os.environ.__setitem__(k, old))
+            os.environ.pop(k, None) if v is None else os.environ.__setitem__(k, v)
+
+    def request(self, rid=None, picture=None, under="diagnostics/bug-reports", log=None, age=0, **values):
+        rid = rid or self.golden["id"]
+        f = self.game / under / "coop-player" / rid
+        f.mkdir(parents=True)
+        f.joinpath("picture.png").write_bytes(picture or (self.FIXTURES / "request-v1" / "picture.png").read_bytes())
+        f.joinpath("report.json").write_text(json.dumps({**self.golden, "id": rid, **values}), encoding="utf-8")
+        if age:
+            os.utime(f / "report.json", (time.time() - age,) * 2)
+        text = (self.FIXTURES / "request-v1" / "game-log.txt").read_text(encoding="utf-8")
+        if log is not None:
+            text = "\n".join(log) + f"\n[hos host] coop: player report {self.golden['id']} sent to the kit\n"
+        self.log.write_text(text.replace(self.golden["id"], rid), encoding="utf-8")
+        return f
+
+    def sent(self, z, url, install, rid):
+        self.calls.append((install, rid))
+        return "sent", "report #42"
+
+    def look(self, send=None, version=RELEASE, **more):
+        return pr.player_reports(self.kit, version, [self.game], logs=[str(self.log)], send=send, url="https://x.example/v1",
+                                 user=USER, pc=PC, **more)
+
+    def result(self, f):
+        try:
+            return (f / "result.txt").read_text(encoding="utf-8").strip()
+        except OSError:
+            return ""
+
+    def zips(self, sub=""):
+        return sorted((self.kit.send_dir / sub).glob("*.zip"))
+
+    def sent_text(self):
+        with zipfile.ZipFile(self.zips("sent")[-1]) as z:
+            return z.read("problem-report.txt").decode("utf-8")
+
+    # --- the form with no game ("Report a problem": player-form) ---
+    def window(self):
+        f = pr.player_form_dir(self.kit) / "bug-reports" / "coop-player" / "7b1e9d04c2a84f6e9a3c5d8f0e6b2a41"
+        f.mkdir(parents=True)
+        f.joinpath("report.json").write_bytes((self.FIXTURES / "request-window-v1.json").read_bytes())
+        return f
+
+    def look_form(self, kit, version, pending, user, pc):
+        return pr.player_reports(kit, self.RELEASE, [pr.player_form_dir(kit)], pending, [str(self.log)], self.sent,
+                                 "https://x.example/v1", USER, PC)
+
+    def form(self, *answers, tools=("zenity",)):
+        """A form whose dialogs give these answers (None: Cancel); what each was asked is kept in self.asked."""
+        self.asked, left = [], list(answers)
+
+        def run(cmd, **_):
+            self.asked.append(cmd)
+            if "--info" in cmd or "--msgbox" in cmd:
+                return subprocess.CompletedProcess(cmd, 0, "", "")
+            a = left.pop(0)
+            return subprocess.CompletedProcess(cmd, 1 if a is None else 0, "" if a is None else a + "\n", "")
+        return pr.PlayerForm(env={"DISPLAY": ":0"}, which=lambda n: "/usr/bin/" + n if n in tools else None, run=run, isatty=False)
+
+    def requests(self):
+        return pr.player_folders([pr.player_form_dir(self.kit)])
+
+    def test_window_golden(self):
+        f = self.window()
+        self.log.write_bytes((self.FIXTURES / "request-v1" / "game-log.txt").read_bytes())
+        self.look_form(self.kit, "", True, "", "")
+        self.assertEqual(self.result(f), "sent 42")
+        self.assertEqual(self.sent_text().replace("\r\n", "\n"), (self.FIXTURES / "upload-window-v1.txt").read_text(encoding="utf-8"))
+        with zipfile.ZipFile(self.zips("sent")[-1]) as z:
+            self.assertEqual(z.namelist(), ["problem-report.txt"])
+
+    def test_window_no_game(self):
+        f = self.window()   # (no game built yet: no log)
+        self.look_form(self.kit, "", True, "", "")
+        self.assertEqual(self.result(f), "sent 42")
+        self.assertIn("Log: not found", self.sent_text())
+
+    def test_window_waiting(self):
+        self.assertFalse(pr.player_waiting(self.kit))
+        self.window()
+        self.assertTrue(pr.player_waiting(self.kit))   # (closed before it was sent: the next start sends it)
+
+    def test_form_request(self):
+        f = pr.form_request(self.kit, "crash", "x" * 600)
+        got = json.loads((f / "report.json").read_text(encoding="utf-8"))
+        want = json.loads((self.FIXTURES / "request-window-v1.json").read_text(encoding="utf-8"))
+        self.assertEqual((got.pop("id"), len(got.pop("text")), len(got.pop("made"))), (f.name, 500, len(want.pop("made"))))
+        del want["id"], want["text"]
+        self.assertEqual(got, want)
+        self.assertEqual([p.name for p in f.iterdir()], ["report.json"])
+
+    def test_form_zenity(self):
+        self.assertEqual(pr.player_form(self.kit, form=self.form("Door or switch\tIt stays shut"), look=self.look_form), 0)
+        self.assertEqual(self.asked[-1][-1], "Sent (report #42). Thank you!")
+        self.assertIn("Kind: door", self.sent_text())
+        self.assertIn("Said: It stays shut", self.sent_text())
+
+    def test_form_cancel_sends_nothing(self):
+        for tools, answers in ((("zenity",), [None]), (("kdialog",), [None]), (("kdialog",), ["door", None])):
+            self.assertEqual(pr.player_form(self.kit, form=self.form(*answers, tools=tools), look=self.fail), 0)
+            self.assertEqual(self.requests(), [])
+
+    def test_form_too_little(self):
+        pr.player_form(self.kit, form=self.form(" \tshort", "\tlong enough words"), look=self.look_form)
+        self.assertEqual(self.asked[1][-1], pr.PLAYER_FORM_SHORT)
+        self.assertIn("Kind: other", self.sent_text())
+        self.assertEqual(len(self.requests()), 1)
+
+    def test_form_kdialog(self):
+        pr.player_form(self.kit, form=self.form("boss", "", tools=("kdialog",)), look=self.look_form)
+        self.assertIn("Kind: boss", self.sent_text())
+        self.assertIn("Said: (nothing typed)", self.sent_text())
+
+    def test_form_terminal(self):
+        for last, sent in (("n", 0), ("", 0), ("y", 1)):
+            left, said = ["2", "The door", last], []
+            form = pr.PlayerForm(env={}, which=lambda n: None, read=lambda _: left.pop(0), out=said.append, isatty=True)
+            pr.player_form(self.kit, form=form, look=self.look_form)
+            self.assertEqual(len(self.calls), sent)
+        self.assertEqual(said[-1], "Sent (report #42). Thank you!")
+
+    def test_form_nowhere_to_ask(self):
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            self.assertEqual(pr.player_form(self.kit, form=self.form(tools=()), look=self.fail), 1)
+        self.assertIn("--report", err.getvalue())
+
+    def test_form_said(self):
+        f = pr.form_request(self.kit, "other", "words enough")
+        self.assertIn("next start", pr.form_said(f))
+        for line, said in (("sent", "Sent. Thank you!"), ("sent 7", "report #7"), ("kept offline", "No internet"), ("kept dev", "test build"),
+                           ("limit", "Too many"), ("held bot too old", "collect-logs.sh")):
+            pr.write_player_result(f, line)
+            self.assertIn(said, pr.form_said(f))
+
+    def test_golden(self):
+        f = self.request()
+        self.assertEqual([r for _, r in self.look(self.sent)], ["sent"])
+        self.assertEqual(self.result(f), "sent 42")
+        self.assertEqual(self.calls[0][1], self.golden["id"])
+        s = pr.read_send_state(self.kit.send_state)
+        self.assertEqual((s["send"], s["ask"], s["install"]), ("", 0, self.calls[0][0]))   # (automatic reports: still unanswered)
+        text = self.sent_text()
+        self.assertEqual(text.replace("\r\n", "\n"), (self.FIXTURES / "upload-v1.txt").read_text(encoding="utf-8"))
+        self.assertIsNone(re.search(r"(?<!\r)\n", text))
+        with zipfile.ZipFile(self.zips("sent")[0]) as z:
+            self.assertEqual(sorted(z.namelist()), ["picture.png", "problem-report.txt"])
+            self.assertEqual(z.read("picture.png"), (f / "picture.png").read_bytes())
+        self.assertEqual(self.look(self.sent), [])
+        self.assertEqual(len(self.calls), 1)
+        self.assertEqual(list(self.kit.send_dir.glob("*.player")), [])
+
+    def test_masked(self):
+        f = self.request(text="My friend Saria at 203.0.113.9 on testpc-01 said: invite code: ABCDE-FGHJK-LMNPQ. See "
+                              "myhost.duckdns.org. C:\\Users\\Bob\\x broke", scene="10.1.2.3 x", form="a\nb", module="v<1>",
+                         players="many", kind="other thing",
+                         log=["[hos host] coop: player 2 'Saria' joined", "[hos host] coop: lost 203.0.113.9:27510 of Saria",
+                              "[hos host] coop: relay myhost.duckdns.org:27510", "[hos host] vk: a frame",
+                              "[hos host] coop: " + "y" * 500, "[hos host] coop: bell\x07 testuser"])
+        self.look(self.sent)
+        self.assertEqual(self.result(f), "sent 42")
+        t = self.sent_text()
+        self.assertIsNone(re.search(r"Saria|203\.0\.113|testpc-01|ABCDE|duckdns|Bob|testuser|10\.1\.2\.3|\x07|vk: a frame", t), t)
+        self.assertIn("Said: My friend <name> at <public-1> on <pc> said: invite code: (removed)", t)
+        self.assertNotIn("a part with an address", t)
+        for want in ("See <address>. ", "Kind: other      Picture: yes      About: -", "? players", "form ab,",
+                     "Module: v1 (", "Log: the last 5 lines"):
+            self.assertIn(want, t)
+        self.assertLessEqual(max(len(l) for l in t.split("\r\n")), 300)
+
+    def test_codes_and_own_name(self):
+        f = self.request(text="Join HPAJ-ZC7K or s-0abcdefghjkmn or abcde-fghjk-lmnpq-rstuv-wx, says Cucco-5515. Door-side Wall-Trap ok",
+                         log=["[hos host] coop: name: none in coop.ini: now Cucco-5515",
+                              "[hos host] coop: host: relay: join code HPAJ-ZC7K. Give your friends HPAJ-ZC7K@203.0.113.9:27530 "
+                              "(Join.bat takes it as the server address)",
+                              '[hos host] coop: join: room "lake-gang" found on the relay: connecting through it'])
+        self.look(self.sent)
+        self.assertEqual(self.result(f), "sent 42")
+        t = self.sent_text()
+        self.assertIsNone(re.search(r"HPAJ|0abcdef|lmnpq|Cucco|lake-gang|203\.0", t), t)
+        self.assertIn("Said: Join <code> or <code> or <code>, says <name>. Door-side Wall-Trap ok", t)
+        self.assertIn("join code <code>. Give your friends <code>@<public-", t)
+
+    def test_mark_with_no_zip(self):
+        f = self.request()
+        self.kit.send_dir.mkdir(parents=True, exist_ok=True)
+        (self.kit.send_dir / f"20260101-000000-{f.name}.zip.player").write_text(str(f), encoding="utf-8")
+        self.look(self.sent)
+        self.assertEqual(self.result(f), "sent 42")
+        self.assertEqual(list(self.kit.send_dir.glob("*.player")), [])
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "flock")
+    def test_the_next_game_has_its_own_watch(self):
+        """The game before is closed and its watch still sends: the next game's watch looks all the same."""
+        looks, starts = [], ["7", "7", "8"]
+        with pr.Lock(self.kit.logs, "player-watch-1", 0):
+            pr.player_watch(self.kit, 2, "v", USER, PC, sleep=lambda s: None, start=lambda pid: starts.pop(0),
+                            look=lambda kit, version, dirs, pending=False, **k: looks.append(pending))
+        self.assertEqual(looks, [False, True])
+        self.assertFalse((self.kit.logs / ".problem-player-watch-2.lock").exists())
+
+    def test_nothing_typed_and_a_long_log(self):
+        self.request(text="", picture=None, role="solo", players=1, log=[f"[hos host] coop: line {i} " + "z" * 270 for i in range(1, 901)])
+        self.look(self.sent)
+        t = self.sent_text()
+        self.assertIn("Said: (nothing typed)\r\n", t)
+        self.assertIn("Session: solo, 1 players", t)
+        self.assertLessEqual(len(t.encode("utf-8")), 96 * 1024)
+        self.assertIn("line 900 ", t)
+        self.assertIn(f"Log: the last {t.count('coop: line')} lines", t)
+
+    def test_marker(self):
+        f = self.request()
+        self.log.write_text("[hos host] coop: no marker yet\n", encoding="utf-8")
+        self.assertEqual(self.look(self.sent), [])
+        self.assertEqual(self.result(f), "")
+        os.utime(f / "report.json", (time.time() - 20,) * 2)
+        self.look(self.sent)
+        self.assertIn("\r\nLog: not found\r\n", self.sent_text())
+
+    def test_marker_far_behind(self):
+        self.request()
+        self.addCleanup(setattr, pr, "PLAYER_LOG_WINDOW", pr.PLAYER_LOG_WINDOW)
+        pr.PLAYER_LOG_WINDOW = 4096
+        with open(self.log, "a", encoding="utf-8") as g:
+            g.write("[hos host] vk: later\n" * 2000)
+        self.look(self.sent)
+        self.assertIn("Log: the last 5 lines", self.sent_text())
+
+    def test_not_a_request(self):
+        f = self.request()
+        (f / "report.json").unlink()
+        self.assertEqual(self.look(self.sent), [])
+        self.assertEqual(self.result(f), "")
+        os.utime(f, (time.time() - 90000,) * 2)
+        self.look(self.sent, pending=True)
+        self.assertFalse(f.exists())
+        f = self.request()
+        (f / "report.json").write_text('{"v":1,"id":"x"', encoding="utf-8")
+        self.look(self.sent)
+        self.assertEqual(self.result(f), "held report not readable")
+
+    @staticmethod
+    def png(w, h, form=b"\x08\x02\0\0\0", extra=b"", data=bytes(20)):
+        def chunk(kind, d):
+            return len(d).to_bytes(4, "big") + kind + d + bytes(4)
+        return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", w.to_bytes(4, "big") + h.to_bytes(4, "big") + form) + extra
+                + chunk(b"IDAT", data) + chunk(b"IEND", b""))
+
+    def test_picture_rules(self):
+        png = self.png
+        self.assertEqual(pr.picture_problem(png(640, 360)), "")
+        self.assertEqual(pr.picture_problem((self.FIXTURES / "request-v1" / "picture.png").read_bytes()), "")
+        text = (3).to_bytes(4, "big") + b"tEXtA\0B" + bytes(4)
+        for bad in (png(641, 360), png(640, 361), png(0, 5), png(8, 6, b"\x08\x06\0\0\0"), png(8, 6, b"\x10\x02\0\0\0"),
+                    png(8, 6, b"\x08\x02\0\0\x01"), png(8, 6, extra=text), png(8, 6) + b"abc", png(8, 6)[:61], bytes(100),
+                    png(8, 6, data=bytes(819200))):
+            self.assertNotEqual(pr.picture_problem(bad), "")
+
+    def test_picture_left_out(self):
+        self.request(picture=self.png(641, 360))
+        self.look(self.sent)
+        self.assertIn("Picture: no (not taken)", self.sent_text())
+        for z in self.zips("sent"):
+            z.unlink()
+        big = self.png(640, 360, data=os.urandom(700000))
+        f = self.request("d" * 32, picture=big)
+        self.look(self.sent)
+        self.assertEqual(self.result(f), "sent 42")
+        self.assertIn("Picture: yes", self.sent_text())   # (it does not shrink, and still fits the bot's 900 KB)
+        for z in self.zips("sent"):
+            z.unlink()
+        self.addCleanup(setattr, pr, "PLAYER_ZIP_BYTES", pr.PLAYER_ZIP_BYTES)
+        pr.PLAYER_ZIP_BYTES = 512 * 1024
+        f = self.request("c" * 32, picture=big)
+        self.look(self.sent)
+        self.assertEqual(self.result(f), "sent 42")
+        self.assertIn("Picture: no (too large)", self.sent_text())
+
+    def test_gate(self):
+        z = pr.write_zip({"problem-report.txt": "Squadala! problem report: 1 new problem(s)\r\n", "picture.png": self.png(8, 6)}, self.root / "a.zip")
+        self.assertTrue(pr.check_zip(z).startswith("file name"))
+        head = pr.PLAYER_HEADER + self.golden["id"] + "\r\n"
+        z = pr.write_zip({"problem-report.txt": head, "crash-record-1.txt": "x"}, self.root / "b.zip")
+        self.assertEqual(pr.check_zip(z), "files")
+        z = pr.write_zip({"problem-report.txt": head, "picture.png": self.png(8, 6)}, self.root / "c.zip")
+        self.assertEqual(pr.check_zip(z), "")
+
+    def test_offline_then_sent(self):
+        f = self.request()
+        never = lambda *a: self.fail("must not be called")  # noqa: E731
+        self.look(lambda *a: ("retry", "no answer"))
+        self.assertEqual(self.result(f), "kept offline")
+        self.assertEqual(self.look(never), [])
+        auto = pr.write_zip({"problem-report.txt": "Squadala! problem report: 1 new problem(s)\r\n"},
+                            self.kit.send_dir / f"20261121-000000-{'b' * 32}.zip")
+        self.assertTrue(pr.player_waiting(self.kit))
+        self.assertEqual([r for _, r in self.look(self.sent, pending=True)], ["sent"])
+        self.assertEqual(self.result(f), "sent 42")
+        self.assertTrue(auto.exists())   # (automatic reports are not on)
+        pr.set_choice(self.kit, True)
+        mark = auto.with_name(auto.name + ".player")
+        mark.write_text(str(f), encoding="utf-8")
+        self.assertEqual(pr.send_queue(self.kit, "https://x.example/v1", never), [])
+        mark.unlink()
+        self.assertEqual(len(pr.send_queue(self.kit, "https://x.example/v1", self.sent)), 1)
+        os.utime(f / "result.txt", (time.time() - 90000,) * 2)
+        self.look(self.sent, pending=True)
+        self.assertFalse(f.exists())
+
+    def test_the_bots_other_answers(self):
+        f = self.request()
+        self.look(lambda *a: ("refused", "answer 422"))
+        self.assertEqual(self.result(f), "held bot too old")
+        self.assertIn("collect-logs", (self.kit.send_dir / "result.txt").read_text(encoding="utf-8"))
+        a, b = self.request("c" * 32, age=40), self.request("d" * 32, under="bug-reports", age=20)
+        answers = [("retry", "answer 429"), ("duplicate", "report #9")]
+        self.look(lambda *_: answers.pop(0))
+        self.assertEqual({self.result(a), self.result(b)}, {"limit", "sent 9"})
+
+    def test_day_limit_and_test_kit(self):
+        for _ in range(10):
+            self.assertTrue(pr.player_day(self.kit))
+        f = self.request()
+        self.look(lambda *a: self.fail("must not be called"))
+        self.assertEqual((self.result(f), self.zips()), ("limit", []))
+        self.assertTrue(pr.player_day(self.kit, "2099-01-01"))
+        (self.kit.send_dir / "player-day.txt").unlink()
+        f = self.request("c" * 32)
+        self.assertEqual(self.look(None, "kit: test"), [])
+        self.assertEqual((self.result(f), self.zips(), len(self.zips("held"))), ("kept dev", [], 1))
+
+    def test_logs_and_watch(self):
+        (self.kit.logs / "game-output.log").write_text("x\n")
+        (self.kit.logs / "game-output-player2.log").write_text("x\n")
+        self.assertEqual({Path(f).name for f in pr.player_logs(self.kit)}, {"game-output.log", "game-output-player2.log"})
+        looks, starts = [], ["7", "7", "7", "8"]   # (the process id is another process's at the fourth look)
+        pr.player_watch(self.kit, 1, "v", USER, PC, sleep=lambda s: None, start=lambda pid: starts.pop(0),
+                        look=lambda kit, version, dirs, pending=False, **k: looks.append(pending))
+        self.assertEqual(looks, [False, False, True])
+
+    def test_start_sh_starts_the_watch(self):
+        text = (Path(pr.__file__).parent / "start.sh").read_text(encoding="utf-8")
+        self.assertIn('player-watch-bg "$$"', text)
+        self.assertEqual(len(re.findall(r"^ +kit_player_watch$", text, re.M)), 2)   # (one game, local co-op)
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "/proc and flock")
+    def test_watch_as_the_kit_runs_it(self):
+        (self.root / "kit" / "VERSION.txt").write_text(self.RELEASE + "\n")
+        self.game = self.root / "kit" / "data" / "game"
+        self.game.mkdir()
+        self.log = self.game / "longshot_log.txt"
+        pr.set_choice(self.kit, False)
+        env = {**os.environ, "OOT_COOP_PROBLEM_SEND_URL": "http://127.0.0.1:1/v1/problem-report"}
+        cmd = [sys.executable, "-I", "-B", pr.__file__, "--kit", str(self.root / "kit"), "player-watch"]
+        with subprocess.Popen(["sleep", "60"]) as game:
+            w = subprocess.Popen(cmd + [str(game.pid)], env=env)
+            try:
+                time.sleep(1)
+                self.assertEqual(subprocess.run(cmd + [str(game.pid)], env=env, timeout=20).returncode, 0)   # (a second one ends)
+                f = self.request()
+                end = time.monotonic() + 30
+                while not self.result(f) and time.monotonic() < end:
+                    time.sleep(0.2)
+                self.assertEqual(self.result(f), "kept offline")
+                self.assertIsNone(w.poll())
+            finally:
+                game.kill()
+                game.wait()
+            self.assertEqual(w.wait(20), 0)
 
 
 class PackTail(unittest.TestCase):
@@ -2532,6 +2950,34 @@ class IntendedRefusalLines(unittest.TestCase):  # tool-problem-filter-refusals-0
             self.assertEqual(pr.line_kind(line), "", line)
         for line in (hit + "refused, another reason", intro + ": our game did not take it"):
             self.assertEqual(pr.line_kind(line), "problem", line)
+
+
+class BossAskedEventLine(unittest.TestCase):  # fix-problem-filter-boss-asked-0152 (row 2368)
+    def test_event_ask_note_is_routine_longer_line_counts(self):
+        asked = "[hos host] coop: boss: the game asked the event "
+        for tail in ("'Dm_SY_BancChangeArrive_InsideTheDekuTree_01' (not taken)",
+                     "'InsideTheDekuTree_BossArea_ShutIn' (not taken): refused by co-op"):
+            self.assertEqual(pr.line_kind(asked + tail), "", tail)
+        self.assertEqual(pr.line_kind(asked + "'InsideTheDekuTree_BossArea_ShutIn' (not taken): our game failed"), "problem")
+
+
+class VariationPutInLine(unittest.TestCase):  # fix-problem-filter-variation-put-0152 (rows 2376-2378)
+    def test_variation_status_is_routine_other_not_taken_counts(self):
+        put = "[hos host] coop: bosses: Enemy_IronKnuckle_Black: variation put in, not taken yet: "
+        for tail in ("verb 112 plain (seq 1391)", "verb 22 'Quick' (seq 3873)", "verb 22 plain (seq 705) after 3 more plain"):
+            self.assertEqual(pr.line_kind(put + tail), "", tail)
+        self.assertEqual(pr.line_kind(put + "verb 22 plain (seq 705): failed"), "problem")
+        other = "[hos host] coop: bosses: Enemy_IronKnuckle_Black: its own move made late was not taken"
+        self.assertEqual(pr.line_kind(other), "problem")
+
+
+class BossCopyCctLine(unittest.TestCase):  # fix-problem-filter-boss-cct-0152 (row 2386)
+    def test_one_writer_notes_are_routine_other_refused_counts(self):
+        cct = "[hos host] coop: bosses: boss copy CCT: Enemy_DungeonBoss_Ganondorf: "
+        for tail in ("its own ask for move state 1 refused (its owner's 2): one writer, the body stays in its owner's state (design-boss-rally-0151 P-B)",
+                     "own asks refused 1 while a copy (design-boss-rally-0151 P-B)"):
+            self.assertEqual(pr.line_kind(cct + tail), "", tail)
+        self.assertEqual(pr.line_kind(cct + "own asks refused 36"), "problem")
 
 
 class SteamLobbyRefusedLine(unittest.TestCase):
