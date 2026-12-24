@@ -294,7 +294,7 @@ public:
     // far-skip is refused too, or their AI never reads what it was told. The walk's, each time; at most kLookCap.
     void PublishLooks(const std::vector<std::uint64_t>& looks);
     void Clear();  // nothing held (a scene change, the session's end)
-    // LICHII_COOP_COPY_AWAKE (on unless "0"): off empties the table and keeps it empty.
+    // LICHII_COOP_COPY_AWAKE (on unless "0"): off empties the table and keeps it empty (the told switches' too).
     void SetOn(bool on);
     bool On() const { return on_.load(std::memory_order_relaxed); }
     // The far-skip ask at `site` (kSiteCalc, kSiteLevel) for `actor`: true = refuse the skip (counted).

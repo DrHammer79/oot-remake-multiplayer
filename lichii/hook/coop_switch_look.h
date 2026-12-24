@@ -149,6 +149,7 @@ private:
     std::uint64_t wanted_ms_ = 0;
     std::vector<std::string> notes_;
     std::map<std::uint64_t, std::uint64_t> awake_;  // by actor: until when
+    bool over_ = false;                // more of them than the table takes: said once
     std::deque<std::uint64_t> frame_;  // still to look at this frame
     std::uint64_t block_ = 0;          // for the animation call only: the request, then a cell for each command
     bool asked_malloc_ = false;
