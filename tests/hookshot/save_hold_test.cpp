@@ -28,6 +28,33 @@ TEST_CASE("save hold: each holder is named") {
     CHECK(HeldBy(s) == "the game's busy bits; Link +0x1c34");
 }
 
+TEST_CASE("save hold: the verbs, floors and waters the game does not save in") {
+    Seen s;
+    s.link = true;
+    s.verb = 40;   // Wait
+    CHECK_FALSE(HoldingVerb(s));
+    s.verb = 35;   // Slide
+    CHECK(HoldingVerb(s));
+    s.verb_pass = 4;
+    CHECK_FALSE(HoldingVerb(s));
+    s.verb = 156;   // PreAbyss: never passed over
+    CHECK(HoldingVerb(s));
+    s = Seen{};
+    s.link = true;
+    s.water = 0.2f;
+    s.water_kind = 0x21;
+    CHECK(HeldBy(s) == "nothing we read");
+    s.water_kind = 3;
+    CHECK(HeldBy(s) == "the water he stands in");
+    s.water = 0.0f;
+    s.hit_bits = 1;
+    s.hit_on = 1;
+    s.hit_kind = 5;
+    CHECK(HeldBy(s) == "the floor's kind");
+    s.hit_bits = 4;
+    CHECK(HeldBy(s) == "the floor's bit 2");
+}
+
 TEST_CASE("save hold: Link's sign is told by the places") {
     Seen s;
     s.link = true;

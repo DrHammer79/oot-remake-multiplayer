@@ -1730,7 +1730,7 @@ coop::host::save::Planner::Refusal AutoSaveRefusalStep(std::uint64_t mgr, std::s
 // that has stood 10 s is logged once with what holds it, and once more when it is used up. Read only (coop_save_hold.h).
 constexpr std::uint64_t kHoldLookUs = 1'000'000;
 
-CoopSaveHold::Seen ReadSaveHold(std::uint64_t mgr) {
+CoopSaveHold::Seen ReadSaveHold(std::uint64_t mgr, bool with_link) {
     using namespace CoopSaveHold;
     const auto get = [](std::uint64_t at, auto& v) {
         std::remove_reference_t<decltype(v)> got{};
@@ -1766,7 +1766,13 @@ CoopSaveHold::Seen ReadSaveHold(std::uint64_t mgr) {
         get(b + kEventBits, s.event_bits);
     }
     if (const std::uint64_t busy = ptr(ptr(base + kBusyGot))) get(busy + kBusyBits, s.busy);
-    const std::uint64_t link = CoopObjects::OurLinkActor().value_or(0);
+    s.hold_bool = CoopHookshot::GameBoolNow(kHoldBool) == 1;
+    // (OurLinkActor is the session's walk: with no session, which is when a Join asks, it knows no Link. So he is looked
+    // for in the actor list, only for the one line of a hang; the list can change under a read: three tries.)
+    std::uint64_t link = with_link ? CoopObjects::OurLinkActor().value_or(0) : 0;
+    for (int i = 0; with_link && link == 0 && i < 3; ++i) {
+        link = CoopObjects::FindOurLinkActor(g_system, base).value_or(0);
+    }
     const std::uint64_t table = link != 0 ? ptr(link + CoopDbno::Body::addr::kActorComponents) : 0;
     const std::uint64_t work = table != 0 ? ptr(table + CoopDbno::Body::addr::kComponentWork) : 0;
     get(mgr + kMgrPlace, s.mgr_place);
@@ -1782,6 +1788,29 @@ CoopSaveHold::Seen ReadSaveHold(std::uint64_t mgr) {
         get(work + kWorkSafe, s.safe);
         get(work + kWorkBits1c, s.bits1c);
         get(work + kWorkLate, s.late);
+        get(work + kWorkVerbBits, s.verb_bits);
+        get(work + kWorkVerbPass, s.verb_pass);
+        if (const std::uint64_t bsa = ptr(table + kTableBsa)) {
+            if (const std::uint64_t action = ptr(bsa + kBsaAction)) {
+                get(action + kActionVerb, s.verb);
+                if (s.verb == kVerbNested) get(action + kActionVerbUnder, s.verb);
+            }
+        }
+        std::uint64_t ground = table;
+        for (const std::uint64_t step : kTableGround) ground = ptr(ground + step);
+        if (ground != 0) {
+            if (const std::uint64_t hit = ptr(ground + kGroundHit)) {
+                get(hit + kHitBits, s.hit_bits);
+                get(hit + kHitOn, s.hit_on);
+                get(hit + kHitKind, s.hit_kind);
+            }
+            if (const std::uint64_t in = ptr(ground + kGroundWater)) {
+                if (const std::uint64_t water = ptr(in + kWaterAt)) {
+                    get(water + kWaterDepth, s.water);
+                    get(water + kWaterKind, s.water_kind);
+                }
+            }
+        }
     }
     return s;
 }
@@ -1810,20 +1839,22 @@ void WatchAutoSave() {
     if (now < next_us) return;
     next_us = now + kHoldLookUs;
     const std::uint64_t mgr = AutoSaveMgrByReads();
-    const auto s = mgr != 0 ? ReadSaveHold(mgr) : CoopSaveHold::Seen{};
+    auto s = mgr != 0 ? ReadSaveHold(mgr, false) : CoopSaveHold::Seen{};
     const auto what = watch.Step(now, CoopSaveHold::Marked(s));
     if (what == CoopSaveHold::Watch::What::used) {
         LOG_INFO(Core, "coop: save: the held autosave ask is used up (phase {})", unsigned(s.phase));
     }
     if (what != CoopSaveHold::Watch::What::hung) return;
+    s = ReadSaveHold(mgr, true);
     LOG_WARNING(Core, "coop: save: our game has held an autosave ask for {} s: {} (phase {}, flags {:#x}, mgr {:#x}/{:#x}, "
                       "event {:#x}/{:#x} '{}', bits {:#x}, busy {:#x}, Link safe {} +21 {:#x} +2b {:#x} +2c {:#x} +13d0 {:#x} "
-                      "+1c34 {:#x} +1c44 {:#x} +15d4 {}, at {:.1f} {:.1f} {:.1f}, safe at {:.1f} {:.1f} {:.1f}, given "
+                      "+1c34 {:#x} +1c44 {:#x} +15d4 {}, verb {} ({:#x}/{:#x}), floor {:#x}/{:#x} kind {:#x}, water {} kind {:#x}, at {:.1f} {:.1f} {:.1f}, safe at {:.1f} {:.1f} {:.1f}, given "
                       "{:.1f} {:.1f} {:.1f})",
                 CoopSaveHold::kHungUs / 1'000'000, CoopSaveHold::HeldBy(s), unsigned(s.phase), unsigned(s.flags), s.run,
                 s.sw, s.event_a, s.event_b, s.event_name, s.event_bits, s.busy, unsigned(s.safe), unsigned(s.work21),
-                unsigned(s.work2b), s.work2c, s.state, s.bits1c, unsigned(s.late), s.timer, s.place[0], s.place[1],
-                s.place[2], s.safe_place[0], s.safe_place[1], s.safe_place[2], s.mgr_place[0], s.mgr_place[1],
+                unsigned(s.work2b), s.work2c, s.state, s.bits1c, unsigned(s.late), s.timer, s.verb, unsigned(s.verb_bits),
+                unsigned(s.verb_pass), unsigned(s.hit_bits), unsigned(s.hit_on), s.hit_kind, s.water, s.water_kind,
+                s.place[0], s.place[1], s.place[2], s.safe_place[0], s.safe_place[1], s.safe_place[2], s.mgr_place[0], s.mgr_place[1],
                 s.mgr_place[2]);
 }
 
