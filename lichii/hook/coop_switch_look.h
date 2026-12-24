@@ -20,8 +20,8 @@
 //   timed_eye    Obj_EyeSwitch_A_05: its own animation commands OnWait and OffWait (writes no output).
 //   timed_plate and weight_plate while the switch share only waits (Look::look_only: our asker could still fire, and
 //                BootUp would make the plate write the OnState that raises it): its own animations Button_Pushed and
-//                Lock_Locked on their partial slots, let go with Button_Wait and Lock_Wait. Off (Looker::ShowWaiting):
-//                in the game the collar closed but the button stayed up (lane run NEXT2-235), so such a plate is left alone.
+//                Lock_Locked on their partial slots, let go with Button_Wait and Lock_Wait, and its button held down
+//                by its slider (below). Also when BootUp cannot be set (lane run NEXT2-235, 2b).
 //   hammer       Obj_HammerSwitch_A_01: board IsFirstOn 0, then CurrentState 1 (its press animation, then 2 itself).
 //   crystal      the SwitchHitOnce ones: board bool Active.
 //
@@ -29,6 +29,13 @@
 // setting AlwaysCalcSkipInFront): the value is set and no AI reads it, so the eye stayed open (lane run NEXT2-222). A
 // told switch is therefore kept awake for kAwakeMs (Looker::Awake, CoopCopyAwake::Table::PublishLooks). kCheckMs after
 // the telling it is read back: a value put back is set again, an eye that still shows open plays OnWait.
+//
+// The button of a floor plate is a body on a slider, pushed up by a motor: while it is up, its animation does not move
+// it (lane run NEXT2-235: the collar closed, the button stayed up). The plate's AI holds a pressed one down by setting
+// the slider's up end to its pressed end (node 10 of its root graph); so do we (Looker::Slide). The AI also turns the
+// plate On when the button is within DistanceThreshold_ToOn of the pressed end, whoever put it there, so for that time
+// the pressed end is moved kPastPressed further. Let go: the up end first, the pressed end once the button is up. Our
+// own player on it: both ends back at once, their press is the game's own.
 //
 // Two sources: the lines the switch share holds or waits for (look_only), and the room
 // events of coop_eye_switch.h's table once our game has them played. latch_plate, hammer and crystal write OnState
@@ -73,6 +80,23 @@ inline constexpr std::uint64_t kWantMs = 2000;    // no walk this long (a load):
 inline constexpr std::uint64_t kAwakeMs = 5000;   // a switch told, or let go, is kept awake this long
 inline constexpr std::uint64_t kCheckMs = 1000;   // a told switch is read back this often
 inline constexpr int kRetells = 5;                // told again at most, one hold
+inline constexpr std::uint64_t kRiseMs = 3000;    // a button let go that is not up by then: its slider is put back anyway
+
+// The button's slider, as the game's own nodes walk it (QueryPhysicsSliderConstraintIsOnTheEdge, main+0xc0b810).
+namespace slider {
+inline constexpr std::uint64_t kActorParts = 0x270, kPartPhysics = 0x50, kPhysics = 0x20;  // actor to its physics
+inline constexpr std::uint64_t kConstraintSet = 0xd8, kConstraints = 0x20;  // physics to its list of constraints
+inline constexpr std::uint64_t kListCount = 0x10, kListItems = 0x18;        // the list: s32 count, pointers to items
+inline constexpr std::uint64_t kItemName = 0x00, kItemConstraint = 0x20;    // an item: the name's hash, the constraint
+inline constexpr std::uint64_t kData = 0x38;                                // the constraint's slider data
+inline constexpr std::uint64_t kUpEnd = 0x64, kPressedEnd = 0x68;  // f32, metres: SliderLimitMax and SliderLimitMin
+inline constexpr std::uint64_t kBodies[] = {0x110, 0x118};         // the constraint's two bodies (one may be null)
+inline constexpr std::uint64_t kBodyY = 0x9c;                      // f32: y in a body's 3x4 transform at +0x80
+// (constraint, s0): what the node OneShotPhysicsSliderConstraintSetSliderLimit calls; both wake the bodies.
+inline constexpr std::uint64_t kSetUpEnd = 0x38a2950, kSetPressedEnd = 0x8302f0;
+}  // namespace slider
+inline constexpr float kPastPressed = 1.0f;                        // metres
+inline constexpr float kMinStroke = 0.02f, kMaxStroke = 2.0f;      // a slider read outside these is left alone
 
 struct Look {
     std::uint64_t address = 0;
@@ -109,12 +133,11 @@ public:
     std::optional<CoopPuppet::Call> Step(CoopPuppet::Guest& guest, bool after_call, std::uint64_t result,
                                          std::uint64_t now_ms);
     std::vector<std::string> TakeNotes();
-    // Show a plate the share only waits for (look_only) by its animations. Off: it is left as it is.
-    void ShowWaiting(bool on);
     // The switches to keep awake now (present thread, after Want).
     std::vector<std::uint64_t> Awake(std::uint64_t now_ms);
 
 private:
+    enum class Slid : std::uint8_t { no, end_moved, down };  // its own; the pressed end moved; the up end too
     struct State {
         std::string_view name;
         Kind kind = Kind::none;
@@ -122,6 +145,13 @@ private:
         bool let_go = false;           // the release has begun
         bool ours = false;             // Look::ours at any walk of this hold
         bool look_only = false;        // Look::look_only; once told by its input it stays so
+        bool no_input = false;         // its BootUp cannot be set: shown as if look_only
+        bool on_it = false;            // Look::ours of the last walk
+        Slid slid = Slid::no;
+        bool no_slider = false;        // none found, or its ends make no sense: said once
+        float up_end = 0.0f, pressed_end = 0.0f;  // the slider's own, while slid
+        float y[2] = {};               // its bodies' height before
+        std::uint64_t rise_ms = 0;     // the up end was put back
         std::size_t step = 0;          // of the kind's steps, done so far
         int retells = 0;
         bool checked = false;          // the read-back line is said
@@ -143,6 +173,8 @@ private:
                                          std::int32_t slot = 0);
     std::optional<CoopPuppet::Call> PlayPart(CoopPuppet::Guest& guest, std::uint64_t actor, State& s, bool lock,
                                              bool on, std::uint64_t now_ms);
+    std::optional<CoopPuppet::Call> Slide(CoopPuppet::Guest& guest, std::uint64_t actor, State& s,
+                                          std::uint64_t now_ms);
     std::optional<CoopPuppet::Call> Check(CoopPuppet::Guest& guest, std::uint64_t actor, State& s,
                                           std::uint64_t now_ms);
     void Release(State& s, std::uint64_t now_ms);
@@ -155,7 +187,6 @@ private:
     std::uint64_t wanted_ms_ = 0;
     std::vector<std::string> notes_;
     std::map<std::uint64_t, std::uint64_t> awake_;  // by actor: until when
-    bool show_waiting_ = false;
     bool over_ = false;                // more of them than the table takes: said once
     std::deque<std::uint64_t> frame_;  // still to look at this frame
     std::uint64_t block_ = 0;          // for the animation call only: the request, then a cell for each command
