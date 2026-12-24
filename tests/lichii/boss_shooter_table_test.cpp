@@ -4,6 +4,7 @@
 #include <doctest/doctest.h>
 
 #include <array>
+#include <cmath>
 #include <cstring>
 #include <map>
 #include <optional>
@@ -1642,6 +1643,58 @@ TEST_CASE("boss rally P-A: a copy makes the owner's reflect, ends it at its boss
     sleep.kind = Kind::sleep;
     t.Receive(kBoss, List(8, {PrepareShot(5, kLightBall, 2), ShootShot(6, kLightBall, 2), reflect, sleep}));
     CHECK_FALSE(t.Step(g, false, 0, kMain, 1400));
+}
+
+// fix/boss-rally-fable-0152: the returner's own ball flew through the boss copy and out of the arena: it was ended only
+// after the owner's reflect had come, and only within 1.5 m of his root, while the ball flies at his body 2 m higher.
+TEST_CASE("boss rally: the ball our own Link sent back ends at our boss copy, with no reflect of the owner's") {
+    Table t;
+    t.SetOn(true);
+    FakeGuest g;
+    CopyShot(t, g);  // the owner's record 2 is our 7
+    MapRecord(g, kLightBall, 7, kBall);
+    At(g, kBoss, 0.0f);
+    At(g, kBall, 12.0f);
+    CHECK(t.OurReturn(g, kBall, 1.0f, 1200));
+    CHECK_FALSE(t.SentBackByOwner(g, kBall));  // ours: its hit on the copy stays our hit
+    CHECK_FALSE(t.Step(g, false, 0, kMain, 1210));
+    At(g, kBall, 4.0f);
+    CHECK_FALSE(t.Step(g, false, 0, kMain, 1300));
+    At(g, kBall, 1.0f);
+    const auto call = t.Step(g, false, 0, kMain, 1400);
+    REQUIRE(call);
+    CHECK(call->function == kMain + addr::kSleep);
+    CHECK(call->x[2] == 7);
+    CHECK_FALSE(t.Step(g, true, 1, kMain, 1400));
+    CHECK(t.GetCounts().reflect_ended == 1);
+}
+
+TEST_CASE("boss rally: a ball is at the boss near his root, over it, or once it flies past him") {
+    const std::array<float, 3> him{10.0f, 70.0f, -60.0f};
+    const auto at = [&him](float dx, float dy, float dz) {
+        return std::array<float, 3>{him[0] + dx, him[1] + dy, him[2] + dz};
+    };
+    float nearest = 1.0e9f;
+    CHECK_FALSE(Table::AtBoss(at(12.0f, 2.0f, 0.0f), him, nearest));
+    CHECK_FALSE(Table::AtBoss(at(7.0f, 2.0f, 0.0f), him, nearest));
+    CHECK(Table::AtBoss(at(1.0f, 0.5f, 0.0f), him, nearest));  // near his root
+    nearest = 1.0e9f;
+    CHECK(Table::AtBoss(at(0.5f, 2.5f, 1.0f), him, nearest));  // over his root, at his body (2.7 m from the root)
+    nearest = 1.0e9f;
+    CHECK_FALSE(Table::AtBoss(at(0.5f, 6.0f, 0.0f), him, nearest));  // far over him
+    CHECK_FALSE(Table::AtBoss(at(0.5f, -2.0f, 0.0f), him, nearest)); // under the floor he stands on
+    // It flies past him 3 m to the side: ended when it is farther again.
+    nearest = 1.0e9f;
+    CHECK_FALSE(Table::AtBoss(at(4.0f, 2.0f, 3.0f), him, nearest));
+    CHECK_FALSE(Table::AtBoss(at(0.0f, 2.0f, 3.0f), him, nearest));
+    CHECK_FALSE(Table::AtBoss(at(-0.5f, 2.0f, 3.0f), him, nearest));
+    CHECK(Table::AtBoss(at(-2.0f, 2.0f, 3.0f), him, nearest));
+    // A ball that never came near (it flies at a player 10 m from him) is not ended.
+    nearest = 1.0e9f;
+    CHECK_FALSE(Table::AtBoss(at(8.0f, 0.0f, 0.0f), him, nearest));
+    CHECK_FALSE(Table::AtBoss(at(10.0f, 0.0f, 0.0f), him, nearest));
+    float nan = 1.0e9f;
+    CHECK_FALSE(Table::AtBoss({std::nanf(""), 0.0f, 0.0f}, him, nan));
 }
 
 // Row 2207 (Barinade: "the game refused our prepare of key 0xf9cc0b80"; the same for every boss with a Shooter).

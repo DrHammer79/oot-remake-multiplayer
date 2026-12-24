@@ -2096,6 +2096,12 @@ public:
     };
     std::vector<RallyIn> TakeRallyIn() { return std::exchange(rally_in_, {}); }
     // fix-phantom-ganon-rally-0152: our bosses (addresses) a player's returned ball hit but did not put down.
+    // fix-rally-ball-dies-on-copy-0152: player `from`'s applied return whose ball ended before it reached our boss: his
+    // own knock-down move is asked (TakeKnockDowns), unless he is down already or that player's stun is on its way.
+    void BallLost(std::uint64_t address, std::uint8_t from, std::uint8_t self, std::uint64_t now_us);
+    // fix/boss-rally-fable-0152: player `from`'s applied return whose ball reached our boss here. The game's own parry
+    // or fall is watched for kStunWatchUs; neither (the ball flew through him): his own knock-down move is asked.
+    void BallReached(std::uint64_t address, std::uint8_t from, std::uint8_t self, std::uint64_t now_us);
     std::vector<std::uint64_t> TakeKnockDowns() { return std::exchange(knock_downs_, {}); }
     // Row 63 (Gold Skulltulas Shared): placed Gold Skulltulas whose owner said they died, since the last
     // call, with where our copy was: the world sync owes this game their tokens (WorldSync::OweToken).
@@ -2573,6 +2579,10 @@ private:
         std::map<std::uint8_t, std::uint64_t> ball_back_at{};
         bool stun_in_ball = false;
         bool stun_watch_ball = false;
+        // fix/boss-rally-fable-0152: what is watched. 0: a replayed stun. 1: his own knock-down move was asked (did he
+        // fall?), 2: asked a second time. 3: another player's returned ball reached him in our game (he must bat it
+        // back or fall).
+        std::uint8_t stun_watch_kind = 0;
         std::uint64_t not_ours_said_at = 0;
         std::uint64_t off_since = 0;
         std::uint64_t off_said_at = 0;
