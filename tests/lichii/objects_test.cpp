@@ -7926,6 +7926,38 @@ TEST_CASE("objects: a copy that stood still when it became ours has its leftover
     CHECK(run(0.0f) == std::vector<std::uint64_t>{0x100});  // dug in at home
     CHECK(run(0.2f).empty());                               // 4 m/s: handed over mid-flight, it runs on
 
+    // Its owner's last word was "on the move" and then nothing came (it left, loads or crashed): the copy rests where
+    // the samples ran out, its move is not over (King Dodongo's roll ends only at a wall). Said to stand: cleared.
+    const auto silent = [](float speed, bool session_ends) {
+        Sync sync;
+        const Seen boss = Enemy(0x100, 0x11, 2, 0.0f, "Enemy_DungeonBoss_Dodongo");
+        Tick(sync, 0, {boss});
+        const proto::ObjectId id = *sync.IdOf(0x100);
+        Own(sync, id, 2, 1);
+        Tick(sync, 50 * kMs, {boss});
+        proto::ObjectSample s;
+        s.player_number = 2;
+        s.id = id;
+        s.epoch = 1;
+        s.state.time.server_time_us = 60 * kMs;
+        s.state.position = proto::Vec3{0.0f, 0.0f, 0.0f};
+        s.state.velocity = proto::Vec3{speed, 0.0f, 0.0f};
+        sync.Receive(s);
+        Tick(sync, 100 * kMs, {boss});
+        Tick(sync, 400 * kMs, {boss});
+        if (session_ends) {
+            sync.ListStandingCopies();
+        } else {
+            Own(sync, id, 1, 2);
+            Tick(sync, 450 * kMs, {boss});
+        }
+        return sync.TakeOursStanding();
+    };
+    for (const bool session_ends : {false, true}) {
+        CHECK(silent(6.0f, session_ends).empty());
+        CHECK(silent(0.0f, session_ends) == std::vector<std::uint64_t>{0x100});
+    }
+
     // The session ends while it is dug in: no owner change comes, it is our own AI's all the same. Ours was no copy.
     Sync ended;
     const std::vector<Seen> both{Enemy(0x100, 0x11, 2, 0.0f, scrub), Enemy(0x200, 0x22, 2, 0.0f, scrub)};
