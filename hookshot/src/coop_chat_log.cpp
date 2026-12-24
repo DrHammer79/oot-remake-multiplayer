@@ -621,8 +621,7 @@ void Log::SetPart(CoopPartyHud::Game& game, Pane& p, bool want, const std::array
 void Log::SetBand(CoopPartyHud::Game& game, const std::optional<CoopPartyHud::Backing>& want, float alpha) {
     if (back_.pane == 0) return;
     if (want && band_now_ != want) {
-        const std::uint64_t scratch = block_ + kBlockBytes - kScratch + 48;   // (after PathPane's and Tint's)
-        const bool set = CoopPartyHud::SizePane(game, band_, want->size, scratch) && MovePane(game, back_.pane, want->at);
+        const bool set = CoopPartyHud::SizePane(game, band_, want->size) && MovePane(game, back_.pane, want->at);
         band_now_ = set ? want : std::nullopt;
     }
     if (!want || !band_now_) {   // (never at a size not ours)

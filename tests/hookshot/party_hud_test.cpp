@@ -60,6 +60,7 @@ struct FakeGame final : party::Game {
     bool pack = true;
     int pack_slots = 3;                                  // party_hud.py SLOTS
     bool foe_pack = true;                                // the enemy hearts' set (party_hud.py foe_names, phase 3)
+    std::map<std::uint64_t, int> size_told;              // pane -> "size changed" calls
     bool back_pack = true;                               // the dark bands (party_hud.py back_names)
     bool bar_pack = true;                                // the health bars (party_hud.py bar_names)
     bool functional_listed = true;                       // the game's lookup lists the gauge's code-made animations
@@ -217,9 +218,9 @@ struct FakeGame final : party::Game {
             Write(x[0] + party::addr::kPaneFlags, &flags, sizeof flags);
             return 0;
         }
-        if (f == At(ui::addr::kPaneSetSize)) {
-            float size[2] = {};
-            Read(x[1], size, sizeof size);
+        if (f == At(party::addr::kPaneSizeDirty)) size_told[x[0]]++;
+        if (f == At(0x152b220)) {   // (the game's SetSize: w, h in s0, s1, which this call does not give: 0)
+            const float size[2] = {};
             Write(x[0] + ui::addr::kPaneSizeAt, size, sizeof size);
             return 0;
         }
@@ -1542,6 +1543,8 @@ TEST_CASE("party hud: the dark band covers the list and the foe's line, follows 
     CHECK(game.Shown("Pa_CoopBack_0"));
     CHECK(game.Shown("Pa_CoopFoeBack_0"));
     CHECK(game.shown[game.panes.at("Pa_CoopBack_0/A_Align_00")] == 0);   // (the band's own texts hidden)
+    CHECK(game.size_told[game.panes.at("Pa_CoopBack_0/W_Bg_00")] == 1);   // (the game told of the size)
+    CHECK(game.size_told[game.panes.at("Pa_CoopFoeBack_0/W_Bg_00")] == 1);
     const float one = size("Pa_CoopBack_0")[1];
     blocks.push_back({"Ruto", Quarters(12, 12)});
     REQUIRE(hud.Step(game, blocks, 0.15, nullptr, 100, {}, &foe));
