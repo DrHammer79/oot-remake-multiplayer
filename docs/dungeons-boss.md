@@ -951,8 +951,8 @@ game sets a shield's state when its move begins (main+0x2732d90) and takes it ba
 then answered for the whole fight, for whoever the manager targets, until their copy was gone (they left the session),
 and the sisters' own net was off meanwhile (it waits while `Fight::Held`). Now a player who is not up (DBNO_STATE) or
 is away (PLAYER_STATUS: dead, loading, paused, a menu, a cutscene) is no candidate, and a cycle cut by a down, a death
-or a load reads 0 until that player's shield has read 0 once (`CoopBossShield::Table`; our own Link: `Own`). Solo is
-never down: unchanged. Test: module_test "a shield cycle cut by a down". Not covered: a split-screen seat's own down.
+or a load reads 0 until that player's shield has read 0 once (`CoopBossShield::Table`; our own Link: `Own`, down or,
+in a session, dead). Solo is unchanged. Test: module_test "a shield cycle cut by a down". Not covered: a split-screen seat's own down.
 
 Not proven in a game yet: two games, Spirit Temple boss room with a Mirror Shield; the player who is NOT the boss
 owner charges and fires the shield into a sister, and the fight goes on to the next phase.

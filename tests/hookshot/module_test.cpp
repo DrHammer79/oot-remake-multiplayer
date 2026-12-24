@@ -3726,7 +3726,9 @@ TEST_CASE("fix-twinrova-reenter-charge-0152: a shield cycle cut by a down, a dea
     CHECK(puppets.find("CoopBossShield::TheTable().SetDown(dbno->player_number,") != std::string::npos);
     CHECK(puppets.find("CoopBossShield::TheTable().Forget(event.player);") != std::string::npos);
     const std::string boss = ReadFile(kRepo / "lichii" / "hook" / "coop_boss_game.cpp");
-    CHECK(boss.find("CoopBossShield::TheOwn().SetDown(CoopDbno::OurLinkState() != CoopDbno::State::up);") !=
+    CHECK(boss.find("CoopBossShield::TheOwn().SetDown(CoopDbno::OurLinkState() != CoopDbno::State::up || "
+                    "(our_life && *our_life <= 0));") != std::string::npos);
+    CHECK(boss.find("const auto our_life = session != nullptr ? CoopObjects::OurLinkLife() : std::nullopt;") !=
           std::string::npos);
     const std::string module = ReadFile(kRepo / "hookshot" / "src" / "coop_hookshot.cpp");
     CHECK(module.find("ours ? CoopBossShield::TheOwn().Of(read_state) : read_state") != std::string::npos);
