@@ -2441,6 +2441,77 @@ TEST_CASE("native boss: row 178: a hand-over right after our hit starts the move
     }
 }
 
+TEST_CASE("native boss: a boss resumed between moves gets the play its own AI waits on back (Volvagia in her hole)") {
+    // Lane NEXT2-218: Volvagia's own AI had asked 'Appear' as a copy (refused by the copy gate) while the owner's body
+    // was still in 'InGroundWait'. Made ours there she never came out: nothing played 'Appear' again.
+    FakeGuest g;
+    const std::int32_t brain = 6;
+    g.Write(kBsa + addr::kBsaBrainVerb, &brain, 4);
+    const auto move = [](std::int32_t verb) {
+        auto a = ActionFromRequest(GameRequest(verb, 0));
+        REQUIRE(a);
+        a->flags = 0;
+        return a;
+    };
+    const auto boss = [](Role role, bool attacking) {
+        Boss b = Phantom(role);
+        b.attacking = attacking;
+        b.animation = "InGroundWait";
+        return b;
+    };
+    const auto copy_in = [&](Table& t) {
+        t.SetOn(true, true);
+        t.SetTurns(true);
+        t.Publish({boss(Role::copy, false)});
+        CHECK_FALSE(t.OnActionVerb(kBsa, GameRequest(7, kNode), true, false));
+        t.Receive(kActor, BossBsa{3, 6, move(7), {}});
+        REQUIRE(t.Step(g, false, 0, kMain));
+        REQUIRE(t.Step(g, true, kBlock, kMain));
+        CHECK_FALSE(t.Step(g, true, 0, kMain));
+        t.NoteRefusedPlay(kActor, "Appear");
+    };
+    {
+        Table t;
+        copy_in(t);
+        t.NoteRefusedPlay(kActor + 8, "Other");  // (not in the table)
+        t.Publish({boss(Role::owner, false)});
+        const auto plays = t.TakeStartPlays();
+        REQUIRE(plays.size() == 1);
+        CHECK(plays[0].first == kActor);
+        CHECK(plays[0].second == "Appear");
+        CHECK(t.Totals().refused_plays_given == 1);
+        t.Publish({boss(Role::owner, false)});
+        CHECK(t.TakeStartPlays().empty());  // (once)
+    }
+    {
+        // The session ends there: the same.
+        Table t;
+        copy_in(t);
+        t.EndSession();
+        const auto plays = t.TakeStartPlays();
+        REQUIRE(plays.size() == 1);
+        CHECK(plays[0].second == "Appear");
+    }
+    {
+        // Mid-attack its move starts over as ours: no play over it (row 178, Phantom Ganon's fall).
+        Table t;
+        copy_in(t);
+        t.Publish({boss(Role::owner, true)});
+        CHECK(t.TakeStartPlays().empty());
+    }
+    {
+        // The owner's next move was put in since: the old move's play is over.
+        Table t;
+        copy_in(t);
+        CHECK(t.OnActionVerb(kBsa, GameRequest(9, kNode), true, false));
+        t.Receive(kActor, BossBsa{4, 6, move(9), {}});
+        REQUIRE(t.Step(g, false, 0, kMain));
+        CHECK_FALSE(t.Step(g, true, 0, kMain));
+        t.Publish({boss(Role::owner, false)});
+        CHECK(t.TakeStartPlays().empty());
+    }
+}
+
 TEST_CASE("native boss: row 178: a boss on the brain path gets no issue-157 animation replay, a plain enemy does") {
     Table t;
     t.Publish({Phantom(Role::copy)});

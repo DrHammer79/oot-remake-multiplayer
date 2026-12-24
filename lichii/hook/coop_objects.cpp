@@ -2071,6 +2071,7 @@ public:
             }
         }
         for (CoopCopyGate::RefusedAsk& r : asks) {
+            CoopBossNative::TheTable().NoteRefusedPlay(r.address, r.name);  // (a boss resumed gets it from the Table)
             if (wanted_.size() < 256 || wanted_.contains(r.address)) {
                 wanted_[r.address] = {r.name, now_ms};  // issue 157: played once again if it becomes ours
             }
@@ -3788,6 +3789,9 @@ public:
                             LOG_INFO(Core, "coop: boss: sister {:#x} not on our boss brain list (gone or loading): lock "
                                            "flag not cleared at the session's end", sister);
                         }
+                        for (auto& [actor, command] : bosses.TakeStartPlays()) {  // (a resumed boss's refused play)
+                            TheMover().PlayStart(actor, std::move(command));
+                        }
                     }
                     // boss-3p G2: the records our copies prepared for the old owner go back by the game's own sleep
                     // (awake for good they used up the part's records: our own AI found none free and the boss
@@ -4572,7 +4576,7 @@ public:
                 }
                 // fix-twinrova-hostquit-koume-hangs-0144 F2: a take-over's copied move ended by its own start play.
                 for (auto& [actor, command] : bosses.TakeStartPlays()) {
-                    LOG_INFO(Core, "coop: boss: {:#x} take-over stuck: its start play '{}' handed to the wake path",
+                    LOG_INFO(Core, "coop: boss: {:#x} start play '{}' handed to the wake path",
                              actor, command);
                     TheMover().PlayStart(actor, std::move(command));
                 }
