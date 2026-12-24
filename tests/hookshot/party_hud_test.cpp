@@ -271,6 +271,11 @@ struct FakeGame final : party::Game {
         if (f == At(party::addr::kPaneAlpha)) {
             alphas[x0] = s0;
             Write(x0 + party::addr::kPaneOwnAlpha, &s0, sizeof s0);   // (main+0x2d8ac0: str s0, [x0, #0x74])
+            // (the game's calc before the next step: drawn = own alpha when flag bit 3 is set, else 1; parent at 1)
+            std::uint32_t flags = 0;
+            Read(x0 + CoopPaneAlpha::kFlags, &flags, sizeof flags);
+            const float drawn = (flags & CoopPaneAlpha::kOwnUsed) != 0 ? s0 : 1.0f;
+            Write(x0 + CoopPaneAlpha::kDrawn, &drawn, sizeof drawn);
             return 0;
         }
         if (f != At(party::addr::kAnimStopAt)) return std::nullopt;
