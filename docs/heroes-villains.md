@@ -638,7 +638,7 @@ other at `HELLO`. (Released since
 | Possessed / ejected / released, side changes | One banner line each (`SimpleInfo_00`) |
 | HUD marker: who is a Villain | Later: the player block of the co-op HUD (protocol 251's HUD) shows the side as text in its name line; no new texture. MVP: the banner at each side change |
 | The enemy's life, in an enemy | The game's heart gauge as forms show it (`coop_life_gauge.h` FormGauge) |
-| No hearts, as a spirit | The same gauge (`Pa_HeartGauge_00`) at alpha 0, set again each frame as the game can set it back (`CoopPartyHud::Hud::HideOwnHearts`) |
+| No hearts, as a spirit | The same gauge (`Pa_HeartGauge_00`) at alpha 0 and with its visible flag off, both set again each frame as the game can set it back (`CoopPartyHud::Hud::HideOwnHearts`) |
 
 ## MVP (phase 2 of this work)
 
