@@ -1036,6 +1036,15 @@ MapAsk::Act MapAsk::Tick(const Local& local, bool game, std::uint64_t now_us) {
             }
             return Act::none;
         }
+        // The last load's arrival event (A314): it ends by itself and may be longer than kBusyFrames, so only the time
+        // is used up.
+        if (local.event && local.landing && !retry_) {
+            if (now_us - since_us_ >= kHoldUs) {
+                Fail("no free frame in " + std::to_string(kHoldUs / 1'000'000) + " s (the last load's arrival event runs)");
+                return Act::failed;
+            }
+            return Act::none;
+        }
         if (local.event || local.menu || LoadReserved(local)) {
             if (--busy_left_ <= 0) {
                 Fail(std::string("no free frame for 5 s (") +

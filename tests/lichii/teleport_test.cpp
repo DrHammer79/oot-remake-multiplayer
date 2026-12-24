@@ -406,6 +406,33 @@ TEST_CASE("map ask: held until the last load's arrival is over, the arrival watc
     }
 }
 
+TEST_CASE("map ask: a long arrival event uses up only the time, any other event the busy frames (A314)") {
+    using CoopTeleport::MapAsk;
+    Local l = At("Kakariko", 1, 2, 3);
+    l.link = true;
+    l.event = true;
+    l.landing = true;
+    MapAsk a;
+    a.Want("BarinadeStage", "BarinadeStage", false, kS);
+    for (int i = 0; i < 3 * MapAsk::kBusyFrames; ++i) {
+        REQUIRE(a.Tick(l, true, kS + static_cast<std::uint64_t>(i) * 16'000) == MapAsk::Act::none);
+    }
+    l.event = false;
+    l.landing = false;
+    CHECK(a.Tick(l, true, 20 * kS) == MapAsk::Act::ask);
+    // One that never ends: given up at kHoldUs.
+    l.event = true;
+    l.landing = true;
+    a.Want("BarinadeStage", "BarinadeStage", false, kS);
+    CHECK(a.Tick(l, true, kS + MapAsk::kHoldUs - 1) == MapAsk::Act::none);
+    CHECK(a.Tick(l, true, kS + MapAsk::kHoldUs) == MapAsk::Act::failed);
+    // An event of play: kBusyFrames as before.
+    l.landing = false;
+    a.Want("BarinadeStage", "BarinadeStage", false, kS);
+    for (int i = 1; i < MapAsk::kBusyFrames; ++i) REQUIRE(a.Tick(l, true, 2 * kS) == MapAsk::Act::none);
+    CHECK(a.Tick(l, true, 2 * kS) == MapAsk::Act::failed);
+}
+
 TEST_CASE("teleport: a map change event the game does not take is asked again, then given up") {
     Trip trip(true);
     const Local here = At("KakarikoVillage_Child", 0, 0, 0);

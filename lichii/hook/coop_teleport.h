@@ -559,8 +559,8 @@ const char* AskFormText(AskForm form);
 // - fix-trial-age-pick-black-screen-0152: the party's pause holds the world (Local::world_held): held, nothing used up.
 // - held: not asked while it cannot be: no game, no Link actor or a load runs (these frames use nothing up, kHoldUs in
 //   all), or an event, a game menu or a reserved load (kBusyFrames of those). Past either cap: failed. Nor before the
-//   last load's arrival is over (Local::landing), the arrival watch's retry apart: that one is for an arrival that
-//   never came.
+//   last load's arrival is over (Local::landing; its event's frames use up only kHoldUs), the arrival watch's retry
+//   apart: that one is for an arrival that never came.
 // - asked: taken once a load runs, Link is gone or the game has reserved our scene. Not taken kAgainUs after the ask or
 //   the last frame of an event: held again, kMaxAsks asks in all, then failed.
 // Drop: nothing more is asked (a run ended or left while its arena ask waits: never fired in the story save).
