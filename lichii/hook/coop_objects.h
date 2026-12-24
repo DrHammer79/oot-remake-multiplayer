@@ -214,6 +214,9 @@ bool RogueBusy();
 // Solo play (no session), the present thread, every frame: a randomizer's Gold Skulltula items end after their get event
 // (coop_gs_item.h). `event_running`: an event runs in our game now.
 void GsItemsSolo(Core::System& system, bool event_running);
+// The play-test bridge's world list with no session at all (a game that never hosted or joined runs no sharing
+// walk): reads only, and only while the bridge asked for it (else one atomic load). Present thread.
+void PlaytestSolo(Core::System& system);
 
 // Network thread, from the session's on_event: takes the object messages.
 void OnEvent(const coop::net::Event& event);

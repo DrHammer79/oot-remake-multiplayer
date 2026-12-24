@@ -10,6 +10,7 @@
 #include <variant>
 
 #include "coop_match_host.h"
+#include "coop_start_env.h"
 #include "coop_steam_link.h"
 #include "coop_title_menu.h"
 #include "hos_coop_host.h"
@@ -2075,4 +2076,44 @@ TEST_CASE("title menu: Use Steam (steam-opt-in-0151): no line is not asked, the 
         CHECK(Options::Read(coop, options).steam == answer);
         CHECK(options.find("relay_room = forest") != std::string::npos);
     }
+}
+
+TEST_CASE("title menu: a launched switch the player changes and saves stops being the launcher's") {
+    const std::map<std::string, std::string> env{{"LICHII_COOP_VOICE", "off"}, {"LICHII_COOP_HUD", "0"}};
+    CoopStartEnv::Own own;
+    const auto launched = [&](const std::string& key) {
+        return own.Launched(key, [&](const std::string& name) -> CoopStartEnv::Value {
+            const auto it = env.find(name);
+            return it == env.end() ? CoopStartEnv::Value{} : CoopStartEnv::Value{it->second};
+        });
+    };
+    std::string coop, options;
+    const auto read = [&] {
+        return CoopTitleMenu::Options::Read(coop, CoopTitleMenu::WithLaunchSwitches(options, launched), false);
+    };
+    const auto shown = read();
+    CHECK_FALSE(shown.voice);
+    auto now = shown;
+    now.voice = true;
+    now.WriteChanges(shown, coop, options);
+    for (const auto& key : CoopTitleMenu::ChangedSwitches(shown, now)) own.Take(key);
+    CHECK(read().voice);
+    CHECK_FALSE(read().hud);   // untouched: the launcher's value still wins
+}
+
+TEST_CASE("title menu: a switch set before the game started is what hosting from the menu keeps") {
+    const auto launched = [](const std::string& key) -> std::optional<std::string> {
+        if (key == "LICHII_COOP_CHEATS") return "1";
+        return std::nullopt;
+    };
+    const auto file = CoopTitleMenu::WithLaunchSwitches("LICHII_COOP_HUD=0\n", launched);
+    const auto o = CoopTitleMenu::Options::Read("", file, false);
+    CHECK(o.cheats);
+    CHECK_FALSE(o.hud);
+    bool cheats = false;
+    for (const auto& [key, value] : o.Environment()) {
+        if (key == "LICHII_COOP_CHEATS") cheats = value == "1";
+    }
+    CHECK(cheats);
+    CHECK_FALSE(CoopTitleMenu::Options::Read("", "", false).cheats);
 }
