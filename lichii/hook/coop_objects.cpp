@@ -3250,7 +3250,7 @@ void RegisterPvpShieldCaller(bool for_pvp) {
 // main+0x8d52f0(the piece's controller set, 0, layer), as the game's equip calls it at main+0x100a1e0): the enemy's
 // (8) while that player's gate is open (CoopPvpNativeGame::BladesOpen), so the copy's swing hits our Link in our own
 // game at once; a Player's (7, the game's own for it) while closed. The calc thread, at the svc cave, one call a
-// frame; every frame it also hands the bodies (actors, swords, places) to the Life step's match.
+// frame; every frame it also hands the bodies (actors, swords) to the Life step's match.
 class PvpBladeCaller {
 public:
     std::optional<CoopPuppet::Call> Next(CoopPuppet::Guest& guest, bool after_call, std::uint64_t now_ms,
@@ -3283,9 +3283,6 @@ public:
                 CoopPvpNative::NativeBody body;
                 body.number = n;
                 body.actor = actor;
-                if (!guest.Read(actor + pa::kActorPosition, body.at.data(), sizeof body.at)) {
-                    body.at = {NAN, NAN, NAN};
-                }
                 // The slot-0 piece, as Director::PieceIn reads it.
                 if (const u64 piece = SlotZeroPiece(guest, actor); piece != 0) {
                     body.sword = piece;
@@ -3299,7 +3296,7 @@ public:
                 bodies.push_back(body);
             }
         }
-        CoopPvpNativeGame::SetNativeBodies(bodies, gate_.Hot(blades, now_ms));
+        CoopPvpNativeGame::SetNativeBodies(std::move(bodies));
         const auto next = gate_.Next(blades, now_ms);
         if (!next) {
             return std::nullopt;
