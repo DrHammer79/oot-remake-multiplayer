@@ -846,6 +846,68 @@ TEST_CASE("mods: a mod's hash follows its files' names and bytes, and stops when
     CHECK_FALSE(HashMod(mods[0], &stop));
 }
 
+TEST_CASE("mods: a mod with only looks, sound, screen or text files is the player's own without a mod.json") {
+    TempMods t("coop-mods-looks-only-test");
+    constexpr const char* kSizes = "System/Resource/ResourceSizeTable.Product.100.rsizetable.zs";
+    t.Romfs("tex", "Tex/a.bntx.zs");
+    t.Romfs("voices", "Sound/Resource/Stream/a.bwav");
+    t.Romfs("voices", kSizes);
+    t.Romfs("all kinds", "TEX/a.zs");
+    t.Romfs("all kinds", "model/a.bfres.zs");
+    t.Romfs("all kinds", "Phive/Cloth/a.zs");
+    t.Romfs("all kinds", "UI/Layout2Archive/a.zs");
+    t.Romfs("all kinds", "Mals/USen.zs");
+    t.Romfs("mixed", "Tex/a.bntx.zs");
+    t.Romfs("mixed", "RSDB/ActorInfo.Product.100.rstbl.byml.zs");
+    t.Romfs("collision", "Phive/Shape/a.zs");
+    t.Romfs("effect links", "ELink2/a.zs");
+    t.Romfs("sound links", "SLink2/a.zs");
+    t.Romfs("unknown", "Textures/a.zs");
+    t.Romfs("other system file", "System/Resource/a.byml");
+    t.Romfs("deep size table", "System/Resource/x/a.rsizetable.zs");
+    t.Romfs("patch", "Tex/a.zs");
+    fs::create_directories(t.root / "patch" / "exefs");
+    t.Romfs("code", "Tex/a.zs");
+    t.Json("code", R"({"code": "m.dll"})");
+    Put(t.root / "code" / "m.dll", "MZ");
+    t.Romfs("lost code", "Tex/a.zs");
+    t.Json("lost code", R"({"code": "gone.dll"})");
+    fs::create_directories(t.root / "empty" / "romfs" / "Tex");
+    t.Romfs("silent json", "Tex/a.zs");
+    t.Json("silent json", R"({"name": "Silent"})");
+    t.Romfs("said everyone", "Tex/a.zs");
+    t.Json("said everyone", R"({"coop": "everyone"})");
+    t.Romfs("said own", "RSDB/a.zs");
+    t.Json("said own", R"({"coop": "own"})");
+    const auto mods = Scan(t.root);
+    const auto by = [&](const std::string& name) -> const Mod& {
+        const auto m = std::find_if(mods.begin(), mods.end(), [&](const Mod& x) { return x.name == name; });
+        REQUIRE_MESSAGE(m != mods.end(), name);
+        return *m;
+    };
+    for (const char* own : {"tex", "voices", "all kinds", "silent json", "said own"}) {
+        CHECK_MESSAGE(Counts(by(own)) == Share::Own, own);
+    }
+    for (const char* everyone : {"mixed", "collision", "effect links", "sound links", "unknown", "other system file",
+                                 "deep size table", "patch", "code", "lost code", "empty", "said everyone"}) {
+        CHECK_MESSAGE(Counts(by(everyone)) == Share::Everyone, everyone);
+    }
+    // The log's words: why a mod counts as it does.
+    CHECK(CountsLine(by("voices")) == "looks or sound only (2 files)");
+    CHECK(CountsLine(by("tex")) == "looks or sound only (1 file)");
+    CHECK(CountsLine(by("mixed")) == "counts for everyone: rsdb/actorinfo.product.100.rstbl.byml.zs");
+    CHECK(CountsLine(by("patch")) == "counts for everyone: exefs");
+    CHECK(CountsLine(by("lost code")) == "counts for everyone: code");
+    CHECK(CountsLine(by("empty")) == "counts for everyone: no game files");
+    CHECK(CountsLine(by("said own")) == "each player's own (its mod.json says so)");
+    CHECK(CountsLine(by("said everyone")) == "counts for everyone (its mod.json says so)");
+    // Matched to the host: a looks-only mod only when the host lists it (a host before 0.15.2 lists all it runs).
+    CHECK_FALSE(Matched(by("tex"), false));
+    CHECK(Matched(by("tex"), true));
+    CHECK(Matched(by("mixed"), false));
+    CHECK_FALSE(Matched(by("said own"), true));
+}
+
 TEST_CASE("mods: the Loader switches, moves and says when a restart is needed") {
     TempMods t("coop-mods-loader-test");
     t.Romfs("a");
