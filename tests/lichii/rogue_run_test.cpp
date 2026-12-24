@@ -415,6 +415,33 @@ TEST_CASE("rogue run: a mirror runs the clock on from a stale value") {
     CHECK(gc.Owner());
 }
 
+// trial-hud-look: a guest reads the host's stored value every frame, and in a countdown the host sends nothing new
+// (SendDue: on a change only). Read again, the value restarted the 5 s, so a guest saw "get ready!" until wave 1.
+TEST_CASE("rogue run: a mirror that reads the same value each frame still counts down") {
+    Run host = At(S::countdown);
+    const RunInfo sent = *UnpackRun(PackRun(host.Now(T0 + 100)));
+    REQUIRE(sent.state_left_ms == kCountdownMs - 100);
+    Run guest;
+    for (std::uint32_t ms = 0; ms <= 4000; ms += 50) {
+        guest.Mirror(sent, 1000 + ms);
+        CHECK(guest.Now(1000 + ms).state_left_ms == kCountdownMs - 100 - ms);
+    }
+    // A value the host sent since counts from when it came.
+    const RunInfo later = *UnpackRun(PackRun(host.Now(T0 + 4500)));
+    guest.Mirror(later, 5100);
+    guest.Mirror(later, 5200);
+    CHECK(guest.Now(5200).state_left_ms == kCountdownMs - 4600);
+    // The next run's countdown, the same ms: its own start.
+    RunInfo next = sent;
+    next.run_id += 1;
+    guest.Mirror(next, 9000);
+    CHECK(guest.Now(9000).state_left_ms == sent.state_left_ms);
+    // Taken over after many reads: the time left is what was left, not the whole value again.
+    guest.Mirror(next, 12000);
+    REQUIRE(guest.TakeOver(12000));
+    CHECK(guest.Now(12000).state_left_ms == sent.state_left_ms - 3000);
+}
+
 TEST_CASE("rogue run: trial_run's send rule") {
     Run r;
     CHECK_FALSE(r.SendDue(T0));                // idle, never sent: nothing

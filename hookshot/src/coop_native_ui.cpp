@@ -1242,6 +1242,16 @@ bool Banner::Step(Game& game, TextRing& ring, const std::optional<std::string>& 
         if (opening && !Raise(game, screen)) return true;
         shown_ = text;
         up_ = true;
+        // trial-hud-look: a timed line (CueBanner) says in the log when the banner really took it, on every game.
+        bool cue = false;
+        {
+            std::lock_guard lock(g_held_mutex);
+            cue = g_cue && *g_cue == *held;
+        }
+        if (cue) {
+            std::lock_guard lock(g_stats_mutex);
+            AddLine("timed line shown: " + text);
+        }
     }
     return true;
 }
