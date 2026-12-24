@@ -2942,6 +2942,30 @@ TEST_CASE("hookshot: A281: the D-pad's own slots run with no session") {
     CHECK(calls == 1);
 }
 
+TEST_CASE("hookshot: A281: a menu in front is known with no session too") {
+    // Only the session's Read filled in_menu, so alone the D-pad's choices and a Trial run went on in the menus.
+    const std::string hook = ReadFile(kRepo / "lichii" / "hook" / "coop_hook.cpp");
+    const auto at = hook.find("void LocalFrameOff(Core::System& system, bool writes) {");
+    REQUIRE(at != std::string::npos);
+    const std::string solo = hook.substr(at, hook.find("\n}\n", at) - at);
+    const std::string fill = "FillMenuAlone(reading);";
+    const auto dpad = solo.find(fill);
+    REQUIRE(dpad != std::string::npos);
+    CHECK(dpad < solo.find("DpadFrame("));
+    const auto rogue = solo.find(fill, dpad + 1);
+    REQUIRE(rogue != std::string::npos);
+    CHECK(rogue > solo.find("DpadFrame("));
+    CHECK(rogue < solo.find("RogueSoloFrame(system"));
+    // One rule for both: the session's Read asks the same function, and nobody else asks for the quick-switch menu.
+    CHECK(hook.find("if (const auto front = FrontMenuNow()) {") != std::string::npos);
+    const auto quick = hook.find("CoopMapPage::QuickSwitchOpen(*menu)");
+    REQUIRE(quick != std::string::npos);
+    CHECK(hook.find("CoopMapPage::QuickSwitchOpen(*menu)", quick + 1) == std::string::npos);
+    // A load (nothing seen): the HUD step hears that there is no layout.
+    CHECK(ReadFile(kRepo / "hookshot" / "src" / "coop_hookshot.cpp")
+              .find("hud.Step(game, dpad ? CoopMapPage::StatusLayout() : 0,") != std::string::npos);
+}
+
 TEST_CASE("hookshot: chat-box-340 (B #185): the unread notice counts only the lines H shows again") {
     const std::string module = ReadFile(kRepo / "hookshot" / "src" / "coop_hookshot.cpp");
     CHECK(module.find("const std::size_t shown = std::min<std::size_t>(g_native.missed, kReplay);") != std::string::npos);

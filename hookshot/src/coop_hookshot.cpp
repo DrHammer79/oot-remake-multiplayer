@@ -2850,10 +2850,13 @@ void NativeStep(void* ctx) {
                   now);
         for (const auto& l : swap.TakeLines()) LOG_INFO(Core, "coop: {}", l);
     }
-    if (const auto dpad = CoopDpad::SeeNow()) {   // the HUD's D-pad shows the player's own choices (coop_dpad_hud.h)
+    {   // the HUD's D-pad shows the player's own choices (coop_dpad_hud.h)
         static CoopDpadHud::Hud hud;
-        hud.Step(game, CoopMapPage::StatusLayout(),
-                 CoopDpadHud::ShowsFor(dpad->choices, dpad->seen.age, dpad->with_l, dpad->seen.owned));
+        const auto dpad = CoopDpad::SeeNow();
+        // (nothing seen, a load: told as no HUD, so its panes are found again before the next call to one)
+        hud.Step(game, dpad ? CoopMapPage::StatusLayout() : 0,
+                 dpad ? CoopDpadHud::ShowsFor(dpad->choices, dpad->seen.age, dpad->with_l, dpad->seen.owned)
+                      : CoopDpadHud::Shows{});
         for (const auto& l : hud.TakeLines()) LOG_INFO(Core, "coop: {}", l);
     }
     // design-trial-pictures-0145: the pack's made pick pictures, read once per start (coop_puppet.json "pick_icons",
