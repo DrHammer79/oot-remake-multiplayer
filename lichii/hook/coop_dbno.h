@@ -234,6 +234,9 @@ inline constexpr std::uint64_t kOutAgainUs = 500'000;   // out and still alive: 
 // Downed with no Link this long (not a load: back on the title screen): up
 // again without a word, as the save that is loaded next decides the life.
 inline constexpr std::uint64_t kGoneUs = 20'000'000;
+// Heroes vs Villains reads off for this long while connected: the mode is off. Shorter: a new connection that has not
+// been told yet (DBNO_MODE comes first, the mode's stage and settings last).
+inline constexpr std::uint64_t kModeOffUs = 5'000'000;
 inline constexpr std::uint64_t kStateSendUs = 500'000;  // DBNO_STATE while downed, with nobody reviving
 inline constexpr std::uint64_t kStateSendRevivingUs = 100'000;  // and while the ring fills
 // Spectating: back up once no enemy has been near the players watched for
@@ -361,6 +364,8 @@ struct Input {
     // The server told that no round runs (over, stopped, the mode off). Not the same as !hv_round: a new connection
     // knows neither yet.
     bool hv_no_round = false;
+    // The server told this frame that we left as a Hero who is out (its DBNO_STATE of our own number): we watch again.
+    bool hv_put_out = false;
     // design-dbno-boss-revive-grow-0142: our boss fight runs (CoopBoss::Fighting: its intro, fight or outro).
     bool boss_fight = false;
     // design-boss-owner-model-0144 P5 (rule 7): boss_fight with the boss_down_spectate key on (coop_dbno_game.cpp
@@ -414,11 +419,14 @@ enum class Event : std::uint8_t {
     // design-boss-owner-model-0144 P5: spectating in a boss fight (Input::boss_spectate): we watch until the boss
     // falls (once per spectating spell, when the hold first applies).
     boss_watch,
+    // Heroes vs Villains: back in the session as a Hero who was out when we left (Input::hv_put_out).
+    still_out,
 };
 
 // Why we watch, and what brings us back up: the held banner line says both once (coop_dbno_draw.h).
 enum class Why : std::uint8_t { none, gave_up, bled_out, boss };   // boss: the fight began to hold us after that
-enum class Back : std::uint8_t { quiet, boss, wave };   // no enemy near; the boss falls; the run's next wave
+// no enemy near; the boss falls; the run's next wave; Heroes vs Villains, no respawn left: a round's start or end
+enum class Back : std::uint8_t { quiet, boss, wave, spent };
 
 struct Output {
     State state = State::up;
@@ -488,6 +496,8 @@ private:
     // the last one is at 0 while its Hero is on the way back up).
     void NoticeRespawns(const Input& in);
     bool OwnRespawn(const Input& in) const;                      // we have one left, or ours is under way
+    bool ModeOff(const Input& in) const;                         // off for kModeOffUs, not just not told yet
+    bool NoRespawn(const Input& in);                       // the mode is on and we have none: no way up by one
     bool TeamRespawn(const Input& in) const;                     // another Hero has
     proto::DbnoStatus Status() const;
     void Enter(State state, std::uint64_t now_us);
@@ -537,6 +547,11 @@ private:
     bool round_over_ = false;
     // Heroes vs Villains (NoticeRespawns).
     bool own_paid_ = false;             // spectating with a respawn that was left when it began
+    bool put_out_ = false;              // told to watch (Input::hv_put_out), or left for the title screen as one who is out
+    bool none_left_ = false;            // the last count heard with the mode on was 0 (stands while the mode is not known)
+    bool mode_seen_ = false;            // the mode was on last frame, on this connection
+    std::uint64_t mode_off_since_us_ = 0;   // connected and the mode reads off since then (kModeOffUs)
+    bool spent_ = false;                // spectating with none left when it began: we watch, nothing brings us up
     std::uint64_t hold_wait_us_ = 0;    // how long we have waited for another Hero's respawn (kRespawnHoldUs)
     struct Paid {
         std::uint8_t left = 0;          // the count last seen
@@ -788,7 +803,8 @@ std::string Clock(std::uint64_t left_us);
 // "3 hearts", "1/2 heart" for the rules line.
 std::string RulesLine(const Rules& rules, std::uint8_t self, std::string_view by_name);
 // A chat notice for our own event; nothing for one that needs none.
-std::optional<std::string> OwnLine(Event event, std::string_view by_name);
+// `spent`: Heroes vs Villains, watching with no respawn left (Back::spent): no word of coming back.
+std::optional<std::string> OwnLine(Event event, std::string_view by_name, bool spent = false);
 // What the game's banner does with one of our notices (its English, before the player's language): an ordinary page,
 // or nothing, as the held line says it (went_down, bled_out, gave_up, boss_watch). As a page such a line waited behind
 // the held line of the same moment and was never seen: we were up again first. The chat's history keeps every line.

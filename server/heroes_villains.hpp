@@ -111,7 +111,9 @@ class HeroesVillains {
   // a Hero, the sides open); it is in force only after start().
   HvResult set_settings(const protocol::HvSettings& s, std::uint64_t now_us);
   // A Hero; a Villain who left the running match (leave() with the same `who`) is a Villain again, with the lives,
-  // cooldown and Malice it left with. SIDE_STATE and ROUND_STATE to all.
+  // cooldown and Malice it left with. Hero respawns and Villain lives used stay used on either side, until the counts
+  // are full for everyone (refill). A Hero who was out is told so (DBNO_STATE of its own number: spectating).
+  // SIDE_STATE and ROUND_STATE to all.
   HvResult join(std::uint8_t player, std::uint64_t now_us, const HvWho& who = {});
   HvResult leave(std::uint8_t player, std::uint64_t now_us, const HvWho& who = {});
   // design-player-left-hold-0153: a dropped player's place waits for its rejoin (the Session's seat hold). away: its
@@ -192,11 +194,15 @@ class HeroesVillains {
     // then; the same state told again is the old one, already paid for.
     std::optional<protocol::DbnoState> dropped_as;
     bool dropped_out = false;                 // (out, with that state)
+    // join(): it left while downed, which counted as not revived. Still downed in its game: not counted yet.
+    bool left_downed = false;
+    std::uint64_t in_at = 0;                  // join() or back(): both wait for its game's word from here (kStillUs)
     std::uint8_t banished = 0;                // this round's score
     std::uint8_t taken_out = 0;
   };
 
-  // A Villain who left while the mode is in force; forgotten once it is not, and at most kMaxGone (the oldest go first).
+  // A player who left while the mode is in force: a Villain, or a Hero with a limited count (that one only until
+  // the counts are full again). Forgotten once the mode is not, and at most kMaxGone (the oldest go first).
   struct Gone {
     HvWho who;
     Player player;
@@ -205,6 +211,14 @@ class HeroesVillains {
   static constexpr std::size_t kMaxGone = 64;
   std::optional<Gone> take_gone(const HvWho& who);
   bool place_gone(const Gone& g, std::size_t taken) const;
+
+  bool limited(const Player& p) const;  // its respawns or lives are limited, so there is something to keep
+  // A game still in the state it left in says so as soon as it is in. One silent for this long is a new game with its
+  // Link up: what it tells next is new. (Out is kept until its game speaks: it may still be loading.)
+  static constexpr std::uint64_t kStillUs = 5'000'000;
+  static void settle(Player& p, std::uint64_t now_us);
+  // The game of a Hero who is out may be a new one, with its Link up: told to watch again.
+  static void tell_out(std::uint8_t player, HvResult& r);
 
   protocol::SideState side_state() const;
   protocol::RoundState round_state(std::uint64_t now_us) const;

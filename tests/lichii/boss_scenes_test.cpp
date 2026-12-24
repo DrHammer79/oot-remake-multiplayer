@@ -382,8 +382,10 @@ TEST_CASE("boss scenes: another's death is asked as the boss's own death setting
             CHECK_FALSE(out.play);  // never the setting while it lives (Revirie's black screen)
             CHECK(said(out, "our copy still lives: waiting for it to die here"));
             CHECK(b.phase(kGohma) == Phase::outro);
+            CHECK(b.CopyAwaited(kGohma));  // boss-guest-kill-end: its last life is given now
             CHECK_FALSE(b.Tick(alive(At(kInRoom, 2), true), {}, 1'250'000).play);
             out = b.Tick(alive(At(kInRoom, 2), false), {}, 1'500'000);
+            CHECK_FALSE(b.CopyAwaited(kGohma));
             CHECK(out.play == std::optional<std::string>("InsideTheDekuTree_BossDie"));
             out = b.Tick(alive(At(kInRoom, 2, true), false), Took("InsideTheDekuTree_BossDie"), 1'600'000);
             CHECK_FALSE(out.play);

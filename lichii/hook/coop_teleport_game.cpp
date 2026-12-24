@@ -102,6 +102,7 @@ bool ComeBackPlaceByEnv() {
 }
 
 std::atomic<bool> g_come_back_on{ComeBackByEnv()};
+std::atomic<bool> g_map_underway{false};   // MapUnderway: Frame writes it (LoadUnderway)
 
 bool SwimFallByEnv() {
     const char* v = std::getenv("LICHII_COOP_UNSTUCK_SWIM");
@@ -269,6 +270,7 @@ struct Glue {
     // rca-trial-start-warp-0144: held while it cannot be asked (no Link, a load, an event), asked again while the game
     // does not take it (MapAsk). retry(): ArrivalWatch's retry (its starter emptied), not a MapChange.
     MapAsk map_ask;
+    LoadUnderway load_underway;   // (present thread)
     MoveResult respawn_moved;
     // design-unstuck-row-0143: the row's or "/unstuck"'s press (any thread -> present thread), and the line the row is
     // held off with now (present thread -> any thread).
@@ -887,6 +889,14 @@ std::string UnstuckHeld() {
     return g.unstuck_held;
 }
 
+bool MapUnderway() {
+    return g_map_underway.load(std::memory_order_acquire);
+}
+
+bool MenuInFront() {
+    return GameMenuUp();
+}
+
 bool Underway() {
     Glue& g = TheGlue();
     std::lock_guard lock(g.event_mutex);
@@ -948,6 +958,7 @@ void DropMapChange(std::string_view why) {
 
 bool WantsSoloFrame() {
     Glue& g = TheGlue();
+    if (MapUnderway()) return true;   // (until Frame has seen its end: LoadUnderway)
     if (g.starter.active() || g.watch.active() || g.trip.phase() != Trip::Phase::idle) {
         return true;   // (present-thread state: read where Frame writes it)
     }
@@ -1037,6 +1048,7 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<co
         local.loading_banc = flags.get_bool(RequestFlags().loading).value_or(false);
         local.load_pending = flags.get_enum(kControlInEvent) == std::optional<std::uint32_t>(kChangeBancOnEvent);
         local.menu = GameMenuUp();
+        local.world_held = CoopRogue::PartyHeld();
         local.link = reading->link_actor;   // rca-trial-start-warp-0144: the place outlives Link (issue #341)
     }
     g.grounded.Add(local, now);
@@ -1143,6 +1155,7 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<co
             map_form = g.map_ask.form();
             map_pending = g.map_ask.pending();
             g.map_ask.Asked(game_now);
+            g_map_underway.store(true, std::memory_order_release);   // (at once: no party's pause goes in behind it)
             map_try = g.map_ask.asks();
             break;
         case MapAsk::Act::again:
@@ -1478,6 +1491,10 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<co
     if (respawn_moved) {
         g.respawn_moved.Done(*respawn_moved);
     }
+    // fix-trial-age-pick-black-screen-0152 (LoadUnderway): an ask only held (g.map_ask waits) is not under way yet
+    const bool ours = g.map_ask.phase() == MapAsk::Phase::asked || g.starter.active() || g.watch.active() ||
+                      g.trip.phase() == Trip::Phase::travelling || g.trip.phase() == Trip::Phase::settling;
+    g_map_underway.store(g.load_underway.Tick(ours, local, now), std::memory_order_release);
 }
 
 void SetMenuProbe(std::function<bool()> probe) {

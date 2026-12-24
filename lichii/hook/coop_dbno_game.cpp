@@ -81,6 +81,7 @@ struct Glue {
     std::mutex mutex;  // everything below that is not atomic
     Rules rules;       // the server's DBNO_MODE; off until it says
     bool heard = false;  // this connection has had its DBNO_MODE
+    bool put_out = false;  // the server's DBNO_STATE of our own number came (Input::hv_put_out)
     bool run_said = false;  // design-rogue-core P1c: the run's rules were logged (once a run)
     Roster roster;     // the others' DBNO_STATE
     struct HoldIn {
@@ -255,6 +256,7 @@ void OnEvent(const coop::net::Event& event, coop::net::Client& client) {
         std::lock_guard lock(g.mutex);
         g.rules = Rules{};
         g.heard = false;
+        g.put_out = false;
         g.roster.Clear();
         g.threats.fill(std::nullopt);
         g.holds.clear();
@@ -295,6 +297,11 @@ void OnEvent(const coop::net::Event& event, coop::net::Client& client) {
                  rules.on ? "on" : "off", rules.bleed_s, rules.revive_tenths, rules.revive_life, rules.set_by);
     } else if (const auto* s = std::get_if<proto::DbnoStatus>(&event.message)) {
         std::lock_guard lock(g.mutex);
+        if (s->player_number == client.player_number()) {   // (only the server's own word: ours is never sent back)
+            g.put_out = s->state == State::spectating;
+            LOG_INFO(Core, "coop: dbno: the server says we left with no respawns left");
+            return;
+        }
         const auto before = g.roster.Downed(s->player_number);
         std::optional<proto::DbnoStatus> was;
         if (before) {
@@ -329,6 +336,7 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
     const std::uint64_t now_us = SteadyUs();
     Rules rules;
     bool heard = false;
+    bool put_out = false;
     std::vector<Glue::HoldIn> holds;
     std::vector<Fallen> fallen;
     {
@@ -338,6 +346,7 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
         }
         rules = g.rules;
         heard = g.heard;
+        put_out = std::exchange(g.put_out, false);
         holds.swap(g.holds);
     }
 
@@ -476,6 +485,7 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
     in.hv_free_play = CoopHvSideGame::FreePlay();
     in.hv_round = CoopHvSideGame::RoundOn();
     in.hv_no_round = CoopHvSideGame::NoRound();
+    in.hv_put_out = put_out;
     in.respawns_left = CoopHvSideGame::MyRespawnsLeft();
     in.lethal = g.guard.TakeLethal();
     in.life = reading ? CoopObjects::OurLinkLife() : std::nullopt;
@@ -804,7 +814,7 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
                 client->send(*threat);
             }
             for (const Event e : out.events) {
-                if (auto line = OwnLine(e, name_of(client, out.by))) {
+                if (auto line = OwnLine(e, name_of(client, out.by), out.back == Back::spent)) {
                     lines.push_back(std::move(*line));
                 }
                 LOG_INFO(Core, "coop: dbno: our Link: event {} (by P{})", static_cast<int>(e), out.by);
