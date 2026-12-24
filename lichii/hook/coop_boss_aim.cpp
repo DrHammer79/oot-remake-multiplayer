@@ -189,15 +189,24 @@ std::optional<std::uint8_t> RefillWho(bool our_link_up, const std::optional<Pick
     return std::nullopt;
 }
 
-std::array<std::uint8_t, kScratchSize> ScratchImage() {
+std::array<std::uint8_t, kScratchSize> ScratchImage(bool unseen) {
     std::array<std::uint8_t, kScratchSize> s{};
     const std::uint32_t unbound = 0xffffffffu;
     std::memcpy(&s[0x18], &unbound, 4);  // the link's generation (ActorLink::Set binds it)
-    // The options the game's own tick gives (main+0x4d414a0): u8 keep the flags 0, u8 follow the actor 1, u8 follow it
-    // unseen 0, u32 sense 1.
+    // The options: u8 keep the flags 0, u8 follow the actor 1, u8 follow it unseen, u32 sense 0 (kPerceptionSenses).
     s[kScratchOptions + 1] = 1;
-    s[kScratchOptions + 4] = 1;
+    s[kScratchOptions + 2] = unseen ? 1 : 0;
     return s;
+}
+
+bool Refiller::HasSense(std::uint64_t slot, const Read& read) {
+    std::uint64_t at = slot - kSlotsBeforeFirst;
+    for (const std::uint64_t next : {kOwnerActor, kActorComponents, kComponentPerception, kPerceptionSenses}) {
+        std::uint64_t to = 0;
+        if (!read(at + next, &to, sizeof to) || to == 0) return false;
+        at = to;
+    }
+    return true;
 }
 
 bool TakenWatch::See(std::uint64_t enemy, std::uint64_t now_us, Slot slot, bool link_near, bool taken, bool may_ask) {
@@ -275,7 +284,9 @@ std::optional<RefillCall> Refiller::Next(std::uint64_t main, std::uint64_t now_u
         c.x[0] = kScratchSize;
         pending_ = Step::malloc;
     } else if (!ask_->linked) {
-        const auto image = ScratchImage();
+        const bool unseen = !HasSense(ask_->slot, read);
+        if (unseen && said) *said = "the enemy has no sense 0: it follows the player unseen";
+        const auto image = ScratchImage(unseen);
         if (!write(block_, image.data(), image.size())) {
             ask_.reset();
             return std::nullopt;

@@ -651,8 +651,8 @@ TEST_CASE("boss aim refill: a fake guest sees malloc once, then ActorLink::Set, 
     REQUIRE(put->x[2] == kBlock + 0x20);
     CHECK(g.bytes[put->x[2]] == 0);      // the slot's flags are not kept
     CHECK(g.bytes[put->x[2] + 1] == 1);  // follow the actor
-    CHECK(g.bytes[put->x[2] + 2] == 0);  // only while its sense has it, as the game's own targets
-    CHECK(g.Get32(put->x[2] + 4) == 1);  // that sense
+    CHECK(g.bytes[put->x[2] + 2] == 1);  // this one has no perception at all: unseen, or its place would never move
+    CHECK(g.Get32(put->x[2] + 4) == 0);
     r.Done(0);
     CHECK(r.Refilled() == 1);
     CHECK_FALSE(r.Next(kMain, 5, same, read, write).has_value());  // done
@@ -661,6 +661,44 @@ TEST_CASE("boss aim refill: a fake guest sees malloc once, then ActorLink::Set, 
     const auto set2 = r.Next(kMain, 7, same, read, write);
     REQUIRE(set2);
     CHECK(set2->function == kMain + CoopBossAim::kActorLinkSet);
+}
+
+// A261, NEXT241: an Iron Knuckle has no sight (sense 1), only sense 0. Asked for sight, the game never renewed the place
+// of the player it was given, and it struck the floor where he had stood.
+TEST_CASE("boss aim refill: the target is followed with sense 0, which an enemy without sight has too") {
+    using CoopBossAim::Refiller;
+    constexpr std::uint64_t kMain = 0x8000000, kSlot = 0x50028, kActor = 0x60000, kBlock = 0x70000;
+    constexpr std::uint64_t kEnemy = 0x80000, kParts = 0x81000, kPerception = 0x82000, kSense = 0x83000;
+    for (const bool sight : {false, true}) {
+        CAPTURE(sight);
+        FakeGuest g;
+        const auto put64 = [&g](std::uint64_t a, std::uint64_t v) { g.Write(a, &v, sizeof v); };
+        put64(kSlot - 0x28 + 0x18, kEnemy);
+        put64(kEnemy + 0x270, kParts);
+        put64(kParts + 0x330, kPerception);
+        put64(kPerception + 0x40, kSense);
+        if (sight) put64(kPerception + 0x48, kSense + 0x100);
+        g.Put32(kActor + CoopBossAim::kActorGeneration, 77);
+        const Refiller::Read read = [&g](std::uint64_t a, void* o, std::size_t n) { return g.Read(a, o, n); };
+        const Refiller::Write write = [&g](std::uint64_t a, const void* i, std::size_t n) { return g.Write(a, i, n); };
+        const Refiller::Resolve same = [](std::uint64_t, std::uint8_t) { return Refiller::Now{kSlot, kActor}; };
+        Refiller r;
+        r.Ask(kBoss, kSlot, 0, kActor, 0);
+        REQUIRE(r.Next(kMain, 1, same, read, write));
+        r.Done(kBlock);
+        REQUIRE(r.Next(kMain, 2, same, read, write));
+        g.Put32(kBlock + 0x18, 77);
+        r.Done(1);
+        const auto put = r.Next(kMain, 3, same, read, write);
+        REQUIRE(put);
+        CHECK(g.bytes[put->x[2] + 1] == 1);  // follow
+        CHECK(g.bytes[put->x[2] + 2] == 0);  // while it senses him, as the game's own targets: it can lose him
+        // The game's tick: the sense of the options must be one the enemy has.
+        const std::uint32_t sense = g.Get32(put->x[2] + 4);
+        std::uint64_t has = 0;
+        g.Read(kPerception + 0x40 + 8 * std::uint64_t{sense}, &has, sizeof has);
+        CHECK(has != 0);
+    }
 }
 
 TEST_CASE("boss aim refill: an unbound link (the actor went) is dropped, a call that never came back is asked again") {
