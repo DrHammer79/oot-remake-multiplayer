@@ -231,12 +231,16 @@ bool Screen::Fill(nui::Game& game, std::uint64_t screen, const Shown& s, bool al
 
 void Screen::Step(nui::Game& game, const std::optional<ui::SwapView>& view, std::uint64_t now_ms) {
     if (!view) {
-        if (open_) {
-            open_ = false;
-            shown_.reset();
-            for (auto& n : set_) n.clear();   // (the next open sets every picture)
+        if (open_ || left_open_) {
             const std::uint64_t screen = Find(game);
-            if (screen != 0 && UpOrAsked(game, screen)) CallSlot(game, screen, nui::addr::kSlotClose, ~0ull);
+            left_open_ = screen == 0;   // (a load: the game keeps the screen open over it, so it is shut after it)
+            const bool was_open = std::exchange(open_, false);
+            if (was_open) {
+                shown_.reset();
+                for (auto& n : set_) n.clear();   // (the next open sets every picture)
+            }
+            if (left_open_) return;
+            if (UpOrAsked(game, screen)) CallSlot(game, screen, nui::addr::kSlotClose, ~0ull);
             Say("closed");
             said_.erase(std::remove(said_.begin(), said_.end(), "closed"), said_.end());
             said_.erase(std::remove(said_.begin(), said_.end(), "opened"), said_.end());
@@ -246,6 +250,7 @@ void Screen::Step(nui::Game& game, const std::optional<ui::SwapView>& view, std:
     const std::uint64_t screen = Find(game);
     if (screen == 0) {
         Say("not found (no CoopFormSwap_00 in the pack)");
+        left_open_ = left_open_ || open_;
         open_ = false;
         shown_.reset();
         for (auto& n : set_) n.clear();
@@ -278,6 +283,7 @@ void Screen::Step(nui::Game& game, const std::optional<ui::SwapView>& view, std:
             return;
         }
         open_ = true;
+        left_open_ = false;
         failed_ = false;
         Say("opened");
     }

@@ -426,3 +426,22 @@ TEST_CASE("fix-form-swap-screen-0144: CanShow (the banner's strip line off) whil
     s.Publish(g, 20);
     CHECK(s.can_show());
 }
+
+TEST_CASE("chat-row-stuck: the strip gone during a load, the swap screen is shut after it") {
+    for (const bool seen_down : {false, true}) {   // (the strip goes in the load's first step, or later in it)
+        CAPTURE(seen_down);
+        FakeGame g;
+        g.Setup();
+        fs::Screen s;
+        s.Step(g, Forms(0));
+        nui::SetSceneLoading(true);
+        if (seen_down) s.Step(g, Forms(0));
+        s.Step(g, std::nullopt);
+        nui::SetSceneLoading(false);
+        nui::SetRunningScreens(std::vector<std::uint64_t>{}, true);
+        s.Step(g, std::nullopt);
+        std::uint8_t state = 9;
+        g.Read(kSwap + nui::addr::kScreenState, &state, 1);
+        CHECK(state == 0);
+    }
+}
