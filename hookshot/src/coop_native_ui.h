@@ -412,8 +412,9 @@ void HoldBanner(std::string_view text);   // held, or its text changed
 void EndBanner();                         // let go: the banner closes, chat goes on
 std::optional<std::string> HeldBanner();  // the held text, if any
 // trial-hud-look: a timed line (a run's countdown, a wave's start, its result) takes the banner at once, ahead of the
-// pages that wait, and lets go by itself at `until_ms` (the steady clock). As notices they waited out each other's 3 to
-// 6 s, and the Trial's "3, 2, 1" showed into wave 1. A new one replaces it. From any thread.
+// pages that wait, and lets go by itself at `until_ms` of the game's clock (CoopGameClock::NowMs: a held game's
+// countdown waits, and so does its line). As notices they waited out each other's 3 to 6 s, and the Trial's "3, 2, 1"
+// showed into wave 1. A new one replaces it. From any thread.
 void CueBanner(std::string_view text, std::uint64_t until_ms);
 void EndCue();
 std::optional<std::string> CuedBanner(std::uint64_t now_ms);   // the timed line, while its time is not over

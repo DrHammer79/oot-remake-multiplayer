@@ -1523,7 +1523,7 @@ fs::path RecordsPath() {
 void CueResult(const std::string& result) {
     std::string line = "Trial of Courage: " + result;
     if (CoopNativeUi::Width(line) > CoopNativeUi::BannerWidth()) line = result;
-    CoopNativeUi::CueBanner(line, NowMs() + CoopRogueHud::kResultCueMs);
+    CoopNativeUi::CueBanner(line, CoopGameClock::NowMs() + CoopRogueHud::kResultCueMs);
 }
 
 // The result (design 4.5): its line on the banner, the records file (each game its own, never sent).
@@ -1778,12 +1778,12 @@ void RunFrame(State& s, std::uint64_t now) {
         if (const auto c = CoopRogueHud::CountdownAt(r.state_left_ms); c.ms > 0) {
             CoopNativeUi::CueBanner(c.number == 0 ? CoopI18n::Tr("Trial of Courage: get ready!")
                                                   : std::to_string(c.number),
-                                    NowMs() + c.ms);
+                                    CoopGameClock::NowMs() + c.ms);
         }
     }
     if (r.state == RS::waves && r.wave != g_said_wave) {
         g_said_wave = r.wave;
-        CoopNativeUi::CueBanner(CoopI18n::Tr("Wave") + " " + std::to_string(r.wave), NowMs() + CoopRogueHud::kWaveCueMs);
+        CoopNativeUi::CueBanner(CoopI18n::Tr("Wave") + " " + std::to_string(r.wave), CoopGameClock::NowMs() + CoopRogueHud::kWaveCueMs);
         Log("run: wave " + std::to_string(r.wave));
         CoopRogue::SignalWaveStart();   // (design 4.4: a spectating player comes back up beside one standing)
     }
