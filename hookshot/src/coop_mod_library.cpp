@@ -691,6 +691,22 @@ std::string CountsLine(const Mod& mod) {
     return "counts for everyone: " + (mod.world_file.empty() ? std::string("no game files") : mod.world_file);
 }
 
+std::string CountsNote(const Mod& mod) {
+    if (Counts(mod) == Share::Own) {
+        return mod.manifest.share_said ? "Yours alone (its mod.json says so)."
+                                       : "Looks or sound only: it stays on in every game, public games too.";
+    }
+    std::string why;
+    if (mod.manifest.share_said) {
+        why = "its mod.json says so";
+    } else if (mod.world_file == "exefs") {
+        why = "code patches";
+    } else {
+        why = mod.world_file.substr(0, mod.world_file.find('/'));   // (the first folder in its romfs)
+    }
+    return why.empty() ? why : "Changes the game (" + why + "): in co-op it must match the host's.";
+}
+
 namespace {
 
 // Mod::looks_only, look_files and world_file from the mod's files: names only, up to the first that is no own kind.
