@@ -610,6 +610,10 @@ bool RefuseNoEscape(std::string_view event, std::uint64_t now_us) {
     return event == "OutOfNoEscapeArea" && LoadCheckOpen(now_us);
 }
 
+bool EventEndsCheck(bool still, std::uint64_t now_us) {
+    return !(still && LoadCheckOpen(now_us));
+}
+
 bool WriteTo(const GameIo& io, const Write& w) {
     if (w.is_enum) {
         return io.write_enum && io.write_enum(w.hash, w.value);

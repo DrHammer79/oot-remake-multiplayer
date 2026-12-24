@@ -1400,6 +1400,13 @@ TEST_CASE("boss beaten: fix-boss-retry-cannot-exit-0152: the no-escape request w
     CoopBossBeaten::EndLoadCheck();  // the quests were read, nothing kept (or it was moved out)
     CHECK(!CoopBossBeaten::LoadCheckOpen(1000));
     CHECK(!CoopBossBeaten::RefuseNoEscape("OutOfNoEscapeArea", 1001));
+    // The load's boot event comes after the read and before the ask: it does not end the check while the fight is kept.
+    CoopBossBeaten::ArmLoadCheck(1000);
+    CHECK(!CoopBossBeaten::EventEndsCheck(true, 1000));
+    CHECK(CoopBossBeaten::EventEndsCheck(false, 1000));  // moved out, or nothing kept: a boss's intro ends it
+    CHECK(CoopBossBeaten::EventEndsCheck(true, 1000 + CoopBossBeaten::kLoadCheckUs));
+    CoopBossBeaten::EndLoadCheck();
+    CHECK(CoopBossBeaten::EventEndsCheck(true, 1000));
 }
 
 TEST_CASE("boss beaten: row 1949: a save's fight step is put out of the fight") {

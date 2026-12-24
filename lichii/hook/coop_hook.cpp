@@ -5801,6 +5801,7 @@ private:
                     CoopQuest::StepWant w{challenge, *kept, {}, quest.name, true};
                     for (const char* step : quest.steps) w.steps.push_back(coop::host::flag_hash(step));
                     saved_fight_wants_.push_back(std::move(w));
+                    CoopBossBeaten::ArmLoadCheck(CoopEvery::NowUs());  // (a slow load used none of the wait)
                     continue;
                 }
                 if (was && live && (CoopQuests::OutOfFight(quest.hash, *was) != *was ||
@@ -5829,13 +5830,16 @@ private:
         if (saved_fight_tries_ == 0) saved_fight_wants_.clear();
         // The no-escape request passes again once no manager entry asked out is at a fight step any more (the list
         // above is asked on the next frame: one more pass, a second later, sees it done), or nothing was asked.
-        const bool still = std::any_of(saved_fight_wants_.begin(), saved_fight_wants_.end(), [&](const auto& w) {
+        if (!SavedFightStill(memory)) CoopBossBeaten::EndLoadCheck();
+    }
+    // The manager still sits at a fight step it was asked out of.
+    bool SavedFightStill(EmulatorMemory& memory) const {
+        return std::any_of(saved_fight_wants_.begin(), saved_fight_wants_.end(), [&](const auto& w) {
             const auto live = CoopQuest::LiveStep(
                 [&memory](std::uint64_t a, void* out, std::size_t n) { return ReadGuest(&memory, a, out, n); }, base_,
                 w.challenge);
             return live && *live != w.step && CoopQuest::HeldStep(w.challenge, *live);
         });
-        if (!still) CoopBossBeaten::EndLoadCheck();
     }
     void CatchUpQuests(EmulatorMemory& memory, bool in_event) {
         coop::host::GameFlags flags(memory);
@@ -5854,7 +5858,9 @@ private:
         }
         auto gate = GateLeftWant(memory, flags);
         if (in_event) {
-            if (saved_fight_read_ && saved_fight_tries_ > 0) {  // row 1949: an event after the read (a boss intro)
+            // Row 1949: an event after the read (a boss intro); not the load's boot event with the fight still kept.
+            if (saved_fight_read_ && saved_fight_tries_ > 0 &&
+                CoopBossBeaten::EventEndsCheck(SavedFightStill(memory), CoopEvery::NowUs())) {
                 saved_fight_tries_ = 0;
                 saved_fight_wants_.clear();
                 CoopBossBeaten::EndLoadCheck();

@@ -151,12 +151,16 @@ std::optional<std::uint32_t> KeptFightStep(std::uint32_t quest, std::optional<st
 // The same fix: from our save load until its quests were read once and a kept fight was moved out (coop_hook.cpp
 // MendSavedFights), the game's OutOfNoEscapeArea request is refused (the event request wrap): GameSafetyMgr asks
 // again every frame it is not taken (design-fix-509 1a), so a real one passes as soon as the check is over. Never
-// longer than kLoadCheckUs after the load. Any thread.
+// longer than kLoadCheckUs after the load, or after the read when a fight was kept. Any thread.
 inline constexpr std::uint64_t kLoadCheckUs = 15'000'000;
 void ArmLoadCheck(std::uint64_t now_us);
 void EndLoadCheck();
 bool LoadCheckOpen(std::uint64_t now_us);
 bool RefuseNoEscape(std::string_view event, std::uint64_t now_us);
+// An event of our Link's after the quests were read ends the check and its asks (a boss's intro: a real fight), but
+// not while the check is open and the manager `still` sits at the kept fight: that event is the load's own
+// (DefaultBootEvent comes after the first frames our Link stands, and the no-escape ask on the frame after it).
+bool EventEndsCheck(bool still, std::uint64_t now_us);
 
 // Row 669 (fix-boss-alive-send-lost-0141): the host's BOSS_ALIVE is due from its own save load until a send is
 // taken. A refused one (the connection dropped: Client::send while not connected) is asked again on later frames
