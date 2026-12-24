@@ -2188,7 +2188,9 @@ std::vector<EnemyCopy> Sync::Creates() const {
         // fix-trial-props-host-reload-0152: one our Link stands at in an event of theirs (they open it) goes when that
         // event is over: the game's opening waits for its chest.
         const bool opening = d.removed && d.address != 0 && OpensProp(d.id, d.position);
-        out.push_back({key, d.name, d.position, d.removed && !opening, d.dead || prop ? std::uint8_t{0} : kRemakes, elite, prop});
+        // A310: the director deletes from outside the event guard (coop_guard.h): a copy our event is with waits here.
+        const bool held = opening || (d.removed && HeldByOurEvent(d.address));
+        out.push_back({key, d.name, d.position, d.removed && !held, d.dead || prop ? std::uint8_t{0} : kRemakes, elite, prop});
     }
     return out;
 }
@@ -3151,6 +3153,11 @@ Sync::PartnerWhy Sync::EventPartnerWhy(const Object& o) const {
         return PartnerWhy::townsperson;
     }
     return PartnerWhy::none;
+}
+
+bool Sync::HeldByOurEvent(std::uint64_t address) const {
+    const auto o = objects_.find(address);
+    return in_event_ && o != objects_.end() && o->second.event_member.value_or(false);
 }
 
 bool Sync::ActsInOurEvent(const Object& o) const {
@@ -4853,6 +4860,14 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
     dead_.clear();
     for (auto& [address, o] : objects_) {
         if (o.dead_at == 0 || OpensProp(o.id, o.position)) {  // (a chest our Link opens goes after that)
+            continue;
+        }
+        if (HeldByOurEvent(address)) {
+            // A310: the event waits on it (the thief's catch: deleted under it, the screen stayed black for good).
+            if (!std::exchange(o.event_hold_said, true)) {
+                notes_.emplace_back("ended in its owner's game, but our event is with it: not deleted until that event "
+                                    "ends (A310): " + o.name);
+            }
             continue;
         }
         // fix-forest-painting-enemies-0144: a painting's Poe playing its death here gets kPictureDeathGraceUs.
