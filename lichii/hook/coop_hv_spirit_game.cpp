@@ -85,6 +85,7 @@ struct Shared {
     // design-hv-villain-world-0143 V1: the spirit yields (Frame's), the pad thread's A edge at a Climb / Crawl prompt
     // (for Frame), and the objects walk's count of live enemies (L2).
     std::atomic<bool> yield{false};
+    std::atomic<bool> yield_pad{false};  // ... and the pad is the game's (sp::PadIsGames)
     std::atomic<bool> a_was{false};
     std::atomic<bool> a_act{false};
     std::atomic<bool> raise_was{false};  // Y: the pad thread's edge, latched for Frame as A's
@@ -514,7 +515,7 @@ std::uint64_t OnPad(std::uint64_t buttons, const std::int32_t stick[4]) noexcept
     } else {
         s.a_was.store(a_now, std::memory_order_relaxed);
     }
-    return YieldPad(buttons, s.yield.load(std::memory_order_acquire), a,
+    return YieldPad(buttons, s.yield_pad.load(std::memory_order_acquire), a,
                     CoopEnemyForms::OpenerBit(CoopEnemyForms::OpenerNow()));  // (design-form-buttons-0143)
 }
 
@@ -573,9 +574,15 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<st
             s.set_life = back.set_life;
         }
         g.was_formed = false;
-        g.yield.Step(sp::YieldInput{});
+        // (the scene is followed all the same: going Villain in it later is no arrival)
+        sp::YieldInput idle;
+        idle.now_ms = NowMs();
+        idle.free = free;
+        if (scene) idle.scene = *scene;
+        g.yield.Step(idle);
         g.yield_why = sp::YieldWhy::none;
         s.yield.store(false, std::memory_order_release);
+        s.yield_pad.store(false, std::memory_order_release);
         g.side.reset();
         g.side_due = false;
         g.lone = {};
@@ -607,6 +614,7 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<st
         yi.free = free;
         yi.a_act = s.a_act.exchange(false, std::memory_order_acq_rel) && active;
         yi.movable = CoopBoss::MovableVerb(CoopPuppet::OurLinkMainVerb());
+        if (scene) yi.scene = *scene;
         const sp::YieldWhy why = g.yield.Step(yi);
         if (why != g.yield_why) {
             Say(why != sp::YieldWhy::none
@@ -615,6 +623,7 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<st
             g.yield_why = why;
         }
         s.yield.store(why != sp::YieldWhy::none, std::memory_order_release);
+        s.yield_pad.store(sp::PadIsGames(why), std::memory_order_release);
     }
     const bool yielding = g.yield_why != sp::YieldWhy::none;
 

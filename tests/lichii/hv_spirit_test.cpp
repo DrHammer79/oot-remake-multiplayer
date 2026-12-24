@@ -178,6 +178,59 @@ TEST_CASE("hv spirit: an act that never starts ends after a second, a void-out e
     CHECK_FALSE(y.InAct());
 }
 
+TEST_CASE("hv spirit: after a load the spirit yields until the arrival event is over") {
+    sp::Yield y;
+    sp::YieldInput in;
+    in.scene = "FirstMap";
+    in.free = true;
+    y.Step(in);
+    in.now_ms = sp::kArrivalMs;
+    y.Step(in);  // (no spirit yet: the first arrival is over all the same)
+    in.spirit = true;
+    in.now_ms += 100;
+    CHECK(y.Step(in) == sp::YieldWhy::none);
+    // The order in the log of the game that fell: the load, free, the event about 1.2 s later, free.
+    in.free = false;
+    in.scene = {};
+    CHECK(y.Step(in) == sp::YieldWhy::event_or_menu);
+    in.now_ms += 3000;
+    in.scene = "KokiriForest_Child";
+    CHECK(y.Step(in) == sp::YieldWhy::event_or_menu);
+    in.free = true;
+    for (int i = 0; i < 70; ++i, in.now_ms += 16) CHECK(y.Step(in) == sp::YieldWhy::arrival);  // no flight here
+    in.free = false;
+    CHECK(y.Step(in) == sp::YieldWhy::event_or_menu);
+    in.now_ms += 5000;
+    in.free = true;
+    CHECK(y.Step(in) == sp::YieldWhy::none);
+    // A short gap in the reading is no load; the same scene loaded again is.
+    in.scene = {};
+    y.Step(in);
+    in.now_ms += sp::kArrivalBlankMs - 1;
+    in.scene = "KokiriForest_Child";
+    CHECK(y.Step(in) == sp::YieldWhy::none);
+    in.scene = {};
+    y.Step(in);
+    in.now_ms += sp::kArrivalBlankMs;
+    in.scene = "KokiriForest_Child";
+    CHECK(y.Step(in) == sp::YieldWhy::arrival);
+    // No event on this arrival: flight after kArrivalMs.
+    in.now_ms += sp::kArrivalMs - 1;
+    CHECK(y.Step(in) == sp::YieldWhy::arrival);
+    in.now_ms += 1;
+    CHECK(y.Step(in) == sp::YieldWhy::none);
+    // A spirit from between the load and the event on: the same.
+    in.spirit = false;
+    in.scene = "SecondMap";
+    CHECK(y.Step(in) == sp::YieldWhy::none);
+    in.spirit = true;
+    CHECK(y.Step(in) == sp::YieldWhy::arrival);
+    CHECK(sp::YieldName(sp::YieldWhy::arrival) == "arrival");
+    CHECK_FALSE(sp::PadIsGames(sp::YieldWhy::arrival));  // (A opens and takes nothing meanwhile)
+    CHECK(sp::PadIsGames(sp::YieldWhy::event_or_menu));
+    CHECK(sp::PadIsGames(sp::YieldWhy::act));
+}
+
 TEST_CASE("hv spirit: the side change line (L2) and the buttons line") {
     CHECK(sp::SideLine(true, std::nullopt, 2, 1, 7, 7) ==
           "hv side: now villain; moved no; difficulty count 2 -> 1; enemies live 7 / 7");
