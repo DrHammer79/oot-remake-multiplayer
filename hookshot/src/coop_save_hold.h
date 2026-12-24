@@ -6,8 +6,8 @@
 // the log. Every ask is watched, the game's own too. Read only. Offsets of main e0f3ccfaf50065ae.
 //
 // One input is Link's own: his frame step (main+0x6080c0) gives the manager his "safe to save here" flag, which
-// main+0x60a41c makes from his work ([[actor+0x270]+0x358]). Not read here: that function's checks of the ground, of his
-// place and of his animation. The places tell whether the flag still comes: his work's saved place follows him only while
+// main+0x60a41c makes from his work ([[actor+0x270]+0x358]), his action verb and the ground and water he stands in. Not
+// read here: that function's looks at a few scenes' places and at what he rides on (+0x3a8). The places tell whether the flag still comes: his work's saved place follows him only while
 // the flag is set, and the manager's place only while it is given on.
 #pragma once
 
@@ -40,6 +40,25 @@ inline constexpr std::uint64_t kWorkPlace = 0x18a4;      // f32x3, his last safe
 inline constexpr std::uint64_t kWorkSafe = 0x18b0;       // u8, his flag, cleared once given to the manager
 inline constexpr std::uint64_t kWorkBits1c = 0x1c34;     // u32
 inline constexpr std::uint64_t kWorkLate = 0x1c44;       // u8, bit 0
+inline constexpr std::uint64_t kWorkVerbBits = 0xe4c;    // u8, bit 3
+inline constexpr std::uint64_t kWorkVerbPass = 0xe5d;    // u8, bit 2: the first verb check is passed over
+// The component table ([actor+0x270]): the BSA's action now, and the ground under him (main+0x60aa40).
+inline constexpr std::uint64_t kTableBsa = 0x188;
+inline constexpr std::uint64_t kBsaAction = 0x1c0;       // BSA: -> the action
+inline constexpr std::uint64_t kActionVerb = 0x28;       // u32; 0x11a: the verb is at kActionVerbUnder
+inline constexpr std::uint64_t kActionVerbUnder = 0x4c;  // u32
+inline constexpr std::uint32_t kVerbNested = 0x11a;
+inline constexpr std::array<std::uint64_t, 4> kTableGround{0x50, 0x20, 0x10, 0x8};   // table: the pointers to the ground
+inline constexpr std::uint64_t kGroundHit = 0x38;        // ground: -> the floor's hit
+inline constexpr std::uint64_t kHitBits = 0x1d0;         // u16, bit 2 no save, bit 0 (with +0x190 bit 0) its kind counts
+inline constexpr std::uint64_t kHitOn = 0x190;           // u8, bit 0
+inline constexpr std::uint64_t kHitKind = 0x110;         // u32
+inline constexpr std::uint64_t kGroundWater = 0x20;      // ground: -> -> (+0x210) the water
+inline constexpr std::uint64_t kWaterAt = 0x210;
+inline constexpr std::uint64_t kWaterDepth = 0x78;       // float
+inline constexpr std::uint64_t kWaterKind = 0x90;        // u32
+
+inline constexpr std::uint32_t kHoldBool = 0x7a3ce632;     // the flag main+0x6831b0 waits on while it is set
 
 struct Seen {
     std::uint8_t phase = 0, flags = 0;
@@ -47,10 +66,17 @@ struct Seen {
     std::uint64_t event_a = 0, event_b = 0;
     std::string event_name;
     std::uint32_t event_bits = 0, busy = 0;
+    bool hold_bool = false;
     bool link = false;   // Link's work was read
     std::uint8_t work21 = 0, work2b = 0, late = 0, safe = 0;
     std::uint32_t work2c = 0, state = 0, bits1c = 0;
     float timer = 0.0f;
+    std::uint32_t verb = 0;
+    std::uint8_t verb_bits = 0, verb_pass = 0;
+    std::uint16_t hit_bits = 0;
+    std::uint8_t hit_on = 0;
+    std::uint32_t hit_kind = 0, water_kind = 0;
+    float water = 0.0f;
     std::array<float, 3> place{}, safe_place{}, mgr_place{};   // Link now, his last safe place, the manager's
 };
 
@@ -61,6 +87,16 @@ inline bool Near(const std::array<float, 3>& a, const std::array<float, 3>& b) {
 }
 
 inline bool Marked(const Seen& s) { return (s.flags & 1) != 0; }
+
+// The floor and water kinds main+0x60a41c lets him save on (+0x60aa70, +0x60ab5c).
+inline bool SaveKind(std::uint32_t kind) { return (kind >= 0x1c && kind <= 0x1e) || kind == 0x21; }
+
+// The verbs it does not save in (+0x60a490..+0x60a4d4).
+inline bool HoldingVerb(const Seen& s) {
+    if (s.verb == 156) return true;
+    if ((s.verb_pass & 4) != 0) return false;
+    return (s.verb_bits & 8) != 0 || (s.verb >= 34 && s.verb <= 36) || s.verb == 86 || s.verb == 255;
+}
 
 // The holders seen, in words, joined with "; ". Never empty.
 inline std::string HeldBy(const Seen& s) {
@@ -76,6 +112,7 @@ inline std::string HeldBy(const Seen& s) {
     if (s.event_b != 0) add("an event counts as running (Link's look)");
     if ((s.event_bits & 0x4000) != 0) add("the event manager's bit 14 (Link's look)");
     if ((s.busy & kBusyMask) != 0) add("the game's busy bits");
+    if (s.hold_bool) add("the game's Bool 0x7a3ce632");
     if (!s.link) {
         add("no Link");
     } else {
@@ -83,9 +120,13 @@ inline std::string HeldBy(const Seen& s) {
         if ((s.work2b & 0x20) != 0) add("Link +0x2b bit 5");
         if ((s.work2c & 0x80000) != 0) add("Link +0x2c bit 19");
         if ((s.late & 1) != 0) add("Link +0x1c44 bit 0");
-        if ((s.state & 0x1182a00) != 0) add("Link's state +0x13d0");
+        if ((s.state & 0x1182a04) != 0) add("Link's state +0x13d0");
         if ((s.bits1c & 0xc8) != 0) add("Link +0x1c34");
         if (s.timer > 1.1920929e-07f) add("Link's timer +0x15d4");
+        if (HoldingVerb(s)) add("Link's action verb");
+        if ((s.hit_bits & 4) != 0) add("the floor's bit 2");
+        if ((s.hit_bits & 1) != 0 && (s.hit_on & 1) != 0 && !SaveKind(s.hit_kind)) add("the floor's kind");
+        if (s.water > 0.0f && !SaveKind(s.water_kind)) add("the water he stands in");
     }
     if (s.link && !Near(s.safe_place, s.place)) add("Link's safe-to-save sign is off here");
     if (s.link && Near(s.safe_place, s.place) && !Near(s.mgr_place, s.place)) add("Link's safe-to-save sign is not given on");
