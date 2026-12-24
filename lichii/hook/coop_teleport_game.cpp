@@ -271,6 +271,9 @@ struct Glue {
     // does not take it (MapAsk). retry(): ArrivalWatch's retry (its starter emptied), not a MapChange.
     MapAsk map_ask;
     Landing landing;               // (present thread)
+    Dying dying;                   // (present thread)
+    std::atomic<bool> dying_now{false};
+    bool trip_beside = false;      // (present thread) the trip is a Beside's, not a /teleport
     LoadUnderway load_underway;   // (present thread)
     MoveResult respawn_moved;
     // design-unstuck-row-0143: the row's or "/unstuck"'s press (any thread -> present thread), and the line the row is
@@ -514,7 +517,7 @@ void ComeBackFrame(Core::System& system, std::uint64_t main_base, const Local& l
     const bool down = CoopDbno::Shown().has_value();
     // (rca-trial-start-warp-0144: and our Link's actor: the place outlives him after the load, Local::link)
     const bool free = main_base != 0 && local.scene && local.position && local.link && !local.loading_banc &&
-                      !local.event && !local.menu && !local.landing && !LoadReserved(local) && !down &&
+                      !local.event && !local.menu && !local.landing && !local.dying && !LoadReserved(local) && !down &&
                       g.trip.phase() == Trip::Phase::idle;   // (landing: not beside the join's arrival event, A314)
     const auto wall_ms = [] {
         return static_cast<std::int64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -978,6 +981,16 @@ std::optional<bool> TakeRespawnMove(Asker asker) {
     return g.respawn_moved.Take(asker);
 }
 
+bool TakeGaveUp(Asker asker) {
+    Glue& g = TheGlue();
+    std::lock_guard lock(g.mutex);
+    return g.respawn_moved.TakeGaveUp(asker);
+}
+
+bool DyingNow() {
+    return TheGlue().dying_now.load(std::memory_order_acquire);
+}
+
 void OnEvent(const coop::net::Event& event, coop::net::Client& client) {
     using coop::net::EventKind;
     Glue& g = TheGlue();
@@ -1059,6 +1072,11 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<co
         load_runs = coop::host::GameFlags(memory).get_bool(RequestFlags().loading).value_or(false);
     }
     local.landing = g.landing.Tick(local, load_runs, now);
+    local.dying = g.dying.Tick(CoopObjects::OurLinkLife(), CoopDbno::OurLifeOwed(), local.event, now);
+    if (g.dying_now.exchange(local.dying, std::memory_order_acq_rel) != local.dying) {
+        LOG_INFO(Core, "coop: teleport: {}", local.dying ? "our Link's life is out: no map change of ours until it is over"
+                                                         : "our Link's death is over");
+    }
     const std::uint64_t game_now = g.clock.Tick(now, g.steps.load(), load_runs);
     if (g.starter.active() && main_base != 0) {
         // Also during the load (no reading then): the game reads the starter right after it. A plain write into the
@@ -1193,10 +1211,12 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<co
 
     // Down but not out's respawn: how its move goes (nothing: not known yet).
     std::optional<bool> respawn_moved;
+    bool gave_up = false;
     std::vector<Trip::Actions> all;
     if (want) {
         all.push_back(g.trip.Start(want->first, want->second, local, now, want_beside && beside_same));
         g.beside_to = want_beside ? want->first : 0;
+        g.trip_beside = want_beside;
         if (g.beside_to != 0 && !all.back().ask) {
             respawn_moved = false;  // refused at once (an event of ours, a boss fight, not connected)
             g.beside_to = 0;
@@ -1356,6 +1376,7 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<co
                 g.saved_read = false;
             }
         }
+        gave_up = gave_up || (act.gave_up && g.trip_beside);
         if (act.menu_wait_over) {
             LOG_WARNING(Core, "coop: teleport: a game menu has been in front for {} s: the trip's give-up clock runs "
                         "again (gamebreak-sweep-0130)", Trip::kMenuWaitUs / 1'000'000);
@@ -1494,6 +1515,7 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<co
     if (respawn_moved) {
         g.respawn_moved.Done(*respawn_moved);
     }
+    if (gave_up) g.respawn_moved.GaveUp();
     // fix-trial-age-pick-black-screen-0152 (LoadUnderway): an ask only held (g.map_ask waits) is not under way yet
     const bool ours = g.map_ask.phase() == MapAsk::Phase::asked || g.starter.active() || g.watch.active() ||
                       g.trip.phase() == Trip::Phase::travelling || g.trip.phase() == Trip::Phase::settling;

@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <utility>
 #include <vector>
 
 #include "coop_enemy_forms.h"
@@ -48,7 +49,8 @@ Output Spirit::Step(const Input& in) {
     was_button_ = in.button;
     if (!in.villain) {
         was_villain_ = false;
-        to_nearest_ = asked_auto_ = false;
+        to_nearest_ = asked_auto_ = last_auto_ = false;
+        pause_until_ = 0;
         hold_since_.reset();
         hopped_at_.reset();
         if (held_life_ && in.life && *in.life != *held_life_) out.set_life = held_life_;  // (a Hero: his hearts again)
@@ -89,6 +91,10 @@ Output Spirit::Step(const Input& in) {
         }
         asked_auto_ = false;
     }
+    if (in.gave_up) {
+        pause_until_ = in.now_ms + kGaveUpMs;
+        if (std::exchange(last_auto_, false)) to_nearest_ = true;  // (an owed move is still owed)
+    }
     // The button. In an enemy: one press leaves it at once; held on, we then hop to the nearest Hero.
     if (pressed && in.formed) {
         if (in.hit_at_ms && in.now_ms - *in.hit_at_ms < kLeaveHitMs) {
@@ -112,8 +118,9 @@ Output Spirit::Step(const Input& in) {
     }
 
     const std::uint64_t waited = hopped_at_ ? in.now_ms - *hopped_at_ : in.hop_wait_ms;
+    const std::uint32_t paused = in.now_ms >= pause_until_ ? 0 : std::uint32_t(pause_until_ - in.now_ms);
     const std::uint32_t wait_left =
-        waited >= in.hop_wait_ms ? 0 : std::uint32_t(in.hop_wait_ms - waited);
+        std::max(paused, waited >= in.hop_wait_ms ? 0 : std::uint32_t(in.hop_wait_ms - waited));
     const std::vector<const CoopDbno::Teammate*> heroes = Reachable(in);
 
     if (pressed && !out.release) {
@@ -128,11 +135,11 @@ Output Spirit::Step(const Input& in) {
             at_ = (next == heroes.end() ? heroes.front() : *next)->number;
             out.hop_to = at_;
             hopped_at_ = in.now_ms;
-            to_nearest_ = asked_auto_ = pick_ = false;
+            to_nearest_ = asked_auto_ = last_auto_ = pick_ = false;
             return out;
         }
     }
-    if (!to_nearest_ || !in.free || in.now_ms < retry_at_ || heroes.empty()) {
+    if (!to_nearest_ || !in.free || in.now_ms < retry_at_ || paused > 0 || heroes.empty()) {
         return out;
     }
     // Starting beside a Hero. Beside one already: nothing to move. Alone in a boss room, a Hero that near is the other
@@ -180,7 +187,7 @@ Output Spirit::Step(const Input& in) {
     out.hop_to = at_;
     out.refused = HopRefused::none;  // (moved all the same)
     to_nearest_ = pick_ = false;
-    asked_auto_ = true;
+    asked_auto_ = last_auto_ = true;
     return out;
 }
 

@@ -238,7 +238,8 @@ feeds them is MVP step 3.
    is. Leaving an enemy on purpose does not move it.
 2. **Hop**: the forms button (the left stick pressed in, or the right one: Mods > Enemy forms > Forms button) moves the spirit to the next Hero by player number, the order the
    down-but-not-out spectator uses. Downed Heroes and Heroes of the other age are passed over. The host sets the wait
-   between hops (3 s; 0 is none).
+   between hops (3 s; 0 is none). No hop from the moment Link's life is out until the Game Over is over, and none for
+   5 s after one whose scene change the game never took ("Hop: wait N s").
 3. **Flight**: free in all directions, 7 m/s along the camera's ground and 4 m/s up or down. Walls, floors and
    ceilings stay solid, because it is Link's own controller that flies: its gravity scale is 0 (the game's
    `SetGravityScale`, as for a carried player), its controller is in the game's Free move state as under a form (issue

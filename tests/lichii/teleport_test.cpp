@@ -392,6 +392,84 @@ TEST_CASE("teleport: a new trip waits a moment after an event's end, the load it
     CHECK(trip.Tick(l, 10 * kS + Trip::kEventGapUs).start_event);
 }
 
+TEST_CASE("teleport: no map change event between life 0 and the end of the Game Over (A322)") {
+    using CoopTeleport::Dying;
+    using CoopTeleport::MapAsk;
+    Dying dying;
+    Local l = At("KokiriForest_Child", 0, 0, 0);
+    l.link = true;
+    CHECK_FALSE(dying.Tick(12, false, false, kS));
+    // Asked while alive, the answer comes after the last hit: stopped. A new one is refused.
+    Trip trip(true);
+    trip.Start(2, "Saria", l, kS);
+    l.dying = dying.Tick(0, false, false, 2 * kS);
+    CHECK(l.dying);
+    auto a = trip.Accepted(2, Target("HyruleField_Child", 0, 0, 0), l, 2 * kS);
+    CHECK_FALSE(a.start_event);
+    CHECK_FALSE(a.scene);
+    CHECK_FALSE(trip.Start(2, "Saria", l, 2 * kS).ask);
+    // A trip that waits for its event, and a map ask, hold theirs.
+    Local alive = l;
+    alive.dying = false;
+    alive.landing = true;
+    trip.Start(2, "Saria", alive, 2 * kS);
+    CHECK_FALSE(trip.Accepted(2, Target("HyruleField_Child", 0, 0, 0), alive, 2 * kS).start_event);
+    CHECK_FALSE(trip.Tick(l, 3 * kS).start_event);
+    MapAsk ask;
+    ask.Want("BarinadeStage", "BarinadeStage", false, 2 * kS);
+    CHECK(ask.Tick(l, true, 3 * kS) == MapAsk::Act::none);
+    // The spirit's hearts are put back a frame later: the Game Over comes all the same, and only its end counts.
+    CHECK(dying.Tick(12, false, false, 3 * kS));
+    CHECK(dying.Tick(12, false, true, 4 * kS));
+    CHECK(dying.Tick(12, false, true, 40 * kS));
+    l.dying = dying.Tick(12, false, false, 41 * kS);
+    CHECK_FALSE(l.dying);
+    CHECK(trip.Tick(l, 41 * kS).start_event);
+    CHECK(ask.Tick(l, true, 41 * kS) == MapAsk::Act::ask);
+    // No event at all: over kNoEventUs after the life is back. Down but not out: no Game Over comes.
+    CHECK(dying.Tick(0, false, false, 50 * kS));
+    CHECK(dying.Tick(12, false, false, 50 * kS + Dying::kNoEventUs - 1));
+    CHECK_FALSE(dying.Tick(12, false, false, 50 * kS + Dying::kNoEventUs));
+    CHECK(dying.Tick(0, false, false, 70 * kS));
+    CHECK_FALSE(dying.Tick(0, true, false, 71 * kS));
+}
+
+TEST_CASE("teleport: a trip is not given up while an event runs after its ask, for kEventWaitUs at most (A322)") {
+    Trip trip(true);
+    const Local here = At("KokiriForest_Child", 0, 0, 0);
+    trip.Start(2, "Saria", here, 0);
+    REQUIRE(trip.Accepted(2, Target("HyruleField_Child", 0, 0, 0), here, kS).start_event);
+    Local busy = here;
+    busy.event = true;
+    std::uint64_t t = 2 * kS;
+    for (; t < 2 * kS + 2 * Trip::kGiveUpUs; t += kS) REQUIRE_FALSE(trip.Tick(busy, t).gave_up);
+    CHECK(trip.phase() == Trip::Phase::travelling);
+    // Over: its load comes, into this trip.
+    Local reserved = here;
+    reserved.reserved_banc = "HyruleField_Child";
+    CHECK_FALSE(trip.Tick(reserved, t).start_event);
+    Local loading;
+    loading.loading_banc = true;
+    CHECK(trip.Tick(loading, t + kS / 10).release);
+    // One that never ends.
+    Trip stuck(true);
+    stuck.Start(2, "Saria", here, 0);
+    stuck.Accepted(2, Target("HyruleField_Child", 0, 0, 0), here, kS);
+    bool gave_up = false;
+    for (t = 2 * kS; !gave_up && t < 2 * Trip::kEventWaitUs; t += kS) gave_up = stuck.Tick(busy, t).gave_up;
+    CHECK(gave_up);
+    CHECK(t > Trip::kEventWaitUs + Trip::kGiveUpUs);
+    CHECK(stuck.phase() == Trip::Phase::idle);
+    // Told to the one who asked, once, after its "done".
+    CoopTeleport::MoveResult r;
+    r.Ask(CoopTeleport::Asker::hv_spirit);
+    r.Done(true);
+    r.GaveUp();
+    CHECK_FALSE(r.TakeGaveUp(CoopTeleport::Asker::dbno));
+    CHECK(r.TakeGaveUp(CoopTeleport::Asker::hv_spirit));
+    CHECK_FALSE(r.TakeGaveUp(CoopTeleport::Asker::hv_spirit));
+}
+
 TEST_CASE("map ask: held until the last load's arrival is over, the arrival watch's retry is not (A314)") {
     using CoopTeleport::MapAsk;
     for (const bool retry : {false, true}) {
