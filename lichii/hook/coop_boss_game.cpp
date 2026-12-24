@@ -317,7 +317,6 @@ struct Glue {
     std::uint64_t tick_at = 0;  // steady clock, us
     CoopSessionGate::Gate gate;  // the session's end seen before the tick (coop_session_gate.h)
     bool unready_logged_ = true;  // the last state logged: ready
-    bool no_room_logged_ = true;  // the same for a boss without a room (UnreadyWithoutRoom)
     Readiness readiness;          // boss-copy-b: may our game own the room's boss
     std::uint64_t debug_at = 0;
     Sync sync;
@@ -557,19 +556,7 @@ struct Glue {
             } else {
                 readiness.Reset();  // out of the boss room: her next visit starts over
                 CoopBossNative::TheTable().SetNotBegun({});
-                // fix-ganondorf-intro-owner-0153: Ganondorf and Ganon have no room here, but our copy runs our event
-                // all the same (his intro, 166 s).
-                auto unready = UnreadyWithoutRoom(*scene, [](std::span<const std::string_view> bodies) {
-                    return CoopBossNative::TheTable().CopyInOwnEvent(bodies);
-                });
-                if (unready.empty() != no_room_logged_) {
-                    no_room_logged_ = unready.empty();
-                    LOG_INFO(Core, "coop: boss: {} ({})",
-                             unready.empty() ? "our copy is out of our event: ready to own the boss"
-                                             : "not ready to own the boss: our copy of it runs our event",
-                             *scene);
-                }
-                CoopObjects::SetUnreadyBosses(std::move(unready));
+                CoopObjects::SetUnreadyBosses({});
             }
         }
         local.self = session->with_client([](coop::net::Client& c) { return c.player_number(); });
