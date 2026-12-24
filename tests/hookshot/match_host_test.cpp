@@ -11,6 +11,8 @@
 
 #include "../test_temp.h"
 #include "coop_match_host.h"
+#include "coop_text_fit.h"
+#include "coop_title_native.h"
 #include "coop_profile_mods.h"
 
 namespace fs = std::filesystem;
@@ -229,7 +231,7 @@ TEST_CASE("match host: a start with no join puts the own switches back through c
     CHECK_FALSE(fs::exists(home / CoopMatchHost::kFile));
 }
 
-TEST_CASE("match host: the guest is told once, counts 5 s at the title, then acts once") {
+TEST_CASE("match host: the guest is told once, counts down at the title, then acts once") {
     CoopMatchHost::Matcher m;
     CoopMatchHost::Facts f;
     const proto::MatchPlan plan = Plan({"extra"}, {"chests"});
@@ -253,7 +255,7 @@ TEST_CASE("match host: the guest is told once, counts 5 s at the title, then act
     out = m.Tick(f, plan);
     REQUIRE(out.lines.size() == 2);
     CHECK(out.lines[0] == CoopMatchHost::OffLine({"Extra Hearts"}, "Mika"));
-    CHECK(out.lines[1] == "Matching the host's mods (1 mod off, 1 mod on): Squadala restarts in 5 s and joins again.");
+    CHECK(out.lines[1] == "Matching the host's mods (1 mod off, 1 mod on): Squadala restarts in 10 s and joins again.");
     f.now_ms = 2000 + CoopMatchHost::kNoticeMs - 1;
     CHECK_FALSE(m.Tick(f, plan).act);
     f.now_ms = 2000 + CoopMatchHost::kNoticeMs;
@@ -268,7 +270,7 @@ TEST_CASE("match host: the guest is told once, counts 5 s at the title, then act
         rf.builds = true;
         const auto said = r.Tick(rf, plan);
         REQUIRE_FALSE(said.lines.empty());
-        CHECK(said.lines.back() == "Matching the host's mods (1 mod off, 1 mod on): Squadala restarts in 5 s. Then join again. "
+        CHECK(said.lines.back() == "Matching the host's mods (1 mod off, 1 mod on): Squadala restarts in 10 s. Then join again. "
                                    "The game may be built again first (5 to 25 minutes).");
     }
     // The host changed its mods: a new plan is told again.
@@ -317,6 +319,84 @@ TEST_CASE("match host: leaving the title stops the count, the option off and a p
     CHECK_FALSE(told.Tick(f, missing).act);
 }
 
+TEST_CASE("match host: the host's save waits for the match, and every reason for none is said once") {
+    CoopMatchHost::Matcher m;
+    CoopMatchHost::Facts f;
+    const proto::MatchPlan plan = Plan({"world-test"}, {});
+    f.now_ms = 100;
+    auto out = m.Tick(f, plan);   // (solo or hosting: nothing at all)
+    CHECK(out.why_not.empty());
+    CHECK_FALSE(out.holds_load);
+    f.guest = f.at_title = true;
+    CHECK(m.Tick(f, plan).why_not == "the host's mod list, or this game's own, is not known yet");
+    CHECK(m.Tick(f, plan).why_not.empty());   // (once)
+    f.lists_known = true;
+    CHECK(m.Tick(f, Plan({}, {})).why_not == "nothing to switch (the Mods tab lists 0 differences)");
+    // The save comes about when the 5 s end: it must not load before the restart.
+    out = m.Tick(f, plan);
+    CHECK(out.holds_load);
+    CHECK(out.why_not.empty());
+    f.now_ms += CoopMatchHost::kNoticeMs - 1;
+    CHECK(m.Tick(f, plan).holds_load);
+    f.now_ms += 1;
+    out = m.Tick(f, plan);
+    CHECK(out.act);
+    CHECK(out.holds_load);
+    // Acted on: the module holds it until the restart; one that could not be made lets the save load.
+    f.now_ms += 250;
+    out = m.Tick(f, plan);
+    CHECK_FALSE(out.holds_load);
+    CHECK(out.why_not == "these switches were asked for already in this session");
+    CHECK(m.Tick(f, plan).why_not.empty());
+    CoopMatchHost::Matcher off;
+    f.option_on = false;
+    out = off.Tick(f, plan);
+    CHECK_FALSE(out.holds_load);
+    CHECK(out.why_not == "match_host_mods is off");
+    CoopMatchHost::Matcher playing;
+    f.option_on = true;
+    f.at_title = false;
+    CHECK(playing.Tick(f, plan).why_not == "not at the title");
+}
+
+TEST_CASE("match host: switches that did not take are not asked for again by a restart without end") {
+    const fs::path profile = ModTestDir("coop-match-host-again");
+    const fs::path home = profile / "squadala";
+    const proto::MatchPlan plan = Plan({"world-test"}, {"chests"});
+    CoopMatchHost::Record r;
+    CoopMatchHost::Remember(r, "Mika", {{"local/world-test", "mods/world-test", true}});
+    r.keep_next_start = true;
+    r.asked = CoopMatchHost::SwitchKey(plan);
+    REQUIRE(CoopMatchHost::WriteRecord(home / CoopMatchHost::kFile, r));
+    const auto start = [&] {
+        CoopMatchHost::BootRestore(profile, home, "rejoin_once = 1\n", "");
+        return CoopMatchHost::Parse(ReadFile(home / CoopMatchHost::kFile));
+    };
+    // The start right after the match still knows them: the same plan again is told, holds nothing and never acts.
+    auto now = start();
+    REQUIRE(now);
+    CHECK(now->asked == "-world-test;+chests;");
+    CoopMatchHost::Matcher m;
+    CoopMatchHost::Facts f;
+    f.guest = f.lists_known = f.at_title = true;
+    f.now_ms = 100;
+    f.asked_before = now->asked == CoopMatchHost::SwitchKey(plan);
+    auto out = m.Tick(f, plan);
+    REQUIRE(out.lines.size() == 1);
+    CHECK(out.lines[0] == "Your mods could not be matched to the host's: switch them in Squadala's Mods tab.");
+    CHECK(out.why_not == "the last match asked for these switches and they did not take");
+    CHECK_FALSE(out.holds_load);
+    f.now_ms += 2 * CoopMatchHost::kNoticeMs;
+    out = m.Tick(f, plan);
+    CHECK_FALSE(out.act);
+    CHECK(out.lines.empty());
+    // A later start may try once more.
+    now = start();
+    REQUIRE(now);
+    CHECK(now->asked.empty());
+    CHECK(SameOwn(now->own, r.own));
+}
+
 TEST_CASE("match host: the record is written whole over the old one, with no temp file left") {
     const fs::path home = ModTestDir("coop-match-host-write") / "squadala";
     const fs::path file = home / CoopMatchHost::kFile;
@@ -333,4 +413,127 @@ TEST_CASE("match host: the record is written whole over the old one, with no tem
     fs::path tmp = file;
     tmp += ".tmp";
     CHECK_FALSE(fs::exists(tmp));
+}
+
+namespace {
+bool OnTheLine(const std::string& s) {
+    return !s.empty() && s.size() <= CoopTitleNative::kHintBytes &&
+           CoopTextFit::Halves(s) <= 2 * CoopTitleNative::kHintLetters;
+}
+}  // namespace
+
+TEST_CASE("match host: the title's line names the mods, counts down and always fits") {
+    CHECK(CoopMatchHost::kTitleLetters == CoopTitleNative::kHintLetters);
+    using CoopMatchHost::TitleRestart;
+    CHECK(TitleRestart({{"World Test"}, {}, false, false}, 10000) ==
+          "To match the host: World Test off. Squadala restarts in 10 s and joins again.");
+    CHECK(TitleRestart({{"World Test"}, {"Chests"}, true, false}, 4001) ==
+          "To match the host: World Test off, Chests on. Squadala restarts in 5 s. Then join again.");
+    CHECK(TitleRestart({{"World Test"}, {}, false, false}, 0) ==
+          "To match the host: World Test off. Squadala restarts now and joins again.");
+    CHECK(TitleRestart({{"World Test"}, {}, false, true}, 9000) ==
+          "To match the host: World Test off. Restarts in 9 s, may build 5-25 min, joins again.");
+    CHECK(TitleRestart({{"Hard Mode", "Boss Rush", "Big Heads", "Moon", "Rain"}, {}, false, false}, 9000) ==
+          "To match the host: Hard Mode, Boss Rush and 3 more off. Squadala restarts in 9 s and joins again.");
+    // The longest cases: long names (wide letters, wide scripts), many mods, each way the line can end.
+    const std::string wide(80, 'W');
+    std::string kana;
+    for (int i = 0; i < 40; ++i) kana += "\xe3\x82\xab";
+    for (const std::string& name : {std::string("A"), std::string(60, 'n'), wide, kana}) {
+        for (const std::size_t off : {0, 1, 2, 12, 120}) {
+            for (const std::size_t on : {0, 1, 12, 120}) {
+                if (off + on == 0) continue;
+                for (int end = 0; end < 4; ++end) {
+                    CoopMatchHost::Restarting r;
+                    r.off.assign(off, name);
+                    r.on.assign(on, name);
+                    r.refused = (end & 1) != 0;
+                    r.builds = (end & 2) != 0;
+                    const std::string s = TitleRestart(r, 10000);
+                    CAPTURE(s);
+                    CHECK(OnTheLine(s));
+                    CHECK(s.ends_with(r.refused ? "hen join again." : "joins again."));
+                    CHECK(s.find("in 10 s") != std::string::npos);
+                    CHECK((off == 0) == (s.find(" off") == std::string::npos));
+                    CHECK((on == 0) == (s.find(" on") == std::string::npos));
+                }
+            }
+        }
+    }
+    // What the player must do by hand, in one line.
+    proto::MatchPlan plan;
+    CHECK(CoopMatchHost::TitlePlan(plan).empty());
+    plan.missing.push_back(proto::ModEntry{"chests", "1.2", {}});
+    CHECK(CoopMatchHost::TitlePlan(plan) == "You don't have chests 1.2: ask the host for its mod folder.");
+    for (int i = 0; i < 20; ++i) plan.missing.push_back(proto::ModEntry{std::string(64, 'm'), "10.20.30", {}});
+    CHECK(OnTheLine(CoopMatchHost::TitlePlan(plan)));
+    CHECK(CoopMatchHost::TitlePlan(plan).ends_with(": ask the host for their mod folders."));
+    plan.other_files.push_back(proto::ModEntry{"hud", "1", {}});
+    CHECK(OnTheLine(CoopMatchHost::TitlePlan(plan)));
+    CHECK(CoopMatchHost::TitlePlan(plan).ends_with("The Mods tab says what to do."));
+    for (const char* line : {CoopMatchHost::kNotTaken, CoopMatchHost::kNotSaved, CoopMatchHost::kRestartByHand,
+                             CoopMatchHost::kTitleLeft}) {
+        CHECK(OnTheLine(line));
+    }
+}
+
+TEST_CASE("match host: the title's line has the whole countdown, then an outcome that can be read") {
+    using CoopMatchHost::TitleNote;
+    TitleNote n;
+    CHECK(n.Tick(100, false, false).line.empty());   // (solo: nothing, no hold)
+    CHECK(n.Tick(100, true, false).line.empty());
+    CoopMatchHost::Matcher m;
+    CoopMatchHost::Facts f;
+    f.guest = f.lists_known = f.at_title = true;
+    f.now_ms = 1000;
+    const proto::MatchPlan plan = Plan({"world-test"}, {});
+    for (; f.now_ms < 1000 + CoopMatchHost::kNoticeMs; f.now_ms += 250) {
+        const auto out = m.Tick(f, plan);
+        REQUIRE(out.restart_at_ms == 1000 + CoopMatchHost::kNoticeMs + CoopMatchHost::kRestartMs);
+        n.Count({{"World Test"}, {}, false, false}, out.restart_at_ms);
+        const auto look = n.Tick(f.now_ms, true, false);
+        CHECK(look.now);
+        CHECK(look.holds);
+        CHECK(look.line.find("World Test off. Squadala restarts in ") != std::string::npos);
+    }
+    CHECK(m.Tick(f, plan).act);
+    CHECK(n.Tick(f.now_ms + CoopMatchHost::kRestartMs, false, false).line.find("restarts now") != std::string::npos);
+    // The restart could not be made: read first (the save waits), then in turns with the save's line.
+    n.StopCount();
+    n.Outcome(CoopMatchHost::kRestartByHand, TitleNote::For::guest, 20000, true);
+    auto look = n.Tick(20000 + TitleNote::kReadMs - 1, true, false);
+    CHECK(look.line == CoopMatchHost::kRestartByHand);
+    CHECK(look.now);
+    CHECK(look.holds);
+    look = n.Tick(20000 + TitleNote::kReadMs, true, false);
+    CHECK_FALSE(look.now);
+    CHECK_FALSE(look.holds);
+    look = n.Tick(20000 + TitleNote::kReadMs + TitleNote::kElseMs, true, false);
+    CHECK(look.now);
+    CHECK_FALSE(look.holds);
+    CHECK(n.Tick(40000, false, false).line.empty());   // (the session is over)
+    CHECK(n.Tick(40250, true, false).line.empty());
+    // A public game's refusal has no session: its outcome stays a while, and ends with the next one.
+    n.Outcome(CoopMatchHost::kRestartByHand, TitleNote::For::refused, 50000, true);
+    CHECK_FALSE(n.Tick(51000, false, false).line.empty());
+    CHECK(n.Tick(51250, true, false).line.empty());
+    n.Outcome(CoopMatchHost::kRestartByHand, TitleNote::For::refused, 60000, true);
+    CHECK(n.Tick(60000 + TitleNote::kRefusedMs, false, false).line.empty());
+    // Told with the plan: what is missing; nothing for a plan that differs in nothing.
+    CoopMatchHost::Matcher told;
+    proto::MatchPlan missing;
+    missing.missing.push_back(proto::ModEntry{"chests", "1.2", {}});
+    auto out = told.Tick(f, missing);
+    REQUIRE(out.outcome);
+    CHECK(*out.outcome == CoopMatchHost::TitlePlan(missing));
+    CHECK(out.restart_at_ms == 0);
+    CHECK_FALSE(told.Tick(f, missing).outcome);
+    out = told.Tick(f, Plan({}, {}));
+    REQUIRE(out.outcome);
+    CHECK(out.outcome->empty());
+    CoopMatchHost::Matcher again;
+    f.asked_before = true;
+    out = again.Tick(f, plan);
+    REQUIRE(out.outcome);
+    CHECK(*out.outcome == CoopMatchHost::kNotTaken);
 }
