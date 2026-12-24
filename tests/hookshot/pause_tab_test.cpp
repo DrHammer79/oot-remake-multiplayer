@@ -2339,6 +2339,21 @@ TEST_CASE("pause tab: a list with no page name says its count at the foot too (A
     CoopI18n::ForceLanguage(nullptr);
 }
 
+TEST_CASE("pause tab: a long list's page number is that of the row the pad is on (A304)") {
+    using CoopPauseMenu::Row;
+    using CoopPauseMenu::RowKind;
+    CoopPauseMenu::View m;
+    for (int i = 0; i < 40; ++i) m.rows.push_back(Row{"Row " + std::to_string(i), "", RowKind::kAction});
+    int top = 0;
+    for (int sel = 0; sel < 40; ++sel) {
+        m.selected = sel;
+        const MenuList ml = MenuLines(m, -1, top, true, 6);
+        top = ml.top;
+        const std::string want = "< " + std::to_string(sel / 6 + 1) + " of 7 >";
+        CHECK_MESSAGE(ml.lines[0].name.find(want) != std::string::npos, ml.lines[0].name << " for row " << sel);
+    }
+}
+
 // fix-local-coop-not-offered-ingame-0143: a note of co-op's menu draws as a note (no strip, no right arrow), not as a
 // button no pad or mouse can pick.
 TEST_CASE("pause tab: co-op's menu's notes draw as notes, without the button's arrow") {

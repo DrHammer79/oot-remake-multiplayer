@@ -350,22 +350,25 @@ const std::vector<Command>& Commands() {
         {"/unstuck", "Puts your Link at the nearest entrance of this place. No loading."},
         // Emotes and pings (lichii/hook/coop_emote.cpp Parse): everyone sees your Link play a gesture.
         {"/emote", "Lists the emotes."},
-        {"/wave, /yes, /no, /look, /here, /wow",
+        // (A304: a row's words end before the focus frame on its right part, so no more than two or three short forms)
+        {"/wave, /yes, /no", "Your Link plays a gesture everyone sees. Moving stops it."},
+        {"/look, /here, /wow",
          "Your Link plays a gesture everyone sees. /here: Navi calls out too. Moving stops it."},
         {"/pvp", "Says whether players can hurt each other (PvP) in this game."},
         {"/pvp on, /pvp off", "The host only: lets players hurt each other, or stops it, for everyone."},
         // Heroes vs Villains (docs/heroes-villains.md; lichii/hook/coop_hv_side.cpp Parse).
         {"/side", "Says your side in Heroes vs Villains: Hero or Villain."},
-        {"/side hero, /side villain, /side switch",
+        {"/side hero, /side villain",
          "Picks your side when Heroes vs Villains is on. A Villain takes over enemies."},
+        {"/side switch", "Changes to the other side when Heroes vs Villains is on."},
         {"/side <name> hero or villain",
          "Host only, with Sides: Host assigns. /side #2 villain picks by number."},
         {"/round", "Says the Heroes vs Villains round: the time left, or who won."},
         {"/round start, /round stop", "The host only: starts a round for everyone, or ends it with no winner."},
         {"/malice", "Says your Malice as a Villain: how many raises you hold."},   // (coop_hv_malice.h)
         {"/raise", "As a Villain's spirit: raises one more of the enemy beside you, as Y does."},
-        {"/hv start, /hv start alone, /hv stop",
-         "The host only: starts Heroes vs Villains for everyone, or stops it."},
+        {"/hv start, /hv stop", "The host only: starts Heroes vs Villains for everyone, or stops it."},
+        {"/hv start alone", "The host only: starts Heroes vs Villains with one player, as a test."},
         {"/wait", "Says whether players are told to wait for the party in this game."},
         {"/wait on, /wait off", "The host only: tells players to wait for the party before a boss door, or stops it."},
         // Down but not out (docs/play-online.md "Down but not out"; lichii/hook/coop_dbno.cpp Parse).
@@ -1681,8 +1684,8 @@ std::vector<Menu::Line> Menu::Lines() const {
                        "The key that opens the chat box in the game. Off: no chat box."});
         if (!controller_row_.empty()) {
             out.push_back({InputChoice("Controller", controller_row_), Act::kController,
-                           "Which controller this game reads: all of them (only while its window is in front), one "
-                           "of them (also behind another window: two games on one PC, each with its own), or none."});
+                           "Which controller this game reads: all (only while its window is in front), one (also "
+                           "behind other windows), or none."});
         }
         if (!keyboard_row_.empty()) {
             out.push_back({InputChoice("Keyboard and mouse", keyboard_row_), Act::kKeyboard,
@@ -5035,9 +5038,8 @@ void Menu::JoinFormLines(std::vector<Line>& out, bool off) const {
                                                  : join_ip_,
                               off),
                        Act::kJoinIp,
-                       "The host's room name (found through your relay, Settings > Hosting > Relay) or their IP address or "
-                       "PC name. A name without a dot is tried as a PC on your network first, then as a room. "
-                       "Copied an invite code or address? Press this: it is pasted."});
+                       "The host's room name, IP address or PC name. Copied an invite code or address? Press this: "
+                       "it is pasted."});
         if (!Trim(join_).empty() || typing_port || typing_password) {
             out.push_back({Action("Port",
                               typing_port ? port_text_ + "_"

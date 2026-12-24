@@ -1286,6 +1286,7 @@ std::vector<std::string> EveryPageHelps() {
             CoopPauseMenu::Menu m;
             m.Show(options);
             m.SetSession(s);
+            m.SetInputRows("Controller: all", "Keyboard + mouse: window in front");   // (A304: these rows only show then)
             m.Open(static_cast<Page>(p));
             const std::size_t rows = m.view().rows.size();
             for (std::size_t r = 0; r < rows && r < 64; ++r) {
@@ -1303,17 +1304,20 @@ std::vector<std::string> EveryPageHelps() {
 
 TEST_CASE("coop i18n (help pages): no help of any page turns its page inside a clause, English and Chinese") {
     const std::vector<std::string> helps = EveryPageHelps();
-    std::size_t arena = 0, dbno = 0;
+    std::size_t arena = 0, dbno = 0, short_ones = 0;
     for (const std::string& en : helps) {
         const bool is_arena = en.rfind("Where the run is fought", 0) == 0, is_dbno = en.rfind("On: at no hearts", 0) == 0;
-        arena += is_arena, dbno += is_dbno;
+        // (A304: read as cut on their first page: the question's answer, or the rest of the choices, came 6 s later)
+        const bool is_short = en.rfind("Which controller this game reads", 0) == 0 ||
+                              en.rfind("The host's room name, IP address", 0) == 0;
+        arena += is_arena, dbno += is_dbno, short_ones += is_short;
         std::vector<std::string> texts{en};
         for (const char* code : {"zh-Hans", "zh-Hant"}) {
             if (std::string zh = Line(*ByCode(code), en.c_str()); !zh.empty()) texts.push_back(std::move(zh));
         }
         for (const std::string& text : texts) {
             const std::size_t count = CheckHelpPages(text);
-            if (is_arena || is_dbno) CHECK_MESSAGE(count == 1, "past the caption's 4 lines: " << text);
+            if (is_arena || is_dbno || is_short) CHECK_MESSAGE(count == 1, "past the caption's 4 lines: " << text);
             const std::vector<std::string> pages = CoopModsTab::HelpPages(text);
             for (std::size_t i = 0; i + 1 < pages.size(); ++i) {
                 bool stop = false;
@@ -1326,6 +1330,15 @@ TEST_CASE("coop i18n (help pages): no help of any page turns its page inside a c
     }
     CHECK(arena == 1);
     CHECK(dbno == 1);
+    CHECK(short_ones == 2);
+}
+
+// A304: the focus frame stands on a row's right part, and "/side hero, /side villain, /side switch" ran up to it.
+TEST_CASE("coop i18n: a command's row on the Commands page ends before the focus frame") {
+    const std::size_t touches = CoopNativeUi::Width("/side hero, /side villain, /side switch");
+    for (const auto& c : CoopPauseMenu::Commands()) {
+        CHECK_MESSAGE(CoopNativeUi::Width(c.typed) * 100 <= touches * 95, c.typed);
+    }
 }
 
 TEST_CASE("coop i18n: Wait for the party, its help and the /wait commands' helps have their Chinese") {
