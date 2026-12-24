@@ -1981,6 +1981,10 @@ public:
     // Present thread: the enemy copies that became ours since the last ask
     // (OBJECT_OWNER moved them to us from another player), by address.
     std::vector<std::uint64_t> TakeOursNow() { return std::exchange(ours_now_, {}); }
+    // scrub-owner-change-0152: of those, the ones whose body stood still when they became ours. Our own AI may have
+    // left its controller a speed to walk at while the owner's places held the body: Mover::LeftoverCall clears it.
+    // One that moves is not listed: its walk, leap or fall goes on.
+    std::vector<std::uint64_t> TakeOursStanding() { return std::exchange(ours_standing_, {}); }
 
     // The loaded actors to delete: pickups another game took, and rolled
     // enemies this game made while another one decides the scene's rolls.
@@ -2967,6 +2971,7 @@ private:
     std::set<std::string, std::less<>> throne_dead_;
     void NoteThrones();
     std::vector<std::uint64_t> ours_now_;     // copies that became ours (TakeOursNow)
+    std::vector<std::uint64_t> ours_standing_;  // of those, the ones that stood still (TakeOursStanding)
     std::vector<std::uint64_t> own_stuns_;                          // row 169 (TakeOwnStuns)
     std::map<std::uint64_t, Decided> decided_;  // by director key
     // Report 99: late encounters other games announced that we lack, held

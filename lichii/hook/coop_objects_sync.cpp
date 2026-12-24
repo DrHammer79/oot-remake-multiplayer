@@ -6640,6 +6640,9 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
                 o->sent_once = false;
                 if (before != 0 && (o->reacts || o->guard) && ours_now_.size() < 64) {
                     ours_now_.push_back(o->address);  // was a copy: its hold ends
+                    if (SpeedSq(o->velocity) <= kCopyMovingSq) {
+                        ours_standing_.push_back(o->address);  // scrub-owner-change-0152
+                    }
                 }
             } else if (before == self) {
                 // No longer ours: a hurt we were giving it as the owner is
