@@ -1841,8 +1841,8 @@ void Sync::NoteStanding(const Object& o) {
         return;
     }
     // Its owner's last word was "on the move" (an owner says a stop at once): the copy rests only because the samples
-    // ran out (its owner left, loads or crashed). Its move goes on as ours: King Dodongo's roll ends only at a wall
-    // (row 361), so with his speed taken he could roll on the spot for good.
+    // ran out (its owner left, loads or crashed). Its move goes on as ours, and one that sets its speed only at its start
+    // would run on the spot. (King Dodongo's roll sets his each frame until the wall: safe either way.)
     if (!o.received.empty() && o.received.back().velocity && Finite(*o.received.back().velocity) &&
         SpeedSq(*o.received.back().velocity) > kCopyMovingSq) {
         return;

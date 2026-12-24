@@ -7927,7 +7927,7 @@ TEST_CASE("objects: a copy that stood still when it became ours has its leftover
     CHECK(run(0.2f).empty());                               // 4 m/s: handed over mid-flight, it runs on
 
     // Its owner's last word was "on the move" and then nothing came (it left, loads or crashed): the copy rests where
-    // the samples ran out, its move is not over (King Dodongo's roll ends only at a wall). Said to stand: cleared.
+    // the samples ran out, its move is not over. Said to stand: cleared.
     const auto silent = [](float speed, bool session_ends) {
         Sync sync;
         const Seen boss = Enemy(0x100, 0x11, 2, 0.0f, "Enemy_DungeonBoss_Dodongo");
