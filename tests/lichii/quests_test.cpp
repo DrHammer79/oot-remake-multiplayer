@@ -1192,6 +1192,12 @@ TEST_CASE("quests: A256: a step on the way to a boss that blocks saving is the g
         const auto shown = there.store.read(Key(r.quest));
         REQUIRE(shown.has_value());
         CHECK(static_cast<std::int32_t>(shown->value) == RankOf(r.quest, r.before));
+        // Not held there as in a fight: it may have left the place, and takes a shared step past it, never one below.
+        CHECK_FALSE(there.store.busy(Key(r.quest)));
+        CHECK(there.store.write(entry(r.before)));
+        CHECK(there.at(r.quest, r.step));
+        CHECK(there.store.write(entry(r.after)));
+        CHECK(there.at(r.quest, r.after));
         Game elsewhere;  // another player: never given it, given the shared step past it
         elsewhere.step(r.quest, r.before);
         (void)elsewhere.store.write(entry(r.step));

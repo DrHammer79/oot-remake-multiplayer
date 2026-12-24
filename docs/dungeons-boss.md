@@ -1899,15 +1899,18 @@ itself, but another player's step went into our GameData, a save kept it, and th
 with Link far from the room that ends it.
 
 **Now.** `Get_StoneOfForest` GoToBossRoom, `SageOfForest` Step06_1_1 and Step07 and `SubEvent_GetStormSong` step04 are
-each game's own (`CoopQuests::Quest::own`): others see the step below, and each game sets them itself.
+each game's own (`CoopQuests::Quest::own`): others see the step below, and each game sets them itself. They are no fight
+(`no_save`): a game that stands at one still takes a shared step past it.
 
 - A save that holds one is put on the step below at our own load (`CoopBossBeaten::SavedFightStep`), in GameData and in
-  the manager.
-- `InsideTheDekuTree_BossArea_ShutIn` goes to 0 with Gohma's step (`ShutInToClear`), at the load and when the host loads
-  a save with her alive: her door trap, the only setter of GoToBossRoom, is asked only while it is 0.
+  the manager; if the boss's death was played in that save, on the step her death sets, so no beaten boss comes back.
+- `InsideTheDekuTree_BossArea_ShutIn` goes to 0 with Gohma's step (`TrapFlagsToClear`), at the load and when the host
+  loads a save with her alive: her door trap, the only setter of GoToBossRoom, is asked only while it is 0. The room's
+  logic does not read the event's played flag; it goes to 0 too, as in a save made before her room.
 - The steps after a boss (GoToWarpPoint, EscapeDungeon, and the like) stay shared: their setting allows saving, and a
   beaten boss must never read as alive.
-- Solo: the repair at the load runs too.
+- With or without a session (`coop_saved_fights.h`): a load made alone is put right alone, so a later Host or Join never
+  takes the step of a player who really stands in the room for the save's.
 
 **Tests.** `quests_test`, `boss_beaten_test` (A256), `test_kit_setup.py` (the presets). The cause was shown in the game;
 **the fix is not yet proven in the game.**
