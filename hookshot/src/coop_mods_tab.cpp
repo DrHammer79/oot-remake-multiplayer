@@ -475,6 +475,7 @@ std::vector<Tab::Line> Tab::Lines() const {
             // (what to do first, then what the mod is, whole: the help box pages a long one, CoopPauseTab::HelpPager;
             // its first page alone, handed over here, stopped in the middle of the mod's description)
             l.help = AboutText(m, kit);
+            if (l.help.empty()) l.help = CoopI18n::Tr("This mod came without a description.");
             l.own_help = true;   // (already in the player's language where it is the table's)
             if (rando_locked) l.help = CoopI18n::Tr(kHostSetsThis);   // (A still opens its page, with its About)
             out.push_back(std::move(l));
