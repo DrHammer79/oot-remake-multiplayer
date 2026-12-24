@@ -617,7 +617,7 @@ add_dependencies(coop_tests coop_label_mod)
 set(coop_tests_per_build_files
   hookshot/src/coop_draw.cpp hookshot/src/coop_forms_switch.cpp
   lichii/hook/coop_enemy_forms.cpp lichii/hook/coop_form_copies.cpp lichii/hook/coop_form_anchor.cpp
-  lichii/hook/coop_form_swap_effect.cpp lichii/hook/coop_hv_spirit.cpp lichii/hook/coop_fairy.cpp
+  lichii/hook/coop_arm_cut.cpp lichii/hook/coop_form_swap_effect.cpp lichii/hook/coop_hv_spirit.cpp lichii/hook/coop_fairy.cpp
   lichii/hook/coop_objects_sync.cpp lichii/hook/coop_ride.cpp lichii/hook/coop_spawn.cpp lichii/hook/coop_world.cpp
   lichii/hook/coop_drops.cpp lichii/hook/coop_chests.cpp lichii/hook/coop_dungeon.cpp lichii/hook/coop_story.cpp
   lichii/hook/coop_quests.cpp lichii/hook/coop_puppet_config.cpp lichii/hook/coop_ocarina_sound.cpp
