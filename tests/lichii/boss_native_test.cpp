@@ -1140,6 +1140,18 @@ TEST_CASE("native boss: a scrub copy answers the nut our Link sent back itself a
         REQUIRE(sent->action);
         CHECK(sent->action->verb == 11);
     }
+    SUBCASE("another player takes it back within that time: its new owner's moves at once") {
+        t.NoteOurReturn(kActor);
+        t.NoteOwnHit(kActor);
+        CHECK_FALSE(t.Step(g, false, 0, kMain));
+        t.Publish({scrub(Role::owner)});
+        CHECK_FALSE(t.Step(g, false, 0, kMain));
+        t.Publish({scrub(Role::copy)});
+        CHECK_FALSE(t.AnswersOurReturn(kActor));
+        CHECK(t.CopiesRunningOwn().empty());
+        t.Receive(kActor, BossBsa{9, 4, std::nullopt, {}});
+        CHECK(t.OnActionVerb(kBsa, GameRequest(104, kNode), true, false));
+    }
     SUBCASE("no hand-over: the owner's state again kHitLateSteps after the hit") {
         t.NoteOurReturn(kActor);
         for (std::uint64_t i = 0; i + 1 < Table::kHitLateSteps; ++i) {

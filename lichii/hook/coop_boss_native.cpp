@@ -750,6 +750,14 @@ void Table::Publish(const std::vector<Boss>& bosses) {
                     } else {
                         e.handover = e.wanted;
                     }
+                    if (e.role == Role::owner && steps_ < e.return_until) {
+                        // fix-shield-nut-r3-0152: another player took it back: our answer to our Link's returned shot
+                        // is over. Its new owner's moves show at once, not our own AI's until kHitLateSteps.
+                        if (e.own_until == e.return_until) {
+                            e.own_until = steps_;
+                        }
+                        e.return_until = steps_;
+                    }
                     e.restart_action.reset();
                     EndKnock(e);  // (made ours again later, its move starting over must not read as this knock-down)
                     // (put_action stays: our copy's body still runs that move; a new owner whose state names
