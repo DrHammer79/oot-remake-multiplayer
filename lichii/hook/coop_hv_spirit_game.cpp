@@ -6,6 +6,7 @@
 #include <chrono>
 #include <cmath>
 #include <deque>
+#include <functional>
 #include <mutex>
 #include <vector>
 
@@ -87,6 +88,7 @@ struct Shared {
     // (for Frame), and the objects walk's count of live enemies (L2).
     std::atomic<bool> yield{false};
     std::atomic<bool> moving{false};  // a teleport of ours under way (a hop, Frame's): X and B wait
+    std::atomic<bool> lift_in{false};  // X / B: our scale and up input are in the controller (the caller's)
     std::atomic<bool> a_was{false};
     std::atomic<bool> a_act{false};
     std::atomic<bool> raise_was{false};  // Y: the pad thread's edge, latched for Frame as A's
@@ -140,6 +142,8 @@ public:
                 block_ = result;
             } else if (pending_ == Pending::anchor) {
                 anchor_.Answer(result);
+            } else if (pending_ == Pending::own && done_) {
+                std::exchange(done_, nullptr)();
             }
             pending_ = Pending::none;
         } else {
@@ -164,7 +168,8 @@ public:
             return c;
         }
         if (!calls_.empty()) {
-            const CoopPuppet::Call c = calls_.front();
+            const CoopPuppet::Call c = calls_.front().call;
+            done_ = std::move(calls_.front().done);
             calls_.pop_front();
             pending_ = Pending::own;
             return c;
@@ -174,6 +179,12 @@ public:
 
 private:
     enum class Pending : std::uint8_t { none, malloc, anchor, own };
+    // A call of ours and what is known once the game has answered it: a call the frame had no room for changes nothing,
+    // so the next frame asks it again.
+    struct Queued {
+        CoopPuppet::Call call;
+        std::function<void()> done;
+    };
 
     bool Idle() {
         Shared& s = TheShared();
@@ -215,6 +226,7 @@ private:
         malloc_asked_ = false;
         built_ = false;
         calls_.clear();
+        done_ = nullptr;
         // fix-hv-spirit-415-0141 (issue 415: X and B never changed the height): his controller in the game's Free move
         // state as under a form; in the ground state the game kept him on the floor and the speed we set lost its up.
         // design-hv-villain-world-0143 V1: not while the spirit yields (an event, a menu, a climb or crawl of his own):
@@ -300,34 +312,46 @@ private:
         c.function = controller->second;
         c.x[0] = controller->first;
         c.s0 = weightless ? 0.0f : 1.0f;
-        calls_.push_back(c);
-        if (weightless && gravity_link_ == 0) Say("flight on (gravity 0)");
-        if (!weightless) Say("flight off (gravity 1)");
-        gravity_link_ = weightless ? link_ : 0;
+        if (weightless) {
+            if (gravity_link_ == 0) Say("flight on (gravity 0)");
+            gravity_link_ = link_;
+            calls_.push_back({c, nullptr});
+            return;
+        }
+        calls_.push_back({c, [this] {
+                              Say("flight off (gravity 1)");
+                              gravity_link_ = 0;
+                          }});
     }
 
     void Velocity(CoopPuppet::Guest& guest) {
         if (!active_ || yield_ || link_ == 0 || block_ == 0) return;
         TheShared().link_state.store(anchor_.LinkState(guest).value_or(-1), std::memory_order_relaxed);
+        // (X or B, and until his walk has stopped after it: the speed is his own walk's, from the pushed stick)
+        if (velocity_[1] != 0.0f || lift_link_ != 0) return;
         const auto controller = Controller(guest, tv::kSlotSetLinearVelocity, true);
         const std::array<float, 3> flat{velocity_[0], 0.0f, velocity_[2]};  // (X and B: UpInput)
-        // (X or B with the stick at rest: the speed is his own walk's, from the pushed stick; a 0 here would stop it)
-        if (velocity_[1] != 0.0f && flat == std::array<float, 3>{}) return;
         if (!controller || !guest.Write(block_ + kBlockVelocity, flat.data(), sizeof flat)) return;
         CoopPuppet::Call c;
         c.function = controller->second;
         c.x[0] = controller->first;
         c.x[1] = block_ + kBlockVelocity;
-        calls_.push_back(c);
+        calls_.push_back({c, nullptr});
         TheShared().speed_calls.fetch_add(1, std::memory_order_relaxed);
     }
 
-    // A291: X and B through the controller's own scale and up input (sp::Lift). Set each frame while X or B is held; the
-    // game's own values are put back once, when let go, yielding or no spirit.
+    // A291: X and B through the controller's own scale and up input (sp::Lifter). The pad gets its pushed stick only while
+    // they are in (Shared::lift_in); the game's own are put back when let go, yielding, hopping or no spirit.
     void UpInput(CoopPuppet::Guest& guest) {
-        if (link_ == 0) return;                                          // (unread: what was given stays known)
-        if (lift_link_ != 0 && lift_link_ != link_) lift_link_ = 0;      // (another Link: the game's own)
-        const bool lifts = active_ && !yield_ && velocity_[1] != 0.0f;
+        Shared& s = TheShared();
+        const bool can = active_ && !yield_ && !s.moving.load(std::memory_order_acquire);
+        const bool lifts = can && velocity_[1] != 0.0f;
+        if (!lifts) s.lift_in.store(false, std::memory_order_release);
+        if (link_ == 0) {
+            s.lift_in.store(false, std::memory_order_release);
+            return;  // (unread: what was given stays known)
+        }
+        if (lift_link_ != 0 && lift_link_ != link_) lift_link_ = 0;  // (another Link: the game's own)
         if (!lifts && lift_link_ == 0) return;
         const auto controller = Controller(guest, tv::kSlotSetLinearVelocity, true);  // (the proven class only)
         std::uint64_t mover = 0;
@@ -336,21 +360,29 @@ private:
         if (!controller || !guest.Read(controller->first + CoopFormDrive::addr::kMover, &mover, sizeof mover) ||
             mover == 0 || !guest.Read(mover + CoopFormDrive::addr::kMoverSpeed, &speed, sizeof speed) ||
             !guest.Read(mover + kMoverUp, up.data(), sizeof up)) {
+            s.lift_in.store(false, std::memory_order_release);
             return;
         }
-        const sp::Lift lift = lifts ? sp::LiftOf({velocity_[0], velocity_[1], velocity_[2]}, speed) : sp::Lift{};
-        for (const auto& [function, value] : {std::pair{kSetScale, lift.scale}, std::pair{kSetUpInput, lift.up}}) {
-            CoopPuppet::Call c;
-            c.function = main_ + function;
-            c.x[0] = controller->first;
-            c.s0 = value;
-            calls_.push_back(c);
-        }
+        const auto lift =
+            lifter_.Step(can, {velocity_[0], velocity_[1], velocity_[2]}, speed, lift_link_ != 0, NowMs());
+        if (!lift) return;
         if (lifts && lift_link_ == 0) {
-            Say(fmt::format("up input {:.2f}, scale {:.0f}, speed {:.2f}, its up ({:.2f}, {:.2f}, {:.2f})", lift.up,
-                            lift.scale, speed, up[0], up[1], up[2]));
+            Say(fmt::format("up input {:.2f}, scale {:.2f}, speed {:.2f}, its up ({:.2f}, {:.2f}, {:.2f})", lift->up,
+                            lift->scale, speed, up[0], up[1], up[2]));
         }
-        lift_link_ = lifts ? link_ : 0;
+        const bool back = *lift == sp::Lift{};
+        if (!back) lift_link_ = link_;
+        CoopPuppet::Call c;
+        c.x[0] = controller->first;
+        c.function = main_ + kSetScale;
+        c.s0 = lift->scale;
+        calls_.push_back({c, nullptr});
+        c.function = main_ + kSetUpInput;
+        c.s0 = lift->up;
+        calls_.push_back({c, [this, back, lifts] {
+                              if (back) lift_link_ = 0;
+                              if (lifts) TheShared().lift_in.store(true, std::memory_order_release);
+                          }});
     }
 
     // The game's perception switch on our Link's emitter, as CoopDbno::Body's unseen, with our own key.
@@ -372,13 +404,15 @@ private:
         c.x[0] = emitter + body::kEmitterKeys;
         c.x[1] = block_ + kBlockKey;
         c.x[2] = want ? 0 : 1;  // IsEnable
-        calls_.push_back(c);
-        unseen_emitter_ = want ? emitter : 0;
-        Say(want ? "unseen by enemies" : "seen again");
+        calls_.push_back({c, [this, want, emitter] {
+                              unseen_emitter_ = want ? emitter : 0;
+                              Say(want ? "unseen by enemies" : "seen again");
+                          }});
     }
 
     CoopFormAnchor::Anchor anchor_;
-    std::deque<CoopPuppet::Call> calls_;
+    std::deque<Queued> calls_;
+    std::function<void()> done_;  // of the call the game runs now
     Pending pending_ = Pending::none;
     std::uint64_t main_ = 0, link_ = 0, block_ = 0;
     std::uint64_t gravity_link_ = 0;    // the Link given gravity 0 (0: none)
@@ -386,6 +420,7 @@ private:
     bool active_ = false, yield_ = false, malloc_asked_ = false, built_ = false;
     bool hide_ = false;  // (fix-hv-link-never-shown-0143: Shared::hide this frame)
     std::array<float, 3> velocity_{};
+    sp::Lifter lifter_;
     std::uint64_t lift_link_ = 0;  // the Link given our scale and up input (0: none)
     std::optional<std::int32_t> set_life_;
     std::vector<std::uint64_t> door_actors_;
@@ -471,11 +506,17 @@ std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4]) noexcept {
     s.buttons.store(buttons, std::memory_order_relaxed);
     s.stick_x.store(stick[0], std::memory_order_relaxed);
     s.stick_y.store(stick[1], std::memory_order_relaxed);
-    // A291: X or B alone: a pushed stick, so his walk has a speed for the up input (the scale 0 keeps him in place).
-    if (!s.yield.load(std::memory_order_acquire) && !s.moving.load(std::memory_order_acquire) &&
-        sp::PushesStick(static_cast<float>(stick[0]) / pad::kStickMax, static_cast<float>(stick[1]) / pad::kStickMax,
-                        (buttons & pad::x) != 0, (buttons & pad::b) != 0)) {
-        stick[1] = static_cast<std::int32_t>(pad::kStickMax);
+    // A291: X or B alone: a full stick, so his walk has a speed for the up input; only while the caller's scale is in, as
+    // it holds the way along the ground to what the player asks.
+    if (s.lift_in.load(std::memory_order_acquire) && !s.yield.load(std::memory_order_acquire) &&
+        !s.moving.load(std::memory_order_acquire)) {
+        const auto pushed =
+            sp::PushedStick(static_cast<float>(stick[0]) / pad::kStickMax, static_cast<float>(stick[1]) / pad::kStickMax,
+                            (buttons & pad::x) != 0, (buttons & pad::b) != 0);
+        if (pushed) {
+            stick[0] = static_cast<std::int32_t>((*pushed)[0] * pad::kStickMax);
+            stick[1] = static_cast<std::int32_t>((*pushed)[1] * pad::kStickMax);
+        }
     }
     const bool y_now = AsksOf(buttons).raise;
     if (y_now && !s.raise_was.exchange(y_now, std::memory_order_relaxed)) {
