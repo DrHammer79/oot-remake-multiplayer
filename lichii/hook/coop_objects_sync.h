@@ -48,6 +48,7 @@
 #include "coop_boss_watch.h"
 #include "coop_digest.h"
 #include "coop_npc_anim.h"
+#include "coop_arm_cut.h"
 #include "coop_obstacle_end.h"
 #include "coop_guard.h"
 #include "coop_rogue_prop.h"
@@ -1556,6 +1557,8 @@ public:
     // After Tick: the taken obstacles to ask for their own end now (CoopObstacleEnd::Ender::Want), and every one that
     // is ending by itself (the world sync leaves them alone).
     std::vector<CoopObstacleEnd::Ask> EndAsks(std::uint64_t now_us) const;
+    // NEXT2-215: of `plays` (Plays' answer), Barinade's arm copies that are to show their owner's Break, with her body.
+    std::vector<CoopArmCut::Off> ArmsOff(const std::vector<PlayWish>& plays) const;
     std::set<std::uint64_t> Endings() const;
 
     // Row 230. Present thread, before Tick: our own Link took a new hit (its Life step, CoopObjects::NoteOurLinkStepHit)

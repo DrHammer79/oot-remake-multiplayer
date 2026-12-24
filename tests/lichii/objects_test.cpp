@@ -15159,6 +15159,12 @@ TEST_CASE("objects: a player who comes back to Barinade sees the arm that is off
     REQUIRE(plays.size() == 1);
     CHECK(plays[0].address == 0x500);
     CHECK(plays[0].name == "Break");
+    // NEXT2-215: and that arm, with her body, is named for her own cut.
+    const auto off = back.ArmsOff(plays);
+    REQUIRE(off.size() == 1);
+    CHECK(off[0].arm == 0x500);
+    CHECK(off[0].boss == 0x100);
+    CHECK(off[0].frame >= 30.0f);
     // An older build's word for an arm in a slot: no fourth arm is made here, and none of ours is deleted.
     proto::ObjectSpawn old;
     old.player_number = 2;

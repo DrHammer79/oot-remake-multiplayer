@@ -1,0 +1,192 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "coop_arm_cut.h"
+
+#include <algorithm>
+#include <utility>
+
+#ifdef LICHII_COOP
+#include "common/logging.h"
+#endif
+#include "coop_fairy.h"
+#include "coop_logic_set.h"
+
+namespace CoopArmCut {
+
+namespace {
+template <typename T>
+T Get(CoopPuppet::Guest& guest, std::uint64_t at) {
+    T v{};
+    return guest.Read(at, &v, sizeof v) ? v : T{};
+}
+template <typename T>
+bool Put(CoopPuppet::Guest& guest, std::uint64_t at, const T& v) {
+    return guest.Write(at, &v, sizeof v);
+}
+std::uint64_t Component(CoopPuppet::Guest& guest, std::uint64_t actor, std::uint64_t offset) {
+    const auto table = Get<std::uint64_t>(guest, actor + addr::kActorComponents);
+    return table != 0 ? Get<std::uint64_t>(guest, table + offset) : 0;
+}
+// The ModelBind holds the arm to something (the test its own unbind makes).
+bool Bound(CoopPuppet::Guest& guest, std::uint64_t arm) {
+    const std::uint64_t bind = Component(guest, arm, addr::kModelBind);
+    if (bind == 0) return false;
+    if (Get<std::int32_t>(guest, bind + addr::kBindActorBone) != -1) return true;
+    if (Get<std::uint64_t>(guest, bind + addr::kBindLink) != 0) return true;
+    return Get<std::uint16_t>(guest, bind + addr::kBindIdA) != 0xffff &&
+           Get<std::uint16_t>(guest, bind + addr::kBindIdB) != 0xffff;
+}
+// Item `item` of the boss's holder "Arm" (main+0x942c00's own walk), 0 none.
+std::uint64_t Entry(CoopPuppet::Guest& guest, std::uint64_t boss, std::uint32_t item) {
+    const std::uint64_t holder = Component(guest, boss, addr::kHolder);
+    if (holder == 0) return 0;
+    const auto rows = Get<std::uint64_t>(guest, holder + addr::kHolderRows);
+    const auto size = Get<std::uint32_t>(guest, holder + addr::kHolderSize);
+    if (rows == 0 || size == 0 || size > 0x100) return 0;
+    for (std::uint32_t i = 0; i < size; ++i) {
+        const std::uint64_t row = rows + addr::kRowStride * ((kArmHolder + std::uint64_t{i}) % size);
+        const auto hash = Get<std::uint32_t>(guest, row);
+        if (hash == 0) return 0;
+        if (hash != kArmHolder) continue;
+        const auto entries = Get<std::uint64_t>(guest, row + addr::kRowEntries);
+        if (entries == 0 || item >= Get<std::uint32_t>(guest, row + addr::kRowCount)) return 0;
+        return Get<std::uint64_t>(guest, entries + 8u * item);
+    }
+    return 0;
+}
+// The part the cut switches in her physics is there (the cut takes it unchecked).
+bool HasPart(CoopPuppet::Guest& guest, std::uint64_t boss, std::uint32_t part) {
+    const std::uint64_t physics = Component(guest, boss, addr::kPhysics);
+    const auto parts = physics != 0 ? Get<std::uint64_t>(guest, physics + addr::kPhysicsParts) : 0;
+    if (parts == 0) return false;
+    const auto row = Get<std::uint8_t>(guest, parts + addr::kPartIndex + part);
+    const auto rows = Get<std::uint64_t>(guest, parts + addr::kPartRows);
+    return rows != 0 && Get<std::int32_t>(guest, parts + addr::kPartCount) > row &&
+           Get<std::uint32_t>(guest, rows + 0x10u * row) == part;
+}
+void Say([[maybe_unused]] const Off& o, [[maybe_unused]] std::uint32_t item, [[maybe_unused]] const char* what) {
+#ifdef LICHII_COOP
+    LOG_INFO(Core, "coop: bosses: Barinade's arm {} {:#x}, off in its owner's game (Break at {:.1f}) and still bound here, {}",
+             item, o.arm, o.frame, what);
+#endif
+}
+}  // namespace
+
+void Cutter::Want(std::vector<Off> arms, std::uint64_t main, std::uint64_t now_ms) {
+    std::lock_guard lock(mutex_);
+    main_ = main;
+    wanted_ms_ = now_ms;
+    arms_ = std::move(arms);
+    const auto gone = [this](std::uint64_t arm) {
+        return std::none_of(arms_.begin(), arms_.end(), [arm](const Off& o) { return o.arm == arm; });
+    };
+    std::erase_if(since_ms_, [&](const auto& e) { return gone(e.first); });
+    std::erase_if(done_, gone);
+    for (const Off& o : arms_) since_ms_.emplace(o.arm, now_ms);
+}
+
+std::optional<CoopPuppet::Call> Cutter::Step(CoopPuppet::Guest& guest, bool after_call, std::uint64_t result,
+                                             std::uint64_t now_ms) {
+    std::lock_guard lock(mutex_);
+    const Asked asked = std::exchange(asked_, Asked::none);
+    if (!after_call) {
+        if (failed_ || main_ == 0 || arms_.empty() || now_ms > wanted_ms_ + kStaleMs) return std::nullopt;
+        return NextArm(guest, now_ms);
+    }
+    switch (asked) {
+    case Asked::block:
+        failed_ = result == 0;
+        block_ = result;
+        return std::nullopt;  // the next frame goes on
+    case Asked::item:
+        if (result == now_.arm) return Cut(guest);
+        ++item_;
+        return AskItem(guest);
+    case Asked::cut: return Targets(guest);
+    case Asked::none: break;
+    }
+    return std::nullopt;
+}
+
+std::optional<CoopPuppet::Call> Cutter::NextArm(CoopPuppet::Guest& guest, std::uint64_t now_ms) {
+    for (const Off& o : arms_) {
+        if (done_.contains(o.arm)) continue;
+        const auto since = since_ms_.find(o.arm);
+        if (o.frame < kRestFrames && (since == since_ms_.end() || now_ms < since->second + kWaitMs)) continue;
+        if (!CoopFairy::ActorPresent(guest, o.arm) || !CoopFairy::ActorPresent(guest, o.boss) || !Bound(guest, o.arm)) {
+            continue;  // not loaded yet, or off already
+        }
+        if (block_ == 0) {
+            asked_ = Asked::block;
+            CoopPuppet::Call c;
+            c.function = main_ + CoopLogicSet::addr::kMalloc;
+            c.x[0] = addr::kBlockSize;
+            return c;
+        }
+        now_ = o;
+        item_ = 0;
+        if (auto call = AskItem(guest)) return call;
+    }
+    return std::nullopt;
+}
+
+std::optional<CoopPuppet::Call> Cutter::AskItem(CoopPuppet::Guest& guest) {
+    for (; item_ < kItems.size(); ++item_) {
+        const std::uint64_t entry = Entry(guest, now_.boss, item_);
+        const auto vtable = entry != 0 ? Get<std::uint64_t>(guest, entry) : 0;
+        const auto function = vtable != 0 ? Get<std::uint64_t>(guest, vtable + addr::kEntryActor) : 0;
+        if (function == 0) continue;
+        asked_ = Asked::item;
+        CoopPuppet::Call c;
+        c.function = function;
+        c.x[0] = entry;
+        c.x[1] = now_.boss;
+        return c;
+    }
+    done_.insert(now_.arm);
+    Say(now_, item_, "is in none of her holder's places: left");
+    return std::nullopt;
+}
+
+std::optional<CoopPuppet::Call> Cutter::Cut(CoopPuppet::Guest& guest) {
+    const Item& item = kItems[item_];
+    done_.insert(now_.arm);
+    if (!HasPart(guest, now_.boss, item.part) || !Put(guest, block_ + addr::kNames, main_ + item.bone)) {
+        Say(now_, item_, "has no part in her physics: left");
+        return std::nullopt;
+    }
+    Say(now_, item_, "is cut by her own cut");
+    asked_ = Asked::cut;
+    CoopPuppet::Call c;
+    c.function = main_ + addr::kCut;
+    c.x[0] = now_.boss;
+    c.x[1] = 0;
+    c.x[2] = item.part;
+    c.x[3] = item_;
+    c.x[4] = block_ + addr::kNames;
+    return c;
+}
+
+std::optional<CoopPuppet::Call> Cutter::Targets(CoopPuppet::Guest& guest) {
+    const Item& item = kItems[item_];
+    const std::uint64_t owner = block_ + addr::kOwner, holder = block_ + addr::kNodeHolder;
+    if (!Put(guest, block_ + addr::kNodeOwner, owner) || !Put(guest, owner + 8, holder) ||
+        !Put(guest, holder + addr::kNodeHolderActor, now_.boss) ||
+        !Put(guest, block_ + addr::kNames, main_ + item.upper) ||
+        !Put(guest, block_ + addr::kNames + 8, main_ + item.target)) {
+        return std::nullopt;
+    }
+    CoopPuppet::Call c;
+    c.function = main_ + addr::kTargets;
+    c.x[0] = block_;
+    c.x[1] = block_ + addr::kNames;
+    c.x[2] = block_ + addr::kNames + 8;
+    c.x[3] = item_;
+    return c;
+}
+
+Cutter& TheCutter() {
+    static Cutter cutter;
+    return cutter;
+}
+
+}  // namespace CoopArmCut

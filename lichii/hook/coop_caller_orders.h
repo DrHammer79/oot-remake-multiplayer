@@ -72,6 +72,7 @@ inline constexpr int kBossLook = 95;      // fix-twinrova-beam: boss copies' bon
 inline constexpr int kRogueFx = 97;       // design-element-fx-0152 P2 (dev): the element band's effect sets (coop_rogue_fx.h)
 inline constexpr int kRoguePropFlame = 98;  // design-trial-six-merge-0153: a Trial run's own torches (coop_rogue_prop_game.h)
 inline constexpr int kRogueChestLid = 99;   // design-trial-spoils-chests-0153: the run's chest, its lid (coop_rogue_chest_lid.h)
+inline constexpr int kArmCut = 101;         // NEXT2-215: Barinade's arm cut before we came (coop_arm_cut.h)
 
 inline constexpr std::array kAll{kSpawn,     kShotReflect, kFairy,       kMover,     kDrops,   kGrass,        kTime,
                                  kSwitchStand, kBrainState, kBossTable, kBossOrders, kLiftRide,    kDbnoBody,  kSwitchShare, kBossRooms, kBossShots, kBossShooter, kEventResult, kEyeSwitch,
@@ -80,7 +81,7 @@ inline constexpr std::array kAll{kSpawn,     kShotReflect, kFairy,       kMover,
                                  kHeldGravity, kLiftHeldStill, kPvpStun, kHookState, kFormScream, kHvProbe, kHvGame, kHvSpirit, kSwordEquip,
                                  kRogueEffects, kFormSwapEffect, kFormSwapCopies, kEnemySound, kBossGuard, kBurnLook, kTorchFlame,
                                  kObstacleEnd, kGsItem,   kBossLook, kRogueFx, kRoguePropFlame,
-                                 kRogueChestLid};
+                                 kRogueChestLid, kArmCut};
 
 constexpr bool Unique() {
     for (std::size_t i = 0; i < kAll.size(); ++i) {

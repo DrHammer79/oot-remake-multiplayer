@@ -1320,6 +1320,32 @@ Phase4_St with no crash, and the host's log shows `boss part kills to its Life s
   Dodongo's babies, Twinrova's sisters, the mid-bosses' parts). Test: objects_test ("a boss is named from the step its
   part's death is decided here").
 
+## An arm cut before you came (NEXT2-215, `lichii/hook/coop_arm_cut.h`)
+
+**Seen.** A player who left Barinade's room and came back saw the arm that was cut still hanging from her mouth to the
+floor. The player who stayed did not. The returner's log: the arm played the owner's `Break`, and then stood 6.6 m off
+its put on every walk (1.7 m on the first visit).
+
+**Read from main** (build e0f3ccfa, base 0x80020000). Her cut is `OneshotBarinadeCutArm` (main+0x295d8a0, her verb 134).
+For one arm (item 0, 1, 2 of her ActorHolder `Arm`) it calls:
+- main+0x295e4e0 (Barinade, node, part 4/5/6, item, &`Up_Arm_7_C`/`_L`/`_R`): switches that part in her physics
+  component, finds the Arm actor in the holder (main+0x942c00, the entry's slot 0xa8), plays its `Break`, unbinds it from
+  her bone (its ModelBind, main+0x960340), sets its place and throws it;
+- main+0x295e7b0 (node, &`TgtUpperArmN`, &`TgtArmN`, item): those two targets and the arm's hit off.
+
+A player who is there has the owner's verb run on their copy, so all of it happens. One who comes back gets a new arm,
+bound to her, and only the resting `Break`: it stayed tied to her bone.
+
+**Now.** An arm copy whose owner shows `Break` and whose ModelBind still holds here gets those two calls, once, on the
+game's own thread. A `Break` that has only just begun waits 1 s for her own cut to come (a second cut would be harmless:
+patches-v4 0096). Log: `coop: bosses: Barinade's arm <item> ..., is cut by her own cut`. `LICHII_COOP_ARM_CUT=0` turns it
+off. Solo has no copies, so nothing is asked.
+
+**Other bosses.** Barinade's is the only boss cut or break verb in the game's own verb names. Her jellyfish end by their
+own death (rows 257/258 above). No other boss's part is known to be unbound from her or him and left lying.
+
+**Tests.** `arm_cut_test`, `objects_test` ("a player who comes back to Barinade ..."). Not yet seen in a game.
+
 ## Shooter probe: what wakes a kept bullet (row 286, log only, not a fix)
 
 A copy of Twinrova plays the attack and no bullet comes. A boss's bullets are made once with the room and kept asleep; its **Shooter** component wakes, shoots and puts them back (read from the game's code, build e0f3ccfaf50065ae):
