@@ -270,7 +270,7 @@ std::vector<Row> NoteRows(const std::string& text, bool title) {
 // The last join's refusal as one row over the Join rows (the page has room for one). A reason too long for it is read
 // in the help, which shows the whole note, a page at a time.
 bool TurnedAway(const std::vector<std::string>& note) {
-    return !note.empty() && note[0].rfind("Turned away", 0) == 0;
+    return !note.empty() && (note[0].rfind("Turned away", 0) == 0 || CoopTitleMenu::IsHostSentence(note[0]));
 }
 Row TurnedAwayRow(const std::string& text, bool title) {
     return Note(NoteRows(text, title).size() == 1 ? text : std::string("Turned away: the help says why."));

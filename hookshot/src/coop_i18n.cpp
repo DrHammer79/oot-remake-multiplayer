@@ -852,6 +852,10 @@ constexpr Entry kzh_Hans[] = {
     {"wrong protocol version", "协议版本不一致"},
     {"the host took you out of the game", "房主把你踢出了游戏"},
     {"the host banned you from this game", "房主在这个房间封禁了你"},
+    {"The host took you out of the game.", "房主把你踢出了游戏。"},
+    {"The host banned you from this game.", "房主在这个房间封禁了你。"},
+    {"You can Join again.", "你可以重新加入。"},
+    {"Session ended", "房间已结束"},
     // The refusal's full sentence (coop/net/src/client.cpp): the tab takes the part before ':'
     // (RefusedLine), and the chat writes the whole "refused: <reason>" line, so the sentence
     // itself has a line here too.
@@ -2162,6 +2166,10 @@ constexpr Entry kzh_Hant[] = {
     {"wrong protocol version", "協定版本不一致"},
     {"the host took you out of the game", "房主把你踢出了遊戲"},
     {"the host banned you from this game", "房主在這個房間封禁了你"},
+    {"The host took you out of the game.", "房主把你踢出了遊戲。"},
+    {"The host banned you from this game.", "房主在這個房間封禁了你。"},
+    {"You can Join again.", "你可以重新加入。"},
+    {"Session ended", "房間已結束"},
     // (the refusal's full sentence: see the Simplified table)
     {"wrong protocol version: this game and the server are different releases; run Update.bat in every kit, the host's too",
      "協定版本不一致：遊戲和伺服器不是同一版本；請在每份套件裡都執行 Update.bat，房主的也要"},

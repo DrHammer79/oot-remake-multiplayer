@@ -287,6 +287,16 @@ std::string refuse_text(const Event& event, bool on_linux) {
   return std::string(refuse_reason_text(event.refuse_reason));
 }
 
+std::string refuse_line(const Event& event, bool on_linux) {
+  switch (event.refuse_reason) {
+    case proto::RefuseReason::kicked:
+    case proto::RefuseReason::banned:
+    case proto::RefuseReason::not_let_in:
+    case proto::RefuseReason::host_ended: return refuse_text(event, on_linux);
+    default: return "refused: " + refuse_text(event, on_linux);
+  }
+}
+
 std::string refuse_next_step(const Event& event, bool on_linux) {
   if (other_enemies(event)) return "Update to the host's Squadala version, then Join again.";
   const bool bad_password = event.refuse_reason == proto::RefuseReason::bad_password;
