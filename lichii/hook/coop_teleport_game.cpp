@@ -39,6 +39,7 @@
 #include "coop_boss.h"
 #include "coop_dbno_game.h"
 #include "coop_enemy_forms_game.h"
+#include "coop_hud.h"  // PlaceName
 #include "coop_hv_mode.h"
 #include "coop_hv_side_game.h"
 #include "coop_hv_spirit_game.h"
@@ -311,7 +312,7 @@ struct Glue {
     // Any thread -> the hook's chat box.
     std::vector<std::string> lines;
     // Present thread only.
-    Trip trip{by_event};
+    Trip trip{by_event, &CoopHud::PlaceName};
     // The respawn's entrance (ToEntrance, by_event): its map change event may be asked until then (no trip carries
     // it); 0 none. Ended by a load.
     std::uint64_t entrance_until_us = 0;
