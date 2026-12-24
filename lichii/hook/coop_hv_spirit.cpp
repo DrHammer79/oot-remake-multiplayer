@@ -202,15 +202,54 @@ std::string_view YieldName(YieldWhy why) {
         return "event_or_menu";
     case YieldWhy::act:
         return "act";
+    case YieldWhy::arrival:
+        return "arrival";
     case YieldWhy::none:
         break;
     }
     return "none";
 }
 
+void Yield::StepArrival(const YieldInput& in) {
+    if (in.scene.empty()) {
+        if (!blank_from_ms_) blank_from_ms_ = in.now_ms;
+        return;
+    }
+    const bool blank = blank_from_ms_ && in.now_ms - *blank_from_ms_ >= kArrivalBlankMs;
+    blank_from_ms_.reset();
+    if (blank || in.scene != scene_) {
+        scene_ = in.scene;
+        arrival_ = Arrival::loading;
+    }
+    if (in.void_out) arrival_ = Arrival::none;
+    switch (arrival_) {
+    case Arrival::none:
+        break;
+    case Arrival::loading:
+        if (in.free) {
+            arrival_ = Arrival::landed;
+            landed_ms_ = in.now_ms;
+        }
+        break;
+    case Arrival::landed:
+        if (!in.free) {
+            arrival_ = Arrival::event;
+        } else if (in.now_ms - landed_ms_ >= kArrivalMs) {
+            arrival_ = Arrival::none;  // (no event on this arrival)
+        }
+        break;
+    case Arrival::event:
+        if (in.free) arrival_ = Arrival::none;
+        break;
+    }
+}
+
 YieldWhy Yield::Step(const YieldInput& in) {
+    StepArrival(in);
     if (!in.spirit) {
-        *this = Yield{};
+        act_ = left_ground_ = false;
+        ground_frames_ = 0;
+        act_from_ms_ = 0;
         return YieldWhy::none;
     }
     if (in.a_act && !act_) {
@@ -232,7 +271,8 @@ YieldWhy Yield::Step(const YieldInput& in) {
         }
     }
     if (!in.free) return YieldWhy::event_or_menu;
-    return act_ ? YieldWhy::act : YieldWhy::none;
+    if (act_) return YieldWhy::act;
+    return arrival_ != Arrival::none ? YieldWhy::arrival : YieldWhy::none;
 }
 
 std::string SideLine(bool villain, const std::optional<SideMove>& moved, std::size_t count_before,

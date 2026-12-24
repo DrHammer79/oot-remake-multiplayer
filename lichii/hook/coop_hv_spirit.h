@@ -119,7 +119,17 @@ private:
 // kActGroundFrames frames after leaving it, or kActNeverMs when it never left the ground (the climb did not start).
 inline constexpr int kActGroundFrames = 10;
 inline constexpr std::uint64_t kActNeverMs = 1000;
-enum class YieldWhy : std::uint8_t { none, event_or_menu, act };
+// After a load (another scene, or the scene unread for kArrivalBlankMs and back) the spirit yields too, until the event
+// the game plays on arrival is over: free, then the event, then free again; kArrivalMs free with no event ends it. In
+// flight between the load and that event, he sank through the floor when the event took him over (warp to Kokiri
+// Forest). The pad stays the spirit's (PadIsGames), so A still opens and takes nothing.
+inline constexpr std::uint64_t kArrivalMs = 4000;
+inline constexpr std::uint64_t kArrivalBlankMs = 250;
+enum class YieldWhy : std::uint8_t { none, event_or_menu, act, arrival };
+// Yielding, the whole pad goes to the game (not on arrival).
+constexpr bool PadIsGames(YieldWhy why) {
+    return why == YieldWhy::event_or_menu || why == YieldWhy::act;
+}
 std::string_view YieldName(YieldWhy why);
 struct YieldInput {
     std::uint64_t now_ms = 0;
@@ -128,6 +138,7 @@ struct YieldInput {
     bool a_act = false;     // A pressed (an edge) while the game's A would climb or crawl (AReachesGame)
     bool movable = true;    // our Link's main verb is one of the ground's (CoopBoss::MovableVerb; unread: true)
     bool void_out = false;  // one frame: our Link fell out of the world
+    std::string_view scene;  // the scene we are in, also when no spirit; empty: unread (a load)
 };
 class Yield {
 public:
@@ -139,6 +150,13 @@ private:
     bool left_ground_ = false;
     int ground_frames_ = 0;
     std::uint64_t act_from_ms_ = 0;
+    // The arrival is followed whether or not we are a spirit: one can start between the load and its event.
+    void StepArrival(const YieldInput& in);
+    enum class Arrival : std::uint8_t { none, loading, landed, event };
+    Arrival arrival_ = Arrival::none;
+    std::string scene_;
+    std::optional<std::uint64_t> blank_from_ms_;
+    std::uint64_t landed_ms_ = 0;
 };
 
 // The chat line a player gets on becoming a spirit (Q5: no automatic rise on stairs or ledges, X rises).
