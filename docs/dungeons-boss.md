@@ -1437,8 +1437,11 @@ cuts 'disappear' with no hand-over.
 **Fix.** Our Phantom Ganon whose request for a next painting stays open for 5 s (`kPaintingWaitMs`, real time) has his own
 game code send the message he owes (request bit 2 of his native block `PhantomGanonCustomType`). The painting plays its
 end and the ride goes on by itself. Copies, events, his death and co-op idle are left alone. Log: `waited 5 s for his next
-painting`. **Not proven in a game**; that this is what row 287's hang was is inferred. Test: `boss_native_test` ("our
-Phantom Ganon waiting").
+painting`. That this is what row 287's hang was is inferred. Test: `boss_native_test` ("our Phantom Ganon waiting").
+**Seen in a game** (NEXT2-229, two owners killed after verb 96): he came out and attacked both times, but 26 s after the
+hand-over; his attacks are 19 s apart in a healthy fight. The take-over watch (`StillWatch`) took his ride for a held
+move, as he stands in one place in his painting, and started it over at 3 to 5 s and again 3 s later. It leaves his ride
+alone now (`RideStartsInOwnGame`). The 5 s wait stays: how long a painting's end takes in a healthy ride is not known.
 
 ## Blackboard move state: a boss made ours goes on from its old owner's state (tracker row 149, 0.12.0)
 
