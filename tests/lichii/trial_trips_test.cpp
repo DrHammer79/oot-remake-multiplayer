@@ -1124,6 +1124,26 @@ TEST_CASE("trial trips: the run file cannot be mounted: the story is loaded agai
     CHECK(g.loaded_mark == 150);
 }
 
+TEST_CASE("trial trips: the story slot's marker cannot be written whole: no run, the story is loaded again") {
+    World w("coop_trial_trips_marker");
+    Here here(w);
+    Game& g = w.game;
+    w.Frames(3);
+    g.mark = 150;
+    // (no new file can be made beside it, as on a full disk)
+    const fs::path marker = CoopRogue::MarkerPath(g.own);
+    fs::path part = marker;
+    part += ".new";
+    WriteFile(part / "in the way", Bytes(1, 1));
+    CoopRogueModule::MenuStart();
+    REQUIRE(w.Until([&] { return g.loads == 1; }));
+    w.Frames(10);
+    CHECK(w.Home());
+    CHECK(g.mounted == g.own);
+    CHECK(g.loaded_mark == 150);
+    CHECK_FALSE(fs::exists(marker));
+}
+
 TEST_CASE("trial trips: the title cannot be reached at the end: tried again, never left idle in the run file") {
     World w("coop_trial_trips_stuck");
     Here here(w);
