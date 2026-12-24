@@ -239,9 +239,6 @@ struct Actions {
     // them through the boss ask gate (CoopBossAsk::Book::Allow), so our copy's own ask ends it here at once.
     // fix-gohma-one-starter-0152: an Appear only outside the boss's own room (a stage): in her room it is her owner's.
     std::vector<std::string> let_ask;
-    // fix-gohma-one-starter-0152: our game started the door cutscene of this boss, which asks her own Appear after it
-    // (Gohma), and nobody leads it with a lower number: she is claimed for our game until it is over.
-    std::optional<std::uint8_t> claim;
     // fix-twinrova-merge-0144 P1: set this sister's own merge flag (CoopBrainState::Table::ForceMerge): her own AI
     // then asks the merge through her own performer. P2: ask (event, body) through that body's performer
     // (the requester's WantByBody, not dropped as played).
@@ -393,7 +390,14 @@ public:
         enum class What : std::uint8_t { none, wait, ask } what = What::none;
         std::string_view setting = {};
     };
-    Owed AppearOwed(std::uint8_t boss, bool event_running) const;
+    // fix-gohma-no-drop-0152: `hurt`: she lost life here: her fight is on, nothing owed. Her animation no longer says so
+    // ("past her wait" dropped a copy that showed its owner's scene or move at that moment).
+    Owed AppearOwed(std::uint8_t boss, bool event_running, bool hurt = false) const;
+    // fix-gohma-no-drop-0152: the owner's side. Her Appear is owed to the fight: she is ours, in her own room with our
+    // Link in the fight, out of her wait (NoteWait read false), unhurt, and no Appear was taken here: her fight would
+    // begin with no drop on any screen (a hand-over in the middle of a find: gohma-1d8-run5 B15873 'CeilingMove'). Our
+    // game asks it through her own performer; the ask gate marks it for her copies. No timer: a state, asked until taken.
+    Owed AppearOwedOurs(std::uint8_t boss, bool event_running, bool hurt) const;
     // Every frame: whether `boss` is in her wait before the fight, as our walk reads her (CoopObjects::
     // LastBossPreBattle; nothing: an event's animation, or not read). Forgotten when our Link is out of her room.
     // fix-gohma-one-starter-0152: `own_event`: our copy runs its own because of our event (the door's cutscene walks
@@ -508,7 +512,6 @@ private:
     void WaitForCopy(std::uint8_t b, const Local& local, std::uint64_t now_us, Actions& out);
     void WaitForOwnAsk(std::uint8_t b, const Local& local, std::uint64_t now_us, Actions& out);
     void LetAsk(std::uint8_t b, const Local& local, Actions& out) const;
-    std::optional<std::uint8_t> StarterClaim(const Local& local) const;
     bool Here(std::uint8_t b, const Local& local) const;
     std::int32_t Base(const Local& local) const;
     void Say(Actions& out, std::uint8_t b, coop::protocol::BossSceneKind kind, const Local& local,
