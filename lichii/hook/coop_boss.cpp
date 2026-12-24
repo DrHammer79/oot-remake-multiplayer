@@ -133,6 +133,19 @@ std::vector<std::string_view> AllBodies(const SceneBoss& boss) {
     return out;
 }
 
+std::vector<std::string> UnreadyWithoutRoom(
+    std::string_view scene, const std::function<bool(std::span<const std::string_view>)>& copy_in_event) {
+    const auto boss = BossOfScene(scene);
+    if (!boss || boss->room != nullptr) {
+        return {};
+    }
+    const auto bodies = AllBodies(*boss);
+    if (!copy_in_event(bodies)) {
+        return {};
+    }
+    return {bodies.begin(), bodies.end()};
+}
+
 std::vector<std::string_view> DyingBodies(const SceneBoss& boss, bool due) {
     return due ? std::vector<std::string_view>(boss.later.begin(), boss.later.end()) : AllBodies(boss);
 }
