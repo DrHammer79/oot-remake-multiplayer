@@ -27,11 +27,10 @@ inline constexpr std::uint64_t kOwnerAskUs = 10'000'000;   // an owner's ask let
 inline constexpr std::uint64_t kForceAfterUs = 1'500'000;  // its copy's flag is set when it has not risen by then
 inline constexpr std::uint64_t kHoldMaxUs = 90'000'000;    // a held copy request is let through after this (never stuck)
 // fix-boss-end-hold-0144: shorter backstops. A copy whose death is said (its owner's life 0 or dead remove: the owner's
-// boss IS dead) holds its own Die / Death ask at most kHoldDeadUs; a thief's Arrest at most kHoldArrestUs. An Appear or
+// boss IS dead) holds its own Die / Death ask at most kHoldDeadUs; a thief's Arrest is never held. An Appear or
 // MiddleDemo of a live copy (and a live copy's death) keeps kHoldMaxUs; a dead copy's MiddleDemo (the sisters' merge,
 // fix-twinrova-merge-0144) kHoldDeadUs.
 inline constexpr std::uint64_t kHoldDeadUs = 5'000'000;
-inline constexpr std::uint64_t kHoldArrestUs = 10'000'000;
 inline constexpr std::uint64_t kPassUs = 4'000'000;      // C1: one owner ask lets its copy's request through this long
 // (past the requester's 3 s wait for a free moment: a request still waiting is the same ask)
 inline constexpr std::uint64_t kMarkUs = kOwnerAskUs;      // the owner's mark rides the boss's samples this long
@@ -48,7 +47,7 @@ enum class Verdict : std::uint8_t {
     pass,         // not a boss-asked scene, or no copy of its boss here, or ours: the game decides
     owner_asked,  // a copy's request, its owner asked within kOwnerAskUs: let through
     hold,         // a copy's request before its owner's ask: "not taken"
-    held_too_long, // held its backstop (kHoldMaxUs, kHoldDeadUs, kHoldArrestUs): let through (the line says so)
+    held_too_long, // held its backstop (kHoldMaxUs, kHoldDeadUs): let through (the line says so)
     glue_asked,    // our scene glue asks it (another game started that scene: its owner asked): let through
     trial_refused  // design-rogue-bosses: a scene of a Trial run's mini-boss kind while one is live: "not taken"
 };
@@ -59,7 +58,8 @@ class Book {
 public:
     // Every frame (the walk's bosses, owner and copy, dead ones too: the death is asked by a dead boss).
     void Publish(std::span<const Boss> bosses);
-    // The owner's side: our boss's flag rose.
+    // The owner's side: our boss's flag rose. Not counted for a boss that also asks one Link's own scene (a Gerudo
+    // thief's catch raises the same flag as her death): her death's mark comes from Gate, which has the scene's name.
     void OwnerRose(std::uint64_t key, std::uint64_t now_us);
     // The mark for its next sample (nothing: none within kMarkUs). fresh: another mark than the last asked.
     std::optional<std::uint32_t> OutFor(std::uint64_t key, std::uint64_t now_us, bool* fresh);
