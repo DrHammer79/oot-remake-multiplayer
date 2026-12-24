@@ -2101,6 +2101,16 @@ TEST_CASE("title menu: a launched switch the player changes and saves stops bein
     CHECK_FALSE(read().hud);   // untouched: the launcher's value still wins
 }
 
+TEST_CASE("title menu: a colour picked over a launcher's counts, also when it is the file's own or none") {
+    using CoopTitleMenu::ColourTaken;
+    CHECK(ColourTaken("blue", "blue", "red"));                         // the file's colour picked again
+    CHECK(ColourTaken(std::nullopt, std::nullopt, "red"));             // "by player number"
+    CHECK(ColourTaken("blue", "green", std::nullopt));                 // a change, no launcher
+    CHECK_FALSE(ColourTaken("red", "red", "red"));                     // another part of the look saved
+    CHECK_FALSE(ColourTaken("blue", "blue", std::nullopt));
+    CHECK_FALSE(ColourTaken(std::nullopt, std::nullopt, std::nullopt));
+}
+
 TEST_CASE("title menu: a switch set before the game started is what hosting from the menu keeps") {
     const auto launched = [](const std::string& key) -> std::optional<std::string> {
         if (key == "LICHII_COOP_CHEATS") return "1";

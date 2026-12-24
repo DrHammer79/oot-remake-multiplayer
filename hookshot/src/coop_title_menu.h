@@ -250,6 +250,11 @@ struct Options {
 std::string WithLaunchSwitches(
     std::string_view options_ini, const std::function<std::optional<std::string>(const std::string&)>& launched);
 
+// Whether a saved look makes the tunic's colour the player's own: the file's `color` changed (`had` to `now`), or it is
+// not the one a launcher gave (`given`): the file's own colour picked again, or "by player number", over a launcher's.
+bool ColourTaken(const std::optional<std::string>& had, const std::optional<std::string>& now,
+                 const std::optional<std::string>& given);
+
 // The switches (Options::Environment names) that differ between what the menu showed and what it saves.
 std::vector<std::string> ChangedSwitches(const Options& shown, const Options& saved);
 
