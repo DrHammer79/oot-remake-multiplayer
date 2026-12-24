@@ -48,6 +48,11 @@ struct FakeGame final : CoopNativeUi::Game {
         Put(last + 8, kLists + 8);        // (round to the end node)
         Put(kLists + 0x28, kLists + 0x20);   // (nothing loading)
         Pane(cross + "N_Navi_00");
+        for (const char* p : {"N_Up_00", "Pa_Up_00", "Pa_Up_00/N_Item_00", "Pa_Up_00/Pa_ReplaceIcon_00", "N_Down_00",
+                              "Pa_Down_00", "Pa_Down_00/N_Item_00", "Pa_Down_00/Pa_ReplaceIcon_00", "N_Ocarina_00",
+                              "Pa_ReplaceIcon_00"}) {
+            Pane(cross + p);
+        }
         GameSets(ds::kUp, "Armor_Child_Mask_Keaton");
         GameSets(ds::kDown, "Armor_Adult_HoverBoot");
         GameSets(ds::kLeft, "Item_Ocarina_Time");
@@ -76,6 +81,11 @@ struct FakeGame final : CoopNativeUi::Game {
         T v{};
         Read(at, &v, sizeof v);
         return v;
+    }
+    // As the game does with nothing for the direction: no name, and the direction's parts hidden.
+    void GameHides(std::size_t dir, std::initializer_list<const char*> paths) {
+        GameSets(dir, "");
+        for (const char* p : paths) SetVisible(panes.at(std::string("Pa_GuideCross_00/") + p), false);
     }
     bool Shown(const char* path) { return visible.at(panes.at(std::string("Pa_GuideCross_00/") + path)); }
 
@@ -154,7 +164,7 @@ TEST_CASE("dpad HUD: items show their icon, Right and a moved Navi nothing, and 
 
 TEST_CASE("dpad HUD: icon names") {
     CHECK(dh::IconOf(ds::kItems[*ds::ItemIndex("FireArrow")]) == "Item_Arrow_Fire");
-    CHECK(dh::IconOf(ds::kItems[*ds::ItemIndex("HoverBoot")]) == "Armor_Adult_HoverBoot");
+    CHECK(dh::IconOf(ds::kItems[*ds::ItemIndex("Bomb")]) == "Item_Bomb");
 }
 
 TEST_CASE("dpad HUD: the L layer, a moved action, an item not owned, a bottle") {
@@ -173,4 +183,57 @@ TEST_CASE("dpad HUD: the L layer, a moved action, an item not owned, a bottle") 
     hud.Step(g, kLayout, dh::ShowsFor(c, ds::kChild, false, owned));
     CHECK(g.Name(ds::kUp) == "Armor_Child_Mask_Keaton");
     CHECK(g.Name(ds::kLeft) == "Armor_Child_Mask_Keaton");
+}
+
+TEST_CASE("dpad HUD: A281: a direction the game shows nothing on is opened for our picture and closed again") {
+    ds::Choices c;
+    CHECK(c.Set(ds::kAdult, ds::kPlain, ds::kUp, ds::Item("Bow")));
+    CHECK(c.Set(ds::kAdult, ds::kPlain, ds::kDown, ds::Item("Bomb")));
+    CHECK(c.Set(ds::kAdult, ds::kPlain, ds::kLeft, ds::Item("Hookshot")));
+    const auto shows = dh::ShowsFor(c, ds::kAdult, false, ds::kAllItems);
+    const std::array<const char*, 5> hidden{"N_Up_00", "Pa_Up_00/N_Item_00", "N_Down_00", "Pa_Down_00/N_Item_00", "N_Ocarina_00"};
+    FakeGame g;
+    g.GameHides(ds::kUp, {"N_Up_00", "Pa_Up_00/N_Item_00"});
+    g.GameHides(ds::kDown, {"N_Down_00", "Pa_Down_00/N_Item_00"});
+    g.GameHides(ds::kLeft, {"N_Ocarina_00"});
+    dh::Hud hud;
+    hud.Step(g, kLayout, shows);
+    CHECK(g.Name(ds::kUp) == "Weapon_Range_Bow");
+    for (const char* p : hidden) {
+        CAPTURE(p);
+        CHECK(g.Shown(p));
+    }
+    g.SetVisible(g.panes.at("Pa_GuideCross_00/N_Up_00"), false);   // (the game hides it again)
+    hud.Step(g, kLayout, shows);
+    CHECK(g.Shown("N_Up_00"));
+
+    hud.Step(g, kLayout, dh::Shows{});
+    for (const char* p : hidden) {
+        CAPTURE(p);
+        CHECK_FALSE(g.Shown(p));
+    }
+    CHECK(g.Name(ds::kUp).empty());   // (never our name left as if it were the game's)
+    CHECK_FALSE(g.Shown("Pa_Up_00/Pa_ReplaceIcon_00/N_ReplaceIcon_00"));
+
+    // The game gets a mask later: its own picture is shown again.
+    g.GameSets(ds::kUp, "Armor_Child_Mask_Goron");
+    hud.Step(g, kLayout, dh::Shows{});
+    CHECK(g.Name(ds::kUp) == "Armor_Child_Mask_Goron");
+    CHECK(g.Shown("Pa_Up_00/Pa_ReplaceIcon_00/N_ReplaceIcon_00"));
+}
+
+TEST_CASE("dpad HUD: A281: a mask got while our picture is up stays shown on the way back") {
+    ds::Choices c;
+    CHECK(c.Set(ds::kChild, ds::kPlain, ds::kUp, ds::Item("DekuNut")));
+    const auto shows = dh::ShowsFor(c, ds::kChild, false, ds::kAllItems);
+    FakeGame g;
+    g.GameHides(ds::kUp, {"N_Up_00"});
+    dh::Hud hud;
+    hud.Step(g, kLayout, shows);
+    g.GameSets(ds::kUp, "Armor_Child_Mask_Keaton");
+    hud.Step(g, kLayout, shows);
+    CHECK(g.Name(ds::kUp) == "Item_DekuNut");
+    hud.Step(g, kLayout, dh::Shows{});
+    CHECK(g.Name(ds::kUp) == "Armor_Child_Mask_Keaton");
+    CHECK(g.Shown("N_Up_00"));
 }

@@ -59,6 +59,12 @@ void SetChoices(const ds::Choices& choices) {
     s.choices = choices;
 }
 
+bool Changed() {
+    Shared& s = TheShared();
+    std::lock_guard lock(s.mu);
+    return s.choices != ds::Choices{};
+}
+
 void Frame(coop::host::WritableGameMemory* memory, bool play, std::optional<bool> adult, std::uint64_t now_ms) {
     Shared& s = TheShared();
     std::lock_guard lock(s.mu);
