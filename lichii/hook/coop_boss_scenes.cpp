@@ -513,13 +513,18 @@ void Director::Skip(const char* why, std::uint64_t now_us, Actions& out) {
         }
         return;
     }
-    if (ours_now_ && playing_->kind == Kind::intro && !AskedSetting(playing_->boss, "Appear").empty()) {
+    if (const CoopBoss::Room* own = RoomOf(kBosses[playing_->boss]);
+        playing_->kind == Kind::intro && !AskedSetting(playing_->boss, "Appear").empty() &&
+        (ours_now_ || (own != nullptr && (fights_[playing_->boss].scene.empty() ||
+                                          fights_[playing_->boss].scene == own->scene)))) {
         // fix-gohma-one-starter-0152: a skipped cutscene left her out of her wait in her owner's game ('Walk_Start').
-        // fix-gohma-no-drop-0152: that cutscene was her drop flow, which a joiner no longer plays (Join); what runs here
-        // now is our own door's event, and her owner's game still lets it end by itself (short; her body is in it).
+        // fix-gohma-second-in-0152: in her own room it is part of our own door's event (the room's ShutIn), whoever
+        // owns her, and it ends by itself (8 s). Skipped, that event never set its flag: the room asked it again and it
+        // all played once more, our copy left in 'Walk_Start' (gohma-4313-run3 B15682-16295).
         if (!std::exchange(playing_->kept_said, true)) {
             out.log.push_back(std::string(kBosses[playing_->boss].intro) + ": " + why +
-                              ", but she is ours and waits only at its end: not skipped");
+                              (ours_now_ ? ", but she is ours and waits only at its end: not skipped"
+                                         : ", but it is our own door's event, which ends by itself: not skipped"));
         }
         return;
     }
@@ -597,19 +602,17 @@ void Director::Join(std::uint8_t b, Kind kind, const Local& local, std::uint64_t
         return;
     }
     if (const CoopBoss::Room* own = RoomOf(boss); kind == Kind::intro && !AskedSetting(b, "Appear").empty() &&
-                                                  own != nullptr && (f.scene.empty() || f.scene == own->scene) &&
-                                                  local.boss_ours != false) {
-        // fix-gohma-no-drop-0152: in her own room her intro flow (Dm_Deku_BossIn) is not the door's cutscene but her
-        // drop from the ceiling itself, the scene her Appear asks. As a movie on our COPY it shows the starter's start
-        // (the copy runs its own in our event and is put back after). On her OWN body it ran the drop in her owner's
-        // game (gohma-1d8-run2 A14054 'C01-...', A15085 'Walk_Start'): the Appear was used up as a plain flow, asked by
-        // no boss and told to no copy, and she fought with no drop on the other screens. So it is played only on a
-        // body known to be another player's. Ours (or not read yet): the door's own event (the room's ShutIn) plays
-        // in our game by itself, and her Appear stays ours to ask, owed to the fight (AppearOwedOurs).
-        out.log.push_back(std::string(boss.intro) + ": not played here: in her own room it is her drop from the " +
-                          "ceiling, and she is " + (local.boss_ours ? "ours" : "not known to be another player's") +
-                          " (her Appear is her owner's ask); our own door's event plays (player " +
-                          std::to_string(f.starter) + " started it)");
+                                                  own != nullptr && (f.scene.empty() || f.scene == own->scene)) {
+        // fix-gohma-no-drop-0152, fix-gohma-second-in-0152: in her own room her intro flow (Dm_Deku_BossIn) is never
+        // asked by name. Our own door's event (the room's ShutIn) plays it here as its own part. On her OWN body the
+        // flow asked by name used up her drop (gohma-1d8-run2 A14054, A15085). On a COPY it waited behind that door
+        // event and ran after it a second time, and our skip of it hit the door event instead (gohma-4313-run3
+        // B15170-16295, run5 B15733-16522); where the ask was dropped, the copy went straight back to its owner's wait
+        // (gohma-4313-both B15001-15234). Her drop itself is her owner's ask (AppearOwedOurs, AppearOwed).
+        out.log.push_back(std::string(boss.intro) + ": not played here: in her own room our own door's event plays it, " +
+                          "and her drop is her owner's ask (she is " +
+                          (!local.boss_ours ? "not read yet" : *local.boss_ours ? "ours" : "another player's") +
+                          "; player " + std::to_string(f.starter) + " started it)");
         return;
     }
     // The death setting only when our game has the boss (our walk saw its body): a save that beat it already
