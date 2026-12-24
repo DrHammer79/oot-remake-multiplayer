@@ -52,6 +52,14 @@ TEST_CASE("mod share: a guest lists its looks-only mods only to a host that list
     const ModList both = CoopModShare::WithLooks(mine, looks, old_host);
     CHECK(both.mods.size() == 2);
     CHECK(mod_diffs(old_host, both).empty());
+    // Hashed another way than the old host's (a Link model): sent as not known, so the list is the host's.
+    ModList old_way = old_host, new_way = looks;
+    mark_hash_way(old_way.mods[1].hash);
+    mark_hash_way(new_way.mods[0].hash, kHashWayModels);
+    const ModList model = CoopModShare::WithLooks(mine, new_way, old_way);
+    REQUIRE(model.mods.size() == 2);
+    CHECK(model.mods[1].hash == ModHash{});
+    CHECK(mods_same(old_way, model));
     // Never twice, never past the message's end.
     CHECK(CoopModShare::WithLooks(both, looks, old_host) == both);
     ModList full;

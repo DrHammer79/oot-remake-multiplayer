@@ -88,7 +88,16 @@ proto::ModList WithLooks(proto::ModList mine, const proto::ModList& looks, const
     };
     for (const proto::ModEntry& e : looks.mods) {
         if (mine.mods.size() >= proto::kMaxModEntries) break;
-        if (has(host, e.id) && !has(mine, e.id)) mine.mods.push_back(e);
+        if (has(mine, e.id)) continue;
+        for (const proto::ModEntry& h : host.mods) {
+            if (h.id != e.id) continue;
+            mine.mods.push_back(e);
+            // Hashed another way than the host's (a Link model: kHashWayModels): sent as not known, which is no
+            // difference. A public server before 0.15.2 takes "the host's kit is older" for a list that is not the
+            // host's, and kicks a player whose list grows to it ("changed its mods mid-game").
+            if (proto::hash_way(h.hash) != proto::hash_way(e.hash)) mine.mods.back().hash = {};
+            break;
+        }
     }
     return mine;
 }
