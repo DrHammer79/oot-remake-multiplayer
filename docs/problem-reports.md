@@ -197,7 +197,7 @@ server path one way as (both round trips) / 2, the median over the lines after t
 
 ## A report from the game
 
-From 0.15.3 a player can report a problem from inside the game (its **Report a problem** page): what it was about, a few
+From 0.15.2 a player can report a problem from inside the game (its **Report a problem** page): what it was about, a few
 words and a small picture. The page and its picture are the module's; the kit sends them. **Only a pressed Send makes a
 report**, so it goes whatever the answer about automatic reports is (that answer, and the question, stay as they were), and it
 never carries a crash record or the whole log. Formats and golden files: `tests/fixtures/player-report` (its README).
