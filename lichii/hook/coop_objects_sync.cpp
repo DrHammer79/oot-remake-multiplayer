@@ -3160,6 +3160,15 @@ bool Sync::HeldByOurEvent(std::uint64_t address) const {
     return in_event_ && o != objects_.end() && o->second.event_member.value_or(false);
 }
 
+bool Sync::CopyGoing(std::uint64_t address) const {
+    if (const auto o = objects_.find(address); o != objects_.end() && o->second.copy_gone) {
+        return true;
+    }
+    const auto bound = bound_.find(address);
+    const auto d = bound != bound_.end() ? decided_.find(bound->second) : decided_.end();
+    return d != decided_.end() && d->second.removed;
+}
+
 bool Sync::ActsInOurEvent(const Object& o) const {
     return in_event_ && o.event_member.value_or(false) && IsBossOrPart(o.name);
 }
@@ -4313,7 +4322,7 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
         if (delete_events_ && !deleted && o.id.kind == proto::ObjectKind::placed && owner != owners_.end() &&
             owner->second.player != 0 && o.dead_at == 0 && !o.dead_said && !(o.life && *o.life <= 0 && ZeroIsDeath(o)) &&
             !(o.animation && IsDeathAnimation(o.animation->name)) && !IsHatchingEgg(o.name) &&
-            !bound_.contains(o.address) && !(IsAnnounced(o.name) && gold_taken_.contains(o.id.value))) {
+            !bound_.contains(o.address) && !o.copy_gone && !(IsAnnounced(o.name) && gold_taken_.contains(o.id.value))) {
             // (a split enemy off the walk at life 0 is judged again when its brood dies: split)
             // (skulltula-0118: a taken Gold Skulltula is never away: Flush says it dead)
             away_.push_back({o.id, o.address, now_us + kAwayKeepUs, o.name, o.position, now_us,
@@ -4486,6 +4495,10 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
         }
         // bound_ and slot_bound_ never name a key decided_ lost (Bind only binds kept ones; this keeps them in step).
         const std::uint64_t key = it->first;
+        // (A310: its object may stay some walks more: it is no actor of ours, nor away)
+        if (const auto o = objects_.find(it->second.address); o != objects_.end() && o->second.id == it->second.id) {
+            o->second.copy_gone = true;
+        }
         std::erase_if(bound_, [key](const auto& e) { return e.second == key; });
         std::erase_if(slot_bound_, [key](const auto& e) { return e.second == key; });
         it = decided_.erase(it);
@@ -5996,8 +6009,18 @@ void Sync::HoldEncounters(std::uint64_t now_us) {
         Held& h = it->second;
         // A dying one (its kill, or its copy's, in the grace before the delete)
         // is not ours any more: a respawn announced meanwhile still gets a copy.
-        const bool ours = std::any_of(objects_.begin(), objects_.end(),
-                                      [&](const auto& e) { return e.second.id == it->first && e.second.dead_at == 0; });
+        const bool ours = std::any_of(objects_.begin(), objects_.end(), [&](const auto& e) {
+            return e.second.id == it->first && e.second.dead_at == 0 && !CopyGoing(e.first);
+        });
+        if (!ours && std::any_of(decided_.begin(), decided_.end(), [&](const auto& e) {
+                return e.second.removed && e.second.id == it->first && HeldByOurEvent(e.second.address);
+            })) {
+            // A310: our event still has the copy of the one before it: the new one is made once that one is gone.
+            h.heard_us = now_us;
+            h.near_us = 0;
+            ++it;
+            continue;
+        }
         if (ours || now_us - h.heard_us > kEncounterStaleUs) {
             it = held_.erase(it);  // ours came, or its owner left or unloaded it
             continue;
@@ -6284,7 +6307,9 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
             // An encounter of ours that is dying (killed, or its copy killed
             // here) is no longer "ours": a new announcement is a respawn.
             const Object* have = find(spawn->id);
-            const bool have_live = have != nullptr && !(encounter && have->dead_at != 0);
+            // (A310: nor is a copy whose owner removed it, kept only until our event ends.)
+            const bool have_live =
+                have != nullptr && !(encounter && (have->dead_at != 0 || CopyGoing(have->address)));
             if (!made && ((!IsAnnounced(spawn->actor) && !encounter) || have_live ||
                           spawn->player_number == self)) {
                 continue;  // we have that placement ourselves

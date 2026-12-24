@@ -11781,10 +11781,31 @@ TEST_CASE("objects: A310, a copy our event is with stays until the event ends wh
         t += 60'000 * kMs;  // a dialog left open: no grace ends it
         tick();
         CHECK(goes() == !member);
+        // Its owner came back and its game made it again: never two here, and the new one is not lost.
+        if (member) {
+            b.Receive(relayed);
+            for (int i = 0; i < 4; ++i) {
+                t += kEncounterWaitUs;
+                tick();
+            }
+            CHECK(b.Creates().size() == 1);
+            CHECK_FALSE(goes());
+        }
         b.SetEvent(false, t += 10 * kMs);
         thief.event_member = false;
         tick();
         CHECK(goes());
+        if (member) {
+            t += 10 * kMs;  // the director deleted it
+            b.Bind({});
+            Tick(b, t, {}, 2);
+            Tick(b, t += kEncounterWaitUs, {}, 2);
+            Tick(b, t += kEncounterWaitUs, {}, 2);
+            const auto again = b.Creates();
+            REQUIRE(again.size() == 1);
+            CHECK(again[0].key != key);
+            CHECK_FALSE(again[0].removed);
+        }
     };
     for (const proto::RemoveReason reason : {proto::RemoveReason::dead, proto::RemoveReason::gone}) {
         run(kThief, true, true, reason);
