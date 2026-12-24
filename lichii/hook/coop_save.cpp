@@ -32,6 +32,7 @@
 #include "coop/protocol/messages.hpp"
 #include "coop_boundary.h"
 #include "coop_every.h"
+#include "coop_file_write.h"
 #include "coop_gold_mode.h"
 #include "coop_mod_share.h"
 #include "coop_own_file.h"
@@ -1209,21 +1210,15 @@ void ReadSaveSetLocked() {
     g_mp_saves = std::string_view(buf, n).find("saves = multiplayer") != std::string_view::npos;
 }
 
-void KeepSaveSetLocked() {
-    std::FILE* f = nullptr;
-#ifdef _WIN32
-    if (_wfopen_s(&f, SaveSetFile().c_str(), L"wb") != 0) f = nullptr;
-#else
-    f = std::fopen(SaveSetFile().c_str(), "wb");
-#endif
-    if (f == nullptr) {
-        LOG_WARNING(Core, "coop: save: could not write {}", SaveSetFile().string());
-        return;
-    }
+// Written whole beside the old file, then moved over it: a full disk or a game that dies here leaves the choice kept
+// before, never a cut file (which reads as solo). False when it could not be kept.
+bool KeepSaveSetLocked() {
     const std::string text = std::string("# Navi: the saves played, solo or multiplayer (Multiplayer tab, Settings, Saves)\n") +
                              "saves = " + (g_mp_saves ? "multiplayer" : "solo") + "\n";
-    std::fwrite(text.data(), 1, text.size(), f);
-    std::fclose(f);
+    CoopFileWrite::Failure why;
+    if (CoopFileWrite::WriteWhole(SaveSetFile(), text, &why)) return true;
+    LOG_WARNING(Core, "coop: save: the choice of saves could not be kept: {}", why.Text());
+    return false;
 }
 
 // Under g_mutex: the solo folder of the folder mounted now (no -coop, no -mp).
@@ -1337,7 +1332,10 @@ std::string ChooseSaveSet(bool multiplayer) {
         g_mp_saves = before;   // (not switched: the choice stays as it was)
         return note;
     }
-    KeepSaveSetLocked();
+    if (!KeepSaveSetLocked()) {
+        return std::string(multiplayer ? "Multiplayer" : "Solo") +
+               " saves for now: the choice could not be kept (see the log).";
+    }
     return note;
 }
 
