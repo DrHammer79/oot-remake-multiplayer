@@ -1522,6 +1522,9 @@ bool Table::OnActionVerb(std::uint64_t bsa, const Request& request, bool changed
     if (e->role == Role::owner) {
         if (!own) {
             NoteGameAsk(*e, request);  // (every ask of its AI here reaches the game)
+            if (const auto node = Get<std::uint64_t>(request, addr::kReqNode); node != 0) {
+                e->owner_node = node;  // fix-phantom-ganon-rally-0152: for KnockDown
+            }
         }
         if (e->event_held) {
             return false;  // our event's move, not the fight's
@@ -2791,17 +2794,36 @@ bool Table::TestMove(std::string_view name, std::int32_t verb) {
         if (e.name != name || e.role != Role::owner || e.plain || e.dying || e.own_node == 0) {
             continue;
         }
-        BossAction a;
-        a.verb = verb;
-        a.flags = static_cast<std::uint16_t>(addr::kReqStartOver);
-        e.restart_ask = AskFor(e.own_asks, e.own_slot_asks, e.own_node, a).value_or(OwnAsk{e.own_node});
-        e.restart_action = a;
-        e.restart_variant = {};
-        e.restart_variant_places = {};
-        e.restart_variant_kind = {};
+        AskMove(e, verb);
         return true;
     }
     return false;
+}
+
+bool Table::KnockDown(std::uint64_t actor) {
+    std::lock_guard lock(mutex_);
+    Entry* e = FindActor(actor);
+    if (e == nullptr || e->role != Role::owner || e->plain || e->dying || e->event_held) {
+        return false;
+    }
+    const std::uint64_t node = e->owner_node != 0 ? e->owner_node : e->own_node;
+    if (node == 0) {
+        return false;
+    }
+    AskMove(*e, addr::kInterruptWeakPointHit);
+    e->restart_ask = OwnAsk{node};
+    return true;
+}
+
+void Table::AskMove(Entry& e, std::int32_t verb) {
+    BossAction a;
+    a.verb = verb;
+    a.flags = static_cast<std::uint16_t>(addr::kReqStartOver);
+    e.restart_ask = AskFor(e.own_asks, e.own_slot_asks, e.own_node, a).value_or(OwnAsk{e.own_node});
+    e.restart_action = a;
+    e.restart_variant = {};
+    e.restart_variant_places = {};
+    e.restart_variant_kind = {};
 }
 
 std::vector<std::uint64_t> Table::TakeOwnWants() {

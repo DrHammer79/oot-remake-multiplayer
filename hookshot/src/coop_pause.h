@@ -16,11 +16,13 @@
 
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
 #include "coop_menu_state.h"
 #include "coop_pause_menu.h"
+#include "coop_player_report.h"
 #include "hos_coop_menu.h"
 #include "hos_coop_menu_picture.h"
 
@@ -84,6 +86,13 @@ bool KeysTaken();
 // The Squadala window's text field (design-longshot4-ui row 0022, coop_ui_ipc_codec.h `text`): the field typed into on
 // `tab`'s row `row` set to this text whole. false: that row is not the one being typed into now. Any thread.
 bool SetText(int tab, int row, const std::vector<std::uint32_t>& text);
+// design-ingame-bug-report-0153: the window's Report a problem key was pressed in play; `picture`: the PNG Longshot saved
+// (UTF-8), nothing when none could be. The next Tick opens the page (or closes it, when it shows). Any thread.
+void ReportKey(std::optional<std::string> picture);
+// The report's small picture for the window, while its page shows on `tab`; nullptr none. Any thread, no co-op lock.
+std::shared_ptr<const CoopPlayerReport::Preview> ReportPreview(int tab);
+// The end of co-op: the report's own thread joined (a request half written is finished first).
+void StopReports();
 
 // The menu opened on the tab at this page (the title's rows, Minus at the
 // title): Host hosts at once, Join pastes a code already copied.
@@ -174,8 +183,8 @@ bool SetRelay(const std::string& relay);
 std::string RoomName();
 bool SetRoomName(const std::string& name);
 // The host's new join password while hosting (CoopHostMenu::Menu::SetPassword; "" makes a random one): kept with the
-// room name when Host made the last one. False: not taken (the status' message says why). Never logged.
-bool SetJoinPassword(const std::string& typed);
+// room name when Host made the last one. False: not taken (the status' message says why, `why` too). Never logged; `why` may be.
+bool SetJoinPassword(const std::string& typed, std::string* why = nullptr);
 // The page's "Games on this network": join the game at that address and port, with `password` (the Join view's,
 // "" none). Refused or failed: PageSays why.
 void JoinLanNow(const std::string& address, std::uint16_t port, const std::string& password);

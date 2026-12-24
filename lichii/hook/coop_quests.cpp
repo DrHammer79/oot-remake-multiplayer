@@ -573,4 +573,21 @@ const char* LatchText(StepLatch::Why why) {
     return "";
 }
 
+std::string LostDogLine(const LostDogHere& here) {
+    const auto step = [](const std::optional<std::uint32_t>& value) -> std::string {
+        const Quest* quest = FindIn(SeedTable(), kLostDog);
+        if (!value || quest == nullptr) return "not read";
+        for (const char* name : quest->steps) {
+            if (coop::host::flag_hash(name) == *value) return name;
+        }
+        return "another step";
+    };
+    const std::string time = !here.clock_s ? "the time is not read"
+                             : *here.clock_s >= 18u * 3600u || *here.clock_s < 6u * 3600u ? "night"
+                                                                                         : "day";
+    return "Lost Dog in the Market (at night, once Zelda's Letter was shown to the Kakariko guard): letter " +
+           std::string(!here.letter_shown ? "not read" : *here.letter_shown ? "shown" : "not shown") + ", quest " +
+           step(here.saved) + " (live " + step(here.live) + "), " + time;
+}
+
 } // namespace CoopQuests

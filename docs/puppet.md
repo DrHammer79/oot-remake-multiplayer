@@ -291,6 +291,12 @@ The mask pack (`Armor_Mask_Base`) differs from a tunic's: `SameBoneModelBind` `A
 
 The adult scenarios (`held-adult`, `wear-adult`) now play in Kakariko by day with both players adult (as `adult-day`). In the dark adult Graveyard the shots showed nothing. `hold ZR 90 item1` takes its mark halfway through the hold, while the aimed item is still in the hand.
 
+### A Deku Shield on another player's body takes no fire (fix-trial-torch-burns-shield-0153)
+
+The shield on a puppet or on another player's real Player is the game's own item actor, with the wooden shield's chemistry (`Weapon_Chemical_WoodShield`) and its AI (`Weapon_Shield_Deku.root.ainb`). When that copy caught fire in our world it burned up and its AI told our player "Your Deku Shield burned up", though neither player lost a shield. Whether a shield burns is its own player's game's to say: theirs burns there, and the change of equipment comes as any other.
+
+So `Director::RefuseShieldFire` asks, each frame, the game's own extinguish of every element of that copy's chemistry (`CoopTorchFlame::RefuseFire`: the request byte at element + 0x3c, 0 = asked). The element's update reads it before it lets the element catch (main+0x72c5ec, 0x72dde4, 0x72dfa8) and forgets it at its end (0x72c644, 0x72e004), so it is asked again every frame. Putting the shield out after it caught would be too late: it burns away in one frame (`FixedBurningDuration` 1). Our own Link's shield and a local co-op player's are real and are left alone, so an enemy's fire still burns them. The log says `P<n> shield <actor> takes no fire in our game` once a piece.
+
 ### A lit Deku stick (issue 248)
 
 In the owner's game a Deku stick burns through the game's chemistry: its chemical body (`Weapon_Chemical_Wood`, material `weapon_wood`) catches fire at a torch, lights what it touches, burns out after `FixedBurningDuration` (1440 frames) and breaks. That stays the owner's game's. A puppet's stick with a burning chemical body would be a second fire in the follower's world: torches, webs and grass would be lit twice. (B #35 decision (a), 2026-11-19: visual only on the follower.)
