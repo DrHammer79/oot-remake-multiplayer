@@ -25,6 +25,7 @@
 #include "coop_bomb_share.h"
 #include "coop_copy_gate.h"
 #include "coop_enemy_shots.h"
+#include "coop_form_drive.h"
 #include "coop_boss.h"
 #include "coop_boss_native.h"  // (row 178: Table::kFallBelowStart)
 #include "coop_gold_mode.h"
@@ -7901,6 +7902,34 @@ TEST_CASE("objects: a guard of ours noticing our Link stays ours, walking near u
     CHECK(run(15.0f, "Discover"));
     CHECK_FALSE(run(15.0f, "Wait"));      // another patrol animation: no fight
     CHECK_FALSE(run(30.0f, "Discover"));  // over 25 m: noticing someone else
+}
+
+// scrub-owner-change-0152: a beaten Deku Scrub, dug in at home, froze at the door after an owner change: its own Flee's
+// speed was left in its controller. Its hand-over must name it for the clear; one on the move must not be stopped.
+TEST_CASE("objects: a copy that stood still when it became ours has its leftover speed cleared, a moving one not") {
+    const std::string scrub = "Enemy_Scrub_Deku";
+    const auto run = [&](float step_m) {
+        Sync sync;
+        Tick(sync, 0, {Enemy(0x100, 0x11, 2, 0.0f, scrub)});
+        const proto::ObjectId id = *sync.IdOf(0x100);
+        Own(sync, id, 2, 1);
+        Tick(sync, 50 * kMs, {Enemy(0x100, 0x11, 2, 0.0f, scrub)});
+        Tick(sync, 100 * kMs, {Enemy(0x100, 0x11, 2, step_m, scrub)});
+        CHECK(sync.TakeOursStanding().empty());  // a copy still
+        Own(sync, id, 1, 2);
+        Tick(sync, 150 * kMs, {Enemy(0x100, 0x11, 2, 2 * step_m, scrub)});
+        CHECK(sync.TakeOursNow() == std::vector<std::uint64_t>{0x100});
+        const auto standing = sync.TakeOursStanding();
+        CHECK(sync.TakeOursStanding().empty());  // once
+        return standing;
+    };
+    CHECK(run(0.0f) == std::vector<std::uint64_t>{0x100});  // dug in at home
+    CHECK(run(0.2f).empty());                               // 4 m/s: handed over mid-flight, it runs on
+
+    CHECK(CoopFormDrive::LeftoverSpeed(true, 4.0f));
+    CHECK_FALSE(CoopFormDrive::LeftoverSpeed(false, 4.0f));
+    CHECK_FALSE(CoopFormDrive::LeftoverSpeed(true, 0.0f));
+    CHECK_FALSE(CoopFormDrive::LeftoverSpeed(true, std::nullopt));  // not read: nothing called
 }
 
 TEST_CASE("objects: a guard copy that becomes ours is listed for the release and its replay (issue 191)") {
