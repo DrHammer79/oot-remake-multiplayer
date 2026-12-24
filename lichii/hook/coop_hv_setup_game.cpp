@@ -153,22 +153,25 @@ void OnEvent(const coop::net::Event& event, coop::net::Client& client) {
         }
         // Once per failing check: the line in this player's chat, with what to change.
         const std::vector<std::string> own = CoopHvSetup::OwnLines(*p, self);
+        std::vector<std::string> said;   // (told by this very check: a refused Start's reason is not said twice)
         for (const std::string& line : own) {
             if (std::find(g.own_told.begin(), g.own_told.end(), line) != g.own_told.end()) continue;
             g.Line("Heroes vs Villains: your game is not ready: " + line);
+            said.push_back(line);
         }
         g.own_told = own;
         // A Start of ours under way: the server answers a refused one with the check alone, so its reason is said here.
         if (g.view.starting) {
             std::string why = CoopHvSetup::FirstFail(*p, g.asked_flags, self,
                                                      [&](std::uint8_t n) { return NameOf(client, n); });
-            if (!why.empty()) g.Line(std::move(why));
+            // (a check that passes is a recheck sent before our Start came: the Start's own answer is still to come)
+            g.view.starting = why.empty();
+            if (!why.empty() && std::find(said.begin(), said.end(), why) == said.end()) g.Line(std::move(why));
         }
         g.names.clear();
         for (const auto& c : p->players) g.names.emplace_back(c.player, NameOf(client, c.player));
         g.view.preflight = *p;
         g.view.self = self;
-        g.view.starting = false;
     }
 }
 
