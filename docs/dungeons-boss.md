@@ -1358,6 +1358,14 @@ empty slot is why it stays there is likely, not proven. What the code does now, 
   slot's follow bit (+0x12c bit 0) the game never renews it; his AI walks to and measures from that place. The call used
   now takes the place at once and follows the actor while the enemy senses him, as the game's own targets. The same call
   serves every steered boss's refill ([boss-multiplayer.md](boss-multiplayer.md), Refill).
+- **It runs in every session, PvP or not** (fourth run: the knight struck the body for 2 minutes and then stood in
+  `Wait`; no refill ran). The step that watches slot 0 (`CoopBoss::AimFrame`) was asked inside the caller that keeps
+  the `_Pvp` bodies alive, and that caller does nothing until this game has seen a first `_Pvp` body. The new owner's
+  game never had one (PvP went off before the other player's body was made), so nothing of the above ran there, and
+  no boss steering either. It is now a caller of its own (`CoopCallerOrders::kBossAim`), added with the mover. The
+  log says `boss aim: runs every frame from here on` once. The same gate held back the horse copies' lives (our hits
+  on another player's free horse, which do not need PvP): they have their own caller too
+  (`kHorseLives`).
 
 Unit tests only; not yet seen in a game.
 

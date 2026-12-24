@@ -3700,6 +3700,34 @@ TEST_CASE("hookshot: rca-trial-start-warp-0144: the trial's steps wait for our L
     CHECK(hook.find("out.link = solo.link;") != std::string::npos);
 }
 
+// A261: the step ran inside the _Pvp shield caller, which does nothing until a first _Pvp body was seen. In a game
+// where PvP was never on, an Iron Knuckle kept striking a dead player's body.
+TEST_CASE("hookshot: who bosses and enemies go at, and hits on horses, do not wait for PvP (A261)") {
+    const std::string src = ReadFile(kRepo / "lichii" / "hook" / "coop_objects.cpp");
+    const auto shield = src.find("class PvpShieldCaller {");
+    const auto shield_end = src.find("PvpShieldCaller& ThePvpShield()");
+    REQUIRE(shield != std::string::npos);
+    REQUIRE(shield_end != std::string::npos);
+    const std::string caller = src.substr(shield, shield_end - shield);
+    CHECK(caller.find("CoopBoss::AimFrame(") == std::string::npos);
+    CHECK(caller.find("CoopBoss::AimCallDone(") == std::string::npos);
+    CHECK(caller.find("CoopHorseHitGame::SetCopyLives(") == std::string::npos);
+    // Each a caller of its own, among those every session adds (as the mover); the aim's result is handed back.
+    const auto session = src.find("CoopSvc::AddCaller(kMoverCallerOrder,");
+    const auto aim = src.find("CoopSvc::AddCaller(CoopCallerOrders::kBossAim,");
+    const auto last = src.find("CoopSvc::AddCaller(kGrassCallerOrder,");
+    const auto horses = src.find("CoopSvc::AddCaller(CoopCallerOrders::kHorseLives,");
+    REQUIRE(session != std::string::npos);
+    CHECK(horses != std::string::npos);
+    CHECK(session < horses);
+    CHECK(horses < last);
+    REQUIRE(aim != std::string::npos);
+    CHECK(session < aim);
+    CHECK(aim < last);
+    CHECK(src.find("CoopBoss::AimCallDone(result);", aim) < last);
+    CHECK(src.find("return CoopBoss::AimFrame(guest, TheBossMain().load());", aim) < last);
+}
+
 TEST_CASE("hookshot: patch 0102 / patches-v4 0093 (boss copy CCT, design-boss-rally-0151 P-B): wrap 63, the module refuses a copy's own ask") {
     const std::string header = ReadFile(kRepo / "hookshot" / "src" / "hos_coop_cct_move.h");
     CHECK(header.find("#define HOS_COOP_WRAP_CCT_MOVE 63u") != std::string::npos);

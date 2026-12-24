@@ -509,6 +509,7 @@ carried kind), one-module triggers (WasQuickGuarded, IsWeakPointOpen, IsEscape),
 ## Boss target steer, phase 0 proof (design-boss-target-steer-0142, 2026-12-12)
 
 Read only; nothing is set. The boss owner's game logs `coop: boss aim:` lines (`CoopBoss::AimFrame`,
+its own caller in every session since A261, before that only once a `_Pvp` body had been seen;
 `CoopBossWatch::AimWatch`, tests `tests/lichii/boss_watch_test.cpp`): once a second per boss it owns while another
 player's body is in its scene, who Target slot 0 names (`ours`, `copy Pn` = player n's real-Player copy,
 `puppet Pn` = their pack puppet or _Pvp donor, `other`, `none`) with the slot's raw words and that second's

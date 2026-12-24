@@ -510,8 +510,8 @@ bool Fighting();
 // - design-unstuck-row-0143: the boss room of a fight (intro or fight phase, ours or a partner's) in that scene, or
 //   null (CoopBossScenes::Director::FightRoomIn);
 const Room* FightRoomIn(std::string_view scene);
-// design-boss-target-steer-0142 phase 0 (proof N1-N3): the calc thread, once a frame (coop_objects.cpp, beside the
-// _Pvp Life publish): reads Target slot 0 of every boss this game owns while another player's body is here, publishes
+// design-boss-target-steer-0142 phase 0 (proof N1-N3): the calc thread, once a frame (coop_objects.cpp, its
+// own caller in every session, PvP or not): reads Target slot 0 of every boss this game owns while another player's body is here, publishes
 // those bodies' Life components for the Life step's N2 note, and logs the aim watch's lines ("boss aim: ...").
 // Nothing while no shared walk names a boss of ours (solo: never). Phase 1 (coop_boss_aim.h): a steered boss's slot 0
 // is set to the player it goes at, on the owner and on each copy (the owner's pick): the one game call of this frame
