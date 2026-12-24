@@ -2,8 +2,11 @@
 // larvae-targets-2: lichii/hook/coop_target_hold.h, the game's own choice of another player refused for a shared helper.
 #include <doctest/doctest.h>
 
+#include <cstring>
+#include <map>
 #include <vector>
 
+#include "coop_actor_live.h"
 #include "coop_boss_aim.h"
 #include "coop_target_hold.h"
 
@@ -36,6 +39,59 @@ TEST_CASE("target hold: larvae-targets: the AI's choice of the nearest Link does
     CHECK(Write(t, kSlotA, held, kLink, kT) == kLink);
     held = 0;
     CHECK(Write(t, kSlotA, held, kLink, kT) == kLink);
+}
+
+namespace {
+struct Memory {
+    std::map<std::uint64_t, std::uint64_t> words;
+    bool operator()(std::uint64_t at, void* out, std::size_t size) const {
+        const auto w = words.find(at);
+        if (w == words.end()) return false;
+        std::memcpy(out, &w->second, size);
+        return true;
+    }
+};
+}  // namespace
+
+// Run NEXT268: asked 3202 times, refused never: the perceived object's address was taken for the actor's.
+TEST_CASE("target hold: larvae-targets: the actor of a choice is the one the perceived object links to") {
+    constexpr std::uint64_t kData = 0x5000, kObject = 0x6000, kRecord = 0x7000;
+    Memory m{{{kData + 0xd0, kObject}, {kObject + 0x210, kRecord}, {kObject + 0x218, 0x956},
+              {kRecord + 0x40, kLink}, {kRecord + 0x48, 0x956}}};
+    CHECK(CoopTargetHold::ChosenActor(kData, m) == kLink);
+    Table t;
+    t.SetOn(true);
+    t.Update(std::vector<Entry>{{kSlotA, kP2}}, kPlayers, kT);
+    CHECK(t.Refuse(kSlotA, CoopTargetHold::ChosenActor(kData, m), kT, 0, [] { return kP2; }));
+    CHECK_FALSE(t.Refuse(kSlotA, kObject, kT, 0, [] { return kP2; }));  // (what the run did)
+    CHECK(t.NoPlayer() == 1);
+    CHECK_FALSE(t.Refuse(kSlotA, kLink, kT, 0, [] { return kBomb; }));
+    CHECK(t.NotOurs() == 1);
+    m.words[kRecord + 0x48] = 0x957;  // its actor is gone
+    CHECK(CoopTargetHold::ChosenActor(kData, m) == 0);
+    m.words[kObject + 0x218] = 0xffffffff;  // names none
+    CHECK(CoopTargetHold::ChosenActor(kData, m) == 0);
+    m.words[kData + 0xd0] = 0;
+    CHECK(CoopTargetHold::ChosenActor(kData, m) == 0);
+    CHECK(CoopTargetHold::ChosenActor(0x9000, m) == 0);
+}
+
+// Run NEXT268: each time the held game ran again our Link was nobody's for a frame, and its larva went to P2.
+TEST_CASE("target hold: larvae-targets: our Link stays a fighter when the game stood still, not when it is deleted") {
+    constexpr std::uint64_t kActor = 0x8000, kRecord = 0x7000;
+    Memory m{{{kActor + 0x18, 5}, {kActor + 0x2c, 6}, {kActor + 0x1b0, kRecord}, {kRecord + 0x40, kActor},
+              {kRecord + 0x48, 5}}};
+    std::uint64_t last = 0;
+    CHECK(CoopActorLive::NowOrLast(0, last, m) == 0);
+    CHECK(CoopActorLive::NowOrLast(kActor, last, m) == kActor);
+    CHECK(CoopActorLive::NowOrLast(0, last, m) == kActor);
+    m.words[kActor + 0x2c] = 7;
+    CHECK(CoopActorLive::NowOrLast(0, last, m) == 0);
+    m.words[kActor + 0x2c] = 6;
+    CHECK(CoopActorLive::NowOrLast(0, last, m) == 0);  // (forgotten)
+    CHECK(CoopActorLive::NowOrLast(kActor, last, m) == kActor);
+    m.words[kActor + 0x1b0] = 0;  // (its memory cleared)
+    CHECK(CoopActorLive::NowOrLast(0, last, m) == 0);
 }
 
 TEST_CASE("target hold: larvae-targets: the hold ends with the share, the player, the co-op game and the steering") {

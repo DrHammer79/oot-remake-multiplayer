@@ -5410,8 +5410,9 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
         // perceived actor's data). Before the pad's sites: 21 is theirs too, at phase 2. No small enemy held: one load.
         CoopTargetHold::Table& t = CoopTargetHold::TheTable();
         if (phase != 0 || t.Count() == 0 || t_own_call || x[1] < 0x100000) return 0;
-        std::uint64_t chosen = 0;
-        if (!CoopRuntime::Read(x[1] + HOS_COOP_TARGET_SET_ACTOR, &chosen, sizeof chosen)) return 0;
+        static_assert(HOS_COOP_TARGET_SET_ACTOR == CoopTargetHold::kDataObject);
+        const std::uint64_t chosen = CoopTargetHold::ChosenActor(
+            x[1], [](std::uint64_t at, void* out, std::size_t size) { return CoopRuntime::Read(at, out, size); });
         const std::uint64_t slot = x[0];
         const auto holds = [slot]() -> std::uint64_t {
             namespace A = CoopBossWatch::aim_addr;

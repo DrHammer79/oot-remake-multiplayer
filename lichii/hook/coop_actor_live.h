@@ -45,4 +45,14 @@ bool LiveIn(Guest& guest, std::uint64_t actor) {
     return Live(actor, [&guest](std::uint64_t at, auto* out, std::size_t size) { return guest.Read(at, out, size); });
 }
 
+// Our Link for a target: `now`, or while nobody named one lately (0: OurLinkActor's word is 1.5 s of wall clock old at
+// most, and a game that stood still wakes with none) the `last` one, as long as its record still names it.
+template <class Read>
+std::uint64_t NowOrLast(std::uint64_t now, std::uint64_t& last, Read&& read) {
+    if (now != 0) return last = now;
+    std::uint64_t record = 0;
+    if (last != 0 && (!Live(last, read) || !read(last + kRecord, &record, sizeof record) || record == 0)) last = 0;
+    return last;
+}
+
 }  // namespace CoopActorLive
