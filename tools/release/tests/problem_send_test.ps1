@@ -607,7 +607,18 @@ Check ($nj -notmatch 'Saria' -and $nj -match '<name> fell') 'the note: a player'
 Check ($nj -notmatch '192\.168' -and $nj -match '<lan-1>') 'the note: an IP address masked'
 Check ($nj -notmatch 'Testuser' -and $nj -notmatch 'TESTPC' -and $nj -match '<user>' -and $nj -match '<pc>') 'the note: user and PC names masked'
 Check ($nj -notmatch 'ABCDE' -and $nj -match '\(removed\)') 'the note: an invite code masked'
-Check ($nj -notmatch 'duckdns' -and $nj -match '\(a part with an address was left out\) The end') 'the note: a part with a host name left out, the rest kept'
+Check ($nj -notmatch 'duckdns' -and $nj -match 'My server is <address>! The end') 'the note: a host name masked, the words beside it kept'
+# (the same words and answers as test_problem_report_py.py test_address_words)
+foreach ($c in @(
+        @('TEST text a.b@example.com and the door shut', 'TEST text <address> and the door shut'),
+        @('Mail me: me@home, or see (www.example.org/x?y=1).', 'Mail me: <address>, or see <address>).'),
+        @('Join myhost:27510 then 203.0.113.9:27510 failed', 'Join <address> then <public-1>:27510 failed'),
+        @(([string][char]0x95E8 + 'example.com' + [char]0x5F00), ([string][char]0x95E8 + '<address>' + [char]0x5F00)),
+        @(('Sur b' + [char]0xFC + 'cher.example.com la porte'), 'Sur <address> la porte'),
+        @('Look in coop.ini and longshot_log.txt @ the door', 'Look in coop.ini and longshot_log.txt @ the door'))) {
+    $got = (@(Protect-ProblemNoteText $c[0] $null 'Testuser' 'TESTPC-01') -replace '^Note: ', '') -join ' '
+    Check ($got -ceq $c[1]) "the note: '$($c[1])' (got '$got')"
+}
 $long = @(Protect-ProblemNoteText (('word ' * 200) + 'TAIL') $null 'Testuser' 'TESTPC-01')
 Check ((($long -replace '^Note: ', '') -join ' ').Length -le 500 -and ($long -join ' ') -notmatch 'TAIL') 'the note: 500 characters at most'
 Check (@(Protect-ProblemNoteText "  `r`n`t  " $null).Count -eq 0) 'the note: only spaces is nothing'

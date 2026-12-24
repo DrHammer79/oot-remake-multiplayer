@@ -316,6 +316,18 @@ function Test-ProblemHasAddress([string]$Masked) {
     $false
 }
 
+# A player's words with each word that is or holds an address (a host name, host:port, an e-mail address) as <address>, the
+# other words kept, after Protect-LogText. The whole word goes, up to a space or an East Asian letter: what stands before
+# the @ or after the / of an address says as much as the address. What Test-ProblemHasAddress still finds is the caller's.
+function Hide-ProblemAddresses([string]$Text) {
+    [regex]::Replace($Text, '[^\s\u2E80-\u9FFF\uAC00-\uD7AF\uF900-\uFAFF\uFF00-\uFFEF]+', {
+        param($m)
+        # (each run of ASCII on its own: a letter such as an e with an accent right before a host name hides it from the test)
+        if ($m.Value -notmatch '\S@\w' -and -not (Test-ProblemHasAddress ($m.Value -replace '[^\x21-\x7e]', ' '))) { return $m.Value }
+        '<address>' + [regex]::Match($m.Value, '[.,;:!?)]*$').Value
+    })
+}
+
 # A log opened as collect-logs opens it: another process may still have it open for writing, or delete it.
 function Open-ProblemLog([string]$Path) {
     [System.IO.File]::Open($Path, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read,
