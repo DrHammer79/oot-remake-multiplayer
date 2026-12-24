@@ -16,7 +16,7 @@
 // changes, `want` changes with it in the same frame, so the player it had is held no more.
 //
 // Over: a helper not handed in this frame (dead, unloaded, no player to give: all down, away or gone), nobody else here,
-// a forget, and by itself kValidUs after the last Update (the steering stopped, whatever the reason). Solo: one load.
+// a forget, and by itself kValidUs and CoopFresh::kWalkPresents after the last Update (the steering stopped, whatever the reason). Solo: one load.
 //
 // Threads: ONE writer (Steer, the calc thread, once a frame). Readers: any game thread, loads only. A slot is written want
 // first, address last (release); a reader pairs them the other way. A row reused in one frame may let one write pass or
@@ -32,6 +32,7 @@
 #include <span>
 
 #include "coop_boss_watch.h"  // SlotLinkActor
+#include "coop_fresh.h"
 
 namespace CoopTargetHold {
 
@@ -81,7 +82,7 @@ public:
         for (std::size_t i = 0; i < kPlayers; ++i) {
             players_[i].store(i < players.size() ? players[i] : 0, std::memory_order_release);
         }
-        stamp_.store(now_us, std::memory_order_release);
+        stamp_.Set(now_us);
         count_.store(n, std::memory_order_release);
         return n;
     }
@@ -98,8 +99,7 @@ public:
         for (std::size_t i = 0; i < kSlots; ++i) {
             if (slot_[i].load(std::memory_order_acquire) != slot) continue;
             const std::uint64_t want = want_[i].load(std::memory_order_acquire);
-            const std::uint64_t stamp = stamp_.load(std::memory_order_acquire);
-            if (now_us > stamp && now_us - stamp > kValidUs) return false;
+            if (stamp_.Old(now_us, kValidUs)) return false;
             if (chosen == want) return false;
             if (!Player(chosen)) {
                 no_player_.fetch_add(1, std::memory_order_relaxed);
@@ -134,7 +134,7 @@ private:
     std::array<std::atomic<std::uint64_t>, kSlots> slot_{};
     std::array<std::atomic<std::uint64_t>, kSlots> want_{};
     std::array<std::atomic<std::uint64_t>, kPlayers> players_{};
-    std::atomic<std::uint64_t> stamp_{0};
+    CoopFresh::Stamp stamp_;
     std::atomic<std::size_t> count_{0};
     std::atomic<std::uint64_t> refused_{0};
     std::atomic<std::uint64_t> no_player_{0}, not_ours_{0};

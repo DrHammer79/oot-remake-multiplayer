@@ -6,8 +6,8 @@
 #include <map>
 #include <vector>
 
-#include "coop_actor_live.h"
 #include "coop_boss_aim.h"
+#include "coop_fresh.h"
 #include "coop_target_hold.h"
 
 namespace {
@@ -76,24 +76,6 @@ TEST_CASE("target hold: larvae-targets: the actor of a choice is the one the per
     CHECK(CoopTargetHold::ChosenActor(0x9000, m) == 0);
 }
 
-// Run NEXT268: each time the held game ran again our Link was nobody's for a frame, and its larva went to P2.
-TEST_CASE("target hold: larvae-targets: our Link stays a fighter when the game stood still, not when it is deleted") {
-    constexpr std::uint64_t kActor = 0x8000, kRecord = 0x7000;
-    Memory m{{{kActor + 0x18, 5}, {kActor + 0x2c, 6}, {kActor + 0x1b0, kRecord}, {kRecord + 0x40, kActor},
-              {kRecord + 0x48, 5}}};
-    std::uint64_t last = 0;
-    CHECK(CoopActorLive::NowOrLast(0, last, m) == 0);
-    CHECK(CoopActorLive::NowOrLast(kActor, last, m) == kActor);
-    CHECK(CoopActorLive::NowOrLast(0, last, m) == kActor);
-    m.words[kActor + 0x2c] = 7;
-    CHECK(CoopActorLive::NowOrLast(0, last, m) == 0);
-    m.words[kActor + 0x2c] = 6;
-    CHECK(CoopActorLive::NowOrLast(0, last, m) == 0);  // (forgotten)
-    CHECK(CoopActorLive::NowOrLast(kActor, last, m) == kActor);
-    m.words[kActor + 0x1b0] = 0;  // (its memory cleared)
-    CHECK(CoopActorLive::NowOrLast(0, last, m) == 0);
-}
-
 TEST_CASE("target hold: larvae-targets: the hold ends with the share, the player, the co-op game and the steering") {
     Table t;
     t.SetOn(true);
@@ -108,8 +90,11 @@ TEST_CASE("target hold: larvae-targets: the hold ends with the share, the player
     t.Update(std::vector<Entry>{{kSlotB, kLink}}, kPlayers, kT);
     CHECK(Write(t, kSlotA, held, kP2, kT) == kP2);
     CHECK(t.Refuse(kSlotB, kP2, kT, 0, [] { return kLink; }));
-    // The steering stopped: over by itself.
-    CHECK(t.Refuse(kSlotB, kP2, kT + CoopTargetHold::kValidUs, 0, [] { return kLink; }));
+    // The game stood still for 14 s (the test bridge, a hitch): held on in its next frame.
+    CHECK(t.Refuse(kSlotB, kP2, kT + 14'000'000, 0, [] { return kLink; }));
+    // The steering stopped while the game went on: over by itself.
+    for (std::uint64_t i = 0; i < CoopFresh::kWalkPresents; ++i) CoopFresh::Present();
+    CHECK(t.Refuse(kSlotB, kP2, kT + CoopTargetHold::kValidUs - 1, 0, [] { return kLink; }));
     CHECK_FALSE(t.Refuse(kSlotB, kP2, kT + CoopTargetHold::kValidUs + 1, 0, [] { return kLink; }));
     // Alone or forgotten: nothing held, the slot is not even read.
     t.Update(mine, kPlayers, kT);

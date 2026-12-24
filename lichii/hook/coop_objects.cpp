@@ -177,6 +177,7 @@
 #include "coop_form_copies_game.h"
 #include "coop_rejoin_ease.h"
 #include "coop_frame_clock.h"
+#include "coop_fresh.h"
 #include "coop_link_sound.h"
 #include "coop_enemy_sound.h"  // build-sync-net-lanes-0144 P3
 #include "coop_pose.h"  // row 316: OurNavi (her effects)
@@ -2745,7 +2746,7 @@ std::atomic<s32>& TheMaxLifeLowerDone() {   // Link's own max the walk saw at or
 struct LifeSeen {
     std::atomic<s32> life{-1};
     std::atomic<s32> max{-1};
-    std::atomic<u64> at_us{0};
+    CoopFresh::Stamp at_us;
 };
 LifeSeen& TheLife() {
     static LifeSeen seen;
@@ -2758,8 +2759,8 @@ std::atomic<s32>& TheLinkLife() {
     static std::atomic<s32> quarters{-1};
     return quarters;
 }
-std::atomic<u64>& TheLinkLifeAt() {
-    static std::atomic<u64> ms{0};
+CoopFresh::Stamp& TheLinkLifeAt() {
+    static CoopFresh::Stamp ms;
     return ms;
 }
 // Rows 93/103 (OurLinkActor): our Link's actor as the last walk saw it, and when (steady ms; 0: never).
@@ -2786,8 +2787,8 @@ std::atomic<u64>& TheLinkActor() {
     static std::atomic<u64> actor{0};
     return actor;
 }
-std::atomic<u64>& TheLinkActorAt() {
-    static std::atomic<u64> ms{0};
+CoopFresh::Stamp& TheLinkActorAt() {
+    static CoopFresh::Stamp ms;
     return ms;
 }
 // True PvP's guard probe (docs/native-puppets.md 5.3 B, U5; reports/fable-puppet-pvp-2.md step 2): our Link's two
@@ -3410,7 +3411,7 @@ std::array<std::atomic<u32>, kCarrySlots>& PvpCarries() {
     static std::array<std::atomic<u32>, kCarrySlots> carries{};
     return carries;
 }
-constexpr u64 kLinkLifeStaleMs = 1500;
+constexpr u64 kLinkLifeStaleMs = 1500;  // and CoopFresh::kWalkPresents
 constexpr u64 kPvpHitWaitMs = CoopPvpStun::kPvpHitWaitMs;  // the game's own hit, before the life is written (400)
 
 class Objects {
@@ -7909,10 +7910,7 @@ private:
                 if (known.first == "Player_Child" || known.first == "Player_Adult") {
                     our_link_ = a;  // the ocarina probe (issue 152)
                     TheLinkActor().store(a);  // the ocarina's equip (rows 93/103, OurLinkActor)
-                    {
-                        const u64 now = SteadyNowMs();
-                        TheLinkActorAt().store(now == 0 ? 1 : now);
-                    }
+                    TheLinkActorAt().Set(SteadyNowMs());
                     // The U5 guard probe (TheLinkGuardWords): only while PvP is on (the glue is on by default since
                     // row 309; with PvP off nothing of it is read).
                     if (CoopPvpNativeGame::On() && CoopPvp::On()) {
@@ -8022,7 +8020,7 @@ private:
                     if (life >= 0 && max > 0) {  // OurLife (the HUD, PvP)
                         TheLife().life.store(life);
                         TheLife().max.store(max);
-                        TheLife().at_us.store(CoopEvery::NowUs());
+                        TheLife().at_us.Set(CoopEvery::NowUs());
                     }
                     if (max != link_max_logged_ || flag != flag_max_logged_ ||
                         (debug_ && life != link_life_logged_)) {
@@ -9219,7 +9217,7 @@ private:
     void GivePvp(Reader& r, u64 link, u64 life_at, s32 life) {
         const u64 now = SteadyNowMs();
         TheLinkLife().store(life);
-        TheLinkLifeAt().store(now == 0 ? 1 : now);
+        TheLinkLifeAt().Set(now);
         if (life < 0) {
             return;  // not read: nothing is given until it is
         }
@@ -10416,7 +10414,7 @@ private:
         TheBossMain().store(main_);  // (the body's caller reads main there)
         const u64 now = SteadyNowMs();
         TheLinkActor().store(link);
-        TheLinkActorAt().store(now == 0 ? 1 : now);
+        TheLinkActorAt().Set(now);
         const auto value = LifeValue(r, link);
         if (!value) {
             return;
@@ -10426,10 +10424,10 @@ private:
         if (life >= 0 && max > 0) {
             TheLife().life.store(life);
             TheLife().max.store(max);
-            TheLife().at_us.store(CoopEvery::NowUs());
+            TheLife().at_us.Set(CoopEvery::NowUs());
         }
         TheLinkLife().store(life);
-        TheLinkLifeAt().store(now == 0 ? 1 : now);
+        TheLinkLifeAt().Set(now);
         GiveDbno(r, link, value->first + 8, life, adult);
     }
     // Solo (no session: Share's early return): our own walk every kRogueWalkMs, the director's enemy list ours alone.
@@ -12459,8 +12457,7 @@ bool NativeHitsOn() {
 }
 
 std::optional<LinkHearts> OurLife() {
-    const u64 at = TheLife().at_us.load();
-    if (at == 0 || CoopEvery::NowUs() - at > 2'000'000) {
+    if (TheLife().at_us.Old(CoopEvery::NowUs(), 2'000'000)) {
         return std::nullopt;
     }
     return LinkHearts{TheLife().life.load(), TheLife().max.load()};
@@ -12484,9 +12481,8 @@ void SetMaxLifeLowerTo(std::optional<std::int32_t> quarters) {
 }
 
 std::optional<std::int32_t> OurLinkLife() {
-    const u64 at = TheLinkLifeAt().load();
     const s32 life = TheLinkLife().load();
-    if (at == 0 || life < 0 || SteadyNowMs() > at + kLinkLifeStaleMs) {
+    if (life < 0 || TheLinkLifeAt().Old(SteadyNowMs(), kLinkLifeStaleMs)) {
         return std::nullopt;
     }
     return life;
@@ -12524,9 +12520,8 @@ bool AskRoguePullBack() {
 }
 
 std::optional<std::uint64_t> OurLinkActor() {
-    const u64 at = TheLinkActorAt().load();
     const u64 actor = TheLinkActor().load();
-    if (at == 0 || actor == 0 || SteadyNowMs() > at + kLinkLifeStaleMs) {
+    if (actor == 0 || TheLinkActorAt().Old(SteadyNowMs(), kLinkLifeStaleMs)) {
         return std::nullopt;
     }
     return actor;
