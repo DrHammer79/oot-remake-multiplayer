@@ -374,6 +374,9 @@ private:
     // prepares, for our first list (Publish adds them after the list is emptied).
     std::vector<Shot> Restart(Entry& e, Role next);  // (mutex_ held)
     void EraseHeld(Entry& e, RecordKey record);      // shot or slept (mutex_ held)
+    // Our game refused the owner's shoot, made by us or carried by our own AI: the record stays prepared, so it stays
+    // held and a restart puts it back (its body stayed for good). Not prepared again if our game puts it back itself.
+    void ShootRefused(Entry& e, RecordKey record);   // (mutex_ held)
     // boss-3p G3 (mutex_ held): a copy's orphans each Step (taken by the owner's prepare, or put back unclaimed).
     void TakeOrphans(Entry& e, std::uint64_t now_ms);
     void PutBackOrphan(Entry& e, const Orphan& o);
