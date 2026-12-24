@@ -13709,13 +13709,14 @@ TEST_CASE("objects: fix-rally-ball-dies-on-copy-0152: a lost returned ball asks 
 
 // fix/boss-rally-fable-0152: another player's applied return whose ball reached our boss in our game.
 TEST_CASE("objects: fix/boss-rally-fable-0152: a returned ball that reached him: he bats it back, falls, or is asked to fall") {
-    enum class Case { parry, fall, through, asked_falls };
-    for (const Case k : {Case::parry, Case::fall, Case::through, Case::asked_falls}) {
+    // (old_parry: the parry of the leg before still plays as the ball reaches him: no answer to this one)
+    enum class Case { parry, fall, through, asked_falls, old_parry };
+    for (const Case k : {Case::parry, Case::fall, Case::through, Case::asked_falls, Case::old_parry}) {
         CAPTURE(static_cast<int>(k));
         Sync owner;
         owner.SetHurt(true);
         Seen boss = Enemy(0x100, 0x11, 2, 0.0f, "Enemy_DungeonBoss_PhantomGanon");
-        boss.animation = proto::Animation{"SpearAttack_Return", 0.0f, 1.0f};
+        boss.animation = proto::Animation{k == Case::old_parry ? "Parry" : "SpearAttack_Return", 0.0f, 1.0f};
         Tick(owner, 0, {boss}, 1);
         Own(owner, *owner.IdOf(0x100), 1, 4);
         Tick(owner, 50 * kMs, {boss});
@@ -13729,15 +13730,56 @@ TEST_CASE("objects: fix/boss-rally-fable-0152: a returned ball that reached him:
         CHECK(owner.TakeKnockDowns().empty());
         boss.animation = proto::Animation{k == Case::fall ? "DownTimeReaction_Start" : "Fly", 0.0f, 1.0f};
         Tick(owner, 1'700 * kMs, {boss});  // the watch is over
-        const bool through = k == Case::through || k == Case::asked_falls;
+        const bool through = k == Case::through || k == Case::asked_falls || k == Case::old_parry;
         CHECK(owner.TakeKnockDowns().size() == (through ? 1 : 0));
         if (k == Case::asked_falls) {
             boss.animation = proto::Animation{"DownTimeReaction_Start", 0.0f, 1.0f};
         }
         Tick(owner, 3'400 * kMs, {boss});
-        CHECK(owner.TakeKnockDowns().size() == (k == Case::through ? 1 : 0));  // (no fall: once more)
+        CHECK(owner.TakeKnockDowns().size() == (k == Case::through || k == Case::old_parry ? 1 : 0));  // (no fall: once more)
         Tick(owner, 6'000 * kMs, {boss});
         CHECK(owner.TakeKnockDowns().empty());
+    }
+}
+
+// review-fable-boss-rally-0152: a returned ball's watch and the same player's arrow.
+TEST_CASE("objects: review-fable-boss-rally-0152: an arrow after a return is no ball, and ends no ball's watch") {
+    for (const bool parried : {true, false}) {
+        CAPTURE(parried);
+        Sync owner;
+        owner.SetHurt(true);
+        Seen boss = Enemy(0x100, 0x11, 2, 0.0f, "Enemy_DungeonBoss_PhantomGanon");
+        boss.animation = proto::Animation{"Fly", 0.0f, 1.0f};
+        Tick(owner, 0, {boss}, 1);
+        const proto::ObjectId id = *owner.IdOf(0x100);
+        Own(owner, id, 1, 4);
+        Tick(owner, 50 * kMs, {boss});
+        proto::Damage d;
+        d.id = id;
+        d.epoch = 4;
+        d.amount = 0;
+        d.player_number = 2;
+        proto::Damage back = d;
+        back.cause = static_cast<std::uint8_t>(proto::DamageCause::rally_return);
+        back.rally = proto::RallyReturn{};
+        owner.Receive(back);
+        Tick(owner, 55 * kMs, {boss});
+        owner.BallReached(0x100, 2, 1, 60 * kMs);
+        if (parried) {
+            boss.animation = proto::Animation{"Parry", 0.0f, 1.0f};
+            Tick(owner, 100 * kMs, {boss});
+            boss.animation = proto::Animation{"Fly", 0.0f, 1.0f};
+        }
+        d.hit_record = StunRecord();
+        owner.Receive(d);
+        Tick(owner, 200 * kMs, {boss});
+        CHECK(StunWrites(Tick(owner, 510 * kMs, {boss})).size() == 1);
+        std::size_t asked = 0;
+        for (const std::uint64_t at : {1'000, 1'700, 2'300}) {
+            Tick(owner, at * kMs, {boss});
+            asked += owner.TakeKnockDowns().size();
+        }
+        CHECK(asked == (parried ? 0 : 1));
     }
 }
 

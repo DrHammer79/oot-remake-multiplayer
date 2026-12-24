@@ -104,6 +104,7 @@ std::vector<Shot> Table::Restart(Entry& e, Role next) {
     e.shoot_seq.clear();
     e.reflected.clear();
     e.ended.clear();
+    e.last_prepare.clear();
     e.returned.clear();
     // A copy whose owner's list has not come yet: its own AI's open records stay its node's (Receive makes them
     // orphans when the list comes); made ours they are ours.
@@ -403,7 +404,8 @@ void Table::EndOldShot(CoopPuppet::Guest& guest, Entry& e, std::uint64_t now_ms)
 
 void Table::NewBall(Entry& e, RecordKey record, std::int32_t local) {
     std::erase_if(e.reflected, [&](const auto& kv) {
-        return kv.first == record || (kv.first.first == record.first && kv.second.local == local);
+        return kv.first == record ||
+               (kv.first.first == record.first && (record.second < 0 || kv.second.local == local));
     });
     e.ended.erase(record);
 }
@@ -415,6 +417,7 @@ void Table::EraseHeld(Entry& e, RecordKey record) {
         return;
     }
     e.given.erase(h->second.local);
+    e.last_prepare[h->first] = h->second.prepare;
     e.held.erase(h);
 }
 
@@ -755,6 +758,7 @@ void Table::OnDone(const Seen& seen, std::uint64_t x0, std::uint64_t now_ms) {
         if (Took(Kind::shoot, x0)) {
             ++counts_.made;
             e.shoot_seq[record] = seen.owner.seq;
+            NewBall(e, record, seen.owner.asked >= 0 ? e.records.Local(record.first, record.second).value_or(-1) : -1);
             counts_.body_carried += seen.carry_body ? 1 : 0;
             if (++counts_.own_carried == 1) {
                 Note(e.member.name + ": shots: our own AI's shoot carried the owner's (key " + Hex(seen.owner.key) +
@@ -1312,6 +1316,9 @@ std::optional<CoopPuppet::Call> Table::Step(CoopPuppet::Guest& guest, bool after
                         EraseHeld(e, record);
                         if (t.shot.kind == Kind::shoot && took) {
                             e.shoot_seq[record] = t.shot.seq;  // design-boss-rally-0151 P-A: a return names it
+                            // His parry shoots the ball that was sent back again: it flies at a player now, so it is
+                            // not ended at our boss, and our Link's next return of it is said.
+                            NewBall(e, record, t.local);
                         }
                         if (t.shot.kind == Kind::sleep) {
                             e.reflected.erase(record);
@@ -1455,6 +1462,7 @@ std::optional<CoopPuppet::Call> Table::Step(CoopPuppet::Guest& guest, bool after
             e.records.Clear();
             e.reflected.clear();
             e.ended.clear();
+            e.last_prepare.clear();
             continue;
         }
         Todo& t = e.queue.front();
@@ -1520,6 +1528,24 @@ std::optional<CoopPuppet::Call> Table::Step(CoopPuppet::Guest& guest, bool after
             std::optional<std::int32_t> local;
             if (kind != Kind::prepare) {
                 local = e.records.Local(t.shot.key, t.shot.asked);
+                if (!local && kind == Kind::shoot && e.queue.size() < kMaxQueued) {
+                    // review-fable-boss-rally-0152: his parry of a ball we ended at our boss (the owner's flew on):
+                    // prepared again, then this shoot, so the ball's next leg is seen (and can be returned) here.
+                    const auto over = std::find_if(e.ended.begin(), e.ended.end(), [&t](const RecordKey& x) {
+                        return x.first == t.shot.key && (t.shot.asked < 0 || x.second == t.shot.asked);
+                    });
+                    const auto last = over != e.ended.end() ? e.last_prepare.find(*over) : e.last_prepare.end();
+                    if (last != e.last_prepare.end()) {
+                        Note(e.member.name + ": rally: the owner's boss sent back the ball we ended here (key " +
+                             Hex(t.shot.key) + ", owner seq " + std::to_string(t.shot.seq) + "): made again");
+                        Todo again;
+                        again.shot = last->second;
+                        again.remade = true;
+                        e.ended.erase(over);
+                        e.queue.push_front(again);
+                        continue;  // (from the next frame on)
+                    }
+                }
                 if (!local) {
                     ++counts_.not_prepared;
                     e.queue.pop_front();
