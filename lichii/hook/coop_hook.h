@@ -185,13 +185,16 @@ void LocalNotice(std::string line);
 void EndNotice(std::string line);
 // A player's own problem report (design-ingame-bug-report-0153 phase 2A, REPORT_OFFER): SendReportOffer tells the others
 // in the session that ours went to the team, by its random id only, so they can add theirs to it; false when nobody else
-// is there or it is not sent. TakeReportOffers: the others' since the last call (kept at most 8, the newest). Any thread.
+// is there, it is not sent, or `session` (SessionSerial when the player pressed Send) is not the one we are in now: the
+// players of another game are not told. SessionSerial: this Host or Join's own number in this run, 0 for none.
+// TakeReportOffers: the others' since the last call (kept at most 8, the newest). Any thread.
 struct ReportOfferIn {
     std::uint8_t player = 0;
     std::string name{};   // as the chat names them
     std::array<std::uint8_t, 16> id{};
 };
-bool SendReportOffer(const std::array<std::uint8_t, 16>& id);
+std::uint64_t SessionSerial();
+bool SendReportOffer(const std::array<std::uint8_t, 16>& id, std::uint64_t session);
 std::vector<ReportOfferIn> TakeReportOffers();
 // A private line (WHISPER, protocol 26) to player `number`, typed by the player: shown here as "you -> Saria: ..."
 // (CoopChat::Channel::whisper), and in that player's game only. Not sent: a notice says why, as SendTypedChat's
