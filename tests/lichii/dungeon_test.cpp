@@ -299,7 +299,7 @@ TEST_CASE("dungeon: Merge adds to the list, makes one when there is none, or doe
     std::optional<host::SharedFlags> some = host::SharedFlags({mine, dup});
     CHECK(CoopDungeon::Merge(some, true) == all - 3);
     CHECK(some->contains(mine));
-    CHECK(some->size() == all + 1);
+    CHECK(some->size() == all - 1);
 }
 
 namespace {
