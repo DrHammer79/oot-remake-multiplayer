@@ -427,6 +427,76 @@ void Policy::Keep(std::span<const std::uint64_t> bosses) {
     });
 }
 
+bool SharedHelper(std::string_view actor) {
+    return std::find(std::begin(kSharedHelpers), std::end(kSharedHelpers), actor) != std::end(kSharedHelpers);
+}
+
+std::vector<std::optional<Pick>> HelperShare::Choose(std::span<const Helper> helpers) {
+    const auto metres = [](const Helper& h, std::uint8_t player) -> std::optional<float> {
+        for (const Candidate& c : h.candidates) {
+            if (c.player != player || !c.ok) continue;
+            const float d = Distance(h.at, c.at);
+            if (d <= kAreaM) return d;
+        }
+        return std::nullopt;
+    };
+    std::vector<std::optional<Pick>> picks(helpers.size());
+    std::map<std::uint8_t, int> load;
+    const auto give = [&](std::size_t i, std::uint8_t player, Why why) {
+        if (picks[i]) --load[picks[i]->player];
+        const auto was = last_.find(helpers[i].key);
+        picks[i] = Pick{player, metres(helpers[i], player).value_or(0.0f), was == last_.end() || was->second != player, why,
+                        why == Why::hitter};
+        ++load[player];
+    };
+    for (std::size_t i = 0; i < helpers.size(); ++i) {
+        const Helper& h = helpers[i];
+        const auto was = last_.find(h.key);
+        if (h.hitter && metres(h, *h.hitter)) {
+            give(i, *h.hitter, Why::hitter);
+        } else if (was != last_.end() && metres(h, was->second)) {
+            give(i, was->second, Why::nearest);
+        }
+    }
+    for (std::size_t i = 0; i < helpers.size(); ++i) {
+        if (picks[i]) continue;
+        std::optional<std::uint8_t> best;
+        float best_m = 0.0f;
+        for (const Candidate& c : helpers[i].candidates) {
+            const auto d = metres(helpers[i], c.player);
+            if (!d) continue;
+            if (!best || load[c.player] < load[*best] || (load[c.player] == load[*best] && *d < best_m)) {
+                best = c.player;
+                best_m = *d;
+            }
+        }
+        if (best) give(i, *best, Why::nearest);
+    }
+    // One move: the widest difference, the helper nearest to its new player.
+    std::optional<std::size_t> from;
+    std::uint8_t to = 0;
+    int widest = 1;
+    float nearest = 0.0f;
+    for (std::size_t i = 0; i < helpers.size(); ++i) {
+        if (!picks[i] || picks[i]->why == Why::hitter) continue;
+        for (const Candidate& c : helpers[i].candidates) {
+            const auto d = metres(helpers[i], c.player);
+            const int more = load[picks[i]->player] - load[c.player];
+            if (!d || more < 2 || more < widest || (more == widest && from && *d >= nearest)) continue;
+            from = i;
+            to = c.player;
+            widest = more;
+            nearest = *d;
+        }
+    }
+    if (from) give(*from, to, Why::nearest);
+    last_.clear();
+    for (std::size_t i = 0; i < helpers.size(); ++i) {
+        if (picks[i]) last_[helpers[i].key] = picks[i]->player;
+    }
+    return picks;
+}
+
 bool LandOnly(std::string_view actor) { return actor == kMorpha; }
 
 std::optional<std::string_view> FollowsRoot(std::string_view actor) {

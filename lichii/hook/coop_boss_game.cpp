@@ -1002,6 +1002,8 @@ std::vector<std::pair<std::uint64_t, std::string>> aim_bosses;  // (actor, name)
 std::vector<std::pair<std::uint64_t, std::string>> aim_copies;  // phase 1: (actor, name) of the copies of others' bosses
 // design-boss-owner-model-0144 phase 1b: each boss of ours, its animation + brain verb + life as one sign (Keeper::Seen).
 std::map<std::uint64_t, std::uint64_t> aim_signs;
+// larvae-targets: the small enemies of a boss's fight shared out among the players (CoopBossAim::SharedHelper).
+std::vector<std::pair<std::uint64_t, std::string>> aim_helpers, aim_helper_copies;  // ours; others'
 // fix-boss-owner-fight-0151: each boss of ours, its own attack sequence (CoopBossWatch::Read::attacking; TargetGate).
 std::map<std::uint64_t, std::optional<bool>> aim_attacks;
 std::atomic<bool> aim_forget{false};  // ForgetFights (present thread) asks Steer (calc thread) to forget its picks
@@ -1014,6 +1016,11 @@ CoopBossWatch::AimWatch& TheAimWatch() {
 CoopBossAim::Policy& TheAimPolicy() {
     static CoopBossAim::Policy policy;
     return policy;
+}
+// larvae-targets: who each small enemy of the fight goes at (calc thread only).
+CoopBossAim::HelperShare& TheHelperShare() {
+    static CoopBossAim::HelperShare share;
+    return share;
 }
 // design-boss-owner-model-0144 phase 1b: every steered boss keeps someone to go at (calc thread only).
 CoopBossAim::Keeper& TheAimKeeper() {
@@ -1106,6 +1113,15 @@ void Watch(bool event_running, const std::optional<std::string>& scene) {
         std::map<std::uint64_t, std::uint64_t> signs;
         std::map<std::uint64_t, std::optional<bool>> attacks;
         std::uint32_t runners = 0;
+        std::vector<std::pair<std::uint64_t, std::string>> helpers, helper_copies;  // larvae-targets
+        for (const auto& r : walk->helpers) {
+            if (r.copy) {
+                helper_copies.emplace_back(r.key, r.actor);
+            } else if (r.owner != 0) {
+                helpers.emplace_back(r.key, r.actor);
+                attacks[r.key] = r.attacking;
+            }
+        }
         for (const auto& r : walk->reads) {
             if (r.actor == CoopBossAim::kMorphaTentacle && !r.dead && r.owner != 0 && r.owner < 32) {
                 runners |= 1u << r.owner;
@@ -1124,6 +1140,8 @@ void Watch(bool event_running, const std::optional<std::string>& scene) {
         std::lock_guard aim_lock(aim_mutex);
         aim_bosses = std::move(ours);
         aim_copies = std::move(theirs);
+        aim_helpers = std::move(helpers);
+        aim_helper_copies = std::move(helper_copies);
         aim_signs = std::move(signs);
         aim_attacks = std::move(attacks);
         aim_event = event_running;  // G1
@@ -1398,6 +1416,7 @@ CoopBossAim::PickTurns::Wait StageWaitOf(CoopPuppet::Guest& guest, std::uint64_t
 // One frame of steering: the owner's picks and hits, the copies' facing. At most one ActorLink::Set this frame.
 std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t main_base, std::uint64_t link,
                                       const std::vector<CoopBossWatch::AimRead>& reads,
+                                      const std::vector<CoopBossWatch::AimRead>& helper_reads,
                                       const std::vector<CoopBossWatch::AimRead>& copy_reads,
                                       const std::vector<CoopBossWatch::AimBody>& bodies,
                                       const std::vector<CoopBossWatch::AimContact>& contacts,
@@ -1407,6 +1426,7 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
     if (g_forget_refill.exchange(false)) TheRefiller().Forget();
     if (aim_forget.exchange(false, std::memory_order_acq_rel)) {
         TheAimPolicy().Forget();  // phase 1
+        TheHelperShare().Forget();  // larvae-targets
         TheFirstPick().Forget();
         TheAimKeeper().Forget();  // design-boss-owner-model-0144 phase 1b
         TheAimTurns().Forget();   // bongo-poison-idle
@@ -1509,6 +1529,23 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
     static const bool grab_any = Env("LICHII_COOP_BOSS_GRAB_ANY") != "0";  // B-GRAB
     const std::uint32_t in_water = g_in_water.load(std::memory_order_relaxed);
     const auto who = [](std::uint8_t p) { return p == 0 ? std::string("our Link") : "P" + std::to_string(p); };
+    // Who may be gone at this frame: our Link and the other players' real-Player copies.
+    const auto fighters = [&] {
+        std::vector<CoopBossAim::Candidate> candidates;
+        const std::uint32_t unfightable = CoopPuppet::UnfightablePlayers();  // design 4.4: downed or away
+        if (const auto at = PlaceOf(guest, link)) candidates.push_back({0, *at, true});
+        for (const auto& b : bodies) {
+            // Only a real-Player copy wearing their look (NativeDressedActor): never a pack puppet, a _Pvp donor or a
+            // body parked away (design 4.4). design-boss-target-all-0151 T1: placed by their sampled place while it is
+            // shown or kept in place for the fight (FIGHT KEEP), so their action frames no longer drop them.
+            if (!b.real) continue;
+            const bool away = b.player < 32 && (unfightable >> b.player & 1u) != 0;
+            if (const auto c = CoopBossAim::FromPlace(b.player, away, CoopPuppet::FightCandidatePlace(b.player))) {
+                candidates.push_back(*c);
+            }
+        }
+        return candidates;
+    };
     for (const std::size_t i : CoopBossAim::RootsFirst(read_actors)) {
         const auto& r = reads[i];
         if (!CoopBossAim::Steered(r.actor)) {
@@ -1579,19 +1616,7 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
         }
         const auto boss_at = PlaceOf(guest, r.key);
         if (!boss_at) continue;
-        std::vector<CoopBossAim::Candidate> candidates;
-        const std::uint32_t unfightable = CoopPuppet::UnfightablePlayers();  // design 4.4: downed or away
-        if (const auto at = PlaceOf(guest, link)) candidates.push_back({0, *at, true});
-        for (const auto& b : bodies) {
-            // Only a real-Player copy wearing their look (NativeDressedActor): never a pack puppet, a _Pvp donor or a
-            // body parked away (design 4.4). design-boss-target-all-0151 T1: placed by their sampled place while it is
-            // shown or kept in place for the fight (FIGHT KEEP), so their action frames no longer drop them.
-            if (!b.real) continue;
-            const bool away = b.player < 32 && (unfightable >> b.player & 1u) != 0;
-            if (const auto c = CoopBossAim::FromPlace(b.player, away, CoopPuppet::FightCandidatePlace(b.player))) {
-                candidates.push_back(*c);
-            }
-        }
+        std::vector<CoopBossAim::Candidate> candidates = fighters();
         std::uint32_t villains = 0;  // (bit 0: our own Link)
         if (CoopBossRally::HasRally(r.actor) && CoopHvMode::InForce().on) {
             using coop::protocol::HvSide;
@@ -1880,6 +1905,42 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
                  force, pick->close,
                  CoopBossAim::StageDrops(root.on_stage, held_now) || held_out);
     }
+    // larvae-targets: the small enemies of the fight, shared out among the players in it (after the bosses: one Set a
+    // frame, theirs first).
+    if (!helper_reads.empty()) {
+        std::vector<CoopBossAim::HelperShare::Helper> helpers;
+        std::vector<const CoopBossWatch::AimRead*> of;
+        auto candidates = fighters();
+        if (CoopDbno::OurState() != CoopDbno::State::up) {
+            for (auto& c : candidates) {
+                if (c.player == 0) c.ok = false;  // (the others' downed Links are no candidates: UnfightablePlayers)
+            }
+        }
+        for (const auto& r : helper_reads) {
+            const auto at = PlaceOf(guest, r.key);
+            if (!at) continue;
+            steered.push_back(r.key);
+            helpers.push_back({r.key, *at, candidates, CoopBossAim::TheBoard().MoodOf(r.key, now_us).hitter});
+            of.push_back(&r);
+        }
+        const auto picks = TheHelperShare().Choose(helpers);
+        for (std::size_t i = 0; i < picks.size(); ++i) {
+            const auto& pick = picks[i];
+            const auto& r = *of[i];
+            CoopBossAim::TheBoard().Own(r.key, pick ? std::optional(pick->player) : std::nullopt);
+            if (!pick) continue;
+            const std::string whom = pick->player == 0 ? std::string("our Link") : who(pick->player) + "'s copy";
+            static std::uint32_t said = 0;
+            if (pick->changed && (++said <= 48 || said % 100 == 0)) {
+                LOG_INFO(Core, "coop: boss helper: {} {:#x} goes at {} ({}, {:.1f} m; {} helpers here)", r.actor, r.key,
+                         whom, pick->why == CoopBossAim::Why::hitter ? "hit it" : "its share", pick->metres,
+                         picks.size());
+            }
+            want_set(r, pick->player == 0 ? link : copy_of(pick->player), whom, false, pick->close);
+        }
+    } else {
+        TheHelperShare().Forget();
+    }
     // Her hits on a real-Player copy: to that player's game (the boss's samples, ObjectComponent::aim).
     for (const auto& c : contacts) {
         if (!c.real || c.sum <= 0 || std::find(steered.begin(), steered.end(), c.boss) == steered.end()) continue;
@@ -1940,7 +2001,9 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
     }
     std::erase_if(SetCounts(), [&](const auto& e) {
         const auto same = [&e](const CoopBossWatch::AimRead& r) { return r.key == e.first; };
-        return std::none_of(reads.begin(), reads.end(), same) && std::none_of(copy_reads.begin(), copy_reads.end(), same);
+        return std::none_of(reads.begin(), reads.end(), same) &&
+               std::none_of(helper_reads.begin(), helper_reads.end(), same) &&
+               std::none_of(copy_reads.begin(), copy_reads.end(), same);
     });
     return call;
 }
@@ -1956,7 +2019,7 @@ void AimCallDone(std::uint64_t result) {
 
 std::optional<CoopPuppet::Call> AimFrame(CoopPuppet::Guest& guest, std::uint64_t main_base) {
     namespace A = CoopBossWatch::aim_addr;
-    std::vector<std::pair<std::uint64_t, std::string>> bosses, copies;
+    std::vector<std::pair<std::uint64_t, std::string>> bosses, copies, helpers, helper_copies;
     std::map<std::uint64_t, std::uint64_t> signs;
     std::map<std::uint64_t, std::optional<bool>> attacks;
     {
@@ -1965,6 +2028,8 @@ std::optional<CoopPuppet::Call> AimFrame(CoopPuppet::Guest& guest, std::uint64_t
         signs = aim_signs;
         attacks = aim_attacks;
         copies = aim_copies;
+        helpers = aim_helpers;
+        helper_copies = aim_helper_copies;
     }
     {
         // design-boss-target-all-0151 T1 (FIGHT KEEP): where steered bosses fight here, ours and copies of others', for
@@ -2014,7 +2079,7 @@ std::optional<CoopPuppet::Call> AimFrame(CoopPuppet::Guest& guest, std::uint64_t
     }
     // No boss of ours or nobody else's body here (solo never has a walk): nothing read, nothing published, but a
     // fight that was watched still gets its end line.
-    std::vector<CoopBossWatch::AimRead> reads, copy_reads;
+    std::vector<CoopBossWatch::AimRead> reads, copy_reads, helper_reads;
     std::vector<std::uint64_t> keys;
     std::map<std::uint64_t, std::uint64_t> slot_links;  // boss -> its slot 0's ActorLink (phase 1's Set)
     const std::uint64_t link = LiveCopy(guest, CoopObjects::OurLinkActor().value_or(0), 0);
@@ -2066,10 +2131,24 @@ std::optional<CoopPuppet::Call> AimFrame(CoopPuppet::Guest& guest, std::uint64_t
             if (auto r = read_slot(key, name)) copy_reads.push_back(std::move(*r));
         }
     }
+    if (!lone && AimOn()) {  // larvae-targets (with nobody else here the game's own choice stands)
+        for (const auto& [key, name] : helpers) {
+            if (auto r = read_slot(key, name)) {
+                helper_reads.push_back(std::move(*r));
+                keys.push_back(key);
+            }
+        }
+        for (const auto& [key, name] : helper_copies) {
+            if (auto r = read_slot(key, name)) copy_reads.push_back(std::move(*r));
+        }
+    }
     CoopBossWatch::TheAimContacts().Publish(bodies, keys);
     const auto contacts = CoopBossWatch::TheAimContacts().Take();
     std::optional<CoopPuppet::Call> call;
-    if (AimOn()) call = Steer(guest, main_base, link, reads, copy_reads, bodies, contacts, slot_links, signs, attacks);
+    if (AimOn()) {
+        call = Steer(guest, main_base, link, reads, helper_reads, copy_reads, bodies, contacts, slot_links, signs,
+                     attacks);
+    }
     if (lone) reads.clear();  // G1: the keeper's only
     for (auto& r : reads) r.reasserts = TheAimGate().Reasserts(r.key);  // fix-boss-target-t1b-0151: the end line's
     std::vector<std::string> lines;
@@ -2190,6 +2269,8 @@ void ForgetFights(bool guest) {
         std::lock_guard lock(aim_mutex);
         aim_bosses.clear();
         aim_copies.clear();
+        aim_helpers.clear();
+        aim_helper_copies.clear();
         TheAimWatch().Forget();  // design-boss-target-steer-0142 phase 0: no end lines for a forgotten fight
         aim_forget.store(true, std::memory_order_release);  // the calc thread's own (Steer): policy, first pick, ...
         g_forget_refill.store(true);  // fix-crash-gohma-fight-update-0152: G1's ask of the old save's boss
