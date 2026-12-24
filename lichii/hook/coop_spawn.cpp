@@ -3367,7 +3367,7 @@ public:
             std::map<std::uint8_t, CoopProjectiles::Element> arrows;
             for (const auto& p : c.players()) {
                 if (!p.self && p.equipment && p.equipment->arrow) {
-                    arrows[p.player_number] = CoopProjectiles::ElementOf(*p.equipment->arrow);
+                    arrows[p.number] = CoopProjectiles::ElementOf(*p.equipment->arrow);
                 }
             }
             return arrows;
