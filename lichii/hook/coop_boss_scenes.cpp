@@ -1742,6 +1742,7 @@ Actions Director::Tick(const Local& local, const std::vector<Request>& ours, std
         played_at_[b][playing_->kind == Kind::intro ? 0 : 1] = now_us;  // C4
         if (playing_->kind == Kind::intro) {
             f.intro_over = true;  // fix-phantom-intro-replay-0152
+            f.made_since_intro = false;
             f.unmade_since = 0;
             if (f.phase == Phase::intro && f.starter == local.self) {
                 f.phase = Phase::fight;
@@ -1927,9 +1928,9 @@ Actions Director::Tick(const Local& local, const std::vector<Request>& ours, std
         }
         // (Only in his area, with a body of his in our game: a Link who walked out needs the room's ask to make him.)
         const CoopBoss::Room* room = RoomOf(kBosses[i]);
-        if (room != nullptr && local.scene == room->scene &&
-            (local.boss_made == true || local.boss_away) && !local.boss_gone &&
-            Here(static_cast<std::uint8_t>(i), local)) {
+        const bool here = room != nullptr && local.scene == room->scene && Here(static_cast<std::uint8_t>(i), local);
+        f.made_since_intro = f.made_since_intro || (here && local.boss_made == true && !local.boss_gone);
+        if (here && (local.boss_made == true || (local.boss_away && f.made_since_intro)) && !local.boss_gone) {
             f.unmade_since = 0;
             if (!local.event && !playing_ && (f.phase == Phase::intro || f.phase == Phase::fight)) {
                 f.intro_refused = true;
