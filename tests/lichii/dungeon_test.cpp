@@ -1412,6 +1412,20 @@ TEST_CASE("dungeon: a player still behind the boss door does not shut it for one
     CHECK(b.values[beaten].value == 1);
 }
 
+TEST_CASE("dungeon: a lock is each player's own exactly when its door's open bool is not shared") {
+    std::optional<host::SharedFlags> list;
+    CoopDungeon::Merge(list, true);
+    REQUIRE(list);
+    std::size_t own = 0;
+    for (const auto& l : CoopDungeon::LockDoors()) {
+        CAPTURE(l.lock);
+        CHECK(CoopDungeon::IsOwnLock(l.lock) == !list->contains(host::FlagKey(l.flag, std::uint16_t{0})));
+        own += CoopDungeon::IsOwnLock(l.lock) ? 1 : 0;
+    }
+    CHECK(own == 2);  // Ganondorf's, in his castle and in the boss rush
+    CHECK_FALSE(CoopDungeon::IsOwnLock(0));
+}
+
 TEST_CASE("dungeon: every locked door's saved open bool but Ganondorf's is shared, one per door (row 73 / #237)") {
     std::optional<host::SharedFlags> list;
     CoopDungeon::Merge(list, true);
