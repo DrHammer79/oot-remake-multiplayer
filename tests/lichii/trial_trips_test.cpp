@@ -1166,6 +1166,18 @@ TEST_CASE("trial trips: the title is not reached at Start: the trip stops and th
     CHECK(g.loaded_mark == 160);
 }
 
+TEST_CASE("save folder: a slot of a write cut off by the game's end is back before the title lists the saves") {
+    World w("coop_save_cut_title");
+    Game& g = w.game;
+    const fs::path coop = save::coop_dir_of(g.own);
+    g.WriteSlotIn(coop, "slot_00.old", 300);
+    REQUIRE_FALSE(fs::exists(coop / "slot_00"));
+    CoopSave::NoteSaveDir(coop.string());
+    CoopSave::NoteTitle(true);
+    CHECK(save::newest_slot(coop) == std::optional<fs::path>(coop / "slot_00"));
+    CHECK(CoopSave::g_restage_due);   // (Longshot plays a copy made at the mount: mounted again)
+}
+
 TEST_CASE("trial trips: the multiplayer saves are not switched to under a run") {
     World w("coop_trial_trips_set");
     Here here(w);
