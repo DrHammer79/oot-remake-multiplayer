@@ -514,8 +514,8 @@ void ComeBackFrame(Core::System& system, std::uint64_t main_base, const Local& l
     const bool down = CoopDbno::Shown().has_value();
     // (rca-trial-start-warp-0144: and our Link's actor: the place outlives him after the load, Local::link)
     const bool free = main_base != 0 && local.scene && local.position && local.link && !local.loading_banc &&
-                      !local.event && !local.menu && !LoadReserved(local) && !down &&
-                      g.trip.phase() == Trip::Phase::idle;
+                      !local.event && !local.menu && !local.landing && !LoadReserved(local) && !down &&
+                      g.trip.phase() == Trip::Phase::idle;   // (landing: not beside the join's arrival event, A314)
     const auto wall_ms = [] {
         return static_cast<std::int64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
                                              std::chrono::system_clock::now().time_since_epoch())
