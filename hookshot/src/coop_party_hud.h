@@ -264,6 +264,22 @@ float TopFrom(std::optional<double> game_hud_bottom, bool own = false, const Par
 // LabelRoom(frame) 30% of the picture's width as it is now (row 326).
 std::string FitLabel(const std::string& text, float room = kLabelRoom);
 float LabelRoom(const ParentFrame& frame);
+// The dark band behind our light text (bright snow and grass took it): the game's own PaImportantInfo_00, whose picture
+// W_Bg_00 fades out over its left and right parts and is clear above and below its band. So the picture is larger than
+// what it is to darken: kBackInnerX of its width (60% of full dark at those two edges) and kBackInnerY of its height
+// (the whole band).
+inline constexpr float kBackInnerX = 0.6f, kBackInnerY = 0.78f;
+inline constexpr float kBackPad = 10.0f;        // the band over the first line's top and under the last one's bottom
+inline constexpr float kBackMinWidth = 300.0f;  // a short text gets the band of one this wide
+struct Backing {
+    std::array<float, 2> at{}, size{};   // the pane's middle and W_Bg_00's size
+    bool operator==(const Backing&) const = default;
+};
+// The band behind the box left..right, bottom..top (y up), its middle on the box's.
+Backing BackingFor(float left, float right, float bottom, float top);
+// The game's SetSize on `pane`, then read back: false when the game did not keep it. `scratch`: 8 bytes of guest memory.
+bool SizePane(Game& game, std::uint64_t pane, const std::array<float, 2>& size, std::uint64_t scratch);
+
 // Where a line's pane goes so its (fitted) text starts at kLabelLeft: the pane's middle, in the parent's units.
 float LabelX(const std::string& fitted);
 // "+N" for the players not shown (no slot or no room left on the picture); "" none.
@@ -390,6 +406,16 @@ private:
     // `centre`: the line's middle at that x instead (the foe's), and not counted in covered().
     void SetLabel(Game& game, std::size_t index, const std::string& text, float y, float alpha,
                   std::vector<std::string>* log, std::optional<float> centre = std::nullopt);
+    // The dark bands: behind the other players' set, and behind the foe's line. A pack without them: nothing.
+    struct Back {
+        std::uint64_t pane = 0, picture = 0;   // the part, its W_Bg_00
+        Lit lit;
+        float alpha = -1.0f;
+        std::optional<Backing> now;
+    };
+    Back back_, foe_back_;
+    void FindBack(Game& game, Back& back, const char* part);
+    void SetBack(Game& game, Back& back, const std::optional<Backing>& want);
     int ShowHearts(Game& game, int s, const std::vector<int>& quarters, const std::string& who, float top, float dx,
                    float alpha, bool defence, std::uint64_t now_ms, std::vector<std::string>* log);
     // design-enemy-health-display phase 3: the enemy hearts' own set (hearts_/gauges_/glows_ [kSlots], labels_ after
