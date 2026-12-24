@@ -1021,10 +1021,10 @@ public:
     // fix-twinrova-hostquit-koume-hangs-0144 F2 (CoopBossNative::Table::TakeStartPlays): a boss of ours whose copied move
     // outlived every re-choice plays its own move's start command once, through the wake path below (the game's play
     // call, its request's skip-if-same byte +0x20 left 0; skipped when its slot already plays that command).
-    void PlayStart(u64 actor, std::string name) {
+    void PlayStart(u64 actor, std::string name, std::int32_t slot) {
         std::lock_guard lock(mutex_);
         if (wakes_.size() < 64) {
-            wakes_.emplace_back(actor, std::move(name));
+            wakes_.push_back({actor, std::move(name), slot});
         }
     }
 
@@ -1137,7 +1137,7 @@ public:
                                    "on (no '{}' replay, row 178)", a, w->second.first);
                 }
                 if (replay && SteadyMs() - w->second.second <= kWakeReplayMs && wakes_.size() < 64) {
-                    wakes_.emplace_back(a, w->second.first);
+                    wakes_.push_back({a, w->second.first});
                 }
                 wanted_.erase(w);
             }
@@ -1607,12 +1607,13 @@ public:
             }
         }
         while (next_wake_ < work_wakes_.size() && block_ != 0) {
-            const auto [actor, name] = work_wakes_[next_wake_++];
+            const auto [actor, name, index] = work_wakes_[next_wake_++];
             if (!Alive(guest, actor)) {
                 continue;
             }
             const u64 controller = Controller(guest, actor);
-            if (controller == 0 || SlotName(guest, controller) == name) {
+            if (controller == 0 || (index != 0 && !HasSlot(guest, controller, index)) ||
+                SlotName(guest, controller, index) == name) {
                 continue;  // its AI already plays it again
             }
             const u64 text = Cell(guest, name);
@@ -1622,7 +1623,6 @@ public:
             std::array<std::uint8_t, 0x30> request{};
             const float unset = -1.0f;
             const float rate = 1.0f;
-            const std::int32_t index = 0;
             std::memcpy(request.data() + 0x00, &actor, 8);
             std::memcpy(request.data() + 0x08, &text, 8);
             std::memcpy(request.data() + 0x10, &index, 4);
@@ -1632,10 +1632,10 @@ public:
             if (!guest.Write(block_ + kBlockRequest, request.data(), request.size())) {
                 continue;
             }
-            played_at_.erase(actor);
+            played_at_.erase(index == 0 ? actor : actor ^ (static_cast<u64>(index) << 56));  // (the plays' own key)
             ++woken_;
-            LOG_INFO(Core, "coop: objects: {:#x} became ours: plays its own AI's '{}' again (issue 157)",
-                     actor, name);
+            LOG_INFO(Core, "coop: objects: {:#x} became ours: plays its own AI's '{}' again (slot {}, issue 157)",
+                     actor, name, index);
             CoopPuppet::Call c;
             c.function = main_ + kPlayAs;
             c.x[0] = block_ + kBlockRequest;
@@ -2054,7 +2054,8 @@ public:
         CoopCopyGate::Table& gate = CoopCopyGate::TheTable();
         std::vector<CoopCopyGate::RefusedAsk> asks = gate.Take();
         for (const CoopCopyGate::RefusedAsk& r : asks) {  // design-boss-copy-smooth-0151 S2: the 10 s line
-            if (const auto b = boss_anim_.find(r.address); b != boss_anim_.end()) {
+            // (its other slots' are counted by TakeSlotRefused, below)
+            if (const auto b = boss_anim_.find(r.address); r.slot == 0 && b != boss_anim_.end()) {
                 ++b->second.own_refused;
             }
         }
@@ -2062,16 +2063,21 @@ public:
         // the lift: the new owner's stream never plays it, its AI waits for it. Played once now (issue 157's wake
         // path, the game's play call), bosses on the brain path too.
         for (CoopCopyGate::RefusedAsk& r : handover_.TakeFresh(asks)) {
-            wanted_.erase(r.address);
+            if (r.slot == 0) {
+                wanted_.erase(r.address);
+            }
             if (wakes_.size() < 64) {
                 ++gate_fresh_played_;
-                LOG_INFO(Core, "coop: objects: {:#x}: its own play '{}' was refused in the frame it became ours: "
-                               "played now", r.address, r.name);
-                wakes_.emplace_back(r.address, std::move(r.name));
+                LOG_INFO(Core, "coop: objects: {:#x}: its own play '{}' (slot {}) was refused in the frame it became "
+                               "ours: played now", r.address, r.name, r.slot);
+                wakes_.push_back({r.address, std::move(r.name), r.slot});
             }
         }
         for (CoopCopyGate::RefusedAsk& r : asks) {
-            CoopBossNative::TheTable().NoteRefusedPlay(r.address, r.name);  // (a boss resumed gets it from the Table)
+            CoopBossNative::TheTable().NoteRefusedPlay(r.address, r.name, r.slot);  // (a boss resumed gets it back)
+            if (r.slot != 0) {
+                continue;  // (only slot 0 is its own AI taking over)
+            }
             if (wanted_.size() < 256 || wanted_.contains(r.address)) {
                 wanted_[r.address] = {r.name, now_ms};  // issue 157: played once again if it becomes ours
             }
@@ -2586,8 +2592,13 @@ private:
     // back (name, steady ms), and the ones to give back once it is ours.
     static constexpr u64 kWakeReplayMs = 8000;
     std::unordered_map<u64, std::pair<std::string, u64>> wanted_;
-    std::vector<std::pair<u64, std::string>> wakes_;
-    std::vector<std::pair<u64, std::string>> work_wakes_;
+    struct Wake {
+        u64 actor = 0;
+        std::string name;
+        std::int32_t slot = 0;
+    };
+    std::vector<Wake> wakes_;
+    std::vector<Wake> work_wakes_;
     std::size_t next_wake_ = 0;
     std::size_t woken_ = 0;
     std::vector<u64> work_removes_;
@@ -3789,8 +3800,8 @@ public:
                             LOG_INFO(Core, "coop: boss: sister {:#x} not on our boss brain list (gone or loading): lock "
                                            "flag not cleared at the session's end", sister);
                         }
-                        for (auto& [actor, command] : bosses.TakeStartPlays()) {  // (a resumed boss's refused play)
-                            TheMover().PlayStart(actor, std::move(command));
+                        for (auto& [actor, command, slot] : bosses.TakeStartPlays()) {  // (a resumed boss's refused)
+                            TheMover().PlayStart(actor, std::move(command), slot);
                         }
                     }
                     // boss-3p G2: the records our copies prepared for the old owner go back by the game's own sleep
@@ -4575,10 +4586,10 @@ public:
                              sister);
                 }
                 // fix-twinrova-hostquit-koume-hangs-0144 F2: a take-over's copied move ended by its own start play.
-                for (auto& [actor, command] : bosses.TakeStartPlays()) {
-                    LOG_INFO(Core, "coop: boss: {:#x} start play '{}' handed to the wake path",
-                             actor, command);
-                    TheMover().PlayStart(actor, std::move(command));
+                for (auto& [actor, command, slot] : bosses.TakeStartPlays()) {
+                    LOG_INFO(Core, "coop: boss: {:#x} start play '{}' (slot {}) handed to the wake path",
+                             actor, command, slot);
+                    TheMover().PlayStart(actor, std::move(command), slot);
                 }
                 for (const auto& [address, state] : sync_.BrainStateIn()) {
                     board.Receive(address, CoopBrainState::FromKeyed(state));

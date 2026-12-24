@@ -594,6 +594,7 @@ void Table::Publish(const std::vector<Boss>& bosses) {
                     Note(b.name + ": made ours mid-move (verb " + std::to_string(e.put_action->verb) +
                          "), its own AI already in verb " + std::to_string(*own_other_verb) +
                          ": its AI goes on, nothing started over");
+                    GiveBackPlay(e, b.name, b.actor);
                 } else if (e.role == Role::copy && b.role == Role::owner && e.wanted && !OwnTime(e) && !from_hit &&
                            plan == MadeOurs::resume &&
                            PlainBrainElsewhere(e.plain, e.own_brain_want, e.wanted->brain_verb)) {
@@ -685,7 +686,7 @@ void Table::Publish(const std::vector<Boss>& bosses) {
                     QueueLockClear(e, b.name, b.actor);  // (a sister's; build-twinrova-sisters-idle-0144 P1)
                 }
                 EndStartHold(e, "role changed");
-                e.refused_play.clear();
+                e.refused_plays.clear();
                 e.own_last_verb.clear();
                 e.own_brain_want.reset();  // (fix-enemy-frozen-until-hit-0144: judged once, at this take-over)
                 e.hold_since = steps_;
@@ -1170,7 +1171,7 @@ void Table::CopiedMoveWatch(Entry& e, const Boss& b) {
         e.copied_since = steps_;
         ++e.takeover_start_plays;
         ++counts_.takeover_start_plays;
-        start_plays_.emplace_back(b.actor, std::string{kSisterFlyStartPlay});
+        start_plays_.push_back({b.actor, std::string{kSisterFlyStartPlay}});
         Note(b.name + ": take-over stuck: its copied move ended by its start play (after " +
              std::to_string(e.takeover_rechoices) + " re-choices)");
         if (e.takeover_start_plays < kMaxTakeoverStartPlays) {
@@ -2185,7 +2186,7 @@ std::vector<std::uint64_t> Table::EndSession() {
             // Its own AI is in the move its body runs (or its roll goes on to its wall): nothing to do.
             Note(e.name + ": the session ended: its own AI goes on (it last asked the move its body runs)");
             QueueLockClear(e, e.name, e.actor);  // (fix-boss-takeover-edges-0145 (1): a sister's, as in Publish)
-            if (plan == MadeOurs::resume && !own_ask_other) {
+            if (plan == MadeOurs::resume) {
                 GiveBackPlay(e, e.name, e.actor);
             }
             continue;
@@ -2622,27 +2623,33 @@ bool Table::OwnShotNear(const coop::protocol::Vec3& at) const {
     return false;
 }
 
-void Table::NoteRefusedPlay(std::uint64_t actor, std::string_view name) {
+void Table::NoteRefusedPlay(std::uint64_t actor, std::string_view name, std::int32_t slot) {
     std::lock_guard lock(mutex_);
     if (!brain_on_ || name.empty()) {
         return;
     }
     for (auto& [bsa, e] : by_bsa_) {
         if (e.actor == actor && e.role == Role::copy && !e.plain && !e.released) {
-            e.refused_play = std::string{name};
+            e.refused_plays[slot] = std::string{name};
             return;
         }
     }
 }
 
 void Table::GiveBackPlay(Entry& e, std::string_view name, std::uint64_t actor) {
-    if (e.plain || e.refused_play.empty()) {
-        return;  // (a plain enemy: the Mover's own replay, issue 157)
+    if (e.plain) {
+        return;  // (the Mover's own replay, issue 157)
     }
-    Note(std::string{name} + ": its own AI waits on its play '" + e.refused_play +
-         "', refused while it was a copy: given back");
-    ++counts_.refused_plays_given;
-    start_plays_.emplace_back(actor, std::exchange(e.refused_play, {}));
+    if (e.start_hold && !e.start_hold->capped && e.put_action && e.start_hold->slot == e.put_action->slot &&
+        e.start_hold->verb != e.put_action->verb) {
+        return;  // (Twinrova: her AI asks her held start again; the put move's play would land over it)
+    }
+    for (auto& [slot, play] : std::exchange(e.refused_plays, {})) {
+        Note(std::string{name} + ": its own AI waits on its play '" + play + "' (slot " + std::to_string(slot) +
+             "), refused while it was a copy: given back");
+        ++counts_.refused_plays_given;
+        start_plays_.push_back({actor, play, slot});
+    }
 }
 
 bool Table::RunsOwnMoveWhenOurs(std::uint64_t actor) const {
@@ -3891,7 +3898,7 @@ void Table::Made(bool made, bool late_ran) {
         if (const auto* action = std::get_if<BossAction>(&e->due.front().change.what)) {
             if (!e->put_action || e->put_action->slot != action->slot || e->put_action->verb != action->verb ||
                 (action->flags & addr::kReqStartOver) != 0 || e->own_action_ran) {
-                e->refused_play.clear();  // (another move, or this one from its start: the old one's play is over)
+                e->refused_plays.clear();  // (another move, or this one from its start: the old one's play is over)
             }
             e->put_action = *action;  // (the move our copy's body runs now: Resync)
             e->put_variant = e->due.front().variant;  // (row 222 part 2: with its variation)
@@ -4046,7 +4053,7 @@ void Table::StateChanged(std::uint64_t actor) {
                    "our stale state, its AI chooses again (row 149)");
 }
 
-std::vector<std::pair<std::uint64_t, std::string>> Table::TakeStartPlays() {
+std::vector<Table::StartPlay> Table::TakeStartPlays() {
     std::lock_guard lock(mutex_);
     return std::exchange(start_plays_, {});
 }
