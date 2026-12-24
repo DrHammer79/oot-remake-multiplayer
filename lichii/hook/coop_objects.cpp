@@ -12608,7 +12608,7 @@ void LiftGateStep(CoopPuppet::Guest& guest) {
     static int said = -1;  // the bit as last said: -1 nothing yet
     static u64 said_link = 0;
     static u64 none_said_link = 0;  // row 511: the Link whose missing Liftable was said
-    const auto link = OurLinkActor();
+    const auto link = OurLiveLinkActor(guest);
     if (!link) return;
     u64 table = 0, liftable = 0;
     std::uint16_t flags = 0;
@@ -12780,7 +12780,7 @@ std::optional<CoopPuppet::Call> HeldGravityStep(CoopPuppet::Guest& guest, bool a
         return std::nullopt;
     }
     pending.reset();
-    const auto link = OurLinkActor();
+    const auto link = OurLiveLinkActor(guest);
     const bool held = CoopLiftPlayer::HeldGravityWanted(CoopLiftPlayerGame::Carried(), CoopPuppet::OurLinkLifterHeld());
     const auto want = gravity.Frame(held, link.value_or(0));
     if (!want || main == 0) return std::nullopt;
