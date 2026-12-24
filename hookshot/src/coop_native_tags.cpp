@@ -83,7 +83,10 @@ void OpenPart(Game& game, std::uint64_t part, std::uint64_t root, Fade& fade) {
         ReadValue(game, part + addr::kLayoutOpenArg, open_arg);
         game.Call(game.MainBase() + addr::kLayoutOpen, {part, 0, 0, 1, open_arg != 0 ? 1u : 0u});
     }
-    if (HasAnims(game, part)) return;
+    if (HasAnims(game, part)) {
+        CoopPaneAlpha::Refresh(game, game.MainBase(), root);   // (A277: as FadeShow does for the others)
+        return;
+    }
     if (fade.shown == 1 && !PaneShown(game, root)) fade.shown = 0;   // (hidden since by someone else: shown again)
     FadeShow(game, root, fade, true);
 }
