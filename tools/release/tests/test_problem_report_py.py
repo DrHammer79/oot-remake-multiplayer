@@ -447,6 +447,20 @@ class Masking(unittest.TestCase):
             text = pr.new_report([str(log)], {"choice": "on", "runs": [], "sent": {}}, d, "", USER, PC)[2]
             self.assertNotIn(pr.ABORT_HEADING, text)
 
+    def test_abort_line_malloc_assert_fix_linux_report_abort_line_0152(self):
+        for line in ("longshot-game: malloc.c:2617: sysmalloc: Assertion 'x' failed.",
+                     "Fatal glibc error: malloc.c:4330 (_int_malloc): assertion failed: x"):
+            with tempfile.TemporaryDirectory() as d:
+                d = Path(d)
+                log = d / "longshot_log.txt"
+                log.write_text("[hos host] run_id: " + "a" * 32 + "\n" + line + "\n", encoding="utf-8")
+                tails = []
+                text = pr.new_report([str(log)], {"choice": "on", "runs": [], "sent": {}}, d, "", USER, PC,
+                                     crash_tails=tails)[2]
+                self.assertIn(line, text)
+                self.assertIn("  " + line, tails)
+        self.assertTrue(pr.has_address("join example.c:2751"))
+
     def test_crash_lines_never_deduped_by_their_numbers_0152(self):
         path = "[hos host] CRASH: exception 0xc0000005 (read 0) at /home/x/.local/share/squadala/s/longshot-game+0x12"
         self.assertEqual(pr.line_kind(path), "problem")   # (no routine rule is asked: "/s.*/s" took it)
