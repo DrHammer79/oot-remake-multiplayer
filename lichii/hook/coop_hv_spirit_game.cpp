@@ -438,7 +438,7 @@ struct Game {
     bool was_formed = false;
     bool hop_asked = false;
     std::uint64_t epoch = 0;
-    std::uint64_t spells = 0;
+    sp::Spell spell;
     std::uint64_t door_at_ms = 0;
     std::optional<std::uint64_t> held_line_ms;  // the last "boss door: held" line
     bool boss_alone = false;                    // alone with a boss of a fight broken off (said once)
@@ -829,8 +829,10 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<st
     }
 
     // The fairy: ours for the others (PLAYER_FORM) and on our own game.
+    const std::uint64_t epoch = kEpochBase + g.spell.Step(active, g.yield.Arrivals());
+    if (active && g.was_active && epoch != g.epoch) Say("a new fairy after the load");
+    if (active) g.epoch = epoch;
     if (active && !g.was_active) {
-        g.epoch = kEpochBase + ++g.spells;
         Say("a spirit (our Link hidden, a fairy shown)");
         // Q5: the buttons, in the chat (no automatic rise on stairs: X rises).
         if (!g.buttons_line_ms || now - *g.buttons_line_ms >= sp::kButtonsLineGapMs) {

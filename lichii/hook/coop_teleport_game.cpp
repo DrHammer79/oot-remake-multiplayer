@@ -270,6 +270,7 @@ struct Glue {
     // rca-trial-start-warp-0144: held while it cannot be asked (no Link, a load, an event), asked again while the game
     // does not take it (MapAsk). retry(): ArrivalWatch's retry (its starter emptied), not a MapChange.
     MapAsk map_ask;
+    Landing landing;               // (present thread)
     LoadUnderway load_underway;   // (present thread)
     MoveResult respawn_moved;
     // design-unstuck-row-0143: the row's or "/unstuck"'s press (any thread -> present thread), and the line the row is
@@ -1057,6 +1058,7 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<co
         CoopHook::EmulatorMemory memory(system.ApplicationMemory(), main_base);
         load_runs = coop::host::GameFlags(memory).get_bool(RequestFlags().loading).value_or(false);
     }
+    local.landing = g.landing.Tick(local, load_runs, now);
     const std::uint64_t game_now = g.clock.Tick(now, g.steps.load(), load_runs);
     if (g.starter.active() && main_base != 0) {
         // Also during the load (no reading then): the game reads the starter right after it. A plain write into the
@@ -1222,7 +1224,7 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<co
         if (placed) {
             respawn_moved = true;
         } else if (!start || !g.by_event || main_base == 0 || !local.link || local.loading_banc || local.event ||
-                   local.menu || LoadReserved(local)) {
+                   local.menu || local.landing || LoadReserved(local)) {
             // (review-pr-412: under a game menu the map change event is refused while the world runs under it, and
             // in solo it waits for the menu: not asked, so the respawn says failed and falls back, never a false done)
             respawn_moved = false;
@@ -1234,6 +1236,7 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<co
                      : local.loading_banc  ? "a load runs"
                      : local.event         ? "an event runs"
                      : local.menu          ? "a game menu is in front"
+                     : local.landing       ? "the last load's arrival is not over"
                                            : "a scene load is reserved");
         } else {
             Trip::Actions entrance;

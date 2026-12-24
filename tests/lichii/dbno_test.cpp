@@ -1468,6 +1468,7 @@ TEST_CASE("dbno spectate: the others' lines") {
     const proto::DbnoStatus watching{2, State::spectating, 0, 0, 0};
     const proto::DbnoStatus up{2, State::up, 0, 0, 0};
     CHECK(CoopDbno::TheirLine(down, watching, "Saria", "") == "Saria is watching: back once no enemy is near");
+    CHECK(CoopDbno::TheirLine(down, watching, "Saria", "", true) == "Saria is watching: no respawns left");
     CHECK(CoopDbno::TheirLine(watching, up, "Saria", "") == "Saria is up again");
     CHECK(CoopDbno::OwnLine(Event::bled_out, "Mido")->find("you watch Mido") != std::string::npos);
 }
@@ -2175,6 +2176,34 @@ TEST_CASE("dbno hv: with only a Villain up a Hero gets the lone player's Game Ov
     CHECK(o.watching == 0);
     CHECK(d.beside_asks == 0);
     CHECK_FALSE(o.can_give_up);
+}
+
+// A314 (lane NEXT2-233): the others' line said "back once no enemy is near" for a Hero with nothing left.
+TEST_CASE("dbno hv: another Hero is spent only with no respawn left and none under way") {
+    Game g;
+    Teammate t = Mate(3, {1, 0, 0}, State::downed);
+    t.respawns_left = 1;
+    g.team = {t};
+    g.Step();
+    CHECK_FALSE(g.machine.MateSpent(3));   // (no Heroes vs Villains)
+    g.hv_free_play = true;
+    g.Step();
+    CHECK_FALSE(g.machine.MateSpent(3));
+    g.team[0].respawns_left = 0;           // their last one is paid: the count falls before their state comes
+    g.Step();
+    CHECK_FALSE(g.machine.MateSpent(3));
+    g.team[0].state = State::spectating;
+    g.Step();
+    g.team[0].state = State::up;
+    g.Step();
+    CHECK(g.machine.MateSpent(3));         // up on the last one: the next fall is for good
+    g.team[0].state = State::downed;
+    g.Step();
+    CHECK(g.machine.MateSpent(3));
+    CHECK_FALSE(g.machine.MateSpent(4));   // (nobody we know)
+    g.hv_free_play = false;
+    g.Step();
+    CHECK_FALSE(g.machine.MateSpent(3));
 }
 
 // The human's rule (docs/heroes-villains.md "Down but not out with Villains"): in free play the Game Over comes only

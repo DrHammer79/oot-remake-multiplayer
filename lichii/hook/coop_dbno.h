@@ -470,6 +470,9 @@ public:
     // (only a state other than up is news to them).
     void TellAgain() { tell_again_ = true; }
     State Now() const { return state_; }
+    // Heroes vs Villains, as of the last Frame: that Hero has no respawn left and none under way (a paid one leaves the
+    // count at 0 while they are still on the way back).
+    bool MateSpent(std::uint8_t number) const;
     // Row 404: the revive's share as last told the others (DBNO_STATE: at once when the reviver changes, then at most
     // every kStateSendRevivingUs), the value the reviver's own line shows. The downed player's line shows this one,
     // not Output::progress: that changes every frame, and a banner text set every frame blinked for the player being
@@ -557,8 +560,10 @@ private:
         std::uint8_t left = 0;          // the count last seen
         std::uint64_t since_us = 0;     // it fell by one at this time; 0: no respawn under way
         bool spectating = false;        // and they were spectating since
+        bool seen = false;              // the count was heard for them as a Hero
     };
     std::array<Paid, kMostNumber + 1> paid_{};
+    bool paid_on_ = false;              // Heroes vs Villains on this frame: the counts above are heard
     Why why_ = Why::none;   // spectating: what began this spell
 };
 
@@ -812,8 +817,9 @@ enum class BannerUse : std::uint8_t { page, held };
 BannerUse BannerUseOf(std::string_view own_line);
 // A chat notice for another player's change of state: "Saria is down",
 // "Mido revived Saria", "Saria is out". Nothing when it is no news.
+// `spent`: they watch with no respawn left (Machine::MateSpent): no word of coming back.
 std::optional<std::string> TheirLine(const std::optional<proto::DbnoStatus>& before,
                                      const proto::DbnoStatus& now, std::string_view name,
-                                     std::string_view reviver_name);
+                                     std::string_view reviver_name, bool spent = false);
 
 }  // namespace CoopDbno

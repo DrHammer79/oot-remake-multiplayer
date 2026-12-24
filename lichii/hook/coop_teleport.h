@@ -283,6 +283,27 @@ struct Local {
     // fix-trial-age-pick-black-screen-0152: the Trial of Courage party's pause holds the world (CoopRogue::PartyHeld):
     // the game takes an event asked now, fades out and stands still there, black, for as long as the pause lasts.
     bool world_held = false;
+    // A314: a load of this game is not over yet: its arrival event is still to come, or runs (Landing). The first free
+    // frames after a load are no free play: a map change event asked there meets the arrival's own.
+    bool landing = false;
+};
+
+// A314 (lane NEXT2-233): followed each frame, from a load's begin (its flag, another scene, or no scene for kBlankUs)
+// until the event after its first free frame is over (the arrival's; Try Again's own Delayed_GameOver came there 0.3 s
+// after "free play"), or kNoEventUs of free play with none. A map change event of ours asked in between ran beside it,
+// never reserved its scene and stood for 57 s; the next one's load began inside an event: black for good.
+class Landing {
+public:
+    static constexpr std::uint64_t kNoEventUs = 4'000'000;
+    static constexpr std::uint64_t kBlankUs = 250'000;
+    bool Tick(const Local& local, bool load_runs, std::uint64_t now_us);
+
+private:
+    enum class At : std::uint8_t { none, loading, landed, event };
+    At at_ = At::none;
+    std::string scene_;
+    std::uint64_t blank_us_ = 0;
+    std::uint64_t landed_us_ = 0;
 };
 
 // Row 329: the game has reserved a scene load that has not begun yet
@@ -401,6 +422,9 @@ public:
     // event, whose arrival event hands Link back.
     static constexpr std::uint64_t kEventAgainUs = 3'000'000;
     static constexpr int kMaxEventAsks = 3;
+    // A314: the first map change event waits this long after any event's end: the load of the scene that event reserved
+    // comes a moment after it (row 329), also one of a trip given up meanwhile.
+    static constexpr std::uint64_t kEventGapUs = 1'000'000;
     // teleport-load-0130 follow-up (gamebreak-sweep-0130): a game menu in front holds the give-up clock (Local::menu),
     // but at most this long in one stretch: a menu reading that stuck at true would otherwise keep the trip (and
     // Underway(), which refuses the other players' events) for ever. Past it the clock runs again: kGiveUpUs later
@@ -473,6 +497,7 @@ private:
     bool map_event_ = false;      // the game's map change event carries the trip (else a talk or sign)
     bool same_only_ = false;      // this trip: an answer from another scene ends it (Start's same_scene_only)
     std::uint64_t event_us_ = 0;  // travelling: the last map change event asked
+    std::uint64_t any_event_us_ = 0;  // the last frame an event ran, trip or none (0: none seen)
     int event_asks_ = 0;          // travelling: map change events asked in this trip
     bool menu_up_ = false;        // travelling: a game menu was in front at the last tick
     std::uint64_t menu_us_ = 0;   // travelling, menu_up_: since the menu came up
@@ -533,7 +558,9 @@ const char* AskFormText(AskForm form);
 // Heroes vs Villains' place, the arrival watch's retry), as Trip's map_event does for /teleport.
 // - fix-trial-age-pick-black-screen-0152: the party's pause holds the world (Local::world_held): held, nothing used up.
 // - held: not asked while it cannot be: no game, no Link actor or a load runs (these frames use nothing up, kHoldUs in
-//   all), or an event, a game menu or a reserved load (kBusyFrames of those). Past either cap: failed.
+//   all), or an event, a game menu or a reserved load (kBusyFrames of those). Past either cap: failed. Nor before the
+//   last load's arrival is over (Local::landing), the arrival watch's retry apart: that one is for an arrival that
+//   never came.
 // - asked: taken once a load runs, Link is gone or the game has reserved our scene. Not taken kAgainUs after the ask or
 //   the last frame of an event: held again, kMaxAsks asks in all, then failed.
 // Drop: nothing more is asked (a run ended or left while its arena ask waits: never fired in the story save).

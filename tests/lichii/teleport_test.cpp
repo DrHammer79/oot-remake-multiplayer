@@ -329,6 +329,83 @@ TEST_CASE("teleport: the game's map change event carries another scene at once (
     REQUIRE(a.move);
 }
 
+TEST_CASE("teleport: no map change event before the last load's arrival is over (A314)") {
+    // Lane NEXT2-233: Try Again's load ended, one free frame, a hop asked its event, then the game's own event ran:
+    // ours stood 57 s beside it with no load, and the next hop's load began inside an event. Black for good.
+    using CoopTeleport::Landing;
+    Landing landing;
+    Trip trip(true);
+    Local l = At("KokiriForest_Child", 0, 0, 0);
+    l.link = true;
+    std::uint64_t t = kS;
+    auto tick = [&](bool load_runs = false) {
+        t += kS / 10;
+        l.landing = landing.Tick(l, load_runs, t);
+        return trip.Tick(l, t);
+    };
+    tick();
+    CHECK_FALSE(l.landing);   // (the scene we were first seen in is no load)
+    l.loading_banc = true;
+    tick();
+    CHECK(l.landing);
+    l.loading_banc = false;   // the same scene again, free play for a moment
+    tick();
+    CHECK(l.landing);
+    trip.Start(2, "Saria", l, t);
+    auto a = trip.Accepted(2, Target("HyruleField_Child", 0, 0, 0), l, t);
+    CHECK(trip.phase() == Trip::Phase::travelling);
+    CHECK_FALSE(a.start_event);
+    CHECK_FALSE(tick().start_event);
+    l.event = true;           // the game's own event
+    for (int i = 0; i < 60; ++i) CHECK_FALSE(tick().start_event);
+    l.event = false;
+    const std::uint64_t over = t;
+    int asks = 0;
+    while (t < over + 2 * kS && asks == 0) asks += tick().start_event ? 1 : 0;
+    CHECK(asks == 1);         // soon after it, once
+    CHECK(t > over + Trip::kEventGapUs - kS / 5);
+    CHECK_FALSE(l.landing);
+    // A load with no event of its own: over after kNoEventUs of free play. No scene for a while is a load too.
+    Landing quiet;
+    Local q = At("KokiriForest_Child", 0, 0, 0);
+    q.link = true;
+    CHECK_FALSE(quiet.Tick(q, false, kS));
+    const Local none;
+    CHECK_FALSE(quiet.Tick(none, false, 2 * kS));   // (one frame not read is none)
+    CHECK_FALSE(quiet.Tick(q, false, 2 * kS + 1000));
+    quiet.Tick(none, false, 3 * kS);
+    CHECK(quiet.Tick(none, false, 3 * kS + Landing::kBlankUs));
+    CHECK(quiet.Tick(q, false, 4 * kS));
+    CHECK(quiet.Tick(q, false, 4 * kS + Landing::kNoEventUs - 1));
+    CHECK_FALSE(quiet.Tick(q, false, 4 * kS + Landing::kNoEventUs));
+}
+
+TEST_CASE("teleport: a new trip waits a moment after an event's end, the load it reserved may still come (A314)") {
+    Trip trip(true);
+    Local l = At("KokiriForest_Child", 0, 0, 0);
+    l.event = true;
+    trip.Tick(l, 10 * kS);   // (no trip: the last one was given up while its event ran)
+    l.event = false;
+    trip.Start(2, "Saria", l, 10 * kS + 1000);
+    CHECK_FALSE(trip.Accepted(2, Target("HyruleField_Child", 0, 0, 0), l, 10 * kS + 2000).start_event);
+    CHECK_FALSE(trip.Tick(l, 10 * kS + Trip::kEventGapUs - 1).start_event);
+    CHECK(trip.Tick(l, 10 * kS + Trip::kEventGapUs).start_event);
+}
+
+TEST_CASE("map ask: held until the last load's arrival is over, the arrival watch's retry is not (A314)") {
+    using CoopTeleport::MapAsk;
+    for (const bool retry : {false, true}) {
+        MapAsk a;
+        a.Want("BarinadeStage", "BarinadeStage", retry, kS);
+        Local l = At("Kakariko", 1, 2, 3);
+        l.link = true;
+        l.landing = true;
+        CHECK((a.Tick(l, true, 2 * kS) == MapAsk::Act::ask) == retry);
+        l.landing = false;
+        CHECK(a.Tick(l, true, 3 * kS) == MapAsk::Act::ask);
+    }
+}
+
 TEST_CASE("teleport: a map change event the game does not take is asked again, then given up") {
     Trip trip(true);
     const Local here = At("KakarikoVillage_Child", 0, 0, 0);
