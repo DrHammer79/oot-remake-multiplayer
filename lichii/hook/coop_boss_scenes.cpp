@@ -250,6 +250,7 @@ void Director::Reset() {
     fights_ = {};
     in_ = {};
     wait_ = {};
+    own_event_at_ = {};
     near_ = {};
     dropped_until_ = {};
     ours_dead_ = false;
@@ -510,6 +511,15 @@ void Director::Skip(const char* why, std::uint64_t now_us, Actions& out) {
         }
         return;
     }
+    if (ours_now_ && playing_->kind == Kind::intro && !AskedSetting(playing_->boss, "Appear").empty()) {
+        // fix-gohma-one-starter-0152: the skipped door cutscene left her out of her wait in her owner's game
+        // ('Walk_Start'): she fought from there in every game, and nobody's look-up started her Appear.
+        if (!std::exchange(playing_->kept_said, true)) {
+            out.log.push_back(std::string(kBosses[playing_->boss].intro) + ": " + why +
+                              ", but she is ours and waits only at its end: not skipped");
+        }
+        return;
+    }
     playing_->skip = true;
     playing_->skip_since = now_us;
     playing_->skip_at = 0;
@@ -692,13 +702,23 @@ void Director::WaitForOwnAsk(std::uint8_t b, const Local& local, std::uint64_t n
                       std::to_string(f.outro_by) + " started it)");
 }
 
+// boss-fight-reset: row b's room when its fight is there; none for a fight elsewhere (the boss rush's DodongoStage),
+// which has no boss door and no BOSS_ROOM: judged by the starter's place, as Ganondorf's.
+static const CoopBoss::Room* FightRoom(std::uint8_t b, std::string_view fight_scene) {
+    const CoopBoss::Room* room = RoomOf(kBosses[b]);
+    return room != nullptr && (fight_scene.empty() || fight_scene == room->scene) ? room : nullptr;
+}
+
 void Director::LetAsk(std::uint8_t b, const Local& local, Actions& out) const {
     const Fight& f = fights_[b];
     const bool ours_runs = playing_ && playing_->boss == b;
     const char* key = nullptr;
     if (f.phase == Phase::outro && !f.death_played && !(ours_runs && playing_->kind == Kind::outro)) {
         key = "Die";
-    } else if (f.phase == Phase::intro && !f.intro_ran && !ours_runs) {
+    } else if (f.phase == Phase::intro && !f.intro_ran && !ours_runs && FightRoom(b, f.scene) == nullptr) {
+        // fix-gohma-one-starter-0152: not in her own room: the intro another game started there is the door's cutscene,
+        // and her Appear after it is her owner's to ask (the ask gate). A stage (the boss rush) has no door: its asker's
+        // Appear is the intro.
         key = "Appear";
     }
     if (key == nullptr || !Here(b, local)) {
@@ -709,13 +729,6 @@ void Director::LetAsk(std::uint8_t b, const Local& local, Actions& out) const {
         if (s.empty()) break;
         out.let_ask.emplace_back(s);
     }
-}
-
-// boss-fight-reset: row b's room when its fight is there; none for a fight elsewhere (the boss rush's DodongoStage),
-// which has no boss door and no BOSS_ROOM: judged by the starter's place, as Ganondorf's.
-static const CoopBoss::Room* FightRoom(std::uint8_t b, std::string_view fight_scene) {
-    const CoopBoss::Room* room = RoomOf(kBosses[b]);
-    return room != nullptr && (fight_scene.empty() || fight_scene == room->scene) ? room : nullptr;
 }
 
 // boss-fight-reset: whether a Link at `p` is in row b's fight: past the boss door. A row with no room (Ganondorf): the
@@ -1442,7 +1455,10 @@ void Director::Ours(const Request& r, const Local& local, std::uint64_t now_us, 
             f.starter_at = local.position;
             f.at = now_us;
             Say(out, b, proto::BossSceneKind::intro_start, local);
-            out.log.push_back(label + ": our game started it: the others in the area play it too");
+            out.log.push_back(label + ": our game started it: the others in the area play it too" +
+                              (AppearDue(b) && !playing_->own_appear && local.boss_ours
+                                   ? std::string(*local.boss_ours ? " (she is ours)" : " (she is another player's: claimed)")
+                                   : std::string()));
             ForgetStages(b);  // a new fight: none of its stages is past
         } else if (f.phase == Phase::intro) {
             out.log.push_back(label + (asked ? ": playing with player " : ": ours started with player ") +
@@ -1725,6 +1741,7 @@ Actions Director::Tick(const Local& local, const std::vector<Request>& ours, std
         std::lock_guard lock(inbox_mutex_);
         in.swap(inbox_);
     }
+    ours_now_ = local.boss_ours == true;
     // boss-fight-reset: before the messages and our own asks: a fight all have left is no fight a new start joins.
     OursIn(local, now_us);
     EndDrops(local, now_us);
@@ -1959,17 +1976,33 @@ Actions Director::Tick(const Local& local, const std::vector<Request>& ours, std
         }
     }
     MergeStep(local, now_us, out);  // fix-twinrova-merge-0144
+    out.claim = StarterClaim(local);
     out.hold = Holds(local);  // build-boss-rally-pd
     last_hold_ = out.hold;
     return out;
+}
+
+std::optional<std::uint8_t> Director::StarterClaim(const Local& local) const {
+    for (std::uint8_t b = 0; b < fights_.size(); ++b) {
+        const Fight& f = fights_[b];
+        if (f.phase == Phase::intro && f.starter != 0 && f.starter == local.self && AppearDue(b) &&
+            FightRoom(b, f.scene) != nullptr && Here(b, local)) {
+            return b;
+        }
+    }
+    return std::nullopt;
 }
 
 bool Director::AppearDue(std::uint8_t boss) const {
     return boss < fights_.size() && !AskedSetting(boss, "Appear").empty() && !fights_[boss].appear_taken;
 }
 
-void Director::NoteWait(std::uint8_t boss, std::optional<bool> pre_battle) {
+void Director::NoteWait(std::uint8_t boss, std::optional<bool> pre_battle, bool own_event, std::uint64_t now_us) {
     if (boss >= wait_.size()) return;
+    if (own_event) own_event_at_[boss] = std::max<std::uint64_t>(now_us, 1);
+    if (pre_battle == false && own_event_at_[boss] != 0 && now_us < own_event_at_[boss] + kOwnEventStaleUs) {
+        pre_battle.reset();
+    }
     if ((in_[boss] & 1u) == 0) {
         wait_[boss].reset();
     } else if (pre_battle) {

@@ -1817,6 +1817,11 @@ public:
     // here): listed with object_presence::unready, so the server keeps them
     // with a game whose boss is fighting.
     void SetUnready(std::vector<std::string> names) { unready_ = std::move(names); }
+    // fix-gohma-one-starter-0152: the boss actors whose door cutscene our game started and runs now. One of them that
+    // is another player's and still in its wait before the fight there (or not heard yet) is flagged targeting: the
+    // server's row 303 rule gives her to us after 0.5 s, so the game that starts her cutscene owns her to its end.
+    void SetStarter(std::vector<std::string> names) { starter_ = std::move(names); }
+    static constexpr std::uint64_t kStarterRefusedUs = 3'000'000;  // claimed this long and not ours: said once
     // design-deku-scrubs-231-0144: whether our Link is in the Scrub Brothers' fight (CoopScrubs::Ready, from the
     // game's DekuScrubBrothers_IsBattle). Every brother (IsScrubBrother) is flagged battle_manager, and unready while
     // this is false, so the group's owner is a game whose Link fights them. Not SetUnready: the boss code sets that.
@@ -2659,6 +2664,8 @@ private:
         std::uint64_t took_over_at = 0;  // issue 157: its own AI's play put back (NoteTakeover)
         std::string took_over_name;      // ... and what it was (a guard's, issue 191)
         std::uint64_t brain_want_at = 0; // issue 101: its own brain asked for another phase (NoteOwnBrainWant)
+        std::uint64_t starter_claim_at = 0;  // fix-gohma-one-starter-0152: claimed as its cutscene's starter since (0: not)
+        bool starter_claim_said = false;     // ... and "not given" was said
         std::uint64_t own_find_at = 0;   // fix-gohma-start-0144: a boss copy's own AI left its owner's wait (NoteOwnFind)
         std::uint64_t owner_anim_since = 0;  // the owner's animation (base name) is this one since
         // Row 392: `received` holds only our hand-over stand-in (where the copy stood here when it changed hands),
@@ -2744,6 +2751,7 @@ private:
 
     // One step of `o` towards our Link at `now_us` (NoteDrift).
     static void ChaseStep(Object& o, std::uint64_t now_us);
+    bool StarterClaims(Object& o, std::uint64_t now_us);  // SetStarter's claim of this one, now
     static bool RestPlay(const Object& o, std::string_view name);  // row 167: see NoteTakeover
     static bool OwnerRests(const Object& o, std::string_view owner_anim, std::uint64_t now_us);  // kOwnerRestUs
 
@@ -3210,6 +3218,7 @@ private:
     std::set<std::uint64_t> dead_;    // copies whose owner said dead kDeadGraceUs ago
     bool wake_ = true;
     std::vector<std::string> unready_;
+    std::vector<std::string> starter_;  // SetStarter
     bool scrubs_ready_ = true;       // SetScrubsReady (design-deku-scrubs-231-0144)
     bool scrub_hits_shared_ = true;  // SetScrubHitsShared
     bool takes_turns_ = false;  // SetTakesTurns
