@@ -212,7 +212,7 @@ CRASH_MEM = re.compile(r"\bmem: commit of .* failed \(error \d+\)|\bmem: Windows
 # scripts' game-output*.log (start.sh and local-coop.sh: stdout and stderr), where a run is found by its run_id.
 ABORT_LINE = re.compile(r"^(?:(?:free|malloc|realloc|calloc|memalign|malloc_consolidate|munmap_chunk|mremap_chunk|"
                         r"tcache_thread_shutdown|int_free|unlink_chunk)\(\): |double free or corruption|corrupted (?:size vs|double-linked)|"
-                        r"invalid fastbin entry|break adjusted to free malloc space|Fatal glibc error: |"
+                        r"invalid fastbin entry|break adjusted to free malloc space|Fatal glibc error: |(?:[^\s:]+: )?malloc\.c:\d+: |"
                         r"\*\*\* (?:stack smashing|buffer overflow) detected)")
 ABORT_BEFORE = 5
 ABORT_LINES = 3
@@ -379,6 +379,8 @@ def has_address(masked):
     # builds), 'vid:pid=vvvv:dddd' and '(vvvv:dddd) is the Steam Input pad' (controller lines). Anywhere else
     # 'abcd:2751' stays a host.
     ports = re.sub(r"(?i)(\bid |\bvid:pid=|\bvk: policy: facts (?=\S+ \(arch |\S+, driver id )|\((?=\S+\) is the Steam Input pad))(?:10005|[0-9a-f]{4}):[0-9a-f]{4}(?![\w:]|\.\w)", r"\1<pci>", masked)
+    # (glibc's assert lines name their source: "malloc.c:2617" is no host with a port)
+    ports = re.sub(r"(?<![\w.-])malloc\.c:(?=\d)", "<src>:", ports)
     if re.search(r"(?<![\w.<>-])[A-Za-z0-9][\w-]*(?:\.[\w-]+)*:\d{2,5}(?!\d)", ports):
         return True
     for m in re.finditer(r"(?<![\w.\\/-])(?:[A-Za-z0-9-]+\.)+(?P<tld>[A-Za-z]{2,63})(?![\w-]|\.\w)", masked):
