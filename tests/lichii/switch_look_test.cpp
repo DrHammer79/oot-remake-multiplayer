@@ -14,6 +14,7 @@
 #include "coop_fairy.h"
 #include "coop_logic_probe.h"
 #include "coop_logic_set.h"
+#include "coop_ocarina.h"
 #include "coop_pivot.h"
 #include "coop_room_objects.h"
 #include "coop_switch_look.h"
@@ -145,14 +146,35 @@ struct Switch {
         g.Put<std::uint32_t>(kBoard + a::kBoardBoolCount, nb);
         g.Put<std::uint64_t>(kBoard + a::kBoardBoolValues, kBools);
     }
+    static constexpr std::uint64_t kAs = kActor + 0x40000, kAsSlots = kAs + 0x500, kSlotAt = kAs + 0x1000;
+    // Its animation slots, each showing `commands`' text.
+    void Slots(const std::vector<std::string>& commands) {
+        using P = CoopOcarina::OcarinaProbe;
+        static_assert(P::kAsComponent == a::kActorComponents);  // one list of components: Graph() set it
+        g.Put<std::uint64_t>(kParts + P::kAsStep1, kAs + 0x100);
+        g.Put<std::uint64_t>(kAs + 0x100 + P::kAsStep2, kAs + 0x200);
+        g.Put<std::uint64_t>(kAs + 0x200 + P::kAsStep3, kAs + 0x300);
+        g.Put<std::uint32_t>(kAs + 0x300 + P::kSlotCount, static_cast<std::uint32_t>(commands.size()));
+        g.Put<std::uint64_t>(kAs + 0x300 + P::kSlotArray, kAsSlots);
+        for (std::size_t i = 0; i < commands.size(); ++i) {
+            g.Put<std::uint64_t>(kAsSlots + P::kSlotStride * i, kSlotAt + 0x100 * i);
+            Shows(i, commands[i]);
+        }
+    }
+    void Shows(std::size_t slot, std::string_view command) {
+        const std::uint64_t at = kSlotAt + 0x100 * slot;
+        g.Put<std::uint64_t>(at + CoopOcarina::OcarinaProbe::kSlotCommand, at + 0x80);
+        g.Text(at + 0x80, command);
+    }
     void Bool(std::size_t i, std::uint8_t v) { g.Put<std::uint8_t>(kBools + i, v); }
 
     bool ours = false;                        // our own player is on it too
+    bool look_only = false;                   // the share only waits for it
     std::vector<CoopSwitchLook::Look> here;   // the other switches of the walk
 
     void Want(bool on) {
         std::vector<CoopSwitchLook::Look> looks;
-        if (on) looks.push_back({kActor, name, ours});
+        if (on) looks.push_back({kActor, name, ours, look_only});
         looker.Want(looks, here, kMain, now);
     }
     // One game frame; each call is done as the game would.
@@ -175,7 +197,12 @@ struct Switch {
                     text += g.Get<char>(at);
                 }
                 CHECK(g.Get<std::uint64_t>(kBlock) == kActor);
-                calls.push_back("AS " + text);
+                const auto slot = g.Get<std::int32_t>(kBlock + 0x10);
+                calls.push_back("AS " + text + (slot != 0 ? " on " + std::to_string(slot) : ""));
+                // The game's slot keeps the pointer it was given.
+                g.Put<std::uint64_t>(kSlotAt + 0x100 * static_cast<std::uint64_t>(slot) +
+                                         CoopOcarina::OcarinaProbe::kSlotCommand,
+                                     g.Get<std::uint64_t>(kBlock + 8));
             } else {
                 calls.push_back("?");
             }
@@ -298,6 +325,79 @@ TEST_CASE("switch look: a timed eye shuts while the other's is shut, by its own 
     CHECK(s.calls == Calls{"AS OnWait"});
     s.Frames(20, false);
     CHECK(s.calls == Calls{"AS OnWait", "AS OffWait"});
+}
+
+TEST_CASE("switch look: NEXT2-222: a told switch is kept awake a while, and again when it is let go") {
+    Switch s("Obj_EyeSwitch_A_02", {}, {"isActive", "isInitActive"});
+    CHECK(s.looker.Awake(s.now).empty());
+    s.Want(true);  // before the first value is set: the game skips an eye's calc even in view
+    CHECK(s.looker.Awake(s.now) == std::vector<std::uint64_t>{kActor});
+    s.Frames(5, true);
+    s.now += CoopSwitchLook::kAwakeMs;
+    CHECK(s.looker.Awake(s.now).empty());
+    Switch plate("Obj_StepSwitch_A_02", {}, {"ForceOff"});
+    plate.Frames(3, true);
+    plate.now += CoopSwitchLook::kAwakeMs;
+    CHECK(plate.looker.Awake(plate.now).empty());
+    plate.Want(false);
+    CHECK(plate.looker.Awake(plate.now) == std::vector<std::uint64_t>{kActor});
+}
+
+TEST_CASE("switch look: NEXT2-222: an eye still open a second after it was told is told again and shut") {
+    Switch s("Obj_EyeSwitch_A_02", {}, {"isActive", "isInitActive"});
+    s.Slots({"OffWait"});
+    s.Frames(5, true);
+    CHECK(s.calls == Calls{"isActive=1", "isInitActive=1"});
+    s.looker.TakeNotes();
+    s.Frames(40, true);  // its AI did not play it
+    CHECK(s.calls == Calls{"isActive=1", "isInitActive=1", "AS OnWait"});
+    const auto notes = s.looker.TakeNotes();
+    REQUIRE(notes.size() == 1);
+    CHECK(notes[0].find("read back: isActive 1, isInitActive 1, animations OffWait") != std::string::npos);
+    s.Frames(200, true);  // shut now: left alone
+    CHECK(s.calls.size() == 3);
+    // Put back by its own AI: told again, at most kRetells times.
+    for (int i = 0; i < 20; ++i) {
+        s.Bool(0, 0);
+        s.Frames(40, true);
+    }
+    CHECK(s.calls.size() > 3);
+    CHECK(s.calls.size() <= 3 + CoopSwitchLook::kRetells);
+}
+
+TEST_CASE("switch look: NEXT2-222: a timed plate the share only waits for is shown by its own animations") {
+    Switch s("Obj_StepSwitch_A_02", {}, {"ForceOff"});
+    s.Slots({"Wait", "Lock_Wait", "Button_Wait"});
+    s.look_only = true;
+    s.Frames(60, true);
+    CHECK(s.g.Get<std::uint8_t>(Switch::kBootUp) == 0);  // (it would write OnState and raise our asker)
+    CHECK(s.calls == Calls{"AS Button_Pushed on 2", "AS Lock_Locked on 1"});
+    s.Frames(30, false);
+    CHECK(s.calls == Calls{"AS Button_Pushed on 2", "AS Lock_Locked on 1", "AS Button_Wait on 2", "AS Lock_Wait on 1"});
+    // Up again by our own player's press ending: shown down again.
+    Switch again("Obj_StepSwitch_A_02", {}, {"ForceOff"});
+    again.Slots({"Wait", "Lock_Wait", "Button_Wait"});
+    again.look_only = true;
+    again.Frames(5, true);
+    again.Shows(2, "Button_Wait");
+    again.Frames(40, true);
+    CHECK(again.calls.size() == 3);
+    CHECK(again.calls.back() == "AS Button_Pushed on 2");
+    // Held from now on (our asker is gone): its input after all, and let go by it.
+    s.calls.clear();
+    s.Frames(5, true);
+    s.look_only = false;
+    s.Frames(5, true);
+    CHECK(s.g.Get<std::uint8_t>(Switch::kBootUp) == 1);
+    s.Frames(3, false);
+    CHECK(s.g.Get<std::uint8_t>(Switch::kBootUp) == 0);
+    // Jabu-Jabu's weight plate has no lock part.
+    Switch weight("Obj_InsideJabu_Jabu_StepSwitch_A_03", {}, {});
+    weight.Slots({"Wait", "Button_Wait"});
+    weight.look_only = true;
+    weight.Frames(5, true);
+    weight.Frames(30, false);
+    CHECK(weight.calls == Calls{"AS Button_Pushed on 1", "AS Button_Wait on 1"});
 }
 
 TEST_CASE("switch look: a value the AI does not have is given up with one line, a gone actor is forgotten") {
