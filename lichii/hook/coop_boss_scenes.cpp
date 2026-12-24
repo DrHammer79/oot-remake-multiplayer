@@ -2,6 +2,7 @@
 #include "coop_boss_scenes.h"
 
 #include "coop/net/link_end.hpp"  // boss-fight-reset: kSeatHoldMs
+#include "coop/protocol/animation_words.hpp"
 #include "coop_boss_watch.h"  // design-boss-event-flag-0142 P3: kAskScenes
 #include "coop_boss_beaten.h"  // fix-ganondorf-end-black-0144: DeathScene (Ganondorf's and Ganon's)
 #include "coop_end_stage.h"    // design-final-intro-late-0153: kEscape
@@ -251,6 +252,7 @@ void Director::Reset() {
     in_ = {};
     wait_ = {};
     waited_ = {};
+    her_start_ = {};
     wait_now_ = {};
     own_event_at_ = {};
     near_ = {};
@@ -2044,9 +2046,22 @@ void Director::NoteWait(std::uint8_t boss, std::optional<bool> pre_battle, bool 
     if ((in_[boss] & 1u) == 0) {
         wait_[boss].reset();
         waited_[boss] = false;
+        her_start_[boss] = HerStart::unknown;
     } else if (pre_battle) {
         wait_[boss] = pre_battle;
         waited_[boss] = waited_[boss] || *pre_battle;
+    }
+}
+
+void Director::NoteOwnerShows(std::uint8_t boss, std::string_view animation) {
+    if (boss >= her_start_.size() || (in_[boss] & 1u) == 0 || animation.empty()) return;
+    HerStart& s = her_start_[boss];
+    if (proto::anim::IsPreBattle(animation)) {
+        s = HerStart::waits;
+    } else if (proto::anim::IsEvent(animation)) {
+        s = HerStart::dropped;  // (the door's cutscene shows the same: her wait after it takes this back)
+    } else if (s == HerStart::unknown) {
+        s = HerStart::on_already;
     }
 }
 
@@ -2066,6 +2081,9 @@ Director::Owed Director::AppearOwedOurs(std::uint8_t boss, bool event_running, b
         // Her wait, or not read: her own AI finds our Link and asks it. Never seen in her wait in this visit: her fight
         // was on before we knew of it (hosted, joined or connected again in the middle of it), its drop long played.
         return {};
+    }
+    if (her_start_[boss] == HerStart::dropped || her_start_[boss] == HerStart::on_already) {
+        return {};  // fix-gohma-second-in-0152: her drop was played in her owner's game (or before we came in)
     }
     if (const CoopBoss::Room* room = RoomOf(kBosses[boss]);
         room == nullptr || (!fights_[boss].scene.empty() && fights_[boss].scene != room->scene)) {
