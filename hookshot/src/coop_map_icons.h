@@ -189,6 +189,15 @@ struct State {
         std::optional<float> wrote_turn;       // what Step wrote there
         std::string name;
         bool name_set = false;
+        // The arrow's alpha pane by pane from the copy down (A277: another player's arrow paler after each load):
+        // each pane's own alpha (+0x74), alpha with its parents' (+0x78) and flags; -1 where not readable.
+        struct Alpha {
+            const char* pane = "";
+            float own = -1.0f, drawn = -1.0f;
+            std::uint32_t flags = 0;
+        };
+        std::vector<Alpha> alphas;
+        std::array<int, 3> open{-1, -1, -1};   // the icon's, the arrow's, the label's part state (kLayoutState)
     };
     std::vector<Shown> shown;
 };
