@@ -440,6 +440,83 @@ TEST_CASE("boss aim keeper: idle for kIdleUs -> another player for a while, the 
     CHECK(k.See(kBoss, t + CoopBossAim::kIdleUs, seen).idle);
 }
 
+// fix-phantom-return-stall-0152: Phantom Ganon flew 6 min at one target with no attack and no idle line.
+TEST_CASE("boss aim keeper: a boss whose wait is a flight idles though it moves, and gets its target put back") {
+    using CoopBossAim::Keeper;
+    const auto flight = [](bool flies) {
+        Keeper k;
+        Keeper::Seen seen;
+        seen.sign = 7;
+        seen.actor_target = true;
+        seen.aimed = 0;
+        seen.flies = flies;
+        Keeper::Said last;
+        for (std::uint64_t s = 0; s <= CoopBossAim::kIdleFlyUs / 1'000'000; ++s) {
+            seen.at = coop::protocol::Vec3{static_cast<float>(s % 7) * 3.0f, 80.0f, 0.0f};  // metres every second
+            last = k.See(kBoss, s * 1'000'000, seen);
+            if (s < CoopBossAim::kIdleFlyUs / 1'000'000) {
+                CHECK_FALSE(last.idle);  // (a flight of 16 s is his own)
+            }
+        }
+        return last;
+    };
+    const auto flew = flight(true);
+    CHECK(flew.idle);
+    CHECK(flew.refill);
+    REQUIRE(flew.avoided);
+    CHECK(*flew.avoided == 0);
+    // An event or his stun is no flight: nothing is put back in one, and the time counts anew after it.
+    Keeper k;
+    Keeper::Seen seen;
+    seen.sign = 7;
+    seen.actor_target = true;
+    seen.aimed = 0;
+    seen.flies = true;
+    (void)k.See(kBoss, 0, seen);
+    seen.quiet = true;
+    CHECK_FALSE(k.See(kBoss, CoopBossAim::kIdleFlyUs, seen).refill);
+    seen.quiet = false;
+    CHECK_FALSE(k.See(kBoss, 2 * CoopBossAim::kIdleFlyUs - 1, seen).idle);
+    CHECK(k.See(kBoss, 2 * CoopBossAim::kIdleFlyUs, seen).refill);
+    // A boss that walks acts by moving, as before.
+    const auto walked = flight(false);
+    CHECK_FALSE(walked.idle);
+    CHECK_FALSE(walked.refill);
+}
+
+// fix-phantom-return-fall-r2-0152 (g173-pg B: waits of 107, 71, 48, 32 s): a flight at another player's copy is judged
+// sooner, and a put-back that no act follows is made again soon, not a whole wait later.
+TEST_CASE("boss aim keeper: a flight at a copy waits less, and an unanswered put-back is made again soon") {
+    using CoopBossAim::Keeper;
+    Keeper k;
+    Keeper::Seen seen;
+    seen.sign = 7;
+    seen.actor_target = true;
+    seen.aimed = 1;  // another player's copy
+    seen.flies = true;
+    (void)k.See(kBoss, 0, seen);
+    CHECK_FALSE(k.See(kBoss, CoopBossAim::kIdleFlyCopyUs - 1, seen).idle);
+    std::uint64_t t = CoopBossAim::kIdleFlyCopyUs;
+    auto said = k.See(kBoss, t, seen);
+    CHECK(said.refill);
+    CHECK(said.idle_us == CoopBossAim::kIdleFlyCopyUs);
+    // No act follows (also when the policy now names our Link): put back again after kIdleFlyAgainUs.
+    seen.aimed = 0;
+    CHECK_FALSE(k.See(kBoss, t + CoopBossAim::kIdleFlyAgainUs - 1, seen).idle);
+    t += CoopBossAim::kIdleFlyAgainUs;
+    said = k.See(kBoss, t, seen);
+    CHECK(said.refill);
+    CHECK(said.idle_us == CoopBossAim::kIdleFlyAgainUs);
+    // He acts (an attack: his sign changes): the next flight at our Link has its whole wait again.
+    seen.sign = 8;
+    (void)k.See(kBoss, t + 1'000'000, seen);
+    t += 1'000'000;
+    CHECK_FALSE(k.See(kBoss, t + CoopBossAim::kIdleFlyUs - 1, seen).idle);
+    said = k.See(kBoss, t + CoopBossAim::kIdleFlyUs, seen);
+    CHECK(said.refill);
+    CHECK(said.idle_us == CoopBossAim::kIdleFlyUs);
+}
+
 TEST_CASE("boss aim keeper: a lost target is said once per loss, only after it held one") {
     using CoopBossAim::Keeper;
     Keeper k;
@@ -682,9 +759,14 @@ TEST_CASE("boss aim refill: a fake guest sees malloc once, then ActorLink::Set, 
     r.Done(1);
     const auto put = r.Next(kMain, 4, same, read, write);
     REQUIRE(put);
-    CHECK(put->function == kMain + CoopBossAim::kSetFromTargetInfo);
+    // fix-phantom-target-set-r7-0152: the game's set of an actor target (main+0x88efe0), given our block's LINK and the
+    // game's own options; not the copy of a slot (main+0x9dfe50), which left a slot the game never updated.
+    CHECK(put->function == kMain + CoopBossAim::kSetTargetActor);
+    CHECK(CoopBossAim::kSetTargetActor == 0x88efe0);
     CHECK(put->x[0] == kSlot);
-    CHECK(put->x[1] == kBlock);
+    CHECK(put->x[1] == kBlock + CoopBossAim::kSlotLink);
+    CHECK(put->x[2] == kMain + CoopBossAim::kSetTargetOptions);
+    CHECK(CoopBossAim::kSetTargetOptions == 0x4d414a0);
     r.Done(0);
     CHECK(r.Refilled() == 1);
     CHECK_FALSE(r.Next(kMain, 5, same, read, write).has_value());  // done
@@ -1703,4 +1785,94 @@ TEST_CASE("fix-gohma-retry-freeze-0152: a boss that waits for its fight is not s
     CHECK_FALSE(WaitsForFight(std::nullopt, false));
     CHECK_FALSE(WaitsForFight(std::nullopt, std::nullopt));
     CHECK_FALSE(WaitsForFight(true, true));  // a hurt boss in a pre-battle animation is in a fight (a mid-fight copy)
+}
+
+// fix-phantom-target-set-r7-0152 with King Dodongo's bomb slot (fix-king-dodongo-bomb-eaten-0152): slot 0 and slot 5
+// asked in the same frame. Two Refillers, each with its own block and its own last call; neither step touches the
+// other's block or slot, in whatever order the frames give them their one call.
+TEST_CASE("boss aim refill: slot 0's set and the bomb slot's copy asked in one frame keep apart") {
+    using CoopBossAim::Refiller;
+    constexpr std::uint64_t kMain = 0x8000000, kSlot0 = 0x50000, kSlot5 = 0x50618, kPlayer = 0x60000, kBomb = 0x61000;
+    constexpr std::uint64_t kBlock0 = 0x70000, kBlock5 = 0x71000;
+    FakeGuest g;
+    g.Put32(kPlayer + CoopBossAim::kActorId, 0x11);
+    g.Put32(kPlayer + CoopBossAim::kActorGeneration, 7);
+    g.Put32(kBomb + CoopBossAim::kActorId, 0x22);
+    g.Put32(kBomb + CoopBossAim::kActorGeneration, 9);
+    const Refiller::Read read = [&g](std::uint64_t a, void* o, std::size_t n) { return g.Read(a, o, n); };
+    const Refiller::Write write = [&g](std::uint64_t a, const void* i, std::size_t n) { return g.Write(a, i, n); };
+    const Refiller::Resolve player = [](std::uint64_t, std::uint8_t) { return Refiller::Now{kSlot0, kPlayer}; };
+    const Refiller::Resolve bomb = [](std::uint64_t, std::uint8_t) { return Refiller::Now{kSlot5, kBomb}; };
+    Refiller aim, mouth(true);
+    CHECK(aim.Ask(kBoss, kSlot0, 0xff, kPlayer, 0));
+    CHECK(mouth.Ask(kBoss, kSlot5, 0, kBomb, 0));
+    REQUIRE(aim.Next(kMain, 1, player, read, write));
+    aim.Done(kBlock0);
+    REQUIRE(mouth.Next(kMain, 2, bomb, read, write));
+    mouth.Done(kBlock5);
+    const auto link0 = aim.Next(kMain, 3, player, read, write);
+    REQUIRE(link0);
+    g.Put32(kBlock0 + 0x18, 7);
+    aim.Done(1);
+    const auto link5 = mouth.Next(kMain, 4, bomb, read, write);
+    REQUIRE(link5);
+    CHECK(link5->x[0] == kBlock5 + CoopBossAim::kSlotLink);
+    g.Put32(kBlock5 + 0x18, 9);
+    mouth.Done(1);
+    const auto set0 = aim.Next(kMain, 5, player, read, write);  // still bound to the player, not to the bomb
+    REQUIRE(set0);
+    CHECK(set0->function == kMain + CoopBossAim::kSetTargetActor);
+    CHECK(set0->x[0] == kSlot0);
+    CHECK(set0->x[1] == kBlock0 + CoopBossAim::kSlotLink);
+    aim.Done(0);
+    CHECK(aim.Free());
+    CHECK_FALSE(mouth.Free());
+    const auto set5 = mouth.Next(kMain, 6, bomb, read, write);
+    REQUIRE(set5);
+    CHECK(set5->function == kMain + CoopBossAim::kSetFromTargetInfo);
+    CHECK(set5->x[0] == kSlot5);
+    CHECK(set5->x[1] == kBlock5);
+    mouth.Done(0);
+    CHECK(mouth.Free());
+}
+
+// fix-phantom-target-set-r7-0152: Steer and the rally ask the same way as the refill; the first asker keeps its turn
+// until its two calls are done, so no second boss or the keeper takes the block in between.
+TEST_CASE("boss aim refill: one ask at a time, free again only when its set came back") {
+    using CoopBossAim::Refiller;
+    constexpr std::uint64_t kMain = 0x8000000, kSlot = 0x50000, kActor = 0x60000, kOther = 0x61000, kBlock = 0x70000;
+    FakeGuest g;
+    g.Put32(kActor + CoopBossAim::kActorId, 0x1234);
+    g.Put32(kActor + CoopBossAim::kActorGeneration, 77);
+    const Refiller::Read read = [&g](std::uint64_t a, void* o, std::size_t n) { return g.Read(a, o, n); };
+    const Refiller::Write write = [&g](std::uint64_t a, const void* i, std::size_t n) { return g.Write(a, i, n); };
+    const Refiller::Resolve same = [](std::uint64_t, std::uint8_t) { return Refiller::Now{kSlot, kActor}; };
+    Refiller r;
+    CHECK(r.Free());
+    CHECK_FALSE(r.Ask(kBoss, 0, 0xff, kActor, 0));  // no slot: not taken
+    CHECK_FALSE(r.Ask(kBoss, kSlot, 0xff, 0, 0));   // no actor: not taken
+    CHECK(r.Free());
+    CHECK(r.Ask(kBoss, kSlot, 0xff, kActor, 0));
+    CHECK_FALSE(r.Free());  // it waits: nobody else asks this frame
+    REQUIRE(r.Next(kMain, 1, same, read, write));  // malloc
+    CHECK_FALSE(r.Free());
+    r.Done(kBlock);
+    REQUIRE(r.Next(kMain, 2, same, read, write));  // ActorLink::Set on the block
+    CHECK_FALSE(r.Free());
+    CHECK_FALSE(r.Ask(kBoss, kSlot, 2, kOther, 2));  // its call is in flight
+    g.Put32(kBlock + 0x18, 77);
+    r.Done(1);
+    CHECK_FALSE(r.Free());
+    CHECK_FALSE(r.Ask(kBoss, kSlot, 2, kOther, 3));  // linked: its set goes first
+    const auto put = r.Next(kMain, 3, same, read, write);
+    REQUIRE(put);
+    CHECK(put->function == kMain + CoopBossAim::kSetTargetActor);
+    CHECK_FALSE(r.Free());
+    r.Done(0);
+    CHECK(r.Free());
+    // An ask that cannot go on (its player left) is dropped and frees the turn.
+    CHECK(r.Ask(kBoss, kSlot, 2, kActor, 4));
+    const Refiller::Resolve gone = [](std::uint64_t, std::uint8_t) { return Refiller::Now{kSlot, 0}; };
+    CHECK_FALSE(r.Next(kMain, 5, gone, read, write).has_value());
+    CHECK(r.Free());
 }

@@ -44,7 +44,8 @@ Keeper::Said Keeper::See(std::uint64_t boss, std::uint64_t now_us, const Seen& s
     Said said;
     auto [it, fresh] = state_.try_emplace(boss);
     State& s = it->second;
-    const bool moved = seen.at && (!s.moved_from || Distance(*seen.at, *s.moved_from) >= kMovedM);
+    // fix-phantom-return-stall-0152: a boss whose wait is a flight does not act by moving (Seen::flies).
+    const bool moved = !seen.flies && seen.at && (!s.moved_from || Distance(*seen.at, *s.moved_from) >= kMovedM);
     if (seen.aimed != s.aimed) {
         s.aimed = seen.aimed;
         s.aimed_at = now_us;
@@ -54,18 +55,31 @@ Keeper::Said Keeper::See(std::uint64_t boss, std::uint64_t now_us, const Seen& s
         now_us - s.aimed_at >= kAimSettledUs) {
         s.acted_at_idle = true;
     }
+    if (fresh || seen.sign != s.sign || seen.hit || (seen.flies && seen.quiet)) {
+        s.fly_pushed = false;  // fix-phantom-return-fall-r2-0152: it acted: the next flight has its whole wait
+    }
     if (fresh || seen.sign != s.sign || seen.hit || moved) {
         s.sign = seen.sign;
         s.active_at = now_us;
         if (seen.at) s.moved_from = seen.at;
+    }
+    if (seen.flies && seen.quiet) {
+        s.active_at = now_us;  // an event or its stun is no flight: no target is put back in one
     }
     if (seen.actor_target) {
         s.held = true;
         s.lost_at = 0;
         s.lost_said = false;
         s.refill_at = 0;
-        if (now_us - s.active_at >= kIdleUs) {
+        const std::uint64_t idle_us = !seen.flies ? kIdleUs
+                                      : s.fly_pushed ? kIdleFlyAgainUs
+                                      : seen.aimed && *seen.aimed != 0 ? kIdleFlyCopyUs
+                                      : kIdleFlyUs;
+        if (now_us - s.active_at >= idle_us) {
             said.idle = true;
+            said.idle_us = idle_us;
+            s.fly_pushed = seen.flies;
+            said.refill = seen.flies;  // its target put back whole, by the game's own SetTargetInfo (Refiller)
             said.avoided = seen.aimed;
             s.avoid = seen.aimed;
             // G1: the same copy twice with no act at it: the game's attack permission is likely not its (N2).
@@ -207,12 +221,13 @@ std::array<std::uint8_t, kScratchSize> ScratchImage(std::uint32_t actor_id) {
     return s;
 }
 
-void Refiller::Ask(std::uint64_t boss, std::uint64_t slot, std::uint8_t player, std::uint64_t actor,
+bool Refiller::Ask(std::uint64_t boss, std::uint64_t slot, std::uint8_t player, std::uint64_t actor,
                    std::uint64_t now_us) {
-    if (slot == 0 || actor == 0) return;
-    if (ask_ && ask_->linked) return;  // its Set is done: its SetTargetInfo goes first
-    if (pending_ == Step::link || pending_ == Step::set) return;  // that call's Done must not count for a new ask
+    if (slot == 0 || actor == 0) return false;
+    if (ask_ && ask_->linked) return false;  // its Set is done: its target set goes first
+    if (pending_ == Step::link || pending_ == Step::set) return false;  // that call's Done must not count for a new ask
     ask_ = AskOf{boss, slot, actor, now_us, player, false};
+    return true;
 }
 
 std::optional<RefillCall> Refiller::Next(std::uint64_t main, std::uint64_t now_us, const Resolve& resolve,
@@ -262,8 +277,14 @@ std::optional<RefillCall> Refiller::Next(std::uint64_t main, std::uint64_t now_u
             ask_.reset();
             return std::nullopt;
         }
-        c.function = main + kSetFromTargetInfo;
-        c.x = {ask_->slot, block_, 0};
+        // fix-phantom-target-set-r7-0152: the game's set of an actor target, from our block's link (never the slot's own).
+        if (copies_) {
+            c.function = main + kSetFromTargetInfo;
+            c.x = {ask_->slot, block_, 0};
+        } else {
+            c.function = main + kSetTargetActor;
+            c.x = {ask_->slot, block_ + kSlotLink, main + kSetTargetOptions};
+        }
         pending_ = Step::set;
         if (said) *said = "link bound, now put in slot 0";  // once per ask: the last word before a crash there
     }

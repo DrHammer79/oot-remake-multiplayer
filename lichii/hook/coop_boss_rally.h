@@ -13,6 +13,7 @@
 #define COOP_BOSS_RALLY_H
 
 #include <array>
+#include <atomic>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -25,6 +26,20 @@
 #include <vector>
 
 namespace CoopBossRally {
+
+// fix-phantom-return-stall-0152: whether our Link sent a rally ball back, from the ball's own Shootable state
+// (0 Sleep, 1 Prepare, 2 Shoot, 3 Stationary, 4 Reflected, 5 UsedExternally; `state_read` false: not read) and
+// `sword_hit`, our Link's reflect-kind hit in the ball's hit list. Reflected is the game's own word for it. The hit
+// list alone counts only while the ball still flies (Shoot: the game turns it Reflected within the frame) or when the
+// state was not read. A ball that hit our Link first is asleep, and a swing that touches it in the same frames is no
+// return: the game alone hurts Link and nothing flies back (g5ae-pg B 62489-62497: 'our Link took hit ... 4 quarters',
+// 'state 0', then 'sent back by our Link ... said to the owner', and the owner asked a fall for a ball nobody returned).
+inline bool ReturnCounts(bool state_read, std::int32_t state, bool sword_hit) {
+    if (state_read && state == 4) {
+        return true;
+    }
+    return sword_hit && (!state_read || state == 2);
+}
 
 inline constexpr std::uint64_t kLockKeepMs = 1500;   // no ball of the boss seen this long: the lock ends
 inline constexpr std::uint64_t kSteeredKeepMs = 2000;  // Steer has not seen the boss this long: not ours
@@ -74,20 +89,34 @@ inline bool HasRally(std::string_view boss) {
 // (CoopBossGuard's no-hit request). Presentation thread only.
 class BallPass {
 public:
-    static constexpr std::uint64_t kKeepMs = 300;    // no ball seen by the walk this long: let go
+    static constexpr std::uint64_t kKeepMs = 300;    // no ball near a body this long: let go
     static constexpr std::uint64_t kListMs = 1'500;  // and this long: the let-go bodies are not listed any more
-    void Ball(std::uint64_t now_ms) { ball_ms_ = now_ms; }  // the walk saw one
+    // fix-phantom-ball-wrong-player-0152: a body is held only while a ball that was SHOT (not one he still charges, not
+    // one sent back to him) is this near to it. Held from the charge on, as before, the game took the held player out of
+    // his target slot 0 at once and put its own Link there (pg-f424b game-out-A 23054-23094: slot0=copy P2 until the
+    // guard's line, slot0=ours 28 frames later), so every ball for another player flew at the boss owner's Link.
+    static constexpr float kNearM = 6.0f;
+    struct Body {
+        std::uint64_t actor = 0;
+        std::optional<std::array<float, 3>> at;  // its place (none: not read, held as if near)
+    };
+    // The walk: where the shot balls are now (empty: none, nothing changes).
+    void Balls(std::span<const std::array<float, 3>> shot, std::uint64_t now_ms);
     // The other players' bodies as they are shown now -> each body to hold (true) or let go (false). A held body not
     // shown any more is still listed, to be let go. `known`: the last walk saw that actor (never one that is gone).
-    std::vector<std::pair<std::uint64_t, bool>> Bodies(std::span<const std::uint64_t> shown,
+    std::vector<std::pair<std::uint64_t, bool>> Bodies(std::span<const Body> shown,
                                                        const std::function<bool(std::uint64_t)>& known,
                                                        std::uint64_t now_ms);
     void Forget();
 
 private:
-    std::uint64_t ball_ms_ = 0;  // (0: never)
-    std::vector<std::uint64_t> held_;
+    std::uint64_t ball_ms_ = 0;  // shot balls last seen (0: never)
+    std::vector<std::array<float, 3>> shot_;
+    std::map<std::uint64_t, std::uint64_t> near_ms_;  // body: a shot ball last near it (listed for kListMs after)
 };
+// A body is held by BallPass now (any thread): Steer does not put a held player back in slot 0, the game would take
+// them out again.
+bool PassHolds();
 
 // fix-rally-ball-dies-on-copy-0152: what our boss's ball did after another player's applied return. It flies on to him
 // (the game's own parry or fall), or it is gone (it ended before the return came: the floor, a wall, lag): then that
@@ -99,7 +128,12 @@ public:
     // From the applied return to him. The return is applied a round trip and the next pick's wait after the swing, and
     // the returner's own ball is then well on its way (10 to 15 m at 7 to 19 m/s).
     static constexpr std::uint64_t kFlightMs = 700;
-    static constexpr std::uint64_t kGiveUpMs = 4000;  // it flies on and never came near him: counted as lost
+    // It flies on and came no nearer to him for this long: counted as lost. fix-phantom-ball-wrong-player-0152: counted
+    // from when it was last seen nearer (kNearerM), not from the return: a ball still on its way to him is never lost,
+    // however slowly the game runs (pg-f424b game-out-B 52698: 'never came near him' 4975 ms after the return with
+    // the ball 2 m nearer and still flying, the games stepped at about 1/20 speed).
+    static constexpr std::uint64_t kGiveUpMs = 4000;
+    static constexpr float kNearerM = 0.5f;
     struct Ball {
         std::uint64_t actor = 0;
         std::array<float, 3> at{};
@@ -128,6 +162,8 @@ private:
         std::uint64_t at_ms = 0;
         float first = -1.0f;  // its distance to him when first seen after the return (< 0: not seen)
         float last = -1.0f;
+        float nearest = -1.0f;        // the nearest it was seen to him (< 0: not seen)
+        std::uint64_t nearer_ms = 0;  // when it last came nearer (0: never since it was first seen)
         bool lost = false;
     };
     std::vector<Open> open_;
@@ -231,6 +267,11 @@ private:
 };
 
 Rally& TheRally();
+
+// Steer, while a ball flies: slot 0 may be put back to the ball's player (the game took them out while their body let the
+// ball pass). Not while a body is held (`holds`: PassHolds), and only a player who still fits (`fit`: up, here, their copy
+// not about to be deleted).
+bool PutsBack(const Rally::Frame& rally, std::span<const std::uint8_t> fit, bool holds);
 
 }  // namespace CoopBossRally
 
