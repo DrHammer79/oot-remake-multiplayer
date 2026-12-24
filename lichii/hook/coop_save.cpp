@@ -1178,6 +1178,7 @@ std::atomic<std::uint64_t> g_game_over_saves{0};  // GameOverSaves: never taken 
 std::atomic<long long> g_game_over_ms{0};  // NoteGameOverSave; 0: none, or the title came since
 std::atomic<bool> g_load_retry{false};     // the last save in came after a fresh Game Over mark
 std::atomic<bool> g_keeper_load{false};
+std::atomic<bool> g_mend_load{false};
 std::atomic<bool> g_native_loads{false};
 
 long long NowMs() {
@@ -1516,6 +1517,7 @@ void NoteGameSaveLoad(bool start) {
     }
     const long long over = g_game_over_ms.exchange(0, std::memory_order_relaxed);
     g_load_retry.store(over != 0 && now - over <= kGameOverFreshMs, std::memory_order_relaxed);
+    if (!g_load_retry.load(std::memory_order_relaxed)) g_mend_load.store(true, std::memory_order_relaxed);
     g_loads.fetch_add(1, std::memory_order_relaxed);
     g_keeper_load.store(true, std::memory_order_relaxed);
     CoopOwnRecord::OnLoadEnd(FolderNow());   // (the co-op slot written with the game id is played from here on)
@@ -1555,6 +1557,10 @@ GameSaveLoads TakeGameSaveLoads() {
 
 bool TakeKeeperSaveLoad() {
     return g_keeper_load.exchange(false, std::memory_order_relaxed);
+}
+
+bool TakeMendSaveLoad() {
+    return g_mend_load.exchange(false, std::memory_order_relaxed);
 }
 
 namespace {

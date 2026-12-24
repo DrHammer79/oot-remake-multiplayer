@@ -2,7 +2,10 @@
 #include <doctest/doctest.h>
 
 #include <algorithm>
+#include <filesystem>
+#include <fstream>
 #include <functional>
+#include <iterator>
 #include <map>
 #include <optional>
 #include <string>
@@ -15,6 +18,8 @@
 #include "coop_boss_scenes.h"
 #include "coop_dungeon.h"
 #include "coop_quests.h"
+#include "coop_saved_fights.h"
+#include "coop_test_paths.hpp"
 
 namespace {
 
@@ -1400,7 +1405,9 @@ TEST_CASE("boss beaten: A256: a save at a step that blocks saving is put before 
     constexpr std::uint32_t kStoneForest = 0x7d776b61u;
     constexpr std::uint32_t kSageForest = 0xa9632ccau;
     constexpr std::uint32_t kStorm = 0x7a5b9537u;
+    using Hashes = std::vector<std::uint32_t>;
     const std::uint32_t shut_in = h("InsideTheDekuTree_BossArea_ShutIn");
+    const std::uint32_t trap_played = h("HavePlayedEvent.InsideTheDekuTree_BossArea_ShutIn");
     struct Row {
         std::uint32_t quest;
         const char* at;
@@ -1412,18 +1419,19 @@ TEST_CASE("boss beaten: A256: a save at a step that blocks saving is put before 
         Flags f;
         f.v[r.quest] = h(r.at);
         f.v[shut_in] = 1;
+        f.v[trap_played] = 1;
         const auto put = CoopBossBeaten::SavedFightStep(r.quest, std::cref(f));
         CHECK(put == std::optional<std::uint32_t>(h(r.put)));
-        const auto clear = CoopBossBeaten::ShutInToClear(r.quest, h(r.put), std::cref(f));
-        CHECK(clear == (r.quest == kStoneForest ? std::optional<std::uint32_t>(shut_in) : std::nullopt));
+        const auto clear = CoopBossBeaten::TrapFlagsToClear(r.quest, h(r.put), std::cref(f));
+        CHECK(clear == (r.quest == kStoneForest ? Hashes{shut_in, trap_played} : Hashes{}));
     }
     Flags f;
     f.v[shut_in] = 1;
-    CHECK_FALSE(CoopBossBeaten::ShutInToClear(kStoneForest, h("GoToWarpPoint"), std::cref(f)).has_value());  // beaten
+    CHECK(CoopBossBeaten::TrapFlagsToClear(kStoneForest, h("GoToWarpPoint"), std::cref(f)).empty());  // beaten
     f.v[shut_in] = 0;
-    CHECK_FALSE(CoopBossBeaten::ShutInToClear(kStoneForest, h("MeetBoss"), std::cref(f)).has_value());
+    CHECK(CoopBossBeaten::TrapFlagsToClear(kStoneForest, h("MeetBoss"), std::cref(f)).empty());
     f.v.erase(shut_in);
-    CHECK_FALSE(CoopBossBeaten::ShutInToClear(kStoneForest, h("MeetBoss"), std::cref(f)).has_value());  // unread
+    CHECK(CoopBossBeaten::TrapFlagsToClear(kStoneForest, h("MeetBoss"), std::cref(f)).empty());  // unread
 
     // The host loads a save with Gohma alive, she was beaten here: her door trap is ready again too, both ways.
     const BeatenSet& g = Gohma();
@@ -1431,6 +1439,7 @@ TEST_CASE("boss beaten: A256: a save at a step that blocks saving is put before 
         CAPTURE(shared);
         Flags b = BeatenThenReset(g, shared ? h("MeetBoss") : g.step);
         b.v[shut_in] = 1;
+        b.v[trap_played] = 1;
         Apply a;
         if (shared) {
             a.HostReset(true);
@@ -1438,8 +1447,90 @@ TEST_CASE("boss beaten: A256: a save at a step that blocks saving is put before 
             a.HostAlive(Bit(0), Bit(0), false);
         }
         const std::vector<Write> w = a.Check(std::string("KokiriForest"), true, {}, std::ref(b), kAway);
-        CHECK(std::count_if(w.begin(), w.end(), [&](const Write& x) {
-                  return x.hash == shut_in && !x.is_enum && x.value == 0 && x.revert;
-              }) == 1);
+        for (const std::uint32_t flag : {shut_in, trap_played}) {
+            CHECK(std::count_if(w.begin(), w.end(), [&](const Write& x) {
+                      return x.hash == flag && !x.is_enum && x.value == 0 && x.revert;
+                  }) == 1);
+        }
     }
+}
+
+// A256, review: the boss's death played in this save: no beaten boss comes back, at whichever own step before her
+// death the quest stands.
+TEST_CASE("boss beaten: A256: a save at a step on the way to a boss who died here goes past her") {
+    const auto h = [](const char* s) { return coop::protocol::flag_hash(s); };
+    struct Row {
+        std::uint8_t room;
+        const char* at;
+    };
+    for (const Row& r : {Row{0, "GoToBossRoom"}, Row{3, "Step06_1_1"}, Row{3, "Step07"}}) {
+        CAPTURE(r.at);
+        const BeatenSet* set = CoopBossBeaten::ForRoom(r.room);
+        REQUIRE(set != nullptr);
+        Flags f = Alive(*set);
+        for (const auto& b : set->bools) f.v[b.hash] = b.value;
+        f.v[set->quest] = h(r.at);
+        REQUIRE(CoopQuests::OutOfFight(set->quest, h(r.at)) != h(r.at));
+        CHECK(CoopBossBeaten::SavedFightStep(set->quest, std::cref(f)) == std::optional<std::uint32_t>(set->step));
+    }
+}
+
+// A256, review: the mend after a save load, the same with and without a session.
+TEST_CASE("boss beaten: A256: the mend reads a load's steps once, asks on, and stops at an event") {
+    const auto h = [](const char* s) { return coop::protocol::flag_hash(s); };
+    constexpr std::uint32_t kStoneForest = 0x7d776b61u;
+    const std::uint32_t shut_in = h("InsideTheDekuTree_BossArea_ShutIn");
+    Flags f;
+    CoopBossBeaten::GameIo io;
+    io.read_bool = io.read_enum = std::ref(f);
+    io.write_bool = [&](std::uint32_t k, bool v) { return f.v[k] = v ? 1u : 0u, true; };
+    io.write_enum = [&](std::uint32_t k, std::uint32_t v) { return f.v[k] = v, true; };
+    CoopBossBeaten::SavedFights mend;
+    const auto at_room = [&] {
+        f.v[kStoneForest] = h("GoToBossRoom");
+        f.v[shut_in] = 1;
+    };
+    at_room();
+    CHECK(mend.List(io).empty());  // no load of ours: Link is really there
+    CHECK(f.v[kStoneForest] == h("GoToBossRoom"));
+
+    f.v.clear();
+    mend.Loaded();
+    CHECK(mend.List(io).empty());  // nothing reads yet
+    mend.Event();                  // (an event before the read ends nothing)
+    at_room();
+    const auto wants = mend.List(io);
+    REQUIRE(wants.size() == 1);
+    CHECK(wants[0].challenge == h("Get_StoneOfForest"));
+    CHECK(wants[0].step == h("MeetBoss"));
+    CHECK(wants[0].mend);
+    CHECK(f.v[kStoneForest] == h("MeetBoss"));
+    CHECK(f.v[shut_in] == 0);
+    CHECK(mend.TakeNotes().size() == 1);
+    CHECK(mend.List(io).size() == 1);  // the manager may not have been ready: asked again
+
+    mend.Event();  // Link walks into her room: the step is his own now, also in a session hosted from here
+    at_room();
+    CHECK(mend.List(io).empty());
+    CHECK(f.v[kStoneForest] == h("GoToBossRoom"));
+    CHECK(f.v[shut_in] == 1);
+
+    mend.Loaded();
+    int lists = 0;
+    while (!mend.List(io).empty()) ++lists;
+    CHECK(lists == CoopBossBeaten::SavedFights::kTries);
+}
+
+// A256, review: alone the mend never ran, and the load waited for the next session. Both frames take the load and mend.
+TEST_CASE("boss beaten: A256: the mend after a load runs with and without a session") {
+    std::ifstream in(std::filesystem::path(COOP_TEST_SOURCE_DIR) / ".." / "lichii/hook/coop_hook.cpp", std::ios::binary);
+    const std::string text{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+    const auto solo = text.find("void LocalFrameOff(");
+    const auto solo_end = text.find("\n}\n", solo);
+    REQUIRE(solo != std::string::npos);
+    REQUIRE(solo_end != std::string::npos);
+    CHECK(text.substr(solo, solo_end - solo).find("MendSavedFightsAlone(") != std::string::npos);
+    const auto frame = text.substr(0, solo);
+    CHECK(frame.find("NoteSavedFightsLoad();") != std::string::npos);
+    CHECK(frame.find("TheSavedFights().List(") != std::string::npos);
 }
