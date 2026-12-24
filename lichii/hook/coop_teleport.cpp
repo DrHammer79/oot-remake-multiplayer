@@ -550,6 +550,10 @@ Trip::Actions Trip::Start(std::uint8_t number, std::string name, const Local& lo
         a.lines.push_back("teleport: not during a cutscene or a talk");
         return a;
     }
+    if (local.dying) {
+        a.lines.push_back("teleport: not during a Game Over");
+        return a;
+    }
     if (local.fighting) {
         a.lines.push_back("teleport: not during your boss fight");
         return a;
@@ -584,7 +588,7 @@ Trip::Actions Trip::Accepted(std::uint8_t number, const coop::protocol::JoinTarg
         return a;
     }
     phase_ = Phase::idle;
-    if (!local.scene || !local.position || local.event || local.fighting) {
+    if (!local.scene || !local.position || local.event || local.dying || local.fighting) {
         a.lines.push_back("teleport: stopped: your game got busy (a load, a cutscene or a fight)");
         return a;
     }
@@ -651,6 +655,7 @@ Trip::Actions Trip::Accepted(std::uint8_t number, const coop::protocol::JoinTarg
     }
     settle_us_ = 0;
     menu_up_ = false;
+    event_up_ = false;
     taken_ = false;
     seen_request_ = false;
     loaded_ = false;
@@ -767,7 +772,12 @@ Trip::Actions Trip::Tick(const Local& local, std::uint64_t now_us) {
             menu_over_ = true;
             a.menu_wait_over = true;   // (once a stretch)
         }
-        if (menu_holds || (local.load_pending && reserved_ours)) {
+        // A322: nor while an event runs after our ask: it may be our own map change event, its load still to come.
+        const bool event_up = local.event && event_asks_ > 0;
+        if (event_up && !event_up_) event_up_us_ = now_us;
+        event_up_ = event_up;
+        const bool event_holds = event_up && now_us - event_up_us_ < kEventWaitUs;
+        if (menu_holds || event_holds || (local.load_pending && reserved_ours)) {
             since_us_ = now_us;
         }
         if (local.scene && *local.scene == scene_) {
@@ -786,6 +796,7 @@ Trip::Actions Trip::Tick(const Local& local, std::uint64_t now_us) {
             a.cancel_scene = true;
             a.restore_start = !loaded_;
             requested_ = false;
+            a.gave_up = true;
             a.lines.push_back("teleport: the game did not change scene in time; stopped");
             return a;
         } else {
@@ -832,13 +843,14 @@ Trip::Actions Trip::Tick(const Local& local, std::uint64_t now_us) {
             // A314: nor before a load's arrival is over; the first ask not within kEventGapUs of an event's end.
             const bool gap = any_event_us_ != 0 && now_us < any_event_us_ + kEventGapUs;
             const bool due = event_asks_ == 0 ? !gap : now_us - event_us_ >= kEventAgainUs;
-            if (map_event_ && !local.menu && !local.event && !local.landing && !local.loading_banc && !reserved_ours &&
-                !LoadReserved(local) && due) {
+            if (map_event_ && !local.menu && !local.event && !local.landing && !local.dying && !local.loading_banc &&
+                !reserved_ours && !LoadReserved(local) && due) {
                 if (event_asks_ >= kMaxEventAsks) {
                     phase_ = Phase::idle;
                     a.cancel_scene = requested_;
                     a.restore_start = a.cancel_scene && !loaded_;
                     requested_ = false;
+                    a.gave_up = true;
                     a.lines.push_back("teleport: the game did not start the map change; stand on firm ground "
                                       "(not in the air or the water) and type /teleport again");
                     return a;
@@ -926,6 +938,22 @@ bool Landing::Tick(const Local& local, bool load_runs, std::uint64_t now_us) {
         break;
     }
     return at_ != At::none;
+}
+
+bool Dying::Tick(std::optional<std::int32_t> life, bool owed, bool event, std::uint64_t now_us) {
+    if (owed) return on_ = false;
+    if (life && *life <= 0) {
+        if (!on_) event_ = false;
+        on_ = true;
+        zero_us_ = now_us;
+    }
+    if (!on_) return false;
+    if (event) {
+        event_ = true;
+    } else if (!(life && *life <= 0) && (event_ || now_us >= zero_us_ + kNoEventUs)) {
+        on_ = false;
+    }
+    return on_;
 }
 
 bool LoadUnderway::Tick(bool ours, const Local& local, std::uint64_t now_us) {
@@ -1056,6 +1084,11 @@ MapAsk::Act MapAsk::Tick(const Local& local, bool game, std::uint64_t now_us) {
         }
         if (local.landing && !retry_) {
             return Act::none;  // (A314: its arrival event is still to come; Landing ends by itself)
+        }
+        if (local.dying && !retry_) {  // (A322: the Game Over's event is still to come)
+            if (now_us - since_us_ < kHoldUs) return Act::none;
+            Fail("no free frame in " + std::to_string(kHoldUs / 1'000'000) + " s (our Link's life is out)");
+            return Act::failed;
         }
         return Act::ask;
     }

@@ -20,6 +20,9 @@ namespace CoopHvSpirit {
 inline constexpr std::uint64_t kLeaveHitMs = 3000;  // no leave this soon after a hit (the server's rule too)
 inline constexpr std::uint64_t kHoldMs = 500;    // the leaving press still held this long: also hop to a Hero
 inline constexpr std::uint64_t kRetryMs = 2000;  // a move refused or failed (the Hero is busy): again after this
+// A322: a hop whose scene change the game never took: no hop at all for this long. What the game still holds of it (an
+// event asked late, its load) comes first; a hop asked into that stays black.
+inline constexpr std::uint64_t kGaveUpMs = 5000;
 inline constexpr float kBesideM = 8.0f;          // this near a Hero in our scene, a spirit is beside one already
 inline constexpr float kFlyMps = 7.0f;           // flight along the ground
 inline constexpr float kRiseMps = 4.0f;          // flight up or down
@@ -68,6 +71,7 @@ struct Input {
     std::optional<std::uint64_t> hit_at_ms;  // when the enemy we are in last took a hit
     // How the last move asked went, once known (CoopTeleport::TakeRespawnMove).
     std::optional<bool> moved;
+    bool gave_up = false;  // one frame: that move's scene change was given up (CoopTeleport::TakeGaveUp)
     std::uint32_t hop_wait_ms = 0;     // the host's "Wait between hops" (hv_hop_s)
     // The Heroes only (the caller leaves the Villains out).
     std::span<const CoopDbno::Teammate> heroes;
@@ -100,6 +104,8 @@ private:
     bool asked_auto_ = false;   // the move under way is such a one
     std::optional<std::uint64_t> hold_since_;  // the press that left the enemy is still down
     std::uint64_t retry_at_ = 0;
+    bool last_auto_ = false;        // the last hop was owed, not a press
+    std::uint64_t pause_until_ = 0;  // kGaveUpMs after a hop given up: neither a press nor an owed move
     std::optional<std::uint64_t> hopped_at_;   // the last hop: the wait runs from it
     // design-hv-villain-world-0143 V1 (Q3, row 941 "enemies in the room respawn"): the move owed is the side pick's
     // own. A Hero in our scene then: nobody moves (a move into another dungeon room loads it and drops ours, whose

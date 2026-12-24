@@ -702,7 +702,8 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<st
     in.now_ms = now;
     in.villain = villain;
     in.formed = formed;
-    in.free = free && position.has_value() && !CoopTeleport::Underway() && !yielding;
+    in.free = free && position.has_value() && !CoopTeleport::Underway() && !CoopTeleport::DyingNow() &&
+              !yielding;
     in.button = sp::ButtonSeen(villain, formed, active, yielding, s.opener.load(std::memory_order_relaxed));
     in.thrown_out = g.was_formed && !formed && CoopEnemyFormsGame::OurFormDied();
     in.boss_room_alone = boss_alone;
@@ -712,6 +713,7 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<st
         in.moved = CoopTeleport::TakeRespawnMove(CoopTeleport::Asker::hv_spirit);
         if (in.moved) g.hop_asked = false;
     }
+    in.gave_up = CoopTeleport::TakeGaveUp(CoopTeleport::Asker::hv_spirit);
     in.hop_wait_ms = static_cast<std::uint32_t>(settings.hop_s) * 1000u;
     in.heroes = heroes;
     in.scene = scene;

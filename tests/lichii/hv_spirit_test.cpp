@@ -306,6 +306,33 @@ TEST_CASE("hv spirit: the button cycles the Heroes, with the host's wait") {
     CHECK(sp::HopLine(hop).empty());
 }
 
+TEST_CASE("hv spirit: a hop the game never took is followed by a pause, for a press and for an owed move (A322)") {
+    std::vector<CoopDbno::Teammate> heroes{Hero(2, 40.0f)};
+    heroes[0].scene = "Dungeon";
+    for (const bool owed : {true, false}) {
+        sp::Spirit s;
+        CHECK(s.Step(At(0, heroes)).hop_to == 2);  // the owed one
+        auto in = At(100, heroes);
+        in.moved = true;                           // (the scene change asked)
+        s.Step(in);
+        if (!owed) {
+            in = At(5000, heroes);
+            in.button = true;
+            CHECK(s.Step(in).hop_to == 2);
+        }
+        in = At(70000, heroes);
+        in.gave_up = true;
+        CHECK(s.Step(in).hop_to == 0);
+        in = At(71000, heroes);
+        in.button = true;
+        const sp::Output early = s.Step(in);
+        CHECK(early.hop_to == 0);
+        CHECK(sp::HopLine(early) == "Hop: wait 4 s");
+        CHECK(s.Step(At(70000 + sp::kGaveUpMs - 1, heroes)).hop_to == 0);
+        CHECK((s.Step(At(70000 + sp::kGaveUpMs, heroes)).hop_to == 2) == owed);
+    }
+}
+
 // fix-hv-spirit-hop-silent-0152: a refused press said nothing.
 TEST_CASE("hv spirit: a press with no Hero to go to says so") {
     std::vector<CoopDbno::Teammate> none;

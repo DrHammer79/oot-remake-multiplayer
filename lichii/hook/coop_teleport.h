@@ -286,6 +286,9 @@ struct Local {
     // A314: a load of this game is not over yet: its arrival event is still to come, or runs (Landing). The first free
     // frames after a load are no free play: a map change event asked there meets the arrival's own.
     bool landing = false;
+    // A322: our Link's life ran out and the game's Game Over is still to come, or runs (Dying): the frames before its
+    // event look like free play, and a map change event asked there runs beside it.
+    bool dying = false;
 };
 
 // A314 (lane NEXT2-233): followed each frame, from a load's begin (its flag, another scene, or no scene for kBlankUs)
@@ -304,6 +307,21 @@ private:
     std::string scene_;
     std::uint64_t blank_us_ = 0;
     std::uint64_t landed_us_ = 0;
+};
+
+// A322: followed each frame, from life 0 until the event after it (Game Over's, or a fairy's) is over, or kNoEventUs with
+// life again and no event. The life alone does not do: a Villain spirit's hearts are put back a frame later, and the
+// Game Over comes all the same. `owed`: down but not out has our Link (CoopDbno::OurLifeOwed): no Game Over comes, and
+// its respawn moves him before it gives him life.
+class Dying {
+public:
+    static constexpr std::uint64_t kNoEventUs = 10'000'000;   // (a fairy's whole revive took 6 s)
+    bool Tick(std::optional<std::int32_t> life, bool owed, bool event, std::uint64_t now_us);
+
+private:
+    bool on_ = false;
+    bool event_ = false;           // an event ran since
+    std::uint64_t zero_us_ = 0;    // the last frame at life 0
 };
 
 // Row 329: the game has reserved a scene load that has not begun yet
@@ -430,6 +448,9 @@ public:
     // Underway(), which refuses the other players' events) for ever. Past it the clock runs again: kGiveUpUs later
     // the trip is given up as any other, and the player can /teleport again.
     static constexpr std::uint64_t kMenuWaitUs = 300'000'000;
+    // A322: an event that runs once our map change event was asked holds the give-up clock the same way: it may be ours,
+    // and given up under it, its load came when nobody waited for it any more, into the next trip's event.
+    static constexpr std::uint64_t kEventWaitUs = kMenuWaitUs;
 
     // map_event false: no event of ours, the request waits for the player's
     // own talk or sign (LICHII_COOP_TELEPORT_EVENT=0).
@@ -445,6 +466,7 @@ public:
         bool cancel_scene = false;           // clear our scene change request and its switch (settled, given up)
         bool release = false;                // the game took it: drop only the free-play switch
         bool game_cleared = false;           // the game emptied our request itself (after its arrival): log only
+        bool gave_up = false;                // the scene change was given up: the game did not take it in time
         bool menu_wait_over = false;         // the menu wait passed kMenuWaitUs: the give-up clock runs again (log only)
         bool start_event = false;            // map_event: ask the map change event to scene/start (no event runs)
         bool no_starter = false;             // with start_event: ArrivalWatch's retry: the arrival starter emptied, kept count
@@ -501,6 +523,8 @@ private:
     int event_asks_ = 0;          // travelling: map change events asked in this trip
     bool menu_up_ = false;        // travelling: a game menu was in front at the last tick
     std::uint64_t menu_us_ = 0;   // travelling, menu_up_: since the menu came up
+    bool event_up_ = false;       // travelling, an ask made: an event ran at the last tick
+    std::uint64_t event_up_us_ = 0;  // event_up_: since when
     bool menu_over_ = false;      // travelling: this stretch's menu wait already passed kMenuWaitUs (said once)
     std::uint64_t settle_us_ = 0; // settling: since the scene was in
     bool taken_ = false;          // travelling: the game took the request
@@ -620,8 +644,11 @@ enum class Asker : std::uint8_t { dbno, hv_spirit, unstuck };
 class MoveResult {
 public:
     // A move asked: what was known of the one before is dropped.
-    void Ask(Asker asker) { asker_ = asker, result_.reset(); }
+    void Ask(Asker asker) { asker_ = asker, result_.reset(), gave_up_ = false; }
     void Done(bool moved) { result_ = moved; }
+    // A322: done is said when the scene change is asked; this, when the game never took it after all.
+    void GaveUp() { gave_up_ = true; }
+    bool TakeGaveUp(Asker asker) { return asker == asker_ && std::exchange(gave_up_, false); }
     // The result, once known and only for the one who asked; taken once.
     std::optional<bool> Take(Asker asker) {
         if (asker != asker_) return std::nullopt;
@@ -631,6 +658,7 @@ public:
 private:
     Asker asker_ = Asker::dbno;
     std::optional<bool> result_;
+    bool gave_up_ = false;
 };
 
 // design-unstuck-row-0143 phase 1: Multiplayer > Your game > Unstuck and "/unstuck". Our Link is put at the nearest
