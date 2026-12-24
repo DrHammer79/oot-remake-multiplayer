@@ -929,9 +929,10 @@ std::vector<Outgoing> FlagWatcher::frame(FlagStore& game) {
       std::optional<FlagEntry> now = store.read(key);
       if (now) {
         now->key = key;
-        // In a load the change may be the save's, not play: the host's put-back still needs the group's value (also when
-        // it is the higher and waits on: the diff would take last_, the load's 0, over it).
-        if (*now != known->second && role_ == FlagRole::host && (window_ || settling())) {
+        // In a load the change may be the save's, not play: the put-back still needs the group's value (also when it is
+        // the higher and waits on: the diff would take last_, the load's 0, over it). The load nodes' own signs too:
+        // the table is cleared before the window opens, further down in this frame.
+        if (*now != known->second && (window_ || settling() || native_loading_ || native_loaded_)) {
           held_back_.insert_or_assign(key, entry);
         }
         if (*now != known->second && !held_is_higher(store, entry, *now)) {
@@ -1677,7 +1678,11 @@ void FlagWatcher::end_window(FlagStore& store, std::vector<Outgoing>& out) {
     if (!now) continue;
     now->key = key;
     const auto it = last_.find(key);
-    if (it == last_.end() || it->second == *now) continue;
+    if (it == last_.end()) continue;
+    // Not moved by the load, unless a value waited: the cleared table dropped that write, and a save with what our game
+    // had before it looks unmoved.
+    const auto held = own_save ? held_back_.end() : held_back_.find(key);
+    if (it->second == *now && (held == held_back_.end() || held->second == *now)) continue;
     // A room's own switch state the game resets itself (one way) is the
     // room's: never reset for the group, never put back.
     if (one_way_.contains(key)) continue;
@@ -1692,8 +1697,7 @@ void FlagWatcher::end_window(FlagStore& store, std::vector<Outgoing>& out) {
     }
     // The host's Try Again and kept load the same, by the value that waited (held_back_; group_ is no measure here: it
     // still has a pickup the game reset by itself).
-    if (const auto held = held_back_.find(key);
-        held != held_back_.end() && role_ == FlagRole::host && (window_retry_ || window_keep_)) {
+    if (held != held_back_.end() && role_ == FlagRole::host && (window_retry_ || window_keep_)) {
       it->second = held->second;
       if (it->second == *now) {
         if (!pickups_.contains(key)) raised[key] = *now;  // it may have waited here unsaid: no diff sees it now

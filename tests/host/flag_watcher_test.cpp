@@ -2541,6 +2541,49 @@ TEST_CASE("flag watcher: a held flag the own save already has right is not put b
   }
 }
 
+TEST_CASE("flag watcher: a held value goes back after a load whose save has what our game had before it") {
+  // Our game had 2, the group's 5 waited: the cleared 0 dropped the waiting write, and the save's 2 looked unmoved.
+  bool host = false;
+  bool retry = false;
+  SUBCASE("a guest's Continue") {}
+  SUBCASE("the host's Try Again") { host = retry = true; }
+  SUBCASE("the host's load of a save behind the group") { host = true; }
+  for (const auto& [had, group] : {std::pair{2u, 5u}, std::pair{5u, 2u}, std::pair{1u, 0u}, std::pair{0u, 1u}}) {
+    for (const bool cleared_seen : {true, false}) {
+      CAPTURE(had);
+      CAPTURE(group);
+      CAPTURE(cleared_seen);
+      FakeStore game_store = game();
+      const auto number = [](std::uint32_t v) { return entry(kDoor, v, proto::FlagKind::int32); };
+      game_store.values[kDoor] = number(had);
+      bool hold = false;
+      HoldFlagStore store(game_store, [&hold](FlagKey key) { return hold && key == kDoor; });
+      FlagWatcher w(shared(), host ? FlagRole::host : FlagRole::player);
+      w.set_native_loads(true);
+      for (int i = 0; i <= FlagWatcher::kSettleFrames; ++i) w.frame(store);
+      hold = true;
+      if (host) {
+        CHECK(w.receive(proto::Message{proto::FlagSet{2, {number(group)}}}));
+      } else {
+        CHECK(w.receive(state({number(group)})));
+      }
+      for (int i = 0; i < 3; ++i) w.frame(store);
+      REQUIRE(game_store.get(kDoor) == had);
+      w.note_save_load_start();
+      game_store.values[kDoor] = number(0);
+      if (cleared_seen) {
+        for (int i = 0; i < 3; ++i) w.frame(store);
+      }
+      game_store.values[kDoor] = number(had);
+      w.note_save_loaded(retry, true);
+      link_back(w, store);
+      hold = false;
+      for (int i = 0; i < 3; ++i) w.frame(store);
+      CHECK(game_store.get(kDoor) == group);
+    }
+  }
+}
+
 TEST_CASE("flag watcher: the host's Try Again keeps a held flag when the hold ends inside the load") {
   FakeStore game_store = game();
   bool hold = false;
