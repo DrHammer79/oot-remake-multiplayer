@@ -1684,8 +1684,7 @@ std::vector<Menu::Line> Menu::Lines() const {
                        "The key that opens the chat box in the game. Off: no chat box."});
         if (!controller_row_.empty()) {
             out.push_back({InputChoice("Controller", controller_row_), Act::kController,
-                           "Which controller this game reads: all (only while its window is in front), one (also "
-                           "behind other windows), or none."});
+                           "Which controller this game reads: all (window in front), one (any time) or none."});
         }
         if (!keyboard_row_.empty()) {
             out.push_back({InputChoice("Keyboard and mouse", keyboard_row_), Act::kKeyboard,
@@ -5038,8 +5037,7 @@ void Menu::JoinFormLines(std::vector<Line>& out, bool off) const {
                                                  : join_ip_,
                               off),
                        Act::kJoinIp,
-                       "The host's room name, IP address or PC name. Copied an invite code or address? Press this: "
-                       "it is pasted."});
+                       "The host's room name, IP address or PC name. With one copied, press this to paste it."});
         if (!Trim(join_).empty() || typing_port || typing_password) {
             out.push_back({Action("Port",
                               typing_port ? port_text_ + "_"
