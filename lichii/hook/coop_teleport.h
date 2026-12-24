@@ -280,6 +280,9 @@ struct Local {
     // from the GameUI copy, which outlives Link (issue #341): after a load they come 80-100 frames before he stands,
     // and a map change event asked then has no Link to bind and is lost.
     bool link = false;
+    // fix-trial-age-pick-black-screen-0152: the Trial of Courage party's pause holds the world (CoopRogue::PartyHeld):
+    // the game takes an event asked now, fades out and stands still there, black, for as long as the pause lasts.
+    bool world_held = false;
 };
 
 // Row 329: the game has reserved a scene load that has not begun yet
@@ -289,6 +292,21 @@ struct Local {
 // the arrival never comes (black picture at 60 fps, no Link), so none is asked
 // then: not a teleport's re-ask, not the respawn's entrance, not a warp.
 bool LoadReserved(const Local& local);
+
+// fix-trial-age-pick-black-screen-0152: an area load of our game is on its way or arriving: from our map change's ask
+// (`ours`: asked, its starter or its arrival still watched, a trip under way: each has its own clock) or the game's own
+// reservation, to the end of the arrival event. No pause of ours may hold the world in it: the fade is closed, the page
+// under it is not seen, and held past ArrivalStarter's and ArrivalWatch's clocks the arrival never begins (black for
+// good). A reservation of the game's own that never ends counts for kGameMostUs a stretch.
+class LoadUnderway {
+public:
+    static constexpr std::uint64_t kGameMostUs = 30'000'000;
+    bool Tick(bool ours, const Local& local, std::uint64_t now_us);
+
+private:
+    bool game_ = false;
+    std::uint64_t game_us_ = 0;
+};
 
 // The age a scene is for, from its name (X_Child, X_Adult); nothing for a
 // scene of both ages (dungeons, most interiors).
@@ -513,6 +531,7 @@ const char* AskFormText(AskForm form);
 
 // rca-trial-start-warp-0144: one map change asked through MapChange (the play-test warp, the Trial of Courage's arena,
 // Heroes vs Villains' place, the arrival watch's retry), as Trip's map_event does for /teleport.
+// - fix-trial-age-pick-black-screen-0152: the party's pause holds the world (Local::world_held): held, nothing used up.
 // - held: not asked while it cannot be: no game, no Link actor or a load runs (these frames use nothing up, kHoldUs in
 //   all), or an event, a game menu or a reserved load (kBusyFrames of those). Past either cap: failed.
 // - asked: taken once a load runs, Link is gone or the game has reserved our scene. Not taken kAgainUs after the ask or

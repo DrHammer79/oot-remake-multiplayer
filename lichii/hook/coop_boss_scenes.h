@@ -370,6 +370,9 @@ public:
     // dungeon scene, or elsewhere, as in the boss rush's DodongoStage, the starter's scene near the starter). Its
     // copy in our game is no copy any more then (SetDyingBosses).
     bool DeathBegunHere(std::uint8_t boss, const Local& local) const;
+    // boss-guest-kill-end: another's game told `boss`'s death and we wait for our living copy to die here
+    // (WaitForCopy): its last life is given to it now (SetDyingBosses' `told`).
+    bool CopyAwaited(std::uint8_t boss) const { return boss < fights_.size() && fights_[boss].wait_copy_since != 0; }
     // bsc-scenes-ledger: whether our game ran the intro / death event of boss index `boss` in this fight (a new
     // intro starts a new fight). Present thread.
     bool IntroRan(std::uint8_t boss) const { return boss < fights_.size() && fights_[boss].intro_ran; }

@@ -1,11 +1,11 @@
 coop: v4 native screens (v3 0004 0030 0018): the title menu's three sites and the pad first, every menu screen to the module, co-op's fifth pause tab for the mouse, the menu state exported
 
-Base: Longshot v4.2.0 + patches-v4 0001-0016. Apply with: git apply hookshot/patches-v4/0017-coop-v4-native-screens.patch
+Base: Longshot v4.3.0 + patches-v4 0001-0016. Apply with: git apply hookshot/patches-v4/0017-coop-v4-native-screens.patch
 v4.1.0 port: Longshot #3428 (tab spread, tab boxes measured again) and #3501 (screens tracked on Linux with the pointing off, MAP_PAGE only where the menus point): the five-tab strip takes the spread and the new boxes; our every-platform tracking goes into #3501's branch; MAP_SHOWN (every platform) is the module's map_page.
 v4.2.0 port: Longshot #3977/#4213 moved the pause tab strip into menus/pause_pages (header::hit, registered tabs, turn_tabs): with co-op's fifth tab (strip_tabs 5) a click goes through tab_at_strip and coop_tabs (L or R one at a time toward it, the module's page counted 4); the four-tab strip is upstream's. Upstream tracks the screens on every platform now: only hud_refresh_at is added to tick. TAB_L 8 (past the fifth tab). nn_hid.c: the module's pad filter after upstream's page_arrows.
 
 diff --git a/builder/crates/build-compile/src/lib.rs b/builder/crates/build-compile/src/lib.rs
-index 737b494df..73afc6b10 100644
+index 2a44bd943..83bddad65 100644
 --- a/builder/crates/build-compile/src/lib.rs
 +++ b/builder/crates/build-compile/src/lib.rs
 @@ -1346,6 +1346,10 @@ fn links(
@@ -20,10 +20,10 @@ index 737b494df..73afc6b10 100644
              ]);
              cmd.extend(linux_file_wraps());
 diff --git a/builder/crates/sites/tests/site_owners.txt b/builder/crates/sites/tests/site_owners.txt
-index dfe08d24c..4afc0c0db 100644
+index f1fba6cec..b78b42fe7 100644
 --- a/builder/crates/sites/tests/site_owners.txt
 +++ b/builder/crates/sites/tests/site_owners.txt
-@@ -480,3 +480,6 @@ coop.prompt.lift	core
+@@ -502,3 +502,6 @@ coop.prompt.lift	core
  coop.guide.choice	core
  coop.guide.remove	core
  coop.screens.fadeKeep	core
@@ -49,10 +49,10 @@ index 2268c5275..289a2d665 100644
  pub fn item_refresh(c: &mut impl Caller, screen: u64) -> Result<(), GameCallError> {
      let f = call::fixed(layout::ITEM_REFRESH, "Key Items' refresh")?;
 diff --git a/game/crates/game-core/src/engine.rs b/game/crates/game-core/src/engine.rs
-index 4006fe416..b340b7dfc 100644
+index 793daccd4..0d76f24dd 100644
 --- a/game/crates/game-core/src/engine.rs
 +++ b/game/crates/game-core/src/engine.rs
-@@ -188,6 +188,10 @@ pub fn callbacks() -> Vec<EngineCallback> {
+@@ -199,6 +199,10 @@ pub fn callbacks() -> Vec<EngineCallback> {
          EngineCallback { site: "coop.guide.choice", handler: Handler::C(host_sys::sites::guide_choice()) },
          EngineCallback { site: "coop.guide.remove", handler: Handler::C(host_sys::sites::guide_remove()) },
          EngineCallback { site: "coop.screens.fadeKeep", handler: Handler::C(host_sys::sites::fade_keep()) },
@@ -64,10 +64,10 @@ index 4006fe416..b340b7dfc 100644
          rust("camera.lens", on_camera_lens),
          // (heart protection, the Debug tab's, whichever mod set it: the Damage taken mod's handler scales before it)
 diff --git a/game/crates/game-core/src/layout/menus.rs b/game/crates/game-core/src/layout/menus.rs
-index 8523ca3bc..f594bbe5f 100644
+index 7b80b6499..da3f3a0b8 100644
 --- a/game/crates/game-core/src/layout/menus.rs
 +++ b/game/crates/game-core/src/layout/menus.rs
-@@ -200,6 +200,9 @@ pub const LAYOUT_PANE: GameFn = GameFn(0x8078_e2b0);
+@@ -210,6 +210,9 @@ pub const LAYOUT_PANE: GameFn = GameFn(0x8078_e2b0);
  pub const PANE_POS: GameFn = GameFn(0x8078_fcb0);
  /// Key Items' refresh (f_833fda00: screen, its key buffer): the cursor's key and the item's name and description.
  pub const ITEM_REFRESH: GameFn = GameFn(0x833f_da00);
@@ -78,7 +78,7 @@ index 8523ca3bc..f594bbe5f 100644
  // ---- the sites ----
  
 diff --git a/game/crates/game-core/src/menus.rs b/game/crates/game-core/src/menus.rs
-index e7c09a232..c5f8555d5 100644
+index a06afc134..1b1491b97 100644
 --- a/game/crates/game-core/src/menus.rs
 +++ b/game/crates/game-core/src/menus.rs
 @@ -636,10 +636,10 @@ fn hit_test(screen: u64, h: &mut Hit, scope: HitScope) {
@@ -190,9 +190,9 @@ index e7c09a232..c5f8555d5 100644
 +/// The refresh could not be made (logged once).
 +static HUD_REFRESH_GONE: AtomicBool = AtomicBool::new(false);
  
- /// The overlay's page: the Minus menu's panel's (Key Items 10, Threads of Time 0, the Map 3) or the pause menu's.
- const PANEL_PAGE_FIELD: u64 = 0x354;
-@@ -949,6 +1030,13 @@ struct Mouse {
+ /// The overlay's page: the Minus menu's panel's (Key Items 10, Threads of Time 0, the Map 3, 17, 2 or 19) or the pause
+ /// menu's.
+@@ -950,6 +1031,13 @@ struct Mouse {
      scroll_hi: f32,
      last_cur: Option<TabTarget>,
      arrive_ns: i64,
@@ -206,7 +206,7 @@ index e7c09a232..c5f8555d5 100644
      keys: Keys,
      /// The panel's wheel turn waiting (its direction, 0 none): the current turn and one waiting are the most that can
      /// be outstanding, and the next press waits for the page to settle.
-@@ -979,6 +1067,11 @@ impl Mouse {
+@@ -980,6 +1068,11 @@ impl Mouse {
              scroll_hi: 0.0,
              last_cur: None,
              arrive_ns: 0,
@@ -218,7 +218,7 @@ index e7c09a232..c5f8555d5 100644
              keys: Keys { adult: false, keys_ns: 0, click_ns: 0, click_item: -1 },
              panel_pending: 0,
              panel_next_ns: 0,
-@@ -1083,6 +1176,50 @@ impl Mouse {
+@@ -1084,6 +1177,50 @@ impl Mouse {
      }
  
      /// Act on a clicked tab once the current page has settled. A press during the slide is lost.
@@ -269,7 +269,7 @@ index e7c09a232..c5f8555d5 100644
      fn turn_tabs(&mut self, screen: u64, current: Option<TabTarget>, now: i64) {
          if current != self.last_cur {
              self.last_cur = current;
-@@ -1127,6 +1264,13 @@ impl Mouse {
+@@ -1128,6 +1265,13 @@ impl Mouse {
              self.ldrag = false;
              return;
          };
@@ -283,7 +283,7 @@ index e7c09a232..c5f8555d5 100644
          let (mut px, mut py, w, h, mut pressed, wheel) = (p.x, p.y, p.width, p.height, p.pressed, p.wheel);
          // (the cursor hidden while the pad is in use: the wheel only, no pointing)
          let hidden = p.hidden;
-@@ -1348,7 +1492,12 @@ impl Mouse {
+@@ -1349,7 +1493,12 @@ impl Mouse {
          }
          // A caption chooses a destination. The L and R prompts take the ordinary native step.
          let tab_now = if pause { pause_registered::turn_time(now) } else { now };
@@ -297,7 +297,7 @@ index e7c09a232..c5f8555d5 100644
              let tab = tab_at(self.hit.x, self.hit.y);
              match tab {
                  Some(PauseTab::Left) => host_sys::input::tap("0:L/120"),
-@@ -1778,9 +1927,22 @@ impl Screens {
+@@ -1804,9 +1953,22 @@ impl Screens {
              }
          }
          let vt = peek64(screen);
@@ -320,7 +320,7 @@ index e7c09a232..c5f8555d5 100644
          }
          if trace() {
              let ctl = layout::SCREEN_CONTROLLER.read(screen).unwrap_or(0);
-@@ -1810,6 +1972,9 @@ impl Screens {
+@@ -1836,6 +1998,9 @@ impl Screens {
              }
          }
          self.seen[me].seen_ns = now;
@@ -330,7 +330,7 @@ index e7c09a232..c5f8555d5 100644
          // (a screen with no update for 200 ms has stopped)
          for s in &mut self.seen {
              if s.running && now - s.seen_ns > 200_000_000 {
-@@ -1852,6 +2017,7 @@ impl Screens {
+@@ -1878,6 +2043,7 @@ impl Screens {
              other |= s.vt == layout::KEY_ITEMS_VTABLE || s.vt == layout::THREADS_VTABLE || s.screen == pause_screen();
          }
          let map = frame && !other;
@@ -338,7 +338,7 @@ index e7c09a232..c5f8555d5 100644
          if pointing && MAP_PAGE.swap(map, Ordering::Relaxed) != map && trace() {
              host_sys::log::info(&format!("menu: the panel's Map page {}", if map { "shown" } else { "gone" }));
          }
-@@ -1874,6 +2040,9 @@ impl Screens {
+@@ -1900,6 +2066,9 @@ impl Screens {
                  front = Some(i);
              }
          }
@@ -348,7 +348,7 @@ index e7c09a232..c5f8555d5 100644
          let front_screen = front.map_or(0, |f| self.seen[f].screen);
          if trace() && front.is_some() && front_screen != self.front_was {
              host_sys::log::info(&format!("menu: the mouse is for screen {}", hex(front_screen)));
-@@ -1968,6 +2137,7 @@ pub fn tick(c: &mut impl Caller, screen: u64) {
+@@ -1994,6 +2163,7 @@ pub fn tick(c: &mut impl Caller, screen: u64) {
      // The item carousel held open in play keeps the camera's pointer.
      let free_pointer = !MOUSE_MENUS && mine && !screens.front_is_item_choice();
      drop(screens);
@@ -356,7 +356,7 @@ index e7c09a232..c5f8555d5 100644
      // Drop SCREENS before taking the registry. A controller read takes them in the other order.
      if changed && pause_page_covered() {
          pause_registered::cover_input();
-@@ -2021,6 +2191,118 @@ pub(crate) fn pause_scene_gone(screen: u64) {
+@@ -2047,6 +2217,118 @@ pub(crate) fn pause_scene_gone(screen: u64) {
      pause_header::scene_gone(screen);
  }
  
@@ -475,7 +475,7 @@ index e7c09a232..c5f8555d5 100644
  /// menu.focus (entry): the screen, the pane and the caller's return address, before the handler runs.
  pub(crate) fn on_menu_focus(cx: &mut SiteCx<'_, '_>) -> i32 {
      let g = cx.guest();
-@@ -2033,6 +2315,10 @@ pub(crate) fn on_menu_update(cx: &mut SiteCx<'_, '_>) -> i32 {
+@@ -2059,6 +2341,10 @@ pub(crate) fn on_menu_update(cx: &mut SiteCx<'_, '_>) -> i32 {
      let g = cx.guest();
      let screen = g.x(layout::UPDATE_SCREEN_REG);
      crate::pause_buttons::on_update(g, screen);
@@ -486,7 +486,7 @@ index e7c09a232..c5f8555d5 100644
      tick(g, screen);
      if trace() {
          trace_prompts();
-@@ -2364,6 +2650,100 @@ mod tests {
+@@ -2390,6 +2676,100 @@ mod tests {
          set_tab_spread(1.0);
      }
  
@@ -587,7 +587,7 @@ index e7c09a232..c5f8555d5 100644
      #[test]
      fn an_item_key_ends_where_a_name_cannot_go_on() {
          assert_eq!(item_of_key(b"Item_Medal_Fire"), Some(8));
-@@ -2897,6 +3277,7 @@ mod tests {
+@@ -2923,6 +3303,7 @@ mod tests {
          let mut s = Screens { seen: [Seen::EMPTY; 24], front_was: 0, none_since: 0 };
          s.update(panel, 10_000_000_000, false);
          assert!(!MAP_PAGE.load(Ordering::Relaxed), "the panel's frame alone: no Map page told with no pointing");
@@ -652,7 +652,7 @@ index 000000000..c5c5c13f4
 +    }
 +}
 diff --git a/game/crates/host-sys/src/ffi.rs b/game/crates/host-sys/src/ffi.rs
-index b0a9ef01b..a6a4b0ebc 100644
+index 91417413c..8c080b135 100644
 --- a/game/crates/host-sys/src/ffi.rs
 +++ b/game/crates/host-sys/src/ffi.rs
 @@ -215,6 +215,18 @@ unsafe extern "C" {
@@ -674,7 +674,7 @@ index b0a9ef01b..a6a4b0ebc 100644
      /// host/coop_bridge.c: a co-op guard site (patches 0023/0076); 0, or 1 for the jump.
      pub fn hos_coop_site_null_b8_x0_23(c: *mut Ctx) -> c_int;
      /// host/coop_bridge.c: a co-op guard site (patches 0023/0076); 0, or 1 for the jump.
-@@ -1130,4 +1142,11 @@ pub(crate) mod stub {
+@@ -1145,4 +1157,11 @@ pub(crate) mod stub {
      // co-op (patches-v4 0016): its host functions
      pub unsafe extern "C" fn hos_coop_site_player_life_slot(_: *mut Ctx) -> c_int { 0 }
      pub unsafe extern "C" fn hos_coop_site_player_id_slot(_: *mut Ctx) -> c_int { 0 }
@@ -718,10 +718,10 @@ index 5f7aa9960..4ffca540f 100644
      null_b8_x0_23 => hos_coop_site_null_b8_x0_23;
      /// A co-op guard (host/coop_bridge.c).
 diff --git a/game/crates/longshot-game/src/input.rs b/game/crates/longshot-game/src/input.rs
-index f3f1223a8..420994305 100644
+index b150b8fd1..38f16aadf 100644
 --- a/game/crates/longshot-game/src/input.rs
 +++ b/game/crates/longshot-game/src/input.rs
-@@ -96,6 +96,40 @@ pub extern "C" fn game_menu_input(
+@@ -97,6 +97,40 @@ pub extern "C" fn game_menu_input(
      GameMenuInput { buttons, consume_left: c_int::from(consumed) }
  }
  
@@ -763,10 +763,10 @@ index f3f1223a8..420994305 100644
  
  /// The host's `GetSystemTick` was called (`host/hos_thread.c`), returning to `lr` with `x19` as the caller left it:
 diff --git a/game/sites/sites.toml b/game/sites/sites.toml
-index 72b4377cb..01115a96b 100644
+index a5fca9a6c..f6422d5fc 100644
 --- a/game/sites/sites.toml
 +++ b/game/sites/sites.toml
-@@ -6101,3 +6101,45 @@ signature_offset = 0x224
+@@ -6348,3 +6348,45 @@ signature_offset = 0x224
  offset = 0x228
  at = "replace"
  builds.e0f3ccfa = { fn = "f_82e8e640" }
@@ -972,10 +972,10 @@ index 000000000..4129e10c8
 +/* the HUD screen's own refresh, asked once: it runs at that screen's next update, never on a stored pointer. 1: asked */
 +COOP_EXPORT int hos_coop_hud_refresh(void) { return game_coop_hud_refresh(); }
 diff --git a/host/game_host.h b/host/game_host.h
-index 74f3f6441..51da94b1b 100644
+index 78169afbd..231e665e4 100644
 --- a/host/game_host.h
 +++ b/host/game_host.h
-@@ -215,6 +215,14 @@ int hos_gyro_aim_activity(Ctx *c);
+@@ -222,6 +222,14 @@ int hos_gyro_aim_activity(Ctx *c);
  int hos_gyro_aim_take_camera_turn(void);
  /* host/hos_zstd.c: `zstd.stream`'s decode on the host's libzstd (x0 its result when it did the call). */
  int hos_zstd_stream(Ctx *c);
@@ -991,10 +991,10 @@ index 74f3f6441..51da94b1b 100644
  int hos_coop_site_frame_rare(Ctx *c);
  int hos_coop_site_frame(Ctx *c);
 diff --git a/host/nn_hid.c b/host/nn_hid.c
-index 1a0bf1bde..022b84c21 100644
+index 005cd1910..26fd7d092 100644
 --- a/host/nn_hid.c
 +++ b/host/nn_hid.c
-@@ -1978,6 +1978,8 @@ static void npad_states(Ctx *c) {
+@@ -1996,6 +1996,8 @@ static void npad_states(Ctx *c) {
      if (connected && !played) buttons = hos_frame_step_buttons(buttons);
      if (connected && !played && game_pause_page_interactive())
          page_arrows(stick, key(VK_UP), key(VK_DOWN), key(VK_LEFT), key(VK_RIGHT));

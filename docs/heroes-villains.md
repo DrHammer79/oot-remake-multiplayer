@@ -400,6 +400,10 @@ type** (key `hv_rounds`) says which of two:
   respawns and Villain lives are unlimited unless the host sets a number; a player past their number spectates
   (Hero: DBNO state 3 with no respawn; Villain: a spirit that cannot take an enemy) until the host turns the mode
   off and on, or a round starts.
+  Such a Hero stays the one who watches also while another Hero is up: neither the quiet around the one watched nor
+  their leaving brings them back, and the banner says "no respawns left". Downed with nobody near they lie there
+  until the clock runs out (a Hero with a respawn left goes to the entrance at once); a revive before that counts as
+  ever (`Machine::NoRespawn` in `coop_dbno.cpp`).
 - **Rounds** (optional, good for dungeons): the host starts a round (`/round` or the Start round row). Every Hero
   has the Hero respawns, every Villain the Villain lives. A round ends:
   - **Villains win** when no Hero is up and none has a respawn left (all downed or spectating with 0 left);
@@ -437,6 +441,8 @@ type** (key `hv_rounds`) says which of two:
   round stays one). A player who joins mid-round is a Hero;
   a Villain who left comes back a Villain ("Leaving and coming back"). A round does not start with every player a Villain. The
   taken out player's own game gets them up at once (`coop_dbno.h`: a Villain is never down).
+- **The title screen** is no way around the limit for a Hero who is out: their game keeps telling `spectating`, and they
+  watch again once a save is loaded. Known gap: going there while downed with a respawn left costs none.
 - **Leaving and coming back**: a Villain who leaves while the mode runs (quits, or is not back within the 30 s of a drop) and
   joins again is a Villain again, with the lives, cooldown and Malice they left with. The server knows them by their
   player key or their rejoin token, never by name; a new player is a Hero. They come back a Hero if the host kicked
@@ -444,6 +450,13 @@ type** (key `hv_rounds`) says which of two:
   since); so do the infected and a
   Villain who had asked out, once that round has ended. The last Villain leaving still ends the round, no winner. An
   extra local player comes back a Hero.
+  A Hero is known the same way: the respawns used stay used, so quitting is no way around the limit, and the counts of
+  the other side stay too (Hero respawns and Villain lives both). Left while downed counts as not revived: a respawn, or
+  out with none left (the game that left still in that down when it is back says so at once: not yet; after 5 s of
+  silence the next down is a new one). A Hero who was out watches again:
+  the server says so with a `DBNO_STATE` of their own number, state spectating (in a round with Infection they come back
+  a Villain). All of it is forgotten when everyone's counts are full again: a round starts or ends, the host changes the
+  number, stops or restarts the mode. A kicked player and an extra local player start with full counts.
 - **Down but not out with Villains**: Villains are never counted as "up" (a spirit revives nobody and is no one to
   come up beside). When every Hero is down at once, DBNO's out (state 2, every game's Game Over) is kept in Open world
   only if no Hero has a respawn left: a Hero with one comes back at the entrance after three seconds with nobody up
