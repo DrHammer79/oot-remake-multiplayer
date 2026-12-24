@@ -1177,9 +1177,8 @@ public:
                 }
                 const auto rest = rests.find(a);
                 const bool gives = rest == rests.end() || Sync::GivesOwnPlayBack(w->second.first, rest->second);
-                if (replay && !gives) {
-                    LOG_INFO(Core, "coop: objects: {:#x} became ours: its own AI's '{}' is its rest: not played over "
-                                   "its move (fix-plant-stays-hidden-0152)", a, w->second.first);
+                if (replay && !gives && SteadyMs() - w->second.second <= kWakeReplayMs && rest_wakes_.size() < 64) {
+                    rest_wakes_.emplace_back(a, w->second.first);  // (said at the next frame, if it would have played)
                 }
                 if (replay && gives && SteadyMs() - w->second.second <= kWakeReplayMs && wakes_.size() < 64) {
                     wakes_.emplace_back(a, w->second.first);
@@ -1533,6 +1532,7 @@ public:
                 work_node_starts_ = std::exchange(node_starts_, {});
             }
             next_node_start_ = 0;
+            work_rest_wakes_ = std::exchange(rest_wakes_, {});
             Unalias(guest);
             work_wakes_ = std::exchange(wakes_, {});
             next_wake_ = 0;
@@ -1658,6 +1658,13 @@ public:
         if (!after_call && aim_) {
             if (auto c = AimStep(guest)) {
                 return c;
+            }
+        }
+        for (const auto& [actor, name] : std::exchange(work_rest_wakes_, {})) {
+            const u64 controller = Alive(guest, actor) ? Controller(guest, actor) : 0;
+            if (controller != 0 && SlotName(guest, controller) != name) {
+                LOG_INFO(Core, "coop: objects: {:#x} became ours: its own AI's '{}' is its rest: not played over "
+                               "its move (fix-plant-stays-hidden-0152)", actor, name);
             }
         }
         while (next_wake_ < work_wakes_.size() && block_ != 0) {
@@ -2696,6 +2703,9 @@ private:
     // Issue 157: the animation each copy's own AI last chose that we put
     // back (name, steady ms), and the ones to give back once it is ours.
     static constexpr u64 kWakeReplayMs = 8000;
+    // fix-plant-stays-hidden-0152: rest animations not given back (Release), for the log line alone.
+    std::vector<std::pair<u64, std::string>> rest_wakes_;
+    std::vector<std::pair<u64, std::string>> work_rest_wakes_;
     std::unordered_map<u64, std::pair<std::string, u64>> wanted_;
     std::unordered_map<u64, std::string> shown_;  // the owner's animation each copy's slot 0 last showed
     std::vector<std::pair<u64, std::string>> wakes_;
