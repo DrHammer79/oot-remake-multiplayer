@@ -1076,6 +1076,8 @@ jobs:
         run: powershell -NoProfile -ExecutionPolicy Bypass -File tools/release/tests/problem_report_test.ps1
       - name: Kit problem report sending tests
         run: powershell -NoProfile -ExecutionPolicy Bypass -File tools/release/tests/problem_send_test.ps1
+      - name: Kit player report (from the game) tests
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File tools/release/tests/player_report_test.ps1
       - name: Kit dependency licence tests
         run: powershell -NoProfile -ExecutionPolicy Bypass -File tools/release/tests/kit_deps_test.ps1
       - name: CI runner hook tests
