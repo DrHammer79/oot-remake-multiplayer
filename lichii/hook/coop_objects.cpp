@@ -6433,8 +6433,7 @@ private:
         std::vector<CoopSwitchShare::Seen> seen;
         std::optional<CoopHook::EmulatorMemory> memory;
         const u64 link = OurLinkActor().value_or(0);
-        // Our own player on the switch, and its plate not up: one answer for the share and the look.
-        const auto our_link_on = [&r, link](u64 actor) {
+        const auto our_link_over = [&r, link](u64 actor) {
             if (link == 0) return false;
             const auto at = [&r](u64 a) {
                 coop::protocol::Vec3 v{};
@@ -6446,7 +6445,11 @@ private:
             CoopLiftRide::Lift l;
             l.address = actor;
             l.position = at(actor);
-            return !CoopLiftRide::Stood({l}, {at(link)}).empty() &&
+            return !CoopLiftRide::Stood({l}, {at(link)}).empty();
+        };
+        // Our own player on the switch, and its plate not up: one answer for the share and the look.
+        const auto our_link_on = [&r, &our_link_over](u64 actor) {
+            return our_link_over(actor) &&
                    !CoopSwitchLook::ShowsUp(
                        CoopOcarina::AsSlotCommands([&r](u64 a) { return r.Get<u64>(a); }, actor));
         };
@@ -6507,7 +6510,7 @@ private:
             EventLooks(system, scene, !sync_.OthersHere(server_now_us).empty(), looks);
             auto& looker = CoopSwitchLook::TheLooker();
             std::vector<CoopSwitchLook::Look> here;
-            for (const ShareSwitch& s : share_switches_) here.push_back({s.address, s.name});
+            for (const ShareSwitch& s : share_switches_) here.push_back({s.address, s.name, our_link_over(s.address)});
             for (CoopSwitchLook::Look& look : looks) {  // our own player on it too: its let-go is not forced
                 look.ours = look.ours || our_link_on(look.address);
             }

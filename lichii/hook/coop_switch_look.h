@@ -80,7 +80,7 @@ inline constexpr std::uint64_t kWantMs = 2000;    // no walk this long (a load):
 inline constexpr std::uint64_t kAwakeMs = 5000;   // a switch told, or let go, is kept awake this long
 inline constexpr std::uint64_t kCheckMs = 1000;   // a told switch is read back this often
 inline constexpr int kRetells = 5;                // told again at most, one hold
-inline constexpr std::uint64_t kRiseMs = 3000;    // a button let go that is not up by then: its slider is put back anyway
+inline constexpr std::uint64_t kRiseMs = 3000;    // a button let go that is not up by then is said, and no longer kept awake
 
 // The button's slider, as the game's own nodes walk it (QueryPhysicsSliderConstraintIsOnTheEdge, main+0xc0b810).
 namespace slider {
@@ -127,7 +127,8 @@ private:
 class Looker {
 public:
     // Present thread, each objects walk: every switch that is on for another player now. `here`: every switch of this
-    // walk (names read during the call only): an input is stored only when no other switch of its kind shares it.
+    // walk (names read during the call only): an input is stored only when no other switch of its kind shares it. Its
+    // `ours`: our own player stands on it, whatever it shows (a plate just let go shows up already).
     void Want(const std::vector<Look>& on, const std::vector<Look>& here, std::uint64_t main, std::uint64_t now_ms);
     // The svc caller (CoopCallers contract, as CoopTorchFlame::Flame).
     std::optional<CoopPuppet::Call> Step(CoopPuppet::Guest& guest, bool after_call, std::uint64_t result,
@@ -146,11 +147,11 @@ private:
         bool ours = false;             // Look::ours at any walk of this hold
         bool look_only = false;        // Look::look_only; once told by its input it stays so
         bool no_input = false;         // its BootUp cannot be set: shown as if look_only
-        bool on_it = false;            // Look::ours of the last walk
+        bool on_it = false;            // our own player is on it, as of the last walk
         Slid slid = Slid::no;
         bool no_slider = false;        // none found, or its ends make no sense: said once
         float up_end = 0.0f, pressed_end = 0.0f;  // the slider's own, while slid
-        float y[2] = {};               // its bodies' height before
+        std::optional<float> y[2];               // its bodies' height before
         std::uint64_t rise_ms = 0;     // the up end was put back
         std::size_t step = 0;          // of the kind's steps, done so far
         int retells = 0;
