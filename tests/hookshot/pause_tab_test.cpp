@@ -416,6 +416,28 @@ TEST_CASE("pause tab: co-op ended in the friend's save: the note keeps its heade
     }
 }
 
+TEST_CASE("pause tab: a kick's and a ban's note is in the menu's language, both sentences") {
+    for (const char* code : {"zh-Hans", "zh-Hant"}) {
+        CAPTURE(code);
+        CoopI18n::ForceLanguage(code);
+        for (const char* note : {"The host took you out of the game. You can Join again.",
+                                 "The host banned you from this game. You cannot join that game again."}) {
+            CAPTURE(note);
+            for (const bool in_save : {false, true}) {
+                SessionView v;
+                v.says = note;
+                if (in_save) v.says += std::string(" ") + kStillInCoopSave;
+                std::string all;
+                for (const ListLine& l : DetailLines(v)) all += l.name;
+                CHECK(all.find("The host") == std::string::npos);
+                CHECK(all.find("again") == std::string::npos);
+                CHECK(all.find(CoopI18n::Tr(kHostEndedHeader)) != std::string::npos);
+            }
+        }
+        CoopI18n::ForceLanguage(nullptr);
+    }
+}
+
 TEST_CASE("pause tab: the details list on the right: the session, why co-op failed, the release") {
     // In no session: the header says so, auto-rejoin, and the release last (its brand left off).
     SessionView idle;
