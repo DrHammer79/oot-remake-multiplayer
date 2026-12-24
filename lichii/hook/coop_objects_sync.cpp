@@ -6012,10 +6012,11 @@ void Sync::HoldEncounters(std::uint64_t now_us) {
         const bool ours = std::any_of(objects_.begin(), objects_.end(), [&](const auto& e) {
             return e.second.id == it->first && e.second.dead_at == 0 && !CopyGoing(e.first);
         });
-        if (!ours && std::any_of(decided_.begin(), decided_.end(), [&](const auto& e) {
-                return e.second.removed && e.second.id == it->first && HeldByOurEvent(e.second.address);
+        if (!ours && std::any_of(objects_.begin(), objects_.end(), [&](const auto& e) {
+                return e.second.id == it->first && HeldByOurEvent(e.first);
             })) {
-            // A310: our event still has the copy of the one before it: the new one is made once that one is gone.
+            // A310: our event still has the one before it, dead or removed by its owner (the director's copy or our
+            // game's own one): the new one is made once that one is gone.
             h.heard_us = now_us;
             h.near_us = 0;
             ++it;
