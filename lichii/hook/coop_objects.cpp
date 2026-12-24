@@ -7855,6 +7855,12 @@ private:
         return held;
     }
 
+    // Which actor stands at `a` (coop_actor_live.h); nullopt: no live one.
+    static std::optional<CoopActorLive::Body> BodyAt(Reader& r, u64 a) {
+        return CoopActorLive::BodyOf(
+            a, [&r](std::uint64_t at, auto* out, std::size_t size) { return r.Read(at, out, size); });
+    }
+
     bool Collect(Reader& r, std::vector<Seen>& out) {
         gimmicks_.clear();  // dungeon gimmicks for the probe
         ride_lifts_.clear();  // jabu-lifts (#65)
@@ -8008,7 +8014,8 @@ private:
                     return (hash == 0 || hash == ~u64{0}) && r.Name(e.address) == e.name;
                 });
             }
-            extras_.Keep(actors);  // (a whole walk: List) one whose actor is gone frees its address
+            // (a whole walk: List) one whose actor is gone frees its address; one asleep keeps its id
+            extras_.Keep(actors, [&](u64 a) { return BodyAt(r, a); });
             extras_.Bind(live);
             std::map<u64, u64> horde;
             for (const auto& [key, actor] : CoopSpawn::TheDirector().Live()) {
@@ -8485,6 +8492,9 @@ private:
                 s.address = a;
                 s.name = known.first;
                 s.hash = known.second;
+                if (s.hash == 0 || s.hash == ~u64{0}) {
+                    s.body = BodyAt(r, a);  // fix-enemy-double-on-return-0152: told again after it slept
+                }
                 for (std::size_t i = 0; i < 3; ++i) {
                     s.position[i] = r.Get<float>(a + kActorPosition + 4 * i).value_or(0.0f);
                 }
@@ -10843,6 +10853,31 @@ private:
         TheLinkLifeAt().store(now == 0 ? 1 : now);
         GiveDbno(r, link, value->first + 8, life, adult);
     }
+    // Solo after a session (coop_hook.cpp): our Link's actor and life only, until co-op's last state is off him.
+    u64 solo_link_ms_ = 0;
+
+public:
+    void SoloLink(Core::System& system) {
+        const u64 now = SteadyNowMs();
+        if (now - solo_link_ms_ < kRogueWalkMs || !Ready(system)) {
+            return;
+        }
+        solo_link_ms_ = now;
+        Reader r(system.ApplicationMemory());
+        std::vector<u64> actors;
+        if (!List(r, actors)) {
+            return;
+        }
+        for (const u64 a : actors) {
+            const std::string name = r.Name(a);
+            if (name == "Player_Child" || name == "Player_Adult") {
+                RogueOurLink(system, r, a, name == "Player_Adult");
+                return;
+            }
+        }
+    }
+
+private:
     // Solo (no session: Share's early return): our own walk every kRogueWalkMs, the director's enemy list ours alone.
     static constexpr u64 kRogueWalkMs = 100;
     static constexpr unsigned kRogueLostMost = 2;  // build-trial-spots-0144 fix 4: a sealed room's lost entry, asked again
@@ -12958,6 +12993,13 @@ void GsItemsSolo(Core::System& system, bool event_running) {
 
 std::uint64_t SoloLinkBsa() { return SoloLinkBsaAtomic().load(std::memory_order_acquire); }
 int SoloLinkRiding() { return SoloLinkRidingAtomic().load(std::memory_order_acquire); }
+
+void SoloLink(Core::System& system) {
+    Objects& objects = Instance();
+    if (objects.share_) {
+        objects.SoloLink(system);
+    }
+}
 
 bool RogueBusy() {
     return CoopRogueEffectsGame::DevOn() || TheRogueBusy().load(std::memory_order_acquire);
