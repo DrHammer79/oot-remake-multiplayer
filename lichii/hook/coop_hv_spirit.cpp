@@ -287,6 +287,18 @@ std::optional<CoopDbno::Vec3> PassDoor(const Door& door, const CoopDbno::Vec3& a
                           door.foot[2] + side * door.face_x + out * door.face_z};
 }
 
+std::optional<float> Rise::Step(float y, float speed, std::uint64_t now_ms) {
+    if (speed == 0.0f) {
+        last_ms_.reset();
+        return std::nullopt;
+    }
+    const std::uint64_t last = last_ms_.value_or(now_ms);
+    last_ms_ = now_ms;
+    const std::uint64_t dt = now_ms > last ? std::min(now_ms - last, kRiseStepMaxMs) : 0;
+    if (dt == 0) return std::nullopt;  // (the first frame of a press)
+    return y + speed * static_cast<float>(dt) / 1000.0f;
+}
+
 bool AReachesGame(std::uint32_t do_action) {
     namespace action = CoopEnemyForms::action;
     return do_action == action::kCrawl || do_action == action::kClimb;

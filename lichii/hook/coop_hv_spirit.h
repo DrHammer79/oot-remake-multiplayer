@@ -167,6 +167,21 @@ std::string SideLine(bool villain, const std::optional<SideMove>& moved, std::si
 // `forward_z`: the camera's way along the ground, length 1.
 CoopDbno::Vec3 Velocity(float stick_x, float stick_y, float forward_x, float forward_z, bool up, bool down);
 
+// A291: X and B, by place. The Free move state adds the whole wanted speed to our Link's (main+0x728c60), but his own
+// walk sets that speed again after ours, flat and 0 with the stick at rest: the stick moves him, a speed up never does
+// (lanes NEXT2-105, NEXT250: X held for 4 s, height 0.000). So each game frame X or B is held his height goes one step
+// on from where he IS, through the game's own setter. No height is kept: a step is at most kRiseStepMaxMs long, so a
+// floor or a ceiling that pushes him back holds him, and with X and B let go nothing is written.
+inline constexpr std::uint64_t kRiseStepMaxMs = 50;  // a longer frame (a hitch, a load) moves no more than this
+class Rise {
+public:
+    // Each game frame: his height now and the speed asked (m/s, up +). The height to put him at, or nothing.
+    std::optional<float> Step(float y, float speed, std::uint64_t now_ms);
+
+private:
+    std::optional<std::uint64_t> last_ms_;  // the last frame of this press
+};
+
 // What a frame does with our own fairy (the PLAYER_FORM said and the copy on our game). A spirit whose place is not
 // known this frame (a load) keeps both as they are: only leaving the spirit clears them.
 enum class FairyStep : std::uint8_t { keep, show, clear };
@@ -191,6 +206,11 @@ std::optional<CoopDbno::Vec3> PassDoor(const Door& door, const CoopDbno::Vec3& a
 // crawl only. Doors are flown through, never opened; never a talk, a chest, a lift or an event's door, and never a
 // roll (no prompt), so a spirit uses no key and breaks nothing.
 bool AReachesGame(std::uint32_t do_action);
+
+// Whether the game's action prompt is hidden on a spirit's screen (A295: 'Pick Up' beside another player, 'Open' at a
+// door). Our hidden Link's picker still finds what is near him, but the spirit's A does not reach the game: the prompt
+// is shown only where A does (`a_reaches`), and while the spirit yields (the game's own event, menu or climb).
+constexpr bool HidesPrompt(bool active, bool yielding, bool a_reaches) { return active && !yielding && !a_reaches; }
 
 // fix-hv-barrier2 (lane NEXT2-114: held at the z -85 wall with no "stuck at" line). Held is judged by the way made along
 // the ask, not by standing still: pushed into a wall, our Link slides along it (x -3 to 4 there), so his place never

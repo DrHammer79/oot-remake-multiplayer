@@ -31,6 +31,7 @@
 #include "coop_life_gauge.h"
 #include "coop_lift_player.h"
 #include "coop_lift_player_game.h"
+#include "coop_lift_prompt.h"
 #include "coop_objects.h"
 #include "coop_puppet.h"
 #include "coop_spawn.h"
@@ -106,6 +107,14 @@ struct Shared {
 Shared& TheShared() {
     static Shared s;
     return s;
+}
+
+// Whether the spirit's A reaches the game now: a climb or a crawl, or a held boss door our own A makes the boss at. The
+// pad's A and the prompt on the screen (CoopHvSpirit::HidesPrompt) both go by this.
+bool AReaches(const Shared& s) {
+    const std::uint32_t action = s.do_action.load(std::memory_order_relaxed);
+    return s.do_known.load(std::memory_order_acquire) &&
+           (sp::AReachesGame(action) || AOpensHeldDoor(s.near_hold.load(std::memory_order_relaxed), action));
 }
 
 std::optional<std::uint64_t> ReadAt(CoopPuppet::Guest& guest, std::uint64_t at) {
@@ -192,6 +201,7 @@ private:
         active_ = main != 0 && s.active.load(std::memory_order_acquire);
         yield_ = active_ && s.yield.load(std::memory_order_acquire);
         hide_ = main != 0 && s.hide.load(std::memory_order_acquire);
+        if (!active_) CoopLiftPrompt::SetSpiritHides(false);  // (no spirit: the game's prompt)
         link_ = main != 0 ? CoopObjects::OurLinkActor().value_or(0) : 0;
         door_actors_ = std::move(door_actors);
         pending_ = Pending::none;
@@ -214,10 +224,12 @@ private:
             s.do_action.store(action.value_or(0), std::memory_order_relaxed);
             s.do_known.store(action.has_value(), std::memory_order_release);
         }
+        CoopLiftPrompt::SetSpiritHides(sp::HidesPrompt(active_, yield_, AReaches(s)));
         Doors(guest);
         Life(guest);
         Gravity(guest);
         Velocity(guest);
+        Height(guest);
         Unseen(guest);
     }
 
@@ -291,13 +303,29 @@ private:
         if (!active_ || yield_ || link_ == 0 || block_ == 0) return;
         TheShared().link_state.store(anchor_.LinkState(guest).value_or(-1), std::memory_order_relaxed);
         const auto controller = Controller(guest, tv::kSlotSetLinearVelocity, true);
-        if (!controller || !guest.Write(block_ + kBlockVelocity, velocity_.data(), sizeof velocity_)) return;
+        const std::array<float, 3> flat{velocity_[0], 0.0f, velocity_[2]};  // (X and B: Height)
+        if (!controller || !guest.Write(block_ + kBlockVelocity, flat.data(), sizeof flat)) return;
         CoopPuppet::Call c;
         c.function = controller->second;
         c.x[0] = controller->first;
         c.x[1] = block_ + kBlockVelocity;
         calls_.push_back(c);
         TheShared().speed_calls.fetch_add(1, std::memory_order_relaxed);
+    }
+
+    // A291: X and B, one step a frame through the game's own setter (sp::Rise). The height alone is written: x and z stay
+    // where his walk has taken him.
+    void Height(CoopPuppet::Guest& guest) {
+        float y = 0.0f;
+        const std::uint64_t at = link_ + CoopPuppet::addr::kActorPosition + 4;
+        const bool flying = active_ && !yield_ && link_ != 0 && guest.Read(at, &y, sizeof y);
+        const auto to = rise_.Step(y, flying ? velocity_[1] : 0.0f, NowMs());
+        if (!to || !guest.Write(at, &*to, sizeof *to)) return;
+        CoopPuppet::Call c;
+        c.function = main_ + CoopPuppet::addr::kSetMatrix;
+        c.x[0] = link_;
+        c.x[1] = 0;
+        calls_.push_back(c);
     }
 
     // The game's perception switch on our Link's emitter, as CoopDbno::Body's unseen, with our own key.
@@ -333,6 +361,7 @@ private:
     bool active_ = false, yield_ = false, malloc_asked_ = false, built_ = false;
     bool hide_ = false;  // (fix-hv-link-never-shown-0143: Shared::hide this frame)
     std::array<float, 3> velocity_{};
+    sp::Rise rise_;
     std::optional<std::int32_t> set_life_;
     std::vector<std::uint64_t> door_actors_;
 };
@@ -423,9 +452,7 @@ std::uint64_t OnPad(std::uint64_t buttons, const std::int32_t stick[4]) noexcept
     } else {
         s.raise_was.store(y_now, std::memory_order_relaxed);
     }
-    const std::uint32_t action = s.do_action.load(std::memory_order_relaxed);
-    const bool a = s.do_known.load(std::memory_order_acquire) &&
-                   (sp::AReachesGame(action) || AOpensHeldDoor(s.near_hold.load(std::memory_order_relaxed), action));
+    const bool a = AReaches(s);
     // design-hv-villain-world-0143 V1: A pressed at a Climb / Crawl prompt starts one of Link's own acts (Frame's
     // Yield); latched here, as a short press may fall between two frames.
     const bool a_now = (buttons & pad::a) != 0;
@@ -661,8 +688,8 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<st
         s.lines.push_back(std::move(line));
     }
 
-    // Flight: the stick along the camera's ground, X up, B down (the controller in the Free move state flies the
-    // speed's y; fix-pr-416-420-428-on-dev: no place move for the height, so floors and ceilings stay solid).
+    // Flight: the stick along the camera's ground, X up, B down (Caller::Height, by small steps of the place;
+    // the controller in the Free move state, so nothing puts him back on the floor).
     proto::Vec3 velocity{};
     if (active && !yielding) {  // (yielding: the game's own moves, no speed of ours)
         const float yaw = CoopFormCamera::LatestViewYaw().value_or(0.0f);
