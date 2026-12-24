@@ -1145,7 +1145,34 @@ std::variant<UnstuckPlan, UnstuckNo> PlanUnstuck(const UnstuckIn& in) {
     return plan;
 }
 
+namespace {
+
+std::uint64_t CooldownLeftS(const UnstuckIn& in) {
+    const std::uint64_t gone = in.now_us >= in.last_move_us ? in.now_us - in.last_move_us : 0;
+    const std::uint64_t left = gone < kUnstuckCooldownUs ? kUnstuckCooldownUs - gone : 0;
+    return (left + 999'999) / 1'000'000;
+}
+
+} // namespace
+
 std::string UnstuckLine(UnstuckNo no, const UnstuckIn& in) {
+    switch (no) {
+    case UnstuckNo::loading: return "Unstuck works once your game is loaded";
+    case UnstuckNo::event: return "No Unstuck during a cutscene or a talk";
+    case UnstuckNo::round: return "No Unstuck during a round";
+    case UnstuckNo::pvp_hit: return "No Unstuck while you are being fought";
+    case UnstuckNo::down: return "No Unstuck while you are down";
+    case UnstuckNo::carried: return "No Unstuck while you are carried";
+    case UnstuckNo::carrying: return "Put the player down first, then use Unstuck";
+    case UnstuckNo::cooldown: return "Unstuck is ready again in " + std::to_string(CooldownLeftS(in)) + " s";
+    case UnstuckNo::not_ground: return "Stand on the ground first, then use Unstuck";
+    case UnstuckNo::boss_fight: return "No Unstuck during your boss fight";
+    case UnstuckNo::no_entrance: return "Unstuck knows no entrance for this place";
+    }
+    return "Unstuck does not work right now";
+}
+
+std::string UnstuckLogText(UnstuckNo no, const UnstuckIn& in) {
     switch (no) {
     case UnstuckNo::loading: return "unstuck: wait until your game is loaded";
     case UnstuckNo::event: return "unstuck: not during a cutscene or a talk";
@@ -1155,9 +1182,7 @@ std::string UnstuckLine(UnstuckNo no, const UnstuckIn& in) {
     case UnstuckNo::carried: return "unstuck: not while carried";
     case UnstuckNo::carrying: return "unstuck: put the player down first";
     case UnstuckNo::cooldown: {
-        const std::uint64_t gone = in.now_us >= in.last_move_us ? in.now_us - in.last_move_us : 0;
-        const std::uint64_t left = gone < kUnstuckCooldownUs ? kUnstuckCooldownUs - gone : 0;
-        return "unstuck: wait " + std::to_string((left + 999'999) / 1'000'000) + " s";
+        return "unstuck: wait " + std::to_string(CooldownLeftS(in)) + " s";
     }
     case UnstuckNo::not_ground: return "unstuck: stand on the ground first";
     case UnstuckNo::boss_fight: return "unstuck: not during your boss fight";
@@ -1168,12 +1193,12 @@ std::string UnstuckLine(UnstuckNo no, const UnstuckIn& in) {
 
 std::string UnstuckDoneLine(const UnstuckPlan& plan) {
     if (plan.kind == UnstuckPlan::Kind::fight_arrival) {
-        return "unstuck: at your spot in the boss room";
+        return "You are back at your spot in the boss room";
     }
     if (plan.walk_in) {
-        return "unstuck: at the entrance of this place: walk in through the boss door";
+        return "You are back at the entrance: walk in through the boss door";
     }
-    return "unstuck: at the entrance of this place";
+    return "You are back at the entrance";
 }
 
 void UnstuckWant::Press(std::uint64_t now_us, const std::optional<std::string>& scene) {
@@ -1298,9 +1323,9 @@ bool FallHeld(const UnstuckIn& in) {
 
 std::string FallDoneLine(const UnstuckPlan& plan) {
     if (plan.kind == UnstuckPlan::Kind::fight_arrival) {
-        return "unstuck: you kept falling: at your spot in the boss room";
+        return "You kept falling: back at your spot in the boss room";
     }
-    return "unstuck: you kept falling: at the entrance";
+    return "You kept falling: back at the entrance";
 }
 
 FallRescue::Step FallRescue::Tick(bool due, bool held, const std::optional<FallOther>& partner,
