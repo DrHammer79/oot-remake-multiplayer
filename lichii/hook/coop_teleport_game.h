@@ -84,6 +84,12 @@ std::optional<bool> TakeRespawnMove(Asker asker = Asker::dbno);
 // again): no other player's event may be asked of our game now (coop_hook.cpp drops them). Any thread.
 bool Underway();
 
+// fix-trial-age-pick-black-screen-0152: an area load of our game is on its way or arriving (LoadUnderway): the Trial of
+// Courage opens no pick and holds no world meanwhile. Any thread.
+bool MapUnderway();
+// One of the game's menus (- or + menu) is in front (the menu probe below). Any thread.
+bool MenuInFront();
+
 // teleport-load-0130: how this game tells whether one of the game's menus (- or + menu, any page) is in front; the
 // module sets it once at its start (CoopHookshot's GameMenuCovers). Not set (the emulator's own build): never in front.
 // The map change event is not asked while it is true (its load would wait for the menu: Local::menu). Any thread.
