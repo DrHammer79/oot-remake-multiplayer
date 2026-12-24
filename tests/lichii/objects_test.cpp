@@ -11815,6 +11815,49 @@ TEST_CASE("objects: A310, a copy our event is with stays until the event ends wh
     }
 }
 
+// The same with our game's own placed one (no director copy): killed in its owner's game, announced again meanwhile.
+TEST_CASE("objects: A310, our own one held by our event and announced again gets one copy, after the event") {
+    constexpr const char* kThief = "Enemy_MiddleBoss_GerudoThief";
+    constexpr std::uint64_t kHash = 0x5a17c0de0b1e0310ULL;
+    const proto::ObjectId id{proto::ObjectKind::placed, 0, kHash};
+    Sync b;
+    b.SetDeleteEvents(true);
+    b.SetPlayer(proto::Vec3{20.0f, 0.0f, 0.0f});
+    Seen thief = Enemy(0x900, kHash, 8, 1.0f, kThief);
+    std::uint64_t t = 100 * kMs;
+    Tick(b, t, {thief}, 2);
+    b.SetEvent(true, t += 10 * kMs, true);
+    thief.event_member = true;
+    Tick(b, t, {thief}, 2);
+    b.Receive(proto::ObjectRemove{1, id, 0, proto::RemoveReason::dead, {}});
+    Tick(b, t += 10 * kMs, {thief}, 2);
+    Tick(b, t += 60'000 * kMs, {thief}, 2);
+    const auto deleted = [&] {
+        const auto r = b.Removes();
+        return std::find(r.begin(), r.end(), 0x900) != r.end();
+    };
+    CHECK_FALSE(deleted());
+    proto::ObjectSpawn again;
+    again.player_number = 1;
+    again.id = id;
+    again.actor = kThief;
+    again.state.position = proto::Vec3{1.0f, 0.0f, 0.0f};
+    b.Receive(again);
+    for (int i = 0; i < 4; ++i) {
+        Tick(b, t += kEncounterWaitUs, {thief}, 2);
+    }
+    CHECK(b.Creates().empty());
+    CHECK_FALSE(deleted());
+    b.SetEvent(false, t += 10 * kMs);
+    thief.event_member = false;
+    Tick(b, t, {thief}, 2);
+    CHECK(deleted());
+    Tick(b, t += 10 * kMs, {}, 2);
+    Tick(b, t += kEncounterWaitUs, {}, 2);
+    Tick(b, t += kEncounterWaitUs, {}, 2);
+    CHECK(b.Creates().size() == 1);
+}
+
 // Row 212 (the owner's 0.11.8 playtest): player 2's cell guard was handed to player 1 (whose game only had a copy) by
 // the server's owner rules; it died there as player 1's own and player 1's cell logic ran the defeat event, the key
 // and the carpenter's rescue. Our own cell guard is listed with own_logic (the server keeps it with such a game); a
