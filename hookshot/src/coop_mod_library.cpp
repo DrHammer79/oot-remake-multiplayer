@@ -586,6 +586,7 @@ std::optional<Manifest> ParseManifest(std::string_view text, std::string_view fo
         return fail();
     }
     m.share_said = doc->Get("coop") != nullptr;
+    m.code_said = doc->Get("code") != nullptr;
     if (!id.empty()) {
         m.id = ManifestId(id, folder_name);
     }
@@ -694,14 +695,24 @@ std::string CountsLine(const Mod& mod) {
 namespace {
 
 // Mod::looks_only, look_files and world_file from the mod's files: names only, up to the first that is no own kind.
-void LooksOnly(Mod& mod) {
-    if (mod.has_exefs) {
-        mod.world_file = "exefs";
-        return;
-    }
-    if (!mod.manifest.code.empty()) {
+// `script`: its mod.toml may name a Longshot 4 script (or could not be read).
+void LooksOnly(Mod& mod, bool script) {
+    if (mod.manifest.code_said) {
         mod.world_file = "code";
         return;
+    }
+    if (script) {
+        mod.world_file = "mod.toml's script";
+        return;
+    }
+    // What Longshot 4 takes from a mod's folder beside romfs (its loader/mod.rs: RowKind::Files, ROMFS_PARTS, patches/):
+    // code, cheats, more game files and changed keys of the game's data.
+    for (const char* const dir : {"exefs", "exefs_patches", "cheats", "patches", "romfslite", "romfs_ext"}) {
+        std::error_code ignore;
+        if (fs::exists(mod.folder / dir, ignore)) {
+            mod.world_file = dir;
+            return;
+        }
     }
     if (!mod.has_romfs) {
         return;
@@ -760,8 +771,13 @@ void Found(const fs::path& dir, const std::string& name, bool off, std::vector<M
     }
     // Longshot 4's mod.toml (OOTRR >= 0.9.1's seeds have only that): the row id Longshot gives the folder, and the
     // version the Mods tab shows when there is no mod.json (row 519: a seed's version, not "0").
+    bool script = false;
     if (fs::is_regular_file(dir / kTomlManifestFile, ec)) {
-        if (const auto text = ReadFile(dir / kTomlManifestFile, kMaxManifestBytes)) {
+        const auto text = ReadFile(dir / kTomlManifestFile, kMaxManifestBytes);
+        // (a script or a content module needs the key "runtime"; the word anywhere counts, the safe side: ours is no
+        // TOML reader)
+        script = !text || text->find("runtime") != std::string::npos;
+        if (text) {
             const TomlManifest toml = ReadTomlManifest(*text);
             if (TomlIdOk(toml.id)) {
                 mod.toml_id = toml.id;
@@ -786,7 +802,7 @@ void Found(const fs::path& dir, const std::string& name, bool off, std::vector<M
             mod.code = file;
         }
     }
-    LooksOnly(mod);
+    LooksOnly(mod, script);
     out.push_back(std::move(mod));
 }
 
