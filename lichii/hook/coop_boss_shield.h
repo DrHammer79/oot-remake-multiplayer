@@ -102,7 +102,7 @@ inline Table& TheTable() {
 // read 0 once. Never down (solo): the state as read.
 class Own {
 public:
-    // Once a frame (coop_boss_game.cpp Frame), our Link's DBNO state.
+    // Once a frame (coop_boss_game.cpp Frame): our Link is down (DBNO), or dead in a session.
     void SetDown(bool down) {
         if (down) broken_.store(true, std::memory_order_relaxed);
         down_.store(down, std::memory_order_relaxed);
