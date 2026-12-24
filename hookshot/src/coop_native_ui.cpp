@@ -1317,6 +1317,7 @@ bool TalkWindow::Show(Game& game, TextRing& ring, const Shown& page, std::uint64
     if (!up && !Open(game, screen, addr::kInfoOpenMode)) return false;
     if (!up) since_ = now_ms;
     page_ = true;
+    left_open_ = false;
     until_ = now_ms + static_cast<std::uint64_t>(page.seconds * 1000.0f);
     return true;
 }
@@ -1325,15 +1326,24 @@ void TalkWindow::End(Game& game, const TextRing& ring) {
     if (!page_) return;
     page_ = false;
     const std::uint64_t screen = TalkScreen(game);
+    left_open_ = screen == 0;   // (a load: shut by Step once the window is back)
     if (screen != 0 && Holding(game, ring) == Holds::kOurs) CloseScreen(game, screen);   // (never a text not ours)
     ours_ = 0;
     tint_.Restore(game, ring);
 }
 
 bool TalkWindow::Step(Game& game, TextRing& ring, std::uint64_t now_ms) {
+    if (left_open_ && !page_ && TalkScreen(game) != 0) {
+        // The game keeps the window open over a load: a page of ours that was up then is shut here.
+        left_open_ = false;
+        if (Holding(game, ring) == Holds::kOurs) CloseScreen(game, TalkScreen(game));
+        ours_ = 0;
+        tint_.Restore(game, ring);
+    }
     if (!page_) return false;
     if (TalkScreen(game) == 0) {   // (gone: the title, a load)
         page_ = false;
+        left_open_ = true;
         ours_ = 0;
         return false;
     }

@@ -1448,6 +1448,29 @@ TEST_CASE("native ui: chat-box-340: the chat window never covers a text not ours
     CHECK(w.g.CallsTo(kClose).empty());
 }
 
+TEST_CASE("chat-row-stuck: a chat window up when a load begins is shut after it, the game's own text never") {
+    for (const bool ended_in_load : {false, true}) {
+        for (const bool games : {false, true}) {
+            CAPTURE(ended_in_load);
+            CAPTURE(games);
+            TalkWorld w;
+            ui::TalkWindow t;
+            REQUIRE(t.Show(w.g, w.ring, Line("Saria", "hi there"), 1000));
+            w.TalkUp();
+            REQUIRE(t.Step(w.g, w.ring, 1100));
+            w.g.Put<std::uint64_t>(kScreens + 16, 0);   // the load: the window is not listed
+            if (ended_in_load) t.End(w.g, w.ring);
+            CHECK_FALSE(t.Step(w.g, w.ring, 1200));
+            CHECK(w.g.CallsTo(kClose).empty());
+            w.g.Put<std::uint64_t>(kScreens + 16, kTalk);   // back, still open
+            if (games) w.g.Put<std::uint64_t>(kMsgBox + ui::addr::kBoxText, 0x12345678);
+            CHECK_FALSE(t.Step(w.g, w.ring, 9000));
+            CHECK_FALSE(t.Step(w.g, w.ring, 9100));
+            CHECK(w.g.CallsTo(kClose).size() == (games ? 0u : 1u));   // once
+        }
+    }
+}
+
 TEST_CASE("native ui: chat-box-340: no chat window (an older pack): nothing shown, nothing called") {
     World w;   // (the banner only)
     w.g.panes[{kLayout, At(ui::addr::kNameT_Text_00)}] = kPane;
