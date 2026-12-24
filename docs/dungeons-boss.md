@@ -930,6 +930,13 @@ is out, its target; every other game makes the calls on the shield their copy we
   now (log: `not shown ... state not read`), and the owner lists the end too when the record of its beam cannot be read
   any more. A record that sleeps before its shot does not hang: it is prepared again once, its new body goes on NoHit
   first, and the beam is shown and ended.
+- **The first prepared one (twinrova-beam-both-5).** Seen in two games: no reflect was shown on the other screen, either
+  way. The shield's AI asks its shoot for record -1, "the first prepared one". The copy looked for the body of record -1,
+  found none and gave up after 500 ms. It now finds the first prepared record and names it in the call.
+- **What is open is always closed (twinrova-beam-both-5).** A copy's body that was hidden for a moment dropped its shield's
+  list, and the list began again with a beam still open; a shoot given up left its record prepared. The shield's list is
+  now kept for 1 s without the body, a shield no longer listed has its beam ended, and a refused shoot's record is put
+  back. Why a player's own list ends in the middle of a fight is not known; the log says it (`our shield's list ends`).
 - **Alone** nothing is kept, sent or asked.
 - Code `coop_shield_shots.{h,cpp}`. Log: `coop: shield shots: ...`. Tests: shield_shots_test, codec_test (components 14
   and 15), sampler_test. Not yet shown by a run.
