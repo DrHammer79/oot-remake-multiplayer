@@ -512,7 +512,7 @@ private:
         bool own_setting = false;
         bool own_appear = false;  // ... and it is her own Appear (kAskScenes), not a room's appear setting
         // fix-gohma-retry-freeze-0152: ... asked through our copy of another player's boss; and since when that copy
-        // has shown a pre-battle animation in it without a break (0: not now). AppearHang.
+        // has shown a pre-battle animation in it without a break (0: not now). kAppearHangUs.
         bool copy_appear = false;
         std::uint64_t wait_since = 0;
         bool kept_said = false;  // logged once that it is not skipped
@@ -595,7 +595,7 @@ private:
     std::array<std::uint32_t, kBossCount> in_{};    // bit: player number (0: our own Link)
     std::array<std::optional<bool>, kBossCount> wait_{};  // NoteWait's last reading in this visit
     std::array<bool, kBossCount> waited_{};  // ... and whether one said "in her wait" in this visit
-    std::array<bool, kBossCount> wait_now_{};  // NoteWait's newest reading is "a pre-battle animation" (AppearHang)
+    std::array<bool, kBossCount> wait_now_{};  // NoteWait's newest reading is "a pre-battle animation" (kAppearHangUs)
     std::array<std::uint64_t, kBossCount> own_event_at_{};  // NoteWait's own_event, last
     std::array<std::uint32_t, kBossCount> near_{};  // ... said in_room only
     // A dropped connection (PLAYER_LEFT timed_out): they may be back within the server's seat hold, still in the room,

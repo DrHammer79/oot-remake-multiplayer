@@ -876,8 +876,8 @@ private:
     void Aim(CoopPuppet::Guest& guest, std::uint64_t actor, Entry& e);
 
     mutable std::mutex mutex_;
-    std::map<std::uint64_t, Entry> entries_;
-    std::vector<std::uint64_t> waiting_;  // SetWaiting  // by actor
+    std::map<std::uint64_t, Entry> entries_;  // by actor
+    std::vector<std::uint64_t> waiting_;  // SetWaiting (actors)
     Counts counts_{};
     std::vector<std::string> notes_;
     std::vector<std::string> fight_lines_;           // (TakeFightLines)
