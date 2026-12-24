@@ -4770,8 +4770,6 @@ int World(std::uint32_t event, std::uint64_t a, std::uint64_t b) {
                 // The record's attacker word is a handle (CoopHitReplay::ResolveAttacker): the actor the game
                 // takes.
                 const std::uint64_t attacker = CoopHitReplay::ResolveAttacker(rec, CoopRuntimeRead);
-                CoopPvpNative::Vec3 from{};
-                std::memcpy(from.data(), &rec[CoopHitReplay::kRecFrom], sizeof from);
                 std::optional<std::int32_t> life_before;
                 std::uint64_t value = 0;
                 std::int32_t life = 0;
@@ -4784,7 +4782,7 @@ int World(std::uint32_t event, std::uint64_t a, std::uint64_t b) {
                 if (CoopFormCopiesGame::RefuseOwnFormBite(attacker)) {
                     *sum = 0;
                 } else {
-                    *sum = CoopPvpNativeGame::OnOurLinkStep(attacker, from, *sum, life_before,
+                    *sum = CoopPvpNativeGame::OnOurLinkStep(attacker, *sum, life_before,
                                                             rec[CoopHitReplay::kRecStrength]);
                 }
                 CoopObjects::NoteOurLinkStepHit(id, rec, *sum);
