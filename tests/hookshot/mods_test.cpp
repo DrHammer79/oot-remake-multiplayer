@@ -926,6 +926,9 @@ TEST_CASE("mods: a mod with only looks, sound, screen or text files is the playe
     CHECK(CountsNote(by("mixed")) == "Changes the game (rsdb): in co-op it must match the host's.");
     CHECK(CountsNote(by("patch")) == "Changes the game (code patches): in co-op it must match the host's.");
     CHECK(CountsNote(by("code")) == "Changes the game (code): in co-op it must match the host's.");
+    CHECK(CountsNote(by("with exefs_patches")) == "Changes the game (code patches): in co-op it must match the host's.");
+    CHECK(CountsNote(by("script")) == "Changes the game (a script): in co-op it must match the host's.");
+    CHECK(CountsNote(by("with cheats")) == "Changes the game (cheats): in co-op it must match the host's.");
     CHECK(CountsNote(by("said everyone")) ==
           "Changes the game (its mod.json says so): in co-op it must match the host's.");
     CHECK(CountsNote(by("said own")) == "Yours alone (its mod.json says so).");

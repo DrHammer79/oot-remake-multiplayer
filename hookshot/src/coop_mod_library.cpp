@@ -700,8 +700,10 @@ std::string CountsNote(const Mod& mod) {
     std::string why;
     if (mod.manifest.share_said) {
         why = "its mod.json says so";
-    } else if (mod.world_file == "exefs") {
+    } else if (mod.world_file == "exefs" || mod.world_file == "exefs_patches") {
         why = "code patches";
+    } else if (mod.world_file == "mod.toml's script") {
+        why = "a script";
     } else {
         why = mod.world_file.substr(0, mod.world_file.find('/'));   // (the first folder in its romfs)
     }
