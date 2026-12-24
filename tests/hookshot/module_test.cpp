@@ -2714,6 +2714,42 @@ TEST_CASE("hookshot: the mods start before co-op at the game's start (start-orde
     CHECK(runtime.find("CoopShopSale::SetPlaysSeed(") < share);
 }
 
+TEST_CASE("hookshot: a player with no code mod has their mods matched too") {
+    // Start returns early with no code mod to load; the match ran only behind g_running, which that never set.
+    const std::string runtime = ReadFile(kRepo / "hookshot" / "src" / "coop_mods_runtime.cpp");
+    const auto share = runtime.find("    StartSharing();\n");
+    const auto ticks = runtime.find("    g_ticks = true;");
+    const auto no_code = runtime.find("    if (g_loader->CodeToLoad().empty()) {");
+    REQUIRE(share != std::string::npos);
+    REQUIRE(ticks != std::string::npos);
+    REQUIRE(no_code != std::string::npos);
+    CHECK(share < ticks);
+    CHECK(ticks < no_code);
+    CHECK(ticks < runtime.find("Env(\"HOS_COOP_MODS_CODE\")", share));
+    const auto step = runtime.find("    if (g_ticks) {");
+    REQUIRE(step != std::string::npos);
+    const auto match = runtime.find("        MatchTick();", step);
+    REQUIRE(match != std::string::npos);
+    CHECK(match < runtime.find("\n    }\n", step));
+    // The host's save does not load by itself while the mods are being matched.
+    const std::string title = ReadFile(kRepo / "hookshot" / "src" / "coop_title.cpp");
+    CHECK(title.find("return CoopSave::HostSaveReady() && !CoopModsRuntime::MatchHoldsLoad();") != std::string::npos);
+}
+
+TEST_CASE("hookshot: the title's own line says that the mods are being matched, not 'load any save'") {
+    // The title shows no chat: the match's notices were only in the log there (rc3 lane, 2026-12-24).
+    const std::string runtime = ReadFile(kRepo / "hookshot" / "src" / "coop_mods_runtime.cpp");
+    CHECK(runtime.find("g_match_note.Count({f.off_names, on_names, f.refused, f.builds}, out.restart_at_ms);") !=
+          std::string::npos);
+    CHECK(runtime.find("MatchOutcome(CoopMatchHost::kRestartByHand);") != std::string::npos);
+    CHECK(runtime.find("MatchOutcome(CoopMatchHost::kNotTaken);") != std::string::npos);
+    CHECK(runtime.find("|| g_match_restart_ms != 0 || note.holds;") != std::string::npos);
+    const std::string title = ReadFile(kRepo / "hookshot" / "src" / "coop_title.cpp");
+    CHECK(title.find("wait_line = match.now ? match.line : g_wait.Line();") != std::string::npos);   // the title's menu
+    CHECK(title.find("if (match_line) look.hint = match.line;") != std::string::npos);   // co-op's page on it
+    CHECK(title.find("const std::string line = match.now ? match.line : g_wait.Line()") != std::string::npos);   // no hint line
+}
+
 TEST_CASE("hookshot: F1 in free play opens co-op's - menu, elsewhere Longshot's F1 menu with co-op's tabs") {
     // (menu-polish-01113, A #100: co-op's home is the game's - menu; the F1 tabs are Longshot's ImGui menu, not the game's)
     const std::string module = ReadFile(kRepo / "hookshot" / "src" / "coop_hookshot.cpp");
@@ -3697,6 +3733,13 @@ TEST_CASE("hookshot: rca-trial-start-warp-0144: the trial's steps wait for our L
     CHECK(glue.find("map_retry &&") == std::string::npos);
     CHECK(glue.find("g.map_ask.Tick(local, main_base != 0, game_now)") != std::string::npos);
     CHECK(glue.find("local.link = reading->link_actor;") != std::string::npos);
+    // fix-trial-first-shrine-elsewhere-0152: a Link of the scene before is no Link of the arena's walk, in a session and
+    // solo; the walk's own Link, never the last one's address.
+    CHECK(glue.find("local.not_here = !g.link_home.Here(local.scene.value_or(\"\"), link, id);") != std::string::npos);
+    const std::string walk = ReadFile(kRepo / "lichii" / "hook" / "coop_objects.cpp");
+    CHECK(walk.find("RogueLink(r, scene, rogue_link_, rogue_link_here_, walk);") != std::string::npos);
+    CHECK(walk.find("RogueLink(r, *scene, link, here, walk);") != std::string::npos);
+    CHECK(walk.find("if (link == 0 || !here) {") != std::string::npos);
     CHECK(glue.find("if (CoopSave::OnTitle()) DropMapChange(") != std::string::npos);
     // Heroes vs Villains: the session over, another setup, arrived or given up: its ask ends too.
     const std::string place = ReadFile(kRepo / "lichii" / "hook" / "coop_hv_place_game.cpp");

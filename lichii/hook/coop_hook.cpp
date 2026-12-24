@@ -716,6 +716,16 @@ void ApplyEventOwner(coop::host::PlayerReading& reading) {
 }
 
 void SoloNotice(std::string line);   // (below: g_solo_chat)
+// The others' problem reports (REPORT_OFFER) until TakeReportOffers: the network thread adds, the frame takes.
+std::mutex g_report_offers_mutex;
+std::vector<ReportOfferIn> g_report_offers;   // (g_report_offers_mutex)
+std::atomic<bool> g_report_offers_new{false};
+void KeepReportOffer(ReportOfferIn offer) {
+    std::lock_guard lock(g_report_offers_mutex);
+    if (g_report_offers.size() >= 8) g_report_offers.erase(g_report_offers.begin());
+    g_report_offers.push_back(std::move(offer));
+    g_report_offers_new.store(true, std::memory_order_release);
+}
 
 // See Coop::lent_keys_.
 coop::host::LentKeys& TheLentKeys() {
@@ -825,8 +835,10 @@ public:
         if (flag_error.empty() && seed_gifts_) {
             CoopShopSale::MergeSeedGifts(session.shared);  // (two are story flags too: already in the list)
             const std::size_t ends = CoopQuests::MergeSeedQuests(session.shared, CoopQuests::On());
+            const std::size_t marks = CoopShopSale::MergeSeedMarks(session.shared);
             LOG_INFO(Core, "coop: gifts: randomizer: sharing {} paid flags and {} quest ends (diving game, Treasure "
-                           "Chest Game, 100 tokens, Lost Dog, Lake Hylia's sun, potion shop)", CoopShopSale::kSeedGifts.size(), ends);
+                           "Chest Game, 100 tokens, Lost Dog, Lake Hylia's sun, potion shop) and {} tracker marks",
+                     CoopShopSale::kSeedGifts.size(), ends, marks);
         }
         if (flag_error.empty() && shop_sale_) {
             const std::size_t added = CoopShopSale::Merge(session.shared);
@@ -1174,6 +1186,9 @@ public:
             for (const auto& f : CoopShopSale::kSeedGifts) {
                 session_->share_pickup_named(coop::protocol::FlagKey(f.hash, std::uint16_t{0}));
             }
+            for (const auto& f : CoopShopSale::kSeedMarks) {  // done once, marked in everyone's tracker
+                session_->share_pickup_named(coop::protocol::FlagKey(f.hash, std::uint16_t{0}));
+            }
         }
         if (item_pickups_) {  // issue 89: every Gold Skulltula's key, and the token count guarded by them
             std::vector<coop::protocol::FlagKey> skulltulas;
@@ -1402,9 +1417,15 @@ public:
                 CoopLinkLife::GameLinkLife link(system, base_);   // (MaxLife: our Link's component first)
                 CoopCheats::Frame(*game_store, &link);
             }
+            // (fix-boss-retry-cannot-exit-0152: after our save load every frame outside an event until its quests
+            // were read once, not once a second: the game's no-escape check runs on the first frame after its boot
+            // event.)
+            const bool quests_in_event = reading && reading->event_running.value_or(false);
+            const bool load_check = !quests_in_event && saved_fight_tries_ > 0 && !saved_fight_read_ &&
+                                    CoopBossBeaten::LoadCheckOpen(CoopEvery::NowUs());
             if (sharing_ && load_mend_.ready() && CoopStory::On() &&
-                quest_catch_up_.Due(CoopEvery::NowUs())) {
-                CatchUpQuests(*memory, reading && reading->event_running.value_or(false));  // issues 173, 171
+                (load_check || quest_catch_up_.Due(CoopEvery::NowUs()))) {
+                CatchUpQuests(*memory, quests_in_event);  // issues 173, 171
                 // Row 333: the fortress's carpenter count follows the shared rescues (only with our event state
                 // known: our own rescue adds to it inside its event, before its flags are set).
                 FollowCarpenters(*memory, !(reading && reading->event_running.has_value() &&
@@ -1468,6 +1489,7 @@ public:
                     // row 117: Ruto's Letter spent once shown in any game
                     MendLetters(*memory, reading && reading->event_running.has_value() &&
                                              !*reading->event_running);
+                    SayLostDog(*memory, reading && CoopQuests::InLostDogScene(reading->scene));
                     if (CoopStory::On()) {
                         CatchUpQuest(*memory, reading && reading->event_running.has_value() &&
                                                   !*reading->event_running);  // issue 130: the Kokiri Shop opens
@@ -1785,9 +1807,10 @@ public:
                     return true;  // a one-time gift another player got waits while our event runs (kOnceGifts)
                 }
                 if (seed_on && (CoopShopSale::SeedGiftWaits(key.hash, seed_here) ||
+                                CoopShopSale::SeedMarkWaits(key.hash, seed_here.in_event) ||
                                 (seed_here.in_event && CoopQuests::IsSeedQuest(key.hash)) ||
                                 std::find(seed_unready.begin(), seed_unready.end(), key.hash) != seed_unready.end())) {
-                    return true;  // a seed's prize another player got waits (kSeedGifts, SeedQuests)
+                    return true;  // a seed's prize another player got waits (kSeedGifts, kSeedMarks, SeedQuests)
                 }
                 if (rewards_on && coop::host::rewards::waits(key.hash, sale_here.in_event)) {
                     return true;  // bombchu bowling's clears: our own prize is paid and counted first
@@ -1871,15 +1894,19 @@ public:
             if (loads.loads != 0) {
                 // Row 1949: a fight step this save holds (shared into it by an older build) is put right once
                 // its quests read (CatchUpQuests). Not Game Over's Try Again: the game's own retry.
-                if (!loads.retry) {
-                    saved_fight_tries_ = kSavedFightTries;
-                    saved_fight_read_ = false;
-                    saved_fight_wants_.clear();
-                }
+                // fix-boss-retry-cannot-exit-0152: every load of ours, Try Again too, also checks the manager: a
+                // fight it kept that the save does not hold is moved out (MendSavedFights); until that check is over
+                // the game's no-escape request waits (CoopBossBeaten::RefuseNoEscape).
+                saved_fight_tries_ = kSavedFightTries;
+                saved_fight_read_ = false;
+                saved_fight_saved_ = !loads.retry;
+                saved_fight_wants_.clear();
+                if (sharing_ && CoopStory::On()) CoopBossBeaten::ArmLoadCheck(CoopEvery::NowUs());
                 // Row 360: the host's own load of a save of its playthrough keeps the group's progress.
                 // (A guest's answer is not used: FlagWatcher::decide_keep is the host's.)
                 session_->note_save_loaded(loads.retry,
                                            loads.retry ? std::nullopt : CoopSave::LoadedSlotSamePlay());
+                CoopBoss::OwnSaveLoaded();  // (each load: the report below names one a load window)
             }
             LOG_INFO(Core, "coop: save: the game {}",
                      loads.loads == 0 ? "starts loading a save (its own load node)"
@@ -1985,6 +2012,9 @@ public:
             event_result_.Leave();
             live_decider_.Leave();
             CoopSceneHold::TheBook().Loaded();
+            if (!report.save_load_native) CoopBoss::OwnSaveLoaded();  // (the game's own load nodes: above)
+            // (not Try Again or a kept load: no FLAG_RESET follows those)
+            if (report.hosting && !report.save_load_retry && !report.save_load_kept) CoopBoss::OwnLoadIn();
             if (report.hosting) heart_check_.Arm();  // rows 514/515: our own load (Try Again too): check again
             // Row 63: a loaded race save gets our race back, then keeps it. Another save (the player's own, still
             // in the game at the title) is never read into the race.
@@ -3220,8 +3250,12 @@ public:
         // Boss rooms together (docs/dungeons-boss.md). Issue 148: the room's
         // "shut in" flag says when we are past its door.
         std::optional<bool> boss_shut_in;
+        std::optional<bool> boss_beaten;  // fix-gohma-guest-pulled-0152: beaten in our game: its room is no fight
         if (memory && view.scene) {
             if (const CoopBoss::Room* room = CoopBoss::RoomOfScene(*view.scene)) {
+                boss_beaten = CoopBossBeaten::BeatenInGame(room->index, [&](std::uint32_t hash) {
+                    return coop::host::GameFlags(*memory).get_enum(hash);
+                });
                 if (const std::string_view flag = CoopBoss::ShutInFlag(*room); !flag.empty()) {
                     if (flag != boss_shut_in_name_) {  // hashed once, not every frame
                         boss_shut_in_name_ = flag;
@@ -3236,7 +3270,7 @@ public:
         CoopFrameTop::Here("time-to-boss");  // fix-283: the part that just ran (coop_frame_top.h)
         CoopBoss::Frame(system, view.game ? base_ : 0, view.scene, view.position,
                         reading && reading->event_running.value_or(false), boss_shut_in,
-                        world, report.server_now_us, reading && reading->in_menu.value_or(false));
+                        world, report.server_now_us, reading && reading->in_menu.value_or(false), boss_beaten);
         CoopFrameTop::Here("boss");  // fix-283: the part that just ran (coop_frame_top.h)
         // Heroes vs Villains setup Phase 2 (coop_hv_place.h): a started setup's place, asked of the map change here
         // (CoopTeleport::Frame below carries it out), and this save's entered dungeons for the host's Place row.
@@ -3665,6 +3699,17 @@ public:
     }
 
     void Notice(std::string line) { chat_.Add(std::move(line), true); }
+
+    // This Host or Join's own number in this run, from 1 (coop_hook.h, SessionSerial).
+    std::uint64_t Serial() const { return serial_; }
+
+    // Our problem report's offer to the others (coop_hook.h). Any thread.
+    bool SendReportOffer(const std::array<std::uint8_t, 16>& id) {
+        return session_->with_client([&](coop::net::Client& c) {
+            return c.state() == coop::net::State::connected && c.players().size() > 1 &&
+                   c.send(coop::protocol::ReportOffer{coop::protocol::kPlayerSelf, id});
+        });
+    }
 
     std::vector<ChatLine> ChatLines(bool history = false) const {
         std::vector<ChatLine> out;
@@ -4669,6 +4714,13 @@ private:
             return "P" + std::to_string(number);
         };
         switch (event.kind) {
+        case EventKind::message:
+            // design-ingame-bug-report-0153 phase 2A: another player's report went out (the module says it: TakeReportOffers)
+            if (const auto* o = std::get_if<coop::protocol::ReportOffer>(&event.message);
+                o && !CoopLobby::ChatHidden(o->player_number)) {
+                KeepReportOffer({o->player_number, name(o->player_number, {}), o->id});
+            }
+            break;
         case EventKind::welcomed:
             welcomed_once_ = true;
             sources_reset_ = true;  // deku-sync-fix: read on the frame
@@ -5760,6 +5812,7 @@ private:
     // ends the manager's asks too (CatchUpQuests), so a fight started within the tries is not asked out of.
     int saved_fight_tries_ = 0;
     bool saved_fight_read_ = false;
+    bool saved_fight_saved_ = false;  // the save's own fight steps are mended too (not after Game Over's Try Again)
     std::vector<CoopQuest::StepWant> saved_fight_wants_;
     void MendSavedFights(EmulatorMemory& memory, coop::host::GameFlags& flags, std::vector<CoopQuest::StepWant>& wants) {
         if (saved_fight_tries_ <= 0) return;
@@ -5773,6 +5826,30 @@ private:
                 };
                 const auto was = flags.get_enum(quest.hash);
                 read_any = read_any || was.has_value();
+                // fix-boss-retry-cannot-exit-0152: the manager kept a fight the save does not hold (Try Again at a
+                // boss: the save is the door's autosave): moved to the save's step, GameData untouched.
+                const std::uint32_t challenge = coop::host::flag_hash(quest.name);
+                const auto live = CoopQuest::LiveStep(
+                    [&memory](std::uint64_t a, void* out, std::size_t n) { return ReadGuest(&memory, a, out, n); },
+                    base_, challenge);
+                if (const auto kept = CoopBossBeaten::KeptFightStep(quest.hash, was, live)) {
+                    LOG_INFO(Core, "coop: story: quest {}: the game's ChallengeMgr kept the fight's step {:#x} over "
+                                   "our save load while the save holds {:#x}: moved to the save's, so the no-escape box "
+                                   "does not warp Link into the boss room (fix-boss-retry-cannot-exit-0152)",
+                             quest.name, *live, *kept);
+                    CoopQuest::StepWant w{challenge, *kept, {}, quest.name, true};
+                    for (const char* step : quest.steps) w.steps.push_back(coop::host::flag_hash(step));
+                    saved_fight_wants_.push_back(std::move(w));
+                    CoopBossBeaten::ArmLoadCheck(CoopEvery::NowUs());  // (a slow load used none of the wait)
+                    continue;
+                }
+                if (was && live && (CoopQuests::OutOfFight(quest.hash, *was) != *was ||
+                                    CoopQuests::OutOfFight(quest.hash, *live) != *live)) {
+                    LOG_INFO(Core, "coop: story: quest {} after our save load: the save holds {:#x}, the game's "
+                                   "ChallengeMgr {:#x} (a fight's step; fix-boss-retry-cannot-exit-0152)",
+                             quest.name, *was, *live);
+                }
+                if (!saved_fight_saved_) continue;
                 const auto put = CoopBossBeaten::SavedFightStep(quest.hash, read);
                 if (!put || !coop::host::GameFlags::set_enum(memory, quest.hash, *put)) continue;
                 LOG_INFO(Core, "coop: story: quest {} {:#x} -> {:#x}: this save held a boss fight's step with no fight "
@@ -5784,10 +5861,24 @@ private:
             }
             if (!read_any) return;  // no quest read yet (the load still going): the next list
             saved_fight_read_ = true;
+            LOG_INFO(Core, "coop: story: our save load: quests read, {} fight step(s) to move out",
+                     saved_fight_wants_.size());
         }
         --saved_fight_tries_;
         for (const auto& w : saved_fight_wants_) wants.push_back(w);  // the manager: only while still in the fight
         if (saved_fight_tries_ == 0) saved_fight_wants_.clear();
+        // The no-escape request passes again once no manager entry asked out is at a fight step any more (the list
+        // above is asked on the next frame: one more pass, a second later, sees it done), or nothing was asked.
+        if (!SavedFightStill(memory)) CoopBossBeaten::EndLoadCheck();
+    }
+    // The manager still sits at a fight step it was asked out of.
+    bool SavedFightStill(EmulatorMemory& memory) const {
+        return std::any_of(saved_fight_wants_.begin(), saved_fight_wants_.end(), [&](const auto& w) {
+            const auto live = CoopQuest::LiveStep(
+                [&memory](std::uint64_t a, void* out, std::size_t n) { return ReadGuest(&memory, a, out, n); }, base_,
+                w.challenge);
+            return live && *live != w.step && CoopQuest::HeldStep(w.challenge, *live);
+        });
     }
     void CatchUpQuests(EmulatorMemory& memory, bool in_event) {
         coop::host::GameFlags flags(memory);
@@ -5806,9 +5897,12 @@ private:
         }
         auto gate = GateLeftWant(memory, flags);
         if (in_event) {
-            if (saved_fight_read_ && saved_fight_tries_ > 0) {  // row 1949: an event after the read (a boss intro)
+            // Row 1949: an event after the read (a boss intro); not the load's boot event with the fight still kept.
+            if (saved_fight_read_ && saved_fight_tries_ > 0 &&
+                CoopBossBeaten::EventEndsCheck(SavedFightStill(memory), CoopEvery::NowUs())) {
                 saved_fight_tries_ = 0;
                 saved_fight_wants_.clear();
+                CoopBossBeaten::EndLoadCheck();
             }
             if (gate) {  // in an event too: the arrival's, and Ganon's appearance is the event that needs it
                 std::vector<CoopQuest::StepWant> one;
@@ -6176,6 +6270,28 @@ private:
     }
     std::optional<coop::host::RutoWait> ruto_why_;  // issue 58, the last reason logged
 
+    // fix-seed-lost-dog-ready-0153: why the Lost Dog's lady is or is not here, once a visit to the child's Market and at
+    // each change there (coop_quests.h LostDogLine). Read only.
+    void SayLostDog(EmulatorMemory& memory, bool in_market) {
+        if (!in_market) {
+            lost_dog_said_.clear();
+            return;
+        }
+        coop::host::GameFlags flags(memory);
+        CoopQuests::LostDogHere here;
+        here.letter_shown = flags.get_bool(coop::host::letters::kGateOpen);
+        here.saved = flags.get_enum(CoopQuests::kLostDog);
+        here.live = CoopQuest::LiveStep(
+            [&memory](std::uint64_t a, void* out, std::size_t n) { return ReadGuest(&memory, a, out, n); }, base_,
+            CoopQuests::kLostDogLive);
+        here.clock_s = CoopTime::ClockSeconds();
+        if (std::string line = CoopQuests::LostDogLine(here); line != lost_dog_said_) {
+            LOG_INFO(Core, "coop: quests: {}", line);
+            lost_dog_said_ = std::move(line);
+        }
+    }
+    std::string lost_dog_said_;  // the last line of this visit
+
     // Issue 130 (docs/flags.md, "Story and cutscenes"): raises our own
     // Meet_DekuTree quest to what the shared story says (Mido let someone by:
     // Step03; the Deku Tree scene played: Complete), so the Kokiri Shop sells
@@ -6207,6 +6323,10 @@ private:
     CoopChat::Log chat_;  // locks itself
     CoopChat::Rate rate_;  // locks itself: both chats' send rate
     std::atomic<std::uint8_t> last_whisperer_ = 0;  // /r: the last player whose private line reached us
+    const std::uint64_t serial_ = [] {   // Serial
+        static std::atomic<std::uint64_t> last{0};
+        return ++last;
+    }();
     std::atomic<int> refusal_ = -1;  // the last typed line's CoopChat::NotSent when it was refused here, else -1
     std::atomic<bool> welcomed_once_ = false;
     CoopLeftHold::LeftHold left_hold_;      // network thread only: who dropped, their "left" not said yet
@@ -7615,6 +7735,22 @@ void LocalNotice(std::string line) {
 }
 
 void EndNotice(std::string line) { SoloNotice(std::move(line)); }
+
+std::uint64_t SessionSerial() {
+    auto* coop = g_mod_refused ? nullptr : Get();
+    return coop ? coop->Serial() : 0;
+}
+
+bool SendReportOffer(const std::array<std::uint8_t, 16>& id, std::uint64_t session) {
+    auto* coop = g_mod_refused ? nullptr : Get();
+    return coop && coop->Serial() == session && coop->SendReportOffer(id);
+}
+
+std::vector<ReportOfferIn> TakeReportOffers() {
+    if (!g_report_offers_new.exchange(false, std::memory_order_acquire)) return {};   // (each frame: no lock)
+    std::lock_guard lock(g_report_offers_mutex);
+    return std::exchange(g_report_offers, {});
+}
 
 std::vector<ChatLine> ChatHistory() {
     if (g_mod_refused) {

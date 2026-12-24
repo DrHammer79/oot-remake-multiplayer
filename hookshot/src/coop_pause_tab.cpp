@@ -14,6 +14,7 @@
 #include "coop_text_fit.h"
 
 #include "hos_coop_host.h"
+#include "options.hpp"   // (coop::server::kMinHostPasswordChars)
 
 #include <algorithm>
 #include <cctype>
@@ -1025,7 +1026,9 @@ const char* RowHelp(RowAction a) {
     case RowAction::kMoreLan: return "The next page of games.";
     case RowAction::kAutoRejoin: return "When on, co-op joins the game again by itself if the connection drops.";
     case RowAction::kShowPassword: return "Shows your game's join password, or hides it again.";
-    case RowAction::kChangePassword: return "Type a new join password. Players who join from now on need it.";
+    case RowAction::kChangePassword:
+        static_assert(coop::server::kMinHostPasswordChars == 6);   // (the text's number)
+        return "Type a new join password, at least 6 characters. Players who join from now on need it.";
     case RowAction::kChangePort: return "Type the port your game uses when you host. Hosting starts again on it.";
     case RowAction::kTypeRelay: return "Type the relay's address to see its public rooms. It is saved.";
     case RowAction::kTypeSearch: return "Type words to find rooms with them in their names.";

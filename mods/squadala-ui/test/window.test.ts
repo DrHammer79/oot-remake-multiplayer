@@ -2,7 +2,7 @@
 // squadala_ui_mod.py puts it there). game.ipc puts a fake module at the window's endpoint that speaks the module's side
 // of "squadala-ui" v1 (hookshot/src/coop_ui_ipc_codec.h): hello_r, a page, input_r, want.
 import type { FakeGame, Tests } from "longshot/testing";
-import { DIM_OPACITY, Frames, GOLD, fieldHint, fieldText, frame, tintLook } from "../src/proto.ts";
+import { DIM_OPACITY, Frames, GOLD, base64, fieldHint, fieldText, frame, previewStrips, tintLook } from "../src/proto.ts";
 import { SET_MAX, handle } from "../src/mods.ts";
 import type { Host, HostRow } from "../src/mods.ts";
 
@@ -151,6 +151,78 @@ export default {
     assert.ok(Math.abs(pic.height - 320) < 1 && pic.y + pic.height <= screenH, `the picture whole on a long page: ${JSON.stringify(pic)}`);
   },
 
+  // design-ingame-bug-report-0153
+  "the report key takes a picture, tells the module, and closes the window it opened": async (game, assert) => {
+    const fake = await connected(game);
+    game.input.tapKey("F7");
+    await game.frames(6);
+    const said = fake.got.filter((m) => m.t === "report");
+    assert.equal(said.length, 1, "one report frame");
+    assert.ok(said[0].picture === null || /report\.png$/.test(String(said[0].picture)), `its picture: ${said[0].picture}`);
+    await opened(game, fake);   // (the module opens the window on the page)
+    assert.ok(game.ui.text().includes("Host a game"), "the page shows");
+    fake.backTaken = 0;         // (the module: opened by its key, Back closes)
+    game.input.tapKey("F7");
+    await game.frames(6);
+    assert.equal(fake.got.filter((m) => m.t === "report").length, 1, "no second picture while the window has the focus");
+    assert.equal(inputs(fake, "back").length, 1, "the key closes the window: the module's Back");
+    assert.ok(!game.ui.text().includes("Host a game"), "closed");
+    await opened(game, fake);   // (opened another way: Open Squadala's key closes it again)
+    game.input.tapKey("F2");
+    await game.frames(6);
+    assert.equal(inputs(fake, "back").length, 2, "F2 closes it");
+  },
+
+  "the report key opens the page again after the module closed it": async (game, assert) => {
+    const fake = await connected(game);
+    const reports = () => fake.got.filter((m) => m.t === "report").length;
+    game.input.tapKey("F7");
+    await game.frames(6);
+    await opened(game, fake);
+    fake.send({ t: "want", what: "close" });   // (the key again with the window out of the focus, or the page's Cancel)
+    await game.frames(4);
+    assert.equal(fake.got.filter((m) => m.t === "hide").length, 1, "the module hears that the page is gone");
+    game.input.tapKey("F7");
+    await game.frames(6);
+    assert.equal(reports(), 2, "the next press is a new report");
+    await opened(game, fake);
+    assert.ok(game.ui.text().includes("Host a game"), "the page shows again");
+  },
+
+  "the report key with no module: no picture, nothing sent": async (game, assert) => {
+    game.ipc.platform = "windows";
+    game.input.tapKey("F7");
+    await game.frames(6);
+    assert.ok(!game.ui.text().includes("Connecting"), "no window");
+  },
+
+  "the report's small picture is drawn over the help card, and goes": async (game, assert) => {
+    const fake = await connected(game);
+    await opened(game, fake);
+    assert.equal(game.ui.findAll({ kind: "Canvas" }).length, 0, "none yet");
+    const w = 96, h = 54;
+    fake.send({ t: "preview", tab: 0, w, h, rgb: "AAAA".repeat(w * h) });
+    await game.frames(4);
+    const box = game.ui.layout(game.ui.find({ kind: "Canvas" }));
+    assert.ok(Math.abs(box.width - 288) < 1 && Math.abs(box.height - 162) < 1, `its size: ${JSON.stringify(box)}`);
+    fake.send({ t: "preview", tab: 0, w: 0, h: 0, rgb: "" });
+    await game.frames(4);
+    assert.equal(game.ui.findAll({ kind: "Canvas" }).length, 0, "gone");
+  },
+
+  "preview: base64 read, close neighbours one strip, a broken one none": async (_game, assert) => {
+    assert.deepEqual([...base64("TWFu")!], [77, 97, 110]);
+    assert.deepEqual([...base64("TWE=")!], [77, 97]);
+    assert.equal(base64("TW!u"), null);
+    assert.equal(base64("TWF"), null);
+    // 3 x 1: black, nearly black, white
+    assert.deepEqual(previewStrips({ tab: 0, w: 3, h: 1, rgb: "AAAAAQEB////" }),
+      [{ x: 0, y: 0, n: 2, color: "#000000" }, { x: 2, y: 0, n: 1, color: "#ffffff" }]);
+    assert.deepEqual(previewStrips({ tab: 0, w: 4, h: 1, rgb: "AAAAAQEB////" }), []);
+    assert.deepEqual(previewStrips({ tab: 0, w: 0, h: 0, rgb: "" }), []);
+    assert.deepEqual(previewStrips(null), []);
+  },
+
   "is a system mod: ipc, its window and its key granted": async (game, assert) => {
     assert.equal(game.system, true);
     assert.ok(game.granted.has("ipc") && game.granted.has("ui.window"));
@@ -284,6 +356,22 @@ export default {
     await game.frames(3);
     assert.ok(!game.ui.window("Squadala")?.open);
     assert.equal(inputs(fake, "back").length, 0);
+    assert.deepEqual(fake.got.filter((m) => m.t === "hide").map((m) => m.tab), [0], "the module hears that its page is gone");
+    await opened(game, fake);
+    assert.ok(game.ui.text().includes("Host a game"), "it opens again");
+    assert.equal(fake.got.filter((m) => m.t === "show").length, 2, "and says so");
+  },
+
+  "want close with no window open says nothing: F1's - menu page keeps its note and its typing": async (game, assert) => {
+    const fake = await connected(game);
+    fake.send({ t: "want", what: "close" });
+    await game.frames(3);
+    assert.equal(fake.got.filter((m) => m.t === "hide").length, 0, "never opened");
+    await opened(game, fake);
+    fake.send({ t: "want", what: "close" });
+    fake.send({ t: "want", what: "close" });
+    await game.frames(3);
+    assert.equal(fake.got.filter((m) => m.t === "hide").length, 1, "closed once, said once");
   },
 
   // ---- the Mods page's edits through mods-host (src/mods.ts, design-longshot4-p4 2.9 P-A) ----
