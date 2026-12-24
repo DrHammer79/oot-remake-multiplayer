@@ -317,7 +317,7 @@ A shot goes back by its own Shootable: Link's sword (Phantom Ganon's and Ganondo
 
 - The returner's game decides the hit. Their ball flies on into their copy of the enemy, and that hit goes to the owner as any hit of theirs. The ball that flies back in every other game, the owner's too, ends 1.5 m before the enemy, so one return is one hit.
 - That hit names the ball's maker, or nobody, as its attacker. Our Link sent the ball back less than a second ago, so it is ours (`OurReturns`, log `a hit on Enemy_Scrub_Deku by '...': the ball our Link sent back, our hit`). It takes no life, so it goes out as a stun (`N4`, a `DAMAGE` of 0 with its hit record): the server hands the scrub to the returner, whose game makes the reaction, or the owner's game replays the hit (fix-shield-nut-r2-0152).
-- A Scrub Brother never changes hands for a hit. Our Link's hit on a copy of one goes out as its `WORLD_HIT` at the hit, not at a hit animation, which a copy does not show.
+- A Scrub Brother never changes hands for a hit. Our Link's hit on a copy of one goes out as its `WORLD_HIT` at the hit, not at a hit animation, which a copy does not show. Our own manager is given it the same way: the copy's own hit move, which would tell it, is refused.
 - While such a shot flies, the other players' bodies in that game take no contact, as for a rally ball, so it does not burst on them.
 - `ScrubForestStage_DekuNut` (each game's own show) and a seed's cloned shots stay as they were.
 
