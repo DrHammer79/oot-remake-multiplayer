@@ -542,8 +542,10 @@ void Table::Publish(const std::vector<Boss>& bosses) {
                         Note(after + "it asked nothing since, planned as any take-over");
                     }
                 }
-                if (b.role == Role::owner && !from_hit) {
-                    e.own_late.clear();  // (only a hit's are made as ours: Step's owner part)
+                if (!from_hit && (b.role == Role::owner || e.role == Role::owner)) {
+                    // (only a hit's are made as ours: Step's owner part; fix-enemy-late-move-busy-r2-0152: and one still
+                    // waiting (LateHeld) when another game takes the enemy over is that game's to decide)
+                    e.own_late.clear();
                 }
                 e.own_hit_first.reset();
                 e.own_hit_last.reset();
@@ -1945,6 +1947,10 @@ bool Table::SlotStopped(CoopPuppet::Guest& guest, std::uint64_t bsa, std::int32_
 bool Table::LateHeld(CoopPuppet::Guest& guest, std::uint64_t bsa, Entry& e) {
     const auto* late = std::get_if<BossAction>(&e.own_late.front());
     if (late == nullptr || !TookRequestSinceUpdate(guest, bsa, late->slot).value_or(false)) {
+        if (e.late_held_since && late != nullptr && counts_.late_held <= kLateHeldNotes) {
+            Note(e.name + ": its own move made late (verb " + std::to_string(late->verb) + ") goes in now: its slot is free after " +
+                 std::to_string(steps_ - *e.late_held_since) + " frames");
+        }
         e.late_held_since.reset();
         return false;  // (a brain verb takes no slot; a free slot, or a record not read: asked now)
     }
@@ -1960,7 +1966,10 @@ bool Table::LateHeld(CoopPuppet::Guest& guest, std::uint64_t bsa, Entry& e) {
     }
     if (!e.late_held_since) {
         e.late_held_since = steps_;
-        ++counts_.late_held;
+        if (++counts_.late_held <= kLateHeldNotes) {
+            Note(e.name + ": its own move made late (verb " + std::to_string(late->verb) +
+                 ") waits: its slot holds a request its game has not run yet (update " + UpdateText(guest, bsa) + ")");
+        }
     }
     return steps_ - *e.late_held_since < kLateHoldSteps || SlotStopped(guest, bsa, late->slot);
 }

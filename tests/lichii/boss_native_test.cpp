@@ -7187,10 +7187,19 @@ void LateWhileStopped(bool made_ours, std::uint32_t state, std::uint32_t mask) {
     ActorReads(g, state, mask);
     CHECK(StepsToLate(t, g, 3 * Table::kLateHoldSteps) == 0);  // no try spent, however long it is not updated
     CHECK(t.Totals().late_held == 1);
-    CHECK(LateNotTaken(t) == 0);
+    const auto said = [&t](const char* what) {
+        int n = 0;
+        for (const std::string& s : t.TakeNotes()) {
+            n += s.find(what) != std::string::npos ? 1 : 0;
+        }
+        return n;
+    };
+    CHECK(said("its own move made late (verb 30) waits") == 1);  // (once; and no "not taken" line, below)
+    CHECK(t.Totals().action_slot_busy == 0);
     ActorReads(g, 4, 0);
     RecordTook(g, false);  // it updates again
     REQUIRE(StepsToLate(t, g, 1) == 1);
+    CHECK(said("its own move made late (verb 30) goes in now: its slot is free after") == 1);
     CHECK(g.Get<std::int32_t>(kBlock + addr::kReqVerb) == 30);
     CHECK_FALSE(t.Step(g, true, addr::kActionTaken, kMain));
     CHECK(t.Totals().late_busy_again == 0);
@@ -7260,6 +7269,30 @@ TEST_CASE("native boss: fix-enemy-late-move-busy-r2: its move started over as ou
     CHECK(g.Get<std::int32_t>(kBlock + addr::kReqVerb) == 9);
     CHECK_FALSE(t.Step(g, true, addr::kActionTaken, kMain));
     CHECK(t.Totals().owner_restarted == 1);
+}
+
+TEST_CASE("native boss: fix-enemy-late-move-busy-r2: a waiting late move is gone once another player's game runs the enemy") {
+    Table t;
+    FakeGuest g;
+    LateMove(t, g, true);
+    RecordTook(g, true);
+    ActorReads(g, 4, 0x80);
+    CHECK(StepsToLate(t, g, 40) == 0);
+    t.Publish({Gohma(Role::copy)});  // the enemy we are far from: the player near it takes it over
+    t.Receive(kActor, BossBsa{9, 4, std::nullopt, {}});
+    ActorReads(g, 4, 0);
+    RecordTook(g, false);
+    CHECK_FALSE(t.Step(g, false, 0, kMain));
+    SUBCASE("our event later: the old move does not play") {
+        t.SetEvent(true);
+        CHECK(StepsToLate(t, g, 5) == 0);
+    }
+    SUBCASE("made ours again after our hit, nothing asked since: not taken for a late move of that hit") {
+        t.NoteOwnHit(kActor);
+        CHECK_FALSE(t.Step(g, false, 0, kMain));
+        t.Publish({Gohma(Role::owner)});
+        CHECK(t.Totals().made_ours_late == 1);  // (the first time only)
+    }
 }
 
 TEST_CASE("native boss: fix-enemy-late-move-busy-r2: the far-distance move in its slot does not make a late move stale") {
