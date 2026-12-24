@@ -1285,7 +1285,7 @@ std::vector<std::string> EveryPageHelps() {
     std::vector<std::string> out;
     CoopTitleMenu::Options options;
     options.voice = true;
-    for (int p = 0; p <= static_cast<int>(Page::kHvRules); ++p) {
+    for (int p = 0; p <= static_cast<int>(Page::kReport); ++p) {
         for (int k = 0; k < 12; ++k) {
             CoopPauseMenu::Session s;
             s.state = k % 3 == 0   ? CoopPauseMenu::Session::State::kOff
@@ -1296,6 +1296,12 @@ std::vector<std::string> EveryPageHelps() {
             CoopPauseMenu::Menu m;
             m.Show(options);
             m.SetSession(s);
+            CoopPauseMenu::Menu::ReportState report;   // (Report a problem: alone, and beside another player's)
+            report.here = true, report.menu_open = k % 2 == 0;
+            report.picture = k < 4   ? CoopPauseMenu::Menu::ReportState::Picture::kNone
+                                     : CoopPauseMenu::Menu::ReportState::Picture::kReady;
+            if (k >= 6) report.with = "Riley";
+            m.SetReport(report);
             m.Open(static_cast<Page>(p));
             const std::size_t rows = m.view().rows.size();
             for (std::size_t r = 0; r < rows && r < 64; ++r) {
