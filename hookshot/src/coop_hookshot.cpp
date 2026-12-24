@@ -6836,7 +6836,8 @@ void NaviGlowFrame() {
     std::size_t glows = 0;
     std::uint32_t first = 0;  // the first glow listed (the log line)
     const std::optional<std::uint32_t> own_glow = CoopLook::Worn()[CoopLook::Part::navi_glow];
-    ever = ever || own_glow.has_value();
+    const bool own_hidden = CoopHvSpiritGame::OurNaviHidden();  // (a spirit in the Fairy look: her halo black, so none)
+    ever = ever || own_glow.has_value() || own_hidden;
     if (ever) {
         const std::uint64_t now_ms = SteadyMs();
         if (own_navi != 0 && !CoopFairy::ActorNamed(guest, own_navi, "Npc_Navi")) {
@@ -6854,9 +6855,11 @@ void NaviGlowFrame() {
             CoopNaviState::OwnGlow(own_glow, own_type.has_value(), own_type.value_or(0));
         const std::uint64_t user = CoopNaviGlow::UserOf(own_navi, read);
         if (user != 0) {
-            entries[count++] = {user, own_shown ? (*own_shown & 0xFFFFFFu) : CoopNaviGlow::kNeutral};
-            glows += own_shown ? 1 : 0;
-            first = own_shown ? (*own_shown & 0xFFFFFFu) : first;
+            entries[count++] = {user, own_hidden  ? 0u
+                                      : own_shown ? (*own_shown & 0xFFFFFFu)
+                                                  : CoopNaviGlow::kNeutral};
+            glows += own_shown && !own_hidden ? 1 : 0;
+            first = own_shown && !own_hidden ? (*own_shown & 0xFFFFFFu) : first;
         }
     }
     for (std::uint8_t number = 1; number <= coop::protocol::kMaxPlayers && count < entries.size(); ++number) {

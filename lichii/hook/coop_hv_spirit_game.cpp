@@ -22,12 +22,14 @@
 #include "coop_dbno_body.h"
 #include "coop_dbno_game.h"
 #include "coop_enemy_forms.h"  // design-form-buttons-0143: the forms button (OpenerBit)
+#include "coop_fairy.h"
 #include "coop_form_anchor.h"
 #include "coop_form_camera.h"
 #include "coop_form_copies.h"
 #include "coop_form_copies_game.h"
 #include "coop_ground_ray.h"
 #include "coop_heroes_villains_game.h"
+#include "coop_hv_navi.h"
 #include "coop_hv_mode.h"
 #include "coop_hv_side_game.h"
 #include "coop_life_gauge.h"
@@ -74,6 +76,7 @@ struct Shared {
     // possession started or live (Frame's).
     std::atomic<bool> hide{false};
     std::atomic<bool> fly{false};  // the Free move state and gravity 0 (A324: hide and fly are sp::BodyHold's)
+    std::atomic<bool> hide_navi{false};  // our own Navi not drawn (sp::HidesOurNavi)
     // Heroes vs Villains on, or a spirit still to undo (Frame's): off, the caller does nothing (Solo and plain co-op).
     std::atomic<bool> on{false};
     // The pad thread's.
@@ -190,7 +193,7 @@ private:
         // (review-fix-hv-spirit-415-0141: the Free move state we set stays ours until it is given back to the ground,
         // as a state unread on the spirit's last frame would otherwise leave him in Free with the caller idle)
         if (s.on.load(std::memory_order_acquire) || active_ || anchor_.Hidden() || anchor_.FreeOurs() ||
-            gravity_link_ != 0 || unseen_emitter_ != 0) {
+            gravity_link_ != 0 || unseen_emitter_ != 0 || navi_hide_.Held()) {
             return false;
         }
         std::lock_guard lock(s.mutex);
@@ -213,13 +216,15 @@ private:
             ray_known_.reset();
             gravity_link_ = 0;
             unseen_emitter_ = 0;
+            navi_ = 0;
+            navi_hide_ = {};
         }
         main_ = main;
         active_ = main != 0 && s.active.load(std::memory_order_acquire);
         yield_ = active_ && s.yield.load(std::memory_order_acquire);
         hide_ = main != 0 && s.hide.load(std::memory_order_acquire);
         fly_ = main != 0 && s.fly.load(std::memory_order_acquire);
-        hover_ = !yield_ ? 0 : std::min(hover_ + 1, sp::kHoverFrames + 1);
+        hover_ = sp::HoverStep(hover_, fly_, active_, yield_);
         if (!active_) CoopLiftPrompt::SetSpiritHides(false);  // (no spirit: the game's prompt)
         link_ = main != 0 ? CoopObjects::OurLinkActor().value_or(0) : 0;
         door_actors_ = std::move(door_actors);
@@ -251,6 +256,21 @@ private:
         Velocity(guest);
         Height(guest);
         Unseen(guest);
+        Navi(guest);
+    }
+
+    void Navi(CoopPuppet::Guest& guest) {
+        const bool want = TheShared().hide_navi.load(std::memory_order_acquire);
+        if (!want && !navi_hide_.Held()) return;
+        if (navi_ != 0 && !CoopFairy::ActorNamed(guest, navi_, "Npc_Navi")) navi_ = 0;  // (a load made a new one)
+        if (const std::uint64_t now = NowMs(); navi_ == 0 && want && now >= navi_search_ms_) {
+            navi_search_ms_ = now + CoopFairy::Wings::kSearchMs;
+            navi_ = CoopFairy::FindActor(guest, main_, "Npc_Navi");
+        }
+        const auto did = navi_hide_.Frame(guest, navi_, want);
+        if (did != CoopHvNavi::Hide::Did::nothing) {
+            Say(did == CoopHvNavi::Hide::Did::hidden ? "our Navi hidden" : "our Navi shown again");
+        }
     }
 
     void Doors(CoopPuppet::Guest& guest) {
@@ -327,7 +347,7 @@ private:
 
     void Velocity(CoopPuppet::Guest& guest) {
         // (yielding in flight: still for the first frames, then the speed is the game's)
-        if (!fly_ || hover_ > sp::kHoverFrames || link_ == 0 || block_ == 0) return;
+        if (!sp::WritesSpeed(hover_, fly_) || link_ == 0 || block_ == 0) return;
         TheShared().link_state.store(anchor_.LinkState(guest).value_or(-1), std::memory_order_relaxed);
         const auto controller = Controller(guest, tv::kSlotSetLinearVelocity, true);
         const std::array<float, 3> flat{velocity_[0], 0.0f, velocity_[2]};  // (X and B: Height)
@@ -417,9 +437,11 @@ private:
     bool active_ = false, yield_ = false, malloc_asked_ = false, built_ = false;
     bool hide_ = false;  // (fix-hv-link-never-shown-0143: Shared::hide this frame)
     bool fly_ = false;   // (Shared::fly this frame)
-    int hover_ = 0;      // frames yielding so far (up to kHoverFrames + 1)
+    int hover_ = 0;      // frames held up without flying himself (sp::HoverStep)
     std::array<float, 3> velocity_{};
     sp::Rise rise_;
+    CoopHvNavi::Hide navi_hide_;
+    std::uint64_t navi_ = 0, navi_search_ms_ = 0;  // our Npc_Navi as last found, the next look for her
     std::optional<bool> ray_known_;  // this game's ray cast is the one we know (unset: not looked yet)
     std::optional<std::int32_t> set_life_;
     std::vector<std::uint64_t> door_actors_;
@@ -552,6 +574,8 @@ void NoteActors(const std::unordered_map<std::uint64_t, std::pair<std::string, s
     s.door_actors = std::move(doors);
 }
 
+bool OurNaviHidden() { return TheShared().hide_navi.load(std::memory_order_acquire); }
+
 void OnEvent(const coop::net::Event& event) {
     Shared& s = TheShared();
     if (!s.on.load(std::memory_order_acquire)) return;  // (mode off: nothing kept)
@@ -574,6 +598,7 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<st
         s.active.store(false, std::memory_order_release);
         s.hide.store(false, std::memory_order_release);
         s.fly.store(false, std::memory_order_release);
+        s.hide_navi.store(false, std::memory_order_release);
         // Not a Villain: the spirit's own state starts again, and the hearts held for one go back to our Link.
         sp::Input hero;
         hero.life = CoopObjects::OurLinkLife();
@@ -612,6 +637,7 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<st
                                                CoopLiftPlayerGame::Carried() || CoopLiftPlayerGame::OurInputOff(),
                                                CoopLiftPlayerGame::Lifting());
     s.active.store(active, std::memory_order_release);
+    s.hide_navi.store(sp::HidesOurNavi(active, settings.navi_look), std::memory_order_release);
 
     // design-hv-villain-world-0143 V1 (rows 941 942): the spirit yields to the game in an event or a menu and during
     // Link's own climb or crawl (sp::Yield): text boxes close, ladders, vines and crawlspaces work.

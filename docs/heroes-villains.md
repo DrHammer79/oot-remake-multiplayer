@@ -205,6 +205,10 @@ loads dungeon rooms around him, takes loading zones and holds the camera; the fa
 - **Look** (host option "Spirit look", human 2026-12-08): **Fairy** (default), the above, or **Navi**: no fairy actor
   is made; the others see the Villain's puppet with its body hidden and its Navi shown in a Villain colour (the dark
   preset), and the Villain sees their own Navi with Link hidden. The games' only **[game, U21]**.
+  In the Fairy look the Villain's own Navi is not drawn while they are a spirit (`CoopHvSpirit::HidesOurNavi`): her
+  model by the bits Link is hidden by (`coop_hv_navi.h`), her halo tinted black (additive, so nothing shows). Her actor
+  goes on, so the lock-on is unchanged. She is back as a Hero, in an enemy and when the mode or the session ends
+  **[game]**.
 - **The pad**: the stick flies, **X rises, B sinks**, the camera stick, Z-target, the pause buttons and the forms button
   (hop, below). Y, R items and the shield are kept from the game. A is let through only at a ladder, climb or crawl
   prompt (and at a boss door that only opens by hand, "Boss rooms" below), so a spirit never talks, opens, lifts or picks up: a Villain changes no story flag and no item.

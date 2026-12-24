@@ -273,6 +273,8 @@ std::vector<std::string> TakeLines();
 void NoteActors(const std::unordered_map<std::uint64_t, std::pair<std::string, std::uint64_t>>& names);
 // Network thread, from the session's on_event: the others' BOSS_ROOM, kept while the mode is on.
 void OnEvent(const coop::net::Event& event);
+// Our own Navi is not drawn now (CoopHvSpirit::HidesOurNavi), for her halo (NaviGlowFrame). Any thread.
+bool OurNaviHidden();
 // Present thread, each frame, after CoopEnemyFormsGame::Frame (its SetOurs(false) is overridden here while a spirit).
 // `free`: the game runs, our Link is in no event or menu. `session` null: not connected.
 void Frame(Core::System& system, std::uint64_t main_base, const std::optional<std::string>& scene,

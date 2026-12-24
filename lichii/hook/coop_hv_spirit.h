@@ -7,6 +7,7 @@
 // own controller flies, so the game's walls and floors hold the spirit as they do Link.
 #pragma once
 
+#include <algorithm>
 #include <cstdint>
 #include <optional>
 #include <span>
@@ -206,9 +207,20 @@ private:
     bool from_form_ = false;
     std::uint32_t arrivals_ = 0;
 };
+// Our own Navi is not drawn beside our fairy (the "Fairy" look): two fairies showed. Her picture only
+// (coop_hv_navi.h). In the "Navi" look she is the spirit, and in an enemy she flies with the form.
+inline constexpr bool HidesOurNavi(bool spirit_on, bool navi_look) { return spirit_on && !navi_look; }
+
 // Frames a spirit's speed is held at 0 as he starts to yield in flight, so the last push does not carry him on; then
 // the speed is the game's (an event may walk him).
 inline constexpr int kHoverFrames = 10;
+// One frame of that count (0: the spirit flies, or nothing of ours holds him up). By the flight, not by the yield: a
+// Villain made a Hero under an event is no spirit any more, and his flight is held until it is over (BodyHold).
+inline constexpr int HoverStep(int hover, bool fly, bool active, bool yield) {
+    return !fly || (active && !yield) ? 0 : std::min(hover + 1, kHoverFrames + 1);
+}
+// Whether his speed is ours to write this frame.
+inline constexpr bool WritesSpeed(int hover, bool fly) { return fly && hover <= kHoverFrames; }
 
 // The spell of our fairy (its PLAYER_FORM epoch and its body's key). A new one for each spirit, and for a spirit after
 // each load (A314): the load deletes the fairy's actor, and a body's key is made once (CoopSpawn::Director), so under

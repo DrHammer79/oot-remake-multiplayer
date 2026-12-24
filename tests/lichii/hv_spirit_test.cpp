@@ -3,6 +3,7 @@
 
 #include <cmath>
 #include <cstring>
+#include <map>
 #include <set>
 #include <string>
 #include <vector>
@@ -11,6 +12,7 @@
 #include "coop_form_copies.h"
 #include "coop_ground_ray.h"
 #include "coop_hv_life.h"
+#include "coop_hv_navi.h"
 #include "coop_hv_spirit.h"
 #include "coop_hv_spirit_game.h"
 
@@ -1058,4 +1060,90 @@ TEST_CASE("hv leave: one press of the forms button leaves a possession at once, 
     CHECK_FALSE(o.eat);
     l.Step(false, true);
     CHECK(l.Step(true, true).leave);
+}
+
+TEST_CASE("hv spirit: held up under an event, his speed is ours for the first frames only (review of A324)") {
+    // Flying: every frame ours, no count.
+    int hover = 0;
+    for (int i = 0; i < 30; ++i) {
+        hover = sp::HoverStep(hover, true, true, false);
+        CHECK(hover == 0);
+        CHECK(sp::WritesSpeed(hover, true));
+    }
+    // An event over the spirit, and one that made him a Hero again at once: still for kHoverFrames, then the game's.
+    for (const bool active : {true, false}) {
+        hover = 0;
+        int writes = 0;
+        for (int i = 0; i < 300; ++i) {
+            hover = sp::HoverStep(hover, true, active, active);
+            writes += sp::WritesSpeed(hover, true) ? 1 : 0;
+        }
+        CHECK(writes == sp::kHoverFrames);
+    }
+    // A Hero again in the middle of it: the count goes on. Given back: nothing written, and the next flight is whole.
+    hover = 0;
+    int writes = 0;
+    for (int i = 0; i < 100; ++i) {
+        hover = sp::HoverStep(hover, true, i < 5, i < 5);
+        writes += sp::WritesSpeed(hover, true) ? 1 : 0;
+    }
+    CHECK(writes == sp::kHoverFrames);
+    hover = sp::HoverStep(hover, false, false, false);
+    CHECK(hover == 0);
+    CHECK_FALSE(sp::WritesSpeed(hover, false));
+}
+
+namespace {
+// Actors' flag words by address; any other address does not read.
+struct FlagGuest final : CoopPuppet::Guest {
+    std::map<std::uint64_t, std::uint32_t> words;
+    bool Read(std::uint64_t at, void* out, std::size_t n) override {
+        const auto it = words.find(at);
+        if (it == words.end() || n != sizeof it->second) return false;
+        std::memcpy(out, &it->second, n);
+        return true;
+    }
+    bool Write(std::uint64_t at, const void* in, std::size_t n) override {
+        const auto it = words.find(at);
+        if (it == words.end() || n != sizeof it->second) return false;
+        std::memcpy(&it->second, in, n);
+        return true;
+    }
+};
+}  // namespace
+
+TEST_CASE("hv spirit: our own Navi is not drawn beside the fairy, and comes back") {
+    CHECK(sp::HidesOurNavi(true, false));
+    CHECK_FALSE(sp::HidesOurNavi(true, true));    // the Navi look: she is the spirit
+    CHECK_FALSE(sp::HidesOurNavi(false, false));  // a Hero, or in an enemy
+
+    using CoopHvNavi::Hide;
+    constexpr std::uint32_t bits = CoopEnemyForms::BodyHide::kBits;
+    constexpr std::uint64_t flags = CoopCharColours::kActorFlags;
+    constexpr std::uint64_t first = 0x1000, second = 0x9000;
+    FlagGuest g;
+    g.words[first + flags] = bits | 0x5u;
+    g.words[second + flags] = bits | 0x5u;
+    Hide h;
+    CHECK(h.Frame(g, first, false) == Hide::Did::nothing);
+    CHECK(g.words[first + flags] == (bits | 0x5u));
+    CHECK(h.Frame(g, first, true) == Hide::Did::hidden);
+    CHECK(g.words[first + flags] == 0x5u);  // (only the model bits)
+    g.words[first + flags] |= bits;         // the game shows her itself: hidden again
+    CHECK(h.Frame(g, first, true) == Hide::Did::nothing);
+    CHECK(g.words[first + flags] == 0x5u);
+    CHECK(h.Held());
+    // A load: she is gone, then a new one, hidden too; the old one's word is not written again.
+    CHECK(h.Frame(g, 0, true) == Hide::Did::nothing);
+    CHECK_FALSE(h.Held());
+    CHECK(h.Frame(g, second, true) == Hide::Did::hidden);
+    CHECK(g.words[first + flags] == 0x5u);
+    CHECK(h.Frame(g, second, false) == Hide::Did::shown);
+    CHECK(g.words[second + flags] == (bits | 0x5u));
+    CHECK_FALSE(h.Held());
+    // One the game itself had off stays off.
+    g.words[second + flags] = 0x5u;
+    h.Frame(g, second, true);
+    CHECK(h.Frame(g, second, false) == Hide::Did::shown);
+    CHECK(g.words[second + flags] == 0x5u);
 }
