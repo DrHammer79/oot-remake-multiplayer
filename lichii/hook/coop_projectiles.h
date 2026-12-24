@@ -211,7 +211,8 @@ std::vector<std::string_view> ImpactActors(Kind kind);
 // Issue 166, the native way: the key of the shootable's own ELink user that
 // its code emits where it hits (the spark), played on the copy through the
 // game's own emit where the copy lands (CoopSpawn::Director). Empty: none.
-std::string_view HitEffect(Kind kind);
+// An elemental arrow (issue 85): the pack's key with the game's burst of that element.
+std::string_view HitEffect(Kind kind, Element element = Element::none);
 // Issue 166: the key of the landing sound a copy of `kind` plays on its own
 // SLink user where it lands (the director, after HitEffect): the shared
 // ReactionHit user's wall-hit sounds for the seed and the arrow (their

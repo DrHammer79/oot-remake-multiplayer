@@ -210,9 +210,36 @@ def aura_table():
     return out
 
 
+# Issue 85: a fire, ice or light arrow of another player. The game's own Shoot and Hit_AdditionalAttacker keys pick the
+# element's leaves by a property only the real arrow has set, so its copy flew and landed as a plain one. The same leaves
+# (ELink2 user NormalArrow: Tail + Magic, and the burst where it lands) under keys of their own, with no property.
+ARROW_USER = "NormalArrow"
+ARROW_KEY, ARROW_HIT_KEY = "Coop_Arrow_%s", "Coop_ArrowHit_%s"
+# Element -> (trail, flight, flight's params, burst).
+ARROWS = {
+    "Fire": ("Wpn_ArrowFire_Trail_00", "Wpn_ItemArrowFire_Shoot_00", {"Matrix": 2, "PositionZ": 0.7},
+             "Wpn_ItemArrowFire_ShootEnd_00"),
+    "Ice": ("Wpn_ArrowIce_Trail_00", "Wpn_Item_Arrow_Ice_Shoot_01", {}, "Wpn_ItemArrowIce_ShootEnd_01"),
+    "Light": ("Wpn_ArrowLight_Trail_00", "Wpn_Item_Arrow_Light_Shoot_01", {"PositionZ": 0.7},
+              "Wpn_ItemArrowLight_ShootEnd_00"),
+}
+
+
+def arrow_table():
+    """{key: [leaf params]} for ARROW_USER."""
+    out = {}
+    for kind, (trail, flight, params, burst) in ARROWS.items():
+        end = {"Bone": "Root", "BitFlag": elink.Raw(BITFLAG)}
+        out[ARROW_KEY % kind] = [{"RuntimeAssetName": trail, "Scale": 1.4, "FadeWhenDemo": 1, **end},
+                                 {"RuntimeAssetName": flight, "FadeWhenDemo": 1, **params, **end}]
+        out[ARROW_HIT_KEY % kind] = [{"RuntimeAssetName": burst, "Matrix": 0, **end}]
+    return out
+
+
 def sets():
     own = [s for p in PIECES.values() for looks in p.looks.values() for s, *_ in looks]
-    return sorted({s for looks in LOOKS.values() for s, _, _ in looks} | set(own) | {lf[0] for lv in AURAS.values() for lf in lv})
+    return sorted({s for looks in LOOKS.values() for s, _, _ in looks} | set(own) | {lf[0] for lv in AURAS.values() for lf in lv}
+                  | {lf["RuntimeAssetName"] for lv in arrow_table().values() for lf in lv})
 
 
 def kind_of(element, block):
@@ -228,17 +255,23 @@ def apply(e, static_sets=None, log=print):
     set not in it is a hard error (it would play nothing, or another file's set). A user the game lacks is skipped
     with a line. Returns [(user, key)] added."""
     if static_sets is not None:
-        missing = [s for s in sets() if s not in static_sets]
+        arrows = {lf["RuntimeAssetName"] for lv in arrow_table().values() for lf in lv}
+        missing = [s for s in sets() if s not in static_sets and s not in arrows]
         if missing:
             raise elink.ELinkError("weapon looks: not in the static effect file: " + ", ".join(missing))
     added = []
-    for user, keys in list(table().items()) + list(aura_table().items()):
+    for user, keys in list(table().items()) + list(aura_table().items()) + [(ARROW_USER, arrow_table())]:
         try:
             e.user(user)
         except KeyError:
             log(f"weapon looks: no ELink user {user} in this game: it shows no look from the pack")
             continue
         for key, lv in keys.items():
+            gone = [lf["RuntimeAssetName"] for lf in lv if lf["RuntimeAssetName"] not in static_sets] \
+                if user == ARROW_USER and static_sets is not None else []
+            if gone:   # (the arrow's own file may hold it: only this key is left out, never the weapon looks)
+                log(f"weapon looks: {key} left out, not in the static effect file: {', '.join(gone)}")
+                continue
             e.add_blend_key(user, key, lv)
             added.append((user, key))
     return added

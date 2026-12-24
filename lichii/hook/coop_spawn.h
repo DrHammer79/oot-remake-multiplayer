@@ -249,6 +249,8 @@ public:
         shot_looks_ = by_kind;
         made_looks_ = std::move(made);
     }
+    // Issue 85: each other player's arrow kind (PLAYER_EQUIP's arrow), by player number: their arrow copies wear it.
+    void SetArrows(std::map<std::uint8_t, CoopProjectiles::Element> arrows) { arrows_ = std::move(arrows); }
     // P1b (design N4): the actors here that are live copies of another player's effect actor (its spawn had the
     // effect bit). Their hits on our own Link are dropped (CoopRogueMake, PvP off).
     std::set<std::uint64_t> EffectCopyAddresses() const;
@@ -484,6 +486,9 @@ private:
         bool live = false;            // the director had it on the list
         bool rogue_effect = false;    // Trial of Courage P1b: its spawn had object_spawn::effect
         std::uint8_t look = 0;        // weapon looks P5: its owner's look bits (component 40; 0: none)
+        // Issue 85: an arrow's element, its shooter's arrow until it flew (kFlewMps), then kept.
+        CoopProjectiles::Element element = CoopProjectiles::Element::none;
+        bool flew = false;
         // Issue 169: in the owner's hands (shown as the held stand-in, along
         // `held_path` kHeldBehindUs late), and the owner's animation.
         bool held = false;
@@ -613,6 +618,7 @@ private:
     std::vector<std::pair<std::uint8_t, Vec3>> puppet_places_;  // fix-owner5b-u4: SetPuppetPlaces
     std::set<std::uint64_t> runner_made_;  // Trial of Courage P1b: SetRunnerMade
     std::array<std::uint8_t, 8> shot_looks_{};       // P5: SetShotLooks
+    std::map<std::uint8_t, CoopProjectiles::Element> arrows_;  // issue 85: SetArrows
     std::map<std::uint64_t, std::uint8_t> made_looks_;
     std::uint8_t LookOf(std::uint64_t address, const Own& m) const;
     std::set<std::uint64_t> lifted_by_us_;  // SetLiftedByUs

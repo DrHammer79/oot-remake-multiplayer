@@ -364,10 +364,22 @@ std::vector<std::string_view> ImpactActors(Kind kind) {
     }
 }
 
-std::string_view HitEffect(Kind kind) {
+std::string_view HitEffect(Kind kind, Element element) {
     switch (kind) {
-    case Kind::seed:
     case Kind::arrow:
+        // Issue 85: the game's own key picks the burst by a property only the real arrow has set.
+        switch (element) {
+        case Element::fire:
+            return "Coop_ArrowHit_Fire";
+        case Element::ice:
+            return "Coop_ArrowHit_Ice";
+        case Element::light:
+            return "Coop_ArrowHit_Light";
+        case Element::none:
+            break;
+        }
+        return "Hit_AdditionalAttacker";
+    case Kind::seed:
         // (read from the romfs's ELink2 table: both users have it; docs/spawns.md)
         return "Hit_AdditionalAttacker";
     case Kind::nut:
