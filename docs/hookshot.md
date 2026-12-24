@@ -25,9 +25,9 @@ Longshot's history holds Hookshot's (its tag v2.2.0-rc.1 is our old pin), so the
 
 ### Longshot v4 (0.13.7 work, phase P0)
 
-Longshot v4.2.0 (`2843429fd`, `hookshot/PIN-v4`; v4.1.0 `73526462e` up to 0.14.3, v4.0.0 `b518d140c` until 0.14.0) has no Python lifter: players build with `longshot-builder`, which lifts
+Longshot v4.3.1 (`d5018a967`, `hookshot/PIN-v4`; v4.2.0 `2843429fd` in 0.15.0 and 0.15.1, v4.1.0 `73526462e` up to 0.14.3, v4.0.0 `b518d140c` until 0.14.0) has no Python lifter: players build with `longshot-builder`, which lifts
 and compiles the game on their PC, and a builder can be made from any tree with `longshot-builder from-source`. Co-op on
-v4 is a fork builder made that way from v4.2.0 plus our own patch series, `hookshot/patches-v4/` (the 75 v3.2.0 patches in
+v4 is a fork builder made that way from v4.3.1 plus our own patch series, `hookshot/patches-v4/` (the 75 v3.2.0 patches in
 `hookshot/patches/` stay as they are for 0.13.6). The series is 0001-0018: `0001` the bridge (`host/coop_bridge.c`
 loads `hookshot_coop.dll` (`.so`) from beside the game, `HOS_COOP=0` turns it off; logs `coop: module found` and,
 from the first frame, `coop: module started`), `0002` frame sites, `0003` frame cap, `0004`/`0005` puppet and native
@@ -121,7 +121,7 @@ compares per command buffer call; a job on its own buffer runs as before. The ex
 other and its picked pad plays it. Behind, `host/nn_hid.c` gave the pads to the game with the Insert menu open (Link
 moved while the player used the menu opened from the pause tab's Longshot Settings), and the menu's `begin()` took no
 pad, so - and + together, the controller's menu button and B did nothing there. Now the pads take one path in front and
-behind (`pads_to_game`): the open menu's own, each input waiting until let go after the close; with the pads not this
+behind (Longshot's `pads_for_game` from v4.3.0 on): the open menu's own, each input waiting until let go after the close; with the pads not this
 game's the menu sees none. The window's keys keep their focus test. The exe only: no game rebuild beyond it.
 
 **The device-lost report after the last write-back (v4, rows 957 and 1152).** `0060`: on NVIDIA a game closed in play
@@ -560,7 +560,8 @@ This is the last line of defence. The module keeps the game from being asked aga
 Directors' shared create gate (`lichii/hook/coop_create_gate.h`): after a state-4 drop every create in the scene waits
 (5 s, then 10 s at most; a new scene, a create the game made or a body of ours deleted starts again), never two heavy
 creates (puppet or real Player copies, Navi look copies) wait for the game's answer at once, players' bodies before
-Navi look copies, and a player's look donor is asked after that player's own body.
+Navi look copies, and a player's look donor is asked after that player's own body. The room each body needs in the
+game's effect heap, and who comes first when it is nearly full: [native-player.md](native-player.md), "look donor".
 
 ## Loading screen kept
 

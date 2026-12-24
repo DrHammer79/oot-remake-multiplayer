@@ -119,9 +119,15 @@ struct Counts {
     std::size_t awake = 0;  // rogue enemies awake in our walk (any owner's, the counted rolls too), our unbound asks
     std::size_t own = 0;    // rogue ids we made, live in our list (owned anywhere; review-0144-kw), our unbound asks
     std::size_t total = 0;  // the session's rogue ids not yet removed, our unbound asks (solo: = awake)
+    // fix-trial-no-enemies-after-host-load-0153: other games' enemies hold every enemy slot of our spawn director
+    // (CoopSpawn::Director::kCopySlots less kShotSlots). An ask then is never made: given up twice, its entry (a boss
+    // too) was dropped. So none is asked: the entries stay in the queue until a slot frees.
+    bool slots_full = false;
 };
-// design rule 3: a game makes only while every count is under its cap.
-inline bool MayMake(const Counts& n, const Caps& c) { return n.awake < c.awake && n.own < c.own && n.total < c.total; }
+// design rule 3: a game makes only while every count is under its cap (and a slot is free).
+inline bool MayMake(const Counts& n, const Caps& c) {
+    return !n.slots_full && n.awake < c.awake && n.own < c.own && n.total < c.total;
+}
 // The samples a second an owner sends at most for its own cap (sample budget per owner, N6): every own one moving.
 inline constexpr unsigned OwnSamplesMost(std::size_t own_cap) {
     return static_cast<unsigned>(own_cap) * kSamplesPerEnemy;
@@ -156,7 +162,7 @@ struct WaveFacts {
 };
 struct BarrenWave {
     std::string line;
-    std::string notice;  // for the player; empty: the room is full (a cap), nothing is wrong
+    std::string notice;  // for the player; empty: the room is full (a cap, the slots), nothing is wrong
 };
 
 class Director {

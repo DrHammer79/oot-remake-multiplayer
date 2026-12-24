@@ -204,6 +204,27 @@ try {
         $r = Install-SquadalaBuilder -Manifest $m3 -OutDir $out10 -Zstd $Zstd -Platform 'windows-x64' -Download $fetch -Say $quiet
         Check ($r.Via -eq 'full' -and $null -ne (Get-SquadalaReleasedBytes (Join-Path $out10 'Longshot.exe') $oursSha)) 'a failed delta from the earlier program and no Longshot: the whole file'
 
+        # 11. An update to a newer Longshot: a new, empty version folder; Squadala's program is in the old one (-Before).
+        $old11 = Join-Path $tmp 'home11\longshot-3.9.0'; $out11 = Join-Path $tmp 'home11\longshot-4.0.0'
+        New-Item -ItemType Directory -Force -Path $old11 | Out-Null
+        [System.IO.File]::WriteAllBytes((Join-Path $old11 'Longshot.exe'), $pw)
+        $oldSha11 = Get-FileSha (Join-Path $old11 'Longshot.exe')
+        $r = Install-SquadalaBuilder -Manifest $m2 -OutDir $out11 -Zstd $Zstd -Before @((Join-Path $old11 'Longshot.exe'), (Join-Path $old11 'Longshot.exe.previous')) -Platform 'windows-x64' -Download $fetch -Say $quiet
+        Check ($r.Via -eq 'delta' -and $r.BaseTag -eq 'squadala-0.13.9' -and $null -ne (Get-SquadalaReleasedBytes (Join-Path $out11 'Longshot.exe') $oursSha)) 'an update to a newer Longshot is made from the old version folder''s program'
+        Check ((Get-FileSha (Join-Path $old11 'Longshot.exe')) -eq $oldSha11) 'the old version folder''s program is only read'
+
+        # 12. The same with the player's own Longshot too: the smaller delta of the two; a changed Longshot is no base.
+        foreach ($c in @(@(100, 200, $theirs, 'v4.0.0', 'the Longshot''s delta is smaller: that one'),
+                         @(200, 100, $theirs, 'squadala-0.13.9', 'the old program''s delta is smaller: that one'),
+                         @(100, 200, $changed, 'squadala-0.13.9', 'a changed Longshot is no base: the old program''s delta'))) {
+            $m4 = $m2 | ConvertTo-Json -Depth 8 | ConvertFrom-Json
+            $m4.platforms.'windows-x64'.deltas.$stockSha.size = $c[0]
+            $m4.platforms.'windows-x64'.deltas.$prevSha.size = $c[1]
+            if (Test-Path -LiteralPath $out11) { Remove-Item -LiteralPath $out11 -Recurse -Force }
+            $r = Install-SquadalaBuilder -Manifest $m4 -OutDir $out11 -Zstd $Zstd -Base $c[2] -BaseSha256 $stockSha -Before @((Join-Path $old11 'Longshot.exe')) -Platform 'windows-x64' -Download $fetch -Say $quiet
+            Check ($r.Via -eq 'delta' -and $r.BaseTag -eq $c[3] -and $r.Downloaded -eq [Math]::Min(200, $(if ($c[3] -eq 'v4.0.0') { $c[0] } else { $c[1] }))) "a newer Longshot, both programs there: $($c[4])"
+        }
+
         # --- CI: the real stock program and our release files.
         if ($Stock -and $Manifest -and $Files) {
             $rm = Read-SquadalaBuilders $Manifest
