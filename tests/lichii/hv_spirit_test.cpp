@@ -405,17 +405,25 @@ TEST_CASE("hv spirit: the game's prompt shows only where a spirit's A reaches th
     CHECK_FALSE(sp::HidesPrompt(false, false, false));  // no spirit: the game's
 }
 
-TEST_CASE("hv spirit: X and B move the height a step a frame from where he is") {
-    sp::Rise rise;
-    CHECK_FALSE(rise.Step(10.0f, 0.0f, 1000));          // no button: nothing written
-    CHECK_FALSE(rise.Step(10.0f, sp::kRiseMps, 1016));  // the press starts
-    CHECK(rise.Step(10.0f, sp::kRiseMps, 1036).value() == doctest::Approx(10.08f));
-    // a ceiling pushed him back: the next step is from there, never further on
-    CHECK(rise.Step(10.0f, sp::kRiseMps, 1056).value() == doctest::Approx(10.08f));
-    CHECK(rise.Step(10.0f, -sp::kRiseMps, 1076).value() == doctest::Approx(9.92f));
-    CHECK(rise.Step(10.0f, sp::kRiseMps, 9000).value() == doctest::Approx(10.2f));  // a load: one longest step
-    CHECK_FALSE(rise.Step(10.2f, 0.0f, 9016));          // let go: the height stays, nothing written
-    CHECK_FALSE(rise.Step(50.0f, sp::kRiseMps, 20000));  // a new press starts from nothing
+TEST_CASE("hv spirit: X and B are the controller's up input, the stick pushed when at rest") {
+    using V = CoopDbno::Vec3;
+    CHECK(sp::LiftOf(V{5.0f, 0.0f, 0.0f}, 7.0f) == sp::Lift{});  // no X, no B: the game's own values
+    // The stick at rest: no way along the ground, straight up or down at kRiseMps.
+    const sp::Lift up = sp::LiftOf(V{0.0f, sp::kRiseMps, 0.0f}, 8.0f);
+    CHECK(up.scale == 0.0f);
+    CHECK(up.up * 8.0f == doctest::Approx(sp::kRiseMps));
+    CHECK(sp::LiftOf(V{0.0f, -sp::kRiseMps, 0.0f}, 8.0f).up == doctest::Approx(-up.up));
+    // The stick too: both ways at once.
+    CHECK(sp::LiftOf(V{5.0f, sp::kRiseMps, 0.0f}, 8.0f).scale == 1.0f);
+    // A slow or still walk: the most the input takes, never more.
+    CHECK(sp::LiftOf(V{0.0f, sp::kRiseMps, 0.0f}, 0.0f).up == 1.0f);
+    CHECK(sp::LiftOf(V{0.0f, sp::kRiseMps, 0.0f}, 2.0f).up == 1.0f);
+
+    CHECK(sp::PushesStick(0.0f, 0.0f, true, false));
+    CHECK(sp::PushesStick(0.0f, 0.0f, false, true));
+    CHECK_FALSE(sp::PushesStick(0.0f, 0.0f, true, true));    // X and B: nothing asked
+    CHECK_FALSE(sp::PushesStick(0.0f, 0.0f, false, false));
+    CHECK_FALSE(sp::PushesStick(1.0f, 0.0f, true, false));   // the player's own stick moves him
 }
 
 TEST_CASE("hv spirit: flies along the camera, X up and B down") {
