@@ -50,9 +50,11 @@ A mod whose code crashes the whole game or hangs it while it starts (a crash the
 
 Every game tells the others which mods it runs (ids, versions and a hash of their files). When yours differ from the host's, the chat says so once and the Mods tab lists what differs: a mod you miss, one the host does not have, another version, or other files. The host is told which player differs. You can still play: a mod that changes what is in the world (items, chests, enemies) may then make your games disagree.
 
-A mod marked `"coop": "own"` (a HUD, a camera) is your own business and is not compared.
+**Looks, sound and text mods are yours alone** (from 0.15.2). A mod whose game files are all of these kinds stays on in every game, public games too, is not compared, and needs no `mod.json`: `Tex` (textures), `Model` (models), `Sound`, `Phive\Cloth` (cloth movement), `UI` (screens, HUD, button icons), `Mals` (texts), and the size table `System\Resource\*.rsizetable*` such a mod brings along. One file of any other kind (`RSDB`, `Pack`, `Banc`, `GameData`, `Event`, `Logic`, other `Phive` files, a folder not named here), an `exefs` folder or code makes the whole mod one that every player needs alike. The game's log says it for each mod at the start: `coop: mods: <name>: looks or sound only (12 files)` or `counts for everyone: <first such file>`.
 
-**Your game matches the host's mods by itself** (from 0.15.0). Only mods every player needs alike count: `"coop"` is `everyone` (the default, also for a mod with no `mod.json`, such as a plain texture pack: give it a `mod.json` with `"coop": "own"` to keep it yours). Randomizer seeds are the seed gate's ([seed-gate.md](seed-gate.md)): the host's seed wins.
+A `mod.json` with `"coop"` decides instead of the files: `"own"` (a HUD with code, a camera) is your own business and is not compared, `"everyone"` is.
+
+**Your game matches the host's mods by itself** (from 0.15.0). Only mods every player needs alike count (above); your looks, sound and text mods are never switched. With a host on 0.15.0 or 0.15.1 that runs the same looks mod as you, it is compared as before. Randomizer seeds are the seed gate's ([seed-gate.md](seed-gate.md)): the host's seed wins.
 
 - When you join, your game compares its mods with the host's. A mod you run that the host does not is switched off; a mod the host runs that you have (same version) but have off is switched on.
 - At the title the chat says "Matching the host's mods (1 mod off, 1 mod on): Squadala restarts in 5 s and joins again.", then Squadala restarts and joins the same game again. In a played file nothing restarts: the chat says it happens at the title.
@@ -213,7 +215,7 @@ For OOTRR's extra settings, use **Customize settings** (from 0.14.3, under Setti
 ```
 
 - `id`: 1 to 48 of `a-z 0-9 . _ -`, starting with a letter or digit. Without a `mod.json` the folder's name gives it.
-- `coop`: `everyone` (default: every player needs the same mod) or `own`.
+- `coop`: `everyone` (every player needs the same mod) or `own`. Left out: `own` for a mod with only looks, sound, screen and text files, else `everyone` ("Mods in co-op" above).
 - `code`: a path inside the mod's folder, or one per system. `api`: the interface version the code was written for; a loader with an older one refuses the mod.
 - Settings: `toggle` ("0"/"1"), `choice`, `number`, `text` (`max_length` 1 to 30000, 512 before 0.13.2; default 64). `restart`: a change counts after a restart. `shared`: the host's value in co-op.
 
