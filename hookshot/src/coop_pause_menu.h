@@ -551,7 +551,7 @@ public:
     void SetModels(std::vector<std::string> ids, std::string worn);
     const std::string& ModelChosen() const { return model_; }
     bool SnailHome() const { return snail_home_; }
-    static constexpr const char* kSnailHomeNote = "Link's colours are on the Characters tab: press L, pick Link, then Customize.";
+    static constexpr const char* kSnailHomeNote = "Link's colours are on the Characters tab: pick Link there, then Customize.";
     // (fix-menu-help-fit-0141-2: two note lines on the page, each within a list line; after every row's help they ran
     // past the - page's 4 lines)
     static constexpr const char* kCharacterNote = "A character is picked: these show on Link.";

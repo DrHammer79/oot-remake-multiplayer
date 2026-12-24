@@ -1645,7 +1645,10 @@ MenuList MenuLines(const CoopPauseMenu::View& menu, int tab, int top, bool list,
     bool count = false;   // (row 370: the count, the value of the foot's row, BottomHeading)
     if (n > cells) {
         const int pages = (n + cells - 1) / cells;
-        const int page = top + cells >= n ? pages : std::min(pages, (top + cells / 2) / cells + 1);
+        // (A304: the page of the row the pad is on; it was the top row's, one behind while the list scrolled down)
+        const int page = list && sel >= 0 && sel < n ? sel / cells + 1
+                         : top + cells >= n          ? pages
+                                                     : std::min(pages, (top + cells / 2) / cells + 1);
         head += "  < " + std::to_string(page) + " of " + std::to_string(pages) + " >";
         count = true;
     }
