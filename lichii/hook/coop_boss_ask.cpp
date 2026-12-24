@@ -31,23 +31,45 @@ bool On() {
     return on;
 }
 
-void Book::Publish(std::span<const Boss> bosses) {
+void Book::Publish(std::span<const Boss> bosses, std::uint64_t now_us) {
     std::lock_guard lock(mutex_);
     bosses_.assign(bosses.begin(), bosses.end());
     const auto gone = [&](const auto& e) {
         return std::none_of(bosses_.begin(), bosses_.end(), [&](const Boss& b) { return b.key == e.first; });
     };
-    std::erase_if(copies_, gone);
+    // A copy gone (a load, a wipe): its next one's hold starts anew, not from the last try's first ask.
+    if (std::erase_if(copies_, gone) != 0) held_since_.clear();
     std::erase_if(owned_, gone);
     for (const Boss& b : bosses_) {
         if (b.copy) {
             copies_.try_emplace(b.key);
             owned_.erase(b.key);
         } else {
-            copies_.erase(b.key);  // made ours: its own asks are the owner's now
+            // Made ours: its own asks are the owner's now. fix-gohma-one-starter-0152: her Appear that passed here with
+            // no owner's ask (our glue's, or the backstop) just before is that ask, or no other game ever hears of it.
+            if (const auto c = copies_.find(b.key); c != copies_.end()) {
+                const std::uint64_t let = c->second.let_at;
+                if (let != 0 && now_us >= let && now_us - let < kOwnerAskUs) {
+                    Owned& o = owned_[b.key];
+                    o.seq = ++next_seq_;
+                    o.rose_at = std::max<std::uint64_t>(now_us, 1);
+                    Say("boss ask: our copy's Appear passed " + std::to_string((now_us - let) / 1000) +
+                        " ms ago and she is ours now: it is her owner's ask " + std::to_string(o.seq));
+                }
+                copies_.erase(c);
+            }
+            held_appears_.erase(b.key);
         }
     }
+    std::erase_if(held_appears_, [&](std::uint64_t key) { return !copies_.contains(key); });
     if (copies_.empty()) held_since_.clear();
+}
+
+std::vector<std::uint64_t> Book::TakeHeldAppears() {
+    std::lock_guard lock(mutex_);
+    std::vector<std::uint64_t> out(held_appears_.begin(), held_appears_.end());
+    held_appears_.clear();
+    return out;
 }
 
 void Book::OwnerRose(std::uint64_t key, std::uint64_t now_us) {
@@ -68,6 +90,7 @@ std::optional<std::uint32_t> Book::OutFor(std::uint64_t key, std::uint64_t now_u
     if (it->second.sent != it->second.seq) {
         it->second.sent = it->second.seq;
         if (fresh != nullptr) *fresh = true;
+        Say("boss ask: our boss's ask " + std::to_string(it->second.seq) + " goes out to its copies");
     }
     return it->second.seq;
 }
@@ -85,6 +108,8 @@ void Book::MarkIn(std::uint64_t key, std::uint32_t seq, std::uint64_t now_us, st
     c.seq = seq;
     c.asked_at = std::max<std::uint64_t>(now_us, 1);
     c.forced = false;
+    Say("boss ask: player " + std::to_string(owner) + "'s game asked a scene of its boss (ask " + std::to_string(seq) +
+        "): our copy's request may pass");
 }
 
 void Book::CopyRose(std::uint64_t key, std::uint64_t now_us) {
@@ -92,7 +117,7 @@ void Book::CopyRose(std::uint64_t key, std::uint64_t now_us) {
     copies_[key].rose_at = std::max<std::uint64_t>(now_us, 1);
 }
 
-std::vector<Boss> Book::Due(std::uint64_t now_us) {
+std::vector<Boss> Book::Due(std::uint64_t now_us, const std::function<bool(const Boss&)>& can) {
     std::lock_guard lock(mutex_);
     std::vector<Boss> due;
     for (auto& [key, c] : copies_) {
@@ -104,8 +129,12 @@ std::vector<Boss> Book::Due(std::uint64_t now_us) {
         if (c.rose_at != 0 && c.rose_at + kForceAfterUs >= c.asked_at) {
             continue;
         }
-        c.forced = true;
+        if (c.passed_at != 0 && c.passed_seq == c.seq) {
+            continue;  // its own request went through for this ask (a flag's rise is not always read)
+        }
         const auto b = std::find_if(bosses_.begin(), bosses_.end(), [key](const Boss& x) { return x.key == key; });
+        if (b != bosses_.end() && can && !can(*b)) continue;
+        c.forced = true;
         if (b != bosses_.end()) due.push_back(*b);
     }
     return due;
@@ -120,6 +149,7 @@ Verdict Book::Gate(std::string_view request, std::uint64_t now_us) {
     bool owner_asked = false;
     bool repeat = false;  // C1: the owner's ask already let a request of this copy through (a repeat: refused)
     std::uint64_t hold_max = kHoldMaxUs;
+    std::vector<std::uint64_t> appears;  // fix-gohma-one-starter-0152: the live copies whose Appear this is
     for (const Boss& b : bosses_) {
         const auto scene = CoopBossWatch::SceneOf(b.actor, setting);
         if (!scene) continue;
@@ -134,6 +164,7 @@ Verdict Book::Gate(std::string_view request, std::uint64_t now_us) {
             return Verdict::pass;
         }
         copy_here = true;
+        if (scene->key == "Appear" && !b.dead) appears.push_back(b.key);
         // fix-twinrova-merge-0144 P1: a DEAD copy's MiddleDemo (the sisters' merge) is held kHoldDeadUs too.
         const std::uint64_t max = scene->key == "Arrest"                                  ? kHoldArrestUs
                                   : scene->key == "MiddleDemo" && b.dead                    ? kHoldDeadUs
@@ -157,11 +188,9 @@ Verdict Book::Gate(std::string_view request, std::uint64_t now_us) {
         }
     }
     if (!copy_here) return Verdict::pass;
-    if (const auto a = allowed_.find(setting);
-        a != allowed_.end() && now_us >= a->second && now_us - a->second < kGlueAskUs) {
-        Waited(setting, Verdict::glue_asked, now_us, true);
-        return Verdict::glue_asked;  // (no line of its own: the glue's line says it)
-    }
+    const auto let_unasked = [&] {
+        for (const std::uint64_t key : appears) copies_[key].let_at = std::max<std::uint64_t>(now_us, 1);
+    };
     const auto said = [&](Verdict v) {
         const std::string tag = std::string(setting) + "/" + std::string(VerdictName(v));
         std::uint32_t& n = said_[tag];
@@ -172,6 +201,12 @@ Verdict Book::Gate(std::string_view request, std::uint64_t now_us) {
         }
         return v;
     };
+    if (const auto a = allowed_.find(setting);
+        a != allowed_.end() && now_us >= a->second && now_us - a->second < kGlueAskUs) {
+        Waited(setting, Verdict::glue_asked, now_us, true);
+        if (!owner_asked) let_unasked();
+        return said(Verdict::glue_asked);  // (fix-gohma-intro-twice-0152: every pass of a copy's ask has its line)
+    }
     if (owner_asked) {
         Waited(setting, Verdict::owner_asked, now_us, true);
         return said(Verdict::owner_asked);
@@ -182,8 +217,10 @@ Verdict Book::Gate(std::string_view request, std::uint64_t now_us) {
     auto [it, fresh] = held_since_.try_emplace(std::string(setting), Held{std::max<std::uint64_t>(now_us, 1)});
     if (!fresh && now_us >= it->second.since && now_us - it->second.since >= hold_max) {
         Waited(setting, Verdict::held_too_long, now_us, false);
+        let_unasked();
         return said(Verdict::held_too_long);
     }
+    held_appears_.insert(appears.begin(), appears.end());
     return said(Verdict::hold);
 }
 
@@ -216,6 +253,7 @@ void Book::Forget() {
     std::lock_guard lock(mutex_);
     bosses_.clear();
     copies_.clear();
+    held_appears_.clear();
     owned_.clear();
     held_since_.clear();
     allowed_.clear();

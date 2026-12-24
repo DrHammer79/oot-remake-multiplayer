@@ -2,9 +2,12 @@
 // design-boss-rally-0151 P-C: the rally ball goes to every player (coop_boss_rally.h).
 #include <doctest/doctest.h>
 
+#include <algorithm>
+#include <array>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "coop_boss_aim.h"
@@ -317,4 +320,130 @@ TEST_CASE("boss rally: the final volley does not wait forever for a player who i
     CHECK_FALSE(next.Hold(kBoss, 2, over));
     next.Handed(kBoss, 0b011, 1, over);
     CHECK(next.Hold(kBoss, 2, over));
+}
+
+// fix-phantom-ganon-rally-0152: a ball sent back by a player who does not own him puts him down.
+TEST_CASE("boss rally: the ball our Link sent back is our hit on him, another player's is not") {
+    constexpr std::uint64_t kHim = 0x1000, kBall = 0x2000, kArrow = 0x3000;
+    CoopBossRally::OurReturns ours;
+    CHECK_FALSE(ours.Hit(kHim, kBall, 100));  // no ball
+    ours.Note(kBall, false, 1000);
+    ours.Note(kBall, false, 3500);  // it flies for seconds, seen each walk
+    for (const std::uint64_t attacker : {std::uint64_t{0}, kHim, kBall}) {
+        CHECK(ours.Hit(kHim, attacker, 3600));
+    }
+    CHECK_FALSE(ours.Hit(kHim, kArrow, 3600));
+    CHECK_FALSE(ours.Hit(kHim, kBall, 3500 + CoopBossRally::OurReturns::kKeepMs + 1));
+    // The owner's reflect made here: not ours; but after our own return it stays ours.
+    CoopBossRally::OurReturns theirs;
+    theirs.Note(kBall, true, 1000);
+    CHECK_FALSE(theirs.Hit(kHim, kBall, 1000));
+    theirs.Note(kBall, false, 1100);
+    theirs.Note(kBall, true, 1200);
+    CHECK(theirs.Hit(kHim, kBall, 2150));
+}
+
+TEST_CASE("boss rally: a far hit while his ball flies is the ball's, a near one or a later one his own") {
+    Rally r;
+    CHECK_FALSE(r.BallHit(kBoss, 20.0f, 1000));
+    r.See(kBoss, 1000);
+    CHECK_FALSE(r.BallHit(kBoss, 20.0f, 1000));  // no ball yet
+    const std::vector<std::string_view> makers{"Enemy_DungeonBoss_Ganondorf"};
+    r.Balls(makers, 1000);
+    CHECK(r.BallHit(kBoss, 20.0f, 1000 + CoopBossRally::kBallHitMs));
+    CHECK_FALSE(r.BallHit(kBoss, 3.0f, 1100));
+    CHECK_FALSE(r.BallHit(kBoss, 20.0f, 1001 + CoopBossRally::kBallHitMs));
+}
+
+TEST_CASE("boss rally: the final volley is off, so no ball is held") {
+    CHECK_FALSE(CoopBossRally::FinalVolleyOn());
+    Rally r;  // (the glue says no life then)
+    r.See(kBoss, 1000);
+    r.Fit(kBoss, {0, 1});
+    r.Returned(kBoss, 1, 1000);
+    CHECK_FALSE(r.Hold(kBoss, 1, 1000));
+}
+
+// fix-rally-ball-dies-on-copy-0152: the owner's ball burst on the returner's copy before the return could send it back.
+TEST_CASE("boss rally: other players' bodies let a flying ball pass, and take hits again after it") {
+    using CoopBossRally::BallPass;
+    using Bodies = std::vector<std::pair<std::uint64_t, bool>>;
+    BallPass pass;
+    const std::vector<std::uint64_t> shown{0x10, 0x20, 0x10, 0};
+    std::vector<std::uint64_t> gone;
+    const auto known = [&gone](std::uint64_t a) { return std::find(gone.begin(), gone.end(), a) == gone.end(); };
+    CHECK(pass.Bodies(shown, known, 1000) == Bodies{{0x10, false}, {0x20, false}});  // no ball
+    pass.Ball(1000);
+    CHECK(pass.Bodies(shown, known, 1010) == Bodies{{0x10, true}, {0x20, true}});
+    // One is no longer shown while it is held: let go, not forgotten.
+    const std::vector<std::uint64_t> one{0x10};
+    CHECK(pass.Bodies(one, known, 1020) == Bodies{{0x10, true}, {0x20, false}});
+    // The ball is over: all let go; one whose actor is gone is never named again.
+    gone = {0x20};
+    CHECK(pass.Bodies(one, known, 1000 + BallPass::kKeepMs + 1) == Bodies{{0x10, false}});
+    CHECK(pass.Bodies({}, known, 1000 + BallPass::kListMs + 1) == Bodies{{0x10, false}});
+    CHECK(pass.Bodies({}, known, 1000 + BallPass::kListMs + 2).empty());
+}
+
+TEST_CASE("boss rally: a returned ball that never reaches him still counts, one that does is the game's own") {
+    using CoopBossRally::ReturnWatch;
+    constexpr std::uint64_t kHim = 0x1000, kBall = 0x2000;
+    bool here = true;
+    const auto place = [&here](std::uint64_t) {
+        return here ? std::optional(std::array<float, 3>{0.0f, 0.0f, 0.0f}) : std::nullopt;
+    };
+    const auto at = [](float metres) { return std::vector<ReturnWatch::Ball>{{kBall, {metres, 0.0f, 0.0f}}}; };
+    const std::vector<ReturnWatch::Ball> none;
+    ReturnWatch w;
+    CHECK(w.See(at(12.0f), place, 1000).empty());  // no return: a ball alone never makes him fall
+    CHECK(w.See(none, place, 9000).empty());
+    SUBCASE("it reaches him: nothing asked") {
+        w.Applied(kHim, 2, kBall, 1000);
+        CHECK(w.See(at(12.0f), place, 1050).empty());
+        const auto reached = w.See(at(6.5f), place, 1500);  // (his own parry or fall is watched: Sync::BallReached)
+        REQUIRE(reached.size() == 1);
+        CHECK(reached[0].reached);
+        CHECK(reached[0].from == 2);
+        CHECK(w.See(none, place, 3000).empty());
+        CHECK(w.TakeNotes().size() == 1);
+    }
+    SUBCASE("gone before the return came (lag), or its record empty: due once, when it would have reached him") {
+        for (const std::uint64_t ball : {kBall, std::uint64_t{0}}) {
+            w.Applied(kHim, 2, ball, 1000);
+            CHECK(w.See(none, place, 1250).empty());
+            CHECK(w.See(at(3.0f), place, 1500).empty());  // (his next ball: not this one)
+            const auto due = w.See(none, place, 1000 + ReturnWatch::kFlightMs);
+            REQUIRE(due.size() == 1);
+            CHECK_FALSE(due[0].reached);
+            CHECK(due[0].boss == kHim);
+            CHECK(due[0].from == 2);
+            CHECK(w.See(none, place, 4000).empty());
+        }
+    }
+    SUBCASE("it ended on the way") {
+        w.Applied(kHim, 3, kBall, 1000);
+        CHECK(w.See(at(11.0f), place, 1050).empty());
+        CHECK(w.See(none, place, 1100).empty());
+        CHECK(w.See(none, place, 2100).size() == 1);
+    }
+    SUBCASE("sent back right in front of him: watched at once, it may end before it is seen nearer") {
+        w.Applied(kHim, 3, kBall, 1000);
+        const auto near = w.See(at(5.0f), place, 1050);
+        REQUIRE(near.size() == 1);
+        CHECK(near[0].reached);
+    }
+    SUBCASE("it flies on and never comes near him: lost, not forgotten") {
+        w.Applied(kHim, 3, kBall, 1000);
+        CHECK(w.See(at(20.0f), place, 1000 + ReturnWatch::kGiveUpMs).empty());
+        const auto due = w.See(at(30.0f), place, 1001 + ReturnWatch::kGiveUpMs);
+        REQUIRE(due.size() == 1);
+        CHECK_FALSE(due[0].reached);
+    }
+    SUBCASE("he is gone: nothing") {
+        w.Applied(kHim, 2, kBall, 1000);
+        here = false;
+        CHECK(w.See(none, place, 1100).empty());
+        here = true;
+        CHECK(w.See(none, place, 3000).empty());
+    }
 }

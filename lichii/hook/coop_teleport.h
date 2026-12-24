@@ -283,6 +283,27 @@ struct Local {
     // fix-trial-age-pick-black-screen-0152: the Trial of Courage party's pause holds the world (CoopRogue::PartyHeld):
     // the game takes an event asked now, fades out and stands still there, black, for as long as the pause lasts.
     bool world_held = false;
+    // fix-trial-first-shrine-elsewhere-0152 (LinkHome): `position` is not our Link's place in `scene`: a load named the
+    // new scene and the Link of the scene before still stands (or only the place he left is there to read).
+    bool not_here = false;
+};
+
+// fix-trial-first-shrine-elsewhere-0152: which scene our Link was made for. A load names the new scene up to 2 s before
+// it takes the old Link away, no event on: he stands still at his old place under the new scene's name. Every load makes
+// a new Link (a new actor id; the address often comes back), so a Link seen under one scene is never in another.
+class LinkHome {
+public:
+    // Our Link's actor now and its id (either 0: none, or not read) and the scene read with it ("": no name). True: he
+    // stands in it. The calls may stop for a while (no session): another id is another Link, seen going or not.
+    bool Here(std::string_view scene, std::uint64_t address, std::uint32_t id);
+
+private:
+    struct Seen {
+        std::uint64_t address = 0;
+        std::uint32_t id = 0;
+        std::string scene;
+    };
+    std::vector<Seen> seen_;  // the newest last: ours, and split screen's other Links, which a walk lists by the same names
 };
 
 // Row 329: the game has reserved a scene load that has not begun yet

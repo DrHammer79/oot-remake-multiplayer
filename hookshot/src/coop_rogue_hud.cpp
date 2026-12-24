@@ -352,6 +352,11 @@ void Icons::Step(nui::Game& game, std::uint64_t layout, const SlotList& list, st
             if (o.picture_set != s->picture) {
                 if (CoopNativeIcon::Set(game, icons_[i], s->picture, block_ + kIconAt)) {
                     o.picture_set = s->picture;
+                    // (fix-trial-images-0152: the game's own size for this item on its button)
+                    if (!CoopNativeIcon::FitTile(game, layout_, IconPath(static_cast<int>(i)), s->picture,
+                                                 block_ + kIconAt)) {
+                        Say("picture " + s->picture + " not sized");
+                    }
                     show(o.picture, true);
                 } else {
                     Say("picture " + s->picture + " not set");

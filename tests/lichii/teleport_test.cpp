@@ -133,6 +133,60 @@ TEST_CASE("teleport: the grounded place is where Link last stood on its feet") {
     CHECK(g.Last()->x == doctest::Approx(8.0f));
 }
 
+TEST_CASE("teleport: a Link of the scene before is not in the new one, though it is named (first shrine elsewhere)") {
+    // Run t1-trial-2030, the arena's load: "scene BarinadeStage, at -46.1 118.4 15.3, event false" for over a second.
+    CoopTeleport::LinkHome home;
+    Grounded g;
+    std::uint64_t t = 0;
+    const auto frames = [&](const char* scene, std::uint64_t link, std::uint32_t id, const Vec& at) {
+        for (int i = 0; i < 12; ++i, t += kS / 10) {
+            Local l = At(scene, at.x, at.y, at.z);
+            if (l.scene->empty()) l.scene.reset();
+            l.not_here = !home.Here(scene, link, id);
+            g.Add(l, t);
+        }
+    };
+    const Vec old{-46.1f, 118.4f, 15.3f}, arena{42.4f, 102.0f, -98.1f};
+    frames("KokiriForest_Child", 0x10, 0xbd, old);
+    REQUIRE(g.Scene() == "KokiriForest_Child");
+    frames("", 0x10, 0xbd, old);              // (the load: no name)
+    frames("BarinadeStage", 0x10, 0xbd, old);  // the arena's name, the old Link
+    CHECK(g.Scene() == "KokiriForest_Child");  // nothing taken for the arena
+    frames("BarinadeStage", 0, 0, old);        // he is gone, only the copied place is left
+    CHECK(g.Scene() == "KokiriForest_Child");
+    frames("BarinadeStage", 0x10, 0x3c0, arena);  // the new Link, at the old one's address
+    REQUIRE(g.Scene() == "BarinadeStage");
+    CHECK(g.Last()->x == doctest::Approx(42.4f));
+    // Home and in again, and a reload of the arena: each its own Link.
+    frames("KokiriForest_Child", 0x10, 0x3c0, arena);
+    CHECK(g.Scene() == "BarinadeStage");
+    frames("KokiriForest_Child", 0x20, 0x568, old);
+    CHECK(g.Scene() == "KokiriForest_Child");
+    CHECK(home.Here("KokiriForest_Child", 0x20, 0x600));
+    // Made while the scene has no name yet: the first name is his.
+    CHECK_FALSE(home.Here("", 0x30, 0x868));
+    CHECK(home.Here("BarinadeStage", 0x30, 0x868));
+    // Not read for a moment during the load, then the old one again: still not the new scene's.
+    CoopTeleport::LinkHome gap;
+    CHECK(gap.Here("A", 1, 7));
+    CHECK_FALSE(gap.Here("B", 1, 7));
+    CHECK_FALSE(gap.Here("B", 0, 0));
+    CHECK_FALSE(gap.Here("B", 1, 0));
+    CHECK_FALSE(gap.Here("B", 1, 7));
+    CHECK(gap.Here("B", 1, 8));
+    // Not asked over a load (left the session, walked on alone, hosted again): the Link there now is that scene's.
+    CHECK(gap.Here("C", 1, 9));
+    // Split screen: each Link is known by itself, whichever a walk lists last while the load takes them away.
+    CoopTeleport::LinkHome seats;
+    CHECK(seats.Here("A", 1, 7));
+    CHECK(seats.Here("A", 2, 8));
+    CHECK_FALSE(seats.Here("B", 1, 7));
+    CHECK_FALSE(seats.Here("B", 2, 8));
+    CHECK(seats.Here("B", 1, 20));
+    CHECK_FALSE(seats.Here("B", 2, 8));
+    for (std::uint32_t id = 30; id < 60; ++id) CHECK(seats.Here("B", 1, id));
+}
+
 TEST_CASE("teleport: the answer is refused when busy, in a boss fight or not grounded") {
     Grounded g;
     Local here = At("Kokiri", 3.0f, 0.0f, 4.0f);
