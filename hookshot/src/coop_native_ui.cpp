@@ -1106,7 +1106,26 @@ void Banner::End(Game& game, const TextRing& ring) {
 namespace {
 std::mutex g_held_mutex;
 std::optional<std::string> g_held;
+std::optional<std::string> g_cue;
+std::uint64_t g_cue_until = 0;
 }  // namespace
+
+void CueBanner(std::string_view text, std::uint64_t until_ms) {
+    std::lock_guard lock(g_held_mutex);
+    g_cue = std::string(text);
+    g_cue_until = until_ms;
+}
+
+void EndCue() {
+    std::lock_guard lock(g_held_mutex);
+    g_cue.reset();
+}
+
+std::optional<std::string> CuedBanner(std::uint64_t now_ms) {
+    std::lock_guard lock(g_held_mutex);
+    if (g_cue && now_ms >= g_cue_until) g_cue.reset();
+    return g_cue;
+}
 
 void HoldBanner(std::string_view text) {
     std::lock_guard lock(g_held_mutex);
