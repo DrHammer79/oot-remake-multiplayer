@@ -105,6 +105,7 @@ std::vector<Shot> Table::Restart(Entry& e, Role next) {
     e.reflected.clear();
     e.ended.clear();
     e.last_prepare.clear();
+    e.last_place.clear();
     e.returned.clear();
     // A copy whose owner's list has not come yet: its own AI's open records stay its node's (Receive makes them
     // orphans when the list comes); made ours they are ours.
@@ -402,12 +403,48 @@ void Table::EndOldShot(CoopPuppet::Guest& guest, Entry& e, std::uint64_t now_ms)
     }
 }
 
+bool Table::GivePlace(Entry& e, Shot& shot, const Reader& read) {
+    if (!PlaceUnset(shot)) {
+        return true;
+    }
+    char at[64];
+    std::array<float, 3> boss{};
+    if (!read(e.member.actor + addr::kActorPosition, boss.data(), sizeof boss) ||
+        !std::isfinite(boss[0] + boss[1] + boss[2])) {
+        if (++counts_.not_placed <= 8) {
+            Note(e.member.name + ": rally: the owner's prepare of key " + Hex(shot.key) + " (owner seq " +
+                 std::to_string(shot.seq) + ") has no place and our boss's was not read: not made");
+        }
+        return false;
+    }
+    // Where its ball was last seen here, when that is at our boss (his parry: the owner's ball is at him).
+    std::array<float, 3> place = boss;
+    const char* where = "our boss's place";
+    if (const auto seen = e.last_place.find({shot.key, shot.index}); seen != e.last_place.end()) {
+        const std::array<float, 3>& p = seen->second;
+        const float d = std::hypot(p[0] - boss[0], p[1] - boss[1], p[2] - boss[2]);
+        if (std::isfinite(d) && d <= kPassM) {
+            place = p;
+            where = "where it was last seen here";
+        }
+    }
+    SetPlace(shot, place);
+    ++counts_.placed;
+    std::snprintf(at, sizeof at, "%.2f %.2f %.2f", static_cast<double>(place[0]), static_cast<double>(place[1]),
+                  static_cast<double>(place[2]));
+    Note(e.member.name + ": rally: the owner prepared a ball in flight (key " + Hex(shot.key) + ", owner record " +
+         std::to_string(shot.index) + ", seq " + std::to_string(shot.seq) + "): no place of its own, made here at " + at +
+         " (" + where + ")");
+    return true;
+}
+
 void Table::NewBall(Entry& e, RecordKey record, std::int32_t local) {
     std::erase_if(e.reflected, [&](const auto& kv) {
         return kv.first == record ||
                (kv.first.first == record.first && (record.second < 0 || kv.second.local == local));
     });
     e.ended.erase(record);
+    e.last_place.erase(record);
 }
 
 void Table::EraseHeld(Entry& e, RecordKey record) {
@@ -628,8 +665,14 @@ Answer Table::OnCall(const Reader& read, Kind kind, std::uint64_t x0, std::uint6
         // runs and the node holds what it answers. No block is needed for it.
         const bool front_in_flight = pending_ == Pending::call && pending_actor_ == actor;
         if (!e.queue.empty() && write && !front_in_flight) {
-            const Todo& f = e.queue.front();
+            Todo& f = e.queue.front();
+            // fix-rally-ball-origin-0152: this node's params name no bone or socket: the owner's place is the place.
+            std::uint64_t name_at = 0;
+            char first = 1;
+            const bool unnamed = read(x1 + addr::kPrepareName, &name_at, sizeof name_at) && name_at != 0 &&
+                                 read(name_at, &first, 1) && first == 0;
             if (!f.put_back && f.shot.kind == Kind::prepare && f.shot.key == s.key && f.shot.index >= 0 &&
+                (!unnamed || GivePlace(e, f.shot, read)) &&
                 write(x1 + addr::kPrepareIndex, &f.shot.asked, 4) &&
                 write(x1 + addr::kPrepareTail, f.shot.tail.data(), kPrepareTailSize)) {
                 s.carry = true;
@@ -1423,6 +1466,11 @@ std::optional<CoopPuppet::Call> Table::Step(CoopPuppet::Guest& guest, bool after
                     !guest.Read(shot + addr::kActorPosition, ball.data(), sizeof ball)) {
                     continue;
                 }
+                // fix-rally-ball-origin-0152: where it flies, for his parry's prepare of it (GivePlace).
+                if (const auto state = CoopShotReflect::RecordState(guest, shooter, record.first, r.local);
+                    state && *state != 0) {
+                    e.last_place[record] = ball;
+                }
                 if (!AtBoss(ball, boss, r.nearest)) {
                     continue;
                 }
@@ -1463,6 +1511,7 @@ std::optional<CoopPuppet::Call> Table::Step(CoopPuppet::Guest& guest, bool after
             e.reflected.clear();
             e.ended.clear();
             e.last_prepare.clear();
+            e.last_place.clear();
             continue;
         }
         Todo& t = e.queue.front();
@@ -1609,6 +1658,23 @@ std::optional<CoopPuppet::Call> Table::Step(CoopPuppet::Guest& guest, bool after
                     allocating_ = true;
                     pending_ = Pending::malloc;
                     return m;
+                }
+                if (kind == Kind::prepare) {
+                    // fix-rally-ball-origin-0152: never made at an unset place.
+                    bool unnamed = body != nullptr && body->name.empty();
+                    if (body == nullptr && kept->second.block.bytes.size() >= addr::kPrepareName + 8) {
+                        std::uint64_t name_at = 0;
+                        char first = 1;
+                        std::memcpy(&name_at, kept->second.block.bytes.data() + addr::kPrepareName, sizeof name_at);
+                        unnamed = name_at != 0 && guest.Read(name_at, &first, 1) && first == 0;
+                    }
+                    if (unnamed && !GivePlace(e, t.shot, [&guest](std::uint64_t a, void* out, std::size_t n) {
+                            return guest.Read(a, out, n);
+                        })) {
+                        ++counts_.dropped;
+                        e.queue.pop_front();
+                        continue;
+                    }
                 }
                 const std::uint64_t at = block_ + (kind == Kind::prepare ? 0 : addr::kPrepareSize);
                 std::vector<std::uint8_t> bytes;
