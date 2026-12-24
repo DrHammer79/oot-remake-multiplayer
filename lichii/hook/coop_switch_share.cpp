@@ -201,7 +201,7 @@ std::vector<Hold> Sharer::Tick(const std::string& scene, const std::vector<Seen>
             }
             s.held = true;
             if (CoopRoomObjects::FireLine(*v.line)) flames_.push_back({v.address, v.line});
-            if (look != CoopSwitchLook::Kind::none) looks_.push_back({v.address, v.line->name});
+            if (look != CoopSwitchLook::Kind::none) looks_.push_back({v.address, v.line->name, s.sent_on});
             if (v.on != std::optional<bool>(true)) holds.push_back(Hold{v.address, PlugKey(v.line->plug)});
             if (!v.line->clears.empty()) holds.push_back(Hold{v.address, PlugKey(v.line->clears), 0});
             if (!s.told_held) {

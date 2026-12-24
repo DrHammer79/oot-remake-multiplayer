@@ -78,8 +78,14 @@ void Looker::Release(State& s, std::uint64_t now_ms) {
     s.since_ms = now_ms;
 }
 
-void Looker::Want(const std::vector<Look>& on, std::uint64_t main, std::uint64_t now_ms) {
+void Looker::Want(const std::vector<Look>& on, const std::vector<Look>& here, std::uint64_t main,
+                  std::uint64_t now_ms) {
     std::lock_guard lock(mutex_);
+    plates_.clear();
+    for (const Look& l : here) {  // (each of these kinds is one actor name)
+        const Kind kind = KindOf(l.name);
+        if (kind == Kind::timed_plate || kind == Kind::weight_plate) plates_.emplace_back(kind, l.address);
+    }
     main_ = main;
     wanted_ms_ = now_ms;
     for (auto& kv : states_) {
@@ -91,8 +97,12 @@ void Looker::Want(const std::vector<Look>& on, std::uint64_t main, std::uint64_t
         const Kind kind = KindOf(l.name);
         if (l.address == 0 || kind == Kind::none) continue;
         State& s = states_[l.address];
-        if (s.held && s.name == l.name) continue;
+        if (s.held && s.name == l.name) {
+            s.ours = s.ours || l.ours;
+            continue;
+        }
         s = State{};
+        s.ours = l.ours;
         s.name = l.name;
         s.kind = kind;
         s.held = true;
@@ -143,9 +153,15 @@ std::optional<CoopPuppet::Call> Looker::SetBoard(CoopPuppet::Guest& guest, std::
 // The input BootUp, a plain store: only when no room graph drives it and its address is this plug's own.
 void Looker::SetBootUp(CoopPuppet::Guest& guest, std::uint64_t actor, State& s, std::uint8_t value,
                        std::uint64_t now_ms) {
-    const auto plug = CoopLogicSet::InputPlug(guest, actor, coop::protocol::flag_hash("BootUp"));
+    const std::uint32_t key = coop::protocol::flag_hash("BootUp");
+    const auto plug = CoopLogicSet::InputPlug(guest, actor, key);
     const auto all = CoopLogicSet::AllPlugs(guest, actor);
-    const char* why = !plug || !all ? "not a live plug" : CoopLogicSet::InputNotOwn(*plug, *all, {}, main_);
+    std::vector<std::uint64_t> others;
+    for (const auto& [kind, other] : plates_) {
+        if (kind != s.kind || other == actor || !CoopFairy::ActorPresent(guest, other)) continue;
+        if (const auto o = CoopLogicSet::InputPlug(guest, other, key)) others.push_back(o->value_word);
+    }
+    const char* why = !plug || !all ? "not a live plug" : CoopLogicSet::InputNotOwn(*plug, *all, others, main_);
     if (why != nullptr) {
         if (now_ms > s.since_ms + kFindMs) {
             Note(s, std::string("its input BootUp is not set (") + why + "): left as it is");
@@ -189,8 +205,12 @@ Looker::Result Looker::Look1(CoopPuppet::Guest& guest, std::uint64_t actor, Stat
                 SetBootUp(guest, actor, s, 0, now_ms);
                 return {};
             }
-            if (s.step == 1 && s.kind == Kind::timed_plate) {
-                return {SetBoard(guest, actor, s, "ForceOff", false, 1, now_ms), false};  // else its own time runs now
+            // Our own player's press keeps its own time: the AI ends it, as in solo.
+            if (s.kind != Kind::timed_plate || s.ours) return {{}, true};
+            if (s.step == 1) return {SetBoard(guest, actor, s, "ForceOff", false, 1, now_ms), false};
+            if (s.step == 2) {  // its Off branch has cleared it by now; a 1 left would end the next press
+                if (now_ms < s.since_ms + kSettleMs) return {};
+                return {SetBoard(guest, actor, s, "ForceOff", false, 0, now_ms), false};
             }
             return {{}, true};
         case Kind::timed_eye:
@@ -235,7 +255,11 @@ Looker::Result Looker::Look1(CoopPuppet::Guest& guest, std::uint64_t actor, Stat
         break;
     case Kind::timed_plate:
     case Kind::weight_plate:
-        if (s.step == 0) SetBootUp(guest, actor, s, 1, now_ms);
+        if (s.step == 0) {
+            SetBootUp(guest, actor, s, 1, now_ms);
+        } else if (s.step == 1 && s.kind == Kind::timed_plate) {
+            out.call = SetBoard(guest, actor, s, "ForceOff", false, 0, now_ms);  // pressed again in a let-go
+        }
         break;
     case Kind::timed_eye:
         if (s.step == 0 && block_ != 0) {

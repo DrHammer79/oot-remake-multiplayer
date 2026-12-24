@@ -7,9 +7,14 @@
 // crystal dark. Here the switch's own AI is told, by the value it keeps for "I am on", and it does the rest as after a
 // local press: the plate goes down with its sound, the eye shuts, the crystal lights, the rusty switch sinks.
 //
-//   latch_plate  Obj_StepSwitch_A_01, A_04, A_05, Obj_DiveSwitch_A_01: board bool IsOn (its AI sets it itself on a
-//                press and never clears it); it then runs its On branch and keeps OnState on.
-//   timed_plate  Obj_StepSwitch_A_02: its unwired input BootUp while the other's press lasts, then board bool ForceOff.
+//   latch_plate  Obj_StepSwitch_A_01, A_04, A_05, Obj_DiveSwitch_A_01: board bool IsOn. Its AI graph writes IsOn in two
+//                places only: from BootUp once when the AI starts, and 1 in the selector's On branch; nothing writes 0
+//                after that, and IsOn is one of the selector's ForceOn inputs. So a pressed plate stays down when its
+//                player steps off, until its room unloads, and there is no let-go. (Kept logs of two-game runs agree:
+//                OnState went off only with the plate's actor. In the game with the look on it is not proven yet.)
+//   timed_plate  Obj_StepSwitch_A_02: its unwired input BootUp while the other's press lasts, then board bool ForceOff
+//                (its Off branch clears it first thing; cleared here too if it did not). Not when our own player
+//                pressed or stood on it too (Look::ours): then BootUp only, and its own time runs out.
 //   weight_plate Obj_InsideJabu_Jabu_StepSwitch_A_03: its unwired input BootUp while the other's press lasts.
 //   eye          Obj_EyeSwitch_A_02, A_03, GlassTruth_A_02: board bools isActive and isInitActive (writes no output).
 //   timed_eye    Obj_EyeSwitch_A_05: its own animation commands OnWait and OffWait (writes no output).
@@ -21,8 +26,8 @@
 // themselves, so an event's switch of those kinds waits until our asker is gone or its guard flag is on: no replay.
 // An event played before we came to the switch changes nothing: the room's own load decides then, as in solo.
 //
-// Not told: switches that arm themselves again (Obj_InsideJabu_Jabu_StepSwitch_A_04, Obj_SwitchHit_A_04 and A_06) and
-// the sun switches (Obj_SolarSwitch_*).
+// Not told: switches that arm themselves again (Obj_InsideJabu_Jabu_StepSwitch_A_04, Obj_SwitchHit_A_04 and A_06),
+// Obj_LakeHrl_SwitchHit_A_01 (in neither table) and the sun switches (Obj_SolarSwitch_*).
 //
 // The value names are read from the switches' AI graphs; in the game they are not proven yet. LICHII_COOP_SWITCH_LOOK=0
 // turns it off. No emulator code (tests/lichii/switch_look_test.cpp).
@@ -57,6 +62,7 @@ inline constexpr std::uint64_t kWantMs = 2000;    // no walk this long (a load):
 struct Look {
     std::uint64_t address = 0;
     std::string_view name;  // the actor's, of a static table
+    bool ours = false;      // our own player pressed it too, or stands on it
     bool operator==(const Look&) const = default;
 };
 
@@ -80,8 +86,9 @@ private:
 
 class Looker {
 public:
-    // Present thread, each objects walk: every switch that is on for another player now.
-    void Want(const std::vector<Look>& on, std::uint64_t main, std::uint64_t now_ms);
+    // Present thread, each objects walk: every switch that is on for another player now. `here`: every switch of this
+    // walk (names read during the call only): an input is stored only when no other switch of its kind shares it.
+    void Want(const std::vector<Look>& on, const std::vector<Look>& here, std::uint64_t main, std::uint64_t now_ms);
     // The svc caller (CoopCallers contract, as CoopTorchFlame::Flame).
     std::optional<CoopPuppet::Call> Step(CoopPuppet::Guest& guest, bool after_call, std::uint64_t result,
                                          std::uint64_t now_ms);
@@ -93,6 +100,7 @@ private:
         Kind kind = Kind::none;
         bool held = false;
         bool let_go = false;           // the release has begun
+        bool ours = false;             // Look::ours at any walk of this hold
         std::size_t step = 0;          // of the kind's steps, done so far
         bool told = false;             // we changed something
         bool noted = false;
@@ -113,6 +121,7 @@ private:
 
     std::mutex mutex_;  // everything
     std::map<std::uint64_t, State> states_;  // by actor
+    std::vector<std::pair<Kind, std::uint64_t>> plates_;  // the last walk's switches told by an input
     std::uint64_t main_ = 0;
     std::uint64_t wanted_ms_ = 0;
     std::vector<std::string> notes_;
