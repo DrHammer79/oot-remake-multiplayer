@@ -570,6 +570,8 @@ std::vector<std::string> TakeRushEndAsks();
 // fix-ganon-p2-starter-0144 P1: (event, body) pairs for the requester's WantByBody: Ganon's settings, asked through
 // our own body's performer (CoopBossScenes::StarterBody), never by name alone. Present thread.
 std::vector<std::pair<std::string, std::string>> TakeBodyAsks();
+// fix-held-intro-asker-0153: appear settings to ask through the room's asker at the place given (Requester::WantByAsker).
+std::vector<std::pair<std::string, std::array<float, 3>>> TakeAskerAsks();
 // - test only (the autotest's `event NAME`, coop_testinput.cpp): one more event for that requester.
 void WantEvent(std::string name);
 // - lines for the chat box ("<name> entered the boss room of ...").
