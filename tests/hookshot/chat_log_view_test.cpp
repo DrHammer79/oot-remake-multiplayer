@@ -41,6 +41,7 @@ struct FakeGame final : CoopPartyHud::Game {
     std::map<std::uint64_t, std::string> pane_name;
     std::map<std::uint64_t, int> shown;
     std::map<std::uint64_t, float> alpha;
+    std::map<std::uint64_t, int> size_told;   // pane -> "size changed" calls
     std::map<std::string, std::string> texts;   // "Pa_CoopChatText_0/T_Text_00" -> text
     std::vector<std::pair<std::uint64_t, std::uint64_t>> opens;   // (screen, mode)
     std::vector<std::uint64_t> closes;
@@ -159,9 +160,9 @@ struct FakeGame final : CoopPartyHud::Game {
             shown[x[0]] = static_cast<int>(x[1]);
             return 0;
         }
-        if (f == kMain + ui::addr::kPaneSetSize) {
-            std::array<float, 2> size{};
-            Read(x[1], size.data(), sizeof size);
+        if (f == kMain + hud::kPaneSizeDirty) size_told[x[0]]++;
+        if (f == kMain + 0x152b220) {   // (the game's SetSize: w, h in s0, s1, which this call does not give: 0)
+            const std::array<float, 2> size{};
             Put(x[0] + ui::addr::kPaneSizeAt, size);
             return 0;
         }
@@ -344,6 +345,15 @@ TEST_CASE("chat log: rows set, shown dark then lit, faded and the screen closed,
     const std::uint64_t band = g.Pane(kChatLayout, "Pa_CoopChatBack_0");
     CHECK(g.shown[band] == 1);
     CHECK(g.alpha[band] == 1.0f);
+    std::uint64_t picture = 0;
+    for (const auto& [at, name] : g.pane_name) {
+        if (name == "Pa_CoopChatBack_0/W_Bg_00") picture = at;
+    }
+    REQUIRE(picture != 0);
+    std::array<float, 2> kept{};
+    g.Read(picture + ui::addr::kPaneSizeAt, kept.data(), sizeof kept);
+    CHECK(g.size_told[picture] >= 1);   // (the game told of the size)
+    CHECK(kept == cl::BandOf(rows, nullptr, false)->size);
     // (the boot line once the screen is open, state 2)
     const auto has = [&](const char* s) {
         for (const auto& l : said) {

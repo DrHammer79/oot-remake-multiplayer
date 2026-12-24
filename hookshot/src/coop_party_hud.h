@@ -43,6 +43,8 @@ inline constexpr std::uint64_t kAnimFind = 0x43d870;       // (layout, "part/ani
 inline constexpr std::uint64_t kAnimPlayer = 0x20;         // animation+: its player
 inline constexpr std::uint64_t kAnimLastFrame = 0x2d1340;  // (player) -> s32 its last frame
 inline constexpr std::uint64_t kAnimStopAt = 0x2d2d90;     // (animation, s0 frame): stopped at that frame
+inline constexpr std::uint64_t kPaneSizeDirty = 0x152b260;   // f_8154b260 (pane): its size marked changed, the end of the
+                                                             // game's SetSize f_8154b220 (pane, s0 width, s1 height)
 inline constexpr std::uint64_t kPaneShow = 0x8022aea0 - 0x80020000;   // (pane, 0/1)
 inline constexpr std::uint64_t kPaneAlpha = 0x2d8ac0;      // (pane, s0 alpha 0..1): its own alpha (coop_pause_tab.h)
 inline constexpr std::uint64_t kPaneMarkA = 0x815457d0 - 0x80020000;  // what the game's pane mover calls after a move
@@ -277,8 +279,9 @@ struct Backing {
 };
 // The band behind the box left..right, bottom..top (y up), its middle on the box's.
 Backing BackingFor(float left, float right, float bottom, float top);
-// The game's SetSize on `pane`, then read back: false when the game did not keep it. `scratch`: 8 bytes of guest memory.
-bool SizePane(Game& game, std::uint64_t pane, const std::array<float, 2>& size, std::uint64_t scratch);
+// What the game's SetSize does to `pane`: the size kept at +0x58, then the game's own "size changed". Not a call of
+// SetSize itself: it takes the size in s0 and s1, and a call of ours gives s0 alone. False when it was not kept.
+bool SizePane(Game& game, std::uint64_t pane, const std::array<float, 2>& size);
 
 // Where a line's pane goes so its (fitted) text starts at kLabelLeft: the pane's middle, in the parent's units.
 float LabelX(const std::string& fitted);

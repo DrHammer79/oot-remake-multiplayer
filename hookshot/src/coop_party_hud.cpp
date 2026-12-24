@@ -19,7 +19,6 @@ constexpr std::size_t kLineBytes = sizeof(CoopNativeUi::Ref) + kTextBytes + 8;
 // block+kNameBytes: per line kLabelTexts slots of kLineBytes {ref, text} (row 411)
 constexpr std::size_t kLinesBytes = kLineBytes * (kSlots + 3) * kLabelTexts;
 constexpr std::size_t kOutAt = kNameBytes + kLinesBytes;  // block+: the path lookup's layout out
-constexpr std::size_t kSizeAt = kOutAt + 8;               // block+: a size for the game's SetSize (two f32)
 constexpr std::size_t kNamesAt = kOutAt + 16;             // block+: the run-time gauges' names (32 bytes each)
 constexpr std::size_t kLiveNamesAt = kNamesAt + 32 * kSlots;   // block+: their name lines' names (32 bytes each)
 constexpr std::size_t kBlockBytes = kLiveNamesAt + 32 * kSlots;
@@ -223,10 +222,10 @@ Backing BackingFor(float left, float right, float bottom, float top) {
     return {{(left + right) / 2.0f, (bottom + top) / 2.0f}, {width / kBackInnerX, height / kBackInnerY}};
 }
 
-bool SizePane(Game& game, std::uint64_t pane, const std::array<float, 2>& size, std::uint64_t scratch) {
-    if (pane == 0 || !game.Write(scratch, size.data(), sizeof size)) return false;
+bool SizePane(Game& game, std::uint64_t pane, const std::array<float, 2>& size) {
+    if (pane == 0 || !game.Write(pane + CoopNativeUi::addr::kPaneSizeAt, size.data(), sizeof size)) return false;
     std::array<float, 2> back{-1.0f, -1.0f};
-    return game.Call(game.At(CoopNativeUi::addr::kPaneSetSize), {pane, scratch, 0, 0, 0}) &&
+    return game.Call(game.At(addr::kPaneSizeDirty), {pane, 0, 0, 0, 0}) &&
            game.Read(pane + CoopNativeUi::addr::kPaneSizeAt, back.data(), sizeof back) && back == size;
 }
 
@@ -1162,7 +1161,7 @@ void Hud::FindBack(Game& game, Back& back, const char* part) {
 void Hud::SetBack(Game& game, Back& back, const std::optional<Backing>& want) {
     if (back.pane == 0) return;
     if (want && back.now != want) {
-        const bool set = SizePane(game, back.picture, want->size, block_ + kSizeAt) && MovePane(game, back.pane, want->at);
+        const bool set = SizePane(game, back.picture, want->size) && MovePane(game, back.pane, want->at);
         back.now = set ? want : std::nullopt;
     }
     Light(game, back.pane, back.lit, back.alpha, want && back.now ? 1.0f : 0.0f);   // (never at a size not ours)
