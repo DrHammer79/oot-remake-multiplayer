@@ -1429,6 +1429,25 @@ TEST_CASE("boss helpers: a player who comes back gets a share, one who leaves gi
     CHECK(Loads(share.Choose(larvae({}))).empty());
 }
 
+TEST_CASE("boss helpers: a changed pick says why") {  // run NEXT2-204: P1's events took their larvae off them
+    using Moved = CoopBossAim::Pick::Moved;
+    HelperShare share;
+    const auto go = [&share](std::vector<Candidate> c, std::optional<std::uint8_t> hitter = {}) {
+        const auto picks = share.Choose(std::vector{Small(1, 0.0f, c, hitter), Small(2, 0.0f, c, hitter)});
+        std::map<Moved, int> why;
+        for (const auto& p : picks) ++why[p->moved];
+        return why;
+    };
+    using Is = std::map<Moved, int>;
+    const std::vector<Candidate> both{At(0, 1.0f), At(2, 9.0f)};
+    CHECK(go(both) == Is{{Moved::first, 2}});
+    CHECK(go(both) == Is{{Moved::none, 2}});
+    CHECK(go({At(0, 1.0f)}) == Is{{Moved::none, 1}, {Moved::out, 1}});
+    CHECK(go(both) == Is{{Moved::none, 1}, {Moved::even, 1}});
+    CHECK(go({At(0, 1.0f), At(2, 41.0f)}) == Is{{Moved::none, 1}, {Moved::far, 1}});
+    CHECK(go(both, std::uint8_t{2}) == Is{{Moved::hit, 2}});
+}
+
 TEST_CASE("boss helpers: a hit draws the helper that was hit, and it is not moved off its hitter") {
     HelperShare share;
     const std::vector<Candidate> players{At(0, 1.0f), At(2, 9.0f)};

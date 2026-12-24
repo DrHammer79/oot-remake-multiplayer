@@ -578,6 +578,13 @@ goes at already is told too (`Pick::hit_new`: `goes at ... (hit it, ...)`). Line
 target is wrapped / is not wrapped`, `... the game's own choice of another player refused <n> times`. Tests:
 `target_hold_test.cpp`, `boss_aim_test.cpp`, `module_test.cpp`. **Not yet proven in a game.**
 
+The hold starts with our first Set, so in a game with the wrap the AI's own choice neither starts nor restarts the 4 s
+wait of the gate for a helper (`TargetGate::Frame::held`): our pick goes in on the next frame outside its attack, and
+again when the AI emptied the slot and chose someone else. Only our own changes stay 4 s apart. A slot that holds no
+player (a baby's bomb) is left alone. In that run the same larva went from one player to the other and back: while a
+player's own game is in an event or loads they may not be chosen, so their helpers go to the others, and one comes back
+when they do. The line says why now: `goes at ... (its share: <why>, ...)`.
+
 **One bite hurts once** (larvae-targets; bosses and small enemies). The copy in the hurt player's own game can hit their
 Link itself, and the owner's word of the same hit then comes inside the invincible frames of the first. The game refuses
 it, and `GivePvp` wrote it to the life all the same (row 388, a rule for players' hits). A hit from `TakeOurs` is now

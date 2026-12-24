@@ -156,9 +156,14 @@ struct Pick {
     bool changed = false;  // another player than the frame before (or the first pick)
     Why why = Why::nearest;
     bool close = false;  // T1b: the close rule took this pick (within kCloseM, the last pick farther): the gate lets it in at once
+    // A helper's changed pick, why (its log line): its first; whoever hit it; the player it had may not be chosen now (in
+    // an event, loading, down, away, no body here); that player is past kAreaM; one move to the player with fewer.
+    enum class Moved : std::uint8_t { none, first, hit, out, far, even };
+    Moved moved = Moved::none;
     bool hit_new = false;  // a helper's: whoever it goes at has just hit it (it may have gone at them already)
 };
 std::string_view WhyName(Why why);
+std::string_view MovedName(Pick::Moved moved);
 
 // The owner's rule, per boss: the nearest player in the area, kept until another is kHysteresisM nearer.
 class Policy {
@@ -447,6 +452,11 @@ public:
         bool close = false;                  // T1b: the pick is within kCloseM (Pick::close)
         bool own_target = false;             // KeepsOwnTarget: never set
         bool drop = false;                   // StageDrops: slot 0 holds a player who may not be its target
+        // larvae-targets-2: a shared helper in a game that refuses its AI's choice of another player while slot 0 holds
+        // ours (coop_target_hold.h). Its AI empties the slot and chooses again about once a second, so its choice neither
+        // starts nor restarts the wait (else our first Set never came, and with it no hold): only our own Set does.
+        bool held = false;
+        bool other = false;                  // with held: slot 0 holds no player (the bomb a baby eats): left alone
     };
     // reassert: set (b) above, our pick again over the game's own write.
     enum class Verdict : std::uint8_t { none, set, held_attack, held_dwell, reassert };

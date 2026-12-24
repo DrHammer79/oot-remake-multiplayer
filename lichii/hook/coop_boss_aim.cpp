@@ -129,7 +129,7 @@ TargetGate::Verdict TargetGate::Judge(std::uint64_t boss, std::uint64_t now_us, 
         if (f.current != 0 && f.current != s.put) {
             ++game_choices_;
             s.put = 0;
-            s.changed_at = now_us;
+            if (!f.held) s.changed_at = now_us;
             if (s.ours != 0 && f.current != s.ours) s.overwritten = true;  // T1b: over our pick
         }
         if (f.current == s.ours) s.overwritten = false;  // ours again (the game chose it back)
@@ -139,6 +139,15 @@ TargetGate::Verdict TargetGate::Judge(std::uint64_t boss, std::uint64_t now_us, 
     if (f.want == 0 || (f.want == f.current && !f.force)) return Verdict::none;
     // bongo-poison-idle: at once, but not again while our own Set of it may still be on its way to slot 0.
     if (f.drop && (f.want != s.put || now_us - s.changed_at >= kReassertUs)) return Verdict::set;
+    if (f.held) {
+        if (f.other) return Verdict::none;
+        if (f.close && f.want != s.ours) return Verdict::set;
+        if (f.attacking == true) return Verdict::held_attack;
+        if (f.want == s.ours) {  // not in the slot: chosen over after the AI emptied it, or our Set is on its way
+            return s.overwritten || now_us - s.changed_at >= kReassertUs ? Verdict::reassert : Verdict::held_dwell;
+        }
+        return s.changed_at != 0 && now_us - s.changed_at < kGateDwellUs ? Verdict::held_dwell : Verdict::set;
+    }
     if (f.want == s.ours && s.overwritten) {
         // T1b (b): our pick again over the game's write, between attacks, once per kReassertUs.
         if (f.attacking == true) return Verdict::held_attack;
@@ -447,20 +456,22 @@ std::vector<std::optional<Pick>> HelperShare::Choose(std::span<const Helper> hel
     };
     std::vector<std::optional<Pick>> picks(helpers.size());
     std::map<std::uint8_t, int> load;
-    const auto give = [&](std::size_t i, std::uint8_t player, Why why) {
+    using Moved = Pick::Moved;
+    const auto give = [&](std::size_t i, std::uint8_t player, Why why, Moved moved) {
         if (picks[i]) --load[picks[i]->player];
         const auto was = last_.find(helpers[i].key);
         picks[i] = Pick{player, metres(helpers[i], player).value_or(0.0f), was == last_.end() || was->second != player, why,
                         why == Why::hitter};
+        if (picks[i]->changed) picks[i]->moved = was == last_.end() && moved != Moved::hit ? Moved::first : moved;
         ++load[player];
     };
     for (std::size_t i = 0; i < helpers.size(); ++i) {
         const Helper& h = helpers[i];
         const auto was = last_.find(h.key);
         if (h.hitter && metres(h, *h.hitter)) {
-            give(i, *h.hitter, Why::hitter);
+            give(i, *h.hitter, Why::hitter, Moved::hit);
         } else if (was != last_.end() && metres(h, was->second)) {
-            give(i, was->second, Why::nearest);
+            give(i, was->second, Why::nearest, Moved::none);
         }
     }
     for (std::size_t i = 0; i < helpers.size(); ++i) {
@@ -475,7 +486,12 @@ std::vector<std::optional<Pick>> HelperShare::Choose(std::span<const Helper> hel
                 best_m = *d;
             }
         }
-        if (best) give(i, *best, Why::nearest);
+        if (!best) continue;
+        const auto was = last_.find(helpers[i].key);
+        const bool here = was != last_.end() &&
+                          std::any_of(helpers[i].candidates.begin(), helpers[i].candidates.end(),
+                                      [&](const Candidate& c) { return c.ok && c.player == was->second; });
+        give(i, *best, Why::nearest, here ? Moved::far : Moved::out);
     }
     // One move: the widest difference, the helper nearest to its new player.
     std::optional<std::size_t> from;
@@ -494,7 +510,7 @@ std::vector<std::optional<Pick>> HelperShare::Choose(std::span<const Helper> hel
             nearest = *d;
         }
     }
-    if (from) give(*from, to, Why::nearest);
+    if (from) give(*from, to, Why::nearest, Moved::even);
     last_.clear();
     const auto hit_before = std::exchange(hit_, {});
     for (std::size_t i = 0; i < helpers.size(); ++i) {
@@ -506,6 +522,18 @@ std::vector<std::optional<Pick>> HelperShare::Choose(std::span<const Helper> hel
         picks[i]->hit_new = was == hit_before.end() || was->second != picks[i]->player;
     }
     return picks;
+}
+
+std::string_view MovedName(Pick::Moved moved) {
+    switch (moved) {
+        case Pick::Moved::none: return "the same";
+        case Pick::Moved::first: return "its first";
+        case Pick::Moved::hit: return "hit it";
+        case Pick::Moved::out: return "the player it had is out: event, loading, down, away or no body here";
+        case Pick::Moved::far: return "the player it had is too far";
+        case Pick::Moved::even: return "that player had fewer";
+    }
+    return "?";
 }
 
 bool LandOnly(std::string_view actor) { return actor == kMorpha; }
