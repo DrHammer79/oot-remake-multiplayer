@@ -610,8 +610,9 @@ HvResult HeroesVillains::dbno(std::uint8_t player, DbnoState state, std::uint64_
   const auto untold = p.dropped_as;
   settle(p, now_us);
   // It came back up and told nothing: up until now. (Not the game that left while downed: still in that down.)
-  if (untold && *untold != state &&
-      (state == DbnoState::up || (state == DbnoState::downed && !p.left_downed))) {
+  // settle() took the old state off: it was up for a while, whatever it tells now.
+  if (untold && (!p.dropped_as || (*untold != state && (state == DbnoState::up ||
+                                                        (state == DbnoState::downed && !p.left_downed))))) {
     p.dropped_as.reset();
     check_open(now_us, r);
   }
@@ -619,7 +620,8 @@ HvResult HeroesVillains::dbno(std::uint8_t player, DbnoState state, std::uint64_
   p.dbno = state;
   if (std::exchange(p.left_downed, false) && p.dropped_as && state == DbnoState::downed) {
     // join(): the game that left while downed is still in that down: it is not over, so not paid for yet.
-    if (!p.dropped_out && p.hero_left != kHvUnlimited) ++p.hero_left;
+    // (Never above the host's number: a refill since then has given it back already.)
+    if (!p.dropped_out && p.hero_left < hv_hero_respawns(rules())) ++p.hero_left;
     p.dropped_as.reset();
     p.dropped_out = false;
     tell_round(r, now_us);

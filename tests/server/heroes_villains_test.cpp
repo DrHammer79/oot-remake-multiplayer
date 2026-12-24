@@ -1231,6 +1231,44 @@ TEST_CASE("heroes villains: Open world, the Heroes stopped: a rejoin still in th
   CHECK(hv.left(2) == 1);
 }
 
+TEST_CASE("heroes villains: Open world, the respawns are full again before a rejoin tells its old down: not one too many") {
+  HvSettings s = on(1);
+  s.hero_respawns = 1;
+  HeroesVillains hv = with(3, s);
+  hv.pick(3, 1, 0);
+  for (const std::uint8_t p : {1, 2}) {
+    for (const DbnoState d : {DbnoState::downed, DbnoState::spectating, DbnoState::up}) hv.dbno(p, d, 0);
+    REQUIRE(hv.left(p) == 0);
+  }
+  hv.dbno(2, DbnoState::downed, 1 * kS);
+  hv.leave(2, 2 * kS, {"khero", "ttoken"});
+  hv.dbno(1, DbnoState::out, 3 * kS);   // (the Villains' win)
+  hv.join(2, 4 * kS, {"khero", "ttoken"});
+  hv.dbno(1, DbnoState::up, 5 * kS);   // back from the save: full again
+  REQUIRE(hv.left(2) == 1);
+  hv.dbno(2, DbnoState::downed, 6 * kS);   // the old down, told only now
+  CHECK(hv.left(2) == 1);
+}
+
+TEST_CASE("heroes villains: Open world, the Heroes stopped: up without a word, then the same state again, is up in between") {
+  HvSettings s = on(1);
+  s.hero_respawns = 0;
+  HeroesVillains hv = with(3, s);
+  hv.pick(3, 1, 0);
+  const auto stops = [](const HvResult& r) {
+    int n = 0;
+    for (const RoundState& m : all_of<RoundState>(r)) n += m.phase == RoundPhase::ended && m.winner == RoundWinner::villains;
+    return n;
+  };
+  int n = stops(hv.dbno(2, DbnoState::downed, 1 * kS));
+  n += stops(hv.away(2, 2 * kS));
+  n += stops(hv.dbno(1, DbnoState::out, 3 * kS));
+  CHECK(n == 1);
+  hv.back(2, 4 * kS);
+  CHECK(stops(hv.dbno(2, DbnoState::downed, 60 * kS)) == 0);   // up since its return, down again now
+  CHECK(stops(hv.dbno(2, DbnoState::out, 61 * kS)) == 1);   // all out again: a new win
+}
+
 // design-player-left-hold-0153 phase 3: a dropped player's place waits for its rejoin.
 TEST_CASE("heroes villains: a dropped Villain keeps its side and lives, and holds the round") {
   HvSettings s = on();
