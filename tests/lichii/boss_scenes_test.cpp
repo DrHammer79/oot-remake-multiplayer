@@ -4011,6 +4011,53 @@ TEST_CASE("fix-gohma-second-in-0152: second through her door: our door event alo
     CHECK_FALSE(w.Tick(in, {}, 6'200'000).skip);
 }
 
+TEST_CASE("fix-gohma-second-in-0152: a player back in the middle of her fight, made her owner, asks no second drop") {
+    using What = Director::Owed::What;
+    Director d;
+    d.Tick(GohmaAt(false), {}, 1'000'000);
+    SUBCASE("her fight was on when we came in") {
+        d.NoteWait(kGohma, true);                      // our fresh copy's own body, before the owner's state came
+        d.NoteOwnerShows(kGohma, "");                  // (her owner's sample not here yet)
+        d.NoteOwnerShows(kGohma, "Walk");
+        d.NoteWait(kGohma, false);
+        d.Tick(GohmaAt(true), {}, 2'000'000);          // the other pressed Try Again: ours now
+        d.NoteOwnerShows(kGohma, "Walk");
+        CHECK(d.AppearOwedOurs(kGohma, false, false).what == What::none);
+    }
+    SUBCASE("we saw her wait, and her owner's game played the drop") {
+        d.NoteWait(kGohma, true);
+        d.NoteOwnerShows(kGohma, "Pre_Battle_Ceiling_Wait");
+        d.NoteOwnerShows(kGohma, "C01-Enemy_DungeonBoss_Gohma-A-0");
+        d.NoteOwnerShows(kGohma, "Walk");
+        d.NoteWait(kGohma, false);
+        d.Tick(GohmaAt(true), {}, 2'000'000);
+        CHECK(d.AppearOwedOurs(kGohma, false, false).what == What::none);
+        d.NoteOwnerShows(kGohma, "Sleep");             // the next try: owed again
+        d.NoteOwnerShows(kGohma, "CeilingMove");
+        CHECK(d.AppearOwedOurs(kGohma, false, false).what == What::ask);
+    }
+    SUBCASE("the door's cutscene shows the same animations, then she waits: owed") {
+        d.NoteWait(kGohma, true);
+        d.NoteOwnerShows(kGohma, "C02-Enemy_DungeonBoss_Gohma-A-0");
+        d.NoteOwnerShows(kGohma, "Pre_Battle_Ceiling_Wait");
+        d.Tick(GohmaAt(true), {}, 2'000'000);
+        d.NoteWait(kGohma, false);
+        d.NoteOwnerShows(kGohma, "CeilingMove");
+        CHECK(d.AppearOwedOurs(kGohma, false, false).what == What::ask);
+    }
+    SUBCASE("out of her room it is forgotten (a retry)") {
+        d.NoteOwnerShows(kGohma, "Walk");
+        d.Tick(At(kFar, 1), {}, 2'000'000);
+        d.NoteWait(kGohma, std::nullopt);
+        d.Tick(GohmaAt(true), {}, 3'000'000);
+        d.NoteWait(kGohma, true);
+        d.NoteOwnerShows(kGohma, "Sleep");
+        d.NoteWait(kGohma, false);
+        d.NoteOwnerShows(kGohma, "CeilingMove");
+        CHECK(d.AppearOwedOurs(kGohma, false, false).what == What::ask);
+    }
+}
+
 TEST_CASE("fix-gohma-intro-twice-0152: a late joiner gets her Appear once, the other bosses ask none of their own") {
     Director d;
     d.Receive(Scene(2, kGohma, proto::BossSceneKind::intro_start, kInRoom));

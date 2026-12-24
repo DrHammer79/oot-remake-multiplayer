@@ -11842,6 +11842,7 @@ private:
         for (const u64 a : CoopBossAsk::TheBook().TakeHeldAppears()) {
             sync_.NoteOwnFind(a, now_us);
         }
+        NoteBossOwners(sync_.BossOwnerAnimations());  // fix-gohma-second-in-0152
         // design-sync-smoothness-0152 P0: every copy place drawn this frame, for the "coop: smooth:" line.
         for (const PoseWrite& w : poses) {
             CoopSmoothStats::Instance().Draw(w.address, w.position, w.velocity, w.past_newest, w.starved, w.still,
@@ -13670,6 +13671,7 @@ std::vector<Seen> g_bosses;
 std::vector<std::uint64_t> g_bosses_ours;  // the bosses of g_bosses our game owns (boss-intro)
 std::map<std::string, BossOwnership, std::less<>> g_boss_last;  // the last ownership reading per boss (BossOurs)
 BossLives g_boss_lives;  // the last reading per boss body this scene, and its delete request (BossAliveKept)
+std::vector<std::pair<std::uint64_t, std::string>> g_boss_shows;  // copies: their owner's animation (NoteBossOwners)
 std::string g_boss_scene;  // the scene g_boss_lives is of
 std::uint64_t g_bosses_at = 0;
 constexpr std::uint64_t kBossesFreshUs = 1'500'000;
@@ -13822,6 +13824,29 @@ std::optional<bool> LastBossPreBattle(std::span<const std::string_view> bodies) 
         return std::nullopt;
     }
     return BossPreBattle(g_bosses, bodies);
+}
+
+void NoteBossOwners(std::vector<std::pair<std::uint64_t, std::string>> shows) {
+    std::lock_guard lock(g_bosses_mutex);
+    g_boss_shows = std::move(shows);
+}
+
+std::string LastBossOwnerShows(std::span<const std::string_view> bodies) {
+    std::lock_guard lock(g_bosses_mutex);
+    const std::uint64_t now = CoopEvery::NowUs();
+    if (g_bosses_at == 0 || now < g_bosses_at || now - g_bosses_at > kBossesFreshUs) {
+        return {};
+    }
+    for (const Seen& s : g_bosses) {
+        if (std::find(bodies.begin(), bodies.end(), s.name) == bodies.end()) continue;
+        for (const auto& [address, animation] : g_boss_shows) {
+            if (address == s.address) return animation;
+        }
+        if (s.animation && std::find(g_bosses_ours.begin(), g_bosses_ours.end(), s.address) != g_bosses_ours.end()) {
+            return s.animation->name;
+        }
+    }
+    return {};
 }
 
 } // namespace CoopObjects

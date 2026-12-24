@@ -1927,6 +1927,8 @@ public:
     // Until it is back in that wait nothing it does is a find of our Link or a claim (NoteOwnFind, the chase rules), at
     // most this long after the event, so a copy that never gets back cannot keep our player from starting her.
     static constexpr std::uint64_t kEventLeftoverUs = 10'000'000;
+    // Every boss copy another player owns, by address: the animation of its owner's last own sample.
+    std::vector<std::pair<std::uint64_t, std::string>> BossOwnerAnimations() const;
     static constexpr std::uint64_t kWakeLatchUs = 1'200'000;
     // Present thread (row 169): the boss copies read in a stun of their own this walk (their own game's stun
     // animation, the owner's last one not a stun: the reading that asks the hand-over, issue 150), every walk while

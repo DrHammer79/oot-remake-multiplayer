@@ -3474,6 +3474,18 @@ void Sync::NoteOwnFind(std::uint64_t address, std::uint64_t now_us) {
     o.own_find_at = std::max<std::uint64_t>(now_us, 1);
 }
 
+std::vector<std::pair<std::uint64_t, std::string>> Sync::BossOwnerAnimations() const {
+    std::vector<std::pair<std::uint64_t, std::string>> out;
+    for (const auto& [address, o] : objects_) {
+        const auto owner = owners_.find(o.id);
+        if (IsBoss(o.name) && owner != owners_.end() && owner->second.player != 0 && owner->second.player != self_ &&
+            !o.received_seed && !o.received.empty() && o.received.back().animation) {
+            out.emplace_back(address, o.received.back().animation->name);
+        }
+    }
+    return out;
+}
+
 std::optional<float> Sync::LureDistance(const proto::Vec3& at) const {
     std::optional<float> best;
     for (const proto::Vec3& lure : lures_) {
