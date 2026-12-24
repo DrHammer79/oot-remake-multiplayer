@@ -1547,7 +1547,7 @@ public:
                 // shown body (our form's actor while formed, else our Link).
                 if (CoopStatus::TheSelfStarts().Pending() != 0) {
                     const u64 form = CoopEnemyFormsGame::OurFormActor();
-                    const u64 body = form != 0 ? form : OurLinkActor().value_or(0);
+                    const u64 body = form != 0 ? form : OurLiveLinkActor(guest).value_or(0);
                     for (const auto& line : CoopStatus::TheSelfStarts().Run(guest, body)) {
                         LOG_INFO(Core, "coop: objects: {}", line);
                     }
@@ -12857,7 +12857,7 @@ std::optional<CoopPuppet::Call> HookStateCaller(CoopPuppet::Guest& guest, bool a
         said = -1;
         return std::nullopt;
     }
-    const auto link = OurLinkActor();
+    const auto link = OurLiveLinkActor(guest);
     u64 table = 0, user = 0;
     if (!link || !guest.Read(*link + hs::kActorComponents, &table, sizeof table) || table == 0 ||
         !guest.Read(table + hs::kComponentEquipmentUser, &user, sizeof user) || user == 0) {
