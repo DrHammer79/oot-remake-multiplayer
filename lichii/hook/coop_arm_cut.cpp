@@ -79,9 +79,7 @@ void Cutter::Want(std::vector<Off> arms, std::uint64_t main, std::uint64_t now_m
     const auto gone = [this](std::uint64_t arm) {
         return std::none_of(arms_.begin(), arms_.end(), [arm](const Off& o) { return o.arm == arm; });
     };
-    std::erase_if(since_ms_, [&](const auto& e) { return gone(e.first); });
     std::erase_if(done_, gone);
-    for (const Off& o : arms_) since_ms_.emplace(o.arm, now_ms);
 }
 
 std::optional<CoopPuppet::Call> Cutter::Step(CoopPuppet::Guest& guest, bool after_call, std::uint64_t result,
@@ -90,7 +88,7 @@ std::optional<CoopPuppet::Call> Cutter::Step(CoopPuppet::Guest& guest, bool afte
     const Asked asked = std::exchange(asked_, Asked::none);
     if (!after_call) {
         if (failed_ || main_ == 0 || arms_.empty() || now_ms > wanted_ms_ + kStaleMs) return std::nullopt;
-        return NextArm(guest, now_ms);
+        return NextArm(guest);
     }
     switch (asked) {
     case Asked::block:
@@ -102,16 +100,16 @@ std::optional<CoopPuppet::Call> Cutter::Step(CoopPuppet::Guest& guest, bool afte
         ++item_;
         return AskItem(guest);
     case Asked::cut: return Targets(guest);
+    case Asked::targets: return Stump(guest);
     case Asked::none: break;
     }
     return std::nullopt;
 }
 
-std::optional<CoopPuppet::Call> Cutter::NextArm(CoopPuppet::Guest& guest, std::uint64_t now_ms) {
+std::optional<CoopPuppet::Call> Cutter::NextArm(CoopPuppet::Guest& guest) {
     for (const Off& o : arms_) {
         if (done_.contains(o.arm)) continue;
-        const auto since = since_ms_.find(o.arm);
-        if (o.frame < kRestFrames && (since == since_ms_.end() || now_ms < since->second + kWaitMs)) continue;
+        if (o.frame < kRestFrames) continue;  // being cut now: the owner's verb does it here
         if (!CoopFairy::ActorPresent(guest, o.arm) || !CoopFairy::ActorPresent(guest, o.boss) || !Bound(guest, o.arm)) {
             continue;  // not loaded yet, or off already
         }
@@ -175,12 +173,32 @@ std::optional<CoopPuppet::Call> Cutter::Targets(CoopPuppet::Guest& guest) {
         !Put(guest, block_ + addr::kNames + 8, main_ + item.target)) {
         return std::nullopt;
     }
+    asked_ = Asked::targets;
     CoopPuppet::Call c;
     c.function = main_ + addr::kTargets;
     c.x[0] = block_;
     c.x[1] = block_ + addr::kNames;
     c.x[2] = block_ + addr::kNames + 8;
     c.x[3] = item_;
+    return c;
+}
+
+std::optional<CoopPuppet::Call> Cutter::Stump(CoopPuppet::Guest& guest) {
+    struct Request {
+        std::uint64_t actor, name;
+        std::int32_t slot;
+        float rate, unset[2];
+    };
+    static_assert(sizeof(Request) == addr::kRequestSize);
+    const Request request{now_.boss, main_ + kItems[item_].stump, 0, 1.0f, {-1.0f, -1.0f}};
+    if (Component(guest, now_.boss, addr::kAnimation) == 0 || !Put(guest, block_ + addr::kRequest, request)) {
+        Say(now_, item_, "has no animation of hers to play: her upper arm stays shown");
+        return std::nullopt;
+    }
+    Say(now_, item_, "and her upper arm is hidden by her own Break_Tentacle");
+    CoopPuppet::Call c;
+    c.function = main_ + CoopPuppet::addr::kPlayAs;
+    c.x[0] = block_ + addr::kRequest;
     return c;
 }
 

@@ -6,22 +6,26 @@
 // (its ModelBind), throws it, and turns that arm's two targets and its hit off. A player who was there has all of it: the
 // owner's cut verb runs on their copy. One who comes back later gets a new, bound arm and only the owner's resting 'Break'
 // played on it: it stayed tied to her mouth and hung to the floor. So an arm whose owner shows 'Break' while ours is still
-// bound gets the two calls her cut makes for one arm:
+// bound gets what her cut does for one arm:
 //   - main+0x295e4e0 (Barinade, node, part 4/5/6, item 0/1/2, &bone name): the arm's Break, unbind and throw. The node only
 //     goes into the play request (0 in ours, as in every play the Mover asks for);
 //   - main+0x295e7b0 (node, &upper target, &target, item): the targets and the hit off. It reads only the actor of the
-//     node ([[[node + 8] + 8] + 0x1f0]); the node block is ours.
+//     node ([[[node + 8] + 8] + 0x1f0]); the node block is ours;
+//   - 'Break_Tentacle_Back' / '_Left' / '_Right' played on HER (main+0x2022a0, slot 0, as her cut plays it). It runs the
+//     bone visibility animation Uparm_A / _B / _C: her own model's upper arm goes, the stump shows. Without it the arm
+//     still hung there for the returner (NEXT2-223): that piece is hers, not the Arm actor's. The play is over in the
+//     owner's game long before the returner comes, and her body's animation has its slot again, so no sample carries it.
 // Which of the three an Arm actor is comes from her own ActorHolder "Arm", asked as the cut asks it (the entry's slot
-// 0xa8). Her body's moves (the hanging stump) are her slots' animations, shared as before.
+// 0xa8). Her tentacle's moves ('Down_Tentacle_Lp') are her other slots' animations, shared as before.
 //
-// On the visit of the cut itself her own cut comes a few frames after the first 'Break': ours waits (kRestFrames,
-// kWaitMs) and does nothing on an arm that is unbound by then. Solo: no copies, nothing asked. LICHII_COOP_ARM_CUT=0 asks
+// On the visit of the cut itself her own cut runs here with the owner's verb: ours waits until the owner's 'Break' is
+// kRestFrames in (its frames, not our clock: NEXT2-223 had it at frame 4.3 after a full second) and does nothing
+// on an arm that is unbound by then. Solo: no copies, nothing asked. LICHII_COOP_ARM_CUT=0 asks
 // nothing. Read from main 1.1.1; tests/lichii/arm_cut_test.cpp.
 #pragma once
 
 #include <array>
 #include <cstdint>
-#include <map>
 #include <mutex>
 #include <optional>
 #include <set>
@@ -54,6 +58,9 @@ inline constexpr std::uint64_t kRowStride = 0x20;
 inline constexpr std::uint64_t kRowCount = 0x10;
 inline constexpr std::uint64_t kRowEntries = 0x18;
 inline constexpr std::uint64_t kEntryActor = 0xa8;    // an entry's vtable: (entry, holder's actor) -> the held actor
+inline constexpr std::uint64_t kAnimation = 0x40;     // components: her animation, asked by main+0xacd6d0
+// The play request (main+0x2022a0): +0 actor, +8 name, +0x10 slot (s32), +0x14 rate, +0x18 and +0x1c -1 (unset).
+inline constexpr std::uint64_t kRequestSize = 0x20;
 // ModelBind: bound to something, as its unbind asks (main+0x960340).
 inline constexpr std::uint64_t kBindActorBone = 0x80;  // s32, -1 none
 inline constexpr std::uint64_t kBindLink = 0x20;
@@ -61,6 +68,7 @@ inline constexpr std::uint64_t kBindIdA = 0x38;        // u16, 0xffff none
 inline constexpr std::uint64_t kBindIdB = 0x3a;
 // Our block: the node, its owner and holder, and the name pointers.
 inline constexpr std::uint64_t kNodeOwner = 0x08;
+inline constexpr std::uint64_t kRequest = 0x40;
 inline constexpr std::uint64_t kNames = 0x80;
 inline constexpr std::uint64_t kOwner = 0xc0;
 inline constexpr std::uint64_t kNodeHolder = 0x100;
@@ -73,13 +81,13 @@ struct Item {
     std::uint32_t part;           // the damage component's bit, the part list's name
     std::uint64_t bone;           // main+: 'Up_Arm_7_C' / '_L' / '_R'
     std::uint64_t upper, target;  // main+: 'TgtUpperArm1'.., 'TgtArm1'..
+    std::uint64_t stump;          // main+: 'Break_Tentacle_Back' / '_Left' / '_Right'
 };
-inline constexpr std::array<Item, 3> kItems{Item{4, 0x3d0a511, 0x3cfd1f6, 0x3d714b5},
-                                            Item{5, 0x3ce450f, 0x3d579e4, 0x3cfd203},
-                                            Item{6, 0x3dcb450, 0x3d4a6dd, 0x3dbec26}};
+inline constexpr std::array<Item, 3> kItems{Item{4, 0x3d0a511, 0x3cfd1f6, 0x3d714b5, 0x3ca6aaa},
+                                            Item{5, 0x3ce450f, 0x3d579e4, 0x3cfd203, 0x3cd8963},
+                                            Item{6, 0x3dcb450, 0x3d4a6dd, 0x3dbec26, 0x3df2f59}};
 
-inline constexpr float kRestFrames = 30.0f;       // the owner's Break this far in: cut before we came
-inline constexpr std::uint64_t kWaitMs = 1000;    // else our copy's own cut has this long
+inline constexpr float kRestFrames = 30.0f;       // the owner's Break this far in: her own cut would have run here
 inline constexpr std::uint64_t kStaleMs = 2000;   // no walk this long (a load): nothing is asked
 
 struct Off {
@@ -97,16 +105,16 @@ public:
                                          std::uint64_t now_ms);
 
 private:
-    enum class Asked : std::uint8_t { none, block, item, cut };
-    std::optional<CoopPuppet::Call> NextArm(CoopPuppet::Guest& guest, std::uint64_t now_ms);
+    enum class Asked : std::uint8_t { none, block, item, cut, targets };
+    std::optional<CoopPuppet::Call> NextArm(CoopPuppet::Guest& guest);
     std::optional<CoopPuppet::Call> AskItem(CoopPuppet::Guest& guest);
     std::optional<CoopPuppet::Call> Cut(CoopPuppet::Guest& guest);
     std::optional<CoopPuppet::Call> Targets(CoopPuppet::Guest& guest);
+    std::optional<CoopPuppet::Call> Stump(CoopPuppet::Guest& guest);
 
     std::mutex mutex_;  // everything
     std::vector<Off> arms_;
-    std::map<std::uint64_t, std::uint64_t> since_ms_;  // by arm: its Break first wanted
-    std::set<std::uint64_t> done_;                     // cut here, or not to be (said once)
+    std::set<std::uint64_t> done_;  // cut here, or not to be (said once)
     std::uint64_t main_ = 0;
     std::uint64_t wanted_ms_ = 0;
     std::uint64_t block_ = 0;

@@ -1331,14 +1331,23 @@ For one arm (item 0, 1, 2 of her ActorHolder `Arm`) it calls:
 - main+0x295e4e0 (Barinade, node, part 4/5/6, item, &`Up_Arm_7_C`/`_L`/`_R`): switches that part in her physics
   component, finds the Arm actor in the holder (main+0x942c00, the entry's slot 0xa8), plays its `Break`, unbinds it from
   her bone (its ModelBind, main+0x960340), sets its place and throws it;
-- main+0x295e7b0 (node, &`TgtUpperArmN`, &`TgtArmN`, item): those two targets and the arm's hit off.
+- main+0x295e7b0 (node, &`TgtUpperArmN`, &`TgtArmN`, item): those two targets and the arm's hit off;
+- main+0x2022a0, the play request, twice on Barinade herself: `Down_Tentacle_St` on the partial `Tentacle_Back`/`_Left`/
+  `_Right` (her slots 2, 4, 5), and `Break_Tentacle_Back`/`_Left`/`_Right`. The second name is no partial, so main+0xacd6d0
+  gives slot 0. That command runs the bone visibility animation `Uparm_A`/`_B`/`_C` of her own model: her upper arm goes
+  and the stump shows. Her body's animation takes slot 0 back at once; the visibility stays.
 
 A player who is there has the owner's verb run on their copy, so all of it happens. One who comes back gets a new arm,
-bound to her, and only the resting `Break`: it stayed tied to her bone.
+bound to her, and only the resting `Break`: it stayed tied to her bone. The first fix made only the first two calls, and
+the picture was the same (NEXT2-223): what hangs there is **her own upper arm**, a piece of her model, not the Arm actor.
+`Break_Tentacle_*` is never in an owner's sample a returner gets: it had slot 0 for a moment, long ago.
 
-**Now.** An arm copy whose owner shows `Break` and whose ModelBind still holds here gets those two calls, once, on the
-game's own thread. A `Break` that has only just begun waits 1 s for her own cut to come (a second cut would be harmless:
-patches-v4 0096). Log: `coop: bosses: Barinade's arm <item> ..., is cut by her own cut`. `LICHII_COOP_ARM_CUT=0` turns it
+**Now.** An arm copy whose owner shows `Break` and whose ModelBind still holds here gets the two calls and her
+`Break_Tentacle_*` play, once, on the game's own thread. Both are needed: the calls for the Arm actor (unbound, its
+targets and hit off), the play for her model. A `Break` less than 30 frames in is being cut now, and the owner's verb does
+it here: nothing is asked. That is counted in the owner's frames, not in time (NEXT2-223: 4.3 frames in after a second).
+Log: `coop: bosses: Barinade's arm <item> ..., is cut by her own cut`, then `... her upper arm is hidden by her own
+Break_Tentacle`. `LICHII_COOP_ARM_CUT=0` turns it
 off. Solo has no copies, so nothing is asked.
 
 **Other bosses.** Barinade's is the only boss cut or break verb in the game's own verb names. Her jellyfish end by their
