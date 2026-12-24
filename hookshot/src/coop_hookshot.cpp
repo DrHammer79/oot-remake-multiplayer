@@ -1767,8 +1767,8 @@ CoopSaveHold::Seen ReadSaveHold(std::uint64_t mgr) {
     }
     if (const std::uint64_t busy = ptr(ptr(base + kBusyGot))) get(busy + kBusyBits, s.busy);
     const std::uint64_t link = CoopObjects::OurLinkActor().value_or(0);
-    const std::uint64_t table = link != 0 ? ptr(link + CoopDbno::Body::kActorComponents) : 0;
-    const std::uint64_t work = table != 0 ? ptr(table + CoopDbno::Body::kComponentWork) : 0;
+    const std::uint64_t table = link != 0 ? ptr(link + CoopDbno::Body::addr::kActorComponents) : 0;
+    const std::uint64_t work = table != 0 ? ptr(table + CoopDbno::Body::addr::kComponentWork) : 0;
     get(mgr + kMgrPlace, s.mgr_place);
     if (work != 0) {
         s.link = true;
