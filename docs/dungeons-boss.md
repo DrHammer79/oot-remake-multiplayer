@@ -1612,8 +1612,13 @@ Stalfos, Nabooru's Iron Knuckle and others) and Dead Hand, in an intro or any ot
 with a room had this already. Not changed: the mirror Dark Link (each game's own; with the mirror off he is as the
 others); a boss's parts; plain enemies (the Iron Knuckles that are no mid-boss too). An owner that is itself in the
 intro is not called unready: these have no "intro played" reading, so a player still outside would count as ready and
-get the boss; the server's 3 s cutscene rule moves a boss to a player in no cutscene. Solo or co-op idle: no copy,
+get the boss. The server's 3 s cutscene rule can move the boss to a player in no cutscene, but only early in the intro:
+it skips a boss that plays an event animation (`owner_in_own_cutscene`). In the lane run it worked once, soon after the
+event began; in the other three intros the watcher kept him to the end of the 167 s. Solo or co-op idle: no copy,
 nothing changes.
+
+**Open.** The owner is far into the intro when another player is ready to fight: the boss stays with the owner until
+the intro ends. This fix only stops the hand-over to a watcher.
 
 **Tests.** `objects_test` ("fix-ganondorf-intro-owner-0153"), `boss_native_test` (the dodongo-roll-0131 case, by actor). **Not proven in game.** Check (two games): A fights
 Ganondorf, B comes in and watches the intro to its end; no `now ours` in B's log meanwhile, and he keeps flying and
