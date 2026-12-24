@@ -926,7 +926,7 @@ std::vector<SharedValue> Loader::SharedValues() const {
     const std::lock_guard lock(mutex_);
     std::vector<SharedValue> out;
     for (const Mod* m : InOrder(mods_, state_)) {
-        if (!Wanted(*m, state_) || m->manifest.share != Share::Everyone) {
+        if (!Wanted(*m, state_) || Counts(*m) != Share::Everyone) {
             continue;
         }
         for (const Setting& s : m->manifest.settings) {

@@ -585,6 +585,7 @@ std::optional<Manifest> ParseManifest(std::string_view text, std::string_view fo
         !f.Text("coop", 16, share) || !f.Number("api", api) || !f.Flag("file_select", m.file_select)) {
         return fail();
     }
+    m.share_said = doc->Get("coop") != nullptr;
     if (!id.empty()) {
         m.id = ManifestId(id, folder_name);
     }
@@ -654,7 +655,82 @@ std::optional<Manifest> ParseManifest(std::string_view text, std::string_view fo
     return m;
 }
 
+bool OwnKind(std::string_view key) {
+    // (not here, so for everyone: rsdb/, pack/, banc/, gamedata/, logic/, event/, sequence/, as/ (animation timing),
+    // phive/ outside cloth/ (collision), elink2/, slink2/ and every folder nobody looked at yet)
+    for (const std::string_view dir : {"tex/", "model/", "sound/", "phive/cloth/", "ui/", "mals/"}) {
+        if (key.substr(0, dir.size()) == dir) {
+            return true;
+        }
+    }
+    // A size table holds only file sizes: any mod that makes a file larger needs one.
+    constexpr std::string_view sizes = "system/resource/";
+    return key.substr(0, sizes.size()) == sizes && key.find('/', sizes.size()) == std::string_view::npos &&
+           key.find(".rsizetable") != std::string_view::npos;
+}
+
+Share Counts(const Mod& mod) {
+    if (mod.manifest.share_said) {
+        return mod.manifest.share;
+    }
+    return mod.looks_only ? Share::Own : Share::Everyone;
+}
+
+bool Matched(const Mod& mod, bool host_lists_it) {
+    return Counts(mod) == Share::Everyone || (host_lists_it && !mod.manifest.share_said);
+}
+
+std::string CountsLine(const Mod& mod) {
+    if (mod.manifest.share_said) {
+        return Counts(mod) == Share::Own ? "each player's own (its mod.json says so)"
+                                         : "counts for everyone (its mod.json says so)";
+    }
+    if (mod.looks_only) {
+        return "looks or sound only (" + std::to_string(mod.look_files) + (mod.look_files == 1 ? " file)" : " files)");
+    }
+    return "counts for everyone: " + (mod.world_file.empty() ? std::string("no game files") : mod.world_file);
+}
+
 namespace {
+
+// Mod::looks_only, look_files and world_file from the mod's files: names only, up to the first that is no own kind.
+void LooksOnly(Mod& mod) {
+    if (mod.has_exefs) {
+        mod.world_file = "exefs";
+        return;
+    }
+    if (!mod.manifest.code.empty()) {
+        mod.world_file = "code";
+        return;
+    }
+    if (!mod.has_romfs) {
+        return;
+    }
+    std::error_code ec;
+    const fs::path romfs = mod.folder / "romfs";
+    std::size_t files = 0;
+    for (fs::recursive_directory_iterator it(romfs, ec), end; !ec && it != end; it.increment(ec)) {
+        std::error_code ignore;
+        const bool file = it->is_regular_file(ignore);
+        if (!file && it->symlink_status(ignore).type() == fs::file_type::directory) {
+            continue;
+        }
+        // (a linked folder is not walked, so what is in it is not known: it counts as a file of no own kind)
+        std::string key = ToUtf8(it->path().lexically_relative(romfs));
+        std::transform(key.begin(), key.end(), key.begin(), Fold);
+        if (!file || !OwnKind(key)) {
+            mod.world_file = std::move(key);
+            return;
+        }
+        ++files;
+    }
+    if (ec) {
+        mod.world_file = "romfs (a folder in it cannot be read)";
+        return;
+    }
+    mod.looks_only = files > 0;
+    mod.look_files = files;
+}
 
 void Found(const fs::path& dir, const std::string& name, bool off, std::vector<Mod>& out) {
     std::error_code ec;
@@ -710,6 +786,7 @@ void Found(const fs::path& dir, const std::string& name, bool off, std::vector<M
             mod.code = file;
         }
     }
+    LooksOnly(mod);
     out.push_back(std::move(mod));
 }
 
