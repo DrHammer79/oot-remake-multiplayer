@@ -31,6 +31,8 @@
 namespace {
 // Row 392: a copy's velocity is the slope of the path it is shown on, over this much of it.
 constexpr std::uint64_t kSlopeUs = 10'000;
+// Issue 85: an arrow this fast (m/s) was let go; a nocked one moves with its archer (a gallop is slower).
+constexpr float kFlewMps = 25.0f;
 coop::protocol::Vec3 Slope(const coop::protocol::Vec3& now, const coop::protocol::Vec3& before) {
     coop::protocol::Vec3 v{};
     for (std::size_t i = 0; i < 3; ++i) {
@@ -955,6 +957,15 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
                                    r.track.Shown(now_us - kSlopeUs, info != nullptr && info->ballistic, behind));
             }
         }
+        if (info != nullptr && info->kind == CoopProjectiles::Kind::arrow && !r.flew) {
+            // Issue 85: its shooter's element, played as it is let go (the game's Shoot key), not while nocked.
+            const auto arrow = arrows_.find(r.player);
+            r.element = arrow != arrows_.end() ? arrow->second : CoopProjectiles::Element::none;
+            r.flew = r.removed.has_value() || (c.velocity && Distance(*c.velocity, Vec3{}) >= kFlewMps);
+        }
+        if (info != nullptr && r.flew) {
+            c.look_keys |= CoopWeaponLook::ArrowKey(info->kind, r.element);
+        }
         if (r.rotation) {
             c.rotation = CoopPuppet::QuatToMatrix(*r.rotation);
         }
@@ -1008,7 +1019,7 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
             // Issue 166: the copy reaches the spot now (it is shown kBehindUs
             // late): it plays the shootable's own hit effect there, through
             // the game's own emit (the director; once for a copy).
-            r.effect = std::string(CoopProjectiles::HitEffect(info->kind));
+            r.effect = std::string(CoopProjectiles::HitEffect(info->kind, r.element));
             // ... and its landing sound on its own sound user, after it.
             r.sound = std::string(CoopProjectiles::HitSound(info->kind));
             r.effect_asked = true;
@@ -1024,7 +1035,8 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
             r.effect_asked = true;
             ++hit_effects_asked_;
             const std::uint64_t at_us = r.got_us + behind;
-            carriers_.push_back({next_key_++, r.actor, r.Position(), std::string(CoopProjectiles::HitEffect(info->kind)),
+            carriers_.push_back({next_key_++, r.actor, r.Position(),
+                                 std::string(CoopProjectiles::HitEffect(info->kind, r.element)),
                                  at_us, at_us + CoopProjectiles::kImpactLifeUs, 0});
             if (carriers_.size() > CoopProjectiles::kMaxImpacts) {  // (never the shot copies' slots)
                 carriers_.erase(carriers_.begin(),
@@ -3351,6 +3363,15 @@ public:
             const auto made = CoopWeaponLookGame::MadeBits();
             sync_.SetShotLooks(by_kind, std::map<std::uint64_t, std::uint8_t>(made.begin(), made.end()));
         }
+        sync_.SetArrows(session->with_client([](coop::net::Client& c) {  // issue 85: whose arrows burn, freeze, shine
+            std::map<std::uint8_t, CoopProjectiles::Element> arrows;
+            for (const auto& p : c.players()) {
+                if (!p.self && p.equipment && p.equipment->arrow) {
+                    arrows[p.player_number] = CoopProjectiles::ElementOf(*p.equipment->arrow);
+                }
+            }
+            return arrows;
+        }));
         sync_.Tick(*scene, self, now_us, seen, live, send, copies);
         CoopRogueMake::TheEffectCopies().Set(sync_.EffectCopyAddresses());  // P1b (N4): read by the Life step
         for (const std::int32_t dropped : CoopRogueMake::TheEffectCopies().TakeDropped()) {

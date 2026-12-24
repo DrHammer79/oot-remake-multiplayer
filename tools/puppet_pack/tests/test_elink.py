@@ -364,6 +364,23 @@ class WeaponLooksTest(unittest.TestCase):
                 elif isinstance(v, (str, int)):
                     self.assertEqual(got[k], v, (leaf["RuntimeAssetName"], k))
 
+    def test_elemental_arrow_keys_written_and_read_back(self):
+        # (issue 85: a copy's arrow has no element property, so each element's own trail, flight and burst)
+        t = weapon_looks.arrow_table()
+        self.assertEqual(sorted(t), sorted(k % e for k in (weapon_looks.ARROW_KEY, weapon_looks.ARROW_HIT_KEY)
+                                           for e in ("Fire", "Ice", "Light")))
+        self.assertTrue({lf["RuntimeAssetName"] for lv in t.values() for lf in lv} <= set(weapon_looks.sets()))
+        e = elink.ELink(fixture())
+        for key, lv in t.items():
+            e.add_blend_key("Item_Hammer", key, lv)
+        e2 = elink.ELink(e.write())
+        e2.check()
+        got = [e2.decode_asset(c[8]) for c in e2.user("Item_Hammer").calls if c[1] != elink.CONTAINER]
+        names = [a.get("RuntimeAssetName") for a in got]
+        for lv in t.values():
+            for lf in lv:
+                self.assertIn(lf["RuntimeAssetName"], names)
+
     def test_unknown_set_is_refused(self):
         e = elink.ELink(fixture())
         with self.assertRaises(elink.ELinkError):
@@ -374,7 +391,7 @@ class WeaponLooksTest(unittest.TestCase):
         said = []
         added = weapon_looks.apply(e, static_sets=None, log=said.append)   # (the fixture's one user: Item_Hammer)
         self.assertEqual(added, [("Item_Hammer", weapon_looks.KEY % k) for k in weapon_looks.PIECES["Item_Hammer"].kinds])
-        self.assertEqual(len(said), len(weapon_looks.PIECES) - 1 + len(weapon_looks.AURA_USERS))   # (+ Player, Player_Adult)
+        self.assertEqual(len(said), len(weapon_looks.PIECES) - 1 + len(weapon_looks.AURA_USERS) + 1)   # (+ Player, Player_Adult, the arrow again)
 
 
 @unittest.skipUnless(GAME and os.path.isdir(os.path.join(GAME, "ELink2")), "COOP_TEST_ROMFS: the game's romfs (read only)")
@@ -398,7 +415,8 @@ class GameFileTest(unittest.TestCase):
         e = elink.ELink(self.data)
         added = weapon_looks.apply(e, static, log=lambda *_: None)
         self.assertEqual(len(added), sum(len(p.kinds) for p in weapon_looks.PIECES.values())
-                         + len(weapon_looks.AURAS) * len(weapon_looks.AURA_USERS))   # (weapon looks + aura keys on 2 Link users)
+                         + len(weapon_looks.AURAS) * len(weapon_looks.AURA_USERS)
+                         + len(weapon_looks.arrow_table()))   # (weapon looks + aura keys on 2 Link users + arrows)
         out = e.write()
         self.assertLess(len(out) - len(self.data), 20 * 1024)   # (A2's 14 KB for the held pieces + phase 5's things)
         e2 = elink.ELink(out)
@@ -412,7 +430,7 @@ class GameFileTest(unittest.TestCase):
             rows, trig = e2.tree(ui)
             old_rows, old_trig = e0.tree(ui)
             self.assertEqual(trig, old_trig)
-            self.assertEqual([r for r in rows if not r[0].startswith(("Coop_Look_", "Coop_Aura_"))], old_rows)
+            self.assertEqual([r for r in rows if not r[0].startswith(("Coop_Look_", "Coop_Aura_", "Coop_Arrow"))], old_rows)
             if changed[ui] in weapon_looks.AURA_USERS:
                 ours = sorted(r[0] for r in rows if r[0].startswith("Coop_Aura_") and r[1] is None)
                 self.assertEqual(ours, AURA_KEYS)
@@ -457,7 +475,7 @@ class GameFileTest(unittest.TestCase):
         self.assertEqual(elink.ELink(new).write(), new)
         grew = len(new) - len(self.data)
         self.assertEqual(table.get(key), game_table.get(key) + 2 * grew + build.PACK_SIZE_MARGIN)
-        keys = sum(len(p.kinds) for p in weapon_looks.PIECES.values()) + len(weapon_looks.AURAS) * len(weapon_looks.AURA_USERS)
+        keys = sum(len(p.kinds) for p in weapon_looks.PIECES.values()) + len(weapon_looks.AURAS) * len(weapon_looks.AURA_USERS) + len(weapon_looks.arrow_table())
         users = len(weapon_looks.PIECES) + len(weapon_looks.AURA_USERS)
         self.assertTrue(any(f"{keys} look keys on {users} users" in s for s in said), said)
         with open(path, "rb") as f:

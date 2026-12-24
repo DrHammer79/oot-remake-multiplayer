@@ -4492,6 +4492,60 @@ TEST_CASE("spawn: weapon looks P5: our things carry their look, another player's
     }
 }
 
+// Issue 85: another player's fire arrow flew and landed here as a plain one.
+TEST_CASE("spawn: another player's elemental arrow flies and bursts in its element, a nocked or plain one does not") {
+    using CoopProjectiles::Element;
+    CoopSpawn::Sync sync;
+    std::vector<proto::Message> send;
+    std::vector<Copy> copies;
+    const std::map<std::uint64_t, std::uint64_t> live;
+    std::uint64_t now = 10'000'000;
+    sync.Tick(kScene, 2, now, {}, live, send, copies);
+    sync.SetArrows({{1, Element::fire}});
+    proto::ObjectSpawn spawn;
+    spawn.id = {proto::ObjectKind::made, 1, 91u};
+    spawn.actor = "NormalArrow";
+    spawn.flags = proto::object_spawn::projectile;
+    spawn.state.time = {now, 0};
+    spawn.state.position = proto::Vec3{0.0f, 1.0f, 0.0f};
+    spawn.state.velocity = proto::Vec3{};
+    sync.Receive(Wire(spawn, 1));
+    const auto keys = [&](std::uint64_t at) {
+        copies.clear();
+        sync.Tick(kScene, 2, at, {}, live, send, copies);
+        REQUIRE(copies.size() == 1);
+        return copies[0].look_keys;
+    };
+    CHECK(keys(now + 50 * kMs) == 0);  // nocked: not yet
+    for (std::uint32_t i = 1; i <= 10; ++i) {  // let go: 56 m/s
+        proto::ObjectSample sample;
+        sample.id = spawn.id;
+        sample.state.time = {now + i * 33 * kMs, i};
+        sample.state.position = proto::Vec3{0.0f, 1.0f, 56.0f * 0.033f * float(i)};
+        sample.state.velocity = proto::Vec3{0.0f, 0.0f, 56.0f};
+        sync.Receive(Wire(sample, 1));
+    }
+    CHECK(keys(now + 250 * kMs) == CoopWeaponLook::kKeyArrowFire);
+    CHECK(CoopWeaponLook::KeyName(copies[0].look_keys) == "Coop_Arrow_Fire");
+    sync.SetArrows({{1, Element::ice}});  // the archer picks another kind while it flies: this one still burns
+    CHECK(keys(now + 283 * kMs) == CoopWeaponLook::kKeyArrowFire);
+    proto::ObjectRemove remove;
+    remove.id = spawn.id;
+    remove.reason = proto::RemoveReason::hit;
+    remove.position = {0.0f, 1.0f, 19.0f};
+    sync.Receive(Wire(remove, 1));
+    const std::uint64_t got = now + 340 * kMs;
+    keys(got);
+    keys(got + CoopProjectiles::Track::kBehindUs + kMs);
+    CHECK(copies[0].effect == "Coop_ArrowHit_Fire");
+
+    using CoopProjectiles::Kind;
+    CHECK(CoopWeaponLook::ArrowKey(Kind::arrow, Element::none) == 0);
+    CHECK(CoopWeaponLook::ArrowKey(Kind::seed, Element::fire) == 0);
+    CHECK(CoopProjectiles::HitEffect(Kind::arrow) == "Hit_AdditionalAttacker");
+    CHECK(CoopProjectiles::HitEffect(Kind::seed, Element::ice) == "Hit_AdditionalAttacker");
+}
+
 TEST_CASE("spawn: weapon looks P5: a copy wears each of its look keys once, before its hit effect") {
     using R = FxRig;
     FxRig rig;
