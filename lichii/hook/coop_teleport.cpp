@@ -184,18 +184,25 @@ std::optional<Age> AgeOfScene(std::string_view scene) {
 }
 
 bool LinkHome::Here(std::string_view scene, std::uint64_t address, std::uint32_t id) {
-    if (address != address_ || id != id_) {
-        address_ = address;
-        id_ = id;
-        scene_.clear();
+    if (address == 0 || id == 0) {
+        return false;  // (the known ones are kept: not read for a moment, he is no new Link when he is back)
     }
-    if (address == 0 || scene.empty()) {
+    auto it = std::find_if(seen_.begin(), seen_.end(), [&](const Seen& s) { return s.address == address && s.id == id; });
+    if (it == seen_.end()) {
+        constexpr std::size_t kMost = 8;  // (split screen has 4 at most, and a load's old ones beside the new)
+        if (seen_.size() >= kMost) {
+            seen_.erase(seen_.begin());
+        }
+        seen_.push_back({address, id, {}});
+        it = std::prev(seen_.end());
+    }
+    if (scene.empty()) {
         return false;
     }
-    if (scene_.empty()) {
-        scene_ = std::string(scene);
+    if (it->scene.empty()) {
+        it->scene = std::string(scene);
     }
-    return scene_ == scene;
+    return it->scene == scene;
 }
 
 void Grounded::Add(const Local& local, std::uint64_t now_us) {

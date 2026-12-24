@@ -43,6 +43,7 @@
 #include "coop_hv_side_game.h"
 #include "coop_hv_spirit_game.h"
 #include "coop_lift_player_game.h"
+#include "coop_native_guard.h"  // kActorId
 #include "coop_objects.h"
 #include "coop_puppet.h"
 #include "coop_pvp.h"
@@ -1053,8 +1054,15 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<co
         local.world_held = CoopRogue::PartyHeld();
         local.link = reading->link_actor;   // rca-trial-start-warp-0144: the place outlives Link (issue #341)
     }
-    if (main_base != 0) {  // (this runs each frame, so the Link of the scene before is seen going: no id needed)
-        local.not_here = !g.link_home.Here(local.scene.value_or(""), local.link ? 1 : 0, 0);
+    if (local.link) {  // (his id: with no session this does not run each frame, so his going may not be seen)
+        CoopHook::EmulatorMemory memory(system.ApplicationMemory(), main_base);
+        const std::uint64_t link = coop::host::PlayerReader(memory).find_player_actor().value_or(0);
+        const std::uint32_t id =
+            link != 0 ? coop::host::read_u32(memory, link + CoopNativeGuard::kActorId).value_or(0) : 0;
+        local.not_here = !g.link_home.Here(local.scene.value_or(""), link, id);
+    } else {
+        local.not_here = true;  // (only the place he left is there to read)
+        if (main_base == 0) g.link_home = {};  // (no game: the next one's actor ids count from the start again)
     }
     g.grounded.Add(local, now);
     bool load_runs = local.loading_banc;

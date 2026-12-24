@@ -3973,10 +3973,6 @@ public:
         if (!collected) {
             return;
         }
-        // (each walk, a run on or not: a Link first seen while the arena loads would be taken for the arena's)
-        rogue_link_here_ = rogue_link_ != 0 &&
-                           link_home_.Here(*scene, rogue_link_,
-                                           r.Get<u32>(rogue_link_ + CoopNativeGuard::kActorId).value_or(0));
         CoopFrameTop::Here("objects-collect-walk");  // fix-283: the part that just ran (coop_frame_top.h)
         if (child_slots_) {
             ChildSlots(r, seen);  // design-child-ids-0142 phase 1: each made child's maker slot
@@ -6402,6 +6398,7 @@ private:
             CoopDrops::SetLocalPickups({});
             CoopHvGame::ForgetRaised();
             rogue_spots_.Reset();
+            link_home_ = {};  // (its actor ids count from the start again)
             gs_items_.Clear();  // coop_gs_item.h: the old game's actors
             {
                 ScrubsBox& box = TheScrubs();  // a new game run: its block is gone
@@ -7870,6 +7867,7 @@ private:
             }
             raises_waiting = std::move(walk.waiting);
         }
+        rogue_link_here_ = false;
         rogue_link_ = 0;  // (this walk's; our_link_ keeps the last one, whose memory may be another's by now)
         const u64 now_ms = SteadyNowMs();
         std::vector<std::string> rally_balls;  // row 211: the boss balls a sword sends back, alive in this walk
@@ -7969,7 +7967,12 @@ private:
             if (known.first.starts_with("Player_")) {  // our own Link, for coop_world
                 if (known.first == "Player_Child" || known.first == "Player_Adult") {
                     our_link_ = a;  // the ocarina probe (issue 152)
+                    // (each walk, a run on or not, and split screen's Links too: one first seen while the arena loads
+                    // would be taken for the arena's)
                     rogue_link_ = a;
+                    rogue_link_here_ = collect_scene_ != nullptr &&
+                                       link_home_.Here(*collect_scene_, a,
+                                                       r.Get<u32>(a + CoopNativeGuard::kActorId).value_or(0));
                     TheLinkActor().store(a);  // the ocarina's equip (rows 93/103, OurLinkActor)
                     {
                         const u64 now = SteadyNowMs();
@@ -10608,6 +10611,7 @@ private:
         }
         const CoopRogueDirector::RunView run = CoopRogueDirector::Current();
         u64 link = 0;
+        bool here = false;
         std::unordered_map<u64, std::pair<ActorStamp, std::string>> names;
         for (const u64 a : walk.actors) {
             const u64 name_at = r.Ptr(a + kActorName).value_or(0);
@@ -10621,6 +10625,7 @@ private:
             }
             if (name == "Player_Child" || name == "Player_Adult") {
                 link = a;
+                here = link_home_.Here(*scene, a, r.Get<u32>(a + CoopNativeGuard::kActorId).value_or(0));
             } else if (CoopDifficulty::IsEnemy(name, false)) {
                 const auto at = r.Get<std::array<float, 3>>(a + kActorPosition);
                 const auto value = LifeValue(r, a);
@@ -10653,8 +10658,6 @@ private:
         if (run.on && link != 0) {
             RogueOurLink(system, r, link, rogue_names_.at(link).second == "Player_Adult");
         }
-        const bool here =
-            link != 0 && link_home_.Here(*scene, link, r.Get<u32>(link + CoopNativeGuard::kActorId).value_or(0));
         RogueLink(r, *scene, link, here, walk);
         std::vector<CoopSpawn::Copy> enemies;
         RogueStep(system, r, *scene, walk, "solo", enemies, false);
