@@ -632,6 +632,9 @@ constexpr Entry kzh_Hans[] = {
     {"teleport: stopped: {} left", "传送：已停下：{} 离开了"},
     {"Difficulty: {} ({} players): life {}%, damage {}%, enemies {}%; bosses: life {}%, damage {}%", "难度 {}（{}人）生命{}% 伤害{}% 敌人{}% · Boss生命{}% 伤害{}%"},
     {"Difficulty: {} ({} player): life {}%, damage {}%, enemies {}%; bosses: life {}%, damage {}%", "难度 {}（{}人）生命{}% 伤害{}% 敌人{}% · Boss生命{}% 伤害{}%"},
+    {"Difficulty: {}, {} players: life {}%, damage {}%, enemies {}%", "难度 {}（{}人）生命{}% 伤害{}% 敌人{}%"},
+    {"Difficulty: {}, {} player: life {}%, damage {}%, enemies {}%", "难度 {}（{}人）生命{}% 伤害{}% 敌人{}%"},
+    {"Bosses: life {}%, damage {}%", "Boss：生命{}% 伤害{}%"},
     {"Difficulty: {}: life {}%, damage {}%, enemies {}%", "难度 {}：生命{}% 伤害{}% 敌人{}%"},
     {"teleport: going to {} in {}", "传送：去 {} 所在的 {}"},
     {"teleport: {} has gone on to {}; you are where they were. Type /teleport again to follow", "传送：{} 已经去了 {}；你到了他刚才的位置。再输一次 /teleport 就能跟过去"},
@@ -1948,6 +1951,9 @@ constexpr Entry kzh_Hant[] = {
     {"teleport: stopped: {} left", "傳送：已停下：{} 離開了"},
     {"Difficulty: {} ({} players): life {}%, damage {}%, enemies {}%; bosses: life {}%, damage {}%", "難度 {}（{}人）生命{}% 傷害{}% 敵人{}% · Boss生命{}% 傷害{}%"},
     {"Difficulty: {} ({} player): life {}%, damage {}%, enemies {}%; bosses: life {}%, damage {}%", "難度 {}（{}人）生命{}% 傷害{}% 敵人{}% · Boss生命{}% 傷害{}%"},
+    {"Difficulty: {}, {} players: life {}%, damage {}%, enemies {}%", "難度 {}（{}人）生命{}% 傷害{}% 敵人{}%"},
+    {"Difficulty: {}, {} player: life {}%, damage {}%, enemies {}%", "難度 {}（{}人）生命{}% 傷害{}% 敵人{}%"},
+    {"Bosses: life {}%, damage {}%", "Boss：生命{}% 傷害{}%"},
     {"Difficulty: {}: life {}%, damage {}%, enemies {}%", "難度 {}：生命{}% 傷害{}% 敵人{}%"},
     {"teleport: going to {} in {}", "傳送：去 {} 所在的 {}"},
     {"teleport: {} has gone on to {}; you are where they were. Type /teleport again to follow", "傳送：{} 已經去了 {}；你到了他剛才的位置。再輸入一次 /teleport 就能跟過去"},
@@ -3672,6 +3678,9 @@ constexpr SplitShape kSplitShapes[] = {
     // the host's difficulty notice (coop_difficulty.cpp Describe): numbers, plus the preset or the player count
     {{"Difficulty: ", " (", " players): life ", "%, damage ", "%, enemies ", "%; bosses: life ", "%, damage ", "%"}, 1, 8, "Difficulty: {} ({} players): life {}%, damage {}%, enemies {}%; bosses: life {}%, damage {}%", 0},
     {{"Difficulty: ", " (", " player): life ", "%, damage ", "%, enemies ", "%; bosses: life ", "%, damage ", "%"}, 1, 8, "Difficulty: {} ({} player): life {}%, damage {}%, enemies {}%; bosses: life {}%, damage {}%", 0},
+    {{"Difficulty: ", ", ", " players: life ", "%, damage ", "%, enemies ", "%"}, 1, 6, "Difficulty: {}, {} players: life {}%, damage {}%, enemies {}%", 0},
+    {{"Difficulty: ", ", ", " player: life ", "%, damage ", "%, enemies ", "%"}, 1, 6, "Difficulty: {}, {} player: life {}%, damage {}%, enemies {}%", 0},
+    {{"Bosses: life ", "%, damage ", "%"}, 0, 3, "Bosses: life {}%, damage {}%", 0},
     {{"Difficulty: ", ": life ", "%, damage ", "%, enemies ", "%"}, 1, 5, "Difficulty: {}: life {}%, damage {}%, enemies {}%", 0},
     // /teleport's lines (coop_teleport.cpp)
     {{"teleport: going to ", " in ", ""}, 0, 3, "teleport: going to {} in {}", 2},
@@ -3754,7 +3763,7 @@ bool NamedLine(const std::string_view text) {
     // players have: a name never holds a colon, and every line that only looks
     // like one has its own fixed start.
     constexpr std::string_view kNotNames[] = {
-        "teleport: ", "lobby: ", "Mods: ", "refused: ", "Difficulty: ", "Your friend's game turned this one away: ",
+        "teleport: ", "lobby: ", "Mods: ", "refused: ", "Difficulty: ", "Bosses: ", "Your friend's game turned this one away: ",
         "Co-op is on: ", "Hosting: ", "Join ", "Copied: ", "Getting ", "Loading ", "Multiplayer: ", "Press ",
         "Friends on your ", "No ", "server ", "and ", "room ", "pack ", "chat ", "game ", "the ",
     };

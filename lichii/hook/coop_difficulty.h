@@ -96,6 +96,10 @@ Choice WithSlider(const Choice& now, Slider slider, int steps);
 // "Normal (3 players): life 180%, damage 110%, enemies 150%; bosses: ...",
 // "Hard: life 200%, ...". `players` and the bosses are only shown when the level scales with players.
 std::string Describe(const Choice& choice, const Values& values, std::size_t players);
+// The same as chat notices, each whole on one line of the banner (A306: Describe's one line was two banner pages, the
+// first ending "damage 157%, ..."): "Difficulty: Hard, 2 players: life 300%, damage 157%, enemies 187%", then
+// "Bosses: life 320%, damage 157%" where Describe says the bosses.
+std::vector<std::string> Notices(const Choice& choice, const Values& values, std::size_t players);
 
 // The host's choice as kept between sessions (coop-difficulty.ini beside
 // coop.ini, written by Set): `key = value` lines. Nothing when the text is not one.

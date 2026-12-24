@@ -15,6 +15,7 @@
 #include <string>
 #include <vector>
 
+#include "coop_difficulty.h"
 #include "coop_i18n.h"
 #include "coop_list_pages.h"
 #include "coop_look_menu.h"
@@ -402,6 +403,37 @@ TEST_CASE("coop i18n: the difficulty line fits the chat's room") {
         return w;
     };
     CHECK(width(zh) <= width(en) * 0.75f);
+}
+
+// A306: the notice was two banner pages, the first ending "damage 157%, ...". Now each notice is one whole page of the
+// widened banner, with the longest level, 16 players and the highest values, in every language, by the guessed widths
+// (at least the font's own).
+TEST_CASE("coop i18n: the difficulty notices are each one whole banner line at their longest") {
+    CoopNativeUi::ResetFontWidths();
+    namespace proto = coop::protocol;
+    CoopDifficulty::Values top;
+    top.hp_pct = proto::kMaxHpPct, top.damage_pct = proto::kMaxDamagePct, top.count_pct = proto::kMaxCountPct;
+    top.boss_hp_pct = proto::kMaxBossHpPct, top.boss_damage_pct = proto::kMaxDamagePct;
+    for (const auto preset : {CoopDifficulty::Preset::easy, CoopDifficulty::Preset::normal, CoopDifficulty::Preset::hard,
+                              CoopDifficulty::Preset::custom}) {
+        for (const std::size_t players : {std::size_t{1}, std::size_t{16}}) {
+            CoopDifficulty::Choice choice;
+            choice.preset = preset, choice.auto_scale = true;
+            const auto notices = CoopDifficulty::Notices(choice, top, players);
+            CHECK(notices.size() == 2);
+            for (const std::string& en : notices) {
+                CHECK(CoopNativeUi::BannerPages(en, CoopNativeUi::kBannerWideWidth) == std::vector<std::string>{en});
+                for (const char* code : {"zh-Hans", "zh-Hant"}) {
+                    const std::string zh = CoopI18n::Tr(ByCode(code), en);
+                    CAPTURE(zh);
+                    CHECK(zh != en);
+                    CHECK(zh.find("player") == std::string::npos);
+                    CHECK(zh.find(CoopDifficulty::PresetName(preset)) == std::string::npos);
+                    CHECK(CoopNativeUi::BannerPages(zh, CoopNativeUi::kBannerWideWidth) == std::vector<std::string>{zh});
+                }
+            }
+        }
+    }
 }
 
 TEST_CASE("coop i18n: the chat's refusal line says its reason too") {

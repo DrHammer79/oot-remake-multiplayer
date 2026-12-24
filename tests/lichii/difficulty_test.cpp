@@ -181,6 +181,17 @@ TEST_CASE("difficulty: the line for the chat and the menu") {
   CHECK(CoopDifficulty::PresetName(Preset::custom) == "Custom");
 }
 
+TEST_CASE("difficulty: the notices of a change: the enemies' line, then the bosses' (A306)") {
+  using Lines = std::vector<std::string>;
+  CHECK(CoopDifficulty::Notices(Choice{}, proto::auto_difficulty(3), 3) ==
+        Lines{"Difficulty: Normal, 3 players: life 180%, damage 110%, enemies 150%", "Bosses: life 220%, damage 110%"});
+  CHECK(CoopDifficulty::Notices(Choice{}, proto::auto_difficulty(1), 1).front() ==
+        "Difficulty: Normal, 1 player: life 100%, damage 100%, enemies 100%");
+  const Choice hard = CoopDifficulty::WithAuto(CoopDifficulty::WithPreset(Choice{}, Preset::hard), false);
+  CHECK(CoopDifficulty::Notices(hard, proto::preset_difficulty(Preset::hard), 3) ==
+        Lines{"Difficulty: Hard: life 200%, damage 150%, enemies 150%"});
+}
+
 TEST_CASE("difficulty: the host's choice is kept as text and read back") {
   Choice c;
   c.auto_scale = false;
