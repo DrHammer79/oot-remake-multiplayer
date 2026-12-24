@@ -380,6 +380,44 @@ TEST_CASE("boss: our own intro played here makes us ready to own, a skipped one 
     CHECK_FALSE(t.OwnIntroPlayed());
 }
 
+TEST_CASE("fix-held-intro-asker-0153: under the area's rules an intro counts as skipped only when they skip it") {
+    for (const bool skipped : {false, true}) {
+        CAPTURE(skipped);
+        const auto at = [&](bool event, bool skip) {
+            auto l = At("ForestTemple", Forest().arrive, event, 2);
+            l.area_rules = true;
+            l.area_skip = skip;
+            return l;
+        };
+        Sync s;
+        s.Tick(at(false, false), 1 * kS);
+        s.Tick(at(true, false), 2 * kS);
+        s.Receive(From(1, Forest(), proto::BossState::intro_end));
+        const auto a = s.Tick(at(true, skipped), 4 * kS);
+        CHECK_FALSE(a.skip_intro);
+        for (const auto& line : a.log) CHECK(line.find("skipping ours") == std::string::npos);
+        s.Tick(at(false, false), 12 * kS);
+        REQUIRE(s.phase() == Sync::Phase::fight);
+        CHECK(s.OwnIntroPlayed() == !skipped);
+    }
+}
+
+TEST_CASE("fix-held-intro-asker-0153: an intro that ends before the next tick after its skip counts as skipped") {
+    const auto at = [&](bool event, bool skip) {
+        auto l = At("ForestTemple", Forest().arrive, event, 2);
+        l.area_rules = true;
+        l.area_skip = skip;
+        return l;
+    };
+    Sync s;
+    s.Tick(at(false, false), 1 * kS);
+    s.Tick(at(true, false), 2 * kS);
+    s.Tick(at(true, false), 12 * kS);  // the area's rules ask the skip after this tick
+    s.Tick(at(false, true), 12 * kS + 100'000);
+    REQUIRE(s.phase() == Sync::Phase::fight);
+    CHECK_FALSE(s.OwnIntroPlayed());
+}
+
 TEST_CASE("boss: our intro is skipped once another player's intro is over") {
     Sync s;
     s.Tick(At("ForestTemple", Forest().arrive, false, 2), 1 * kS);
@@ -692,6 +730,16 @@ TEST_CASE("boss: a shut boss door left in a save by an older build is opened onc
     set.clear();
     stale.Check(std::nullopt, std::nullopt, is_set);
     CHECK(stale.Check(std::string("Graveyard_Child"), Vec{}, is_set).empty());
+}
+
+TEST_CASE("boss: Ganondorf's door left without its chain in a save is chained again, no other boss door is") {
+    CoopBoss::StaleBossFlags stale;
+    const std::set<std::string> set{"IsChainLockDoorOpen.4569037702968299446",    // Ganondorf's
+                                    "IsChainLockDoorOpen.11429592239509371885"};  // Phantom Ganon's: a plain walk in
+    const auto is_set = [&](std::string_view n) { return set.contains(std::string(n)); };
+    const auto out = stale.Check(std::string("InsideGanonCastle"), Vec{0.0f, 0.0f, 0.0f}, is_set);
+    REQUIRE(out.size() == 1);
+    CHECK(out[0] == "IsChainLockDoorOpen.4569037702968299446");
 }
 
 TEST_CASE("boss: fix-boss-intro-unmade-0143: our own fight's floor is kept, an intro played with no boss is put back") {
