@@ -716,6 +716,16 @@ void ApplyEventOwner(coop::host::PlayerReading& reading) {
 }
 
 void SoloNotice(std::string line);   // (below: g_solo_chat)
+// The others' problem reports (REPORT_OFFER) until TakeReportOffers: the network thread adds, the frame takes.
+std::mutex g_report_offers_mutex;
+std::vector<ReportOfferIn> g_report_offers;   // (g_report_offers_mutex)
+std::atomic<bool> g_report_offers_new{false};
+void KeepReportOffer(ReportOfferIn offer) {
+    std::lock_guard lock(g_report_offers_mutex);
+    if (g_report_offers.size() >= 8) g_report_offers.erase(g_report_offers.begin());
+    g_report_offers.push_back(std::move(offer));
+    g_report_offers_new.store(true, std::memory_order_release);
+}
 
 // See Coop::lent_keys_.
 coop::host::LentKeys& TheLentKeys() {
@@ -3679,6 +3689,14 @@ public:
 
     void Notice(std::string line) { chat_.Add(std::move(line), true); }
 
+    // Our problem report's offer to the others (coop_hook.h). Any thread.
+    bool SendReportOffer(const std::array<std::uint8_t, 16>& id) {
+        return session_->with_client([&](coop::net::Client& c) {
+            return c.state() == coop::net::State::connected && c.players().size() > 1 &&
+                   c.send(coop::protocol::ReportOffer{coop::protocol::kPlayerSelf, id});
+        });
+    }
+
     std::vector<ChatLine> ChatLines(bool history = false) const {
         std::vector<ChatLine> out;
         const auto now = CoopChat::Clock::now();
@@ -4682,6 +4700,13 @@ private:
             return "P" + std::to_string(number);
         };
         switch (event.kind) {
+        case EventKind::message:
+            // design-ingame-bug-report-0153 phase 2A: another player's report went out (the module says it: TakeReportOffers)
+            if (const auto* o = std::get_if<coop::protocol::ReportOffer>(&event.message);
+                o && !CoopLobby::ChatHidden(o->player_number)) {
+                KeepReportOffer({o->player_number, name(o->player_number, {}), o->id});
+            }
+            break;
         case EventKind::welcomed:
             welcomed_once_ = true;
             sources_reset_ = true;  // deku-sync-fix: read on the frame
@@ -7648,6 +7673,17 @@ void LocalNotice(std::string line) {
 }
 
 void EndNotice(std::string line) { SoloNotice(std::move(line)); }
+
+bool SendReportOffer(const std::array<std::uint8_t, 16>& id) {
+    auto* coop = g_mod_refused ? nullptr : Get();
+    return coop && coop->SendReportOffer(id);
+}
+
+std::vector<ReportOfferIn> TakeReportOffers() {
+    if (!g_report_offers_new.exchange(false, std::memory_order_acquire)) return {};   // (each frame: no lock)
+    std::lock_guard lock(g_report_offers_mutex);
+    return std::exchange(g_report_offers, {});
+}
 
 std::vector<ChatLine> ChatHistory() {
     if (g_mod_refused) {

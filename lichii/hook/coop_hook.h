@@ -183,6 +183,16 @@ void SetLocalCommands(bool (*commands)(const std::string& text));
 void LocalNotice(std::string line);
 // The same, for a line said as the session ends: it goes to the solo lines at once, as the session's chat goes with it.
 void EndNotice(std::string line);
+// A player's own problem report (design-ingame-bug-report-0153 phase 2A, REPORT_OFFER): SendReportOffer tells the others
+// in the session that ours went to the team, by its random id only, so they can add theirs to it; false when nobody else
+// is there or it is not sent. TakeReportOffers: the others' since the last call (kept at most 8, the newest). Any thread.
+struct ReportOfferIn {
+    std::uint8_t player = 0;
+    std::string name{};   // as the chat names them
+    std::array<std::uint8_t, 16> id{};
+};
+bool SendReportOffer(const std::array<std::uint8_t, 16>& id);
+std::vector<ReportOfferIn> TakeReportOffers();
 // A private line (WHISPER, protocol 26) to player `number`, typed by the player: shown here as "you -> Saria: ..."
 // (CoopChat::Channel::whisper), and in that player's game only. Not sent: a notice says why, as SendTypedChat's
 // (not connected, the rate, nobody with that number, ourselves or a seat of our own game). The chat line "/w <player>
