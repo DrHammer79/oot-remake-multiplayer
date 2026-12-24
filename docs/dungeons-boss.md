@@ -1620,9 +1620,13 @@ nothing changes.
 **Open.** The owner is far into the intro when another player is ready to fight: the boss stays with the owner until
 the intro ends. This fix only stops the hand-over to a watcher.
 
-**Tests.** `objects_test` ("fix-ganondorf-intro-owner-0153"), `boss_native_test` (the dodongo-roll-0131 case, by actor). **Not proven in game.** Check (two games): A fights
-Ganondorf, B comes in and watches the intro to its end; no `now ours` in B's log meanwhile, and he keeps flying and
-attacking in A's game; after the intro he does the same in both. Screenshots on both games.
+**Tests.** `objects_test` ("fix-ganondorf-intro-owner-0153"), `boss_native_test` (the dodongo-roll-0131 case, by actor).
+
+**In the game** (two-game run of 2026-12-24). Ganondorf: the guest watched the whole intro (2 min 45 s); he stayed the
+host's in all 35 readings, in the air and attacking, and afterwards both games had him at the same place. Flare Dancer,
+with an event started by a test command in the guest's game: he stayed the host's in all 8 readings (about 40 s), by
+the logs and readings only, no picture has him in view during the event. **Not shown:** the host watching while the
+guest fights; Ganon, Dead Hand and the other mid-bosses.
 
 ## Gohma stuck on the ceiling: only her owner's Link could start her fight (tracker row 303, 0.13.0)
 
