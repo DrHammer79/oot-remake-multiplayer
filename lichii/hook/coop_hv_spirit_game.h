@@ -30,7 +30,6 @@
 #include "coop_boss_door.h"
 #include "coop_enemy_forms_game.h"
 #include "coop_hv_spirit.h"
-#include "coop_lift_player.h"
 #include "coop_live_events.h"
 
 namespace Core {
@@ -46,13 +45,6 @@ struct Event;
 namespace CoopHvSpiritGame {
 
 namespace pad = CoopEnemyFormsGame::pad;
-
-// X or B held: the game's own speed writes for our spirit Link's work are skipped (HOS_COOP_WRAP_STEER_MOVE), as for a
-// thrown Link; our own speed goes by the controller's setter, not by that function.
-inline CoopLiftPlayer::thrown_fly::Mover& TheLiftMover() {
-    static CoopLiftPlayer::thrown_fly::Mover mover;
-    return mover;
-}
 
 // What a spirit's pad gives the game: the stick directions, the camera stick (and its press), ZL and the pause
 // buttons; A only when `a_reaches` (CoopHvSpirit::AReachesGame). X, B (rise, sink), the forms button (hop), Y, R,
@@ -273,8 +265,8 @@ bool NoLifeOfOurOwn();
 // Such a Villain who is in no living enemy: no hearts on any screen (in an enemy: that enemy's life). Any thread.
 bool NoHeartsShown();
 // The pad thread, before CoopEnemyFormsGame::OnPad (coop_hookshot.cpp): a spirit's buttons (SpiritPad); the asks
-// are kept for Frame, and X or B alone gives the game a pushed stick (CoopHvSpirit::Lift). Not a spirit: `buttons` as they are.
-std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4]) noexcept;
+// are kept for Frame. Not a spirit: `buttons` as they are.
+std::uint64_t OnPad(std::uint64_t buttons, const std::int32_t stick[4]) noexcept;
 // The chat lines since the last call (the buttons line on becoming a spirit). Any thread.
 std::vector<std::string> TakeLines();
 // The objects walk (coop_objects.cpp), each walk: the actors and their names; the door candidates are kept.

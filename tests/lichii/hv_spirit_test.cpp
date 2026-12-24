@@ -2,12 +2,14 @@
 #include <doctest/doctest.h>
 
 #include <cmath>
+#include <cstring>
 #include <set>
 #include <string>
 #include <vector>
 
 #include "coop_enemy_forms.h"
 #include "coop_form_copies.h"
+#include "coop_ground_ray.h"
 #include "coop_hv_life.h"
 #include "coop_hv_spirit.h"
 #include "coop_hv_spirit_game.h"
@@ -405,37 +407,61 @@ TEST_CASE("hv spirit: the game's prompt shows only where a spirit's A reaches th
     CHECK_FALSE(sp::HidesPrompt(false, false, false));  // no spirit: the game's
 }
 
-TEST_CASE("hv spirit: X and B are the controller's up input at a full speed of ours") {
-    using V = CoopDbno::Vec3;
-    // What the Free move state makes of it: speed x (direction x scale + up x up input).
-    const auto goes = [](const V& asked) {
-        const sp::Lift l = sp::LiftOf(asked);
-        const V v = sp::LiftSpeed(asked);
-        CHECK(std::sqrt(v[0] * v[0] + v[2] * v[2]) == doctest::Approx(sp::kFlyMps));  // never 0: no speed, no height
-        CHECK(v[1] == 0.0f);
-        CHECK(std::abs(l.up) <= 1.0f);
-        return V{v[0] * l.scale, sp::kFlyMps * l.up, v[2] * l.scale};
-    };
-    const V still = sp::Velocity(0.0f, 0.0f, 0.0f, 1.0f, true, false);
-    const V tilt = sp::Velocity(0.2f, -0.3f, 0.0f, 1.0f, false, true);
-    const V full = sp::Velocity(0.0f, 1.0f, 0.0f, 1.0f, true, false);
-    for (const V& asked : {still, tilt, full}) {
-        const V got = goes(asked);
-        for (int i = 0; i < 3; ++i) CHECK(got[i] == doctest::Approx(asked[i]));
-    }
-    CHECK(still[1] == sp::kRiseMps);
-    CHECK(sp::LiftOf(V{5.0f, 0.0f, 0.0f}) == sp::Lift{});  // no X, no B: the game's own values
+TEST_CASE("hv spirit: X and B move the height a step a frame from where he is") {
+    sp::Rise rise;
+    CHECK_FALSE(rise.Step(10.0f, 0.0f, 1000));          // no button: nothing written
+    CHECK_FALSE(rise.Step(10.0f, sp::kRiseMps, 1016));  // the press starts
+    CHECK(rise.Step(10.0f, sp::kRiseMps, 1036).value() == doctest::Approx(10.08f));
+    // a ceiling pushed him back: the next step is from there, never further on
+    CHECK(rise.Step(10.0f, sp::kRiseMps, 1056).value() == doctest::Approx(10.08f));
+    CHECK(rise.Step(10.0f, -sp::kRiseMps, 1076).value() == doctest::Approx(9.92f));
+    CHECK(rise.Step(10.0f, sp::kRiseMps, 9000).value() == doctest::Approx(10.2f));  // a load: one longest step
+    CHECK_FALSE(rise.Step(10.2f, 0.0f, 9016));          // let go: the height stays, nothing written
+    CHECK_FALSE(rise.Step(50.0f, sp::kRiseMps, 20000));  // a new press starts from nothing
 }
 
-TEST_CASE("hv spirit: X or B held skips the game's own speed writes for our Link only, and not for long") {
-    CoopLiftPlayer::thrown_fly::Mover& m = CoopHvSpiritGame::TheLiftMover();
-    CHECK_FALSE(m.Skip(0x1000, 0x20, 5));
-    m.Renew(0x1000, 0, 1'000'000);
-    CHECK(m.Skip(0x1000, 0x20, 1'016'000));
-    CHECK_FALSE(m.Skip(0x2000, 0x20, 1'016'000));  // another character
-    CHECK_FALSE(m.Skip(0x1000, 0x20, 1'200'000));  // not renewed: a load
-    m.Clear();
-    CHECK_FALSE(m.Skip(0x1000, 0x20, 1'016'000));
+TEST_CASE("hv spirit: a step up or down ends short of what the game's ray hits") {
+    // What the ray says for a floor or ceiling at height `wall`, then where the step ends.
+    const auto step = [](float y, float to, float wall) {
+        const sp::RiseRay r = sp::RayOf(y, to);
+        const float f = (wall - r.from) / (r.to - r.from);
+        const bool hit = f >= 0.0f && f <= 1.0f;
+        return sp::RiseTo(y, to, hit, hit ? f : -1.0f);
+    };
+    CHECK(step(10.0f, 10.2f, 50.0f).value() == doctest::Approx(10.2f));  // nothing near
+    CHECK(step(10.0f, 9.8f, 0.0f).value() == doctest::Approx(9.8f));
+    CHECK_FALSE(step(10.0f, 9.8f, 10.0f));  // on a floor, B: he stays
+    CHECK(step(10.0f, 10.2f, 10.0f).value() == doctest::Approx(10.2f));  // and X leaves it
+    CHECK_FALSE(step(10.0f, 10.2f, 11.8f));  // head at a ceiling, X: he stays
+    CHECK(step(10.0f, 9.8f, 11.8f).value() == doctest::Approx(9.8f));
+    CHECK_FALSE(sp::RiseTo(10.0f, 10.2f, true, -1.0f));  // a hit with no fraction: not trusted
+    // held for 10 s under a ceiling and over a floor: never past either, whatever the frame's length
+    for (const float ms : {8.0f, 16.7f, 50.0f}) {
+        for (const float way : {1.0f, -1.0f}) {
+            float y = 10.0f;
+            for (float t = 0.0f; t < 10'000.0f; t += ms) {
+                y = step(y, y + way * sp::kRiseMps * ms / 1000.0f, way > 0.0f ? 16.0f : 4.0f).value_or(y);
+            }
+            CHECK(y == doctest::Approx(way > 0.0f ? 16.0f - sp::kRayHeadM - sp::kRayGapM : 4.0f + sp::kRayGapM));
+        }
+    }
+}
+
+TEST_CASE("ground ray: the bytes the game's own ground check builds") {
+    const std::uint64_t main = 0x80000000, at = 0x12340000;
+    const auto b = CoopGroundRay::Image(main, at, {1.0f, 2.0f, 3.0f}, {4.0f, 5.0f, 6.0f}, 0xc0ffu);
+    const auto u64 = [&](std::size_t o) { std::uint64_t v; std::memcpy(&v, b.data() + o, 8); return v; };
+    const auto f32 = [&](std::size_t o) { float v; std::memcpy(&v, b.data() + o, 4); return v; };
+    CHECK(u64(0) == main + 0x497fba0);
+    CHECK(f32(0x08) == 1.0f);
+    CHECK(f32(0x10) == 3.0f);
+    CHECK(f32(0x14) == 4.0f);
+    CHECK(f32(0x1c) == 6.0f);
+    CHECK(b[CoopGroundRay::kHit] == 0);
+    CHECK(f32(CoopGroundRay::kFraction) == -1.0f);
+    CHECK(u64(0x60) == at + 0x128);
+    CHECK(u64(0x128) == main + 0x4c31470);
+    CHECK(u64(0x138) == 0xffu);  // the layer mask without 0xc000
 }
 
 TEST_CASE("hv spirit: flies along the camera, X up and B down") {

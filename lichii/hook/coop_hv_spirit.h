@@ -7,7 +7,6 @@
 // own controller flies, so the game's walls and floors hold the spirit as they do Link.
 #pragma once
 
-#include <array>
 #include <cstdint>
 #include <optional>
 #include <span>
@@ -168,21 +167,30 @@ std::string SideLine(bool villain, const std::optional<SideMove>& moved, std::si
 // `forward_z`: the camera's way along the ground, length 1.
 CoopDbno::Vec3 Velocity(float stick_x, float stick_y, float forward_x, float forward_z, bool up, bool down);
 
-// A291: X and B, by the character controller's own up input. In the Free move state the controller goes (main+0x728c60)
-//   speed (+0x1d8) x (direction (+0x1c0) x scale (+0x1dc) + its up (+0x1cc) x up input (+0x1e4))
-// a second, and its collision holds him at floors and ceilings. The scale and the up input stay as we set them; the
-// speed does not: Link's own actions write it every frame (main+0x9352f0), 0 with the stick at rest (lane NEXT283: scale
-// and up input ours, speed 0.00, height 0). So while X or B is held the speed is ours too, always the full kFlyMps
-// (LiftSpeed), the game's own writes for him are skipped, and the scale carries the way along the ground.
-struct Lift {
-    float scale = 1.0f;  // of the way along the ground (the game's own: 1)
-    float up = 0.0f;     // -1..1 (the game's own: 0)
-    bool operator==(const Lift&) const = default;
+// A291: X and B, by place. The character controller gives our Link no height, whatever speed or up input it is given (lanes
+// NEXT2-105, NEXT250, NEXT283: X held, height 0.000). So each game frame X or B is held his height goes one step on from
+// where he IS, through the game's own setter (kit hv-281: X rose 3.80 m in 1.3 s, and he stayed there). That setter knows
+// no floor or ceiling (the same kit went through both), so the game's own ray (coop_ground_ray.h) is cast first and the
+// step ends at what it hits. No height is kept; with X and B let go nothing is written.
+inline constexpr std::uint64_t kRiseStepMaxMs = 50;  // a longer frame (a hitch, a load) moves no more than this
+class Rise {
+public:
+    // Each game frame: his height now and the speed asked (m/s, up +). The height to put him at, or nothing.
+    std::optional<float> Step(float y, float speed, std::uint64_t now_ms);
+
+private:
+    std::optional<std::uint64_t> last_ms_;  // the last frame of this press
 };
-// `asked`: the speed the pad asks for (Velocity). No X, no B: the game's own values.
-Lift LiftOf(const CoopDbno::Vec3& asked);
-// The speed to set with it: kFlyMps along the ground the asked way, or any way with the stick at rest (scale 0).
-CoopDbno::Vec3 LiftSpeed(const CoopDbno::Vec3& asked);
+// The ray for a step from height `y` to `to`: from the middle of his body to past his head, or past his feet, there.
+inline constexpr float kRayMiddleM = 0.5f;  // over his feet
+inline constexpr float kRayHeadM = 1.8f;    // the grown Link's height; the young one stops a little lower
+inline constexpr float kRayGapM = 0.05f;    // left between him and what was hit
+struct RiseRay {
+    float from = 0.0f, to = 0.0f;  // heights
+};
+RiseRay RayOf(float y, float to);
+// The height the step ends at: `to`, or short of the hit at `fraction` of the ray. Nothing: no room, he stays.
+std::optional<float> RiseTo(float y, float to, bool hit, float fraction);
 
 // What a frame does with our own fairy (the PLAYER_FORM said and the copy on our game). A spirit whose place is not
 // known this frame (a load) keeps both as they are: only leaving the spirit clears them.
