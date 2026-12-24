@@ -425,7 +425,7 @@ bool Table::GivePlace(Entry& e, Shot& shot, const Reader& read) {
         const float d = std::hypot(p[0] - boss[0], p[1] - boss[1], p[2] - boss[2]);
         if (std::isfinite(d) && d <= kPassM) {
             place = p;
-            where = "where it was last seen here";
+            where = "where it was last seen here at him";
         }
     }
     SetPlace(shot, place);
@@ -436,6 +436,37 @@ bool Table::GivePlace(Entry& e, Shot& shot, const Reader& read) {
          std::to_string(shot.index) + ", seq " + std::to_string(shot.seq) + "): no place of its own, made here at " + at +
          " (" + where + ")");
     return true;
+}
+
+void Table::KeepPlaces(CoopPuppet::Guest& guest, Entry& e) {
+    std::uint64_t components = 0, shooter = 0;
+    std::array<float, 3> boss{};
+    if (e.last_prepare.empty() || !guest.Read(e.member.actor + addr::kActorComponents, &components, sizeof components) ||
+        components == 0 || !guest.Read(components + addr::kComponentShooter, &shooter, sizeof shooter) || shooter == 0 ||
+        !guest.Read(e.member.actor + addr::kActorPosition, boss.data(), sizeof boss)) {
+        return;
+    }
+    for (const auto& [record, prepare] : e.last_prepare) {
+        const auto local = e.records.Local(record.first, record.second);
+        const auto state = local ? CoopShotReflect::RecordState(guest, shooter, record.first, *local) : std::nullopt;
+        if (!state || (*state != 2 && *state != 4)) {
+            continue;  // (2: shot, 4: sent back)
+        }
+        std::array<float, 3> ball{};
+        const std::uint64_t shot = CoopShotReflect::RecordShot(guest, shooter, record.first, *local);
+        if (shot == 0 || !guest.Read(shot + addr::kActorPosition, ball.data(), sizeof ball)) {
+            continue;
+        }
+        const float d = std::hypot(ball[0] - boss[0], ball[1] - boss[1], ball[2] - boss[2]);
+        if (!std::isfinite(d) || d > kPassM) {
+            continue;
+        }
+        if (*state == 4) {
+            e.last_place[record] = ball;  // on its way back to him: the newest
+        } else {
+            e.last_place.try_emplace(record, ball);  // on its way out: where it left him
+        }
+    }
 }
 
 void Table::NewBall(Entry& e, RecordKey record, std::int32_t local) {
@@ -1451,6 +1482,7 @@ std::optional<CoopPuppet::Call> Table::Step(CoopPuppet::Guest& guest, bool after
             std::erase_if(e.reflected, [now_ms](const auto& kv) {
                 return !kv.second.ending && now_ms - kv.second.since_ms > kReflectedKeepMs;
             });
+            KeepPlaces(guest, e);
             for (auto& [record, r] : e.reflected) {
                 if (r.ending || e.queue.size() >= kMaxQueued) {
                     continue;
@@ -1465,11 +1497,6 @@ std::optional<CoopPuppet::Call> Table::Step(CoopPuppet::Guest& guest, bool after
                 if (shot == 0 || !guest.Read(actor + addr::kActorPosition, boss.data(), sizeof boss) ||
                     !guest.Read(shot + addr::kActorPosition, ball.data(), sizeof ball)) {
                     continue;
-                }
-                // fix-rally-ball-origin-0152: where it flies, for his parry's prepare of it (GivePlace).
-                if (const auto state = CoopShotReflect::RecordState(guest, shooter, record.first, r.local);
-                    state && *state != 0) {
-                    e.last_place[record] = ball;
                 }
                 if (!AtBoss(ball, boss, r.nearest)) {
                     continue;

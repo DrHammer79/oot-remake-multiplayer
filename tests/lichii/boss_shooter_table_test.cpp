@@ -2187,7 +2187,7 @@ TEST_CASE("rally ball origin: his parry's prepare of a ball we ended at our boss
     CHECK(g.Get<float>(calls[0].x[1] + addr::kPrepareTail + 12) == 1.0f);  // the plain 3x3
     CHECK(calls[1].function == kMain + addr::kShoot);
     CHECK(t.GetCounts().placed == 1);
-    CHECK(Noted(t, "no place of its own, made here at 21.00 0.00 0.00 (where it was last seen here)"));
+    CHECK(Noted(t, "no place of its own, made here at 21.00 0.00 0.00 (where it was last seen here at him)"));
 }
 
 TEST_CASE("rally ball origin: a ball that ended far from our boss is made at our boss for his parry") {
@@ -2209,6 +2209,28 @@ TEST_CASE("rally ball origin: a ball that ended far from our boss is made at our
     CHECK(calls[0].function == kMain + addr::kPrepare);
     CHECK(PlaceIn(g, calls[0]) == std::array<float, 3>{20.0f, 0.0f, 0.0f});
     CHECK(Noted(t, "(our boss's place)"));
+}
+
+TEST_CASE("rally ball origin: a ball that burst here at the player is made where it left our boss, not at his root") {
+    Table t;
+    t.SetOn(true);
+    FakeGuest g;
+    g.Put<std::uint64_t>(kParams + addr::kPrepareName, kNoName);
+    CopyShot(t, g);
+    RecordIs(g, 7, 2);
+    At(g, kBoss, 20.0f);
+    std::uint64_t ms = 1200;
+    for (const float x : {22.0f, 24.0f, 29.0f}) {  // out from him, to the player
+        At(g, kBall, x);
+        CHECK_FALSE(t.Step(g, false, 0, kMain, ms += 10));
+    }
+    RecordIs(g, 7, 0);  // burst there before the owner's reflect came
+    t.Receive(kBoss, List(8, {PrepareShot(5, kLightBall, 2), ShootShot(6, kLightBall, 2), ParryPrepare(7, kLightBall, 2),
+                              ShootShot(8, kLightBall, 2)}));
+    const auto calls = Calls(t, g, 1300, 7);
+    REQUIRE(calls.size() == 2);
+    CHECK(calls[0].function == kMain + addr::kPrepare);
+    CHECK(PlaceIn(g, calls[0]) == std::array<float, 3>{22.0f, 0.0f, 0.0f});
 }
 
 TEST_CASE("rally ball origin: a copy that never saw the ball (joined in the volley) makes his parry's ball at our boss") {

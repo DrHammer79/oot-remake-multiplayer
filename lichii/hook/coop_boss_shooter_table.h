@@ -383,7 +383,7 @@ private:
         // review-fable-boss-rally-0152: a copy: the owner's last prepare of a record. His parry shoots the same ball
         // again with no prepare, so one we ended at our boss is prepared again first (Step).
         std::map<RecordKey, Shot> last_prepare;
-        // fix-rally-ball-origin-0152: a copy: where a ball the owner sent back was last seen awake here (GivePlace).
+        // fix-rally-ball-origin-0152: a copy: where a ball that flies here was last seen at our boss (KeepPlaces).
         std::map<RecordKey, std::array<float, 3>> last_place;
         std::map<RecordKey, Returned> returned;        // the owner: returns made; a copy: returns said
         bool leftover = false;  // boss-3p G2: the session ended: only its put-backs are left to make (EndSession)
@@ -406,6 +406,11 @@ private:
     // the place the ball was last seen at our boss, else our boss's own place: ours may be asleep (ended at our boss,
     // burst here, never made here), and the game would wake it at 0 0 0. False: no place was read: it is not made.
     bool GivePlace(Entry& e, Shot& shot, const Reader& read);
+    // review-fix-rally-ball-origin-0152 (mutex_ held): once a frame, a copy: where each ball in flight is while within
+    // kPassM of our boss: where it left him, then the newest on its way back. A ball that bursts here at the player
+    // (late against the owner's) still has a place on its line: his root is 2 m under it, and a leg shot from there
+    // goes into the floor before the player.
+    void KeepPlaces(CoopPuppet::Guest& guest, Entry& e);
     bool AskAgain(Entry& e, Todo t, std::uint64_t now_ms, bool front_in_flight);
     // Row 2297 (mutex_ held): once a frame, a copy: the shot that keeps a refused prepare's key full is put to sleep.
     void EndOldShot(CoopPuppet::Guest& guest, Entry& e, std::uint64_t now_ms);
