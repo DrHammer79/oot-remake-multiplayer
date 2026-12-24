@@ -107,11 +107,15 @@ std::optional<float> BodyY(CoopPuppet::Guest& guest, std::uint64_t constraint, s
     return y;
 }
 
-// How far the button is below where it was (`before`): of its two bodies the one that moved.
-float Lowered(CoopPuppet::Guest& guest, std::uint64_t constraint, const float (&before)[2]) {
-    float low = 0.0f;
+// How far the button is below where it was (`before`): of its two bodies the one that moved. Nothing when one that was
+// read before is not now.
+std::optional<float> Lowered(CoopPuppet::Guest& guest, std::uint64_t constraint, const std::optional<float> (&before)[2]) {
+    std::optional<float> low;
     for (std::size_t i = 0; i < 2; ++i) {
-        if (const auto y = BodyY(guest, constraint, i)) low = std::max(low, before[i] - *y);
+        if (!before[i]) continue;
+        const auto y = BodyY(guest, constraint, i);
+        if (!y) return std::nullopt;
+        low = std::max(low.value_or(0.0f), *before[i] - *y);
     }
     return low;
 }
@@ -176,6 +180,11 @@ void Looker::Want(const std::vector<Look>& on, const std::vector<Look>& here, st
         if (kv.second.held && !still) {
             Release(kv.second, now_ms);
             if (kv.second.told) awake_[kv.first] = now_ms + kAwakeMs;
+        }
+        if (!kv.second.held) {  // let go: our own player on it now has its slider put back at once
+            kv.second.on_it = std::any_of(here.begin(), here.end(), [&kv](const Look& l) {
+                return l.ours && l.address == kv.first && l.name == kv.second.name;
+            });
         }
     }
     for (const Look& l : on) {
@@ -356,10 +365,10 @@ std::optional<CoopPuppet::Call> Looker::Slide(CoopPuppet::Guest& guest, std::uin
     std::uint64_t data = 0;
     if (constraint != 0) guest.Read(constraint + slider::kData, &data, 8);
     if (data == 0) {
-        if (s.slid != Slid::no || now_ms > s.since_ms + kFindMs) {
+        // (Changed already: tried again until it is put back or the actor is gone.)
+        if (s.slid == Slid::no && now_ms > s.since_ms + kFindMs) {
             Note(s, "no slider found: its button stays as it is");
             s.no_slider = true;
-            s.slid = Slid::no;
         }
         return std::nullopt;
     }
@@ -389,9 +398,16 @@ std::optional<CoopPuppet::Call> Looker::Slide(CoopPuppet::Guest& guest, std::uin
             s.no_slider = true;
             return std::nullopt;
         }
+        for (std::size_t i = 0; i < 2; ++i) s.y[i] = BodyY(guest, constraint, i);
+        if (!s.y[0] && !s.y[1]) {  // it could not be seen to come up again
+            if (now_ms > s.since_ms + kFindMs) {
+                Note(s, "no button body found: its button stays as it is");
+                s.no_slider = true;
+            }
+            return std::nullopt;
+        }
         s.up_end = up;
         s.pressed_end = pressed;
-        for (std::size_t i = 0; i < 2; ++i) s.y[i] = BodyY(guest, constraint, i).value_or(0.0f);
         s.slid = Slid::end_moved;
         return set(slider::kSetPressedEnd, pressed + kPastPressed);
     }
@@ -402,12 +418,15 @@ std::optional<CoopPuppet::Call> Looker::Slide(CoopPuppet::Guest& guest, std::uin
     }
     if (!s.held && !s.on_it) {  // near its pressed end the AI would turn it On: wait until it is up
         const float half = (s.pressed_end - s.up_end) / 2;
-        const bool up = Lowered(guest, constraint, s.y) < half;
-        if (!up && now_ms < s.rise_ms + kRiseMs) {
-            awake_[actor] = now_ms + kAwakeMs;
+        if (Lowered(guest, constraint, s.y).value_or(half) >= half) {
+            if (s.rise_ms != 0 && now_ms < s.rise_ms + kRiseMs) {
+                awake_[actor] = now_ms + kAwakeMs;
+            } else if (s.rise_ms != 0) {
+                Note(s, "its button is not up yet: its pressed end waits");
+                s.rise_ms = 0;
+            }
             return std::nullopt;
         }
-        if (!up) Note(s, "its button did not come up");
     }
     s.slid = Slid::no;
     return set(slider::kSetPressedEnd, s.pressed_end);
@@ -437,7 +456,7 @@ std::optional<CoopPuppet::Call> Looker::Check(CoopPuppet::Guest& guest, std::uin
         std::snprintf(text, sizeof text, "%#x", static_cast<unsigned>(requests));
         std::string button;
         if (s.slid == Slid::down) {
-            const float low = Lowered(guest, SliderOf(guest, actor), s.y);
+            const float low = Lowered(guest, SliderOf(guest, actor), s.y).value_or(0.0f);
             char at[64];
             std::snprintf(at, sizeof at, ", button %.2f of %.2f m lower%s", static_cast<double>(low),
                           static_cast<double>(s.pressed_end - s.up_end),

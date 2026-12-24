@@ -491,6 +491,38 @@ TEST_CASE("switch look: NEXT2-235: the button of a timed plate the share only wa
     CHECK(held.g.Get<std::uint8_t>(Switch::kBootUp) == 1);
 }
 
+TEST_CASE("switch look: a button that stays down after the let-go keeps its pressed end away, but for our own player") {
+    Switch s("Obj_StepSwitch_A_02", {}, {"ForceOff"});
+    s.Slots({"Wait", "Lock_Wait", "Button_Wait"});
+    s.Slider();
+    const auto pressed_end = [&s] { return s.g.Get<float>(Switch::kSlider + 0x868); };
+    s.look_only = true;
+    s.Frames(10, true);
+    s.motor = false;
+    s.Frames(200, false);  // stuck: at its pressed end the AI would turn it On
+    CHECK(pressed_end() == 1.25f);
+    // Its slider or its body not read for a while is not "up", and nothing is lost.
+    const std::uint64_t data = Switch::kSlider + 0x400 + CoopSwitchLook::slider::kData;
+    const std::uint64_t body = Switch::kSlider + 0x400 + CoopSwitchLook::slider::kBodies[1];
+    for (const std::uint64_t at : {data, body}) {
+        const auto was = s.g.Get<std::uint64_t>(at);
+        s.g.Put<std::uint64_t>(at, 0);
+        s.Frames(5, false);
+        s.g.Put<std::uint64_t>(at, was);
+        CHECK(pressed_end() == 1.25f);
+    }
+    SUBCASE("it comes up at last") {
+        s.Rise();
+        s.Frames(3, false);
+    }
+    SUBCASE("our own player steps on it") {
+        s.here = {{kActor, s.name, true}};
+        s.Frames(2, false);
+    }
+    CHECK(pressed_end() == 0.25f);
+    CHECK(s.g.Get<float>(Switch::kSlider + 0x864) == 0.0f);
+}
+
 TEST_CASE("switch look: NEXT2-235: a plate whose slider is pressed by its own AI, or makes no sense, is left alone") {
     for (const float pressed : {0.0f, 50.0f, -0.25f}) {
         CAPTURE(pressed);
