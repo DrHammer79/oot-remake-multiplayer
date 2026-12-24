@@ -239,6 +239,76 @@ TEST_CASE("fix-gohma-host-no-drop-scene-0152: one start per owner ask, by the co
     }
 }
 
+TEST_CASE("fix-gohma-one-starter-0152: a copy's Appear that passed unasked is her owner's ask once she is ours") {
+    const char* kAppear = "InsideTheDekuTree_BossAppear";
+    const std::vector<Boss> copy{{kGohma, "Enemy_DungeonBoss_Gohma", true}};
+    const std::vector<Boss> ours{{kGohma, "Enemy_DungeonBoss_Gohma", false}};
+    Book b;
+    b.Publish(copy, 1 * kS);
+    SUBCASE("gohma-548b-try1: our glue's pass, then she is made ours: the ask goes out, once") {
+        b.Allow(kAppear, 9 * kS);
+        CHECK(b.Gate(kAppear, 9 * kS) == Verdict::glue_asked);
+        CHECK_FALSE(b.OutFor(kGohma, 9 * kS, nullptr));
+        b.Publish(ours, 10 * kS);
+        bool fresh = false;
+        const auto seq = b.OutFor(kGohma, 10 * kS, &fresh);
+        REQUIRE(seq);
+        CHECK(fresh);
+        b.Publish(ours, 11 * kS);
+        CHECK(b.Gate(kAppear, 11 * kS) == Verdict::pass);
+        CHECK(b.OutFor(kGohma, 11 * kS, &fresh) == seq);
+        CHECK_FALSE(fresh);
+        // Another game's copy: her ask lets it through.
+        Book other;
+        other.Publish(copy, 10 * kS);
+        CHECK(other.Gate(kAppear, 10 * kS) == Verdict::hold);
+        other.MarkIn(kGohma, *seq, 10 * kS + 50'000, 1);
+        CHECK(other.Gate(kAppear, 10 * kS + 50'000) == Verdict::owner_asked);
+    }
+    SUBCASE("the 90 s backstop's pass too") {
+        CHECK(b.Gate(kAppear, 1 * kS) == Verdict::hold);
+        CHECK(b.Gate(kAppear, 1 * kS + CoopBossAsk::kHoldMaxUs) == Verdict::held_too_long);
+        b.Publish(ours, 2 * kS + CoopBossAsk::kHoldMaxUs);
+        CHECK(b.OutFor(kGohma, 2 * kS + CoopBossAsk::kHoldMaxUs, nullptr));
+    }
+    SUBCASE("made ours long after, or passed on her owner's ask: nothing goes out") {
+        SUBCASE("long after") {
+            b.Allow(kAppear, 9 * kS);
+            CHECK(b.Gate(kAppear, 9 * kS) == Verdict::glue_asked);
+            b.Publish(ours, 9 * kS + CoopBossAsk::kOwnerAskUs);
+        }
+        SUBCASE("her owner asked") {
+            b.MarkIn(kGohma, 1, 9 * kS, 2);
+            CHECK(b.Gate(kAppear, 9 * kS) == Verdict::owner_asked);
+            b.Publish(ours, 10 * kS);
+        }
+        CHECK_FALSE(b.OutFor(kGohma, 10 * kS + CoopBossAsk::kOwnerAskUs - 1, nullptr));
+    }
+    SUBCASE("a death or a phase change says nothing by itself") {
+        const std::vector<Boss> sister{{0x7000, "Enemy_DungeonBoss_Kotake", true}};
+        b.Allow(kDie, 9 * kS);
+        CHECK(b.Gate(kDie, 9 * kS) == Verdict::glue_asked);
+        b.Publish(ours, 10 * kS);
+        CHECK_FALSE(b.OutFor(kGohma, 10 * kS, nullptr));
+        b.Publish(sister, 11 * kS);
+        b.Allow("SageOfSpirit_BossChange", 11 * kS);
+        CHECK(b.Gate("SageOfSpirit_BossChange", 11 * kS) == Verdict::glue_asked);
+        b.Publish(std::vector<Boss>{{0x7000, "Enemy_DungeonBoss_Kotake", false}}, 12 * kS);
+        CHECK_FALSE(b.OutFor(0x7000, 12 * kS, nullptr));
+    }
+    SUBCASE("her Appear held is our game's find, told each time it is asked, a held death is none") {
+        CHECK(b.TakeHeldAppears().empty());
+        CHECK(b.Gate(kDie, 2 * kS) == Verdict::hold);
+        CHECK(b.TakeHeldAppears().empty());
+        CHECK(b.Gate(kAppear, 2 * kS) == Verdict::hold);
+        CHECK(b.TakeHeldAppears() == std::vector<std::uint64_t>{kGohma});
+        CHECK(b.TakeHeldAppears().empty());
+        CHECK(b.Gate(kAppear, 3 * kS) == Verdict::hold);
+        b.Publish(ours, 3 * kS);
+        CHECK(b.TakeHeldAppears().empty());
+    }
+}
+
 TEST_CASE("fix-boss-end-hold-0144: a dead copy's held end passes at 5 s, a live one is still held at 60 s") {
     Book b;
     std::vector<Boss> bosses{{kGohma, "Enemy_DungeonBoss_Gohma", true, true}};

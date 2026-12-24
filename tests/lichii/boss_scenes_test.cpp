@@ -1884,14 +1884,18 @@ TEST_CASE("fix-boss-end-hold-0144: 300 refused asks of a held end: at most one c
     }
 }
 
-TEST_CASE("fix-boss-end-hold-0144: an intro another game started lets our boss's own Appear through until ours runs") {
+TEST_CASE("fix-gohma-one-starter-0152: her Appear is let through by an intro another game started only in a stage") {
+    // In her own room that intro is the door's cutscene: her Appear after it is her owner's to ask (the ask gate).
     Director d;
     d.Receive(Scene(1, kGohma, proto::BossSceneKind::intro_start, kInRoom));
-    Local l = At(kInRoom, 2);
-    Actions out = d.Tick(l, {}, 1'000'000);
+    CHECK(d.Tick(At(kInRoom, 2), {}, 1'000'000).let_ask.empty());
+    // The boss rush's stage has no door: its asker's Appear is the intro (fix-boss-end-hold-0144).
+    Director stage;
+    const Vec at{0.0f, 0.0f, 0.0f};
+    stage.Receive(Scene(1, kGohma, proto::BossSceneKind::intro_start, at, "GohmaStage"));
+    Actions out = stage.Tick(At(at, 2, false, "GohmaStage"), {}, 1'000'000);
     CHECK(std::find(out.let_ask.begin(), out.let_ask.end(), "InsideTheDekuTree_BossAppear") != out.let_ask.end());
-    CHECK(d.Tick(At(kFar, 2), {}, 1'100'000).let_ask.empty());  // out of its area: nothing
-    out = d.Tick(l, Took("InsideTheDekuTree_BossAppear"), 1'200'000);
+    out = stage.Tick(At(at, 2, false, "GohmaStage"), Took("InsideTheDekuTree_BossAppear"), 1'200'000);
     CHECK(out.let_ask.empty());
 }
 
@@ -3824,6 +3828,72 @@ TEST_CASE("fix-gohma-host-no-drop-scene-0152: her Appear is owed to a player in 
     CHECK(d.AppearOwed(kGohma, false).what == What::wait);
     d.NoteWait(kGohma, true);
     CHECK(d.AppearOwed(kGohma, false).what == What::ask);
+}
+
+TEST_CASE("fix-gohma-one-starter-0152: the game that starts her door cutscene claims her until it is over") {
+    const std::vector<Request> door{Request{"Dm_Deku_BossIn", true, true}};
+    Director d;  // player 1
+    CHECK_FALSE(d.Tick(GohmaAt(false), {}, 1'000'000).claim);
+    Actions out = d.Tick(GohmaAt(false, true), door, 2'000'000);
+    REQUIRE(d.phase(kGohma) == Phase::intro);
+    CHECK(out.claim == kGohma);
+    CHECK(Logged(out, "she is another player's: claimed"));
+    CHECK(d.Tick(GohmaAt(false, true), {}, 3'000'000).claim == kGohma);
+    SUBCASE("over at its end") {
+        CHECK_FALSE(d.Tick(GohmaAt(true), {}, 10'000'000).claim);
+    }
+    SUBCASE("player 2 started it too: we lead (the lower number)") {
+        d.Receive(Scene(2, kGohma, proto::BossSceneKind::intro_start, kInRoom));
+        CHECK(d.Tick(GohmaAt(false, true), {}, 3'100'000).claim == kGohma);
+    }
+    SUBCASE("the other game of two starters gives way, and so does one that only joins") {
+        Local two = GohmaAt(false, true);
+        two.self = 2;
+        Director both;
+        CHECK(both.Tick(two, door, 2'000'000).claim == kGohma);
+        both.Receive(Scene(1, kGohma, proto::BossSceneKind::intro_start, kInRoom));
+        CHECK_FALSE(both.Tick(two, {}, 2'100'000).claim);
+        Director joins;
+        joins.Receive(Scene(1, kGohma, proto::BossSceneKind::intro_start, kInRoom));
+        CHECK_FALSE(joins.Tick(two, door, 2'000'000).claim);
+    }
+    SUBCASE("her Appear itself, or another boss's intro: no claim") {
+        Director own;
+        CHECK_FALSE(own.Tick(GohmaAt(false, true), Took(kGohmaAppear), 2'000'000).claim);
+    }
+}
+
+TEST_CASE("fix-gohma-one-starter-0152: our skipped door cutscene uses up no Appear her owner asks meanwhile") {
+    using What = Director::Owed::What;
+    // gohma-548b-try3 B: 'Walk_Start' / 'Walk' in our cutscene and just after it, while the first player looks up.
+    Director d;
+    d.Receive(proto::BossRoom{1, kDeku, kGohma, proto::BossState::intro_end});
+    d.Tick(GohmaAt(false), {}, 1'000'000);
+    d.NoteWait(kGohma, true, false, 1'000'000);
+    d.NoteWait(kGohma, false, true, 2'000'000);
+    CHECK(d.AppearOwed(kGohma, true).what == What::wait);
+    d.NoteWait(kGohma, false, false, 2'900'000);  // over, her body not put back yet as last read
+    CHECK(d.AppearOwed(kGohma, false).what == What::ask);
+    d.NoteWait(kGohma, false, false, 2'000'000 + Director::kOwnEventStaleUs);  // she fights
+    CHECK(d.AppearOwed(kGohma, false).what == What::none);
+}
+
+TEST_CASE("fix-gohma-one-starter-0152: her owner's door cutscene is not skipped at the starter's end, a copy's is") {
+    for (const bool ours : {true, false}) {
+        CAPTURE(ours);
+        Local l = GohmaAt(ours, true);
+        l.self = 2;
+        Director d;
+        d.Receive(Scene(1, kGohma, proto::BossSceneKind::intro_start, kInRoom));
+        Local before = l;
+        before.event = false;
+        CHECK(d.Tick(before, {}, 1'000'000).play);
+        d.Tick(l, Took("Dm_Deku_BossIn"), 1'200'000);  // our game took it (our ask)
+        d.Receive(Scene(1, kGohma, proto::BossSceneKind::intro_end, kInRoom));
+        const Actions out = d.Tick(l, {}, 9'000'000);
+        CHECK(out.skip == !ours);
+        CHECK(Logged(out, "she is ours and waits only at its end: not skipped") == ours);
+    }
 }
 
 TEST_CASE("fix-gohma-intro-twice-0152: a late joiner gets her Appear once, the other bosses ask none of their own") {

@@ -3343,6 +3343,47 @@ void Sync::NoteOwnBrainWant(std::uint64_t address, std::uint64_t now_us) {
     o.brain_want_at = now_us;
 }
 
+// fix-gohma-one-starter-0152: the game that starts her door cutscene owns her to its end. The claim says nothing of our
+// Link's place (it is no chase: no hold, no keep), so it ends with the cutscene, or once another game leads it. In her
+// wait only: past it the server's row 303 rule does not hear it, and her fight is her owner's.
+bool Sync::StarterClaims(Object& o, std::uint64_t now_us) {
+    if (starter_.empty() && o.starter_claim_at == 0) {
+        return false;  // (asked for every object of every walk)
+    }
+    const auto owner = owners_.find(o.id);
+    const std::uint8_t by = owner == owners_.end() ? 0 : owner->second.player;
+    const bool listed = std::find(starter_.begin(), starter_.end(), o.name) != starter_.end();
+    if (o.starter_claim_at != 0 && by == self_) {
+        notes_.emplace_back("bosses: " + o.name + ": claim given after " +
+                            std::to_string((now_us - std::min(o.starter_claim_at, now_us)) / 1000) +
+                            " ms: ours to the end of the cutscene our game started (fix-gohma-one-starter-0152)");
+        o.starter_claim_at = 0;
+    }
+    const bool heard = !o.received.empty() && o.received.back().animation;
+    const bool waits = !heard || coop::protocol::anim::IsPreBattle(o.received.back().animation->name);
+    if (!listed || !IsBoss(o.name) || by == 0 || by == self_ || !waits) {
+        if (o.starter_claim_at != 0) {
+            notes_.emplace_back("bosses: " + o.name + ": claim over, not given: " +
+                                (!listed ? std::string("our cutscene is over or another game leads it")
+                                         : "she left her wait in player " + std::to_string(by) + "'s game") +
+                                " (fix-gohma-one-starter-0152)");
+        }
+        o.starter_claim_at = 0;
+        return false;
+    }
+    if (o.starter_claim_at == 0) {
+        o.starter_claim_at = std::max<std::uint64_t>(now_us, 1);
+        o.starter_claim_said = false;
+        notes_.emplace_back("bosses: " + o.name + ": claim sent: our game started her door cutscene, she is player " +
+                            std::to_string(by) + "'s (fix-gohma-one-starter-0152)");
+    } else if (now_us >= o.starter_claim_at + kStarterRefusedUs && !std::exchange(o.starter_claim_said, true)) {
+        notes_.emplace_back("bosses: " + o.name + ": claim refused so far (" +
+                            std::to_string(kStarterRefusedUs / 1'000'000) + " s): the server keeps her with player " +
+                            std::to_string(by) + " (fix-gohma-one-starter-0152)");
+    }
+    return true;
+}
+
 void Sync::NoteOwnFind(std::uint64_t address, std::uint64_t now_us) {
     const auto it = objects_.find(address);
     if (it == objects_.end() || !IsBoss(it->second.name)) {
@@ -5707,6 +5748,9 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
             }
         }
         if (o.chase_until > now_us && !o.fish) {
+            flags |= proto::object_presence::targeting;
+        }
+        if (StarterClaims(o, now_us)) {
             flags |= proto::object_presence::targeting;
         }
         if (std::find(unready_.begin(), unready_.end(), o.name) != unready_.end()) {
