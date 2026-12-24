@@ -878,6 +878,7 @@ private:
         bool effects = false;   // the EffectStandIn: it has the shootable's ELink user
         bool trail = false;     // the TrailStandIn (also `effects`)
         bool emitted = false;   // Copy::effect was played (or could not be) once
+        bool plain_hit = false;  // issue 85: the pack has no Coop_ArrowHit_* key: the plain burst is asked for
         bool sounded = false;   // Copy::sound was played (or could not be) once
         std::uint8_t looked = 0;  // Copy::look_keys emitted (or refused) once each
         std::string copy_of;  // the shared actor's name (Copy::actor)

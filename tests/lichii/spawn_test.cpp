@@ -4547,6 +4547,95 @@ TEST_CASE("spawn: another player's elemental arrow flies and bursts in its eleme
     CHECK(CoopProjectiles::HitEffect(Kind::seed, Element::ice) == "Hit_AdditionalAttacker");
 }
 
+TEST_CASE("spawn: an arrow put away without a shot has no element and no burst, on either side") {
+    using CoopProjectiles::Element;
+    const std::map<std::uint64_t, std::uint64_t> live;
+    std::vector<proto::Message> send;
+    std::vector<Copy> copies;
+    std::uint64_t now = 10'000'000;
+    {  // The watcher: `gone` while nocked.
+        CoopSpawn::Sync sync;
+        sync.Tick(kScene, 2, now, {}, live, send, copies);
+        sync.SetArrows({{1, Element::fire}});
+        proto::ObjectSpawn spawn;
+        spawn.id = {proto::ObjectKind::made, 1, 92u};
+        spawn.actor = "NormalArrow";
+        spawn.flags = proto::object_spawn::projectile;
+        spawn.state.time = {now, 0};
+        spawn.state.position = proto::Vec3{0.0f, 1.0f, 0.0f};
+        spawn.state.velocity = proto::Vec3{};
+        sync.Receive(Wire(spawn, 1));
+        copies.clear();
+        sync.Tick(kScene, 2, now + 50 * kMs, {}, live, send, copies);
+        proto::ObjectRemove remove;
+        remove.id = spawn.id;
+        remove.reason = proto::RemoveReason::gone;
+        remove.position = {0.0f, 1.0f, 0.0f};
+        sync.Receive(Wire(remove, 1));
+        for (std::uint64_t t = 60; t < 400; t += 16) {
+            copies.clear();
+            sync.Tick(kScene, 2, now + t * kMs, {}, live, send, copies);
+            for (const Copy& c : copies) {
+                CHECK(c.look_keys == 0);
+                CHECK(c.effect.empty());
+            }
+        }
+    }
+    // The archer runs at 9 m/s with it nocked and puts it away: gone; the same after a shot: hit.
+    for (const bool shot : {false, true}) {
+        CAPTURE(shot);
+        CoopSpawn::Sync sync;
+        send.clear();
+        sync.Tick(kScene, 1, now, {}, live, send, copies);
+        for (int i = 1; i <= 5; ++i) {
+            Seen s;
+            s.address = 0x6000;
+            s.name = "NormalArrow";
+            s.position = {0.0f, 1.0f, 0.3f * float(i)};
+            sync.Tick(kScene, 1, now + std::uint64_t(i) * 33 * kMs, {s}, live, send, copies);
+            if (shot && i == 4) {
+                REQUIRE(sync.Shot("NormalArrow", now + 4 * 33 * kMs));
+            }
+        }
+        sync.Tick(kScene, 1, now + 6 * 33 * kMs, {}, live, send, copies);
+        sync.Tick(kScene, 1, now + 7 * 33 * kMs, {}, live, send, copies);
+        std::vector<proto::RemoveReason> reasons;
+        for (const auto& m : send) {
+            if (const auto* r = std::get_if<proto::ObjectRemove>(&m)) reasons.push_back(r->reason);
+        }
+        REQUIRE(reasons.size() == 1);
+        CHECK(reasons[0] == (shot ? proto::RemoveReason::hit : proto::RemoveReason::gone));
+    }
+}
+
+TEST_CASE("spawn: an elemental arrow's burst falls back to the plain one with a pack that lacks its key") {
+    using R = FxRig;
+    FxRig rig;
+    CoopSpawn::Director d([](const std::string&) {});
+    d.SetStandIns({"CoopShot_Seed", "CoopShotFx_Seed"});
+    Copy copy;
+    copy.key = 9;
+    copy.actor = "Shootable_DekuSeed";  // (the rig's copy; the key is what counts)
+    copy.position = {1.0f, 2.0f, 3.0f};
+    rig.MakeLive(d, copy);
+    copy.effect = "Coop_ArrowHit_Fire";
+    d.SetInput(R::base, {copy});
+    auto c = d.Step(rig.guest, false, 0, 50);
+    std::vector<std::string> keys;
+    for (int i = 0; i < 2; ++i) {
+        REQUIRE(c);
+        REQUIRE(c->function == R::base + R::kSearch);
+        char key[32]{};
+        REQUIRE(rig.guest.Read(c->x[2], key, 31));
+        keys.emplace_back(key);
+        if (i == 1) rig.guest.Set(c->x[1], R::found);
+        c = d.Step(rig.guest, true, std::uint64_t(i), 50);  // (not found, then found)
+    }
+    REQUIRE(c);
+    CHECK(c->function == R::base + R::kEmit);
+    CHECK(keys == std::vector<std::string>{"Coop_ArrowHit_Fire", "Hit_AdditionalAttacker"});
+}
+
 TEST_CASE("spawn: weapon looks P5: a copy wears each of its look keys once, before its hit effect") {
     using R = FxRig;
     FxRig rig;

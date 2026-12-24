@@ -825,6 +825,12 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
         } else {
             out.reason = proto::RemoveReason::gone;
         }
+        const auto* gone = CoopProjectiles::Find(m.name);
+        if (gone != nullptr && out.reason == proto::RemoveReason::hit && !m.shot_at && m.top_speed < kFlewMps &&
+            (gone->kind == CoopProjectiles::Kind::arrow || gone->kind == CoopProjectiles::Kind::seed)) {
+            // Issue 85: put away without a shot while its archer ran or rode: it landed nowhere, no burst.
+            out.reason = proto::RemoveReason::gone;
+        }
         if (m.made_up && out.reason == proto::RemoveReason::hit) {
             // A made-up flight's end is a guess: the copies are not held there
             // (issue 166 landing), they go at once.
@@ -961,7 +967,8 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
             // Issue 85: its shooter's element, played as it is let go (the game's Shoot key), not while nocked.
             const auto arrow = arrows_.find(r.player);
             r.element = arrow != arrows_.end() ? arrow->second : CoopProjectiles::Element::none;
-            r.flew = r.removed.has_value() || (c.velocity && Distance(*c.velocity, Vec3{}) >= kFlewMps);
+            r.flew = r.removed == proto::RemoveReason::hit ||  // (gone: put away without a shot)
+                     (c.velocity && Distance(*c.velocity, Vec3{}) >= kFlewMps);
         }
         if (info != nullptr && r.flew) {
             c.look_keys |= CoopWeaponLook::ArrowKey(info->kind, r.element);
@@ -1914,6 +1921,15 @@ std::optional<CoopPuppet::Call> Director::Step(CoopPuppet::Guest& guest, bool af
                 }
                 break;
             }
+            if (!emit_found_ && !emit_sound_ && !slot.plain_hit) {
+                if (const Copy* c = Wanted(slot.key); c != nullptr && c->effect.starts_with("Coop_ArrowHit_")) {
+                    // Issue 85: a pack without the element's burst: the game's plain one instead.
+                    slot.plain_hit = true;
+                    slot.emitted = false;
+                    emits_.push_back(pending_slot_);
+                    break;
+                }
+            }
             if (!emit_found_ && emit_notes_ < 8) {
                 ++emit_notes_;
                 Say(slot.actor + (emit_sound_ ? ": its sound user has no such key; no landing sound for copy "
@@ -2308,7 +2324,9 @@ std::optional<CoopPuppet::Call> Director::NextEmit(CoopPuppet::Guest& guest) {
         const std::uint64_t user =
             !same ? 0 : (look != 0 || effect) ? ELinkUser(guest, slot.taken) : SLinkUser(guest, slot.taken);
         const std::uint64_t key = NameCellOf(guest, look != 0 ? std::string(CoopWeaponLook::KeyName(look))
-                                                    : effect  ? c->effect
+                                                    : effect  ? (slot.plain_hit ? std::string(CoopProjectiles::HitEffect(
+                                                                                      CoopProjectiles::Kind::arrow))
+                                                                                : c->effect)
                                                               : c->sound);
         const std::uint64_t b = SlotBase(i);
         const std::array<std::uint8_t, 0x18> zero{};
