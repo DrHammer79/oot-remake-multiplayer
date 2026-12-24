@@ -704,6 +704,26 @@ State Icons::Snapshot(CoopNativeTags::Game& game) {
             std::uint8_t state = 0;
             if (c.parts[k] != 0 && ReadValue(game, c.parts[k] + addr::kLayoutState, state)) one.open[k] = state;
         }
+        constexpr const char* kAnimNames[3][2] = {{"icon in", "icon out"}, {"arrow in", "arrow out"}, {"label in", "label out"}};
+        for (std::size_t k = 0; k < 3; ++k) {
+            for (std::size_t o = 0; o < 2; ++o) {
+                State::Shown::Anim a;
+                a.name = kAnimNames[k][o];
+                std::uint64_t anim = 0, player = 0, data = 0;
+                if (c.parts[k] != 0) ReadValue(game, c.parts[k] + (o == 0 ? kPartInAnim : kPartOutAnim), anim);
+                if (anim >= 0x80000000ull && ReadValue(game, anim + kAnimPlayer, player) && player >= 0x80000000ull) {
+                    std::uint16_t flags = 0;
+                    std::int32_t last = 0;
+                    if (ReadValue(game, anim + kAnimFlags, flags)) a.flags = flags;
+                    ReadValue(game, anim + kAnimSpeed, a.speed);
+                    ReadValue(game, player + kAnimPlayerFrame, a.frame);
+                    if (ReadValue(game, player, data) && data >= 0x80000000ull && ReadValue(game, data + kAnimDataLast, last)) {
+                        a.last = static_cast<float>(last);
+                    }
+                }
+                one.anims.push_back(a);
+            }
+        }
         st.shown.push_back(std::move(one));
     }
     // The game's own icon part (Pa_MapIcon_00, the one it shows Link with): its arrow's words +0x60..+0x7c, for the
@@ -802,6 +822,12 @@ std::string Json(const State& st) {
             const auto& a = s.alphas[k];
             o += std::string(k ? "," : "") + "{\"pane\":" + quote(a.pane) + ",\"own\":" + num(a.own) + ",\"drawn\":" +
                  num(a.drawn) + ",\"flags\":" + std::to_string(a.flags) + "}";
+        }
+        o += "],\"anims\":[";
+        for (std::size_t k = 0; k < s.anims.size(); ++k) {
+            const auto& a = s.anims[k];
+            o += std::string(k ? "," : "") + "{\"name\":" + quote(a.name) + ",\"frame\":" + num(a.frame) + ",\"last\":" +
+                 num(a.last) + ",\"speed\":" + num(a.speed) + ",\"flags\":" + std::to_string(a.flags) + "}";
         }
         o += "]}";
     }
