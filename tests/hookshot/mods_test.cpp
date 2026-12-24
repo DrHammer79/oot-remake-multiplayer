@@ -901,6 +901,15 @@ TEST_CASE("mods: a mod with only looks, sound, screen or text files is the playe
     CHECK(CountsLine(by("empty")) == "counts for everyone: no game files");
     CHECK(CountsLine(by("said own")) == "each player's own (its mod.json says so)");
     CHECK(CountsLine(by("said everyone")) == "counts for everyone (its mod.json says so)");
+    // The Mods tab's words.
+    CHECK(CountsNote(by("tex")) == "Looks or sound only: it stays on in every game, public games too.");
+    CHECK(CountsNote(by("mixed")) == "Changes the game (rsdb): in co-op it must match the host's.");
+    CHECK(CountsNote(by("patch")) == "Changes the game (code patches): in co-op it must match the host's.");
+    CHECK(CountsNote(by("code")) == "Changes the game (code): in co-op it must match the host's.");
+    CHECK(CountsNote(by("said everyone")) ==
+          "Changes the game (its mod.json says so): in co-op it must match the host's.");
+    CHECK(CountsNote(by("said own")) == "Yours alone (its mod.json says so).");
+    CHECK(CountsNote(by("empty")).empty());
     // Matched to the host: a looks-only mod only when the host lists it (a host before 0.15.2 lists all it runs).
     CHECK_FALSE(Matched(by("tex"), false));
     CHECK(Matched(by("tex"), true));
