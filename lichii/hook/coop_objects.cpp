@@ -1159,6 +1159,13 @@ public:
         idle_gate_ = std::move(actors);
     }
 
+    // Present thread, the session's end: no owner's play, place or remove goes on (CoopCopyGate::EndWishes). The copies
+    // they held, for Release.
+    std::vector<u64> EndWishes() {
+        std::lock_guard lock(mutex_);
+        return CoopCopyGate::EndWishes(plays_, poses_, removes_, idle_gate_);
+    }
+
     void Want(u64 main, std::vector<Pose> poses, std::vector<u64> removes,
               std::vector<PlayWish> plays) {
         std::lock_guard lock(mutex_);
@@ -3766,6 +3773,20 @@ public:
         }
     }
 
+    // Copies that became ours (a hand-over, the session's end): the Mover lets them go, their own AI goes on.
+    void ReleaseOurs(const std::vector<u64>& ours) {
+        if (!release_ || ours.empty()) {
+            return;
+        }
+        std::vector<u64> no_replay;
+        for (const u64 a : ours) {
+            if (CoopBossNative::TheTable().RunsOwnMoveWhenOurs(a)) {
+                no_replay.push_back(a);
+            }
+        }
+        TheMover().Release(ours, no_replay);
+    }
+
     // Present thread, after the session's frame. Not connected, or no scene:
     // forgets what it shared.
     void Share(Core::System& system, coop::host::Session* session,
@@ -3780,7 +3801,11 @@ public:
         if (session == nullptr || !scene || scene->empty() || server_now_us == 0) {
             FightCountEnd(system, session == nullptr);
             if (sharing_) {
+                // The Mover's last lists go first: they put the old owner's play over our own AI's for good.
+                const std::vector<u64> ours = TheMover().EndWishes();
                 if (scene && !scene->empty() && Ready(system)) {
+                    // Every copy is ours now, as at a hand-over (before EndSession: the table still knows them).
+                    ReleaseOurs(ours);
                     // Row 127: the session ended with our game still in its scene (we left, the server dropped:
                     // the host's game crashed). Our boss copies are no copies any more (Publish({}) below); one
                     // held at life 1 for its owner takes the owner's last life first, through its own Life step,
@@ -11579,14 +11604,8 @@ private:
             TheMover().Hold(std::move(held), CoopHold::MasksFor(1));
             RegisterPvpShieldCaller(false);  // design-epona-p4-fail-0144 P2: the copies' ride prompt off, PvP off too
         }
-        if (const auto ours = sync_.TakeOursNow(); release_ && !ours.empty()) {
-            std::vector<u64> no_replay;
-            for (const u64 a : ours) {
-                if (CoopBossNative::TheTable().RunsOwnMoveWhenOurs(a)) {
-                    no_replay.push_back(a);
-                }
-            }
-            TheMover().Release(ours, no_replay);
+        if (const auto ours = sync_.TakeOursNow(); !ours.empty()) {
+            ReleaseOurs(ours);
         }
         // Design enemy-sync phase 3: no own wake on a copy (report 109's give-back and NoteOwnWake are gone): a
         // copy that wakes under a resting owner is handed to us at once (Sync::OwnerRests) and its AI runs here.

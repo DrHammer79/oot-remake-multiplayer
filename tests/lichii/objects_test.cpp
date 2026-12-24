@@ -6504,6 +6504,33 @@ TEST_CASE("fix-twinrova-takeover-wait-idle-0144 R2: an own play refused in the f
     CHECK(asks.size() == 1);
 }
 
+TEST_CASE("objects: the session's end empties the Mover's lists, and every copy they held is let go") {
+    // Kept, the owner's last 'InGroundWait' went over Volvagia's own given-back 'Appear' again each game frame, and
+    // the gate refused her AI for 2.5 s more.
+    struct Place {
+        std::uint64_t actor = 0;
+    };
+    PlayWish boss;
+    boss.address = 0x100;
+    boss.name = "InGroundWait";
+    boss.gate = true;
+    PlayWish hand = boss;
+    hand.slot = 2;
+    PlayWish door;  // (another player's door command: gates nothing)
+    door.address = 0x400;
+    door.name = "Open";
+    std::vector<PlayWish> plays{boss, hand, door};
+    std::vector<Place> poses{{0x100}, {0x200}};
+    std::vector<std::uint64_t> removes{0x500};
+    std::vector<std::uint64_t> idle{0x300};
+    CHECK(CoopCopyGate::EndWishes(plays, poses, removes, idle) == std::vector<std::uint64_t>{0x100, 0x200, 0x300});
+    CHECK(plays.empty());
+    CHECK(poses.empty());
+    CHECK(removes.empty());
+    CHECK(idle.empty());
+    CHECK(CoopCopyGate::EndWishes(plays, poses, removes, idle).empty());  // (once)
+}
+
 TEST_CASE("objects: enemy-sync phase 3: resting owner -> copy gated -> own play refused -> takeover -> targeting at once") {
     // The chain on top of phase 1 (review-0121-b): the owner's Gold Skulltula rests 3 s or more; its copy's wish is
     // gated (GatesCopy no longer spares a resting owner's copy), so the copy's own 'Move_L' is refused at the game's

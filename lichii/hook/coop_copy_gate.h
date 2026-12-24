@@ -434,6 +434,37 @@ private:
     std::unordered_map<std::uint64_t, Record> released_;
 };
 
+// The session ended: the Mover's last wish lists (the owners' plays and places, the removes, the idle gate) are over.
+// Nothing hands in a newer list then, so the owner's last play was put over the copy's own AI's every game frame for
+// good. Empties all four; returns the copies they held (gated, placed or idle-gated, each once), which are ours now.
+// A play that gates nothing (a door shown open) is only dropped.
+template <class Plays, class Poses>
+std::vector<std::uint64_t> EndWishes(Plays& plays, Poses& poses, std::vector<std::uint64_t>& removes,
+                                     std::vector<std::uint64_t>& idle_gate) {
+    std::vector<std::uint64_t> ours;
+    const auto add = [&ours](std::uint64_t a) {
+        if (std::find(ours.begin(), ours.end(), a) == ours.end()) {
+            ours.push_back(a);
+        }
+    };
+    for (const auto& p : plays) {
+        if (p.gate) {
+            add(p.address);
+        }
+    }
+    for (const auto& p : poses) {
+        add(p.actor);
+    }
+    for (const std::uint64_t a : idle_gate) {
+        add(a);
+    }
+    plays.clear();
+    poses.clear();
+    removes.clear();
+    idle_gate.clear();
+    return ours;
+}
+
 // The Mover's note of a refused ask: true when it is the first one for this copy or names another animation (by
 // `base`, AnimationBase: a LOD or variant suffix is the same) than the last one noted, which it then remembers. One
 // takeover note per change of the copy's own wish, as the put-back branch gave one per change.
