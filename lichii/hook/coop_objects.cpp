@@ -974,12 +974,21 @@ u64 HitAttacker(Reader& r, u64 life) {
         life, [&r](std::uint64_t address, void* out, std::size_t size) { return r.Read(address, out, size); });
 }
 
+// fix-shield-nut-not-back-0152: a guard shot (IsGuardBall) flies back: the game's own word, its Shootable state. Never
+// a sword's hit on it: that only breaks it.
+bool GuardBallFliesBack(Reader& r, u64 ball) {
+    namespace sr = CoopShotReflect::addr;
+    const auto table = r.Ptr(ball + kActorComponents);
+    const auto shootable = table ? r.Ptr(*table + sr::kComponentShootable) : std::nullopt;
+    return shootable && (r.Get<std::uint8_t>(*shootable + sr::kShootableValid).value_or(0) & 1) != 0 &&
+           r.Get<std::int32_t>(*shootable + sr::kShootableState).value_or(0) == sr::kStateReflected;
+}
+
 // Rows 177/211 (row-177-ball): our own Link sent this rally ball back in our game: the game's own hit list of the
 // ball holds his sword's reflect-kind hit (CoopShotReflect::OurHit, the hit the maker's sensor query reads), or the
 // ball's Shootable state is Reflected (it flies back to its maker). The hit list holds a hit only for a moment and
 // the walk runs every two frames, so the state is read too.
-// fix-shield-nut-not-back-0152: a guard shot the same, with his shield (Way::guard).
-bool RallyBallSentBackByUs(Reader& r, u64 ball, u64 link, CoopShotReflect::Way way) {
+bool RallyBallSentBackByUs(Reader& r, u64 ball, u64 link) {
     if (link == 0) {
         return false;
     }
@@ -994,7 +1003,7 @@ bool RallyBallSentBackByUs(Reader& r, u64 ball, u64 link, CoopShotReflect::Way w
         }
     }
     ReaderGuest guest(r);
-    return CoopShotReflect::OurHit(guest, ball, link, way);
+    return CoopShotReflect::OurHit(guest, ball, link, CoopShotReflect::Way::melee);
 }
 
 // Native boss sync: main's base for the boss caller (set by the walk).
@@ -7968,8 +7977,7 @@ private:
             if (guard_ball || CoopEnemyShots::IsRallyBall(known.first)) {
                 rally_balls.push_back(known.first);  // (no shared object: never in Seen)
                 rally_at.push_back({a, r.Get<std::array<float, 3>>(a + kActorPosition).value_or(std::array<float, 3>{})});
-                if (RallyBallSentBackByUs(r, a, TheLinkActor().load(),
-                                          guard_ball ? CoopShotReflect::Way::guard : CoopShotReflect::Way::melee)) {
+                if (guard_ball ? GuardBallFliesBack(r, a) : RallyBallSentBackByUs(r, a, TheLinkActor().load())) {
                     rally_returned.push_back(known.first);
                     rally_returned_at.push_back(a);
                 }
