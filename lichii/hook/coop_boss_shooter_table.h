@@ -215,7 +215,10 @@ public:
     void SetBodies(bool on);
 
     // now_ms: when (a kept record's prepare put in our first list is timed by it).
-    void Publish(std::span<const Member> members, std::uint64_t now_ms = 0);
+    // `leaving`: copies no longer listed whose actor is still in the game (a player's shield on a body not shown any
+    // more): what they hold prepared goes back as at a session's end.
+    void Publish(std::span<const Member> members, std::uint64_t now_ms = 0,
+                 std::span<const std::uint64_t> leaving = {});
     // boss-3p G2: the session ended with our game still in its scene. Each copy part is made ours as a hand-over to
     // us would (Restart): a record our own AI's Prepare node holds is kept for it, every other record prepared for
     // the old owner goes back by the game's own sleep (awake for good, they used up the part's records: our own AI

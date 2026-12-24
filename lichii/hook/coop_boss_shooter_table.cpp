@@ -418,7 +418,7 @@ void Table::EraseHeld(Entry& e, RecordKey record) {
     e.held.erase(h);
 }
 
-void Table::Publish(std::span<const Member> members, std::uint64_t now_ms) {
+void Table::Publish(std::span<const Member> members, std::uint64_t now_ms, std::span<const std::uint64_t> leaving) {
     std::lock_guard lock(mutex_);
     if (!on_) {
         return;
@@ -458,6 +458,17 @@ void Table::Publish(std::span<const Member> members, std::uint64_t now_ms) {
         e.member = m;
         e.leftover = false;
         next.emplace(m.actor, std::move(e));
+    }
+    for (const std::uint64_t actor : leaving) {
+        const auto it = entries_.find(actor);
+        if (it == entries_.end() || next.contains(actor) || it->second.leftover ||
+            it->second.member.role != Role::copy) {
+            continue;
+        }
+        (void)Restart(it->second, Role::owner);
+        it->second.parked.clear();
+        it->second.bodies.clear();
+        it->second.leftover = true;
     }
     // boss-3p G2: a part left at the session's end keeps its entry until its put-backs are made (Step).
     for (auto& [actor, e] : entries_) {
@@ -1291,7 +1302,15 @@ std::optional<CoopPuppet::Call> Table::Step(CoopPuppet::Guest& guest, bool after
                             e.records.Slept(record.first, record.second);  // (its shoot is not another bullet's)
                         }
                     } else {
-                        EraseHeld(e, record);
+                        // A refused shoot leaves its record prepared: still held, so a restart puts it back (its body
+                        // stayed for good); not prepared again if our game puts it back itself.
+                        const auto held = record.second >= 0 ? e.held.find(record) : e.held.lower_bound({record.first, 0});
+                        if (t.shot.kind == Kind::shoot && !took && held != e.held.end() &&
+                            held->first.first == record.first) {
+                            held->second.remade = true;
+                        } else {
+                            EraseHeld(e, record);
+                        }
                         if (t.shot.kind == Kind::shoot && took) {
                             e.shoot_seq[record] = t.shot.seq;  // design-boss-rally-0151 P-A: a return names it
                         }

@@ -22,6 +22,7 @@
 #include <map>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <span>
 #include <string>
 #include <tuple>
@@ -45,6 +46,7 @@ inline constexpr std::uint8_t kAimedBit = 0x20;
 inline constexpr std::uint32_t kLayerNoHit = 18;         // PhiveConfig LayerSensorCollection[18]
 inline constexpr std::uint64_t kLayerLandMs = 70;        // an asked layer holds from the next physics step
 inline constexpr std::uint64_t kLayerWaitMs = 500;       // no layer by then: the beam is not shown at all
+inline constexpr std::uint64_t kBodyGapMs = 1000;        // a copy hidden or swapped this long keeps its shield's list
 
 struct Wearer {
     std::uint8_t number = 0;
@@ -112,6 +114,9 @@ private:
     std::optional<CoopPuppet::Call> NextExtra(CoopPuppet::Guest& guest, std::uint64_t main_base);
     std::optional<CoopPuppet::Call> NextShot(CoopPuppet::Guest& guest, bool after_call, std::uint64_t result,
                                              std::uint64_t main_base, std::uint64_t now_ms);
+    // The others' shields of this frame into shields_ and `members`; returns those left alive with something of ours.
+    std::vector<std::uint64_t> List(CoopPuppet::Guest& guest, std::uint64_t now_ms, std::span<const Wearer> others,
+                                    std::vector<CoopBossShooter::Member>& members);
     void Note(std::string text);
 
     CoopBossShooter::Table table_;  // (its own lock; taken inside ours, never the other way)
@@ -125,6 +130,10 @@ private:
     std::array<std::optional<std::uint32_t>, coop::protocol::kMaxPlayers + 1> seqs_{};  // the others' newest list
     std::array<bool, coop::protocol::kMaxPlayers + 1> over_{};  // its beams end in the next frame
     std::array<bool, coop::protocol::kMaxPlayers + 1> gone_{};  // and nothing of the old list is made
+    std::array<std::uint64_t, coop::protocol::kMaxPlayers + 1> worn_ms_{};  // the listed shield was last on a shown body
+    std::set<std::uint64_t> left_;     // shields no longer listed with a beam of ours still to end
+    std::uint64_t others_ms_ = 0;      // a copy was last seen here (0: never)
+    std::uint32_t own_changes_ = 0;    // (notes)
     std::map<BeamKey, Beam> beams_;
     std::deque<Extra> extras_;
     BeamKey asked_{};
