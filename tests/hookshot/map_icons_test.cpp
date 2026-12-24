@@ -297,6 +297,8 @@ TEST_CASE("map icons: the steps show a copy per player with the name on its labe
     // A277: the arrow's alpha, pane by pane, and its parts' open state
     CHECK(js.find("\"open\":[2,2,2],\"alphas\":[{\"pane\":\"S_MapIcon_00\",\"own\":1.0000,") != std::string::npos);
     CHECK(js.find("{\"pane\":\"N_PlayerRotate_00\",\"own\":1.0000,") != std::string::npos);
+    CHECK(js.find("\"anims\":[{\"name\":\"icon in\",") != std::string::npos);
+    CHECK(js.find("{\"name\":\"arrow in\",\"frame\":") != std::string::npos);
     // the icon types not ours hidden (in the two copies used), the arrow and the label shown, the other look hidden
     int doors = 0, players = 0, minis = 0;
     for (const auto& [key, pane] : g.panes) {
