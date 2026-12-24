@@ -135,6 +135,10 @@ void Looker::Want(const std::vector<Look>& on, const std::vector<Look>& here, st
     for (const Look& l : on) {
         const Kind kind = KindOf(l.name);
         if (l.address == 0 || kind == Kind::none) continue;
+        const auto known = states_.find(l.address);
+        if (l.look_only && !show_waiting_ && (known == states_.end() || !known->second.held)) {
+            continue;  // left alone (a let-go under way plays on)
+        }
         State& s = states_[l.address];
         if (s.held && s.name == l.name) {
             s.ours = s.ours || l.ours;
@@ -173,6 +177,11 @@ std::vector<std::uint64_t> Looker::Awake(std::uint64_t now_ms) {
     }
     over_ = over;
     return out;
+}
+
+void Looker::ShowWaiting(bool on) {
+    std::lock_guard lock(mutex_);
+    show_waiting_ = on;
 }
 
 std::vector<std::string> Looker::TakeNotes() {

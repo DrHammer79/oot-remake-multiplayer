@@ -20,7 +20,8 @@
 //   timed_eye    Obj_EyeSwitch_A_05: its own animation commands OnWait and OffWait (writes no output).
 //   timed_plate and weight_plate while the switch share only waits (Look::look_only: our asker could still fire, and
 //                BootUp would make the plate write the OnState that raises it): its own animations Button_Pushed and
-//                Lock_Locked on their partial slots, let go with Button_Wait and Lock_Wait. The body does not move.
+//                Lock_Locked on their partial slots, let go with Button_Wait and Lock_Wait. Off (Looker::ShowWaiting):
+//                in the game the collar closed but the button stayed up (lane run NEXT2-235), so such a plate is left alone.
 //   hammer       Obj_HammerSwitch_A_01: board IsFirstOn 0, then CurrentState 1 (its press animation, then 2 itself).
 //   crystal      the SwitchHitOnce ones: board bool Active.
 //
@@ -37,7 +38,7 @@
 // Not told: switches that arm themselves again (Obj_InsideJabu_Jabu_StepSwitch_A_04, Obj_SwitchHit_A_04 and A_06),
 // Obj_LakeHrl_SwitchHit_A_01 (in neither table) and the sun switches (Obj_SolarSwitch_*).
 //
-// The value names are read from the switches' AI graphs; in the game they are not proven yet. LICHII_COOP_SWITCH_LOOK=0
+// The value names are read from the switches' AI graphs; the floor plate and the eye are seen in the game. LICHII_COOP_SWITCH_LOOK=0
 // turns it off. No emulator code (tests/lichii/switch_look_test.cpp).
 #pragma once
 
@@ -108,6 +109,8 @@ public:
     std::optional<CoopPuppet::Call> Step(CoopPuppet::Guest& guest, bool after_call, std::uint64_t result,
                                          std::uint64_t now_ms);
     std::vector<std::string> TakeNotes();
+    // Show a plate the share only waits for (look_only) by its animations. Off: it is left as it is.
+    void ShowWaiting(bool on);
     // The switches to keep awake now (present thread, after Want).
     std::vector<std::uint64_t> Awake(std::uint64_t now_ms);
 
@@ -152,6 +155,7 @@ private:
     std::uint64_t wanted_ms_ = 0;
     std::vector<std::string> notes_;
     std::map<std::uint64_t, std::uint64_t> awake_;  // by actor: until when
+    bool show_waiting_ = false;
     bool over_ = false;                // more of them than the table takes: said once
     std::deque<std::uint64_t> frame_;  // still to look at this frame
     std::uint64_t block_ = 0;          // for the animation call only: the request, then a cell for each command
