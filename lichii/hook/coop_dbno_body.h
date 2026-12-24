@@ -388,8 +388,14 @@ constexpr bool Passes(std::int32_t v) {
 // as a negative sum, which the hook writes to the life itself (the game clamps
 // a negative sum to 0: CoopActorEvents::HealInStep, review-b212-2); the frame
 // writes it directly when the step has not within kHealWaitUs (it skips frames
-// with no life value).
+// with no life value), and again each kHealWaitUs until the life is read there.
+// A274: one read at or above it is no proof: the frame's life is the objects
+// walk's last read, which may be from before the hit that downed us (12, while
+// Link has 1). It is done once read there for kHealHoldUs without a break.
 inline constexpr std::uint64_t kHealWaitUs = 250'000;
+inline constexpr std::uint64_t kHealHoldUs = 500'000;
+inline constexpr int kHealWrites = 8;                        // then no more (a maximum below what was asked)
+inline constexpr std::uint64_t kHealGiveUpUs = 30'000'000;   // not read there by then (the title screen): dropped
 
 constexpr std::int32_t Raised(std::int32_t life, std::int32_t sum, std::int32_t to) {
     return to >= 0 && life - sum < to ? life - to : sum;
@@ -399,8 +405,8 @@ class Raising {
 public:
     // The frame: raise to `to` from now (a new ask replaces an old one).
     void Start(std::int32_t to, std::uint64_t now_us) noexcept;
-    // The frame, each frame: the life to write directly now (the step did not
-    // take it in time), once; nothing while waiting or when done.
+    // The frame, each frame: the life to write directly now (the step or the
+    // last write did not take in time); nothing while waiting or when done.
     std::optional<std::int32_t> Frame(std::optional<std::int32_t> life, std::uint64_t now_us) noexcept;
     void Drop() noexcept;
     // The Life step (any game thread): the life to raise to, or -1.
@@ -408,7 +414,10 @@ public:
 
 private:
     std::atomic<std::int32_t> to_{-1};
-    std::uint64_t since_us_ = 0;
+    std::uint64_t since_us_ = 0;   // the ask
+    std::uint64_t wait_us_ = 0;    // the ask or the last write
+    std::uint64_t there_us_ = 0;   // read at or above it since then; 0: not
+    int writes_ = 0;
 };
 
 // Issue 150 + review-owner5c-u3-r2: player n's body that enemies see here, for their unseen (Crawl::SetPuppetActor):

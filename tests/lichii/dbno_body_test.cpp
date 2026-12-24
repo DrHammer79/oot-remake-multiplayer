@@ -272,22 +272,56 @@ TEST_CASE("dbno body: a raise goes into the Life step as a negative sum") {
     CHECK(Raised(5, 3, -1) == 3);      // no raise asked
 }
 
-TEST_CASE("dbno body: Raising waits for the step, then is written once") {
+TEST_CASE("dbno body: Raising waits for the step, then is written until the life is read there") {
     Raising r;
     CHECK(r.Peek() == -1);
     r.Start(12, 1'000'000);
     CHECK(r.Peek() == 12);
     CHECK_FALSE(r.Frame(1, 1'100'000));
+    auto late = r.Frame(1, 1'000'000 + kHealWaitUs);
+    REQUIRE(late);
+    CHECK(*late == 12);
+    CHECK_FALSE(r.Frame(1, 1'000'000 + kHealWaitUs + 16'000));  // not each frame
+    late = r.Frame(1, 1'000'000 + 2 * kHealWaitUs);              // the write did not land: again
+    REQUIRE(late);
+    CHECK(*late == 12);
+
+    // Read there for kHealHoldUs without a break: done.
+    r.Start(12, 3'000'000);
+    CHECK_FALSE(r.Frame(12, 3'100'000));
+    CHECK(r.Peek() == 12);
+    CHECK_FALSE(r.Frame(12, 3'100'000 + kHealHoldUs));
+    CHECK(r.Peek() == -1);
+    CHECK_FALSE(r.Frame(1, 5'000'000));  // a later loss is the game's
+}
+
+// A274 (issue 472): a down in a boss's intro ended the round; the raise to 12 was asked while the last life read was
+// still the 12 from before the hit. It counted as done in that frame, and the Hero got up with a quarter heart.
+TEST_CASE("dbno body: a raise asked over a life read from before the hit still comes") {
+    Raising r;
+    r.Start(12, 1'000'000);
+    CHECK_FALSE(r.Frame(12, 1'000'000));  // the old read
+    CHECK(r.Peek() == 12);
+    CHECK_FALSE(r.Frame(1, 1'050'000));   // the hit is read now
     const auto late = r.Frame(1, 1'000'000 + kHealWaitUs);
     REQUIRE(late);
     CHECK(*late == 12);
-    CHECK(r.Peek() == -1);
-    CHECK_FALSE(r.Frame(1, 2'000'000));  // once
+}
 
-    r.Start(12, 3'000'000);
-    CHECK_FALSE(r.Frame(12, 3'100'000));  // the step took it
+TEST_CASE("dbno body: a raise is not asked for ever, and an unread life uses up no write") {
+    Raising r;
+    r.Start(12, 1'000'000);
+    int writes = 0;
+    std::uint64_t now = 1'000'000;
+    for (int i = 0; i < 100; ++i) CHECK_FALSE(r.Frame(std::nullopt, now += 50'000));  // a load: 5 s with no life
+    CHECK(r.Peek() == 12);
+    for (int i = 0; i < 400; ++i) writes += r.Frame(8, now += 50'000) ? 1 : 0;  // a maximum below what was asked
+    CHECK(writes == kHealWrites);
     CHECK(r.Peek() == -1);
-    CHECK_FALSE(r.Frame(1, 4'000'000));
+    // The title screen: never read again, so nothing is left for the next save's Link.
+    r.Start(12, now);
+    CHECK_FALSE(r.Frame(std::nullopt, now + kHealGiveUpUs));
+    CHECK(r.Peek() == -1);
 }
 
 TEST_CASE("dbno body: the verbs the world forces pass") {

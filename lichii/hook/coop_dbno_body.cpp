@@ -23,7 +23,9 @@ std::string Named(std::int32_t v) {
 
 void Raising::Start(std::int32_t to, std::uint64_t now_us) noexcept {
     to_.store(to, std::memory_order_release);
-    since_us_ = now_us == 0 ? 1 : now_us;
+    since_us_ = wait_us_ = now_us == 0 ? 1 : now_us;
+    there_us_ = 0;
+    writes_ = 0;
 }
 
 std::optional<std::int32_t> Raising::Frame(std::optional<std::int32_t> life, std::uint64_t now_us) noexcept {
@@ -31,20 +33,39 @@ std::optional<std::int32_t> Raising::Frame(std::optional<std::int32_t> life, std
     if (to < 0 || since_us_ == 0) {
         return std::nullopt;
     }
-    if (life && *life >= to) {
-        Drop();  // the step took it (or something raised it further)
+    if (now_us >= since_us_ + kHealGiveUpUs) {
+        Drop();
         return std::nullopt;
     }
-    if (now_us < since_us_ + kHealWaitUs) {
+    if (!life) {
+        there_us_ = 0;  // (a load: a write would be lost too)
         return std::nullopt;
     }
-    Drop();
+    if (*life >= to) {
+        if (there_us_ == 0) {
+            there_us_ = now_us;
+        } else if (now_us >= there_us_ + kHealHoldUs) {
+            Drop();  // it is there (the step or a write took it, or something raised it further)
+        }
+        return std::nullopt;
+    }
+    there_us_ = 0;
+    if (now_us < wait_us_ + kHealWaitUs) {
+        return std::nullopt;
+    }
+    if (writes_ >= kHealWrites) {
+        Drop();
+        return std::nullopt;
+    }
+    ++writes_;
+    wait_us_ = now_us;
     return to;
 }
 
 void Raising::Drop() noexcept {
     to_.store(-1, std::memory_order_release);
-    since_us_ = 0;
+    since_us_ = wait_us_ = there_us_ = 0;
+    writes_ = 0;
 }
 
 // --- The adult's lying pose ---

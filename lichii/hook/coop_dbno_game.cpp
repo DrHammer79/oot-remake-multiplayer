@@ -579,13 +579,15 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
         // death at 0), more (a revive, a respawn) as a negative sum, its heal
         // (coop_dbno_body.h). The step not taken in time: written after all
         // (it skips frames).
-        if (in.life && *out.write_life < *in.life) {
+        // Up is only ever a raise (A274): the life read may be from before the hit that downed us, so it does not say
+        // which way it goes; taken as a lowering, the raise never came.
+        if (out.state != State::up && in.life && *out.write_life < *in.life) {
             raise.Drop();
             if (const auto late = g.take_to.Ask(*out.write_life, now_us)) {
                 g.life_write.store(*late);
                 LOG_INFO(Core, "coop: dbno: the Life step did not lower our Link in time: written");
             }
-        } else if (in.life && GuardLive()) {
+        } else if (out.state == State::up && in.life && GuardLive()) {
             g.take_to.Drop();
             raise.Start(*out.write_life, now_us);
             LOG_INFO(Core, "coop: dbno: our Link's life {} -> {}: asked through the game's Life step (its heal)",
@@ -593,9 +595,17 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
         } else {
             g.take_to.Drop();
             g.life_write.store(*out.write_life);  // no Life step (or no life read): written
+            // A raise is asked again until it is read there (A274): this one write is lost while no life is read.
+            if (out.state == State::up) {
+                raise.Start(*out.write_life, now_us);
+            } else {
+                raise.Drop();
+            }
         }
     } else if (out.state == State::up) {
         g.take_to.Drop();  // up again (a fairy, the title screen): nothing left to lower
+    } else {
+        raise.Drop();  // down again before the raise was there: the down's life counts
     }
     if (in.on_title && !run_on) {
         // The session is over and its Link is gone: hearts still on their way are not the next save's.

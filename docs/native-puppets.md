@@ -667,7 +667,8 @@ hookshot `HOS_COOP_WORLD_LIFE_STEP`) runs `CopyLifeStep` on it: a hit takes at m
 game's own flash, knockback and hit-stop play), and the next step without a hit gives back its full life. That raise
 is a negative sum, which the step itself would clamp to 0 (`bic w9, w9, w9, asr #31`, main+0x49dcbc), so the hook
 writes it as life before the step reads it (`CoopActorEvents::HealInStep`, the one heal path, also for a revive and
-a heal given to the step). The copy's hearts are never the player's, so no
+a heal given to the step). A raise of our own Link or a seat is asked until the life has read there for 0.5 s
+(`CoopDbno::Raising`, A274): the life the frame reads can be from before the hit. The copy's hearts are never the player's, so no
 game sees a copy die; the third games' replay now passes the amount too, so every screen shows the same reaction.
 
 Runtime on/off per copy (at its creation and on every `PVP_MODE` change): attention sender valid = PvP on
