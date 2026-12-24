@@ -284,8 +284,9 @@ def format_row(number, when, player, version, description, logs_rel):
     return "| " + " | ".join(cells) + " |"
 
 
-def append_row(tracker_path, build_row):
-    """Add a row after the tracker's last numbered row.
+def append_row(tracker_path, build_row, first=False):
+    """Add a row after the tracker's last numbered row, or with first=True above its first one (a report a player
+    pressed Send for: read before the automatic ones; that write replaces the file, as update_row's does).
 
     build_row(number) -> the row text. Returns the number used. Keeps the file's
     encoding (UTF-8, with the BOM if it had one) and appends in place when the
@@ -300,7 +301,12 @@ def append_row(tracker_path, build_row):
     row = build_row(number)
 
     lines = text.splitlines(keepends=True)
-    last = max((i for i, l in enumerate(lines) if _ROW_RE.match(l)), default=None)
+    numbered = [i for i, l in enumerate(lines) if _ROW_RE.match(l)]
+    if first and numbered:
+        at = numbered[0]
+        _write_atomic(tracker_path, "".join(lines[:at]) + row + "\n" + "".join(lines[at:]), bom)
+        return number
+    last = numbered[-1] if numbered else None
     if last is None:
         # No table yet (or no file): start one at the end.
         tail = ""
@@ -405,16 +411,21 @@ class RateLimiter:
         self.clock = clock
         self._hits = {}
 
-    def acquire(self, key):
-        """0 if a slot was taken now; else the seconds until one is free (nothing recorded)."""
+    def wait(self, key):
+        """0 if a slot is free; else the seconds until one is (nothing recorded)."""
         now = self.clock()
         hits = [t for t in self._hits.get(key, []) if now - t < self.window]
-        if len(hits) >= self.limit:
-            self._hits[key] = hits
-            return max(0.0, self.window - (now - hits[0])) or 1.0
-        hits.append(now)
         self._hits[key] = hits
+        if len(hits) >= self.limit:
+            return max(0.0, self.window - (now - hits[0])) or 1.0
         return 0.0
+
+    def acquire(self, key):
+        """0 if a slot was taken now; else the seconds until one is free (nothing recorded)."""
+        wait = self.wait(key)
+        if not wait:
+            self._hits[key].append(self.clock())
+        return wait
 
     def release(self, key):
         hits = self._hits.get(key)
