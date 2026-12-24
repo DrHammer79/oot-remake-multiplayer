@@ -2478,7 +2478,7 @@ struct PartyShared {
 PartyShared g_party;
 std::atomic<bool> g_party_native{false};     // the game's HUD showed the blocks last frame (Hud::Step true)
 // design-enemy-health-display: our Z-target's hearts, from EnemyHpFrame (the game's frame site) to PartyStep, and back
-// whether the HUD had no enemy hearts' parts for them. Phase 3: only with Settings > Game > Enemy hearts on
+// whether the HUD had no enemy hearts' parts for them. Phase 3: only with Settings > Map > Enemy hearts on
 // (LICHII_COOP_ENEMY_HEARTS=1 in coop-options.ini, read at the module's start; SetEnemyHearts at once); off, the
 // default, neither side touches it (no read, no call: the game as before).
 std::atomic<bool> g_enemy_hearts_on{false};
@@ -3302,13 +3302,13 @@ void SetEnemyHearts(bool on) {
     if (g_enemy_hearts_on.exchange(on) == on) return;
     if (on) {
         g_enemy_hearts_turns.fetch_add(1);
-        LOG_INFO(Core, "coop: enemy-hp: on (Settings > Game > Enemy hearts)");
+        LOG_INFO(Core, "coop: enemy-hp: on (Settings > Map > Enemy hearts)");
         return;
     }
     std::lock_guard lock(g_enemy_hearts.mutex);   // (off: PartyStep gives the HUD no foe, so it hides what it showed)
     g_enemy_hearts.foe.reset();
     g_enemy_hearts.no_part = false;
-    LOG_INFO(Core, "coop: enemy-hp: off (Settings > Game > Enemy hearts)");
+    LOG_INFO(Core, "coop: enemy-hp: off (Settings > Map > Enemy hearts)");
 }
 
 namespace {
@@ -6706,6 +6706,7 @@ void Stop() {
         g_on = false;
         CoopLook::StopModule();
         CoopHook::Shutdown();
+        CoopRogueModule::StopStoryLooks();   // (the menu's look at the story folder: its worker joined)
     }
 }
 
@@ -6733,7 +6734,7 @@ void DrawWithLook(const HosCoopDraw& d) {
 // design-enemy-health-display (coop_enemy_hp.h): our live Z-target (CoopFormAnchor::LiveLock: our Navi's LockingOn as
 // ShareNavi last read it, in every game, AND her manager's target id; never the cursor link), its actor
 // (CoopFairy::IdActor, the forms' LockPlace find) and its Life, read here on the game's thread. Only with Settings >
-// Game > Enemy hearts on (EnemyHeartsOn; off: returns before any read; turned on again: starts from nothing); its hearts go to PartyStep's foe block (phase 2:
+// Map > Enemy hearts on (EnemyHeartsOn; off: returns before any read; turned on again: starts from nothing); its hearts go to PartyStep's foe block (phase 2:
 // life x the Life step's own percent, Kinds::PctFor; a boss copy's life its owner's, OwnerLives), its lines to the log (`coop: enemy-hp: ...`, at most
 // CoopEnemyHp::kMaxLines a session; the reads go on after them). Solo too: no session read. Nothing written or sent.
 void EnemyHpFrame() {
@@ -7694,6 +7695,7 @@ COOP_HOOKSHOT_EXPORT void hos_coop_stop(void) {
     static CoopBoundary::Site site{"hos_coop_stop"};
     CoopExportGuard::Guard(site, [&] {
         CoopUiIpc::StopServer();   // (joined first: its thread calls the menu exports)
+        CoopPause::StopReports();  // (joined: the Report a problem page's files)
         CoopDiscordRpc::Stop();    // (joined: its thread asks the lobby for the line)
         CoopHookshot::Stop();
     });
@@ -8059,6 +8061,22 @@ static void StartUiWindow() {
     menu.set_text = [](int tab, int row, const std::vector<std::uint32_t>& text) {
         static CoopBoundary::Site site{"coop_menu_set_text"};
         return CoopExportGuard::Guard(site, false, [&]() -> bool { return g_on && CoopPause::SetText(tab, row, text); });
+    };
+    // design-ingame-bug-report-0153: the window's Report a problem key, and the page's small picture.
+    menu.report = [](std::optional<std::string> picture) {
+        static CoopBoundary::Site site{"coop_menu_report"};
+        CoopExportGuard::Guard(site, 0, [&]() -> int {
+            if (g_on) CoopPause::ReportKey(std::move(picture));
+            return 0;
+        });
+    };
+    menu.preview = [](int tab) {
+        static CoopBoundary::Site site{"coop_menu_preview"};
+        return CoopExportGuard::Guard(site, std::shared_ptr<const CoopPlayerReport::Preview>{},
+                                      [&]() -> std::shared_ptr<const CoopPlayerReport::Preview> {
+                                          if (!g_on) return nullptr;
+                                          return CoopPause::ReportPreview(tab);
+                                      });
     };
     // The Mods page's edits through mods-host (design-longshot4-p4 2.9 P-A, coop_mods_edits.h).
     menu.mods = &CoopModsEdits::Global();
