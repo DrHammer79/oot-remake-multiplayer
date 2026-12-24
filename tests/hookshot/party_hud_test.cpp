@@ -974,8 +974,21 @@ TEST_CASE("party hud: a Villain in no enemy: the game's own heart row put out, a
     hud.HideOwnHearts(true);
     REQUIRE(hud.Step(game, blocks, 0.15, &log));
     CHECK(game.Alpha("Pa_HeartGauge_00") == 0.0f);
+    game.alphas[game.panes.at("Pa_HeartGauge_00")] = 1.0f;   // (the game sets it back, as after a warp)
+    REQUIRE(hud.Step(game, blocks, 0.15, &log));
+    CHECK(game.Alpha("Pa_HeartGauge_00") == 0.0f);
     CHECK(game.Shown(HeartName(0, 0)));  // the other players' stay
     hud.HideOwnHearts(false);
+    REQUIRE(hud.Step(game, blocks, 0.15, &log));
+    CHECK(game.Alpha("Pa_HeartGauge_00") == 1.0f);
+    // A Hero again (or the session ended) while the status screen was away in a load, back with the same layout.
+    hud.HideOwnHearts(true);
+    REQUIRE(hud.Step(game, blocks, 0.15, &log));
+    CHECK(game.Alpha("Pa_HeartGauge_00") == 0.0f);
+    game.Put(kStatus + ui::addr::kScreenLayout, 0);
+    hud.HideOwnHearts(false);
+    CHECK_FALSE(hud.Step(game, blocks, 0.15, &log));
+    game.Hud();
     REQUIRE(hud.Step(game, blocks, 0.15, &log));
     CHECK(game.Alpha("Pa_HeartGauge_00") == 1.0f);
 }

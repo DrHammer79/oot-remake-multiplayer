@@ -374,8 +374,7 @@ bool Hud::Find(Game& game, std::uint64_t layout, std::vector<std::string>* log) 
     if (!keep) Drop(game);
     gauge_part_ = parent_ = 0;
     source_at_ = {};
-    own_hearts_ = 0;
-    own_hearts_alpha_ = 1.0f;
+    own_hearts_ = 0;   // (own_hearts_alpha_ is kept: the same layout can come back after a load with the row still out)
     if (const std::uint64_t src = pane("Pa_HeartGauge_00"); src != 0) {
         own_hearts_ = src;
         ReadValue(game, src + addr::kPartLayout, gauge_part_);
@@ -1182,7 +1181,12 @@ bool Hud::Step(Game& game, const std::vector<Block>& blocks, std::optional<doubl
         return false;
     }
     if (layout != layout_ && !Find(game, layout, log)) return false;
-    if (own_hearts_ != 0) Alpha(game, own_hearts_, own_hearts_alpha_, hide_own_ ? 0.0f : 1.0f);
+    if (own_hearts_ != 0) {
+        // The game's own pane: the game may set its alpha back (seen after a warp), so put out again each frame while
+        // hidden, and lit once when that ends (a load between the two or not).
+        if (hide_own_) own_hearts_alpha_ = -1.0f;
+        Alpha(game, own_hearts_, own_hearts_alpha_, hide_own_ ? 0.0f : 1.0f);
+    }
     if (!native_) return false;
     const bool own_shown = !own.empty() && !blocks.empty();
     // Row 326: N_ScaleL_00's frame as Longshot placed it for the picture's shape (moved to the corner of a narrower one)
