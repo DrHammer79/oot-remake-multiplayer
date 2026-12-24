@@ -1936,6 +1936,10 @@ Actions Director::Tick(const Local& local, const std::vector<Request>& ours, std
                 f.intro_refused = true;
                 out.refuse_deaths |= 1u << (i + 16);
             }
+        } else if (here && local.boss_away && !local.boss_gone) {
+            // Away since before the intro ended: no ask is refused (it may be the one that makes the boss), but the intro
+            // stays over: once a body of his is on the walk (out of a painting) the next ask is a replay.
+            f.unmade_since = 0;
         } else if (f.unmade_since == 0) {
             f.unmade_since = std::max<std::uint64_t>(now_us, 1);
         } else if (now_us - f.unmade_since >= kIntroUnmadeUs) {

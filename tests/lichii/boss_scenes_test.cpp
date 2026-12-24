@@ -3761,3 +3761,16 @@ TEST_CASE("fix-copy-end-boss-made-0153: an old body off the walk before the intr
     CHECK(d.Tick(in_room(false, false, true), {}, 20'100'000).refuse_deaths == 0);  // the only ask that makes her
     CHECK(d.Tick(in_room(false, false, true), {}, 40'000'000).refuse_deaths == 0);
 }
+
+TEST_CASE("fix-copy-end-boss-made-0153: away as his intro ends, then on the walk: the next ask is refused as a replay") {
+    Director d;
+    PhantomFightOn(d);
+    Local away = PhantomAt(false, false);
+    away.boss_alive = true;
+    away.boss_away = true;
+    CHECK(d.Tick(away, {}, 21'000'000).refuse_deaths == 0);
+    CHECK(d.Tick(away, {}, 23'000'000).refuse_deaths == 0);
+    CHECK(d.Tick(PhantomAt(false, true), {}, 23'100'000).refuse_deaths == kPhantomIntro);
+    CHECK(d.Tick(away, {}, 24'000'000).refuse_deaths == kPhantomIntro);
+    CHECK(d.Tick(away, {}, 60'000'000).refuse_deaths == kPhantomIntro);
+}
