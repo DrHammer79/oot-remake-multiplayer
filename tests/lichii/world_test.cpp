@@ -1120,11 +1120,12 @@ TEST_CASE("doors: a door Bool for a lock with a record already, not loaded, or o
 TEST_CASE("doors: Ganondorf's chain lock is each player's own, the other boss locks are the group's") {
     // Obj_DoorChainLock_A_02 13270606936311844433: his door lets a player in by the chain's own event only.
     constexpr std::uint64_t kOwn = 13270606936311844433ull;
+    constexpr std::uint64_t kOwnRush = 7934496846596328412ull;  // the same door in the boss rush
     constexpr std::uint64_t kGroup = 2416674380212775721ull;  // the Dream World's boss door
     const auto at = [](std::uint64_t lock) {
         return std::vector<Seen>{Thing(0x100, lock, std::nullopt, "Obj_DoorChainLock_A_02")};
     };
-    for (const std::uint64_t lock : {kOwn, kGroup}) {
+    for (const std::uint64_t lock : {kOwn, kOwnRush, kGroup}) {
         CAPTURE(lock);
         const bool shared = lock == kGroup;
         // Opened here: only the group's goes out.
