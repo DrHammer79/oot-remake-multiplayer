@@ -4593,6 +4593,7 @@ public:
                 CoopBrainState::Table& board = CoopBrainState::TheTable();
                 std::vector<CoopBrainState::Member> members;
                 members.reserve(list.size());
+                std::vector<std::uint64_t> waiting;
                 // boss-copy-sync: a copy running its own changes keeps its own blackboard writes meanwhile;
                 // fix-discord-u16-b1: so does a copy held while its part dies here (her jellyfish move).
                 const std::vector<std::uint64_t> own = bosses.CopiesKeepingOwnKeys();
@@ -4606,7 +4607,13 @@ public:
                                        b.role == CoopBossNative::Role::owner ? CoopBrainState::Role::owner
                                                                              : CoopBrainState::Role::copy,
                                        b.owner, b.name, std::find(own.begin(), own.end(), b.actor) != own.end()});
+                    // fix-gohma-retry-freeze-0152: a boss still in its wait before the fight
+                    if (!b.plain && IsPreBattleAnimation(b.animation) &&
+                        LastBossHurt(std::array<std::string_view, 1>{b.name}) != true) {
+                        waiting.push_back(b.actor);
+                    }
                 }
+                board.SetWaiting(std::move(waiting));
                 board.Publish(members);
                 // build-twinrova-sisters-idle-0144 P1 (fix-boss-takeover-edges-0145: the one consumer, also at the end)
                 for (const std::uint64_t sister : CoopBossSisters::DeliverLockClears(board, bosses.TakeLockClears())) {

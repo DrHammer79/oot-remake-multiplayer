@@ -1580,6 +1580,23 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
     static const bool grab_any = Env("LICHII_COOP_BOSS_GRAB_ANY") != "0";  // B-GRAB
     const std::uint32_t in_water = g_in_water.load(std::memory_order_relaxed);
     const auto who = [](std::uint8_t p) { return p == 0 ? std::string("our Link") : "P" + std::to_string(p); };
+    // fix-gohma-retry-freeze-0152: a room's boss still in its wait before the fight (CoopBossAim::WaitsForFight).
+    const auto waits = [](std::string_view actor) {
+        for (const auto& room : CoopBoss::Rooms()) {
+            const auto room_bodies = Bodies(room);
+            if (std::find(room_bodies.begin(), room_bodies.end(), actor) == room_bodies.end()) continue;
+            return CoopBossAim::WaitsForFight(CoopObjects::LastBossPreBattle(room_bodies),
+                                              CoopObjects::LastBossHurt(room_bodies));
+        }
+        return false;
+    };
+    const auto say_waits = [](const CoopBossWatch::AimRead& r, const char* side) {
+        static std::uint64_t said_key = 0;
+        if (std::exchange(said_key, r.key) != r.key) {
+            LOG_INFO(Core, "coop: boss aim: {} ({}) waits for its fight: slot 0 is its own search's, not steered until "
+                     "it left its wait or lost life (fix-gohma-retry-freeze-0152)", r.actor, side);
+        }
+    };
     for (const std::size_t i : CoopBossAim::RootsFirst(read_actors)) {
         const auto& r = reads[i];
         if (!CoopBossAim::Steered(r.actor)) {
@@ -1587,6 +1604,12 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
             continue;
         }
         steered.push_back(r.key);
+        if (waits(r.actor)) {
+            // No pick, no Set, no idle or refill clock, and no pick sent: the other games leave their copies alone.
+            CoopBossAim::TheBoard().Own(r.key, std::nullopt);
+            say_waits(r, "ours");
+            continue;
+        }
         if (CoopBossAim::KeepsOwnTarget(r.actor)) {
             // Its own search keeps slot 0, and no pick is sent, so the other games leave their copies alone too. Still
             // steered: its hits on another player's copy go to that player's game (below).
@@ -2016,6 +2039,10 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
     for (const auto& r : copy_reads) {
         auto p = CoopBossAim::TheBoard().AimedAt(r.key);
         if (!p || self == 0) continue;
+        if (waits(r.actor)) {
+            say_waits(r, "a copy");  // fix-gohma-retry-freeze-0152 (an owner's pick from before her wait, or an older build's)
+            continue;
+        }
         // fix-phantom-ganon-rally-0152: that copy leaves here: our Link until its owner picks another.
         if (*p != self && slot_leaves(r) && CoopAimLeave::TheLeaving().Leaves(copy_of(*p), leave_ms)) p = self;
         const std::uint64_t want = *p == self ? link : copy_of(*p);

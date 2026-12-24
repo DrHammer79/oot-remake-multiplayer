@@ -1692,3 +1692,15 @@ TEST_CASE("boss aim: the wait for his next pick is bounded, and no word from the
     CHECK(l.Hold(kCopy, 5000));
     CHECK_FALSE(l.Hold(kCopy, 5001 + CoopAimLeave::kFreshMs));  // (no boss read any more: a load, his end)
 }
+
+TEST_CASE("fix-gohma-retry-freeze-0152: a boss that waits for its fight is not steered, a fighting or unread one is") {
+    using CoopBossAim::WaitsForFight;
+    // Gohma on the ceiling ('Sleep', 'Pre_Battle_Ceiling_Wait', '_Find'), no life lost: her own search keeps slot 0.
+    CHECK(WaitsForFight(true, false));
+    CHECK(WaitsForFight(true, std::nullopt));  // life not read: an unhurt wait all the same
+    // Out of her wait ('CeilingWait', 'Walk'), an event's animation or nothing read, or hurt: steered as before.
+    CHECK_FALSE(WaitsForFight(false, false));
+    CHECK_FALSE(WaitsForFight(std::nullopt, false));
+    CHECK_FALSE(WaitsForFight(std::nullopt, std::nullopt));
+    CHECK_FALSE(WaitsForFight(true, true));  // a hurt boss in a pre-battle animation is in a fight (a mid-fight copy)
+}

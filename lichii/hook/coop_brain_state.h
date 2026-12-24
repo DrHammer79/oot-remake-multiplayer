@@ -703,6 +703,12 @@ public:
     // The walk's bosses this round. One no longer listed is forgotten. A copy made ours: the old owner's last
     // values are put in first (Step).
     void Publish(std::span<const Member> members);
+    // fix-gohma-retry-freeze-0152: the boss bodies that still wait for their fight in our game (a pre-battle animation
+    // and no life lost: Gohma on the ceiling after a load), told before Publish. An old owner's move state is another
+    // fight's then (both players died, one game loaded first and was her copy while the other's old fight still ran:
+    // gohma-4313-dieretry1 A22525-22588, 'put in: DungeonBossGohma_GroundModeEnterLife=21,
+    // DungeonBossGohma_IsFinishClimb=1' into the new Gohma asleep on the ceiling): made ours, our own stays.
+    void SetWaiting(std::vector<std::uint64_t> actors);
 
     // The owner's values from its samples or the hand-over state (coop_objects_sync.cpp BrainStateIn). For a copy
     // they are kept, and its own writes are put back to them (CopyPlan); for one of ours (a hand-over state that came
@@ -773,6 +779,8 @@ private:
         bool unread_said = false;
         BrainState in;                    // the owner's last values (a copy's; kept when made ours)
         bool due = false;                // ours: `in` is still to put in
+        bool waits = false;              // fix-gohma-retry-freeze-0152: SetWaiting named it at the last Publish
+        bool waits_said = false;         // ... and a late state left out was said (once)
         std::vector<BrainValue> todo;  // the plan being put in, front first
         bool planned = false;
         std::optional<BrainState> mine;   // ours: as last read
@@ -869,6 +877,7 @@ private:
 
     mutable std::mutex mutex_;
     std::map<std::uint64_t, Entry> entries_;  // by actor
+    std::vector<std::uint64_t> waiting_;  // SetWaiting (actors)
     Counts counts_{};
     std::vector<std::string> notes_;
     std::vector<std::string> fight_lines_;           // (TakeFightLines)
