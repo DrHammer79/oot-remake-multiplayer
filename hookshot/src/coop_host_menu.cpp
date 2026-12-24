@@ -1424,7 +1424,13 @@ void Menu::StopThread() {
     if (direct_connected_) {
         direct_connected_ = false;
         if (hooks_.disconnect) {
-            hooks_.disconnect();
+            // fix-menu-step-stall-0152: a plain address' session has no thread of its own, and its goodbye joins the
+            // network's thread: on one here, as the others' ends (it ran on the game's thread, under the menu's lock).
+            // The next start waits for it (Launch, Reap).
+            retired_ = std::thread([old = std::move(retired_), end = hooks_.disconnect]() mutable {
+                if (old.joinable()) old.join();
+                end();
+            });
         }
     }
     std::lock_guard lock(mutex_);
