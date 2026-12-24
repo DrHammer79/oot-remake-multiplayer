@@ -743,6 +743,20 @@ constexpr std::optional<std::int32_t> FightBrainOf(std::string_view name) {
 // A brain verb of a fight that runs (12, and 14: Ganondorf's, Phantom Ganon's ball half).
 constexpr bool IsFightBrain(std::int32_t verb) { return verb == 12 || verb == 14; }
 
+// fix-scrub-brother-stays-down-0152 (Deku Tree: the last Scrub Brother stayed dug in as long as a player stood in the
+// fight). An enemy's wait phase (brain verb 1) goes to its fight (12) only when its target search finds a NEW target
+// (Common.MinimumPerceptionSetTarget, NewTargetFound), and only entering the wait phase clears its targets. A copy
+// whose own brain had found our Link had that ask skipped, but kept the target. Made ours, setting the wait phase again
+// (row 149's call: for the verb it is in, main+0x6733b0 only marks its move to start over) enters nothing, so our Link
+// was never new: it waited until another player came. The brothers' manager then gave the turn to one that was not in
+// the fight, never got an answer, and the one that was stayed down. Such a copy's skipped wake is made when it becomes
+// ours. If our Link is no longer in the fight, its own fight phase goes back to waiting (and clears its targets).
+inline constexpr std::int32_t kBrainWait = 1;
+inline constexpr std::int32_t kBrainLandBattle = 12;
+constexpr bool IsSkippedWake(bool plain, std::int32_t own_ask, std::int32_t owner_brain) {
+    return plain && own_ask == kBrainLandBattle && owner_brain == kBrainWait;
+}
+
 // Row 287 (painting ride, run-probe-8bf5f256): Phantom Ganon's ride after a ride-jump is his Disappear (verb 96, AS
 // 'RideJumpAttack_End': PhantomGanon.action.disappear.module, whose OneShotPhantomGanonRequestSendDisappearNotification
 // tells his own game's paintings he rode in) and then 'Run' in the painting (PhantomGanon.action.run.module: it ends
@@ -880,6 +894,7 @@ struct Counts {
     // verbs set instead of that wait (LostFight).
     std::uint64_t made_ours_lost_fight = 0;
     std::uint64_t fight_put_back = 0;
+    std::uint64_t made_ours_wakes = 0;  // fix-scrub-brother-stays-down-0152: a copy's skipped wake made as ours
     std::uint64_t takeover_stuck = 0;  // design-boss-owner-model-0144 P1c: stuck soon after its take-over: re-chosen
     // fix-twinrova-hostquit-koume-hangs-0144 F1: a sister's after-attack verb put in before her re-choice (each put);
     // F2: her copied move still held at the cap, ended by her Fly move's own start play (each hand-out).
@@ -1630,6 +1645,10 @@ private:
         std::optional<std::int32_t> own_brain_want;
         // fix-pr-511-handover-r3-0152: its fight has begun (its brain was in a fight verb, or its own AI asked one).
         bool fought = false;
+        // fix-scrub-brother-stays-down-0152 (IsSkippedWake): a copy's own last brain ask was its wake, skipped, and no
+        // other phase was put in since; and, made ours, that wake is still to be made (with `rechoose`).
+        bool own_wake = false;
+        bool wake_due = false;
         std::uint64_t unlock_until = 0;  // build-twinrova-sisters-idle-0144: `rechoose` waits until this step
         // Row 149: made ours between moves (resume) at this step, its old owner's move state not yet put in (StateChanged).
         std::optional<std::uint64_t> resumed_at;
