@@ -4925,7 +4925,10 @@ public:
                 std::vector<std::uint64_t> waiting;
                 // boss-copy-sync: a copy running its own changes keeps its own blackboard writes meanwhile;
                 // fix-discord-u16-b1: so does a copy held while its part dies here (her jellyfish move).
-                const std::vector<std::uint64_t> own = bosses.CopiesKeepingOwnKeys();
+                std::vector<std::uint64_t> own = bosses.CopiesKeepingOwnKeys();
+                for (const std::uint64_t actor : bosses.OwnersInEvent()) {
+                    own.push_back(actor);  // gohma-ceiling-0153
+                }
                 for (const CoopBossNative::Boss& b : list) {
                     if (bosses.Mirrors(b.name)) {
                         // design-150-darklink-mirror-0141: no Member for a mirror boss: its berserk start
@@ -4936,7 +4939,8 @@ public:
                                        b.role == CoopBossNative::Role::owner ? CoopBrainState::Role::owner
                                                                              : CoopBrainState::Role::copy,
                                        b.owner, b.name, std::find(own.begin(), own.end(), b.actor) != own.end(),
-                                       b.plain && bosses.AnswersOurReturn(b.actor)});
+                                       b.plain && bosses.AnswersOurReturn(b.actor),
+                                       b.role != CoopBossNative::Role::owner && sync_.OwnFindNow(b.actor, share_now_us_)});
                     // fix-gohma-retry-freeze-0152: a boss still in its wait before the fight
                     if (!b.plain && IsPreBattleAnimation(b.animation) &&
                         LastBossHurt(std::array<std::string_view, 1>{b.name}) != true) {

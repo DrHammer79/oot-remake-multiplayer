@@ -3553,6 +3553,17 @@ std::vector<std::uint64_t> Table::CopiesKeepingOwnKeys() const {
     return out;
 }
 
+std::vector<std::uint64_t> Table::OwnersInEvent() const {
+    std::lock_guard lock(mutex_);
+    std::vector<std::uint64_t> out;
+    for (const auto& [bsa, e] : by_bsa_) {
+        if (e.role == Role::owner && e.event_held) {
+            out.push_back(e.actor);
+        }
+    }
+    return out;
+}
+
 bool Table::CopyInOwnEvent(std::span<const std::string_view> names) const {
     std::lock_guard lock(mutex_);
     if (!brain_on_) {

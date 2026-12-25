@@ -856,7 +856,8 @@ private:
         // the frame of the last change asked; form_open: made ours, and her body not yet seen in a form that fits its surface.
         std::uint64_t form_differ_since = 0;
         std::uint64_t form_asked_at = 0;
-        bool form_handed = false;
+        bool form_open = false;
+        bool own_start = false;  // Member::own_start, kept while her event runs and once she is ours
         // design-boss-sync-adult1 r7 (L1): the keys whose first put-back / first refusal was noted (a watched key's
         // are all noted, L2).
         std::set<std::uint32_t> copy_said;

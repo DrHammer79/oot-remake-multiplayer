@@ -1332,6 +1332,8 @@ public:
     // fix-discord-u16-b1-3: the copies whose blackboard keys stay their own now (CoopBrainState's runs_own, set by
     // CoopObjects every walk): CopiesRunningOwn and CopiesHeldForParts, each actor once.
     std::vector<std::uint64_t> CopiesKeepingOwnKeys() const;
+    // gohma-ceiling-0153: our own bosses whose event runs here now.
+    std::vector<std::uint64_t> OwnersInEvent() const;
 
     // The game's Life step (patch 0007, any game thread), after every other
     // change to the frame's damage `sum`: for a copy boss's Life component

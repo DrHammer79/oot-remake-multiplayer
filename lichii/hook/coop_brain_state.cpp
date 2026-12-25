@@ -422,21 +422,32 @@ void Table::Publish(std::span<const Member> members) {
             // Made ours: the old owner's last values go in before our brain decides (Step). Made a copy: the new
             // owner's come.
             // fix-gohma-retry-freeze-0152: never into a body that still waits for its fight (SetWaiting).
+            // gohma-ceiling-0153: nor when our own AI started her fight already: the old owner's are its wait's
+            // (the ceiling's move state on a boss that is down here).
             const bool came = m.role == Role::owner && !e.in.values.empty();
-            e.due = came && !e.waits && !m.keeps_own;
+            e.due = came && !e.waits && !m.keeps_own && !e.own_start;
+            e.own_start = e.own_start && m.role == Role::owner;
+            e.form_open = m.role == Role::owner;
+            e.form_differ_since = 0;
+            e.form_asked_at = 0;
             if (m.role == Role::owner) {
                 ++counts_.made_ours;  // fix-528 phase 1
                 if (e.due) {
                     ++counts_.made_ours_state;
                 }
                 Note(m.name + ": blackboard: ours now: " +
-                     (e.due  ? "player " + std::to_string(e.member.owner) + "'s move state is put in first"
+                     (e.due ? "player " + std::to_string(e.member.owner) + "'s move state is put in first"
+                      : e.own_start
+                          ? std::string("our own AI started its fight already: our own stays (gohma-ceiling-0153)")
                       : came && m.keeps_own
                           ? std::string("its own AI already answers our hit: our own stays (fix-shield-nut-r3-0152)")
                       : came ? "it waits for its fight here: player " + std::to_string(e.member.owner) +
                                    "'s move state is another fight's, our own stays (fix-gohma-retry-freeze-0152)"
                              : std::string("no move state came from its old owner: our own stays")));
             }
+        }
+        if (m.role != Role::owner) {
+            e.own_start = m.own_start || (e.own_start && m.runs_own);
         }
         e.member = m;
         next.emplace(m.actor, std::move(e));
@@ -502,7 +513,7 @@ void Table::Receive(std::uint64_t actor, const BrainState& board) {
         }
         return changed;
     });
-    if (e.member.role == Role::owner && !board.values.empty()) {
+    if (e.member.role == Role::owner && !board.values.empty() && !e.own_start) {
         if (e.waits) {
             // fix-gohma-retry-freeze-0152: our body still waits for its fight: that state is another fight's.
             if (!std::exchange(e.waits_said, true)) {
@@ -628,22 +639,30 @@ std::optional<CoopMoveState::Form> Table::FormOf(CoopPuppet::Guest& guest, std::
 std::optional<CoopPuppet::Call> Table::FormCall(CoopPuppet::Guest& guest, std::uint64_t actor, Entry& e,
                                                 std::uint64_t main_base) {
     namespace form = CoopMoveState::form;
-    const BrainValue* theirs = ValueOf(e.in, kCctMoveKey.id);
-    const auto want = theirs != nullptr ? CoopMoveState::FormAt(e.member.name, theirs->value) : std::nullopt;
+    const bool ours = e.member.role == Role::owner;
+    // A copy: her owner's surface. Ours: the one she is on in our game (the old owner's is a past one soon).
+    std::optional<std::int32_t> at;
+    if (ours) {
+        at = MoveOf(guest, actor);
+    } else if (const BrainValue* theirs = ValueOf(e.in, kCctMoveKey.id)) {
+        at = theirs->value;
+    }
+    const auto want = at ? CoopMoveState::FormAt(e.member.name, *at) : std::nullopt;
     const auto have = want ? FormOf(guest, actor) : std::nullopt;
     if (!want || !have || *want == *have) {
         e.form_differ_since = 0;
+        if (want && have) {
+            e.form_open = false;
+        }
         return std::nullopt;
     }
-    if (e.member.role != Role::owner) {
-        // A copy: its own climb or drop, started by its owner's verb, changes it itself a few frames later.
-        if (e.form_differ_since == 0) {
-            e.form_differ_since = frame_;
-        }
-        if (frame_ - e.form_differ_since < kCopyBackFrames ||
-            (e.form_asked_at != 0 && frame_ - e.form_asked_at < kCctRetryFrames)) {
-            return std::nullopt;
-        }
+    // Her own climb or drop (a copy's: started by its owner's verb) changes it itself a few frames later.
+    if (e.form_differ_since == 0) {
+        e.form_differ_since = frame_;
+    }
+    if (frame_ - e.form_differ_since < kCopyBackFrames ||
+        (e.form_asked_at != 0 && frame_ - e.form_asked_at < kCctRetryFrames)) {
+        return std::nullopt;
     }
     const bool ceiling = *want == CoopMoveState::Form::ceiling;
     const std::uint64_t node = block_ + addr::kNodeAt;
@@ -1157,7 +1176,8 @@ std::optional<CoopPuppet::Call> Table::Step(CoopPuppet::Guest& guest, bool after
                 const bool ceiling = pending_form_ == CoopMoveState::Form::ceiling;
                 Note(it->second.member.name + (it->second.member.role == Role::owner ? ": made ours" : ": a copy") +
                      ": its form " + (ceiling ? "ground -> ceiling" : "ceiling -> ground") +
-                     ", its owner's surface: " + (in ? "in" : "NOT in") + " (gohma-ceiling-0153)");
+                     ", " + (it->second.member.role == Role::owner ? "the surface she is on: " : "its owner's surface: ") +
+                     (in ? "in" : "NOT in") + " (gohma-ceiling-0153)");
                 if (in) {
                     it->second.form_differ_since = 0;
                     if (auto call = RotateCall(guest, pending_actor_, pending_form_, main_base)) {
@@ -1272,7 +1292,7 @@ std::optional<CoopPuppet::Call> Table::Step(CoopPuppet::Guest& guest, bool after
             // boss-copy-sync (rows 222, 286, 287): a copy runs on its owner's move state. Its own AI's writes are put
             // back to the owner's newest values (CopyPlan), except while it runs its own changes (runs_own) or
             // before any value of the owner's came.
-            if (e.in.values.empty() || e.member.runs_own) {
+            if (e.in.values.empty() || e.member.runs_own || e.own_start) {
                 e.todo.clear();
                 e.copy_todo = false;
                 e.differ.clear();
@@ -1374,7 +1394,6 @@ std::optional<CoopPuppet::Call> Table::Step(CoopPuppet::Guest& guest, bool after
                     e.todo.push_back({kCctMoveKey.id, static_cast<std::int32_t>(*std::exchange(e.back, std::nullopt))});
                 }
                 e.planned = true;
-                e.form_handed = false;
                 e.put = 0;
                 e.same = 0;
                 e.board_put = false;
@@ -1455,12 +1474,6 @@ std::optional<CoopPuppet::Call> Table::Step(CoopPuppet::Guest& guest, bool after
                 pending_actor_ = actor;
                 return c;
             }
-            // gohma-ceiling-0153: her body's form too, once per hand-over (a put-back of ours has no old owner's).
-            if (block_ != 0 && !e.put_back && !std::exchange(e.form_handed, true)) {
-                if (auto call = FormCall(guest, actor, e, main_base)) {
-                    return call;
-                }
-            }
             if (std::exchange(e.put_back, false)) {
                 Note(e.member.name + ": put back: " + std::to_string(e.put) + " move state put in");
             } else {
@@ -1472,6 +1485,13 @@ std::optional<CoopPuppet::Call> Table::Step(CoopPuppet::Guest& guest, bool after
                 changed_.push_back(actor);
             }
             e.planned = false;
+        }
+        // gohma-ceiling-0153: her body's form too, by the surface she is on here: handed over in her fall (state 1) no
+        // form is known yet, so it is asked until she is on one. Once: from then on her own AI changes both.
+        if (e.form_open && block_ != 0 && !e.member.runs_own) {
+            if (auto call = FormCall(guest, actor, e, main_base)) {
+                return call;
+            }
         }
         e.mine = ReadValues(guest, e);
         e.read_mine = e.reads.empty() ? std::nullopt : ReadValues(guest, e, e.reads);  // 6a
@@ -1614,7 +1634,7 @@ void Table::CctStuckWatch(Entry& e, const BrainState& ours) {
 void Table::GateCopies() {
     std::vector<CoopCctGate::Entry> gated;
     for (const auto& [actor, e] : entries_) {
-        if (e.lock_only || e.member.role == Role::owner || e.member.runs_own ||
+        if (e.lock_only || e.member.role == Role::owner || e.member.runs_own || e.own_start ||
             !CoopMoveState::CopyFollowsOwner(e.member.name)) {
             continue;
         }
