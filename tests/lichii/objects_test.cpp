@@ -6001,9 +6001,10 @@ TEST_CASE("objects: fix-gohma-start-0144: a copy Gohma whose own AI found our Li
             if (found && t >= 100 && t < 400) {
                 sync.NoteOwnFind(0x100, t * kMs);  // her brain here asked its find (Table::TakeOwnFinds)
             }
-            // gohma-ceiling-0153: her own start holds here for as long as she is claimed by it.
+            // gohma-ceiling-0153: her own start holds here for as long as she is claimed by it (never one that is
+            // ours already).
             CHECK(sync.OwnFindNow(0x100, t * kMs) ==
-                  (found && t >= 100 && CoopObjects::WaitsUnfoundOnCeiling(name, owners) && CoopObjects::IsBoss(name)));
+                  (found && owner != 1 && t >= 100 && CoopObjects::WaitsUnfoundOnCeiling(name, owners) && CoopObjects::IsBoss(name)));
             for (const auto& p : All<proto::ObjectPresent>(Tick(sync, t * kMs, {seen()}))) {
                 flags = p.objects[0].flags;
             }
