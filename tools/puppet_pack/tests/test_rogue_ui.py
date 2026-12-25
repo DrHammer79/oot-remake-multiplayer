@@ -189,6 +189,7 @@ class P2LayoutTest(unittest.TestCase):
         out = msbt.read(ru.hud_messages(make_msbt([("0000", "0:00"), (ru.HUD_LINE_SOURCE, "New Record!")])))
         for i in range(ru.HUD_LINES):
             self.assertEqual(out.text(ru.HUD_LINE % i), ["New Record!"])   # (the game's own words, no new text)
+        self.assertEqual(out.text(ru.HUD_RACE_LINE), [" "])   # (blank: a Trial never writes it)
         self.assertEqual(out.text("0000"), ["0:00"])
         with self.assertRaises(ru.RogueUiError):
             ru.hud_messages(make_msbt([("0000", "0:00")]))
@@ -368,6 +369,10 @@ class GameFilesTest(unittest.TestCase):
         self.assertEqual([fs.pane(hud, ru.HUD_LINE % i)[2:] for i in range(ru.HUD_LINES - 1)], [ru.HUD_LINE_SIZE] * 2)
         for n in ru.HUD_HIDE:
             self.assertTrue(hidden(hud, n), n)
+        # A413: a dark back under each line, stored hidden; the race clock's third line where the third line was
+        for i in range(ru.HUD_LINES + 1):
+            self.assertTrue(hidden(hud, ru.HUD_BACK % i), i)
+        self.assertEqual(fs.origin(hud, ru.HUD_RACE_LINE), ru.hud_places(hud)[-1])
         # Phase 1 icons: the HUD's own item button copied info["hud_icons"] times, stored hidden, in a row where the
         # picks line was; the picks line at its right end; the bar under the row.
         n = info["hud_icons"]

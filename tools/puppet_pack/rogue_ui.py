@@ -93,6 +93,13 @@ HUD_LINES = 3                          # CoopRogueHud::kLines
 HUD_LINE_SIZE = (1600.0, 60.0)         # each line's box at the source's own font size (44)
 HUD_LINE_GAP = 4.0
 HUD_HIDE = ("N_IsNewRecords_00", "P_Flash_00", "P_Eff_00")
+# The lines' source is made for the light "New Record!" badge: dark letters. Ours are white, in the game's font for dark
+# backgrounds, each on its own copy of the time's dark frame (stored hidden: the module shows it while its line has text).
+HUD_BACK = "P_RogueHudBack_%02d"       # coop_rogue_hud.h Backs
+HUD_LINE_FONT = "Normal"
+# The race clock's third line (its medallion split), where the third line is without the buttons: with them that one is
+# the small "+k" box. Stored blank: the Trial never writes it.
+HUD_RACE_LINE = HUD_LINE % HUD_LINES   # coop_rogue_hud.h RacePanes
 HUD_BAR = "Pa_RogueBar_00"             # P5: the level bar (coop_rogue_hud.h kBarPane)
 HUD_BAR_LAYOUT = "PaMpGauge_00"        # the game's magic gauge part
 HUD_BAR_HOST = "PlayerStatus_00"       # the HUD layout whose Pa_MpGauge_00 is the bar's pane record
@@ -364,6 +371,29 @@ def bar_pane(status, timer, gauge, bottom=None):
         raise RogueUiError("%s: %s: %s" % (HUD_BAR_HOST, type(e).__name__, e)) from e
 
 
+def _backs(ed, boxes):
+    """A copy of HUD_FRAME behind each line's (x, y, width): at most the frame's width, one line step high (they join),
+    stored hidden."""
+    width = ed.pane(HUD_FRAME).size[0]
+    block = []
+    for i, (x, y, w) in enumerate(boxes):
+        new = ed.clone(HUD_FRAME, HUD_BACK % i)
+        v = new.view
+        v.pos, v.size, v.scale, v.visible = (x, y), (min(w, width), HUD_LINE_SIZE[1] + HUD_LINE_GAP), (1.0, 1.0), False
+        block.append(new)
+    ed.insert("RootPane", block)
+
+
+def _light_lines(ed, names):
+    """The lines' letters: white, HUD_LINE_FONT (each copy owns its material and text record)."""
+    from . import snail_uiedit
+    white = snail_uiedit.add_palette(ed.lay, (1.0, 1.0, 1.0, 1.0))
+    for n in names:
+        v = ed.pane(n)
+        ed.dict_items(0x40)[v.material][1].set("<I", 0x28, white)
+        ed.dict_items(snail_uiedit.TYPE_DICT[v.type])[v.type_index][1].ptr[0x0] = snail_uiedit.cstr(HUD_LINE_FONT)
+
+
 def make_hud_layout(timer, status=None, gauge=None, icons=False):
     """CoopRogueHud_00.buil from the mini-game timer's layout (see the notes); with status (PlayerStatus_00's bytes)
     and gauge (PaMpGauge_00's) the P5 level bar too; with status and icons the Phase 1 buttons too."""
@@ -373,12 +403,15 @@ def make_hud_layout(timer, status=None, gauge=None, icons=False):
     bar = bar_pane(status, timer, gauge, row[2] if row else None) if status is not None and gauge is not None else None
     ed = _editor(timer, HUD_SOURCE)
     try:
-        names = [HUD_LINE % i for i in range(HUD_LINES)]
-        _text_copies(ed, HUD_LINE_SOURCE, names, places, HUD_LINE_SIZE, HUD_SOURCE)
+        names = [HUD_LINE % i for i in range(HUD_LINES)] + [HUD_RACE_LINE]
+        boxes = [(x, y, HUD_LINE_SIZE[0]) for x, y in places + places[-1:]]
         if row:   # (the picks line: "+k" at the row's right end)
-            x, y, w = row[1]
-            v = ed.pane(names[-1])
-            v.pos, v.size = (x, y), (w, HUD_LINE_SIZE[1])
+            boxes[HUD_LINES - 1] = row[1]
+        _backs(ed, boxes)   # (first: drawn under the lines)
+        _text_copies(ed, HUD_LINE_SOURCE, names, [b[:2] for b in boxes], HUD_LINE_SIZE, HUD_SOURCE)
+        _light_lines(ed, names)
+        for name, (_, _, w) in zip(names, boxes):
+            ed.pane(name).size = (w, HUD_LINE_SIZE[1])
         for n in HUD_HIDE:
             ed.pane(n).visible = False
         if row:
@@ -488,7 +521,8 @@ def hud_messages(data):
         raise RogueUiError("%s: %s" % (fs.MSG % HUD_SOURCE, e)) from e
     text = "".join(p for p in parts if isinstance(p, str)) if parts else ""
     try:
-        return ui_pack.add_labels(data, {HUD_LINE % i: text or " " for i in range(HUD_LINES)})
+        return ui_pack.add_labels(data, dict({HUD_LINE % i: text or " " for i in range(HUD_LINES)},
+                                             **{HUD_RACE_LINE: " "}))
     except ui_pack.UiPackError as e:
         raise _err(e) from e
 

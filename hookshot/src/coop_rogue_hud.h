@@ -59,6 +59,9 @@ inline constexpr int kLines = 3;                            // rogue_ui.HUD_LINE
 inline constexpr std::size_t kLineWidth = 3400;
 std::string LinePane(int line);                             // "T_RogueHud_01"
 std::vector<std::string> Panes();                           // the time, then the lines (TextsFor's order)
+std::vector<std::string> RacePanes();                       // the race clock's: its third line is one of its own
+// The dark back of each of a list of panes ("" for the time): shown while its line has text.
+std::vector<std::string> Backs(const std::vector<std::string>& panes);
 
 // The run's clock as the HUD shows it: "0:00", "12:34", "1:02:03".
 std::string Clock(std::uint32_t ms);
@@ -243,9 +246,13 @@ public:
     static constexpr std::size_t kSlotBytes = sizeof(CoopNativeUi::Ref) + kTextBytes;
 
     // tag: the log's name ("hud"); panes: the text panes' names; open_mode: slot 5's mode.
-    TextScreen(std::string tag, std::vector<std::string> panes, std::uint64_t open_mode)
-        : tag_(std::move(tag)), panes_(std::move(panes)), mode_(open_mode), pane_(panes_.size()), rot_(panes_.size()),
-          set_(panes_.size()) {}
+    // backs: per pane a pane shown only while that one has text ("" or none: nothing).
+    TextScreen(std::string tag, std::vector<std::string> panes, std::uint64_t open_mode,
+               std::vector<std::string> backs = {})
+        : tag_(std::move(tag)), panes_(std::move(panes)), backs_(std::move(backs)), mode_(open_mode),
+          pane_(panes_.size()), back_(panes_.size()), rot_(panes_.size()), set_(panes_.size()) {
+        backs_.resize(panes_.size());
+    }
 
     // Each frame: screen the live screen (0: none yet), texts one per pane (none: closed). Opens, writes, closes.
     void Step(CoopNativeUi::Game& game, std::uint64_t screen, const std::optional<std::vector<std::string>>& texts,
@@ -262,10 +269,10 @@ private:
     void Say(const std::string& line);
 
     std::string tag_;
-    std::vector<std::string> panes_;
+    std::vector<std::string> panes_, backs_;
     std::uint64_t mode_;
     std::uint64_t block_ = 0, layout_ = 0, open_screen_ = 0, step_ = 0;
-    std::vector<std::uint64_t> pane_;
+    std::vector<std::uint64_t> pane_, back_;
     std::vector<CoopTextSlots::Rotation<kSlotsPerPane>> rot_;
     std::vector<std::optional<std::string>> set_;   // what each pane shows of ours
     bool open_ = false;

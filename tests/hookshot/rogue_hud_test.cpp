@@ -45,6 +45,7 @@ std::uint64_t PaneOf(const std::string& name) {
 
 struct FakeGame final : nui::Game {
     std::map<std::uint64_t, std::uint8_t> mem;
+    std::map<std::uint64_t, bool> back_shown;   // kPaneShow, per pane
     struct Made {
         std::uint64_t function;
         std::array<std::uint64_t, 5> x;
@@ -118,9 +119,13 @@ struct FakeGame final : nui::Game {
         }
         if (f == At(fsa::kFindPane)) {
             const std::string name = Text(x[1]);
-            if (x[0] != kLayout || name.rfind("T_", 0) != 0) return 0;
+            if (x[0] != kLayout || (name.rfind("T_", 0) != 0 && name.rfind("P_RogueHudBack_", 0) != 0)) return 0;
             Put<std::uint32_t>(PaneOf(name) + fsa::kPaneFlags, 2u << 22);
             return PaneOf(name);
+        }
+        if (f == At(hud::addr::kPaneShow)) {
+            back_shown[x[0]] = x[1] == 1;
+            return 0;
         }
         if (f == At(fsa::kPaneSetMsg)) {
             std::uint64_t text = 0;
@@ -573,6 +578,32 @@ TEST_CASE("rogue result F1: closed from outside (the run left the result) under 
     pad.Open(0);                                             // (opened and closed with no read: nothing held)
     pad.Close();
     CHECK(pad.OnPad(kB, stick, kLater) == kB);
+}
+
+// A413: white letters on a dark back per line; the back only while the line has text. The race clock's third line is its
+// own pane (with the item buttons the Trial's third one is the small "+k" box).
+TEST_CASE("rogue hud: each line's dark back follows its text, and the race clock has its own third line") {
+    CHECK(hud::RacePanes() == std::vector<std::string>{"T_NumLoop_00", "T_RogueHud_00", "T_RogueHud_01", "T_RogueHud_03"});
+    CHECK(hud::Backs(hud::RacePanes()) ==
+          std::vector<std::string>{"", "P_RogueHudBack_00", "P_RogueHudBack_01", "P_RogueHudBack_03"});
+    FakeGame g;
+    rs::Lifetime life{hud::kScreen, hud::kOwnPane};
+    hud::TextScreen screen{"race hud", hud::RacePanes(), nui::addr::kInfoOpenDirect, hud::Backs(hud::RacePanes())};
+    std::vector<std::string> texts{"0:00", "Race to Ganon", "0/6 medallions", ""};
+    std::uint64_t t = 1000;
+    for (int i = 0; i < 10 && !screen.IsOpen(); ++i, t += 16) {
+        g.Frame();
+        screen.Step(g, life.Screen(), life.Now() == rs::State::made ? std::optional(texts) : std::nullopt, t);
+        life.Step(g, true, kBuild, t);
+    }
+    REQUIRE(screen.IsOpen());
+    CHECK(g.back_shown[PaneOf("P_RogueHudBack_00")]);
+    CHECK(g.back_shown[PaneOf("P_RogueHudBack_01")]);
+    CHECK(g.back_shown.count(PaneOf("P_RogueHudBack_03")) == 1);
+    CHECK_FALSE(g.back_shown[PaneOf("P_RogueHudBack_03")]);
+    texts[3] = "You: Forest, 1:00";
+    for (int i = 0; i < 30; ++i, t += 16) screen.Step(g, life.Screen(), texts, t);
+    CHECK(g.back_shown[PaneOf("P_RogueHudBack_03")]);
 }
 
 TEST_CASE("rogue hud: the text screen made, opened direct, written, never into a shown slot, closed, unloaded") {

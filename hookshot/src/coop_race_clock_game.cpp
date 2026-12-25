@@ -34,7 +34,8 @@ struct State {
     std::mutex mutex;
     CoopRogueScreens::Lifetime hud_life{CoopRogueHud::kScreen, CoopRogueHud::kOwnPane};
     CoopRogueScreens::Lifetime card_life{CoopRogueResult::kScreen, CoopRogueResult::kOwnPane};
-    CoopRogueHud::TextScreen hud{"race hud", CoopRogueHud::Panes(), nui::addr::kInfoOpenDirect};
+    CoopRogueHud::TextScreen hud{"race hud", CoopRogueHud::RacePanes(), nui::addr::kInfoOpenDirect,
+                                 CoopRogueHud::Backs(CoopRogueHud::RacePanes())};
     CoopRogueHud::TextScreen card{"race result", CardPanes(), nui::addr::kInfoOpenMode};
     CoopRogueResult::Pad pad;
     std::uint32_t closed_run = 0;   // the race whose card was closed
