@@ -16453,6 +16453,7 @@ TEST_CASE("objects: Morpha's own tentacle goes back to sleep, not deleted: she c
         CHECK(b.HolderSleeps().empty());
         // Her next attack wakes the same actor: it is the owner's next tentacle.
         b.Receive(owners(7));
+        Tick(b, 250 * kMs + Sync::kSlotWaitUs, {boss}, 2, kScene);
         Tick(b, 300 * kMs + Sync::kSlotWaitUs, {boss, woken()}, 2, kScene);
         REQUIRE(b.IdOf(0x200));
         CHECK(*b.IdOf(0x200) == owners(7).id);
@@ -16460,16 +16461,19 @@ TEST_CASE("objects: Morpha's own tentacle goes back to sleep, not deleted: she c
     }
     SUBCASE("its owner's went back to sleep") {
         b.Receive(owners(1));
+        Tick(b, 80 * kMs, {boss}, 2, kScene);
         Tick(b, 100 * kMs, {boss, woken()}, 2, kScene);
         REQUIRE(b.IdOf(0x200));
         CHECK(b.HolderSleeps().empty());
         b.Receive(proto::ObjectRemove{1, owners(1).id, 0, proto::RemoveReason::gone, {}});
         Tick(b, 200 * kMs, {boss, woken()}, 2, kScene);
+        Tick(b, 210 * kMs, {boss, woken()}, 2, kScene);
         CHECK(has(b.Removes()));
         CHECK(has(b.HolderSleeps()));
         Tick(b, 300 * kMs, {boss}, 2, kScene);
         CHECK(b.HolderSleeps().empty());
         b.Receive(owners(2));
+        Tick(b, 350 * kMs, {boss}, 2, kScene);
         Tick(b, 400 * kMs, {boss, woken()}, 2, kScene);
         REQUIRE(b.IdOf(0x200));
         CHECK(*b.IdOf(0x200) == owners(2).id);
@@ -16477,7 +16481,9 @@ TEST_CASE("objects: Morpha's own tentacle goes back to sleep, not deleted: she c
     }
     SUBCASE("its owner's died: deleted as before") {
         b.Receive(owners(1));
+        Tick(b, 80 * kMs, {boss}, 2, kScene);
         Tick(b, 100 * kMs, {boss, woken()}, 2, kScene);
+        REQUIRE(b.IdOf(0x200));
         b.Receive(proto::ObjectRemove{1, owners(1).id, 0, proto::RemoveReason::dead, {}});
         Tick(b, 200 * kMs, {boss, woken()}, 2, kScene);
         CHECK(has(b.Removes()));
