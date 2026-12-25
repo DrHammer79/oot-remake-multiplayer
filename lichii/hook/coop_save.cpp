@@ -746,6 +746,9 @@ void GrowFromSlotLocked(const fs::path& slot, const std::string& game) {
 // False: our newer save is only in `dir` (a full disk): its slots must stay. `may_move`: they are about to go, and the game
 // does not play from them.
 bool KeepGroupLocked(const fs::path& dir, bool say, bool may_move) {
+    if (const int back = save::restore_cut_slots(dir); back > 0) {   // (here, not in keep_group_save: said)
+        LOG_WARNING(Core, "coop: save: {} slot(s) of a write cut off before put back", back);
+    }
     const auto kept = save::keep_group_save(dir, GroupStoreLocked(), may_move);
     switch (kept.what) {
     case save::KeepResult::What::nothing:
