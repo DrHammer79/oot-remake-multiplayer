@@ -811,6 +811,7 @@ struct KeepResult {
   bool held = false;    // failed, and the newer save is whole in `coop_dir`: its slots must not be taken out or written over
   bool moved = false;   // kept by moving the slot: there was no room for a copy
   KeptSave save = {};   // kept: where, and its tag
+  bool in_use = false;  // held because a slot of a write cut off before could not be put back; else the disk is full
 };
 // The copy in `coop_dir` put into the store if our game saved into it since it was written. Only reads `coop_dir`,
 // but with `may_move` (its slots are about to go, and the game does not play from it): a copy that cannot be written (a
@@ -819,6 +820,9 @@ KeepResult keep_group_save(const std::filesystem::path& coop_dir, const std::fil
 void fail_store_copies_for_test(bool on);   // as on a full disk
 // The guest's chat line for a copy kept (one place for the wording).
 std::string kept_save_line(const KeepResult& kept);
+// What the player reads when their newer save could not be kept (KeepResult::held): the cause and what to do about it.
+// `joining`: the host's save was not written for it; else the game plays on from the folder.
+std::string not_kept_line(bool in_use, bool joining);
 
 // design-rehost-newer-save-0153 phase 2: a kept copy taken as a save of our own. Whole, into a free slot, never merged and
 // never over a slot that is there; the game's own load of it then decides for the group.
