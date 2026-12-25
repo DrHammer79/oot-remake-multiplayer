@@ -236,8 +236,10 @@ struct EntranceRespawn {
 // Nothing when our scene, place or a start point of the scene is not known.
 struct Local;
 // fight_room: a fight's room in our scene (Director::FightRoomIn; null: none). self: our player number.
+// boss_made: our game has made that room's boss, dead since or not (nothing: not read).
 std::optional<EntranceRespawn> PlanEntranceRespawn(const Local& local, const CoopBoss::Room* fight_room = nullptr,
-                                                   std::uint8_t self = 0);
+                                                   std::uint8_t self = 0,
+                                                   std::optional<bool> boss_made = std::nullopt);
 
 // A chat line that is a command, not chat. "/teleport" alone lists players.
 struct Command {
