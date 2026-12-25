@@ -49,7 +49,8 @@ std::string Code(const std::string& text) {
 
 // One form as the page writes it ("/teleport <player>"), as a player types it.
 std::string Typed(std::string form) {
-    for (const auto& [placeholder, typed] : {std::pair<std::string, std::string>{"<player>", "Saria"}, {"<text>", "hi"}}) {
+    for (const auto& [placeholder, typed] : {std::pair<std::string, std::string>{"<player>", "Saria"}, {"<text>", "hi"},
+                                             {"<side>", "villain"}, {"custom ...", "custom 150 125 200"}}) {
         for (auto at = form.find(placeholder); at != std::string::npos; at = form.find(placeholder)) {
             form.replace(at, placeholder.size(), typed);
         }
@@ -92,10 +93,30 @@ bool Taken(const std::string& text) {
     return false;
 }
 
+// The forms of one row, whole: "/pvp on, /pvp off" is two, and so is "/side hero or villain" (rows are short: A386).
+// A last "..." says there are more (/emote lists them): not a form.
+std::vector<std::string> Forms(const std::string& typed) {
+    std::vector<std::string> out;
+    for (std::size_t start = 0; start <= typed.size();) {
+        const auto comma = typed.find(", ", start);
+        const std::string form = typed.substr(start, comma == std::string::npos ? std::string::npos : comma - start);
+        if (const auto either = form.find(" or "); either != std::string::npos) {
+            const std::string first = form.substr(0, either);
+            out.push_back(first);
+            out.push_back(first.substr(0, first.rfind(' ') + 1) + form.substr(either + 4));
+        } else if (form != "...") {
+            out.push_back(form);
+        }
+        if (comma == std::string::npos) break;
+        start = comma + 2;
+    }
+    return out;
+}
+
 std::string PageText() {
     std::string all;
     for (const auto& c : CoopPauseMenu::Commands()) {
-        all += std::string(c.typed) + "\n";
+        for (const auto& form : Forms(c.typed)) all += form + "\n";
     }
     return all;
 }
@@ -104,14 +125,9 @@ std::string PageText() {
 
 TEST_CASE("chat commands: every form on the Commands page is one the game takes") {
     for (const auto& c : CoopPauseMenu::Commands()) {
-        std::string typed = c.typed;
-        for (std::size_t start = 0; start <= typed.size();) {   // ("/pvp on, /pvp off": each form)
-            const auto comma = typed.find(", ", start);
-            const std::string form = typed.substr(start, comma == std::string::npos ? std::string::npos : comma - start);
+        for (const auto& form : Forms(c.typed)) {
             INFO("form: " << form);
             CHECK(Taken(Typed(form)));
-            if (comma == std::string::npos) break;
-            start = comma + 2;
         }
     }
 }
