@@ -12,7 +12,7 @@ middle). The last set is SLOTS copies of the game's magic gauge part, Pa_CoopBar
 of the hearts (Settings > Map > Party health). They show RED_BAR, our copy of the gauge's layout PaMpGauge_00 with its
 green parts red (red_bar), so Link's own magic gauge keeps its colour. A layout that already has some of the sets (an older
 pack's) gets the others alone. Behind the other players' set is one dark band
-of the game's own (BACK, its PaImportantInfo_00 with the picture W_Bg_00), and one behind the enemy's line: bright snow and
+of the game's own (BACK, its PaMenuMessage_00 with the picture P_MessageBase_00), and one behind the enemy's line: bright snow and
 grass took the light text (the module sizes each to what shows, and hides the band's own texts). Every copy is stored
 VISIBLE at its own alpha 0 (row 434, design-heart-ring-434 P2: the game calculates it from the layout's first frame, so
 the module lights it in place by its alpha alone; a never-calculated part draws at the canvas centre) and at the
@@ -39,8 +39,9 @@ HEART_SIZE = (144.0, 144.0)                  # the two heart layouts' own size (
 LABEL_SIZE = (1000.0, 76.0)                  # PaEnemyLocation_00's text panes
 HEART_SCALE = (0.75, 0.75)                   # smaller than Link's own
 LABEL_SCALE = (0.75, 0.75)
-BACK = "PaImportantInfo_00"                  # the game's dark band behind a line of text (W_Bg_00; its texts in A_Align_00)
-BACK_SIZE = (1880.0, 152.0)                  # its W_Bg_00's own size
+BACK = "PaMenuMessage_00"                    # the game's black band behind a menu's message (P_MessageBase_00, one picture
+                                             # that stretches; its text T_Message_00 is hidden by the module)
+BACK_SIZE = (2200.0, 360.0)                  # its P_MessageBase_00's own size
 BAR = "PaMpGauge_00"      # the game's magic gauge: a player's health as a bar (Settings > Map > Party health)
 RED_BAR = "PaCoopBar_00"  # our red copy of it, what the bars show
 BAR_SIZE = (1256.0, 155.2)   # Pa_MpGauge_00's own size

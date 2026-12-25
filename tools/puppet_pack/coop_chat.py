@@ -9,7 +9,7 @@ PlayerStatus3D_00 (RootPane, N_Pos_00, its part Pa_DiveGauge_00: 1.8 KB, a 20 KB
   - N_Pos_00 (the dive gauge) stored hidden: nothing of that layout shows;
   - PARTS copies of the layout's part Pa_DiveGauge_00 appended under RootPane, each stored hidden and each another of
     Common's own part layouts (ui_pack.Copy part_layout, its overrides left off):
-      Pa_CoopChatBack_0    PaImportantInfo_00, the game's dark band behind a line of text (party_hud.BACK): behind the rows,
+      Pa_CoopChatBack_0    PaMenuMessage_00, the game's black band behind a menu's message (party_hud.BACK): behind the rows,
                            sized to them by the module (light text alone is lost on bright snow and grass)
       Pa_CoopChatBg_0      PaMessageLogSplitBg_00, the dialogue log's own row backing (the open box's panel; phase 4)
       Pa_CoopChatScroll_0  PaScrollBar_00, the dialogue log's scroll mark (phase 4)

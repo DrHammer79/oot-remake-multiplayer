@@ -439,10 +439,11 @@ void Log::Bind(CoopPartyHud::Game& game, std::uint64_t screen, std::vector<std::
     scroll_ = Pane{};
     back_ = Pane{};
     band_now_.reset();
-    band_ = PathPane(game, layout_, "Pa_CoopChatBack_0/W_Bg_00", nullptr);
-    // (its own texts hidden before it is ever lit; an older pack has no band: the rows as before)
-    if (const std::uint64_t texts = PathPane(game, layout_, "Pa_CoopChatBack_0/A_Align_00", nullptr);
-        band_ != 0 && texts != 0 && game.Call(game.At(hud::kPaneShow), {texts, 0, 0, 0, 0})) {
+    const std::string band = "Pa_CoopChatBack_0";
+    band_ = PathPane(game, layout_, band + CoopPartyHud::kBackPicture, nullptr);
+    // (its own text hidden before it is ever lit; an older pack has no band: the rows as before)
+    if (const std::uint64_t text = PathPane(game, layout_, band + CoopPartyHud::kBackText, nullptr);
+        CoopPartyHud::ReadyBack(game, band_, text)) {
         back_.pane = PathPane(game, layout_, "Pa_CoopChatBack_0", nullptr);
         if (back_.pane != 0) ReadValue(game, back_.pane + hud::kPartLayout, back_.part);
     }
@@ -695,7 +696,8 @@ void Log::Step(CoopPartyHud::Game& game, const std::vector<Row>& rows, const Box
     float lit = box.backing || typing != nullptr ? 1.0f : 0.0f;   // (as bright as the brightest row: it fades with the last)
     for (const Row& r : rows) lit = std::max(lit, r.alpha);
     SetBand(game, BandOf(rows, typing, box.backing), lit);
-    SetPart(game, bg_, box.backing, {kBackX, kBackY});
+    // (the dialogue log's panel is a faint light tint: only where there is no band, an older pack)
+    SetPart(game, bg_, box.backing && back_.pane == 0, {kBackX, kBackY});
     SetPart(game, scroll_, box.scroll, {kScrollX, kScrollY});
     if (box.scroll && thumb_ != 0 && (!thumb_placed_ || thumb_at_[1] != box.thumb)) {
         const std::array<float, 2> at{thumb_at_[0], box.thumb};

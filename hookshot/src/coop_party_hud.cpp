@@ -218,7 +218,7 @@ std::string FitLabel(const std::string& text, float room_units) {
 }
 
 Backing BackingFor(float left, float right, float bottom, float top) {
-    const float width = std::max(right - left, kBackMinWidth), height = top - bottom + 2.0f * kBackPad;
+    const float width = right - left, height = top - bottom + 2.0f * kBackPad;
     return {{(left + right) / 2.0f, (bottom + top) / 2.0f}, {width / kBackInnerX, height / kBackInnerY}};
 }
 
@@ -227,6 +227,11 @@ bool SizePane(Game& game, std::uint64_t pane, const std::array<float, 2>& size) 
     std::array<float, 2> back{-1.0f, -1.0f};
     return game.Call(game.At(addr::kPaneSizeDirty), {pane, 0, 0, 0, 0}) &&
            game.Read(pane + CoopNativeUi::addr::kPaneSizeAt, back.data(), sizeof back) && back == size;
+}
+
+bool ReadyBack(Game& game, std::uint64_t picture, std::uint64_t text) {
+    return picture != 0 && text != 0 && game.Call(game.At(addr::kPaneShow), {text, 0, 0, 0, 0}) &&
+           game.CallFloat(game.At(addr::kPaneAlpha), picture, 1.0f);
 }
 
 float LabelX(const std::string& fitted) {
@@ -1145,16 +1150,16 @@ bool Hud::FindFoe(Game& game, std::vector<std::string>* log) {
     return foe_found_;
 }
 
-// The band's part, its picture, and its own texts (A_Align_00) hidden: it is stored at alpha 0, so they never show.
+// The band's part, its picture, and its own text hidden: the part is stored at alpha 0, so that never shows.
 void Hud::FindBack(Game& game, Back& back, const char* part) {
     back = {};
     const std::uint64_t n = ignore_pack_ ? 0 : Name(game, part);
     const auto p = n == 0 ? std::nullopt : game.Call(game.At(CoopNativeUi::addr::kPaneByName), {layout_, n, 0, 0, 0});
     if (!p || *p == 0) return;
     std::string why;
-    const std::uint64_t texts = PathPane(game, layout_, std::string(part) + "/A_Align_00", why);
-    back.picture = PathPane(game, layout_, std::string(part) + "/W_Bg_00", why);
-    if (texts == 0 || back.picture == 0 || !game.Call(game.At(addr::kPaneShow), {texts, 0, 0, 0, 0})) return;
+    const std::uint64_t text = PathPane(game, layout_, std::string(part) + kBackText, why);
+    back.picture = PathPane(game, layout_, std::string(part) + kBackPicture, why);
+    if (!ReadyBack(game, back.picture, text)) return;
     back.pane = *p;
 }
 

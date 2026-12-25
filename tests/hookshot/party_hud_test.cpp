@@ -209,7 +209,7 @@ struct FakeGame final : party::Game {
             if (x[1] != 0 && (a == alphas.end() || a->second != 0.0f)) ++show_while_lit;
             if (x[1] != 0) ++show_calls[x[0]];
             for (const auto& [n, p] : panes) {
-                // (a part itself: the band's own texts, "part/A_Align_00", are hidden for good and never shown)
+                // (a part itself: the band's own texts, "part/T_Message_00", are hidden for good and never shown)
                 if (p == x[0] && n.rfind("Pa_Coop", 0) == 0 && n.find('/') == std::string::npos) ++(x[1] != 0 ? pack_shows : pack_hides);
             }
             shown[x[0]] = static_cast<int>(x[1]);
@@ -251,7 +251,7 @@ struct FakeGame final : party::Game {
                 if (panes.count(path) == 0) panes[path] = kPanes + 0x800 + 0x1000 * panes.size();
                 return panes[path];
             }
-            if (part != parts.end() && (name == "W_Bg_00" || name == "A_Align_00")) {   // (the dark band's picture, texts)
+            if (part != parts.end() && (name == "P_MessageBase_00" || name == "T_Message_00")) {   // (the dark band's picture, texts)
                 const std::string path = part->second + "/" + name;
                 if (part->second != "Pa_CoopBack_0" && part->second != "Pa_CoopFoeBack_0") return 0;
                 if (panes.count(path) == 0) panes[path] = kPanes + 0x800 + 0x1000 * panes.size();
@@ -1529,7 +1529,11 @@ TEST_CASE("party hud: the dark band covers the list and the foe's line, follows 
     CHECK(b.at[1] == doctest::Approx(-200.0f));
     CHECK(b.size[0] * party::kBackInnerX == doctest::Approx(600.0f));
     CHECK(b.size[1] * party::kBackInnerY == doctest::Approx(200.0f + 2.0f * party::kBackPad));
-    CHECK(party::BackingFor(0.0f, 10.0f, 0.0f, 50.0f).size[0] * party::kBackInnerX == doctest::Approx(party::kBackMinWidth));
+    CHECK(party::BackingFor(0.0f, 10.0f, 0.0f, 50.0f).size[0] < 20.0f);   // (a short text: no wider than it needs)
+    // The picture (alpha over its width: 0.64 of full at a tenth, 0.73 at 14%, even from a quarter in): both ends of the
+    // text lie where it is at least 0.7 dark, and no part of its height is in the clear rows (33 of 240 above, 31 below).
+    CHECK((1.0f - party::kBackInnerX) / 2.0f >= 0.14f - 1e-4f);
+    CHECK((1.0f - party::kBackInnerY) / 2.0f >= 33.0f / 240.0f - 1e-3f);
 
     FakeGame game;
     game.Hud();
@@ -1538,15 +1542,16 @@ TEST_CASE("party hud: the dark band covers the list and the foe's line, follows 
     const party::Foe foe{Quarters(8, 8), 2, 77};
     const auto size = [&](const char* part) {
         std::array<float, 2> s{};
-        game.Read(game.panes.at(std::string(part) + "/W_Bg_00") + CoopNativeUi::addr::kPaneSizeAt, s.data(), sizeof s);
+        game.Read(game.panes.at(std::string(part) + "/P_MessageBase_00") + CoopNativeUi::addr::kPaneSizeAt, s.data(), sizeof s);
         return s;
     };
     REQUIRE(hud.Step(game, blocks, 0.15, nullptr, 0, {}, &foe));
     CHECK(game.Shown("Pa_CoopBack_0"));
     CHECK(game.Shown("Pa_CoopFoeBack_0"));
-    CHECK(game.shown[game.panes.at("Pa_CoopBack_0/A_Align_00")] == 0);   // (the band's own texts hidden)
-    CHECK(game.size_told[game.panes.at("Pa_CoopBack_0/W_Bg_00")] == 1);   // (the game told of the size)
-    CHECK(game.size_told[game.panes.at("Pa_CoopFoeBack_0/W_Bg_00")] == 1);
+    CHECK(game.shown[game.panes.at("Pa_CoopBack_0/T_Message_00")] == 0);   // (the band's own text hidden)
+    CHECK(game.alphas[game.panes.at("Pa_CoopBack_0/P_MessageBase_00")] == 1.0f);   // (stored at 0.5: too light on snow)
+    CHECK(game.size_told[game.panes.at("Pa_CoopBack_0/P_MessageBase_00")] == 1);   // (the game told of the size)
+    CHECK(game.size_told[game.panes.at("Pa_CoopFoeBack_0/P_MessageBase_00")] == 1);
     const float one = size("Pa_CoopBack_0")[1];
     blocks.push_back({"Ruto", Quarters(12, 12)});
     REQUIRE(hud.Step(game, blocks, 0.15, nullptr, 100, {}, &foe));
