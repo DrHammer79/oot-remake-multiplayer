@@ -3832,6 +3832,7 @@ std::optional<CoopPuppet::Call> Table::Step(CoopPuppet::Guest& guest, bool after
         pools_.clear();
         allocating_ = false;
     }
+    WatchMegVerbs(guest);  // (before a released entry goes: its last change too)
     // boss-3p G1: a released entry (EndSession) goes once its call is made, or after kReleasedSteps (not made: its
     // game may have left the scene).
     for (auto it = by_bsa_.begin(); it != by_bsa_.end();) {
@@ -3844,7 +3845,6 @@ std::optional<CoopPuppet::Call> Table::Step(CoopPuppet::Guest& guest, bool after
             ++it;
         }
     }
-    WatchMegVerbs(guest);
     if (!brain_on_ || main_base == 0) {
         return std::nullopt;
     }
