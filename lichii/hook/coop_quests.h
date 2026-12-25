@@ -67,8 +67,8 @@ bool OwnStep(const Quest& quest, std::int32_t rank);
 std::uint32_t OutOfFight(std::uint32_t quest_hash, std::uint32_t value);
 
 // fix-respawn-no-escape: the game's NoEscape box of a fight that has no CoopBoss::Room (a mini-boss, or the way into a
-// boss room), or whose boss is not made yet when it is armed (Volvagia): GameSafetyMgr asks OutOfNoEscapeArea ("Cannot exit right now.") and warps Link back when he goes from
-// inside it to outside while `quest` is at `step`. Size is the whole box, not half; all lie along the axes.
+// boss room), or whose boss is not made yet when it is armed (Volvagia): GameSafetyMgr asks OutOfNoEscapeArea
+// ("Cannot exit right now.") and warps Link back when he goes from inside it to outside while `quest` is at `step`. Size is the whole box, not half; all lie along the axes.
 struct FightBox {
     std::uint32_t quest;
     const char* step;

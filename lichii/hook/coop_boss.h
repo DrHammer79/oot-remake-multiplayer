@@ -237,7 +237,8 @@ struct Local {
     // event in the boss room with the boss alive; it is never the boss's death.
     std::optional<bool> link_dead;
     // Row 361: whether our game has made the room's boss (CoopObjects::LastBossMade: true while one of
-    // AppearBodies, or the Twinrova the sisters merged into, is there with life left; nothing when unread). A pull goes only where MayMoveIn says so.
+    // AppearBodies, or the Twinrova the sisters merged into, is there with life left; nothing when unread). A pull
+    // goes only where MayMoveIn says so.
     std::optional<bool> boss_made;
     // fix-boss-entry-giveup-0143: whether our Link may be moved now as the hook read it: no menu in front and his main
     // action verb one of the ground's (MovableVerb: not swimming, in the air, climbing, on Epona, downed). Nothing:

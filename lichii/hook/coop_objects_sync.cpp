@@ -264,8 +264,10 @@ std::optional<bool> BossAliveKept(const std::vector<Seen>& walk, std::span<const
 std::optional<bool> BossMade(const std::vector<Seen>& walk, std::span<const std::string_view> appear,
                              std::span<const std::string_view> bodies, const BossLives& last) {
     const auto made = BossAliveKept(walk, appear, last);
-    if (made == false && appear.size() > 1 && BossAliveKept(walk, bodies.first(1), last) == true) {
-        return true;  // merged: no sister lives, the fused Twinrova does
+    const auto merged = bodies.first(std::min<std::size_t>(bodies.size(), 1));
+    if (made == false && appear.size() > 1 && BossAliveKept(walk, merged, last) == true &&
+        !BossGone(walk, merged, last)) {
+        return true;  // merged: no sister lives, the fused Twinrova does (deleted with life left she is not here)
     }
     return made;
 }
