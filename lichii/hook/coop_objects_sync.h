@@ -1687,12 +1687,23 @@ public:
     // A336: how long after a maker is first seen here its own children pass the create wrap although each stands here
     // made by name already (it fills its slots as it starts).
     static constexpr std::uint64_t kLateMakerFillUs = 5'000'000;
+    // fix-scene-stuck-partner-0152: the event our game plays asked the game for an actor of its own cast (`name`: at
+    // most its first 31 letters, CoopActorEvents::Event). That actor is each game's own while the event runs: never
+    // shared, never deleted as a copy boss's minion (Meg's doubles in Dm_ForestTemple_0015).
+    void EventCastAsked(const std::string& name, std::uint64_t now_us) {
+        event_cast_asked_.emplace_back(name, now_us);  // (often before SetEvent says the event runs)
+    }
+    static constexpr std::uint64_t kEventCastWaitUs = 10'000'000;  // asked, and no event of ours runs: forgotten
+    static constexpr std::uint64_t kEventCastNextUs = 1'000'000;   // asked this short before an event's end: the next one's
     void SetEvent(bool in_event, std::uint64_t now_us = 0, bool ours = true) {
         if (in_event && !in_event_) {
             event_since_ = now_us;
         }
         if (!in_event && in_event_) {
             event_end_ = now_us;  // (Away: kAwayKeepUs from here)
+            ForgetEventCast(now_us, kEventCastNextUs);  // (one right after it may have asked for its own already)
+        } else if (!in_event) {
+            ForgetEventCast(now_us, kEventCastWaitUs);  // (its event never ran here)
         }
         in_event_ = in_event;
         event_ours_ = in_event && ours;
@@ -3216,6 +3227,21 @@ private:
     // Row 231: when each boss minion name was last refused here (new actors only), and the names refused in a loop
     // (over kMinionLoopMax within kMinionLoopUs): logged once a scene, still refused.
     std::map<std::string, std::deque<std::uint64_t>, std::less<>> minion_refusals_;
+    // fix-scene-stuck-partner-0152: the running event's own cast: asked and not seen yet (name, when); seen (address,
+    // name and when asked). Both end with the event and the scene.
+    struct CastActor {
+        std::string name = {};
+        std::uint64_t asked_us = 0;
+    };
+    void ForgetEventCast(std::uint64_t now_us, std::uint64_t age_us) {
+        std::erase_if(event_cast_asked_, [&](const auto& a) { return now_us >= a.second + age_us; });
+        std::erase_if(event_cast_, [&](const auto& c) { return now_us >= c.second.asked_us + age_us; });
+    }
+    bool IsEventCast(const Seen& s, std::uint64_t now_us);
+    // Another game's enemy of this name, announced and being made here at that place, not yet bound.
+    bool AnnouncedHere(const Seen& s, std::uint64_t now_us) const;
+    std::vector<std::pair<std::string, std::uint64_t>> event_cast_asked_;
+    std::map<std::uint64_t, CastActor> event_cast_;
     std::set<std::string, std::less<>> minion_loop_;
     // Row 232: the bosses whose summoned piece we own holds our Link now (GrabbingSummoner), as last told.
     std::set<std::string, std::less<>> grabbing_;
