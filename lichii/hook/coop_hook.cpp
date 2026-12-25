@@ -1765,6 +1765,9 @@ public:
                 reading ? std::optional<CoopHallway::Vec>(
                               CoopHallway::Vec{reading->position[0], reading->position[1], reading->position[2]})
                         : std::nullopt;
+            for (const auto& line : CoopHallway::FollowFrame()) {
+                LOG_INFO(Core, "coop: hallway: {}", line);
+            }
             if (scene && *scene == CoopHallway::kScene) {
                 coop::host::GameFlags flags(*memory);
                 for (const auto& line : hallway_turns_.Frame(
@@ -1835,6 +1838,14 @@ public:
                                                   {.scene = *scene, .at = hallway_at, .in_event = hallway_event});
                 }
                 return CoopDungeon::HoldsHere(key.hash, *scene, our_room, own_flag);
+            }, [scene, &memory](const coop::protocol::FlagEntry& entry) {
+                // Our eye switch would answer another player's turn with a turn of its own (coop_hallway.h Follow).
+                if (scene && *scene == CoopHallway::kScene && entry.key.kind == coop::protocol::FlagKeyKind::named &&
+                    entry.key.index == 0 && CoopHallway::HallwayOfFlag(entry.key.hash)) {
+                    CoopHallway::NoteTheirTurn(entry.key.hash,
+                                               coop::host::GameFlags(*memory).get_bool(entry.key.hash),
+                                               entry.value != 0);
+                }
             });
         }
         session_->set_typing(g_typing.load(std::memory_order_relaxed));  // SetTyping (row 341)

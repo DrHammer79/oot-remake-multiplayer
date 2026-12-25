@@ -330,9 +330,20 @@ their own event, dead: the down-but-not-out code's `UnseenWhy`, the same set ene
   numbers are not the actors'. Before, these flags waited until the player left the temple, so a friend's hallway stayed
   twisted. Now another player's turn is written at once (`CoopHallway::TurnWaits`), except while our Link is inside that
   hallway (it lands when they step out), while an event of ours runs (our own turn reads the flag and writes its
-  opposite) or while our Link's place is not read. The flag is the state, so nothing toggles twice; a late joiner or a
+  opposite) or while our Link's place is not read. The flag is the state; a late joiner or a
   player loading the room gets it with the load. `IsReverse` only asks for an autosave in the west room, and each
   game's hallway makes its own `IsConstraint` (the door beside it): both still wait for the load.
+- **Our eye answers another player's turn (A368, run NEXT2-279, 2026-12-24).** The eye switch above the door
+  (`Obj_EyeSwitch_A_01` west, `_A_07` east; one AI, `Obj_EyeSwitch_A_01.root`) gets the turn flag on its plug `BootUp`,
+  and its AI takes a `BootUp` that is not its own state (an exclusive OR) as it takes an arrow: it raises `isHit`, the
+  trigger of the room's turn event. So the other player's flag made our game play the turn too, and that turn wrote the
+  opposite flag for everyone: both hallways ended as they began. Now each turn flag another player's game changes here is
+  noted just before it is written (`HoldFlagStore`'s `passing`), and our game's asks of that hallway's turn that follow are
+  refused with no notice until they stop (`CoopHallway::Follow`: the first within 120 frames, over 45 frames after the
+  last, 400 at most). A real hit after that turns the hallway. Log: `coop: hallway: our west eye asked the turn after
+  another player's (N asks): not run`. The test tool's `flag` write is not another player's turn: the game it is made in
+  still plays the turn and toggles the flag back, so test with a real shot. Open: an east eye still under its ice takes
+  no `BootUp` (`isDissableHit`); whether it asks once the ice is gone, after the window, is not known.
 - Log, in both games: `coop: hallway: our turn of the west hallway (turn flag now 1): the others take it over` and
   `coop: hallway: the west hallway's turn taken over from another player (turn flag now 1)`.
 - Other room turns: only these two flows turn a room (`kRoomStory`). The Shadow Temple's `Obj_ShadowTemple_RotateFloor`

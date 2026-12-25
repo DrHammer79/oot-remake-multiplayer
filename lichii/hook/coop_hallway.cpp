@@ -111,6 +111,53 @@ bool TurnWaits(int hallway, const Here& here) {
     return here.in_event || !here.at || HallwayAt(here.scene, *here.at) == hallway;
 }
 
+std::optional<int> HallwayOfTurn(std::string_view event) {
+    if (event == "ForestTemple_Room11_RoomSpin" || event == "Dm_ForestTemple_0005") {
+        return 0;
+    }
+    if (event == "ForestTemple_Room22_RoomSpin" || event == "Dm_ForestTemple_0007") {
+        return 1;
+    }
+    return std::nullopt;
+}
+
+bool Follow::Over(const One& one, std::uint64_t frame) {
+    return frame - one.written > kLongest ||
+           (one.refused == 0 ? frame - one.written > kFirstAsk : frame - one.last_ask > kQuiet);
+}
+
+void Follow::Written(int hallway, std::uint64_t frame) {
+    One& one = of_.at(static_cast<std::size_t>(hallway));
+    one = {.open = true, .written = frame, .last_ask = frame, .refused = 0};
+}
+
+bool Follow::Refuses(int hallway, std::uint64_t frame) {
+    One& one = of_.at(static_cast<std::size_t>(hallway));
+    if (!one.open || Over(one, frame)) {
+        return false;
+    }
+    one.last_ask = frame;
+    ++one.refused;
+    return true;
+}
+
+std::vector<std::string> Follow::Frame(std::uint64_t frame) {
+    std::vector<std::string> out;
+    for (std::size_t i = 0; i < of_.size(); ++i) {
+        One& one = of_[i];
+        if (!one.open || !Over(one, frame)) {
+            continue;
+        }
+        if (one.refused != 0) {
+            out.push_back("our " + std::string(Side(static_cast<int>(i))) +
+                          " eye asked the turn after another player's (" + std::to_string(one.refused) +
+                          " asks): not run");
+        }
+        one = {};
+    }
+    return out;
+}
+
 std::vector<std::string> TurnWatch::Frame(const Here& here, const std::array<std::optional<bool>, 2>& turned) {
     std::vector<std::string> out;
     if (here.scene != kScene || !here.at) {

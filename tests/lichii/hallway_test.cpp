@@ -140,3 +140,43 @@ TEST_CASE("hallway: each game says once whose turn it was, and nothing for a loa
     CHECK(watch.Frame(Here{"ForestTemple", std::nullopt, false}, {false, false}).empty());  // a load
     CHECK(watch.Frame(out, {true, false}).empty());
 }
+
+TEST_CASE("hallway: our eye's answer to another player's turn is not run, a real hit later is (A368)") {
+    using CoopHallway::Follow;
+    CHECK(CoopHallway::HallwayOfTurn("ForestTemple_Room11_RoomSpin") == 0);
+    CHECK(CoopHallway::HallwayOfTurn("Dm_ForestTemple_0005") == 0);
+    CHECK(CoopHallway::HallwayOfTurn("ForestTemple_Room22_RoomSpin") == 1);
+    CHECK(CoopHallway::HallwayOfTurn("Dm_ForestTemple_0007") == 1);
+    CHECK_FALSE(CoopHallway::HallwayOfTurn("Dm_ForestTemple_0010").has_value());
+    for (const int side : {0, 1}) {
+        CAPTURE(side);
+        Follow follow;
+        CHECK_FALSE(follow.Refuses(side, 1000));  // solo, or our own shot: never refused
+        // Run NEXT2-279: the flag lands, and the eye asks the turn from the next frames on, for 2.5 s.
+        follow.Written(side, 1000);
+        CHECK_FALSE(follow.Refuses(1 - side, 1001));  // the other hallway's eye is a real hit
+        for (std::uint64_t f = 1002; f < 1152; ++f) {
+            CHECK(follow.Refuses(side, f));
+            CHECK(follow.Frame(f).empty());
+        }
+        const auto said = follow.Frame(1151 + Follow::kQuiet + 1);
+        REQUIRE(said.size() == 1);
+        CHECK(said[0] == std::string("our ") + (side == 0 ? "west" : "east") +
+                             " eye asked the turn after another player's (150 asks): not run");
+        CHECK_FALSE(follow.Refuses(side, 1200));  // our arrow: turns
+        // A write our eye never answers (it had that state already) does not swallow a later arrow.
+        follow.Written(side, 2000);
+        CHECK_FALSE(follow.Refuses(side, 2000 + Follow::kFirstAsk + 1));
+        // Asks that never stop: the window still ends.
+        follow.Written(side, 3000);
+        for (std::uint64_t f = 3001; f <= 3000 + Follow::kLongest; ++f) {
+            CHECK(follow.Refuses(side, f));
+        }
+        CHECK_FALSE(follow.Refuses(side, 3001 + Follow::kLongest));
+        // Turned again by the other player meanwhile: a new window.
+        follow.Written(side, 5000);
+        CHECK(follow.Refuses(side, 5010));
+        follow.Written(side, 5100);
+        CHECK(follow.Refuses(side, 5100 + Follow::kFirstAsk));
+    }
+}

@@ -2450,6 +2450,29 @@ TEST_CASE("flag watcher: a held key's 0 from a FLAG_RESET that the game refuses 
   CHECK(std::string_view(w.stats().top_write_failure_site) == "write_exact");
 }
 
+TEST_CASE("flag watcher: a hold tells of another player's value just before it lands, not while it waits (A368)") {
+  FakeStore game_store = game();
+  bool hold = true;
+  std::vector<std::uint32_t> told;  // our game's value at each call
+  HoldFlagStore store(
+      game_store, [&hold](FlagKey key) { return hold && key == kDoor; },
+      [&](const proto::FlagEntry& e) {
+        if (e.key == kDoor) told.push_back(game_store.get(kDoor));
+      });
+  FlagWatcher w(shared(), FlagRole::player);
+  w.frame(store);
+  CHECK(w.receive(state({entry(kDoor, 1)})));
+  w.frame(store);
+  CHECK(told.empty());  // our Link stands in the hallway: nothing lands
+  hold = false;
+  w.frame(store);
+  CHECK(game_store.get(kDoor) == 1);
+  REQUIRE(told.size() == 1);
+  CHECK(told[0] == 0);  // before the write
+  w.frame(store);
+  CHECK(told.size() == 1);
+}
+
 TEST_CASE("flag watcher: the host's Try Again into a held flag writes the group's value once the hold ends") {
   // A held flag (issue 129, HoldFlagStore): kept in unwritten_ and written later, not dropped by the retry as if our
   // game had changed it (review of 159a4fd7).
