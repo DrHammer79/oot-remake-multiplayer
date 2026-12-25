@@ -1015,27 +1015,27 @@ TEST_CASE("switch share: timed-torch-seen: a torch that is not held is given to 
         return b.Tick("DodongoCavern", {At(t, 0x20, false), At(mine, 0x40, my_torch)}, true, 2, now, out, notes, away);
     };
     CHECK(tick(false, 1000).empty());
-    CHECK(b.TakeLooks().empty());
+    CHECK(b.TakeTorchLooks().empty());
     b.Receive(TorchState(t, 1, true), 1000);  // also what a player who comes in later hears: it is resent
     CHECK(tick(false, 1100).empty());         // our asker is never raised
-    CHECK(b.TakeLooks() == theirs);
+    CHECK(b.TakeTorchLooks() == theirs);
     CHECK(b.TakeFlames().empty());
     CHECK(out.empty());
     // The lighter's world stands still, then goes on.
     CHECK(tick(false, 1200, {1}).empty());
-    CHECK(b.TakeLooks().empty());
+    CHECK(b.TakeTorchLooks().empty());
     CHECK(tick(false, 1300).empty());
-    CHECK(b.TakeLooks() == theirs);
+    CHECK(b.TakeTorchLooks() == theirs);
     // Our player lights another torch of the set: theirs is held and burns for real.
     CHECK(tick(true, 1400).size() == 1);
-    CHECK(b.TakeLooks().empty());
+    CHECK(b.TakeTorchLooks().empty());
     CHECK(b.TakeFlames() == theirs);
     // Ours is out first: let go, shown again. The lighter leaves: out.
     CHECK(tick(false, 1500).empty());
-    CHECK(b.TakeLooks() == theirs);
+    CHECK(b.TakeTorchLooks() == theirs);
     b.Forget(1);
     CHECK(tick(false, 1600).empty());
-    CHECK(b.TakeLooks().empty());
+    CHECK(b.TakeTorchLooks().empty());
     // A statue's eye is no torch: nothing to look at.
     const CoopRoomObjects::SwitchPlug* eye = nullptr;
     for (const auto& line : CoopRoomObjects::SwitchPlugs()) {
@@ -1044,7 +1044,7 @@ TEST_CASE("switch share: timed-torch-seen: a torch that is not held is given to 
     REQUIRE(eye != nullptr);
     b.Receive(TorchState(eye, 1, true), 1700);
     b.Tick("GerudoTrainingGround", {At(eye, 0x60, false)}, true, 2, 1700, out, notes);
-    CHECK(b.TakeLooks().empty());
+    CHECK(b.TakeTorchLooks().empty());
 }
 
 TEST_CASE("switch share: the torches of a place with a child and an adult scene are shared by the running scene's name") {
@@ -1071,7 +1071,7 @@ TEST_CASE("switch share: the torches of a place with a child and an adult scene 
     out.clear();
     const auto looks = [&](const char* scene, std::uint64_t now) {
         CHECK(b.Tick(scene, {At(t, 0x20, false)}, true, 2, now, out, notes).empty());  // our asker: never held
-        return b.TakeLooks().size();
+        return b.TakeTorchLooks().size();
     };
     // An adult in the same place is in another world: not lit there. Walking over to the child's scene shows it (the
     // press came before our first walk there), and going back drops it.
@@ -1097,4 +1097,106 @@ TEST_CASE("switch share: both players light part of Goron City's torches: each h
     CHECK(holds == std::vector<Hold>{Hold{0x31, PlugKey("Burning")}});
     REQUIRE(out.size() == 1);
     CHECK(out[0].place == t2->place);
+}
+
+TEST_CASE("switch share: switch-look: a held plate is given to the look, and staying down is not our press") {
+    Game g;
+    g.self = 2;
+    proto::SwitchState m;
+    m.player_number = 1;
+    m.scene = kScene;
+    m.name = std::string(Plate()->name);
+    m.place = Plate()->place;
+    m.plug = PlugKey(Plate()->plug);
+    m.on = true;
+    g.sharer.Receive(m, 1000);
+    g.Tick(1000);
+    CHECK(g.sharer.TakeLooks() == std::vector<CoopSwitchLook::Look>{{0x1000, "Obj_StepSwitch_A_01"}});
+    g.on = true;  // its own AI keeps it on now
+    g.Tick(1100);
+    m.on = false;
+    g.sharer.Receive(m, 1200);
+    for (std::uint64_t now = 1200; now < 6000; now += 100) g.Tick(now);
+    CHECK(g.sharer.TakeLooks().empty());
+    CHECK(g.sent.empty());
+    // The room loaded again, the plate is up; our own press is sent.
+    g.on = false;
+    g.Tick(6000);
+    g.on = true;
+    g.Tick(6100);
+    REQUIRE(g.sent.size() == 1);
+    CHECK(g.sent[0].on);
+}
+
+TEST_CASE("switch share: NEXT2-222: a timed plate that waits for its load guard is shown pressed, not held") {
+    const CoopRoomObjects::SwitchPlug* line = nullptr;
+    for (const auto& l : CoopRoomObjects::SwitchPlugs()) {
+        if (l.name == "Obj_StepSwitch_A_02" && l.scene == "InsideTheDekuTree") line = &l;
+    }
+    REQUIRE(line != nullptr);
+    Sharer b;
+    std::vector<proto::SwitchState> out;
+    std::vector<std::string> notes;
+    Seen seen{line, 0x2000, false, true, false, std::nullopt};  // its load guard is off
+    b.Tick("InsideTheDekuTree", {seen}, true, 2, 1000, out, notes);
+    CHECK(b.TakeLooks().empty());
+    proto::SwitchState m;
+    m.player_number = 1;
+    m.scene = "InsideTheDekuTree";
+    m.name = std::string(line->name);
+    m.place = line->place;
+    m.plug = PlugKey(line->plug);
+    m.on = true;
+    b.Receive(m, 1050);
+    CHECK(b.Tick("InsideTheDekuTree", {seen}, true, 2, 1100, out, notes).empty());
+    const auto looks = b.TakeLooks();
+    REQUIRE(looks.size() == 1);
+    CHECK(looks[0].address == 0x2000);
+    CHECK(looks[0].look_only);
+    CHECK_FALSE(looks[0].ours);
+    m.on = false;
+    b.Receive(m, 1150);
+    for (std::uint64_t now = 1200; now < 4000; now += 100) b.Tick("InsideTheDekuTree", {seen}, true, 2, now, out, notes);
+    CHECK(b.TakeLooks().empty());
+    CHECK(out.empty());
+}
+
+TEST_CASE("switch share: another player's weight on our plate is not sent back as our press") {
+    Sharer b;
+    std::vector<proto::SwitchState> out;
+    std::vector<std::string> notes;
+    const auto tick = [&](bool on, bool weight, std::uint64_t now) {
+        Seen seen{Plate(), 0x1000, on, true, true, std::nullopt};
+        seen.others_weight = weight;
+        return b.Tick(kScene, {seen}, true, 2, now, out, notes);
+    };
+    // The stander sets our OnState before the other player's message is here.
+    tick(false, false, 1000);
+    tick(true, true, 1100);
+    CHECK(out.empty());
+    proto::SwitchState m;
+    m.player_number = 1;
+    m.scene = kScene;
+    m.name = std::string(Plate()->name);
+    m.place = Plate()->place;
+    m.plug = PlugKey(Plate()->plug);
+    m.on = true;
+    b.Receive(m, 1150);
+    CHECK(tick(true, true, 1200).size() == 1);
+    const auto looks = b.TakeLooks();
+    REQUIRE(looks.size() == 1);
+    CHECK_FALSE(looks[0].ours);
+    // They step off. This plate stays on by itself: still not our press.
+    m.on = false;
+    b.Receive(m, 1300);
+    for (std::uint64_t now = 1300; now < 5000; now += 100) tick(true, false, now);
+    CHECK(out.empty());
+    // Up again (a new load), pressed by our own player, who steps off while the other stands on it: on, then off.
+    tick(false, false, 5000);
+    tick(true, false, 5100);
+    REQUIRE(out.size() == 1);
+    CHECK(out[0].on);
+    tick(true, true, 5200);
+    REQUIRE(out.size() == 2);
+    CHECK_FALSE(out[1].on);
 }
