@@ -41,6 +41,7 @@
 #include "coop_pvp_native.h"
 #include "coop_sites.h"
 #include "coop_svc.h"
+#include "coop_torch_flame.h"
 
 namespace {
 
@@ -3447,6 +3448,35 @@ TEST_CASE("puppet gear (gear-refused-0130): a copy our save's piece replaced is 
     CHECK(count("worn again") == 1);
 }
 
+TEST_CASE("copy gear before the take: a copy of ours is known by its name before the Director lists it") {
+    // The game's setup equips a new actor from OUR save as soon as it is ready, on its own thread: before the Director
+    // has taken the actor. Another player with no shield then wore ours on the back, and nothing took it off.
+    Game g;
+    Director d;
+    constexpr std::uint64_t kNew = 0x60001000, kName = 0x60003000;
+    g.guest.Map(kNew, 0x1000);
+    g.guest.Map(kName, 0x100);
+    const auto named = [&](const char* name) {
+        g.guest.Write(kName, name, std::strlen(name) + 1);
+        g.guest.Set<std::uint64_t>(kNew + addr::kActorName, kName);
+        return d.DressedByUsOrNew(g.guest, kNew);
+    };
+    REQUIRE_FALSE(d.DressedByUs(kNew));   // (never taken in this test)
+    CHECK(named("CoopNative_Adult_Pvp"));         // another player's real Player
+    CHECK(named("CoopNative_Child"));
+    CHECK(named("CoopPuppet_Adult_Red_Pvp"));     // a look donor or puppet
+    CHECK(named("CoopPuppet_Child"));
+    CHECK_FALSE(named("Player_Adult"));           // our own Link, a local co-op seat's: the game's equip runs
+    CHECK_FALSE(named("Player_Child"));
+    CHECK_FALSE(named("PouchPlayer_Adult"));      // the stand-in: never dressed by us
+    CHECK_FALSE(named("CoopForm_Stalfos"));       // an enemy form: its own gear
+    CHECK_FALSE(named("Coop"));
+    CHECK_FALSE(d.DressedByUsOrNew(g.guest, 0));
+    CHECK_FALSE(d.DressedByUsOrNew(g.guest, 0x70000000));   // no name readable
+    MakeLive(d, g);
+    CHECK(d.DressedByUsOrNew(g.guest, kActor));   // a listed one, as before
+}
+
 TEST_CASE("puppet gear (gear-refused-0130, patch 0058): the actors we dress are published for the equip skip") {
     Game g;
     Director d;
@@ -5022,6 +5052,71 @@ TEST_CASE("native look G3: another player's real Player wears their gear, with t
 
 // design-native-copies-default-0144 P3: equipment in hand on another player's real Player (Hold + the lit flame, as on a
 // puppet), counted for the Planner only once the game's slot took it, and not while its own Player code fights it.
+// fix-trial-torch-burns-shield-0153: a Deku Shield on another player's body burned up at a Trial torch in our game and
+// told our player "Your Deku Shield burned up".
+TEST_CASE("another player's shield takes no fire in our game, a local co-op player's real one does") {
+    NativeReset reset;
+    CoopPuppet::SetNativeAllowed(0xffffu);
+    namespace f = CoopTorchFlame::addr;
+    constexpr std::uint64_t kParts = 0x500000000;  // (GiveComponents' table)
+    constexpr std::uint64_t kEu = 0x510000000, kHolder = 0x520000000, kShield = 0x521000000;
+    constexpr std::uint64_t kShieldParts = 0x522000000, kChem = 0x523000000, kElement = 0x524000000;
+    bool native = true;
+    std::uint8_t number = 1;
+    bool asked = true;
+    SUBCASE("their real Player") {}
+    SUBCASE("their puppet") { native = false; }
+    SUBCASE("a local co-op player's real Player") {
+        number = static_cast<std::uint8_t>(coop::protocol::kMaxPlayers + 1);
+        asked = false;
+    }
+    Game g;
+    std::vector<std::string> log;
+    Director d([&](const std::string& line) { log.push_back(line); });
+    const Target t = native ? At(number, 0, 0, 0, "Player_Child") : At(number, 0, 0, 0);
+    if (native) {
+        MakeNativeLive(d, g, t, kBase + addr::kActorVtable, true);
+    } else {
+        d.SetInput(Wants({t}));
+        auto calls = Frame(d, g, 100);
+        REQUIRE(calls.size() == 2);
+        g.Spawn(calls[1].x[3]);
+        GiveComponents(g);
+        Frame(d, g, 200);
+        Frame(d, g, 205);
+        REQUIRE(d.Slots()[0].phase == Phase::live);
+    }
+    g.guest.Map(kEu, 0x3000);
+    for (const std::uint64_t page : {kHolder, kShield, kShieldParts, kChem, kElement}) g.guest.Map(page, 0x1000);
+    g.guest.Set(kParts + addr::kPartsEquipmentUser, kEu);
+    for (std::uint32_t s = 0; s < 8; ++s) {
+        g.guest.Set(kEu + addr::kEquipSlots + addr::kEquipSlotStride * s + addr::kEquipSlotId,
+                    std::uint32_t{s == 4 ? 7u : 0xFFFFFFFFu});
+    }
+    g.guest.Set(kEu + addr::kEquipSlots + addr::kEquipSlotStride * 4 + addr::kEquipSlotHolder, kHolder);
+    g.guest.Set(kHolder + addr::kHolderId, std::uint32_t{7});
+    g.guest.Set(kHolder + addr::kHolderActor, kShield);
+    g.guest.Set(kShield + addr::kActorState, std::uint32_t{4});
+    g.guest.Set(kShield + f::kActorParts, kShieldParts);
+    g.guest.Set(kShieldParts + f::kPartsChemistry, kChem);
+    g.guest.Set(kChem + f::kChemActor, kShield);
+    // One element, its node at the start of its holder (place 0).
+    constexpr std::uint64_t kNode = kChem + 0x100;
+    g.guest.Set(kChem + f::kChemHead + f::kNodeNext, kNode);
+    g.guest.Set(kChem + f::kChemNodeOffset, std::int32_t{0});
+    g.guest.Set(kNode + f::kNodeNext, kChem + f::kChemHead);
+    g.guest.Set(kNode + f::kHolderElement, kElement);
+    g.guest.Set(kElement + f::kElementStateWord, f::kElementInUse);
+    for (std::uint64_t now = 300; now < 500; now += 33) {
+        g.guest.Set(kElement + f::kElementExtinguish, std::uint8_t{0xff});  // (the element's update forgets it)
+        Frame(d, g, now);
+        CHECK(g.guest.Get<std::uint8_t>(kElement + f::kElementExtinguish) == (asked ? 0 : 0xff));
+    }
+    CHECK(std::count_if(log.begin(), log.end(), [](const std::string& l) {
+              return l.find("takes no fire in our game") != std::string::npos;
+          }) == (asked ? 1 : 0));
+}
+
 TEST_CASE("native copies P3: their drawn pieces go into their real Player's hand, counted once taken, not while fought") {
     NativeReset reset;
     g_native_fails.clear();
