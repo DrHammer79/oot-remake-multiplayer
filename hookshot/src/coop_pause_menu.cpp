@@ -361,7 +361,7 @@ const std::vector<Command>& Commands() {
         {"/side hero, /side villain",
          "Picks your side when Heroes vs Villains is on. A Villain takes over enemies."},
         {"/side switch", "Changes to the other side when Heroes vs Villains is on."},
-        {"/side <name> <side>",
+        {"/side <name> hero|villain",
          "Host only, with Sides: Host assigns. /side #2 villain picks by number."},
         {"/round", "Says the Heroes vs Villains round: the time left, or who won."},
         {"/round start, /round stop", "The host only: starts a round for everyone, or ends it with no winner."},
@@ -1606,7 +1606,7 @@ std::vector<Menu::Line> Menu::Lines() const {
                        "How much of an enemy's hit your own Link takes. Only yours: nobody else changes."});
         out.push_back({Choice("Password on this network", options_.same_network_open ? "Not needed" : "Needed"),
                        Act::kSameNetwork,
-                       "Not needed: local players need no password. Only on a network you trust."});
+                       "Not needed: on your network, VPN or tunnel no password. Only if you trust it."});
         // design-perma-ban-0144 Phase 2 (Settings > Hosting; also under Approve joins on Your game > Who can join).
         out.push_back({Toggle("Ask about new players", options_.ask_new_players), Act::kAskNewPlayers,
                        "On: after a ban, players new to you wait for your OK. Applies at your next Host."});
