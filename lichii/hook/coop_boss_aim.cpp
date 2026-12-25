@@ -44,7 +44,8 @@ Keeper::Said Keeper::See(std::uint64_t boss, std::uint64_t now_us, const Seen& s
     Said said;
     auto [it, fresh] = state_.try_emplace(boss);
     State& s = it->second;
-    const bool moved = seen.at && (!s.moved_from || Distance(*seen.at, *s.moved_from) >= kMovedM);
+    // fix-phantom-return-stall-0152: a boss whose wait is a flight does not act by moving (Seen::flies).
+    const bool moved = !seen.flies && seen.at && (!s.moved_from || Distance(*seen.at, *s.moved_from) >= kMovedM);
     if (seen.aimed != s.aimed) {
         s.aimed = seen.aimed;
         s.aimed_at = now_us;
@@ -54,18 +55,31 @@ Keeper::Said Keeper::See(std::uint64_t boss, std::uint64_t now_us, const Seen& s
         now_us - s.aimed_at >= kAimSettledUs) {
         s.acted_at_idle = true;
     }
+    if (fresh || seen.sign != s.sign || seen.hit || (seen.flies && seen.quiet)) {
+        s.fly_pushed = false;  // fix-phantom-return-fall-r2-0152: it acted: the next flight has its whole wait
+    }
     if (fresh || seen.sign != s.sign || seen.hit || moved) {
         s.sign = seen.sign;
         s.active_at = now_us;
         if (seen.at) s.moved_from = seen.at;
+    }
+    if (seen.flies && seen.quiet) {
+        s.active_at = now_us;  // an event or its stun is no flight: no target is put back in one
     }
     if (seen.actor_target) {
         s.held = true;
         s.lost_at = 0;
         s.lost_said = false;
         s.refill_at = 0;
-        if (now_us - s.active_at >= kIdleUs) {
+        const std::uint64_t idle_us = !seen.flies ? kIdleUs
+                                      : s.fly_pushed ? kIdleFlyAgainUs
+                                      : seen.aimed && *seen.aimed != 0 ? kIdleFlyCopyUs
+                                      : kIdleFlyUs;
+        if (now_us - s.active_at >= idle_us) {
             said.idle = true;
+            said.idle_us = idle_us;
+            s.fly_pushed = seen.flies;
+            said.refill = seen.flies;  // its target put back whole, by the game's own SetTargetInfo (Refiller)
             said.avoided = seen.aimed;
             s.avoid = seen.aimed;
             // G1: the same copy twice with no act at it: the game's attack permission is likely not its (N2).
@@ -189,24 +203,37 @@ std::optional<std::uint8_t> RefillWho(bool our_link_up, const std::optional<Pick
     return std::nullopt;
 }
 
-std::array<std::uint8_t, kScratchSize> ScratchImage(bool unseen) {
+std::array<std::uint8_t, kScratchSize> ScratchImage(std::uint32_t actor_id, bool unseen) {
     std::array<std::uint8_t, kScratchSize> s{};
-    const std::uint32_t unbound = 0xffffffffu;
-    std::memcpy(&s[0x18], &unbound, 4);  // the link's generation (ActorLink::Set binds it)
-    // The options: u8 keep the flags 0, u8 follow the actor 1, u8 follow it unseen, u32 sense 0 (kPerceptionSenses).
+    const auto put32 = [&s](std::size_t at, std::uint32_t v) { std::memcpy(&s[at], &v, 4); };
+    const float one = 1.0f;
+    std::uint32_t one_bits = 0;
+    std::memcpy(&one_bits, &one, 4);
+    put32(0x00, actor_id);
+    put32(0x18, 0xffffffffu);  // the link's generation: unbound (ActorLink::Set binds it)
+    for (const std::size_t at : {0xa4u, 0xb4u, 0xc4u}) put32(at, one_bits);
+    for (const std::size_t at : {0xd0u, 0xd4u}) put32(at, 0xffffffffu);
+    put32(0xd8, actor_id);  // the id the game compares an actor with (main+0x30612e0), copied as is from here
+    s[0xdd] = 2;
+    s[0xde] = 1;
+    s[0xdf] = 3;   // affiliation: Player
+    s[0x12a] = 2;  // kind: an actor target
+    // The set's own options, after the slot (kScratchOptions): keep the flags 0, follow the actor 1, unseen, sense 0.
     s[kScratchOptions + 1] = 1;
     s[kScratchOptions + 2] = unseen ? 1 : 0;
     return s;
 }
 
-bool Refiller::HasSense(std::uint64_t slot, const Read& read) {
+Refiller::Follow Refiller::FollowOf(std::uint64_t slot, const Read& read) {
     std::uint64_t at = slot - kSlotsBeforeFirst;
-    for (const std::uint64_t next : {kOwnerActor, kActorComponents, kComponentPerception, kPerceptionSenses}) {
+    for (const std::uint64_t next : {kOwnerActor, kActorComponents, kComponentPerception}) {
         std::uint64_t to = 0;
-        if (!read(at + next, &to, sizeof to) || to == 0) return false;
+        if (!read(at + next, &to, sizeof to) || to == 0) return Follow::unseen;
         at = to;
     }
-    return true;
+    std::array<std::uint64_t, 2> senses{};  // 0: the system sense, 1: sight
+    if (!read(at + kPerceptionSenses, senses.data(), sizeof senses)) return Follow::unseen;
+    return senses[1] != 0 ? Follow::sight : senses[0] != 0 ? Follow::system : Follow::unseen;
 }
 
 bool TakenWatch::See(std::uint64_t enemy, std::uint64_t now_us, Slot slot, bool link_near, bool taken, bool may_ask) {
@@ -298,12 +325,13 @@ WokenBy& TheWokenBy() {
     return woken;
 }
 
-void Refiller::Ask(std::uint64_t boss, std::uint64_t slot, std::uint8_t player, std::uint64_t actor,
+bool Refiller::Ask(std::uint64_t boss, std::uint64_t slot, std::uint8_t player, std::uint64_t actor,
                    std::uint64_t now_us) {
-    if (slot == 0 || actor == 0) return;
-    if (ask_ && ask_->linked) return;  // its Set is done: its SetFromActor goes first
-    if (pending_ == Step::link || pending_ == Step::set) return;  // that call's Done must not count for a new ask
+    if (slot == 0 || actor == 0) return false;
+    if (ask_ && ask_->linked) return false;  // its Set is done: its target set goes first
+    if (pending_ == Step::link || pending_ == Step::set) return false;  // that call's Done must not count for a new ask
     ask_ = AskOf{boss, slot, actor, now_us, player, false};
+    return true;
 }
 
 std::optional<RefillCall> Refiller::Next(std::uint64_t main, std::uint64_t now_us, const Resolve& resolve,
@@ -332,9 +360,14 @@ std::optional<RefillCall> Refiller::Next(std::uint64_t main, std::uint64_t now_u
         c.x[0] = kScratchSize;
         pending_ = Step::malloc;
     } else if (!ask_->linked) {
-        const bool unseen = !HasSense(ask_->slot, read);
-        if (unseen && said) *said = "the enemy has no sense 0: it follows the player unseen";
-        const auto image = ScratchImage(unseen);
+        std::uint32_t id = 0;
+        if (!read(ask_->actor + kActorId, &id, 4)) {
+            ask_.reset();
+            return std::nullopt;
+        }
+        follow_ = copies_ ? Follow::sight : FollowOf(ask_->slot, read);
+        if (follow_ == Follow::unseen && said) *said = "the enemy has no sense: it follows the player unseen";
+        const auto image = ScratchImage(id, follow_ == Follow::unseen);
         if (!write(block_, image.data(), image.size())) {
             ask_.reset();
             return std::nullopt;
@@ -350,8 +383,16 @@ std::optional<RefillCall> Refiller::Next(std::uint64_t main, std::uint64_t now_u
             ask_.reset();
             return std::nullopt;
         }
-        c.function = main + kSetFromActor;
-        c.x = {ask_->slot, block_ + kSlotLink, block_ + kScratchOptions};
+        // fix-phantom-target-set-r7-0152: the game's set of an actor target, from our block's link (never the slot's own).
+        if (copies_) {
+            c.function = main + kSetFromTargetInfo;
+            c.x = {ask_->slot, block_, 0};
+        } else {
+            c.function = main + kSetTargetActor;
+            // With sight: the game's own options. Without: ours, or the place is never renewed (kPerceptionSenses).
+            c.x = {ask_->slot, block_ + kSlotLink,
+                   follow_ == Follow::sight ? main + kSetTargetOptions : block_ + kScratchOptions};
+        }
         pending_ = Step::set;
         if (said) *said = "link bound, now put in slot 0";  // once per ask: the last word before a crash there
     }
@@ -442,9 +483,13 @@ std::optional<Pick> Policy::Choose(std::uint64_t boss, const proto::Vec3& boss_a
         s.hit_leads = false;
     } else if (const std::pair hit(*mood.hitter, mood.hit_at); s.hit != hit) {
         s.hit = hit;
-        s.hit_leads = true;
+        // A hit that waited for its turn (Board::HitBy) while somebody came close is older than that.
+        s.hit_leads = s.came_after == 0 || mood.hit_at > s.came_after;
     }
-    if (kept_came) s.hit_leads = false;  // the kept one (an attack holds it) came close after the hit
+    if (kept_came) {  // the kept one (an attack holds it) came close after the hit
+        s.hit_leads = false;
+        s.came_after = mood.newest_at;
+    }
     const Why why = mood.stunned ? Why::stunned : Why::nearest;
     // at_once: only the close rule's own pick (the gate lets it in at once); every other pick waits for the gate.
     const auto take = [&s](const Seen& p, Why w, bool at_once = false) {
@@ -457,6 +502,7 @@ std::optional<Pick> Policy::Choose(std::uint64_t boss, const proto::Vec3& boss_a
     const Seen& closest = hitter.who != nullptr && s.hit_leads ? came : near;
     if (closest.who != nullptr && !is_close(kept)) {
         s.hit_leads = false;
+        if (closest.who == came.who) s.came_after = mood.newest_at;
         return take(closest, why, true);
     }
     if (hold && kept.who != nullptr) return take(kept, why);  // C1: within an attack
@@ -700,8 +746,28 @@ void Board::KeepOwned(std::span<const std::uint64_t> bosses) {
 void Board::HitBy(std::uint64_t boss, std::uint8_t player, std::uint64_t now_us) {
     std::lock_guard lock(mutex_);
     Marks& m = marks_[boss];
-    m.hitter = player;
-    m.hit_at = std::max<std::uint64_t>(now_us, 1);
+    now_us = std::max<std::uint64_t>(now_us, 1);
+    if (m.hitter == player && HasTurn(m, now_us)) {
+        m.hit_at = now_us;
+    } else {
+        m.next = player;
+        m.next_at = now_us;
+    }
+    TakeOver(m, now_us);
+}
+
+bool Board::Counts(std::uint64_t at, std::uint64_t now_us) {
+    return at != 0 && now_us >= at && now_us - at < kHitterUs;
+}
+
+void Board::TakeOver(Marks& m, std::uint64_t now_us) {
+    if (m.next_at == 0 || (HasTurn(m, now_us) && now_us - m.since < kHitterUs)) return;
+    if (Counts(m.next_at, now_us)) {
+        m.hitter = m.next;
+        m.hit_at = m.next_at;  // (its own time: a player who came close after it keeps the boss, Policy)
+        m.since = now_us;
+    }
+    m.next_at = 0;
 }
 
 void Board::Stunned(std::uint64_t boss, bool stunned) {
@@ -710,15 +776,17 @@ void Board::Stunned(std::uint64_t boss, bool stunned) {
     marks_[boss].stunned = stunned;
 }
 
-Mood Board::MoodOf(std::uint64_t boss, std::uint64_t now_us) const {
+Mood Board::MoodOf(std::uint64_t boss, std::uint64_t now_us) {
     std::lock_guard lock(mutex_);
     Mood mood;
     const auto it = marks_.find(boss);
     if (it == marks_.end()) return mood;
     mood.stunned = it->second.stunned;
-    if (it->second.hit_at != 0 && now_us >= it->second.hit_at && now_us - it->second.hit_at < kHitterUs) {
+    TakeOver(it->second, now_us);
+    if (HasTurn(it->second, now_us)) {
         mood.hitter = it->second.hitter;
         mood.hit_at = it->second.hit_at;
+        mood.newest_at = std::max(it->second.hit_at, it->second.next_at);
     }
     return mood;
 }
