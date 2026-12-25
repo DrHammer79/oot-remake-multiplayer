@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
+#include <utility>
 
 #include "coop_fairy.h"
 #include "coop_logic_set.h"
@@ -93,6 +94,46 @@ CoopPuppet::Call Look::Stop(std::uint64_t handle) const {
     return c;
 }
 
+// Where the game itself puts this torch's effects (the header).
+std::optional<CoopPuppet::Call> Look::Place(CoopPuppet::Guest& guest, std::uint64_t actor, const State& s,
+                                            std::uint64_t handle) const {
+    std::array<float, 3> at{};
+    std::array<float, 9> turn{1, 0, 0, 0, 1, 0, 0, 0, 1};  // rows
+    if (!guest.Read(actor + CoopPuppet::addr::kActorPosition, at.data(), sizeof at)) return std::nullopt;
+    if (OwnKeys(*s.line)) {
+        if (!guest.Read(actor + CoopPuppet::addr::kActorRotation, turn.data(), sizeof turn)) return std::nullopt;
+        for (std::size_t i = 0; i < 3; ++i) at[i] += turn[3 * i + 1] * kTimedCentre;
+        at[1] -= kTimedRadius;
+    }
+    std::array<float, 15> args{};
+    for (std::size_t i = 0; i < 3; ++i) {
+        for (std::size_t j = 0; j < 3; ++j) args[4 * i + j] = turn[3 * i + j];
+        args[4 * i + 3] = at[i];
+        args[12 + i] = 1.0f;
+    }
+    const std::uint64_t to = block_ + kPlaces + kPlaceSize * s.slot;
+    if (!guest.Write(to, args.data(), sizeof args)) return std::nullopt;
+    CoopPuppet::Call c;
+    c.function = main_ + addr::kSetMatrix;
+    c.x[0] = handle;
+    c.x[1] = to;
+    c.x[2] = to + 12 * sizeof(float);
+    return c;
+}
+
+// For the log: the start gave a handle, but is the flame still there, and at the torch?
+void Look::Check(CoopPuppet::Guest& guest, const State& s) {
+    const std::uint64_t event = CoopBurnLook::LiveEvent(guest, FlameHandle(s), main_);
+    std::array<float, 12> m{};
+    if (event == 0 || !guest.Read(event + addr::kEventMatrix, m.data(), sizeof m)) {
+        Note(s, "the flame shown for another player ended by itself");
+        return;
+    }
+    char text[80];
+    std::snprintf(text, sizeof text, "the flame plays at %.2f %.2f %.2f", m[3], m[7], m[11]);
+    Note(s, text);
+}
+
 std::optional<CoopPuppet::Call> Look::Play(CoopPuppet::Guest& guest, std::uint64_t actor, Key key,
                                            std::uint64_t handle) {
     // The torch's own effect user, with an asset accessor: without them no call is made (as coop_burn_look.cpp).
@@ -116,6 +157,9 @@ std::optional<CoopPuppet::Call> Look::Play(CoopPuppet::Guest& guest, std::uint64
 std::optional<CoopPuppet::Call> Look::Decide(CoopPuppet::Guest& guest, std::uint64_t actor, State& s,
                                              std::uint64_t now_ms) {
     const bool present = CoopFairy::ActorPresent(guest, actor);
+    if (const std::uint64_t handle = std::exchange(s.place, 0); handle != 0 && present) {
+        if (auto c = Place(guest, actor, s, handle)) return c;
+    }
     const auto burns = present ? CoopTorchFlame::Burns(guest, actor) : std::nullopt;
     const bool dark = burns == std::optional<bool>(false) && !CoopTorchFlame::RoomDrives(guest, actor);
     const bool lit = s.phase == Phase::started || s.phase == Phase::on;
@@ -130,6 +174,7 @@ std::optional<CoopPuppet::Call> Look::Decide(CoopPuppet::Guest& guest, std::uint
         if (s.gave_up) return std::nullopt;
         if (auto c = Play(guest, actor, own_keys ? kIgnite : kFireStart, ExtraHandle(s))) {
             s.phase = Phase::started;
+            s.place = ExtraHandle(s);
             return c;
         }
         s.gave_up = true;
@@ -140,6 +185,8 @@ std::optional<CoopPuppet::Call> Look::Decide(CoopPuppet::Guest& guest, std::uint
             if (auto c = Play(guest, actor, own_keys ? kBurn : kFire, FlameHandle(s))) {
                 s.phase = Phase::on;
                 started_ = actor;
+                s.place = FlameHandle(s);
+                s.check_ms = now_ms + kCheckMs;
                 return c;
             }
         }
@@ -147,7 +194,13 @@ std::optional<CoopPuppet::Call> Look::Decide(CoopPuppet::Guest& guest, std::uint
         s.phase = Phase::flame_off;  // (no flame yet: the ignite key's stop alone)
         return Decide(guest, actor, s, now_ms);
     case Phase::on:
-        if (want) return std::nullopt;
+        if (want) {
+            if (s.check_ms != 0 && now_ms >= s.check_ms) {
+                s.check_ms = 0;
+                if (!s.gave_up) Check(guest, s);
+            }
+            return std::nullopt;
+        }
         s.ended = dark && !s.held && now_ms <= wanted_ms_ + CoopTorchFlame::kWantMs;
         s.phase = Phase::flame_off;
         return Stop(FlameHandle(s));
@@ -162,7 +215,10 @@ std::optional<CoopPuppet::Call> Look::Decide(CoopPuppet::Guest& guest, std::uint
     case Phase::smoke:
         if (s.smoke_ms == 0) {
             s.smoke_ms = now_ms + kSmokeMs;
-            if (auto c = Play(guest, actor, kExtinguish, ExtraHandle(s))) return c;
+            if (auto c = Play(guest, actor, kExtinguish, ExtraHandle(s))) {
+                s.place = ExtraHandle(s);
+                return c;
+            }
             s.phase = Phase::done;
             return std::nullopt;
         }

@@ -354,8 +354,19 @@ struct LookWorld {
     std::map<std::uint64_t, std::string> playing;  // by handle
     std::uint32_t serial = 0;
     bool no_key = false;
+    std::map<std::uint64_t, std::array<float, 12>> placed;  // by handle: the matrix the game was given for it
+    std::uint64_t to_place = 0;                              // an effect started and not placed yet
+    static constexpr std::uint64_t kEvents = 0x600000;       // the one pool of events, 0x200 each
 
     LookWorld() {
+        g.Put<std::uint64_t>(kMain + CoopBurnLook::addr::kPoolBases, 0x5f0000);
+        g.Put<std::uint64_t>(kMain + CoopBurnLook::addr::kPoolStrides, 0x5f1000);
+        g.Put<std::uint64_t>(0x5f0000, kEvents);
+        g.Put<std::uint64_t>(0x5f1000, 0x200);
+        const std::array<float, 3> at{10.0f, 20.0f, 30.0f};
+        const std::array<float, 9> turn{0, 0, 1, 0, 1, 0, -1, 0, 0};  // a quarter turn
+        g.Put(kTorch + CoopPuppet::addr::kActorPosition, at);
+        g.Put(kTorch + CoopPuppet::addr::kActorRotation, turn);
         namespace sa = CoopPuppetSound::addr;
         g.Put<std::uint64_t>(t.Parts() + sa::kPartsXLink, 0x500000);
         g.Put<std::uint64_t>(0x500000 + sa::kXLinkEffectUser, 0x510000);
@@ -374,7 +385,19 @@ struct LookWorld {
         auto call = look.Step(g, false, 0, now);
         for (int i = 0; call && i < 32; ++i) {
             std::uint64_t result = 0;
-            if (call->function == kMain + CoopLogicSet::addr::kMalloc) {
+            // The very next call places what was started: an effect with no matrix shows nothing at the torch.
+            const bool place = call->function == kMain + lk::addr::kSetMatrix;
+            CHECK(place == (to_place != 0));
+            if (place) {
+                CHECK(call->x[0] == to_place);
+                CHECK(call->x[2] + 0xc <= kBlock + lk::Look::kBlockSize);
+                CHECK(g.Get<std::array<float, 3>>(call->x[2]) == std::array<float, 3>{1, 1, 1});
+                placed[to_place] = g.Get<std::array<float, 12>>(call->x[1]);
+                if (playing.contains(to_place)) {
+                    g.Put(kEvents + 0x200 * g.Get<std::uint16_t>(to_place + 2) + lk::addr::kEventMatrix, placed[to_place]);
+                }
+                to_place = 0;
+            } else if (call->function == kMain + CoopLogicSet::addr::kMalloc) {
                 CHECK(call->x[0] == lk::Look::kBlockSize);  // all we write fits in what we asked
                 result = kBlock;
             } else if (call->function == kMain + lk::addr::kStart) {
@@ -386,10 +409,13 @@ struct LookWorld {
                 const std::string key = Text(g.Get<std::uint64_t>(call->x[1]));
                 if (!no_key) {
                     g.Put<std::uint8_t>(call->x[2], 0);
-                    g.Put<std::uint16_t>(call->x[2] + 2, 1);
-                    g.Put<std::uint32_t>(call->x[2] + 4, ++serial);
+                    ++serial;
+                    g.Put<std::uint16_t>(call->x[2] + 2, static_cast<std::uint16_t>(serial));
+                    g.Put<std::uint32_t>(call->x[2] + 4, serial);
+                    g.Put<std::uint32_t>(kEvents + 0x200 * serial + CoopBurnLook::addr::kEventSerial, serial);
                     playing[call->x[2]] = key;
                 }
+                to_place = call->x[2];
                 did += "+" + key + " ";
             } else {
                 CHECK(call->function == kMain + lk::addr::kStop);  // never an ignite: our asker would ask
@@ -437,6 +463,43 @@ TEST_CASE("torch look: a plain torch and a Lens torch use the chemistry's own fl
         CHECK(w.Frame() == "-Chemical_Fire -Chemical_FireStart ");
         CHECK(w.look.Idle());
     }
+}
+
+TEST_CASE("torch look: each effect is placed where the game itself puts it, and the log says where it plays") {
+    LookWorld timed;  // its AI: the actor's turn, the bottom of its capsule
+    timed.Want(Timed());
+    timed.Frame();
+    REQUIRE(timed.placed.size() == 2);
+    for (const auto& kv : timed.placed) {
+        const auto& m = kv.second;
+        CHECK(m[2] == 1.0f);
+        CHECK(m[8] == -1.0f);
+        CHECK(m[3] == doctest::Approx(10.0f));
+        CHECK(m[7] == doctest::Approx(21.2f));
+        CHECK(m[11] == doctest::Approx(30.0f));
+    }
+    timed.notes.clear();
+    timed.Want(Timed());
+    timed.Frame(lk::kCheckMs);
+    timed.Frame();
+    REQUIRE(timed.notes.size() == 1);
+    CHECK(timed.notes[0].ends_with("the flame plays at 10.00 21.20 30.00"));
+
+    LookWorld plain;  // the chemistry: no turn, the actor's own place
+    plain.Want(Plain());
+    plain.Frame();
+    REQUIRE(plain.placed.size() == 2);
+    for (const auto& kv : plain.placed) {
+        CHECK(kv.second == std::array<float, 12>{1, 0, 0, 10, 0, 1, 0, 20, 0, 0, 1, 30});
+    }
+    plain.notes.clear();
+    for (std::uint32_t i = 1; i <= plain.serial; ++i) {  // the game ended them
+        plain.g.Put<std::uint32_t>(LookWorld::kEvents + 0x200 * i + CoopBurnLook::addr::kEventSerial, 0);
+    }
+    plain.Want(Plain());
+    plain.Frame(lk::kCheckMs);
+    REQUIRE(plain.notes.size() == 1);
+    CHECK(plain.notes[0].ends_with("the flame shown for another player ended by itself"));
 }
 
 TEST_CASE("torch look: never two flames on one torch") {
