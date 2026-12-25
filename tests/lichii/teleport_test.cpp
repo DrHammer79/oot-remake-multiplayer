@@ -2672,3 +2672,79 @@ TEST_CASE("teleport: in another player's hands the map change event is asked onc
     CHECK(trip.Tick(free, 6 * kS).start_event);
     CHECK_FALSE(trip.Tick(free, 6 * kS + kS / 2).start_event);
 }
+
+// carried-warp-269: the game's own teleport while another player held our Link: black for ever.
+TEST_CASE("held: the game's own events are refused in the hands, only a map change until our Link stands") {
+    using namespace CoopTeleport;
+    CHECK(HeldRefuses(HeldNow::hands, kMapChangeEvent));
+    CHECK(HeldRefuses(HeldNow::hands, "Demo_Story"));
+    CHECK(HeldRefuses(HeldNow::landing, kMapChangeEvent));
+    CHECK_FALSE(HeldRefuses(HeldNow::landing, "DmF_SY_FallDown"));   // thrown into a pit: the game's void-out
+    CHECK_FALSE(HeldRefuses(HeldNow::free, kMapChangeEvent));
+    CHECK(AskerRepeats("DmF_SY_FallDown"));
+    CHECK_FALSE(AskerRepeats("Demo_Story"));
+}
+
+TEST_CASE("held: the game's map change is relayed once, and dropped when the game changes the map itself") {
+    using namespace CoopTeleport;
+    const std::uint64_t t = 10 * kS;
+    Local l = At("HyruleField_Adult", 1, 2, 3);
+    l.link = true;
+    l.in_hands = true;
+    MapAsk a;
+    a.WantRelayed("KokiriForest_Adult", "Start", "HyruleField_Adult", t);
+    CHECK(a.Tick(l, true, t + 1) == MapAsk::Act::none);
+    CHECK(LetGoWanted(l, a.phase() == MapAsk::Phase::held, false));
+    l.in_hands = false;
+    CHECK(a.Tick(l, true, t + 2) == MapAsk::Act::ask);
+    for (int i = 0; i < 4; ++i) {
+        MapAsk b;
+        b.WantRelayed("KokiriForest_Adult", "Start", "HyruleField_Adult", t);
+        Local g = l;
+        if (i == 0) g.loading_banc = true;
+        if (i == 1) g.load_pending = true;
+        if (i == 2) g.reserved_banc = "KokiriForest_Adult";
+        if (i == 3) g.scene = "KokiriForest_Adult";
+        CHECK(b.Tick(g, true, t + 1) == MapAsk::Act::overtaken);
+        CHECK_FALSE(b.active());
+        CHECK_FALSE(b.why().empty());
+    }
+    MapAsk own;   // our own ask still waits for a load to end
+    own.Want("KokiriForest_Adult", "Start", false, t);
+    l.loading_banc = true;
+    CHECK(own.Tick(l, true, t + 1) == MapAsk::Act::none);
+    CHECK(own.active());
+}
+
+TEST_CASE("held: another event is asked again once our Link stands, else dropped with a reason") {
+    using namespace CoopTeleport;
+    Local l = At("HyruleField_Adult", 1, 2, 3);
+    l.link = true;
+    l.in_hands = true;
+    HeldAsk ask;
+    ask.name = "Demo_Story";
+    ask.args.push_back({"Who", "Saria", false});
+    ask.starter = 0x1234;
+    HeldAsks h;
+    CHECK(h.Keep(ask, "HyruleField_Adult", kS));
+    CHECK_FALSE(h.Keep(ask, "HyruleField_Adult", kS));   // its asker asks every frame
+    CHECK_FALSE(h.Tick(l, false, 2 * kS).ask);
+    l.in_hands = false;
+    CHECK_FALSE(h.Tick(l, true, 2 * kS).ask);            // a map change goes first
+    const auto act = h.Tick(l, false, 2 * kS);
+    REQUIRE(act.ask);
+    CHECK(act.ask->starter == 0x1234);
+    REQUIRE(act.ask->Find("Who") != nullptr);
+    CHECK(*act.ask->Find("Who")->text == "Saria");
+    CHECK(h.empty());
+
+    CHECK(h.Keep(ask, "HyruleField_Adult", kS));         // its asker asked again and was heard
+    CHECK(h.Taken("Demo_Story"));
+    CHECK(h.empty());
+    CHECK(h.Keep(ask, "KakarikoVillage_Adult", kS));     // another map now
+    CHECK(h.Tick(l, false, 2 * kS).dropped.size() == 1);
+    CHECK(h.Keep(ask, "HyruleField_Adult", kS));
+    l.event = true;
+    CHECK(h.Tick(l, false, kS + HeldAsks::kMostUs - 1).dropped.empty());
+    CHECK(h.Tick(l, false, kS + HeldAsks::kMostUs).dropped.size() == 1);
+}

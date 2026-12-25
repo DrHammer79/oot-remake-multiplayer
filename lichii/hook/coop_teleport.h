@@ -326,6 +326,64 @@ private:
 // is ended now (CoopLiftPlayerGame::LetGo). Not under a menu, an event, a load or a held world: nothing is asked then.
 bool LetGoWanted(const Local& local, bool map_held, bool travelling);
 
+// carried-warp-269: an event the GAME asks for (its own teleport, a loading zone, a story scene) while another player
+// holds our Link. The gates above hold only our own asks; the game's went through, waited for ever for a Link the
+// carrier copy's Lifter keeps, and the picture stayed black. Asked for at the event request (main+0xd7a820): refused
+// there (the manager's own "not taken"), the lift let go, then asked again by us, as an area trigger asks once.
+// Only our Link HELD by another: a carrier's own events are the game's (row 448).
+enum class HeldNow : std::uint8_t {
+    free,
+    landing,  // out of the hands (thrown, let go) and not standing yet: only a map change waits
+    hands,    // in the hands: every event waits
+};
+inline constexpr std::string_view kMapChangeEvent = "Dm_SY_BancChangeGo";
+// Whether the game's request of `name` is refused now. A void-out (or any other scene) of a thrown Link goes through:
+// no Lifter holds it any more.
+bool HeldRefuses(HeldNow held, std::string_view name);
+// An event its own asker asks for every frame while its reason lasts (the void-out, the edge of the map): refused in
+// the hands, never asked again by us, as its reason may be over once our Link stands.
+bool AskerRepeats(std::string_view name);
+
+// One such request, copied before it is refused.
+struct HeldAsk {
+    struct Arg {
+        std::string name;
+        std::optional<std::string> text;  // a string; none: a bool
+        bool flag = false;
+    };
+    std::string name;
+    std::vector<Arg> args;
+    std::uint64_t starter = 0;  // the actor linked as its starter, 0 none
+    bool whole = true;          // false: something in it could not be copied: not asked again by us
+    const Arg* Find(std::string_view arg) const;
+};
+
+// The held requests that are not map changes (those go to MapAsk), asked one by one once our Link stands.
+class HeldAsks {
+public:
+    static constexpr std::uint64_t kMostUs = 20'000'000;
+    static constexpr std::size_t kMost = 4;
+    // False: already kept, or no room.
+    bool Keep(HeldAsk ask, std::string scene, std::uint64_t now_us);
+    // The game took this event after all (its asker asked again): not asked by us. True: one was kept.
+    bool Taken(std::string_view name);
+    bool empty() const { return kept_.empty(); }
+    struct Act {
+        std::optional<HeldAsk> ask;                                   // to ask the game for now
+        std::vector<std::pair<std::string, const char*>> dropped;     // name, why (for the log)
+    };
+    // One frame. `map_change`: a map change waits or runs: it goes first.
+    Act Tick(const Local& local, bool map_change, std::uint64_t now_us);
+
+private:
+    struct Kept {
+        HeldAsk ask;
+        std::string scene;
+        std::uint64_t since_us = 0;
+    };
+    std::vector<Kept> kept_;
+};
+
 // Row 329: the game has reserved a scene load that has not begun yet
 // (Sequence_ReservedNextBanc names a scene other than this one, no load runs):
 // the gap of a frame or two between a map change event's end and its load. A
@@ -585,10 +643,14 @@ public:
     static constexpr std::uint64_t kAgainUs = Trip::kEventAgainUs;
     static constexpr int kMaxAsks = Trip::kMaxEventAsks;
     enum class Phase : std::uint8_t { none, held, asked, taken, failed };
-    enum class Act : std::uint8_t { none, ask, again, failed };
+    // overtaken: a relayed ask is dropped, the game changes the map itself (why()).
+    enum class Act : std::uint8_t { none, ask, again, failed, overtaken };
 
     // A new ask (replaces any other).
     void Want(std::string scene, std::string start, bool retry, std::uint64_t now_us);
+    // carried-warp-269: the game's own map change, refused while our Link was held in the scene `from`. Dropped when the
+    // game makes a map change before our first ask (its asker asked again): never a second one after its load.
+    void WantRelayed(std::string scene, std::string start, std::string from, std::uint64_t now_us);
     void Drop();
     // One frame (game: the game's main is known). ask: ask the map change event now, then Asked. again: the last
     // ask was not taken, held again (log only). failed: given up (why()).
@@ -622,6 +684,7 @@ private:
     std::string pending_;
     bool pending_asked_ = false;   // the one uncounted pending_event ask was made
     bool event_since_ = false;     // an event ran after the last ask: what its refusal showed is out of date
+    std::optional<std::string> relayed_from_;  // WantRelayed: the scene it was asked in
     void Fail(std::string why);
 };
 
