@@ -1486,6 +1486,7 @@ TEST_CASE("boss scenes: row 361: outside while the fused Twinrova stands in our 
     for (const bool fused : {true, false}) {
         CAPTURE(fused);
         Director d;
+        d.SetDoorEntry(true);  // off by default
         d.Receive(Scene(1, kTwinrova, proto::BossSceneKind::intro_start, in_room, spirit));
         d.Receive(Scene(1, kTwinrova, proto::BossSceneKind::intro_end, in_room, spirit));
         d.Tick(Local{}, {}, 20'000'000);  // elsewhere
