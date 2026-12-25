@@ -269,6 +269,10 @@ void DropLoneAsks(std::vector<Request>& ours, std::uint32_t rooms);
 // Whether our game's ask of `name` is refused now: the death (flow or setting) of a boss in RefusedDeaths,
 // or the intro of a fight our game is in already.
 bool RefuseAsk(std::string_view name);
+// A402: `name` is a story scene's ask (docs/heroes-villains.md: a Villain changes no story flag): a Dm_ cutscene, a
+// Great Deku Tree or spiritual stone scene, or a setting that plays one. Never an exit or another system scene, and
+// never a boss's own (those have their rules above). RefuseAsk refuses them while CoopLiveEvents::TheSpiritStory is on.
+bool StoryName(std::string_view name);
 // fix-phantom-intro-replay-0152: the "the game asked the event" lines. A room whose ask is refused asks again every
 // frame (18,229 lines in 6 minutes): an event's refusal is said once, and again only when who refused it changed
 // (`by_us`: RefuseAsk) or the event was taken in between. A taken ask is always said. One caller thread.

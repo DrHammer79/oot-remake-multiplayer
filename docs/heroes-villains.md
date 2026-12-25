@@ -214,6 +214,10 @@ loads dungeon rooms around him, takes loading zones and holds the camera; the fa
 - **The pad**: the stick flies, **X rises, B sinks**, the camera stick, Z-target, the pause buttons and the forms button
   (hop, below). Y, R items and the shield are kept from the game. A is let through only at a ladder, climb or crawl
   prompt (and at a boss door that only opens by hand, "Boss rooms" below), so a spirit never talks, opens, lifts or picks up: a Villain changes no story flag and no item.
+  A flying spirit is seen by areas (their exits), so its game's own asks for a story scene are refused (`CoopBossScenes::StoryName`:
+  `Dm_` cutscenes, the Great Deku Tree's and the spiritual stones' scenes, `CoopLiveEvents::TheSpiritStory`): none starts,
+  none is marked played, no Hero is pulled in or held. Exits (`Dm_SY_`), boss scenes (their own rules below) and what
+  the module asks itself, a Hero's scene among them, pass. In an enemy's body areas do not see the hidden Link.
   The game's action prompt is hidden wherever A does nothing (`CoopHvSpirit::HidesPrompt`, patch 0062's word).
 - **The spirit yields** (design-hv-villain-world-0143 V1, rows 941 942; `CoopHvSpirit::Yield`): while the game owns
   our Link the spirit takes its hands off. In an event or a menu (a text box, a pickup's text, a shop, the pause menu)

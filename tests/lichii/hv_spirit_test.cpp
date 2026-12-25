@@ -1371,3 +1371,10 @@ TEST_CASE("hv spirit: our own Navi is not drawn beside the fairy, and comes back
     CHECK(h.Frame(g, second, false) == Hide::Did::shown);
     CHECK(g.words[second + flags] == 0x5u);
 }
+
+TEST_CASE("A402: only a Villain's spirit in a session starts no story scene") {
+    CHECK(sp::Storyless(true, true, false));
+    CHECK_FALSE(sp::Storyless(false, true, false));  // a Hero
+    CHECK_FALSE(sp::Storyless(true, false, false));  // solo
+    CHECK_FALSE(sp::Storyless(true, true, true));    // in an enemy
+}

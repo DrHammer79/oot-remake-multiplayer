@@ -732,6 +732,7 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<st
         g.stays = {};
         g.put_out = {};
         CoopBossScenes::LoneRooms().store(0, std::memory_order_release);
+        CoopLiveEvents::TheSpiritStory().Set(false);
         return;
     }
     const bool was_on = s.on.exchange(true, std::memory_order_acq_rel);
@@ -808,6 +809,9 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<st
         }
     }
     const bool yielding = g.yield_why != sp::YieldWhy::none;
+    for (const std::string& name : CoopLiveEvents::TheSpiritStory().TakeRefused()) {
+        Say("our game asked the story scene " + name + ": refused, a spirit starts none");
+    }
 
     // The Heroes, as down but not out builds its teammates (coop_dbno_game.cpp).
     std::vector<CoopDbno::Teammate> heroes;
@@ -854,6 +858,13 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<st
             LoneHall(ours && scene, scene ? std::string_view(*scene) : std::string_view{},
                      CoopBossScenes::HallFight().load(std::memory_order_acquire));
         CoopBossScenes::LoneRooms().store((lone ? 1u << boss_room->index : 0u) | hall, std::memory_order_release);
+        // A402: a flying spirit starts no story scene (a Villain changes no story flag). In an enemy's body our
+        // areas see no one (Link's area sensor is no-hit), so nothing to refuse there.
+        const bool storyless = sp::Storyless(villain, session != nullptr, formed);
+        if (storyless && !CoopLiveEvents::TheSpiritStory().On()) {
+            Say("story scenes our game asks itself are refused while we are a spirit (a Hero's scene still plays)");
+        }
+        CoopLiveEvents::TheSpiritStory().Set(storyless);
         const bool say = lone && in_boss_room;
         if (say && !g.lone_said) {
             Say("in the boss room of " + *scene + " before any Hero: our game asks no intro there");
