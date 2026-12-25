@@ -580,6 +580,7 @@ carried kind), one-module triggers (WasQuickGuarded, IsWeakPointOpen, IsEscape),
 ## Boss target steer, phase 0 proof (design-boss-target-steer-0142, 2026-12-12)
 
 Read only; nothing is set. The boss owner's game logs `coop: boss aim:` lines (`CoopBoss::AimFrame`,
+its own caller in every session since A261, before that only once a `_Pvp` body had been seen;
 `CoopBossWatch::AimWatch`, tests `tests/lichii/boss_watch_test.cpp`): once a second per boss it owns while another
 player's body is in its scene, who Target slot 0 names (`ours`, `copy Pn` = player n's real-Player copy,
 `puppet Pn` = their pack puppet or _Pvp donor, `other`, `none`) with the slot's raw words and that second's
@@ -611,6 +612,91 @@ name):
 | Dead Hand (mini-boss) | hand: `OneShotEnemyRequestPredationEatDamageToPlayer`, `OneShotEnemyRequestRestraintSuperArmorEndToPlayer`, `QueryIsPlayerChild` | open |
 
 A boss with an open N4 keeps its turn row and is not steered (design section 2).
+
+**The small enemies of a fight** (larvae-targets, 2026-12-23; `CoopBossAim::kSharedHelpers`, `HelperShare`). Gohma's
+larvae and King Dodongo's babies all run in the boss owner's game, and their own search keeps the first Link it sees, so
+a whole brood went at one player. Their hits on another player's copy were dropped too (only bosses were listed). While
+a boss of their group lives on the walk and another player's body is here, the owner's game shares them out: whoever hit
+one has it for 4 s, else it keeps its player, else it takes the one with the fewest (the nearest of those); one helper a
+frame moves over while two players differ by 2 or more, so a player who comes back gets a share. The pick goes into slot
+0 through the same gate and the same target set as a boss's (`Refiller`: bosses first, one ask at a time), and the pick and the hits ride
+the helper's own samples (`aim`, `aim_kinds`). No keeper, refill, fight place or watch line. Alone: the game's own choice.
+Lines: `boss helper: <actor> goes at P<n>'s copy (its share, ...)`. Tests: `boss_aim_test.cpp` ("boss helpers"),
+`objects_test.cpp` (larvae-targets).
+
+First game run (NEXT2-193, 2026-12-23): the larvae were shared out with the players well apart; three faults, fixed in
+larvae-targets-2, **not yet proven in a game**:
+
+- *Whoever hit one was never followed.* The hits were stamped with the server's clock and asked for on our steady clock,
+  so a hit was never "of the last 4 s". The aim board now runs on our steady clock only (`CoopEvery::NowUs`). This was so
+  for every steered boss too: the "last hitter" rule works from now on, and a hit on another player's copy is no longer
+  dropped (or kept too long) when the server's clock is ahead of (or behind) ours. A helper's hitter goes in at once
+  (`Pick::close`): the wait of 4 s after a change is as long as the hit counts.
+- *King Dodongo's babies got no share.* His fight's babies are `Enemy_DungeonBoss_Dodongo_SpawnBabyDodongo`, which was
+  not listed, and their reach 0 (any distance) was read as 0 m.
+- *A helper that was hit kept its player through a whole bite.* The attack its samples send stays on after a reaction
+  until its next attack is over (for boss turns). The share-out reads this frame's attack or reaction only
+  (`Seen::own_attack`), so it can turn between two bites; what the samples send is unchanged.
+
+Second game run (NEXT2-204, 2026-12-23): the share was right in the log, and the larvae still ran at the nearest player.
+Their AI chooses again and again (`EnemyCommonTargetSearchAndSetModule`, update main+0x837f80 -> main+0x838170) and writes
+its choice into slot 0 with main+0x88eb10, over what we had set; the gate then left the game's own choice alone for 4 s.
+Now that write is answered (`lichii/hook/coop_target_hold.h`; Hookshot wrap 21, patches-v4 0102, so it needs a game built
+with it): while slot 0 of a shared helper holds the player its share gives it, the choice of **another player** is not
+run. All other slots, actors and targets (a bomb a baby eats) run as shipped. The hold ends in the frame the share moves
+to another player, when the held player is down, away, a spirit or gone, when the helper is gone, when nobody else is
+here, and by itself 0.5 s after the last share-out. `LICHII_COOP_TARGET_HOLD=0` turns it off. A hit by the player a helper
+goes at already is told too (`Pick::hit_new`: `goes at ... (hit it, ...)`). Lines: `boss helper: the game's own choice of a
+target is wrapped / is not wrapped`, `... the game's own choice of another player refused <n> times`. Tests:
+`target_hold_test.cpp`, `boss_aim_test.cpp`, `module_test.cpp`. **Not yet proven in a game.**
+
+The hold starts with our first Set, so in a game with the wrap the AI's own choice neither starts nor restarts the 4 s
+wait of the gate for a helper (`TargetGate::Frame::held`): our pick goes in on the next frame outside its attack, and
+again when the AI emptied the slot and chose someone else. Only our own changes stay 4 s apart. A slot that holds no
+player (a baby's bomb) is left alone. In that run the same larva went from one player to the other and back: while a
+player's own game is in an event or loads they may not be chosen, so their helpers go to the others, and one comes back
+when they do. The line says why now: `goes at ... (its share: <why>, ...)`, and
+`boss fighters: P<n> in / out: <cause>` tells each time a player may or may not be chosen any more.
+
+Third game run (NEXT268, 2026-12-24): the wrap was asked 3202 times and refused nothing. main+0x88eb10's data holds at
++0xd0 not the actor but the game's perceived object (its id at +0x10, an ActorLink in it: record +0x210, generation
++0x218); the actor is read through that link now (`CoopTargetHold::ChosenActor`). The hold also covers a guest's copies of
+the helpers, whose own AI chose over the owner's pick in the same way. In that run our own Link was no fighter in the
+first frame after the game had stood still (its address is trusted for 1.5 s of wall clock), and its larva went to the
+other player for good. What a walk saw of our Link (address, life, condition) and the hold itself are now stale only when
+the game also went on for 30 presents without a new reading (`CoopFresh::Stamp`), so a hitch no longer drops them. The
+`refused` line also counts the writes let through, and `boss fighters: our Link in / out: <cause>` is said too.
+The places of the bosses' fights (FIGHT KEEP: another player's copy stays at their place through an action) had the same
+clock, one second, and have the same rule now. The `boss fighters` line names the one condition that keeps a player out.
+
+Fourth game run (NEXT304): the larvae still ran at the guest. About every second choice of the AI was let through. Read in
+the search main+0x838170: (1) the AI empties the slot between two behaviours (the clear main+0x891ca0), and the hold
+refused only while the slot held our player; (2) the search writes its outputs (x22: place, kind +0x0c, turn +0x10,
+perceive data +0x18, "the same as before" +0x20) before the slot, so after a refused write they still named the guest;
+(3) "the same" compares the slot's perceived id (+0xd0), which ActorLink::Set does not change. Now the choice is answered
+(`CoopTargetHold::Table::Ask`): when the enemy perceives the player our share gives it (`[[actor+0x270]+0x330]+0x40`, one
+list per sense), that player's perceive data goes into the game's own write and into the outputs, also for an empty slot.
+Our own set is the game's whole one (`Refiller`, main+0x88efe0: link, id and perceived id +0xd0), so "the same" is right after it too. An enemy that does not perceive that player: refused as before while the slot
+holds them, else let through. The line: `... answered with ours <n> times, refused <n> (...)`.
+A small enemy keeps its player also when that player is within 3 m of our Link, in lift reach or in an action: with small
+enemies in the fight their copy is then kept in place, hidden, instead of parked 500 m up (`FightKeepHelpers`); not while somebody carries them. For the
+bosses such a player is still out (N1). **Not yet proven in a game.**
+King Dodongo's babies had no `goes at` line in that run because the larvae before them had used up the first lines: each
+kind of small enemy counts its own lines now, and one whose target slot does not read is told (`not shared out`).
+
+**One bite hurts once** (larvae-targets; bosses and small enemies). The copy in the hurt player's own game can hit their
+Link itself, and the owner's word of the same hit then comes inside the invincible frames of the first. The game refuses
+it, and `GivePvp` wrote it to the life all the same (row 388, a rule for players' hits). A hit from `TakeOurs` is now
+asked with `CoopPvp::Refused::drop`: a refused one is not written and its waiting replay is withdrawn. Players' hits are
+written as before. Line: `the game did not take the hit of <q> ...; nothing written`. Tests: `pvp_test.cpp`.
+
+| Small enemy | Target nodes of its AI | Shared out |
+|---|---|---|
+| `Enemy_Gohma_Larva` | place, direction, distance, validity | yes |
+| `Enemy_BabyDodongo` | the same; `QueryPerceptionFilterConditionIsPlayerInteracted` is its bomb pick | yes |
+| `Enemy_DungeonBoss_Dodongo_SpawnBabyDodongo` | not read apart; in the run they dig out, run at a Link and bite | yes (no target slot: nothing is set) |
+| Barinade's jellyfish and arms, `Enemy_Shabom_BigOctoChild` | none: no target slot in their AI | nothing to share |
+| `Enemy_MiddleBoss_Poe_Meg_Dummy` | slot used to go round with Meg (`ExecutePoeMegFollowMoveTargetPos`) | no: they follow Meg |
 
 Built (build-boss-aim-0144, phases 1-3): the steered bosses are `CoopBossAim::kSteeredBosses` (Gohma, King Dodongo,
 Barinade, Volvagia, Ganon and his second half), each with a no-turn row (`TurnRule::steered`). In the owner's game
@@ -653,13 +739,27 @@ game:** that the boss keeps going at the close player after the re-set.
 Refill (design-boss-twinrova-ganondorf-0144 phase G1, with `boss_steer_all`): a steered boss whose slot 0 held an actor
 this fight and holds none for 3 s gets a player put back, again every 3 s while it lasts (never in an event or its
 stun; judged by the slot, never by stillness), also with nobody else here. Our own Link first when it is up (its attack
-permission is sure), else the policy's pick. The game's own call: main+0x9dfe50 (slot, src) as
-`OneShotTargetSetTargetInfoByPtr` runs it, with src a block of ours (the game's malloc, once) holding the image the
-game's own clear leaves, kind 2, affiliation 3 (Player), the actor's id (+0x458) and a link bound by ActorLink::Set
-(two calls, two frames). Read in the main dump: main+0x9df6c0 copies src's link, id and +0x20..+0xdf (affiliation
-too), so the affiliation is ours to give. Line: `boss aim: <boss> refill: slot 0 holds no actor (kind n): <who> put
+permission is sure), else the policy's pick. The game's own call: main+0x88efe0 (slot, link, options), as
+its node `OneShotTargetSetFromActor` runs it, with a link of ours (the game's malloc, once) bound by ActorLink::Set (two
+calls, two frames) and options: with sight the game's
+own constant (main+0x4d414a0: follow, sense 1), without sight (Morpha, an Iron Knuckle, a Lizalfos; A261) follow with
+sense 0 (the system sense, which every perception has), with no perception follow unseen. It takes id, affiliation and
+places from the actor and sets bit 0 of the slot's +0x12c; the game's tick of the slots (main+0xd4680) renews the places
+(+0x20.., the AI's `LastUpdatedPos`) only with that bit, while the enemy senses the actor. The call used before
+(main+0x9dfe50, a copy of another slot) left the places 0,0,0 and the bit clear, so a refilled enemy or boss named a
+player and aimed at the map's origin (A261; read in the main dump, not yet seen fixed in a game). Line: `boss aim: <boss> refill: slot 0 holds no actor (kind n): <who> put
 back`; the live proof is the next watch line's `kind=2` and an attack after it. N2's permission risk: a second idle at
 the same copy with no act at it since the first keeps that copy out 60 s instead of 10 s (`idle at Pn twice`).
+
+Plain enemies, slot 0 and the parked body (NEXT2-274, an Iron Knuckle hit by another player; not yet seen fixed in a
+game). Slot 0 of an enemy of ours can name another player's real Player, which is parked 500 m up while their donor
+shows an action: the enemy then waits for good. Read each frame for every enemy of ours while another player is here
+(`Table::OurEnemies`; not the steered bosses, nor those of `kNotSteered`: Twinrova and the sisters, Dark Link, Dead Hand,
+the Gerudo thieves): the players it names keep their real
+Player in place as in a boss fight (`CoopPuppet::SetAimedPlayers`). Parked away all the same (within 3 m of our Link, a
+cutscene, a carry), our Link is put in the slot after 3 s if he is within 20 m. And an enemy with an empty slot that
+another player's hit wakes goes at the hitter (`CoopBossAim::WokenBy`): its own AI took the first body it perceived.
+Line: `boss aim: <enemy> woken by Pn's hit, slot 0 names <who>: Pn put in it`.
 
 Morpha (design-boss-darklink-morpha-0144 phase C1, in `kSteeredAllBosses`): her `QueryTargetIsSwim` picks her attack
 from her target's swimming, so another player is a candidate only while their own game says they are on land (the

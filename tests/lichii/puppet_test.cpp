@@ -20,6 +20,7 @@
 
 #include "coop/host/player_reader.hpp"
 #include "coop/presence/presence.hpp"
+#include "coop_fresh.h"
 #include "coop_show_delay.h"
 #include "coop_char_colours.h"
 #include "coop_look_share.h"
@@ -11298,6 +11299,7 @@ TEST_CASE("fight keep T1: an action in a boss fight keeps their real Player at t
         CoopPuppet::PlannerSettings s;
         s.native_player = true;
         s.fight_keep = on;
+        s.no_lift_actors = {"Npc_Player_NoLift"};  // (a pack that lifts)
         Planner p(s);
         std::vector<CoopPuppet::Remote> remotes(1);
         remotes[0].number = 2;
@@ -11336,6 +11338,37 @@ TEST_CASE("fight keep T1: an action in a boss fight keeps their real Player at t
         CHECK(t.fight_keep == on);
         plan(now += 20);
         CHECK(CoopPuppet::FightCandidatePlace(2).has_value() == on);
+        // larvae-targets-2-5: 2.5 m from our Link: parked away (N1), but kept while small enemies are in the fight, as their
+        // target only.
+        ours = {12.5f, 0.0f, 10.0f};
+        CHECK_FALSE(plan(now += 20).fight_keep);
+        plan(now += 20);
+        CHECK_FALSE(CoopPuppet::FightCandidatePlace(2, true).has_value());
+        CoopPuppet::SetFightPlaces({CoopPuppet::Vec3{20.0f, 0.0f, 10.0f}}, 0, true);
+        CHECK(plan(now += 20).fight_keep == on);
+        plan(now += 20);
+        CHECK(CoopPuppet::FightCandidatePlace(2, true).has_value() == on);
+        CHECK_FALSE(CoopPuppet::FightCandidatePlace(2).has_value());
+        // In lift reach the same; carried by our Link: their hidden body is not put on our Link.
+        CoopPuppet::WatchGamePlaces(true);
+        ours = {11.0f, 0.0f, 10.0f};
+        CHECK(plan(now += 20).fight_keep == on);
+        CoopPuppet::SetGameHolds(2);
+        CHECK_FALSE(plan(now += 20).fight_keep);
+        CoopPuppet::SetGameHolds(0);
+        CoopPuppet::WatchGamePlaces(false);
+        ours = {60.0f, 0.0f, 10.0f};
+        CoopPuppet::SetFightPlaces({CoopPuppet::Vec3{20.0f, 0.0f, 10.0f}});
+        plan(now += 20);
+        if (on) {
+            // The game stood still for over a second (run NEXT268): no presents, still the same fight, still a candidate.
+            std::this_thread::sleep_for(std::chrono::milliseconds(1050));
+            CHECK(plan(now += 20).fight_keep);
+            // Presents went on without a word of a fight (a load): over.
+            for (std::uint64_t i = 0; i < CoopFresh::kWalkPresents; ++i) CoopFresh::Present();
+            CHECK_FALSE(plan(now += 20).fight_keep);
+            CoopPuppet::SetFightPlaces({CoopPuppet::Vec3{20.0f, 0.0f, 10.0f}});
+        }
         // N1: our Link within 3 m of them: parked as today (our Link's place stands for theirs).
         ours = {11.0f, 0.0f, 11.0f};
         CHECK_FALSE(plan(now += 20).fight_keep);
@@ -11364,6 +11397,15 @@ TEST_CASE("fight keep T1: an action in a boss fight keeps their real Player at t
         CoopPuppet::SetFightPlaces({CoopPuppet::Vec3{60.0f, 0.0f, 10.0f}});
         CHECK_FALSE(plan(now += 20).fight_keep);
         CoopPuppet::SetFightPlaces({});
+        // NEXT2-274 case 1: no boss here, but an enemy of ours (an Iron Knuckle) goes at their real Player.
+        CoopPuppet::SetAimedPlayers(1u << 3);
+        CHECK_FALSE(plan(now += 20).fight_keep);  // (at another player)
+        CoopPuppet::SetAimedPlayers(1u << 2);
+        CHECK(plan(now += 20).fight_keep == on);
+        ours = {11.0f, 0.0f, 11.0f};
+        CHECK_FALSE(plan(now += 20).fight_keep);  // (N1, as in a boss fight)
+        ours = {60.0f, 0.0f, 10.0f};
+        CoopPuppet::SetAimedPlayers(0);
         remotes[0].anim = CoopPuppet::Anim{"Move"};
         plan(now += 20);
     }

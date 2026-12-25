@@ -922,6 +922,12 @@ inline constexpr float kFightKeepNearM = 3.0f;
 inline bool FightKeep(bool in_fight, float area_m, float our_link_m, bool held = false) {
     return in_fight && (held || (area_m <= kFightKeepAreaM && our_link_m > kFightKeepNearM));
 }
+// larvae-targets-2-5: with small enemies in the fight a player in an action, or in lift reach, is kept in place near our Link
+// too: a larva keeps its player until they are downed, gone or truly hidden, and 500 m up it could not perceive them.
+// Bosses still leave such a player out (FightCandidatePlace without `helper`).
+inline bool FightKeepHelpers(bool helpers, bool in_fight, float area_m) {
+    return helpers && in_fight && area_m <= kFightKeepAreaM;
+}
 // Where a parked real Player is put: 'lift' above its place, or at its place when kept for a fight.
 inline Vec3 ParkSpot(const Vec3& place, bool fight_keep, float lift) {
     Vec3 spot = place;
@@ -3395,16 +3401,26 @@ void SetDownedPlayers(std::uint32_t bits);
 // not up) or away (paused, loading, a cutscene, a menu, dead), as of the last Publish. Any thread.
 std::uint32_t UnfightablePlayers();
 // design-boss-target-all-0151 T1: the places of the steered bosses in their fight in our scene (ours and copies), from
-// the boss aim walk once a frame (CoopBoss::AimFrame); an old word (kFightPlacesMs) counts as no fight. Any thread.
+// the boss aim walk once a frame (CoopBoss::AimFrame); an old word (kFightPlacesMs and 30 presents) is no fight. Any thread.
 // fix-meg-height-0152: held: bit n = a boss of ours holds player n's copy as the target of its own search.
-void SetFightPlaces(std::vector<Vec3> places, std::uint32_t held = 0);
+// `helpers`: small enemies that are shared out (CoopBossAim::SharedHelper) are in it too.
+void SetFightPlaces(std::vector<Vec3> places, std::uint32_t held = 0, bool helpers = false);
+bool FightHelpers();
 // Such a boss holds player 'number''s copy now (as fresh as the places). Any thread.
 bool FightHeld(std::uint8_t number);
+// NEXT2-274: the players (bit n = player n) whose real Player an enemy of ours goes at (its Target slot 0) or whose hit
+// just woke one: parked for an action it stays at their place as in a boss fight. From the same walk; ages the same.
+void SetAimedPlayers(std::uint32_t bits);
 // The nearest fight place to 'at' in metres; none: no fight here.
 std::optional<float> FightAreaM(const Vec3& at);
 // Player 'number''s sampled place while their real Player is a body a boss may aim at (shown, or kept in place for a
 // fight: FightKeep), as of the last plan; none while it is parked away (a cutscene, lift reach, a carry...). Any thread.
-std::optional<Vec3> FightCandidatePlace(std::uint8_t number);
+// `helper`: as a small enemy's target (larvae-targets-2-5): also one kept in place near our Link (N1) or in lift reach.
+std::optional<Vec3> FightCandidatePlace(std::uint8_t number, bool helper = false);
+// Why the last plan had no place for them (its park's or show's own word). Any thread; a literal.
+const char* FightOutWhy(std::uint8_t number);
+// Kept by the plan, but the put parked it away (a throw, a horse): why FightCandidatePlace has nothing (a log line's).
+bool FightNotPut(std::uint8_t number);
 // The put's word: how far a kept real Player stood from its put spot (the 'fight keep' line's max). Any thread.
 void NoteFightKeepOff(std::uint8_t number, float metres);
 // The put's word (review B1): the plan kept player 'number' but the put parked it away (a throw, a horse): no candidate.

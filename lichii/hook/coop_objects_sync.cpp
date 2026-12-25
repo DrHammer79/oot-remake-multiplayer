@@ -20,6 +20,7 @@
 #include "coop_enemy_base.h"  // design-enhanced-enemies-shared 5: a custom enemy by its base
 #include "coop_enemy_forms_unlock.h"
 #include "coop_enemy_shots.h"
+#include "coop_every.h"  // larvae-targets-2: the aim board's clock
 #include "coop_gold_mode.h"
 #include "coop_guard.h"
 #include "coop_kill_gate.h"
@@ -2277,13 +2278,14 @@ std::vector<EnemyCopy> Sync::Creates() const {
     std::vector<EnemyCopy> out;
     for (const auto& [key, d] : decided_) {
         // design-child-ids-0142 phase 1: a child named by its slot is our own maker's actor there (bound: never
-        // made), or made by name only once our maker had kSlotWaitUs to fill the slot itself.
+                // made), or made by name only once our maker had kSlotWaitUs to fill the slot itself. Once made by name it stays
+        // listed: leaving our walk for a moment must not start the wait again (the director deletes a copy that is not listed).
         // A336: one made by name before our maker's own took its place: deleted, and its key free to be made again.
         if (d.slot_bound && d.replaced) {
             out.push_back({key, d.name, d.position, true, 0, false, false, true});
             continue;
         }
-        if (d.slot && (d.slot_bound || (d.address == 0 && last_tick_us_ < d.got_us + kSlotWaitUs))) {
+        if (d.slot && (d.slot_bound || (!d.by_name && d.address == 0 && last_tick_us_ < d.got_us + kSlotWaitUs))) {
             continue;
         }
         if (d.slot && d.dead && d.address == 0) {
@@ -2909,6 +2911,42 @@ std::vector<CoopBossWatch::Read> Sync::BossWatchReads(std::uint64_t now_us) cons
             r.parts_ours = alive_here;
             r.parts_owner = alive_owner;
         }
+        out.push_back(std::move(r));
+    }
+    return out;
+}
+
+std::vector<CoopBossWatch::Read> Sync::BossHelperReads(std::uint64_t now_us) const {
+    std::vector<CoopBossWatch::Read> out;
+    if (self_ == 0) {
+        return out;
+    }
+    const auto dead = [](const Object& o) { return o.owner_life_zero || o.dead_at != 0; };
+    for (const auto& [address, o] : objects_) {
+        const GroupPart* part = CoopBossAim::SharedHelper(o.name) ? PartOf(o.name) : nullptr;
+        if (part == nullptr || dead(o)) {
+            continue;
+        }
+        const bool fight = std::any_of(objects_.begin(), objects_.end(), [&](const auto& e) {
+            const Object& b = e.second;
+            return IsBoss(b.name) && !dead(b) &&
+                   std::find(part->roots.begin(), part->roots.end(), CoopEnemyBase::Of(b.name)) != part->roots.end() &&
+                   (part->reach <= 0.0f ||  // (0: any distance, as in GroupsOf)
+                    CoopBossAim::Distance(b.position, o.position) <= part->reach);
+        });
+        if (!fight) {
+            continue;
+        }
+        CoopBossWatch::Read r;
+        r.key = address;
+        r.actor = o.name;
+        const auto owner = owners_.find(o.id);
+        r.owner = owner != owners_.end() ? owner->second.player : 0;
+        r.copy = r.owner != 0 && r.owner != self_;
+        r.event = o.event_until > now_us || o.own_event_until > now_us || o.owner_event_until > now_us;
+        // larvae-targets-2: this frame's attack or reaction only. `attacking` stays on after a reaction until its next
+        // attack is over (boss turns, AttackSequence): a small enemy that was hit kept its player through a whole bite.
+        if (!r.copy) r.attacking = o.own_attack ? o.own_attack : o.attacking;
         out.push_back(std::move(r));
     }
     return out;
@@ -4200,6 +4238,7 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
         }
         o.shots = s.shots;
         o.attacking = AttackWithRally(s, rally_makers);
+        o.own_attack = s.own_attack;
         o.aims_at_other = s.aims_at_other;  // fix-owner-bounce-guard-0144
         o.aim_player = s.aim_player;
         o.aim_none = s.aim_none;
@@ -4846,6 +4885,7 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
         }
         o.shots = s->shots;
         o.attacking = AttackWithRally(*s, rally_makers);
+        o.own_attack = s->own_attack;
         o.aims_at_other = s->aims_at_other;  // fix-owner-bounce-guard-0144
         o.aim_player = s->aim_player;
         o.aim_none = s->aim_none;
@@ -4888,6 +4928,7 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
                 continue;
             }
             d.address = s->address;
+            d.by_name = !d.slot_bound;
             o.id = d.id;
             o.slot = d.slot;
         } else if (slot_call == SlotCall::bind) {

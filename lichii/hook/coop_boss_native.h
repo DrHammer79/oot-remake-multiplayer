@@ -1171,6 +1171,20 @@ public:
         std::uint32_t put_backs = 0;  // its drift rule's put-backs so far (rca-lizalfos-end-died-verb-drift-0144)
     };
     std::vector<CopyVerb> CopyBrainVerbs() const;
+    // The enemies of ours in a fight, not dying, no event. `taken` (A253): ours since a hand-over at most kTakenSteps
+    // ago, an attack within kFoughtSteps before it or any since. Else (A261): an attack in the last kFoughtSteps.
+    // CoopBoss::AimFrame gives one whose target cannot fight any more a new one (not a steered boss: Steer does).
+    struct OurFight {
+        std::uint64_t actor = 0;
+        std::string name;
+        bool taken = false;
+        bool fights = false;  // (OurFights: always; `taken` or an attack lately)
+    };
+    std::vector<OurFight> OurFights() const;
+    // Every enemy of ours, not dying, no event, in a fight or not (NEXT2-274: whose body its slot 0 names).
+    std::vector<OurFight> OurEnemies() const;
+    static constexpr std::uint64_t kFoughtSteps = 1800;  // 30 s
+    static constexpr std::uint64_t kTakenSteps = 3600;   // 60 s: later it went home as in the game, and stays there
     // fix-phantom-owner-floor-0152: the bosses, ours or copies, whose controller body must have its contact now
     // (FloorBodyDue, as each one's last step read it).
     std::vector<std::uint64_t> FloorBodies() const;
@@ -1720,6 +1734,7 @@ private:
         std::optional<std::int32_t> hold_action;
         std::optional<std::int32_t> hold_life;
         std::uint64_t hold_since = 0;
+        std::optional<std::uint64_t> attacked_at;  // A253: the last step its body was in an attack, ours or a copy's
         std::uint64_t made_ours_at = 0;  // build-sync-enemies-0144 P1: the step a copy became ours (0: not)
         // fix-boss-takeover-edges-0145 (2): made ours inside our own event or its after-time (OwnTime held every plan
         // then): PlanAfterEvent decides once it is over. Cleared at every role change.

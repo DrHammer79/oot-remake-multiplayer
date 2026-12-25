@@ -6459,6 +6459,52 @@ TEST_CASE("native boss: fix-boss-change-window-0144: a slot's repeat after anoth
     CHECK(t.OwnerState(kActor)->seq == again + 1);
 }
 
+TEST_CASE("native boss: A253: a plain enemy taken over in a fight is listed for a target, a sitting one is not") {
+    const auto enemy = [](Role role, std::optional<bool> attacking) {
+        Boss b = Gohma(role);
+        b.name = "Enemy_IronKnuckle_Black";
+        b.plain = true;
+        b.attacking = attacking;
+        return b;
+    };
+    const BossAction a = PlainAction(112, true);
+    for (const bool fought : {true, false}) {
+        CAPTURE(fought);
+        Table t;
+        t.SetOn(true, true);
+        t.Publish({enemy(Role::copy, fought)});
+        t.Receive(kActor, BossBsa{8, 4, a, {BossChange{8, a}}}, BossVariants{{BossVariant{8, ""}}});
+        FakeGuest g;
+        (void)t.Step(g, false, 0, kMain);
+        CHECK(t.OurFights().empty());  // a copy
+        CHECK(t.OurEnemies().empty());
+        t.Publish({enemy(Role::owner, false)});
+        CHECK(t.OurFights().size() == (fought ? 1u : 0u));
+        CHECK(t.OurEnemies().size() == 1);  // (NEXT2-274: in a fight or not)
+        CHECK(t.OurEnemies()[0].fights == fought);
+        if (!fought) continue;
+        CHECK(t.OurFights()[0].actor == kActor);
+        CHECK(t.OurFights()[0].taken);
+        // A minute later it is its own AI's: one that went home is not sent at a Link who walks by.
+        for (std::uint64_t i = 0; i < Table::kTakenSteps; ++i) (void)t.Step(g, false, 0, kMain);
+        CHECK(t.OurFights().size() == 1);
+        (void)t.Step(g, false, 0, kMain);
+        CHECK(t.OurFights().empty());
+    }
+    // A261: ours from the start: in a fight while it attacked in the last kFoughtSteps, never a taken-over one.
+    Table own;
+    own.SetOn(true, true);
+    own.Publish({enemy(Role::owner, true)});
+    REQUIRE(own.OurFights().size() == 1);
+    CHECK_FALSE(own.OurFights()[0].taken);
+    own.Publish({enemy(Role::owner, false)});
+    FakeGuest g;
+    for (std::uint64_t i = 0; i < Table::kFoughtSteps; ++i) (void)own.Step(g, false, 0, kMain);
+    CHECK(own.OurFights().size() == 1);
+    (void)own.Step(g, false, 0, kMain);
+    CHECK(own.OurFights().empty());
+}
+
 // repeat-window: the owner's AI asks its move again with changed 0 while the place it aims at moves (each a change).
 Request MovedAsk(std::int32_t verb, float x, std::int32_t slot = 0) {
     Request r = PlainAsk(verb, kNode);
