@@ -3768,6 +3768,7 @@ TEST_CASE("native boss: fix-stalfos-stops-for-good-0152: a Stalfos handed over i
 TEST_CASE("native boss: fix-stalfos-stops-for-good-0152: ours, in its wait 18 after a fight with a player still in slot 0") {
     namespace A = CoopBossWatch::aim_addr;
     constexpr std::uint64_t kTable = 0x7100000, kTarget = 0x7200000, kRecord = 0x7300000, kLink = 0x7400000;
+    std::string name = "Enemy_Stalfos";
     const auto run = [&](std::int32_t first, std::int32_t then, bool plain, std::uint8_t kind, std::uint8_t side,
                          int steps, std::vector<std::uint32_t>& verbs) {
         FakeGuest g;
@@ -3784,7 +3785,7 @@ TEST_CASE("native boss: fix-stalfos-stops-for-good-0152: ours, in its wait 18 af
         Table t;
         t.SetOn(true, true);
         Boss b = Baba(Role::owner);
-        b.name = "Enemy_Stalfos";
+        b.name = name;
         b.plain = plain;
         put(kBsa + addr::kBsaBrainVerb, first);
         t.Publish({b});
@@ -3815,6 +3816,14 @@ TEST_CASE("native boss: fix-stalfos-stops-for-good-0152: ours, in its wait 18 af
     CHECK(run(12, 16, true, 2, 3, longer, verbs) == 0);                     // on its way home
     CHECK(run(kBrainWait, kBrainWander, true, 2, 3, longer, verbs) == 0);   // it never fought
     CHECK(run(12, kBrainWander, false, 2, 3, longer, verbs) == 0);          // a boss: its own rules
+    for (const char* rests : {"Enemy_Poe", "Enemy_Keese_Fire", "Enemy_Floormaster_Little", "Enemy_Stinger", "Enemy_TorchSlug",
+                              "Enemy_Biri", "Enemy_Guay_Flock", "Enemy_Dodongo", "Enemy_Moblin"}) {
+        CAPTURE(rests);
+        name = rests;
+        CHECK(run(12, kBrainWander, true, 2, 3, longer, verbs) == 0);  // 18 is where this kind rests
+    }
+    CHECK_FALSE(RestsInWander("Enemy_Moblin_Club"));
+    CHECK_FALSE(RestsInWander("Enemy_BabyDodongo"));
     CHECK(verbs.empty());
 }
 
