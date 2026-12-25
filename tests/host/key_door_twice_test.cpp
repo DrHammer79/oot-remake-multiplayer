@@ -165,13 +165,13 @@ TEST_CASE("one door, both at once: one key for the group, whoever is first, neve
             t.send(b);
             t.host_frame();
           }
-          if (t.host.keys > 0) --t.host.keys;  // the game's own use stops at 0 here
+          --t.host.keys;  // the game's own use does not stop at 0
           t.host_frame();
-          const bool host_paid = !t.watcher.take_own_count_drops().empty();
+          CHECK(t.watcher.take_own_count_drops().size() == 1);
           t.guest_frame(b);
           if (late) t.settle();
           if (host_gives) {
-            if (host_paid) t.watcher.give_back(kKeys);  // WorldSync::Refund: only against a drop of our own
+            t.watcher.give_back(kKeys);
           } else {
             b.watcher.give_back(kKeys);
           }
@@ -181,6 +181,14 @@ TEST_CASE("one door, both at once: one key for the group, whoever is first, neve
       }
     }
   }
+}
+
+TEST_CASE("one door, a guest's use is no use of the host's own: the host has none to give back") {
+  Group t(2, 1);
+  --t.guests[0].game.keys;
+  t.settle();
+  CHECK(t.host.keys == 1);
+  CHECK(t.watcher.take_own_count_drops().empty());
 }
 
 TEST_CASE("one door, a game that counts below 0: our use at 0 is no key, and its give-back brings none") {

@@ -854,7 +854,7 @@ TEST_CASE("bad flag messages are refused") {
   CHECK(refused(FlagState{0, {}}));
   CHECK(refused(FlagSet{17, {test::flag_entries()[0]}}));
   CHECK(refused(FlagSet{0, {{1, 0, FlagKind::boolean, 2}}}));
-  CHECK(refused(FlagSet{0, {{1, 0, static_cast<FlagKind>(5), 0}}}));
+  CHECK(refused(FlagSet{0, {{1, 0, static_cast<FlagKind>(6), 1}}}));
   CHECK(refused(FlagSet{0, {{1, 0, FlagKind::float32, 0x7F800000u}}}));  // infinity
   CHECK(refused(FlagSet{0, {{1, 0, FlagKind::float32, 0x7FC00000u}}}));  // NaN
   CHECK(refused(FlagState{0, {{1, 2, FlagKind::int32, 5}, {1, 2, FlagKind::int32, 6}}}));
@@ -864,7 +864,7 @@ TEST_CASE("bad flag messages are refused") {
 
   SUBCASE("on decode") {
     Bytes b = must_encode(FlagSet{0, {{1, 0, FlagKind::boolean, 1}}});
-    b[kHeaderSize + 1 + 2 + 7] = 5;  // kind (4 is a count delta)
+    b[kHeaderSize + 1 + 2 + 7] = 6;  // kind (4 is a count delta, 5 a give-back)
     CHECK(decode_bytes(b) == Error::bad_value);
     b[kHeaderSize + 1 + 2 + 7] = 0;
     b[kHeaderSize + 1 + 2 + 8] = 2;  // a boolean of 2

@@ -2271,6 +2271,14 @@ void FlagWatcher::give_back(FlagKey key) {
   backs_[key] += by;
 }
 
+void FlagWatcher::note_own_drop(const FlagKey& key, std::int64_t before, std::int64_t now) {
+  std::int64_t own = now - before;
+  if (const auto a = added_.find(key); a != added_.end()) own -= as_int(a->second.value);
+  if (own >= 0 || own_count_drops_.size() >= kMaxOwnCountDrops) return;
+  own_count_drops_.push_back(key);  // our game spent one (a key on a door)
+  own_drop_size_[key] = static_cast<std::int32_t>(-own);
+}
+
 void FlagWatcher::note_short(const FlagKey& key, std::int64_t by) {
   Short& s = short_[key];
   if (frames_ - s.at > kShortFrames) s.by = 0;
@@ -2736,10 +2744,7 @@ void FlagWatcher::diff(FlagStore& store, Table& changes) {
       none.value = 0;
       const ProgressCause because(DropCause::put_back, "a count below 0");
       if (store.write(none)) {
-        if (as_int(before.value) > left && own_count_drops_.size() < kMaxOwnCountDrops) {
-          own_count_drops_.push_back(key);
-          own_drop_size_[key] = static_cast<std::int32_t>(as_int(before.value) - left);
-        }
+        note_own_drop(key, as_int(before.value), left);
         if (role_ == FlagRole::player) {
           changes[key] = FlagEntry{key, protocol::FlagKind::count_delta, as_bits(left - as_int(before.value))};
           ++stats_.changes_sent;
@@ -3000,10 +3005,8 @@ void FlagWatcher::diff(FlagStore& store, Table& changes) {
     ++stats_.changes_sent;
     if (store.is_count(key) && !restate_.contains(key)) progress_.record(key, before, *now, true, kOwnSpend);
     if (store.is_count(key) && before.kind == protocol::FlagKind::int32 &&
-        now->kind == protocol::FlagKind::int32 && as_int(now->value) < as_int(before.value) &&
-        own_count_drops_.size() < kMaxOwnCountDrops) {
-      own_count_drops_.push_back(key);  // our game spent one (a key on a door)
-      own_drop_size_[key] = static_cast<std::int32_t>(as_int(before.value) - as_int(now->value));
+        now->kind == protocol::FlagKind::int32) {
+      note_own_drop(key, as_int(before.value), as_int(now->value));
     }
     if (role_ == FlagRole::player && store.is_count(key) &&
         before.kind == protocol::FlagKind::int32 && now->kind == protocol::FlagKind::int32) {
