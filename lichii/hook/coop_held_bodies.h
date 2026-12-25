@@ -47,7 +47,37 @@ public:
     // as it is and gets its masks back when seen again; its address with another id is another actor: forgotten.
     // Masks go back only once every body reads settled: until our own change is applied the body still shows its old
     // mask, EntityOff::Back would take that for the game's own, and the change would then land for good.
-    std::size_t Begin(const std::vector<Seen>&) { return 0; }  // (the rule comes with the fix)
+    std::size_t Begin(const std::vector<Seen>& now) {
+        for (const Seen& s : now) {
+            if (s.actor == 0) continue;
+            auto it = entries_.begin();
+            while (it != entries_.end() && it->actor != s.actor) ++it;
+            if (it != entries_.end() && it->id != s.id) {
+                entries_.erase(it);
+                it = entries_.end();
+            }
+            if (it == entries_.end()) {
+                if (!s.held) continue;
+                if (entries_.size() >= kMax) entries_.erase(entries_.begin());
+                entries_.push_back(Entry{s.actor, s.id});
+                it = entries_.end() - 1;
+            }
+            if (!s.held && it->bodies.Kept() && !Settled(s.bodies)) continue;
+            it->bodies.Begin(s.held, s.bodies);
+            it->held = s.held;
+            it->seen = true;
+        }
+        std::size_t calls = 0;
+        for (auto it = entries_.begin(); it != entries_.end();) {
+            if (it->seen && !it->held && !it->bodies.Kept() && !it->bodies.Next()) {
+                it = entries_.erase(it);  // nothing off, nothing owed
+                continue;
+            }
+            if (it->seen && it->bodies.Next()) ++calls;
+            ++it;
+        }
+        return calls;
+    }
     // The call to make next, none when this frame's are made. It stays next until Done.
     std::optional<Set> Next() const {
         for (const Entry& e : entries_) {
