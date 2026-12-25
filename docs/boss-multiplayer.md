@@ -715,3 +715,12 @@ sisters' merge, Ganon's bind); Bongo Bongo and Ganondorf have no phase-change `S
 boss-asked settings left the scene name lists (`coop_boss_scenes.cpp` reads them from `kAskScenes` by
 `kBossActors`); the 3 s intro branch is unchanged, as no boss that asks its own appear uses it (Gohma's room has the
 shut-in flag). `LICHII_COOP_BOSS_ASK=0` turns gate, mark and forcing off.
+
+Every wait of a copy ends in one line with its reason (hold-reasons-a347). Let through: `boss: <setting>'s scene waited
+N s for its owner: let through (owner asked | held too long | our scene glue asked it ...)`. Not started here: `boss:
+<setting>'s scene waited N s for its owner: not started here: <why>`, where why is `the boss is ours now, our game
+decides`, `the boss is gone from our game`, `our game stopped asking` (no ask for 10 s; the next ask waits its own full
+time), `the session is over` or `the host loaded a save`. A repeat of an ask that was let through already is named `held
+(its owner's last ask was used already)`. An owner who dies or leaves needs no reason of its own: the server gives the
+boss to another player's game (ours, or a new owner whose ask counts). The idea of ending every wait in one named reason is from
+SavageWind-Coop (MIT); none of its code is used.

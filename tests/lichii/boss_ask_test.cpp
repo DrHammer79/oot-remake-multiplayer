@@ -234,3 +234,78 @@ TEST_CASE("fix-twinrova-merge-0144: a dead copy's MiddleDemo passes at 5 s, a li
     CHECK(alive.Gate(kMerge, 1 * kS) == Verdict::hold);
     CHECK(alive.Gate(kMerge, 61 * kS) == Verdict::hold);
 }
+
+namespace {
+// The end lines of a scene's waits ("boss: X's scene waited ...").
+std::vector<std::string> Ends(Book& b) {
+    std::vector<std::string> out;
+    for (auto& line : b.TakeLines()) {
+        if (line.find("'s scene waited ") != std::string::npos) out.push_back(line);
+    }
+    return out;
+}
+}  // namespace
+
+TEST_CASE("hold-reasons-a347: a wait that ends with no scene says why, once") {
+    const std::vector<Boss> copy{{kGohma, "Enemy_DungeonBoss_Gohma", true}};
+    const auto held = [&](Book& b) {
+        b.Publish(copy);
+        CHECK(b.Gate(kDie, 1 * kS) == Verdict::hold);
+        CHECK(b.Gate(kDie, 3 * kS) == Verdict::hold);
+        b.Publish(copy);
+        CHECK(Ends(b).empty());  // (still waiting)
+    };
+    const auto one = [](Book& b, const char* why) {
+        const auto ends = Ends(b);
+        REQUIRE(ends.size() == 1);
+        CHECK(ends[0] == std::string("boss: InsideTheDekuTree_BossDie's scene waited 2.0 s for its owner: "
+                                     "not started here: ") + why);
+    };
+    Book ours;
+    held(ours);
+    ours.Publish(std::vector<Boss>{{kGohma, "Enemy_DungeonBoss_Gohma", false}});
+    one(ours, "the boss is ours now, our game decides");
+
+    Book gone;  // (another boss's copy is still here)
+    held(gone);
+    gone.Publish(std::vector<Boss>{{0x7000, "Enemy_DungeonBoss_Kotake", true}});
+    one(gone, "the boss is gone from our game");
+
+    Book over;
+    held(over);
+    over.Forget();
+    one(over, "the session is over");
+    over.Forget();
+    CHECK(Ends(over).empty());
+
+    Book quiet;
+    held(quiet);
+    quiet.Step(3 * kS + CoopBossAsk::kAskGapUs - 1);
+    CHECK(Ends(quiet).empty());
+    quiet.Step(3 * kS + CoopBossAsk::kAskGapUs);
+    one(quiet, "our game stopped asking");
+}
+
+TEST_CASE("hold-reasons-a347: a new ask after a quiet time waits its own full time") {
+    Book b;
+    b.Publish(std::vector<Boss>{{kGohma, "Enemy_DungeonBoss_Gohma", true, true}});  // (dead: 5 s backstop)
+    CHECK(b.Gate(kDie, 1 * kS) == Verdict::hold);
+    CHECK(b.Gate(kDie, 60 * kS) == Verdict::hold);  // (let through at once before: the old wait's age)
+    CHECK(b.Gate(kDie, 60 * kS + CoopBossAsk::kHoldDeadUs) == Verdict::held_too_long);
+    CHECK(Ends(b).size() == 2);
+    // Let through: no second end line when its boss goes, and none for a wait its owner's ask ended.
+    b.Publish({});
+    CHECK(Ends(b).empty());
+}
+
+TEST_CASE("hold-reasons-a347: a repeat of a used ask is named so, not 'no owner ask yet'") {
+    Book b;
+    b.Publish(std::vector<Boss>{{kGohma, "Enemy_DungeonBoss_Gohma", true}});
+    b.MarkIn(kGohma, 1, 1 * kS);
+    CHECK(b.Gate(kDie, 1 * kS) == Verdict::owner_asked);
+    b.TakeLines();
+    CHECK(b.Gate(kDie, 1 * kS + CoopBossAsk::kPassUs) == Verdict::hold);
+    const auto lines = b.TakeLines();
+    REQUIRE(lines.size() == 1);
+    CHECK(lines[0].find("used already") != std::string::npos);
+}
