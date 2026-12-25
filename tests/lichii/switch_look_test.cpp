@@ -2,10 +2,12 @@
 // Tests for another player's pressed switch looking pressed on ours (lichii/hook/coop_switch_look.cpp).
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <map>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -174,12 +176,16 @@ struct Switch {
         g.Put<std::uint64_t>(at + CoopOcarina::OcarinaProbe::kSlotCommand, at + 0x80);
         g.Text(at + 0x80, command);
     }
-    // Its button on the slider SwitchSlider: up at 0, pressed at 0.25, a motor pushing it up. A slope body is fixed to
-    // it by the constraint Button.
+    // Its button on the slider SwitchSlider, as both games' plates read (lane run NEXT2-295): data +0x64 is the pressed
+    // end, -0.25, and +0x68 the up end, 0; heights count upwards. A motor pushes it up. A slope body is fixed to it by the
+    // constraint Button. The offsets and setters are written out here: the module once had the two ends mixed up.
+    static constexpr std::uint64_t kLimitMin = kActor + 0x60864, kLimitMax = kActor + 0x60868;
+    static constexpr std::uint64_t kSetLimitMin = kMain + 0x38a2950, kSetLimitMax = kMain + 0x8302f0;
     static constexpr std::uint64_t kSlider = kActor + 0x60000, kButtonY = kSlider + 0x900 + 0x9c;
     static constexpr std::uint64_t kButton = kSlider + 0x900, kSlope = kSlider + 0xa00;
     bool motor = true;
-    float pulled = 0.11f;  // how far the slider alone gets it down (lane run NEXT2-238)
+    std::optional<float> stuck;  // a dynamic button that gets no further down than this
+    bool ai = true;              // its AI turns it On when its button is at its pressed end
     void Slider() {
         namespace sl = CoopSwitchLook::slider;
         static_assert(sl::kActorParts == a::kActorComponents);  // one list of components
@@ -202,7 +208,8 @@ struct Switch {
         g.Put<std::uint64_t>(kSlider + 0x3d0 + sl::kItemConstraint, kSlider + 0x600);
         g.Put<std::uint64_t>(kSlider + 0x600 + sl::kBodies[0], kSlope);
         g.Put<std::uint64_t>(kSlider + 0x600 + sl::kBodies[1], kButton);
-        g.Put<float>(kSlider + 0x800 + sl::kPressedEnd, 0.25f);
+        g.Put<float>(kLimitMin, -0.25f);
+        g.Put<float>(kLimitMax, 0.0f);
         Rise();
     }
     // The game sets a body's motion type: 1 follows its bone, 2 is moved by the physics.
@@ -218,8 +225,27 @@ struct Switch {
             const auto at = g.Get<std::uint64_t>(kSlotAt + 0x100 * i + CoopOcarina::OcarinaProbe::kSlotCommand);
             pushed = pushed || (at != 0 && g.Get<char>(at + 7) == 'P');  // Button_Pushed
         }
-        const float up = g.Get<float>(kSlider + 0x800 + CoopSwitchLook::slider::kUpEnd);
-        g.Put<float>(kButtonY, 5.0f - (Motion(kButton) == 1 ? (pushed ? 0.25f : 0.0f) : (up > 0.0f ? pulled : 0.0f)));
+        const float low = g.Get<float>(kLimitMin), high = g.Get<float>(kLimitMax);
+        float y = high;
+        if (Motion(kButton) == 1) {
+            y = pushed ? -0.25f : 0.0f;
+        } else if (low > high) {
+            y = -0.11f;  // crossed ends: it hangs between them (NEXT2-295)
+        } else if (stuck) {
+            y = std::max(high, -*stuck);
+        }
+        g.Put<float>(kButtonY, 5.0f + y);
+    }
+    // The plate's AI, nobody on it: its button within DistanceThreshold_ToOn of the pressed end turns it On, which gives
+    // the bodies back to the physics and puts the up end at the plate's own pressed end.
+    void Ai() {
+        if (!ai || ours || g.Get<float>(kButtonY) - 5.0f > g.Get<float>(kLimitMin) + 0.06f) return;
+        ai = false;
+        calls.push_back("AI On");
+        Motion(kButton, 2);
+        Motion(kSlope, 2);
+        g.Put<float>(kLimitMax, -0.25f);
+        Rise();
     }
     void Bool(std::size_t i, std::uint8_t v) { g.Put<std::uint8_t>(kBools + i, v); }
 
@@ -258,16 +284,15 @@ struct Switch {
                 g.Put<std::uint64_t>(kSlotAt + 0x100 * static_cast<std::uint64_t>(slot) +
                                          CoopOcarina::OcarinaProbe::kSlotCommand,
                                      g.Get<std::uint64_t>(kBlock + 8));
-            } else if (c->function == kMain + CoopSwitchLook::slider::kSetUpEnd ||
-                       c->function == kMain + CoopSwitchLook::slider::kSetPressedEnd) {
-                const bool up = c->function == kMain + CoopSwitchLook::slider::kSetUpEnd;
+            } else if (c->function == kSetLimitMin || c->function == kSetLimitMax) {
+                const bool up = c->function == kSetLimitMax;
                 CHECK(c->x[0] == kSlider + 0x400);
                 char text[32];
                 std::snprintf(text, sizeof text, "%s=%.2f", up ? "up_end" : "pressed_end", static_cast<double>(c->s0));
                 calls.push_back(text);
-                const float before = g.Get<float>(kSlider + 0x864);
-                g.Put<float>(kSlider + (up ? 0x864 : 0x868), c->s0);
-                if (up && (motor || c->s0 > before)) Rise();
+                const float before = g.Get<float>(kLimitMax);
+                g.Put<float>(up ? kLimitMax : kLimitMin, c->s0);
+                if (up && (motor || c->s0 < before)) Rise();
             } else if (c->function == kMain + CoopSwitchLook::slider::kSetMotion) {
                 CHECK((c->x[0] == kButton || c->x[0] == kSlope));
                 calls.push_back((c->x[0] == kButton ? "button=" : "slope=") + std::to_string(c->x[1]));
@@ -278,6 +303,7 @@ struct Switch {
             }
             c = looker.Step(g, true, result, now);
         }
+        if (g.Get<std::uint64_t>(kParts + CoopSwitchLook::slider::kPartPhysics) == kSlider) Ai();
     }
     void Frames(int n, bool on) {
         for (int i = 0; i < n; ++i) {
@@ -471,8 +497,8 @@ TEST_CASE("switch look: NEXT2-222: a timed plate the share only waits for is sho
 }
 
 TEST_CASE("switch look: NEXT2-235: the button of a timed plate the share only waits for is held down by its slider") {
-    const Calls down{"AS Button_Pushed on 2", "pressed_end=1.25",    "button=1", "slope=1",
-                     "up_end=0.25",           "AS Lock_Locked on 1"};
+    const Calls down{"AS Button_Pushed on 2", "pressed_end=-1.25",    "button=1", "slope=1",
+                     "up_end=-0.25",           "AS Lock_Locked on 1"};
     Switch s("Obj_StepSwitch_A_02", {}, {"ForceOff"});
     s.Slots({"Wait", "Lock_Wait", "Button_Wait"});
     s.Slider();
@@ -491,7 +517,7 @@ TEST_CASE("switch look: NEXT2-235: the button of a timed plate the share only wa
     s.motor = true;
     s.Rise();
     s.Frames(3, false);
-    CHECK(s.calls.back() == "pressed_end=0.25");
+    CHECK(s.calls.back() == "pressed_end=-0.25");
     s.Frames(200, false);
     CHECK(s.calls.size() == 6);
     // Pressed again while it comes up: down again, by the slider's own ends.
@@ -500,14 +526,15 @@ TEST_CASE("switch look: NEXT2-235: the button of a timed plate the share only wa
     s.Frames(3, false);
     s.calls.clear();
     s.Frames(5, true);
-    CHECK(s.calls == Calls{"button=1", "slope=1", "up_end=0.25"});  // (its animation still shows it pressed)
-    CHECK(s.g.Get<float>(Switch::kSlider + 0x868) == 1.25f);
+    CHECK(s.calls == Calls{"button=1", "slope=1", "up_end=-0.25"});  // (its animation still shows it pressed)
+    CHECK(s.g.Get<float>(Switch::kLimitMin) == -1.25f);
+    s.ai = false;  // (its On is then our player's own)
     // Our own player steps on it: the slider is the game's own at once, for their press. The bodies stay as they are: the
     // game has them follow their bone too while a player stands on it.
     s.calls.clear();
     s.ours = true;
     s.Frames(5, true);
-    CHECK(s.calls == Calls{"up_end=0.00", "pressed_end=0.25"});
+    CHECK(s.calls == Calls{"up_end=0.00", "pressed_end=-0.25"});
     // Off again, and nobody else on it: the physics' own again, even if the game did not see our player.
     s.ours = false;
     s.Frames(30, false);
@@ -522,7 +549,7 @@ TEST_CASE("switch look: NEXT2-235: the button of a timed plate the share only wa
     held.look_only = false;
     held.calls.clear();
     held.Frames(5, true);
-    CHECK(held.calls == Calls{"button=2", "slope=2", "up_end=0.00", "pressed_end=0.25"});
+    CHECK(held.calls == Calls{"button=2", "slope=2", "up_end=0.00", "pressed_end=-0.25"});
     CHECK(held.g.Get<std::uint8_t>(Switch::kBootUp) == 1);
 }
 
@@ -537,18 +564,23 @@ TEST_CASE("switch look: NEXT2-238: a button the physics has again is made to fol
     s.Frames(60, true);
     CHECK(s.Motion(Switch::kButton) == 1);
     CHECK(s.g.Get<float>(Switch::kButtonY) == 4.75f);
+    // And in between the slider alone holds it down.
+    s.Motion(Switch::kButton, 2);
+    s.Rise();
+    CHECK(s.g.Get<float>(Switch::kButtonY) == 4.75f);
+    CHECK(std::count(s.calls.begin(), s.calls.end(), "AI On") == 0);
     // Bodies that are not the physics' own are left alone, and a button most of the way down is not down.
     for (const float low : {0.14f, 0.18f}) {
         CAPTURE(low);
         Switch half("Obj_StepSwitch_A_02", {}, {"ForceOff"});
         half.Slots({"Wait", "Lock_Wait", "Button_Wait"});
         half.Slider();
-        half.pulled = low;
+        half.stuck = low;
         half.g.Put<std::uint64_t>(Switch::kButton + CoopSwitchLook::slider::kBodyFlags, 0x40);
         half.g.Put<std::uint64_t>(Switch::kSlope + CoopSwitchLook::slider::kBodyFlags, 0x40);
         half.look_only = true;
         half.Frames(60, true);
-        CHECK(half.calls == Calls{"AS Button_Pushed on 2", "pressed_end=1.25", "up_end=0.25", "AS Lock_Locked on 1"});
+        CHECK(half.calls == Calls{"AS Button_Pushed on 2", "pressed_end=-1.25", "up_end=-0.25", "AS Lock_Locked on 1"});
         bool said = false;
         for (const auto& n : half.looker.TakeNotes()) said = said || n.find("(NOT DOWN)") != std::string::npos;
         CHECK(said);
@@ -559,12 +591,12 @@ TEST_CASE("switch look: a button that stays down after the let-go keeps its pres
     Switch s("Obj_StepSwitch_A_02", {}, {"ForceOff"});
     s.Slots({"Wait", "Lock_Wait", "Button_Wait"});
     s.Slider();
-    const auto pressed_end = [&s] { return s.g.Get<float>(Switch::kSlider + 0x868); };
+    const auto pressed_end = [&s] { return s.g.Get<float>(Switch::kLimitMin); };
     s.look_only = true;
     s.Frames(10, true);
     s.motor = false;
     s.Frames(200, false);  // stuck: at its pressed end the AI would turn it On
-    CHECK(pressed_end() == 1.25f);
+    CHECK(pressed_end() == -1.25f);
     // Its slider or its body not read for a while is not "up", and nothing is lost.
     const std::uint64_t data = Switch::kSlider + 0x400 + CoopSwitchLook::slider::kData;
     const std::uint64_t body = Switch::kSlider + 0x400 + CoopSwitchLook::slider::kBodies[1];
@@ -573,27 +605,29 @@ TEST_CASE("switch look: a button that stays down after the let-go keeps its pres
         s.g.Put<std::uint64_t>(at, 0);
         s.Frames(5, false);
         s.g.Put<std::uint64_t>(at, was);
-        CHECK(pressed_end() == 1.25f);
+        CHECK(pressed_end() == -1.25f);
     }
     SUBCASE("it comes up at last") {
         s.Rise();
         s.Frames(3, false);
     }
     SUBCASE("our own player steps on it") {
+        s.ai = false;  // (its On is then our player's own)
         s.here = {{kActor, s.name, true}};
         s.Frames(2, false);
     }
-    CHECK(pressed_end() == 0.25f);
-    CHECK(s.g.Get<float>(Switch::kSlider + 0x864) == 0.0f);
+    CHECK(pressed_end() == -0.25f);
+    CHECK(s.g.Get<float>(Switch::kLimitMax) == 0.0f);
 }
 
 TEST_CASE("switch look: NEXT2-235: a plate whose slider is pressed by its own AI, or makes no sense, is left alone") {
-    for (const float pressed : {0.0f, 50.0f, -0.25f}) {
+    for (const float pressed : {0.0f, -50.0f, 0.25f}) {
         CAPTURE(pressed);
         Switch s("Obj_InsideJabu_Jabu_StepSwitch_A_03", {}, {});
         s.Slots({"Wait", "Button_Wait"});
         s.Slider();
-        s.g.Put<float>(Switch::kSlider + 0x868, pressed);
+        s.ai = false;
+        s.g.Put<float>(Switch::kLimitMin, pressed);
         s.look_only = true;
         s.Frames(60, true);
         s.Frames(30, false);
@@ -607,10 +641,10 @@ TEST_CASE("switch look: NEXT2-235 2b: a held plate whose input cannot be set is 
     s.Slider();
     s.g.Put<std::uint32_t>(kActor + 0x5000 + p::kKey, 0);  // no plug of that name
     s.Frames(60, true);
-    CHECK(s.calls == Calls{"AS Button_Pushed on 2", "pressed_end=1.25", "button=1", "slope=1", "up_end=0.25", "AS Lock_Locked on 1"});
+    CHECK(s.calls == Calls{"AS Button_Pushed on 2", "pressed_end=-1.25", "button=1", "slope=1", "up_end=-0.25", "AS Lock_Locked on 1"});
     s.calls.clear();
     s.Frames(30, false);
-    CHECK(s.calls == Calls{"button=2", "slope=2", "up_end=0.00", "pressed_end=0.25", "AS Button_Wait on 2",
+    CHECK(s.calls == Calls{"button=2", "slope=2", "up_end=0.00", "pressed_end=-0.25", "AS Button_Wait on 2",
                            "AS Lock_Wait on 1"});
 }
 

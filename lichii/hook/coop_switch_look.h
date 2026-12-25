@@ -33,11 +33,12 @@
 // The button of a floor plate is a dynamic body on a slider, pushed up by a motor: its animation does not move it (lane
 // run NEXT2-235: the collar closed, the button stayed up). With a player on it the plate's AI sets the motion type of the
 // button and of the slope body fixed to it to 1, so that they follow their bone down, and back to 2 with nobody on it;
-// the slider's up end, set to its pressed end once On, only holds a button that is down already. Moving the up end alone
-// got ours down 0.11 to 0.18 of 0.25 m (lane run NEXT2-238). So both are done here (Looker::Slide): the motion type,
+// the slider's up end, set to its pressed end once On, holds it down. Both are done here (Looker::Slide): the motion type,
 // then the up end, which still holds it if the AI makes the button dynamic again. The AI also turns the
-// plate On when the button is within DistanceThreshold_ToOn of the pressed end, whoever put it there, so for that time
-// the pressed end is moved kPastPressed further, first of all. Let go: the motion type, the up end, and the pressed end
+// plate On when the button is within DistanceThreshold_ToOn of the pressed end, whoever put it there, and gives the
+// button back to the physics then, so for that time the pressed end is moved kPastPressed further down, first of all.
+// (Until lane run NEXT2-295 the two ends were mixed up here: the pressed end went to the up end's place, the ends
+// crossed, and the button hung 0.09 to 0.18 of 0.25 m down, or did not go down at all.) Let go: the motion type, the up end, and the pressed end
 // once the button is up. Our own player on it: both ends back at once, their press is the game's own; the motion type is
 // then as the game wants it, and is put back when they are off.
 //
@@ -93,20 +94,22 @@ inline constexpr std::uint64_t kConstraintSet = 0xd8, kConstraints = 0x20;  // p
 inline constexpr std::uint64_t kListCount = 0x10, kListItems = 0x18;        // the list: s32 count, pointers to items
 inline constexpr std::uint64_t kItemName = 0x00, kItemConstraint = 0x20;    // an item: the name's hash, the constraint
 inline constexpr std::uint64_t kData = 0x38;                                // the constraint's slider data
-inline constexpr std::uint64_t kUpEnd = 0x64, kPressedEnd = 0x68;  // f32, metres: SliderLimitMax and SliderLimitMin
+// f32, metres, heights counted upwards from the button's own place: SliderLimitMin (-0.25 or -0.375 on the game's plates)
+// and SliderLimitMax (0; the plate's own On sets it to the pressed end). Read in both games, lane run NEXT2-295.
+inline constexpr std::uint64_t kPressedEnd = 0x64, kUpEnd = 0x68;
 inline constexpr std::uint64_t kBodies[] = {0x110, 0x118};         // the constraint's two bodies (one may be null)
 inline constexpr std::uint64_t kBodyY = 0x9c;                      // f32: y in a body's 3x4 transform at +0x80
 inline constexpr std::uint64_t kBodyFlags = 0x70;                  // u64: bit 6 motion type 0, bit 7 type 1, else 2
 inline constexpr std::uint64_t kBodyPending = 0x60;                // what is asked of the body and not done yet, or null
 inline constexpr std::uint64_t kPendingFlags = 0x100, kPendingMotion = 0x84;  // u64: bit 2 a motion type; it, u32
 // (constraint, s0): what the node OneShotPhysicsSliderConstraintSetSliderLimit calls; both wake the bodies.
-inline constexpr std::uint64_t kSetUpEnd = 0x38a2950, kSetPressedEnd = 0x8302f0;
+inline constexpr std::uint64_t kSetPressedEnd = 0x38a2950, kSetUpEnd = 0x8302f0;
 // (body, w1): the game's setter of a body's motion type. Done with the next physics step; nothing when it has it.
 inline constexpr std::uint64_t kSetMotion = 0x15aec0;
 inline constexpr std::uint32_t kFollowsBone = 1, kDynamic = 2;  // kinematic, dynamic
 }  // namespace slider
 inline constexpr float kDownShare = 0.9f;                          // of its stroke: less is said as NOT DOWN
-inline constexpr float kPastPressed = 1.0f;                        // metres
+inline constexpr float kPastPressed = 1.0f;                        // metres, downwards
 inline constexpr float kMinStroke = 0.02f, kMaxStroke = 2.0f;      // a slider read outside these is left alone
 
 struct Look {
