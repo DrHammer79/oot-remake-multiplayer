@@ -61,6 +61,20 @@ namespace {
 constexpr const char* kNoArrivalLine =
     "teleport: your game did not arrive (black screen?); if it stays black, load your last save";
 
+// Whether our game has made the boss of that scene's boss room (CoopBoss::AppearBodies): there, or read dead since
+// (Twinrova's sisters after they merge, a boss in its outro). Nothing when not read, or the scene has no such room.
+std::optional<bool> BossMadeIn(std::string_view scene) {
+    const CoopBoss::Room* const room = CoopBoss::RoomOfScene(scene);
+    if (room == nullptr) {
+        return std::nullopt;
+    }
+    const auto bodies = CoopBoss::AppearBodies(*room);
+    if (CoopObjects::LastBossReadDead(bodies)) {
+        return true;
+    }
+    return CoopObjects::LastBossAlive(bodies);
+}
+
 std::uint64_t SteadyUs() {
     return static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(
                                           std::chrono::steady_clock::now().time_since_epoch())
@@ -731,7 +745,7 @@ void UnstuckFrame(Core::System& system, std::uint64_t main_base, const Local& lo
     if (local.scene) {
         in.fight_room = CoopBoss::FightRoomIn(*local.scene);
         if (in.fight_room != nullptr) {
-            in.boss_made = CoopObjects::LastBossAlive(CoopBoss::AppearBodies(*in.fight_room));
+            in.boss_made = BossMadeIn(*local.scene);
         }
     }
     const auto held = PlanUnstuck(in);
@@ -1221,8 +1235,8 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<co
         const auto self = session != nullptr
                               ? session->with_client([](coop::net::Client& c) { return c.player_number(); })
                               : std::uint8_t{0};
-        const auto plan =
-            PlanEntranceRespawn(local, local.scene ? CoopBoss::FightRoomIn(*local.scene) : nullptr, self);
+        const auto plan = PlanEntranceRespawn(local, local.scene ? CoopBoss::FightRoomIn(*local.scene) : nullptr, self,
+                                              local.scene ? BossMadeIn(*local.scene) : std::nullopt);
         const bool in_fight = plan && plan->kind != EntranceRespawn::Kind::entrance;
         // (row 289: a boss room runs inside its dungeon's scene, so the line says when our boss fight ran;
         // tools/seen_check.py keys on it)

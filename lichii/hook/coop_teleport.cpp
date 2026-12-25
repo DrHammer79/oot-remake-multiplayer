@@ -501,7 +501,7 @@ ArrivalWatch::Act ArrivalWatch::Tick(const std::optional<std::string>& reserved_
 
 std::optional<EntranceRespawn> PlanEntranceRespawn(const Local& local, const CoopBoss::Room* fight_room,
                                                    std::uint8_t self,
-                                                   [[maybe_unused]] std::optional<bool> boss_made) {
+                                                   std::optional<bool> boss_made) {
     if (!local.scene || !local.position) {
         return std::nullopt;
     }
@@ -509,7 +509,9 @@ std::optional<EntranceRespawn> PlanEntranceRespawn(const Local& local, const Coo
                                        : local.fighting ? CoopBoss::RoomOfScene(*local.scene)
                                                         : nullptr;
     // In the fight: ours runs, or we lie in the room of one. Down outside the door is not in it: the entrance.
-    if (room != nullptr &&
+    // Our game has not made the boss (`fighting` can be a guess by time): the arrival spot stands at the asker of its
+    // appear event and would start it (NEXT2-301), so the entrance; Link walks in through the door, as MayMoveIn has it.
+    if (room != nullptr && CoopBoss::MayMoveIn(*room, boss_made) &&
         (local.fighting ||
          CoopBoss::StillInside(*room, CoopBoss::Vec{local.position->x, local.position->y, local.position->z}))) {
         const CoopBoss::Vec to = CoopBoss::ArrivalFor(*room, self);
