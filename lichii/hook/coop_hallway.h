@@ -39,6 +39,9 @@ int HallwayOfShooter(const Vec& shooter);
 // twist flows Dm_ForestTemple_0005 / _0007.
 bool IsTurn(std::string_view event);
 
+// The hallway a turn's event turns, by its name (west Room11 / 0005, east Room22 / 0007); none for any other event.
+std::optional<int> HallwayOfTurn(std::string_view event);
+
 struct Other {
     std::uint8_t number = 0;
     std::string name;
@@ -65,8 +68,8 @@ std::string TheirLine(const Verdict& v);
 //
 // Each game's loaded hallway follows its turn flag live: the room graph gives it to the corridor's `Twist` plug and to
 // the eye's relief every update (Room_23_Prefab_da46, Room_26_Prefab_2a87: HoldGameDataGetBoolSimple through a gate
-// with UpdateOnce 0), and the corridor's AI runs its own turn whenever `Twist` differs from the state it is in. No
-// event and no toggle: the flag is the state. So another player's turn needs only the flag, and it waits here only
+// with UpdateOnce 0), and the corridor's AI runs its own turn whenever `Twist` differs from the state it is in: the
+// flag is the state. (The eye switch gets the flag too, and asks the turn event for it: Follow below.) So another player's turn needs only the flag, and it waits here only
 // while a turn would go round our Link, or while an event of ours runs (our own turn's flow reads the flag and writes
 // its opposite: a flag that lands before that read would turn the hallway back).
 
@@ -87,6 +90,35 @@ struct Here {
 
 // Whether another player's turn of `hallway` waits in our game now.
 bool TurnWaits(int hallway, const Here& here);
+
+// The eye's answer to another player's turn is not run (A368, run NEXT2-279). The eye switch (Obj_EyeSwitch_A_01 west,
+// _A_07 east, one AI) gets the turn flag on its plug `BootUp`, and its AI takes a `BootUp` that differs from its own
+// state as it takes an arrow: it raises `isHit`, which is the turn event's trigger. So a turn flag we wrote made our
+// game play the turn too, and that turn wrote the opposite flag for everyone. Our asks of that hallway's turn that
+// follow such a write are refused until they stop; the eye has then taken the new state, and the next hit is a real one.
+// Counted in frames, not time: a game that is held asks nothing and must not use the window up.
+class Follow {
+public:
+    static constexpr std::uint64_t kFirstAsk = 120;  // no ask this long after the write: none is coming
+    static constexpr std::uint64_t kQuiet = 45;      // no ask this long after the last refused one: they stopped
+    static constexpr std::uint64_t kLongest = 400;   // never longer than this (a refused ask came for 2.5 s in a run)
+    // Another player's turn of `hallway` is being written into our game.
+    void Written(int hallway, std::uint64_t frame);
+    // Our game asks the turn of `hallway`: whether it only follows that write.
+    bool Refuses(int hallway, std::uint64_t frame);
+    // Once a frame: how many asks were refused, for the log, said once a hallway's window is over.
+    std::vector<std::string> Frame(std::uint64_t frame);
+
+private:
+    struct One {
+        bool open = false;
+        std::uint64_t written = 0;
+        std::uint64_t last_ask = 0;
+        std::uint32_t refused = 0;
+    };
+    static bool Over(const One& one, std::uint64_t frame);
+    std::array<One, 2> of_{};
+};
 
 // Says in the log when one of our loaded hallways' flags changed: by our own turn, or taken over from another player.
 class TurnWatch {
@@ -118,6 +150,10 @@ private:
 // Whether our game's ask of `event` is refused now (reads the last frame's map view and who can move); a refusal
 // queues its lines. False when co-op is off or nothing is known.
 bool RefuseAsk(std::string_view event);
+// Another player's value of a turn flag is about to be written into our loaded temple (`now`: our game's value).
+void NoteTheirTurn(std::uint32_t hash, std::optional<bool> now, bool to);
+// Once a frame of the game; the log lines due.
+std::vector<std::string> FollowFrame();
 // Players who cannot move now, bit n for player n (set once a frame by the down-but-not-out glue).
 void SetCannotMove(std::uint32_t mask);
 // The lines queued since the last call: ours for the chat box, theirs to send as chat.

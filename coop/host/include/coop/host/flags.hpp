@@ -111,12 +111,15 @@ class FlagStore {
 class HoldFlagStore final : public FlagStore {
  public:
   using Hold = std::function<bool(FlagKey)>;
-  HoldFlagStore(FlagStore& inner, Hold hold) : inner_(inner), hold_(std::move(hold)) {}
+  // Called with each value this hold lets through, before `inner` writes it (the game may act on it at once).
+  using Passing = std::function<void(const protocol::FlagEntry&)>;
+  HoldFlagStore(FlagStore& inner, Hold hold, Passing passing = {})
+      : inner_(inner), hold_(std::move(hold)), passing_(std::move(passing)) {}
 
   std::optional<protocol::FlagEntry> read(FlagKey key) override { return inner_.read(key); }
   bool write(const protocol::FlagEntry& entry) override {
     ours_ = own(key_of(entry));
-    return ours_ ? refuse(entry) : inner_.write(entry);
+    return ours_ ? refuse(entry) : pass(entry).write(entry);
   }
   bool is_count(FlagKey key) override { return inner_.is_count(key); }
   bool is_max(FlagKey key) override { return inner_.is_max(key); }
@@ -134,11 +137,11 @@ class HoldFlagStore final : public FlagStore {
   // dungeon, which the host's save lowers; held, the reset never lowered it).
   bool write_exact(const protocol::FlagEntry& entry) override {
     ours_ = own_exact(entry);
-    return ours_ ? refuse(entry) : inner_.write_exact(entry);
+    return ours_ ? refuse(entry) : pass(entry).write_exact(entry);
   }
   bool write_load_back(const protocol::FlagEntry& entry) override {
     ours_ = entry.value != 0 && own(key_of(entry));
-    return ours_ ? refuse(entry) : inner_.write_load_back(entry);
+    return ours_ ? refuse(entry) : pass(entry).write_load_back(entry);
   }
 
   // A max-rule Int at or below our game's value (unread: not lowering).
@@ -158,6 +161,10 @@ class HoldFlagStore final : public FlagStore {
   bool own_exact(const protocol::FlagEntry& entry) {
     return entry.value != 0 && own(key_of(entry)) && !lowers(entry);
   }
+  FlagStore& pass(const protocol::FlagEntry& entry) {
+    if (passing_) passing_(entry);
+    return inner_;
+  }
   bool refuse(const protocol::FlagEntry& entry) {
     ++held_;
     if (held_keys_.size() < 64) held_keys_.push_back(key_of(entry));
@@ -166,6 +173,7 @@ class HoldFlagStore final : public FlagStore {
 
   FlagStore& inner_;
   Hold hold_;
+  Passing passing_;
   bool ours_ = false;  // the last write was refused by this hold (refusal)
   std::uint64_t held_ = 0;
   std::vector<FlagKey> held_keys_;
