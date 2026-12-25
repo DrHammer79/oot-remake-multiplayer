@@ -1969,6 +1969,9 @@ TEST_CASE("group saves: a slot only as .old is kept through a join whose host sa
     const auto kept = save::keep_group_save(f.coop, f.store, true);
     CHECK(kept.what == What::failed);
     CHECK(kept.held);
+    CHECK(kept.in_use);   // (the player reads that a file is in use, not that the disk is full)
+    // Asked again on the title: still held, as the tag stayed on the folder (coop_save.cpp, DecideInGame).
+    CHECK(save::keep_group_save(f.coop, f.store, true).held);
     fs::create_directories(f.coop / "slot_02");   // (so the write reaches this slot)
     CHECK(save::write_coop_save(f.coop, Slot(9), f.own, save::OwnSource{}) == save::WriteResult::failed);
     std::fclose(open);
@@ -1976,6 +1979,15 @@ TEST_CASE("group saves: a slot only as .old is kept through a join whose host sa
     CHECK(save::keep_group_save(f.coop, f.store, true).what == What::kept);   // let go: the next join keeps it
   }
 #endif
+}
+
+TEST_CASE("group saves: a newer save not kept is told by its cause") {
+  for (const bool joining : {true, false}) {
+    const std::string full = save::not_kept_line(false, joining), in_use = save::not_kept_line(true, joining);
+    CHECK(full.find("disk space") != std::string::npos);
+    CHECK(in_use.find("is in use") != std::string::npos);
+    CHECK(in_use.find("disk") == std::string::npos);
+  }
 }
 
 TEST_CASE("group saves: the tag's text, and a damaged one is no tag") {

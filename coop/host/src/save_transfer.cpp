@@ -1818,6 +1818,7 @@ KeepResult keep_group_save(const fs::path& coop_dir, const fs::path& store, bool
       r.what = What::failed;
       r.why = "a slot of a write cut off before could not be put back";
       r.held = true;
+      r.in_use = true;
       return r;
     }
   }
@@ -1861,6 +1862,18 @@ KeepResult keep_group_save(const fs::path& coop_dir, const fs::path& store, bool
 
 std::string kept_save_line(const KeepResult& kept) {
   return "Your save of this game, saved " + span_words(kept.after) + " after the host's, is kept on this PC.";
+}
+
+std::string not_kept_line(bool in_use, bool joining) {
+  if (in_use) {
+    return joining ? "A file of your newer save of this game is in use, so the host's save was not written over it. Close "
+                     "other programs that use it or restart the PC, then join again."
+                   : "A file of your newer save of this game is in use, so it could not be kept. Close other programs that "
+                     "use it or restart the PC before you play on.";
+  }
+  return joining ? "There is no room to keep your newer save of this game, so the host's save was not written over it. "
+                   "Free some disk space, then join again."
+                 : "There is no room to keep your newer save of this game. Free some disk space before you play on.";
 }
 
 // ---- design-rehost-newer-save-0153 phase 2: a kept copy taken as a save of our own ----

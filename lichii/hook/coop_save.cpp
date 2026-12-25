@@ -292,9 +292,7 @@ std::uint32_t NextTransferId() {
     }
     return g_next_id++;
 }
-constexpr const char* kNotKept =
-    "There is no room to keep your newer save of this game, so the host's save was not written over it. Free some disk "
-    "space, then join again.";
+bool g_keep_in_use = false;   // why the last KeepGroupLocked said false: a file in use, else a full disk (not_kept_line)
 bool KeepGroupLocked(const fs::path& dir, bool say = true, bool may_move = false);   // (below, by WriteSlotTo: a guest's co-op copy kept before it goes)
 void HoldTagLocked(const fs::path& dir);
 void OwnWalkLocked();
@@ -352,11 +350,13 @@ void DecideInGame(coop::net::Client& client) {
     }
     // (the co-op folder's file loaded: the copy as it was is kept first. A new join shares nothing with that file until
     // the title: what is saved on the way there is still the tag's game. Else this host's state goes into the game now.)
-    if (!KeepGroupLocked(StoryDirLocked())) {   // (the game plays from it: nothing can be moved or held)
-        Say("There is no room to keep your newer save of this game. Free some disk space before you play on.");
+    const bool kept = KeepGroupLocked(StoryDirLocked());
+    if (!kept) {   // (the game plays from it: nothing can be moved)
+        Say(save::not_kept_line(g_keep_in_use, false));
     }
     g_own_walk = CoopOwnFile::TheHold().Waiting();
-    if (!g_own_walk) HoldTagLocked(StoryDirLocked());
+    // (not kept: the tag stays. Without it the title's keep would see nothing to keep, and the slots would be taken out)
+    if (!g_own_walk && kept) HoldTagLocked(StoryDirLocked());
     AskAtTitle();
     LOG_INFO(Core, "coop: save: a guest that joined with a file loaded: asking the host for its save; it is written "
                    "to {} and switched to on the title's menu, the game played now keeps {}",
@@ -743,13 +743,14 @@ void GrowFromSlotLocked(const fs::path& slot, const std::string& game) {
 // Under g_mutex, in front of everything that takes the co-op folder's slots out or writes over them, and when a session
 // begins with its file loaded: the copy our game saved into is kept (save::keep_group_save). A failure is logged and the
 // join goes on. Said for a copy of an earlier session, or one saved while this game led the group.
-// False: our newer save is only in `dir` (a full disk): its slots must stay. `may_move`: they are about to go, and the game
-// does not play from them.
+// False: our newer save is only in `dir` (a full disk, or a file in use): its slots and its tag must stay. `may_move`:
+// they are about to go, and the game does not play from them.
 bool KeepGroupLocked(const fs::path& dir, bool say, bool may_move) {
     if (const int back = save::restore_cut_slots(dir); back > 0) {   // (here, not in keep_group_save: said)
         LOG_WARNING(Core, "coop: save: {} slot(s) of a write cut off before put back", back);
     }
     const auto kept = save::keep_group_save(dir, GroupStoreLocked(), may_move);
+    g_keep_in_use = kept.in_use;
     switch (kept.what) {
     case save::KeepResult::What::nothing:
         return true;
@@ -888,7 +889,7 @@ save::WriteResult WriteSlotTo(const fs::path& dir, const save::SaveSlot& slot_in
         LOG_ERROR(Core, "coop: save: the host's save not written: it would take the place of our newer save of this game");
         save::note_write_failed(g_guest);
         g_lines.on_failed();
-        Say(kNotKept);
+        Say(save::not_kept_line(g_keep_in_use, true));
         return save::WriteResult::failed;
     }
     const save::SaveSlot slot = OwnGoldLocked(slot_in, race_kept);   // (after the keep, which may add to our race)
@@ -2382,7 +2383,7 @@ void NewGameInGroupLocked() {
     }
     if (std::exchange(g_group_new_game, true)) return;
     if (!KeepGroupLocked(dir)) {   // (a full disk: the tag stays, so the next join tries to keep the newer save again)
-        Say("There is no room to keep your newer save of this game. Free some disk space before you play on.");
+        Say(save::not_kept_line(g_keep_in_use, false));
         return;
     }
     save::drop_group_tag(dir);
