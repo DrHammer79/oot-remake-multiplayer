@@ -183,8 +183,64 @@ std::optional<Age> AgeOfScene(std::string_view scene) {
     return std::nullopt;
 }
 
+void LinkHome::Look(std::uint64_t now_us) {
+    const std::uint64_t since = now_us > asked_us_ ? now_us - asked_us_ : 0;
+    ++look_;
+    asked_us_ = now_us;
+    unasked_ = since >= kUnaskedUs;
+    now_us_ += std::min(since, kLookMostUs);
+}
+
+bool LinkHome::Here(std::string_view scene, std::uint64_t address, std::uint32_t id) {
+    if (address == 0 || id == 0) {
+        return false;  // (the known ones are kept: not read for a moment, he is no new Link when he is back)
+    }
+    auto it = std::find_if(seen_.begin(), seen_.end(), [&](const Seen& s) { return s.address == address && s.id == id; });
+    if (it == seen_.end()) {
+        constexpr std::size_t kMost = 8;  // (split screen has 4 at most, and a load's old ones beside the new)
+        if (seen_.size() >= kMost) {
+            seen_.erase(seen_.begin());
+        }
+        Seen s;
+        s.address = address;
+        s.id = id;
+        seen_.push_back(std::move(s));
+        it = std::prev(seen_.end());
+    } else {
+        const bool gone = look_ - it->look > kGoneLooks && now_us_ - it->at_us >= kGoneUs;
+        const bool unasked = it->look != look_ && unasked_;
+        if (gone || unasked) {
+            it->scene.clear();  // he came back: the scene named next is his
+            it->other.clear();
+        }
+    }
+    it->look = look_;
+    it->at_us = now_us_;
+    if (scene.empty()) {
+        it->other.clear();
+        return false;
+    }
+    if (it->scene.empty()) {
+        it->scene = std::string(scene);
+    }
+    if (it->scene == scene) {
+        it->other.clear();
+        return true;
+    }
+    if (it->other != scene) {
+        it->other = std::string(scene);
+        it->other_us = now_us_;
+    }
+    if (now_us_ - it->other_us < kStandsUs) {
+        return false;
+    }
+    it->scene = std::move(it->other);
+    it->other.clear();
+    return true;
+}
+
 void Grounded::Add(const Local& local, std::uint64_t now_us) {
-    if (!local.scene || !local.position || local.event) {
+    if (!local.scene || !local.position || local.event || local.not_here) {
         prev_.reset();
         return;
     }
@@ -220,15 +276,19 @@ Answer AnswerFor(const Local& local, const Grounded& grounded) {
     Answer a;
     if (!local.scene || !local.position || local.event) {
         a.reason = JoinRefuseReason::busy;
+        a.why = !local.scene ? "no scene read" : !local.position ? "no place read" : "an event runs";
         return a;
     }
     if (local.fighting) {
+        a.why = "a boss fight";
         a.reason = JoinRefuseReason::cannot_warp;
         return a;
     }
     const auto at = grounded.Last();
     if (!at || grounded.Scene() != *local.scene) {
         a.reason = JoinRefuseReason::busy;  // not stood still in this scene yet (just loaded, falling)
+        a.why = local.not_here ? "our Link is not this scene's (a load, or no Link)"
+                               : "our Link has not stood still in this scene yet";
         return a;
     }
     a.accept = true;
@@ -642,7 +702,8 @@ Trip::Actions Trip::Accepted(std::uint8_t number, const coop::protocol::JoinTarg
     event_us_ = now_us;
     // teleport-load-0130: never under a game menu (Local::menu): its load would wait for the menu, and the trip be given
     // up meanwhile. Tick asks it at the first frame with no menu.
-    const bool event_now = map_event_ && !local.menu;
+    // warp-held-softlock: nor in another player's hands (Local::in_hands): Tick asks it once our Link is let go.
+    const bool event_now = map_event_ && !local.menu && !local.in_hands;
     event_asks_ = event_now ? 1 : 0;
     if (map_event_ && !event_now) {
         event_us_ = now_us >= kEventAgainUs ? now_us - kEventAgainUs : 0;
@@ -824,7 +885,8 @@ Trip::Actions Trip::Tick(const Local& local, std::uint64_t now_us) {
             if (local.event) {
                 event_us_ = now_us;
             }
-            if (map_event_ && !local.menu && !local.event && !local.loading_banc && !reserved_ours && !LoadReserved(local) &&
+            if (map_event_ && !local.menu && !local.in_hands && !local.event && !local.loading_banc && !reserved_ours &&
+                !LoadReserved(local) &&
                 now_us - event_us_ >= kEventAgainUs) {
                 if (event_asks_ >= kMaxEventAsks) {
                     phase_ = Phase::idle;
@@ -880,6 +942,11 @@ Trip::Actions Trip::Tick(const Local& local, std::uint64_t now_us) {
 bool LoadReserved(const Local& local) {
     return !local.loading_banc && local.reserved_banc && !local.reserved_banc->empty() &&
            (!local.scene || *local.reserved_banc != *local.scene);
+}
+
+bool LetGoWanted(const Local& local, bool map_held, bool travelling) {
+    return local.in_hands && (map_held || travelling) && !local.event && !local.menu && !local.loading_banc &&
+           !local.world_held;
 }
 
 bool LoadUnderway::Tick(bool ours, const Local& local, std::uint64_t now_us) {
@@ -982,10 +1049,14 @@ MapAsk::Act MapAsk::Tick(const Local& local, bool game, std::uint64_t now_us) {
     }
     if (phase_ == Phase::held) {
         // No game, no Link or a load: held, nothing used up but the time (a run file's load, a scene's arrival).
-        if (!game || !local.link || local.loading_banc) {
+        // warp-held-softlock: the same in another player's hands, thrown, or holding one (LetGoWanted ends the lift).
+        if (!game || !local.link || local.loading_banc || local.in_hands) {
             if (now_us - since_us_ >= kHoldUs) {
                 Fail(std::string("no free frame in ") + std::to_string(kHoldUs / 1'000'000) + " s (" +
-                     (!game ? "no game" : !local.link ? "our Link's actor is missing" : "a load runs") + ")");
+                     (!game                ? "no game"
+                      : !local.link        ? "our Link's actor is missing"
+                      : local.loading_banc ? "a load runs"
+                                           : "our Link is in another player's hands or holds one") + ")");
                 return Act::failed;
             }
             return Act::none;
