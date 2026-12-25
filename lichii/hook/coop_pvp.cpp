@@ -274,7 +274,7 @@ void Lower(std::vector<PendingGive>& gives, std::int32_t by) {
         return;
     }
     for (PendingGive& g : gives) {
-        g.expect = std::max<std::int32_t>(0, g.expect - by);
+        g.expect -= by;
     }
 }
 } // namespace
@@ -339,7 +339,39 @@ std::int32_t NextExpect(const std::vector<PendingGive>& gives, std::int32_t life
     for (const PendingGive& g : gives) {
         after = std::min(after, g.expect);
     }
-    return std::max<std::int32_t>(0, after - take);
+    return after - take;
+}
+
+bool WriteWhenRefused(Refused refused, bool replayed) {
+    return refused == Refused::write || !replayed;
+}
+
+std::int32_t LifeAfter(const PendingGive& give) {
+    return std::max<std::int32_t>(0, give.expect);
+}
+
+GiveStep StepOf(const PendingGive& give, std::int32_t life, std::uint64_t now_ms, std::uint64_t wait_ms) {
+    if (life <= LifeAfter(give)) {
+        return GiveStep::taken;
+    }
+    if (give.replayed && now_ms < give.asked_ms + wait_ms) {
+        return GiveStep::wait;
+    }
+    if (give.write) {
+        return GiveStep::write;
+    }
+    return give.carried ? GiveStep::settled : GiveStep::withdraw;
+}
+
+void DropRefused(std::vector<PendingGive>& gives, std::size_t index) {
+    if (index >= gives.size()) {
+        return;
+    }
+    const std::int32_t take = gives[index].take;
+    gives.erase(gives.begin() + static_cast<std::ptrdiff_t>(index));
+    for (std::size_t i = index; i < gives.size(); ++i) {
+        gives[i].expect += take;
+    }
 }
 
 } // namespace CoopPvp

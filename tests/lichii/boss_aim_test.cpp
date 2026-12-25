@@ -1437,6 +1437,136 @@ TEST_CASE("boss aim T1b: slot 0 overwritten by the game -> exactly one re-set th
     CHECK(g2.Reasserts(kBoss) == 0);
 }
 
+// larvae-targets: the small enemies a boss makes in its fight are shared out among the players in it.
+namespace {
+using CoopBossAim::HelperShare;
+HelperShare::Helper Small(std::uint64_t key, float x, std::vector<Candidate> c, std::optional<std::uint8_t> hitter = {}) {
+    HelperShare::Helper h{key, {x, 0.0f, 0.0f}, std::move(c), hitter};
+    return h;
+}
+// Player (0: our Link) -> how many helpers go at them.
+std::map<std::uint8_t, int> Loads(const std::vector<std::optional<CoopBossAim::Pick>>& picks) {
+    std::map<std::uint8_t, int> n;
+    for (const auto& p : picks) {
+        if (p) ++n[p->player];
+    }
+    return n;
+}
+}  // namespace
+
+TEST_CASE("boss helpers: Gohma's larvae and Dodongo's babies are shared out, no boss and no other helper is") {
+    CHECK(CoopBossAim::SharedHelper("Enemy_Gohma_Larva"));
+    CHECK(CoopBossAim::SharedHelper("Enemy_BabyDodongo"));
+    CHECK(CoopBossAim::SharedHelper("Enemy_DungeonBoss_Dodongo_SpawnBabyDodongo"));  // (his fight's: run NEXT2-193)
+    for (const char* no : {"Enemy_DungeonBoss_Gohma", "Enemy_Gohma_Egg", "Enemy_DungeonBoss_Barinade_Jellyfish",
+                           "Enemy_Shabom_BigOctoChild", "Enemy_MiddleBoss_Poe_Meg_Dummy", "Enemy_Peahat_Larva"}) {
+        CHECK_FALSE(CoopBossAim::SharedHelper(no));
+    }
+    CHECK_FALSE(CoopBossAim::Steered("Enemy_Gohma_Larva", true));  // no boss: no keeper, no refill, no fight place
+}
+
+TEST_CASE("boss helpers: a hit by the player it goes at already is told once too") {  // run NEXT2-204: no "hit it" line
+    HelperShare share;
+    const std::vector<Candidate> players{At(0, 1.0f), At(2, 12.0f)};
+    CHECK_FALSE(share.Choose(std::vector{Small(1, 12.0f, players)})[0]->hit_new);
+    const auto hit = share.Choose(std::vector{Small(1, 12.0f, players, std::uint8_t{2})});
+    CHECK_FALSE(hit[0]->changed);
+    CHECK(hit[0]->hit_new);
+    CHECK_FALSE(share.Choose(std::vector{Small(1, 12.0f, players, std::uint8_t{2})})[0]->hit_new);
+    CHECK(share.Choose(std::vector{Small(1, 12.0f, players, std::uint8_t{0})})[0]->hit_new);  // the other one hits it
+}
+
+TEST_CASE("boss helpers: twelve larvae beside our Link go at every player, and keep them") {
+    HelperShare share;
+    const std::vector<Candidate> players{At(0, 1.0f), At(2, 12.0f), At(3, 20.0f)};
+    std::vector<HelperShare::Helper> larvae;
+    for (std::uint64_t k = 1; k <= 12; ++k) larvae.push_back(Small(k, 0.0f, players));
+    const auto first = share.Choose(larvae);
+    CHECK(Loads(first) == std::map<std::uint8_t, int>{{0, 4}, {2, 4}, {3, 4}});
+    for (const auto& p : first) CHECK(p->changed);
+    const auto next = share.Choose(larvae);
+    for (std::size_t i = 0; i < next.size(); ++i) {
+        CHECK(next[i]->player == first[i]->player);
+        CHECK_FALSE(next[i]->changed);
+    }
+}
+
+TEST_CASE("boss helpers: a player who comes back gets a share, one who leaves gives theirs up") {
+    HelperShare share;
+    const auto larvae = [](std::vector<Candidate> c) {
+        std::vector<HelperShare::Helper> out;
+        for (std::uint64_t k = 1; k <= 6; ++k) out.push_back(Small(k, 0.0f, c));
+        return out;
+    };
+    CHECK(Loads(share.Choose(larvae({At(0, 5.0f)}))) == std::map<std::uint8_t, int>{{0, 6}});
+    // P2 is back: one larva a frame moves over until the two differ by less than 2.
+    std::vector<std::optional<CoopBossAim::Pick>> picks;
+    for (int i = 0; i < 8; ++i) {
+        picks = share.Choose(larvae({At(0, 5.0f), At(2, 30.0f)}));
+        CHECK(std::count_if(picks.begin(), picks.end(), [](const auto& p) { return p->changed; }) <= 1);
+    }
+    CHECK(Loads(picks) == std::map<std::uint8_t, int>{{0, 3}, {2, 3}});
+    // Out of the fight (past the area), or downed: all at our Link again. Nobody: no pick.
+    CHECK(Loads(share.Choose(larvae({At(0, 5.0f), At(2, 41.0f)}))) == std::map<std::uint8_t, int>{{0, 6}});
+    CHECK(Loads(share.Choose(larvae({At(0, 5.0f), At(2, 5.0f, false)}))) == std::map<std::uint8_t, int>{{0, 6}});
+    CHECK(Loads(share.Choose(larvae({}))).empty());
+}
+
+TEST_CASE("boss helpers: a changed pick says why") {  // run NEXT2-204: P1's events took their larvae off them
+    using Moved = CoopBossAim::Pick::Moved;
+    HelperShare share;
+    const auto go = [&share](std::vector<Candidate> c, std::optional<std::uint8_t> hitter = {}) {
+        const auto picks = share.Choose(std::vector{Small(1, 0.0f, c, hitter), Small(2, 0.0f, c, hitter)});
+        std::map<Moved, int> why;
+        for (const auto& p : picks) ++why[p->moved];
+        return why;
+    };
+    using Is = std::map<Moved, int>;
+    const std::vector<Candidate> both{At(0, 1.0f), At(2, 9.0f)};
+    CHECK(go(both) == Is{{Moved::first, 2}});
+    CHECK(go(both) == Is{{Moved::none, 2}});
+    CHECK(go({At(0, 1.0f)}) == Is{{Moved::none, 1}, {Moved::out, 1}});
+    CHECK(go(both) == Is{{Moved::none, 1}, {Moved::even, 1}});
+    CHECK(go({At(0, 1.0f), At(2, 41.0f)}) == Is{{Moved::none, 1}, {Moved::far, 1}});
+    CHECK(go(both, std::uint8_t{2}) == Is{{Moved::hit, 2}});
+}
+
+TEST_CASE("boss helpers: a hit draws the helper that was hit, and it is not moved off its hitter") {
+    HelperShare share;
+    const std::vector<Candidate> players{At(0, 1.0f), At(2, 9.0f)};
+    share.Choose(std::vector{Small(1, 0.0f, players), Small(2, 0.0f, players)});
+    // P2 hit both: both go at P2, for as long as the hit counts (Board::MoodOf), whatever the shares are.
+    const std::vector hit{Small(1, 0.0f, players, 2), Small(2, 0.0f, players, 2)};
+    const auto drawn = share.Choose(hit);
+    CHECK(Loads(drawn) == std::map<std::uint8_t, int>{{2, 2}});
+    for (const auto& p : drawn) CHECK(p->close);  // the gate lets a hitter in at once (larvae-targets-2)
+    CHECK(Loads(share.Choose(hit)) == std::map<std::uint8_t, int>{{2, 2}});
+    // The hits are old: shared out again.
+    const auto old = share.Choose(std::vector{Small(1, 0.0f, players), Small(2, 0.0f, players)});
+    CHECK(Loads(old) == std::map<std::uint8_t, int>{{0, 1}, {2, 1}});
+    for (const auto& p : old) CHECK_FALSE(p->close);
+}
+
+TEST_CASE("boss helpers: a third player joins, then the hitter leaves, while larvae live and die") {
+    HelperShare share;
+    const auto larvae = [](std::uint64_t first, std::uint64_t last, std::vector<Candidate> c,
+                           std::optional<std::uint8_t> hitter = {}) {
+        std::vector<HelperShare::Helper> out;
+        for (std::uint64_t k = first; k <= last; ++k) out.push_back(Small(k, 0.0f, c, k == first ? hitter : std::nullopt));
+        return out;
+    };
+    CHECK(Loads(share.Choose(larvae(1, 6, {At(0, 2.0f), At(2, 4.0f)}))) == std::map<std::uint8_t, int>{{0, 3}, {2, 3}});
+    std::vector<std::optional<CoopBossAim::Pick>> picks;
+    for (int i = 0; i < 6; ++i) picks = share.Choose(larvae(1, 6, {At(0, 2.0f), At(2, 4.0f), At(3, 6.0f)}));
+    CHECK(Loads(picks) == std::map<std::uint8_t, int>{{0, 2}, {2, 2}, {3, 2}});
+    // P2 hit one and leaves with the mark still fresh: every larva of theirs has another player in that same frame.
+    picks = share.Choose(larvae(1, 6, {At(0, 2.0f), At(3, 6.0f)}, 2));
+    CHECK(Loads(picks) == std::map<std::uint8_t, int>{{0, 3}, {3, 3}});
+    // Two larvae die and two hatch: still even once they settle.
+    for (int i = 0; i < 6; ++i) picks = share.Choose(larvae(3, 8, {At(0, 2.0f), At(3, 6.0f)}));
+    CHECK(Loads(picks) == std::map<std::uint8_t, int>{{0, 3}, {3, 3}});
+}
+
 // bongo-poison-idle: Bongo Bongo goes for the players on his drum, never for one off it.
 namespace {
 constexpr proto::Vec3 kOnDrum{-136.0f, -11.4f, 25.0f};

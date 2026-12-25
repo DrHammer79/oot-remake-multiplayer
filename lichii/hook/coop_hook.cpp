@@ -1129,7 +1129,7 @@ public:
             namespace oc = coop::host::ocarina;
             const auto slot = ocarina_equip_.step(after_call);
             if (!slot) return std::nullopt;
-            const auto actor = CoopObjects::OurLinkActor();
+            const auto actor = CoopObjects::OurLiveLinkActor(guest);
             std::uint64_t holder = 0, equipment = 0;
             if (!actor || base_ == 0 || !guest.Read(*actor + oc::kActorEquipment, &holder, sizeof holder) ||
                 holder == 0 || !guest.Read(holder + oc::kHolderEquipment, &equipment, sizeof equipment) ||
@@ -1150,7 +1150,7 @@ public:
             namespace oc = coop::host::ocarina;
             const auto slot = sword_equip_.step(after_call);
             if (!slot) return std::nullopt;
-            const auto actor = CoopObjects::OurLinkActor();
+            const auto actor = CoopObjects::OurLiveLinkActor(guest);
             std::uint64_t holder = 0, equipment = 0;
             if (!actor || base_ == 0 || !guest.Read(*actor + oc::kActorEquipment, &holder, sizeof holder) ||
                 holder == 0 || !guest.Read(holder + oc::kHolderEquipment, &equipment, sizeof equipment) ||
@@ -1175,7 +1175,7 @@ public:
         CoopSvc::AddCaller(CoopCallerOrders::kTestDress, [this](CoopPuppet::Guest& guest, bool, std::uint64_t,
                                       std::uint64_t) -> std::optional<CoopPuppet::Call> {
             namespace oc = coop::host::ocarina;
-            const auto actor = CoopObjects::OurLinkActor();
+            const auto actor = CoopObjects::OurLiveLinkActor(guest);
             std::uint64_t holder = 0, equipment = 0;
             if (!actor || base_ == 0 || !guest.Read(*actor + oc::kActorEquipment, &holder, sizeof holder) ||
                 holder == 0 || !guest.Read(holder + oc::kHolderEquipment, &equipment, sizeof equipment) ||

@@ -292,6 +292,7 @@ add_executable(coop_tests
   lichii/move_probe_test.cpp
   lichii/move_state_test.cpp
   lichii/cct_gate_test.cpp
+  lichii/target_hold_test.cpp
   lichii/shared_scenes_test.cpp
   lichii/scene_hold_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_scene_hold.cpp
   lichii/scrubs_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_scrubs.cpp

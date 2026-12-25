@@ -240,7 +240,9 @@
 #include "hos_coop_boss_shield.h"
 #include "hos_coop_boss_tiles.h"
 #include "hos_coop_boss_hands.h"  // design-boss-part-targets P6b (patch 0099): Bongo Bongo's hands
+#include "hos_coop_target_set.h"  // larvae-targets-2 (patches-v4 0102): an enemy AI's choice of its target
 #include "hos_coop_cct_move.h"    // design-boss-rally-0151 P-B (patch 0102 / patches-v4 0093): a boss copy's CCT state
+#include "coop_target_hold.h"
 #include "coop_cct_gate.h"
 #include "hos_coop_boss_shooter.h"
 #include "hos_coop_crawl.h"
@@ -866,6 +868,17 @@ void SetBossOrders() {
                  cct ? "has one writer, its owner (wrap 63, patch 0102 / patches-v4 0093): its own asks refused"
                      : WrapIn(HOS_COOP_WRAP_CCT_MOVE) ? "wrapped, off by LICHII_COOP_CCT_GATE: its own asks run"
                                                       : "not wrapped in this hookshot.exe: its own asks run (put back each frame)");
+    }
+    // larvae-targets-2 (coop_target_hold.h): a boss's small enemies keep the player the share gives them.
+    const bool target = WrapIn(HOS_COOP_WRAP_TARGET_SET) && Env("LICHII_COOP_TARGET_HOLD") != "0";
+    static std::atomic<int> target_said{-1};
+    if (target_said.exchange(target ? 1 : 0) != (target ? 1 : 0)) {
+        CoopTargetHold::TheTable().SetOn(target);
+        LOG_INFO(Core, "coop: boss helper: the game's own choice of a target {}",
+                 target ? "is wrapped (wrap 21, patches-v4 0102): a small enemy keeps the player its share gives it"
+                 : WrapIn(HOS_COOP_WRAP_TARGET_SET)
+                     ? "is wrapped, off by LICHII_COOP_TARGET_HOLD: it takes them off their share"
+                     : "is not wrapped in this hookshot.exe: it takes them off their share");
     }
     const bool on = WrapIn(HOS_COOP_WRAP_BOSS_ORDER) && Env("LICHII_COOP_BOSS_ORDERS") != "0";
     CoopBossOrders::Table& t = CoopBossOrders::TheTable();
@@ -5421,6 +5434,53 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
             }
         }
     }
+    if (id == HOS_COOP_WRAP_TARGET_SET && phase != CoopPlayerInput::kPadPhase) {
+        // larvae-targets-2 (coop_target_hold.h): the game writes the actor it chose into a Target slot (x0 the slot, x1 the
+        // perceived actor's data). Before the pad's sites: 21 is theirs too, at phase 2. No small enemy held: one load.
+        CoopTargetHold::Table& t = CoopTargetHold::TheTable();
+        if (phase != 0 || t.Count() == 0 || t_own_call || x[1] < 0x100000) return 0;
+        static_assert(HOS_COOP_TARGET_SET_ACTOR == CoopTargetHold::kDataObject);
+        const std::uint64_t chosen = CoopTargetHold::ChosenActor(
+            x[1], [](std::uint64_t at, void* out, std::size_t size) { return CoopRuntime::Read(at, out, size); });
+        const std::uint64_t slot = x[0];
+        const auto holds = [slot]() -> std::uint64_t {
+            namespace A = CoopBossWatch::aim_addr;
+            std::uint64_t record = 0;
+            std::uint32_t generation = 0;
+            std::uint8_t kind = 0;
+            if (!CoopRuntime::Read(slot + A::kSlotLinkRecord, &record, sizeof record) ||
+                !CoopRuntime::Read(slot + A::kSlotLinkGeneration, &generation, sizeof generation) ||
+                !CoopRuntime::Read(slot + A::kSlotKind, &kind, sizeof kind)) {
+                return 0;
+            }
+            return CoopBossWatch::SlotLinkActor(kind, record, generation,
+                                                [](std::uint64_t at, void* out, std::size_t size) {
+                                                    return CoopRuntime::Read(at, out, size);
+                                                })
+                .value_or(0);
+        };
+        const auto read = [](std::uint64_t at, void* out, std::size_t size) { return CoopRuntime::Read(at, out, size); };
+        const auto write = [](std::uint64_t at, const void* in, std::size_t size) { return CoopRuntime::Write(at, in, size); };
+        std::uint32_t sense = 0;
+        if (!read(x[2] + CoopTargetHold::kOptionsSense, &sense, sizeof sense)) sense = 0;
+        const auto perceived = [&](std::uint64_t enemy, std::uint64_t want) {
+            return CoopTargetHold::PerceivedData(enemy, sense, want, read);
+        };
+        std::uint64_t ours = 0;
+        switch (t.Ask(slot, chosen, CoopEvery::NowUs(), x[30], holds, perceived, &ours)) {
+            case CoopTargetHold::Answer::run: return 0;
+            case CoopTargetHold::Answer::skip: return 1;
+            case CoopTargetHold::Answer::ours: break;
+        }
+        // The search's own write: what it hands on (x22) and what it goes on with (x21) name our player too.
+        const std::uint64_t main = CoopRuntime::MainBase();
+        if (main != 0 && x[30] == main + CoopTargetHold::kSearchReturn && x[21] == x[1] &&
+            CoopTargetHold::AnswerOutputs(x[22], slot, x[1], ours, read, write)) {
+            x[21] = ours;
+        }
+        x[1] = ours;
+        return 0;  // (the game's write runs, with our player)
+    }
     if (CoopPlayerInput::IsPadSite(id)) {
         // Rows 368/369: the Player's REAL pad read, main+0x574ab0 (patch 0017 r2's sites, C after an instruction,
         // phase 2): wraps 16-19 below never run in this game (getController and the input-off check are inlined
@@ -7679,6 +7739,7 @@ static_assert(CoopCopyCtx::kSites == HOS_COOP_SITE_COUNT);
 static_assert(HOS_COOP_WRAP_FEEL_FIRST > HOS_COOP_WRAP_SAVE_SET_W1 && HOS_COOP_WRAP_FEEL_LAST < 64);
 static_assert(HOS_COOP_WRAP_COPY_SHOOT > HOS_COOP_WRAP_FEEL_LAST && HOS_COOP_WRAP_COPY_SHOOT < 64);   // (patches-v4 0082)
 static_assert(HOS_COOP_WRAP_CCT_MOVE > HOS_COOP_WRAP_COPY_SHOOT && HOS_COOP_WRAP_CCT_MOVE < 64);   // (patch 0102, v4 0093)
+static_assert(HOS_COOP_WRAP_TARGET_SET == CoopPlayerInput::kPadSticks && CoopPlayerInput::kPadPhase == 2);  // (patches-v4 0102)
 static_assert(HOS_COOP_CCT_MOVE_VALUE == CoopMoveState::block::kValuePtr);   // (the node block's own words)
 static_assert(HOS_COOP_CCT_MOVE_STATE == CoopMoveState::block::kResult);
 static_assert(CoopNativeGuard::kSeatFirst == CoopLocalGame::LocalNumber(1));

@@ -156,8 +156,14 @@ struct Pick {
     bool changed = false;  // another player than the frame before (or the first pick)
     Why why = Why::nearest;
     bool close = false;  // T1b: the close rule took this pick (within kCloseM, the last pick farther): the gate lets it in at once
+    // A helper's changed pick, why (its log line): its first; whoever hit it; the player it had may not be chosen now (in
+    // an event, loading, down, away, no body here); that player is past kAreaM; one move to the player with fewer.
+    enum class Moved : std::uint8_t { none, first, hit, out, far, even };
+    Moved moved = Moved::none;
+    bool hit_new = false;  // a helper's: whoever it goes at has just hit it (it may have gone at them already)
 };
 std::string_view WhyName(Why why);
+std::string_view MovedName(Pick::Moved moved);
 
 // The owner's rule, per boss: the nearest player in the area, kept until another is kHysteresisM nearer.
 class Policy {
@@ -193,6 +199,45 @@ private:
 };
 
 float Distance(const coop::protocol::Vec3& a, const coop::protocol::Vec3& b);
+
+// larvae-targets: the small enemies a boss makes in its fight (parts of its group, all run by the boss's owner). Their
+// own search takes the first Link it sees and keeps them, so a whole brood goes at one player. The owner's game
+// shares them out among the players in the fight (HelperShare) and puts each one's player in its Target slot 0 as a
+// steered boss's (same gate, same ActorLink::Set, same samples for the pick and the hits). They are no steered boss:
+// no keeper, no refill, no fight place, no watch lines. Only with another player here: alone the game's own choice.
+// N4 (docs/boss-multiplayer.md): both read their target's place, distance and validity only (the baby's
+// IsPlayerInteracted is its bomb pick, as King Dodongo's). Barinade's jellyfish and arms and Big Octo's bubbles have
+// no Target slot in their AI, Meg's dummies use theirs to go round with her: nothing to share out.
+// The babies of King Dodongo's own fight are Enemy_DungeonBoss_Dodongo_SpawnBabyDodongo (run NEXT2-193: they dig out,
+// run and bite); Enemy_BabyDodongo is the same small enemy of the rooms, listed for a fight that has one.
+inline constexpr std::string_view kSharedHelpers[] = {"Enemy_Gohma_Larva", "Enemy_BabyDodongo",
+                                                     "Enemy_DungeonBoss_Dodongo_SpawnBabyDodongo"};
+bool SharedHelper(std::string_view actor);
+
+// Who each helper goes at: whoever hit it within kHitterUs; else the player it has, while they may be chosen (ok, within
+// kAreaM); else the one with the fewest helpers, the nearest of those. When two players' numbers differ by 2 or more
+// (a player came back, a hit is old) one helper a frame moves to the player with fewer. A hitter's pick is `close`: the
+// gate lets it in at once (the hit cut what it did, and a wait of kGateDwellUs is as long as the hit counts).
+class HelperShare {
+public:
+    struct Helper {
+        std::uint64_t key = 0;
+        coop::protocol::Vec3 at{};
+        std::vector<Candidate> candidates;
+        std::optional<std::uint8_t> hitter;  // Mood::hitter
+    };
+    // One frame, every helper of ours at once; the picks in the same order (none: nobody may be chosen). A helper not
+    // listed is forgotten.
+    std::vector<std::optional<Pick>> Choose(std::span<const Helper> helpers);
+    void Forget() {
+        last_.clear();
+        hit_.clear();
+    }
+
+private:
+    std::map<std::uint64_t, std::uint8_t> last_;
+    std::map<std::uint64_t, std::uint8_t> hit_;  // helper -> the hitter it goes at (Pick::hit_new)
+};
 
 // bongo-poison-idle (NEXT2-160 flaws 1 and 2): a boss with a stage (Bongo Bongo) gets one pick per attack, made right
 // after the last attack ended. His pause between two attacks is about 4 s, as long as kGateDwellUs: a change that waited
@@ -453,6 +498,11 @@ public:
         bool close = false;                  // T1b: the pick is within kCloseM (Pick::close)
         bool own_target = false;             // KeepsOwnTarget: never set
         bool drop = false;                   // StageDrops: slot 0 holds a player who may not be its target
+        // larvae-targets-2: a shared helper in a game that refuses its AI's choice of another player while slot 0 holds
+        // ours (coop_target_hold.h). Its AI empties the slot and chooses again about once a second, so its choice neither
+        // starts nor restarts the wait (else our first Set never came, and with it no hold): only our own Set does.
+        bool held = false;
+        bool other = false;                  // with held: slot 0 holds no player (the bomb a baby eats): left alone
     };
     // reassert: set (b) above, our pick again over the game's own write.
     enum class Verdict : std::uint8_t { none, set, held_attack, held_dwell, reassert };
