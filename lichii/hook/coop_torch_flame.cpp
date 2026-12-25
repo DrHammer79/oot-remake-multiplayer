@@ -17,14 +17,14 @@ bool Get(CoopPuppet::Guest& guest, std::uint64_t at, T& out) {
     return guest.Read(at, &out, sizeof out);
 }
 
+bool BurnsAway(const CoopRoomObjects::SwitchPlug& line) { return line.plug == "isBurning"; }
+}  // namespace
+
 // The room's graph drives the torch: its input ForceControl is on (the AI then lights or puts it out by Burn itself).
 bool RoomDrives(CoopPuppet::Guest& guest, std::uint64_t actor) {
     const auto plug = CoopLogicSet::InputPlug(guest, actor, coop::protocol::flag_hash("ForceControl"));
     return plug && plug->value.value_or(0) != 0;
 }
-
-bool BurnsAway(const CoopRoomObjects::SwitchPlug& line) { return line.plug == "isBurning"; }
-}  // namespace
 
 std::optional<bool> Burns(CoopPuppet::Guest& guest, std::uint64_t actor) {
     std::uint64_t parts = 0, chem = 0, owner = 0, node = 0;

@@ -59,6 +59,7 @@ std::vector<Hold> Sharer::Tick(const std::string& scene, const std::vector<Seen>
         repulses_.clear();
     }
     flames_.clear();
+    looks_.clear();
     std::vector<Hold> holds;
     ++tick_;
     // sync-holes p1 (kOwnGuard): the events one of our own player's torches burns for now. A torch's own state is read
@@ -124,6 +125,7 @@ std::vector<Hold> Sharer::Tick(const std::string& scene, const std::vector<Seen>
         // g3-objects: a plug that also raises our event asker is held only once that asker cannot fire (armed);
         // until then another player's press is not ours to hold, and our own plug is still our own.
         const bool remote = remote_on && armed;
+        if (remote_on && !armed && v.line->plug == "Burning") looks_.push_back({v.address, v.line});
         if (remote_on && !armed && !s.told_waiting) {
             s.told_waiting = true;
             if (CoopRoomObjects::OwnGuarded(*v.line)) {
@@ -285,6 +287,13 @@ std::vector<CoopTorchFlame::Torch> Sharer::TakeFlames() {
     return out;
 }
 
+std::vector<CoopTorchFlame::Torch> Sharer::TakeLooks() {
+    std::lock_guard lock(mutex_);
+    std::vector<CoopTorchFlame::Torch> out;
+    out.swap(looks_);
+    return out;
+}
+
 void Sharer::SetsPlugs(bool on) {
     std::lock_guard lock(mutex_);
     sets_plugs_ = on;
@@ -297,6 +306,7 @@ void Sharer::Clear() {
     scene_.clear();
     repulses_.clear();
     flames_.clear();
+    looks_.clear();
 }
 
 void Setter::Want(const std::vector<Hold>& holds, std::uint64_t main, std::uint64_t now_ms) {

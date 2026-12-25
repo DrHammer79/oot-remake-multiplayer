@@ -80,6 +80,8 @@ struct Torch {
 // Whether the actor's chemistry burns now, as the game reads it for the Burning plug; nothing when it has none (or the
 // component is not this actor's). Reads only.
 std::optional<bool> Burns(CoopPuppet::Guest& guest, std::uint64_t actor);
+// Whether the room's graph drives the torch now (its input ForceControl is on). Reads only.
+bool RoomDrives(CoopPuppet::Guest& guest, std::uint64_t actor);
 
 class Flame {
 public:
