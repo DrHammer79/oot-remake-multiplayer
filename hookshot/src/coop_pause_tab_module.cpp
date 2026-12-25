@@ -2584,11 +2584,13 @@ void MinusWords(void* ctx, std::uint64_t layout, std::uint64_t gen, int tab) {
     bool raw = false, raw_back = false;
     int picked = -1;
     const int per_page = g_minus_lists[kLinePanes - 1].pane != 0 ? kMenuMost : kCells;
+    std::string page_title;  // (the shown page's own title, a mod's name on the Mods tab; "" the tab's name)
     std::array<int, kMenuMost + 1> menu_rows{};   // (owner6: the menu's row of each line, g_mods_pane_rows)
     menu_rows.fill(-1);
     const auto menu_list = [&](const CoopPauseMenu::View& mv, int menu_tab, int* top, const std::string& head) {
         MenuList ml = FrameMenuLines(mv, menu_tab, *top, in_list, per_page);
         menu_rows = ml.rows;
+        if (!mv.title.empty()) page_title = mv.title;
         for (std::size_t k = 0; k < ml.lines.size() && k < static_cast<std::size_t>(kLinePanes); ++k) {
             if (g_minus_lists[k].arrows == 0) TypedArrows(&ml.lines[k]);   // (no arrows in the row: typed, as before)
         }
@@ -2602,7 +2604,6 @@ void MinusWords(void* ctx, std::uint64_t layout, std::uint64_t gen, int tab) {
         picked = ml.picked >= 0 ? ml.picked + 1 : -1;
     };
     std::string menu_help;   // (co-op's menu's or the Mods tab's help for their row picked)
-    std::string mods_title;  // (native-tabs P4: a mod's page's own title, the mod's name; "" the tab's)
     std::vector<bool> mods_pickable;
     int mods_selected = -1;
     bool mods_read = false;
@@ -2730,7 +2731,7 @@ void MinusWords(void* ctx, std::uint64_t layout, std::uint64_t gen, int tab) {
     std::string title;   // (row 339b: the page's title, its words translated one by one; "" none)
     if (const CoopPauseTab::PageTitleWords t = CoopPauseTab::PageTitle(tab); title_pane && t.tab != nullptr) {
         title = CoopI18n::Tr(t.tab);
-        if (!mods_title.empty()) title = mods_title;   // (native-tabs P4: a mod's page: its name, off the sheet)
+        if (!page_title.empty()) title = page_title;   // (the open page's name, already in the player's language)
     }
     {
         std::lock_guard lock(g_live_mutex);
