@@ -1387,7 +1387,7 @@ public:
         }
         std::vector<std::uint8_t> mine;
         for (auto& line : rc::Frame(connected, CoopRaceMode::InForce(), hosting, CoopRaceMode::Epoch(), now_us, me,
-                                    players, others, read, mine)) {
+                                    CoopModData::HostNumber(), players, others, read, mine)) {
             LOG_INFO(Core, "coop: race clock: {}", line);
             CoopHook::LocalNotice("Race: " + line);
         }

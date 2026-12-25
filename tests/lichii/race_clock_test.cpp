@@ -23,7 +23,7 @@ std::vector<std::string> Step(Race& race, std::uint64_t now, std::uint8_t me, co
     if (other) {
         if (const auto v = other->Mine()) others[other_number] = *v;
     }
-    return race.Step(now, me, kPlayers, others, read);
+    return race.Step(now, me, 1, kPlayers, others, read);
 }
 }  // namespace
 
@@ -105,4 +105,64 @@ TEST_CASE("race clock: result lines page past the card's rows") {
     CHECK(lines[1] == "1. P0   1:00");
     CHECK(lines[3] == "P2   racing, 1 medallions");
     CHECK(lines[5] == "+3 more");
+}
+
+namespace {
+std::vector<std::uint8_t> FrameOnce(bool session, std::uint32_t epoch, std::uint64_t now, std::uint8_t me,
+                                    const std::map<std::uint8_t, Value>& others, const Read& read,
+                                    std::vector<std::string>* said = nullptr) {
+    std::vector<std::uint8_t> value;
+    auto lines = Frame(session, true, me == 1, epoch, now, me, 1, kPlayers, others, read, value);
+    if (said) *said = std::move(lines);
+    return value;
+}
+}  // namespace
+
+TEST_CASE("race clock: only the host starts and stops, and a far-off Go is refused") {
+    Race game;
+    const Value theirs{9, kGo, Goal::forest};
+    game.Step(kT0, 2, 1, kPlayers, {{3, theirs}}, Save());
+    CHECK_FALSE(game.On());   // a guest's start, before its Go
+    const Value far{9, kT0 + 1'000'000'000, Goal::forest};
+    game.Step(kT0, 2, 1, kPlayers, {{1, far}}, Save());
+    CHECK_FALSE(game.On());
+    game.Step(kT0, 2, 1, kPlayers, {{1, theirs}}, Save());
+    REQUIRE(game.On());
+    Value stop = theirs;
+    stop.stopped = true;
+    game.Step(kT0 + 1, 2, 1, kPlayers, {{3, stop}}, Save());
+    CHECK(game.On());
+    Race late;   // the host left: a guest's value, once its Go is past
+    late.Step(kGo + 1'000'000, 2, 0, kPlayers, {{3, theirs}}, Save());
+    CHECK(late.On());
+}
+
+TEST_CASE("race clock: three players, the host changes and the new host stops") {
+    Race a, b, c;
+    a.Start(kT0, Goal::forest, 1);
+    b.Step(kT0, 2, 1, kPlayers, {{1, *a.Mine()}}, Save());
+    c.Step(kT0, 3, 1, kPlayers, {{1, *a.Mine()}, {2, *b.Mine()}}, Save());
+    b.Stop();
+    c.Step(kGo, 3, 1, kPlayers, {{2, *b.Mine()}}, Save());
+    CHECK(c.On());   // 2 is not the host yet
+    c.Step(kGo, 3, 2, kPlayers, {{2, *b.Mine()}}, Save());
+    CHECK_FALSE(c.On());
+}
+
+TEST_CASE("race clock: a lost link holds nobody and a reconnect keeps my splits") {
+    Race host;
+    host.Start(kT0, Goal::medallions, 1);
+    const std::map<std::uint8_t, Value> others{{1, *host.Mine()}};
+    FrameOnce(true, 500, kT0, 2, others, Save());
+    CHECK(Now().counting);
+    FrameOnce(false, 500, kT0 + 1, 2, {}, Save());
+    CHECK_FALSE(Now().counting);
+    FrameOnce(true, 500, kGo, 2, others, Save());
+    const auto before = FrameOnce(true, 500, kGo + 4'000'000, 2, others, Save(1));
+    FrameOnce(false, 501, kGo + 5'000'000, 2, {}, Save(1));
+    std::vector<std::string> said;
+    const auto after = FrameOnce(true, 501, kGo + 6'000'000, 2, others, Save(1), &said);
+    CHECK(after == before);
+    CHECK(said.empty());
+    CHECK(FrameOnce(true, 501, kGo + 7'000'000, 2, others, Save(1)) == before);
 }

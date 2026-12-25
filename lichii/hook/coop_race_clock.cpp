@@ -100,27 +100,34 @@ std::uint64_t Race::Elapsed(std::uint64_t now_us) const {
 
 int Race::Medals() const { return static_cast<int>(std::count(held_.begin(), held_.end(), true)); }
 
-std::vector<std::string> Race::Step(std::uint64_t now_us, std::uint8_t me, const std::vector<Player>& players,
+std::vector<std::string> Race::Step(std::uint64_t now_us, std::uint8_t me, std::uint8_t host,
+                                    const std::vector<Player>& players,
                                     const std::map<std::uint8_t, Value>& others, const Read& read) {
     std::vector<std::string> said;
 
     // A stop of my race, then a newer race than mine (the host started one, or we came in the middle of it).
     for (const auto& [number, v] : others) {
-        if (v.run == value_.run && v.stopped && On()) {
+        if (number == host && v.run == value_.run && v.stopped && On()) {
             value_.stopped = true;
             said.push_back("Race stopped.");
         }
     }
     const Value* newest = nullptr;
+    bool from_host = false;
     for (const auto& [number, v] : others) {
-        if (v.run != value_.run && v.start_us > value_.start_us && (!newest || v.start_us > newest->start_us)) {
+        if (v.run == value_.run || v.start_us <= value_.start_us) continue;
+        if (v.start_us > now_us + kCountdownUs + kStartSlackUs) continue;
+        if (number != host && (value_.run != 0 || v.start_us > now_us)) continue;
+        if (!newest || v.start_us > newest->start_us) {
             newest = &v;
+            from_host = number == host;
         }
     }
     if (newest) {
-        const bool stopped = std::any_of(others.begin(), others.end(), [&](const auto& o) {
-            return o.second.run == newest->run && o.second.stopped;
-        });
+        const bool stopped = from_host ? newest->stopped
+                                       : std::any_of(others.begin(), others.end(), [&](const auto& o) {
+                                             return o.second.run == newest->run && o.second.stopped;
+                                         });
         if (!stopped) {
             const bool late = now_us > newest->start_us;
             Join(*newest);
@@ -231,6 +238,7 @@ namespace {
 struct Glue {
     std::mutex mutex;
     Race race;
+    std::optional<Race> kept;   // my race over a reconnect: put back when the same run is joined again
     View view;
     Goal goal = Goal::ganon;
     bool start = false, stop = false;
@@ -269,7 +277,7 @@ Goal GoalChoice() {
 }
 
 std::vector<std::string> Frame(bool session, bool race, bool hosting, std::uint32_t epoch, std::uint64_t now_us,
-                               std::uint8_t me, const std::vector<Player>& players,
+                               std::uint8_t me, std::uint8_t host, const std::vector<Player>& players,
                                const std::map<std::uint8_t, Value>& others, const Read& read,
                                std::vector<std::uint8_t>& value) {
     Glue& g = The();
@@ -281,11 +289,13 @@ std::vector<std::string> Frame(bool session, bool race, bool hosting, std::uint3
     // clock runs on the server's time, which the next connection has again).
     if (epoch != g.epoch || (session && !race)) {
         g.epoch = epoch;
+        if (g.race.On()) g.kept = g.race;
         g.race.Reset();
         g.view = View{};
     }
     if (!session || !race || me == 0 || now_us == 0) {
         if (const auto mine = g.race.Mine()) value = Encode(*mine);
+        g.view.counting = false;   // no link: nobody is held
         return said;
     }
     if (start && hosting) g.race.Start(now_us, g.goal, me);
@@ -293,8 +303,12 @@ std::vector<std::string> Frame(bool session, bool race, bool hosting, std::uint3
         g.race.Stop();
         said.push_back("Race stopped.");
     }
-    auto step = g.race.Step(now_us, me, players, others, read);
+    auto step = g.race.Step(now_us, me, host, players, others, read);
     said.insert(said.end(), step.begin(), step.end());
+    if (const auto joined = g.race.Mine(); joined && g.kept) {
+        if (g.race.On() && g.kept->Mine()->run == joined->run) g.race = *g.kept;
+        g.kept.reset();
+    }
     const auto mine = g.race.Mine();
     if (mine) value = Encode(*mine);
     g.view = View{g.race.On(), g.race.Counting(now_us), g.race.Finished(), mine ? mine->run : 0,

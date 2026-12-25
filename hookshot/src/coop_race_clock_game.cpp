@@ -8,10 +8,15 @@
 #include <vector>
 
 #include "common/logging.h"
+#include "coop_enemy_forms_game.h"
+#include "coop_hook.h"
+#include "coop_i18n.h"
+#include "coop_pause_tab.h"
 #include "coop_race_clock.h"
 #include "coop_rogue_hud.h"
 #include "coop_rogue_result.h"
 #include "coop_rogue_screens.h"
+#include "coop_teleport_game.h"
 
 namespace CoopRaceClockGame {
 namespace {
@@ -50,19 +55,21 @@ void Say(const std::vector<std::string>& lines) {
 }
 
 std::vector<std::string> HudTexts(const rc::View& v) {
-    std::string second = std::to_string(v.medals) + "/6 medallions";
-    if (v.counting) second = "Get ready!";
-    if (v.finished) second = "Finished!";
-    return {rc::Clock(v.elapsed), std::string("Race to ") + rc::GoalName(v.goal), second, v.split};
+    std::string second = CoopI18n::Tr(std::to_string(v.medals) + "/6 medallions");
+    if (v.counting) second = CoopI18n::Tr("Get ready!");
+    if (v.finished) second = CoopI18n::Tr("Finished!");
+    return {rc::Clock(v.elapsed), CoopI18n::Tr(std::string("Race to ") + rc::GoalName(v.goal)), second,
+            CoopI18n::Tr(v.split)};
 }
 
 // CardPanes' order: the text pane, kRows player lines, the feats line, the action line, the title.
 std::vector<std::string> CardTexts(const rc::View& v) {
     const auto lines = rc::ResultLines(v.goal, v.standings, kRows);
-    std::vector<std::string> out(lines.begin(), lines.end());
+    std::vector<std::string> out;
+    for (const auto& line : lines) out.push_back(CoopI18n::Tr(line));
     out.push_back("");
-    out.push_back("A: Close");
-    out.push_back("Race results");
+    out.push_back(CoopI18n::Tr("A: Close"));
+    out.push_back(CoopI18n::Tr("Race results"));
     return out;
 }
 
@@ -78,7 +85,15 @@ bool Step(nui::Game& game, std::uint64_t now_ms, std::string_view build, bool so
     if (s.pad.TakeClosed()) s.closed_run = v.run;
     (void)s.pad.TakeChoice();
     const bool card_due = on && v.finished && s.closed_run != v.run;
-    const bool want_card = card_due && s.hud_life.Now() == St::none;
+    // (not over a cutscene, a load, a menu, a talk or the game's Game Over: it would hold the pad there)
+    bool held = false;
+    if (card_due && !nui::PlayUiDown()) {
+        CoopHook::MapView map;
+        held = (CoopHook::CurrentMapView(map) && map.event) || CoopTeleport::MapUnderway() ||
+               CoopPauseTab::GameMenuUp() || CoopEnemyFormsGame::StripOpen() ||
+               nui::ScreenShows(game, nui::kGameTalkVtable) || nui::ScreenShows(game, nui::kGameOverVtable);
+    }
+    const bool want_card = card_due && !held && s.hud_life.Now() == St::none;
     const bool want_hud = on && !card_due;
 
     std::optional<std::vector<std::string>> hud_texts;

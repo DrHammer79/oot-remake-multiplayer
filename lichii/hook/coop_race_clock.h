@@ -23,6 +23,7 @@ inline constexpr const char* kModKey = "race";
 inline constexpr int kMedals = 6;
 inline constexpr std::uint64_t kCountdownUs = 5'000'000;   // Start to Go: the last three seconds are counted aloud
 inline constexpr std::size_t kValueBytes = 43;
+inline constexpr std::uint64_t kStartSlackUs = 2'000'000;   // a Go further off than the countdown and this is refused
 
 // The goal that ends a player's race.
 enum class Goal : std::uint8_t { ganon = 0, medallions = 1, forest = 2 };
@@ -73,8 +74,11 @@ public:
     // Forget everything (the session ended, or it is no race).
     void Reset() { *this = Race{}; }
 
-    // Each frame in a race session. `others`: the other players' values by number. Returns the lines to say.
-    std::vector<std::string> Step(std::uint64_t now_us, std::uint8_t me, const std::vector<Player>& players,
+    // Each frame in a race session. `others`: the other players' values by number. Returns the lines to say. `host`: the
+    // host's number (0 none): only its value starts or stops a race; another's is taken by a game with no race yet,
+    // once its Go is past (a late joiner after the host left).
+    std::vector<std::string> Step(std::uint64_t now_us, std::uint8_t me, std::uint8_t host,
+                                  const std::vector<Player>& players,
                                   const std::map<std::uint8_t, Value>& others, const Read& read);
 
     bool On() const { return value_.run != 0 && !value_.stopped; }
@@ -131,7 +135,7 @@ Goal GoalChoice();
 // The hook's frame: `session` = connected. `read` this game's flags. Returns the lines to say. `value` out: the bytes
 // to publish (empty: clear ours).
 std::vector<std::string> Frame(bool session, bool race, bool hosting, std::uint32_t epoch, std::uint64_t now_us,
-                               std::uint8_t me, const std::vector<Player>& players,
+                               std::uint8_t me, std::uint8_t host, const std::vector<Player>& players,
                                const std::map<std::uint8_t, Value>& others, const Read& read,
                                std::vector<std::uint8_t>& value);
 
