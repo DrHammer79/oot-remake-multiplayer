@@ -565,7 +565,23 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
             }
             LOG_INFO(Core, "coop: lift: our own map change waits: P{}'s lift ends (the game's own drop)", was);
         }
+        // carry-through-doors: only with a reading and a scene (a load inside the event ends the lift as before).
+        const bool own_event = reading && coop::host::our_link_in_event(reading->event_running.value_or(false),
+                                                                        reading->event_whose);
+        const bool passage = own_event && scene && reading->event_passage;
+        g.lifter.SetOurEvent(passage, own_event && !passage);
+        const bool event_kept = g.lifter.EventKept();
+        const std::uint8_t kept_who = g.lifter.Held();
         auto out = g.lifter.Frame(our_link, copies, now_us);
+        if (g.lifter.EventKept() != event_kept) {
+            if (!event_kept) {
+                LOG_INFO(Core, "coop: lift: a door or passage opens: P{} stays in our hands through it", kept_who);
+            } else {
+                LOG_INFO(Core, "coop: lift: the door or passage is over: P{} {}", kept_who,
+                         g.lifter.Now() == Lifter::State::holding ? "is still carried"
+                                                                  : "left our hands (our Lifter or verbs say so)");
+            }
+        }
         if (leaving && !our_down && !our_downed && out.ask) {
             LOG_INFO(Core, "coop: lift: our own map change waits: P{}'s copy is not asked for", out.ask->lifted);
             out.ask.reset();

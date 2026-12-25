@@ -49,6 +49,8 @@ struct PlayerReading {
   // U13 round 2: that `ocarina` kind is the free play by the game's Dm_SY_Ocarina request (EventOwnerTracker::
   // FreePlayByRequest), not by our Link's animation. The hook's tracker sets it with event_whose.
   bool free_play = false;
+  // carry-through-doors: the running event is a door or passage of this map (EventOwnerTracker::Passage).
+  bool event_passage = false;
   std::optional<protocol::Animation> animation;  // AS command in the main slot
   // Row 307: the AS variables the 'Move' blend reads (coop/host/as_vars.hpp). Read only by a reader given an
   // AsVarsMemo (the sampler's); nothing otherwise or when a read failed.

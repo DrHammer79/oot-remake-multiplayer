@@ -252,6 +252,14 @@ her param, own file in the puppet pack), and on the owner game a "lifted" state 
   Lifter lets go first, on its place, and the park comes after. In our own event no let-go may be called (row 448): the
   carrier stays on its place, hidden, until the event ends or the scene goes. The same for a carried player on a third
   game's screen and for a held thing (a pot, a Cucco, a bomb).
+- **A carry goes on through a door the carrier opens** (2026-12-25; only a door or passage of the same map by the game's
+  own event name, `coop::host::passage_event`). Two causes ended it at every door. On the carrier's game the verbs read
+  0/0 for the whole event, and `Lifter::Carry` took that as a let-go, though its Lifter still held the copy
+  (`Lifter::SetOurEvent`: in a door event only the Lifter's held id ends the carry, and for 1 s after it, `kEventTailUs`;
+  a copy not drawn goes with our Link). On the carried game a carrier in an event was held as in a cutscene, so their
+  real Player was to be parked and `ParkOf` let our Link go first; a carrier whose status says `passage` is now shown
+  carrying (`Planner::Plan`). Every other event (a boss's intro, a talk, a map change) sets the carried player down as
+  before, also an intro that starts right after its door.
 
 ### Phase 3 status (native-puppets-c, branch `native-puppets-lift`)
 

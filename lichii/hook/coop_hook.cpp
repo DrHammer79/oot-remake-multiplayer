@@ -713,6 +713,7 @@ void ApplyEventOwner(coop::host::PlayerReading& reading) {
     reading.event_whose = ClassifyEvent(
         reading.event_running.value_or(false), reading.link_bound,
         coop::host::name_of(reading.animation), &reading.free_play);
+    reading.event_passage = CoopEventOwner::Passage();
 }
 
 void SoloNotice(std::string line);   // (below: g_solo_chat)
