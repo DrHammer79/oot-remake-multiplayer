@@ -2551,7 +2551,7 @@ def run(a):
             raise RuntimeError("NOT taken by the module (not started?): " + "; ".join(lost))
         if links_checked(a, tags, parsed):
             wait_linked({x: game_log(x) for x in tags}, told)
-            say("linked: the games are in one session")
+            say("linked: the games are in one session" if any(told.values()) else "link not checked: no port known")
         say("scenario played")
     except Exception as e:
         failed = str(e) or e.__class__.__name__
