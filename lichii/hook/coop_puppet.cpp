@@ -11147,6 +11147,7 @@ bool Director::IsOwnLookPuppet(std::string_view actor) {
 int Director::OwnLookRefusals(const std::string& actor) const {
     // (a carry twin only while the pose is known to work: before that CarryFails turns it off at the same count)
     if (IsCarryActor(actor) && carry_made_) return kRefusedFast;
+    if (lift_taken_.count(actor) != 0) return kRefusedTunicFallback;  // (it works here: a passing refusal is waited out)
     std::lock_guard lock(tunic_mutex_);
     return own_look_fails_.count(actor) != 0 ? kRefusedFast : kRefusedTunicFallback;
 }
@@ -11156,12 +11157,17 @@ void Director::OwnLookFails(const Slot& slot, const std::string& why) {
     own_look_timeouts_.erase({actor, slot.number});  // (the next try counts its own from 0)
     std::lock_guard lock(tunic_mutex_);
     if (!tunic_failed_.insert(actor).second) return;
-    const int fails = ++own_look_fails_[actor];
+    // One the game made this session is known to work: its failures (a slow load, no memory in a heavy scene) never
+    // reach the session's limit, so it always comes back at a zone load.
+    const bool made_before = lift_taken_.count(actor) != 0;
+    int& fails = own_look_fails_[actor];
+    if (!made_before || fails < kNativeStrikes - 1) ++fails;
     Say("P" + std::to_string(slot.number) + " " + actor + " " + why + "; " +
         (IsCarryActor(actor)       ? "it shows as its copy without the carried pose "
          : IsCharacterActor(actor) ? "that character shows as its colour's or the plain puppet "
                                    : "that custom model shows as the player's puppet without it ") +
-        (fails >= kNativeStrikes ? "for the rest of the session (" + std::to_string(fails) + " failures)"
+        (made_before               ? std::string("until our next zone load (the game made it earlier this session)")
+         : fails >= kNativeStrikes ? "for the rest of the session (" + std::to_string(fails) + " failures)"
                                  : "until our next zone load (failure " + std::to_string(fails) + " of " +
                                        std::to_string(kNativeStrikes) + " this session)"));
 }
@@ -11344,7 +11350,10 @@ void Director::RetryNativeCharacters(bool all) {
                 std::string(all ? " (a new session)" : " (our zone loaded)"));
         }
     }
-    if (all) own_look_fails_.clear();
+    if (all) {
+        own_look_fails_.clear();
+        own_look_timeouts_.clear();
+    }
 }
 
 namespace {
