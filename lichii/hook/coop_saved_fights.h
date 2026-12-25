@@ -13,6 +13,7 @@
 #pragma once
 
 #include <algorithm>
+#include <atomic>
 #include <cstdint>
 #include <cstdio>
 #include <functional>
@@ -28,6 +29,10 @@
 #include "coop_quests.h"
 
 namespace CoopBossBeaten {
+
+// The play-test bridge's setenum put Defeat_Ganon at Ganondorf's fight on purpose (the before-ganondorf preset, before its
+// warp into the castle): left alone until our Link stands there (review of fix-ganondorf-navi-line-0152). Test only.
+inline std::atomic<bool> g_test_ganondorf_fight{false};
 
 class SavedFights {
 public:
@@ -125,7 +130,12 @@ public:
     // A list outside events, our Link in play in `scene`, load or not: nobody fights Ganondorf outside his castle, so
     // his fight's step there was carried out of it (or is an older build's save). Returns what to ask the manager for.
     std::optional<CoopQuest::StepWant> OutsideCastle(const GameIo& io, std::string_view scene, const Live& live) {
-        if (scene.empty() || KeptScene(8, scene)) return std::nullopt;
+        if (scene.empty()) return std::nullopt;
+        if (KeptScene(8, scene)) {
+            g_test_ganondorf_fight.store(false, std::memory_order_relaxed);
+            return std::nullopt;
+        }
+        if (g_test_ganondorf_fight.load(std::memory_order_relaxed)) return std::nullopt;
         auto step = PutOutOfGanondorf(io);  // (the game takes the write later: read again it may still be the fight's)
         if (!step) step = io.read_enum(CoopQuests::kDefeatGanon);
         if (!step || *step == CoopQuests::kGanondorfFight) return std::nullopt;  // unread, or the write was refused
@@ -139,11 +149,18 @@ private:
     // GameData's part: the step the quest was moved to, when it was at the fight's.
     std::optional<std::uint32_t> PutOutOfGanondorf(const GameIo& io) {
         const auto put = SavedFightStep(CoopQuests::kDefeatGanon, [&](std::uint32_t h) { return Read(io, h); });
+        if (!put) said_ = false;
         if (!put || !io.write_enum(CoopQuests::kDefeatGanon, *put)) return std::nullopt;
-        // His intro sets it with the step (it silences the tower's music); a save from before the fight has it at 0.
+        // What his door's chain event and his intro set with the step (the first silences the tower's music); a save from
+        // before the fight has them at 0. The door too: only the event that takes its chain off starts the intro, so
+        // with the chain gone nobody at Step04 meets him (CoopDungeon::NotShared; StaleBossFlags runs in a session only).
         if (*put == CoopQuests::kBeforeGanondorf && io.write_bool) {
-            io.write_bool(coop::protocol::flag_hash("InsideGanonCastle_IsBossAppearDemo"), false);
+            for (const char* flag : {"InsideGanonCastle_IsBossAppearDemo", "InsideGanonCastle_IsEnterBossRoom",
+                                     "IsChainLockDoorOpen.4569037702968299446"}) {
+                io.write_bool(coop::protocol::flag_hash(flag), false);
+            }
         }
+        if (std::exchange(said_, true)) return put;  // a write the game has not taken yet: said once
         notes_.push_back("quest Defeat_Ganon " + Hex(CoopQuests::kGanondorfFight) + " -> " + Hex(*put) +
                          ": Ganondorf's fight was left or saved without its end: the game said \"You cannot target "
                          "Ganondorf without Navi.\" at every ZL press (fix-ganondorf-navi-line-0152)");
@@ -173,6 +190,7 @@ private:
     int tries_ = 0;
     bool read_ = false;
     bool retry_ = false;
+    bool said_ = false;  // Ganondorf's note, until the quest is seen out of his fight
     std::vector<CoopQuest::StepWant> wants_;
     std::vector<std::string> notes_;
 };

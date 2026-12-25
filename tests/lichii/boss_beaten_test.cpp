@@ -1586,6 +1586,9 @@ TEST_CASE("boss beaten: fix-ganondorf-navi-line-0152: Ganondorf's fight step nev
     const std::uint32_t quest = h("Step_Defeat_Ganon");
     const std::uint32_t challenge = h("Defeat_Ganon");
     const std::uint32_t demo = h("InsideGanonCastle_IsBossAppearDemo");
+    const std::uint32_t entered = h("InsideGanonCastle_IsEnterBossRoom");
+    const std::uint32_t door = h("IsChainLockDoorOpen.4569037702968299446");
+    CHECK(door == 0x41d7e4ceu);
     CHECK(quest == CoopQuests::kDefeatGanon);
     CHECK(challenge == CoopQuests::kDefeatGanonName);
     CHECK(CoopBossBeaten::ForRoom(8)->quest == quest);
@@ -1607,7 +1610,7 @@ TEST_CASE("boss beaten: fix-ganondorf-navi-line-0152: Ganondorf's fight step nev
     const auto fight = [&] {
         f.v.clear();
         f.v[quest] = manager = h("Step05");
-        f.v[demo] = 1;
+        f.v[demo] = f.v[entered] = f.v[door] = 1;
         f.v[0x7d776b61u] = h("Ready");  // Get_StoneOfForest: the save's quests read
     };
     CoopBossBeaten::SavedFights mend;
@@ -1631,6 +1634,8 @@ TEST_CASE("boss beaten: fix-ganondorf-navi-line-0152: Ganondorf's fight step nev
         CHECK(std::find(want->steps.begin(), want->steps.end(), h("Step05")) != want->steps.end());
         CHECK(f.v[quest] == h("Step04"));
         CHECK(f.v[demo] == 0);
+        CHECK(f.v[entered] == 0);  // his door's chain back: only the event that takes it off starts his intro
+        CHECK(f.v[door] == 0);
         CHECK(mend.TakeNotes().size() == 1);
         CHECK(mend.OutsideCastle(io, scene, live));  // the manager not moved yet: asked again
         manager = h("Step04");
@@ -1643,6 +1648,22 @@ TEST_CASE("boss beaten: fix-ganondorf-navi-line-0152: Ganondorf's fight step nev
     REQUIRE(mend.OutsideCastle(io, "HyruleField_Adult", live));
     CHECK(f.v[quest] == h("Step06"));
     CHECK(mend.TakeNotes().size() == 1);
+    // A write the game does not take: tried again, said once.
+    mend.OutsideCastle(io, "HyruleField_Adult", live);
+    fight();
+    CoopBossBeaten::GameIo stuck = io;
+    stuck.write_enum = [](std::uint32_t, std::uint32_t) { return true; };
+    for (int i = 0; i < 5; ++i) mend.OutsideCastle(stuck, "HyruleField_Adult", live);
+    CHECK(mend.TakeNotes().size() == 1);
+    // The play-test bridge's own Step05 (the before-ganondorf preset) waits for its warp into the castle, then ends.
+    fight();
+    CoopBossBeaten::g_test_ganondorf_fight = true;
+    CHECK_FALSE(mend.OutsideCastle(io, "HyruleField_Adult", live));
+    CHECK(f.v[quest] == h("Step05"));
+    CHECK_FALSE(mend.OutsideCastle(io, "InsideGanonCastle", live));
+    CHECK(mend.OutsideCastle(io, "HyruleField_Adult", live));
+    CHECK(f.v[quest] == h("Step04"));
+    mend.TakeNotes();
     // Every other step is left alone.
     for (const char* s : {"NotReady", "Ready", "Step04", "Step06", "Step08", "Complete"}) {
         CAPTURE(s);
