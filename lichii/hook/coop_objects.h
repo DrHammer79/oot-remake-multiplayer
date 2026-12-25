@@ -16,8 +16,10 @@
 #include <utility>
 #include <vector>
 
+#include "coop_actor_live.h"
 #include "coop_boss_watch.h"  // bsc-watch: CoopBossWatch::Read
 #include "coop_hit_taken.h"  // CoopHitReplay::TakenCopy
+#include "coop_pvp.h"  // CoopPvp::Refused
 
 namespace Core {
 class System;
@@ -80,11 +82,19 @@ struct LinkHearts {
 std::optional<LinkHearts> OurLife();
 // PvP (coop_pvp_game.cpp; needs LICHII_COOP_OBJECTS=1, on by default): our
 // Link's life in quarter hearts as the object walk last read it; nothing
-// when no walk saw our Link in the last 1.5 s. Any thread.
+// when no walk saw our Link in the last 1.5 s and 30 presents. Any thread.
 std::optional<std::int32_t> OurLinkLife();
 // Rows 93/103 (docs/items.md, "The game's own equip"): our Link's actor (Player_Child or Player_Adult) as the
-// object walk last saw it; nothing when no walk saw it in the last 1.5 s. Any thread.
+// object walk last saw it; nothing when no walk saw it in the last 1.5 s and
+// 30 presents (a game that stood still keeps it). Any thread.
 std::optional<std::uint64_t> OurLinkActor();
+// The same, only while it is still that actor (CoopActorLive): after a load that stood still the last address stays until
+// a walk sees the new Link. For whoever writes through it or gives the game something read from it.
+template <class Guest>
+std::optional<std::uint64_t> OurLiveLinkActor(Guest& guest) {
+    const auto link = OurLinkActor();
+    return link && CoopActorLive::LiveIn(guest, *link) ? link : std::nullopt;
+}
 // The actor in 'actor''s equipment slot 'slot' (0: the sword hand; 0..7 the hand slots) while present, else 0. Any
 // thread with a guest (design-rogue-item-upgrades-0144: the pieces our Link holds name his hits).
 std::uint64_t HeldPiece(CoopPuppet::Guest& guest, std::uint64_t actor, std::uint32_t slot);
@@ -121,15 +131,17 @@ std::optional<std::uint64_t> FindOurLinkMagic(Core::System& system, std::uint64_
 // own hit at `at` from `from` (Link flinches), or by writing the life when
 // the game does not take that hit within 0.4 s (LICHII_COOP_PVP_REPLAY=0:
 // the write only).
+// `refused`: what becomes of a hit the game refuses (an enemy's is dropped, never written).
 void HurtOurLink(std::int32_t quarters, const std::array<float, 3>& at,
-                 const std::array<float, 3>& from);
+                 const std::array<float, 3>& from, CoopPvp::Refused refused = CoopPvp::Refused::write);
 // The kind words of a PvP strike (coop::protocol::kPvpKindWords; checked in coop_objects.cpp).
 inline constexpr std::size_t kPvpKindWords = 11;
 // Native puppets phase 4, path B (coop_pvp_native_game.cpp): as HurtOurLink, with the strike's kind words in
-// the game's hit (its reaction and effects), and NEVER the life write: a hit the game does not take within 0.4 s
-// stays not taken (docs/native-puppets.md 5.5). `quarters` 0: a no-life kind, the game's hit only. Any thread.
+// the game's hit (its reaction and effects). One the game does not take within 0.4 s goes by `refused` (row 388: a
+// player's is written). `quarters` 0: a no-life kind, the game's hit only. Any thread.
 void HurtOurLinkNative(std::int32_t quarters, const std::array<float, 3>& at, const std::array<float, 3>& from,
-                       const std::array<std::uint32_t, kPvpKindWords>& kind, std::uint8_t player = 0);
+                       const std::array<std::uint32_t, kPvpKindWords>& kind, std::uint8_t player = 0,
+                       CoopPvp::Refused refused = CoopPvp::Refused::write);
 // HurtOurLinkNative's asks are given (the hit replay and the PvP replay are on); off, they are dropped, so a caller
 // with a plain fallback takes HurtOurLink instead. Any thread.
 bool NativeHitsOn();
@@ -275,6 +287,7 @@ void SetDyingBosses(std::vector<std::string> bodies, std::vector<std::string> to
 struct BossWatchWalk {
     std::uint64_t at_us = 0;
     std::vector<CoopBossWatch::Read> reads;
+    std::vector<CoopBossWatch::Read> helpers;  // larvae-targets: Sync::BossHelperReads (never in reads)
 };
 std::optional<BossWatchWalk> TakeBossWatch();
 // Small keys to give back to our game (the SmallKeyNum flag of the dungeon,

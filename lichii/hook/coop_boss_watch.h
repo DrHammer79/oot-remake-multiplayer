@@ -288,7 +288,7 @@ private:
 class AimContacts {
 public:
     static constexpr std::size_t kBodies = 24;
-    static constexpr std::size_t kBosses = 16;
+    static constexpr std::size_t kBosses = 40;  // the bosses first, then their shared helpers (larvae-targets)
     static constexpr std::size_t kQueue = 64;
     void Publish(std::span<const AimBody> bodies, std::span<const std::uint64_t> bosses);
     bool Holds(std::uint64_t life) const;
