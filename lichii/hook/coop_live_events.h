@@ -272,7 +272,10 @@ public:
     // As Want, for an event that takes arguments and a starter actor (0: none): the game's map change is the
     // event Dm_SY_BancChangeGo with NextBanc, NextStartPos, BootEventName and IsCheckAir, started by Link
     // (coop_teleport_game.cpp). The arguments are written into the request after the game built it.
-    void WantWith(std::string name, std::vector<Arg> args, std::uint64_t starter);
+    // `again`: the game's own request, refused before and asked again as it was (HeldAsks). A room's asker (kAskerNames)
+    // asks through its own performer, as its room graph does; its starter gone: not asked (by name alone the flow may
+    // wait for it for ever).
+    void WantWith(std::string name, std::vector<Arg> args, std::uint64_t starter, bool again = false);
     // design-boss-door-entry-0142: a boss door's own event for our game alone, with `starter` linked (our Link or
     // the door): asked even when HavePlayedEvent.<name> is set (that flag may be another game's, through the shared
     // flags; a door entry is per player and never the shared played-event path). Bound to its scene and dropped after

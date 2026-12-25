@@ -390,7 +390,8 @@ std::uint64_t Requester::FindAsker(CoopPuppet::Guest& guest, std::uint64_t main,
     return 0;
 }
 
-void Requester::WantWith(std::string name, std::vector<Arg> args, std::uint64_t starter) {
+void Requester::WantWith(std::string name, std::vector<Arg> args, std::uint64_t starter, bool again) {
+    (void)again;
     const std::size_t before = wanted_.size();
     Want(name);
     if (wanted_.size() == before) {
