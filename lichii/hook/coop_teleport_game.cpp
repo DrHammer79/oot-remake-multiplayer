@@ -48,6 +48,7 @@
 #include "coop_pvp.h"
 #include "coop_pvp_game.h"
 #include "coop_flags.h"
+#include "coop_quest.h"
 #include "coop_quests.h"
 #include "coop_live_events.h"
 #include "coop_svc.h"
@@ -1208,8 +1209,29 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<co
         CoopHook::EmulatorMemory memory(system.ApplicationMemory(), main_base);
         coop::host::GameFlags flags(memory);
         if (local.scene && local.position) {
-            local.fight_box = CoopQuests::BoxAround([&](std::uint32_t h) { return flags.get_enum(h); }, *local.scene,
-                                                    local.position->x, local.position->y, local.position->z);
+            const auto saved = [&](std::uint32_t h) { return flags.get_enum(h); };
+            const auto live = [&](std::uint32_t challenge) {
+                return CoopQuest::LiveStep(
+                    [&](std::uint64_t at, void* out, std::size_t size) {
+                        auto& guest = system.ApplicationMemory();
+                        if (at < 0x1000 || !guest.IsValidVirtualAddressRange(at, size)) {
+                            return false;
+                        }
+                        guest.ReadBlockUnsafe(at, out, size);
+                        return true;
+                    },
+                    main_base, challenge);
+            };
+            const auto& at = *local.position;
+            local.fight_box = CoopQuests::BoxAround(saved, *local.scene, at.x, at.y, at.z, live);
+            if (want_entrance) {
+                // (NEXT2-306: which step was read, and where we lay, could not be told from the log)
+                const std::string report = CoopQuests::BoxReport(saved, *local.scene, at.x, at.y, at.z, live);
+                if (!report.empty()) {
+                    LOG_INFO(Core, "coop: teleport: respawn: no-escape boxes here: {} (we lay at {:.1f} {:.1f} {:.1f})",
+                             report, at.x, at.y, at.z);
+                }
+            }
         }
         if (local.fight_box != nullptr) {
             LOG_INFO(Core, "coop: teleport: in the no-escape box of {} {}: no move out of that fight",
@@ -1239,8 +1261,9 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<co
         const auto plan = PlanEntranceRespawn(local, local.scene ? CoopBoss::FightRoomIn(*local.scene) : nullptr, self,
                                               made);
         if (local.scene && CoopBoss::RoomOfScene(*local.scene) != nullptr) {
-            LOG_INFO(Core, "coop: teleport: respawn: the boss of {} in our game: {}", *local.scene,
-                     !made ? "not read" : *made ? "made" : "not made");
+            LOG_INFO(Core, "coop: teleport: respawn: the boss of {} in our game: {} ({})", *local.scene,
+                     !made ? "not read" : *made ? "made" : "not made",
+                     CoopBoss::BossName(*CoopBoss::RoomOfScene(*local.scene)));
         }
         const bool in_fight = plan && plan->kind != EntranceRespawn::Kind::entrance;
         // (row 289: a boss room runs inside its dungeon's scene, so the line says when our boss fight ran;

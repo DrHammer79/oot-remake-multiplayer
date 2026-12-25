@@ -66,24 +66,32 @@ bool OwnStep(const Quest& quest, std::int32_t rank);
 // (also for a quest not shared, or a value not in its list).
 std::uint32_t OutOfFight(std::uint32_t quest_hash, std::uint32_t value);
 
-// fix-respawn-no-escape: the game's NoEscape box of a fight that has no CoopBoss::Room (a mini-boss, or the way into a
-// boss room), or whose boss is not made yet when it is armed (Volvagia): GameSafetyMgr asks OutOfNoEscapeArea
-// ("Cannot exit right now.") and warps Link back when he goes from inside it to outside while `quest` is at `step`. Size is the whole box, not half; all lie along the axes.
+// fix-respawn-no-escape: the game's NoEscape box of a fight: GameSafetyMgr asks OutOfNoEscapeArea ("Cannot exit right
+// now.") and warps Link back when he goes from inside it to outside while `quest` is at `step`. A boss room's is often
+// armed a step before its boss is made. Size is the whole box, not half; all lie along the axes. `won`: the step after
+// the boss, his room still held (a respawn stays in it; /teleport is not refused).
 struct FightBox {
     std::uint32_t quest;
     const char* step;
     const char* scene;
     float x, y, z;
     float sx, sy, sz;
+    bool won = false;
     bool Inside(float px, float py, float pz) const {
         return px >= x - sx / 2 && px <= x + sx / 2 && py >= y - sy / 2 && py <= y + sy / 2 && pz >= z - sz / 2 &&
                pz <= z + sz / 2;
     }
 };
 std::span<const FightBox> FightBoxes();
-// The box our Link is held in at this place, by `value` (our GameData), or null.
-const FightBox* BoxAround(const std::function<std::optional<std::uint32_t>(std::uint32_t)>& value,
-                          std::string_view scene, float x, float y, float z);
+using StepOf = std::function<std::optional<std::uint32_t>(std::uint32_t)>;
+// The box our Link is held in at this place, or null. The step by `value` (our GameData, by quest Enum hash) or by
+// `live` (the game's quest manager, by Murmur3 of the quest's name; may be empty): which of the two the safety manager
+// goes by is not known, and co-op never moves the manager into a fight step, so either one counts.
+const FightBox* BoxAround(const StepOf& value, std::string_view scene, float x, float y, float z,
+                          const StepOf& live = {});
+// For the log when there is none: each box quest of `scene` with both its steps, and the boxes we lie in. Empty: the
+// scene has no box.
+std::string BoxReport(const StepOf& value, std::string_view scene, float x, float y, float z, const StepOf& live = {});
 
 // Every shared quest, sorted by hash.
 std::span<const Quest> Quests();

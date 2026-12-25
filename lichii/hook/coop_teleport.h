@@ -278,7 +278,7 @@ struct Local {
     std::optional<coop::protocol::Age> age;
     bool event = false;     // an event (cutscene, talk) has control
     bool fighting = false;  // our boss fight runs (CoopBoss)
-    // The mini-boss fight's NoEscape box that holds us (CoopQuests::BoxAround), or null. Read only on a frame with a
+    // The fight's NoEscape box that holds us (CoopQuests::BoxAround), or null. Read only on a frame with a
     // respawn or a /teleport answer.
     const CoopQuests::FightBox* fight_box = nullptr;
     // The game's Sequence_ReservedNextBanc this frame (nothing: not read) and

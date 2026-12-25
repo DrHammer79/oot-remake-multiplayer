@@ -585,7 +585,7 @@ reload brought the fight back with no container to win (#241, row 52).
   | Barinade | Get_StoneOfWater_BossAppear | Get_StoneOfWater Step13_01 | Step13 | Barrinade_ChageEnvPallet = 0 |
   | Phantom Ganon | ForestTemple_SageOfForest_PhantomGanonAppearance | SageOfForest Step08 | Step07 | ForestTemple_SageOfForest_BossAppearance = 0, SageOfForest_IsBefore_Step08 = 1 |
   | Volvagia | SageOfFire_BossAppear | (no step: room 26's logic moves MeetBoss -> DefeatBoss as Link walks in; DefeatBoss arms the NoEscape box, row 1949, before he is made: a respawn there stays in place, `CoopQuests::FightBoxes`) | SageOfFire MeetBoss | Enemy_DungeonBoss_Volvagia_BossAppear = 0 |
-  | Morpha | Demo_SageOfWater_BossAppears | SageOfWater Step07_2 | Step07_1_Safety | |
+  | Morpha | Demo_SageOfWater_BossAppears | SageOfWater Step07_2 | Step07_1_Safety (arms the room's NoEscape box already: `CoopQuests::FightBoxes`) | |
   | Bongo Bongo | ShadowTemple_BossAppear | SageOfShadow DefeatBoss | BeforeBossRoom | ShadowTemple_Level_StartBossBattle = 0 |
   | Twinrova | SageOfSpirit_BossStart | SageOfSpirit Step09_01 | Step09 | SageOfSpirit_BossIn = 0 |
 - **Ganondorf and Ganon** (bosses-next-a-2, 2026-11-17). Root: the record, the proof and the "never in its own scene"
@@ -1812,8 +1812,8 @@ after the tour's place and was warped in.
 - `StillWatch` never judges a pre-battle wait (`anim::IsPreBattle`): a wait her own AI chose; row 303's finder rule
   moves her to the Link who finds her.
 - Presets put the step before the fight (`CoopQuests::OutOfFight`): Gohma GoToBossRoom, King Dodongo DungeonStart,
-  Barinade Step13, Volvagia MeetBoss, Phantom Ganon Step07. Morpha, Bongo Bongo and Twinrova keep theirs (no NoEscape
-  box was named for them then; lane logs since show the box asked in Morpha's and Bongo Bongo's fights); Ganondorf and Ganon's quest has no fight step.
+  Barinade Step13, Volvagia MeetBoss, Phantom Ganon Step07. Morpha, Bongo Bongo and Twinrova keep theirs (the
+  steps before their fights are armed too: `CoopQuests::FightBoxes`); Ganondorf and Ganon's quest has no fight step.
 - Solo: no session, no readiness, no take-over: nothing changes.
 
 **Tests.** `boss_test` (readiness per visit), `boss_native_test` (no take-over restart in her three ceiling waits),
