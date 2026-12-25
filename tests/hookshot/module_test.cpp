@@ -2205,10 +2205,10 @@ TEST_CASE("hookshot: a guest that joins with a file loaded asks for the host's s
           pending.find("safe ? save::clear_coop_slots(g_pending) : 0", first));
     CHECK(pending.find("g_remount(") == std::string::npos);
     // A join with a file loaded: a newer save that could not be kept keeps its tag, or the title takes its slots out.
-    const std::string in_game = body("void DecideInGame(coop::net::Client& client) {");
-    const auto hold = in_game.find("if (!g_own_walk && kept) HoldTagLocked(StoryDirLocked());");
+    const std::string decide_loaded = body("void DecideInGame(coop::net::Client& client) {");
+    const auto hold = decide_loaded.find("if (!g_own_walk && kept) HoldTagLocked(StoryDirLocked());");
     REQUIRE(hold != std::string::npos);
-    CHECK(in_game.find("const bool kept = KeepGroupLocked(StoryDirLocked());") < hold);
+    CHECK(decide_loaded.find("const bool kept = KeepGroupLocked(StoryDirLocked());") < hold);
 }
 
 TEST_CASE("hookshot: a guest's ask makes the host's game save first, with the call its own event node makes") {
