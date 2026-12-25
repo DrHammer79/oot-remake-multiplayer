@@ -605,6 +605,7 @@ void FlagWatcher::reset() {
   count_acks_.clear();
   short_.clear();
   quiet_.clear();
+  back_waits_.clear();
   away_ = {};  // a reconnect: its join snapshot is whole (set_run keeps it over its own reset)
   reset_holds_.clear();  // rows 136/137: the old session's host's save
   window_lowered_.clear();
@@ -769,6 +770,7 @@ void FlagWatcher::keep_away(Incoming& message) {
       const bool back = delta->entry.kind == protocol::FlagKind::count_back;
       Table one{{key_of(delta->entry), back ? settle_back(delta->player_number, delta->entry) : delta->entry}};
       sum_into(away_.deltas, one);
+      if (back) back_waits_.insert(key_of(delta->entry));
     }
     count_acks_.push_back({delta->player_number, delta->stream, delta->seq, delta->entry});
     return;
@@ -2484,11 +2486,13 @@ void FlagWatcher::wait_count(const FlagEntry& delta) {
   const bool save_in = native_loads_ && (native_loaded_ || (window_ && moved_ && !native_loading_));
   Table one{{key, delta}};
   sum_into(save_in ? after_save_ : unadded_, one);
+  if (back_) back_waits_.insert(key);
   ++stats_.counts_waited;
 }
 
 void FlagWatcher::add_waited(FlagStore& store, Table deltas) {
   for (const auto& [key, entry] : deltas) {
+    const bool back = back_waits_.erase(key) != 0;
     if (as_int(entry.value) == 0) {  // got and used meanwhile: nothing to add, the total still answers both
       restate_.insert(key);
       continue;
@@ -2497,8 +2501,10 @@ void FlagWatcher::add_waited(FlagStore& store, Table deltas) {
     const ProgressCause again(why);
     from_ = why.player;
     received_kind_ = ReceivedKind::live;
-    recording_ = why.player != 0;
+    recording_ = why.player != 0 && !back;
+    back_ = back;
     add(store, entry);
+    back_ = false;
     recording_ = false;
   }
 }
@@ -2514,6 +2520,7 @@ void FlagWatcher::add(FlagStore& store, const FlagEntry& delta) {
   if (!store.write(delta)) {
     note_write_failure(store, key, "add");
     // Tried again next frame, with any other change to the same count.
+    if (back_) back_waits_.insert(key);
     auto [it, fresh] = unadded_.try_emplace(key, delta);
     if (!fresh) it->second.value = as_bits(as_int(it->second.value) + as_int(delta.value));
     return;
