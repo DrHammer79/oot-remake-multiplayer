@@ -2379,6 +2379,9 @@ public:
     // off), its life and its owner's, its parts alive here and by their owners' word (verbs: the hook adds them from
     // CoopBossNative). Empty before we have a player number. Read only.
     std::vector<CoopBossWatch::Read> BossWatchReads(std::uint64_t now_us) const;
+    // larvae-targets: the small enemies shared out among the players (CoopBossAim::SharedHelper), ours and copies, while
+    // a boss of their group lives within its reach on our walk. Only key, actor, owner, copy, event, dead, attacking.
+    std::vector<CoopBossWatch::Read> BossHelperReads(std::uint64_t now_us) const;
     // The player who owns the object at `address` (0: the server, none: not
     // known). For coop_enemy_shots.
     std::optional<std::uint8_t> OwnerOf(std::uint64_t address) const;
@@ -2504,6 +2507,7 @@ private:
         std::vector<std::uint8_t> anim_plays;              // design-boss-copy-smooth-0151 S1: ours, as last read
         std::optional<coop::protocol::BossBsa> bsa;         // native boss sync: ours, as last read
         std::optional<bool> attacking;                       // boss turns: its game's Attack attribute (Seen)
+        std::optional<bool> own_attack;                      // this frame's attack or reaction, no memory (Seen)
         std::optional<bool> aims_at_other;                   // fix-owner-bounce-guard-0144 (Seen)
         std::uint8_t aim_player = 0;                         // (Seen)
         bool aim_none = false;                               // (Seen)
@@ -2963,6 +2967,8 @@ private:
         bool slot_bound = false;
         bool replaced = false;  // A336: slot_bound, and the director made one by name before (EnemyCopy::replaced)
         bool said_dead = false;  // its owner's remove said dead (HolderSleeps: not put back to sleep)
+        // larvae-targets-2: the director's copy of it was on our walk: the wait for our own maker's slot is over.
+        bool by_name = false;
         // fix-spawn-grief-0144 (review-0144-bj): made from another game's announce of a placement we lacked (a late
         // encounter, a Gold Skulltula): what its owner's announce cap counts.
         bool announced = false;

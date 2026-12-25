@@ -913,6 +913,9 @@ void Table::Publish(const std::vector<Boss>& bosses) {
                 Note(std::move(line));  // (made ours, or the mirror off: never left held)
             }
         }
+        if (b.attacking == true) {
+            e.attacked_at = steps_;
+        }
         if (b.plain) {
             // A plain enemy's death is its own game's from its first frame: no boss glue names it.
             if (b.own_death && !e.dying && b.role == Role::copy) {
@@ -2888,6 +2891,25 @@ std::vector<Table::CopyVerb> Table::CopyBrainVerbs() const {
             out.push_back({e.actor, *e.read_brain, e.wanted->brain_verb, e.put_backs});
         }
     }
+    return out;
+}
+
+std::vector<Table::OurFight> Table::OurEnemies() const {
+    std::lock_guard lock(mutex_);
+    std::vector<OurFight> out;
+    for (const auto& [bsa, e] : by_bsa_) {
+        if (e.actor == 0 || e.role != Role::owner || e.dying || e.event_held) continue;
+        const bool taken = e.attacked_at && e.made_ours_at != 0 && steps_ - e.made_ours_at <= kTakenSteps &&
+                           *e.attacked_at + kFoughtSteps >= e.made_ours_at;
+        const bool fights = taken || (e.attacked_at && *e.attacked_at + kFoughtSteps >= steps_);
+        out.push_back({e.actor, e.name, taken, fights});
+    }
+    return out;
+}
+
+std::vector<Table::OurFight> Table::OurFights() const {
+    std::vector<OurFight> out = OurEnemies();
+    std::erase_if(out, [](const OurFight& f) { return !f.fights; });
     return out;
 }
 
