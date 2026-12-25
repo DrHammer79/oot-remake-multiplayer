@@ -96,7 +96,8 @@ struct Levels {
     std::string party_line;            // the hold's last line (said once until it changes)
     // P2: the HUD (made with the pick screen) and the result card (made once both are gone)
     CoopRogueScreens::Lifetime hud_life{CoopRogueHud::kScreen, CoopRogueHud::kOwnPane};
-    CoopRogueHud::TextScreen hud{"hud", CoopRogueHud::Panes(), nui::addr::kInfoOpenDirect};
+    CoopRogueHud::TextScreen hud{"hud", CoopRogueHud::Panes(), nui::addr::kInfoOpenDirect,
+                                 CoopRogueHud::Backs(CoopRogueHud::Panes())};
     CoopRogueHud::Bar bar;             // P5: the party level bar on the HUD
     CoopRogueHud::Icons icons;         // design-trial-hud-icons-0152: my picks as the HUD's item buttons
     CoopRogueScreens::Lifetime result_life{CoopRogueResult::kScreen, CoopRogueResult::kOwnPane};
