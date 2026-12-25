@@ -718,7 +718,8 @@ bool Glue::Scenes(Core::System& system, std::uint64_t main, const Local& local, 
             // Every event the game asked, as the wrap names it (the boss's own may be a setting, not its flow).
             // A refusal once, not at every frame it is asked again (AskLines).
             static CoopBossScenes::AskLines asked;
-            if (const auto line = asked.Line(r.name, r.taken, CoopBossScenes::RefuseAsk(r.name))) {
+            if (const auto line = asked.Line(r.name, r.taken, CoopBossScenes::RefuseAsk(r.name) ||
+                                                                  CoopLiveEvents::TheSpiritStory().WasRefused(r.name))) {
                 LOG_INFO(Core, "coop: boss: {}", *line);
             }
         }

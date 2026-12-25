@@ -5676,6 +5676,15 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
                 x[0] = 0;
                 return 1;
             }
+            // A402: a flying Villain's spirit starts no story scene (x0 is the event manager).
+            if (named && CoopLiveEvents::TheSpiritStory().On() &&
+                CoopBossScenes::RefuseStory(
+                    name, CoopLiveEvents::ManagerBusy(
+                              [](std::uint64_t a, void* out, std::size_t n) { return CoopRuntime::Read(a, out, n); },
+                              x[0]))) {
+                x[0] = 0;
+                return 1;
+            }
             // design-boss-event-flag-0142 P1: a boss copy's own request of one of its boss's scenes waits for its
             // owner's ask (coop_boss_ask.h Gate; at most 90 s). Any other request (doors, story, ours) passes.
             if (named && CoopBossAsk::On() &&
@@ -5729,6 +5738,7 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
                 named = false;
                 if (std::string_view(name) == "OutOfNoEscapeArea") SayNoEscapeAsk(x[0] != 0);  // row 509 (F3)
                 CoopLiveEvents::TheGameRequests().Push(name, x[0] != 0);
+                if (x[0] != 0) CoopLiveEvents::TheSpiritStory().Taken(name);
                 CoopEventRun::NoteRequest(name, x[0] != 0);  // (design-pause-run-v2: the kept latch, the log's event)
             }
         }
