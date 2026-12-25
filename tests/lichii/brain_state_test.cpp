@@ -2454,7 +2454,7 @@ TEST_CASE("gohma-ceiling-0153: Gohma's form goes with her owner's surface, as a 
         Publish(t, Theirs(kQueen, kGohma));
         t.Receive(kQueen, State({{kCctMoveKey.id, 0}}));
         Publish(t, Ours(kQueen, kGohma));
-        (void)run(t, g, 3);
+        (void)run(t, g, settle + 2);
         CHECK(g.MoveState(kQueenCct) == 0);
         CHECK(g.FormOf(kQueenBsa) == "default");
         CHECK(g.rotates == std::vector<std::uint32_t>{0});
@@ -2542,5 +2542,113 @@ TEST_CASE("gohma-ceiling-0153: Gohma's form goes with her owner's surface, as a 
         (void)run(t, g, 10);
         CHECK(g.forms == 0);
         CHECK(g.rotates.empty());
+    }
+}
+
+TEST_CASE("gohma-ceiling-0153: Gohma handed over in her fall gets the ground's form when she lands, on the ceiling its own") {
+    // NEXT2-303 (stuck) and NEXT2-305 run 3: her old owner's state was 1 at the hand-over, which names no form, and it
+    // was asked at the hand-over alone: she landed in 'CeilingMode'.
+    constexpr char kGohma[] = "Enemy_DungeonBoss_Gohma";
+    constexpr std::uint64_t kQueen = 0x6000000;
+    constexpr std::uint64_t kQueenCct = 0x7000000;
+    constexpr std::uint64_t kQueenBsa = 0x7100000;
+    const int settle = static_cast<int>(kCopyBackFrames) + 3;
+    const auto run = [](Table& t, FakeGuest& g, int frames) {
+        for (int i = 0; i < frames; ++i) {
+            (void)Frame(t, g);
+        }
+    };
+    {
+        Table t;
+        FakeGuest g;
+        g.Cct(kQueen, kQueenCct, 1);
+        g.Bsa(kQueen, kQueenBsa);
+        Publish(t, Theirs(kQueen, kGohma));
+        t.Receive(kQueen, State({{kCctMoveKey.id, 1}}));
+        Publish(t, Ours(kQueen, kGohma));
+        run(t, g, 90);
+        CHECK(g.forms == 0);  // (still falling)
+        g.Cct(kQueen, kQueenCct, 0);
+        run(t, g, settle);
+        CHECK(g.FormOf(kQueenBsa) == "default");
+        CHECK(g.rotates == std::vector<std::uint32_t>{0});
+    }
+    {
+        // NEXT2-305 run 3, the other game: handed back on the ceiling in the ground's form. Not while her event runs.
+        Table t;
+        FakeGuest g;
+        g.Cct(kQueen, kQueenCct, 2);
+        g.Bsa(kQueen, kQueenBsa);
+        g.Put<std::uint32_t>(kQueenBsa + CoopMoveState::form::kFlags, CoopMoveState::form::kDefaultFlag);
+        Publish(t, Theirs(kQueen, kGohma));
+        t.Receive(kQueen, State({{kCctMoveKey.id, 2}}));
+        Member event = Ours(kQueen, kGohma);
+        event.runs_own = true;
+        Publish(t, event);
+        run(t, g, 60);
+        CHECK(g.forms == 0);
+        Publish(t, Ours(kQueen, kGohma));
+        run(t, g, settle);
+        CHECK(g.FormOf(kQueenBsa) == "CeilingMode");
+        CHECK(g.forms == 1);
+    }
+    {
+        // Solo, or hers from the start: never touched.
+        Table t;
+        FakeGuest g;
+        g.Cct(kQueen, kQueenCct, 0);
+        g.Bsa(kQueen, kQueenBsa);
+        Publish(t, Ours(kQueen, kGohma));
+        run(t, g, 60);
+        CHECK(g.forms == 0);
+    }
+}
+
+TEST_CASE("gohma-ceiling-0153: a copy Gohma our own AI dropped is not put back in the ceiling's state") {
+    // NEXT2-305 run 1: our Link's start had her down (form default, falling), her owner's still waited on the ceiling;
+    // our put of its state 2 came between, and she was handed to us in it on the floor (as in row A387).
+    constexpr char kGohma[] = "Enemy_DungeonBoss_Gohma";
+    constexpr std::uint64_t kQueen = 0x6000000;
+    constexpr std::uint64_t kQueenCct = 0x7000000;
+    const auto run = [](Table& t, FakeGuest& g, int frames) {
+        for (int i = 0; i < frames; ++i) {
+            (void)Frame(t, g);
+        }
+    };
+    Table t;
+    FakeGuest g;
+    g.Cct(kQueen, kQueenCct, 1);
+    Member copy = Theirs(kQueen, kGohma);
+    copy.own_start = true;
+    Publish(t, copy);
+    t.Receive(kQueen, State({{kCctMoveKey.id, 2}}));
+    run(t, g, 30);
+    CHECK(g.MoveState(kQueenCct) == 1);
+    SUBCASE("made ours, with her event between") {
+        copy.own_start = false;  // (the find itself has lapsed)
+        copy.runs_own = true;
+        Publish(t, copy);
+        run(t, g, 30);
+        g.Cct(kQueen, kQueenCct, 0);
+        Publish(t, Ours(kQueen, kGohma));
+        run(t, g, 30);
+        t.Receive(kQueen, State({{kCctMoveKey.id, 2}}));  // (its last one, late)
+        run(t, g, 30);
+        CHECK(g.MoveState(kQueenCct) == 0);
+    }
+    SUBCASE("the claim is not given: she goes back to her owner's") {
+        copy.own_start = false;
+        Publish(t, copy);
+        run(t, g, 30);
+        CHECK(g.MoveState(kQueenCct) == 2);
+    }
+    SUBCASE("three players: a third game's copy, which found nobody, follows as before") {
+        Table third;
+        FakeGuest g3;
+        g3.Cct(kQueen, kQueenCct, 0);
+        Publish(third, Theirs(kQueen, kGohma));
+        third.Receive(kQueen, State({{kCctMoveKey.id, 2}}));
+        run(third, g3, 30);
+        CHECK(g3.MoveState(kQueenCct) == 2);
     }
 }

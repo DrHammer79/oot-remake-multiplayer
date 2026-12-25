@@ -611,10 +611,14 @@ struct Member {
     std::string name;
     // A copy running its own changes now (CoopBossNative::Table::CopiesRunningOwn: our event, its reaction to our
     // own hit, a new mid-boss's start, its death): its own blackboard writes are its own then, none is put back.
+    // Our own boss (role owner): its event runs here (CoopBossNative::Table::OwnersInEvent): its form is the event's.
     bool runs_own = false;
     // fix-shield-nut-r3-0152: made ours while its own AI answers our hit (AnswersOurReturn): its state is newer than its
     // old owner's last values, which are not put in.
     bool keeps_own = false;
+    // gohma-ceiling-0153 (CoopObjects::Sync::OwnFindNow): a copy whose own AI started her fight here (dropped her off
+    // the ceiling) while her owner's still waits up there: her own values are the newer ones until she is ours.
+    bool own_start = false;
 };
 
 // design-boss-sync-adult1 r8/r9 (L4): a copy's put-backs of one carried key. back: put back (N); refused: the game's
@@ -849,7 +853,7 @@ private:
         std::uint64_t cct_differ_since = 0;
         bool cct_stuck_said = false;
         // gohma-ceiling-0153: the frame a copy's form was first seen other than its owner's surface asks (0: the same),
-        // the frame of the last change asked, whether this hand-over's was asked.
+        // the frame of the last change asked; form_open: made ours, and her body not yet seen in a form that fits its surface.
         std::uint64_t form_differ_since = 0;
         std::uint64_t form_asked_at = 0;
         bool form_handed = false;

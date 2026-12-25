@@ -3651,6 +3651,17 @@ std::vector<std::pair<std::uint64_t, std::string>> Sync::BossOwnerAnimations() c
     return out;
 }
 
+bool Sync::OwnFindNow(std::uint64_t address, std::uint64_t now_us) const {
+    const auto it = objects_.find(address);
+    if (it == objects_.end()) {
+        return false;
+    }
+    const Object& o = it->second;
+    return o.own_find_at != 0 && now_us >= o.own_find_at && now_us - o.own_find_at <= kCeilingFindKeepUs &&
+           !o.received.empty() && o.received.back().animation &&
+           WaitsUnfoundOnCeiling(o.name, o.received.back().animation->name);
+}
+
 std::optional<float> Sync::LureDistance(const proto::Vec3& at) const {
     std::optional<float> best;
     for (const proto::Vec3& lure : lures_) {

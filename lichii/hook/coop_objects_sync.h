@@ -1970,6 +1970,9 @@ public:
     // targeting for kCeilingFindKeepUs and the server gives her to us (row 303, chased_by): our game's AI plays her
     // find and intro and every other game's copy follows it.
     void NoteOwnFind(std::uint64_t address, std::uint64_t now_us);
+    // gohma-ceiling-0153: that find holds now (the same time, her owner still in the wait): her fight started here, so
+    // her own move state and form stay (CoopBrainState::Member::own_start).
+    bool OwnFindNow(std::uint64_t address, std::uint64_t now_us) const;
     static constexpr std::uint64_t kCeilingFindKeepUs = 3'000'000;
     // fix-gohma-second-in-0152: an event of our game walks our copy of a boss out of its owner's wait ('Walk_Start').
     // Until it is back in that wait nothing it does is a find of our Link or a claim (NoteOwnFind, the chase rules), at
