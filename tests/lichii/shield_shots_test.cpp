@@ -437,6 +437,7 @@ TEST_CASE("twinrova-beam-both-5: a copy that is gone longer has its beam or its 
         f.Reflect(2000);
         f.Send(2020);
         Frame(f.p2, f.g2, 2130, f.in2, kP2.link);
+        kP1.State(f.g2, 1, 1, false);  // no body: not shot in the second its list stays
     }
     std::vector<Made> made;
     for (std::uint64_t now = 2160; now < 3400; now += 33) {
