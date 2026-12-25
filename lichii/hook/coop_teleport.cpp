@@ -958,6 +958,7 @@ void MapAsk::Want(std::string scene, std::string start, bool retry, std::uint64_
     busy_left_ = kBusyFrames;
     since_us_ = now_us;
     last_us_ = now_us;
+    menu_us_ = 0;
     form_ = AskForm::map_change;
     pending_.clear();
     pending_asked_ = false;
@@ -1048,6 +1049,17 @@ MapAsk::Act MapAsk::Tick(const Local& local, bool game, std::uint64_t now_us) {
         since_us_ = now_us;   // (the party's pause: nothing asked into it, and a game that stands still takes nothing)
         last_us_ = now_us;
         return Act::none;
+    }
+    if (!local.menu) {
+        menu_us_ = 0;
+    } else if (active() && game && local.link && !local.loading_banc) {
+        // A357: the event is refused, or waits, until the menu shuts: a player who reads a page does not lose the ask.
+        if (menu_us_ == 0) menu_us_ = now_us;
+        if (now_us - menu_us_ < Trip::kMenuWaitUs) {
+            since_us_ = now_us;
+            last_us_ = now_us;
+            return Act::none;
+        }
     }
     if (phase_ == Phase::held) {
         // No game, no Link or a load: held, nothing used up but the time (a run file's load, a scene's arrival).

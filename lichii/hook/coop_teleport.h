@@ -642,13 +642,16 @@ const char* AskFormText(AskForm form);
 // Heroes vs Villains' place, the arrival watch's retry), as Trip's map_event does for /teleport.
 // - fix-trial-age-pick-black-screen-0152: the party's pause holds the world (Local::world_held): held, nothing used up.
 // - held: not asked while it cannot be: no game, no Link actor, a load runs or our Link is in another player's hands or
-//   holds one (Local::in_hands; these frames use nothing up, kHoldUs in all), or an event, a game menu or a reserved load (kBusyFrames of those). Past either cap: failed.
+//   holds one (Local::in_hands; these frames use nothing up, kHoldUs in all), or an event or a reserved load (kBusyFrames
+//   of those). Past either cap: failed.
+// - a game menu in front (A357): held or asked, nothing used up until it shuts, as Trip: at most Trip::kMenuWaitUs in
+//   one stretch (a reading stuck at true), past that its frames count as busy ones.
 // - asked: taken once a load runs, Link is gone or the game has reserved our scene. Not taken kAgainUs after the ask or
 //   the last frame of an event: held again, kMaxAsks asks in all, then failed.
 // Drop: nothing more is asked (a run ended or left while its arena ask waits: never fired in the story save).
 class MapAsk {
 public:
-    static constexpr int kBusyFrames = 300;                     // about 5 s of event, menu or reserved-load frames
+    static constexpr int kBusyFrames = 300;                     // about 5 s of event or reserved-load frames
     static constexpr std::uint64_t kHoldUs = 60'000'000;        // no Link or a load: at most this long held
     static constexpr std::uint64_t kAgainUs = Trip::kEventAgainUs;
     static constexpr int kMaxAsks = Trip::kMaxEventAsks;
@@ -690,6 +693,7 @@ private:
     int busy_left_ = 0;
     std::uint64_t since_us_ = 0;   // held since
     std::uint64_t last_us_ = 0;    // asked, or the last frame of an event after it
+    std::uint64_t menu_us_ = 0;    // a game menu in front since (0: none)
     AskForm form_ = AskForm::map_change;
     std::string pending_;
     bool pending_asked_ = false;   // the one uncounted pending_event ask was made

@@ -5650,7 +5650,7 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
                 static std::atomic<int> said{0};
                 if (said.fetch_add(1) < 8) {
                     LOG_INFO(Core, "coop: pause world: the map change event {} is refused while the world runs under a "
-                                   "menu (asked again once the menu shuts; said 8 times at most)", name);
+                                   "menu (not kept here: it goes only if its asker asks again; said 8 times at most)", name);
                 }
                 x[0] = 0;
                 return 1;

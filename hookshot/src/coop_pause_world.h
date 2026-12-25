@@ -564,7 +564,8 @@ PartyHoldResult PartyHoldStep(const TakeIo& io, const Snapshot& s, bool want, bo
 // (Main's selector picks the menu case before the Event case, docs/scenes.md "Free-play scene change", so its
 // ChangeBancOnEvent never ran): our Link had no position and the picture stayed black. The request wrap refuses it
 // (x0 0, the manager's own "not taken"): its asker sees a refusal (an exit asks again while Link stands in it,
-// Longshot's teleport when the player asks again; /teleport, the bridge and the respawn never ask under a game menu).
+// Longshot's teleport once more 1.5 s later, then only when the player asks again; /teleport, the bridge's own map
+// change and the respawn never ask under a game menu).
 inline bool RefuseMapChangeUnderMenu(std::string_view event_name, bool world_runs) {
     return world_runs && event_name == "Dm_SY_BancChangeGo";
 }
