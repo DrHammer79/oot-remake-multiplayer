@@ -2243,7 +2243,7 @@ void Menu::TitleHostLines(std::vector<Line>& out, bool host, bool guest) const {
                        "On: you let in each player who asks to join (Let in or Refuse on Your game)."});
         DifficultyLines(out);   // (the lobby's, picked as it is made: in force from the start, shown in the lists)
         // design-hv-setup-menu-0144: the Heroes vs Villains setup, ready before hosting.
-        out.push_back({Action("Heroes vs Villains", HvModeValue(false)), Act::kOpenHvSetup,
+        out.push_back({Action("Heroes vs Villains", HvModeValue(guest)), Act::kOpenHvSetup,
                        "Get Heroes vs Villains ready: sides, rules, then Start once everyone is in."});
         // fix-host-page-trial-row-0144: the other game mode beside it (owner 12-20); Back comes here (trial_from_)
         if (session_.trial.shown) out.push_back(TrialRow());
