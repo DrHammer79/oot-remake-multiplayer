@@ -113,6 +113,8 @@ struct Group {
         give_total(g, ack->entry);
       } else if (const auto* state = std::get_if<proto::FlagState>(&m)) {
         for (auto& g : guests) give_total(g, state->flags.front());
+      } else if (const auto* reset = std::get_if<proto::FlagReset>(&m)) {
+        for (auto& g : guests) g.watcher.receive(proto::FlagReset{1, reset->flags, 1});
       } else if (const auto* set = std::get_if<proto::FlagSet>(&m)) {
         for (const auto& e : set->flags) {
           if (e.kind != FlagKind::count_back) continue;
@@ -303,4 +305,47 @@ TEST_CASE("a shortfall no give-back was for is over after a while") {
   b.watcher.give_back(kKeys);
   t.settle();
   t.check(1, true);
+}
+
+TEST_CASE("a shortfall ends with the host's own save load: a give-back after it is added") {
+  Group t(1, 1);
+  auto& b = t.guests[0];
+  t.watcher.set_native_loads(true);
+  --t.host.keys;  // two doors, one key
+  --b.game.keys;
+  t.host_frame();
+  t.settle();
+  t.check(0);
+  t.watcher.note_save_load_start();
+  for (int i = 0; i < 3; ++i) t.host_frame();
+  t.host.keys = 2;
+  t.watcher.note_save_loaded(false, false);
+  for (int i = 0; i < FlagWatcher::kSettleFrames + 10; ++i) {
+    t.host_frame();
+    t.guest_frame(b);
+  }
+  REQUIRE(t.watcher.stats().host_resets == 1);
+  t.settle();
+  REQUIRE(b.game.keys == 2);
+  --t.host.keys;  // one door
+  --b.game.keys;
+  t.host_frame();
+  t.guest_frame(b);
+  b.watcher.give_back(kKeys);
+  t.settle();
+  t.check(1, true);
+}
+
+TEST_CASE("a give-back our client hands our game as host: added once, no find, not sent again or acked") {
+  Group t(1, 1);
+  t.watcher.receive(proto::FlagDelta{proto::kPlayerSelf, 9, 4, 0, FlagEntry{kKeys, FlagKind::count_back, 1}});
+  std::vector<proto::Message> out;
+  for (int i = 0; i < 4; ++i) {
+    for (auto& m : Group::decoded(t.watcher.frame(t.host))) out.push_back(std::move(m));
+  }
+  CHECK(t.host.keys == 2);
+  CHECK(t.watcher.take_received().empty());
+  REQUIRE(out.size() == 1);
+  REQUIRE(std::holds_alternative<proto::FlagState>(out[0]));
+  CHECK(std::get<proto::FlagState>(out[0]).flags == std::vector{total(2)});
 }

@@ -427,6 +427,7 @@ class Session {
   // From frame() to the network thread.
   struct FlagChanges {
     std::vector<protocol::FlagEntry> flags;
+    bool as_host = false;  // our game's role as it made them: the client may be the host by the time it gets them
   };
   struct FlagTable {
     std::vector<protocol::FlagEntry> flags;

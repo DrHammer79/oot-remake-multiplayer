@@ -2120,6 +2120,48 @@ TEST_CASE("client counts: what we owe when we become host goes to the server at 
   CHECK(t.client.counts_owed() == 0);
 }
 
+TEST_CASE("client counts: a give-back behind its use when we become host is handed to our game at its ack, once") {
+  CountsClient t;
+  REQUIRE(t.client.start());
+  t.welcome(2, 1);
+  CHECK(t.client.set_flag(count_change(7, -1)));
+  const proto::FlagDelta use = t.next();
+  CHECK(t.client.set_flag(back_of(7)));
+  t.server.send(proto::Host{2}, proto::kChannelProgress);
+  REQUIRE(wait_event(t.client, t.server, t.events, EventKind::host_changed));
+  CHECK(t.next() == use);
+  const auto handed = [&] {
+    std::vector<proto::FlagEntry> all;
+    for (const auto& e : t.events.all) {
+      const auto* delta = e.kind == EventKind::message ? std::get_if<proto::FlagDelta>(&e.message) : nullptr;
+      if (delta == nullptr) continue;
+      CHECK(delta->player_number == proto::kPlayerSelf);
+      all.push_back(delta->entry);
+    }
+    return all;
+  };
+  t.ack(use, 1);
+  const proto::FlagDelta back = t.next();
+  CHECK(back.entry == back_of(7));
+  settle(t.client, t.server, t.events, 100);
+  CHECK(handed().empty());  // the use is in our game already, the give-back is not settled
+  t.ack(back, 2);
+  t.ack(back, 2);
+  CHECK(t.none());
+  CHECK(handed() == std::vector{back_of(7)});
+  CHECK(t.client.counts_owed() == 0);
+  // One of our game's own as host is in it already.
+  CHECK(t.client.set_flag(back_of(7)));
+  t.ack(t.next(), 3);
+  settle(t.client, t.server, t.events, 100);
+  CHECK(handed().size() == 1);
+  // One our game made as a player, on its way to the client as HOST came in, is not.
+  CHECK(t.client.set_flags(std::vector{back_of(7)}, false));
+  t.ack(t.next(), 4);
+  settle(t.client, t.server, t.events, 100);
+  CHECK(handed().size() == 2);
+}
+
 TEST_CASE("client counts, host: the server renews the room as we name our game: what we owe since goes on in it") {
   // fix-owed-counts-next-group-0152: the first host after an emptied session, with another game than the last one's.
   CountsClient t;
