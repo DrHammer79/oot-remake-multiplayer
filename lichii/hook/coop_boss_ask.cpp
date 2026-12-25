@@ -205,7 +205,7 @@ Verdict Book::Gate(std::string_view request, std::uint64_t now_us) {
         Ended(old, "our game stopped asking");
     }
     const std::uint64_t at = std::max<std::uint64_t>(now_us, 1);
-    auto [it, fresh] = held_since_.try_emplace(std::string(setting), Held{at, at});
+    auto [it, fresh] = held_since_.try_emplace(std::string(setting), Held{at, at, {}});
     it->second.last = at;
     it->second.copies = std::move(asked_copies);
     if (!fresh && now_us >= it->second.since && now_us - it->second.since >= hold_max) {
