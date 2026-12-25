@@ -93,7 +93,8 @@ bool Taken(const std::string& text) {
     return false;
 }
 
-// The forms of one row, whole: "/pvp on, /pvp off" is two, and so is "/side hero or villain" (rows are short: A386).
+// The forms of one row, whole: "/pvp on, /pvp off" is two, and so are "/side hero or villain" and "hero|villain"
+// (rows are short: A386).
 // A last "..." says there are more (/emote lists them): not a form.
 std::vector<std::string> Forms(const std::string& typed) {
     std::vector<std::string> out;
@@ -104,6 +105,10 @@ std::vector<std::string> Forms(const std::string& typed) {
             const std::string first = form.substr(0, either);
             out.push_back(first);
             out.push_back(first.substr(0, first.rfind(' ') + 1) + form.substr(either + 4));
+        } else if (const auto bar = form.find('|'); bar != std::string::npos) {
+            const std::string first = form.substr(0, bar);
+            out.push_back(first);
+            out.push_back(first.substr(0, first.rfind(' ') + 1) + form.substr(bar + 1));
         } else if (form != "...") {
             out.push_back(form);
         }
