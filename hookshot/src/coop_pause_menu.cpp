@@ -1014,6 +1014,19 @@ std::string Menu::HvFirstFail(bool test_alone) const {
                                   session_.self_number, [this](std::uint8_t n) { return HvNameOf(n); });
 }
 
+std::string Menu::HvStartHeld(bool guest) const {
+    std::string why = HvFirstFail(false);
+    if (why.empty() && !guest) why = HvPlaceHeld(options_.hv.place);
+    return why;
+}
+
+const char* Menu::HvModeValue(bool guest, const char* ready) const {
+    if (!(guest ? session_.hv : options_.hv).on) return "Off";
+    if (!InSession()) return "On";
+    if (session_.hv_stage == coop::protocol::HvStage::started) return "Running";
+    return HvStartHeld(guest).empty() ? ready : "Not ready";
+}
+
 // design-hv-setup-menu-0144: the Heroes vs Villains setup page, from the title's Host a game and from Game modes. The
 // mode staged (on), the sides, the rules preset and Start; then the players and the server's checklist. Start is grey
 // with the first failing line as its help until every check passes.
@@ -1026,7 +1039,7 @@ void Menu::HvSetupLines(std::vector<Line>& out, bool guest) const {
     const auto help = [&](const char* mine) { return std::string(guest ? kHostOnly : mine); };
     const bool race_blocks = !s.on && RaceBlocksHv();
     const bool trial_blocks = !s.on && TrialOn();   // (design-rogue-core 4.6: one game mode at a time)
-    Row on = Choice("Heroes vs Villains", !s.on ? "Off" : running ? "Running" : "Ready to start");
+    Row on = Choice("Heroes vs Villains", HvModeValue(guest, "Ready to start"));
     on.fixed = guest || race_blocks || trial_blocks || running;
     on.left = on.right = !on.fixed;
     const Line mode{on, Act::kHv,
@@ -1084,11 +1097,10 @@ void Menu::HvSetupLines(std::vector<Line>& out, bool guest) const {
         }
         if (running) {
             out.push_back({Action("Stop", ""), Act::kHvStop,
-                           "Stops Heroes vs Villains for everyone: back to Ready to start, the sides kept."});
+                           "Stops Heroes vs Villains for everyone. The setup and the sides are kept."});
             return;
         }
-        std::string why = HvFirstFail(false);
-        if (why.empty()) why = HvPlaceHeld(s.place);
+        const std::string why = HvStartHeld(false);
         const bool starting = session_.hv_starting;
         out.push_back({Action(starting ? "Starting..." : "Start", "", starting || !why.empty()), Act::kHvStart,
                        !why.empty() ? why : std::string("Starts Heroes vs Villains for everyone.")});
@@ -1156,6 +1168,9 @@ void Menu::HvSetupLines(std::vector<Line>& out, bool guest) const {
         if ((p.session & bit) == 0) continue;
         rows.push_back({Info(Choice("Game", bit == proto::kHvSessionAlone ? "Alone" : "Not ready")), Act::kNone,
                         proto::hv_session_line(bit)});
+    }
+    if (const std::string held = guest || running ? std::string() : HvPlaceHeld(s.place); !held.empty()) {
+        rows.push_back({Info(Choice("Place", "Not ready")), Act::kNone, held});   // (Start waits for it too)
     }
     const auto player_rows = [&](bool own) {
         for (const auto& c : p.players) {
@@ -1902,13 +1917,9 @@ std::vector<Menu::Line> Menu::Lines() const {
         }
         // (Heroes vs Villains: the first host's values, set as it hosted; a migrated host sees them as a guest does)
         const bool hv_guest = guest || host_now;
-        const bool hv_on = hv_guest ? session_.hv.on : options_.hv.on;
         if (page_ == Page::kGameModes) {   // Race mode, and the one way to Heroes vs Villains: its setup page
             take({Act::kRace});
-            const coop::protocol::HvStage stage = InSession() ? session_.hv_stage : coop::protocol::HvStage::off;
-            out.push_back({PageRow("Heroes vs Villains", !hv_on                                      ? "Off"
-                                                         : stage == coop::protocol::HvStage::started ? "Running"
-                                                                                                     : "Ready"),
+            out.push_back({PageRow("Heroes vs Villains", HvModeValue(hv_guest)),
                            Act::kOpenHvSetup, "Choose who is who, check every player, then Start it for everyone."});
             // design-rogue-core P1b: after Heroes vs Villains (not with LICHII_COOP_TRIAL=0)
             if (session_.trial.shown) out.push_back(TrialRow());
@@ -1943,6 +1954,7 @@ std::vector<Menu::Line> Menu::Lines() const {
         {
             const auto race = std::find_if(all.begin(), all.end(), [](const Line& l) { return l.act == Act::kRace; });
             const bool race_on = race != all.end() && race->row.on;
+            const bool hv_on = (hv_guest ? session_.hv : options_.hv).on;
             out.push_back({PageRow("Game modes", race_on    ? "Race"
                                                  : hv_on    ? "Heroes vs Villains"
                                                  : TrialOn() ? "Trial of Courage"
@@ -2260,7 +2272,7 @@ void Menu::TitleHostLines(std::vector<Line>& out, bool host, bool guest) const {
                        "On: you let in each player who asks to join (Let in or Refuse on Your game)."});
         DifficultyLines(out);   // (the lobby's, picked as it is made: in force from the start, shown in the lists)
         // design-hv-setup-menu-0144: the Heroes vs Villains setup, ready before hosting.
-        out.push_back({Action("Heroes vs Villains", options_.hv.on ? "Ready" : "Off"), Act::kOpenHvSetup,
+        out.push_back({Action("Heroes vs Villains", HvModeValue(false)), Act::kOpenHvSetup,
                        "Get Heroes vs Villains ready: sides, rules, then Start once everyone is in."});
         // fix-host-page-trial-row-0144: the other game mode beside it (owner 12-20); Back comes here (trial_from_)
         if (session_.trial.shown) out.push_back(TrialRow());
@@ -2302,9 +2314,8 @@ void Menu::TitleHostLines(std::vector<Line>& out, bool host, bool guest) const {
         }
     }
     {   // design-hv-setup-menu-0144: the Heroes vs Villains setup, once hosting too (its Start is there)
-        const bool running = session_.hv_stage == coop::protocol::HvStage::started;
-        out.push_back({Action("Heroes vs Villains", !options_.hv.on ? "Off" : running ? "Running" : "Ready"),
-                       Act::kOpenHvSetup, "Sides, rules, every player's check, and Start for everyone."});
+        out.push_back({Action("Heroes vs Villains", HvModeValue(false)), Act::kOpenHvSetup,
+                       "Sides, rules, every player's check, and Start for everyone."});
     }
     if (session_.trial.shown) out.push_back(TrialRow());   // (fix-host-page-trial-row-0144: once hosting too)
     out.push_back({Action("Stop hosting", ""), Act::kLeave,

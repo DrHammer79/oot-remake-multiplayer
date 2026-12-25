@@ -745,6 +745,10 @@ private:
     int HvSetupPages() const;    // the setup page's pages: the setup, the players (5 a page), the checklist
     std::string HvNameOf(std::uint8_t number) const;
     std::string HvFirstFail(bool test_alone) const;   // Start's grey reason, "" none
+    // Why Start would refuse now, "" it goes: the server's check, then the host's place (a guest's save decides nothing).
+    std::string HvStartHeld(bool guest) const;
+    // The mode's own row, on every page that shows it (A356): Off, On (not in a session), Not ready, `ready` or Running.
+    const char* HvModeValue(bool guest, const char* ready = "Ready") const;
     void HvSetupLines(std::vector<Line>& out, bool guest) const;
     // Phase 2: a place's name ("" the whole world), and why the host's Start waits for the place ("" it does not).
     std::string HvPlaceName(const std::string& scene) const;
