@@ -261,6 +261,11 @@ std::optional<bool> BossAliveKept(const std::vector<Seen>& walk, std::span<const
     return removed_alive ? std::optional<bool>(true) : alive;
 }
 
+std::optional<bool> BossMade(const std::vector<Seen>& walk, std::span<const std::string_view> appear,
+                             [[maybe_unused]] std::span<const std::string_view> bodies, const BossLives& last) {
+    return BossAliveKept(walk, appear, last);
+}
+
 bool BossReadDead(const std::vector<Seen>& walk, std::span<const std::string_view> bodies, const BossLives& last) {
     if (BossAliveKept(walk, bodies, last) != false) {
         return false;
