@@ -11060,6 +11060,17 @@ TEST_CASE("native boss: fix-brothers-guest-hit-lost-0152: a given hit's answer i
         CHECK_FALSE(t.Step(g, false, 0, kMain));
     }
     {
+        // An event of our game begins right after the hit and outlasts that time: answered once it is over.
+        Table t;
+        start(t, kFight);
+        t.NoteGivenHit(kActor);
+        t.SetEvent(true);
+        set_key(1, true);
+        for (std::uint64_t i = 0; i <= Table::kGivenHitSteps; ++i) CHECK_FALSE(t.Step(g, false, 0, kMain));
+        t.SetEvent(false);
+        is_answer(t.Step(g, false, 0, kMain));
+    }
+    {
         // Given while he was a copy, ours right after (a hand-over): made as ours, never on a copy.
         Table t;
         for (std::uint64_t i = 0; i < 3; ++i) set_key(i, false);

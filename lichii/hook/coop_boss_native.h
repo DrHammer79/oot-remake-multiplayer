@@ -1102,7 +1102,7 @@ public:
     // kBrainGivenAnswer (Scrub_Deku_Brothers.brain.wait.module node 3), where he is stunned or runs. His fight phase
     // (12) never does: a body that is really hit gets there by the end of its hit reaction (Enemy_Scrub_Deku_Brothers.
     // brain.root node 13). A given hit has no reaction, so in the fight nobody was stunned. Ours and not waiting, that
-    // same change is made here once the answer is in (for kGivenHitSteps after the give).
+    // same change is made here once the answer is in (for kGivenHitSteps after the give, or after our event).
     void NoteGivenHit(std::uint64_t actor);
     static constexpr std::int32_t kBrainGivenWait = 1;
     static constexpr std::int32_t kBrainGivenAnswer = 20;
