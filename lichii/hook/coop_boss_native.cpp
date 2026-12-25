@@ -3540,7 +3540,8 @@ void Table::Receive(std::uint64_t actor, const BossBsa& sent, const std::optiona
 }
 
 void Table::OldTargetWatch(CoopPuppet::Guest& guest, Entry& e, std::int32_t brain) {
-    if (!e.plain || !e.fought || brain != kBrainWander || e.dying || e.released || e.actor == 0) {
+    if (!e.plain || !e.fought || brain != kBrainWander || RestsInWander(e.name) || e.dying || e.released ||
+        e.actor == 0) {
         e.wander_since = e.old_target_since = 0;
         e.wander_said = false;
         return;

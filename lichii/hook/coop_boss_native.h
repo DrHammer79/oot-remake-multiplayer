@@ -758,6 +758,14 @@ inline constexpr std::int32_t kBrainLandBattle = 12;
 // 1 and 18 are one child), with the same way out. A Stalfos in it was handed over three times with no wake.
 inline constexpr std::int32_t kBrainWander = 18;
 constexpr bool IsWaitBrain(std::int32_t verb) { return verb == kBrainWait || verb == kBrainWander; }
+// Kinds whose 18 is where they rest, not a standstill (their brain.root: the fight's LostSightOfEnemyBrainVerb is 18, or
+// 18 is their own wander or guard phase). They go there from the fight without the walk home (16) that clears the
+// targets, and a Poe keeps a player outside its territory in slot 0 there: OldTargetWatch would wake them on and on.
+constexpr bool RestsInWander(std::string_view name) {
+    return name.starts_with("Enemy_Poe") || name.starts_with("Enemy_Keese") || name.starts_with("Enemy_Floormaster") ||
+           name.starts_with("Enemy_Stinger") || name.starts_with("Enemy_TorchSlug") || name.starts_with("Enemy_Biri") ||
+           name.starts_with("Enemy_Guay_Flock") || name.starts_with("Enemy_Dodongo") || name == "Enemy_Moblin";
+}
 constexpr bool IsSkippedWake(bool plain, std::int32_t own_ask, std::int32_t owner_brain) {
     return plain && own_ask == kBrainLandBattle && IsWaitBrain(owner_brain);
 }
