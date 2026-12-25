@@ -1733,9 +1733,9 @@ effect differs on a copy; no writer = stays per game. **Result: no row is proven
   stands in `Run` until his game picks the next painting (main+0x27831b0), and it picks only while no painting reports a
   running show. A painting asked to disappear waits for a trigger his own Disappear move sends, and a show ends only when its
   performer's `PhantomGanonPerformer_IsDuringPerformance` went on and off: after a hand-over either can be missing for good,
-  and his AI choosing again changes neither. So the new owner sends the trigger after 3 s in `Run`, ends the shows 7 s later,
-  and gives the picked painting's notice after 18 s without one. Lines: `painting ride: ...`. The take-over watch judges
-  `Run` only after 40 s.
+  and his AI choosing again changes neither. So the new owner sends the trigger after 10 s in `Run` (20 s in
+  a ride not handed over: a good one took up to 16 s), ends the shows 10 s later, and gives the picked painting's notice
+  after 20 s without one. Lines: `painting ride: ...`. The take-over watch judges `Run` only after 40 s.
 - **Twinrova, `Twinrova_MoveDir` / `_CurrentTargetPosIndex` / `_PreTargetPosIndex`:** written (`ExecuteOnce=True`) from
   the native `QueryTwinrovaSelectMoveTargetPos` [114] (`OutputOnlyOnEnter`) in the LandBattle actionseq ([115]/[84]/[13],
   [131]/[130]/[129]), _Middle and _Climax (same nodes), and rushattack.module [102]/[17]. Read by run.module (MoveDir to the

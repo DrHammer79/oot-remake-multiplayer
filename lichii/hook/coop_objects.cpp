@@ -3986,8 +3986,9 @@ public:
                     CoopSpawn::TheDirector().SetEnemies(main_, {});  // (a run that ended in a session since)
                 }
             }
-            if (Ready(system)) {
-                // fix-phantom-ride-handover-0152: a copy the session left us in his painting ride (else nothing listed)
+            if (Ready(system) && share_every_.Due(CoopEvery::NowUs())) {
+                // fix-phantom-ride-handover-0152: a copy the session left us in his painting ride (else nothing listed),
+                // at the share walk's rate as in a session (a high refresh rate presents more frames)
                 WriterGuest guest(system.ApplicationMemory());
                 Reader r(system.ApplicationMemory());
                 painting_ride_.StepAlone(
@@ -4725,6 +4726,7 @@ public:
                     }
                 }
                 WriterGuest guest(system.ApplicationMemory());
+                static_assert(CoopPaintingRide::kStepsASecond == 1'000'000 / CoopEvery::kTwoFramesUs);
                 painting_ride_.Step(guest, bodies, performers);
                 for (const std::string& note : painting_ride_.TakeNotes()) {
                     LOG_INFO(Core, "coop: bosses: {}", note);
