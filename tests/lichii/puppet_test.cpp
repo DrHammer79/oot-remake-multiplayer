@@ -22,6 +22,7 @@
 #include "coop/presence/presence.hpp"
 #include "coop_show_delay.h"
 #include "coop_char_colours.h"
+#include "coop_colors.h"
 #include "coop_look_share.h"
 #include "coop/net/client.hpp"
 #include "coop_elink_heap.h"
@@ -4420,6 +4421,134 @@ TEST_CASE("native player G4: a failed character's real Player is its puppet only
     failed = d.FailedTunics();
     CHECK(std::find(failed.begin(), failed.end(), "CoopNative_Child_C095") == failed.end());
     CHECK(CoopPuppet::NativeFailWhy(1).empty());
+}
+
+// fix-character-puppet-refused-0152 (auto-257f00b5: CoopPuppet_Child_C004 with the packs' colours working).
+namespace {
+// The spawned fake actor gets a model object (parts + 0x260), as a tunic puppet whose copy the engine loaded.
+void GiveModel(Game& g, std::uint64_t actor) {
+    constexpr std::uint64_t kParts = 0x6A000000, kModel = 0x6A010000;
+    g.guest.Map(kParts, 0x1000);
+    g.guest.Map(kModel, 0x1000);
+    g.guest.Set(actor + CoopColors::addr::kActorParts, kParts);
+    g.guest.Set(kParts + CoopColors::addr::kPartsModel, kModel);
+}
+// P2's red puppet spawns and its model is found: tunic_proven_. Returns the time after it.
+std::uint64_t ProveTunics(Director& d, Game& g) {
+    d.SetInput(Wants({At(2, 0, 0, 0, "CoopPuppet_Child_Red")}));
+    const auto calls = Frame(d, g, 0);
+    REQUIRE(calls.size() == 2);
+    g.Spawn(calls[1].x[3]);
+    Frame(d, g, 10);
+    Frame(d, g, 15);
+    REQUIRE(d.Slots()[0].phase == Phase::live);
+    GiveModel(g, d.Slots()[0].actor);
+    std::uint64_t t = 15 + Director::kTunicModelCheckMs + 10;
+    Frame(d, g, t);
+    REQUIRE(d.FailedTunics().empty());
+    return t + 10;
+}
+// Frames until 'actor' is on the failed list or 'for_ms' went by.
+bool FailsWithin(Director& d, Game& g, std::uint64_t& t, std::uint64_t for_ms, const std::string& actor) {
+    for (const std::uint64_t end = t + for_ms; t < end; t += 250) {
+        Frame(d, g, t);
+        const auto failed = d.FailedTunics();
+        if (std::find(failed.begin(), failed.end(), actor) != failed.end()) return true;
+    }
+    return false;
+}
+}  // namespace
+
+TEST_CASE("puppet: a refused character or custom model falls back though a tunic puppet was proven") {
+    for (const std::string actor : {"CoopPuppet_Child_C004", "CoopPuppet_ChildQuiet_C004", "CoopPuppet_Child_C004_Pvp",
+                                    "CoopPuppet_Child_C004_NoLift", "CoopPuppet_Child_Skin_abc"}) {
+        CAPTURE(actor);
+        Game g;
+        Director d;
+        std::uint64_t t = ProveTunics(d, g);
+        g.create_result = 0;
+        d.SetInput(Wants({At(2, 0, 0, 0, "CoopPuppet_Child_Red"), At(1, 0, 0, 0, actor)}));
+        CHECK(FailsWithin(d, g, t, 30000, actor));
+        // The next body down is asked for at once and made.
+        g.create_result = 1;
+        d.SetInput(Wants({At(2, 0, 0, 0, "CoopPuppet_Child_Red"), At(1, 0, 0, 0, "CoopPuppet_Child")}));
+        std::size_t creates = 0;
+        for (int i = 0; i < 8; ++i, t += 250) {
+            for (const auto& c : Frame(d, g, t)) creates += c.function == kBase + addr::kCreate ? 1 : 0;
+        }
+        CHECK(creates == 1);
+    }
+}
+
+TEST_CASE("puppet: a proven pack's colour is still never failed by refusals or timeouts") {
+    for (const std::uint64_t result : {std::uint64_t{0}, std::uint64_t{1}}) {
+        Game g;
+        Director d;
+        std::uint64_t t = ProveTunics(d, g);
+        g.create_result = result;
+        d.SetInput(Wants({At(2, 0, 0, 0, "CoopPuppet_Child_Red"), At(1, 0, 0, 0, "CoopPuppet_Child_Blue")}));
+        CHECK_FALSE(FailsWithin(d, g, t, 60000, "CoopPuppet_Child_Blue"));
+    }
+}
+
+TEST_CASE("puppet: a character never made falls back after two timeouts though a tunic puppet was proven") {
+    Game g;
+    Director d;
+    std::uint64_t t = ProveTunics(d, g);
+    d.SetInput(Wants({At(2, 0, 0, 0, "CoopPuppet_Child_Red"), At(1, 0, 0, 0, "CoopPuppet_Child_C004")}));
+    CHECK_FALSE(FailsWithin(d, g, t, Director::kCreateTimeoutMs + 3000, "CoopPuppet_Child_C004"));  // one: a slow load
+    CHECK(FailsWithin(d, g, t, Director::kCreateTimeoutMs + 7000, "CoopPuppet_Child_C004"));
+}
+
+TEST_CASE("puppet: a failed character's puppet is tried again at our zone load, three failures a session") {
+    NativeReset reset;
+    Game g;
+    g.create_result = 0;
+    Director d;
+    const std::string actor = "CoopPuppet_Child_C004";
+    d.SetInput(Wants({At(1, 0, 0, 0, actor)}));
+    std::uint64_t t = 0;
+    REQUIRE(FailsWithin(d, g, t, 30000, actor));
+    for (int fails = 2; fails <= CoopPuppet::kNativeStrikes; ++fails) {
+        CoopPuppet::NativeLookSceneLoaded();
+        Frame(d, g, t += 250);
+        CHECK(d.FailedTunics().empty());                 // tried again
+        CHECK(FailsWithin(d, g, t, 10000, actor));       // (known: given up after kRefusedFast refusals)
+    }
+    CHECK(CoopPuppet::NativeStrikes(1) == 0);            // the real Player's strikes are its own
+    CoopPuppet::NativeLookSceneLoaded();
+    Frame(d, g, t += 250);
+    CHECK(d.FailedTunics() == std::vector<std::string>{actor});  // for the session
+}
+
+TEST_CASE("puppet planner: a failed character's puppet shows as the colour's, its failed twins as the next body") {
+    CoopPuppet::PlannerSettings s;
+    s.tunics = true;
+    s.character_files = {{7, 4}};
+    s.character_actors = {"CoopPuppet_Child_C004"};
+    s.carry_actors = {"CoopPuppet_Child_C004_Carry"};
+    CoopPuppet::Planner p(s);
+    std::vector<CoopPuppet::Remote> remotes(1);
+    remotes[0].number = 2;
+    remotes[0].scene = "Kokiri";
+    remotes[0].color = 0xFF3030u;
+    remotes[0].character = 7;
+    std::uint64_t t = 1000;
+    const auto shown = [&] {
+        const auto in = p.Plan(kBase, std::string("Kokiri"), CoopPuppet::Vec3{0, 0, 0}, false, remotes, t += 100);
+        REQUIRE(in.targets.size() == 1);
+        return in.targets[0].actor;
+    };
+    CHECK(shown() == "CoopPuppet_Child_C004_Carry");
+    p.SetFailedTunics({"CoopPuppet_Child_C004_Carry"});
+    CHECK(shown() == "CoopPuppet_Child_C004");
+    p.SetFailedTunics({"CoopPuppet_Child_C004", "CoopPuppet_Child_C004_Carry"});
+    CHECK(shown() == "CoopPuppet_Child_Red");
+    p.SetFailedLifts({"CoopPuppet_Child_C004"});
+    p.SetFailedTunics({});
+    CHECK(shown() == "CoopPuppet_Child_C004_NoLift");
+    p.SetFailedTunics({"CoopPuppet_Child_C004_NoLift"});
+    CHECK(shown() == "CoopPuppet_Child_Red");
 }
 
 TEST_CASE("native player: a real Player without its components ends the session's real Players") {
