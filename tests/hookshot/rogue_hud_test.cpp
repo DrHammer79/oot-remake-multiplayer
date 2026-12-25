@@ -628,6 +628,24 @@ TEST_CASE("rogue hud: the text screen made, opened direct, written, never into a
     CHECK(life.Now() == rs::State::none);
 }
 
+TEST_CASE("rogue hud: after a load the text screen looks for its panes again, also at the same addresses") {
+    FakeGame g;
+    g.made = true;
+    g.List();
+    hud::TextScreen screen{"hud", hud::Panes(), nui::addr::kInfoOpenDirect};
+    const auto texts = hud::TextsFor(Run(1, 1, 0, 6, 0, 0), {}, {});
+    screen.Step(g, kOurs, texts, 1000);
+    const std::size_t asked = g.Count(At(fsa::kFindPane)), sets = g.Count(At(fsa::kPaneSetMsg));
+    REQUIRE(asked == hud::Panes().size());
+    nui::SetSceneLoading(true);
+    screen.Step(g, 0, texts, 2000);
+    nui::SetSceneLoading(false);
+    nui::SetRunningScreens(std::vector<std::uint64_t>{}, true);
+    screen.Step(g, kOurs, texts, 3000);
+    CHECK(g.Count(At(fsa::kFindPane)) == 2 * asked);   // (the panes held from before may be freed)
+    CHECK(g.Count(At(fsa::kPaneSetMsg)) == 2 * sets);
+}
+
 // ---- P5: the level bar ----
 
 namespace {

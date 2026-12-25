@@ -2888,7 +2888,15 @@ void NativeStep(void* ctx) {
             if (s != 0) cards.push_back(s);
         }
         CoopCardCover::SetUp(!cards.empty());
-        cover.Step(game, cards);
+        const bool menu_up = CoopPauseTab::GameMenuUp();
+        cover.Step(game, cards, menu_up);
+        // (a notice already up when the card came is hidden too: its time stands still meanwhile)
+        static std::uint64_t cover_ms = now;
+        const std::uint64_t gone = now - std::exchange(cover_ms, now);
+        if (!cards.empty() && !menu_up) {
+            g_native.banner.Hold(gone);
+            g_native.feed.Hold(gone);
+        }
         for (const auto& l : cover.TakeLines()) LOG_INFO(Core, "coop: {}", l);
     }
     if (CoopRoguePickUi::DevOn() && !CoopRogueLevels::Busy()) {   // P0: the dev pick (LICHII_COOP_ROGUE_DEV=1), no run on

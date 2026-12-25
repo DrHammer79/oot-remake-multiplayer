@@ -583,7 +583,7 @@ void TextScreen::Step(nui::Game& game, std::uint64_t screen, const std::optional
     if (!texts) {
         if (open_) {
             open_ = false;
-            if (nui::ScreenLive(open_screen_) && UpOrAsked(game, open_screen_)) {
+            if (gen_ == nui::PlayUiGeneration() && nui::ScreenLive(open_screen_) && UpOrAsked(game, open_screen_)) {
                 CallSlot(game, open_screen_, nui::addr::kSlotClose, ~0ull);
             }
             open_screen_ = 0;
@@ -601,9 +601,13 @@ void TextScreen::Step(nui::Game& game, std::uint64_t screen, const std::optional
         }
         block_ = *block;
     }
-    const bool opening = !open_ || screen != open_screen_;
-    if (screen != open_screen_) {
+    // (after a load or the title the screen may be another one at the old addresses, with other panes: found anew)
+    const std::uint64_t gen = nui::PlayUiGeneration();
+    const bool other = screen != open_screen_ || gen != gen_;
+    const bool opening = !open_ || other;
+    if (other) {
         layout_ = 0;
+        gen_ = gen;
         LeaveAll(now_ms);
     }
     if (!Find(game, screen)) {

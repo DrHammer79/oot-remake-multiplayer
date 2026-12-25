@@ -265,6 +265,7 @@ private:
     std::vector<std::string> panes_;
     std::uint64_t mode_;
     std::uint64_t block_ = 0, layout_ = 0, open_screen_ = 0, step_ = 0;
+    std::uint64_t gen_ = 0;   // the CoopNativeUi::PlayUiGeneration layout_, pane_ and open_screen_ are of
     std::vector<std::uint64_t> pane_;
     std::vector<CoopTextSlots::Rotation<kSlotsPerPane>> rot_;
     std::vector<std::optional<std::string>> set_;   // what each pane shows of ours

@@ -19,14 +19,16 @@ namespace CoopCardCover {
 
 class Cover {
 public:
-    // Each frame on the game's thread. `cards`: the screens of our open cards (empty: none up, all given back).
-    void Step(CoopNativeUi::Game& game, const std::vector<std::uint64_t>& cards);
+    // Each frame on the game's thread. `open_cards`: the screens of our open cards (empty: none up, all given back).
+    // `menu_up`: the pause menu is up (the Trial's card can open over it): nothing is hidden, all given back.
+    void Step(CoopNativeUi::Game& game, const std::vector<std::uint64_t>& open_cards, bool menu_up);
     std::size_t hidden() const { return taken_.size(); }
     std::vector<std::string> TakeLines();
 
 private:
     struct Taken {
-        std::uint64_t screen = 0, layout = 0, root = 0;
+        std::uint64_t screen = 0, layout = 0, vtable = 0;
+        std::uint64_t gen = 0;   // CoopNativeUi::PlayUiGeneration when hidden
     };
     std::vector<Taken> taken_;   // shown when we hid them: ours to show again, on the same layout only
     std::vector<std::string> lines_;
