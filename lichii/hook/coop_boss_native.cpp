@@ -3458,6 +3458,9 @@ bool Table::StepOne(CoopPuppet::Guest& guest, std::uint64_t bsa, Entry& e, std::
         // Not during our event: its verbs are the cutscene's; once it is
         // over the verb it left goes out as a change.
         const std::int32_t own = now;
+        if (e.event_held && e.given_hit) {
+            e.given_hit = steps_;  // (its answer is looked at once the event is over: its time runs from there)
+        }
         if (!e.event_held && read) {
             e.mine.brain_verb = own;
             if (held_from_first_ && !e.have_mine && !e.dying) {
