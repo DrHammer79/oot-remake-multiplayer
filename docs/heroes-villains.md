@@ -296,7 +296,8 @@ feeds them is MVP step 3.
    closes he stays **[X in a corner and B to the floor: game, lane NEXT343; the rest: tests]**. With the stick into a wall as well, X carried him through it, a little each
    frame: the setter put him where he was pressed to. So each step first casts a ray along the ground from the place the
    last step found free to where the walk brought him and 0.3 m on (`HeightStep`): a wall there holds him 0.3 m off, on
-   the side he came from, and the stick's speed loses its part into it **[tests; not yet seen in a game]**. Let go, nothing is written and the
+   the side he came from, and the stick's speed loses its part into it **[tests; not yet seen in a game]**. After a long frame
+   (a hitch) the walk may be longer than the usual 1 m, so the wall holds then too (`WalkReach`) **[tests]**. Let go, nothing is written and the
    height stays **[game, U14: the steps rise; the stop is not yet seen in a game]**.
    Asking to move (stick, X or B)
    while making less than a quarter of that way for 1.5 s logs one "hv spirit: stuck at" line, sliding along a wall

@@ -736,9 +736,10 @@ TEST_CASE("hv spirit: X and B go on beside a wall that leans into the ray, never
             }
             void End(const World&, const sp::HeightEnd& e) { end = e; }
         };
-        sp::HeightEnd Step(const V& at, float way, const std::optional<V>& free = {}, float sx = 0, float sz = 0) const {
+        sp::HeightEnd Step(const V& at, float way, const std::optional<V>& free = {}, float sx = 0, float sz = 0,
+                           float reach = sp::kWalkJumpM) const {
             Io io;
-            sp::HeightStep<Io, const World>::Run(io, *this, {at, at[1] + way * sp::kRiseMps / 60.0f, free, sx, sz});
+            sp::HeightStep<Io, const World>::Run(io, *this, {at, at[1] + way * sp::kRiseMps / 60.0f, free, sx, sz, reach});
             return io.end;
         }
         void Frame(V& at, float way) const {
@@ -807,6 +808,22 @@ TEST_CASE("hv spirit: X and B go on beside a wall that leans into the ray, never
     }
     // moved by a door or a hop: no wall between there and here
     CHECK(World{{wall_x}}.Step({-1.8f, 5, 0}, 1, V{0.4f, 5, 0}, -7, 0).at[0] == -1.8f);
+    // one long frame (a hitch) walks him further than that into the wall: held at it all the same, when the walk is seen
+    // in the long frame's own step or in the next one
+    for (const bool late : {false, true}) {
+        sp::WalkReach walk;
+        walk.Step(1000);
+        CHECK(walk.Step(1016) == sp::kWalkJumpM);
+        float reach = walk.Step(1316);  // 0.3 s: 2.1 m
+        if (late) reach = walk.Step(1332);
+        const auto end = World{{wall_x}}.Step({-1.7f, 5, 0}, 1, V{0.4f, 5, 0}, -7, 0, reach);
+        CHECK(end.at[0] == doctest::Approx(0.4f));  // (at the free place)
+        walk.Step(1348);
+        CHECK(walk.Step(1364) == sp::kWalkJumpM);  // and a door's move is one again
+        CHECK(walk.Step(60'000) == doctest::Approx(sp::kFlyMps + sp::kSlideBodyM));  // a load: no more than 1 s
+        walk.Reset();
+        CHECK(walk.Step(90'000) == sp::kWalkJumpM);
+    }
     // hit from behind he is still kept on the side he came from, and his speed goes along it
     const sp::Wall behind = sp::WallOf({{1, 0, 0}, {-1, 0, 0}}, {true, 0.5f, {-1, 0, 0}});
     CHECK(sp::HeldOff(behind, {-0.1f, 0, 2})[0] == doctest::Approx(sp::kSlideBodyM));

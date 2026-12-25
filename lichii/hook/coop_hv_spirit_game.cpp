@@ -389,7 +389,10 @@ private:
         const std::uint64_t place = link_ + CoopPuppet::addr::kActorPosition;
         const bool flying = active_ && fly_ && !yield_ && link_ != 0 && block_ != 0 && guest.Read(place, at.data(), sizeof at);
         const float speed = flying ? velocity_[1] : 0.0f;
-        const auto to = rise_.Step(at[1], speed, NowMs());
+        const std::uint64_t now_ms = NowMs();
+        const auto to = rise_.Step(at[1], speed, now_ms);
+        if (speed == 0.0f) reach_.Reset();
+        const float reach = speed == 0.0f ? sp::kWalkJumpM : reach_.Step(now_ms);
         if (!to) {
             if (speed == 0.0f) {
                 free_.reset();
@@ -405,7 +408,7 @@ private:
         }
         if (!*ray_known_) return;
         answering_ = false;
-        sp::HeightStep<Caller, CoopPuppet::Guest>::Run(*this, guest, {at, *to, free_, velocity_[0], velocity_[2]});
+        sp::HeightStep<Caller, CoopPuppet::Guest>::Run(*this, guest, {at, *to, free_, velocity_[0], velocity_[2], reach});
     }
 
     template <class Io, class Ctx>
@@ -524,6 +527,7 @@ private:
     int hover_ = 0;      // frames held up without flying himself (sp::HoverStep)
     std::array<float, 3> velocity_{};
     sp::Rise rise_;
+    sp::WalkReach reach_;
     std::optional<std::array<float, 3>> free_;  // where the last step of X or B left him
     std::optional<sp::Wall> wall_;              // ... and what held him along the ground there
     bool answering_ = false;                    // a ray's answer is being taken (Cast)

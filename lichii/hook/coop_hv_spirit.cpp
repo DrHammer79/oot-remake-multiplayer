@@ -401,10 +401,19 @@ std::optional<Slide> SlideAlong(const Slide& s, const CoopDbno::Vec3& normal) {
     return along;
 }
 
+float WalkReach::Step(std::uint64_t now_ms) {
+    const std::uint64_t last = last_ms_.value_or(now_ms);
+    const std::uint64_t length = now_ms > last ? now_ms - last : 0;
+    const std::uint64_t walked = std::min(length + before_ms_, kWalkHitchMaxMs);
+    last_ms_ = now_ms;
+    before_ms_ = std::min(length, kWalkHitchMaxMs);
+    return std::max(kWalkJumpM, kFlyMps * static_cast<float>(walked) / 1000.0f + kSlideBodyM);
+}
+
 std::optional<WalkRay> WalkRayOf(const HeightAsk& ask) {
     CoopDbno::Vec3 from = ask.free.value_or(ask.at);
     const float dx = ask.at[0] - from[0], dz = ask.at[2] - from[2];
-    if (dx * dx + dz * dz > kWalkJumpM * kWalkJumpM || std::abs(ask.at[1] - from[1]) > kWalkJumpM) from = ask.at;
+    if (dx * dx + dz * dz > ask.reach * ask.reach || std::abs(ask.at[1] - from[1]) > kWalkJumpM) from = ask.at;
     WalkRay ray{from, ask.at};
     ray.from[1] += kRayMiddleM;
     ray.to[1] += kRayMiddleM;

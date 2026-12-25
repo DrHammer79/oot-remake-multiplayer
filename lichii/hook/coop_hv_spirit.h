@@ -391,6 +391,20 @@ std::optional<Slide> SlideAlong(const Slide& s, const CoopDbno::Vec3& normal);
 // ray goes along the ground from the place the last step found free (`free`) to where the walk has brought him and
 // kSlideBodyM on along the stick. What it hits holds him that far off, on the side he came from.
 inline constexpr float kWalkJumpM = 1.0f;  // further than a frame's walk: he was moved (a door, a hop), no wall between
+// A frame longer than 1 m of flight takes (0.14 s) walks him further than that, through a wall too: then the walk may be
+// as long as the last two frames of the press were (his controller moves him before or after our step), and no more than
+// kWalkHitchMaxMs of them. Frames of the usual length leave it at kWalkJumpM, so a door's or a hop's move is still one.
+inline constexpr std::uint64_t kWalkHitchMaxMs = 1000;
+class WalkReach {
+public:
+    // Each frame of X or B: how far his walk may have brought him since the last one, in m.
+    float Step(std::uint64_t now_ms);
+    void Reset() { *this = {}; }  // let go
+
+private:
+    std::optional<std::uint64_t> last_ms_;
+    std::uint64_t before_ms_ = 0;  // the length of the frame before
+};
 struct RayHit {
     bool hit = false;
     float fraction = -1.0f;
@@ -406,6 +420,7 @@ struct HeightAsk {
     float to = 0.0f;                     // the height asked
     std::optional<CoopDbno::Vec3> free;  // where the last step of this press left him
     float stick_x = 0.0f, stick_z = 0.0f;  // the speed asked along the ground
+    float reach = kWalkJumpM;              // WalkReach: further from `free` than this, he was moved
 };
 struct HeightEnd {
     CoopDbno::Vec3 at{};       // where he is put, and the next step's `free`
