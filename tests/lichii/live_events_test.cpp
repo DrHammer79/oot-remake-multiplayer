@@ -1544,3 +1544,16 @@ TEST_CASE("design-ruto-meeting-under-way-0153: the way back asks through the sce
     r.Expire(kJabu, 3'000'000, [](const std::string&) { return false; });
     CHECK(r.Waiting() == 0);
 }
+
+TEST_CASE("guest-black-0153: a body ask that waited too long is given back, one dropped by leaving is not") {
+    CoopLiveEvents::Requester r;
+    const auto none = [](const std::string&) { return false; };
+    r.WantByBody("SageOfSpirit_BossEnd", "SpiritTemple", 1'000'000, 3'000'000, "Enemy_DungeonBoss_Twinrova");
+    r.Expire("SpiritTemple", 2'000'000, none);
+    CHECK(r.TakeLost().empty());
+    r.Expire("SpiritTemple", 4'000'000, none);
+    CHECK(r.TakeLost() == std::vector<std::string>{"SageOfSpirit_BossEnd"});
+    r.WantByBody("SageOfSpirit_BossEnd", "SpiritTemple", 1'000'000, 3'000'000, "Enemy_DungeonBoss_Twinrova");
+    r.Expire("HyruleField", 9'000'000, none);
+    CHECK(r.TakeLost().empty());
+}
