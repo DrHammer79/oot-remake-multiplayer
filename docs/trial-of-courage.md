@@ -96,7 +96,8 @@ UTC: the same waves, elites, chests, pots and shrine times, in the week's arena 
 turn, never Hyrule Field). Shrines are on whatever your Shrines row says. Each player still picks their own kit, and the
 cards offered depend on your player number and what you already picked. Difficulty settings and feat rewards are not
 levelled, so compare with friends who play alike. Your best wave of the week, for your party size, is on the row. Its
-records are kept apart (`week1` lines in `coop-trial-records.txt`). Compare the same party size and the same version.
+records are kept apart (`week1` lines in `coop-trial-records.txt`); a PC whose clock is two weeks or more off the host's
+keeps none. Compare the same party size and the same version.
 Nothing is sent anywhere: there is no online ranking. **Again** after a Monday starts the new week's.
 
 ## The end

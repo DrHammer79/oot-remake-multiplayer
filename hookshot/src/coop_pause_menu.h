@@ -676,8 +676,8 @@ private:
         // design-rogue-core P1b: Game modes' Trial of Courage row and its page's rows
         kOpenTrial, kTrialArena, kTrialKit, kTrialShrines, kTrialStart, kTrialEnd, kTrialInfo, kTrialAgain, kTrialBack,
         kTrialLeave, kTrialRejoin,   // design-trial-guest-page-0145 P2: a guest's rows
-        kOpenTrialFeats, kTrialFeatsPage,
-        kTrialWeek,   // This week's Trial: start it   // design-trial-feats-0153: the Trial page's last row, its page's Page row
+        kTrialWeek,   // This week's Trial: start it
+        kOpenTrialFeats, kTrialFeatsPage,   // design-trial-feats-0153: the Trial page's last row, its page's Page row
         kTrialFeatRewards,                  // ... and its Feat rewards row
         kSteam,   // steam-opt-in-0151: Settings' Use Steam row, and the question page that asks it first
         kJoinUnsaved,   // design-join-in-game-save-first-0153: Join a game's Join without saving
