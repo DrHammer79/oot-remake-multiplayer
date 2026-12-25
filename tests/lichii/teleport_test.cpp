@@ -1783,6 +1783,13 @@ TEST_CASE("teleport: the respawn and /teleport stay in a mini-boss fight's box")
         CHECK(CoopQuests::BoxAround(held, "HyruleField", box.x, box.y, box.z) == nullptr);
         CHECK(CoopQuests::BoxAround(at_step(box.quest, "Complete"), box.scene, box.x, box.y, box.z) == nullptr);
     }
+    // Volvagia's box is armed as Link walks in, before the asker makes him: up where we lay, no intro, no way out.
+    Local early = At("FireTemple", -52.0f, 103.2f, 0.0f);
+    early.fight_box = CoopQuests::BoxAround(at_step(0x533999f4u, "DefeatBoss"), "FireTemple", -52.0f, 103.2f, 0.0f);
+    CHECK(early.fight_box != nullptr);
+    const auto up = CoopTeleport::PlanEntranceRespawn(early, CoopBoss::RoomOfScene("FireTemple"), 2, false);
+    REQUIRE(up);
+    CHECK(up->kind == EntranceRespawn::Kind::in_place);
     // Dark Link's step checks no box in the game: the entrance as before.
     CHECK(CoopQuests::BoxAround(at_step(0x560a64afu, "Step07_00"), "WaterTemple", -78, 128, -63) == nullptr);
 }
