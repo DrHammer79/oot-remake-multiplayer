@@ -16489,6 +16489,14 @@ TEST_CASE("objects: Morpha's own tentacle goes back to sleep, not deleted: she c
         CHECK(has(b.Removes()));
         CHECK(b.HolderSleeps().empty());
     }
+    SUBCASE("killed here with no owner's word: deleted as before") {
+        Tick(b, 100 * kMs, {boss, woken()}, 2, kScene);
+        Seen killed = woken();
+        killed.life = proto::ObjectLife{0, 100};
+        Tick(b, 100 * kMs + Sync::kSlotWaitUs, {boss, killed}, 2, kScene);
+        CHECK(has(b.Removes()));
+        CHECK(b.HolderSleeps().empty());
+    }
     SUBCASE("a part that does not sleep: deleted as before") {
         part = "Enemy_DungeonBoss_Barinade_Jellyfish";
         Tick(b, 100 * kMs, {boss, woken()}, 2, kScene);

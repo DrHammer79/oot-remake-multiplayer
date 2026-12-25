@@ -5097,7 +5097,8 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
     refused_ = std::move(refused);
     refused_sleep_.clear();
     for (const Seen& s : seen) {
-        if (SleepsInItsHolder(s.name) && refused_.contains(s.address)) {
+        // (Not one our own Link killed while it waited for the owner's word: it dies as before.)
+        if (SleepsInItsHolder(s.name) && refused_.contains(s.address) && !(s.life && s.life->life <= 0)) {
             refused_sleep_.insert(s.address);
         }
     }
