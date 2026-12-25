@@ -4742,6 +4742,34 @@ TEST_CASE("pause menu: Heroes vs Villains: every status row says Ready only when
     CHECK(RowNamed(m.view(), "All players ready") == nullptr);
 }
 
+TEST_CASE("pause menu: Heroes vs Villains: a guest's row on the title's Host page says what its setup page says (A356)") {
+    namespace proto = coop::protocol;
+    for (const bool took_over : {false, true}) {
+        for (const bool own_on : {true, false}) {   // own on and theirs off, then own off and theirs running
+            CAPTURE(took_over);
+            CAPTURE(own_on);
+            Menu m;
+            m.SetTitle(true);
+            CoopTitleMenu::Options o;
+            o.hv.on = own_on;
+            m.Show(o);
+            Session s = Joined();
+            s.host_now = took_over;
+            s.hv.on = !own_on;
+            s.hv_stage = own_on ? proto::HvStage::off : proto::HvStage::started;
+            m.SetSession(s);
+            m.Open(Page::kHost);
+            const std::string want = own_on ? "Off" : "Running";
+            REQUIRE(RowNamed(m.view(), "Heroes vs Villains") != nullptr);
+            CHECK(RowNamed(m.view(), "Heroes vs Villains")->value == want);
+            SelectRow(m, "Heroes vs Villains");
+            m.Press(Input::kDecide);
+            REQUIRE(m.page() == Page::kHvSetup);
+            CHECK(RowNamed(m.view(), "Heroes vs Villains")->value == want);
+        }
+    }
+}
+
 TEST_CASE("pause menu: Heroes vs Villains: A flips every two-value row both ways") {
     Menu m;
     CoopTitleMenu::Options o;
