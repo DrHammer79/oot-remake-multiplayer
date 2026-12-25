@@ -2315,6 +2315,45 @@ TEST_CASE("pause tab: co-op's menu's list says its count when it scrolls (row 36
     CHECK(foot.value.ends_with(" >"));
 }
 
+// A293: the Multiplayer tab's tree and the Lobby tab hand no page name (tab -1). Their heading was the count alone, all of
+// it was taken for the count's tail, the foot's name came out empty and MapLines showed no foot: 8 rows, 6 in view, and
+// nothing said there were more.
+TEST_CASE("pause tab: a list with no page name says its count at the foot too (A293)") {
+    using CoopPauseMenu::Row;
+    using CoopPauseMenu::RowKind;
+    CoopPauseMenu::View m;
+    for (int i = 0; i < 7; ++i) m.rows.push_back(Row{"Part " + std::to_string(i), "", RowKind::kAction});
+    MenuList ml = FrameMenuLines(m, -1, 0, true, 7);
+    CHECK(BottomHeading(ml.lines[0], false).name.empty());   // (all 7 in view: no foot)
+    m.rows.push_back(Row{"Part 7", "", RowKind::kAction});   // (a row added while the page is open)
+    for (const char* language : {"en", "zh-Hans", "zh-Hant"}) {
+        CAPTURE(language);
+        CoopI18n::ForceLanguage(language);
+        ml = FrameMenuLines(m, -1, 0, true, 7);
+        ml.lines[0] = BottomHeading(ml.lines[0], false);
+        CHECK(ml.lines[0].name == CoopI18n::Tr("Page"));
+        CHECK(ml.lines[0].value == (std::string(language) == "en" ? "< 1 of 2 >" : "< 1/2 >"));
+        const FrameMap map = MapLines(ml.lines, false, true, false);
+        CHECK(map.line_pane[0] == CoopTabLayout::kSlots - 1);   // (shown, on the foot's pane)
+    }
+    CoopI18n::ForceLanguage(nullptr);
+}
+
+TEST_CASE("pause tab: a long list's page number is that of the row the pad is on (A304)") {
+    using CoopPauseMenu::Row;
+    using CoopPauseMenu::RowKind;
+    CoopPauseMenu::View m;
+    for (int i = 0; i < 40; ++i) m.rows.push_back(Row{"Row " + std::to_string(i), "", RowKind::kAction});
+    int top = 0;
+    for (int sel = 0; sel < 40; ++sel) {
+        m.selected = sel;
+        const MenuList ml = MenuLines(m, -1, top, true, 6);
+        top = ml.top;
+        const std::string want = "< " + std::to_string(sel / 6 + 1) + " of 7 >";
+        CHECK_MESSAGE(ml.lines[0].name.find(want) != std::string::npos, ml.lines[0].name << " for row " << sel);
+    }
+}
+
 // fix-local-coop-not-offered-ingame-0143: a note of co-op's menu draws as a note (no strip, no right arrow), not as a
 // button no pad or mouse can pick.
 TEST_CASE("pause tab: co-op's menu's notes draw as notes, without the button's arrow") {
@@ -2709,6 +2748,41 @@ TEST_CASE("pause tab (design-menu-ux G3a): the Multiplayer tab's buttons are the
     b = TreeRows(CoopPauseMenu::View{});
     CHECK(b.rows == std::vector<std::string>(kRows));
     CHECK(b.menu_row == std::array<int, kRows>{-1, -1, -1, -1, -1});
+}
+
+// A293: TreeRows drops what comes after the fifth row, so the first page never has more, whatever shows.
+TEST_CASE("pause tab: every row of the Multiplayer tab's first page has a button (A293)") {
+    CoopPauseMenu::Session over;   // (out of the game, still in the friend's save)
+    over.title_row = true;
+    for (const CoopPauseMenu::Session& s : {CoopPauseMenu::Session{}, over, TreeHosting()}) {
+        for (const bool model : {false, true}) {
+            CAPTURE(s.title_row);
+            CAPTURE(model);
+            CoopPauseMenu::Menu m = TreeMenu(s);
+            if (model) m.SetModels({"SSLink"}, "");
+            const auto page = m.view().rows;
+            const auto rows = TreeRows(m.view()).rows;
+            const auto has = [&rows](const char* row) { return std::find(rows.begin(), rows.end(), row) != rows.end(); };
+            CHECK(page.size() <= static_cast<std::size_t>(kRows));
+            CHECK(has("Settings"));
+            CHECK(has("Local co-op"));
+            CHECK(has("Title screen") == s.title_row);
+            CHECK(has("Customize Link") == !s.title_row);
+        }
+    }
+    // Beside Title screen, Customize Link is on Settings > You, and Back from it goes there.
+    CoopPauseMenu::Menu m = TreeMenu(over);
+    m.Open(CoopPauseMenu::Page::kSetYou);
+    const auto you = m.view().rows;
+    CHECK(std::any_of(you.begin(), you.end(), [](const CoopPauseMenu::Row& r) { return r.name == "Customize Link"; }));
+    m.Open(CoopPauseMenu::Page::kCustomize);
+    REQUIRE(m.page() == CoopPauseMenu::Page::kCustomize);
+    m.Press(CoopPauseMenu::Input::kBack);
+    CHECK(m.page() == CoopPauseMenu::Page::kSetYou);
+    CoopPauseMenu::Menu plain = TreeMenu({});
+    plain.Open(CoopPauseMenu::Page::kCustomize);
+    plain.Press(CoopPauseMenu::Input::kBack);
+    CHECK(plain.page() == CoopPauseMenu::Page::kMain);
 }
 
 TEST_CASE("pause tab (design-menu-ux G3a): the list is the page of the button under the cursor, the page A opens") {

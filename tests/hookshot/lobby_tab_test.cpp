@@ -1033,6 +1033,9 @@ TEST_CASE("room list: a listing's difficulty is read from its version and shown 
     const auto older = CoopRoomList::FromListing("goron", "Darunia", 1, 4, proto::kProtocolVersion);
     CHECK(older.difficulty == 0);
     CHECK(CoopRoomList::DetailText(older, proto::kProtocolVersion) == "Needs the host's password, Players 1/4");
+    // (A304: another version's row says who has to update, short enough for the row's value)
+    CHECK(CoopRoomList::DetailText(older, proto::kProtocolVersion + 1) == "The host needs to update");
+    CHECK(CoopRoomList::DetailText(older, proto::kProtocolVersion - 1) == "You need to update");
     const auto later = CoopRoomList::FromListing("gerudo", "Nabooru", 1, 4, proto::kProtocolVersion | 0x0700);
     CHECK(later.difficulty == 0);
     CHECK(later.protocol == proto::kProtocolVersion);
