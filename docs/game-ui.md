@@ -811,7 +811,7 @@ keyboard of its own. These layouts of `Common` can frame one (pane names, kind 1
   pictures of a 16-letter name). The tags' rules (`TagReach`, `Avoid`) keep all of that on the picture and off the co-op
   panels, the minimap, the banner and the game's own HUD pieces while they show (`CoopMapPage::GameHudBoxes`: the item
   box, the sub item buttons, hearts, magic, d-pad, Stone of Agony, rupees and the counter under them, the horse's
-  carrots, the mini-game timer). Not kept out of: the button prompts, which move. (ours)
+  carrots, the mini-game timer) and the enemy hearts (`Hud::foe_covered`). Not kept out of: the button prompts, which move. (ours)
 - Our name tags take parts from 15 down (`hookshot/src/coop_native_tags.h` `PlanParts`, at most 15: part 0 stays the
   game's). The code mods' labels (mod API version 5, [mods.md](mods.md) "Text over the world") share the same parts
   through the same one `Balloons::Step`: after the tags, on the parts left, at most 8, the nearest first, with the

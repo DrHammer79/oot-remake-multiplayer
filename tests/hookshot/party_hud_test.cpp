@@ -1529,7 +1529,12 @@ TEST_CASE("party hud: the foe at the top middle of a 16:9 picture, its line only
     CHECK(game.Where("Pa_CoopFoeName_0")[0] == doctest::Approx(1920.0f));   // centred over the hearts
     for (int s = 0; s < 3; ++s) CHECK_FALSE(game.Shown(HeartName(s, 0)));
     CHECK_FALSE(game.Shown("Pa_CoopMore_0"));
-    CHECK_FALSE(hud.covered());   // (the tags' keep-out box is the party blocks' only)
+    CHECK_FALSE(hud.covered());   // (the party blocks' box; the foe has its own, for the name tags to keep out of)
+    REQUIRE(hud.foe_covered());
+    CHECK(hud.foe_covered()->left == doctest::Approx(-5.0f * party::kStepX));   // (the canvas: centre 0)
+    CHECK(hud.foe_covered()->right == doctest::Approx(5.0f * party::kStepX));
+    CHECK(hud.foe_covered()->top == doctest::Approx(1080.0f + party::FoeTop()));   // (its line over the rows)
+    CHECK(hud.foe_covered()->bottom == doctest::Approx(1080.0f + party::kFoeRowY - 1.5f * party::kStepY));
 
     foe = party::Foe{Quarters(8, 8), 1, 78};                 // another target: 2 hearts, no line
     REQUIRE(hud.Step(game, {}, 0.15, nullptr, 1100, {}, &foe));
@@ -1538,10 +1543,14 @@ TEST_CASE("party hud: the foe at the top middle of a 16:9 picture, its line only
     CHECK(game.Shown(FoeHeartName(1)));
     CHECK_FALSE(game.Shown(FoeHeartName(2)));
     CHECK(game.Where(FoeHeartName(0))[0] == doctest::Approx(1920.0f - party::kStepX / 2.0f));
+    REQUIRE(hud.foe_covered());
+    CHECK(hud.foe_covered()->right == doctest::Approx(party::kStepX));
+    CHECK(hud.foe_covered()->top == doctest::Approx(1080.0f + party::kFoeRowY + party::kStepY / 2.0f));
 
     REQUIRE(hud.Step(game, {}, 0.15, nullptr, 1300));       // gone: nothing of ours
     REQUIRE(hud.Step(game, {}, 0.15, nullptr, 1400));
     CHECK_FALSE(hud.foe_shown());
+    CHECK_FALSE(hud.foe_covered());
     for (const auto& [name, pane] : game.panes) CHECK_FALSE(game.Shown(name));
 }
 
