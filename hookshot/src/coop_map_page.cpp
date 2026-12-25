@@ -261,7 +261,9 @@ std::optional<Menu> MenuState() {
     return m;
 }
 
-std::optional<bool> QuickSwitchOpen(const Menu& menu) {
+namespace {
+// One of the screens that ran lately is of the class at `vtable_offset` and `shows` says yes to its state.
+std::optional<bool> ScreenOpen(const Menu& menu, std::uint64_t vtable_offset, bool (*shows)(std::uint64_t, int)) {
     if (!menu.screens_known) {
         return std::nullopt;
     }
@@ -269,15 +271,24 @@ std::optional<bool> QuickSwitchOpen(const Menu& menu) {
     for (std::uint32_t i = 0; i < menu.screen_count && i < menu.screens.size(); ++i) {
         const std::uint64_t screen = menu.screens[i];
         const std::uint64_t vtable = screen != 0 ? Read64(screen) : 0;
-        if (main == 0 || vtable < main || vtable - main != kShortCutVtable) {
+        if (main == 0 || vtable < main || vtable - main != vtable_offset) {
             continue;
         }
         std::uint8_t state = 0;
-        if (CoopRuntime::Read(screen + kScreenStateAt, &state, 1) && ShortCutShows(vtable - main, state)) {
+        if (CoopRuntime::Read(screen + kScreenStateAt, &state, 1) && shows(vtable - main, state)) {
             return true;
         }
     }
     return false;
+}
+}  // namespace
+
+std::optional<bool> QuickSwitchOpen(const Menu& menu) {
+    return ScreenOpen(menu, kShortCutVtable, ShortCutShows);
+}
+
+std::optional<bool> GameOverOpen(const Menu& menu) {
+    return ScreenOpen(menu, kGameOverVtable, GameOverShows);
 }
 
 namespace {
