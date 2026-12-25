@@ -377,7 +377,7 @@ const std::vector<Command>& Commands() {
         {"/dbno on, /dbno off",
          "The host only: on, a player out of hearts goes down and can be revived; off, they die."},
         {"/dbno time 60", "The host only: how long a downed player waits for a revive, 10 to 240 seconds."},
-        {"/dbno hold 5", "The host only: how long A is held to revive, 0.5 to 10 seconds (halves allowed)."},
+        {"/dbno hold 5", "The host only: how long B is held to revive, 0.5 to 10 seconds (halves allowed)."},
         {"/dbno hearts 3", "The host only: the hearts a revived player gets (halves allowed)."},
         {"/dbno boss on, /dbno boss off",
          "The host only: in boss fights, each earlier down makes a revive take longer."},
@@ -731,7 +731,7 @@ void Menu::HostRuleLines(std::vector<Line>& out, bool guest) const {
                         : dbno_help,
                    false, dbno_read});
     out.push_back({hold, Act::kDbnoHold,
-                   mine ? std::string("How long A is held beside a downed player to revive them (0.5 to 10 seconds, "
+                   mine ? std::string("How long B is held beside a downed player to revive them (0.5 to 10 seconds, "
                                       "as /dbno hold).")
                         : dbno_help,
                    false, dbno_read});
