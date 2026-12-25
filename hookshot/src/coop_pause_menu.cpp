@@ -1796,6 +1796,18 @@ std::vector<Menu::Line> Menu::Lines() const {
             out.push_back({Toggle("Use Steam", options_.steam == 1), Act::kSteam,
                            "On: Steam friends' games, Steam codes and Steam's relays. Off: nothing of Steam starts."});
         }
+        // design-ingame-bug-report-0153: here and not on the first page, whose rows are the - menu's five buttons: there it
+        // took Settings' button (hosting or in no game). Not on the title's own rows; the key opens the page everywhere.
+        if (report_.here && !title_) {
+            // (another player's report went out: the row's own name says so)
+            if (report_.with.empty()) {
+                out.push_back({PageRow("Report a problem", ""), Act::kOpenReport, kReportHelp});
+            } else {
+                out.push_back({PageRow("Add your report", ""), Act::kOpenReport,
+                               CoopI18n::TrAround("", report_.with, " sent a problem report. Add yours, so the team sees both sides."),
+                               true});
+            }
+        }
         break;
     case Page::kReport:
         ReportLines(out);
@@ -2656,7 +2668,7 @@ void Menu::SetReport(ReportState state) {
     const Act act = selected_ < before.size() ? before[selected_].act : Act::kNone;
     const bool answer = !state.said.empty() && !state.sending && state.said != report_.said;
     report_ = std::move(state);
-    if (page_ != Page::kMain && page_ != Page::kReport) return;
+    if (page_ != Page::kSettings && page_ != Page::kReport) return;
     // (how a Send ended shows on any row until the next press; the Send row keeps it: ReportLines)
     if (answer && page_ == Page::kReport && !typing_) note_ = {report_.said};
     const auto after = Lines();   // (a row came or went, here or on the page itself: the cursor stays on its row)
@@ -3202,8 +3214,11 @@ bool Menu::Press(Input input) {
             break;
         case Page::kSettings: Go(Page::kMain, Act::kOpenSettings); break;
         case Page::kReport:
-            Go(Page::kMain, Act::kOpenReport);
-            if (std::exchange(report_by_key_, false)) return false;   // (opened over the game by its key: the menu closes)
+            if (std::exchange(report_by_key_, false)) {   // (opened over the game by its key: the menu closes)
+                Go(Page::kMain);
+                return false;
+            }
+            Go(Page::kSettings, Act::kOpenReport);
             break;
         case Page::kCommands: Go(Page::kSetControls, Act::kOpenCommands); break;
         case Page::kYourGame: Go(Page::kMain, Act::kOpenYourGame); break;
@@ -3289,7 +3304,8 @@ void Menu::Decide(Act act) {
     case Act::kReportCancel: {
         ClearReport();
         const bool by_key = std::exchange(report_by_key_, false);
-        Go(Page::kMain, Act::kOpenReport);
+        if (by_key) Go(Page::kMain);
+        else Go(Page::kSettings, Act::kOpenReport);
         request_ = Request{Request::Kind::kReportCancel, by_key ? "close" : ""};
         break;
     }

@@ -2760,6 +2760,9 @@ TEST_CASE("pause tab: every row of the Multiplayer tab's first page has a button
             CAPTURE(model);
             CoopPauseMenu::Menu m = TreeMenu(s);
             if (model) m.SetModels({"SSLink"}, "");
+            CoopPauseMenu::Menu::ReportState report;   // (Report a problem: Settings' row, no button of its own)
+            report.here = true;
+            m.SetReport(report);
             const auto page = m.view().rows;
             const auto rows = TreeRows(m.view()).rows;
             const auto has = [&rows](const char* row) { return std::find(rows.begin(), rows.end(), row) != rows.end(); };
