@@ -285,7 +285,7 @@ std::span<const FightBox> FightBoxes() {
         {0x7a91dbd5u, "BeforeBossRoom", "ShadowTemple", -138.51f, 24.17f, 31.59f, 28.96f, 72.60f, 23.66f},
         // Volvagia's room: its logic sets the step as Link walks in, well before the asker that makes him (a square:
         // the game's quarter turn of it changes nothing).
-        {0x533999f4u, "DefeatBoss", "FireTemple", -80.25f, 106.5f, 0.0f, 85.0f, 30.0f, 85.0f},
+        {0xeea87aecu, "DefeatBoss", "FireTemple", -80.25f, 106.5f, 0.0f, 85.0f, 30.0f, 85.0f},
     };
     return kBoxes;
 }

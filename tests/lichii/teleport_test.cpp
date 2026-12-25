@@ -1785,7 +1785,7 @@ TEST_CASE("teleport: the respawn and /teleport stay in a mini-boss fight's box")
     }
     // Volvagia's box is armed as Link walks in, before the asker makes him: up where we lay, no intro, no way out.
     Local early = At("FireTemple", -52.0f, 103.2f, 0.0f);
-    early.fight_box = CoopQuests::BoxAround(at_step(0x533999f4u, "DefeatBoss"), "FireTemple", -52.0f, 103.2f, 0.0f);
+    early.fight_box = CoopQuests::BoxAround(at_step(0xeea87aecu, "DefeatBoss"), "FireTemple", -52.0f, 103.2f, 0.0f);
     CHECK(early.fight_box != nullptr);
     const auto up = CoopTeleport::PlanEntranceRespawn(early, CoopBoss::RoomOfScene("FireTemple"), 2, false);
     REQUIRE(up);
