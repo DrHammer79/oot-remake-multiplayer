@@ -292,6 +292,7 @@ TEST_CASE("story: a group that met Zelda before the meeting's flag was shared ge
 TEST_CASE("story: a joiner behind the group's arrival in the Deku Tree gets Navi's guide (the D-pad)") {
     namespace n = CoopStory::navi;
     CHECK(n::kArrival == host::flag_hash("HavePlayedEvent.Dm_Deku_0000"));
+    CHECK(n::kGuide == host::flag_hash("ActionGuide_IsEnd.Navi"));
     CHECK(CoopStory::Find(n::kArrival) != nullptr);  // shared, so the door skips the arrival
     CHECK(CoopStory::Find(n::kGuide) == nullptr);    // each player's own
     CHECK(CoopStory::NaviGuideMend(true, true, false));
