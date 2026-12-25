@@ -496,8 +496,12 @@ std::optional<CoopPuppet::Call> Looker::Slide(CoopPuppet::Guest& guest, std::uin
         return set(slider::kSetUpEnd, s.up_end);
     }
     if (!s.held && !s.on_it) {  // near its pressed end the AI would turn it On: wait until it is up
-        const float half = (s.up_end - s.pressed_end) / 2;
-        if (Lowered(guest, constraint, s.y).value_or(half) >= half) {
+        const float stroke = s.up_end - s.pressed_end;
+        const float low = Lowered(guest, constraint, s.y).value_or(stroke);
+        // Pushed further down than its own pressed end, against the motor: something real lies on it (a crate on a weight
+        // plate) and is its press now. With the pressed end kept away it would sink on and the plate never turn On.
+        const bool weighed = low > stroke + kMinStroke && now_ms >= s.rise_ms + kSettleMs;
+        if (low >= stroke / 2 && !weighed) {
             if (s.rise_ms != 0 && now_ms < s.rise_ms + kRiseMs) {
                 awake_[actor] = now_ms + kAwakeMs;
             } else if (s.rise_ms != 0) {

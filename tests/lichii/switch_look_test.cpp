@@ -620,6 +620,26 @@ TEST_CASE("switch look: a button that stays down after the let-go keeps its pres
     CHECK(s.g.Get<float>(Switch::kLimitMax) == 0.0f);
 }
 
+TEST_CASE("switch look: a crate left on a weight plate after the let-go is the plate's own press") {
+    Switch s("Obj_InsideJabu_Jabu_StepSwitch_A_03", {}, {});
+    s.Slots({"Button_Wait"});
+    s.Slider();
+    s.look_only = true;
+    s.Frames(10, true);
+    s.motor = false;
+    const auto crate = [&s](float low) { s.g.Put<float>(Switch::kButtonY, 5.0f - low); };
+    // At its pressed end only: not told from a button that has not moved yet.
+    s.Frames(20, false);
+    CHECK(s.g.Get<float>(Switch::kLimitMin) == -1.25f);
+    CHECK(s.ai);
+    // The crate pushes it on, below that end: the plate has its own end back, and its AI turns it On.
+    crate(0.40f);
+    s.Frames(2, false);
+    CHECK(s.g.Get<float>(Switch::kLimitMin) == -0.25f);
+    CHECK_FALSE(s.ai);
+    CHECK(s.calls.back() == "AI On");
+}
+
 TEST_CASE("switch look: NEXT2-235: a plate whose slider is pressed by its own AI, or makes no sense, is left alone") {
     for (const float pressed : {0.0f, -50.0f, 0.25f}) {
         CAPTURE(pressed);

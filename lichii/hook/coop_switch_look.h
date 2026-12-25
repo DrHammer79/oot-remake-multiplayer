@@ -39,7 +39,7 @@
 // button back to the physics then, so for that time the pressed end is moved kPastPressed further down, first of all.
 // (Until lane run NEXT2-295 the two ends were mixed up here: the pressed end went to the up end's place, the ends
 // crossed, and the button hung 0.09 to 0.18 of 0.25 m down, or did not go down at all.) Let go: the motion type, the up end, and the pressed end
-// once the button is up. Our own player on it: both ends back at once, their press is the game's own; the motion type is
+// once the button is up, or once something real (a crate) pushes it below that end. Our own player on it: both ends back at once, their press is the game's own; the motion type is
 // then as the game wants it, and is put back when they are off.
 //
 // Two sources: the lines the switch share holds or waits for (look_only), and the room
