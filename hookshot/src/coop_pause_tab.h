@@ -308,6 +308,8 @@ public:
     // sends the menu its Back and gives the pad to the rows only once the menu is on its first page again:
     // MinusLeaveList), so B goes exactly one page back. Off: B gives the pad to the rows at once, as before.
     void SetMinusRawBackKeeps(bool keeps) { minus_raw_back_keeps_ = keeps; }
+    // The tree's button under the cursor opens no page: it acts at once (Title screen, Restart to wear it).
+    void SetMinusNoPage(bool none) { minus_no_page_ = none; }
     // The rows have the pad again (the module: the tree's menu is back on its first page, or Left left the list).
     void MinusLeaveList() { minus_list_ = false, minus_moves_ = 0; }
     // Another tab of ours shown as R / L would (the module: Your game's Players row opens the Lobby tab, G3a), with
@@ -411,6 +413,7 @@ private:
     bool minus_list_ = false;           // MinusInList
     bool minus_raw_ = false;            // SetMinusLines' raw
     bool minus_raw_back_ = false;       // SetMinusRawBack
+    bool minus_no_page_ = false;        // SetMinusNoPage
     bool minus_raw_up_ = false, minus_raw_down_ = false;   // SetMinusRawEnds
     bool minus_raw_back_keeps_ = false;                    // SetMinusRawBackKeeps
     std::uint64_t minus_repeated_ = 0;   // this read's held Up / Down repeats (not presses): OnPad

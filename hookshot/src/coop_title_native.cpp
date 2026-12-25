@@ -76,6 +76,13 @@ int RowStep(const CoopPauseMenu::View& v, int from, int dir, bool repeat) {
     });
 }
 
+Move CursorMove(const CoopPauseMenu::View& v, const Look& l, int focused, int dir, bool repeat) {
+    const bool on_row = focused >= 0 && focused < l.back && l.rows[static_cast<std::size_t>(focused)] >= 0;
+    const int from = on_row ? l.rows[static_cast<std::size_t>(focused)] : v.selected;
+    const int to = RowStep(v, from, dir, repeat);
+    return to != from ? Move{to, false} : Move{};
+}
+
 int KeyStep(int key, int dy, bool repeat) {
     const int n = kLastKey - kFirstKey + 1;
     const int at = key < kFirstKey || key > kLastKey ? 0 : key - kFirstKey;

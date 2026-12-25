@@ -3,7 +3,9 @@
 
 namespace CoopPlayersOpen {
 
-void Run::Start(std::uint64_t now_ms, bool menu_up) {
+Knock KnockOnOpen(bool opened, bool asking, int, bool, bool) { return opened && asking ? Knock::kWant : Knock::kNone; }
+
+void Run::Start(std::uint64_t now_ms, bool menu_up, std::uint64_t) {
     on_ = true;
     opened_ = menu_up;   // (a menu in front: Minus could shut it, so never pressed; a shut strip then ends the run)
     opened_late_ = false;
