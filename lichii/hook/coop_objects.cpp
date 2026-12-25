@@ -4256,6 +4256,9 @@ public:
                                        for (const auto& line : box.puzzle.TakeNotes()) {
                                            LOG_INFO(Core, "coop: {}", line);
                                        }
+                                       for (const std::uint64_t actor : box.puzzle.TakeGiven()) {
+                                           CoopBossNative::TheTable().NoteGivenHit(actor);
+                                       }
                                        return call;
                                    });
                 return true;
