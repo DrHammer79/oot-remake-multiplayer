@@ -66,10 +66,24 @@ bool OwnStep(const Quest& quest, std::int32_t rank);
 // (also for a quest not shared, or a value not in its list).
 std::uint32_t OutOfFight(std::uint32_t quest_hash, std::uint32_t value);
 
-// fix-respawn-no-escape: the first quest `value` (our GameData) holds at one of its own (fight) steps, or null: those
-// steps arm the game's NoEscape box (GameSafetyMgr), so a move of our Link out of that fight's room has the game ask
-// OutOfNoEscapeArea ("Cannot exit right now.") and warp him back in.
-const Quest* InOwnFight(const std::function<std::optional<std::uint32_t>(std::uint32_t)>& value);
+// fix-respawn-no-escape: the game's NoEscape box of a fight that has no CoopBoss::Room (a mini-boss, or the way into a
+// boss room): GameSafetyMgr asks OutOfNoEscapeArea ("Cannot exit right now.") and warps Link back when he goes from
+// inside it to outside while `quest` is at `step`. Size is the whole box, not half; all lie along the axes.
+struct FightBox {
+    std::uint32_t quest;
+    const char* step;
+    const char* scene;
+    float x, y, z;
+    float sx, sy, sz;
+    bool Inside(float px, float py, float pz) const {
+        return px >= x - sx / 2 && px <= x + sx / 2 && py >= y - sy / 2 && py <= y + sy / 2 && pz >= z - sz / 2 &&
+               pz <= z + sz / 2;
+    }
+};
+std::span<const FightBox> FightBoxes();
+// The box our Link is held in at this place, by `value` (our GameData), or null.
+const FightBox* BoxAround(const std::function<std::optional<std::uint32_t>(std::uint32_t)>& value,
+                          std::string_view scene, float x, float y, float z);
 
 // Every shared quest, sorted by hash.
 std::span<const Quest> Quests();

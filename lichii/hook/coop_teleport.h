@@ -54,6 +54,10 @@ namespace CoopBoss {
 struct Room;
 }
 
+namespace CoopQuests {
+struct FightBox;
+}
+
 namespace CoopTeleport {
 
 struct Vec {
@@ -234,8 +238,6 @@ struct Local;
 // fight_room: a fight's room in our scene (Director::FightRoomIn; null: none). self: our player number.
 std::optional<EntranceRespawn> PlanEntranceRespawn(const Local& local, const CoopBoss::Room* fight_room = nullptr,
                                                    std::uint8_t self = 0);
-// A same-scene /teleport out of a mini-boss fight's box is refused past this far (guess: such a room's size).
-inline constexpr float kFightBoxNear = 30.0f;
 
 // A chat line that is a command, not chat. "/teleport" alone lists players.
 struct Command {
@@ -274,8 +276,9 @@ struct Local {
     std::optional<coop::protocol::Age> age;
     bool event = false;     // an event (cutscene, talk) has control
     bool fighting = false;  // our boss fight runs (CoopBoss)
-    bool fight_box = false;  // a quest of ours is at a fight step (CoopQuests::InOwnFight): the NoEscape box is armed.
-                             // Read only on a frame with a respawn or a /teleport answer.
+    // The mini-boss fight's NoEscape box that holds us (CoopQuests::BoxAround), or null. Read only on a frame with a
+    // respawn or a /teleport answer.
+    const CoopQuests::FightBox* fight_box = nullptr;
     // The game's Sequence_ReservedNextBanc this frame (nothing: not read) and
     // Sequence_IsLoadingBanc (BeforeChangeBanc sets it while a scene loads).
     std::optional<std::string> reserved_banc;

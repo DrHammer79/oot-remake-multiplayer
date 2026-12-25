@@ -9,6 +9,7 @@
 #include "coop/protocol/codec.hpp"
 #include "coop_boss.h"
 #include "coop_kill_gate.h"
+#include "coop_quests.h"
 #include "coop_rogue_pick.h"
 #include "coop_teleport.h"
 
@@ -1722,21 +1723,43 @@ TEST_CASE("teleport: the respawn never leaves a boss fight's room") {
 
 TEST_CASE("teleport: the respawn and /teleport stay in a mini-boss fight's box") {
     using CoopTeleport::EntranceRespawn;
-    Local in = At("WaterTemple", 40, 100, 12);
-    in.fight_box = true;
-    const auto plan = CoopTeleport::PlanEntranceRespawn(in, nullptr, 2);
-    REQUIRE(plan);
-    CHECK(plan->kind == EntranceRespawn::Kind::in_place);
-    CHECK(plan->start.empty());
-    CHECK(plan->place->x == 40.0f);
-    // /teleport: to one beside us in that room, not to one far off in the same dungeon.
-    for (const bool far_off : {false, true}) {
-        CAPTURE(far_off);
-        Trip trip;
-        (void)trip.Start(2, "Saria", in, kS);
-        const auto a = trip.Accepted(2, Target("WaterTemple", far_off ? 140.0f : 45.0f, 100, 12), in, kS);
-        CHECK(a.move.has_value() == !far_off);
+    const auto at_step = [](std::uint32_t quest, const char* step) {
+        return [=](std::uint32_t h) {
+            return h == quest ? std::optional<std::uint32_t>(coop::host::flag_hash(step)) : std::nullopt;
+        };
+    };
+    for (const CoopQuests::FightBox& box : CoopQuests::FightBoxes()) {
+        CAPTURE(box.scene);
+        CAPTURE(box.step);
+        const CoopQuests::Quest* quest = CoopQuests::Find(box.quest);
+        REQUIRE(quest);
+        CHECK(CoopQuests::OwnStep(*quest, CoopQuests::Rank(*quest, coop::host::flag_hash(box.step)).value_or(-1)));
+        const auto held = at_step(box.quest, box.step);
+        Local in = At(box.scene, box.x, box.y, box.z);
+        in.fight_box = CoopQuests::BoxAround(held, box.scene, box.x, box.y, box.z);
+        REQUIRE(in.fight_box == &box);
+        const auto plan = CoopTeleport::PlanEntranceRespawn(in, nullptr, 2);
+        REQUIRE(plan);
+        CHECK(plan->kind == EntranceRespawn::Kind::in_place);
+        CHECK(plan->start.empty());
+        CHECK(plan->place->x == box.x);
+        // /teleport: to one in the box with us, not to one outside it, nor in another scene.
+        const auto goes = [&](const char* scene, float x) {
+            Trip trip;
+            (void)trip.Start(2, "Saria", in, kS);
+            const auto a = trip.Accepted(2, Target(scene, x, box.y, box.z), in, kS);
+            return a.lines.empty() || a.lines.back().find("win it first") == std::string::npos;
+        };
+        CHECK(goes(box.scene, box.x + 2.0f));
+        CHECK_FALSE(goes(box.scene, box.x + box.sx));
+        CHECK_FALSE(goes("HyruleField", box.x));
+        // Out of the box, in another scene, or the quest past the fight: not held, whatever the step says.
+        CHECK(CoopQuests::BoxAround(held, box.scene, box.x + box.sx, box.y, box.z) == nullptr);
+        CHECK(CoopQuests::BoxAround(held, "HyruleField", box.x, box.y, box.z) == nullptr);
+        CHECK(CoopQuests::BoxAround(at_step(box.quest, "Complete"), box.scene, box.x, box.y, box.z) == nullptr);
     }
+    // Dark Link's step checks no box in the game: the entrance as before.
+    CHECK(CoopQuests::BoxAround(at_step(0x560a64afu, "Step07_00"), "WaterTemple", -78, 128, -63) == nullptr);
 }
 
 TEST_CASE("unstuck: 8c: our boss fight with no room of it here is refused") {
