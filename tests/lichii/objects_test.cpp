@@ -15488,6 +15488,11 @@ TEST_CASE("objects: T1: Twinrova's sisters at life 0 before the merge are no dea
     CHECK_FALSE(BossReadDead({}, kTwinrova, last));
     // Row 361: she is the boss our game made, though no sister lives: a pull and a spirit's door go in to her.
     CHECK(CoopObjects::BossMade({twin}, kSisters, kTwinrova, last) == std::optional<bool>(true));
+    // Off the walk without a delete: still made. Deleted with life left: nobody stands there, no move in.
+    CHECK(CoopObjects::BossMade({}, kSisters, kTwinrova, last) == std::optional<bool>(true));
+    CoopObjects::BossLives deleted = last;
+    CoopObjects::NoteBossRemoved(0x980, deleted);
+    CHECK(CoopObjects::BossMade({}, kSisters, kTwinrova, deleted) == std::optional<bool>(false));
     // The fused Twinrova at 0: her death, on the walk and once she is gone.
     twin.life = coop::protocol::ObjectLife{0, 24};
     CoopObjects::NoteBossLives({twin}, last);
