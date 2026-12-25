@@ -6171,7 +6171,7 @@ TEST_CASE("pause menu: Trial of Courage > Feats: last row in every state, pages,
         m.SetTitle(title);
         m.SetSession(WithFeats(Session{}));
         m.Open(Page::kTrial);
-        CHECK(Names(m) == std::vector<std::string>{"Arena", "Kit", "Shrines", "Start run", "Feats"});
+        CHECK(Names(m) == std::vector<std::string>{"Arena", "Kit", "Shrines", "Start run", "This week's Trial", "Feats"});
         CHECK(RowNamed(m.view(), "Feats")->value == "1 / 15");
         SelectRow(m, "Feats");
         m.Press(Input::kDecide);
@@ -6469,7 +6469,7 @@ TEST_CASE("pause menu: Trial of Courage: a guest reads the host's run, an emulat
         Session s = TrialShown(Hosting(2));
         h.SetSession(s);
         h.Open(Page::kTrial);
-        CHECK(Names(h) == std::vector<std::string>{"Arena", "Kit", "Shrines", "Start run"});
+        CHECK(Names(h) == std::vector<std::string>{"Arena", "Kit", "Shrines", "Start run", "This week's Trial"});
     }
 }
 
@@ -6524,7 +6524,7 @@ TEST_CASE("pause menu: Trial of Courage on the title's first page, with no Host 
     SelectRow(m, "Trial of Courage");
     m.Press(Input::kDecide);
     CHECK(m.page() == Page::kTrial);
-    CHECK(Names(m) == std::vector<std::string>{"Arena", "Kit", "Shrines", "Start run"});
+    CHECK(Names(m) == std::vector<std::string>{"Arena", "Kit", "Shrines", "Start run", "This week's Trial"});
     m.Press(Input::kBack);
     CHECK(m.page() == Page::kMain);
     // (in a session the title's first page keeps its rows; the host reaches the page by Game rules)
@@ -6699,7 +6699,7 @@ TEST_CASE("pause menu: Trial of Courage: a guest's Leave run, Back and Rejoin ru
     Session solo = TrialShown(Session{});
     solo.trial.host_state = 3;
     g.SetSession(solo);
-    CHECK(Names(g) == std::vector<std::string>{"Arena", "Kit", "Shrines", "Start run"});
+    CHECK(Names(g) == std::vector<std::string>{"Arena", "Kit", "Shrines", "Start run", "This week's Trial"});
 }
 
 TEST_CASE("design-trial-midrun-players-0152 P3: the run's owner gone: its line and Back, with or without a session") {
@@ -7109,7 +7109,7 @@ TEST_CASE("pause menu: Trial of Courage's Shrines: On or Off, saved, on the titl
             Session s = TrialShown(host ? Hosting(2) : Session{});
             m.SetSession(s);
             m.Open(Page::kTrial);
-            CHECK(Names(m) == std::vector<std::string>{"Arena", "Kit", "Shrines", "Start run"});
+            CHECK(Names(m) == std::vector<std::string>{"Arena", "Kit", "Shrines", "Start run", "This week's Trial"});
             CHECK(RowNamed(m.view(), "Shrines")->on);
             CHECK_FALSE(RowNamed(m.view(), "Shrines")->fixed);
             SelectRow(m, "Shrines");
