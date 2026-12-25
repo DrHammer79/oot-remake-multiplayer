@@ -1492,7 +1492,7 @@ class Kit(unittest.TestCase):
 
     def test_filter23_map_change_refused_on_purpose(self):
         lines = [
-            "[hos ModuleSystemWorker2] coop: pause world: the map change event Dm_SY_BancChangeGo is refused while the world runs under a menu (asked again once the menu shuts; said 8 times at most)",
+            "[hos ModuleSystemWorker2] coop: pause world: the map change event Dm_SY_BancChangeGo is refused while the world runs under a menu (not kept here: it goes only if its asker asks again; said 8 times at most)",
             "[hos ModuleSystemWorker2] coop: scene flow: the map change event Dm_SY_BancChangeGo is refused: the way back to the title has pressed Title Screen (said 8 times at most)",
             "[hos BaseProcExecutor3] coop: cutscene: our game started Dm_InsideGanonCastle_0190: not sent (a part of a gift scene (its setting gives the gift): joined alone it spends the gift here without it)",
             "[hos BaseProcExecutor3] coop: cutscene: our game started Dm_InsideGanonCastle_0190: not sent (the game has no event setting of that name)",
@@ -2999,6 +2999,25 @@ class BossCopyCctLine(unittest.TestCase):  # fix-problem-filter-boss-cct-0152 (r
                      "own asks refused 1 while a copy (design-boss-rally-0151 P-B)"):
             self.assertEqual(pr.line_kind(cct + tail), "", tail)
         self.assertEqual(pr.line_kind(cct + "own asks refused 36"), "problem")
+
+
+class RescueAndTrialWaitLines(unittest.TestCase):  # filter-45 (0152, rows 2511-2514)
+    def test_designed_waits_are_quiet_failures_count(self):
+        for kind, line in (
+            ("", "coop: unstuck: you kept falling: fight arrival boss of Gohma: place move to 12.0 -3.5 100.2: asked (the ask was refused)"),
+            ("", "coop: unstuck: you kept falling: entrance - of Kakariko Village: place move to -1.0 0.0 2.0: asked (no answer in time)"),
+            ("problem", "coop: unstuck: you kept falling: entrance - of Kakariko Village: place move to -1.0 0.0 2.0: NOT asked (the ask was refused)"),
+            ("problem", "coop: unstuck: you kept falling: entrance - of Kakariko Village: place move to -1.0 0.0 2.0: asked (the ask was refused), then failed"),
+            ("", "coop: rogue: kit: our game's gate refuses for its cooldown after a save: waited for (about 12 s)"),
+            ("", "coop: rogue: kit: our game's gate refuses for its cooldown after a save: waited for (not measured yet)"),
+            ("problem", "coop: rogue: kit: our game's gate refuses for its cooldown after a save: waited for (about 12 s), gave up"),
+            ("", "coop: rogue: kit: our autosave asked again (its window ended refused)"),
+            ("problem", "coop: rogue: kit: our autosave asked again (its window ended refused), failed"),
+            ("context", "coop: rogue: the menu stayed open, so your game could not save: no run. Press Start run again and close the menu."),
+            ("problem", "coop: rogue: your game could not save: no run."),
+            ("problem", "coop: save: our game's own gate refused the autosave the whole window: the test's autosave is not asked"),
+        ):
+            self.assertEqual(pr.line_kind("[hos host] " + line), kind, line)
 
 
 class SteamLobbyRefusedLine(unittest.TestCase):
