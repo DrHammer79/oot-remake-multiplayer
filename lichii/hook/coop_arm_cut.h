@@ -22,8 +22,8 @@
 // 0xa8). Her tentacle's moves ('Down_Tentacle_Lp') are her other slots' animations, shared as before.
 //
 // Where our own hit named the arm, the owner's verb does cut it here: ours lets it go first (kVerbFrames of the owner's
-// 'Break', its frames, not our clock) and does nothing on an arm that is unbound by then. A verb later than that finds the
-// arm off, which the game takes (patches-v4 0096). Solo: no copies, nothing asked. LICHII_COOP_ARM_CUT=0 asks
+// 'Break', its frames, not our clock) and does nothing on an arm that is unbound by then. A verb later than that, with
+// our own hit's bits set, may cut the arm again: patches-v4 0096 stops only an arm with no ModelBind at all. Solo: no copies, nothing asked. LICHII_COOP_ARM_CUT=0 asks
 // nothing. Read from main 1.1.1; tests/lichii/arm_cut_test.cpp.
 #pragma once
 
@@ -47,7 +47,7 @@ namespace addr {
 inline constexpr std::uint64_t kCut = 0x295e4e0;      // one arm's Break, unbind and throw
 inline constexpr std::uint64_t kTargets = 0x295e7b0;  // its targets and its hit off
 inline constexpr std::uint64_t kActorComponents = 0x270;
-inline constexpr std::uint64_t kModelBind = 0x18;     // components: the ModelBind (main+0xf55ee0), 0 after her cut
+inline constexpr std::uint64_t kModelBind = 0x18;     // components: the ModelBind (main+0xf55ee0), 0 none
 inline constexpr std::uint64_t kHolder = 0x110;       // components: the ActorHolder (main+0x93f170)
 inline constexpr std::uint64_t kPhysics = 0x50;       // components: -> +0x20 the part list the cut looks in
 inline constexpr std::uint64_t kPhysicsParts = 0x20;
