@@ -1229,6 +1229,8 @@ void OnScreen(void* ctx, MenuKind (*kind_now)(), Reads (*reads_now)()) noexcept 
     }
 }
 
+void NoteFrame() noexcept {}
+
 bool WorldRuns() noexcept {
     return g_world_runs.load(std::memory_order_relaxed) && Fresh(g_last_us.load(std::memory_order_relaxed), NowUs());
 }
