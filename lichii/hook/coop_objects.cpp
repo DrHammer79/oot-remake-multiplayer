@@ -12838,7 +12838,9 @@ std::optional<CoopPuppet::Call> HeldBodiesCaller(CoopPuppet::Guest& guest, bool 
                 !guest.Read(actor + CoopLiftPlayer::held::kActorId, &s.id, sizeof s.id)) {
                 return;
             }
-            if (held || keeper.Size() != 0) s.bodies = CoopFormAnchor::Anchor::BodiesWithControllerOf(guest, actor);
+            if (held || keeper.Size() != 0) {
+                s.bodies = CoopFormAnchor::Anchor::BodiesWithControllerOf(guest, actor, nullptr, nullptr);
+            }
             now.push_back(std::move(s));
         };
         const auto copies = CoopPuppet::TakeLiftCopies();

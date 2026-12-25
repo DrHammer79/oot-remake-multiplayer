@@ -1120,6 +1120,15 @@ constexpr float NativeGravityScale(bool parked, bool air, bool horse_ground) {
     return horse_ground ? 1.0f : parked || air ? 0.0f : 1.0f;
 }
 
+// A289 (coop_held_bodies.h): the copies of other players in the game now, each with whether a Lifter holds it (our
+// Link's or a carrier's real Player's, by the game's own words). Written once a frame by the main director; taken once
+// (none: it did not run since). The calc thread.
+struct LiftCopy {
+    std::uint64_t actor = 0;
+    bool held = false;
+};
+std::vector<LiftCopy> TakeLiftCopies();
+
 class Director {
 public:
     using Log = std::function<void(const std::string&)>;
@@ -3179,14 +3188,6 @@ bool GrabCopyRidesHost(std::uint64_t actor);
 // Row 419: the carrier copy's Lifter held our real Link when last read (the game's own state; false once it let go).
 // Any thread.
 bool OurLinkLifterHeld();
-// A289 (coop_held_bodies.h): the copies of other players in the game now, each with whether a Lifter holds it (our
-// Link's or a carrier's real Player's, by the game's own words). Written once a frame by the main director; taken once
-// (none: it did not run since). The calc thread.
-struct LiftCopy {
-    std::uint64_t actor = 0;
-    bool held = false;
-};
-std::vector<LiftCopy> TakeLiftCopies();
 // warp-held-softlock: the game's own player lifts our Link is in, as read on every step of the main director, also
 // after our lift state ended: `holds` while a copy's Lifter holds our Link (or its hold steps are not done), or our
 // Link's Lifter holds a copy. A copy that is gone holds nothing. `steps`: how many steps read it. Any thread.
