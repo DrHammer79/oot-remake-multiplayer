@@ -29,7 +29,7 @@ Every file already in the Common archive stays byte for byte (we add files, edit
 Phase P2 adds two more screens the same way (each all or nothing: one that cannot be made is left out and logged, the
 others are still made; the module then finds none of it and says so):
   CoopRogueHud_00: the mini-game timer's layout MiniGameTimer_00 (frame W_Base_01 and the time T_NumLoop_00 in the
-      game's Number font) with HUD_LINES copies of its own "New Record!" text pane T_Good_00 (font NormalBgWhite) under
+      game's Number font) with HUD_LINES copies of its own "New Record!" text pane T_Good_00, made white, font Normal, stored blank, on a dark back each, under
       the frame, one under the other (wave, level, my picks); the record badge N_IsNewRecords_00 and the frame's flash
       and effect pictures (P_Flash_00, P_Eff_00, drawn only by its animations) stored hidden. The layout has no part to
       copy a line part from, so the lines are copies of the layout's own text pane (snail_uiedit's clone, the one
@@ -513,16 +513,15 @@ def make_result_layout(card):
 
 
 def hud_messages(data):
-    """Our copy of MiniGameTimer_00.msbt: a label per HUD line with the language's own T_Good_00 text."""
+    """Our copy of MiniGameTimer_00.msbt: a blank label per HUD line. The panes are copies of the "New Record!" text,
+    and a line nothing writes (the Trial's third in a race) must show nothing."""
     from . import msbt as _msbt
     try:
-        parts = _msbt.read(data).text(HUD_LINE_SOURCE)
-    except Exception as e:   # (msbt's own errors, a missing label)
+        _msbt.read(data)
+    except Exception as e:   # (msbt's own errors)
         raise RogueUiError("%s: %s" % (fs.MSG % HUD_SOURCE, e)) from e
-    text = "".join(p for p in parts if isinstance(p, str)) if parts else ""
     try:
-        return ui_pack.add_labels(data, dict({HUD_LINE % i: text or " " for i in range(HUD_LINES)},
-                                             **{HUD_RACE_LINE: " "}))
+        return ui_pack.add_labels(data, dict({HUD_LINE % i: " " for i in range(HUD_LINES)}, **{HUD_RACE_LINE: " "}))
     except ui_pack.UiPackError as e:
         raise _err(e) from e
 

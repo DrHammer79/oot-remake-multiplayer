@@ -188,11 +188,11 @@ class P2LayoutTest(unittest.TestCase):
     def test_hud_messages(self):
         out = msbt.read(ru.hud_messages(make_msbt([("0000", "0:00"), (ru.HUD_LINE_SOURCE, "New Record!")])))
         for i in range(ru.HUD_LINES):
-            self.assertEqual(out.text(ru.HUD_LINE % i), ["New Record!"])   # (the game's own words, no new text)
-        self.assertEqual(out.text(ru.HUD_RACE_LINE), [" "])   # (blank: a Trial never writes it)
+            self.assertEqual(out.text(ru.HUD_LINE % i), [" "])   # (blank until written: never "New Record!")
+        self.assertEqual(out.text(ru.HUD_RACE_LINE), [" "])
         self.assertEqual(out.text("0000"), ["0:00"])
         with self.assertRaises(ru.RogueUiError):
-            ru.hud_messages(make_msbt([("0000", "0:00")]))
+            ru.hud_messages(b"not a message file")
 
 
 class TablesTest(unittest.TestCase):
