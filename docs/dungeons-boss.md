@@ -1352,7 +1352,9 @@ For one arm (item 0, 1, 2 of her ActorHolder `Arm`) it calls:
 `Break_Tentacle_*` play on its own slot, once, on the game's own thread. Both are needed: the calls for the Arm actor
 (unbound, its targets and hit off), the play for her model. It holds for a player who is there and for one who comes
 back. The owner's verb goes first (3 of the owner's `Break` frames, not time), for the case that our own hit named the
-arm; an arm off by then is left alone, and a verb after ours finds it off (patches-v4 0096). Log: `coop: bosses:
+arm; an arm off by then is left alone. Open risk, to be seen in a game: a verb that comes after ours, with our own
+hit's arm bits set, may cut the same arm again (a second fall). The guard of patches-v4 0096 stops only an arm with no
+ModelBind at all, and the unbind was not seen to take the ModelBind away, only what it holds. Log: `coop: bosses:
 Barinade's arm <item> ..., is cut by her own cut`, the arms our own last hit named, then `... her upper arm is hidden
 by her own Break_Tentacle`. `LICHII_COOP_ARM_CUT=0` turns it off. Solo has no copies, so nothing is asked.
 
