@@ -5430,7 +5430,27 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
                                                 })
                 .value_or(0);
         };
-        return t.Refuse(slot, chosen, CoopEvery::NowUs(), x[30], holds) ? 1 : 0;
+        const auto read = [](std::uint64_t at, void* out, std::size_t size) { return CoopRuntime::Read(at, out, size); };
+        const auto write = [](std::uint64_t at, const void* in, std::size_t size) { return CoopRuntime::Write(at, in, size); };
+        std::uint32_t sense = 0;
+        if (!read(x[2] + CoopTargetHold::kOptionsSense, &sense, sizeof sense)) sense = 0;
+        const auto perceived = [&](std::uint64_t enemy, std::uint64_t want) {
+            return CoopTargetHold::PerceivedData(enemy, sense, want, read);
+        };
+        std::uint64_t ours = 0;
+        switch (t.Ask(slot, chosen, CoopEvery::NowUs(), x[30], holds, perceived, &ours)) {
+            case CoopTargetHold::Answer::run: return 0;
+            case CoopTargetHold::Answer::skip: return 1;
+            case CoopTargetHold::Answer::ours: break;
+        }
+        // The search's own write: what it hands on (x22) and what it goes on with (x21) name our player too.
+        const std::uint64_t main = CoopRuntime::MainBase();
+        if (main != 0 && x[30] == main + CoopTargetHold::kSearchReturn && x[21] == x[1] &&
+            CoopTargetHold::AnswerOutputs(x[22], slot, x[1], ours, read, write)) {
+            x[21] = ours;
+        }
+        x[1] = ours;
+        return 0;  // (the game's write runs, with our player)
     }
     if (CoopPlayerInput::IsPadSite(id)) {
         // Rows 368/369: the Player's REAL pad read, main+0x574ab0 (patch 0017 r2's sites, C after an instruction,

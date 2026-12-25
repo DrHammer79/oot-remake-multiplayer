@@ -595,8 +595,20 @@ other player for good. What a walk saw of our Link (address, life, condition) an
 the game also went on for 30 presents without a new reading (`CoopFresh::Stamp`), so a hitch no longer drops them. The
 `refused` line also counts the writes let through, and `boss fighters: our Link in / out: <cause>` is said too.
 The places of the bosses' fights (FIGHT KEEP: another player's copy stays at their place through an action) had the same
-clock, one second, and have the same rule now. An action within 3 m of our Link still parks their copy (N1), and then
-they are out for as long as it lasts: the `boss fighters` line names that cause too.
+clock, one second, and have the same rule now. The `boss fighters` line names the one condition that keeps a player out.
+
+Fourth game run (NEXT304): the larvae still ran at the guest. About every second choice of the AI was let through. Read in
+the search main+0x838170: (1) the AI empties the slot between two behaviours (the clear main+0x891ca0), and the hold
+refused only while the slot held our player; (2) the search writes its outputs (x22: place, kind +0x0c, turn +0x10,
+perceive data +0x18, "the same as before" +0x20) before the slot, so after a refused write they still named the guest;
+(3) "the same" compares the slot's perceived id (+0xd0), which ActorLink::Set does not change. Now the choice is answered
+(`CoopTargetHold::Table::Ask`): when the enemy perceives the player our share gives it (`[[actor+0x270]+0x330]+0x40`, one
+list per sense), that player's perceive data goes into the game's own write and into the outputs, also for an empty slot.
+Our own Set writes the perceived id too. An enemy that does not perceive that player: refused as before while the slot
+holds them, else let through. The line: `... answered with ours <n> times, refused <n> (...)`.
+A small enemy keeps its player also when that player is within 3 m of our Link, in lift reach or in an action: with small
+enemies in the fight their copy is then kept in place, hidden, instead of parked 500 m up (`FightKeepHelpers`). For the
+bosses such a player is still out (N1). **Not yet proven in a game.**
 King Dodongo's babies had no `goes at` line in that run because the larvae before them had used up the first lines: each
 kind of small enemy counts its own lines now, and one whose target slot does not read is told (`not shared out`).
 

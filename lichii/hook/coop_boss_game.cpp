@@ -1510,6 +1510,13 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
             }
         }
         SayGuesses();
+        if (gf.held) {
+            // larvae-targets-2-5: ActorLink::Set changes the link alone; the slot's perceived id still named the player it
+            // had, and the AI's search took them for "the same as before".
+            const std::uint32_t id = CoopTargetHold::PerceivedId(
+                r.key, want, [&guest](std::uint64_t a, void* o, std::size_t n) { return guest.Read(a, o, n); });
+            guest.Write(l->second - CoopBossAim::kSlotLink + CoopTargetHold::kSlotPerceivedId, &id, sizeof id);
+        }
         CoopPuppet::Call c;
         c.function = main_base + CoopBossAim::kActorLinkSet;
         c.x[0] = l->second;
@@ -1543,7 +1550,7 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
     const std::uint32_t in_water = g_in_water.load(std::memory_order_relaxed);
     const auto who = [](std::uint8_t p) { return p == 0 ? std::string("our Link") : "P" + std::to_string(p); };
     // Who may be gone at this frame: our Link and the other players' real-Player copies.
-    const auto fighters = [&] {
+    const auto fighters = [&](bool helper = false) {
         std::vector<CoopBossAim::Candidate> candidates;
         const std::uint32_t unfightable = CoopPuppet::UnfightablePlayers();  // design 4.4: downed or away
         const auto link_at = PlaceOf(guest, link);
@@ -1558,15 +1565,17 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
             // shown or kept in place for the fight (FIGHT KEEP), so their action frames no longer drop them.
             if (!b.real) continue;
             const bool unfit = b.player < 32 && (unfightable >> b.player & 1u) != 0;
-            const auto place = CoopPuppet::FightCandidatePlace(b.player);
-            if (const auto c = CoopBossAim::FromPlace(b.player, unfit, place)) candidates.push_back(*c);
+            const auto place = CoopPuppet::FightCandidatePlace(b.player, true);
+            const bool boss_too = CoopPuppet::FightCandidatePlace(b.player).has_value();
+            if (!helper && !boss_too) {
+                // (N1: kept near our Link for the small enemies alone)
+            } else if (const auto c = CoopBossAim::FromPlace(b.player, unfit, place)) candidates.push_back(*c);
             if (b.player < state.size()) {
                 state[b.player] = unfit   ? "out: downed or away"
                                   : place ? "in"
                                   : CoopPuppet::FightNotPut(b.player)
                                       ? "out: their copy was put away (a throw, a horse)"
-                                      : "out: their copy is parked or hidden (event, loading, another room, "
-                                        "an action within 3 m of our Link)";
+                                      : CoopPuppet::FightOutWhy(b.player);
             }
         }
         if (!bodies.empty()) {  // (index 0: our own Link)
@@ -1574,13 +1583,18 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
                        : CoopDbno::OurState() != CoopDbno::State::up ? "out: downed or away (for the helpers)"
                                                                      : "in";
         }
+        // (FightOutWhy names the one condition that parks or hides them)
+        const auto text = [](std::string_view s) {
+            return s == "in" || s.starts_with("out: ") ? std::string(s) : "out: parked or hidden: " + std::string(s);
+        };
         for (std::size_t p = 0; p < state.size(); ++p) {
             const char* now = state[p] ? state[p] : said[p] ? "out: no real Player copy here" : nullptr;
             if (now == said[p]) continue;
             static std::uint32_t lines = 0;
             if (++lines <= 256 || lines % 100 == 0) {
                 LOG_INFO(Core, "coop: boss fighters: {} {} (was {})",
-                         p == 0 ? std::string("our Link") : "P" + std::to_string(p), now, said[p] ? said[p] : "not seen");
+                         p == 0 ? std::string("our Link") : "P" + std::to_string(p), text(now),
+                         said[p] ? text(said[p]) : "not seen");
             }
             said[p] = now;
         }
@@ -1951,7 +1965,7 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
     if (!helper_reads.empty()) {
         std::vector<CoopBossAim::HelperShare::Helper> helpers;
         std::vector<const CoopBossWatch::AimRead*> of;
-        auto candidates = fighters();
+        auto candidates = fighters(true);
         if (CoopDbno::OurState() != CoopDbno::State::up) {
             for (auto& c : candidates) {
                 if (c.player == 0) c.ok = false;  // (the others' downed Links are no candidates: UnfightablePlayers)
@@ -1982,7 +1996,7 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
             }
             const std::uint64_t want = pick->player == 0 ? link : copy_of(pick->player);
             const auto slot = slot_links.find(r.key);
-            if (slot != slot_links.end()) holds.push_back({slot->second - CoopBossAim::kSlotLink, want});
+            if (slot != slot_links.end()) holds.push_back({slot->second - CoopBossAim::kSlotLink, want, r.key});
             want_set(r, want, whom, false, pick->close);
         }
     } else {
@@ -2041,7 +2055,7 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
         // (its AI chooses here too: held as the owner's is)
         const auto slot = slot_links.find(r.key);
         if (CoopBossAim::SharedHelper(r.actor) && slot != slot_links.end()) {
-            holds.push_back({slot->second - CoopBossAim::kSlotLink, want});
+            holds.push_back({slot->second - CoopBossAim::kSlotLink, want, r.key});
         }
         want_set(r, want, *p == self ? std::string("our Link") : "P" + std::to_string(*p) + "'s copy");
     }
@@ -2054,12 +2068,13 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
         for (const auto& b : bodies) players.push_back(b.actor);
         hold.Update(holds, players, now_us);
         static std::uint64_t refused_said = 0, let_said = 0, said_at = 0;
-        const std::uint64_t n = hold.Refused(), let = hold.NoPlayer() + hold.NotOurs();
+        const std::uint64_t n = hold.Refused() + hold.Answered(), let = hold.NoPlayer() + hold.NotOurs();
         if ((n != refused_said || let != let_said) && now_us - said_at >= 5'000'000) {
-            LOG_INFO(Core, "coop: boss helper: the game's own choice of another player refused {} times ({} more; {} held "
-                     "now; last asked from main+{:#x}); let through: {} no player, {} into a slot without our pick", n,
-                     n - refused_said, hold.Count(), n == 0 ? 0 : hold.LastCaller() - main_base, hold.NoPlayer(),
-                     hold.NotOurs());
+            LOG_INFO(Core, "coop: boss helper: the game's own choice of another player answered with ours {} times, "
+                     "refused {} ({} more; {} held now; {} of all found the slot empty; last asked from main+{:#x}); let "
+                     "through: {} no player, {} our player not perceived",
+                     hold.Answered(), hold.Refused(), n - refused_said, hold.Count(), hold.Empty(),
+                     hold.LastCaller() == 0 ? 0 : hold.LastCaller() - main_base, hold.NoPlayer(), hold.NotOurs());
             refused_said = n;
             let_said = let;
             said_at = now_us;
@@ -2113,7 +2128,7 @@ std::optional<CoopPuppet::Call> AimFrame(CoopPuppet::Guest& guest, std::uint64_t
                 if (const auto at = PlaceOf(guest, key)) fight.push_back(*at);
             }
         }
-        CoopPuppet::SetFightPlaces(std::move(fight));
+        CoopPuppet::SetFightPlaces(std::move(fight), !helpers.empty() || !helper_copies.empty());
     }
     // Phase 1, copy side: the owner's boss hit our Link's real-Player copy in its game: our own game takes that hit
     // (its shield, i-frames and fairy are its own, as a PvP hit). With the owner's kind words (aim_kinds) the game's

@@ -907,6 +907,12 @@ inline constexpr float kFightKeepNearM = 3.0f;
 inline bool FightKeep(bool in_fight, float area_m, float our_link_m) {
     return in_fight && area_m <= kFightKeepAreaM && our_link_m > kFightKeepNearM;
 }
+// larvae-targets-2-5: with small enemies in the fight a player in an action, or in lift reach, is kept in place near our Link
+// too: a larva keeps its player until they are downed, gone or truly hidden, and 500 m up it could not perceive them.
+// Bosses still leave such a player out (FightCandidatePlace without `helper`).
+inline bool FightKeepHelpers(bool helpers, bool in_fight, float area_m) {
+    return helpers && in_fight && area_m <= kFightKeepAreaM;
+}
 // Where a parked real Player is put: 'lift' above its place, or at its place when kept for a fight.
 inline Vec3 ParkSpot(const Vec3& place, bool fight_keep, float lift) {
     Vec3 spot = place;
@@ -3355,12 +3361,17 @@ void SetDownedPlayers(std::uint32_t bits);
 std::uint32_t UnfightablePlayers();
 // design-boss-target-all-0151 T1: the places of the steered bosses in their fight in our scene (ours and copies), from
 // the boss aim walk once a frame (CoopBoss::AimFrame); an old word (kFightPlacesMs and 30 presents) is no fight. Any thread.
-void SetFightPlaces(std::vector<Vec3> places);
+// `helpers`: small enemies that are shared out (CoopBossAim::SharedHelper) are in it too.
+void SetFightPlaces(std::vector<Vec3> places, bool helpers = false);
+bool FightHelpers();
 // The nearest fight place to 'at' in metres; none: no fight here.
 std::optional<float> FightAreaM(const Vec3& at);
 // Player 'number''s sampled place while their real Player is a body a boss may aim at (shown, or kept in place for a
 // fight: FightKeep), as of the last plan; none while it is parked away (a cutscene, lift reach, a carry...). Any thread.
-std::optional<Vec3> FightCandidatePlace(std::uint8_t number);
+// `helper`: as a small enemy's target (larvae-targets-2-5): also one kept in place near our Link (N1) or in lift reach.
+std::optional<Vec3> FightCandidatePlace(std::uint8_t number, bool helper = false);
+// Why the last plan had no place for them (its park's or show's own word). Any thread; a literal.
+const char* FightOutWhy(std::uint8_t number);
 // Kept by the plan, but the put parked it away (a throw, a horse): why FightCandidatePlace has nothing (a log line's).
 bool FightNotPut(std::uint8_t number);
 // The put's word: how far a kept real Player stood from its put spot (the 'fight keep' line's max). Any thread.

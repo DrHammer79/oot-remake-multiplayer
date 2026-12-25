@@ -11238,6 +11238,20 @@ TEST_CASE("fight keep T1: an action in a boss fight keeps their real Player at t
         CHECK(t.fight_keep == on);
         plan(now += 20);
         CHECK(CoopPuppet::FightCandidatePlace(2).has_value() == on);
+        // larvae-targets-2-5: 2.5 m from our Link: parked away (N1), but kept while small enemies are in the fight, as their
+        // target only.
+        ours = {12.5f, 0.0f, 10.0f};
+        CHECK_FALSE(plan(now += 20).fight_keep);
+        plan(now += 20);
+        CHECK_FALSE(CoopPuppet::FightCandidatePlace(2, true).has_value());
+        CoopPuppet::SetFightPlaces({CoopPuppet::Vec3{20.0f, 0.0f, 10.0f}}, true);
+        CHECK(plan(now += 20).fight_keep == on);
+        plan(now += 20);
+        CHECK(CoopPuppet::FightCandidatePlace(2, true).has_value() == on);
+        CHECK_FALSE(CoopPuppet::FightCandidatePlace(2).has_value());
+        ours = {60.0f, 0.0f, 10.0f};
+        CoopPuppet::SetFightPlaces({CoopPuppet::Vec3{20.0f, 0.0f, 10.0f}});
+        plan(now += 20);
         if (on) {
             // The game stood still for over a second (run NEXT268): no presents, still the same fight, still a candidate.
             std::this_thread::sleep_for(std::chrono::milliseconds(1050));

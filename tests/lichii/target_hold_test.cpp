@@ -2,6 +2,7 @@
 // larvae-targets-2: lichii/hook/coop_target_hold.h, the game's own choice of another player refused for a shared helper.
 #include <doctest/doctest.h>
 
+#include <array>
 #include <cstring>
 #include <map>
 #include <vector>
@@ -169,4 +170,109 @@ TEST_CASE("target hold: larvae-targets: not in its attack, our own changes 4 s a
     h.Ai(kBomb);
     for (int f = 0; f < 600; ++f) h.Frame(kLink);
     CHECK(h.slot == kBomb);
+}
+
+namespace {
+// Guest memory by the byte: the perceive lists, a Target slot and the search's outputs.
+struct Bytes {
+    std::map<std::uint64_t, std::uint8_t> at;
+    template <class T>
+    void Put(std::uint64_t a, T v) {
+        std::array<std::uint8_t, sizeof(T)> b{};
+        std::memcpy(b.data(), &v, sizeof v);
+        for (std::size_t i = 0; i < b.size(); ++i) at[a + i] = b[i];
+    }
+    template <class T>
+    T Get(std::uint64_t a) const {
+        T v{};
+        CHECK(Read(a, &v, sizeof v));
+        return v;
+    }
+    bool Read(std::uint64_t a, void* out, std::size_t n) const {
+        for (std::size_t i = 0; i < n; ++i) {
+            const auto b = at.find(a + i);
+            if (b == at.end()) return false;
+            static_cast<std::uint8_t*>(out)[i] = b->second;
+        }
+        return true;
+    }
+    bool Write(std::uint64_t a, const void* in, std::size_t n) {
+        for (std::size_t i = 0; i < n; ++i) at[a + i] = static_cast<const std::uint8_t*>(in)[i];
+        return true;
+    }
+};
+}  // namespace
+
+// Run NEXT304 steps 1 and 5: the AI empties its slot, chooses the nearest Link again, and its outputs name that Link.
+TEST_CASE("target hold: larvae-targets: a choice of another player is answered with ours, also into an emptied slot") {
+    constexpr std::uint64_t kEnemy = 0x100000, kTable = 0x110000, kPerception = 0x120000, kList = 0x130000, kArray = 0x140000;
+    constexpr std::uint64_t kOut = 0x150000, kTurn = 0x151000;
+    Bytes m;
+    const auto read = [&m](std::uint64_t a, void* o, std::size_t n) { return m.Read(a, o, n); };
+    const auto write = [&m](std::uint64_t a, const void* i, std::size_t n) { return m.Write(a, i, n); };
+    m.Put(kEnemy + 0x270, kTable);
+    m.Put(kTable + 0x330, kPerception);
+    m.Put(kPerception + 0x40, kList);  // sense 0; the others do not read
+    m.Put(kList + 0x48, std::uint32_t{1});
+    m.Put(kList + 0x50 + 0x20 + 8, kArray);
+    const auto perceive = [&](int i, std::uint64_t actor, std::uint32_t id) {
+        const std::uint64_t data = 0x200000 + 0x10000ull * static_cast<std::uint64_t>(i), object = data + 0x1000, record = data + 0x2000;
+        m.Put(kArray + 8 * static_cast<std::uint64_t>(i), data);
+        m.Put(data, std::uint8_t{2});
+        for (int f = 0; f < 12; ++f) m.Put(data + 0x28 + 4 * static_cast<std::uint64_t>(f), static_cast<float>(100 * i + f));
+        m.Put(data + 0xd0, object);
+        m.Put(object + 0x10, id);
+        m.Put(object + 0x210, record);
+        m.Put(object + 0x218, std::uint32_t{7});
+        m.Put(record + 0x40, actor);
+        m.Put(record + 0x48, std::uint32_t{7});
+        return data;
+    };
+    const std::uint64_t link = perceive(0, kLink, 11), p2 = perceive(1, kP2, 22);
+    m.Put(kList + 0x50 + 0x20, std::int32_t{2});
+    CHECK(CoopTargetHold::PerceivedData(kEnemy, 0, kP2, read) == p2);
+    CHECK(CoopTargetHold::PerceivedData(kEnemy, 9, kLink, read) == link);  // (a number past the senses: sense 0)
+    CHECK(CoopTargetHold::PerceivedId(kEnemy, kP2, read) == 22);
+
+    Table t;
+    t.SetOn(true);
+    t.Update(std::vector<Entry>{{kSlotA, kP2, kEnemy}}, kPlayers, kT);
+    using CoopTargetHold::Answer;
+    const auto ask = [&](std::uint64_t chosen, std::uint64_t held, std::uint64_t* data) {
+        return t.Ask(kSlotA, chosen, kT, 0x838570, [held] { return held; },
+                     [&](std::uint64_t enemy, std::uint64_t want) { return CoopTargetHold::PerceivedData(enemy, 0, want, read); },
+                     data);
+    };
+    for (const std::uint64_t held : {std::uint64_t{0}, kP2, kLink}) {
+        std::uint64_t data = 0;
+        CHECK(ask(kLink, held, &data) == Answer::ours);
+        CHECK(data == p2);
+    }
+    CHECK(t.Answered() == 3);
+    CHECK(t.Empty() == 1);
+    std::uint64_t none = 0;
+    CHECK(ask(kP2, 0, &none) == Answer::run);
+    CHECK(ask(kBomb, kP2, &none) == Answer::run);
+
+    // The outputs: only those that hold the choice, then all of our player's.
+    m.Put(kSlotA + 0xd0, std::uint32_t{22});
+    m.Put(kOut + 0x10, kTurn);
+    m.Put(kOut + 0x18, std::uint64_t{0x999});
+    CHECK_FALSE(CoopTargetHold::AnswerOutputs(kOut, kSlotA, link, p2, read, write));
+    m.Put(kOut + 0x18, link);
+    REQUIRE(CoopTargetHold::AnswerOutputs(kOut, kSlotA, link, p2, read, write));
+    CHECK(m.Get<float>(kOut) == 103.0f);
+    CHECK(m.Get<float>(kOut + 4) == 107.0f);
+    CHECK(m.Get<float>(kOut + 8) == 111.0f);
+    CHECK(m.Get<float>(kTurn + 12) == 104.0f);
+    CHECK(m.Get<std::uint64_t>(kOut + 0x18) == p2);
+    CHECK(m.Get<std::uint8_t>(kOut + 0x20) == 1);
+
+    // P2 leaves (not perceived): as before, refused while the slot holds them, else let through. Back again: answered.
+    m.Put(kList + 0x50 + 0x20, std::int32_t{1});
+    CHECK(CoopTargetHold::PerceivedId(kEnemy, kP2, read) == 0xffffffffu);
+    CHECK(ask(kLink, kP2, &none) == Answer::skip);
+    CHECK(ask(kLink, 0, &none) == Answer::run);
+    m.Put(kList + 0x50 + 0x20, std::int32_t{2});
+    CHECK(ask(kLink, 0, &none) == Answer::ours);
 }
