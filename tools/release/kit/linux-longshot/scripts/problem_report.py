@@ -139,13 +139,18 @@ PROBLEM_ROUTINE = re.compile(
     r"coop: boss aim: \S+ lost its target: slot 0 holds no actor for \d+ ms \(kind [^)]*\): its own AI picks again|"
     # fix-linux-child-env-steam-0152 (row 2098): the loader's notice of Steam's 32-bit overlay in a helper's LD_PRELOAD (a
     # v0.15.0 module said it as the merge's "ERROR: ld.so: ..."; later ones as "ld.so note (not an error): ...")
-    r"coop: merge: (?:ERROR: ld\.so|ld\.so note \(not an error\)): object .* from LD_PRELOAD cannot be preloaded .*: ignored\.?\s*$", re.I)
+    r"coop: merge: (?:ERROR: ld\.so|ld\.so note \(not an error\)): object .* from LD_PRELOAD cannot be preloaded .*: ignored\.?\s*$|"
+    # filter-45 (0152): a fall rescue that was asked, the Trial's cooldown wait and second autosave ask (rows 2511, 2512, 2514)
+    r"coop: unstuck: you kept falling: (?:fight arrival|entrance) .+ of .+: place move to -?[\d.]+ -?[\d.]+ -?[\d.]+: asked \([^)]*\)\s*$|"
+    r"coop: rogue: kit: our game's gate refuses for its cooldown after a save: waited for \((?:not measured yet|about \d+ s)\)\s*$|coop: rogue: kit: our autosave asked again \(its window ended refused\)\s*$", re.I)
 # CONTEXT lines (filter-13): a notice the player already reads in the game. Never a report by itself and not counted, but
 # kept in the text of a report sent for other lines (it explains stale-pack lines). PAIR lines: a problem only when the
 # same report also has PAIR_NEEDS (the create's abandon line); alone they are routine.
 PROBLEM_CONTEXT = re.compile(
     # fix-client-disconnect-why-0152: why each link to the host ended, and each failed rejoin try: kept with a report
     # (its "link keeps ending" warning, the same cause again and again, is the problem)
+    # filter-45 (0152): the Trial's "menu stayed open" message to the player
+    r"coop: rogue: the menu stayed open, so your game could not save: no run\. Press Start run again and close the menu\.\s*$|"
     r"coop: link ended: |coop: rejoin try \d+ failed: |"
     r"coop: look: the \S+ wardrobe's step failed \(bad allocation\): tried again at the next step|coop: look: the look worker's pass failed \(bad allocation\): tried again at the next one|"
     r"warning: coop: the game was not started with Start Squadala|warning: coop: memory: low: |warning: coop: this game's network thread ran \d+ ms late|warning: coop: host: the server's thread ran \d+ ms late|"
