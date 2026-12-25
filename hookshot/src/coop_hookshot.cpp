@@ -1471,7 +1471,7 @@ void NativeTags(void* ctx) {
             }
             std::vector<CoopModPlugins::Label> own;
             for (const auto& p : pings) {
-                own.push_back({static_cast<std::size_t>(-1), std::string(CoopPing::kModId), p.player, p.text,
+                own.push_back({CoopModLabels::kOwnBalloon, std::string(CoopPing::kModId), p.player, p.text,
                                TagTunicColour(p.player, self), p.at, p.actor, p.height, p.seq});
             }
             std::vector<CoopModPlugins::Label> followed = own;
@@ -1558,7 +1558,7 @@ void NativeTags(void* ctx) {
     }
     // (width and height: the markers', else the labels' camera: the same camera)
     const bool up = g_balloons.Step(game, spots, markers ? markers->width : label_width,
-                                    markers ? markers->height : label_height, keep_out, label_plan.spots);
+                                    markers ? markers->height : label_height, keep_out, label_plan.spots, label_plan.apart);
     if (labels_run) {
         CoopModLabels::TakeFates(label_plan, g_balloons.label_fates());
         say_labels();

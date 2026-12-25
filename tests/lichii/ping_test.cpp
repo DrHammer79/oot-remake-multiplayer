@@ -89,6 +89,22 @@ TEST_CASE("ping: without ZL, without a session or with the forms button held the
     CHECK(out.buttons == (kZl | kStick | kForms));
 }
 
+TEST_CASE("ping: the forms button joining a taken press gives the press back") {
+    CoopPing::PadRule r;
+    CHECK(r.Step(kZl | kStick, kZl, kStick, kForms, true).ping);
+    CHECK(r.Step(kZl | kStick | kForms, kZl, kStick, kForms, true).buttons == (kZl | kStick | kForms));
+}
+
+TEST_CASE("ping: after a load the value still held is not heard again") {
+    CoopPing::Board b;
+    const std::vector<std::uint8_t> here = {2};
+    const auto value = CoopPing::Encode(Chest());
+    CHECK(b.Note(2, value, 100));
+    b.Clear();
+    CHECK(b.Live(200, Chest().scene, here).empty());
+    CHECK_FALSE(b.Note(2, value, 300));
+}
+
 TEST_CASE("ping: one ping per two seconds") {
     CoopPing::Limiter l;
     CHECK(l.Allow(1000));

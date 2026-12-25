@@ -566,6 +566,8 @@ Every player in your area sees a balloon in your colour for 5 seconds and hears 
 - Z-targeting an enemy: "Name: danger!" over it.
 - Nothing targeted: "Name: here!" over your own Link.
 
+With the forms menu moved to the right stick, ZL and the left stick's press is the ping, also for who has Sprint there.
+
 One ping every 2 seconds. Only with another player in the session and in play (not in a menu or a cutscene); otherwise
 the press is the game's, as without co-op. The balloon is the game's own, the one the name tags use; it follows the
 target on screens where the target is a shared object, and marks its place on the others. Off your screen or behind
