@@ -43,6 +43,7 @@
 #include "coop_hv_side_game.h"
 #include "coop_hv_spirit_game.h"
 #include "coop_lift_player_game.h"
+#include "coop_native_guard.h"  // kActorId
 #include "coop_objects.h"
 #include "coop_puppet.h"
 #include "coop_pvp.h"
@@ -102,6 +103,7 @@ bool ComeBackPlaceByEnv() {
 }
 
 std::atomic<bool> g_come_back_on{ComeBackByEnv()};
+std::atomic<bool> g_leaving{false};        // Leaving: Frame writes it
 std::atomic<bool> g_map_underway{false};   // MapUnderway: Frame writes it (LoadUnderway)
 
 bool SwimFallByEnv() {
@@ -252,6 +254,7 @@ struct Answered {
 };
 
 struct Glue {
+    HandsGate hands;  // Frame only: Local::in_hands
     bool on = OnByEnv();
     bool by_event = EventByEnv();
     // by_event: the scene and start point of the trip's last ask, for the event's arguments.
@@ -321,6 +324,7 @@ struct Glue {
     std::optional<std::string> saved_start;
     bool saved_read = false;
     Grounded grounded;
+    LinkHome link_home;   // (Local::not_here)
     // The arrival's starter of the map change event asked last (present thread only).
     bool fix_starter = StarterByEnv();
     ArrivalStarter starter;
@@ -512,8 +516,9 @@ void ComeBackFrame(Core::System& system, std::uint64_t main_base, const Local& l
     }
     const bool down = CoopDbno::Shown().has_value();
     // (rca-trial-start-warp-0144: and our Link's actor: the place outlives him after the load, Local::link)
-    const bool free = main_base != 0 && local.scene && local.position && local.link && !local.loading_banc &&
-                      !local.event && !local.menu && !LoadReserved(local) && !down &&
+    const bool free = main_base != 0 && local.scene && local.position && local.link && !local.not_here &&
+                      !local.loading_banc && !local.event && !local.menu && !local.in_hands &&
+                      !LoadReserved(local) && !down &&
                       g.trip.phase() == Trip::Phase::idle;
     const auto wall_ms = [] {
         return static_cast<std::int64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -522,7 +527,8 @@ void ComeBackFrame(Core::System& system, std::uint64_t main_base, const Local& l
     };
     if (!g.come_back) {
         const auto b = CoopOwnRecord::Guest();
-        if (!b || !local.scene || !local.position || local.loading_banc || local.event || LoadReserved(local) || down) {
+        if (!b || !local.scene || !local.position || local.not_here || local.loading_banc || local.event ||
+            LoadReserved(local) || down) {
             return;
         }
         if (g.place_scene == *local.scene && g.place_written_us != 0 && now - g.place_written_us < Glue::kPlaceEveryUs) {
@@ -893,6 +899,10 @@ bool MapUnderway() {
     return g_map_underway.load(std::memory_order_acquire);
 }
 
+bool Leaving() {
+    return g_leaving.load(std::memory_order_acquire);
+}
+
 bool MenuInFront() {
     return GameMenuUp();
 }
@@ -1051,6 +1061,23 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<co
         local.world_held = CoopRogue::PartyHeld();
         local.link = reading->link_actor;   // rca-trial-start-warp-0144: the place outlives Link (issue #341)
     }
+    if (local.link) {  // (his id: with no session this does not run each frame, so his going may not be seen)
+        CoopHook::EmulatorMemory memory(system.ApplicationMemory(), main_base);
+        const std::uint64_t link = coop::host::PlayerReader(memory).find_player_actor().value_or(0);
+        const std::uint32_t id =
+            link != 0 ? coop::host::read_u32(memory, link + CoopNativeGuard::kActorId).value_or(0) : 0;
+        local.not_here = !g.link_home.Here(local.scene.value_or(""), link, id);
+    } else {
+        local.not_here = true;  // (only the place he left is there to read)
+        if (main_base == 0) g.link_home = {};  // (no game: the next one's actor ids count from the start again)
+    }
+    // warp-held-softlock: held, being lifted (asked yes) or thrown, or holding another player.
+    const CoopPuppet::LiftHold hold = CoopPuppet::LiftHoldRead();
+    local.in_hands = g.hands.Tick(CoopLiftPlayerGame::Carried() || CoopLiftPlayerGame::OurInputOff() ||
+                                      CoopLiftPlayerGame::Lifting(),
+                                  session != nullptr ? std::optional<GameHold>(GameHold{hold.holds, hold.steps})
+                                                     : std::nullopt,
+                                  now);
     g.grounded.Add(local, now);
     bool load_runs = local.loading_banc;
     if (main_base != 0 && !reading) {  // (a load has no reading)
@@ -1235,6 +1262,13 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<co
                      : local.event         ? "an event runs"
                      : local.menu          ? "a game menu is in front"
                                            : "a scene load is reserved");
+        } else if (local.in_hands) {
+            // warp-held-softlock: through MapAsk, which has the hands let go first and then asks.
+            std::lock_guard lock(g.mutex);
+            g.map_ask.Want(*local.scene, *start, false, game_now);
+            respawn_moved = true;
+            LOG_INFO(Core, "coop: teleport: respawn at the entrance {} of {}{}: held until our Link is out of the hands",
+                     *start, *local.scene, boss);
         } else {
             Trip::Actions entrance;
             entrance.scene = *local.scene;
@@ -1495,6 +1529,13 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<co
     const bool ours = g.map_ask.phase() == MapAsk::Phase::asked || g.starter.active() || g.watch.active() ||
                       g.trip.phase() == Trip::Phase::travelling || g.trip.phase() == Trip::Phase::settling;
     g_map_underway.store(g.load_underway.Tick(ours, local, now), std::memory_order_release);
+    // warp-held-softlock: the lift frame after this one ends our lift (the game's own drop); asked again every frame
+    // until the hands are empty (HandsGate).
+    const bool travelling = g.trip.phase() == Trip::Phase::travelling;
+    g_leaving.store(g.map_ask.active() || travelling, std::memory_order_release);
+    if (LetGoWanted(local, g.map_ask.phase() == MapAsk::Phase::held, travelling)) {
+        CoopLiftPlayerGame::LetGo();
+    }
 }
 
 void SetMenuProbe(std::function<bool()> probe) {

@@ -36,6 +36,8 @@ Turn it on with `LICHII_COOP_SPAWN=1`. That also patches the svc cave; the spawn
 
 **The director's slots (fix-longshot-water-unmade-0144).** Every copy the director makes (shots, enemies, drops, rides, forms, the run's own) takes one of its `kSlots` (20) until it goes. Enemy and drop copies live for the whole stay in a scene, and with 16 slots they could hold every one (`copies wait for a free slot (16 busy: 0 being made, 16 live)`, v0.14.3 logs), so another player's shot was never made: `coop: seen: shot longshot of p3 drawn 0 ms` for every Longshot of a Water Temple session. Now `kShotSlots` (4) are kept for the shot lane (`Director::ShotLane`: the spawn sync's copies, whose keys have no kind bit 56-63); the other kinds keep their 16. Log: `coop: spawn: N copies wait for a free slot (B of 20 busy: C being made, L live; 4 kept for shots)`.
 
+**Slots of their own (fix-trial-powers-0152).** In a Trial of Courage wave the other game's enemies held all 16 for the whole wave, and what a guest's powers make was never made (`effect spin_burst Item_Bomb 1 of fire 1: not made in 5000 ms`, 4 of 4). Only the shared enemies and the shot lane share the 20 now. The Trial's props (16), what the powers make (`kRunnerSlots`, 16), the drops (`kDropSlots`, 16) and the other players' horses and forms with our own form (`kBodySlots`, 16) each have their own (`Director::LaneOf`). Their wait is logged as `N props / made actors / drops / bodies wait for a free slot`.
+
 ## Held bombs and the fuse (issue 169)
 
 - **Seen (two-game test, 2026-11-11).** While a player held a bomb, the other games showed it fall to the floor, snap back to the hands, and fall again, over and over. The explosion was shared, but the fuse's blinking was not shown.

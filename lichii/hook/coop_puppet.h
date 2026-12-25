@@ -1764,6 +1764,7 @@ private:
         // that keeps the body's speed, and gravity scale 0 only stops it growing (rc0130: 20,100 put-backs).
         bool native_still_owed = false;
         bool native_still_no_said = false;  // its controller is not the proven class: said once
+        std::uint64_t fireproof_shield = 0;  // the shield piece RefuseShieldFire last asked (said once a piece)
         // sync-lag-0131-2: where the park last put it (Pose). Only a move off THAT spot is a drift that wants gravity 0
         // again; their walking moves the park spot itself and is only followed (no gravity call, no line a frame).
         std::optional<Vec3> native_park_at;
@@ -1951,6 +1952,8 @@ private:
         int horse_replays = 0;
         bool horse_seen = false;
         bool horse_pose_gave_up = false;  // review-0144-is: none taken in kHorseSeenWait frames: no more plays this ride
+        // warp-while-carried (third_hold::ParkOf): its park waits for its Lifter's let-go, or for our event's end.
+        CoopLiftPlayer::third_hold::ParkStep park_step = CoopLiftPlayer::third_hold::ParkStep::park;
         bool third_going = false;      // (a donor) to be deleted or parked while held: the carrier lets go first
         bool third_event_said = false;  // row 448: 'no let-go until our event ends' logged for this hold
         bool third_hold_event_said = false;  // row 448: 'no carrier call until it ends' logged (ThirdHoldCall)
@@ -2290,6 +2293,9 @@ private:
     std::vector<PieceActor> Pieces(Slot& slot, Guest& guest) const;
     // The present piece in equipment slot `s` (0 to 7), or 0.
     std::uint64_t PieceIn(Slot& slot, Guest& guest, std::uint32_t s) const;
+    // fix-trial-torch-burns-shield-0153: once a frame, the shield each other player's body wears here takes no fire
+    // (CoopTorchFlame::RefuseFire). Whether a Deku Shield burns up is its player's own game's to say.
+    void RefuseShieldFire(Guest& guest);
     void DrawAt(Slot& slot, Guest& guest, const Target& target, std::uint64_t now_ms);
     // Native puppets phase 1 (coop_puppet_body.h).
     static void ResetBody(Slot& slot);
@@ -2297,6 +2303,7 @@ private:
     // Row 312 round 5: our own Link's lift from its BSA action verbs (CoopLiftPlayer::LiftOfVerbs), read once a
     // frame; nothing when its BSA could not be read. Published for the lift glue (OurLinkLift).
     std::optional<CoopLiftPlayer::OurLift> OwnLift(Guest& guest);
+    bool PlayerLiftHolds(Guest& guest) const;  // LiftHoldRead
     // lift-model: true when our Link's Lifter holds this copy and the lift does not keep it (`kept`): the game's
     // own let-go is owed (LetGoCall) and the caller leaves the copy where the game has it this frame.
     bool LetGoFirst(Slot& slot, Guest& guest, bool kept, const char* what);
@@ -2319,6 +2326,8 @@ private:
     void FreshCopies();  // row 408: the spare copies' targets, and the one-frame swap (NewFrame)
     // Row 445: this live copy's PvP mode swap is under way (kind_fresh, made by FreshCopies): its actor stays drawn.
     bool KindSwapping(const Slot& slot) const { return after_lift_ && slot.kind_fresh; }
+    // warp-while-carried: this real Player is to be parked, but its Lifter holds a player or a thing: not yet.
+    bool ParkWaits(Slot& slot, const Target& t);
     bool ThirdHeld(const Slot& slot) const;  // a donor slot a carrier's Lifter holds (no place, park or setter of ours)
     bool ThirdLetGoFirst(Slot& slot, const char* what);  // a held donor to be deleted or parked: let go first
     std::optional<Call> LetGoCall(Slot& slot);
@@ -3173,6 +3182,14 @@ bool GrabCopyRidesHost(std::uint64_t actor);
 // Row 419: the carrier copy's Lifter held our real Link when last read (the game's own state; false once it let go).
 // Any thread.
 bool OurLinkLifterHeld();
+// warp-held-softlock: the game's own player lifts our Link is in, as read on every step of the main director, also
+// after our lift state ended: `holds` while a copy's Lifter holds our Link (or its hold steps are not done), or our
+// Link's Lifter holds a copy. A copy that is gone holds nothing. `steps`: how many steps read it. Any thread.
+struct LiftHold {
+    bool holds = false;
+    std::uint64_t steps = 0;
+};
+LiftHold LiftHoldRead();
 // Row 511 G1 (design-fix-511 E4 (b)): what this game has of player `player` to hold our Link with: a live real Player
 // whose Lifter reads (parked is fine), one whose Lifter does not read, or none (only a look donor or nothing). Set by
 // the director's frame of that slot; none once it is deleted or the director stops. Any thread.
