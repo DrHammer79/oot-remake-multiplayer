@@ -253,9 +253,9 @@ class GameFilesTest(unittest.TestCase):
         self.assertGreater(bottom, pm.SCREEN_BOTTOM)
 
     def test_the_lists_row_name_measured_by_the_scale_its_value_draws(self):
-        # row 429: the game keeps a drawn width (+0x13c) only for centred words, so the module (coop_pause_tab_module.cpp
-        # FitPut) measures a list row's name (T_Option_00, left-aligned) with the font's scale learned on the row's value
-        # (T_Text_00, centred): that holds only while both are the same font at the same size and scale
+        # row 429, A386: the module (coop_pause_tab_module.cpp FitPut) measures a list row's name (T_Option_00) and value
+        # (T_Text_00) with one scale (coop_text_fit.h kRowScale): that holds only while both are the same font at the
+        # same size and scale
         import re
         from puppet_pack import snail_layout, snail_uiedit, zs
         dicts = zs.Dicts.from_romfs(GAME)
