@@ -25,6 +25,8 @@ namespace CoopHvSetupGame {
 
 // The connection's events (the network thread).
 void OnEvent(const coop::net::Event& event, coop::net::Client& client);
+// Whether the setup page shows now: only then, or for a Start asked here, a failing check is a chat line. Any thread.
+void SetPageOpen(bool open);
 // The chat lines since the last call. Any thread.
 std::vector<std::string> TakeLines();
 

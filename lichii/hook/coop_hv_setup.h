@@ -83,5 +83,10 @@ std::string FirstFail(const coop::protocol::HvPreflight& p, std::uint8_t flags, 
 
 // This player's own failing checks of an HV_PREFLIGHT, as the page and chat word them, first failing first, each once.
 std::vector<std::string> OwnLines(const coop::protocol::HvPreflight& p, std::uint8_t self);
+// The banner's lines for an HV_PREFLIGHT: the own failing lines not in told yet, only with asked (the setup page is open
+// here, or this game's Start waits for its answer): in the middle of the game a check says nothing. told: the lines said
+// that still fail; one not said is not in it, so it is said when asked later.
+std::vector<std::string> LinesToTell(const coop::protocol::HvPreflight& p, std::uint8_t self, bool asked,
+                                     std::vector<std::string>& told);
 
 }  // namespace CoopHvSetup

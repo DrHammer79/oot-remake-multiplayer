@@ -200,8 +200,10 @@ TEST_CASE("mod world: mods_same and the Heroes vs Villains preflight") {
   g.release = "0.14.3";
   CHECK(proto::hv_player_checks(g, &host, "0.15.0") == proto::kHvCheckRelease);
   g.release.clear();
-  CHECK(proto::hv_player_checks(g, &host, "0.15.0") == proto::kHvCheckRelease);  // not known
+  CHECK(proto::hv_player_checks(g, &host, "0.15.0") == proto::kHvCheckNoReady);  // not known: held, never "differs"
   g.release = "0.15.0";
+  CHECK(proto::hv_player_checks(g, &host, "") == proto::kHvCheckNoReady);  // the host's not known
+  CHECK(proto::hv_preflight({g}, false, 1, 0).players.at(0).bits == 0);    // no host: nothing to differ from
   g.ready.reset();
   CHECK(proto::hv_player_checks(g, &host, "0.15.0") == proto::kHvCheckNoReady);
   g.ready = proto::HvReady{proto::kHvReadySpirit, 3};

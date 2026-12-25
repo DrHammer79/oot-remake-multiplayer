@@ -139,4 +139,19 @@ std::vector<std::string> OwnLines(const proto::HvPreflight& p, std::uint8_t self
     return out;
 }
 
+std::vector<std::string> LinesToTell(const proto::HvPreflight& p, std::uint8_t self, bool asked,
+                                     std::vector<std::string>& told) {
+    const std::vector<std::string> own = OwnLines(p, self);
+    std::erase_if(told, [&](const std::string& t) { return std::find(own.begin(), own.end(), t) == own.end(); });
+    std::vector<std::string> out;
+    if (!asked) return out;
+    for (const std::string& line : own) {
+        if (std::find(told.begin(), told.end(), line) != told.end()) continue;
+        if (out.empty()) out.push_back("Your game is not ready for Heroes vs Villains.");
+        out.push_back(line);
+        told.push_back(line);
+    }
+    return out;
+}
+
 }  // namespace CoopHvSetup

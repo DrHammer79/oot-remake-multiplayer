@@ -233,7 +233,9 @@ bool hashed(const ModList& list) {
 }
 }  // namespace
 
-std::uint16_t hv_player_checks(const HvPlayerFacts& p, const ModList* host_mods, const std::string& host_release) {
+namespace {
+// What the player's own game says, with no host to compare with.
+std::uint16_t hv_own_checks(const HvPlayerFacts& p) {
   std::uint16_t bits = 0;
   if (!p.ready) {
     bits |= kHvCheckNoReady;
@@ -242,6 +244,12 @@ std::uint16_t hv_player_checks(const HvPlayerFacts& p, const ModList* host_mods,
     if ((p.ready->bits & kHvReadyKinds) == 0 || p.ready->kinds_missing != 0) bits |= kHvCheckKinds;
   }
   if (p.mods == nullptr || !hashed(*p.mods)) bits |= kHvCheckModsPending;
+  return bits;
+}
+}  // namespace
+
+std::uint16_t hv_player_checks(const HvPlayerFacts& p, const ModList* host_mods, const std::string& host_release) {
+  std::uint16_t bits = hv_own_checks(p);
   if (p.host) return bits;
   // (the early list of coop_mods_runtime.cpp has zero hashes: "not in yet", never "differ")
   if (host_mods == nullptr || !hashed(*host_mods)) {
@@ -250,7 +258,12 @@ std::uint16_t hv_player_checks(const HvPlayerFacts& p, const ModList* host_mods,
     if (!mods_same(*host_mods, *p.mods)) bits |= kHvCheckModsDiffer;
     if (world_held(*host_mods, *p.mods)) bits |= kHvCheckSeed;
   }
-  if (p.release.empty() || host_release.empty() || p.release != host_release) bits |= kHvCheckRelease;
+  // (a release not known holds the Start as "not in yet": it is never "differs", which says to run Update)
+  if (p.release.empty() || host_release.empty()) {
+    bits |= kHvCheckNoReady;
+  } else if (p.release != host_release) {
+    bits |= kHvCheckRelease;
+  }
   return bits;
 }
 
@@ -271,11 +284,11 @@ HvPreflight hv_preflight(const std::vector<HvPlayerFacts>& players, bool race, s
     if (p.host) host = &p;
   }
   const ModList* host_mods = host != nullptr ? host->mods : nullptr;
-  const std::string none;
-  const std::string& host_release = host != nullptr ? host->release : none;
   for (const HvPlayerFacts& p : players) {
     if (out.players.size() >= kMaxPlayers) break;
-    out.players.push_back(HvPlayerCheck{p.number, hv_player_checks(p, host_mods, host_release)});
+    // (no host, as while a host that left is replaced: nothing to differ from)
+    out.players.push_back(
+        HvPlayerCheck{p.number, host != nullptr ? hv_player_checks(p, host_mods, host->release) : hv_own_checks(p)});
   }
   if (race) out.session |= kHvSessionRace;
   if (!hv_place_ok(place)) out.session |= kHvSessionPlace;

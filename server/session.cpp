@@ -7370,7 +7370,6 @@ void Session::remove_player(ConnectionId id, LeaveReason reason, std::uint64_t n
   const bool hv_kept = !c.parent && reason != LeaveReason::kicked;
   hv_send(seat_kept ? hv_.away(c.number, now_us)
                     : hv_.leave(c.number, now_us, hv_kept ? hv_who(c.player_key, c.rejoin_token, c.shown_token) : HvWho{}));
-  hv_recheck(now_us);
   // After PLAYER_LEFT, so the others learn the owner left before the new
   // owner is announced; the leaver is out of connections_ by now.
   drop_all_objects(id, c.number, c.present, now_us);
@@ -7474,6 +7473,7 @@ void Session::remove_player(ConnectionId id, LeaveReason reason, std::uint64_t n
   }
   if (player_count() > 0) {
     if (was_host) log_ngplus();   // (the next host's own level counts from here)
+    hv_recheck(now_us);           // (after the next host is set: the players are checked against it, never against none)
     tell_difficulty_change(id);
     tell_boss_difficulty();
   }
