@@ -129,6 +129,9 @@ inline constexpr std::uint32_t kActionVerbCount = 282;
 // starts to show the actor as a model only (actor +0x6a4 bit 18), for its own Link's distance and view. It clears the
 // slot-0 record's took-request bit first, so its ask always goes in. Leaving it asks nothing: the AI's next move does.
 inline constexpr std::int32_t kVerbModelOnlyLod = 233;
+// The hit reactions InterruptSmallHit and InterruptMediumHit (ganondorf-hang-0153, CoopObjects::SwordHitHangs).
+inline constexpr std::int32_t kVerbSmallHit = 134;
+inline constexpr std::int32_t kVerbMediumHit = 135;
 inline constexpr std::int32_t kLodSlot = 0;  // that request's action slot
 inline constexpr std::uint64_t kAttributeAttack = 1u << 0;
 // Where action slot `slot`'s verb is, and where the attribute bits of action verb `verb` are. A verb outside 0..281
@@ -726,6 +729,8 @@ struct Counts {
     // so the owner's next move for that slot, answered busy by such a repeat, goes in (OnActionVerb, OwnerMoveWaits).
     std::uint64_t action_busy_own_runs = 0;
     std::uint64_t own_repeats_held = 0;
+    // ganondorf-hang-0153: our own boss's hit reactions left out, as they would never end (OnActionVerb).
+    std::uint64_t endless_reactions = 0;
     // fix-enemy-move-heal-giveup-0141: a busy answer for put_action in its state now (no new start) where the game's
     // own record says the copy's slot already runs that verb (ActionVerbAt, BSA +0x54): not said, not retried, left to
     // the heal, which reads the slot after the game's update (the request that filled the slot may be another move).

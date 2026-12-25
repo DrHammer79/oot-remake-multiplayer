@@ -1520,6 +1520,18 @@ bool Table::OnActionVerb(std::uint64_t bsa, const Request& request, bool changed
                                                                     false};
     }
     if (e->role == Role::owner) {
+        const std::int32_t asked = Get<std::int32_t>(request, addr::kReqVerb);
+        if (!own && !e->plain && !e->dying && !e->event_held &&
+            (asked == addr::kVerbSmallHit || asked == addr::kVerbMediumHit) &&
+            CoopObjects::SwordHitHangs(e->name, e->hold_animation)) {
+            // ganondorf-hang-0153: a hit past its down (another player's, whose copy was still down). The game's
+            // damage step has run: its flash, sparks, sound and life stay. Only the reaction is left out, answered
+            // taken: it would never end. Not recorded, so no copy gets it either.
+            ++counts_.endless_reactions;
+            Note(e->name + ": hit in '" + e->hold_animation + "', past its down: its reaction (verb " +
+                 std::to_string(asked) + ") never ends there, left out; it goes on in its own move");
+            return true;
+        }
         if (!own) {
             NoteGameAsk(*e, request);  // (every ask of its AI here reaches the game)
         }
