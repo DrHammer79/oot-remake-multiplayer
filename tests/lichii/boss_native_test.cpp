@@ -1472,6 +1472,55 @@ std::optional<CoopPuppet::Call> HoldMove(Table& t, FakeGuest& g, std::uint64_t s
 
 } // namespace
 
+TEST_CASE("native boss: ganondorf-hang-0153: a hit past the down leaves out only the reaction that never ends") {
+    const auto boss = [](std::string name, Role role, std::string animation) {
+        Boss b{kActor, kBsa, role, std::move(name), 2};
+        b.animation = std::move(animation);
+        b.life = 14;
+        return b;
+    };
+    for (const char* name : {"Enemy_DungeonBoss_Ganondorf", "Enemy_DungeonBoss_Twinrova"}) {
+        CAPTURE(name);
+        Table t;
+        t.SetOn(true, true);
+        t.Publish({boss(name, Role::owner, "BasicAttack_Loop")});
+        CHECK_FALSE(t.OnActionVerb(kBsa, GameRequest(9, kNode), true, false));  // its own move
+        std::uint64_t answer = 99;
+        CHECK(t.OnActionVerb(kBsa, GameRequest(134, kNode), true, false, std::nullopt, nullptr, &answer));
+        CHECK(answer == addr::kActionTaken);
+        CHECK(t.OnActionVerb(kBsa, GameRequest(135, kNode), true, false));
+        CHECK(t.Totals().endless_reactions == 2);
+        // No copy is told of it: its move is still the last one sent.
+        const auto s = t.OwnerState(kActor);
+        REQUIRE(s);
+        REQUIRE(s->action);
+        CHECK(s->action->verb == 9);
+        CHECK_FALSE(t.OnActionVerb(kBsa, GameRequest(10, kNode), true, false));  // it fights on
+        // Down: the reaction runs as before.
+        t.Publish({boss(name, Role::owner, "DownTimeReaction_Loop")});
+        CHECK_FALSE(t.OnActionVerb(kBsa, GameRequest(134, kNode), true, false));
+        CHECK(t.Totals().endless_reactions == 2);
+    }
+    // Animation not read, a boss that has the animation, and the switch off: the game's own.
+    Table t;
+    t.SetOn(true, true);
+    t.Publish({boss("Enemy_DungeonBoss_Ganondorf", Role::owner, "")});
+    CHECK_FALSE(t.OnActionVerb(kBsa, GameRequest(134, kNode), true, false));
+    Table phantom;
+    phantom.SetOn(true, true);
+    phantom.Publish({boss("Enemy_DungeonBoss_PhantomGanon", Role::owner, "Run")});
+    CHECK_FALSE(phantom.OnActionVerb(kBsa, GameRequest(134, kNode), true, false));
+    Table off;
+    off.Publish({boss("Enemy_DungeonBoss_Ganondorf", Role::owner, "BasicAttack_Loop")});
+    CHECK_FALSE(off.OnActionVerb(kBsa, GameRequest(134, kNode), true, false));
+    // A copy made ours (owner change) while he flies: ruled the same from its first frame as ours.
+    Table taken;
+    taken.SetOn(true, true);
+    taken.Publish({boss("Enemy_DungeonBoss_Ganondorf", Role::copy, "BasicAttack_Loop")});
+    taken.Publish({boss("Enemy_DungeonBoss_Ganondorf", Role::owner, "BasicAttack_Loop")});
+    CHECK(taken.OnActionVerb(kBsa, GameRequest(134, kNode), true, false));
+}
+
 TEST_CASE("native boss: row 149: our boss stuck in one move with no hit chooses again, sent to every copy") {
     Table t;
     t.SetOn(true, true);
