@@ -477,7 +477,7 @@ TEST_CASE("coop i18n: a banner page never ends between a number and its word") {
         }
     };
     CHECK(bodies("Difficulty: Easy, 2 players: life 112%, damage 52%, enemies 125%", CoopNativeUi::kBannerWidth).front() ==
-          "Difficulty: Easy, 2 players:");
+          "Difficulty: Easy, 2 players: life 112%,");
     check("Difficulty: Easy, 2 players: life 112%, damage 52%, enemies 125%");
     check("Difficulty: Custom, 16 players: life 500%, damage 400%, enemies 300%");
     const auto filled = [](std::string s) {
