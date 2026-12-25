@@ -80,13 +80,18 @@ $script:ProblemRoutine = 'coop: mods: .+ \([^()\s]+ [^()]*\): (?:on|off)(?:, gam
     'coop: bosses: boss copy CCT: \S+: its own ask for move state \d+ refused \(its owner''s \d+\): one writer, the body stays in its owner''s state \(design-boss-rally-0151 P-B\)\s*$|' +
     'coop: bosses: boss copy CCT: \S+: own asks refused \d+ while a copy \(design-boss-rally-0151 P-B\)\s*$|' +
     # tooling-problem-filter-zzl-0152 (row 2267): link-down navi notes, a fall rescue refused while down, the boss aim's own fallback
-    'coop: navi state: ours type \d+ lock \d+ hidden \d+ target (?:none|P\d+ \([^)]*\)), sending NAVI_STATE \(not sent\)\s*$|coop: navi: our Npc_Navi is out at [-\d. ]+ from our Link, sending NAVI_SAMPLE \(not sent\)\s*$|coop: unstuck: (?:you kept falling: refused: unstuck: not while you are down \(|refused: unstuck: not while you are down\s*$)|coop: boss aim: \S+ lost its target: slot 0 holds no actor for \d+ ms \(kind [^)]*\): its own AI picks again'
+    'coop: navi state: ours type \d+ lock \d+ hidden \d+ target (?:none|P\d+ \([^)]*\)), sending NAVI_STATE \(not sent\)\s*$|coop: navi: our Npc_Navi is out at [-\d. ]+ from our Link, sending NAVI_SAMPLE \(not sent\)\s*$|coop: unstuck: (?:you kept falling: refused: unstuck: not while you are down \(|refused: unstuck: not while you are down\s*$)|coop: boss aim: \S+ lost its target: slot 0 holds no actor for \d+ ms \(kind [^)]*\): its own AI picks again|' +
+    # filter-45 (0152): a fall rescue that was asked, the Trial's cooldown wait and second autosave ask (rows 2511, 2512, 2514)
+    'coop: unstuck: you kept falling: (?:fight arrival|entrance) .+ of .+: place move to -?[\d.]+ -?[\d.]+ -?[\d.]+: asked \([^)]*\)\s*$|' +
+    'coop: rogue: kit: our game''s gate refuses for its cooldown after a save: waited for \((?:not measured yet|about \d+ s)\)\s*$|coop: rogue: kit: our autosave asked again \(its window ended refused\)\s*$'
 # CONTEXT lines (filter-13): a notice the player already reads in the game; never a report by itself, not counted, kept in
 # the text of a report sent for other lines. PAIR lines: a problem only when the same report has $ProblemPairNeeds (the
 # create's abandon line); alone they are routine. (as problem_report.py)
 # fix-client-disconnect-why-0152: why each link to the host ended, and each failed rejoin try: kept with a report (its
 # "link keeps ending" warning, the same cause again and again, is the problem).
-$script:ProblemContext = 'coop: link ended: |coop: rejoin try \d+ failed: |coop: look: the \S+ wardrobe''s step failed \(bad allocation\): tried again at the next step|coop: look: the look worker''s pass failed \(bad allocation\): tried again at the next one|' +
+# filter-45 (0152): the Trial's "menu stayed open" message to the player
+$script:ProblemContext = 'coop: rogue: the menu stayed open, so your game could not save: no run\. Press Start run again and close the menu\.\s*$|' +
+    'coop: link ended: |coop: rejoin try \d+ failed: |coop: look: the \S+ wardrobe''s step failed \(bad allocation\): tried again at the next step|coop: look: the look worker''s pass failed \(bad allocation\): tried again at the next one|' +
     'warning: coop: the game was not started with Start Squadala|warning: coop: memory: low: |warning: coop: this game''s network thread ran \d+ ms late|warning: coop: host: the server''s thread ran \d+ ms late|' +
     'warning: coop: no packets from the server for \d+ ms|warning: coop: connection lost; reconnecting|coop: host: player \d+ left: .*\(timed out|' +
     '(?:server refused: |Multiplayer page says: Turned away: |the join was turned away \()(?:wrong join password|this host asks for its join password on its own network too)|' +

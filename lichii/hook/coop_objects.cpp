@@ -4084,6 +4084,9 @@ public:
                 CoopBossShots::TheTable().Leave();       // no owner or copy: no shot is sent or counted
                 sharing_ = false;
             }
+            if (!scene || scene->empty()) {
+                CoopBossNative::TheTable().DropReleased();  // meg-wipe-0153: a load: a released boss is gone
+            }
             // (No scene check: SoloWorld does not use it, and a scene the reader cannot name, as in the adult field, must not
             // stop the play-test's world, BSA and ride reads.)
             if (CoopWorldSnapshot::TheStore().Enabled() && Ready(system)) {
@@ -4543,6 +4546,9 @@ public:
         CoopObstacleEnd::TheEnder().Want(obstacle_end_on_ ? sync_.EndAsks(server_now_us)
                                                           : std::vector<CoopObstacleEnd::Ask>{},
                                          main_, SteadyNowMs());
+        for (const std::string& note : CoopObstacleEnd::TheEnder().TakeNotes()) {
+            LOG_INFO(Core, "coop: objects: {}", note);
+        }
         world_.SetEnding(sync_.Endings());
         CoopFrameTop::Here("objects-sync-tick");
         FightCount(system, session, *scene, self, server_now_us, seen);
