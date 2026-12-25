@@ -401,6 +401,50 @@ std::optional<Slide> SlideAlong(const Slide& s, const CoopDbno::Vec3& normal) {
     return along;
 }
 
+std::optional<WalkRay> WalkRayOf(const HeightAsk& ask) {
+    CoopDbno::Vec3 from = ask.free.value_or(ask.at);
+    const float dx = ask.at[0] - from[0], dz = ask.at[2] - from[2];
+    if (dx * dx + dz * dz > kWalkJumpM * kWalkJumpM || std::abs(ask.at[1] - from[1]) > kWalkJumpM) from = ask.at;
+    WalkRay ray{from, ask.at};
+    ray.from[1] += kRayMiddleM;
+    ray.to[1] += kRayMiddleM;
+    const float push = std::sqrt(ask.stick_x * ask.stick_x + ask.stick_z * ask.stick_z);
+    if (push > 0.01f) {
+        ray.to[0] += ask.stick_x / push * kSlideBodyM;
+        ray.to[2] += ask.stick_z / push * kSlideBodyM;
+    }
+    const float x = ray.to[0] - ray.from[0], z = ray.to[2] - ray.from[2];
+    if (x * x + z * z < 1e-6f) return std::nullopt;
+    return ray;
+}
+
+Wall WallOf(const WalkRay& ray, const RayHit& hit) {
+    Wall wall;
+    const float f = std::clamp(hit.fraction, 0.0f, 1.0f);  // (-1, no answer: at the free place)
+    for (std::size_t i = 0; i < 3; ++i) wall.at[i] = ray.from[i] + (ray.to[i] - ray.from[i]) * f;
+    wall.normal = hit.normal;
+    const float flat = std::sqrt(hit.normal[0] * hit.normal[0] + hit.normal[2] * hit.normal[2]);
+    if (flat > 0.1f) {
+        // (the game's rays hit a wall from behind too: out is where he came from)
+        const float into = hit.normal[0] * (ray.to[0] - ray.from[0]) + hit.normal[2] * (ray.to[2] - ray.from[2]);
+        const float k = (into > 0.0f ? -1.0f : 1.0f) / flat;
+        wall.out_x = hit.normal[0] * k;
+        wall.out_z = hit.normal[2] * k;
+    }
+    return wall;
+}
+
+CoopDbno::Vec3 HeldOff(const Wall& wall, const CoopDbno::Vec3& at) {
+    const float off = (at[0] - wall.at[0]) * wall.out_x + (at[2] - wall.at[2]) * wall.out_z;
+    const float push = std::max(0.0f, kSlideBodyM - off);
+    return {at[0] + wall.out_x * push, at[1], at[2] + wall.out_z * push};
+}
+
+CoopDbno::Vec3 AlongWall(const Wall& wall, const CoopDbno::Vec3& speed) {
+    const float into = std::min(0.0f, speed[0] * wall.out_x + speed[2] * wall.out_z);
+    return {speed[0] - into * wall.out_x, speed[1], speed[2] - into * wall.out_z};
+}
+
 bool AReachesGame(std::uint32_t do_action) {
     namespace action = CoopEnemyForms::action;
     return do_action == action::kCrawl || do_action == action::kClimb;

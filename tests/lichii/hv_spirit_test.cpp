@@ -3,7 +3,9 @@
 
 #include <cmath>
 #include <cstring>
+#include <functional>
 #include <map>
+#include <optional>
 #include <set>
 #include <string>
 #include <vector>
@@ -214,6 +216,12 @@ TEST_CASE("hv spirit: in flight the game starts no climb by itself, one under wa
         CHECK(sp::ClimbAsk(false, verb, 1) == HeldAsk::pass);   // (a Hero, an event, his own climb)
     }
     for (const std::int32_t verb : {1, 4, 33, 40, 84, 234}) CHECK(sp::ClimbAsk(true, verb, 1) == HeldAsk::pass);
+    // A refused grab of vines or a ladder offers the climb for a moment; a ledge's does not (NEXT343).
+    for (const std::int32_t verb : {70, 71}) CHECK(sp::OffersClimb(verb));
+    for (const std::int32_t verb : {0, 25, 29, 68}) CHECK_FALSE(sp::OffersClimb(verb));
+    CHECK_FALSE(sp::ClimbOffered(0, 100));
+    CHECK(sp::ClimbOffered(1000, 1000 + sp::kClimbOfferMs - 1));
+    CHECK_FALSE(sp::ClimbOffered(1000, 1000 + sp::kClimbOfferMs));
     // Made a spirit on the vines: an act, so the pad is the game's and he is not in flight.
     sp::Yield y;
     sp::YieldInput in;
@@ -719,25 +727,23 @@ TEST_CASE("hv spirit: X and B go on beside a wall that leans into the ray, never
             }
             return best;
         }
-        // One frame of X or B, as Height in coop_hv_spirit_game.cpp.
-        void Frame(V& at, float way) const {
-            const float y = at[1], to = y + way * sp::kRiseMps / 60.0f;
-            const sp::RiseRay r = sp::RayOf(y, to);
-            const V from{at[0], r.from, at[2]};
-            const auto hit = Cast(from, {at[0], r.to, at[2]});
-            const auto end = sp::RiseTo(y, to, hit.has_value(), hit ? hit->first : -1.0f);
-            if (end) at[1] = *end;
-            auto slide = hit && end != to ? sp::SlideOf(y, to, hit->first, hit->second) : std::nullopt;
-            for (int turn = 0; slide && turn < 2; ++turn) {
-                const sp::Slide reach = sp::SlideReach(*slide);
-                const auto side = Cast(from, {from[0] + reach.x, from[1], from[2] + reach.z});
-                if (!side) {
-                    at[0] += slide->x;
-                    at[2] += slide->z;
-                    return;
-                }
-                slide = turn == 0 ? sp::SlideAlong(*slide, side->second) : std::nullopt;
+        // One frame of X or B: the step the game runs, each ray answered at once.
+        struct Io {
+            sp::HeightEnd end;
+            void Cast(const World& w, const V& a, const V& b, const std::function<void(const World&, const sp::RayHit&)>& then) {
+                const auto h = w.Cast(a, b);
+                then(w, h ? sp::RayHit{true, h->first, h->second} : sp::RayHit{});
             }
+            void End(const World&, const sp::HeightEnd& e) { end = e; }
+        };
+        sp::HeightEnd Step(const V& at, float way, const std::optional<V>& free = {}, float sx = 0, float sz = 0) const {
+            Io io;
+            sp::HeightStep<Io, const World>::Run(io, *this, {at, at[1] + way * sp::kRiseMps / 60.0f, free, sx, sz});
+            return io.end;
+        }
+        void Frame(V& at, float way) const {
+            const auto end = Step(at, way);
+            if (end.put) at = end.at;
         }
         bool Inside(const V& at) const {  // the middle of his body in something solid
             for (const Plane& p : planes) {
@@ -773,6 +779,39 @@ TEST_CASE("hv spirit: X and B go on beside a wall that leans into the ray, never
           doctest::Approx(sp::kRayGapM));
     // a gap that closes over him is a roof: he stops in it
     CHECK(hold({{floor, {lean(1, -0.25f, 0), 0.0f}, {lean(-1, -0.25f, 0), -2.0f}}}, {0.5f, 0.05f, 0}, 1) < 4.0f);
+    // NEXT343: with the stick into the wall. The walk is not stopped here (the game's controller lets him be pressed in),
+    // so only the step keeps him on his side.
+    const auto fly = [](const World& w, V at, float way, float sx, float sz) {
+        std::optional<V> free = at;
+        for (int i = 0; i < 600; ++i) {
+            at[0] += sx / 60.0f;
+            at[2] += sz / 60.0f;
+            const auto end = w.Step(at, way, free, sx, sz);
+            if (end.put) at = end.at;
+            free = end.at;
+            REQUIRE_FALSE(w.Inside(at));
+        }
+        return at;
+    };
+    const Plane wall_x{{1, 0, 0}, 0.0f}, wall_z{{0, 0, 1}, 0.0f};
+    for (const float way : {1.0f, -1.0f}) {
+        const V at{1.0f, 5.0f, 1.0f};
+        CHECK(fly({{floor, roof, wall_x}}, at, way, -7, 0)[0] == doctest::Approx(sp::kSlideBodyM));
+        const V slid = fly({{floor, roof, wall_x}}, at, way, -5, -5);  // along it, not held
+        CHECK(slid[0] == doctest::Approx(sp::kSlideBodyM));
+        CHECK(slid[2] < -40.0f);
+        const V corner = fly({{floor, roof, wall_x, wall_z}}, at, way, -5, -5);
+        CHECK(corner[1] == doctest::Approx(way > 0 ? top : sp::kRayGapM));
+        fly({{floor, roof, over_x}}, {3, 5, 1}, way, -7, 0);
+        fly({{floor, roof, over_x, {lean(0, -0.25f, 1), 0.0f}}}, {3, 5, 3}, way, -5, -5);
+    }
+    // moved by a door or a hop: no wall between there and here
+    CHECK(World{{wall_x}}.Step({-1.8f, 5, 0}, 1, V{0.4f, 5, 0}, -7, 0).at[0] == -1.8f);
+    // hit from behind he is still kept on the side he came from, and his speed goes along it
+    const sp::Wall behind = sp::WallOf({{1, 0, 0}, {-1, 0, 0}}, {true, 0.5f, {-1, 0, 0}});
+    CHECK(sp::HeldOff(behind, {-0.1f, 0, 2})[0] == doctest::Approx(sp::kSlideBodyM));
+    CHECK(sp::AlongWall(behind, {-5, 0, 3}) == V{0, 0, 3});
+    CHECK(sp::AlongWall(behind, {5, 0, 3}) == V{5, 0, 3});
     // a flat slope is a floor or a roof, not a wall: he stays at it, and does not drift
     CHECK_FALSE(sp::SlideOf(10.0f, 9.9f, 0.5f, lean(0.3f, 1, 0)));
     CHECK_FALSE(sp::SlideOf(10.0f, 10.1f, 0.5f, {0, -1, 0}));
