@@ -260,6 +260,14 @@ her param, own file in the puppet pack), and on the owner game a "lifted" state 
   real Player was to be parked and `ParkOf` let our Link go first; a carrier whose status says `passage` is now shown
   carrying (`Planner::Plan`). Every other event (a boss's intro, a talk, a map change) sets the carried player down as
   before, also an intro that starts right after its door.
+- **A held player's bodies touch nothing** (2026-12-25, `coop_held_bodies.h`). With the carry kept through the door the
+  carrier stopped in front of it. The game carries Ruto through doors: her `LiftableType` 3056776872 is one that
+  `QueryPlayerIsKeepLiftableDoorMove` keeps (asked by the events `Common_Dungeon_OpenDoorChainLockMove`,
+  `Common_Dungeon_OpenDungeonDoorSingleMove` and `Common_Dungeon_OpenShutterMove`), and her AI gives her a small
+  `Lifting` shape (0.85 m) while bound. A lifted player kept Link's whole body (1.17 m child, 1.68 m adult) over the
+  carrier's hands, against an opening of 2.5 m. So while a Lifter holds a player (our Link, a copy in our hands, a copy
+  in a third player's) its entity bodies leave every layer by the game's own setter (`kLayerMaskSetter`), and get their
+  own masks back on the frame the hold ends. The sensors stay. Cause by the game's data and code; not yet seen in a game.
 
 ### Phase 3 status (native-puppets-c, branch `native-puppets-lift`)
 
