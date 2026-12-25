@@ -478,6 +478,16 @@ bool IdleWaitJudged(std::string_view name);
 inline constexpr std::int32_t kMegFightVerb = 12;
 inline constexpr std::int32_t kMegHomeVerb = 16;
 inline constexpr std::uint64_t kMegHomeSteps = 180;  // 3 s: her doubles' own disappear
+// fix-meg-no-start-0152: her fight with no target leaves for 16 on the next frame, and 16 is a dead end for her: its
+// search runs only once her way home's moves are over, and their last one (40, waiting unseen) does not end. (Made ours
+// before her fight, after a Try Again: our own search never ran, so 12 fell back to 16 and nobody woke her.) Ours and
+// home like that this long, she goes back to the wait she starts in (kBrainWait): it looks for a player every frame and
+// sets her fight itself, as after a load.
+inline constexpr std::int32_t kMegHomeMove = 40;
+inline constexpr std::uint64_t kMegHomeIdleSteps = 60;
+constexpr bool IsMegHomeIdle(std::string_view name, std::int32_t brain, std::int32_t move) {
+    return name == "Enemy_MiddleBoss_Poe_Meg" && brain == kMegHomeVerb && move == kMegHomeMove;
+}
 std::int32_t RechooseVerb(std::string_view name, std::int32_t own);
 
 // fix-boss-stall-waits-0143: the group a boss member belongs to whose members order each other by the game's own
@@ -1777,6 +1787,9 @@ private:
         std::size_t takeover_late = 0;
         std::string takeover_animation{};
         std::uint64_t home_until = 0;  // meg-wipe-0153: Meg sent home by us: her fight goes in at this step (0: no)
+        std::uint64_t home_idle_since = 0;  // fix-meg-no-start-0152: home with no fight since (IsMegHomeIdle; 0: no)
+        bool home_wait = false;             // ... long enough: the re-choice now due is her start wait
+        std::uint64_t fight_check_until = 0;  // ... a released Meg is kept until here, to see that her fight took
         std::array<std::int32_t, 2> meg_verbs{-1, -1};  // her brain and action verb last frame (WatchMegVerbs)
         std::optional<std::int32_t> takeover_brain_own = std::nullopt;
         std::optional<std::int32_t> takeover_brain_owner = std::nullopt;
