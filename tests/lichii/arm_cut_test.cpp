@@ -56,6 +56,7 @@ struct World {
     a::Cutter cutter;
     std::uint64_t now = 5000;
     int blocks = 0;
+    bool named_slots = true;  // her AS has the slots Break_Tentacle_* (9, 10, 11)
 
     static std::uint64_t Arm(std::uint64_t i) { return kArms + i * 0x10000; }
     static std::uint64_t Bind(std::uint64_t i) { return Arm(i) + 0x3000; }
@@ -116,6 +117,12 @@ struct World {
             } else if (call->function == kHeldActor) {
                 CHECK(call->x[1] == kBoss);
                 result = Arm((call->x[0] - kEntries) / 0x100);
+            } else if (call->function == kMain + a::addr::kSlotOf) {
+                CHECK(call->x[0] == kBoss);
+                result = 0;
+                for (std::uint32_t n = 0; n < 3 && named_slots; ++n) {
+                    if (g.Get<std::uint64_t>(call->x[1]) == kMain + a::kItems[n].stump) result = 9 + n;
+                }
             } else {
                 got.push_back(*call);
                 if (call->function == kMain + a::addr::kCut) Unbind(call->x[3]);
@@ -148,12 +155,12 @@ TEST_CASE("arm cut: each arm off before we came gets her own cut, its targets of
         CHECK(w.g.Get<std::uint64_t>(calls[1].x[1]) == kMain + a::kItems[i].upper);
         CHECK(w.g.Get<std::uint64_t>(calls[1].x[2]) == kMain + a::kItems[i].target);
         CHECK(calls[1].x[3] == i);
-        // NEXT2-223: her own model's upper arm, on her body's slot, as her cut plays it.
+        // NEXT2-223, NEXT303: her own model's upper arm, on the slot of its name, never on her body's (0).
         CHECK(calls[2].function == kMain + CoopPuppet::addr::kPlayAs);
         const std::uint64_t request = calls[2].x[0];
         CHECK(w.g.Get<std::uint64_t>(request) == kBoss);
         CHECK(w.g.Get<std::uint64_t>(request + 8) == kMain + a::kItems[i].stump);
-        CHECK(w.g.Get<std::int32_t>(request + 0x10) == 0);
+        CHECK(w.g.Get<std::int32_t>(request + 0x10) == static_cast<std::int32_t>(9 + i));
         CHECK(w.g.Get<float>(request + 0x14) == 1.0f);
         CHECK(w.g.Get<float>(request + 0x18) == -1.0f);
         CHECK(w.g.Get<float>(request + 0x1c) == -1.0f);
@@ -166,7 +173,7 @@ TEST_CASE("arm cut: each arm off before we came gets her own cut, its targets of
 TEST_CASE("arm cut: an arm off already, or cut just now, is left to her own cut") {
     World w;
     w.Unbind(0);
-    w.cutter.Want({{World::Arm(0), kBoss, 125.0f}, {World::Arm(1), kBoss, 3.0f}}, kMain, w.now);
+    w.cutter.Want({{World::Arm(0), kBoss, 125.0f}, {World::Arm(1), kBoss, 2.0f}}, kMain, w.now);
     for (int i = 0; i < 20; ++i) CHECK(w.Frame().empty());
     w.Unbind(1);  // the owner's cut verb ran here
     w.cutter.Want({{World::Arm(0), kBoss, 125.0f}, {World::Arm(1), kBoss, 40.0f}}, kMain, w.now);
@@ -174,7 +181,7 @@ TEST_CASE("arm cut: an arm off already, or cut just now, is left to her own cut"
     CHECK(w.blocks == 0);
 }
 
-TEST_CASE("arm cut: the log of NEXT2-223, two arms off for a returner, one held at frame 4 on the cut's visit") {
+TEST_CASE("arm cut: two arms off for a returner (NEXT2-223), one cut while we are there that the verb left bound (NEXT303)") {
     World w;
     w.cutter.Want({{World::Arm(0), kBoss, 126.2f}, {World::Arm(2), kBoss, 127.0f}}, kMain, w.now);
     std::vector<std::uint64_t> shown;
@@ -185,12 +192,21 @@ TEST_CASE("arm cut: the log of NEXT2-223, two arms off for a returner, one held 
     }
     CHECK(shown == std::vector<std::uint64_t>{kMain + a::kItems[0].stump, kMain + a::kItems[2].stump});
 
-    World first;  // the owner's Break still at 4.3 after over a second, our arm still bound
-    for (int i = 0; i < 60; ++i) {
-        first.cutter.Want({{World::Arm(0), kBoss, 4.3f}}, kMain, first.now);
-        CHECK(first.Frame().empty());
-    }
+    World first;  // the owner's verb ran here, named no arm and cut nothing: ours does, at the owner's frame 4.3
+    first.cutter.Want({{World::Arm(0), kBoss, 0.4f}}, kMain, first.now);
+    CHECK(first.Frame().empty());
     CHECK(first.blocks == 0);
+    first.cutter.Want({{World::Arm(0), kBoss, 4.3f}}, kMain, first.now);
+    CHECK(first.Frame().empty());  // our block
+    CHECK(first.Frame().size() == 3);
+}
+
+TEST_CASE("arm cut: no slot of that name on her, nothing is played on her body's slot") {
+    World w;
+    w.named_slots = false;
+    w.cutter.Want({{World::Arm(0), kBoss, 125.0f}}, kMain, w.now);
+    CHECK(w.Frame().empty());
+    CHECK(w.Frame().size() == 2);  // the cut and the targets
 }
 
 TEST_CASE("arm cut: nothing while she is not loaded, her part is missing or the walk stopped") {
