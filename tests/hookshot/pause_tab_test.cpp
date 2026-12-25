@@ -1836,6 +1836,35 @@ TEST_CASE("pause tab (0.11.9): the Mods tab's page is its list: B is its Back on
     CHECK_FALSE(p.MinusInList());
 }
 
+TEST_CASE("pause tab: L or R onto a tab with buttons never gives its list the pad before the buttons are read") {
+    // In a game: L from the Lobby let in the player who asked to join. The tab's list was read before its buttons, the
+    // page took it for a tab with none (the Mods tab), and the pad on the list pressed the first button, "Let in NAME".
+    std::uint64_t now = 1000;
+    Page p = MinusPageOn(now);
+    p.SetMinusRows(0b11111);
+    p.OnPad(kPadR, now + 10), p.OnPad(0, now + 12);
+    REQUIRE(p.MinusTab() == 1);
+    const auto lists_first = [&p](std::uint64_t at) {
+        p.SetMinusRows(0);   // (the update after the tab changed: its words not read yet)
+        p.SetMinusLines(0b110, true);
+        p.OnPad(0, at);
+        CHECK_FALSE(p.MinusInList());
+        p.OnPad(kPadRight, at + 2), p.OnPad(0, at + 4);   // (nor by Right: no button to go in from yet)
+        CHECK_FALSE(p.MinusInList());
+        p.SetMinusRows(0b11111);
+        p.OnPad(0, at + 6);
+        CHECK_FALSE(p.MinusInList());
+        CHECK(p.TakeMinusDecide() == -1);
+    };
+    lists_first(now + 20);   // (the Lobby, by R)
+    p.OnPad(kPadL, now + 40), p.OnPad(0, now + 42);
+    REQUIRE(p.MinusTab() == 0);
+    lists_first(now + 50);   // (Multiplayer, by L)
+    // Its buttons read: Right goes into the list as before.
+    p.OnPad(kPadRight, now + 70);
+    CHECK(p.MinusInList());
+}
+
 TEST_CASE("pause tab (0.11.9): a field typed into on the - page: every button is the field's, B cancels it") {
     std::uint64_t now = 1000;
     Page p = MinusPageOn(now);
@@ -2783,6 +2812,16 @@ TEST_CASE("pause tab: every row of the Multiplayer tab's first page has a button
     plain.Open(CoopPauseMenu::Page::kCustomize);
     plain.Press(CoopPauseMenu::Input::kBack);
     CHECK(plain.page() == CoopPauseMenu::Page::kMain);
+}
+
+TEST_CASE("pause tab: a button of the tree that acts at once is pressed only by A, and only the one drawn") {
+    CHECK(TreePresses(true, false, "Your game", "Your game"));   // (a page: A or Right)
+    CHECK(TreePresses(true, true, "Host a game", "Your game"));
+    CHECK(TreePresses(false, true, "Let in Saria", "Let in Saria"));
+    CHECK_FALSE(TreePresses(false, false, "Let in Saria", "Let in Saria"));   // (Right, or no press at all)
+    CHECK_FALSE(TreePresses(false, true, "Your game", "Let in Saria"));      // (came between the draw and the press)
+    CHECK_FALSE(TreePresses(false, true, "Let in Mido", "Let in Saria"));
+    CHECK_FALSE(TreePresses(false, true, "", ""));
 }
 
 TEST_CASE("pause tab (design-menu-ux G3a): the list is the page of the button under the cursor, the page A opens") {
