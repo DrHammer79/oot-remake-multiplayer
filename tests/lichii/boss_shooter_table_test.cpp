@@ -2025,3 +2025,51 @@ TEST_CASE("row 2297: our record made for another of the owner's records is no mo
     CHECK(m.Local(kLightBall, 1) == 7);
     CHECK(m.Owner(kLightBall, 7) == 1);
 }
+
+TEST_CASE("twinrova-beam-both-5-2: a shot made before the owner's list started again is ended by the owner's sleep") {
+    Table t;
+    t.SetOn(true);
+    FakeGuest g;
+    CopyFlying(t, g, 1);  // our record 1
+    const auto run = [&](std::uint64_t now) {  // one frame: the calls made
+        std::vector<CoopPuppet::Call> made;
+        auto c = t.Step(g, false, 0, kMain, now);
+        while (c && made.size() < 16) {
+            const bool malloc = c->function == kMain + addr::kMalloc;
+            if (!malloc) made.push_back(*c);
+            c = t.Step(g, true, malloc ? kBlock : 1, kMain, now);
+        }
+        return made;
+    };
+    Shot sleep;
+    sleep.kind = Kind::sleep;
+    sleep.key = kLightBall;
+    sleep.asked = sleep.index = 0;
+    SUBCASE("the count starts again") {
+        sleep.seq = 1;
+        t.Receive(kBoss, List(1, {sleep}));
+        const auto made = run(1100);
+        REQUIRE(made.size() == 1);
+        CHECK(made[0].function == kMain + addr::kSleep);
+        CHECK(made[0].x[2] == 1);
+        CHECK(t.GetCounts().not_prepared == 0);
+    }
+    SUBCASE("a gap in the list, then the sleep") {
+        t.Receive(kBoss, List(9, {}));
+        sleep.seq = 10;
+        t.Receive(kBoss, List(10, {sleep}));
+        CHECK(run(1100).size() == 1);
+    }
+    SUBCASE("the owner gone for a moment") {
+        t.OwnerGone(kBoss);
+        sleep.seq = 1;
+        t.Receive(kBoss, List(1, {sleep}));
+        CHECK(run(1100).size() == 1);
+    }
+    SUBCASE("another owner's records are not the old one's") {
+        t.Publish(Part(Role::copy, 3));
+        sleep.seq = 1;
+        t.Receive(kBoss, List(1, {sleep}));
+        CHECK(run(1100).empty());
+    }
+}

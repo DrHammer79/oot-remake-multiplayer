@@ -937,6 +937,16 @@ is out, its target; every other game makes the calls on the shield their copy we
   list, and the list began again with a beam still open; a shoot given up left its record prepared. The shield's list is
   now kept for 1 s without the body, a shield no longer listed has its beam ended, and a refused shoot's record is put
   back. Why a player's own list ends in the middle of a fight is not known; the log says it (`our shield's list ends`).
+- **A long frame is not a gap (twinrova-beam-both-5-2).** Seen in two games: a shown beam stayed until the end of the
+  phase. Our Link counts as not known once its last sight is 1.5 s old, so one frame of 2 to 3 s ended our shield's list
+  with the beam out. The end of the beam was then the first call of a new list and named a record the copy no longer held
+  (log: `not made: no such record is held here`). Our shield now keeps its list for 1 s without our Link, and a frame
+  counts for 0.1 s at most in all three gaps (our Link, a hidden copy, nobody else seen). On the copy, a shown beam is
+  asked to sleep each frame until its record says it sleeps, and is not forgotten when its record is not read for a
+  moment. Why the copy's own end of an old list's beam did not work in that run is not known: nothing was logged. It logs
+  now (`is put to sleep`, `still out after`).
+- **Boss shots too.** A copy that hears a list begin again kept nothing of the shots already in the air, so the owner's
+  sleep of one was not made. It keeps their records now until they are slept or prepared anew, for the same owner only.
 - **Alone** nothing is kept, sent or asked.
 - Code `coop_shield_shots.{h,cpp}`. Log: `coop: shield shots: ...`. Tests: shield_shots_test, codec_test (components 14
   and 15), sampler_test. Not yet shown by a run.

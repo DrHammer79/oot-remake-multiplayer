@@ -356,6 +356,7 @@ private:
         std::deque<Todo> queue;
         std::deque<Todo> parked;              // a copy: owner's shoots waiting for our own AI's shoot to carry them
         IndexMap records;                     // a copy: the owner's records -> ours
+        IndexMap shot_before;                 // a copy: those shot before the owner's list began again (its sleep ends them)
         std::map<RecordKey, Held> held;       // prepared for the owner and not shot yet -> our record
         std::set<std::int32_t> given;         // records of `held` already answered to our own AI's prepare
         std::set<RecordKey> own_open;         // ours: (key, record) our own AI prepared and has not shot or slept

@@ -439,7 +439,7 @@ TEST_CASE("twinrova-beam-both-5: a copy that is gone longer has its beam or its 
         Frame(f.p2, f.g2, 2130, f.in2, kP2.link);
     }
     std::vector<Made> made;
-    for (std::uint64_t now = 3200; now < 3400; now += 33) {
+    for (std::uint64_t now = 2160; now < 3400; now += 33) {
         for (const Made& m : Frame(f.p2, f.g2, now, {{3, kP3.link}}, kP2.link)) made.push_back(m);
     }
     REQUIRE(CountOf(made, sa::kSleep) == 1);
@@ -459,4 +459,68 @@ TEST_CASE("twinrova-beam-both-5: a beam not shown leaves no prepared record when
     f.p2.Receive(1, std::nullopt, std::nullopt);
     CHECK(CountOf(f.Rest(2850), sa::kSleep) == 1);
     CHECK(f.g2.Get<std::uint8_t>(kP1.Record(1) + ra::kRecordState) == 0);
+}
+
+TEST_CASE("twinrova-beam-both-5-2: a long frame of ours (no Link for one frame) does not start our shield's list again") {
+    // NEXT302: a 3.2 s frame right after the reflect. The list began again, so the end was seq 1 of a new list.
+    Fight f;
+    f.Show();
+    Frame(f.p1, f.g1, 5300, f.in1, 0);
+    f.Send(5300);
+    CHECK(CountOf(f.Rest(5310), sa::kSleep) == 0);  // the beam is still out in both games
+    Frame(f.p1, f.g1, 5700, f.in1, kP1.link);
+    Own(f.p1, f.g1, Kind::sleep, 1, 5750);
+    kP1.State(f.g1, 0, 0);
+    Frame(f.p1, f.g1, 5760, f.in1, kP1.link);
+    REQUIRE(f.p1.Ours(5760));
+    CHECK(f.p1.Ours(5760)->calls.seq == 3);
+    f.Send(5760);
+    CHECK(CountOf(f.Rest(5770), sa::kSleep) == 1);
+    CHECK(f.g2.Get<std::uint8_t>(kP1.Record(1) + ra::kRecordState) == 0);
+}
+
+TEST_CASE("twinrova-beam-both-5-2: our Link gone for longer ends our shield's list") {
+    Fight f;
+    f.Show();
+    for (std::uint64_t now = 2200; now < 3400; now += 33) Frame(f.p1, f.g1, now, f.in1, 0);
+    CHECK_FALSE(f.p1.Ours(3400));
+}
+
+TEST_CASE("twinrova-beam-both-5-2: a long frame while the copy is hidden or nobody is seen keeps both lists") {
+    Fight f;
+    f.Show();
+    Frame(f.p2, f.g2, 5300, {{3, kP3.link}}, kP2.link);
+    Frame(f.p1, f.g1, 5300, {}, kP1.link);
+    REQUIRE(f.p1.Ours(5300));
+    CHECK(f.p1.Ours(5300)->calls.seq == 2);
+    f.Send(5310);
+    CHECK(CountOf(f.Rest(5320), sa::kSleep) == 0);
+}
+
+TEST_CASE("twinrova-beam-both-5-2: the end that is seq 1 of a new list, its beam's sleep lost once: asked until it sleeps") {
+    Fight f;
+    f.Show();
+    f.Wear(false);
+    Frame(f.p1, f.g1, 2300, f.in1, kP1.link);
+    f.Wear(true);
+    Frame(f.p1, f.g1, 2330, f.in1, kP1.link);
+    Own(f.p1, f.g1, Kind::sleep, 1, 2340);
+    kP1.State(f.g1, 0, 0);
+    REQUIRE(f.p1.Ours(2350)->calls.seq == 1);
+    f.Send(2350);
+    Frame(f.p2, f.g2, 2360, f.in2, kP2.link);
+    kP1.State(f.g2, 1, 2);  // the game took the sleep, and the record is shot again the next frame
+    CHECK(CountOf(f.Rest(2390), sa::kSleep) >= 1);
+    CHECK(f.g2.Get<std::uint8_t>(kP1.Record(1) + ra::kRecordState) == 0);
+}
+
+TEST_CASE("twinrova-beam-both-5-2: a beam whose record is not read for a moment is still ended with its list") {
+    Fight f;
+    f.Show();
+    const std::uint64_t count = kP1.link + 0x50000 + ra::kEntryCount;
+    f.g2.Put<std::uint32_t>(count, 0);
+    Frame(f.p2, f.g2, 2160, f.in2, kP2.link);
+    f.g2.Put<std::uint32_t>(count, 2);
+    f.p2.Receive(1, std::nullopt, std::nullopt);
+    CHECK(CountOf(f.Rest(2190), sa::kSleep) == 1);
 }

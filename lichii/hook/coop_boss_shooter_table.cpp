@@ -177,6 +177,16 @@ std::vector<Shot> Table::Restart(Entry& e, Role next) {
     if (next == Role::owner || !before_list) {
         e.own_open = std::move(kept);
     }
+    // The same owner's list begins again (a gap, a restart): what is shot here still flies, and the owner's sleep of it
+    // may still come, by the owner's record. Another owner's records are its own (Publish).
+    if (next == Role::copy && e.member.role == Role::copy) {
+        for (const auto& [record, h] : e.held) {
+            e.records.Slept(record.first, record.second);  // (put back above, not shot)
+        }
+        e.shot_before.Add(e.records);
+    } else {
+        e.shot_before.Clear();
+    }
     e.held.clear();
     e.given.clear();
     e.parked.clear();
@@ -228,6 +238,7 @@ void Table::TakeOrphans(Entry& e, std::uint64_t now_ms) {
         }
         const RecordKey record{f.shot.key, f.shot.index};
         e.records.Took(record.first, record.second, o->local);
+        e.shot_before.Forget(record.first, record.second, o->local);
         e.held[record] = Held{o->local, f.shot};
         e.given.insert(o->local);
         if (++counts_.orphan_taken == 1) {
@@ -442,6 +453,7 @@ void Table::Publish(std::span<const Member> members, std::uint64_t now_ms, std::
             const std::uint64_t kept_before = counts_.kept_given;
             const std::uint64_t orphan_before = counts_.orphan_kept;
             const std::vector<Shot> resend = Restart(e, m.role);
+            e.shot_before.Clear();  // (the old owner's)
             if (counts_.kept_given != kept_before || counts_.orphan_kept != orphan_before) {
                 Note(m.name + ": shots: " + std::to_string(counts_.kept_given - kept_before) +
                      " record(s) our own AI holds kept for it, " +
@@ -764,6 +776,7 @@ void Table::OnDone(const Seen& seen, std::uint64_t x0, std::uint64_t now_ms) {
                 PutBackOrphan(e, o);
             }
             e.records.Took(record.first, record.second, local);
+            e.shot_before.Forget(record.first, record.second, local);
             e.held[record] = Held{local, seen.owner, seen.remade};
             NewBall(e, record, local);
             e.given.insert(local);
@@ -1304,6 +1317,7 @@ std::optional<CoopPuppet::Call> Table::Step(CoopPuppet::Guest& guest, bool after
                     if (t.shot.kind == Kind::prepare) {
                         if (took && t.shot.index >= 0) {
                             e.records.Took(record.first, record.second, static_cast<std::int32_t>(result));
+                            e.shot_before.Forget(record.first, record.second, static_cast<std::int32_t>(result));
                             e.held[record] = Held{static_cast<std::int32_t>(result), t.shot, t.remade};
                             NewBall(e, record, static_cast<std::int32_t>(result));
                         } else if (!took) {
@@ -1454,6 +1468,7 @@ std::optional<CoopPuppet::Call> Table::Step(CoopPuppet::Guest& guest, bool after
             e.held.clear();
             e.orphans.clear();
             e.records.Clear();
+            e.shot_before.Clear();
             e.reflected.clear();
             e.ended.clear();
             continue;
@@ -1521,6 +1536,10 @@ std::optional<CoopPuppet::Call> Table::Step(CoopPuppet::Guest& guest, bool after
             std::optional<std::int32_t> local;
             if (kind != Kind::prepare) {
                 local = e.records.Local(t.shot.key, t.shot.asked);
+                if (!local && kind == Kind::sleep && t.shot.asked >= 0) {
+                    local = e.shot_before.Local(t.shot.key, t.shot.asked);
+                    e.shot_before.Slept(t.shot.key, t.shot.asked);
+                }
                 if (!local) {
                     if (++counts_.not_prepared <= 8) {
                         Note(e.member.name + ": shots: the owner's " + Name(kind) + " of key " + Hex(t.shot.key) +

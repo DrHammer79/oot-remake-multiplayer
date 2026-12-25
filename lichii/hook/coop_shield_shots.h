@@ -46,7 +46,9 @@ inline constexpr std::uint8_t kAimedBit = 0x20;
 inline constexpr std::uint32_t kLayerNoHit = 18;         // PhiveConfig LayerSensorCollection[18]
 inline constexpr std::uint64_t kLayerLandMs = 70;        // an asked layer holds from the next physics step
 inline constexpr std::uint64_t kLayerWaitMs = 500;       // no layer by then: the beam is not shown at all
-inline constexpr std::uint64_t kBodyGapMs = 1000;        // a copy hidden or swapped this long keeps its shield's list
+inline constexpr std::uint64_t kBodyGapMs = 1000;        // a copy hidden or swapped, or our Link not known, this long: the list stays
+inline constexpr std::uint64_t kFrameMs = 100;           // the most one frame counts towards kBodyGapMs (a hitch is one frame)
+inline constexpr std::uint32_t kSaidAsks = 60;           // sleeps asked of one shown beam before the log says it stays
 
 struct Wearer {
     std::uint8_t number = 0;
@@ -100,7 +102,8 @@ private:
         std::uint64_t asked_ms = 0;    // its shoot was last asked for (each frame, while it waits)
         std::uint64_t layered_ms = 0;  // when the layer was first asked (0: not yet)
         bool out = false;
-        bool ending = false;           // its player's list is gone or new: put to sleep here
+        bool ending = false;           // its player's list is gone or new, or its end came: put to sleep here
+        std::uint32_t asks = 0;        // sleeps asked since then
     };
     struct Extra {
         BeamKey beam;
@@ -115,7 +118,7 @@ private:
     std::optional<CoopPuppet::Call> NextShot(CoopPuppet::Guest& guest, bool after_call, std::uint64_t result,
                                              std::uint64_t main_base, std::uint64_t now_ms);
     // The others' shields of this frame into shields_ and `members`; returns those left alive with something of ours.
-    std::vector<std::uint64_t> List(CoopPuppet::Guest& guest, std::uint64_t now_ms, std::span<const Wearer> others,
+    std::vector<std::uint64_t> List(CoopPuppet::Guest& guest, std::span<const Wearer> others,
                                     std::vector<CoopBossShooter::Member>& members);
     void Note(std::string text);
 
@@ -133,7 +136,12 @@ private:
     std::array<std::uint64_t, coop::protocol::kMaxPlayers + 1> worn_ms_{};  // the listed shield was last on a shown body
     std::set<std::uint64_t> left_;     // shields no longer listed with a beam of ours still to end
     std::uint64_t others_ms_ = 0;      // a copy was last seen here (0: never)
+    std::uint64_t link_ms_ = 0;        // our Link was last known
+    // The three above count on clock_ms_: our frames' time, kFrameMs at most each.
+    std::uint64_t clock_ms_ = 1;
+    std::uint64_t frame_ms_ = 0;       // the last frame's now_ms
     std::uint32_t own_changes_ = 0;    // (notes)
+    std::uint32_t ends_said_ = 0;
     std::map<BeamKey, Beam> beams_;
     std::deque<Extra> extras_;
     BeamKey asked_{};
