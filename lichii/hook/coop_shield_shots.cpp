@@ -163,8 +163,7 @@ void Shields::Receive(std::uint8_t number, const std::optional<coop::protocol::S
     }
 }
 
-std::vector<std::uint64_t> Shields::List(CoopPuppet::Guest& guest, std::uint64_t now_ms,
-                                         std::span<const Wearer> others,
+std::vector<std::uint64_t> Shields::List(CoopPuppet::Guest& guest, std::span<const Wearer> others,
                                          std::vector<CoopBossShooter::Member>& members) {
     const auto read = [&guest](std::uint64_t a, void* out, std::size_t n) { return guest.Read(a, out, n); };
     const std::map<std::uint64_t, std::uint8_t> before = std::exchange(shields_, {});
@@ -191,7 +190,7 @@ std::vector<std::uint64_t> Shields::List(CoopPuppet::Guest& guest, std::uint64_t
         const bool beam = std::any_of(beams_.begin(), beams_.end(), [shooter](const auto& b) {
             return std::get<0>(b.first) == shooter;
         });
-        if (now_ms - worn_ms_[number] <= kBodyGapMs && (now == worn.end() || beam)) {
+        if (clock_ms_ - worn_ms_[number] <= kBodyGapMs && (now == worn.end() || beam)) {
             worn[number] = shield;
             continue;
         }
@@ -211,7 +210,7 @@ std::vector<std::uint64_t> Shields::List(CoopPuppet::Guest& guest, std::uint64_t
         const auto it = worn.find(w.number);
         if (it != worn.end() && it->second != 0 &&
             it->second == coop::host::mirror_shield::shield_of(read, w.actor)) {
-            worn_ms_[w.number] = now_ms;
+            worn_ms_[w.number] = clock_ms_;
         }
     }
     return leaving;
@@ -228,15 +227,24 @@ void Shields::Begin(CoopPuppet::Guest& guest, std::uint64_t main_base, std::uint
         no_block_ = false;
         beams_.clear();
     }
+    // A frame of 3 s (a load, a hitch) is one frame in which something was not seen, not a gap of 3 s.
+    clock_ms_ += frame_ms_ != 0 && now_ms > frame_ms_ ? std::min(now_ms - frame_ms_, kFrameMs) : 0;
+    frame_ms_ = now_ms;
     const auto read = [&guest](std::uint64_t a, void* out, std::size_t n) { return guest.Read(a, out, n); };
     std::vector<CoopBossShooter::Member> members;
-    const std::vector<std::uint64_t> leaving = List(guest, now_ms, others, members);
+    const std::vector<std::uint64_t> leaving = List(guest, others, members);
     // Nobody else here (not only hidden for a moment): nothing of ours is kept or sent.
     if (!others.empty()) {
-        others_ms_ = now_ms;
+        others_ms_ = clock_ms_;
     }
-    const bool alone = others_ms_ == 0 || now_ms - others_ms_ > kBodyGapMs;
-    std::uint64_t own = alone ? 0 : coop::host::mirror_shield::shield_of(read, link);
+    const bool alone = others_ms_ == 0 || clock_ms_ - others_ms_ > kBodyGapMs;
+    if (link != 0) {
+        link_ms_ = clock_ms_;
+    }
+    // Our Link is not known in the frame after a long one (OurLinkActor's age limit): the shield we wear keeps its
+    // list. Begun again, its beam's end was seq 1 of a new list and named a record the others no longer held (NEXT302).
+    const bool link_gap = link == 0 && clock_ms_ - link_ms_ <= kBodyGapMs && Alive(guest, own_shield_);
+    std::uint64_t own = alone ? 0 : link_gap ? own_shield_ : coop::host::mirror_shield::shield_of(read, link);
     if (ShooterOf(guest, own) == 0 || shields_.contains(own)) {
         own = 0;
     }
@@ -244,8 +252,8 @@ void Shields::Begin(CoopPuppet::Guest& guest, std::uint64_t main_base, std::uint
         members.push_back({own, Role::owner, 0, "our shield"});
     }
     if (own != own_shield_) {
-        if (own_shield_ != 0 && ++own_changes_ <= 8) {
-            Note(std::string("our shield's list ends: ") +
+        if (own_shield_ != 0 && (++own_changes_ <= 8 || out_)) {
+            Note(std::string("our shield's list ends") + (out_ ? " with a beam out: " : ": ") +
                  (alone ? "nobody else here" : link == 0 ? "no Link" : own == 0 ? "no Mirror Shield on our Link" : "another shield"));
         }
         own_shield_ = own;
@@ -259,7 +267,13 @@ void Shields::Begin(CoopPuppet::Guest& guest, std::uint64_t main_base, std::uint
         }
     }
     for (auto& [key, beam] : beams_) {
-        beam.ending = beam.ending || (beam.out && over_[beam.number]);
+        if (!beam.ending && beam.out && over_[beam.number]) {
+            beam.ending = true;
+            if (++ends_said_ <= 16) {
+                Note("P" + std::to_string(beam.number) + "'s list is gone or new: its beam here (record " +
+                     std::to_string(std::get<2>(key)) + ") is put to sleep");
+            }
+        }
     }
     over_ = {};
     gone_ = {};
@@ -306,14 +320,28 @@ void Shields::Begin(CoopPuppet::Guest& guest, std::uint64_t main_base, std::uint
         // Erased here for a record that is not read, its wait began again each frame, and its owner's sleep behind it
         // was never made.
         const bool waits = !it->second.out && !it->second.ending && now_ms - it->second.asked_ms <= kLayerWaitMs;
-        if (!shooters.contains(shooter) || (state.value_or(0) == 0 && !waits)) {
+        // A shown one whose record is not read for a moment stays too: forgotten, nothing ended it. One that ends and
+        // reads "prepared" is asleep already: the record is the next beam's.
+        const bool unread = it->second.out && !state;
+        if (!shooters.contains(shooter) || (state.value_or(0) == 0 && !waits && !unread) ||
+            (it->second.ending && state == 1)) {
             it = beams_.erase(it);
             continue;
         }
         if (state == 0) {
             it->second.layered_ms = 0;  // put back: the table prepares it again (Follow), with a body not on the layer yet
         }
+        if (unread) {
+            ++it;
+            continue;
+        }
         if (it->second.ending) {
+            // Asked each frame until the game says it sleeps: its yes to one call is not the end.
+            if (++it->second.asks == kSaidAsks) {
+                Note("P" + std::to_string(it->second.number) + "'s beam here is still out after " +
+                     std::to_string(kSaidAsks) + " sleeps (record " + std::to_string(index) + ", state " +
+                     std::to_string(state.value_or(0)) + ")");
+            }
             extras_.push_back({it->first, 0, std::nullopt});
             ++it;
             continue;
@@ -399,7 +427,13 @@ std::optional<CoopPuppet::Call> Shields::NextShot(CoopPuppet::Guest& guest, bool
             return std::nullopt;
         }
         if (c->function == main_base + sa::kSleep) {
-            beams_.erase({c->x[0], static_cast<std::uint32_t>(c->x[1]), static_cast<std::int32_t>(c->x[2])});
+            const auto it =
+                beams_.find({c->x[0], static_cast<std::uint32_t>(c->x[1]), static_cast<std::int32_t>(c->x[2])});
+            if (it != beams_.end() && it->second.out) {
+                it->second.ending = true;  // (gone from the list once its record sleeps)
+            } else if (it != beams_.end()) {
+                beams_.erase(it);
+            }
         }
         if (c->function != main_base + sa::kShoot) {
             return c;
@@ -469,10 +503,7 @@ std::optional<CoopPuppet::Call> Shields::Step(CoopPuppet::Guest& guest, bool aft
             }
             break;
         case Last::sleep:
-            if ((result & 0xff) != 0) {
-                beams_.erase(asked_);  // (refused: asked again next frame)
-            }
-            break;
+            break;  // (Begin sees whether it sleeps, and asks again if not)
         case Last::aim:
             break;
         case Last::none:
@@ -500,6 +531,9 @@ void Shields::Reset() {
     worn_ms_ = {};
     left_.clear();
     others_ms_ = 0;
+    link_ms_ = 0;
+    clock_ms_ = 1;
+    frame_ms_ = 0;
     beams_.clear();
     extras_.clear();
     shooting_.reset();
