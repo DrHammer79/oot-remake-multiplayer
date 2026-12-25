@@ -408,7 +408,8 @@ struct SessionConfig {
   // a fish and a boss follow their own rules. 0: off.
   std::uint64_t handover_back_us = 15'000'000;
   // A failed hand-over (idea: SavageWind-Coop's HANDFAIL, MIT; own code): the new owner lists a plain enemy and its
-  // game runs, not busy and in no cutscene, but no sample of it came for this long. It goes to another fit game. A
+  // game runs, not busy and in no cutscene, its Link within handover_chase_m of it (farther off a healthy game stops
+  // running it), but no sample of it came for this long. It goes to another fit game. A
   // standing enemy is sampled every second (kStillEveryUs), so silence is not normal. The hook's logs count first
   // samples up to 10 s after a copy is seen, so not sooner. 0: off.
   std::uint64_t handover_failed_us = 10'000'000;
@@ -1474,7 +1475,7 @@ class Session {
     std::map<ConnectionId, std::uint64_t> gave_up;
     // Failed hand-overs: who was given it and never sampled it, and until when it is not given back (handover_bar_us).
     std::map<ConnectionId, std::uint64_t> barred;
-    std::uint64_t runs_since = 0;   // the owner's game lists it and is not busy since; 0: not known (failed_handover)
+    std::uint64_t runs_since = 0;   // the owner's game lists it, is not busy and is near since; 0: not known (failed_handover)
     std::uint64_t listed_at = 0;    // the owner's last OBJECT_PRESENT with it since the hand-over; 0: none
     // fix-lost-kill-split-0143: the last DAMAGE each player sent on it, passed on to its owner (kill_claim_us).
     std::map<ConnectionId, std::uint64_t> hit_by;

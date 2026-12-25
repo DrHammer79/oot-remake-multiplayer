@@ -6006,11 +6006,57 @@ TEST_CASE("failed hand-over: a sampled standing enemy, a busy owner and a game t
   }
 }
 
-TEST_CASE("failed hand-over: when every game failed, the last one keeps it") {
+TEST_CASE("failed hand-over: an owner far from the enemy is no failure, the time starts when it is near") {
   FailedHandoverHarness h;
   h.stand(1, 60);
+  h.stand(2, 40);
+  h.stand(3, 80);
+  h.give_to_2();
+  h.play(30 * kSecond, 0, 0);
+  CHECK(messages_to<HandoverAsk>(h, 2).empty());
+  CHECK(h.session.stats().handover_failed == 0);
+  CHECK(h.session.object_owner(placed(7)) == owned(2, 1));
+  h.stand(2, 5);
+  h.play(8 * kSecond, 0, 0);
+  CHECK(h.session.stats().handover_failed == 0);
+  h.play(4 * kSecond, 0, 0);
+  CHECK(h.session.stats().handover_failed == 1);
+}
+
+TEST_CASE("failed hand-over: a join or a leave inside the time") {
+  FailedHandoverHarness h;
+  h.stand(1, 15);
   h.stand(2, 5);
   h.stand(3, 80);
+  h.give_to_2();
+  h.play(5 * kSecond, 0, 0);
+  SUBCASE("a player who joined meanwhile can get it") {
+    h.join(4, "Ruto");
+    h.receive(4, present_in("Field", {placed(7)}), kChannelOwnership);
+    h.stand(4, 10);
+    h.play(8 * kSecond, 0, 0);
+    CHECK(h.session.stats().handover_failed == 1);
+    CHECK(h.session.object_owner(placed(7)) == owned(4, 2));
+  }
+  SUBCASE("the nearest other left: on to the one that is still there") {
+    h.session.disconnected(1, h.now);
+    h.play(8 * kSecond, 0, 0, 1);
+    CHECK(h.session.stats().handover_failed == 1);
+    CHECK(h.session.object_owner(placed(7)) == owned(3, 2));
+  }
+  SUBCASE("the owner left: the next owner has its own time") {
+    h.session.disconnected(2, h.now);
+    h.play(8 * kSecond, 0, 0, 2);
+    CHECK(h.session.stats().handover_failed == 0);
+    CHECK(h.session.object_owner(placed(7)) == owned(1, 2));
+  }
+}
+
+TEST_CASE("failed hand-over: when every game failed, the last one keeps it") {
+  FailedHandoverHarness h;
+  h.stand(1, 15);
+  h.stand(2, 5);
+  h.stand(3, 18);
   h.give_to_2();
   h.play(60 * kSecond, 0, 0);  // 2 -> 1 -> 3, then nobody is left that did not fail
   CHECK(h.session.stats().handover_failed == 2);
