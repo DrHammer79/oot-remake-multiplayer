@@ -1699,7 +1699,7 @@ TEST_CASE("teleport: the respawn never leaves a boss fight's room") {
         in.fighting = true;
         for (const std::uint8_t self : {std::uint8_t{1}, std::uint8_t{2}, std::uint8_t{16}}) {
             for (const CoopBoss::Room* fight : {&room, static_cast<const CoopBoss::Room*>(nullptr)}) {  // null: the outro
-                const auto plan = PlanEntranceRespawn(in, fight, self);
+                const auto plan = PlanEntranceRespawn(in, fight, self, true);
                 REQUIRE(plan);
                 CHECK(plan->kind == EntranceRespawn::Kind::fight_arrival);
                 CHECK(plan->start.empty());  // no map change out of it either
@@ -1709,15 +1709,40 @@ TEST_CASE("teleport: the respawn never leaves a boss fight's room") {
         }
         // A partner's fight, our phase not read, and we lie in its room: the same.
         in.fighting = false;
-        CHECK(PlanEntranceRespawn(in, &room, 2)->kind == EntranceRespawn::Kind::fight_arrival);
+        CHECK(PlanEntranceRespawn(in, &room, 2, true)->kind == EntranceRespawn::Kind::fight_arrival);
         // Down far outside the door while they fight: the entrance, never pulled into the fight.
         const Local out = At(std::string(room.scene).c_str(), 500, 500, 500);
-        const auto outside = PlanEntranceRespawn(out, &room, 2);
+        const auto outside = PlanEntranceRespawn(out, &room, 2, true);
         REQUIRE(outside);
         CHECK(outside->kind == EntranceRespawn::Kind::entrance);
         CHECK_FALSE(CoopBoss::Inside(room, CoopBoss::Vec{outside->place->x, outside->place->y, outside->place->z}));
         // No fight here (the boss beaten): the entrance.
         CHECK(PlanEntranceRespawn(in)->kind == EntranceRespawn::Kind::entrance);
+    }
+}
+
+// Lane run NEXT2-301: "no intro: the fight has begun here" is a guess by time. Our game had not made Morpha; the move to
+// the arrival spot, right at the asker of the boss's appear event, started that event.
+TEST_CASE("teleport: the respawn never moves us past the door of a boss our game has not made") {
+    using CoopTeleport::EntranceRespawn;
+    for (const CoopBoss::Room& room : CoopBoss::Rooms()) {
+        CAPTURE(room.scene);
+        Local in = At(std::string(room.scene).c_str(), room.arrive.x, room.arrive.y, room.arrive.z);
+        for (const bool fighting : {true, false}) {  // our guess; a partner's real fight, ours not made
+            in.fighting = fighting;
+            const CoopBoss::Room* const fight = fighting ? nullptr : &room;
+            for (const std::optional<bool> made : {std::optional<bool>(false), std::optional<bool>()}) {
+                const auto plan = CoopTeleport::PlanEntranceRespawn(in, fight, 2, made);
+                REQUIRE(plan);
+                if (CoopBoss::AppearBodies(room).empty()) {  // Gohma: placed, always there
+                    CHECK(plan->kind == EntranceRespawn::Kind::fight_arrival);
+                    continue;
+                }
+                CHECK(plan->kind == EntranceRespawn::Kind::entrance);
+                REQUIRE(plan->place);
+                CHECK_FALSE(CoopBoss::Inside(room, CoopBoss::Vec{plan->place->x, plan->place->y, plan->place->z}));
+            }
+        }
     }
 }
 

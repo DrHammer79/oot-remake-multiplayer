@@ -500,7 +500,8 @@ ArrivalWatch::Act ArrivalWatch::Tick(const std::optional<std::string>& reserved_
 }
 
 std::optional<EntranceRespawn> PlanEntranceRespawn(const Local& local, const CoopBoss::Room* fight_room,
-                                                   std::uint8_t self) {
+                                                   std::uint8_t self,
+                                                   [[maybe_unused]] std::optional<bool> boss_made) {
     if (!local.scene || !local.position) {
         return std::nullopt;
     }
