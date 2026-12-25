@@ -14,6 +14,7 @@
 //   set the place      0x767dc0(component, params), as its Update 0x2727a10
 //   deactivate         0x890ef0(component, {u32 controller, u32 mode, u32 arbiter index}), as its Leave 0x2727aa0
 //   the slots          +0x128 u32 count, +0x130 -> 16 bytes per arbiter index {u32 controllers, ptr -> 0x38 bytes each}
+//                      (made by main+0xa646e0 from 0x2e55380: always 9 indexes, whatever the body; the node uses 3 or 4)
 // A slot that follows a target slot of its own game (kind other than 0x10, ExecuteLookIKArbiterActivateByTargetSlot) is
 // not sent: it holds no place.
 #pragma once
@@ -23,7 +24,9 @@
 #include <map>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "coop/protocol/messages/objects.hpp"
@@ -65,7 +68,12 @@ struct Params {
 static_assert(sizeof(Params) == 0x30);
 inline constexpr std::uint32_t kKindPlace = 0x10;
 
-// An actor's look-IK slots an AI node gave a place, on or ended (nullopt: it has none, or none was ever used).
+// fix-twinrova-beam-guest-0152: whose look its owner sends. Not Barinade's: her copy's own AI runs her beam's aim in
+// every game (its own node on the same slot), so the owner's place and end would cut into it.
+bool SendsLook(std::string_view name);
+
+// An actor's look-IK slots an AI node gave a place, on or ended (nullopt: it has none, or none was ever used). More than
+// the wire holds: those that are on come first.
 std::optional<coop::protocol::BossLookIk> ReadSlots(CoopPuppet::Guest& guest, std::uint64_t actor);
 
 class Table {
@@ -88,6 +96,8 @@ public:
     // end call. Forgotten with it still on (Set of nothing), the game's activate does nothing the next time and the
     // bone stays turned at the last place.
     void EndSession();
+    // Object walk: what our own boss's bones turn at now, for one line per start and end (the owner's half of the copy's).
+    void NoteOurs(std::uint64_t actor, std::string_view name, const std::optional<coop::protocol::BossLookIk>& look);
     void SetOn(bool on);
     bool On() const;
     // The caller (coop_callers.h): one call at a time.
@@ -112,6 +122,7 @@ private:
     mutable std::mutex mutex_;
     bool on_ = true;
     std::map<std::uint64_t, std::map<Key, Aim>> actors_;
+    std::map<std::uint64_t, std::set<Key>> ours_on_;  // NoteOurs: the slots of ours that are on
     std::uint64_t main_base_ = 0;
     std::uint64_t block_ = 0;
     bool allocating_ = false;
