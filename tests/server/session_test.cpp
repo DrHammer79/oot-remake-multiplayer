@@ -5850,6 +5850,8 @@ TEST_CASE("fix-owner-bounce-0144: an enemy biting its owner's Link stays with it
   h.receive(1, HandoverState{0, placed(7), 0, state_at(0, 12)}, kChannelOwnership);
   REQUIRE(h.session.object_owner(placed(7)) == owned(2, 1));
   // The new owner flags its enemy biting its Link; 1's copy still claims: it stays with 2.
+  // (Its game runs it, so it samples it: without one it is a failed hand-over, handover_failed_us.)
+  h.receive(2, ObjectSample{0, placed(7), 1, state_at(0, 12)}, kChannelObjectSamples);
   h.clear();
   claims_for(h, 120 * kSecond, {1, 2}, {});
   CHECK(h.asks() == 0);
@@ -5870,6 +5872,8 @@ TEST_CASE("fix-owner-bounce-guard-0144: the owner's enemy attacking another play
   h.receive(1, HandoverState{0, placed(7), 0, state_at(0, 12)}, kChannelOwnership);
   REQUIRE(h.session.object_owner(placed(7)) == owned(2, 1));
   // 2's game fights its own Link and flags it; 1's copy still claims: it stays with 2.
+  // (Its game runs it, so it samples it: without one it is a failed hand-over, handover_failed_us.)
+  h.receive(2, ObjectSample{0, placed(7), 1, state_at(0, 12)}, kChannelObjectSamples);
   h.clear();
   claims_for(h, 120 * kSecond, {1, 2}, {});
   CHECK(h.asks() == 0);
