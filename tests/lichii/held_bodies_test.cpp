@@ -130,6 +130,10 @@ TEST_CASE("held bodies (A289): two held players at once, one let go") {
     k.Done();
     CHECK_FALSE(k.Next());
     k.FrameCut();
+    // The one let go is forgotten on the frame after its last call; the other stays off.
+    k.Begin({{0xa0, 1, false, {{0xb0, 5, true}}}, {0xa1, 2, true, {{0xb1, 0, true}}}});
+    CHECK_FALSE(k.Next());
+    k.FrameCut();
     CHECK(k.Size() == 1);
 }
 
