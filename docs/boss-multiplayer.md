@@ -759,6 +759,17 @@ old put-back fought it 4 times a second). Lines: `boss aim: <boss>: the game wro
 (n this fight)`, and `reasserts=n` on the fight's end line. Tests: `boss_aim_test.cpp` (T1b). **Not proven in a
 game:** that the boss keeps going at the close player after the re-set.
 
+Moves that must not be cut (gohma-ceiling-stuck-3): a new actor in slot 0 restarts the boss's running action sequence.
+Gohma's climb (action verb 70, 163 frames) was cut by our set after 146: she climbed a second time, from the ceiling,
+came down with it and stood on the floor in her ceiling move state (2) for good. The gate now writes nothing (no close
+pick, re-set, off-stage pick or idle nudge) while the boss's main action verb is one of its `kUncutMoves` rows
+(`coop_boss_aim.h`) and for 0.2 s after it. The hold ends with the move, whoever the target is, after 10 s at the latest.
+Rows: Gohma's climb, the turn before it, her drop and her egg laying; Volvagia's dives, jumps out and Appear; Phantom
+Ganon's and Meg's Appear and Disappear; Morpha's Disappear; Bongo Bongo's hands' jump; Big Octo's jump and warp; the
+Flare Dancer's jump and Appear. Only Gohma's climb was seen to break; the rest are the same kind of move by reading.
+Line, once a move: `boss aim: <boss> goes at <who> after its move (held: in a move that must not be cut; action verb n)`.
+Tests: `boss_aim_test.cpp`.
+
 Refill (design-boss-twinrova-ganondorf-0144 phase G1, with `boss_steer_all`): a steered boss whose slot 0 held an actor
 this fight and holds none for 3 s gets a player put back, again every 3 s while it lasts (never in an event or its
 stun; judged by the slot, never by stillness), also with nobody else here. Our own Link first when it is up (its attack

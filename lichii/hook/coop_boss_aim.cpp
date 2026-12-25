@@ -167,8 +167,19 @@ TargetGate::Verdict TargetGate::Judge(std::uint64_t boss, std::uint64_t now_us, 
         if (f.current == s.ours) s.overwritten = false;  // ours again (the game chose it back)
     }
     s.seen = f.current;
+    // (d) gohma-ceiling-stuck-3: the move that must not be cut, by this frame's reading.
+    if (f.moving) {
+        if (!s.move_from || now_us - s.move_seen >= kMoveTailUs) {
+            s.move_from = now_us;
+            s.move_said = false;
+        }
+        s.move_seen = now_us;
+    } else if (s.move_from && now_us - s.move_seen >= kMoveTailUs) {
+        s.move_from.reset();
+    }
     if (f.own_target) return Verdict::none;  // fix-morpha-stuck-0153
     if (f.want == 0 || (f.want == f.current && !f.force)) return Verdict::none;
+    if (s.move_from && now_us - *s.move_from < kMoveHoldMaxUs) return Verdict::held_move;  // before every other way in
     // bongo-poison-idle: at once, but not again while our own Set of it may still be on its way to slot 0.
     if (f.drop && (f.want != s.put || now_us - s.changed_at >= kReassertUs)) return Verdict::set;
     if (f.held) {

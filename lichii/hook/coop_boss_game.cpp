@@ -1520,6 +1520,19 @@ CoopBossAim::TakenWatch& TheTakenWatch() {  // A253 (calc thread only)
     return watch;
 }
 
+// gohma-ceiling-stuck-3: the main action verb of a boss, nothing when not read.
+std::optional<std::int32_t> MainVerbOf(CoopPuppet::Guest& guest, std::uint64_t actor) {
+    namespace ba = CoopBossNative::addr;
+    std::uint64_t parts = 0, bsa = 0;
+    std::int32_t verb = -1;
+    if (actor == 0 || !guest.Read(actor + ba::kActorComponents, &parts, sizeof parts) || parts == 0 ||
+        !guest.Read(parts + ba::kComponentBsa, &bsa, sizeof bsa) || bsa == 0 ||
+        !guest.Read(ba::ActionVerbAt(bsa, 0), &verb, sizeof verb)) {
+        return std::nullopt;
+    }
+    return verb;
+}
+
 // One frame of steering: the owner's picks and hits, the copies' facing. At most one ActorLink::Set this frame.
 std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t main_base, std::uint64_t link,
                                       const std::vector<CoopBossWatch::AimRead>& reads,
@@ -1585,7 +1598,18 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
         gf.drop = drop;    // bongo-poison-idle: slot 0's player is off the stage, the pick is on it
         gf.held = CoopBossAim::SharedHelper(r.actor) && CoopTargetHold::TheTable().On();  // larvae-targets-2
         gf.other = r.who == CoopBossWatch::AimWho::other;
+        // gohma-ceiling-stuck-3: a climb, a dive or a jump is never cut by a new target.
+        const auto verb = CoopBossAim::HasUncutMoves(r.actor) ? MainVerbOf(guest, r.key) : std::nullopt;
+        gf.moving = CoopBossAim::InUncutMove(r.actor, verb);
         const auto verdict = TheAimGate().Judge(r.key, now_us, gf);
+        if (verdict == CoopBossAim::TargetGate::Verdict::held_move) {
+            static std::uint32_t move_said = 0;
+            if (TheAimGate().SayMove(r.key) && (++move_said <= 64 || move_said % 100 == 0)) {
+                LOG_INFO(Core, "coop: boss aim: {} goes at {} after its move ({}; action verb {})", r.actor, whom,
+                         CoopBossAim::VerdictName(verdict), verb.value_or(-1));
+            }
+            return;
+        }
         if (verdict == CoopBossAim::TargetGate::Verdict::held_attack ||
             verdict == CoopBossAim::TargetGate::Verdict::held_dwell) {
             static LineCounts held_lines;
