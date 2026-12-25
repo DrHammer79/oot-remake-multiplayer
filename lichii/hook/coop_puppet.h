@@ -1197,6 +1197,11 @@ public:
         return name.substr(0, kBase.size()) == kBase &&
                name.find('_', kBase.size()) != std::string_view::npos;
     }
+    // fix-character-puppet-refused-0152: a puppet with an actor of its own look: a Character Select character's
+    // (CoopPuppet_<Age>_C<nnn>) or a custom model's (_Skin_<id>), its quiet copy and twins too. A tunic puppet that
+    // spawned proves nothing for it: refused or timed out, it falls back whatever tunic_proven_ says (OwnLookFails).
+    static bool IsOwnLookPuppet(std::string_view actor);
+    static constexpr int kOwnLookTimeouts = 2;  // create timeouts in a row of one player's
 
     // Any thread. The next frame of the cave uses it.
     void SetInput(Input input);
@@ -2439,6 +2444,13 @@ private:
     std::size_t late_index_ = 0;                   // the Slot::late entry a Pending::late_take/late_drop is for
     static constexpr int kNativeTimeouts = 2;
     void TunicFails(const std::string& actor, const std::string& why);
+    // An own-look puppet (IsOwnLookPuppet) the game refuses or does not make: on tunic_failed_ (the planner's next body
+    // down) until our next zone load, the kNativeStrikes-th time for the session (RetryNativeCharacters).
+    void OwnLookFails(const Slot& slot, const std::string& why);
+    // Refusals in a row that are its failure: kRefusedTunicFallback, kRefusedFast once it failed this session.
+    int OwnLookRefusals(const std::string& actor) const;
+    std::map<std::string, int> own_look_fails_;  // by actor name, this session; guarded by tunic_mutex_
+    std::map<std::pair<std::string, unsigned>, int> own_look_timeouts_;  // (actor, player number): in a row
     // A remote real Player failed: a character's (CoopNative_<Age>_C<nnn>) only drops that copy, Link's only that
     // player's real Player (NativeFailed); both are tried again at our next zone load.
     void NativeFails(const Slot& slot, const std::string& why);

@@ -1473,6 +1473,7 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
                     }
                 }
                 slot.model_checked = !IsTunicActor(slot.actor_name);
+                own_look_timeouts_.erase({slot.actor_name, slot.number});  // (in a row only)
                 if (IsLookCopy(slot.actor_name)) look_made_ = true;  // fix-fairy-no-pack-0142
                 {
                     // design-no-pack-visible-players-0143: a stand-in made zeroes its age's counts; a pack body of an
@@ -1542,7 +1543,13 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
                 // Twice for the same actor, and only while no tunic puppet has
                 // spawned yet: slow loads in a heavy scene must not cost a
                 // working pack its colours.
-                if (counts && IsTunicActor(slot.actor_name) && !tunic_proven_ &&
+                // fix-character-puppet-refused-0152: another tunic puppet's spawn says nothing about a character's or
+                // a custom model's own actor: twice for the same player is its failure, proven or not.
+                if (IsOwnLookPuppet(slot.actor_name)) {
+                    if (counts && ++own_look_timeouts_[{slot.actor_name, slot.number}] >= kOwnLookTimeouts) {
+                        OwnLookFails(slot, "not made " + std::to_string(kOwnLookTimeouts) + " times in a row");
+                    }
+                } else if (counts && IsTunicActor(slot.actor_name) && !tunic_proven_ &&
                     ++tunic_timeouts_[slot.actor_name] == 2) {
                     TunicFails(slot.actor_name, "not made twice: the puppet pack has no tunic "
                                                 "colours (an older pack? run make-puppet-pack again)");
@@ -2674,13 +2681,24 @@ void Director::Finish(Guest& guest, std::uint64_t result, std::uint64_t now_ms) 
                 break;
             }
         }
+        // fix-character-puppet-refused-0152 (auto-257f00b5: CoopPuppet_Child_C004): a character's or a custom model's
+        // puppet the game keeps refusing falls to the next body down whether or not a tunic puppet was proven: that
+        // proof is the colours', and a refused character was asked for ever (only a fairy and a name tag showed).
+        if (IsOwnLookPuppet(slot.actor_name) && slot.refused >= OwnLookRefusals(slot.actor_name)) {
+            OwnLookFails(slot, "refused " + std::to_string(slot.refused) + " times");
+            // (a carry twin's count goes on with its copy, as after CarryFails; any other body starts its own)
+            if (!IsCarryActor(slot.actor_name)) slot.refused = 0;
+            slot.retry_ms = now_ms;  // the next body down at once
+            break;
+        }
         // A tunic actor the game keeps refusing is not in its ActorInfo: an
         // older puppet pack without the colours (Hookshot proof 3: the pairs
         // had the pack from before the tunics, CoopPuppet_Child_Blue refused
         // for good, so no puppet at all). The plain puppet then, as after two
         // create timeouts. Only while no tunic puppet has spawned: refusals
         // during a load must not cost a working pack its colours.
-        if (IsTunicActor(slot.actor_name) && !tunic_proven_ && slot.refused == kRefusedTunicFallback) {
+        if (IsTunicActor(slot.actor_name) && !IsOwnLookPuppet(slot.actor_name) && !tunic_proven_ &&
+            slot.refused == kRefusedTunicFallback) {
             TunicFails(slot.actor_name, "refused " + std::to_string(kRefusedTunicFallback) +
                                             " times: the puppet pack has no tunic colours (an older pack? run "
                                             "make-puppet-pack again)");
@@ -9940,8 +9958,9 @@ Input Planner::Plan(std::uint64_t main_base, const std::optional<std::string>& s
                 return NoLiftActor(actor);  // its lift pieces are dropped here (Director::LiftDropped)
             }
             if (!carry_off_ && !IsNoLiftActor(actor) &&
-                std::binary_search(settings_.carry_actors.begin(), settings_.carry_actors.end(), CarryActor(actor))) {
-                return CarryActor(actor);  // row 7: Ruto's carried pose (Director::CarryFails: back to the copy)
+                std::binary_search(settings_.carry_actors.begin(), settings_.carry_actors.end(), CarryActor(actor)) &&
+                std::find(failed_tunics_.begin(), failed_tunics_.end(), CarryActor(actor)) == failed_tunics_.end()) {
+                return CarryActor(actor);  // row 7: Ruto's carried pose (Director::CarryFails, OwnLookFails: back to the copy)
             }
             return actor;
         };
@@ -10980,7 +10999,14 @@ std::string Planner::ActorFor(bool adult, std::optional<std::uint32_t> color, st
         const auto failed = [this](const std::string& n) {
             return std::find(failed_tunics_.begin(), failed_tunics_.end(), n) != failed_tunics_.end();
         };
-        return !failed(name) && !(pvp && failed(CoopPvpNative::PvpActor(name)));
+        // fix-character-puppet-refused-0152: a dropped lift is shown on its no-lift twin (Plan's twins): that twin
+        // failing too is this body's failure.
+        const std::string shown = pvp ? CoopPvpNative::PvpActor(name) : name;
+        if (std::find(failed_lifts_.begin(), failed_lifts_.end(), shown) != failed_lifts_.end() &&
+            failed(NoLiftActor(shown))) {
+            return false;
+        }
+        return !failed(name) && !(pvp && failed(shown));
     };
     // design-custom-models-0145: the custom model they wear, when THIS pack has the same files (the same hash): its real
     // Player copy CoopNative_<Age>_Skin_<id> where a real Player may be (phase 3: the pack made one, a model-only model
@@ -11108,8 +11134,36 @@ void Director::CarryFails(const std::string& actor, const std::string& who, cons
 void Director::TunicFails(const std::string& actor, const std::string& why) {
     std::lock_guard lock(tunic_mutex_);
     if (tunic_failed_.insert(actor).second) {
-        Say(actor + " " + why + "; that colour shows as the plain puppet from now on");
+        Say(actor + " " + why +
+            (IsOwnLookPuppet(actor) ? "; that character or model shows as its colour's or the plain puppet from now on"
+                                    : "; that colour shows as the plain puppet from now on"));
     }
+}
+
+bool Director::IsOwnLookPuppet(std::string_view actor) {
+    return IsCharacterActor(actor) || (IsTunicActor(actor) && actor.find("_Skin_") != std::string_view::npos);
+}
+
+int Director::OwnLookRefusals(const std::string& actor) const {
+    // (a carry twin only while the pose is known to work: before that CarryFails turns it off at the same count)
+    if (IsCarryActor(actor) && carry_made_) return kRefusedFast;
+    std::lock_guard lock(tunic_mutex_);
+    return own_look_fails_.count(actor) != 0 ? kRefusedFast : kRefusedTunicFallback;
+}
+
+void Director::OwnLookFails(const Slot& slot, const std::string& why) {
+    const std::string& actor = slot.actor_name;
+    own_look_timeouts_.erase({actor, slot.number});  // (the next try counts its own from 0)
+    std::lock_guard lock(tunic_mutex_);
+    if (!tunic_failed_.insert(actor).second) return;
+    const int fails = ++own_look_fails_[actor];
+    Say("P" + std::to_string(slot.number) + " " + actor + " " + why + "; " +
+        (IsCarryActor(actor)       ? "it shows as its copy without the carried pose "
+         : IsCharacterActor(actor) ? "that character shows as its colour's or the plain puppet "
+                                   : "that custom model shows as the player's puppet without it ") +
+        (fails >= kNativeStrikes ? "for the rest of the session (" + std::to_string(fails) + " failures)"
+                                 : "until our next zone load (failure " + std::to_string(fails) + " of " +
+                                       std::to_string(kNativeStrikes) + " this session)"));
 }
 
 // G4: a character's real Player that fails (not made, refused, a failed probe, does not follow) ends only that copy:
@@ -11282,6 +11336,15 @@ void Director::RetryNativeCharacters(bool all) {
         }
         it = native_character_fails_.erase(it);
     }
+    // fix-character-puppet-refused-0152: the characters' and custom models' puppets too. Their counts stay until a new
+    // session (OwnLookFails: kNativeStrikes failures; a second try is given up sooner, OwnLookRefusals).
+    for (const auto& [actor, fails] : own_look_fails_) {
+        if ((all || fails < kNativeStrikes) && tunic_failed_.erase(actor) != 0) {
+            Say(actor + " (a character's or custom model's puppet) tried again" +
+                std::string(all ? " (a new session)" : " (our zone loaded)"));
+        }
+    }
+    if (all) own_look_fails_.clear();
 }
 
 namespace {
