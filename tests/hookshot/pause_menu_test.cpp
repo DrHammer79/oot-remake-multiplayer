@@ -139,6 +139,7 @@ TEST_CASE("pause tab: the first page is Host, Join, Local co-op, Customize Link 
     CHECK(Selected(m) == "Host a game");
     const View v = m.view();
     CHECK(v.help_title == "Multiplayer");
+    CHECK(v.title.empty());   // (the first page: the tab's name stays)
     CHECK(v.confirm == "Open");
     CHECK(v.back == "Close");
     CHECK_FALSE(m.BackTaken());   // (Hookshot's menu is answered from it at once: coop_menu_handoff.h)
@@ -1169,6 +1170,14 @@ TEST_CASE("pause tab: Commands lists the chat key and every chat command, each w
     CHECK(m.page() == Page::kCommands);
     View v = m.view();
     CHECK(v.help_title == "Commands");
+    CHECK(v.title == "Commands");   // (the title is the open page's name)
+    for (const auto& [page, title] : {std::pair{Page::kSetGame, "Game settings"}, std::pair{Page::kSetYou, "Your player"},
+                                      std::pair{Page::kHvRules, "Villain rules"}}) {
+        Menu other;
+        other.Show(o);
+        other.Open(page);
+        CHECK(other.view().title == title);
+    }
     REQUIRE(v.rows.size() == 2 + Commands().size());
     CHECK(v.rows[0].name == "Open the chat");
     CHECK(v.rows[0].value == "Y");

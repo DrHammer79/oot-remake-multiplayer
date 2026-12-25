@@ -4557,6 +4557,7 @@ View Menu::view() const {
         v.typing = typing_;
         v.field = Field();
         v.help_title = CoopI18n::Tr("Your name");
+        v.title = CoopI18n::Tr("Customize Link");
         v.help = !note_.empty() ? JoinedTr(note_)
                                 : CoopI18n::Tr("The name the other players see over your Link and in the chat: 1 to 16 "
                                                "characters.");
@@ -4586,6 +4587,7 @@ View Menu::view() const {
         v.typing = typing_;
         v.field = Field();
         v.help_title = name_row && (customize_name_ || typing_) ? CoopI18n::Tr("Your name") : CoopI18n::Tr(c.help_title);
+        v.title = CoopI18n::Tr("Customize Link");
         v.help = !note_.empty() ? JoinedTr(note_)
                  : name_row && (customize_name_ || typing_)
                      ? CoopI18n::Tr("The name the other players see over your Link and in the chat: 1 to 16 characters.")
@@ -4640,19 +4642,19 @@ View Menu::view() const {
     case Page::kConnection: v.help_title = CoopI18n::Tr("Connection"); break;
     case Page::kRules: v.help_title = CoopI18n::Tr("Game rules"); break;
     case Page::kQuestion: v.help_title = CoopI18n::Tr(QuestionTitle()); break;
-    case Page::kSetYou: v.help_title = CoopI18n::Tr("You"); break;
+    case Page::kSetYou: v.help_title = CoopI18n::Tr("Your player"); break;
     case Page::kSetVoice: v.help_title = CoopI18n::Tr("Voice"); break;
     case Page::kSetControls: v.help_title = CoopI18n::Tr("Controls"); break;
     case Page::kSetMap: v.help_title = CoopI18n::Tr("Map"); break;
     case Page::kSetHosting: v.help_title = CoopI18n::Tr("Hosting"); break;
-    case Page::kSetGame: v.help_title = CoopI18n::Tr("Game"); break;
+    case Page::kSetGame: v.help_title = CoopI18n::Tr("Game settings"); break;
     case Page::kWhoCanJoin: v.help_title = CoopI18n::Tr("Who can join"); break;
     case Page::kDownButNotOut: v.help_title = CoopI18n::Tr("Down but not out"); break;
     case Page::kSharedItems: v.help_title = CoopI18n::Tr("Shared items"); break;
     case Page::kDifficulty: v.help_title = CoopI18n::Tr("Difficulty"); break;
     case Page::kGameModes: v.help_title = CoopI18n::Tr("Game modes"); break;
     case Page::kHvSetup: v.help_title = CoopI18n::Tr("Heroes vs Villains"); break;
-    case Page::kHvRules: v.help_title = CoopI18n::Tr("More rules"); break;
+    case Page::kHvRules: v.help_title = CoopI18n::Tr("Villain rules"); break;
     case Page::kCustomDifficulty: v.help_title = CoopI18n::Tr("Custom values"); break;
     case Page::kCustomize:   // (above)
         break;
@@ -4664,6 +4666,8 @@ View Menu::view() const {
     case Page::kTrial: v.help_title = CoopI18n::Tr("Trial of Courage"); break;
     case Page::kTrialFeats: v.help_title = CoopI18n::Tr("Feats"); break;
     }
+    // (the page's own title over the left column: the first page keeps the tab's name)
+    if (page_ != Page::kMain) v.title = v.help_title;
     if (page_ == Page::kJoin && seed_offer_) {   // (seed gate: its lines are the rows; the help line only says why)
         v.help = !title_ && !seed_offer_->menu_help.empty() ? seed_offer_->menu_help
                                                              : seed_offer_->help;   // (the title stays the Join page's)
