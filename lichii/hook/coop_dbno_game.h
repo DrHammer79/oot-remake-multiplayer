@@ -88,7 +88,7 @@ Pad OnPad(const Pad& in, bool menu = false, bool page = false);
 struct View {
     enum class Kind : std::uint8_t {
         downed,    // we are down: the bleed-out clock, the ring while revived
-        reviving,  // we stand beside a downed teammate: hold A, the ring
+        reviving,  // we stand beside a downed teammate: hold B, the ring
         spectating,  // not revived in time: we watch `name` (A: the next one)
     };
     Kind kind = Kind::downed;
