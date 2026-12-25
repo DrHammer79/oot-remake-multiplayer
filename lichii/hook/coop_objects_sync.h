@@ -1245,6 +1245,8 @@ struct EnemyCopy {
     // Trial P2 (N4): a run's elite (its made id has Sync::kRogueEliteBit): our copy plays its kind's tell.
     bool elite = false;
     bool prop = false;  // a Trial run's chest or pot (Sync::PropKind): the game's own actor, never made again
+    // A336: with `removed`: our maker's own actor took its place. Should that one go, it is made by name again.
+    bool replaced = false;
 };
 
 // The server repeats OBJECT_OWNER for every shared object about every 10 s.
@@ -1615,7 +1617,11 @@ public:
     // design-copy-giveup-retry-0141 phase 2: the decided_ keys whose copy the spawn director is still making (asking,
     // loading or retrying; the director's key is decided_'s key | kEnemyKey, coop_objects.cpp Creates). A roll near
     // one is not judged ours while it is, past kCreateWaitUs too.
-    void SetBeingMade(std::set<std::uint64_t> keys) { being_made_ = std::move(keys); }
+    // `queued`: those of them no create was asked for yet (A336: a late maker's own child need not wait for them).
+    void SetBeingMade(std::set<std::uint64_t> keys, std::set<std::uint64_t> queued = {}) {
+        being_made_ = std::move(keys);
+        queued_ = std::move(queued);
+    }
     // design-drop-owner-roll-0142 phase 1: every shared thing of the last walk whose owner is known, for the drop
     // verdict table (CoopDrops::Makers): owned by us, lifeless (no life read, not a boss or part), and told dead by its
     // roller's word (another game's OBJECT_REMOVE dead for it).
@@ -2823,6 +2829,7 @@ private:
         // bound to it (then the director never makes it: Creates).
         std::optional<coop::protocol::ObjectSlot> slot;
         bool slot_bound = false;
+        bool replaced = false;  // A336: slot_bound, and the director made one by name before (EnemyCopy::replaced)
         // fix-spawn-grief-0144 (review-0144-bj): made from another game's announce of a placement we lacked (a late
         // encounter, a Gold Skulltula): what its owner's announce cap counts.
         bool announced = false;
@@ -2851,6 +2858,7 @@ private:
     bool MinionMakerJustLost(std::string_view maker, const coop::protocol::Vec3& at) const;
     std::uint64_t walk_ = 0;  // fix-527-boss K4: Ticks so far (raised at each Tick's start)
     std::set<std::uint64_t> being_made_;  // SetBeingMade
+    std::set<std::uint64_t> queued_;      // SetBeingMade
     // fix-brain-root-null-c9a58-0152: a placed enemy whose owner's game has another kind of enemy at its id (a
     // randomizer seed or a mod on one side only): id -> the owner's kind (component 43). Ours of another kind is off the
     // walk (not shared: our own game's, its own AI), until an owner with our kind sends, that owner is quiet for

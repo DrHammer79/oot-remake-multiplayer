@@ -2147,8 +2147,10 @@ void Sync::Bind(const std::map<std::uint64_t, std::uint64_t>& live) {
         }
         if (d->second.slot_bound && !slot_bound_.contains(address)) {
             slot_replaced_.insert(address);  // A336: our maker's own actor is that child: this one is being deleted
+            d->second.replaced = true;
             continue;
         }
+        slot_replaced_.erase(address);  // our maker's own went before this one was deleted: it is the child again
         bound_[address] = key;
     }
     // design-child-ids-0142 phase 1: our own actors bound to an announced slot are copies of it as well.
@@ -2199,6 +2201,11 @@ std::vector<EnemyCopy> Sync::Creates() const {
     for (const auto& [key, d] : decided_) {
         // design-child-ids-0142 phase 1: a child named by its slot is our own maker's actor there (bound: never
         // made), or made by name only once our maker had kSlotWaitUs to fill the slot itself.
+        // A336: one made by name before our maker's own took its place: deleted, and its key free to be made again.
+        if (d.slot_bound && d.replaced) {
+            out.push_back({key, d.name, d.position, true, 0, false, false, true});
+            continue;
+        }
         if (d.slot && (d.slot_bound || (d.address == 0 && last_tick_us_ < d.got_us + kSlotWaitUs))) {
             continue;
         }
@@ -2209,7 +2216,8 @@ std::vector<EnemyCopy> Sync::Creates() const {
         // fix-trial-props-host-reload-0152: one our Link stands at in an event of theirs (they open it) goes when that
         // event is over: the game's opening waits for its chest.
         const bool opening = d.removed && d.address != 0 && OpensProp(d.id, d.position);
-        out.push_back({key, d.name, d.position, d.removed && !opening, d.dead || prop ? std::uint8_t{0} : kRemakes, elite, prop});
+        out.push_back({key, d.name, d.position, d.removed && !opening, d.dead || prop ? std::uint8_t{0} : kRemakes, elite, prop,
+                       false});
     }
     return out;
 }
@@ -3390,7 +3398,7 @@ Sync::SlotCall Sync::SlotCallOf(std::uint8_t self, const Seen& s, std::uint64_t 
         if (d.removed || d.slot != slot || d.slot_bound) {
             continue;
         }
-        if (being_made_.contains(k)) {
+        if (being_made_.contains(k) && !queued_.contains(k)) {
             making = true;  // the director is at it: decided once its actor is here
             continue;
         }
@@ -4491,6 +4499,7 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
         }
         if (const auto d = decided_.find(it->second); d != decided_.end() && !d->second.removed) {
             d->second.slot_bound = false;
+            d->second.replaced = false;
             d->second.address = 0;
         }
         it = slot_bound_.erase(it);
@@ -4628,6 +4637,7 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
                 stood_life = stands->second.life;
                 o.received = std::move(stands->second.received);  // the owner's last samples: it goes on from there
                 slot_replaced_.insert(d.address);
+                d.replaced = true;
                 bound_.erase(d.address);
                 objects_.erase(stands);
                 notes_.emplace_back("child slot: " + s->name + " made by name goes, our late maker has its own");
