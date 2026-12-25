@@ -111,15 +111,18 @@ void Card::Frame(const In& in) {
     const auto dead = [&](std::uint8_t room) {
         return std::find(in.beaten.begin(), in.beaten.end(), room) != in.beaten.end();
     };
-    if (in.room) {
-        const auto [it, first] = dungeons_.try_emplace(*in.room);
+    // The host loaded a save from before that boss: the dungeon starts anew (a card still up ends first).
+    std::erase_if(dungeons_, [&](const auto& e) { return e.second.carded && !dead(e.first); });
+    const auto room = in.trial ? std::nullopt : in.room;  // (a run's arena is not a visit to its dungeon)
+    if (room) {
+        const auto [it, first] = dungeons_.try_emplace(*room);
         Dungeon& d = it->second;
         if (first) {
-            d.deeds.room = *in.room;
-            d.carded = dead(*in.room);
+            d.deeds.room = *room;
+            d.carded = dead(*room);
         }
-        if (!d.carded && due_ != in.room) {
-            d.ms += dt;
+        if (!d.carded && due_ != room) {
+            d.ms += first ? 0 : dt;  // (what passed before we came in is not ours)
             d.deeds.seconds = static_cast<std::uint32_t>(d.ms / 1000);
             d.deeds.hits = Add(d.deeds.hits, in.hits);
             d.deeds.revives = Add(d.deeds.revives, in.revives);
@@ -128,9 +131,14 @@ void Card::Frame(const In& in) {
         }
         d.chests = std::max(d.chests, in.chests);
     }
-    for (auto& [room, d] : dungeons_) {
-        if (!due_ && !d.carded && dead(room)) {
-            due_ = room;
+    for (auto& [number, d] : dungeons_) {
+        if (d.carded || due_ == number || !dead(number)) {
+            continue;
+        }
+        if (d.ms < kJoinMs) {
+            d.carded = true;  // told to us as we came in: it fell before
+        } else if (!due_) {
+            due_ = number;
             due_ms_ = in.now_ms;
             shown_ms_ = 0;
             last_show_ms_ = 0;

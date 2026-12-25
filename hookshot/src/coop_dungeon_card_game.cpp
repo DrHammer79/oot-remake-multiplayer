@@ -15,6 +15,7 @@
 #include "coop_i18n.h"
 #include "coop_pause_tab.h"
 #include "coop_rogue_hud.h"
+#include "coop_rogue_levels.h"
 #include "coop_rogue_result.h"
 #include "coop_rogue_screens.h"
 #include "coop_teleport_game.h"
@@ -99,9 +100,9 @@ bool Step(nui::Game& game, std::uint64_t now_ms, std::string_view build, bool so
         std::lock_guard card_lock(card.mutex);
         const auto room = card.card.Due();
         if (room && !solo) {
-            // (not over a cutscene, a load, a menu, a talk or the game's Game Over: it would hold the pad there)
+            // (not in a Trial run, nor over a cutscene, a load, a menu, a talk or the game's Game Over: it would hold the pad there)
             CoopHook::MapView map;
-            const bool held = nui::PlayUiDown() || (CoopHook::CurrentMapView(map) && map.event) ||
+            const bool held = CoopRogueLevels::Busy() || nui::PlayUiDown() || (CoopHook::CurrentMapView(map) && map.event) ||
                               CoopTeleport::MapUnderway() || CoopPauseTab::GameMenuUp() ||
                               CoopEnemyFormsGame::StripOpen() || nui::ScreenShows(game, nui::kGameTalkVtable) ||
                               nui::ScreenShows(game, nui::kGameOverVtable);
