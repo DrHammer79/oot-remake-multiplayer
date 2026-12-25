@@ -151,7 +151,7 @@ void Hud::Open(nui::Game& game, Dir& dir) {
         ReadValue(game, p.pane != 0 ? p.pane + fsa::kPaneAlphaAll : 0, alpha);
         now += std::string(" ") + p.path + "=" + std::to_string(alpha);
     }
-    lines_.push_back(now + (opened.empty() ? "; still shown" : "; the game hid again:" + opened));
+    lines_.push_back(now + (opened.empty() ? "; their own flags still shown" : "; the game hid again:" + opened));
 }
 
 void Hud::Close(nui::Game& game, Dir& dir) {
@@ -221,7 +221,7 @@ bool Hud::Find(nui::Game& game, std::uint64_t layout) {
     return true;
 }
 
-void Hud::Step(nui::Game& game, std::uint64_t layout, const Shows& shows) {
+void Hud::Step(nui::Game& game, std::uint64_t layout, const Shows& shows, bool cross) {
     if (layout == 0) {   // (behind a menu, or gone: found again before the next call)
         stale_ = true;
         return;
@@ -237,6 +237,11 @@ void Hud::Step(nui::Game& game, std::uint64_t layout, const Shows& shows) {
                    std::any_of(d.parts.begin(), d.parts.end(), [](const Dir::Part& p) { return p.opened; });
         })) {
         return;
+    }
+    if (cross != cross_) {
+        cross_ = cross;
+        lines_.push_back(cross ? "dpad: HUD: the game shows its D-pad now"
+                               : "dpad: HUD: the game shows no D-pad in this save yet (before Navi's guide): no picture is seen");
     }
     if (stale_) {
         if (!Find(game, layout)) return;

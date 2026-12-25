@@ -33,6 +33,7 @@ std::uint64_t OnPad(std::uint64_t buttons, std::uint64_t now_ms);
 struct Seen {
     std::size_t age = CoopDpadSlots::kChild;
     std::uint64_t owned = 0;
+    bool cross = true;   // the game has its D-pad on the HUD in this save (kNaviGuideHash)
 };
 std::optional<Seen> See();
 

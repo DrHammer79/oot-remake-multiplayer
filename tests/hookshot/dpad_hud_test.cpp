@@ -2,8 +2,10 @@
 // The HUD's D-pad with the player's own choices (hookshot/src/coop_dpad_hud.h), on a small stand-in of the game's icons.
 #include "coop_dpad_hud.h"
 
+#include <algorithm>
 #include <cstring>
 #include <map>
+#include <string_view>
 
 #include "coop_form_swap_screen.h"
 #include "coop_native_icon.h"
@@ -220,6 +222,26 @@ TEST_CASE("dpad HUD: A281: a direction the game shows nothing on is opened for o
     hud.Step(g, kLayout, dh::Shows{});
     CHECK(g.Name(ds::kUp) == "Armor_Child_Mask_Goron");
     CHECK(g.Shown("Pa_Up_00/Pa_ReplaceIcon_00/N_ReplaceIcon_00"));
+}
+
+TEST_CASE("dpad HUD: A281: before Navi's guide the log says that the game shows no D-pad") {
+    ds::Choices c;
+    CHECK(c.Set(ds::kAdult, ds::kPlain, ds::kUp, ds::Item("Bow")));
+    const auto shows = dh::ShowsFor(c, ds::kAdult, false, ds::kAllItems);
+    const auto told = [](dh::Hud& hud, std::string_view what) {
+        const auto lines = hud.TakeLines();
+        return std::count_if(lines.begin(), lines.end(),
+                             [&](const std::string& l) { return l.find(what) != std::string::npos; });
+    };
+    FakeGame g;
+    dh::Hud hud;
+    hud.Step(g, kLayout, shows, false);
+    CHECK(told(hud, "the game shows no D-pad in this save yet") == 1);
+    CHECK(g.Name(ds::kUp) == "Weapon_Range_Bow");   // (set already: seen once the game opens its D-pad)
+    hud.Step(g, kLayout, shows, false);
+    CHECK(told(hud, "D-pad") == 0);   // (once)
+    hud.Step(g, kLayout, shows, true);
+    CHECK(told(hud, "the game shows its D-pad now") == 1);
 }
 
 TEST_CASE("dpad HUD: A281: after a load the HUD's objects are found again, also at the same address") {
