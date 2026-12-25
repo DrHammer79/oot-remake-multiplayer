@@ -1137,14 +1137,6 @@ TEST_CASE("quests: row 1949: every step that arms the game's no-escape box is th
         CHECK(CoopQuests::OwnStep(Q(quest), RankOf(quest, step)));
         const std::uint32_t below = CoopQuests::OutOfFight(quest, host::flag_hash(step));
         CHECK(below != host::flag_hash(step));
-        // fix-respawn-no-escape: a respawn or a /teleport reads from it that the box is armed
-        const auto held = [q = quest](std::uint32_t v) {
-            return CoopQuests::InOwnFight([=](std::uint32_t h) {
-                return h == q ? std::optional<std::uint32_t>(v) : std::nullopt;
-            });
-        };
-        CHECK(held(host::flag_hash(step)) == &Q(quest));
-        CHECK(held(below) == nullptr);
         CHECK(RankOf(quest, step) > CoopQuests::Rank(Q(quest), below).value_or(1000));
         Game fighter;  // the first player into the boss room: the box's step in its own game
         fighter.step(quest, step);

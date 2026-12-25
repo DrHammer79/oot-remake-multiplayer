@@ -1193,10 +1193,13 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<co
     if (main_base != 0 && (want_entrance || !answers.empty())) {
         CoopHook::EmulatorMemory memory(system.ApplicationMemory(), main_base);
         coop::host::GameFlags flags(memory);
-        const auto* quest = CoopQuests::InOwnFight([&](std::uint32_t h) { return flags.get_enum(h); });
-        local.fight_box = quest != nullptr;
-        if (quest != nullptr) {
-            LOG_INFO(Core, "coop: teleport: quest {} is at a fight step: no move out of that fight", quest->name);
+        if (local.scene && local.position) {
+            local.fight_box = CoopQuests::BoxAround([&](std::uint32_t h) { return flags.get_enum(h); }, *local.scene,
+                                                    local.position->x, local.position->y, local.position->z);
+        }
+        if (local.fight_box != nullptr) {
+            LOG_INFO(Core, "coop: teleport: in the no-escape box of {} {}: no move out of that fight",
+                     local.fight_box->scene, local.fight_box->step);
         }
     }
     // Down but not out's respawn: how its move goes (nothing: not known yet).

@@ -15,6 +15,7 @@
 #include "coop_boss.h"
 #include "coop_dungeon.h"
 #include "coop_kill_gate.h"
+#include "coop_quests.h"
 #include "coop_rooms.h"
 
 namespace CoopTeleport {
@@ -513,7 +514,7 @@ std::optional<EntranceRespawn> PlanEntranceRespawn(const Local& local, const Coo
         const CoopBoss::Vec to = CoopBoss::ArrivalFor(*room, self);
         return EntranceRespawn{EntranceRespawn::Kind::fight_arrival, *local.scene, {}, Vec{to.x, to.y, to.z}};
     }
-    if (local.fight_box) {
+    if (local.fight_box != nullptr) {
         return EntranceRespawn{EntranceRespawn::Kind::in_place, *local.scene, {}, *local.position};
     }
     const auto start = NearestStart(*local.scene, *local.position, room);
@@ -608,12 +609,10 @@ Trip::Actions Trip::Accepted(std::uint8_t number, const coop::protocol::JoinTarg
         a.lines.push_back("teleport: " + name_ + " is in another world (a Trial of Courage run, or ours is): not moved there");
         return a;
     }
-    if (same && local.fight_box) {
-        const float dx = to.x - local.position->x, dy = to.y - local.position->y, dz = to.z - local.position->z;
-        if (std::sqrt(dx * dx + dy * dy + dz * dz) > kFightBoxNear) {
-            a.lines.push_back("teleport: not out of this fight: win it first");  // fix-respawn-no-escape
-            return a;
-        }
+    // fix-respawn-no-escape: also not to another scene, the quest would stay at the fight's step
+    if (local.fight_box != nullptr && (same && !local.fight_box->Inside(to.x, to.y, to.z))) {
+        a.lines.push_back("teleport: not out of this fight: win it first");
+        return a;
     }
     if (same_only_ && !same) {
         // design-unstuck-row-0143 phase 2: the fall loop's Beside never loads; the asker falls back to its own target

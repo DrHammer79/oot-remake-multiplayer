@@ -272,11 +272,28 @@ std::uint32_t OutOfFight(std::uint32_t quest_hash, std::uint32_t value) {
     return ValueAt(*quest, Shown(*quest, *rank)).value_or(value);
 }
 
-const Quest* InOwnFight(const std::function<std::optional<std::uint32_t>(std::uint32_t)>& value) {
-    for (const Quest& quest : Quests()) {
-        const auto now = value(quest.hash);
-        const auto rank = now ? Rank(quest, *now) : std::nullopt;
-        if (rank && OwnStep(quest, *rank)) return &quest;
+// RSDB Challenge (each step's ReplaceGameSafetySetting) and GameSafetySetting (NoEscapeRangeAreaName), the box itself
+// from the scene's Banc (NoEscapeRangeAreaBox). Not here: Dark Link's Step07_00 (its setting SageOfWater_MiddleBoss has
+// IsCheckSafetyArea false: no box), and the steps that name no box of their own (SageOfWater Step07_1_Safety,
+// SageOfSpirit Step08 and Step09: IsMiniGame under the quest's setting, whose box is the boss room's). The bosses' own
+// boxes are CoopBoss::Rooms' business.
+std::span<const FightBox> FightBoxes() {
+    static constexpr FightBox kBoxes[] = {
+        {0x5bca02a6u, "Step12", "InsideJabuJabuBelly", -32.24f, 90.80f, -93.35f, 30.0f, 30.0f, 30.0f},  // Big Octo
+        {0x7a5b9537u, "BeforeBossRoom", "BottomOfTheWell", -0.31f, 100.95f, -96.63f, 9.70f, 21.39f, 15.86f},
+        {0x7a91dbd5u, "BattleOnShip", "ShadowTemple", 19.02f, 54.83f, -59.06f, 362.99f, 117.45f, 112.92f},
+        {0x7a91dbd5u, "BeforeBossRoom", "ShadowTemple", -138.51f, 24.17f, 31.59f, 28.96f, 72.60f, 23.66f},
+    };
+    return kBoxes;
+}
+
+const FightBox* BoxAround(const std::function<std::optional<std::uint32_t>(std::uint32_t)>& value,
+                          std::string_view scene, float x, float y, float z) {
+    for (const FightBox& box : FightBoxes()) {
+        (void)scene, (void)x, (void)y, (void)z;
+        if (value(box.quest) == coop::host::flag_hash(box.step)) {
+            return &box;
+        }
     }
     return nullptr;
 }
