@@ -3873,7 +3873,7 @@ std::optional<CoopPuppet::Call> Table::Step(CoopPuppet::Guest& guest, bool after
 
 void Table::WatchMegVerbs(CoopPuppet::Guest& guest) {
     // (the lock is held) Read once a frame, a line per change: which comes first after her way home, her fight (12)
-    // or her doubles' end.
+    // or action 96 (the dismiss message to her doubles goes with it).
     for (auto& [bsa, e] : by_bsa_) {
         if (!e.name.starts_with("Enemy_MiddleBoss_Poe_Meg")) {
             continue;
