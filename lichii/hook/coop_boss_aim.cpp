@@ -399,11 +399,18 @@ std::optional<RefillCall> Refiller::Next(std::uint64_t main, std::uint64_t now_u
         return std::nullopt;
     }
     // fix-crash-gohma-fight-update-0152: the ask's addresses against this frame's.
-    if (const Now now = resolve(ask_->boss, ask_->player); now.slot != ask_->slot || now.actor != ask_->actor) {
+    const Now now = resolve(ask_->boss, ask_->player);
+    if (now.slot != ask_->slot || now.actor != ask_->actor) {
         if (said) {
             *said = std::string(now.slot != ask_->slot ? "the boss" : "the player") + " it was asked for is gone at step " +
                     (block_ == 0 ? "malloc" : ask_->linked ? "set" : "link") + ": dropped";
         }
+        ask_.reset();
+        return std::nullopt;
+    }
+    // gohma-ceiling-0153: asked before the move, its steps would land in it. Dropped, not parked, so no other boss
+    // waits behind it; the asker asks again.
+    if (now.moving) {
         ask_.reset();
         return std::nullopt;
     }

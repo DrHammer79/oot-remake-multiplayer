@@ -394,6 +394,7 @@ public:
     // (0: it is not a live boss of this frame's reads) and the player's actor (0: none live).
     struct Now {
         std::uint64_t slot = 0, actor = 0;
+        bool moving = false;  // gohma-ceiling-0153: the boss is in a move that must not be cut: the ask is dropped
     };
     using Resolve = std::function<Now(std::uint64_t boss, std::uint8_t player)>;
     // Put player's actor in slot (a boss's slot 0) for boss; replaces an ask not yet linked (never one whose call is in
@@ -537,7 +538,8 @@ public:
     void Filter(std::uint64_t boss, std::uint64_t now_us, std::span<Candidate> candidates) const;
     // Once after an idle: set slot 0 even when it already names the pick.
     bool TakeForce(std::uint64_t boss);
-    // Said::refill of this frame could not be asked (the boss is in a move): say it again on the next one.
+    // A lost slot's refill could not be asked or was dropped (the boss is in a move): Said::refill again on the next
+    // frame. A flying boss's idle refill (Phantom Ganon) has no such retry: it comes again with its idle clock.
     void Later(std::uint64_t boss);
     void Keep(std::span<const std::uint64_t> bosses);  // bosses not listed are forgotten
     void Forget() { state_.clear(); }

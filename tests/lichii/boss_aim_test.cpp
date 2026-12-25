@@ -1439,6 +1439,36 @@ TEST_CASE("boss aim gate: the other writers of slot 0 wait for the move too, and
     CHECK(keeper.See(kBoss, t += 16'667, seen).refill);
 }
 
+TEST_CASE("boss aim refill: a move that begins after the ask gets no write, and the next ask goes through") {
+    using CoopBossAim::Refiller;
+    constexpr std::uint64_t kMain = 0x8000000, kActor = 0x60000, kBlock = 0x70000, kSlot = 0x50000;
+    FakeGuest g;
+    g.Put32(kActor + CoopBossAim::kActorGeneration, 77);
+    const Refiller::Read read = [&g](std::uint64_t a, void* o, std::size_t n) { return g.Read(a, o, n); };
+    const Refiller::Write write = [&g](std::uint64_t a, const void* i, std::size_t n) { return g.Write(a, i, n); };
+    Refiller::Now now{kSlot, kActor};
+    const Refiller::Resolve frame = [&now](std::uint64_t, std::uint8_t) { return now; };
+    Refiller r;
+    r.Ask(kBoss, kSlot, 2, kActor, 0);
+    REQUIRE(r.Next(kMain, 1, frame, read, write));  // malloc
+    r.Done(kBlock);
+    REQUIRE(r.Next(kMain, 2, frame, read, write));  // link
+    g.Put32(kBlock + 0x18, 77);
+    r.Done(1);
+    now.moving = true;  // she turns to climb
+    CHECK_FALSE(r.Next(kMain, 3, frame, read, write).has_value());
+    CHECK(r.Free());  // no other boss waits behind it
+    now.moving = false;
+    CHECK_FALSE(r.Next(kMain, 4, frame, read, write).has_value());
+    CHECK(r.Refilled() == 0);
+    REQUIRE(r.Ask(kBoss, kSlot, 2, kActor, 5));
+    REQUIRE(r.Next(kMain, 6, frame, read, write));  // link again (the block is kept)
+    r.Done(1);
+    REQUIRE(r.Next(kMain, 7, frame, read, write));  // set
+    r.Done(1);
+    CHECK(r.Refilled() == 1);
+}
+
 TEST_CASE("boss aim: the moves that must not be cut are rows of steered bosses, her walk is none") {
     for (const auto& m : CoopBossAim::kUncutMoves) {
         CAPTURE(m.actor);

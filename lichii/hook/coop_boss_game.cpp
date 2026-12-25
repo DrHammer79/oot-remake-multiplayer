@@ -2148,7 +2148,7 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
             const auto l = slot_links.find(r.key);
             const std::uint64_t actor = !who ? 0 : *who == 0 ? link : copy_of(*who);
             if (WaitsForMove(guest, r.key, r.actor, now_us, "refill")) {
-                TheAimKeeper().Later(r.key);  // as soon as the move ends
+                TheAimKeeper().Later(r.key);  // a lost slot: as soon as the move ends
             } else if (who && actor != 0 && l != slot_links.end() && TheRefiller().Free()) {
                 TheRefiller().Ask(r.key, l->second - CoopBossAim::kSlotLink, *who == 0 ? kAskLink : *who, actor, now_us);
                 static std::uint32_t asked = 0;
@@ -2316,8 +2316,17 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
                               std::any_of(copy_reads.begin(), copy_reads.end(), same) ||
                               std::any_of(taken.begin(), taken.end(), same);
             const auto l = slot_links.find(boss);
+            // gohma-ceiling-0153: a move that began after the ask. Any of this frame's reads names the boss's actor.
+            bool moving = false;
+            for (const auto* list : {&reads, &helper_reads, &copy_reads, &taken}) {
+                const auto r = std::find_if(list->begin(), list->end(), same);
+                if (r == list->end()) continue;
+                moving = WaitsForMove(guest, boss, r->actor, now_us, "write on its way");
+                if (moving) TheAimKeeper().Later(boss);  // a lost slot is asked again as soon as the move ends
+                break;
+            }
             return CoopBossAim::Refiller::Now{!here || l == slot_links.end() ? 0 : l->second - CoopBossAim::kSlotLink,
-                                              player == kAskLink ? link : copy_of(player)};
+                                              player == kAskLink ? link : copy_of(player), moving};
         };
         // The slot last refilled, when to look at it (1, 5 and 15 s after).
         static std::pair<std::uint64_t, std::uint64_t> placed{};
