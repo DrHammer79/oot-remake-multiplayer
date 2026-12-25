@@ -1776,8 +1776,8 @@ TEST_CASE("teleport: the respawn and /teleport stay in a mini-boss fight's box")
             return a.lines.empty() || a.lines.back().find("win it first") == std::string::npos;
         };
         CHECK(goes(box.scene, box.x + 2.0f));
-        CHECK(goes(box.scene, box.x + box.sx) == box.won);  // the fight won: /teleport as before
-        CHECK(goes("HyruleField", box.x) == box.won);
+        CHECK_FALSE(goes(box.scene, box.x + box.sx));
+        CHECK_FALSE(goes("HyruleField", box.x));
         // Out of the box, in another scene, or the quest past the fight: not held, whatever the step says.
         CHECK(CoopQuests::BoxAround(held, box.scene, box.x + box.sx, box.y, box.z) == nullptr);
         CHECK(CoopQuests::BoxAround(held, "HyruleField", box.x, box.y, box.z) == nullptr);
@@ -1814,6 +1814,36 @@ TEST_CASE("teleport: the respawn and /teleport stay in a mini-boss fight's box")
     CHECK(CoopQuests::BoxAround(at_step(0x560a64afu, "Step07_00"), "WaterTemple", -78, 128, -63) == nullptr);
 }
 
+TEST_CASE("teleport: a fight another player won holds nobody back, whatever the live quest manager says") {
+    // Co-op never moves the manager out of a fight step: after another player's win the saved quest is past it alone.
+    constexpr std::uint32_t kWater = 0x560a64afu;
+    constexpr float x = -4.5f, y = 131.4f, z = -69.7f;
+    const auto step = [](std::uint32_t key, const char* name) {
+        return [=](std::uint32_t h) {
+            return h == key ? std::optional<std::uint32_t>(coop::host::flag_hash(name)) : std::nullopt;
+        };
+    };
+    const auto refused = [&](const CoopQuests::StepOf& saved, const char* live) {
+        Local in = At("WaterTemple", x, y, z);
+        in.fight_box = CoopQuests::BoxAround(saved, "WaterTemple", x, y, z, step(coop::host::flag_hash("SageOfWater"), live));
+        REQUIRE(in.fight_box != nullptr);
+        in.fight_passed = CoopQuests::FightPassed(*in.fight_box, saved, x, y, z);
+        // The respawn stays in place either way.
+        CHECK(CoopTeleport::PlanEntranceRespawn(in, nullptr, 2, false)->kind ==
+              CoopTeleport::EntranceRespawn::Kind::in_place);
+        Trip trip;
+        (void)trip.Start(2, "Saria", in, kS);
+        const auto a = trip.Accepted(2, Target("HyruleField", 0, 0, 0), in, kS);
+        return !a.lines.empty() && a.lines.back().find("win it first") != std::string::npos;
+    };
+    CHECK_FALSE(refused(step(kWater, "Step08"), "Step07_2"));
+    CHECK_FALSE(refused(step(kWater, "Complete"), "Step07_2"));
+    CHECK(refused(step(kWater, "Step07_2"), "Step07_2"));
+    CHECK(refused(step(kWater, "Step07_2"), "Step07_1_Safety"));  // past the live step, but at the fight itself
+    CHECK(refused(step(kWater, "Step07_1"), "Step07_2"));         // behind it
+    CHECK(refused([](std::uint32_t) { return std::optional<std::uint32_t>(); }, "Step07_2"));  // not read
+}
+
 // NEXT2-306: every boss room's start point lies in a box, of the fight's step and of the armed step before it.
 TEST_CASE("teleport: every boss room has its no-escape box") {
     struct Armed {
@@ -1824,11 +1854,11 @@ TEST_CASE("teleport: every boss room has its no-escape box") {
     };
     const std::vector<Armed> rooms = {
         {"InsideTheDekuTree", 0x7d776b61u, {"GoToBossRoom", "DefeatBoss"}, 6.67f, 47.0f, 67.63f},
-        {"DodongoCavern", 0x1002b466u, {"BossBattle", "EscapeDungeon"}, 24.0f, 73.41f, -77.6f},
-        {"InsideJabuJabuBelly", 0x5bca02a6u, {"Step13_01", "Step14"}, 42.39f, 102.01f, -98.13f},
+        {"DodongoCavern", 0x1002b466u, {"BossBattle"}, 24.0f, 73.41f, -77.6f},
+        {"InsideJabuJabuBelly", 0x5bca02a6u, {"Step13_01"}, 42.39f, 102.01f, -98.13f},
         {"ForestTemple", 0xa9632ccau, {"Step07", "Step08"}, -5.99f, 74.69f, -66.02f},
         {"FireTemple", 0xeea87aecu, {"DefeatBoss"}, -64.5f, 102.5f, 0.0f},
-        {"WaterTemple", 0x560a64afu, {"Step07_1_Safety", "Step07_2", "Step08"}, -4.5f, 131.36f, -75.3f},
+        {"WaterTemple", 0x560a64afu, {"Step07_1_Safety", "Step07_2"}, -4.5f, 131.36f, -75.3f},
         {"ShadowTemple", 0x7a91dbd5u, {"DefeatBoss"}, -138.33f, -11.46f, 22.02f},
         {"SpiritTemple", 0x19189e9du, {"Step08", "Step09", "Step09_01"}, 0.46f, 136.17f, -75.92f},
         {"BottomOfTheWell", 0x7a5b9537u, {"step04"}, 3.61f, 92.37f, -97.19f},
