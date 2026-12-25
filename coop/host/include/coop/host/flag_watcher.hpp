@@ -839,6 +839,8 @@ class FlagWatcher {
   bool back_ = false;                       // the change being added is a give-back
   std::set<FlagKey> back_waits_;            // a waiting change with a give-back in it: no find when it is added
   void note_short(const FlagKey& key, std::int64_t by);
+  // Our own game's use of a count, for take_own_count_drops(): what add() put in for other players is no part of it.
+  void note_own_drop(const FlagKey& key, std::int64_t before, std::int64_t now);
   protocol::FlagEntry settle_back(std::uint8_t player, const protocol::FlagEntry& back);  // what is left of it to add
   void pay_backs(FlagStore& store);
   struct Guard {
