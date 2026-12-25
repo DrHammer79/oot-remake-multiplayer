@@ -68,15 +68,13 @@ std::uint32_t OutOfFight(std::uint32_t quest_hash, std::uint32_t value);
 
 // fix-respawn-no-escape: the game's NoEscape box of a fight: GameSafetyMgr asks OutOfNoEscapeArea ("Cannot exit right
 // now.") and warps Link back when he goes from inside it to outside while `quest` is at `step`. A boss room's is often
-// armed a step before its boss is made. Size is the whole box, not half; all lie along the axes. `won`: the step after
-// the boss, his room still held (a respawn stays in it; /teleport is not refused).
+// armed a step before its boss is made. Size is the whole box, not half; all lie along the axes.
 struct FightBox {
     std::uint32_t quest;
     const char* step;
     const char* scene;
     float x, y, z;
     float sx, sy, sz;
-    bool won = false;
     bool Inside(float px, float py, float pz) const {
         return px >= x - sx / 2 && px <= x + sx / 2 && py >= y - sy / 2 && py <= y + sy / 2 && pz >= z - sz / 2 &&
                pz <= z + sz / 2;
@@ -89,6 +87,9 @@ using StepOf = std::function<std::optional<std::uint32_t>(std::uint32_t)>;
 // goes by is not known, and co-op never moves the manager into a fight step, so either one counts.
 const FightBox* BoxAround(const StepOf& value, std::string_view scene, float x, float y, float z,
                           const StepOf& live = {});
+// Whether the saved quest is past `box`'s step, and at no other step that holds us here: the live manager can stay at a
+// fight step after another player's win (co-op never moves it out). /teleport is not refused then; a respawn still stays.
+bool FightPassed(const FightBox& box, const StepOf& value, float x, float y, float z);
 // For the log when there is none: each box quest of `scene` with both its steps, and the boxes we lie in. Empty: the
 // scene has no box.
 std::string BoxReport(const StepOf& value, std::string_view scene, float x, float y, float z, const StepOf& live = {});

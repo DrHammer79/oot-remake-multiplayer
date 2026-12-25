@@ -1224,6 +1224,8 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<co
             };
             const auto& at = *local.position;
             local.fight_box = CoopQuests::BoxAround(saved, *local.scene, at.x, at.y, at.z, live);
+            local.fight_passed = local.fight_box != nullptr &&
+                                 CoopQuests::FightPassed(*local.fight_box, saved, at.x, at.y, at.z);
             if (want_entrance) {
                 // (NEXT2-306: which step was read, and where we lay, could not be told from the log)
                 const std::string report = CoopQuests::BoxReport(saved, *local.scene, at.x, at.y, at.z, live);
@@ -1234,8 +1236,9 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<co
             }
         }
         if (local.fight_box != nullptr) {
-            LOG_INFO(Core, "coop: teleport: in the no-escape box of {} {}: no move out of that fight",
-                     local.fight_box->scene, local.fight_box->step);
+            LOG_INFO(Core, "coop: teleport: in the no-escape box of {} {}: {}", local.fight_box->scene, local.fight_box->step,
+                     local.fight_passed ? "the saved quest is past that fight (/teleport may leave)"
+                                        : "no move out of that fight");
         }
     }
     // Down but not out's respawn: how its move goes (nothing: not known yet).
