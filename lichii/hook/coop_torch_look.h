@@ -13,6 +13,14 @@
 //     (Obj_CandleStick_TimeExtinguish_A_01.root.ainb) plays the keys itself: Ignite, Burn, and Extinguish (the smoke).
 //   - Every other torch: the chemistry plays Chemical_FireStart and Chemical_Fire (coop_burn_look.h).
 // This file plays the same keys on the same user with the chemistry's own two calls (coop_burn_look.h: kStart, kStop).
+//
+// The start alone shows nothing at the torch: these keys' assets have Matrix 0 (the caller gives the place), so both of
+// the game's own starters place the effect, and so do we, right after each start and before it is drawn:
+//   - the timed torch's AI: OneShotXLinkSetMtx (run 0x295be00) on the handles of each OneShotXLinkSearchAndEmit, with
+//     the actor's rotation and the bottom of its chemistry capsule (kTimedCentre turned with the actor, less
+//     kTimedRadius in height);
+//   - the chemistry, for the others (0x2ddc54c-0x2ddc604): no rotation, the actor's own place.
+// kSetMatrix is the function under that AI node; it compares the handles' serials itself.
 // No element is set alight and no plug is written: the torch's logic, its asker, our Link's Deku Stick and the grass
 // see an unlit torch.
 //
@@ -47,9 +55,14 @@ namespace CoopTorchLook {
 namespace addr {
 inline constexpr std::uint64_t kStart = CoopBurnLook::addr::kStart;  // (xlink, &keyPointer, &handles, 2)
 inline constexpr std::uint64_t kStop = CoopBurnLook::addr::kStop;    // (&handles, -1)
+inline constexpr std::uint64_t kSetMatrix = 0x86fc20;  // (&handles, &matrix34 (rows, place in the 4th column), &scale)
+inline constexpr std::uint64_t kEventMatrix = 0xe0;    // what it writes in the ELink event: 3 x 4 floats
 }  // namespace addr
 
 inline constexpr std::uint64_t kSmokeMs = 3000;  // a torch's smoke is stopped after this, if it still plays
+inline constexpr std::uint64_t kCheckMs = 1000;  // a flame this old is looked at once: does it still play, and where
+// The timed torch's chemistry capsule (SwitchCandlestick_Chemical_0: CenterB, Radius), as its AI reads it.
+inline constexpr float kTimedCentre = 1.4f, kTimedRadius = 0.2f;
 inline constexpr std::size_t kMaxTorches = 24;   // at once (the most of one event: 16 in the Shadow Temple)
 
 class Look {
@@ -83,15 +96,20 @@ private:
         Phase phase = Phase::off;
         std::size_t slot = 0;
         std::uint64_t smoke_ms = 0;
+        std::uint64_t place = 0;     // the handles of an effect just started: placed by the next call
+        std::uint64_t check_ms = 0;  // when the flame is looked at (0: done)
     };
-    // The block: the keys' texts, the cells that point at them (the start's &keyPointer), then two handle pairs a torch.
+    // The block: the keys' texts, the cells that point at them (the start's &keyPointer), then two handle pairs a torch,
+    // then a matrix and a scale a torch (the set's arguments).
     static constexpr std::uint64_t kTextSize = 0x20;
     static constexpr std::uint64_t kCells = kTextSize * kKeys;
     static constexpr std::uint64_t kHandles = kCells + 0x10 * ((kKeys + 1) / 2);
     static constexpr std::uint64_t kHandleSize = 0x10;
+    static constexpr std::uint64_t kPlaces = kHandles + 2 * kHandleSize * kMaxTorches;
+    static constexpr std::uint64_t kPlaceSize = 0x40;  // 12 floats, then 3
 
 public:
-    static constexpr std::uint64_t kBlockSize = kHandles + 2 * kHandleSize * kMaxTorches;
+    static constexpr std::uint64_t kBlockSize = kPlaces + kPlaceSize * kMaxTorches;
 
 private:
     std::uint64_t FlameHandle(const State& s) const { return block_ + kHandles + 2 * kHandleSize * s.slot; }
@@ -100,6 +118,9 @@ private:
     std::optional<CoopPuppet::Call> Decide(CoopPuppet::Guest& guest, std::uint64_t actor, State& s,
                                            std::uint64_t now_ms);
     std::optional<CoopPuppet::Call> Play(CoopPuppet::Guest& guest, std::uint64_t actor, Key key, std::uint64_t handle);
+    std::optional<CoopPuppet::Call> Place(CoopPuppet::Guest& guest, std::uint64_t actor, const State& s,
+                                          std::uint64_t handle) const;
+    void Check(CoopPuppet::Guest& guest, const State& s);
     CoopPuppet::Call Stop(std::uint64_t handle) const;
     void Note(const State& s, const char* what);
 
