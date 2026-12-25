@@ -57,8 +57,9 @@ inline bool free_ocarina_event(std::string_view setting) {
 // and the Forest Temple's door to its hall. Not a passage: a boss's intro, also where the boss door's own event is the
 // intro (Get_StoneOfWater_BossAppear), a camera shot of a door elsewhere (..._ShutterOpen_...), the Door of Time (a
 // story scene), a map change. Doors opened by hand (AS/Door, Push_*) ask no event.
-inline bool passage_event(std::string_view) {
-  return false;  // (not told yet: the tests fail for the cause)
+inline bool passage_event(std::string_view setting) {
+  return setting.starts_with("Common_Dungeon_OpenShutter") || setting.starts_with("Common_Dungeon_OpenDoor") ||
+         setting.find("_OpenShutterPlusZ") != std::string_view::npos || setting == "ForestTemple_OpenDoor_Room01To02";
 }
 
 inline const char* whose_name(EventWhose w) {

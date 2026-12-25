@@ -9740,7 +9740,7 @@ Input Planner::Plan(std::uint64_t main_base, const std::optional<std::string>& s
         // carry-through-doors: a player who carries our Link, or another player here, goes on carrying through a door or
         // passage they open (status::passage). Held as in a cutscene, their real Player would be parked and let the
         // carried one go first (third_hold::ParkOf). That stays so for any other event of theirs (a boss's intro).
-        if (false && show == Show::hold && r.number < 32 && (r.status & coop::protocol::status::passage) != 0 &&
+        if (show == Show::hold && r.number < 32 && (r.status & coop::protocol::status::passage) != 0 &&
             (g_our_carrier.load(std::memory_order_relaxed) == r.number ||
              (g_third_lifters.load(std::memory_order_relaxed) & (1u << r.number)) != 0)) {
             show = Show::show;
