@@ -2,6 +2,10 @@
 // How much text a native row holds (hookshot/src/coop_text_fit.h): by width, never inside a letter.
 #include <doctest/doctest.h>
 
+#include <string>
+#include <vector>
+
+#include "coop_native_ui.h"
 #include "coop_text_fit.h"
 
 using namespace CoopTextFit;
@@ -130,26 +134,39 @@ TEST_CASE("text fit: the width fit's words with a tag: whole, the brief tag, the
     CHECK(FitShown(words, tag, "", false, 8) == Fit(words, 8));
 }
 
-TEST_CASE("text fit: row 429: the font's scale is learned on drawn values and measures words the game keeps no width for") {
-    FontScale s;
-    CHECK_FALSE(s.Known());
-    CHECK(s.Of(1000) == 0.0f);   // (nothing learned: nothing measured, the name is not cut)
-    CHECK_FALSE(s.Learn(30.0f, 100));   // (a value of a letter or two: too short)
-    CHECK_FALSE(s.Learn(0.0f, 500));    // (no width kept)
-    CHECK_FALSE(s.Learn(5000.0f, 500)); // (10 a unit: not a width)
-    CHECK_FALSE(s.Known());
-    CHECK(s.Learn(270.0f, 500));
-    CHECK(s.Of(1000) == doctest::Approx(540.0f));
-    CHECK(s.Learn(330.0f, 500));        // (sums: the scale over every value read)
-    CHECK(s.Of(1000) == doctest::Approx(600.0f));
-    // a name measured 2000 units at that scale (1200) in a box of 908 is cut, as a drawn one would be
-    CHECK(LettersForWidth(std::string(40, 'a'), s.Of(2000), 908.0f) == 30);
+namespace {
+// (0.61: measured on a picture of the game, not kRowScale, so a wrong scale in the code fails here)
+float RowWide(const std::string& t) { return static_cast<float>(CoopNativeUi::Width(t)) * 0.61f; }
+std::string Row(const std::string& t, float room, const std::string& tail = "", const std::string& brief = "") {
+    return FitRow(t, tail, brief, room, [](const std::string& s) { return CoopNativeUi::Width(s); });
 }
+}  // namespace
 
-TEST_CASE("text fit: rows-0131: the kept box reads as the game keeps it for centred words, else not") {
-    CHECK(CentredBoxReads(-147.35f, 294.7f));   // (the strip's Collection: left -width/2)
-    CHECK(CentredBoxReads(-147.0f, 294.7f));    // (rounding)
-    CHECK_FALSE(CentredBoxReads(0.0f, 294.7f));     // (left-aligned or another field)
-    CHECK_FALSE(CentredBoxReads(-147.35f, 0.0f));   // (no width)
-    CHECK_FALSE(CentredBoxReads(54.0f, 78.0f));
+TEST_CASE("text fit: A386: a list row's name and value are cut by the font's width, never past the row's room") {
+    const std::string w16 = std::string(16, 'W');
+    const std::vector<std::string> names = {
+        w16, w16 + "'s...", w16 + "'s game", std::string(32, 'W'), "Squadala public game (squadala)",
+        "\xE6\x9E\x97\xE5\x85\x8B\xE6\x9E\x97\xE5\x85\x8B\xE6\x9E\x97\xE5\x85\x8B\xE6\x9E\x97\xE5\x85\x8B\xE6\x9E\x97\xE5\x85\x8B\xE6\x9E\x97\xE5\x85\x8B\xE6\x9E\x97\xE5\x85\x8B\xE6\x9E\x97\xE5\x85\x8B\xE6\x9E\x97\xE5\x85\x8B"};
+    for (const float room : {RowRoom(true, true, false), RowRoom(true, false, false), RowRoom(false, true, false), RowRoom(false, true, true)}) {
+        for (const std::string& name : names) {
+            const std::string shown = Row(name, room);
+            CAPTURE(name);
+            CAPTURE(room);
+            CHECK(RowWide(shown) <= room);
+            CHECK(ValidUtf8(shown));
+            CHECK(shown.find("....") == std::string::npos);
+            if (shown != name) CHECK(shown.substr(shown.size() - 3) == "...");
+            if (RowWide(name) <= room) CHECK(shown == name);
+        }
+    }
+    CHECK(Row(w16 + "'s...", RowRoom(true, true, false)) != w16 + "'s...");   // (the picture's row)
+    CHECK(Row("Iiiiiiiiiiiiiiiiiiiiiiiiiiiiil", kRowNameRoom) == "Iiiiiiiiiiiiiiiiiiiiiiiiiiiiil");   // (30 narrow letters: whole)
+    // A name's end the player must read stays: brief first when that is enough, else the words before it cut.
+    const std::string tag = " (restart)";
+    CHECK(Row("Shaders" + tag, kRowNameRoom, tag, " *") == "Shaders" + tag);
+    const std::string cut = Row(std::string(24, 'W') + tag, kRowNameRoom, tag);
+    CHECK(cut.substr(cut.size() - tag.size() - 3) == "..." + tag);
+    CHECK(RowWide(cut) <= kRowNameRoom);
+    CHECK(Row(std::string(12, 'W') + tag, kRowNameRoom, tag, " *") == std::string(12, 'W') + " *");
+    CHECK(RowWide(Row("Abc" + std::string(30, 'W'), kRowNameRoom, std::string(30, 'W'))) <= kRowNameRoom);
 }

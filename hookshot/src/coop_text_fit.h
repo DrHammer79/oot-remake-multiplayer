@@ -129,43 +129,45 @@ inline std::size_t LineEnd(const std::string& t, std::size_t at, std::size_t n) 
     return at + k;
 }
 
-// Row 429: the width of words on a text pane the game keeps none for. The game writes a text pane's drawn width
-// (+0x13c) only for centred text: the - menu lists' names (T_Option_00 of PaOptionBtnLevel_00, left-aligned) never
-// had one, so their fit never ran and a long name ran past its box. The same row's value (T_Text_00) is centred, so the
-// game keeps its drawn width, and it has the same font at the same size (both "Normal", 54, scale 1 in the game's
-// layout; tools/puppet_pack/tests/test_coop_menu.py reads it). Its drawn width over the font's own measure of its words
-// (CoopNativeUi::Width, hundredths of an em from the game's font) is the font's scale on that row; a name's width is its
-// words' measure times that scale. Every value read adds to the sums (more words, a steadier scale).
-struct FontScale {
-    static constexpr std::size_t kMinUnits = 150;   // (1.5 em: a value of a letter or two is too short to scale by)
-    static constexpr double kLeast = 0.05, kMost = 5.0;   // (a pane width per measure unit outside these: not a width)
-    double drawn = 0.0, units = 0.0;
+// A list row's words (PaOptionBtnLevel_00: the name T_Option_00, the value T_Text_00, both the font "Normal" at 54,
+// scale 1; tools/puppet_pack/tests/test_coop_menu.py reads it), in the row's own units. The game's kept width of a text
+// pane (+0x13c) cannot be used for them: it is 0 on the name, and on the value it stays 90 whatever words we set ("Off",
+// "Private" and "1/4  This network" all read 90.0). A scale learned on it was up to five times too small, so no
+// name was ever cut (A386: a name of 16 W ran over the row's value). kRowScale is measured on the game's picture: units
+// for each hundredth of an em of the font (CoopNativeUi::Width); 0.60 to 0.61 on five rows.
+inline constexpr float kRowScale = 0.61f;
+inline constexpr float kRowNameRoom = 908.0f;    // the name's own pane, up to the value's box
+inline constexpr float kRowLineRoom = 1640.0f;   // a row with no value: its words run on up to the row's right arrow
+inline constexpr float kRowValueRoom = 760.0f;   // inside the value's box frame (807)
+inline constexpr float kRowArrowRoom = 618.0f;   // between the value's two arrows
 
-    // The game drew words the font measures `measured` wide `drawn_w` wide: true when it is taken.
-    bool Learn(float drawn_w, std::size_t measured) {
-        if (measured < kMinUnits || !(drawn_w > 0.0f)) return false;
-        const double r = static_cast<double>(drawn_w) / static_cast<double>(measured);
-        if (!(r >= kLeast && r <= kMost)) return false;
-        drawn += drawn_w;
-        units += static_cast<double>(measured);
-        return true;
-    }
-    bool Known() const { return units > 0.0; }
-    // The pane width of words the font measures `measured` wide (0 while nothing is learned).
-    float Of(std::size_t measured) const {
-        return Known() ? static_cast<float>(drawn / units * static_cast<double>(measured)) : 0.0f;
-    }
-};
+inline constexpr float RowRoom(bool name, bool has_value, bool arrows) {
+    if (name) return has_value ? kRowNameRoom : kRowLineRoom;
+    return arrows ? kRowArrowRoom : kRowValueRoom;
+}
 
-// Task rows-0131 (pause_tab offsets): the four f32 the game keeps for a text pane's words at +0x134 (TextBox): its left,
-// +0x138 (not named by any reading yet), its width (+0x13c) and its height (+0x140) (docs/game-ui.md). For centred
-// words the left is -width/2: a read where it is not is a read of something else (another game build's layout of the
-// pane), and no width is taken from it.
-inline bool CentredBoxReads(float left, float width) {
-    if (!(width > 0.0f)) return false;
-    const float off = left + width / 2.0f;
-    const float slack = std::max(1.0f, width * 0.01f);
-    return off <= slack && off >= -slack;
+// `words` as they are when `width` (hundredths of an em: CoopNativeUi::Width) times kRowScale is within `room`; else
+// their start and "...". A `tail` they end in stays whole, or its `brief` form when that is shorter (FitShown's rule),
+// and the words before it are cut; a tail that leaves no room for a letter gives way to the plain cut.
+template <typename WidthOf>
+std::string FitRow(const std::string& words, const std::string& tail, const std::string& brief, float room, WidthOf width) {
+    const auto fits = [&](const std::string& t) { return static_cast<float>(width(t)) * kRowScale <= room; };
+    if (fits(words)) return words;
+    const bool tailed = !tail.empty() && words.size() > tail.size() &&
+                        words.compare(words.size() - tail.size(), tail.size(), tail) == 0;
+    std::string head = tailed ? words.substr(0, words.size() - tail.size()) : words;
+    const std::string end = !tailed ? std::string() : brief.empty() ? tail : brief;
+    if (tailed && fits(head + end)) return head + end;
+    // (cut once already by its letters: one "..." is enough)
+    if (head.size() > 3 && head.compare(head.size() - 3, 3, "...") == 0) head.resize(head.size() - 3);
+    std::size_t kept = 0;
+    for (std::size_t at = 0, n = 1; at < head.size(); at += n) {
+        Decode(head, at, &n);
+        if (!fits(head.substr(0, at + n) + "..." + end)) break;
+        kept = at + n;
+    }
+    if (kept == 0 && tailed) return FitRow(words, std::string(), std::string(), room, width);
+    return head.substr(0, kept) + "..." + end;
 }
 
 }  // namespace CoopTextFit
