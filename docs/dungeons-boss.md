@@ -913,21 +913,44 @@ is bound to the broom's tip and flies where the broom points. The attack turns t
 ExecuteLookIKActivateAndSetLookTarget (enter main+0x2727900, update 0x2727a10, leave 0x2727aa0; controller `Broom`).
 A copy's own AI is held and nothing carried the look-IK, so the copy's broom kept the bare animation's pitch.
 
-**Fix (module, OBJECT_SAMPLE component 45, no version change).** The owner sends its boss's look-IK slots that an AI
+**The first build of this never worked (fix-twinrova-beam-guest-0152, 0.15.2).** Seen in a two-game run: 0 of 12 beams
+reached the player who does not own the sisters, each ended 5 to 15 m short, and neither log had one `boss look` line.
+The game makes 9 arbiter indexes in every look-IK component (main+0xa646e0, from its set-up main+0x2e55380); the owner's
+reader took a count over 8 for no component, so nothing was ever sent for any boss. The unit test's fake body had 1.
+The sisters' node uses index 3 or 4 (main+0x2727bd0). Now all are read, those that are on go first (a sample holds 4).
+**Nor did the second (fix-twinrova-beam-guest-r2-0152).** Five beams in a two-game run: each 8 to 16 m short, no `boss
+look` line. The reader took bit 1 of the slot's flags (+0x34) for "on". Activate sets bits 0 and 1, the component's update
+(main+0x804760) clears bits 1 and 2 of every slot each frame and aims by bit 0, and only deactivate clears bit 0. Our walk
+reads after the update, so every look read as ended and no copy made a call. Now bit 0 is read (found by Geno).
+**The third put the look on, and the broom still did not turn (fix-twinrova-beam-guest-r3-0152).** The guest's log has
+every look and its end, yet 0.8 and 1.6 s into a beam the broom's tip was at 147.1, as with no look at all (the owner's
+149.2). Not a late look: the owner's shot and look come in one sample, and the look is on before the shot is made. The
+calls only fill the component's slots; its update (main+0x804760) puts them into the look controllers the solver
+(main+0x2edf60) reads, and the actor's calc leaves that update out while the model set's warp bits are set (+0x228 bits
+0-1, main+0x2c1ea74). Our place setter for a copy (main+0x4c6580) sets them every frame. Now the copy also writes the
+controller's entry each frame, as the update does, for the controllers its owner sent and no other. The deactivate call
+clears that entry itself. A stop of the class the update drops each frame is dropped once, by the game's own call.
+The same holds for any look-IK of any copy we place: its own AI's look turns nothing either (not changed here).
+
+**Fix (module, OBJECT_SAMPLE component 45, no version change).** The owner sends a sister's look-IK slots that an AI
 node gave a place. The copy makes the node's own calls on its look-IK component: activate (main+0xc71a20), the place
-each frame (main+0x767dc0, eased over 100 ms), deactivate with the owner's own mode (main+0x890ef0). An owner whose
+each frame (main+0x767dc0, eased over 100 ms) and into the controller's entry, deactivate with the owner's own mode (main+0x890ef0). An owner whose
 component stops, or a boss made ours, lets go, and its own AI aims again. Nothing is asked with co-op idle.
-Code `coop_boss_look.{h,cpp}`; `LICHII_COOP_BOSS_LOOK=0` turns it off. Log: `coop: boss look: ...` per start and end.
+Code `coop_boss_look.{h,cpp}`; `LICHII_COOP_BOSS_LOOK=0` turns it off. Log: `coop: boss look: ...` per start and end, `our
+<boss>` in the owner's game and `copy` in the others' (`copy ... hears its owner's look` when it arrives), and once per look, 20 frames in, `copy ... turned by the game to X Y Z
+(stops N), asked at X Y Z`: the place the solver last took. The same place twice: the broom turns. Stops over 0: an
+animation holds it.
 Tests: boss_look_test, codec_test (component 45).
 
 | Case | Covered |
 |---|---|
 | Kotake's ice beam, Koume's fire beam | yes, the same node and controller (fire was measured short too) |
-| Volvagia's fire breath | yes, the same node (controller `Default`); not checked in a game |
+| Volvagia's fire breath | not yet: the same node (controller `Default`), but only the sisters' look is sent (`SendsLook`) until it was seen in a game |
 | Nabooru's Iron Knuckle | no: its node (ExecuteLookIKArbiterActivateByTargetSlot) follows a target slot of its own game and holds no place |
-| Barinade's beam | not this cause: it is steered in each game |
+| Barinade's beam | not this cause: it is steered in each game. Her aim uses the same node on her copies too, so her look is not sent (`SendsLook`) |
 | The beam a Mirror Shield sends back | **no**, see below |
-| A beam taken in by a player who does not own the sister | not known: her beam aims at the owner's Link; not seen in a game |
+| A beam taken in by a player who does not own the sister | it flies the owner's line, so it reaches a player who stands on that line, in their own game (one hit: the owner's game sends none for a boss that is not steered); not seen in a game yet |
+| A sister aiming at a player who does not own her | **no**: both sisters run in one game (`boss_parts_follow_root`) and go at that game's own Link; they go at the other player when that one owns the fight (the owner down, dead or away) |
 
 **The reflected beam is not shown to the others.** The shield of the player who reflects makes it, in that game only
 (`Twinrova_Bullet_IceBeam_MirrorShieldReflect` and the fire one; nodes SelectorMirrorShieldReflectAndAbsorb,
@@ -973,6 +996,15 @@ own action sequences and merged Twinrova (one query). Players in the scene are i
 (boss rooms pull everyone in). Log: `Mirror Shield query: target ..., answered N (P<n>'s cycle | our Link's cycle |
 nobody's shield active; ...)`. Test: module_test "follows one player's whole shield cycle". Open: a shield state
 shorter than one sample gap can be lost on the unreliable sample channel (the keep-alive resends only the newest).
+
+**A cycle cut by a down, a death or a load does not hold the fight (fix-twinrova-reenter-charge-0152, 0.15.2).** The
+game sets a shield's state when its move begins (main+0x2732d90) and takes it back to 0 only when that move ends
+(main+0x2732fb0). A player who goes down, dies or loads in the middle of one may never get there. Their last state
+then answered for the whole fight, for whoever the manager targets, until their copy was gone (they left the session),
+and the sisters' own net was off meanwhile (it waits while `Fight::Held`). Now a player who is not up (DBNO_STATE) or
+is away (PLAYER_STATUS: dead, loading, paused, a menu, a cutscene) is no candidate, and a cycle cut by a down, a death
+or a load reads 0 until that player's shield has read 0 once (`CoopBossShield::Table`; our own Link: `Own`, down or,
+in a session, dead). Solo is unchanged. Test: module_test "a shield cycle cut by a down". Not covered: a split-screen seat's own down.
 
 Not proven in a game yet: two games, Spirit Temple boss room with a Mirror Shield; the player who is NOT the boss
 owner charges and fires the shield into a sister, and the fight goes on to the next phase.
