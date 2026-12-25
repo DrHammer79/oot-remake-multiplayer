@@ -15242,7 +15242,9 @@ TEST_CASE("objects: a maker that comes after its child was made by name keeps it
     REQUIRE(sync.IdOf(0x200));
     CHECK(*sync.IdOf(0x200) == horse);  // in the walk it is first seen: no moment with two shared ones
     CHECK_FALSE(sync.IdOf(0x900));
-    CHECK(sync.Creates().empty());  // off the director's list: it deletes the one made by name
+    REQUIRE(sync.Creates().size() == 1);  // the director deletes the one made by name, and may make it again
+    CHECK(sync.Creates()[0].removed);
+    CHECK(sync.Creates()[0].replaced);
     CHECK(AwaitedOf(sync, 0x100) == 0);
     // The director still names it, then no more, while its actor stands a walk longer: never a new one of ours.
     sync.Bind({{key, 0x900}});
@@ -15252,7 +15254,7 @@ TEST_CASE("objects: a maker that comes after its child was made by name keeps it
     CHECK_FALSE(sync.IdOf(0x900));
     Tick(sync, 3050 * kMs + Sync::kSlotWaitUs, {Phantom(), HorseAt(0x200, true)});
     CHECK(sync.Removes().empty());
-    CHECK(sync.Creates().empty());
+    CHECK(sync.Creates()[0].removed);
     REQUIRE(sync.IdOf(0x200));
     CHECK(*sync.IdOf(0x200) == horse);
     // Its owner's goes: ours goes.
@@ -15281,7 +15283,28 @@ TEST_CASE("objects: a late maker that is ours by then takes the child that stand
     CHECK(sync.OwnerOf(horse) == 1);
     CHECK(std::any_of(step.writes.begin(), step.writes.end(),
                       [](const LifeWrite& w) { return w.address == 0x200 && w.life == 3; }));
-    CHECK(sync.Creates().empty());
+    REQUIRE(sync.Creates().size() == 1);
+    CHECK(sync.Creates()[0].removed);
+}
+
+TEST_CASE("objects: our maker's own child goes after it took the place of one made by name: that one counts again (A336)") {
+    const proto::ObjectId horse{proto::ObjectKind::made, 2, 7};
+    Sync sync;
+    const std::uint64_t key = HorseByName(sync, horse);
+    Tick(sync, 3000 * kMs, {Phantom(), HorseAt(0x900, false)});
+    Own(sync, *sync.IdOf(0x100), 2, 1);
+    // Queued only, nothing asked of the game yet: does not hold ours.
+    sync.SetBeingMade({key}, {key});
+    Tick(sync, 3010 * kMs, {Phantom(), HorseAt(0x900, false), HorseAt(0x200, true)});
+    REQUIRE(sync.IdOf(0x200));
+    // Ours leaves; the one made by name still stands (its delete was not done yet).
+    Tick(sync, 3020 * kMs, {Phantom(), HorseAt(0x900, false)});
+    REQUIRE(sync.Creates().size() == 1);
+    CHECK_FALSE(sync.Creates()[0].removed);
+    sync.Bind({{key, 0x900}});
+    Tick(sync, 3030 * kMs, {Phantom(), HorseAt(0x900, false)});
+    REQUIRE(sync.IdOf(0x900));
+    CHECK(*sync.IdOf(0x900) == horse);
 }
 
 TEST_CASE("objects: a child named by its slot follows the maker that holds it, not the nearest (design-child-ids-0142 P1)") {
