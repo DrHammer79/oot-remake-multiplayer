@@ -191,6 +191,16 @@ void NoteBossLives(const std::vector<Seen>& walk, BossLives& last) {
     }
 }
 
+void NoteBossesLeft(const std::vector<Seen>& walk, std::span<const std::string_view> bodies, BossLives& last) {
+    for (const std::string_view body : bodies) {
+        const auto it = last.find(body);
+        if (it == last.end()) continue;
+        for (BossLifeSeen& b : it->second) {
+            b.left = b.left || std::none_of(walk.begin(), walk.end(), [&](const Seen& s) { return s.address == b.address; });
+        }
+    }
+}
+
 const BossLifeSeen* BossLifeOf(const BossLives& last, std::string_view name, std::uint64_t address) {
     const auto it = last.find(name);
     if (it == last.end()) return nullptr;
@@ -288,6 +298,22 @@ bool BossReadDead(const std::vector<Seen>& walk, std::span<const std::string_vie
 bool BossOnWalk(const std::vector<Seen>& walk, std::span<const std::string_view> bodies) {
     return std::any_of(walk.begin(), walk.end(), [&](const Seen& s) {
         return std::find(bodies.begin(), bodies.end(), s.name) != bodies.end();
+    });
+}
+
+std::optional<bool> BossMade(const std::vector<Seen>& walk, std::span<const std::string_view> bodies,
+                             const BossLives& last) {
+    const auto alive = BossAliveKept(walk, bodies, last);
+    return alive == true && !BossOnWalk(walk, bodies) ? std::optional<bool>(false) : alive;
+}
+
+bool BossAway(const std::vector<Seen>& walk, std::span<const std::string_view> bodies, const BossLives& last) {
+    if (BossOnWalk(walk, bodies) || BossAliveKept(walk, bodies, last) != true) return false;
+    return std::any_of(bodies.begin(), bodies.end(), [&](std::string_view body) {
+        const auto it = last.find(body);
+        return it != last.end() && std::any_of(it->second.begin(), it->second.end(), [](const BossLifeSeen& b) {
+            return b.life > 0 && !b.removed && !b.left;
+        });
     });
 }
 
@@ -1280,6 +1306,10 @@ bool IsSplitPart(std::string_view name) {
     return name == "Enemy_Floormaster_Little" || name == "Enemy_Floormaster_Little_Truth";
 }
 
+bool SleepsInItsHolder(std::string_view name) {
+    return name == "Enemy_DungeonBoss_Morpha_Tentacle" || name == "Enemy_DungeonBoss_Dodongo_SpawnBabyDodongo";
+}
+
 bool IsBattleManager(std::string_view name) {
     return name == "Enemy_KotakeKoumeBattleManager";
 }
@@ -1961,6 +1991,7 @@ void Sync::Reset() {
     game_deletes_.clear();
     bound_.clear();
     refused_.clear();
+    refused_sleep_.clear();
     minion_refusals_.clear();
     minion_loop_.clear();
     grabbing_.clear();
@@ -4820,7 +4851,8 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
             if (!refused_.contains(s->address)) {
                 ++refused_count_;
                 notes_.emplace_back("child slot: our copy maker's own " + s->name + " in item " +
-                                    std::to_string(slot->item) + ", no owner's word: deleted");
+                                    std::to_string(slot->item) + ", no owner's word: " +
+                                    (SleepsInItsHolder(s->name) ? "back to sleep" : "deleted"));
             }
             refused.insert(s->address);
             continue;
@@ -5063,6 +5095,13 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
         }
     }
     refused_ = std::move(refused);
+    refused_sleep_.clear();
+    for (const Seen& s : seen) {
+        // (Not one our own Link killed while it waited for the owner's word: it dies as before.)
+        if (SleepsInItsHolder(s.name) && refused_.contains(s.address) && !(s.life && s.life->life <= 0)) {
+            refused_sleep_.insert(s.address);
+        }
+    }
 
     self_ = self;
     HoldEncounters(now_us);
@@ -6670,6 +6709,7 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
             for (auto& [key, d] : decided_) {
                 if (d.id == remove->id) {
                     d.removed = true;
+                    d.said_dead = d.said_dead || remove->reason == proto::RemoveReason::dead;
                     if (remove->reason == proto::RemoveReason::dead && remove->id.kind == proto::ObjectKind::placed) {
                         copy_killed_.insert(remove->id);
                     }
@@ -8747,6 +8787,20 @@ std::vector<std::uint64_t> Sync::Removes() const {
     // it, so it is not the director's to delete).
     for (const auto& [address, key] : slot_bound_) {
         if (const auto d = decided_.find(key); d != decided_.end() && d->second.removed) {
+            out.push_back(address);
+        }
+    }
+    return out;
+}
+
+std::vector<std::uint64_t> Sync::HolderSleeps() const {
+    std::vector<std::uint64_t> out(refused_sleep_.begin(), refused_sleep_.end());
+    // Bound to its owner's, whose own went back to sleep: ours too. A dead one goes as before.
+    for (const auto& [address, key] : slot_bound_) {
+        const auto d = decided_.find(key);
+        const auto o = objects_.find(address);
+        if (d != decided_.end() && d->second.removed && !d->second.dead && !d->second.said_dead && SleepsInItsHolder(d->second.name) &&
+            !dead_.contains(address) && !(o != objects_.end() && o->second.life && *o->second.life <= 0)) {
             out.push_back(address);
         }
     }

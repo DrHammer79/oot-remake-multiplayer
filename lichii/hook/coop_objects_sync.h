@@ -512,6 +512,7 @@ struct BossLifeSeen {
     std::uint64_t address = 0;
     std::int32_t life = 0;
     bool removed = false;  // a delete request for `address` came after that reading
+    bool left = false;  // our Link was out of the boss's room since that reading, the body off the walk (NoteBossesLeft)
 };
 // One reading per body: a name may have several bodies at once (Gohma's eggs, a boss's two hands), each read by
 // its own address. (Row 191: kept by name alone, two eggs took turns in the one reading, and the dead one logged
@@ -521,6 +522,9 @@ void NoteBossLives(const std::vector<Seen>& walk, BossLives& last);
 // The last reading of the body `name` at `address`; nullptr: never read.
 const BossLifeSeen* BossLifeOf(const BossLives& last, std::string_view name, std::uint64_t address);
 void NoteBossRemoved(std::uint64_t address, BossLives& last);
+// fix-copy-end-boss-made-0153: our Link is out of the room of the boss with these bodies: what is off the walk now is
+// no boss in his fight any more for the next entry, though the game told no delete (BossAway). A new reading clears it.
+void NoteBossesLeft(const std::vector<Seen>& walk, std::span<const std::string_view> bodies, BossLives& last);
 std::optional<bool> BossAliveKept(const std::vector<Seen>& walk, std::span<const std::string_view> bodies,
                                   const BossLives& last);
 // Whether that "dead" (BossAliveKept false) is a reading of its death: a body read at life 0, on this walk or as its
@@ -534,6 +538,16 @@ bool BossGone(const std::vector<Seen>& walk, std::span<const std::string_view> b
 // design-final-intro-late-0153: whether a body of that name (exact) is on this walk, whatever its life: he stands here
 // now. Not BossAliveKept: Ganon's first half, deleted at 1 % life, reads alive there for the rest of the scene.
 bool BossOnWalk(const std::vector<Seen>& walk, std::span<const std::string_view> bodies);
+// fix-copy-end-boss-made-0153: whether our game has made the boss, for an entry into his room: BossAliveKept, but only
+// with a body of his on this walk. One last read alive and off the walk since (away, or deleted alive) is no boss to
+// come in to: lane run NEXT2-206, a second Morpha entry read the body of the first as made, played the bare intro over
+// an empty room, and the room's own ask, the only maker of her, was then refused as a replay.
+std::optional<bool> BossMade(const std::vector<Seen>& walk, std::span<const std::string_view> bodies,
+                             const BossLives& last);
+// ... and whether he is alive in our game but off this walk, not deleted (churn-b), our Link in his room ever since: no
+// entry goes by it, a second ask of his intro in the same fight is still refused by it (Phantom Ganon in his paintings).
+// Once our Link was out of the room it is over: the room's own ask makes him again.
+bool BossAway(const std::vector<Seen>& walk, std::span<const std::string_view> bodies, const BossLives& last);
 // fix-ganon-first-half-bodies-0153: whether the later half of a boss of two halves (Ganon's second) is the boss now:
 // it is on this walk; or neither half is and the later one was read this scene (its death, or away). False while the
 // first half stands (a second try after a wipe too) and while the later half was never read here.
@@ -607,6 +621,11 @@ bool SplitsAtZero(std::string_view name);
 // copies. A game that splits while another player's Littles are near deletes its own; two splits at once keep the
 // lower player number's (its spawn reaches the other, which removes its own: OBJECT_REMOVE gone).
 bool IsSplitPart(std::string_view name);
+// fix-morpha-stands-after-leave-0152: a child its maker makes once and wakes again for each attack (ActorHolderParam
+// IsAutoRecreate false; its own AI ends with OneShotActorSleepThis, not with a delete): Morpha's tentacles (TentacleMain
+// holds one) and King Dodongo's babies that dive. Deleted, the maker has none left to wake: Morpha's attack (verb 112)
+// waits for a sleeping one with no end, once she is ours (the session's end, a hand-over).
+bool SleepsInItsHolder(std::string_view name);
 inline constexpr float kSplitReachM = 30.0f;  // a brood's reach (its GroupPart's)
 
 // Boss minions (native boss sync, docs/dungeons-boss.md): an enemy a boss makes
@@ -2040,6 +2059,9 @@ public:
     // The loaded actors to delete: pickups another game took, and rolled
     // enemies this game made while another one decides the scene's rolls.
     std::vector<std::uint64_t> Removes() const;
+    // fix-morpha-stands-after-leave-0152: those of Removes that are our own maker's (SleepsInItsHolder) and not dead: put
+    // back to sleep as the game does it, not deleted, so that their maker can wake them again.
+    std::vector<std::uint64_t> HolderSleeps() const;
     // Present thread, before Tick: the enemy copies the director made (key
     // to actor), so a fresh one on the list gets the decided id.
     void Bind(const std::map<std::uint64_t, std::uint64_t>& live);
@@ -2930,6 +2952,7 @@ private:
         // bound to it (then the director never makes it: Creates).
         std::optional<coop::protocol::ObjectSlot> slot;
         bool slot_bound = false;
+        bool said_dead = false;  // its owner's remove said dead (HolderSleeps: not put back to sleep)
         // fix-spawn-grief-0144 (review-0144-bj): made from another game's announce of a placement we lacked (a late
         // encounter, a Gold Skulltula): what its owner's announce cap counts.
         bool announced = false;
@@ -3170,6 +3193,7 @@ private:
     bool MadeRogue(const coop::protocol::ObjectId& id) const { return id.maker == self_ && self_ != 0; }
     std::uint8_t decider_ = 0;
     std::set<std::uint64_t> refused_;  // our own rolls, to delete
+    std::set<std::uint64_t> refused_sleep_;  // those of refused_ their maker wakes again (HolderSleeps)
     std::size_t refused_count_ = 0;
     // Row 231: when each boss minion name was last refused here (new actors only), and the names refused in a loop
     // (over kMinionLoopMax within kMinionLoopUs): logged once a scene, still refused.
