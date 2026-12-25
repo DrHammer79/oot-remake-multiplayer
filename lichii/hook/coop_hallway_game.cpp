@@ -14,9 +14,8 @@ namespace {
 
 std::atomic<std::uint32_t> g_cannot_move{0};
 std::mutex g_mutex;
-Lines g_lines;    // guarded
+Lines g_lines;  // guarded
 Follow g_follow;  // guarded
-std::uint64_t g_frame = 0;  // guarded
 
 std::uint64_t NowUs() {
     return static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(
@@ -32,7 +31,7 @@ bool RefuseAsk(std::string_view event) {
     }
     if (const auto hallway = HallwayOfTurn(event)) {
         std::lock_guard lock(g_mutex);
-        if (g_follow.Refuses(*hallway, g_frame)) {
+        if (g_follow.Refuses(*hallway)) {
             return true;  // (our eye follows another player's turn: no line, nobody is in the way)
         }
     }
@@ -60,18 +59,22 @@ bool RefuseAsk(std::string_view event) {
     return v.refuse;
 }
 
-void NoteTheirTurn(std::uint32_t hash, std::optional<bool> now, bool to) {
+void NoteTheirTurn(std::uint32_t hash, std::optional<bool> now, bool to, bool refused) {
     for (std::size_t i = 0; i < kTurnFlags.size(); ++i) {
         if (kTurnFlags[i] == hash && now != to) {
             std::lock_guard lock(g_mutex);
-            g_follow.Written(static_cast<int>(i), g_frame);
+            if (refused) {
+                g_follow.NotTaken(static_cast<int>(i));
+            } else {
+                g_follow.Written(static_cast<int>(i));
+            }
         }
     }
 }
 
-std::vector<std::string> FollowFrame() {
+std::vector<std::string> FollowFrame(bool world_runs) {
     std::lock_guard lock(g_mutex);
-    return g_follow.Frame(++g_frame);
+    return g_follow.Frame(world_runs);
 }
 
 void SetCannotMove(std::uint32_t mask) {

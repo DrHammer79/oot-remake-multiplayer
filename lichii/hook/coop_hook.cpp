@@ -1765,7 +1765,9 @@ public:
                 reading ? std::optional<CoopHallway::Vec>(
                               CoopHallway::Vec{reading->position[0], reading->position[1], reading->position[2]})
                         : std::nullopt;
-            for (const auto& line : CoopHallway::FollowFrame()) {
+            const bool hallway_world_runs =
+                !reading || !reading->in_menu.value_or(false) || reading->menu_world_runs;
+            for (const auto& line : CoopHallway::FollowFrame(hallway_world_runs)) {
                 LOG_INFO(Core, "coop: hallway: {}", line);
             }
             if (scene && *scene == CoopHallway::kScene) {
@@ -1838,13 +1840,13 @@ public:
                                                   {.scene = *scene, .at = hallway_at, .in_event = hallway_event});
                 }
                 return CoopDungeon::HoldsHere(key.hash, *scene, our_room, own_flag);
-            }, [scene, &memory](const coop::protocol::FlagEntry& entry) {
+            }, [scene, &memory](const coop::protocol::FlagEntry& entry, bool refused) {
                 // Our eye switch would answer another player's turn with a turn of its own (coop_hallway.h Follow).
                 if (scene && *scene == CoopHallway::kScene && entry.key.kind == coop::protocol::FlagKeyKind::named &&
                     entry.key.index == 0 && CoopHallway::HallwayOfFlag(entry.key.hash)) {
                     CoopHallway::NoteTheirTurn(entry.key.hash,
                                                coop::host::GameFlags(*memory).get_bool(entry.key.hash),
-                                               entry.value != 0);
+                                               entry.value != 0, refused);
                 }
             });
         }

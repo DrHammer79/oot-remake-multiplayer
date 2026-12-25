@@ -121,31 +121,41 @@ std::optional<int> HallwayOfTurn(std::string_view event) {
     return std::nullopt;
 }
 
-bool Follow::Over(const One& one, std::uint64_t frame) {
-    return frame - one.written > kLongest ||
-           (one.refused == 0 ? frame - one.written > kFirstAsk : frame - one.last_ask > kQuiet);
+bool Follow::Over(const One& one) const {
+    return frame_ - one.written > kLongest ||
+           (one.refused == 0 ? frame_ - one.written > kFirstAsk : frame_ - one.last_ask > kQuiet);
 }
 
-void Follow::Written(int hallway, std::uint64_t frame) {
-    One& one = of_.at(static_cast<std::size_t>(hallway));
-    one = {.open = true, .written = frame, .last_ask = frame, .refused = 0};
+void Follow::Written(int hallway) {
+    const auto i = static_cast<std::size_t>(hallway);
+    before_.at(i) = of_.at(i);
+    of_.at(i) = {.open = true, .written = frame_, .last_ask = frame_, .refused = 0};
 }
 
-bool Follow::Refuses(int hallway, std::uint64_t frame) {
+void Follow::NotTaken(int hallway) {
+    const auto i = static_cast<std::size_t>(hallway);
+    of_.at(i) = before_.at(i);
+}
+
+bool Follow::Refuses(int hallway) {
     One& one = of_.at(static_cast<std::size_t>(hallway));
-    if (!one.open || Over(one, frame)) {
+    if (!one.open || Over(one)) {
         return false;
     }
-    one.last_ask = frame;
+    one.last_ask = frame_;
     ++one.refused;
     return true;
 }
 
-std::vector<std::string> Follow::Frame(std::uint64_t frame) {
+std::vector<std::string> Follow::Frame(bool world_runs) {
     std::vector<std::string> out;
+    if (!world_runs) {
+        return out;
+    }
+    ++frame_;
     for (std::size_t i = 0; i < of_.size(); ++i) {
         One& one = of_[i];
-        if (!one.open || !Over(one, frame)) {
+        if (!one.open || !Over(one)) {
             continue;
         }
         if (one.refused != 0) {
