@@ -4564,6 +4564,12 @@ bool Session::failed_handover(Object& o, const Connection& owner, std::uint64_t 
     o.runs_since = 0;
     return false;
   }
+  // Far from its Link (about 25 m) a healthy game stops running the enemy: it still lists it and sends no sample.
+  const auto d = distance_to(owner, o, now_us);
+  if (!d || *d > config_.handover_chase_m) {
+    o.runs_since = 0;
+    return false;
+  }
   if (o.runs_since == 0) o.runs_since = stamp(now_us);
   return now_us - o.runs_since >= config_.handover_failed_us;
 }
