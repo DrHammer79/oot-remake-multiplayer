@@ -2383,9 +2383,10 @@ def run(a):
                 env[k] = v
             if getattr(a, "solo", False):
                 solo_env(env)   # (no switch, --env or caller's environment turns co-op back on for a --solo start)
-            if host_port(env):
+            if host_port(env) and not getattr(a, "b_joins_in_game", False):
                 # (the in-game host takes the next free port when its own is held, as a player's should: the other game
-                # would join whatever holds it. Looked at before this game starts, and A, the host, starts first)
+                # would join whatever holds it. Looked at before this game starts, and A, the host, starts first. Not for
+                # --b-joins-in-game: B joins with the code A's host copied, which names the port it did get)
                 server_port_free(host_port(env), [])
             told[x] = told_port(env)
             exe = os.path.join(exe_dir(g), "longshot.exe" if WINDOWS else "longshot")

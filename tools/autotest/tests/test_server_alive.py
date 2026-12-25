@@ -246,6 +246,18 @@ class HostInGameHeldPort(unittest.TestCase):
         self.assertEqual((code, started), (1, []))
         self.assertIn("SETUP-FAIL server: port %d is already held by" % port, failed)
 
+    def test_held_port_is_fine_when_b_pastes_the_hosts_code(self):
+        port = own_port()
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.bind(("127.0.0.1", port))
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                code, failed, started = self.boot(tmp, port, "--host-in-game", "--b-joins-in-game")
+        finally:
+            s.close()
+        self.assertEqual(len(started), 1)
+        self.assertIn("no game in this test", failed)
+
     def test_free_port_goes_on_to_the_games(self):
         with tempfile.TemporaryDirectory() as tmp:
             code, failed, started = self.boot(tmp, own_port(), "--host-in-game")
