@@ -1687,6 +1687,58 @@ TEST_CASE("unstuck: 8b: our game has not made the boss: a start point outside th
     CHECK(planned > 0);
 }
 
+// fix-respawn-no-escape: a respawn "to the entrance" in the middle of a boss fight left the game's NoEscape box:
+// "Cannot exit right now." and a warp back in (seen in Morpha's fight: the move to the temple's entrance, then the box).
+TEST_CASE("teleport: the respawn never leaves a boss fight's room") {
+    using CoopTeleport::EntranceRespawn;
+    using CoopTeleport::PlanEntranceRespawn;
+    for (const CoopBoss::Room& room : CoopBoss::Rooms()) {
+        CAPTURE(room.scene);
+        Local in = At(std::string(room.scene).c_str(), room.arrive.x, room.arrive.y, room.arrive.z);
+        in.fighting = true;
+        for (const std::uint8_t self : {std::uint8_t{1}, std::uint8_t{2}, std::uint8_t{16}}) {
+            for (const CoopBoss::Room* fight : {&room, static_cast<const CoopBoss::Room*>(nullptr)}) {  // null: the outro
+                const auto plan = PlanEntranceRespawn(in, fight, self);
+                REQUIRE(plan);
+                CHECK(plan->kind == EntranceRespawn::Kind::fight_arrival);
+                CHECK(plan->start.empty());  // no map change out of it either
+                REQUIRE(plan->place);
+                CHECK(CoopBoss::Inside(room, CoopBoss::Vec{plan->place->x, plan->place->y, plan->place->z}));
+            }
+        }
+        // A partner's fight, our phase not read, and we lie in its room: the same.
+        in.fighting = false;
+        CHECK(PlanEntranceRespawn(in, &room, 2)->kind == EntranceRespawn::Kind::fight_arrival);
+        // Down far outside the door while they fight: the entrance, never pulled into the fight.
+        const Local out = At(std::string(room.scene).c_str(), 500, 500, 500);
+        const auto outside = PlanEntranceRespawn(out, &room, 2);
+        REQUIRE(outside);
+        CHECK(outside->kind == EntranceRespawn::Kind::entrance);
+        CHECK_FALSE(CoopBoss::Inside(room, CoopBoss::Vec{outside->place->x, outside->place->y, outside->place->z}));
+        // No fight here (the boss beaten): the entrance.
+        CHECK(PlanEntranceRespawn(in)->kind == EntranceRespawn::Kind::entrance);
+    }
+}
+
+TEST_CASE("teleport: the respawn and /teleport stay in a mini-boss fight's box") {
+    using CoopTeleport::EntranceRespawn;
+    Local in = At("WaterTemple", 40, 100, 12);
+    in.fight_box = true;
+    const auto plan = CoopTeleport::PlanEntranceRespawn(in, nullptr, 2);
+    REQUIRE(plan);
+    CHECK(plan->kind == EntranceRespawn::Kind::in_place);
+    CHECK(plan->start.empty());
+    CHECK(plan->place->x == 40.0f);
+    // /teleport: to one beside us in that room, not to one far off in the same dungeon.
+    for (const bool far_off : {false, true}) {
+        CAPTURE(far_off);
+        Trip trip;
+        (void)trip.Start(2, "Saria", in, kS);
+        const auto a = trip.Accepted(2, Target("WaterTemple", far_off ? 140.0f : 45.0f, 100, 12), in, kS);
+        CHECK(a.move.has_value() == !far_off);
+    }
+}
+
 TEST_CASE("unstuck: 8c: our boss fight with no room of it here is refused") {
     UnstuckIn in = Free("IceCavern", 0, 100, 0);
     in.local.fighting = true;

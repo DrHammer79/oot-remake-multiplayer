@@ -498,11 +498,25 @@ ArrivalWatch::Act ArrivalWatch::Tick(const std::optional<std::string>& reserved_
     return Again(now_us);
 }
 
-std::optional<EntranceRespawn> PlanEntranceRespawn(const Local& local) {
+std::optional<EntranceRespawn> PlanEntranceRespawn(const Local& local, const CoopBoss::Room* fight_room,
+                                                   std::uint8_t self) {
     if (!local.scene || !local.position) {
         return std::nullopt;
     }
-    const auto start = NearestStart(*local.scene, *local.position);
+    const CoopBoss::Room* const room = fight_room != nullptr && fight_room->scene == *local.scene ? fight_room
+                                       : local.fighting ? CoopBoss::RoomOfScene(*local.scene)
+                                                        : nullptr;
+    // In the fight: ours runs, or we lie in the room of one. Down outside the door is not in it: the entrance.
+    if (false && room != nullptr &&
+        (local.fighting ||
+         CoopBoss::StillInside(*room, CoopBoss::Vec{local.position->x, local.position->y, local.position->z}))) {
+        const CoopBoss::Vec to = CoopBoss::ArrivalFor(*room, self);
+        return EntranceRespawn{EntranceRespawn::Kind::fight_arrival, *local.scene, {}, Vec{to.x, to.y, to.z}};
+    }
+    if (false && local.fight_box) {
+        return EntranceRespawn{EntranceRespawn::Kind::in_place, *local.scene, {}, *local.position};
+    }
+    const auto start = NearestStart(*local.scene, *local.position, room);
     if (!start) {
         return std::nullopt;
     }
@@ -593,6 +607,13 @@ Trip::Actions Trip::Accepted(std::uint8_t number, const coop::protocol::JoinTarg
     if (coop::protocol::other_world(target.scene)) {
         a.lines.push_back("teleport: " + name_ + " is in another world (a Trial of Courage run, or ours is): not moved there");
         return a;
+    }
+    if (false && same && local.fight_box) {
+        const float dx = to.x - local.position->x, dy = to.y - local.position->y, dz = to.z - local.position->z;
+        if (std::sqrt(dx * dx + dy * dy + dz * dz) > kFightBoxNear) {
+            a.lines.push_back("teleport: not out of this fight: win it first");  // fix-respawn-no-escape
+            return a;
+        }
     }
     if (same_only_ && !same) {
         // design-unstuck-row-0143 phase 2: the fall loop's Beside never loads; the asker falls back to its own target

@@ -272,6 +272,15 @@ std::uint32_t OutOfFight(std::uint32_t quest_hash, std::uint32_t value) {
     return ValueAt(*quest, Shown(*quest, *rank)).value_or(value);
 }
 
+const Quest* InOwnFight(const std::function<std::optional<std::uint32_t>(std::uint32_t)>& value) {
+    for (const Quest& quest : Quests()) {
+        const auto now = value(quest.hash);
+        const auto rank = now ? Rank(quest, *now) : std::nullopt;
+        if (rank && OwnStep(quest, *rank)) return &quest;
+    }
+    return nullptr;
+}
+
 std::optional<std::uint32_t> ValueAt(const Quest& quest, std::int32_t rank) {
     if (rank < 0 || static_cast<std::size_t>(rank) >= quest.steps.size()) {
         return std::nullopt;

@@ -1813,7 +1813,7 @@ after the tour's place and was warped in.
   moves her to the Link who finds her.
 - Presets put the step before the fight (`CoopQuests::OutOfFight`): Gohma GoToBossRoom, King Dodongo DungeonStart,
   Barinade Step13, Volvagia MeetBoss, Phantom Ganon Step07. Morpha, Bongo Bongo and Twinrova keep theirs (no NoEscape
-  box named for them); Ganondorf and Ganon's quest has no fight step.
+  box was named for them then; lane logs since show the box asked in Morpha's and Bongo Bongo's fights); Ganondorf and Ganon's quest has no fight step.
 - Solo: no session, no readiness, no take-over: nothing changes.
 
 **Tests.** `boss_test` (readiness per visit), `boss_native_test` (no take-over restart in her three ceiling waits),
