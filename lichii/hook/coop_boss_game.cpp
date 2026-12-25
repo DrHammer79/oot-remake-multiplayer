@@ -1511,11 +1511,9 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
         }
         SayGuesses();
         if (gf.held) {
-            // larvae-targets-2-5: ActorLink::Set changes the link alone; the slot's perceived id still named the player it
-            // had, and the AI's search took them for "the same as before".
-            const std::uint32_t id = CoopTargetHold::PerceivedId(
-                r.key, want, [&guest](std::uint64_t a, void* o, std::size_t n) { return guest.Read(a, o, n); });
-            guest.Write(l->second - CoopBossAim::kSlotLink + CoopTargetHold::kSlotPerceivedId, &id, sizeof id);
+            // larvae-targets-2-5: ActorLink::Set changes the link alone; the game's next own write sets the rest.
+            CoopTargetHold::ForgetPerceived(l->second - CoopBossAim::kSlotLink,
+                                            [&guest](std::uint64_t a, const void* i, std::size_t n) { return guest.Write(a, i, n); });
         }
         CoopPuppet::Call c;
         c.function = main_base + CoopBossAim::kActorLinkSet;

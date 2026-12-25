@@ -9694,6 +9694,7 @@ Input Planner::Plan(std::uint64_t main_base, const std::optional<std::string>& s
         // (NativeKept), never deleted and made again for every short event (the Kakariko gate: ~20 a session).
         const bool native_ok = NativeKept(r);
         bool native = NativeShows(r, show, why);
+        const bool not_carried = native;  // (no hold of our Link or of a third player, no ride: NativeShows)
         const char* park_why = "";  // why the real Player is parked, when `why` (the show state) says none
         if (!native) park_why = "the real Player is not the body shown here";
         bool action_park = false;  // design-boss-target-all-0151 T1: parked only for their action (FightKeep may keep it)
@@ -9908,7 +9909,7 @@ Input Planner::Plan(std::uint64_t main_base, const std::optional<std::string>& s
             t.fight_keep = settings_.fight_keep && parked && plain_show && action_park && !lift_park &&
                            FightKeep(area.has_value(), area.value_or(0.0f), ours);
             const bool for_bosses = !parked || t.fight_keep;
-            if (!for_bosses && settings_.fight_keep && plain_show && (action_park || lift_reach_park) &&
+            if (!for_bosses && settings_.fight_keep && plain_show && not_carried && (action_park || lift_reach_park) &&
                 (!lift_park || lift_reach_park)) {
                 t.fight_keep = FightKeepHelpers(FightHelpers(), area.has_value(), area.value_or(0.0f));
             }

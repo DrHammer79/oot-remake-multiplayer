@@ -232,7 +232,6 @@ TEST_CASE("target hold: larvae-targets: a choice of another player is answered w
     m.Put(kList + 0x50 + 0x20, std::int32_t{2});
     CHECK(CoopTargetHold::PerceivedData(kEnemy, 0, kP2, read) == p2);
     CHECK(CoopTargetHold::PerceivedData(kEnemy, 9, kLink, read) == link);  // (a number past the senses: sense 0)
-    CHECK(CoopTargetHold::PerceivedId(kEnemy, kP2, read) == 22);
 
     Table t;
     t.SetOn(true);
@@ -268,9 +267,15 @@ TEST_CASE("target hold: larvae-targets: a choice of another player is answered w
     CHECK(m.Get<std::uint64_t>(kOut + 0x18) == p2);
     CHECK(m.Get<std::uint8_t>(kOut + 0x20) == 1);
 
+    // Our own Set: the slot perceives nobody, also when the enemy perceives P2, so P2 chosen next is not "the same".
+    REQUIRE(CoopTargetHold::ForgetPerceived(kSlotA, write));
+    CHECK(m.Get<std::uint32_t>(kSlotA + 0xd0) == 0xffffffffu);
+    m.Put(kOut + 0x18, link);
+    REQUIRE(CoopTargetHold::AnswerOutputs(kOut, kSlotA, link, p2, read, write));
+    CHECK(m.Get<std::uint8_t>(kOut + 0x20) == 0);
+
     // P2 leaves (not perceived): as before, refused while the slot holds them, else let through. Back again: answered.
     m.Put(kList + 0x50 + 0x20, std::int32_t{1});
-    CHECK(CoopTargetHold::PerceivedId(kEnemy, kP2, read) == 0xffffffffu);
     CHECK(ask(kLink, kP2, &none) == Answer::skip);
     CHECK(ask(kLink, 0, &none) == Answer::run);
     m.Put(kList + 0x50 + 0x20, std::int32_t{2});
