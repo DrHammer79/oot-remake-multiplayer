@@ -1813,12 +1813,12 @@ void Client::take_held_host(std::uint8_t channel) {
   push(std::move(event));
 }
 
-void Client::owe_count(const proto::FlagEntry& delta) {
+void Client::owe_count(const proto::FlagEntry& delta, bool as_host) {
   if (delta.value == 0) return;
   const FlagKey key = key_of(delta);
   OwedCount& owed = owed_[key];
   const bool back = delta.kind == proto::FlagKind::count_back;
-  const OwedCount::Later next{made_load_, delta.value, back, !back || is_host()};
+  const OwedCount::Later next{made_load_, delta.value, back, !back || as_host};
   if (owed.seq == 0) {
     next_count(owed, next);
     return;
@@ -1923,6 +1923,7 @@ void Client::on_count_ack(const proto::FlagDeltaAck& ack, std::uint8_t channel) 
   const auto it = owed_.find(key);
   if (ack.stream != count_stream_ || it == owed_.end() || it->second.seq != ack.seq) return;  // settled already
   OwedCount& owed = it->second;
+  const std::uint32_t not_ours = owed.in_game ? 0 : owed.change;
   if (owed.later.empty()) {
     owed_.erase(it);
   } else {
@@ -1930,6 +1931,16 @@ void Client::on_count_ack(const proto::FlagDeltaAck& ack, std::uint8_t channel) 
     owed.later.pop_front();
     next_count(owed, later);
     send_counts(false);
+  }
+  if (is_host() && not_ours != 0) {
+    // A give-back our game made as a player: a host's total was to bring it, and we are the host now (A364). Our game
+    // adds it as any player's.
+    Event event;
+    event.channel = channel;
+    event.kind = EventKind::message;
+    event.message = proto::FlagDelta{proto::kPlayerSelf, ack.stream, ack.seq, made_load_,
+                                     proto::FlagEntry{key, proto::FlagKind::count_back, not_ours}};
+    push(std::move(event));
   }
   // As host our game is the count: the server's total here is from before what our game added and stated since (a
   // player's change taken while this ack was on its way went out of our game again, for good).
@@ -1993,7 +2004,7 @@ bool Client::send_flags(std::span<const proto::FlagEntry> flags, bool as_state) 
   return true;
 }
 
-bool Client::set_flags(std::span<const proto::FlagEntry> flags) {
+bool Client::set_flags(std::span<const proto::FlagEntry> flags, std::optional<bool> as_host) {
   if (flags.empty()) return false;
   // One entry per (hash, index) with the last value given, in first-seen order. A count's changes add up, apart from
   // its total: a host's game gives both (its own change, then the total that has it).
@@ -2021,7 +2032,7 @@ bool Client::set_flags(std::span<const proto::FlagEntry> flags) {
   }
   // Count changes are owed until settled, also when made (or handed over) in a drop, and as host: sent before the
   // totals below.
-  for (const proto::FlagEntry& flag : deltas) owe_count(flag);
+  for (const proto::FlagEntry& flag : deltas) owe_count(flag, as_host.value_or(is_host()));
   send_counts(false);
   if (state_ != State::connected) return false;
   if (list.empty()) return true;

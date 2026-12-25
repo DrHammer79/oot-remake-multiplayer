@@ -772,7 +772,10 @@ void FlagWatcher::keep_away(Incoming& message) {
       sum_into(away_.deltas, one);
       if (back) back_waits_.insert(key_of(delta->entry));
     }
-    count_acks_.push_back({delta->player_number, delta->stream, delta->seq, delta->entry});
+    // Player 0: our own give-back from before we hosted (net::Client::on_count_ack), settled already.
+    if (delta->player_number != protocol::kPlayerSelf) {
+      count_acks_.push_back({delta->player_number, delta->stream, delta->seq, delta->entry});
+    }
     return;
   }
   if (const auto* load = std::get_if<protocol::FlagLoad>(&message)) {
@@ -1083,6 +1086,7 @@ std::vector<Outgoing> FlagWatcher::frame(FlagStore& game) {
       // H2: our save decides. What came before it goes with the game it replaced; what came after it is in the save's
       // game, before its values go out.
       sum_into(dropped_counts_, unadded_);
+      short_.clear();  // the spends of the game it replaced
       add_waited(store, std::exchange(after_save_, {}));
       drop_before_save();
     }
@@ -1254,7 +1258,9 @@ void FlagWatcher::handle(FlagStore& store, Incoming& message, Table& answers) {
       apply_state(store, {delta->entry});
       recording_ = false;
     }
-    count_acks_.push_back({delta->player_number, delta->stream, delta->seq, delta->entry});
+    if (delta->player_number != protocol::kPlayerSelf) {  // (0: our own from before we hosted, settled already)
+      count_acks_.push_back({delta->player_number, delta->stream, delta->seq, delta->entry});
+    }
     return;
   }
   if (auto* set = std::get_if<protocol::FlagSet>(&message)) {
