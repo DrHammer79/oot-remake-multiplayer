@@ -4479,7 +4479,7 @@ TEST_CASE("pause menu: Game modes > Heroes vs Villains: the setup page, More rul
     // Not hosting: the lobby's difficulty row, and Start grey ("Start hosting first").
     CHECK(Names(m) == std::vector<std::string>{"Page", "Heroes vs Villains", "Place", "Level", "Rules", "More rules",
                                                "Start"});
-    CHECK(RowNamed(m.view(), "Heroes vs Villains")->value == "Ready to start");
+    CHECK(RowNamed(m.view(), "Heroes vs Villains")->value == "On");   // (A356: nothing is checked before hosting)
     CHECK(RowNamed(m.view(), "Start")->fixed);
     SelectRow(m, "Start");
     CHECK(m.view().help.find("Start hosting first") != std::string::npos);
@@ -4696,6 +4696,50 @@ TEST_CASE("pause menu: Game modes > Heroes vs Villains: the setup page, More rul
     r = m.TakeRequest();
     REQUIRE(r.has_value());
     CHECK(r->text == "/round start");
+}
+
+TEST_CASE("pause menu: Heroes vs Villains: every status row says Ready only when Start would go (A356)") {
+    namespace proto = coop::protocol;
+    Menu m;
+    CoopTitleMenu::Options o;
+    o.hv.on = true;
+    m.Show(o);
+    Session h = Hosting(2);
+    h.rules = true;
+    h.hv = o.hv;
+    h.hv_stage = proto::HvStage::staged;
+    h.self_number = 1;
+    h.sides = {{1, "P1", proto::HvSide::hero}, {2, "P2", proto::HvSide::hero}};
+    const auto says = [&](const char* setup, const char* modes) {
+        m.SetSession(h);
+        m.Open(Page::kHvSetup);
+        CHECK(RowNamed(m.view(), "Heroes vs Villains")->value == setup);
+        CHECK(RowNamed(m.view(), "Start")->fixed == (std::string(setup) != "Ready to start"));
+        m.Open(Page::kGameModes);
+        CHECK(RowNamed(m.view(), "Heroes vs Villains")->value == modes);
+    };
+    says("Not ready", "Not ready");   // no check from the server yet
+    for (std::uint8_t bit = 1; bit != 0 && bit <= proto::kHvSessionPlace; bit = static_cast<std::uint8_t>(bit << 1)) {
+        CAPTURE(static_cast<int>(bit));   // (one of them: nobody is a Villain)
+        h.hv_preflight = proto::HvPreflight{bit, {{1, 0}, {2, 0}}};
+        says("Not ready", "Not ready");
+    }
+    h.hv_preflight = proto::HvPreflight{0, {{1, 0}, {2, proto::kHvCheckModsDiffer}}};
+    says("Not ready", "Not ready");
+    h.hv_preflight = proto::HvPreflight{0, {{1, 0}, {2, 0}}};
+    says("Ready to start", "Ready");
+    // The host's place not entered on this save: the checklist names it too, not "Start is open".
+    o.hv.place = std::string(proto::kHvPlaces[0].scene);
+    m.Show(o);
+    h.hv = o.hv;
+    h.hv_entered = 0u;
+    says("Not ready", "Not ready");
+    m.Open(Page::kHvSetup);
+    SelectRow(m, "Page");
+    m.Press(Input::kLeft);   // (round to the last page)
+    REQUIRE(RowNamed(m.view(), "Place") != nullptr);
+    CHECK(RowNamed(m.view(), "Place")->value == "Not ready");
+    CHECK(RowNamed(m.view(), "All players ready") == nullptr);
 }
 
 TEST_CASE("pause menu: Heroes vs Villains: A flips every two-value row both ways") {
