@@ -255,7 +255,9 @@ feeds them is MVP step 3.
    move his height by place, a step a frame from where he is, through the game's own setter (`CoopHvSpirit::Rise`): his
    controller gave no height for a speed up, nor for its own up input at a full speed (lanes NEXT250, NEXT283: 0 m). The
    setter goes through floors and ceilings (lane NEXT281), so the game's own ray against the scene's ground is cast
-   first (main+0xe66730, `coop_ground_ray.h`) and the step ends short of what it hits (`RiseTo`). One ray, up or down the
+   first (main+0xe66730, `coop_ground_ray.h`) and the step ends short of what it hits (`RiseTo`).
+   The ray is in layer 4, as the game's own casts for the ground: in 0xe it hit nothing (lanes NEXT292, NEXT309), and he
+   went through floors and ceilings. One ray, up or down the
    middle of his body: a ledge's edge beside the middle is left to his controller. Let go, nothing is written and the
    height stays **[game, U14: the steps rise; the stop is not yet seen in a game]**.
    Asking to move (stick, X or B)
