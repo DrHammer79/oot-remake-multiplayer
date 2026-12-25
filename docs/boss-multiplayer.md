@@ -141,7 +141,7 @@ except the split shots below.
   puts it right itself; Ganon's second half sets it when its brain starts, in every game; Morpha's ride, Dark Link's
   berserk and the Flare Dancer's set it in an action or the utility AI, not in the brain. Phantom Ganon needs nothing
   either (read from his files, not seen in a game): his ride is one brain verb. Its branch mounts him and sets
-  `RideHorse` side by side, with no condition on what that game sees, and resets the form when the verb is left. A
+  `RideHorse` side by side, with no wait for a target, and resets the form when the verb is left. A
   copy's brain tree still runs, only its own verb changes are skipped, so the owner's verb takes the copy through the
   same branch. Queen Gohma's change waits for a target of that game's own. The other bosses' and mini-bosses' files change no form.
   Test: `tests/lichii/brain_state_test.cpp`, "gohma-ceiling-0153". Not yet shown in the game.
