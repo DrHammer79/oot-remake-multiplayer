@@ -2082,7 +2082,9 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
     {
         std::vector<std::uint64_t> kept;
         const auto link_at = PlaceOf(guest, link);
-        const bool link_up = link_at && CoopDbno::OurState() == CoopDbno::State::up && !event;
+        // (a Villain's own Link is hidden: no enemy is given him)
+        const bool villain = CoopHvMode::InForce().on && CoopHvSideGame::MySide() == coop::protocol::HvSide::villain;
+        const bool link_up = link_at && CoopDbno::OurState() == CoopDbno::State::up && !event && !villain;
         const std::uint32_t unfit = CoopPuppet::UnfightablePlayers();
         for (const auto& r : taken) {
             kept.push_back(r.key);
@@ -2183,7 +2185,8 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
             if (std::any_of(slot_links.begin(), slot_links.end(), same) && read(slot + 0x20, at.data(), sizeof at) &&
                 read(slot + 0x12c, &follow, 1) && read(slot + 0x10, &record, sizeof record) && record != 0 &&
                 read(record + 0x40, &target, sizeof target) && target != 0) {
-                if (const auto real = PlaceOf(guest, target)) {
+                static std::uint32_t looks = 0;  // (every set of a steered boss is looked at too: a long fight has many)
+                if (const auto real = PlaceOf(guest, target); real && (++looks <= 90 || looks % 100 == 0)) {
                     LOG_INFO(Core, "coop: boss aim: refill: {} s later its target's place is {:.1f},{:.1f},{:.1f}, {:.1f} m "
                              "from the target itself, {}", after, at[0], at[1], at[2], CoopBossAim::Distance(at, *real),
                              (follow & 1) != 0 ? "follow bit set" : "follow bit CLEAR");
