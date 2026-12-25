@@ -266,15 +266,18 @@ float TopFrom(std::optional<double> game_hud_bottom, bool own = false, const Par
 // LabelRoom(frame) 30% of the picture's width as it is now (row 326).
 std::string FitLabel(const std::string& text, float room = kLabelRoom);
 float LabelRoom(const ParentFrame& frame);
-// The dark band behind our light text (bright snow and grass took it): the game's own PaImportantInfo_00, whose picture
-// W_Bg_00 fades out over its left and right parts and is clear above and below its band. So the picture is larger than
-// what it is to darken: kBackInnerX of its width (60% of full dark at those two edges) and kBackInnerY of its height
-// (the whole band).
-inline constexpr float kBackInnerX = 0.6f, kBackInnerY = 0.78f;
+// The dark band behind our light text (bright snow and grass took it): the game's own PaMenuMessage_00, whose picture
+// P_MessageBase_00 (MenuMessageBase_00, 1467 x 240) is black, one picture stretched to any size. Its alpha rises from 0
+// at each side to 0.73 at 14% and is even (0.8 and up) from a quarter in; the top 33 and bottom 31 of its 240 rows are
+// clear. So it is larger than what it is to darken: kBackInnerX of its width and kBackInnerY of its height.
+// (Not PaImportantInfo_00's W_Bg_00, as before NEXT306: that window's picture is full dark in its middle alone and was
+// drawn over a part of the size asked for, a dark block about 90 px wide whatever the text.)
+inline constexpr float kBackInnerX = 0.72f, kBackInnerY = 0.72f;
 inline constexpr float kBackPad = 10.0f;        // the band over the first line's top and under the last one's bottom
-inline constexpr float kBackMinWidth = 300.0f;  // a short text gets the band of one this wide
+inline constexpr const char* kBackPicture = "/P_MessageBase_00";
+inline constexpr const char* kBackText = "/T_Message_00";   // the part's own text: never shown
 struct Backing {
-    std::array<float, 2> at{}, size{};   // the pane's middle and W_Bg_00's size
+    std::array<float, 2> at{}, size{};   // the pane's middle and the picture's size
     bool operator==(const Backing&) const = default;
 };
 // The band behind the box left..right, bottom..top (y up), its middle on the box's.
@@ -282,6 +285,8 @@ Backing BackingFor(float left, float right, float bottom, float top);
 // What the game's SetSize does to `pane`: the size kept at +0x58, then the game's own "size changed". Not a call of
 // SetSize itself: it takes the size in s0 and s1, and a call of ours gives s0 alone. False when it was not kept.
 bool SizePane(Game& game, std::uint64_t pane, const std::array<float, 2>& size);
+// The band's part made ready: its own text hidden, its picture at full alpha (stored at 0.5, too light on snow).
+bool ReadyBack(Game& game, std::uint64_t picture, std::uint64_t text);
 
 // Where a line's pane goes so its (fitted) text starts at kLabelLeft: the pane's middle, in the parent's units.
 float LabelX(const std::string& fitted);

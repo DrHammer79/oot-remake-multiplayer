@@ -6,7 +6,7 @@
 // talk window's MessageDialog_00 in 0.14.3, whose hidden dialog took 1.3 MB of the screens' heap) on a screen of
 // the banner's class UISimpleInfoScreen (reads no pad, slots 5 / 6 open and close it, sort key 2998: every screen of
 // the game's draws over it), its N_Pos_00 stored hidden, and 20 hidden part copies under RootPane: the
-// game's dark band Pa_CoopChatBack_0 (PaImportantInfo_00), the dialogue log's backing Pa_CoopChatBg_0 and scroll mark Pa_CoopChatScroll_0, 8 lines Pa_CoopChatName_0..7 and 8
+// game's dark band Pa_CoopChatBack_0 (PaMenuMessage_00), the dialogue log's backing Pa_CoopChatBg_0 and scroll mark Pa_CoopChatScroll_0, 8 lines Pa_CoopChatName_0..7 and 8
 // Pa_CoopChatText_0..7 (PaEnemyLocation_00: T_Text_00 / T_Text_01, the party HUD's line) and the typing line
 // Pa_CoopChatInput_0. A row's speaker ("Saria:") goes on Pa_CoopChatName_N in the speaker's colour, what was said
 // right after it on Pa_CoopChatText_N in the game's own (phase 5, as the party HUD's names); a wrapped line's later
@@ -290,7 +290,7 @@ private:
     std::array<Pane, kPanes> rows_{};   // Pa_CoopChatText_N, then Pa_CoopChatInput_0 (kInput)
     std::array<Pane, kRows> heads_{};   // Pa_CoopChatName_N
     Pane bg_{}, scroll_{}, back_{};    // back_: the dark band behind the rows (Pa_CoopChatBack_0)
-    std::uint64_t band_ = 0;           // its picture W_Bg_00
+    std::uint64_t band_ = 0;           // its picture (kBackPicture)
     std::optional<CoopPartyHud::Backing> band_now_;
     void SetBand(CoopPartyHud::Game& game, const std::optional<CoopPartyHud::Backing>& want, float alpha);
     std::uint64_t thumb_ = 0;          // Pa_CoopChatScroll_0/P_ScrollBar_00
