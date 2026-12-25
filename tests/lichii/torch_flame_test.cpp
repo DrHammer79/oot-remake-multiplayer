@@ -485,12 +485,15 @@ TEST_CASE("torch look: each effect is placed where the game itself puts it, and 
     REQUIRE(timed.notes.size() == 1);
     CHECK(timed.notes[0].ends_with("the flame plays at 10.00 21.20 30.00"));
 
-    LookWorld plain;  // the chemistry: no turn, the actor's own place
+    LookWorld plain;  // the chemistry: no turn, the bottom of the same capsule
     plain.Want(Plain());
     plain.Frame();
     REQUIRE(plain.placed.size() == 2);
     for (const auto& kv : plain.placed) {
-        CHECK(kv.second == std::array<float, 12>{1, 0, 0, 10, 0, 1, 0, 20, 0, 0, 1, 30});
+        auto m = kv.second;
+        CHECK(m[7] == doctest::Approx(21.2f));
+        m[7] = 0;
+        CHECK(m == std::array<float, 12>{1, 0, 0, 10, 0, 1, 0, 0, 0, 0, 1, 30});
     }
     plain.notes.clear();
     for (std::uint32_t i = 1; i <= plain.serial; ++i) {  // the game ended them

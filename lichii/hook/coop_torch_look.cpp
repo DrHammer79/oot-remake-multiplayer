@@ -94,7 +94,7 @@ CoopPuppet::Call Look::Stop(std::uint64_t handle) const {
     return c;
 }
 
-// Where the game itself puts this torch's effects (the header).
+// In the torch's bowl (the header).
 std::optional<CoopPuppet::Call> Look::Place(CoopPuppet::Guest& guest, std::uint64_t actor, const State& s,
                                             std::uint64_t handle) const {
     std::array<float, 3> at{};
@@ -102,9 +102,9 @@ std::optional<CoopPuppet::Call> Look::Place(CoopPuppet::Guest& guest, std::uint6
     if (!guest.Read(actor + CoopPuppet::addr::kActorPosition, at.data(), sizeof at)) return std::nullopt;
     if (OwnKeys(*s.line)) {
         if (!guest.Read(actor + CoopPuppet::addr::kActorRotation, turn.data(), sizeof turn)) return std::nullopt;
-        for (std::size_t i = 0; i < 3; ++i) at[i] += turn[3 * i + 1] * kTimedCentre;
-        at[1] -= kTimedRadius;
     }
+    for (std::size_t i = 0; i < 3; ++i) at[i] += turn[3 * i + 1] * kBowlCentre;
+    at[1] -= kBowlRadius;
     std::array<float, 15> args{};
     for (std::size_t i = 0; i < 3; ++i) {
         for (std::size_t j = 0; j < 3; ++j) args[4 * i + j] = turn[3 * i + j];
