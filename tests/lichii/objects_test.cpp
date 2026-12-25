@@ -6383,7 +6383,12 @@ TEST_CASE("objects: boss-copy-smooth S2: a boss copy's own asks on its other slo
     CHECK(t.TakeSlotRefused(0x2000) == 2);
     CHECK(t.TakeSlotRefused(0x2000) == 0);
     CHECK(t.RefusedSlotsTotal() == 2);
-    CHECK(t.Take().empty());  // never a slot-0 takeover note
+    const auto asks = t.Take();  // (with their slots: never a slot-0 takeover note)
+    REQUIRE(asks.size() == 2);
+    CHECK(asks[0].address == 0x100);
+    CHECK(asks[0].name == "EyeGuard");
+    CHECK(asks[0].slot == 1);
+    CHECK(asks[1].slot == 3);
     // Made ours: its own plays run on every slot.
     CHECK(t.Update({{0x3010, 0x200, {}}}) == 1);
     CHECK_FALSE(t.Refuse(0x2000, 1, false, "EyeGuard", none));
@@ -6758,6 +6763,221 @@ TEST_CASE("fix-twinrova-takeover-wait-idle-0144 R2: an own play refused in the f
     asks = t.Take();
     CHECK(h.TakeFresh(asks).empty());
     CHECK(asks.size() == 1);
+}
+
+namespace {
+
+// The Mover's part of a hand-over (coop_objects.cpp: Want, PlayStart, GateFrame, then the walk's wakes and plays), with
+// a body per slot. The gate's own table stands beside it.
+struct HandoverWalk {
+    CoopCopyGate::Table gate;
+    CoopCopyGate::Handover handover;
+    std::vector<CoopCopyGate::Wake> wakes;
+    std::vector<PlayWish> plays;
+    std::uint64_t list = 0;
+    std::map<std::int32_t, std::string> body;
+    std::vector<std::string> played;  // every play made, in order
+
+    static PlayWish Old(const char* name, std::int32_t slot = 0) {
+        PlayWish w;
+        w.address = 0x100;
+        w.name = name;
+        w.slot = slot;
+        w.gate = slot == 0;
+        w.boss = true;
+        return w;
+    }
+    void Want(std::vector<PlayWish> next) {
+        plays = std::move(next);
+        ++list;
+        std::erase_if(plays, [&](const PlayWish& p) { return CoopCopyGate::OldPlay(handover, p, list); });
+    }
+    bool GiveBack(const char* name, std::int32_t slot = 0) {
+        gate.Lift(0x100);
+        return CoopCopyGate::GiveBack(handover, wakes, plays, {0x100, name, slot, {}}, list, 1000);
+    }
+    void Release() {
+        CoopCopyGate::EndOldPlays(handover, plays, 0x100, list, 1000);
+        gate.Lift(0x100);
+    }
+    void Play(std::int32_t slot, const std::string& name) {
+        if (body[slot] != name) {
+            body[slot] = name;
+            played.push_back(name);
+        }
+    }
+    void Walk() {
+        auto asks = gate.Take();
+        CoopCopyGate::TakePassed(asks, handover, wakes);
+        for (auto& r : handover.TakeFresh(asks)) {
+            handover.NoteNewer(r.address, r.slot);
+            CoopCopyGate::QueueWake(wakes, {r.address, r.name, r.slot, {}});
+        }
+        std::vector<CoopCopyGate::GateEntry> entries;
+        for (const PlayWish& p : plays) {
+            if (p.gate && handover.MayGate(p.address, list)) {
+                entries.push_back({0x2000, p.address, CoopCopyGate::Pass::none, true});
+            }
+        }
+        gate.Update(entries);
+        handover.Frame(1000);
+        for (const auto& w : std::exchange(wakes, {})) {
+            Play(w.slot, w.name);
+        }
+        for (const PlayWish& p : plays) {
+            if (!CoopCopyGate::OldPlay(handover, p, list)) {
+                Play(p.slot, p.name);
+            }
+        }
+    }
+    // Its own AI's play at the game's slot play (the hook).
+    void Ask(const char* name, std::int32_t slot = 0) {
+        if (gate.JustLifted(0x2000)) {
+            gate.NotePassed(0x2000, slot);
+        }
+        if (!gate.Refuse(0x2000, slot, false, name, [](std::string_view) { return false; })) {
+            Play(slot, name);
+        }
+    }
+};
+
+} // namespace
+
+TEST_CASE("fix-pr-511-handover-r2-0152: a play given back is not covered by the old owner's, whatever the order") {
+    using W = HandoverWalk;
+    const auto copy = [](W& w) {
+        w.Want({W::Old("InGroundWait"), W::Old("Body", 2)});
+        w.Walk();
+        w.Ask("Appear");  // refused: the owner's body is still down
+        w.Walk();
+        REQUIRE(w.body[0] == "InGroundWait");
+        w.played.clear();
+    };
+    {
+        // The bad run (h2e2-volv2-1936, B 31024-31033): a game frame between the give-back and the release.
+        W w;
+        copy(w);
+        CHECK(w.GiveBack("Appear"));
+        w.Walk();
+        CHECK(w.body[0] == "Appear");
+        w.Release();
+        w.Walk();
+        w.Want({W::Old("InGroundWait"), W::Old("Body", 2)});  // (made before the release too)
+        w.Walk();
+        CHECK(w.body[0] == "Appear");
+        CHECK(w.played == std::vector<std::string>{"Appear"});  // once
+    }
+    {
+        // The release first, then the give-back (the session's end); and both before the frame.
+        W w;
+        copy(w);
+        w.Release();
+        CHECK(w.GiveBack("Appear"));
+        w.Walk();
+        w.Walk();
+        CHECK(w.played == std::vector<std::string>{"Appear"});
+    }
+    {
+        // Another slot's.
+        W w;
+        copy(w);
+        CHECK(w.GiveBack("Breath", 2));
+        w.Walk();
+        CHECK(w.body[2] == "Breath");
+        CHECK(w.body[0] == "InGroundWait");
+    }
+    {
+        // Its AI moved on in the very frame of the hand-over: the older play never goes over the newer one.
+        W w;
+        copy(w);
+        CHECK(w.GiveBack("Appear"));
+        w.Ask("AttackSignLoop");
+        w.Release();
+        w.Walk();
+        w.Walk();
+        CHECK(w.played == std::vector<std::string>{"AttackSignLoop"});
+    }
+    {
+        // The same, read before the boss table hands the old one out.
+        W w;
+        copy(w);
+        w.Release();
+        w.Ask("AttackSignLoop");
+        w.Walk();
+        CHECK_FALSE(w.GiveBack("Appear"));
+        w.Walk();
+        CHECK(w.played == std::vector<std::string>{"AttackSignLoop"});
+    }
+    {
+        // Refused in the last frame, after the give-back was noted: only the newest plays.
+        W w;
+        copy(w);
+        w.Ask("AttackSignLoop");
+        CHECK(w.GiveBack("Appear"));
+        w.Walk();
+        w.Release();
+        w.Walk();
+        CHECK(w.played == std::vector<std::string>{"AttackSignLoop"});
+    }
+    {
+        // A copy again: the new owner's plays go on it as on any copy.
+        W w;
+        copy(w);
+        CHECK(w.GiveBack("Appear"));
+        w.Release();
+        w.Walk();
+        w.Want({});
+        w.Want({W::Old("Dive")});
+        w.Walk();
+        CHECK(w.body[0] == "Dive");
+        w.Ask("Appear");
+        CHECK(w.body[0] == "Dive");
+    }
+}
+
+TEST_CASE("fix-pr-511-handover-r2-0152: a door's shown play is no old owner's body, one wake per actor and slot") {
+    CoopCopyGate::Handover h;
+    PlayWish door;
+    door.address = 0x100;
+    door.name = "Open";
+    std::vector<PlayWish> plays{door};
+    CoopCopyGate::EndOldPlays(h, plays, 0x100, 4, 1000);
+    CHECK(plays.size() == 1);
+    CHECK_FALSE(CoopCopyGate::OldPlay(h, door, 4));
+    std::vector<CoopCopyGate::Wake> wakes;
+    CHECK(CoopCopyGate::QueueWake(wakes, {0x100, "A", 0, {}}));
+    CHECK(CoopCopyGate::QueueWake(wakes, {0x100, "B", 2, {}}));
+    CHECK(CoopCopyGate::QueueWake(wakes, {0x100, "C", 0, {}}));
+    REQUIRE(wakes.size() == 2);
+    CHECK(wakes[0].name == "B");
+    CHECK(wakes[1].name == "C");
+}
+
+TEST_CASE("objects: the session's end empties the Mover's lists, and every copy they held is let go") {
+    // Kept, the owner's last 'InGroundWait' went over Volvagia's own given-back 'Appear' again each game frame, and
+    // the gate refused her AI for 2.5 s more.
+    struct Place {
+        std::uint64_t actor = 0;
+    };
+    PlayWish boss;
+    boss.address = 0x100;
+    boss.name = "InGroundWait";
+    boss.gate = true;
+    PlayWish hand = boss;
+    hand.slot = 2;
+    PlayWish door;  // (another player's door command: gates nothing)
+    door.address = 0x400;
+    door.name = "Open";
+    std::vector<PlayWish> plays{boss, hand, door};
+    std::vector<Place> poses{{0x100}, {0x200}};
+    std::vector<std::uint64_t> removes{0x500};
+    std::vector<std::uint64_t> idle{0x300};
+    CHECK(CoopCopyGate::EndWishes(plays, poses, removes, idle) == std::vector<std::uint64_t>{0x100, 0x200, 0x300});
+    CHECK(plays.empty());
+    CHECK(poses.empty());
+    CHECK(removes.empty());
+    CHECK(idle.empty());
+    CHECK(CoopCopyGate::EndWishes(plays, poses, removes, idle).empty());  // (once)
 }
 
 TEST_CASE("objects: enemy-sync phase 3: resting owner -> copy gated -> own play refused -> takeover -> targeting at once") {
