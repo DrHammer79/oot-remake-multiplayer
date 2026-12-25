@@ -388,11 +388,13 @@ struct Glue {
                 for (const auto& note : events.TakeNotes()) {
                     if (note.find(" asked of the game (result ") != std::string::npos) {
                         answer_seen = note.ends_with("(result 0)") ? 0 : 1;
-                        if (!relay_name.empty() && note.find("live event " + relay_name + " ") != std::string::npos) {
-                            relay_name.clear();  // (this line says how it went)
-                            relay_until_us = 1;  // (closed by the next Frame)
-                        }
                         refusal = answer_seen == 0 ? ReadRefusal(guest, main, event_link) : Refusal{};
+                    }
+                    // (asked by link or through its asker's performer, or not asked: this line says how it went)
+                    if (!relay_name.empty() && note.starts_with("live event " + relay_name) &&
+                        (note.find("(result ") != std::string::npos || note.find("not asked") != std::string::npos)) {
+                        relay_name.clear();
+                        relay_until_us = 1;  // (closed by the next Frame)
                     }
                     LOG_INFO(Core, "coop: teleport: {}", note);
                 }
@@ -1001,6 +1003,7 @@ bool RefuseWhileHeld(std::string_view name, std::uint64_t arg, GuestRead read) {
     HeldAsk ask = ReadAsk(name, arg, read);
     Glue& g = TheGlue();
     std::lock_guard lock(g.mutex);
+    g.held_asks.Refused();   // kept or not: the lift is let go, so its asker (or the game) can be heard again
     static int said = 0;
     const auto say = [&](std::string_view what) {
         if (said++ < 40) {
@@ -1012,7 +1015,7 @@ bool RefuseWhileHeld(std::string_view name, std::uint64_t arg, GuestRead read) {
         const auto* scene = ask.Find("NextBanc");
         const auto* start = ask.Find("NextStartPos");
         if (!g.on || !g.by_event || !scene || !scene->text || scene->text->empty() || !start || !start->text) {
-            say("and its scene was not read: only the game can ask it again");
+            say("the lift is let go; its scene was not read: only the game can ask it again");
             return true;
         }
         if (g.map_ask.active()) {
@@ -1033,12 +1036,14 @@ bool RefuseWhileHeld(std::string_view name, std::uint64_t arg, GuestRead read) {
         return true;
     }
     if (AskerRepeats(name)) {
-        say("the game asks it again by itself");
+        say("the lift is let go; the game asks it again by itself");
     } else if (!g.on || !ask.whole) {
-        say("and not all of it was read: only the game can ask it again");
-    } else if (g.held_asks.Keep(std::move(ask), g.scene_now, SteadyUs())) {
+        say("the lift is let go; not all of it was read: only the game can ask it again");
+    } else if (g.held_asks.Keep(std::move(ask), g.scene_now, g.clock.now())) {
         g_held_kept.store(true, std::memory_order_release);
         say("the lift is let go and it is asked again once our Link stands");
+    } else if (!g.held_asks.Has(name)) {
+        say("dropped: other events wait already");
     }
     return true;
 }
@@ -1377,8 +1382,8 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<co
             break;
         }
         if (local.scene) g.scene_now = *local.scene;
-        if (!g.held_asks.empty()) {
-            auto held = g.held_asks.Tick(local, g.map_ask.active() || g.trip.phase() == Trip::Phase::travelling, now);
+        {
+            auto held = g.held_asks.Tick(local, g.map_ask.active() || g.trip.phase() == Trip::Phase::travelling, game_now);
             for (const auto& [name, why] : held.dropped) {
                 LOG_INFO(Core, "coop: teleport: the event {} refused while our Link was held is dropped: {}", name, why);
             }
@@ -1534,7 +1539,7 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<co
                      relay->name);
             std::vector<CoopLiveEvents::Requester::Arg> args;
             for (auto& a : relay->args) args.push_back({std::move(a.name), std::move(a.text), a.flag});
-            g.events.WantWith(relay->name, std::move(args), relay->starter);
+            g.events.WantWith(relay->name, std::move(args), relay->starter, true);
             g.relay_name = relay->name;
             g.relay_until_us = now + Glue::kRelayOpenUs;
         }
@@ -1732,9 +1737,13 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<co
     // warp-held-softlock: the lift frame after this one ends our lift (the game's own drop); asked again every frame
     // until the hands are empty (HandsGate).
     const bool travelling = g.trip.phase() == Trip::Phase::travelling;
-    const bool kept = !g.held_asks.empty();  // carried-warp-269
-    g_leaving.store(g.map_ask.active() || travelling || kept, std::memory_order_release);
-    if (LetGoWanted(local, g.map_ask.phase() == MapAsk::Phase::held || kept, travelling)) {
+    bool refused = false;   // carried-warp-269: a request of the game's waits for the hands
+    {
+        std::lock_guard lock(g.mutex);   // (RefuseWhileHeld: the game's thread)
+        refused = g.held_asks.LetGo();
+    }
+    g_leaving.store(g.map_ask.active() || travelling || refused, std::memory_order_release);
+    if (LetGoWanted(local, g.map_ask.phase() == MapAsk::Phase::held || refused, travelling)) {
         CoopLiftPlayerGame::LetGo();
     }
 }

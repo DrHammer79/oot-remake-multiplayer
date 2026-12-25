@@ -908,7 +908,7 @@ bool HeldAsks::Keep(HeldAsk ask, std::string scene, std::uint64_t now_us) {
         std::any_of(kept_.begin(), kept_.end(), [&](const Kept& k) { return k.ask.name == ask.name; })) {
         return false;
     }
-    kept_.push_back({std::move(ask), std::move(scene), now_us});
+    kept_.push_back({std::move(ask), std::move(scene), now_us, 0});
     return true;
 }
 
@@ -918,9 +918,14 @@ bool HeldAsks::Taken(std::string_view name) {
 
 HeldAsks::Act HeldAsks::Tick(const Local& local, bool map_change, std::uint64_t now_us) {
     Act act;
-    std::erase_if(kept_, [&](const Kept& k) {
+    if (!local.in_hands) let_go_ = false;
+    std::erase_if(kept_, [&](Kept& k) {
+        if (now_us > k.last_us) {
+            if (!local.world_held && !local.menu) k.waited_us += now_us - k.last_us;
+            k.last_us = now_us;
+        }
         const char* why = local.loading_banc || (local.scene && *local.scene != k.scene) ? "the map changed"
-                          : now_us - k.since_us >= kMostUs                              ? "no free frame in 20 s"
+                          : k.waited_us >= kMostUs                                      ? "no free frame in 20 s"
                                                                                         : nullptr;
         if (why != nullptr) act.dropped.emplace_back(k.ask.name, why);
         return why != nullptr;
