@@ -120,6 +120,8 @@ std::atomic<int> g_menu_open{-1};
 // the pad's thread only), when the pad last read with the tree shown (ShowLobby), and the Lobby tab asked for by the
 // menu's Players row (1 the tab's Players page, 2 its Let in page; the pad's next read; F6 too).
 bool g_tree_entered = false;
+bool g_tree_by_a = false;                // (A put the pad on the tree's list, MinusDecide; TreeFollow takes it. g_mutex)
+std::vector<std::string> g_tree_drawn;   // (the tree's buttons' words as last drawn, MinusWords. g_mutex)
 std::atomic<int> g_tree_go{-1};   // (F1's page for the tree, ShowRunPage; TreeFollow opens it)
 std::atomic<std::uint64_t> g_tree_ms{0};   // (TreeSeenStamp at the pad's last read: 0 the tree not shown)
 // native-tabs P3 (L6): the Lobby tab's page wanted from the Multiplayer tab (1 Players, 2 Let in), kept until one of
@@ -2828,6 +2830,7 @@ void MinusWords(void* ctx, std::uint64_t layout, std::uint64_t gen, int tab) {
         return;
     }
     g_minus_texts = texts, g_minus_rows_ms = NowMs();
+    if (tree) g_tree_drawn = rows;
     if (again) g_live_poke = true;
     g_minus_help_text = help;
     g_minus_note_text = note;
@@ -2968,6 +2971,7 @@ void MinusDecide(int tab, int row) {
     // Lobby's buttons alike, LobbyFollow. The Mods tab takes its own.)
     std::lock_guard lock(g_mutex);
     g_page.MinusEnterList();
+    g_tree_by_a = tab == static_cast<int>(MinusPage::kMultiplayer) && g_page.MinusInList();
     g_live_poke = true;
 }
 
@@ -3371,11 +3375,14 @@ void FollowMenu(bool tree = false) {
 // game that ended under Your game) gives the pad to the buttons; the buttons with the pad and the menu elsewhere (Left
 // on a row Left does not change, another tab): the menu back on its first page. On the pad's thread, no lock of ours.
 void TreeFollow() {
-    bool in_list = false;
+    bool in_list = false, by_a = false;
     int row = 0;
+    std::string drawn;
     {
         std::lock_guard lock(g_mutex);
         in_list = g_page.MinusInList(), row = g_page.MinusRow();
+        by_a = std::exchange(g_tree_by_a, false);
+        if (row >= 0 && row < static_cast<int>(g_tree_drawn.size())) drawn = g_tree_drawn[static_cast<std::size_t>(row)];
     }
     if (!CoopPause::NativeOpen()) return;
     using P = CoopPauseMenu::Page;
@@ -3421,9 +3428,11 @@ void TreeFollow() {
     }
     // (native-tabs P5, A7: the menu's row under the button from the menu as it is now, not as the last draw had it: a
     // note row that came between the draw and this press shifted it by one for that press)
-    const std::array<int, kRows> rows = TreeRows(CoopPause::NativeFirst()).menu_row;
-    const int mrow = row >= 0 && row < kRows ? rows[static_cast<std::size_t>(row)] : -1;
-    if (mrow >= 0) {
+    const TreeButtons buttons = TreeRows(CoopPause::NativeFirst());
+    const bool in_rows = row >= 0 && row < kRows;
+    const int mrow = in_rows ? buttons.menu_row[static_cast<std::size_t>(row)] : -1;
+    if (mrow >= 0 && CoopPauseTab::TreePresses(!CoopPause::NativeChild(mrow).rows.empty(), by_a, drawn,
+                                 buttons.rows[static_cast<std::size_t>(row)])) {
         CoopPause::NativeInput(HOS_COOP_MENU_SELECT, mrow);
         CoopPause::NativeInput(HOS_COOP_MENU_CONFIRM);
     }
