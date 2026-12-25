@@ -600,9 +600,9 @@ same mechanism.
 While the world runs under a menu, the game's map change event (`Dm_SY_BancChangeGo`: a loading zone, Longshot's
 teleport) is refused at the request (`CoopPauseWorld::RefuseMapChangeUnderMenu`, the request wrap answers "not taken");
 a loading zone asks again while Link stands in it. Longshot's teleport (its Cheats page, the control `teleport`, the
-play-test `warp` in free play) asks once more 1.5 s later and is then dropped: ask it again once the menu is shut.
+play-test `warp` with no entrance) asks once more 1.5 s later and is then dropped: ask it again once the menu is shut.
 Our own askers never ask under a game menu (`local.menu`): `/teleport` and a map ask (`MapAsk`: the Trial's
-arena, a carried player's map change, the bridge's map change during an event) wait for it, 5 min at most, and
+arena, a carried player's map change, the play-test `warp` with an entrance) wait for it, 5 min at most, and
 the down-but-not-out respawn's entrance change is not asked there (the respawn falls back as for any failed move). Run under the open menu it ended
 in about 1 s with no load, and the player was left on a black screen with no position (NEXT2-101, an adult teleport
 from the Fire Temple with the Multiplayer > Game rules > Difficulty page open). In solo the menu's hold keeps such an
