@@ -152,7 +152,7 @@ std::uint64_t NowMs() {
 
 std::mutex g_mutex;   // everything below
 CoopPauseMenu::Menu g_menu;
-bool g_coop_on = false;      // co-op came with the game's start (coop.ini named a server): not started or stopped here
+bool g_coop_on = false;      // co-op came with the game's start (coop.ini named a server): Leave ends it for this run
 bool g_shown = false;        // the tab shows in Hookshot's menu
 std::atomic<bool> g_shown_any{false};   // g_shown, for the present's and window's threads (TabShown: no co-op lock)
 bool g_native = false;       // the title's own rows show its pages instead (OpenNative): no overlay
@@ -4249,7 +4249,7 @@ void SayOnPage(const char* otherwise) {
     LOG_INFO(Core, "coop: multiplayer tab: the pause menu's Multiplayer page says: {}", t);
 }
 
-constexpr const char* kSayLauncher = "Co-op came with the game's start: start the game again to change it.";
+constexpr const char* kSayLauncher = "Leave this game first (Your game page).";
 constexpr const char* kSayRefused = "Co-op did not start.";
 
 // A title or - menu row's Join: refused, the page says why (also when the refusal comes with a name lookup's answer).
@@ -4308,7 +4308,7 @@ void HostNow() {
     MenuLock lock(__func__);
     FreshMain();
     LOG_INFO(Core, "coop: multiplayer tab: host from the pause menu's Multiplayer page");
-    if (LauncherLive()) {   // (the main page's Host row says why: kByLauncher; not in a game: Host() ends it first)
+    if (LauncherLive()) {   // (the Host page says why: LauncherLines; not in a game: Host() ends it first)
         LOG_INFO(Core, "coop: multiplayer tab: not hosting: co-op came with the game's start");
         SayOnPage(kSayLauncher);
         return;
