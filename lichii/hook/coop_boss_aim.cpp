@@ -131,6 +131,11 @@ bool Keeper::TakeForce(std::uint64_t boss) {
     return it != state_.end() && std::exchange(it->second.force, false);
 }
 
+void Keeper::Later(std::uint64_t boss) {
+    const auto it = state_.find(boss);
+    if (it != state_.end()) it->second.refill_at = 0;
+}
+
 void Keeper::Keep(std::span<const std::uint64_t> bosses) {
     std::erase_if(state_, [&](const auto& e) { return std::find(bosses.begin(), bosses.end(), e.first) == bosses.end(); });
 }
@@ -154,8 +159,8 @@ bool TargetGate::SayMove(std::uint64_t boss) {
 }
 
 TargetGate::Verdict TargetGate::Judge(std::uint64_t boss, std::uint64_t now_us, const Frame& f) {
-    auto [it, fresh] = state_.try_emplace(boss);
-    State& s = it->second;
+    State& s = state_[boss];
+    const bool fresh = !std::exchange(s.judged, true);
     if (!fresh && f.current != s.seen) {
         // Slot 0 changed: our own Set landing (put), or the game's own node choosing (anything else).
         if (f.current != 0 && f.current != s.put) {
@@ -167,22 +172,10 @@ TargetGate::Verdict TargetGate::Judge(std::uint64_t boss, std::uint64_t now_us, 
         if (f.current == s.ours) s.overwritten = false;  // ours again (the game chose it back)
     }
     s.seen = f.current;
-    // (d) gohma-ceiling-stuck-3: the move that must not be cut, by this frame's reading.
-    if (f.moving) {
-        if (!s.move_from || now_us - s.move_seen >= kMoveTailUs) {
-            s.move_from = now_us;
-            s.move_said = false;
-        } else if (f.verb != s.move_verb) {
-            s.move_from = now_us;  // straight into the next move: its own kMoveHoldMaxUs
-        }
-        s.move_verb = f.verb;
-        s.move_seen = now_us;
-    } else if (s.move_from && now_us - s.move_seen >= kMoveTailUs) {
-        s.move_from.reset();
-    }
+    const bool held_move = Moves(boss, now_us, f.moving, f.verb);  // (d)
     if (f.own_target) return Verdict::none;  // fix-morpha-stuck-0153
     if (f.want == 0 || (f.want == f.current && !f.force)) return Verdict::none;
-    if (s.move_from && now_us - *s.move_from < kMoveHoldMaxUs) return Verdict::held_move;  // before every other way in
+    if (held_move) return Verdict::held_move;  // before every other way in
     // bongo-poison-idle: at once, but not again while our own Set of it may still be on its way to slot 0.
     if (f.drop && (f.want != s.put || now_us - s.changed_at >= kReassertUs)) return Verdict::set;
     if (f.held) {
@@ -204,6 +197,24 @@ TargetGate::Verdict TargetGate::Judge(std::uint64_t boss, std::uint64_t now_us, 
     if (f.attacking == true) return Verdict::held_attack;
     if (s.changed_at != 0 && now_us - s.changed_at < kGateDwellUs) return Verdict::held_dwell;
     return Verdict::set;
+}
+
+// gohma-ceiling-stuck-3: the move that must not be cut, by this frame's reading.
+bool TargetGate::Moves(std::uint64_t boss, std::uint64_t now_us, bool moving, std::int32_t verb) {
+    State& s = state_[boss];
+    if (moving) {
+        if (!s.move_from || now_us - s.move_seen >= kMoveTailUs) {
+            s.move_from = now_us;
+            s.move_said = false;
+        } else if (verb != s.move_verb) {
+            s.move_from = now_us;  // straight into the next move: its own kMoveHoldMaxUs
+        }
+        s.move_verb = verb;
+        s.move_seen = now_us;
+    } else if (s.move_from && now_us - s.move_seen >= kMoveTailUs) {
+        s.move_from.reset();
+    }
+    return s.move_from && now_us - *s.move_from < kMoveHoldMaxUs;
 }
 
 void TargetGate::Did(std::uint64_t boss, std::uint64_t actor, std::uint64_t now_us) {

@@ -1401,6 +1401,44 @@ TEST_CASE("boss aim gate: two moves in a row that must not be cut are each held 
     CHECK(judge(19) == V::set);
 }
 
+TEST_CASE("boss aim gate: the other writers of slot 0 wait for the move too, and a held refill comes right after") {
+    using CoopBossAim::TargetGate;
+    using V = TargetGate::Verdict;
+    constexpr std::string_view kGohma = "Enemy_DungeonBoss_Gohma";
+    std::uint64_t t = 1'000'000;
+    TargetGate gate;
+    const auto moves = [&](std::int32_t verb) {
+        return gate.Moves(kBoss, t, CoopBossAim::InUncutMove(kGohma, verb), verb);
+    };
+    CHECK_FALSE(moves(1));
+    for (int f = 0; f < 163; ++f, t += 16'667) CHECK(moves(70));
+    CHECK(moves(4));  // the tail: her Leave writes its flags
+    t += CoopBossAim::kMoveTailUs;
+    CHECK_FALSE(moves(4));
+
+    // A writer asked before the pick was ever judged: the first write of a fight is still not held.
+    TargetGate other;
+    CHECK_FALSE(other.Moves(kBoss, t, false, 1));
+    TargetGate::Frame f;
+    f.want = 0xB0;
+    f.current = 0xA0;
+    f.attacking = false;
+    CHECK(other.Judge(kBoss, t, f) == V::set);
+
+    // The keeper's refill that found her climbing is said again on the next frame, not kRefillUs later.
+    CoopBossAim::Keeper keeper;
+    CoopBossAim::Keeper::Seen seen;
+    seen.sign = 1;
+    seen.actor_target = true;
+    keeper.See(kBoss, t, seen);
+    seen.actor_target = false;
+    keeper.See(kBoss, t += 16'667, seen);
+    REQUIRE(keeper.See(kBoss, t += CoopBossAim::kLostUs, seen).refill);
+    CHECK_FALSE(keeper.See(kBoss, t += 16'667, seen).refill);
+    keeper.Later(kBoss);
+    CHECK(keeper.See(kBoss, t += 16'667, seen).refill);
+}
+
 TEST_CASE("boss aim: the moves that must not be cut are rows of steered bosses, her walk is none") {
     for (const auto& m : CoopBossAim::kUncutMoves) {
         CAPTURE(m.actor);

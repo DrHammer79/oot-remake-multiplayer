@@ -1533,6 +1533,22 @@ std::optional<std::int32_t> MainVerbOf(CoopPuppet::Guest& guest, std::uint64_t a
     return verb;
 }
 
+// gohma-ceiling-0153 (e): every write of slot 0 waits while the boss is in a move that must not be cut, not only the
+// pick (TargetGate::Judge): the refill, the ball rally, woken-by and taken-watch ask here.
+bool WaitsForMove(CoopPuppet::Guest& guest, std::uint64_t key, std::string_view actor, std::uint64_t now_us,
+                  const char* writer) {
+    const auto verb = CoopBossAim::HasUncutMoves(actor) ? MainVerbOf(guest, key) : std::nullopt;
+    if (!TheAimGate().Moves(key, now_us, CoopBossAim::InUncutMove(actor, verb), verb.value_or(-1))) return false;
+    static std::uint32_t lines = 0;
+    static std::uint64_t said_at = 0;
+    if (now_us - said_at >= 1'000'000 && (++lines <= 64 || lines % 100 == 0)) {
+        said_at = now_us;
+        LOG_INFO(Core, "coop: gohma-ceiling-0153: {}: the {} waits for its move (action verb {})", actor, writer,
+                 verb.value_or(-1));
+    }
+    return true;
+}
+
 // One frame of steering: the owner's picks and hits, the copies' facing. At most one ActorLink::Set this frame.
 std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t main_base, std::uint64_t link,
                                       const std::vector<CoopBossWatch::AimRead>& reads,
@@ -1958,7 +1974,8 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
                 const std::uint8_t next = CoopBossRally::NextPick(rally_fit(), *rally.returner, RallyRandom());
                 const std::uint64_t want = next == 0 ? link : copy_of(next);
                 const auto l = slot_links.find(r.key);
-                const bool turn = TheRefiller().Free();  // fix-phantom-target-set-r7-0152: as "no call yet" before
+                // fix-phantom-target-set-r7-0152: as "no call yet" before; in a move: the next frame.
+                const bool turn = TheRefiller().Free() && !WaitsForMove(guest, r.key, r.actor, now_us, "ball rally");
                 if (turn && (main_base == 0 || want == 0 || l == slot_links.end() ||
                              r.kind != CoopBossWatch::aim_addr::kKindActor)) {
                     // Slot 0 cannot be set now: the ball stays at the one who returned it, the reflect goes at once.
@@ -1984,7 +2001,7 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
             // ball at them and not at our Link. Never another player than the ball's, and never one who is down, gone or
             // whose copy is about to be deleted (coop_aim_leave.h moved slot 0 off it: put back, he would aim at nobody).
             if (CoopBossRally::PutsBack(rally, up_and_here(), CoopBossRally::PassHolds()) && TheRefiller().Free() &&
-                main_base != 0) {
+                main_base != 0 && !WaitsForMove(guest, r.key, r.actor, now_us, "ball put back")) {
                 const std::uint64_t want = *rally.target == 0 ? link : copy_of(*rally.target);
                 const auto l = slot_links.find(r.key);
                 if (want != 0 && r.target != want && l != slot_links.end()) {
@@ -2130,7 +2147,9 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
             const auto who = CoopBossAim::RefillWho(link_up, pick);
             const auto l = slot_links.find(r.key);
             const std::uint64_t actor = !who ? 0 : *who == 0 ? link : copy_of(*who);
-            if (who && actor != 0 && l != slot_links.end() && TheRefiller().Free()) {
+            if (WaitsForMove(guest, r.key, r.actor, now_us, "refill")) {
+                TheAimKeeper().Later(r.key);  // as soon as the move ends
+            } else if (who && actor != 0 && l != slot_links.end() && TheRefiller().Free()) {
                 TheRefiller().Ask(r.key, l->second - CoopBossAim::kSlotLink, *who == 0 ? kAskLink : *who, actor, now_us);
                 static std::uint32_t asked = 0;
                 if (++asked <= 16 || asked % 100 == 0) {
@@ -2238,7 +2257,8 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
             using Slot = CoopBossAim::TakenWatch::Slot;
             const auto at = PlaceOf(guest, r.key);
             const auto l = slot_links.find(r.key);
-            const bool may_ask = l != slot_links.end() && TheRefiller().Free();
+            const bool may_ask = l != slot_links.end() && TheRefiller().Free() &&
+                                 !WaitsForMove(guest, r.key, r.actor, now_us, "slot watch");
             // NEXT2-274 case 2: another player's hit woke it: it goes at them.
             const auto stands = [&](std::uint8_t p) {
                 const std::uint64_t copy = may_ask && !event && (unfit >> p & 1u) == 0 ? copy_of(p) : 0;

@@ -537,6 +537,8 @@ public:
     void Filter(std::uint64_t boss, std::uint64_t now_us, std::span<Candidate> candidates) const;
     // Once after an idle: set slot 0 even when it already names the pick.
     bool TakeForce(std::uint64_t boss);
+    // Said::refill of this frame could not be asked (the boss is in a move): say it again on the next one.
+    void Later(std::uint64_t boss);
     void Keep(std::span<const std::uint64_t> bosses);  // bosses not listed are forgotten
     void Forget() { state_.clear(); }
 
@@ -641,6 +643,9 @@ public:
     enum class Verdict : std::uint8_t { none, set, held_attack, held_dwell, reassert, held_move };
     // Called once a frame per steered boss whose slot was read (it also learns the game's own choices).
     Verdict Judge(std::uint64_t boss, std::uint64_t now_us, const Frame& f);
+    // (d) for every other writer of slot 0 (refill, rally, woken-by, taken-watch): this frame's reading of the boss's
+    // move; true: nothing is written into it now. Judge reads it the same way (Frame::moving); twice a frame is fine.
+    bool Moves(std::uint64_t boss, std::uint64_t now_us, bool moving, std::int32_t verb);
     // The Set of want was made this frame.
     void Did(std::uint64_t boss, std::uint64_t actor, std::uint64_t now_us);
     // The held move of this boss has not been said yet (true once per unbroken run of held moves).
@@ -665,6 +670,7 @@ private:
         std::uint64_t move_seen = 0;             // and last seen
         std::int32_t move_verb = -1;
         bool move_said = false;
+        bool judged = false;  // Judge saw it (Moves alone may have made the entry)
     };
     std::map<std::uint64_t, State> state_;
     std::uint32_t game_choices_ = 0;
