@@ -15982,6 +15982,29 @@ TEST_CASE("heroes villains setup: staged until a Start the preflight lets throug
   CHECK(messages_to<HvSetup>(h, 2)[0].stage == HvStage::off);
 }
 
+TEST_CASE("heroes villains setup: the host leaves, the others are checked against the next host, never against none") {
+  Harness h;
+  h.join(1, "Link");
+  h.join(2, "Zelda");
+  h.join(3, "Saria");
+  h.receive(1, ModSettings{0, {{"coop", "heroes_villains", "on"}}}, kChannelSession);
+  h.receive(2, SidePick{1}, kChannelSession);
+  for (const ConnectionId id : {1, 2, 3}) {
+    h.receive(id, ModList{0, {}}, kChannelSession);
+    h.receive(id, HvReady{kHvReadySpirit | kHvReadyKinds, 0}, kChannelSession);
+  }
+  h.run(2 * kSecond);
+  h.clear();
+  h.session.disconnected(1, h.now);
+  h.run(2 * kSecond);
+  const auto checks = messages_to<HvPreflight>(h, 2);
+  REQUIRE_FALSE(checks.empty());
+  for (const auto& check : checks) {
+    CHECK(check.players.size() == 2);
+    for (const auto& p : check.players) CHECK(p.bits == 0);
+  }
+}
+
 TEST_CASE("heroes villains setup: test alone, a joiner after the start, another release, off sends nothing") {
   Harness h;
   h.join(1, "Link");

@@ -3436,6 +3436,7 @@ static void FollowStep() {
             const Part part("found games");
             RefreshFound(now);
         }
+        CoopHvSetupGame::SetPageOpen((g_shown || g_native) && g_menu.page() == CoopPauseMenu::Page::kHvSetup);
         {
             const Part part("local co-op");
             LocalHostStep();
