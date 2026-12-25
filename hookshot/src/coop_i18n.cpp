@@ -974,6 +974,7 @@ constexpr Entry kzh_Hans[] = {
     // Unstuck and Come back where I left (coop_teleport.cpp, coop_teleport_game.cpp)
     {"Unstuck", "脱困"},
     {"To the nearest entrance here (in a boss fight: your boss room spot). Close the menu to go.", "去这里最近的入口（打 Boss 时：你在 Boss 房间的位置）。关上菜单就过去。"},
+    {"Close the menu to use Unstuck", "关上菜单就会脱困"},
     {"Unstuck works once your game is loaded", "等你的游戏载入好才能脱困"},
     {"No Unstuck during a cutscene or a talk", "过场或对话时不能脱困"},
     {"No Unstuck during a round", "对局中不能脱困"},
@@ -2307,6 +2308,7 @@ constexpr Entry kzh_Hant[] = {
     // Unstuck and Come back where I left (coop_teleport.cpp, coop_teleport_game.cpp)
     {"Unstuck", "脫困"},
     {"To the nearest entrance here (in a boss fight: your boss room spot). Close the menu to go.", "去這裡最近的入口（打 Boss 時：你在 Boss 房間的位置）。關上選單就過去。"},
+    {"Close the menu to use Unstuck", "關上選單就會脫困"},
     {"Unstuck works once your game is loaded", "等你的遊戲載入好才能脫困"},
     {"No Unstuck during a cutscene or a talk", "過場或對話時不能脫困"},
     {"No Unstuck during a round", "對局中不能脫困"},
