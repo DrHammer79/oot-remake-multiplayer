@@ -2236,7 +2236,7 @@ TEST_CASE("pause tab: Settings: List my room and Auto-rejoin, under Room name, o
         CHECK(Fits(*r));
     }
     SelectRow(m, "List my room");
-    CHECK(m.view().help.find("public list") != std::string::npos);
+    CHECK(m.view().help.find("Browse games lists your named room") != std::string::npos);
     m.Press(Input::kDecide);   // A flips it
     CHECK(m.options().list_room);
     CHECK(m.TakeRequest()->kind == Request::Kind::kSave);
@@ -2679,7 +2679,7 @@ TEST_CASE("pause tab: Settings: A, Left and Right on Original game (d501ce95: A 
     CHECK(RowNamed(m.view(), "Original game")->kind == RowKind::kToggle);
     CHECK_FALSE(RowNamed(m.view(), "Original game")->on);   // (off unless turned on)
     SelectRow(m, "Original game");
-    CHECK(m.view().help.find("as it came") != std::string::npos);
+    CHECK(m.view().help.find("no co-op, looks or mods") != std::string::npos);
     m.Press(Input::kDecide);   // A flips it, as Left and Right set it
     CHECK(m.options().original_game);
     CHECK(m.TakeRequest()->kind == Request::Kind::kSave);
@@ -3064,8 +3064,8 @@ TEST_CASE("pause tab: Co-op settings' host rows while hosting: the rules in forc
     CHECK(chat(Input::kRight) == "/dbno hold 5.5");
     SelectRow(m, "Revive hearts");
     CHECK(chat(Input::kRight) == "/dbno hearts 3.5");
-    SelectRow(m, "Longer revives in boss fights");   // design-dbno-boss-revive-grow-0142: default On
-    CHECK(RowNamed(m.view(), "Longer revives in boss fights")->on);
+    SelectRow(m, "Longer boss revives");   // design-dbno-boss-revive-grow-0142: default On
+    CHECK(RowNamed(m.view(), "Longer boss revives")->on);
     CHECK(chat(Input::kDecide) == "/dbno boss off");
     s.dbno_boss = false;
     m.SetSession(s);
@@ -3309,7 +3309,7 @@ TEST_CASE("pause tab: Settings: Difficulty: the host changes it, the sliders und
     CHECK_FALSE(RowNamed(m.view(), "Level")->fixed);
     CHECK(RowNamed(m.view(), "Enemy life") == nullptr);   // (not Custom)
     SelectRow(m, "Level");
-    CHECK(m.view().help.find("life 100%, damage 100%, enemies 100%") != std::string::npos);
+    CHECK(m.view().help.find("Enemy life 100%, damage 100%, number 100%") != std::string::npos);
     m.Press(Input::kRight);   // Normal -> Hard
     auto r = m.TakeRequest();
     REQUIRE(r);
@@ -3402,9 +3402,10 @@ TEST_CASE("pause tab: Settings: Difficulty: the host changes it, the sliders und
     CHECK(RowNamed(g.view(), "Level")->value == "Custom");
     CHECK(RowNamed(g.view(), "Custom values") == nullptr);
     REQUIRE(RowNamed(g.view(), "In force: bosses") != nullptr);
+    REQUIRE(RowNamed(g.view(), "In force: enemies") != nullptr);
+    CHECK(RowNamed(g.view(), "In force: enemies")->value.rfind("200% / ", 0) == 0);   // (the values: their own rows)
     SelectRow(g, "Level");
     CHECK(g.view().help.find("Only the host can change it") != std::string::npos);
-    CHECK(g.view().help.find("life 200%") != std::string::npos);
     g.Press(Input::kRight);
     g.Press(Input::kDecide);
     CHECK_FALSE(g.TakeRequest());
@@ -3420,7 +3421,7 @@ TEST_CASE("pause tab: Settings: Difficulty: the host changes it, the sliders und
     CHECK(RowNamed(s.view(), "Scale with players")->value == "On");
     CHECK(Fits(*RowNamed(s.view(), "Scale with players")));
     SelectRow(s, "Level");
-    CHECK(s.view().help.find("For the game you host") != std::string::npos);
+    CHECK(s.view().help.find("Enemy life 100%, damage 100%, number 100%") != std::string::npos);   // (what the next game gets)
     s.Press(Input::kRight);
     r = s.TakeRequest();
     REQUIRE(r);
@@ -3611,8 +3612,7 @@ TEST_CASE("pause tab: Settings: World never pauses, on unless turned off, kept i
     CHECK(m.options().pause_world);
     m.Open(Page::kSettings);
     SelectRow(m, "World never pauses");
-    CHECK(m.view().help.rfind("On: in a game you host, the world keeps going in menus, talks and cutscenes", 0) == 0);
-    CHECK(m.view().help.find("not while you read") != std::string::npos);   // (design-pause-run-v2 owner question 1)
+    CHECK(m.view().help.rfind("On: the world goes on in menus; enemies can hit you there", 0) == 0);
     CHECK(m.view().help.size() <= 160);   // (the caption's room)
     m.Press(Input::kLeft);
     CHECK_FALSE(m.options().pause_world);
@@ -3673,12 +3673,12 @@ TEST_CASE("pause tab: Settings: Shared floor switches says race mode shares none
     m.Open(Page::kSettings);
     SelectRow(m, "Shared floor switches");
     CHECK(m.view().help.find("Race mode") == std::string::npos);
-    CHECK(m.view().help.rfind("On: another player", 0) == 0);
+    CHECK(m.view().help.rfind("On: one player on a floor switch holds it for everyone", 0) == 0);
     SelectRow(m, "Race mode");
     m.Press(Input::kRight);   // race mode chosen for the next Host
     REQUIRE(m.options().race);
     SelectRow(m, "Shared floor switches");
-    CHECK(m.view().help.rfind("Race mode is on, so floor switches are not shared", 0) == 0);
+    CHECK(m.view().help.rfind("Race mode never shares floor switches", 0) == 0);
     SelectRow(m, "Race mode");
     m.Press(Input::kLeft);
     // A host in a race session whose own next choice is no race: the session's mode decides, and no "stop
@@ -3689,7 +3689,7 @@ TEST_CASE("pause tab: Settings: Shared floor switches says race mode shares none
     s.floor_switches = true;
     m.SetSession(s);
     SelectRow(m, "Shared floor switches");
-    CHECK(m.view().help.rfind("Race mode is on, so floor switches are not shared", 0) == 0);
+    CHECK(m.view().help.rfind("Race mode never shares floor switches", 0) == 0);
     CHECK(m.view().help.find("stop hosting") == std::string::npos);
     CHECK(m.view().help.size() <= 160);   // (the caption's room: a longer help is cut)
     // A guest there reads the session's state.
@@ -3708,9 +3708,9 @@ TEST_CASE("pause tab: Settings: Shared floor switches says race mode shares none
     m.Press(Input::kRight);
     REQUIRE(m.options().race);
     SelectRow(m, "Shared floor switches");
-    CHECK(m.view().help.rfind("Race mode is on, so floor switches are not shared", 0) == 0);
+    CHECK(m.view().help.rfind("Race mode never shares floor switches", 0) == 0);
     CHECK(m.view().help.find("This game: On.") != std::string::npos);
-    CHECK(m.view().help.find("holds it down") == std::string::npos);
+    CHECK(m.view().help.find("holds it for everyone") == std::string::npos);
     CHECK(m.view().help.size() <= 160);
 }
 
@@ -3719,18 +3719,18 @@ TEST_CASE("pause tab: Settings: Gold Skulltulas says race mode shares none, chos
     m.Show(CoopTitleMenu::Options{});
     m.Open(Page::kSettings);
     SelectRow(m, "Gold Skulltulas");
-    CHECK(m.view().help.rfind("Shared: a kill drops the token", 0) == 0);
+    CHECK(m.view().help.rfind("Shared: one token pickup counts for everyone", 0) == 0);
     SelectRow(m, "Race mode");
     m.Press(Input::kRight);   // race mode chosen for the next Host
     REQUIRE(m.options().race);
     SelectRow(m, "Gold Skulltulas");
-    CHECK(m.view().help.rfind("Race mode is on, so Gold Skulltulas are not shared", 0) == 0);
+    CHECK(m.view().help.rfind("Race mode never shares Gold Skulltulas", 0) == 0);
     // Live in a session with no race, next Host a race: the note, and this game's own state.
     Session s = Hosting(2);
     s.rules = true;
     m.SetSession(s);
     SelectRow(m, "Gold Skulltulas");
-    CHECK(m.view().help.rfind("Race mode is on, so Gold Skulltulas are not shared", 0) == 0);
+    CHECK(m.view().help.rfind("Race mode never shares Gold Skulltulas", 0) == 0);
     CHECK(m.view().help.find("This game: Shared.") != std::string::npos);
     CHECK(m.view().help.size() <= 160);
     // A race session whose next choice is no race (and Gold Skulltulas set to differ): the session's race decides,
@@ -3743,7 +3743,7 @@ TEST_CASE("pause tab: Settings: Gold Skulltulas says race mode shares none, chos
     s.race = true;
     m.SetSession(s);
     SelectRow(m, "Gold Skulltulas");
-    CHECK(m.view().help.rfind("Race mode is on, so Gold Skulltulas are not shared", 0) == 0);
+    CHECK(m.view().help.rfind("Race mode never shares Gold Skulltulas", 0) == 0);
     CHECK(m.view().help.find("This game: Not shared (race mode).") != std::string::npos);
     CHECK(m.view().help.find("stop hosting") == std::string::npos);
     CHECK(m.view().help.size() <= 160);
@@ -3792,7 +3792,7 @@ TEST_CASE("pause tab: Settings: row 229, the Voice rows say when the microphone 
     m.SetVoiceStatus("(Off in Longshot)", "Voice chat: the others hear nothing.");
     CHECK(Selected(m) == "Proximity voice chat");   // the cursor stays
     CHECK(m.view().help.find("Voice chat: the others hear nothing.") != std::string::npos);
-    CHECK(m.view().help.find(plain) == 0);   // after the row's own help
+    CHECK(m.view().help.find(plain) == std::string::npos);   // the note alone: both do not fit the caption (A386)
     auto names = Names(m);
     const auto at = std::find(names.begin(), names.end(), "Microphone");
     REQUIRE(at != names.end());
@@ -4431,7 +4431,7 @@ TEST_CASE("pause tab: G2: Game rules in the design's order, Down but not out, Sh
     m.Press(Input::kDecide);
     CHECK(m.page() == Page::kDownButNotOut);
     CHECK(Names(m) == std::vector<std::string>{"Down but not out", "Bleed-out time", "Revive hold", "Revive hearts",
-                                               "Longer revives in boss fights"});
+                                               "Longer boss revives"});
     m.Press(Input::kBack);
     CHECK(Selected(m) == "Down but not out");
     SelectRow(m, "Difficulty");
@@ -5443,7 +5443,7 @@ const MapLine kMapMultiplayer[] = {
     // Customize Link
     {"Customize Link > Your name", MapSet::kNone, "D3 A U", "D3 A U", "D2 A U"},
     {"Customize Link > Kokiri Tunic", MapSet::kNone, "D3 A", "D3 A", "D2 A"},
-    {"Customize Link > All parts to the game's own", MapSet::kNone, "D3 A D31", "D3 A D31", "D2 A D31"},
+    {"Customize Link > All parts as in the game", MapSet::kNone, "D3 A D31", "D3 A D31", "D2 A D31"},
     // The title's Host and Join (their pages open straight from the title's buttons)
     {"Who can join", MapSet::kTitleHost, "U7", nullptr, nullptr},   // (Approve joins under Players: fix-public-join-guard-0144)
     {"Heroes vs Villains", MapSet::kTitleHost, "U2", nullptr, nullptr},   // (design-hv-setup-menu-0144)
@@ -6189,7 +6189,7 @@ TEST_CASE("pause tab: Shared items: Item pickups for a guest, in race mode and i
     s.pickups_shared = true;
     m.SetSession(s);
     SelectRow(m, "Item pickups");
-    CHECK(m.view().help.rfind("Race mode is on, so item pickups are not shared", 0) == 0);
+    CHECK(m.view().help.rfind("Race mode never shares item pickups", 0) == 0);
     CHECK(m.view().help.find("This game: Not shared (race mode).") != std::string::npos);
     CHECK(m.view().help.size() <= 160);
     // Heroes vs Villains: the same.
@@ -6197,7 +6197,7 @@ TEST_CASE("pause tab: Shared items: Item pickups for a guest, in race mode and i
     s.hv.on = true;
     m.SetSession(s);
     SelectRow(m, "Item pickups");
-    CHECK(m.view().help.rfind("Heroes vs Villains is on, so item pickups are not shared", 0) == 0);
+    CHECK(m.view().help.rfind("Heroes vs Villains never shares pickups", 0) == 0);
     CHECK(m.view().help.find("This game: Not shared (Heroes vs Villains).") != std::string::npos);
     CHECK(m.view().help.size() <= 160);
 }
