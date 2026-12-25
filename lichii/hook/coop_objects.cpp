@@ -7372,7 +7372,7 @@ private:
             if (fresh_node) {
                 float best = 0.0f;
                 for (const CoopRoomObjects::Placement& p : CoopRoomObjects::Placements()) {
-                    if (p.scene != scene || p.name != s.owner_name) {
+                    if (!CoopRoomObjects::InScene(p.scene, scene) || p.name != s.owner_name) {
                         continue;
                     }
                     const float dx = at[0] - p.place[0];
