@@ -15,6 +15,7 @@
 #include <string_view>
 
 #include "coop_dbno.h"
+#include "coop_lift_player.h"
 
 namespace CoopHvSpirit {
 
@@ -121,16 +122,18 @@ private:
 // design-hv-villain-world-0143 V1 (rows 941 942): the spirit YIELDS while the game owns our Link: in an event or a
 // menu (a text box, a shop, a pickup's text: closed with the game's own A / B) and during one of Link's own acts
 // started by A at a Climb or Crawl prompt (a ladder, a vine, a crawlspace). Yielding, the whole pad goes to the game,
-// no speed of ours is written, the fairy rides along. In an act or an arrival his controller is not in the Free move
-// state and his gravity is 1, Link hidden and no-hit; an event or a menu leaves all that as it was (BodyHold).
+// no speed of ours is written, the fairy rides along. In an act his controller is not in the Free move state and his
+// gravity is 1, Link hidden and no-hit; an event or a menu leaves all that as it was (BodyHold).
 // An act lasts until his main verb has been one of the ground's (CoopBoss::MovableVerb) for kActGroundFrames frames
 // after leaving it, or kActNeverMs when it never left the ground (the climb did not start).
+// The game also starts a climb by itself, when Link moves into vines, a ladder or a ledge: refused in flight (ClimbAsk).
+// One that is on all the same (made a spirit while on a ladder) is an act too, so its own buttons work. Let go in the
+// air, the act is over at once: hidden and with weight he would fall through the floor.
 inline constexpr int kActGroundFrames = 10;
 inline constexpr std::uint64_t kActNeverMs = 1000;
 // After a load (another scene, or the scene unread for kArrivalBlankMs and back) the spirit yields too, until the event
-// the game plays on arrival is over: free, then the event, then free again; kArrivalMs free with no event ends it. In
-// flight between the load and that event, he sank through the floor when the event took him over (warp to Kokiri
-// Forest). The pad stays the spirit's (PadIsGames), so A still opens and takes nothing.
+// the game plays on arrival is over: free, then the event, then free again; kArrivalMs free with no event ends it. He
+// hovers meanwhile (WantsFlight). The pad stays the spirit's (PadIsGames), so A still opens and takes nothing.
 inline constexpr std::uint64_t kArrivalMs = 4000;
 inline constexpr std::uint64_t kArrivalBlankMs = 250;
 enum class YieldWhy : std::uint8_t { none, event_or_menu, act, arrival };
@@ -138,6 +141,17 @@ enum class YieldWhy : std::uint8_t { none, event_or_menu, act, arrival };
 constexpr bool PadIsGames(YieldWhy why) {
     return why == YieldWhy::event_or_menu || why == YieldWhy::act;
 }
+// Whether a spirit has no weight (the Free move state and gravity 0) while no event or menu has him. Hidden he is no-hit,
+// and no-hit with gravity on he falls through the floor, so only his own climb or crawl has gravity. On arrival he had it
+// too, and the arrival's event then kept him so (BodyHold): he fell until it was over (lane NEXT2-275).
+constexpr bool WantsFlight(bool active, YieldWhy why) {
+    return active && why != YieldWhy::act;
+}
+// NEXT2-275: flying into vines, he grabbed them, and neither X nor B freed him: the climb held his place. What becomes of
+// the game's ask for main-slot verb `asked` on a spirit's Link (the action-verb wrap): in flight a climb (vines, a
+// ladder, a ledge) becomes the game's Wait, or is answered as taken when he waits already, as for a carried Link
+// (CoopLiftPlayer::HeldVerb). `refuses`: in flight, no event, menu or act of his own, no A just pressed at a prompt.
+CoopLiftPlayer::HeldAsk ClimbAsk(bool refuses, std::int32_t asked, std::int32_t main_now);
 std::string_view YieldName(YieldWhy why);
 struct YieldInput {
     std::uint64_t now_ms = 0;
@@ -145,6 +159,8 @@ struct YieldInput {
     bool free = false;      // no event, no menu (the frame's own `free`)
     bool a_act = false;     // A pressed (an edge) while the game's A would climb or crawl (AReachesGame)
     bool movable = true;    // our Link's main verb is one of the ground's (CoopBoss::MovableVerb; unread: true)
+    bool climbing = false;  // the main verb is a climb's (CoopEnemyForms::LinkAt::climb)
+    bool in_air = false;    // ... or one of the air's (LinkAt::air)
     bool void_out = false;  // one frame: our Link fell out of the world
     std::string_view scene;  // the scene we are in, also when no spirit; empty: unread (a load)
 };
@@ -158,6 +174,7 @@ public:
 private:
     bool act_ = false;
     bool left_ground_ = false;
+    bool climbed_ = false;
     int ground_frames_ = 0;
     std::uint64_t act_from_ms_ = 0;
     // The arrival is followed whether or not we are a spirit: one can start between the load and its event.
@@ -173,9 +190,9 @@ private:
 // A324 (lane NEXT2-257: made a Villain with a text box open, he fell through the floor until it closed): what the
 // spirit does to our Link's own body (hidden and no-hit; flight = the Free move state and gravity 0) never changes
 // while an event or a menu has him. He stays what he was as it opened: a Hero made a Villain stands there as the game
-// has him, a flying spirit hovers, one on the ground (a climb, an arrival) keeps the ground, one who is a Hero again
-// is given back once it is over. Two of his changes do not wait, and both end in flight, where nothing pulls him down:
-// the possession that ends under the event (its form's anchor gives him the ground back) and a new Link after a load.
+// has him, a flying spirit hovers, one on a ladder or in a crawlspace keeps it, one who is a Hero again is given back
+// once it is over. Hidden and not on such a climb he is always in flight, where nothing pulls him down: also when the
+// possession or the climb ends under the event, or a load brings a new Link.
 // One kind of event is the exception: one that waits until our Link stands on the ground (GroundNeed below). He hangs in
 // the air with no weight, so it would never go on.
 struct BodyWant {
@@ -188,14 +205,13 @@ public:
     // Once a frame. `event`: an event or a menu. `formed`: an enemy form of ours started or live (its own anchor has
     // Link). `arrivals`: Yield::Arrivals. `want`: this frame's state were there no event. `ground`: the event waits for
     // him to stand (GroundNeed): he is the game's whole while it runs, seen too. No-hit with gravity on he falls through
-    // the floor, and the anchor hides him and makes him no-hit as one.
-    BodyWant Step(bool event, bool formed, std::uint32_t arrivals, BodyWant want, bool ground = false) {
+    // the floor, and the anchor hides him and makes him no-hit as one. `climbs`: he is on a ladder or in a crawlspace.
+    BodyWant Step(bool event, bool formed, std::uint32_t arrivals, BodyWant want, bool ground = false,
+                  bool climbs = false) {
         if (!event) {
             now_ = want;
-            from_form_ = formed;
             stood_ = false;
         } else if (formed) {
-            from_form_ = true;
             now_.fly = false;
         } else if (ground) {
             stood_ = stood_ || now_.hide;
@@ -203,10 +219,9 @@ public:
         } else if (stood_) {
             // Its load came with an event still on: the new Link, if he is still to be hidden, flies.
             now_ = {want.hide, want.hide};
-            stood_ = from_form_ = false;
-        } else if (now_.hide && (from_form_ || arrivals != arrivals_)) {
+            stood_ = false;
+        } else if (now_.hide && (!climbs || arrivals != arrivals_)) {
             now_.fly = true;
-            from_form_ = false;
         }
         arrivals_ = arrivals;
         return now_;
@@ -216,7 +231,6 @@ public:
 
 private:
     BodyWant now_;
-    bool from_form_ = false;
     bool stood_ = false;  // `ground` took our hiding off him in this event
     std::uint32_t arrivals_ = 0;
 };

@@ -259,6 +259,9 @@ inline std::optional<CoopHvSpirit::Door> DoorOf(const std::array<float, 3>& at, 
 
 // Any thread: we are a spirit now (the mode on, our side Villain, no form on), as of the last Frame.
 bool Active() noexcept;
+// Any thread: a flying spirit, whose Link starts no climb by himself (CoopHvSpirit::ClimbAsk).
+bool RefusesClimb() noexcept;
+void NoteClimbRefused(std::int32_t verb) noexcept;
 // A Villain has no life of his own (docs/heroes-villains.md "A Villain has no hearts"): with the mode on and our side
 // the Villains', nothing takes our Link's hearts. Any thread.
 bool NoLifeOfOurOwn();

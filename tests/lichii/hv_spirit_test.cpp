@@ -205,6 +205,35 @@ TEST_CASE("hv spirit: a load gives the spirit a new fairy (A314)") {
     CHECK(step("C", true) == 4);
 }
 
+TEST_CASE("hv spirit: in flight the game starts no climb by itself, one under way is the spirit's own act") {
+    using CoopLiftPlayer::HeldAsk;
+    for (const std::int32_t verb : {25, 29, 68, 70, 71}) {  // CliffHold, its jump, Clamber, Climb (vines), ClimbLadder
+        CAPTURE(verb);
+        CHECK(sp::ClimbAsk(true, verb, 1) == HeldAsk::to_wait);
+        CHECK(sp::ClimbAsk(true, verb, 40) == HeldAsk::taken);  // (in Wait already)
+        CHECK(sp::ClimbAsk(false, verb, 1) == HeldAsk::pass);   // (a Hero, an event, his own climb)
+    }
+    for (const std::int32_t verb : {1, 4, 33, 40, 84, 234}) CHECK(sp::ClimbAsk(true, verb, 1) == HeldAsk::pass);
+    // Made a spirit on the vines: an act, so the pad is the game's and he is not in flight.
+    sp::Yield y;
+    sp::YieldInput in;
+    in.spirit = in.free = in.climbing = true;
+    in.movable = false;
+    CHECK(y.Step(in) == sp::YieldWhy::act);
+    CHECK(sp::PadIsGames(sp::YieldWhy::act));
+    for (int i = 0; i < 200; ++i, in.now_ms += 16) CHECK(y.Step(in) == sp::YieldWhy::act);
+    // Let go in the air: flight at once, no fall through the floor.
+    in.climbing = false;
+    in.in_air = true;
+    CHECK(y.Step(in) == sp::YieldWhy::none);
+    CHECK(y.Step(in) == sp::YieldWhy::none);
+    // A at a prompt with the air's verb still read: the act waits for the climb.
+    in.a_act = true;
+    CHECK(y.Step(in) == sp::YieldWhy::act);
+    in.a_act = false;
+    CHECK(y.Step(in) == sp::YieldWhy::act);
+}
+
 TEST_CASE("hv spirit: after a load the spirit yields until the arrival event is over") {
     sp::Yield y;
     sp::YieldInput in;
@@ -276,14 +305,31 @@ TEST_CASE("hv spirit: an event or a menu changes nothing on our Link's body (A32
         CHECK(b.Step(false, false, 1, hero) == hero);
         CHECK_FALSE(b.Held());
     }
-    // A climb or an arrival (on the ground), then an event: the ground stays.
+    // On a ladder or in a crawlspace, then an event: he stays on it; once he is off it, he flies.
     {
         sp::BodyHold b;
         b.Step(false, false, 1, grounded);
-        CHECK(b.Step(true, false, 1, grounded) == grounded);
-        // ... a load under the event: the new Link flies.
-        CHECK(b.Step(true, false, 2, grounded) == flying);
-        CHECK(b.Step(true, false, 2, grounded) == flying);
+        CHECK(b.Step(true, false, 1, grounded, false, true) == grounded);
+        CHECK(b.Step(true, false, 1, grounded, false, false) == flying);
+    }
+    // ... a load under the event: the new Link flies.
+    {
+        sp::BodyHold b;
+        b.Step(false, false, 1, grounded);
+        CHECK(b.Step(true, false, 1, grounded, false, true) == grounded);
+        CHECK(b.Step(true, false, 2, grounded, false, true) == flying);
+        CHECK(b.Step(true, false, 2, grounded, false, false) == flying);
+    }
+    // NEXT2-275: a load, some free frames (the arrival's yield), then the arrival's event. Hidden he always flies.
+    {
+        sp::BodyHold b;
+        CHECK(sp::WantsFlight(true, sp::YieldWhy::arrival));
+        CHECK_FALSE(sp::WantsFlight(true, sp::YieldWhy::act));
+        CHECK_FALSE(sp::WantsFlight(false, sp::YieldWhy::none));
+        const W arrival{true, sp::WantsFlight(true, sp::YieldWhy::arrival)};
+        CHECK(b.Step(true, false, 1, flying, true) == hero);    // (the map change's event: he stands)
+        CHECK(b.Step(false, false, 2, arrival) == flying);      // (loaded, free)
+        for (int i = 0; i < 300; ++i) CHECK(b.Step(true, false, 2, arrival) == flying);
     }
     // In an enemy as it opens: the form's anchor has him, and its end under the event is flight.
     {
