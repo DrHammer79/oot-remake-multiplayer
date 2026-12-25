@@ -286,8 +286,8 @@ enum class GiveStep : std::uint8_t {
     wait,      // the game may still take it
     taken,     // the life is down by it
     settled,   // the game's own hit carried it (its replay is withdrawn already)
-    withdraw,  // refused and never written: the replay still waiting goes, so it cannot land after the frames
-    write,     // the life is written
+    withdraw,  // offered to the game (PendingGive::written), refused, never written to the life: the replay still waiting goes, so it cannot land after the frames
+    write,     // the life is written (a player's hit, or one whose replay never reached the game)
 };
 // The life the hurt leaves: `expect`, never below 0.
 std::int32_t LifeAfter(const PendingGive& give);

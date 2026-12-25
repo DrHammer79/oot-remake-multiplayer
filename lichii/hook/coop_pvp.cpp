@@ -360,7 +360,12 @@ GiveStep StepOf(const PendingGive& give, std::int32_t life, std::uint64_t now_ms
     if (give.write) {
         return GiveStep::write;
     }
-    return give.carried ? GiveStep::settled : GiveStep::withdraw;
+    if (give.carried) {
+        return GiveStep::settled;
+    }
+    // Refused is only what the game was offered: a replay thrown away before it reached our Link's Life (no game frame
+    // for CoopHitReplay::kHitLateMs, a hitch) was never judged, and dropped here the hit would be lost.
+    return give.written ? GiveStep::withdraw : GiveStep::write;
 }
 
 void DropRefused(std::vector<PendingGive>& gives, std::size_t index) {

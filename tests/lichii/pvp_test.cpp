@@ -277,11 +277,13 @@ TEST_CASE("pvp: one bite hurts once: the enemy's copy hit our Link, then the own
     using CoopPvp::Refused;
     // The copy bit first: life 12 -> 8, invincible frames on. The owner's hit comes inside them and is refused.
     std::vector<CoopPvp::PendingGive> gives{Asked({}, 8, 4, 100, Refused::drop)};
+    gives[0].written = true;
     CHECK(CoopPvp::StepOf(gives[0], 8, 499, 400) == GiveStep::wait);
     CHECK(CoopPvp::StepOf(gives[0], 8, 500, 400) == GiveStep::withdraw);  // never written: the life stays 8
     // The copy's bite between the ask and its replay.
     CoopPvp::LinkLifeWatch w;
     gives = {Asked({}, 12, 4, 100, Refused::drop)};
+    gives[0].written = true;
     CHECK_FALSE(w.Follow(gives, 12, 8, /*own_hit*/ true, /*replay_hit*/ false, /*id_read*/ true));
     CHECK(CoopPvp::StepOf(gives[0], 8, 500, 400) == GiveStep::withdraw);
     // The owner's hit alone: the game takes it, one hurt.
@@ -289,6 +291,10 @@ TEST_CASE("pvp: one bite hurts once: the enemy's copy hit our Link, then the own
     gives = {Asked({}, 12, 4, 100, Refused::drop)};
     CHECK_FALSE(w.Follow(gives, 12, 8, false, true, true));
     CHECK(CoopPvp::StepOf(gives[0], 8, 150, 400) == GiveStep::taken);
+    // The game stood still: the replay was thrown away before the game saw it. The hit is not lost.
+    gives = {Asked({}, 12, 4, 100, Refused::drop)};
+    CHECK(CoopPvp::StepOf(gives[0], 12, 3100, 400) == GiveStep::write);
+    CHECK(CoopPvp::LifeAfter(gives[0]) == 8);
     // The hit replay off: the write is the only way to give it.
     CHECK(CoopPvp::WriteWhenRefused(Refused::drop, false));
 }
