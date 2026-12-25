@@ -908,6 +908,8 @@ struct Reads {
     bool menu_open = false;   // the menu manager's own menu_open (coop_hookshot.cpp's kind read)
 };
 void OnScreen(void* ctx, MenuKind (*kind_now)(), Reads (*reads_now)() = nullptr) noexcept;
+// The game ran one frame (the frame site, any menu or none): tells a game that stood still from screens that stopped.
+void NoteFrame() noexcept;
 // A game menu is in front and the world runs under it (this menu's hold let go, nothing else holds the world): our
 // Link's input is held off (the input-off wrap) and PLAYER_STATUS sends neither in_menu nor paused. Any thread.
 bool WorldRuns() noexcept;
