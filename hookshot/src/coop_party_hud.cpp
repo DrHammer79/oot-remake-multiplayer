@@ -793,7 +793,7 @@ void Hud::SetLabel(Game& game, std::size_t index, const std::string& line, float
     if (l.pane == 0) return;
     // Fitted each frame (cheap: one Width unless cut), so a font measured after the line was first set counts too.
     const std::string text = FitLabel(line, LabelRoom(frame_));
-    if (!centre) {   // (a centred line, the foe's, is not in the tags' keep-out box: covered() unchanged)
+    if (!centre) {   // (a centred line, the foe's, is not in covered(): foe_covered() has it)
         cover_right_ = std::max(cover_right_, kLabelLeft + static_cast<float>(CoopNativeUi::Width(text)) * kLabelEm / 100.0f);
     }
     const std::array<float, 2> at{centre ? *centre : LabelX(text), y};
@@ -1148,6 +1148,14 @@ void Hud::StepFoe(Game& game, const Foe& foe, std::uint64_t now_ms) {
         const float row = kStepX * static_cast<float>(std::clamp(hearts, 1, kPerRow));
         SetLabel(game, kFoeLine, text, top - kLabelHeight / 2.0f, 1.0f, nullptr, left + row / 2.0f);
     }
+    if (hearts > 0) {   // (what the rows and the line take, parent units to the canvas: covered()'s way)
+        const float row = kStepX * static_cast<float>(std::min(hearts, kPerRow)), middle = left + row / 2.0f;
+        const float half = std::max(row, static_cast<float>(CoopNativeUi::Width(text)) * kLabelEm / 100.0f) / 2.0f;
+        const float high = text.empty() ? top - kLabelHeight : top;
+        const float low = HeartAt(top, hearts - 1)[1] - kStepY / 2.0f;
+        foe_covered_ = Covered{frame_.left + (middle - half) * frame_.scale_x, frame_.left + (middle + half) * frame_.scale_x,
+                               frame_.top + low * frame_.scale_y, frame_.top + high * frame_.scale_y};
+    }
     // (the glow keyed by the target: another enemy starts at rest; no part-heart log lines, the probe logs its life)
     ShowHearts(game, kFoe, foe.hearts, "(foe " + std::to_string(foe.id) + ")", top, left + kStepX / 2.0f - kFirstX, 1.0f,
                false, now_ms, nullptr);
@@ -1157,6 +1165,7 @@ bool Hud::Step(Game& game, const std::vector<Block>& blocks, std::optional<doubl
                std::vector<std::string>* log, std::uint64_t now_ms, const std::string& own, const Foe* foe) {
     ++steps_, now_ms_ = now_ms;   // (row 411: the line slots' clock; now_ms 0: the steps alone)
     covered_.reset();
+    foe_covered_.reset();
     cover_right_ = 0.0f;
     foe_shown_ = false;
     // The status screen is called into only while it is live (CoopNativeUi::ScreenLive, party-hud-crash-c126): not
