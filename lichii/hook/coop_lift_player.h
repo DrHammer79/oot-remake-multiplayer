@@ -1122,7 +1122,7 @@ public:
     // verbs read 'no lift' for the whole event though its Lifter goes on holding the copy, and the copy, hidden, may not
     // be drawn. Any other event of ours (`other`: a boss's intro, a talk, a map change) ends the lift as before.
     void SetOurEvent(bool passage, bool other = false) {
-        (void)passage;  // (not used yet: the tests fail for the cause)
+        our_event_ = passage && !other;
         if (other) event_us_ = 0;  // (an intro right after the door: no kEventTailUs into it)
     }
     // The event (or the moment after it) kept the carry on the last frame, against the verbs or with no copy drawn.
