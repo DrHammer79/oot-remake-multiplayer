@@ -7,7 +7,7 @@ covered by unit tests only and has not been proven in a game. It is off unless t
 **Turning it on (0.15.0):** the title's Host a game > Heroes vs Villains, or Game rules > Game modes > Heroes vs Villains
 in a session. One page, three parts turned by its Page row:
 
-- **The setup:** the mode (Off / Ready to start / Running), Place (the whole world, or a dungeon this save has entered:
+- **The setup:** the mode (Off / On before hosting / Not ready / Ready to start, only when Start would go / Running), Place (the whole world, or a dungeon this save has entered:
   on Start everyone goes to its entrance), the level, Rules (Casual, Hunt, Match or Custom; More rules holds every value)
   and **Start**. Turning the mode on only gets it ready: nothing changes in the game until the host presses Start. Start
   stays grey, with the first reason as its help, until every check passes; then it puts the mode in force for everyone at
