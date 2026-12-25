@@ -16,6 +16,7 @@
 #include <utility>
 #include <vector>
 
+#include "coop/protocol/messages/objects.hpp"
 #include "coop_boss_watch.h"  // bsc-watch: CoopBossWatch::Read
 #include "coop_hit_taken.h"  // CoopHitReplay::TakenCopy
 
@@ -85,6 +86,10 @@ std::optional<std::int32_t> OurLinkLife();
 // Rows 93/103 (docs/items.md, "The game's own equip"): our Link's actor (Player_Child or Player_Adult) as the
 // object walk last saw it; nothing when no walk saw it in the last 1.5 s. Any thread.
 std::optional<std::uint64_t> OurLinkActor();
+// The "Look there" ping (coop_ping_game.h): the shared object id of an actor of ours, and the actor of a shared
+// object here (0: none). The present thread, as Share.
+std::optional<coop::protocol::ObjectId> IdOfActor(std::uint64_t actor);
+std::uint64_t ActorOfId(const coop::protocol::ObjectId& id);
 // The actor in 'actor''s equipment slot 'slot' (0: the sword hand; 0..7 the hand slots) while present, else 0. Any
 // thread with a guest (design-rogue-item-upgrades-0144: the pieces our Link holds name his hits).
 std::uint64_t HeldPiece(CoopPuppet::Guest& guest, std::uint64_t actor, std::uint32_t slot);

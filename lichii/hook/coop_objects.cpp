@@ -13109,6 +13109,14 @@ void Share(Core::System& system, coop::host::Session* session,
 }
 
 
+std::optional<coop::protocol::ObjectId> IdOfActor(std::uint64_t actor) {
+    return Instance().sync_.IdOf(actor);
+}
+
+std::uint64_t ActorOfId(const coop::protocol::ObjectId& id) {
+    return Instance().sync_.AddressOf(id);
+}
+
 void OwnCountDrops(const std::vector<std::uint32_t>& key_flags) {
     if (key_flags.empty()) {
         return;

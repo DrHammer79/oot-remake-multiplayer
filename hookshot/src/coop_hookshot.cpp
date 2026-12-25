@@ -109,6 +109,8 @@
 #include "coop_dbno_body.h"
 #include "coop_carried_pose.h"
 #include "coop_dbno_game.h"
+#include "coop_ping.h"
+#include "coop_ping_game.h"
 #include "coop_pvp_native.h"
 #include "coop_heroes_villains_game.h"
 #include "coop_hv_side_game.h"
@@ -1432,10 +1434,12 @@ void NativeTags(void* ctx) {
     static std::string label_scene;   // the scene the labels were set in ("" none yet)
     static bool label_want = false;   // our camera want (CoopCamera::SetLabelWanted)
     CoopModPlugins::LabelSnapshot labels = CoopModsRuntime::Labels();
+    // The "Look there" ping's balloons (coop_ping_game.h): labels of ours, ahead of the mods'.
+    const std::vector<CoopPing::Balloon> pings = CoopPing::Balloons();
     CoopModLabels::Plan label_plan;
     float label_width = 0.0f, label_height = 0.0f;
-    const bool labels_run = !labels.empty() || !label_log.Idle();
-    if (!labels.labels.empty()) {
+    const bool labels_run = !labels.empty() || !pings.empty() || !label_log.Idle();
+    if (!labels.labels.empty() || !pings.empty()) {
         // Dropped on a scene change (CurrentMapView's scene name), a warp, a reload and at the title; the mod sets
         // them again. A room change keeps the scene's name: nothing dropped.
         CoopHook::MapView view;
@@ -1458,6 +1462,31 @@ void NativeTags(void* ctx) {
                 CoopModsRuntime::DropLabel(l.mod, l.slot, CoopModLabels::kActorGone, l.serial);
                 labels.gone.push_back({l.mod, l.mod_id, l.slot, CoopModLabels::kActorGone});
             }
+        }
+        // The pings first (over the cap, a mod's label gives way); one whose actor is not there stays at its place.
+        if (!pings.empty()) {
+            std::uint8_t self = 0;
+            for (const auto& row : CoopHook::PlayerList()) {
+                if (row.self) self = row.number;
+            }
+            std::vector<CoopModPlugins::Label> own;
+            for (const auto& p : pings) {
+                own.push_back({static_cast<std::size_t>(-1), std::string(CoopPing::kModId), p.player, p.text,
+                               TagTunicColour(p.player, self), p.at, p.actor, p.height, p.seq});
+            }
+            std::vector<CoopModPlugins::Label> followed = own;
+            if (have_view) {
+                static CoopModLabels::Follow follow_pings;
+                BridgeGuest guest;
+                follow_pings.Step(guest, CoopRuntime::MainBase(), followed);
+            }
+            for (auto& l : own) {
+                for (const auto& f : followed) {
+                    if (f.slot == l.slot) l.at = f.at;
+                }
+                l.actor = 0;
+            }
+            labels.labels.insert(labels.labels.begin(), own.begin(), own.end());
         }
         // Hidden (not dropped) this step: the title or a load, a menu (the + / - menu, any page), our own event, no
         // fresh camera.
@@ -8285,6 +8314,8 @@ COOP_HOOKSHOT_EXPORT uint64_t hos_coop_pad(uint64_t buttons, int32_t stick[4]) n
                               CoopRoguePickUi::kPadUp == CoopPauseTab::kPadUp);
                 pad.buttons = CoopRogueLevels::OnPad(pad.buttons, s, SteadyMs(), raw, raw_x);   // P1: a run's pick (no run: as it came)
                 pad.buttons = CoopRoguePickUi::OnPad(pad.buttons, s, SteadyMs());
+                // The "Look there" ping (coop_ping_game.h): ZL and the other stick's press.
+                pad.buttons = CoopPing::OnPad(pad.buttons, CoopPauseTab::GameMenuUp() || CoopRogueLevels::PageOpen());
                 return CoopEnemyFormsGame::OnPad(pad.buttons, s, SteadyMs());
             });
         // (a test's view, LICHII_COOP_TEST_STATE: the last pad that came with buttons, and what the game got of it)

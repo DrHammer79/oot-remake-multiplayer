@@ -2270,6 +2270,15 @@ std::vector<Sync::PropHere> Sync::PropsHere() const {
     return out;
 }
 
+std::uint64_t Sync::AddressOf(const proto::ObjectId& id) const {
+    for (const auto& [address, o] : objects_) {
+        if (o.id == id) {
+            return address;
+        }
+    }
+    return 0;
+}
+
 std::optional<proto::ObjectId> Sync::IdOf(std::uint64_t address) const {
     const auto it = objects_.find(address);
     if (it == objects_.end()) {
