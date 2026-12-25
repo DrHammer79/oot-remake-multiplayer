@@ -487,7 +487,7 @@ TEST_CASE("co-op ended: every note goes through SetEndNote, and the chat has the
     CHECK(count("SetEndNote({CoopPauseTab::kHostEndedSays});") == 1);
     CHECK(count("SetEndNote({CoopPauseTab::kGaveUpSays});") == 1);
     CHECK(count("SetEndNote({says});") == 1);   // (the link loop)
-    CHECK(count("SetEndNote({\"Turned away: \"") == 1);
+    CHECK(count("SetEndNote({CoopTitleMenu::TurnedAwayLine(") == 1);
     CHECK(count("SetNote({\"Co-op stopped") == 0);
     CHECK(count("    SaySaveInChat();") == 3);   // (Leave, the tries given up, the walk not there)
     // guest-leave-to-title-0153: only the player's own Leave and the Title screen row walk; the three ends nobody asked

@@ -243,11 +243,8 @@ void OnEvent(const coop::net::Event& event, coop::net::Client& client) {
         if (event.kind == EventKind::refused && event.refuse_reason == proto::RefuseReason::name_taken) {
             ++g.names_taken;
         }
-        if (g.seen.host_ended) {
-            g.Line(g.seen.refused);   // (no refusal: the host ended the session, plainly)
-        } else if (!g.seen.refused.empty()) {
-            g.Line("refused: " + g.seen.refused);   // the full reason in the chat (the tabs show its first part)
-        }
+        // the full reason in the chat (the tabs show its first part); what the host did, plainly
+        if (!g.seen.refused.empty()) g.Line(coop::net::refuse_line(event));
         return;
     case EventKind::player_left:
         g.host_mutes.erase(event.player);

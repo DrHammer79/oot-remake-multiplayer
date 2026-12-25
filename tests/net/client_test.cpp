@@ -1251,6 +1251,15 @@ TEST_CASE("client: every refusal reason the protocol has is named") {
   CHECK(refuse_reason_text(proto::RefuseReason::not_let_in).starts_with("the host did not let you in"));
   CHECK(refuse_reason_text(proto::RefuseReason::wrong_coop_version).starts_with("another co-op version"));
   CHECK(refuse_reason_text(proto::RefuseReason::host_ended) == "the host ended the session");
+  // The chat's line: "refused" only for a join turned away, never for what the host did.
+  Event event;
+  event.refuse_reason = proto::RefuseReason::server_full;
+  CHECK(refuse_line(event) == "refused: server full");
+  for (const auto reason : {proto::RefuseReason::kicked, proto::RefuseReason::banned, proto::RefuseReason::not_let_in,
+                            proto::RefuseReason::host_ended}) {
+    event.refuse_reason = reason;
+    CHECK(refuse_line(event).starts_with("the host "));
+  }
   CHECK(refuse_reason_text(proto::RefuseReason::wrong_world).find("randomizer seed") != std::string_view::npos);
   CHECK(refuse_reason_text(proto::RefuseReason::world_not_ready).find("checking its randomizer seed") !=
         std::string_view::npos);
