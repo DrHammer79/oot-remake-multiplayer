@@ -277,6 +277,7 @@ private:
 // fix-ganon-p2-starter-0144 P1: the boss body whose performer must ask `setting` in our game, as the boss's own
 // StartEvent does (its flow finds an anchor through the starter's links; by name alone it waits there, black):
 // GetMasterSword -> Enemy_DungeonBoss_Ganon; BossDie_2 and BossBind0 -> Enemy_DungeonBoss_Ganon_SecondHalfBattle.
+// guest-black-0153: the eight room bosses' death settings too (EventPlayerWarpToStarterLinkAnchor, IsWaitEnd).
 // Empty: any other setting, asked as before.
 std::string_view StarterBody(std::string_view setting);
 // fix-held-intro-asker-0153: the place of the room's EventRequestActor that asks `setting`, a boss's own appear setting

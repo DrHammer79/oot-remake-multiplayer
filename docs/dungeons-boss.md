@@ -500,6 +500,12 @@ game could never finish: a black screen, no fade back, no warp.
   nothing asked again`), and that player's warp does nothing until their Link leaves the dungeon (#88). A copy
   deleted by its owner's dead remove (gone, not dead here) reads removed alive (row 114 below), so it never gets a
   setting that would wait for it. Our own game taking the death setting itself ends the wait.
+- **The death setting is asked by the boss itself (guest-black-0153, all eight room bosses).** The setting's flow has
+  the step `EventPlayerWarpToStarterLinkAnchor`, which finds its anchor through the event's starter and is waited for.
+  Asked by name alone there is no starter: in the one stuck run read, the guest's game asked it so and the event never
+  ended (a black screen). It is now asked through our own boss's event performer (`StarterBody`, `WantByBody`), as her
+  own AI does. No boss actor here any more: not asked, one log line, no death cutscene here. Ganondorf's, Nabooru's
+  and the sisters' merge settings have no such step. Not proven in game.
 - **One death cutscene per game (review-boss-0114 risk 3).** The first version asked the setting again when the copy
   died after the flow alone, so its death cutscene played a second time. That re-ask is gone, and nothing else may
   play it twice: once our game took a boss's death (the flow or a setting, ours or its own logic's: `death_played`),
