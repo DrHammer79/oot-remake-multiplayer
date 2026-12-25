@@ -2953,6 +2953,15 @@ TEST_CASE("hookshot: forms-solo-0153: Enemy forms run with no session") {
         CAPTURE(part);
         CHECK(parts.find(part) != std::string::npos);
     }
+    // A form left over from a session whose kind the own save has not unlocked: judged after the own unlocks are read,
+    // before the forms' frame (which takes the ask). The session's frame notes the form after its own forms' frame.
+    const auto judged = parts.find("CoopEnemyFormsGame::EndSessionForm(reading.has_value());");
+    REQUIRE(judged != std::string::npos);
+    CHECK(judged > parts.find("CoopEnemyFormsUnlock::Frame("));
+    CHECK(judged < parts.find("CoopEnemyFormsGame::Frame("));
+    const auto noted = hook.find("CoopEnemyFormsGame::NoteSessionForm();");
+    REQUIRE(noted != std::string::npos);
+    CHECK(noted > hook.find("CoopEnemyFormsGame::Frame(view.game ? base_ : 0"));
     // The heart gauge's caller: registered once a game run, whoever asks first (the callers' list only grows).
     const auto gauge = hook.find("static void UseLifeGaugeCaller(u64 base) {");
     REQUIRE(gauge != std::string::npos);

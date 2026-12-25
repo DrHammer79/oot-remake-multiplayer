@@ -235,6 +235,11 @@ std::optional<std::int32_t> PossessedLife() noexcept;
 // End the form that is on, as the forms button would; with none on, a possession's start asked by StartFor is taken
 // back (no form comes after a refused or ended take).
 void EndForm() noexcept;
+// The session's frame, after Frame: whether our form is on, so the first frames with no session know it came from one.
+void NoteSessionForm() noexcept;
+// The frame with no session, before Frame and after the own unlocks are read: ends a form left over from the session
+// whose kind the own save has not unlocked (CoopEnemyForms::EndsWithSession). `in_play`: our Link is read.
+void EndSessionForm(bool in_play);
 // The live form's life ran out (its death plays; any thread).
 bool OurFormDied() noexcept;
 // Heroes vs Villains (any thread): a hit on our form; the player's own end of a possession then waits
