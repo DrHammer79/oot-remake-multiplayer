@@ -7677,6 +7677,9 @@ TEST_CASE("meg-wipe-0153: Meg made ours with her doubles alive goes home first, 
         b.owner = role == Role::owner ? 1 : 2;
         return b;
     };
+    BossAction walk;
+    walk.slot = 0;
+    walk.verb = 3;
     const auto brain = [&g](std::int32_t v) { g.Write(kBsa + addr::kBsaBrainVerb, &v, 4); };
     const auto next = [&](Table& t, const char* animation, std::uint64_t frames) -> std::optional<std::uint64_t> {
         for (std::uint64_t i = 0; i < frames; ++i) {
@@ -7697,7 +7700,7 @@ TEST_CASE("meg-wipe-0153: Meg made ours with her doubles alive goes home first, 
         t.SetOn(true, true);
         brain(in);
         t.Publish({meg(Role::copy, "SideWalk")});
-        t.Receive(kActor, BossBsa{3, 12, BossAction{0, 3}, {}});
+        t.Receive(kActor, BossBsa{3, 12, walk, {}});
         for (int i = 0; i < 8; ++i) {
             t.Publish({meg(Role::copy, "SideWalk")});
             if (t.Step(g, false, 0, kMain)) (void)t.Step(g, true, 0, kMain);
@@ -7711,7 +7714,7 @@ TEST_CASE("meg-wipe-0153: Meg made ours with her doubles alive goes home first, 
         t.SetOn(true, true);
         brain(12);
         t.Publish({meg(Role::copy, "SideWalk")});
-        t.Receive(kActor, BossBsa{3, 12, BossAction{0, 3}, {}});
+        t.Receive(kActor, BossBsa{3, 12, walk, {}});
         for (int i = 0; i < 8; ++i) {
             t.Publish({meg(Role::copy, "SideWalk")});
             if (t.Step(g, false, 0, kMain)) (void)t.Step(g, true, 0, kMain);
