@@ -15,6 +15,7 @@
 #include <string>
 #include <vector>
 
+#include "coop_difficulty.h"
 #include "coop_i18n.h"
 #include "coop_list_pages.h"
 #include "coop_look_menu.h"
@@ -402,6 +403,96 @@ TEST_CASE("coop i18n: the difficulty line fits the chat's room") {
         return w;
     };
     CHECK(width(zh) <= width(en) * 0.75f);
+}
+
+// A306: the notice was two banner pages, the first ending "damage 157%, ...". Now each notice is one whole page of the
+// widened banner, with the longest level, 16 players and the highest values, in every language, by the guessed widths
+// (at least the font's own).
+TEST_CASE("coop i18n: the difficulty notices are each one whole banner line at their longest") {
+    CoopNativeUi::ResetFontWidths();
+    namespace proto = coop::protocol;
+    CoopDifficulty::Values top;
+    top.hp_pct = proto::kMaxHpPct, top.damage_pct = proto::kMaxDamagePct, top.count_pct = proto::kMaxCountPct;
+    top.boss_hp_pct = proto::kMaxBossHpPct, top.boss_damage_pct = proto::kMaxDamagePct;
+    for (const auto preset : {CoopDifficulty::Preset::easy, CoopDifficulty::Preset::normal, CoopDifficulty::Preset::hard,
+                              CoopDifficulty::Preset::custom}) {
+        for (const std::size_t players : {std::size_t{1}, std::size_t{16}}) {
+            CoopDifficulty::Choice choice;
+            choice.preset = preset, choice.auto_scale = true;
+            const auto notices = CoopDifficulty::Notices(choice, top, players);
+            CHECK(notices.size() == 2);
+            for (const std::string& en : notices) {
+                CHECK(CoopNativeUi::BannerPages(en, CoopNativeUi::kBannerWideWidth) == std::vector<std::string>{en});
+                for (const char* code : {"zh-Hans", "zh-Hant"}) {
+                    const std::string zh = CoopI18n::Tr(ByCode(code), en);
+                    CAPTURE(zh);
+                    CHECK(zh != en);
+                    CHECK(zh.find("player") == std::string::npos);
+                    CHECK(zh.find(CoopDifficulty::PresetName(preset)) == std::string::npos);
+                    CHECK(CoopNativeUi::BannerPages(zh, CoopNativeUi::kBannerWideWidth) == std::vector<std::string>{zh});
+                }
+            }
+        }
+    }
+}
+
+// NEXT294: on a banner at the game's own width (a pack without the wide strip) the notice was "Difficulty: Easy, 2
+// players: life ..." and "... 112%, damage 52%, enemies 125%". A page never ends between a number and its word: the
+// notice itself, and every text we have in every language with 500 in each gap, on both banner widths.
+TEST_CASE("coop i18n: a banner page never ends between a number and its word") {
+    CoopNativeUi::ResetFontWidths();
+    const auto bodies = [](const std::string& text, std::size_t width) {
+        auto pages = CoopNativeUi::BannerPages(text, width);
+        for (std::size_t k = 0; k < pages.size(); ++k) {
+            CHECK(CoopNativeUi::Width(pages[k]) <= width);
+            if (k > 0) pages[k].erase(0, 4);                                      // "... "
+            if (k + 1 < pages.size()) pages[k].resize(pages[k].size() - 4);       // " ..."
+        }
+        return pages;
+    };
+    const auto digit = [](char c) { return c >= '0' && c <= '9'; };
+    const auto letter = [](char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'); };
+    // (a Chinese letter's lead byte is E4 to E9; its punctuation's E3 or EF)
+    const auto chinese = [](const std::string& s, std::size_t at) {
+        const auto c = static_cast<unsigned char>(s[at]);
+        return c >= 0xE4 && c <= 0xE9;
+    };
+    std::size_t paged = 0;
+    const auto check = [&](const std::string& text) {
+        for (const std::size_t width : {CoopNativeUi::kBannerWidth, CoopNativeUi::kBannerWideWidth}) {
+            const auto pages = bodies(text, width);
+            for (std::size_t k = 1; k < pages.size(); ++k) {
+                ++paged;
+                const std::string &a = pages[k - 1], &b = pages[k];
+                CAPTURE(a);
+                CAPTURE(b);
+                REQUIRE(!a.empty());
+                REQUIRE(!b.empty());
+                const bool word_before = letter(a.back()) || (a.size() >= 3 && chinese(a, a.size() - 3));
+                CHECK_FALSE((word_before && digit(b.front())));
+                const std::string last = a.substr(a.find_last_of(' ') + 1);
+                const bool number = std::all_of(last.begin(), last.end(), digit);
+                CHECK_FALSE((number && (letter(b.front()) || chinese(b, 0))));
+            }
+        }
+    };
+    CHECK(bodies("Difficulty: Easy, 2 players: life 112%, damage 52%, enemies 125%", CoopNativeUi::kBannerWidth).front() ==
+          "Difficulty: Easy, 2 players: life 112%,");
+    check("Difficulty: Easy, 2 players: life 112%, damage 52%, enemies 125%");
+    check("Difficulty: Custom, 16 players: life 500%, damage 400%, enemies 300%");
+    const auto filled = [](std::string s) {
+        for (std::size_t at = 0; (at = s.find("{}", at)) != std::string::npos;) s.replace(at, 2, "500");
+        return CoopNativeUi::Clean(s, CoopNativeUi::kTextBytes);
+    };
+    for (const char* code : {"zh-Hans", "zh-Hant"}) {
+        const CoopI18n::Lang* lang = ByCode(code);
+        REQUIRE(lang != nullptr);
+        for (int i = 0; i < lang->count; ++i) {
+            check(filled(lang->entries[i].en));
+            check(filled(lang->entries[i].text));
+        }
+    }
+    CHECK(paged > 100);   // (the texts do need pages: the check is not empty)
 }
 
 TEST_CASE("coop i18n: the chat's refusal line says its reason too") {
@@ -1302,6 +1393,7 @@ std::vector<std::string> EveryPageHelps() {
                                      : CoopPauseMenu::Menu::ReportState::Picture::kReady;
             if (k >= 6) report.with = "Riley";
             m.SetReport(report);
+            m.SetInputRows("Controller: all", "Keyboard + mouse: window in front");   // (A304: these rows only show then)
             m.Open(static_cast<Page>(p));
             const std::size_t rows = m.view().rows.size();
             for (std::size_t r = 0; r < rows && r < 64; ++r) {
@@ -1319,17 +1411,21 @@ std::vector<std::string> EveryPageHelps() {
 
 TEST_CASE("coop i18n (help pages): no help of any page turns its page inside a clause, English and Chinese") {
     const std::vector<std::string> helps = EveryPageHelps();
-    std::size_t arena = 0, dbno = 0;
+    std::size_t arena = 0, dbno = 0, short_ones = 0;
     for (const std::string& en : helps) {
         const bool is_arena = en.rfind("Where the run is fought", 0) == 0, is_dbno = en.rfind("On: at no hearts", 0) == 0;
-        arena += is_arena, dbno += is_dbno;
+        // (A304: read as cut on their first page: the question's answer, or the rest of the choices, came 6 s later)
+        const bool is_short = en.rfind("Which controller this game reads", 0) == 0 ||
+                              en.rfind("The host's room name, IP address", 0) == 0 ||
+                              en.rfind("Joins your last friend's game again", 0) == 0;
+        arena += is_arena, dbno += is_dbno, short_ones += is_short;
         std::vector<std::string> texts{en};
         for (const char* code : {"zh-Hans", "zh-Hant"}) {
             if (std::string zh = Line(*ByCode(code), en.c_str()); !zh.empty()) texts.push_back(std::move(zh));
         }
         for (const std::string& text : texts) {
             const std::size_t count = CheckHelpPages(text);
-            if (is_arena || is_dbno) CHECK_MESSAGE(count == 1, "past the caption's 4 lines: " << text);
+            if (is_arena || is_dbno || is_short) CHECK_MESSAGE(count == 1, "past the caption's 4 lines: " << text);
             const std::vector<std::string> pages = CoopModsTab::HelpPages(text);
             for (std::size_t i = 0; i + 1 < pages.size(); ++i) {
                 bool stop = false;
@@ -1342,6 +1438,15 @@ TEST_CASE("coop i18n (help pages): no help of any page turns its page inside a c
     }
     CHECK(arena == 1);
     CHECK(dbno == 1);
+    CHECK(short_ones == 3);
+}
+
+// A304: the focus frame stands on a row's right part, and "/side hero, /side villain, /side switch" ran up to it.
+TEST_CASE("coop i18n: a command's row on the Commands page ends before the focus frame") {
+    const std::size_t touches = CoopNativeUi::Width("/side hero, /side villain, /side switch");
+    for (const auto& c : CoopPauseMenu::Commands()) {
+        CHECK_MESSAGE(CoopNativeUi::Width(c.typed) * 100 <= touches * 95, c.typed);
+    }
 }
 
 TEST_CASE("coop i18n: Wait for the party, its help and the /wait commands' helps have their Chinese") {

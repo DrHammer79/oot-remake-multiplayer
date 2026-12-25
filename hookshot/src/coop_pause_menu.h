@@ -47,7 +47,7 @@ enum class Page { kMain, kHost, kJoin, kLocal, kSettings, kCommands, kCustomize,
                   // design-hv-setup-menu-0144: Heroes vs Villains' setup page (from Game modes and the title's Host a
                   // game) and its More rules (the values' pages)
                   kHvSetup, kHvRules,
-                  // design-ingame-bug-report-0153: Report a problem (the first page's row, or the window's key in play)
+                  // design-ingame-bug-report-0153: Report a problem (Settings' row, or the window's key in play)
                   kReport };
 
 // The chat's commands, as the Commands page lists them (docs/setup.md "Chat
@@ -586,13 +586,13 @@ public:
     // page keeps Your name and says where the colours are; the main page's Customize Link row says it too.
     void SetSnailHome(bool on) { snail_home_ = on; }
     // design-custom-models-0145 phase 2: the custom models the puppet pack has (the kit's LICHII_COOP_MODELS) and the one
-    // worn since this start (LICHII_COOP_SKIN; "" Link). With one or more: the main page's Model row (Left and Right:
+    // worn since this start (LICHII_COOP_SKIN; "" Link). With one or more: Settings > You's Model row (Left and Right:
     // Link, then each; saved at once, worn from the next start) with a Restart row while the choice is not the one
     // worn, and Settings > You's "Show others' custom models". None: neither (the game as without them).
     void SetModels(std::vector<std::string> ids, std::string worn);
     const std::string& ModelChosen() const { return model_; }
     bool SnailHome() const { return snail_home_; }
-    static constexpr const char* kSnailHomeNote = "Link's colours are on the Characters tab: press L, pick Link, then Customize.";
+    static constexpr const char* kSnailHomeNote = "Link's colours are on the Characters tab: pick Link there, then Customize.";
     // (fix-menu-help-fit-0141-2: two note lines on the page, each within a list line; after every row's help they ran
     // past the - page's 4 lines)
     static constexpr const char* kCharacterNote = "A character is picked: these show on Link.";
@@ -777,6 +777,10 @@ private:
     void LocalStartNow();   // Local co-op's Start / Place as asked: the request
     // The page the join form is on: the title's Join page, else Join a game > Type an address (P2).
     Page JoinForm() const { return title_ ? Page::kJoin : Page::kAddress; }
+    // The first page has its Title screen row: out of a game, still in the friend's save, in the - menu.
+    bool TitleRowShown() const { return session_.title_row && !title_ && !InSession(); }
+    void CustomizeLine(std::vector<Line>& out) const;   // the Customize Link row
+    void ModelLines(std::vector<Line>& out) const;      // Model and Restart to wear it (none without a model)
     static Page SettingsGroup(Act act);   // the Settings group page a Settings row is on
     static std::optional<Page> Opens(Act act);   // the page a row opens
     bool PasteText(std::string_view text);
