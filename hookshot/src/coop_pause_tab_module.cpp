@@ -432,6 +432,7 @@ bool LiveLookup(void* ctx, int slot, std::uint64_t gen) {
 // set again even when it shows these words (another pane given the same placeholder). True when shown.
 bool LiveTextIn(void* ctx, std::uint64_t layout, const std::string& path, LiveSlot& l, const std::string& utf8,
                 bool force = false);
+constexpr const char* kTitlePane = "Pa_CoopMinus_00/Pa_CoopTitle_00/Pa_Name_00/T_Name_00";   // (the - page's title)
 thread_local const char* g_live_why = "";   // (why LiveTextIn last returned false: named in the Customize line)
 
 bool FitPut(void* ctx, std::uint64_t layout, const std::string& path, LiveSlot& l, const std::string& words,
@@ -466,12 +467,12 @@ std::uint64_t TextPaneAt(void* ctx, std::uint64_t layout, const std::string& pat
 // Words that end in a `tail` the player must read whole (ListLine::name_tail: a setting's " (restart)", a heading's
 // page line) are cut before it, never in it (CoopTextFit::FitShown, menu-restart-c41); with a `brief` tag, too wide
 // whole, the brief one takes the tail's place first (read again), and only then are the words before it cut.
-// A list row's name and value (`room` given: CoopTextFit::RowRoom) are measured with the game's font before they are set
+// A list row's name and value and the page's title (`room` given: CoopTextFit::RowRoom, kTitleRoom) are measured with the game's font before they are set
 // (CoopTextFit::FitRow): the pane's kept width is not theirs.
 bool FitPut(void* ctx, std::uint64_t layout, const std::string& path, LiveSlot& l, const std::string& words,
             const std::function<bool(const std::string&)>& put, const std::string& tail, const std::string& brief,
             float room) {
-    if (room > 0.0f && (RowNamePane(path) || RowValuePane(path))) {
+    if (room > 0.0f && (RowNamePane(path) || RowValuePane(path) || path == kTitlePane)) {
         const std::string fitted = CoopTextFit::FitRow(words, tail, brief, room, [](const std::string& t) { return CoopNativeUi::Width(t); });
         if (fitted != words && l.fit_for != words) {
             LOG_INFO(Core, "coop: pause tab: {} measured {:.0f} wide in a room of {:.0f}: cut to {} of {} bytes", path,
@@ -1986,7 +1987,7 @@ constexpr const char* kMinusNotePath = "Pa_CoopMinus_00/Pa_CoopNote_00/T_Message
 // Pa_CoopTitle_00, a part of PaActorInfo_00: its name PaActorName_00's T_Name_00 over its underline), its words through
 // Coop_Minus_23. An older pack (no title): none, as 0.12.0.
 constexpr int kMinusTitleSlot = kMinusSlots + 2;
-constexpr const char* kMinusTitlePath = "Pa_CoopMinus_00/Pa_CoopTitle_00/Pa_Name_00/T_Name_00";
+constexpr const char* kMinusTitlePath = kTitlePane;
 std::array<LiveSlot, kMinusSlots + 3> g_minus_live{};
 std::uint64_t g_minus_help = 0;     // Pa_CoopHelp_00's pane (LookMinusPage; 0: an older pack). g_mutex
 std::string g_minus_help_text;      // the help shown ("" none: hidden), MinusWords. g_mutex
@@ -2768,7 +2769,7 @@ void MinusWords(void* ctx, std::uint64_t layout, std::uint64_t gen, int tab) {
             char path[64];
             std::snprintf(path, sizeof path, "Pa_CoopMinus_00/Pa_List_%02d/T_Option_00", p);
             const bool named = fit_put(kRows + 2 * p, path, line.name, line.name_tail, line.name_brief,
-                                       CoopTextFit::RowRoom(true, !line.value.empty(), false));
+                                       CoopTextFit::RowRoom(true, !line.value.empty() || (pickable >> i & 1u) != 0, false));
             std::snprintf(path, sizeof path, "Pa_CoopMinus_00/Pa_List_%02d/T_Text_00", p);
             const bool valued = fit_put(kRows + 2 * p + 1, path, line.value.empty() ? std::string(" ") : line.value,
                                         "", "", CoopTextFit::RowRoom(false, true, line.arrows));
@@ -2785,7 +2786,7 @@ void MinusWords(void* ctx, std::uint64_t layout, std::uint64_t gen, int tab) {
                 TintListText(ctx, l, 1, line.value_tint, self_number);
             }
         }
-        if (!title.empty() && !fit_put(kMinusTitleSlot, kMinusTitlePath, title)) title.clear();   // (not set: hidden)
+        if (!title.empty() && !fit_put(kMinusTitleSlot, kMinusTitlePath, title, "", "", CoopTextFit::kTitleRoom)) title.clear();   // (not set: hidden)
         g_minus_live[kMinusHelpSlot].room = kHelpPlaceholder;
         if (!help.empty() && !put(kMinusHelpSlot, kMinusHelpPath, help)) help.clear();   // (no caption: none shown)
     }

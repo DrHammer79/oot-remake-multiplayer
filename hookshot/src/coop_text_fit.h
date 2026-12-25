@@ -137,12 +137,16 @@ inline std::size_t LineEnd(const std::string& t, std::size_t at, std::size_t n) 
 // for each hundredth of an em of the font (CoopNativeUi::Width); 0.60 to 0.61 on five rows.
 inline constexpr float kRowScale = 0.61f;
 inline constexpr float kRowNameRoom = 908.0f;    // the name's own pane, up to the value's box
-inline constexpr float kRowLineRoom = 1640.0f;   // a row with no value: its words run on up to the row's right arrow
+inline constexpr float kRowLineRoom = 1640.0f;   // a line nobody picks (a note, a heading): on up to the row's right arrow
 inline constexpr float kRowValueRoom = 760.0f;   // inside the value's box frame (807)
 inline constexpr float kRowArrowRoom = 618.0f;   // between the value's two arrows
 
-inline constexpr float RowRoom(bool name, bool has_value, bool arrows) {
-    if (name) return has_value ? kRowNameRoom : kRowLineRoom;
+// The - page's title (T_Name_00: 824 of its layout's units, drawn at 0.545 of them for each hundredth of an em, measured
+// on the picture), as a room in the row's units, so that FitRow's one scale serves it.
+inline constexpr float kTitleRoom = 824.0f * kRowScale / 0.545f;
+// (`boxed`: the row has a value, or can be picked: the focus frame shows the value's box on it, value or not)
+inline constexpr float RowRoom(bool name, bool boxed, bool arrows) {
+    if (name) return boxed ? kRowNameRoom : kRowLineRoom;
     return arrows ? kRowArrowRoom : kRowValueRoom;
 }
 
