@@ -371,7 +371,8 @@ WarpWait::Act WarpWait::Tick(const std::optional<std::string>& scene, bool loadi
     if (scene && *scene == scene_) return Act::done;
     if (now - since_ > kGiveUpS) return Act::give_up;
     if (loading || now - asked_ < kAgainS) return Act::none;
-    return Act::none;
+    asked_ = now;
+    return Act::again;
 }
 
 bool AllDigits(std::string_view s) {
