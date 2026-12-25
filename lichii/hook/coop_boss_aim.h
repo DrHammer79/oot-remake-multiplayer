@@ -93,6 +93,10 @@ inline constexpr std::string_view kSteeredAllBosses[] = {
     "Enemy_DungeonBoss_Morpha_Tentacle",
     // Mid-bosses: only the common enemy nodes (TargetIsValid / IsDefeated / IsInaccessible) and their events.
     "Enemy_MiddleBoss_BigOcto",
+    // meg-wipe-0153 / fix-meg-height-0152: nothing is ever set on her (KeepsOwnTarget: a slot 0 set from outside starts
+    // LandBattle anew, which waits for good for her living doubles to go). Her own search does pick other players'
+    // bodies, so she is in this list for the rest of it: such a body stays at its player's place (FIGHT KEEP,
+    // HoldsTargetBody) and her hits on it go to that player's game.
     "Enemy_MiddleBoss_Poe_Meg",
     "Enemy_MiddleBoss_FlareDancer",  // IsCheckPlayerAttackOnly is a param of her hookshot-hit sensor (false)
     // QueryTargetIsSameTarget (sameness) and the pair's CoopSwitch read places; ContactSurfaceMaterial is physics.
@@ -610,8 +614,13 @@ std::optional<std::string_view> FollowsRoot(std::string_view actor);
 // The order to pick in, as indexes into `actors`: every part that follows a root comes after all other actors, so its
 // root's pick of this frame is known (the walk lists actors by address: a hand can come before its body).
 std::vector<std::size_t> RootsFirst(std::span<const std::string_view> actors);
-// Slot 0 is its own search's, never set by us (Morpha's tentacle).
+// Slot 0 is its own search's, never set by us (Morpha's tentacle, Meg).
 bool KeepsOwnTarget(std::string_view actor);
+// fix-meg-height-0152: a boss of ours whose own search may hold another player's real-Player copy for the whole fight:
+// that copy is never lifted out of sight while she holds it (CoopPuppet::SetFightPlaces). She and her doubles stand
+// around her target's place: with it parked 500 m up they fought up there, out of everybody's reach.
+inline constexpr std::string_view kMeg = "Enemy_MiddleBoss_Poe_Meg";
+bool HoldsTargetBody(std::string_view actor);
 // Morpha's body (asked for her alone) while her NowTentacleAttack is the Spin (grab): our Link only. Not read: false.
 bool KeepsOurLink(std::string_view actor, std::optional<std::int32_t> now_attack);
 // Bongo Bongo's hands: the server keeps both in the body's owner's game (boss_parts_follow_root), where each hand's own

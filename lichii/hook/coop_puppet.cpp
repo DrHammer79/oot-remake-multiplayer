@@ -9780,6 +9780,7 @@ Input Planner::Plan(std::uint64_t main_base, const std::optional<std::string>& s
         if (!native) park_why = "the real Player is not the body shown here";
         bool action_park = false;  // design-boss-target-all-0151 T1: parked only for their action (FightKeep may keep it)
         bool lift_park = false;
+        bool seat_carried = false;  // fix-meg-height-0152: it carries our Link (the seat ride): parked as before
         if (r.number >= 1 && r.number < 32) {
             MovesHold& h = moves_hold_[r.number];
             // Row 312 (lift-child-312): the real Player has no Lift prompt and no LiftableRef (native_copy.py: it is
@@ -9822,6 +9823,7 @@ Input Planner::Plan(std::uint64_t main_base, const std::optional<std::string>& s
                 native = false;
                 park_why = seat_carrier ? "carrying our Link" : "within lift reach of our Link";
                 lift_park = true;
+                seat_carried = seat_carrier;
             }
             // Row 431 (owner rc0130 7c3cbe93f: "puppet poses/animations only sync once I get really close"). Their
             // real Player takes no bones that show (rows 435/436's writes on a holder read 'kept 60' every second
@@ -9988,7 +9990,18 @@ Input Planner::Plan(std::uint64_t main_base, const std::optional<std::string>& s
             const bool aimed = AimedPlayer(r.number);  // (NEXT2-274: an enemy of ours goes at that body)
             t.fight_keep = settings_.fight_keep && parked && plain_show && action_park && !lift_park &&
                            FightKeep(aimed || area.has_value(), aimed ? 0.0f : area.value_or(0.0f), ours);
-            if (CoopNativePlayer::IsPlayerActor(t.actor) && plain_show && (!parked || t.fight_keep)) {
+            const bool candidate = !parked || t.fight_keep;
+            // fix-meg-height-0152: the copy a boss of ours holds by its own search (Meg) is not lifted for any reason
+            // but a carry or a ride (near our Link, lift reach, a cutscene, a hide): she goes where it goes. It is no
+            // new candidate of a boss we steer.
+            const bool carried = seat_carried || std::string_view(why) == "riding" ||
+                                 g_game_holds.load(std::memory_order_relaxed) == r.number ||
+                                 (g_third_lifted.load(std::memory_order_relaxed) & (1u << r.number)) != 0;
+            t.fight_held = settings_.fight_keep && !carried && !t.donor.empty() && FightHeld(r.number);
+            if (parked && FightKeep(area.has_value(), area.value_or(0.0f), ours, t.fight_held) && t.fight_held) {
+                t.fight_keep = true;
+            }
+            if (CoopNativePlayer::IsPlayerActor(t.actor) && plain_show && candidate) {
                 FightCandidateIs(r.number, r.position);  // a body a boss may aim at stands at their place
             }
             FightTally& f = g_fight_tally[r.number];
@@ -10284,6 +10297,7 @@ void Planner::CapNatives(Input& in) {
         t.donor.clear();  // the donor's copy IS the body now
         t.native_parked = false;
         t.fight_keep = false;
+        t.fight_held = false;
         t.look_key = 0;
         t.park_why = "";
     }
@@ -12365,6 +12379,7 @@ namespace {
 constexpr std::int64_t kFightPlacesMs = 1000;  // older: no fight (the walk stopped: a load, no boss of anyone's here)
 std::mutex g_fight_mutex;
 std::vector<Vec3> g_fight_places;
+std::uint32_t g_fight_held = 0;  // FightHeld, as old as the places
 std::chrono::steady_clock::time_point g_fight_set{};
 std::uint32_t g_aimed_players = 0;  // SetAimedPlayers
 std::chrono::steady_clock::time_point g_aimed_set{};
@@ -12373,9 +12388,10 @@ std::array<std::optional<Vec3>, coop::protocol::kMaxPlayers + 1> g_fight_pending
 std::array<std::optional<Vec3>, coop::protocol::kMaxPlayers + 1> g_fight_published{};
 }  // namespace
 
-void SetFightPlaces(std::vector<Vec3> places) {
+void SetFightPlaces(std::vector<Vec3> places, std::uint32_t held) {
     std::lock_guard lock(g_fight_mutex);
     g_fight_places = std::move(places);
+    g_fight_held = held;
     g_fight_set = std::chrono::steady_clock::now();
 }
 
@@ -12383,6 +12399,12 @@ void SetAimedPlayers(std::uint32_t bits) {
     std::lock_guard lock(g_fight_mutex);
     g_aimed_players = bits;
     g_aimed_set = std::chrono::steady_clock::now();
+}
+
+bool FightHeld(std::uint8_t number) {
+    std::lock_guard lock(g_fight_mutex);
+    return number < 32 && (g_fight_held >> number & 1u) != 0 &&
+           std::chrono::steady_clock::now() - g_fight_set <= std::chrono::milliseconds(kFightPlacesMs);
 }
 
 std::optional<float> FightAreaM(const Vec3& at) {
@@ -12574,7 +12596,9 @@ std::set<std::uint8_t> HideFormed(Input& input, const std::set<std::uint8_t>& fo
             // Their real Player: parked out of sight, not drawn, no input (Director::NativeParked); its donor stands in
             // as a copy of this target, so it is hidden too.
             t.native_parked = true;
-            t.fight_keep = false;  // (design-boss-target-all-0151 T1: a formed player's body is their Foe)
+            // (design-boss-target-all-0151 T1: a formed player's body is their Foe; fix-meg-height-0152: but a boss
+            // that took their Link before the swap still stands where that copy is)
+            t.fight_keep = t.fight_held;
             t.park_why = kFormHiddenWhy;
         }
     }
