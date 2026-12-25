@@ -371,6 +371,36 @@ std::optional<float> RiseTo(float y, float to, bool hit, float fraction) {
     return end;
 }
 
+std::optional<Slide> SlideOf(float y, float to, float fraction, const CoopDbno::Vec3& normal) {
+    if (!(fraction >= 0.0f && fraction <= 1.0f)) return std::nullopt;
+    const float flat = std::sqrt(normal[0] * normal[0] + normal[2] * normal[2]);
+    const float length = std::sqrt(flat * flat + normal[1] * normal[1]);
+    if (!(length > 0.9f && length < 1.1f) || std::abs(normal[1]) > kSteepNormalY) return std::nullopt;
+    const RiseRay ray = RayOf(y, to);
+    const float at = ray.from + (ray.to - ray.from) * fraction;
+    const float end = to > y ? at - kRayHeadM - kRayGapM : at + kRayGapM;
+    const float need = std::abs(to + (to - y) - end);  // (height the next step must have free)
+    const float far = std::clamp(need * std::abs(normal[1]) / flat, kSlideMinM, kSlideMaxM);
+    return Slide{normal[0] / flat * far, normal[2] / flat * far};
+}
+
+Slide SlideReach(const Slide& s) {
+    const float far = std::sqrt(s.x * s.x + s.z * s.z);
+    const float k = far > 0.0f ? (far + kSlideBodyM) / far : 0.0f;
+    return {s.x * k, s.z * k};
+}
+
+std::optional<Slide> SlideAlong(const Slide& s, const CoopDbno::Vec3& normal) {
+    const float flat = std::sqrt(normal[0] * normal[0] + normal[2] * normal[2]);
+    if (!(flat > 0.1f)) return std::nullopt;
+    const float nx = normal[0] / flat, nz = normal[2] / flat;
+    const float into = s.x * nx + s.z * nz;
+    if (into >= 0.0f) return std::nullopt;  // (hit from behind: no way we know)
+    const Slide along{s.x - into * nx, s.z - into * nz};
+    if (std::sqrt(along.x * along.x + along.z * along.z) < 0.002f) return std::nullopt;
+    return along;
+}
+
 bool AReachesGame(std::uint32_t do_action) {
     namespace action = CoopEnemyForms::action;
     return do_action == action::kCrawl || do_action == action::kClimb;

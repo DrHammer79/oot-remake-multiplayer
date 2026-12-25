@@ -699,6 +699,87 @@ TEST_CASE("hv spirit: a step up or down ends short of what the game's ray hits")
     }
 }
 
+TEST_CASE("hv spirit: X and B go on beside a wall that leans into the ray, never through a floor or a roof (NEXT323)") {
+    using V = std::array<float, 3>;
+    struct Plane {
+        V n;          // out of the solid
+        float d;      // n . p == d on it
+    };
+    struct World {
+        std::vector<Plane> planes;
+        // The nearest plane from its open side, as the game's ray: its fraction and normal.
+        std::optional<std::pair<float, V>> Cast(const V& a, const V& b) const {
+            std::optional<std::pair<float, V>> best;
+            for (const Plane& p : planes) {
+                const float da = p.n[0] * a[0] + p.n[1] * a[1] + p.n[2] * a[2] - p.d;
+                const float db = p.n[0] * b[0] + p.n[1] * b[1] + p.n[2] * b[2] - p.d;
+                if (da < 0.0f || db >= 0.0f) continue;
+                const float f = da / (da - db);
+                if (!best || f < best->first) best = {f, p.n};
+            }
+            return best;
+        }
+        // One frame of X or B, as Height in coop_hv_spirit_game.cpp.
+        void Frame(V& at, float way) const {
+            const float y = at[1], to = y + way * sp::kRiseMps / 60.0f;
+            const sp::RiseRay r = sp::RayOf(y, to);
+            const V from{at[0], r.from, at[2]};
+            const auto hit = Cast(from, {at[0], r.to, at[2]});
+            const auto end = sp::RiseTo(y, to, hit.has_value(), hit ? hit->first : -1.0f);
+            if (end) at[1] = *end;
+            auto slide = hit && end != to ? sp::SlideOf(y, to, hit->first, hit->second) : std::nullopt;
+            for (int turn = 0; slide && turn < 2; ++turn) {
+                const sp::Slide reach = sp::SlideReach(*slide);
+                const auto side = Cast(from, {from[0] + reach.x, from[1], from[2] + reach.z});
+                if (!side) {
+                    at[0] += slide->x;
+                    at[2] += slide->z;
+                    return;
+                }
+                slide = turn == 0 ? sp::SlideAlong(*slide, side->second) : std::nullopt;
+            }
+        }
+        bool Inside(const V& at) const {  // the middle of his body in something solid
+            for (const Plane& p : planes) {
+                if (p.n[0] * at[0] + p.n[1] * (at[1] + sp::kRayMiddleM) + p.n[2] * at[2] < p.d) return true;
+            }
+            return false;
+        }
+    };
+    const auto lean = [](float x, float y, float z) {
+        const float l = std::sqrt(x * x + y * y + z * z);
+        return V{x / l, y / l, z / l};
+    };
+    const Plane floor{{0, 1, 0}, 0.0f}, roof{{0, -1, 0}, -10.0f};
+    const auto hold = [](const World& w, V at, float way) {
+        for (int i = 0; i < 600; ++i) {
+            w.Frame(at, way);
+            REQUIRE_FALSE(w.Inside(at));
+        }
+        return at[1];
+    };
+    const float top = 10.0f - sp::kRayHeadM - sp::kRayGapM;
+    const Plane over_x{lean(1, -0.25f, 0), 0.0f};  // leans over him as he goes up
+    // X, from the floor beside it, his head already in it
+    CHECK(hold({{floor, roof, over_x}}, {0.3f, 0.05f, 0}, 1) == doctest::Approx(top));
+    // a corner of two that lean, and one of a leaning and an upright wall
+    CHECK(hold({{floor, roof, over_x, {lean(0, -0.25f, 1), 0.0f}}}, {0.3f, 0.05f, 0.3f}, 1) == doctest::Approx(top));
+    CHECK(hold({{floor, roof, {lean(1, -0.25f, -0.6f), 0.0f}, {{0, 0, 1}, -0.4f}}}, {0.3f, 0.05f, 0}, 1) ==
+          doctest::Approx(top));
+    // B, over a wall that comes out under him, alone and in a corner
+    const Plane under_x{lean(1, 0.25f, 0), 0.0f};
+    CHECK(hold({{floor, roof, under_x}}, {-1.5f, 7.0f, 0}, -1) == doctest::Approx(sp::kRayGapM));
+    CHECK(hold({{floor, roof, under_x, {lean(0, 0.25f, 1), 0.0f}}}, {-1.5f, 7.0f, -1.5f}, -1) ==
+          doctest::Approx(sp::kRayGapM));
+    // a gap that closes over him is a roof: he stops in it
+    CHECK(hold({{floor, {lean(1, -0.25f, 0), 0.0f}, {lean(-1, -0.25f, 0), -2.0f}}}, {0.5f, 0.05f, 0}, 1) < 4.0f);
+    // a flat slope is a floor or a roof, not a wall: he stays at it, and does not drift
+    CHECK_FALSE(sp::SlideOf(10.0f, 9.9f, 0.5f, lean(0.3f, 1, 0)));
+    CHECK_FALSE(sp::SlideOf(10.0f, 10.1f, 0.5f, {0, -1, 0}));
+    CHECK_FALSE(sp::SlideOf(10.0f, 10.1f, -1.0f, lean(1, -0.25f, 0)));  // no answer
+    CHECK_FALSE(sp::SlideOf(10.0f, 10.1f, 0.5f, {0, 0, 0}));
+}
+
 TEST_CASE("ground ray: the bytes the game's own ground check builds, in the layer that hits the ground (A314)") {
     const std::uint64_t main = 0x80000000, at = 0x12340000;
     const auto b = CoopGroundRay::Image(main, at, {1.0f, 2.0f, 3.0f}, {4.0f, 5.0f, 6.0f}, 0xc0ffu);

@@ -270,7 +270,11 @@ feeds them is MVP step 3.
    first (main+0xe66730, `coop_ground_ray.h`) and the step ends short of what it hits (`RiseTo`).
    The ray is in layer 4, as the game's own casts for the ground: in 0xe it hit nothing (lanes NEXT292, NEXT309), and he
    went through floors and ceilings. One ray, up or down the
-   middle of his body: a ledge's edge beside the middle is left to his controller. Let go, nothing is written and the
+   middle of his body: a ledge's edge beside the middle is left to his controller. A wall that leans over him (or
+   comes out under him) is in the way of the same ray and was taken for a ceiling: no X or B beside it (lane NEXT323,
+   the Deku Tree). The hit's normal tells them apart: at one steeper than 45 degrees he goes aside, away from the wall
+   and at most 0.2 m a frame, after a second ray that way (`SlideOf`, `SlideAlong`); at a floor, a roof or a gap that
+   closes he stays **[tests; not yet seen in a game]**. Let go, nothing is written and the
    height stays **[game, U14: the steps rise; the stop is not yet seen in a game]**.
    Asking to move (stick, X or B)
    while making less than a quarter of that way for 1.5 s logs one "hv spirit: stuck at" line, sliding along a wall
