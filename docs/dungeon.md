@@ -337,13 +337,23 @@ their own event, dead: the down-but-not-out code's `UnseenWhy`, the same set ene
   (`Obj_EyeSwitch_A_01` west, `_A_07` east; one AI, `Obj_EyeSwitch_A_01.root`) gets the turn flag on its plug `BootUp`,
   and its AI takes a `BootUp` that is not its own state (an exclusive OR) as it takes an arrow: it raises `isHit`, the
   trigger of the room's turn event. So the other player's flag made our game play the turn too, and that turn wrote the
-  opposite flag for everyone: both hallways ended as they began. Now each turn flag another player's game changes here is
-  noted just before it is written (`HoldFlagStore`'s `Passing`), and our game's asks of that hallway's turn that follow are
-  refused with no notice until they stop (`CoopHallway::Follow`: the first within 120 frames, over 45 frames after the
-  last, 400 at most; frames in which a menu has our world standing do not count). A real hit after that turns the hallway. Log: `coop: hallway: our west eye asked the turn after
-  another player's (N asks): not run`. The test tool's `flag` write is not another player's turn: the game it is made in
-  still plays the turn and toggles the flag back, so test with a real shot. Open: an east eye still under its ice takes
-  no `BootUp` (`isDissableHit`); whether it asks once the ice is gone, after the window, is not known.
+  opposite flag for everyone: both hallways ended as they began. An eye that is asleep, not loaded or under ice at the
+  write does this when it wakes, minutes later (run NEXT2-291 row 9), so no time limit tells it from an arrow. Its own
+  state does: the AI changes its state (plug `OnState`, written by `SwitchControlState.module`) before it raises `isHit`.
+  At the ask, an eye that followed the flag has the state `BootUp` says, and an eye that was hit has the opposite one,
+  because the turn's flow writes the flag only later. `CoopHallway::RefuseAsk` reads both plugs of that hallway's eye at
+  each ask (`ReadEye`) and refuses the first kind with no notice (`Answers`); in a session only. Compare with `BootUp`,
+  never with the flag: the west room gives its eye the flag's opposite (the AND node's `False` output), the east room the
+  flag itself. A run of asks once judged as following stays so until the eye's state changes or the asks break off, so a
+  second turn made elsewhere meanwhile is not run either. An eye made anew (a load, a join) takes `BootUp` as its state
+  and asks nothing; after two turns it has the right state already. An eye that cannot be read lets the turn run. Known
+  limit: an arrow that hits in the very moment a waking eye still has the old state counts as the follow, so it takes a
+  second arrow. Log: `coop: hallway: our west eye only followed the turn flag (N asks): not run`. The test tool's `flag`
+  write is followed in the same way now. Related cases (a search of all the game's logic graphs for an actor with a wired
+  `BootUp` whose outputs lead to an event request): these two eyes are the only toggles among them
+  (`ActorLogicEyeSwitchSilver`); the others are of the first-on, force-control and step kinds, whose flags are set once,
+  and their events are covered by the event rules above. The Water Temple's crystals of rooms 4 and 10
+  (`Obj_SwitchHit_A_06`) toggle too, but lead to no event. Not yet run in a game.
 - Log, in both games: `coop: hallway: our turn of the west hallway (turn flag now 1): the others take it over` and
   `coop: hallway: the west hallway's turn taken over from another player (turn flag now 1)`.
 - Other room turns: only these two flows turn a room (`kRoomStory`). The Shadow Temple's `Obj_ShadowTemple_RotateFloor`

@@ -15,7 +15,7 @@ namespace {
 std::atomic<std::uint32_t> g_cannot_move{0};
 std::mutex g_mutex;
 Lines g_lines;  // guarded
-Follow g_follow;  // guarded
+Answers g_answers;  // guarded
 
 std::uint64_t NowUs() {
     return static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(
@@ -25,19 +25,20 @@ std::uint64_t NowUs() {
 
 } // namespace
 
-bool RefuseAsk(std::string_view event) {
+bool RefuseAsk(std::string_view event, CoopPuppet::Guest& guest, std::uint64_t main_base) {
     if (!IsTurn(event)) {
         return false;  // (every other event: no lock, no copy)
-    }
-    if (const auto hallway = HallwayOfTurn(event)) {
-        std::lock_guard lock(g_mutex);
-        if (g_follow.Refuses(*hallway)) {
-            return true;  // (our eye follows another player's turn: no line, nobody is in the way)
-        }
     }
     CoopHook::MapView view;
     if (!CoopHook::CurrentMapView(view)) {
         return false;
+    }
+    if (const auto hallway = HallwayOfTurn(event); hallway && view.scene == kScene) {
+        const std::optional<Eye> eye = ReadEye(guest, main_base, *hallway);
+        std::lock_guard lock(g_mutex);
+        if (g_answers.Refuses(*hallway, eye)) {
+            return true;  // (our eye follows another player's turn: no line, nobody is in the way)
+        }
     }
     const std::uint32_t cannot = g_cannot_move.load(std::memory_order_acquire);
     std::vector<Other> others;
@@ -59,22 +60,9 @@ bool RefuseAsk(std::string_view event) {
     return v.refuse;
 }
 
-void NoteTheirTurn(std::uint32_t hash, std::optional<bool> now, bool to, bool refused) {
-    for (std::size_t i = 0; i < kTurnFlags.size(); ++i) {
-        if (kTurnFlags[i] == hash && now != to) {
-            std::lock_guard lock(g_mutex);
-            if (refused) {
-                g_follow.NotTaken(static_cast<int>(i));
-            } else {
-                g_follow.Written(static_cast<int>(i));
-            }
-        }
-    }
-}
-
-std::vector<std::string> FollowFrame(bool world_runs) {
+std::vector<std::string> AnswersFrame(bool world_runs) {
     std::lock_guard lock(g_mutex);
-    return g_follow.Frame(world_runs);
+    return g_answers.Frame(world_runs);
 }
 
 void SetCannotMove(std::uint32_t mask) {

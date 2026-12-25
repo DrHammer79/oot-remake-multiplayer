@@ -20,6 +20,8 @@
 #include <string_view>
 #include <vector>
 
+#include "coop_puppet.h"
+
 namespace CoopHallway {
 
 using Vec = std::array<float, 3>;
@@ -69,7 +71,7 @@ std::string TheirLine(const Verdict& v);
 // Each game's loaded hallway follows its turn flag live: the room graph gives it to the corridor's `Twist` plug and to
 // the eye's relief every update (Room_23_Prefab_da46, Room_26_Prefab_2a87: HoldGameDataGetBoolSimple through a gate
 // with UpdateOnce 0), and the corridor's AI runs its own turn whenever `Twist` differs from the state it is in: the
-// flag is the state. (The eye switch gets the flag too, and asks the turn event for it: Follow below.) So another
+// flag is the state. (The eye switch gets the flag too, and asks the turn event for it: Answers below.) So another
 // player's turn needs only the flag, and it waits here only while a turn would go round our Link, or while an event of
 // ours runs (our own turn's flow reads the flag and writes its opposite: a flag that lands before that read would turn
 // the hallway back).
@@ -92,39 +94,57 @@ struct Here {
 // Whether another player's turn of `hallway` waits in our game now.
 bool TurnWaits(int hallway, const Here& here);
 
-// The eye's answer to another player's turn is not run (A368, run NEXT2-279). The eye switch (Obj_EyeSwitch_A_01 west,
-// _A_07 east, one AI) gets the turn flag on its plug `BootUp`, and its AI takes a `BootUp` that differs from its own
-// state as it takes an arrow: it raises `isHit`, which is the turn event's trigger. So a turn flag we wrote made our
-// game play the turn too, and that turn wrote the opposite flag for everyone. Our asks of that hallway's turn that
-// follow such a write are refused until they stop; the eye has then taken the new state, and the next hit is a real one.
-// Counted in frames in which our world runs, not in time: a game that is held or stands under a menu asks nothing, and
-// must not use the window up (the flag is written under a menu too).
-class Follow {
+// The eye's answer to another player's turn is not run (A368, runs NEXT2-279 and NEXT2-291). The eye switch
+// (Obj_EyeSwitch_A_01 west, _A_07 east, one AI) gets the turn flag on its plug `BootUp` (the west room's graph gives it
+// the flag's opposite), and its AI takes a `BootUp` that differs from its own state as it takes an arrow. Either way it
+// changes its own state first (its plug `OnState`: SwitchControlState.module writes it), then raises `isHit`, the turn
+// event's trigger. So at the ask its state tells the two apart, however long ago the flag was written:
+//   - it followed the flag: its state is what `BootUp` says. The hallway has that state already: no turn is run.
+//   - an arrow: its state is the opposite of `BootUp`, which the turn's own flow writes only later. The turn is run.
+// An eye that was asleep, not loaded or under ice (`isDissableHit`) at the write asks when it wakes, and is judged then.
+// An eye made anew takes `BootUp` as its state and asks nothing.
+
+// The eye of a hallway as it is now.
+struct Eye {
+    bool state = false;  // its own state (`OnState`)
+    bool told = false;   // what the room tells it (`BootUp`)
+};
+
+// The eyes (west, east): the actor and its place in the map.
+struct EyePlace {
+    std::string_view actor;
+    Vec at;
+};
+inline constexpr std::array<EyePlace, 2> kEyes{{
+    {"Obj_EyeSwitch_A_01", {-56.5f, 131.5f, -10.8f}},
+    {"Obj_EyeSwitch_A_07", {56.5f, 131.5f, -11.0f}},
+}};
+
+// The loaded eye of `hallway`, or nothing (not there, or a plug not read). Reads only.
+std::optional<Eye> ReadEye(CoopPuppet::Guest& guest, std::uint64_t main_base, int hallway);
+
+// Judges our game's asks of a turn by the eye. The eye asks every frame while it opens or shuts (about 2.5 s): once such
+// a run of asks is known to follow the flag it stays so until the eye's state changes or the asks break off, so a second
+// turn made elsewhere meanwhile (`BootUp` changes under the asks) does not make it look like an arrow.
+class Answers {
 public:
-    static constexpr std::uint64_t kFirstAsk = 120;  // no ask this long after the write: none is coming
-    static constexpr std::uint64_t kQuiet = 45;      // no ask this long after the last refused one: they stopped
-    static constexpr std::uint64_t kLongest = 400;   // never longer than this (a refused ask came for 2.5 s in a run)
-    // Another player's turn of `hallway` is being written into our game.
-    void Written(int hallway);
-    // Our game did not take that write (it is tried again): the window is as it was before it.
-    void NotTaken(int hallway);
-    // Our game asks the turn of `hallway`: whether it only follows that write.
-    bool Refuses(int hallway);
-    // Once a frame (`world_runs`: no menu has our world standing): how many asks were refused, for the log, said once a
-    // hallway's window is over.
+    static constexpr std::uint64_t kBreak = 10;  // frames with no ask: that run of asks is over
+    // Our game asks the turn of `hallway`, its eye being `eye` (none: not read, so the ask is run as in solo).
+    bool Refuses(int hallway, const std::optional<Eye>& eye);
+    // Once a frame (`world_runs`: no menu has our world standing, so asks are due); the log lines due.
     std::vector<std::string> Frame(bool world_runs);
 
 private:
     struct One {
-        bool open = false;
-        std::uint64_t written = 0;
+        bool follows = false;
+        bool state = false;  // the eye's state then
         std::uint64_t last_ask = 0;
         std::uint32_t refused = 0;
+        bool unread = false;
+        bool unread_said = false;
     };
-    bool Over(const One& one) const;
     std::uint64_t frame_ = 0;  // frames in which our world ran
     std::array<One, 2> of_{};
-    std::array<One, 2> before_{};  // each window before its last Written
 };
 
 // Says in the log when one of our loaded hallways' flags changed: by our own turn, or taken over from another player.
@@ -155,13 +175,11 @@ private:
 // --- The module's glue (any thread; the event request is on a game thread) ---
 
 // Whether our game's ask of `event` is refused now (reads the last frame's map view and who can move); a refusal
-// queues its lines. False when co-op is off or nothing is known.
-bool RefuseAsk(std::string_view event);
-// Another player's value of a turn flag is about to be written into our loaded temple (`now`: our game's value).
-// `refused`: our game did not take the write it was just told of.
-void NoteTheirTurn(std::uint32_t hash, std::optional<bool> now, bool to, bool refused);
-// Once a frame of the game (`world_runs`: Follow::Frame); the log lines due.
-std::vector<std::string> FollowFrame(bool world_runs);
+// queues its lines. Our eye's answer to another player's turn (Answers) is refused with no line. False when co-op is
+// off or nothing is known. On the thread of the event request (`guest`: guarded reads of the game).
+bool RefuseAsk(std::string_view event, CoopPuppet::Guest& guest, std::uint64_t main_base);
+// Once a frame of the game (Answers::Frame); the log lines due.
+std::vector<std::string> AnswersFrame(bool world_runs);
 // Players who cannot move now, bit n for player n (set once a frame by the down-but-not-out glue).
 void SetCannotMove(std::uint32_t mask);
 // The lines queued since the last call: ours for the chat box, theirs to send as chat.
