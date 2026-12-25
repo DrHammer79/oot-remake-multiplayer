@@ -721,7 +721,7 @@ void Director::WaitForLost(std::uint8_t b, const Local& local, std::uint64_t now
     if (!f.ask_lost) {
         return;
     }
-    if (f.death_played || !Here(b, local)) {
+    if (f.phase != Phase::outro || f.death_played || !Here(b, local)) {
         f.ask_lost = false;
         return;
     }
@@ -2210,6 +2210,9 @@ const char* Director::DeathHold(std::uint8_t boss) const {
     if ((!f.held.empty() && !f.held_done && f.held_kind == Kind::outro) ||
         (f.join_at != 0 && f.join_kind == Kind::outro)) {
         return "the wait for its death's shared start";
+    }
+    if (f.ask_lost) {
+        return "its dropped death ask, the flow alone not asked yet";
     }
     if (f.death_due) {
         return "its death kept until our game is at its last stage";
