@@ -160,7 +160,11 @@ std::optional<Eye> ReadEye(CoopPuppet::Guest& guest, std::uint64_t main_base, in
     return Eye{.state = *state, .told = *told};
 }
 
-bool Answers::Refuses(int hallway, const std::optional<Eye>& eye) {
+bool Answers::Refuses(int hallway, const std::optional<Eye>& eye, bool in_session) {
+    if (!in_session) {
+        *this = {};
+        return false;
+    }
     One& one = of_.at(static_cast<std::size_t>(hallway));
     if (!eye) {
         one.unread = true;

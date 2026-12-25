@@ -342,7 +342,8 @@ their own event, dead: the down-but-not-out code's `UnseenWhy`, the same set ene
   state does: the AI changes its state (plug `OnState`, written by `SwitchControlState.module`) before it raises `isHit`.
   At the ask, an eye that followed the flag has the state `BootUp` says, and an eye that was hit has the opposite one,
   because the turn's flow writes the flag only later. `CoopHallway::RefuseAsk` reads both plugs of that hallway's eye at
-  each ask (`ReadEye`) and refuses the first kind with no notice (`Answers`); in a session only. Compare with `BootUp`,
+  each ask (`ReadEye`) and refuses the first kind with no notice (`Answers`); in a session only (`MapView::solo`: with none, every ask runs and
+  the eye is not read). Compare with `BootUp`,
   never with the flag: the west room gives its eye the flag's opposite (the AND node's `False` output), the east room the
   flag itself. A run of asks once judged as following stays so until the eye's state changes or the asks break off, so a
   second turn made elsewhere meanwhile is not run either. An eye made anew (a load, a join) takes `BootUp` as its state
