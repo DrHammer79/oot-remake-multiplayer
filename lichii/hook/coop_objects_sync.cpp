@@ -1916,6 +1916,7 @@ void Sync::Reset() {
     slot_bound_.clear();       // design-child-ids-0142 P1: the slot table goes with the scene
     word_dead_.clear();        // design-drop-owner-roll-0142 P1
     slot_first_seen_.clear();
+    slot_replaced_.clear();
     held_.clear();
     late_damage_.clear();
     copy_killed_.clear();
@@ -2140,9 +2141,15 @@ std::map<std::uint8_t, proto::Vec3> Sync::OtherPlacesHere(std::uint64_t now_us) 
 void Sync::Bind(const std::map<std::uint64_t, std::uint64_t>& live) {
     bound_.clear();
     for (const auto& [key, address] : live) {
-        if (decided_.contains(key) && address != 0) {
-            bound_[address] = key;
+        const auto d = decided_.find(key);
+        if (d == decided_.end() || address == 0) {
+            continue;
         }
+        if (d->second.slot_bound && !slot_bound_.contains(address)) {
+            slot_replaced_.insert(address);  // A336: our maker's own actor is that child: this one is being deleted
+            continue;
+        }
+        bound_[address] = key;
     }
     // design-child-ids-0142 phase 1: our own actors bound to an announced slot are copies of it as well.
     for (const auto& [address, key] : slot_bound_) {
@@ -2159,6 +2166,20 @@ std::vector<Sync::DropMaker> Sync::DropMakers() const {
         if (d.slot && !d.removed && !d.slot_bound && d.address == 0) {
             std::uint8_t& n = awaited[d.slot->maker];
             if (n < 255) ++n;
+        }
+    }
+    // A336: a maker that came here after its child was made by name fills the slot itself as it starts: let through too
+    // (SlotCallOf binds that one, and the one made by name goes).
+    for (const auto& [address, o] : objects_) {
+        if (last_tick_us_ >= o.seen_us + kLateMakerFillUs) {
+            continue;
+        }
+        for (const auto& [key, d] : decided_) {
+            if (d.slot && d.slot->maker == o.id && !d.removed && !d.dead && !d.slot_bound && d.address != 0 &&
+                o.seen_us > d.got_us) {
+                std::uint8_t& n = awaited[o.id];
+                if (n < 255) ++n;
+            }
         }
     }
     for (const auto& [address, o] : objects_) {
@@ -3350,7 +3371,9 @@ void Sync::NoteDrift(std::uint64_t address, const proto::Vec3& put, const proto:
 // design-child-ids-0142 phase 1: a fresh actor the walk found in a live maker's holder (Seen::child_slot) is that
 // maker's child in that slot, in every game the same (maker id, holder, item). The owner's word for the slot binds
 // our own actor there; our own maker's fill is shared with its slot; a copy maker's own fill waits kSlotWaitUs for
-// the owner's word and is then deleted. A maker nobody owns yet, or one not in our walk: today's rules (none).
+// the owner's word and is then deleted. A336: a child that stands here made by name (its maker came to our game later,
+// or filled late) is that slot's child too: our maker's own actor takes its place, whoever owns either by now, so the
+// maker holds the child everybody sees. A maker nobody owns yet, or one not in our walk: today's rules (none).
 Sync::SlotCall Sync::SlotCallOf(std::uint8_t self, const Seen& s, std::uint64_t now_us, std::uint64_t& key,
                                 std::optional<proto::ObjectSlot>& slot) {
     if (!child_slots_on_ || !s.child_slot || (s.hash != 0 && s.hash != kNoHash)) {
@@ -3362,9 +3385,21 @@ Sync::SlotCall Sync::SlotCallOf(std::uint8_t self, const Seen& s, std::uint64_t 
     }
     slot = proto::ObjectSlot{maker->second.id, s.child_slot->holder, s.child_slot->item};
     bool found = false;
+    bool making = false;
     for (const auto& [k, d] : decided_) {
-        if (d.removed || d.slot != slot || d.slot_bound || d.address != 0 || being_made_.contains(k)) {
+        if (d.removed || d.slot != slot || d.slot_bound) {
             continue;
+        }
+        if (being_made_.contains(k)) {
+            making = true;  // the director is at it: decided once its actor is here
+            continue;
+        }
+        if (d.address != 0) {
+            const auto stands = objects_.find(d.address);
+            if (d.dead || d.name != s.name || stands == objects_.end() || stands->second.id != d.id ||
+                stands->second.dead_at != 0 || (stands->second.life && *stands->second.life <= 0)) {
+                continue;  // that one is dying: ours is a new child of the slot
+            }
         }
         if (!found || d.got_us > decided_.at(key).got_us) {
             key = k;  // the newest word for the slot (a re-made child, IsAutoRecreate, is a new id in it)
@@ -3373,6 +3408,9 @@ Sync::SlotCall Sync::SlotCallOf(std::uint8_t self, const Seen& s, std::uint64_t 
     }
     if (found) {
         return SlotCall::bind;
+    }
+    if (making) {
+        return SlotCall::hold;
     }
     const std::uint8_t owner = OwnerOf(maker->second.id);
     if (owner == self) {
@@ -4457,6 +4495,7 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
         }
         it = slot_bound_.erase(it);
     }
+    std::erase_if(slot_replaced_, [&now_seen](const std::uint64_t a) { return !now_seen.contains(a); });
     std::erase_if(slot_first_seen_, [&now_seen](const auto& e) { return !now_seen.contains(e.first); });
     std::erase_if(word_dead_, [&now_seen](const std::uint64_t a) { return !now_seen.contains(a); });
     // fix-onframe-map-key-0144 (row 1558, 'CoopHook::OnFrame threw (invalid map<K, T> key)'): a removed record is
@@ -4506,6 +4545,9 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
                std::tie(b->name, b->position[0], b->position[2]);
     });
     for (const Seen* s : fresh) {
+        if (slot_replaced_.contains(s->address)) {
+            continue;  // A336: made by name, our maker's own actor is that child now: the director deletes it
+        }
         Object o;
         o.address = s->address;
         o.position = s->position;
@@ -4561,6 +4603,7 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
         // design-child-ids-0142 phase 1: a made child found in its maker's holder is named by that slot.
         std::uint64_t slot_key = 0;
         std::optional<proto::ObjectSlot> slot;
+        std::optional<std::int32_t> stood_life;  // A336: the life of the one it takes the place of
         const SlotCall slot_call =
             bound_.contains(s->address) ? SlotCall::none : SlotCallOf(self, *s, now_us, slot_key, slot);
         if (const auto bound = bound_.find(s->address); bound != bound_.end()) {
@@ -4569,12 +4612,26 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
             if (d.removed) {
                 continue;  // being deleted
             }
+            if (d.slot_bound && !slot_bound_.contains(s->address)) {
+                slot_replaced_.insert(s->address);  // A336: our maker's own was taken in this same walk
+                continue;
+            }
             d.address = s->address;
             o.id = d.id;
             o.slot = d.slot;
         } else if (slot_call == SlotCall::bind) {
             // The owner announced this slot: our own maker's actor in it is that child (bound, never doubled).
             Decided& d = decided_.at(slot_key);
+            if (const auto stands = objects_.find(d.address); d.address != 0 && stands != objects_.end()) {
+                // A336: made by name before our maker filled the slot. Off our list now; Creates no longer names it,
+                // so the director deletes it.
+                stood_life = stands->second.life;
+                o.received = std::move(stands->second.received);  // the owner's last samples: it goes on from there
+                slot_replaced_.insert(d.address);
+                bound_.erase(d.address);
+                objects_.erase(stands);
+                notes_.emplace_back("child slot: " + s->name + " made by name goes, our late maker has its own");
+            }
             d.address = s->address;
             d.slot_bound = true;
             slot_bound_[s->address] = slot_key;
@@ -4821,6 +4878,9 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
         const auto own_from_start = owners_.find(o.id);
         o.sampled = own_from_start != owners_.end() && own_from_start->second.player == self;  // ours: waits for none
         const auto made = objects_.emplace(s->address, o);
+        if (made.second && stood_life && o.sampled) {
+            Lower(made.first->second, *stood_life, now_us, writes, 0);  // A336: ours: no owner's sample brings its life
+        }
         if (made.second && o.id.kind == proto::ObjectKind::placed && copy_killed_.contains(o.id)) {
             // Report 99 review: its copy was killed here, so our own one is
             // that enemy, dead. Our game kills it itself (its room counter and

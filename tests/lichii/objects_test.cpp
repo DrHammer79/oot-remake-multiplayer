@@ -15188,6 +15188,102 @@ TEST_CASE("objects: an announced slot our maker never fills is made by name (des
     CHECK(creates[0].name == "Enemy_Leever");
 }
 
+// A336 (NEXT2-261): player 1's horse was announced by its slot, and made by name here before our own Phantom Ganon came.
+// He then filled the slot himself, and that horse, the one he holds, was deleted.
+namespace {
+const std::string kPhantom = "Enemy_DungeonBoss_PhantomGanon";
+const std::string kHorse = "Enemy_PhantomGanonHorse";
+constexpr std::uint32_t kHorseHolder = 0x7b39ce95u;  // Murmur3("Horse"), coop_holders.inc
+Seen Phantom() { return Enemy(0x100, 0x11, 30, 0.0f, kPhantom); }
+Seen HorseAt(std::uint64_t address, bool held) {
+    Seen s = Enemy(address, 0, 5, 1.0f, kHorse);
+    if (held) s.child_slot = CoopObjects::ChildSlotSeen{0x100, kHorseHolder, 8};
+    return s;
+}
+int AwaitedOf(const Sync& sync, std::uint64_t address) {
+    for (const auto& m : sync.DropMakers()) {
+        if (m.address == address) return m.awaited;
+    }
+    return -1;
+}
+// Player 2's horse stands here at 0x900, made by name, with no maker of it here yet. Its director key.
+std::uint64_t HorseByName(Sync& sync, const proto::ObjectId& horse) {
+    Tick(sync, 10 * kMs, {});
+    proto::ObjectSpawn spawn;
+    spawn.player_number = 2;
+    spawn.id = horse;
+    spawn.actor = kHorse;
+    spawn.state.position = proto::Vec3{1.0f, 0.0f, 0.0f};
+    spawn.state.slot = proto::ObjectSlot{{proto::ObjectKind::placed, 0, 0x11}, kHorseHolder, 8};
+    sync.Receive(spawn);
+    Own(sync, horse, 2, 1);
+    Tick(sync, 20 * kMs, {});
+    Tick(sync, 20 * kMs + Sync::kSlotWaitUs, {});
+    const auto creates = sync.Creates();
+    REQUIRE(creates.size() == 1);
+    sync.Bind({{creates[0].key, 0x900}});
+    Tick(sync, 1600 * kMs, {HorseAt(0x900, false)});
+    REQUIRE(sync.IdOf(0x900));
+    REQUIRE(*sync.IdOf(0x900) == horse);
+    return creates[0].key;
+}
+}  // namespace
+
+TEST_CASE("objects: a maker that comes after its child was made by name keeps its own child (A336)") {
+    const proto::ObjectId horse{proto::ObjectKind::made, 2, 7};
+    Sync sync;
+    const std::uint64_t key = HorseByName(sync, horse);
+    Tick(sync, 3000 * kMs, {Phantom(), HorseAt(0x900, false)});
+    Own(sync, *sync.IdOf(0x100), 2, 1);
+    Tick(sync, 3010 * kMs, {Phantom(), HorseAt(0x900, false)});
+    CHECK(AwaitedOf(sync, 0x100) == 1);  // the create wrap lets his own horse through
+    const std::vector<Seen> both{Phantom(), HorseAt(0x900, false), HorseAt(0x200, true)};
+    CHECK(All<proto::ObjectSpawn>(Tick(sync, 3020 * kMs, both)).empty());
+    REQUIRE(sync.IdOf(0x200));
+    CHECK(*sync.IdOf(0x200) == horse);  // in the walk it is first seen: no moment with two shared ones
+    CHECK_FALSE(sync.IdOf(0x900));
+    CHECK(sync.Creates().empty());  // off the director's list: it deletes the one made by name
+    CHECK(AwaitedOf(sync, 0x100) == 0);
+    // The director still names it, then no more, while its actor stands a walk longer: never a new one of ours.
+    sync.Bind({{key, 0x900}});
+    CHECK(All<proto::ObjectSpawn>(Tick(sync, 3030 * kMs, both)).empty());
+    sync.Bind({});
+    CHECK(All<proto::ObjectSpawn>(Tick(sync, 3040 * kMs, both)).empty());
+    CHECK_FALSE(sync.IdOf(0x900));
+    Tick(sync, 3050 * kMs + Sync::kSlotWaitUs, {Phantom(), HorseAt(0x200, true)});
+    CHECK(sync.Removes().empty());
+    CHECK(sync.Creates().empty());
+    REQUIRE(sync.IdOf(0x200));
+    CHECK(*sync.IdOf(0x200) == horse);
+    // Its owner's goes: ours goes.
+    sync.Receive(proto::ObjectRemove{2, horse, 1, proto::RemoveReason::gone, {}});
+    Tick(sync, 5000 * kMs, {Phantom(), HorseAt(0x200, true)});
+    const auto removes = sync.Removes();
+    CHECK(std::find(removes.begin(), removes.end(), 0x200) != removes.end());
+}
+
+TEST_CASE("objects: a late maker that is ours by then takes the child that stands, with its life (A336)") {
+    // Player 2 left while its horse, made by name, still stood here: the horse and the boss are ours.
+    const proto::ObjectId horse{proto::ObjectKind::made, 2, 7};
+    Sync sync;
+    HorseByName(sync, horse);
+    Own(sync, horse, 1, 2);
+    Seen hurt = HorseAt(0x900, false);
+    hurt.life = proto::ObjectLife{3, 5};
+    Tick(sync, 3000 * kMs, {Phantom(), hurt});
+    Own(sync, *sync.IdOf(0x100), 1, 1);
+    Tick(sync, 3010 * kMs, {Phantom(), hurt});
+    const Step step = Tick(sync, 3020 * kMs, {Phantom(), hurt, HorseAt(0x200, true)});
+    for (const auto& s : All<proto::ObjectSpawn>(step)) CHECK(s.actor != kHorse);  // no second horse for the others
+    CHECK(All<proto::ObjectRemove>(step).empty());
+    REQUIRE(sync.IdOf(0x200));
+    CHECK(*sync.IdOf(0x200) == horse);
+    CHECK(sync.OwnerOf(horse) == 1);
+    CHECK(std::any_of(step.writes.begin(), step.writes.end(),
+                      [](const LifeWrite& w) { return w.address == 0x200 && w.life == 3; }));
+    CHECK(sync.Creates().empty());
+}
+
 TEST_CASE("objects: a child named by its slot follows the maker that holds it, not the nearest (design-child-ids-0142 P1)") {
     using CoopObjects::GroupInput;
     using CoopObjects::GroupsOf;
