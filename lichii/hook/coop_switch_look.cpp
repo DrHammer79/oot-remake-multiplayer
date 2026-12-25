@@ -465,7 +465,7 @@ std::optional<CoopPuppet::Call> Looker::Slide(CoopPuppet::Guest& guest, std::uin
         if (!guest.Read(data + slider::kUpEnd, &up, 4) || !guest.Read(data + slider::kPressedEnd, &pressed, 4)) {
             return std::nullopt;
         }
-        const float stroke = pressed - up;
+        const float stroke = up - pressed;
         if (std::fabs(stroke) < kMinStroke) return std::nullopt;  // the plate's own On holds it down now
         if (!(stroke > 0.0f && stroke < kMaxStroke)) {            // (a NaN too)
             char text[96];
@@ -488,7 +488,7 @@ std::optional<CoopPuppet::Call> Looker::Slide(CoopPuppet::Guest& guest, std::uin
         s.up_end = up;
         s.pressed_end = pressed;
         s.slid = Slid::end_moved;
-        return set(slider::kSetPressedEnd, pressed + kPastPressed);
+        return set(slider::kSetPressedEnd, pressed - kPastPressed);
     }
     if (s.slid == Slid::down) {
         s.slid = Slid::end_moved;
@@ -496,7 +496,7 @@ std::optional<CoopPuppet::Call> Looker::Slide(CoopPuppet::Guest& guest, std::uin
         return set(slider::kSetUpEnd, s.up_end);
     }
     if (!s.held && !s.on_it) {  // near its pressed end the AI would turn it On: wait until it is up
-        const float half = (s.pressed_end - s.up_end) / 2;
+        const float half = (s.up_end - s.pressed_end) / 2;
         if (Lowered(guest, constraint, s.y).value_or(half) >= half) {
             if (s.rise_ms != 0 && now_ms < s.rise_ms + kRiseMs) {
                 awake_[actor] = now_ms + kAwakeMs;
@@ -538,8 +538,8 @@ std::optional<CoopPuppet::Call> Looker::Check(CoopPuppet::Guest& guest, std::uin
             const float low = Lowered(guest, SliderOf(guest, actor), s.y).value_or(0.0f);
             char at[64];
             std::snprintf(at, sizeof at, ", button %.2f of %.2f m lower%s", static_cast<double>(low),
-                          static_cast<double>(s.pressed_end - s.up_end),
-                          low < (s.pressed_end - s.up_end) * kDownShare ? " (NOT DOWN)" : "");
+                          static_cast<double>(s.up_end - s.pressed_end),
+                          low < (s.up_end - s.pressed_end) * kDownShare ? " (NOT DOWN)" : "");
             button = at;
         }
         Note(s, "read back: " + values + "animations " + Joined(shown) + button + ", requests " + text);
