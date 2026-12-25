@@ -2170,9 +2170,10 @@ TEST_CASE("pause tab: the - page's list's alphas come from the same pick as its 
     CHECK(MinusLineAlpha(2, pickable, 2, true) == 1.0f);
     CHECK(MinusLineAlpha(1, pickable, 2, true) == 0.8f);
     CHECK(MinusLineAlpha(3, pickable, 2, true) == 0.8f);
-    // (only a row that cannot be used now is dim, picked or not)
+    // (only a row that cannot be used now is dim; the picked one can still be read: a guest on the host's rules)
     CHECK(MinusLineAlpha(3, pickable, 2, true, 1u << 3) == 0.45f);
-    CHECK(MinusLineAlpha(2, pickable, 2, true, 1u << 2) == 0.45f);
+    CHECK(MinusLineAlpha(2, pickable, 2, true, 1u << 2) == 0.7f);
+    CHECK(MinusLineAlpha(2, pickable, 2, false, 1u << 2) == 0.45f);
     CHECK(CursorAt(0, 1u, true, 2).frame_line == 2);
     // A field's keys (nothing in `pickable`): the key picked bright, as its frame.
     CHECK(MinusLineAlpha(5, 0, 5, true) == 1.0f);
