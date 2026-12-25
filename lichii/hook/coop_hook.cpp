@@ -2277,13 +2277,6 @@ public:
                 live_requester_.Want(std::move(name), view.scene.value_or(std::string()), CoopEvery::NowUs(),
                                      CoopBossScenes::Director::kJoinUs);
             }
-            // guest-black-0153: body asks the requester dropped since: the director takes the death flow alone.
-            std::vector<std::string> lost;
-            {
-                std::lock_guard lock(live_mutex_);
-                lost = live_requester_.TakeLost();
-            }
-            for (const auto& name : lost) CoopBoss::AskLost(name);
             // fix-ganon-p2-starter-0144 P1: Ganon's settings through our own body's performer (their flows wait on
             // the starter's anchor: by name alone the follower stayed black).
             for (auto& [name, body] : CoopBoss::TakeBodyAsks()) {
@@ -2332,6 +2325,16 @@ public:
                                            .value_or(false);
                                    },
                                    [&](int room) { return OurLinkAwayFrom(view, room); });
+        }
+        // guest-black-0153: body asks the requester dropped (just above, or in its Step): the director takes the death
+        // flow alone. In the same frame as Expire: the director holds the beaten set from here (DeathMayRun).
+        if (live_events_) {
+            std::vector<std::string> lost;
+            {
+                std::lock_guard lock(live_mutex_);
+                lost = live_requester_.TakeLost();
+            }
+            for (const auto& name : lost) CoopBoss::AskLost(name);
         }
         if (live_events_ && eye_switch_on_) {  // deku-switches: a switch that found nothing goes the old way
             // deku-ladder: also dropped once our game has it played (our own asker ran it): the eye is never set again.

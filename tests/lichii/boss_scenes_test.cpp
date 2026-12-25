@@ -4418,7 +4418,10 @@ TEST_CASE("guest-black-0153: a dropped ask of a room boss's death takes the deat
         const auto asked = b.Tick(local(false), {}, 1'000'000).play;
         REQUIRE(asked);
         CHECK_FALSE(CoopBossScenes::StarterBody(*asked).empty());
+        CHECK_FALSE(b.Tick(local(false), {}, 4'050'000).play);
+        CHECK_FALSE(b.DeathMayRun(i));
         b.Lost(*asked);
+        CHECK(b.DeathMayRun(i));  // the beaten set waits from the drop on
         CHECK_FALSE(b.Tick(local(true), {}, 4'100'000).play);  // another event runs: held
         CHECK(b.Tick(local(false), {}, 9'000'000).play == std::optional<std::string>(std::string(room->outro)));
         b.Lost(*asked);
