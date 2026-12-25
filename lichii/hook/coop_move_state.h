@@ -79,4 +79,22 @@ bool CopyRefuses(std::uint32_t owners, std::uint32_t asked, bool own_call, bool 
 // (main+0x28fffb0..c4: top bits 10 = done, its low 30 bits kept), so the copy's OneShot ends and its module goes on.
 std::uint32_t DoneWord(std::uint32_t was);
 
+// gohma-ceiling-0153 (row A384): a boss's body has a form beside its CCT move state: the BSA's form change key, which
+// picks the clip set of its commands (Walk or CeilingMode_Walk) and, in Queen Gohma's utility root, her CCT's shape. Her
+// own module (OneShotDungeonBossGohmaChangeFrom) always changes three things together: the CCT move state, the form and
+// the character controller's rotate type (key '': 0, reset, 0; key 'CeilingMode': 2, 'CeilingMode', 1, and her forward
+// to the floor). It runs in her brain, her event and her climb, so a copy whose own event did not run stays in the form
+// she is made in, 'CeilingMode'.
+namespace form {
+// Build e0f3cc. The three executes take the node block above (Block); the first reads a char* at the value's place
+// (the BSA keeps that pointer: the text must stay), the second reads no value, the third a u32.
+constexpr std::uint64_t kChange = 0xc10bb0;          // main+, OneShotBSAChangeForm
+constexpr std::uint64_t kReset = 0xc10d90;           // main+, OneShotBSAResetForm
+constexpr std::uint64_t kSetRotateType = 0x2908ad0;  // main+, OneShotPhysicsSetCharacterControllerUpdateRotateType
+constexpr std::uint64_t kComponentBsa = 0x188;       // [[actor + 0x270] + 0x188]: the BSA
+constexpr std::uint64_t kFlags = 0x24;               // BSA + u32
+constexpr std::uint32_t kDefaultFlag = 0x2000;       // ... the default form (set by kReset, cleared by kChange)
+constexpr std::uint64_t kKey = 0x3c70;               // BSA + char*, the form change key (BSA + 0x3018 + 0xc58)
+}  // namespace form
+
 }  // namespace CoopMoveState

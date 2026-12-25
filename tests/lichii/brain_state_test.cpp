@@ -148,6 +148,46 @@ public:
         Put<std::uint32_t>(node + b::kResult, 0x80000000u);
         return 0;
     }
+    // gohma-ceiling-0153: an actor's BSA (in its component table) as coop_move_state.h reads it, on the ceiling: her
+    // form key a string of the game's own, no default flag.
+    void Bsa(std::uint64_t actor, std::uint64_t at) {
+        namespace f = CoopMoveState::form;
+        Put<std::uint64_t>(Get<std::uint64_t>(actor + CoopMoveProbe::addr::kActorComponents) + f::kComponentBsa, at);
+        const char key[] = "CeilingMode";
+        Write(at + 0x5000, key, sizeof key);
+        Put<std::uint64_t>(at + f::kKey, at + 0x5000);
+        Put<std::uint32_t>(at + f::kFlags, 0);
+    }
+    std::string FormOf(std::uint64_t bsa) {
+        namespace f = CoopMoveState::form;
+        return (Get<std::uint32_t>(bsa + f::kFlags) & f::kDefaultFlag) != 0
+                   ? "default"
+                   : Text(Get<std::uint64_t>(bsa + f::kKey));
+    }
+    // OneShotBSAChangeForm (main+0xc10bb0), OneShotBSAResetForm (main+0xc10d90) and the character controller's rotate
+    // type (main+0x2908ad0): the actor through the node, the value through the node's word at 0x20.
+    std::uint64_t ChangeForm(const CoopPuppet::Call& c) {
+        namespace f = CoopMoveState::form;
+        const std::uint64_t node = c.x[0];
+        const std::uint64_t actor = Get<std::uint64_t>(Get<std::uint64_t>(Get<std::uint64_t>(node + 8) + 8) + 0x1f0);
+        const std::uint64_t value = Get<std::uint64_t>(node + 0x20) & ~std::uint64_t{3};
+        const std::uint64_t bsa = Get<std::uint64_t>(
+            Get<std::uint64_t>(actor + CoopMoveProbe::addr::kActorComponents) + f::kComponentBsa);
+        if (c.function == game + f::kSetRotateType) {
+            rotates.push_back(Get<std::uint32_t>(value));
+        } else if (!form_refused) {
+            ++forms;
+            const std::uint32_t flags = Get<std::uint32_t>(bsa + f::kFlags);
+            if (c.function == game + f::kReset) {
+                Put<std::uint32_t>(bsa + f::kFlags, flags | f::kDefaultFlag);
+            } else {
+                Put<std::uint64_t>(bsa + f::kKey, Get<std::uint64_t>(value));  // (the game keeps the pointer)
+                Put<std::uint32_t>(bsa + f::kFlags, flags & ~f::kDefaultFlag);
+            }
+        }
+        Put<std::uint32_t>(node + CoopMoveState::block::kResult, 0x80000000u);
+        return 0;
+    }
     // The game's malloc and its two setters (main+0x264f170, main+0xd6cb40): the key by its name, a locked key
     // left alone, the value from where x2 points.
     std::uint64_t Invoke(const CoopPuppet::Call& c) {
@@ -158,6 +198,10 @@ public:
         }
         if (c.function == game + CoopMoveState::kChangeExecute) {
             return ChangeMove(c);
+        }
+        if (c.function == game + CoopMoveState::form::kChange || c.function == game + CoopMoveState::form::kReset ||
+            c.function == game + CoopMoveState::form::kSetRotateType) {
+            return ChangeForm(c);
         }
         const bool is_s32 = c.function == game + addr::kSetS32;
         REQUIRE((is_s32 || c.function == game + addr::kSetBool));
@@ -190,6 +234,9 @@ public:
     std::uint64_t malloc_asked = 0;
     std::vector<std::uint64_t> moves;  // row 287: the nodes the game's move-state change was called with
     bool move_refused = false;
+    std::vector<std::uint32_t> rotates;  // gohma-ceiling-0153: the rotate types asked, the form changes made
+    int forms = 0;
+    bool form_refused = false;
     std::vector<std::string> sets;   // the keys the setters were asked for, in order
     std::set<std::string> locked;
 
@@ -844,7 +891,7 @@ TEST_CASE("row 287: our boss's CCT move state is sent, a copy's is left alone") 
     REQUIRE(calls.size() == 1);  // the block, for a hand-over to come
     CHECK(calls[0].function == kMain + addr::kMalloc);
     CHECK(g.malloc_asked == addr::kBlockSize);
-    CHECK(addr::kBlockSize == 0x10 + CoopMoveState::kBlockBytes);
+    CHECK(addr::kBlockSize == 0x20 + CoopMoveState::kBlockBytes);  // (value, node, form key)
     CHECK(t.OwnerBoard(kPhantom) == State({M(2)}));
     g.Cct(kPhantom, kCct, 1);  // (its own fall-down's first step)
     (void)Frame(t, g);
@@ -2380,4 +2427,120 @@ TEST_CASE("bossvar: ForceVar holds our boss's next attack for its frames through
     // A copy is its owner's: refused.
     t.Publish(std::vector<Member>{{kBoss, Role::copy, 2, kName, false}});
     CHECK_FALSE(t.ForceVar(kName, kNext, 2, 3).empty());
+}
+
+// gohma-ceiling-0153 (row A384): Queen Gohma handed over while her owner is in her intro. The taking game's intro never
+// ran for her body, so it kept the form she is made in ('CeilingMode'); only the CCT move state was brought over. On
+// the ground she played CeilingMove, her climb changed nothing (she had the form already) and she stood for good.
+TEST_CASE("gohma-ceiling-0153: Gohma's form goes with her owner's surface, as a copy and at a hand-over") {
+    constexpr char kGohma[] = "Enemy_DungeonBoss_Gohma";
+    constexpr std::uint64_t kQueen = 0x6000000;
+    constexpr std::uint64_t kQueenCct = 0x7000000;
+    constexpr std::uint64_t kQueenBsa = 0x7100000;
+    const auto run = [](Table& t, FakeGuest& g, int frames) {
+        std::size_t calls = 0;
+        for (int i = 0; i < frames; ++i) {
+            calls += Frame(t, g).size();
+        }
+        return calls;
+    };
+    const int settle = static_cast<int>(kCopyBackFrames) + 2;
+    {
+        // The hand-over itself: ours is on the ceiling, her owner's was on the ground.
+        Table t;
+        FakeGuest g;
+        g.Cct(kQueen, kQueenCct, 2);
+        g.Bsa(kQueen, kQueenBsa);
+        Publish(t, Theirs(kQueen, kGohma));
+        t.Receive(kQueen, State({{kCctMoveKey.id, 0}}));
+        Publish(t, Ours(kQueen, kGohma));
+        (void)run(t, g, 3);
+        CHECK(g.MoveState(kQueenCct) == 0);
+        CHECK(g.FormOf(kQueenBsa) == "default");
+        CHECK(g.rotates == std::vector<std::uint32_t>{0});
+        // Ours now: her own climb changes both, nothing of ours goes against it.
+        g.Bsa(kQueen, kQueenBsa);
+        CHECK(run(t, g, 60) == 0);
+        CHECK(g.FormOf(kQueenBsa) == "CeilingMode");
+    }
+    {
+        // A copy: her owner lands (the copy's form goes to the ground's), falls (1: left), and is on the ceiling again.
+        Table t;
+        FakeGuest g;
+        g.Cct(kQueen, kQueenCct, 2);
+        g.Bsa(kQueen, kQueenBsa);
+        Publish(t, Theirs(kQueen, kGohma));
+        t.Receive(kQueen, State({{kCctMoveKey.id, 2}}));
+        (void)run(t, g, settle);
+        CHECK(g.forms == 0);  // (asleep on the ceiling in both)
+        t.Receive(kQueen, State({{kCctMoveKey.id, 0}}));
+        (void)run(t, g, 2 * settle);
+        CHECK(g.FormOf(kQueenBsa) == "default");
+        t.Receive(kQueen, State({{kCctMoveKey.id, 1}}));
+        (void)run(t, g, 2 * settle);
+        CHECK(g.FormOf(kQueenBsa) == "default");
+        t.Receive(kQueen, State({{kCctMoveKey.id, 2}}));
+        (void)run(t, g, 2 * settle);
+        CHECK(g.FormOf(kQueenBsa) == "CeilingMode");
+        CHECK(g.rotates == std::vector<std::uint32_t>{0, 1});
+        CHECK(g.forms == 2);
+        // The key the game keeps a pointer to is not written over by our next calls.
+        t.Receive(kQueen, State({{kCctMoveKey.id, 0}}));
+        (void)run(t, g, 2 * settle);
+        t.Receive(kQueen, State({{kCctMoveKey.id, 2}}));
+        (void)run(t, g, 2 * settle);
+        CHECK(g.FormOf(kQueenBsa) == "CeilingMode");
+        CHECK(run(t, g, 20) == 0);
+    }
+    {
+        // Three players: one joined during the intro. Its copy is made on the ceiling and plays its own intro (runs_own:
+        // left alone); then the owner's surface counts, and she goes to it already in the right form.
+        Table t;
+        FakeGuest g;
+        g.Cct(kQueen, kQueenCct, 2);
+        g.Bsa(kQueen, kQueenBsa);
+        Member intro = Theirs(kQueen, kGohma);
+        intro.runs_own = true;
+        Publish(t, intro);
+        t.Receive(kQueen, State({{kCctMoveKey.id, 0}}));
+        (void)run(t, g, 3 * settle);
+        CHECK(g.FormOf(kQueenBsa) == "CeilingMode");
+        Publish(t, Theirs(kQueen, kGohma));
+        (void)run(t, g, 2 * settle);
+        CHECK(g.FormOf(kQueenBsa) == "default");
+        const int forms = g.forms;
+        Publish(t, Ours(kQueen, kGohma));
+        (void)run(t, g, 10);
+        CHECK(g.forms == forms);
+        CHECK(g.FormOf(kQueenBsa) == "default");
+    }
+    {
+        // The game does not take it: one ask at a hand-over; a copy asks again only every kCctRetryFrames.
+        Table t;
+        FakeGuest g;
+        g.form_refused = true;
+        g.Cct(kQueen, kQueenCct, 0);
+        g.Bsa(kQueen, kQueenBsa);
+        Publish(t, Theirs(kQueen, kGohma));
+        t.Receive(kQueen, State({{kCctMoveKey.id, 0}}));
+        (void)run(t, g, settle);
+        CHECK(run(t, g, static_cast<int>(kCctRetryFrames) - 5) == 0);
+        g.form_refused = false;
+        (void)run(t, g, 2 * settle);
+        CHECK(g.FormOf(kQueenBsa) == "default");
+    }
+    {
+        // Another boss: its BSA is never read or changed.
+        Table t;
+        FakeGuest g;
+        g.Cct(kQueen, kQueenCct, 0);
+        g.Bsa(kQueen, kQueenBsa);
+        Publish(t, Theirs(kQueen, "Enemy_DungeonBoss_Barinade"));
+        t.Receive(kQueen, State({{kCctMoveKey.id, 0}}));
+        (void)run(t, g, 2 * settle);
+        Publish(t, Ours(kQueen, "Enemy_DungeonBoss_Barinade"));
+        (void)run(t, g, 10);
+        CHECK(g.forms == 0);
+        CHECK(g.rotates.empty());
+    }
 }
