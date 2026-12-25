@@ -12152,6 +12152,7 @@ std::vector<Remote> CollectShown(coop::presence::Presence& p, std::uint64_t serv
             for (const auto& sample : player->samples()) {
                 if (shown_any && sample.time.server_time_us > pose->at_us) break;
                 shown_status = sample.status;
+                r.guarding = (sample.guard_state.value_or(0) & coop::protocol::kGuardStateGuarding) != 0;
                 shown_any = true;
             }
             CoopStatus::ThePlayerStatuses().Set(n, shown_status);
@@ -12297,6 +12298,48 @@ std::optional<Vec3> FightCandidatePlace(std::uint8_t number) {
     return g_fight_published[number];
 }
 
+namespace {
+std::mutex g_stance_mutex;
+std::array<FightStance, coop::protocol::kMaxPlayers + 1> g_stances{};
+std::chrono::steady_clock::time_point g_stances_set{};
+
+bool Helpless(const std::optional<coop::protocol::StatusLook>& status) {
+    namespace K = coop::protocol::status_kind;
+    return status && (status->kind == K::frozen || status->kind == K::shocked || status->kind == K::light_shock ||
+                      status->kind == K::sleep_paralysis);
+}
+
+void SetFightStances(const std::vector<Remote>& remotes, coop::host::Session* session) {
+    std::array<FightStance, coop::protocol::kMaxPlayers + 1> now{};
+    const auto facing = [](const std::optional<Quat>& q) {
+        return q ? CoopPvpNative::FacingXZ(*q) : std::nullopt;
+    };
+    for (const Remote& r : remotes) {
+        if (r.number == 0 || r.number >= now.size()) continue;
+        now[r.number] = {facing(r.rotation), r.guarding, Helpless(CoopStatus::ThePlayerStatuses().Get(r.number).second)};
+    }
+    if (session != nullptr) {
+        now[0].helpless = (session->sampler().status_flags() & coop::protocol::status::away) != 0;
+        if (const auto& s = session->sampler().last_sample()) {
+            now[0].facing = facing(s->rotation);
+            now[0].guarding = (s->guard_state.value_or(0) & coop::protocol::kGuardStateGuarding) != 0;
+            now[0].helpless = now[0].helpless || Helpless(s->status);
+        }
+    }
+    std::lock_guard lock(g_stance_mutex);
+    g_stances = now;
+    g_stances_set = std::chrono::steady_clock::now();
+}
+}  // namespace
+
+FightStance FightStanceOf(std::uint8_t number) {
+    std::lock_guard lock(g_stance_mutex);
+    if (number >= g_stances.size() || std::chrono::steady_clock::now() - g_stances_set > std::chrono::seconds(1)) {
+        return {};
+    }
+    return g_stances[number];
+}
+
 void NoteFightKeepPut(std::uint8_t number, bool not_put) {
     if (number >= 32) return;
     if (not_put) {
@@ -12343,6 +12386,7 @@ void Publish(std::uint64_t main_base, const std::optional<std::string>& scene,
         }
         g_unfightable.store(unfightable, std::memory_order_relaxed);
     }
+    SetFightStances(remotes, session);  // fair-aggro
     TakeSounds(remotes);  // the one hand-out of the received sounds: every other Collect caller leaves them
     {
         // One log line when a puppet starts playing an emote (its serial is the emote's own: kEmoteSerialBase up).

@@ -146,8 +146,11 @@ struct Mood {
     // The final volley (bit n: player n, bit 0 our Link): not one of those it still waits for, so being close does not
     // take the pick from `volley`. 0 in every other volley.
     std::uint32_t not_close = 0;
+    // fair-aggro: a scored boss (Scored) with another player to choose from: each player's points now (index 0: our
+    // Link). None: today's rules (the hitter, the close rule, the nearest).
+    std::optional<std::array<float, coop::protocol::kMaxPlayers + 1>> points;
 };
-enum class Why : std::uint8_t { nearest, hitter, stunned, volley };
+enum class Why : std::uint8_t { nearest, hitter, stunned, volley, points };
 struct Pick {
     std::uint8_t player = 0;
     float metres = 0.0f;
@@ -171,6 +174,9 @@ public:
     // A close kept player and a hitter or volley pick farther off do not trade the pick every frame: the later event
     // has it. A hit takes it from the close player until kHitterUs after the last hit; a player who comes close after
     // the hit takes it until the next hit. A random volley pick never takes it from a close player.
+    // fair-aggro: with mood.points (and no stun or volley) the points replace the close rule, the hitter and the
+    // nearest: the kept player stays through an attack and until another has kPointsMargin more; nobody kept: the most
+    // points, then the nearest.
     std::optional<Pick> Choose(std::uint64_t boss, const coop::protocol::Vec3& boss_at,
                                std::span<const Candidate> candidates, const Mood& mood = {}, bool hold = false,
                                float margin = kHysteresisM);
@@ -190,6 +196,52 @@ private:
 };
 
 float Distance(const coop::protocol::Vec3& a, const coop::protocol::Vec3& b);
+
+// fair-aggro (Ganon, both halves): the boss goes at the player who stands up to it, not at the one hitting it from
+// behind. The owner's game keeps points per player: shield up towards the boss, in front of it and within kFrontM:
+// kBlockPoints; only in front and that near: kFrontPoints; a hit from the front kHitPoints on top (no stacking);
+// a hit from behind or merely close: none. What was earned fades to 0 over kPointsFadeUs once the action stops.
+// Nothing is sent: the copies show the owner's pick as before, and a new owner starts at 0.
+bool Scored(std::string_view actor);
+inline constexpr float kFrontM = 6.0f;
+inline constexpr float kFrontHalfDeg = 60.0f;  // to either side of the boss's facing
+inline constexpr float kGuardFaceDeg = 90.0f;  // the boss is less than this off the player's facing
+inline constexpr float kBlockPoints = 3.0f;
+inline constexpr float kFrontPoints = 2.0f;
+inline constexpr float kHitPoints = 1.0f;
+inline constexpr float kPointsMargin = 2.0f;
+inline constexpr std::uint64_t kPointsFadeUs = 6'000'000;
+using Facing = std::array<float, 2>;  // x and z, any length
+// `to` is less than half_deg off the facing at `from` (seen from above). False for no facing or the same place.
+bool Ahead(const std::optional<Facing>& facing, const coop::protocol::Vec3& from, const coop::protocol::Vec3& to,
+           float half_deg);
+class Aggro {
+public:
+    struct Player {
+        std::uint8_t player = 0;
+        coop::protocol::Vec3 at{};
+        std::optional<Facing> facing;
+        bool guarding = false;
+    };
+    using Points = std::array<float, coop::protocol::kMaxPlayers + 1>;
+    // One frame: who stands where, and the last hit (Mood::hitter, hit_at). A player not listed only fades.
+    Points See(std::uint64_t boss, std::uint64_t now_us, const coop::protocol::Vec3& boss_at,
+               const std::optional<Facing>& boss_facing, std::span<const Player> players, const Mood& mood);
+    void Keep(std::span<const std::uint64_t> bosses);  // bosses not listed are forgotten
+    void Forget() { state_.clear(); }
+
+private:
+    struct Earned {
+        float points = 0.0f;
+        std::uint64_t at = 0;
+        float Now(std::uint64_t now_us) const;
+    };
+    struct State {
+        std::array<Earned, coop::protocol::kMaxPlayers + 1> stand{}, hit{};
+        std::uint64_t hit_at = 0;  // the last hit counted
+    };
+    std::map<std::uint64_t, State> state_;
+};
 
 // bongo-poison-idle (NEXT2-160 flaws 1 and 2): a boss with a stage (Bongo Bongo) gets one pick per attack, made right
 // after the last attack ended. His pause between two attacks is about 4 s, as long as kGateDwellUs: a change that waited
