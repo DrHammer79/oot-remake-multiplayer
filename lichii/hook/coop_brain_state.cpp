@@ -601,6 +601,85 @@ std::optional<std::int32_t> Table::MoveOf(CoopPuppet::Guest& guest, std::uint64_
     return static_cast<std::int32_t>(move->current);
 }
 
+std::optional<CoopMoveState::Form> Table::FormOf(CoopPuppet::Guest& guest, std::uint64_t actor) {
+    namespace form = CoopMoveState::form;
+    const auto pointer = [&guest](std::uint64_t at) {
+        std::uint64_t p = 0;
+        return guest.Read(at, &p, sizeof p) && p != ~std::uint64_t{0} ? p : 0;
+    };
+    const std::uint64_t components = pointer(actor + addr::kActorComponents);
+    const std::uint64_t bsa = components != 0 ? pointer(components + form::kComponentBsa) : 0;
+    std::uint32_t flags = 0;
+    if (bsa == 0 || !guest.Read(bsa + form::kFlags, &flags, sizeof flags)) {
+        return std::nullopt;
+    }
+    if ((flags & form::kDefaultFlag) != 0) {
+        return CoopMoveState::Form::standard;
+    }
+    const std::uint64_t key = pointer(bsa + form::kKey);
+    std::array<char, form::kCeilingKey.size() + 1> text{};
+    if (key == 0 || !guest.Read(key, text.data(), text.size()) || text.back() != '\0' ||
+        std::string_view(text.data(), text.size() - 1) != form::kCeilingKey) {
+        return std::nullopt;
+    }
+    return CoopMoveState::Form::ceiling;
+}
+
+std::optional<CoopPuppet::Call> Table::FormCall(CoopPuppet::Guest& guest, std::uint64_t actor, Entry& e,
+                                                std::uint64_t main_base) {
+    namespace form = CoopMoveState::form;
+    const BrainValue* theirs = ValueOf(e.in, kCctMoveKey.id);
+    const auto want = theirs != nullptr ? CoopMoveState::FormAt(e.member.name, theirs->value) : std::nullopt;
+    const auto have = want ? FormOf(guest, actor) : std::nullopt;
+    if (!want || !have || *want == *have) {
+        e.form_differ_since = 0;
+        return std::nullopt;
+    }
+    if (e.member.role != Role::owner) {
+        // A copy: its own climb or drop, started by its owner's verb, changes it itself a few frames later.
+        if (e.form_differ_since == 0) {
+            e.form_differ_since = frame_;
+        }
+        if (frame_ - e.form_differ_since < kCopyBackFrames ||
+            (e.form_asked_at != 0 && frame_ - e.form_asked_at < kCctRetryFrames)) {
+            return std::nullopt;
+        }
+    }
+    const bool ceiling = *want == CoopMoveState::Form::ceiling;
+    const std::uint64_t node = block_ + addr::kNodeAt;
+    const auto bytes = ceiling ? CoopMoveState::TextBlock(node, actor, block_ + addr::kFormKeyAt)
+                               : CoopMoveState::Block(node, actor, 0);
+    std::array<char, form::kKeyRoom> text{};
+    std::copy(form::kCeilingKey.begin(), form::kCeilingKey.end(), text.begin());
+    if (!bytes || !guest.Write(node, bytes->data(), bytes->size()) ||
+        (ceiling && !guest.Write(block_ + addr::kFormKeyAt, text.data(), text.size()))) {
+        return std::nullopt;
+    }
+    e.form_asked_at = frame_;
+    CoopPuppet::Call c;
+    c.function = main_base + (ceiling ? form::kChange : form::kReset);
+    c.x[0] = node;
+    pending_ = Pending::form;
+    pending_actor_ = actor;
+    pending_form_ = *want;
+    return c;
+}
+
+std::optional<CoopPuppet::Call> Table::RotateCall(CoopPuppet::Guest& guest, std::uint64_t actor,
+                                                  CoopMoveState::Form form, std::uint64_t main_base) {
+    const std::uint64_t node = block_ + addr::kNodeAt;
+    const auto bytes = CoopMoveState::Block(node, actor, CoopMoveState::RotateType(form));
+    if (!bytes || !guest.Write(node, bytes->data(), bytes->size())) {
+        return std::nullopt;
+    }
+    CoopPuppet::Call c;
+    c.function = main_base + CoopMoveState::form::kSetRotateType;
+    c.x[0] = node;
+    pending_ = Pending::rotate;
+    pending_actor_ = actor;
+    return c;
+}
+
 std::uint64_t Table::TargetPosAt(CoopPuppet::Guest& guest, std::uint64_t actor, std::uint32_t slot_index) {
     std::uint64_t components = 0;
     std::uint64_t target = 0;
@@ -1071,6 +1150,23 @@ std::optional<CoopPuppet::Call> Table::Step(CoopPuppet::Guest& guest, bool after
                 }
             }
             break;
+        case Pending::form:
+            // gohma-ceiling-0153: in her owner's form now: the rotate type goes with it, as in the game's own module.
+            if (const auto it = entries_.find(pending_actor_); it != entries_.end()) {
+                const bool in = FormOf(guest, pending_actor_) == pending_form_;
+                const bool ceiling = pending_form_ == CoopMoveState::Form::ceiling;
+                Note(it->second.member.name + (it->second.member.role == Role::owner ? ": made ours" : ": a copy") +
+                     ": its form " + (ceiling ? "ground -> ceiling" : "ceiling -> ground") +
+                     ", its owner's surface: " + (in ? "in" : "NOT in") + " (gohma-ceiling-0153)");
+                if (in) {
+                    it->second.form_differ_since = 0;
+                    if (auto call = RotateCall(guest, pending_actor_, pending_form_, main_base)) {
+                        return call;
+                    }
+                }
+            }
+            break;
+        case Pending::rotate:
         case Pending::none:
             break;
         }
@@ -1238,8 +1334,14 @@ std::optional<CoopPuppet::Call> Table::Step(CoopPuppet::Guest& guest, bool after
                 }
                 e.copy_todo = !e.todo.empty();
             }
-            if (e.todo.empty() || block_ == 0) {
+            if (block_ == 0) {
                 continue;  // (no block yet: asked again next frame)
+            }
+            if (e.todo.empty()) {
+                if (auto call = FormCall(guest, actor, e, main_base)) {  // gohma-ceiling-0153
+                    return call;
+                }
+                continue;
             }
             if (auto call = SetCall(guest, actor, e, main_base)) {
                 return call;
@@ -1272,6 +1374,7 @@ std::optional<CoopPuppet::Call> Table::Step(CoopPuppet::Guest& guest, bool after
                     e.todo.push_back({kCctMoveKey.id, static_cast<std::int32_t>(*std::exchange(e.back, std::nullopt))});
                 }
                 e.planned = true;
+                e.form_handed = false;
                 e.put = 0;
                 e.same = 0;
                 e.board_put = false;
@@ -1351,6 +1454,12 @@ std::optional<CoopPuppet::Call> Table::Step(CoopPuppet::Guest& guest, bool after
                 pending_ = Pending::set;
                 pending_actor_ = actor;
                 return c;
+            }
+            // gohma-ceiling-0153: her body's form too, once per hand-over (a put-back of ours has no old owner's).
+            if (block_ != 0 && !e.put_back && !std::exchange(e.form_handed, true)) {
+                if (auto call = FormCall(guest, actor, e, main_base)) {
+                    return call;
+                }
             }
             if (std::exchange(e.put_back, false)) {
                 Note(e.member.name + ": put back: " + std::to_string(e.put) + " move state put in");

@@ -94,7 +94,9 @@ inline constexpr std::uint64_t kMalloc = 0x14c6c90;  // main+, as coop_boss_nati
 inline constexpr std::size_t kValueBytes = 0x10;
 // Row 287: behind the value, the node block the game's own move-state change is called with (coop_move_state.h).
 inline constexpr std::size_t kNodeAt = kValueBytes;
-inline constexpr std::size_t kBlockSize = kValueBytes + CoopMoveState::kBlockBytes;
+// gohma-ceiling-0153: behind that, the form key's text. The game keeps a pointer to it: written once, never over.
+inline constexpr std::size_t kFormKeyAt = kNodeAt + CoopMoveState::kBlockBytes;
+inline constexpr std::size_t kBlockSize = kFormKeyAt + CoopMoveState::form::kKeyRoom;
 // A group with more names than this is not read (a wrong pointer).
 inline constexpr std::int32_t kMaxNames = 1024;
 // Row 361: an actor's Target component, [[actor + 0x270] + 0x418]: 16 slots of 0x130 bytes from +0x28; a slot's
@@ -846,6 +848,11 @@ private:
         std::uint32_t cct_tries = 0;
         std::uint64_t cct_differ_since = 0;
         bool cct_stuck_said = false;
+        // gohma-ceiling-0153: the frame a copy's form was first seen other than its owner's surface asks (0: the same),
+        // the frame of the last change asked, whether this hand-over's was asked.
+        std::uint64_t form_differ_since = 0;
+        std::uint64_t form_asked_at = 0;
+        bool form_handed = false;
         // design-boss-sync-adult1 r7 (L1): the keys whose first put-back / first refusal was noted (a watched key's
         // are all noted, L2).
         std::set<std::uint32_t> copy_said;
@@ -887,6 +894,13 @@ private:
     bool FindBoard(CoopPuppet::Guest& guest, Entry& e);
     // The index of the move state the actor's CCT is in (nothing: no CCT, or a link of its chain is not there).
     static std::optional<std::int32_t> MoveOf(CoopPuppet::Guest& guest, std::uint64_t actor);
+    // gohma-ceiling-0153: the form the actor's BSA is in (nothing: no BSA, or a form of no row here); the game's own
+    // change of it to what its owner's CCT move state asks (nothing: the same, or none known); the rotate type after it.
+    static std::optional<CoopMoveState::Form> FormOf(CoopPuppet::Guest& guest, std::uint64_t actor);
+    std::optional<CoopPuppet::Call> FormCall(CoopPuppet::Guest& guest, std::uint64_t actor, Entry& e,
+                                             std::uint64_t main_base);
+    std::optional<CoopPuppet::Call> RotateCall(CoopPuppet::Guest& guest, std::uint64_t actor, CoopMoveState::Form form,
+                                               std::uint64_t main_base);
     static std::optional<BrainState> ReadValues(CoopPuppet::Guest& guest, const Entry& e);
     static std::optional<BrainState> ReadValues(CoopPuppet::Guest& guest, const Entry& e, std::span<const Slot> slots);
     // design-boss-sync-adult2 P0: the entry's fight line, when its blackboard holds a row or a watched key.
@@ -922,8 +936,9 @@ private:
     std::uint64_t block_ = 0;
     bool allocating_ = false;
     bool malloc_failed_ = false;
-    enum class Pending : std::uint8_t { none, malloc, set, ask, merge, lock, var } pending_ = Pending::none;  // ask: ForceAsk's
+    enum class Pending : std::uint8_t { none, malloc, set, ask, merge, lock, var, form, rotate } pending_ = Pending::none;  // ask: ForceAsk's
     std::uint64_t pending_actor_ = 0;
+    CoopMoveState::Form pending_form_ = CoopMoveState::Form::standard;
     std::uint64_t frame_ = 0;  // Step's frames (a call of Step with after_call false), for CopyPlan
     // boss-copy-sync: the game's setter call for one s32 or bool value (the block written first). Nothing: no slot of
     // it in this blackboard (dropped from `todo`), or the block was not written.

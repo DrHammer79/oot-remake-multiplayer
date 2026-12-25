@@ -95,6 +95,18 @@ constexpr std::uint64_t kComponentBsa = 0x188;       // [[actor + 0x270] + 0x188
 constexpr std::uint64_t kFlags = 0x24;               // BSA + u32
 constexpr std::uint32_t kDefaultFlag = 0x2000;       // ... the default form (set by kReset, cleared by kChange)
 constexpr std::uint64_t kKey = 0x3c70;               // BSA + char*, the form change key (BSA + 0x3018 + 0xc58)
+inline constexpr std::string_view kCeilingKey = "CeilingMode";
+constexpr std::size_t kKeyRoom = 0x10;               // its text, zero ended, in our block
+static_assert(kCeilingKey.size() < kKeyRoom);
 }  // namespace form
+enum class Form : std::uint8_t { standard, ceiling };
+// The form a boss is in when its owner's body is in CCT move state `cct`. Queen Gohma: ground 0 standard, ceiling 2 the
+// ceiling's; 1 (she falls or climbs: either form) and every other boss: nothing.
+std::optional<Form> FormAt(std::string_view boss, std::int32_t cct);
+// The rotate type her module sets with the form.
+constexpr std::uint32_t RotateType(Form f) { return f == Form::ceiling ? 1 : 0; }
+// Block, with the char* `text` as its value (form::kChange).
+std::optional<std::array<std::uint8_t, kBlockBytes>> TextBlock(std::uint64_t base, std::uint64_t actor,
+                                                               std::uint64_t text);
 
 }  // namespace CoopMoveState

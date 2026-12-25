@@ -27,6 +27,29 @@ std::optional<std::array<std::uint8_t, kBlockBytes>> Block(std::uint64_t base, s
     return bytes;
 }
 
+std::optional<std::array<std::uint8_t, kBlockBytes>> TextBlock(std::uint64_t base, std::uint64_t actor,
+                                                               std::uint64_t text) {
+    auto bytes = Block(base, actor, 0);
+    if (bytes) {
+        Put64(*bytes, block::kValue, text);
+    }
+    return bytes;
+}
+
+std::optional<Form> FormAt(std::string_view boss, std::int32_t cct) {
+    if (CoopEnemyBase::Of(boss) != "Enemy_DungeonBoss_Gohma") {
+        return std::nullopt;
+    }
+    switch (cct) {
+    case 0:
+        return Form::standard;
+    case 2:
+        return Form::ceiling;
+    default:
+        return std::nullopt;
+    }
+}
+
 bool Done(std::uint32_t result) {
     return (result >> 30) == 2;
 }
