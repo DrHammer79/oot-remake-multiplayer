@@ -47,6 +47,7 @@ class KeyGame : public FlagStore {
 // one on its way at a time, and added to every total but a give-back.
 struct Group {
   struct Guest {
+    explicit Guest(std::int32_t keys) : game(keys) {}
     KeyGame game;
     FlagWatcher watcher{SharedFlags({kKeys}), FlagRole::player};
     std::deque<FlagEntry> owed;
@@ -60,7 +61,7 @@ struct Group {
   std::uint32_t seq = 0;
 
   Group(std::int32_t keys, int n) : host(keys) {
-    for (int i = 0; i < n; ++i) guests.push_back(Guest{KeyGame(keys)});
+    for (int i = 0; i < n; ++i) guests.emplace_back(keys);
     host_frame();
     for (auto& g : guests) guest_frame(g);
   }
