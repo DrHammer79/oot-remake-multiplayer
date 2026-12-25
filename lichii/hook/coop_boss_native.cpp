@@ -2525,9 +2525,11 @@ std::vector<std::uint64_t> Table::EndSession() {
     early_.clear();  // B3 (3.4): the table is emptied (its released entries aside)
     std::map<std::uint64_t, Entry> kept;
     for (auto& [bsa, e] : by_bsa_) {
-        if (e.role == Role::owner && e.name == "Enemy_MiddleBoss_Poe_Meg" && (e.home_until != 0 || e.rechoose) &&
-            !e.dying) {
+        if (e.role == Role::owner && e.name == "Enemy_MiddleBoss_Poe_Meg" && !e.dying &&
+            (e.home_until != 0 || e.rechoose || e.home_idle_since != 0 || steps_ < e.fight_check_until)) {
             // meg-wipe-0153: ours already and sent home by us, or about to be: her fight still comes.
+            // fix-meg-no-start-0152: or home with no fight, or not yet seen that her fight took: her start wait does.
+            e.fight_check_until = steps_ + 2 * kMegHomeIdleSteps;
             e.released = true;
             e.released_at = steps_;
             kept.emplace(bsa, std::move(e));
@@ -3961,7 +3963,9 @@ bool Table::StepOne(CoopPuppet::Guest& guest, std::uint64_t bsa, Entry& e, std::
                 }
             } else {
                 e.home_idle_since = 0;
-                e.home_wait = false;
+                if (std::exchange(e.home_wait, false)) {
+                    e.rechoose = false;  // (she left it before it was asked: set in her fight, it would send her home)
+                }
             }
             OldTargetWatch(guest, e, own);
             if (e.rechoose && !e.dying && steps_ >= e.unlock_until && e.after_attack_at == 0 &&

@@ -9203,6 +9203,22 @@ TEST_CASE("meg-wipe-0153: Meg made ours with her doubles alive goes home first, 
         brain(16);
         CHECK(alone(s, kMegHomeIdleSteps + 10) == std::optional<std::uint64_t>(1));
         CHECK_FALSE(alone(s, kMegHomeSteps * 2));
+        // Ours already, and the session ends right after her fight was set, or while she stands home: the same.
+        for (const std::uint64_t home : {0u, 30u}) {
+            CAPTURE(home);
+            Table m;
+            copied(m);
+            CHECK(next(m, "Wait", 10) == std::optional<std::uint64_t>(16));
+            CHECK(next(m, "Wait", kMegHomeSteps + 10) == std::optional<std::uint64_t>(12));
+            brain(16);
+            if (home != 0) {
+                CHECK_FALSE(next(m, "Wait", static_cast<int>(home)));
+            }
+            m.EndSession();
+            m.Publish({});
+            CHECK(alone(m, kMegHomeIdleSteps + 10) == std::optional<std::uint64_t>(1));
+            CHECK_FALSE(alone(m, kMegHomeSteps * 2));
+        }
         move(0);
     }
     CHECK_FALSE(IsMegHomeIdle("Enemy_Poe_Sisters_Amy", 16, 40));
