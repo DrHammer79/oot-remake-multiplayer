@@ -45,6 +45,12 @@ bool Shown(nui::Game& game, std::uint64_t pane) {
     return ReadValue(game, pane + tags::kPaneFlags, flags) && (flags & 1u) != 0;
 }
 
+// The root pane a live screen's layout has now (0: none, or `layout` is 0: not live).
+std::uint64_t RootOf(nui::Game& game, std::uint64_t layout) {
+    if (layout == 0) return 0;
+    return game.Call(game.At(tags::kPartRootPane), {layout + 0x40, 0, 0, 0, 0}).value_or(0);
+}
+
 bool Hideable(std::uint64_t vtable_offset) {
     if (vtable_offset == kBalloonsVtable) return false;
     const char* name = CoopScreenWatch::NameOf(vtable_offset);
@@ -53,19 +59,30 @@ bool Hideable(std::uint64_t vtable_offset) {
 
 }  // namespace
 
-void Cover::Step(nui::Game& game, const std::vector<std::uint64_t>& cards) {
+void Cover::Step(nui::Game& game, const std::vector<std::uint64_t>& open_cards, bool menu_up) {
+    // (the pause menu over or under the card: its tabs and the Map page's pictures are screens that take no pad, so
+    // hiding here would leave a menu without them)
+    const std::vector<std::uint64_t> cards = menu_up ? std::vector<std::uint64_t>{} : open_cards;
     // (a load: no screen may be called into; what we hid is given back after it, if its layout is still the same)
     if ((cards.empty() && taken_.empty()) || nui::PlayUiDown()) return;
     const std::vector<std::uint64_t> screens = Screens(game);
     if (screens.empty()) return;
-    // Gone or made again: a new layout comes shown as the game has it, nothing to give back.
+    // Gone or made again: a new layout comes shown as the game has it, nothing to give back. A load or the title frees
+    // the play screens and may make them again at the old addresses (PlayUiGeneration), so an address is no proof of
+    // the same root pane: no root is kept, the live layout is asked for its own (RootOf); after a load the screen must
+    // also be of the same class.
+    const std::uint64_t gen = nui::PlayUiGeneration();
     std::erase_if(taken_, [&](const Taken& t) {
-        return std::find(screens.begin(), screens.end(), t.screen) == screens.end() ||
-               (nui::ScreenLive(t.screen) && nui::ScreenLayout(game, t.screen) != t.layout);
+        if (std::find(screens.begin(), screens.end(), t.screen) == screens.end()) return true;
+        if (!nui::ScreenLive(t.screen)) return false;
+        std::uint64_t vtable = 0;
+        return nui::ScreenLayout(game, t.screen) != t.layout ||
+               (t.gen != gen && (!ReadValue(game, t.screen, vtable) || vtable != t.vtable));
     });
     if (cards.empty()) {
         std::erase_if(taken_, [&](const Taken& t) {
-            return nui::ScreenLive(t.screen) && game.Call(game.At(tags::kPaneShow), {t.root, 1, 0, 0, 0}).has_value();
+            const std::uint64_t root = RootOf(game, nui::ScreenLayout(game, t.screen));
+            return root != 0 && game.Call(game.At(tags::kPaneShow), {root, 1, 0, 0, 0}).has_value();
         });
         if (taken_.empty()) lines_.push_back("card cover: every screen behind the card shown again");
         return;
@@ -80,12 +97,11 @@ void Cover::Step(nui::Game& game, const std::vector<std::uint64_t>& cards) {
             continue;
         }
         const std::uint64_t layout = nui::ScreenLayout(game, screen);
-        if (layout == 0) continue;
-        const auto root = game.Call(game.At(tags::kPartRootPane), {layout + 0x40, 0, 0, 0, 0});
-        if (!root || *root == 0 || !Shown(game, *root)) continue;   // (hidden by the game or by us already)
-        if (!game.Call(game.At(tags::kPaneShow), {*root, 0, 0, 0, 0})) continue;
+        const std::uint64_t root = RootOf(game, layout);
+        if (root == 0 || !Shown(game, root)) continue;   // (hidden by the game or by us already)
+        if (!game.Call(game.At(tags::kPaneShow), {root, 0, 0, 0, 0})) continue;
         if (std::none_of(taken_.begin(), taken_.end(), [&](const Taken& t) { return t.screen == screen; })) {
-            taken_.push_back({screen, layout, *root});
+            taken_.push_back({screen, layout, vtable, gen});
             const char* name = CoopScreenWatch::NameOf(vtable - game.Main());
             char b[32];
             std::snprintf(b, sizeof b, " 0x%llx", static_cast<unsigned long long>(vtable - game.Main()));
