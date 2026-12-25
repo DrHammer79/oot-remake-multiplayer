@@ -53,6 +53,7 @@ std::string_view ArenaName(std::uint8_t id);   // (an unknown id: the first aren
 inline constexpr std::uint8_t kFlagSoloPause = 1;   // trial_run flags bit0: the game's own pause stops the run (solo)
 inline constexpr std::uint8_t kFlagBosses = 2;      // bit1 (design-rogue-bosses B1): the host's run has boss waves
 inline constexpr std::uint8_t kFlagArenaBoss = 4;   // bit2 (B3): its boss waves bring the arena's own dungeon boss
+inline constexpr std::uint8_t kFlagWeekly = 8;     // bit3: This week's Trial (coop_rogue_week.h); shrines are on in it
 
 struct RunInfo {
     RunState state = RunState::idle;
@@ -239,7 +240,9 @@ public:
     // began with. The levels gained (sent at once).
     int AddXp(std::uint32_t points);
     // result -> gather with a new run id and seed (each game rewrites its run file).
-    bool Again(std::uint64_t now, std::uint32_t run_id, std::uint64_t seed);
+    // `arena` given: instead of the run's own (This week's Trial after a Monday).
+    bool Again(std::uint64_t now, std::uint32_t run_id, std::uint64_t seed,
+               std::optional<std::uint8_t> arena = std::nullopt);
     // result -> leaving.
     bool Back(std::uint64_t now);
     // gather/countdown/waves/over/result -> leaving.
