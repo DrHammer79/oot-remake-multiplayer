@@ -5,6 +5,10 @@
 #include <cmath>
 #include <utility>
 
+#include "coop/protocol/codec.hpp"
+#include "coop_fairy.h"
+#include "coop_logic_set.h"
+
 namespace CoopHallway {
 
 namespace {
@@ -121,33 +125,58 @@ std::optional<int> HallwayOfTurn(std::string_view event) {
     return std::nullopt;
 }
 
-bool Follow::Over(const One& one) const {
-    return frame_ - one.written > kLongest ||
-           (one.refused == 0 ? frame_ - one.written > kFirstAsk : frame_ - one.last_ask > kQuiet);
+std::optional<Eye> ReadEye(CoopPuppet::Guest& guest, std::uint64_t main_base, int hallway) {
+    constexpr float kNearM = 1.5f;  // as CoopEyeSwitch::kEyeAtM
+    const EyePlace& place = kEyes.at(static_cast<std::size_t>(hallway));
+    const std::uint64_t actor = CoopFairy::WalkActors(guest, main_base, [&](std::uint64_t a) {
+        Vec p{};
+        if (!CoopFairy::ActorPresent(guest, a) || !CoopFairy::ActorNamed(guest, a, place.actor) ||
+            !guest.Read(a + CoopPuppet::addr::kActorPosition, p.data(), sizeof p)) {
+            return false;
+        }
+        return std::hypot(p[0] - place.at[0], p[1] - place.at[1], p[2] - place.at[2]) <= kNearM;
+    });
+    if (actor == 0) {
+        return std::nullopt;
+    }
+    const auto plugs = CoopLogicSet::AllPlugs(guest, actor);
+    if (!plugs) {
+        return std::nullopt;
+    }
+    const auto value = [&plugs](std::string_view name) -> std::optional<bool> {
+        const std::uint32_t key = coop::protocol::flag_hash(name) ^ 7u;  // (the plug's own key: coop_logic_set.h)
+        for (const auto& p : *plugs) {
+            if (p.key == key && p.value) {
+                return *p.value != 0;
+            }
+        }
+        return std::nullopt;
+    };
+    const auto state = value("OnState");
+    const auto told = value("BootUp");
+    if (!state || !told) {
+        return std::nullopt;
+    }
+    return Eye{.state = *state, .told = *told};
 }
 
-void Follow::Written(int hallway) {
-    const auto i = static_cast<std::size_t>(hallway);
-    before_.at(i) = of_.at(i);
-    of_.at(i) = {.open = true, .written = frame_, .last_ask = frame_, .refused = 0};
-}
-
-void Follow::NotTaken(int hallway) {
-    const auto i = static_cast<std::size_t>(hallway);
-    of_.at(i) = before_.at(i);
-}
-
-bool Follow::Refuses(int hallway) {
+bool Answers::Refuses(int hallway, const std::optional<Eye>& eye) {
     One& one = of_.at(static_cast<std::size_t>(hallway));
-    if (!one.open || Over(one)) {
+    if (!eye) {
+        one.unread = true;
         return false;
     }
+    const bool same_run = one.follows && one.state == eye->state && frame_ - one.last_ask <= kBreak;
+    one.follows = same_run || eye->state == eye->told;
+    one.state = eye->state;
     one.last_ask = frame_;
-    ++one.refused;
-    return true;
+    if (one.follows) {
+        ++one.refused;
+    }
+    return one.follows;
 }
 
-std::vector<std::string> Follow::Frame(bool world_runs) {
+std::vector<std::string> Answers::Frame(bool world_runs) {
     std::vector<std::string> out;
     if (!world_runs) {
         return out;
@@ -155,15 +184,15 @@ std::vector<std::string> Follow::Frame(bool world_runs) {
     ++frame_;
     for (std::size_t i = 0; i < of_.size(); ++i) {
         One& one = of_[i];
-        if (!one.open || !Over(one)) {
-            continue;
+        const std::string eye = "our " + std::string(Side(static_cast<int>(i))) + " eye ";
+        if (one.unread && !one.unread_said) {
+            one.unread_said = true;
+            out.push_back(eye + "asked the turn but could not be read: run (said once)");
         }
-        if (one.refused != 0) {
-            out.push_back("our " + std::string(Side(static_cast<int>(i))) +
-                          " eye asked the turn after another player's (" + std::to_string(one.refused) +
-                          " asks): not run");
+        if (one.refused != 0 && frame_ - one.last_ask > kBreak) {
+            out.push_back(eye + "only followed the turn flag (" + std::to_string(one.refused) + " asks): not run");
+            one.refused = 0;
         }
-        one = {};
     }
     return out;
 }
