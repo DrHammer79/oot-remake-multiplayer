@@ -100,7 +100,8 @@ std::optional<CoopPuppet::Call> Cutter::Step(CoopPuppet::Guest& guest, bool afte
         ++item_;
         return AskItem(guest);
     case Asked::cut: return Targets(guest);
-    case Asked::targets: return Stump(guest);
+    case Asked::targets: return AskSlot(guest);
+    case Asked::slot: return Stump(guest, static_cast<std::int32_t>(result));
     case Asked::none: break;
     }
     return std::nullopt;
@@ -109,7 +110,7 @@ std::optional<CoopPuppet::Call> Cutter::Step(CoopPuppet::Guest& guest, bool afte
 std::optional<CoopPuppet::Call> Cutter::NextArm(CoopPuppet::Guest& guest) {
     for (const Off& o : arms_) {
         if (done_.contains(o.arm)) continue;
-        if (o.frame < kRestFrames) continue;  // being cut now: the owner's verb does it here
+        if (o.frame < kVerbFrames) continue;  // the owner's verb goes first
         if (!CoopFairy::ActorPresent(guest, o.arm) || !CoopFairy::ActorPresent(guest, o.boss) || !Bound(guest, o.arm)) {
             continue;  // not loaded yet, or off already
         }
@@ -153,6 +154,12 @@ std::optional<CoopPuppet::Call> Cutter::Cut(CoopPuppet::Guest& guest) {
         return std::nullopt;
     }
     Say(now_, item_, "is cut by her own cut");
+#ifdef LICHII_COOP
+    const std::uint64_t damage = Component(guest, now_.boss, addr::kDamage);
+    LOG_INFO(Core, "coop: bosses: Barinade's arm {}: the arms our own last hit named: {:#x} (bits 4 to 6, none: the owner's "
+             "cut verb cuts nothing here)", item_,
+             damage != 0 ? Get<std::uint16_t>(guest, damage + addr::kHitParts) & 0x70 : 0);
+#endif
     asked_ = Asked::cut;
     CoopPuppet::Call c;
     c.function = main_ + addr::kCut;
@@ -183,7 +190,21 @@ std::optional<CoopPuppet::Call> Cutter::Targets(CoopPuppet::Guest& guest) {
     return c;
 }
 
-std::optional<CoopPuppet::Call> Cutter::Stump(CoopPuppet::Guest& guest) {
+std::optional<CoopPuppet::Call> Cutter::AskSlot(CoopPuppet::Guest& guest) {
+    if (Component(guest, now_.boss, addr::kAnimation) == 0 ||
+        !Put(guest, block_ + addr::kNames, main_ + kItems[item_].stump)) {
+        Say(now_, item_, "has no animation of hers to play: her upper arm stays shown");
+        return std::nullopt;
+    }
+    asked_ = Asked::slot;
+    CoopPuppet::Call c;
+    c.function = main_ + addr::kSlotOf;
+    c.x[0] = now_.boss;
+    c.x[1] = block_ + addr::kNames;
+    return c;
+}
+
+std::optional<CoopPuppet::Call> Cutter::Stump(CoopPuppet::Guest& guest, std::int32_t slot) {
     struct Request {
         std::uint64_t actor, name;
         std::int32_t slot;
@@ -191,9 +212,9 @@ std::optional<CoopPuppet::Call> Cutter::Stump(CoopPuppet::Guest& guest) {
         std::uint64_t skip_if_same, node;
     };
     static_assert(sizeof(Request) == addr::kRequestSize && addr::kRequest + sizeof(Request) <= addr::kNames);
-    const Request request{now_.boss, main_ + kItems[item_].stump, 0, 1.0f, {-1.0f, -1.0f}, 0, 0};
-    if (Component(guest, now_.boss, addr::kAnimation) == 0 || !Put(guest, block_ + addr::kRequest, request)) {
-        Say(now_, item_, "has no animation of hers to play: her upper arm stays shown");
+    const Request request{now_.boss, main_ + kItems[item_].stump, slot, 1.0f, {-1.0f, -1.0f}, 0, 0};
+    if (slot <= 0 || !Put(guest, block_ + addr::kRequest, request)) {  // 0: her body's, which would take it off again
+        Say(now_, item_, "has no Break_Tentacle slot on her: her upper arm stays shown");
         return std::nullopt;
     }
     Say(now_, item_, "and her upper arm is hidden by her own Break_Tentacle");

@@ -3,24 +3,27 @@
 // fix/barinade-arm-return-0153 (NEXT2-215): Barinade's arm that is off in its owner's game is cut here by her own cut.
 //
 // Her cut (OneshotBarinadeCutArm, main+0x295d8a0) does more than the arm's 'Break': it unbinds the Arm actor from her bone
-// (its ModelBind), throws it, and turns that arm's two targets and its hit off. A player who was there has all of it: the
-// owner's cut verb runs on their copy. One who comes back later gets a new, bound arm and only the owner's resting 'Break'
-// played on it: it stayed tied to her mouth and hung to the floor. So an arm whose owner shows 'Break' while ours is still
-// bound gets what her cut does for one arm:
+// (its ModelBind), throws it, and turns that arm's two targets and its hit off. A copy has none of that from the owner: the
+// cut verb the owner's game sends does run on it, but it cuts the arm that bits 4-6 of HER damage component's +0x132c
+// name (read from main). With none of them set it cuts nothing. That a copy has none, because the hit was in the owner's
+// game, is inferred, the writer of that word was not found: the cut's log line gives it (NEXT303, a player who was there), and one who comes back later never gets the verb at all. Only the
+// sampled 'Break' plays: the arm stays tied to her. So an arm whose owner shows 'Break' while ours is still bound gets
+// what her cut does for one arm:
 //   - main+0x295e4e0 (Barinade, node, part 4/5/6, item 0/1/2, &bone name): the arm's Break, unbind and throw. The node only
 //     goes into the play request (0 in ours, as in every play the Mover asks for);
 //   - main+0x295e7b0 (node, &upper target, &target, item): the targets and the hit off. It reads only the actor of the
 //     node ([[[node + 8] + 8] + 0x1f0]); the node block is ours;
-//   - 'Break_Tentacle_Back' / '_Left' / '_Right' played on HER (main+0x2022a0, slot 0, as her cut plays it). It runs the
-//     bone visibility animation Uparm_A / _B / _C: her own model's upper arm goes, the stump shows. Without it the arm
-//     still hung there for the returner (NEXT2-223): that piece is hers, not the Arm actor's. The play is over in the
-//     owner's game long before the returner comes, and her body's animation has its slot again, so no sample carries it.
+//   - 'Break_Tentacle_Back' / '_Left' / '_Right' played on HER (main+0x2022a0), on the slot of the same name, asked by
+//     name as her cut asks it (main+0xacd6d0: 9, 10, 11 of her 13). It runs the bone visibility animation Uparm_A / _B /
+//     _C: her own model's upper arm goes, the stump shows. Without it the arm still hung there (NEXT2-223): that piece is
+//     hers, not the Arm actor's. A sample carries slots 1 to 8 only (protocol::kMaxObjectSlots), so it never has these.
+//     On slot 0 (NEXT303) her body's animation, put back the next frame, took it off again.
 // Which of the three an Arm actor is comes from her own ActorHolder "Arm", asked as the cut asks it (the entry's slot
 // 0xa8). Her tentacle's moves ('Down_Tentacle_Lp') are her other slots' animations, shared as before.
 //
-// On the visit of the cut itself her own cut runs here with the owner's verb: ours waits until the owner's 'Break' is
-// kRestFrames in (its frames, not our clock: NEXT2-223 had it at frame 4.3 after a full second) and does nothing
-// on an arm that is unbound by then. Solo: no copies, nothing asked. LICHII_COOP_ARM_CUT=0 asks
+// Where our own hit named the arm, the owner's verb does cut it here: ours lets it go first (kVerbFrames of the owner's
+// 'Break', its frames, not our clock) and does nothing on an arm that is unbound by then. A verb later than that finds the
+// arm off, which the game takes (patches-v4 0096). Solo: no copies, nothing asked. LICHII_COOP_ARM_CUT=0 asks
 // nothing. Read from main 1.1.1; tests/lichii/arm_cut_test.cpp.
 #pragma once
 
@@ -58,10 +61,13 @@ inline constexpr std::uint64_t kRowStride = 0x20;
 inline constexpr std::uint64_t kRowCount = 0x10;
 inline constexpr std::uint64_t kRowEntries = 0x18;
 inline constexpr std::uint64_t kEntryActor = 0xa8;    // an entry's vtable: (entry, holder's actor) -> the held actor
+inline constexpr std::uint64_t kDamage = 0x2b8;       // components: the damage component (main+0x833e00)
+inline constexpr std::uint64_t kHitParts = 0x132c;    // its u16: bits 4, 5, 6 the arm our last hit on her named
 inline constexpr std::uint64_t kAnimation = 0x40;     // components: her animation, asked by main+0xacd6d0
 // The play request (main+0x2022a0): +0 actor, +8 name, +0x10 slot (s32), +0x14 rate, +0x18 and +0x1c -1 (unset),
 // +0x20 skip if it plays already, +0x28 the asking node: both 0, as in every play the Mover asks for.
 inline constexpr std::uint64_t kRequestSize = 0x30;
+inline constexpr std::uint64_t kSlotOf = 0xacd6d0;    // (actor, &name) -> the slot of that name, 0 none, -1 no animation
 // ModelBind: bound to something, as its unbind asks (main+0x960340).
 inline constexpr std::uint64_t kBindActorBone = 0x80;  // s32, -1 none
 inline constexpr std::uint64_t kBindLink = 0x20;
@@ -88,7 +94,7 @@ inline constexpr std::array<Item, 3> kItems{Item{4, 0x3d0a511, 0x3cfd1f6, 0x3d71
                                             Item{5, 0x3ce450f, 0x3d579e4, 0x3cfd203, 0x3cd8963},
                                             Item{6, 0x3dcb450, 0x3d4a6dd, 0x3dbec26, 0x3df2f59}};
 
-inline constexpr float kRestFrames = 30.0f;       // the owner's Break this far in: her own cut would have run here
+inline constexpr float kVerbFrames = 3.0f;        // the owner's Break this far in: its verb, if it cuts here, has run
 inline constexpr std::uint64_t kStaleMs = 2000;   // no walk this long (a load): nothing is asked
 
 struct Off {
@@ -106,12 +112,13 @@ public:
                                          std::uint64_t now_ms);
 
 private:
-    enum class Asked : std::uint8_t { none, block, item, cut, targets };
+    enum class Asked : std::uint8_t { none, block, item, cut, targets, slot };
     std::optional<CoopPuppet::Call> NextArm(CoopPuppet::Guest& guest);
     std::optional<CoopPuppet::Call> AskItem(CoopPuppet::Guest& guest);
     std::optional<CoopPuppet::Call> Cut(CoopPuppet::Guest& guest);
     std::optional<CoopPuppet::Call> Targets(CoopPuppet::Guest& guest);
-    std::optional<CoopPuppet::Call> Stump(CoopPuppet::Guest& guest);
+    std::optional<CoopPuppet::Call> AskSlot(CoopPuppet::Guest& guest);
+    std::optional<CoopPuppet::Call> Stump(CoopPuppet::Guest& guest, std::int32_t slot);
 
     std::mutex mutex_;  // everything
     std::vector<Off> arms_;
