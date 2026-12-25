@@ -355,6 +355,7 @@ struct Shared {
     // Heroes vs Villains: EndForm asked the end (not the player's press); a hit on the form (HoldPress), which the
     // frame turns into: the player's press waits until this frame time; the last end's ef::Leave (LastLeave).
     std::atomic<bool> end_asked{false};
+    std::atomic<bool> from_session{false};  // our form was on in the session's last frame (NoteSessionForm)
     std::atomic<bool> press_hit{false};
     std::atomic<std::uint64_t> press_held_until{0};
     std::atomic<std::uint8_t> last_leave{0};
@@ -3458,6 +3459,30 @@ void EndForm() noexcept {
         // next own form a Villain form at the old take place with no kill gate.
         s.toggle.store(false, std::memory_order_release);
         EndPossession(s);
+    }
+}
+
+void NoteSessionForm() noexcept {
+    Shared& s = TheShared();
+    s.from_session.store(s.on.load(std::memory_order_acquire), std::memory_order_release);
+}
+
+void EndSessionForm(bool in_play) {
+    Shared& s = TheShared();
+    if (!s.from_session.load(std::memory_order_acquire)) {
+        return;
+    }
+    const bool on = s.on.load(std::memory_order_acquire);
+    if (on && !in_play) {
+        return;  // (a load: judged when our Link is read again)
+    }
+    const std::size_t kind = std::min(s.form_kind.load(std::memory_order_acquire), ef::kKinds.size() - 1);
+    const bool ends = ef::EndsWithSession(true, on, s.skip_gate.load(std::memory_order_acquire), in_play,
+                                          CoopEnemyFormsUnlock::Unlocked(ef::kKinds[kind].enemy));
+    s.from_session.store(false, std::memory_order_release);  // (judged once)
+    if (ends) {
+        Say("the session is over and this kind is not unlocked on this save: back to Link");
+        EndForm();
     }
 }
 

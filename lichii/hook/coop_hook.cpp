@@ -3128,6 +3128,7 @@ public:
                                                                  std::chrono::steady_clock::now().time_since_epoch())
                                                                  .count()),
                                   reading && reading->equipment ? reading->equipment->armor : std::nullopt);
+        CoopEnemyFormsGame::NoteSessionForm();
         // Trial of Courage P0a (coop_rogue_effects_game.h): the dev command's Effect Runner, solo too; returns at once
         // while nothing is armed (LICHII_COOP_ROGUE_DEV=1 and /rogue effect only).
         const auto rogue_magic_most = memory ? RogueMagicMost(*memory) : std::nullopt;
@@ -6507,6 +6508,7 @@ void SoloFormsFrame(u64 base, EmulatorMemory& memory, const std::optional<coop::
              reading && !event && !menu && !CoopEnemyFormsGame::StripOpen(), adult, now)) {
         LOG_INFO(Core, "coop: enemy form: {}", line);
     }
+    CoopEnemyFormsGame::EndSessionForm(reading.has_value());
     CoopEnemyFormsGame::Frame(main, scene, event, menu, adult, now,
                               reading && reading->equipment ? reading->equipment->armor : std::nullopt);
     // The copy director makes the form's body: told the scene and our Link here (no session, no object walk).

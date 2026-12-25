@@ -203,6 +203,7 @@ Nothing waits for ground: from there the game's own judgment takes him, the same
 | A steep slope | He slides |
 
 - The forms menu (Link), or the hold itself where there is no menu to show.
+- Leaving the session does not end a form the player's own save has unlocked. One that was open only by the host's "All open" ends once the own save is read; a Heroes vs Villains form ends with the mode.
 - **A** at a door, a ladder or ivy, a crawlspace, a talk or an opening (a prompt alone never ends the form).
 - An event or a cutscene; a loading zone or any other scene change.
 - Link's life at 0, or Link downed; the form's own life running out.

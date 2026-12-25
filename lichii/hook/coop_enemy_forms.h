@@ -74,6 +74,12 @@ constexpr bool SwitchOn(const char* env_value, bool tab_on, bool built = kBuilt)
 constexpr bool FormRuns(bool switch_on, bool possession, bool built = kBuilt) {
     return built && (switch_on || possession);
 }
+// Leaving a session (docs/enemy-forms.md "Leaving a form"): the player's own form stays on. A form taken in the
+// session (`from_session`) whose kind the player's own save has not unlocked (it was open by the host's "All open")
+// ends, once the own save is read (`in_play`). A possession is ended by Heroes vs Villains itself.
+constexpr bool EndsWithSession(bool from_session, bool form_on, bool possession, bool in_play, bool unlocked) {
+    return from_session && form_on && !possession && in_play && !unlocked;
+}
 // The Mods tab's value as the module last read it (start, a change, the host's value coming or going): any thread.
 // False until the module sets it (the emulator's own runs, a test: off unless the variable says "1").
 void SetTabSwitch(bool on) noexcept;

@@ -47,6 +47,17 @@ TEST_CASE("enemy forms: a Heroes vs Villains possession's form runs with Enemy f
     CHECK_FALSE(FormRuns(true, true, false));                    // not built: never
 }
 
+TEST_CASE("enemy forms: after a session, a form of a kind not unlocked in the own save ends (forms-solo-0153)") {
+    // A form the player owns stays when they leave. A kind that was open only by the host's "All open" does not:
+    // the kill gate was read at a form's start alone, so nothing ended it.
+    CHECK(EndsWithSession(true, true, false, true, false));
+    CHECK_FALSE(EndsWithSession(true, true, false, true, true));    // the player's own kind: stays
+    CHECK_FALSE(EndsWithSession(true, true, false, false, false));  // a load: the own save is not read yet
+    CHECK_FALSE(EndsWithSession(true, true, true, true, false));    // a possession: Heroes vs Villains ends it
+    CHECK_FALSE(EndsWithSession(true, false, false, true, false));  // no form on
+    CHECK_FALSE(EndsWithSession(false, true, false, true, false));  // taken with no session: its start was judged
+}
+
 TEST_CASE("enemy forms: when built, OFF by default, the Mods tab's Enemy forms turns them on (forms-default-off-0140)") {
     // The tab's value (default off; in co-op the host's) decides when the variable is unset, empty or anything else.
     CHECK_FALSE(SwitchOn(nullptr, false, true));
