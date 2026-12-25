@@ -1235,8 +1235,13 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<co
         const auto self = session != nullptr
                               ? session->with_client([](coop::net::Client& c) { return c.player_number(); })
                               : std::uint8_t{0};
+        const auto made = local.scene ? BossMadeIn(*local.scene) : std::nullopt;
         const auto plan = PlanEntranceRespawn(local, local.scene ? CoopBoss::FightRoomIn(*local.scene) : nullptr, self,
-                                              local.scene ? BossMadeIn(*local.scene) : std::nullopt);
+                                              made);
+        if (local.scene && CoopBoss::RoomOfScene(*local.scene) != nullptr) {
+            LOG_INFO(Core, "coop: teleport: respawn: the boss of {} in our game: {}", *local.scene,
+                     !made ? "not read" : *made ? "made" : "not made");
+        }
         const bool in_fight = plan && plan->kind != EntranceRespawn::Kind::entrance;
         // (row 289: a boss room runs inside its dungeon's scene, so the line says when our boss fight ran;
         // tools/seen_check.py keys on it)

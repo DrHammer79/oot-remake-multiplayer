@@ -13295,6 +13295,15 @@ std::optional<bool> LastBossAlive(std::span<const std::string_view> bodies) {
     return BossAliveKept(g_bosses, bodies, g_boss_lives);
 }
 
+std::optional<bool> LastBossMade(std::span<const std::string_view> appear, std::span<const std::string_view> bodies) {
+    std::lock_guard lock(g_bosses_mutex);
+    const std::uint64_t now = CoopEvery::NowUs();
+    if (g_bosses_at == 0 || now < g_bosses_at || now - g_bosses_at > kBossesFreshUs) {
+        return std::nullopt;
+    }
+    return BossMade(g_bosses, appear, bodies, g_boss_lives);
+}
+
 bool LastBossReadDead(std::span<const std::string_view> bodies) {
     std::lock_guard lock(g_bosses_mutex);
     const std::uint64_t now = CoopEvery::NowUs();

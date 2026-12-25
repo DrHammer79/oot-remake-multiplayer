@@ -232,6 +232,8 @@ unsigned TakeChestsOpenedTwice();
 // alive in the last walk of LICHII_COOP_OBJECTS (BossAlive); nothing when
 // no walk ran in the last 1.5 s, or its life is not read. Any thread.
 std::optional<bool> LastBossAlive(std::span<const std::string_view> bodies);
+// The same walk: whether our game has made the boss (BossMade): `appear` CoopBoss::AppearBodies, `bodies` ::Bodies.
+std::optional<bool> LastBossMade(std::span<const std::string_view> appear, std::span<const std::string_view> bodies);
 // The same walk: whether LastBossAlive's false is a body read at life 0 (BossReadDead); false when unread.
 bool LastBossReadDead(std::span<const std::string_view> bodies);
 // The same walk: whether our game has no body of the boss any more (BossGone); false when unread.

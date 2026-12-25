@@ -1810,6 +1810,9 @@ Actions Director::Tick(const Local& local, const std::vector<Request>& ours, std
                                  !out.move_to;
             // build-boss-rally-pd: a shared-start intro moves only its joiners whose game has the boss (Join puts the
             // others in the room with the intro setting; a late arrival waits at the door: ScheduleStep).
+            // (boss_made is the sisters' alone; in the fight the fused Twinrova standing here is the boss made too)
+            const std::optional<bool> made =
+                f.phase == Phase::fight && local.boss_later == true ? std::optional<bool>(true) : local.boss_made;
             const bool scheduled = f.phase == Phase::intro && f.start_at != 0 &&
                                    (!f.joined || !CoopBoss::MayMoveIn(*room, local.boss_made));
             if (scheduled) {
@@ -1822,7 +1825,7 @@ Actions Director::Tick(const Local& local, const std::vector<Request>& ours, std
                 out.log.push_back(std::string(kBosses[b].name) +
                                   ": in the room after our move: move tries start over (" +
                                   std::to_string(f.move_rounds) + " of " + std::to_string(kMoveRounds) + ")");
-            } else if (may_try && move && !CoopBoss::MayMoveIn(*room, local.boss_made)) {
+            } else if (may_try && move && !CoopBoss::MayMoveIn(*room, made)) {
                 // Row 361 (meeshmouse, 3 players: no Barinade for player 3): the move put a Link past the door,
                 // whose event is the only thing that makes an event-appear boss in that game. Walked in through the
                 // door, the game makes the boss and asks its intro, skipped as a late one (Ours).
