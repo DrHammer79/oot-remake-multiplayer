@@ -385,6 +385,15 @@ bool StallJudged(std::string_view animation, std::optional<std::int32_t> life,
 // ground (fix-deadhand-wait-stall-0141, fix-boss-stall-waits-0143): never re-chosen there.
 bool IdleWaitJudged(std::string_view name);
 
+// meg-wipe-0153: the brain verb a re-choice sets on a boss of ours in brain verb `own`. Every boss: that verb again.
+// Meg: her fight (12, LandBattle) started again while her doubles live waits for good for them to go (verb 40): only
+// a hit or her own message ends them, and nobody sends it. Her way home (16) sends it, so it goes in first; the next
+// re-choice (`last`: the verb the one before set since she was made ours) puts the fight in, whose start finds a
+// target by itself (her way home does not: a new owner stayed there with an empty slot 0).
+inline constexpr std::int32_t kMegFightVerb = 12;
+inline constexpr std::int32_t kMegHomeVerb = 16;
+std::int32_t RechooseVerb(std::string_view name, std::int32_t own, std::optional<std::int32_t> last);
+
 // fix-boss-stall-waits-0143: the group a boss member belongs to whose members order each other by the game's own
 // actor messages (docs/dungeons-boss.md "Bongo Bongo's messages", read-bpt-5: the body orders a hand 0x34260000 and
 // waits for its action end 0x34260001; a clapping hand waits for both hands' ready flags in the body). Such a member
@@ -1501,6 +1510,7 @@ private:
         TakeoverPlan takeover_plan = TakeoverPlan::none;
         std::size_t takeover_late = 0;
         std::string takeover_animation{};
+        std::optional<std::int32_t> rechoose_put = std::nullopt;  // meg-wipe-0153: RechooseVerb's last, as ours
         std::optional<std::int32_t> takeover_brain_own = std::nullopt;
         std::optional<std::int32_t> takeover_brain_owner = std::nullopt;
         std::optional<std::int32_t> own_brain_last = std::nullopt;
@@ -1818,6 +1828,7 @@ private:
     void NoteAnswer(const char* what, std::uint64_t result, bool is_action);
     std::uint64_t pending_bsa_ = 0;  // the copy whose change pending_ is (brain, action, late)
     bool pending_stand_ = false;     // design-boss-softlocks-0144 P3: pending_ (rechoose) is ThroneWatch's stand-up
+    std::int32_t pending_verb_ = 0;  // meg-wipe-0153: the verb Pending::rechoose sets
     // pending_bsa_'s asked change: out of its queue (made) or asked again; late_ran: a late move the game ran
     // (taken, or its AI's same ask of that frame), the only kind that sets own_action_ran.
     void Made(bool made, bool late_ran = true);
