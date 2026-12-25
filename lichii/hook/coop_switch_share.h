@@ -148,6 +148,7 @@ private:
     struct Remote {
         bool on = false;
         std::uint64_t until_ms = 0;
+        std::string scene;  // the presser's running scene: one line serves a place's child and adult scenes
     };
     struct State {
         std::map<std::uint8_t, Remote> remote;  // by player
