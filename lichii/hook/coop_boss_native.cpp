@@ -705,6 +705,7 @@ void Table::Publish(const std::vector<Boss>& bosses) {
                 }
                 e.still_since = 0;  // (design-boss-owner-model-0144 P1c: its take-over watch starts anew)
                 e.takeover_rechoices = 0;
+                e.rechoose_put.reset();
                 e.takeover_alive = false;
                 e.takeover_left = false;
                 e.copied_move.clear();
@@ -2121,6 +2122,13 @@ bool IdleWaitJudged(std::string_view name) {
     return name == "Enemy_DungeonBoss_Ganondorf";
 }
 
+std::int32_t RechooseVerb(std::string_view name, std::int32_t own, std::optional<std::int32_t> last) {
+    if (name != "Enemy_MiddleBoss_Poe_Meg" || (own != kMegFightVerb && own != kMegHomeVerb)) {
+        return own;
+    }
+    return last == kMegHomeVerb ? kMegFightVerb : kMegHomeVerb;
+}
+
 bool Table::OwnTime(const Entry& e) const {
     // design-enemy-sync phase 6: our event (and kAfterEventSteps after it), its death (and a part's way back from
     // life 0). Nothing else: a hit, a shot, its own stun or its start, nor a rally ball sent back (design-boss-rally-0151
@@ -3258,7 +3266,8 @@ bool Table::StepOne(CoopPuppet::Guest& guest, std::uint64_t bsa, Entry& e, std::
                 CoopPuppet::Call c;
                 c.function = main_base + addr::kSetBrainVerb;
                 c.x[0] = bsa;
-                c.x[1] = static_cast<std::uint32_t>(own);
+                pending_verb_ = RechooseVerb(e.name, own, e.rechoose_put);  // (meg-wipe-0153: Meg's way home first)
+                c.x[1] = static_cast<std::uint32_t>(pending_verb_);
                 c.x[2] = 1;
                 c.x[3] = 0;  // (the asking node: not read by the function)
                 pending_ = Pending::rechoose;
@@ -3757,7 +3766,12 @@ std::optional<CoopPuppet::Call> Table::Step(CoopPuppet::Guest& guest, bool after
                 e->stand_due = false;  // design-boss-softlocks-0144 P3: the stand-up made (counted as throne_stood)
             } else if (e != nullptr && e->role == Role::owner) {
                 e->rechoose = false;
+                e->rechoose_put = pending_verb_;
                 ++counts_.owner_rechosen;
+                if (e->name == "Enemy_MiddleBoss_Poe_Meg") {
+                    Note(e->name + ": her AI chose again: brain verb " + std::to_string(pending_verb_) +
+                         (pending_verb_ == kMegHomeVerb ? " (her way home: it ends her doubles)" : " set"));
+                }
                 if (IsTwinrovaSister(e->name)) {
                     // rca-twinrova-first-takeover-0144: the in-game proof that her re-choice is made (then her next ask).
                     Note(e->name + ": her AI chose again (brain verb set again) in '" + e->seen_animation + "'");
