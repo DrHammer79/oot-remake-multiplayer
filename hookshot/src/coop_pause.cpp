@@ -38,6 +38,7 @@
 #include "coop_hv_mode.h"
 #include "coop_hv_place_game.h"
 #include "coop_hv_setup_game.h"
+#include "coop_hv_side.h"
 #include "coop_hv_side_game.h"
 #include "coop_pause_world_mode.h"
 #include "coop_switch_stand_mode.h"
@@ -758,7 +759,7 @@ void RefreshSession(bool now) {
         g_menu.SetSession(SessionNow());
         const CoopDifficulty::State d = Difficulty();
         g_menu.SetDifficulty({d.connected, d.can_edit, d.choice, d.values, NextLobby()},
-                             static_cast<int>(CoopHvSideGame::Heroes(Players().size())));
+                             static_cast<int>(CoopHvSideGame::Heroes(CoopHvSide::Numbers(Players()))));
         g_menu.SetCharacter(Character() != 0);   // (#308's Customize page: Link's colours wait)
         // (one home for Link's look: Character Select's Customize screen when his code is in the game)
         g_menu.SetSnailHome(CoopPauseTab::CharselCodeBuiltIn(ExefsList()));

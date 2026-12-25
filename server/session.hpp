@@ -1843,7 +1843,10 @@ class Session {
   void on_raise_ask(Connection& c, const protocol::RaiseAsk& m, std::uint64_t now_us);
   // Its own game's BOSS_ROOM says it is in a boss room of its scene now.
   static bool in_boss_room(const Connection& c, std::uint64_t now_us);
-  void hv_send(const HvResult& r);
+  // Then the difficulty, when the number of Villains changed (hv_tell_count). `count` false: the caller tells it after
+  // the stage, since each game counts the Heroes by the stage it knows.
+  void hv_send(const HvResult& r, bool count = true);
+  void hv_tell_count();
   // Heroes vs Villains setup (design-hv-setup-menu-0144): the preflight from what the server holds, sent to all on a
   // change while staged or started (at most once a second); the stage to all when it changed; the host's HV_SETUP.
   protocol::HvPreflight hv_check() const;

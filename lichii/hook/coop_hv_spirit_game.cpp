@@ -26,6 +26,7 @@
 #include "coop_form_copies_game.h"
 #include "coop_heroes_villains_game.h"
 #include "coop_hv_mode.h"
+#include "coop_hv_side.h"
 #include "coop_hv_side_game.h"
 #include "coop_life_gauge.h"
 #include "coop_lift_player.h"
@@ -672,10 +673,10 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<st
     {
         const proto::HvSide side = CoopHvSideGame::MySide();
         const auto heroes_count = [&]() -> std::size_t {
-            std::size_t players = 0;
+            std::vector<std::uint8_t> players;
             if (session != nullptr) {
                 session->with_client([&](coop::net::Client& c) {
-                    players = c.players().size();
+                    players = CoopHvSide::Numbers(c.players());
                     return true;
                 });
             }

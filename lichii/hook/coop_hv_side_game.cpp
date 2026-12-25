@@ -227,7 +227,7 @@ bool RoundRunning() {
     return g.book.Running();
 }
 
-std::size_t Heroes(std::size_t players) {
+std::size_t Heroes(const std::vector<std::uint8_t>& players) {
     const bool on = CoopHvMode::InForce().on;
     Glue& g = TheGlue();
     std::lock_guard lock(g.mutex);

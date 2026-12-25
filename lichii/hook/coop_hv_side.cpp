@@ -256,12 +256,12 @@ bool Book::AnyVillain() const {
     return false;
 }
 
-std::size_t Book::Heroes(std::size_t players, bool on) const {
-    std::size_t villains = 0;
-    for (const proto::HvSide s : sides_) {
-        if (on && s == proto::HvSide::villain) ++villains;
+std::size_t Book::Heroes(const std::vector<std::uint8_t>& players, bool on) const {
+    std::size_t heroes = 0;
+    for (const std::uint8_t n : players) {
+        if (SideInForce(n, on) == proto::HvSide::hero) ++heroes;
     }
-    return players > villains ? players - villains : 1;
+    return heroes > 0 ? heroes : 1;
 }
 
 std::string Book::SideLine(std::uint8_t self, bool mode_on) const {

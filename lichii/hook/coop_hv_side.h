@@ -66,9 +66,9 @@ public:
     bool Possessing(std::uint8_t player) const;
     bool Revealed(std::uint8_t player) const;   // in an enemy a hit has landed on or from
     bool AnyVillain() const;   // (a round needs one to start)
-    // Of `players`, those who are not Villains (at least 1): what the automatic difficulty counts.
-    // Everyone while the mode is not in force.
-    std::size_t Heroes(std::size_t players, bool on = true) const;
+    // Of `players` (the numbers of those in now: a dropped Villain keeps its side here but is not in), those who are not
+    // Villains, at least 1: what the automatic difficulty counts. Everyone while the mode is not in force.
+    std::size_t Heroes(const std::vector<std::uint8_t>& players, bool on = true) const;
     bool Running() const { return round_.phase == coop::protocol::RoundPhase::running; }
 
     // The answer to "/side" and "/round" alone (`mode_on`: the host has Heroes vs Villains on).
@@ -82,6 +82,14 @@ private:
     bool told_ = false;   // a SIDE_STATE came since the Reset
     coop::protocol::RoundState round_{};
 };
+
+// The player numbers of a list of players (the client's, or the pause menu's rows).
+template <class Players>
+std::vector<std::uint8_t> Numbers(const Players& players) {
+    std::vector<std::uint8_t> out;
+    for (const auto& p : players) out.push_back(p.number);
+    return out;
+}
 
 // Whether `viewer` sees the name tag of `other`. Tags are drawn over everything (no wall test), so a Villain who sees
 // Heroes' tags sees them through walls.

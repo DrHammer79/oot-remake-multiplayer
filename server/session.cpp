@@ -2022,8 +2022,9 @@ void Session::on_mods(ConnectionId id, Connection& c, Message& message, std::uin
   if (const auto* settings = std::get_if<ModSettings>(&message)) {
     HvSettings hv = hv_settings_of(settings->settings);
     if (race_) hv.on = false;  // a race keeps no objects, so nothing could be taken
-    hv_send(hv_.set_settings(hv, now_us));
+    hv_send(hv_.set_settings(hv, now_us), false);
     hv_tell_stage();
+    hv_tell_count();
   }
   hv_recheck(now_us);
   // Seed gate: the host's list (or settings) came: the joiners who wait for its seed check are let in or refused now.
@@ -8123,7 +8124,7 @@ void Session::on_hv_setup(ConnectionId id, const HvSetup& m, std::uint64_t now_u
       send(id, kChannelSession, check);
       return;
     }
-    hv_send(hv_.start(m.flags, now_us));
+    hv_send(hv_.start(m.flags, now_us), false);
     log("hv setup: #" + std::to_string(hv_.setup_number()) + " started by player " +
         std::to_string(connections_.at(id).number) + " (" + std::to_string(player_count()) + " players, place " +
         (hv_.place().empty() ? std::string("world") : hv_.place()) +
@@ -8133,17 +8134,18 @@ void Session::on_hv_setup(ConnectionId id, const HvSetup& m, std::uint64_t now_u
       ++stats_.hv_dropped;
       return;
     }
-    hv_send(hv_.stop(now_us));
+    hv_send(hv_.stop(now_us), false);
     log("hv setup: #" + std::to_string(hv_.setup_number()) + " stopped");
   } else {
     ++stats_.hv_dropped;
     return;
   }
   hv_tell_stage();
+  hv_tell_count();
   hv_recheck(now_us);
 }
 
-void Session::hv_send(const HvResult& r) {
+void Session::hv_send(const HvResult& r, bool count) {
   for (const ObjectId& oid : r.unlock) {
     if (auto it = objects_.find(oid); it != objects_.end()) it->second.possessed_by.reset();
   }
@@ -8156,7 +8158,11 @@ void Session::hv_send(const HvResult& r) {
       if (c.state == State::joined) send(id, kChannelSession, o.message);
     }
   }
-  // A side changed: the automatic difficulty counts the Heroes (R7).
+  if (count) hv_tell_count();
+}
+
+// A side changed: the automatic difficulty counts the Heroes (R7).
+void Session::hv_tell_count() {
   const auto villains = static_cast<std::size_t>(std::count_if(connections_.begin(), connections_.end(), [this](const auto& e) {
     return e.second.state == State::joined && hv_.side(e.second.number) == protocol::HvSide::villain;
   }));

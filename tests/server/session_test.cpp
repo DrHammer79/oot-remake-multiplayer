@@ -109,6 +109,7 @@ struct Harness {
   std::map<ConnectionId, Bytes> player_id_override;   // sent as this connection's PLAYER_ID instead (a copy)
   // Every DIFFICULTY sent since the last clear(), in order (not in `sent`).
   std::vector<std::pair<ConnectionId, Difficulty>> difficulties;
+  std::vector<std::size_t> difficulty_at;  // of each: how many of `sent` came before it
   // Every SCENE_ENEMIES sent since the last clear() (not in `sent`: one goes with every join and scene entry), and
   // whether one with no scene came before that connection's first DIFFICULTY.
   std::vector<std::pair<ConnectionId, SceneEnemies>> scene_counts;
@@ -187,6 +188,7 @@ struct Harness {
         if (const auto* difficulty = std::get_if<Difficulty>(&m)) {
           CHECK(s->channel == kChannelSession);
           difficulties.push_back({s->to, *difficulty});
+          difficulty_at.push_back(sent.size());
           if (!scene_counts_said.contains(s->to)) difficulty_first.insert(s->to);
           continue;
         }
@@ -311,6 +313,7 @@ struct Harness {
     sent.clear();
     dropped.clear();
     difficulties.clear();
+    difficulty_at.clear();
     scene_counts.clear();
   }
 };
@@ -15980,6 +15983,41 @@ TEST_CASE("heroes villains setup: staged until a Start the preflight lets throug
   h.receive(1, ModSettings{0, {{"coop", "heroes_villains", "off"}}}, kChannelSession);
   REQUIRE(messages_to<HvSetup>(h, 2).size() == 1);
   CHECK(messages_to<HvSetup>(h, 2)[0].stage == HvStage::off);
+}
+
+// NEXT323: after /hv stop a notice said "1 player" with the values of two. Each game counts the Heroes by the stage it
+// knows, so DIFFICULTY comes after HV_SETUP.
+TEST_CASE("heroes villains setup: a start and a stop tell the stage before the difficulty") {
+  Harness h;
+  h.join(1, "Link");
+  h.join(2, "Zelda");
+  h.receive(1, ModSettings{0, {{"coop", "heroes_villains", "on"}}}, kChannelSession);
+  h.receive(2, SidePick{1}, kChannelSession);
+  const auto stage_first = [&] {
+    for (const ConnectionId id : {1, 2}) {
+      std::optional<std::size_t> stage, told;
+      for (std::size_t i = 0; i < h.sent.size(); ++i) {
+        if (h.sent[i].to == id && std::holds_alternative<HvSetup>(h.sent[i].message)) stage = i;
+      }
+      for (std::size_t i = 0; i < h.difficulties.size(); ++i) {
+        if (h.difficulties[i].first == id && !told) told = h.difficulty_at[i];
+      }
+      REQUIRE(stage);
+      REQUIRE(told);
+      CHECK(*stage < *told);
+    }
+  };
+  h.clear();
+  hv_start(h, {1, 2});
+  stage_first();
+  h.clear();
+  h.receive(1, HvSetup{HvStage::staged, 0, 0, {}, {}}, kChannelSession);
+  stage_first();
+  h.clear();
+  hv_start(h, {1, 2});
+  h.clear();
+  h.receive(1, ModSettings{0, {{"coop", "heroes_villains", "off"}}}, kChannelSession);
+  stage_first();
 }
 
 TEST_CASE("heroes villains setup: the host leaves, the others are checked against the next host, never against none") {
