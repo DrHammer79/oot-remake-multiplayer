@@ -2292,20 +2292,19 @@ bool Sync::IsEventCast(const Seen& s, std::uint64_t now_us) {
         return false;  // the director's copy of another game's
     }
     if (const auto it = event_cast_.find(s.address); it != event_cast_.end()) {
-        if (it->second == s.name) {
+        if (it->second.name == s.name) {
             return true;  // (also back on the walk after the scene paused it)
         }
         event_cast_.erase(it);  // another actor at a reused address
     }
-    std::erase_if(event_cast_asked_, [now_us](const auto& a) { return now_us > a.second + kEventCastWaitUs; });
     const auto asked = std::find_if(event_cast_asked_.begin(), event_cast_asked_.end(), [&s](const auto& a) {
         return a.first == s.name || (a.first.size() == 31 && s.name.starts_with(a.first));  // (31: cut there)
     });
     if (asked == event_cast_asked_.end() || AnnouncedHere(s, now_us)) {
         return false;  // (announced: which of the two it is shows once the director's copy is bound)
     }
+    event_cast_.emplace(s.address, CastActor{s.name, asked->second});
     event_cast_asked_.erase(asked);
-    event_cast_.emplace(s.address, s.name);
     notes_.emplace_back("our event made its own " + s.name + ": left to it, not shared, not deleted");
     return true;
 }
@@ -2316,7 +2315,7 @@ std::vector<EnemyCopy> Sync::Creates() const {
         // fix-scene-stuck-partner-0152: our event has its own ones of this kind on the screen: another game's (its own
         // scene's, or its fight's already) is not made beside them, but once our event is over.
         if (d.address == 0 && !d.removed && !being_made_.contains(key) &&
-            std::any_of(event_cast_.begin(), event_cast_.end(), [&d](const auto& c) { return c.second == d.name; })) {
+            std::any_of(event_cast_.begin(), event_cast_.end(), [&d](const auto& c) { return c.second.name == d.name; })) {
             continue;
         }
         // design-child-ids-0142 phase 1: a child named by its slot is our own maker's actor there (bound: never
