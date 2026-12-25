@@ -1716,7 +1716,8 @@ float MinusRowAlpha(const PageCursor& c, int r);
 bool MinusWordsAgain(bool lobby, bool fresh);
 // A list pane's alpha on the - menu's page: `pickable` the panes that can be picked (bit i), `picked` the pane lit (co-op's
 // menu's own selection even while the rows have the pad): the heading (0) a little dim when it cannot be picked, the
-// others readable, the picked one bright. `unusable` the rows that cannot be used now (bit i): the only really dim ones.
+// others readable, the picked one bright. `unusable` the rows that cannot be used now (bit i): the only really dim ones
+// (the one picked less so: it is there to be read).
 float MinusLineAlpha(int i, std::uint32_t pickable, int picked, bool list, std::uint32_t unusable = 0);
 
 // The frame the game's cursor is on (its focused button's name: Pa_Button_NN a row, Pa_List_NN a line of the list;

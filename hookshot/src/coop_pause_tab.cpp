@@ -1780,7 +1780,8 @@ float MinusRowAlpha(const PageCursor& c, int r) {
 }
 
 float MinusLineAlpha(int i, std::uint32_t pickable, int picked, bool list, std::uint32_t unusable) {
-    if (i >= 0 && i < 32 && ((unusable >> i) & 1u) != 0) return 0.45f;
+    // (dim; the one the cursor is on still easy to read: a guest reads the host's rules and mods there)
+    if (i >= 0 && i < 32 && ((unusable >> i) & 1u) != 0) return list && picked == i ? 0.7f : 0.45f;
     const bool pick = i >= 0 && i < 32 && ((pickable >> i) & 1u) != 0;
     if (i == 0 && !pick) return 0.7f;               // (a header, as a table's)
     if (!pick && picked != i) return 0.8f;          // (a line of text, a heading)
