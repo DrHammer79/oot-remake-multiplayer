@@ -1140,10 +1140,12 @@ bool WantsSoloFrame() {
     {
         std::lock_guard lock(g.mutex);
         if (g.map_ask.active()) return true;
+        // (the session left in the middle of a carry: an event of the game's refused then is still ours to ask again)
+        if (!g.held_asks.empty()) return true;
     }
     std::lock_guard lock(g.event_mutex);
     // Frame clears both on the call that ends the window: the svc cave's caller never Steps a left-open event.
-    return g.events_open || g.underway || g.entrance_until_us != 0;
+    return g.events_open || g.underway || g.entrance_until_us != 0 || g.relay_until_us != 0;
 }
 
 std::optional<bool> TakeRespawnMove(Asker asker) {
