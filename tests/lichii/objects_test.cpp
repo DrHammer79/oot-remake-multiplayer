@@ -7097,6 +7097,7 @@ TEST_CASE("objects: a taken web is removed beside our Link and when it loads lat
 TEST_CASE("objects: every keyed obstacle taken while we were rooms away goes when it comes back (fix-deku-bridge-far-0153)") {
     // Lane NEXT2-246: player 2 broke the Deku Tree's bridge while player 1 was in the entrance hall. The piece had been
     // on player 1's walk, left it, and came back at the same address still standing: it fell again under player 1.
+    // That its game had the key by then is inferred; no log line shows it.
     for (const char* name : {"Obj_InsideTheDekuTree_FallingFloor_A_01", "Obj_InsideTheDekuTree_FallingFloor_A_02",
                              "Obj_InsideTheDekuTree_SpiderWeb_A_01", "Obj_InsideTheDekuTree_InteractiveSpiderWebParts_A_01",
                              "Obj_DodongoCave_CrackWall_A_01", "Obj_BrokenRock_A_01", "Obj_RedIce_A_01", "Obj_Ice_A_01"}) {
