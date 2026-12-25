@@ -3406,6 +3406,16 @@ void TreeFollow() {
         return;
     }
     if (!first) {
+        // (beside the Title screen row Customize Link is on Settings > You: with Character Select's Customize screen it
+        // goes on to the Characters tab from there too, as the first page's button does)
+        if (CoopPause::NativePage() == P::kCustomize && CoopPause::SnailHome() && !CoopPause::TabShown()) {
+            CoopPause::NativeGo(P::kMain);
+            HopToCharacters();
+            g_tree_entered = false;
+            leave();
+            g_menu_top = 0, g_live_poke = true;
+            return;
+        }
         g_tree_entered = true;
         return;
     }
