@@ -7217,6 +7217,7 @@ void OnFrameBody(Core::System& system) {
             coop::host::map_drop_log().note(change.started ? "co-op session started" : "co-op session ended");
             g_keeper_reset.store(true);
             g_solo_view.Clear();  // row 112: the session's frame from now, and a fresh reading after it
+            CoopHallway::ResetAnswers();
         }
         // Left from the menu (End): every part forgets the session on a frame that is not connected (the objects'
         // owners and copies, bosses held for their owner, spawns, drops, the time, the HUD, ...), as on a drop,
@@ -7468,7 +7469,11 @@ bool CurrentMapView(MapView& out) {
     // A session's frame, but never one stopped for a code mod (issue 136: its Coop stays until Shutdown).
     if (!g_mod_refused) {
         if (auto* coop = Get()) {
-            return coop->CurrentMapView(out);
+            if (!coop->CurrentMapView(out)) {
+                return false;
+            }
+            out.solo = false;
+            return true;
         }
     }
     // Row 112 (#74): co-op idle is not "no Link": our own Link as LocalFrameOff read it, no other players. Also with
@@ -7482,6 +7487,7 @@ bool CurrentMapView(MapView& out) {
     out.adult = solo.adult;
     out.event = solo.event;
     out.link = solo.link;
+    out.solo = true;
     out.others.clear();
     return true;
 }

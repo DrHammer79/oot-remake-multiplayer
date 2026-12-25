@@ -159,6 +159,7 @@ TEST_CASE("hallway: our eye's answer to another player's turn is not run, an arr
         bool flag = false;
         bool eye = Told();
         int turns = 0;
+        bool session = true;
         Answers answers{};
         std::vector<std::string> said{};
         [[nodiscard]] bool Told() const { return side == 0 ? !flag : flag; }  // the west graph gives the opposite
@@ -169,7 +170,7 @@ TEST_CASE("hallway: our eye's answer to another player's turn is not run, an arr
         }
         void Ask(int frames) {
             for (int f = 0; f < frames; ++f) {
-                if (!answers.Refuses(side, Eye{eye, Told()})) {
+                if (!answers.Refuses(side, Eye{eye, Told()}, session)) {
                     flag = !flag;  // the turn's flow writes the opposite flag
                     ++turns;
                     return;
@@ -237,15 +238,23 @@ TEST_CASE("hallway: our eye's answer to another player's turn is not run, an arr
         b.Arrow();
         CHECK(b.turns == 5);
         // `isHit` a frame before the state changes: refused once, then run.
-        CHECK(b.answers.Refuses(side, Eye{b.Told(), b.Told()}));
-        CHECK_FALSE(b.answers.Refuses(side, Eye{!b.Told(), b.Told()}));
+        CHECK(b.answers.Refuses(side, Eye{b.Told(), b.Told()}, true));
+        CHECK_FALSE(b.answers.Refuses(side, Eye{!b.Told(), b.Told()}, true));
         // Not read: run, as in solo, and said once.
         b.said.clear();
-        CHECK_FALSE(b.answers.Refuses(side, std::nullopt));
-        CHECK_FALSE(b.answers.Refuses(side, std::nullopt));
+        CHECK_FALSE(b.answers.Refuses(side, std::nullopt, true));
+        CHECK_FALSE(b.answers.Refuses(side, std::nullopt, true));
         b.Frames(1);
         REQUIRE(b.said.size() == 1);
         CHECK(b.said[0].find("could not be read") != std::string::npos);
+        // No session: every ask is run, also one whose eye looks as if it followed, and a judged run of asks is forgotten.
+        CHECK(b.answers.Refuses(side, Eye{true, true}, true));
+        CHECK_FALSE(b.answers.Refuses(side, Eye{true, true}, false));
+        CHECK_FALSE(b.answers.Refuses(side, std::nullopt, false));
+        CHECK_FALSE(b.answers.Refuses(side, Eye{true, false}, true));  // (not taken for the run before)
+        b.said.clear();
+        b.Frames(Answers::kBreak + 2);
+        CHECK(b.said.empty());
     }
 }
 

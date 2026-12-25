@@ -129,8 +129,9 @@ std::optional<Eye> ReadEye(CoopPuppet::Guest& guest, std::uint64_t main_base, in
 class Answers {
 public:
     static constexpr std::uint64_t kBreak = 10;  // frames with no ask: that run of asks is over
-    // Our game asks the turn of `hallway`, its eye being `eye` (none: not read, so the ask is run as in solo).
-    bool Refuses(int hallway, const std::optional<Eye>& eye);
+    // Our game asks the turn of `hallway`, its eye being `eye` (none: not read, so the ask is run as in solo). With no
+    // session no other player's turn can be followed: every ask is run, and what was judged before is forgotten.
+    bool Refuses(int hallway, const std::optional<Eye>& eye, bool in_session);
     // Once a frame (`world_runs`: no menu has our world standing, so asks are due); the log lines due.
     std::vector<std::string> Frame(bool world_runs);
 
@@ -180,6 +181,8 @@ private:
 bool RefuseAsk(std::string_view event, CoopPuppet::Guest& guest, std::uint64_t main_base);
 // Once a frame of the game (Answers::Frame); the log lines due.
 std::vector<std::string> AnswersFrame(bool world_runs);
+// A session starts: nothing judged in an earlier one counts.
+void ResetAnswers();
 // Players who cannot move now, bit n for player n (set once a frame by the down-but-not-out glue).
 void SetCannotMove(std::uint32_t mask);
 // The lines queued since the last call: ours for the chat box, theirs to send as chat.
