@@ -1495,6 +1495,7 @@ void NativeTags(void* ctx) {
     if (g_party_box && SteadyMs() - g_party_box_ms <= kTagKeepOutMs) keep_out.push_back(*g_party_box);
     if (!spots.empty() || !label_plan.spots.empty()) {
         for (const auto& b : ChatBoxes(ctx)) keep_out.push_back(b);
+        for (const auto& b : CoopMapPage::GameHudBoxes()) keep_out.push_back(b);   // (NEXT2-202: the item box and the rest)
         for (const bool dungeon : {false, true}) {
             const auto mini = CoopMapPage::Minimap(dungeon, false);
             if (!mini) continue;
@@ -2819,23 +2820,25 @@ std::vector<CoopNativeTags::Box> ChatBoxesNow(void* ctx) {
     std::vector<CoopNativeTags::Box> out;
     if (!NativeOn() || (!g_native.banner.any_text() && !g_native.talk.showing())) return out;
     NativeGame game(ctx);
-    // The banner's text pane (ours or the game's line) and the chat window's, each while it shows (found by the game's
-    // own name string, as BannerScreen / TalkScreen tell the two screens apart): its global matrix, its own size and
-    // its alpha with its parents' (0: not drawn, no box).
-    const auto add = [&](std::uint64_t screen, std::uint64_t pane_name) {
-        const std::uint64_t layout = CoopNativeUi::ScreenLayout(game, screen);
-        if (layout == 0) return;
-        const auto pane = game.Call(game.At(CoopNativeUi::addr::kPaneByName), {layout, game.At(pane_name), 0, 0, 0});
+    // The banner's frame (ours or the game's line; BannerFrame: never its text pane, which lies elsewhere) and the chat
+    // window's text pane, each while it shows: its global matrix, its own size and its alpha with its parents' (0: not
+    // drawn, no box).
+    const auto add = [&](std::uint64_t pane) {
         float m[12] = {}, size[2] = {}, alpha = 0.0f;
-        if (!pane || *pane == 0 || !game.Read(*pane + CoopMapPage::kPaneMatrix, m, sizeof m) ||
-            !game.Read(*pane + CoopPauseTab::kPaneBoxWidth, size, sizeof size) ||
-            !game.Read(*pane + CoopMapPage::kPaneAlpha, &alpha, sizeof alpha) || !(alpha > 0.0f)) {
+        if (pane == 0 || !game.Read(pane + CoopMapPage::kPaneMatrix, m, sizeof m) ||
+            !game.Read(pane + CoopPauseTab::kPaneBoxWidth, size, sizeof size) ||
+            !game.Read(pane + CoopMapPage::kPaneAlpha, &alpha, sizeof alpha) || !(alpha > 0.0f)) {
             return;
         }
         if (const auto b = CoopNativeTags::PaneBox(m, size[0], size[1])) out.push_back(*b);
     };
-    if (g_native.banner.any_text()) add(CoopNativeUi::BannerScreen(game), CoopNativeUi::addr::kNameT_Text_00);
-    if (g_native.talk.showing()) add(CoopNativeUi::TalkScreen(game), CoopNativeUi::addr::kNameT_Message_00);
+    if (g_native.banner.any_text()) add(CoopNativeUi::BannerFrame(game, CoopNativeUi::BannerScreen(game)));
+    if (g_native.talk.showing()) {
+        if (const std::uint64_t layout = CoopNativeUi::ScreenLayout(game, CoopNativeUi::TalkScreen(game)); layout != 0) {
+            add(game.Call(game.At(CoopNativeUi::addr::kPaneByName),
+                          {layout, game.At(CoopNativeUi::addr::kNameT_Message_00), 0, 0, 0}).value_or(0));
+        }
+    }
     return out;
 }
 

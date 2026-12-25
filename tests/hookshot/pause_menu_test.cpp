@@ -772,8 +772,7 @@ TEST_CASE("pause tab: a guest in the friend's save: Leave says it goes to the ti
     over.title_row = true;
     m.Open(Page::kMain);
     m.SetSession(over);
-    CHECK(Names(m) == std::vector<std::string>{"Host a game", "Join a game", "Title screen", "Local co-op", "Customize Link",
-                                               "Settings"});
+    CHECK(Names(m) == std::vector<std::string>{"Host a game", "Join a game", "Title screen", "Local co-op", "Settings"});
     CHECK(Selected(m) != "Title screen");
     SelectRow(m, "Title screen");
     CHECK(m.view().help == CoopPauseMenu::kTitleRowHelp);
@@ -7616,9 +7615,13 @@ TEST_CASE("pause tab: custom models: the Model row, its Restart and Show others'
     Menu m;
     m.Show(CoopTitleMenu::Options{});
     m.Open(Page::kMain);
+    CHECK_FALSE(Has(m, "Model"));
+    m.Open(Page::kSetYou);
     CHECK_FALSE(Has(m, "Model"));   // (no model installed: no row, the menu as before)
     m.SetModels({"SSLink", "Kid2"}, "sslink");
     m.Open(Page::kMain);
+    CHECK_FALSE(Has(m, "Model"));   // (A293: the - menu's first page has five buttons)
+    m.Open(Page::kSetYou);
     REQUIRE(Has(m, "Model"));
     SelectRow(m, "Model");
     CHECK(SelectedValue(m) == "SSLink");   // (the one worn, as the pack names it)
@@ -7661,10 +7664,17 @@ TEST_CASE("pause tab: custom models: the Model row, its Restart and Show others'
     Menu none;
     none.Show(CoopTitleMenu::Options{});
     none.SetModels({"SSLink"}, "Gone");   // (a model no longer in the pack: worn as Link)
-    none.Open(Page::kMain);
+    none.Open(Page::kSetYou);
     SelectRow(none, "Model");
     CHECK(SelectedValue(none) == "Link");
-    none.Open(Page::kSetYou);
+    Menu title;   // (the title's own rows open Settings, never the first page)
+    title.Show(CoopTitleMenu::Options{});
+    title.SetTitle(true);
+    title.SetModels({"SSLink"}, "");
+    title.Open(Page::kMain);
+    CHECK_FALSE(Has(title, "Model"));
+    title.Open(Page::kSetYou);
+    CHECK(Has(title, "Model"));
     CHECK(Has(none, "Show others' custom models"));
     Menu bare;
     bare.Show(CoopTitleMenu::Options{});
