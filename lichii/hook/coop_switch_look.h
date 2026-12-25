@@ -30,12 +30,16 @@
 // told switch is therefore kept awake for kAwakeMs (Looker::Awake, CoopCopyAwake::Table::PublishLooks). kCheckMs after
 // the telling it is read back: a value put back is set again, an eye that still shows open plays OnWait.
 //
-// The button of a floor plate is a body on a slider, pushed up by a motor: while it is up, its animation does not move
-// it (lane run NEXT2-235: the collar closed, the button stayed up). The plate's AI holds a pressed one down by setting
-// the slider's up end to its pressed end (node 10 of its root graph); so do we (Looker::Slide). The AI also turns the
+// The button of a floor plate is a dynamic body on a slider, pushed up by a motor: its animation does not move it (lane
+// run NEXT2-235: the collar closed, the button stayed up). With a player on it the plate's AI sets the motion type of the
+// button and of the slope body fixed to it to 1, so that they follow their bone down, and back to 2 with nobody on it;
+// the slider's up end, set to its pressed end once On, only holds a button that is down already. Moving the up end alone
+// got ours down 0.11 to 0.18 of 0.25 m (lane run NEXT2-238). So both are done here (Looker::Slide): the motion type,
+// then the up end, which still holds it if the AI makes the button dynamic again. The AI also turns the
 // plate On when the button is within DistanceThreshold_ToOn of the pressed end, whoever put it there, so for that time
-// the pressed end is moved kPastPressed further. Let go: the up end first, the pressed end once the button is up. Our
-// own player on it: both ends back at once, their press is the game's own.
+// the pressed end is moved kPastPressed further, first of all. Let go: the motion type, the up end, and the pressed end
+// once the button is up. Our own player on it: both ends back at once, their press is the game's own; the motion type is
+// then as the game wants it, and is put back when they are off.
 //
 // Two sources: the lines the switch share holds or waits for (look_only), and the room
 // events of coop_eye_switch.h's table once our game has them played. latch_plate, hammer and crystal write OnState
@@ -92,9 +96,16 @@ inline constexpr std::uint64_t kData = 0x38;                                // t
 inline constexpr std::uint64_t kUpEnd = 0x64, kPressedEnd = 0x68;  // f32, metres: SliderLimitMax and SliderLimitMin
 inline constexpr std::uint64_t kBodies[] = {0x110, 0x118};         // the constraint's two bodies (one may be null)
 inline constexpr std::uint64_t kBodyY = 0x9c;                      // f32: y in a body's 3x4 transform at +0x80
+inline constexpr std::uint64_t kBodyFlags = 0x70;                  // u64: bit 6 motion type 0, bit 7 type 1, else 2
+inline constexpr std::uint64_t kBodyPending = 0x60;                // what is asked of the body and not done yet, or null
+inline constexpr std::uint64_t kPendingFlags = 0x100, kPendingMotion = 0x84;  // u64: bit 2 a motion type; it, u32
 // (constraint, s0): what the node OneShotPhysicsSliderConstraintSetSliderLimit calls; both wake the bodies.
 inline constexpr std::uint64_t kSetUpEnd = 0x38a2950, kSetPressedEnd = 0x8302f0;
+// (body, w1): the game's setter of a body's motion type. Done with the next physics step; nothing when it has it.
+inline constexpr std::uint64_t kSetMotion = 0x15aec0;
+inline constexpr std::uint32_t kFollowsBone = 1, kDynamic = 2;  // kinematic, dynamic
 }  // namespace slider
+inline constexpr float kDownShare = 0.9f;                          // of its stroke: less is said as NOT DOWN
 inline constexpr float kPastPressed = 1.0f;                        // metres
 inline constexpr float kMinStroke = 0.02f, kMaxStroke = 2.0f;      // a slider read outside these is left alone
 
@@ -152,6 +163,7 @@ private:
         bool no_slider = false;        // none found, or its ends make no sense: said once
         float up_end = 0.0f, pressed_end = 0.0f;  // the slider's own, while slid
         std::optional<float> y[2];               // its bodies' height before
+        std::uint64_t bodies[2] = {};  // the button and its slope, while we have them follow their bone
         std::uint64_t rise_ms = 0;     // the up end was put back
         std::size_t step = 0;          // of the kind's steps, done so far
         int retells = 0;
@@ -174,6 +186,8 @@ private:
                                          std::int32_t slot = 0);
     std::optional<CoopPuppet::Call> PlayPart(CoopPuppet::Guest& guest, std::uint64_t actor, State& s, bool lock,
                                              bool on, std::uint64_t now_ms);
+    std::optional<CoopPuppet::Call> SetMotion(CoopPuppet::Guest& guest, std::uint64_t actor, std::uint64_t constraint,
+                                              State& s, bool follow);
     std::optional<CoopPuppet::Call> Slide(CoopPuppet::Guest& guest, std::uint64_t actor, State& s,
                                           std::uint64_t now_ms);
     std::optional<CoopPuppet::Call> Check(CoopPuppet::Guest& guest, std::uint64_t actor, State& s,
