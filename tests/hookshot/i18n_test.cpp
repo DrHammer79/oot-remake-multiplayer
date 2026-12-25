@@ -436,6 +436,65 @@ TEST_CASE("coop i18n: the difficulty notices are each one whole banner line at t
     }
 }
 
+// NEXT294: on a banner at the game's own width (a pack without the wide strip) the notice was "Difficulty: Easy, 2
+// players: life ..." and "... 112%, damage 52%, enemies 125%". A page never ends between a number and its word: the
+// notice itself, and every text we have in every language with 500 in each gap, on both banner widths.
+TEST_CASE("coop i18n: a banner page never ends between a number and its word") {
+    CoopNativeUi::ResetFontWidths();
+    const auto bodies = [](const std::string& text, std::size_t width) {
+        auto pages = CoopNativeUi::BannerPages(text, width);
+        for (std::size_t k = 0; k < pages.size(); ++k) {
+            CHECK(CoopNativeUi::Width(pages[k]) <= width);
+            if (k > 0) pages[k].erase(0, 4);                                      // "... "
+            if (k + 1 < pages.size()) pages[k].resize(pages[k].size() - 4);       // " ..."
+        }
+        return pages;
+    };
+    const auto digit = [](char c) { return c >= '0' && c <= '9'; };
+    const auto letter = [](char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'); };
+    // (a Chinese letter's lead byte is E4 to E9; its punctuation's E3 or EF)
+    const auto chinese = [](const std::string& s, std::size_t at) {
+        const auto c = static_cast<unsigned char>(s[at]);
+        return c >= 0xE4 && c <= 0xE9;
+    };
+    std::size_t paged = 0;
+    const auto check = [&](const std::string& text) {
+        for (const std::size_t width : {CoopNativeUi::kBannerWidth, CoopNativeUi::kBannerWideWidth}) {
+            const auto pages = bodies(text, width);
+            for (std::size_t k = 1; k < pages.size(); ++k) {
+                ++paged;
+                const std::string &a = pages[k - 1], &b = pages[k];
+                CAPTURE(a);
+                CAPTURE(b);
+                REQUIRE(!a.empty());
+                REQUIRE(!b.empty());
+                const bool word_before = letter(a.back()) || (a.size() >= 3 && chinese(a, a.size() - 3));
+                CHECK_FALSE((word_before && digit(b.front())));
+                const std::string last = a.substr(a.find_last_of(' ') + 1);
+                const bool number = std::all_of(last.begin(), last.end(), digit);
+                CHECK_FALSE((number && (letter(b.front()) || chinese(b, 0))));
+            }
+        }
+    };
+    CHECK(bodies("Difficulty: Easy, 2 players: life 112%, damage 52%, enemies 125%", CoopNativeUi::kBannerWidth).front() ==
+          "Difficulty: Easy, 2 players:");
+    check("Difficulty: Easy, 2 players: life 112%, damage 52%, enemies 125%");
+    check("Difficulty: Custom, 16 players: life 500%, damage 400%, enemies 300%");
+    const auto filled = [](std::string s) {
+        for (std::size_t at = 0; (at = s.find("{}", at)) != std::string::npos;) s.replace(at, 2, "500");
+        return CoopNativeUi::Clean(s, CoopNativeUi::kTextBytes);
+    };
+    for (const char* code : {"zh-Hans", "zh-Hant"}) {
+        const CoopI18n::Lang* lang = ByCode(code);
+        REQUIRE(lang != nullptr);
+        for (int i = 0; i < lang->count; ++i) {
+            check(filled(lang->entries[i].en));
+            check(filled(lang->entries[i].text));
+        }
+    }
+    CHECK(paged > 100);   // (the texts do need pages: the check is not empty)
+}
+
 TEST_CASE("coop i18n: the chat's refusal line says its reason too") {
     const CoopI18n::Lang* hans = ByCode("zh-Hans");
     const CoopI18n::Lang* hant = ByCode("zh-Hant");

@@ -179,6 +179,8 @@ inline constexpr std::size_t kNameWidth = 900;   // a speaker's name at most (th
 // "... ", every page at most `width`. Before, the greedy Wrap filled each page and left the rest alone: the host's
 // "A loaded a save - the group follows it (26 items, ... 5 other things changed)" (58 em) ended on a page of only
 // "things changed)" (gate-hud shot of 2f734963a, B), which read as a cut line. One page: Wrap's, as it is.
+// A number stays on the page of its word ("life 112%", "2 players"; NEXT294: "Difficulty: Easy, 2 players: life ..."),
+// unless the two are wider than a page.
 std::vector<std::string> BannerPages(std::string_view clean, std::size_t width);
 inline constexpr const char* kMoreMark = "...";
 

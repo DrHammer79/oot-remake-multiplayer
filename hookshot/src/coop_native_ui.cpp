@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cctype>
 #include <cmath>
 #include <cstring>
 #include <memory>
@@ -286,7 +287,61 @@ void ResetFontWidths() {
     g_widths.reset();
 }
 
-std::vector<std::string> Wrap(std::string_view clean, std::size_t width, std::size_t lines) {
+namespace {
+bool Digit(std::uint32_t c) { return c >= '0' && c <= '9'; }
+// A letter of a script written without spaces (Chinese, Japanese), not its punctuation.
+bool WideLetter(std::uint32_t c) {
+    return (c >= 0x3040 && c <= 0x30FF) || (c >= 0x3400 && c <= 0x9FFF) || (c >= 0x20000 && c <= 0x3FFFD);
+}
+
+// The end of the word at `i`: up to a space, or one wide character.
+std::size_t WordEnd(std::string_view s, std::size_t i) {
+    std::size_t end = i;
+    while (end < s.size() && s[end] != ' ') {
+        const auto [c, n] = CodePoint(s, end);
+        const bool wide = Wide(c) == 2;
+        if (wide && end > i) break;  // a wide character is a word of its own
+        end += n;
+        if (wide) break;
+    }
+    return end;
+}
+
+// True when the word [i, end) and the one at `next` say one thing, a number and its word: "life 112%", "2 players",
+// "生命112%", "16人". Not after a comma or another end ("52%, 3 songs").
+bool NumberAndWord(std::string_view s, std::size_t i, std::size_t end, std::size_t next) {
+    const std::string_view word = s.substr(i, end - i);
+    const std::uint32_t first = CodePoint(word, 0).first, after = CodePoint(s, next).first;
+    if (Digit(after)) {
+        if (Wide(first) == 2) return WideLetter(first) || first == 0xFF08;   // (the wide opening bracket)
+        return std::string_view(",;.!?)%").find(word.back()) == std::string_view::npos;
+    }
+    if (WideLetter(first) && WideLetter(after) && next == end) {   // (a two-letter word before its number)
+        const std::size_t number = WordEnd(s, next);
+        return number < s.size() && Digit(CodePoint(s, number).first);
+    }
+    const std::string_view digits = word.front() == '(' ? word.substr(1) : word;
+    const bool number = !digits.empty() && std::all_of(digits.begin(), digits.end(),
+                                                       [](char c) { return Digit(static_cast<unsigned char>(c)); });
+    return number && (WideLetter(after) || (after < 0x80 && std::isalpha(static_cast<int>(after)) != 0));
+}
+
+// The end of what a line may not break inside at `i`: the word, with the words that NumberAndWord joins to it while all
+// of it is at most `keep` wide (0: the word alone).
+std::size_t UnitEnd(std::string_view s, std::size_t i, std::size_t keep) {
+    std::size_t word = i, end = WordEnd(s, i);
+    while (keep > 0) {
+        const std::size_t next = s.find_first_not_of(' ', end);
+        if (next == std::string_view::npos || !NumberAndWord(s, word, end, next)) break;
+        const std::size_t longer = WordEnd(s, next);
+        if (Width(s.substr(i, longer - i)) > keep) break;
+        word = next;
+        end = longer;
+    }
+    return end;
+}
+
+std::vector<std::string> WrapKeeping(std::string_view clean, std::size_t width, std::size_t lines, std::size_t keep) {
     const auto table = Widths();
     width = std::max<std::size_t>(width, kWideWidth + kGuessWidest);   // (room for any one character)
     lines = std::max<std::size_t>(lines, 1);
@@ -312,18 +367,9 @@ std::vector<std::string> Wrap(std::string_view clean, std::size_t width, std::si
             ++i;
             continue;
         }
-        // The next word: up to a space, or one wide character.
-        std::size_t end = i;
-        std::size_t word = 0;
-        while (end < clean.size() && clean[end] != ' ') {
-            const auto [c, n] = CodePoint(clean, end);
-            const bool wide = Wide(c) == 2;
-            if (wide && end > i) break;  // a wide character is a word of its own
-            end += n;
-            word += Units(c, table.get());
-            if (wide) break;
-        }
+        const std::size_t end = UnitEnd(clean, i, keep);
         const std::string_view piece = clean.substr(i, end - i);
+        const std::size_t word = Width(piece);
         if (used + word <= width) {
             row.append(piece);
             used += word;
@@ -355,21 +401,32 @@ std::vector<std::string> Wrap(std::string_view clean, std::size_t width, std::si
     }
     return pages;
 }
+}  // namespace
+
+std::vector<std::string> Wrap(std::string_view clean, std::size_t width, std::size_t lines) {
+    return WrapKeeping(clean, width, lines, 0);
+}
 
 std::vector<std::string> BannerPages(std::string_view clean, std::size_t width) {
-    std::vector<std::string> pages = Wrap(clean, width, 1);
+    std::vector<std::string> pages = WrapKeeping(clean, width, 1, width);
     if (pages.size() <= 1) return pages;
     const std::size_t mark = Width(kMoreMark) + Width(" ");   // a mark and its space, on each side of a page
     const std::size_t room = width > 2 * mark + kWideWidth + kGuessWidest ? width - 2 * mark : width;
-    const std::size_t n = Wrap(clean, room, 1).size();
+    const std::size_t n = WrapKeeping(clean, room, 1, room).size();
     // The narrowest width that still makes n pages (a greedy wrap needs no fewer pages on a narrower line).
+    // Never narrower than what must stay whole (a number with its word), or that would be broken to make it fit.
     std::size_t lo = 1, hi = room;
+    for (std::size_t i = clean.find_first_not_of(' '); i < clean.size();) {
+        const std::size_t end = UnitEnd(clean, i, room);
+        lo = std::max(lo, std::min(Width(clean.substr(i, end - i)), room));
+        i = clean.find_first_not_of(' ', end);
+    }
     while (lo < hi) {
         const std::size_t mid = lo + (hi - lo) / 2;
-        if (Wrap(clean, mid, 1).size() <= n) hi = mid;
+        if (WrapKeeping(clean, mid, 1, room).size() <= n) hi = mid;
         else lo = mid + 1;
     }
-    pages = Wrap(clean, hi, 1);
+    pages = WrapKeeping(clean, hi, 1, room);
     for (std::size_t k = 0; k < pages.size(); ++k) {
         if (k > 0) pages[k] = std::string(kMoreMark) + " " + pages[k];
         if (k + 1 < pages.size()) pages[k] += std::string(" ") + kMoreMark;
