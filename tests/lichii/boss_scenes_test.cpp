@@ -4400,3 +4400,28 @@ TEST_CASE("fix-copy-end-boss-made-0153: away as his intro ends, then on the walk
     CHECK(d.Tick(away, {}, 24'000'000).refuse_deaths == kPhantomIntro);
     CHECK(d.Tick(away, {}, 60'000'000).refuse_deaths == kPhantomIntro);
 }
+
+TEST_CASE("guest-black-0153: a dropped ask of a room boss's death takes the death flow alone, once, all eight") {
+    for (std::uint8_t i = 0; i < 8; ++i) {
+        CAPTURE(i);
+        const CoopBoss::Room* room = CoopBoss::RoomByIndex(i);
+        REQUIRE(room != nullptr);
+        const Vec at{room->centre_x, (room->y_low + room->y_high) / 2, room->centre_z};
+        const std::string scene(room->scene);
+        const auto local = [&](bool event) {
+            Local l = At(at, 2, event, scene);
+            l.boss_ours = false;
+            return l;
+        };
+        Director b;
+        b.Receive(Scene(1, i, proto::BossSceneKind::outro_start, at, scene));
+        const auto asked = b.Tick(local(false), {}, 1'000'000).play;
+        REQUIRE(asked);
+        CHECK_FALSE(CoopBossScenes::StarterBody(*asked).empty());
+        b.Lost(*asked);
+        CHECK_FALSE(b.Tick(local(true), {}, 4'100'000).play);  // another event runs: held
+        CHECK(b.Tick(local(false), {}, 9'000'000).play == std::optional<std::string>(std::string(room->outro)));
+        b.Lost(*asked);
+        CHECK_FALSE(b.Tick(local(false), {}, 9'100'000).play);
+    }
+}

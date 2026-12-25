@@ -2896,6 +2896,10 @@ std::vector<std::string> TakeRushEndAsks() {
     return std::exchange(TheGlue().rush_end_asks, {});
 }
 
+void AskLost(std::string_view name) {
+    TheGlue().scenes.Lost(name);
+}
+
 std::vector<std::pair<std::string, std::string>> TakeBodyAsks() {
     return std::exchange(TheGlue().body_asks, {});
 }

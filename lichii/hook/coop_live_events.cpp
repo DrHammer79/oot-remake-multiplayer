@@ -717,6 +717,7 @@ std::optional<CoopPuppet::Call> Requester::Step(CoopPuppet::Guest& guest, bool a
                              (actor == 0 ? " is not here (gone, or not made in our game)"
                                          : " has no event performer we know") +
                              ": not asked (by name alone its flow waits for the starter's anchor: black)");
+            if (!pick->asker_at) lost_.push_back(pick->name);
             wanted_.erase(pick);
             return std::nullopt;
         }
@@ -736,6 +737,7 @@ std::optional<CoopPuppet::Call> Requester::Step(CoopPuppet::Guest& guest, bool a
         const std::uint64_t text_at = at + 8;
         if (!guest.Write(at, &text_at, 8) || !guest.Write(text_at, text.data(), text.size())) {
             notes_.push_back("live event " + pick->name + ": its name was not written for " + body + ": not asked");
+            if (!pick->asker_at) lost_.push_back(pick->name);
             wanted_.erase(pick);
             return std::nullopt;
         }
