@@ -542,6 +542,8 @@ public:
         std::lock_guard lock(mutex_);
         if (const auto it = ours_.find(name); it != ours_.end()) ours_.erase(it);
     }
+    // Our own ask of `name` came back, taken or not: one the game did not take does not stay allowed.
+    void Answered(std::string_view name) { Taken(name); }
     // Whether the last ask of `name` was refused by us (for the log).
     bool WasRefused(std::string_view name) {
         if (!On()) return false;

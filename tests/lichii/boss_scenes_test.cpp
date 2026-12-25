@@ -3820,6 +3820,7 @@ TEST_CASE("A402: no arrival event, way out or boss shutter is a story scene, the
                                         "Get_StoneOfFire_MeetDarnia", "Dm_DeathMtCrater_0000_FromTop"}) {
         CAPTURE(name);
         CHECK(CoopBossScenes::StoryName(name));
+        CHECK(CoopBossScenes::ArrivalStory(name) == (name == "Dm_DeathMtCrater_0000_FromTop"));
     }
     // Jabu-Jabu's boss shutter: refused only to a Villain alone there, before any Hero.
     CHECK(CoopBossScenes::LoneAsk("Get_StoneOfWater_BossAppear", 1u << 2));

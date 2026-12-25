@@ -609,6 +609,7 @@ std::optional<CoopPuppet::Call> Requester::Step(CoopPuppet::Guest& guest, bool a
         case Next::link:
             return Ask(guest, main);
         case Next::own_request:
+            TheSpiritStory().Answered(current_);
             if (!current_body_.empty()) {  // fix-ganon-p2-starter-0144 P1
                 notes_.push_back("live event " + current_ + " asked by its starter " + current_body_ +
                                  " itself (result " + std::to_string(result & 0xff) + ")");
@@ -626,6 +627,7 @@ std::optional<CoopPuppet::Call> Requester::Step(CoopPuppet::Guest& guest, bool a
             current_room_asker_ = false;
             return std::nullopt;  // its own call built and freed its arg; one event a frame
         case Next::request: {
+            TheSpiritStory().Answered(current_);
             notes_.push_back("live event " + current_ + " asked of the game (result " + std::to_string(result & 0xff) +
                              ")");
             if ((result & 0xff) != 0 && on_taken_) {

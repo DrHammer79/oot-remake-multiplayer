@@ -814,7 +814,8 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<st
     }
     const bool yielding = g.yield_why != sp::YieldWhy::none;
     for (const std::string& name : CoopLiveEvents::TheSpiritStory().TakeRefused()) {
-        Say("our game asked the story scene " + name + ": refused, a spirit starts none");
+        Say("our game asked the story scene " + name + ": refused, a spirit starts none" +
+            (CoopBossScenes::ArrivalStory(name) ? " (an ARRIVAL scene: is the map shown?)" : ""));
     }
 
     // The Heroes, as down but not out builds its teammates (coop_dbno_game.cpp).

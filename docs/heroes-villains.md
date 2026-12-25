@@ -218,6 +218,7 @@ loads dungeon rooms around him, takes loading zones and holds the camera; the fa
   `Dm_` cutscenes, the Great Deku Tree's and the spiritual stones' scenes, `CoopLiveEvents::TheSpiritStory`): none starts,
   none is marked played, no Hero is pulled in or held. Exits (`Dm_SY_`), boss scenes (their own rules below) and what
   the module asks itself, a Hero's scene among them, pass. In an enemy's body areas do not see the hidden Link.
+  An ask of the module's own that the game does not take is forgotten at once, so it lets no later ask of that scene pass.
   Every ask passes while the event manager runs an event or waits for one (`CoopLiveEvents::ManagerBusy`): a scene goes on
   to its next part by an ask, and the arrival event it waits for ends the loading picture. No arrival event, way out
   after a boss (`*_Complete`, `*_SageRoom`) or Jabu-Jabu's boss shutter (`Get_StoneOfWater_BossAppear`) counts as a story

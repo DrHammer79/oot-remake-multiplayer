@@ -2103,6 +2103,10 @@ bool StoryName(std::string_view name) {
            CoopSharedScenes::StoryOfRequest(name).has_value();
 }
 
+bool ArrivalStory(std::string_view name) {
+    return name == "Get_StoneOfWater_ArriveJabuJabuBelly" || name == "Dm_DeathMtCrater_0000_FromTop";
+}
+
 bool RefuseStory(std::string_view name, bool manager_busy) {
     auto& story = CoopLiveEvents::TheSpiritStory();
     if (!story.On() || !StoryName(name)) return false;
