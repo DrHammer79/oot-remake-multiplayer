@@ -1309,8 +1309,9 @@ void Sync::ShowFieldCasts(std::uint64_t now_us) {
 }
 
 void Sync::TakeSlots(Remote& r, const proto::ObjectState& state) {
-    r.slot_path.Add(state.time.server_time_us, state.slots);
-    for (const proto::SlotAnimation& s : state.slots) {
+    const std::vector<proto::SlotAnimation> slots = state.slots.value_or(std::vector<proto::SlotAnimation>{});
+    r.slot_path.Add(state.time.server_time_us, slots);
+    for (const proto::SlotAnimation& s : slots) {
         const std::string said = " " + std::to_string(s.slot) + " '" + s.animation.name + "'";
         if (!s.animation.name.empty() && r.slots_seen.size() < 400 && r.slots_seen.find(said) == std::string::npos) {
             r.slots_seen += said;
