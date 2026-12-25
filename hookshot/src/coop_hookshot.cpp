@@ -2788,16 +2788,19 @@ bool GameMenuCovers() {
     return (menu && menu->menu_open) || CoopPauseTab::GameMenuUp();
 }
 
-// ui-known-0130: the chat box's typed line cannot show (the game's windows carry it, and a game menu covers them or
-// the title is up): the chat key is the game's meanwhile and an open box closes (CoopChatBox::Box::SetHidden). The
+// ui-known-0130: the chat box's typed line cannot show (the game's windows carry it, and a game menu covers them, a
+// scene loads or the title is up): the chat key is the game's meanwhile and an open box closes (CoopChatBox::Box::SetHidden). The
 // ImGui box (no native chat) draws over everything: never hidden. Any thread; the box itself under g_box_mutex.
 bool ChatBoxHidden() {
-    return g_native_chat.load() && (CoopTitle::Up() || GameMenuCovers() || g_chat_log_cover.load());
+    return CoopChatBox::Box::Hidden({.native = g_native_chat.load(),
+                                     .play_ui_down = CoopTitle::Up() || CoopNativeUi::PlayUiDown(),
+                                     .menu = GameMenuCovers(),
+                                     .talk = g_chat_log_cover.load()});
 }
 void HideChatBox(bool hidden) {   // under g_box_mutex
     if (g_box.SetHidden(hidden)) {
         CoopHook::SetTyping(false);
-        LOG_INFO(Core, "coop: chat box closed: a game menu (or the title) is in front of the chat");
+        LOG_INFO(Core, "coop: chat box closed: a game menu, a load or the title is in front of the chat");
     }
 }
 
@@ -3089,7 +3092,8 @@ void NativeStep(void* ctx) {
     // Up / Down, PageUp / PageDown and the wheel move the box's place (CoopChatBox scroll(): rows back, never below 0);
     // the view follows its changes, clamped to the rows there, and the clamped place is written back below (HoldScroll:
     // held Up past the oldest, one Down still moves). 0: the newest (the box opened, a send).
-    if (log_box) g_native.chat_view.StopRead();   // (T while the read view shows: it does not come back after a send)
+    // (T while the read view shows: it does not come back after a send; nor after a load, as the box)
+    if (log_box || CoopNativeUi::PlayUiDown()) g_native.chat_view.StopRead();
     if (!log_box || box_scroll == 0) {
         g_native.chat_view.Newest();
     } else if (box_scroll != g_native.chat_box_scroll) {
