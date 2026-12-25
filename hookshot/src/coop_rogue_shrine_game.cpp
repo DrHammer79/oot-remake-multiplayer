@@ -23,6 +23,7 @@
 #include "coop_rogue_effects_link_game.h"
 #include "coop_rogue_prop_game.h"
 #include "coop_rogue_shrine.h"
+#include "coop_rogue_spawn.h"
 #include "coop_rogue_waves.h"
 #include "coop_title.h"
 #include "coop_title_menu.h"
@@ -77,13 +78,27 @@ std::string At(const Point& p) {
     return text;
 }
 
+// Where a shrine was placed, for the log: the scene, and how far from the arena's own floor and from our Link.
+std::string InArena(const Point& p) {
+    const CoopRoguePropGame::Look look = CoopRoguePropGame::TheProps().LastLook();
+    std::optional<float> floor;
+    for (const CoopRogueSpawn::Marker& m : CoopRogueSpawn::ArenaSpots(look.scene)) {
+        const float d = CoopRogueProp::Flat(m.at, p);
+        if (!floor || d < *floor) floor = d;
+    }
+    const auto metres = [](const std::optional<float>& d) {
+        char text[32];
+        std::snprintf(text, sizeof text, "%.1f m", d.value_or(0.0f));
+        return d ? std::string(text) : std::string("?");
+    };
+    return " in " + (look.scene.empty() ? std::string("?") : look.scene) + ", " + metres(floor) +
+           " from the arena's floor table, " +
+           metres(look.link ? std::optional<float>(CoopRogueProp::Flat(look.link->at, p)) : std::nullopt) + " from our Link";
+}
+
 const sh::BoonRow& RowOf(sh::Boon boon) { return sh::kRows[static_cast<std::size_t>(boon)]; }
 
-bool Option() {
-    const auto line = CoopTitleMenu::IniGet(CoopTitle::ReadKitOptions(), "trial_shrines");
-    if (!line || line->empty()) return kOnByDefault;
-    return *line != "0" && *line != "off";
-}
+bool Option() { return CoopTitleMenu::Options::Read("", CoopTitle::ReadKitOptions(), false).trial_shrines; }
 
 // The other PCs' players in the arena: their trial_me says so, a seat by the game that lists it.
 void LookWho(const Now& n, std::uint64_t wall) {
@@ -171,7 +186,7 @@ void Torches(const Now& n, const std::optional<Point>& link, std::uint64_t wall)
     for (const sh::Shrine& s : up) {
         const auto [it, fresh] = g.torches.try_emplace(s.serial);
         Torch& t = it->second;
-        if (fresh) Log("shrine up " + std::to_string(s.serial) + " " + RowOf(s.boon).name + " at " + At(s.at));
+        if (fresh) Log("shrine up " + std::to_string(s.serial) + " " + RowOf(s.boon).name + " at " + At(s.at) + InArena(s.at));
         t.out_ms.reset();
         if (t.key != 0 && !props.Find(t.key)) {
             Log("shrine " + std::to_string(s.serial) + ": its torch is not there: made again");

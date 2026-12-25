@@ -59,7 +59,7 @@ public:
     // The unit's material count, asked once (its +0xc8 virtual).
     bool Materials(Model::Unit& u) {
         if (u.materials >= 0) return true;
-        const auto v = Call(R64(R64(u.unit) + CoopCharColours::kUnitMaterialCount), {u.unit});
+        const auto v = Call(CoopCharColours::Method(g_, u.unit, CoopCharColours::kUnitMaterialCount), {u.unit});
         if (!v) return false;
         u.materials = static_cast<std::int64_t>(static_cast<std::int32_t>(*v & 0xFFFFFFFFu));
         if (u.materials < 0 || u.materials > static_cast<std::int64_t>(kMaxMaterials)) u.materials = 0;
@@ -86,6 +86,11 @@ public:
     // Every drawn place (< the material's samplers) of the target's material objects gets the donor's texture.
     void Model2(Model& donor, Model& target, std::uint64_t donor_actor, std::uint64_t target_actor, bool gear,
                 const std::string& what) {
+        // (either one being deleted: left alone, looked at again next frame)
+        if (!CoopCharColours::ActorUsable(g_, donor_actor) || !CoopCharColours::ActorUsable(g_, target_actor)) {
+            r_.cut = true;
+            return;
+        }
         const bool d = Units(donor, donor_actor), t = Units(target, target_actor);
         if (!d || !t) {
             r_.waiting = true;
@@ -98,6 +103,7 @@ public:
         }
         for (std::size_t u = 0; u < target.units.size() && !Stopped(); u++) {
             Model::Unit &du = donor.units[u], &tu = target.units[u];
+            bool asked = du.materials < 0 && tu.materials < 0;   // the counts are this frame's
             if (!Materials(du) || !Materials(tu)) return;
             if (du.materials != tu.materials) {
                 Mismatch(gear, gear_handle, what + ": unit " + std::to_string(u) + " has " + std::to_string(tu.materials) +
@@ -134,6 +140,22 @@ public:
                     if (R64(ttex + 8u * p) == want[0] && R64(tslot + 8u * p) == want[1]) {
                         r_.same++;
                         continue;
+                    }
+                    // A unit made again at the same address may have fewer materials, and past them lies other
+                    // memory: the counts asked again before a set, and only a material object is given one.
+                    if (!asked) {
+                        const std::int64_t dn = du.materials, tn = tu.materials;
+                        du.materials = tu.materials = -1;
+                        if (!Materials(du) || !Materials(tu)) return;
+                        asked = true;
+                        if (du.materials != dn || tu.materials != tn) {
+                            r_.cut = true;   // (walked anew next frame)
+                            return;
+                        }
+                    }
+                    if (!CoopCharColours::TextureCallable(g_, tobj)) {
+                        r_.cut = true;
+                        return;
                     }
                     if (!g_.write(cell_, want.data(), sizeof want)) {
                         r_.failed = true;
@@ -256,16 +278,30 @@ std::size_t Dresser::Frame(const CoopCharColours::Game& game, const std::vector<
             k.refused = true;
             if (say) {
                 say("native look: " + p + " " + why + ": the plain copy instead" +
-                    (transient ? " (tried again after the next scene load)" : ""));
+                    (transient ? " (tried again when there is room, or after the next scene load)" : ""));
             }
             if (fail) fail(w.number, w.look_key, why, transient);
         };
         if (w.donor == 0) {
+            if (k.had_donor) {   // (gone: the real Player waits undressed, not refused at once for its age)
+                Kept fresh;
+                fresh.number = k.number;
+                fresh.actor = k.actor;
+                fresh.donor_name = k.donor_name;
+                fresh.state.cell = w.cell;
+                fresh.since_ms = now_ms;
+                k = std::move(fresh);
+            }
+            if (w.room_wait) {
+                k.since_ms = now_ms;
+                continue;
+            }
             if (now_ms - k.since_ms >= kWaitMs) {
                 refuse("no look donor (" + w.donor_name + ") made in " + std::to_string(kWaitMs / 1000) + " s", true);
             }
             continue;
         }
+        k.had_donor = true;
         const Result r = Copy(game, k.state, w.donor, w.actor, std::min(kCallsPerWearer, kCallsPerFrame - calls),
                               w.idle_handles);
         calls += r.calls;

@@ -478,6 +478,9 @@ Options Options::Read(std::string_view coop_ini, std::string_view options_ini, b
     o.pause_world = !Off(IniGet(options_ini, "pause_world"));   // (on unless turned off: owner 2026-11-29)
     o.trial_arena = IniGet(options_ini, "trial_arena").value_or("");   // (design-rogue-core 3; "": BarinadeStage)
     o.trial_kit = IniGet(options_ini, "trial_kit").value_or("");       // (design-trial-hero-kits-0153; "": Starter kit)
+    if (const auto shrines = IniGet(options_ini, "trial_shrines"); shrines && !shrines->empty()) {
+        o.trial_shrines = On(shrines);
+    }
     {   // Heroes vs Villains: the same keys and values as the host's MOD_SETTINGS (coop/protocol/heroes_villains.hpp)
         std::vector<coop::protocol::ModSetting> hv;
         for (const auto& e : coop::protocol::hv_setting_entries(coop::protocol::HvSettings{.hero_respawns = 0})) {
@@ -490,6 +493,7 @@ Options Options::Read(std::string_view coop_ini, std::string_view options_ini, b
     // hand-set to off (same_network_open = off). The host still lets only a private source address in that way.
     o.same_network_open = !On(IniGet(options_ini, "same_network_password")) && !Off(IniGet(options_ini, "same_network_open"));
     o.auto_rejoin = On(IniGet(options_ini, "auto_rejoin"));
+    o.match_host_mods = !Off(IniGet(options_ini, "match_host_mods"));
     if (const std::string pct = IniGet(options_ini, "damage_taken").value_or("");
         !pct.empty() && pct.size() <= 4 && pct.find_first_not_of("0123456789") == std::string::npos) {
         o.damage_taken = CoopDifficulty::DamageTakenStep(std::stoi(pct));
@@ -653,6 +657,8 @@ void Options::Write(std::string& coop_ini, std::string& options_ini) const {
     // (design-rogue-field-arena F1: the menu's Arena row; the first arena, BarinadeStage: no line)
     o = trial_arena.empty() ? IniUnset(o, "trial_arena") : IniSet(o, "trial_arena", trial_arena, true);
     o = trial_kit.empty() ? IniUnset(o, "trial_kit") : IniSet(o, "trial_kit", trial_kit, true);
+    o = trial_shrines == kTrialShrinesByDefault ? IniUnset(o, "trial_shrines")
+                                                : IniSet(o, "trial_shrines", trial_shrines ? "on" : "off", true);
     o = floor_switches ? IniUnset(o, "floor_switches") : IniSet(o, "floor_switches", "off", true);
     o = pickups_shared ? IniSet(o, "pickups", "shared", true) : IniUnset(o, "pickups");   // (not shared: no line)
     o = pause_world ? IniUnset(o, "pause_world") : IniSet(o, "pause_world", "off", true);   // (on, the default: no line)
@@ -670,6 +676,7 @@ void Options::Write(std::string& coop_ini, std::string& options_ini) const {
         }
     }
     o = auto_rejoin ? IniSet(o, "auto_rejoin", "on", true) : IniUnset(o, "auto_rejoin");
+    o = match_host_mods ? IniUnset(o, "match_host_mods") : IniSet(o, "match_host_mods", "off", true);
     o = damage_taken == 100 ? IniUnset(o, "damage_taken") : IniSet(o, "damage_taken", std::to_string(damage_taken), true);
     o = original_game ? IniSet(o, "original_game", "on", true) : IniUnset(o, "original_game");
     // (one line for it, the kit's own: same_network_password = on while this network needs the password; the older
@@ -785,6 +792,32 @@ std::vector<std::pair<std::string, std::string>> Options::Environment() const {
         {"LICHII_COOP_PARTY_BAR", party_bar ? "1" : ""},
         {"LICHII_COOP_COME_BACK", !come_back ? "0" : come_back_start ? "start" : ""},
     };
+}
+
+std::string WithLaunchSwitches(
+    std::string_view options_ini, const std::function<std::optional<std::string>(const std::string&)>& launched) {
+    std::string o(options_ini);
+    for (const auto& [key, unused] : Options{}.Environment()) {
+        if (const auto value = launched(key); value && !value->empty()) {
+            o = IniSet(o, key == "LICHII_COOP_COLOR" ? "color" : key, *value, false);
+        }
+    }
+    return o;
+}
+
+bool ColourTaken(const std::optional<std::string>& had, const std::optional<std::string>& now,
+                 const std::optional<std::string>& given) {
+    return now != had || (given && *given != now.value_or(""));
+}
+
+std::vector<std::string> ChangedSwitches(const Options& shown, const Options& saved) {
+    const auto was = shown.Environment();
+    const auto now = saved.Environment();
+    std::vector<std::string> out;
+    for (std::size_t i = 0; i < now.size(); ++i) {
+        if (was[i].second != now[i].second) out.push_back(now[i].first);
+    }
+    return out;
 }
 
 std::string Options::VoiceMode() const { return voice_ptt ? "ptt" : "open"; }
