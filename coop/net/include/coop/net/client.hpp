@@ -476,6 +476,10 @@ std::string_view refuse_reason_text(protocol::RefuseReason reason);
 // it is the same for all (the menus' rows, the problem report's filters).
 std::string refuse_text(const Event& event, bool on_linux = kOnLinux);
 
+// The chat's line for a `refused` event: refuse_text, after "refused: " unless it is a plain sentence about what the
+// host did (kicked, banned, did not let in, ended the session), which is no error of this game's.
+std::string refuse_line(const Event& event, bool on_linux = kOnLinux);
+
 // What the player does next after a `refused` event, one sentence for the menus' row under the reason; "" for none of
 // its own (the caller's plain "join again" words). From the menu nearly every reason has one; from the launcher only
 // those that joining again cannot help.

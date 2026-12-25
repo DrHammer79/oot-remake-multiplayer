@@ -5,6 +5,7 @@
 
 #include "coop_steam_link.h"   // (IsSteamCode: a Steam code is never a name to look up)
 #include "hos_coop_host.h"
+#include "coop/net/client.hpp"
 #include "coop/net/link_end.hpp"
 #include "coop/protocol/ini_text.hpp"
 #include "coop/protocol/join_password.hpp"
@@ -1352,7 +1353,26 @@ std::string ShortReason(const std::string& reason) {
     return reason.substr(0, reason.find(':'));
 }
 
+std::string HostSentence(const std::string& reason) {
+    using coop::protocol::RefuseReason;
+    const std::string what = ShortReason(reason);
+    for (const RefuseReason r : {RefuseReason::kicked, RefuseReason::banned}) {
+        if (what == ShortReason(std::string(coop::net::refuse_reason_text(r)))) return "T" + what.substr(1) + ".";
+    }
+    return {};
+}
+
+bool IsHostSentence(const std::string& line) {
+    return line.starts_with("The host ") && line.ends_with('.') && HostSentence("t" + line.substr(1, line.size() - 2)) == line;
+}
+
+std::string TurnedAwayLine(const std::string& reason) {
+    const std::string host = HostSentence(reason);
+    return host.empty() ? "Turned away: " + ShortReason(reason) : host;
+}
+
 std::string RefusedLine(const std::string& reason) {
+    if (std::string host = HostSentence(reason); !host.empty()) return host;
     // (nobody turned it away: the link kept dropping and the client stopped, coop::net::link_loop_text)
     if (reason.starts_with(coop::net::kLinkLoopSays)) return reason + ".";
     return "Your friend's game turned this one away: " + ShortReason(reason) + ".";

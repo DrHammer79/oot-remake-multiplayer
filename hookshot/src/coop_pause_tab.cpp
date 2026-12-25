@@ -11,6 +11,7 @@
 #include "coop_list_pages.h"
 #include "coop_mods_tab.h"
 #include "coop_native_ui.h"
+#include "coop_title_menu.h"
 #include "coop_text_fit.h"
 
 #include "hos_coop_host.h"
@@ -952,7 +953,9 @@ std::vector<std::string> RowTexts(const SessionView& v) {
         rows[kRowHost] = "Host a game";
     }
     if (!v.turned_away.empty()) {
-        rows[kRowJoin] = v.link_loop ? kLinkLostHeader : "Turned away";   // (co-op is still on: the Join view leaves it)
+        rows[kRowJoin] = v.link_loop                                          ? kLinkLostHeader
+                         : CoopTitleMenu::HostSentence(v.turned_away).empty() ? "Turned away"
+                                                                              : kHostEndedHeader;   // (co-op is still on: the Join view leaves it)
     } else if (v.s.wait_host) {
         rows[kRowJoin] = !v.note.empty() ? v.note : "Copy answer code";   // (what the copy on this row did)
     } else if (v.connecting && !v.s.hosting) {
@@ -1397,16 +1400,19 @@ std::vector<ListLine> DetailLines(const SessionView& v) {
         says.resize(says.size() - std::string_view(kStillInCoopSave).size());
         while (!says.empty() && says.back() == ' ') says.pop_back();
     }
+    // (kicked or banned: the host's sentence, with what to do next after it on the page)
+    const bool host_did = CoopTitleMenu::IsHostSentence(says.substr(0, says.find('.') + 1));
     if (!v.says.empty()) {
-        header = says == kHostEndedSays ? kHostEndedHeader
+        header = says == kHostEndedSays || host_did ? kHostEndedHeader
                  : says == kGaveUpSays || says.starts_with(coop::net::kLinkLoopSays) ? kLinkLostHeader
                                                                                      : "Could not start";
         why = says;
     } else if (v.s.failed && !v.s.in_one) {
         header = "Co-op failed";
     } else if (!v.turned_away.empty()) {
-        header = v.link_loop ? kLinkLostHeader : "Turned away";
-        why = v.turned_away + "." + (!v.banned && !v.turned_next.empty()
+        const std::string host = CoopTitleMenu::HostSentence(v.turned_away);
+        header = v.link_loop ? kLinkLostHeader : host.empty() ? "Turned away" : kHostEndedHeader;
+        why = (host.empty() ? v.turned_away + "." : CoopI18n::Tr(host)) + (!v.banned && !v.turned_next.empty()
                                          ? " " + CoopI18n::Tr(v.turned_next)
                                          : CoopI18n::Tr(v.banned ? " Leave." : " Leave, then join again."));
     } else if (v.s.hosting) {
@@ -1551,7 +1557,12 @@ std::vector<ListLine> DetailLines(const SessionView& v) {
     // takes it when it needs it)
     // (the why lines above ("Forward UDP 27510 to this PC", the server's words) were composed in English here and
     // never went through add(), so they must be in the player's language before the wrap cuts them)
-    why = CoopI18n::Tr(why);
+    if (const std::size_t end = why.find(". "); host_did && end != std::string::npos) {
+        // (the note's two lines, joined by the page: the table has each sentence, not the pair)
+        why = CoopI18n::Tr(why.substr(0, end + 1)) + " " + CoopI18n::Tr(why.substr(end + 2));
+    } else {
+        why = CoopI18n::Tr(why);
+    }
     if (coop_save) why += (why.empty() ? "" : " ") + CoopI18n::Tr(kStillInCoopSave);
     const std::size_t left = lines.size() - at;
     if (!why.empty() && left > 0) {

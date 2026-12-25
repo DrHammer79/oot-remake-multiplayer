@@ -1158,7 +1158,7 @@ void Follow(const HosCoopStatus& st) {
             LOG_INFO(Core, "coop: multiplayer tab: the join was turned away ({}): co-op stopped, the Join rows again",
                      CoopTitleMenu::ShortReason(seen.refused));
             Leave();
-            SetEndNote({"Turned away: " + CoopTitleMenu::ShortReason(seen.refused),
+            SetEndNote({CoopTitleMenu::TurnedAwayLine(seen.refused),
                         !seen.refused_next.empty() ? seen.refused_next
                         : seen.banned ? std::string("You cannot join that game again.")
                         : seen.mods_differ ? std::string("Match the host's mods (Mods tab), then Join again.")

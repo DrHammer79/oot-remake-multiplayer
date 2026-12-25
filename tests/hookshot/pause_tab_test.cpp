@@ -274,6 +274,10 @@ TEST_CASE("pause tab (0.11.9): the five entries' words, in at most a row's width
     turned.s.in_one = true;
     turned.turned_away = "full";
     CHECK(RowTexts(turned)[kRowJoin] == "Turned away");
+    SessionView kicked = turned;
+    kicked.turned_away = "the host took you out of the game";
+    CHECK(RowTexts(kicked)[kRowJoin] == kHostEndedHeader);
+    CHECK(DetailLines(kicked)[0].name == kHostEndedHeader);
     turned.link_loop = true;   // (nobody turned it away: the link kept dropping)
     CHECK(RowTexts(turned)[kRowJoin] == "Connection lost");
 
@@ -386,8 +390,8 @@ TEST_CASE("pause tab: co-op ended in the friend's save: the note keeps its heade
     } ends[] = {{kHostEndedSays, kHostEndedHeader},
                 {kGaveUpSays, kLinkLostHeader},
                 {loop, kLinkLostHeader},
-                {"Turned away: the host took you out of the game Check the room and the join password, then Join again.",
-                 "Could not start"}};
+                {"The host took you out of the game. You can Join again.", kHostEndedHeader},
+                {"Turned away: server full Join again when someone leaves.", "Could not start"}};
     for (const auto& e : ends) {
         CAPTURE(e.note);
         SessionView v;
@@ -409,6 +413,28 @@ TEST_CASE("pause tab: co-op ended in the friend's save: the note keeps its heade
         v.says = e.note + " " + kStillInCoopSave;   // (SayOnPage: the note's lines, a space between)
         CHECK(DetailLines(v)[0].name == e.header);
         CHECK(text() == v.says);   // (all of it: nothing cut with "...")
+    }
+}
+
+TEST_CASE("pause tab: a kick's and a ban's note is in the menu's language, both sentences") {
+    for (const char* code : {"zh-Hans", "zh-Hant"}) {
+        CAPTURE(code);
+        CoopI18n::ForceLanguage(code);
+        for (const char* note : {"The host took you out of the game. You can Join again.",
+                                 "The host banned you from this game. You cannot join that game again."}) {
+            CAPTURE(note);
+            for (const bool in_save : {false, true}) {
+                SessionView v;
+                v.says = note;
+                if (in_save) v.says += std::string(" ") + kStillInCoopSave;
+                std::string all;
+                for (const ListLine& l : DetailLines(v)) all += l.name;
+                CHECK(all.find("The host") == std::string::npos);
+                CHECK(all.find("again") == std::string::npos);
+                CHECK(all.find(CoopI18n::Tr(kHostEndedHeader)) != std::string::npos);
+            }
+        }
+        CoopI18n::ForceLanguage(nullptr);
     }
 }
 
