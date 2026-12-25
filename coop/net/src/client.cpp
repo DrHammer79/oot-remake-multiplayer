@@ -51,7 +51,7 @@ int ENET_CALLBACK client_intercept(ENetHost* host, ENetEvent*) {
 
 const std::uint32_t kLoopback = ENET_HOST_TO_NET_32(0x7f000001u);
 
-bool is_delta(const proto::FlagEntry& flag) { return flag.kind == proto::FlagKind::count_delta; }
+bool is_delta(const proto::FlagEntry& flag) { return proto::is_count_change(flag.kind); }
 
 // Two count deltas as one, held to the s32 range.
 std::uint32_t add_delta(std::uint32_t a, std::uint32_t b) {
@@ -1748,7 +1748,7 @@ std::optional<proto::FlagEntry> Client::find_flag(const FlagKey& key) const {
 void Client::store_flags(std::span<const proto::FlagEntry> flags) {
   // The table holds values; a count delta is a change, never a value.
   for (const proto::FlagEntry& flag : flags) {
-    if (flag.kind != proto::FlagKind::count_delta) flags_[key_of(flag)] = flag;
+    if (!is_delta(flag)) flags_[key_of(flag)] = flag;
   }
 }
 
@@ -1817,31 +1817,42 @@ void Client::owe_count(const proto::FlagEntry& delta) {
   if (delta.value == 0) return;
   const FlagKey key = key_of(delta);
   OwedCount& owed = owed_[key];
+  const bool back = delta.kind == proto::FlagKind::count_back;
+  const OwedCount::Later next{made_load_, delta.value, back, !back || is_host()};
   if (owed.seq == 0) {
-    next_count(owed, made_load_, delta.value);
+    next_count(owed, next);
     return;
   }
-  if (!owed.later.empty() && owed.later.back().load == made_load_) {
-    owed.later.back().change = add_delta(owed.later.back().change, delta.value);
-    if (owed.later.back().change == 0) owed.later.pop_back();
-  } else {
-    owed.later.push_back({made_load_, delta.value});
+  if (!owed.later.empty() && owed.later.back().load == made_load_ && !owed.later.back().back) {
+    OwedCount::Later& last = owed.later.back();
+    const std::uint32_t sum = add_delta(last.change, delta.value);
+    // A give-back takes a spend not sent yet off again. With a gain it would be told as one: it goes on its own.
+    if (!back || (static_cast<std::int32_t>(last.change) < 0 && static_cast<std::int32_t>(sum) <= 0)) {
+      last.change = sum;
+      if (sum == 0) owed.later.pop_back();
+      return;
+    }
   }
+  owed.later.push_back(next);
 }
 
-void Client::next_count(OwedCount& owed, std::uint32_t load, std::uint32_t change) {
+void Client::next_count(OwedCount& owed, const OwedCount::Later& next) {
   while (count_stream_ == 0) count_stream_ = proto::os_random_u64();
   owed.seq = ++count_seq_;
-  owed.load = load;
-  owed.change = change;
+  owed.load = next.load;
+  owed.change = next.change;
+  owed.back = next.back;
+  owed.in_game = next.in_game;
   owed.sent = false;
 }
 
 std::int32_t Client::count_owed(const FlagKey& key) const {
   const auto it = owed_.find(key);
   if (it == owed_.end()) return 0;
-  std::uint32_t sum = it->second.change;
-  for (const auto& later : it->second.later) sum = add_delta(sum, later.change);
+  std::uint32_t sum = it->second.in_game ? it->second.change : 0;
+  for (const auto& later : it->second.later) {
+    if (later.in_game) sum = add_delta(sum, later.change);
+  }
   return static_cast<std::int32_t>(sum);
 }
 
@@ -1858,8 +1869,10 @@ void Client::take_unsent(proto::FlagEntry& flag) const {
   const auto it = owed_.find(key_of(flag));
   if (it == owed_.end()) return;
   // Sent on this connection, it reaches the server before this total does. The rest the server adds when it comes.
-  std::uint32_t unsent = it->second.seq != 0 && !it->second.sent ? it->second.change : 0;
-  for (const auto& later : it->second.later) unsent = add_delta(unsent, later.change);
+  std::uint32_t unsent = it->second.seq != 0 && !it->second.sent && it->second.in_game ? it->second.change : 0;
+  for (const auto& later : it->second.later) {
+    if (later.in_game) unsent = add_delta(unsent, later.change);
+  }
   flag.value = static_cast<std::uint32_t>(static_cast<std::int32_t>(flag.value) - static_cast<std::int32_t>(unsent));
 }
 
@@ -1871,7 +1884,10 @@ void Client::send_counts(bool again) {
   for (auto& [key, owed] : owed_) {
     if (!again && owed.sent && elapsed(now, owed.sent_us) < ms_to_us(kCountResendMs)) continue;
     const proto::FlagDelta delta{proto::kPlayerSelf, count_stream_, owed.seq, owed.load,
-                                 proto::FlagEntry{key, proto::FlagKind::count_delta, owed.change}};
+                                 proto::FlagEntry{key,
+                                                  owed.back ? proto::FlagKind::count_back
+                                                            : proto::FlagKind::count_delta,
+                                                  owed.change}};
     owed.sent = send_raw(delta, proto::kChannelProgress);
     owed.sent_us = now;
   }
@@ -1912,7 +1928,7 @@ void Client::on_count_ack(const proto::FlagDeltaAck& ack, std::uint8_t channel) 
   } else {
     const OwedCount::Later later = owed.later.front();
     owed.later.pop_front();
-    next_count(owed, later.load, later.change);
+    next_count(owed, later);
     send_counts(false);
   }
   // As host our game is the count: the server's total here is from before what our game added and stated since (a
@@ -1984,11 +2000,11 @@ bool Client::set_flags(std::span<const proto::FlagEntry> flags) {
   std::vector<proto::FlagEntry> list;
   std::vector<proto::FlagEntry> deltas;
   std::map<FlagKey, std::size_t> seen;
-  std::map<FlagKey, std::size_t> seen_deltas;
+  std::map<std::pair<FlagKey, proto::FlagKind>, std::size_t> seen_deltas;
   for (const proto::FlagEntry& flag : flags) {
     if (!valid_flag(flag)) return false;
     if (is_delta(flag)) {
-      const auto [it, fresh] = seen_deltas.try_emplace(key_of(flag), deltas.size());
+      const auto [it, fresh] = seen_deltas.try_emplace(std::pair{key_of(flag), flag.kind}, deltas.size());
       if (fresh) {
         deltas.push_back(flag);
       } else {

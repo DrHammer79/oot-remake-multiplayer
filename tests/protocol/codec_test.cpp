@@ -2967,6 +2967,12 @@ TEST_CASE("flag delta and its ack: types 137 and 138, progress channel, one coun
   CHECK(encode(Message{FlagDelta{0, 1, 0, 0, up}}, out) != Error::none);     // no number
   CHECK(encode(Message{FlagDelta{0, 1, 1, 0, total}}, out) != Error::none);  // a value is no change
   CHECK(encode(Message{FlagDelta{0, 1, 1, 0, FlagEntry{7, 0, FlagKind::count_delta, 0}}}, out) != Error::none);
+  const FlagEntry back{7, 0, FlagKind::count_back, 1};
+  CHECK(encode(Message{FlagDelta{0, 1, 1, 0, back}}, out) == Error::none);
+  CHECK(encode(Message{FlagDelta{0, 1, 1, 0, FlagEntry{7, 0, FlagKind::count_back, 0xffffffffu}}}, out) != Error::none);
+  CHECK(encode(Message{FlagOrigin{2, {back}}}, out) == Error::none);
+  CHECK(encode(Message{FlagState{1, {back}}}, out) != Error::none);  // totals only
+  CHECK(encode(Message{FlagDeltaAck{1, 1, 1, back}}, out) != Error::none);
   CHECK(encode(Message{FlagDeltaAck{1, 1, 1, total}}, out) == Error::none);
   CHECK(encode(Message{FlagDeltaAck{0, 1, 1, total}}, out) != Error::none);  // for nobody
   CHECK(encode(Message{FlagDeltaAck{1, 1, 1, up}}, out) != Error::none);     // a change is no total

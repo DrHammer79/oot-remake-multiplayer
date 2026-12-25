@@ -1905,6 +1905,8 @@ proto::FlagEntry count_change(std::uint32_t hash, std::int32_t change) {
   return {hash, 0, proto::FlagKind::count_delta, static_cast<std::uint32_t>(change)};
 }
 
+proto::FlagEntry back_of(std::uint32_t hash) { return {hash, 0, proto::FlagKind::count_back, 1}; }
+
 struct CountsClient {
   static constexpr std::uint32_t kRoom = 77;
   FakeServer server;
@@ -1988,6 +1990,33 @@ TEST_CASE("client counts: a change is owed until its ack, one of a count at a ti
   CHECK(t.stated() == std::vector{s32_flag(8, 1)});
   CHECK(t.client.counts_owed() == 0);
   CHECK(t.client.find_flag(7) == s32_flag(7, 8));
+}
+
+TEST_CASE("client counts: a give-back goes on its own after its spend and is in no total our game gets before the host's") {
+  CountsClient t;
+  REQUIRE(t.client.start());
+  t.welcome(2, 1);
+  const proto::FlagEntry back{7, 0, proto::FlagKind::count_back, 1};
+  CHECK(t.client.set_flag(count_change(7, -1)));
+  CHECK(t.client.set_flag(back));
+  CHECK(t.client.set_flag(count_change(7, 1)));  // a key found: not summed with the give-back
+  const proto::FlagDelta spend = t.next();
+  CHECK(spend.entry == count_change(7, -1));
+  CHECK(t.client.count_owed({7u, 0}) == 0);  // the use and the find; the give-back is the host's to judge
+  t.ack(spend, 0);
+  CHECK(t.stated() == std::vector{s32_flag(7, 1)});
+  const proto::FlagDelta given = t.next();
+  CHECK(given.entry == back);
+  t.ack(given, 0);
+  CHECK(t.stated() == std::vector{s32_flag(7, 1)});
+  CHECK(t.next().entry == count_change(7, 1));
+  // A spend still waiting behind another change is taken off by its give-back.
+  CHECK(t.client.set_flag(count_change(9, 1)));
+  const proto::FlagDelta first = t.next();
+  CHECK(t.client.set_flag(count_change(9, -1)));
+  CHECK(t.client.set_flag(back_of(9)));
+  t.ack(first, 1);
+  CHECK(t.none());
 }
 
 TEST_CASE("client counts: a change with no answer is sent again after 2 s with the same numbers") {
