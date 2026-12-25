@@ -596,7 +596,7 @@ TEST_CASE("hv spirit: a step up or down ends short of what the game's ray hits")
     }
 }
 
-TEST_CASE("ground ray: the bytes the game's own ground check builds") {
+TEST_CASE("ground ray: the bytes the game's own ground check builds, in the layer that hits the ground (A314)") {
     const std::uint64_t main = 0x80000000, at = 0x12340000;
     const auto b = CoopGroundRay::Image(main, at, {1.0f, 2.0f, 3.0f}, {4.0f, 5.0f, 6.0f}, 0xc0ffu);
     const auto u64 = [&](std::size_t o) { std::uint64_t v; std::memcpy(&v, b.data() + o, 8); return v; };
@@ -610,6 +610,7 @@ TEST_CASE("ground ray: the bytes the game's own ground check builds") {
     CHECK(f32(CoopGroundRay::kFraction) == -1.0f);
     CHECK(u64(0x60) == at + 0x128);
     CHECK(u64(0x128) == main + 0x4c31470);
+    CHECK(b[0x130] == 4);        // the ray's own layer (NEXT309: with 0xe no ray hits, with 4 the floor is hit)
     CHECK(u64(0x138) == 0xffu);  // the layer mask without 0xc000
 }
 

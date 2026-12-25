@@ -8,6 +8,9 @@
 // - The ray as main+0xdf610-0xdf750 builds it on its stack (an actor's ground check, 2.5 m up to 2.5 m down): from +0x08,
 //   to +0x14, then the answer: +0x20 hit, +0x24 the place, +0x30 the normal, +0x3c the fraction of the ray.
 // - The layer mask 0x1a is 'HitOnlyGround' (main+0x3d3bf0 looks it up), the one that ground check uses.
+// - The low six bits of ray+0x130 are the layer the ray itself is in. That ground check leaves the 0xe a new ray has, and
+//   with it our cast never hit anything, with any mask (NEXT292, NEXT309). The game's casts that need the ground
+//   (main+0x27164b8, +-0.5 m; main+0x2777678) make it 4 before they look the same mask up: with 4 the floor is hit.
 #pragma once
 
 #include <array>
@@ -30,6 +33,7 @@ inline constexpr std::uint64_t kPhysicsWorld = 0xc0;      // singleton+: 0 befor
 inline constexpr std::uint64_t kPhysicsTables = 0x18;     // singleton+
 inline constexpr std::uint64_t kTablesMasks = 0x48;       // tables+: the layer masks, 8 bytes each
 inline constexpr std::uint64_t kHitOnlyGround = 0x1a;
+inline constexpr std::uint32_t kRayLayer = 4;            // main+0x27164b8 (not 0xe: that hits nothing)
 inline constexpr std::uint64_t kMaskClear = 0xc000;       // main+0xdf714
 inline constexpr std::size_t kBytes = 0x180;
 inline constexpr std::size_t kHit = 0x20, kFraction = 0x3c;
@@ -50,7 +54,7 @@ inline std::array<std::uint8_t, kBytes> Image(std::uint64_t main, std::uint64_t 
     put(0x90, std::uint32_t{1});
     put(0x114, std::uint32_t{1});
     put(0x128, main + kFilterVtable);
-    put(0x130, std::uint32_t{0xe});
+    put(0x130, kRayLayer);
     put(0x138, mask & ~kMaskClear);
     put(0x140, std::uint64_t{0x07ffffffeeffffff});
     put(0x148, std::uint64_t{0x3fffff});
