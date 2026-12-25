@@ -1566,3 +1566,107 @@ TEST_CASE("boss aim drum: attacks as usual never count as none") {
         CHECK(s.slot == 0);
     }
 }
+
+// fair-aggro: Ganon at the origin faces +x. Player 1 blocks in front of him, player 2 hits him from behind.
+namespace {
+using CoopBossAim::Aggro;
+constexpr std::uint64_t kS = 1'000'000;
+struct Fight {
+    Aggro aggro;
+    Policy policy;
+    std::vector<Aggro::Player> players{{1, {3.0f, 0.0f, 0.0f}, CoopBossAim::Facing{-1.0f, 0.0f}, true},
+                                       {2, {-2.0f, 0.0f, 0.0f}, CoopBossAim::Facing{1.0f, 0.0f}, false}};
+    CoopBossAim::Mood mood;
+    Aggro::Points points{};
+    CoopBossAim::Pick See(std::uint64_t now_us, bool attacking = false) {
+        points = aggro.See(kBoss, now_us, {}, CoopBossAim::Facing{1.0f, 0.0f}, players, mood);
+        mood.points = points;
+        std::vector<Candidate> c;
+        for (const auto& p : players) c.push_back({p.player, p.at, true});
+        const auto pick = policy.Choose(kBoss, {}, c, mood, attacking);
+        REQUIRE(pick.has_value());
+        return *pick;
+    }
+};
+}  // namespace
+
+TEST_CASE("boss aim aggro: only Ganon's two halves are scored") {
+    CHECK(CoopBossAim::Scored("Enemy_DungeonBoss_Ganon"));
+    CHECK(CoopBossAim::Scored("Enemy_DungeonBoss_Ganon_SecondHalfBattle"));
+    CHECK_FALSE(CoopBossAim::Scored("Enemy_DungeonBoss_Ganondorf"));
+    CHECK_FALSE(CoopBossAim::Scored("Enemy_DungeonBoss_Gohma"));
+}
+
+TEST_CASE("boss aim aggro: the blocker in front beats a nearer player who hits from behind") {
+    Fight f;
+    f.mood.hitter = 2;
+    f.mood.hit_at = 10 * kS;
+    const auto pick = f.See(10 * kS);
+    CHECK(pick.player == 1);
+    CHECK(pick.why == CoopBossAim::Why::points);
+    CHECK_FALSE(pick.close);  // never at once: the gate waits for the attack's end
+    CHECK(f.points[1] == doctest::Approx(3.0f));
+    CHECK(f.points[2] == doctest::Approx(0.0f));
+}
+
+TEST_CASE("boss aim aggro: what each stance earns") {
+    Fight f;
+    f.players[0].facing = CoopBossAim::Facing{1.0f, 0.0f};  // shield up, his back to the boss
+    f.See(10 * kS);
+    CHECK(f.points[1] == doctest::Approx(2.0f));
+    Fight far_off;
+    far_off.players[0].at = {7.0f, 0.0f, 0.0f};
+    far_off.See(10 * kS);
+    CHECK(far_off.points[1] == doctest::Approx(0.0f));
+    Fight hits;  // hits from the front: one point on top, the same however many
+    hits.mood.hitter = 1;
+    for (std::uint64_t i = 0; i < 3; ++i) {
+        hits.mood.hit_at = 10 * kS + i;
+        hits.See(10 * kS + i);
+    }
+    CHECK(hits.points[1] == doctest::Approx(4.0f));
+}
+
+TEST_CASE("boss aim aggro: points fade over 6 s") {
+    Fight f;
+    f.See(10 * kS);
+    f.players[0].at = {-3.0f, 0.0f, 0.0f};  // walks behind him
+    f.See(13 * kS);
+    CHECK(f.points[1] == doctest::Approx(1.5f));
+    f.See(16 * kS);
+    CHECK(f.points[1] == doctest::Approx(0.0f));
+}
+
+TEST_CASE("boss aim aggro: another player needs 2 points more, and never gets the pick during an attack") {
+    Fight f;
+    f.players[1].at = {2.0f, 0.0f, 0.5f};  // in front too, nearer, no shield: 2 points to 3
+    CHECK(f.See(10 * kS).player == 1);
+    f.players[0].guarding = false;
+    f.players[1].facing = CoopBossAim::Facing{-1.0f, 0.0f};
+    f.players[1].guarding = true;
+    CHECK(f.See(14 * kS).player == 1);  // 3 to 2: he stays
+    f.players[0].at = {-3.0f, 0.0f, 0.0f};
+    CHECK(f.See(20 * kS, true).player == 1);  // 3 to 0, in an attack
+    CHECK(f.See(20 * kS + 1).player == 2);
+}
+
+TEST_CASE("boss aim aggro: a player who goes down loses the pick at once, nobody with points keeps the target") {
+    Fight f;
+    CHECK(f.See(10 * kS).player == 1);
+    std::vector<Candidate> c{{1, {3.0f, 0.0f, 0.0f}, false}, {2, {-2.0f, 0.0f, 0.0f}, true}};
+    CHECK(f.policy.Choose(kBoss, {}, c, f.mood, true)->player == 2);
+    Fight none;
+    none.players[0].at = {-3.0f, 0.0f, 0.0f};
+    CHECK(none.See(10 * kS).player == 2);  // no points: the nearest
+    none.players[1].at = {-9.0f, 0.0f, 0.0f};
+    CHECK(none.See(11 * kS).player == 2);  // and then the kept one
+}
+
+TEST_CASE("boss aim aggro: a new owner's game starts at 0, a forgotten boss too") {
+    Fight f;
+    f.See(10 * kS);
+    f.aggro.Keep({});
+    f.players[0].at = {-3.0f, 0.0f, 0.0f};
+    f.See(10 * kS + 1);
+    CHECK(f.points[1] == doctest::Approx(0.0f));
+}
