@@ -152,6 +152,14 @@ constexpr bool WantsFlight(bool active, YieldWhy why) {
 // ladder, a ledge) becomes the game's Wait, or is answered as taken when he waits already, as for a carried Link
 // (CoopLiftPlayer::HeldVerb). `refuses`: in flight, no event, menu or act of his own, no A just pressed at a prompt.
 CoopLiftPlayer::HeldAsk ClimbAsk(bool refuses, std::int32_t asked, std::int32_t main_now);
+// NEXT343: at vines the game's picker names no action: Link climbs them by walking in. So a refused grab of vines or a
+// ladder is the offer itself: for kClimbOfferMs after it the Climb prompt is shown and A starts the climb. A ledge's
+// grab is none (he flies over it).
+inline constexpr std::uint64_t kClimbOfferMs = 500;
+constexpr bool OffersClimb(std::int32_t verb) { return verb == 70 || verb == 71; }  // Climb (vines), ClimbLadder
+constexpr bool ClimbOffered(std::uint64_t refused_ms, std::uint64_t now_ms) {
+    return refused_ms != 0 && now_ms < refused_ms + kClimbOfferMs;
+}
 std::string_view YieldName(YieldWhy why);
 struct YieldInput {
     std::uint64_t now_ms = 0;
@@ -373,6 +381,106 @@ std::optional<Slide> SlideOf(float y, float to, float fraction, const CoopDbno::
 Slide SlideReach(const Slide& s);
 // The slide along what that ray hit instead of into it. Nothing: no way left.
 std::optional<Slide> SlideAlong(const Slide& s, const CoopDbno::Vec3& normal);
+
+// NEXT343: X with the stick into a wall went through it, a little each frame. His controller holds the stick's way only
+// until our setter puts him where he is that frame, pressed into the wall or not. So before each step up or down one
+// ray goes along the ground from the place the last step found free (`free`) to where the walk has brought him and
+// kSlideBodyM on along the stick. What it hits holds him that far off, on the side he came from.
+inline constexpr float kWalkJumpM = 1.0f;  // further than a frame's walk: he was moved (a door, a hop), no wall between
+struct RayHit {
+    bool hit = false;
+    float fraction = -1.0f;
+    CoopDbno::Vec3 normal{};
+};
+struct Wall {
+    CoopDbno::Vec3 at{};         // the hit
+    CoopDbno::Vec3 normal{};     // as the ray gave it
+    float out_x = 0.0f, out_z = 0.0f;  // along the ground, length 1, to the side he came from (0, 0: none)
+};
+struct HeightAsk {
+    CoopDbno::Vec3 at{};                 // his feet now
+    float to = 0.0f;                     // the height asked
+    std::optional<CoopDbno::Vec3> free;  // where the last step of this press left him
+    float stick_x = 0.0f, stick_z = 0.0f;  // the speed asked along the ground
+};
+struct HeightEnd {
+    CoopDbno::Vec3 at{};       // where he is put, and the next step's `free`
+    bool put = false;          // not where he is: to be written
+    bool aside = false;        // he went aside from a leaning wall
+    std::optional<Wall> wall;  // what holds him along the ground
+    RayHit rise;               // the ray up or down
+};
+// The ray's start and end along the ground (the middle of his body); nothing: neither moved nor asked to.
+struct WalkRay {
+    CoopDbno::Vec3 from{}, to{};
+};
+std::optional<WalkRay> WalkRayOf(const HeightAsk& ask);
+Wall WallOf(const WalkRay& ray, const RayHit& hit);
+// Where that wall leaves him: kSlideBodyM off it, along it as far as he walked.
+CoopDbno::Vec3 HeldOff(const Wall& wall, const CoopDbno::Vec3& at);
+// The stick's speed without its part into the wall.
+CoopDbno::Vec3 AlongWall(const Wall& wall, const CoopDbno::Vec3& speed);
+
+// One step of X or B. `io.Cast(ctx, from, to, then)` asks one ray and calls then(ctx, RayHit) with its answer (never
+// when there is none: nothing moves), `io.End(ctx, HeightEnd)` is told the end. In the game each answer comes a call later.
+template <class Io, class Ctx>
+class HeightStep {
+public:
+    static void Run(Io& io, Ctx& ctx, const HeightAsk& ask) {
+        const auto ray = WalkRayOf(ask);
+        if (!ray) return Up(io, ctx, ask, ask.at, {});
+        io.Cast(ctx, ray->from, ray->to, [&io, ask, ray = *ray](Ctx& now, const RayHit& h) {
+            if (!h.hit) return Up(io, now, ask, ask.at, {});
+            const Wall wall = WallOf(ray, h);
+            const CoopDbno::Vec3 off = HeldOff(wall, ask.at);
+            // The way there from the free place (a corner's other wall): held there too, he stays at the free place.
+            const Slide way{off[0] - ray.from[0], off[2] - ray.from[2]};
+            const CoopDbno::Vec3 back{ray.from[0], ask.at[1], ray.from[2]};
+            if (way.x * way.x + way.z * way.z < 1e-6f) return Up(io, now, ask, back, wall);
+            const Slide reach = SlideReach(way);
+            io.Cast(now, ray.from, {ray.from[0] + reach.x, ray.from[1], ray.from[2] + reach.z},
+                    [&io, ask, wall, off, back](Ctx& then, const RayHit& other) {
+                        Up(io, then, ask, other.hit ? back : off, wall);
+                    });
+        });
+    }
+
+private:
+    static void Up(Io& io, Ctx& ctx, const HeightAsk& ask, const CoopDbno::Vec3& at, const std::optional<Wall>& wall) {
+        const RiseRay ray = RayOf(at[1], ask.to);
+        const CoopDbno::Vec3 from{at[0], ray.from, at[2]};
+        io.Cast(ctx, from, {at[0], ray.to, at[2]}, [&io, ask, at, from, wall](Ctx& now, const RayHit& h) {
+            HeightEnd end;
+            end.at = at;
+            end.wall = wall;
+            end.rise = h;
+            const auto y = RiseTo(at[1], ask.to, h.hit, h.fraction);
+            if (y) end.at[1] = *y;
+            end.put = end.at != ask.at;
+            const auto slide = h.hit && y != ask.to ? SlideOf(at[1], ask.to, h.fraction, h.normal) : std::nullopt;
+            if (!slide) return io.End(now, end);
+            Aside(io, now, from, end, *slide, true);
+        });
+    }
+    // The way aside first, from the middle of his body: what is there turns the slide along it once (a corner), and a
+    // second hit ends it. `end` is what is told without it.
+    static void Aside(Io& io, Ctx& ctx, const CoopDbno::Vec3& from, const HeightEnd& end, const Slide& slide, bool turn) {
+        const Slide reach = SlideReach(slide);
+        io.Cast(ctx, from, {from[0] + reach.x, from[1], from[2] + reach.z},
+                [&io, from, end, slide, turn](Ctx& now, const RayHit& h) {
+                    if (!h.hit) {
+                        HeightEnd moved = end;
+                        moved.at[0] += slide.x;
+                        moved.at[2] += slide.z;
+                        moved.put = moved.aside = true;
+                        return io.End(now, moved);
+                    }
+                    const auto along = turn ? SlideAlong(slide, h.normal) : std::nullopt;
+                    if (!along) return io.End(now, end);
+                    Aside(io, now, from, end, *along, false);
+                });
+    }
+};
 
 // What a frame does with our own fairy (the PLAYER_FORM said and the copy on our game). A spirit whose place is not
 // known this frame (a load) keeps both as they are: only leaving the spirit clears them.

@@ -223,7 +223,11 @@ loads dungeon rooms around him, takes loading zones and holds the camera; the fa
   frames (or 1 s when the climb never started; a void-out ends it at once). Link stays hidden and no-hit throughout.
   The game also starts a climb by itself when Link moves into vines, a ladder or a ledge: a spirit was caught there and
   X and B did not free him **[game]**. In flight those asks become the game's Wait (`CoopHvSpirit::ClimbAsk`, the
-  action-verb wrap; "a climb refused in flight"). A Hero made a Villain on a ladder keeps climbing with the game's own
+  action-verb wrap; "a climb refused in flight"). Vines name no action of their own (Link climbs them by walking in), so
+  there the refused grab is the offer: for half a second after it the game's Climb prompt is up (its own setter,
+  main+0x340bdf0, in the events' mode 1, which the Player step leaves alone) and A, with the stick still at the vines,
+  lets the next grab through. Ladders the same, a ledge not. The game does not see that A **[tests; not yet seen in a
+  game]**. A Hero made a Villain on a ladder keeps climbing with the game's own
   buttons, and a spirit that lets go in the air hovers at once.
   An event or a menu changes nothing on our Link's body (`CoopHvSpirit::BodyHold`): a spirit in flight hovers where he
   is, and a Hero made a Villain (or a Villain made a Hero) while one is open changes once it is closed. Changed under a
@@ -274,7 +278,10 @@ feeds them is MVP step 3.
    comes out under him) is in the way of the same ray and was taken for a ceiling: no X or B beside it (lane NEXT323,
    the Deku Tree). The hit's normal tells them apart: at one steeper than 45 degrees he goes aside, away from the wall
    and at most 0.2 m a frame, after a second ray that way (`SlideOf`, `SlideAlong`); at a floor, a roof or a gap that
-   closes he stays **[tests; not yet seen in a game]**. Let go, nothing is written and the
+   closes he stays **[X in a corner and B to the floor: game, lane NEXT343; the rest: tests]**. With the stick into a wall as well, X carried him through it, a little each
+   frame: the setter put him where he was pressed to. So each step first casts a ray along the ground from the place the
+   last step found free to where the walk brought him and 0.3 m on (`HeightStep`): a wall there holds him 0.3 m off, on
+   the side he came from, and the stick's speed loses its part into it **[tests; not yet seen in a game]**. Let go, nothing is written and the
    height stays **[game, U14: the steps rise; the stop is not yet seen in a game]**.
    Asking to move (stick, X or B)
    while making less than a quarter of that way for 1.5 s logs one "hv spirit: stuck at" line, sliding along a wall
