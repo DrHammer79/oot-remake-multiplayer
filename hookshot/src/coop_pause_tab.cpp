@@ -289,7 +289,9 @@ std::uint64_t Page::MinusPad(std::uint64_t buttons, std::uint64_t down) {
         swallow_ |= buttons;
         return 0;
     }
-    if (minus_rows_ == 0 && minus_lines_ != 0 && !minus_list_) {   // (a tab whose list is its page: the list's)
+    // (the Mods tab, whose list is its page: the list's. Only that tab: on the others no rows means not read yet, and
+    // the pad on their list presses the button under the cursor)
+    if (minus_tab_ == static_cast<int>(MinusPage::kMods) && minus_rows_ == 0 && minus_lines_ != 0 && !minus_list_) {
         minus_list_ = true;
         if (!minus_raw_) SetMinusLines(minus_lines_, false);
     }
@@ -350,7 +352,7 @@ std::uint64_t Page::MinusPad(std::uint64_t buttons, std::uint64_t down) {
             minus_line_decide_ = minus_line_;
             strip_sound_ = CoopMenuNav::kSoundDecide;
         }
-    } else if (right && minus_lines_ != 0) {   // (into the list on the right)
+    } else if (right && minus_lines_ != 0 && (minus_rows_ & (1u << minus_row_)) != 0) {   // (into the list on the right)
         minus_list_ = true;
         if (!minus_raw_) SetMinusLines(minus_lines_, false);   // (a line picked)
         strip_sound_ = CoopMenuNav::kSoundMove;
@@ -1712,6 +1714,10 @@ TreeButtons TreeRows(const CoopPauseMenu::View& first) {
         ++k;
     }
     return out;
+}
+
+bool TreePresses(bool opens_page, bool by_a, const std::string& drawn, const std::string& now) {
+    return opens_page || (by_a && !now.empty() && drawn == now);
 }
 
 bool TreeLeftLeaves(const CoopPauseMenu::View& page) {
