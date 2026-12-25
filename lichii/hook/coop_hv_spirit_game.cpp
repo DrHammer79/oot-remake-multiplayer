@@ -677,7 +677,7 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<st
         const sp::BodyWant is = g.body.Step(in_event, formed, g.yield.Arrivals(), want, g.ground.On());
         if (const bool stands = in_event && active && g.ground.On(); stands != g.ground_said) {
             g.ground_said = stands;
-            if (stands) Say("this event waits for our Link to stand: flight off until it is over");
+            if (stands) Say("this event waits for our Link to stand: he is shown, with his weight, until it is over");
         }
         s.hide.store(is.hide, std::memory_order_release);
         s.fly.store(is.fly, std::memory_order_release);

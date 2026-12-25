@@ -302,7 +302,7 @@ TEST_CASE("hv spirit: an event or a menu changes nothing on our Link's body (A32
 
 TEST_CASE("hv spirit: an event that waits for our Link to stand ends his flight, a text box does not (A324)") {
     using W = sp::BodyWant;
-    const W flying{true, true}, grounded{true, false};
+    const W flying{true, true}, games{};  // games: seen, hit and with his weight, as a Hero
     CHECK(sp::GroundEventOf("Dm_SY_BancChangeGo") == sp::GroundEvent::map_change);
     CHECK(sp::GroundEventOf("Dm_SY_BancChangeGo_RunningRace") == sp::GroundEvent::map_change);
     CHECK(sp::GroundEventOf("HidingHole_Entry_01") == sp::GroundEvent::other);
@@ -324,25 +324,34 @@ TEST_CASE("hv spirit: an event that waits for our Link to stand ends his flight,
         Rig r;
         CHECK(r.Frame(false, 1) == flying);
         CHECK(r.Frame(true, 1) == flying);
-        CHECK(r.Frame(true, 1, "Dm_SY_BancChangeGo") == grounded);
-        for (int i = 0; i < 300; ++i) CHECK(r.Frame(true, 1) == grounded);
+        CHECK(r.Frame(true, 1, "Dm_SY_BancChangeGo") == games);
+        for (int i = 0; i < 300; ++i) CHECK(r.Frame(true, 1) == games);
         // The load: a new Link flies, and the arrival's own event changes nothing.
         CHECK(r.Frame(true, 2) == flying);
         CHECK(r.Frame(true, 2, "Dm_SY_BancChangeArrive") == flying);
+    }
+    // A Hero again under it: after the load nothing of ours is put on him.
+    {
+        Rig r;
+        r.Frame(false, 1);
+        CHECK(r.Frame(true, 1, "Dm_SY_BancChangeGo") == games);
+        r.need.Step(true, 2);
+        CHECK(r.body.Step(true, false, 2, W{}, r.need.On()) == games);
+        CHECK_FALSE(r.body.Held());
     }
     // The request read just before the event is seen to run.
     {
         Rig r;
         CHECK(r.Frame(false, 1, "Dm_SY_BancChangeGo") == flying);
         CHECK(r.Frame(false, 1) == flying);
-        CHECK(r.Frame(true, 1) == grounded);
+        CHECK(r.Frame(true, 1) == games);
     }
     // A text box: he hovers, also one opened after such an event is over.
     {
         Rig r;
         r.Frame(false, 1);
         for (int i = 0; i < 300; ++i) CHECK(r.Frame(true, 1, i == 0 ? "Npc_Hylia_051_Child_D_N" : nullptr) == flying);
-        CHECK(r.Frame(true, 1, "HidingHole_Entry_01") == grounded);
+        CHECK(r.Frame(true, 1, "HidingHole_Entry_01") == games);
         for (int i = 0; i < sp::GroundNeed::kFreeFrames; ++i) CHECK(r.Frame(false, 1) == flying);
         CHECK(r.Frame(true, 1) == flying);
     }

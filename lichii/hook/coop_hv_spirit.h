@@ -187,16 +187,23 @@ class BodyHold {
 public:
     // Once a frame. `event`: an event or a menu. `formed`: an enemy form of ours started or live (its own anchor has
     // Link). `arrivals`: Yield::Arrivals. `want`: this frame's state were there no event. `ground`: the event waits for
-    // him to stand (GroundNeed): no flight while it runs; hidden as he was.
+    // him to stand (GroundNeed): he is the game's whole while it runs, seen too. No-hit with gravity on he falls through
+    // the floor, and the anchor hides him and makes him no-hit as one.
     BodyWant Step(bool event, bool formed, std::uint32_t arrivals, BodyWant want, bool ground = false) {
         if (!event) {
             now_ = want;
             from_form_ = formed;
+            stood_ = false;
         } else if (formed) {
             from_form_ = true;
             now_.fly = false;
         } else if (ground) {
-            now_.fly = false;
+            stood_ = stood_ || now_.hide;
+            now_ = {};
+        } else if (stood_) {
+            // Its load came with an event still on: the new Link, if he is still to be hidden, flies.
+            now_ = {want.hide, want.hide};
+            stood_ = from_form_ = false;
         } else if (now_.hide && (from_form_ || arrivals != arrivals_)) {
             now_.fly = true;
             from_form_ = false;
@@ -210,6 +217,7 @@ public:
 private:
     BodyWant now_;
     bool from_form_ = false;
+    bool stood_ = false;  // `ground` took our hiding off him in this event
     std::uint32_t arrivals_ = 0;
 };
 
