@@ -1201,6 +1201,9 @@ void Asks(bool session, bool event_running) {
         std::lock_guard lock(watch_mutex);
         TheAsks().Forget();
         CoopBossAsk::TheBook().Forget();  // design-boss-event-flag-0142 P1: Solo: no copy listed, the gate passes all
+        for (const auto& line : CoopBossAsk::TheBook().TakeLines()) {  // (the waits the session's end cut short)
+            LOG_INFO(Core, "coop: {}", line);
+        }
         return;
     }
     const auto changes = CoopBrainState::TheTable().TakeAskRises();
@@ -1269,6 +1272,7 @@ void Asks(bool session, bool event_running) {
             LOG_INFO(Core, "coop: boss ask: {} (copy): its owner asked 1.5 s ago and it did not: {}", b.actor,
                      set ? "its IsRequestEvent is set" : "no ask key found (not set)");
         }
+        CoopBossAsk::TheBook().Step(now_us);
         for (const auto& line : CoopBossAsk::TheBook().TakeLines()) {
             LOG_INFO(Core, "coop: {}", line);
         }
@@ -2526,7 +2530,7 @@ void ForgetFights(bool guest) {
         g_forget_refill.store(true);  // fix-crash-gohma-fight-update-0152: G1's ask of the old save's boss
         CoopBossRally::TheRally().Forget();  // design-boss-rally-0151 P-C
         CoopBossAim::TheBoard().Forget();
-        CoopBossAsk::TheBook().Forget();  // design-boss-event-flag-0142 P1
+        CoopBossAsk::TheBook().Forget("the host loaded a save");  // design-boss-event-flag-0142 P1
     }
     LOG_INFO(Core, "coop: boss: the host loaded a save: the fights this session knew are forgotten");
 }
