@@ -18147,8 +18147,11 @@ TEST_CASE("fix-farore-point-far-0152: a Farore's Wind point already there is tak
   send("Item_Bomb", object_spawn::settled, 300.0f);
   send("NormalArrow", object_spawn::arrived, 300.0f);
   CHECK(h.session.stats().spawn_refused_far == 3);
-  // No finite place: refused with them too.
-  send("FaroreWindWarpPoint", object_spawn::settled, std::numeric_limits<float>::infinity());
+  // No finite place: not a message at all, with them too (and spawn_place_finite judges every kind).
+  std::vector<std::uint8_t> bytes;
+  CHECK(encode(Message{ObjectSpawn{0, ObjectId{ObjectKind::made, 3, ++n}, "FaroreWindWarpPoint", object_spawn::settled,
+                                   state_at(std::numeric_limits<float>::infinity(), 1)}},
+               bytes) != Error::none);
   CHECK(messages_to<ObjectSpawn>(h, 1).size() == 2);
 }
 
