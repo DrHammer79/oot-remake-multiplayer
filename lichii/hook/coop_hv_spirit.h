@@ -176,6 +176,8 @@ private:
 // has him, a flying spirit hovers, one on the ground (a climb, an arrival) keeps the ground, one who is a Hero again
 // is given back once it is over. Two of his changes do not wait, and both end in flight, where nothing pulls him down:
 // the possession that ends under the event (its form's anchor gives him the ground back) and a new Link after a load.
+// One kind of event is the exception: one that waits until our Link stands on the ground (GroundNeed below). He hangs in
+// the air with no weight, so it would never go on.
 struct BodyWant {
     bool hide = false;
     bool fly = false;
@@ -184,13 +186,16 @@ struct BodyWant {
 class BodyHold {
 public:
     // Once a frame. `event`: an event or a menu. `formed`: an enemy form of ours started or live (its own anchor has
-    // Link). `arrivals`: Yield::Arrivals. `want`: this frame's state were there no event.
-    BodyWant Step(bool event, bool formed, std::uint32_t arrivals, BodyWant want) {
+    // Link). `arrivals`: Yield::Arrivals. `want`: this frame's state were there no event. `ground`: the event waits for
+    // him to stand (GroundNeed): no flight while it runs; hidden as he was.
+    BodyWant Step(bool event, bool formed, std::uint32_t arrivals, BodyWant want, bool ground = false) {
         if (!event) {
             now_ = want;
             from_form_ = formed;
         } else if (formed) {
             from_form_ = true;
+            now_.fly = false;
+        } else if (ground) {
             now_.fly = false;
         } else if (now_.hide && (from_form_ || arrivals != arrivals_)) {
             now_.fly = true;
@@ -205,6 +210,45 @@ public:
 private:
     BodyWant now_;
     bool from_form_ = false;
+    std::uint32_t arrivals_ = 0;
+};
+
+// The game's events that go on only once our Link stands on the ground (read in its event flows). A map change's
+// (Dm_SY_BancChangeGo and its variants) asks his state again and again with no time-out: a spirit high up hung in it
+// for good (NEXT309). The others wait the same way, or up to 600 frames, at a grotto's way in, the Shadow Temple's boss
+// room after its boss, Navi's words on leaving a dungeon and a switch in Jabu-Jabu.
+enum class GroundEvent : std::uint8_t { no, map_change, other };
+inline constexpr GroundEvent GroundEventOf(std::string_view name) {
+    if (name.find("BancChangeGo") != std::string_view::npos) return GroundEvent::map_change;
+    for (const std::string_view n : {"HidingHole_Entry_01", "BossRoomIn_AfterBossWin", "Navi_LeaveDungeon",
+                                     "InsideJabuJabuBellyRoom14StepSwitch_Under"}) {
+        if (name.ends_with(n)) return GroundEvent::other;
+    }
+    return GroundEvent::no;
+}
+// Whether the event that has our Link is one of them: from the frame the game took its request until it is over (a map
+// change's: until the load, after which a new Link flies again).
+class GroundNeed {
+public:
+    // The request can be read some frames before its event is seen to run, so a few free frames do not end it.
+    static constexpr int kFreeFrames = 10;
+    void Asked(std::string_view name) {
+        if (const GroundEvent e = GroundEventOf(name); e != GroundEvent::no) {
+            now_ = e;
+            free_ = 0;
+        }
+    }
+    // Once a frame, before this frame's Asked.
+    void Step(bool event, std::uint32_t arrivals) {
+        free_ = event ? 0 : std::min(free_ + 1, kFreeFrames);
+        if (free_ == kFreeFrames || (now_ == GroundEvent::map_change && arrivals != arrivals_)) now_ = GroundEvent::no;
+        arrivals_ = arrivals;
+    }
+    bool On() const { return now_ != GroundEvent::no; }
+
+private:
+    GroundEvent now_ = GroundEvent::no;
+    int free_ = 0;
     std::uint32_t arrivals_ = 0;
 };
 // Our own Navi is not drawn beside our fairy (the "Fairy" look): two fairies showed. Her picture only
