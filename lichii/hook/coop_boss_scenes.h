@@ -273,6 +273,9 @@ bool RefuseAsk(std::string_view name);
 // story setting of another name. Never an arrival, an exit, a warp or another system scene, and never a boss's own
 // (those have their rules above).
 bool StoryName(std::string_view name);
+// Whether `name` is a story scene the game asks on the player's own arrival in a map (coop_story_requests.inc, "own"):
+// one refused is said as such in the log, as nobody has seen yet whether the arrival then ends well.
+bool ArrivalStory(std::string_view name);
 // Whether our game's ask of `name` is refused now because we are a spirit (CoopLiveEvents::TheSpiritStory). Not while
 // the event manager is busy (CoopLiveEvents::ManagerBusy): the event it waits for ends the loading picture, a running
 // event goes on to its next part by an ask, and the game itself refuses any other ask then. Asked once per request.
