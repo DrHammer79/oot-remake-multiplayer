@@ -72,7 +72,7 @@ inline constexpr int kBossLook = 95;      // fix-twinrova-beam: boss copies' bon
 inline constexpr int kRogueFx = 97;       // design-element-fx-0152 P2 (dev): the element band's effect sets (coop_rogue_fx.h)
 inline constexpr int kRoguePropFlame = 98;  // design-trial-six-merge-0153: a Trial run's own torches (coop_rogue_prop_game.h)
 inline constexpr int kRogueChestLid = 99;   // design-trial-spoils-chests-0153: the run's chest, its lid (coop_rogue_chest_lid.h)
-inline constexpr int kShieldShooter = 100; // twinrova-beam-both: the others' Mirror Shield beams (coop_shield_shots.h)
+inline constexpr int kShieldShooter = 102;  // twinrova-beam-both: the others' Mirror Shield beams (coop_shield_shots.h)
 
 inline constexpr int kSavedFights = 100;   // A256: a save's quest steps put right with no session (coop_hook.cpp)
 
