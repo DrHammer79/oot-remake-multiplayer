@@ -351,22 +351,25 @@ const std::vector<Command>& Commands() {
         {"/unstuck", "Puts your Link at the nearest entrance of this place. No loading."},
         // Emotes and pings (lichii/hook/coop_emote.cpp Parse): everyone sees your Link play a gesture.
         {"/emote", "Lists the emotes."},
-        {"/wave, /yes, /no, /look, /here, /wow",
+        // (A304: a row's words end before the focus frame on its right part, so no more than two or three short forms)
+        {"/wave, /yes, /no", "Your Link plays a gesture everyone sees. Moving stops it."},
+        {"/look, /here, /wow",
          "Your Link plays a gesture everyone sees. /here: Navi calls out too. Moving stops it."},
         {"/pvp", "Says whether players can hurt each other (PvP) in this game."},
         {"/pvp on, /pvp off", "The host only: lets players hurt each other, or stops it, for everyone."},
         // Heroes vs Villains (docs/heroes-villains.md; lichii/hook/coop_hv_side.cpp Parse).
         {"/side", "Says your side in Heroes vs Villains: Hero or Villain."},
-        {"/side hero, /side villain, /side switch",
+        {"/side hero, /side villain",
          "Picks your side when Heroes vs Villains is on. A Villain takes over enemies."},
+        {"/side switch", "Changes to the other side when Heroes vs Villains is on."},
         {"/side <name> hero or villain",
          "Host only, with Sides: Host assigns. /side #2 villain picks by number."},
         {"/round", "Says the Heroes vs Villains round: the time left, or who won."},
         {"/round start, /round stop", "The host only: starts a round for everyone, or ends it with no winner."},
         {"/malice", "Says your Malice as a Villain: how many raises you hold."},   // (coop_hv_malice.h)
         {"/raise", "As a Villain's spirit: raises one more of the enemy beside you, as Y does."},
-        {"/hv start, /hv start alone, /hv stop",
-         "The host only: starts Heroes vs Villains for everyone, or stops it."},
+        {"/hv start, /hv stop", "The host only: starts Heroes vs Villains for everyone, or stops it."},
+        {"/hv start alone", "The host only: starts Heroes vs Villains with one player, as a test."},
         {"/wait", "Says whether players are told to wait for the party in this game."},
         {"/wait on, /wait off", "The host only: tells players to wait for the party before a boss door, or stops it."},
         // Down but not out (docs/play-online.md "Down but not out"; lichii/hook/coop_dbno.cpp Parse).
@@ -374,7 +377,7 @@ const std::vector<Command>& Commands() {
         {"/dbno on, /dbno off",
          "The host only: on, a player out of hearts goes down and can be revived; off, they die."},
         {"/dbno time 60", "The host only: how long a downed player waits for a revive, 10 to 240 seconds."},
-        {"/dbno hold 5", "The host only: how long A is held to revive, 0.5 to 10 seconds (halves allowed)."},
+        {"/dbno hold 5", "The host only: how long B is held to revive, 0.5 to 10 seconds (halves allowed)."},
         {"/dbno hearts 3", "The host only: the hearts a revived player gets (halves allowed)."},
         {"/dbno boss on, /dbno boss off",
          "The host only: in boss fights, each earlier down makes a revive take longer."},
@@ -710,7 +713,7 @@ void Menu::HostRuleLines(std::vector<Line>& out, bool guest) const {
     const std::string dbno_help =
         !live   ? std::string("Not in a game: nothing to switch. Every game you host starts with it on; change it there (as /dbno on and /dbno off).")
         : guest ? std::string(session_.no_host ? kServerSetsThis : kHostSetsThis)
-                : std::string("On: at no hearts a player goes down, no Game Over. Hold A beside them to revive them.");
+                : std::string("On: at no hearts a player goes down, no Game Over. Hold B beside them to revive them.");
     if (dbno_read) dbno = Info(dbno);
     if (!live) dbno.value.clear();
     out.push_back({dbno, Act::kDbno, dbno_help, false, dbno_read});
@@ -728,7 +731,7 @@ void Menu::HostRuleLines(std::vector<Line>& out, bool guest) const {
                         : dbno_help,
                    false, dbno_read});
     out.push_back({hold, Act::kDbnoHold,
-                   mine ? std::string("How long A is held beside a downed player to revive them (0.5 to 10 seconds, "
+                   mine ? std::string("How long B is held beside a downed player to revive them (0.5 to 10 seconds, "
                                       "as /dbno hold).")
                         : dbno_help,
                    false, dbno_read});
@@ -1336,6 +1339,26 @@ std::size_t Menu::HostRulesRow() const {
     return 0;
 }
 
+void Menu::CustomizeLine(std::vector<Line>& out) const {
+    if (snail_home_) {   // (one home: Character Select's Customize screen; the page keeps Your name)
+        out.push_back({PageRow("Customize Link", "Characters tab"), Act::kOpenCustomize, kSnailHomeNote});
+    } else {
+        out.push_back({PageRow("Customize Link", "Colours"), Act::kOpenCustomize, kCustomizeHelp});
+    }
+}
+
+void Menu::ModelLines(std::vector<Line>& out) const {
+    if (models_.empty()) return;   // design-custom-models-0145 phase 2: your custom model (the kit's coop-models)
+    out.push_back({Choice("Model", model_.empty() ? std::string("Link") : model_), Act::kModel,
+                   "Your Link as a custom model from your coop-models folder, from the next start. Players with "
+                   "the same model installed see it; the others see Link."});
+    if (!SameModel(model_, model_worn_)) {
+        out.push_back({Action("Restart to wear it", model_restart_armed_ ? std::string("Press again") : std::string()),
+                       Act::kModelRestart,
+                       "The model applies at the next start. Press twice to restart the game now (save first)."});
+    }
+}
+
 std::vector<Menu::Line> Menu::Lines() const {
     // (fix-host-migration-page-0141: the role, RoleOf. A migrated host is a host here, with the rights the server gives it;
     // `own`: this game's own server, whose rows (code, password, port, Stop hosting) a migrated host does not have)
@@ -1375,7 +1398,7 @@ std::vector<Menu::Line> Menu::Lines() const {
                            "Starts a game on this PC and makes a code. Friends paste it in Join a game."});
             out.push_back({PageRow("Join a game", "Off"), Act::kOpenJoin,
                            "Joins a friend's game with their code. You play on their save; yours are not touched."});
-            if (session_.title_row && !title_) out.push_back({Action("Title screen", ""), Act::kToTitle, kTitleRowHelp});
+            if (TitleRowShown()) out.push_back({Action("Title screen", ""), Act::kToTitle, kTitleRowHelp});
         }
         if (InSession() && local_.asked == 0 && local_.player < kLocalFewest) {   // (a friend's game or an online one:
                                                                                   // local co-op hosts its own)
@@ -1383,34 +1406,9 @@ std::vector<Menu::Line> Menu::Lines() const {
         } else {
             out.push_back({PageRow("Local co-op", "2 players"), Act::kOpenLocal, kLocalHelp});
         }
-        if (snail_home_) {   // (one home: Character Select's Customize screen; the page keeps Your name)
-            out.push_back({PageRow("Customize Link", "Characters tab"), Act::kOpenCustomize, kSnailHomeNote});
-        } else {
-            out.push_back({PageRow("Customize Link", "Colours"), Act::kOpenCustomize, kCustomizeHelp});
-        }
-        if (!models_.empty()) {   // design-custom-models-0145 phase 2: your custom model (the kit's coop-models)
-            out.push_back({Choice("Model", model_.empty() ? std::string("Link") : model_), Act::kModel,
-                           "Your Link as a custom model from your coop-models folder, from the next start. Players with "
-                           "the same model installed see it; the others see Link."});
-            // (not beside the Title screen row: the page is <= 7 rows)
-            if (!SameModel(model_, model_worn_) && !(session_.title_row && !title_ && !InSession())) {
-                out.push_back({Action("Restart to wear it", model_restart_armed_ ? std::string("Press again") : std::string()),
-                               Act::kModelRestart,
-                               "The model applies at the next start. Press twice to restart the game now (save first)."});
-            }
-        }
-        // design-ingame-bug-report-0153: over Settings, where the page's 7 rows have the room (a custom model's Restart
-        // row or the title's extra rows take it for a while; the key opens the page all the same)
-        if (report_.here && out.size() + 2 + (title_ && !InSession() && session_.trial.shown ? 1 : 0) <= 7) {
-            // (another player's report went out: the row's own name says so, the - menu's buttons show names only)
-            if (report_.with.empty()) {
-                out.push_back({PageRow("Report a problem", ""), Act::kOpenReport, kReportHelp});
-            } else {
-                out.push_back({PageRow("Add your report", ""), Act::kOpenReport,
-                               CoopI18n::TrAround("", report_.with, " sent a problem report. Add yours, so the team sees both sides."),
-                               true});
-            }
-        }
+        // (A293: the - menu's tab has five buttons for these rows and shows no sixth: beside Title screen Customize Link
+        // is on Settings > You. A custom model's rows are always there: the title's own rows open Settings, not this page.)
+        if (!TitleRowShown()) CustomizeLine(out);
         out.push_back({PageRow("Settings", ""), Act::kOpenSettings, kSettingsHelp});   // (M17: a button, no value)
         // design-rogue-core P1b: on the title (no file played, no Game rules page there) Trial of Courage starts from
         // here too, with no Host or Join; the pause tab reaches it by Game rules > Game modes.
@@ -1622,8 +1620,7 @@ std::vector<Menu::Line> Menu::Lines() const {
                        "your relay's public list, so players can pick it. Never your join "
                        "password. Off: only players who know the name find it."});
         out.push_back({Toggle("Auto-rejoin", options_.auto_rejoin), Act::kAutoRejoin,
-                       "Joins your last friend's game again by itself: a few seconds after the game starts, and when "
-                       "the connection drops without you leaving. Off: you join again yourself."});
+                       "Joins your last friend's game again by itself: after the game starts or the connection drops."});
         out.push_back({Toggle("Match the host's mods", options_.match_host_mods), Act::kMatchMods,
                        "On: mods that change the game are switched to the host's when you join, and come back when you "
                        "host or play alone. Looks and sound mods always stay yours. Public games need this on."});
@@ -1677,8 +1674,7 @@ std::vector<Menu::Line> Menu::Lines() const {
                        "The key that opens the chat box in the game. Off: no chat box."});
         if (!controller_row_.empty()) {
             out.push_back({InputChoice("Controller", controller_row_), Act::kController,
-                           "Which controller this game reads: all of them (only while its window is in front), one "
-                           "of them (also behind another window: two games on one PC, each with its own), or none."});
+                           "Which controller this game reads: all (window in front), one (any time) or none."});
         }
         if (!keyboard_row_.empty()) {
             out.push_back({InputChoice("Keyboard and mouse", keyboard_row_), Act::kKeyboard,
@@ -1703,6 +1699,8 @@ std::vector<Menu::Line> Menu::Lines() const {
         out.push_back({Toggle("Enemy hearts", options_.enemy_hearts), Act::kEnemyHearts,
                        "While you Z-target an enemy, its life as hearts at the top of the screen, counted in hits at "
                        "this difficulty. Only on your screen."});
+        if (TitleRowShown()) CustomizeLine(out);   // (A293: its first page has no button left for it)
+        ModelLines(out);
         if (!models_.empty()) {   // (design-custom-models-0145 phase 2)
             out.push_back({Toggle("Show others' custom models", options_.others_models), Act::kOthersModels,
                            "Other players in a custom model you have installed too show as that model. Off: they "
@@ -1796,6 +1794,18 @@ std::vector<Menu::Line> Menu::Lines() const {
         if (session_.steam_here) {   // (steam-opt-in-0151: the answer's one home; only where the Steam link is)
             out.push_back({Toggle("Use Steam", options_.steam == 1), Act::kSteam,
                            "On: Steam friends' games, Steam codes and Steam's relays. Off: nothing of Steam starts."});
+        }
+        // design-ingame-bug-report-0153: here and not on the first page, whose rows are the - menu's five buttons: there it
+        // took Settings' button (hosting or in no game). Not on the title's own rows; the key opens the page everywhere.
+        if (report_.here && !title_) {
+            // (another player's report went out: the row's own name says so)
+            if (report_.with.empty()) {
+                out.push_back({PageRow("Report a problem", ""), Act::kOpenReport, kReportHelp});
+            } else {
+                out.push_back({PageRow("Add your report", ""), Act::kOpenReport,
+                               CoopI18n::TrAround("", report_.with, " sent a problem report. Add yours, so the team sees both sides."),
+                               true});
+            }
         }
         break;
     case Page::kReport:
@@ -2657,7 +2667,7 @@ void Menu::SetReport(ReportState state) {
     const Act act = selected_ < before.size() ? before[selected_].act : Act::kNone;
     const bool answer = !state.said.empty() && !state.sending && state.said != report_.said;
     report_ = std::move(state);
-    if (page_ != Page::kMain && page_ != Page::kReport) return;
+    if (page_ != Page::kSettings && page_ != Page::kReport) return;
     // (how a Send ended shows on any row until the next press; the Send row keeps it: ReportLines)
     if (answer && page_ == Page::kReport && !typing_) note_ = {report_.said};
     const auto after = Lines();   // (a row came or went, here or on the page itself: the cursor stays on its row)
@@ -3060,7 +3070,7 @@ bool Menu::Press(Input input) {
         }
         if (snail_home_) {   // (Your name only, above)
             if (input == Input::kDecide) Decide(Act::kName);
-            if (input == Input::kBack) Go(Page::kMain, Act::kOpenCustomize);
+            if (input == Input::kBack) Go(TitleRowShown() ? Page::kSetYou : Page::kMain, Act::kOpenCustomize);
             return true;
         }
         if (name_row && customize_name_) {
@@ -3072,7 +3082,7 @@ bool Menu::Press(Input input) {
                 customize_.Press(L::kUp);
                 break;
             case Input::kDecide: Decide(Act::kName); break;
-            case Input::kBack: Go(Page::kMain, Act::kOpenCustomize); break;
+            case Input::kBack: Go(TitleRowShown() ? Page::kSetYou : Page::kMain, Act::kOpenCustomize); break;
             case Input::kLeft:
             case Input::kRight:
             case Input::kPaste:
@@ -3096,7 +3106,7 @@ bool Menu::Press(Input input) {
         case Input::kErase: break;
         }
         if (in && !customize_.Press(*in)) {
-            Go(Page::kMain, Act::kOpenCustomize);
+            Go(TitleRowShown() ? Page::kSetYou : Page::kMain, Act::kOpenCustomize);
         }
         TakeCustomize();
         return true;
@@ -3203,8 +3213,11 @@ bool Menu::Press(Input input) {
             break;
         case Page::kSettings: Go(Page::kMain, Act::kOpenSettings); break;
         case Page::kReport:
-            Go(Page::kMain, Act::kOpenReport);
-            if (std::exchange(report_by_key_, false)) return false;   // (opened over the game by its key: the menu closes)
+            if (std::exchange(report_by_key_, false)) {   // (opened over the game by its key: the menu closes)
+                Go(Page::kMain);
+                return false;
+            }
+            Go(Page::kSettings, Act::kOpenReport);
             break;
         case Page::kCommands: Go(Page::kSetControls, Act::kOpenCommands); break;
         case Page::kYourGame: Go(Page::kMain, Act::kOpenYourGame); break;
@@ -3290,7 +3303,8 @@ void Menu::Decide(Act act) {
     case Act::kReportCancel: {
         ClearReport();
         const bool by_key = std::exchange(report_by_key_, false);
-        Go(Page::kMain, Act::kOpenReport);
+        if (by_key) Go(Page::kMain);
+        else Go(Page::kSettings, Act::kOpenReport);
         request_ = Request{Request::Kind::kReportCancel, by_key ? "close" : ""};
         break;
     }
@@ -5209,9 +5223,7 @@ void Menu::JoinFormLines(std::vector<Line>& out, bool off) const {
                                                  : join_ip_,
                               off),
                        Act::kJoinIp,
-                       "The host's room name (found through your relay, Settings > Hosting > Relay) or their IP address or "
-                       "PC name. A name without a dot is tried as a PC on your network first, then as a room. "
-                       "Copied an invite code or address? Press this: it is pasted."});
+                       "The host's room name, IP address or PC name. With one copied, press this to paste it."});
         if (!Trim(join_).empty() || typing_port || typing_password) {
             out.push_back({Action("Port",
                               typing_port ? port_text_ + "_"
@@ -5429,7 +5441,7 @@ Page Menu::SettingsGroup(Act act) {
     case Act::kMapPlayers: case Act::kMapNames: case Act::kNameTags: case Act::kPartyHealth:
     case Act::kEnemyHearts:
         return Page::kSetMap;
-    case Act::kOthersModels:
+    case Act::kOthersModels: case Act::kModel: case Act::kModelRestart: case Act::kOpenCustomize:
         return Page::kSetYou;
     case Act::kPlayers: case Act::kRoom: case Act::kListRoom: case Act::kSameNetwork: case Act::kHostPort: case Act::kRelay:
     case Act::kAskNewPlayers:

@@ -117,6 +117,11 @@ Choice WithSlider(const Choice& now, Slider slider, int steps) {
     return c;
 }
 
+// The bosses' values are said when scaled, or when the host's boss values differ from the enemies'.
+static bool SaysBosses(const Choice& choice, const Values& values) {
+    return choice.auto_scale || values.boss_hp_pct != values.hp_pct || values.boss_damage_pct != values.damage_pct;
+}
+
 std::string Describe(const Choice& choice, const Values& values, std::size_t players) {
     std::string line(PresetName(choice.preset));
     if (choice.auto_scale) {
@@ -124,12 +129,26 @@ std::string Describe(const Choice& choice, const Values& values, std::size_t pla
     }
     line += ": life " + std::to_string(values.hp_pct) + "%, damage " + std::to_string(values.damage_pct) +
             "%, enemies " + std::to_string(values.count_pct) + "%";
-    // (said when scaled, or when the host's boss values differ from the enemies')
-    if (choice.auto_scale || values.boss_hp_pct != values.hp_pct || values.boss_damage_pct != values.damage_pct) {
+    if (SaysBosses(choice, values)) {
         line += "; bosses: life " + std::to_string(values.boss_hp_pct) + "%, damage " +
                 std::to_string(values.boss_damage_pct) + "%";
     }
     return line;
+}
+
+std::vector<std::string> Notices(const Choice& choice, const Values& values, std::size_t players) {
+    std::string line = "Difficulty: " + std::string(PresetName(choice.preset));
+    if (choice.auto_scale) {
+        line += ", " + std::to_string(players) + (players == 1 ? " player" : " players");
+    }
+    std::vector<std::string> out{line + ": life " + std::to_string(values.hp_pct) + "%, damage " +
+                                 std::to_string(values.damage_pct) + "%, enemies " +
+                                 std::to_string(values.count_pct) + "%"};
+    if (SaysBosses(choice, values)) {
+        out.push_back("Bosses: life " + std::to_string(values.boss_hp_pct) + "%, damage " +
+                      std::to_string(values.boss_damage_pct) + "%");
+    }
+    return out;
 }
 
 std::string FormatChoice(const Choice& choice) {
