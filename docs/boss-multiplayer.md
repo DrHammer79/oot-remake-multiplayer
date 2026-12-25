@@ -407,7 +407,7 @@ Still to design (need a game run first):
   again). So she is not steered (`kNotSteered`: she goes at her owner's Link), and her re-choice sets 16 in
   place of 12 (`RechooseVerb`) and, when she is still in 16 three seconds later, 12 (`home_until`; 12 finds a target
   by itself, 16 does not). The same when the session ends mid-fight, unless our game leaves the scene first.
-  Read from two logs of one failed retry; to check in a game.
+  Read from two logs of one failed retry; seen in one two-game run (she fights again on both screens; a late partner was not tried).
 - Dead Hand (row 232, enemies-01110): his hands were boss parts of him (`PartRules` kSummoned), so they followed
   his owner and grabbed only that player. They are placed enemies with their own AI, BSA and perception
   (`DeadHand_Hand.action.basicattack` grabs the target it perceives: its own game's Link), so they are plain
