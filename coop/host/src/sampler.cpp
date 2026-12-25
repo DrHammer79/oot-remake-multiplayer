@@ -169,6 +169,12 @@ bool Sampler::should_send(const PlayerReading& reading, std::uint64_t now) const
                          reading.status->left_ms > last_sent_->status->left_ms + 100)) {
     return true;
   }
+  // twinrova-beam-both: a beam our Mirror Shield sent back begins, ends or turns.
+  if (reading.shield_shots) {
+    const auto& sent = last_sent_->shield_shots;
+    if (reading.shield_shots->calls.seq != (sent ? sent->calls.seq : 0)) return true;
+    if (reading.shield_shots->aim != (sent ? sent->aim : std::nullopt)) return true;
+  }
   return false;
 }
 
@@ -278,6 +284,8 @@ std::vector<Outgoing> Sampler::frame(const std::optional<PlayerReading>& reading
     sample.shield_state = reading->shield_state;
     sample.guard_state = reading->guard_state;
     sample.status = reading->status;
+    sample.shield_shots = reading->shield_shots;
+    sample.shield_shot_bodies = reading->shield_shot_bodies;
     ++sequence_;
     push(out, sample);
     last_sent_ = std::move(sample);
