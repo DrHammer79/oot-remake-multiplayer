@@ -1386,6 +1386,7 @@ public:
             return;
         }
         in.now_ms = SteadyMs();
+        in.trial = CoopRogue::RunOn();
         const CoopBoss::Room* room = playing && scene ? CoopBoss::RoomOfScene(*scene) : nullptr;
         if (room != nullptr && memory) {
             in.room = room->index;

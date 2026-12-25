@@ -4499,6 +4499,7 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
             o.own_hatch_us = 0;
             if (o.dead_at == 0) {
                 o.dead_now = true;  // deleted now (Removes), as a copy egg is
+                o.tallied = true;   // no kill (the dungeon report card)
                 o.dead_at = now_us;
                 notes_.emplace_back("no owner's hatchling came for ours, ended: " + o.name);
             }
@@ -4832,6 +4833,7 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
             Object& own = made.first->second;
             own.dead_said = true;
             own.dead_at = now_us;
+            own.tallied = true;  // the copy's death was counted (the dungeon report card)
             if (own.life && *own.life > 0) {
                 Lower(own, 0, now_us, writes, 0);
                 // NEXT2-72, design-drop-owner-roll-0142 P2: its drop was rolled at the copy's death long ago: our
@@ -6448,6 +6450,7 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
                     o->dead_now = true;
                     o->dead_at = now_us;
                     o->hit_sum = 0;
+                    o->tallied = true;  // no kill (the dungeon report card)
                     o->hit_place.reset();
                     o->hit_record.reset();
                     o->place_seen.reset();
@@ -6468,6 +6471,7 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
                     o->dead_now = true;
                     o->dead_at = now_us;
                     o->hit_sum = 0;
+                    o->tallied = true;  // no kill (the dungeon report card)
                     o->hit_place.reset();
                     o->hit_record.reset();
                     o->place_seen.reset();
@@ -6483,6 +6487,7 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
                     o->dead_now = true;
                     o->dead_at = now_us;
                     o->hit_sum = 0;
+                    o->tallied = true;  // no kill (the dungeon report card)
                     o->hit_place.reset();
                     o->hit_record.reset();
                     o->place_seen.reset();
@@ -6548,6 +6553,7 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
                         o->dead_now = true;
                     }
                     o->dead_at = now_us;
+                    o->tallied = o->tallied || had == owners_.end();  // (not in the dungeon report card)
                     notes_.emplace_back(had == owners_.end() ? "killed before we came: " + o->name
                                                              : "dead in its owner's game: " + o->name);
                     o->hit_sum = 0;

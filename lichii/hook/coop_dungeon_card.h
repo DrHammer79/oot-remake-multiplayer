@@ -23,6 +23,7 @@ inline constexpr const char* kKey = "deeds";
 inline constexpr std::uint8_t kVersion = 1;
 inline constexpr std::size_t kSize = 14;
 inline constexpr std::uint64_t kSettleMs = 3'000;  // after the boss: the others' values arrive
+inline constexpr std::uint64_t kJoinMs = 5'000;    // a death learned this soon after we came in: it fell before
 inline constexpr std::uint64_t kPageMs = 5'000;
 inline constexpr std::uint64_t kShownMs = 10'000;  // at least
 inline constexpr std::size_t kPlayersPerPage = 4;
@@ -60,6 +61,7 @@ struct In {
     std::uint64_t now_ms = 0;
     std::optional<std::uint8_t> room;  // our scene's dungeon (its boss's room), if it is one
     bool at_boss = false;              // in that boss's room or at its door
+    bool trial = false;                // a Trial of Courage run is on: its arena may be in a dungeon's scene
     std::span<const std::uint8_t> beaten;
     // Taken from CoopDeeds::Tally() since the last frame.
     std::uint32_t hits = 0, revives = 0, pots = 0, enemies = 0;
@@ -86,7 +88,7 @@ private:
         Deeds deeds;
         std::uint64_t ms = 0;
         std::uint32_t chests = 0;
-        bool carded = false;  // its card is over, or its boss was dead when we first came
+        bool carded = false;  // its card is over, or its boss was dead when we came
     };
     std::map<std::uint8_t, Dungeon> dungeons_;
     std::optional<std::uint8_t> due_;

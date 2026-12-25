@@ -54,14 +54,14 @@ TEST_CASE("dungeon card: own deeds of the dungeon, due when its boss falls, not 
     CHECK_FALSE(card.Due());
     CHECK_FALSE(card.Ours());
 
-    in = At(5000, 0, beaten);
+    in = At(9000, 0, beaten);
     in.at_boss = true;
     card.Frame(in);
     REQUIRE(card.Due());
     REQUIRE(card.Ours());
     CHECK(card.Ours()->hits == 5);
     CHECK(card.Ours()->pots == 2);
-    CHECK(card.Ours()->seconds == 3);
+    CHECK(card.Ours()->seconds == 7);
     // At the boss (the outro, the heart container): no card however long.
     CHECK_FALSE(card.Show(60000, false, false, 2));
 
@@ -90,14 +90,86 @@ TEST_CASE("dungeon card: joined mid-dungeon counts from there, four per page, te
     C::Card card;
     const std::vector<std::uint8_t> beaten{1};
     card.Frame(At(1000, 1));
-    card.Frame(At(2000, 1, beaten));
+    card.Frame(At(7000, 1, beaten));
     REQUIRE(card.Due());
-    CHECK_FALSE(card.Show(2500, false, false, 6));  // the others' values first
-    CHECK(card.Show(6000, false, false, 6) == 0u);
-    CHECK(card.Show(10999, false, false, 6) == 0u);
-    CHECK(card.Show(11000, false, false, 6) == 1u);
-    CHECK(card.Show(15999, false, false, 6) == 1u);
-    CHECK_FALSE(card.Show(16100, false, false, 6));
+    CHECK_FALSE(card.Show(7500, false, false, 6));  // the others' values first
+    CHECK(card.Show(11000, false, false, 6) == 0u);
+    CHECK(card.Show(15999, false, false, 6) == 0u);
+    CHECK(card.Show(16000, false, false, 6) == 1u);
+    CHECK(card.Show(20999, false, false, 6) == 1u);
+    CHECK_FALSE(card.Show(21100, false, false, 6));
+}
+
+TEST_CASE("dungeon card: joined inside a beaten dungeon, the beaten list comes a frame later: no card") {
+    C::Card card;
+    const std::vector<std::uint8_t> beaten{3};
+    // (the clock ran on before we were in: that time is not ours in the dungeon)
+    card.Frame(At(1000, std::nullopt));
+    card.Frame(At(61000, 3));
+    card.Frame(At(61100, 3, beaten));
+    CHECK_FALSE(card.Due());
+    CHECK_FALSE(card.Ours());
+    card.Frame(At(90000, 3, beaten));
+    CHECK_FALSE(card.Due());
+}
+
+TEST_CASE("dungeon card: the host loads a save from before the boss: the second win has its own card") {
+    C::Card card;
+    const std::vector<std::uint8_t> beaten{0};
+    card.Frame(At(1000, 0));
+    C::In in = At(11000, 0);
+    in.hits = 5;
+    card.Frame(in);
+    card.Frame(At(12000, 0, beaten));
+    REQUIRE(card.Due());
+    CHECK(card.Show(20000, false, false, 2) == 0u);
+    CHECK_FALSE(card.Show(20100, false, true, 2));
+
+    card.Frame(At(21000, 0));  // the list is empty again
+    in = At(31000, 0);
+    in.hits = 2;
+    card.Frame(in);
+    CHECK_FALSE(card.Due());
+    card.Frame(At(32000, 0, beaten));
+    REQUIRE(card.Due());
+    CHECK(card.Ours()->hits == 2);
+    CHECK(card.Ours()->seconds == 11);
+}
+
+TEST_CASE("dungeon card: a lost link empties the list for a moment: no second card") {
+    C::Card card;
+    const std::vector<std::uint8_t> beaten{0};
+    card.Frame(At(1000, 0));
+    card.Frame(At(11000, 0, beaten));
+    REQUIRE(card.Due());
+    CHECK_FALSE(card.Show(20000, false, true, 2));
+    card.Frame(At(60000, 0));
+    card.Frame(At(60100, 0, beaten));
+    CHECK_FALSE(card.Due());
+}
+
+TEST_CASE("dungeon card: a Trial's arena in a dungeon scene adds nothing to that dungeon") {
+    C::Card card;
+    const std::vector<std::uint8_t> beaten{2};
+    card.Frame(At(1000, 2));
+    C::In in = At(2000, 2);
+    in.trial = true;
+    in.hits = 50;
+    in.enemies = 40;
+    in.chests = 3;
+    card.Frame(in);
+    in = At(102000, 2);
+    in.trial = true;
+    card.Frame(in);
+    in = At(110000, 2);
+    in.hits = 1;
+    card.Frame(in);
+    card.Frame(At(111000, 2, beaten));
+    REQUIRE(card.Due());
+    CHECK(card.Ours()->hits == 1);
+    CHECK(card.Ours()->enemies == 0);
+    CHECK(card.Ours()->seconds == 9);
+    CHECK(card.Chests() == 0);
 }
 
 TEST_CASE("dungeon card: one kind title each, a missing value shows a dash, not zero") {
