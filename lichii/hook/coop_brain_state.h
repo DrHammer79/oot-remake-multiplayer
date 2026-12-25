@@ -589,6 +589,10 @@ std::vector<Key> ReadKeysOf(std::string_view boss);
 inline constexpr std::int32_t kBongoClapState = 3;  // the hand's BasicAttack:Clap
 bool TwoHandOrderOut(std::string_view actor, const BrainState& carried, const BrainState& read);
 
+// One bool of an actor's blackboard by its key's name, read now (none: no blackboard, no such key, not readable). It
+// walks the names each time: for a question asked for a few frames, not for one of every frame.
+std::optional<bool> ActorBool(CoopPuppet::Guest& guest, std::uint64_t actor, std::string_view key);
+
 // The planner, without game memory (tested): which of the old owner's values a game made the owner puts in, in
 // order. Only keys of this boss, each once; a value our game already has is left alone (`ours`: what our blackboard
 // holds now, by key id; a key not in it could not be read and is passed over). A bool goes in as 0 or 1. The CCT
@@ -606,6 +610,9 @@ struct Member {
     // A copy running its own changes now (CoopBossNative::Table::CopiesRunningOwn: our event, its reaction to our
     // own hit, a new mid-boss's start, its death): its own blackboard writes are its own then, none is put back.
     bool runs_own = false;
+    // fix-shield-nut-r3-0152: made ours while its own AI answers our hit (AnswersOurReturn): its state is newer than its
+    // old owner's last values, which are not put in.
+    bool keeps_own = false;
 };
 
 // design-boss-sync-adult1 r8/r9 (L4): a copy's put-backs of one carried key. back: put back (N); refused: the game's

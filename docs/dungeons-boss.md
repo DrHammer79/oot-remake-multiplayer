@@ -87,6 +87,18 @@ A player test (Gohma): the boss only ever followed and attacked player 1, its ow
 
 **After a hand-over (on by default since branch `enemy-sync`, not proven).** The new owner's boss was a copy whose own AI phase may differ from the pose it was held to (on the floor while the pose was on the ceiling): it froze or walked in the air. The AI state (AINB) is not known, so it is not copied. An enemy that becomes ours gets bit 23 of actor +0x4a8 (set by the Mover's setter every frame, docs/world.md) cleared once, in case the game leaves it set and holds the body. This is not only a boss question: Hyrule Field moves the owner of the Peahat and other enemies often (chase, wake and distance rules), and a Peahat that never woke for either player (issue 157) fits the same frozen body, so the clear is on for every enemy that comes to us from another owner. `LICHII_COOP_OBJECTS_RELEASE=0` turns it off. The 5 s log line `release: N that became ours had bit 23 set (cleared), M had it clear, K skipped (over 64 in a frame)` says how often the bit was really left set: if N stays 0 in a run with hand-overs, the bit is not the cause.
 
+**A boss resumed between moves gets its own refused play back (branch `volvagia-hole-handover`; unit tests, not yet seen in game).** The copy gate refuses the animations a copy's own AI asks. A boss module plays an animation once, on entering a step, and waits for its end. Volvagia was handed over in her hole ('InGroundWait') after her own 'Appear' was refused here: her AI went on in that step (plan `resume`), nothing played 'Appear' again, and she stayed underground for good. The stuck watch's re-choice asked the same verb she was in, which starts nothing. Now the Table keeps the last refused play of the put move (`NoteRefusedPlay`, cleared by the next move) and hands it to the wake path when the plan is `resume`, in a hand-over and at the session's end, for every boss, one per animation slot (the gate refuses a boss copy's every slot). Twinrova with her own start held (answered busy) gets none, as her AI asks that start again; once it was answered taken, the put move still runs in her body and gets its play. A boss whose move starts over or that chooses again gets none (row 178: Phantom Ganon's fall); a plain enemy has the Mover's own replay (issue 157). At the session's end the Mover's last lists (the owners' plays, places, removes and the idle gate) are emptied first and every copy is let go as at a hand-over (`EndWishes`, `ReleaseOurs`): kept, they put the old owner's 'InGroundWait' over her 'Appear' again each frame.
+
+**The given-back play is not covered again (branch `fix/pr-511-r2-0152`; unit tests, the fault seen 1 in 10 hand-overs in a two-game run).** The boss table gives the play back in `Publish`, the Mover let the old owner's plays go only later in the same present frame (`Release`). When a game frame ran in between, one walk played 'Appear' and then the old owner's 'InGroundWait' over it, for good. In the other runs 'Appear' was already on the body, so nothing had to be played. Now:
+- `CoopCopyGate::GiveBack` ends the old owner's plays (the list the Mover holds and the next one, which was made before too) and lifts the gate in the step that queues the play; `Release` does the same for every copy that becomes ours (`EndOldPlays`, `OldPlay`).
+- Newest wins: what the boss's own AI plays between the lift and the next walk is noted (`NotePassed`), and an older refused play of that slot is dropped. One queued play per actor and slot.
+- An ask refused before the lift but read after `Publish` is given back too (`NoteRefusedPlay` on a boss just made ours).
+- A play the copy's own AI did make, ungated, and the owner's then covered counts as refused (`NoteCoveredPlay`): the second player leaving left her down too, her first owner's 'Appear' was lost that way.
+- A play the owner's body already showed in the put move is not given back (`NoteShownPlay`): the body is a step ahead of the copy's AI, which comes after by itself. In the same run her AI's 'InGroundWait' was given back while 'Appear' was at frame 45; only the fault above hid it. Log: `its body showed the owner's in this move: not played again`.
+- The stuck watch: a re-choice sets the brain verb she is in again, her action goes on in the same step and plays nothing. When the body, as ours, never showed the last play her AI asked as a copy, that play goes first, once, then the re-choice. Log: `take-over stuck: its own play '<name>' is not on its body ... played again (1 of 2)`.
+
+**A boss handed over in the wait its old owner left it in fights on (branch `fix/pr-511-r3-0152`; unit tests, the fault seen in both games of a two-game run).** A dungeon boss's brain waits for a target in verb 1 and goes to its fight verb (12, Ganondorf 14) only when its perception finds a *new* target. When the owner's Link leaves the room, the brain of King Dodongo, Volvagia, Morpha and Bongo Bongo goes back to verb 1, and the copies follow. Made ours in that wait, our Link was in the boss's target slot already: nothing new to find, so she kept 'Wait' for good. The re-choice (at a take-over, by the stuck watch, at the session's end) set the verb she was in again, which was that same wait. Now a boss whose fight has begun (`Entry::fought`) and whose brain is in verb 1 (`LostFight`) gets its fight verb (`FightBrainOf`), at the hand-over and in every later re-choice. If no Link is in its territory, those four bosses go back to the wait by themselves. Log: `made ours in its wait for a target` and `brain 12 set, not its wait 1 again`.
+
 **No hand-over in a boss's finish (server, `Session::keeps_finish`; tracker row 215).** In the owner's 0.11.8 playtest, three players' Ganon at life 0 went P2 → P1 → P4 → P2 → P1 during his finish: each copy's hit (the stab attempts) asked him over to its hitter. Each new owner's verbs then drove the other games' copies out of their own finish, and nobody could stab him. The cause was that no rule checked for a dying boss except boss turns (`next_turn`). Now every rule that moves an object asks through `ask_handover` (the hitter, boss turns, the near player, the chase and distance rules out of a fight, an unfit owner, an unready owner, a group member to its root), and that one place refuses to move a boss root, or any part of its group, while its owner's last state says life 0 or a death animation (`anim::IsDeath`). An answer to an ask made while the boss was alive, which comes back at life 0, is refused the same way in `finish_handover`. A part may still go to its dying boss's own owner (the group stays together), and a part's own death (a Bongo Bongo hand, a Barinade arm) does not hold its boss. The check reads the boss's current life, not a flag that stays set, so a boss whose next phase refills its life in the same actor (Ganondorf, Twinrova) is handed over as before once it lives again. Only an owner that leaves or unloads the boss gives it on (`drop_presence`), because no other game is running it then. This covers every boss the game flags (Gohma, King Dodongo, Barinade, Phantom Ganon, Volvagia, Morpha, Bongo Bongo, Twinrova with Koume and Kotake, Ganondorf, Ganon) and any mid-boss with the boss flag. Log: `boss finish: <actor> in <scene> at life 0 stays with player N (not to player M): no hand-over until it is gone (row 215)`, once per finish; stat `boss_finish_kept`, also at the end of the server's counts line (`coop_server: enemies: ...; boss finishes kept N`, `HostService::say_counts`). Tested in `tests/server/session_test.cpp` (row 215 cases); in game by the bridge test `tools/autotest/ingame/test_row215.py` (Twinrova's finish on the live-twinrova-room boot: the owner kills her, the copy's Link stands at her and strikes her at life 0; no hand-over, one keep line, the count rises).
 
 ## One owner for the fight, the eye guard copied (branch gohma-sync, issue 150)
@@ -200,7 +212,7 @@ LANE1 autotest hs-boss-full (runs 20261115-122137 and -130255): in A's game the 
 
 **Now.** `Sync::InIntro` (an event of ours in the boss room before the fight, or within `kMinFightUs` after its start: the rest of it, such as Gohma's own `BossAppear`; never while our Link is dead) goes into `Readiness::Step` as `in_intro`: never ready then, and the boss's pose then never counts as "left the pre-battle phase". The server's `boss_to_ready` then hands the boss to a game in the fight at once; while every game is in its intro the owner keeps it, as before. The owner's own game, now a copy, runs its own boss through its intro (`Table::SetEvent`) and takes the new owner's state after it. Log: `not ready to own the boss: our game plays its intro now`, then `ready to own the boss`.
 
-**Cases sharing the cause.** Every boss in the room table (Gohma, King Dodongo, Barinade, Phantom Ganon, Volvagia, Morpha, Bongo Bongo, Twinrova): one reading. Not covered: Ganondorf and Ganon (no room in the table, no readiness), mid-bosses (no intro). Solo or co-op idle: nothing sent.
+**Cases sharing the cause.** Every boss in the room table (Gohma, King Dodongo, Barinade, Phantom Ganon, Volvagia, Morpha, Bongo Bongo, Twinrova): one reading. Ganondorf and Ganon have no room in the table: see "Ganondorf goes to the player who watches his intro" below, with the mid-bosses. Solo or co-op idle: nothing sent.
 
 **Tests.** `tests/lichii/boss_test.cpp` (row 244: Readiness with `in_intro`, Sync::InIntro). **Not proven in game.** Check (LANE1, two games): A skips King Dodongo's intro, B watches it; A's log `ready to own the boss`, B's `not ready ...: our game plays its intro now`; the boss is A's (`now ours`) within a second; A fights him out of the pit while B watches; after B's intro, B's copy follows A. Screenshots on both games.
 
@@ -1598,12 +1610,50 @@ it get the boss (as before). Log: `not ready to own the boss: our copy of it run
 Morpha, Bongo Bongo, Twinrova): one reading. A late arrival's own intro (this report); a session joiner, or a player
 back from a Game Over or a reload, entering the room mid-fight; any event of ours mid-fight with a copy boss (an
 item get, Navi): the copy runs its own then, and is no owner. Not changed: our own boss in our event (the server's
-cutscene rule, 3 s), a copy in our own hit's reaction (the stunner's hand-over stays), a copy's death, a mid-boss's
-start (no readiness: mid-bosses have no room; item 4's worker), Ganondorf and Ganon (no room). Solo or co-op idle:
-no copy, nothing changes.
+cutscene rule, 3 s), a copy in our own hit's reaction (the stunner's hand-over stays), a copy's death. Ganondorf,
+Ganon and the mid-bosses: the next section. Solo or
+co-op idle: no copy, nothing changes.
 
 **Tests.** `boss_native_test` ("a copy in our event is named, so our game is not ready to own it"). **Not proven
 in game.**
+
+## Ganondorf goes to the player who watches his intro (0.15.2)
+
+**Seen.** Lane run of 2026-12-24, two games. One player fights Ganondorf, the second comes in and watches his intro
+(166 s). The host gives him to the second player ("a copy chased its own player"), and in the first player's game he
+comes down to the floor (height 171 instead of 174) and stands there until the intro is over.
+
+**Why (root cause).** The second game's log says `our event: the copy runs its own` before the hand-over, so it knew
+that its Ganondorf was the intro's. But the readiness step asked `CopyInOwnEvent` only for a boss with a room in
+`kRooms`. Ganondorf, Ganon and every mid-boss have none, so their game was always ready, and the intro's boss
+"chasing" the watcher's own Link counted as a chase. The same logs show Flare Dancer's copy running our event.
+
+**Now** (module only). `CoopBossNative::Table::CopiesInOwnEvent` names, by actor, the copies that run our event (and
+`kAfterEventSteps` after it). `Sync::SetUnreadyActors` lists each boss and mid-boss of them as `unready`, in every
+scene. The server then leaves it with the game in the fight, by the same rules as for the other bosses. If no other
+game is left, the watcher gets it, as before. By actor, not by name: two Lizalfos share a name and may have two owners.
+
+**Cases.** Ganondorf, Ganon (his stage change too), every `Enemy_MiddleBoss_*` (Flare Dancer, Big Octo, Meg, Lizalfos,
+Stalfos, Nabooru's Iron Knuckle and others) and Dead Hand, in an intro or any other event of ours. The eight bosses
+with a room had this already. Not changed: the mirror Dark Link (each game's own; with the mirror off he is as the
+others); Dead Hand while one of his hands holds our Link (the grab rule, row 232, gives him to that game, and never to
+an unready one); a boss's parts; plain enemies (the Iron Knuckles that are no mid-boss too). An owner that is itself in the
+intro is not called unready: these have no "intro played" reading, so a player still outside would count as ready and
+get the boss. The server's 3 s cutscene rule can move the boss to a player in no cutscene, but only early in the intro:
+it skips a boss that plays an event animation (`owner_in_own_cutscene`). In the lane run it worked once, soon after the
+event began; in the other three intros the watcher kept him to the end of the 167 s. Solo or co-op idle: no copy,
+nothing changes.
+
+**Open.** The owner is far into the intro when another player is ready to fight: the boss stays with the owner until
+the intro ends. This fix only stops the hand-over to a watcher.
+
+**Tests.** `objects_test` ("fix-ganondorf-intro-owner-0153"), `boss_native_test` (the dodongo-roll-0131 case, by actor).
+
+**In the game** (two-game run of 2026-12-24). Ganondorf: the guest watched the whole intro (2 min 45 s); he stayed the
+host's in all 35 readings, in the air and attacking, and afterwards both games had him at the same place. Flare Dancer,
+with an event started by a test command in the guest's game: he stayed the host's in all 8 readings (about 40 s), by
+the logs and readings only, no picture has him in view during the event. **Not shown:** the host watching while the
+guest fights; Ganon, Dead Hand and the other mid-bosses.
 
 ## Gohma stuck on the ceiling: only her owner's Link could start her fight (tracker row 303, 0.13.0)
 
@@ -1739,6 +1789,13 @@ effect differs on a copy; no writer = stays per game. **Result: no row is proven
   (`PhantomGanonAppearPointActor_IsTrig*`) are written by its own tree every frame from [12]. So the lit state is its own AI
   and effects, not his AS slot 0. Nothing outside its own game writes it: per game, cosmetic (the riders are grouped,
   "His painting show follows him" above). No row (the same as adult1 r6).
+- **Phantom Ganon made ours in his painting ride (`Run`, fix-phantom-ride-handover-0152, `coop_painting_ride.h`):** he
+  stands in `Run` until his game picks the next painting (main+0x27831b0), and it picks only while no painting reports a
+  running show. A painting asked to disappear waits for a trigger his own Disappear move sends, and a show ends only when its
+  performer's `PhantomGanonPerformer_IsDuringPerformance` went on and off: after a hand-over either can be missing for good,
+  and his AI choosing again changes neither. So the new owner sends the trigger after 10 s in `Run` (20 s in
+  a ride not handed over: a good one took up to 16 s), ends the shows 10 s later, and gives the picked painting's notice
+  after 20 s without one. Lines: `painting ride: ...`. The take-over watch judges `Run` only after 40 s.
 - **Twinrova, `Twinrova_MoveDir` / `_CurrentTargetPosIndex` / `_PreTargetPosIndex`:** written (`ExecuteOnce=True`) from
   the native `QueryTwinrovaSelectMoveTargetPos` [114] (`OutputOnlyOnEnter`) in the LandBattle actionseq ([115]/[84]/[13],
   [131]/[130]/[129]), _Middle and _Climax (same nodes), and rushattack.module [102]/[17]. Read by run.module (MoveDir to the

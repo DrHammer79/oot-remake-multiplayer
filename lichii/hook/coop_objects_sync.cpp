@@ -2570,6 +2570,12 @@ bool Sync::OwnHitWithin(std::uint64_t address, std::uint64_t now_us, std::uint64
            now_us - it->second.own_hit_at <= window_us;
 }
 
+bool Sync::OursHitWithin(std::uint64_t address, std::uint64_t now_us, std::uint64_t window_us) const {
+    const auto it = objects_.find(address);
+    return it != objects_.end() && it->second.ours_hit_at != 0 && now_us >= it->second.ours_hit_at &&
+           now_us - it->second.ours_hit_at <= window_us;
+}
+
 std::optional<std::uint8_t> Sync::OwnerOf(std::uint64_t address) const {
     const auto it = objects_.find(address);
     if (it == objects_.end()) {
@@ -5890,6 +5896,13 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
             flags |= proto::object_presence::targeting;
         }
         if (std::find(unready_.begin(), unready_.end(), o.name) != unready_.end()) {
+            flags |= proto::object_presence::unready;
+        }
+        if (std::find(unready_actors_.begin(), unready_actors_.end(), address) != unready_actors_.end() &&
+            IsBossOrPart(o.name) && !IsBossPart(o.name) && !grabbing.contains(o.name) &&
+            !(mirror_boss_ && CoopBossMirror::MirrorsOwnLink(o.name))) {
+            // Our copy of it runs our own event. Not while his piece holds our Link (row 232, below): the server gives
+            // him to no unready game, and Dead Hand rises only in the held Link's own.
             flags |= proto::object_presence::unready;
         }
         if (takes_turns_ && (IsBossOrPart(o.name) || TurnsAsEnemy(o.name)) &&
