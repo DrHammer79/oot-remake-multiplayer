@@ -5914,6 +5914,29 @@ TEST_CASE("object samples carry their enemy's kind, component 43 (fix-brain-root
   CHECK(encode(Message{m}, out) == Error::bad_value);
 }
 
+TEST_CASE("object spawns and samples carry an arrow's own type, component 49 (issue 85)") {
+  CHECK(static_cast<int>(ObjectComponent::arrow_type) == 49);
+  ObjectSpawn s{0, test::kMadeId, "NormalArrow", 0, {}};
+  s.state.time = {100, 1};
+  s.state.position = Vec3{1.0f, 2.0f, 3.0f};
+  const Bytes none = must_encode(s);
+  Message back;
+  REQUIRE(decode(none, back) == Error::none);  // (an older sender: none)
+  CHECK_FALSE(std::get<ObjectSpawn>(back).state.arrow_type);
+  for (const std::uint8_t type : {0, 1, 2, 6, 11, 255}) {  // plain is said too, a type we do not know passes
+    s.state.arrow_type = type;
+    const Bytes bytes = must_encode(s);
+    CHECK(bytes.size() == none.size() + 4 + 1);
+    REQUIRE(decode(bytes, back) == Error::none);
+    CHECK(std::get<ObjectSpawn>(back) == s);
+  }
+  ObjectSample m{0, test::kMadeId, 2, {}};
+  m.state.time = {120, 2};
+  m.state.arrow_type = std::uint8_t{6};
+  REQUIRE(decode(must_encode(m), back) == Error::none);
+  CHECK(std::get<ObjectSample>(back) == m);
+}
+
 TEST_CASE("object spawns and samples carry a thing's Trial weapon look, component 40 (design-trial-weapon-looks-0144 P5)") {
   CHECK(static_cast<int>(ObjectComponent::shot_look) == 40);
   ObjectSpawn s{0, test::kMadeId, "NormalArrow", 0, {}};

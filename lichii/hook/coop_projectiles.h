@@ -53,7 +53,9 @@ struct Info {
 };
 
 const Info* Find(std::string_view actor);
-Element ElementOf(std::string_view equip_arrow);  // "Item_Arrow_Fire" and so on
+// The game's own arrow type (its ELink property ShootableArrow_ArrowType, component 49). Others (11: a plain arrow lit
+// at a torch) count as plain.
+Element ElementOf(std::uint8_t arrow_type);
 coop::protocol::DamageCause CauseOf(Kind kind, Element element = Element::none);
 const char* NameOf(Kind kind);
 const char* NameOf(Element element);
