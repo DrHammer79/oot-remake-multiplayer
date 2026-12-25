@@ -175,8 +175,7 @@ std::optional<Eye> ReadEye(CoopPuppet::Guest& guest, std::uint64_t main_base, in
 }
 
 bool Answers::Refuses(int hallway, const std::optional<Eye>& eye, bool in_session, std::string_view why) {
-    if (!in_session) {
-        *this = {};
+    if (!in_session && !had_session_) {
         return false;
     }
     One& one = of_.at(static_cast<std::size_t>(hallway));
@@ -187,18 +186,25 @@ bool Answers::Refuses(int hallway, const std::optional<Eye>& eye, bool in_sessio
         }
         return false;
     }
-    const bool same_run = one.follows && one.state == eye->state && frame_ - one.last_ask <= kBreak;
-    one.follows = same_run || eye->state == eye->told;
+    const bool same_run = one.asked && frame_ - one.last_ask <= kBreak;
+    const bool away = eye->state != eye->told;
+    one.shot = away && same_run && (one.shot || one.state != eye->state);
+    one.asked = true;
     one.state = eye->state;
     one.last_ask = frame_;
-    if (one.follows) {
-        ++one.refused;
+    if (one.shot) {
+        one.refused = 0;  // (the arrow's own first ask, before the state changed)
+        one.late = false;
+        return false;
     }
-    return one.follows;
+    one.late = one.late || (away && !same_run);
+    ++one.refused;
+    return true;
 }
 
 std::vector<std::string> Answers::Frame(bool world_runs) {
     std::vector<std::string> out;
+    had_session_ = true;
     if (!world_runs) {
         return out;
     }
@@ -212,8 +218,10 @@ std::vector<std::string> Answers::Frame(bool world_runs) {
                           ": run (said once)");
         }
         if (one.refused != 0 && frame_ - one.last_ask > kBreak) {
-            out.push_back(eye + "only followed the turn flag (" + std::to_string(one.refused) + " asks): not run");
+            out.push_back(eye + (one.late ? "answered an earlier turn late (" : "only followed the turn flag (") +
+                          std::to_string(one.refused) + " asks): not run");
             one.refused = 0;
+            one.late = false;
         }
     }
     return out;

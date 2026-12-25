@@ -96,11 +96,12 @@ bool TurnWaits(int hallway, const Here& here);
 
 // The eye's answer to another player's turn is not run (A368, runs NEXT2-279 and NEXT2-291). The eye switch
 // (Obj_EyeSwitch_A_01 west, _A_07 east, one AI) gets the turn flag on its plug `BootUp` (the west room's graph gives it
-// the flag's opposite), and its AI takes a `BootUp` that differs from its own state as it takes an arrow. Either way it
-// changes its own state first (its plug `OnState`: SwitchControlState.module writes it), then raises `isHit`, the turn
-// event's trigger. So at the ask its state tells the two apart, however long ago the flag was written:
-//   - it followed the flag: its state is what `BootUp` says. The hallway has that state already: no turn is run.
-//   - an arrow: its state is the opposite of `BootUp`, which the turn's own flow writes only later. The turn is run.
+// the flag's opposite), and its AI takes a `BootUp` that differs from its own state as it takes an arrow. The order of
+// its state (its plug `OnState`) and of the turn event's trigger (`isHit`) tells the two apart:
+//   - an arrow: `isHit` first, a frame later the state changes, away from `BootUp`. The turn is run at that change.
+//   - it followed the flag: the state changes first, then `isHit`. The hallway has that state already: no turn is run.
+// The state at the ask alone does not tell: a far eye is live for two frames at a turn, changes its state, and asks only
+// when the next turn wakes it, its state then the opposite of `BootUp` as after an arrow (run NEXT2-325).
 // An eye that was asleep, not loaded or under ice (`isDissableHit`) at the write asks when it wakes, and is judged then.
 // An eye made anew takes `BootUp` as its state and asks nothing.
 
@@ -124,29 +125,35 @@ inline constexpr std::array<EyePlace, 2> kEyes{{
 // the plugs that were there. Reads only.
 std::optional<Eye> ReadEye(CoopPuppet::Guest& guest, std::uint64_t main_base, int hallway, std::string* why = nullptr);
 
-// Judges our game's asks of a turn by the eye. The eye asks every frame while it opens or shuts (about 2.5 s): once such
-// a run of asks is known to follow the flag it stays so until the eye's state changes or the asks break off, so a second
-// turn made elsewhere meanwhile (`BootUp` changes under the asks) does not make it look like an arrow.
+// Judges our game's asks of a turn by the eye. The eye asks every frame while it opens or shuts (about 2.5 s). In
+// such a run of asks an arrow is only a state that changed, away from `BootUp`, since the run's first ask; a `BootUp`
+// that changes under the asks (a second turn made elsewhere) is none.
 class Answers {
 public:
     static constexpr std::uint64_t kBreak = 10;  // frames with no ask: that run of asks is over
     // Our game asks the turn of `hallway`, its eye being `eye` (none: not read, so the ask is run as in solo). With no
-    // session no other player's turn can be followed: every ask is run, and what was judged before is forgotten.
+    // session since the game started no other player's turn can be followed: every ask is run. After a session the eye
+    // is still judged: one far away may owe its answer to a friend's turn yet.
     // `why`: for the log, what of the eye was not read.
     bool Refuses(int hallway, const std::optional<Eye>& eye, bool in_session, std::string_view why = {});
-    // Once a frame (`world_runs`: no menu has our world standing, so asks are due); the log lines due.
+    // A session starts or ends: no run of asks goes on from before.
+    void Forget() { of_ = {}; }
+    // Once a frame of a session (`world_runs`: no menu has our world standing, so asks are due); the log lines due.
     std::vector<std::string> Frame(bool world_runs);
 
 private:
     struct One {
-        bool follows = false;
-        bool state = false;  // the eye's state then
+        bool asked = false;
+        bool shot = false;   // this run of asks is an arrow's
+        bool late = false;   // it began with a state other than `BootUp`: an earlier turn's answer
+        bool state = false;  // the eye's state at the last ask
         std::uint64_t last_ask = 0;
         std::uint32_t refused = 0;
         bool unread = false;
         bool unread_said = false;
         std::string why;  // (of the first ask not read)
     };
+    bool had_session_ = false;
     std::uint64_t frame_ = 0;  // frames in which our world ran
     std::array<One, 2> of_{};
 };
@@ -184,7 +191,7 @@ private:
 bool RefuseAsk(std::string_view event, CoopPuppet::Guest& guest, std::uint64_t main_base);
 // Once a frame of the game (Answers::Frame); the log lines due.
 std::vector<std::string> AnswersFrame(bool world_runs);
-// A session starts: nothing judged in an earlier one counts.
+// A session starts or ends: nothing judged in an earlier one counts.
 void ResetAnswers();
 // Players who cannot move now, bit n for player n (set once a frame by the down-but-not-out glue).
 void SetCannotMove(std::uint32_t mask);

@@ -344,18 +344,22 @@ their own event, dead: the down-but-not-out code's `UnseenWhy`, the same set ene
   and its AI takes a `BootUp` that is not its own state (an exclusive OR) as it takes an arrow: it raises `isHit`, the
   trigger of the room's turn event. So the other player's flag made our game play the turn too, and that turn wrote the
   opposite flag for everyone: both hallways ended as they began. An eye that is asleep, not loaded or under ice at the
-  write does this when it wakes, minutes later (run NEXT2-291 row 9), so no time limit tells it from an arrow. Its own
-  state does: the AI changes its state (plug `OnState`, written by `SwitchControlState.module`) before it raises `isHit`.
-  At the ask, an eye that followed the flag has the state `BootUp` says, and an eye that was hit has the opposite one,
-  because the turn's flow writes the flag only later. `CoopHallway::RefuseAsk` reads both plugs of that hallway's eye at
-  each ask (`ReadEye`; the live tree lists an output plug under its name's hash xor 7, an input such as `BootUp` under the plain hash) and refuses the first kind with no notice (`Answers`); in a session only (`MapView::solo`: with none, every ask runs and
-  the eye is not read). Compare with `BootUp`,
+  write does this when it wakes, minutes later (run NEXT2-291 row 9), so no time limit tells it from an arrow. The
+  order does. Following the flag, the AI changes its state first (plug `OnState`, written by
+  `SwitchControlState.module`) and raises `isHit` a step later; hit by an arrow, it raises `isHit` first and changes its
+  state a frame later, away from `BootUp`. So a run of asks is an arrow's only if the state left `BootUp` since the
+  run's first ask. The state at the ask alone does not tell (run NEXT2-325): a far eye is live for two frames at a
+  turn, changes its state and sleeps again; it asks when a second turn wakes it, its state then the opposite of
+  `BootUp` as after an arrow, and a far player's game turned the hallway back. `CoopHallway::RefuseAsk` reads both plugs of that hallway's eye at
+  each ask (`ReadEye`; the live tree lists an output plug under its name's hash xor 7, an input such as `BootUp` under the plain hash) and refuses the followed flag with no notice (`Answers`); once the game has had a session: before that every ask runs, and
+  after one a far eye may still owe its answer to a friend's turn. Compare with `BootUp`,
   never with the flag: the west room gives its eye the flag's opposite (the AND node's `False` output), the east room the
-  flag itself. A run of asks once judged as following stays so until the eye's state changes or the asks break off, so a
-  second turn made elsewhere meanwhile is not run either. An eye made anew (a load, a join) takes `BootUp` as its state
+  flag itself. A `BootUp` that changes under the asks (a
+  second turn made elsewhere meanwhile) is no arrow either. An eye made anew (a load, a join) takes `BootUp` as its state
   and asks nothing; after two turns it has the right state already. An eye that cannot be read lets the turn run. Known
   limit: an arrow that hits in the very moment a waking eye still has the old state counts as the follow, so it takes a
-  second arrow. Log: `coop: hallway: our west eye only followed the turn flag (N asks): not run`. The test tool's `flag`
+  second arrow; the eye itself takes no arrow in the 2 s or so of its answer. Log: `coop: hallway: our west eye only
+  followed the turn flag (N asks): not run`, or `... answered an earlier turn late (N asks): not run`. The test tool's `flag`
   write is followed in the same way now. Related cases (a search of all the game's logic graphs for an actor with a wired
   `BootUp` whose outputs lead to an event request): these two eyes are the only toggles among them
   (`ActorLogicEyeSwitchSilver`); the others are of the first-on, force-control and step kinds, whose flags are set once,
