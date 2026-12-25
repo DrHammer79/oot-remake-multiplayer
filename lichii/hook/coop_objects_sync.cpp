@@ -2255,6 +2255,9 @@ std::vector<EnemyCopy> Sync::Creates() const {
         if (d.slot && (d.slot_bound || (d.address == 0 && last_tick_us_ < d.got_us + kSlotWaitUs))) {
             continue;
         }
+        if (d.slot && d.dead && d.address == 0) {
+            continue;  // our maker's own died here: the director has no key of it that says made once, so not named at all
+        }
         if (last_tick_us_ < d.prop_wait_us) {
             continue;  // (RemakeProp)
         }
@@ -4706,11 +4709,19 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
     // design-child-ids-0142 phase 1: our own actor bound to a slot left the walk. While the owner's child lives, the
     // director makes it by name now (Creates); a held fill that left is forgotten.
     for (auto it = slot_bound_.begin(); it != slot_bound_.end();) {
-        if (now_seen.contains(it->first)) {
+        const auto d = decided_.find(it->second);
+        const bool wanted = d != decided_.end() && !d->second.removed;
+        // Missed by one walk only (still in objects_, as every other actor above): it is that child until two miss it,
+        // else the director made a second one beside it.
+        if (now_seen.contains(it->first) || (wanted && objects_.contains(it->first))) {
             ++it;
             continue;
         }
-        if (const auto d = decided_.find(it->second); d != decided_.end() && !d->second.removed) {
+        if (wanted) {
+            if (d->second.replaced) {
+                // A336: the one made by name may still stand: it counts again at once, no new wait for our maker.
+                d->second.got_us = now_us - std::min(now_us, kSlotWaitUs);
+            }
             d->second.slot_bound = false;
             d->second.replaced = false;
             d->second.address = 0;
@@ -4840,6 +4851,7 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
             }
             if (d.slot_bound && !slot_bound_.contains(s->address)) {
                 slot_replaced_.insert(s->address);  // A336: our maker's own was taken in this same walk
+                d.replaced = true;
                 continue;
             }
             d.address = s->address;

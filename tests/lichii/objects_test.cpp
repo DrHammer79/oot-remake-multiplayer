@@ -16582,7 +16582,8 @@ TEST_CASE("objects: our maker's own child goes after it took the place of one ma
     sync.SetBeingMade({key}, {key});
     Tick(sync, 3010 * kMs, {Phantom(), HorseAt(0x900, false), HorseAt(0x200, true)});
     REQUIRE(sync.IdOf(0x200));
-    // Ours leaves; the one made by name still stands (its delete was not done yet).
+    // Ours leaves (two walks miss it); the one made by name still stands (its delete was not done yet).
+    Tick(sync, 3015 * kMs, {Phantom(), HorseAt(0x900, false)});
     Tick(sync, 3020 * kMs, {Phantom(), HorseAt(0x900, false)});
     REQUIRE(sync.Creates().size() == 1);
     CHECK_FALSE(sync.Creates()[0].removed);
@@ -16590,6 +16591,69 @@ TEST_CASE("objects: our maker's own child goes after it took the place of one ma
     Tick(sync, 3030 * kMs, {Phantom(), HorseAt(0x900, false)});
     REQUIRE(sync.IdOf(0x900));
     CHECK(*sync.IdOf(0x900) == horse);
+}
+
+TEST_CASE("objects: our late maker's own and the one made by name first seen in one walk: its key is free at once (A336)") {
+    const proto::ObjectId horse{proto::ObjectKind::made, 2, 7};
+    Sync late;
+    Tick(late, 10 * kMs, {Phantom()});
+    Own(late, *late.IdOf(0x100), 2, 1);
+    proto::ObjectSpawn spawn;
+    spawn.player_number = 2;
+    spawn.id = horse;
+    spawn.actor = kHorse;
+    spawn.state.position = proto::Vec3{1.0f, 0.0f, 0.0f};
+    spawn.state.slot = proto::ObjectSlot{{proto::ObjectKind::placed, 0, 0x11}, kHorseHolder, 8};
+    late.Receive(spawn);
+    Tick(late, 20 * kMs, {Phantom()});
+    Tick(late, 20 * kMs + Sync::kSlotWaitUs, {Phantom()});
+    REQUIRE(late.Creates().size() == 1);
+    late.Bind({{late.Creates()[0].key, 0x900}});
+    Seen own = HorseAt(0x200, true);
+    own.position[0] = 0.5f;  // sorted first
+    Tick(late, 1600 * kMs, {Phantom(), own, HorseAt(0x900, false)});
+    REQUIRE(late.IdOf(0x200));
+    CHECK_FALSE(late.IdOf(0x900));
+    REQUIRE(late.Creates().size() == 1);
+    CHECK(late.Creates()[0].removed);
+    CHECK(late.Creates()[0].replaced);
+}
+
+TEST_CASE("objects: our maker's own child missing in one walk is still the child, no second one is made (A336)") {
+    const proto::ObjectId horse{proto::ObjectKind::made, 2, 7};
+    Sync sync;
+    HorseByName(sync, horse);
+    Tick(sync, 3000 * kMs, {Phantom(), HorseAt(0x900, false)});
+    Own(sync, *sync.IdOf(0x100), 2, 1);
+    Tick(sync, 3010 * kMs, {Phantom(), HorseAt(0x900, false), HorseAt(0x200, true)});
+    Tick(sync, 3020 * kMs, {Phantom(), HorseAt(0x200, true)});
+    Tick(sync, 3030 * kMs, {Phantom()});  // an actor drops out of the list for a moment
+    for (const auto& c : sync.Creates()) CHECK(c.removed);
+    Tick(sync, 3040 * kMs, {Phantom(), HorseAt(0x200, true)});
+    for (const auto& c : sync.Creates()) CHECK(c.removed);
+    REQUIRE(sync.IdOf(0x200));
+    CHECK(*sync.IdOf(0x200) == horse);
+}
+
+TEST_CASE("objects: our maker's own child that died is not made again by name (A336)") {
+    // Player 2 left: the horse is ours, and dies here.
+    const proto::ObjectId horse{proto::ObjectKind::made, 2, 7};
+    Sync sync;
+    HorseByName(sync, horse);
+    Own(sync, horse, 1, 2);
+    Tick(sync, 3000 * kMs, {Phantom(), HorseAt(0x900, false)});
+    Own(sync, *sync.IdOf(0x100), 1, 1);
+    Tick(sync, 3010 * kMs, {Phantom(), HorseAt(0x900, false), HorseAt(0x200, true)});
+    Tick(sync, 3020 * kMs, {Phantom(), HorseAt(0x200, true)});
+    Seen dead = HorseAt(0x200, true);
+    dead.life = proto::ObjectLife{0, 5};
+    Tick(sync, 3030 * kMs, {Phantom(), dead});
+    for (int i = 0; i < 4; ++i) {
+        Tick(sync, (3040 + 10 * i) * kMs, {Phantom()});
+        for (const auto& c : sync.Creates()) CHECK(c.removed);
+    }
+    Tick(sync, 3100 * kMs + 2 * Sync::kSlotWaitUs, {Phantom()});
+    for (const auto& c : sync.Creates()) CHECK(c.removed);
 }
 
 TEST_CASE("objects: a child named by its slot follows the maker that holds it, not the nearest (design-child-ids-0142 P1)") {
