@@ -1758,7 +1758,7 @@ TEST_CASE("teleport: the respawn and /teleport stay in a mini-boss fight's box")
         CAPTURE(box.step);
         const CoopQuests::Quest* quest = CoopQuests::Find(box.quest);
         REQUIRE(quest);
-        CHECK(CoopQuests::OwnStep(*quest, CoopQuests::Rank(*quest, coop::host::flag_hash(box.step)).value_or(-1)));
+        CHECK(CoopQuests::Rank(*quest, coop::host::flag_hash(box.step)));
         const auto held = at_step(box.quest, box.step);
         Local in = At(box.scene, box.x, box.y, box.z);
         in.fight_box = CoopQuests::BoxAround(held, box.scene, box.x, box.y, box.z);
@@ -1776,8 +1776,8 @@ TEST_CASE("teleport: the respawn and /teleport stay in a mini-boss fight's box")
             return a.lines.empty() || a.lines.back().find("win it first") == std::string::npos;
         };
         CHECK(goes(box.scene, box.x + 2.0f));
-        CHECK_FALSE(goes(box.scene, box.x + box.sx));
-        CHECK_FALSE(goes("HyruleField", box.x));
+        CHECK(goes(box.scene, box.x + box.sx) == box.won);  // the fight won: /teleport as before
+        CHECK(goes("HyruleField", box.x) == box.won);
         // Out of the box, in another scene, or the quest past the fight: not held, whatever the step says.
         CHECK(CoopQuests::BoxAround(held, box.scene, box.x + box.sx, box.y, box.z) == nullptr);
         CHECK(CoopQuests::BoxAround(held, "HyruleField", box.x, box.y, box.z) == nullptr);
@@ -1790,8 +1790,59 @@ TEST_CASE("teleport: the respawn and /teleport stay in a mini-boss fight's box")
     const auto up = CoopTeleport::PlanEntranceRespawn(early, CoopBoss::RoomOfScene("FireTemple"), 2, false);
     REQUIRE(up);
     CHECK(up->kind == EntranceRespawn::Kind::in_place);
+    // Lane run NEXT2-306: Morpha's box is armed one step before her intro makes her; the entrance was out of it.
+    const auto safety = at_step(0x560a64afu, "Step07_1_Safety");
+    Local pool = At("WaterTemple", -4.5f, 131.4f, -69.7f);
+    pool.fighting = true;  // the guess by time
+    pool.fight_box = CoopQuests::BoxAround(safety, "WaterTemple", -4.5f, 131.4f, -69.7f);
+    REQUIRE(pool.fight_box != nullptr);
+    CHECK_FALSE(pool.fight_box->Inside(-4.5f, 118.6f, 43.61f));  // the temple's entrance
+    CHECK(CoopTeleport::PlanEntranceRespawn(pool, nullptr, 2, false)->kind == EntranceRespawn::Kind::in_place);
+    // She is there: the arrival spot, as before.
+    CHECK(CoopTeleport::PlanEntranceRespawn(pool, nullptr, 2, true)->kind == EntranceRespawn::Kind::fight_arrival);
+    // The saved step behind the quest manager's own (it takes no fight step from co-op): either one holds us.
+    const auto unread = [](std::uint32_t) { return std::optional<std::uint32_t>(); };
+    const std::uint32_t manager = coop::host::flag_hash("SageOfWater");
+    CHECK(CoopQuests::BoxAround(unread, "WaterTemple", -4.5f, 131.4f, -69.7f, at_step(manager, "Step07_1_Safety")) ==
+          pool.fight_box);
+    // The log says why there is no box: the steps read, and whether we lie in one.
+    const auto why = CoopQuests::BoxReport(at_step(0x5bca02a6u, "Step11"), "InsideJabuJabuBelly", -32.0f, 91.0f, -93.0f,
+                                           unread);
+    CHECK(why == "Get_StoneOfWater saved Step11, live not read; in the box of Step12");
+    CHECK(CoopQuests::BoxReport(unread, "HyruleField", 0, 0, 0, unread).empty());
     // Dark Link's step checks no box in the game: the entrance as before.
     CHECK(CoopQuests::BoxAround(at_step(0x560a64afu, "Step07_00"), "WaterTemple", -78, 128, -63) == nullptr);
+}
+
+// NEXT2-306: every boss room's start point lies in a box, of the fight's step and of the armed step before it.
+TEST_CASE("teleport: every boss room has its no-escape box") {
+    struct Armed {
+        const char* scene;
+        std::uint32_t quest;
+        std::vector<const char*> steps;
+        float x, y, z;  // the game's own StartPos of that fight
+    };
+    const std::vector<Armed> rooms = {
+        {"InsideTheDekuTree", 0x7d776b61u, {"GoToBossRoom", "DefeatBoss"}, 6.67f, 47.0f, 67.63f},
+        {"DodongoCavern", 0x1002b466u, {"BossBattle", "EscapeDungeon"}, 24.0f, 73.41f, -77.6f},
+        {"InsideJabuJabuBelly", 0x5bca02a6u, {"Step13_01", "Step14"}, 42.39f, 102.01f, -98.13f},
+        {"ForestTemple", 0xa9632ccau, {"Step07", "Step08"}, -5.99f, 74.69f, -66.02f},
+        {"FireTemple", 0xeea87aecu, {"DefeatBoss"}, -64.5f, 102.5f, 0.0f},
+        {"WaterTemple", 0x560a64afu, {"Step07_1_Safety", "Step07_2", "Step08"}, -4.5f, 131.36f, -75.3f},
+        {"ShadowTemple", 0x7a91dbd5u, {"DefeatBoss"}, -138.33f, -11.46f, 22.02f},
+        {"SpiritTemple", 0x19189e9du, {"Step08", "Step09", "Step09_01"}, 0.46f, 136.17f, -75.92f},
+        {"BottomOfTheWell", 0x7a5b9537u, {"step04"}, 3.61f, 92.37f, -97.19f},
+    };
+    for (const Armed& room : rooms) {
+        for (const char* step : room.steps) {
+            CAPTURE(room.scene);
+            CAPTURE(step);
+            const auto value = [&](std::uint32_t h) {
+                return h == room.quest ? std::optional<std::uint32_t>(coop::host::flag_hash(step)) : std::nullopt;
+            };
+            CHECK(CoopQuests::BoxAround(value, room.scene, room.x, room.y, room.z) != nullptr);
+        }
+    }
 }
 
 TEST_CASE("unstuck: 8c: our boss fight with no room of it here is refused") {
