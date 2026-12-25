@@ -368,6 +368,9 @@ public:
     // The game took this event after all (its asker asked again): not asked by us. True: one was kept.
     bool Taken(std::string_view name);
     bool empty() const { return kept_.empty(); }
+    // A request was refused while our Link was held, kept or not (HeldRefuses): the lift is let go for it.
+    void Refused() {}
+    bool LetGo() const { return !kept_.empty(); }
     struct Act {
         std::optional<HeldAsk> ask;                                   // to ask the game for now
         std::vector<std::pair<std::string, const char*>> dropped;     // name, why (for the log)

@@ -2748,3 +2748,42 @@ TEST_CASE("held: another event is asked again once our Link stands, else dropped
     CHECK(h.Tick(l, false, kS + HeldAsks::kMostUs - 1).dropped.empty());
     CHECK(h.Tick(l, false, kS + HeldAsks::kMostUs).dropped.size() == 1);
 }
+
+TEST_CASE("held: an event kept after the frame read its time, or under a held world or a menu, is not dropped") {
+    using namespace CoopTeleport;
+    Local l = At("HyruleField_Adult", 1, 2, 3);
+    l.link = true;
+    l.in_hands = true;
+    HeldAsk ask;
+    ask.name = "Demo_Story";
+    HeldAsks h;
+    CHECK(h.Keep(ask, "HyruleField_Adult", kS + 1));   // the game's thread, between the frame's clock and its Tick
+    CHECK(h.Tick(l, false, kS).dropped.empty());
+    CHECK_FALSE(h.empty());
+    l.world_held = true;
+    CHECK(h.Tick(l, false, 3 * HeldAsks::kMostUs).dropped.empty());
+    l.world_held = false;
+    l.menu = true;
+    CHECK(h.Tick(l, false, 6 * HeldAsks::kMostUs).dropped.empty());
+    l.menu = false;
+    l.in_hands = false;
+    CHECK(h.Tick(l, false, 6 * HeldAsks::kMostUs + 1).ask);
+}
+
+TEST_CASE("held: every refused event lets the lift go, kept or not, until our Link is out of the hands") {
+    using namespace CoopTeleport;
+    Local l = At("HyruleField_Adult", 1, 2, 3);
+    l.link = true;
+    l.in_hands = true;
+    HeldAsks h;
+    CHECK_FALSE(h.LetGo());
+    h.Refused();   // not kept: not all of it was read, no room, or its asker repeats it
+    CHECK(h.empty());
+    CHECK(h.LetGo());
+    h.Tick(l, false, kS);
+    CHECK(h.LetGo());
+    CHECK(LetGoWanted(l, h.LetGo(), false));
+    l.in_hands = false;
+    h.Tick(l, false, 2 * kS);
+    CHECK_FALSE(h.LetGo());   // a later lift is not ended for it
+}
