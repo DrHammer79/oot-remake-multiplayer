@@ -11200,6 +11200,7 @@ TEST_CASE("fight keep T1: an action in a boss fight keeps their real Player at t
         CoopPuppet::PlannerSettings s;
         s.native_player = true;
         s.fight_keep = on;
+        s.no_lift_actors = {"Npc_Player_NoLift"};  // (a pack that lifts)
         Planner p(s);
         std::vector<CoopPuppet::Remote> remotes(1);
         remotes[0].number = 2;
@@ -11249,6 +11250,14 @@ TEST_CASE("fight keep T1: an action in a boss fight keeps their real Player at t
         plan(now += 20);
         CHECK(CoopPuppet::FightCandidatePlace(2, true).has_value() == on);
         CHECK_FALSE(CoopPuppet::FightCandidatePlace(2).has_value());
+        // In lift reach the same; carried by our Link: their hidden body is not put on our Link.
+        CoopPuppet::WatchGamePlaces(true);
+        ours = {11.0f, 0.0f, 10.0f};
+        CHECK(plan(now += 20).fight_keep == on);
+        CoopPuppet::SetGameHolds(2);
+        CHECK_FALSE(plan(now += 20).fight_keep);
+        CoopPuppet::SetGameHolds(0);
+        CoopPuppet::WatchGamePlaces(false);
         ours = {60.0f, 0.0f, 10.0f};
         CoopPuppet::SetFightPlaces({CoopPuppet::Vec3{20.0f, 0.0f, 10.0f}});
         plan(now += 20);

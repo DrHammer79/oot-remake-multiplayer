@@ -604,10 +604,10 @@ perceive data +0x18, "the same as before" +0x20) before the slot, so after a ref
 (3) "the same" compares the slot's perceived id (+0xd0), which ActorLink::Set does not change. Now the choice is answered
 (`CoopTargetHold::Table::Ask`): when the enemy perceives the player our share gives it (`[[actor+0x270]+0x330]+0x40`, one
 list per sense), that player's perceive data goes into the game's own write and into the outputs, also for an empty slot.
-Our own Set writes the perceived id too. An enemy that does not perceive that player: refused as before while the slot
+After our own Set the perceived id is -1 (nobody), so the game's next choice is written whole, not skipped as the same. An enemy that does not perceive that player: refused as before while the slot
 holds them, else let through. The line: `... answered with ours <n> times, refused <n> (...)`.
 A small enemy keeps its player also when that player is within 3 m of our Link, in lift reach or in an action: with small
-enemies in the fight their copy is then kept in place, hidden, instead of parked 500 m up (`FightKeepHelpers`). For the
+enemies in the fight their copy is then kept in place, hidden, instead of parked 500 m up (`FightKeepHelpers`); not while somebody carries them. For the
 bosses such a player is still out (N1). **Not yet proven in a game.**
 King Dodongo's babies had no `goes at` line in that run because the larvae before them had used up the first lines: each
 kind of small enemy counts its own lines now, and one whose target slot does not read is told (`not shared out`).

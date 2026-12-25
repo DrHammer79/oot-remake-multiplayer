@@ -100,17 +100,14 @@ std::uint64_t PerceivedData(std::uint64_t enemy, std::uint32_t sense, std::uint6
     return 0;
 }
 
-// What the slot's perceived id must be for `who`: their object's id, -1 when the enemy perceives them in no sense (the
-// AI's next choice is then never "the same as before", so it asks, and is answered).
-template <class Read>
-std::uint32_t PerceivedId(std::uint64_t enemy, std::uint64_t who, Read&& read) {
-    for (std::uint32_t sense = 0; sense < kSenses; ++sense) {
-        std::uint64_t object = 0;
-        std::uint32_t id = 0;
-        const std::uint64_t data = PerceivedData(enemy, sense, who, read);
-        if (data != 0 && read(data + kDataObject, &object, 8) && object != 0 && read(object + kObjectId, &id, 4)) return id;
-    }
-    return 0xffffffffu;
+// After our own ActorLink::Set: the slot perceives nobody (-1, as the game's clear main+0x891dac leaves it), so the AI's next
+// choice is never "the same as before". Never our player's id: Set leaves the slot's first word (the old player's id) too,
+// the game does not update a slot whose link and first word differ (main+0x37a9e0), and only its own write puts both right;
+// with 'DontUpdateIfSameTarget' (main+0x8384b4) that write is skipped for "the same" (review of 8c350f6fd).
+template <class Write>
+bool ForgetPerceived(std::uint64_t slot, Write&& write) {
+    const std::uint32_t nobody = 0xffffffffu;
+    return write(slot + kSlotPerceivedId, &nobody, sizeof nobody);
 }
 
 // The search's outputs, written again for `data` as main+0x838170 writes them for a target without a live pose (place and
