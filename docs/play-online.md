@@ -533,7 +533,8 @@ The tunic colour is also the `color =` line in `coop-options.ini` in the kit's `
 
 ## Buttons
 
-Co-op adds no button to play itself except the enemy forms button, and binds no D-pad button: the game's buttons and
+Co-op adds no button to play itself except the enemy forms button (and, with ZL held, the other stick's press for the
+ping), and binds no D-pad button: the game's buttons and
 the randomizer's (OOTRR) stay as they are. Keys are Longshot's keyboard; the co-op keys are set in Settings.
 
 | Button or key | What it does | Whose |
@@ -548,12 +549,27 @@ the randomizer's (OOTRR) stay as they are. Keys are Longshot's keyboard; the co-
 | Both sticks in + D-pad Up or Down | Spawn enemies (OOTRR's Difficulty page, off by default) | OOTRR |
 | +, − | Open Menu, Open Map; − then **R** to the co-op tabs (Multiplayer, Lobby, Mods) | the game; co-op tabs |
 | Left stick held in 0.5 s (or the right stick: Mods > Enemy forms > Forms button) | the forms menu, only with a form unlocked or while in a form; a tap does nothing ([enemy-forms.md](enemy-forms.md)) | co-op |
+| ZL held, then the other stick pressed (the right stick by default) | [Ping](#ping-look-there): "look there" for the others | co-op |
 | B held beside a downed teammate | Revive ([Down but not out](#down-but-not-out)) | co-op |
 | **F1** | the Multiplayer tab | co-op |
 | **T** / **H** | open the chat / show the chat for a moment ([Chat](#chat-everyone-and-private-0143)) | co-op |
 | **F6** | the player list | co-op |
 | **V** held | talk, in Push to talk mode ([voice.md](voice.md)) | co-op |
 | **Insert** | Longshot's own menu | Longshot |
+
+## Ping (look there)
+
+Hold **ZL** and press the stick that is not your forms button (the right stick unless you moved the forms menu to it).
+Every player in your area sees a balloon in your colour for 5 seconds and hears Navi's "Hey!":
+
+- Z-targeting a chest, switch, person or other thing: "Name: here!" over it.
+- Z-targeting an enemy: "Name: danger!" over it.
+- Nothing targeted: "Name: here!" over your own Link.
+
+One ping every 2 seconds. Only with another player in the session and in play (not in a menu or a cutscene); otherwise
+the press is the game's, as without co-op. The balloon is the game's own, the one the name tags use; it follows the
+target on screens where the target is a shared object, and marks its place on the others. Off your screen or behind
+your camera it is not drawn. A player in another area sees nothing.
 
 ## On Longshot
 
