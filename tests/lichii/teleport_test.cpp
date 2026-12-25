@@ -228,8 +228,16 @@ TEST_CASE("teleport: a load may keep our Link: the same actor and id, gone and b
     // Never for good: seen there all the time, it is his scene.
     frames("Market_Child", 0x10, 0x43d, temple, 110);
     CHECK(CoopTeleport::AnswerFor(l, g).accept);
-    // Not asked over a load (no session): the Link there now is that scene's.
+    // A slow PC freezes in a load, the old Link there before and after: still the old one, by no rule the new scene's.
+    frames("Lake_Child", 0x10, 0x43d, temple, 3);
     t += 4 * kS;
+    frames("Lake_Child", 0x10, 0x43d, temple, 10);
+    CHECK(l.not_here);
+    t += 8 * kS;
+    frames("Lake_Child", 0x10, 0x43d, temple, 10);
+    CHECK(l.not_here);
+    // Not asked over a load (no session): the Link there now is that scene's.
+    t += 11 * kS;
     frames("Graveyard_Child", 0x10, 0x43d, ground);
     CHECK(CoopTeleport::AnswerFor(l, g).accept);
     // Split screen: both kept, in one look each time.
