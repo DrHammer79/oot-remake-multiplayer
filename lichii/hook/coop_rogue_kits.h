@@ -39,7 +39,7 @@ struct Kit {
 inline constexpr Kit kKits[] = {
     {.key = "", .name = "Starter kit", .help = "Your first sword and shield and three hearts, nothing more."},
     {.key = "sword", .name = "Sword",
-     .help = "Spin Burst from the start; your sword hits take more as the party levels up.",
+     .help = "Spin Burst from the start; sword hits grow with the party's level.",
      .child_rows = {"spin_burst", "kit_sword"}, .adult_rows = {"spin_burst", "kit_sword"},
      .favours = {CoopRogueArsenal::Item::sword, CoopRogueArsenal::Item::none}},
     {.key = "slingshot", .name = "Slingshot / Bow",
@@ -60,8 +60,7 @@ inline constexpr Kit kKits[] = {
      .child_rows = {"stick_edge", "kit_stick"}, .adult_rows = {"heavy_hammer", "kit_hammer"},
      .favours = {CoopRogueArsenal::Item::stick, CoopRogueArsenal::Item::hammer}},
     {.key = "magic", .name = "Magic",
-     .help = "A full magic meter, Din's Fire and Din's Ember; your magic comes back by itself, more as the party "
-             "levels up.",
+     .help = "Full magic, Din's Fire and Din's Ember; your magic comes back by itself.",
      .child = {"Item_FairyBless_MP", "Item_DinFire"}, .adult = {"Item_FairyBless_MP", "Item_DinFire"},
      .child_rows = {"dins_ember", "kit_magic"}, .adult_rows = {"dins_ember", "kit_magic"},
      .favours = {CoopRogueArsenal::Item::dins_fire, CoopRogueArsenal::Item::none}},

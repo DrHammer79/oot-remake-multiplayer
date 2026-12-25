@@ -290,10 +290,7 @@ TEST_CASE("coop i18n: 0.11.7's rows and help bodies") {
     CHECK(ng.find("Start a new file") == std::string::npos);
     // The Saves row's help, whole.
     const std::string saves = CoopI18n::Tr(
-        hans, "Solo: your own saves. Multiplayer: a separate set of saves for playing together (made from your "
-              "solo saves the first time), so co-op progress never mixes with your own. When you join a friend "
-              "from the title screen you play the host's save, copied beside your multiplayer saves; your saves "
-              "are not touched. Switched on the title screen with no file loaded.");
+        hans, "Solo: your own saves. Multiplayer: separate saves for co-op. Switch on the title screen.");
     CHECK(saves.rfind("单人：用你的存档。", 0) == 0);
     CHECK(saves.find("联机：独立的联机存档") != std::string::npos);
 }
@@ -626,8 +623,8 @@ TEST_CASE("coop i18n: 0.11.8's screens (PR #308): the Multiplayer page, co-op's 
     CHECK(CoopI18n::Tr(hant, "This network (2)") == "本網路（2）");
     CHECK(CoopI18n::Tr(hans, "Letter: < Space >") == "字母：< 空格 >");
     // co-op's menu and its notes
-    CHECK(CoopI18n::Tr(hans, "Turns Saria away, as /deny in the chat does. They can ask again.") ==
-          "拒绝 Saria，和聊天里的 /deny 一样。对方可以再申请。");
+    CHECK(CoopI18n::Tr(hans, "Turns Saria away. They can ask again.") ==
+          "拒绝 Saria。对方可以再申请。");
     CHECK(CoopI18n::Tr(hans, "Letting Saria in.") == "正在放行 Saria。");
     CHECK(CoopI18n::Tr(hans, "Saria was turned away.") == "已拒绝 Saria。");
     CHECK(CoopI18n::Tr(hans, "Copied the VPN line") == "已复制 VPN 那一行");
@@ -693,7 +690,7 @@ TEST_CASE("coop i18n: a character not downloaded (Snail's Character Select, coop
 // the zh tables were only trimmed). A row or help that is one of them is not "English left over".
 const char* const kEnOnlyP2[] = {
     // fix-menu-nits-pages-0141 (M9 solo Down but not out; M7 the local co-op steps' real file): English only
-    "Not in a game: nothing to switch. Every game you host starts with it on; change it there (as /dbno on and /dbno off).",
+    "Every game you host starts with it on. Change it there, once you host.",
     "Steps: docs/play-lan.md on our GitHub.",
     "Two full games on this PC (experimental), 10 GB of RAM each.",
     "The host sets this",
@@ -710,8 +707,7 @@ const char* const kEnOnlyP2[] = {
     "A room name, or the host's IP address or PC name, with its port and the join password.",
     // design-join-load-place-0142 phase 3 (no new zh lines)
     "Come back where I left",
-    ("When you join a friend's game again, you go back to where you were in it (within a day), not where the host's "
-     "save starts. Off: where the host's save starts."),
+    ("On: joining a game again within a day puts you where you left. Off: at the host's start."),
 };
 bool EnOnlyP2(const std::string& s) {
     return std::find(std::begin(kEnOnlyP2), std::end(kEnOnlyP2), s) != std::end(kEnOnlyP2);
@@ -1146,7 +1142,7 @@ TEST_CASE("coop i18n: the Gold Skulltulas row's joined help lines are translated
         const CoopI18n::Lang* lang = ByCode(code);
         REQUIRE(lang != nullptr);
         for (const char* first : {"Applies at your next Host: stop hosting, then start again.",
-                                  "Your own setting for the next game you host; the game you are in keeps its host's."}) {
+                                  "Yours, for the next game you host."}) {
             for (const char* now : {"This game: Shared.", "This game: Not shared."}) {
                 const std::string en = std::string(first) + " " + now;
                 CAPTURE(en);
@@ -1272,8 +1268,7 @@ TEST_CASE("coop i18n (help pages): the caption's lines end by the letters' width
     CHECK(std::count(w.begin(), w.end(), '\n') > std::count(n.begin(), n.end(), '\n'));
     CheckHelpPages(wide + wide + narrow);
     // The run's help: its first line of 40 letters was cut at the screen's left edge.
-    CheckHelpPages("When you host with a room name, the room shows on your relay's public list (Browse games), so "
-                   "players can pick it. Never your join password. Off: only players who know the name find it.");
+    CheckHelpPages("On: Browse games lists your named room. Off: friends need its name.");
 }
 
 TEST_CASE("coop i18n (help pages): the note of co-op ended in the friend's save: nothing cut, its first page says so") {

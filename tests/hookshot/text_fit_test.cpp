@@ -161,6 +161,12 @@ TEST_CASE("text fit: A386: a list row's name and value are cut by the font's wid
     }
     CHECK(Row(w16 + "'s...", RowRoom(true, true, false)) != w16 + "'s...");   // (the picture's row)
     CHECK(Row("Iiiiiiiiiiiiiiiiiiiiiiiiiiiiil", kRowNameRoom) == "Iiiiiiiiiiiiiiiiiiiiiiiiiiiiil");   // (30 narrow letters: whole)
+    // A row that can be picked has the focus frame's box even with no value ("Teleport to WWW..." ran through it), and
+    // the page's title is measured too (0.545: the picture's scale for it).
+    CHECK(RowRoom(true, true, false) == kRowNameRoom);
+    CHECK(RowWide(Row("Teleport to " + w16, RowRoom(true, true, false))) <= 908.0f);
+    CHECK(Row("Teleport to Saria", RowRoom(true, true, false)) == "Teleport to Saria");
+    CHECK(static_cast<float>(CoopNativeUi::Width(Row(std::string(32, 'W'), kTitleRoom))) * 0.545f <= 824.5f);
     // A name's end the player must read stays: brief first when that is enough, else the words before it cut.
     const std::string tag = " (restart)";
     CHECK(Row("Shaders" + tag, kRowNameRoom, tag, " *") == "Shaders" + tag);
