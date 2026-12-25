@@ -2205,6 +2205,20 @@ std::string_view StarterBody(std::string_view setting) {
     if (setting == "InsideGanonCastle_Dungeon_BossDie_2" || setting == "InsideGanonCastle_Dungeon_BossBind0") {
         return "Enemy_DungeonBoss_Ganon_SecondHalfBattle";
     }
+    // guest-black-0153: the room bosses' own death settings (their flows warp Link to the starter's anchor and wait).
+    static constexpr std::array<std::pair<std::string_view, std::string_view>, 8> kRoomDeaths{{
+        {"InsideTheDekuTree_BossDie", "Enemy_DungeonBoss_Gohma"},
+        {"Get_StoneOfFire_DefeatBoss", "Enemy_DungeonBoss_Dodongo"},
+        {"Get_StoneOfWater_DestroyBoss", "Enemy_DungeonBoss_Barinade"},
+        {"ForestTemple_SageOfForest_PhantomGanonDefeat", "Enemy_DungeonBoss_PhantomGanon"},
+        {"SageOfFire_DefeatBoss", "Enemy_DungeonBoss_Volvagia"},
+        {"Demo_SageOfWater_BossDefeat", "Enemy_DungeonBoss_Morpha"},
+        {"ShadowTemple_BossWin", "Enemy_DungeonBoss_BongoBongo"},
+        {"SageOfSpirit_BossEnd", "Enemy_DungeonBoss_Twinrova"},
+    }};
+    for (const auto& [name, body] : kRoomDeaths) {
+        if (setting == name) return body;
+    }
     return {};
 }
 
