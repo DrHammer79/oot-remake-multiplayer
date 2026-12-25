@@ -7,8 +7,10 @@
 #include <cstring>
 #include <map>
 #include <optional>
+#include <string>
 #include <vector>
 
+#include "coop/protocol/codec.hpp"
 #include "coop_boss_fields.h"
 #include "coop_shot_reflect.h"
 
@@ -92,6 +94,15 @@ struct Game {
         g.Put<std::uint64_t>(kParams, kMain + sh::kShootTableB);
         g.Put<std::uint32_t>(kParams + sh::kShootList, sh::kListCapacity);
         g.Put<std::uint64_t>(kParams + sh::kShootList + sh::kListEntries, kParams + sh::kShootList + sh::kListFirst);
+        g.Put<std::uint32_t>(kParams + sh::kShootList + sh::kListCount, values);
+        for (std::uint32_t i = 0; i < values; ++i) {  // 3 floats each, with a long name
+            const std::uint64_t entry = kParams + sh::kShootList + sh::kListFirst + i * sh::kEntrySize;
+            g.Put<std::uint32_t>(entry, static_cast<std::uint32_t>(coop::protocol::ShooterValueType::vec3));
+            g.Put<std::uint64_t>(entry + sh::kEntryName, entry + sh::kEntryText);
+            g.Put<std::uint32_t>(entry + sh::kEntryNameRoom, sh::kEntryTextRoom);
+            const std::string name(60, static_cast<char>('a' + i));
+            g.Write(entry + sh::kEntryText, name.data(), name.size());
+        }
         g.Put<std::uint32_t>(kParams + sh::kShootKey, kChemicalArea);
         g.Put<float>(kParams + 0x198c, x);
         out[1] = Call(Kind::shoot, 1);
@@ -104,6 +115,7 @@ struct Game {
     Table t;
     std::uint64_t record = 0;
     std::optional<std::int32_t> local;
+    std::uint32_t values = 0;  // in the shoot call's list
 };
 
 Fields OwnersField(float x) {
@@ -193,4 +205,47 @@ TEST_CASE("an owner's field is not made late, not replayed to a newcomer, and so
     gone.t.Publish({});
     CHECK_FALSE(gone.OwnField(1.0f)[1].skip);
     CHECK_FALSE(gone.t.OwnerFields(kPart, 1000));
+}
+
+TEST_CASE("a field whose shot does not fly here does not hold back the next one of the same boss") {
+    Game copy(Role::copy, 1);  // our record 1 flies, 0 is asleep
+    copy.t.Receive(kPart, Fields{}, 1000);
+    Fields sent = OwnersField(12.5f);  // of record 0
+    Field second = sent.recent[0];
+    second.seq = second.shoot.seq = sent.seq = 2;
+    second.shot_index = 1;
+    const float x = 20.0f;
+    std::memcpy(second.tail.data(), &x, sizeof x);
+    sent.recent.push_back(second);
+    copy.t.Receive(kPart, sent, 1000);
+    const auto same = [](std::uint64_t, std::uint32_t, std::int32_t index) { return std::optional(index); };
+    REQUIRE(copy.t.Step(copy.g, false, 0, kMain, 1010, same));  // (its block)
+    const auto c = copy.t.Step(copy.g, true, kBlock, kMain, 1010, same);
+    REQUIRE(c);
+    CHECK(c->function == kMain + sh::kPrepare);
+    CHECK(copy.g.Get<float>(c->x[1] + sh::kPrepareTail) == x);
+    // The first is still waited for, then left out.
+    REQUIRE(copy.t.Step(copy.g, true, 0, kMain, 1010, same));
+    CHECK_FALSE(copy.t.Step(copy.g, true, 1, kMain, 1010, same));
+    CHECK(copy.t.GetCounts().made == 1);
+    CHECK_FALSE(copy.t.Step(copy.g, false, 0, kMain, 1001 + kWaitMs, same));
+    CHECK(copy.t.GetCounts().missed == 1);
+}
+
+TEST_CASE("fields too large for one sample: the oldest are left out, the boss's sample still goes") {
+    Game owner(Role::owner, 0);
+    owner.values = coop::protocol::kMaxShooterBodyValues;
+    for (float x : {1.0f, 2.0f, 3.0f}) owner.OwnField(x);
+    coop::protocol::ObjectSample s;
+    s.id = {coop::protocol::ObjectKind::placed, 0, 0x1234};
+    s.epoch = 3;
+    s.state.time = {100, 1};
+    s.state.shot_fields = owner.t.OwnerFields(kPart, 1100);
+    REQUIRE(s.state.shot_fields);
+    CHECK(s.state.shot_fields->seq == 3);
+    REQUIRE_FALSE(s.state.shot_fields->recent.empty());
+    CHECK(s.state.shot_fields->recent.back().seq == 3);
+    CHECK(s.state.shot_fields->recent.back().shoot.list.size() == coop::protocol::kMaxShooterBodyValues);
+    std::vector<std::uint8_t> bytes;
+    CHECK(coop::protocol::encode(s, bytes) == coop::protocol::Error::none);
 }

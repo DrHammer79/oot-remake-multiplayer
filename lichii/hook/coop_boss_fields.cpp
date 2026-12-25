@@ -207,11 +207,16 @@ std::optional<Fields> Table::OwnerFields(std::uint64_t part, std::uint64_t now_m
     const Entry& e = it->second;
     Fields out;
     out.seq = e.mine.seq;
-    for (std::size_t i = 0; i < e.mine.recent.size(); ++i) {
-        if (now_ms - e.mine_at[i] < kKeepMs) {
-            out.recent.push_back(e.mine.recent[i]);
+    // The newest that fit in one sample (check_shot_fields): over the limit the boss's whole sample would not go.
+    std::size_t bytes = 0;
+    for (std::size_t i = e.mine.recent.size(); i-- > 0 && now_ms - e.mine_at[i] < kKeepMs;) {
+        bytes += coop::protocol::ShooterBodyBytes(e.mine.recent[i].shoot);
+        if (bytes > coop::protocol::kMaxShooterBodyBytes) {
+            break;
         }
+        out.recent.push_back(e.mine.recent[i]);
     }
+    std::reverse(out.recent.begin(), out.recent.end());
     return out;
 }
 
@@ -276,19 +281,23 @@ std::optional<CoopPuppet::Call> Table::Step(CoopPuppet::Guest& guest, bool after
         if (e.queue.empty() || (shooter = ShooterOf(guest, part)) == 0) {
             continue;
         }
-        const Field& f = e.queue.front().field;
-        // The owner's record is another number here; one that is not known (shot before we came): the one that flies.
-        std::optional<std::int32_t> index = local ? local(part, f.shot_key, f.shot_index) : std::nullopt;
-        for (std::int32_t i = 0; !index && i < 32; ++i) {
-            if (Flies(guest, shooter, f.shot_key, i)) {
-                index = i;
+        // The first whose shot flies here: one that does not must not hold back the later ones (a volley's balls).
+        std::uint64_t own = 0;
+        const auto todo = std::find_if(e.queue.begin(), e.queue.end(), [&](const Todo& t) {
+            const Field& f = t.field;
+            // The owner's record is another number here; one not known (shot before we came): the one that flies.
+            std::optional<std::int32_t> index = local ? local(part, f.shot_key, f.shot_index) : std::nullopt;
+            for (std::int32_t i = 0; !index && i < 32; ++i) {
+                if (Flies(guest, shooter, f.shot_key, i)) {
+                    index = i;
+                }
             }
-        }
-        if (!index || !Flies(guest, shooter, f.shot_key, *index)) {
-            continue;
-        }
-        const std::uint64_t own = ShooterOf(guest, CoopShotReflect::RecordShot(guest, shooter, f.shot_key, *index));
-        if (own == 0) {
+            own = index && Flies(guest, shooter, f.shot_key, *index)
+                      ? ShooterOf(guest, CoopShotReflect::RecordShot(guest, shooter, f.shot_key, *index))
+                      : 0;
+            return own != 0;
+        });
+        if (todo == e.queue.end()) {
             continue;
         }
         CoopPuppet::Call c;
@@ -298,8 +307,8 @@ std::optional<CoopPuppet::Call> Table::Step(CoopPuppet::Guest& guest, bool after
             pending_ = Pending::malloc;
             return c;
         }
-        making_ = f;
-        e.queue.pop_front();
+        making_ = todo->field;
+        e.queue.erase(todo);
         CoopBossShooter::Shot shot;
         shot.seq = making_.seq;
         shot.kind = Kind::prepare;

@@ -155,8 +155,8 @@ struct Seen {
     std::optional<coop::protocol::BossShooterCalls> shooter;
     // design-ganon-copy-shots-0144: the same calls' bodies (component 39).
     std::optional<coop::protocol::BossShooterBodies> shooter_body{};
-    // fix-twinrova-beam (coop_boss_look.h): for one of ours, where its look-IK bones turn (component 45).
     std::optional<coop::protocol::ShotFields> shot_fields{};  // fix-twinrova-field: what its shots left (component 51)
+    // fix-twinrova-beam (coop_boss_look.h): for one of ours, where its look-IK bones turn (component 45).
     std::optional<coop::protocol::BossLookIk> look_ik{};
     // Row 149 (coop_brain_state.h): for one of ours, the move state in its AI blackboard (sent in its samples,
     // component 25).
@@ -2244,9 +2244,9 @@ public:
     // The final rally volley (component 44): for our copies (by address), who has sent a ball back by the owner's newest
     // sample (0: nobody), kept for a hand-over to us.
     std::vector<std::pair<std::uint64_t, std::uint16_t>> RallyDoneIn() const;
-    // The bodies that came with a copy's owner's calls, its newest few (nullptr: none).
     // fix-twinrova-field: the fields the shots of other games' bosses left (component 51), by our copy's address.
     std::vector<std::pair<std::uint64_t, coop::protocol::ShotFields>> ShotFieldsIn() const;
+    // The bodies that came with a copy's owner's calls, its newest few (nullptr: none).
     const coop::protocol::BossShooterBodies* BossShooterBodiesIn(std::uint64_t address) const;
     // Row 149 (coop_brain_state.h): the last owner's blackboard move state (by address), for our copies and for one
     // just made ours (until our own values are sent).
