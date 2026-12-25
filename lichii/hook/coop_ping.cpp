@@ -81,6 +81,10 @@ PadRule::Out PadRule::Step(std::uint64_t buttons, std::uint64_t zl_bit, std::uin
         ours_ = true;
         out.ping = true;
     }
+    // The forms button joins a press we took: both sticks in is the game's chord, so the press is given back.
+    if ((buttons & other_bits) != 0) {
+        ours_ = false;
+    }
     held_ = held;
     if (ours_) {
         out.buttons &= ~ping_bit;

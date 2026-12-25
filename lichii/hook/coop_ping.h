@@ -86,7 +86,10 @@ public:
     void Own(std::uint8_t player, const Ping& ping, std::uint64_t now_ms);
     // The ones still on, in `scene`, by player number. Players not in `present` are forgotten.
     std::vector<Shown> Live(std::uint64_t now_ms, std::uint32_t scene, std::span<const std::uint8_t> present);
-    void Clear() { entries_.clear(); }
+    // Nothing is shown any more; what was seen is kept, so a value the sender still holds is not a new ping (a load).
+    void Clear() {
+        for (auto& [player, e] : entries_) e.ping.reset();
+    }
 
 private:
     struct Entry {
