@@ -19,6 +19,13 @@ constexpr std::uint64_t kGohma = 0x1000;
 const char* kDie = "Work/Event/EventSetting/InsideTheDekuTree_BossDie.engine__event__EventSettingParam.gyml";
 }  // namespace
 
+namespace {
+// Asked on and on from `from` until just before `to`, as the game does: held all along.
+void HeldUntil(Book& b, const char* request, std::uint64_t from, std::uint64_t to) {
+    for (std::uint64_t t = from; t < to; t += kS) CHECK(b.Gate(request, t) == Verdict::hold);
+}
+}  // namespace
+
 TEST_CASE("boss ask P1: a copy's death request waits for its owner's ask, then passes once (C1)") {
     Book b;
     const std::vector<Boss> bosses{{kGohma, "Enemy_DungeonBoss_Gohma", true}};
@@ -44,7 +51,9 @@ TEST_CASE("boss ask P1: never stuck, never another request, ours passes, no copy
     Book b;
     std::vector<Boss> bosses{{kGohma, "Enemy_DungeonBoss_Gohma", true}};
     b.Publish(bosses);
-    CHECK(b.Gate(kDie, 1 * kS) == Verdict::hold);
+    for (std::uint64_t t = 1 * kS; t < 1 * kS + CoopBossAsk::kHoldMaxUs; t += kS) {  // (asked on and on, as the game does)
+        CHECK(b.Gate(kDie, t) == Verdict::hold);
+    }
     CHECK(b.Gate(kDie, 1 * kS + CoopBossAsk::kHoldMaxUs - 1) == Verdict::hold);
     CHECK(b.Gate(kDie, 1 * kS + CoopBossAsk::kHoldMaxUs) == Verdict::held_too_long);
     // A door, a story scene, another boss's scene: untouched.
@@ -225,11 +234,11 @@ TEST_CASE("fix-gohma-host-no-drop-scene-0152: one start per owner ask, by the co
     SUBCASE("another copy of hers after a wipe: its hold starts anew, not from the first try's") {
         CHECK(b.Gate(kAppear, 1 * kS) == Verdict::hold);
         b.Publish(std::vector<Boss>{{0x1100, "Enemy_DungeonBoss_Gohma", true}});
-        CHECK(b.Gate(kAppear, 1 * kS + CoopBossAsk::kHoldMaxUs) == Verdict::hold);
-        CHECK(b.Gate(kAppear, 1 * kS + 2 * CoopBossAsk::kHoldMaxUs) == Verdict::held_too_long);
+        HeldUntil(b, kAppear, 2 * kS, 2 * kS + CoopBossAsk::kHoldMaxUs);
+        CHECK(b.Gate(kAppear, 2 * kS + CoopBossAsk::kHoldMaxUs) == Verdict::held_too_long);
     }
     SUBCASE("no word of her owner ever comes: held 90 s at most") {
-        CHECK(b.Gate(kAppear, 1 * kS) == Verdict::hold);
+        HeldUntil(b, kAppear, 1 * kS, 1 * kS + CoopBossAsk::kHoldMaxUs);
         CHECK(b.Gate(kAppear, 1 * kS + CoopBossAsk::kHoldMaxUs) == Verdict::held_too_long);
     }
     SUBCASE("Solo: nothing published, every request passes") {
@@ -266,7 +275,7 @@ TEST_CASE("fix-gohma-one-starter-0152: a copy's Appear that passed unasked is he
         CHECK(other.Gate(kAppear, 10 * kS + 50'000) == Verdict::owner_asked);
     }
     SUBCASE("the 90 s backstop's pass too") {
-        CHECK(b.Gate(kAppear, 1 * kS) == Verdict::hold);
+        HeldUntil(b, kAppear, 1 * kS, 1 * kS + CoopBossAsk::kHoldMaxUs);
         CHECK(b.Gate(kAppear, 1 * kS + CoopBossAsk::kHoldMaxUs) == Verdict::held_too_long);
         b.Publish(ours, 2 * kS + CoopBossAsk::kHoldMaxUs);
         CHECK(b.OutFor(kGohma, 2 * kS + CoopBossAsk::kHoldMaxUs, nullptr));
@@ -349,4 +358,100 @@ TEST_CASE("fix-twinrova-merge-0144: a dead copy's MiddleDemo passes at 5 s, a li
     alive.Publish(std::vector<Boss>{{0x7000, "Enemy_DungeonBoss_Kotake", true, false}});
     CHECK(alive.Gate(kMerge, 1 * kS) == Verdict::hold);
     CHECK(alive.Gate(kMerge, 61 * kS) == Verdict::hold);
+}
+
+namespace {
+// The end lines of a scene's waits ("boss: X's scene waited ...").
+std::vector<std::string> Ends(Book& b) {
+    std::vector<std::string> out;
+    for (auto& line : b.TakeLines()) {
+        if (line.find("'s scene waited ") != std::string::npos) out.push_back(line);
+    }
+    return out;
+}
+}  // namespace
+
+TEST_CASE("hold-reasons-a347: a wait that ends with no scene says why, once") {
+    const std::vector<Boss> copy{{kGohma, "Enemy_DungeonBoss_Gohma", true}};
+    const auto held = [&](Book& b) {
+        b.Publish(copy);
+        CHECK(b.Gate(kDie, 1 * kS) == Verdict::hold);
+        CHECK(b.Gate(kDie, 3 * kS) == Verdict::hold);
+        b.Publish(copy);
+        CHECK(Ends(b).empty());  // (still waiting)
+    };
+    const auto one = [](Book& b, const char* why) {
+        const auto ends = Ends(b);
+        REQUIRE(ends.size() == 1);
+        CHECK(ends[0] == std::string("boss: InsideTheDekuTree_BossDie's scene waited 2.0 s for its owner: "
+                                     "not started here: ") + why);
+    };
+    Book ours;
+    held(ours);
+    ours.Publish(std::vector<Boss>{{kGohma, "Enemy_DungeonBoss_Gohma", false}});
+    one(ours, "the boss is ours now, our game decides");
+
+    Book gone;  // (another boss's copy is still here)
+    held(gone);
+    gone.Publish(std::vector<Boss>{{0x7000, "Enemy_DungeonBoss_Kotake", true}});
+    one(gone, "the boss is gone from our game");
+
+    Book again;  // a load or a wipe between two walks: another copy of the same name
+    held(again);
+    again.Publish(std::vector<Boss>{{kGohma + 0x100, "Enemy_DungeonBoss_Gohma", true}});
+    one(again, "the boss is gone from our game");
+
+    Book over;
+    held(over);
+    over.Forget();
+    one(over, "the session is over");
+    over.Forget();
+    CHECK(Ends(over).empty());
+
+    Book quiet;
+    held(quiet);
+    quiet.Step(3 * kS + CoopBossAsk::kAskGapUs - 1);
+    CHECK(Ends(quiet).empty());
+    quiet.Step(3 * kS + CoopBossAsk::kAskGapUs);
+    one(quiet, "our game stopped asking");
+}
+
+TEST_CASE("hold-reasons-a347: a new ask after a quiet time waits its own full time") {
+    Book b;
+    b.Publish(std::vector<Boss>{{kGohma, "Enemy_DungeonBoss_Gohma", true, true}});  // (dead: 5 s backstop)
+    CHECK(b.Gate(kDie, 1 * kS) == Verdict::hold);
+    CHECK(b.Gate(kDie, 60 * kS) == Verdict::hold);  // (let through at once before: the old wait's age)
+    CHECK(b.Gate(kDie, 60 * kS + CoopBossAsk::kHoldDeadUs) == Verdict::held_too_long);
+    CHECK(Ends(b).size() == 2);
+    // Let through: no second end line when its boss goes, and none for a wait its owner's ask ended.
+    b.Publish({});
+    CHECK(Ends(b).empty());
+}
+
+TEST_CASE("hold-reasons-a347: a repeat of a used ask is named so, not 'no owner ask yet'") {
+    Book b;
+    b.Publish(std::vector<Boss>{{kGohma, "Enemy_DungeonBoss_Gohma", true}});
+    b.MarkIn(kGohma, 1, 1 * kS);
+    CHECK(b.Gate(kDie, 1 * kS) == Verdict::owner_asked);
+    b.TakeLines();
+    CHECK(b.Gate(kDie, 1 * kS + CoopBossAsk::kPassUs) == Verdict::hold);
+    const auto lines = b.TakeLines();
+    REQUIRE(lines.size() == 1);
+    CHECK(lines[0].find("used already") != std::string::npos);
+}
+
+TEST_CASE("hold-reasons-a347: a copy that came while another waited does not take over its age") {
+    const Boss old_copy{kGohma, "Enemy_DungeonBoss_Gohma", true};
+    const Boss new_copy{kGohma + 0x100, "Enemy_DungeonBoss_Gohma", true};
+    Book b;
+    b.Publish(std::vector<Boss>{old_copy});
+    HeldUntil(b, kDie, 1 * kS, 60 * kS);
+    b.Publish(std::vector<Boss>{old_copy, new_copy});  // (a walk that saw both, the old one on its way out)
+    CHECK(b.Gate(kDie, 60 * kS) == Verdict::hold);
+    b.Publish(std::vector<Boss>{new_copy});
+    const auto ends = Ends(b);
+    REQUIRE(ends.size() == 1);
+    CHECK(ends[0].find("the boss is gone from our game") != std::string::npos);
+    HeldUntil(b, kDie, 61 * kS, 61 * kS + CoopBossAsk::kHoldMaxUs);
+    CHECK(b.Gate(kDie, 61 * kS + CoopBossAsk::kHoldMaxUs) == Verdict::held_too_long);
 }
