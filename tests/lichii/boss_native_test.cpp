@@ -7773,6 +7773,16 @@ TEST_CASE("meg-wipe-0153: Meg made ours with her doubles alive goes home first, 
         CHECK(noted("verbs 0 frames after her way home: brain 12 -> 16"));
         CHECK(noted("brain 16 -> 12"));
     }
+    {
+        // Made ours, and the session ends before her way home was asked: both still come.
+        Table t;
+        copied(t);
+        t.Publish({meg(Role::owner, "Wait")});
+        t.EndSession();
+        t.Publish({});
+        CHECK(alone(t, 10) == std::optional<std::uint64_t>(16));
+        CHECK(alone(t, kMegHomeSteps + 10) == std::optional<std::uint64_t>(12));
+    }
     // Every other boss, and Meg outside her fight: the verb it is in, as before.
     CHECK(RechooseVerb("Enemy_DungeonBoss_Dodongo", 12) == 12);
     CHECK(RechooseVerb("Enemy_MiddleBoss_Poe_Meg", 16) == 16);

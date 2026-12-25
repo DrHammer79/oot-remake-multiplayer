@@ -2170,8 +2170,9 @@ std::vector<std::uint64_t> Table::EndSession() {
     early_.clear();  // B3 (3.4): the table is emptied (its released entries aside)
     std::map<std::uint64_t, Entry> kept;
     for (auto& [bsa, e] : by_bsa_) {
-        if (e.role == Role::owner && e.home_until != 0 && !e.dying) {
-            // meg-wipe-0153: ours already and sent home by us: her fight still comes.
+        if (e.role == Role::owner && e.name == "Enemy_MiddleBoss_Poe_Meg" && (e.home_until != 0 || e.rechoose) &&
+            !e.dying) {
+            // meg-wipe-0153: ours already and sent home by us, or about to be: her fight still comes.
             e.released = true;
             e.released_at = steps_;
             kept.emplace(bsa, std::move(e));
