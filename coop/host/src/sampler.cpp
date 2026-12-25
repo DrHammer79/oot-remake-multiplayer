@@ -74,7 +74,9 @@ std::uint8_t status_bits(std::uint8_t previous, const std::optional<PlayerReadin
     // G1 (event_owner.hpp): only an event our Link is in. Another player's event replayed here
     // and our free Ocarina (its take-out is a plain event, ~4 s: issue 86) do not hold our puppet
     // in the other games.
-    set(st::in_cutscene, our_link_in_event(*reading->event_running, reading->event_whose));
+    const bool in_event = our_link_in_event(*reading->event_running, reading->event_whose);
+    set(st::in_cutscene, in_event);
+    set(st::passage, in_event && reading->event_passage);
   }
   const bool menu = play && reading->in_menu.value_or(false) && !reading->menu_world_runs;
   set(st::in_menu, menu);
