@@ -35,6 +35,7 @@ struct Glue {
     View view;
     std::vector<std::string> lines;
     std::vector<std::string> own_told;  // this game's failing lines already in chat (each once until it passes)
+    bool page_open = false;             // the setup page shows in this game (SetPageOpen)
     std::string started_line;           // the last Start's "hv setup:" line, as logged (Copy setup)
     std::vector<std::pair<std::uint8_t, std::string>> names;  // the session's players by the last HV_PREFLIGHT
 
@@ -151,21 +152,22 @@ void OnEvent(const coop::net::Event& event, coop::net::Client& client) {
                                    [&](std::uint8_t n) { return NameOf(client, n); })) {
             LOG_INFO(Core, "coop: {}", fail);
         }
-        // Once per failing check: the line in this player's chat, with what to change.
-        const std::vector<std::string> own = CoopHvSetup::OwnLines(*p, self);
-        bool said = false;
-        for (const std::string& line : own) {
-            if (std::find(g.own_told.begin(), g.own_told.end(), line) != g.own_told.end()) continue;
-            if (!std::exchange(said, true)) g.Line("Your game is not ready for Heroes vs Villains.");
-            g.Line(line);
+        // Once per failing check, on the setup page or for a Start: the line in this player's chat, with what to change.
+        for (std::string& line : CoopHvSetup::LinesToTell(*p, self, g.page_open || g.view.starting, g.own_told)) {
+            g.Line(std::move(line));
         }
-        g.own_told = own;
         g.names.clear();
         for (const auto& c : p->players) g.names.emplace_back(c.player, NameOf(client, c.player));
         g.view.preflight = *p;
         g.view.self = self;
         g.view.starting = false;
     }
+}
+
+void SetPageOpen(bool open) {
+    Glue& g = TheGlue();
+    std::lock_guard lock(g.mutex);
+    g.page_open = open;
 }
 
 std::vector<std::string> TakeLines() {
