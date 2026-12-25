@@ -99,7 +99,9 @@ struct Shared {
     // For the X / B hold's line: our Link's controller move state (2 = Free; -1 unread) and the speed calls made.
     std::atomic<std::int32_t> link_state{-1};
     std::atomic<std::uint32_t> speed_calls{0};
-    std::atomic<std::uint32_t> steps{0}, ray_hits{0};  // of X and B: height steps made, rays that hit
+    std::atomic<std::uint32_t> steps{0}, ray_hits{0}, slides{0};  // of X and B: steps made, rays that hit, steps aside
+    std::atomic<float> hit_fraction{-1.0f};  // the last such hit
+    std::array<std::atomic<float>, 3> hit_normal{};
     // Frame -> caller, and the walk -> caller.
     std::mutex mutex;
     std::uint64_t main = 0;
@@ -362,7 +364,8 @@ private:
     }
 
     // A291: X and B, one step a frame (sp::Rise): the game's ray first, then its own setter as far as the ray is free
-    // (sp::RiseTo). The height alone is written: x and z stay where his walk has taken him. No ray, no step.
+    // (sp::RiseTo). x and z stay where his walk has taken him, but at a wall that leans
+    // into the ray he goes aside from it (sp::SlideOf). No ray, no step.
     void Height(CoopPuppet::Guest& guest) {
         std::array<float, 3> at{};
         const std::uint64_t place = link_ + CoopPuppet::addr::kActorPosition;
@@ -375,32 +378,89 @@ private:
             Say(*ray_known_ ? "X and B: the game's ray cast is known" : "X and B off: the game's ray cast is not the known one");
         }
         const sp::RiseRay ray = sp::RayOf(y, *to);
+        if (!*ray_known_) return;
+        const std::array<float, 3> from{at[0], ray.from, at[2]};
+        Cast(guest, from, {at[0], ray.to, at[2]}, false, [this, at, from, y, to = *to](CoopPuppet::Guest& now, const Hit& h) {
+            Shared& s = TheShared();
+            if (h.hit) {
+                s.ray_hits.fetch_add(1, std::memory_order_relaxed);
+                s.hit_fraction.store(h.fraction, std::memory_order_relaxed);
+                for (std::size_t i = 0; i < 3; ++i) s.hit_normal[i].store(h.normal[i], std::memory_order_relaxed);
+            }
+            const auto end = sp::RiseTo(y, to, h.hit, h.fraction);
+            std::array<float, 3> put = at;
+            if (end) put[1] = *end;
+            const auto slide = h.hit && end != to ? sp::SlideOf(y, to, h.fraction, h.normal) : std::nullopt;
+            if (!slide) {
+                if (end) Put(now, put);
+                return;
+            }
+            Aside(now, from, put, *slide, true);
+        });
+    }
+
+    struct Hit {
+        bool hit = false;
+        float fraction = -1.0f;
+        std::array<float, 3> normal{};
+    };
+    // One ray of the game's against the ground; `then` gets its answer, never called when there is none.
+    template <class Then>
+    void Cast(CoopPuppet::Guest& guest, const std::array<float, 3>& from, const std::array<float, 3>& to, bool next,
+              Then then) {
         const std::uint64_t ray_at = block_ + kBlockRay;
-        if (!*ray_known_ || !CoopGroundRay::Write(guest, main_, ray_at, {at[0], ray.from, at[2]}, {at[0], ray.to, at[2]})) {
-            return;
-        }
+        if (!CoopGroundRay::Write(guest, main_, ray_at, from, to)) return;
         CoopPuppet::Call cast;
         cast.function = main_ + CoopGroundRay::kCast;
         cast.x[0] = ray_at;
         cast.x[1] = 0;
-        calls_.push_back({cast, [this, y, to = *to, ray_at, place](CoopPuppet::Guest& now) {
-                              std::uint8_t hit = 0;
-                              float fraction = -1.0f;
-                              if (!now.Read(ray_at + CoopGroundRay::kHit, &hit, sizeof hit) ||
-                                  !now.Read(ray_at + CoopGroundRay::kFraction, &fraction, sizeof fraction)) {
-                                  return;
-                              }
-                              const bool held = (hit & 1) != 0;
-                              if (held) TheShared().ray_hits.fetch_add(1, std::memory_order_relaxed);
-                              const auto end = sp::RiseTo(y, to, held, fraction);
-                              if (!end || !now.Write(place + 4, &*end, sizeof *end)) return;
-                              TheShared().steps.fetch_add(1, std::memory_order_relaxed);
-                              CoopPuppet::Call put;
-                              put.function = main_ + CoopPuppet::addr::kSetMatrix;
-                              put.x[0] = link_;
-                              put.x[1] = 0;
-                              calls_.push_front({put, nullptr});
-                          }});
+        const auto answer = [ray_at, then](CoopPuppet::Guest& now) {
+            std::uint8_t hit = 0;
+            Hit h;
+            if (!now.Read(ray_at + CoopGroundRay::kHit, &hit, sizeof hit) ||
+                !now.Read(ray_at + CoopGroundRay::kFraction, &h.fraction, sizeof h.fraction) ||
+                !now.Read(ray_at + CoopGroundRay::kNormal, h.normal.data(), sizeof h.normal)) {
+                return;
+            }
+            h.hit = (hit & 1) != 0;
+            then(now, h);
+        };
+        if (next) {
+            calls_.push_front({cast, answer});
+        } else {
+            calls_.push_back({cast, answer});
+        }
+    }
+
+    // The way aside first, from the middle of his body: what is there turns the slide along it once (a corner), and a
+    // second hit ends it. `put` is where he goes without it.
+    void Aside(CoopPuppet::Guest& guest, const std::array<float, 3>& from, const std::array<float, 3>& put,
+               const sp::Slide& slide, bool turn) {
+        const sp::Slide reach = sp::SlideReach(slide);
+        Cast(guest, from, {from[0] + reach.x, from[1], from[2] + reach.z}, true,
+             [this, from, put, slide, turn](CoopPuppet::Guest& now, const Hit& h) {
+                 if (!h.hit) {
+                     TheShared().slides.fetch_add(1, std::memory_order_relaxed);
+                     Put(now, {put[0] + slide.x, put[1], put[2] + slide.z});
+                     return;
+                 }
+                 const auto along = turn ? sp::SlideAlong(slide, h.normal) : std::nullopt;
+                 if (along) {
+                     Aside(now, from, put, *along, false);
+                 } else if (put[1] != from[1] - sp::kRayMiddleM) {
+                     Put(now, put);
+                 }
+             });
+    }
+
+    void Put(CoopPuppet::Guest& now, const std::array<float, 3>& at) {
+        if (!now.Write(link_ + CoopPuppet::addr::kActorPosition, at.data(), sizeof at)) return;
+        TheShared().steps.fetch_add(1, std::memory_order_relaxed);
+        CoopPuppet::Call put;
+        put.function = main_ + CoopPuppet::addr::kSetMatrix;
+        put.x[0] = link_;
+        put.x[1] = 0;
+        calls_.push_front({put, nullptr});
     }
 
     // The game's perception switch on our Link's emitter, as CoopDbno::Body's unseen, with our own key.
@@ -478,7 +538,7 @@ struct Game {
     int vertical = 0;              // fix-hv-spirit-415-0141: X held (1), B held (-1), neither (0)
     std::uint64_t hold_ms = 0;     // ... since
     std::uint32_t hold_calls = 0;  // Shared::speed_calls then
-    std::uint32_t hold_steps = 0, hold_hits = 0;  // Shared::steps and ray_hits then
+    std::uint32_t hold_steps = 0, hold_hits = 0, hold_slides = 0;  // Shared::steps, ray_hits, slides then
     std::optional<float> hold_y;   // ... our Link's height then
     // fix-hv-barrier (lane NEXT2-110: the spirit held at every height by something unseen): the stick or X/B asks to
     // move and our Link makes little of that way (sp::Stuck): said once with what the lane needs.
@@ -973,13 +1033,19 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<st
                 std::to_string(s.link_state.load(std::memory_order_relaxed)) + ", " +
                 std::to_string(s.speed_calls.load(std::memory_order_relaxed) - g.hold_calls) + " speed calls, " +
                 std::to_string(s.steps.load(std::memory_order_relaxed) - g.hold_steps) + " steps, " +
-                std::to_string(s.ray_hits.load(std::memory_order_relaxed) - g.hold_hits) + " rays hit)");
+                std::to_string(s.ray_hits.load(std::memory_order_relaxed) - g.hold_hits) + " rays hit, " +
+                std::to_string(s.slides.load(std::memory_order_relaxed) - g.hold_slides) + " aside; last hit at " +
+                std::to_string(s.hit_fraction.load(std::memory_order_relaxed)) + " of the ray, normal " +
+                std::to_string(s.hit_normal[0].load(std::memory_order_relaxed)) + " " +
+                std::to_string(s.hit_normal[1].load(std::memory_order_relaxed)) + " " +
+                std::to_string(s.hit_normal[2].load(std::memory_order_relaxed)) + ")");
         }
         g.vertical = vertical;
         g.hold_ms = now;
         g.hold_calls = s.speed_calls.load(std::memory_order_relaxed);
         g.hold_steps = s.steps.load(std::memory_order_relaxed);
         g.hold_hits = s.ray_hits.load(std::memory_order_relaxed);
+        g.hold_slides = s.slides.load(std::memory_order_relaxed);
         g.hold_y = position ? std::optional<float>((*position)[1]) : std::nullopt;
     }
     const sp::FairyStep fairy = sp::FairyStepOf(active, position.has_value(), g.was_active);

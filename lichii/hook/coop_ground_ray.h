@@ -36,7 +36,7 @@ inline constexpr std::uint64_t kHitOnlyGround = 0x1a;
 inline constexpr std::uint32_t kRayLayer = 4;            // main+0x27164b8 (not 0xe: that hits nothing)
 inline constexpr std::uint64_t kMaskClear = 0xc000;       // main+0xdf714
 inline constexpr std::size_t kBytes = 0x180;
-inline constexpr std::size_t kHit = 0x20, kFraction = 0x3c;
+inline constexpr std::size_t kHit = 0x20, kNormal = 0x30, kFraction = 0x3c;
 
 using Point = std::array<float, 3>;
 

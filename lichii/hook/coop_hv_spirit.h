@@ -357,6 +357,22 @@ struct RiseRay {
 RiseRay RayOf(float y, float to);
 // The height the step ends at: `to`, or short of the hit at `fraction` of the ray. Nothing: no room, he stays.
 std::optional<float> RiseTo(float y, float to, bool hit, float fraction);
+// NEXT323: a wall that leans over him (or out under him) is in the way of the same ray, and taken for a ceiling it left
+// him with no X and no B beside it. A step held by a hit steeper than kSteepNormalY goes aside instead, away from the
+// wall and no further than the next step needs; the height is still only ever what a ray found free.
+inline constexpr float kSteepNormalY = 0.7f;  // a floor or a roof is flatter than 45 degrees: he stays at it
+inline constexpr float kSlideMinM = 0.02f, kSlideMaxM = 0.2f;  // a frame
+inline constexpr float kSlideBodyM = 0.3f;    // kept from what is beside him on the way
+struct Slide {
+    float x = 0.0f, z = 0.0f;
+};
+// How far aside for the step from `y` to `to`, for a hit at `fraction` with the surface's `normal`. Nothing: a floor or
+// a roof, or no answer.
+std::optional<Slide> SlideOf(float y, float to, float fraction, const CoopDbno::Vec3& normal);
+// Where the ray for a slide ends, from the middle of his body.
+Slide SlideReach(const Slide& s);
+// The slide along what that ray hit instead of into it. Nothing: no way left.
+std::optional<Slide> SlideAlong(const Slide& s, const CoopDbno::Vec3& normal);
 
 // What a frame does with our own fairy (the PLAYER_FORM said and the copy on our game). A spirit whose place is not
 // known this frame (a load) keeps both as they are: only leaving the spirit clears them.
