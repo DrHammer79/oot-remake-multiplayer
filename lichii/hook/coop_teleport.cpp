@@ -891,7 +891,7 @@ bool LetGoWanted(const Local& local, bool map_held, bool travelling) {
 
 // carried-warp-269 (coop_teleport.h).
 bool HeldRefuses(HeldNow held, std::string_view name) {
-    return held == HeldNow::hands && name.empty();  // red: nothing refused yet
+    return held == HeldNow::hands || (held == HeldNow::landing && name == kMapChangeEvent);
 }
 
 bool AskerRepeats(std::string_view name) {
@@ -1027,7 +1027,7 @@ void MapAsk::Asked(std::uint64_t now_us) {
 }
 
 MapAsk::Act MapAsk::Tick(const Local& local, bool game, std::uint64_t now_us) {
-    if (relayed_from_ && phase_ == Phase::none && asks_ == 0 &&
+    if (relayed_from_ && phase_ == Phase::held && asks_ == 0 &&
         (local.loading_banc || local.load_pending || LoadReserved(local) ||
          (local.scene && *local.scene != *relayed_from_))) {
         Fail("the game changes the map itself");
