@@ -303,9 +303,12 @@ public:
     // kUnaskedUs (no session: what happened since is not known).
     static constexpr std::uint64_t kGoneLooks = 2;
     static constexpr std::uint64_t kGoneUs = 300'000;
-    static constexpr std::uint64_t kUnaskedUs = 3'000'000;
+    // (Long: a slow PC may freeze for seconds in a load, the old Link there before and after it.)
+    static constexpr std::uint64_t kUnaskedUs = 10'000'000;
     // Seen all this time under one other name: it is his scene, however he came (the old Link stands 2 s at most).
     static constexpr std::uint64_t kStandsUs = 10'000'000;
+    // The most one look adds to the two times above: a freeze is no time he was seen, or gone.
+    static constexpr std::uint64_t kLookMostUs = 500'000;
 
     // One look at the game's Links begins (a walk of the actor list, a frame), Links there or not, the scene named or not.
     void Look(std::uint64_t now_us);
@@ -324,8 +327,9 @@ private:
         std::uint64_t other_us = 0;
     };
     std::uint64_t look_ = 0;
-    std::uint64_t now_us_ = 0;
-    std::uint64_t before_us_ = 0;  // the look before this one
+    std::uint64_t now_us_ = 0;    // our own clock: the looks' time, each at most kLookMostUs
+    std::uint64_t asked_us_ = 0;  // the last look's real time
+    bool unasked_ = false;        // no look for kUnaskedUs before this one
     std::vector<Seen> seen_;  // the newest last: ours, and split screen's other Links, which a walk lists by the same names
 };
 

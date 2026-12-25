@@ -184,9 +184,11 @@ std::optional<Age> AgeOfScene(std::string_view scene) {
 }
 
 void LinkHome::Look(std::uint64_t now_us) {
+    const std::uint64_t since = now_us > asked_us_ ? now_us - asked_us_ : 0;
     ++look_;
-    before_us_ = now_us_;
-    now_us_ = now_us;
+    asked_us_ = now_us;
+    unasked_ = since >= kUnaskedUs;
+    now_us_ += std::min(since, kLookMostUs);
 }
 
 bool LinkHome::Here(std::string_view scene, std::uint64_t address, std::uint32_t id) {
@@ -206,7 +208,7 @@ bool LinkHome::Here(std::string_view scene, std::uint64_t address, std::uint32_t
         it = std::prev(seen_.end());
     } else {
         const bool gone = look_ - it->look > kGoneLooks && now_us_ - it->at_us >= kGoneUs;
-        const bool unasked = it->look != look_ && now_us_ - before_us_ >= kUnaskedUs;
+        const bool unasked = it->look != look_ && unasked_;
         if (gone || unasked) {
             it->scene.clear();  // he came back: the scene named next is his
             it->other.clear();
