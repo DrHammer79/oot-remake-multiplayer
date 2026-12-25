@@ -13,6 +13,10 @@ namespace {
 namespace ds = CoopDpadSlots;
 
 constexpr std::uint64_t kStaleMs = 500;    // no present frame for so long (a load): the pad is the game's
+// The guide the game shows for Navi (0x57f52eb8.Navi, a saved Bool). Its player status screen opens Pa_GuideCross_00 each
+// frame while this is set and closes it while not (main+0xa780fc: main+0xa76b10(guide 14 = Navi)): before it the HUD has
+// no D-pad at all, whatever the save holds.
+constexpr std::uint32_t kNaviGuideHash = 0x7be57cb0;
 constexpr std::uint64_t kOwnedMs = 1000;   // the owned items are read again after this long
 
 struct Shared {
@@ -82,6 +86,7 @@ void Frame(coop::host::WritableGameMemory* memory, bool play, std::optional<bool
         for (std::size_t i = 0; i < ds::kItems.size(); ++i) {
             if (flags.get_bool(hashes.flag[i]).value_or(false)) seen.owned |= 1ull << i;
         }
+        seen.cross = flags.get_bool(kNaviGuideHash).value_or(true);
         s.seen = seen;
         s.owned_ms = now_ms;
     }

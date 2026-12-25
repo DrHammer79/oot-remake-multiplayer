@@ -10,6 +10,8 @@
 //    lists (loaded, loading) of the objects, linked at object+8; ours is the one on our pane with the icon's vtable.
 //  - With nothing of its own for a direction (no mask, boots or ocarina) the game hides that direction's parts and gives
 //    no name: they are shown while our picture is there, and hidden again after it if the game still has nothing (A281).
+//  - Before Navi's guide the game keeps the whole cross closed (coop_dpad_game.cpp, kNaviGuideHash). It is left so, as
+//    without co-op, and the log says it: the pictures are set and show once the game opens the cross.
 //  - A name the game sets itself is kept as the game's own (for the way back, and for the masks, boots or ocarina put on
 //    another direction) and ours is set again.
 #pragma once
@@ -51,7 +53,8 @@ Shows ShowsFor(const CoopDpadSlots::Choices& choices, std::size_t age, bool with
 class Hud {
 public:
     // The game's thread, each frame. `layout`: the player status screen's while it runs, 0 none.
-    void Step(CoopNativeUi::Game& game, std::uint64_t layout, const Shows& shows);
+    // `cross`: the game has its D-pad on the HUD (CoopDpad::Seen::cross); only told in the log, the cross is the game's.
+    void Step(CoopNativeUi::Game& game, std::uint64_t layout, const Shows& shows, bool cross = true);
     std::vector<std::string> TakeLines() { return std::exchange(lines_, {}); }
 
 private:
@@ -81,6 +84,7 @@ private:
 
     std::array<Dir, CoopDpadSlots::kDirCount> dirs_;
     std::uint64_t block_ = 0, layout_ = 0;
+    bool cross_ = true;   // as last told
     bool stale_ = true;   // the objects are looked up again before the next call
     int usable_ = -1;   // the part set's words: -1 not read, 0 another build, 1 as checked
     std::vector<std::string> lines_;

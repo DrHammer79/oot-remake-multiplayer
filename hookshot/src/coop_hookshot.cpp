@@ -2856,7 +2856,8 @@ void NativeStep(void* ctx) {
         // (nothing seen, a load: told as no HUD, so its panes are found again before the next call to one)
         hud.Step(game, dpad ? CoopMapPage::StatusLayout() : 0,
                  dpad ? CoopDpadHud::ShowsFor(dpad->choices, dpad->seen.age, dpad->with_l, dpad->seen.owned)
-                      : CoopDpadHud::Shows{});
+                      : CoopDpadHud::Shows{},
+                 !dpad || dpad->seen.cross);
         for (const auto& l : hud.TakeLines()) LOG_INFO(Core, "coop: {}", l);
     }
     // design-trial-pictures-0145: the pack's made pick pictures, read once per start (coop_puppet.json "pick_icons",
