@@ -211,9 +211,15 @@ bool LocalEvent();
 // Trial of Courage (rca-trial-no-enemies-0144): whether Share(no session) still has a run's enemies to look after (the
 // run's end clears its list and marks), or the dev switch asks for its walk. Two atomic loads; any thread.
 bool RogueBusy();
+// Solo, only while a session's end is cleaned up (coop_hook.cpp), the present thread: our Link's actor and life, as the
+// session's walk notes them, and the life the down rules want written.
+void SoloLink(Core::System& system);
 // Solo play (no session), the present thread, every frame: a randomizer's Gold Skulltula items end after their get event
 // (coop_gs_item.h). `event_running`: an event runs in our game now.
 void GsItemsSolo(Core::System& system, bool event_running);
+// The play-test bridge's world list with no session at all (a game that never hosted or joined runs no sharing
+// walk): reads only, and only while the bridge asked for it (else one atomic load). Present thread.
+void PlaytestSolo(Core::System& system);
 
 // Network thread, from the session's on_event: takes the object messages.
 void OnEvent(const coop::net::Event& event);
@@ -232,6 +238,10 @@ unsigned TakeChestsOpenedTwice();
 // alive in the last walk of LICHII_COOP_OBJECTS (BossAlive); nothing when
 // no walk ran in the last 1.5 s, or its life is not read. Any thread.
 std::optional<bool> LastBossAlive(std::span<const std::string_view> bodies);
+// The same walk: whether our game has made the boss, a body of his standing on it (BossMade); nothing when unread.
+std::optional<bool> LastBossMade(std::span<const std::string_view> bodies);
+// The same walk: whether he is alive but off it, not deleted (BossAway); false when unread.
+bool LastBossAway(std::span<const std::string_view> bodies);
 // The same walk: whether LastBossAlive's false is a body read at life 0 (BossReadDead); false when unread.
 bool LastBossReadDead(std::span<const std::string_view> bodies);
 // The same walk: whether our game has no body of the boss any more (BossGone); false when unread.
@@ -244,11 +254,18 @@ bool LastBossLaterIsBoss(std::span<const std::string_view> first, std::span<cons
 std::optional<bool> LastBossHurt(std::span<const std::string_view> bodies);
 // The same walk: whether the boss is still in its pre-battle phase (BossPreBattle).
 std::optional<bool> LastBossPreBattle(std::span<const std::string_view> bodies);
+// The same walk: the animation the boss plays in its owner's game (ours: our body's; a copy: its owner's last sample,
+// NoteBossOwners); empty when not known.
+std::string LastBossOwnerShows(std::span<const std::string_view> bodies);
+void NoteBossOwners(std::vector<std::pair<std::uint64_t, std::string>> shows);
 // Whether our game owned the dungeon's boss in the last walk (nothing when it is not seen, or the walk is stale).
 std::optional<bool> LastBossOurs(std::span<const std::string_view> bodies);
 // The boss bodies our game is not ready to own (its intro not played here);
 // empty when none. Any thread; used by the next share.
 void SetUnreadyBosses(std::vector<std::string> bodies);
+// fix-gohma-one-starter-0152: the boss bodies whose door cutscene our game started and runs (Sync::SetStarter); empty
+// when none. Holds 1 s: said again at each tick of the boss glue. Any thread; used by the next share.
+void SetStarterBosses(std::vector<std::string> bodies);
 // The boss bodies whose death has begun in some game (player report #105): a refused hit is given to their Life
 // step after the wait (Sync::SetDying). `told`: those whose death another's game told while our copy still lives.
 // Any thread; used by the next share.

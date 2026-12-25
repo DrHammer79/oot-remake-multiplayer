@@ -172,6 +172,7 @@ bool RutoMetMend(std::optional<bool> hole_open, std::optional<std::uint32_t> ste
 namespace meg {
 inline constexpr std::uint32_t kStarted = 0x5a52cb64u;  // ForestTemple_MegBattleStart
 inline constexpr std::uint32_t kBeaten = 0x53a6cb87u;   // ForestTemple_DefeatMeg
+inline constexpr std::string_view kScene = "ForestTemple";
 inline constexpr std::string_view kStart = "Dm_ForestTemple_0015";
 inline constexpr std::string_view kPlayedName = "HavePlayedEvent.Dm_ForestTemple_0015";
 // Longer than the other mends' 3 s: a fight under way is told to a game that comes in every 6 s (STORY_RUNS).
