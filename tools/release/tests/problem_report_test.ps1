@@ -1071,6 +1071,22 @@ foreach ($l in @(
     '[hos BaseProcExecutor3] coop: dungeon: our game started the event X: not sent'
 )) { Check ((Get-ProblemKind $l) -eq 'problem') "filter-34 problem: $l" }
 
+# filter-45 (0152, rows 2511-2514): the Trial's and the fall rescue's designed waits are not problems; failures count.
+foreach ($c in @(
+    @('', '[hos host] coop: unstuck: you kept falling: fight arrival boss of Gohma: place move to 12.0 -3.5 100.2: asked (the ask was refused)'),
+    @('', '[hos host] coop: unstuck: you kept falling: entrance - of Kakariko Village: place move to -1.0 0.0 2.0: asked (no answer in time)'),
+    @('problem', '[hos host] coop: unstuck: you kept falling: entrance - of Kakariko Village: place move to -1.0 0.0 2.0: NOT asked (the ask was refused)'),
+    @('problem', '[hos host] coop: unstuck: you kept falling: entrance - of Kakariko Village: place move to -1.0 0.0 2.0: asked (the ask was refused), then failed'),
+    @('', '[hos host] coop: rogue: kit: our game''s gate refuses for its cooldown after a save: waited for (about 12 s)'),
+    @('', '[hos host] coop: rogue: kit: our game''s gate refuses for its cooldown after a save: waited for (not measured yet)'),
+    @('problem', '[hos host] coop: rogue: kit: our game''s gate refuses for its cooldown after a save: waited for (about 12 s), gave up'),
+    @('', '[hos host] coop: rogue: kit: our autosave asked again (its window ended refused)'),
+    @('problem', '[hos host] coop: rogue: kit: our autosave asked again (its window ended refused), failed'),
+    @('context', '[hos host] coop: rogue: the menu stayed open, so your game could not save: no run. Press Start run again and close the menu.'),
+    @('problem', '[hos host] coop: rogue: your game could not save: no run.'),
+    @('problem', '[hos host] coop: save: our game''s own gate refused the autosave the whole window: the test''s autosave is not asked')
+)) { Check ((Get-ProblemKind $c[1]) -eq $c[0]) "filter-45 '$($c[0])': $($c[1])" }
+
 # tooling-problem-filter-steam-lobby-0152 (row 2224): a refused Steam lobby join is context; other Steam failures count.
 foreach ($said in @('[hos host] coop: host: Steam: ','[hos sead::MainThread] coop: multiplayer tab: Steam: ')) {
     Check ((Get-ProblemKind ($said + 'Steam did not let this game into that lobby (a wrong code, the host left, or not friends)')) -eq 'context') "steam lobby context: $said"
