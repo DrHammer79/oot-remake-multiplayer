@@ -24,6 +24,7 @@
 #include "coop_carried_pose.h"
 #include "coop_dbno_body.h"  // rca-epona-seat-rider-floats-0144: CoopDbnoBody::Riding (the horse commands)
 #include "coop_boss_shield.h"  // fix-twinrova-0140: each player's Mirror Shield state
+#include "coop_aim_leave.h"  // fix-phantom-ganon-rally-0152
 #include "coop_boss_aim.h"  // fix-morpha-stuck-0153: InWaterBits
 #include "coop_boss_native.h"  // row 312 r5: the BSA action verbs (our Link's lift)
 #include "coop_pvp_native.h"
@@ -34,6 +35,7 @@
 #include "coop_spawn.h"  // row 343: CastFieldStandIn, PushFieldCast
 #include "coop_platform_carry.h"
 #include "coop_status.h"  // design-enemy-status-looks P0c: the bodies line
+#include "coop_torch_flame.h"  // fix-trial-torch-burns-shield-0153: RefuseFire
 #include "coop_rogue_aura_call.h"  // design-trial-upgrade-aura-0144 P2: their upgrade looks on their body
 
 #include <algorithm>
@@ -97,6 +99,7 @@ std::atomic<std::uint32_t> g_our_carrier_wait{0};             // interactions-sm
 std::atomic<std::uint32_t> g_third_lifted{0};
 std::atomic<std::uint8_t> g_our_carrier{0};  // lift-anim-0131: SetOurCarrier
 std::atomic<std::uint8_t> g_our_carry{0};    // row 419: SetOurCarry (CoopPuppet::OurCarry)
+std::atomic<std::uint64_t> g_lift_hold{0};  // warp-held-softlock: LiftHoldRead, steps * 2 + holds
 std::atomic<bool> g_our_lifter_holds{false};  // row 419: OurLinkLifterHeld (the carrier copy's Lifter holds our Link)
 std::array<std::atomic<float>, 3> g_our_throw_velocity{};  // carry-fable S3: SetOurThrowVelocity
 std::array<std::atomic<float>, 3> g_our_throw_from{};      // interactions-smooth P5: SetOurThrowFrom
@@ -633,6 +636,7 @@ std::optional<Call> Director::Step(Guest& guest, bool after_call, std::uint64_t 
         KeepSlotsSeen();
         late_player_left_.store(LatePlayerNow());  // (a create timing out later in this frame: WatchLate)
         PoseFrame(guest, now_ms);
+        RefuseShieldFire(guest);
         if (as_vars_probe_on_) {
             AsVarsProbeFrame(guest, now_ms);
         }
@@ -926,6 +930,30 @@ std::string Director::NativeOffWords(const Slot& slot, Guest& guest, std::uint32
     return out + ", the held actor " + Hex(held) + ": " + words(held, held_state, have);
 }
 
+bool Director::PlayerLiftHolds(Guest& guest) const {
+    if (slots_.empty() || input_.main_base == 0) return false;
+    const std::uint64_t link = CoopPose::FindPlayer(guest, input_.main_base);
+    if (link == 0) return false;  // a load
+    const auto lifter_holds = [&guest](std::uint64_t holder, std::uint64_t what) {
+        std::uint64_t table = 0, lifter = 0;
+        CoopLiftPlayer::GameHeld g;
+        std::uint32_t id = CoopLiftPlayer::held::kNoId;
+        return ReadValue(guest, holder + CoopBossNative::addr::kActorComponents, table) && table != 0 &&
+               ReadValue(guest, table + CoopLiftPlayer::held::kComponentLifter, lifter) && lifter != 0 &&
+               ReadValue(guest, lifter + CoopLiftPlayer::held::kLifterState, g.state) &&
+               ReadValue(guest, lifter + CoopLiftPlayer::held::kLifterHeldId, g.id) &&
+               ReadValue(guest, what + CoopLiftPlayer::held::kActorId, id) &&
+               CoopLiftPlayer::HeldOf(g, id) == CoopLiftPlayer::HeldBy::this_copy;
+    };
+    for (const Slot& s : slots_) {
+        if (s.phase != Phase::live || s.actor == 0) continue;
+        if (s.third_carried == CoopLiftPlayer::third_hold::kSelf || s.seat_ride.Bound()) return true;
+        if (s.native && lifter_holds(s.actor, link)) return true;
+        if (CoopLiftPlayer::LiftKeyed(s.number, s.native, s.actor_name) && lifter_holds(link, s.actor)) return true;
+    }
+    return false;
+}
+
 void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
     ++frames_;
     CoopFreezeWatch::The().Frame(now_ms);  // fix-native-adopt-freeze-0144: the main thread ran co-op's frame
@@ -951,6 +979,9 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
             }
             Say(line);
         }
+    }
+    if (this == g_main_director.load(std::memory_order_relaxed)) {  // warp-held-softlock
+        g_lift_hold.store(frames_ * 2 + (PlayerLiftHolds(guest) ? 1 : 0), std::memory_order_release);
     }
     calls_ = 0;
     own_asked_ = false;
@@ -1305,6 +1336,7 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
         if (slot.phase != Phase::live) {
             CoopLiftPlayer::ForgetThirdCarry(slot.third_hold, slot.third_carried, slot.third_gate_watch,
                                              slot.third_last_held, slot.third_going);
+            slot.park_step = CoopLiftPlayer::third_hold::ParkStep::park;
             slot.self_throw.Reset();
             slot.self_velocity_owed = false;
             slot.seat_ride.Reset();  // carry-fable S2 (the cell is ours; the game's Rider sees its seat gone itself)
@@ -1792,7 +1824,7 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
                         if (slot.horse_mounted) native_live();
                         HorseSeatFrame(slot, guest);
                     } else if (const Target* t = Wanted(slot.number);
-                               t != nullptr && (NativeParked(*t) || ThrowClear(slot, guest))) {
+                               t != nullptr && (NativeParked(*t) || ThrowClear(slot, guest)) && !ParkWaits(slot, *t)) {
                         // (throw-up-fable-2: or it threw our Link and the throw is not over: ThrowClear)
                         // Row 11 animations: parked out of sight above their place while their donor stands in
                         // (no input: CoopPlayerInput::Wraps::SetParked), put back there by the setter only when
@@ -1897,6 +1929,8 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
                                      LiveOwn(slot, OwnCommand(guest, slot.actor)));  // (U1: a live use is shown)
                     } else if (t != nullptr) {
                         NoteFightKeepPut(slot.number, false);  // (T1: shown live, never 'parked away')
+                        // warp-while-carried: no park asked any more: what it holds is kept (HoldKept).
+                        if (!NativeParked(*t)) slot.park_step = CoopLiftPlayer::third_hold::ParkStep::park;
                         // Its input is its player's, its place is put back when it strays (a lost frame, a
                         // different floor): with the game's own setter, as a copy with a body.
                         native_live();
@@ -1910,7 +1944,7 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
                         }
                         // Row 381: drawn as this frame's donor was decided at the frame's start (NativeShown: settling
                         // or not), so the swap has no frame with both or neither; then its settle for the next frame.
-                        if (slot.native_settling) {
+                        if (slot.native_settling || NativeParked(*t)) {  // (or its park waits: its donor stands in)
                             NativeHide(slot, guest);
                         } else if (slot.native_hidden) {
                             NativeUnhide(slot, guest);  // row 353: drawn again (only what we hid)
@@ -3294,6 +3328,11 @@ std::optional<Call> Director::Next(Slot& slot, Guest& guest, std::uint64_t now_m
         // Row 445: a PvP mode change (downed / up again) keeps this actor drawn while its spare is made (FreshCopies).
         if (!PvpHold(slot, t, input_.scene) && !KindSwapping(slot) && (t == nullptr || t->actor != slot.actor_name ||
                                                  input_.scene != slot.scene || slot.remake)) {
+            // fix-phantom-ganon-rally-0152: a boss aims at this copy: he goes at another player first (coop_aim_leave.h).
+            if (slot.native && input_.scene == slot.scene &&
+                CoopAimLeave::TheLeaving().Hold(slot.actor, CoopAimLeave::NowMs())) {
+                return std::nullopt;
+            }
             // design-ocarina-songs-heard: its player's long Ocarina sounds stop before the copy goes (they play on
             // the game-wide Ocarina user, not on the copy: they would outlive it). Asked again until none sounds.
             if (auto c = OcarinaLongCall(slot, nullptr, guest, now_ms)) return c;
@@ -6092,6 +6131,28 @@ std::uint64_t Director::PieceIn(Slot& slot, Guest& guest, std::uint32_t s) const
     return piece;
 }
 
+// The shield on another player's body is the game's own item actor, with its own AI and chemistry: near a fire in OUR
+// world the wooden one caught, burned up and its AI (Weapon_Shield_Deku.root.ainb BurnOutShieldDeku) told OUR player
+// "Your Deku Shield burned up", though neither player lost one (a Trial shrine, run live-r2-1347). It burns away a
+// frame after it catches (FixedBurningDuration 1), so it must not catch: asked every frame, any shield (the metal ones
+// do not burn). A local co-op player's real Player wears a real shield: left alone.
+void Director::RefuseShieldFire(Guest& guest) {
+    constexpr int kShield = kGearSlots[1];
+    static_assert(kShield == 4);
+    for (Slot& slot : slots_) {
+        if (slot.phase != Phase::live || slot.actor == 0 || CoopStandIn::IsStandIn(slot.actor_name) ||
+            (slot.native && !RemoteNative(slot))) {
+            continue;
+        }
+        const std::uint64_t piece = PieceIn(slot, guest, static_cast<std::uint32_t>(kShield));
+        if (piece == 0 || CoopTorchFlame::RefuseFire(guest, piece) == 0) continue;
+        if (slot.fireproof_shield != piece) {
+            slot.fireproof_shield = piece;
+            Say("P" + std::to_string(slot.number) + " shield " + Hex(piece) + " takes no fire in our game");
+        }
+    }
+}
+
 void Director::Park(Slot& slot, Guest& guest, const Vec3& position, std::uint64_t now_ms) {
     // The pieces first: with the puppet already under the floor, one that the game
     // still follows from the old place is what it trips over.
@@ -7040,9 +7101,11 @@ std::optional<Call> Director::ThirdHoldCall(Slot& slot, Guest& guest, bool endin
     const CoopLiftPlayer::LinkGate link = ReadLinkGate(guest, donor_actor, vt_read);
     const bool gate = link.Ok();
     // A donor going (deleted or parked: ThirdLetGoFirst) is let go first, as any end of the carry.
-    const bool going = donor != nullptr && donor->third_going;
+    // (warp-while-carried: or the carrier itself is to be parked: let go on its place, never up at the park spot)
+    const bool kept = th::HoldKept(slot.park_step, slot.native_parked, held);
+    const bool going = (donor != nullptr && donor->third_going) || !kept;
     const bool want = now != 0 && now == carried && lifter_read && gate && !going;
-    if (going && lifter_read && !held) donor->third_going = false;  // let go: its delete or park goes on
+    if (donor != nullptr && donor->third_going && lifter_read && !held) donor->third_going = false;  // let go: its delete or park goes on
     // Said only when it lasts, with its reason (FallbackWatch): never for a donor going, nor for one bad frame.
     switch (slot.third_gate_watch.Frame(frames_, now,
                                         CoopLiftPlayer::ThirdHoldState(now == carried, going, lifter_read, gate),
@@ -8134,7 +8197,8 @@ std::optional<Call> Director::ObjectHoldCall(Slot& slot, Guest& guest, const Tar
     // put and landing is dropped by the game): the copy follows places until then.
     const bool carrier_ready = th::CarrierReady(slot.native, slot.native_parked, slot.native_live_frames);
     const bool want =
-        actor == candidate && lifter_read && carrier_ready && oh::Wanted(candidate, command, third_busy, gate);
+        actor == candidate && lifter_read && carrier_ready && th::HoldKept(slot.park_step, slot.native_parked, held) &&
+        oh::Wanted(candidate, command, third_busy, gate);
     // (Any command but a throw: the sample is Lift* only for the pick-up, so a lasting failure is mostly a carry's.)
     const bool object_failing = !want && actor == candidate && command.find("Throw") == std::string::npos;
     const auto object_say = slot.object_gate_watch.Frame(frames_, candidate,
@@ -8377,6 +8441,25 @@ void Director::FreshCopies() {
         s.native_parked = false;
         input_.targets.push_back(std::move(s));
     }
+}
+
+// warp-while-carried (third_hold::ParkOf): asked only for a real Player that is to be parked. Its throw's own park
+// (ThrowClear) is the game's release already: it never waits.
+bool Director::ParkWaits(Slot& slot, const Target& t) {
+    using CoopLiftPlayer::third_hold::ParkStep;
+    const bool player = (slot.third_carried != 0 && slot.third_last_held) || slot.third_hold.Bound();
+    const bool thing = (slot.object_actor != 0 && slot.object_last_held) || slot.object_hold.Bound();
+    const ParkStep step = slot.throw_clear ? ParkStep::park
+                                           : CoopLiftPlayer::third_hold::ParkOf(slot.native_parked, player || thing,
+                                                                                input_.local_event);
+    if (step != slot.park_step && step != ParkStep::park) {
+        Say("P" + std::to_string(slot.number) + " real Player is to be parked (" +
+            ParkReasonText(false, t.why, t.park_why) + ") while its Lifter holds a " + (player ? "player" : "thing") +
+            (step == ParkStep::stay ? ", in our own event: it stays on its place, hidden, until it ends"
+                                    : ": let go first"));
+    }
+    slot.park_step = step;
+    return step != ParkStep::park;
 }
 
 bool Director::ThirdHeld(const Slot& slot) const {
@@ -11298,6 +11381,17 @@ void OnEvent(const coop::net::Event& event) {
         return;
     }
     using coop::net::EventKind;
+    // fix-twinrova-reenter-charge-0152 (coop_boss_shield.h): who can finish a Mirror Shield cycle.
+    if (event.kind == EventKind::disconnected) {
+        CoopBossShield::TheTable().Clear();
+    } else if (event.kind == EventKind::player_left) {
+        CoopBossShield::TheTable().Forget(event.player);
+    } else if (event.kind == EventKind::player_status) {
+        CoopBossShield::TheTable().SetStatus(event.player, event.status_flags);
+    } else if (const auto* dbno = std::get_if<coop::protocol::DbnoStatus>(&event.message);
+               event.kind == EventKind::message && dbno != nullptr) {
+        CoopBossShield::TheTable().SetDown(dbno->player_number, dbno->state != coop::protocol::DbnoState::up);
+    }
     if (g_director && (event.kind == EventKind::disconnected || event.kind == EventKind::welcomed ||
                        event.kind == EventKind::reconnected)) {
         g_director->ResetNativeTimeouts(~0u);   // a new session: every player's count from 0
@@ -11699,6 +11793,11 @@ std::uint32_t HorseSeated() {
 bool GrabCopyRidesHost(std::uint64_t actor) {
     return actor != 0 && std::any_of(g_grab_bound_host.begin(), g_grab_bound_host.end(),
                                      [actor](const auto& h) { return h.load(std::memory_order_relaxed) == actor; });
+}
+
+LiftHold LiftHoldRead() {
+    const std::uint64_t v = g_lift_hold.load(std::memory_order_acquire);
+    return {(v & 1) != 0, v >> 1};
 }
 
 bool OurLinkLifterHeld() {
