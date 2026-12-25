@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "coop_boss_aim.h"  // design-boss-target-steer-0142 P1
+#include "coop_deeds.h"
 #include "coop_boss_ask.h"  // design-boss-event-flag-0142 P1
 #include "coop_objects_sync.h"
 #include "coop_smooth_stats.h"  // design-sync-smoothness-0152 P0
@@ -4164,6 +4165,9 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
                 CoopBossAim::TheBoard().HitBy(o.address, 0, now_us);  // design-boss-target-steer-0142 P2: our Link
             }
             const bool ours_hit = (s.hit_ours && *s.hit_ours) || (s.boss_hit_ours && *s.boss_hit_ours);
+            if (s.own_hit && ours_hit && (o.name.starts_with("Enemy_") || IsBossOrPart(o.name))) {
+                ++CoopDeeds::Tally().hits;  // the dungeon report card
+            }
             if (s.own_hit && ours_hit && fell == 0 && stepped.value_or(0) == 0 && held == 0 && o.zero_hit_at == 0) {
                 // design-enemy-sync phase 4 (step 1, N4): our game's own hit on a copy of another player's plain
                 // enemy (its Life's record id moved, our Link or one of our shots its attacker) and no fall: a stun
@@ -5791,6 +5795,11 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
     // design-form-unlock-counts 2b: the count gate's table (copies, credited kills), after this pass's owners and
     // DAMAGE (Apply) are in.
     PublishKillGate(self);
+    for (auto& [address, o] : objects_) {
+        if (o.dead_at != 0) {
+            TallyDeath(o);  // every path that found it dead
+        }
+    }
 }
 
 proto::FishLureEntry Sync::FishClaim(const Object& o, std::uint8_t self,
@@ -5942,6 +5951,7 @@ void Sync::Flush(std::uint8_t self, std::uint64_t now_us, std::vector<Object>& g
                 r.position = o.position;
                 send.emplace_back(r);
                 notes_.emplace_back("dead, said to the others: " + o.name);
+                TallyDeath(o);
             }
         } else if (o.hit_sum > 0 || broken_here || died_here) {
             proto::Damage d;
@@ -7749,6 +7759,13 @@ void Sync::ShareKill(Object& o, std::uint8_t self, std::uint64_t now_us, std::ve
     }
     notes_.emplace_back(std::string("shared kill (a boss the game keeps dead, or a mini-boss fight): credited to every player in the scene") +
                         (theirs ? " and to us" : "") + ": " + o.name);
+}
+
+void Sync::TallyDeath(Object& o) {
+    if (!o.tallied && o.name.starts_with("Enemy_")) {
+        o.tallied = true;
+        ++CoopDeeds::Tally().enemies;  // the dungeon report card
+    }
 }
 
 void Sync::NoteRogueDeath(Object& o) {
