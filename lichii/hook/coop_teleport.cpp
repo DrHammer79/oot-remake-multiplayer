@@ -507,13 +507,13 @@ std::optional<EntranceRespawn> PlanEntranceRespawn(const Local& local, const Coo
                                        : local.fighting ? CoopBoss::RoomOfScene(*local.scene)
                                                         : nullptr;
     // In the fight: ours runs, or we lie in the room of one. Down outside the door is not in it: the entrance.
-    if (false && room != nullptr &&
+    if (room != nullptr &&
         (local.fighting ||
          CoopBoss::StillInside(*room, CoopBoss::Vec{local.position->x, local.position->y, local.position->z}))) {
         const CoopBoss::Vec to = CoopBoss::ArrivalFor(*room, self);
         return EntranceRespawn{EntranceRespawn::Kind::fight_arrival, *local.scene, {}, Vec{to.x, to.y, to.z}};
     }
-    if (false && local.fight_box) {
+    if (local.fight_box) {
         return EntranceRespawn{EntranceRespawn::Kind::in_place, *local.scene, {}, *local.position};
     }
     const auto start = NearestStart(*local.scene, *local.position, room);
@@ -608,7 +608,7 @@ Trip::Actions Trip::Accepted(std::uint8_t number, const coop::protocol::JoinTarg
         a.lines.push_back("teleport: " + name_ + " is in another world (a Trial of Courage run, or ours is): not moved there");
         return a;
     }
-    if (false && same && local.fight_box) {
+    if (same && local.fight_box) {
         const float dx = to.x - local.position->x, dy = to.y - local.position->y, dz = to.z - local.position->z;
         if (std::sqrt(dx * dx + dy * dy + dz * dz) > kFightBoxNear) {
             a.lines.push_back("teleport: not out of this fight: win it first");  // fix-respawn-no-escape
