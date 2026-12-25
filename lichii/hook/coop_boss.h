@@ -484,6 +484,8 @@ const char* PhaseName(Sync::Phase phase);
 // played flag back to 0, so the room's appear asker is there again and the door makes the boss: only where the
 // room's logic deletes its asker by that flag (IntroMends: Fire Temple room 26, Volvagia), the boss's own appear
 // flag 0 and its death not played (neither its death setting nor its death flow alone).
+// Also in a session: Phantom Ganon's appear flag got from another player (older builds shared it) in a save whose own
+// quest is still before his appearance (AppearMends).
 class StaleBossFlags {
 public:
     std::vector<std::string_view> Check(const std::optional<std::string>& scene,
