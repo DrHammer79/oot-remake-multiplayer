@@ -103,6 +103,10 @@ enum class ObjectComponent : std::uint16_t {
   // A boss's final rally volley: who has sent a ball back (ObjectState::rally_done). Older builds skip it by its
   // length (no version change).
   rally_done = 44,
+  // Issue 85: a player's arrow: the game's own arrow type it was made with (its ELink property ShootableArrow_ArrowType:
+  // 0 plain, 1 fire, 2 ice, 6 light, others passed on unread), so its copies fly and burst in that element: u8. On the
+  // spawn and every sample once its owner read it, 0 too. Older builds skip it by its length.
+  arrow_type = 49,
 };
 
 // Component 43's value: FNV-1a (32 bits) of the actor name, never 0.
@@ -566,6 +570,7 @@ struct ObjectState {
   std::optional<std::vector<std::uint8_t>> anim_plays{};  // design-boss-copy-smooth-0151 S1: play count per slot (41)
   std::optional<BossLookIk> look_ik{};              // fix-twinrova-beam: where its look-IK bones turn (45)
   std::optional<std::uint32_t> actor{};              // fix-brain-root-null-c9a58-0152: a placed enemy's ActorKind (43)
+  std::optional<std::uint8_t> arrow_type{};         // issue 85: a player's arrow's own type (49)
   bool operator==(const ObjectState&) const = default;
 };
 // The server's keep rule for components 25-28: each of s's keyed lists merged onto kept's (MergeKeyed); a list s

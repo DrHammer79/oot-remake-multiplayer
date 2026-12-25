@@ -93,6 +93,10 @@ struct Seen {
     // Issue 169: a bomb's AS slot 0 (the fuse's Bomb_Blink), when read;
     // issue 85: a hookshot tip's too (its chain).
     std::optional<coop::protocol::Animation> animation;
+    // Issue 85: a hookshot tip's other AS slots that play something (HookshotChainExtend uncovers its chain by its
+    // length), by their playing frame.
+    std::vector<coop::protocol::SlotAnimation> slots;
+    std::optional<std::uint8_t> arrow_type;  // issue 85: a NormalArrow's own ShootableArrow_ArrowType, when read
     // Enemy shots (coop_enemy_shots.h): the actor's vtable, so a delete
     // later is sure it is still the same actor.
     std::uint64_t vtable = 0;
@@ -171,11 +175,36 @@ struct Copy {
     std::uint8_t holder = std::uint8_t(CoopLiftPlayer::object_hold::kPlayers);
     // anim-sync-all P2 (coord reports/design-anim-sync-all.md "Phase 2: shot poses"): the player whose poses of this
     // copy's skeleton drive it (CoopPose::WriteCopies; 0: none): another player's hookshot tip, not held
-    // (PoseStandIn: the chain). Its AS command then waits (CoopPose::DrivesCopyActor).
+    // (PoseStandIn: the chain). Its slot 0 command still plays, for the chain's material (PlaysOf).
     std::uint8_t pose_of = 0;
+    // Issue 85: the other AS slots of its owner's hook tip (Seen::slots) where the copy is shown.
+    std::vector<coop::protocol::SlotAnimation> slots;
     // fix-trial-prop-base-run-faults-0152: a Trial of Courage prop (coop_rogue_prop_game.h), ours or another game's: made
     // in the props' own slots (Director::kPropSlots), never waiting for the wave's enemies to leave theirs.
     bool prop = false;
+};
+
+// One AS command the director plays on a copy: in `slot`, and held to the owner's frame or left to run.
+struct AsPlay {
+    std::uint8_t slot = 0;
+    bool by_frame = true;
+    bool operator==(const AsPlay&) const = default;
+};
+// The AS commands to play on a shown copy. `driven`: its owner's poses write its bones (CoopPose::DrivesCopyActor).
+// A driven copy (a horse) plays none, as a puppet under its pose. A hook tip plays them all the same (issue 85): poses
+// carry bones only, and the chain's cut-out material is uncovered by the material animation ChainExtend, which its
+// commands play; without them the chain has its whole shape and is not drawn. The bones are written after the AS.
+std::vector<AsPlay> PlaysOf(const Copy& copy, bool driven);
+
+// The other AS slots of an owner's hook tip by the server clock: shown as late as its tip, between two samples.
+class SlotPath {
+public:
+    void Add(std::uint64_t at_us, std::vector<coop::protocol::SlotAnimation> slots);
+    std::vector<coop::protocol::SlotAnimation> At(std::uint64_t at_us) const;
+
+private:
+    static constexpr std::size_t kKeep = 32;  // about 1 s of samples
+    std::vector<std::pair<std::uint64_t, std::vector<coop::protocol::SlotAnimation>>> samples_;  // rising
 };
 
 class Sync {
@@ -249,8 +278,6 @@ public:
         shot_looks_ = by_kind;
         made_looks_ = std::move(made);
     }
-    // Issue 85: each other player's arrow kind (PLAYER_EQUIP's arrow), by player number: their arrow copies wear it.
-    void SetArrows(std::map<std::uint8_t, CoopProjectiles::Element> arrows) { arrows_ = std::move(arrows); }
     // P1b (design N4): the actors here that are live copies of another player's effect actor (its spawn had the
     // effect bit). Their hits on our own Link are dropped (CoopRogueMake, PvP off).
     std::set<std::uint64_t> EffectCopyAddresses() const;
@@ -455,6 +482,8 @@ private:
         bool touched = false;  // fix-owner5b-u4: our bombchu touched a puppet and was blown (`blown` too)
         bool rogue_effect = false;  // Trial of Courage P1b: made by our Effect Runner (SetRunnerMade)
         std::uint8_t look = 0;      // weapon looks P5: its look bits as last sent (component 40)
+        std::vector<coop::protocol::SlotAnimation> slots;            // issue 85: Seen::slots
+        std::optional<std::uint8_t> arrow_type, sent_arrow_type;  // issue 85: Seen::arrow_type
     };
     struct Remote {
         std::uint64_t key = 0;
@@ -486,7 +515,10 @@ private:
         bool live = false;            // the director had it on the list
         bool rogue_effect = false;    // Trial of Courage P1b: its spawn had object_spawn::effect
         std::uint8_t look = 0;        // weapon looks P5: its owner's look bits (component 40; 0: none)
-        // Issue 85: an arrow's element, its shooter's arrow until it flew (kFlewMps), then kept.
+        SlotPath slot_path;                      // issue 85: a hook tip's other AS slots
+        std::string slots_seen;                  // ... and what they played, for its log line
+        std::optional<std::uint8_t> arrow_type;  // issue 85: its owner's word (component 49), the newest
+        // Its element: by that type until it flew (kFlewMps) in one, then kept.
         CoopProjectiles::Element element = CoopProjectiles::Element::none;
         bool flew = false;
         // Issue 169: in the owner's hands (shown as the held stand-in, along
@@ -526,6 +558,7 @@ private:
     void Adopt(std::uint64_t now_us);
     coop::protocol::ObjectState StateOf(const Own& m, std::uint64_t now_us) const;
     std::optional<float> FuseOf(const Own& m, std::uint64_t now_us) const;
+    static void TakeSlots(Remote& r, const coop::protocol::ObjectState& state);  // issue 85: a hook tip's AS slots
 
     std::string scene_;
     bool first_walk_ = true;
@@ -618,7 +651,6 @@ private:
     std::vector<std::pair<std::uint8_t, Vec3>> puppet_places_;  // fix-owner5b-u4: SetPuppetPlaces
     std::set<std::uint64_t> runner_made_;  // Trial of Courage P1b: SetRunnerMade
     std::array<std::uint8_t, 8> shot_looks_{};       // P5: SetShotLooks
-    std::map<std::uint8_t, CoopProjectiles::Element> arrows_;  // issue 85: SetArrows
     std::map<std::uint64_t, std::uint8_t> made_looks_;
     std::uint8_t LookOf(std::uint64_t address, const Own& m) const;
     std::set<std::uint64_t> lifted_by_us_;  // SetLiftedByUs
@@ -741,7 +773,7 @@ public:
     // on a copy (a played slot may keep the name's pointer, so a cell is
     // never written again with another name).
     static constexpr std::uint64_t kNameCell = 0x40;
-    static constexpr std::size_t kNameCells = 32;
+    static constexpr std::size_t kNameCells = 48;
     static constexpr std::uint64_t kBlockSize = kSlots * kSlotSize + kNameCells * kNameCell;
     // A create the game gave no request for in this much PLAY (our Link in the world, frames a short step apart) is
     // given up (row 622: wall time ran out over a load, before our game could make any actor).
@@ -882,6 +914,7 @@ private:
         bool sounded = false;   // Copy::sound was played (or could not be) once
         std::uint8_t looked = 0;  // Copy::look_keys emitted (or refused) once each
         std::string copy_of;  // the shared actor's name (Copy::actor)
+        std::uint32_t as_said = 0;  // issue 85: bit n: its AS slot n's first play was logged, bit 16 + n: that it took
         bool prop = false;    // Copy::prop: in the props' share
         bool reflected = false;  // row 177: our Link sent this shot copy back (said once)
         int hits_noted = 0;      // row 177: its hit lists logged (at most 3 times, when not empty)
@@ -977,7 +1010,7 @@ private:
     std::size_t pending_slot_ = 0;
     int calls_ = 0;
     std::vector<std::size_t> setters_;  // slots placed this frame
-    std::vector<std::size_t> plays_;    // slots with an animation this frame
+    std::vector<std::pair<std::size_t, AsPlay>> plays_;  // the AS commands asked this frame, by slot
     std::vector<std::size_t> emits_;    // slots with an effect to play this frame
     bool emit_found_ = false;           // the search found the key: emit next
     bool emit_sound_ = false;           // the search/emit under way is Copy::sound's (SLink user)
