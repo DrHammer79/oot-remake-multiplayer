@@ -108,6 +108,7 @@
 #include "coop_hallway.h"
 #include "coop_dbno_body.h"
 #include "coop_carried_pose.h"
+#include "coop_card_cover.h"
 #include "coop_dbno_game.h"
 #include "coop_pvp_native.h"
 #include "coop_heroes_villains_game.h"
@@ -300,6 +301,10 @@
 
 #include "coop_clipboard_posix.h"
 #endif
+
+namespace CoopHookshot {
+bool GameOverShows(void* ctx);   // the game's own Game Over page is up (NativeTags; below NativeGame)
+}
 
 namespace {
 
@@ -1405,7 +1410,10 @@ void NativeTags(void* ctx) {
     // noted at hos_coop_view), not by the markers the present thread placed with the renderer's last finished frame:
     // those were 1-3 frames old, a varying number, so the tags shook while our own camera moved.
     const auto markers = CoopHook::MarkersNow();
-    if (markers && !markers->items.empty()) {
+    // No tag over a full page: a result card of ours (coop_card_cover.h) or the game's own Game Over (looked for only
+    // with somebody to name or a mod's label to show).
+    const auto page_up = [ctx] { return CoopCardCover::Up() || CoopHookshot::GameOverShows(ctx); };
+    if (markers && !markers->items.empty() && !page_up()) {
         std::uint8_t self = 0;
         const auto rows = CoopHook::PlayerList();
         for (const auto& row : rows) {
@@ -1464,7 +1472,7 @@ void NativeTags(void* ctx) {
         // fresh camera.
         const char* hide = nullptr;
         if (title || !have_view) hide = CoopModLabels::kTitleOrLoad;
-        else if (CoopPauseTab::GameMenuUp()) hide = CoopModLabels::kMenu;
+        else if (CoopPauseTab::GameMenuUp() || page_up()) hide = CoopModLabels::kMenu;
         else if (view.event) hide = CoopModLabels::kEvent;
         std::optional<CoopHook::PlacedPoints> placed;
         if (hide == nullptr && !labels.labels.empty()) {
@@ -2803,7 +2811,7 @@ void HideChatBox(bool hidden) {   // under g_box_mutex
 
 // Whether the chat window must wait now (NativeTalk).
 bool TalkBlocked(CoopNativeUi::Game& game) {
-    if (CoopNativeUi::PlayUiDown()) return true;
+    if (CoopNativeUi::PlayUiDown() || CoopCardCover::Up()) return true;   // (a result card: the chat waits behind it)
     thread_local CoopHook::MapView view;
     if (!CoopHook::CurrentMapView(view) || view.event) return true;   // (a load, no Link; a cutscene or a talk)
     if (GameMenuCovers()) return true;
@@ -2872,6 +2880,16 @@ void NativeStep(void* ctx) {
     if (CoopDungeonCardGame::Step(game, now, CoopRuntime::MainBuildHex(), !CoopSave::SessionLive())) {
         static CoopOffFrame::Slot card_heap_read;
         card_heap_read.Start([] { UiHeapLog(false); });
+    }
+    {   // Behind an open result card nothing shows, as behind the game's Game Over (coop_card_cover.h).
+        static CoopCardCover::Cover cover;
+        std::vector<std::uint64_t> cards;
+        for (const std::uint64_t s : {CoopRogueLevels::ResultScreen(), CoopDungeonCardGame::OpenScreen()}) {
+            if (s != 0) cards.push_back(s);
+        }
+        CoopCardCover::SetUp(!cards.empty());
+        cover.Step(game, cards);
+        for (const auto& l : cover.TakeLines()) LOG_INFO(Core, "coop: {}", l);
     }
     if (CoopRoguePickUi::DevOn() && !CoopRogueLevels::Busy()) {   // P0: the dev pick (LICHII_COOP_ROGUE_DEV=1), no run on
         if (CoopRoguePickUi::Step(game, now, CoopRuntime::MainBuildHex(), !CoopSave::SessionLive())) {
@@ -3032,7 +3050,8 @@ void NativeStep(void* ctx) {
     // a quiet session look at nothing more)
     // P3: the game's own talk window or game over covers the typing line's corner: the box is hidden meanwhile
     // (ChatBoxHidden: T is the game's, an open box closes). Looked at only with the log on.
-    g_chat_log_cover = log_mode && (CoopNativeUi::ScreenShows(game, CoopNativeUi::kGameTalkVtable) ||
+    g_chat_log_cover = log_mode && (CoopCardCover::Up() ||
+                                    CoopNativeUi::ScreenShows(game, CoopNativeUi::kGameTalkVtable) ||
                                     CoopNativeUi::ScreenShows(game, CoopNativeUi::kGameOverVtable));
     // P3: the chat box open with the log on: its typing line bottom left ("All: hello_", "To Saria: hello_").
     std::optional<CoopChatLog::Row> typing_row;
@@ -3241,6 +3260,7 @@ void NativeStep(void* ctx) {
     }
     if (held) return;
     if (g_native.feed.Busy(now) || now < g_native.failed_ms + 1000) return;
+    if (CoopCardCover::Up()) return;   // (a result card is open: the next notice comes after it)
     // design-form-unlock-banner: a form unlocked just now (coop_form_unlock_notice.h; waited for free play), only with
     // no held line and no page up: "<the game's name> form unlocked! Hold the left stick down to swap." as an ordinary notice.
     if (const auto r = CoopFormUnlockNotice::Take()) {
@@ -3274,6 +3294,11 @@ void NativeStep(void* ctx) {
 }
 
 }  // namespace
+
+bool GameOverShows(void* ctx) {
+    NativeGame game(ctx);
+    return CoopNativeUi::ScreenShows(game, CoopNativeUi::kGameOverVtable);
+}
 
 SlowStep PartySlow() {
     std::lock_guard lock(g_slow_mutex);
@@ -3350,6 +3375,7 @@ static CoopDraw::Scene BuildScene() {
         s.chat = CoopDraw::ShownChat(CoopHook::ChatLines(), s.box.has_value());
     }
     s.markers = CoopHook::MarkersNow();   // (tags-jitter-0121: this frame's camera, as the native tags)
+    if (s.markers && CoopCardCover::Up()) s.markers->items.clear();   // (nothing of ours over a result card)
     if (s.markers && !g_tags_drawn.load()) {   // the game's balloons carry the name tags (NativeTags): none drawn
         std::erase_if(s.markers->items, [](const CoopHook::Marker& m) { return !m.self; });
     }

@@ -275,9 +275,10 @@ TEST_CASE("rogue result: the run line and one line per player, +N past the lines
     t = res::TextsFor(run, {{"Saria", 5}}, {}, host, "Feats: Reach wave 10 (+2 more)");
     CHECK(t[5] == "Feats: Reach wave 10 (+2 more)");
     CHECK(t[6] == "A: Again   B: Back");
-    // (the pane of each text: the feats' own, new one stands over the buttons' line, which keeps its number)
-    CHECK(res::Panes() == std::vector<std::string>{"T_Text_00", "T_RogueResult_00", "T_RogueResult_01", "T_RogueResult_02",
-                                                   "T_RogueResult_03", "T_RogueResult_05", "T_RogueResult_04"});
+    // (the pane of each text, from the top: the pack's copies in rogue_ui.RESULT_ORDER, then T_Text_00, the lowest: the
+    // run line stands right under the title and the buttons' line is the last one on the card)
+    CHECK(res::Panes() == std::vector<std::string>{"T_RogueResult_00", "T_RogueResult_01", "T_RogueResult_02", "T_RogueResult_03",
+                                                   "T_RogueResult_05", "T_RogueResult_04", "T_Text_00"});
     const auto of = [&](std::size_t n) { return res::TextsFor(run, std::vector<res::Player>(n, {"P", 1}), {}, host); };
     for (const std::size_t n : {std::size_t{0}, std::size_t{1}, std::size_t{4}, std::size_t{5}, std::size_t{9}}) {
         CHECK(of(n).size() == res::Panes().size());

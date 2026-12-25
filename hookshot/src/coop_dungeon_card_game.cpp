@@ -130,6 +130,12 @@ bool Step(nui::Game& game, std::uint64_t now_ms, std::string_view build, bool so
     return s.card_life.TakeHeapAsk();
 }
 
+std::uint64_t OpenScreen() {
+    State& s = The();
+    std::lock_guard lock(s.mutex);
+    return s.card.IsOpen() ? s.card_life.Screen() : 0;
+}
+
 std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4], std::uint64_t now_ms, bool menu_up) noexcept {
     if (stick == nullptr || menu_up || !g_card.load(std::memory_order_acquire)) return buttons;
     try {
