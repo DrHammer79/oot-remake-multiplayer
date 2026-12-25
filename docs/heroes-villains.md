@@ -218,6 +218,14 @@ loads dungeon rooms around him, takes loading zones and holds the camera; the fa
   `Dm_` cutscenes, the Great Deku Tree's and the spiritual stones' scenes, `CoopLiveEvents::TheSpiritStory`): none starts,
   none is marked played, no Hero is pulled in or held. Exits (`Dm_SY_`), boss scenes (their own rules below) and what
   the module asks itself, a Hero's scene among them, pass. In an enemy's body areas do not see the hidden Link.
+  Every ask passes while the event manager runs an event or waits for one (`CoopLiveEvents::ManagerBusy`): a scene goes on
+  to its next part by an ask, and the arrival event it waits for ends the loading picture. No arrival event, way out
+  after a boss (`*_Complete`, `*_SageRoom`) or Jabu-Jabu's boss shutter (`Get_StoneOfWater_BossAppear`) counts as a story
+  scene; the shutter's ask is refused only to a Villain alone there (`LoneAsk`). Story settings with other names
+  (`SageOfFire_CityIn`, `SageOfSpirit_MeetNabooru`, the songs' scenes) are listed by name (`kStoryAsks`). Left out: the
+  Gerudo guards' prison and carpenter fights and the Spirit Temple's mini-boss (fights, not story), chest and talk
+  scenes (they need A), and `KokiriForest_ArriveLostWood` and the Spirit Temple's `*BackTimeTemple` (names read only;
+  they may be map changes).
   The game's action prompt is hidden wherever A does nothing (`CoopHvSpirit::HidesPrompt`, patch 0062's word).
 - **The spirit yields** (design-hv-villain-world-0143 V1, rows 941 942; `CoopHvSpirit::Yield`): while the game owns
   our Link the spirit takes its hands off. In an event or a menu (a text box, a pickup's text, a shop, the pause menu)

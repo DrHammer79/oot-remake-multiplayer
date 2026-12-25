@@ -3,6 +3,8 @@
 
 #include <algorithm>
 #include <array>
+#include <cstring>
+#include <map>
 #include <ostream>
 #include <optional>
 #include <set>
@@ -3762,29 +3764,82 @@ TEST_CASE("boss-fight-reset: Ganondorf has no room, the places of the players te
 
 TEST_CASE("A402: a flying spirit's game starts no story scene, exits, boss scenes and our own asks pass") {
     auto& spirit = CoopLiveEvents::TheSpiritStory();
+    const auto refuse = [](std::string_view name) { return CoopBossScenes::RefuseStory(name, false); };
     const std::string_view deku = "KokiriForest_Meet_DekuTree_MeetDekuTree_01";
     // A Hero, or solo: nothing is refused.
-    CHECK_FALSE(CoopBossScenes::RefuseAsk(deku));
-    CHECK_FALSE(CoopBossScenes::RefuseAsk("Get_StoneOfWater_MeetRuto"));
+    CHECK_FALSE(refuse(deku));
+    CHECK_FALSE(refuse("Get_StoneOfWater_MeetRuto"));
 
     spirit.Set(true);
-    CHECK(CoopBossScenes::RefuseAsk(deku));
-    CHECK(CoopBossScenes::RefuseAsk(deku));  // (asked again: refused again, said once)
-    CHECK(CoopBossScenes::RefuseAsk("Get_StoneOfWater_MeetRuto"));
-    CHECK(CoopBossScenes::RefuseAsk("Dm_WaterTemple_0010"));
+    CHECK(refuse(deku));
+    CHECK(refuse(deku));  // (asked again: refused again, said once)
+    CHECK(refuse("Get_StoneOfWater_MeetRuto"));
+    CHECK(refuse("Dm_WaterTemple_0010"));
     CHECK(spirit.TakeRefused() ==
           std::vector<std::string>{std::string(deku), "Get_StoneOfWater_MeetRuto", "Dm_WaterTemple_0010"});
-    CHECK_FALSE(CoopBossScenes::RefuseAsk("Dm_SY_BancChangeGo"));       // an exit, a warp
-    CHECK_FALSE(CoopBossScenes::RefuseAsk("Dm_Ending"));
-    CHECK_FALSE(CoopBossScenes::RefuseAsk("Dm_ForestTemple_BossOut"));  // (a boss's own: its own rules)
-    CHECK_FALSE(CoopBossScenes::RefuseAsk("DodongoCavern_Gimmick_EyeSwitch"));
+    CHECK_FALSE(refuse("Dm_SY_BancChangeGo"));       // an exit, a warp
+    CHECK_FALSE(refuse("Dm_Ending"));
+    CHECK_FALSE(refuse("Dm_ForestTemple_BossOut"));  // (a boss's own: its own rules)
+    CHECK_FALSE(refuse("DodongoCavern_Gimmick_EyeSwitch"));
     spirit.Ours("Dm_Kokiri_0150");  // a Hero's scene, asked by the module
-    CHECK_FALSE(CoopBossScenes::RefuseAsk("Dm_Kokiri_0150"));
+    CHECK_FALSE(refuse("Dm_Kokiri_0150"));
     CHECK(spirit.TakeRefused().empty());
+    spirit.Taken("Dm_Kokiri_0150");  // the game took it: the next ask is the game's own
+    CHECK(refuse("Dm_Kokiri_0150"));
+    CHECK(spirit.WasRefused("Dm_Kokiri_0150"));
+    // The manager runs an event or waits for one: every ask passes (a scene's next part, the arrival waited for).
+    CHECK_FALSE(CoopBossScenes::RefuseStory("Dm_Kokiri_0150", true));
+    CHECK_FALSE(spirit.WasRefused("Dm_Kokiri_0150"));
 
     spirit.Set(false);
-    CHECK_FALSE(CoopBossScenes::RefuseAsk(deku));
+    CHECK_FALSE(refuse(deku));
     spirit.Set(true);
-    CHECK(CoopBossScenes::RefuseAsk("Dm_Kokiri_0150"));  // (a new spirit time: forgotten)
+    CHECK(refuse("Dm_Kokiri_0150"));  // (a new spirit time: forgotten)
     spirit.Set(false);
+}
+
+TEST_CASE("A402: no arrival event, way out or boss shutter is a story scene, the story settings of other names are") {
+    struct Arrival {
+        std::string_view scene, start, event;
+    };
+    static constexpr Arrival kArrivals[] = {
+#include "coop_arrival_events.inc"
+    };
+    for (const auto& a : kArrivals) {
+        CAPTURE(a.event);
+        CHECK_FALSE(CoopBossScenes::StoryName(a.event));
+    }
+    for (const std::string_view name :
+         {"Get_StoneOfWater_BossAppear", "Get_StoneOfWater_DestroyBoss", "Get_StoneOfFire_AppearBoss",
+          "Get_StoneOfFire_Complete", "Get_StoneOfFire_EscapeDungeon", "Get_StoneOfWater_Complete",
+          "Get_StoneOfFire_EmitLight", "SageOfWater_SageRoom", "SageOfSpirit_BossStart"}) {
+        CAPTURE(name);
+        CHECK_FALSE(CoopBossScenes::StoryName(name));
+    }
+    for (const std::string_view name : {"SageOfFire_CityIn", "SageOfSpirit_MeetNabooru", "Meet_Darunia_PlayOcarina",
+                                        "Get_StoneOfFire_MeetDarnia", "Dm_DeathMtCrater_0000_FromTop"}) {
+        CAPTURE(name);
+        CHECK(CoopBossScenes::StoryName(name));
+    }
+    // Jabu-Jabu's boss shutter: refused only to a Villain alone there, before any Hero.
+    CHECK(CoopBossScenes::LoneAsk("Get_StoneOfWater_BossAppear", 1u << 2));
+    CHECK_FALSE(CoopBossScenes::LoneAsk("Get_StoneOfWater_BossAppear", 1u << 3));
+    CHECK_FALSE(CoopBossScenes::RefuseAsk("Get_StoneOfWater_BossAppear"));
+}
+
+TEST_CASE("A402: the event manager is busy while an event runs or is waited for") {
+    std::map<std::uint64_t, std::uint64_t> words{{0x1068, 0}, {0x10c0, 0x2000}, {0x2000, 0}};
+    const auto read = [&](std::uint64_t at, void* out, std::size_t n) {
+        const auto it = words.find(at);
+        if (it == words.end()) return false;
+        std::memcpy(out, &it->second, n);
+        return true;
+    };
+    CHECK_FALSE(CoopLiveEvents::ManagerBusy(read, 0x1000));
+    words[0x2000] = 'G';  // (a name)
+    CHECK(CoopLiveEvents::ManagerBusy(read, 0x1000));
+    words[0x2000] = 0;
+    words[0x1068] = 0x5000;
+    CHECK(CoopLiveEvents::ManagerBusy(read, 0x1000));
+    CHECK(CoopLiveEvents::ManagerBusy(read, 0x9000));  // (not readable: nothing refused by a guess)
 }

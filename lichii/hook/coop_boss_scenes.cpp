@@ -30,6 +30,7 @@ namespace {
 // own ask of it is the fight's start in our game (never skipped, Skip). Barinade's stays empty: Jabu-Jabu's boss
 // shutter asks Get_StoneOfWater_BossAppear at every pass (NomralEvent and ShutterEvent), and after the fight's start
 // (Get_StoneOfWater_IsAfter_Step13_01_Exp) that flow only opens the door: no intro, so the name cannot say one.
+constexpr std::uint8_t kBarinadeRow = 2;
 constexpr std::array<Boss, kBossCount> kBosses{{
     {"Queen Gohma", "Dm_Deku_BossIn", "Dm_Deku_BossOut", 0, {}, {}},  // her appear and death: boss-asked (kBossActors)
     {"King Dodongo", "Dm_DodongoCave_BossIn", "Dm_DodongoCave_BossOut", 1, {"Get_StoneOfFire_AppearBoss"}, {}},
@@ -2057,6 +2058,10 @@ bool LoneAsk(std::string_view name, std::uint32_t rooms) {
         room != nullptr && (rooms & 1u) != 0 && name == CoopBoss::ShutInFlag(*room)) {
         return true;
     }
+    // (Barinade's appear, asked by Jabu-Jabu's boss shutter at every pass: no intro_asks name, see kBosses.)
+    if ((rooms >> kBarinadeRow & 1u) != 0 && name == "Get_StoneOfWater_BossAppear") {
+        return true;
+    }
     const auto of = OfEvent(name);
     return of && of->second == Kind::intro && (rooms >> of->first & 1u) != 0;
 }
@@ -2065,19 +2070,50 @@ void DropLoneAsks(std::vector<Request>& ours, std::uint32_t rooms) {
     std::erase_if(ours, [&](const Request& r) { return !r.taken && LoneAsk(r.name, rooms); });
 }
 
+// The story scenes whose setting is no Dm_ name and is not in kStorySettings. By name, not by prefix: the same
+// prefixes hold arrival events (Get_StoneOfFire_ArriveFromKokiri: refused, the loading picture stays for good), the
+// ways out after a boss (Get_StoneOfFire_Complete) and Jabu-Jabu's boss shutter (Get_StoneOfWater_BossAppear). From
+// RSDB EventSetting; what is left out and why: docs/heroes-villains.md.
+constexpr std::string_view kStoryAsks[] = {
+    "ForestTemple_SageOfForest_MelodyGet",
+    "Get_StoneOfFire_DodongoCavernOpne",
+    "Get_StoneOfFire_GetBombBag",
+    "Get_StoneOfForest_GetSword",
+    "Get_StoneOfWater_ArriveJabuJabuBelly",
+    "Get_StoneOfWater_JabuJabuEat",
+    "Get_StoneOfWater_MeetRuto",
+    "Get_StoneOfWater_ShowLetter",
+    "Get_StoneOfWater_TalkWithImpa",
+    "Get_StoneOfWater_WaterfallSplit",
+    "Meet_Darunia_PlayOcarina",
+    "Meet_FourCarpenter_ClearEvent",
+    "SageOfFire_CityIn",
+    "SageOfFire_MelodyGetFire",
+    "SageOfSpirit_MeetNabooru",
+    "SageOfSpirit_NaboorIsTakenAway",
+    "SageOfWater_MelodyGet_Water",
+};
+
 bool StoryName(std::string_view name) {
     for (const std::string_view system : {"Dm_SY_", "Dm_Title", "Dm_StaffCredit", "Dm_Ending"}) {
         if (name.starts_with(system)) return false;
     }
     if (OfEvent(name)) return false;
-    return name.starts_with("Dm_") || name.starts_with("Get_StoneOf") || name.starts_with("Meet_") ||
+    return name.starts_with("Dm_") || std::ranges::find(kStoryAsks, name) != std::end(kStoryAsks) ||
            CoopSharedScenes::StoryOfRequest(name).has_value();
 }
 
-bool RefuseAsk(std::string_view name) {
-    if (CoopLiveEvents::TheSpiritStory().On() && StoryName(name) && CoopLiveEvents::TheSpiritStory().Refuses(name)) {
-        return true;
+bool RefuseStory(std::string_view name, bool manager_busy) {
+    auto& story = CoopLiveEvents::TheSpiritStory();
+    if (!story.On() || !StoryName(name)) return false;
+    if (manager_busy) {
+        story.Passed(name);
+        return false;
     }
+    return story.Refuses(name);
+}
+
+bool RefuseAsk(std::string_view name) {
     if (LoneAsk(name, LoneRooms().load(std::memory_order_acquire))) {
         return true;
     }
