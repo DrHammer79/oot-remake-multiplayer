@@ -1416,7 +1416,8 @@ TEST_CASE("coop i18n (help pages): no help of any page turns its page inside a c
         const bool is_arena = en.rfind("Where the run is fought", 0) == 0, is_dbno = en.rfind("On: at no hearts", 0) == 0;
         // (A304: read as cut on their first page: the question's answer, or the rest of the choices, came 6 s later)
         const bool is_short = en.rfind("Which controller this game reads", 0) == 0 ||
-                              en.rfind("The host's room name, IP address", 0) == 0;
+                              en.rfind("The host's room name, IP address", 0) == 0 ||
+                              en.rfind("Joins your last friend's game again", 0) == 0;
         arena += is_arena, dbno += is_dbno, short_ones += is_short;
         std::vector<std::string> texts{en};
         for (const char* code : {"zh-Hans", "zh-Hant"}) {
@@ -1437,7 +1438,7 @@ TEST_CASE("coop i18n (help pages): no help of any page turns its page inside a c
     }
     CHECK(arena == 1);
     CHECK(dbno == 1);
-    CHECK(short_ones == 2);
+    CHECK(short_ones == 3);
 }
 
 // A304: the focus frame stands on a row's right part, and "/side hero, /side villain, /side switch" ran up to it.
