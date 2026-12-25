@@ -486,6 +486,9 @@ struct Game {
     sp::Yield yield;
     sp::YieldWhy yield_why = sp::YieldWhy::none;
     sp::BodyHold body;  // A324
+    sp::GroundNeed ground;            // ... and the events that wait for him to stand
+    std::uint64_t request_cursor = 0;  // the game's event requests read so far
+    bool ground_said = false;
     bool body_waits = false;
     std::optional<std::uint64_t> buttons_line_ms;
     std::optional<std::uint64_t> hop_line_ms;  // the last refused hop said (sp::HopLine)
@@ -625,7 +628,12 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<st
         CoopBossScenes::LoneRooms().store(0, std::memory_order_release);
         return;
     }
-    if (!s.on.exchange(true, std::memory_order_acq_rel) || session == nullptr ||
+    const bool was_on = s.on.exchange(true, std::memory_order_acq_rel);
+    if (!was_on) {
+        CoopLiveEvents::TheGameRequests().Since(g.request_cursor);  // (asked before the mode was on: not ours)
+        g.ground = {};
+    }
+    if (!was_on || session == nullptr ||
         s.forget_bosses.exchange(false, std::memory_order_acq_rel)) {
         s.bosses.Reset();  // (who is in a boss room is said again every 2 s)
     }
@@ -661,7 +669,16 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<st
         // A324: his body and his flight change only while no event or menu has him (no game: nothing is held).
         const sp::BodyWant want{CoopFormAnchor::SpiritHidesLink(active, villain, formed),
                                 active && why == sp::YieldWhy::none};
-        const sp::BodyWant is = g.body.Step(!free && main_base != 0, formed, g.yield.Arrivals(), want);
+        const bool in_event = !free && main_base != 0;
+        g.ground.Step(in_event, g.yield.Arrivals());
+        for (const auto& r : CoopLiveEvents::TheGameRequests().Since(g.request_cursor)) {
+            if (r.taken) g.ground.Asked(r.name);
+        }
+        const sp::BodyWant is = g.body.Step(in_event, formed, g.yield.Arrivals(), want, g.ground.On());
+        if (const bool stands = in_event && active && g.ground.On(); stands != g.ground_said) {
+            g.ground_said = stands;
+            if (stands) Say("this event waits for our Link to stand: flight off until it is over");
+        }
         s.hide.store(is.hide, std::memory_order_release);
         s.fly.store(is.fly, std::memory_order_release);
         if (const bool waits = is.hide != want.hide; waits != g.body_waits) {

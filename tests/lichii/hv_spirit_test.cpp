@@ -300,6 +300,54 @@ TEST_CASE("hv spirit: an event or a menu changes nothing on our Link's body (A32
     }
 }
 
+TEST_CASE("hv spirit: an event that waits for our Link to stand ends his flight, a text box does not (A324)") {
+    using W = sp::BodyWant;
+    const W flying{true, true}, grounded{true, false};
+    CHECK(sp::GroundEventOf("Dm_SY_BancChangeGo") == sp::GroundEvent::map_change);
+    CHECK(sp::GroundEventOf("Dm_SY_BancChangeGo_RunningRace") == sp::GroundEvent::map_change);
+    CHECK(sp::GroundEventOf("HidingHole_Entry_01") == sp::GroundEvent::other);
+    CHECK(sp::GroundEventOf("SageOfSpirit_Navi_LeaveDungeon") == sp::GroundEvent::other);
+    for (const char* n : {"Dm_SY_BancChangeArrive", "DmF_SY_FallDown", "Npc_Hylia_051_Child_D_N", ""}) {
+        CHECK(sp::GroundEventOf(n) == sp::GroundEvent::no);
+    }
+    struct Rig {
+        sp::BodyHold body;
+        sp::GroundNeed need;
+        W Frame(bool event, std::uint32_t arrivals, const char* asked = nullptr) {
+            need.Step(event, arrivals);
+            if (asked != nullptr) need.Asked(asked);
+            return body.Step(event, false, arrivals, event ? W{true, false} : W{true, true}, need.On());
+        }
+    };
+    // In flight, a map change: the flight ends as its request is read, some frames into the event, and stays off.
+    {
+        Rig r;
+        CHECK(r.Frame(false, 1) == flying);
+        CHECK(r.Frame(true, 1) == flying);
+        CHECK(r.Frame(true, 1, "Dm_SY_BancChangeGo") == grounded);
+        for (int i = 0; i < 300; ++i) CHECK(r.Frame(true, 1) == grounded);
+        // The load: a new Link flies, and the arrival's own event changes nothing.
+        CHECK(r.Frame(true, 2) == flying);
+        CHECK(r.Frame(true, 2, "Dm_SY_BancChangeArrive") == flying);
+    }
+    // The request read just before the event is seen to run.
+    {
+        Rig r;
+        CHECK(r.Frame(false, 1, "Dm_SY_BancChangeGo") == flying);
+        CHECK(r.Frame(false, 1) == flying);
+        CHECK(r.Frame(true, 1) == grounded);
+    }
+    // A text box: he hovers, also one opened after such an event is over.
+    {
+        Rig r;
+        r.Frame(false, 1);
+        for (int i = 0; i < 300; ++i) CHECK(r.Frame(true, 1, i == 0 ? "Npc_Hylia_051_Child_D_N" : nullptr) == flying);
+        CHECK(r.Frame(true, 1, "HidingHole_Entry_01") == grounded);
+        for (int i = 0; i < sp::GroundNeed::kFreeFrames; ++i) CHECK(r.Frame(false, 1) == flying);
+        CHECK(r.Frame(true, 1) == flying);
+    }
+}
+
 TEST_CASE("hv spirit: the side change line (L2) and the buttons line") {
     CHECK(sp::SideLine(true, std::nullopt, 2, 1, 7, 7) ==
           "hv side: now villain; moved no; difficulty count 2 -> 1; enemies live 7 / 7");

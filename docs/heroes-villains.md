@@ -223,6 +223,11 @@ loads dungeon rooms around him, takes loading zones and holds the camera; the fa
   An event or a menu changes nothing on our Link's body (`CoopHvSpirit::BodyHold`): a spirit in flight hovers where he
   is, and a Hero made a Villain (or a Villain made a Hero) while one is open changes once it is closed. Changed under a
   text box, he fell through the floor until it closed **[game]**.
+  An event that waits for our Link to stand is the exception (`CoopHvSpirit::GroundNeed`): a map change's
+  (`Dm_SY_BancChangeGo`) asks for his state with no time-out, so a spirit about 4 m up hung in it **[game]**. His flight
+  ends for it (gravity 1, the ground move state; still hidden) and starts again after the load. The same for a grotto's
+  way in, the Shadow Temple's boss room after its boss, Navi's words on leaving a dungeon and a switch in Jabu-Jabu
+  (read in the game's event flows, not played). The log says "this event waits for our Link to stand".
   After a load he yields as well until the event the game plays on arrival is over (4 s when there is none): flying in
   between, he sank through the floor when that event took him over. The pad stays the spirit's then.
   The log says "hv spirit: yield on (event_or_menu | act | arrival)" and "yield off".
