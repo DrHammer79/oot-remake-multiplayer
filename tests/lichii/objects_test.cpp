@@ -12991,9 +12991,57 @@ TEST_CASE("objects: fix-scene-stuck-partner-0152: a third double nobody's event 
     b.Receive(theirs[0]);
     Tick(b, 200 * kMs, {meg_b, own}, 2);
     CHECK(b.Creates().empty());  // (not beside our scene's)
-    b.SetEvent(false, 250 * kMs);
-    Tick(b, 300 * kMs, {meg_b}, 2);
+    b.SetEvent(false, 2'000 * kMs);
+    Tick(b, 2'050 * kMs, {meg_b}, 2);
     CHECK(b.Creates().size() == 1);
+}
+
+TEST_CASE("objects: fix-scene-stuck-partner-0152: a scene's doubles are kept from the ask on, however the event's own times fall") {
+    const std::string meg = "Enemy_MiddleBoss_Poe_Meg";
+    const std::string decoy = "Enemy_MiddleBoss_Poe_Meg_Dummy";
+    const Seen boss = Enemy(0x200, 0x77, 16, 0.0f, meg);
+    const Seen d1 = Enemy(0x210, ~0ULL, 1, 0.1f, decoy), d2 = Enemy(0x220, ~0ULL, 1, 0.2f, decoy);
+    const auto start = [&](Sync& b) {
+        Tick(b, 0, {boss}, 2);
+        Own(b, *b.IdOf(0x200), 1);  // player 1's Meg
+        Tick(b, 50 * kMs, {boss}, 2);
+    };
+    {  // Asked and seen before our game reads the event as running (the log), the second one asked after the first came.
+        Sync b;
+        start(b);
+        b.SetEvent(false, 60 * kMs);
+        b.EventCastAsked(decoy, 70 * kMs);
+        Tick(b, 100 * kMs, {boss, d1}, 2);
+        b.EventCastAsked(decoy, 110 * kMs);
+        b.SetEvent(false, 110 * kMs);
+        Tick(b, 120 * kMs, {boss, d1, d2}, 2);
+        b.SetEvent(true, 130 * kMs);
+        Tick(b, 140 * kMs, {boss, d1, d2}, 2);
+        CHECK(b.Removes().empty());
+    }
+    {  // Another event of ours ends in the step the scene asked in; then an actor that loads for 20 s.
+        Sync b;
+        start(b);
+        b.SetEvent(true, 60 * kMs);
+        b.EventCastAsked(decoy, 5'000 * kMs);
+        b.EventCastAsked(decoy, 5'000 * kMs);
+        b.SetEvent(false, 5'000 * kMs);
+        Tick(b, 5'050 * kMs, {boss, d1}, 2);
+        b.SetEvent(true, 5'100 * kMs);
+        Tick(b, 25'000 * kMs, {boss, d1, d2}, 2);
+        CHECK(b.Removes().empty());
+    }
+    {  // Asked, but the event never ran here: the rule of the fight again after 10 s.
+        Sync b;
+        start(b);
+        b.EventCastAsked(decoy, 100 * kMs);
+        b.SetEvent(false, 100 * kMs);
+        Tick(b, 150 * kMs, {boss, d1}, 2);
+        CHECK(b.Removes().empty());
+        b.SetEvent(false, 10'200 * kMs);
+        Tick(b, 10'200 * kMs, {boss, d1}, 2);
+        CHECK(b.Removes() == std::vector<std::uint64_t>{0x210});
+    }
 }
 
 TEST_CASE("objects: fix-527-boss K4: an add with no boss near is as before") {
