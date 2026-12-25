@@ -361,30 +361,37 @@ struct HeldAsk {
 // The held requests that are not map changes (those go to MapAsk), asked one by one once our Link stands.
 class HeldAsks {
 public:
-    static constexpr std::uint64_t kMostUs = 20'000'000;
+    static constexpr std::uint64_t kMostUs = 20'000'000;   // of waiting, not counted under a held world or a menu
     static constexpr std::size_t kMost = 4;
     // False: already kept, or no room.
     bool Keep(HeldAsk ask, std::string scene, std::uint64_t now_us);
     // The game took this event after all (its asker asked again): not asked by us. True: one was kept.
     bool Taken(std::string_view name);
     bool empty() const { return kept_.empty(); }
+    bool Has(std::string_view name) const {
+        return std::any_of(kept_.begin(), kept_.end(), [&](const Kept& k) { return k.ask.name == name; });
+    }
     // A request was refused while our Link was held, kept or not (HeldRefuses): the lift is let go for it.
-    void Refused() {}
-    bool LetGo() const { return !kept_.empty(); }
+    // Wanted until our Link is out of the hands (Tick).
+    void Refused() { let_go_ = true; }
+    bool LetGo() const { return let_go_ || !kept_.empty(); }
     struct Act {
         std::optional<HeldAsk> ask;                                   // to ask the game for now
         std::vector<std::pair<std::string, const char*>> dropped;     // name, why (for the log)
     };
-    // One frame. `map_change`: a map change waits or runs: it goes first.
+    // One frame. `map_change`: a map change waits or runs: it goes first. `now_us`: the clock Keep gets (GameClock);
+    // a Keep on the game's thread may be later than the frame's own reading of it.
     Act Tick(const Local& local, bool map_change, std::uint64_t now_us);
 
 private:
     struct Kept {
         HeldAsk ask;
         std::string scene;
-        std::uint64_t since_us = 0;
+        std::uint64_t last_us = 0;
+        std::uint64_t waited_us = 0;
     };
     std::vector<Kept> kept_;
+    bool let_go_ = false;
 };
 
 // Row 329: the game has reserved a scene load that has not begun yet

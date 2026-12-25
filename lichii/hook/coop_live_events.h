@@ -413,6 +413,7 @@ private:
         bool held = false;        // cutscene-bleed: our Link is in another room now (Expire): not asked yet
         bool own = false;         // WantOwn, WantByBody: never dropped as played
         std::string body = {};    // WantByBody: asked through this actor's performer only
+        bool again = false;       // WantWith: the game's own request once more, only by its starter as it was
         bool busy_noted = false;  // WantByBody: its performer's busy note given
         std::optional<std::array<float, 3>> asker_at = std::nullopt;  // WantByAsker: `body` is the one placed there
     };
