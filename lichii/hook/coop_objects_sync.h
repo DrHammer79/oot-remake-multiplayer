@@ -1637,6 +1637,9 @@ public:
     // A copy maker's own fill of a slot waits this long for the owner's word (bound to it), then is deleted; an
     // announced slot that our game has not filled by then is made by the director by name.
     static constexpr std::uint64_t kSlotWaitUs = 1'500'000;
+    // A336: how long after a maker is first seen here its own children pass the create wrap although each stands here
+    // made by name already (it fills its slots as it starts).
+    static constexpr std::uint64_t kLateMakerFillUs = 5'000'000;
     void SetEvent(bool in_event, std::uint64_t now_us = 0, bool ours = true) {
         if (in_event && !in_event_) {
             event_since_ = now_us;
@@ -2831,6 +2834,7 @@ private:
     bool child_slots_on_ = true;  // SetChildSlots (LICHII_COOP_CHILD_SLOTS=0 off until phase 2)
     std::map<std::uint64_t, std::uint64_t> slot_bound_;       // our actor in an announced slot -> decided key
     std::map<std::uint64_t, std::uint64_t> slot_first_seen_;  // a copy maker's own fill held -> first seen
+    std::set<std::uint64_t> slot_replaced_;  // A336: made by name, replaced by our late maker's own, till it is gone
     std::set<std::uint64_t> word_dead_;  // design-drop-owner-roll P1: told dead by another game's OBJECT_REMOVE dead
     // Row 348: another game's spawn stands for our fresh one `s` (IsRunTimeSpawn): true, and it is taken.
     bool SpawnTwin(const Seen& s, std::uint64_t now_us);
