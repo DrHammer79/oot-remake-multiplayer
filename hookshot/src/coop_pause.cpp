@@ -34,6 +34,7 @@
 #include "coop_gold_mode.h"
 #include "coop_race_mode.h"
 #include "coop_own_file.h"
+#include "coop_start_env.h"
 #include "coop_hv_mode.h"
 #include "coop_hv_place_game.h"
 #include "coop_hv_setup_game.h"
@@ -1709,12 +1710,21 @@ void Save() {
     if (!ok) {
         failed = why.file;
     }
+    // A changed row is the player's now: the launcher's value no longer goes over the file's when the menu reads it.
+    // Listed before Saved() below, which makes the shown values the saved ones.
+    const auto changed_switches = CoopTitleMenu::ChangedSwitches(g_menu.shown(), g_menu.options());
+    const auto take_changed = [&changed_switches] {
+        for (const auto& key : changed_switches) CoopStartEnv::TheOwn().Take(key);
+    };
     if (kit) {
         const bool written = CoopTitle::WriteKitOptions(options, &failed);
+        if (written) take_changed();
         // The next Save writes only what changes after this one, also when something else of this save fails (coop.ini,
         // which is written whole each time, or the mods list): a setting changed back is then written back too.
         if (written) g_menu.Saved();
         ok = written && ok;
+    } else if (ok) {
+        take_changed();
     }
     CoopRogueFeats::SetAllOpen(g_menu.options().trial_feats_all);   // our own Trial feats' rewards: at once
     const bool live = g_coop_on || g_doing == "hosting" || g_doing == "joined";
