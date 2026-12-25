@@ -54,7 +54,7 @@ bool NoRound();
 std::uint8_t RespawnsLeft(std::uint8_t player);
 std::uint8_t MyRespawnsLeft();
 // Of `players`, the Heroes (CoopHvSide::Book::Heroes). Any thread.
-std::size_t Heroes(std::size_t players);
+std::size_t Heroes(const std::vector<std::uint8_t>& players);
 
 // Whether this game shows `player`'s name tag (CoopHvSide::TagShown). Any thread.
 bool TagShown(std::uint8_t player);
