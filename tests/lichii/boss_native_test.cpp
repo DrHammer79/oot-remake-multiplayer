@@ -7707,10 +7707,55 @@ TEST_CASE("meg-wipe-0153: Meg made ours with her doubles alive goes home first, 
         // Still nothing: the fight, not 16 again.
         CHECK(next(t, "Wait", Table::kTakeoverEnteredSteps + 10) == std::optional<std::uint64_t>(12));
     }
-    // Every other boss, and Meg outside those two: the verb it is in, as before.
-    CHECK(RechooseVerb("Enemy_DungeonBoss_Dodongo", 12, std::nullopt) == 12);
-    CHECK(RechooseVerb("Enemy_DungeonBoss_Dodongo", 16, 16) == 16);
-    CHECK(RechooseVerb("Enemy_MiddleBoss_Poe_Meg", 18, std::nullopt) == 18);
+    const auto copied = [&](Table& t) {
+        t.SetOn(true, true);
+        brain(12);
+        t.Publish({meg(Role::copy, "SideWalk")});
+        t.Receive(kActor, BossBsa{3, 12, BossAction{0, 3}, {}});
+        for (int i = 0; i < 8; ++i) {
+            t.Publish({meg(Role::copy, "SideWalk")});
+            if (t.Step(g, false, 0, kMain)) (void)t.Step(g, true, 0, kMain);
+        }
+        brain(12);
+    };
+    {
+        // She left 16 by herself and fights with new doubles: the next re-choice is her way home, never 12.
+        Table t;
+        copied(t);
+        CHECK(next(t, "Wait", 10) == std::optional<std::uint64_t>(16));
+        brain(12);
+        CHECK_FALSE(next(t, "SideWalk", 5));
+        REQUIRE(t.ChooseAgain(kActor));
+        CHECK(next(t, "SideWalk", 10) == std::optional<std::uint64_t>(16));
+    }
+    // The session ends mid-fight (no walk any more): 16, then 12 only while she is still home and in the scene.
+    const auto alone = [&](Table& t, std::uint64_t frames) -> std::optional<std::uint64_t> {
+        for (std::uint64_t i = 0; i < frames; ++i) {
+            const auto c = t.Step(g, false, 0, kMain);
+            if (!c) continue;
+            CHECK(c->function == kMain + addr::kSetBrainVerb);
+            brain(static_cast<std::int32_t>(c->x[1]));
+            CHECK_FALSE(t.Step(g, true, 0, kMain));
+            return c->x[1];
+        }
+        return std::nullopt;
+    };
+    for (const int then : {0, 1, 2}) {  // 0: she stays home; 1: she fights by herself; 2: our game left the scene
+        CAPTURE(then);
+        Table t;
+        copied(t);
+        t.EndSession();
+        t.Publish({});
+        CHECK(alone(t, 10) == std::optional<std::uint64_t>(16));
+        if (then == 1) brain(12);
+        if (then == 2) t.DropReleased();
+        CHECK(alone(t, kMegHomeSteps + 10) == (then == 0 ? std::optional<std::uint64_t>(12) : std::nullopt));
+        CHECK_FALSE(alone(t, kMegHomeSteps * 2));  // forgotten: nothing more
+    }
+    // Every other boss, and Meg outside her fight: the verb it is in, as before.
+    CHECK(RechooseVerb("Enemy_DungeonBoss_Dodongo", 12) == 12);
+    CHECK(RechooseVerb("Enemy_MiddleBoss_Poe_Meg", 16) == 16);
+    CHECK(RechooseVerb("Enemy_MiddleBoss_Poe_Meg", 18) == 18);
 }
 
 TEST_CASE("design-boss-takeover-stuck-0153 P0: the stuck line names the plan, the hand-over and both brains") {
