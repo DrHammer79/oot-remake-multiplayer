@@ -1737,11 +1737,9 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<co
     // warp-held-softlock: the lift frame after this one ends our lift (the game's own drop); asked again every frame
     // until the hands are empty (HandsGate).
     const bool travelling = g.trip.phase() == Trip::Phase::travelling;
-    bool refused = false;   // carried-warp-269: a request of the game's waits for the hands
-    {
-        std::lock_guard lock(g.mutex);   // (RefuseWhileHeld: the game's thread)
-        refused = g.held_asks.LetGo();
-    }
+    // carried-warp-269: a request of the game's waits for the hands (under g.mutex, taken above: RefuseWhileHeld is the
+    // game's thread)
+    const bool refused = g.held_asks.LetGo();
     g_leaving.store(g.map_ask.active() || travelling || refused, std::memory_order_release);
     if (LetGoWanted(local, g.map_ask.phase() == MapAsk::Phase::held || refused, travelling)) {
         CoopLiftPlayerGame::LetGo();
