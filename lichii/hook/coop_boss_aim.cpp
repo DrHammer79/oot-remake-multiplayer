@@ -212,7 +212,7 @@ std::optional<std::uint8_t> RefillWho(bool our_link_up, const std::optional<Pick
     return std::nullopt;
 }
 
-std::array<std::uint8_t, kScratchSize> ScratchImage(std::uint32_t actor_id) {
+std::array<std::uint8_t, kScratchSize> ScratchImage(std::uint32_t actor_id, bool unseen) {
     std::array<std::uint8_t, kScratchSize> s{};
     const auto put32 = [&s](std::size_t at, std::uint32_t v) { std::memcpy(&s[at], &v, 4); };
     const float one = 1.0f;
@@ -227,7 +227,111 @@ std::array<std::uint8_t, kScratchSize> ScratchImage(std::uint32_t actor_id) {
     s[0xde] = 1;
     s[0xdf] = 3;   // affiliation: Player
     s[0x12a] = 2;  // kind: an actor target
+    // The set's own options, after the slot (kScratchOptions): keep the flags 0, follow the actor 1, unseen, sense 0.
+    s[kScratchOptions + 1] = 1;
+    s[kScratchOptions + 2] = unseen ? 1 : 0;
     return s;
+}
+
+Refiller::Follow Refiller::FollowOf(std::uint64_t slot, const Read& read) {
+    std::uint64_t at = slot - kSlotsBeforeFirst;
+    for (const std::uint64_t next : {kOwnerActor, kActorComponents, kComponentPerception}) {
+        std::uint64_t to = 0;
+        if (!read(at + next, &to, sizeof to) || to == 0) return Follow::unseen;
+        at = to;
+    }
+    std::array<std::uint64_t, 2> senses{};  // 0: the system sense, 1: sight
+    if (!read(at + kPerceptionSenses, senses.data(), sizeof senses)) return Follow::unseen;
+    return senses[1] != 0 ? Follow::sight : senses[0] != 0 ? Follow::system : Follow::unseen;
+}
+
+bool TakenWatch::See(std::uint64_t enemy, std::uint64_t now_us, Slot slot, bool link_near, bool taken, bool may_ask) {
+    const bool unfit = slot == Slot::unfit;
+    if (!taken && !unfit) {
+        const auto known = state_.find(enemy);
+        if (known == state_.end() || !known->second.body) return false;  // (its own AI's)
+    }
+    State& s = state_[enemy];
+    if (unfit) {
+        s.body = true;
+        s.settled = false;
+    }
+    if (s.settled) return false;
+    if (slot == Slot::good) {
+        if (s.good_at == 0) s.good_at = now_us;
+        s.lost_at = s.refill_at = 0;
+        s.refills = 0;
+        s.settled = now_us - s.good_at >= kTakenSettledUs;
+        if (s.settled) s.body = false;
+        return false;
+    }
+    s.good_at = 0;
+    if (!link_near) {
+        s.lost_at = 0;  // (counted while our Link is there to go at)
+        return false;
+    }
+    if (s.lost_at == 0) s.lost_at = now_us;
+    if (!may_ask || now_us - s.lost_at < kLostUs || (!unfit && s.refills >= kTakenRefills) ||
+        (s.refill_at != 0 && now_us - s.refill_at < kRefillUs)) {
+        return false;
+    }
+    s.refill_at = now_us;
+    if (!unfit) ++s.refills;
+    return true;
+}
+
+void TakenWatch::Keep(std::span<const std::uint64_t> enemies) {
+    std::erase_if(state_, [&](const auto& e) {
+        return std::find(enemies.begin(), enemies.end(), e.first) == enemies.end();
+    });
+}
+
+void WokenBy::Hit(std::uint64_t enemy, std::uint8_t player, std::uint64_t now_us) {
+    std::lock_guard lock(mutex_);
+    const auto s = state_.find(enemy);
+    if (player == 0 || player >= 32 || s == state_.end() || !s->second.empty || s->second.hitter != 0) return;
+    s->second.hitter = player;
+    s->second.at = now_us;
+}
+
+std::optional<std::uint8_t> WokenBy::See(std::uint64_t enemy, std::uint64_t now_us, bool empty, std::uint8_t names,
+                                         const std::function<bool(std::uint8_t player)>& may_ask) {
+    std::lock_guard lock(mutex_);
+    State& s = state_[enemy];
+    s.empty = empty;
+    if (s.hitter == 0) return std::nullopt;
+    if ((!empty && names == s.hitter) || now_us - s.at >= kForgetUs) {
+        s.hitter = 0;
+        return std::nullopt;
+    }
+    if ((empty && now_us - s.at < kWaitUs) || !may_ask(s.hitter)) return std::nullopt;
+    return std::exchange(s.hitter, std::uint8_t{0});
+}
+
+std::uint32_t WokenBy::Hitters() const {
+    std::lock_guard lock(mutex_);
+    std::uint32_t bits = 0;
+    for (const auto& [enemy, s] : state_) {
+        if (s.hitter != 0) bits |= std::uint32_t{1} << s.hitter;
+    }
+    return bits;
+}
+
+void WokenBy::Keep(std::span<const std::uint64_t> enemies) {
+    std::lock_guard lock(mutex_);
+    std::erase_if(state_, [&](const auto& e) {
+        return std::find(enemies.begin(), enemies.end(), e.first) == enemies.end();
+    });
+}
+
+void WokenBy::Forget() {
+    std::lock_guard lock(mutex_);
+    state_.clear();
+}
+
+WokenBy& TheWokenBy() {
+    static WokenBy woken;
+    return woken;
 }
 
 bool Refiller::Ask(std::uint64_t boss, std::uint64_t slot, std::uint8_t player, std::uint64_t actor,
@@ -270,7 +374,9 @@ std::optional<RefillCall> Refiller::Next(std::uint64_t main, std::uint64_t now_u
             ask_.reset();
             return std::nullopt;
         }
-        const auto image = ScratchImage(id);
+        follow_ = copies_ ? Follow::sight : FollowOf(ask_->slot, read);
+        if (follow_ == Follow::unseen && said) *said = "the enemy has no sense: it follows the player unseen";
+        const auto image = ScratchImage(id, follow_ == Follow::unseen);
         if (!write(block_, image.data(), image.size())) {
             ask_.reset();
             return std::nullopt;
@@ -292,7 +398,9 @@ std::optional<RefillCall> Refiller::Next(std::uint64_t main, std::uint64_t now_u
             c.x = {ask_->slot, block_, 0};
         } else {
             c.function = main + kSetTargetActor;
-            c.x = {ask_->slot, block_ + kSlotLink, main + kSetTargetOptions};
+            // With sight: the game's own options. Without: ours, or the place is never renewed (kPerceptionSenses).
+            c.x = {ask_->slot, block_ + kSlotLink,
+                   follow_ == Follow::sight ? main + kSetTargetOptions : block_ + kScratchOptions};
         }
         pending_ = Step::set;
         if (said) *said = "link bound, now put in slot 0";  // once per ask: the last word before a crash there

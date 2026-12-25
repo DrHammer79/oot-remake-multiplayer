@@ -567,6 +567,7 @@ carried kind), one-module triggers (WasQuickGuarded, IsWeakPointOpen, IsEscape),
 ## Boss target steer, phase 0 proof (design-boss-target-steer-0142, 2026-12-12)
 
 Read only; nothing is set. The boss owner's game logs `coop: boss aim:` lines (`CoopBoss::AimFrame`,
+its own caller in every session since A261, before that only once a `_Pvp` body had been seen;
 `CoopBossWatch::AimWatch`, tests `tests/lichii/boss_watch_test.cpp`): once a second per boss it owns while another
 player's body is in its scene, who Target slot 0 names (`ours`, `copy Pn` = player n's real-Player copy,
 `puppet Pn` = their pack puppet or _Pvp donor, `other`, `none`) with the slot's raw words and that second's
@@ -725,13 +726,27 @@ game:** that the boss keeps going at the close player after the re-set.
 Refill (design-boss-twinrova-ganondorf-0144 phase G1, with `boss_steer_all`): a steered boss whose slot 0 held an actor
 this fight and holds none for 3 s gets a player put back, again every 3 s while it lasts (never in an event or its
 stun; judged by the slot, never by stillness), also with nobody else here. Our own Link first when it is up (its attack
-permission is sure), else the policy's pick. The game's own call: main+0x9dfe50 (slot, src) as
-`OneShotTargetSetTargetInfoByPtr` runs it, with src a block of ours (the game's malloc, once) holding the image the
-game's own clear leaves, kind 2, affiliation 3 (Player), the actor's id (+0x458) and a link bound by ActorLink::Set
-(two calls, two frames). Read in the main dump: main+0x9df6c0 copies src's link, id and +0x20..+0xdf (affiliation
-too), so the affiliation is ours to give. Line: `boss aim: <boss> refill: slot 0 holds no actor (kind n): <who> put
+permission is sure), else the policy's pick. The game's own call: main+0x88efe0 (slot, link, options), as
+its node `OneShotTargetSetFromActor` runs it, with a link of ours (the game's malloc, once) bound by ActorLink::Set (two
+calls, two frames) and options: with sight the game's
+own constant (main+0x4d414a0: follow, sense 1), without sight (Morpha, an Iron Knuckle, a Lizalfos; A261) follow with
+sense 0 (the system sense, which every perception has), with no perception follow unseen. It takes id, affiliation and
+places from the actor and sets bit 0 of the slot's +0x12c; the game's tick of the slots (main+0xd4680) renews the places
+(+0x20.., the AI's `LastUpdatedPos`) only with that bit, while the enemy senses the actor. The call used before
+(main+0x9dfe50, a copy of another slot) left the places 0,0,0 and the bit clear, so a refilled enemy or boss named a
+player and aimed at the map's origin (A261; read in the main dump, not yet seen fixed in a game). Line: `boss aim: <boss> refill: slot 0 holds no actor (kind n): <who> put
 back`; the live proof is the next watch line's `kind=2` and an attack after it. N2's permission risk: a second idle at
 the same copy with no act at it since the first keeps that copy out 60 s instead of 10 s (`idle at Pn twice`).
+
+Plain enemies, slot 0 and the parked body (NEXT2-274, an Iron Knuckle hit by another player; not yet seen fixed in a
+game). Slot 0 of an enemy of ours can name another player's real Player, which is parked 500 m up while their donor
+shows an action: the enemy then waits for good. Read each frame for every enemy of ours while another player is here
+(`Table::OurEnemies`; not the steered bosses, nor those of `kNotSteered`: Twinrova and the sisters, Dark Link, Dead Hand,
+the Gerudo thieves): the players it names keep their real
+Player in place as in a boss fight (`CoopPuppet::SetAimedPlayers`). Parked away all the same (within 3 m of our Link, a
+cutscene, a carry), our Link is put in the slot after 3 s if he is within 20 m. And an enemy with an empty slot that
+another player's hit wakes goes at the hitter (`CoopBossAim::WokenBy`): its own AI took the first body it perceived.
+Line: `boss aim: <enemy> woken by Pn's hit, slot 0 names <who>: Pn put in it`.
 
 Morpha (design-boss-darklink-morpha-0144 phase C1, in `kSteeredAllBosses`): her `QueryTargetIsSwim` picks her attack
 from her target's swimming, so another player is a candidate only while their own game says they are on land (the

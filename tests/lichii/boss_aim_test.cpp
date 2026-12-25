@@ -720,14 +720,122 @@ struct FakeGuest {
 };
 }  // namespace
 
-TEST_CASE("boss aim refill: a fake guest sees malloc once, then ActorLink::Set, then SetTargetInfo, one a frame") {
+TEST_CASE("boss aim: A253: a taken-over enemy with nobody to fight in slot 0 is given our Link") {
+    using namespace CoopBossAim;
+    constexpr std::uint64_t kEnemy = 0x9000, t0 = 1'000'000;
+    using Slot = TakenWatch::Slot;
+    TakenWatch w;
+    CHECK_FALSE(w.See(kEnemy, t0, Slot::good, true, true, true));  // the old owner's body, still up
+    CHECK_FALSE(w.See(kEnemy, t0 + 1, Slot::nobody, true, true, true));
+    CHECK_FALSE(w.See(kEnemy, t0 + kLostUs, Slot::nobody, true, true, true));  // (3 s less a tick)
+    CHECK(w.See(kEnemy, t0 + 1 + kLostUs, Slot::nobody, true, true, true));
+    CHECK_FALSE(w.See(kEnemy, t0 + 2 + kLostUs, Slot::nobody, true, true, true));  // its steps run
+    std::uint64_t now = t0 + 1 + kLostUs;
+    for (int i = 1; i < kTakenRefills; ++i) CHECK(w.See(kEnemy, now += kRefillUs, Slot::nobody, true, true, true));
+    CHECK_FALSE(w.See(kEnemy, now += kRefillUs, Slot::nobody, true, true, true));  // no more this loss
+
+    SUBCASE("our Link far off or down: nothing, counted from when it is back") {
+        TakenWatch far;
+        CHECK_FALSE(far.See(kEnemy, t0, Slot::nobody, false, true, true));
+        CHECK_FALSE(far.See(kEnemy, t0 + 10 * kLostUs, Slot::nobody, true, true, true));
+        CHECK(far.See(kEnemy, t0 + 11 * kLostUs, Slot::nobody, true, true, true));
+    }
+    SUBCASE("a good target held for a while: its own AI's from then on, until it is taken over again") {
+        CHECK_FALSE(w.See(kEnemy, now, Slot::good, true, true, true));
+        CHECK_FALSE(w.See(kEnemy, now += kTakenSettledUs, Slot::good, true, true, true));
+        CHECK_FALSE(w.See(kEnemy, now += 1, Slot::nobody, true, true, true));
+        CHECK_FALSE(w.See(kEnemy, now += 2 * kLostUs, Slot::nobody, true, true, true));
+        w.Keep({});  // (not ours now)
+        CHECK_FALSE(w.See(kEnemy, now, Slot::nobody, true, true, true));
+        CHECK(w.See(kEnemy, now + kLostUs, Slot::nobody, true, true, true));
+    }
+}
+
+TEST_CASE("boss aim: A261: an enemy that goes at a dead player's body is given our Link, whoever had it, as often as needed") {
+    using namespace CoopBossAim;
+    using Slot = TakenWatch::Slot;
+    constexpr std::uint64_t kEnemy = 0x9000;
+    std::uint64_t now = 1'000'000;
+    for (const bool taken : {true, false}) {
+        CAPTURE(taken);
+        TakenWatch w;
+        // It fought that player long enough to be left alone; an empty slot then is its own AI's.
+        CHECK_FALSE(w.See(kEnemy, now, Slot::good, true, taken, true));
+        CHECK_FALSE(w.See(kEnemy, now += kTakenSettledUs, Slot::good, true, taken, true));
+        CHECK_FALSE(w.See(kEnemy, now += 2 * kLostUs, Slot::nobody, true, taken, true));
+        CHECK_FALSE(w.See(kEnemy, now += 2 * kLostUs, Slot::nobody, true, taken, true));
+        // The player dies there: our Link after kLostUs, and again each time it goes back to the body.
+        CHECK_FALSE(w.See(kEnemy, now += 1, Slot::unfit, true, taken, true));
+        CHECK_FALSE(w.See(kEnemy, now += kLostUs, Slot::unfit, true, taken, false));  // (another's refill runs: waits)
+        CHECK(w.See(kEnemy, now += 1, Slot::unfit, true, taken, true));
+        for (int i = 0; i < 3 * kTakenRefills; ++i) {
+            CHECK(w.See(kEnemy, now += kRefillUs, Slot::unfit, true, taken, true));
+        }
+        // The dead player goes on and the slot is empty: still ours to fill, the limited way.
+        CHECK(w.See(kEnemy, now += kRefillUs, Slot::nobody, true, taken, true));
+        CHECK_FALSE(w.See(kEnemy, now += 1, Slot::good, true, taken, true));
+        CHECK_FALSE(w.See(kEnemy, now += kTakenSettledUs, Slot::good, true, taken, true));
+        // Settled on our Link: an empty slot is its own AI's again.
+        CHECK_FALSE(w.See(kEnemy, now += 1, Slot::nobody, true, taken, true));
+        CHECK_FALSE(w.See(kEnemy, now += 2 * kLostUs, Slot::nobody, true, taken, true));
+    }
+}
+
+TEST_CASE("boss aim: NEXT2-274: a body parked 500 m up is out of an enemy's reach, one on a ledge is not") {
+    CHECK(CoopBossAim::ParkedAway({-3.5f, 149.6f, -20.7f}, {-1.5f, 649.7f, -20.7f}));
+    CHECK_FALSE(CoopBossAim::ParkedAway({-3.5f, 149.6f, -20.7f}, {-1.5f, 149.6f, -20.7f}));
+    CHECK_FALSE(CoopBossAim::ParkedAway({0.0f, 0.0f, 0.0f}, {0.0f, 60.0f, 0.0f}));
+}
+
+TEST_CASE("boss aim: NEXT2-274: an enemy woken by another player's hit goes at that player") {
+    using CoopBossAim::WokenBy;
+    constexpr std::uint64_t kEnemy = 0x9000, t0 = 1'000'000;
+    const auto yes = [](std::uint8_t) { return true; };
+    const auto no = [](std::uint8_t) { return false; };
+    WokenBy w;
+    SUBCASE("its AI took our Link: the hitter is put in once") {
+        CHECK_FALSE(w.See(kEnemy, t0, true, 0, yes));
+        w.Hit(kEnemy, 2, t0 + 1);
+        CHECK(w.Hitters() == 1u << 2);
+        CHECK_FALSE(w.See(kEnemy, t0 + 2, false, 0, no));  // (the refiller is busy)
+        CHECK(w.See(kEnemy, t0 + 3, false, 0, yes) == std::uint8_t{2});
+        CHECK(w.Hitters() == 0);
+        CHECK_FALSE(w.See(kEnemy, t0 + 4, false, 0, yes));
+        w.Hit(kEnemy, 3, t0 + 5);  // it has a target: its AI's choice
+        CHECK_FALSE(w.See(kEnemy, t0 + 6, false, 0, yes));
+    }
+    SUBCASE("its AI took the hitter by itself: left alone") {
+        CHECK_FALSE(w.See(kEnemy, t0, true, 0, yes));
+        w.Hit(kEnemy, 2, t0 + 1);
+        CHECK_FALSE(w.See(kEnemy, t0 + 2, true, 0, yes));  // (it has a second to choose)
+        CHECK_FALSE(w.See(kEnemy, t0 + 3, false, 2, yes));
+        CHECK_FALSE(w.See(kEnemy, t0 + 4, false, 0, yes));
+    }
+    SUBCASE("it chose nobody in a second: the hitter") {
+        CHECK_FALSE(w.See(kEnemy, t0, true, 0, yes));
+        w.Hit(kEnemy, 2, t0);
+        CHECK(w.See(kEnemy, t0 + WokenBy::kWaitUs, true, 0, yes) == std::uint8_t{2});
+    }
+    SUBCASE("no body of the hitter to go at, or an enemy not of ours: nothing") {
+        w.Hit(kEnemy, 2, t0);  // (never seen)
+        CHECK(w.Hitters() == 0);
+        CHECK_FALSE(w.See(kEnemy, t0, true, 0, yes));
+        w.Hit(kEnemy, 2, t0);
+        CHECK_FALSE(w.See(kEnemy, t0 + WokenBy::kForgetUs, false, 0, yes));
+        CHECK(w.Hitters() == 0);
+        w.Hit(kEnemy, 2, t0);
+        w.Keep({});
+        CHECK(w.Hitters() == 0);
+    }
+}
+
+TEST_CASE("boss aim refill: a fake guest sees malloc once, then ActorLink::Set, then SetFromActor, one a frame") {
     using CoopBossAim::Refiller;
     constexpr std::uint64_t kMain = 0x8000000;
     constexpr std::uint64_t kSlot = 0x50000;
     constexpr std::uint64_t kActor = 0x60000;
     constexpr std::uint64_t kBlock = 0x70000;
     FakeGuest g;
-    g.Put32(kActor + CoopBossAim::kActorId, 0x1234);
     g.Put32(kActor + CoopBossAim::kActorGeneration, 77);
     const Refiller::Read read = [&g](std::uint64_t a, void* o, std::size_t n) { return g.Read(a, o, n); };
     const Refiller::Write write = [&g](std::uint64_t a, const void* i, std::size_t n) { return g.Write(a, i, n); };
@@ -748,25 +856,21 @@ TEST_CASE("boss aim refill: a fake guest sees malloc once, then ActorLink::Set, 
     CHECK(set->x[0] == kBlock + CoopBossAim::kSlotLink);
     CHECK(set->x[1] == kActor);
     CHECK(set->x[2] == 0);
-    // The scratch is the game's cleared slot: kind 2, affiliation 3 (Player), the actor's id, an unbound link.
-    CHECK(g.Get32(kBlock) == 0x1234);
-    CHECK(g.Get32(kBlock + 0x18) == 0xffffffffu);
-    CHECK(g.bytes[kBlock + 0x12a] == 2);
-    CHECK(g.bytes[kBlock + 0xdf] == 3);
-    CHECK(g.bytes[kBlock + 0xdd] == 2);
-    CHECK(g.bytes[kBlock + 0xde] == 1);
+    CHECK(g.Get32(kBlock + 0x18) == 0xffffffffu);  // an unbound link
     g.Put32(kBlock + 0x18, 77);  // the game's Set bound it
     r.Done(1);
     const auto put = r.Next(kMain, 4, same, read, write);
     REQUIRE(put);
-    // fix-phantom-target-set-r7-0152: the game's set of an actor target (main+0x88efe0), given our block's LINK and the
-    // game's own options; not the copy of a slot (main+0x9dfe50), which left a slot the game never updated.
+    // A261: the call that takes the actor's place and keeps following it (main+0x88efe0): slot, our link, the options.
     CHECK(put->function == kMain + CoopBossAim::kSetTargetActor);
-    CHECK(CoopBossAim::kSetTargetActor == 0x88efe0);
     CHECK(put->x[0] == kSlot);
     CHECK(put->x[1] == kBlock + CoopBossAim::kSlotLink);
-    CHECK(put->x[2] == kMain + CoopBossAim::kSetTargetOptions);
-    CHECK(CoopBossAim::kSetTargetOptions == 0x4d414a0);
+    REQUIRE(put->x[2] == kBlock + CoopBossAim::kScratchOptions);
+    CHECK(g.bytes[put->x[2]] == 0);      // the slot's flags are not kept
+    CHECK(g.bytes[put->x[2] + 1] == 1);  // follow the actor
+    CHECK(g.bytes[put->x[2] + 2] == 1);  // this one has no perception at all: unseen, or its place would never move
+    CHECK(g.Get32(put->x[2] + 4) == 0);
+    CHECK(CoopBossAim::kSetTargetActor == 0x88efe0);
     r.Done(0);
     CHECK(r.Refilled() == 1);
     CHECK_FALSE(r.Next(kMain, 5, same, read, write).has_value());  // done
@@ -775,6 +879,52 @@ TEST_CASE("boss aim refill: a fake guest sees malloc once, then ActorLink::Set, 
     const auto set2 = r.Next(kMain, 7, same, read, write);
     REQUIRE(set2);
     CHECK(set2->function == kMain + CoopBossAim::kActorLinkSet);
+}
+
+// A261, NEXT241: an Iron Knuckle has no sight (sense 1), only sense 0. Asked for sight, the game never renewed the place
+// of the player it was given, and it struck the floor where he had stood.
+TEST_CASE("boss aim refill: the target is followed with sight, or with sense 0 by an enemy without sight") {
+    using CoopBossAim::Refiller;
+    constexpr std::uint64_t kMain = 0x8000000, kSlot = 0x50028, kActor = 0x60000, kBlock = 0x70000;
+    constexpr std::uint64_t kEnemy = 0x80000, kParts = 0x81000, kPerception = 0x82000, kSense = 0x83000;
+    for (const bool sight : {false, true}) {
+        CAPTURE(sight);
+        FakeGuest g;
+        const auto put64 = [&g](std::uint64_t a, std::uint64_t v) { g.Write(a, &v, sizeof v); };
+        put64(kSlot - 0x28 + 0x18, kEnemy);
+        put64(kEnemy + 0x270, kParts);
+        put64(kParts + 0x330, kPerception);
+        put64(kPerception + 0x40, kSense);
+        if (sight) put64(kPerception + 0x48, kSense + 0x100);
+        g.Put32(kActor + CoopBossAim::kActorGeneration, 77);
+        const Refiller::Read read = [&g](std::uint64_t a, void* o, std::size_t n) { return g.Read(a, o, n); };
+        const Refiller::Write write = [&g](std::uint64_t a, const void* i, std::size_t n) { return g.Write(a, i, n); };
+        const Refiller::Resolve same = [](std::uint64_t, std::uint8_t) { return Refiller::Now{kSlot, kActor}; };
+        Refiller r;
+        r.Ask(kBoss, kSlot, 0, kActor, 0);
+        REQUIRE(r.Next(kMain, 1, same, read, write));
+        r.Done(kBlock);
+        REQUIRE(r.Next(kMain, 2, same, read, write));
+        g.Put32(kBlock + 0x18, 77);
+        r.Done(1);
+        const auto put = r.Next(kMain, 3, same, read, write);
+        REQUIRE(put);
+        CHECK(put->function == kMain + CoopBossAim::kSetTargetActor);
+        if (sight) {
+            // fix-phantom-target-set-r7-0152: the game's own options (00 01 00 00, sense 1, 1.0f).
+            CHECK(put->x[2] == kMain + CoopBossAim::kSetTargetOptions);
+            CHECK(CoopBossAim::kSetTargetOptions == 0x4d414a0);
+            continue;
+        }
+        REQUIRE(put->x[2] == kBlock + CoopBossAim::kScratchOptions);
+        CHECK(g.bytes[put->x[2] + 1] == 1);  // follow
+        CHECK(g.bytes[put->x[2] + 2] == 0);  // while it senses him, as the game's own targets: it can lose him
+        // The game's tick: the sense of the options must be one the enemy has.
+        const std::uint32_t sense = g.Get32(put->x[2] + 4);
+        std::uint64_t has = 0;
+        g.Read(kPerception + 0x40 + 8 * std::uint64_t{sense}, &has, sizeof has);
+        CHECK(has != 0);
+    }
 }
 
 TEST_CASE("boss aim refill: an unbound link (the actor went) is dropped, a call that never came back is asked again") {

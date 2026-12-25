@@ -1402,6 +1402,53 @@ When a prepare is refused, and what puts a record back unseen (row 2207, Barinad
 - main+0x2eb2850 (AI node OneShotPrapreShooterSleep, run when the attack is left: Barinade, Ganon, Ganondorf, Phantom Ganon, Koume, Kotake) puts back every prepared record without the wrapped sleep. The table looks at the records' states once a frame (`Table::Follow`): the owner lists it as a sleep, a copy prepares again what the owner still holds.
 - a shot bullet that ends by itself (main+0x3036530) puts its record back with no sleep call, so the owner's list does not say it. A copy's ball can still fly then (state 2), and its record takes no prepare: Ganondorf's and Phantom Ganon's light ball (one record) was not made at the owner's next throw (row 2297). The owner's prepare of a record proves its last shot of it is over, so a copy whose prepare is refused puts its own old one to sleep first (`Table::EndOldShot`; main+0x2eb2760 takes a sleep in any state but 5).
 
+## An enemy taken over from a dead player (2026-12-23, Iron Knuckle)
+
+Seen in a two-game run: a player died to an Iron Knuckle, the other game took it over, it swung once at the dead
+player's body and then stood in `Wait` for good. Its target slot 0 named no actor when it stopped (the log); that the
+empty slot is why it stays there is likely, not proven. What the code does now, for every enemy:
+
+- **The Game Over screen counts as dead** (`CoopMapPage::GameOverOpen`, `PlayerReading::game_over`): the status bit
+  `dead` is set while the screen is opening, open or closing, whatever Life reads. The server's owner rules already
+  refuse a dead player.
+- **A new target after a hand-over** (`Table::OurFights`, `CoopBossAim::TakenWatch`): an enemy our game took over
+  in a fight at most 60 s ago whose slot 0 names nobody it can fight for 3 s, with our Link up and within 20 m, gets
+  our Link in slot 0 by the game's own set-from-actor call (main+0x88efe0), at most 3 times a loss. After 10 s with a good target it is left to its own AI.
+  "Cannot fight" is dead, down, paused, in a menu or loading (`UnfightablePlayers`): an enemy taken over from a player
+  who only paused turns to our Link too, on purpose. Steered bosses keep their own rule; the bosses of `kNotSteered` are left out.
+- **A dead player's body is never a target for long** (seen in a second run: the knight struck the body for 44 s with
+  the other player 4.5 m away, then stood in `Wait` when the dead player went on). For every enemy of ours that
+  attacked in the last 30 s, also one that was ours all along: a slot 0 that names a player who cannot fight for 3 s
+  gets our Link the same way, with no 60 s or 10 s limit and as often as it goes back to the body. After that an empty
+  slot 0 (that player went on) counts as a loss too, at most 3 times, until it held a good target for 10 s. An enemy
+  that never went at such a body keeps its own AI's rule for an empty slot.
+- **One swing is one move**: a move asked again every frame with only a moved place replaces the place before it in the
+  list of changes (`IsMovedRepeat`), for enemies and bosses alike.
+
+- **The new target's place is followed** (third run: the knight was given our Link, was asked to walk and stood in `Wait`
+  for 60 s with him 4 m away). The call used before put our Link's name in slot 0 but the place 0,0,0, and without the
+  slot's follow bit (+0x12c bit 0) the game never renews it; his AI walks to and measures from that place. The call used
+  now takes the place at once and follows the actor while the enemy senses him, as the game's own targets. The same call
+  serves every steered boss's refill ([boss-multiplayer.md](boss-multiplayer.md), Refill).
+- **Followed with a sense the enemy has** (fifth run: the knight took player 2 at once, then struck the floor where they
+  had stood for 2 minutes). The follow bit renews the place only while the enemy's sense named in the call has the
+  player. We named sense 1, sight; an Iron Knuckle has no sight (`UseSight` false in its `PerceptionReceiverParam`, as
+  Lizalfos and Morpha), so its place was never renewed. For an enemy without sight the call now names sense 0, the system sense, which the knight's
+  own brain searches with. An enemy with sight is still followed by sight, with the game's own options. One with no
+  perception at all follows the player unseen. The log says `boss aim: refill: n s later its target's
+  place is ..., m from the target itself` at 1, 5 and 15 s: near 0 m while the player moves means it follows. **Not yet
+  proven in a game.**
+- **It runs in every session, PvP or not** (fourth run: the knight struck the body for 2 minutes and then stood in
+  `Wait`; no refill ran). The step that watches slot 0 (`CoopBoss::AimFrame`) was asked inside the caller that keeps
+  the `_Pvp` bodies alive, and that caller does nothing until this game has seen a first `_Pvp` body. The new owner's
+  game never had one (PvP went off before the other player's body was made), so nothing of the above ran there, and
+  no boss steering either. It is now a caller of its own (`CoopCallerOrders::kBossAim`), added with the mover. The
+  log says `boss aim: runs every frame from here on` once. The same gate held back the horse copies' lives (our hits
+  on another player's free horse, which do not need PvP): they have their own caller too
+  (`kHorseLives`).
+
+Unit tests only; not yet seen in a game.
+
 ## Not known yet (for the in-game check)
 
 1. Whether the force-set-matrix move into a room of the same scene loads that room's walls and floor, or Link falls through (the dungeon may stream rooms by `DungeonRoomIndex`). If he falls, the fallback is the scene change, which needs an event running.

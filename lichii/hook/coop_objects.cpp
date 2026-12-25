@@ -3039,13 +3039,30 @@ std::atomic<bool>& PvpShieldForPvp() {
     return on;
 }
 
+// The calc thread, once a frame in every session: our hits on a free horse count with PvP off too.
+void PublishHorseLives(CoopPuppet::Guest& guest) {
+    // anim-sync-all P3 (coop_horse_hit.h): each player's horse copy (CoopRide's) is held alive the same way, and
+    // its Life step notes our hits on her.
+    std::array<u64, coop::protocol::kMaxPlayers + 1> horses{};
+    if (CoopHorseHitGame::On()) {
+        for (const CoopPose::CopyTarget& t : CoopRide::PoseTargets(CoopSpawn::TheDirector().Live())) {
+            u64 table = 0;
+            u64 life = 0;
+            if (t.number < horses.size() && t.actor != 0 && guest.Read(t.actor + kActorComponents, &table, 8) &&
+                table != 0 && guest.Read(table + kComponentLife, &life, 8)) {
+                horses[t.number] = life;
+            }
+        }
+    }
+    CoopHorseHitGame::SetCopyLives(horses);
+}
+
 class PvpShieldCaller {
 public:
     std::optional<CoopPuppet::Call> Next(CoopPuppet::Guest& guest, bool after_call, std::uint64_t result,
                                          std::uint64_t main_base) {
         if (after_call) {
             const Pending was = std::exchange(pending_, Pending::none);
-            if (was == Pending::boss) CoopBoss::AimCallDone(result);  // design-boss-twinrova-ganondorf-0144 G1
             if (was == Pending::aim) {
                 // Row 382: each swap is two of these (a swing, a roll, the shield ...): the first few are said, then
                 // one in 200, so a long fight does not fill the log.
@@ -3081,13 +3098,7 @@ public:
                 return horse;
             }
             PublishLives(guest);  // gap 7: once a frame, also with PvP off (then none)
-            // design-boss-target-steer-0142: phase 0 reads (no boss of ours: nothing); phase 1 may ask one Set.
-            auto boss_set = CoopBoss::AimFrame(guest, main_base);
             NaviOverrideFrame(guest, main_base);  // design-navi-target phase 3: once a frame, also with PvP off
-            if (boss_set) {
-                pending_ = Pending::boss;
-                return boss_set;
-            }
             // design-epona-p4-fail-0144 P2: before the PvP-off return below, so it works with PvP off.
             if (auto horse = NextHorse(guest, main_base)) {
                 pending_ = Pending::horse;
@@ -3230,20 +3241,6 @@ private:
             }
         }
         CoopPvpNative::TheCopyLives().Publish(live);
-        // anim-sync-all P3 (coop_horse_hit.h): each player's horse copy (CoopRide's) is held alive the same way, and
-        // its Life step notes our hits on her.
-        std::array<u64, coop::protocol::kMaxPlayers + 1> horses{};
-        if (CoopHorseHitGame::On()) {
-            for (const CoopPose::CopyTarget& t : CoopRide::PoseTargets(CoopSpawn::TheDirector().Live())) {
-                u64 table = 0;
-                u64 life = 0;
-                if (t.number < horses.size() && t.actor != 0 && guest.Read(t.actor + kActorComponents, &table, 8) &&
-                    table != 0 && guest.Read(table + kComponentLife, &life, 8)) {
-                    horses[t.number] = life;
-                }
-            }
-        }
-        CoopHorseHitGame::SetCopyLives(horses);
         if (live.size() != published_) {
             LOG_INFO(Core, "coop: pvp native: {} _Pvp copy Life component(s) held alive in the Life step (gap 7)",
                      live.size());
@@ -3395,7 +3392,7 @@ private:
     CoopRide::NoRidePrompt horse_prompt_;
     bool horse_seen_ = false;  // copies were read last frame (an empty frame then clears the prompt's memory)
 
-    enum class Pending : std::uint8_t { none, aim, hand, boss, horse };  // boss: design-boss-target-steer-0142 P1
+    enum class Pending : std::uint8_t { none, aim, hand, horse };
     static constexpr unsigned kAimChain = 8;  // calls chained in one frame (a swap is 3: on, hand-over, off)
     unsigned aim_chain_ = 0;
     std::pair<std::uint32_t, u64> hand_key_{CoopPvpNative::kNoLockId, 0};
@@ -4284,6 +4281,28 @@ public:
                                       std::uint64_t result, std::uint64_t) {
                                        return CoopBossNative::TheTable().Step(guest, after_call, result,
                                                                               TheBossMain().load());
+                                   });
+                CoopSvc::AddCaller(CoopCallerOrders::kHorseLives,
+                                   [](CoopPuppet::Guest& guest, bool after_call, std::uint64_t,
+                                      std::uint64_t) -> std::optional<CoopPuppet::Call> {
+                                       if (!after_call) PublishHorseLives(guest);
+                                       return std::nullopt;
+                                   });
+                // design-boss-target-steer-0142, A261: who our bosses and enemies go at, in every session. It was
+                // asked inside the _Pvp shield caller, which waits for a first _Pvp body: with PvP never on, no
+                // boss was steered and no enemy at a dead player's body got a new target.
+                CoopSvc::AddCaller(CoopCallerOrders::kBossAim,
+                                   [](CoopPuppet::Guest& guest, bool after_call, std::uint64_t result,
+                                      std::uint64_t) -> std::optional<CoopPuppet::Call> {
+                                       if (after_call) {  // one call a frame
+                                           CoopBoss::AimCallDone(result);
+                                           return std::nullopt;
+                                       }
+                                       static bool said = false;
+                                       if (!std::exchange(said, true)) {
+                                           LOG_INFO(Core, "coop: boss aim: runs every frame from here on");
+                                       }
+                                       return CoopBoss::AimFrame(guest, TheBossMain().load());
                                    });
                 // Row 149: a boss made ours takes its old owner's blackboard move state (coop_brain_state.h).
                 CoopSvc::AddCaller(CoopBrainState::Table::kCallerOrder,
@@ -11510,6 +11529,9 @@ private:
                 CoopDbno::Body::TheCrawl().PuppetUnseen(w.hitter), CoopHitReplay::LethalHit(old, w.hurt, w.life),
                 CoopBossNative::TheTable().KeepsLinkAsAttacker(w.address));
             h.attacker = stand_in == player ? 0 : stand_in;
+            if (h.attacker != 0) {
+                CoopBossAim::TheWokenBy().Hit(w.address, w.hitter, CoopEvery::NowUs());  // (NEXT2-274 case 2)
+            }
             if (static std::atomic<int> said_kill{0};
                 stand_in == player && w.hitter != 0 && CoopHitReplay::LethalHit(old, w.hurt, w.life) &&
                 said_kill.fetch_add(1) < 40) {

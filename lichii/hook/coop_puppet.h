@@ -3401,6 +3401,9 @@ std::uint32_t UnfightablePlayers();
 // `helpers`: small enemies that are shared out (CoopBossAim::SharedHelper) are in it too.
 void SetFightPlaces(std::vector<Vec3> places, bool helpers = false);
 bool FightHelpers();
+// NEXT2-274: the players (bit n = player n) whose real Player an enemy of ours goes at (its Target slot 0) or whose hit
+// just woke one: parked for an action it stays at their place as in a boss fight. From the same walk; ages the same.
+void SetAimedPlayers(std::uint32_t bits);
 // The nearest fight place to 'at' in metres; none: no fight here.
 std::optional<float> FightAreaM(const Vec3& at);
 // Player 'number''s sampled place while their real Player is a body a boss may aim at (shown, or kept in place for a
