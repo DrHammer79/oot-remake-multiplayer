@@ -677,12 +677,35 @@ bool restore_cut_slot(const fs::path& dir) {
   return !ec;
 }
 
+// slot_NN.old still holds the only copy of that save: restore_cut_slot could not put it back (a file held open).
+bool cut_slot_left(const fs::path& dir) {
+  fs::path old = dir;
+  old += ".old";
+  std::error_code ec, dec;
+  return fs::is_regular_file(old / std::string(kSlotFiles[0]), ec) &&
+         !fs::is_regular_file(dir / std::string(kSlotFiles[0]), dec);
+}
+
+// The slots of `dir` with a slot_NN.old beside them (or alone).
+std::vector<fs::path> slots_with_old(const fs::path& dir) {
+  std::vector<fs::path> slots;
+  std::error_code ec;
+  for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
+    std::string name = it->path().filename().string();
+    if (!name.ends_with(".old")) continue;
+    name.resize(name.size() - 4);
+    if (slot_name(name)) slots.push_back(dir / name);
+  }
+  return slots;
+}
+
 // One slot folder written whole: into <dir>.part, then in place. slot_NN is the old slot or the new one, never half of
 // one. The old one is moved to slot_NN.old first and put back if the new one cannot go in (a file the game holds open
 // on Windows). False when it could not be written (the old slot is then still there, or in slot_NN.old, which
 // restore_cut_slots puts back). The .old goes only once the new slot is in place with all its bytes.
 bool write_slot_whole(const fs::path& dir, const SaveSlot& slot) {
   restore_cut_slot(dir);   // (before the .old below is taken for a leftover)
+  if (cut_slot_left(dir)) return false;   // (the only copy, not put back: never removed for the new one)
   fs::path part = dir;
   part += ".part";
   std::error_code dec;
@@ -800,16 +823,8 @@ WriteResult write_slots(const fs::path& coop_dir, const SaveSlot& slot, const fs
 
 int restore_cut_slots(const fs::path& dir) {
   if (!is_coop_dir(dir) && !is_trial_dir(dir)) return 0;
-  std::vector<fs::path> slots;
-  std::error_code ec;
-  for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
-    std::string name = it->path().filename().string();
-    if (!name.ends_with(".old")) continue;
-    name.resize(name.size() - 4);
-    if (slot_name(name)) slots.push_back(dir / name);
-  }
   int n = 0;
-  for (const auto& slot : slots) n += restore_cut_slot(slot) ? 1 : 0;
+  for (const auto& slot : slots_with_old(dir)) n += restore_cut_slot(slot) ? 1 : 0;
   return n;
 }
 
@@ -1797,6 +1812,15 @@ KeepResult keep_group_save(const fs::path& coop_dir, const fs::path& store, bool
   if (!is_coop_dir(coop_dir) || store.empty()) return r;
   restore_cut_slots(coop_dir);
   auto tag = load_group_tag(coop_dir);
+  if (tag) {   // (a slot still only in its .old may be our newer save: nothing is taken out or written over)
+    const auto cut = slots_with_old(coop_dir);
+    if (std::any_of(cut.begin(), cut.end(), cut_slot_left)) {
+      r.what = What::failed;
+      r.why = "a slot of a write cut off before could not be put back";
+      r.held = true;
+      return r;
+    }
+  }
   const auto newest = tag ? newest_slot(coop_dir) : std::nullopt;
   if (!newest) return r;
   const auto at = write_time_ms(*newest / std::string(kSlotFiles[0]));
