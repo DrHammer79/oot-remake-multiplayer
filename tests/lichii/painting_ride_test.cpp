@@ -152,7 +152,7 @@ TEST_CASE("painting ride: made ours in it, the painting that waits for its trigg
     f.Frame(true, "Run");
     CHECK(f.Said("painting ride: made ours in it ('Run', flags 02, comes out at 1.0 2.0 3.0, performer show 0, imitation show 0)"));
     CHECK(f.Said("disappear trigger sent (1)"));
-    CHECK(f.Said("the next painting is picked after 180 frames (disappear trigger sent 1, shows ended 0)"));
+    CHECK(f.Said("the next painting is picked after 10.0 s (disappear trigger sent 1, shows ended 0)"));
     CHECK(f.g.Get<std::uint8_t>(f.imitation) == 0);
 }
 
@@ -168,6 +168,23 @@ TEST_CASE("painting ride: a show that never ends, or never began, is ended") {
         CHECK(f.g.Get<std::uint8_t>(f.imitation) == 0);
         CHECK(f.Said("the painting shows are ended (1)"));
     }
+}
+
+TEST_CASE("painting ride: nothing is pushed in a ride as long as those seen going well") {
+    const auto left_alone = [](bool handed, std::uint64_t seconds) {
+        Fight f;
+        f.block = Fight::Block::show_on;  // (the show still plays)
+        f.g.Put<std::uint8_t>(f.imitation, 1);
+        f.Frame(!handed, "Fly");
+        f.SetFlags(kPickAsked);
+        for (std::uint64_t i = 0; i < seconds * kStepsASecond; ++i) {
+            f.Frame(true, "Run");
+        }
+        return f.Flags() == kPickAsked && f.g.Get<std::uint8_t>(f.performer) == 0 &&
+               f.g.Get<std::uint8_t>(f.imitation) == 1 && !f.Said("trigger sent") && !f.Said("are ended");
+    };
+    CHECK(left_alone(true, 8));    // after a hand-over: 439 game frames at most
+    CHECK(left_alone(false, 17));  // ours all along: 968 game frames at most
 }
 
 TEST_CASE("painting ride: both players leave in turn: the second hand-over is helped as the first") {

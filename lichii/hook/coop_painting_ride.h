@@ -45,13 +45,16 @@ inline constexpr std::uint8_t kAppearNotice = 0x01;  // the picked painting: he 
 inline constexpr std::uint8_t kPickAsked = 0x02;     // his AI asked for the next painting, not picked yet
 inline constexpr std::uint8_t kDisappear = 0x04;     // send the painting its disappear trigger
 
-// Frames (60 a second). Seen: the pick after 130 to 439 frames in 'Run', the whole ride at most 1009.
-inline constexpr std::uint64_t kHandedSteps = 180;  // made ours in the ride: the trigger its old owner kept
-inline constexpr std::uint64_t kOwnSteps = 600;     // any other ride of ours
-inline constexpr std::uint64_t kShowSteps = 420;    // after the trigger: a show it starts has ended by then
-inline constexpr std::uint64_t kPulseSteps = 30;    // the performers' flag held true
-inline constexpr std::uint64_t kAgainSteps = 900;   // both again
-inline constexpr std::uint64_t kNoticeSteps = 1080;  // picked, no notice
+// Steps of the share walk: kStepsASecond, not game frames. Seen in the lane logs: 'Run' of a ride that went well, the
+// waits for the pick and for the notice together, lasts 1.5 to 10 s (once 16 s), after a hand-over 7.5 s. Every help
+// waits past that: ended early, a show that plays would be cut short.
+inline constexpr std::uint64_t kStepsASecond = 30;  // CoopEvery::kTwoFramesUs
+inline constexpr std::uint64_t kHandedSteps = 10 * kStepsASecond;  // made ours in the ride: the trigger its old owner kept
+inline constexpr std::uint64_t kOwnSteps = 20 * kStepsASecond;     // any other ride of ours
+inline constexpr std::uint64_t kShowSteps = 10 * kStepsASecond;    // after the trigger: a show it starts has ended by then
+inline constexpr std::uint64_t kPulseSteps = kStepsASecond / 2;    // the performers' flag held true
+inline constexpr std::uint64_t kAgainSteps = 30 * kStepsASecond;   // both again
+inline constexpr std::uint64_t kNoticeSteps = 20 * kStepsASecond;  // picked, no notice
 
 constexpr bool IsPerformer(std::string_view name) {
     return name == "Enemy_GhostPicturePerformer_PhantomGanon" ||
@@ -120,8 +123,8 @@ inline std::uint64_t PerformerFlagAt(CoopPuppet::Guest& guest, std::uint64_t act
 
 class Watch {
 public:
-    // Once a frame in a session: every Phantom Ganon in our game (copies too: a copy made ours is a hand-over) and the
-    // painting performers.
+    // Once a share walk (kStepsASecond) in a session: every Phantom Ganon in our game (copies too: a copy made ours is
+    // a hand-over) and the painting performers.
     void Step(CoopPuppet::Guest& guest, const std::vector<Body>& bodies, const std::vector<Performer>& performers) {
         ++step_;
         performers_ = performers;
@@ -147,7 +150,7 @@ public:
         }
     }
 
-    // Once a frame with no session: a copy its session left us in the ride, until its painting is picked. `is`: the
+    // As often with no session: a copy its session left us in the ride, until its painting is picked. `is`: the
     // actor at that address still has that name.
     template <typename Is>
     void StepAlone(CoopPuppet::Guest& guest, Is&& is) {
@@ -177,9 +180,9 @@ private:
         bool ours = false;
         bool handed = false;        // made ours in this ride, its painting not picked since
         bool picked_watch = false;  // picked after a hand-over or our help: waits for the notice
-        std::uint64_t held = 0;     // frames in 'Run' as ours, the pick asked and not made
-        std::uint64_t waits = 0;    // frames in 'Run' since the pick
-        std::uint64_t alone = 0;    // frames since the session's end
+        std::uint64_t held = 0;     // steps in 'Run' as ours, the pick asked and not made
+        std::uint64_t waits = 0;    // steps in 'Run' since the pick
+        std::uint64_t alone = 0;    // steps since the session's end
         int triggers = 0;
         int pulses = 0;
         std::string animation;
@@ -215,7 +218,7 @@ private:
         }
         if (r.held != 0) {
             if (r.handed || r.triggers != 0) {
-                Say("the next painting is picked after " + std::to_string(r.held) + " frames (disappear trigger sent " +
+                Say("the next painting is picked after " + Seconds(r.held) + " s (disappear trigger sent " +
                         std::to_string(r.triggers) + ", shows ended " + std::to_string(r.pulses) + ")",
                     guest, r, custom, flags);
                 r.picked_watch = !alone;
@@ -228,7 +231,7 @@ private:
             return;
         }
         if (!riding) {
-            Say("over, " + std::to_string(r.waits) + " frames after the pick", guest, r, custom, flags);
+            Say("over, " + Seconds(r.waits) + " s after the pick", guest, r, custom, flags);
             r.picked_watch = false;
             r.waits = 0;
             return;
@@ -254,13 +257,13 @@ private:
         const std::uint64_t at = (r.held - first) % kAgainSteps;
         if (at == 0) {
             ++r.triggers;
-            Say("no painting picked in " + std::to_string(r.held) + " frames: disappear trigger sent (" +
+            Say("no painting picked in " + Seconds(r.held) + " s: disappear trigger sent (" +
                     std::to_string(r.triggers) + ")",
                 guest, r, custom, flags);
             SetFlag(guest, custom, kDisappear);
         } else if (at == kShowSteps) {
             ++r.pulses;
-            Say("no painting picked in " + std::to_string(r.held) + " frames: the painting shows are ended (" +
+            Say("no painting picked in " + Seconds(r.held) + " s: the painting shows are ended (" +
                     std::to_string(r.pulses) + ")",
                 guest, r, custom, flags);
             for (const Performer& p : performers_) {
@@ -292,6 +295,12 @@ private:
             const std::uint8_t next = static_cast<std::uint8_t>(*now | flag);
             guest.Write(custom + kFlags, &next, 1);
         }
+    }
+
+    static std::string Seconds(std::uint64_t steps) {
+        char text[24];
+        std::snprintf(text, sizeof text, "%.1f", static_cast<double>(steps) / static_cast<double>(kStepsASecond));
+        return text;
     }
 
     static void Forget(Ride& r) {
