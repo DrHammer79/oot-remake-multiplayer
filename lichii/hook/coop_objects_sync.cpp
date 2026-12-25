@@ -1549,9 +1549,12 @@ bool IsStunAnimation(std::string_view name) {
            base.starts_with("Tail_Chance");
 }
 
+bool ReactionNeverEnds(std::string_view actor) {
+    return actor == "Enemy_DungeonBoss_Ganondorf" || actor == "Enemy_DungeonBoss_Twinrova";
+}
+
 bool SwordHitHangs(std::string_view actor, std::string_view animation) {
-    return (actor == "Enemy_DungeonBoss_Ganondorf" || actor == "Enemy_DungeonBoss_Twinrova") && !animation.empty() &&
-           !IsStunAnimation(animation);
+    return ReactionNeverEnds(actor) && !animation.empty() && !IsStunAnimation(animation);
 }
 
 bool IsPlainStunAnimation(std::string_view name) {

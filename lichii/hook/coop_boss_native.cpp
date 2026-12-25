@@ -1489,6 +1489,66 @@ void Table::KeepEarly(std::uint64_t bsa, const Request& request, const std::opti
     }
 }
 
+Request ProvokeInstead(const Request& reaction) {
+    using namespace addr;
+    Request r = reaction;
+    std::memcpy(r.data() + kReqVerb, &kVerbProvoke, sizeof kVerbProvoke);
+    r[kReqHasPlug] = 0;
+    const auto flags = static_cast<std::uint16_t>(Get<std::uint16_t>(r, kReqFlags) & ~kReqStartOver);
+    std::memcpy(r.data() + kReqFlags, &flags, sizeof flags);
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    std::memcpy(r.data() + kReqPlaces, &nan, sizeof nan);
+    return r;
+}
+
+Table::Reaction Table::JudgeReaction(Entry& e, const Request& request, bool changed, bool can_swap) {
+    const std::int32_t verb = Get<std::int32_t>(request, addr::kReqVerb);
+    if (verb != addr::kVerbSmallHit && verb != addr::kVerbMediumHit) {
+        if (Get<std::int32_t>(request, addr::kReqSlot) == 0) {
+            e.reaction_since.reset();
+            e.reaction_swapped = false;
+            if (verb >= addr::kVerbDownFirst && verb <= addr::kVerbDownLast) {
+                if (e.down_verb != verb || changed) {
+                    e.down_asked = steps_;
+                }
+                e.down_verb = verb;
+            } else {
+                e.down_verb = 0;
+            }
+        }
+        return Reaction::runs;
+    }
+    if (e.plain || e.dying || e.event_held || !CoopObjects::ReactionNeverEnds(e.name)) {
+        return Reaction::runs;
+    }
+    if (!e.reaction_since || steps_ - e.reaction_last > kDownBeginSteps) {  // (a new one: not asked every frame since)
+        e.reaction_since = steps_;
+        e.reaction_swapped = false;
+    }
+    e.reaction_last = steps_;
+    // Past the down; or let in while the animation still named the down, and asked again ever since: the reaction
+    // plays no animation of its own, so the down's name can stay for good.
+    const bool stuck = steps_ - *e.reaction_since >= kReactionStuckSteps;
+    if (!e.reaction_swapped && !stuck && !CoopObjects::SwordHitHangs(e.name, e.hold_animation)) {
+        return Reaction::runs;
+    }
+    ++counts_.endless_reactions;
+    // Its down was asked a moment ago and its animation is not read yet: nothing may take the slot from it.
+    const bool down_begins = e.down_verb != 0 && steps_ - e.down_asked <= kDownBeginSteps;
+    const bool leave_out = down_begins || !can_swap;
+    const bool first = !e.reaction_swapped;
+    if (changed || (first && !leave_out)) {
+        Note(e.name + ": hit in '" + e.hold_animation + "'" + (stuck ? ", stuck in" : ", past its down:") +
+             " its reaction (verb " + std::to_string(verb) + ") that never ends, " +
+             (leave_out ? "left out" : "its Provoke instead"));
+    }
+    if (leave_out) {
+        return Reaction::left_out;
+    }
+    e.reaction_swapped = true;
+    return first ? Reaction::swapped_first : Reaction::swapped;
+}
+
 bool Table::OnActionVerb(std::uint64_t bsa, const Request& request, bool changed, bool own,
                          std::optional<std::string> plug_name, std::optional<Request>* renamed,
                          std::uint64_t* answer, std::optional<std::int32_t> brain) {
@@ -1520,26 +1580,30 @@ bool Table::OnActionVerb(std::uint64_t bsa, const Request& request, bool changed
                                                                     false};
     }
     if (e->role == Role::owner) {
-        const std::int32_t asked = Get<std::int32_t>(request, addr::kReqVerb);
-        if (!own && !e->plain && !e->dying && !e->event_held &&
-            (asked == addr::kVerbSmallHit || asked == addr::kVerbMediumHit) &&
-            CoopObjects::SwordHitHangs(e->name, e->hold_animation)) {
-            // ganondorf-hang-0153: a hit past its down (another player's, whose copy was still down). The game's
-            // damage step has run: its flash, sparks, sound and life stay. Only the reaction is left out, answered
-            // taken: it would never end. Not recorded, so no copy gets it either.
-            ++counts_.endless_reactions;
-            Note(e->name + ": hit in '" + e->hold_animation + "', past its down: its reaction (verb " +
-                 std::to_string(asked) + ") never ends there, left out; it goes on in its own move");
+        // ganondorf-hang-0153: a hit past its down (another player's, whose copy was still down).
+        const Reaction reaction = own ? Reaction::runs : JudgeReaction(*e, request, changed, renamed != nullptr);
+        if (reaction == Reaction::left_out) {
+            ++e->hold_asks;  // (its AI is acting: the stall check, Hold)
             return true;
         }
+        Request swapped{};
+        const bool is_swapped = reaction == Reaction::swapped || reaction == Reaction::swapped_first;
+        if (is_swapped) {
+            swapped = ProvokeInstead(request);
+            *renamed = swapped;
+            plug_name.reset();
+            // The first one starts a move, also when the game's own ask was a repeat of the reaction already running.
+            changed = changed || reaction == Reaction::swapped_first;
+        }
+        const Request& ask = is_swapped ? swapped : request;
         if (!own) {
-            NoteGameAsk(*e, request);  // (every ask of its AI here reaches the game)
+            NoteGameAsk(*e, ask);  // (every ask of its AI that reaches the game, as the game reads it)
         }
         if (e->event_held) {
             return false;  // our event's move, not the fight's
         }
         bool plug = false;
-        if (auto a = ActionFromRequest(request, &plug)) {
+        if (auto a = ActionFromRequest(ask, &plug)) {
             a->changed = changed;
             Stream(*e, "ours asks slot " + std::to_string(a->slot) + " verb " + std::to_string(a->verb) +
                            " (changed " + std::to_string(changed ? 1 : 0) + (plug ? ", by plug)" : ")"));
@@ -1579,9 +1643,9 @@ bool Table::OnActionVerb(std::uint64_t bsa, const Request& request, bool changed
             if (variant) {
                 BossVariant entry{e->mine.seq, std::move(*variant)};
                 if (!entry.name.empty()) {
-                    entry.places = PlacesOf(request);  // row 222: its places (bsa's action has none for a plug ask)
+                    entry.places = PlacesOf(ask);  // row 222: its places (bsa's action has none for a plug ask)
                 }
-                entry.kind = Get<std::uint32_t>(request, addr::kReqKind3);  // row 222: its places' kind (KindFor)
+                entry.kind = Get<std::uint32_t>(ask, addr::kReqKind3);  // row 222: its places' kind (KindFor)
                 NoteVariation(*e, e->mine.action->verb, entry.name, entry.seq, "sent");
                 e->mine_variants.push_back(entry);
                 e->mine_action_variant = std::move(entry);
