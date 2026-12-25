@@ -634,6 +634,7 @@ public:
         bool held = false;
         bool other = false;                  // with held: slot 0 holds no player (the bomb a baby eats): left alone
         bool moving = false;                 // InUncutMove: (d) above
+        std::int32_t verb = -1;              // the main action verb read with it
     };
     // reassert: set (b) above, our pick again over the game's own write.
     enum class Verdict : std::uint8_t { none, set, held_attack, held_dwell, reassert, held_move };

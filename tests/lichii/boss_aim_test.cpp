@@ -1367,6 +1367,40 @@ TEST_CASE("boss aim gate: no target is written into a climb or another move that
     CHECK(judge(kP2, kLink, 70) == V::held_move);
 }
 
+TEST_CASE("boss aim gate: two moves in a row that must not be cut are each held to their end") {
+    using CoopBossAim::TargetGate;
+    using V = TargetGate::Verdict;
+    constexpr std::string_view kVolvagia = "Enemy_DungeonBoss_Volvagia";
+    std::uint64_t t = 1'000'000;
+    TargetGate gate;
+    const auto judge = [&](std::int32_t verb) {
+        TargetGate::Frame f;
+        f.want = 0xB0;
+        f.current = 0xA0;
+        f.attacking = false;
+        f.moving = CoopBossAim::InUncutMove(kVolvagia, verb);
+        f.verb = verb;
+        return gate.Judge(kBoss, t, f);
+    };
+    const auto run = [&](std::int32_t verb, std::uint64_t us) {  // every frame of a move is held
+        std::uint32_t written = 0;
+        for (const std::uint64_t end = t + us; t < end; t += 16'667) {
+            written += judge(verb) != V::held_move;
+        }
+        return written;
+    };
+    // The longest seen in the logs: AirDive 10.5 s straight into Appear 12.5 s, and JumpOut 11.6 s.
+    CHECK(run(19, 10'500'000) == 0);
+    CHECK(run(95, 12'500'000) == 0);
+    CHECK(run(91, 11'600'000) == 0);
+    t += CoopBossAim::kMoveTailUs;
+    CHECK(judge(121) == V::set);
+    // One move that never ends still lets go.
+    CHECK(run(19, CoopBossAim::kMoveHoldMaxUs) == 0);
+    t += 16'667;
+    CHECK(judge(19) == V::set);
+}
+
 TEST_CASE("boss aim: the moves that must not be cut are rows of steered bosses, her walk is none") {
     for (const auto& m : CoopBossAim::kUncutMoves) {
         CAPTURE(m.actor);
