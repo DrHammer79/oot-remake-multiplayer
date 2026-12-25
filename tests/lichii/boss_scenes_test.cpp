@@ -12,6 +12,7 @@
 
 #include "coop_boss_beaten.h"
 #include "coop_boss_scenes.h"
+#include "coop_live_events.h"
 
 namespace proto = coop::protocol;
 using CoopBossScenes::Actions;
@@ -3757,4 +3758,33 @@ TEST_CASE("boss-fight-reset: Ganondorf has no room, the places of the players te
     l.others_at = {{1, std::string("HyruleField"), at}};
     c.Tick(l, {}, 1'200'000);
     CHECK(c.phase(kGanondorf) == Phase::none);
+}
+
+TEST_CASE("A402: a flying spirit's game starts no story scene, exits, boss scenes and our own asks pass") {
+    auto& spirit = CoopLiveEvents::TheSpiritStory();
+    const std::string_view deku = "KokiriForest_Meet_DekuTree_MeetDekuTree_01";
+    // A Hero, or solo: nothing is refused.
+    CHECK_FALSE(CoopBossScenes::RefuseAsk(deku));
+    CHECK_FALSE(CoopBossScenes::RefuseAsk("Get_StoneOfWater_MeetRuto"));
+
+    spirit.Set(true);
+    CHECK(CoopBossScenes::RefuseAsk(deku));
+    CHECK(CoopBossScenes::RefuseAsk(deku));  // (asked again: refused again, said once)
+    CHECK(CoopBossScenes::RefuseAsk("Get_StoneOfWater_MeetRuto"));
+    CHECK(CoopBossScenes::RefuseAsk("Dm_WaterTemple_0010"));
+    CHECK(spirit.TakeRefused() ==
+          std::vector<std::string>{std::string(deku), "Get_StoneOfWater_MeetRuto", "Dm_WaterTemple_0010"});
+    CHECK_FALSE(CoopBossScenes::RefuseAsk("Dm_SY_BancChangeGo"));       // an exit, a warp
+    CHECK_FALSE(CoopBossScenes::RefuseAsk("Dm_Ending"));
+    CHECK_FALSE(CoopBossScenes::RefuseAsk("Dm_ForestTemple_BossOut"));  // (a boss's own: its own rules)
+    CHECK_FALSE(CoopBossScenes::RefuseAsk("DodongoCavern_Gimmick_EyeSwitch"));
+    spirit.Ours("Dm_Kokiri_0150");  // a Hero's scene, asked by the module
+    CHECK_FALSE(CoopBossScenes::RefuseAsk("Dm_Kokiri_0150"));
+    CHECK(spirit.TakeRefused().empty());
+
+    spirit.Set(false);
+    CHECK_FALSE(CoopBossScenes::RefuseAsk(deku));
+    spirit.Set(true);
+    CHECK(CoopBossScenes::RefuseAsk("Dm_Kokiri_0150"));  // (a new spirit time: forgotten)
+    spirit.Set(false);
 }

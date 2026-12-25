@@ -5,6 +5,8 @@
 #include "coop_boss_watch.h"  // design-boss-event-flag-0142 P3: kAskScenes
 #include "coop_boss_beaten.h"  // fix-ganondorf-end-black-0144: DeathScene (Ganondorf's and Ganon's)
 #include "coop_end_stage.h"    // design-final-intro-late-0153: kEscape
+#include "coop_live_events.h"    // A402: TheSpiritStory
+#include "coop_shared_scenes.h"  // A402: StoryOfRequest
 
 #include <algorithm>
 #include <cmath>
@@ -2063,7 +2065,19 @@ void DropLoneAsks(std::vector<Request>& ours, std::uint32_t rooms) {
     std::erase_if(ours, [&](const Request& r) { return !r.taken && LoneAsk(r.name, rooms); });
 }
 
+bool StoryName(std::string_view name) {
+    for (const std::string_view system : {"Dm_SY_", "Dm_Title", "Dm_StaffCredit", "Dm_Ending"}) {
+        if (name.starts_with(system)) return false;
+    }
+    if (OfEvent(name)) return false;
+    return name.starts_with("Dm_") || name.starts_with("Get_StoneOf") || name.starts_with("Meet_") ||
+           CoopSharedScenes::StoryOfRequest(name).has_value();
+}
+
 bool RefuseAsk(std::string_view name) {
+    if (CoopLiveEvents::TheSpiritStory().On() && StoryName(name) && CoopLiveEvents::TheSpiritStory().Refuses(name)) {
+        return true;
+    }
     if (LoneAsk(name, LoneRooms().load(std::memory_order_acquire))) {
         return true;
     }

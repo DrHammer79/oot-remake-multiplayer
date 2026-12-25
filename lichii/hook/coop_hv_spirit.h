@@ -42,6 +42,10 @@ inline bool SpiritOn(bool villain, bool formed, bool carried, bool carrying) {
     return villain && !formed && !carried && !carrying;
 }
 
+// A402: whether our game starts no story scene now (a Villain changes no story flag): a Villain in a session who is
+// not in an enemy (there Link's area sensor takes no hit, so a story area does not see him).
+inline bool Storyless(bool villain, bool in_session, bool formed) { return villain && in_session && !formed; }
+
 // The forms button as Spirit::Step reads it (Input::button): seen in an enemy too, or the press that leaves the enemy,
 // still down when the spirit comes on, looks like a new press and also hops (fix-hv-stuck-form).
 inline bool ButtonSeen(bool villain, bool formed, bool active, bool yielding, bool held) {

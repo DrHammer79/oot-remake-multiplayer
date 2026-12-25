@@ -29,6 +29,7 @@
 #include <functional>
 #include <iterator>
 #include <map>
+#include <mutex>
 #include <optional>
 #include <set>
 #include <span>
@@ -496,6 +497,50 @@ private:
     std::deque<GameRequest> kept_;  // the reader's side
     std::uint64_t last_ = 0;        // requests taken out of the ring so far
 };
+
+// A402: while a Villain's spirit flies (CoopBossScenes::SetSpiritStoryless) its game's own asks for a story scene are
+// refused. What the module asks itself (a Hero's scene we join, a room's event) passes: the Requester notes it here.
+class SpiritStory {
+public:
+    bool On() const { return on_.load(std::memory_order_acquire); }
+    // A change of `on` forgets what was asked and said.
+    void Set(bool on) {
+        if (on_.load(std::memory_order_acquire) == on) return;
+        std::lock_guard lock(mutex_);
+        ours_.clear();
+        said_.clear();
+        lines_.clear();
+        on_.store(on, std::memory_order_release);
+    }
+    void Ours(std::string_view name) {
+        if (!On()) return;
+        std::lock_guard lock(mutex_);
+        ours_.emplace(name);
+    }
+    // Whether the ask of the story scene `name` is refused; the first refusal of a name is kept for the log.
+    bool Refuses(std::string_view name) {
+        if (!On()) return false;
+        std::lock_guard lock(mutex_);
+        if (ours_.find(name) != ours_.end()) return false;
+        if (said_.emplace(name).second) lines_.emplace_back(name);
+        return true;
+    }
+    std::vector<std::string> TakeRefused() {
+        std::lock_guard lock(mutex_);
+        return std::exchange(lines_, {});
+    }
+
+private:
+    std::atomic<bool> on_{false};
+    std::mutex mutex_;
+    std::set<std::string, std::less<>> ours_, said_;
+    std::vector<std::string> lines_;
+};
+
+inline SpiritStory& TheSpiritStory() {
+    static SpiritStory story;
+    return story;
+}
 
 inline GameRequests& TheGameRequests() {
     static GameRequests requests;

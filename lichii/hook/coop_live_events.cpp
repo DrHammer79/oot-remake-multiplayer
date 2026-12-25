@@ -504,6 +504,7 @@ std::optional<CoopPuppet::Call> Requester::Ask(CoopPuppet::Guest& guest, std::ui
         notes_.push_back("live event " + current_ + ": no event manager; not asked");
         return FreeFirst(guest, main);  // still free what the build made
     }
+    TheSpiritStory().Ours(current_);
     CoopPuppet::Call c;
     c.function = main + addr::kRequest;
     c.x[0] = manager;
@@ -726,6 +727,7 @@ std::optional<CoopPuppet::Call> Requester::Step(CoopPuppet::Guest& guest, bool a
         c.function = main + addr::kPerformerRequest;
         c.x[0] = performer;
         c.x[1] = at;
+        TheSpiritStory().Ours(current_);
         next_ = Next::own_request;
         return c;
     }
@@ -773,6 +775,7 @@ std::optional<CoopPuppet::Call> Requester::Step(CoopPuppet::Guest& guest, bool a
                     c.function = main + addr::kPerformerRequest;
                     c.x[0] = performer;
                     c.x[1] = at;
+                    TheSpiritStory().Ours(current_);
                     next_ = Next::own_request;
                     return c;
                 }
