@@ -837,6 +837,7 @@ class FlagWatcher {
   std::map<FlagKey, Short> short_;
   std::map<FlagKey, std::uint64_t> quiet_;  // the next rise of a count is a give-back, no find: the frame it was named
   bool back_ = false;                       // the change being added is a give-back
+  std::set<FlagKey> back_waits_;            // a waiting change with a give-back in it: no find when it is added
   void note_short(const FlagKey& key, std::int64_t by);
   protocol::FlagEntry settle_back(std::uint8_t player, const protocol::FlagEntry& back);  // what is left of it to add
   void pay_backs(FlagStore& store);
