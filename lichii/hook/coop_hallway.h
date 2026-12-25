@@ -61,6 +61,44 @@ Verdict Decide(std::string_view event, std::string_view scene, const Vec& self, 
 std::string OurLine(const Verdict& v);
 std::string TheirLine(const Verdict& v);
 
+// --- A turn made in another game ---
+//
+// Each game's loaded hallway follows its turn flag live: the room graph gives it to the corridor's `Twist` plug and to
+// the eye's relief every update (Room_23_Prefab_da46, Room_26_Prefab_2a87: HoldGameDataGetBoolSimple through a gate
+// with UpdateOnce 0), and the corridor's AI runs its own turn whenever `Twist` differs from the state it is in. No
+// event and no toggle: the flag is the state. So another player's turn needs only the flag, and it waits here only
+// while a turn would go round our Link, or while an event of ours runs (our own turn's flow reads the flag and writes
+// its opposite: a flag that lands before that read would turn the hallway back).
+
+// The hallway whose turn `hash` holds: 0 west (TwistedCorridor_A_02, and _A_03/_A_04, the steps the same flow
+// Dm_ForestTemple_0005 writes), 1 east (TwistedCorridor_A_01, Dm_ForestTemple_0007); none for any other flag. The
+// flags' numbers are not the actors': corridor A_01 (west) reads flag A_02, corridor A_02 (east) flag A_01.
+std::optional<int> HallwayOfFlag(std::uint32_t hash);
+
+// The flag each hallway follows (west, east).
+extern const std::array<std::uint32_t, 2> kTurnFlags;
+
+// Our Link, as last read.
+struct Here {
+    std::string_view scene;
+    std::optional<Vec> at;  // none: not read this frame
+    bool in_event = false;  // an event our own Link is in
+};
+
+// Whether another player's turn of `hallway` waits in our game now.
+bool TurnWaits(int hallway, const Here& here);
+
+// Says in the log when one of our loaded hallways' flags changed: by our own turn, or taken over from another player.
+class TurnWatch {
+public:
+    // Once a frame, with the two flags' values (kTurnFlags; none: not read). Nothing is said for the first values
+    // read in the temple (the room loads with them).
+    std::vector<std::string> Frame(const Here& here, const std::array<std::optional<bool>, 2>& turned);
+
+private:
+    std::array<std::optional<bool>, 2> last_{};
+};
+
 // The refusals' lines, said at most once every kSayEveryUs per hallway (the eye can be shot again at once).
 class Lines {
 public:

@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include <doctest/doctest.h>
 
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "coop/host/flag_watcher.hpp"
 #include "coop_hallway.h"
 
 namespace {
@@ -92,4 +97,46 @@ TEST_CASE("hallway: the lines are said once every 4 s per hallway") {
     CoopHallway::Verdict open;  // no refusal: nothing said
     lines.Refused(open, 20'000'000);
     CHECK(lines.TakeOurs().empty());
+}
+
+TEST_CASE("hallway: another player's turn waits only under our Link or in our event (A368)") {
+    using CoopHallway::Here;
+    const auto flag = [](const char* n) {
+        return CoopHallway::HallwayOfFlag(
+            coop::host::flag_hash(std::string("ForestTemple_SageOfForest_TwistedCorridor_") + n));
+    };
+    // The room graphs: the west corridor (actor A_01) reads flag A_02, the east one (actor A_02) flag A_01.
+    CHECK(flag("A_02") == 0);
+    CHECK(flag("A_03") == 0);
+    CHECK(flag("A_04") == 0);
+    CHECK(flag("A_01") == 1);
+    CHECK(CoopHallway::HallwayOfFlag(CoopHallway::kTurnFlags[0]) == 0);
+    CHECK(CoopHallway::HallwayOfFlag(CoopHallway::kTurnFlags[1]) == 1);
+    for (const char* own : {"ForestTemple_TwistCorridor_IsReverse", "ForestTemple_TwistCorridor01_IsConstraint",
+                            "ForestTemple_TwistCorridor02_IsConstraint"}) {
+        CHECK_FALSE(CoopHallway::HallwayOfFlag(coop::host::flag_hash(own)).has_value());
+    }
+    CHECK_FALSE(CoopHallway::TurnWaits(0, Here{"ForestTemple", kWestEye, false}));  // beside the shooter: at once
+    CHECK(CoopHallway::TurnWaits(0, Here{"ForestTemple", kWestInside, false}));     // never round our Link
+    CHECK_FALSE(CoopHallway::TurnWaits(1, Here{"ForestTemple", kWestInside, false}));  // the other hallway may turn
+    CHECK(CoopHallway::TurnWaits(1, Here{"ForestTemple", kEastInside, false}));
+    CHECK(CoopHallway::TurnWaits(0, Here{"ForestTemple", std::nullopt, false}));  // our place not read
+    CHECK(CoopHallway::TurnWaits(0, Here{"ForestTemple", kWestEye, true}));
+    CHECK_FALSE(CoopHallway::TurnWaits(0, Here{"KokiriForest", kWestInside, false}));
+}
+
+TEST_CASE("hallway: each game says once whose turn it was, and nothing for a load") {
+    using CoopHallway::Here;
+    CoopHallway::TurnWatch watch;
+    const Here out{"ForestTemple", kWestEye, false};
+    CHECK(watch.Frame(out, {true, false}).empty());  // what the room loaded with
+    const auto theirs = watch.Frame(out, {false, false});
+    REQUIRE(theirs.size() == 1);
+    CHECK(theirs[0] == "the west hallway's turn taken over from another player (turn flag now 0)");
+    CHECK(watch.Frame(out, {false, false}).empty());
+    const auto ours = watch.Frame(Here{"ForestTemple", kEastEye, true}, {false, true});
+    REQUIRE(ours.size() == 1);
+    CHECK(ours[0] == "our turn of the east hallway (turn flag now 1): the others take it over");
+    CHECK(watch.Frame(Here{"ForestTemple", std::nullopt, false}, {false, false}).empty());  // a load
+    CHECK(watch.Frame(out, {true, false}).empty());
 }

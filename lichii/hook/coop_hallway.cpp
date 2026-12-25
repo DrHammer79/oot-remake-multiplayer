@@ -86,6 +86,54 @@ Verdict Decide(std::string_view event, std::string_view scene, const Vec& self, 
     return v;
 }
 
+const std::array<std::uint32_t, 2> kTurnFlags{{
+    0x8f83a5b8,  // ForestTemple_SageOfForest_TwistedCorridor_A_02: west
+    0x98c5e49d,  // ForestTemple_SageOfForest_TwistedCorridor_A_01: east
+}};
+
+std::optional<int> HallwayOfFlag(std::uint32_t hash) {
+    switch (hash) {
+    case 0x8f83a5b8:  // ForestTemple_SageOfForest_TwistedCorridor_A_02
+    case 0x63782af6:  // .._A_03
+    case 0xcfd7982b:  // .._A_04
+        return 0;
+    case 0x98c5e49d:  // .._A_01
+        return 1;
+    default:
+        return std::nullopt;
+    }
+}
+
+bool TurnWaits(int hallway, const Here& here) {
+    if (here.scene != kScene) {
+        return false;
+    }
+    return here.in_event || !here.at || HallwayAt(here.scene, *here.at) == hallway;
+}
+
+std::vector<std::string> TurnWatch::Frame(const Here& here, const std::array<std::optional<bool>, 2>& turned) {
+    std::vector<std::string> out;
+    if (here.scene != kScene || !here.at) {
+        last_ = {};  // out of the temple or loading: the room comes up with what the flags say then
+        return out;
+    }
+    for (std::size_t i = 0; i < last_.size(); ++i) {
+        if (!turned[i]) {
+            continue;
+        }
+        if (last_[i] && *last_[i] != *turned[i]) {
+            const std::string side = Side(static_cast<int>(i));
+            const char* to = *turned[i] ? "1" : "0";
+            out.push_back(here.in_event ? "our turn of the " + side + " hallway (turn flag now " + to +
+                                              "): the others take it over"
+                                        : "the " + side + " hallway's turn taken over from another player (turn flag now " +
+                                              to + ")");
+        }
+        last_[i] = turned[i];
+    }
+    return out;
+}
+
 std::string OurLine(const Verdict& v) {
     return "The " + std::string(Side(v.hallway)) + " hallway can't turn: " + Names(v.who) +
            (v.who.size() == 1 ? " is" : " are") + " in it.";
