@@ -16,6 +16,7 @@ namespace proto = coop::protocol;
 using proto::FlagEntry;
 using proto::FlagKey;
 using proto::FlagKind;
+using Received = FlagWatcher::Received;
 
 constexpr FlagKey kKeys{0x877bdceeu, 0};
 
