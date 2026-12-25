@@ -387,12 +387,13 @@ bool IdleWaitJudged(std::string_view name);
 
 // meg-wipe-0153: the brain verb a re-choice sets on a boss of ours in brain verb `own`. Every boss: that verb again.
 // Meg: her fight (12, LandBattle) started again while her doubles live waits for good for them to go (verb 40): only
-// a hit or her own message ends them, and nobody sends it. Her way home (16) sends it, so it goes in first; the next
-// re-choice (`last`: the verb the one before set since she was made ours) puts the fight in, whose start finds a
-// target by itself (her way home does not: a new owner stayed there with an empty slot 0).
+// a hit or her own message ends them, and nobody sends it. Her way home (16) sends it, so it goes in instead. It
+// finds no target by itself: kMegHomeSteps later, when she is still in it, her fight goes in, whose start searches one
+// (Entry::home_until). One that left it by herself fights with new doubles: a later re-choice is her way home again.
 inline constexpr std::int32_t kMegFightVerb = 12;
 inline constexpr std::int32_t kMegHomeVerb = 16;
-std::int32_t RechooseVerb(std::string_view name, std::int32_t own, std::optional<std::int32_t> last);
+inline constexpr std::uint64_t kMegHomeSteps = 180;  // 3 s: her doubles' own disappear
+std::int32_t RechooseVerb(std::string_view name, std::int32_t own);
 
 // fix-boss-stall-waits-0143: the group a boss member belongs to whose members order each other by the game's own
 // actor messages (docs/dungeons-boss.md "Bongo Bongo's messages", read-bpt-5: the body orders a hand 0x34260000 and
@@ -925,6 +926,9 @@ public:
     // session; the caller hands them to the same consumer as TakeLockClears (CoopBossSisters::DeliverLockClears).
     // A sister's re-choice waits kUnlockWaitSteps for it, as in Publish.
     std::vector<std::uint64_t> EndSession();
+    // meg-wipe-0153: our game left the scene with no session: its released bosses are gone, no call is made on one
+    // (Meg's second one comes kMegHomeSteps after her first).
+    void DropReleased();
 
     // The wraps, phase 0 (any game thread). own: the call is our caller's.
     // True: skip the game's function (a copy's own change). changed: the game's w2 (the verb changed), sent with
@@ -1510,7 +1514,7 @@ private:
         TakeoverPlan takeover_plan = TakeoverPlan::none;
         std::size_t takeover_late = 0;
         std::string takeover_animation{};
-        std::optional<std::int32_t> rechoose_put = std::nullopt;  // meg-wipe-0153: RechooseVerb's last, as ours
+        std::uint64_t home_until = 0;  // meg-wipe-0153: Meg sent home by us: her fight goes in at this step (0: no)
         std::optional<std::int32_t> takeover_brain_own = std::nullopt;
         std::optional<std::int32_t> takeover_brain_owner = std::nullopt;
         std::optional<std::int32_t> own_brain_last = std::nullopt;

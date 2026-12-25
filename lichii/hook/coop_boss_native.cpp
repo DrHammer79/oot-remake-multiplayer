@@ -705,7 +705,7 @@ void Table::Publish(const std::vector<Boss>& bosses) {
                 }
                 e.still_since = 0;  // (design-boss-owner-model-0144 P1c: its take-over watch starts anew)
                 e.takeover_rechoices = 0;
-                e.rechoose_put.reset();
+                e.home_until = 0;
                 e.takeover_alive = false;
                 e.takeover_left = false;
                 e.copied_move.clear();
@@ -903,7 +903,7 @@ void Table::Publish(const std::vector<Boss>& bosses) {
                 }
                 // (fix-twinrova-takeover-wait-idle-0144 R3: a sister whose AI flies while her body holds the animation she
                 // was made ours in is judged by CopiedMoveWatch, whose re-choice puts her after-attack verb in first.)
-                if (takeover_watch_ && !e.rechoose && !(e.copied_fly && e.fly_wait_asked && !e.copied_move.empty())) {
+                if (takeover_watch_ && !e.rechoose && e.home_until == 0 && !(e.copied_fly && e.fly_wait_asked && !e.copied_move.empty())) {
                     StillWatch(e, b, member_waits(b));  // design-boss-owner-model-0144 P1c
                 }
                 if (takeover_watch_) {
@@ -2122,11 +2122,15 @@ bool IdleWaitJudged(std::string_view name) {
     return name == "Enemy_DungeonBoss_Ganondorf";
 }
 
-std::int32_t RechooseVerb(std::string_view name, std::int32_t own, std::optional<std::int32_t> last) {
-    if (name != "Enemy_MiddleBoss_Poe_Meg" || (own != kMegFightVerb && own != kMegHomeVerb)) {
-        return own;
-    }
-    return last == kMegHomeVerb ? kMegFightVerb : kMegHomeVerb;
+std::int32_t RechooseVerb(std::string_view name, std::int32_t own) {
+    return name == "Enemy_MiddleBoss_Poe_Meg" && own == kMegFightVerb ? kMegHomeVerb : own;
+}
+
+void Table::DropReleased() {
+    std::lock_guard lock(mutex_);
+    std::erase_if(by_bsa_, [this](const auto& kv) {
+        return kv.second.released && (pending_ == Pending::none || kv.first != pending_bsa_);
+    });
 }
 
 bool Table::OwnTime(const Entry& e) const {
@@ -3253,6 +3257,16 @@ bool Table::StepOne(CoopPuppet::Guest& guest, std::uint64_t bsa, Entry& e, std::
                 call = std::move(c);
                 return true;
             }
+            bool fight = false;  // meg-wipe-0153: her fight goes in now, after her way home
+            if (e.home_until != 0 && read && !e.dying) {
+                // Judged at its step only: the game may put a brain verb off, so 12 read right after says nothing.
+                const bool now_due = steps_ >= e.home_until;
+                if (own == kMegHomeVerb) {
+                    e.rechoose = fight = now_due;  // (a re-choice asked meanwhile: her fight comes anyway)
+                } else if (now_due) {
+                    e.home_until = 0;  // (she left it by herself)
+                }
+            }
             if (e.rechoose && !e.dying && steps_ >= e.unlock_until && e.after_attack_at == 0 &&
                 (!read || RefuseBrain(e, own, "set again when made ours"))) {
                 // rca-brain-root-null-c9a58-0144: the verb it is in, unread or with no node (0: its brain not started),
@@ -3266,7 +3280,7 @@ bool Table::StepOne(CoopPuppet::Guest& guest, std::uint64_t bsa, Entry& e, std::
                 CoopPuppet::Call c;
                 c.function = main_base + addr::kSetBrainVerb;
                 c.x[0] = bsa;
-                pending_verb_ = RechooseVerb(e.name, own, e.rechoose_put);  // (meg-wipe-0153: Meg's way home first)
+                pending_verb_ = fight ? kMegFightVerb : RechooseVerb(e.name, own);  // (meg-wipe-0153)
                 c.x[1] = static_cast<std::uint32_t>(pending_verb_);
                 c.x[2] = 1;
                 c.x[3] = 0;  // (the asking node: not read by the function)
@@ -3766,9 +3780,9 @@ std::optional<CoopPuppet::Call> Table::Step(CoopPuppet::Guest& guest, bool after
                 e->stand_due = false;  // design-boss-softlocks-0144 P3: the stand-up made (counted as throne_stood)
             } else if (e != nullptr && e->role == Role::owner) {
                 e->rechoose = false;
-                e->rechoose_put = pending_verb_;
                 ++counts_.owner_rechosen;
                 if (e->name == "Enemy_MiddleBoss_Poe_Meg") {
+                    e->home_until = pending_verb_ == kMegHomeVerb ? steps_ + kMegHomeSteps : 0;
                     Note(e->name + ": her AI chose again: brain verb " + std::to_string(pending_verb_) +
                          (pending_verb_ == kMegHomeVerb ? " (her way home: it ends her doubles)" : " set"));
                 }
@@ -3816,8 +3830,8 @@ std::optional<CoopPuppet::Call> Table::Step(CoopPuppet::Guest& guest, bool after
     for (auto it = by_bsa_.begin(); it != by_bsa_.end();) {
         const Entry& e = it->second;
         if (e.released && (pending_ == Pending::none || it->first != pending_bsa_) &&
-            ((!e.rechoose && !e.restart_action && e.after_attack_at == 0) || e.dying ||
-             steps_ > e.released_at + kReleasedSteps)) {
+            ((!e.rechoose && !e.restart_action && e.after_attack_at == 0 && e.home_until == 0) || e.dying ||
+             steps_ > std::max(e.released_at, e.home_until) + kReleasedSteps)) {
             it = by_bsa_.erase(it);
         } else {
             ++it;
