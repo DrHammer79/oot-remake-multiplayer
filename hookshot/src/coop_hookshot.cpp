@@ -4135,6 +4135,7 @@ void Frame(void* ctx, int site) {
         // The play-test bridge's hold (docs/playtest.md): first, before any co-op work and with no lock of ours held,
         // so a held frame has not run at all and nothing else waits on it. Off: one atomic load.
         CoopPlaytest::AtFrame();
+        CoopPauseWorld::NoteFrame();  // (how old a menu's last update is, in frames)
         CoopGameClock::NoteFrame();   // the game's clock: one frame ran (coop_game_clock.h), solo too
     }
     CoopWindowBrand::Tick(CoopRuntime::GameDir());  // the window's title and icon, co-op on or idle (solo too)

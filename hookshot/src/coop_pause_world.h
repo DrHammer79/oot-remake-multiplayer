@@ -122,6 +122,13 @@ inline constexpr std::uint64_t kFreshUs = 250000;
 inline bool Fresh(std::uint64_t last_us, std::uint64_t now_us) {
     return last_us != 0 && now_us >= last_us && now_us - last_us <= kFreshUs;
 }
+// The same by the game's own frames: a game that stood still (a hitch, the test bridge's hold) has updated no screen,
+// but no menu went either. In time alone the update was old then, and a map change was let in under the open menu.
+// Frames never counted (0): time only.
+inline constexpr std::uint64_t kFreshFrames = 15;
+inline bool FreshByFrames(std::uint64_t last_frame, std::uint64_t frame) {
+    return last_frame != 0 && frame >= last_frame && frame - last_frame <= kFreshFrames;
+}
 std::string Json(const Snapshot& s);
 
 // ---- design-pause-run phase 1: the live picture (reports/design-pause-run.md; docs/pause-world.md "Phase 0 reading") ----

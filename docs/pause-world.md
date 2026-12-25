@@ -240,7 +240,10 @@ The owner: rows 298 and 299 must be on by default, the host can still turn each 
   at 0 with the hold's bit still set (the world paused after the menu). The first release of a session is logged in
   full, the rest are quiet.
 - **Stale state:** `WorldRuns` (our Link's input off, PLAYER_STATUS without in_menu) is true only while screen updates
-  keep coming (`Fresh`, 250 ms): with no screen update after a menu went, our Link is never left without input.
+  keep coming (`Fresh`, 250 ms, or `FreshByFrames`, 15 of the game's own frames): with no screen update after a menu
+  went, our Link is never left without input. The frames count because a game that stood still (a hitch, the test
+  bridge's hold) updated no screen either: by time alone a map change asked right after it was let in under the open
+  menu and the picture stayed black. The bridge's `menu close` shuts Longshot's menu, not the game's - menu: press B.
 - Tests: `tests/hookshot/pause_world_test.cpp` (PlanFor, the menu gate, Fresh), `tests/hookshot/pause_menu_test.cpp` (the rows on by
   default, the ini lines), `tests/lichii/pause_world_mode_test.cpp` (the default choice in force when we host).
 
