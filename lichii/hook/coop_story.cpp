@@ -594,7 +594,7 @@ bool RutoMetMend(std::optional<bool> hole_open, std::optional<std::uint32_t> ste
 
 bool MegStartMend(std::string_view scene, std::optional<bool> started, std::optional<bool> beaten,
                   std::optional<bool> played, bool start_waits) {
-    return scene == "ForestTemple" && started == true && beaten == false && played == false && !start_waits;
+    return scene == meg::kScene && started == true && beaten == false && played == false && !start_waits;
 }
 
 namespace {
