@@ -1557,8 +1557,11 @@ void Result(const CoopRogue::RunInfo& r) {
         std::strftime(buf, sizeof buf, "%Y-%m-%d", &tm);
         rec.date = buf;
     }
+    bool week_unknown = false;   // (this PC's clock is two weeks or more off the host's: no record, never a normal one)
     if ((r.flags & CoopRogue::kFlagWeekly) != 0) {
-        if (const auto week = CoopRogueWeek::WeekOfSeed(r.seed, WeekNow())) rec.week = CoopRogueWeek::WeekDate(*week);
+        const auto week = CoopRogueWeek::WeekOfSeed(r.seed, WeekNow());
+        if (week) rec.week = CoopRogueWeek::WeekDate(*week);
+        week_unknown = !week;
     }
     // (design-trial-midrun-players-0152 P3: the owner gone in the countdown: no wave was fought, no record)
     if (r.wave == 0) {
@@ -1569,7 +1572,9 @@ void Result(const CoopRogue::RunInfo& r) {
     }
     const fs::path file = RecordsPath();
     g_record = false;
-    if (!file.empty()) {
+    if (week_unknown) {
+        Log("result: " + CoopRogue::FormatRecord(rec) + " NOT written: this week's Trial of a week far from this PC's clock");
+    } else if (!file.empty()) {
         // (the feats' lines are in it too: written whole beside it and moved over, never over a file that is there and
         // cannot be read)
         const auto text = CoopRogueFeatsGame::ReadWhole(file);
@@ -2074,6 +2079,32 @@ void SetArena(const std::string& scene) {
     g_arena = id;
 }
 
+// Our best wave of that week with that many players (0: none). The file is read again only when it was written since,
+// or the week or the party size changed.
+static std::uint32_t WeekBest(const fs::path& file, std::int64_t week, int players) {
+    struct Look {
+        fs::path file;
+        std::optional<fs::file_time_type> when;
+        std::int64_t week = 0;
+        int players = 0;
+        bool operator==(const Look&) const = default;
+    };
+    static std::optional<Look> seen;
+    static std::uint32_t wave = 0;
+    if (file.empty()) return 0;
+    std::error_code ec;
+    const auto t = fs::last_write_time(file, ec);
+    const Look look{file, ec ? std::nullopt : std::optional<fs::file_time_type>(t), week, CoopRogue::PlayersBucket(players)};
+    if (seen == look) return wave;
+    const auto text = CoopRogueFeatsGame::ReadWhole(file);
+    if (!text) return 0;   // (there, not readable now: asked again at the next look)
+    const auto best = CoopRogue::BestOfWeek(*text, CoopRogueWeek::WeekDate(week),
+                                            CoopRogue::ArenaName(CoopRogueWeek::WeekArena(week)), players);
+    wave = best ? best->wave : 0;
+    seen = look;
+    return wave;
+}
+
 MenuTrial MenuState() {
     MenuTrial t;
     std::lock_guard lock(g_mutex);
@@ -2094,19 +2125,8 @@ MenuTrial MenuState() {
         // (on the title with no file loaded: a file to continue counts, design 4.4 "none to continue")
         g_problem = CoopRogue::StartProblem(a);
         g_week_problem = CoopRogue::StartProblem(Ask(g_state, true));
-        g_week_wave = 0;
-        if (const fs::path file = RecordsPath(); !file.empty()) {
-            const std::int64_t week = WeekNow();
-            const auto players = a.session ? CoopModData::Players().size() : std::size_t{1};
-            if (const auto text = CoopRogueFeatsGame::ReadWhole(file)) {
-                if (const auto best = CoopRogue::BestOfWeek(
-                        *text, CoopRogueWeek::WeekDate(week),
-                        CoopRogue::ArenaName(CoopRogueWeek::WeekArena(week)),
-                        std::max<int>(1, static_cast<int>(players)))) {
-                    g_week_wave = best->wave;
-                }
-            }
-        }
+        // (the head count a run's record is filed under: the players and everybody's split-screen seats, as PartyNow)
+        g_week_wave = WeekBest(RecordsPath(), WeekNow(), PartyCount().players + std::max(CoopDbno::SeatsInPlay(), 0));
     }
     t.problem = g_run.Idle() ? g_problem : std::string();
     t.weekly = !g_run.Idle() && (r.flags & CoopRogue::kFlagWeekly) != 0;
