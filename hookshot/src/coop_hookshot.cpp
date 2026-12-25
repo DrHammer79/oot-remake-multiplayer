@@ -119,6 +119,7 @@
 #include "coop_rogue_screens.h"   // fix-charsel-tab-crash-2-0144: CoopTalk_00 made on demand (its Lifetime)
 #include "coop_horse_hit.h"
 #include "coop_pvp_stun_game.h"
+#include "coop_dungeon_card_game.h"
 #include "coop_enemy_forms_game.h"
 #include "coop_enemy_hp.h"
 #include "coop_form_anchor.h"
@@ -2866,6 +2867,11 @@ void NativeStep(void* ctx) {
     if (CoopRogueLevels::Step(game, now, CoopRuntime::MainBuildHex(), !CoopSave::SessionLive())) {
         static CoopOffFrame::Slot rogue_levels_heap_read;   // (made or unloaded: its screen heap line now, off the frame)
         rogue_levels_heap_read.Start([] { UiHeapLog(false); });
+    }
+    // Dungeon report card (coop_dungeon_card_game.h): after a dungeon boss, in a session.
+    if (CoopDungeonCardGame::Step(game, now, CoopRuntime::MainBuildHex(), !CoopSave::SessionLive())) {
+        static CoopOffFrame::Slot card_heap_read;
+        card_heap_read.Start([] { UiHeapLog(false); });
     }
     if (CoopRoguePickUi::DevOn() && !CoopRogueLevels::Busy()) {   // P0: the dev pick (LICHII_COOP_ROGUE_DEV=1), no run on
         if (CoopRoguePickUi::Step(game, now, CoopRuntime::MainBuildHex(), !CoopSave::SessionLive())) {
@@ -8285,6 +8291,7 @@ COOP_HOOKSHOT_EXPORT uint64_t hos_coop_pad(uint64_t buttons, int32_t stick[4]) n
                               CoopRoguePickUi::kPadUp == CoopPauseTab::kPadUp);
                 pad.buttons = CoopRogueLevels::OnPad(pad.buttons, s, SteadyMs(), raw, raw_x);   // P1: a run's pick (no run: as it came)
                 pad.buttons = CoopRoguePickUi::OnPad(pad.buttons, s, SteadyMs());
+                pad.buttons = CoopDungeonCardGame::OnPad(pad.buttons, s, SteadyMs(), CoopPauseTab::GameMenuUp());
                 return CoopEnemyFormsGame::OnPad(pad.buttons, s, SteadyMs());
             });
         // (a test's view, LICHII_COOP_TEST_STATE: the last pad that came with buttons, and what the game got of it)

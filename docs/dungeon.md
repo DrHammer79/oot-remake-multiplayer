@@ -421,6 +421,12 @@ With the key count shared and the lock not, the second player found the door sti
 
 Our delete of a lock (0.11.0, then an env) is removed in design-locked-door phase 2: it was never proven to open the door. The session-end gap is closed by the shared door Bool above: a new session or a host save load no longer leaves a non-opener with a shut lock and no key, since the lock removes itself at its room's load (first seen in a game at the owner's check of phase 1).
 
+## Report card
+
+In a session, after a dungeon boss, each player who was in that dungeon before the boss fell gets one card: the time, one kind title for each player ("Guardian: N revives", "Sharp eye: N hits", "Pot breaker: N pots", else "Explorer"), the enemies beaten and the chests opened. It is the Trial's result card (`CoopRogueResult_00`, the game's Game Over card), title "Dungeon report". It waits until the player is out of the boss's room and area (so never over the death scene or the heart container) and until no event, load, menu, talk or Game Over is up, and at least 3 seconds for the others' values. It stays 10 seconds, or 5 per page when more than four players need more (four a page); A closes it. Once per dungeon.
+
+Each game counts only its own deeds (`coop_deeds.h`): its Link's hits on enemies and bosses, teammates it got up, pots it broke, enemies it saw die, its time in the dungeon; chests are read from the dungeon's opened flags. The value is `coop.card`/`deeds` (docs/protocol.md). A player who joins or reconnects mid-dungeon is counted from then (a lost link keeps the counts). A player who never sends (an older version) shows "-". The title screen forgets everything.
+
 ## Not done
 
 1. **Not run in a dungeon.** The test saves are a child in the Graveyard; no scripted run reaches a dungeon. What is not known: whether a door, shutter or water plane already loaded in the other game reacts at once to a flag set from outside, or only when its room loads again. The graphs poll with `Hold…` nodes, which suggests at once; the Water Temple's level change also plays an event (`HavePlayedEvent.WaterTemple_WaterLevelChange01`), and whether the water moves without that event playing is not known.
