@@ -1,0 +1,196 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// fix-twinrova-field: the ice or fire a Twinrova shot leaves lies where the owner's lies (coop_boss_fields.h), with a
+// fake guest memory.
+#include <doctest/doctest.h>
+
+#include <array>
+#include <cstring>
+#include <map>
+#include <optional>
+#include <vector>
+
+#include "coop_boss_fields.h"
+#include "coop_shot_reflect.h"
+
+using namespace CoopBossFields;
+namespace sh = CoopBossShooter::addr;
+namespace rf = CoopShotReflect::addr;
+
+namespace {
+
+constexpr std::uint64_t kMain = 0x8000000;
+constexpr std::uint64_t kPart = 0x1000000, kPartShooter = 0x1100000, kRecords = 0x1200000;
+constexpr std::uint64_t kBeam = 0x1300000, kBeamShooter = 0x1400000, kHandle = 0x1500000;
+constexpr std::uint64_t kParams = 0x2000000, kBlock = 0x3000000;
+constexpr std::uint32_t kIceBeam = 0x5555;
+
+struct FakeGuest : CoopPuppet::Guest {
+    bool Read(std::uint64_t address, void* out, std::size_t size) override {
+        auto* o = static_cast<std::uint8_t*>(out);
+        for (std::size_t i = 0; i < size; ++i) {
+            const auto it = bytes.find(address + i);
+            o[i] = it == bytes.end() ? 0 : it->second;
+        }
+        return true;
+    }
+    bool Write(std::uint64_t address, const void* in, std::size_t size) override {
+        const auto* b = static_cast<const std::uint8_t*>(in);
+        for (std::size_t i = 0; i < size; ++i) bytes[address + i] = b[i];
+        return true;
+    }
+    template <typename T>
+    void Put(std::uint64_t address, T value) {
+        Write(address, &value, sizeof value);
+    }
+    template <typename T>
+    T Get(std::uint64_t address) {
+        T v{};
+        Read(address, &v, sizeof v);
+        return v;
+    }
+    void Actor(std::uint64_t actor, std::uint64_t shooter) {
+        Put<std::uint64_t>(actor + sh::kActorComponents, actor + 0x800);
+        Put<std::uint64_t>(actor + 0x800 + sh::kComponentShooter, shooter);
+        Put<std::uint64_t>(shooter + sh::kShooterOwner, actor);
+    }
+    std::map<std::uint64_t, std::uint8_t> bytes;
+};
+
+// Kotake with two records of her beam; the one at `index` flies.
+struct Game {
+    explicit Game(Role role, std::int32_t index) {
+        g.Actor(kPart, kPartShooter);
+        g.Actor(kBeam, kBeamShooter);
+        g.Put<std::uint64_t>(kPartShooter + rf::kShooterMap, kPartShooter + 0x100);
+        g.Put<std::uint32_t>(kPartShooter + rf::kShooterSlots, 1);
+        g.Put<std::uint32_t>(kPartShooter + 0x100, kIceBeam);
+        g.Put<std::uint32_t>(kPartShooter + 0x100 + rf::kEntryCount, 2);
+        g.Put<std::uint64_t>(kPartShooter + 0x100 + rf::kEntryRecords, kRecords);
+        record = kRecords + static_cast<std::uint64_t>(index) * rf::kRecordSize;
+        g.Put<std::uint64_t>(record + rf::kRecordShot + rf::kHandleHolder, kHandle);
+        g.Put<std::uint64_t>(kHandle + rf::kHolderActor, kBeam);
+        State(2);
+        t.Publish(std::vector<Member>{{kPart, role, 2, "Enemy_DungeonBoss_Kotake"}});
+    }
+    void State(std::uint8_t state) { g.Put<std::uint8_t>(record + rf::kRecordState, state); }
+    CoopBossShooter::Answer Call(Kind kind, std::uint64_t result, bool module_call = false) {
+        const Reader read = [this](std::uint64_t a, void* out, std::size_t n) { return g.Read(a, out, n); };
+        Seen seen;
+        const auto a = t.OnCall(read, kind, kBeamShooter, kParams, module_call, kMain, &seen);
+        if (!a.skip) t.OnDone(seen, result, 1000);
+        return a;
+    }
+    // The beam's own node leaves a field at x: prepare, then shoot.
+    std::array<CoopBossShooter::Answer, 2> OwnField(float x) {
+        std::array<CoopBossShooter::Answer, 2> out;
+        g.bytes.erase(g.bytes.lower_bound(kParams), g.bytes.lower_bound(kParams + sh::kPrepareSize));
+        g.Put<std::uint32_t>(kParams + sh::kPrepareKey, kChemicalArea);
+        g.Put<std::int32_t>(kParams + sh::kPrepareIndex, -1);
+        g.Put<float>(kParams + sh::kPrepareTail, x);
+        out[0] = Call(Kind::prepare, 0);
+        g.bytes.erase(g.bytes.lower_bound(kParams), g.bytes.lower_bound(kParams + sh::kPrepareSize));
+        g.Put<std::uint64_t>(kParams, kMain + sh::kShootTableB);
+        g.Put<std::uint32_t>(kParams + sh::kShootList, sh::kListCapacity);
+        g.Put<std::uint64_t>(kParams + sh::kShootList + sh::kListEntries, kParams + sh::kShootList + sh::kListFirst);
+        g.Put<std::uint32_t>(kParams + sh::kShootKey, kChemicalArea);
+        g.Put<float>(kParams + 0x198c, x);
+        out[1] = Call(Kind::shoot, 1);
+        return out;
+    }
+    std::optional<CoopPuppet::Call> Step(bool after, std::uint64_t result, std::uint64_t now) {
+        return t.Step(g, after, result, kMain, now, [this](std::uint64_t, std::uint32_t, std::int32_t) { return local; });
+    }
+    FakeGuest g;
+    Table t;
+    std::uint64_t record = 0;
+    std::optional<std::int32_t> local;
+};
+
+Fields OwnersField(float x) {
+    Game owner(Role::owner, 0);
+    CHECK_FALSE(owner.OwnField(x)[0].skip);  // the owner's own runs
+    return *owner.t.OwnerFields(kPart, 1100);
+}
+
+}  // namespace
+
+TEST_CASE("the owner sends the field its Twinrova shot left, with the shot and the place") {
+    Game owner(Role::owner, 1);
+    REQUIRE(owner.t.OwnerFields(kPart, 900));
+    CHECK(*owner.t.OwnerFields(kPart, 900) == Fields{});  // it says that it sends them
+    owner.OwnField(12.5f);
+    const Fields f = *owner.t.OwnerFields(kPart, 1100);
+    CHECK(f.seq == 1);
+    REQUIRE(f.recent.size() == 1);
+    CHECK(f.recent[0].shot_key == kIceBeam);
+    CHECK(f.recent[0].shot_index == 1);
+    CHECK(coop::protocol::ValidShotField(f.recent[0]));
+    CHECK(owner.t.OwnerFields(kPart, 1000 + kKeepMs)->recent.empty());
+    CHECK(owner.t.OwnerFields(kPart, 1000 + kKeepMs)->seq == 1);
+}
+
+TEST_CASE("a copy's Twinrova shot leaves the owner's field at the owner's place, once, and none of its own") {
+    Game copy(Role::copy, 1);
+    // Until its owner says that it sends them (an older one): its own, as before.
+    CHECK_FALSE(copy.OwnField(3.0f)[0].skip);
+    copy.t.Receive(kPart, Fields{}, 1000);
+    const auto own = copy.OwnField(3.0f);
+    CHECK(own[0].skip);
+    CHECK(own[0].x0 == 0);  // as taken: the shot's AI goes on
+    CHECK(own[1].skip);
+    CHECK(own[1].x0 == 1);
+    CHECK(copy.t.GetCounts().kept_out == 1);
+    CHECK_FALSE(copy.Step(false, 0, 1000));
+
+    const Fields sent = OwnersField(12.5f);  // (the owner's record 0 is our 1)
+    copy.local = 1;
+    copy.State(1);
+    copy.t.Receive(kPart, sent, 1100);
+    copy.t.Receive(kPart, sent, 1110);
+    CHECK_FALSE(copy.Step(false, 0, 1120));  // prepared, not shot yet: it waits
+    copy.State(2);
+    auto c = copy.Step(false, 0, 1130);
+    REQUIRE(c);
+    CHECK(c->function == kMain + sh::kMalloc);
+    c = copy.Step(true, kBlock, 1130);
+    REQUIRE(c);
+    CHECK(c->function == kMain + sh::kPrepare);
+    CHECK(c->x[0] == kBeamShooter);
+    CHECK(copy.g.Get<std::uint32_t>(c->x[1] + sh::kPrepareKey) == kChemicalArea);
+    CHECK(copy.g.Get<float>(c->x[1] + sh::kPrepareTail) == 12.5f);
+    // Our own call goes through.
+    copy.g.Put<std::uint32_t>(kParams + sh::kPrepareKey, kChemicalArea);
+    CHECK_FALSE(copy.Call(Kind::prepare, 0, true).skip);
+    c = copy.Step(true, 4, 1130);
+    REQUIRE(c);
+    CHECK(c->function == kMain + sh::kShoot);
+    CHECK(copy.g.Get<std::int32_t>(c->x[1] + sh::kShootIndex) == 4);
+    CHECK(copy.g.Get<float>(c->x[1] + 0x198c) == 12.5f);
+    CHECK_FALSE(copy.Step(true, 1, 1130));
+    CHECK(copy.t.GetCounts().made == 1);
+    CHECK_FALSE(copy.Step(false, 0, 1140));  // once
+}
+
+TEST_CASE("an owner's field is not made late, not replayed to a newcomer, and solo shots are the game's own") {
+    const Fields sent = OwnersField(12.5f);
+    Game late(Role::copy, 0);
+    late.t.Receive(kPart, sent, 1000);  // the first list: from before we came
+    CHECK_FALSE(late.Step(false, 0, 1000));
+
+    Game gone(Role::copy, 0);
+    gone.t.Receive(kPart, Fields{}, 1000);
+    gone.State(0);  // its shot is back asleep
+    gone.t.Receive(kPart, sent, 1000);
+    CHECK_FALSE(gone.Step(false, 0, 1100));
+    CHECK_FALSE(gone.Step(false, 0, 1001 + kWaitMs));
+    CHECK(gone.t.GetCounts().missed == 1);
+    // Made ours: our own shots leave their own again, and our count starts.
+    gone.State(2);
+    gone.t.Publish(std::vector<Member>{{kPart, Role::owner, 1, "Enemy_DungeonBoss_Kotake"}});
+    CHECK_FALSE(gone.OwnField(1.0f)[0].skip);
+    CHECK(gone.t.OwnerFields(kPart, 1000)->seq == 1);
+    // No session: nothing kept, nothing held back.
+    gone.t.Publish({});
+    CHECK_FALSE(gone.OwnField(1.0f)[1].skip);
+    CHECK_FALSE(gone.t.OwnerFields(kPart, 1000));
+}
