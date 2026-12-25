@@ -169,7 +169,18 @@ A host setting, Off by default: **Race mode** in Co-op settings, under Gold Skul
 - **Party hearts.** Each player's party hearts show that player's own double defence (the Great Fairy's rim): each game says its own flag as `MOD_DATA` `coop` / `defence` ([protocol.md](protocol.md)), which race mode leaves alone, so a racer with it has the rim in the others' games and one without it has plain hearts (`CoopHudHearts::ShowsDefence`). Out of race mode the flag is shared, so the rim is on everyone's hearts once anyone has it, as before. A split-screen seat's hearts show no rim in race mode (seats say no values of their own).
 - **Own randomizer seeds side by side (row 415, a ghost mode).** Race mode is also the way two players each play their own randomizer seed (an Archipelago slot each) in one session: they see each other (puppets, name tags, party HUD), chat and talk, and no item, heart container, Gold Skulltula token, flag, chest, key, dungeon or story event is sent from one world to the other. Its Off help in Co-op settings says so ("On suits players who each play their own randomizer seed"), and while a session is a race the Lobby tab says so under the host's game ("Race mode: everyone plays their own world." / "Nothing of it is shared.", two note rows; `CoopLobbyTab::Lobby::race`, from `CoopRaceMode::InForce`). Teams (progress shared only inside a team) are not built: the server keeps one world (flag table, owners, bosses, drops, the host's save), and a world per team would split all of it.
 
-Not yet decided: a start and finish signal, and a timer. Tests: `tests/protocol/race_test.cpp`, `tests/net/client_test.cpp` ("client race mode"), `tests/server/session_test.cpp` ("race mode": 3 players and a joiner mid-game, an Off in the session, a new session). Not checked in a game yet.
+Start, clock and result: "Race clock" below. Tests: `tests/protocol/race_test.cpp`, `tests/net/client_test.cpp` ("client race mode"), `tests/server/session_test.cpp` ("race mode": 3 players and a joiner mid-game, an Off in the session, a new session). Not checked in a game yet.
+
+### Race clock
+
+In a Race mode session the host's Game modes page (the game's page and the Hookshot overlay) has **Race goal** (Ganon, Six medallions, Forest Medallion) and **Start race** / **Stop race**. Every game counts 3, 2, 1 to the same server time, Link holds still until Go (open menus keep the pad), and one clock runs. `lichii/hook/coop_race_clock.{h,cpp}`; screens `hookshot/src/coop_race_clock_game.{h,cpp}`.
+
+- **No new message.** Each player's own part is `MOD_DATA` `coop` / `race` (43 bytes: race id, server time of Go, goal, stopped, finish, six medallion times). The newest race wins, so a joiner mid-race takes it over with the same clock, and it goes on if the host leaves. It starts from zero: what the joiner already holds is not counted.
+- **Medallions** are `IsGet.Item_Medal_*`; one held when the race reaches the game is not counted. **Ganon** is quest `Defeat_Ganon` reaching Complete during the race. **Six medallions** ends once all six are held and at least one was won in the race.
+- **On screen:** the pack's `CoopRogueHud_00` (the mini-game timer's frame and Number font: time, goal, medallions 2/6, the last split), the banner for every split and finish ("Saria: Forest Medallion, 1:12:40"), and on your own finish `CoopRogueResult_00` (the Game Over card, titled "Race results"): the goal and up to 4 players, "+N more" past them; A closes it. Race mode and a Trial run are never on together. No pack change.
+- Not built: players are not gathered at a save point before the countdown.
+
+Tests: `tests/lichii/race_clock_test.cpp`. Not checked in a game yet.
 
 ### Blocks: the pusher's game owns the block (build-sync-world-0144 P3)
 

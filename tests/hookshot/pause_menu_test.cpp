@@ -7877,3 +7877,30 @@ TEST_CASE("rehost-newer-save p2: the host's row Newer save on this PC: Take / Ke
     m.Open(Page::kYourGame);
     CHECK(RowNamed(m.view(), "Newer save on this PC") == nullptr);
 }
+
+TEST_CASE("pause tab: the race clock's rows are the race host's, and Left and Right never start one") {
+    Menu m;
+    m.Show(CoopTitleMenu::Options{});
+    Session s = Hosting(2);
+    s.rules = true;
+    m.SetSession(s);
+    m.Open(Page::kGameModes);
+    CHECK_FALSE(Has(m, "Start race"));   // no race mode in this session
+    s.race = true;
+    m.SetSession(s);
+    SelectRow(m, "Race goal");
+    CHECK(SelectedValue(m) == "Ganon");
+    m.Press(Input::kRight);
+    CHECK(SelectedValue(m) == "Six medallions");
+    REQUIRE(m.TakeRequest()->kind == Request::Kind::kRaceGoal);
+    SelectRow(m, "Start race");
+    m.Press(Input::kRight);
+    CHECK_FALSE(m.TakeRequest().has_value());
+    m.Press(Input::kDecide);
+    CHECK(m.TakeRequest()->kind == Request::Kind::kRaceStart);
+    s.race_running = true;
+    m.SetSession(s);
+    SelectRow(m, "Stop race");
+    m.Press(Input::kDecide);
+    CHECK(m.TakeRequest()->kind == Request::Kind::kRaceStop);
+}
