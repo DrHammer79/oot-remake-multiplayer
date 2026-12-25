@@ -730,6 +730,31 @@ constexpr bool PlainBrainElsewhere(bool plain, std::optional<std::int32_t> own_b
     return plain && own_brain_want.has_value() && *own_brain_want != owner_brain;
 }
 
+// fix-pr-511-handover-r3-0152: a dungeon boss's brain waits for a target in kWaitBrainVerb and leaves it for its fight
+// verb only when its perception finds a NEW target (<boss>.brain.root: Common.MinimumPerceptionSetTarget, the branch
+// NewTargetFound). Out of its territory it goes back there (King Dodongo, Volvagia, Morpha, Bongo Bongo). So the old
+// owner's Link leaves the room: that wait comes with the hand-over, and the new owner's boss has our Link in its slot 0
+// already: no new target, 'Wait' for good, also when that verb is set again (jv-2304 B 22169-23054, A 33467-33929).
+// The value here is what that module sets. If no Link is in its territory the boss's own brain goes back to its wait.
+// None: Gohma and Barinade (their brains have no such wait), the mid-bosses but Big Octo.
+inline constexpr std::int32_t kWaitBrainVerb = 1;
+constexpr std::optional<std::int32_t> FightBrainOf(std::string_view name) {
+    if (name == "Enemy_DungeonBoss_Ganondorf") {
+        return 14;
+    }
+    if (name == "Enemy_DungeonBoss_Dodongo" || name == "Enemy_DungeonBoss_PhantomGanon" ||
+        name == "Enemy_DungeonBoss_Volvagia" || name == "Enemy_DungeonBoss_Morpha" ||
+        name.starts_with("Enemy_DungeonBoss_BongoBongo") || name == "Enemy_DungeonBoss_Kotake" ||
+        name == "Enemy_DungeonBoss_Koume" || name == "Enemy_DungeonBoss_Twinrova" ||
+        name == "Enemy_DungeonBoss_Ganon" || name == "Enemy_DungeonBoss_Ganon_SecondHalfBattle" ||
+        name == "Enemy_MiddleBoss_BigOcto") {
+        return 12;
+    }
+    return std::nullopt;
+}
+// A brain verb of a fight that runs (12, and 14: Ganondorf's, Phantom Ganon's ball half).
+constexpr bool IsFightBrain(std::int32_t verb) { return verb == 12 || verb == 14; }
+
 // Row 287 (painting ride, run-probe-8bf5f256): Phantom Ganon's ride after a ride-jump is his Disappear (verb 96, AS
 // 'RideJumpAttack_End': PhantomGanon.action.disappear.module, whose OneShotPhantomGanonRequestSendDisappearNotification
 // tells his own game's paintings he rode in) and then 'Run' in the painting (PhantomGanon.action.run.module: it ends
@@ -742,6 +767,12 @@ constexpr bool PlainBrainElsewhere(bool plain, std::optional<std::int32_t> own_b
 // Row 361: a boss whose roll rolls straight to the place its own game set and ends at a wall (King Dodongo).
 constexpr bool RollsOnToItsWall(std::string_view name, std::string_view animation) {
     return name == "Enemy_DungeonBoss_Dodongo" && coop::protocol::anim::IsRoll(animation);
+}
+
+// fix-phantom-ride-handover-0152: 'Run' in one place is his normal wait for the next painting (coop_painting_ride.h):
+// judged as stuck only after kRideStillSteps, past that watch's own help.
+constexpr bool WaitsForPainting(std::string_view name, std::string_view animation) {
+    return name == "Enemy_DungeonBoss_PhantomGanon" && animation == "Run";
 }
 
 constexpr bool RideStartsInOwnGame(std::string_view name, std::string_view animation) {
@@ -785,6 +816,7 @@ struct Counts {
     std::uint64_t copy_killed = 0;    // a copy let die by its Life step after its owner's died
     std::uint64_t copy_finished = 0;  // a dying copy's Life step that its own rules left alive, ended (#105)
     std::uint64_t copy_shot_hits = 0; // our own shot's end at a copy (NoteOwnShotEnd): its step kept (NoteOwnHit)
+    std::uint64_t copy_own_returns = 0;  // a copy that ran its own AI for the shot our Link sent back (NoteOurReturn)
     std::uint64_t copy_own_stuns = 0; // a copy's own stun begun in our game (row 169): its step kept, no own time
     std::uint64_t made_ours_late = 0; // made ours soon after our hit: the asks its AI made since, made late (phase 6)
     std::uint64_t copy_hits_to_owner = 0; // our own hit on a copy that took life: the owner reacts (NoteOwnDamage)
@@ -836,6 +868,8 @@ struct Counts {
     // brain verb's ask is newer (late_busy_stale); another late move, or a holder we never saw, asks it again next
     // frame (late_busy_again), at most kBusyAsks times, then it is said and dropped as before.
     std::uint64_t late_busy_again = 0;
+    // fix-enemy-late-move-busy-r2-0152: late moves that waited for their slot (LateHeld), each counted once.
+    std::uint64_t late_held = 0;
     std::uint64_t action_refused = 0;
     // Row 222 part 2: the owner's action requests whose variation we keep to send (plain or a plug name); a copy's
     // put-ins named by the owner's variation (plain: no plug; a name: our pooled string), by its own AI's as before
@@ -860,14 +894,20 @@ struct Counts {
     std::uint64_t made_ours_own_other = 0;
     // Row 361: made ours mid-roll: its roll went on to its old owner's target place (PlanMadeOurs roll_on).
     std::uint64_t made_ours_mid_roll = 0;
+    std::uint64_t given_hits_answered = 0;  // fix-brothers-guest-hit-lost-0152: a given hit's answer made in a fight
     // fix-enemy-frozen-until-hit-0144: a plain enemy made ours between moves whose own brain had asked another phase
     // than its owner's as a copy (skipped, PlainBrainElsewhere): its AI chose again instead of going on.
     std::uint64_t made_ours_brain_elsewhere = 0;
+    // fix-pr-511-handover-r3-0152: made ours in the wait its old owner's brain went to when its Link left, and the fight
+    // verbs set instead of that wait (LostFight).
+    std::uint64_t made_ours_lost_fight = 0;
+    std::uint64_t fight_put_back = 0;
     std::uint64_t takeover_stuck = 0;  // design-boss-owner-model-0144 P1c: stuck soon after its take-over: re-chosen
     // fix-twinrova-hostquit-koume-hangs-0144 F1: a sister's after-attack verb put in before her re-choice (each put);
     // F2: her copied move still held at the cap, ended by her Fly move's own start play (each hand-out).
     std::uint64_t after_attack_puts = 0;
     std::uint64_t takeover_start_plays = 0;
+    std::uint64_t refused_plays_given = 0;  // a resumed boss's own refused play handed out (NoteRefusedPlay)
     std::uint64_t idle_stuck = 0;      // design-boss-owner-model-0144 P1c: still kIdleStillSteps with no hit: re-chosen
     std::uint64_t throne_stood = 0;    // design-boss-softlocks-0144 P3: a knuckle of ours seated past its partner's death: stood up
     std::uint64_t made_ours_mid_stun = 0;  // fix-kd-down-stall-0144: made ours in its old owner's stun: re-chosen
@@ -921,6 +961,10 @@ class Table {
 public:
     // Row 222: the frames a copy's own ask of the owner's move keeps the owner's repeats of that move out.
     static constexpr std::uint64_t kOwnMoveSteps = 30;
+    // fix-enemy-late-move-busy-r2-0152: a late move waits this many steps for a slot that took a request, with no
+    // sign that its game stopped updating it (a holder no wrap saw taking it every frame); then kBusyAsks, then said.
+    static constexpr std::uint64_t kLateHoldSteps = 120;
+    static constexpr std::uint64_t kLateHeldNotes = 8;  // the first waits said in the log (its wait and its end)
     static constexpr int kBusyAsks = 3;  // row 211: an owner's move answered busy, asked again on this many frames
     // B3 (design-b3-skulltula 3.3): a copy's put-in of the owner's move that was not taken, with no later change of
     // the owner's, is asked again every kHealSteps frames, at most kHealTries times per owner's state (wanted seq).
@@ -1088,6 +1132,15 @@ public:
     // it to us), the asks its AI made since the first are made late and no row-149 re-choice cuts them (Publish).
     // by_shot: NoteOwnShotEnd's reading (counted in Counts::copy_shot_hits); stun: Counts::copy_own_stuns.
     void NoteOwnHit(std::uint64_t actor, bool by_shot = false, bool stun = false);
+    // fix-shield-nut-r3-0152: the shot this plain copy fired (a Deku Scrub's nut, an Octorok's rock) flies back to it in
+    // our game, sent by our Link's shield (each walk while it flies). The copy runs its own AI from now until
+    // kHitLateSteps after the hit (NoteOwnHit), by when its DAMAGE 0 has handed it to us: its reaction ('SmallHit', then
+    // 'Escape') is asked once and only its own AI can go on with it. Asked of a copy it was refused; the AI, answered
+    // "taken" and finding no such move in its body, was in 'Found' two frames later, before the enemy was ours, and the
+    // ask made late was replaced in the same frame.
+    void NoteOurReturn(std::uint64_t actor);
+    // Is that time running (the copy's, or still the enemy's just made ours: its own state stays, not its old owner's)?
+    bool AnswersOurReturn(std::uint64_t actor) const;
     // Our game's own hit on this copy took life (OwnHitTookLife). Row 138 (2)(7), #238: it ran the copy's own
     // brain for kReactSteps too, every hit again, so with 3 or 4 players hitting a Lizalfos or King Dodongo each
     // hitter's copy ran its own AI against its own Link for much of the fight (one 0.11.4 host log: 11,230 own
@@ -1095,6 +1148,19 @@ public:
     // Dodongo twitching, frozen in his roll). Now nothing of its own runs: the owner judges the hit (its DAMAGE)
     // and its reaction comes as verbs. An own time already running (a stun of ours) is left as it is. Counted.
     void NoteOwnDamage(std::uint64_t actor);
+    // fix-brothers-guest-hit-lost-0152: a hit made in another game was given to this Scrub Brother's manager here
+    // (coop_scrubs.h). The manager answers any brother, in any phase, with the blackboard bools of kGivenAnswers (its
+    // message 0x77440006, main+0xb32040). Only the brother's wait phase (brain verb 1) looks at them and goes to
+    // kBrainGivenAnswer (Scrub_Deku_Brothers.brain.wait.module node 3), where he is stunned or runs. His fight phase
+    // (12) never does: a body that is really hit gets there by the end of its hit reaction (Enemy_Scrub_Deku_Brothers.
+    // brain.root node 13). A given hit has no reaction, so in the fight nobody was stunned. Ours and not waiting, that
+    // same change is made here once the answer is in (for kGivenHitSteps after the give, or after our event).
+    void NoteGivenHit(std::uint64_t actor);
+    static constexpr std::int32_t kBrainGivenWait = 1;
+    static constexpr std::int32_t kBrainGivenAnswer = 20;
+    static constexpr std::uint64_t kGivenHitSteps = 240;
+    static constexpr std::array<std::string_view, 2> kGivenAnswers{"ScrubDekuBrothers_IsReceivedStunRequest",
+                                                                    "ScrubDekuBrothers_IsReceivedEscapeRequest"};
     // Issue 150 (boss-stun-c): our game's own shot ended where it hit or went
     // off (coop_spawn's flights of ours: a seed, arrow, nut, bomb, bombchu, with
     // the remove's place; any thread). A weak-point hit that takes no life (a
@@ -1117,7 +1183,8 @@ public:
     bool KnockDown(std::uint64_t actor);
     // Row 178: whether this actor is a boss (never a plain enemy) on the brain path: a copy of it made ours
     // goes on through its own AI here (its move started over as ours, or its AI chooses again), so the Mover's
-    // issue-157 replay of the animation its AI wanted as a copy is not played over it. That replay put
+    // issue-157 replay of the animation its AI wanted as a copy is not played over it (a boss resumed between moves
+    // gets it from the Table: NoteRefusedPlay). That replay put
     // SpearAttack_Ready over Phantom Ganon's running RushAttack: its module waits for the dive's AS hold events
     // to return up, they never came, and he fell ~3 km (Geno's log). Plain enemies keep the replay (issue 157).
     bool RunsOwnMoveWhenOurs(std::uint64_t actor) const;
@@ -1229,6 +1296,9 @@ public:
     // copy as it was, its own time never planned (PlanMadeOurs needs !OwnTime), so the fight went on from the
     // event's place on every screen. False while the native sync is off.
     bool CopyInOwnEvent(std::span<const std::string_view> names) const;
+    // fix-ganondorf-intro-owner-0153: the same by actor, every copy of any name: the objects layer lists the bosses and
+    // mid-bosses of them as unready (Sync::SetUnreadyActors). By actor, since two mid-bosses may share a name.
+    std::vector<std::uint64_t> CopiesInOwnEvent() const;
 
     // The owner's state to send for one of our bosses; nothing before its
     // first change was seen.
@@ -1265,9 +1335,34 @@ public:
     // chooses again (since the last call): their lock flag is to be cleared (CoopBrainState::Table::ClearLock). The
     // brain verb waits kUnlockWaitSteps for it, so the flag goes in first.
     std::vector<std::uint64_t> TakeLockClears();
-    // fix-twinrova-hostquit-koume-hangs-0144 F2: (actor, command) start plays handed out since the last call, for the
+    struct StartPlay {
+        std::uint64_t actor = 0;
+        std::string command;
+        std::int32_t slot = 0;
+        std::string over{};       // only while its slot still shows this animation (the take-over watch's)
+        bool given_back = false;  // a play refused or covered while it was a copy (GiveBackPlay)
+    };
+    // fix-twinrova-hostquit-koume-hangs-0144 F2: start plays handed out since the last call, for the
     // objects' wake path (coop_objects.cpp Mover::PlayStart: the game's own play call, skip-if-same 0).
-    std::vector<std::pair<std::uint64_t, std::string>> TakeStartPlays();
+    std::vector<StartPlay> TakeStartPlays();
+    // A boss copy's own AI asked this body animation and the copy gate refused it (the objects' GateFrame). Its module
+    // plays an animation once, on entering a step, and then waits for its end. Made ours between moves its AI goes on
+    // in that step, so the play is handed out (TakeStartPlays): Volvagia stayed in 'InGroundWait' for good, her own
+    // 'Appear' refused just before the hand-over. Only the put move's own play counts (Made clears it), and only a
+    // resumed boss gets it: one whose move starts over or that chooses again plays its own (row 178). Each AS slot's
+    // last one is kept (the gate refuses a boss copy's every slot). A Twinrova whose own start is held (answered busy)
+    // gets none: her AI asks that start again and it plays its own; past the hold (answered taken) the put move's
+    // module still runs in her body and gets it.
+    // Already ours and resumed (the ask was refused before the gate was lifted, and read after Publish): given back too.
+    void NoteRefusedPlay(std::uint64_t actor, std::string_view name, std::int32_t slot = 0);
+    // The same for one the copy's own AI did play (ungated: our own event, no owner's sample for a moment) and the
+    // owner's was then put over: lost to its AI all the same (fix-pr-511-handover-r2-0152: Volvagia back at her first
+    // owner, whose AI had played 'Appear' in the room alone, stayed down too). Not one left from before the put move.
+    void NoteCoveredPlay(std::uint64_t actor, std::string_view name, std::int32_t slot = 0);
+    // The owner's animation on a copy's slot (the Mover, each game frame). One shown in the put move is not given back:
+    // the body is past it, its AI is a step behind and comes after by itself (A 54318-54374: 'Appear' at frame 45 on
+    // Volvagia, her AI's own refused play 'InGroundWait'; played, she sank again and came up a second time).
+    void NoteShownPlay(std::uint64_t actor, std::string_view name, std::int32_t slot = 0);
     // P2 (coop_boss_sisters.h): this boss is alive and fighting here (its fight begun, no event on it, not dying).
     bool FightRuns(std::uint64_t actor) const;
     // P2: ours and fighting: its AI chooses again from its root brain verb, `wait` steps from now (at least
@@ -1388,6 +1483,7 @@ public:
     // within kTakeoverWatchSteps is judged this late (8 s), also past the watch's end: a knock-down or a wait its own
     // AI chose lasts as long as in solo play, a real hang is still freed.
     static constexpr std::uint64_t kTakeoverEnteredSteps = 480;
+    static constexpr std::uint64_t kRideStillSteps = 2400;  // WaitsForPainting (40 s)
     // design-boss-softlocks-0144 P3 (ThroneWatch): our Black/White knuckle in 'Sit' this many frames with its partner
     // dead (Boss::throne_partner_dead) gets the brain verb its own brain sets when 'Sit' ends (Enemy_IronKnuckle.brain.root:
     // OneShotBSABrainVerbSetter BrainVerb 12), through the game's set (our caller's call: every copy follows); again
@@ -1430,6 +1526,7 @@ public:
     // Row 287: the count is of falls in a row. A boss seen in its room for this many walks since its last fall is
     // guarded anew (tester-01111: after 3 falls the guard had left him for the rest of the fight).
     static constexpr int kFallCalmWalks = 600;
+    static constexpr std::size_t kMaxShownPlays = 32;
     static constexpr std::size_t kMaxWants = 64;
     static constexpr std::size_t kMaxSkippedKept = 8;
     static constexpr std::size_t kMaxHeld = 8;  // copy bosses held at once (more: not held)
@@ -1530,6 +1627,8 @@ private:
         // design-enemy-sync phase 6: until when its own time runs after our event ended or after it came back from
         // life 0 (kAfterEventSteps); its place is its own then too (CopiesLeavingPlace).
         std::uint64_t own_until = 0;
+        // fix-shield-nut-r3-0152: until when its own time is our Link's returned shot's (NoteOurReturn).
+        std::uint64_t return_until = 0;
         // Our own hits and stuns on the copy (NoteOwnHit): the first step of the last run of them (each within
         // kHitLateSteps of the one before) and the last one. Made ours within kHitLateSteps of the last: its asks
         // since the first are made late (phase 4 step 2, for bosses too).
@@ -1583,6 +1682,8 @@ private:
         // fix-enemy-frozen-until-hit-0144: a plain copy's own brain's last ask of a phase other than its owner's (skipped
         // and told, OnBrainVerb's plain_wants); none once it asks the owner's phase again or its role changes.
         std::optional<std::int32_t> own_brain_want;
+        // fix-pr-511-handover-r3-0152: its fight has begun (its brain was in a fight verb, or its own AI asked one).
+        bool fought = false;
         std::uint64_t unlock_until = 0;  // build-twinrova-sisters-idle-0144: `rechoose` waits until this step
         // Row 149: made ours between moves (resume) at this step, its old owner's move state not yet put in (StateChanged).
         std::optional<std::uint64_t> resumed_at;
@@ -1646,6 +1747,7 @@ private:
         std::optional<std::uint64_t> stand_at;
         int stand_tries = 0;
         bool stand_due = false;
+        std::optional<std::uint64_t> given_hit{};  // the step of a given hit not answered yet (NoteGivenHit)
         // Row 178: a copy made ours in the middle of a move (put_action) whose AI did not run its body: that move
         // asked again as ours with kReqStartOver, naming the node its own AI names for it (restart_ask), so its
         // module runs it from its start in our game (its own sub-state, physics and animation events) and its AI
@@ -1716,6 +1818,15 @@ private:
         // since, asks nothing: the copy runs that move already (asking it again started King Dodongo's roll
         // over after every sword hit, on every hitter's screen).
         std::optional<BossAction> put_action;
+        std::map<std::int32_t, std::string> refused_plays;  // AS slot -> its own AI's last refused play in the put move
+        // fix-pr-511-handover-r2-0152: its own AI was in the put move already when it was put in (its module goes on),
+        // else the body's animation then (NoteCoveredPlay: left from the move before); the slot-0 play given back in
+        // this take-over (StillWatch plays it once more if the body never left the animation it was handed over in).
+        // shown_plays: the owner's animations its slots showed in the put move (NoteShownPlay).
+        std::vector<std::pair<std::int32_t, std::string>> shown_plays{};
+        bool put_continues = false;
+        std::string put_over{};
+        std::string given_play{};
         // fix-phantom-guest-invisible-0152 (kAppearVerb, the header above): the show under way on a copy (owners: the
         // owner's Appear asked on; start, run: ours in the ball half), its asks left, and whether the copy was shown
         // in this ball half. show_ask: the node (and plug) its start named, which each repeat must name too.
@@ -1752,6 +1863,8 @@ private:
         std::map<std::int32_t, OursTook> ours_took;
         std::uint64_t late_busy_step = ~std::uint64_t{0};
         int late_busy_asks = 0;
+        // fix-enemy-late-move-busy-r2-0152: the step its front late move began to wait for its slot (LateHeld).
+        std::optional<std::uint64_t> late_held_since = std::nullopt;
         // Per slot, the move its own AI last asked as a copy and was not held (PlanMadeOurs's own_ask_same, every
         // boss, row 361; Twinrova hand-over: own_ask_other), and the own start held now (OnActionVerb's answer): its slot, verb, first step, asks again.
         std::map<std::int32_t, std::int32_t> own_last_verb;
@@ -1826,6 +1939,8 @@ private:
     // design-boss-takeover-stuck-0153 P3: its take-over watch runs: within kTakeoverWatchSteps, or past them while a hold
     // it entered as ours inside them goes on.
     bool TakeoverWatched(const Entry& e) const;
+    // fix-pr-511-handover-r3-0152: a boss whose fight runs, its brain (`brain`) in the wait for a new target.
+    static bool LostFight(const Entry& e, std::optional<std::int32_t> brain, std::string_view animation);
     void StillWatch(Entry& e, const Boss& b, bool member_waits);  // P1c: the take-over and idle stuck watch (Publish)
     // design-boss-takeover-stuck-0153 P0: "; plan <name>, <n> late, ..." inside the stuck line's brackets (the reports'
     // tally leaves it out, problem_report.py fingerprint; short: a report keeps 300 characters of a line).
@@ -1841,6 +1956,7 @@ private:
               int max_rechoices = kMaxStallRechoices);   // the owner's stall check (Publish)
     // build-twinrova-sisters-idle-0144 P1: a sister made ours mid-fight gets her lock clear queued (lock_clears_), her
     // re-choice waiting for it (Publish, EndSession, PlanAfterEvent: one rule).
+    void GiveBackPlay(Entry& e, std::string_view name, std::uint64_t actor);  // (a resumed boss: NoteRefusedPlay)
     void QueueLockClear(Entry& e, std::string_view name, std::uint64_t actor);
     // fix-boss-takeover-edges-0145 (2): Entry::event_plan's plan, once, when our event and its after-time are over.
     void PlanAfterEvent(Entry& e, const Boss& b);
@@ -1939,7 +2055,7 @@ private:
     bool Dying(std::string_view name) const;
     static bool FightRuns(const Entry& e, bool not_begun);
     std::vector<std::uint64_t> lock_clears_;  // (TakeLockClears)
-    std::vector<std::pair<std::uint64_t, std::string>> start_plays_;  // (TakeStartPlays)
+    std::vector<StartPlay> start_plays_;  // (TakeStartPlays)
     std::uint64_t sister_attacks_ = 0;        // (TakeSisterAttackStarts)
     std::vector<std::string> not_begun_;  // the bodies whose fight has not begun here (SetNotBegun)
     bool NotBegun(std::string_view name) const;
@@ -1999,9 +2115,9 @@ private:
     std::uint64_t block_ = 0;      // our request in guest memory (kRequestSize)
     std::uint64_t main_base_ = 0;  // the game the block belongs to
     bool allocating_ = false;
-    enum class Pending : std::uint8_t { none, malloc, pool, brain, action, late, rechoose, restart, after_attack, show } pending_ = Pending::none;
+    enum class Pending : std::uint8_t { none, malloc, pool, brain, action, late, rechoose, restart, after_attack, show, given } pending_ = Pending::none;
     // Row 190: the game's answer to an action request of ours (counted; the first few said).
-    void NoteAnswer(const char* what, std::uint64_t result, bool is_action);
+    void NoteAnswer(const char* what, std::uint64_t result, bool is_action, const std::string& facts = {});
     std::uint64_t pending_bsa_ = 0;  // the copy whose change pending_ is (brain, action, late)
     bool pending_stand_ = false;     // design-boss-softlocks-0144 P3: pending_ (rechoose) is ThroneWatch's stand-up
     // pending_bsa_'s asked change: out of its queue (made) or asked again; late_ran: a late move the game ran
@@ -2010,6 +2126,14 @@ private:
     void NoteGameAsk(Entry& e, const Request& request);  // its AI's ask the game runs: game_asks
     // fix-enemy-move-heal-residual-0142: a heal's try is due: true while the move holding its slot runs on (wait).
     bool HealHeld(CoopPuppet::Guest& guest, std::uint64_t bsa, Entry& e);
+    // fix-enemy-late-move-busy-r2-0152: action slot `slot` took a request (addr::kRecordTookRequest) and its game does
+    // not update the enemy now (CopyAwake on its actor as it is now, ours or a copy): every ask is answered busy.
+    bool SlotStopped(CoopPuppet::Guest& guest, std::uint64_t bsa, std::int32_t slot) const;
+    // Whether the front late move waits (nothing asked, no try of kBusyAsks spent): only the enemy's own update frees
+    // its slot, and our steps go on without it (asleep, a far model, a pause of its update after a hit), so tries
+    // counted in steps were all spent on one old request. Not waiting when the busy answer decides the move
+    // (Pending::late: our request of this step, its AI's ask of this or the last one). No end while SlotStopped.
+    bool LateHeld(CoopPuppet::Guest& guest, std::uint64_t bsa, Entry& e);
     std::string HealGiveUpFacts(CoopPuppet::Guest& guest, std::uint64_t bsa, const Entry& e) const;  // (its give-up line)
 };
 

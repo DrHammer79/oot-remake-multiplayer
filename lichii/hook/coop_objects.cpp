@@ -83,6 +83,7 @@
 #include "coop_boss_look.h"
 #include "coop_burn_look_game.h"
 #include "coop_boss_sisters.h"
+#include "coop_painting_ride.h"
 #include "coop_brain_state.h"
 #include "coop_boss_orders.h"
 #include "coop_boss_shooter_table.h"
@@ -897,6 +898,22 @@ private:
     Reader& r_;
 };
 
+// fix-phantom-ride-handover-0152: the same with writes (coop_painting_ride.h: single bytes of his component and the
+// painting performers' flag, as WriteLife writes a life).
+class WriterGuest final : public CoopPuppet::Guest {
+public:
+    explicit WriterGuest(Core::Memory::Memory& memory) : memory_(memory), r_(memory) {}
+    bool Read(std::uint64_t address, void* out, std::size_t size) override { return r_.Read(address, out, size); }
+    bool Write(std::uint64_t address, const void* in, std::size_t size) override {
+        return address >= 0x1000 && memory_.IsValidVirtualAddressRange(address, size) &&
+               memory_.WriteBlockUnsafe(address, in, size);
+    }
+
+private:
+    Core::Memory::Memory& memory_;
+    Reader r_;
+};
+
 // build-enemy-copy-awake-p2-0145: an actor's request tree (+0x468) as "248e9a85:00000201 69eb5887:0002e040" (none:
 // empty), for the present-not-updated lines (CoopFormAnchor::RequestList's walk; read only).
 std::string RequestsText(CoopPuppet::Guest& guest, std::uint64_t actor) {
@@ -978,6 +995,16 @@ u64 HitAttacker(Reader& r, u64 life) {
         life, [&r](std::uint64_t address, void* out, std::size_t size) { return r.Read(address, out, size); });
 }
 
+// fix-shield-nut-not-back-0152: a guard shot (IsGuardBall) flies back: the game's own word, its Shootable state. Never
+// a sword's hit on it: that only breaks it.
+bool GuardBallFliesBack(Reader& r, u64 ball) {
+    namespace sr = CoopShotReflect::addr;
+    const auto table = r.Ptr(ball + kActorComponents);
+    const auto shootable = table ? r.Ptr(*table + sr::kComponentShootable) : std::nullopt;
+    return shootable && (r.Get<std::uint8_t>(*shootable + sr::kShootableValid).value_or(0) & 1) != 0 &&
+           r.Get<std::int32_t>(*shootable + sr::kShootableState).value_or(0) == sr::kStateReflected;
+}
+
 // Rows 177/211 (row-177-ball): our own Link sent this rally ball back in our game: the game's own hit list of the
 // ball holds his sword's reflect-kind hit (CoopShotReflect::OurHit, the hit the maker's sensor query reads), or the
 // ball's Shootable state is Reflected (it flies back to its maker). The hit list holds a hit only for a moment and
@@ -1046,10 +1073,21 @@ public:
     // fix-twinrova-hostquit-koume-hangs-0144 F2 (CoopBossNative::Table::TakeStartPlays): a boss of ours whose copied move
     // outlived every re-choice plays its own move's start command once, through the wake path below (the game's play
     // call, its request's skip-if-same byte +0x20 left 0; skipped when its slot already plays that command).
-    void PlayStart(u64 actor, std::string name) {
+    // `given_back`: a refused play of a boss just made ours (CoopCopyGate::GiveBack): the old owner's plays end with it.
+    // `over`: only while the slot still shows that animation (the take-over watch saw it there).
+    void PlayStart(u64 actor, std::string name, std::int32_t slot, std::string over, bool given_back) {
         std::lock_guard lock(mutex_);
-        if (wakes_.size() < 64) {
-            wakes_.emplace_back(actor, std::move(name));
+        CoopCopyGate::Wake wake{actor, std::move(name), slot, std::move(over)};
+        if (!given_back) {
+            CoopCopyGate::QueueWake(wakes_, std::move(wake));
+            return;
+        }
+        // Its gate goes with them, as in Release: what its AI plays from here on runs, and is newer.
+        CoopCopyGate::TheTable().Lift(actor);
+        const std::string said = wake.name;
+        if (!CoopCopyGate::GiveBack(handover_, wakes_, plays_, std::move(wake), want_seq_, SteadyMs())) {
+            LOG_INFO(Core, "coop: objects: {:#x}: its own '{}' (slot {}) is not given back: its AI played on since",
+                     actor, said, slot);
         }
     }
 
@@ -1162,7 +1200,7 @@ public:
             // before Release in the walk).
             CoopCopyGate::TheTable().Lift(a);
             CoopCctGate::TheTable().Lift(a);  // design-boss-rally-0151 P-B: its own CCT asks run as ours at once
-            handover_.Released(a, want_seq_ + 1, SteadyMs());
+            CoopCopyGate::EndOldPlays(handover_, plays_, a, want_seq_, SteadyMs());
             shown_.erase(a);
             // Issue 157 (peahat autotest 2026-11-12): the Peahat's own AI
             // started 'TakeOffAnticipation' for our Link, the copy was put
@@ -1172,7 +1210,7 @@ public:
             if (const auto w = wanted_.find(a); w != wanted_.end()) {
                 const bool replay = std::find(no_replay.begin(), no_replay.end(), a) == no_replay.end();
                 if (!replay) {
-                    LOG_INFO(Core, "coop: objects: {:#x} became ours: a boss on the brain path, its own AI goes "
+                    LOG_INFO(Core, "coop: objects: {:#x} became ours: its own AI's move runs already, it goes "
                                    "on (no '{}' replay, row 178)", a, w->second.first);
                 }
                 const auto rest = rests.find(a);
@@ -1180,8 +1218,8 @@ public:
                 if (replay && !gives && SteadyMs() - w->second.second <= kWakeReplayMs && rest_wakes_.size() < 64) {
                     rest_wakes_.emplace_back(a, w->second.first);  // (said at the next frame, if it would have played)
                 }
-                if (replay && gives && SteadyMs() - w->second.second <= kWakeReplayMs && wakes_.size() < 64) {
-                    wakes_.emplace_back(a, w->second.first);
+                if (replay && gives && SteadyMs() - w->second.second <= kWakeReplayMs && !handover_.Newer(a, 0)) {
+                    CoopCopyGate::QueueWake(wakes_, {a, w->second.first});
                 }
                 wanted_.erase(w);
             }
@@ -1203,6 +1241,13 @@ public:
         idle_gate_ = std::move(actors);
     }
 
+    // Present thread, the session's end: no owner's play, place or remove goes on (CoopCopyGate::EndWishes). The copies
+    // they held, for Release.
+    std::vector<u64> EndWishes() {
+        std::lock_guard lock(mutex_);
+        return CoopCopyGate::EndWishes(plays_, poses_, removes_, idle_gate_);
+    }
+
     void Want(u64 main, std::vector<Pose> poses, std::vector<u64> removes,
               std::vector<PlayWish> plays) {
         std::lock_guard lock(mutex_);
@@ -1211,6 +1256,7 @@ public:
         removes_ = std::move(removes);
         plays_ = std::move(plays);
         ++want_seq_;  // (fix-twinrova-takeover-wait-idle-0144: wish lists made before a release gate nothing, Handover)
+        std::erase_if(plays_, [this](const PlayWish& p) { return CoopCopyGate::OldPlay(handover_, p, want_seq_); });
         // jitter-b: the time the wishes are for (Share was given that game frame's time).
         want_ms_ = CoopFrameClock::PresentAgeUs() != 0 ? CoopFrameClock::PresentAtMs() : SteadyMs();
     }
@@ -1524,6 +1570,7 @@ public:
                 return c;
             }
             work_plays_ = plays_;
+            work_seq_ = want_seq_;
             work_idle_gate_ = idle_gate_;
             next_play_ = 0;
             TrimPlayNotes();  // issue #242: per-actor notes of copies no longer played (coop_mem_probe.h)
@@ -1668,13 +1715,17 @@ public:
             }
         }
         while (next_wake_ < work_wakes_.size() && block_ != 0) {
-            const auto [actor, name] = work_wakes_[next_wake_++];
+            const auto [actor, name, index, over] = work_wakes_[next_wake_++];
             if (!Alive(guest, actor)) {
                 continue;
             }
             const u64 controller = Controller(guest, actor);
-            if (controller == 0 || SlotName(guest, controller) == name) {
+            if (controller == 0 || (index != 0 && !HasSlot(guest, controller, index)) ||
+                SlotName(guest, controller, index) == name) {
                 continue;  // its AI already plays it again
+            }
+            if (!over.empty() && AnimationBase(SlotName(guest, controller, index)) != AnimationBase(over)) {
+                continue;  // (it left what the take-over watch saw it stuck in)
             }
             const u64 text = Cell(guest, name);
             if (text == 0) {
@@ -1683,7 +1734,6 @@ public:
             std::array<std::uint8_t, 0x30> request{};
             const float unset = -1.0f;
             const float rate = 1.0f;
-            const std::int32_t index = 0;
             std::memcpy(request.data() + 0x00, &actor, 8);
             std::memcpy(request.data() + 0x08, &text, 8);
             std::memcpy(request.data() + 0x10, &index, 4);
@@ -1693,10 +1743,10 @@ public:
             if (!guest.Write(block_ + kBlockRequest, request.data(), request.size())) {
                 continue;
             }
-            played_at_.erase(actor);
+            played_at_.erase(index == 0 ? actor : actor ^ (static_cast<u64>(index) << 56));  // (the plays' own key)
             ++woken_;
-            LOG_INFO(Core, "coop: objects: {:#x} became ours: plays its own AI's '{}' again (issue 157)",
-                     actor, name);
+            LOG_INFO(Core, "coop: objects: {:#x} became ours: plays its own AI's '{}' again (slot {}, issue 157)",
+                     actor, name, index);
             CoopPuppet::Call c;
             c.function = main_ + kPlayAs;
             c.x[0] = block_ + kBlockRequest;
@@ -1704,7 +1754,7 @@ public:
         }
         while (next_play_ < work_plays_.size() && block_ != 0) {
             const PlayWish& p = work_plays_[next_play_++];
-            if (!Alive(guest, p.address)) {
+            if (!Alive(guest, p.address) || CoopCopyGate::OldPlay(handover_, p, work_seq_)) {
                 continue;
             }
             const u64 controller = Controller(guest, p.address);
@@ -1750,6 +1800,9 @@ public:
                 if (replay && boss_anim != nullptr) {
                     ++boss_anim->replays;
                 }
+            }
+            if (p.boss && shows) {
+                CoopBossNative::TheTable().NoteShownPlay(p.address, p.name, p.slot);  // (a boss resumed: GiveBackPlay)
             }
             if (p.slot == 0) {
                 // The owner plays what the copy's own AI had asked for: that ask is answered, never given back later.
@@ -1841,6 +1894,15 @@ public:
                 if (took_over_.size() < 256) {
                     took_over_.emplace_back(p.address, slot_name);
                 }
+            }
+            // fix-pr-511-handover-r2-0152: an animation of a boss copy's own AI covered here (it ran ungated: our own event,
+            // no owner's sample for a moment) is as lost to it as a refused one. Other slots have no shown_: not ours.
+            if (const auto own_shown = shown_.find(p.address);
+                p.boss && (p.slot == 0 ? Sync::IsOwnAsk(slot_name, p.name, own_shown != shown_.end()
+                                                                               ? std::string_view(own_shown->second)
+                                                                               : std::string_view())
+                                       : !played_by_us && Sync::IsOwnAsk(slot_name, p.name, {}))) {
+                CoopBossNative::TheTable().NoteCoveredPlay(p.address, slot_name, p.slot);
             }
             // Remembered even on the first play we make on this copy (the
             // peahat rerun: its rise was the first thing the Mover put back,
@@ -2165,8 +2227,13 @@ public:
     void GateFrame(CoopPuppet::Guest& guest, u64 now_ms) {
         CoopCopyGate::Table& gate = CoopCopyGate::TheTable();
         std::vector<CoopCopyGate::RefusedAsk> asks = gate.Take();
+        // What its own AI played since it became ours is newer than anything refused before: none of that is played.
+        if (const std::size_t gone = CoopCopyGate::TakePassed(asks, handover_, wakes_); gone != 0) {
+            LOG_INFO(Core, "coop: objects: {} own play(s) not given back: their AI played on since", gone);
+        }
         for (const CoopCopyGate::RefusedAsk& r : asks) {  // design-boss-copy-smooth-0151 S2: the 10 s line
-            if (const auto b = boss_anim_.find(r.address); b != boss_anim_.end()) {
+            // (its other slots' are counted by TakeSlotRefused, below)
+            if (const auto b = boss_anim_.find(r.address); r.slot == 0 && b != boss_anim_.end()) {
                 ++b->second.own_refused;
             }
         }
@@ -2174,15 +2241,20 @@ public:
         // the lift: the new owner's stream never plays it, its AI waits for it. Played once now (issue 157's wake
         // path, the game's play call), bosses on the brain path too.
         for (CoopCopyGate::RefusedAsk& r : handover_.TakeFresh(asks)) {
-            wanted_.erase(r.address);
-            if (wakes_.size() < 64) {
-                ++gate_fresh_played_;
-                LOG_INFO(Core, "coop: objects: {:#x}: its own play '{}' was refused in the frame it became ours: "
-                               "played now", r.address, r.name);
-                wakes_.emplace_back(r.address, std::move(r.name));
+            if (r.slot == 0) {
+                wanted_.erase(r.address);
             }
+            handover_.NoteNewer(r.address, r.slot);  // (an older one the boss table still hands out is over)
+            ++gate_fresh_played_;
+            LOG_INFO(Core, "coop: objects: {:#x}: its own play '{}' (slot {}) was refused in the frame it became "
+                           "ours: played now", r.address, r.name, r.slot);
+            CoopCopyGate::QueueWake(wakes_, {r.address, std::move(r.name), r.slot});
         }
         for (CoopCopyGate::RefusedAsk& r : asks) {
+            CoopBossNative::TheTable().NoteRefusedPlay(r.address, r.name, r.slot);  // (a boss resumed gets it back)
+            if (r.slot != 0) {
+                continue;  // (only slot 0 is its own AI taking over)
+            }
             if (wanted_.size() < 256 || wanted_.contains(r.address)) {
                 wanted_[r.address] = {r.name, now_ms};  // issue 157: played once again if it becomes ours
             }
@@ -2644,6 +2716,7 @@ private:
     u64 gate_fresh_played_said_ = 0;
     CoopCopyGate::Handover handover_;  // (R1/R2) copies made ours: Release, GateFrame
     u64 want_seq_ = 0;                 // wish lists handed in (Want)
+    u64 work_seq_ = 0;                 // ... the one this walk plays
     u64 gate_log_ms_ = 0;
     std::vector<std::pair<u64, std::string>> own_deaths_;  // row 175: copies whose own death was not covered
     std::unordered_set<u64> kept_own_;  // row 175: copies showing their own death/stun now (logged once)
@@ -2708,8 +2781,8 @@ private:
     std::vector<std::pair<u64, std::string>> work_rest_wakes_;
     std::unordered_map<u64, std::pair<std::string, u64>> wanted_;
     std::unordered_map<u64, std::string> shown_;  // the owner's animation each copy's slot 0 last showed
-    std::vector<std::pair<u64, std::string>> wakes_;
-    std::vector<std::pair<u64, std::string>> work_wakes_;
+    std::vector<CoopCopyGate::Wake> wakes_;
+    std::vector<CoopCopyGate::Wake> work_wakes_;
     std::size_t next_wake_ = 0;
     std::size_t woken_ = 0;
     std::vector<u64> work_removes_;
@@ -3875,6 +3948,24 @@ public:
         }
     }
 
+    // Copies that became ours (a hand-over, the session's end): the Mover lets them go, their own AI goes on.
+    void ReleaseOurs(const std::vector<u64>& ours) {
+        if (!release_ || ours.empty()) {
+            return;
+        }
+        std::vector<u64> no_replay;
+        std::unordered_map<u64, std::string> rests;
+        for (const u64 a : ours) {
+            if (std::string rest = sync_.RestAnimationOf(a); !rest.empty()) {
+                rests.emplace(a, std::move(rest));
+            }
+            if (CoopBossNative::TheTable().RunsOwnMoveWhenOurs(a)) {
+                no_replay.push_back(a);
+            }
+        }
+        TheMover().Release(ours, no_replay, rests);
+    }
+
     // Present thread, after the session's frame. Not connected, or no scene:
     // forgets what it shared.
     void Share(Core::System& system, coop::host::Session* session,
@@ -3889,12 +3980,16 @@ public:
         if (session == nullptr || !scene || scene->empty() || server_now_us == 0) {
             FightCountEnd(system, session == nullptr);
             if (sharing_) {
+                // The Mover's last lists go first: they put the old owner's play over our own AI's for good.
+                const std::vector<u64> ours = TheMover().EndWishes();
                 if (scene && !scene->empty() && Ready(system)) {
                     sync_.ListStandingCopies();  // scrub-owner-change-0152: they are our own AI's from here on (before
                                                  // EndSession lets a boss choose again)
                     if (const auto standing = sync_.TakeOursStanding(); release_ && !standing.empty()) {
                         TheMover().ClearLeftovers(standing);
                     }
+                    // Every copy is ours now, as at a hand-over (before EndSession: the table still knows them).
+                    ReleaseOurs(ours);
                     // Row 127: the session ended with our game still in its scene (we left, the server dropped:
                     // the host's game crashed). Our boss copies are no copies any more (Publish({}) below); one
                     // held at life 1 for its owner takes the owner's last life first, through its own Life step,
@@ -3913,6 +4008,9 @@ public:
                              CoopBossSisters::DeliverLockClears(CoopBrainState::TheTable(), bosses.EndSession())) {
                             LOG_INFO(Core, "coop: boss: sister {:#x} not on our boss brain list (gone or loading): lock "
                                            "flag not cleared at the session's end", sister);
+                        }
+                        for (auto& p : bosses.TakeStartPlays()) {  // (a resumed boss's refused)
+                            TheMover().PlayStart(p.actor, std::move(p.command), p.slot, std::move(p.over), p.given_back);
                         }
                     }
                     // boss-3p G2: the records our copies prepared for the old owner go back by the game's own sleep
@@ -3977,6 +4075,17 @@ public:
                 RogueBossIdle();  // design-rogue-bosses B0: no run: nothing listed
                 if (std::exchange(rogue_listed_, false) && Ready(system)) {
                     CoopSpawn::TheDirector().SetEnemies(main_, {});  // (a run that ended in a session since)
+                }
+            }
+            if (Ready(system) && share_every_.Due(CoopEvery::NowUs())) {
+                // fix-phantom-ride-handover-0152: a copy the session left us in his painting ride (else nothing listed),
+                // at the share walk's rate as in a session (a high refresh rate presents more frames)
+                WriterGuest guest(system.ApplicationMemory());
+                Reader r(system.ApplicationMemory());
+                painting_ride_.StepAlone(
+                    guest, [&r](u64 actor, std::string_view name) { return r.Name(actor) == name; });
+                for (const std::string& note : painting_ride_.TakeNotes()) {
+                    LOG_INFO(Core, "coop: bosses: {}", note);
                 }
             }
             GsSolo(system, TheLocalEvent().load());  // (connecting, or a session's frame with no scene or clock)
@@ -4256,6 +4365,9 @@ public:
                                        for (const auto& line : box.puzzle.TakeNotes()) {
                                            LOG_INFO(Core, "coop: {}", line);
                                        }
+                                       for (const std::uint64_t actor : box.puzzle.TakeGiven()) {
+                                           CoopBossNative::TheTable().NoteGivenHit(actor);
+                                       }
                                        return call;
                                    });
                 return true;
@@ -4296,6 +4408,7 @@ public:
         {
             std::lock_guard lock(g_unready_mutex);
             sync_.SetUnready(g_unready);
+            sync_.SetUnreadyActors(CoopBossNative::TheTable().CopiesInOwnEvent());
             const std::uint64_t starter_now = CoopEvery::NowUs();
             sync_.SetStarter(starter_now >= g_starter_at && starter_now - g_starter_at < kStarterFreshUs
                                  ? g_starter
@@ -4693,6 +4806,27 @@ public:
                 }
                 CoopMirrorBodiesGame::SetOurs(std::move(ours));
             }
+            // fix-phantom-ride-handover-0152: Phantom Ganon ours in his painting ride, his next painting never picked.
+            {
+                std::vector<CoopPaintingRide::Body> bodies;
+                for (const CoopBossNative::Boss& b : list) {
+                    if (b.name == CoopPaintingRide::kBoss) {
+                        bodies.push_back({b.actor, b.name, b.role == CoopBossNative::Role::owner, b.animation});
+                    }
+                }
+                std::vector<CoopPaintingRide::Performer> performers;
+                for (const Seen& s : seen) {
+                    if (!bodies.empty() && CoopPaintingRide::IsPerformer(s.name)) {
+                        performers.push_back({s.address, std::string(s.name)});
+                    }
+                }
+                WriterGuest guest(system.ApplicationMemory());
+                static_assert(CoopPaintingRide::kStepsASecond == 1'000'000 / CoopEvery::kTwoFramesUs);
+                painting_ride_.Step(guest, bodies, performers);
+                for (const std::string& note : painting_ride_.TakeNotes()) {
+                    LOG_INFO(Core, "coop: bosses: {}", note);
+                }
+            }
             TheMover().WantIdleGate(bosses.CopiesGatedIdle());
             for (const auto& [address, state] : sync_.BossVerbsIn()) {
                 // design-enemy-status-looks P1 (C4a): a boss copy we froze plays none of its owner's verbs while the
@@ -4721,7 +4855,8 @@ public:
                     members.push_back({b.actor,
                                        b.role == CoopBossNative::Role::owner ? CoopBrainState::Role::owner
                                                                              : CoopBrainState::Role::copy,
-                                       b.owner, b.name, std::find(own.begin(), own.end(), b.actor) != own.end()});
+                                       b.owner, b.name, std::find(own.begin(), own.end(), b.actor) != own.end(),
+                                       b.plain && bosses.AnswersOurReturn(b.actor)});
                     // fix-gohma-retry-freeze-0152: a boss still in its wait before the fight
                     if (!b.plain && IsPreBattleAnimation(b.animation) &&
                         LastBossHurt(std::array<std::string_view, 1>{b.name}) != true) {
@@ -4736,10 +4871,10 @@ public:
                              sister);
                 }
                 // fix-twinrova-hostquit-koume-hangs-0144 F2: a take-over's copied move ended by its own start play.
-                for (auto& [actor, command] : bosses.TakeStartPlays()) {
-                    LOG_INFO(Core, "coop: boss: {:#x} take-over stuck: its start play '{}' handed to the wake path",
-                             actor, command);
-                    TheMover().PlayStart(actor, std::move(command));
+                for (auto& p : bosses.TakeStartPlays()) {
+                    LOG_INFO(Core, "coop: boss: {:#x} start play '{}' (slot {}) handed to the wake path",
+                             p.actor, p.command, p.slot);
+                    TheMover().PlayStart(p.actor, std::move(p.command), p.slot, std::move(p.over), p.given_back);
                 }
                 for (const auto& [address, state] : sync_.BrainStateIn()) {
                     board.Receive(address, CoopBrainState::FromKeyed(state));
@@ -4824,7 +4959,7 @@ public:
                     members.push_back({b.actor,
                                        b.role == CoopBossNative::Role::owner ? CoopBossShooter::Role::owner
                                                                              : CoopBossShooter::Role::copy,
-                                       b.owner, b.name});
+                                       b.owner, b.name, CoopEnemyShots::FiresGuardBall(b.name)});
                 }
                 shooter.Publish(members, SteadyNowMs());
                 for (const auto& [address, state] : sync_.BossShooterIn()) {
@@ -5319,6 +5454,7 @@ public:
                 s.owner = owner.value_or(0);
                 s.copy = me != 0 && owner && *owner != 0 && *owner != me;
                 s.own_hit = sync_.OwnHitWithin(s.address, server_now_us, CoopScrubs::Puzzle::kOwnHitUs);
+                s.our_hit = sync_.OursHitWithin(s.address, server_now_us, CoopScrubs::Puzzle::kOwnHitUs);
                 if (!runs && owner && *owner != 0) runs = owner;
             }
             CoopHook::EmulatorMemory memory(system.ApplicationMemory(), main_);
@@ -8093,10 +8229,11 @@ private:
                 gs_found.push_back({a, known.first, stamp});
             }
             member_log(a, known.first);  // G1: the game's own event member test, for the log
-            if (CoopEnemyShots::IsRallyBall(known.first)) {
+            const bool guard_ball = CoopEnemyShots::IsGuardBall(known.first);
+            if (guard_ball || CoopEnemyShots::IsRallyBall(known.first)) {
                 rally_balls.push_back(known.first);  // (no shared object: never in Seen)
                 rally_at.push_back({a, r.Get<std::array<float, 3>>(a + kActorPosition).value_or(std::array<float, 3>{})});
-                if (RallyBallSentBackByUs(r, a, TheLinkActor().load())) {
+                if (guard_ball ? GuardBallFliesBack(r, a) : RallyBallSentBackByUs(r, a, TheLinkActor().load())) {
                     rally_returned.push_back(known.first);
                     rally_returned_at.push_back(a);
                 }
@@ -8589,6 +8726,11 @@ private:
                 // and its death, own hit and own wake run its own brain (CoopBossNative, Boss::plain). Its
                 // animation slots and its samples' hit place stay as a plain enemy's.
                 if (OnBrainPath(s.name)) {
+                    if (CoopEnemyShots::FiresGuardBall(s.name)) {
+                        // fix-shield-nut-not-back-0152: its shots, made by every copy's own Shooter as a boss's are.
+                        s.shooter = CoopBossShooter::TheTable().OwnerShots(a, SteadyNowMs());
+                        s.shooter_body = CoopBossShooter::TheTable().OwnerBodies(a, SteadyNowMs());
+                    }
                     if (const auto table = r.Ptr(a + kActorComponents)) {
                         s.bsa_component = r.Ptr(*table + CoopBossNative::addr::kComponentBsa).value_or(0);
                     }
@@ -8873,6 +9015,12 @@ private:
                 our_returns_.Note(rally_returned_at[i],
                                   CoopBossShooter::TheTable().SentBackByOwner(guest, rally_returned_at[i]),
                                   SteadyNowMs());
+                // fix-shield-nut-r3-0152: a Deku Scrub's or an Octorok's: our copy of it answers the hit itself.
+                if (our_returns_.Ours(rally_returned_at[i])) {
+                    if (const u64 maker = CoopBossShooter::TheTable().GuardCopyOf(guest, rally_returned_at[i])) {
+                        CoopBossNative::TheTable().NoteOurReturn(maker);
+                    }
+                }
             }
             if (std::find(rally_said_.begin(), rally_said_.end(), rally_returned_at[i]) == rally_said_.end()) {
                 float distance = std::numeric_limits<float>::infinity();
@@ -9067,22 +9215,22 @@ private:
             s.hit_ours = true;
             const std::string kind(CoopEnemyFormsGame::ChosenKind());
             if (form_hit_kinds_.insert(kind).second) {
-                const auto known = names_.find(a);
-                LOG_INFO(Core, "coop: actors: form hit on {:#x} '{}': ours (attacker our form, {})", a,
-                         known != names_.end() ? known->second.first : std::string("?"), kind);
+                LOG_INFO(Core, "coop: actors: form hit on {:#x} '{}': ours (attacker our form, {})", a, s.name, kind);
             }
         }
-        // fix-phantom-ganon-rally-0152: the ball our Link sent back hit him (Phantom Ganon, Ganondorf): our hit. The
-        // game names the ball or its maker, so it was nobody's and his owner was never told of the stun.
+        // fix-phantom-ganon-rally-0152, fix-shield-nut-r2-0152: the ball our Link sent back hit our copy. The game names
+        // the ball's maker, or nobody once the ball is gone, so the hit was read as nobody's. The enemy's name is
+        // s.name: never names_, whose entry this walk has moved out by now (Collect: an empty name, so this check
+        // never ran for any enemy). A Deku Scrub's or an Octorok's: our hit, said to its owner as any other. Phantom
+        // Ganon and Ganondorf: said in the log only. Their owner's game answers the return itself (Sync::BallReached,
+        // BallLost), and a stun said too would replay a second hit on him.
         if (!*s.hit_ours) {
-            const auto known = names_.find(a);
-            if (known != names_.end() && CoopBossRally::HasRally(known->second.first)) {
-                const bool ball = our_returns_.Hit(a, attacker, SteadyNowMs());
-                if (ball) s.hit_ours = true;
-                const auto by = names_.find(attacker);
-                LOG_INFO(Core, "coop: objects: a hit on {} by '{}' ({:#x}): {}", known->second.first,
-                         by != names_.end() ? by->second.first : std::string(attacker == 0 ? "none" : "?"), attacker,
-                         ball ? "the ball our Link sent back, our hit" : "not a ball of ours");
+            const bool guard_shot = CoopEnemyShots::FiresGuardBall(s.name);
+            if ((guard_shot || CoopBossRally::HasRally(s.name)) && our_returns_.Hit(a, attacker, SteadyNowMs())) {
+                s.hit_ours = guard_shot;
+                LOG_INFO(Core, "coop: objects: a hit on {} by '{}' ({:#x}): the ball our Link sent back, {}", s.name,
+                         attacker != 0 ? r.Name(attacker) : std::string("nobody"), attacker,
+                         guard_shot ? "our hit" : "his owner's game answers the return");
             }
         }
         NoteHitRecord(r, *life, attacker, s);  // log lines only (coop_weak_point_log.h)
@@ -12051,18 +12199,8 @@ private:
             TheMover().Hold(std::move(held), CoopHold::MasksFor(1));
             RegisterPvpShieldCaller(false);  // design-epona-p4-fail-0144 P2: the copies' ride prompt off, PvP off too
         }
-        if (const auto ours = sync_.TakeOursNow(); release_ && !ours.empty()) {
-            std::vector<u64> no_replay;
-            std::unordered_map<u64, std::string> rests;
-            for (const u64 a : ours) {
-                if (std::string rest = sync_.RestAnimationOf(a); !rest.empty()) {
-                    rests.emplace(a, std::move(rest));
-                }
-                if (CoopBossNative::TheTable().RunsOwnMoveWhenOurs(a)) {
-                    no_replay.push_back(a);
-                }
-            }
-            TheMover().Release(ours, no_replay, rests);
+        if (const auto ours = sync_.TakeOursNow(); !ours.empty()) {
+            ReleaseOurs(ours);
         }
         // Design enemy-sync phase 3: no own wake on a copy (report 109's give-back and NoteOwnWake are gone): a
         // copy that wakes under a resting owner is handed to us at once (Sync::OwnerRests) and its AI runs here.
@@ -12827,6 +12965,7 @@ private:
     CoopRogueArena::AsleepWatch rogue_asleep_;    // field arena F2 rule 3: our own asleep run enemies
     CoopRogueSpawn::PullCheck rogue_pull_;
     bool rogue_field_said_ = false;
+    CoopPaintingRide::Watch painting_ride_;  // fix-phantom-ride-handover-0152
     CoopBossRally::OurReturns our_returns_;  // fix-phantom-ganon-rally-0152
     CoopBossRally::BallPass ball_pass_;      // fix-rally-ball-dies-on-copy-0152
     CoopBossRally::ReturnWatch return_watch_;
