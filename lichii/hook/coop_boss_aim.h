@@ -374,6 +374,43 @@ private:
     std::map<std::uint64_t, State> state_;
 };
 
+// NEXT2-274 case 1 (an Iron Knuckle hit from 3 m stood in 'Wait' and never struck): another player's real Player, the
+// body its slot 0 names, is parked 500 m up while their donor shows an action. It is kept in place while an enemy of
+// ours goes at it (CoopPuppet::SetAimedPlayers); where it must be parked all the same (within 3 m of our Link, a
+// cutscene, a carry) the slot names a body no enemy can reach: as a player who cannot fight (TakenWatch::Slot::unfit).
+inline constexpr float kParkedAwayM = 250.0f;
+inline bool ParkedAway(const coop::protocol::Vec3& enemy, const coop::protocol::Vec3& target) {
+    return target[1] - enemy[1] > kParkedAwayM;
+}
+
+// NEXT2-274 case 2 (hit from 14 m, the same Knuckle got up and went at our Link): an enemy of ours with nobody in slot
+// 0 that another player's hit wakes goes at that player, as the game's enemies do at the Link who hit them. Its own AI
+// takes any body it perceives first; the hitter is then put in the slot once. An enemy that had a target when the hit
+// came keeps its own AI's choice. Hit: the objects walk; the rest: the aim walk (a mutex).
+class WokenBy {
+public:
+    static constexpr std::uint64_t kWaitUs = 1'000'000;   // its AI has this long to choose by itself
+    static constexpr std::uint64_t kForgetUs = 5'000'000;  // no body of the hitter to go at for this long: left alone
+    void Hit(std::uint64_t enemy, std::uint8_t player, std::uint64_t now_us);
+    // Its slot 0 this frame: `empty`, or the player it names (0: our Link). `may_ask`: the Refiller is free and the
+    // hitter's body stands at their place. The player to put in slot 0 now, once a hit.
+    std::optional<std::uint8_t> See(std::uint64_t enemy, std::uint64_t now_us, bool empty, std::uint8_t names,
+                                    const std::function<bool(std::uint8_t player)>& may_ask);
+    std::uint32_t Hitters() const;  // the players whose hit waits (bit n = player n): their body stays in place
+    void Keep(std::span<const std::uint64_t> enemies);
+    void Forget();
+
+private:
+    struct State {
+        bool empty = false;       // slot 0 named nobody when last seen
+        std::uint8_t hitter = 0;  // 0: no hit waits
+        std::uint64_t at = 0;
+    };
+    mutable std::mutex mutex_;
+    std::map<std::uint64_t, State> state_;
+};
+WokenBy& TheWokenBy();
+
 class Keeper {
 public:
     struct Seen {

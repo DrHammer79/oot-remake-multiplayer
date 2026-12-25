@@ -250,6 +250,54 @@ void TakenWatch::Keep(std::span<const std::uint64_t> enemies) {
     });
 }
 
+void WokenBy::Hit(std::uint64_t enemy, std::uint8_t player, std::uint64_t now_us) {
+    std::lock_guard lock(mutex_);
+    const auto s = state_.find(enemy);
+    if (player == 0 || player >= 32 || s == state_.end() || !s->second.empty || s->second.hitter != 0) return;
+    s->second.hitter = player;
+    s->second.at = now_us;
+}
+
+std::optional<std::uint8_t> WokenBy::See(std::uint64_t enemy, std::uint64_t now_us, bool empty, std::uint8_t names,
+                                         const std::function<bool(std::uint8_t player)>& may_ask) {
+    std::lock_guard lock(mutex_);
+    State& s = state_[enemy];
+    s.empty = empty;
+    if (s.hitter == 0) return std::nullopt;
+    if ((!empty && names == s.hitter) || now_us - s.at >= kForgetUs) {
+        s.hitter = 0;
+        return std::nullopt;
+    }
+    if ((empty && now_us - s.at < kWaitUs) || !may_ask(s.hitter)) return std::nullopt;
+    return std::exchange(s.hitter, std::uint8_t{0});
+}
+
+std::uint32_t WokenBy::Hitters() const {
+    std::lock_guard lock(mutex_);
+    std::uint32_t bits = 0;
+    for (const auto& [enemy, s] : state_) {
+        if (s.hitter != 0) bits |= std::uint32_t{1} << s.hitter;
+    }
+    return bits;
+}
+
+void WokenBy::Keep(std::span<const std::uint64_t> enemies) {
+    std::lock_guard lock(mutex_);
+    std::erase_if(state_, [&](const auto& e) {
+        return std::find(enemies.begin(), enemies.end(), e.first) == enemies.end();
+    });
+}
+
+void WokenBy::Forget() {
+    std::lock_guard lock(mutex_);
+    state_.clear();
+}
+
+WokenBy& TheWokenBy() {
+    static WokenBy woken;
+    return woken;
+}
+
 void Refiller::Ask(std::uint64_t boss, std::uint64_t slot, std::uint8_t player, std::uint64_t actor,
                    std::uint64_t now_us) {
     if (slot == 0 || actor == 0) return;

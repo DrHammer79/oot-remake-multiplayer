@@ -3356,6 +3356,9 @@ std::uint32_t UnfightablePlayers();
 // design-boss-target-all-0151 T1: the places of the steered bosses in their fight in our scene (ours and copies), from
 // the boss aim walk once a frame (CoopBoss::AimFrame); an old word (kFightPlacesMs) counts as no fight. Any thread.
 void SetFightPlaces(std::vector<Vec3> places);
+// NEXT2-274: the players (bit n = player n) whose real Player an enemy of ours goes at (its Target slot 0) or whose hit
+// just woke one: parked for an action it stays at their place as in a boss fight. From the same walk; ages the same.
+void SetAimedPlayers(std::uint32_t bits);
 // The nearest fight place to 'at' in metres; none: no fight here.
 std::optional<float> FightAreaM(const Vec3& at);
 // Player 'number''s sampled place while their real Player is a body a boss may aim at (shown, or kept in place for a

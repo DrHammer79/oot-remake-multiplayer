@@ -612,6 +612,54 @@ TEST_CASE("boss aim: A261: an enemy that goes at a dead player's body is given o
     }
 }
 
+TEST_CASE("boss aim: NEXT2-274: a body parked 500 m up is out of an enemy's reach, one on a ledge is not") {
+    CHECK(CoopBossAim::ParkedAway({-3.5f, 149.6f, -20.7f}, {-1.5f, 649.7f, -20.7f}));
+    CHECK_FALSE(CoopBossAim::ParkedAway({-3.5f, 149.6f, -20.7f}, {-1.5f, 149.6f, -20.7f}));
+    CHECK_FALSE(CoopBossAim::ParkedAway({0.0f, 0.0f, 0.0f}, {0.0f, 60.0f, 0.0f}));
+}
+
+TEST_CASE("boss aim: NEXT2-274: an enemy woken by another player's hit goes at that player") {
+    using CoopBossAim::WokenBy;
+    constexpr std::uint64_t kEnemy = 0x9000, t0 = 1'000'000;
+    const auto yes = [](std::uint8_t) { return true; };
+    const auto no = [](std::uint8_t) { return false; };
+    WokenBy w;
+    SUBCASE("its AI took our Link: the hitter is put in once") {
+        CHECK_FALSE(w.See(kEnemy, t0, true, 0, yes));
+        w.Hit(kEnemy, 2, t0 + 1);
+        CHECK(w.Hitters() == 1u << 2);
+        CHECK_FALSE(w.See(kEnemy, t0 + 2, false, 0, no));  // (the refiller is busy)
+        CHECK(w.See(kEnemy, t0 + 3, false, 0, yes) == std::uint8_t{2});
+        CHECK(w.Hitters() == 0);
+        CHECK_FALSE(w.See(kEnemy, t0 + 4, false, 0, yes));
+        w.Hit(kEnemy, 3, t0 + 5);  // it has a target: its AI's choice
+        CHECK_FALSE(w.See(kEnemy, t0 + 6, false, 0, yes));
+    }
+    SUBCASE("its AI took the hitter by itself: left alone") {
+        CHECK_FALSE(w.See(kEnemy, t0, true, 0, yes));
+        w.Hit(kEnemy, 2, t0 + 1);
+        CHECK_FALSE(w.See(kEnemy, t0 + 2, true, 0, yes));  // (it has a second to choose)
+        CHECK_FALSE(w.See(kEnemy, t0 + 3, false, 2, yes));
+        CHECK_FALSE(w.See(kEnemy, t0 + 4, false, 0, yes));
+    }
+    SUBCASE("it chose nobody in a second: the hitter") {
+        CHECK_FALSE(w.See(kEnemy, t0, true, 0, yes));
+        w.Hit(kEnemy, 2, t0);
+        CHECK(w.See(kEnemy, t0 + WokenBy::kWaitUs, true, 0, yes) == std::uint8_t{2});
+    }
+    SUBCASE("no body of the hitter to go at, or an enemy not of ours: nothing") {
+        w.Hit(kEnemy, 2, t0);  // (never seen)
+        CHECK(w.Hitters() == 0);
+        CHECK_FALSE(w.See(kEnemy, t0, true, 0, yes));
+        w.Hit(kEnemy, 2, t0);
+        CHECK_FALSE(w.See(kEnemy, t0 + WokenBy::kForgetUs, false, 0, yes));
+        CHECK(w.Hitters() == 0);
+        w.Hit(kEnemy, 2, t0);
+        w.Keep({});
+        CHECK(w.Hitters() == 0);
+    }
+}
+
 TEST_CASE("boss aim refill: a fake guest sees malloc once, then ActorLink::Set, then SetFromActor, one a frame") {
     using CoopBossAim::Refiller;
     constexpr std::uint64_t kMain = 0x8000000;
