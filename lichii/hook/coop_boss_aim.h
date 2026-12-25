@@ -579,6 +579,45 @@ private:
 // pick goes in at once, over the game's own write too.
 inline constexpr std::uint64_t kGateDwellUs = 4'000'000;
 inline constexpr std::uint64_t kReassertUs = 1'000'000;
+// gohma-ceiling-stuck-3: (d) a new actor in slot 0 restarts the boss's running action sequence. Most moves take that;
+// one that carries the body to another place or form does not. Gohma's climb (action verb 70) was cut after 146 of its
+// 163 frames by our Set: she climbed once more, from the ceiling, and stood on the floor in her ceiling state for good.
+// So nothing is written (not (a), (b), (c) or the keeper's idle either) while the boss's main action verb is one of its
+// kUncutMoves (Frame::moving) and for kMoveTailUs after it (the move's Leave writes its flags). The hold is this game's
+// own reading of this frame: it ends with the move, whoever the target is, and after kMoveHoldMaxUs at the latest.
+inline constexpr std::uint64_t kMoveTailUs = 200'000;
+inline constexpr std::uint64_t kMoveHoldMaxUs = 10'000'000;
+struct UncutMove {
+    std::string_view actor;
+    std::int32_t verb;  // the game's ActionVerb, in action slot 0
+};
+// From each boss's own action sequences (its LandBattle and climb files). Only Gohma's climb was seen to break in a run;
+// the others are the same kind of move by reading.
+inline constexpr UncutMove kUncutMoves[] = {
+    {"Enemy_DungeonBoss_Gohma", 70},   // Climb: move state 0 -> 2
+    {"Enemy_DungeonBoss_Gohma", 22},   // Turn: the climb's first step (the climb starts in the frame it ends)
+    {"Enemy_DungeonBoss_Gohma", 17},   // JumpOffCeiling: move state 2 -> 1
+    {"Enemy_DungeonBoss_Gohma", 109},  // PreparatoryOperation01: she lays her eggs
+    {"Enemy_DungeonBoss_Volvagia", 95},      // Appear
+    {"Enemy_DungeonBoss_Volvagia", 93},      // Dive: into a hole
+    {"Enemy_DungeonBoss_Volvagia", 91},      // JumpOut: out of one
+    {"Enemy_DungeonBoss_Volvagia", 19},      // AirDive
+    {"Enemy_DungeonBoss_PhantomGanon", 95},  // Appear: out of a painting
+    {"Enemy_DungeonBoss_PhantomGanon", 96},  // Disappear: into one
+    {"Enemy_DungeonBoss_Morpha", 96},        // Disappear
+    {"Enemy_DungeonBoss_BongoBongo_LeftHand", 13},   // Jump
+    {"Enemy_DungeonBoss_BongoBongo_RightHand", 13},
+    {"Enemy_MiddleBoss_BigOcto", 13},     // Jump
+    {"Enemy_MiddleBoss_BigOcto", 23},     // Warp
+    {"Enemy_MiddleBoss_Poe_Meg", 95},     // Appear
+    {"Enemy_MiddleBoss_Poe_Meg", 96},     // Disappear
+    {"Enemy_MiddleBoss_FlareDancer", 13},  // Jump
+    {"Enemy_MiddleBoss_FlareDancer", 95},  // Appear
+};
+// The boss has a kUncutMoves row (its verb is worth reading).
+bool HasUncutMoves(std::string_view actor);
+// Its main action verb is one of them. Not read: false.
+bool InUncutMove(std::string_view actor, std::optional<std::int32_t> main_verb);
 class TargetGate {
 public:
     struct Frame {
@@ -594,13 +633,16 @@ public:
         // starts nor restarts the wait (else our first Set never came, and with it no hold): only our own Set does.
         bool held = false;
         bool other = false;                  // with held: slot 0 holds no player (the bomb a baby eats): left alone
+        bool moving = false;                 // InUncutMove: (d) above
     };
     // reassert: set (b) above, our pick again over the game's own write.
-    enum class Verdict : std::uint8_t { none, set, held_attack, held_dwell, reassert };
+    enum class Verdict : std::uint8_t { none, set, held_attack, held_dwell, reassert, held_move };
     // Called once a frame per steered boss whose slot was read (it also learns the game's own choices).
     Verdict Judge(std::uint64_t boss, std::uint64_t now_us, const Frame& f);
     // The Set of want was made this frame.
     void Did(std::uint64_t boss, std::uint64_t actor, std::uint64_t now_us);
+    // The held move of this boss has not been said yet (true once per move).
+    bool SayMove(std::uint64_t boss);
     // The game's own choices seen so far (slot 0 changed to an actor we did not put).
     std::uint32_t GameChoices() const { return game_choices_; }
     // T1b: the re-sets made over the game's own write, for one boss this fight (0: none or forgotten).
@@ -617,6 +659,9 @@ private:
         bool overwritten = false;      // T1b: the game wrote another body over ours since
         std::uint64_t reassert_at = 0; // T1b: our last re-set over it; 0: none yet
         std::uint32_t reasserts = 0;   // T1b: re-sets this fight
+        std::optional<std::uint64_t> move_from;  // (d): the running move was first seen
+        std::uint64_t move_seen = 0;             // and last seen
+        bool move_said = false;
     };
     std::map<std::uint64_t, State> state_;
     std::uint32_t game_choices_ = 0;

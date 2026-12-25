@@ -135,6 +135,24 @@ void Keeper::Keep(std::span<const std::uint64_t> bosses) {
     std::erase_if(state_, [&](const auto& e) { return std::find(bosses.begin(), bosses.end(), e.first) == bosses.end(); });
 }
 
+bool HasUncutMoves(std::string_view actor) {
+    actor = CoopEnemyBase::Of(actor);  // a custom enemy: its base's rows
+    return std::any_of(std::begin(kUncutMoves), std::end(kUncutMoves),
+                       [&](const UncutMove& m) { return m.actor == actor; });
+}
+
+bool InUncutMove(std::string_view actor, std::optional<std::int32_t> main_verb) {
+    actor = CoopEnemyBase::Of(actor);
+    return main_verb && std::any_of(std::begin(kUncutMoves), std::end(kUncutMoves), [&](const UncutMove& m) {
+        return m.actor == actor && m.verb == *main_verb;
+    });
+}
+
+bool TargetGate::SayMove(std::uint64_t boss) {
+    const auto it = state_.find(boss);
+    return it != state_.end() && !std::exchange(it->second.move_said, true);
+}
+
 TargetGate::Verdict TargetGate::Judge(std::uint64_t boss, std::uint64_t now_us, const Frame& f) {
     auto [it, fresh] = state_.try_emplace(boss);
     State& s = it->second;
@@ -201,6 +219,7 @@ std::string_view VerdictName(TargetGate::Verdict v) {
         case TargetGate::Verdict::set: return "set";
         case TargetGate::Verdict::held_attack: return "held: it attacks";
         case TargetGate::Verdict::held_dwell: return "held: slot 0 changed lately";
+        case TargetGate::Verdict::held_move: return "held: in a move that must not be cut";
         case TargetGate::Verdict::reassert: return "reassert: the game wrote over our pick";
     }
     return "?";

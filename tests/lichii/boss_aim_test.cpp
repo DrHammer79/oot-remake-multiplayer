@@ -1305,6 +1305,81 @@ TEST_CASE("boss aim gate: no new target mid-attack, none against the game's own 
     CHECK(gate.Judge(kBoss, t, {kP2, kP2, false, false}) == V::none);
 }
 
+TEST_CASE("boss aim gate: no target is written into a climb or another move that must not be cut") {
+    using CoopBossAim::TargetGate;
+    using V = TargetGate::Verdict;
+    constexpr std::uint64_t kLink = 0xA0, kP2 = 0xB0;
+    constexpr std::string_view kGohma = "Enemy_DungeonBoss_Gohma";
+    std::uint64_t t = 1'000'000;
+    TargetGate gate;
+    const auto judge = [&](std::uint64_t want, std::uint64_t current, std::int32_t verb, bool force = false,
+                           bool close = false, bool drop = false) {
+        TargetGate::Frame f;
+        f.want = want;
+        f.current = current;
+        f.attacking = false;
+        f.force = force;
+        f.close = close;
+        f.drop = drop;
+        f.moving = CoopBossAim::InUncutMove(kGohma, verb);
+        return gate.Judge(kBoss, t, f);
+    };
+    // The run that failed: P2 set on the floor, she turns and climbs, and the 4 s dwell ends within the climb.
+    REQUIRE(judge(kP2, kLink, 1) == V::set);
+    gate.Did(kBoss, kP2, t);
+    t += CoopBossAim::kGateDwellUs;
+    CHECK(judge(kLink, kP2, 22) == V::held_move);
+    CHECK(gate.SayMove(kBoss));
+    for (int f = 0; f < 163; ++f) {
+        t += 16'667;
+        CHECK(judge(kLink, kP2, 70) == V::held_move);
+    }
+    CHECK_FALSE(gate.SayMove(kBoss));                                    // said once a move
+    CHECK(judge(kLink, kP2, 70, false, true) == V::held_move);           // a close pick waits too
+    CHECK(judge(kLink, kP2, 70, false, false, true) == V::held_move);    // so does a target who may not be one
+    CHECK(judge(kP2, kP2, 70, true) == V::held_move);                    // and the keeper's same actor again
+    CHECK(judge(kP2, kP2, 70) == V::none);                               // nothing to write
+    // It ends by itself: a moment after the climb the pick goes in, also when it is another player by then.
+    t += 16'667;
+    CHECK(judge(kLink, kP2, 4) == V::held_move);
+    t += CoopBossAim::kMoveTailUs;
+    CHECK(judge(0xC0, kP2, 4) == V::set);
+    gate.Did(kBoss, 0xC0, t);
+
+    // The game's write over our pick is not answered inside the climb either.
+    t += CoopBossAim::kReassertUs;
+    CHECK(judge(0xC0, kLink, 70) == V::held_move);
+    t += CoopBossAim::kMoveTailUs;
+    CHECK(judge(0xC0, kLink, 1) == V::reassert);
+
+    // A verb that never ends holds for kMoveHoldMaxUs only.
+    TargetGate stuck;
+    gate = stuck;
+    REQUIRE(judge(kP2, kLink, 70) == V::held_move);
+    for (std::uint64_t until = t + CoopBossAim::kMoveHoldMaxUs; t < until;) {
+        t += 100'000;
+        if (t < until) CHECK(judge(kP2, kLink, 70) == V::held_move);
+    }
+    CHECK(judge(kP2, kLink, 70) == V::set);
+    // The next move is held again.
+    t += CoopBossAim::kMoveTailUs;
+    CHECK(judge(kP2, kLink, 1) == V::set);
+    CHECK(judge(kP2, kLink, 70) == V::held_move);
+}
+
+TEST_CASE("boss aim: the moves that must not be cut are rows of steered bosses, her walk is none") {
+    for (const auto& m : CoopBossAim::kUncutMoves) {
+        CAPTURE(m.actor);
+        CHECK(CoopBossAim::Steered(m.actor, true));
+        CHECK(CoopBossAim::HasUncutMoves(m.actor));
+        CHECK(CoopBossAim::InUncutMove(m.actor, m.verb));
+    }
+    CHECK_FALSE(CoopBossAim::InUncutMove("Enemy_DungeonBoss_Gohma", 3));   // the ceiling circle
+    CHECK_FALSE(CoopBossAim::InUncutMove("Enemy_DungeonBoss_Gohma", 40));  // waiting
+    CHECK_FALSE(CoopBossAim::InUncutMove("Enemy_DungeonBoss_Gohma", std::nullopt));
+    CHECK_FALSE(CoopBossAim::HasUncutMoves("Enemy_DungeonBoss_Dodongo"));
+}
+
 TEST_CASE("boss aim gate: the game's own node choosing again is put back once, never 4 a second") {
     using CoopBossAim::TargetGate;
     using V = TargetGate::Verdict;
