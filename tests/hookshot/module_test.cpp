@@ -2814,6 +2814,20 @@ TEST_CASE("hookshot: only the title's rows open co-op's menu with the title's pa
     CHECK(tab.find("CoopPause::OpenNative(page, false);") != std::string::npos);
 }
 
+TEST_CASE("hookshot: Customize Link goes on to the Characters tab from Settings > You too (Character Select's screen)") {
+    // Beside the Title screen row it is on that page, not a button of the first one: TreeFollow hops from both.
+    const std::string tab = ReadFile(kRepo / "hookshot" / "src" / "coop_pause_tab_module.cpp");
+    const std::size_t from = tab.find("void TreeFollow() {");
+    REQUIRE(from != std::string::npos);
+    const std::string follow = tab.substr(from, tab.find("\n}\n", from) - from);
+    const std::size_t under = follow.find("    if (!first) {");
+    REQUIRE(under != std::string::npos);
+    const std::string branch = follow.substr(under, follow.find("\n    }\n", under) - under);
+    CHECK(branch.find("CoopPause::SnailHome() && !CoopPause::TabShown()") != std::string::npos);
+    CHECK(branch.find("HopToCharacters();") != std::string::npos);
+    CHECK(branch.find("leave();") != std::string::npos);
+}
+
 TEST_CASE("hookshot: the bridge's menu pages open where a player has them: F1's rule (C #145, f9f3b9c26 gate)") {
     // host170's `menu main` and test_menu_pages' `menu open PAGE` in free play wanted Longshot's co-op tab, which
     // Longshot's menu does not carry then (LongshotTabs 0) and whose want it drops (vk_menu.cpp coop_want < coop_tabs):
