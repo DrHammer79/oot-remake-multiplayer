@@ -584,9 +584,10 @@ inline constexpr std::uint64_t kReassertUs = 1'000'000;
 // 163 frames by our Set: she climbed once more, from the ceiling, and stood on the floor in her ceiling state for good.
 // So nothing is written (not (a), (b), (c) or the keeper's idle either) while the boss's main action verb is one of its
 // kUncutMoves (Frame::moving) and for kMoveTailUs after it (the move's Leave writes its flags). The hold is this game's
-// own reading of this frame: it ends with the move, whoever the target is, and after kMoveHoldMaxUs at the latest.
+// own reading of this frame: it ends with the move, whoever the target is, and after kMoveHoldMaxUs of one verb at the
+// latest (the longest seen in our logs: Volvagia's Appear, 12.5 s; her AirDive runs straight into it).
 inline constexpr std::uint64_t kMoveTailUs = 200'000;
-inline constexpr std::uint64_t kMoveHoldMaxUs = 10'000'000;
+inline constexpr std::uint64_t kMoveHoldMaxUs = 20'000'000;
 struct UncutMove {
     std::string_view actor;
     std::int32_t verb;  // the game's ActionVerb, in action slot 0
@@ -642,7 +643,7 @@ public:
     Verdict Judge(std::uint64_t boss, std::uint64_t now_us, const Frame& f);
     // The Set of want was made this frame.
     void Did(std::uint64_t boss, std::uint64_t actor, std::uint64_t now_us);
-    // The held move of this boss has not been said yet (true once per move).
+    // The held move of this boss has not been said yet (true once per unbroken run of held moves).
     bool SayMove(std::uint64_t boss);
     // The game's own choices seen so far (slot 0 changed to an actor we did not put).
     std::uint32_t GameChoices() const { return game_choices_; }
@@ -660,8 +661,9 @@ private:
         bool overwritten = false;      // T1b: the game wrote another body over ours since
         std::uint64_t reassert_at = 0; // T1b: our last re-set over it; 0: none yet
         std::uint32_t reasserts = 0;   // T1b: re-sets this fight
-        std::optional<std::uint64_t> move_from;  // (d): the running move was first seen
+        std::optional<std::uint64_t> move_from;  // (d): the running move (move_verb) was first seen
         std::uint64_t move_seen = 0;             // and last seen
+        std::int32_t move_verb = -1;
         bool move_said = false;
     };
     std::map<std::uint64_t, State> state_;

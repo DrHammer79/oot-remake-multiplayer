@@ -172,7 +172,10 @@ TargetGate::Verdict TargetGate::Judge(std::uint64_t boss, std::uint64_t now_us, 
         if (!s.move_from || now_us - s.move_seen >= kMoveTailUs) {
             s.move_from = now_us;
             s.move_said = false;
+        } else if (f.verb != s.move_verb) {
+            s.move_from = now_us;  // straight into the next move: its own kMoveHoldMaxUs
         }
+        s.move_verb = f.verb;
         s.move_seen = now_us;
     } else if (s.move_from && now_us - s.move_seen >= kMoveTailUs) {
         s.move_from.reset();

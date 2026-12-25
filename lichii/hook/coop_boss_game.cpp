@@ -1601,6 +1601,7 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
         // gohma-ceiling-stuck-3: a climb, a dive or a jump is never cut by a new target.
         const auto verb = CoopBossAim::HasUncutMoves(r.actor) ? MainVerbOf(guest, r.key) : std::nullopt;
         gf.moving = CoopBossAim::InUncutMove(r.actor, verb);
+        gf.verb = verb.value_or(-1);
         const auto verdict = TheAimGate().Judge(r.key, now_us, gf);
         if (verdict == CoopBossAim::TargetGate::Verdict::held_move) {
             static std::uint32_t move_said = 0;
