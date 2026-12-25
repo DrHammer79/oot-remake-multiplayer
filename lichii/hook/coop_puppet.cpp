@@ -9594,7 +9594,8 @@ Gear GearOf(const coop::protocol::Equipment& e) {
 
 namespace {
 void FightPlanStarts();                                   // design-boss-target-all-0151 T1 (below)
-void FightCandidateIs(std::uint8_t number, const Vec3& place);
+void FightCandidateIs(std::uint8_t number, const Vec3& place, bool for_bosses);
+void FightOutIs(std::uint8_t number, const char* why);
 struct FightTally {
     bool in = false;
     std::uint32_t kept = 0, near = 0, other = 0, live = 0;
@@ -9697,6 +9698,7 @@ Input Planner::Plan(std::uint64_t main_base, const std::optional<std::string>& s
         if (!native) park_why = "the real Player is not the body shown here";
         bool action_park = false;  // design-boss-target-all-0151 T1: parked only for their action (FightKeep may keep it)
         bool lift_park = false;
+        bool lift_reach_park = false;  // (not the seat's: carrying our Link)
         if (r.number >= 1 && r.number < 32) {
             MovesHold& h = moves_hold_[r.number];
             // Row 312 (lift-child-312): the real Player has no Lift prompt and no LiftableRef (native_copy.py: it is
@@ -9739,6 +9741,7 @@ Input Planner::Plan(std::uint64_t main_base, const std::optional<std::string>& s
                 native = false;
                 park_why = seat_carrier ? "carrying our Link" : "within lift reach of our Link";
                 lift_park = true;
+                lift_reach_park = !seat_carrier;
             }
             // Row 431 (owner rc0130 7c3cbe93f: "puppet poses/animations only sync once I get really close"). Their
             // real Player takes no bones that show (rows 435/436's writes on a holder read 'kept 60' every second
@@ -9904,8 +9907,15 @@ Input Planner::Plan(std::uint64_t main_base, const std::optional<std::string>& s
             const bool plain_show = show == Show::show && (*why == '\0' || std::string_view(why) == "ocarina");
             t.fight_keep = settings_.fight_keep && parked && plain_show && action_park && !lift_park &&
                            FightKeep(area.has_value(), area.value_or(0.0f), ours);
+            const bool for_bosses = !parked || t.fight_keep;
+            if (!for_bosses && settings_.fight_keep && plain_show && (action_park || lift_reach_park) &&
+                (!lift_park || lift_reach_park)) {
+                t.fight_keep = FightKeepHelpers(FightHelpers(), area.has_value(), area.value_or(0.0f));
+            }
             if (CoopNativePlayer::IsPlayerActor(t.actor) && plain_show && (!parked || t.fight_keep)) {
-                FightCandidateIs(r.number, r.position);  // a body a boss may aim at stands at their place
+                FightCandidateIs(r.number, r.position, for_bosses);  // a body an enemy may aim at stands at their place
+            } else {
+                FightOutIs(r.number, *why ? why : *park_why ? park_why : "no real Player body");
             }
             FightTally& f = g_fight_tally[r.number];
             const bool in_area = area && *area <= kFightKeepAreaM && CoopNativePlayer::IsPlayerActor(t.actor);
@@ -12265,6 +12275,7 @@ namespace {
 constexpr std::uint64_t kFightPlacesMs = 1000;  // older: no fight (the walk stopped: a load, no boss of anyone's here)
 std::mutex g_fight_mutex;
 std::vector<Vec3> g_fight_places;
+bool g_fight_helpers = false;
 CoopFresh::Stamp g_fight_set;  // (not by the clock alone: a game that stood still for a second is still in its fight)
 std::uint64_t FightNowMs() {
     return static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -12274,10 +12285,14 @@ std::uint64_t FightNowMs() {
 // The plan under way writes 'pending'; the next plan's start hands it out as 'published' (the last whole plan).
 std::array<std::optional<Vec3>, coop::protocol::kMaxPlayers + 1> g_fight_pending{};
 std::array<std::optional<Vec3>, coop::protocol::kMaxPlayers + 1> g_fight_published{};
+// (a place for the bosses too, not for the small enemies alone)
+std::array<bool, coop::protocol::kMaxPlayers + 1> g_fight_pending_boss{}, g_fight_published_boss{};
+std::array<std::atomic<const char*>, coop::protocol::kMaxPlayers + 1> g_fight_out{};  // FightOutWhy
 }  // namespace
 
-void SetFightPlaces(std::vector<Vec3> places) {
+void SetFightPlaces(std::vector<Vec3> places, bool helpers) {
     std::lock_guard lock(g_fight_mutex);
+    g_fight_helpers = helpers;
     g_fight_places = std::move(places);
     g_fight_set.Set(FightNowMs());
 }
@@ -12295,10 +12310,21 @@ std::optional<float> FightAreaM(const Vec3& at) {
     return best;
 }
 
-std::optional<Vec3> FightCandidatePlace(std::uint8_t number) {
+bool FightHelpers() {
+    std::lock_guard lock(g_fight_mutex);
+    return g_fight_helpers;
+}
+
+const char* FightOutWhy(std::uint8_t number) {
+    const char* why = number < g_fight_out.size() ? g_fight_out[number].load(std::memory_order_relaxed) : nullptr;
+    return why ? why : "no plan of them yet";
+}
+
+std::optional<Vec3> FightCandidatePlace(std::uint8_t number, bool helper) {
     std::lock_guard lock(g_fight_mutex);
     if (number >= g_fight_published.size()) return std::nullopt;
     if (number < 32 && (g_fight_not_put.load(std::memory_order_relaxed) >> number & 1u) != 0) return std::nullopt;
+    if (!helper && !g_fight_published_boss[number]) return std::nullopt;
     return g_fight_published[number];
 }
 
@@ -12329,10 +12355,16 @@ void FightPlanStarts() {
     std::lock_guard lock(g_fight_mutex);
     g_fight_published = g_fight_pending;
     g_fight_pending.fill(std::nullopt);
+    g_fight_published_boss = g_fight_pending_boss;
 }
-void FightCandidateIs(std::uint8_t number, const Vec3& place) {
+void FightCandidateIs(std::uint8_t number, const Vec3& place, bool for_bosses) {
     std::lock_guard lock(g_fight_mutex);
-    if (number < g_fight_pending.size()) g_fight_pending[number] = place;
+    if (number >= g_fight_pending.size()) return;
+    g_fight_pending[number] = place;
+    g_fight_pending_boss[number] = for_bosses;
+}
+void FightOutIs(std::uint8_t number, const char* why) {
+    if (number < g_fight_out.size()) g_fight_out[number].store(why, std::memory_order_relaxed);
 }
 }  // namespace
 
