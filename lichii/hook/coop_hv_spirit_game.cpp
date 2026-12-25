@@ -92,6 +92,7 @@ struct Shared {
     std::atomic<bool> yield_pad{false};  // ... and the pad is the game's (sp::PadIsGames)
     std::atomic<bool> a_was{false};
     std::atomic<bool> a_act{false};
+    std::atomic<std::int32_t> climb_refused{0};  // the verb of a climb refused since the last Frame (0: none)
     std::atomic<bool> raise_was{false};  // Y: the pad thread's edge, latched for Frame as A's
     std::atomic<bool> raise_ask{false};
     std::atomic<std::size_t> enemies_live{0};
@@ -235,7 +236,7 @@ private:
         done_ = nullptr;
         // fix-hv-spirit-415-0141 (issue 415: X and B never changed the height): his controller in the game's Free move
         // state as under a form; in the ground state the game kept him on the floor and the speed we set lost its up.
-        // design-hv-villain-world-0143 V1: not during a climb or crawl of his own, nor on arrival: the anchor gives the
+        // design-hv-villain-world-0143 V1: not during a climb or crawl of his own: the anchor gives the
         // ground state back and the game's own moves hold; Link stays hidden. An event or a menu changes nothing (A324).
         // fix-hv-link-never-shown-0143: a Villain's possession keeps him hidden (no Show while the form is made), with
         // no flight (the Free move state only while the spirit flies; the form's anchor asks its own once live).
@@ -325,7 +326,7 @@ private:
         if (gravity_link_ != 0 && gravity_link_ != link_) {
             gravity_link_ = 0;  // (another Link: the game's own 1)
         }
-        const bool weightless = fly_;  // (his own climb, an arrival: the game's gravity 1)
+        const bool weightless = fly_;  // (his own climb: the game's gravity 1)
         if (!weightless && gravity_link_ == 0) return;
         const auto controller = Controller(guest, cg::kSlotSetGravityScale, false);
         if (!controller) return;
@@ -485,6 +486,7 @@ struct Game {
     // design-hv-villain-world-0143 V1: the yield, the buttons line's last time, and L2 (a side change's line).
     sp::Yield yield;
     sp::YieldWhy yield_why = sp::YieldWhy::none;
+    std::uint64_t climb_said_ms = 0;
     sp::BodyHold body;  // A324
     sp::GroundNeed ground;            // ... and the events that wait for him to stand
     std::uint64_t request_cursor = 0;  // the game's event requests read so far
@@ -518,6 +520,16 @@ bool NoHeartsShown() {
 
 bool Active() noexcept {
     return TheShared().active.load(std::memory_order_acquire);
+}
+
+bool RefusesClimb() noexcept {
+    const Shared& s = TheShared();
+    return s.active.load(std::memory_order_acquire) && s.fly.load(std::memory_order_acquire) &&
+           !s.a_act.load(std::memory_order_acquire) && !s.yield_pad.load(std::memory_order_acquire);
+}
+
+void NoteClimbRefused(std::int32_t verb) noexcept {
+    TheShared().climb_refused.store(verb, std::memory_order_relaxed);
 }
 
 std::uint64_t OnPad(std::uint64_t buttons, const std::int32_t stick[4]) noexcept {
@@ -654,8 +666,13 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<st
         yi.now_ms = now;
         yi.spirit = active;
         yi.free = free;
-        yi.a_act = s.a_act.exchange(false, std::memory_order_acq_rel) && active;
-        yi.movable = CoopBoss::MovableVerb(CoopPuppet::OurLinkMainVerb());
+        // (cleared once the yield is told, so RefusesClimb never misses the press in between)
+        const bool a_act = s.a_act.load(std::memory_order_acquire);
+        yi.a_act = a_act && active;
+        const auto verb = CoopPuppet::OurLinkMainVerb();
+        yi.movable = CoopBoss::MovableVerb(verb);
+        yi.climbing = CoopEnemyForms::LinkStateOf(verb) == CoopEnemyForms::LinkAt::climb;
+        yi.in_air = CoopEnemyForms::LinkStateOf(verb) == CoopEnemyForms::LinkAt::air;
         if (scene) yi.scene = *scene;
         const sp::YieldWhy why = g.yield.Step(yi);
         if (why != g.yield_why) {
@@ -666,15 +683,22 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<st
         }
         s.yield.store(why != sp::YieldWhy::none, std::memory_order_release);
         s.yield_pad.store(sp::PadIsGames(why), std::memory_order_release);
+        if (a_act) s.a_act.store(false, std::memory_order_release);
+        if (const std::int32_t refused = s.climb_refused.exchange(0, std::memory_order_relaxed);
+            refused != 0 && now - g.climb_said_ms >= sp::kStuckMs) {
+            g.climb_said_ms = now;
+            Say("a climb refused in flight (verb " + std::to_string(refused) + ")");
+        }
         // A324: his body and his flight change only while no event or menu has him (no game: nothing is held).
         const sp::BodyWant want{CoopFormAnchor::SpiritHidesLink(active, villain, formed),
-                                active && why == sp::YieldWhy::none};
+                                sp::WantsFlight(active, why)};
         const bool in_event = !free && main_base != 0;
         g.ground.Step(in_event, g.yield.Arrivals());
         for (const auto& r : CoopLiveEvents::TheGameRequests().Since(g.request_cursor)) {
             if (r.taken) g.ground.Asked(r.name);
         }
-        const sp::BodyWant is = g.body.Step(in_event, formed, g.yield.Arrivals(), want, g.ground.On());
+        const sp::BodyWant is = g.body.Step(in_event, formed, g.yield.Arrivals(), want, g.ground.On(),
+                                           g.yield.InAct() && !yi.movable);
         if (const bool stands = in_event && active && g.ground.On(); stands != g.ground_said) {
             g.ground_said = stands;
             if (stands) Say("this event waits for our Link to stand: he is shown, with his weight, until it is over");

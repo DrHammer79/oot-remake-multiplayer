@@ -221,6 +221,10 @@ loads dungeon rooms around him, takes loading zones and holds the camera; the fa
   crawlspace prompt starts Link's own climb or crawl: his controller leaves the Free move state, his gravity is 1 and no
   speed of ours is written, and the fairy rides along with hidden Link until he has stood on the ground again for 10
   frames (or 1 s when the climb never started; a void-out ends it at once). Link stays hidden and no-hit throughout.
+  The game also starts a climb by itself when Link moves into vines, a ladder or a ledge: a spirit was caught there and
+  X and B did not free him **[game]**. In flight those asks become the game's Wait (`CoopHvSpirit::ClimbAsk`, the
+  action-verb wrap; "a climb refused in flight"). A Hero made a Villain on a ladder keeps climbing with the game's own
+  buttons, and a spirit that lets go in the air hovers at once.
   An event or a menu changes nothing on our Link's body (`CoopHvSpirit::BodyHold`): a spirit in flight hovers where he
   is, and a Hero made a Villain (or a Villain made a Hero) while one is open changes once it is closed. Changed under a
   text box, he fell through the floor until it closed **[game]**.
@@ -230,8 +234,9 @@ loads dungeon rooms around him, takes loading zones and holds the camera; the fa
   Hidden and in flight again after the load. The same for a grotto's
   way in, the Shadow Temple's boss room after its boss, Navi's words on leaving a dungeon and a switch in Jabu-Jabu
   (read in the game's event flows, not played). The log says "this event waits for our Link to stand".
-  After a load he yields as well until the event the game plays on arrival is over (4 s when there is none): flying in
-  between, he sank through the floor when that event took him over. The pad stays the spirit's then.
+  After a load he yields as well until the event the game plays on arrival is over (4 s when there is none). He hovers
+  there, hidden and in flight: with gravity on he fell through the floor for as long as that event ran **[game]**. Only a
+  climb or crawl of his own gives a hidden Link his weight. The pad stays the spirit's then.
   The log says "hv spirit: yield on (event_or_menu | act | arrival)" and "yield off".
 - **Buttons line**: becoming a spirit puts "Spirit: stick flies, X up, B down, left stick press hops to a Hero" and
   "Spirit: A goes up a ladder or through a crawlspace" in the chat (not again within 30 s). Stairs and ledges do not lift a spirit by themselves: X
