@@ -34,9 +34,10 @@ bool RefuseAsk(std::string_view event, CoopPuppet::Guest& guest, std::uint64_t m
         return false;
     }
     if (const auto hallway = HallwayOfTurn(event); hallway && view.scene == kScene) {
-        const std::optional<Eye> eye = view.solo ? std::nullopt : ReadEye(guest, main_base, *hallway);
+        std::string why;
+        const std::optional<Eye> eye = view.solo ? std::nullopt : ReadEye(guest, main_base, *hallway, &why);
         std::lock_guard lock(g_mutex);
-        if (g_answers.Refuses(*hallway, eye, !view.solo)) {
+        if (g_answers.Refuses(*hallway, eye, !view.solo, why)) {
             return true;  // (our eye follows another player's turn: no line, nobody is in the way)
         }
     }

@@ -120,8 +120,9 @@ inline constexpr std::array<EyePlace, 2> kEyes{{
     {"Obj_EyeSwitch_A_07", {56.5f, 131.5f, -11.0f}},
 }};
 
-// The loaded eye of `hallway`, or nothing (not there, or a plug not read). Reads only.
-std::optional<Eye> ReadEye(CoopPuppet::Guest& guest, std::uint64_t main_base, int hallway);
+// The loaded eye of `hallway`, or nothing (not there, or a plug not read): `why` then names the part that failed, with
+// the plugs that were there. Reads only.
+std::optional<Eye> ReadEye(CoopPuppet::Guest& guest, std::uint64_t main_base, int hallway, std::string* why = nullptr);
 
 // Judges our game's asks of a turn by the eye. The eye asks every frame while it opens or shuts (about 2.5 s): once such
 // a run of asks is known to follow the flag it stays so until the eye's state changes or the asks break off, so a second
@@ -131,7 +132,8 @@ public:
     static constexpr std::uint64_t kBreak = 10;  // frames with no ask: that run of asks is over
     // Our game asks the turn of `hallway`, its eye being `eye` (none: not read, so the ask is run as in solo). With no
     // session no other player's turn can be followed: every ask is run, and what was judged before is forgotten.
-    bool Refuses(int hallway, const std::optional<Eye>& eye, bool in_session);
+    // `why`: for the log, what of the eye was not read.
+    bool Refuses(int hallway, const std::optional<Eye>& eye, bool in_session, std::string_view why = {});
     // Once a frame (`world_runs`: no menu has our world standing, so asks are due); the log lines due.
     std::vector<std::string> Frame(bool world_runs);
 
@@ -143,6 +145,7 @@ private:
         std::uint32_t refused = 0;
         bool unread = false;
         bool unread_said = false;
+        std::string why;  // (of the first ask not read)
     };
     std::uint64_t frame_ = 0;  // frames in which our world ran
     std::array<One, 2> of_{};

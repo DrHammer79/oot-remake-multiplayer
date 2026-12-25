@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <utility>
 
 #include "coop/protocol/codec.hpp"
@@ -125,7 +126,11 @@ std::optional<int> HallwayOfTurn(std::string_view event) {
     return std::nullopt;
 }
 
-std::optional<Eye> ReadEye(CoopPuppet::Guest& guest, std::uint64_t main_base, int hallway) {
+std::optional<Eye> ReadEye(CoopPuppet::Guest& guest, std::uint64_t main_base, int hallway, std::string* why) {
+    const auto fail = [why](std::string what) -> std::optional<Eye> {
+        if (why != nullptr) *why = std::move(what);
+        return std::nullopt;
+    };
     constexpr float kNearM = 1.5f;  // as CoopEyeSwitch::kEyeAtM
     const EyePlace& place = kEyes.at(static_cast<std::size_t>(hallway));
     const std::uint64_t actor = CoopFairy::WalkActors(guest, main_base, [&](std::uint64_t a) {
@@ -137,37 +142,49 @@ std::optional<Eye> ReadEye(CoopPuppet::Guest& guest, std::uint64_t main_base, in
         return std::hypot(p[0] - place.at[0], p[1] - place.at[1], p[2] - place.at[2]) <= kNearM;
     });
     if (actor == 0) {
-        return std::nullopt;
+        return fail("no such actor at its place");
     }
     const auto plugs = CoopLogicSet::AllPlugs(guest, actor);
     if (!plugs) {
-        return std::nullopt;
+        return fail("its logic is not live");
     }
-    const auto value = [&plugs](std::string_view name) -> std::optional<bool> {
-        const std::uint32_t key = coop::protocol::flag_hash(name) ^ 7u;  // (the plug's own key: coop_logic_set.h)
+    // The live tree lists a plug under its name's hash xor its type: an output bool (7) under hash ^ 7, an input (0)
+    // under the plain hash (run NEXT2-62's probe: `93c13518:0` is BootUp, `f1792ec4:7` is OnState).
+    const auto value = [&plugs](std::string_view name, std::uint8_t type) -> std::optional<bool> {
+        const std::uint32_t key = coop::protocol::flag_hash(name) ^ type;
         for (const auto& p : *plugs) {
-            if (p.key == key && p.value) {
+            if (p.key == key && p.type == type && p.value) {
                 return *p.value != 0;
             }
         }
         return std::nullopt;
     };
-    const auto state = value("OnState");
-    const auto told = value("BootUp");
+    const auto state = value("OnState", CoopLogicProbe::kBool);
+    const auto told = value("BootUp", CoopLogicSet::kInputType);
     if (!state || !told) {
-        return std::nullopt;
+        std::string what = !state && !told ? "no OnState and no BootUp" : !state ? "no OnState" : "no BootUp";
+        what += " among its plugs (key:type):";
+        for (const auto& p : *plugs) {
+            char text[24];
+            std::snprintf(text, sizeof text, " %08x:%u", static_cast<unsigned>(p.key), static_cast<unsigned>(p.type));
+            what += text;
+        }
+        return fail(std::move(what));
     }
     return Eye{.state = *state, .told = *told};
 }
 
-bool Answers::Refuses(int hallway, const std::optional<Eye>& eye, bool in_session) {
+bool Answers::Refuses(int hallway, const std::optional<Eye>& eye, bool in_session, std::string_view why) {
     if (!in_session) {
         *this = {};
         return false;
     }
     One& one = of_.at(static_cast<std::size_t>(hallway));
     if (!eye) {
-        one.unread = true;
+        if (!one.unread) {
+            one.unread = true;
+            one.why = why;
+        }
         return false;
     }
     const bool same_run = one.follows && one.state == eye->state && frame_ - one.last_ask <= kBreak;
@@ -191,7 +208,8 @@ std::vector<std::string> Answers::Frame(bool world_runs) {
         const std::string eye = "our " + std::string(Side(static_cast<int>(i))) + " eye ";
         if (one.unread && !one.unread_said) {
             one.unread_said = true;
-            out.push_back(eye + "asked the turn but could not be read: run (said once)");
+            out.push_back(eye + "asked the turn but could not be read" + (one.why.empty() ? "" : " (" + one.why + ")") +
+                          ": run (said once)");
         }
         if (one.refused != 0 && frame_ - one.last_ask > kBreak) {
             out.push_back(eye + "only followed the turn flag (" + std::to_string(one.refused) + " asks): not run");
