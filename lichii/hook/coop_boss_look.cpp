@@ -44,7 +44,7 @@ std::string Line(const char* whose, const char* what, std::uint64_t actor, const
 }  // namespace
 
 bool SendsLook(std::string_view name) {
-    return !name.starts_with("Enemy_DungeonBoss_Barinade");
+    return name == "Enemy_DungeonBoss_Koume" || name == "Enemy_DungeonBoss_Kotake";
 }
 
 std::optional<proto::BossLookIk> ReadSlots(CoopPuppet::Guest& guest, std::uint64_t actor) {

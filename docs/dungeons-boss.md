@@ -903,7 +903,7 @@ The game makes 9 arbiter indexes in every look-IK component (main+0xa646e0, from
 reader took a count over 8 for no component, so nothing was ever sent for any boss. The unit test's fake body had 1.
 The sisters' node uses index 3 or 4 (main+0x2727bd0). Now all are read, those that are on go first (a sample holds 4).
 
-**Fix (module, OBJECT_SAMPLE component 45, no version change).** The owner sends its boss's look-IK slots that an AI
+**Fix (module, OBJECT_SAMPLE component 45, no version change).** The owner sends a sister's look-IK slots that an AI
 node gave a place. The copy makes the node's own calls on its look-IK component: activate (main+0xc71a20), the place
 each frame (main+0x767dc0, eased over 100 ms), deactivate with the owner's own mode (main+0x890ef0). An owner whose
 component stops, or a boss made ours, lets go, and its own AI aims again. Nothing is asked with co-op idle.
@@ -914,7 +914,7 @@ Tests: boss_look_test, codec_test (component 45).
 | Case | Covered |
 |---|---|
 | Kotake's ice beam, Koume's fire beam | yes, the same node and controller (fire was measured short too) |
-| Volvagia's fire breath | yes, the same node (controller `Default`); not checked in a game |
+| Volvagia's fire breath | not yet: the same node (controller `Default`), but only the sisters' look is sent (`SendsLook`) until it was seen in a game |
 | Nabooru's Iron Knuckle | no: its node (ExecuteLookIKArbiterActivateByTargetSlot) follows a target slot of its own game and holds no place |
 | Barinade's beam | not this cause: it is steered in each game. Her aim uses the same node on her copies too, so her look is not sent (`SendsLook`) |
 | The beam a Mirror Shield sends back | **no**, see below |
