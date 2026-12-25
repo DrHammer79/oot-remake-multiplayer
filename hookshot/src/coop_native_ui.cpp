@@ -948,22 +948,45 @@ bool Banner::Set(Game& game, std::uint64_t screen, std::uint64_t ref, bool openi
 
 namespace {
 std::atomic<bool> g_banner_wide{false};
-std::uint64_t g_wide_block = 0;   // game memory (the game's malloc, once): "W_Bg_00" at +0, a size (two f32) at +16
-constexpr char kFrameName[] = "W_Bg_00";
-constexpr std::uint64_t kWideSizeAt = 16;
+std::uint64_t g_wide_block = 0;   // game memory (the game's malloc, once): kWideNames
+// The frame, and the two panes the line is drawn through: T_Text_00 is a child of the capture C_Capture_00 (drawn into a
+// texture of that pane's size), which the picture P_Capture_00 shows.
+constexpr char kWideNames[] = "W_Bg_00\0C_Capture_00\0P_Capture_00";
+constexpr std::array<std::uint64_t, 2> kStripNames{8, 21};   // (C_Capture_00, P_Capture_00 in it)
+constexpr float kTextScale = 0.8f;                           // T_Text_00's own scale in the layout
+float WideTextWidth(float own) {
+    return std::min(own * static_cast<float>(kBannerWideWidth) / static_cast<float>(kBannerWidth), 3840.0f);
+}
 constexpr float kPicture = 3840.0f;   // the layout's width (3840x2160)
 
-// The game's SetSize on `pane`, then read back: false (and the size written back as it was asked) when the game did
-// not keep it.
+// kWideNames in game memory (g_wide_block), once.
+bool WideNames(Game& game) {
+    if (g_wide_block != 0) return true;
+    const auto block = game.Call(game.At(addr::kMalloc), {64, 0, 0, 0, 0});
+    if (!block || *block == 0 || !game.Write(*block, kWideNames, sizeof kWideNames)) return false;
+    g_wide_block = *block;
+    return true;
+}
+
+// What the game's SetSize (f_8154b220) does to `pane`: the size kept at +0x58, then the game's own "size changed"
+// (f_8154b260). Not a call of SetSize itself: it takes the width and height in s0 and s1, and a call of ours gives s0
+// alone (given a pointer instead, it kept 0 as the width: no banner was ever widened). Read back: false when the game
+// did not keep the size.
 bool SetSize(Game& game, std::uint64_t pane, float w, float h) {
     const float size[2] = {w, h};
-    if (g_wide_block == 0 || !game.Write(g_wide_block + kWideSizeAt, size, sizeof size)) return false;
-    const auto done = game.Call(game.At(addr::kPaneSetSize), {pane, g_wide_block + kWideSizeAt, 0, 0, 0});
+    if (!game.Write(pane + addr::kPaneSizeAt, size, sizeof size)) return false;
+    const auto done = game.Call(game.At(addr::kPaneSizeDirty), {pane, 0, 0, 0, 0});
     float back[2] = {-1.0f, -1.0f};
     if (done && game.Read(pane + addr::kPaneSizeAt, back, sizeof back) && back[0] == w && back[1] == h) return true;
     return false;
 }
 }  // namespace
+
+std::uint64_t BannerFrame(Game& game, std::uint64_t screen) {
+    const std::uint64_t layout = ScreenLayout(game, screen);
+    if (layout == 0 || !WideNames(game)) return 0;
+    return game.Call(game.At(addr::kPaneByName), {layout, g_wide_block, 0, 0, 0}).value_or(0);
+}
 
 std::size_t BannerWidth() { return g_banner_wide.load() ? kBannerWideWidth : kBannerWidth; }
 void ResetBannerWidth() {
@@ -989,13 +1012,9 @@ bool Banner::FindWide(Game& game, std::uint64_t screen) {
         AddLine("wide line: T_Text_00 not found with a size (the line stays " + std::to_string(kBannerWidth) + ")");
         return false;
     }
-    if (g_wide_block == 0) {
-        const auto block = game.Call(game.At(addr::kMalloc), {32, 0, 0, 0, 0});
-        if (!block || *block == 0 || !game.Write(*block, kFrameName, sizeof kFrameName)) {
-            g_banner_wide = false;
-            return false;
-        }
-        g_wide_block = *block;
+    if (!WideNames(game)) {
+        g_banner_wide = false;
+        return false;
     }
     const auto frame = game.Call(game.At(addr::kPaneByName), {layout, g_wide_block, 0, 0, 0});
     float f[2] = {};
@@ -1009,6 +1028,21 @@ bool Banner::FindWide(Game& game, std::uint64_t screen) {
     // Still at the wide size we set (the same banner object back after a load): its own size is the one seen first.
     const float own_t = (set_w_[0] > 0.0f && t[0] == set_w_[0]) ? own_w_[0] : t[0];
     const float own_f = (set_w_[1] > 0.0f && f[0] == set_w_[1]) ? own_w_[1] : f[0];
+    // The strip the line is drawn on, wide enough (stored so by the pack: tools/puppet_pack/banner_wide.py)? The game's own
+    // is 1700: a longer line was cut at both ends. Without the room our lines keep the game's width.
+    for (const std::uint64_t name : kStripNames) {
+        const auto strip = game.Call(game.At(addr::kPaneByName), {layout, g_wide_block + name, 0, 0, 0});
+        float s = 0.0f;
+        if (strip && *strip != 0 && game.Read(*strip + addr::kPaneSizeAt, &s, sizeof s) &&
+            s >= WideTextWidth(own_t) * kTextScale) {
+            continue;
+        }
+        g_banner_wide = false;
+        std::lock_guard lock(g_stats_mutex);
+        AddLine(std::string("wide line: no room on ") + (kWideNames + name) + " (" + std::to_string(static_cast<int>(s)) +
+                " wide; the line stays " + std::to_string(kBannerWidth) + ")");
+        return false;
+    }
     widened_ = own_t != t[0] || own_f != f[0];   // (so Narrow gives it back for the game's own line)
     wide_[0] = {*text, own_t, t[1]};
     wide_[1] = {*frame, own_f, f[1]};
@@ -1020,8 +1054,7 @@ bool Banner::FindWide(Game& game, std::uint64_t screen) {
 
 void Banner::Widen(Game& game, std::uint64_t screen) {
     if (!FindWide(game, screen)) return;
-    const float text_w = std::min(wide_[0].w * static_cast<float>(kBannerWideWidth) / static_cast<float>(kBannerWidth),
-                                  kPicture);
+    const float text_w = WideTextWidth(wide_[0].w);
     const float frame_w = std::min(wide_[1].w + (text_w - wide_[0].w), 0.95f * kPicture);
     const std::array<float, 2> want{text_w, frame_w};
     set_w_ = want;
