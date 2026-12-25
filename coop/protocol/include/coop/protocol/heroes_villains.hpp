@@ -133,13 +133,13 @@ int hv_preset_of(const HvSettings& s);
 inline constexpr std::uint8_t kHvReadySpirit = 1u << 0;  // the spirit piece (CoopSpiritFairy)
 inline constexpr std::uint8_t kHvReadyKinds = 1u << 1;   // every kHvKinds kind with its Villain + Foe copy
 // HV_PREFLIGHT, a player's bits (what fails for it).
-inline constexpr std::uint16_t kHvCheckNoReady = 1u << 0;       // no HV_READY yet ("Checking...")
+inline constexpr std::uint16_t kHvCheckNoReady = 1u << 0;       // no HV_READY yet, or a co-op release not known ("Checking...")
 inline constexpr std::uint16_t kHvCheckNoSpirit = 1u << 1;      // its pack has no spirit piece
 inline constexpr std::uint16_t kHvCheckKinds = 1u << 2;         // its pack lacks enemy kinds
 inline constexpr std::uint16_t kHvCheckModsPending = 1u << 3;   // no MOD_LIST yet, or one not hashed yet
 inline constexpr std::uint16_t kHvCheckModsDiffer = 1u << 4;    // its mods are not the host's (mods_same)
 inline constexpr std::uint16_t kHvCheckSeed = 1u << 5;          // its randomizer seed is not the host's (world_held)
-inline constexpr std::uint16_t kHvCheckRelease = 1u << 6;       // its co-op release is not the host's, or not known
+inline constexpr std::uint16_t kHvCheckRelease = 1u << 6;       // its co-op release is not the host's (both known)
 inline constexpr std::uint16_t kHvCheckAll = 0x7f;
 // HV_PREFLIGHT, the session's bits.
 inline constexpr std::uint8_t kHvSessionRace = 1u << 0;    // race mode is on
@@ -190,7 +190,7 @@ struct HvPlayerFacts {
 // What fails for one player against the host (kHvCheck*). The host itself is never checked against itself for mods,
 // seed or release.
 std::uint16_t hv_player_checks(const HvPlayerFacts& p, const ModList* host_mods, const std::string& host_release);
-// The whole check. heroes/villains: how many players are on each side now.
+// The whole check; with no host among the players each is checked for its own facts only. heroes/villains: how many players are on each side now.
 // place: the kept hv_place (kHvSessionPlace when it is no row of kHvPlaces).
 HvPreflight hv_preflight(const std::vector<HvPlayerFacts>& players, bool race, std::size_t heroes,
                          std::size_t villains, std::string_view place = {});

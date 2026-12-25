@@ -17,7 +17,8 @@ in a session. One page, three parts turned by its Page row:
 - **The checklist:** what the server checks for each player: the puppet pack (the spirit and every kind it can take),
   the mods (the same as the host's), the randomizer seed and the co-op release, and for the game Race mode off and at
   least one Hero and one Villain. Your own lines come first and say what to change ("Your mods differ: open the Mods
-  tab", "Your puppet pack is older: run Update"); the chat says each once too. A red line never removes anyone.
+  tab", "Your puppet pack is older: run Update"); the chat says each once too, only
+  while this page is open or after your Start. A red line never removes anyone.
   **Copy setup** (last row) puts the `hv setup:` line on the clipboard: paste it with a report, so the setup can be
   played again the same way.
 

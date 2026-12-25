@@ -3152,6 +3152,7 @@ static void FollowStep() {
         VoiceStatusRows();   // (row 229: a microphone found silent while the page shows says so there)
         Follow(Status());
         RefreshFound(now);
+        CoopHvSetupGame::SetPageOpen((g_shown || g_native) && g_menu.page() == CoopPauseMenu::Page::kHvSetup);
         LocalHostStep();
         LocalStep(now, local);
         LanJoinStep(now);
