@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "coop_boss_native.h"
 #include "coop/protocol/animation_words.hpp"
-#include "coop_boss_watch.h"
 #include "coop_objects_sync.h"
 
 #include <algorithm>
@@ -11,6 +10,8 @@
 #include <limits>
 #include <utility>
 #include <variant>
+
+#include "coop_boss_watch.h"
 
 namespace CoopBossNative {
 
