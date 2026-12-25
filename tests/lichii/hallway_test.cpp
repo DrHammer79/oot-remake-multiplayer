@@ -184,7 +184,8 @@ TEST_CASE("hallway: our eye's answer to another player's turn is not run, an arr
                 Ask(150);
             }
         }
-        void Arrow() {
+        void Arrow() {  // `isHit` is up a frame before the state changes (run NEXT2-325, all four arrows)
+            Ask(1);
             eye = !eye;
             Ask(150);
         }
@@ -240,6 +241,33 @@ TEST_CASE("hallway: our eye's answer to another player's turn is not run, an arr
         // `isHit` a frame before the state changes: refused once, then run.
         CHECK(b.answers.Refuses(side, Eye{b.Told(), b.Told()}, true));
         CHECK_FALSE(b.answers.Refuses(side, Eye{!b.Told(), b.Told()}, true));
+        // Run NEXT2-325 (NEXT2-323 row 4): a far eye wakes for two frames at a friend's first turn, changes its state and
+        // sleeps again; it asks only when the friend's second turn wakes it, its state then the opposite of the flag.
+        b.Frames(Answers::kBreak + 2);
+        b.said.clear();
+        const int before = b.turns;
+        b.eye = b.Told();
+        b.flag = !b.flag;
+        b.eye = !b.eye;
+        b.Frames(4800);
+        b.flag = !b.flag;
+        b.Ask(102);
+        CHECK(b.turns == before);
+        b.Frames(Answers::kBreak + 1);
+        REQUIRE(b.said.size() == 1);
+        CHECK(b.said[0] == std::string("our ") + (side == 0 ? "west" : "east") +
+                               " eye answered an earlier turn late (102 asks): not run");
+        b.Awake();  // then it follows the second one
+        CHECK(b.turns == before);
+        b.Arrow();
+        CHECK(b.turns == before + 1);
+        // Our own turn done, the eye still asks as a friend turns it back: not the arrow again.
+        b.Ask(5);
+        b.flag = !b.flag;
+        b.Ask(50);
+        CHECK(b.turns == before + 1);
+        b.eye = b.Told();
+        b.Frames(Answers::kBreak + 2);
         // Not read: run, as in solo, and said once.
         b.said.clear();
         CHECK_FALSE(b.answers.Refuses(side, std::nullopt, true));
@@ -247,14 +275,18 @@ TEST_CASE("hallway: our eye's answer to another player's turn is not run, an arr
         b.Frames(1);
         REQUIRE(b.said.size() == 1);
         CHECK(b.said[0].find("could not be read") != std::string::npos);
-        // No session: every ask is run, also one whose eye looks as if it followed, and a judged run of asks is forgotten.
-        CHECK(b.answers.Refuses(side, Eye{true, true}, true));
-        CHECK_FALSE(b.answers.Refuses(side, Eye{true, true}, false));
-        CHECK_FALSE(b.answers.Refuses(side, std::nullopt, false));
-        CHECK_FALSE(b.answers.Refuses(side, Eye{true, false}, true));  // (not taken for the run before)
-        b.said.clear();
-        b.Frames(Answers::kBreak + 2);
-        CHECK(b.said.empty());
+        // The session ends between the two halves of a far eye's answer: still not run, and our next arrow is.
+        b.session = false;
+        b.answers.Forget();
+        CHECK(b.answers.Refuses(side, Eye{!b.Told(), b.Told()}, false));
+        CHECK(b.answers.Refuses(side, Eye{!b.Told(), b.Told()}, false));
+        CHECK(b.answers.Refuses(side, Eye{b.Told(), b.Told()}, false));
+        CHECK_FALSE(b.answers.Refuses(side, Eye{!b.Told(), b.Told()}, false));
+        // Solo, no session since the game started: every ask is run, whatever the eye looks like.
+        Answers solo{};
+        CHECK_FALSE(solo.Refuses(side, Eye{true, true}, false));
+        CHECK_FALSE(solo.Refuses(side, Eye{true, false}, false));
+        CHECK_FALSE(solo.Refuses(side, std::nullopt, false));
     }
 }
 
