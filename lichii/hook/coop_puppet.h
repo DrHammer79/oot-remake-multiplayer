@@ -2445,7 +2445,8 @@ private:
     static constexpr int kNativeTimeouts = 2;
     void TunicFails(const std::string& actor, const std::string& why);
     // An own-look puppet (IsOwnLookPuppet) the game refuses or does not make: on tunic_failed_ (the planner's next body
-    // down) until our next zone load, the kNativeStrikes-th time for the session (RetryNativeCharacters).
+    // down) until our next zone load, the kNativeStrikes-th time for the session (RetryNativeCharacters);
+    // never for the session once the game made that actor (lift_taken_).
     void OwnLookFails(const Slot& slot, const std::string& why);
     // Refusals in a row that are its failure: kRefusedTunicFallback, kRefusedFast once it failed this session.
     int OwnLookRefusals(const std::string& actor) const;

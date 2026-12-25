@@ -4521,6 +4521,31 @@ TEST_CASE("puppet: a failed character's puppet is tried again at our zone load, 
     CHECK(d.FailedTunics() == std::vector<std::string>{actor});  // for the session
 }
 
+TEST_CASE("puppet: a character the game made this session is tried again at every zone load") {
+    NativeReset reset;
+    Game g;
+    Director d;
+    const std::string actor = "CoopPuppet_Child_C004";
+    d.SetInput(Wants({At(1, 0, 0, 0, actor)}));
+    const auto calls = Frame(d, g, 0);
+    REQUIRE(calls.size() == 2);
+    g.Spawn(calls[1].x[3]);
+    Frame(d, g, 10);
+    Frame(d, g, 15);
+    REQUIRE(d.Slots()[0].phase == Phase::live);
+    // Gone, and refused from now on (no memory in a heavy scene).
+    g.guest.Set(kActor + addr::kActorState, std::uint32_t{9});
+    g.create_result = 0;
+    std::uint64_t t = 250;
+    for (int fails = 1; fails <= CoopPuppet::kNativeStrikes + 2; ++fails) {
+        CAPTURE(fails);
+        CHECK(FailsWithin(d, g, t, 30000, actor));
+        CoopPuppet::NativeLookSceneLoaded();
+        Frame(d, g, t += 250);
+        CHECK(d.FailedTunics().empty());
+    }
+}
+
 TEST_CASE("puppet planner: a failed character's puppet shows as the colour's, its failed twins as the next body") {
     CoopPuppet::PlannerSettings s;
     s.tunics = true;
