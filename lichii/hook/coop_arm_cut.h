@@ -77,6 +77,7 @@ inline constexpr std::uint64_t kBindIdB = 0x3a;
 inline constexpr std::uint64_t kNodeOwner = 0x08;
 inline constexpr std::uint64_t kRequest = 0x40;
 inline constexpr std::uint64_t kNames = 0x80;
+inline constexpr std::uint64_t kSlotName = 0x90;  // after the two target names
 inline constexpr std::uint64_t kOwner = 0xc0;
 inline constexpr std::uint64_t kNodeHolder = 0x100;
 inline constexpr std::uint64_t kNodeHolderActor = 0x1f0;

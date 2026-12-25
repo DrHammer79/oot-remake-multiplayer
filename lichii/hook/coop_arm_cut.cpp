@@ -192,7 +192,7 @@ std::optional<CoopPuppet::Call> Cutter::Targets(CoopPuppet::Guest& guest) {
 
 std::optional<CoopPuppet::Call> Cutter::AskSlot(CoopPuppet::Guest& guest) {
     if (Component(guest, now_.boss, addr::kAnimation) == 0 ||
-        !Put(guest, block_ + addr::kNames, main_ + kItems[item_].stump)) {
+        !Put(guest, block_ + addr::kSlotName, main_ + kItems[item_].stump)) {
         Say(now_, item_, "has no animation of hers to play: her upper arm stays shown");
         return std::nullopt;
     }
@@ -200,7 +200,7 @@ std::optional<CoopPuppet::Call> Cutter::AskSlot(CoopPuppet::Guest& guest) {
     CoopPuppet::Call c;
     c.function = main_ + addr::kSlotOf;
     c.x[0] = now_.boss;
-    c.x[1] = block_ + addr::kNames;
+    c.x[1] = block_ + addr::kSlotName;
     return c;
 }
 
