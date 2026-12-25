@@ -997,8 +997,11 @@ public:
         std::uint64_t actor = 0;
         std::string name;
         bool taken = false;
+        bool fights = false;  // (OurFights: always; `taken` or an attack lately)
     };
     std::vector<OurFight> OurFights() const;
+    // Every enemy of ours, not dying, no event, in a fight or not (NEXT2-274: whose body its slot 0 names).
+    std::vector<OurFight> OurEnemies() const;
     static constexpr std::uint64_t kFoughtSteps = 1800;  // 30 s
     static constexpr std::uint64_t kTakenSteps = 3600;   // 60 s: later it went home as in the game, and stays there
     // A253: a plain enemy's move asked again with only a moved place is recorded and sent at most this often (its AI

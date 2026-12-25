@@ -581,6 +581,15 @@ player and aimed at the map's origin (A261; read in the main dump, not yet seen 
 back`; the live proof is the next watch line's `kind=2` and an attack after it. N2's permission risk: a second idle at
 the same copy with no act at it since the first keeps that copy out 60 s instead of 10 s (`idle at Pn twice`).
 
+Plain enemies, slot 0 and the parked body (NEXT2-274, an Iron Knuckle hit by another player; not yet seen fixed in a
+game). Slot 0 of an enemy of ours can name another player's real Player, which is parked 500 m up while their donor
+shows an action: the enemy then waits for good. Read each frame for every enemy of ours while another player is here
+(`Table::OurEnemies`; not the steered bosses, Dark Link or the sisters' manager): the players it names keep their real
+Player in place as in a boss fight (`CoopPuppet::SetAimedPlayers`). Parked away all the same (within 3 m of our Link, a
+cutscene, a carry), our Link is put in the slot after 3 s if he is within 20 m. And an enemy with an empty slot that
+another player's hit wakes goes at the hitter (`CoopBossAim::WokenBy`): its own AI took the first body it perceived.
+Line: `boss aim: <enemy> woken by Pn's hit, slot 0 names <who>: Pn put in it`.
+
 Morpha (design-boss-darklink-morpha-0144 phase C1, in `kSteeredAllBosses`): her `QueryTargetIsSwim` picks her attack
 from her target's swimming, so another player is a candidate only while their own game says they are on land (the
 `InWater` bit of their sample's `as_move`; an older sender: on land); our own Link always is. Her tentacles

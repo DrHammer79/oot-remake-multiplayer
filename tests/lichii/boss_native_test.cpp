@@ -5481,8 +5481,11 @@ TEST_CASE("native boss: A253: a plain enemy taken over in a fight is listed for 
         FakeGuest g;
         (void)t.Step(g, false, 0, kMain);
         CHECK(t.OurFights().empty());  // a copy
+        CHECK(t.OurEnemies().empty());
         t.Publish({enemy(Role::owner, false)});
         CHECK(t.OurFights().size() == (fought ? 1u : 0u));
+        CHECK(t.OurEnemies().size() == 1);  // (NEXT2-274: in a fight or not)
+        CHECK(t.OurEnemies()[0].fights == fought);
         if (!fought) continue;
         CHECK(t.OurFights()[0].actor == kActor);
         CHECK(t.OurFights()[0].taken);

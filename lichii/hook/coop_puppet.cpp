@@ -9594,6 +9594,7 @@ Gear GearOf(const coop::protocol::Equipment& e) {
 namespace {
 void FightPlanStarts();                                   // design-boss-target-all-0151 T1 (below)
 void FightCandidateIs(std::uint8_t number, const Vec3& place);
+bool AimedPlayer(std::uint8_t number);                    // SetAimedPlayers (below)
 struct FightTally {
     bool in = false;
     std::uint32_t kept = 0, near = 0, other = 0, live = 0;
@@ -9901,8 +9902,9 @@ Input Planner::Plan(std::uint64_t main_base, const std::optional<std::string>& s
             const bool parked = t.native_parked && !t.donor.empty();
             // (review B1: never while a cutscene, a hold, a ride, lift reach or a carry parks them: those park as before)
             const bool plain_show = show == Show::show && (*why == '\0' || std::string_view(why) == "ocarina");
+            const bool aimed = AimedPlayer(r.number);  // (NEXT2-274: an enemy of ours goes at that body)
             t.fight_keep = settings_.fight_keep && parked && plain_show && action_park && !lift_park &&
-                           FightKeep(area.has_value(), area.value_or(0.0f), ours);
+                           FightKeep(aimed || area.has_value(), aimed ? 0.0f : area.value_or(0.0f), ours);
             if (CoopNativePlayer::IsPlayerActor(t.actor) && plain_show && (!parked || t.fight_keep)) {
                 FightCandidateIs(r.number, r.position);  // a body a boss may aim at stands at their place
             }
@@ -12265,6 +12267,8 @@ constexpr std::int64_t kFightPlacesMs = 1000;  // older: no fight (the walk stop
 std::mutex g_fight_mutex;
 std::vector<Vec3> g_fight_places;
 std::chrono::steady_clock::time_point g_fight_set{};
+std::uint32_t g_aimed_players = 0;  // SetAimedPlayers
+std::chrono::steady_clock::time_point g_aimed_set{};
 // The plan under way writes 'pending'; the next plan's start hands it out as 'published' (the last whole plan).
 std::array<std::optional<Vec3>, coop::protocol::kMaxPlayers + 1> g_fight_pending{};
 std::array<std::optional<Vec3>, coop::protocol::kMaxPlayers + 1> g_fight_published{};
@@ -12274,6 +12278,12 @@ void SetFightPlaces(std::vector<Vec3> places) {
     std::lock_guard lock(g_fight_mutex);
     g_fight_places = std::move(places);
     g_fight_set = std::chrono::steady_clock::now();
+}
+
+void SetAimedPlayers(std::uint32_t bits) {
+    std::lock_guard lock(g_fight_mutex);
+    g_aimed_players = bits;
+    g_aimed_set = std::chrono::steady_clock::now();
 }
 
 std::optional<float> FightAreaM(const Vec3& at) {
@@ -12320,6 +12330,11 @@ void FightPlanStarts() {
     std::lock_guard lock(g_fight_mutex);
     g_fight_published = g_fight_pending;
     g_fight_pending.fill(std::nullopt);
+}
+bool AimedPlayer(std::uint8_t number) {
+    std::lock_guard lock(g_fight_mutex);
+    return number < 32 && (g_aimed_players >> number & 1u) != 0 &&
+           std::chrono::steady_clock::now() - g_aimed_set <= std::chrono::milliseconds(kFightPlacesMs);
 }
 void FightCandidateIs(std::uint8_t number, const Vec3& place) {
     std::lock_guard lock(g_fight_mutex);

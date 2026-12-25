@@ -11245,6 +11245,15 @@ TEST_CASE("fight keep T1: an action in a boss fight keeps their real Player at t
         CoopPuppet::SetFightPlaces({CoopPuppet::Vec3{60.0f, 0.0f, 10.0f}});
         CHECK_FALSE(plan(now += 20).fight_keep);
         CoopPuppet::SetFightPlaces({});
+        // NEXT2-274 case 1: no boss here, but an enemy of ours (an Iron Knuckle) goes at their real Player.
+        CoopPuppet::SetAimedPlayers(1u << 3);
+        CHECK_FALSE(plan(now += 20).fight_keep);  // (at another player)
+        CoopPuppet::SetAimedPlayers(1u << 2);
+        CHECK(plan(now += 20).fight_keep == on);
+        ours = {11.0f, 0.0f, 11.0f};
+        CHECK_FALSE(plan(now += 20).fight_keep);  // (N1, as in a boss fight)
+        ours = {60.0f, 0.0f, 10.0f};
+        CoopPuppet::SetAimedPlayers(0);
         remotes[0].anim = CoopPuppet::Anim{"Move"};
         plan(now += 20);
     }

@@ -10855,6 +10855,9 @@ private:
                 CoopDbno::Body::TheCrawl().PuppetUnseen(w.hitter), CoopHitReplay::LethalHit(old, w.hurt, w.life),
                 CoopBossNative::TheTable().KeepsLinkAsAttacker(w.address));
             h.attacker = stand_in == player ? 0 : stand_in;
+            if (h.attacker != 0) {
+                CoopBossAim::TheWokenBy().Hit(w.address, w.hitter, CoopEvery::NowUs());  // (NEXT2-274 case 2)
+            }
             if (static std::atomic<int> said_kill{0};
                 stand_in == player && w.hitter != 0 && CoopHitReplay::LethalHit(old, w.hurt, w.life) &&
                 said_kill.fetch_add(1) < 40) {

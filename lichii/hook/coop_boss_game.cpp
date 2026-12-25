@@ -1410,12 +1410,14 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
                                       const std::map<std::uint64_t, std::uint64_t>& signs,
                                       const std::map<std::uint64_t, std::optional<bool>>& attacks,
                                       const std::vector<CoopBossWatch::AimRead>& taken,
-                                      const std::vector<std::uint64_t>& handed_over) {
+                                      const std::vector<std::uint64_t>& handed_over,
+                                      const std::vector<std::uint64_t>& fighting) {
     CoopBossAim::TakenWatch& taken_watch = TheTakenWatch();
     if (g_forget_refill.exchange(false)) TheRefiller().Forget();
     if (aim_forget.exchange(false, std::memory_order_acq_rel)) {
         TheAimPolicy().Forget();  // phase 1
         taken_watch.Forget();
+        CoopBossAim::TheWokenBy().Forget();
         TheFirstPick().Forget();
         TheAimKeeper().Forget();  // design-boss-owner-model-0144 phase 1b
         TheAimTurns().Forget();   // bongo-poison-idle
@@ -1914,14 +1916,35 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
             kept.push_back(r.key);
             const bool others = r.who == CoopBossWatch::AimWho::copy || r.who == CoopBossWatch::AimWho::puppet;
             using Slot = CoopBossAim::TakenWatch::Slot;
-            const Slot slot = r.target == 0                                                       ? Slot::nobody
-                              : others && r.player < 32 && (unfit >> r.player & 1u) != 0 ? Slot::unfit
-                                                                                                  : Slot::good;
-            const bool handed = std::find(handed_over.begin(), handed_over.end(), r.key) != handed_over.end();
             const auto at = PlaceOf(guest, r.key);
-            const bool near = link_up && at && CoopBossAim::Distance(*at, *link_at) <= CoopBossAim::kTakenNearM;
             const auto l = slot_links.find(r.key);
             const bool may_ask = l != slot_links.end() && !TheRefiller().Busy();
+            // NEXT2-274 case 2: another player's hit woke it: it goes at them.
+            const auto stands = [&](std::uint8_t p) {
+                const auto body = may_ask && !event && (unfit >> p & 1u) == 0 ? PlaceOf(guest, copy_of(p)) : std::nullopt;
+                return at && body && !CoopBossAim::ParkedAway(*at, *body);
+            };
+            if (const auto p = CoopBossAim::TheWokenBy().See(r.key, now_us, r.target == 0, others ? r.player : 0, stands)) {
+                TheRefiller().Ask(r.key, l->second - CoopBossAim::kSlotLink, *p, copy_of(*p), now_us);
+                static std::uint32_t woken = 0;
+                if (++woken <= 32 || woken % 100 == 0) {
+                    LOG_INFO(Core, "coop: boss aim: {} woken by P{}'s hit, slot 0 names {}: P{} put in it ({} so far)",
+                             r.actor, *p, r.target == 0 ? std::string("no actor") : others ? "P" + std::to_string(r.player)
+                                                                                            : std::string("our Link"),
+                             *p, woken);
+                }
+                continue;
+            }
+            // Case 1: a body parked away is nobody it can fight.
+            const auto body = others && at ? PlaceOf(guest, r.target) : std::nullopt;
+            const bool away = body && CoopBossAim::ParkedAway(*at, *body);
+            const bool fights = std::find(fighting.begin(), fighting.end(), r.key) != fighting.end();
+            const Slot slot = r.target == 0 ? Slot::nobody
+                              : away || (fights && others && r.player < 32 && (unfit >> r.player & 1u) != 0)
+                                  ? Slot::unfit
+                                  : Slot::good;
+            const bool handed = std::find(handed_over.begin(), handed_over.end(), r.key) != handed_over.end();
+            const bool near = link_up && at && CoopBossAim::Distance(*at, *link_at) <= CoopBossAim::kTakenNearM;
             if (!taken_watch.See(r.key, now_us, slot, near, handed, may_ask)) continue;
             TheRefiller().Ask(r.key, l->second - CoopBossAim::kSlotLink, 0, link, now_us);
             static std::uint32_t asked = 0;
@@ -1929,11 +1952,13 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
                 LOG_INFO(Core, "coop: boss aim: {} ({}), slot 0 names {} (kind {}): our Link put in it "
                          "with the game's SetFromActor ({} so far)", r.actor,
                          handed ? "taken over in a fight" : "ours in a fight",
-                         r.target == 0 ? std::string("no actor") : "P" + std::to_string(r.player) + ", down or away",
+                         r.target == 0 ? std::string("no actor")
+                                       : "P" + std::to_string(r.player) + (away ? ", parked away" : ", down or away"),
                          r.kind, asked);
             }
         }
         taken_watch.Keep(kept);
+        CoopBossAim::TheWokenBy().Keep(kept);
     }
     // G1: the refill's step of this frame (a malloc once, then ActorLink::Set, then SetFromActor), when no Set is.
     if (!call) {
@@ -2086,7 +2111,7 @@ std::optional<CoopPuppet::Call> AimFrame(CoopPuppet::Guest& guest, std::uint64_t
     // No boss of ours or nobody else's body here (solo never has a walk): nothing read, nothing published, but a
     // fight that was watched still gets its end line.
     std::vector<CoopBossWatch::AimRead> reads, copy_reads, taken_reads;
-    std::vector<std::uint64_t> keys, handed_over;
+    std::vector<std::uint64_t> keys, handed_over, fighting;
     std::map<std::uint64_t, std::uint64_t> slot_links;  // boss -> its slot 0's ActorLink (phase 1's Set)
     const std::uint64_t link = LiveCopy(guest, CoopObjects::OurLinkActor().value_or(0), 0);
     const auto read_slot = [&](std::uint64_t key, const std::string& name) -> std::optional<CoopBossWatch::AimRead> {
@@ -2138,7 +2163,8 @@ std::optional<CoopPuppet::Call> AimFrame(CoopPuppet::Guest& guest, std::uint64_t
         }
     }
     if (AimOn()) {
-        for (const auto& t : CoopBossNative::TheTable().OurFights()) {  // A253, A261
+        // A253, A261; NEXT2-274: with another player here every enemy of ours, one that never attacked yet too.
+        for (const auto& t : lone ? CoopBossNative::TheTable().OurFights() : CoopBossNative::TheTable().OurEnemies()) {
             // (solo: nobody else's body to go at; one that went at a body is read on while its player loads back in)
             if (!t.taken && lone && !TheTakenWatch().Watches(t.actor)) continue;
             // Not the steered (Steer's), nor whose fight is no owner's Link's: Dark Link's mirrors, the sisters' manager.
@@ -2149,14 +2175,20 @@ std::optional<CoopPuppet::Call> AimFrame(CoopPuppet::Guest& guest, std::uint64_t
             if (auto r = read_slot(t.actor, t.name)) {
                 taken_reads.push_back(std::move(*r));
                 if (t.taken) handed_over.push_back(t.actor);
+                if (t.fights) fighting.push_back(t.actor);
             }
         }
+        std::uint32_t aimed = CoopBossAim::TheWokenBy().Hitters();
+        for (const auto& r : taken_reads) {
+            if (r.target != 0 && r.who == CoopBossWatch::AimWho::copy && r.player < 32) aimed |= 1u << r.player;
+        }
+        CoopPuppet::SetAimedPlayers(aimed);
     }
     CoopBossWatch::TheAimContacts().Publish(bodies, keys);
     const auto contacts = CoopBossWatch::TheAimContacts().Take();
     std::optional<CoopPuppet::Call> call;
     if (AimOn()) call = Steer(guest, main_base, link, reads, copy_reads, bodies, contacts, slot_links, signs, attacks,
-                              taken_reads, handed_over);
+                              taken_reads, handed_over, fighting);
     if (lone) reads.clear();  // G1: the keeper's only
     for (auto& r : reads) r.reasserts = TheAimGate().Reasserts(r.key);  // fix-boss-target-t1b-0151: the end line's
     std::vector<std::string> lines;

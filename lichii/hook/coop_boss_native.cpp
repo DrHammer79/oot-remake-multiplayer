@@ -2512,16 +2512,22 @@ std::vector<Table::CopyVerb> Table::CopyBrainVerbs() const {
     return out;
 }
 
-std::vector<Table::OurFight> Table::OurFights() const {
+std::vector<Table::OurFight> Table::OurEnemies() const {
     std::lock_guard lock(mutex_);
     std::vector<OurFight> out;
     for (const auto& [bsa, e] : by_bsa_) {
-        if (e.actor == 0 || e.role != Role::owner || e.dying || e.event_held || !e.attacked_at) continue;
-        const bool taken = e.made_ours_at != 0 && steps_ - e.made_ours_at <= kTakenSteps &&
+        if (e.actor == 0 || e.role != Role::owner || e.dying || e.event_held) continue;
+        const bool taken = e.attacked_at && e.made_ours_at != 0 && steps_ - e.made_ours_at <= kTakenSteps &&
                            *e.attacked_at + kFoughtSteps >= e.made_ours_at;
-        const bool fights = *e.attacked_at + kFoughtSteps >= steps_;
-        if (taken || fights) out.push_back({e.actor, e.name, taken});
+        const bool fights = taken || (e.attacked_at && *e.attacked_at + kFoughtSteps >= steps_);
+        out.push_back({e.actor, e.name, taken, fights});
     }
+    return out;
+}
+
+std::vector<Table::OurFight> Table::OurFights() const {
+    std::vector<OurFight> out = OurEnemies();
+    std::erase_if(out, [](const OurFight& f) { return !f.fights; });
     return out;
 }
 
