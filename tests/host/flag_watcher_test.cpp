@@ -2456,7 +2456,8 @@ TEST_CASE("flag watcher: a hold tells of another player's value just before it l
   std::vector<std::uint32_t> told;  // our game's value at each call
   HoldFlagStore store(
       game_store, [&hold](FlagKey key) { return hold && key == kDoor; },
-      [&](const proto::FlagEntry& e) {
+      [&](const proto::FlagEntry& e, bool refused) {
+        CHECK_FALSE(refused);
         if (e.key == kDoor) told.push_back(game_store.get(kDoor));
       });
   FlagWatcher w(shared(), FlagRole::player);

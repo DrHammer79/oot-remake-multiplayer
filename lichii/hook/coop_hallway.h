@@ -69,9 +69,10 @@ std::string TheirLine(const Verdict& v);
 // Each game's loaded hallway follows its turn flag live: the room graph gives it to the corridor's `Twist` plug and to
 // the eye's relief every update (Room_23_Prefab_da46, Room_26_Prefab_2a87: HoldGameDataGetBoolSimple through a gate
 // with UpdateOnce 0), and the corridor's AI runs its own turn whenever `Twist` differs from the state it is in: the
-// flag is the state. (The eye switch gets the flag too, and asks the turn event for it: Follow below.) So another player's turn needs only the flag, and it waits here only
-// while a turn would go round our Link, or while an event of ours runs (our own turn's flow reads the flag and writes
-// its opposite: a flag that lands before that read would turn the hallway back).
+// flag is the state. (The eye switch gets the flag too, and asks the turn event for it: Follow below.) So another
+// player's turn needs only the flag, and it waits here only while a turn would go round our Link, or while an event of
+// ours runs (our own turn's flow reads the flag and writes its opposite: a flag that lands before that read would turn
+// the hallway back).
 
 // The hallway whose turn `hash` holds: 0 west (TwistedCorridor_A_02, and _A_03/_A_04, the steps the same flow
 // Dm_ForestTemple_0005 writes), 1 east (TwistedCorridor_A_01, Dm_ForestTemple_0007); none for any other flag. The
@@ -96,18 +97,22 @@ bool TurnWaits(int hallway, const Here& here);
 // state as it takes an arrow: it raises `isHit`, which is the turn event's trigger. So a turn flag we wrote made our
 // game play the turn too, and that turn wrote the opposite flag for everyone. Our asks of that hallway's turn that
 // follow such a write are refused until they stop; the eye has then taken the new state, and the next hit is a real one.
-// Counted in frames, not time: a game that is held asks nothing and must not use the window up.
+// Counted in frames in which our world runs, not in time: a game that is held or stands under a menu asks nothing, and
+// must not use the window up (the flag is written under a menu too).
 class Follow {
 public:
     static constexpr std::uint64_t kFirstAsk = 120;  // no ask this long after the write: none is coming
     static constexpr std::uint64_t kQuiet = 45;      // no ask this long after the last refused one: they stopped
     static constexpr std::uint64_t kLongest = 400;   // never longer than this (a refused ask came for 2.5 s in a run)
     // Another player's turn of `hallway` is being written into our game.
-    void Written(int hallway, std::uint64_t frame);
+    void Written(int hallway);
+    // Our game did not take that write (it is tried again): the window is as it was before it.
+    void NotTaken(int hallway);
     // Our game asks the turn of `hallway`: whether it only follows that write.
-    bool Refuses(int hallway, std::uint64_t frame);
-    // Once a frame: how many asks were refused, for the log, said once a hallway's window is over.
-    std::vector<std::string> Frame(std::uint64_t frame);
+    bool Refuses(int hallway);
+    // Once a frame (`world_runs`: no menu has our world standing): how many asks were refused, for the log, said once a
+    // hallway's window is over.
+    std::vector<std::string> Frame(bool world_runs);
 
 private:
     struct One {
@@ -116,8 +121,10 @@ private:
         std::uint64_t last_ask = 0;
         std::uint32_t refused = 0;
     };
-    static bool Over(const One& one, std::uint64_t frame);
+    bool Over(const One& one) const;
+    std::uint64_t frame_ = 0;  // frames in which our world ran
     std::array<One, 2> of_{};
+    std::array<One, 2> before_{};  // each window before its last Written
 };
 
 // Says in the log when one of our loaded hallways' flags changed: by our own turn, or taken over from another player.
@@ -151,9 +158,10 @@ private:
 // queues its lines. False when co-op is off or nothing is known.
 bool RefuseAsk(std::string_view event);
 // Another player's value of a turn flag is about to be written into our loaded temple (`now`: our game's value).
-void NoteTheirTurn(std::uint32_t hash, std::optional<bool> now, bool to);
-// Once a frame of the game; the log lines due.
-std::vector<std::string> FollowFrame();
+// `refused`: our game did not take the write it was just told of.
+void NoteTheirTurn(std::uint32_t hash, std::optional<bool> now, bool to, bool refused);
+// Once a frame of the game (`world_runs`: Follow::Frame); the log lines due.
+std::vector<std::string> FollowFrame(bool world_runs);
 // Players who cannot move now, bit n for player n (set once a frame by the down-but-not-out glue).
 void SetCannotMove(std::uint32_t mask);
 // The lines queued since the last call: ours for the chat box, theirs to send as chat.

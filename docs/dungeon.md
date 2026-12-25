@@ -338,9 +338,9 @@ their own event, dead: the down-but-not-out code's `UnseenWhy`, the same set ene
   and its AI takes a `BootUp` that is not its own state (an exclusive OR) as it takes an arrow: it raises `isHit`, the
   trigger of the room's turn event. So the other player's flag made our game play the turn too, and that turn wrote the
   opposite flag for everyone: both hallways ended as they began. Now each turn flag another player's game changes here is
-  noted just before it is written (`HoldFlagStore`'s `passing`), and our game's asks of that hallway's turn that follow are
+  noted just before it is written (`HoldFlagStore`'s `Passing`), and our game's asks of that hallway's turn that follow are
   refused with no notice until they stop (`CoopHallway::Follow`: the first within 120 frames, over 45 frames after the
-  last, 400 at most). A real hit after that turns the hallway. Log: `coop: hallway: our west eye asked the turn after
+  last, 400 at most; frames in which a menu has our world standing do not count). A real hit after that turns the hallway. Log: `coop: hallway: our west eye asked the turn after
   another player's (N asks): not run`. The test tool's `flag` write is not another player's turn: the game it is made in
   still plays the turn and toggles the flag back, so test with a real shot. Open: an east eye still under its ice takes
   no `BootUp` (`isDissableHit`); whether it asks once the ice is gone, after the window, is not known.
