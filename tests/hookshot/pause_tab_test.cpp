@@ -2704,7 +2704,7 @@ TEST_CASE("pause tab: Auto-rejoin's row shows Trying... while a drop is tried, w
     CHECK(DetailLines(idle)[3].value == "On");
 }
 
-TEST_CASE("pause tab: row 429: the lists' names are measured, their values teach the scale (coop_pause_tab_module FitPut)") {
+TEST_CASE("pause tab: row 429, A386: the lists' names and values are told from other panes (coop_pause_tab_module FitPut)") {
   // every list's row as the module names it (Pa_Coop_00 the browser, Pa_Settings_00, Pa_CoopMinus_00 the - page)
   for (const char* page : {"Pa_Coop_00", "Pa_Settings_00", "Pa_CoopMinus_00"}) {
     const std::string row = std::string(page) + "/Pa_List_03/";
@@ -2719,8 +2719,6 @@ TEST_CASE("pause tab: row 429: the lists' names are measured, their values teach
     CHECK_FALSE(RowValuePane(p));
   }
   CHECK(kPaneTextWidth == 0x13c);
-  CHECK(kPaneTextLeft == 0x134);
-  CHECK(kPaneTextHeight == 0x140);
 }
 
 // --- design-menu-ux G3a: the - menu's Multiplayer tab draws co-op's menu's tree (3.1, 3.2) ---

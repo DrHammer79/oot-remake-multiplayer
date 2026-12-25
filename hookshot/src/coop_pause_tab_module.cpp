@@ -370,18 +370,10 @@ struct LiveSlot {
     std::string fit_for;
     std::size_t fit_n = 0;
     bool fit_done = false;
-    bool said_no_width = false;   // (row 429: the row's 'no width kept' said once)
-    std::string learned_for;    // (row 429: a list value's words its drawn width was read for, FitPut; read once each)
-    bool said_box = false;      // (rows-0131: the kept box read not as the game keeps it, said once)
     bool fit_brief = false;     // the words' brief tag shown in place of their tag (FitPut: the two were too wide)
 };
 std::mutex g_live_mutex;        // the slots (the pages' updates come on several threads)
 LiveSlot g_live[kLiveSlots];
-// Row 429: the font's scale on the lists' rows, learned on their values (FitPut), for the language it was learned in
-// (another language may draw another font). g_live_mutex.
-CoopTextFit::FontScale g_row_scale;
-const CoopI18n::Lang* g_row_scale_lang = nullptr;
-bool g_row_scale_said = false;
 
 // The slot's placeholder, looked up again for each opening of the pages (the reference the game makes for it now): a
 // message file loaded again (another language, the archive reloaded) is found where it is now, never written through
@@ -441,11 +433,12 @@ bool LiveLookup(void* ctx, int slot, std::uint64_t gen) {
 // set again even when it shows these words (another pane given the same placeholder). True when shown.
 bool LiveTextIn(void* ctx, std::uint64_t layout, const std::string& path, LiveSlot& l, const std::string& utf8,
                 bool force = false);
+constexpr const char* kTitlePane = "Pa_CoopMinus_00/Pa_CoopTitle_00/Pa_Name_00/T_Name_00";   // (the - page's title)
 thread_local const char* g_live_why = "";   // (why LiveTextIn last returned false: named in the Customize line)
 
 bool FitPut(void* ctx, std::uint64_t layout, const std::string& path, LiveSlot& l, const std::string& words,
             const std::function<bool(const std::string&)>& put, const std::string& tail = "",
-            const std::string& brief = "");   // (below: after TextPaneAt)
+            const std::string& brief = "", float room = 0.0f);   // (below: after TextPaneAt)
 // The text pane at `path` ("Part/Part/Pane") of `layout`, found as the game's pane-text call finds each pane it sets:
 // the game's path lookup (kPathFind: the last part's layout and the pane's name there), then the pane by that name
 // (kPaneByName). 0 when there is none (g_live_why says why). Uses the scratch memory: nothing of the caller's kept there.
@@ -475,68 +468,43 @@ std::uint64_t TextPaneAt(void* ctx, std::uint64_t layout, const std::string& pat
 // Words that end in a `tail` the player must read whole (ListLine::name_tail: a setting's " (restart)", a heading's
 // page line) are cut before it, never in it (CoopTextFit::FitShown, menu-restart-c41); with a `brief` tag, too wide
 // whole, the brief one takes the tail's place first (read again), and only then are the words before it cut.
+// A list row's name and value and the page's title (`room` given: CoopTextFit::RowRoom, kTitleRoom) are measured with the game's font before they are set
+// (CoopTextFit::FitRow): the pane's kept width is not theirs.
 bool FitPut(void* ctx, std::uint64_t layout, const std::string& path, LiveSlot& l, const std::string& words,
-            const std::function<bool(const std::string&)>& put, const std::string& tail, const std::string& brief) {
+            const std::function<bool(const std::string&)>& put, const std::string& tail, const std::string& brief,
+            float room) {
+    if (room > 0.0f && (RowNamePane(path) || RowValuePane(path) || path == kTitlePane)) {
+        const std::string fitted = CoopTextFit::FitRow(words, tail, brief, room, [](const std::string& t) { return CoopNativeUi::Width(t); });
+        if (fitted != words && l.fit_for != words) {
+            LOG_INFO(Core, "coop: pause tab: {} measured {:.0f} wide in a room of {:.0f}: cut to {} of {} bytes", path,
+                     static_cast<float>(CoopNativeUi::Width(words)) * CoopTextFit::kRowScale, room, fitted.size(), words.size());
+        }
+        l.fit_for = words;
+        return put(fitted);
+    }
     if (l.fit_for != words) l.fit_for = words, l.fit_n = 0, l.fit_done = false, l.fit_brief = false;
     const std::string shown = CoopTextFit::FitShown(words, tail, brief, l.fit_brief, l.fit_n);
     const bool drawn_before = l.shown == shown;   // (the game drew these words already: its width is theirs)
     if (!put(shown)) return false;
-    // Row 429: a list value's drawn width teaches the font's scale on the lists' rows (once for each words it shows),
-    // whatever its own fit needs: the names beside it are measured by it.
-    const bool learn = drawn_before && RowValuePane(path) && l.learned_for != shown;
-    if (!learn && (l.fit_done || !drawn_before || words.size() <= 4)) return true;
+    if (l.fit_done || !drawn_before || words.size() <= 4) return true;
     const std::uint64_t pane = TextPaneAt(ctx, layout, path);
     if (pane == 0) return true;
     const float kept = Read<float>(pane + kPaneTextWidth);
     const float box = Read<float>(pane + kPaneBoxWidth);
-    if (kept > 0.0f && !CoopTextFit::CentredBoxReads(Read<float>(pane + kPaneTextLeft), kept) && !l.said_box) {
-        // (the offsets read something else than the game's kept box: no scale is learned from it; said once a row)
-        l.said_box = true;
-        LOG_WARNING(Core, "coop: pause tab: {}: its kept box (+{:#x}..+{:#x}) reads {:.1f} {:.1f} {:.1f} {:.1f}, not a "
-                    "centred box (left -width/2): not the game's kept box?", path, kPaneTextBox, kPaneTextHeight,
-                    Read<float>(pane + kPaneTextLeft), Read<float>(pane + kPaneTextBox + 4), kept,
-                    Read<float>(pane + kPaneTextHeight));
-    }
-    if (learn) {
-        l.learned_for = shown;
-        if (CoopI18n::Current() != g_row_scale_lang) g_row_scale = {}, g_row_scale_lang = CoopI18n::Current();
-        if (!l.said_box && g_row_scale.Learn(kept, CoopNativeUi::Width(shown)) && !g_row_scale_said) {
-            g_row_scale_said = true;
-            LOG_INFO(Core, "coop: pause tab: the lists' rows' font scale {:.4f} a measure unit (learned on {}: '{}' "
-                     "drew {:.1f} wide)", g_row_scale.Of(1000) / 1000.0f, path, shown, kept);
-        }
-        if (l.fit_done || words.size() <= 4) return true;
-    }
-    // A list row's name: the game keeps no width for its left-aligned words, so they are measured with the font's
-    // scale its values taught (none yet: read again at the next set).
-    const bool measured = !(kept > 0.0f) && RowNamePane(path);
-    const float drawn = measured ? g_row_scale.Of(CoopNativeUi::Width(shown)) : kept;
-    if (!(drawn > 0.0f) || !(box > 10.0f)) {
-        // Row 429: the game keeps no width (+0x13c) for left-aligned text. Said once per row with the pane's kept box,
-        // so a run shows it (a list row's name: until a value of the lists taught the font's scale).
-        if (!l.said_no_width) {
-            l.said_no_width = true;
-            LOG_INFO(Core, "coop: pause tab: {} not fitted yet: the game keeps no width for it (+{:#x} {:.1f}, box {:.1f}; "
-                     "kept box {:.1f} {:.1f} {:.1f} {:.1f}){}", path, kPaneTextWidth, kept, box,
-                     Read<float>(pane + kPaneTextLeft), Read<float>(pane + kPaneTextBox + 4), kept,
-                     Read<float>(pane + kPaneTextHeight),
-                     RowNamePane(path) ? " - measured once the lists' font scale is learned" : "");
-        }
-        return true;
-    }
-    if (!measured && box < drawn * 0.5f) {   // (a box read under half the drawn words: not the pane's real width; nothing cut, said once)
+    if (!(kept > 0.0f) || !(box > 10.0f)) return true;   // (left-aligned words: the game keeps no width)
+    if (box < kept * 0.5f) {   // (a box read under half the drawn words: not the pane's real width; nothing cut, said once)
         l.fit_done = true;
-        LOG_INFO(Core, "coop: pause tab: {} drew {:.0f} wide, its box read {:.0f}: not trusted, left whole", path, drawn, box);
+        LOG_INFO(Core, "coop: pause tab: {} drew {:.0f} wide, its box read {:.0f}: not trusted, left whole", path, kept, box);
         return true;
     }
-    if (const std::size_t n = CoopTextFit::LettersForWidth(shown, drawn, box); n == 0) {
+    if (const std::size_t n = CoopTextFit::LettersForWidth(shown, kept, box); n == 0) {
         l.fit_done = true;
     } else if (!l.fit_brief && !brief.empty() && CoopTextFit::FitShown(words, tail, brief, true, 0) != shown) {
         l.fit_brief = true;   // (the brief tag first: the words before it may fit whole beside it)
-        LOG_INFO(Core, "coop: pause tab: {} {} {:.0f} wide in a box of {:.0f}: its tag made brief", path, measured ? "measured" : "drew", drawn, box);
+        LOG_INFO(Core, "coop: pause tab: {} drew {:.0f} wide in a box of {:.0f}: its tag made brief", path, kept, box);
     } else {
         l.fit_n = n;
-        LOG_INFO(Core, "coop: pause tab: {} {} {:.0f} wide in a box of {:.0f}: cut to {} letters", path, measured ? "measured" : "drew", drawn, box, n);
+        LOG_INFO(Core, "coop: pause tab: {} drew {:.0f} wide in a box of {:.0f}: cut to {} letters", path, kept, box, n);
     }
     return true;
 }
@@ -2016,7 +1984,7 @@ constexpr const char* kMinusNotePath = "Pa_CoopMinus_00/Pa_CoopNote_00/T_Message
 // Pa_CoopTitle_00, a part of PaActorInfo_00: its name PaActorName_00's T_Name_00 over its underline), its words through
 // Coop_Minus_23. An older pack (no title): none, as 0.12.0.
 constexpr int kMinusTitleSlot = kMinusSlots + 2;
-constexpr const char* kMinusTitlePath = "Pa_CoopMinus_00/Pa_CoopTitle_00/Pa_Name_00/T_Name_00";
+constexpr const char* kMinusTitlePath = kTitlePane;
 std::array<LiveSlot, kMinusSlots + 3> g_minus_live{};
 std::uint64_t g_minus_help = 0;     // Pa_CoopHelp_00's pane (LookMinusPage; 0: an older pack). g_mutex
 std::string g_minus_help_text;      // the help shown ("" none: hidden), MinusWords. g_mutex
@@ -2748,10 +2716,11 @@ void MinusWords(void* ctx, std::uint64_t layout, std::uint64_t gen, int tab) {
         // (a row's or a line's words fitted to their pane by the width the game drew them: FitPut, one rule for every
         // text box of our pages)
         const auto fit_put = [&](int slot, const std::string& path, const std::string& words,
-                                 const std::string& tail = "", const std::string& brief = "") {
+                                 const std::string& tail = "", const std::string& brief = "",
+                                 float room = 0.0f) {
             return FitPut(
                 ctx, layout, path, g_minus_live[static_cast<std::size_t>(slot)], words,
-                [&](const std::string& shown) { return put(slot, path, shown); }, tail, brief);
+                [&](const std::string& shown) { return put(slot, path, shown); }, tail, brief, room);
         };
         for (std::size_t k = 0; k < texts.size(); ++k) {
             if (texts[k].empty()) continue;
@@ -2797,9 +2766,11 @@ void MinusWords(void* ctx, std::uint64_t layout, std::uint64_t gen, int tab) {
             }
             char path[64];
             std::snprintf(path, sizeof path, "Pa_CoopMinus_00/Pa_List_%02d/T_Option_00", p);
-            const bool named = fit_put(kRows + 2 * p, path, line.name, line.name_tail, line.name_brief);
+            const bool named = fit_put(kRows + 2 * p, path, line.name, line.name_tail, line.name_brief,
+                                       CoopTextFit::RowRoom(true, !line.value.empty() || (pickable >> i & 1u) != 0, false));
             std::snprintf(path, sizeof path, "Pa_CoopMinus_00/Pa_List_%02d/T_Text_00", p);
-            const bool valued = fit_put(kRows + 2 * p + 1, path, line.value.empty() ? std::string(" ") : line.value);
+            const bool valued = fit_put(kRows + 2 * p + 1, path, line.value.empty() ? std::string(" ") : line.value,
+                                        "", "", CoopTextFit::RowRoom(false, true, line.arrows));
             if (!named || !valued) line.name.clear(), pickable &= ~(1u << i);   // (a line without its words: not shown)
             if (!line.name.empty()) {   // (design-menu-ux G1: a chat name in its player's colour, the time dim, "New" gold)
                 if ((CoopMenuTint::IsPlayer(line.tint) || CoopMenuTint::IsPlayer(line.value_tint)) && !self_known) {
@@ -2813,7 +2784,7 @@ void MinusWords(void* ctx, std::uint64_t layout, std::uint64_t gen, int tab) {
                 TintListText(ctx, l, 1, line.value_tint, self_number);
             }
         }
-        if (!title.empty() && !fit_put(kMinusTitleSlot, kMinusTitlePath, title)) title.clear();   // (not set: hidden)
+        if (!title.empty() && !fit_put(kMinusTitleSlot, kMinusTitlePath, title, "", "", CoopTextFit::kTitleRoom)) title.clear();   // (not set: hidden)
         g_minus_live[kMinusHelpSlot].room = kHelpPlaceholder;
         if (!help.empty() && !put(kMinusHelpSlot, kMinusHelpPath, help)) help.clear();   // (no caption: none shown)
     }

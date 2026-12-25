@@ -1110,6 +1110,17 @@ std::string HelpText(const std::string& utf8, std::size_t width_max, std::size_t
     return text;
 }
 
+namespace {
+// Does a sentence end right before byte `i`: ". ", "! ", "? ", or one of the Chinese stops?
+bool SentenceEnd(const std::string& s, std::size_t i) {
+    if (i >= 1 && i < s.size() && (s[i] == ' ' || s[i] == '\n'))
+        if (const char c = s[i - 1]; c == '.' || c == '!' || c == '?') return true;
+    if (i < 3) return false;
+    const std::string_view last = std::string_view(s).substr(i - 3, 3);
+    return last == "\xE3\x80\x82" || last == "\xEF\xBC\x81" || last == "\xEF\xBC\x9F";
+}
+}  // namespace
+
 std::vector<std::string> LinePages(const std::string& utf8, std::size_t letters, std::size_t bytes) {
     std::vector<std::string> out;
     const auto blank = [&](std::size_t i) { return utf8[i] == ' ' || utf8[i] == '\n'; };
@@ -1123,6 +1134,14 @@ std::vector<std::string> LinePages(const std::string& utf8, std::size_t letters,
         if (end < utf8.size() && !blank(end)) {   // (a word left whole when a space is in the page's second half)
             const std::size_t space = utf8.find_last_of(" \n", end);
             if (space != std::string::npos && space > at && (space - at) * 2 >= end - at) end = space;
+        }
+        if (end < utf8.size()) {   // (more follows: the page ends with a sentence when one ends in its second half)
+            for (std::size_t i = end; i > at && (i - at) * 2 >= end - at; --i) {
+                if (SentenceEnd(utf8, i)) {
+                    end = i;
+                    break;
+                }
+            }
         }
         if (end == at) {   // (no letter fits: one, so the loop moves on)
             std::size_t n = 1;
