@@ -4909,11 +4909,13 @@ void Menu::DifficultyLines(std::vector<Line>& out) const {
         return std::to_string(life) + "% / " + std::to_string(damage) + "%";
     };
     if (difficulty_.connected) {   // (read only: what the game plays with now)
-        out.push_back({Action("In force: enemies", pair(values.hp_pct, values.damage_pct), true), Act::kDifficultyNow,
-                       help("Enemy life / damage now.")});
-        out.push_back({Action("In force: bosses", pair(values.boss_hp_pct, values.boss_damage_pct), true),
-                       Act::kDifficultyNow,
-                       "Boss life / damage now. A boss fight keeps the values it had at the boss's first hit."});
+        Line enemies{Info(Action("In force: enemies", pair(values.hp_pct, values.damage_pct))), Act::kDifficultyNow,
+                     help("Enemy life / damage now.")};
+        Line bosses{Info(Action("In force: bosses", pair(values.boss_hp_pct, values.boss_damage_pct))), Act::kDifficultyNow,
+                    "Boss life / damage now. A boss fight keeps the values it had at the boss's first hit."};
+        enemies.read = bosses.read = true;
+        out.push_back(enemies);
+        out.push_back(bosses);
     }
     if (shown.preset == CoopDifficulty::Preset::custom && !guest) {
         out.push_back({PageRow("Custom values", ""), Act::kOpenCustomDifficulty,

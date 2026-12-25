@@ -1991,6 +1991,7 @@ std::array<ListLine, kLinePanes> g_minus_lines{};       // (g_mutex) the lines s
 // menu's selection or a field's key; -1 none), whether the list's moves are co-op's menu's own (raw: its pick then,
 // else the Page's line while the list has the pad, read at each update: ApplyMinusPage)
 std::uint32_t g_minus_pickable = 0;
+std::uint32_t g_minus_unusable = 0;   // (rows that cannot be used now: dim)
 int g_minus_words_picked = -1;
 bool g_minus_raw = false;
 std::array<float, kLinePanes> g_minus_line_alpha{};      // (g_mutex) each line's alpha as last worked out (ApplyMinusPage)
@@ -2217,7 +2218,7 @@ void LookMinusPage(void* ctx, std::uint64_t layout, std::uint64_t gen) {
     g_minus_page = 0, g_minus_part = 0, g_minus_buttons = {}, g_minus_row_frames = {}, g_minus_line_frames = {};
     g_minus_hide.clear();
     g_minus_vis = -1, g_minus_page_tab = -1, g_minus_shown_rows = ~0u, g_minus_rows_ms = 0;
-    g_minus_cursor_set = false, g_minus_pickable = 0, g_minus_words_picked = -1, g_minus_raw = false;
+    g_minus_cursor_set = false, g_minus_pickable = 0, g_minus_unusable = 0, g_minus_words_picked = -1, g_minus_raw = false;
     g_minus_texts = {};
     g_map_hide = false, g_minus_on = false;   // (a new opening: nothing of ours shown yet)
     ++g_minus_live_epoch;                     // (its panes' texts set again: MinusWords)
@@ -2420,7 +2421,7 @@ int ApplyMinusPage(void* ctx, std::uint64_t gen) {
     if (tab < 0) return -1;   // (leaving: its rows as they were)
     if (tab != g_minus_page_tab) {   // (another tab: its rows read again before they show)
         g_minus_page_tab = tab, g_minus_rows_ms = 0, g_minus_shown_rows = ~0u, g_minus_cursor_set = false;
-        g_minus_pickable = 0, g_minus_words_picked = -1, g_minus_raw = false;   // (the last tab's pick not this one's cursor)
+        g_minus_pickable = 0, g_minus_unusable = 0, g_minus_words_picked = -1, g_minus_raw = false;   // (the last tab's pick not this one's cursor)
         g_minus_texts = {}, g_minus_help_text.clear(), g_minus_note_text.clear(), g_minus_title_text.clear();
     }
     if (const bool note = !g_minus_note_text.empty(); g_minus_note != 0) {
@@ -2485,7 +2486,7 @@ int ApplyMinusPage(void* ctx, std::uint64_t gen) {
     }
     // (owner6 review: the bright line is the framed one: a heading or note the menu reports picked is neither framed nor lit)
     for (int i = 0; i < kLinePanes; ++i) {
-        g_minus_line_alpha[static_cast<std::size_t>(i)] = CoopPauseTab::MinusLineAlpha(i, g_minus_pickable, framed, list_now);
+        g_minus_line_alpha[static_cast<std::size_t>(i)] = CoopPauseTab::MinusLineAlpha(i, g_minus_pickable, framed, list_now, g_minus_unusable);
     }
     // (P1: each slot's pane shows the line MapLines put there, drawn by its kind (CoopTabLayout::LookOf): the value's
     // box, the arrows (both on a choice, the right one alone on a button); the line picked bright)
@@ -2523,7 +2524,7 @@ int ApplyMinusPage(void* ctx, std::uint64_t gen) {
     FadeVisible(ctx, g_minus_card, g_minus_card_vis, true);
     FadeVisible(ctx, g_minus_deco, g_minus_deco_vis, g_minus_foot_want);
     ApplyPageKeys(ctx, g_minus_keys_want, g_minus_line_alpha[g_minus_keys_bare ? 1 : 0], g_minus_keys_which);
-    // (the rows: the framed one bright, the others a little dim, all dimmed while the list has the pad)
+    // (the rows: the framed one and the open section's bright, the others a little dim)
     for (int r = 0; r < kRows; ++r) {
         const std::size_t k = static_cast<std::size_t>(r);
         const float alpha = CoopPauseTab::MinusRowAlpha(cursor, r);
@@ -2612,7 +2613,7 @@ void MinusWords(void* ctx, std::uint64_t layout, std::uint64_t gen, int tab) {
     if (mods) {
         CoopPauseMenu::View mv;
         if (CoopModsTab::View(&mv, &raw_back)) {
-            menu_list(mv, -1, &g_minus_mods_top, "Mods"), menu_help = mv.help, mods_title = mv.title;
+            menu_list(mv, -1, &g_minus_mods_top, "Mods"), menu_help = mv.help;
             for (const CoopPauseMenu::Row& r : mv.rows) {
                 mods_pickable.push_back(r.kind != CoopPauseMenu::RowKind::kHeading && r.kind != CoopPauseMenu::RowKind::kNote);
             }
@@ -2850,7 +2851,11 @@ void MinusWords(void* ctx, std::uint64_t layout, std::uint64_t gen, int tab) {
     g_page.SetMinusPageable(lobby && in_list);   // (G3b: ZL / ZR, the Lobby's Players' pages and the chat's views)
     for (int i = 0; i < kLinePanes; ++i) g_minus_lines[static_cast<std::size_t>(i)] = lines[static_cast<std::size_t>(i)];
     // (the cursor's part of what was read: the frames and the alphas from it at each update, ApplyMinusPage)
-    g_minus_pickable = pickable, g_minus_words_picked = picked, g_minus_raw = raw;
+    std::uint32_t unusable = 0;
+    for (std::size_t i = 0; i < lines.size() && i < 32; ++i) {
+        if (lines[i].unusable) unusable |= 1u << i;
+    }
+    g_minus_pickable = pickable, g_minus_unusable = unusable, g_minus_words_picked = picked, g_minus_raw = raw;
 }
 
 CoopPauseTab::CharactersHop g_hop;
