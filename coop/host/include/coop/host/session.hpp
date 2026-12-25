@@ -332,6 +332,12 @@ class Session {
   std::vector<FlagKey> take_own_count_drops() {
     return watcher_ ? watcher_->take_own_count_drops() : std::vector<FlagKey>{};
   }
+  // Emulator thread only: FlagWatcher::give_back. False when flags are not shared.
+  bool give_back(FlagKey count) {
+    if (!watcher_) return false;
+    watcher_->give_back(count);
+    return true;
+  }
   // Emulator thread only: FlagWatcher::guard_count (issue 89, the Gold
   // Skulltula tokens). False when flags are not shared.
   bool guard_count(FlagKey count, std::span<const FlagKey> sources) {

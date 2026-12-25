@@ -1477,6 +1477,19 @@ TEST_CASE("count changes: passed to the host once its table is in, its ack kept 
   CHECK(h.session.stats().count_repeats == 1);
 }
 
+TEST_CASE("count changes: a host's own give-back is named to the others before the total: no find") {
+  Harness h;
+  h.join(1, "Link");
+  h.join(2, "Zelda");
+  h.receive(1, FlagSnapshot{0, 1, {count_total(8, 1)}}, kChannelProgress);
+  h.clear();
+  FlagDelta d = count_change(0xaau, 4, 1);
+  d.entry.kind = FlagKind::count_back;
+  h.receive(1, d, kChannelProgress);
+  CHECK(messages_of<FlagOrigin>(h, 2) == std::vector{FlagOrigin{1, {d.entry}}});
+  CHECK(messages_of<FlagState>(h, 2) == std::vector{FlagState{1, {count_total(8, 2)}}});
+}
+
 TEST_CASE("count changes: a host gone before its ack: the new host gets the change, one gone after it does not") {
   for (const bool acked : {false, true}) {
     CAPTURE(acked);
