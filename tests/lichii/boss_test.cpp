@@ -798,11 +798,17 @@ TEST_CASE("boss: fix-boss-intro-unmade-0143: our own fight's floor is kept, an i
 
 TEST_CASE("boss: Phantom Ganon's appear flag from another player is put back in a save that never met him") {
     CoopBoss::StaleBossFlags stale;
+    // SageOfForest_IsBefore_Step08 is 1 until his death: it says nothing about having met him.
     std::set<std::string> set{"ForestTemple_SageOfForest_BossAppearance", "SageOfForest_IsBefore_Step08"};
+    std::optional<std::string> step = "Step06_2";
     const auto is_set = [&](std::string_view n) { return set.contains(std::string(n)); };
+    const auto quest = [&](std::uint32_t hash) -> std::optional<std::uint32_t> {
+        if (hash != 0xa9632ccau || !step) return std::nullopt;  // SageOfForest
+        return coop::protocol::flag_hash(*step);
+    };
     const auto load = [&](const Vec& at, bool session = true) {
-        stale.Check(std::nullopt, std::nullopt, is_set);
-        return stale.Check(std::string("ForestTemple"), at, is_set, session);
+        stale.Check(std::nullopt, std::nullopt, is_set, session, quest);
+        return stale.Check(std::string("ForestTemple"), at, is_set, session, quest);
     };
     const Vec outside{0.0f, 0.0f, 0.0f};
     const auto out = load(outside);
@@ -811,7 +817,18 @@ TEST_CASE("boss: Phantom Ganon's appear flag from another player is put back in 
     CHECK_FALSE(CoopBoss::StaleBossFlags::IsIntroMend(out[0]));
     CHECK(load(outside, false).empty());      // solo or co-op idle: nothing changes
     CHECK(load(Forest().arrive).empty());     // in the boss room: maybe a real fight
-    set.erase("SageOfForest_IsBefore_Step08");  // met here (a Game Over in the fight, or beaten): his own flag
+    step = "Step07";  // the room's area, just before his appearance
+    CHECK(load(outside).size() == 1);
+    // Met here, the fight left alive (IsBefore_Step08 still 1): the room has no asker, only this flag makes him.
+    step = "Step08";
+    CHECK(load(outside).empty());
+    step = "Step09";  // beaten
+    CHECK(load(outside).empty());
+    step = "Complete";
+    CHECK(load(outside).empty());
+    step = "no such step";
+    CHECK(load(outside).empty());
+    step.reset();  // the quest not read
     CHECK(load(outside).empty());
 }
 
