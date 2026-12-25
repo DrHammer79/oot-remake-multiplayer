@@ -66,6 +66,11 @@ bool OwnStep(const Quest& quest, std::int32_t rank);
 // (also for a quest not shared, or a value not in its list).
 std::uint32_t OutOfFight(std::uint32_t quest_hash, std::uint32_t value);
 
+// fix-respawn-no-escape: the first quest `value` (our GameData) holds at one of its own (fight) steps, or null: those
+// steps arm the game's NoEscape box (GameSafetyMgr), so a move of our Link out of that fight's room has the game ask
+// OutOfNoEscapeArea ("Cannot exit right now.") and warp him back in.
+const Quest* InOwnFight(const std::function<std::optional<std::uint32_t>(std::uint32_t)>& value);
+
 // Every shared quest, sorted by hash.
 std::span<const Quest> Quests();
 
