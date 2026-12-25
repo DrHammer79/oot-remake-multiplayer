@@ -8,6 +8,7 @@
 // menu, where all of it began.
 #pragma once
 
+#include <functional>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -108,6 +109,9 @@ bool NameOk(std::string_view name);
 // characters.
 bool PasswordOk(std::string_view password);
 
+// Trial of Courage: whether a run has arena shrines with no trial_shrines line (coop_rogue_shrine_game.h).
+inline constexpr bool kTrialShrinesByDefault = true;
+
 struct Options {
     std::string name = "Player";   // coop.ini name
     std::string colour;            // coop-options.ini color ("": the player number's); a tunic name, or the
@@ -147,11 +151,16 @@ struct Options {
     // trial_kit = <key> (design-trial-hero-kits-0153: the kit of our own next run, coop_rogue_kits.h; no line: the
     // Starter kit). Each player's own, a guest's too.
     std::string trial_kit;
+    // trial_shrines = on / off (design-trial-arena-shrines-0153: arena shrines in the runs this game starts; the Shrines
+    // row; no line: the default)
+    bool trial_shrines = kTrialShrinesByDefault;
     coop::protocol::HvSettings hv;   // heroes_villains, hv_* (the host's Heroes vs Villains: coop_hv_mode.h; no line:
                                      // the default)
     bool same_network_open = true;    // the host's: on, the default, players from a private address join without
                                       // the join password; off (same_network_password = on), they need it too
     bool auto_rejoin = false;      // auto_rejoin (join the last friend's game again by itself: coop_auto_rejoin.h)
+    bool match_host_mods = true;   // match_host_mods = off (a guest's mods are not switched to the host's:
+                                   // coop_match_host.h; on, the default: no line)
     // LICHII_COOP_COME_BACK (design-join-load-place-0142 phase 3, "Come back where I left"): on unless 0; "start" (a
     // hand-set line, the design's fallback: the start point only, no place move) is kept as it is while on.
     bool come_back = true;
@@ -219,8 +228,8 @@ struct Options {
     // game's own) as Write.
     void WriteChanges(const Options& base, std::string& coop_ini, std::string& options_ini) const;
     // The settings a save puts in force at once, each only when it differs from `base` (WriteChanges' twin for the running
-    // game). A start option (LICHII_COOP_PARTY_BAR=1 with no line in coop-options.ini) is not in the menu's copy: a save
-    // of something else, or the one Host makes, must not put the menu's value over it.
+    // game). A start option (LICHII_COOP_PARTY_BAR=1 with no line in coop-options.ini) is in the menu's copy and in its
+    // base (WithLaunchSwitches), so a save of something else, or the one Host makes, does not change it.
     struct Live {
         bool voice = false, voice_mic = false, chat_key = false, map = false, name_tags = false, aim_stick = false,
              enemy_hearts = false, party_bar = false, come_back = false;
@@ -234,6 +243,20 @@ struct Options {
     // LICHII_COOP_VOICE's value while voice is on: "ptt" for push to talk, else "open" (open mic).
     std::string VoiceMode() const;
 };
+
+// `options_ini` with every switch of the menu that was set before the game started (`launched`: a launcher's, a
+// test's) written over the file's line: it wins, as at a kit start. Hosting from the menu sets every switch from the
+// menu's own values, so a value the menu never read was wiped (LICHII_COOP_CHEATS after `menu host`).
+std::string WithLaunchSwitches(
+    std::string_view options_ini, const std::function<std::optional<std::string>(const std::string&)>& launched);
+
+// Whether a saved look makes the tunic's colour the player's own: the file's `color` changed (`had` to `now`), or it is
+// not the one a launcher gave (`given`): the file's own colour picked again, or "by player number", over a launcher's.
+bool ColourTaken(const std::optional<std::string>& had, const std::optional<std::string>& now,
+                 const std::optional<std::string>& given);
+
+// The switches (Options::Environment names) that differ between what the menu showed and what it saves.
+std::vector<std::string> ChangedSwitches(const Options& shown, const Options& saved);
 
 // The join password Host makes when the host gives none (no server_password) is kept with the room name it was made for,
 // so a friend's Join again still works after the host starts again: coop-options.ini kept_password and
