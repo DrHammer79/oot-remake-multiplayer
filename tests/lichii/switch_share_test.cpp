@@ -1003,3 +1003,46 @@ TEST_CASE("switch share: sync-holes p6: a torch lit for another player does not 
     walk(true, false);
     CHECK(walk(true, false).empty());
 }
+
+TEST_CASE("switch share: timed-torch-seen: a torch that is not held is given to the look, never to the hold") {
+    const auto* t = Torch("DodongoCavern", "Obj_CandleStick_TimeExtinguish_A_01", {36.2f, 100.0f, -59.7f});
+    const auto* mine = Torch("DodongoCavern", "Obj_CandleStick_TimeExtinguish_A_01", {40.8f, 100.0f, -41.1f});
+    const std::vector<CoopTorchFlame::Torch> theirs{{0x20, t}};
+    Sharer b;
+    std::vector<proto::SwitchState> out;
+    std::vector<std::string> notes;
+    const auto tick = [&](bool my_torch, std::uint64_t now, std::set<std::uint8_t> away = {}) {
+        return b.Tick("DodongoCavern", {At(t, 0x20, false), At(mine, 0x40, my_torch)}, true, 2, now, out, notes, away);
+    };
+    CHECK(tick(false, 1000).empty());
+    CHECK(b.TakeLooks().empty());
+    b.Receive(TorchState(t, 1, true), 1000);  // also what a player who comes in later hears: it is resent
+    CHECK(tick(false, 1100).empty());         // our asker is never raised
+    CHECK(b.TakeLooks() == theirs);
+    CHECK(b.TakeFlames().empty());
+    CHECK(out.empty());
+    // The lighter's world stands still, then goes on.
+    CHECK(tick(false, 1200, {1}).empty());
+    CHECK(b.TakeLooks().empty());
+    CHECK(tick(false, 1300).empty());
+    CHECK(b.TakeLooks() == theirs);
+    // Our player lights another torch of the set: theirs is held and burns for real.
+    CHECK(tick(true, 1400).size() == 1);
+    CHECK(b.TakeLooks().empty());
+    CHECK(b.TakeFlames() == theirs);
+    // Ours is out first: let go, shown again. The lighter leaves: out.
+    CHECK(tick(false, 1500).empty());
+    CHECK(b.TakeLooks() == theirs);
+    b.Forget(1);
+    CHECK(tick(false, 1600).empty());
+    CHECK(b.TakeLooks().empty());
+    // A statue's eye is no torch: nothing to look at.
+    const CoopRoomObjects::SwitchPlug* eye = nullptr;
+    for (const auto& line : CoopRoomObjects::SwitchPlugs()) {
+        if (line.plug == "IsOn_Xm" && CoopRoomObjects::OwnGuarded(line)) eye = &line;
+    }
+    REQUIRE(eye != nullptr);
+    b.Receive(TorchState(eye, 1, true), 1700);
+    b.Tick("GerudoTrainingGround", {At(eye, 0x60, false)}, true, 2, 1700, out, notes);
+    CHECK(b.TakeLooks().empty());
+}
