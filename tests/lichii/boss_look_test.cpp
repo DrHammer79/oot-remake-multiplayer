@@ -265,10 +265,11 @@ TEST_CASE("fix-twinrova-beam-guest-0152: a sister's broom is read from the game'
     CHECK_FALSE(CoopBossLook::ReadSlots(g, kActor));
 }
 
-TEST_CASE("fix-twinrova-beam-guest-0152: Barinade aims in each game, her look is not sent") {
+TEST_CASE("fix-twinrova-beam-guest-0152: only the sisters' look is sent") {
     CHECK(CoopBossLook::SendsLook("Enemy_DungeonBoss_Koume"));
     CHECK(CoopBossLook::SendsLook("Enemy_DungeonBoss_Kotake"));
-    CHECK(CoopBossLook::SendsLook("Enemy_DungeonBoss_Volvagia"));
+    CHECK_FALSE(CoopBossLook::SendsLook("Enemy_DungeonBoss_Volvagia"));
+    CHECK_FALSE(CoopBossLook::SendsLook("Enemy_DungeonBoss_Twinrova"));
     CHECK_FALSE(CoopBossLook::SendsLook("Enemy_DungeonBoss_Barinade"));
 }
 

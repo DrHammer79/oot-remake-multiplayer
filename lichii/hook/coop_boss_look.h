@@ -4,7 +4,7 @@
 // a bone toward a place while an AI node asks for it (ExecuteLookIKActivateAndSetLookTarget, main+0x2727bb0). Koume and
 // Kotake aim their broom so (controller `Broom`), and their beam is bound to the broom's tip: it flies where the broom
 // points. A copy's own AI is held, so nothing asked there: its broom kept the bare animation's fixed pitch and its beam
-// hit the floor halfway. Volvagia's fire breath turns his head by the same node (controller `Default`).
+// hit the floor halfway. Volvagia's fire breath turns his head by the same node (controller `Default`; not sent yet, SendsLook).
 //
 // The owner reads its actor's look-IK slots and sends the ones an AI node gave a place (component 45 `look_ik`); the
 // copy makes the node's own three calls: activate when the owner's turns on, the place every frame, deactivate with the
@@ -68,8 +68,9 @@ struct Params {
 static_assert(sizeof(Params) == 0x30);
 inline constexpr std::uint32_t kKindPlace = 0x10;
 
-// fix-twinrova-beam-guest-0152: whose look its owner sends. Not Barinade's: her copy's own AI runs her beam's aim in
-// every game (its own node on the same slot), so the owner's place and end would cut into it.
+// fix-twinrova-beam-guest-0152: whose look its owner sends: the sisters' only. Before that fix no boss's look was ever
+// sent, so nothing else changes until it was seen in a game: Volvagia's (his fire breath, the same node) comes next.
+// Never Barinade's: her copy's own AI runs her beam's aim in every game, so the owner's place and end would cut into it.
 bool SendsLook(std::string_view name);
 
 // An actor's look-IK slots an AI node gave a place, on or ended (nullopt: it has none, or none was ever used). More than
