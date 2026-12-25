@@ -233,7 +233,7 @@
 
 namespace CoopObjects {
 void NoteBosses(const std::vector<Seen>& seen, const std::vector<std::pair<u64, std::string>>& owned,
-                const std::string& scene);  // issue 109, below
+                const std::string& scene, const std::optional<coop::protocol::Vec3>& link);  // issue 109, below
 void NoteBossDeleted(std::uint64_t address);  // below: the game's delete request (row 114)
 void ForgetBosses();  // below: a new session, the title or a new game run
 void LiftGateStep(CoopPuppet::Guest& guest);  // row 419: our Link's Liftable bit 2 only during a co-op carry
@@ -4184,7 +4184,7 @@ public:
         // fix-527-boss K2: our room (coop_fairy publishes it), stamped on the same clock as the walk's deletes.
         sync_.SetOurRoom(TheOurRoom().load(), server_now_us);
         const auto owned_now = sync_.Owned();
-        NoteBosses(seen, owned_now, *scene);
+        NoteBosses(seen, owned_now, *scene, player_);
         {  // design-trial-cool-abilities-0152 P1: published for IsAnothersEnemy (the Runner's area condition, any thread)
             std::set<u64> copies = sync_.Copies(server_now_us);
             AnothersEnemies& ae = TheAnothersEnemies();
@@ -13893,7 +13893,7 @@ constexpr std::uint64_t kBossesFreshUs = 1'500'000;
 } // namespace
 
 void NoteBosses(const std::vector<Seen>& seen, const std::vector<std::pair<u64, std::string>>& owned,
-                const std::string& scene) {
+                const std::string& scene, const std::optional<coop::protocol::Vec3>& link) {
     std::vector<Seen> bosses;
     std::vector<std::uint64_t> ours;
     for (const Seen& s : seen) {
@@ -13929,6 +13929,13 @@ void NoteBosses(const std::vector<Seen>& seen, const std::vector<std::pair<u64, 
         }
     }
     NoteBossLives(g_bosses, g_boss_lives);
+    if (!link) return;  // (a load: his place unread)
+    const CoopBoss::Vec at{(*link)[0], (*link)[1], (*link)[2]};
+    for (const CoopBoss::Room& room : CoopBoss::Rooms()) {
+        if (room.scene == scene && !CoopBoss::StillInside(room, at)) {
+            NoteBossesLeft(g_bosses, CoopBoss::AppearBodies(room), g_boss_lives);
+        }
+    }
 }
 
 void NoteBossDeleted(std::uint64_t address) {
@@ -13943,6 +13950,24 @@ std::optional<bool> LastBossAlive(std::span<const std::string_view> bodies) {
         return std::nullopt;
     }
     return BossAliveKept(g_bosses, bodies, g_boss_lives);
+}
+
+std::optional<bool> LastBossMade(std::span<const std::string_view> bodies) {
+    std::lock_guard lock(g_bosses_mutex);
+    const std::uint64_t now = CoopEvery::NowUs();
+    if (g_bosses_at == 0 || now < g_bosses_at || now - g_bosses_at > kBossesFreshUs) {
+        return std::nullopt;
+    }
+    return BossMade(g_bosses, bodies, g_boss_lives);
+}
+
+bool LastBossAway(std::span<const std::string_view> bodies) {
+    std::lock_guard lock(g_bosses_mutex);
+    const std::uint64_t now = CoopEvery::NowUs();
+    if (g_bosses_at == 0 || now < g_bosses_at || now - g_bosses_at > kBossesFreshUs) {
+        return false;
+    }
+    return BossAway(g_bosses, bodies, g_boss_lives);
 }
 
 bool LastBossReadDead(std::span<const std::string_view> bodies) {
