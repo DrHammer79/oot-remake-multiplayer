@@ -43,7 +43,9 @@ TEST_CASE("boss ask P1: never stuck, never another request, ours passes, no copy
     Book b;
     std::vector<Boss> bosses{{kGohma, "Enemy_DungeonBoss_Gohma", true}};
     b.Publish(bosses);
-    CHECK(b.Gate(kDie, 1 * kS) == Verdict::hold);
+    for (std::uint64_t t = 1 * kS; t < 1 * kS + CoopBossAsk::kHoldMaxUs; t += kS) {  // (asked on and on, as the game does)
+        CHECK(b.Gate(kDie, t) == Verdict::hold);
+    }
     CHECK(b.Gate(kDie, 1 * kS + CoopBossAsk::kHoldMaxUs - 1) == Verdict::hold);
     CHECK(b.Gate(kDie, 1 * kS + CoopBossAsk::kHoldMaxUs) == Verdict::held_too_long);
     // A door, a story scene, another boss's scene: untouched.
@@ -270,6 +272,11 @@ TEST_CASE("hold-reasons-a347: a wait that ends with no scene says why, once") {
     held(gone);
     gone.Publish(std::vector<Boss>{{0x7000, "Enemy_DungeonBoss_Kotake", true}});
     one(gone, "the boss is gone from our game");
+
+    Book again;  // a load or a wipe between two walks: another copy of the same name
+    held(again);
+    again.Publish(std::vector<Boss>{{kGohma + 0x100, "Enemy_DungeonBoss_Gohma", true}});
+    one(again, "the boss is gone from our game");
 
     Book over;
     held(over);

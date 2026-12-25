@@ -53,7 +53,11 @@ void Book::Publish(std::span<const Boss> bosses) {
         bool copy = false;
         bool ours = false;
         for (const Boss& b : bosses_) {
-            if (CoopBossWatch::SceneOf(b.actor, it->first)) (b.copy ? copy : ours) = true;
+            if (!CoopBossWatch::SceneOf(b.actor, it->first)) continue;
+            if (!b.copy) ours = true;
+            // (by its key: another copy of the same name, made after a load or a wipe, is not the one that waited)
+            const auto& waited = it->second.copies;
+            if (b.copy && std::find(waited.begin(), waited.end(), b.key) != waited.end()) copy = true;
         }
         if (ours) {
             it = Ended(it, "the boss is ours now, our game decides");
@@ -131,7 +135,7 @@ Verdict Book::Gate(std::string_view request, std::uint64_t now_us) {
     // design-rogue-bosses B0: a Trial run's mini-boss never plays its Appear, Die or Arrest scene (no story moves).
     if (CoopRogueBoss::TheRegistry().RefusesScene(setting)) return Verdict::trial_refused;
     std::lock_guard lock(mutex_);
-    bool copy_here = false;
+    std::vector<std::uint64_t> asked_copies;
     bool owner_asked = false;
     bool repeat = false;  // C1: the owner's ask already let a request of this copy through (a repeat: refused)
     std::uint64_t hold_max = kHoldMaxUs;
@@ -148,7 +152,7 @@ Verdict Book::Gate(std::string_view request, std::uint64_t now_us) {
             }
             return Verdict::pass;
         }
-        copy_here = true;
+        asked_copies.push_back(b.key);
         // fix-twinrova-merge-0144 P1: a DEAD copy's MiddleDemo (the sisters' merge) is held kHoldDeadUs too.
         const std::uint64_t max = scene->key == "Arrest"                                  ? kHoldArrestUs
                                   : scene->key == "MiddleDemo" && b.dead                    ? kHoldDeadUs
@@ -171,7 +175,7 @@ Verdict Book::Gate(std::string_view request, std::uint64_t now_us) {
             }
         }
     }
-    if (!copy_here) return Verdict::pass;
+    if (asked_copies.empty()) return Verdict::pass;
     if (const auto a = allowed_.find(setting);
         a != allowed_.end() && now_us >= a->second && now_us - a->second < kGlueAskUs) {
         Waited(setting, Verdict::glue_asked, now_us, true);
@@ -203,6 +207,7 @@ Verdict Book::Gate(std::string_view request, std::uint64_t now_us) {
     const std::uint64_t at = std::max<std::uint64_t>(now_us, 1);
     auto [it, fresh] = held_since_.try_emplace(std::string(setting), Held{at, at});
     it->second.last = at;
+    it->second.copies = std::move(asked_copies);
     if (!fresh && now_us >= it->second.since && now_us - it->second.since >= hold_max) {
         Waited(setting, Verdict::held_too_long, now_us, false);
         return said(Verdict::held_too_long);

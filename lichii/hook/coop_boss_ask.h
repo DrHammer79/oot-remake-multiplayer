@@ -114,6 +114,7 @@ private:
     struct Held {
         std::uint64_t since = 0;
         std::uint64_t last = 0;  // its last ask
+        std::vector<std::uint64_t> copies;  // the copies of its boss here then (actors: a new one is a new wait)
         bool let = false;  // its "waited" line was said (once per hold)
     };
     using Holds = std::map<std::string, Held, std::less<>>;
