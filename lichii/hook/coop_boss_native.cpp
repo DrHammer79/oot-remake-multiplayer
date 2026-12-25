@@ -758,6 +758,9 @@ void Table::Publish(const std::vector<Boss>& bosses) {
                 e.still_since = 0;  // (design-boss-owner-model-0144 P1c: its take-over watch starts anew)
                 e.takeover_rechoices = 0;
                 e.home_until = 0;
+                e.home_idle_since = 0;
+                e.home_wait = false;
+                e.fight_check_until = 0;
                 e.takeover_alive = false;
                 e.takeover_left = false;
                 e.copied_move.clear();
@@ -2525,9 +2528,11 @@ std::vector<std::uint64_t> Table::EndSession() {
     early_.clear();  // B3 (3.4): the table is emptied (its released entries aside)
     std::map<std::uint64_t, Entry> kept;
     for (auto& [bsa, e] : by_bsa_) {
-        if (e.role == Role::owner && e.name == "Enemy_MiddleBoss_Poe_Meg" && (e.home_until != 0 || e.rechoose) &&
-            !e.dying) {
+        if (e.role == Role::owner && e.name == "Enemy_MiddleBoss_Poe_Meg" && !e.dying &&
+            (e.home_until != 0 || e.rechoose || e.home_idle_since != 0 || steps_ < e.fight_check_until)) {
             // meg-wipe-0153: ours already and sent home by us, or about to be: her fight still comes.
+            // fix-meg-no-start-0152: or home with no fight, or not yet seen that her fight took: her start wait does.
+            e.fight_check_until = steps_ + 2 * kMegHomeIdleSteps;
             e.released = true;
             e.released_at = steps_;
             kept.emplace(bsa, std::move(e));
@@ -3969,6 +3974,21 @@ bool Table::StepOne(CoopPuppet::Guest& guest, std::uint64_t bsa, Entry& e, std::
                     e.home_until = 0;  // (she left it by herself)
                 }
             }
+            // fix-meg-no-start-0152: home with no fight and no way out of it (IsMegHomeIdle): her start wait.
+            std::int32_t move = 0;
+            if (e.home_until == 0 && read && !e.dying && !e.event_held && IsMegHomeIdle(e.name, own, kMegHomeMove) &&
+                guest.Read(addr::ActionVerbAt(bsa, 0), &move, sizeof move) && IsMegHomeIdle(e.name, own, move)) {
+                if (e.home_idle_since == 0) {
+                    e.home_idle_since = steps_;
+                } else if (steps_ - e.home_idle_since >= kMegHomeIdleSteps) {
+                    e.rechoose = e.home_wait = true;
+                }
+            } else {
+                e.home_idle_since = 0;
+                if (std::exchange(e.home_wait, false)) {
+                    e.rechoose = false;  // (she left it before it was asked: set in her fight, it would send her home)
+                }
+            }
             OldTargetWatch(guest, e, own);
             if (e.rechoose && !e.dying && steps_ >= e.unlock_until && e.after_attack_at == 0 &&
                 (!read || RefuseBrain(e, own, "set again when made ours"))) {
@@ -3983,12 +4003,13 @@ bool Table::StepOne(CoopPuppet::Guest& guest, std::uint64_t bsa, Entry& e, std::
                 // caller's call: the wrap keeps it as any change of ours, so every copy does the same.
                 // fix-pr-511-handover-r3-0152: never its wait for a new target once it fights (LostFight): set again, it
                 // starts nothing. The verb its own brain sets when it finds one.
-                const bool lost = LostFight(e, own, e.seen_animation);
+                const bool lost = !e.home_wait && LostFight(e, own, e.seen_animation);
                 // fix-scrub-brother-stays-down-0152: a plain enemy still waiting: its skipped wake instead (the verb it is
                 // in, set again, enters no phase: its search never finds the target it already has).
                 const bool wake = e.wake_due && IsWaitBrain(own);
                 e.wake_due = wake;  // (it left its wait by itself: nothing to make)
-                const std::int32_t verb = lost    ? *FightBrainOf(e.name)
+                const std::int32_t verb = e.home_wait ? kBrainWait  // (fix-meg-no-start-0152)
+                                          : lost  ? *FightBrainOf(e.name)
                                           : wake  ? kBrainLandBattle
                                           : fight ? kMegFightVerb  // (meg-wipe-0153)
                                                   : RechooseVerb(e.name, own);
@@ -4527,8 +4548,13 @@ std::optional<CoopPuppet::Call> Table::Step(CoopPuppet::Guest& guest, bool after
                 ++counts_.owner_rechosen;
                 if (e->name == "Enemy_MiddleBoss_Poe_Meg") {
                     e->home_until = pending_verb_ == kMegHomeVerb ? steps_ + kMegHomeSteps : 0;
+                    e->fight_check_until = pending_verb_ == kMegFightVerb ? steps_ + 2 * kMegHomeIdleSteps : 0;
+                    e->home_idle_since = 0;
+                    e->home_wait = false;
                     Note(e->name + ": her AI chose again: brain verb " + std::to_string(pending_verb_) +
-                         (pending_verb_ == kMegHomeVerb ? " (her way home: it ends her doubles)" : " set"));
+                         (pending_verb_ == kMegHomeVerb ? " (her way home: it ends her doubles)"
+                          : pending_verb_ == kBrainWait ? " set (her start wait: it looks for a player)"
+                                                        : " set"));
                 }
                 if (IsTwinrovaSister(e->name)) {
                     // rca-twinrova-first-takeover-0144: the in-game proof that her re-choice is made (then her next ask).
@@ -4625,8 +4651,9 @@ std::optional<CoopPuppet::Call> Table::Step(CoopPuppet::Guest& guest, bool after
     for (auto it = by_bsa_.begin(); it != by_bsa_.end();) {
         const Entry& e = it->second;
         if (e.released && (pending_ == Pending::none || it->first != pending_bsa_) &&
-            ((!e.rechoose && !e.restart_action && e.after_attack_at == 0 && e.home_until == 0) || e.dying ||
-             steps_ > std::max(e.released_at, e.home_until) + kReleasedSteps)) {
+            ((!e.rechoose && !e.restart_action && e.after_attack_at == 0 && e.home_until == 0 &&
+              steps_ >= e.fight_check_until) || e.dying ||
+             steps_ > std::max({e.released_at, e.home_until, e.fight_check_until}) + kReleasedSteps)) {
             it = by_bsa_.erase(it);
         } else {
             ++it;

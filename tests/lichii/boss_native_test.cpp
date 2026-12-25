@@ -9219,6 +9219,56 @@ TEST_CASE("meg-wipe-0153: Meg made ours with her doubles alive goes home first, 
         CHECK(alone(t, 10) == std::optional<std::uint64_t>(16));
         CHECK(alone(t, kMegHomeSteps + 10) == std::optional<std::uint64_t>(12));
     }
+    {
+        // fix-meg-no-start-0152 (retries 5 and 10): made ours before her fight, no target. Her fight falls back to 16 on
+        // the next frame and she stands home (40) for good: her start wait goes in, once, and her own search goes on.
+        const auto move = [&g](std::int32_t v) { g.Write(addr::ActionVerbAt(kBsa, 0), &v, 4); };
+        Table t;
+        copied(t);
+        move(40);
+        CHECK(next(t, "Wait", 10) == std::optional<std::uint64_t>(16));
+        CHECK(next(t, "Wait", kMegHomeSteps + 10) == std::optional<std::uint64_t>(12));
+        brain(16);
+        move(96);  // still on her way: nothing yet
+        CHECK_FALSE(next(t, "Wait", kMegHomeIdleSteps + 10));
+        move(40);
+        CHECK_FALSE(next(t, "Wait", kMegHomeIdleSteps - 5));
+        CHECK(next(t, "Wait", 10) == std::optional<std::uint64_t>(1));
+        // The take-over watch may set that wait again (as in the retries that worked), never 12 or 16, and it ends.
+        for (int i = 0; i < 4; ++i) {
+            CHECK(next(t, "Wait", Table::kTakeoverEnteredSteps + 10).value_or(1) == 1);
+        }
+        CHECK_FALSE(next(t, "Wait", Table::kTakeoverEnteredSteps + 10));
+        // The same when the session ended: she is not forgotten before it is seen that her fight took.
+        Table s;
+        copied(s);
+        s.EndSession();
+        s.Publish({});
+        CHECK(alone(s, 10) == std::optional<std::uint64_t>(16));
+        CHECK(alone(s, kMegHomeSteps + 10) == std::optional<std::uint64_t>(12));
+        brain(16);
+        CHECK(alone(s, kMegHomeIdleSteps + 10) == std::optional<std::uint64_t>(1));
+        CHECK_FALSE(alone(s, kMegHomeSteps * 2));
+        // Ours already, and the session ends right after her fight was set, or while she stands home: the same.
+        for (const std::uint64_t home : {0u, 30u}) {
+            CAPTURE(home);
+            Table m;
+            copied(m);
+            CHECK(next(m, "Wait", 10) == std::optional<std::uint64_t>(16));
+            CHECK(next(m, "Wait", kMegHomeSteps + 10) == std::optional<std::uint64_t>(12));
+            brain(16);
+            if (home != 0) {
+                CHECK_FALSE(next(m, "Wait", static_cast<int>(home)));
+            }
+            m.EndSession();
+            m.Publish({});
+            CHECK(alone(m, kMegHomeIdleSteps + 10) == std::optional<std::uint64_t>(1));
+            CHECK_FALSE(alone(m, kMegHomeSteps * 2));
+        }
+        move(0);
+    }
+    CHECK_FALSE(IsMegHomeIdle("Enemy_Poe_Sisters_Amy", 16, 40));
+    CHECK_FALSE(IsMegHomeIdle("Enemy_MiddleBoss_Poe_Meg", 12, 40));
     // Every other boss, and Meg outside her fight: the verb it is in, as before.
     CHECK(RechooseVerb("Enemy_DungeonBoss_Dodongo", 12) == 12);
     CHECK(RechooseVerb("Enemy_MiddleBoss_Poe_Meg", 16) == 16);
