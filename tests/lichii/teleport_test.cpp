@@ -2508,6 +2508,71 @@ TEST_CASE("map ask: the party's pause holds the world: nothing is asked nor coun
     CHECK(a.asks() == 1);
 }
 
+// A357: a game menu left open for longer than kBusyFrames dropped the ask (the Trial's arena, a carried player's map
+// change): it waits for the menu to shut, as /teleport does, at most Trip::kMenuWaitUs a stretch.
+TEST_CASE("map ask: a game menu left open holds the ask until it shuts, before and after the ask") {
+    using CoopTeleport::MapAsk;
+    MapAsk a;
+    std::uint64_t t = 10 * kS;
+    Local l = At("Kakariko", 1, 2, 3);
+    l.link = true;
+    bool none = true;
+    const auto run = [&](int seconds) {
+        for (int i = 0; i < 60 * seconds; ++i) {
+            t += 16'667;
+            none = none && a.Tick(l, true, t) == MapAsk::Act::none;
+        }
+    };
+    a.WantRelayed("BarinadeStage", "BarinadeStage", "Kakariko", t);
+    l.menu = true;
+    run(120);
+    CHECK(none);
+    CHECK(a.phase() == MapAsk::Phase::held);
+    // The menu's time is not the hold's either: a frame in another player's hands after it does not end the ask.
+    l.menu = false;
+    l.in_hands = true;
+    run(1);
+    CHECK(none);
+    CHECK(a.phase() == MapAsk::Phase::held);
+    l.in_hands = false;
+    t += 16'667;
+    REQUIRE(a.Tick(l, true, t) == MapAsk::Act::ask);
+    a.Asked(t);
+    // A menu that opened just as we asked: not a refusal, no ask used up under it.
+    l.menu = true;
+    run(60);
+    CHECK(none);
+    CHECK(a.phase() == MapAsk::Phase::asked);
+    CHECK(a.asks() == 1);
+    l.menu = false;
+    MapAsk::Act act = MapAsk::Act::none;
+    const std::uint64_t shut = t;
+    while (act == MapAsk::Act::none && t - shut < 10 * kS) {
+        t += 16'667;
+        act = a.Tick(l, true, t);
+    }
+    CHECK(act == MapAsk::Act::again);
+}
+
+TEST_CASE("map ask: a menu reading stuck at true ends the ask after the menu wait") {
+    using CoopTeleport::MapAsk;
+    MapAsk a;
+    std::uint64_t t = 10 * kS;
+    const std::uint64_t t0 = t;
+    Local l = At("Kakariko", 1, 2, 3);
+    l.link = true;
+    l.menu = true;
+    a.Want("BarinadeStage", "BarinadeStage", false, t);
+    MapAsk::Act act = MapAsk::Act::none;
+    while (act == MapAsk::Act::none && t - t0 < 2 * CoopTeleport::Trip::kMenuWaitUs) {
+        t += 16'667;
+        act = a.Tick(l, true, t);
+    }
+    CHECK(act == MapAsk::Act::failed);
+    CHECK(t - t0 >= CoopTeleport::Trip::kMenuWaitUs);
+    CHECK(a.why() == "no free frame for 5 s (a game menu is in front)");
+}
+
 TEST_CASE("load under way: from the ask to the arrival event's end, a stray reservation of the game's for 30 s at most") {
     CoopTeleport::LoadUnderway u;
     std::uint64_t t = 10 * kS;
