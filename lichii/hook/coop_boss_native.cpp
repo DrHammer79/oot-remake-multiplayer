@@ -3844,6 +3844,7 @@ std::optional<CoopPuppet::Call> Table::Step(CoopPuppet::Guest& guest, bool after
             ++it;
         }
     }
+    WatchMegVerbs(guest);
     if (!brain_on_ || main_base == 0) {
         return std::nullopt;
     }
@@ -3867,6 +3868,34 @@ std::optional<CoopPuppet::Call> Table::Step(CoopPuppet::Guest& guest, bool after
         }
     }
     return std::nullopt;
+}
+
+void Table::WatchMegVerbs(CoopPuppet::Guest& guest) {
+    // (the lock is held) Read once a frame, a line per change: which comes first after her way home, her fight (12)
+    // or her doubles' end.
+    for (auto& [bsa, e] : by_bsa_) {
+        if (!e.name.starts_with("Enemy_MiddleBoss_Poe_Meg")) {
+            continue;
+        }
+        std::array<std::int32_t, 2> now{};
+        if (!guest.Read(bsa + addr::kBsaBrainVerb, &now[0], sizeof now[0]) ||
+            !guest.Read(addr::ActionVerbAt(bsa, 0), &now[1], sizeof now[1])) {
+            continue;
+        }
+        const bool home = now[0] == kMegHomeVerb && e.meg_verbs[0] != kMegHomeVerb;
+        if (home && e.name == "Enemy_MiddleBoss_Poe_Meg") {
+            meg_watch_from_ = steps_;
+            meg_watch_until_ = steps_ + kMegWatchSteps;
+        }
+        if (now != e.meg_verbs && steps_ < meg_watch_until_ && meg_watch_notes_ < kMaxStreamNotes) {
+            ++meg_watch_notes_;
+            Note(e.name + " " + std::to_string(bsa & 0xffffff) + ": verbs " +
+                 std::to_string(steps_ - meg_watch_from_) + " frames after her way home: brain " +
+                 std::to_string(e.meg_verbs[0]) + " -> " + std::to_string(now[0]) + ", action " +
+                 std::to_string(e.meg_verbs[1]) + " -> " + std::to_string(now[1]));
+        }
+        e.meg_verbs = now;
+    }
 }
 
 void Table::NoteAnswer(const char* what, std::uint64_t result, bool is_action) {

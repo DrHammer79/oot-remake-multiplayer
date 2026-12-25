@@ -1515,6 +1515,7 @@ private:
         std::size_t takeover_late = 0;
         std::string takeover_animation{};
         std::uint64_t home_until = 0;  // meg-wipe-0153: Meg sent home by us: her fight goes in at this step (0: no)
+        std::array<std::int32_t, 2> meg_verbs{-1, -1};  // her brain and action verb last frame (WatchMegVerbs)
         std::optional<std::int32_t> takeover_brain_own = std::nullopt;
         std::optional<std::int32_t> takeover_brain_owner = std::nullopt;
         std::optional<std::int32_t> own_brain_last = std::nullopt;
@@ -1737,6 +1738,12 @@ private:
     std::set<std::pair<std::string, std::int32_t>> named_moves_;  // (kind, verb) seen with a name
     std::uint64_t variation_notes_ = 0;
     std::uint64_t stream_notes_ = 0;
+    // meg-wipe-0153: Meg's and her doubles' brain and action verb, a line per change for 10 s after each way home.
+    void WatchMegVerbs(CoopPuppet::Guest& guest);
+    static constexpr std::uint64_t kMegWatchSteps = 600;
+    std::uint64_t meg_watch_from_ = 0;
+    std::uint64_t meg_watch_until_ = 0;
+    std::uint64_t meg_watch_notes_ = 0;
     std::uint64_t hold_notes_ = 0;  // the start holds' lines (at most kMaxStreamNotes)
     std::vector<std::string> lod_kinds_;     // fix-enemy-verb233-cause-0153: kinds said "not synced" once (per session)
     std::vector<std::string> asleep_kinds_;  // build-enemy-copy-asleep-0145: kinds said asleep once (per session)

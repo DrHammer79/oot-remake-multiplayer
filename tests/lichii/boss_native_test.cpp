@@ -7764,6 +7764,14 @@ TEST_CASE("meg-wipe-0153: Meg made ours with her doubles alive goes home first, 
         t.Publish({});
         CHECK(alone(t, kMegHomeSteps + 10) == std::optional<std::uint64_t>(12));
         CHECK_FALSE(alone(t, kMegHomeSteps * 2));
+        // The log shows when her brain verb changed, counted from her way home.
+        const auto notes = t.TakeNotes();
+        const auto noted = [&](const char* what) {
+            return std::any_of(notes.begin(), notes.end(),
+                               [&](const std::string& n) { return n.find(what) != std::string::npos; });
+        };
+        CHECK(noted("verbs 0 frames after her way home: brain 12 -> 16"));
+        CHECK(noted("brain 16 -> 12"));
     }
     // Every other boss, and Meg outside her fight: the verb it is in, as before.
     CHECK(RechooseVerb("Enemy_DungeonBoss_Dodongo", 12) == 12);
