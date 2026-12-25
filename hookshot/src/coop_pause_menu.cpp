@@ -829,7 +829,8 @@ void Menu::TrialLines(std::vector<Line>& out) const {
         const std::string scene = !pick                         ? t.arena
                                   : options_.trial_arena.empty() ? std::string("BarinadeStage")
                                                                  : options_.trial_arena;
-        Row r = Choice("Arena", TrialArenaWords(scene));
+        // (a run of This week's Trial says so here: no row of its own, the page holds 7)
+        Row r = Choice(t.weekly ? "This week's Trial" : "Arena", TrialArenaWords(t.weekly ? t.arena : scene));
         r.fixed = !pick;
         r.left = r.right = pick;
         Line arena{r, Act::kTrialArena,
@@ -932,6 +933,17 @@ void Menu::TrialLines(std::vector<Line>& out) const {
                        t.problem.empty() ? std::string("Saves, goes to the title and loads a run file with "
                                                        "your kit, then the arena. Your story save stays as it was.")
                                          : t.problem});
+        // The same waves and arena for everybody until Monday: its own row, refused by its own reason (the picked
+        // arena's does not count here)
+        Row week = Action("This week's Trial",
+                          t.week_wave > 0 ? "Best: wave " + std::to_string(t.week_wave) : std::string(),
+                          !t.week_problem.empty());
+        week.own_value = true;
+        out.push_back({week, Act::kTrialWeek,
+                       t.week_problem.empty()
+                           ? "Starts it: the same waves for everybody until Monday, in " +
+                                 TrialArenaWords(t.week_arena) + ", shrines on. The best wave shown is for your party size."
+                           : t.week_problem});
         return;
     }
     out.push_back({Action("End run", "", session_.trial.state == 6), Act::kTrialEnd,
@@ -3350,6 +3362,12 @@ void Menu::Decide(Act act) {
     case Act::kTrialStart:   // (design-rogue-core P1b: solo or host; the row is fixed with its reason otherwise)
         if (session_.trial.shown && !TrialOn() && !Guest() && session_.trial.offered && session_.trial.problem.empty()) {
             request_ = Request{Request::Kind::kTrialStart, {}};
+        }
+        break;
+    case Act::kTrialWeek:
+        if (session_.trial.shown && !TrialOn() && !Guest() && session_.trial.offered &&
+            session_.trial.week_problem.empty()) {
+            request_ = Request{Request::Kind::kTrialWeek, {}};
         }
         break;
     case Act::kTrialEnd:

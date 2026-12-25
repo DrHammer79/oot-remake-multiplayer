@@ -6343,6 +6343,42 @@ TEST_CASE("pause menu: Trial of Courage hidden with LICHII_COOP_TRIAL=0: no row,
     CHECK(Names(h) == std::vector<std::string>{"Race mode", "Heroes vs Villains"});
 }
 
+// This week's Trial: its own row under Start run, refused by its own reason; a run of it says so on the arena row.
+TEST_CASE("pause menu: Trial of Courage: This week's Trial row, its refusal, its best, and a weekly run on") {
+    Menu m;
+    m.Show(CoopTitleMenu::Options{});
+    Session solo;
+    solo.trial.shown = true;
+    solo.trial.arena = "HyruleField";
+    solo.trial.problem = "The story file has not reached Hyrule Field.";   // (the picked arena's, not the week's)
+    solo.trial.week_arena = "GanondorfStage";
+    solo.trial.week_wave = 7;
+    m.SetSession(solo);
+    m.Open(Page::kTrial);
+    REQUIRE(RowNamed(m.view(), "This week's Trial") != nullptr);
+    CHECK_FALSE(RowNamed(m.view(), "This week's Trial")->fixed);
+    CHECK(RowNamed(m.view(), "This week's Trial")->value == "Best: wave 7");
+    SelectRow(m, "This week's Trial");
+    CHECK(m.view().help.find("Ganon's Tower") != std::string::npos);
+    m.Press(Input::kDecide);
+    const auto r = m.TakeRequest();
+    REQUIRE(r.has_value());
+    CHECK(r->kind == Request::Kind::kTrialWeek);
+    solo.trial.week_problem = "Not with Race on: one game mode at a time.";
+    m.SetSession(solo);
+    CHECK(RowNamed(m.view(), "This week's Trial")->fixed);
+    SelectRow(m, "This week's Trial");
+    m.Press(Input::kDecide);
+    CHECK_FALSE(m.TakeRequest().has_value());
+    solo.trial.state = 3;
+    solo.trial.weekly = true;
+    solo.trial.arena = "GanondorfStage";
+    m.SetSession(solo);
+    REQUIRE(RowNamed(m.view(), "This week's Trial") != nullptr);
+    CHECK(RowNamed(m.view(), "This week's Trial")->value == "Ganon's Tower");
+    CHECK(RowNamed(m.view(), "Arena") == nullptr);
+}
+
 // design-rogue-core P1b: Game rules > Game modes > Trial of Courage, solo (no session) and host; refusals; interplay.
 TEST_CASE("pause menu: Game modes > Trial of Courage: solo Start run, its refusals, End run, a guest's page") {
     Menu m;
@@ -6356,7 +6392,7 @@ TEST_CASE("pause menu: Game modes > Trial of Courage: solo Start run, its refusa
     CHECK(RowNamed(m.view(), "Trial of Courage")->value == "Off");
     m.Open(Page::kTrial);
     CHECK(std::string(PageWord(m.page())) == "trial");
-    CHECK(Names(m) == std::vector<std::string>{"Arena", "Kit", "Shrines", "Start run"});
+    CHECK(Names(m) == std::vector<std::string>{"Arena", "Kit", "Shrines", "Start run", "This week's Trial"});
     CHECK(RowNamed(m.view(), "Arena")->value == "Sealed room");
     CHECK_FALSE(RowNamed(m.view(), "Start run")->fixed);
     SelectRow(m, "Start run");
