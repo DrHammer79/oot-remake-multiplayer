@@ -3285,7 +3285,8 @@ TEST_CASE("pause tab: Settings: Difficulty: the host changes it, the sliders und
         CHECK(Fits(*RowNamed(m.view(), name)));
     }
     CHECK(RowNamed(m.view(), "In force: enemies")->value == "200% / 150%");
-    CHECK(RowNamed(m.view(), "In force: bosses")->fixed);
+    CHECK_FALSE(RowNamed(m.view(), "In force: enemies")->fixed);   // (there to be read: not dim)
+    CHECK_FALSE(RowNamed(m.view(), "In force: bosses")->fixed);
     SelectRow(m, "Custom values");
     m.Press(Input::kDecide);
     CHECK(m.page() == Page::kCustomDifficulty);
