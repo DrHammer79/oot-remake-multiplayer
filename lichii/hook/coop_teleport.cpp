@@ -610,7 +610,7 @@ Trip::Actions Trip::Accepted(std::uint8_t number, const coop::protocol::JoinTarg
         return a;
     }
     // fix-respawn-no-escape: also not to another scene, the quest would stay at the fight's step
-    if (local.fight_box != nullptr && (same && !local.fight_box->Inside(to.x, to.y, to.z))) {
+    if (local.fight_box != nullptr && (!same || !local.fight_box->Inside(to.x, to.y, to.z))) {
         a.lines.push_back("teleport: not out of this fight: win it first");
         return a;
     }

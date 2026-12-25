@@ -290,8 +290,7 @@ std::span<const FightBox> FightBoxes() {
 const FightBox* BoxAround(const std::function<std::optional<std::uint32_t>(std::uint32_t)>& value,
                           std::string_view scene, float x, float y, float z) {
     for (const FightBox& box : FightBoxes()) {
-        (void)scene, (void)x, (void)y, (void)z;
-        if (value(box.quest) == coop::host::flag_hash(box.step)) {
+        if (box.scene == scene && box.Inside(x, y, z) && value(box.quest) == coop::host::flag_hash(box.step)) {
             return &box;
         }
     }
