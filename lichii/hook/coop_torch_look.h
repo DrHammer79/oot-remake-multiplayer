@@ -17,9 +17,10 @@
 // The start alone shows nothing at the torch: these keys' assets have Matrix 0 (the caller gives the place), so both of
 // the game's own starters place the effect, and so do we, right after each start and before it is drawn:
 //   - the timed torch's AI: OneShotXLinkSetMtx (run 0x295be00) on the handles of each OneShotXLinkSearchAndEmit, with
-//     the actor's rotation and the bottom of its chemistry capsule (kTimedCentre turned with the actor, less
-//     kTimedRadius in height);
-//   - the chemistry, for the others (0x2ddc54c-0x2ddc604): no rotation, the actor's own place.
+//     the actor's rotation and the bottom of its chemistry capsule (kBowlCentre turned with the actor, less
+//     kBowlRadius in height);
+//   - the chemistry, for the others (0x2ddc54c-0x2ddc604): no rotation, the place of the burning part. That is the
+//     same capsule, not the actor's own place: at the actor's, the flame was inside the torch's foot (2026-12-25).
 // kSetMatrix is the function under that AI node; it compares the handles' serials itself.
 // No element is set alight and no plug is written: the torch's logic, its asker, our Link's Deku Stick and the grass
 // see an unlit torch.
@@ -61,8 +62,8 @@ inline constexpr std::uint64_t kEventMatrix = 0xe0;    // what it writes in the 
 
 inline constexpr std::uint64_t kSmokeMs = 3000;  // a torch's smoke is stopped after this, if it still plays
 inline constexpr std::uint64_t kCheckMs = 1000;  // a flame this old is looked at once: does it still play, and where
-// The timed torch's chemistry capsule (SwitchCandlestick_Chemical_0: CenterB, Radius), as its AI reads it.
-inline constexpr float kTimedCentre = 1.4f, kTimedRadius = 0.2f;
+// The chemistry capsule all these torches share (SwitchCandlestick_Chemical_0: CenterB, Radius).
+inline constexpr float kBowlCentre = 1.4f, kBowlRadius = 0.2f;
 inline constexpr std::size_t kMaxTorches = 24;   // at once (the most of one event: 16 in the Shadow Temple)
 
 class Look {
