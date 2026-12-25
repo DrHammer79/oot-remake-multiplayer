@@ -2170,6 +2170,13 @@ std::vector<std::uint64_t> Table::EndSession() {
     early_.clear();  // B3 (3.4): the table is emptied (its released entries aside)
     std::map<std::uint64_t, Entry> kept;
     for (auto& [bsa, e] : by_bsa_) {
+        if (e.role == Role::owner && e.home_until != 0 && !e.dying) {
+            // meg-wipe-0153: ours already and sent home by us: her fight still comes.
+            e.released = true;
+            e.released_at = steps_;
+            kept.emplace(bsa, std::move(e));
+            continue;
+        }
         // As Publish's hand-over to us: a copy that took the owner's state, no plain enemy, not in its death or its
         // own time (our event, our hit, its start: its own AI ran its body).
         if (e.role != Role::copy || !e.wanted || e.plain || e.dying || OwnTime(e)) {

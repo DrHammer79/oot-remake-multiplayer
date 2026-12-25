@@ -7755,6 +7755,16 @@ TEST_CASE("meg-wipe-0153: Meg made ours with her doubles alive goes home first, 
         CHECK(alone(t, kMegHomeSteps + 10) == (then == 0 ? std::optional<std::uint64_t>(12) : std::nullopt));
         CHECK_FALSE(alone(t, kMegHomeSteps * 2));  // forgotten: nothing more
     }
+    {
+        // Ours already and sent home when the session ends: her fight still comes.
+        Table t;
+        copied(t);
+        CHECK(next(t, "Wait", 10) == std::optional<std::uint64_t>(16));
+        t.EndSession();
+        t.Publish({});
+        CHECK(alone(t, kMegHomeSteps + 10) == std::optional<std::uint64_t>(12));
+        CHECK_FALSE(alone(t, kMegHomeSteps * 2));
+    }
     // Every other boss, and Meg outside her fight: the verb it is in, as before.
     CHECK(RechooseVerb("Enemy_DungeonBoss_Dodongo", 12) == 12);
     CHECK(RechooseVerb("Enemy_MiddleBoss_Poe_Meg", 16) == 16);
