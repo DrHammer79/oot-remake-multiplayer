@@ -602,7 +602,8 @@ teleport) is refused at the request (`CoopPauseWorld::RefuseMapChangeUnderMenu`,
 a loading zone asks again while Link stands in it. Longshot's teleport (its Cheats page, the control `teleport`, the
 play-test `warp` with no entrance) asks once more 1.5 s later and is then dropped: ask it again once the menu is shut.
 Our own askers never ask under a game menu (`local.menu`): `/teleport` and a map ask (`MapAsk`: the Trial's
-arena, a carried player's map change, the play-test `warp` with an entrance) wait for it, 5 min at most, and
+arena, a carried player's map change, the play-test `warp` with an entrance) wait for it, 5 min at most (the Trial's
+arena ends sooner: its own limits, 30 s once asked and 90 s for the gathering, count under a menu too), and
 the down-but-not-out respawn's entrance change is not asked there (the respawn falls back as for any failed move). Run under the open menu it ended
 in about 1 s with no load, and the player was left on a black screen with no position (NEXT2-101, an adult teleport
 from the Fire Temple with the Multiplayer > Game rules > Difficulty page open). In solo the menu's hold keeps such an
