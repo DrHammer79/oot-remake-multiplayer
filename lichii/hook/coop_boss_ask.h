@@ -10,6 +10,9 @@
 //   (the game's own node asks again every frame) for at most kHoldMaxUs; when its owner asked and the copy's flag has
 //   not risen within kForceAfterUs, the copy's flag is set (Due -> CoopBrainState::Table::ForceAsk) so its own AI
 //   starts the same scene.
+// Every wait ends in exactly one line with its reason (hold-reasons-a347): let through (Waited), or not started here
+// (Ended): our game stopped asking, the boss became ours, it is gone from our game, the session is over. Idea: the
+// story hold of SavageWind-Coop ("stopped waiting ... : why"); no code of it is used.
 // No session (Solo): nothing is fed, the gate has no copy listed and lets every request through.
 
 #include <cstdint>
@@ -34,6 +37,9 @@ inline constexpr std::uint64_t kHoldDeadUs = 5'000'000;
 inline constexpr std::uint64_t kHoldArrestUs = 10'000'000;
 inline constexpr std::uint64_t kPassUs = 4'000'000;      // C1: one owner ask lets its copy's request through this long
 // (past the requester's 3 s wait for a free moment: a request still waiting is the same ask)
+// A held request is asked again every frame: one not asked for this long is over (its next ask is a new wait, with its
+// full backstop, never let through at once because of the old one's age).
+inline constexpr std::uint64_t kAskGapUs = 10'000'000;
 inline constexpr std::uint64_t kMarkUs = kOwnerAskUs;      // the owner's mark rides the boss's samples this long
 
 // One boss of the walk in our game (the glue's Publish, every frame).
@@ -76,9 +82,12 @@ public:
     // of one of its scenes passes and counts as its owner's ask (as OwnerRose, at most once per kOwnerAskUs): the mark
     // then rides its samples even when its ask flag's rise was never read (Nabooru's Iron Knuckle, the thieves).
     Verdict Gate(std::string_view request, std::uint64_t now_us);
+    // Each frame, before TakeLines: ends the waits our game no longer asks for.
+    void Step(std::uint64_t now_us);
     // The gate's lines since the last take ("boss ask: ...").
     std::vector<std::string> TakeLines();
-    void Forget();
+    // Every wait still open gets its end line with `why`; the lines stay for the next TakeLines.
+    void Forget(std::string_view why = "the session is over");
 
 private:
     struct Copy {
@@ -104,9 +113,11 @@ private:
     std::map<std::uint64_t, Owned> owned_;
     struct Held {
         std::uint64_t since = 0;
+        std::uint64_t last = 0;  // its last ask
         bool let = false;  // its "waited" line was said (once per hold)
     };
-    std::map<std::string, Held, std::less<>> held_since_;  // by setting
+    using Holds = std::map<std::string, Held, std::less<>>;
+    Holds held_since_;  // by setting
     std::map<std::string, std::uint64_t, std::less<>> allowed_;     // by setting: our glue asked it then
     std::map<std::string, std::uint32_t, std::less<>> said_;        // lines per setting and verdict (bounded)
     std::vector<std::string> lines_;
@@ -116,6 +127,8 @@ private:
     void Say(std::string line);
     // A held setting is let through: its one "waited N s" line (lock held); drop: its hold is over.
     void Waited(std::string_view setting, Verdict v, std::uint64_t now_us, bool drop);
+    // A wait is over with no scene let through (lock held): its one line, unless it was let through before. Dropped.
+    Holds::iterator Ended(Holds::iterator it, std::string_view why);
 };
 Book& TheBook();
 

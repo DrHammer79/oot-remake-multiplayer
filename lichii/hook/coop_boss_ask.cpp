@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cstdlib>
+#include <iterator>
 #include <utility>
 
 #include "coop_boss_watch.h"  // kAskScenes, SettingOf, SceneOf
@@ -47,7 +48,21 @@ void Book::Publish(std::span<const Boss> bosses) {
             copies_.erase(b.key);  // made ours: its own asks are the owner's now
         }
     }
-    if (copies_.empty()) held_since_.clear();
+    // A wait whose boss is no copy any more is over: its line says which way.
+    for (auto it = held_since_.begin(); it != held_since_.end();) {
+        bool copy = false;
+        bool ours = false;
+        for (const Boss& b : bosses_) {
+            if (CoopBossWatch::SceneOf(b.actor, it->first)) (b.copy ? copy : ours) = true;
+        }
+        if (ours) {
+            it = Ended(it, "the boss is ours now, our game decides");
+        } else if (!copy) {
+            it = Ended(it, "the boss is gone from our game");
+        } else {
+            ++it;
+        }
+    }
 }
 
 void Book::OwnerRose(std::uint64_t key, std::uint64_t now_us) {
@@ -162,12 +177,13 @@ Verdict Book::Gate(std::string_view request, std::uint64_t now_us) {
         Waited(setting, Verdict::glue_asked, now_us, true);
         return Verdict::glue_asked;  // (no line of its own: the glue's line says it)
     }
-    const auto said = [&](Verdict v) {
-        const std::string tag = std::string(setting) + "/" + std::string(VerdictName(v));
+    const auto said = [&](Verdict v, std::string_view why = {}) {
+        const std::string name(why.empty() ? VerdictName(v) : why);
+        const std::string tag = std::string(setting) + "/" + name;
         std::uint32_t& n = said_[tag];
         // fix-boss-end-hold-0144: a held request is asked every frame: one line, then one each 600 (about 10 s).
         if (v == Verdict::hold ? n++ == 0 || n % 600 == 0 : ++n <= 3 || n % 100 == 0) {
-            Say("boss ask: request '" + std::string(setting) + "' of a boss copy: " + std::string(VerdictName(v)) +
+            Say("boss ask: request '" + std::string(setting) + "' of a boss copy: " + name +
                 " (" + std::to_string(n) + "x)");
         }
         return v;
@@ -177,9 +193,16 @@ Verdict Book::Gate(std::string_view request, std::uint64_t now_us) {
         return said(Verdict::owner_asked);
     }
     if (repeat) {
-        return said(Verdict::hold);  // C1: a repeat of an ask that went through (a reload, an owner change) waits
+        // C1: a repeat of an ask that went through (a reload, an owner change) waits
+        return said(Verdict::hold, "held (its owner's last ask was used already)");
     }
-    auto [it, fresh] = held_since_.try_emplace(std::string(setting), Held{std::max<std::uint64_t>(now_us, 1)});
+    if (const auto old = held_since_.find(setting);
+        old != held_since_.end() && !old->second.let && now_us >= old->second.last + kAskGapUs) {
+        Ended(old, "our game stopped asking");
+    }
+    const std::uint64_t at = std::max<std::uint64_t>(now_us, 1);
+    auto [it, fresh] = held_since_.try_emplace(std::string(setting), Held{at, at});
+    it->second.last = at;
     if (!fresh && now_us >= it->second.since && now_us - it->second.since >= hold_max) {
         Waited(setting, Verdict::held_too_long, now_us, false);
         return said(Verdict::held_too_long);
@@ -198,6 +221,25 @@ void Book::Waited(std::string_view setting, Verdict v, std::uint64_t now_us, boo
     if (drop) held_since_.erase(it);
 }
 
+Book::Holds::iterator Book::Ended(Holds::iterator it, std::string_view why) {
+    const Held& h = it->second;
+    if (!h.let) {
+        const std::uint64_t ms = h.last >= h.since ? (h.last - h.since) / 1000 : 0;
+        Say("boss: " + it->first + "'s scene waited " + std::to_string(ms / 1000) + "." +
+            std::to_string(ms % 1000 / 100) + " s for its owner: not started here: " + std::string(why));
+    }
+    return held_since_.erase(it);
+}
+
+void Book::Step(std::uint64_t now_us) {
+    std::lock_guard lock(mutex_);
+    for (auto it = held_since_.begin(); it != held_since_.end();) {
+        // (One let through keeps its entry, as before: its scene may play now, and its boss's end drops it.)
+        const bool over = !it->second.let && now_us >= it->second.last + kAskGapUs;
+        it = over ? Ended(it, "our game stopped asking") : std::next(it);
+    }
+}
+
 void Book::Allow(std::string_view request, std::uint64_t now_us) {
     std::lock_guard lock(mutex_);
     allowed_[std::string(CoopBossWatch::SettingOf(request))] = std::max<std::uint64_t>(now_us, 1);
@@ -212,15 +254,14 @@ std::vector<std::string> Book::TakeLines() {
     return std::exchange(lines_, {});
 }
 
-void Book::Forget() {
+void Book::Forget(std::string_view why) {
     std::lock_guard lock(mutex_);
+    for (auto it = held_since_.begin(); it != held_since_.end();) it = Ended(it, why);
     bosses_.clear();
     copies_.clear();
     owned_.clear();
-    held_since_.clear();
     allowed_.clear();
     said_.clear();
-    lines_.clear();
 }
 
 Book& TheBook() {
