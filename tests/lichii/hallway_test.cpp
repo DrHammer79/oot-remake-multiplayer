@@ -311,7 +311,8 @@ TEST_CASE("hallway: the eye is read by its name and place, its state and what th
         const auto plug = [&](std::uint64_t node, std::string_view key, std::uint64_t right, std::uint8_t type, bool v) {
             g.Put(node + la::kLeft, 0);
             g.Put(node + la::kRight, right);
-            g.Put(node + la::kKey, coop::host::flag_hash(std::string(key)) ^ 7u);
+            // As the live tree lists them (run NEXT2-62): an output under hash ^ 7, an input under the plain hash.
+            g.Put(node + la::kKey, coop::host::flag_hash(std::string(key)) ^ type);
             g.Put(node + la::kType, type);
             g.Put(node + la::kValue, (node + 0x80) | 2);
             g.Put(node + 0x80, v ? 1 : 0);
@@ -319,7 +320,11 @@ TEST_CASE("hallway: the eye is read by its name and place, its state and what th
         plug(on, "OnState", boot, CoopLogicProbe::kBool, state);
         plug(boot, "BootUp", 0, 0, told);
     };
-    CHECK_FALSE(CoopHallway::ReadEye(g, kMain, 0).has_value());  // not loaded
+    CHECK((coop::host::flag_hash("BootUp") ^ 0u) == 0x93c13518u);  // (the two keys that run's log shows)
+    CHECK((coop::host::flag_hash("OnState") ^ 7u) == 0xf1792ec4u);
+    std::string why;
+    CHECK_FALSE(CoopHallway::ReadEye(g, kMain, 0, &why).has_value());  // not loaded
+    CHECK(why == "no such actor at its place");
     add(0x100000, "Obj_EyeSwitch_A_01", CoopHallway::kEyes[0].at, true, false);
     add(0x200000, "Obj_EyeSwitch_A_07", CoopHallway::kEyes[1].at, true, true);
     add(0x300000, "Obj_EyeSwitch_A_01", Vec{-52.8f, 119.5f, 5.9f}, false, false);  // another place: not the eye
@@ -331,4 +336,11 @@ TEST_CASE("hallway: the eye is read by its name and place, its state and what th
     REQUIRE(east.has_value());
     CHECK(east->state);
     CHECK(east->told);
+    // A part that cannot be read is named.
+    g.Put(0x200000 + 0x6100 + la::kKey, 0x12345678);
+    CHECK_FALSE(CoopHallway::ReadEye(g, kMain, 1, &why).has_value());
+    CHECK(why == "no BootUp among its plugs (key:type): f1792ec4:7 12345678:0");
+    g.Put(0x200000 + 0x5200 + la::kLogicFlags, 1);
+    CHECK_FALSE(CoopHallway::ReadEye(g, kMain, 1, &why).has_value());
+    CHECK(why == "its logic is not live");
 }
