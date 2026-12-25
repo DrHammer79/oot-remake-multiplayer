@@ -2756,6 +2756,16 @@ TEST_CASE("pause tab (design-menu-ux G3a): the Multiplayer tab's buttons are the
     CHECK(b.menu_row == std::array<int, kRows>{-1, -1, -1, -1, -1});
 }
 
+TEST_CASE("pause tab: a button of the tree that acts at once is pressed only by A, and only the one drawn") {
+    CHECK(TreePresses(true, false, "Your game", "Your game"));   // (a page: A or Right)
+    CHECK(TreePresses(true, true, "Host a game", "Your game"));
+    CHECK(TreePresses(false, true, "Let in Saria", "Let in Saria"));
+    CHECK_FALSE(TreePresses(false, false, "Let in Saria", "Let in Saria"));   // (Right, or no press at all)
+    CHECK_FALSE(TreePresses(false, true, "Your game", "Let in Saria"));      // (came between the draw and the press)
+    CHECK_FALSE(TreePresses(false, true, "Let in Mido", "Let in Saria"));
+    CHECK_FALSE(TreePresses(false, true, "", ""));
+}
+
 TEST_CASE("pause tab (design-menu-ux G3a): the list is the page of the button under the cursor, the page A opens") {
     for (const CoopPauseMenu::Session& s : {CoopPauseMenu::Session{}, TreeHosting()}) {
         const CoopPauseMenu::Menu m = TreeMenu(s);
