@@ -370,7 +370,9 @@ void Table::Publish(std::span<const Member> members) {
     std::map<std::uint64_t, Entry> next;
     for (const Member& m : members) {
         auto it = entries_.find(m.actor);
+        bool owed = false;  // boss-prebattle-0153: the start step's calls, still open in an entry kept alone
         if (it != entries_.end() && it->second.lock_only) {
+            owed = it->second.alone && it->second.member.name == m.name;
             entries_.erase(it);  // (fix-boss-takeover-edges-0145: kept past a session's end for a lock clear: none
             it = entries_.end(); //  of it carries into this listing)
         }
@@ -441,6 +443,9 @@ void Table::Publish(std::span<const Member> members) {
                                    "'s move state is another fight's, our own stays (fix-gohma-retry-freeze-0152)"
                              : std::string("no move state came from its old owner: our own stays")));
             }
+        }
+        if (owed && m.role == Role::owner) {
+            e.start_open = true;  // (no change of role to open it: listed as ours at once)
         }
         e.member = m;
         next.emplace(m.actor, std::move(e));
