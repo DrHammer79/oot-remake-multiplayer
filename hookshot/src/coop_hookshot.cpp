@@ -3984,7 +3984,8 @@ bool Start(const HosCoopApi* api) {
                                    : "into the game's queues (LICHII_COOP_FLAG_SETTERS=0)");
     // Row 63: the host's Gold Skulltula choice (coop-options.ini gold_skulltulas) before co-op starts, so a Host.bat
     // start, the first player in, puts it in force at its welcome (lane run of 2026-11-23: read later, it was lost).
-    CoopFiles::ReadOptions();
+    // The menu compares with what this game started with (hearts-timer: not with what another game saved since).
+    CoopPause::StartedWith(CoopFiles::ReadOptions());
     // The mods folder and the code mods (docs/mods.md) BEFORE co-op starts, as a Host or Join from the menu has them
     // (start-order-audit, 0.13.0): CoopHook::Start makes the session at once (Coop::Begin), and what the seed gives
     // has to be known by then: the seed's ids for HELLO (CoopModShare's provider, seed-gate-0130), its shops
