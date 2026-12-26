@@ -22,6 +22,7 @@
 
 #include "coop/protocol/heroes_villains.hpp"
 #include "coop_aim_stick.h"
+#include "coop_dpad_slots.h"
 
 namespace CoopTitleMenu {
 
@@ -198,6 +199,9 @@ struct Options {
     // in seat order (this game's first Link, then its extra local players); no line = every seat off (the default).
     // Never sent, and each game's own (PlayerKey).
     CoopAimStick::Modes aim_stick{};
+    // LICHII_COOP_DPAD (Settings > Controls > D-pad): what each direction does, alone and with L held, per age
+    // (coop_dpad_slots.h Write); no line = the game's own four. Never sent, and each game's own (PlayerKey).
+    CoopDpadSlots::Choices dpad{};
     // LICHII_COOP_OTHERS_MODELS (design-custom-models-0145 phase 2, "Show others' custom models"; 0: every other player as
     // without a model, ours still worn and sent; from the next start). On by default: it shows only files this PC has.
     bool others_models = true;
@@ -232,7 +236,7 @@ struct Options {
     // base (WithLaunchSwitches), so a save of something else, or the one Host makes, does not change it.
     struct Live {
         bool voice = false, voice_mic = false, chat_key = false, map = false, name_tags = false, aim_stick = false,
-             enemy_hearts = false, party_bar = false, come_back = false;
+             enemy_hearts = false, party_bar = false, come_back = false, dpad = false;
         bool operator==(const Live&) const = default;
     };
     Live LiveChanges(const Options& base) const;
