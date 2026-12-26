@@ -2,6 +2,7 @@
 #include "coop_boss_native.h"
 #include "coop/protocol/animation_words.hpp"
 #include "coop_brain_state.h"
+#include "coop_hit_window.h"  // design-boss-copies-0152 P7
 #include "coop_objects_sync.h"
 
 #include <algorithm>
@@ -585,6 +586,18 @@ void Table::Publish(const std::vector<Boss>& bosses) {
                     // waiting (LateHeld) when another game takes the enemy over is that game's to decide)
                     e.own_late.clear();
                 }
+                if (e.hit_window) {
+                    // design-boss-copies-0152 P7: made ours in its own reaction to our hit: its own AI runs it, so it goes
+                    // on; nothing of its old owner's is started over it.
+                    const CoopHitWindow::Playing& playing = CoopHitWindow::ThePlaying();
+                    if (!from_hit && e.role == Role::copy && b.role == Role::owner && e.wanted && !OwnTime(e) &&
+                        playing.Has(e.actor) && steps_ - e.hit_window->asked <= CoopHitWindow::kAskedSteps) {
+                        from_hit = true;
+                        e.takeover_plan = TakeoverPlan::hit;
+                        Note(b.name + ": made ours in its own reaction to our hit: it goes on, nothing chosen again (P7)");
+                    }
+                    CloseHit(e);
+                }
                 e.own_hit_first.reset();
                 e.own_hit_last.reset();
                 e.plain_runs.clear();  // (NoteVariation: the new owner's first plain move has its own line)
@@ -1093,6 +1106,7 @@ void Table::Publish(const std::vector<Boss>& bosses) {
         }
     }
     by_bsa_ = std::move(next);
+    KeepPlaying();
 
     // The copies' Life components for HeldLifeStep: held while the owner's
     // lives, released (let die) once it said it died. A slot already holding
@@ -1999,6 +2013,10 @@ bool Table::OnActionVerb(std::uint64_t bsa, const Request& request, bool changed
         e->own_last_verb[ask_slot] = ask_verb;
         return false;
     }
+    if (RunsReaction(*e, ask_slot, ask_verb, node, changed)) {
+        NoteGameAsk(*e, request);  // design-boss-copies-0152 P7: its reaction to our hit, now
+        return false;
+    }
     // fix-enemy-move-not-taken-0141: the owner's next move for this slot was answered busy last frame because this
     // same repeat (let through below) took the slot first; it goes in again this frame, so the repeat waits (answered
     // taken, as every other own ask of a copy) and the slot is free for it.
@@ -2699,6 +2717,17 @@ std::vector<std::uint64_t> Table::EndSession() {
             }
             continue;
         }
+        if (e.hit_window) {
+            // P7, as in Publish: in its own reaction to our hit its own AI runs it: nothing started over it.
+            const bool reacts = CoopHitWindow::ThePlaying().Has(e.actor) &&
+                                steps_ - e.hit_window->asked <= CoopHitWindow::kAskedSteps;
+            CloseHit(e);
+            if (reacts) {
+                Note(e.name + ": the session ended in its own reaction to our hit: it goes on (P7)");
+                QueueLockClear(e, e.name, e.actor);
+                continue;
+            }
+        }
         const auto own_last = e.put_action ? e.own_last_verb.find(e.put_action->slot) : e.own_last_verb.end();
         const bool own_ask_same = own_last != e.own_last_verb.end() && own_last->second == e.put_action->verb;
         bool own_ask_other = false;
@@ -2766,6 +2795,7 @@ std::vector<std::uint64_t> Table::EndSession() {
         kept.emplace(bsa, std::move(e));
     }
     by_bsa_ = std::move(kept);
+    KeepPlaying();
     for (auto& slot : held_life_) {
         slot.store(0, std::memory_order_release);  // (no copies: nothing held for an owner, as Publish({}))
     }
@@ -3193,6 +3223,199 @@ void Table::NoteOwnDamage(std::uint64_t actor) {
     if (counts_.copy_hits_to_owner++ == 0) {
         Note(e->name + ": our own hit took life: its owner's game reacts (the copy keeps the owner's verbs)");
     }
+}
+
+void Table::SetHitWindow(bool on) {
+    std::lock_guard lock(mutex_);
+    hit_window_on_ = on;
+}
+
+namespace {
+constexpr bool IsHitReaction(std::int32_t verb) { return verb == addr::kVerbSmallHit || verb == addr::kVerbMediumHit; }
+// Every reaction of the game's to a hit: the two above, the bigger ones and downs, the death.
+constexpr bool IsAnyReaction(std::int32_t verb) {
+    return IsHitReaction(verb) || (verb >= addr::kVerbDownFirst && verb <= addr::kVerbDownLast) ||
+           verb == addr::kInterruptDie;
+}
+}  // namespace
+
+void Table::NoteOurHit(std::uint64_t actor, std::optional<std::int32_t> life, std::uint64_t now_us,
+                       std::uint64_t window_us) {
+    std::lock_guard lock(mutex_);
+    Entry* e = FindActor(actor);
+    if (!hit_window_on_ || !actions_on_ || e == nullptr || e->role != Role::copy || !e->wanted || e->mirror ||
+        OwnTime(*e) || (life && *life <= 0) || CoopObjects::ReactionNeverEnds(e->name)) {
+        return;
+    }
+    const bool open = e->hit_window && !e->hit_window->yielded && steps_ < e->hit_window->until;
+    if (!open || !e->hit_window->shows) {
+        const auto reacts = [](const std::optional<BossAction>& a) {
+            return a && a->slot == 0 && IsAnyReaction(a->verb);
+        };
+        if (reacts(e->wanted->action) || reacts(e->put_action)) {
+            return;  // its owner shows one already (or it is on its way here)
+        }
+    }
+    if (!open) {
+        CloseHit(*e);
+        e->hit_window.emplace();
+        ++counts_.hit_windows;
+    }
+    Entry::HitWindow& h = *e->hit_window;
+    // (hits of one DAMAGE, summed from the first: one answer, so one hit here; a second would wait for none)
+    const bool summed = !h.hits.empty() && now_us - std::min(now_us, h.hits.back()) < CoopObjects::Sync::kDamageSumUs;
+    if (!summed && h.hits.size() < CoopHitWindow::kMaxHits) {
+        h.hits.push_back(now_us);
+    }
+    h.until = steps_ + CoopHitWindow::Steps(window_us);
+}
+
+bool Table::RunsReaction(Entry& e, std::int32_t slot, std::int32_t verb, std::uint64_t node, bool changed) {
+    // (mutex_ held by the wrap)
+    if (!e.hit_window || slot != 0 || node == 0 || !IsHitReaction(verb)) {
+        return false;
+    }
+    Entry::HitWindow& h = *e.hit_window;
+    if (h.yielded || (steps_ >= h.until && !(h.shows && h.matched))) {
+        return false;
+    }
+    if (!h.shows && !CoopHitWindow::ThePlaying().Add(e.actor)) {
+        return false;  // (no room: its owner's reaction, as before)
+    }
+    if (changed || !h.shows) {
+        // The walk sees our hit a frame or more after its AI asked: that first ask was skipped and answered as taken, so
+        // what comes now may be its repeat. The game starts a move in a slot that runs another one either way
+        // (main+0xc0f44).
+        ++h.starts;
+        h.shows = true;
+        h.matched = false;
+        h.verb = verb;
+        e.own_action_ran = true;  // its body leaves the owner's move (Resync)
+        std::erase_if(e.skipped, [](const Entry::Skipped& s) { return std::holds_alternative<BossAction>(s.what); });
+        ++counts_.hit_reactions;
+    }
+    h.asked = steps_;
+    e.own_moves[slot] = {verb, steps_};
+    e.own_last_verb[slot] = verb;
+    return true;
+}
+
+void Table::CloseHit(Entry& e) {
+    if (!e.hit_window) {
+        return;
+    }
+    const Entry::HitWindow& h = *e.hit_window;
+    if (h.shows || h.yielded) {
+        Note(e.name + ": our hit: its own reaction ran here at once (" + std::to_string(h.starts) + " for " +
+             std::to_string(h.hits.size()) + " hits), " + std::to_string(h.answers) +
+             " of its owner's to them left out" + (h.yielded ? ", ended by another player's hit" : "") + " (P7)");
+    } else if (steps_ >= h.until && !std::exchange(e.hit_unasked_said, true)) {
+        Note(e.name + ": our hit: its AI asked no small or medium reaction here: only its owner's is seen, if any (P7, said once)");
+    }
+    CoopHitWindow::ThePlaying().Remove(e.actor);
+    e.hit_window.reset();
+}
+
+void Table::KeepPlaying() const {
+    std::vector<std::uint64_t> actors;
+    for (const auto& [bsa, e] : by_bsa_) {
+        if (e.hit_window && e.hit_window->shows) {
+            actors.push_back(e.actor);
+        }
+    }
+    CoopHitWindow::ThePlaying().Keep(actors);
+}
+
+bool Table::HitStep(Entry& e) {
+    if (!e.hit_window) {
+        return false;
+    }
+    if (e.role != Role::copy || !e.wanted || OwnTime(e)) {
+        CloseHit(e);  // (our event, its death: after it the owner's state is taken again)
+        return false;
+    }
+    Entry::HitWindow& h = *e.hit_window;
+    for (std::size_t i = 0; i < e.due.size();) {
+        const auto* a = std::get_if<BossAction>(&e.due[i].change.what);
+        if (a == nullptr || a->slot != 0) {
+            ++i;
+            continue;
+        }
+        if (!IsAnyReaction(a->verb)) {
+            if (h.matched) {
+                CloseHit(e);  // the owner's went on from the reaction we share: so does the copy
+                return false;
+            }
+            if (!h.shows) {
+                return false;
+            }
+            ++i;  // (a move of before the owner knew of our hit: it would cut the reaction)
+            continue;
+        }
+        const std::uint64_t at = e.due[i].state_us;
+        const bool ours = IsHitReaction(a->verb) && h.Owed() > 0 && h.answers < h.hits.size() && at != 0 &&
+                          at >= h.hits[h.answers] + CoopHitWindow::kAnswerSoonestUs;
+        if (!ours) {
+            if (!IsHitReaction(a->verb)) {
+                CloseHit(e);  // a down, a death: more than a flinch, shown at once
+                return false;
+            }
+            // Another player's hit (or ours, whose reaction did not start here): the owner's is shown.
+            if (!std::exchange(h.yielded, true)) {
+                ++counts_.hit_windows_yielded;
+            }
+            h.shows = false;
+            CoopHitWindow::ThePlaying().Remove(e.actor);
+            if (steps_ >= h.until) {
+                CloseHit(e);
+            }
+            return false;
+        }
+        // Its owner's reaction to our hit: the copy did it already.
+        ++h.answers;
+        ++counts_.hit_answers_left;
+        if (e.asking == Entry::Asking::due) {
+            e.asking = Entry::Asking::none;  // (its call was not made: Step made or dropped it before this)
+        }
+        if (h.shows) {
+            Entry::Due d = std::move(e.due[i]);
+            // The owner's moves before it are over, and the copy is in this one: from here on as if it was put in.
+            std::size_t before = 0;
+            for (std::size_t n = 0; n <= i; ++n) {
+                const auto* m = std::get_if<BossAction>(&e.due[before].change.what);
+                if (n == i || (m != nullptr && m->slot == 0)) {
+                    e.due.erase(e.due.begin() + static_cast<std::ptrdiff_t>(before));
+                } else {
+                    ++before;
+                }
+            }
+            i = before;
+            BossAction same = std::get<BossAction>(d.change.what);
+            same.verb = h.verb;  // (small or medium: the one that runs here)
+            e.put_action = std::move(same);
+            e.put_variant = std::move(d.variant);
+            e.put_variant_places = d.variant_places;
+            e.put_variant_kind = d.variant_kind;
+            e.put_taken = true;
+            e.own_action_ran = false;
+            h.matched = h.Owed() == 0;
+        } else {
+            e.due.erase(e.due.begin() + static_cast<std::ptrdiff_t>(i));  // (another's hit runs one: no third)
+        }
+    }
+    if (steps_ < h.until) {
+        return h.shows && !h.matched;
+    }
+    if (h.shows && h.matched && steps_ - h.asked <= CoopHitWindow::kAskedSteps &&
+        steps_ < h.until + CoopHitWindow::kFinishSteps) {
+        return false;  // both are still in it: no step back to where the owner's is
+    }
+    const bool unanswered = h.shows && !h.matched;
+    CloseHit(e);
+    if (unanswered) {
+        Resync(e, *e.wanted);  // its owner's game did not react (or its answer was lost): the owner's move again
+    }
+    return false;
 }
 
 void Table::NoteGivenHit(std::uint64_t actor) {
@@ -3787,7 +4010,8 @@ std::optional<BossBsa> Table::OwnerState(std::uint64_t actor, std::optional<Boss
     return e->mine;
 }
 
-void Table::Receive(std::uint64_t actor, const BossBsa& sent, const std::optional<BossVariants>& sent_variants) {
+void Table::Receive(std::uint64_t actor, const BossBsa& sent, const std::optional<BossVariants>& sent_variants,
+                    std::uint64_t state_us) {
     std::lock_guard lock(mutex_);
     if (!brain_on_) {
         return;
@@ -3874,6 +4098,11 @@ void Table::Receive(std::uint64_t actor, const BossBsa& sent, const std::optiona
             e->due.push_back(std::move(d));
         }
         e->queued_seq = state.seq;
+    }
+    for (Entry::Due& d : e->due) {
+        if (d.state_us == 0) {
+            d.state_us = state_us;  // P7 (HitStep)
+        }
     }
     e->drift = 0;
     e->drift_fixes = 0;
@@ -4198,6 +4427,7 @@ bool Table::StepOne(CoopPuppet::Guest& guest, std::uint64_t bsa, Entry& e, std::
     if (!e.wanted) {
         return false;
     }
+    const bool hit_waits = HitStep(e);  // design-boss-copies-0152 P7
     if (!e.awake) {
         // build-enemy-copy-asleep-0145 (rca-enemy-watch-pairs-0145 plan A): our game does not update it (asleep, actor
         // state 6, ~25 m or more from our Link; fix-enemy-verb233-cause-0153: or a far model, CopyAwake): its slot records keep the took-request bit, every ask is answered
@@ -4259,6 +4489,9 @@ bool Table::StepOne(CoopPuppet::Guest& guest, std::uint64_t bsa, Entry& e, std::
         }
         Resync(e, *e.wanted);
         Note(e.name + ": the copy takes the owner's state again");
+    }
+    if (hit_waits) {
+        return false;  // P7: it plays its own reaction to our hit; the owner's changes wait for the owner's, in order
     }
     if (HoldsForParts(e, read, now)) {
         // fix-discord-u16-b1: a part of it is dying here: the owner's changes (its next phase) wait, kept in order.
@@ -5228,6 +5461,7 @@ std::string Table::CrashNote(std::size_t cap) const {
 void Table::Reset() {
     std::lock_guard lock(mutex_);
     by_bsa_.clear();
+    KeepPlaying();
     early_.clear();  // B3 (3.4)
     wants_.clear();
     finds_.clear();
