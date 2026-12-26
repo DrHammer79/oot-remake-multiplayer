@@ -4064,7 +4064,7 @@ public:
                     }
                 }
                 sync_.Reset();
-                CoopFriendFrees::TheRescue().Reset();
+                ForgetFrees();
                 CoopCopyDelay::Instance().Reset();  // build-sync-enemies-0144 P3: the next session learns its own
                 digest_.Reset();
                 world_.Reset();
@@ -6744,7 +6744,7 @@ private:
             CoopActorEvents::TheKeptDeaths().Clear();
 #endif
             sync_.Reset();
-            CoopFriendFrees::TheRescue().Reset();
+            ForgetFrees();
             digest_.Reset();
             world_.Reset();
             ForgetGold();  // issue 89: a new game process, its own keys
@@ -10287,10 +10287,7 @@ private:
                                r.Get<s32>(ba::ActionVerbAt(s.bsa_component, 0)).value_or(0)});
         }
         if (holders.empty()) {
-            if (frees_fight_ != 0) {
-                CoopEnhance::End({CoopEnhance::Kind::enemy, std::exchange(frees_fight_, 0)});
-            }
-            F::TheRescue().Reset();
+            ForgetFrees();
             return;
         }
         const std::size_t near = sync_.PlayersNear(*player_, server_now_us);
@@ -10312,6 +10309,13 @@ private:
         }
     }
     static constexpr float kFreesReachM = 15.0f;
+    // No holder near, or the session or the scene's objects are gone.
+    void ForgetFrees() {
+        if (frees_fight_ != 0) {
+            CoopEnhance::End({CoopEnhance::Kind::enemy, std::exchange(frees_fight_, 0)});
+        }
+        CoopFriendFrees::TheRescue().Reset();
+    }
     u64 frees_fight_ = 0;  // as CoopEnhance knows it
 
     // Difficulty (coop_difficulty.h Horde): more night Stalchild beside the
