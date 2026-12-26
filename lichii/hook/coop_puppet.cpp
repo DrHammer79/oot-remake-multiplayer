@@ -1,6 +1,7 @@
 // Puppets (coop_puppet.h). No emulator code.
 #include "coop_puppet.h"
 
+#include "coop_body_change.h"  // design-sync-all2-0152 S0
 #include "coop_body_count.h"  // row 953: our live puppets, strays and untracked actors
 #include "coop_mem_probe.h"   // fix-puppet-stray-storm-low-memory-0152: kLowMb / kRearmMb
 #include "coop_fresh.h"  // FightAreaM: a fight place older than its time AND many presents
@@ -33,6 +34,7 @@
 #include "coop_pvp_native.h"
 #include "coop_puppet_own.h"
 #include "coop_show_delay.h"
+#include "coop_smooth_stats.h"  // design-sync-all-0152 S0
 #include "coop_ride_probe.h"  // build-epona-seat-ride-verb-b0-0144: the B0 probe's reads + fields
 #include "coop_ride.h"   // anim-sync-all P1: PoseTargets (their horse copies take their horse poses)
 #include "coop_spawn.h"  // row 343: CastFieldStandIn, PushFieldCast
@@ -133,6 +135,10 @@ std::map<std::uint8_t, KeptPlace> g_places;
 std::mutex g_shown_mutex;
 std::array<ShownAt, 32> g_shown{};
 std::atomic<const void*> g_main_director{nullptr};
+// Carried by anyone: the lift's carried mask, or in our Link's hands (as CoopFairy's SetHeld). Any thread.
+bool CarriedNow(std::uint8_t player) {
+    return player != 0 && (CoopPose::AsShown(player) || GameHolds() == player);
+}
 void NoteShown(const void* director, std::uint8_t slot_number, const Vec3& place, std::uint64_t now_ms) {
     const std::uint8_t player = PlayerOf(slot_number);
     if (director != g_main_director.load(std::memory_order_relaxed) || player == 0 || player >= g_shown.size()) return;
@@ -2278,6 +2284,21 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
             if (pvp_aim[n] != 0 && guest.Read(pvp_aim[n] + addr::kActorPosition, at.data(), sizeof at) &&
                 std::isfinite(at[0]) && std::isfinite(at[1]) && std::isfinite(at[2])) {
                 aim_at[n] = at;
+            }
+        }
+        // design-sync-all2-0152 S0: each player's change from one shown body to another, counted (this frame only).
+        static std::array<CoopBodyChange::Watch<CoopPose::Pose>, coop::protocol::kMaxPlayers + 1> changes;
+        for (std::size_t n = 1; n < pvp_aim.size() && n < aim_at.size(); ++n) {
+            const std::uint8_t player = static_cast<std::uint8_t>(n);
+            const Target* t = Wanted(player);
+            if (!aim_at[n] || t == nullptr) continue;
+            const bool carried = CarriedNow(player);
+            CoopSmoothStats::Instance().Carried(player, carried, now_ms);
+            const auto bones = [&guest](std::uint64_t actor) { return CoopPose::ReadBody(guest, actor); };
+            if (const auto c = changes[n].Frame(pvp_aim[n], *aim_at[n], t->position, carried, now_ms, bones)) {
+                const auto now = c->before ? bones(pvp_aim[n]) : std::nullopt;
+                CoopSmoothStats::Instance().BodyChange(
+                    c->step_m, now ? CoopPose::MostTurn(*c->before, *now) : std::nullopt, c->carried);
             }
         }
         std::lock_guard lock(g_aim_mutex);
@@ -9050,7 +9071,14 @@ void Director::DrawAt(Slot& slot, Guest& guest, const Target& target, std::uint6
         slot.stillness.Break();
     } else if (ReadValue(guest, slot.actor + addr::kActorPosition, at)) {
         read = at;
-        if (const auto snap = slot.meter.Step(at)) {
+        const auto snap = slot.meter.Step(at, now_ms);
+        if (this == g_main_director.load(std::memory_order_relaxed) && slot.number != 0) {  // (not the fairies')
+            const std::uint8_t player = PlayerOf(slot.number);
+            CoopSmoothStats::Instance().Carried(player, CarriedNow(player), now_ms);
+            if (snap && *snap < CoopSnap::kWarpM) CoopSmoothStats::Instance().BodyStep(player, *snap, now_ms);
+            if (slot.meter.InTime()) CoopSmoothStats::Instance().BodyInTime();
+        }
+        if (snap) {
             Say(who + " snap " + std::to_string(*snap).substr(0, 5) + " m (" +
                 (*snap >= CoopSnap::kWarpM ? std::string("warp") : ShowText(target.show)) + ")");
         }

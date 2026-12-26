@@ -2839,6 +2839,7 @@ private:
         // owner's first sample came or it was ours (the "first sample after seen" count, coop_smooth_stats.h).
         std::uint64_t seen_us = 0;
         bool sampled = false;
+        bool first_cleared = false;  // S0: a sample had come, the news of its first owner threw it away
         // A hurt asked of the game: drops up to this much are not our hits.
         std::int32_t hurt_left = 0;
         std::int32_t hurt_target = 0;
