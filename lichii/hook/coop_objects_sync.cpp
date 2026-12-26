@@ -2803,10 +2803,18 @@ std::size_t Sync::AnswerAt(const Object& o, std::uint8_t owner, std::size_t show
     }
     for (std::size_t i = shown + 1; i < o.received.size(); ++i) {
         const Received& r = o.received[i];
-        if (r.animation && r.time >= o.struck_at && r.time - o.struck_at <= AnswerHoldUs(kHitNoWakeUs, owner) &&
-            IsHitReaction(r.animation->name)) {
+        if (!r.animation || !IsHitReaction(r.animation->name)) {
+            continue;
+        }
+        // (One shown already stays: our next hit, before its place is reached, does not take it back.)
+        if (r.time == o.answer_shown ||
+            (r.time >= o.struck_at && r.time - o.struck_at <= AnswerHoldUs(kHitNoWakeUs, owner))) {
             const auto& now = o.received[shown].animation;
-            return now && AnimationBase(now->name) == AnimationBase(r.animation->name) ? shown : i;
+            if (now && AnimationBase(now->name) == AnimationBase(r.animation->name)) {
+                return shown;
+            }
+            o.answer_shown = r.time;
+            return i;
         }
     }
     return shown;
@@ -2822,7 +2830,8 @@ const Sync::Received* Sync::ShownState(const Object& o, std::uint8_t owner, std:
     if (o.newest_sample.second <= t || o.newest_sample.second < o.received.back().time) {
         return nullptr;
     }
-    const Received& shown = o.received[ShownAt(o, t)];
+    // (An answer to our hit with its verbs: put in later, they would start another move over it, or it once more.)
+    const Received& shown = o.received[AnswerAt(o, owner, ShownAt(o, t))];
     return shown.seed ? nullptr : &shown;
 }
 
@@ -7479,6 +7488,7 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
             o->newest_sample = {};  // (the new owner, and a forgotten object, start anew)
             o->shown_to = 0;
             o->struck_at = 0;
+            o->answer_shown = 0;
             // design-copy-most-life-0142 P0: a difference was with the old owner's most; the new owner's (or ours)
             // starts anew, so a hand-over does not leave it in the count's "never level".
             o->owner_max.reset();

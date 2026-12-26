@@ -2685,6 +2685,7 @@ private:
         std::pair<std::uint16_t, std::uint64_t> newest_sample{};
         mutable std::uint64_t shown_to = 0;  // design-boss-copies-0152 P2 (ShownTime): shown up to here (a new owner: 0)
         std::uint64_t struck_at = 0;  // S2, a copy: our game's newest hit on it (AnswerAt; a new owner: 0)
+        mutable std::uint64_t answer_shown = 0;  // S2: the time of the answer shown before its place (AnswerAt; a new owner: 0)
         bool owner_animates = false;  // design-sync-all-0152 S2: an owner's sample of it had an animation (OnShownTime)
         bool boss_native = false;  // a bsa came for it once: its AI runs (never held), across owners
         coop::protocol::Vec3 velocity{};
@@ -3089,7 +3090,7 @@ private:
     std::uint64_t ShownTime(const Object& o, std::uint8_t owner, std::uint64_t now_us) const;
     static std::size_t ShownAt(const Object& o, std::uint64_t t);
     bool OnShownTime(const Object& o) const;
-    // S2: which sample Plays shows with `shown` reached: the owner's answer to a hit of ours on a plain copy (its first
+    // S2: which sample Plays and ShownState show with `shown` reached: the owner's answer to a hit of ours on a plain copy (its first
     // hit reaction after it) from the moment it comes, held at its start until its place is reached; else `shown`.
     std::size_t AnswerAt(const Object& o, std::uint8_t owner, std::size_t shown) const;
     const Received* ShownState(const Object& o, std::uint8_t owner, std::uint64_t now_us) const;
