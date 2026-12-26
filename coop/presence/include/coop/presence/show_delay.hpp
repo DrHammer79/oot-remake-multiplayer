@@ -58,7 +58,10 @@ class ShowDelay {
   static constexpr std::uint64_t kMaxUs = 600'000;
   static constexpr double kRise = 0.5;
   static constexpr double kFall = 0.05;
-  static constexpr double kFallOne = 0.005;  // S1: 5 ms a second, everything of the player moves with it
+  // S1: everything of the player moves with it, so near its aim it shrinks 5 ms a second; far over it (a stall or a
+  // spike is over) a quarter of the rest a second, at most kFall, or one bad second would keep the player late for 40.
+  static constexpr double kFallOne = 0.005;
+  static constexpr double kFallShare = 0.25;
   static constexpr std::uint64_t kClockStepUs = 250'000;  // S1: further back than this the clock was set anew
   static constexpr std::uint64_t kPoseMarginUs = 20'000;  // a frame at 50+ fps; the gap is measured
   static constexpr std::uint64_t kMaxPoseGapUs = 250'000;  // a longer gap is a pause, not the stream's rate
@@ -103,7 +106,7 @@ class ShowDelay {
   void need(const DelayNeed& need) { need_ = need; }
 
   // The delay to draw with at `now_us` (server time), at least `floor_us`. `one` (S1): everything of the player is
-  // drawn with it, so it shrinks at kFallOne, and a caller a moment behind the last one only reads it (stepping from
+  // drawn with it, so it shrinks slower (kFallOne, kFallShare), and a caller a moment behind the last one only reads it (stepping from
   // that caller's time again would count the time between the two twice).
   std::uint64_t step(std::uint64_t now_us, std::uint64_t floor_us, bool one = false) {
     if (one && current_us_ != 0 && now_us < last_us_ && last_us_ - now_us <= kClockStepUs) {
@@ -117,7 +120,9 @@ class ShowDelay {
       if (aim > current_us_) {
         current_us_ += (std::min)(aim - current_us_, static_cast<std::uint64_t>(dt * kRise));
       } else {
-        current_us_ -= (std::min)(current_us_ - aim, static_cast<std::uint64_t>(dt * (one ? kFallOne : kFall)));
+        const std::uint64_t over = current_us_ - aim;
+        const double fall = one ? std::clamp(static_cast<double>(over) / 1e6 * kFallShare, kFallOne, kFall) : kFall;
+        current_us_ -= (std::min)(over, static_cast<std::uint64_t>(dt * fall));
       }
     }
     current_us_ = (std::max)(current_us_, floor_us);
