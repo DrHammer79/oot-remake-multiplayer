@@ -7525,19 +7525,6 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
                 }
                 continue;
             }
-            if (damage->player_number != self) {  // boss-group-hits: a count, never a hit or a stun
-                    CoopBossGroup::TheCounter().Caught(o->name, damage->player_number, CoopEvery::NowUs() / 1000);
-                }
-                continue;
-            }
-            if (const int type = proto::area_cond_type(damage->cause); type >= 0) {
-                // design-cool-abilities-owner-request-0152: another player's area ability reached its copy of our enemy:
-                // our owner path starts the condition on the real one. Never a hit or a stun of its game's.
-                if (damage->player_number != self) {
-                    CoopRogueItemsOwner::NoteArea(damage->player_number, type, o->address);
-                }
-                continue;
-            }
             if (damage->player_number != self) {  // boss-group-hits: that player has hit our boss
                 CoopBossGroup::TheCounter().Hit(o->name, damage->player_number, damage->amount > 0,
                                                 CoopEvery::NowUs() / 1000);
