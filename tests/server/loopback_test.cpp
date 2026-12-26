@@ -697,7 +697,8 @@ TEST_CASE("loopback: the server sends long samples as unreliable fragments") {
   CHECK(packet_flags(kChannelObjectSamples, type(MessageType::object_sample)) == kFree);
   CHECK(packet_flags(kChannelObjectSamples, type(MessageType::platform_clock)) == kFree);
   CHECK(packet_flags(kChannelVoice, type(MessageType::voice_frame)) == kFree);
-  CHECK(packet_flags(kChannelPlayerSamples, type(MessageType::navi_sample)) == ENET_PACKET_FLAG_UNRELIABLE_FRAGMENT);
+  CHECK(packet_flags(kChannelPlayerSamples, type(MessageType::navi_sample)) == kFree);
+  CHECK(packet_flags(kChannelPlayerSamples, type(MessageType::lift_place)) == ENET_PACKET_FLAG_UNRELIABLE_FRAGMENT);
   CHECK(packet_flags(kChannelObjectSamples, type(MessageType::world_move)) == ENET_PACKET_FLAG_UNRELIABLE_FRAGMENT);
   CHECK(packet_flags(kChannelOwnership, type(MessageType::object_sample)) == ENET_PACKET_FLAG_RELIABLE);
 }
