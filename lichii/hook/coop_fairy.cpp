@@ -14,6 +14,7 @@
 #include "coop_form_anchor.h"
 #include "coop_objects_sync.h"
 #include "coop_pose.h"
+#include "coop_smooth_stats.h"  // design-sync-all-0152 S0
 
 namespace CoopFairy {
 
@@ -213,7 +214,8 @@ coop::protocol::NaviSample Between(const coop::protocol::NaviSample& a, const co
 
 } // namespace
 
-std::map<std::uint8_t, coop::protocol::NaviSample> NaviSamples::Fresh(std::uint64_t now_ms, const DelayMs& delay) const {
+std::map<std::uint8_t, coop::protocol::NaviSample> NaviSamples::Fresh(std::uint64_t now_ms, const DelayMs& delay,
+                                                                      std::set<std::uint8_t>* past_newest) const {
     std::map<std::uint8_t, coop::protocol::NaviSample> out;
     std::lock_guard lock(mutex_);
     for (const auto& [number, kept] : kept_) {
@@ -223,6 +225,7 @@ std::map<std::uint8_t, coop::protocol::NaviSample> NaviSamples::Fresh(std::uint6
         const std::uint64_t late = delay ? delay(number) : 0;
         const std::uint64_t at = now_ms > late ? now_ms - late : 0;
         if (at >= kept.back().ms) {
+            if (past_newest != nullptr && at > kept.back().ms) past_newest->insert(number);
             out.emplace(number, kept.back().m);
             continue;
         }
@@ -339,7 +342,7 @@ Vec3 Follower::Goal(const CoopPuppet::Target& puppet, float t, std::uint8_t numb
 CoopPuppet::Input Follower::Follow(const CoopPuppet::Input& puppets, std::uint64_t now_ms,
                                    std::uint32_t live, const std::optional<Vec3>& local,
                                    const std::map<std::uint8_t, coop::protocol::NaviSample>& navis,
-                                   const OnPlayer& on_player) {
+                                   const OnPlayer& on_player, const std::set<std::uint8_t>& past_newest) {
     CoopPuppet::Input out;
     out.main_base = puppets.main_base;
     out.scene = puppets.scene;
@@ -546,6 +549,14 @@ CoopPuppet::Input Follower::Follow(const CoopPuppet::Input& puppets, std::uint64
                  (room_hide ? "Navi parked" : "no longer parked for the room"));
         }
         was_parked = room_hide;
+        // design-sync-all-0152 S0: her jumps by cause (coop_smooth_stats.h). Not the debug puppet's.
+        if (p.number != 0 && f.show != CoopPuppet::Show::hide) {
+            CoopSmoothStats::Instance().Navi(p.number, f.position,
+                                             sampled && !over ? std::optional<Vec3>(navi->second.offset) : std::nullopt,
+                                             past_newest.contains(p.number), now_ms);
+        } else {
+            CoopSmoothStats::Instance().NaviHidden(p.number);
+        }
         out.targets.push_back(std::move(f));
     }
     tracks_ = std::move(kept);
@@ -1284,15 +1295,16 @@ void Publish(std::uint64_t main_base, const std::optional<std::string>& scene,
         }
     }
     // As of the moment each puppet is drawn for (CoopShowDelay).
-    const auto navis = NaviTimed() && server_now_us != 0
-                           ? TheShare().samples.Shown(SteadyMs(), server_now_us, CoopShowDelay::Us)
-                           : TheShare().samples.Fresh(SteadyMs(), [](std::uint8_t number) {
-                                 return CoopShowDelay::Us(number) / 1000;  // the puppet's lateness
-                             });
+    std::set<std::uint8_t> past_newest;  // design-sync-all-0152 S0
+    const auto navis =
+        NaviTimed() && server_now_us != 0
+            ? TheShare().samples.Shown(SteadyMs(), server_now_us, CoopShowDelay::Us, &past_newest)
+            : TheShare().samples.Fresh(
+                  SteadyMs(), [](std::uint8_t number) { return CoopShowDelay::Us(number) / 1000; }, &past_newest);
     // (row 469: a player whose copy will not come here keeps their Navi at their place, beside their name tag)
     glue.director->SetInput(glue.follower->Follow(puppets, now_ms,
                                                   CoopPuppet::LivePuppets() | CoopPuppet::NoCopyPuppets(), position,
-                                                  navis, on_player));
+                                                  navis, on_player, past_newest));
 }
 
 std::vector<CoopNaviState::Body> PlayerBodies(CoopPuppet::Guest& guest) {

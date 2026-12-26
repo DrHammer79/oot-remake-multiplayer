@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <sstream>
 #include <limits>
@@ -3988,6 +3989,18 @@ void Session::on_damage(ConnectionId id, Connection& c, Damage& d, std::uint64_t
 // bit for bit) is not passed on, so a cut can never go round between games.
 void Session::on_grass_cut(ConnectionId id, Connection& c, GrassCut& cut,
                            std::uint64_t now_us) {
+  // fix-grass-far-refused-0152: a cut the scene already has changes nothing and goes to nobody, so it is not judged
+  // (a game before that fix could send the others' cuts back as its own, from any distance).
+  const auto same = [&cut](const GrassCut& o) {
+    return std::memcmp(o.position.data(), cut.position.data(), sizeof(float) * 3) == 0 &&
+           std::memcmp(&o.radius, &cut.radius, sizeof(float)) == 0;
+  };
+  if (const auto kept = grass_.find(cut.scene);
+      kept != grass_.end() && std::any_of(kept->second.begin(), kept->second.end(), same)) {
+    ++stats_.grass_repeated;
+    withhold(c, MessageType::grass_cut);
+    return;
+  }
   if (!world_allowed(c, cut.scene, &cut.position, false, "GRASS_CUT", now_us, Message{cut}, kChannelSession)) return;  // fix-spawn-grief-0144
   // A cut never moves the player: only its samples and OBJECT_PRESENT do. A
   // late one from the scene it has left is still a cut there, kept and passed
@@ -3999,15 +4012,6 @@ void Session::on_grass_cut(ConnectionId id, Connection& c, GrassCut& cut,
   }
   cut.player_number = c.number;
   auto& cuts = grass_[cut.scene];
-  const auto same = [&cut](const GrassCut& o) {
-    return std::memcmp(o.position.data(), cut.position.data(), sizeof(float) * 3) == 0 &&
-           std::memcmp(&o.radius, &cut.radius, sizeof(float)) == 0;
-  };
-  if (std::any_of(cuts.begin(), cuts.end(), same)) {
-    ++stats_.grass_repeated;
-    withhold(c, MessageType::grass_cut);
-    return;
-  }
   if (cuts.size() >= kMaxGrassCuts) cuts.pop_front();
   cuts.push_back(cut);
   cuts.back().time_us = 0;  // (kept for a later player: it applies at once, design-sync-all-0152 SW)
@@ -8579,6 +8583,7 @@ bool Session::world_allowed(Connection& c, const std::string& scene, const Vec3*
                             std::uint64_t now_us, const Message& message, std::uint8_t channel) {
   namespace guard = protocol::spawn_guard;
   const char* why = nullptr;
+  std::string where;  // how far, and both places: a report then shows what made it
   bool fast = false;  // over its rate (never toward the kick), not an impossible change
   if (scene != c.scene && scene != c.named_before) {
     // fix-regress-hookshot-0144: the samples (another, unreliable channel) may not have reached the scene this reliable
@@ -8606,7 +8611,15 @@ bool Session::world_allowed(Connection& c, const std::string& scene, const Vec3*
   } else if (at != nullptr && scene == c.scene && c.position && now_us - c.position_at <= guard::kWorldPlaceFreshUs) {
     const float dx = (*at)[0] - (*c.position)[0], dy = (*at)[1] - (*c.position)[1], dz = (*at)[2] - (*c.position)[2];
     const float d2 = dx * dx + dy * dy + dz * dz;
-    if (!(d2 <= guard::kWorldReachM * guard::kWorldReachM)) why = "far from its Link";
+    if (!(d2 <= guard::kWorldReachM * guard::kWorldReachM)) {
+      why = "far from its Link";
+      char text[160];
+      std::snprintf(text, sizeof text, " (%.0f m: at %.1f %.1f %.1f, Link %.1f %.1f %.1f)",
+                    static_cast<double>(std::sqrt(d2)), static_cast<double>((*at)[0]), static_cast<double>((*at)[1]),
+                    static_cast<double>((*at)[2]), static_cast<double>((*c.position)[0]),
+                    static_cast<double>((*c.position)[1]), static_cast<double>((*c.position)[2]));
+      where = text;
+    }
   }
   if (why == nullptr) {
     const auto* moved = move ? std::get_if<WorldMove>(&message) : nullptr;
@@ -8620,7 +8633,7 @@ bool Session::world_allowed(Connection& c, const std::string& scene, const Vec3*
   // fix-autokick-honest-world-changes-0151: over its rate is refused (never relayed) but is no proof of a lying game: a
   // fast honest grass cut, a bulk pot break or a form copy's moves pass it (v0.15.0: an honest guest kicked and held out
   // of a public game for cutting Bottom of the Well's grass). Only an impossible change (far from its Link) counts.
-  guard_refused(c, std::string(what) + " in " + scene + ": " + why, now_us, /*toward_kick=*/!fast);
+  guard_refused(c, std::string(what) + " in " + scene + ": " + why + where, now_us, /*toward_kick=*/!fast);
   return false;
 }
 
