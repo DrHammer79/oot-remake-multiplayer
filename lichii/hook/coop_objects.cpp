@@ -388,6 +388,9 @@ static_assert(IsRogueEnemyKey(kRaiseEnemyKey | 5) && IsRaiseEnemyKey(kRaiseEnemy
 // never has such a key (its counter stays far under it), and no other test takes it.
 constexpr u64 kRoguePropKey = kRogueEnemyKey | u64{1} << 54;
 constexpr bool IsRoguePropKey(u64 key) { return (key >> 54) == (kRoguePropKey >> 54); }
+// The story elites' own hearts (coop_story_elite.h), in the props' slots.
+constexpr u64 kStoryHeartKey = kRogueEnemyKey | u64{1} << 53;
+constexpr bool IsStoryHeartKey(u64 key) { return (key >> 53) == (kStoryHeartKey >> 53); }
 static_assert(IsRogueEnemyKey(kRoguePropKey | 5) && IsRoguePropKey(kRoguePropKey | 5) &&
                   !IsRaiseEnemyKey(kRoguePropKey | 5) && !IsRoguePropKey(kRaiseEnemyKey | 5) &&
                   !IsRoguePropKey(kRogueEnemyKey | 5),
@@ -3976,6 +3979,14 @@ public:
     std::vector<CoopSpawn::Director::Tell> story_elite_tells_;  // this walk's
     std::set<u64> story_elite_said_;                            // log line once per placement
     std::map<u64, std::string> story_elite_names_;              // this walk's: actor -> short name (the Board)
+    CoopStoryElite::Deaths story_elite_deaths_;
+    CoopStoryElite::Hearts story_elite_hearts_;
+    // An elite of ours died (seen alive, then no life): its heart.
+    void StoryEliteDied(std::string_view name, u64 hash, const coop::protocol::Vec3& at,
+                        u64 now) {
+        story_elite_hearts_.Add({at[0], at[1], at[2]}, now);
+        LOG_INFO(Core, "coop: elite: {} {:016x} died: a heart of our own", name, hash);
+    }
     // coop_story_elite.h: the players in the session (1: alone, or no session), and the host's level. Before Collect.
     void StoryElitePlayers(coop::host::Session* session) {
         unsigned players = 1;
@@ -4002,6 +4013,8 @@ public:
     void OweFightCount(Core::System& system) {
         CoopSpawn::TheDirector().SetTells(main_, {});  // (no session walk: no story elite's tell is asked)
         CoopStoryElite::TheBoard().Set({});
+        story_elite_deaths_.Reset();
+        story_elite_hearts_.Reset();
         if (fight_writer_.Raised() && Ready(system) && main_ != 0) {
             CoopHook::EmulatorMemory memory(system.ApplicationMemory(), main_);
             WriteFightCount(memory, 1);
@@ -9097,6 +9110,9 @@ private:
                                 if (const auto elite = StoryElite(s.name, s.hash)) {
                                     CoopDifficulty::TheKinds().Mark(*component, CoopDifficulty::Kind::rogue_enemy_life,
                                                                     *elite);
+                                    if (story_elite_deaths_.Step(s.hash, *life)) {
+                                        StoryEliteDied(s.name, s.hash, s.position, SteadyNowMs());
+                                    }
                                 } else {
                                     CoopDifficulty::TheKinds().Mark(*component,
                                                                     CoopDifficulty::LifeKind(s.name, s.hash, no_spot),
@@ -10987,6 +11003,27 @@ private:
         }
         // Our own pickups are never told to the others (published before the director is asked for a new one).
         std::vector<CoopDrops::LocalPickup> pickups;
+        {
+            const u64 steady = SteadyNowMs();
+            const auto live = CoopSpawn::TheDirector().Live();
+            for (const auto& [key, actor] : live) {
+                if (IsStoryHeartKey(key)) story_elite_hearts_.Bound(key & ~kStoryHeartKey, actor);
+            }
+            for (const CoopStoryElite::Heart& h : story_elite_hearts_.Step(steady)) {
+                pickups.push_back({h.address, "Obj_Heart", {h.at[0], h.at[1], h.at[2]}});
+                if (steady - h.since_ms >= CoopStoryElite::kHeartReleaseMs) continue;
+                CoopSpawn::Copy c;
+                c.key = kStoryHeartKey | h.number;
+                c.actor = "Obj_Heart";
+                c.position = {h.at[0], h.at[1], h.at[2]};
+                c.act = h.address != 0 ? CoopSpawn::Act::release : CoopSpawn::Act::show;
+                c.place = false;  // it falls and is picked up by the game's own physics
+                c.remakes = 0;
+                c.real = true;
+                c.prop = true;
+                list.push_back(std::move(c));
+            }
+        }
         for (CoopRogueProp::Prop& p : CoopRoguePropGame::TheProps().LocalPickups()) {
             pickups.push_back({p.address, std::move(p.actor), {p.at[0], p.at[1], p.at[2]}});
         }
