@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "coop_boss_aim.h"  // design-boss-target-steer-0142 P1
 #include "coop_boss_bones.h"  // design-boss-copies-0152 P5
+#include "coop_hit_window.h"  // P7
 #include "coop_boss_rally.h"  // fix-phantom-ganon-rally-0152: HasRally
 #include "coop_boss_ask.h"  // design-boss-event-flag-0142 P1
 #include "coop_every.h"     // (the boss asks' own clock)
@@ -2594,6 +2595,24 @@ std::optional<proto::BossVariants> Sync::BossVariantsIn(std::uint64_t address, s
     const Received* shown =
         owner != owners_.end() ? ShownState(it->second, owner->second.player, now_us) : nullptr;
     return shown != nullptr ? shown->variants : it->second.variants_in;
+}
+
+std::uint64_t Sync::BossStateTimeIn(std::uint64_t address, std::uint64_t now_us) const {
+    const auto it = objects_.find(address);
+    if (it == objects_.end() || !it->second.bsa_in) {
+        return 0;
+    }
+    const auto owner = owners_.find(it->second.id);
+    const Received* shown =
+        owner != owners_.end() ? ShownState(it->second, owner->second.player, now_us) : nullptr;
+    return shown != nullptr ? shown->time : it->second.newest_sample.second;
+}
+
+std::uint64_t Sync::HitWindowUs(std::uint64_t address) const {
+    const auto it = objects_.find(address);
+    const auto owner = it != objects_.end() ? owners_.find(it->second.id) : owners_.end();
+    return owner != owners_.end() ? AnswerHoldUs(CoopHitWindow::kWindowUs, owner->second.player)
+                                  : CoopHitWindow::kWindowUs;
 }
 
 std::vector<std::pair<std::uint64_t, proto::KeyedValues>> Sync::BrainStateIn() const {
