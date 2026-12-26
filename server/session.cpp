@@ -3458,45 +3458,70 @@ void Session::on_object_present(ConnectionId id, Connection& c, const ObjectPres
     const bool copy_anew = (fresh || entered) && o.owner && !same_game(*o.owner, id);
     // Its own placed ones too: else nobody sampled them until the 10 s refresh, and they stood still for the others.
     if (refresh || copy_anew || (entered && !o.made) || (fresh && !(o.made && o.owner == id))) {
-      send(id, kChannelOwnership, owner_message(oid, o));
+      ObjectOwner news = owner_message(oid, o);
+      if (copy_anew && config_.entry_state) news.state = entry_state(c, o, now_us);
+      send(id, kChannelOwnership, news);
     }
-    if (copy_anew) replay_sample(id, c, oid, o, now_us);  // after its owner: the news of an owner starts a copy anew
+    // (after its owner: the news of an owner starts a copy anew)
+    if (copy_anew && !config_.entry_state) replay_sample(id, c, oid, o, now_us);
   }
 }
 
 // design-sync-smoothness-0152 P6 (C6): a still object is sampled once a second, so a player who came to it saw it at its
 // start until then (avg 0.4 to 0.85 s in the rc3 logs), then it popped to its place. Its owner's newest sample, kept
 // anyway (last_state), goes to that player at once, with its own stamp: a newer one on its way still counts as newer.
-void Session::replay_sample(ConnectionId id, Connection& c, const ObjectId& oid, const Object& o,
-                            std::uint64_t now_us) {
+// design-sync-all-0152 S5: inside the news of its owner. As a sample of its own it went on another channel, and an owner
+// news that came after it cleared it.
+std::optional<ObjectState> Session::entry_state(Connection& c, const Object& o, std::uint64_t now_us) {
   // Only a sample of this ownership: last_state may also be a spawn's, or the old owner's hand-over (the new owner's
   // first sample is on its way then).
   if (!o.last_state || o.sample_us == 0 || o.sample_epoch != o.epoch ||
       o.last_state->time.server_time_us != o.sample_us) {
-    return;
+    return std::nullopt;
   }
-  if (o.last_state->life && o.last_state->life->life <= 0) return;  // dying: its OBJECT_REMOVE is next
-  // A boss, its parts and its battle manager: verbs, orders and shots that count from the live stream.
-  const auto root = o.root ? objects_.find(*o.root) : objects_.end();
-  if (o.boss || o.battle_manager || (root != objects_.end() && (root->second.boss || root->second.battle_manager))) {
-    return;
-  }
-  const auto owner = connections_.find(*o.owner);
-  if (owner == connections_.end()) return;
-  // A list that flips between two sets must not make the server send without end.
+  if (o.last_state->life && o.last_state->life->life <= 0) return std::nullopt;  // dying: its OBJECT_REMOVE is next
+  // A list that flips between two sets must not make the server send without end. One left out has its owner's next
+  // sample within the second (a still one's too).
   if (c.replay_window_at == 0 || now_us - c.replay_window_at >= kSampleReplayWindowUs) {
     c.replay_window_at = stamp(now_us);
     c.replay_window_sent = 0;
   }
-  if (c.replay_window_sent >= kSampleReplaysMax) return;
+  if (c.replay_window_sent >= kSampleReplaysMax) return std::nullopt;
   ++c.replay_window_sent;
-  ObjectSample sample{owner->second.number, oid, o.epoch, *o.last_state};
-  // Said once, for who was there: a scream's freeze, a boss's scene ask, its pick and hits.
-  sample.state.strike.reset();
-  sample.state.ask.reset();
-  sample.state.aim.reset();
-  send(id, kChannelObjectSamples, sample);
   ++stats_.samples_replayed;
+  if (boss_or_part(o)) {
+    // Its verbs, orders and shots count from the live stream.
+    ObjectState place;
+    place.time = o.last_state->time;
+    place.position = o.last_state->position;
+    place.rotation = o.last_state->rotation;
+    place.animation = o.last_state->animation;
+    place.life = o.last_state->life;
+    place.actor = o.last_state->actor;  // (which kind it is there: another kind's place is not taken)
+    return place;
+  }
+  ObjectState state = *o.last_state;
+  // Said once, for who was there: a scream's freeze, a boss's scene ask, its pick and hits.
+  state.strike.reset();
+  state.ask.reset();
+  state.aim.reset();
+  return state;
+}
+
+bool Session::boss_or_part(const Object& o) const {
+  if (o.boss || o.battle_manager) return true;
+  const auto root = o.root ? objects_.find(*o.root) : objects_.end();
+  return root != objects_.end() && (root->second.boss || root->second.battle_manager);
+}
+
+void Session::replay_sample(ConnectionId id, Connection& c, const ObjectId& oid, const Object& o,
+                            std::uint64_t now_us) {
+  if (boss_or_part(o)) return;
+  const auto owner = connections_.find(*o.owner);
+  if (owner == connections_.end()) return;
+  if (auto state = entry_state(c, o, now_us)) {
+    send(id, kChannelObjectSamples, ObjectSample{owner->second.number, oid, o.epoch, std::move(*state)});
+  }
 }
 
 // design-boss-copies-0152 P5: a boss's bones, from its owner only, to the games in its scene. Nothing of it is kept: a

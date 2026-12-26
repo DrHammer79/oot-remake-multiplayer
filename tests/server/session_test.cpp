@@ -6534,8 +6534,131 @@ TEST_CASE("a player entering a scene later gets the spawns still alive in it") {
   CHECK(messages_to<ObjectSpawn>(h, 1).empty());
 }
 
+namespace {
+// Three players and the entry state's switch (design-sync-all-0152 S5).
+struct EntryHarness : Harness {
+  static SessionConfig with(bool on) {
+    SessionConfig config;
+    config.entry_state = on;
+    return config;
+  }
+  explicit EntryHarness(bool on) : Harness(with(on)) {
+    join(1, "Link");
+    join(2, "Zelda");
+    join(3, "Saria");
+    clear();
+  }
+};
+}  // namespace
+
+TEST_CASE("design-sync-all-0152 S5: a player who comes to an object gets its state in the news of its owner") {
+  EntryHarness h(true);
+  const auto at = [](float x, std::int32_t life, std::uint64_t t) {
+    ObjectState s = state_at(x, life);
+    s.time.server_time_us = t;
+    return s;
+  };
+  h.receive(1, present_in("Graveyard", {placed(7), placed(8), placed(9)}), kChannelOwnership);
+  h.receive(1, ObjectSample{0, placed(7), 0, at(4, 9, 1'100'000)}, kChannelObjectSamples);
+  h.receive(1, ObjectSample{0, placed(8), 0, at(6, 12, 1'100'000)}, kChannelObjectSamples);
+  h.clear();
+  SUBCASE("in one message, once: none for one not sampled yet, none for its owner or a player not there") {
+    h.receive(2, present_in("Graveyard", {placed(7), placed(9)}), kChannelOwnership);
+    CHECK(messages_to<ObjectOwner>(h, 2) ==
+          std::vector<ObjectOwner>{{placed(7), 1, 0, 0, at(4, 9, 1'100'000)}, {placed(9), 1, 0, 0}});
+    CHECK(messages_to<ObjectSample>(h, 2).empty());
+    CHECK(messages_to<ObjectOwner>(h, 1).empty());
+    CHECK(messages_to<ObjectOwner>(h, 3).empty());
+    CHECK(h.session.stats().samples_replayed == 1);
+    h.clear();
+    h.receive(2, present_in("Graveyard", {placed(7), placed(9)}), kChannelOwnership);
+    CHECK(messages_to<ObjectOwner>(h, 2).empty());
+    // The first sample of the one not sampled goes to everybody there, as any.
+    h.receive(1, ObjectSample{0, placed(9), 0, at(1, 12, 1'200'000)}, kChannelObjectSamples);
+    CHECK(messages_to<ObjectSample>(h, 2).size() == 1);
+  }
+  SUBCASE("the scene loaded again with no scene change: again, once, its owner's own reload: no state") {
+    h.receive(2, present_in("Graveyard", {placed(7)}), kChannelOwnership);
+    for (const ConnectionId id : {2, 1}) {
+      h.receive(id, PlayerStatus{0, status::loading}, kChannelSession);
+      h.receive(id, PlayerStatus{0, 0}, kChannelSession);
+      h.clear();
+      h.receive(id, present_in("Graveyard", {placed(7)}), kChannelOwnership);
+      const auto told = messages_to<ObjectOwner>(h, id);
+      REQUIRE(told.size() == 1);
+      CHECK(told[0].state.has_value() == (id == 2));
+    }
+  }
+  SUBCASE("a boss and its part: where they stand, their life and animation, nothing to act on") {
+    for (const std::uint64_t n : {7, 8}) {
+      ObjectState s = at(4, 9, 1'200'000);
+      s.rotation = Quat{0, 1, 0, 0};
+      s.velocity = Vec3{1, 0, 0};
+      s.animation = Animation{"Wait", 3.0f, 1.0f};
+      s.bsa = BossBsa{2, 7, std::nullopt, {}};
+      s.orders = BossOrders{2, {{2, 7, {}}}};
+      s.shots = BossShots{1, {{1, "Shot", {1, 2, 3}}}};
+      s.actor = 5;
+      h.receive(1, ObjectSample{0, placed(n), 0, s}, kChannelObjectSamples);
+    }
+    h.receive(1, ObjectGroup{0, {{placed(7), placed(7), object_group::boss}, {placed(8), placed(7), 0}}},
+              kChannelOwnership);
+    h.receive(2, present_in("Graveyard", {placed(7), placed(8)}), kChannelOwnership);
+    ObjectState place;
+    place.time.server_time_us = 1'200'000;
+    place.position = state_at(4, 9).position;
+    place.life = state_at(4, 9).life;
+    place.rotation = Quat{0, 1, 0, 0};
+    place.animation = Animation{"Wait", 3.0f, 1.0f};
+    place.actor = 5;
+    const auto told = messages_to<ObjectOwner>(h, 2);
+    REQUIRE(told.size() == 2);
+    for (const ObjectOwner& o : told) CHECK(o.state == place);
+  }
+  SUBCASE("a dying one: none, what was said once stays out") {
+    ObjectState s = at(4, 9, 1'200'000);
+    s.strike = ObjectStrike{};
+    s.strike->seq = 3;
+    h.receive(1, ObjectSample{0, placed(7), 0, s}, kChannelObjectSamples);
+    h.receive(1, ObjectSample{0, placed(8), 0, at(6, 0, 1'200'000)}, kChannelObjectSamples);
+    h.receive(2, present_in("Graveyard", {placed(7), placed(8)}), kChannelOwnership);
+    const auto told = messages_to<ObjectOwner>(h, 2);
+    REQUIRE(told.size() == 2);
+    CHECK(told[0].state == at(4, 9, 1'200'000));
+    CHECK_FALSE(told[1].state);
+  }
+  SUBCASE("after its owner left: not the old owner's, then the new owner's with its epoch") {
+    h.receive(2, present_in("Graveyard", {placed(7)}), kChannelOwnership);
+    h.receive(1, standing("Kakariko", 0), kChannelPlayerSamples);
+    REQUIRE(h.session.object_owner(placed(7)) == owned(2, 1));
+    h.clear();
+    h.receive(3, present_in("Graveyard", {placed(7)}), kChannelOwnership);
+    CHECK(messages_to<ObjectOwner>(h, 3) == std::vector<ObjectOwner>{{placed(7), 2, 1, 0}});
+    h.receive(3, present_in("Graveyard", {}), kChannelOwnership);
+    h.receive(2, ObjectSample{0, placed(7), 1, at(5, 9, 1'300'000)}, kChannelObjectSamples);
+    h.clear();
+    h.receive(3, present_in("Graveyard", {placed(7)}), kChannelOwnership);
+    CHECK(messages_to<ObjectOwner>(h, 3) ==
+          std::vector<ObjectOwner>{{placed(7), 2, 1, 0, at(5, 9, 1'300'000)}});
+  }
+  SUBCASE("no more than 256 states a second to one player: the owner of every object is told all the same") {
+    std::vector<ObjectId> all;
+    for (std::uint64_t n = 100; n < 400; ++n) all.push_back(placed(n));
+    h.receive(1, present_in("Graveyard", all), kChannelOwnership);
+    for (const ObjectId& o : all) {
+      h.receive(1, ObjectSample{0, o, 0, at(1, 12, 1'200'000)}, kChannelObjectSamples);
+    }
+    h.clear();
+    h.receive(2, present_in("Graveyard", all), kChannelOwnership);
+    const auto told = messages_to<ObjectOwner>(h, 2);
+    CHECK(told.size() == 300);
+    CHECK(std::count_if(told.begin(), told.end(), [](const ObjectOwner& o) { return o.state.has_value(); }) == 256);
+  }
+}
+
+// (LICHII_COOP_ENTRY_STATE=0: as before design-sync-all-0152 S5.)
 TEST_CASE("design-sync-smoothness-0152 P6: a player who comes to an object gets its owner's newest sample at once") {
-  ObjectHarness h;
+  EntryHarness h(false);
   const auto at = [](float x, std::int32_t life, std::uint64_t t) {
     ObjectState s = state_at(x, life);
     s.time.server_time_us = t;
@@ -6862,7 +6985,10 @@ TEST_CASE("a late player sample (order-free) is relayed but never takes the play
   h.receive(1, back, kChannelPlayerSamples);
   CHECK(h.session.stats().late_samples == 1);
   h.receive(1, present_in("Field", {placed(7)}), kChannelOwnership);
-  CHECK(messages_to<ObjectOwner>(h, 1) == std::vector<ObjectOwner>{{placed(7), 2, 1, 0}});
+  REQUIRE(messages_to<ObjectOwner>(h, 1).size() == 1);
+  CHECK(messages_to<ObjectOwner>(h, 1)[0].owner == 2);
+  CHECK(messages_to<ObjectOwner>(h, 1)[0].epoch == 1);
+  CHECK(messages_to<ObjectOwner>(h, 1)[0].state);  // (sync-all S5: where it is now)
 }
 
 TEST_CASE("a late player sample in the same place still goes to the others") {

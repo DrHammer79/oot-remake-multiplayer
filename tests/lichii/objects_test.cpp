@@ -1926,6 +1926,177 @@ TEST_CASE("objects: a hand-over's stand-in gives way to the new owner's samples 
     CHECK(poses[0].position[0] == doctest::Approx(4.5f));
 }
 
+namespace {
+// design-sync-all-0152 S5: a copy at x = 50 in our game (player 1); the samples and owner news of players 2 and 3.
+struct EntryCopy {
+    Sync sync;
+    Seen seen;
+    proto::ObjectId id;
+    explicit EntryCopy(const std::string& name, bool on = true) : seen(Enemy(0x100, 0x11, 12, 50.0f, name)) {
+        sync.entry_state = on;
+        seen.animation = proto::Animation{"Wait", 0.0f, 1.0f};
+        Walk(1900);
+        id = *sync.IdOf(0x100);
+    }
+    void Walk(std::uint64_t ms) { Tick(sync, ms * kMs, {seen}); }
+    proto::ObjectState State(std::uint64_t ms, float x, const std::string& animation = "Walk") const {
+        proto::ObjectState s;
+        s.time = {ms * kMs, 0};
+        s.position = proto::Vec3{x, 0.0f, 0.0f};
+        s.rotation = proto::Quat{0, 0, 0, 1};
+        s.velocity = proto::Vec3{0.0f, 0.0f, 0.0f};
+        s.animation = proto::Animation{animation, static_cast<float>(ms % 1000) * 0.03f, 1.0f};
+        return s;
+    }
+    void Sample(std::uint8_t player, std::uint16_t epoch, const proto::ObjectState& state) {
+        sync.Receive(proto::ObjectSample{player, id, epoch, state});
+    }
+    void News(std::uint8_t player, std::uint16_t epoch, std::optional<proto::ObjectState> state = std::nullopt) {
+        sync.Receive(proto::ObjectOwner{id, player, epoch, 0, std::move(state)});
+    }
+    std::optional<float> At(std::uint64_t ms) {
+        std::vector<CoopObjects::PoseWrite> poses;
+        sync.Poses(ms * kMs, poses);
+        return poses.empty() ? std::nullopt : std::optional(poses[0].position[0]);
+    }
+    std::vector<CoopObjects::PlayWish> Plays(std::uint64_t ms) const {
+        std::vector<CoopObjects::PlayWish> out;
+        sync.Plays(ms * kMs, out);
+        return out;
+    }
+};
+const std::vector<std::string> kEntryKinds{"Enemy_Stalchild", "Npc_Kakariko_Man", "Animal_Cucco",
+                                           "Enemy_DungeonBoss_Gohma"};
+} // namespace
+
+TEST_CASE("objects: the state in an owner's news places the copy at once (sync-all S5)") {
+    for (const std::string& name : kEntryKinds) {
+        CAPTURE(name);
+        EntryCopy c(name);
+        c.News(2, 0, c.State(1100, 3.0f));  // the owner's still one: 0.9 s old
+        c.Walk(2000);
+        REQUIRE(c.At(2005));
+        CHECK(*c.At(2005) == doctest::Approx(3.0f));
+        REQUIRE_FALSE(c.Plays(2005).empty());
+        CHECK(c.Plays(2005)[0].name == "Walk");
+        // The same owner told again (the 10 s refresh, with none): nothing is cleared. One with an older state: late.
+        c.News(2, 0);
+        c.Walk(2033);
+        CHECK(*c.At(2040) == doctest::Approx(3.0f));
+        c.News(2, 0, c.State(1050, 9.0f));
+        c.Walk(2066);
+        CHECK(*c.At(2070) == doctest::Approx(3.0f));
+    }
+}
+
+TEST_CASE("objects: an owner's sample that came before the news of that owner is kept (sync-all S5)") {
+    for (const std::string& name : kEntryKinds) {
+        for (const bool on : {true, false}) {
+            for (const bool same_walk : {true, false}) {
+                CAPTURE(name);
+                CAPTURE(on);
+                CAPTURE(same_walk);
+                EntryCopy c(name, on);
+                c.Sample(2, 0, c.State(1950, 3.0f));
+                if (!same_walk) {
+                    c.Walk(1980);
+                }
+                c.News(2, 0);
+                c.Walk(2000);
+                CHECK(c.At(2005).has_value() == on);  // (=0: lost, its own AI until the next one, up to a second)
+                if (on) {
+                    CHECK(*c.At(2005) == doctest::Approx(3.0f));
+                }
+            }
+        }
+    }
+}
+
+TEST_CASE("objects: of a sample before the owner's news and the state in it the newer one counts (sync-all S5)") {
+    for (const bool sample_newer : {true, false}) {
+        CAPTURE(sample_newer);
+        EntryCopy c("Enemy_Stalchild");
+        c.Sample(2, 0, c.State(sample_newer ? 1950 : 1850, 3.0f));
+        c.News(2, 0, c.State(1900, 7.0f));
+        c.Walk(2200);
+        CHECK(*c.At(2205) == doctest::Approx(sample_newer ? 3.0f : 7.0f));
+    }
+    // Another player's, or one of another ownership: not the news' owner's.
+    for (const bool other_player : {true, false}) {
+        CAPTURE(other_player);
+        EntryCopy c("Enemy_Stalchild");
+        c.Sample(other_player ? 3 : 2, 0, c.State(1950, 3.0f));
+        c.News(2, other_player ? 0 : 1);
+        c.Walk(2000);
+        CHECK_FALSE(c.At(2005));
+    }
+    // Ours: no state pulls it.
+    EntryCopy c("Enemy_Stalchild");
+    c.News(1, 0, c.State(1900, 7.0f));
+    c.Walk(2000);
+    CHECK_FALSE(c.At(2005));
+    CHECK(c.Plays(2005).empty());
+}
+
+TEST_CASE("objects: a copy that changes hands plays its old owner's animation on until the new owner's (sync-all S5)") {
+    for (const std::string& name : kEntryKinds) {
+        for (const bool on : {true, false}) {
+            CAPTURE(name);
+            CAPTURE(on);
+            EntryCopy c(name, on);
+            c.News(2, 0);
+            for (std::uint64_t t = 2000; t <= 2300; t += 50) {
+                c.Sample(2, 0, c.State(t, 3.0f));
+                c.Walk(t + 10);
+            }
+            REQUIRE_FALSE(c.Plays(2315).empty());
+            const CoopObjects::PlayWish was = c.Plays(2315)[0];
+            c.News(3, 1);
+            c.Walk(2320);
+            for (std::uint64_t t = 2320; t < 2500; t += 16) {
+                CAPTURE(t);
+                const auto plays = c.Plays(t);
+                REQUIRE(plays.empty() == !on);  // (=0: no wish, the copy's own AI plays what it likes)
+                if (on) {
+                    CHECK(plays[0].name == "Walk");
+                    CHECK(plays[0].gate == was.gate);
+                    // Run on evenly, 30 frames a second, by the same sample: nothing to play or frame anew.
+                    CHECK(plays[0].frame - was.frame == doctest::Approx(static_cast<float>(t - 2315) * 0.03f).epsilon(0.02));
+                    if (!plays[0].boss) {
+                        CHECK(plays[0].sample == was.sample);
+                    }
+                }
+            }
+            // Changed hands again before a sample came: still the same one.
+            c.News(2, 2);
+            c.Walk(2500);
+            CHECK(c.Plays(2505).empty() == !on);
+            c.Sample(2, 2, c.State(2490, 3.0f, "Attack"));
+            c.Walk(2510);
+            REQUIRE_FALSE(c.Plays(2515).empty());
+            CHECK(c.Plays(2515)[0].name == "Attack");
+            // Ours, then nobody's: no wish.
+            c.News(1, 3);
+            c.Walk(2540);
+            CHECK(c.Plays(2545).empty());
+            c.News(0, 4);
+            c.Walk(2570);
+            CHECK(c.Plays(2575).empty());
+        }
+    }
+}
+
+TEST_CASE("objects: an old owner's play ends when no new owner's sample comes (sync-all S5)") {
+    EntryCopy c("Enemy_Stalchild");
+    c.News(2, 0);
+    c.Sample(2, 0, c.State(2000, 3.0f));
+    c.Walk(2010);
+    c.News(3, 1);
+    c.Walk(2020);
+    CHECK_FALSE(c.Plays(3000).empty());
+    CHECK(c.Plays(5000).empty());  // as any copy with no sample for 2.5 s: its own AI
+}
+
 TEST_CASE("objects: with hurt on, a copy loses life through the game and it is no hit of ours") {
     Sync sync;
     sync.SetHurt(true);
@@ -6855,7 +7026,13 @@ TEST_CASE("objects: boss-copy-smooth S1/S4: Sync hands the owner's play counts t
     // S4: player 3 takes it over; an old owner's sample still on its way is not shown, and the old loop is gone.
     Own(copy, id, 3, 1);
     copy.Receive(sample(1150 * kMs, 4.0f, 0));  // (the old owner's: epoch 0)
-    CHECK(EnemyPlays(copy, 1160 * kMs, name).empty());
+    plays = EnemyPlays(copy, 1160 * kMs, name);  // (sync-all S5: what it showed runs on, as the old owner's)
+    REQUIRE(plays.size() == 2);
+    for (const auto& p : plays) {
+        CHECK(p.owner == 1);
+        CHECK(p.play_count == (p.slot == 0 ? 7 : 9));
+        CHECK(p.sample != 1150 * kMs);
+    }
     proto::ObjectSample n = sample(1200 * kMs, 12.0f, 1);
     n.player_number = 3;
     copy.Receive(n);
@@ -14383,10 +14560,16 @@ TEST_CASE("objects: a joiner's boss copy and one of a new owner play the first s
     REQUIRE(plays.size() == 2);
     CHECK(plays[0].name == "Attack");  // (nothing older is known: placed there and played)
     CHECK(b.copy.BossVerbsIn((ShownBoss::kAttackMs + 20) * kMs).at(0).second.seq == 2);
-    // Player 3's now: where our copy stood is kept for its place, which is no sample of an animation.
+    // Player 3's now: where our copy stood is kept for its place, which is no sample of an animation. The old owner's
+    // runs on, every slot, as that owner's (sync-all S5).
     Own(b.copy, b.id, 3, 5);
     Tick(b.copy, (ShownBoss::kAttackMs + 40) * kMs, {b.seen}, 2);
-    CHECK(b.Plays(ShownBoss::kAttackMs + 41).empty());
+    plays = b.Plays(ShownBoss::kAttackMs + 41);
+    REQUIRE(plays.size() == 2);
+    CHECK(plays[0].name == "Attack");
+    CHECK(plays[0].owner == 1);
+    CHECK(plays[1].name == "Eye_Open");
+    CHECK(b.copy.BossVerbsIn((ShownBoss::kAttackMs + 41) * kMs).empty());  // (none of its verbs)
     b.s.player_number = 3;
     b.s.epoch = 5;
     b.Send(ShownBoss::kAttackMs + 66);
