@@ -1430,7 +1430,8 @@ actor did not take it away, `Break_Tentacle_Back` played once more did). So ever
 and off: `NotBreak_Tentacle_*` on its slot, or, with no event running (an intro that was skipped or cut short),
 any other animation than its `Break_Tentacle_*`, gets the `Break_Tentacle_*` again, at most 10 times for one arm. It does
 not need the owner or a session for that; a load forgets it. The intro's own moves stay: her upper arm may be seen while it runs. Log: `coop: bosses:
-Barinade's arm <item> ..., cut here, showed her upper arm again (...)`. This part has not been played in a game yet.
+Barinade's arm <item> ..., cut here, showed her upper arm again (...)`. Seen in a two-player game on 2026-12-26: a player
+who came back saw the back arm stay gone, then the back and the right arm. A skipped intro has not been played.
 
 The owner's verb goes first (3 of the owner's `Break` frames, not time), for the case that our own hit named the
 arm; an arm off by then is left alone. Open risk, to be seen in a game: a verb that comes after ours, with our own
