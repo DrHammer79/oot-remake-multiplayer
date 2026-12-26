@@ -476,8 +476,9 @@ bool FitPut(void* ctx, std::uint64_t layout, const std::string& path, LiveSlot& 
     if (room > 0.0f && (RowNamePane(path) || RowValuePane(path) || path == kTitlePane)) {
         const std::string fitted = CoopTextFit::FitRow(words, tail, brief, room, [](const std::string& t) { return CoopNativeUi::Width(t); });
         if (fitted != words && l.fit_for != words) {
-            LOG_INFO(Core, "coop: pause tab: {} measured {:.0f} wide in a room of {:.0f}: cut to {} of {} bytes", path,
-                     static_cast<float>(CoopNativeUi::Width(words)) * CoopTextFit::kRowScale, room, fitted.size(), words.size());
+            LOG_INFO(Core, "coop: pause tab: {} measured {:.0f} wide in a room of {:.0f}: cut to {} of {} bytes{}", path,
+                     static_cast<float>(CoopNativeUi::Width(words)) * CoopTextFit::kRowScale, room, fitted.size(), words.size(),
+                     !tail.empty() && fitted.ends_with(tail) ? ", its end kept whole:" + tail : std::string());
         }
         l.fit_for = words;
         return put(fitted);

@@ -312,11 +312,13 @@ Row NamedAction(const std::string& before, const std::string& text, const std::s
                 bool fixed = false) {
     Row r = Action(CoopI18n::TrAround(before, text, after), std::move(value), fixed);
     r.own_name = true;
+    r.name_tail = CoopI18n::TrTail(before, after);
     return r;
 }
 Row NamedNote(const std::string& before, const std::string& text, const std::string& after) {
     Row r = Note(CoopI18n::TrAround(before, text, after));
     r.own_name = true;
+    r.name_tail = CoopI18n::TrTail(before, after);
     return r;
 }
 

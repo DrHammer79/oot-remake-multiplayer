@@ -1712,8 +1712,12 @@ MenuList MenuLines(const CoopPauseMenu::View& menu, int tab, int top, bool list,
         // wide for the space between them, or a choice at an end, keeps the typed form: never less than before)
         const bool arrows = ArrowsFit(tr, typing);
         if (arrows) value = tr.own_value ? tr.value : CoopI18n::Tr(tr.value);
-        out.lines[k] = ListLine{FitTo(name.empty() ? std::string(" ") : name, value.empty() ? kListLineChars : kListNameChars),
-                                FitTo(value, kMenuValueChars)};   // (row 357: a menu value's own budget)
+        // (a name's marks, " (you)", stay whole: the name before them is cut, here by letters and by the width in FitPut)
+        const std::string& tail = tr.own_name ? tr.name_tail : std::string();
+        const std::string fitted = CoopTextFit::FitShown(name.empty() ? std::string(" ") : name, tail, "", false,
+                                                         value.empty() ? kListLineChars : kListNameChars);
+        out.lines[k] = ListLine{fitted, FitTo(value, kMenuValueChars)};   // (row 357: a menu value's own budget)
+        if (!tail.empty() && fitted.ends_with(tail)) out.lines[k].name_tail = tail;
         out.lines[k].arrows = arrows;
         out.rows[k] = i;
         out.selectable[k] = tr.kind != RowKind::kHeading && tr.kind != RowKind::kNote;

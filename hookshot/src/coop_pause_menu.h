@@ -411,6 +411,9 @@ struct Row {
     // never looked up in the translation table (a player called "Link" must not read 林克, a name typed "On" must not
     // become 开启). The tab's own words stay as they are: the row's name beside a text field is looked up, its value is not.
     bool own_name = false, own_value = false;
+    // The end of `name` the player must read whole (a player's " (you)" and " (host)", " asks to join" after a name), as
+    // it stands there, in the player's language: a name too wide is cut before it, never in it. "" none.
+    std::string name_tail = {};
     // A choice of two shown as the game's own Options toggle where the page can (the title's Host page: its two cells,
     // the chosen one `cell`, 0 or 1; -1 none): the value's words then are cells[cell].
     std::array<std::string, 2> cells{};
