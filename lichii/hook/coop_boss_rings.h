@@ -128,6 +128,14 @@ struct In {
     std::vector<Target> targets;        // the players a ring may be put at (up, in the room)
 };
 
+// Heroes vs Villains: a Villain has no part in the rings. None is put at them, and our Link, a Villain's, is not hurt by
+// one and so never asks for a touch. `self`: our player number; `villain`: whether another player is one.
+template <class IsVillain>
+void LeaveOutVillains(In& in, std::uint8_t self, bool we_are, IsVillain villain) {
+    if (we_are) in.may_be_hurt = false;
+    std::erase_if(in.targets, [&](const Target& t) { return t.player == self ? we_are : villain(t.player); });
+}
+
 // What is shown at the ring's place: one key of the effect at a time.
 enum class Look : std::uint8_t { none, warning, burning, going_out };
 
