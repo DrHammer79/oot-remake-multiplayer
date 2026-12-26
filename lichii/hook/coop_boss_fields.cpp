@@ -63,10 +63,28 @@ void Table::Note(std::string text) {
     }
 }
 
+// One field per record: a new one takes the old one's place.
+void Table::Keep(std::vector<Up>& up, const Up& one) {
+    std::erase_if(up, [&](const Up& u) { return u.shooter == one.shooter && u.index == one.index; });
+    up.push_back(one);
+    if (up.size() > coop::protocol::kMaxLiveShotFields) {
+        up.erase(up.begin());
+    }
+}
+
 void Table::Publish(std::span<const Member> members) {
     std::lock_guard lock(mutex_);
+    const auto drop = [&](const Entry& e) {
+        if (e.member.role == Role::copy) {
+            ending_.insert(ending_.end(), e.up.begin(), e.up.end());
+        }
+    };
     std::erase_if(entries_, [&](const auto& kv) {
-        return std::none_of(members.begin(), members.end(), [&](const Member& m) { return m.actor == kv.first; });
+        const bool gone = std::none_of(members.begin(), members.end(), [&](const Member& m) { return m.actor == kv.first; });
+        if (gone) {
+            drop(kv.second);
+        }
+        return gone;
     });
     for (const Member& m : members) {
         if (m.actor == 0 || !HasFields(m.name)) {
@@ -74,6 +92,7 @@ void Table::Publish(std::span<const Member> members) {
         }
         Entry& e = entries_[m.actor];
         if (e.member.actor != m.actor || e.member.role != m.role || e.member.owner != m.owner) {
+            drop(e);
             e = Entry{};  // new here, or another player decides it now: that one's count starts anew
         }
         e.member = m;
@@ -90,6 +109,8 @@ void Table::Receive(std::uint64_t part, const Fields& fields, std::uint64_t now_
         return;
     }
     Entry& e = it->second;
+    e.live = fields.live;
+    e.heard_ms = now_ms;
     if (!e.said || fields.seq < e.taken) {
         e.said = true;  // its first list: the fields in it are from before we came
         e.taken = fields.seq;
@@ -150,7 +171,7 @@ CoopBossShooter::Answer Table::OnCall(const Reader& read, Kind kind, std::uint64
                 if (auto body = CoopBossShooter::ReadBody(kind, bytes, params, "", main_base, &why)) {
                     s.field.shot_key = record->key;
                     s.field.shot_index = record->index;
-                    s.field.tail = tail->second;
+                    s.field.tail = tail->second.tail;
                     s.field.shoot = std::move(*body);
                     s.field.seq = s.field.shoot.seq = 1;  // (for the check; OnDone counts)
                     s.valid = coop::protocol::ValidShotField(s.field);
@@ -177,7 +198,7 @@ void Table::OnDone(const Seen& seen, std::uint64_t x0, std::uint64_t now_ms) {
             if (prepared_.size() >= 32) {
                 prepared_.clear();
             }
-            prepared_[seen.shooter] = seen.field.tail;
+            prepared_[seen.shooter] = {seen.field.tail, static_cast<std::int32_t>(x0)};
         }
         return;
     }
@@ -188,6 +209,9 @@ void Table::OnDone(const Seen& seen, std::uint64_t x0, std::uint64_t now_ms) {
     Entry& e = it->second;
     Field f = seen.field;
     f.seq = f.shoot.seq = ++e.mine.seq;
+    if (const auto made = prepared_.find(seen.shooter); made != prepared_.end()) {
+        Keep(e.up, {f.seq, seen.shooter, made->second.index});
+    }
     ++counts_.sent;
     Note(e.member.name + ": its shot left field " + std::to_string(f.seq) + " at " + PlaceOf(f) + ": sent");
     e.mine.recent.push_back(std::move(f));
@@ -207,6 +231,10 @@ std::optional<Fields> Table::OwnerFields(std::uint64_t part, std::uint64_t now_m
     const Entry& e = it->second;
     Fields out;
     out.seq = e.mine.seq;
+    for (const Up& u : e.up) {
+        out.live.push_back(u.seq);
+    }
+    std::sort(out.live.begin(), out.live.end());
     // The newest that fit in one sample (check_shot_fields): over the limit the boss's whole sample would not go.
     std::size_t bytes = 0;
     for (std::size_t i = e.mine.recent.size(); i-- > 0 && now_ms - e.mine_at[i] < kKeepMs;) {
@@ -260,6 +288,7 @@ std::optional<CoopPuppet::Call> Table::Step(CoopPuppet::Guest& guest, bool after
             c.x[0] = shooter_was;
             c.x[1] = at;
             pending_ = Pending::shoot;
+            making_index_ = index;
             in_flight_ = shooter_was;
             return c;
         }
@@ -267,8 +296,47 @@ std::optional<CoopPuppet::Call> Table::Step(CoopPuppet::Guest& guest, bool after
     if (after_call && was == Pending::shoot) {
         const bool took = (result & 0xff) != 0;
         ++(took ? counts_.made : counts_.refused);
+        if (const auto it = entries_.find(making_part_); took && it != entries_.end()) {
+            Keep(it->second.up, {making_.seq, shooter_was, making_index_});
+        }
         Note("the owner's field " + std::to_string(making_.seq) + " at " + PlaceOf(making_) +
              (took ? ": made" : ": the game's shoot refused it"));
+    }
+    // What is over: ours that sleep leave the list; a made one whose owner's is over is put to sleep, one a frame.
+    const auto flies = [&](const Up& u) { return Flies(guest, u.shooter, kChemicalArea, u.index); };
+    const auto sleep = [&](const Up& u) {
+        CoopPuppet::Call c;
+        c.function = main_base + CoopBossShooter::addr::kSleep;
+        c.x[0] = u.shooter;
+        c.x[1] = kChemicalArea;
+        c.x[2] = static_cast<std::uint64_t>(static_cast<std::int64_t>(u.index));
+        pending_ = Pending::sleep;
+        ++counts_.ended;
+        Note("the field " + std::to_string(u.seq) + " we made is over at its owner: put to sleep");
+        return c;
+    };
+    while (!ending_.empty()) {
+        const Up u = ending_.back();
+        ending_.pop_back();
+        if (flies(u)) {
+            return sleep(u);
+        }
+    }
+    for (auto& [part, e] : entries_) {
+        std::erase_if(e.up, [&](const Up& u) { return !flies(u); });
+        if (e.member.role != Role::copy) {
+            continue;
+        }
+        const auto over = [&](std::uint32_t seq) {
+            return std::find(e.live.begin(), e.live.end(), seq) == e.live.end() || now_ms > e.heard_ms + kLostMs;
+        };
+        std::erase_if(e.queue, [&](const Todo& t) { return over(t.field.seq); });  // (ended before we could make it)
+        const auto u = std::find_if(e.up.begin(), e.up.end(), [&](const Up& one) { return over(one.seq); });
+        if (u != e.up.end()) {
+            const Up one = *u;
+            e.up.erase(u);
+            return sleep(one);
+        }
     }
     for (auto& [part, e] : entries_) {
         std::uint64_t shooter = 0;
@@ -308,6 +376,7 @@ std::optional<CoopPuppet::Call> Table::Step(CoopPuppet::Guest& guest, bool after
             return c;
         }
         making_ = todo->field;
+        making_part_ = part;
         e.queue.erase(todo);
         CoopBossShooter::Shot shot;
         shot.seq = making_.seq;
@@ -336,6 +405,7 @@ void Table::Reset() {
     std::lock_guard lock(mutex_);
     entries_.clear();
     prepared_.clear();
+    ending_.clear();
     pending_ = Pending::none;
     in_flight_ = 0;
     block_ = 0;

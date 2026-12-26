@@ -25,6 +25,7 @@ constexpr std::uint64_t kPart = 0x1000000, kPartShooter = 0x1100000, kRecords = 
 constexpr std::uint64_t kBeam = 0x1300000, kBeamShooter = 0x1400000, kHandle = 0x1500000;
 constexpr std::uint64_t kParams = 0x2000000, kBlock = 0x3000000;
 constexpr std::uint32_t kIceBeam = 0x5555;
+constexpr std::uint64_t kAreaRecords = 0x1600000;  // the fields of the beam's own Shooter
 
 struct FakeGuest : CoopPuppet::Guest {
     bool Read(std::uint64_t address, void* out, std::size_t size) override {
@@ -71,10 +72,22 @@ struct Game {
         record = kRecords + static_cast<std::uint64_t>(index) * rf::kRecordSize;
         g.Put<std::uint64_t>(record + rf::kRecordShot + rf::kHandleHolder, kHandle);
         g.Put<std::uint64_t>(kHandle + rf::kHolderActor, kBeam);
+        g.Put<std::uint64_t>(kBeamShooter + rf::kShooterMap, kBeamShooter + 0x100);
+        g.Put<std::uint32_t>(kBeamShooter + rf::kShooterSlots, 1);
+        g.Put<std::uint32_t>(kBeamShooter + 0x100, kChemicalArea);
+        g.Put<std::uint32_t>(kBeamShooter + 0x100 + rf::kEntryCount, 8);
+        g.Put<std::uint64_t>(kBeamShooter + 0x100 + rf::kEntryRecords, kAreaRecords);
         State(2);
         t.Publish(std::vector<Member>{{kPart, role, 2, "Enemy_DungeonBoss_Kotake"}});
     }
     void State(std::uint8_t state) { g.Put<std::uint8_t>(record + rf::kRecordState, state); }
+    // A field of the beam's own Shooter: 2 up, 0 asleep.
+    void Area(std::int32_t index, std::uint8_t state) {
+        g.Put<std::uint8_t>(kAreaRecords + static_cast<std::uint64_t>(index) * rf::kRecordSize + rf::kRecordState, state);
+    }
+    void Decides(std::uint8_t player, Role role) {
+        t.Publish(std::vector<Member>{{kPart, role, player, "Enemy_DungeonBoss_Kotake"}});
+    }
     CoopBossShooter::Answer Call(Kind kind, std::uint64_t result, bool module_call = false) {
         const Reader read = [this](std::uint64_t a, void* out, std::size_t n) { return g.Read(a, out, n); };
         Seen seen;
@@ -248,4 +261,89 @@ TEST_CASE("fields too large for one sample: the oldest are left out, the boss's 
     CHECK(s.state.shot_fields->recent.back().shoot.list.size() == coop::protocol::kMaxShooterBodyValues);
     std::vector<std::uint8_t> bytes;
     CHECK(coop::protocol::encode(s, bytes) == coop::protocol::Error::none);
+}
+
+namespace {
+
+// The owner's field made in a copy's game, as its record 4.
+void MakeField(Game& copy, const Fields& sent) {
+    copy.local = 1;
+    copy.State(2);
+    copy.t.Receive(kPart, Fields{}, 1000);
+    copy.t.Receive(kPart, sent, 1100);
+    REQUIRE(copy.Step(false, 0, 1100));  // the block
+    REQUIRE(copy.Step(true, kBlock, 1100));  // prepare
+    REQUIRE(copy.Step(true, 4, 1100));  // shoot
+    copy.Area(4, 2);
+    CHECK_FALSE(copy.Step(true, 1, 1100));
+}
+
+void CheckSleeps(const std::optional<CoopPuppet::Call>& c) {
+    REQUIRE(c);
+    CHECK(c->function == kMain + sh::kSleep);
+    CHECK(c->x[0] == kBeamShooter);
+    CHECK(c->x[1] == kChemicalArea);
+    CHECK(c->x[2] == 4);
+}
+
+}  // namespace
+
+TEST_CASE("the owner lists its fields that are still up") {
+    Game owner(Role::owner, 1);
+    owner.OwnField(1.0f);  // its record 0
+    owner.Area(0, 2);
+    CHECK_FALSE(owner.Step(false, 0, 1100));
+    CHECK(owner.t.OwnerFields(kPart, 1100)->live == std::vector<std::uint32_t>{1});
+    CHECK(owner.t.OwnerFields(kPart, 9000)->live == std::vector<std::uint32_t>{1});  // long after `recent` let it go
+    owner.Area(0, 0);  // it caught the owner's Link, or its time is up
+    CHECK_FALSE(owner.Step(false, 0, 1200));
+    CHECK(owner.t.OwnerFields(kPart, 1200)->live.empty());
+}
+
+TEST_CASE("a copy's field sleeps when the owner's is over") {
+    Game copy(Role::copy, 1);
+    Fields sent = OwnersField(12.5f);
+    MakeField(copy, sent);
+    copy.t.Receive(kPart, sent, 1200);
+    CHECK_FALSE(copy.Step(false, 0, 1200));  // still up there
+    sent.live.clear();
+    copy.t.Receive(kPart, sent, 1300);
+    CheckSleeps(copy.Step(false, 0, 1300));
+    CHECK_FALSE(copy.Step(true, 0, 1300));
+    CHECK_FALSE(copy.Step(false, 0, 1350));  // asked once
+}
+
+TEST_CASE("a copy's field sleeps when the owner's news stops or another player decides the boss") {
+    const Fields sent = OwnersField(12.5f);
+    Game lost(Role::copy, 1);
+    MakeField(lost, sent);
+    CHECK_FALSE(lost.Step(false, 0, 1100 + kLostMs));
+    CheckSleeps(lost.Step(false, 0, 1101 + kLostMs));
+    Game moved(Role::copy, 1);
+    MakeField(moved, sent);
+    moved.Decides(3, Role::copy);
+    CheckSleeps(moved.Step(false, 0, 1200));
+    Game gone(Role::copy, 1);
+    MakeField(gone, sent);
+    gone.t.Publish({});
+    CheckSleeps(gone.Step(false, 0, 1200));
+    Game asleep(Role::copy, 1);  // ended here already (it caught our Link): no call
+    MakeField(asleep, sent);
+    asleep.Area(4, 0);
+    asleep.Decides(3, Role::copy);
+    CHECK_FALSE(asleep.Step(false, 0, 1200));
+}
+
+TEST_CASE("a field over at the owner before its copy's shot flies is not made") {
+    Game copy(Role::copy, 1);
+    Fields sent = OwnersField(12.5f);
+    copy.local = 1;
+    copy.State(1);
+    copy.t.Receive(kPart, Fields{}, 1000);
+    copy.t.Receive(kPart, sent, 1100);
+    CHECK_FALSE(copy.Step(false, 0, 1100));
+    sent.live.clear();
+    copy.t.Receive(kPart, sent, 1200);
+    copy.State(2);
+    CHECK_FALSE(copy.Step(false, 0, 1200));
 }

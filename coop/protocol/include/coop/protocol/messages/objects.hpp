@@ -417,6 +417,8 @@ std::size_t ShooterBodyBytes(const BossShooterBody& b);
 // none: the owner sends them, none yet. `shot_key`, `shot_index`: the shot's record in the owner's Shooter; `tail`: the
 // field's prepare params from +0x1930 (as component 30's); `shoot`: its shoot call (kind shoot, class 2, the same seq).
 inline constexpr std::size_t kMaxShotFields = 3;
+// `live`: the seqs of the fields still up in the owner's game, rising: a copy's ends when it leaves this list.
+inline constexpr std::size_t kMaxLiveShotFields = 8;
 inline constexpr std::size_t kShotFieldPlace = 0x198c - 0x1920;  // in shoot.plain: 3 x f32, the field's place
 struct ShotField {
   std::uint32_t seq = 0;
@@ -429,6 +431,7 @@ struct ShotField {
 struct ShotFields {
   std::uint32_t seq = 0;  // the newest field's seq
   std::vector<ShotField> recent;
+  std::vector<std::uint32_t> live;
   bool operator==(const ShotFields&) const = default;
 };
 bool ValidShotField(const ShotField& f);
