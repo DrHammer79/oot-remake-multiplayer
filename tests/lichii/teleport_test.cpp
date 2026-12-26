@@ -133,6 +133,126 @@ TEST_CASE("teleport: the grounded place is where Link last stood on its feet") {
     CHECK(g.Last()->x == doctest::Approx(8.0f));
 }
 
+TEST_CASE("teleport: a Link of the scene before is not in the new one, though it is named (first shrine elsewhere)") {
+    // Run t1-trial-2030, the arena's load: "scene BarinadeStage, at -46.1 118.4 15.3, event false" for over a second.
+    CoopTeleport::LinkHome home;
+    Grounded g;
+    std::uint64_t t = 0;
+    const auto frames = [&](const char* scene, std::uint64_t link, std::uint32_t id, const Vec& at) {
+        for (int i = 0; i < 12; ++i, t += kS / 10) {
+            Local l = At(scene, at.x, at.y, at.z);
+            if (l.scene->empty()) l.scene.reset();
+            home.Look(t);
+            l.not_here = !home.Here(scene, link, id);
+            g.Add(l, t);
+        }
+    };
+    const Vec old{-46.1f, 118.4f, 15.3f}, arena{42.4f, 102.0f, -98.1f};
+    frames("KokiriForest_Child", 0x10, 0xbd, old);
+    REQUIRE(g.Scene() == "KokiriForest_Child");
+    frames("", 0x10, 0xbd, old);              // (the load: no name)
+    frames("BarinadeStage", 0x10, 0xbd, old);  // the arena's name, the old Link
+    CHECK(g.Scene() == "KokiriForest_Child");  // nothing taken for the arena
+    frames("BarinadeStage", 0, 0, old);        // he is gone, only the copied place is left
+    CHECK(g.Scene() == "KokiriForest_Child");
+    frames("BarinadeStage", 0x10, 0x3c0, arena);  // the new Link, at the old one's address
+    REQUIRE(g.Scene() == "BarinadeStage");
+    CHECK(g.Last()->x == doctest::Approx(42.4f));
+    // Home and in again, and a reload of the arena: each its own Link.
+    frames("KokiriForest_Child", 0x10, 0x3c0, arena);
+    CHECK(g.Scene() == "BarinadeStage");
+    frames("KokiriForest_Child", 0x20, 0x568, old);
+    CHECK(g.Scene() == "KokiriForest_Child");
+    CHECK(home.Here("KokiriForest_Child", 0x20, 0x600));
+    // Made while the scene has no name yet: the first name is his.
+    CHECK_FALSE(home.Here("", 0x30, 0x868));
+    CHECK(home.Here("BarinadeStage", 0x30, 0x868));
+    // Not read for a moment during the load, then the old one again: still not the new scene's.
+    CoopTeleport::LinkHome gap;
+    CHECK(gap.Here("A", 1, 7));
+    CHECK_FALSE(gap.Here("B", 1, 7));
+    CHECK_FALSE(gap.Here("B", 0, 0));
+    CHECK_FALSE(gap.Here("B", 1, 0));
+    CHECK_FALSE(gap.Here("B", 1, 7));
+    CHECK(gap.Here("B", 1, 8));
+    // Not asked over a load (left the session, walked on alone, hosted again): the Link there now is that scene's.
+    CHECK(gap.Here("C", 1, 9));
+    // Split screen: each Link is known by itself, whichever a walk lists last while the load takes them away.
+    CoopTeleport::LinkHome seats;
+    CHECK(seats.Here("A", 1, 7));
+    CHECK(seats.Here("A", 2, 8));
+    CHECK_FALSE(seats.Here("B", 1, 7));
+    CHECK_FALSE(seats.Here("B", 2, 8));
+    CHECK(seats.Here("B", 1, 20));
+    CHECK_FALSE(seats.Here("B", 2, 8));
+    for (std::uint32_t id = 30; id < 60; ++id) CHECK(seats.Here("B", 1, id));
+}
+
+TEST_CASE("teleport: a load may keep our Link: the same actor and id, gone and back, is the new scene's (always busy)") {
+    // m1-0405, game B: Player_Adult 0x1050ceac58 id 0x43d goes in the load (no name) and is back in the training ground.
+    CoopTeleport::LinkHome home;
+    Grounded g;
+    std::uint64_t t = kS;
+    Local l;
+    const auto frames = [&](const char* scene, std::uint64_t link, std::uint32_t id, const Vec& at, int n = 12) {
+        for (int i = 0; i < n; ++i, t += kS / 10) {
+            l = At(scene, at.x, at.y, at.z);
+            if (l.scene->empty()) l.scene.reset();
+            home.Look(t);
+            l.not_here = !home.Here(scene, link, id);
+            g.Add(l, t);
+        }
+    };
+    const Vec temple{-7.0f, 74.7f, -64.8f}, ground{-1.8f, 102.7f, 11.0f};
+    frames("ForestTemple", 0x10, 0x43d, temple);
+    REQUIRE(CoopTeleport::AnswerFor(l, g).accept);
+    frames("", 0, 0, temple);
+    frames("GerudoTrainingGround", 0x10, 0x43d, ground);
+    const auto a = CoopTeleport::AnswerFor(l, g);
+    REQUIRE(a.accept);
+    CHECK(a.target.position[1] == doctest::Approx(102.7f));
+    // Named before he goes, too: the old one is not the new scene's until he was gone.
+    frames("KokiriForest_Child", 0x10, 0x43d, ground);
+    CHECK_FALSE(CoopTeleport::AnswerFor(l, g).accept);
+    CHECK(std::string(CoopTeleport::AnswerFor(l, g).why).find("not this scene's") != std::string::npos);
+    frames("KokiriForest_Child", 0, 0, ground, 4);
+    frames("KokiriForest_Child", 0x10, 0x43d, temple);
+    CHECK(CoopTeleport::AnswerFor(l, g).accept);
+    // One look without him is no load, however long the hitch around it.
+    frames("Market_Child", 0x10, 0x43d, temple, 3);
+    t += kS;
+    frames("Market_Child", 0, 0, temple, 1);
+    t += kS;
+    frames("Market_Child", 0x10, 0x43d, temple, 3);
+    CHECK(l.not_here);
+    // Never for good: seen there all the time, it is his scene.
+    frames("Market_Child", 0x10, 0x43d, temple, 110);
+    CHECK(CoopTeleport::AnswerFor(l, g).accept);
+    // A slow PC freezes in a load, the old Link there before and after: still the old one, by no rule the new scene's.
+    frames("Lake_Child", 0x10, 0x43d, temple, 3);
+    t += 4 * kS;
+    frames("Lake_Child", 0x10, 0x43d, temple, 10);
+    CHECK(l.not_here);
+    t += 8 * kS;
+    frames("Lake_Child", 0x10, 0x43d, temple, 10);
+    CHECK(l.not_here);
+    // Not asked over a load (no session): the Link there now is that scene's.
+    t += 11 * kS;
+    frames("Graveyard_Child", 0x10, 0x43d, ground);
+    CHECK(CoopTeleport::AnswerFor(l, g).accept);
+    // Split screen: both kept, in one look each time.
+    CoopTeleport::LinkHome seats;
+    for (int i = 0; i < 5; ++i, t += kS / 10) {
+        seats.Look(t);
+        CHECK(seats.Here("A", 1, 7));
+        CHECK(seats.Here("A", 2, 8));
+    }
+    for (int i = 0; i < 5; ++i, t += kS / 10) seats.Look(t);
+    seats.Look(t);
+    CHECK(seats.Here("B", 1, 7));
+    CHECK(seats.Here("B", 2, 8));
+}
+
 TEST_CASE("teleport: the answer is refused when busy, in a boss fight or not grounded") {
     Grounded g;
     Local here = At("Kokiri", 3.0f, 0.0f, 4.0f);
@@ -2506,6 +2626,71 @@ TEST_CASE("map ask: the party's pause holds the world: nothing is asked nor coun
     CHECK(none);
     CHECK(a.phase() == MapAsk::Phase::asked);
     CHECK(a.asks() == 1);
+}
+
+// A357: a game menu left open for longer than kBusyFrames dropped the ask (the Trial's arena, a carried player's map
+// change): it waits for the menu to shut, as /teleport does, at most Trip::kMenuWaitUs a stretch.
+TEST_CASE("map ask: a game menu left open holds the ask until it shuts, before and after the ask") {
+    using CoopTeleport::MapAsk;
+    MapAsk a;
+    std::uint64_t t = 10 * kS;
+    Local l = At("Kakariko", 1, 2, 3);
+    l.link = true;
+    bool none = true;
+    const auto run = [&](int seconds) {
+        for (int i = 0; i < 60 * seconds; ++i) {
+            t += 16'667;
+            none = none && a.Tick(l, true, t) == MapAsk::Act::none;
+        }
+    };
+    a.WantRelayed("BarinadeStage", "BarinadeStage", "Kakariko", t);
+    l.menu = true;
+    run(120);
+    CHECK(none);
+    CHECK(a.phase() == MapAsk::Phase::held);
+    // The menu's time is not the hold's either: a frame in another player's hands after it does not end the ask.
+    l.menu = false;
+    l.in_hands = true;
+    run(1);
+    CHECK(none);
+    CHECK(a.phase() == MapAsk::Phase::held);
+    l.in_hands = false;
+    t += 16'667;
+    REQUIRE(a.Tick(l, true, t) == MapAsk::Act::ask);
+    a.Asked(t);
+    // A menu that opened just as we asked: not a refusal, no ask used up under it.
+    l.menu = true;
+    run(60);
+    CHECK(none);
+    CHECK(a.phase() == MapAsk::Phase::asked);
+    CHECK(a.asks() == 1);
+    l.menu = false;
+    MapAsk::Act act = MapAsk::Act::none;
+    const std::uint64_t shut = t;
+    while (act == MapAsk::Act::none && t - shut < 10 * kS) {
+        t += 16'667;
+        act = a.Tick(l, true, t);
+    }
+    CHECK(act == MapAsk::Act::again);
+}
+
+TEST_CASE("map ask: a menu reading stuck at true ends the ask after the menu wait") {
+    using CoopTeleport::MapAsk;
+    MapAsk a;
+    std::uint64_t t = 10 * kS;
+    const std::uint64_t t0 = t;
+    Local l = At("Kakariko", 1, 2, 3);
+    l.link = true;
+    l.menu = true;
+    a.Want("BarinadeStage", "BarinadeStage", false, t);
+    MapAsk::Act act = MapAsk::Act::none;
+    while (act == MapAsk::Act::none && t - t0 < 2 * CoopTeleport::Trip::kMenuWaitUs) {
+        t += 16'667;
+        act = a.Tick(l, true, t);
+    }
+    CHECK(act == MapAsk::Act::failed);
+    CHECK(t - t0 >= CoopTeleport::Trip::kMenuWaitUs);
+    CHECK(a.why() == "no free frame for 5 s (a game menu is in front)");
 }
 
 TEST_CASE("load under way: from the ask to the arrival event's end, a stray reservation of the game's for 30 s at most") {
