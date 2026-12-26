@@ -249,7 +249,8 @@ std::optional<Fields> Table::OwnerFields(std::uint64_t part, std::uint64_t now_m
 }
 
 std::optional<CoopPuppet::Call> Table::Step(CoopPuppet::Guest& guest, bool after_call, std::uint64_t result,
-                                            std::uint64_t main_base, std::uint64_t now_ms, const LocalRecord& local) {
+                                            std::uint64_t main_base, std::uint64_t now_ms, const LocalRecord& local,
+                                            const Listed& listed) {
     std::lock_guard lock(mutex_);
     if (main_base != main_base_) {
         main_base_ = main_base;
@@ -297,13 +298,19 @@ std::optional<CoopPuppet::Call> Table::Step(CoopPuppet::Guest& guest, bool after
         const bool took = (result & 0xff) != 0;
         ++(took ? counts_.made : counts_.refused);
         if (const auto it = entries_.find(making_part_); took && it != entries_.end()) {
-            Keep(it->second.up, {making_.seq, shooter_was, making_index_});
+            std::uint64_t shot = 0;
+            guest.Read(shooter_was + addr::kShooterOwner, &shot, sizeof shot);
+            Keep(it->second.up, {making_.seq, shooter_was, making_index_, making_part_, shot});
         }
         Note("the owner's field " + std::to_string(making_.seq) + " at " + PlaceOf(making_) +
              (took ? ": made" : ": the game's shoot refused it"));
     }
     // What is over: ours that sleep leave the list; a made one whose owner's is over is put to sleep, one a frame.
     const auto flies = [&](const Up& u) { return Flies(guest, u.shooter, kChemicalArea, u.index); };
+    // Never a call on a Shooter that is gone (its freed bytes can still read "up").
+    const auto there = [&](const Up& u) {
+        return listed(u.part) && listed(u.shot) && ShooterOf(guest, u.shot) == u.shooter && flies(u);
+    };
     const auto sleep = [&](const Up& u) {
         CoopPuppet::Call c;
         c.function = main_base + CoopBossShooter::addr::kSleep;
@@ -318,7 +325,7 @@ std::optional<CoopPuppet::Call> Table::Step(CoopPuppet::Guest& guest, bool after
     while (!ending_.empty()) {
         const Up u = ending_.back();
         ending_.pop_back();
-        if (flies(u)) {
+        if (there(u)) {
             return sleep(u);
         }
     }
@@ -335,7 +342,9 @@ std::optional<CoopPuppet::Call> Table::Step(CoopPuppet::Guest& guest, bool after
         if (u != e.up.end()) {
             const Up one = *u;
             e.up.erase(u);
-            return sleep(one);
+            if (there(one)) {
+                return sleep(one);
+            }
         }
     }
     for (auto& [part, e] : entries_) {

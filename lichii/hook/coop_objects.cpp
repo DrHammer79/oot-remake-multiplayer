@@ -4341,6 +4341,9 @@ public:
                                            guest, after_call, result, TheBossMain().load(), now_ms,
                                            [](std::uint64_t part, std::uint32_t key, std::int32_t index) {
                                                return CoopBossShooter::TheTable().LocalRecord(part, key, index);
+                                           },
+                                           [&guest](std::uint64_t actor) {
+                                               return ActorListed(guest, TheBossMain().load(), actor);
                                            });
                                    });
                 // design-boss-owner-model-0144 P2: boss copies held unhittable with their owner's (coop_boss_guard.h).
