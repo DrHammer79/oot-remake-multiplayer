@@ -21,10 +21,10 @@ Renderer only: rebuilds the exe, no game site. Solo and co-op alike.
 
 diff --git a/gpu/vk/lost_signals.h b/gpu/vk/lost_signals.h
 new file mode 100644
-index 000000000..4d6de1b49
+index 000000000..e480cf3c0
 --- /dev/null
 +++ b/gpu/vk/lost_signals.h
-@@ -0,0 +1,50 @@
+@@ -0,0 +1,58 @@
 +// (Squadala, oot-remake-multiplayer row 2624: a Radeon 890M, 'the GPU hung', every marker finished, the last one the end of the
 +// newest recording, and the timeline 11 values behind) Whether the GPU stopped inside a submission or ran it all while its
 +// signal was never seen, for the device-lost report (vk_draw.cpp lost_signals_report). Every recording's last command is a
@@ -41,6 +41,7 @@ index 000000000..4d6de1b49
 +    bool markers = false;                     // (AMD's buffer markers: ran and stood are known)
 +    uint64_t ran = 0;                         // (the newest value whose 'S' marker finished, 0 none)
 +    uint64_t stood = 0;                       // (the oldest value past it whose 'S' marker did not, 0 none)
++    bool left = false;                        // (a recording's 'S' marker did not finish, with a value or without: a part, or one still held)
 +    int64_t moved_ms = -1;                    // (since the last marker finished, -1 not known)
 +    bool rec_read = false;
 +    uint64_t rec_done = 0, rec_sent = 0;      // (the recordings' own timeline)
@@ -52,16 +53,23 @@ index 000000000..4d6de1b49
 +inline bool lost_signals_line(char* s, size_t n, const LostSignals& m, int which) {
 +    using ull = unsigned long long;
 +    if (which == 0) {
-+        if (!m.markers || !m.read) return false;
-+        char moved[64] = "";
++        if (!m.markers) return false;
++        char moved[64] = "", stop[128] = "", at[64] = "not readable";
++        if (m.read) snprintf(at, sizeof at, "at %llu of %llu sent", (ull)m.done, (ull)m.sent);
++        // (batched submits signal once, for the whole batch: a value's work can be done while a later recording of its batch hangs)
++        if (m.stood) snprintf(stop, sizeof stop, "; it stopped inside submission %llu or before it (its last command not reached)", (ull)m.stood);
++        else if (m.left) snprintf(stop, sizeof stop, "; a later recording's last command was not reached (it hangs there, or was not sent yet)");
++        else if (m.ran >= m.sent) snprintf(stop, sizeof stop, "; nothing sent was left to run, so no draw or dispatch hung");
 +        if (m.moved_ms >= 0) snprintf(moved, sizeof moved, "; the last marker finished %lld ms ago", (long long)m.moved_ms);
-+        if (m.ran > m.done)
-+            snprintf(s, n, "vk: device lost: signals: the GPU ran submission %llu to its last command, but the timeline is at %llu of %llu "
-+                     "sent: %llu submissions done whose signal was not seen%s%s", (ull)m.ran, (ull)m.done, (ull)m.sent, (ull)(m.ran - m.done),
-+                     m.ran >= m.sent ? "; nothing sent was left to run, so no draw or dispatch hung" : "", moved);
++        if (m.ran && !m.read)
++            snprintf(s, n, "vk: device lost: signals: the GPU ran submission %llu of %llu sent to its last command; the timeline is not "
++                     "readable%s%s", (ull)m.ran, (ull)m.sent, stop, moved);
++        else if (m.ran > m.done)
++            snprintf(s, n, "vk: device lost: signals: the GPU ran submission %llu to its last command, but the timeline is %s: "
++                     "%llu submissions done whose signal was not seen%s%s", (ull)m.ran, at, (ull)(m.ran - m.done), stop, moved);
 +        else if (m.stood)
 +            snprintf(s, n, "vk: device lost: signals: the GPU stopped inside submission %llu or before it (its last command not reached); "
-+                     "the timeline is at %llu of %llu sent%s", (ull)m.stood, (ull)m.done, (ull)m.sent, moved);
++                     "the timeline is %s%s", (ull)m.stood, at, moved);
 +        else
 +            snprintf(s, n, "vk: device lost: signals: no submission past the timeline's %llu has its last command's marker (%llu sent)%s",
 +                     (ull)m.done, (ull)m.sent, moved);
@@ -88,7 +96,7 @@ index acfd6079d..584e3b40a 100644
  VkResult submit_or_retry(const VkSubmitInfo2& si, VkFence fence) { return vkQueueSubmit2(dev.queue, 1, &si, fence); }   // (vk_replay.cpp: no refusal here)
  void dlss_async_add_wait(const Recording&, VkSubmitInfo2&, VkSemaphoreSubmitInfo (&)[2]) {}   // (RX_VK_ASYNC_DLSS off: nothing waited for or held)
 diff --git a/gpu/vk/vk_draw.cpp b/gpu/vk/vk_draw.cpp
-index 57ff8fd99..7d07badd7 100644
+index 57ff8fd99..9ae5ca561 100644
 --- a/gpu/vk/vk_draw.cpp
 +++ b/gpu/vk/vk_draw.cpp
 @@ -44,6 +44,7 @@
@@ -141,10 +149,10 @@ index 57ff8fd99..7d07badd7 100644
 +            for (uint32_t k = 0; k < window; k++) {
 +                const uint32_t s = n - k, i = (s - 1) & 0xFFFF;
 +                const Checkpoint& c = checkpoints[i];
-+                if (c.kind == 'S' && c.seq == s && c.prog) f(c.prog, marker_words[2 * i + 1] == s);
++                if (c.kind == 'S' && c.seq == s) f(c.prog, marker_words[2 * i + 1] == s);
 +            }
 +        };
-+        each([&](uint64_t v, bool ran) { if (ran) m.ran = std::max(m.ran, v); });
++        each([&](uint64_t v, bool ran) { if (ran) m.ran = std::max(m.ran, v); else m.left = true; });
 +        each([&](uint64_t v, bool ran) { if (!ran && v > m.ran && v <= m.sent && (!m.stood || v < m.stood)) m.stood = v; });
 +    }
 +    char s[512];
