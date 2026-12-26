@@ -6715,6 +6715,27 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
                 }
             }
         }
+        // Heroes vs Villains: a flying spirit's Link starts no climb by himself (CoopHvSpirit::ClimbAsk).
+        if (!t_own_call && crawl.IsOurs(x[0]) && CoopHvSpiritGame::RefusesClimb()) {
+            std::int32_t main_now = 0;
+            const auto ask = CoopBossNative::ActionFromRequest(r);
+            if (ask && ask->slot == static_cast<std::int32_t>(CoopLiftPlayer::kMainSlot) &&
+                CoopRuntime::Read(CoopBossNative::addr::ActionVerbAt(x[0], CoopLiftPlayer::kMainSlot), &main_now,
+                                  sizeof main_now)) {
+                const CoopLiftPlayer::HeldAsk what = CoopHvSpirit::ClimbAsk(true, ask->verb, main_now);
+                if (what != CoopLiftPlayer::HeldAsk::pass) {
+                    CoopHvSpiritGame::NoteClimbRefused(ask->verb);
+                    if (what == CoopLiftPlayer::HeldAsk::to_wait) {
+                        CoopLiftPlayer::RequestToWait(r);
+                        if (CoopRuntime::Write(x[1], r.data(), r.size())) {
+                            return 0;  // (the game takes its own request, now Wait)
+                        }
+                    }
+                    x[0] = CoopBossNative::addr::kActionTaken;
+                    return 1;
+                }
+            }
+        }
         if (!t.ActionsOn()) {
             return 0;
         }

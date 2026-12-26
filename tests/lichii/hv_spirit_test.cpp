@@ -176,6 +176,34 @@ TEST_CASE("hv spirit: an act that never starts ends after a second, a void-out e
     CHECK_FALSE(y.InAct());
 }
 
+TEST_CASE("hv spirit: in flight the game starts no climb by itself, one under way is the spirit's own act") {
+    using CoopLiftPlayer::HeldAsk;
+    for (const std::int32_t verb : {25, 29, 68, 70, 71}) {  // CliffHold, its jump, Clamber, Climb (vines), ClimbLadder
+        CAPTURE(verb);
+        CHECK(sp::ClimbAsk(true, verb, 1) == HeldAsk::to_wait);
+        CHECK(sp::ClimbAsk(true, verb, 40) == HeldAsk::taken);  // (in Wait already)
+        CHECK(sp::ClimbAsk(false, verb, 1) == HeldAsk::pass);   // (a Hero, an event, his own climb)
+    }
+    for (const std::int32_t verb : {1, 4, 33, 40, 84, 234}) CHECK(sp::ClimbAsk(true, verb, 1) == HeldAsk::pass);
+    // Made a spirit on the vines: an act, so the pad is the game's and he is not in flight.
+    sp::Yield y;
+    sp::YieldInput in;
+    in.spirit = in.free = in.climbing = true;
+    in.movable = false;
+    CHECK(y.Step(in) == sp::YieldWhy::act);
+    for (int i = 0; i < 200; ++i, in.now_ms += 16) CHECK(y.Step(in) == sp::YieldWhy::act);
+    // Let go in the air: flight at once, no fall through the floor.
+    in.climbing = false;
+    in.in_air = true;
+    CHECK(y.Step(in) == sp::YieldWhy::none);
+    CHECK(y.Step(in) == sp::YieldWhy::none);
+    // A at a prompt with the air's verb still read: the act waits for the climb.
+    in.a_act = true;
+    CHECK(y.Step(in) == sp::YieldWhy::act);
+    in.a_act = false;
+    CHECK(y.Step(in) == sp::YieldWhy::act);
+}
+
 TEST_CASE("hv spirit: an event or a menu changes nothing on our Link's body (A324)") {
     using W = sp::BodyWant;
     const W hero{}, flying{true, true}, grounded{true, false};

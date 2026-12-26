@@ -215,10 +215,17 @@ loads dungeon rooms around him, takes loading zones and holds the camera; the fa
   crawlspace prompt starts Link's own climb or crawl: his controller leaves the Free move state, his gravity is 1 and no
   speed of ours is written, and the fairy rides along with hidden Link until he has stood on the ground again for 10
   frames (or 1 s when the climb never started; a void-out ends it at once). Link stays hidden and no-hit throughout.
+  The game also starts a climb by itself when Link moves into vines, a ladder or a ledge: a spirit was caught there and
+  X and B did not free him **[game]**. In flight those asks become the game's Wait (`CoopHvSpirit::ClimbAsk`, the
+  action-verb wrap; "a climb refused in flight"). A Hero made a Villain on a ladder keeps climbing with the game's own
+  buttons, and a spirit that lets go in the air hovers at once.
   An event or a menu changes nothing on our Link's body (`CoopHvSpirit::BodyHold`): a spirit in flight hovers where he
   is, and a Hero made a Villain (or a Villain made a Hero) while one is open changes once it is closed. Changed under a
   text box, he fell through the floor until it closed **[game]**.
   The log says "hv spirit: yield on (event_or_menu | act)" and "yield off".
+  The game also starts a climb by itself when Link moves into vines, a ladder or a ledge: in flight that is refused
+  (`CoopHvSpirit::ClimbAsk`), so X and B keep working. A climb already under way as he becomes a spirit is his own act,
+  with the game's buttons; letting go in the air ends it at once.
 - **Buttons line**: becoming a spirit puts "Spirit: stick flies, X up, B down, A at a ladder or crawlspace, left stick
   press hops to a Hero" in the chat (not again within 30 s). Stairs and ledges do not lift a spirit by themselves: X
   rises.

@@ -147,6 +147,9 @@ inline std::optional<CoopHvSpirit::Door> DoorOf(const std::array<float, 3>& at, 
 
 // Any thread: we are a spirit now (the mode on, our side Villain, no form on), as of the last Frame.
 bool Active() noexcept;
+// Any thread: a flying spirit, whose Link starts no climb by himself (CoopHvSpirit::ClimbAsk).
+bool RefusesClimb() noexcept;
+void NoteClimbRefused(std::int32_t verb) noexcept;
 // The pad thread, before CoopEnemyFormsGame::OnPad (coop_hookshot.cpp): a spirit's buttons (SpiritPad); the asks
 // are kept for Frame. Not a spirit: `buttons` as they are.
 std::uint64_t OnPad(std::uint64_t buttons, const std::int32_t stick[4]) noexcept;

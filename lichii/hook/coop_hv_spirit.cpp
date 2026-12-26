@@ -214,15 +214,18 @@ YieldWhy Yield::Step(const YieldInput& in) {
         *this = Yield{};
         return YieldWhy::none;
     }
-    if (in.a_act && !act_) {
+    if ((in.a_act || (in.climbing && !in.void_out)) && !act_) {
         act_ = true;
-        left_ground_ = false;
+        left_ground_ = climbed_ = false;
         ground_frames_ = 0;
         act_from_ms_ = in.now_ms;
     }
     if (act_) {
+        climbed_ = climbed_ || in.climbing;
         if (in.void_out) {
             act_ = false;  // (fell out: flight again, the fall costs nothing as ever)
+        } else if (climbed_ && in.in_air) {
+            act_ = false;  // (let go: he hovers where he is)
         } else if (!in.movable) {
             left_ground_ = true;
             ground_frames_ = 0;
@@ -234,6 +237,13 @@ YieldWhy Yield::Step(const YieldInput& in) {
     }
     if (!in.free) return YieldWhy::event_or_menu;
     return act_ ? YieldWhy::act : YieldWhy::none;
+}
+
+CoopLiftPlayer::HeldAsk ClimbAsk(bool refuses, std::int32_t asked, std::int32_t main_now) {
+    if (!refuses || CoopEnemyForms::LinkStateOf(asked) != CoopEnemyForms::LinkAt::climb) {
+        return CoopLiftPlayer::HeldAsk::pass;
+    }
+    return CoopLiftPlayer::HeldVerb(asked, main_now);
 }
 
 std::string SideLine(bool villain, const std::optional<SideMove>& moved, std::size_t count_before,

@@ -14,6 +14,7 @@
 #include <string_view>
 
 #include "coop_dbno.h"
+#include "coop_lift_player.h"
 
 namespace CoopHvSpirit {
 
@@ -115,9 +116,17 @@ private:
 // state and his gravity is 1, Link hidden and no-hit; an event or a menu leaves all that as it was (BodyHold).
 // An act lasts until his main verb has been one of the ground's (CoopBoss::MovableVerb) for kActGroundFrames frames
 // after leaving it, or kActNeverMs when it never left the ground (the climb did not start).
+// The game also starts a climb by itself, when Link moves into vines, a ladder or a ledge: refused in flight (ClimbAsk).
+// One that is on all the same (made a spirit while on a ladder) is an act too, so its own buttons work. Let go in the
+// air, the act is over at once: hidden and with weight he would fall through the floor.
 inline constexpr int kActGroundFrames = 10;
 inline constexpr std::uint64_t kActNeverMs = 1000;
 enum class YieldWhy : std::uint8_t { none, event_or_menu, act };
+// NEXT2-275: flying into vines, he grabbed them, and neither X nor B freed him: the climb held his place. What becomes of
+// the game's ask for main-slot verb `asked` on a spirit's Link (the action-verb wrap): in flight a climb (vines, a
+// ladder, a ledge) becomes the game's Wait, or is answered as taken when he waits already, as for a carried Link
+// (CoopLiftPlayer::HeldVerb). `refuses`: in flight, no event, menu or act of his own, no A just pressed at a prompt.
+CoopLiftPlayer::HeldAsk ClimbAsk(bool refuses, std::int32_t asked, std::int32_t main_now);
 std::string_view YieldName(YieldWhy why);
 struct YieldInput {
     std::uint64_t now_ms = 0;
@@ -125,6 +134,8 @@ struct YieldInput {
     bool free = false;      // no event, no menu (the frame's own `free`)
     bool a_act = false;     // A pressed (an edge) while the game's A would climb or crawl (AReachesGame)
     bool movable = true;    // our Link's main verb is one of the ground's (CoopBoss::MovableVerb; unread: true)
+    bool climbing = false;  // the main verb is a climb's (CoopEnemyForms::LinkAt::climb)
+    bool in_air = false;    // ... or one of the air's (LinkAt::air)
     bool void_out = false;  // one frame: our Link fell out of the world
 };
 class Yield {
@@ -135,6 +146,7 @@ public:
 private:
     bool act_ = false;
     bool left_ground_ = false;
+    bool climbed_ = false;
     int ground_frames_ = 0;
     std::uint64_t act_from_ms_ = 0;
 };
@@ -159,11 +171,9 @@ public:
             now_ = want;
             from_form_ = formed;
         } else if (formed) {
-            from_form_ = true;
             now_.fly = false;
         } else if (now_.hide && from_form_) {
             now_.fly = true;
-            from_form_ = false;
         }
         return now_;
     }

@@ -81,6 +81,7 @@ struct Shared {
     std::atomic<bool> yield{false};
     std::atomic<bool> a_was{false};
     std::atomic<bool> a_act{false};
+    std::atomic<std::int32_t> climb_refused{0};  // the verb of a climb refused since the last Frame (0: none)
     std::atomic<bool> raise_was{false};  // Y: the pad thread's edge, latched for Frame as A's
     std::atomic<bool> raise_ask{false};
     std::atomic<std::size_t> enemies_live{0};
@@ -198,7 +199,7 @@ private:
         calls_.clear();
         // fix-hv-spirit-415-0141 (issue 415: X and B never changed the height): his controller in the game's Free move
         // state as under a form; in the ground state the game kept him on the floor and the speed we set lost its up.
-        // design-hv-villain-world-0143 V1: not during a climb or crawl of his own, nor on arrival: the anchor gives the
+        // design-hv-villain-world-0143 V1: not during a climb or crawl of his own: the anchor gives the
         // ground state back and the game's own moves hold; Link stays hidden. An event or a menu changes nothing (A324).
         // fix-hv-link-never-shown-0143: a Villain's possession keeps him hidden (no Show while the form is made), with
         // no flight (the Free move state only while the spirit flies; the form's anchor asks its own once live).
@@ -368,6 +369,7 @@ struct Game {
     // design-hv-villain-world-0143 V1: the yield, the buttons line's last time, and L2 (a side change's line).
     sp::Yield yield;
     sp::YieldWhy yield_why = sp::YieldWhy::none;
+    std::uint64_t climb_said_ms = 0;
     sp::BodyHold body;  // A324
     bool body_waits = false;
     std::optional<std::uint64_t> buttons_line_ms;
@@ -388,6 +390,16 @@ Game& TheGame() {
 
 bool Active() noexcept {
     return TheShared().active.load(std::memory_order_acquire);
+}
+
+bool RefusesClimb() noexcept {
+    const Shared& s = TheShared();
+    return s.active.load(std::memory_order_acquire) && s.fly.load(std::memory_order_acquire) &&
+           !s.a_act.load(std::memory_order_acquire) && !s.yield.load(std::memory_order_acquire);
+}
+
+void NoteClimbRefused(std::int32_t verb) noexcept {
+    TheShared().climb_refused.store(verb, std::memory_order_relaxed);
 }
 
 std::uint64_t OnPad(std::uint64_t buttons, const std::int32_t stick[4]) noexcept {
@@ -499,8 +511,13 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<st
         yi.now_ms = now;
         yi.spirit = active;
         yi.free = free;
-        yi.a_act = s.a_act.exchange(false, std::memory_order_acq_rel) && active;
-        yi.movable = CoopBoss::MovableVerb(CoopPuppet::OurLinkMainVerb());
+        // (cleared once the yield is told, so RefusesClimb never misses the press in between)
+        const bool a_act = s.a_act.load(std::memory_order_acquire);
+        yi.a_act = a_act && active;
+        const auto verb = CoopPuppet::OurLinkMainVerb();
+        yi.movable = CoopBoss::MovableVerb(verb);
+        yi.climbing = CoopEnemyForms::LinkStateOf(verb) == CoopEnemyForms::LinkAt::climb;
+        yi.in_air = CoopEnemyForms::LinkStateOf(verb) == CoopEnemyForms::LinkAt::air;
         const sp::YieldWhy why = g.yield.Step(yi);
         if (why != g.yield_why) {
             Say(why != sp::YieldWhy::none
@@ -509,6 +526,12 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<st
             g.yield_why = why;
         }
         s.yield.store(why != sp::YieldWhy::none, std::memory_order_release);
+        if (a_act) s.a_act.store(false, std::memory_order_release);
+        if (const std::int32_t refused = s.climb_refused.exchange(0, std::memory_order_relaxed);
+            refused != 0 && now - g.climb_said_ms >= sp::kStuckMs) {
+            g.climb_said_ms = now;
+            Say("a climb refused in flight (verb " + std::to_string(refused) + ")");
+        }
         // A324: his body and his flight change only while no event or menu has him (no game: nothing is held).
         const sp::BodyWant want{CoopFormAnchor::SpiritHidesLink(active, villain, formed),
                                 active && why == sp::YieldWhy::none};
