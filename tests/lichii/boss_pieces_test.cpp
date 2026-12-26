@@ -141,3 +141,19 @@ TEST_CASE("boss pieces: a float bound to another board, or shared, is not writte
     CHECK_FALSE(FloatAt(g.read, Game::kBoard, "RunRotateSpeed"));
     CHECK_FALSE(FloatAt(g.read, 0, "RunRotateSpeed"));
 }
+
+TEST_CASE("boss pieces: a Like Like holds 8 seconds while a friend is near, its own time otherwise") {
+    Game g({{"GachaInputFrame", 330.0f}});
+    Tuner t;
+    const auto set = [&](std::uint64_t now) {
+        return t.Set(Game::kActor, kHoldKeys.data(), kHoldKeys.size(), Tuner::Mode::value, kHoldFrames, now, g.read,
+                     g.write);
+    };
+    CHECK(set(1000) == 1);
+    CHECK(g.F(Game::kValues) == 480.0f);
+    CHECK(set(5000) == 0);
+    CHECK(t.Restore(Game::kActor, g.read, g.write) == 1);  // the friend left, or went down
+    CHECK(g.F(Game::kValues) == 330.0f);
+    CHECK(set(6000) == 1);  // and is back
+    CHECK(g.F(Game::kValues) == 480.0f);
+}

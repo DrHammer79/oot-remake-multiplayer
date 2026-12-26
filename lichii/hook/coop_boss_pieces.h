@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Small things that fights played together get while the host's Enhancement option is on (docs/boss-multiplayer.md):
 // - Ganon turns 15% faster (his own turn speeds, as his AI reads them).
+// - A Like Like holds its catch up to 8 seconds instead of 5.5 while a friend is near to free them.
 // Solo, with the option off or with one player there, nothing is written: the game's own values.
 //
 // They are floats on the actor's own AI board (an AI graph's blackboard, coop_pivot.h `ai`), written per
@@ -30,6 +31,13 @@ bool IsGanon(std::string_view actor);
 inline constexpr std::array<std::string_view, 4> kGanonTurnKeys{"BasicAttackMaxRotSpeed", "ClimaxBasicAttackMaxRotSpeed",
                                                                 "WalkRotateSpeed", "RunRotateSpeed"};
 inline constexpr float kGanonTurn = 1.15f;
+
+// ---- Like Like ----
+inline constexpr std::string_view kLikeLike = "Enemy_LikeLike";
+// Enemy_LikeLike.action.BasicAttack.module: frames (60 a second) it keeps its catch; read as the hold starts.
+inline constexpr std::array<std::string_view, 1> kHoldKeys{"GachaInputFrame"};
+inline constexpr float kHoldFrames = 480.0f;  // 8 s (its own: 330)
+inline constexpr float kFriendNearM = 30.0f;  // a friend this near can come and hit it
 
 // ---- floats on an actor's AI boards ----
 namespace board {
