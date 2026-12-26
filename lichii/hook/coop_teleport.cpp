@@ -694,7 +694,11 @@ Trip::Actions Trip::Accepted(std::uint8_t number, const coop::protocol::JoinTarg
     }
     // fix-respawn-no-escape: also not to another scene, the quest would stay at the fight's step
     if (local.fight_box != nullptr && !local.fight_passed && (!same || !local.fight_box->Inside(to.x, to.y, to.z))) {
-        a.lines.push_back(CoopBoss::RoomOfScene(*local.scene) != nullptr && local.boss_made == false
+        // (only in the boss's own room: elsewhere in his scene, as at Big Octo, /unstuck has no spot and refuses)
+        const CoopBoss::Room* const room = CoopBoss::RoomOfScene(*local.scene);
+        const auto& at = *local.position;
+        a.lines.push_back(room != nullptr && local.boss_made == false &&
+                                  CoopBoss::StillInside(*room, CoopBoss::Vec{at.x, at.y, at.z})
                               ? "teleport: not out of this room: the boss comes first. Type /unstuck if he does not"
                               : "teleport: not out of this fight: win it first");
         return a;

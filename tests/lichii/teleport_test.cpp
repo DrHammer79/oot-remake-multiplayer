@@ -1984,6 +1984,18 @@ TEST_CASE("teleport: a guessed fight with no boss made does not refuse the ask, 
     const auto out = trip.Accepted(2, Target("HyruleField", 0, 0, 0), in, kS);
     CHECK_FALSE(out.move);
     CHECK(Has(out.lines, "/unstuck"));
+    // Big Octo: the scene's boss (Barinade) is not made either, but /unstuck has no spot there: not named.
+    const auto octo = [](std::uint32_t h) {
+        return h == 0x5bca02a6u ? std::optional<std::uint32_t>(coop::host::flag_hash("Step12")) : std::nullopt;
+    };
+    Local belly = At("InsideJabuJabuBelly", -32.0f, 91.0f, -93.0f);
+    belly.boss_made = false;
+    belly.fight_box = CoopQuests::BoxAround(octo, "InsideJabuJabuBelly", -32.0f, 91.0f, -93.0f);
+    REQUIRE(belly.fight_box != nullptr);
+    CHECK(trip.Start(2, "Saria", belly, kS).ask);
+    const auto held = trip.Accepted(2, Target("HyruleField", 0, 0, 0), belly, kS);
+    CHECK_FALSE(held.move);
+    CHECK(Has(held.lines, "win it first"));
     // Another player won it (the saved quest is past): no refusal, also with the boss still read here.
     in.fight_passed = true;
     in.boss_made = true;
