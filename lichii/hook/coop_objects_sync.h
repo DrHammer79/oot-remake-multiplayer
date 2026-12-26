@@ -309,6 +309,13 @@ struct PlayWish {
     // P5: the copy is drawn by its owner's bones now (CoopBossBones::Drives): its animation runs on under them for its
     // effects and sounds, so a set of its frame may wait longer (FrameSlack).
     bool by_bones = false;
+    // design-sync-all-0152 S4 (coop_own_hit.h), a gated plain copy: our newest hit on it (server time, 0: none lately),
+    // whether its own AI's flinch may still start for it, how long after it an owner's flinch still answers it, and
+    // since when the owner's shown animation is a hit reaction (its first sample's time, 0: it is none).
+    std::uint64_t own_hit = 0;
+    bool own_hit_opens = false;
+    std::uint64_t own_hit_answer_us = 0;
+    std::uint64_t owner_hurt = 0;
 };
 
 // The frame of an animation `age_us` after it showed `frame` at `rate`
@@ -928,6 +935,8 @@ bool IsPlainStunAnimation(std::string_view name);
 // The stun rule for an enemy of this name: IsStunAnimation for a boss or its part, else IsPlainStunAnimation.
 // design-sync-all-0152 S2: an animation a hit gives (a flinch, a stun, a death), of any actor.
 bool IsHitReaction(std::string_view name);
+// design-sync-all-0152 S4: a hit reaction that is neither a stun, a down nor a death.
+bool IsFlinch(std::string_view name);
 bool IsStunFor(std::string_view actor, std::string_view animation);
 
 // An animation name without its level-of-detail suffix ("Wait_ModelOnlyLOD"
@@ -2458,6 +2467,12 @@ public:
     // townspeople, animals, things).
     static bool EnemyShownTimeOn();
     bool enemy_shown_time = EnemyShownTimeOn();
+    // design-sync-all-0152 S4, LICHII_COOP_ENEMY_OWN_HIT=0: our hit on another player's ordinary enemy shows only its
+    // owner's flinch, when it comes.
+    static bool EnemyOwnHitOn();
+    bool enemy_own_hit = EnemyOwnHitOn();
+    static constexpr std::uint64_t kOwnHitOpensUs = 300'000;   // from our hit: its own AI's flinch may start
+    static constexpr std::uint64_t kOwnHitKeepUs = 2'000'000;  // told to the Mover this long past the answer's time
     static constexpr std::uint64_t kSlotReadUs = 50'000;  // S2: a walk's read of a copy's slot is of a draw this old at most
     // Row 222 part 2: the owner's action variations that came with a copy's BossVerbsIn state (component 24).
     std::optional<coop::protocol::BossVariants> BossVariantsIn(std::uint64_t address, std::uint64_t now_us) const;
@@ -2702,6 +2717,8 @@ private:
         mutable std::uint64_t shown_to = 0;  // design-boss-copies-0152 P2 (ShownTime): shown up to here (a new owner: 0)
         std::uint64_t struck_at = 0;  // S2, a copy: our game's newest hit on it (AnswerAt; a new owner: 0)
         mutable std::uint64_t answer_shown = 0;  // S2: the time of the answer shown before its place (AnswerAt; a new owner: 0)
+        std::uint64_t own_flinch_at = 0;  // S4, a copy: our newest hit its own flinch may be shown for (ours or nobody's: 0)
+        std::uint64_t own_flinch_before = 0;  // S4: the one before it, not answered longer than an answer takes (else 0)
         bool owner_animates = false;  // design-sync-all-0152 S2: an owner's sample of it had an animation (OnShownTime)
         bool boss_native = false;  // a bsa came for it once: its AI runs (never held), across owners
         coop::protocol::Vec3 velocity{};
@@ -3111,6 +3128,10 @@ private:
     // hit reaction after it) from the moment it comes, held at its start until its place is reached; else `shown`.
     std::size_t AnswerAt(const Object& o, std::uint8_t owner, std::size_t shown) const;
     const Received* ShownState(const Object& o, std::uint8_t owner, std::uint64_t now_us) const;
+    // S4. HurtSince: the time of the first sample of the hit reaction sample `at` shows (0: it shows none).
+    // NoteOwnFlinch: our game's own hit left `life` on it: may its own flinch be shown?
+    static std::uint64_t HurtSince(const Object& o, std::size_t at);
+    void NoteOwnFlinch(Object& o, std::int32_t life, std::uint64_t now_us) const;
     std::string OwnerAnimationLike(const Object& o, std::uint8_t owner, std::uint64_t now_us,
                                    const std::function<bool(std::string_view)>& like) const;
     void NoteStanding(const Object& o);  // scrub-owner-change-0152 (TakeOursStanding)
