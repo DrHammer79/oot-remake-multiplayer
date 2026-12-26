@@ -16773,7 +16773,7 @@ TEST_CASE("objects: Morpha's own tentacle goes back to sleep, not deleted: she c
         CHECK(b.HolderSleeps().empty());
     }
     SUBCASE("a part that does not sleep: deleted as before") {
-        part = "Enemy_DungeonBoss_Barinade_Jellyfish";
+        part = "Enemy_DungeonBoss_Morpha_Attention";  // her own holder's child too, one that never sleeps
         Tick(b, 100 * kMs, {boss, woken()}, 2, kScene);
         Tick(b, 100 * kMs + Sync::kSlotWaitUs, {boss, woken()}, 2, kScene);
         CHECK(has(b.Removes()));
