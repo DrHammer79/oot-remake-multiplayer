@@ -3445,3 +3445,15 @@ TEST_CASE("pause tab: a stick click held under our - tab is kept over the close 
     CHECK(p.OnPad(0, now + 60) == 0);                       // let go
     CHECK(p.OnPad(kLS, now + 70) == kLS);                   // a new press: the game's
 }
+
+TEST_CASE("pause tab: help: a Chinese stop never stands alone on the last line") {
+    const std::string letter = "\xE6\xB8\xB8", stop = "\xE3\x80\x82";
+    for (int n = 5; n < 40; ++n) {
+        std::string text;
+        for (int i = 0; i < n; ++i) text += letter;
+        const std::string shown = CoopPauseTab::HelpText(text + stop);
+        CAPTURE(n);
+        CHECK(shown.find("\n" + stop) == std::string::npos);
+        CHECK(shown.ends_with(letter + stop));
+    }
+}
