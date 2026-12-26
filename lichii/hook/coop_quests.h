@@ -100,9 +100,6 @@ using StepOf = std::function<std::optional<std::uint32_t>(std::uint32_t)>;
 // goes by is not known, and co-op never moves the manager into a fight step, so either one counts.
 const FightBox* BoxAround(const StepOf& value, std::string_view scene, float x, float y, float z,
                           const StepOf& live = {});
-// Whether the saved quest is past `box`'s step, and at no other step that holds us here: the live manager can stay at a
-// fight step after another player's win (co-op never moves it out). /teleport is not refused then; a respawn still stays.
-bool FightPassed(const FightBox& box, const StepOf& value, float x, float y, float z);
 // For the log when there is none: each box quest of `scene` with both its steps, and the boxes we lie in. Empty: the
 // scene has no box.
 std::string BoxReport(const StepOf& value, std::string_view scene, float x, float y, float z, const StepOf& live = {});

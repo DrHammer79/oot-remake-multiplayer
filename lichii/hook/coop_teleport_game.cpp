@@ -79,9 +79,8 @@ std::optional<bool> BossMadeIn(std::string_view scene) {
     return CoopObjects::LastBossMade(appear, CoopBoss::Bodies(*room));
 }
 
-// Our place's no-escape box and whether the saved quest is past its fight, into `local`. The steps are read only inside
-// a box's place. With `report`: the text for the log (BoxReport).
-std::string ReadFightBox(Core::System& system, std::uint64_t main_base, Local& local, bool report) {
+// Our place's no-escape box, into `local`. Returned: the text for the log (BoxReport).
+std::string ReadFightBox(Core::System& system, std::uint64_t main_base, Local& local) {
     if (main_base == 0 || !local.scene || !local.position) {
         return {};
     }
@@ -102,9 +101,7 @@ std::string ReadFightBox(Core::System& system, std::uint64_t main_base, Local& l
     };
     const auto& at = *local.position;
     local.fight_box = CoopQuests::BoxAround(saved, *local.scene, at.x, at.y, at.z, live);
-    local.fight_passed =
-        local.fight_box != nullptr && CoopQuests::FightPassed(*local.fight_box, saved, at.x, at.y, at.z);
-    return report ? CoopQuests::BoxReport(saved, *local.scene, at.x, at.y, at.z, live) : std::string();
+    return CoopQuests::BoxReport(saved, *local.scene, at.x, at.y, at.z, live);
 }
 
 std::uint64_t SteadyUs() {
@@ -807,7 +804,12 @@ void UnstuckFrame(Core::System& system, std::uint64_t main_base, const Local& lo
     in.last_move_us = g.unstuck_moved_us;
     if (local.scene) {
         in.fight_room = CoopBoss::FightRoomIn(*local.scene);
-        in.boss_made = local.boss_made;
+        if (in.fight_room != nullptr) {
+            const auto bodies = CoopBoss::AppearBodies(*in.fight_room);
+            // (Away: Phantom Ganon in a painting with our Link in his room: his fight goes on here, not out of the dungeon.)
+            in.boss_made = CoopObjects::LastBossAway(bodies) ? std::optional<bool>(true)
+                                                             : CoopObjects::LastBossMade(bodies);
+        }
     }
     const auto held = PlanUnstuck(in);
     bool pressed = false;
@@ -862,9 +864,7 @@ void UnstuckFrame(Core::System& system, std::uint64_t main_base, const Local& lo
             g.unstuck_check = Glue::MoveCheck{p.place, now + 1'000'000, *in.main_verb};
         }
         LOG_INFO(Core, "coop: unstuck: {} {} of {}: place move to {:.1f} {:.1f} {:.1f}: {}",
-                 p.starts                                   ? "start of the boss fight (in his no-escape box, boss not made)"
-                 : p.kind == UnstuckPlan::Kind::fight_arrival ? "fight arrival"
-                 : p.walk_in ? "entrance (boss not made)"
+                 p.kind == UnstuckPlan::Kind::fight_arrival ? "fight arrival" : p.walk_in ? "entrance (boss not made)"
                                                                                            : "entrance",
                  p.start.empty() ? "-" : p.start, p.scene, p.place.x, p.place.y, p.place.z,
                  ok ? "asked" : "NOT asked");
@@ -1268,8 +1268,6 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<co
         local.load_pending = flags.get_enum(kControlInEvent) == std::optional<std::uint32_t>(kChangeBancOnEvent);
         local.menu = GameMenuUp();
         local.world_held = CoopRogue::PartyHeld();
-        if (local.scene) local.boss_made = BossMadeIn(*local.scene);
-        ReadFightBox(system, main_base, local, false);
         local.link = reading->link_actor;   // rca-trial-start-warp-0144: the place outlives Link (issue #341)
     }
     g.link_home.Look(now);
@@ -1463,16 +1461,15 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<co
 
     if (want_entrance) {
         // (NEXT2-306: which step was read, and where we lay, could not be told from the log)
-        const std::string report = ReadFightBox(system, main_base, local, true);
+        const std::string report = ReadFightBox(system, main_base, local);
         if (!report.empty()) {
             LOG_INFO(Core, "coop: teleport: respawn: no-escape boxes here: {} (we lay at {:.1f} {:.1f} {:.1f})", report,
                      local.position->x, local.position->y, local.position->z);
         }
     }
-    if ((want || want_entrance || !answers.empty()) && local.fight_box != nullptr) {
-        LOG_INFO(Core, "coop: teleport: in the no-escape box of {} {}: {}", local.fight_box->scene, local.fight_box->step,
-                 local.fight_passed ? "the saved quest is past that fight (/teleport may leave)"
-                                    : "no move out of that fight");
+    if (want_entrance && local.fight_box != nullptr) {
+        LOG_INFO(Core, "coop: teleport: in the no-escape box of {} {}: no move out of that fight", local.fight_box->scene,
+                 local.fight_box->step);
     }
     // Down but not out's respawn: how its move goes (nothing: not known yet).
     std::optional<bool> respawn_moved;
@@ -1493,7 +1490,7 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<co
         const auto self = session != nullptr
                               ? session->with_client([](coop::net::Client& c) { return c.player_number(); })
                               : std::uint8_t{0};
-        const auto made = local.boss_made;
+        const auto made = local.scene ? BossMadeIn(*local.scene) : std::nullopt;
         const auto plan = PlanEntranceRespawn(local, local.scene ? CoopBoss::FightRoomIn(*local.scene) : nullptr, self,
                                               made);
         if (local.scene && CoopBoss::RoomOfScene(*local.scene) != nullptr) {

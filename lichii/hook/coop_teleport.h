@@ -278,12 +278,8 @@ struct Local {
     std::optional<coop::protocol::Age> age;
     bool event = false;     // an event (cutscene, talk) has control
     bool fighting = false;  // our boss fight runs (CoopBoss)
-    // Whether our game has made the boss of this scene's boss room (there, away, or read dead since); nothing: not read,
-    // or no such room here.
-    std::optional<bool> boss_made;
-    // The fight's NoEscape box that holds us (CoopQuests::BoxAround), or null.
+    // The fight's NoEscape box that holds us (CoopQuests::BoxAround), or null: read for a respawn only.
     const CoopQuests::FightBox* fight_box = nullptr;
-    bool fight_passed = false;  // the saved quest is past that fight (CoopQuests::FightPassed)
     // The game's Sequence_ReservedNextBanc this frame (nothing: not read) and
     // Sequence_IsLoadingBanc (BeforeChangeBanc sets it while a scene loads).
     std::optional<std::string> reserved_banc;
@@ -803,7 +799,7 @@ enum class UnstuckNo : std::uint8_t {
     carrying,     // 5: our Link holds another player
     cooldown,     // 6: kUnstuckCooldownUs after the last move carried out
     not_ground,   // 7: the main verb is not a ground verb (MovableVerb)
-    boss_fight,   // 8c: our boss fight runs and no room of it is known here, or a no-escape box with no spot of ours in it
+    boss_fight,   // 8c: our boss fight runs and no room of it is known here
     no_entrance,  // 8d: no start point known for this scene
 };
 inline constexpr std::uint64_t kUnstuckCooldownUs = 30'000'000;
@@ -826,7 +822,7 @@ struct UnstuckIn {
     std::uint64_t now_us = 0;
     std::uint64_t last_move_us = 0;  // the last Unstuck move carried out (0: none)
     const CoopBoss::Room* fight_room = nullptr;  // a fight (intro or fight phase) in our scene (Director::FightRoomIn)
-    std::optional<bool> boss_made;   // our game has made that room's boss (Local::boss_made)
+    std::optional<bool> boss_made;   // our game has made that room's boss (CoopObjects::LastBossMade or LastBossAway)
     // phase 3: since when main_verb is what it is (0: not known), and the switch (LICHII_COOP_UNSTUCK_SWIM=0: off,
     // case 7 as phase 1 had it: the design's fallback if a place move is not taken while Link swims or falls).
     std::uint64_t verb_since_us = 0;
@@ -844,14 +840,11 @@ struct UnstuckPlan {
     std::string scene;
     std::string start;       // entrance: the start point's name; fight_arrival: ""
     bool walk_in = false;    // 8b: a fight runs here but our game has not made its boss: walk in through the door
-    bool starts = false;     // the boss room's no-escape box holds us and there is no boss yet: his start spot
 };
 
 // First match wins: 1 loading, 2 event, 3 round / PvP hit, 4 down, 5 carried / carrying, 6 cooldown, 7 not on the
 // ground, 8 the target (a: the fight's arrival spot, b: the nearest start outside the room, c: refused, d: the nearest
 // start point; Spirit Temple and Ice Cavern only their front door).
-// Before b: in a fight's no-escape box (Local::fight_box) nothing outside it. With no boss there yet the only way on is
-// his fight: the arrival spot stands at the asker of his appear event (Morpha: lane run NEXT2-301), which makes him.
 std::variant<UnstuckPlan, UnstuckNo> PlanUnstuck(const UnstuckIn& in);
 // The chat line of a refusal ("unstuck: ..."); the input gives the cooldown's seconds left.
 std::string UnstuckLine(UnstuckNo no, const UnstuckIn& in);

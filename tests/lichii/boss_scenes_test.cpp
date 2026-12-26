@@ -3,7 +3,6 @@
 
 #include <algorithm>
 #include <array>
-#include <cmath>
 #include <ostream>
 #include <optional>
 #include <set>
@@ -1503,37 +1502,6 @@ TEST_CASE("build-boss-morpha-room-0144: a corner of Morpha's room is no reason t
     c.Receive(Scene(1, kMorphaBoss, proto::BossSceneKind::intro_start, centre, kWater));
     c.Receive(Scene(1, kMorphaBoss, proto::BossSceneKind::intro_end, centre, kWater));
     CHECK(c.Tick(AtWater(Vec{-4.5f, 131.4f, -66.0f}), {}, 1'000'000).move_to);  // never in, before the door
-}
-
-TEST_CASE("boss scenes: row 361: outside while the fused Twinrova stands in our game: into the room, not to the door") {
-    constexpr std::uint8_t kTwinrova = 7;
-    const std::string spirit = "SpiritTemple";
-    const auto& room = *CoopBoss::RoomByIndex(kTwinrova);
-    const auto* door = CoopBossDoor::RowFor(kTwinrova);
-    REQUIRE(door != nullptr);
-    const Vec stand = CoopBossDoor::StandFor(*door, 3);
-    const Vec arrival = CoopBoss::ArrivalFor(room, 3);
-    const Vec in_room{room.centre_x, room.y_low + 1.0f, room.centre_z};
-    // On the door's side of the room, 7 m out of its circle: before the door, in the fight's area.
-    const float dx = stand.x - room.centre_x, dz = stand.z - room.centre_z;
-    const float out_by = (room.radius + 7.0f) / std::sqrt(dx * dx + dz * dz);
-    const Vec outside{room.centre_x + dx * out_by, stand.y, room.centre_z + dz * out_by};
-    REQUIRE_FALSE(CoopBoss::StillInside(room, outside));
-    for (const bool fused : {true, false}) {
-        CAPTURE(fused);
-        Director d;
-        d.SetDoorEntry(true);  // off by default
-        d.Receive(Scene(1, kTwinrova, proto::BossSceneKind::intro_start, in_room, spirit));
-        d.Receive(Scene(1, kTwinrova, proto::BossSceneKind::intro_end, in_room, spirit));
-        d.Tick(Local{}, {}, 20'000'000);  // elsewhere
-        REQUIRE(d.phase(kTwinrova) == Phase::fight);
-        Local l = At(outside, 3, false, spirit);
-        l.boss_made = false;  // no sister lives
-        l.boss_later = fused;
-        const Actions out = d.Tick(l, {}, 30'000'000);
-        REQUIRE(out.move_to);
-        CHECK(out.move_to->z == doctest::Approx(fused ? arrival.z : stand.z));
-    }
 }
 
 TEST_CASE("fix-twinrova-join-stage2-0144: a game that comes in during Twinrova's stage 2 asks the sisters' merge itself") {

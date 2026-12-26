@@ -335,14 +335,6 @@ const FightBox* BoxAround(const StepOf& value, std::string_view scene, float x, 
     return nullptr;
 }
 
-bool FightPassed(const FightBox& box, const StepOf& value, float x, float y, float z) {
-    const Quest* quest = Find(box.quest);
-    const auto saved = value(box.quest);
-    const auto at = quest != nullptr && saved ? Rank(*quest, *saved) : std::nullopt;
-    const auto fight = quest != nullptr ? Rank(*quest, coop::host::flag_hash(box.step)) : std::nullopt;
-    return at && fight && *at > *fight && BoxAround(value, box.scene, x, y, z) == nullptr;
-}
-
 std::string BoxReport(const StepOf& value, std::string_view scene, float x, float y, float z, const StepOf& live) {
     std::string steps;
     std::string in;

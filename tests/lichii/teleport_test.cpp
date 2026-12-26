@@ -1866,7 +1866,7 @@ TEST_CASE("teleport: the respawn never moves us past the door of a boss our game
     }
 }
 
-TEST_CASE("teleport: the respawn and /teleport stay in a mini-boss fight's box") {
+TEST_CASE("teleport: the respawn stays in a fight's no-escape box") {
     using CoopTeleport::EntranceRespawn;
     const auto at_step = [](std::uint32_t quest, const char* step) {
         return [=](std::uint32_t h) {
@@ -1888,16 +1888,6 @@ TEST_CASE("teleport: the respawn and /teleport stay in a mini-boss fight's box")
         CHECK(plan->kind == EntranceRespawn::Kind::in_place);
         CHECK(plan->start.empty());
         CHECK(plan->place->x == box.x);
-        // /teleport: to one in the box with us, not to one outside it, nor in another scene.
-        const auto goes = [&](const char* scene, float x) {
-            Trip trip;
-            (void)trip.Start(2, "Saria", in, kS);
-            const auto a = trip.Accepted(2, Target(scene, x, box.y, box.z), in, kS);
-            return a.lines.empty() || a.lines.back().find("win it first") == std::string::npos;
-        };
-        CHECK(goes(box.scene, box.x + 2.0f));
-        CHECK_FALSE(goes(box.scene, box.x + box.sx));
-        CHECK_FALSE(goes("HyruleField", box.x));
         // Out of the box, in another scene, or the quest past the fight: not held, whatever the step says.
         CHECK(CoopQuests::BoxAround(held, box.scene, box.x + box.sx, box.y, box.z) == nullptr);
         CHECK(CoopQuests::BoxAround(held, "HyruleField", box.x, box.y, box.z) == nullptr);
@@ -1934,137 +1924,6 @@ TEST_CASE("teleport: the respawn and /teleport stay in a mini-boss fight's box")
     CHECK(CoopQuests::BoxAround(at_step(0x560a64afu, "Step07_00"), "WaterTemple", -78, 128, -63) == nullptr);
 }
 
-TEST_CASE("teleport: a fight another player won holds nobody back, whatever the live quest manager says") {
-    // Co-op never moves the manager out of a fight step: after another player's win the saved quest is past it alone.
-    constexpr std::uint32_t kWater = 0x560a64afu;
-    constexpr float x = -4.5f, y = 131.4f, z = -69.7f;
-    const auto step = [](std::uint32_t key, const char* name) {
-        return [=](std::uint32_t h) {
-            return h == key ? std::optional<std::uint32_t>(coop::host::flag_hash(name)) : std::nullopt;
-        };
-    };
-    const auto refused = [&](const CoopQuests::StepOf& saved, const char* live) {
-        Local in = At("WaterTemple", x, y, z);
-        in.fight_box = CoopQuests::BoxAround(saved, "WaterTemple", x, y, z, step(coop::host::flag_hash("SageOfWater"), live));
-        REQUIRE(in.fight_box != nullptr);
-        in.fight_passed = CoopQuests::FightPassed(*in.fight_box, saved, x, y, z);
-        // The respawn stays in place either way.
-        CHECK(CoopTeleport::PlanEntranceRespawn(in, nullptr, 2, false)->kind ==
-              CoopTeleport::EntranceRespawn::Kind::in_place);
-        Trip trip;
-        (void)trip.Start(2, "Saria", in, kS);
-        const auto a = trip.Accepted(2, Target("HyruleField", 0, 0, 0), in, kS);
-        return !a.lines.empty() && a.lines.back().find("win it first") != std::string::npos;
-    };
-    CHECK_FALSE(refused(step(kWater, "Step08"), "Step07_2"));
-    CHECK_FALSE(refused(step(kWater, "Complete"), "Step07_2"));
-    CHECK(refused(step(kWater, "Step07_2"), "Step07_2"));
-    CHECK(refused(step(kWater, "Step07_2"), "Step07_1_Safety"));  // past the live step, but at the fight itself
-    CHECK(refused(step(kWater, "Step07_1"), "Step07_2"));         // behind it
-    CHECK(refused([](std::uint32_t) { return std::optional<std::uint32_t>(); }, "Step07_2"));  // not read
-}
-
-// Lane run NEXT356 (1b, 1c): `fighting` was a guess, no boss was there, and it refused before the box was asked.
-TEST_CASE("teleport: a guessed fight with no boss made does not refuse the ask, the no-escape box still does") {
-    const auto safety = [](std::uint32_t h) {
-        return h == 0x560a64afu ? std::optional<std::uint32_t>(coop::host::flag_hash("Step07_1_Safety")) : std::nullopt;
-    };
-    Local in = At("WaterTemple", -4.5f, 131.4f, -73.5f);
-    in.fighting = true;
-    Trip trip;
-    CHECK_FALSE(trip.Start(2, "Saria", in, kS).ask);  // not read whether she is made: refused as before
-    in.boss_made = true;
-    CHECK_FALSE(trip.Start(2, "Saria", in, kS).ask);
-    in.boss_made = false;
-    CHECK(trip.Start(2, "Saria", in, kS).ask);
-    CHECK(Has(trip.Accepted(2, Target("WaterTemple", 0, 120, 0), in, kS).lines, "next to Saria"));  // no box holds us
-    in.fight_box = CoopQuests::BoxAround(safety, "WaterTemple", -4.5f, 131.4f, -73.5f);
-    REQUIRE(in.fight_box != nullptr);
-    CHECK(trip.Start(2, "Saria", in, kS).ask);
-    const auto out = trip.Accepted(2, Target("HyruleField", 0, 0, 0), in, kS);
-    CHECK_FALSE(out.move);
-    CHECK(Has(out.lines, "/unstuck"));
-    // Big Octo: the scene's boss (Barinade) is not made either, but /unstuck has no spot there: not named.
-    const auto octo = [](std::uint32_t h) {
-        return h == 0x5bca02a6u ? std::optional<std::uint32_t>(coop::host::flag_hash("Step12")) : std::nullopt;
-    };
-    Local belly = At("InsideJabuJabuBelly", -32.0f, 91.0f, -93.0f);
-    belly.boss_made = false;
-    belly.fight_box = CoopQuests::BoxAround(octo, "InsideJabuJabuBelly", -32.0f, 91.0f, -93.0f);
-    REQUIRE(belly.fight_box != nullptr);
-    CHECK(trip.Start(2, "Saria", belly, kS).ask);
-    const auto held = trip.Accepted(2, Target("HyruleField", 0, 0, 0), belly, kS);
-    CHECK_FALSE(held.move);
-    CHECK(Has(held.lines, "win it first"));
-    // Another player won it (the saved quest is past): no refusal, also with the boss still read here.
-    in.fight_passed = true;
-    in.boss_made = true;
-    CHECK(trip.Start(2, "Saria", in, kS).ask);
-    CHECK_FALSE(Has(trip.Accepted(2, Target("HyruleField", 0, 0, 0), in, kS).lines, "not out of"));
-}
-
-TEST_CASE("unstuck: never out of a no-escape box, with no boss yet to the spot where his fight starts") {
-    int rooms = 0;
-    for (const auto& box : CoopQuests::FightBoxes()) {
-        const CoopBoss::Room* const room = CoopBoss::RoomOfScene(box.scene);
-        for (const bool known : {true, false}) {  // the boss scenes know a fight here, or do not (`fighting` a guess)
-            INFO(box.scene, " ", box.step);
-            UnstuckIn in = Free(box.scene, box.x, box.y, box.z);
-            in.local.fight_box = &box;
-            in.local.fighting = true;
-            in.local.boss_made = in.boss_made = false;
-            in.fight_room = known ? room : nullptr;
-            const auto r = PlanUnstuck(in);
-            if (const auto* no = std::get_if<UnstuckNo>(&r)) {
-                CHECK(*no == UnstuckNo::boss_fight);
-            } else {
-                const UnstuckPlan& p = std::get<UnstuckPlan>(r);
-                CHECK(p.kind == UnstuckPlan::Kind::fight_arrival);
-                CHECK(box.Inside(p.place.x, p.place.y, p.place.z));
-            }
-            if (room == nullptr || !box.Inside(room->arrive.x, room->arrive.y, room->arrive.z)) continue;
-            ++rooms;
-            in.local.position = Vec{room->arrive.x + 2, room->arrive.y, room->arrive.z};
-            const UnstuckPlan p = Plan(in);
-            CHECK(p.kind == UnstuckPlan::Kind::fight_arrival);
-            CHECK(p.starts == !CoopBoss::AppearBodies(*room).empty());  // (Gohma is placed: she is there)
-            for (std::uint8_t self = 1; self <= 16; ++self) {
-                in.self = self;
-                const UnstuckPlan own = Plan(in);
-                CHECK(box.Inside(own.place.x, own.place.y, own.place.z));
-            }
-            // Past the fight: the entrance, as /teleport may leave.
-            in.local.fight_passed = true;
-            const auto past = PlanUnstuck(in);
-            const auto* const left = std::get_if<UnstuckPlan>(&past);
-            const bool stays = left != nullptr && left->kind == UnstuckPlan::Kind::fight_arrival;
-            if (p.starts) CHECK_FALSE(stays);
-        }
-    }
-    CHECK(rooms >= 16);
-    // Just inside Morpha's door: to her spot. In front of it (z -71.2) her box still holds us: not through the door.
-    const auto safety = [](std::uint32_t h) {
-        return h == 0x560a64afu ? std::optional<std::uint32_t>(coop::host::flag_hash("Step07_1_Safety")) : std::nullopt;
-    };
-    UnstuckIn door = Free("WaterTemple", -4.5f, 131.4f, -73.5f);
-    door.local.fight_box = CoopQuests::BoxAround(safety, "WaterTemple", -4.5f, 131.4f, -73.5f);
-    REQUIRE(door.local.fight_box != nullptr);
-    door.local.boss_made = door.boss_made = false;
-    CHECK(Plan(door).starts);
-    door.local.position = Vec{-4.5f, 131.4f, -69.7f};
-    REQUIRE(door.local.fight_box->Inside(-4.5f, 131.4f, -69.7f));
-    CHECK(No(door) == UnstuckNo::boss_fight);
-    // The Iron Knuckle's fight shares Twinrova's box: not past him into her room.
-    const auto step08 = [](std::uint32_t h) {
-        return h == 0x19189e9du ? std::optional<std::uint32_t>(coop::host::flag_hash("Step08")) : std::nullopt;
-    };
-    UnstuckIn knuckle = Free("SpiritTemple", 0.46f, 136.17f, -100.0f);
-    knuckle.local.fight_box = CoopQuests::BoxAround(step08, "SpiritTemple", 0.46f, 136.17f, -100.0f);
-    REQUIRE(knuckle.local.fight_box != nullptr);
-    CHECK(No(knuckle) == UnstuckNo::boss_fight);
-}
-
-// NEXT2-306: every boss room's start point lies in a box, of the fight's step and of the armed step before it.
 TEST_CASE("teleport: every boss room has its no-escape box") {
     struct Armed {
         const char* scene;
