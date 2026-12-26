@@ -2470,7 +2470,7 @@ void Near(const Vec& a, const Vec& b) {
 
 TEST_CASE("boss shooter table: twinrova: the owner's own shot flies at its Link, the copies hear her own way") {
     Two two;
-    two.owner.SetAim(kBoss, kLink);
+    two.owner.SetAim(kBoss, kLink, true);
     LinkAt(two.og, {0.0f, 1.0f, 10.0f});  // (its body: 2 m up, level with the bullet)
     HerShoot(two.og, 0, -1, {2.0f, 0.0f, 0.0f});  // asked: the first prepared one
     CHECK_FALSE(Own(two.owner, two.og, Kind::shoot, 1, 1000).skip);
@@ -2492,7 +2492,7 @@ TEST_CASE("boss shooter table: twinrova: a shot made here for its owner flies at
     Own(two.owner, two.og, Kind::prepare, 2, 1000);
     HerShoot(two.og, 2, 2, {2.0f, 0.0f, 0.0f});
     Own(two.owner, two.og, Kind::shoot, 1, 1010);
-    two.copy.SetAim(kBoss, kLink);
+    two.copy.SetAim(kBoss, kLink, true);
     LinkAt(two.cg, {-5.0f, 1.0f, 0.0f});
     RecordIs(two.cg, 5, 1);
     two.cg.Put<Vec>(kBall + addr::kActorPosition, {0.0f, 2.0f, 0.0f});
@@ -2518,7 +2518,7 @@ TEST_CASE("boss shooter table: twinrova: a copy's own AI's shoot that carries th
     Own(two.owner, two.og, Kind::shoot, 1, 1010);
     two.Calls(1010);
     two.Bodies(1010);
-    two.copy.SetAim(kBoss, kLink);
+    two.copy.SetAim(kBoss, kLink, true);
     LinkAt(two.cg, {0.0f, 1.0f, -8.0f});
     HerShoot(two.cg, 4, -1, {2.0f, 0.0f, 0.0f});
     CHECK_FALSE(Own(two.copy, two.cg, Kind::shoot, 1, 1010).skip);
@@ -2536,16 +2536,21 @@ TEST_CASE("boss shooter table: twinrova: her shot keeps its way when there is no
         return two.og.Get<Vec>(kParams + kWayValue);
     };
     CHECK(shoot() == way);  // never asked for (alone)
-    two.owner.SetAim(kBoss, kLink);
+    two.owner.SetAim(kBoss, kLink, true);
     CHECK(shoot() != way);
-    two.owner.SetAim(kBoss, 0);  // we went down
+    two.owner.SetAim(kBoss, kLink, false);  // we went down
     CHECK(shoot() == way);
     two.owner.SetAims(false);  // LICHII_COOP_TWINROVA_EACH_SHOT=0
-    two.owner.SetAim(kBoss, kLink);
+    two.owner.SetAim(kBoss, kLink, true);
     CHECK(shoot() == way);
     two.owner.SetAims(true);
-    two.owner.SetAim(kBoss, kLink);
+    two.owner.SetAim(kBoss, kLink, true);
     CHECK(two.owner.GetCounts().not_aimed == 0);
+    CHECK(Noted(two.owner, "not turned, our Link is 90 degrees off"));
+    two.owner.SetAims(true, 60.0f);  // LICHII_COOP_TWINROVA_MAX_TURN
+    CHECK(shoot() == way);
+    CHECK(Noted(two.owner, "our Link is 90 degrees off (over the limit)"));
+    two.owner.SetAims(true);
     LinkAt(two.og, {0.0f, 1.0f, 500.0f});  // not in her room
     CHECK(shoot() == way);
     LinkAt(two.og, {std::numeric_limits<float>::quiet_NaN(), 1.0f, 0.0f});
@@ -2554,6 +2559,7 @@ TEST_CASE("boss shooter table: twinrova: her shot keeps its way when there is no
     NodeShoot(two.og, kParams, kTableA, kLightBall, 0, 0.5f);  // a shoot without her value: no word of it changes
     Own(two.owner, two.og, Kind::shoot, 1, 1000);
     CHECK(two.og.Get<float>(kParams + 0x1964) == 0.5f);
-    CHECK(two.owner.GetCounts().not_aimed == 3);
+    CHECK(two.owner.GetCounts().not_aimed == 4);
     CHECK(two.owner.GetCounts().aimed == 1);
+    CHECK(two.owner.ShotsSeen() == 7);
 }

@@ -110,6 +110,7 @@
 #include "coop_joint_costs.h"
 #include "coop_shop_sale.h"
 #include "coop_shot_reflect.h"
+#include "coop/host/mirror_shield.hpp"
 #include "coop_hv_mode.h"
 #include "coop_hv_side_game.h"
 #include "coop_pvp.h"
@@ -3044,6 +3045,41 @@ bool ShotsForEach(const coop::protocol::Vec3& boss_at) {
     }
     return false;
 }
+// What became of her shots at our own Link, for the log: did our Mirror Shield take the last one in (its charge goes up,
+// coop/host/mirror_shield.hpp charge_of), and when was the charge let go. `shots`: Table::ShotsSeen.
+template <typename GuestReader>
+void SayShieldTook(GuestReader& r, std::uint64_t shots) {
+    constexpr u64 kFlightMs = 5000;  // a shot not taken in by then was not caught
+    static std::uint64_t seen = 0;
+    static u64 waits_since = 0;  // 0: no shot is out
+    static std::optional<coop::host::mirror_shield::Charge> last;
+    const u64 link = TheLinkActor().load();
+    const auto now = link == 0 ? std::nullopt
+                               : coop::host::mirror_shield::charge_of(
+                                     [&r](u64 at, void* out, std::size_t size) { return r.Read(at, out, size); }, link);
+    if (shots != seen) {
+        if (waits_since != 0) {
+            LOG_INFO(Core, "coop: bosses: Twinrova: shot {} was not absorbed before the next", seen);
+        }
+        seen = shots;
+        waits_since = SteadyNowMs();
+    }
+    if (now && last && *now != *last) {
+        const bool took = now->step > last->step || (now->step != 0 && now->element != last->element);
+        LOG_INFO(Core, "coop: bosses: Twinrova: {} (after shot {}): our Mirror Shield's charge {} -> {}, element {} -> {}",
+                 took ? "absorbed" : "the charge was let go", seen, last->step, now->step, last->element, now->element);
+        if (took) {
+            waits_since = 0;
+        }
+    }
+    if (now) {
+        last = now;
+    }
+    if (waits_since != 0 && SteadyNowMs() - waits_since > kFlightMs) {
+        LOG_INFO(Core, "coop: bosses: Twinrova: shot {} was not absorbed within 5 s", seen);
+        waits_since = 0;
+    }
+}
 // True PvP's guard probe (docs/native-puppets.md 5.3 B, U5; reports/fable-puppet-pvp-2.md step 2): our Link's two
 // guard words as the last walk read them, packed: bits 0-7 the player part's byte +0x32 (QueryDynamicEquipmentIs
 // PlayerGuardFront's bit 4), bits 8-39 the low word at EquipmentUser +0x13a0 (QueryTargetIsGuarding's bit 5), bit 63
@@ -5071,7 +5107,8 @@ public:
                 // feat/twinrova-phase2-shots: the fused Twinrova's shots, one for each living player.
                 for (const CoopBossNative::Boss& b : list) {
                     if (b.name == "Enemy_DungeonBoss_Twinrova") {
-                        shooter.SetAim(b.actor, b.position && ShotsForEach(*b.position) ? TheLinkActor().load() : 0);
+                        shooter.SetAim(b.actor, TheLinkActor().load(), b.position && ShotsForEach(*b.position));
+                        SayShieldTook(r, shooter.ShotsSeen());
                     }
                 }
                 for (const auto& [address, state] : sync_.BossShooterIn()) {
