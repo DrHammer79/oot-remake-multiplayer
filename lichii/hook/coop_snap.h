@@ -47,6 +47,14 @@ inline constexpr float kSpawnLagM = 3.0f;
 inline constexpr float kMoveSpeed = 10.0f;  // metres a second: a run, a roll, a horse
 inline constexpr std::uint64_t kMoveFrameMs = 250;
 
+// The most a place may move in a frame of `frame_ms` before it is a jump (unset: not known, kSnapM alone).
+inline float AllowedM(std::optional<std::uint64_t> frame_ms) {
+    if (!frame_ms) {
+        return kSnapM;
+    }
+    return kSnapM + kMoveSpeed * static_cast<float>(std::min(*frame_ms, kMoveFrameMs)) / 1000.0f;
+}
+
 inline std::uint64_t EaseMs(float gap) {
     const float ms = gap / kEaseSpeed * 1000.0f;
     if (!std::isfinite(ms) || ms <= static_cast<float>(kEaseMs)) {
@@ -104,10 +112,8 @@ public:
         }
         const float moved = Distance(target, *last_target_);
         last_target_ = target;
-        float allowed = kSnapM;
-        if (last_ms_ && now_ms >= *last_ms_) {
-            allowed += kMoveSpeed * static_cast<float>(std::min(now_ms - *last_ms_, kMoveFrameMs)) / 1000.0f;
-        }
+        const float allowed =
+            AllowedM(last_ms_ && now_ms >= *last_ms_ ? std::optional<std::uint64_t>(now_ms - *last_ms_) : std::nullopt);
         last_ms_ = now_ms;
         // Where the current ease draws it now.
         Vec3 now = target;
@@ -201,11 +207,23 @@ private:
 class Meter {
 public:
     // `drawn` is where it was drawn this frame. A step past kSnapM is returned.
-    std::optional<float> Step(const Vec3& drawn) {
+    // design-sync-all-0152 S0: with `now_ms`, past what a run covers in the frame's own time (AllowedM), as Smoother
+    // judges a jump: at 7 m/s one 110 ms frame is a 0.77 m step and no snap. The place is read back from the game, so
+    // the step of a long frame may be seen in the frame after it: the longer of the two counts.
+    std::optional<float> Step(const Vec3& drawn, std::optional<std::uint64_t> now_ms = std::nullopt) {
         std::optional<float> snap;
+        std::optional<std::uint64_t> frame;
+        if (now_ms && last_ms_ && *now_ms >= *last_ms_) {
+            frame = *now_ms - *last_ms_;
+        }
+        const float allowed = AllowedM(frame ? std::max(*frame, frame_before_.value_or(0)) : frame);
+        frame_before_ = frame;
+        last_ms_ = now_ms;
+        in_time_ = false;
         if (last_) {
             const float d = Distance(drawn, *last_);
-            if (std::isfinite(d) && d > kSnapM) {
+            in_time_ = std::isfinite(d) && d > kSnapM && d <= allowed;
+            if (std::isfinite(d) && d > allowed) {
                 snap = d;
                 ++snaps_;
                 if (d < kWarpM) {
@@ -216,12 +234,22 @@ public:
         last_ = drawn;
         return snap;
     }
-    void Reset() { last_.reset(); }
+    void Reset() {
+        last_.reset();
+        last_ms_.reset();
+        frame_before_.reset();
+        in_time_ = false;
+    }
+    // The last Step was past kSnapM, but no more than its frame's time allows.
+    bool InTime() const { return in_time_; }
     int Snaps() const { return snaps_; }
     int NearSnaps() const { return near_snaps_; }  // not warps
 
 private:
     std::optional<Vec3> last_;
+    std::optional<std::uint64_t> last_ms_;
+    std::optional<std::uint64_t> frame_before_;  // the frame time of the Step before
+    bool in_time_ = false;
     int snaps_ = 0;
     int near_snaps_ = 0;
 };
