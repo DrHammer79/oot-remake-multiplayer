@@ -36,7 +36,8 @@ void ReadDoor(CoopPuppet::Guest& guest, std::uint64_t link);
 // The one set down at the door that opens now (0: none). Any thread.
 std::uint8_t DoorPartner();
 // The game's pad: A (`a`: its bit) held back or given while a door is opened with a carried player.
-std::uint64_t DoorPad(std::uint64_t buttons, std::uint64_t a);
+// `menu`: a menu or card has the pad: A is its own.
+std::uint64_t DoorPad(std::uint64_t buttons, std::uint64_t a, bool menu);
 // The game's attention pick (Hookshot patch 0051) of our Link's `receiver`, while a door is opened: its door entry.
 std::optional<std::uint64_t> PickDoor(std::uint64_t receiver, std::uint64_t mask, std::uint32_t w2, std::uint32_t w3,
                                       const std::function<bool(std::uint64_t, void*, std::size_t)>& read);
