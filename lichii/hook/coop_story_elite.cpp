@@ -116,4 +116,40 @@ const std::vector<Heart>& Hearts::Step(std::uint64_t now_ms) {
     return hearts_;
 }
 
+void Staggers::Ask(std::uint64_t actor, std::uint64_t vtable) {
+    std::lock_guard lock(mutex_);
+    for (const Entry& e : entries_) {
+        if (e.actor == actor) return;
+    }
+    entries_.push_back({actor, vtable, 0});
+}
+
+bool Staggers::Pending() const {
+    std::lock_guard lock(mutex_);
+    return !entries_.empty();
+}
+
+std::vector<Staggers::Act> Staggers::Due(std::uint64_t now_ms) {
+    std::lock_guard lock(mutex_);
+    std::vector<Act> out;
+    for (auto it = entries_.begin(); it != entries_.end();) {
+        if (it->started_ms == 0) {
+            it->started_ms = std::max<std::uint64_t>(now_ms, 1);
+            out.push_back({it->actor, it->vtable, true});
+            ++it;
+        } else if (now_ms - it->started_ms >= kStaggerMs) {
+            out.push_back({it->actor, it->vtable, false});
+            it = entries_.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    return out;
+}
+
+Staggers& TheStaggers() {
+    static Staggers staggers;
+    return staggers;
+}
+
 }  // namespace CoopStoryElite
