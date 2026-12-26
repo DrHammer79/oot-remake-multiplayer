@@ -244,7 +244,7 @@ private:
         fly_ = main != 0 && s.fly.load(std::memory_order_acquire);
         hover_ = sp::HoverStep(hover_, fly_, active_, yield_);
         if (!active_) CoopLiftPrompt::SetSpiritHides(false);  // (no spirit: the game's prompt)
-        link_ = main != 0 ? CoopObjects::OurLinkActor().value_or(0) : 0;
+        link_ = main != 0 ? CoopObjects::OurLiveLinkActor(guest).value_or(0) : 0;
         door_actors_ = std::move(door_actors);
         pending_ = Pending::none;
         malloc_asked_ = false;
@@ -971,7 +971,7 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<st
 
     // In Jabu-Jabu's boss room before the Heroes: out in front of its door (PutOut).
     if (g.put_out.Step(active ? boss_room : nullptr, in_boss_room, hero_past,
-                       boss_room != nullptr ? CoopObjects::LastBossAlive(CoopBoss::AppearBodies(*boss_room))
+                       boss_room != nullptr ? CoopObjects::LastBossMade(CoopBoss::AppearBodies(*boss_room))
                                             : std::nullopt,
                        in.free && !yielding && now - g.door_at_ms >= kDoorGapMs, now)) {
         const proto::Vec3 to = BeforeBossDoor(*boss_room);
@@ -993,7 +993,7 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<st
             const BossDoorHold hold =
                 room == nullptr ? BossDoorHold::open
                                 : HoldAtBossDoor(*room, *position, hero_past,
-                                                 CoopObjects::LastBossAlive(CoopBoss::AppearBodies(*room)));
+                                                 CoopObjects::LastBossMade(CoopBoss::AppearBodies(*room)));
             if (hold != BossDoorHold::open && NearDoor(d, *position)) near_hold = hold;
             const auto to = sp::PassDoor(d, *position, velocity, hold == BossDoorHold::open);
             if (!to && hold != BossDoorHold::open && sp::PassDoor(d, *position, velocity, true) &&
