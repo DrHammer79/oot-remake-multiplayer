@@ -175,6 +175,7 @@
 #include "coop_copy_awake.h"   // design-enemy-copy-awake-0145 phase 2 (patch 0101: the far-skip table)
 #include "coop_local_game.h"
 #include "coop_native_guard.h"
+#include "coop_friend_frees.h"
 #include "coop_native_player_game.h"
 #include "coop_native_look.h"
 #include "coop_local_layer.h"
@@ -5385,6 +5386,13 @@ static void SetTheirItem(std::uint64_t item_object, std::int32_t theirs) {
                             item_object, theirs);
 }
 
+// The clock of CoopFriendFrees::Rescue (steady ms, as the objects walk's SteadyNowMs).
+std::uint64_t FreesNowMs() {
+    return static_cast<std::uint64_t>(
+        std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
+            .count());
+}
+
 int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
     if (!g_on || x == nullptr) {
         return 0;
@@ -6678,6 +6686,14 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
             x[0] = CoopBossNative::addr::kActionTaken;
             return 1;
         }
+        // A friend's hit freed our Link (coop_friend_frees.h): no scream freezes him again for a while.
+        if (!t_own_call && crawl.IsOurs(x[0])) {
+            if (const auto freeze = CoopBossNative::ActionFromRequest(r);
+                freeze && CoopFriendFrees::TheRescue().Skips(freeze->verb, FreesNowMs())) {
+                x[0] = CoopBossNative::addr::kActionTaken;
+                return 1;
+            }
+        }
         // design-pvp-nut-stun: while a nut's stun holds our Link in the game's Paralyze, the game's other actions on its
         // slot are skipped (the world's and the body's reactions run). After the crawl's: a downed Link is never stunned.
         if (CoopPvpStunGame::Skip(x[0], r, t_own_call, crawl.IsOurs(x[0]))) {
@@ -6717,6 +6733,26 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
         }
         if (!t.ActionsOn()) {
             return 0;
+        }
+        // ... and none of ours grabs him; the one that holds him lets go (before the ask is read on, for the copies).
+        if (!t_own_call) {
+            const auto grab = CoopBossNative::ActionFromRequest(r);
+            std::int32_t running = 0;
+            if (grab && grab->slot == 0 && grab->verb == CoopFriendFrees::kGrab &&
+                CoopRuntime::Read(CoopBossNative::addr::ActionVerbAt(x[0], 0), &running, sizeof running)) {
+                const auto answer = CoopFriendFrees::TheRescue().On(x[0], grab->verb, running, FreesNowMs());
+                if (answer == CoopFriendFrees::Ask::busy) {
+                    x[0] = CoopBossNative::addr::kActionSlotBusy;
+                    return 1;
+                }
+                if (answer == CoopFriendFrees::Ask::wait) {
+                    CoopLiftPlayer::RequestToWait(r);
+                    if (!CoopRuntime::Write(x[1], r.data(), r.size())) {
+                        return 0;
+                    }
+                    x[2] = 1;
+                }
+            }
         }
         // Row 222 part 2: the plug's name, the move's variation ('Ice', a feint, ...), kept by an owner to send.
         std::optional<std::string> plug_name;

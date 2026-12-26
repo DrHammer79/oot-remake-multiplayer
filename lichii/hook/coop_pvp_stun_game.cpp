@@ -236,6 +236,12 @@ bool On() {
     return S().on.load(std::memory_order_acquire);
 }
 
+void Wake() {
+    State& s = S();
+    std::lock_guard lock(s.mutex);
+    s.round.Wake();
+}
+
 bool FormHeld() {
     return S().form_held.load(std::memory_order_acquire);
 }
