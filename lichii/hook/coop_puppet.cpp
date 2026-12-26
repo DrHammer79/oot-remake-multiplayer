@@ -1135,7 +1135,9 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
         Target& t = input_.targets[i];
         if (t.donor.empty() || t.number < 1 || t.number > coop::protocol::kMaxPlayers) continue;
         Target d;
-        if (!NativeShown(t)) {
+        const bool native_shown = NativeShown(t);
+        BodyFrame(guest, t, native_shown, now_ms);
+        if (!native_shown) {
             d = t;  // (a copy of its target: drawn, animated and equipped as their puppet)
             d.why = "stand-in for the real Player";
             // (heard on the stand-in: the parked real Player plays none). Row 510: but their Navi's keys stay on
@@ -1977,7 +1979,7 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
                         if (slot.native_live_frames < kCarrierReadyFrames) ++slot.native_live_frames;
                         Vec3 at{};
                         if (ReadValue(guest, slot.actor + addr::kActorPosition, at)) {
-                            NativeKeep(slot, guest, at, *t, now_ms);
+                            if (!EaseReal(slot, guest, at, now_ms)) NativeKeep(slot, guest, at, *t, now_ms);
                         } else {
                             slot.native_keep_ms = 0;
                             slot.native_far_ms = 0.0;
@@ -9128,6 +9130,21 @@ void Director::DrawAt(Slot& slot, Guest& guest, const Target& target, std::uint6
     } else {
         slot.turner.Reset();
     }
+    // S8: it stands in from this frame on: from where their real Player is drawn, facing as it did.
+    if (const std::uint8_t player = PlayerOf(slot.number); player != slot.number && player < body_change_.size()) {
+        auto& change = body_change_[player];
+        if (held) {
+            change.End();
+        } else if (change.Easing(slot.actor)) {
+            if (change.Starts(now_ms)) {
+                change.Lasts(CoopSnap::Distance(change.From(), place));
+                slot.smooth.EaseFrom(change.From(), CoopSnap::BodyEaseMs(CoopSnap::Distance(change.From(), place)));
+            } else if (!slot.smooth.Easing()) {
+                change.End();  // (its first frame was the lift code's: no ease of its place, so none of its facing)
+            }
+            if (const float yaw = change.YawLeft(now_ms); yaw != 0.0f) rotation = CoopNativeKeep::TurnedBy(rotation, yaw);
+        }
+    }
     float jump = 0.0f;
     const Vec3 drawn = slot.smooth.Step(place, now_ms, !held, &jump);
     if (jump > 0.0f && slot.smooth.FromSpawn()) {
@@ -11412,6 +11429,73 @@ void Director::NativeKeep(Slot& slot, Guest& guest, const Vec3& at, const Target
     }
 }
 
+void Director::BodyFrame(Guest& guest, const Target& t, bool native_shown, std::uint64_t now_ms) {
+    using Body = CoopSnap::BodyChange::Body;
+    if (!body_blend_ || t.number >= body_change_.size()) return;
+    auto& change = body_change_[t.number];
+    const Vec3 walked = change.Walked(t.position);
+    Slot* real = nullptr;
+    Slot* stand_in = nullptr;
+    for (auto& s : slots_) {
+        if (s.phase != Phase::live || s.actor == 0) continue;
+        if (s.number == t.number && s.native) real = &s;
+        if (s.number == kDonorBase + t.number) stand_in = &s;
+    }
+    const auto holds = [](const Slot* s) { return s != nullptr && (s->third_carried != 0 || s->object_actor != 0); };
+    Slot* to = native_shown ? real : stand_in;
+    Slot* from = native_shown ? stand_in : real;
+    // A carry's place is the lift code's, a ride's the horse's; held or hidden (a cutscene): shown at once.
+    const bool plain = to != nullptr && t.show == Show::show && std::string_view(t.why) != "riding" && !holds(real) &&
+                       !holds(stand_in) && !HorseMounted(t.number) && !CoopPose::AsShown(t.number) &&
+                       g_our_carrier.load(std::memory_order_relaxed) != t.number &&
+                       g_game_holds.load(std::memory_order_relaxed) != t.number;
+    const Body body = !plain ? Body::none : native_shown ? Body::real : Body::stand_in;
+    if (!change.Shows(body, plain ? to->actor : 0, now_ms)) return;
+    if (from == nullptr || from->actor != change.LastActor()) return;  // (the last body is gone: a load, a new one)
+    // Where the last body would be drawn this frame: the real Player as it is (it moved by itself already), the stand-in
+    // where we drew it last and on by what the place it follows moved since.
+    Vec3 place{};
+    if (!ReadValue(guest, from->actor + addr::kActorPosition, place)) return;
+    if (native_shown && from->smooth.Drawn()) {
+        for (std::size_t i = 0; i < 3; ++i) place[i] = (*from->smooth.Drawn())[i] + walked[i];
+    }
+    Vec3 own = t.position;
+    if (native_shown && !ReadValue(guest, to->actor + addr::kActorPosition, own)) return;
+    if (!(CoopSnap::Distance(place, own) < CoopSnap::kWarpM)) return;
+    float yaw = 0.0f;
+    Mat3 was{}, is = t.rotation;
+    if (ReadValue(guest, from->actor + addr::kActorRotation, was) &&
+        (!native_shown || ReadValue(guest, to->actor + addr::kActorRotation, is))) {
+        const auto a = CoopNativeKeep::YawOf(was), b = CoopNativeKeep::YawOf(is);
+        if (a && b) yaw = CoopNativeKeep::YawDiff(*a, *b);
+    }
+    change.Begin(place, yaw, now_ms);
+    if (pose_copy_) CoopPose::BlendBody(guest, t.number, from->actor, to->actor, now_ms);
+}
+
+bool Director::EaseReal(Slot& slot, Guest& guest, const Vec3& at, std::uint64_t now_ms) {
+    if (!RemoteNative(slot) || slot.number >= body_change_.size()) return false;
+    auto& change = body_change_[slot.number];
+    if (!change.Easing(slot.actor)) return false;
+    if (slot.third_carried != 0 || slot.object_actor != 0) {
+        change.End();
+        return false;
+    }
+    // Its facing: as its stand-in's on the first frame, from there its own Player code turns it by its stick.
+    std::optional<Mat3> facing;
+    if (Mat3 rows{}; change.Starts(now_ms) && ReadValue(guest, slot.actor + addr::kActorRotation, rows)) {
+        facing = CoopNativeKeep::TurnedBy(rows, change.YawLeft(now_ms));
+    }
+    const Vec3 to = change.StepReal(at, now_ms);
+    Pose(slot, guest, to, facing ? &*facing : nullptr, now_ms);
+    slot.body_move = true;
+    // The keep goes on from here, with a step's time and no wait.
+    slot.native_keep_ms = now_ms;
+    slot.native_keep_left = to;
+    slot.native_far_ms = 0.0;
+    return true;
+}
+
 std::optional<std::uint64_t> Director::NativeInputAge(std::uint8_t number, std::uint64_t now_ms) {
     if (number >= input_heard_.size()) return std::nullopt;
     const std::uint32_t heard = NativeInputHeardCount(number);
@@ -11780,6 +11864,7 @@ void Configure(PlannerSettings settings, bool verbose, Director::Log log) {
         g_director->SetCreateGate(CoopCreateGate::Shared());  // fix-create-oom-crash-0144: one gate with the fairies'
         g_main_director.store(g_director.get(), std::memory_order_relaxed);  // row 430 (ShownPlace)
         g_director->SetPoseCopy(true);
+        g_director->SetBodyBlend(settings.body_blend);
         g_director->SetAsVarsProbe(settings.as_vars_probe);
         g_director->SetDebugVoice(settings.debug_voice);
         g_director->SetCharacterApply(settings.character_apply, settings.character_apply_head);

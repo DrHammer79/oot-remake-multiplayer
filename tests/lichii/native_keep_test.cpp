@@ -459,7 +459,7 @@ struct Walk {
     float off_after = 0.0f;   // off its player's place 300 ms after the stop
 };
 Walk RunWalk(bool newest_rule) {
-    constexpr double kDt = 1000.0 / 60.0, kStop = 5000.0;
+    static constexpr double kDt = 1000.0 / 60.0, kStop = 5000.0;
     const auto place = [](double ms) {
         return static_cast<float>(std::clamp(ms, 0.0, kStop) * 7.0 / 1000.0);
     };

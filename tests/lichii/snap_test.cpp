@@ -368,3 +368,59 @@ TEST_CASE("body change: the step from their real Link to the stand-in is measure
     CHECK(run(0.9f, 0.0f, false, 2000).changes == 0);  // away for 2 s: shown again, not changed
     CHECK(run(60.0f, 0.0f, false, 0).changes == 0);    // a warp
 }
+
+// design-sync-all2-0152 S8: the stand-in appears at the late place while the real Player was ahead of it.
+TEST_CASE("snap: S8: a stand-in starts where the real Player was drawn and closes the gap with no hop") {
+    const float walk = 7.0f * 0.016f;
+    Smoother s;
+    std::uint64_t now = 1000;
+    float late = 0.0f;
+    Vec3 last{0.9f, 0, 0};  // the real Player, 0.9 m ahead of the late place
+    s.EaseFrom(last, CoopSnap::BodyEaseMs(0.9f));
+    float worst = 0.0f, back = 0.0f;
+    for (int i = 0; i < 20; ++i, now += 16) {
+        late += walk;
+        const Vec3 d = s.Step({late, 0, 0}, now);
+        worst = std::max(worst, d[0] - last[0]);
+        back = std::max(back, last[0] - d[0]);
+        last = d;
+    }
+    CHECK(worst <= walk + 0.1f);
+    CHECK(back <= 1e-4f);
+    CHECK(last[0] == doctest::Approx(late));  // closed within 150 ms
+    CHECK(CoopSnap::BodyEaseMs(0.9f) == CoopSnap::kBodyEaseMs);
+    CHECK(CoopSnap::BodyEaseMs(2.0f) == 200);  // a longer gap at 10 m/s
+}
+
+TEST_CASE("snap: S8: the real Player starts at its stand-in's place, goes its own way and the gap is gone in the end") {
+    using CoopSnap::BodyChange;
+    const float walk = 7.0f * 0.016f;
+    BodyChange c;
+    std::uint64_t now = 1000;
+    CHECK_FALSE(c.Shows(BodyChange::Body::stand_in, 2, now));  // the first body: nothing to ease from
+    now += 16;
+    REQUIRE(c.Shows(BodyChange::Body::real, 1, now));
+    CHECK(c.LastActor() == 2);
+    c.Begin({-0.6f, 0.4f, 0}, 1.0f, now);  // the stand-in is 0.6 m behind, on a step
+    CHECK(c.YawLeft(now) == doctest::Approx(1.0f));
+    Vec3 body{0, 0, 0};
+    float own = 0.0f, last = -0.6f, worst = 0.0f;
+    for (int i = 0; i < 20; ++i, now += 16) {
+        if (i > 0) CHECK_FALSE(c.Shows(BodyChange::Body::real, 1, now));
+        if (c.Easing(1)) body = c.StepReal(body, now);
+        CHECK(body[1] == 0.0f);  // its height is its own
+        worst = std::max(worst, body[0] - last);
+        CHECK(body[0] >= last - 1e-4f);
+        last = body[0];
+        body[0] += walk;  // its own move by the stick
+        own += walk;
+    }
+    CHECK(worst <= walk + 0.1f);
+    CHECK_FALSE(c.Easing(1));
+    CHECK(body[0] == doctest::Approx(own));
+    // Hidden, carried, their cutscene: no change is seen after it.
+    c.Shows(BodyChange::Body::none, 0, now);
+    CHECK_FALSE(c.Shows(BodyChange::Body::stand_in, 2, now + 16));
+    // Not drawn for a while: at once.
+    CHECK_FALSE(c.Shows(BodyChange::Body::real, 1, now + 16 + CoopSnap::kBodySeenMs + 1));
+}
