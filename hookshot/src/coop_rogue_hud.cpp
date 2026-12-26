@@ -58,14 +58,19 @@ std::vector<std::string> Panes() {
 std::vector<std::string> RacePanes() {
     auto p = Panes();
     p.back() = LinePane(kLines);
+    p.push_back(LinePane(kLines - 1));   // (never the race's: written empty, an older pack stores "New Record!" in it)
     return p;
+}
+
+std::vector<std::string> RaceTexts(std::string clock, std::string goal, std::string second, std::string split) {
+    return {std::move(clock), std::move(goal), std::move(second), std::move(split), std::string{}};
 }
 
 std::vector<std::string> Backs(const std::vector<std::string>& panes) {
     std::vector<std::string> b;
     for (const auto& name : panes) {
         const auto at = name.find("T_RogueHud_");   // (rogue_ui.HUD_BACK)
-        b.push_back(at == std::string::npos ? std::string{}
+        b.push_back(at == std::string::npos || name == LinePane(kLines - 1) ? std::string{}
                                             : name.substr(0, at) + "P_RogueHudBack_" + name.substr(at + 11));
     }
     return b;

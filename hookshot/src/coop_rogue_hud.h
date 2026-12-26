@@ -60,6 +60,8 @@ inline constexpr std::size_t kLineWidth = 3400;
 std::string LinePane(int line);                             // "T_RogueHud_01"
 std::vector<std::string> Panes();                           // the time, then the lines (TextsFor's order)
 std::vector<std::string> RacePanes();                       // the race clock's: its third line is one of its own
+// RacePanes' texts in its order; the pane that is not the race's gets an empty one.
+std::vector<std::string> RaceTexts(std::string clock, std::string goal, std::string second, std::string split);
 // The dark back of each of a list of panes ("" for the time): shown while its line has text.
 std::vector<std::string> Backs(const std::vector<std::string>& panes);
 
