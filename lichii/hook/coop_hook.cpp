@@ -3360,7 +3360,9 @@ public:
                                     report.connected ? report.server_now_us : 0, rogue_magic_most);
         if (const auto waves = CoopRogueFxGame::TakeWaves(); !waves.empty() && report.connected) {
             session_->with_client([&](coop::net::Client& c) {   // (our element sword's waves, coop_rogue_fx_game.h)
-                for (const auto& wave : waves) c.send(wave);
+                const std::uint64_t at_us =
+                    coop::host::frame_aligned_us(c.server_now_us(), CoopFrameClock::PresentAgeUs());
+                for (const auto& wave : waves) c.send(coop::protocol::stamped(wave, at_us));
             });
         }
         // Heroes vs Villains step 3: a Villain in no enemy is a spirit (after the forms: its fairy's SetOurs wins).

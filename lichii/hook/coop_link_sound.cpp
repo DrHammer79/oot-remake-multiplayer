@@ -2383,6 +2383,8 @@ void NaviRedDropped(NaviRed&) {
 #include "coop/host/session.hpp"
 #include "coop/net/client.hpp"
 #include "coop_enemy_sound.h"        // build-sync-net-lanes-0144 P3: our shared enemies' sounds sent here
+#include "coop/host/sampler.hpp"     // frame_aligned_us
+#include "coop_frame_clock.h"        // design-sync-all-0152 SW: the events carry the samples' stamp
 #include "coop_native_guard.h"       // design-fix-coop-sfx-dropout: the copies' refused event asks
 #include "coop_pause_world_mode.h"   // design-fix-coop-sfx-dropout: World runs in force (the kept count's n/a)
 
@@ -2448,6 +2450,7 @@ void Frame(coop::host::Session* session, std::uint64_t now_ms) {
     static Limiter effect_limiter;  // the frame's thread only; an end always goes (one per start)
     static std::uint64_t effects_sent = 0;
     session->with_client([&](coop::net::Client& c) {
+        const std::uint64_t at_us = coop::host::frame_aligned_us(c.server_now_us(), CoopFrameClock::PresentAgeUs());
         static std::set<std::pair<std::uint8_t, std::string>> held_back;  // owner5b U5: first hold-back per key
         for (auto& e : effects) {
             if (!e.end && !effect_limiter.Allow(e.name, now_ms)) {
@@ -2464,7 +2467,7 @@ void Frame(coop::host::Session* session, std::uint64_t now_ms) {
             }
             c.send(coop::protocol::LinkEffect{coop::protocol::kPlayerSelf,
                                               e.end ? coop::protocol::kLinkEffectEnd : std::uint8_t{0},
-                                              std::move(e.name), e.piece});
+                                              std::move(e.name), e.piece, at_us});
         }
         for (auto& name : names) {
             if (!limiter.Allow(name, now_ms)) {
@@ -2476,7 +2479,7 @@ void Frame(coop::host::Session* session, std::uint64_t now_ms) {
                 LOG_INFO(Core, "coop: link sound '{}' sent ({} sent, {} held back by the rate limit)", name,
                          sent, dropped);
             }
-            c.send(coop::protocol::LinkSound{coop::protocol::kPlayerSelf, std::move(name)});
+            c.send(coop::protocol::LinkSound{coop::protocol::kPlayerSelf, std::move(name), 0, at_us});
         }
         for (auto& name : navi_voices) {
             if (!navi_limiter.Allow(name, now_ms)) {
@@ -2485,7 +2488,7 @@ void Frame(coop::host::Session* session, std::uint64_t now_ms) {
             if (++navi_sent <= 10 || navi_sent % 200 == 0) {
                 LOG_INFO(Core, "coop: navi voice '{}' sent ({} sent)", name, navi_sent);
             }
-            c.send(coop::protocol::LinkSound{coop::protocol::kPlayerSelf, std::move(name), kNaviPiece});
+            c.send(coop::protocol::LinkSound{coop::protocol::kPlayerSelf, std::move(name), kNaviPiece, at_us});
         }
         for (auto& e : enemy) {
             if (!enemy_limiter.Allow(e, now_ms)) {
@@ -2494,7 +2497,7 @@ void Frame(coop::host::Session* session, std::uint64_t now_ms) {
             if (++enemy_sent <= 10 || enemy_sent % 500 == 0) {
                 LOG_INFO(Core, "coop: enemy sound '{}' sent ({} sent)", e.name, enemy_sent);
             }
-            c.send(coop::protocol::EnemySound{coop::protocol::kPlayerSelf, e.id, std::move(e.name)});
+            c.send(coop::protocol::EnemySound{coop::protocol::kPlayerSelf, e.id, std::move(e.name), at_us});
         }
     });
 }

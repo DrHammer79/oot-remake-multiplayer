@@ -1770,7 +1770,7 @@ TEST_CASE("component 24 carries a named ask's places (row 222: Twinrova's 'Ice' 
 
 TEST_CASE("object id layout on the wire") {
   const Bytes b = must_encode(ObjectOwner{test::kMadeId, 2, 0x0102, 0x0a0b0c0d});
-  REQUIRE(b.size() == kHeaderSize + 10 + 1 + 2 + 4);
+  REQUIRE(b.size() == kHeaderSize + 10 + 1 + 2 + 4 + 1);  // (last: has state)
   CHECK(b[4] == 1);  // made
   CHECK(b[5] == 2);  // maker
   CHECK(b[6] == 7);  // counter, little-endian
@@ -2424,7 +2424,7 @@ TEST_CASE("a Link sound has its number, channel and layout, and only the game's 
   CHECK(sender_of(n) == 16);
   const std::string longest(kMaxLinkSoundChars, 'a');
   const Bytes b = must_encode(LinkSound{0, longest});
-  REQUIRE(b.size() == kHeaderSize + 1 + 2 + kMaxLinkSoundChars + 1);  // player, the name, piece (protocol 27)
+  REQUIRE(b.size() == kHeaderSize + 1 + 2 + kMaxLinkSoundChars + 1 + 8);  // player, the name, piece (protocol 27), time (33)
   Message back;
   REQUIRE(decode(b, back) == Error::none);
   CHECK(std::get<LinkSound>(back).name == longest);
@@ -2438,7 +2438,7 @@ TEST_CASE("a Link sound has its number, channel and layout, and only the game's 
     CHECK(encode(LinkSound{0, "Ocarina_D", 1}, o) == Error::bad_value);
     CHECK(encode(LinkSound{0, "Ocarina_D", kLinkEffectNavi + 1}, o) == Error::bad_value);
     Bytes held = navi;
-    held.back() = 1;  // a held piece has no sound user of its own
+    held[held.size() - 9] = 1;  // a held piece has no sound user of its own
     Message m1;
     CHECK(decode(held, m1) == Error::bad_value);
     Bytes cut = navi;
@@ -2469,7 +2469,7 @@ TEST_CASE("a Link effect has its number, channel and layout, its end flag, and o
   CHECK(sender_of(n) == 16);
   const std::string longest(kMaxLinkSoundChars, 'a');
   const Bytes b = must_encode(LinkEffect{3, kLinkEffectEnd, longest});
-  REQUIRE(b.size() == kHeaderSize + 1 + 1 + 1 + 2 + kMaxLinkSoundChars);  // player, flags, piece, the key
+  REQUIRE(b.size() == kHeaderSize + 1 + 1 + 1 + 2 + kMaxLinkSoundChars + 8);  // player, flags, piece, the key, time (33)
   Message back;
   REQUIRE(decode(b, back) == Error::none);
   CHECK(std::get<LinkEffect>(back) == LinkEffect{3, kLinkEffectEnd, longest});
@@ -2508,8 +2508,8 @@ TEST_CASE("an emote has its number, channel and layout, and only a known range o
     CHECK(encode(RogueWave{0, 1, 1, {kMaxWavePlace * 2, 0, 0}, {}, 0}, w) == Error::bad_value);
     CHECK(encode(RogueWave{0, 1, 1, {}, {0, std::nanf(""), 0}, 0}, w) == Error::bad_value);
     const Bytes wave = must_encode(RogueWave{0, 1, 1, {}, {}, 200});
-    CHECK(wave.size() == kHeaderSize + 3 + 24 + 1);
-    CHECK(wave.back() == 200);  // the lean, last; every value is one
+    CHECK(wave.size() == kHeaderSize + 3 + 24 + 1 + 8);
+    CHECK(wave[wave.size() - 9] == 200);  // the lean, before the time; every value is one
   }
   CHECK(static_cast<int>(MessageType::emote) == 615);
   CHECK(channel_of(MessageType::emote) == kChannelSession);
@@ -2732,7 +2732,7 @@ TEST_CASE("grass cuts have their number, channel and layout") {
   CHECK(set_sender(g, 2));
   CHECK(sender_of(g) == 2);
   const Bytes b = must_encode(Cut());
-  REQUIRE(b.size() == kHeaderSize + 1 + 2 + 17 + 12 + 4 + 1 + 36);
+  REQUIRE(b.size() == kHeaderSize + 1 + 2 + 17 + 12 + 4 + 1 + 36 + 8);
   Message back;
   REQUIRE(decode(b, back) == Error::none);
   CHECK(std::get<GrassCut>(back) == Cut());  // NaN comes back as NaN
@@ -2808,7 +2808,7 @@ TEST_CASE("world messages have their numbers, channels and layouts") {
     REQUIRE(decode(must_encode(stamped), back) == Error::none);
     CHECK(back == stamped);
   }
-  CHECK(must_encode(Broke()).size() == kHeaderSize + 1 + 2 + 21 + 8 + 12 + 1);
+  CHECK(must_encode(Broke()).size() == kHeaderSize + 1 + 2 + 21 + 8 + 12 + 1 + 8);
   CHECK(must_encode(Moved()).size() == kHeaderSize + 1 + 2 + 12 + 8 + 8 + 12 + 16 + 1);
   CHECK(must_encode(Rested()).size() == kHeaderSize + 1 + 2 + 12 + 8 + 12 + 16);
 }
@@ -2854,6 +2854,70 @@ TEST_CASE("bad world messages are refused") {
   CHECK(out.empty());
 }
 
+TEST_CASE("design-sync-all-0152 SW: the one-off events carry their time, 0 or not, and no other type has one") {
+  CHECK(kProtocolVersion >= 33);
+  WorldHit hit;
+  hit.scene = "Kakariko";
+  hit.hash = 0x70;
+  const std::vector<Message> events{NaviSample{},
+                                    LinkSound{0, "Ocarina_D"},
+                                    LinkEffect{0, 0, "DinFire"},
+                                    RogueWave{},
+                                    Broke(),
+                                    hit,
+                                    Cut(),
+                                    DoorPlay{0, 0x11, 0x22},
+                                    EnemySound{0, test::kPlacedId, "Bite"}};
+  for (const Message& m : events) {
+    CAPTURE(static_cast<int>(type_of(m)));
+    Message plain = m;
+    REQUIRE(event_time(plain) != nullptr);
+    CHECK(*event_time(plain) == 0);
+    for (const std::uint64_t t : {std::uint64_t{0}, std::uint64_t{0x0102030405060708}}) {
+      const Message sent = stamped(m, t);
+      const Bytes b = must_encode(sent);
+      Message back;
+      REQUIRE(decode(b, back) == Error::none);
+      CHECK(back == sent);
+      REQUIRE(event_time(back) != nullptr);
+      CHECK(*event_time(back) == t);
+      Bytes old(b.begin(), b.end() - 8);  // a protocol 32 build's: no time
+      const std::size_t body = old.size() - kHeaderSize;
+      old[2] = static_cast<std::uint8_t>(body & 0xff);
+      old[3] = static_cast<std::uint8_t>(body >> 8);
+      CHECK(decode(old, back) != Error::none);
+    }
+  }
+  Message chat = Chat{0, "hey"};
+  CHECK(event_time(chat) == nullptr);
+  CHECK(stamped(chat, 7) == chat);
+  // Read as 0: further from now than 5 s, either way.
+  constexpr std::uint64_t now = 100'000'000;
+  CHECK(sane_event_time(now - 100'000, now) == now - 100'000);
+  CHECK(sane_event_time(now + kEventTimeRangeUs, now) == now + kEventTimeRangeUs);
+  CHECK(sane_event_time(now + kEventTimeRangeUs + 1, now) == 0);
+  CHECK(sane_event_time(now - kEventTimeRangeUs - 1, now) == 0);
+  CHECK(sane_event_time(0, now) == 0);
+  CHECK(sane_event_time(~std::uint64_t{0}, now) == 0);
+}
+
+TEST_CASE("design-sync-all-0152 SW: OBJECT_OWNER round-trips with and without the object's state") {
+  ObjectOwner m{test::kPlacedId, 2, 9, 4};
+  Message back;
+  REQUIRE(decode(must_encode(m), back) == Error::none);
+  CHECK(std::get<ObjectOwner>(back) == m);
+  CHECK_FALSE(std::get<ObjectOwner>(back).state.has_value());
+  m.state.emplace();
+  m.state->time = {123'456'789, 0};
+  m.state->position = Vec3{1.0f, 2.0f, 3.0f};
+  const Bytes b = must_encode(m);
+  REQUIRE(decode(b, back) == Error::none);
+  CHECK(std::get<ObjectOwner>(back) == m);
+  Bytes bad = b;
+  bad[kHeaderSize + 17] = 2;  // has state: 0 or 1 only
+  CHECK(decode(bad, back) == Error::bad_value);
+}
+
 TEST_CASE("a world hit has its number, channel and layout") {
   CHECK(static_cast<int>(MessageType::world_hit) == 35);
   WorldHit h;
@@ -2864,7 +2928,7 @@ TEST_CASE("a world hit has its number, channel and layout") {
   CHECK(channel_of(Message{h}) == kChannelSession);
   CHECK(check_received(Message{h}, Sender::client, kChannelSession) == Error::none);
   const Bytes b = must_encode(h);
-  CHECK(b.size() == kHeaderSize + 1 + 2 + 8 + 8 + 12 + 12);
+  CHECK(b.size() == kHeaderSize + 1 + 2 + 8 + 8 + 12 + 12 + 8);
   Message back;
   REQUIRE(decode(b, back) == Error::none);
   CHECK(std::get<WorldHit>(back) == h);
@@ -4040,7 +4104,7 @@ TEST_CASE("navi sample: type 545, samples channel, offset and turn in its Link's
   Message back;
   const NaviSample navi{2, kNaviShown, {0.3f, 0.9f, -0.2f}, {0.0f, 0.38f, 0.0f, 0.92f}};
   const Bytes b = must_encode(Message{navi});
-  CHECK(b.size() == 4 + 2 + 28);  // type, length; u8 player, u8 flags, 7 floats
+  CHECK(b.size() == 4 + 2 + 28 + 8);  // type, length; u8 player, u8 flags, 7 floats, time (protocol 33)
   REQUIRE(decode(b, back) == Error::none);
   CHECK(back == Message{navi});
   CHECK(sender_of(back) == std::optional<std::uint8_t>{2});
