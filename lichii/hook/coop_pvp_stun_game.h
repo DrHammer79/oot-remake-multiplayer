@@ -28,7 +28,8 @@ bool Start(std::uint8_t attacker, std::uint32_t seq, bool form = false, bool aft
 // Whether a new stun would be refused now (one runs, or the stun mercy).
 bool Refuses();
 bool On();
-// Our Link's Wait, asked on the next frame (coop_friend_frees.h: out of a scream's freeze). Nothing while a round is on.
+// Our Link's Wait, asked on the next frame (coop_friend_frees.h: out of a scream's freeze). Nothing while a round is on or once he
+// is out of it.
 void Wake();
 // Phase 2 (any thread, lock-free: the pad hook): a form round is on, the form gets no input.
 bool FormHeld();
