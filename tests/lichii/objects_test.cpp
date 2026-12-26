@@ -14583,6 +14583,39 @@ TEST_CASE("objects: a copy its owner has just put down is not taken for one our 
     CHECK(sync.AreaClaim(0x200, 4000 * kMs));
 }
 
+TEST_CASE("objects: the owner's answer to our hit comes with its verbs, and our next hit does not take it back (sync all S2)") {
+    ShownBoss b("Enemy_Stalchild");
+    b.seen.life = proto::ObjectLife{5, 5};
+    const auto hit = [&b](std::uint64_t ms, std::int32_t life) {
+        b.seen.life = proto::ObjectLife{life, 5};
+        Tick(b.copy, ms * kMs, {b.seen}, 2);
+    };
+    const auto shows = [&b](std::uint64_t ms, const char* name, std::uint32_t seq) {
+        CAPTURE(ms);
+        const auto plays = b.Plays(ms);
+        REQUIRE_FALSE(plays.empty());
+        CHECK(plays[0].name == name);
+        CHECK(b.copy.BossVerbsIn(ms * kMs).at(0).second.seq == seq);
+    };
+    for (std::uint64_t ms = 5000; ms <= 5330; ms += 66) {
+        b.Send(ms);
+    }
+    hit(5352, 4);
+    shows(5354, "Walk", 1);
+    // The owner's answer: its reaction and the verb of it, in one sample.
+    b.s.state.time = {5396 * kMs, 1};
+    b.s.state.position = proto::Vec3{5.396f, 0.0f, 0.0f};
+    b.s.state.animation = proto::Animation{"Damage_Front", 0.0f, 1.0f};
+    b.s.state.bsa = proto::BossBsa{2, 9, std::nullopt, {}};
+    b.copy.Receive(b.s);
+    Tick(b.copy, 5410 * kMs, {b.seen}, 2);
+    shows(5412, "Damage_Front", 2);
+    hit(5430, 3);  // our second hit, the first one's answer not at its place yet
+    for (std::uint64_t ms = 5432; ms < 5700; ms += 8) {
+        shows(ms, "Damage_Front", 2);
+    }
+}
+
 // design-boss-copies-0152 P4: ShownBoss, and what its owner's shots say: call 1 (prepare) while it walks, call 2 (shoot) in
 // the sample its 'Attack' starts in, the bullet awake and the field it leaves from there on.
 namespace {
