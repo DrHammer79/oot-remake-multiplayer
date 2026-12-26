@@ -96,6 +96,40 @@ TEST_CASE("mod world: the host's settings name and the room list's tag (one home
 
 namespace {
 using namespace coop::protocol;
+TEST_CASE("enemy gate: join_check takes only the host's two hashes, after the seeds") {
+  ModEntry abc{"randomizer-abc", "", {}};
+  abc.hash[0] = 5;
+  const ModList seeded{1, {abc}};
+  const ModList base{1, {}};
+  EnemyFiles host;
+  host.built.fill(1);
+  host.extra.fill(2);
+  host.bits = EnemyFiles::kExtra;
+  EnemyFiles built = host, extra = host, bits = host;
+  built.built[31] = 9;
+  extra.extra[31] = 9;
+  bits.bits |= EnemyFiles::kEnhanced;
+  for (const bool seed : {false, true}) {
+    CAPTURE(seed);
+    const ModList& list = seed ? seeded : base;
+    const std::vector<ModEntry> mine = seed ? std::vector<ModEntry>{abc} : std::vector<ModEntry>{};
+    CHECK(join_check(&list, mine, std::nullopt, std::nullopt).gate == JoinGate::ok);
+    CHECK(join_check(&list, mine, host, host).gate == JoinGate::ok);
+    CHECK(join_check(&list, mine, host, bits).gate == JoinGate::ok);   // (the hashes decide)
+    for (const std::optional<EnemyFiles>& other :
+         {std::optional<EnemyFiles>(), std::optional(built), std::optional(extra)}) {
+      const JoinCheck c = join_check(&list, mine, host, other);
+      CHECK(c.gate == JoinGate::refuse);
+      CHECK(c.mismatch == WorldMismatch::enemies);
+      CHECK(c.seed.empty());
+      CHECK(join_check(&list, mine, other, host).mismatch == WorldMismatch::enemies);   // (the other way round)
+    }
+  }
+  // A seed that differs is said first, and a host not known yet is waited for.
+  CHECK(join_check(&seeded, {}, host, std::nullopt).mismatch == WorldMismatch::missing);
+  CHECK(join_check(nullptr, {}, host, std::nullopt).gate == JoinGate::wait);
+}
+
 // Seed gate (docs/seed-gate.md): the join check, the server's and the game's alike.
 TEST_CASE("seed gate: join_check lets in only the host's seeds exactly, and waits for the host's hash") {
   ModEntry abc{"randomizer-abc", "1", {}};
@@ -257,4 +291,52 @@ TEST_CASE("mod world: match the host (design-mods-match-host-0144): what a guest
   CHECK(match_plan(host, same, &host).empty());
   // A host with no mods: every needed-alike mod on here goes off, off ones stay off.
   CHECK(match_plan(ModList{}, same, nullptr).off.size() == 3);
+}
+
+TEST_CASE("mod world: one mod under two folder names is one mod (design-mods-in-multiplayer-0152 phase 3)") {
+  using namespace coop::protocol;
+  const ModList host{1, {entry("big-swords", 7, true), entry("chests", 3, true)}};
+  const ModList mine{2, {entry("chests", 3, true), entry("bigswords-v2", 7, true)}};
+  CHECK(mod_diffs(host, mine).empty());
+  CHECK(mods_same(host, mine));
+  CHECK(mod_fix_lines(host, mine, 10).empty());
+  std::vector<InstalledMod> installed{{"chests", "", true}, {"bigswords-v2", "", true}, {"idle", "", false}};
+  CHECK(match_plan(host, installed, &mine).empty());
+  // Switched off here for the next start: on again, by the id it has here.
+  installed[1].on = false;
+  MatchPlan p = match_plan(host, installed, &mine);
+  CHECK(p.on == std::vector<std::string>{"bigswords-v2"});
+  CHECK(p.missing.empty());
+  installed[1].on = true;
+
+  // Other files: still a mod missing and a mod more.
+  const ModList other{2, {entry("chests", 3, true), entry("bigswords-v2", 8, true)}};
+  const auto diffs = mod_diffs(host, other);
+  REQUIRE(diffs.size() == 2);
+  CHECK(diffs[0].kind == ModDiffKind::missing);
+  CHECK(diffs[1].kind == ModDiffKind::extra);
+  p = match_plan(host, installed, &other);
+  CHECK(p.missing.size() == 1);
+  CHECK(p.off == std::vector<std::string>{"bigswords-v2"});
+  // Hashes not known, or made another way: no pair.
+  CHECK(mod_diffs(ModList{1, {entry("a", 0)}}, ModList{2, {entry("b", 0)}}).size() == 2);
+  CHECK(mod_diffs(ModList{1, {entry("a", 7, true)}}, ModList{2, {entry("b", 7)}}).size() == 2);
+  CHECK(match_plan(host, installed, nullptr).off.size() == 1);
+  // One mod stands for one mod: the second copy is still a mod more, and a mod with the host's id is never spent.
+  CHECK(mod_diffs(ModList{1, {entry("a", 7, true)}}, ModList{2, {entry("b", 7, true), entry("c", 7, true)}}).size() == 1);
+  CHECK(mod_diffs(ModList{1, {entry("a", 7, true), entry("b", 7, true)}}, ModList{2, {entry("b", 7, true)}}).size() == 1);
+  // A seed goes by its id (the seed gate), never by its hash.
+  CHECK(mod_diffs(ModList{1, {entry("randomizer-abc", 7, true)}}, ModList{2, {entry("my-seed", 7, true)}}).size() == 2);
+}
+
+TEST_CASE("mod world: a mod hashed by its kept Link model is not compared with an older game's hash of it") {
+  using namespace coop::protocol;
+  ModEntry kept = entry("tall-link", 5), older = entry("tall-link", 6);
+  mark_hash_way(kept.hash, kHashWayModels);
+  mark_hash_way(older.hash);
+  CHECK(hash_way(kept.hash) == kHashWayModels);
+  const auto diffs = mod_diffs(ModList{1, {older}}, ModList{2, {kept}});
+  REQUIRE(diffs.size() == 1);
+  CHECK(diffs[0].kind == ModDiffKind::host_kit_older);  // (told; no public game closes for it)
+  CHECK(match_plan(ModList{1, {older}}, {{"tall-link", "", true}}, nullptr).empty());
 }

@@ -57,6 +57,8 @@ struct Game {
     std::uint64_t now = 10 * kS;
     Rules rules = On();
     bool connected = true;
+    bool on_title = false;
+    bool session_over = false;    // left, kicked, the host gone: no session comes back by itself
     bool guard_live = true;
     std::optional<std::int32_t> life = 12;
     std::optional<std::int32_t> max_life = 40;
@@ -79,6 +81,7 @@ struct Game {
     bool boss_fight = false;      // design-dbno-boss-revive-grow-0142: CoopBoss::Fighting
     bool boss_spectate = false;   // design-boss-owner-model-0144 P5: the fight with boss_down_spectate on
     Input::Run run{};             // design-rogue-core P1c: a Trial of Courage run (wave_start: one frame)
+    bool world_held = false;      // fix-trial-bleed-out-in-pick-0153: the party's pick holds every world
     // Teammate::here as the glue's ShownHere gives it outside a dungeon (in
     // the game, our place, a position); false: the test sets it itself.
     bool auto_here = true;
@@ -96,6 +99,8 @@ struct Game {
         in.now_us = now;
         in.rules = rules;
         in.connected = connected;
+        in.session_over = session_over;
+        in.on_title = on_title;
         in.guard_live = guard_live;
         in.lethal = lethal;
         in.life = life;
@@ -112,6 +117,7 @@ struct Game {
         in.boss_fight = boss_fight;
         in.boss_spectate = boss_spectate;
         in.run = run;
+        in.world_held = world_held;
         run.wave_start = false;
         Output out = machine.Frame(in);
         if (out.move_beside != 0) {
@@ -696,6 +702,79 @@ TEST_CASE("dbno: the connection drops while down: still down, nothing sent, no w
     CHECK(g.life == CoopDbno::kDownedLife);
 }
 
+TEST_CASE("dbno: the session is over while down or watching: up with the rules' hearts, no shield left") {
+    for (const bool watching : {false, true}) {
+        CAPTURE(watching);
+        Game g;
+        g.Down();
+        if (watching) {
+            g.Run(g.rules.BleedUs() + 2 * kFrame);
+            REQUIRE(g.machine.Now() == State::spectating);
+        }
+        g.connected = false;
+        g.session_over = true;
+        // The last frame falls in a load: nothing to give the hearts to yet.
+        g.life.reset();
+        CHECK(g.Step().state == (watching ? State::spectating : State::downed));
+        g.life = CoopDbno::kDownedLife;
+        const Output o = g.Step();
+        CHECK(o.state == State::up);
+        CHECK(o.guard == Guard::off);
+        CHECK(g.Saw(Event::got_up));
+        CHECK(g.life == 12);
+        // Solo from here: a hit that kills is the game's own.
+        CHECK(g.Step(true).state == State::up);
+    }
+}
+
+TEST_CASE("dbno: the session is over and the title is up: up with no hearts, the next save's life stands") {
+    for (const bool watching : {false, true}) {
+        CAPTURE(watching);
+        Game g;
+        g.Down();
+        if (watching) {
+            g.Run(g.rules.BleedUs() + 2 * kFrame);
+            REQUIRE(g.machine.Now() == State::spectating);
+        }
+        g.connected = false;
+        g.session_over = true;
+        g.on_title = true;
+        g.life.reset();
+        const Output o = g.Step();
+        CHECK(o.state == State::up);
+        CHECK_FALSE(o.write_life.has_value());
+        g.on_title = false;
+        g.life = 28;  // another save
+        g.Step();
+        CHECK(g.life == 28);
+    }
+}
+
+TEST_CASE("dbno: the session is over: the revive hearts are the host's last, not the default") {
+    Rules host = On();
+    host.revive_life = 20;
+    CHECK(CoopDbno::EndRules(Rules{}, host, true).revive_life == 20);
+    CHECK(CoopDbno::EndRules(Rules{}, host, false) == Rules{});
+}
+
+TEST_CASE("dbno: the session is over in a Trial of Courage run: the run's rules go on") {
+    Game g;
+    g.run.on = true;
+    g.Down();
+    g.connected = false;
+    g.session_over = true;
+    CHECK(g.Step().state != State::up);
+}
+
+TEST_CASE("dbno: nothing of ours is left on Link only when up, no shield and no hearts on the way") {
+    CHECK(CoopDbno::Settled(State::up, Guard::off, false));
+    CHECK_FALSE(CoopDbno::Settled(State::downed, Guard::off, false));
+    CHECK_FALSE(CoopDbno::Settled(State::spectating, Guard::off, false));
+    CHECK_FALSE(CoopDbno::Settled(State::out, Guard::off, false));
+    CHECK_FALSE(CoopDbno::Settled(State::up, Guard::shielded, false));  // left just after a revive
+    CHECK_FALSE(CoopDbno::Settled(State::up, Guard::off, true));
+}
+
 TEST_CASE("dbno: the host turns it off: the downed get up with the rules' hearts") {
     Game g;
     g.Down();
@@ -1059,12 +1138,12 @@ TEST_CASE("dbno texts: the clock, the rules, our own notices and the others'") {
     CHECK(CoopDbno::OwnLine(Event::got_up, ""));
     CHECK_FALSE(CoopDbno::OwnLine(Event::died, ""));
     CHECK_FALSE(CoopDbno::OwnLine(Event::back, ""));
-    // The banner: the lines of being down or watching only while so (bled_out, gave_up, boss_watch, went_down),
-    // the rest ordinary pages.
+    // The banner: the lines of being down or watching are said by the held line (bled_out, gave_up, boss_watch,
+    // went_down), the rest are ordinary pages.
     using CoopDbno::BannerUse;
     for (const std::string_view by : {"", "Saria"}) {
         for (const Event e : {Event::went_down, Event::bled_out, Event::gave_up, Event::boss_watch}) {
-            CHECK(CoopDbno::BannerUseOf(*CoopDbno::OwnLine(e, by)) == BannerUse::while_down);
+            CHECK(CoopDbno::BannerUseOf(*CoopDbno::OwnLine(e, by)) == BannerUse::held);
         }
         for (const Event e : {Event::revived, Event::respawned, Event::wiped, Event::got_up}) {
             CHECK(CoopDbno::BannerUseOf(*CoopDbno::OwnLine(e, by)) == BannerUse::page);
@@ -1931,6 +2010,8 @@ TEST_CASE("dbno row 330: downed, A held kGiveUpUs: the co-op death at once, then
     CHECK_FALSE(g.Saw(Event::bled_out));
     CHECK_FALSE(g.Saw(Event::wiped));
     CHECK(o.watching == 1);
+    CHECK(o.why == CoopDbno::Why::gave_up);
+    CHECK(o.back == CoopDbno::Back::quiet);
     CHECK(g.life == CoopDbno::kDownedLife);  // never the game's death: no Game Over, no last save
     CHECK(g.sent.back().state == State::spectating);
     g.give_up = false;
@@ -2693,6 +2774,8 @@ TEST_CASE("dbno boss spectate: gave up mid-fight: watching until the boss falls 
     g.Run(CoopDbno::kGiveUpUs + 2 * kFrame);
     g.give_up = false;
     REQUIRE(g.machine.Now() == State::spectating);
+    CHECK(g.Step().why == CoopDbno::Why::gave_up);
+    CHECK(g.Step().back == CoopDbno::Back::boss);
     CHECK(g.Run(20 * kS).state == State::spectating);
     CHECK(g.Saw(Event::boss_watch));
     g.boss_fight = false;
@@ -2736,6 +2819,154 @@ TEST_CASE("dbno: a split-screen seat's own number (past every session number) is
     CHECK(roster.StateOf(seat) == State::downed);
 }
 
+// --- fix-trial-bleed-out-in-pick-0153: the party's pick holds the world ---
+
+TEST_CASE("dbno held: a pick takes nothing off the bleed-out, and it runs on after") {
+    Game g;
+    g.run.on = true;
+    g.Down();
+    const std::uint64_t before = g.Run(5 * kS).left_us;
+    g.world_held = true;
+    const Output held = g.Run(60 * kS);  // four picks in a row, longer than the whole bleed-out
+    CHECK(held.state == State::downed);
+    CHECK(held.left_us == before);
+    CHECK_FALSE(g.Saw(Event::bled_out));
+    g.world_held = false;
+    CHECK(g.Run(10 * kS).left_us == before - 10 * kS);
+    CHECK(g.Run(before).state == State::spectating);
+    CHECK(g.Saw(Event::bled_out));
+}
+
+TEST_CASE("dbno held: a revive under way keeps its share and goes on after the pick") {
+    Game g;
+    g.run.on = true;
+    g.Down();
+    const auto hold = [&g](std::uint64_t us) {
+        Output o;
+        for (std::uint64_t t = 0; t < us; t += kFrame) {
+            g.machine.Hold(1, true, g.now);
+            o = g.Step();
+        }
+        return o;
+    };
+    const Output half = hold(2 * kS);
+    REQUIRE(half.reviver == 1);
+    // The pick page has the reviver's pad: no hold reaches us for the whole pick.
+    g.world_held = true;
+    const Output held = g.Run(15 * kS);
+    CHECK(held.state == State::downed);
+    CHECK(held.reviver == 1);
+    CHECK(held.progress == half.progress);
+    CHECK(held.left_us == half.left_us);
+    // Nor does one held through the pick fill the ring while nothing moves.
+    CHECK(hold(15 * kS).progress == half.progress);
+    g.world_held = false;
+    g.machine.Hold(1, false, g.now);  // let go for the pick, pressed again half a second after it
+    g.world_held = true;
+    g.Step();
+    g.world_held = false;
+    CHECK(g.Run(kS / 2).progress >= half.progress);
+    CHECK(hold(kS).state == State::downed);
+    CHECK(hold(2 * kS).state == State::up);
+    CHECK(g.Saw(Event::revived));
+}
+
+TEST_CASE("dbno held: all down waits for the pick") {
+    Game g;
+    g.run.on = true;
+    g.Down();
+    g.team = {Mate(1, {1, 0, 0}, State::downed)};
+    g.world_held = true;
+    CHECK_FALSE(g.Run(15 * kS).all_down);
+    g.world_held = false;
+    CHECK(g.Run(CoopDbno::kWipeGraceUs + kS).all_down);
+}
+
+TEST_CASE("dbno held: the A that picks a card never gives up, not when held past the pick either") {
+    Game g;
+    g.run.on = true;
+    g.Down();
+    g.Run(kS);
+    g.world_held = true;
+    g.give_up = true;
+    CHECK(g.Run(10 * kS).give_up == 0.0f);
+    g.world_held = false;
+    CHECK(g.Run(5 * kS).give_up == 0.0f);
+    CHECK(g.machine.Now() == State::downed);
+    g.give_up = false;
+    g.Step();
+    g.give_up = true;  // a fresh press counts as ever
+    g.Run(CoopDbno::kGiveUpUs + kFrame);
+    CHECK(g.Saw(Event::gave_up));
+}
+
+TEST_CASE("dbno held: the shield after a revive and a bottled fairy's time last over the pick") {
+    Game g;
+    g.run.on = true;
+    g.Down();
+    for (std::uint64_t t = 0; t < 6 * kS && g.machine.Now() == State::downed; t += kFrame) {
+        g.machine.Hold(1, true, g.now);
+        g.Step();
+    }
+    REQUIRE(g.machine.Now() == State::up);
+    g.world_held = true;
+    CHECK(g.Run(15 * kS).guard == Guard::shielded);
+    g.world_held = false;
+    CHECK(g.Run(kS).guard == Guard::shielded);
+    CHECK(g.Run(2 * kS).guard == Guard::last_stand);
+
+    Game f;  // the game's own death at no life, its fairy frozen by the pick
+    f.run.on = true;
+    f.bottled_fairy = true;
+    f.life = 0;
+    f.Run(2 * kS);
+    f.world_held = true;
+    CHECK(f.Run(20 * kS).state == State::up);
+    f.world_held = false;
+    CHECK(f.Run(3 * kS).state == State::up);
+    f.life = 40;
+    CHECK(f.Step().state == State::up);
+    CHECK_FALSE(f.Saw(Event::died));
+}
+
+TEST_CASE("dbno held: the reviver's view of a downed player's clock takes no time off for the pick, nor after it") {
+    CoopDbno::Roster roster;
+    roster.Set(proto::DbnoStatus{2, State::downed, 300, 0, 0, 50}, 5 * kS);
+    for (std::uint64_t t = 5 * kS; t <= 25 * kS; t += kFrame) roster.Held(t);   // (no DBNO_STATE comes meanwhile)
+    REQUIRE(roster.Downed(2));
+    CHECK(CoopDbno::Roster::LeftUs(*roster.Downed(2), 25 * kS) == 30 * kS);
+    CHECK(CoopDbno::Roster::LeftUs(*roster.Downed(2), 27 * kS) == 28 * kS);
+}
+
+TEST_CASE("dbno held: a reviver who leaves in the pick is dropped after it, and the bleed-out runs on") {
+    Game g;
+    g.run.on = true;
+    g.Down();
+    for (int i = 0; i < 20; ++i) {
+        g.machine.Hold(1, true, g.now);
+        g.Step();
+    }
+    g.world_held = true;
+    const Output held = g.Run(5 * kS);
+    REQUIRE(held.reviver == 1);
+    g.team = {Mate(2, {50, 0, 0})};
+    g.Run(5 * kS);
+    g.world_held = false;
+    const Output after = g.Run(2 * kS);
+    CHECK(after.reviver == 0);
+    CHECK(after.progress == 0.0f);
+    CHECK(after.left_us < held.left_us);
+}
+
+TEST_CASE("dbno held: no run, no pick: the party flag is off until the level glue sets it") {
+    CHECK_FALSE(CoopRogue::PartyHeld());
+    CHECK_FALSE(Input{}.world_held);
+    CoopRogue::SetPartyHeld(true);
+    CHECK(CoopRogue::PartyHeld());
+    CoopRogue::SetPartyHeld(false);
+    CHECK_FALSE(CoopRogue::PartyHeld());
+}
+
 TEST_CASE("owner-trial-pick-while-downed-0152: a B pressed under a run's page is no revive until let go") {
     CoopDbno::PagePress b;
     // No page: the button as it is held.
@@ -2750,4 +2981,173 @@ TEST_CASE("owner-trial-pick-while-downed-0152: a B pressed under a run's page is
     CHECK_FALSE(b.Step(true, false));
     CHECK_FALSE(b.Step(false, false));
     CHECK(b.Step(true, false));
+}
+
+// fix-revive-b-in-menu-0153: beside a downed teammate B never reached the game's - / + menu (no back, no close) and
+// filled the revive ring from inside it. One pad read and one frame as OnPad and Frame run them.
+namespace {
+struct ReviverRead {
+    CoopDbno::MenuPress b_press;
+    CoopDbno::UpPad up_pad;
+    CoopDbno::Reviver reviver;
+    std::uint64_t now = 1'000'000;
+    bool game_b = false;         // the game got B
+    CoopDbno::Reviver::Out out;  // the frame after it
+
+    void Read(bool b, bool menu, bool beside = true) {
+        namespace pad = CoopDbno::pad;
+        CoopDbno::Pad in;
+        in.buttons = kPadR | pad::a | (b ? pad::b : 0);
+        in.stick = {12000, -3000, 500, 0};
+        const bool button = b_press.Step(b, menu);
+        const CoopDbno::Pad got = up_pad.Step(in, reviver.TakesButton(), menu, false);
+        CHECK((got.buttons | pad::b) == (in.buttons | pad::b));  // everything but B always goes on
+        CHECK(got.stick == in.stick);
+        game_b = (got.buttons & pad::b) != 0;
+        now += 16'667;
+        std::vector<CoopDbno::Fallen> fallen;
+        if (beside) fallen.push_back({2, "spot00", {0.5f, 0, 0}});
+        out = reviver.Frame(now, true, button, {0, 0, 0}, std::string("spot00"), fallen);
+    }
+};
+}  // namespace
+
+TEST_CASE("fix-revive-b-in-menu-0153: no menu: B beside a downed teammate is the revive, as before") {
+    ReviverRead r;
+    r.Read(false, false);
+    CHECK(r.out.target == 2);
+    r.Read(true, false);
+    CHECK_FALSE(r.game_b);
+    CHECK(r.out.holding);
+    r.Read(false, false);
+    CHECK_FALSE(r.out.holding);
+    // Nobody down in reach: B is the game's.
+    r.Read(false, false, false);
+    r.Read(true, false, false);
+    CHECK(r.game_b);
+    CHECK_FALSE(r.out.holding);
+}
+
+TEST_CASE("fix-revive-b-in-menu-0153: under a game menu B is the menu's, no revive until let go") {
+    ReviverRead r;
+    r.Read(false, false);
+    r.Read(false, true);
+    r.Read(true, true);
+    CHECK(r.game_b);
+    CHECK(r.out.target == 2);
+    CHECK_FALSE(r.out.holding);
+    CHECK_FALSE(r.out.send.has_value());
+    // That B closed the menu and is still held: no revive, and none of it to the game (no roll).
+    r.Read(true, false);
+    CHECK_FALSE(r.game_b);
+    CHECK_FALSE(r.out.holding);
+    r.Read(true, false);
+    CHECK_FALSE(r.out.holding);
+    // Let go, pressed again: the revive.
+    r.Read(false, false);
+    r.Read(true, false);
+    CHECK(r.out.holding);
+}
+
+TEST_CASE("fix-revive-b-in-menu-0153: a revive hold under way ends as the menu comes up and does not shut the menu") {
+    ReviverRead r;
+    r.Read(false, false);
+    r.Read(true, false);
+    REQUIRE(r.out.holding);
+    r.Read(true, true);
+    CHECK_FALSE(r.out.holding);
+    REQUIRE(r.out.send.has_value());
+    CHECK(r.out.send->target == 2);
+    CHECK_FALSE(r.out.send->holding);
+    CHECK_FALSE(r.game_b);  // the revive's B: no new press for the menu
+    r.Read(true, true, false);  // also when the teammate is up again meanwhile
+    r.Read(true, true, false);
+    CHECK_FALSE(r.game_b);
+    r.Read(false, true);
+    r.Read(true, true);
+    CHECK(r.game_b);
+    CHECK_FALSE(r.out.holding);
+}
+
+TEST_CASE("fix-revive-b-in-menu-0153: a teammate coming into reach under the menu takes no B from it") {
+    ReviverRead r;
+    r.Read(false, false, false);
+    r.Read(true, true, false);
+    CHECK(r.game_b);
+    r.Read(true, true);
+    r.Read(true, true);
+    CHECK(r.game_b);
+    CHECK_FALSE(r.out.holding);
+    r.Read(true, false);
+    r.Read(true, false);
+    CHECK_FALSE(r.out.holding);
+}
+
+// ---- fix-down-menu-held-press-0152: downed or watching, an A or B held as a menu opens is no new press for it ----
+TEST_CASE("fix-down-menu-held-press-0152: downed or watching, an A or B held as the menu opens stays out until let go") {
+    namespace pad = CoopDbno::pad;
+    for (const auto state : {State::downed, State::spectating}) {
+        for (const std::uint64_t button : {pad::a, pad::b}) {
+            CoopDbno::UpPad p;
+            CoopDbno::Pad in;
+            in.buttons = button | kPadR | kPadUp | pad::minus;
+            in.stick = {12000, -3000, 500, 7};
+            // No menu: the rules' pad, as before.
+            CHECK(p.StepDown(state, false, in, false, false) == CoopDbno::DownOrWatchPad(state, false, in));
+            CHECK(p.StepDown(state, false, in, true, false) == CoopDbno::DownOrWatchPad(state, false, in, true));
+            // The menu comes up over the held button: kept from it; R, the D-pad and the whole sticks work.
+            CoopDbno::Pad want = in;
+            want.buttons &= ~button;
+            for (int i = 0; i < 3; ++i) CHECK(p.StepDown(state, false, in, false, true) == want);
+            // The other of the two is a new press: the menu's at once.
+            CoopDbno::Pad both = in;
+            both.buttons |= pad::a | pad::b;
+            CHECK(p.StepDown(state, false, both, false, true).buttons == (both.buttons & ~button));
+            // Let go and pressed again: the menu's.
+            CHECK(p.StepDown(state, false, want, false, true) == want);
+            CHECK(p.StepDown(state, false, in, false, true) == in);
+            CHECK(p.StepDown(state, false, in, false, true) == in);
+            // Held over the close: the rules' pad; the menu up once more over it: kept again.
+            CHECK((p.StepDown(state, false, in, false, false).buttons & button) == 0);
+            CHECK(p.StepDown(state, false, in, false, true) == want);
+        }
+    }
+}
+
+TEST_CASE("fix-down-menu-held-press-0152: a button the game had already, or first pressed in the menu, goes on") {
+    namespace pad = CoopDbno::pad;
+    CoopDbno::Pad none, in;
+    in.buttons = pad::a | pad::b;
+    for (const auto state : {State::downed, State::spectating}) {
+        CoopDbno::UpPad p;
+        CHECK(p.StepDown(state, false, none, false, false) == none);
+        CHECK(p.StepDown(state, false, in, false, true) == in);  // pressed in the menu: at once
+        // Our own event had the read whole: the held button is no new press.
+        CoopDbno::UpPad event;
+        CHECK(event.StepDown(state, true, in, false, false) == in);
+        CHECK(event.StepDown(state, false, in, false, true) == in);
+        // Up with nobody down in reach the game had it too; we go down under the menu.
+        CoopDbno::UpPad fell;
+        CHECK(fell.Step(in, false, false, false) == in);
+        CHECK(fell.Step(in, false, true, false) == in);
+        CHECK(fell.StepDown(state, false, in, false, true) == in);
+    }
+}
+
+TEST_CASE("fix-down-menu-held-press-0152: a kept button stays kept when we go down or are brought up under the menu") {
+    namespace pad = CoopDbno::pad;
+    CoopDbno::Pad in;
+    in.buttons = pad::a | pad::b;
+    // The revive's B, the menu, then down: still kept; A was the game's.
+    CoopDbno::UpPad fell;
+    CHECK(fell.Step(in, true, false, false).buttons == pad::a);
+    CHECK(fell.Step(in, true, true, false).buttons == pad::a);
+    CHECK(fell.StepDown(State::downed, false, in, false, true).buttons == pad::a);
+    // Down with both held, the menu, then revived under it: both kept until let go.
+    CoopDbno::UpPad rose;
+    CHECK(rose.StepDown(State::downed, false, in, false, false).buttons == 0);
+    CHECK(rose.StepDown(State::downed, false, in, false, true).buttons == 0);
+    CHECK(rose.Step(in, false, true, false).buttons == 0);
+    CHECK(rose.Step(CoopDbno::Pad{}, false, true, false).buttons == 0);
+    CHECK(rose.Step(in, false, true, false) == in);
 }

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The other players' hearts on the game's own HUD (coop_party_hud.h).
 #include "coop_party_hud.h"
+#include "coop_rogue_hud.h"
 
 #include <algorithm>
 #include <cmath>
@@ -142,6 +143,23 @@ float BlockHeight(int hearts) {
     return kLabelHeight + kStepY * static_cast<float>(rows) + kBlockGap;
 }
 
+float BarBlockHeight() { return kLabelHeight + kBarRow + kBarGap; }
+
+std::array<float, 2> BarAt(float top) {
+    return {kLabelLeft - kBarNudge - kBarBodyLeft * kBarScale, top - kLabelHeight - kBarRow / 2.0f};
+}
+
+float BarRight() { return kLabelLeft - kBarNudge + (kBarBodyRight - kBarBodyLeft) * kBarScale; }
+
+float BarFrame(const std::vector<int>& quarters, std::int32_t last) {
+    if (last <= 0) return 0.0f;
+    const std::size_t hearts = std::min(quarters.size(), static_cast<std::size_t>(kHearts));
+    if (hearts == 0) return static_cast<float>(last);
+    int life = 0;
+    for (std::size_t i = 0; i < hearts; ++i) life += std::clamp(quarters[i], 0, 4);
+    return static_cast<float>(last) * (1.0f - static_cast<float>(life) / static_cast<float>(4 * hearts));
+}
+
 ParentFrame FrameFrom(const float m[12]) {
     ParentFrame f;
     const float sx = m[0], sy = m[4], tx = m[9], ty = m[10];
@@ -199,6 +217,23 @@ std::string FitLabel(const std::string& text, float room_units) {
     return out + "...";
 }
 
+Backing BackingFor(float left, float right, float bottom, float top) {
+    const float width = right - left, height = top - bottom + 2.0f * kBackPad;
+    return {{(left + right) / 2.0f, (bottom + top) / 2.0f}, {width / kBackInnerX, height / kBackInnerY}};
+}
+
+bool SizePane(Game& game, std::uint64_t pane, const std::array<float, 2>& size) {
+    if (pane == 0 || !game.Write(pane + CoopNativeUi::addr::kPaneSizeAt, size.data(), sizeof size)) return false;
+    std::array<float, 2> back{-1.0f, -1.0f};
+    return game.Call(game.At(addr::kPaneSizeDirty), {pane, 0, 0, 0, 0}) &&
+           game.Read(pane + CoopNativeUi::addr::kPaneSizeAt, back.data(), sizeof back) && back == size;
+}
+
+bool ReadyBack(Game& game, std::uint64_t picture, std::uint64_t text) {
+    return picture != 0 && text != 0 && game.Call(game.At(addr::kPaneShow), {text, 0, 0, 0, 0}) &&
+           game.CallFloat(game.At(addr::kPaneAlpha), picture, 1.0f);
+}
+
 float LabelX(const std::string& fitted) {
     return kLabelLeft + static_cast<float>(CoopNativeUi::Width(fitted)) * kLabelEm / 200.0f;
 }
@@ -208,10 +243,16 @@ std::string MoreText(std::size_t hidden) {
 }
 
 std::size_t BlocksThatFit(float top, const std::vector<int>& hearts, std::size_t slots, const ParentFrame& frame) {
+    std::vector<float> heights;
+    for (const int h : hearts) heights.push_back(BlockHeight(h));
+    return HeightsThatFit(top, heights, slots, frame);
+}
+
+std::size_t HeightsThatFit(float top, const std::vector<float>& heights, std::size_t slots, const ParentFrame& frame) {
     const float floor = -PictureHeight(frame) + kBlockGap;
-    for (std::size_t n = std::min(hearts.size(), slots);; --n) {
-        float need = n < hearts.size() ? kLabelHeight + kBlockGap : 0.0f;   // (the "+N" line)
-        for (std::size_t i = 0; i < n; ++i) need += BlockHeight(hearts[i]);
+    for (std::size_t n = std::min(heights.size(), slots);; --n) {
+        float need = n < heights.size() ? kLabelHeight + kBlockGap : 0.0f;   // (the "+N" line)
+        for (std::size_t i = 0; i < n; ++i) need += heights[i];
         if (top - need >= floor || n == 0) return n;
     }
 }
@@ -291,7 +332,14 @@ bool Hud::Find(Game& game, std::uint64_t layout, std::vector<std::string>* log) 
     gauges_ = {};
     glows_ = {};
     labels_ = {};
+    back_ = {}, foe_back_ = {};
+    // Enemy hearts lit may still be: the same layout can come back after a load. Put out by the next Step, foe or not.
+    foe_left_ = foe_left_ || foe_lit_;
     foe_looked_ = foe_found_ = foe_lit_ = false;   // (the enemy hearts' set: looked for at the first foe on this layout)
+    bar_ = {};
+    // The bars: looked for at the first player with Party health on Bar. bars_lit_ is kept: the screen is Resident, so a
+    // bar lit when a load began comes through it lit, and Step puts it out when its player is gone.
+    bars_looked_ = bars_found_ = false;
     for (auto& t : label_texts_) t.Leave(steps_, now_ms_);   // (row 411: the boxes found before may still be drawn)
     if (block_ == 0) {
         const auto block = game.Call(game.At(CoopNativeUi::addr::kMalloc), {kBlockBytes, 0, 0, 0, 0});
@@ -413,6 +461,7 @@ bool Hud::Find(Game& game, std::uint64_t layout, std::vector<std::string>* log) 
     }
     all = slots_ > 0;
     labels_[kMore].pane = pane(LabelPart(kMore));
+    FindBack(game, back_, "Pa_CoopBack_0");
     labels_[kSelf].pane = pane(LabelPart(kSelf));   // (an older pack without it: no own line, the hearts still show)
     // The run-time slots' name lines, made as their hearts are: the pack's line of the game's text (PaEnemyLocation_00);
     // without the pack the game's own line of the same two text panes, the pause menu's category title (MenuOverlay_00's
@@ -946,6 +995,104 @@ float FoeLeft(int hearts, const ParentFrame& frame) {
     return std::max(PictureWidth(frame) / 2.0f - row / 2.0f, kFoeClearX);
 }
 
+// The game's TraceGauge part for the pane `name` on the list of `layout`'s screen (as CoopRogueHud::Bar::FindGauge), 0 none.
+static std::uint64_t TraceGauge(Game& game, std::uint64_t layout, const std::string& name) {
+    namespace rogue = CoopRogueHud::addr;
+    std::uint64_t screen = 0, link = 0;
+    if (layout == 0 || !ReadValue(game, layout + rogue::kLayoutScreen, screen) || screen == 0) return 0;
+    const std::uint64_t head = screen + rogue::kScreenParts, vtable = game.At(rogue::kTraceGaugeVtable);
+    if (!ReadValue(game, head + 8, link)) return 0;
+    for (int i = 0; link != 0 && link != head && i < rogue::kMaxParts; ++i) {
+        const std::uint64_t part = link - rogue::kPartLink;
+        std::uint64_t kind = 0, at = 0;
+        std::string text(name.size() + 1, '?');
+        if (ReadValue(game, part, kind) && kind == vtable && ReadValue(game, part + rogue::kPartName, at) && at != 0 &&
+            game.Read(at, text.data(), text.size()) && text.back() == '\0' && text.compare(0, name.size(), name) == 0) {
+            return part;
+        }
+        if (!ReadValue(game, link + 8, link)) return 0;
+    }
+    return 0;
+}
+
+// The bars of every slot of this pack, looked for once a layout, at the first player with Party health on Bar. The fill
+// is an animation the game makes in code: by path first, then from the part's TraceGauge (coop_rogue_hud.h).
+bool Hud::FindBars(Game& game, std::vector<std::string>* log) {
+    namespace rogue = CoopRogueHud::addr;
+    bars_looked_ = true;
+    std::string why;
+    const auto last = [&](std::uint64_t anim) -> std::int32_t {
+        std::uint64_t player = 0;
+        if (anim == 0 || !ReadValue(game, anim + addr::kAnimPlayer, player) || player == 0) return 0;
+        const auto l = game.Call(game.At(addr::kAnimLastFrame), {player, 0, 0, 0, 0});
+        return l ? static_cast<std::int32_t>(static_cast<std::uint32_t>(*l)) : 0;
+    };
+    const auto find = [&](std::uintptr_t how, const std::string& path) -> std::uint64_t {
+        const std::uint64_t n = Name(game, path);
+        const auto a = n == 0 ? std::nullopt : game.Call(game.At(how), {layout_, n, 0, 0, 0});
+        return a ? *a : 0;
+    };
+    if (slots_ <= 0) why = "no player slots in this pack";
+    for (int s = 0; s < slots_ && why.empty(); ++s) {
+        Bar& bar = bar_[static_cast<std::size_t>(s)];
+        const std::string name = PaneName("Bar", s);
+        bar.pane = find(CoopNativeUi::addr::kPaneByName, name);
+        if (bar.pane == 0) {
+            why = "the HUD has no health bars (Pa_CoopBar_*: an older pack)";
+            break;
+        }
+        bar.fill = find(addr::kAnimFind, name + "/" + CoopRogueHud::kBarFill);
+        bar.trace = find(addr::kAnimFind, name + "/" + CoopRogueHud::kBarTrace);
+        if (bar.fill == 0) {
+            std::uint64_t gauge = TraceGauge(game, layout_, name);
+            if (gauge == 0) {   // (a part's own layout may have its own screen)
+                std::uint64_t part = 0;
+                const std::uint64_t out = block_ + kOutAt, path = Name(game, name + "/" + CoopRogueHud::kBarFill);
+                if (path != 0 && game.Write(out, &part, sizeof part) &&
+                    game.Call(game.At(rogue::kPathFind), {path, layout_, out, 0, 0}) && ReadValue(game, out, part) &&
+                    part != layout_) {
+                    gauge = TraceGauge(game, part, name);
+                }
+            }
+            if (gauge != 0) {
+                ReadValue(game, gauge + rogue::kGaugeFill, bar.fill);
+                ReadValue(game, gauge + rogue::kGaugeTrace, bar.trace);
+            }
+        }
+        bar.max = find(addr::kAnimFind, name + "/" + CoopRogueHud::kBarMax);
+        bar.fill_last = last(bar.fill);
+        bar.trace_last = last(bar.trace);
+        bar.max_last = last(bar.max);
+        if (bar.trace_last <= 0) bar.trace = 0;
+        if (bar.max_last <= 0) bar.max = 0;
+        if (bar.fill_last <= 0) why = "no fill animation in " + name;
+    }
+    bars_found_ = why.empty();
+    if (!bars_found_) bar_ = {};
+    if (log) {
+        log->push_back(std::string(kSay) + (bars_found_ ? "the players' health bars found (Pa_CoopBar_*: the game's magic gauge)"
+                                                        : why + ": the hearts stay"));
+    }
+    return bars_found_;
+}
+
+void Hud::ShowBar(Game& game, Bar& bar, const std::vector<int>& quarters, float top, float alpha) {
+    const std::array<float, 2> at = BarAt(top);
+    if ((!bar.placed || bar.at != at) && MovePane(game, bar.pane, at)) {
+        bar.placed = true;
+        bar.at = at;
+    }
+    StopAt(game, bar.max, bar.max_at, static_cast<float>(bar.max_last));
+    StopAt(game, bar.fill, bar.fill_at, BarFrame(quarters, bar.fill_last));
+    StopAt(game, bar.trace, bar.trace_at, BarFrame(quarters, bar.trace_last));
+    if (bar.placed && bar.fill_at >= 0.0f) Light(game, bar.pane, bar.lit, bar.alpha, alpha);
+}
+
+void Hud::HideBar(Game& game, Bar& bar) {
+    // (no bar lit yet: the pack's alpha 0 as it is; else a pane found again, alpha -1, is written once whatever it had)
+    if (bar.alpha > 0.0f || bars_lit_) Light(game, bar.pane, bar.lit, bar.alpha, 0.0f);
+}
+
 // design-enemy-health-display phase 3: the enemy hearts' own set of the pack (party_hud.py foe_names), looked for once
 // a layout, at the first foe (no foe: never looked for, no call). The same parts and animations a player slot's needs.
 bool Hud::FindFoe(Game& game, std::vector<std::string>* log) {
@@ -992,6 +1139,7 @@ bool Hud::FindFoe(Game& game, std::vector<std::string>* log) {
         line.boxes[k] = TextPane(game, layout_, LabelPart(kFoeLine) + (k == 0 ? "/T_Text_00" : "/T_Text_01"), why);
     }
     foe_found_ = all && line.pane != 0;
+    if (foe_found_) FindBack(game, foe_back_, "Pa_CoopFoeBack_0");
     if (log) {
         log->push_back(std::string(kSay) +
                        (foe_found_ ? "the enemy hearts' own parts found (Pa_CoopFoe*: 20 hearts, the part heart, the line)"
@@ -1002,10 +1150,33 @@ bool Hud::FindFoe(Game& game, std::vector<std::string>* log) {
     return foe_found_;
 }
 
+// The band's part, its picture, and its own text hidden: the part is stored at alpha 0, so that never shows.
+void Hud::FindBack(Game& game, Back& back, const char* part) {
+    back = {};
+    const std::uint64_t n = ignore_pack_ ? 0 : Name(game, part);
+    const auto p = n == 0 ? std::nullopt : game.Call(game.At(CoopNativeUi::addr::kPaneByName), {layout_, n, 0, 0, 0});
+    if (!p || *p == 0) return;
+    std::string why;
+    const std::uint64_t text = PathPane(game, layout_, std::string(part) + kBackText, why);
+    back.picture = PathPane(game, layout_, std::string(part) + kBackPicture, why);
+    if (!ReadyBack(game, back.picture, text)) return;
+    back.pane = *p;
+}
+
+void Hud::SetBack(Game& game, Back& back, const std::optional<Backing>& want) {
+    if (back.pane == 0) return;
+    if (want && back.now != want) {
+        const bool set = SizePane(game, back.picture, want->size) && MovePane(game, back.pane, want->at);
+        back.now = set ? want : std::nullopt;
+    }
+    Light(game, back.pane, back.lit, back.alpha, want && back.now ? 1.0f : 0.0f);   // (never at a size not ours)
+}
+
 void Hud::HideFoe(Game& game) {
     for (Pane& p : hearts_[kFoe]) Hide(game, p);
     Hide(game, gauges_[kFoe]);
     Hide(game, labels_[kFoeLine]);
+    SetBack(game, foe_back_, std::nullopt);
     glows_[kFoe] = {};
 }
 
@@ -1016,9 +1187,12 @@ void Hud::StepFoe(Game& game, const Foe& foe, std::uint64_t now_ms) {
     const std::string text = FoeText(foe.per);
     if (text.empty()) {
         Hide(game, labels_[kFoeLine]);
+        SetBack(game, foe_back_, std::nullopt);
     } else {   // (centred over the hearts' first row)
         const float row = kStepX * static_cast<float>(std::clamp(hearts, 1, kPerRow));
         SetLabel(game, kFoeLine, text, top - kLabelHeight / 2.0f, 1.0f, nullptr, left + row / 2.0f);
+        const float half = static_cast<float>(CoopNativeUi::Width(text)) * kLabelEm / 200.0f, x = left + row / 2.0f;
+        SetBack(game, foe_back_, BackingFor(x - half, x + half, top - kLabelHeight, top));
     }
     // (the glow keyed by the target: another enemy starts at rest; no part-heart log lines, the probe logs its life)
     ShowHearts(game, kFoe, foe.hearts, "(foe " + std::to_string(foe.id) + ")", top, left + kStepX / 2.0f - kFirstX, 1.0f,
@@ -1072,23 +1246,33 @@ bool Hud::Step(Game& game, const std::vector<Block>& blocks, std::optional<doubl
     } else {
         Hide(game, labels_[kSelf]);
     }
-    std::vector<int> counts;
-    for (const Block& b : blocks) counts.push_back(PlanHearts(b.hearts).hearts);
+    if (((bars_ && !blocks.empty()) || bars_lit_) && !bars_looked_) FindBars(game, log);   // (bars_lit_: a load, Find)
+    const bool bars = bars_ && bars_found_;
+    if (bars_lit_ && (!bars || blocks.empty())) {   // (switched back to Hearts, or nobody left)
+        for (Bar& bar : bar_) HideBar(game, bar);
+        bars_lit_ = false;
+    }
+    std::vector<float> heights;
+    for (const Block& b : blocks) {
+        const bool as_bar = bars && !b.hearts.empty() && heights.size() < static_cast<std::size_t>(slots_);
+        heights.push_back(as_bar ? BarBlockHeight() : BlockHeight(PlanHearts(b.hearts).hearts));
+    }
     // The pack's slots first, then a run-time gauge for each player past them (R2/R3).
-    const std::size_t shown = BlocksThatFit(top, counts, static_cast<std::size_t>(gauge_part_ != 0 ? kSlots : slots_), frame_);
+    const std::size_t shown = HeightsThatFit(top, heights, static_cast<std::size_t>(gauge_part_ != 0 ? kSlots : slots_), frame_);
     std::size_t shown_now = shown;
     // design-enemy-health-display phase 3: the foe in the pack's own enemy hearts' set (FindFoe), beside the players'
     // blocks whatever their number; an older pack without it: not shown (foe_shown() false, the caller logs
     // `hide no-part`). No foe: nothing looked for or called, but hiding what a foe showed.
     const bool want_foe = foe != nullptr && !foe->hearts.empty();
-    if (want_foe && !foe_looked_) FindFoe(game, log);
+    if ((want_foe || foe_left_) && !foe_looked_) FindFoe(game, log);
     if (want_foe && foe_found_) {
         StepFoe(game, *foe, now_ms);
         foe_shown_ = foe_lit_ = true;
-    } else if (foe_lit_) {
+    } else if (foe_lit_ || foe_left_) {
         HideFoe(game);
         foe_lit_ = false;
     }
+    foe_left_ = false;
     for (int s = 0; s < kSlots; ++s) {
         auto& hearts = hearts_[static_cast<std::size_t>(s)];
         Pane& gauge = gauges_[static_cast<std::size_t>(s)];
@@ -1109,6 +1293,7 @@ bool Hud::Step(Game& game, const std::vector<Block>& blocks, std::optional<doubl
             HideLive(game, live_[static_cast<std::size_t>(s)]);
             for (Pane& p : hearts) Hide(game, p);
             Hide(game, gauge);
+            HideBar(game, bar_[static_cast<std::size_t>(s)]);
             Hide(game, label);
             continue;
         }
@@ -1123,6 +1308,21 @@ bool Hud::Step(Game& game, const std::vector<Block>& blocks, std::optional<doubl
             continue;
         }
         SetLabel(game, static_cast<std::size_t>(s), b.text, top - kLabelHeight / 2.0f, alpha, log);
+        if (bars) {   // (Party health: Bar)
+            glow = {};
+            for (Pane& p : hearts) Hide(game, p);
+            Hide(game, gauge);
+            if (b.hearts.empty()) {   // (life not known yet: the name alone, as with hearts; an empty bar would say down)
+                HideBar(game, bar_[static_cast<std::size_t>(s)]);
+                top -= BlockHeight(0);
+                continue;
+            }
+            ShowBar(game, bar_[static_cast<std::size_t>(s)], b.hearts, top, alpha);
+            bars_lit_ = true;
+            cover_right_ = std::max(cover_right_, BarRight());
+            top -= BarBlockHeight();
+            continue;
+        }
         const std::string who = b.text.substr(0, b.text.find("  "));   // (the name: the place may change)
         const int shown_hearts = ShowHearts(game, s, b.hearts, who, top, 0.0f, alpha, b.double_defence, now_ms, log);
         CoverHearts(shown_hearts);
@@ -1134,6 +1334,9 @@ bool Hud::Step(Game& game, const std::vector<Block>& blocks, std::optional<doubl
     if (cover_right_ > 0.0f && top < first_top) {   // (tag-hud-0130: something shown; parent units to the canvas)
         covered_ = Covered{frame_.left, frame_.left + cover_right_ * frame_.scale_x, frame_.top + top * frame_.scale_y,
                            frame_.top + first_top * frame_.scale_y};
+        SetBack(game, back_, BackingFor(kLabelLeft, cover_right_, top, first_top));
+    } else {
+        SetBack(game, back_, std::nullopt);
     }
     if (log && primed_ > 0 && !said_primed_) {   // (row 434: an older pack, once per layout)
         said_primed_ = true;

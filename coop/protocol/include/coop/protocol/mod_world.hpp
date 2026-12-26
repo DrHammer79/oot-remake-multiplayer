@@ -8,6 +8,7 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -21,12 +22,17 @@ namespace coop::protocol {
 // kept copies, and its size tables left out. Unmarked: way 1 (every file as it was on that PC). Hashes made two ways
 // are not compared: the higher way is the newer kit.
 inline constexpr std::uint8_t kHashWay = 2;
-void mark_hash_way(ModHash& hash);
+// Way 3 (0.15.2): a mod with a Link model the kit rewrites (CoopRando::ShareHashWay), its own kept copy read. Only such
+// mods are marked so: an older game, which hashed the rewritten file, takes it for another way and does not compare it.
+inline constexpr std::uint8_t kHashWayModels = 3;
+void mark_hash_way(ModHash& hash, std::uint8_t way = kHashWay);
 std::uint8_t hash_way(const ModHash& hash);
 
 // How two players' mod lists differ (the rule of the game's CoopModShare::Compare, which words these; design-hv-setup-
 // menu-0144): a host mod missing, another version, other files (both hashes known and made the same way), hashes made
 // another way (one kit is older; at most one entry), a mod more. A hash not known yet (zero) is not a difference.
+// A host mod missing by id and a mod more with the same known hash are ONE mod under two folder names (a mod without
+// mod.json has its folder's name as id): no difference. Never for a randomizer seed (the seed gate goes by its id).
 enum class ModDiffKind : std::uint8_t { missing, version, files, host_kit_older, own_kit_older, extra };
 struct ModDiff {
   ModDiffKind kind = ModDiffKind::missing;
@@ -72,13 +78,19 @@ inline bool world_held(const ModList& host, const ModList& theirs) {
 // Seed gate: the check at join, the server's and the game's alike. A joiner's seeds (its HELLO's) let it
 // in only when they are the host's exactly: the same seed ids, each with the same hash, made the same way, and no seed
 // more or less. A host's seed whose hash is not known yet (zero), or no host list at all, is not checked yet: wait.
+// Then the enemy files (HELLO's `enemies`): both none, or both hashes the same; anything else is refused (enemies).
 enum class JoinGate : std::uint8_t { ok, wait, refuse };
 struct JoinCheck {
   JoinGate gate = JoinGate::ok;
   WorldMismatch mismatch = WorldMismatch::missing;  // refuse only
-  std::string seed;                                 // refuse: the seed word it is about (the host's; extra: the joiner's)
+  std::string seed;                                 // refuse: the seed word it is about (the host's; extra: the joiner's);
+                                                    // empty for enemies
 };
-JoinCheck join_check(const ModList* host, const std::vector<ModEntry>& joiner_seeds);
+JoinCheck join_check(const ModList* host, const std::vector<ModEntry>& joiner_seeds,
+                     const std::optional<EnemyFiles>& host_enemies = std::nullopt,
+                     const std::optional<EnemyFiles>& joiner_enemies = std::nullopt);
+// The same enemy files: both none, or both hashes the same (the bits only say what the hashes hold).
+bool same_enemies(const std::optional<EnemyFiles>& a, const std::optional<EnemyFiles>& b);
 // A list's seed entries (is_seed_id) as HELLO and REFUSED carry them: id and hash, no version, at most kMaxHelloSeeds.
 std::vector<ModEntry> seed_entries(const ModList& list);
 
@@ -102,7 +114,8 @@ std::vector<std::string> mod_fix_lines(const ModList& host, const ModList& mine,
 // Match the host (design-mods-match-host-0144): what a guest's game switches so its needed-alike mods are the host's.
 // `installed`: every mod of this game that every player needs alike ("coop" not "own", not co-op's own packs), on or
 // off, by its MOD_LIST id and version. A randomizer seed and the randomizer's control mod are the seed gate's
-// (docs/seed-gate.md) and never in a plan. A hash not known yet is no difference.
+// (docs/seed-gate.md) and never in a plan. A hash not known yet is no difference. The host's mod under another folder
+// name here (mod_diffs' rule, by `mine`'s hashes) is that mod: not missing, not switched off.
 struct InstalledMod {
   std::string id;
   std::string version;

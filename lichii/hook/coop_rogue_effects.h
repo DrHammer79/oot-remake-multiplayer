@@ -68,9 +68,14 @@ constexpr bool FiresInForm(const Row& row) {
            row.block == CoopRogueArsenal::Block::area;
 }
 
+// fix-trial-perks-while-downed-0153: is our Link down? 'up': our own down but not out state (CoopDbno::OurLinkState) is
+// up; a downed or spectating Link keeps a life of 1 (CoopDbno::kDownedLife), so his life alone does not say it. No life left
+// (life <= 0; none: not read) is the game's own death: solo, or with down but not out off.
+constexpr bool LinkDowned(bool up, std::optional<std::int32_t> life) { return !up || (life && *life <= 0); }
+
 // What stops a fire (design 4.1); the timer is kept while any holds.
 struct Hold {
-    bool downed = false;
+    bool downed = false;   // LinkDowned: downed, spectating or dead
     bool event = false;
     bool menu = false;
     bool loading = false;  // no Link in the world: a load, the title
@@ -78,10 +83,9 @@ struct Hold {
     // design-trial-cool-abilities-0152 P2: the fire's centre stood still this frame (Moved): a Row::moving_only row
     // waits (not a blanket hold).
     bool still = false;
-    // owner-trial-pick-while-downed-0152: down but not out holds our Link (downed or spectating; his life is 1 there, so
-    // `downed` is not set): Heart Vessel's hearts wait until he is up (not a blanket hold).
-    bool no_hearts = false;
     bool Any() const { return downed || event || menu || loading; }
+    // Only the down holds (no event, menu or load with it).
+    bool OnlyDowned() const { return downed && !event && !menu && !loading; }
     bool Holds(const Row& row) const {
         return Any() || (in_form && !FiresInForm(row)) || (still && row.moving_only);
     }
@@ -134,9 +138,12 @@ public:
     // Row::on_ward_hit row fires at the next Step, its cooldown_ms the least gap).
     void SetWard(bool up) { ward_ = up; }
     void Poke();
-    void Tune(std::uint32_t cooldown_permille, std::uint32_t extra) {
+    // design-trial-momentum-0153: 'burst': more actors a fire for a short time (Full Stride). Not on an Aim::orbit row:
+    // its copies stay while it is armed, so a short one more would never go again.
+    void Tune(std::uint32_t cooldown_permille, std::uint32_t extra, std::uint32_t burst = 0) {
         cooldown_permille_ = cooldown_permille == 0 ? 1000 : cooldown_permille;
         extra_ = extra;
+        burst_ = burst;
     }
     // The fire due at `now_ms`, if any (one a Step: the rows take turns, so one row never starves another under the
     // cap). `live`: our made actors still live; `cap`: LiveCap. design-trial-cool-abilities-0152 4.4: at the cap a row
@@ -146,6 +153,9 @@ public:
     // already there with it (the caller makes the missing ones), cut only to kCapAll.
     std::optional<Fire> Step(std::uint64_t now_ms, const Hold& hold, std::size_t live, std::size_t cap,
                              std::size_t orbit = 0);
+    // fix-trial-powers-0152: the fire just given reached nobody (Waits): not spent, asked again kRetryMs later.
+    static constexpr std::uint64_t kRetryMs = 200;   // CHOICE: the enemies are walked at most this often for it
+    void Retry(std::string_view id, std::uint64_t now_ms);
 
 private:
     struct Entry {
@@ -159,7 +169,17 @@ private:
     std::size_t next_ = 0;  // the row asked first at the next Step
     std::uint32_t cooldown_permille_ = 1000;
     std::uint32_t extra_ = 0;
+    std::uint32_t burst_ = 0;
 };
+
+// fix-trial-powers-0152: whether a due fire of 'row' waits for an enemy: one that would make nothing ('orders' 0) and
+// whose area holds nobody ('in_area' 0) was spent on air (Frost Nova: 3.5 m, once in 10 s; 2 of the owner's 3 fires).
+// Not a moving_only row (its look is the trail, twice a second), a ward's answer (its hit is now) or a circle (none
+// missing).
+constexpr bool Waits(const Row& row, std::size_t orders, std::size_t in_area) {
+    return orders == 0 && in_area == 0 && !row.moving_only && !row.on_ward_hit &&
+           row.aim != CoopRogueArsenal::Aim::orbit;
+}
 
 // Where `count` actors of a fire go (see above). `foes`: living enemies' places (any order); `facing_yaw`: Link's
 // forward as atan2(x, z) (none: +z).

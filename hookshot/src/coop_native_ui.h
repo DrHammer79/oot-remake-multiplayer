@@ -75,8 +75,9 @@ inline constexpr int kSlotClose = 6;                          // vtable slot: cl
 inline constexpr std::uint64_t kSetPaneText = 0x43b970;       // f_8045b970 (layout, "Pane", &ref, 1, 0): @ alias too
 inline constexpr std::uint64_t kPaneByName = 0x76e2b0;        // f_8078e2b0 (layout, "Pane") -> the pane, or 0
 inline constexpr std::uint64_t kPaneFlags = 0xa8;             // u32: bits 22..25 the kind, 2 a text pane
-inline constexpr std::uint64_t kPaneSetSize = 0x152b220;      // f_8154b220 (pane, const float size[2]): at least 0,
-                                                              // marks the pane dirty (docs/game-ui.md)
+inline constexpr std::uint64_t kPaneSizeDirty = 0x152b260;    // f_8154b260 (pane): its size marked changed. The end of
+                                                              // the game's SetSize, f_8154b220 (pane, s0 w, s1 h), whose
+                                                              // s1 our call cannot give (docs/game-ui.md)
 inline constexpr std::uint64_t kPaneSizeAt = 0x58;            // f32 x2: a pane's own width, height (CoopPauseTab)
 inline constexpr std::uint64_t kSetColour0 = 0x150c740;       // f_8152c740 (text box, float rgba[4]): +0x1d4
 inline constexpr std::uint64_t kSetColour1 = 0x150c810;       // f_8152c810 (text box, float rgba[4]): +0x1e4
@@ -164,8 +165,9 @@ inline constexpr std::size_t kBannerWidth = 2600, kBannerLines = 1;
 // owner-top-text-cut-short-0152 (owner, v0.15.1 shot: "Wolf got the Deku Nuts, the ..."; "The text should go across
 // the screen"): kBannerWidth is the game's own pane (about half the picture), so a notice of ours was paged at 26 em
 // and its first page ended " ..." far from the screen's edge. While a line of ours is up, Banner widens the game's own
-// T_Text_00 and its frame W_Bg_00 by the game's SetSize (f_8154b220; their sizes given back for the game's own lines),
+// T_Text_00 and its frame W_Bg_00 as the game's SetSize does (f_8154b220; their sizes given back for the game's own lines),
 // so our line has kBannerWideWidth: 40 em, T_Text_00 2100 -> about 3230 of the 3840 picture, the frame grown as much.
+// Only when the strip the line is drawn on (C_Capture_00, P_Capture_00) has the room: the pack stores both wide.
 inline constexpr std::size_t kBannerWideWidth = 4000;
 // The room a line of ours has on the banner now: kBannerWideWidth once the banner's two panes were found with their
 // sizes (Banner, this session) and no widen failed, else kBannerWidth. Any thread.
@@ -177,6 +179,8 @@ inline constexpr std::size_t kNameWidth = 900;   // a speaker's name at most (th
 // "... ", every page at most `width`. Before, the greedy Wrap filled each page and left the rest alone: the host's
 // "A loaded a save - the group follows it (26 items, ... 5 other things changed)" (58 em) ended on a page of only
 // "things changed)" (gate-hud shot of 2f734963a, B), which read as a cut line. One page: Wrap's, as it is.
+// A number stays on the page of its word ("life 112%", "2 players"; NEXT294: "Difficulty: Easy, 2 players: life ..."),
+// unless the two are wider than a page.
 std::vector<std::string> BannerPages(std::string_view clean, std::size_t width);
 inline constexpr const char* kMoreMark = "...";
 
@@ -192,7 +196,7 @@ struct ChatIn {            // CoopHook::ChatLine, without the hook (a notice alr
     // design-chat-global-private-0143 P3: a private line (CoopChat::Channel::whisper), and one we wrote ("you -> ...")
     bool whisper = false;
     bool mine = false;
-    bool while_down = false;   // CoopDbno::BannerUse::while_down: DropWhileDown takes it out
+    bool held = false;   // CoopDbno::BannerUse::held: the held line says it, so it is no page (Update's `take`)
 };
 
 struct Shown {
@@ -203,7 +207,6 @@ struct Shown {
     float seconds = 0.0f;       // how long the banner shows it
     std::uint64_t came_ms = 0;  // when it came (ChatFeed)
     std::uint32_t colour = 0;   // the speaker's, 0xRRGGBB; 0: the game's own
-    bool while_down = false;    // ChatIn's
 };
 
 // The page as the banner's line: "speaker: text", or the text alone.
@@ -237,10 +240,6 @@ public:
     void Again(const std::vector<ChatIn>& lines, std::uint64_t now_ms);
     // A page Next gave that could not be shown yet: first again, and the banner not busy.
     void PutBack(Shown line);
-    // Our Link is up: the waiting pages of lines true only while he was down go. How many pages went.
-    std::size_t DropWhileDown() {
-        return std::erase_if(waiting_, [](const Shown& s) { return s.while_down; });
-    }
     bool Busy(std::uint64_t now_ms) const { return now_ms < busy_until_; }
     std::size_t waiting() const { return waiting_.size(); }
     // Others' chat lines dropped since the last call (too many waiting, or stale when their turn came): never shown,
@@ -371,6 +370,9 @@ std::uint64_t ScreenByVtableName(Game& game, std::uint64_t vtable_offset, std::u
 // text; the talk layout and its parts have none), the chat window the one whose layout has T_Message_00 (SimpleInfo_00
 // has none). Read from the 1.1.1 layouts (reports/chat-box-340.md). Every banner path goes through BannerScreen.
 std::uint64_t BannerScreen(Game& game);
+// The banner's frame, W_Bg_00: where the banner is on the picture. NOT its text pane: T_Text_00 is drawn into a capture
+// (C_Capture_00) that lies at the middle of the layout, and shown by P_Capture_00 inside the frame. 0: none.
+std::uint64_t BannerFrame(Game& game, std::uint64_t screen);
 std::uint64_t TalkScreen(Game& game);   // 0: none (a pack without it: chat stays on the banner)
 // design-chat-global-private-0143 P1: the pack's CoopChat_00 (tools/puppet_pack/coop_chat.py) is one more screen of
 // the banner's class (a 0.14.3 pack's on the talk window's layout, so with T_Message_00 too). It is told apart by a pane only
@@ -481,6 +483,9 @@ public:
     bool Step(Game& game, TextRing& ring, const std::optional<std::string>& held, std::uint64_t now_ms);
     bool up() const { return up_; }              // the held line is up
     bool showing() const { return page_; }       // a page of ours is up
+    // Any text on the banner: a page, the held line (down, watching, a knock, the forms strip) or the game's own line,
+    // as of the last Step. Name tags keep clear of it (coop_hookshot.cpp ChatBoxesNow).
+    bool any_text() const { return page_ || up_ || noted_ != Holds::kNothing; }
 
 private:
     // Our text on T_Text_00. `opening`: the banner is put up now (shut, or the game's before), so its Type animation is

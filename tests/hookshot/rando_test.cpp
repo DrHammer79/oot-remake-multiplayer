@@ -20,6 +20,7 @@
 #include <utility>
 #include <vector>
 
+#include "coop/protocol/mod_world.hpp"
 #include "mod_temp.h"
 #include "coop_mod_json.h"
 #include "coop_mod_library.h"
@@ -322,6 +323,9 @@ TEST_CASE("rando: OOTRR's command lines") {
           std::vector<std::string>{"generate", "easy", "AB", "s.ootrr", "--spoiler", "C:/m/s.spoiler.txt"});
     CHECK(BuildArgs("s.ootrr", "C:/game", "C:/mods", "randomizer-ab") ==
           std::vector<std::string>{"build", "s.ootrr", "C:/game", "C:/mods", "randomizer-ab", "--host", "hookshot"});
+    CHECK(BuildArgs("s.ootrr", "C:/game", "C:/mods", "randomizer-ab", "C:/t/extra-behaviors") ==
+          std::vector<std::string>{"build", "s.ootrr", "C:/game", "C:/mods", "randomizer-ab", "--host", "hookshot",
+                                   "--extra-behaviors", "C:/t/extra-behaviors"});
     // "C:\My Tools\ootrr.exe" build "C:\a b\\" "x\"y"   (a trailing backslash doubled before the quote)
     const std::wstring want = L"\"C:\\My Tools\\ootrr.exe\" build \"C:\\a b\\\\\" \"x\\\"y\"";
     CHECK(CommandLine("C:/My Tools/ootrr.exe", {"build", "C:/a b/", "x\"y"}) == want);
@@ -987,6 +991,13 @@ TEST_CASE("rando: Longshot 4's game file (the profile's .nup) is the game, befor
     CHECK_FALSE(FindGame("", w.base / "a" / "b", w.base / "gone.nup"));   // the profile's file is missing
     CHECK(FindGame("", w.base, w.base / "gone.nup") == w.game);    // (missing: the old places still count)
     CHECK(FindGame("", w.base, {}) == w.game);                     // v3: no game file, romfs as before
+    // (fix-merge-game-files-unread-0152: a game built from an earlier kit's files: a folder with romfs and exefs)
+    const fs::path dump = w.base / "game-files";
+    fs::create_directories(dump / "exefs");
+    CHECK_FALSE(FindGame("", w.base / "a" / "b", dump));           // no game files in it
+    fs::create_directories(dump / "romfs" / "Pack");
+    fs::create_directories(dump / "romfs" / "System");
+    CHECK(FindGame("", w.base, dump) == dump / "romfs");
     // A named place: a game folder, or a .nup/.nx file; anything else is said, not passed over.
     CHECK(FindGame(CoopMods::ToUtf8(nup), w.base / "a" / "b") == nup);
     const fs::path nx = w.base / "game.nx";
@@ -1035,6 +1046,36 @@ TEST_CASE("rando: Longshot 4 with no game file says where the .nup comes from") 
     CHECK(rando.Status().find("your game file (the .nup in Squadala's profile) is not there") != std::string::npos);
     CHECK(w.runs.empty());   // found before OOTRR runs at all
     CHECK_FALSE(On(loader, "randomizer-NUP2"));
+}
+
+TEST_CASE("rando: the extra enemy files beside OOTRR go into the seed's build, only when there is one") {
+    if (std::getenv("OOT_ROMFS") != nullptr) return;  // (a named game folder comes first)
+    World w;
+    const std::filesystem::path ootrr = w.base / "tools" / "ootrr" / OotrrName();
+    const std::filesystem::path extra = w.base / "tools" / "ootrr" / "extra-behaviors";
+    Put(ootrr, "MZ");
+    CHECK(ExtraBehaviors(ootrr).empty());   // no folder
+    Put(extra / "README.md", "x");
+    Put(extra / "multiplayer.schema.json", "{}");
+    Put(extra / "fight_cards.json", "{}");
+    Put(extra / "cards" / "gate.json", "{}");
+    CHECK(ExtraBehaviors(ootrr).empty());   // no enemy file in it
+    CoopMods::Loader loader(w.mods, {nullptr, 1, nullptr, nullptr});
+    loader.Start();
+    Rando rando(loader, w.Hooks());
+    rando.Start();
+    REQUIRE(loader.Set(kFolder, "seed", "EXA1"));
+    REQUIRE(loader.Set(kFolder, "on", "1"));
+    rando.Wait();
+    REQUIRE(w.runs.size() == 2);
+    CHECK(w.runs[1].find(L"--extra-behaviors") == std::wstring::npos);
+    Put(extra / "001-gohma.json", "{}");
+    CHECK(ExtraBehaviors(ootrr) == extra);
+    REQUIRE(loader.Set(kFolder, "seed", "EXA2"));
+    rando.Wait();
+    REQUIRE(w.runs.size() == 4);
+    CHECK(w.runs[2].find(L"--extra-behaviors") == std::wstring::npos);   // (generate knows no such option)
+    CHECK(w.runs[3].find(L"--extra-behaviors") != std::wstring::npos);
 }
 
 TEST_CASE("rando: the kit's own OOTRR and game files are found with no setting") {
@@ -2244,6 +2285,22 @@ TEST_CASE("rando: a settings string from OOTRR's page is known, named short, and
     CHECK(SettingsName("keysanity") == "keysanity");
     CHECK(SettingsName("") == "default");
     CHECK(SettingsName("OOTRR1-EYAQCTABAHIHE") == "settings OOTRR1-EYAQCTABA...");
+    // rando-log-full-settings-0153: the log has the whole string, a long one in parts that make it again.
+    CHECK(SettingsLogLines("AB12", "") == std::vector<std::string>{"seed AB12 is made from the preset default"});
+    CHECK(SettingsLogLines("AB12", "OOTRR1-EYAQCTABAHIHE") ==
+          std::vector<std::string>{"seed AB12 is made from the settings string: OOTRR1-EYAQCTABAHIHE"});
+    std::string whole = "OOTRR1-";
+    while (whole.size() < 2 * kSettingsLogPart + 5) whole += static_cast<char>('A' + whole.size() % 26);
+    const auto parts = SettingsLogLines("AB12", whole);
+    REQUIRE(parts.size() == 3);
+    std::string again;
+    for (std::size_t i = 0; i < parts.size(); ++i) {
+        const std::string head = "seed AB12 is made from the settings string (" + std::to_string(i + 1) + "/3): ";
+        CHECK(parts[i].rfind(head, 0) == 0);
+        again += parts[i].substr(head.size());
+    }
+    CHECK(again == whole);
+    CHECK(SettingsLogLines("AB12", whole.substr(0, kSettingsLogPart)).size() == 1);
     const std::string folder = FolderFor("AB12", "OOTRR1-EYAQCTABAHIHE");
     CHECK(folder.rfind("randomizer-AB12-s", 0) == 0);
     CHECK(folder.size() == std::string("randomizer-AB12-s").size() + 8);
@@ -2255,7 +2312,14 @@ TEST_CASE("rando: the host's settings string is built in place of the preset, in
     World w;
     CoopMods::Loader loader(w.mods, {nullptr, 1, nullptr, nullptr});
     loader.Start();
-    Rando rando(loader, w.Hooks());
+    std::mutex log_mutex;
+    std::vector<std::string> log;
+    auto hooks = w.Hooks();
+    hooks.log = [&](const std::string& l) {
+        const std::lock_guard lock(log_mutex);
+        log.push_back(l);
+    };
+    Rando rando(loader, hooks);
     rando.Start();
     w.Settings(loader);
     loader.SetHostValues(std::vector<CoopMods::SharedValue>{{kId, "on", "1"},
@@ -2274,6 +2338,9 @@ TEST_CASE("rando: the host's settings string is built in place of the preset, in
     rando.Recheck();
     rando.Wait();
     CHECK(w.runs.size() == 2);
+    const std::lock_guard lock(log_mutex);
+    CHECK(std::count(log.begin(), log.end(),
+                     "randomizer: seed SITE1 is made from the settings string: OOTRR1-EYAQCTABAHIHE") == 1);
 }
 
 TEST_CASE("rando: a Settings string that is not one is said once and the preset is used") {
@@ -3315,6 +3382,64 @@ TEST_CASE("rando: a seed's co-op hash leaves out its size table and reads the ki
     CHECK(ShareStandIn(base / "f" / "OoT Character Select" / "", f / "Event" / "x", "event/x") == f / "Event" / "x");
 }
 
+// design-mods-in-multiplayer-0152 phase 3: the kit's start gives a mod's Link model co-op's own tunic names
+// (merge_tables.py merge_self_models); the mod's own copy stands for it, so the mod is the same with and without that.
+TEST_CASE("rando: a mod whose Link model the kit rewrote hashes as the mod shipped it") {
+    const fs::path base = ModTestDir("coop-rando-share-models");
+    const fs::path model = fs::path("Model") / "Player_Child.Player_Child.bfres.zs";
+    const auto mod = [&](const fs::path& folder, const std::string& bytes) {
+        Put(folder / "romfs" / model, bytes);
+        Put(folder / "romfs" / "RSDB" / "Tag.Product.110.rstbl.byml.zs", "rows");
+        return folder;
+    };
+    const auto rewrite = [&](const fs::path& mods, const std::string& name) {
+        const fs::path folder = mods / name;
+        Put(folder / "_coop-models" / model, Get(folder / "romfs" / model));
+        const std::string bytes = "with co-op's tunic names";
+        Put(folder / "romfs" / model, bytes);
+        fs::path stamp = folder / "_coop-models" / model;
+        Put(stamp += ".txt", "coop-models 1\nout " + name + "/romfs/" + model.generic_string() + " " +
+                                 std::to_string(bytes.size()) + " " + Fnv64Hex(bytes) + "\n");
+    };
+    const auto hash = [](const fs::path& folder) {
+        CoopMods::Mod m;
+        m.folder = folder;
+        m.has_romfs = true;
+        const CoopMods::StandIn pick = [&](const fs::path& file, const std::string& key) {
+            return ShareStandIn(folder, file, key);
+        };
+        return CoopMods::HashMod(m, nullptr, &pick).value().game_files;
+    };
+    const auto shipped = hash(mod(base / "a" / "Tall Link", "the mod's model"));
+    const fs::path b = mod(base / "b" / "Tall Link", "the mod's model");
+    rewrite(base / "b", "Tall Link");
+    CHECK(hash(b) == shipped);
+    CHECK(hash(b / "") == shipped);
+    // Under another folder name, below contents/<title id>/ (the stamp names the file from the mods folder).
+    const std::string deep = "contents/0400486024DEC000/tall-link-v2";
+    const fs::path c = mod(base / "c" / deep, "the mod's model");
+    rewrite(base / "c", deep);
+    CHECK(hash(c) == shipped);
+    // A new copy of the mod put in since: the stamp names another file, the model itself counts.
+    Put(b / "romfs" / model, "a newer model");
+    CHECK(hash(b) == hash(mod(base / "d" / "Tall Link", "a newer model")));
+    CHECK(hash(b) != shipped);
+
+    // The mark: another way for each mod with such a model, rewritten here or not; seeds and Character Select as before.
+    namespace proto = coop::protocol;
+    CHECK(ShareHashWay(base / "a" / "Tall Link") == proto::kHashWayModels);
+    CHECK(ShareHashWay(c) == proto::kHashWayModels);
+    CHECK(ShareHashWay(c / "") == proto::kHashWayModels);
+    const fs::path rows = base / "e" / "Rows";
+    Put(rows / "romfs" / "RSDB" / "Tag.Product.110.rstbl.byml.zs", "rows");
+    CHECK(ShareHashWay(rows) == proto::kHashWay);
+    const fs::path seed = mod(base / "e" / "randomizer-abc", "the mod's model");
+    rewrite(base / "e", "randomizer-abc");
+    CHECK(ShareHashWay(seed) == proto::kHashWay);
+    CHECK(ShareStandIn(seed, seed / "romfs" / model, "model/player_child.player_child.bfres.zs") == seed / "romfs" / model);
+    CHECK(ShareHashWay(mod(base / "e" / "OoT Character Select", "x")) == proto::kHashWay);
+}
+
 // A #98 (row 274's related case): Character Select's look files are each player's own (its NPC part is an opt-in
 // download; its looks differ per PC), so two players with it are not told 'your files differ'; what changes the game
 // (its menus, saved values, actor tables, text, packs) still counts. Other mods' look files still count.
@@ -3395,10 +3520,13 @@ namespace {
 const fs::path kLayouts = fs::path("UI") / "Layout2Archive" / "Common.Product.100.Nin_Ounce_NVN2.blarc.zs";
 
 // The kit's merge of the winner's layout archive: its own copy kept, and the stamp naming the file as it is now.
-void MarkLayouts(const fs::path& mods, const std::string& mod) {
+void MarkLayouts(const fs::path& mods, const std::string& mod, const std::string& more = "") {
     Put(mods / mod / "_coop-archives" / kLayouts, "the mod's own copy");
-    fs::path stamp = fs::path("_coop-archives") / kLayouts;
-    PutKeptStamp(mods / mod, stamp += ".txt", "coop-archive 1", kLayouts);
+    fs::path stamp = mods / mod / "_coop-archives" / kLayouts;
+    // (`out` is the path from the mods folder, as merge_tables.py writes it: the pack's own folder is two levels down)
+    const std::string bytes = Get(mods / mod / "romfs" / kLayouts);
+    Put(stamp += ".txt", "coop-members 8\nout " + mod + "/romfs/" + kLayouts.generic_string() + " " +
+                             std::to_string(bytes.size()) + " " + Fnv64Hex(bytes) + "\n" + more);
 }
 }  // namespace
 
@@ -3448,6 +3576,83 @@ TEST_CASE("rando (row 288): a layout archive that wins without the Characters pa
     const Order renamed_last{pack, "randomizer-S1", "CS"};
     CHECK_FALSE(OutsideLayouts(w.mods, {}, &renamed_last, Code::character_select));
     CHECK(LayoutsLine(std::string(80, 'x')).size() <= 300);
+}
+
+TEST_CASE("rando: a - menu without co-op's tabs where they should be holds the Characters page") {
+    World w;
+    const std::string pack = "contents\\0400486024DEC000\\coop-puppet";
+    Put(w.mods / kPackFolder / "romfs" / kLayouts, "game layouts + co-op's");
+    Put(w.mods / "OoT Character Select" / "romfs" / kLayouts, "game layouts + the Characters page's");
+    using Order = std::vector<std::string>;
+    using Code = CharactersCode;
+    const Order pack_last{pack}, charsel_last{pack, "OoT Character Select"};
+    CHECK_FALSE(LayoutsWithOurs(w.mods, {}, &pack_last, Code::pack));   // (a pack that does not say it has the tabs)
+    Put(w.mods / kPackFolder / "coop_puppet.json", "{\"pause_menu\": [\"x\"], \"minus_tabs\": false}");
+    CHECK_FALSE(LayoutsWithOurs(w.mods, {}, &pack_last, Code::pack));   // (made without the tab)
+    Put(w.mods / kPackFolder / "coop_puppet.json", "{\n \"minus_tabs\": true,\n \"coop_screen\": false}");
+    CHECK(LayoutsWithOurs(w.mods, {}, &pack_last, Code::pack) == std::optional<std::string>(pack));
+    MarkLayouts(w.mods, kPackFolder);   // (merged by the kit over the pack, its strip edit failed: the stamp counts)
+    CHECK_FALSE(LayoutsWithOurs(w.mods, {}, &pack_last, Code::pack));
+    MarkLayouts(w.mods, kPackFolder, "fit x 1\ntabs co-op\n");
+    CHECK(LayoutsWithOurs(w.mods, {}, &pack_last, Code::pack) == std::optional<std::string>(pack));
+    CHECK_FALSE(LayoutsWithOurs(w.mods, {}, &pack_last, Code::none));
+    // His own copy, not merged (the game started without the kit): no tabs of ours expected, his page works.
+    CHECK_FALSE(LayoutsWithOurs(w.mods, {}, &charsel_last, Code::character_select));
+    const auto run = [&](bool expect_held) {
+        CoopMods::Loader loader(w.mods, {nullptr, 7, nullptr, nullptr});
+        loader.Start();
+        Rando::Hooks h = w.Hooks();
+        h.characters_code = [] { return Code::character_select; };
+        Rando rando(loader, h);
+        rando.Start();
+        rando.Wait();
+        CHECK_FALSE(rando.LayoutsMissing());
+        CHECK(rando.StripWithoutOurs() == expect_held);
+        CHECK(rando.LayoutsMissing() == expect_held);
+        CHECK_FALSE(rando.StripWithoutOurs());   // (once)
+    };
+    run(false);
+    // Merged by the kit without our tabs (the pack off or without the tab, or a strip edit that failed): not held.
+    MarkLayouts(w.mods, "OoT Character Select", "fit x 1\n");
+    CHECK_FALSE(LayoutsWithOurs(w.mods, {}, &charsel_last, Code::character_select));
+    run(false);
+    // Merged with ours in it; the game showing none reads some other file (a seed that loads last).
+    MarkLayouts(w.mods, "OoT Character Select", "fit x 1\ntabs co-op\n");
+    CHECK(LayoutsWithOurs(w.mods, {}, &charsel_last, Code::character_select) ==
+          std::optional<std::string>("OoT Character Select"));
+    run(true);
+}
+
+TEST_CASE("rando (fix-ootrr-menu-3): a - menu without the way to the Characters page holds the page and says so") {
+    World w;
+    const fs::path menu = fs::path("Sequence") / "MinusMenu.module.ainb";
+    using Code = CharactersCode;
+    PlaysSeed(w, "randomizer-S1", 7);
+    const auto held = [&](Code code, std::vector<std::string>& said) {
+        CoopMods::Loader loader(w.mods, {nullptr, 7, nullptr, nullptr});
+        loader.Start();
+        Rando::Hooks h = w.Hooks();
+        h.characters_code = [code] { return code; };
+        Rando rando(loader, h);
+        rando.Start();
+        rando.Wait();
+        rando.TakeLines();
+        rando.SayLayouts();   // (the page asked for)
+        said = rando.TakeLines();
+        return rando.LayoutsMissing();
+    };
+    std::vector<std::string> said;
+    const std::string line = ChatSafe(MenuWithoutPageLine("randomizer-S1"), 300);
+    CHECK(line.find("Start Squadala") != std::string::npos);   // (not cut off)
+    Put(w.mods / kPackFolder / "romfs" / menu, "nodes, CharacterMenu.module, nodes");
+    CHECK_FALSE(held(Code::pack, said));                       // only the pack's own: the way is there
+    Put(w.mods / "randomizer-S1" / "romfs" / menu, "the seed's nodes");
+    CHECK(held(Code::pack, said));
+    CHECK(Count(said, line) == 1);
+    CHECK_FALSE(held(Code::none, said));                       // (no Characters code in the game: no page)
+    Put(w.mods / "randomizer-S1" / "romfs" / menu, "the seed's nodes, CharacterMenu.module");   // merged by the kit
+    CHECK_FALSE(held(Code::pack, said));
+    CHECK(Count(said, line) == 0);
 }
 
 TEST_CASE("rando (row 288): a run without the Characters page's layouts says so and holds the page") {

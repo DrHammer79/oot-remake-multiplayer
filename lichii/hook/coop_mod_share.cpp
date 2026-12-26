@@ -79,6 +79,29 @@ Glue& TheGlue() {
 
 }  // namespace
 
+proto::ModList WithLooks(proto::ModList mine, const proto::ModList& looks, const proto::ModList& host) {
+    const auto has = [](const proto::ModList& list, const std::string& id) {
+        for (const proto::ModEntry& e : list.mods) {
+            if (e.id == id) return true;
+        }
+        return false;
+    };
+    for (const proto::ModEntry& e : looks.mods) {
+        if (mine.mods.size() >= proto::kMaxModEntries) break;
+        if (has(mine, e.id)) continue;
+        for (const proto::ModEntry& h : host.mods) {
+            if (h.id != e.id) continue;
+            mine.mods.push_back(e);
+            // Hashed another way than the host's (a Link model: kHashWayModels): sent as not known, which is no
+            // difference. A public server before 0.15.2 takes "the host's kit is older" for a list that is not the
+            // host's, and kicks a player whose list grows to it ("changed its mods mid-game").
+            if (proto::hash_way(h.hash) != proto::hash_way(e.hash)) mine.mods.back().hash = {};
+            break;
+        }
+    }
+    return mine;
+}
+
 void FitSettings(std::vector<proto::ModSetting>& settings) {
     // Whole entries only, never a cut value (a cut settings string is another world). The randomizer's entries are
     // counted first, for both limits (bytes and kMaxModSettingEntries), so other mods' entries can never push the host's
@@ -265,6 +288,12 @@ void ExpectProvider() {
 
 void OnEvent(const coop::net::Event& event, coop::net::Client& client) {
     using coop::net::EventKind;
+    // fix-slow-handler-event5-0152: only its own messages take the lock. Frame holds it while it asks the mod loader,
+    // whose lock is held for its file work (the mods folder read, its choices written).
+    if (event.kind == EventKind::message && !std::holds_alternative<proto::ModList>(event.message) &&
+        !std::holds_alternative<proto::ModSettings>(event.message)) {
+        return;
+    }
     Glue& g = TheGlue();
     std::lock_guard lock(g.mutex);
     switch (event.kind) {
@@ -376,7 +405,12 @@ void Frame(coop::host::Session* session) {
         }
         if (session != nullptr && g.connected) {
             const bool hashed = !g.provider.hashed || g.provider.hashed();  // (asked first: true, then `mine` is final)
-            const std::optional<proto::ModList> mine = g.provider.mine ? g.provider.mine() : std::nullopt;
+            std::optional<proto::ModList> mine = g.provider.mine ? g.provider.mine() : std::nullopt;
+            if (mine && !g.hosting && g.provider.look) {
+                if (const auto host = g.lists.find(g.host_number); host != g.lists.end()) {
+                    if (const auto looks = g.provider.look()) mine = WithLooks(std::move(*mine), *looks, host->second);
+                }
+            }
             if (mine && g.list_sent != mine) {
                 g.list_sent = mine;
                 send_list = *mine;
@@ -397,11 +431,12 @@ void Frame(coop::host::Session* session) {
                     race_in_settings = game->value;
                     shared.push_back(std::move(*game));
                 }
+                if (auto takes = CoopGoldMode::GroupSaveSetting()) shared.push_back(std::move(*takes));
                 if (g.provider.shared) {
                     for (proto::ModSetting& s : g.provider.shared()) {
                         if (s.mod_id != CoopGoldMode::kModId ||
                             (s.key != CoopGoldMode::kKey && s.key != CoopGoldMode::kRaceKey &&
-                             s.key != CoopGoldMode::kGameKey &&
+                             s.key != CoopGoldMode::kGameKey && s.key != CoopGoldMode::kGroupSaveKey &&
                              s.key != proto::kRaceKey && s.key != CoopSwitchStandMode::kKey &&
                              s.key != CoopPauseWorldMode::kKey && s.key != CoopPickupShare::kKey &&
                              !CoopHvMode::OwnKey(s))) {

@@ -5,7 +5,7 @@
 //
 // A line: "v1 <arena> <players> <wave> <time_ms> <kills> <level> <yyyy-mm-dd>". Kept: the best 10 per (arena, players
 // 1/2/3/4+) by wave, then time (the shorter first). Written at the result. A line this version does not read (another
-// version's, a comment, a hand edit) is kept as it is.
+// version's, a comment, a hand edit) is kept as it is. The file's other line type: "feat1 ..." (coop_rogue_feats.h).
 #pragma once
 
 #include <cstdint>

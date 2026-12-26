@@ -49,13 +49,44 @@ your applications menu. Each start checks for a new co-op version and offers it;
    typing an invite code in the Join page. Game Mode has no clipboard tool: the invite code is shown in the
    Multiplayer tab to read out or type.
 
-Updates: the first start after a new version asks in the terminal (no answer in 60 s: yes); in Game Mode or from a
+**A Steam Deck kit on 0.15.1 needs one update from a terminal** (Desktop Mode: `bash start-squadala.sh`): Game
+Mode does not install it.
+
+Updates: the first start after a new version asks in the terminal (no answer in 60 s: yes); from 0.15.2 on, in Game Mode or from a
 desktop shortcut there is no terminal, so the start updates by itself (`auto_update = no` in `data/coop-options.ini`
 turns that off; a kit you took back to an older version stays on it). Each start writes what its update step did in one line (`update: checked|skipped|failed: why`) to
 `data/logs/update-starts.txt`, and problem reports carry the newest three. A kit older than 0.11.3 (started with
 `start-oot-coop.sh`) updates in two steps: to 0.11.3 first, then to the newest on the next start. From 0.11.4 the kit has
 one start file, `start-squadala.sh`: the update moves your menu entry and Steam entry over to it (if Steam was open,
 restart it once).
+
+## NixOS
+
+**Not yet tried on a real NixOS PC**: our checks run it on Ubuntu with Nix, without the game or a graphics card. Please
+say how it went on the [Squadala! Discord](https://discord.gg/GwtRKAqng5).
+
+The repository has a Nix flake that starts the kit inside a common Linux environment (the loader, the libraries and the
+programs the kit's scripts and downloads expect). It does not replace the kit: it downloads and builds nothing of
+Squadala or the game itself, and nothing of your game goes into `/nix/store`.
+
+1. Do step 1 of [Steps](#steps): unzip the Linux zip to a folder of your own.
+2. In that folder, instead of `bash start-squadala.sh`:
+
+   ```
+   nix --extra-experimental-features "nix-command flakes" run github:daurosk/oot-remake-multiplayer
+   ```
+
+   With flakes switched on in your system, `nix run github:daurosk/oot-remake-multiplayer` is enough. Options go after
+   `--`: `nix run github:daurosk/oot-remake-multiplayer -- --logs`.
+3. The rest is as on this page. Where it says `bash <file>`, run it inside the environment:
+   `nix run github:daurosk/oot-remake-multiplayer#squadala-env -- bash Tools/revert.sh`.
+
+- Local co-op: `nix run github:daurosk/oot-remake-multiplayer#local-coop`.
+- From another folder: set `SQUADALA_KIT` to the kit's folder.
+- The menu entries start through the flake too (a kit from 0.15.2 on; an older kit's entries start without it).
+- No graphics driver found, or an error that names `GLIBC_`: your system may be newer than the flake's own nixpkgs. Add
+  `--override-input nixpkgs nixpkgs` after `run`: it then uses your system's.
+- To have a `squadala-env` command that stays: add the flake's `packages.x86_64-linux.squadala-env` to your system.
 
 ## With your Longshot 4
 
@@ -65,7 +96,7 @@ builder; that build is gone (where this page still names `data/game`, it is that
 read, never changed.**
 
 - It looks for your Longshot (its launcher install first; from a terminal it can ask you for the folder). Longshot
-  4.2.0, 4.1.0 and 4.0.0 are made into Squadala's program by a small download (0.15.0 is built on 4.2.0); with none, or
+  4.3.1, 4.3.0, 4.2.0, 4.1.0 and 4.0.0 are made into Squadala's program by a small download (0.15.2 is built on 4.3.1); with none, or
   another version, Squadala downloads its own copy of the program.
 - Squadala lives in `~/.local/share/squadala` (or `$SQUADALA_HOME`; from 0.14.1 on another file system, such as an SD card, when your Longshot or the kit is there: then `squadala-data` beside it, named by `~/.local/share/squadala-home.txt`): the program and the co-op files in
   `longshot-<version>/`, its own profile and saves in `profile/`. It uses Longshot's build cache, so a game you already
@@ -150,7 +181,9 @@ The terminal says what happened and what to do. Common ones:
 
 **After a crash**, the next start says in one line what the crash record shows and what to try (once for each crash, whether or not you send reports, in the terminal or, from the menu entry, wherever the start's output goes): a graphics driver reset ("device lost") points to the GPU driver and overlays, any other crash says "The game closed by itself last time; a report was made." Send `bash start-squadala.sh --logs` with a problem report if it happens again.
 
-For a bug report: `bash start-squadala.sh --logs` writes `coop-logs-<time>.zip` beside it (passwords, codes,
+To report a problem to the Squadala team: **Squadala - Report a problem** in your applications menu, or `bash start-squadala.sh --report`. It asks what it is about and what happened, and sends that with the version and the last co-op lines of your last game's log, masked, only when you say so.
+
+For a bug report with the whole logs: `bash start-squadala.sh --logs` (or the menu entry's right-click action **Make a full log zip**) writes `coop-logs-<time>.zip` beside it (passwords, codes,
 addresses and your user name are masked). On the [Squadala! Discord](https://discord.gg/GwtRKAqng5) type `/bugreport`, say what happened and
 attach that zip (never to a public issue). A PC with no `python3`, `zip` or `bsdtar` gets a `.tar.gz` instead: zip it first,
 the bot takes a `.zip` only.

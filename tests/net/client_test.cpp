@@ -324,6 +324,7 @@ TEST_CASE("client: handshake, ping, clock offset and messages") {
   Client client(config_for(server));
   Events events;
   CHECK(client.state() == State::idle);
+  CHECK(client.welcome_server_time_us() == 0);
   REQUIRE(client.start());
 
   const std::size_t from = server.received.size();
@@ -342,6 +343,7 @@ TEST_CASE("client: handshake, ping, clock offset and messages") {
   CHECK(welcomed.welcome == sent);
   CHECK(client.state() == State::connected);
   CHECK(client.player_number() == 2);
+  CHECK(client.welcome_server_time_us() == sent.server_time_us);
   // The WELCOME alone already gives a rough offset.
   REQUIRE(client.clock_offset_us().has_value());
 
@@ -511,8 +513,9 @@ TEST_CASE("client: name taken is asked again, then welcomed (a crashed build's o
   CHECK(client.name_taken_retries() == 1);
 
   // This time the server lets it in.
-  welcome_client(client, server, 0, from);
+  const proto::Welcome back = welcome_client(client, server, 5'000'000, from);
   REQUIRE(wait_event(client, server, events, EventKind::reconnected));
+  CHECK(client.welcome_server_time_us() == back.server_time_us);  // the newest WELCOME's
   CHECK(client.state() == State::connected);
   CHECK(events.count(EventKind::refused) == 0);
 }
@@ -3589,6 +3592,24 @@ TEST_CASE("client seed gate: REFUSED wrong_world is reported with the host's wor
   CHECK(server.connects == 1);
 }
 
+TEST_CASE("client enemy gate: a refusal for the enemy files says so, and no word of a seed") {
+  Event e;
+  e.kind = EventKind::refused;
+  e.refuse_reason = proto::RefuseReason::wrong_world;
+  e.world.emplace();
+  e.world->mismatch = proto::WorldMismatch::enemies;
+  for (const bool menu : {false, true}) {
+    for (const bool on_linux : {false, true}) {
+      e.from_menu = menu;
+      CHECK(refuse_text(e, on_linux).starts_with("your enemy files differ from the host's:"));
+      CHECK(refuse_text(e, on_linux).find("seed") == std::string::npos);
+      CHECK(refuse_next_step(e, on_linux) == "Update to the host's Squadala version, then Join again.");
+    }
+  }
+  e.world->mismatch = proto::WorldMismatch::missing;   // (a seed's stays as it was)
+  CHECK(refuse_text(e) == refuse_reason_text(proto::RefuseReason::wrong_world));
+}
+
 TEST_CASE("client race mode: the host's setting stops world messages both ways, chat goes on") {
   FakeServer server;
   Client client(config_for(server));
@@ -3613,6 +3634,29 @@ TEST_CASE("client race mode: the host's setting stops world messages both ways, 
   REQUIRE(pump(client, server, [&] { return server.find<proto::Chat>(from).has_value(); }));
   CHECK_FALSE(server.find<proto::FlagSet>(from).has_value());
   CHECK(client.race_dropped() == 2);
+}
+
+TEST_CASE("client own file: the live world stays out both ways, the host's flags come in") {
+  FakeServer server;
+  Client client(config_for(server));
+  Events events;
+  REQUIRE(client.start());
+  client.set_own_file(true);   // (the hook says it before the welcome)
+  welcome_as(client, server, events, 2, {{1, "Saria"}});
+  CHECK(client.own_file());
+
+  server.send(proto::StoryEnd{1, 0x11u, 0}, proto::kChannelSession);
+  server.send(proto::FlagState{1, {bool_flag(7, true)}}, proto::kChannelProgress);
+  REQUIRE(wait_event(client, server, events, EventKind::flag_state));
+  REQUIRE(pump(client, server, [&] { return client.own_file_dropped() == 1; }));
+
+  const std::size_t from = server.received.size();
+  CHECK(client.send(proto::Message{proto::StoryEnd{proto::kPlayerSelf, 0x22u, 0}}));   // done for the caller
+  CHECK(client.own_file_dropped() == 2);
+  client.set_own_file(false);
+  CHECK(client.send(proto::Message{proto::StoryEnd{proto::kPlayerSelf, 0x33u, 0}}));
+  REQUIRE(pump(client, server, [&] { return server.find<proto::StoryEnd>(from).has_value(); }));
+  CHECK(std::get<proto::StoryEnd>(server.received[*server.find<proto::StoryEnd>(from)].message).name == 0x33u);
 }
 
 // defaults-0130: the server's kDisconnectHostEnded (HostService::stop, the host's own Leave) ends the client for good,

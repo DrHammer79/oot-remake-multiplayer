@@ -43,6 +43,8 @@ inline constexpr std::uint64_t kAnimFind = 0x43d870;       // (layout, "part/ani
 inline constexpr std::uint64_t kAnimPlayer = 0x20;         // animation+: its player
 inline constexpr std::uint64_t kAnimLastFrame = 0x2d1340;  // (player) -> s32 its last frame
 inline constexpr std::uint64_t kAnimStopAt = 0x2d2d90;     // (animation, s0 frame): stopped at that frame
+inline constexpr std::uint64_t kPaneSizeDirty = 0x152b260;   // f_8154b260 (pane): its size marked changed, the end of the
+                                                             // game's SetSize f_8154b220 (pane, s0 width, s1 height)
 inline constexpr std::uint64_t kPaneShow = 0x8022aea0 - 0x80020000;   // (pane, 0/1)
 inline constexpr std::uint64_t kPaneAlpha = 0x2d8ac0;      // (pane, s0 alpha 0..1): its own alpha (coop_pause_tab.h)
 inline constexpr std::uint64_t kPaneMarkA = 0x815457d0 - 0x80020000;  // what the game's pane mover calls after a move
@@ -239,6 +241,21 @@ struct Lit {
 // Where a heart of a block goes, and a block's height, in the parent's frame; `top` is the block's top edge.
 std::array<float, 2> HeartAt(float top, int index);
 float BlockHeight(int hearts);
+// Settings > Map > Party health "Bar" (LICHII_COOP_PARTY_BAR): a slot's hearts give way to the pack's copy of the game's
+// magic gauge PaMpGauge_00 (party_hud.py bar, Pa_CoopBar_<slot>), its fill stopped at life / most life with the calls the
+// game sets its magic with (coop_rogue_hud.h Bar). Its body W_GaugeSh_00 at full length, from the part's origin:
+inline constexpr float kBarBodyLeft = -218.0f, kBarBodyRight = 614.0f;
+inline constexpr float kBarScale = 0.5f;                  // party_hud.py BAR_SCALE
+inline constexpr float kBarRow = 40.0f, kBarGap = 23.0f;  // the bar's row, and the gap under it
+// (a block is 120 units, whole pixels at 1280 x 720 (3 a px) and 1920 x 1080 (2 a px): every bar gets the same edges)
+// The body's soft end and a capital's own space before its stem are not the same: at kLabelLeft the bar was seen to start
+// 2 px right of the name's first letter at 1280 x 720 (3 units a px), so it goes this much further left.
+inline constexpr float kBarNudge = 6.0f;
+float BarBlockHeight();                       // the name line, the bar's row and the gap: less than one row of hearts
+std::array<float, 2> BarAt(float top);        // the part's place: under the name, its seen left end at the first letter's
+float BarRight();                             // the body's right edge
+// Where the fill stops: full at 0, empty at `last`. No hearts known: empty.
+float BarFrame(const std::vector<int>& quarters, std::int32_t last);
 // The first block's top from the bottom of the game's own HUD (GameHudBottom: a fraction of the canvas's 2160 down
 // from its 16:9 top), in the parent's frame `frame` as it is now (row 326); kDefaultTop none or not on the picture.
 // `own`: our own line ("You" and our voice state) goes first, so the blocks start one line lower.
@@ -249,6 +266,28 @@ float TopFrom(std::optional<double> game_hud_bottom, bool own = false, const Par
 // LabelRoom(frame) 30% of the picture's width as it is now (row 326).
 std::string FitLabel(const std::string& text, float room = kLabelRoom);
 float LabelRoom(const ParentFrame& frame);
+// The dark band behind our light text (bright snow and grass took it): the game's own PaMenuMessage_00, whose picture
+// P_MessageBase_00 (MenuMessageBase_00, 1467 x 240) is black, one picture stretched to any size. Its alpha rises from 0
+// at each side to 0.73 at 14% and is even (0.8 and up) from a quarter in; the top 33 and bottom 31 of its 240 rows are
+// clear. So it is larger than what it is to darken: kBackInnerX of its width and kBackInnerY of its height.
+// (Not PaImportantInfo_00's W_Bg_00, as before NEXT306: that window's picture is full dark in its middle alone and was
+// drawn over a part of the size asked for, a dark block about 90 px wide whatever the text.)
+inline constexpr float kBackInnerX = 0.72f, kBackInnerY = 0.72f;
+inline constexpr float kBackPad = 10.0f;        // the band over the first line's top and under the last one's bottom
+inline constexpr const char* kBackPicture = "/P_MessageBase_00";
+inline constexpr const char* kBackText = "/T_Message_00";   // the part's own text: never shown
+struct Backing {
+    std::array<float, 2> at{}, size{};   // the pane's middle and the picture's size
+    bool operator==(const Backing&) const = default;
+};
+// The band behind the box left..right, bottom..top (y up), its middle on the box's.
+Backing BackingFor(float left, float right, float bottom, float top);
+// What the game's SetSize does to `pane`: the size kept at +0x58, then the game's own "size changed". Not a call of
+// SetSize itself: it takes the size in s0 and s1, and a call of ours gives s0 alone. False when it was not kept.
+bool SizePane(Game& game, std::uint64_t pane, const std::array<float, 2>& size);
+// The band's part made ready: its own text hidden, its picture at full alpha (stored at 0.5, too light on snow).
+bool ReadyBack(Game& game, std::uint64_t picture, std::uint64_t text);
+
 // Where a line's pane goes so its (fitted) text starts at kLabelLeft: the pane's middle, in the parent's units.
 float LabelX(const std::string& fitted);
 // "+N" for the players not shown (no slot or no room left on the picture); "" none.
@@ -256,6 +295,7 @@ std::string MoreText(std::size_t hidden);
 // How many of the blocks (their heart counts, in order) are shown from `top` down: at most `slots`, every one on the
 // picture, and when some are left out the "+N" line under them too (0.11.12's rule, CoopHudLayout::BlocksThatFit).
 std::size_t BlocksThatFit(float top, const std::vector<int>& hearts, std::size_t slots, const ParentFrame& frame = {});
+std::size_t HeightsThatFit(float top, const std::vector<float>& heights, std::size_t slots, const ParentFrame& frame = {});
 
 // design-enemy-health-display phase 1 (reports/design-enemy-health-display.md): our Z-target's hearts (the probe's read,
 // coop_enemy_hp.h) as one more block of the SAME heart parts, at the top middle of the picture. Phase 3: in the pack's
@@ -307,6 +347,9 @@ public:
     // off the pack's slots show (hearts and names) and the rest go to "+N", as in 0.11.12. On only in the tests of the
     // clone path itself (tests/hookshot/party_hud_test.cpp), until a clone made in the screen's own set-up is proven.
     void AllowRunTimeClones(bool on) { clones_ = on; }
+    // Party health "Bar": the others' health as one bar each, from the next Step on (both ways). A pack without the bars,
+    // or a bar whose fill is not found, keeps the hearts (logged once a layout); so does a run-time gauge.
+    void ShowBars(bool on) { bars_ = on; }
     // Row 434 watch (log only, reports/design-heart-ring-434.md phase 1): a line when one of our parts or the game's
     // Pa_Born_00 is drawn (visible, alpha with its parents' > 0) while we hold it out, with its name, the pause menu's
     // state (`menu_state`, the tab strip's), its own alpha and scale, our last set animation frames and N_ScaleL_00's
@@ -371,6 +414,16 @@ private:
     // `centre`: the line's middle at that x instead (the foe's), and not counted in covered().
     void SetLabel(Game& game, std::size_t index, const std::string& text, float y, float alpha,
                   std::vector<std::string>* log, std::optional<float> centre = std::nullopt);
+    // The dark bands: behind the other players' set, and behind the foe's line. A pack without them: nothing.
+    struct Back {
+        std::uint64_t pane = 0, picture = 0;   // the part, its W_Bg_00
+        Lit lit;
+        float alpha = -1.0f;
+        std::optional<Backing> now;
+    };
+    Back back_, foe_back_;
+    void FindBack(Game& game, Back& back, const char* part);
+    void SetBack(Game& game, Back& back, const std::optional<Backing>& want);
     int ShowHearts(Game& game, int s, const std::vector<int>& quarters, const std::string& who, float top, float dx,
                    float alpha, bool defence, std::uint64_t now_ms, std::vector<std::string>* log);
     // design-enemy-health-display phase 3: the enemy hearts' own set (hearts_/gauges_/glows_ [kSlots], labels_ after
@@ -380,6 +433,21 @@ private:
     void StepFoe(Game& game, const Foe& foe, std::uint64_t now_ms);
     bool foe_shown_ = false;
     bool foe_looked_ = false, foe_found_ = false, foe_lit_ = false;
+    bool foe_left_ = false;   // lit when the layout was found again: put out by the next Step
+    struct Bar {
+        std::uint64_t pane = 0, fill = 0, trace = 0, max = 0;   // (trace, max: 0 not found, left as they are)
+        std::int32_t fill_last = 0, trace_last = 0, max_last = 0;
+        float fill_at = -1.0f, trace_at = -1.0f, max_at = -1.0f;
+        Lit lit;
+        float alpha = -1.0f;
+        std::array<float, 2> at{};
+        bool placed = false;
+    };
+    std::array<Bar, kSlots> bar_{};
+    bool bars_ = false, bars_looked_ = false, bars_found_ = false, bars_lit_ = false;
+    bool FindBars(Game& game, std::vector<std::string>* log);
+    void ShowBar(Game& game, Bar& bar, const std::vector<int>& quarters, float top, float alpha);
+    void HideBar(Game& game, Bar& bar);
     std::uint64_t TextPane(Game& game, std::uint64_t layout, const std::string& path, std::string& why);
     std::uint64_t PathPane(Game& game, std::uint64_t layout, const std::string& path, std::string& why);
     // Row 434 watch: the game's own heart parts under Pa_HeartGauge_00 on this layout (Pa_NoGauge_00..19, Pa_Gauge_00/01,

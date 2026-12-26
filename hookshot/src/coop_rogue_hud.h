@@ -66,12 +66,34 @@ std::string Clock(std::uint32_t ms);
 std::string Fit(const std::vector<std::string>& items, std::size_t width);
 
 struct Words {   // (the glue gives them through CoopI18n::Tr)
-    std::string wave = "Wave", level = "Level", ready = "Get ready!";
+    std::string wave = "Wave", level = "Level", ready = "Get ready!", join = "You join at the next wave";
 };
-// What the HUD shows: [time, wave line, level line, my picks line] (pure, tested). icons_more (Phase 1 icons): my picks
+// design-trial-run-pages-0153: what my world waits for, said on the HUD's first line. choosing: the party's pause is
+// another player's pick (names: theirs). gather: I am in the arena first (count: the players still on their way, names:
+// those of them that have one: a split-screen seat is in the count only). joining: I came while a wave ran and am in from
+// the next (names: who is choosing, "" none). shrine (design-trial-six-merge-0153 section 2; the lowest: only when nothing
+// above is on): 'line', ready to show, in place of the wave.
+struct Status {
+    enum class Kind : std::uint8_t { none, choosing, gather, joining, shrine };
+    Kind kind = Kind::none;
+    std::vector<std::string> names = {};
+    int count = 0;
+    std::string line = {};
+};
+// When the HUD is wanted: in the arena from the gather to the end of the waves; or waiting there for the next wave.
+bool Want(CoopRogue::RunState state, bool in_arena, bool waiting, bool left);
+// The gather's first line: "Waiting for Saria" (one, with a name), "Waiting for 2 players"; nobody: words.ready.
+std::string GatherLine(const Status& status, const Words& words);
+// "Saria is choosing", "Saria, Ruto are choosing" while the line fits, else "3 players are choosing"; no name: "".
+std::string ChoosingLine(const std::vector<std::string>& names);
+
+// What the HUD shows: [time, wave line, level line, my picks line] (pure, tested). A status' line is in place of the
+// wave line; in the gather and while joining there is no level and no pick of mine yet: the second line names who the
+// gather waits for (more than one), or says when I join. icons_more (Phase 1 icons): my picks
 // are the HUD's buttons, so the picks line is only "+k" for the rows past them ("" none); none: the names line (Fit).
 std::vector<std::string> TextsFor(const CoopRogue::RunInfo& run, const std::vector<std::string>& picks,
-                                  const Words& words, std::optional<int> icons_more = std::nullopt);
+                                  const Words& words, std::optional<int> icons_more = std::nullopt,
+                                  const Status& status = {});
 
 // ---- design-trial-hud-icons-0152 Phase 1: my picks as the game's HUD item buttons ----
 inline constexpr int kMaxIcons = 10;                                    // rogue_ui.HUD_ICON_MAX
@@ -107,6 +129,12 @@ using PictureOfRow = std::function<std::string(std::uint8_t id, int level)>;   /
 // rest counted in more; slots 0 or any row with no picture: text.
 SlotList SlotsFor(const std::vector<std::pair<std::uint8_t, std::uint8_t>>& rows, const FindRow& find_row,
                   const PictureOfRow& picture_of, int slots);
+
+// design-trial-momentum-0153: my Momentum as one more button right after the last pick (the Bunny Hood, the level in its
+// digits; design-trial-six-merge-0153 2: the row's one status button), so no pick's button ever moves for it. Level 0, no
+// button left ('slots' all picks) or the names line: the list as it is.
+inline constexpr const char* kMomentumPicture = "Armor_Child_Mask_Bunny";
+SlotList WithMomentum(SlotList list, int level, int slots);
 
 // ---- P5: the level bar ----
 inline constexpr const char* kBarPane = "Pa_RogueBar_00";   // rogue_ui.HUD_BAR
@@ -205,6 +233,14 @@ private:
     std::vector<std::string> lines_, said_;
 };
 
+// The bar's and the buttons' step beside the HUD's text screen, each frame no load or title is up. wanted: the HUD has
+// texts; screen: the one CoopRogueScreens::Lifetime found since the last load or title; layout: TextScreen::Layout().
+// kept-screen-close-0153: wanted with no screen yet: `layout` is still the one from before the load, freed by the title,
+// so nothing is looked for on it and both forget, as in a load.
+void StepParts(CoopNativeUi::Game& game, Bar& bar, Icons& icons, bool wanted, std::uint64_t screen,
+               std::uint64_t layout, bool playing, std::uint32_t xp, std::uint32_t need, const SlotList& slots,
+               std::uint64_t now_ms);
+
 // A screen of ours whose panes are found by name and given texts (the game's thread only). Each pane has its own
 // text slots (CoopTextSlots: a text box keeps our pointer, so a slot is never written while it is shown or just was).
 class TextScreen {
@@ -241,6 +277,7 @@ private:
     std::vector<CoopTextSlots::Rotation<kSlotsPerPane>> rot_;
     std::vector<std::optional<std::string>> set_;   // what each pane shows of ours
     bool open_ = false;
+    bool close_due_ = false;   // closed for us, its screen not found again yet: shut once it is
     std::vector<std::string> lines_, said_;
 };
 

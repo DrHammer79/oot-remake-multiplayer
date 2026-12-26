@@ -7,6 +7,7 @@
 #include <cstdio>
 
 #include "coop_form_swap_screen.h"   // (the game's pane calls, as the form swap and pick screens make them)
+#include "coop_i18n.h"
 #include "coop_native_icon.h"        // (Phase 1 icons: the game's own picture object)
 
 namespace CoopRogueHud {
@@ -79,11 +80,51 @@ std::string Fit(const std::vector<std::string>& items, std::size_t width) {
     return line;
 }
 
+bool Want(CoopRogue::RunState state, bool in_arena, bool waiting, bool left) {
+    using RS = CoopRogue::RunState;
+    if (in_arena) return state == RS::gather || state == RS::countdown || state == RS::waves;
+    return waiting && !left && state == RS::waves;
+}
+
+std::string GatherLine(const Status& status, const Words& words) {
+    if (status.count <= 0) return words.ready;
+    if (status.count == 1) {
+        return status.names.empty() ? CoopI18n::Tr("Waiting for 1 player")
+                                    : CoopI18n::TrAround("Waiting for ", nui::Clean(status.names.front(), 64));
+    }
+    return CoopI18n::Tr("Waiting for " + std::to_string(status.count) + " players");
+}
+
+std::string ChoosingLine(const std::vector<std::string>& names) {
+    if (names.empty()) return {};
+    std::string joined;
+    for (const auto& n : names) joined += (joined.empty() ? "" : ", ") + nui::Clean(n, 64);
+    const std::string line = CoopI18n::TrAround("", joined, names.size() == 1 ? " is choosing" : " are choosing");
+    if (names.size() == 1 || nui::Width(line) <= kLineWidth) return line;
+    return CoopI18n::Tr(std::to_string(names.size()) + " players are choosing");
+}
+
 std::vector<std::string> TextsFor(const CoopRogue::RunInfo& run, const std::vector<std::string>& picks,
-                                  const Words& words, std::optional<int> icons_more) {
+                                  const Words& words, std::optional<int> icons_more, const Status& status) {
     std::vector<std::string> t;
     t.push_back(Clock(run.elapsed_ms));
     t.push_back(run.wave > 0 ? words.wave + " " + std::to_string(run.wave) : words.ready);
+    using K = Status::Kind;
+    if (status.kind == K::gather) {
+        std::vector<std::string> names;
+        for (const auto& n : status.names) names.push_back(nui::Clean(n, 64));
+        return {std::string(), GatherLine(status, words), status.count > 1 ? Fit(names, kLineWidth) : std::string(),
+                std::string()};
+    }
+    if ((status.kind == K::choosing || status.kind == K::joining) && !status.names.empty()) {
+        t.back() = ChoosingLine(status.names);
+    }
+    if (status.kind == K::shrine && !status.line.empty()) t.back() = Fit({status.line}, kLineWidth);
+    if (status.kind == K::joining) {
+        t.push_back(words.join);
+        t.emplace_back();
+        return t;
+    }
     const int level = std::max<int>(run.party_level, 1);
     t.push_back(words.level + " " + std::to_string(level) + "   " + std::to_string(run.xp) + " / " +
                 std::to_string(run.xp_need));
@@ -155,6 +196,13 @@ SlotList SlotsFor(const std::vector<std::pair<std::uint8_t, std::uint8_t>>& rows
         }
     }
     return out;
+}
+
+SlotList WithMomentum(SlotList list, int level, int slots) {
+    if (level > 0 && !list.text && static_cast<int>(list.shown.size()) < slots) {
+        list.shown.push_back(Slot{kMomentumPicture, std::to_string(level), 0});
+    }
+    return list;
 }
 
 void Icons::Say(const std::string& line) {
@@ -304,6 +352,11 @@ void Icons::Step(nui::Game& game, std::uint64_t layout, const SlotList& list, st
             if (o.picture_set != s->picture) {
                 if (CoopNativeIcon::Set(game, icons_[i], s->picture, block_ + kIconAt)) {
                     o.picture_set = s->picture;
+                    // (fix-trial-images-0152: the game's own size for this item on its button)
+                    if (!CoopNativeIcon::FitTile(game, layout_, IconPath(static_cast<int>(i)), s->picture,
+                                                 block_ + kIconAt)) {
+                        Say("picture " + s->picture + " not sized");
+                    }
                     show(o.picture, true);
                 } else {
                     Say("picture " + s->picture + " not set");
@@ -475,6 +528,17 @@ void Bar::Step(nui::Game& game, std::uint64_t layout, std::uint32_t xp, std::uin
     }
 }
 
+void StepParts(nui::Game& game, Bar& bar, Icons& icons, bool wanted, std::uint64_t screen, std::uint64_t layout,
+               bool playing, std::uint32_t xp, std::uint32_t need, const SlotList& slots, std::uint64_t now_ms) {
+    if (wanted && screen == 0) {
+        bar.Step(game, 0, 0, 0);
+        icons.Drop();   // (not Step(0): that makes every picture object anew, and the game never frees them, fault 9d)
+        return;
+    }
+    bar.Step(game, wanted && playing ? layout : 0, wanted ? xp : 0, wanted ? need : 0);
+    icons.Step(game, wanted ? layout : 0, slots, now_ms);
+}
+
 // ---- TextScreen ----
 
 void TextScreen::Say(const std::string& line) {
@@ -535,16 +599,26 @@ void TextScreen::Step(nui::Game& game, std::uint64_t screen, const std::optional
     if (!texts) {
         if (open_) {
             open_ = false;
-            if (nui::ScreenLive(open_screen_) && UpOrAsked(game, open_screen_)) {
-                CallSlot(game, open_screen_, nui::addr::kSlotClose, ~0ull);
-            }
+            // kept-screen-close-0153: never the screen we opened: this step does not run while a load or the title is up,
+            // and the title frees every play screen (ScreenLive says yes for any address once the HUD runs again).
+            // `screen` is the one CoopRogueScreens::Lifetime found since; not found yet (0): closed once it is.
+            close_due_ = true;
             open_screen_ = 0;
             LeaveAll(now_ms);
             lines_.push_back("rogue: " + tag_ + " screen: closed");
         }
+        if (close_due_ && screen != 0) {
+            close_due_ = false;
+            if (nui::ScreenLive(screen) && UpOrAsked(game, screen)) {
+                CallSlot(game, screen, nui::addr::kSlotClose, ~0ull);
+            }
+        }
         return;
     }
-    if (screen == 0) return;   // (not made yet, or a load: shown when it is there)
+    if (screen == 0) {   // (not made yet, or a load: shown when it is there)
+        open_screen_ = 0;   // (found again: perhaps another at the same address, so its panes are looked up again)
+        return;
+    }
     if (block_ == 0) {
         const auto block = game.Call(game.At(nui::addr::kMalloc), {BlockBytes(), 0, 0, 0, 0});
         if (!block || *block == 0) {
@@ -572,6 +646,7 @@ void TextScreen::Step(nui::Game& game, std::uint64_t screen, const std::optional
             return;
         }
         open_ = true;
+        close_due_ = false;
         open_screen_ = screen;
         lines_.push_back("rogue: " + tag_ + " screen: opened");
     }

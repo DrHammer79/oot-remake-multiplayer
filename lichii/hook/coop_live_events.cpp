@@ -390,7 +390,7 @@ std::uint64_t Requester::FindAsker(CoopPuppet::Guest& guest, std::uint64_t main,
     return 0;
 }
 
-void Requester::WantWith(std::string name, std::vector<Arg> args, std::uint64_t starter) {
+void Requester::WantWith(std::string name, std::vector<Arg> args, std::uint64_t starter, bool again) {
     const std::size_t before = wanted_.size();
     Want(name);
     if (wanted_.size() == before) {
@@ -399,6 +399,7 @@ void Requester::WantWith(std::string name, std::vector<Arg> args, std::uint64_t 
             if (w.name == name) {
                 w.args = std::move(args);
                 w.starter = starter;
+                w.again = again;
                 return;
             }
         }
@@ -406,6 +407,7 @@ void Requester::WantWith(std::string name, std::vector<Arg> args, std::uint64_t 
     }
     wanted_.back().args = std::move(args);
     wanted_.back().starter = starter;
+    wanted_.back().again = again;
 }
 
 void Requester::WantOwn(std::string name, std::string scene, std::uint64_t at_us, std::uint64_t max_age_us,
@@ -434,6 +436,18 @@ void Requester::WantByBody(std::string name, std::string scene, std::uint64_t at
             // fix-twinrova-merge-0144 P2: never dropped as played (Ganon's settings in a save that has beaten him, the
             // sisters' merge in one that has seen it: the follower's ask by body was dropped and its screen stayed black).
             w.own = true;
+        }
+    }
+}
+
+void Requester::WantByAsker(std::string name, std::string scene, std::uint64_t at_us, std::uint64_t max_age_us,
+                            std::array<float, 3> place) {
+    const std::string key = name;
+    WantByBody(std::move(name), std::move(scene), at_us, max_age_us, std::string(kAskerNames[0]));
+    for (Wanted& w : wanted_) {
+        if (w.name == key) {
+            w.asker_at = place;
+            w.own = false;  // the scene may be over for the group while it waits: dropped then
         }
     }
 }
@@ -664,17 +678,39 @@ std::optional<CoopPuppet::Call> Requester::Step(CoopPuppet::Guest& guest, bool a
     if (EventRunning(guest, main)) {
         return std::nullopt;  // an event began since it was asked: wait, it stays queued
     }
+    if (current_.empty() && pick->again && pick->starter != 0) {
+        // carried-warp-269: the starter it was asked with, read again now that it is asked.
+        if (!CoopActorLive::LiveIn(guest, pick->starter)) {
+            notes_.push_back("live event " + pick->name + ": its starter is gone: not asked again (by name alone its "
+                             "flow may wait for it for ever)");
+            wanted_.erase(pick);
+            return std::nullopt;
+        }
+        pick->body.clear();
+        if (pick->args.empty()) {   // (the performer's own request takes none)
+            for (const std::string_view asker : kAskerNames) {
+                if (CoopFairy::ActorNamed(guest, pick->starter, asker)) pick->body = asker;
+            }
+        }
+    }
     if (current_.empty() && !pick->body.empty()) {
         // fix-ganon-p2-starter-0144 P1: through our own body's performer, or not at all (WantByBody).
         const std::string body = pick->body;
         std::uint64_t actor = 0;
-        CoopFairy::WalkActors(guest, main, [&](std::uint64_t a) {
-            if (CoopFairy::ActorPresent(guest, a) && CoopFairy::ActorNamed(guest, a, body)) {
-                actor = a;
-                return true;
-            }
-            return false;
-        });
+        if (pick->again) {
+            actor = pick->starter;
+        } else if (pick->asker_at) {  // WantByAsker: a room has many of that name, only the one placed there is the scene's
+            const std::string_view names[] = {body};
+            actor = NearestActor(guest, main, names, *pick->asker_at, kAskerNearM);
+        } else {
+            CoopFairy::WalkActors(guest, main, [&](std::uint64_t a) {
+                if (CoopFairy::ActorPresent(guest, a) && CoopFairy::ActorNamed(guest, a, body)) {
+                    actor = a;
+                    return true;
+                }
+                return false;
+            });
+        }
         const std::uint64_t performer = actor != 0 ? PerformerOf(guest, actor) : 0;
         if (performer == 0) {
             notes_.push_back("live event " + pick->name + ": its starter " + body +

@@ -182,7 +182,7 @@ std::string_view PictureOf(std::uint8_t id, int level) {
     default: break;
     }
     // (P2 combos: a partner's picture; fairy_fountain and embrace: the stand-ins above)
-    static constexpr std::array<std::pair<std::string_view, std::string_view>, 78> kArsenal{{
+    static constexpr std::array<std::pair<std::string_view, std::string_view>, 90> kArsenal{{
         {"bomb_bloom", "Item_Bomb"},
         {"megaton_tremor", "Item_Hammer"},
         {"dins_ember", "Item_DinFire"},
@@ -213,6 +213,20 @@ std::string_view PictureOf(std::uint8_t id, int level) {
         {"avalanche", "Item_Arrow_Ice"},
         {"thunderclap", "Item_Arrow_Light"},
         {"blazing_stride", "Item_Arrow_Fire"},
+        // design-trial-momentum-0153 (the Bunny Hood is Momentum's own picture on the HUD)
+        {"goron_tumble", "Armor_Child_Mask_Goron"},
+        {"full_stride", "Armor_Adult_HoverBoot"},
+        {"sure_footing", "Armor_Adult_HeavyBoot"},
+        // design-trial-six-merge-0153: the kits' item, the drops' item
+        {"kit_sword", "Weapon_Sword_Kokiri"},
+        {"kit_seeds", "Weapon_Range_SlingShot"},
+        {"kit_arrows", "Weapon_Range_Bow"},
+        {"kit_bombs", "Item_Bomb"},
+        {"kit_stick", "Item_DekuStick"},
+        {"kit_hammer", "Item_Hammer"},
+        {"kit_magic", "Item_FairyBless_MP"},
+        {"power_flash", "Item_DekuNut"},
+        {"power_ember", "Item_DinFire"},
         // item upgrades (design-rogue-item-upgrades appendix A2): the item's own picture
         {"razor_boomerang", "Item_Boomerang"},
         {"frost_boomerang", "Item_Boomerang"},
@@ -504,6 +518,10 @@ bool Screen::SetPicture(nui::Game& game, std::size_t slot, const std::string& na
         return false;
     }
     icon_name_[slot] = name;
+    // (fix-trial-images-0152: the game's own size for this item, else the picture is far over its box)
+    if (!CoopNativeIcon::FitTile(game, layout_, SlotPath(static_cast<int>(slot)), name, block_)) {
+        Say("picture " + name + " not sized");
+    }
     return true;
 }
 
@@ -592,15 +610,23 @@ void Screen::Step(nui::Game& game, std::uint64_t screen, const std::optional<Sho
         if (open_) {
             open_ = false;
             shown_.reset();
-            if (nui::ScreenLive(open_screen_) && UpOrAsked(game, open_screen_)) {
-                CallSlot(game, open_screen_, nui::addr::kSlotClose, ~0ull);
-            }
+            // (as CoopRogueHud::TextScreen::Step, kept-screen-close-0153: never the screen we opened, it may be freed)
+            close_due_ = true;
             open_screen_ = 0;
             lines_.push_back("rogue: pick screen: closed");
         }
+        if (close_due_ && screen != 0) {
+            close_due_ = false;
+            if (nui::ScreenLive(screen) && UpOrAsked(game, screen)) {
+                CallSlot(game, screen, nui::addr::kSlotClose, ~0ull);
+            }
+        }
         return;
     }
-    if (screen == 0) return;   // (not made yet, or a load: shown when it is there)
+    if (screen == 0) {   // (not made yet, or a load: shown when it is there)
+        open_screen_ = 0;   // (found again: perhaps another at the same address, so its panes are looked up again)
+        return;
+    }
     if (block_ == 0) {
         const auto block = game.Call(game.At(nui::addr::kMalloc), {kBlockBytes, 0, 0, 0, 0});
         if (!block || *block == 0) {
@@ -624,6 +650,7 @@ void Screen::Step(nui::Game& game, std::uint64_t screen, const std::optional<Sho
             return;
         }
         open_ = true;
+        close_due_ = false;
         open_screen_ = screen;
         lines_.push_back("rogue: pick screen: opened");
     }
@@ -643,6 +670,7 @@ void Dev::Request() {
 
 pk::Pick Dev::DevPick(int level, std::uint32_t reroll, std::string& ids) {
     lv::Me me;
+    me.opened = ~std::uint32_t{0};   // (a dev's page: no row waits for a feat)
     auto offers = lv::Roll(seed_, 1, level, reroll, me, kDevTable);
     if (const std::uint8_t id = reroll == 0 ? TakeForced() : 0; id != 0) {   // ('/rogue offer': the one table's rules)
         const std::string why = lv::ForceFirst(offers, id, me, lv::Table());

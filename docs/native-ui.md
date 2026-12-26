@@ -18,7 +18,7 @@ Everything is on the game's banner, `SimpleInfo_00`: the frame `W_Bg_00` and the
 | A chat line | "Saria: hi", the line in the speaker's colour; a long line in pages, each "Saria: " and what fits after it |
 | A room notice ("Saria joined") | the notice, in the game's own colour |
 | What you type (T) | "you: hello_" (the end of what you type, a caret, "(not sent)" in red after a send that failed), changing as you type |
-| A held line (down but not out: "You are down  0:32", from `coop_dbno_draw`) | kept up while held, in the game's own colour; chat waits |
+| A held line (down but not out: "You are down  0:32", from `coop_dbno_draw`) | kept up while held, in the game's own colour; chat waits. After giving up or bleeding out it first says for 4 s why and what brings you back ("You gave up: back when the boss falls"), then whom you watch; the chat keeps the longer notice, which is no banner page (it would wait behind this line and never show). Name tags keep clear of any text on the banner: a page, a held line, the game's own |
 
 ### The chat log (0.14.3, design-chat-global-private-0143)
 
@@ -34,6 +34,9 @@ scroll mark; `hookshot/src/coop_chat_log.*`, `coop_chatbox.*`).
 | What you type (T) | the open box: 8 rows over the backing, the scroll mark (only with more than 8 rows to scroll), the typing line `All: hello_` / `To Saria: hello_` |
 | H | the same 8 rows without a typing line, for 10 s; no key taken |
 | A room notice, the held line | the banner, as below |
+
+Behind the rows and the typing line is the game's own dark band (`Pa_CoopChatBack_0`, a copy of `PaMenuMessage_00`,
+[game-ui.md](game-ui.md)), sized to the rows that show, or to the whole box when it is open (in place of the dialogue log's faint panel). It fades with the last row.
 
 The name is placed by `CoopNativeUi::Width` (the game's font table): the drawn width the game keeps at +0x13c is
 filled a frame late and stays 0 on these panes (row 429). The rows hide (lines kept) during loads, the title, the

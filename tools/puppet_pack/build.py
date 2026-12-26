@@ -44,7 +44,7 @@ if __package__ in (None, ""):
 from . import merge_tables  # noqa: E402
 from . import parts  # noqa: E402  (the make's parts and their store, design-pack-parts-0144)
 from . import elink, weapon_looks  # noqa: E402  (design-trial-weapon-looks-0144 P1)
-from . import ainb, asb_carry, bfres, byml, coop_models, longpath, native_copy, charsel_ui, coop_chat, coop_menu, coop_talk, dumpcheck, dungeon_rooms, enemy_forms, spirit_fairy, form_icons, form_swap_ui, hud, look_cap, look_items, look_live, look_metal, map_captures, map_icons, msbt, nup, pause_menu, pick_icons, rogue_ui, rstb, sarc, skin, talk_marks, title_menu, tunic, tunic_extra, ui_pack, voice_cache, zs  # noqa: E402
+from . import ainb, asb_carry, banner_wide, bfres, byml, coop_models, longpath, native_copy, charsel_ui, coop_chat, coop_menu, coop_talk, dumpcheck, dungeon_rooms, enemy_forms, spirit_fairy, form_icons, form_swap_ui, hud, look_cap, look_items, look_live, look_metal, map_captures, map_icons, msbt, nup, pause_menu, pick_icons, rogue_ui, rstb, sarc, skin, talk_marks, title_menu, tunic, tunic_extra, ui_pack, voice_cache, zs  # noqa: E402
 
 TITLE_ID = "0400486024DEC000"
 DEFAULT_MOD_NAME = "coop-puppet"
@@ -4670,11 +4670,13 @@ def make_ui(out, say, rec, romfs, dicts, stages, title_rows, pause_tab, charsel_
             left(e, f"co-op's - menu screen: left out ({e}); the - menu's tabs keep their page in the strip")
     stages.start("ui-pause-tab")
     pause_files = []
+    minus_tabs = False
     if pause_tab:
         try:
             pause_files = pause_menu.build(romfs, out_romfs, dicts, table,
                                            lambda root, r, data: write(os.path.join(root, r), data), recompress, log,
                                            run=ui_run, minus_page=not coop_screen)
+            minus_tabs = pause_menu.COMMON_ARCHIVE in pause_files
         except (pause_menu.PauseMenuError, OSError, ValueError, KeyError, IndexError, struct.error) as e:
             left(e, f"pause menu: the Multiplayer tab left out ({e}); the pause menu keeps its four")
             coop_screen = False
@@ -4715,6 +4717,17 @@ def make_ui(out, say, rec, romfs, dicts, stages, title_rows, pause_tab, charsel_
         except (coop_talk.CoopTalkError, ui_pack.UiPackError, sarc.SarcError, OSError, ValueError, KeyError,
                 IndexError, struct.error) as e:
             left(e, f"co-op's chat window: left out ({e}); chat stays on the banner")
+    # The banner's line across the screen (banner_wide.py): the strip its text is drawn on, stored wide. Left out on any
+    # trouble: the module sees no room and keeps its lines at the game's own width.
+    stages.start("ui-banner")
+    if pause_tab:
+        try:
+            pause_files += banner_wide.build(romfs, out_romfs, dicts, table,
+                                             lambda root, r, data: write(os.path.join(root, r), data), recompress,
+                                             log, run=ui_run)
+        except (banner_wide.BannerWideError, ui_pack.UiPackError, sarc.SarcError, OSError, ValueError, KeyError,
+                IndexError, struct.error) as e:
+            left(e, f"the banner's wide line: left out ({e}); co-op's lines keep the game's width")
     # design-chat-global-private-0143 P1 (coop_chat.py): the chat log CoopChat_00, the game's small
     # PlayerStatus3D_00 layout (never the talk window's: fix-crash-screen-alloc-null-0144) with the game's HUD text lines added, for the room's chat in the bottom left corner. Made whenever
     # the chat window is tried (after it, in the same pack run). Left out on any trouble: the module finds no
@@ -4770,7 +4783,7 @@ def make_ui(out, say, rec, romfs, dicts, stages, title_rows, pause_tab, charsel_
     stages.start("pick-icons")
     pick_files = write_pick_icons(romfs, out_romfs, dicts, table, log, game_reader) if pause_tab else []
     return {"charsel_native": charsel_files, "title_menu": title_files, "pause_menu": pause_files,
-            "coop_screen": coop_screen, "talk_window": talk_window, "chat_log": chat_log, "form_swap": form_swap,
+            "minus_tabs": minus_tabs, "coop_screen": coop_screen, "talk_window": talk_window, "chat_log": chat_log, "form_swap": form_swap,
             "form_icons": icon_files, "pick_icons": pick_files,
             "hud_icons": rogue_made.get("hud_icons", 0)}, not soft
 
@@ -4975,6 +4988,7 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
                                                                                 "pause_menu", "form_icons"))
     coop_screen, talk_window, chat_log, form_swap = (made_ui[k] for k in ("coop_screen", "talk_window", "chat_log",
                                                                           "form_swap"))
+    minus_tabs = made_ui.get("minus_tabs", False)   # (an older ui part does not say: not promised)
     pick_files = made_ui.get("pick_icons", [])   # (a ui part kept by an older make has no list: none made then)
     hud_icons = made_ui.get("hud_icons", 0)      # (design-trial-hud-icons-0152; an older ui part: none)
     if only is not None:
@@ -5115,6 +5129,7 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
         "title_rows": bool(title_rows),  # asked for (--title-rows); title_menu: what was made
         "title_menu": title_files,
         "pause_menu": pause_files,
+        "minus_tabs": minus_tabs,   # (the - menu's strip in Common has our tabs: coop_rando.cpp LayoutsWithOurs)
         "coop_screen": coop_screen,   # (co-op's own - menu screen CoopMenu_00 made: coop_menu.py)
         "talk_window": talk_window,   # (co-op's chat window CoopTalk_00 made: coop_talk.py)
         "chat_log": chat_log,   # (co-op's chat log CoopChat_00 made: coop_chat.py)

@@ -220,6 +220,39 @@ TEST_CASE("event result: the hold: a result guard waits until our result is set 
     CHECK_FALSE(h.Waits(cleared));  // only in its scene
 }
 
+TEST_CASE("event result: fix-forest-0013: a marked event's played mark is what its own asker sets") {
+    const std::string kPuzzle = "Dm_ForestTemple_0014";
+    const std::string kUnlock = "IceCavern_Room06_SilverToken_Unlock";
+    const auto solved = coop::protocol::flag_hash("ForestTemple_AmyPuzzleBoxCleard");
+    const auto unlocked = coop::protocol::flag_hash("IceCavern_Room06_Unlocked");
+    CHECK(CoopEventResult::PlayedFlag(kPuzzle) == "ForestTemple_AmyPuzzleBoxCleard");
+    CHECK(CoopEventResult::PlayedHash(kPuzzle) == solved);
+    CHECK(CoopEventResult::PlayedHash(kUnlock) == unlocked);
+    CHECK(CoopEventResult::PlayedFlag(kLadder) == "HavePlayedEvent." + kLadder);
+    CHECK(CoopEventResult::MarkerOf(kLadder) == nullptr);
+    REQUIRE(CoopEventResult::MarkerOf(kPuzzle) != nullptr);
+    CHECK(CoopEventResult::MarkerOf(kPuzzle)->writer == "Dm_ForestTemple_0013");
+
+    // Our result set: the mark lands, not the other scene's flag (which is not held at all).
+    const auto none = [](const std::string&) { return false; };
+    auto h = CoopEventResult::HoldFor("ForestTemple", {kPuzzle}, none);
+    CHECK(h.Releases(solved));
+    CHECK_FALSE(h.Releases(coop::protocol::flag_hash("HavePlayedEvent." + kPuzzle)));
+    h = CoopEventResult::HoldFor("IceCavern", {}, none);
+    CHECK(h.Waits(unlocked));  // the mark is its result guard too: one hold, one release
+    h = CoopEventResult::HoldFor("IceCavern", {kUnlock}, none);
+    CHECK(h.Releases(unlocked));
+    CHECK_FALSE(h.Waits(unlocked));
+
+    // The box puzzle's corner keeper waits while the puzzle is not SOLVED in our game (the hook's played() reads the
+    // mark), not only until the painting scene set it up: another game's pushes alone never complete ours.
+    CHECK_FALSE(CoopEventResult::FollowKeepers("ForestTemple", none).empty());
+    const auto before = CoopEventResult::FollowKeepers("ForestTemple", none).size();
+    const auto after =
+        CoopEventResult::FollowKeepers("ForestTemple", [&](const std::string& e) { return e == kPuzzle; }).size();
+    CHECK(after + 1 == before);
+}
+
 TEST_CASE("event result: the eye switch path's guards wait only for a class-asker event") {
     const auto none = [](const std::string&) { return false; };
     // GTG room 03's step switch (the trigger reads it negated): its shutter event hangs on our asker.
@@ -482,7 +515,7 @@ TEST_CASE("event result: p14: a floor another player dropped is swapped in our l
     }
     SUBCASE("another scene asks no flag") {
         flag = true;
-        s.Visit(kDodongo);
+        s.Visit(kDeku);  // no line of Gones either
         s.Flags(on, away);
         cave.Frame(s, now += 16);
         CHECK(asked == 0);
@@ -594,6 +627,52 @@ TEST_CASE("event result: no asker here: nothing set, the flags stay held") {
     CHECK_FALSE(s.Applied().contains(kLadder));
     CHECK(cave.executes == 0);
     CHECK(Noted(s.TakeNotes(), "(our asker not found; output 0: 0 set-bools, read 0 after a set on 0 frames): its flags"));
+}
+
+TEST_CASE("fix-block-waits-room-event-0152: an asker deleted by its own result's flag counts as set") {
+    // Owner, rc3, Dodongo's Cavern room 19: the other game's Room19_EventFinish landed and deleted our asker before our
+    // set; three tries missed, the played flag stayed held and the pushed block never moved here.
+    const std::string event = "DodongoCavern_Gimmick_SwitchShutter_Room19";
+    Cave cave;
+    cave.present = false;
+    CoopEventResult::Setter s(cave.Finder());
+    bool flag = true;
+    const auto on = [&](std::string_view n) { return flag && n == "DodongoCavern_Room19_EventFinish"; };
+    std::uint64_t now = 1000;
+    const auto run = [&](int frames) {
+        for (int f = 0; f < frames; ++f) {
+            s.Visit(kDodongo);
+            s.Flags(on, std::nullopt);
+            cave.Frame(s, now += 16);
+        }
+    };
+    run(1);
+    REQUIRE(s.Want(event, kDodongo));
+    SUBCASE("the flag is on: set, at once, no game call of ours") {
+        run(5);
+        CHECK(s.Applied().contains(event));
+        CHECK(cave.executes == 0);
+        CHECK(Noted(s.TakeNotes(), "our asker is gone by its own result: DodongoCavern_Room19_EventFinish"));
+        // Its played flag lands then, and no block of the room waits any more.
+        const auto none = [](const std::string&) { return false; };
+        CHECK(CoopEventResult::HoldFor(kDodongo, s.Applied(), none).Releases(CoopEventResult::PlayedHash(event)));
+        CHECK_FALSE(CoopEventResult::FollowKeepers(kDodongo, [&](const std::string& e) {
+                        return s.Applied().contains(e);
+                    }).contains(0xfc81551012767634ULL));
+    }
+    SUBCASE("the flag is off: our room may load yet, held as before") {
+        flag = false;
+        run(1500);
+        CHECK_FALSE(s.Applied().contains(event));
+        CHECK(Noted(s.TakeNotes(), "its flags stay held"));
+    }
+    SUBCASE("our asker is still here: our own set, as before") {
+        cave.asker.Build(cave.g);
+        cave.present = true;
+        run(300);
+        CHECK(s.Applied().contains(event));
+        CHECK(cave.executes > 0);
+    }
 }
 
 TEST_CASE("fix-owner-deku-blocks-resync-0152: a set that missed is tried again: our asker that loads later is set") {
@@ -805,6 +884,29 @@ TEST_CASE("event result: a wanted event is dropped once our game played it or we
     CHECK_FALSE(s.Applied().contains(kLadder));
 }
 
+TEST_CASE("event result: fix-forest-0013: our own set of a marked event's EventFinish raises its mark: still counts as set") {
+    // The mark is what our asker's EventFinish sets, so "played" turns true in the middle of our own set.
+    for (const bool deleted : {false, true}) {  // room 06's graph also deletes its asker by the mark
+        const std::string event = deleted ? "IceCavern_Room06_SilverToken_Unlock" : "Dm_ForestTemple_0014";
+        const std::string scene = deleted ? "IceCavern" : "ForestTemple";
+        Cave cave;
+        cave.asker.Build(cave.g);
+        CoopEventResult::Setter s(cave.Finder());
+        const auto played = [&](const std::string& e) { return e == event && cave.Value(1) == 1; };
+        s.Visit(scene, played);
+        REQUIRE(s.Want(event, scene));
+        std::uint64_t now = 1000;
+        for (int f = 0; f < 20 && !s.Applied().contains(event); ++f) {
+            s.Visit(scene, played);
+            cave.Frame(s, now += 16);
+            if (deleted && cave.Value(1) == 1) cave.present = false;
+        }
+        CHECK(s.Applied().contains(event));
+        CHECK(cave.executes == 2);
+        CHECK_FALSE(Noted(s.TakeNotes(), "not set here"));
+    }
+}
+
 namespace {
 constexpr std::uint64_t kGtg02Counter = 0xb1f683aa91daf209ULL;
 const std::vector<std::uint64_t> kGtg02Tokens = {0x0e741bc26e2c0697ULL, 0x1da71f60ac02ec12ULL, 0x4ab44ec9fa62841eULL,
@@ -821,7 +923,10 @@ TEST_CASE("event result: the trigger table covers silver rupees, kills and share
             if (t.kind == CoopEventResult::Trigger::key) counter = counter || t.id == kGtg02Counter;
             if (t.kind == CoopEventResult::Trigger::token && t.group == kGtg02Counter) tokens.insert(t.id);
         }
-        if (t.kind == CoopEventResult::Trigger::flag && t.name == "ForestTemple_DefeatAmy") flag = true;
+        if (t.kind == CoopEventResult::Trigger::flag && t.name == "ForestTemple_After_Appearance_TreasureChest") flag = true;
+        // fix-eye-switches-invert-bool-0153: read through an inverter, these only lower their trigger: no line
+        CHECK(t.name != "ForestTemple_AmyPuzzleBoxCleard");
+        CHECK(t.name != "ForestTemple_DefeatAmy");
         // g3-objects shares Jabu room 14's water flags: the upper switch's trigger reads one, so it waits too
         if (t.kind == CoopEventResult::Trigger::flag && t.name == "Gimmick_Insidejabujabu_Updown_MoveWater" &&
             t.event == "InsideJabuJabuBellyRoom14StepSwitch")
@@ -883,6 +988,10 @@ TEST_CASE("event result: a shared trigger flag waits until our game played the e
     REQUIRE(CoopEventResult::IsEnemyClear("ForestTemple_Room25_CandleLight_ShutterOpen"));
     CHECK_FALSE(CoopEventResult::HoldFor("ForestTemple", {}, [](const std::string&) { return false; })
                     .Waits(coop::protocol::flag_hash("ForestTemple_DefeatAmy")));
+    // the solved flag of the Forest Temple's box puzzle, which its trigger reads negated: not held for the trigger (in
+    // the temple it still waits as its event's played mark: PlayedMarkers, CoopDungeon::HeldIn)
+    CHECK_FALSE(CoopEventResult::HoldFor("ForestTemple", {}, [](const std::string&) { return false; })
+                    .Waits(coop::protocol::flag_hash("ForestTemple_AmyPuzzleBoxCleard")));
     // a class-asker event's counter: our result set this visit but the played flag not landed yet: still waits
     const auto h = CoopEventResult::HoldFor("GerudoTrainingGround", {"GerudoTrainingGround_02_SilverToken_Unlock"},
                                             [](const std::string&) { return false; });
@@ -1345,12 +1454,18 @@ TEST_CASE("fix-deku-blocks-0152: a follow keeper's step switch is known, a hamme
     // The only other one: Dodongo room 12's Amos statue. A new switch line that lets one more keeper follow shows here.
     CHECK(deku.size() == 1);
     const auto dodongo = CoopEventResult::FollowSpots("DodongoCavern");
-    CHECK(dodongo.size() == 1);
+    CHECK(dodongo.size() == 5);  // and room 19's four push blocks (fix-block-waits-room-event-0152)
+    REQUIRE(dodongo.contains(0xfc81551012767634ULL));
+    CHECK(dodongo.at(0xfc81551012767634ULL)[0] == doctest::Approx(0.3f));
+    CHECK_FALSE(dodongo.contains(0x56b7b1d67ffe622bULL));  // room 2's Armos statue: held whole
     REQUIRE(dodongo.contains(0x8342f68da2a61311ULL));
     CHECK(dodongo.at(0x8342f68da2a61311ULL)[0] == doctest::Approx(-49.0f));
-    for (const char* scene : {"FireTemple", "ForestTemple", "InsideGanonCastle", "SpiritTemple", "WaterTemple"}) {
+    for (const char* scene : {"FireTemple", "ForestTemple", "InsideGanonCastle", "SpiritTemple"}) {
         CHECK(CoopEventResult::FollowSpots(scene).empty());
     }
+    const auto water = CoopEventResult::FollowSpots("WaterTemple");
+    CHECK(water.size() == 1);
+    CHECK(water.contains(0xce77a8f0da18626cULL));  // room 14's block
 }
 
 TEST_CASE("fix-owner-dodongo-lizalfos-chest-0152: an enemy clear's kill actors as our walk shows them, one line a change") {

@@ -19,6 +19,7 @@
 #include <fmt/format.h>
 
 #include "common/logging.h"
+#include "coop/host/save_transfer.hpp"
 #include "coop/protocol/os_random.hpp"
 #include "coop_auto_press.h"
 #include "coop_game_clock.h"
@@ -89,6 +90,13 @@ constexpr std::uint64_t kCaptionState = 0x8c;         // u8: 0 cleared, 1-3 read
 constexpr std::uint64_t kCaptionLatest = 0x88;        // s32: the latest slot, -1 none
 constexpr std::uint64_t kCaptionAnySave = 0x8e;       // u8: a save exists (Continue)
 constexpr std::uint64_t kCaptionAnyMq = 0x8f;         // u8: a Master Quest save exists
+// The list's two tables, one per quest (its idle test main+0x33ad380 and its reset main+0xbb0010 walk them): {s32 count,
+// s32 places, the entries' pointers}. An entry's init is main+0xbaff10. More places with Longshot's save slots mod, which
+// points the tables at larger arrays of the same shape.
+constexpr std::uint64_t kCaptionNormal = 0x8;         // the normal game's table
+constexpr std::uint64_t kCaptionMaster = 0x48;        // Master Quest's table
+constexpr std::uint64_t kCaptionEntrySlot = 0x4;      // s32: the entry's slot in its quest, from 0
+constexpr std::uint64_t kCaptionEntryFound = 0x280;   // u8 bit 0: its file was found (a save to show)
 // The title's buttons as OpenTitle.module arranges them (CoopTitleMenu::ArrangementFor), through the functions its
 // nodes end in (read from main): SeqOneShotRequestStopAnimationScreen queues a request on the screen's queue (+0xb8),
 // which the screen's update carries out with the layout of the object at the screen's +0xf0 (CoopTitleMenu::
@@ -453,6 +461,34 @@ std::string CaptionLine(std::uint64_t mgr) {
     CoopRuntime::Read(mgr + kCaptionLatest, &latest, sizeof latest);
     return fmt::format("a save {}, a Master Quest save {}, latest slot {}", any != 0 ? "yes" : "no",
                        mq != 0 ? "yes" : "no", latest);
+}
+
+// How many slots the game's list has a place for in one of its tables (0: not read, or no table as we know it).
+int CaptionPlaces(std::uint64_t mgr, std::uint64_t table) {
+    std::int32_t count = 0;
+    if (mgr == 0 || !CoopRuntime::Read(mgr + table, &count, sizeof count)) return 0;
+    return count > 0 && count <= coop::host::save::kMaxQuestSlots ? count : 0;
+}
+
+// The slot folders the game's list has a save for (read only).
+std::vector<std::string> CaptionSaves(std::uint64_t mgr) {
+    std::vector<std::string> out;
+    for (const std::uint64_t table : {kCaptionNormal, kCaptionMaster}) {
+        const std::uint64_t entries = Read64(mgr + table + 8);
+        for (int i = 0, n = entries != 0 ? CaptionPlaces(mgr, table) : 0; i < n; ++i) {
+            const std::uint64_t entry = Read64(entries + 8 * static_cast<std::uint64_t>(i));
+            std::int32_t slot = -1;
+            std::uint8_t found = 0;
+            if (entry == 0 || !CoopRuntime::Read(entry + kCaptionEntrySlot, &slot, sizeof slot) ||
+                !CoopRuntime::Read(entry + kCaptionEntryFound, &found, 1) || (found & 1) == 0) {
+                continue;
+            }
+            if (std::string name = coop::host::save::slot_folder({table == kCaptionMaster, slot}); !name.empty()) {
+                out.push_back(std::move(name));
+            }
+        }
+    }
+    return out;
 }
 
 // One game call from the title's step: x0 back (nothing when it could not be made).
@@ -1067,7 +1103,7 @@ bool StepToggle(void* ctx, std::uint64_t screen, std::uint64_t layout, const Coo
 // Co-op's menu page on the title's own buttons (coop_title_native.h), at each step of the title: the rows' live texts,
 // the title's cursor on the selected row after a press, the typing keys for a field typed into. An older pack (no
 // placeholder): the overlay instead, as before.
-void StepNative(void* ctx, std::uint64_t screen) {
+void StepNative(void* ctx, std::uint64_t screen, const CoopModsRuntime::MatchTitle& match) {
     const CoopPauseMenu::View v = CoopPause::NativeView();
     const std::uint64_t layout = Read64(screen + kTitleLayout);
     if (layout == 0) return;
@@ -1118,8 +1154,12 @@ void StepNative(void* ctx, std::uint64_t screen) {
     }
     const bool ok = !missing && !failed;
     if (g_column.layout != layout) FindColumn(ctx, screen, layout);
+    // (the mods being matched after a public game's refusal: Join's page is still open, its hint line says it)
+    const bool match_line = match.now && !v.typing;
+    if (match_line) look.hint = match.line;
     const bool hint =
         !look.hint.empty() && g_column.hint != 0 && SetLiveText(ctx, layout, kHintSlot, look.hint) == LiveText::kSet;
+    if (match.now) g_wait_on_hint.store(hint && match_line);
     const bool list = g_native_page.load() == static_cast<int>(CoopPauseMenu::Page::kFind);
     ShowColumn(ctx, screen, look.buttons, hint, look.dim, true, CoopTitleNative::KeysFor(look, list, v.typing));
     if (ok) StepToggle(ctx, screen, layout, look);
@@ -1285,9 +1325,10 @@ void StepMenu(void* ctx, std::uint64_t screen) {
             return;
         }
     }
+    const CoopModsRuntime::MatchTitle match = CoopModsRuntime::MatchTitleLine();   // (before g_mutex)
     if (g_native_page.load() >= 0) {
-        g_wait_on_hint.store(false);
-        StepNative(ctx, screen);
+        if (!match.now) g_wait_on_hint.store(false);   // (else StepNative says whether the page's hint line has it)
+        StepNative(ctx, screen, match);
         return;
     }
     const std::uint64_t now = NowMs();
@@ -1315,7 +1356,7 @@ void StepMenu(void* ctx, std::uint64_t screen) {
         std::swap(focus, g_focus_to);
         std::swap(decide, g_decide);
         std::swap(sound, g_sound);
-        wait_line = g_wait.Line();
+        wait_line = match.now ? match.line : g_wait.Line();   // (the mods being matched: no "load any save" meanwhile)
     }
     const CoopTitleMenu::TitleMenuLook look = CoopTitleMenu::MenuFor(any_save, sub, one_start, g_live_rows.load());
     const std::uint64_t layout = Read64(screen + kTitleLayout);
@@ -1335,10 +1376,11 @@ void StepMenu(void* ctx, std::uint64_t screen) {
             host_line = CoopLobby::TitleHostLine(seen.connected && seen.host != 0, seen.host == seen.self, host_name);
         }
         // (the host's save on its way after a Join here comes first: "Loading Saria's save...", the name is data)
-        const std::string said = !wait_line.empty() ? CoopI18n::Tr(wait_line)
+        const std::string said = match.now           ? match.line
+                                 : !wait_line.empty() ? CoopI18n::Tr(wait_line)
                                  : words != nullptr  ? CoopI18n::Tr(words)
                                  : !host_line.empty() ? host_line
-                                                      : std::string();
+                                                      : match.line;   // (nothing else to say: not only in its turn)
         const bool hint = !said.empty() && layout != 0 && g_column.hint != 0 &&
                           SetLiveText(ctx, layout, kHintSlot, said) == CoopTitleMenu::LiveText::kSet;
         g_wait_on_hint.store(hint && !wait_line.empty());
@@ -1408,6 +1450,10 @@ void RefreshSaveList(void* ctx) {
     // while the game is not reading its list; the switch marks the list stale, read again just below
     if (found && CoopSave::RestageDue()) {
         const auto busy = GameCall(ctx, Main(kCaptionBusy), mgr);
+        // (a newer save taken: written first, into a slot the list has a place for; the folder is then mounted with it)
+        if (busy && (*busy & 1) == 0 && CoopSave::ImportDue()) {
+            CoopSave::ImportNewerSave({CaptionPlaces(mgr, kCaptionNormal), CaptionPlaces(mgr, kCaptionMaster)});
+        }
         if (busy && (*busy & 1) == 0) CoopSave::RestageSaveFolder();
     }
     R::Input in;
@@ -1467,6 +1513,7 @@ void RefreshSaveList(void* ctx) {
         g_list_open = g_list.pending();   // (a switch during the read: asked again at the next step, not ready)
         LOG_INFO(Core, "coop: title: save list: read again by the game after {} ms: {}", in.now_ms - asked_ms,
                  CaptionLine(mgr));
+        if (CoopSave::SaveListAwaited() && !g_list_open) CoopSave::NoteSaveList(CaptionSaves(mgr));
         if (g_menu.load()) {
             std::lock_guard lock(g_mutex);   // (the title's own menu: its look, for the new list, at the next steps)
             g_apply_until = NowMs() + kApplyForMs, g_apply_next = 0;
@@ -1535,10 +1582,18 @@ void SaveLook(const CoopLook::Look& look) {
     std::string options = kit ? ReadKitOptions() : std::string();
     std::string failed;
     CoopFileWrite::Failure why;
+    const auto had = CoopTitleMenu::IniGet(kit ? options : coop, "color");
     bool ok = !CoopLook::WriteSettings(look, coop, kit ? &options : nullptr);
     if (!ok) {
         ok = kit ? WriteKitOptions(options, &failed) : WriteText(CoopIni(), coop, &why);
         if (!kit && !ok) failed = why.file;
+    }
+    const auto given = CoopStartEnv::TheOwn().Launched("LICHII_COOP_COLOR", [](const std::string& name) -> CoopStartEnv::Value {
+        const char* v = std::getenv(name.c_str());
+        return v != nullptr ? CoopStartEnv::Value{v} : CoopStartEnv::Value{};
+    });
+    if (ok && CoopTitleMenu::ColourTaken(had, CoopTitleMenu::IniGet(kit ? options : coop, "color"), given)) {
+        CoopStartEnv::TheOwn().Take("LICHII_COOP_COLOR");   // (the player's choice, as a saved menu row)
     }
     const std::string colour = CoopLook::ColourText(look[CoopLook::Part::tunic]);
     LOG_INFO(Core, "coop: look: colour {} saved to {}{}", colour.empty() ? std::string("by player number") : colour,
@@ -2032,7 +2087,8 @@ void WatchHostSave(bool title) {
 // of Courage, CoopSave::TrialFolderReady); a test presses at once.
 static bool AutoLoadReady(bool test) {
     if (test) return true;
-    return g_auto_load_trial.load() ? CoopSave::TrialFolderReady() : CoopSave::HostSaveReady();
+    if (g_auto_load_trial.load()) return CoopSave::TrialFolderReady();
+    return CoopSave::HostSaveReady() && !CoopModsRuntime::MatchHoldsLoad();   // (the mods first, then the restart)
 }
 
 // OnPad's work; *nav: the host's save loads by itself (its presses run, or come for certain): the player's input held
@@ -2268,7 +2324,7 @@ static std::uint64_t OnPadRun(std::uint64_t buttons, std::int32_t stick[4], bool
     }
     if (open) {
         if (open_native) {
-            CoopPause::OpenNative(*open);
+            CoopPause::OpenNative(*open, true);
         } else {
             CoopPause::Open(*open);
         }
@@ -2404,14 +2460,15 @@ std::string ClientId() {
 // with the button lined up with the word), or the host's save loading ("Loading Saria's save...") without the button.
 // The title's own rows (a pack built with --title-rows): no prompt.
 std::optional<CoopDraw::TitleView> View() {
+    const CoopModsRuntime::MatchTitle match = CoopModsRuntime::MatchTitleLine();   // (before g_mutex)
     std::lock_guard lock(g_mutex);
     if (!HasScratch() || !TitleUp()) {
         return std::nullopt;
     }
-    if (const std::string line = g_wait.Line(); !line.empty()) {
+    if (const std::string line = match.now ? match.line : g_wait.Line(); !line.empty()) {
         if (g_wait_on_hint.load()) return std::nullopt;   // (on the title's own hint line: StepMenu)
         // ("Loading Saria's save..." in the player's language: the name is data)
-        return CoopDraw::TitleView{CoopI18n::Tr(line)};
+        return CoopDraw::TitleView{match.now ? line : CoopI18n::Tr(line)};
     }
     if (g_rows) {
         return std::nullopt;

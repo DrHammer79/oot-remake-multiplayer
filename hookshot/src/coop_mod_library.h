@@ -69,6 +69,7 @@ enum class Share {
     Everyone,  // every player needs the same mod (the default: it changes the game)
     Own,       // each player's own business (a HUD, a camera): not compared
 };
+// A mod's place in co-op is Counts(mod) (below): its mod.json's word, else what its files are.
 
 struct Manifest {
     std::string id;           // [a-z0-9][a-z0-9._-]{0,47}; from the folder's name without one
@@ -79,6 +80,8 @@ struct Manifest {
     std::string code;         // this system's library, a path inside the mod's folder; empty: none
     int api = 0;              // the plugin interface the code was written for (0: not said)
     Share share = Share::Everyone;
+    bool share_said = false;  // the file itself has "coop" (else `share` is only the default)
+    bool code_said = false;   // the file itself has "code" (also when it is only for the other system)
     std::vector<Setting> settings;
     // "file_select": true: the code is a save screen's file select that the title's Continue and New Game both open
     // (mod API v2 menu screens): the title's own menu then has one Start row for both (CoopTitleMenu::MenuFor).
@@ -106,12 +109,13 @@ Manifest PlainManifest(std::string_view folder_name);
 // write_mod_toml: id "local/<the seed folder's name in lower case>", name, version, description; an old mod.json is
 // deleted). Longshot 4 then names the seed's row by that id (loader/mod.rs find_mods), no longer local/<folder>.
 inline constexpr const char* kTomlManifestFile = "mod.toml";
-// What co-op reads of a mod.toml: its top-level "id", "name" and "version" strings (the first of each, before any
+// What co-op reads of a mod.toml: its top-level "id", "name", "version" and "order" strings (the first of each, before any
 // [table]); a key that is not there, or not a plain one-line string, is empty. Not a TOML reader: Longshot's is.
 struct TomlManifest {
     std::string id;
     std::string name;
     std::string version;
+    std::string order;   // "last": below every mod that does not say so, so its files win (loader/mod.rs put_last)
 };
 TomlManifest ReadTomlManifest(std::string_view text);
 // Whether a mod.toml id can be a Longshot row's id as co-op sends it: "<owner>/<name>", both parts non-empty, of
@@ -135,11 +139,32 @@ struct Mod {
     std::filesystem::path code;     // the library to load, checked to be a file inside the folder; empty: none
     std::string problem;            // why its mod.json or its code is left out, in plain English; empty: fine
     std::string toml_id;            // its mod.toml's id when TomlIdOk (Longshot 4 names its row so); empty: none
+    bool loads_last = false;        // that mod.toml says order = "last"
+    // Its files alone (LooksOnly): game files that are all of an own kind (OwnKind), no code or script, no other folder
+    // Longshot loads (exefs, cheats, patches, ...). Then `look_files` is how many. Else `world_file` is the first other
+    // thing found ("exefs", "code", a romfs path in lower case; empty: no game files at all).
+    bool looks_only = false;
+    std::size_t look_files = 0;
+    std::string world_file;
 };
 
+// Whether a game file (`key`: its romfs path, lower case, '/') is only looks, sound, screens or texts, so it cannot
+// change the world the players share (docs/mods.md "Mods in co-op"). The one table of these kinds.
+bool OwnKind(std::string_view key);
+// Who needs the mod in a co-op game: what its mod.json says, else Own for a looks-only mod and Everyone for any other.
+Share Counts(const Mod& mod);
+// Whether a guest's mod is matched to the host's: one that counts for everyone; and one that is the guest's own only by
+// its files, when the host lists it all the same (a host before 0.15.2 lists every mod): as with two such games.
+bool Matched(const Mod& mod, bool host_lists_it);
+// The mod's place in co-op as the log says it: "looks or sound only (12 files)", "counts for everyone: rsdb/x.byml".
+std::string CountsLine(const Mod& mod);
+// The same for the player, the help of the mod's row in the Mods tab; empty when there is nothing to say (no game files).
+std::string CountsNote(const Mod& mod);
+
 // Every mod under the folder, sorted by name as Hookshot sorts them. As host/mods.c finds them (a folder holding a
-// romfs or exefs folder, at most four levels down, names starting with '.' skipped), and also a folder holding a
-// mod.json (a code-only mod), and the folders Hookshot's own '-' / '_' rule turns off. Two mods with one id: the
+// romfs or exefs folder, at most four levels down, names starting with '.' and the kit's own make and keep folders
+// skipped, hos_coop_mods_kit_folder), and also a folder holding a mod.json (a code-only mod), and the folders
+// Hookshot's own '-' / '_' rule turns off. Two mods with one id: the
 // later one gets a problem and "<id>-2". A folder that cannot be read is skipped.
 std::vector<Mod> Scan(const std::filesystem::path& mods_root);
 

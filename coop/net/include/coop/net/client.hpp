@@ -638,6 +638,8 @@ class Client {
   State state() const { return state_; }
   // The player number from the last WELCOME, 0 before.
   std::uint8_t player_number() const { return player_number_; }
+  // The server's time in that same WELCOME, 0 before: made object ids count on from it (docs/objects.md).
+  std::uint64_t welcome_server_time_us() const { return welcome_server_us_; }
   // From the PINGs since the last WELCOME; nothing before the first sample.
   std::optional<std::uint64_t> round_trip_us() const { return clock_.round_trip_us(); }
   std::optional<std::int64_t> clock_offset_us() const { return clock_.offset_us(); }
@@ -688,6 +690,11 @@ class Client {
   // received). While on, no world message is sent or taken in; race_dropped() counts them.
   bool race() const { return race_; }
   std::size_t race_dropped() const { return race_dropped_; }
+  // fix-own-save-host-flags-0153: this guest still plays its own file, not the session's (the hook says when it
+  // changes): the live world is neither sent nor taken in (coop::protocol::own_file_private). Kept over a reconnect.
+  void set_own_file(bool on) { own_file_ = on; }
+  bool own_file() const { return own_file_; }
+  std::size_t own_file_dropped() const { return own_file_dropped_; }
   // A Trial of Courage run is its own world (coop/protocol/scene_world.hpp, rca-trial-bystander-0144 fix 5): the hook
   // sets it every frame (its game plays its run file). Scenes go out as the wire has them and come in as this game
   // holds them (the other world's "~" + name). A TIME_OF_DAY from a player whose newest sample is in the other world
@@ -756,6 +763,7 @@ class Client {
   protocol::Error last_check_error_ = protocol::Error::none;
   bool ever_welcomed_ = false;
   std::uint8_t player_number_ = 0;
+  std::uint64_t welcome_server_us_ = 0;  // set with player_number_
 
   bool address_known_ = false;
   std::uint32_t address_host_ = 0;  // ENet's form, network byte order
@@ -850,6 +858,8 @@ class Client {
   void send_ring(std::uint64_t now);
   bool race_ = false;
   std::size_t race_dropped_ = 0;
+  bool own_file_ = false;
+  std::size_t own_file_dropped_ = 0;
   bool run_world_ = false;
   // Each player's world as its newest sample named it on the wire: 0 not known, 1 the story, 2 a run.
   std::array<std::uint8_t, protocol::kMaxPlayers + 1> world_of_{};

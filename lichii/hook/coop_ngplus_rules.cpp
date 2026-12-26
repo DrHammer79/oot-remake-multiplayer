@@ -8,6 +8,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "coop/protocol/difficulty.hpp"
 #include "coop_ngplus.h"
@@ -100,6 +101,46 @@ bool NewFileNow(const FileMark& m) {
         now = true;   // (its load came first: a load and the opening in one frame are a new file)
     }
     return now;
+}
+
+std::optional<std::vector<std::uint8_t>> SayLevel(std::uint8_t& said, std::uint8_t level) {
+    if (level == said) {
+        return std::nullopt;
+    }
+    said = level;
+    return level == 0 ? std::vector<std::uint8_t>{} : std::vector<std::uint8_t>{level};
+}
+
+Where WhereNow(bool connected, bool hosts_rules, bool no_host) {
+    if (!connected) {
+        return Where::alone;
+    }
+    if (no_host) {
+        return Where::no_host;
+    }
+    return hosts_rules ? Where::host : Where::guest;
+}
+
+std::string WhereLine(Where where, int level) {
+    if (level <= 0) {
+        return {};
+    }
+    if (where == Where::no_host) {
+        return "New Game+ " + std::to_string(level) +
+               " does not count on this server (it has no host): enemies stay as the server sets them.";
+    }
+    if (where == Where::guest) {
+        return "New Game+: the host's level counts here, not your " + std::to_string(level) + ".";
+    }
+    return {};
+}
+
+std::string LineToSay(std::optional<Told>& told, Told now) {
+    if (told == now) {
+        return {};
+    }
+    told = now;
+    return WhereLine(now.where, now.level);
 }
 
 std::optional<std::int32_t> HeartsToGive(const Give& g) {

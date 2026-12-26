@@ -1771,9 +1771,9 @@ $script:KitLocalVramFloorMB = 4096   # (Longshot's own floor: 4 GB of video memo
 # the games start with their share. Test-KitLocalVramRefused is the one place that reads it.
 $script:KitLocalVramRefuse = $true
 # The hookshot/PIN-v4 commit whose gpu/vk/vk_memory.cpp test_vram_bytes was checked to read RX_VK_TEST_VRAM_MB (local_coop_test
-# goes red on a bump until it is checked again: the switch is a diag one, gpu/vk/switches.def:812; v4.2.0: vk_memory.cpp:5867, its
-# callers vk_main.cpp:1097, :2531 and vk_vma.cpp:45, :1185, the same ones as v4.1.0's).
-$script:KitLocalVramPin = '2843429fdafdd77a169afefc09841704d680a788'
+# goes red on a bump until it is checked again: the switch is a diag one, gpu/vk/switches.def:820; v4.3.0 and v4.3.1: vk_memory.cpp:6183, its
+# callers vk_main.cpp:1178, :2627 and vk_vma.cpp:45, :1232, the same ones as v4.2.0's and v4.1.0's).
+$script:KitLocalVramPin = 'd5018a967f6b31bc1f1663e3f2c43ec5efc2a961'
 
 # The card the games share: the largest adapter of Get-KitGpuMemory with 1 GB or more, $null when none (integrated only,
 # unreadable).

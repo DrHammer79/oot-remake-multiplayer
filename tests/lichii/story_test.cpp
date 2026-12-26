@@ -12,6 +12,7 @@
 
 #include "coop_chests.h"
 #include "coop_dungeon.h"
+#include "coop_fight_count.h"
 #include "coop_quests.h"
 #include "coop_scrub_sale.h"
 #include "coop_shop_sale.h"
@@ -286,6 +287,20 @@ TEST_CASE("story: a group that met Zelda before the meeting's flag was shared ge
     CHECK_FALSE(CoopStory::ZeldaMetMend(false, false));  // not met yet: the event must still play
     CHECK_FALSE(CoopStory::ZeldaMetMend(std::nullopt, false));
     CHECK_FALSE(CoopStory::ZeldaMetMend(true, std::nullopt));
+}
+
+TEST_CASE("story: a joiner behind the group's arrival in the Deku Tree gets Navi's guide (the D-pad)") {
+    namespace n = CoopStory::navi;
+    CHECK(n::kArrival == host::flag_hash("HavePlayedEvent.Dm_Deku_0000"));
+    CHECK(n::kGuide == host::flag_hash("ActionGuide_IsEnd.Navi"));
+    CHECK(CoopStory::Find(n::kArrival) != nullptr);  // shared, so the door skips the arrival
+    CHECK(CoopStory::Find(n::kGuide) == nullptr);    // each player's own
+    CHECK(CoopStory::NaviGuideMend(true, true, false));
+    CHECK_FALSE(CoopStory::NaviGuideMend(false, true, false));  // alone: the game's own way
+    CHECK_FALSE(CoopStory::NaviGuideMend(true, true, true));
+    CHECK_FALSE(CoopStory::NaviGuideMend(true, false, false));  // not there yet: the arrival must still play
+    CHECK_FALSE(CoopStory::NaviGuideMend(true, std::nullopt, false));
+    CHECK_FALSE(CoopStory::NaviGuideMend(true, true, std::nullopt));
 }
 
 TEST_CASE("story: a scene one player saw counts as seen for the other (issue 173)") {
@@ -757,6 +772,82 @@ std::vector<const CoopStory::Effect*> Due(const std::map<std::uint32_t, bool>& b
 
 } // namespace
 
+TEST_CASE("story: Ruto met by one player does not start the meeting again for the other, each way (jabu-meetruto)") {
+    constexpr const char* kMeet = "HavePlayedEvent.Get_StoneOfWater_MeetRuto";
+    REQUIRE(CoopStory::Find(host::flag_hash(kMeet)) != nullptr);
+    // Its trigger areas read it live, so it is never held in the dungeon, and it is no event told to the others to play
+    // (the old black screen): both are what coop_dungeon.cpp's played flags get.
+    CHECK_FALSE(CoopDungeon::HeldIn(host::flag_hash(kMeet)).has_value());
+    CHECK(CoopDungeon::EventOf(host::flag_hash(kMeet)).empty());
+    // What else the event sets: shared, or given by the effects.
+    std::optional<host::SharedFlags> list;
+    CoopDungeon::Merge(list, true);
+    CoopStory::Merge(list, true);
+    for (const char* name : {kMeet, "InsideJabuJabuBelly_HoleDelete", "InsideJabuJabuBelly_HoleOpend",
+                             "InsideJabuJabuBelly_Room02_RemoveLightRig"}) {
+        CHECK_MESSAGE(list->contains(Key(name)), name);
+    }
+    const auto* first = FindEffect("Get_StoneOfWater_MeetRuto", "Meet_Ruto_First");
+    REQUIRE(first != nullptr);
+    CHECK(first->value);
+    for (const bool a_meets : {true, false}) {
+        Game a;
+        Game b;
+        a.set(Key(kMeet), 0);
+        b.set(Key(kMeet), 0);
+        host::FlagWatcher wa(*list, host::FlagRole::player);
+        host::FlagWatcher wb(*list, host::FlagRole::player);
+        wa.frame(a);
+        wb.frame(b);
+        Game& from = a_meets ? a : b;
+        Game& to = a_meets ? b : a;
+        from.set(Key(kMeet), 1);
+        const auto out = (a_meets ? wa : wb).frame(from);
+        REQUIRE(out.size() == 1);
+        proto::Message m;
+        REQUIRE(proto::decode(out[0].bytes, m) == proto::Error::none);
+        const auto* set = std::get_if<proto::FlagSet>(&m);
+        REQUIRE(set);
+        (a_meets ? wb : wa).receive(proto::Message{proto::FlagState{1, set->flags}});
+        (a_meets ? wb : wa).frame(to);
+        CHECK(to.get(Key(kMeet)) == 1);
+    }
+}
+
+TEST_CASE("story: a group that met Ruto before the meeting's flag was shared gets it (jabu-meetruto)") {
+    namespace r = CoopStory::ruto;
+    CHECK(r::kMet == host::flag_hash("HavePlayedEvent.Get_StoneOfWater_MeetRuto"));
+    CHECK(r::kHoleOpen == host::flag_hash("InsideJabuJabuBelly_HoleOpend"));
+    CHECK(r::kQuest == host::flag_hash("Step_Get_StoneOfWater"));
+    for (const char* step : {"Step10", "Step11", "Step12", "Step13", "Step13_01", "Step14", "Complete"}) {
+        CHECK_MESSAGE(CoopStory::RutoMetMend(true, host::flag_hash(step), false), step);
+        CHECK_FALSE_MESSAGE(CoopStory::RutoMetMend(true, host::flag_hash(step), true), step);
+    }
+    for (const char* step : {"NotReady", "Ready", "Step07", "Step09"}) {  // not met yet: the event must still play
+        CHECK_FALSE_MESSAGE(CoopStory::RutoMetMend(true, host::flag_hash(step), false), step);
+    }
+    CHECK_FALSE(CoopStory::RutoMetMend(false, host::flag_hash("Step10"), false));
+    CHECK_FALSE(CoopStory::RutoMetMend(std::nullopt, host::flag_hash("Step10"), false));
+    CHECK_FALSE(CoopStory::RutoMetMend(true, std::nullopt, false));
+    CHECK_FALSE(CoopStory::RutoMetMend(true, host::flag_hash("Step10"), std::nullopt));
+}
+
+TEST_CASE("story: Meg starts again after a wipe, her fight started but her scene not played in the save (meg-wipe)") {
+    namespace m = CoopStory::meg;
+    CHECK(m::kStarted == host::flag_hash("ForestTemple_MegBattleStart"));
+    CHECK(m::kBeaten == host::flag_hash("ForestTemple_DefeatMeg"));
+    CHECK(m::kPlayedName == "HavePlayedEvent." + std::string(m::kStart));
+    CHECK(CoopStory::MegStartMend("ForestTemple", true, false, false, false));  // Try Again: the group's 1, our own 0
+    CHECK_FALSE(CoopStory::MegStartMend("ForestTemple", true, false, false, true));   // joined late instead
+    CHECK_FALSE(CoopStory::MegStartMend("ForestTemple", false, false, false, false));  // not started: the scene plays
+    CHECK_FALSE(CoopStory::MegStartMend("ForestTemple", true, true, false, false));    // beaten
+    CHECK_FALSE(CoopStory::MegStartMend("ForestTemple", true, false, true, false));    // nothing to mend
+    CHECK_FALSE(CoopStory::MegStartMend("HyruleField", true, false, false, false));    // may still join it late
+    CHECK_FALSE(CoopStory::MegStartMend("ForestTemple", std::nullopt, false, false, false));
+    CHECK_FALSE(CoopStory::MegStartMend("ForestTemple", true, std::nullopt, false, false));
+    CHECK_FALSE(CoopStory::MegStartMend("ForestTemple", true, false, std::nullopt, false));
+}
+
 TEST_CASE("story effects: the owl's HyruleField_ArriveEntrance, which starts the clock, is one (row 129)") {
     const auto* owl = FindEffect("HyruleField_Goto_HyruleCastle_Kaepora", "HyruleField_ArriveEntrance");
     REQUIRE(owl != nullptr);
@@ -1105,6 +1196,9 @@ TEST_CASE("story: the clock gate's two flags are on no shared list (docs/time.md
     CHECK(host::flag_hash("HyruleField_ArriveEntrance") == 0x804aec99u);
     CHECK_FALSE(all->contains(Key("HrlField_HasEnteredFirstTime_Adult")));
     CHECK_FALSE(all->contains(Key("HyruleField_ArriveEntrance")));
+    // The fight's player count (coop_fight_count.h): each game writes its own, no game ever gets another's.
+    CHECK(host::flag_hash(CoopFightCount::kFlag) == CoopFightCount::kFlagHash);
+    CHECK_FALSE(all->contains(host::FlagKey(CoopFightCount::kFlagHash, std::uint16_t{0})));
 }
 
 TEST_CASE("story: saved overworld results no list named are shared, a player's own stay out (sync-holes sweep p3)") {

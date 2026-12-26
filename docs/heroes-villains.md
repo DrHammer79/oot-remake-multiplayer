@@ -22,7 +22,8 @@ in a session. One page, three parts turned by its Page row:
   played again the same way.
 
 It cannot be on together with Race mode. A guest sees the same page with the host's values, fixed. Solo play never
-needs the page. The host can also type `/hv start`, `/hv start alone` or `/hv stop`.
+needs the page. The host can also type `/hv start`, `/hv start alone` or `/hv stop`; a start the
+check refuses says the first reason, and a guest who types one reads that only the host can.
 
 **What a player can do** (the spirit's climbing and text boxes, the hidden Link and the longer kind list are in from
 0.14.3):
@@ -651,7 +652,8 @@ every host option above (Villain lives, Hero respawns, bonus life, friendly fire
     and moves on A's screen when B flies; no plain Link of B on either screen.
 17. U14 and U15, flight: B as a spirit: the stick flies along the camera, X rises, B sinks, B does not fall; Y, R,
     items and the shield do nothing; A acts only where Link would crawl or climb. Back to Hero: B falls again.
-18. U13 hop: B presses the left stick: B appears beside A; a second press within the host's hop wait does nothing.
+18. U13 hop: B presses the left stick: B appears beside A; a second press within the host's hop wait
+    moves nobody and prints `Hop: wait N s`; with no Hero to go to, `Hop: no Hero to go to right now`.
 19. U12 doors: B flies into a closed `Obj_Door*` or a shutter: B is on the other side (log `coop: hv spirit:`).
 20. Spirit code: `lichii/hook/coop_hv_spirit_game.{h,cpp}` (pad filter, flight, hop, doors, the fairy copy 1 m up;
     test `tests/lichii/hv_spirit_test.cpp`). A boss door that holds says

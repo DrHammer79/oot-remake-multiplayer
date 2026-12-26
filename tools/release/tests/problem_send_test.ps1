@@ -546,6 +546,18 @@ $evGpu = @((Get-ProblemDevLostLines $evRec @($evLog)).Gpu)
 $evMiss = @(@($script:DevLostGpuFirst) + @($script:DevLostGpuLast) | Where-Object { $p = $_; -not @($evGpu | Where-Object { $_.Contains($p) }).Count })
 Check ($evMiss.Count -eq 0 -and $evGpu.Count -le $script:DevLostGpuMax) "evidence: every device-lost line is kept (missing: $($evMiss -join ', '))"
 Check (@('vk: device lost: heaps:', 'vk: device lost: give-backs:', 'vk: device lost: sparse:' | Where-Object { $script:DevLostGpuLast -notcontains $_ }).Count -eq 0) 'evidence: the heaps, give-backs and sparse lines are among them'
+# (fix-devlost-w5700-record-r3-0153, row 2262: the mesh fallback's refused growth, with a later 'vk: fallback:' line, and its last cuts)
+$mfLog = New-Log 'longshot_log.41.txt' '77777777777777777777777777777777' (@('[hos host] vulkan: GPU: Test 5700',
+    '[hos GameMain] vk: fallback: the mesh records area grows from 32 MB to 64 MB for a recording thread',
+    '[hos GameMain] vk: mesh fallback cuts so far (600 frames): 1 mesh workgroups',
+    '[hos GameMain] vk: mesh fallback cuts so far (1200 frames): 2 mesh workgroups',
+    # (the renderer's own words: they name the cuts line, which must not take its place)
+    '[hos GameMain] vk: fallback: the mesh records area stays 64 MB, not 128 MB: 3197 MB of the GPU''s memory in use, 2877 MB allowed; what does not fit is cut, and counted (vk: mesh fallback cuts); asked again in 600 frames',
+    '[hos GameMain] vk: fallback: 0000000000000001''s descriptors built again after a dispatch') + @(1..70 | ForEach-Object { "[hos host] line $_" }) +
+    @('[hos Presentation Thread] error: VK_ERROR_DEVICE_LOST (VkResult -4)'))
+$mfGpu = (Get-ProblemDevLostLines $evRec @($mfLog)).Gpu -join "`n"
+Check ($mfGpu -match 'area stays 64 MB' -and $mfGpu -match 'built again' -and $mfGpu -match '1200 frames' -and $mfGpu -notmatch 'area grows|\(600 frames' -and $mfGpu -match 'Test 5700') "evidence: the mesh fallback's last records area, other and cuts lines ($mfGpu)"
+Remove-Item -LiteralPath $mfLog -Force
 Remove-Item -LiteralPath $evRec, $evLog -Force
 
 # tooling-devlost-send-0141: an unclean-*.txt record with 'log_tail_device_lost: yes' is sent like a crash record (once); any other is not
@@ -595,7 +607,25 @@ Check ($nj -notmatch 'Saria' -and $nj -match '<name> fell') 'the note: a player'
 Check ($nj -notmatch '192\.168' -and $nj -match '<lan-1>') 'the note: an IP address masked'
 Check ($nj -notmatch 'Testuser' -and $nj -notmatch 'TESTPC' -and $nj -match '<user>' -and $nj -match '<pc>') 'the note: user and PC names masked'
 Check ($nj -notmatch 'ABCDE' -and $nj -match '\(removed\)') 'the note: an invite code masked'
-Check ($nj -notmatch 'duckdns' -and $nj -match '\(a part with an address was left out\) The end') 'the note: a part with a host name left out, the rest kept'
+Check ($nj -notmatch 'duckdns' -and $nj -match 'My server is <address>! The end') 'the note: a host name masked, the words beside it kept'
+# (the same words and answers as test_problem_report_py.py test_address_words)
+foreach ($c in @(
+        @('TEST text a.b@example.com and the door shut', 'TEST text <address> and the door shut'),
+        @('Mail me: me@home, or see (www.example.org/x?y=1).', 'Mail me: <address>, or see <address>).'),
+        @('Join myhost:27510 then 203.0.113.9:27510 failed', 'Join <address> then <public-1>:27510 failed'),
+        @(([string][char]0x95E8 + 'example.com' + [char]0x5F00), ([string][char]0x95E8 + '<address>' + [char]0x5F00)),
+        @(('Sur b' + [char]0xFC + 'cher.example.com la porte'), 'Sur <address> la porte'),
+        @('See https://myhost.example.org/x?y=1 or http://nas/x now', 'See <address> or <address> now'),
+        @('At my_host.example.org, a/host.example.org and host.example.org- too', 'At <address>, <address> and <address> too'),
+        @('Shared on \\MYNAS\share\x and v203.0.113.9 twice', 'Shared on <address> and <address> twice'),
+        @(('Sur caf' + [char]0xE9 + '.example ou ' + [char]0xE9 + '.example.com la'), 'Sur <address> ou <address> la'),
+        @(('To a.b@' + [char]0x4F8B + ' or host' + [char]0x200B + '.example.org now'), ('To <address>' + [char]0x4F8B + ' or <address> now')),
+        @((-join [char[]](0xFF12, 0xFF10, 0xFF13, 0xFF0E, 0xFF10, 0xFF0E, 0xFF11, 0xFF11, 0xFF13, 0xFF0E, 0xFF19) + ' fell'), '<public-1> fell'),
+        @('It fell...then mods/foo.zip and/or v0.15.2 broke', 'It fell...then mods/foo.zip and/or v0.15.2 broke'),
+        @('Look in coop.ini and longshot_log.txt @ the door', 'Look in coop.ini and longshot_log.txt @ the door'))) {
+    $got = (@(Protect-ProblemNoteText $c[0] $null 'Testuser' 'TESTPC-01') -replace '^Note: ', '') -join ' '
+    Check ($got -ceq $c[1]) "the note: '$($c[1])' (got '$got')"
+}
 $long = @(Protect-ProblemNoteText (('word ' * 200) + 'TAIL') $null 'Testuser' 'TESTPC-01')
 Check ((($long -replace '^Note: ', '') -join ' ').Length -le 500 -and ($long -join ' ') -notmatch 'TAIL') 'the note: 500 characters at most'
 Check (@(Protect-ProblemNoteText "  `r`n`t  " $null).Count -eq 0) 'the note: only spaces is nothing'
