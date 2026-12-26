@@ -62,6 +62,26 @@ TEST_CASE("story elite: the short name") {
     CHECK(CoopStoryElite::ShortName("Enemy_Keese").empty());
 }
 
+TEST_CASE("story elite: it dies once, and only if it was seen alive") {
+    CoopStoryElite::Deaths deaths;
+    CHECK_FALSE(deaths.Step(1, 0));   // joined after it died
+    CHECK_FALSE(deaths.Step(1, 20));
+    CHECK(deaths.Step(1, 0));
+    CHECK_FALSE(deaths.Step(1, 0));
+    CHECK_FALSE(deaths.Step(1, 20));  // the area loaded again
+    CHECK(deaths.Step(1, -4));
+}
+
+TEST_CASE("story elite: the heart is above the place and kept a while") {
+    CoopStoryElite::Hearts hearts;
+    hearts.Add({1.0f, 2.0f, 3.0f}, 1000);
+    REQUIRE(hearts.Step(1000).size() == 1);
+    CHECK(hearts.Step(1000)[0].at[1] == doctest::Approx(2.0f + CoopStoryElite::kHeartLiftM));
+    hearts.Bound(1, 0xabc);
+    CHECK(hearts.Step(1000 + CoopStoryElite::kHeartKeepMs - 1)[0].address == 0xabc);
+    CHECK(hearts.Step(1000 + CoopStoryElite::kHeartKeepMs).empty());
+}
+
 TEST_CASE("story elite: the board gives a name only to a listed actor") {
     CoopStoryElite::Board board;
     board.Set({{5, "Gibdo"}});

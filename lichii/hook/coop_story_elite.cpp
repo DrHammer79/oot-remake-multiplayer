@@ -92,4 +92,28 @@ Board& TheBoard() {
     return board;
 }
 
+bool Deaths::Step(std::uint64_t hash, std::int32_t life) {
+    if (life > 0) {
+        alive_.insert(hash);
+        return false;
+    }
+    return alive_.erase(hash) != 0;
+}
+
+void Hearts::Add(std::array<float, 3> at, std::uint64_t now_ms) {
+    at[1] += kHeartLiftM;
+    hearts_.push_back({++made_, 0, at, now_ms});
+}
+
+void Hearts::Bound(std::uint64_t number, std::uint64_t address) {
+    for (Heart& h : hearts_) {
+        if (h.number == number) h.address = address;
+    }
+}
+
+const std::vector<Heart>& Hearts::Step(std::uint64_t now_ms) {
+    std::erase_if(hearts_, [now_ms](const Heart& h) { return now_ms - h.since_ms >= kHeartKeepMs; });
+    return hearts_;
+}
+
 }  // namespace CoopStoryElite

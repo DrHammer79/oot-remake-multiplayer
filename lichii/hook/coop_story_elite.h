@@ -38,6 +38,9 @@ std::uint64_t Percents(std::string_view name, std::uint64_t hash, const CoopDiff
 
 // ---- The extras: the name on the hearts line, a heart of one's own, the gold colour, the Captain's death stagger ----
 
+inline constexpr std::uint64_t kHeartReleaseMs = 5000;   // the heart's create is asked and then let go this long
+inline constexpr std::uint64_t kHeartKeepMs = 30000;     // and kept out of the drop share this long
+inline constexpr float kHeartLiftM = 0.5f;               // above the elite's place
 
 // "ReDead" or "Gibdo" (the game's own names of them), "" for another actor.
 std::string_view ShortName(std::string_view actor);
@@ -54,5 +57,35 @@ private:
     std::map<std::uint64_t, std::string> elites_;
 };
 Board& TheBoard();
+
+// An elite dies once: seen alive (life > 0), then seen with none. One never seen alive (joined late) does not.
+class Deaths {
+public:
+    bool Step(std::uint64_t hash, std::int32_t life);
+    void Reset() { alive_.clear(); }
+
+private:
+    std::set<std::uint64_t> alive_;
+};
+
+// The heart each game makes of its own where an elite died (never told to the others).
+struct Heart {
+    std::uint64_t number = 0;    // from 1, for the director's key
+    std::uint64_t address = 0;   // its actor once the director made it
+    std::array<float, 3> at{};
+    std::uint64_t since_ms = 0;
+};
+class Hearts {
+public:
+    void Add(std::array<float, 3> at, std::uint64_t now_ms);
+    void Bound(std::uint64_t number, std::uint64_t address);
+    // The ones still kept (older than kHeartKeepMs are dropped).
+    const std::vector<Heart>& Step(std::uint64_t now_ms);
+    void Reset() { hearts_.clear(); }
+
+private:
+    std::vector<Heart> hearts_;
+    std::uint64_t made_ = 0;
+};
 
 }  // namespace CoopStoryElite
