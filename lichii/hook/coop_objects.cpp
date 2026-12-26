@@ -59,6 +59,8 @@
 #include "coop_dungeon.h"
 #include "coop_life_gauge.h"
 #include "coop_strike.h"
+#include "coop_barinade_spin.h"
+#include "coop_enhance_game.h"
 #include "coop_gold_mode.h"
 #include "coop_gs_item.h"
 #include "coop_caller_orders.h"
@@ -4088,6 +4090,7 @@ public:
                 CoopBossShots::TheTable().Leave();       // no owner or copy: no shot is sent or counted
                 sharing_ = false;
             }
+            CoopBarinadeSpin::TheSpin().Set({});  // no session: the game's own throw
             if (!scene || scene->empty()) {
                 CoopBossNative::TheTable().DropReleased();  // meg-wipe-0153: a load: a released boss is gone
             }
@@ -5384,6 +5387,7 @@ public:
             PlanRogue(system, r, *scene, self, seen, enemies);  // Trial of Courage P0: returns at once, dev switch off
             PlanTokens(enemies);
             PlanRaised(enemies);
+            PlanBarinade(server_now_us, seen);
             CoopSpawn::TheDirector().SetEnemies(main_, std::move(enemies));
         }
         for (const auto& note : sync_.TakeNotes()) {
@@ -6759,6 +6763,8 @@ private:
             CoopBossShots::TheTable().Reset();   // its block and bosses were the old game's
             extras_.Reset();  // difficulty: that run's extra enemies are gone with it
             horde_.Reset();
+            CoopBarinadeSpin::TheSpin().Set({});
+            barinade_fight_ = false;
             rogue_.Reset();  // Trial of Courage P0: the dev command's too
             CoopRoguePropGame::TheProps().Reset();
             CoopDrops::SetLocalPickups({});
@@ -10168,6 +10174,44 @@ private:
         return IsRolled(name) || IsHatchingEgg(name) || IsHatchling(name) || IsAnnounced(name) || IsOwnPuzzle(name) ||
                IsFish(name);
     }
+    // Barinade's jellyfish (coop_barinade_spin.h): whom they are dealt to; the module writes it as he spins.
+    void PlanBarinade(u64 server_now_us, const std::vector<Seen>& seen) {
+        const CoopEnhance::Key barinade{CoopEnhance::Kind::boss_room, CoopBarinadeSpin::kBarinadeRoom};
+        const bool there = std::any_of(seen.begin(), seen.end(), [](const Seen& s) {
+            return s.name == CoopBarinadeSpin::kBarinade && !(s.life && s.life->life <= 0);
+        });
+        std::vector<CoopBarinadeSpin::Spot> dealt;
+        if (there) {
+            barinade_fight_ = true;
+            if (CoopEnhance::ForFight(barinade).on) {
+                for (const auto& [number, at] : FitPlayers(server_now_us)) {
+                    dealt.push_back({number, at[0], at[1], at[2]});
+                }
+            }
+        } else if (std::exchange(barinade_fight_, false)) {
+            CoopEnhance::End(barinade);
+        }
+        const bool was = CoopBarinadeSpin::TheSpin().On();
+        const std::size_t dealt_to = dealt.size();
+        CoopBarinadeSpin::TheSpin().Set(std::move(dealt));
+        if (!was && CoopBarinadeSpin::TheSpin().On()) {
+            LOG_INFO(Core, "coop: barinade: his jellyfish are dealt to {} players", dealt_to);
+        }
+    }
+    // The players of our scene who can act now, our own Link among them, by number: not one downed, away or gone.
+    std::vector<std::pair<u8, std::array<float, 3>>> FitPlayers(u64 server_now_us) const {
+        std::vector<std::pair<u8, std::array<float, 3>>> out;
+        if (player_ && CoopDbno::OurState() == CoopDbno::State::up) {
+            out.push_back({sync_.Self(), {(*player_)[0], (*player_)[1], (*player_)[2]}});
+        }
+        const u32 unfit = CoopPuppet::UnfightablePlayers();
+        for (const auto& [number, p] : sync_.OtherPlacesHere(server_now_us)) {
+            if (number >= 32 || (unfit & (1u << number)) == 0) {
+                out.push_back({number, {p[0], p[1], p[2]}});
+            }
+        }
+        return out;
+    }
     void PlanExtras(const std::string& scene, const std::vector<Seen>& seen, std::vector<CoopSpawn::Copy>& enemies) {
         std::vector<CoopDifficulty::Extras::Original> originals;
         bool boss = false;
@@ -13189,6 +13233,7 @@ private:
     CoopDifficulty::Extras extras_{CoopDifficulty::AreaOf, SpecialForExtras};
     bool extras_loaded_ = false;  // our game was without its Link since the last walk (Extras::Loaded)
     bool rogue_props_loaded_ = false;  // the same for the run's props (CoopRoguePropGame::Walk::loaded)
+    bool barinade_fight_ = false;
     CoopDifficulty::Horde horde_;    // difficulty: the night horde we made beside our own rolls
     // Trial of Courage P0 (coop_rogue_spawn.h): only with LICHII_COOP_ROGUE_DEV=1; off, none of these is touched.
     const bool rogue_dev_ = CoopRogueEffectsGame::DevOn();
