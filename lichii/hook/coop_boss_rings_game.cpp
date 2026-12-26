@@ -170,7 +170,7 @@ void Frame(const std::optional<std::string>& scene, const std::optional<Vec3>& p
         over = g.attempt.Over(visit);
         const bool living = g.living_us != 0 && in.now_us - g.living_us < kWalkOldUs;
         if (boss && QuartersOf(boss->row) != 0 && living && g.scene == *scene &&
-            (boss->room == nullptr || (CoopBoss::Fighting() && CoopBoss::StillInside(*boss->room, *position)))) {
+            (boss->room == nullptr || (CoopBoss::Fighting() && CoopBoss::StillInside(*boss->room, VecOf(*position))))) {
             in.boss = boss->row;
             in.judged = g.judged;
             in.cutscene = event_running || g.cause.event;
@@ -208,7 +208,7 @@ void Frame(const std::optional<std::string>& scene, const std::optional<Vec3>& p
                     const auto pose = p.shown(n, server_now_us);
                     if (!pose) continue;
                     const Vec3 at{pose->position[0], pose->position[1], pose->position[2]};
-                    if (boss->room == nullptr || CoopBoss::Inside(*boss->room, at)) in.targets.push_back({n, at});
+                    if (boss->room == nullptr || CoopBoss::Inside(*boss->room, VecOf(at))) in.targets.push_back({n, at});
                 }
             });
         }
