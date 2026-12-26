@@ -2479,10 +2479,10 @@ TEST_CASE("boss shooter table: twinrova: the owner's own shot flies at its Link,
     CHECK(Noted(two.owner, "turned 90 degrees to our Link"));
     const auto bodies = two.owner.OwnerBodies(kBoss, 1000);
     REQUIRE(bodies);
-    REQUIRE(bodies->size() == 1);
-    REQUIRE(bodies->front().list.size() == 2);
+    REQUIRE(bodies->recent.size() == 1);
+    REQUIRE(bodies->recent.front().list.size() == 2);
     Vec sent{};
-    std::memcpy(sent.data(), bodies->front().list[1].value.data(), sizeof sent);
+    std::memcpy(sent.data(), bodies->recent.front().list[1].value.data(), sizeof sent);
     CHECK(sent == Vec{2.0f, 0.0f, 0.0f});
 }
 
