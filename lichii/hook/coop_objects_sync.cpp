@@ -8968,14 +8968,6 @@ std::vector<CoopArmCut::Off> Sync::ArmsOff(const std::vector<PlayWish>& plays) c
     return out;
 }
 
-std::vector<std::uint64_t> Sync::ArmsHere() const {
-    std::vector<std::uint64_t> out;
-    for (const auto& [address, o] : objects_) {
-        if (o.name == CoopArmCut::kArm) out.push_back(address);
-    }
-    return out;
-}
-
 std::vector<CoopObstacleEnd::Ask> Sync::EndAsks(std::uint64_t now_us) const {
     std::vector<CoopObstacleEnd::Ask> out;
     for (const auto& [address, e] : endings_) {

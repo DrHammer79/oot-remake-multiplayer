@@ -22,8 +22,9 @@
 // NEXT2-353: a player who comes back sees her intro after that. It plays its own moves on her slots 9 to 11 and ends each
 // on 'NotBreak_Tentacle_*', which shows the upper arm again (B's log and pictures; Break_Tentacle_* played once more took
 // it away). So each arm cut here is watched while it is here and off: a NotBreak_Tentacle_* on its slot, or, with no event
-// of ours running, anything that is not its Break_Tentacle_*, gets the Break_Tentacle_* again. The intro's own moves are
-// left alone while it runs.
+// running, anything that is not its Break_Tentacle_*, gets the Break_Tentacle_* again. The intro's own moves are left alone
+// while it runs. The watch needs no walk and no session (then for NotBreak_Tentacle_* only): her intro may outlast ours,
+// and a held or slow game must not forget the arm, which is unbound by then and never cut again.
 // Which of the three an Arm actor is comes from her own ActorHolder "Arm", asked as the cut asks it (the entry's slot
 // 0xa8). Her tentacle's moves ('Down_Tentacle_Lp') are her other slots' animations, shared as before.
 //
@@ -119,10 +120,11 @@ struct Off {
 
 class Cutter {
 public:
-    // Present thread, each objects walk: the arm copies whose owner shows them off, all her arms that are here, and
-    // whether an event of ours runs (her intro).
-    void Want(std::vector<Off> arms, const std::vector<std::uint64_t>& here, bool our_event, std::uint64_t main,
-              std::uint64_t now_ms);
+    // Present thread, each objects walk: the arm copies whose owner shows them off, and whether an event runs here (her
+    // intro).
+    void Want(std::vector<Off> arms, bool event, std::uint64_t main, std::uint64_t now_ms);
+    // Present thread, no scene (a load, the title), in a session or not: an arm made later is another one.
+    void Forget();
     // The svc caller (CoopCallers contract, as CoopObstacleEnd::Ender).
     std::optional<CoopPuppet::Call> Step(CoopPuppet::Guest& guest, bool after_call, std::uint64_t result,
                                          std::uint64_t now_ms);
@@ -135,7 +137,7 @@ private:
     std::optional<CoopPuppet::Call> Targets(CoopPuppet::Guest& guest);
     std::optional<CoopPuppet::Call> AskSlot(CoopPuppet::Guest& guest);
     std::optional<CoopPuppet::Call> Stump(CoopPuppet::Guest& guest, std::int32_t slot);
-    std::optional<CoopPuppet::Call> Again(CoopPuppet::Guest& guest);
+    std::optional<CoopPuppet::Call> Again(CoopPuppet::Guest& guest, bool only_not_break);
     std::optional<CoopPuppet::Call> Play(CoopPuppet::Guest& guest, std::uint64_t boss, std::uint32_t item, std::int32_t slot);
 
     struct Hidden {  // an arm cut here, her upper arm hidden with it
@@ -150,7 +152,7 @@ private:
     std::vector<Off> arms_;
     std::set<std::uint64_t> done_;  // cut here, or not to be (said once)
     std::map<std::uint64_t, Hidden> hidden_;  // by Arm actor
-    bool our_event_ = false;
+    bool event_ = false;
     std::uint64_t main_ = 0;
     std::uint64_t wanted_ms_ = 0;
     std::uint64_t block_ = 0;
