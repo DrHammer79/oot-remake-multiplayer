@@ -550,3 +550,18 @@ TEST_CASE("boss rings: a wipe and Try Again ends the option's fight, and the nex
     now += 5'000'000;
     CHECK(walk(bodies[1], 4));         // Try Again, at the same address
 }
+
+TEST_CASE("boss rings: a Villain gets no ring and is not hurt by one") {
+    In in;
+    in.may_be_hurt = true;
+    in.targets = {{1, {}}, {2, {}}, {3, {}}};
+    const auto two = [](std::uint8_t n) { return n == 2; };
+    LeaveOutVillains(in, 1, false, two);
+    CHECK(in.may_be_hurt);
+    REQUIRE(in.targets.size() == 2);
+    CHECK((in.targets[0].player == 1 && in.targets[1].player == 3));
+    LeaveOutVillains(in, 1, true, two);   // we are one
+    CHECK_FALSE(in.may_be_hurt);
+    REQUIRE(in.targets.size() == 1);
+    CHECK(in.targets[0].player == 3);
+}

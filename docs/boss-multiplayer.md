@@ -963,7 +963,8 @@ No other fight has one. Code: `lichii/hook/coop_boss_rings.{h,cpp}` (rules), `co
   so a call-off at the end of the warning lets no fire start there.
 - **In the log** while a ring is up: `coop: ring N: touch costs|touch free: <boss> '<animation>' calm|busy|opening|not
   listed`, at each change. A touch costs from 1 s after the last `touch free`.
-- **Ganon's combos:** never together with a ring (`coop_boss_one_at_a_time.h`): no ring starts from a combo's first move until its
+- **Heroes vs Villains:** a villain has no part: no ring is put at one, a villain is not hurt by one and cannot set one off.
+- **Ganon's combos (when they come; not on this branch or its base):** never together with a ring (`coop_boss_one_at_a_time.h`): no ring starts from a combo's first move until its
   opening is over, and no combo starts while a ring is up. A touch in a combo would be free: its opening is his `Wait`.
 - **Where:** at a player who is up, in the boss room and at one height for 0.3 s. One round place of 4 m with 1.8 s to
   walk out: any way out will do.

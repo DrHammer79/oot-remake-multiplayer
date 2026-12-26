@@ -17,6 +17,7 @@
 #include "coop_dbno_game.h"
 #include "coop_enhance_game.h"
 #include "coop_every.h"
+#include "coop_hv_side_game.h"
 #include "coop_objects.h"
 #include "coop_spawn.h"
 
@@ -165,6 +166,7 @@ void Frame(const std::optional<std::string>& scene, const std::optional<Vec3>& p
     const std::uint32_t visit = CoopBoss::Visits();
     std::optional<CoopEnhance::Key> over;
     bool late = false;
+    std::uint8_t self = 0;
     {
         std::lock_guard lock(g.mutex);
         over = g.attempt.Over(visit);
@@ -194,7 +196,6 @@ void Frame(const std::optional<std::string>& scene, const std::optional<Vec3>& p
         // (a combo's opening is his Wait, as its holds are: not told apart, so a touch in all of it is free)
         if (late || event_running || CoopBossOneAtATime::combo_up) in.judged.mood = Mood::unknown;
         if (in.on && (in.judged.fire.ours || in.judged.ice.ours)) {
-            std::uint8_t self = 0;
             session->with_client([&](coop::net::Client& client) { self = client.player_number(); });
             if (in.may_be_hurt) in.targets.push_back({self, *position});
             session->with_presence([&](coop::presence::Presence& p) {
@@ -212,6 +213,10 @@ void Frame(const std::optional<std::string>& scene, const std::optional<Vec3>& p
                 }
             });
         }
+    }
+    if (in.boss) {
+        LeaveOutVillains(in, self, CoopHvSideGame::MySide() == proto::HvSide::villain,
+                         [](std::uint8_t n) { return CoopHvSideGame::SideOf(n) == proto::HvSide::villain; });
     }
     Out out;
     Vec3 middle{};
