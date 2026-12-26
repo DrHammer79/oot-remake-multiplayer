@@ -1613,7 +1613,8 @@ Request ProvokeInstead(const Request& reaction) {
     return r;
 }
 
-Table::Reaction Table::JudgeReaction(Entry& e, const Request& request, bool changed, bool can_swap) {
+Table::Reaction Table::JudgeReaction(Entry& e, const Request& request, bool changed, bool can_swap,
+                                    bool can_repeat) {
     const std::int32_t verb = Get<std::int32_t>(request, addr::kReqVerb);
     if (verb != addr::kVerbSmallHit && verb != addr::kVerbMediumHit) {
         if (Get<std::int32_t>(request, addr::kReqSlot) == 0) {
@@ -1653,8 +1654,11 @@ Table::Reaction Table::JudgeReaction(Entry& e, const Request& request, bool chan
     ++counts_.endless_reactions;
     // Its down was asked a moment ago and its animation is not read yet: nothing may take the slot from it.
     // The same for a knock-down we asked (KnockDown), until its fall is seen or given up.
-    const bool down_begins = (e.down_verb != 0 && steps_ - e.down_asked <= kDownBeginSteps) ||
-                             (e.knock_taken != 0 && !e.knock_fell && steps_ - e.knock_taken <= kKnockNoFallSteps);
+    const bool fall_unseen = e.knock_taken != 0 && !e.knock_fell && steps_ - e.knock_taken <= kKnockNoFallSteps;
+    if (fall_unseen && can_repeat && e.knock_node != 0) {
+        return Reaction::knock_fall;  // (OnActionVerb gives the game the fall's repeat, and notes it)
+    }
+    const bool down_begins = (e.down_verb != 0 && steps_ - e.down_asked <= kDownBeginSteps) || fall_unseen;
     const bool leave_out = down_begins || !can_swap;
     const bool first = !e.reaction_swapped;
     if (changed || (first && !leave_out)) {
@@ -1703,7 +1707,8 @@ bool Table::OnActionVerb(std::uint64_t bsa, const Request& request, bool changed
     }
     if (e->role == Role::owner) {
         // ganondorf-hang-0153: a hit past its down (another player's, whose copy was still down).
-        const Reaction reaction = own ? Reaction::runs : JudgeReaction(*e, request, changed, renamed != nullptr);
+        const Reaction reaction =
+            own ? Reaction::runs : JudgeReaction(*e, request, changed, renamed != nullptr, replaced != nullptr);
         if (reaction == Reaction::left_out) {
             ++e->hold_asks;  // (its AI is acting: the stall check, Hold)
             return true;
@@ -1767,7 +1772,8 @@ bool Table::OnActionVerb(std::uint64_t bsa, const Request& request, bool changed
                 // where its AI's next ask is the move he gets up into.
                 const bool last = e->knock_fell && (!stun || KnockDownLastAnimation(e->seen_animation));
                 const bool over = last || (!e->knock_fell && played > kKnockNoFallSteps) || played > kKnockPlaySteps;
-                if (!over && !KnockFallPasses(verb, Get<std::uint16_t>(request, addr::kReqFlags))) {
+                if (!over && (reaction == Reaction::knock_fall ||
+                              !KnockFallPasses(verb, Get<std::uint16_t>(request, addr::kReqFlags)))) {
                     // Every ask of its AI for another move, a repeat (changed 0) too: the game puts any other verb in
                     // the slot whatever that argument says (main+0xc0f44 -> 0xc120c), which cut his fall after a frame.
                     // fix-phantom-only-flies-r4-0152 (Entry::knock_node): and with no ask at all his fall's module

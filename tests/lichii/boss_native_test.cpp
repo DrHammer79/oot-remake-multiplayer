@@ -1644,10 +1644,29 @@ TEST_CASE("native boss: ganondorf-hang-0153: a late hit does not cut the knock-d
     CHECK(g.Get<std::int32_t>(kBlock + addr::kReqVerb) == addr::kInterruptWeakPointHit);
     (void)t.Step(g, true, addr::kActionTaken, kMain);
     REQUIRE(t.Totals().knock_taken == 1);
-    // Taken, his fall not seen yet: left out, no Provoke in its place.
-    CHECK(hit(true));
+    // Taken, his fall not seen yet: no Provoke, and not dropped: the game gets the fall's own repeat every frame, also
+    // for the game's own reaction, which carries its interrupt flag.
+    for (int i = 0; i < 4; ++i) {
+        CAPTURE(i);
+        Request ask = GameRequest(134, kNode);
+        const std::uint16_t flags = i < 2 ? 0 : addr::kReqInterrupt;
+        std::memcpy(ask.data() + addr::kReqFlags, &flags, sizeof flags);
+        std::optional<Request> replaced;
+        renamed.reset();
+        CHECK_FALSE(t.OnActionVerb(kBsa, ask, i == 0, false, std::nullopt, &renamed, &answer, std::nullopt, &replaced));
+        CHECK_FALSE(renamed);
+        REQUIRE(replaced);
+        std::int32_t given = 0;
+        std::uint16_t given_flags = 1;
+        std::memcpy(&given, replaced->data() + addr::kReqVerb, sizeof given);
+        std::memcpy(&given_flags, replaced->data() + addr::kReqFlags, sizeof given_flags);
+        CHECK(given == addr::kInterruptWeakPointHit);
+        CHECK(given_flags == 0);
+        (void)t.Step(g, false, 0, kMain);
+    }
+    // With no wrap to give it by: left out.
+    CHECK(hit(false));
     CHECK_FALSE(renamed);
-    CHECK(answer == addr::kActionTaken);
     // In his fall: never his Provoke.
     t.Publish({ganondorf("LightBallDamage_Loop")});
     CHECK_FALSE(hit(true));

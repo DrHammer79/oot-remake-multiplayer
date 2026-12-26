@@ -2070,11 +2070,12 @@ private:
     // are sent the Provoke. A reaction let in while the animation still named the down is swapped once it was
     // asked kReactionStuckSteps in a row with no other move between. While its down is just beginning (kDownBeginSteps),
     // or with no way to change the request, it is left out and answered taken. The hit's damage step has run by then:
-    // its flash, sparks, sound and life stay.
-    enum class Reaction : std::uint8_t { runs, swapped_first, swapped, left_out };
+    // its flash, sparks, sound and life stay. While a knock-down we asked is taken and its fall not seen yet, the ask
+    // goes to the game as the fall's own repeat instead (knock_fall): left out, nothing would run his fall on.
+    enum class Reaction : std::uint8_t { runs, swapped_first, swapped, left_out, knock_fall };
     static constexpr std::uint64_t kReactionStuckSteps = 180;
     static constexpr std::uint64_t kDownBeginSteps = 3;
-    Reaction JudgeReaction(Entry& e, const Request& request, bool changed, bool can_swap);
+    Reaction JudgeReaction(Entry& e, const Request& request, bool changed, bool can_swap, bool can_repeat);
     void Hold(Entry& e, const Boss& b, bool member_waits, std::uint64_t stall_steps = kStallSteps,
               int max_rechoices = kMaxStallRechoices);   // the owner's stall check (Publish)
     // build-twinrova-sisters-idle-0144 P1: a sister made ours mid-fight gets her lock clear queued (lock_clears_), her
