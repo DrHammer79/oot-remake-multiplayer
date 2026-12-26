@@ -1669,8 +1669,12 @@ TEST_CASE("native boss: ganondorf-hang-0153: a late hit does not cut the knock-d
     CHECK_FALSE(renamed);
     // In his fall: never his Provoke.
     t.Publish({ganondorf("LightBallDamage_Loop")});
-    CHECK_FALSE(hit(true));
+    std::optional<Request> fall;
+    renamed.reset();
+    CHECK_FALSE(t.OnActionVerb(kBsa, GameRequest(134, kNode), true, false, std::nullopt, &renamed, &answer,
+                               std::nullopt, &fall));
     CHECK_FALSE(renamed);
+    CHECK(fall);  // (his fall's repeat, as for every other ask of his AI)
     // Past it: his Provoke.
     t.Publish({ganondorf("Fly")});
     CHECK_FALSE(hit(true));
