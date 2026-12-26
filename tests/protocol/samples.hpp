@@ -118,6 +118,7 @@ inline std::vector<Message> object_messages() {
   all.push_back(FlagLoad{});
   all.push_back(FlagDelta{2, 0x0123456789abcdefull, 7, 3, FlagEntry{0x11223344u, 5, FlagKind::count_delta, 1}});
   all.push_back(FlagDelta{0, 1, 0xffffffffu, 0, FlagEntry{8, 0, FlagKind::count_delta, 0xffffffffu}});
+  all.push_back(FlagDelta{3, 9, 2, 1, FlagEntry{8, 0, FlagKind::count_back, 1}});
   all.push_back(FlagDeltaAck{16, 0x0123456789abcdefull, 7, FlagEntry{0x11223344u, 5, FlagKind::int32, 4}});
   all.push_back(FlagDeltaAck{1, 1, 1, FlagEntry{8, 0, FlagKind::count_delta, 0}});
   all.push_back(VoiceFrame{2, 65535, 0, {0xf8, 0xff, 0xfe}});

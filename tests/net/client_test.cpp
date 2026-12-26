@@ -1908,6 +1908,8 @@ proto::FlagEntry count_change(std::uint32_t hash, std::int32_t change) {
   return {hash, 0, proto::FlagKind::count_delta, static_cast<std::uint32_t>(change)};
 }
 
+proto::FlagEntry back_of(std::uint32_t hash) { return {hash, 0, proto::FlagKind::count_back, 1}; }
+
 struct CountsClient {
   static constexpr std::uint32_t kRoom = 77;
   FakeServer server;
@@ -1991,6 +1993,33 @@ TEST_CASE("client counts: a change is owed until its ack, one of a count at a ti
   CHECK(t.stated() == std::vector{s32_flag(8, 1)});
   CHECK(t.client.counts_owed() == 0);
   CHECK(t.client.find_flag(7) == s32_flag(7, 8));
+}
+
+TEST_CASE("client counts: a give-back goes on its own after its spend and is in no total our game gets before the host's") {
+  CountsClient t;
+  REQUIRE(t.client.start());
+  t.welcome(2, 1);
+  const proto::FlagEntry back{7, 0, proto::FlagKind::count_back, 1};
+  CHECK(t.client.set_flag(count_change(7, -1)));
+  CHECK(t.client.set_flag(back));
+  CHECK(t.client.set_flag(count_change(7, 1)));  // a key found: not summed with the give-back
+  const proto::FlagDelta spend = t.next();
+  CHECK(spend.entry == count_change(7, -1));
+  CHECK(t.client.count_owed({7u, 0}) == 0);  // the use and the find; the give-back is the host's to judge
+  t.ack(spend, 0);
+  CHECK(t.stated() == std::vector{s32_flag(7, 1)});
+  const proto::FlagDelta given = t.next();
+  CHECK(given.entry == back);
+  t.ack(given, 0);
+  CHECK(t.stated() == std::vector{s32_flag(7, 1)});
+  CHECK(t.next().entry == count_change(7, 1));
+  // A spend still waiting behind another change is taken off by its give-back.
+  CHECK(t.client.set_flag(count_change(9, 1)));
+  const proto::FlagDelta first = t.next();
+  CHECK(t.client.set_flag(count_change(9, -1)));
+  CHECK(t.client.set_flag(back_of(9)));
+  t.ack(first, 1);
+  CHECK(t.none());
 }
 
 TEST_CASE("client counts: a change with no answer is sent again after 2 s with the same numbers") {
@@ -2092,6 +2121,48 @@ TEST_CASE("client counts: what we owe when we become host goes to the server at 
   settle(t.client, t.server, t.events, 150);
   CHECK_FALSE(t.events.find(EventKind::flag_state, events).has_value());
   CHECK(t.client.counts_owed() == 0);
+}
+
+TEST_CASE("client counts: a give-back behind its use when we become host is handed to our game at its ack, once") {
+  CountsClient t;
+  REQUIRE(t.client.start());
+  t.welcome(2, 1);
+  CHECK(t.client.set_flag(count_change(7, -1)));
+  const proto::FlagDelta use = t.next();
+  CHECK(t.client.set_flag(back_of(7)));
+  t.server.send(proto::Host{2}, proto::kChannelProgress);
+  REQUIRE(wait_event(t.client, t.server, t.events, EventKind::host_changed));
+  CHECK(t.next() == use);
+  const auto handed = [&] {
+    std::vector<proto::FlagEntry> all;
+    for (const auto& e : t.events.all) {
+      const auto* delta = e.kind == EventKind::message ? std::get_if<proto::FlagDelta>(&e.message) : nullptr;
+      if (delta == nullptr) continue;
+      CHECK(delta->player_number == proto::kPlayerSelf);
+      all.push_back(delta->entry);
+    }
+    return all;
+  };
+  t.ack(use, 1);
+  const proto::FlagDelta back = t.next();
+  CHECK(back.entry == back_of(7));
+  settle(t.client, t.server, t.events, 100);
+  CHECK(handed().empty());  // the use is in our game already, the give-back is not settled
+  t.ack(back, 2);
+  t.ack(back, 2);
+  CHECK(t.none());
+  CHECK(handed() == std::vector{back_of(7)});
+  CHECK(t.client.counts_owed() == 0);
+  // One of our game's own as host is in it already.
+  CHECK(t.client.set_flag(back_of(7)));
+  t.ack(t.next(), 3);
+  settle(t.client, t.server, t.events, 100);
+  CHECK(handed().size() == 1);
+  // One our game made as a player, on its way to the client as HOST came in, is not.
+  CHECK(t.client.set_flags(std::vector{back_of(7)}, false));
+  t.ack(t.next(), 4);
+  settle(t.client, t.server, t.events, 100);
+  CHECK(handed().size() == 2);
 }
 
 TEST_CASE("client counts, host: the server renews the room as we name our game: what we owe since goes on in it") {
