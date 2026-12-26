@@ -350,7 +350,9 @@ their own event, dead: the down-but-not-out code's `UnseenWhy`, the same set ene
   state a frame later, away from `BootUp`. So a run of asks is an arrow's only if the state left `BootUp` since the
   run's first ask. The state at the ask alone does not tell (run NEXT2-325): a far eye is live for two frames at a
   turn, changes its state and sleeps again; it asks when a second turn wakes it, its state then the opposite of
-  `BootUp` as after an arrow, and a far player's game turned the hallway back. `CoopHallway::RefuseAsk` reads both plugs of that hallway's eye at
+  `BootUp` as after an arrow, and a far player's game turned the hallway back. Only the asks of the two settings are
+  judged this way (`HallwayOfEyeAsk`), never the twist flows `Dm_ForestTemple_0005/_0007` an accepted setting plays:
+  one asked long after the arrow would be refused. `CoopHallway::RefuseAsk` reads both plugs of that hallway's eye at
   each ask (`ReadEye`; the live tree lists an output plug under its name's hash xor 7, an input such as `BootUp` under the plain hash) and refuses the followed flag with no notice (`Answers`); once the game has had a session: before that every ask runs, and
   after one a far eye may still owe its answer to a friend's turn. Compare with `BootUp`,
   never with the flag: the west room gives its eye the flag's opposite (the AND node's `False` output), the east room the

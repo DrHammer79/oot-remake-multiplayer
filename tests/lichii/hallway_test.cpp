@@ -376,3 +376,35 @@ TEST_CASE("hallway: the eye is read by its name and place, its state and what th
     CHECK_FALSE(CoopHallway::ReadEye(g, kMain, 1, &why).has_value());
     CHECK(why == "its logic is not live");
 }
+
+TEST_CASE("hallway: the eye judges the room's settings only, never the twist flow they play (A368)") {
+    using CoopHallway::Answers;
+    using CoopHallway::Eye;
+    struct Twist {
+        int side;
+        const char* setting;
+        const char* flow;
+    };
+    for (const Twist& w : {Twist{0, "ForestTemple_Room11_RoomSpin", "Dm_ForestTemple_0005"},
+                           Twist{1, "ForestTemple_Room22_RoomSpin", "Dm_ForestTemple_0007"}}) {
+        CAPTURE(w.side);
+        CHECK(CoopHallway::HallwayOfEyeAsk(w.setting) == w.side);
+        CHECK_FALSE(CoopHallway::HallwayOfEyeAsk(w.flow).has_value());
+        Answers answers{};
+        Eye eye{};
+        const auto refused = [&](const char* event) {
+            const auto hallway = CoopHallway::HallwayOfEyeAsk(event);
+            return hallway && answers.Refuses(*hallway, eye, true);
+        };
+        answers.Frame(true);
+        CHECK(refused(w.setting));  // the arrow's first ask, before the state changed
+        answers.Frame(true);
+        eye.state = true;
+        CHECK_FALSE(refused(w.setting));
+        eye.told = true;  // the flow wrote the flag
+        for (std::uint64_t f = 0; f <= Answers::kBreak; ++f) {
+            answers.Frame(true);
+        }
+        CHECK_FALSE(refused(w.flow));
+    }
+}
