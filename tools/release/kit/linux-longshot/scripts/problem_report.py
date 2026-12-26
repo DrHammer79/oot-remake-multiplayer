@@ -149,6 +149,8 @@ PROBLEM_ROUTINE = re.compile(
 PROBLEM_CONTEXT = re.compile(
     # fix-client-disconnect-why-0152: why each link to the host ended, and each failed rejoin try: kept with a report
     # (its "link keeps ending" warning, the same cause again and again, is the problem)
+    # PR 543 (0152): an autosave our game took but has not made yet (a long cutscene does it too): kept, never a report alone
+    r"warning: coop: save: our game has held an autosave ask for \d+ s: |"
     # filter-45 (0152): the Trial's "menu stayed open" message to the player
     r"coop: rogue: the menu stayed open, so your game could not save: no run\. Press Start run again and close the menu\.\s*$|"
     r"coop: link ended: |coop: rejoin try \d+ failed: |"

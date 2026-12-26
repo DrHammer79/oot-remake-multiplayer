@@ -128,7 +128,11 @@ inline std::string HeldBy(const Seen& s) {
         if ((s.hit_bits & 1) != 0 && (s.hit_on & 1) != 0 && !SaveKind(s.hit_kind)) add("the floor's kind");
         if (s.water > 0.0f && !SaveKind(s.water_kind)) add("the water he stands in");
     }
-    if (s.link && !Near(s.safe_place, s.place)) add("Link's safe-to-save sign is off here");
+    // (+0x1c34 bit 4, main+0x60a6a4: the sign is on, only his saved place stays. +0x13d0 bit 2 clear, main+0x60a68c: no save,
+    // unless what he rides on, +0x3a8, says so: not read, so it is only named beside the sign.)
+    if (s.link && !Near(s.safe_place, s.place) && (s.bits1c & 0x10) == 0) {
+        add((s.state & 4) == 0 ? "Link's safe-to-save sign is off here (+0x13d0 bit 2 is clear)" : "Link's safe-to-save sign is off here");
+    }
     if (s.link && Near(s.safe_place, s.place) && !Near(s.mgr_place, s.place)) add("Link's safe-to-save sign is not given on");
     if (out.empty()) add("nothing we read");
     return out;

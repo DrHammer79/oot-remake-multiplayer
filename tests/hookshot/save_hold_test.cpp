@@ -59,7 +59,12 @@ TEST_CASE("save hold: Link's sign is told by the places") {
     Seen s;
     s.link = true;
     s.place = {1.0f, 2.0f, 3.0f};
+    CHECK(HeldBy(s) == "Link's safe-to-save sign is off here (+0x13d0 bit 2 is clear)");
+    s.state = 4;
     CHECK(HeldBy(s) == "Link's safe-to-save sign is off here");
+    s.bits1c = 0x10;   // the sign is on, only his saved place stays
+    CHECK(HeldBy(s) == "nothing we read");
+    s.bits1c = 0;
     s.safe_place = s.place;
     CHECK(HeldBy(s) == "Link's safe-to-save sign is not given on");
     s.mgr_place = s.place;
