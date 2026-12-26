@@ -61,13 +61,44 @@ inline bool IsHolderChild(std::string_view child) {
     return false;
 }
 
+// Boss parts each game's own boss makes once as she loads: every game has the same ones, so they are named by one rule
+// everywhere, their order in the scene (SceneSpawnId), never by a slot, never stopped and never made by name.
+// That order is by name and place in the walk that first sees them: a boss that has turned, or parts of the same kind
+// an intro shows first, can number them another way (log "boss part:"; not proven in a game yet).
+// The slot is a guess that comes and goes for them: Barinade's jellyfish (JellyfishFirst, max 5) were "found" in three
+// blocks at items 8, 8 and 24, and one arm of three on the first visit, none on the next. The arm had a made id in
+// one game and an order id in the other, so a player who came back never heard that it was cut (NEXT2-188).
+// Not here: what a boss makes during the fight (eggs, bubbles, decoys: her owner's only), King Dodongo's roll centre
+// (made anew for each roll: its number would count the rolls a game has seen, so a player who joins or comes back
+// would have another), and Morpha's tentacle, which has a rule of its own (a refused one is put to sleep).
+inline constexpr std::string_view kEachGamesOwn[] = {
+    "Enemy_DungeonBoss_Barinade_Arm",
+    "Enemy_DungeonBoss_Barinade_Attention",
+    "Enemy_DungeonBoss_Barinade_Jellyfish",
+    "Enemy_DungeonBoss_BongoBongo_LeftHand",
+    "Enemy_DungeonBoss_BongoBongo_RightHand",
+    "Enemy_DungeonBoss_Dodongo_Attention",
+    "Enemy_DungeonBoss_Ganon_Attention",
+    "Enemy_DungeonBoss_Ganon_LegAttention",
+    "Enemy_DungeonBoss_Morpha_Attention",
+    "Enemy_DungeonBoss_Morpha_Attention_Spin",
+    "Enemy_MiddleBoss_BigOcto_Attention",
+    "Enemy_PhantomGanonHorse",
+};
+inline bool IsEachGamesOwn(std::string_view child) {
+    for (const std::string_view n : kEachGamesOwn) {
+        if (n == child) return true;
+    }
+    return false;
+}
+
 // Phase 2: the create wrap's stop rule for a copy maker's own fill. `maker` is the shared thing found in the create's
 // caller frame (CoopDrops::Makers::InFrame) and `maker_ours` whether our game owns it: a child of a holder of that
 // maker's kind made by a copy is stopped before it exists, unless the owner announced a child of that maker we have
 // not bound yet (`awaited`): then the fill is that child, bound by its slot (design 2: "a copy maker's own fill of a
 // slot the owner has not announced is stopped"; an announced one is bound, so the maker's holder keeps its real child).
 inline bool StopsChildCreate(std::string_view child, std::string_view maker, bool maker_ours, bool awaited = false) {
-    if (maker_ours || awaited || maker.empty()) return false;
+    if (maker_ours || awaited || maker.empty() || IsEachGamesOwn(child)) return false;
     for (const Holder& h : kHolders) {
         if (h.child == child && h.maker == maker) return true;
     }

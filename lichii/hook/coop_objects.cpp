@@ -209,6 +209,7 @@
 #include "coop_eye_switch.h"
 #include "coop_switch_look.h"
 #include "coop_torch_flame.h"
+#include "coop_arm_cut.h"
 #include "coop_obstacle_end.h"
 #include "coop_time_block.h"
 #include "coop_live_events.h"
@@ -4422,6 +4423,12 @@ public:
                                       std::uint64_t now_ms) {
                                        return CoopTimeBlock::TheSwitcher().Step(guest, after_call, result, now_ms);
                                    });
+                // NEXT2-215: Barinade's arm cut before we came is cut on our copy by her own cut.
+                CoopSvc::AddCaller(CoopCallerOrders::kArmCut,
+                                   [](CoopPuppet::Guest& guest, bool after_call, std::uint64_t result,
+                                      std::uint64_t now_ms) {
+                                       return CoopArmCut::TheCutter().Step(guest, after_call, result, now_ms);
+                                   });
                 // Issue 149: another player's hit on a Scrub Brother, given to our manager.
                 CoopSvc::AddCaller(kScrubsCallerOrder,
                                    [](CoopPuppet::Guest& guest, bool after_call, std::uint64_t result,
@@ -6121,6 +6128,7 @@ public:
     // room-objects (coop_switch_share.h): the timed switches' presses. LICHII_COOP_SWITCH_SHARE: on unless 0;
     // "probe" sends and logs, never sets.
     int switch_share_mode_ = 1;  // 0 off, 1 on, 2 probe
+    bool arm_cut_on_ = true;  // NEXT2-215 (coop_arm_cut.h); LICHII_COOP_ARM_CUT, on unless 0
     bool obstacle_end_on_ = true;  // issue 177 (coop_obstacle_end.h); LICHII_COOP_OBSTACLE_END, on unless 0
     bool time_block_on_ = true;  // time-block-live (coop_time_block.h); LICHII_COOP_TIME_BLOCK, on unless 0
     std::vector<CoopTimeBlock::Seen> time_signs_;  // (every walk; the Bool is read in TimeBlocks)
@@ -12435,6 +12443,8 @@ private:
         }
         std::vector<PlayWish> plays;
         sync_.Plays(now_us, plays);
+        CoopArmCut::TheCutter().Want(arm_cut_on_ ? sync_.ArmsOff(plays) : std::vector<CoopArmCut::Off>{}, main_,
+                                     SteadyNowMs());
         if (door_seen_on_) {
             // design-door-open-seen-0142: another player's door command, once from its start (one sample: never
             // framed again), only over the door's rest or the opening we played (only_over).
@@ -12770,7 +12780,7 @@ private:
             now.insert(s.address);
             if (s.hash != 0 && s.hash != ~u64{0}) continue;
             const auto rows = CoopChildProbe::MakersOf(s.name);
-            if (rows.empty()) continue;
+            if (rows.empty() || CoopChildProbe::IsEachGamesOwn(s.name)) continue;
             SlotReadState& st = slot_reads_[s.address];
             if (!st.slot && st.tries < kSlotTries) {
                 ++st.tries;
@@ -13301,6 +13311,7 @@ Objects& Instance() {
             objects.switch_share_mode_ = share == "0" ? 0 : share == "probe" ? 2 : 1;
             objects.torch_flame_on_ = EnvOnUnlessZero("LICHII_COOP_TORCH_FLAME");  // sync-holes p6
             objects.switch_look_on_ = EnvOnUnlessZero("LICHII_COOP_SWITCH_LOOK");
+            objects.arm_cut_on_ = EnvOnUnlessZero("LICHII_COOP_ARM_CUT");  // NEXT2-215
             objects.obstacle_end_on_ = EnvOnUnlessZero("LICHII_COOP_OBSTACLE_END");  // issue 177
             objects.time_block_on_ = EnvOnUnlessZero("LICHII_COOP_TIME_BLOCK");  // time-block-live
         }
