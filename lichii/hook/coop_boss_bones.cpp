@@ -22,13 +22,22 @@ using CoopPose::BonePose;
 // The message without its bones: header, player, id, epoch, time, sequence, skeleton, total, count.
 constexpr std::size_t kHeaderBytes = 4 + 1 + 10 + 2 + 8 + 4 + 4 + 2 + 2;
 
+CoopPose::Vec3 Times(const CoopPose::Vec3& v, float f) { return {v[0] * f, v[1] * f, v[2] * f}; }
+
 proto::PoseBone Packed(const BonePose& b) {
     proto::PoseBone out;
     out.bone = b.bone;
     out.flags = b.flags;
     if (b.rotation) out.rotation = CoopPose::PackRot32(*b.rotation);
-    if (b.translation) out.translation = CoopPose::PackUnit(*b.translation);
-    if (b.scale) out.scale = CoopPose::PackUnit(*b.scale);
+    // A big boss's root is over PackUnit's 4 m from its parent: that bone goes in the wide unit. Left out, the copy would
+    // hold it where it last was under 4 m.
+    const auto far = [](const std::optional<CoopPose::Vec3>& v) {
+        return v && std::any_of(v->begin(), v->end(), [](float x) { return !(std::fabs(x) < 4.0f); });
+    };
+    out.wide = far(b.translation) || far(b.scale);
+    const float unit = out.wide ? 1.0f / proto::kPoseWide : 1.0f;
+    if (b.translation) out.translation = CoopPose::PackUnit(Times(*b.translation, unit));
+    if (b.scale) out.scale = CoopPose::PackUnit(Times(*b.scale, unit));
     return out;
 }
 
@@ -85,6 +94,7 @@ proto::ObjectPose Encoder::Next(std::uint32_t skeleton, const Body& body, std::u
         Bone& had = bones_[i];
         proto::PoseBone now = Packed(body[i]);
         now.bone = static_cast<std::uint16_t>(i);
+        const bool unit = now.wide != had.sent.wide;  // (both parts are told again in the other unit)
         if (goes_whole[i]) {
             // (a value new with this one goes a second time too; not at the start, where all of them are)
             const auto told = [&had](bool changed, int before) {
@@ -92,8 +102,8 @@ proto::ObjectPose Encoder::Next(std::uint32_t skeleton, const Body& body, std::u
             };
             had.rotation_told =
                 told(now.rotation != had.sent.rotation || now.flags != had.sent.flags, had.rotation_told);
-            had.translation_told = told(Changed(had.sent.translation, now.translation), had.translation_told);
-            had.scale_told = told(Changed(had.sent.scale, now.scale), had.scale_told);
+            had.translation_told = told(unit || Changed(had.sent.translation, now.translation), had.translation_told);
+            had.scale_told = told(unit || Changed(had.sent.scale, now.scale), had.scale_told);
             had.sent = now;
             had.whole = true;
             out.bones.push_back(now);
@@ -105,17 +115,19 @@ proto::ObjectPose Encoder::Next(std::uint32_t skeleton, const Body& body, std::u
             had.sent.flags = now.flags;
             had.rotation_told = 0;
         }
-        if (Changed(had.sent.translation, now.translation)) {
+        had.sent.wide = now.wide;
+        if (unit || Changed(had.sent.translation, now.translation)) {
             had.sent.translation = now.translation;
             had.translation_told = 0;
         }
-        if (Changed(had.sent.scale, now.scale)) {
+        if (unit || Changed(had.sent.scale, now.scale)) {
             had.sent.scale = now.scale;
             had.scale_told = 0;
         }
         proto::PoseBone lean;
         lean.bone = now.bone;
         lean.flags = had.sent.flags;
+        lean.wide = had.sent.wide;
         bool any = false;
         const auto tell = [&any](int& told) {
             if (told >= kTold) return false;
@@ -160,19 +172,22 @@ void Track::Start(const proto::ObjectPose& pose) {
 }
 
 Track::Took Track::Add(const proto::ObjectPose& pose, std::uint64_t now_us) {
-    if (heard_us_ != 0 && pose.epoch != epoch_ && static_cast<std::int16_t>(pose.epoch - epoch_) < 0) {
+    // (not after a silence: the server counts from 0 again for an object it forgot, a boss room entered anew)
+    const bool silent = heard_us_ != 0 && now_us > heard_us_ && now_us - heard_us_ > kForgetUs;
+    if (heard_us_ != 0 && !silent && pose.epoch != epoch_ && static_cast<std::int16_t>(pose.epoch - epoch_) < 0) {
         return Took::stale;  // (an owner before this one)
     }
-    if (heard_us_ == 0 || pose.epoch != epoch_ || pose.player_number != player_ || pose.skeleton != skeleton_ ||
+    if (heard_us_ == 0 || silent || pose.epoch != epoch_ || pose.player_number != player_ || pose.skeleton != skeleton_ ||
         pose.total != body_.size()) {
         Start(pose);
     } else if (proto::late_stamp(pose.time, newest_) || pose.time.server_time_us == newest_.server_time_us) {
         return Took::late;
     }
-    // After a silence, or with the owner's clock set back: no blend from the old poses.
+    // After a gap, or with the owner's clock set back: no blend from the old poses, and no bone of theirs beside the new
+    // ones (what changed in the gap was not told to us): every bone comes once first.
     if (!poses_.empty() && (pose.time.server_time_us < poses_.back().time ||
                             pose.time.server_time_us - poses_.back().time > kQuietUs)) {
-        poses_.clear();
+        Start(pose);
     }
     newest_ = pose.time;
     heard_us_ = now_us != 0 ? now_us : 1;
@@ -181,8 +196,9 @@ Track::Took Track::Add(const proto::ObjectPose& pose, std::uint64_t now_us) {
         BonePose& to = body_[b.bone];
         to.flags = b.flags;
         if (b.rotation) to.rotation = CoopPose::UnpackRot32(*b.rotation);
-        if (b.translation) to.translation = CoopPose::UnpackUnit(*b.translation);
-        if (b.scale) to.scale = CoopPose::UnpackUnit(*b.scale);
+        const float unit = b.wide ? proto::kPoseWide : 1.0f;
+        if (b.translation) to.translation = Times(CoopPose::UnpackUnit(*b.translation), unit);
+        if (b.scale) to.scale = Times(CoopPose::UnpackUnit(*b.scale), unit);
         if (first_us_[b.bone] == 0) first_us_[b.bone] = heard_us_;
         if (b.translation || b.scale) parts_came_[b.bone] = 1;
     }

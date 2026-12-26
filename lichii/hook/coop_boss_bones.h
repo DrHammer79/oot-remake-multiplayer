@@ -40,6 +40,7 @@ inline constexpr std::uint64_t kPartsWaitUs = 600'000;  // a bone whose move and
 inline constexpr std::uint64_t kSlowestUs = 100'000;  // a boss that cannot have a pose this often gets none at all
 inline constexpr std::uint64_t kFadeUs = 100'000;     // in and out
 inline constexpr std::uint64_t kQuietUs = 250'000;    // no pose this long: back to the animation
+inline constexpr std::uint64_t kForgetUs = 1'000'000;  // nothing heard this long: whatever comes starts anew
 inline constexpr std::uint64_t kCaptureUs = 100'000;  // a read older than this is not sent
 inline constexpr std::size_t kKeepPoses = 32;         // ~1 s at 30 a second: past the longest delay a copy is shown at
 inline constexpr float kFrameSlack = 12.0f;           // frames a copy's own animation may be off under the bones

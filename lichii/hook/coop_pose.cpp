@@ -2227,8 +2227,9 @@ std::optional<Pose> ReadBody(CoopPuppet::Guest& guest, std::uint64_t actor) {
     auto pose = ReadPiece(guest, *skel, static_cast<std::uint32_t>(kMaxSkeletonBones));
     if (!pose) return std::nullopt;
     if (pose->bones.size() > kMaxBones) pose->bones.resize(kMaxBones);
-    const auto packs = [](const Vec3& v) {  // (PackUnit's +-4)
-        return std::fabs(v[0]) < 4.0f && std::fabs(v[1]) < 4.0f && std::fabs(v[2]) < 4.0f;
+    const auto packs = [](const Vec3& v) {  // (PackUnit's +-4 in the wide unit)
+        constexpr float kMost = 4.0f * proto::kPoseWide;
+        return std::fabs(v[0]) < kMost && std::fabs(v[1]) < kMost && std::fabs(v[2]) < kMost;
     };
     for (BonePose& b : pose->bones) {
         if (b.translation && !packs(*b.translation)) b.translation.reset();

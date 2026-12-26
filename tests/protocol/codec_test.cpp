@@ -6035,6 +6035,13 @@ TEST_CASE("OBJECT_POSE: a bone past the body, an empty body and one too big are 
   Message back;
   REQUIRE(decode(*bytes, back) == Error::none);
   CHECK(std::get<ObjectPose>(back) == p);
+  p.bones[0].wide = true;  // (a boss's bone only)
+  p.bones[0].translation = {{1, 2, 3}};
+  const auto wide = encode(p);
+  REQUIRE(wide.has_value());
+  REQUIRE(decode(*wide, back) == Error::none);
+  CHECK(std::get<ObjectPose>(back) == p);
+  CHECK_FALSE(encode(PlayerPose{0, {5'000'000, 9}, 0x1234u << 9 | 4u, p.bones}).has_value());
   p.bones[0].bone = 4;
   CHECK_FALSE(encode(p).has_value());
   p.bones.clear();
