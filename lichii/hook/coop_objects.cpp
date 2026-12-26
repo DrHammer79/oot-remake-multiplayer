@@ -10338,6 +10338,8 @@ private:
         }
         const B::Read read = [&r](u64 at, void* out, std::size_t n) { return ReaderGuest(r).Read(at, out, n); };
         const B::Write write = BroodWrite();
+        // (a rest she shares with them stays: hers is not for this to change)
+        const u64 her_rest = gohma != nullptr ? B::IntervalOf(gohma->address, main_, read) : 0;
         if (rules == B::Rules{}) {
             if (brood_params_.Any()) {
                 brood_params_.Restore(read, write);
@@ -10350,11 +10352,14 @@ private:
             }
             const bool speed = brood_params_.Scale(B::MovementOf(s.address, main_, read), B::kSpeedFields.data(),
                                                    B::kSpeedFields.size(), rules.speed_pct, read, write);
-            const bool rest = brood_params_.Scale(B::IntervalOf(s.address, main_, read), B::kRestFields.data(),
-                                                  B::kRestFields.size(), rules.rest_pct, read, write);
+            const u64 their_rest = B::IntervalOf(s.address, main_, read);
+            const bool rest = their_rest != her_rest &&
+                              brood_params_.Scale(their_rest, B::kRestFields.data(), B::kRestFields.size(),
+                                                  rules.rest_pct, read, write);
             if (speed || rest) {
                 LOG_INFO(Core, "coop: gohma: larvae: speed {}% ({}), rest {}% ({})", rules.speed_pct,
-                         speed ? "set" : "as it was", rules.rest_pct, rest ? "set" : "as it was");
+                         speed ? "set" : "as it was", rules.rest_pct,
+                         rest ? "set" : their_rest != 0 && their_rest == her_rest ? "left: it is hers too" : "as it was");
             }
         }
     }
