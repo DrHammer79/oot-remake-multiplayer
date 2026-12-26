@@ -93,6 +93,8 @@
 #include "coop_enemy_shots.h"
 #include "coop_boss_shots.h"
 #include "coop_difficulty.h"
+#include "coop_enhance_game.h"
+#include "coop_miniboss_fight.h"
 #include "coop_rogue_effects_game.h"  // Trial of Courage: DevOn (LICHII_COOP_ROGUE_DEV)
 #include "coop_rogue_items.h"         // ShotCauseOfWord: which shot of ours a hit record names (PvP's copy hits)
 #include "coop_rogue_items_game.h"    // design-rogue-item-upgrades-0144 P2: our item hit's cause (TakeHitCause)
@@ -4080,6 +4082,7 @@ public:
                 }
                 CoopBrainState::TheTable().Publish({});   // row 149: nothing to hand over
                 CoopCctGate::TheTable().Clear();          // design-boss-rally-0151 P-B: no copy is gated
+                CoopMinibossFight::TheFights().Clear(CoopMinibossFight::TheTable());  // their own waits again
                 CoopShooterProbe::TheProbe().Publish({});
                 CoopStance::TheStance().Publish({}, SteadyNowMs());  // (design-battle-stance P1: the answer word 0)
                 CoopCopyAwake::TheRule().Clear();   // design-enemy-copy-awake-0145 phase 2: nothing held (no session,
@@ -5381,6 +5384,7 @@ public:
                 PlanExtras(*scene, seen, enemies);
                 PlanHorde(*scene, self, server_now_us, seen, enemies);
             }
+            PlanMinibossFights(r, *scene, server_now_us, seen);
             PlanRogue(system, r, *scene, self, seen, enemies);  // Trial of Courage P0: returns at once, dev switch off
             PlanTokens(enemies);
             PlanRaised(enemies);
@@ -10299,6 +10303,53 @@ private:
             c.remakes = 0;
             c.real = true;
             enemies.push_back(std::move(c));
+        }
+    }
+
+    // Mini-boss fights against a group (coop_miniboss_fight.h): which of the enemies here wait less between their
+    // attacks. In every game that has the enemy, whoever owns it: the values are the server's, so a new owner goes on
+    // with them.
+    void PlanMinibossFights(Reader& r, const std::string& scene, u64 server_now_us,
+                            const std::vector<Seen>& seen) {
+        std::vector<CoopMinibossFight::Fights::Here> here;
+        const u64 our_link = TheLinkActor().load();
+        const auto our_place = our_link == 0 ? std::nullopt : r.Get<std::array<float, 3>>(our_link + kActorPosition);
+        for (const Seen& s : seen) {
+            if (!CoopMinibossFight::Scaled(s.name) || (s.life && s.life->life <= 0)) {
+                continue;
+            }
+            const auto id = sync_.IdOf(s.address);
+            const auto components = r.Get<u64>(s.address + kActorComponents);
+            if (!id || !components || *components == 0) {
+                continue;
+            }
+            CoopMinibossFight::Fights::Here h;
+            h.id = id->value ^ (u64{id->maker} << 56);
+            h.client = r.Get<u64>(*components + CoopMinibossFight::kBalanceClient).value_or(0);
+            h.counters = r.Get<u64>(*components + CoopMinibossFight::kCounters).value_or(0);
+            h.players = static_cast<unsigned>(sync_.PlayersNear(s.position, server_now_us));
+            h.enemies = static_cast<unsigned>(std::count_if(seen.begin(), seen.end(), [&](const Seen& o) {
+                return CoopEnemyBase::Of(o.name) == CoopEnemyBase::Of(s.name) && (!o.life || o.life->life > 0) &&
+                       std::hypot(o.position[0] - s.position[0], o.position[1] - s.position[1],
+                                  o.position[2] - s.position[2]) <= Sync::kRollNearM;
+            }));
+            h.at_once = CoopMinibossFight::AttackAtOnce(s.name);
+            h.attacks_us = s.attacking.value_or(false) && our_place &&
+                           std::hypot((*our_place)[0] - s.position[0], (*our_place)[1] - s.position[1],
+                                      (*our_place)[2] - s.position[2]) <= Sync::kRollNearM;
+            h.hurt = s.life && s.life->life < s.life->max;
+            here.push_back(h);
+        }
+        const auto key = [](u64 id) { return CoopEnhance::Key{CoopEnhance::Kind::enemy, id}; };
+        for (const auto& f : CoopMinibossFight::TheFights().Frame(
+                 here, CoopMinibossFight::TheTable(),
+                 [&](u64 id, unsigned players) {
+                     const CoopEnhance::Fight fight = CoopEnhance::ForFight(key(id), players, true);
+                     return CoopMinibossFight::Fights::Values{fight.on, fight.players};
+                 },
+                 [&](u64 id) { CoopEnhance::Hurt(key(id)); }, [&](u64 id) { CoopEnhance::End(key(id)); })) {
+            LOG_INFO(Core, "coop: mini-boss: fight {:016x} in {}: {} players, {} of its kind, waits {}% of the game's",
+                     f.id, scene, f.players, f.enemies, f.percent);
         }
     }
 

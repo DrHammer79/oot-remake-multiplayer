@@ -3975,3 +3975,15 @@ TEST_CASE("hookshot: the party list and enemy hearts wait where the chat does, a
         CHECK(body.find(part) != std::string::npos);
     CHECK(body.find("static") == std::string::npos);
 }
+
+TEST_CASE("hookshot: patches-v4 0107 (an enemy's waits between attacks): wraps 14 and 15, scaled by the module") {
+    const std::string header = ReadFile(kRepo / "hookshot" / "src" / "hos_coop_recovery.h");
+    const std::string v4 = ReadFile(kRepo / "hookshot" / "patches-v4" / "0107-coop-v4-recovery-wraps.patch");
+    CHECK(header.find("#define HOS_COOP_WRAP_ATTACK_ASK 14u") != std::string::npos);
+    CHECK(header.find("#define HOS_COOP_WRAP_COUNTER_SET 15u") != std::string::npos);
+    CHECK(NewFile(v4, "host/hos_coop_recovery.h") == header);
+    for (const char* row : {"wrapper = \"hos_coop_wrap_14\"", "wrapper = \"hos_coop_wrap_15\"", "f_80b52960", "f_80c48000",
+                            "+coop.wrap.attackAsk\tcore", "+coop.wrap.counterSet\tcore",
+                            "+COOP_WRAPPER(14) COOP_WRAPPER(15)", "COOP_BITS(14, 15)"})
+        CHECK(v4.find(row) != std::string::npos);
+}
