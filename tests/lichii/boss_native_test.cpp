@@ -13248,6 +13248,36 @@ TEST_CASE("hit window: handed to us in the middle of it, its reaction goes on an
     CHECK(c.t.Totals().owner_rechosen == 0);
 }
 
+TEST_CASE("hit window: the session ends in the middle of it: its reaction goes on, nothing is started over it") {
+    HitCopy c;
+    c.t.SetTurns(true);
+    c.Hit();
+    CHECK(c.Asks(addr::kVerbSmallHit, true));
+    CHECK(c.Reacts(5));
+    (void)c.t.EndSession();
+    CHECK_FALSE(c.Shows());
+    CHECK(c.t.Totals().session_end_copies == 0);
+    CHECK(c.Asks(addr::kVerbSmallHit, false));
+    c.Frames(5);
+    CHECK(c.put.empty());
+}
+
+TEST_CASE("hit window: two hits of one DAMAGE have one answer: the owner's next move after it is not kept waiting") {
+    HitCopy c;
+    c.Hit();
+    CHECK(c.Asks(addr::kVerbSmallHit, true));
+    c.Hit(kHitUs + 50'000);
+    CHECK(c.Asks(addr::kVerbSmallHit, true));
+    CHECK(c.Reacts(5));
+    c.Owner(addr::kVerbSmallHit, kAnswerUs);
+    CHECK(c.Reacts(5));
+    CHECK(c.put.empty());
+    c.Owner(13, kAnswerUs + 200'000);
+    c.Frames(2);
+    CHECK(c.put == std::vector<std::int32_t>{13});
+    CHECK_FALSE(c.Shows());
+}
+
 TEST_CASE("hit window: another owner, our event, or a boss gone ends it") {
     {
         HitCopy c;
