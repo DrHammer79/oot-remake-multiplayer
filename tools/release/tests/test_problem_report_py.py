@@ -3023,6 +3023,13 @@ class RescueAndTrialWaitLines(unittest.TestCase):  # filter-45 (0152, rows 2511-
             self.assertEqual(pr.line_kind("[hos host] " + line), kind, line)
 
 
+class HeldAutosaveLine(unittest.TestCase):  # PR 543 (0152)
+    def test_held_autosave_is_context(self):
+        self.assertEqual(pr.line_kind("[hos host] warning: coop: save: our game has held an autosave ask for 10 s: an event counts as running (the save step's look) (phase 0, flags 0x3, mgr 0x0/0x0, event 0x1000/0x0 'Demo', bits 0x0)"), "context")
+        self.assertEqual(pr.line_kind("[hos host] coop: save: the held autosave ask is used up (phase 2)"), "")
+        self.assertEqual(pr.line_kind("[hos host] warning: coop: save: our game's save failed"), "problem")
+
+
 class SteamLobbyRefusedLine(unittest.TestCase):
     def test_refused_lobby_is_context_other_steam_failures_count(self):
         why = "Steam did not let this game into that lobby (a wrong code, the host left, or not friends)"
