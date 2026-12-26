@@ -1912,13 +1912,14 @@ Error encode_body(const Damage& m, Writer& w) {
 // Bones in increasing order; per bone u16 bone, u8 parts, u8 flags, then the
 // parts it has: rotation u32 (smallest three; a 10-bit part of 1023 is refused),
 // translation 3 x s16, scale 3 x s16.
-Error check_pose_bones(const std::vector<PoseBone>& bones, std::size_t below) {
+Error check_pose_bones(const std::vector<PoseBone>& bones, std::size_t below, bool wide) {
   if (bones.size() > kMaxPoseBones) return Error::bad_value;
   for (std::size_t i = 0; i < bones.size(); ++i) {
     const PoseBone& b = bones[i];
     if (b.bone >= below) return Error::bad_value;
     if (i > 0 && b.bone <= bones[i - 1].bone) return Error::bad_value;
     if (b.rotation && !valid_pose_rotation(*b.rotation)) return Error::bad_value;
+    if (b.wide && !wide) return Error::bad_value;
   }
   return Error::none;
 }
@@ -1928,7 +1929,7 @@ void write_pose_bones(const std::vector<PoseBone>& bones, Writer& w) {
   for (const PoseBone& b : bones) {
     const std::uint8_t parts =
         (b.rotation ? pose_part::rotation : 0) | (b.translation ? pose_part::translation : 0) |
-        (b.scale ? pose_part::scale : 0);
+        (b.scale ? pose_part::scale : 0) | (b.wide ? pose_part::wide : 0);
     w.u16(b.bone);
     w.u8(parts);
     w.u8(b.flags);
@@ -1940,7 +1941,7 @@ void write_pose_bones(const std::vector<PoseBone>& bones, Writer& w) {
 
 Error encode_body(const PlayerPose& m, Writer& w) {
   if (!valid_player_or_self(m.player_number)) return Error::bad_value;
-  COOP_TRY(check_pose_bones(m.bones, kMaxPoseBones));
+  COOP_TRY(check_pose_bones(m.bones, kMaxPoseBones, false));
   w.u8(m.player_number);
   w.u64(m.time.server_time_us);
   w.u32(m.time.sequence);
@@ -1953,7 +1954,7 @@ Error encode_body(const ObjectPose& m, Writer& w) {
   if (!valid_player_or_self(m.player_number)) return Error::bad_value;
   COOP_TRY(check_object_id(m.id));
   if (m.total == 0 || m.total > kMaxPoseBones) return Error::bad_value;
-  COOP_TRY(check_pose_bones(m.bones, m.total));
+  COOP_TRY(check_pose_bones(m.bones, m.total, true));
   w.u8(m.player_number);
   write_object_id(m.id, w);
   w.u16(m.epoch);
@@ -6080,7 +6081,7 @@ Error decode_body(Reader& r, BossRoom& m) {
   return Error::none;
 }
 
-Error read_pose_bones(Reader& r, std::vector<PoseBone>& bones, std::size_t below) {
+Error read_pose_bones(Reader& r, std::vector<PoseBone>& bones, std::size_t below, bool wide) {
   std::uint16_t count = 0;
   COOP_READ(r.u16(count));
   if (count > kMaxPoseBones) return Error::bad_value;
@@ -6095,7 +6096,8 @@ Error read_pose_bones(Reader& r, std::vector<PoseBone>& bones, std::size_t below
     if (b.bone >= below || (i > 0 && b.bone <= bones[i - 1].bone)) {
       return Error::bad_value;
     }
-    if ((parts & ~(pose_part::rotation | pose_part::translation | pose_part::scale)) != 0) {
+    b.wide = wide && (parts & pose_part::wide) != 0;
+    if ((parts & ~(pose_part::rotation | pose_part::translation | pose_part::scale | (wide ? pose_part::wide : 0))) != 0) {
       return Error::bad_value;
     }
     if (parts & pose_part::rotation) {
@@ -6115,7 +6117,7 @@ Error decode_body(Reader& r, PlayerPose& m) {
   COOP_READ(r.u64(m.time.server_time_us));
   COOP_READ(r.u32(m.time.sequence));
   COOP_READ(r.u32(m.skeleton));
-  return read_pose_bones(r, m.bones, kMaxPoseBones);
+  return read_pose_bones(r, m.bones, kMaxPoseBones, false);
 }
 
 Error decode_body(Reader& r, ObjectPose& m) {
@@ -6129,7 +6131,7 @@ Error decode_body(Reader& r, ObjectPose& m) {
   COOP_READ(r.u32(m.skeleton));
   COOP_READ(r.u16(m.total));
   if (m.total == 0 || m.total > kMaxPoseBones) return Error::bad_value;
-  return read_pose_bones(r, m.bones, m.total);
+  return read_pose_bones(r, m.bones, m.total, true);
 }
 
 template <typename T>

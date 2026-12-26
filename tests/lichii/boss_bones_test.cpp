@@ -129,6 +129,51 @@ TEST_CASE("boss bones: a late, a repeated and an old owner's pose are dropped, a
     CHECK_FALSE(track.At(kStart + 500'000));
 }
 
+TEST_CASE("boss bones: a bone over 4 m from its parent goes in the wide unit, there and back, and never stays behind") {
+    Encoder e;
+    Track track;
+    std::uint64_t t = kStart;
+    std::uint32_t n = 0;
+    for (int i = 0; i < 40; ++i, t += 33'000) {
+        const float x = 3.0f + 0.1f * static_cast<float>(i < 20 ? i : 40 - i);  // 3 m to 5 m and back
+        const auto bytes = coop::protocol::encode(Stamped(e.Next(kSkeleton, BodyAt(8, 0.1f, x), t), t, ++n));
+        REQUIRE(bytes.has_value());
+        coop::protocol::Message back;
+        REQUIRE(coop::protocol::decode(*bytes, back) == coop::protocol::Error::none);
+        CHECK(track.Add(std::get<ObjectPose>(back), t) == Track::Took::yes);
+        if (i < 4) continue;
+        const auto at = track.At(t);
+        REQUIRE(at);
+        for (const auto& b : at->bones) {
+            CHECK(std::fabs((*b.translation)[0] - x) < 0.006f);
+            CHECK(std::fabs((*b.scale)[0] - 1.0f) < 0.006f);
+        }
+    }
+}
+
+TEST_CASE("boss bones: after a gap no bone of before it is shown beside the new ones, and a count begun again is taken") {
+    Encoder e;
+    Track track;
+    std::uint64_t t = kStart;
+    std::uint32_t n = 0;
+    for (int i = 0; i < 6; ++i, t += 33'000) track.Add(Stamped(e.Next(kSkeleton, BodyAt(8, 0.0f), t), t, ++n, 2, 5), t);
+    REQUIRE(track.At(t - 33'000));
+    t += 400'000;
+    Encoder anew;
+    for (int i = 0; i < 6; ++i, t += 33'000) {
+        track.Add(Stamped(anew.Next(kSkeleton, BodyAt(8, 1.0f), t), t, ++n, 2, 5), t);
+        CHECK(track.At(t).has_value() == (i >= 3));
+        if (const auto at = track.At(t)) {
+            for (const auto& b : at->bones) CHECK(Angle(b) == doctest::Approx(1.0f).epsilon(0.02));
+        }
+    }
+    // The boss's room entered anew a while later: the server counts from 0 again.
+    CHECK(track.Add(Whole(t, 1, 0.5f, 2, 0), t) == Track::Took::stale);
+    t += 2'000'000;
+    CHECK(track.Add(Whole(t, 1, 0.5f, 2, 0), t) == Track::Took::yes);
+    CHECK(track.At(t));
+}
+
 TEST_CASE("boss bones: with poses lost, and from the middle of a stream, a copy has every bone within half a second") {
     Encoder e;
     Track track;
