@@ -41,6 +41,7 @@
 #include <map>
 #include "coop_brain_state.h"  // design-boss-event-flag-0142 P0: TakeAskRises
 #include "coop_enemy_forms_game.h"  // fix-form-place-move-0143: a move while formed (PlaceMove)
+#include "coop_dbno_body.h"
 #include "coop_lift_player_game.h"
 #include "coop_live_events.h"
 #include "coop_session_gate.h"
@@ -151,10 +152,10 @@ bool SwimsForTheGame(CoopPuppet::Guest& guest, std::uint64_t actor, std::int32_t
 // The calc thread side: moves Link and skips the event when asked.
 class Mover {
 public:
-    void WantMove(std::uint64_t main, std::uint64_t actor, Vec to) {
+    void WantMove(std::uint64_t main, std::uint64_t actor, Vec to, bool respawn) {
         std::lock_guard lock(mutex_);
         main_ = main;
-        move_ = Move{actor, to};
+        move_ = Move{actor, to, respawn};
     }
     // Test only (`face X Z`, row 175): our Link turned to face the world point (x, z), its rotation (actor
     // +0x328, rows of 3; column 2 is the way it faces, as CoopObjects reads it) written as a plain turn about
@@ -193,6 +194,16 @@ public:
             skip_x0_ = result;
             skip_seq_.fetch_add(1, std::memory_order_release);
         }
+        if (after_call && pending_ != Pending::none) {
+            if (std::exchange(pending_, Pending::none) == Pending::malloc) {
+                block_ = result;
+            } else {
+                LOG_INFO(Core, "coop: boss: respawn move: the game's Wait asked before the move -> {} ({})", result,
+                         result == CoopBossNative::addr::kActionTaken ? "taken" : "not taken");
+                if (move_) move_->taken = result == CoopBossNative::addr::kActionTaken;
+            }
+            return std::nullopt;
+        }
         if (after_call || main_ == 0) {
             return std::nullopt;
         }
@@ -211,6 +222,11 @@ public:
             door_actor_ = CoopLiveEvents::NearestActor(guest, main_, names, {l.at.x, l.at.y, l.at.z}, kDoorNearM);
             door_name_ = l.name;
             door_read_ = true;
+        }
+        if (move_ && move_->respawn && !move_->taken && move_->tries < kWaitTries) {
+            if (auto c = AskWait(guest)) {
+                return c;
+            }
         }
         if (move_) {
             const Move m = *move_;
@@ -292,7 +308,53 @@ private:
     struct Move {
         std::uint64_t actor = 0;
         Vec to;
+        bool respawn = false;
+        bool taken = false;  // the Wait asked before this move was taken: moved on the next step
+        int tries = 0;       // asks so far (a busy slot: again next step, at most kWaitTries)
     };
+    static constexpr int kWaitTries = 10;
+    enum class Pending { none, malloc, wait };
+    // A382: our Link in SlippingDown: the game's own Wait asked first. Nothing: move him now.
+    std::optional<CoopPuppet::Call> AskWait(CoopPuppet::Guest& guest) {
+        static const bool on = Env("LICHII_COOP_RESPAWN_WAIT") != "0";
+        std::int32_t verb = -1;
+        SwimsForTheGame(guest, move_->actor, verb);
+        if (!WaitBeforeMove(on, true, verb, CoopDbno::OurLinkState() != CoopDbno::State::up,
+                            CoopPuppet::OurLinkLifterHeld(), CoopLiftPlayerGame::Carried())) {
+            return std::nullopt;
+        }
+        const auto own = CoopDbno::Body::TheCrawl().LinkAsk();
+        if (!own) {
+            LOG_INFO(Core, "coop: boss: respawn move: Wait not asked: our Link's own asking node is not known");
+            return std::nullopt;
+        }
+        CoopPuppet::Call c;
+        if (block_ == 0) {
+            ++move_->tries;
+            pending_ = Pending::malloc;
+            c.function = main_ + CoopBossNative::addr::kMalloc;
+            c.x[0] = std::tuple_size_v<CoopBossNative::Request>;
+            return c;
+        }
+        coop::protocol::BossAction action;
+        action.slot = own->slot;
+        action.verb = CoopDbno::Body::verb::kWait;
+        action.flags = own->flags;
+        action.changed = true;
+        const CoopBossNative::Request r = CoopBossNative::RequestFromAction(action, own->node);
+        if (!guest.Write(block_, r.data(), r.size())) {
+            return std::nullopt;
+        }
+        ++move_->tries;
+        pending_ = Pending::wait;
+        c.function = main_ + CoopBossNative::addr::kRequestActionVerb;
+        c.x[0] = own->bsa;
+        c.x[1] = block_;
+        c.x[2] = 1;
+        return c;
+    }
+    Pending pending_ = Pending::none;
+    std::uint64_t block_ = 0;
     struct Watch {
         std::uint64_t actor = 0;
         Vec to;
@@ -449,7 +511,7 @@ struct Glue {
                                memory, coop::host::flag_hash("Sequence_ReservedNextBanc"), scene);
     }
 
-    bool AskMove(Core::System& system, std::uint64_t main, const Vec& to) {
+    bool AskMove(Core::System& system, std::uint64_t main, const Vec& to, bool respawn = false) {
         CoopHook::EmulatorMemory memory(system.ApplicationMemory(), main);
         coop::host::PlayerReader reader(memory);
         const auto actor = reader.find_player_actor();
@@ -464,7 +526,7 @@ struct Glue {
             NoteMove(MoveKind::matrix);
             return true;
         }
-        mover.WantMove(main, *actor, to);
+        mover.WantMove(main, *actor, to, respawn);
         return true;
     }
 
@@ -2765,8 +2827,8 @@ bool AskSceneChange(Core::System& system, std::uint64_t main_base, std::string_v
     return main_base != 0 && Glue::SetScene(system, main_base, scene, start);
 }
 
-bool MoveLink(Core::System& system, std::uint64_t main_base, const Vec& to) {
-    return main_base != 0 && TheGlue().on && TheGlue().AskMove(system, main_base, to);
+bool MoveLink(Core::System& system, std::uint64_t main_base, const Vec& to, bool respawn) {
+    return main_base != 0 && TheGlue().on && TheGlue().AskMove(system, main_base, to, respawn);
 }
 
 bool FaceLink(Core::System& system, std::uint64_t main_base, float x, float z) {

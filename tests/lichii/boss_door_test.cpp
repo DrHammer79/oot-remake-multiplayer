@@ -594,3 +594,13 @@ TEST_CASE("party wait: at the boss door only before it, every room, Phantom Gano
     // And the owner's later spots in room 27, just outside the door (P1 0.96 59.5 -38.5): at the door.
     CHECK(CoopBossScenes::AtBossDoor(*pg, "ForestTemple", Vec{0.96f, 59.5f, -38.5f}));
 }
+
+TEST_CASE("respawn move: the game's Wait is asked first only for a SlippingDown Link (A382)") {
+    CHECK(CoopBoss::WaitBeforeMove(true, true, 34, false, false, false));
+    CHECK_FALSE(CoopBoss::WaitBeforeMove(false, true, 34, false, false, false));
+    CHECK_FALSE(CoopBoss::WaitBeforeMove(true, false, 34, false, false, false));
+    CHECK_FALSE(CoopBoss::WaitBeforeMove(true, true, 33, false, false, false));
+    CHECK_FALSE(CoopBoss::WaitBeforeMove(true, true, 34, true, false, false));
+    CHECK_FALSE(CoopBoss::WaitBeforeMove(true, true, 34, false, true, false));
+    CHECK_FALSE(CoopBoss::WaitBeforeMove(true, true, 34, false, false, true));
+}

@@ -1507,7 +1507,7 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<co
         if (plan && plan->place && main_base != 0 && local.link && !local.loading_banc && !local.event &&
             !LoadReserved(local)) {
             placed = CoopBoss::MoveLink(system, main_base,
-                                        CoopBoss::Vec{plan->place->x, plan->place->y, plan->place->z});
+                                        CoopBoss::Vec{plan->place->x, plan->place->y, plan->place->z}, true);
             if (in_fight) {
                 LOG_INFO(Core, "coop: teleport: respawn inside our fight ({}) in {}{}: place move to {:.1f} {:.1f} "
                                "{:.1f}: {}",
