@@ -210,6 +210,9 @@ private:
 inline constexpr std::uint64_t kBodyEaseMs = 150;
 inline constexpr float kBodyEaseSpeed = 10.0f;  // metres a second
 inline constexpr std::uint64_t kBodySeenMs = 250;  // the last body was drawn no longer ago than this
+// The real Player is not kept at its player's place while it eases: past this (CoopNativeKeep::kFarNowM, a stray) it is
+// not eased but put there at once, as before.
+inline constexpr float kBodyRealM = 6.0f;
 inline std::uint64_t BodyEaseMs(float gap) {
     const float ms = gap / kBodyEaseSpeed * 1000.0f;
     return std::isfinite(ms) && ms > static_cast<float>(kBodyEaseMs) ? static_cast<std::uint64_t>(ms) : kBodyEaseMs;
@@ -267,12 +270,14 @@ public:
     float YawLeft(std::uint64_t now_ms) const { return yaw_ * Left(now_ms); }
 
     // The real Player moves by itself: `at` is where it is now. Where to put it: its own way with what is left of the
-    // gap added (on the ground plane: its height is its own code's). Ends with the gap closed.
+    // gap added, on the ground plane. Its height: the stand-in's on the first frame (the whole gap in one step: on a
+    // slope or stairs its own height there is under the floor or in the air), then its own code's, as in the keep.
+    // Ends with the gap closed.
     Vec3 StepReal(const Vec3& at, std::uint64_t now_ms) {
         if (!easing_) return at;
         if (!offset_) {
-            const float gap = std::hypot(from_[0] - at[0], from_[2] - at[2]);
-            if (!std::isfinite(gap) || gap >= kWarpM) {
+            const float gap = Distance(from_, at);
+            if (!std::isfinite(gap) || gap > kBodyRealM) {
                 End();
                 return at;
             }
@@ -281,8 +286,9 @@ public:
             left_ = 0.0f;  // (nothing of it is in `at` yet)
         }
         const float left = Left(now_ms), add = left - left_;
-        left_ = left;
         Vec3 to = at;
+        if (left_ == 0.0f && left > 0.0f) to[1] = from_[1];  // its first frame
+        left_ = left;
         to[0] += (*offset_)[0] * add;
         to[2] += (*offset_)[2] * add;
         if (left <= 0.0f) End();

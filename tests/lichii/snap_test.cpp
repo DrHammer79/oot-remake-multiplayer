@@ -408,7 +408,9 @@ TEST_CASE("snap: S8: the real Player starts at its stand-in's place, goes its ow
     for (int i = 0; i < 20; ++i, now += 16) {
         if (i > 0) CHECK_FALSE(c.Shows(BodyChange::Body::real, 1, now));
         if (c.Easing(1)) body = c.StepReal(body, now);
-        CHECK(body[1] == 0.0f);  // its height is its own
+        // On the step its stand-in stood on, not inside it; from there its height is its own code's.
+        CHECK(body[1] == (i == 0 ? 0.4f : 0.0f));
+        body[1] = 0.0f;
         worst = std::max(worst, body[0] - last);
         CHECK(body[0] >= last - 1e-4f);
         last = body[0];
@@ -418,6 +420,12 @@ TEST_CASE("snap: S8: the real Player starts at its stand-in's place, goes its ow
     CHECK(worst <= walk + 0.1f);
     CHECK_FALSE(c.Easing(1));
     CHECK(body[0] == doctest::Approx(own));
+    // Further off than the keep's far distance (a stray): not eased, the keep puts it on its place.
+    REQUIRE(c.Shows(BodyChange::Body::stand_in, 2, now));
+    REQUIRE(c.Shows(BodyChange::Body::real, 1, now));
+    c.Begin({body[0] - CoopSnap::kBodyRealM - 1.0f, 0, 0}, 0.0f, now);
+    CHECK(c.StepReal(body, now)[0] == body[0]);
+    CHECK_FALSE(c.Easing(1));
     // Hidden, carried, their cutscene: no change is seen after it.
     c.Shows(BodyChange::Body::none, 0, now);
     CHECK_FALSE(c.Shows(BodyChange::Body::stand_in, 2, now + 16));
