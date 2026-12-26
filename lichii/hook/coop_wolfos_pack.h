@@ -18,6 +18,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <deque>
+#include <map>
 #include <mutex>
 #include <optional>
 #include <string_view>
@@ -50,6 +51,8 @@ inline constexpr float kJumpLeastM = 3.0f;           // the jump's length: the g
 inline constexpr float kJumpMostM = 10.0f;           // ... and MaxTravelDistance
 inline constexpr float kBehindM = 2.5f;              // behind the player, seen from the howler
 inline constexpr float kGroundM = 1.2f;              // a place somebody stood on is this near the landing
+inline constexpr std::uint64_t kSteadyMs = 600;       // ground: its height was steady this long (the slow top of a jump is shorter)
+inline constexpr float kMaxClimbMps = 2.5f;          // ... no faster up or down than this
 inline constexpr float kStepM = 0.8f;                // ... and no higher or lower than this from the player
 
 struct Wolf {
@@ -73,7 +76,7 @@ public:
         Point place{};
     };
 
-    // Once a frame: the living Wolfos this game runs, near each other; the player they fight (nothing: down, away or in
+    // Once a frame: the Wolfos this game runs, near each other (a dead one: the howler only); the player they fight (nothing: down, away or in
     // an event) and whether the group's moves are on.
     void Walk(bool on, const std::vector<Wolf>& wolves, const std::optional<Point>& player, std::uint64_t now_ms);
     // An ask of the main slot. `running` its move now, `finished` that move has ended by itself.
@@ -96,7 +99,15 @@ private:
     Phase phase_ = Phase::idle;
     std::vector<Wolf> wolves_;
     Point player_{};
-    std::deque<Point> ground_;  // where the player and the Wolfos have been
+    void Stood(std::uint64_t who, const Point& at, std::uint64_t now_ms);
+
+    struct Feet {
+        Point at{};
+        std::uint64_t ms = 0;
+        std::uint64_t since_ms = 0;  // its height is steady since
+    };
+    std::map<std::uint64_t, Feet> feet_;  // by id, 0: the player
+    std::deque<Point> ground_;  // where the player and the Wolfos have stood or walked, never in the air
     std::uint64_t next_ms_ = 0;
     std::uint64_t since_ms_ = 0;     // this phase
     std::uint64_t howl_ms_ = 0;      // the howl's start, 0: not yet
@@ -105,7 +116,9 @@ private:
     std::int32_t howler_life_ = 0;
     std::optional<Point> landing_;
     bool asked_ = false;             // the howler's Provoke was asked
+    bool howled_ = false;            // its Provoke is over: its own asks go on
     bool jumped_ = false;            // the jumper's Jump was asked
+    bool jumping_ = false;           // ... and ran
     std::deque<Said> said_;
 };
 
