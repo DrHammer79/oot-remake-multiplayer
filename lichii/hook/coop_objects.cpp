@@ -4216,6 +4216,18 @@ public:
         if (child_slots_) {
             ChildSlots(r, seen);  // design-child-ids-0142 phase 1: each made child's maker slot
         }
+        {  // NEXT2-342: Barinade's arms and jellyfish are named by their item in her holder
+            std::vector<CoopArmCut::Part> parts;
+            std::vector<u64> bosses;
+            for (const Seen& s : seen) {
+                if (CoopArmCut::IsHeldPart(s.name)) parts.push_back({s.address, s.name});
+                if (s.name == CoopArmCut::kBoss) bosses.push_back(s.address);
+            }
+            const auto items = CoopArmCut::TheNamer().Want(parts, bosses, SteadyNowMs());
+            for (Seen& s : seen) {
+                if (const auto it = items.find(s.address); it != items.end()) s.part_item = it->second;
+            }
+        }
         // Issue 200, row 97: our event's actors become ours (Sync::SetEvent).
         // G1: another player's event here: its bound actors act for it, none is claimed.
         sync_.SetEvent(TheLocalEvent().load(), server_now_us, TheOwnEvent().load());
@@ -4428,6 +4440,11 @@ public:
                                    [](CoopPuppet::Guest& guest, bool after_call, std::uint64_t result,
                                       std::uint64_t now_ms) {
                                        return CoopArmCut::TheCutter().Step(guest, after_call, result, now_ms);
+                                   });
+                CoopSvc::AddCaller(CoopCallerOrders::kPartItems,
+                                   [](CoopPuppet::Guest& guest, bool after_call, std::uint64_t result,
+                                      std::uint64_t now_ms) {
+                                       return CoopArmCut::TheNamer().Step(guest, after_call, result, now_ms);
                                    });
                 // Issue 149: another player's hit on a Scrub Brother, given to our manager.
                 CoopSvc::AddCaller(kScrubsCallerOrder,

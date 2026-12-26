@@ -29,9 +29,11 @@
 
 #include <array>
 #include <cstdint>
+#include <map>
 #include <mutex>
 #include <optional>
 #include <set>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -98,6 +100,8 @@ inline constexpr std::array<Item, 3> kItems{Item{4, 0x3d0a511, 0x3cfd1f6, 0x3d71
 inline constexpr float kVerbFrames = 3.0f;        // the owner's Break this far in: its verb, if it cuts here, has run
 inline constexpr std::uint64_t kStaleMs = 2000;   // no walk this long (a load): nothing is asked
 
+inline constexpr std::uint64_t kUnnamedMs = 5000;  // a part in no holder place this long is said once
+
 struct Off {
     std::uint64_t arm = 0;
     std::uint64_t boss = 0;
@@ -134,5 +138,59 @@ private:
 };
 
 Cutter& TheCutter();
+
+// NEXT2-342: which of her arms or jellyfish an actor is. Every game's own Barinade makes them, and a player who comes back
+// sees all of them at one point first, so neither their place nor their order names them. Her holder does: item 0, 1, 2 of
+// "Arm" is the back, left and right arm for her cut (kItems) in every game. Asked as her cut asks it, the entry's slot 0xa8
+// (0 while the item is empty, which the game tests for itself: main+0x942d74), until it answers.
+struct PartHolder {
+    std::uint32_t hash;  // coop_holders.inc
+    std::uint32_t items;
+    std::string_view name, child;
+};
+inline constexpr std::string_view kJellyfish = "Enemy_DungeonBoss_Barinade_Jellyfish";
+inline constexpr std::array<PartHolder, 3> kPartHolders{PartHolder{kArmHolder, 3, "Arm", kArm},
+                                                        PartHolder{0xa69f912d, 5, "JellyfishFirst", kJellyfish},
+                                                        PartHolder{0x768dd3bd, 5, "JellyfishSecond", kJellyfish}};
+// Named by its holder's item, and by nothing else: until that is known it has no id.
+constexpr bool IsHeldPart(std::string_view name) { return name == kArm || name == kJellyfish; }
+
+struct PartItem {
+    std::uint64_t boss = 0;
+    std::uint32_t holder = 0;  // the name's hash
+    std::uint32_t item = 0;
+};
+struct Part {
+    std::uint64_t actor = 0;
+    std::string_view name;  // kArm or kJellyfish
+};
+
+class Namer {
+public:
+    // Present thread, each objects walk: every held part and every Barinade in it. The items known so far, by actor.
+    std::map<std::uint64_t, PartItem> Want(const std::vector<Part>& parts, const std::vector<std::uint64_t>& bosses,
+                                           std::uint64_t now_ms);
+    // The svc caller: each item of the wanted parts' holders, once a frame until all are known.
+    std::optional<CoopPuppet::Call> Step(CoopPuppet::Guest& guest, bool after_call, std::uint64_t result,
+                                         std::uint64_t now_ms);
+
+private:
+    struct Query {
+        std::uint64_t entry_call = 0, entry = 0;
+        PartItem item;
+    };
+    std::optional<CoopPuppet::Call> Ask();
+
+    std::mutex mutex_;  // everything
+    std::map<std::uint64_t, std::string> parts_;
+    std::vector<std::uint64_t> bosses_;
+    std::map<std::uint64_t, PartItem> known_;
+    std::vector<Query> queries_;
+    std::uint64_t wanted_ms_ = 0;
+    std::uint64_t since_ms_ = 0;  // a part without an item since
+    bool said_ = false;
+};
+
+Namer& TheNamer();
 
 }  // namespace CoopArmCut

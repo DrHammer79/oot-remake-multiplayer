@@ -225,3 +225,46 @@ TEST_CASE("arm cut: nothing while she is not loaded, her part is missing or the 
     CHECK(w.Frame().empty());
     CHECK(w.blocks == 1);
 }
+
+TEST_CASE("part items: each arm is its holder's item, asked until the holder is filled, then never again (NEXT2-342)") {
+    World w;
+    a::Namer namer;
+    int asked = 0;
+    bool filled = false;
+    const std::vector<a::Part> parts{{World::Arm(0), a::kArm}, {World::Arm(1), a::kArm}, {World::Arm(2), a::kArm}};
+    const auto frame = [&] {
+        w.now += 33;
+        auto call = namer.Step(w.g, false, 0, w.now);
+        for (int i = 0; call && i < 20; ++i) {
+            ++asked;
+            CHECK(call->function == kHeldActor);
+            CHECK(call->x[1] == kBoss);
+            const std::uint64_t item = (call->x[0] - kEntries) / 0x100;
+            // The game made them in another order: item 0 holds the last actor of the walk.
+            call = namer.Step(w.g, true, filled ? World::Arm(2 - item) : 0, w.now);
+        }
+    };
+    CHECK(namer.Want(parts, {kBoss}, w.now).empty());
+    frame();
+    CHECK(asked == 3);
+    CHECK(namer.Want(parts, {kBoss}, w.now).empty());  // empty places name nobody
+    filled = true;
+    frame();
+    const auto items = namer.Want(parts, {kBoss}, w.now);
+    REQUIRE(items.size() == 3);
+    for (std::uint32_t i = 0; i < 3; ++i) {
+        CHECK(items.at(World::Arm(i)).item == 2 - i);
+        CHECK(items.at(World::Arm(i)).holder == a::kArmHolder);
+        CHECK(items.at(World::Arm(i)).boss == kBoss);
+    }
+    asked = 0;
+    frame();
+    CHECK(asked == 0);
+    // Off the walk (a scene change): forgotten, so an actor made at the same address is asked anew.
+    CHECK(namer.Want({}, {}, w.now).empty());
+    CHECK(namer.Want(parts, {kBoss}, w.now).empty());
+    // No walk any more (a load): nothing is asked.
+    w.now += a::kStaleMs + 100;
+    frame();
+    CHECK(asked == 0);
+}

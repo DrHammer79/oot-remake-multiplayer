@@ -35,18 +35,18 @@ bool Bound(CoopPuppet::Guest& guest, std::uint64_t arm) {
     return Get<std::uint16_t>(guest, bind + addr::kBindIdA) != 0xffff &&
            Get<std::uint16_t>(guest, bind + addr::kBindIdB) != 0xffff;
 }
-// Item `item` of the boss's holder "Arm" (main+0x942c00's own walk), 0 none.
-std::uint64_t Entry(CoopPuppet::Guest& guest, std::uint64_t boss, std::uint32_t item) {
+// Item `item` of the boss's holder of that name (main+0x942c00's own walk), 0 none.
+std::uint64_t Entry(CoopPuppet::Guest& guest, std::uint64_t boss, std::uint32_t item, std::uint32_t name = kArmHolder) {
     const std::uint64_t holder = Component(guest, boss, addr::kHolder);
     if (holder == 0) return 0;
     const auto rows = Get<std::uint64_t>(guest, holder + addr::kHolderRows);
     const auto size = Get<std::uint32_t>(guest, holder + addr::kHolderSize);
     if (rows == 0 || size == 0 || size > 0x100) return 0;
     for (std::uint32_t i = 0; i < size; ++i) {
-        const std::uint64_t row = rows + addr::kRowStride * ((kArmHolder + std::uint64_t{i}) % size);
+        const std::uint64_t row = rows + addr::kRowStride * ((name + std::uint64_t{i}) % size);
         const auto hash = Get<std::uint32_t>(guest, row);
         if (hash == 0) return 0;
-        if (hash != kArmHolder) continue;
+        if (hash != name) continue;
         const auto entries = Get<std::uint64_t>(guest, row + addr::kRowEntries);
         if (entries == 0 || item >= Get<std::uint32_t>(guest, row + addr::kRowCount)) return 0;
         return Get<std::uint64_t>(guest, entries + 8u * item);
@@ -222,6 +222,89 @@ std::optional<CoopPuppet::Call> Cutter::Stump(CoopPuppet::Guest& guest, std::int
     c.function = main_ + CoopPuppet::addr::kPlayAs;
     c.x[0] = block_ + addr::kRequest;
     return c;
+}
+
+std::map<std::uint64_t, PartItem> Namer::Want(const std::vector<Part>& parts, const std::vector<std::uint64_t>& bosses,
+                                              std::uint64_t now_ms) {
+    std::lock_guard lock(mutex_);
+    parts_.clear();
+    for (const Part& p : parts) parts_.emplace(p.actor, p.name);
+    bosses_ = bosses;
+    wanted_ms_ = now_ms;
+    // Off the walk, or her holder's of a Barinade that is gone: an actor made at that address later is asked anew.
+    std::erase_if(known_, [this](const auto& k) {
+        return !parts_.contains(k.first) || std::find(bosses_.begin(), bosses_.end(), k.second.boss) == bosses_.end();
+    });
+    if (known_.size() == parts_.size()) {
+        since_ms_ = 0;
+        said_ = false;
+    } else if (since_ms_ == 0) {
+        since_ms_ = now_ms;
+    } else if (!said_ && now_ms > since_ms_ + kUnnamedMs) {
+        said_ = true;
+#ifdef LICHII_COOP
+        LOG_INFO(Core, "coop: bosses: {} of Barinade's {} arms and jellyfish are in none of her holders' places after {} ms: "
+                 "they are not shared until they are", parts_.size() - known_.size(), parts_.size(), kUnnamedMs);
+#endif
+    }
+    return known_;
+}
+
+std::optional<CoopPuppet::Call> Namer::Step(CoopPuppet::Guest& guest, bool after_call, std::uint64_t result,
+                                            std::uint64_t now_ms) {
+    std::lock_guard lock(mutex_);
+    if (after_call) {
+        if (queries_.empty()) return std::nullopt;
+        const PartItem item = queries_.back().item;
+        queries_.pop_back();
+        const auto part = result != 0 ? parts_.find(result) : parts_.end();
+        const auto holder = std::find_if(kPartHolders.begin(), kPartHolders.end(),
+                                         [&](const PartHolder& h) { return h.hash == item.holder; });
+        if (part != parts_.end() && part->second == holder->child && known_.emplace(result, item).second) {
+#ifdef LICHII_COOP
+            LOG_INFO(Core, "coop: bosses: Barinade's part {} {:#x} is item {} of her holder {}: shared by that, not by its place",
+                     part->second, result, item.item, holder->name);
+#endif
+        }
+        return Ask();
+    }
+    queries_.clear();
+    if (now_ms > wanted_ms_ + kStaleMs || known_.size() == parts_.size()) return std::nullopt;
+    for (const std::uint64_t boss : bosses_) {
+        if (!CoopFairy::ActorPresent(guest, boss)) continue;
+        for (const PartHolder& h : kPartHolders) {
+            if (std::none_of(parts_.begin(), parts_.end(),
+                             [&](const auto& p) { return p.second == h.child && !known_.contains(p.first); })) {
+                continue;
+            }
+            for (std::uint32_t i = 0; i < h.items; ++i) {
+                if (std::any_of(known_.begin(), known_.end(), [&](const auto& k) {
+                        return k.second.boss == boss && k.second.holder == h.hash && k.second.item == i;
+                    })) {
+                    continue;
+                }
+                const std::uint64_t entry = Entry(guest, boss, i, h.hash);
+                const auto vtable = entry != 0 ? Get<std::uint64_t>(guest, entry) : 0;
+                const auto function = vtable != 0 ? Get<std::uint64_t>(guest, vtable + addr::kEntryActor) : 0;
+                if (function != 0) queries_.push_back({function, entry, {boss, h.hash, i}});
+            }
+        }
+    }
+    return Ask();
+}
+
+std::optional<CoopPuppet::Call> Namer::Ask() {
+    if (queries_.empty()) return std::nullopt;
+    CoopPuppet::Call c;
+    c.function = queries_.back().entry_call;
+    c.x[0] = queries_.back().entry;
+    c.x[1] = queries_.back().item.boss;
+    return c;
+}
+
+Namer& TheNamer() {
+    static Namer namer;
+    return namer;
 }
 
 Cutter& TheCutter() {
