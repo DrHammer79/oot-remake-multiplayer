@@ -1,6 +1,6 @@
 coop: v4 Barinade's jellyfish wrap (v3 0105): each at a player of its own (coop.wrap.barinadeSpin 20)
 
-Base: Longshot v4.3.1 (d5018a967) + patches-v4 0001-0107 (v4.3.1). Apply with: git apply hookshot/patches-v4/0100-coop-v4-barinade-spin-wrap.patch
+Base: Longshot v4.3.1 (d5018a967) + patches-v4 0001-0107 (v4.3.1). Apply with: git apply hookshot/patches-v4/0108-coop-v4-barinade-spin-wrap.patch
 
 boss-pieces (oot-remake-multiplayer docs/boss-multiplayer.md): as he spins, Barinade throws his jellyfish out at the one
 player he aims at. In a fight played together with the host's Enhancement option on, each goes at a player of its own.
@@ -33,13 +33,13 @@ index 965e26a..9cea05a 100644
  signature = "aa0203f5 39400042 aa0103f4"   # (mov x21, x2; ldrb w2, [x2]; mov x20, x1: three words, unique in build e0f3ccfa)
  builds.e0f3ccfa = { fn = "f_808aeb10" }
  
-+# Barinade's jellyfish at different players (oot-remake-multiplayer patches-v4 0100 = v3 0105, boss-pieces): his
++# Barinade's jellyfish at different players (oot-remake-multiplayer patches-v4 0108 = v3 0105, boss-pieces): his
 +# SpinAttack's work on one jellyfish runs inside hos_coop_wrap_20 (host/coop_bridge.c). At phase 0 the module may write the
 +# step's direction and distance for this jellyfish's own player; the function always runs. (The pad sites' id 20 is phase 2.)
 +
 +[[site]]
 +name = "coop.wrap.barinadeSpin"
-+doc = "patches-v4 0100 = v3 0105, wrap 20 (main+0x2635c80): HOS_COOP_WRAP_BARINADE_SPIN: his SpinAttack's work on one jellyfish (x0 the closure, x1 the jellyfish's handle). Phase 0: in a fight played together with the Enhancement option on, the captures' direction and distance are this jellyfish's own player's; answers 0 (always runs)"
++doc = "patches-v4 0108 = v3 0105, wrap 20 (main+0x2635c80): HOS_COOP_WRAP_BARINADE_SPIN: his SpinAttack's work on one jellyfish (x0 the closure, x1 the jellyfish's handle). Phase 0: in a fight played together with the Enhancement option on, the captures' direction and distance are this jellyfish's own player's; answers 0 (always runs)"
 +at = "wrap"
 +wrapper = "hos_coop_wrap_20"
 +shape = "event"
@@ -98,7 +98,7 @@ index 000000000..1c3bd51c1
 @@ -0,0 +1,28 @@
 +/* SPDX-License-Identifier: GPL-3.0-or-later
 +   Barinade's jellyfish at different players on Hookshot (oot-remake-multiplayer, boss-pieces; patch 0105, patches-v4
-+   0100).
++   0108).
 +
 +   As he spins, Barinade throws his jellyfish ring out at one player: his SpinAttack works out the level direction from
 +   him to that player and the distance once per step, and every jellyfish reads the same four floats. In a fight played

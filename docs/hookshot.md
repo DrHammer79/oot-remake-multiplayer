@@ -123,7 +123,7 @@ not a block", the tell-tale of another route). The problem report counts "row 11
 compares per command buffer call; a job on its own buffer runs as before. The exe only: no game rebuild beyond it.
 `tools/hookshot/tests/test_drawjob_own_cmdbuf_v4.py`.
 
-patches-v4 0108 (row 2367: the game closed writing guest 0x148, `f_80084de0`'s own line 0x80085390 through a slot that
+patches-v4 0100 (row 2367: the game closed writing guest 0x148, `f_80084de0`'s own line 0x80085390 through a slot that
 named no job) puts two things right in that guard. A proc is called through a pointer, and Longshot's lift stores for
 such a call only what the calling convention passes: X19 to X28 are not in the context. 0059 read `f_80084de0`'s context
 from x24, so the job seen in rows 1149 and 2367 never ran on its own buffer. The own context now comes from the job's
