@@ -25,6 +25,7 @@
 #include "coop_bomb_share.h"
 #include "coop_copy_gate.h"
 #include "coop_boss_aim.h"
+#include "coop_boss_fights.h"
 #include "coop_enemy_shots.h"
 #include "coop_form_drive.h"
 #include "coop_every.h"
@@ -14396,6 +14397,35 @@ TEST_CASE("objects: fix-boss-guest-hit-kd-0151: our no-life hit on a boss copy i
         }
         CHECK_FALSE(zero);
     }
+}
+
+TEST_CASE("objects: boss-group-hits: a boss copy's hit that names nobody is ours only with Multiplayer fights on") {
+    const proto::HitRecord rec = StunRecord();
+    constexpr const char* kBoss = "Enemy_DungeonBoss_Dodongo";
+    for (const bool on : {false, true}) {
+        CAPTURE(on);
+        auto& fights = CoopBossFights::TheFights();
+        fights.Forget();
+        fights.Walk(std::vector<CoopBossFights::Fights::Body>{{kBoss, 0x200, true}});
+        fights.Told(kBoss, on);
+        Sync copy;
+        copy.SetHurt(true);
+        const Seen c = Enemy(0x200, 0x11, 2, 0.0f, kBoss);
+        Tick(copy, 0, {c}, 1);
+        Own(copy, *copy.IdOf(0x200), 2, 4);
+        Tick(copy, 50 * kMs, {c}, 1);
+        Seen blast = c;
+        blast.own_hit = true;  // (neither boss_hit_ours nor hit_ours: the eaten bomb's blast)
+        blast.own_shot_end = true;
+        blast.hit_record = rec;
+        int said = 0;
+        said += static_cast<int>(All<proto::Damage>(Tick(copy, 100 * kMs, {blast})).size());
+        for (const std::uint64_t t : {150, 260, 400}) {
+            said += static_cast<int>(All<proto::Damage>(Tick(copy, t * kMs, {c})).size());
+        }
+        CHECK(said == (on ? 1 : 0));
+    }
+    CoopBossFights::TheFights().Forget();
 }
 
 // fix-owner-boss-guest-stun-0152 (owner 12-21, bubba000 + partner, v0.15.1: a guest's stun of King Dodongo let only that
