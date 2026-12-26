@@ -293,6 +293,15 @@ except the split shots below.
   others go for the tail: the most Four-Swords fight in the game as it is.
 - **Stage 2 (sword lost):** same; turns every swing.
 
+### Wolfos: howl and flank (multiplayer fights)
+
+Not run in a game yet. With "Multiplayer fights" on, two or more players near and two or more living Wolfos (white ones too) run by one game, now and then one that is not attacking stops, turns to the player and howls. 1 s after the howl begins another one jumps to the player's far side. A hit on the howler, or any reaction of its own, before the jump calls it off. First after 6 s of the fight, then 20 s from the end of one to the next. It is at most one at a time, and no more damage, life or speed.
+
+- **The moves are the game's own**: Provoke (80, `Wolfos.action.Provoke.module`: it stands up to 4 s, then plays `Intimidation`) and Jump (13, `Wolfos.action.Jump.module`: it lands at the ask's first place). They are put in where its AI asks for a fight move, in the wrap of the action request (main+0xc08f0), before the owner records the ask, so the copies play them the usual way. No message of its own. `CoopWolfosPack` (`lichii/hook/coop_wolfos_pack.{h,cpp}`).
+- **The player** is the Link of the game that runs the pack: its AI chases that one.
+- **The landing** is 2.5 m behind the player as seen from the howler, and only within 1.2 m of ground the player or a Wolfos has stood on in this fight, at the player's height, so nothing jumps into a pit. None there within 2 s: no jump.
+- **To see in a game**: a copy's Provoke counts its own wait of 1 to 4 s, so the howl may come at another moment on the other screens.
+
 ## Who each boss attack goes at (read-150-boss-aim-0141, issue #150, code read of dev 60c7d44af; sisters row after build-bpt-4, 6b9ec6c9f)
 
 Static reading of dev, no game run. "Owner" = the game that runs the boss (or the part). Two rules pick the target
