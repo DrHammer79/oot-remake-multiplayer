@@ -34,6 +34,15 @@ inline constexpr std::uint64_t kSlotStride = 0x18;
 inline constexpr std::uint64_t kShieldSlot = 4;
 inline constexpr std::uint64_t kPartsShield = 0x3c8;
 inline constexpr std::uint64_t kShieldState = 0x31c;
+// The same object's u32 +0x300 and +0x304: how far the shield is charged and with which element. A shot taken in moves
+// the charge 0 -> 2 -> 3 -> 4 (main+0x2f49b20); its reset (main+0x2f49b80) writes 0 and element 9.
+inline constexpr std::uint64_t kShieldCharge = 0x300;
+inline constexpr std::uint64_t kShieldElement = 0x304;
+struct Charge {
+  std::uint32_t step = 0;
+  std::uint32_t element = 0;
+  bool operator==(const Charge&) const = default;
+};
 
 template <typename Read>
 bool read_u64(const Read& read, std::uint64_t address, std::uint64_t& out) {
@@ -70,24 +79,33 @@ std::optional<std::uint64_t> target_of(const Read& read, std::uint64_t x0) {
   return link_actor(read, link);
 }
 
+// The shield's state object from the actor's component table [actor + 0x270]; 0 with no EquipmentUser or no shield,
+// nothing when a read failed.
+template <typename Read>
+std::optional<std::uint64_t> object_of_parts(const Read& read, std::uint64_t parts) {
+  if (parts == 0) return std::uint64_t{0};
+  std::uint64_t equipment = 0;
+  if (!read_u64(read, parts + kPartsEquipmentUser, equipment)) return std::nullopt;
+  if (equipment == 0) return std::uint64_t{0};
+  const auto shield = link_actor(read, equipment + kEquipSlots + kSlotStride * kShieldSlot);
+  if (!shield) return std::nullopt;
+  if (*shield == 0) return std::uint64_t{0};
+  std::uint64_t shield_parts = 0, component = 0;
+  if (!read_u64(read, *shield + kActorParts, shield_parts)) return std::nullopt;
+  if (shield_parts == 0) return std::uint64_t{0};
+  if (!read_u64(read, shield_parts + kPartsShield, component)) return std::nullopt;
+  return component;
+}
+
 // fix-twinrova-phase1-stuck-0141: state_of from the actor's component table [actor + 0x270] (what the native guard
 // lists for a local co-op seat's Link). 0 with no EquipmentUser or no shield; nothing when a read failed.
 template <typename Read>
 std::optional<std::uint32_t> state_of_parts(const Read& read, std::uint64_t parts) {
-  if (parts == 0) return std::uint32_t{0};
-  std::uint64_t equipment = 0;
-  if (!read_u64(read, parts + kPartsEquipmentUser, equipment)) return std::nullopt;
-  if (equipment == 0) return std::uint32_t{0};
-  const auto shield = link_actor(read, equipment + kEquipSlots + kSlotStride * kShieldSlot);
-  if (!shield) return std::nullopt;
-  if (*shield == 0) return std::uint32_t{0};
-  std::uint64_t shield_parts = 0, component = 0;
-  if (!read_u64(read, *shield + kActorParts, shield_parts)) return std::nullopt;
-  if (shield_parts == 0) return std::uint32_t{0};
-  if (!read_u64(read, shield_parts + kPartsShield, component)) return std::nullopt;
-  if (component == 0) return std::uint32_t{0};
+  const auto component = object_of_parts(read, parts);
+  if (!component) return std::nullopt;
+  if (*component == 0) return std::uint32_t{0};
   std::uint32_t state = 0;
-  if (!read(component + kShieldState, &state, sizeof state)) return std::nullopt;
+  if (!read(*component + kShieldState, &state, sizeof state)) return std::nullopt;
   return state;
 }
 
@@ -99,6 +117,21 @@ std::optional<std::uint32_t> state_of(const Read& read, std::uint64_t actor) {
   std::uint64_t parts = 0;
   if (!read_u64(read, actor + kActorParts, parts)) return std::nullopt;
   return state_of_parts(read, parts);
+}
+
+// The charge of the actor's Mirror Shield: step 0 with no shield; nothing when a read failed.
+template <typename Read>
+std::optional<Charge> charge_of(const Read& read, std::uint64_t actor) {
+  std::uint64_t parts = 0;
+  if (actor != 0 && !read_u64(read, actor + kActorParts, parts)) return std::nullopt;
+  const auto component = object_of_parts(read, parts);
+  if (!component) return std::nullopt;
+  Charge c;
+  if (*component != 0 && (!read(*component + kShieldCharge, &c.step, sizeof c.step) ||
+                          !read(*component + kShieldElement, &c.element, sizeof c.element))) {
+    return std::nullopt;
+  }
+  return c;
 }
 
 }  // namespace coop::host::mirror_shield

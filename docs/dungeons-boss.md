@@ -1279,7 +1279,10 @@ our own Link (1 m up), its length kept, in all three ways a shoot is made here: 
 call, and ours from the owner's list. The owner's body for the copies is read first, so the wire carries her own way.
 On when our Link is up and another living player is within 40 m of her (Heroes vs Villains: villains never count).
 Alone, or down: as the owner shot it. The bullet asks the shield that guarded it, so a catch or a guard break is each
-game's own. Its speed still goes by the distance to her target. `LICHII_COOP_TWINROVA_EACH_SHOT=0` turns it off.
+game's own. Its speed still goes by the distance to her target. `LICHII_COOP_TWINROVA_EACH_SHOT=0` turns it off. With
+`LICHII_COOP_TWINROVA_MAX_TURN=degrees` a shot that would turn farther (a Link behind her) keeps the owner's way (off by
+default). Each shot writes one line: whose it is, the way before and after, our Link's body; then whether our Mirror
+Shield took it in (its charge, `coop/host/mirror_shield.hpp`) or not within 5 s.
 
 Log: `<boss>: shots: the owner's prepare of key ... made from the owner's body` (the first), `...: our shoot of key ... is
 sent with no body (why)` on the owner, and in the 10 s counts line `N made from the owner's body, N carried with it`.

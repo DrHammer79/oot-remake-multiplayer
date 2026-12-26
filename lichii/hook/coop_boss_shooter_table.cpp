@@ -579,11 +579,12 @@ std::uint64_t WayAt(const Reader& read, std::uint64_t params) {
 }  // namespace
 
 Aim AimShot(const Reader& read, const Writer& write, std::uint64_t shooter, std::uint64_t params, std::uint32_t key,
-            std::int32_t asked, std::uint64_t link, float* degrees) {
-    std::array<float, 3> to{};
-    if (link == 0 || !read(link + addr::kActorPosition, to.data(), sizeof to)) {
+            std::int32_t asked, std::uint64_t link, bool turn, float max_degrees, AimSeen* seen) {
+    AimSeen a;
+    if (link == 0 || !read(link + addr::kActorPosition, a.to.data(), sizeof a.to)) {
         return Aim::no_link;
     }
+    a.to[1] += Table::kAimUpM;
     CallGuest guest(read, write);
     for (std::int32_t i = 0; asked < 0 && i < 16; ++i) {
         if (CoopShotReflect::RecordState(guest, shooter, key, i) == std::optional<std::uint8_t>(1)) {
@@ -591,58 +592,66 @@ Aim AimShot(const Reader& read, const Writer& write, std::uint64_t shooter, std:
         }
     }
     const std::uint64_t shot = asked < 0 ? 0 : CoopShotReflect::RecordShot(guest, shooter, key, asked);
-    std::array<float, 3> from{};
-    if (shot == 0 || !read(shot + addr::kActorPosition, from.data(), sizeof from)) {
+    if (shot == 0 || !read(shot + addr::kActorPosition, a.from.data(), sizeof a.from)) {
         return Aim::no_shot;
     }
     const std::uint64_t at = WayAt(read, params);
-    std::array<float, 3> way{};
-    if (at == 0 || !read(at, way.data(), sizeof way)) {
+    if (at == 0 || !read(at, a.before.data(), sizeof a.before)) {
         return Aim::no_way;
     }
-    const float length = Length(way);
+    const float length = Length(a.before);
     if (!std::isfinite(length) || length < 1e-4f) {
         return Aim::no_way;
     }
-    to = {to[0] - from[0], to[1] + Table::kAimUpM - from[1], to[2] - from[2]};
-    const float far = Length(to);
+    const std::array<float, 3> gap{a.to[0] - a.from[0], a.to[1] - a.from[1], a.to[2] - a.from[2]};
+    const float far = Length(gap);
     if (!std::isfinite(far) || far < 0.1f || far > Table::kAimFarM) {
         return Aim::no_link;
     }
-    const float cosine = (way[0] * to[0] + way[1] * to[1] + way[2] * to[2]) / (length * far);
-    for (float& v : to) {
-        v *= length / far;
+    float dot = 0.0f;
+    for (std::size_t i = 0; i < 3; ++i) {
+        dot += a.before[i] * gap[i];
+        a.after[i] = gap[i] * length / far;
     }
-    if (!write(at, to.data(), sizeof to)) {
+    a.degrees = std::acos(std::clamp(dot / (length * far), -1.0f, 1.0f)) * 57.29578f;
+    const Aim aim = !turn ? Aim::kept : a.degrees > max_degrees ? Aim::too_wide : Aim::turned;
+    if (aim != Aim::turned) {
+        a.after = a.before;
+    } else if (!write(at, a.after.data(), sizeof a.after)) {
         return Aim::no_way;
     }
-    if (degrees != nullptr) {
-        *degrees = std::acos(std::clamp(cosine, -1.0f, 1.0f)) * 57.29578f;
+    if (seen != nullptr) {
+        *seen = a;
     }
-    return Aim::turned;
+    return aim;
 }
 
-void Table::SetAims(bool on) {
+void Table::SetAims(bool on, float max_degrees) {
     std::lock_guard lock(mutex_);
     aims_on_ = on;
+    aim_max_ = max_degrees;
 }
 
-void Table::SetAim(std::uint64_t actor, std::uint64_t link) {
+std::uint64_t Table::ShotsSeen() const {
     std::lock_guard lock(mutex_);
-    if (!aims_on_) {
-        link = 0;
-    }
+    return counts_.aim_seen;
+}
+
+void Table::SetAim(std::uint64_t actor, std::uint64_t link, bool turn) {
+    std::lock_guard lock(mutex_);
     const auto it = entries_.find(actor);
     if (it == entries_.end() || it->second.leftover) {
         return;
     }
     Entry& e = it->second;
-    if ((e.aim_link != 0) != (link != 0)) {
+    turn = turn && aims_on_ && link != 0;
+    if (e.aim_turn != turn) {
         Note(e.member.name + ": shots: " +
-             (link != 0 ? "each player gets their own: here they fly at our Link"
-                        : "they fly as the owner shoots them again (we are down, or nobody else is up near)"));
+             (turn ? "each player gets their own: here they fly at our Link"
+                   : "they fly as the owner shoots them again (we are down, or nobody else is up near)"));
     }
     e.aim_link = link;
+    e.aim_turn = turn;
 }
 
 void Table::AimAtOurs(const Entry& e, const Reader& read, const Writer& write, std::uint64_t shooter,
@@ -650,18 +659,33 @@ void Table::AimAtOurs(const Entry& e, const Reader& read, const Writer& write, s
     if (e.aim_link == 0 || !write) {
         return;
     }
-    float degrees = 0.0f;
-    const Aim aim = AimShot(read, write, shooter, params, key, asked, e.aim_link, &degrees);
-    if (aim == Aim::turned) {
-        ++counts_.aimed;
-        Note(e.member.name + ": shots: the shot of key " + Hex(key) + " turned " +
-             std::to_string(std::lround(degrees)) + " degrees to our Link");
-    } else if (++counts_.not_aimed <= 8) {
-        Note(e.member.name + ": shots: the shot of key " + Hex(key) + " keeps its way: " +
+    AimSeen a;
+    const Aim aim = AimShot(read, write, shooter, params, key, asked, e.aim_link, e.aim_turn, aim_max_, &a);
+    const bool turned = aim == Aim::turned;
+    ++counts_.aim_seen;
+    counts_.aimed += turned ? 1 : 0;
+    counts_.not_aimed += e.aim_turn && !turned ? 1 : 0;
+    std::string text = e.member.name + ": shots: shot " + std::to_string(counts_.aim_seen) + " (" +
+                       (e.member.role == Role::owner ? std::string("hers is ours")
+                                                     : "our copy, player " + std::to_string(e.member.owner) + "'s") +
+                       ", key " + Hex(key) + ") ";
+    if (aim == Aim::no_shot || aim == Aim::no_way || aim == Aim::no_link) {
+        Note(text + "keeps its way: " +
              (aim == Aim::no_shot  ? "its bullet was not found"
               : aim == Aim::no_way ? "its params hold no way to turn"
                                    : "our Link was not read, or is far"));
+        return;
     }
+    char line[256];
+    std::snprintf(line, sizeof line,
+                  "from %.1f %.1f %.1f, our Link's body at %.1f %.1f %.1f: way before %.2f %.2f %.2f, after %.2f %.2f %.2f",
+                  a.from[0], a.from[1], a.from[2], a.to[0], a.to[1], a.to[2], a.before[0], a.before[1], a.before[2],
+                  a.after[0], a.after[1], a.after[2]);
+    const std::string degrees = std::to_string(std::lround(a.degrees)) + " degrees";
+    Note(text + (turned                   ? "turned " + degrees + " to our Link, "
+                 : aim == Aim::too_wide ? "keeps its way, our Link is " + degrees + " off (over the limit), "
+                                          : "not turned, our Link is " + degrees + " off, ") +
+         line);
 }
 
 void Table::EndSession() {
