@@ -8258,3 +8258,18 @@ TEST_CASE("pause tab: a kick, a ban or a refusal while the menu was shut is on t
     CHECK(m.view().rows[0].name != "Co-op did not start.");
 }
 
+TEST_CASE("pause tab: Your game: the row of who asks to join says what it does, over the host's own lines") {
+    Menu m;
+    m.Show(CoopTitleMenu::Options{});
+    Session s;
+    s.hosting = true;
+    s.state = State::kHosting;
+    s.lines = {"The router did not open the port."};
+    s.asking = {std::string(16, 'W')};
+    m.SetSession(s);
+    m.Open(Page::kYourGame);
+    m.Select(0);
+    const View v = m.view();
+    CHECK(v.help.find("asks to join your game.") != std::string::npos);
+    CHECK(v.rows[0].name_tail == " asks to join");
+}

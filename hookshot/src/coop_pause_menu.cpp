@@ -5283,7 +5283,11 @@ void Menu::YourGameLines(std::vector<Line>& out, bool host) const {
                 const std::size_t n = session_.asking.size();
                 out.push_back({n == 1 ? NamedAction("", session_.asking.front(), " asks to join", "Let in")
                                       : Action(std::to_string(n) + " ask to join", "Let in"),
-                               Act::kOpenLetIn, "Let them in or refuse them: the Lobby's Let in page.", true});
+                               Act::kOpenLetIn,
+                               (n == 1 ? CoopI18n::TrAround("", session_.asking.front(), " asks to join your game.") + " "
+                                       : std::string()) +
+                                   CoopI18n::Tr("Let them in or refuse them on the Lobby's Let in page."),
+                               true});
             }
         if (!own) out.push_back({Note("You host now; the server runs elsewhere."), Act::kNone, {}});
         if (own && session_.state != State::kHosting) out.push_back({Note("Starting..."), Act::kNone, {}});
