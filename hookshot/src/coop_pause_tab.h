@@ -956,10 +956,6 @@ struct TreeButtons {
     std::string note;
 };
 TreeButtons TreeRows(const CoopPauseMenu::View& first);
-// The pad came onto the tree's list: true when the button under the cursor is pressed in the menu. One that opens a page
-// always (A or Right); one that acts at once (Let in, Title screen: no page) only by a real A, and only while it is
-// still the button that was drawn there (`drawn`, `now`: its words): never by Right, and never one that came since.
-bool TreePresses(bool opens_page, bool by_a, const std::string& drawn, const std::string& now);
 // Left in the tree's list: true when it goes back to the buttons (the selected row takes no Left: an action, a
 // heading, a note, or none selected; nothing typed), false when the menu takes it (a choice, a switch, typing).
 bool TreeLeftLeaves(const CoopPauseMenu::View& page);
