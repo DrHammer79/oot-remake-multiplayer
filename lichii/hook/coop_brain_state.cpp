@@ -1281,6 +1281,10 @@ std::optional<CoopPuppet::Call> Table::Step(CoopPuppet::Guest& guest, bool after
                 e.alone = false;  // boss-prebattle-0153: no session walks the actors now: her body may be gone (a load)
             }
             if (e.alone && block_ != 0) {  // boss-prebattle-0153: and her start step's calls
+                if (auto call = StartCall(guest, actor, e, main_base)) {
+                    return call;
+                }
+                e.alone = e.start_open;
             }
             continue;
         }
@@ -1475,6 +1479,11 @@ std::optional<CoopPuppet::Call> Table::Step(CoopPuppet::Guest& guest, bool after
                 changed_.push_back(actor);
             }
             e.planned = false;
+        }
+        if (e.start_open && block_ != 0 && !e.member.runs_own) {  // boss-prebattle-0153
+            if (auto call = StartCall(guest, actor, e, main_base)) {
+                return call;
+            }
         }
         e.mine = ReadValues(guest, e);
         e.read_mine = e.reads.empty() ? std::nullopt : ReadValues(guest, e, e.reads);  // 6a
