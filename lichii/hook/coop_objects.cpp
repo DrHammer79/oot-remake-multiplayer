@@ -3975,6 +3975,7 @@ public:
     CoopDifficulty::Preset story_elite_level_ = CoopDifficulty::Preset::normal;
     std::vector<CoopSpawn::Director::Tell> story_elite_tells_;  // this walk's
     std::set<u64> story_elite_said_;                            // log line once per placement
+    std::map<u64, std::string> story_elite_names_;              // this walk's: actor -> short name (the Board)
     // coop_story_elite.h: the players in the session (1: alone, or no session), and the host's level. Before Collect.
     void StoryElitePlayers(coop::host::Session* session) {
         unsigned players = 1;
@@ -4000,6 +4001,7 @@ public:
     }
     void OweFightCount(Core::System& system) {
         CoopSpawn::TheDirector().SetTells(main_, {});  // (no session walk: no story elite's tell is asked)
+        CoopStoryElite::TheBoard().Set({});
         if (fight_writer_.Raised() && Ready(system) && main_ != 0) {
             CoopHook::EmulatorMemory memory(system.ApplicationMemory(), main_);
             WriteFightCount(memory, 1);
@@ -8493,6 +8495,7 @@ private:
                     // The elite's own percents in the key, as a run's enemy (Kind::rogue_enemy).
                     CoopDifficulty::TheKinds().Mark(a, CoopDifficulty::Kind::rogue_enemy, *elite);
                     const auto key = CoopRogueElite::TellKey(known.first);
+                    story_elite_names_[a] = std::string(CoopStoryElite::ShortName(known.first));
                     if (const u64 vtable = r.Get<u64>(a).value_or(0); key && vtable != 0) {
                         story_elite_tells_.push_back({known.second, a, vtable, std::string(*key)});
                         if (story_elite_said_.insert(known.second).second) {
@@ -9157,6 +9160,7 @@ private:
         // (but for one a kept give still waits on: StaleGiven), free their slots.
         CoopDifficulty::TheKinds().Sweep();
         CoopSpawn::TheDirector().SetTells(main_, story_elite_tells_);
+        CoopStoryElite::TheBoard().Set(std::exchange(story_elite_names_, {}));
 #ifdef COOP_HOOKSHOT
         CoopActorEvents::TheLifeTable().Sweep([this](u64 component) {
             return life_components_.contains(component) ||

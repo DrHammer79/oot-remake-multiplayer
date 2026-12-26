@@ -7,9 +7,15 @@
 // loaded and whenever it joined. Pure: no game; tested in tests/lichii/story_elite_test.cpp.
 #pragma once
 
+#include <array>
 #include <cstdint>
+#include <map>
+#include <mutex>
 #include <optional>
+#include <set>
+#include <string>
 #include <string_view>
+#include <vector>
 
 #include "coop_difficulty.h"
 
@@ -29,5 +35,24 @@ bool IsElite(std::string_view name, std::uint64_t hash, CoopDifficulty::Preset p
 // What the elite is scaled by (CoopDifficulty::RoguePercents): the percents it would have had, its life x1.5
 // (at most the Trial's most, kMaxHpPct).
 std::uint64_t Percents(std::string_view name, std::uint64_t hash, const CoopDifficulty::Values& values, bool no_spot);
+
+// ---- The extras: the name on the hearts line, a heart of one's own, the gold colour, the Captain's death stagger ----
+
+
+// "ReDead" or "Gibdo" (the game's own names of them), "" for another actor.
+std::string_view ShortName(std::string_view actor);
+
+// The elites here now (actor -> short name): the walk writes, the game's thread reads (the hearts' name, the gold).
+class Board {
+public:
+    void Set(std::map<std::uint64_t, std::string> elites);
+    std::optional<std::string> NameOf(std::uint64_t actor) const;
+    std::vector<std::uint64_t> Actors() const;
+
+private:
+    mutable std::mutex mutex_;
+    std::map<std::uint64_t, std::string> elites_;
+};
+Board& TheBoard();
 
 }  // namespace CoopStoryElite

@@ -55,3 +55,18 @@ TEST_CASE("story elite: life x1.5 on what Difficulty gives, damage as it is") {
     v.hp_pct = 400;
     CHECK(CoopDifficulty::RogueHpPct(CoopStoryElite::Percents("Enemy_Gibdo", 1, v, false)) == 500);
 }
+
+TEST_CASE("story elite: the short name") {
+    CHECK(CoopStoryElite::ShortName("Enemy_ReDead") == "ReDead");
+    CHECK(CoopStoryElite::ShortName("Enemy_Gibdo") == "Gibdo");
+    CHECK(CoopStoryElite::ShortName("Enemy_Keese").empty());
+}
+
+TEST_CASE("story elite: the board gives a name only to a listed actor") {
+    CoopStoryElite::Board board;
+    board.Set({{5, "Gibdo"}});
+    CHECK(board.NameOf(5) == "Gibdo");
+    CHECK_FALSE(board.NameOf(6));
+    board.Set({});
+    CHECK(board.Actors().empty());
+}
