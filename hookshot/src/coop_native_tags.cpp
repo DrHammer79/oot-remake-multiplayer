@@ -256,7 +256,7 @@ std::uint32_t TagColour(std::string_view armor, std::uint32_t kokiri, std::uint3
 
 std::vector<PartTag> PlanParts(const std::vector<Spot>& far_to_near, float width, float height,
                                const std::vector<Box>& keep_out, const std::vector<Spot>& labels,
-                               std::vector<LabelFate>* fates) {
+                               std::vector<LabelFate>* fates, const std::vector<std::size_t>& apart) {
     std::vector<PartTag> out;
     if (fates != nullptr) fates->assign(labels.size(), LabelFate::over_cap);
     if (!(width > 0.0f) || !(height > 0.0f)) return out;
@@ -278,8 +278,29 @@ std::vector<PartTag> PlanParts(const std::vector<Spot>& far_to_near, float width
         out.push_back(std::move(t));
     }
     // (mod API v5) The labels on the parts the tags left, nearest first, the same checks as a tag.
-    std::size_t placed = 0;
+    // The ones kept apart go first. `taken`: the HUD boxes and, for them, the balloons already placed (a flat box
+    // at the balloon's point: Avoid adds the balloon's height and the other one's half width).
+    std::vector<std::size_t> order;
+    std::vector<bool> alone(labels.size(), false);
+    for (const std::size_t i : apart) {
+        if (i < labels.size() && !alone[i]) alone[i] = true;
+    }
     for (std::size_t i = 0; i < labels.size(); ++i) {
+        if (alone[i]) order.push_back(i);
+    }
+    for (std::size_t i = 0; i < labels.size(); ++i) {
+        if (!alone[i]) order.push_back(i);
+    }
+    std::vector<Box> taken = keep_out;
+    const auto take = [&taken](const PartTag& t) {
+        const float w = TagWidth(t.name) / 2.0f;
+        taken.push_back({t.at[0] - w, t.at[0] + w, t.at[1] - 0.5f, t.at[1] + 0.5f});
+    };
+    if (!apart.empty()) {
+        for (const PartTag& t : out) take(t);
+    }
+    std::size_t placed = 0;
+    for (const std::size_t i : order) {
         const Spot& l = labels[i];
         LabelFate fate = LabelFate::over_cap;
         PartTag t;
@@ -290,7 +311,8 @@ std::vector<PartTag> PlanParts(const std::vector<Spot>& far_to_near, float width
                    std::fabs(t.at[0]) > half[0] || std::fabs(t.at[1]) > half[1]) {
             fate = LabelFate::off_picture;
         } else if (out.size() < kMaxTags && placed < kMaxLabels) {
-            const auto clear = Avoid(t.name, t.at, keep_out, half);
+            const std::vector<Box>& boxes = alone[i] ? taken : keep_out;
+            const auto clear = Avoid(t.name, t.at, boxes, half);
             if (!clear) {
                 fate = LabelFate::in_hud;
             } else {
@@ -298,6 +320,7 @@ std::vector<PartTag> PlanParts(const std::vector<Spot>& far_to_near, float width
                 t.part = addr::kParts - 1 - out.size();
                 t.rgb = l.rgb & 0xFFFFFFu;
                 t.label = static_cast<int>(i);
+                if (alone[i]) take(t);
                 out.push_back(std::move(t));
                 ++placed;
                 fate = LabelFate::shown;
@@ -543,7 +566,8 @@ void Balloons::Colour(Game& game, std::size_t i, std::uint64_t part, std::uint32
 }
 
 bool Balloons::Step(Game& game, const std::vector<Spot>& far_to_near, float width, float height,
-                     const std::vector<Box>& keep_out, const std::vector<Spot>& labels) {
+                     const std::vector<Box>& keep_out, const std::vector<Spot>& labels,
+                    const std::vector<std::size_t>& apart) {
     const std::uint64_t screen = ScreenByVtable(game, addr::kBalloonVtable);
     ++steps_;
     now_ms_ = game.NowMs();
@@ -593,7 +617,7 @@ bool Balloons::Step(Game& game, const std::vector<Spot>& far_to_near, float widt
     seen_ = {};
     label_fates_.clear();
     if (screen == 0) return false;
-    const auto plan = PlanParts(far_to_near, width, height, keep_out, labels, &label_fates_);
+    const auto plan = PlanParts(far_to_near, width, height, keep_out, labels, &label_fates_, apart);
     std::vector<std::uint64_t> now;
     std::vector<bool> shown_labels(labels.size(), false);
     if (!plan.empty() && Block(game)) {

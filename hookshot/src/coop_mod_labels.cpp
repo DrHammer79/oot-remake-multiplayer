@@ -34,6 +34,7 @@ Plan PlanLabels(const std::vector<CoopModPlugins::Label>& labels,
         const auto& l = labels[i];
         plan.spots.push_back({l.text, (*placed[i])[0], (*placed[i])[1], 1.0f, l.rgb & 0xFFFFFFu, ""});
         plan.label_of.push_back(i);
+        if (l.mod == kOwnBalloon) plan.apart.push_back(plan.spots.size() - 1);
     }
     return plan;
 }
