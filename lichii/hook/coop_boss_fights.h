@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Whether a rally boss's fight (Phantom Ganon, Ganondorf) has the multiplayer changes of the session's option
-// (coop_enhance.h; docs/boss-multiplayer.md). Today that is the random target of a volley's balls and of its first ball;
-// off, and until the server's answer is here, the ball goes back at whoever returned it.
+// (coop_enhance.h; docs/boss-multiplayer.md). Nothing in the fight asks it yet, and the rally's balls do not depend on
+// it; a change that comes later asks On(boss), false until the server's answer is here.
 //
 // Pure: the fights here. Tests: tests/lichii/boss_fights_test.cpp. The game's side is in coop_boss_game.cpp.
 #pragma once
