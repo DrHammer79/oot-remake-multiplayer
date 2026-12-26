@@ -120,7 +120,23 @@ except the split shots below.
 ### Queen Gohma (Deku Tree, child)
 - **Ceiling / wander:** she crawls toward her target and drops eggs. With turns she goes after each player; the
   eggs hatch in every game. Fun: yes, one player stuns the eye with the slingshot, the others slash.
-- **Change:** none needed. Later: more eggs with more players (the enemies scale says 125%).
+- **Change (Multiplayer fights on, two or more players; not yet seen in a game):** more eggs a drop, and larvae that
+  move faster and rest less between jumps. Their jump's wind-up and a bite's damage stay the game's own. By the players
+  the fight started with, a straight line between the rows (`lichii/hook/coop_gohma_brood.h`):
+
+  | Players | Eggs a drop (game: 3) | Most eggs and larvae alive | Larva speed | Rest between jumps |
+  |---|---|---|---|---|
+  | 2 | 8 | 12 | 115% | 85% |
+  | 4 | 12 | 16 | 125% | 70% |
+  | 8 | 16 | 20 | 135% | 60% |
+  | 16 | 20 | 24 | 140% | 50% |
+
+  The game that runs her makes the extra eggs beside each egg she lays, toward a different player each, through the
+  spawn director (key bit 53 under a rogue key); the minion rule shares them as hers, so there is no new message, and
+  a hand-over does not make a drop's extras twice. At the limit no extra egg is made; her own three always are.
+  Difficulty makes no copies in a boss room, so it does not multiply them. Every game in the fight scales the larva's
+  own `MovementParam` and `AttackInterval` values from what they are, and puts them back when she is dead or gone, or
+  the session ends. Test: `tests/lichii/gohma_brood_test.cpp`.
 - **Her surface on a copy (fix-gohma-walls-0144):** her CCT move state (2 ceiling, 1 climb, 0 ground) is changed by
   her brain, which a copy skips; a copy's body stayed in the ceiling state the whole fight and went through walls
   and into the ceiling, and a game made her owner ran her on it. A copy now follows its owner's move state through
@@ -582,7 +598,7 @@ carried kind), one-module triggers (WasQuickGuarded, IsWeakPointOpen, IsEscape),
 ## Mini-bosses against a group
 
 With "Multiplayer fights" on (docs/protocol.md), a mini-boss gives a group less time between its attacks. Its health,
-damage, speed and tells stay the game's. Every number is in `lichii/hook/coop_miniboss_scale.h`.
+damage and tells stay the game's, and its speed too, but for Iron Knuckles. Every number is in `lichii/hook/coop_miniboss_scale.h`.
 
 - **The players** are counted once, when the enemy first asks to attack: those within 40 m of it, the downed too. The
   server keeps the count (`CoopEnhance::ForFight`, ended by `End`), so every game and a new owner use the same one, and
@@ -604,6 +620,10 @@ damage, speed and tells stay the game's. Every number is in `lichii/hook/coop_mi
   hit it) stay.
 - **Gerudo thieves:** the attack permission. Two of them already attack about every 30 frames, so only a lone one waits
   less.
+- **Iron Knuckles and Nabooru:** they walk faster, 15 points for each further player, at most 200 %. Every game of the
+  fight scales the four speeds of their own `MovementParam` (walk, jog, run, dash) from what they are and puts them back
+  after, as for Queen Gohma's larvae. All of them share one such object, so two in one room walk alike. Their steps are
+  played by their real speed (`MoveSpeedRate`). Their waits, swings, openings, health and turning stay.
 - **Not the Flare Dancer:** it has no wait of its own between attacks, its dance and dashes follow each other. Its one
   long counter (`EscapeKeepTime`, 930 frames) is the time to hit its core, which stays.
 - A randomizer seed's custom enemy is scaled as the enemy it is a copy of (`coop_enemy_base.h`).

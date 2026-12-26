@@ -61,6 +61,14 @@ inline bool Scaled(std::string_view name) {
            name == "Enemy_Stalfos" || name == "Enemy_Wolfos_White" || name == "Enemy_MiddleBoss_GerudoThief";
 }
 
+// Iron Knuckles and Nabooru: only their walk gets faster (coop_miniboss_scale.h KnuckleSpeedPercent). Their waits, swings
+// and openings stay the game's.
+inline bool Knuckle(std::string_view name) {
+    name = CoopEnemyBase::Of(name);
+    return name == "Enemy_IronKnuckle_White" || name == "Enemy_IronKnuckle_Black" || name == "Enemy_IronKnuckle_Silver" ||
+           name == "Enemy_MiddleBoss_IronKnuckle_Nabooru";
+}
+
 // Their counters that are a wait before the next attack or the partner's turn. Not here: WaitAfterRepelledFrame, the
 // time to hit back after a parry.
 inline bool ScaledCounter(std::string_view key) {
@@ -233,6 +241,7 @@ public:
         // Another game may run its AI, so that ours never asks for its attacks: it attacks, and our Link is near it.
         bool attacks_us = false;
         bool hurt = false;           // it has lost life
+        bool walks = false;          // Knuckle: its waits stay, its walk goes by the players
     };
     struct Values {
         bool on = false;
@@ -241,6 +250,7 @@ public:
     struct Said {
         std::uint64_t id = 0;
         unsigned players = 1, enemies = 1, percent = 100;
+        bool walks = false;   // the percent is a walking speed, not a wait
     };
 
     // Each frame, the living ones here. ask(id, players) gives the fight's own values (CoopEnhance::ForFight, open: one
@@ -250,6 +260,7 @@ public:
                             const Over& over) {
         std::vector<Said> said;
         std::vector<Table::Entry> entries;
+        unsigned walk_percent = 100;
         for (const Here& h : here) {
             auto fight = fights_.find(h.id);
             if (fight == fights_.end() && (table.Asked(h.client) || h.attacks_us)) {
@@ -260,13 +271,19 @@ public:
                 Fight& f = fight->second;
                 const Values v = ask(h.id, f.players);
                 if (h.hurt) hurt(h.id);
-                percent = v.on && !(f.at_once && f.enemies > 1) ? CoopMinibossScale::RecoveryPercent(v.players, f.enemies) : 100;
+                if (h.walks) {
+                    percent = v.on ? CoopMinibossScale::KnuckleSpeedPercent(v.players) : 100;
+                    walk_percent = std::max(walk_percent, percent);
+                } else {
+                    percent = v.on && !(f.at_once && f.enemies > 1)
+                                  ? CoopMinibossScale::RecoveryPercent(v.players, f.enemies) : 100;
+                }
                 if (percent != f.percent) {
                     f.percent = percent;
-                    said.push_back({h.id, v.players, f.enemies, percent});
+                    said.push_back({h.id, v.players, f.enemies, percent, h.walks});
                 }
             }
-            entries.push_back({h.client, h.counters, percent});
+            entries.push_back({h.client, h.counters, h.walks ? 100 : percent});
         }
         for (auto fight = fights_.begin(); fight != fights_.end();) {
             if (std::none_of(here.begin(), here.end(), [&](const Here& h) { return h.id == fight->first; })) {
@@ -277,12 +294,17 @@ public:
             }
         }
         table.Set(entries);
+        walk_percent_ = walk_percent;
         return said;
     }
+
+    // How fast the Iron Knuckles here walk. One number: all of them share one parameter object of the game's.
+    unsigned WalkPercent() const { return walk_percent_; }
 
     // The session went, or the walk stopped: every enemy is the game's own again.
     void Clear(Table& table) {
         fights_.clear();
+        walk_percent_ = 100;
         table.Set({});
     }
 
@@ -293,6 +315,7 @@ private:
         bool at_once = false;
     };
     std::map<std::uint64_t, Fight> fights_;
+    unsigned walk_percent_ = 100;
 };
 
 inline Fights& TheFights() {   // (the objects walk's only)

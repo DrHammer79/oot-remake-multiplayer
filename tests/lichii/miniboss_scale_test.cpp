@@ -87,6 +87,37 @@ TEST_CASE("mini-boss fight: Stalfos, White Wolfos and thieves, under all their n
     CHECK(CoopMinibossFight::ScaledFrames(3.0f, 40) == 3.0f);     // the turn's change stays
 }
 
+TEST_CASE("mini-boss fight: an Iron Knuckle only walks faster") {
+    CHECK(CoopMinibossFight::Knuckle("Enemy_MiddleBoss_IronKnuckle_Nabooru"));
+    CHECK_FALSE(CoopMinibossFight::Knuckle("Enemy_IronKnuckle_White_Dictionary"));
+    CHECK_FALSE(Scaled("Enemy_IronKnuckle_White"));
+    Table table;
+    Fights fights;
+    bool on = true;
+    const auto ask = [&](std::uint64_t, unsigned) { return Fights::Values{on, 4}; };
+    const auto nothing = [](std::uint64_t) {};
+    Fights::Here a{7, 0x1000, 0x2000, 4, 2};
+    a.walks = true;
+    fights.Frame({a}, table, ask, nothing, nothing);
+    CHECK(fights.WalkPercent() == 100);   // sits: no fight yet
+    table.Asks(0x1000);
+    const auto said = fights.Frame({a}, table, ask, nothing, nothing);
+    REQUIRE(said.size() == 1);
+    CHECK(said[0].walks);
+    CHECK(fights.WalkPercent() == 145);
+    CHECK(table.Asks(0x1000) == 100);       // its waits are the game's
+    CHECK(table.OfCounters(0x2000) == 100);
+    fights.Frame({}, table, ask, nothing, nothing);   // dead
+    CHECK(fights.WalkPercent() == 100);
+    on = false;
+    fights.Frame({a}, table, ask, nothing, nothing);
+    table.Asks(0x1000);
+    fights.Frame({a}, table, ask, nothing, nothing);
+    CHECK(fights.WalkPercent() == 100);
+    fights.Clear(table);
+    CHECK(fights.WalkPercent() == 100);
+}
+
 TEST_CASE("mini-boss fight: counted at the first attack, the same to the end") {
     Table table;
     Fights fights;
