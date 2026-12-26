@@ -1019,8 +1019,14 @@ struct IconGame final : nui::Game {
     std::string last_path;
     std::map<std::uint64_t, std::string> texts;   // text pane -> what it shows
     std::map<std::uint64_t, bool> shown;          // pane -> its last show
+    std::map<std::uint64_t, float> stops;         // animation -> the frame it was stopped at last
 
     IconGame() { PutUiHeap(); }
+    std::optional<std::uint64_t> CallFloat(std::uint64_t f, std::uint64_t x0, float s0) override {
+        calls.push_back({f, {x0}, {}});
+        if (f == At(CoopNativeIcon::addr::kAnimStopAt)) stops[x0] = s0;
+        return 0;
+    }
     bool Read(std::uint64_t a, void* out, std::size_t n) override {
         auto* o = static_cast<std::uint8_t*>(out);
         for (std::size_t i = 0; i < n; ++i) {
@@ -1070,6 +1076,7 @@ struct IconGame final : nui::Game {
             m.text = Text(x[1]);
             const bool ours = m.text.rfind("Pa_RogueIcon_", 0) == 0 && std::stoi(m.text.substr(13)) < icons;
             r = ours ? PaneOf(m.text) : 0;
+            if (x[0] == kPart && m.text == CoopNativeIcon::kShadowPane) r = PaneOf(last_path + "/" + m.text);
         } else if (f == At(fsa::kPathFind)) {
             m.text = last_path = Text(x[0]);
             Put<std::uint64_t>(x[2], kPart);
@@ -1094,6 +1101,9 @@ struct IconGame final : nui::Game {
             texts[x[0]] = Text(t);
         } else if (f == At(hud::addr::kPaneShow)) {
             shown[x[0]] = x[1] != 0;
+        } else if (f == At(CoopNativeIcon::addr::kAnimFind)) {
+            m.text = Text(x[1]);
+            r = PaneOf(m.text);
         }
         calls.push_back(m);
         return r;
@@ -1132,6 +1142,17 @@ bool Said(std::vector<std::string> lines, const std::string& part) {
 
 }  // namespace
 
+TEST_CASE("rogue hud icons: each picture at its item's own size on the button (fix-trial-images-0152)") {
+    IconGame g;
+    hud::Icons icons;
+    const auto picture = [](std::uint8_t id, int) { return std::string(id == 1 ? "Item_DekuNut" : "Item_Boomerang"); };
+    icons.Step(g, IconGame::kLay, hud::SlotsFor({{1, 2}, {2, 1}}, TestRow, picture, 4), 1000);
+    CHECK(g.stops.size() == 2);
+    CHECK(g.stops[PaneOf(hud::IconPath(0) + "/ItemPattern")] == 6.0f);
+    CHECK(g.stops[PaneOf(hud::IconPath(1) + "/ItemPattern")] == 3.0f);
+    CHECK_FALSE(Said(icons.TakeLines(), "not sized"));
+}
+
 TEST_CASE("rogue hud icons: the buttons found, pictures made once, set, levels in the count digits, the rest hidden") {
     IconGame g;
     hud::Icons icons;
@@ -1140,6 +1161,11 @@ TEST_CASE("rogue hud icons: the buttons found, pictures made once, set, levels i
     CHECK(icons.Slots() == 4);
     CHECK(g.Count(At(CoopNativeIcon::addr::kCtor)) == 4);   // (one picture object per button, on the UI heap)
     CHECK(g.Sets() == std::vector<std::string>{"Pic1_2", "Pic2"});
+    for (int i = 0; i < 4; ++i) {   // (fix-trial-images-0152: the pictureless shadow pane, a black box, hidden)
+        const std::uint64_t shadow = PaneOf(hud::IconPath(i) + "/" + hud::kIconPicturePart + "/P_ReplaceIconSh_00");
+        CHECK(g.shown.count(shadow) == 1);
+        CHECK(!g.shown[shadow]);
+    }
     CHECK(g.texts[IconGame::Digits(0)] == "2");
     CHECK(g.texts.count(IconGame::Digits(1)) == 0);
     CHECK(g.shown[IconGame::CountNode(0)]);
