@@ -302,22 +302,22 @@ std::span<const FightBox> FightBoxes() {
         {0x7a91dbd5u, "BeforeBossRoom", "ShadowTemple", -138.51f, 24.17f, 31.59f, 28.96f, 72.60f, 23.66f},
         // The boss rooms, from the first armed step on: a boss not made yet has no arrival spot (MayMoveIn).
         // (the Deku Tree's lies a quarter turn round: its x and z sizes are swapped here)
-        {0x7d776b61u, "GoToBossRoom", "InsideTheDekuTree", 22.32f, 52.76f, 68.19f, 48.14f, 17.24f, 52.74f, true},
-        {0x7d776b61u, "DefeatBoss", "InsideTheDekuTree", 22.32f, 52.76f, 68.19f, 48.14f, 17.24f, 52.74f, true},
-        {0x1002b466u, "BossBattle", "DodongoCavern", 24.0f, 79.5f, -60.5f, 50.0f, 20.0f, 50.0f, true},
-        {0x5bca02a6u, "Step13_01", "InsideJabuJabuBelly", 41.78f, 108.72f, -112.64f, 44.0f, 20.0f, 47.0f, true},
-        {0xa9632ccau, "Step07", "ForestTemple", -0.17f, 78.21f, -59.37f, 37.59f, 42.06f, 43.51f, true},
-        {0xa9632ccau, "Step08", "ForestTemple", -0.17f, 78.21f, -59.37f, 37.59f, 42.06f, 43.51f, true},
+        {0x7d776b61u, "GoToBossRoom", "InsideTheDekuTree", 22.32f, 52.76f, 68.19f, 48.14f, 17.24f, 52.74f},
+        {0x7d776b61u, "DefeatBoss", "InsideTheDekuTree", 22.32f, 52.76f, 68.19f, 48.14f, 17.24f, 52.74f},
+        {0x1002b466u, "BossBattle", "DodongoCavern", 24.0f, 79.5f, -60.5f, 50.0f, 20.0f, 50.0f},
+        {0x5bca02a6u, "Step13_01", "InsideJabuJabuBelly", 41.78f, 108.72f, -112.64f, 44.0f, 20.0f, 47.0f},
+        {0xa9632ccau, "Step07", "ForestTemple", -0.17f, 78.21f, -59.37f, 37.59f, 42.06f, 43.51f},
+        {0xa9632ccau, "Step08", "ForestTemple", -0.17f, 78.21f, -59.37f, 37.59f, 42.06f, 43.51f},
         // Volvagia: his room's logic sets the step as Link walks in, well before the asker that makes him.
-        {0xeea87aecu, "DefeatBoss", "FireTemple", -80.25f, 106.5f, 0.0f, 85.0f, 30.0f, 85.0f, true},
+        {0xeea87aecu, "DefeatBoss", "FireTemple", -80.25f, 106.5f, 0.0f, 85.0f, 30.0f, 85.0f},
         // Morpha: Step07_1_Safety is the step before her intro (NEXT2-306).
-        {0x560a64afu, "Step07_1_Safety", "WaterTemple", -4.5f, 133.23f, -91.23f, 56.99f, 39.16f, 55.12f, true},
-        {0x560a64afu, "Step07_2", "WaterTemple", -4.5f, 133.23f, -91.23f, 56.99f, 39.16f, 55.12f, true},
-        {0x7a91dbd5u, "DefeatBoss", "ShadowTemple", -139.01f, -40.79f, 28.42f, 196.86f, 111.29f, 187.89f, true},
+        {0x560a64afu, "Step07_1_Safety", "WaterTemple", -4.5f, 133.23f, -91.23f, 56.99f, 39.16f, 55.12f},
+        {0x560a64afu, "Step07_2", "WaterTemple", -4.5f, 133.23f, -91.23f, 56.99f, 39.16f, 55.12f},
+        {0x7a91dbd5u, "DefeatBoss", "ShadowTemple", -139.01f, -40.79f, 28.42f, 196.86f, 111.29f, 187.89f},
         // The Iron Knuckle (Step08) and the way on to Twinrova: one box with her fight.
         {0x19189e9du, "Step08", "SpiritTemple", 1.05f, 160.72f, -135.59f, 86.04f, 55.70f, 124.47f},
         {0x19189e9du, "Step09", "SpiritTemple", 1.05f, 160.72f, -135.59f, 86.04f, 55.70f, 124.47f},
-        {0x19189e9du, "Step09_01", "SpiritTemple", 1.05f, 160.72f, -135.59f, 86.04f, 55.70f, 124.47f, true},
+        {0x19189e9du, "Step09_01", "SpiritTemple", 1.05f, 160.72f, -135.59f, 86.04f, 55.70f, 124.47f},
     };
     return kBoxes;
 }

@@ -1969,7 +1969,7 @@ TEST_CASE("teleport: a guessed fight with no boss made does not refuse the ask, 
     const auto safety = [](std::uint32_t h) {
         return h == 0x560a64afu ? std::optional<std::uint32_t>(coop::host::flag_hash("Step07_1_Safety")) : std::nullopt;
     };
-    Local in = At("WaterTemple", -4.5f, 131.4f, -69.7f);
+    Local in = At("WaterTemple", -4.5f, 131.4f, -73.5f);
     in.fighting = true;
     Trip trip;
     CHECK_FALSE(trip.Start(2, "Saria", in, kS).ask);  // not read whether she is made: refused as before
@@ -1978,7 +1978,7 @@ TEST_CASE("teleport: a guessed fight with no boss made does not refuse the ask, 
     in.boss_made = false;
     CHECK(trip.Start(2, "Saria", in, kS).ask);
     CHECK(Has(trip.Accepted(2, Target("WaterTemple", 0, 120, 0), in, kS).lines, "next to Saria"));  // no box holds us
-    in.fight_box = CoopQuests::BoxAround(safety, "WaterTemple", -4.5f, 131.4f, -69.7f);
+    in.fight_box = CoopQuests::BoxAround(safety, "WaterTemple", -4.5f, 131.4f, -73.5f);
     REQUIRE(in.fight_box != nullptr);
     CHECK(trip.Start(2, "Saria", in, kS).ask);
     const auto out = trip.Accepted(2, Target("HyruleField", 0, 0, 0), in, kS);
@@ -2042,15 +2042,18 @@ TEST_CASE("unstuck: never out of a no-escape box, with no boss yet to the spot w
         }
     }
     CHECK(rooms >= 16);
-    // Just inside Morpha's door: her box holds us there, the room's circle does not reach it.
+    // Just inside Morpha's door: to her spot. In front of it (z -71.2) her box still holds us: not through the door.
     const auto safety = [](std::uint32_t h) {
         return h == 0x560a64afu ? std::optional<std::uint32_t>(coop::host::flag_hash("Step07_1_Safety")) : std::nullopt;
     };
-    UnstuckIn door = Free("WaterTemple", -4.5f, 131.4f, -69.7f);
-    door.local.fight_box = CoopQuests::BoxAround(safety, "WaterTemple", -4.5f, 131.4f, -69.7f);
+    UnstuckIn door = Free("WaterTemple", -4.5f, 131.4f, -73.5f);
+    door.local.fight_box = CoopQuests::BoxAround(safety, "WaterTemple", -4.5f, 131.4f, -73.5f);
     REQUIRE(door.local.fight_box != nullptr);
     door.local.boss_made = door.boss_made = false;
     CHECK(Plan(door).starts);
+    door.local.position = Vec{-4.5f, 131.4f, -69.7f};
+    REQUIRE(door.local.fight_box->Inside(-4.5f, 131.4f, -69.7f));
+    CHECK(No(door) == UnstuckNo::boss_fight);
     // The Iron Knuckle's fight shares Twinrova's box: not past him into her room.
     const auto step08 = [](std::uint32_t h) {
         return h == 0x19189e9du ? std::optional<std::uint32_t>(coop::host::flag_hash("Step08")) : std::nullopt;
