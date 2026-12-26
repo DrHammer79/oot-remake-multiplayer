@@ -1395,7 +1395,8 @@ its put on every walk (1.7 m on the first visit).
 **Which arm (NEXT2-342).** The arms were numbered by their place when first seen. On a return all three stand at one
 point at first, so the number of the cut arm named another one and the cut one hung again. They are now named by their
 item in her holder (`CoopArmCut::Namer`, [objects.md](objects.md)), which is the same arm in every game: the items below
-go with a fixed bone each. Not proven in a game yet.
+go with a fixed bone each. In a game (2026-12-26) the cut arm was item 0 on both visits, so the name holds, but the arm
+**still hung there after the return**: the naming was not the whole cause.
 
 **Read from main** (build e0f3ccfa, base 0x80020000). Her cut is `OneshotBarinadeCutArm` (main+0x295d8a0, her verb 134).
 For one arm (item 0, 1, 2 of her ActorHolder `Arm`) it calls:
@@ -1421,8 +1422,9 @@ For one arm (item 0, 1, 2 of her ActorHolder `Arm`) it calls:
 
 **Now.** An arm copy whose owner shows `Break` and whose ModelBind still holds here gets the two calls and her
 `Break_Tentacle_*` play on its own slot, once, on the game's own thread. Both are needed: the calls for the Arm actor
-(unbound, its targets and hit off), the play for her model. It holds for a player who is there and for one who comes
-back. The owner's verb goes first (3 of the owner's `Break` frames, not time), for the case that our own hit named the
+(unbound, its targets and hit off), the play for her model. It works for a player who is there. **It is not fixed for one
+who comes back:** the calls are made for that player too, but the arm hangs there again. In that run they came before her
+intro in the returner's game, and on the first visit after it; whether that is the cause is not known. The owner's verb goes first (3 of the owner's `Break` frames, not time), for the case that our own hit named the
 arm; an arm off by then is left alone. Open risk, to be seen in a game: a verb that comes after ours, with our own
 hit's arm bits set, may cut the same arm again (a second fall). The guard of patches-v4 0096 stops only an arm with no
 ModelBind at all, and the unbind was not seen to take the ModelBind away, only what it holds. Log: `coop: bosses:
@@ -1432,7 +1434,10 @@ by her own Break_Tentacle`. `LICHII_COOP_ARM_CUT=0` turns it off. Solo has no co
 **Other bosses.** Barinade's is the only boss cut or break verb in the game's own verb names. Her jellyfish end by their
 own death (rows 257/258 above). No other boss's part is known to be unbound from her or him and left lying.
 
-**Tests.** `arm_cut_test`, `objects_test` ("a player who comes back to Barinade ..."). Not yet seen in a game.
+**Tests.** `arm_cut_test`, `objects_test` ("a player who comes back to Barinade ..."). In a game with two players
+(2026-12-25 and 26): without the fix the cut arm hangs on the other screen; with it the arm is off on both at the cut and
+5 seconds later (the back arm, one cut); after the other player leaves and comes back it hangs there again. Not seen: the
+other two arms, leaving before the cut, her fight in solo.
 
 ## Shooter probe: what wakes a kept bullet (row 286, log only, not a fix)
 
