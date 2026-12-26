@@ -1686,6 +1686,55 @@ TEST_CASE("design-sync-smoothness-0152 P0: the first sample count is of copies o
     CoopCopyDelay::Instance().Reset();
 }
 
+TEST_CASE("design-sync-all-0152 S0: the wait for a first sample is counted by cause, one its owner's news cleared too") {
+    using CoopSmoothStats::First;
+    const auto run = [](const std::string& name, bool sample_first, std::uint64_t made_us, bool entry_state = true) {
+        CoopCopyDelay::Instance().Reset();
+        CoopSmoothStats::Instance().Forget();
+        Sync sync;
+        sync.entry_state = entry_state;
+        const auto walk = [&](std::uint64_t t) { Tick(sync, t, {Enemy(0x100, 0x11, 2, 0.0f, name)}); };
+        const auto sample = [&](std::uint64_t t_us) {
+            proto::ObjectSample s;
+            s.player_number = 2;
+            s.id = *sync.IdOf(0x100);
+            s.state.time = {t_us, 0};
+            s.state.position = proto::Vec3{0.0f, 0.0f, 0.0f};
+            sync.Receive(s);
+        };
+        walk(1000'000);
+        if (sample_first) {
+            sample(990'000);
+            walk(1050'000);
+        }
+        Own(sync, *sync.IdOf(0x100), 2);
+        walk(1100'000);
+        sample(made_us);
+        walk(1700'000);
+        sample(made_us + 1000'000);
+        walk(2700'000);
+        CoopCopyDelay::Instance().Reset();
+        return CoopSmoothStats::Instance().Take();
+    };
+    const auto only = [](const CoopSmoothStats::Counts& c, First why) {
+        CHECK(c.firsts == 1);
+        CHECK(c.first_max_us == 700'000);
+        for (std::size_t i = 0; i < CoopSmoothStats::kFirstCauses; ++i) {
+            CHECK(c.first_by[i].n == (i == static_cast<std::size_t>(why) ? 1u : 0u));
+        }
+        CHECK(c.first_by[static_cast<std::size_t>(why)].max_us == 700'000);
+    };
+    only(run("Enemy_Stalchild", false, 1650'000), First::not_sampled);
+    only(run("Enemy_Stalchild", false, 900'000), First::other);
+    only(run("Enemy_Stalchild", true, 1650'000, false), First::cleared);  // (not counted at all before S0)
+    // S5: that sample is kept, so the wait is over with the news (0.1 s after it was seen, was 0.7 s).
+    const auto kept = run("Enemy_Stalchild", true, 1650'000);
+    CHECK(kept.firsts == 1);
+    CHECK(kept.first_max_us == 100'000);
+    CHECK(kept.first_by[static_cast<std::size_t>(First::cleared)].n == 0);
+    only(run("Enemy_DungeonBoss_Gohma", false, 1650'000), First::boss);
+}
+
 TEST_CASE("design-sync-smoothness-0152 P3: an enemy whose new owner's copy is 1 m back does not hop") {
     CoopCopyDelay::Instance().Reset();
     Sync sync;

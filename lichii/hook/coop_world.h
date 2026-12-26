@@ -1100,6 +1100,13 @@ inline constexpr std::uint64_t kFoliageModule = 0x4e22540;  // main + this: Modu
 inline constexpr std::uint64_t kCutFoliage = 0xb80800;      // main + this
 inline constexpr std::size_t kCutSlotSize = 0x3c;
 
+// fix-grass-far-refused-0152: the server takes a world change only within spawn_guard::kWorldReachM of the sender's Link
+// and counts a farther one toward the auto-kick. False for one it would refuse: the walk does not send it. `link` is
+// our Link in the last walk. A stream (a field grass cut, a move) stops a little earlier, as the server's Link place is
+// a moment old. A grass cut with no Link of ours is not ours; other messages are always sent then.
+inline constexpr float kStreamReachM = 75.0f;
+bool ServerTakes(const coop::protocol::Message& m, const std::optional<coop::protocol::Vec3>& link);
+
 class GrassSync {
 public:
     using ReadWord = std::function<std::optional<std::uint64_t>(std::uint64_t)>;
@@ -1130,7 +1137,11 @@ public:
 private:
     static constexpr std::size_t kCutsPerFrame = 8;
     static constexpr std::size_t kMaxWaiting = coop::protocol::kMaxGrassCuts;
-    static constexpr std::uint64_t kEchoMs = 3000;
+    // How long a cut we made for another game is known as theirs. Every read of it counts, not only the first: the
+    // game reuses its few slots at once, so two queue entries of one walk can show the same slot (fix-grass-far-
+    // refused-0152), and a walk held up by a load or a cutscene comes late.
+    static constexpr std::uint64_t kEchoMs = 60'000;
+    static constexpr std::size_t kMaxMade = 2 * kMaxWaiting;
     static constexpr std::uint64_t kSettleMs = 2000;
 
     std::optional<CoopPuppet::Call> Next(CoopPuppet::Guest& guest, std::uint64_t now_ms);

@@ -1425,6 +1425,10 @@ public:
     // orders, look, guard); P6 measures it here. Never for what decides the game: life, the answer to a hit of ours,
     // grabs, hand-overs, death and scene starts are taken as they come.
     static std::uint64_t ShownDelayUs(std::uint8_t owner) {
+        // design-sync-all-0152 S1: the owner's one delay; what its copies need is in it (Table::Need).
+        if (CoopShowDelay::One()) {
+            return CoopShowDelay::Us(owner);
+        }
         // P6: measured on what comes from that owner (coop_copy_delay.h Measure); until it is known, as before.
         const std::uint64_t measured = CoopCopyDelay::Table::MeasuredUs(owner);
         return (measured != 0 ? measured : std::max(kBehindUs, CoopShowDelay::Us(owner))) +
@@ -2855,6 +2859,7 @@ private:
         // owner's first sample came or it was ours (the "first sample after seen" count, coop_smooth_stats.h).
         std::uint64_t seen_us = 0;
         bool sampled = false;
+        bool first_cleared = false;  // S0: a sample had come, the news of its first owner threw it away
         // A hurt asked of the game: drops up to this much are not our hits.
         std::int32_t hurt_left = 0;
         std::int32_t hurt_target = 0;

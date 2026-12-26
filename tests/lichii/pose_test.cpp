@@ -12,6 +12,7 @@
 #include <random>
 #include <sstream>
 #include <map>
+#include <functional>
 #include <optional>
 #include <set>
 #include <string>
@@ -1049,6 +1050,115 @@ Watched Watch(CoopPose::StreamPlan plan) {
 }
 
 }  // namespace
+
+// design-sync-all-0152 S0: each limb jump by what held the bone.
+TEST_CASE("pose: a limb jump is counted by cause: left out of a full pose or no newer pose, never one at rest") {
+    struct Run {
+        float jumps = 0.0f;  // of 5 s reports, per second
+        int not_in_pose = 0, late = 0;
+    };
+    // 40 bones turn at 2 rad a second, bone 0 as `angle0` says; poses `every` ms apart, but for those `skip` says no
+    // to. `with0`: whether the pose made then carries bone 0. `still`: then nothing is sent but bone 1 (all at rest).
+    struct Shape {
+        std::function<float(std::uint64_t)> angle{};  // of every bone
+        std::function<float(std::uint64_t)> angle0{};
+        std::function<bool(std::uint64_t)> with0{};
+        std::function<bool(std::uint64_t)> skip{};
+        std::function<bool(std::uint64_t)> still{};
+        std::uint64_t frame = 16;
+    };
+    const auto run = [](const Shape& s) {
+        CoopPose::Track track;
+        CoopPose::Evenness even;
+        Run out;
+        std::uint64_t next = 5000;
+        for (std::uint64_t now = 5000; now < 11'000; now += s.frame) {
+            for (; next <= now; next += 33) {
+                if (s.skip && s.skip(next)) continue;
+                const bool still = s.still && s.still(next);
+                CoopPose::Pose p;
+                p.skeleton = 7;
+                for (std::uint16_t i = 0; i < 40; ++i) {
+                    if (still && i != 1) continue;
+                    if (i == 0 && s.with0 && !s.with0(next)) continue;
+                    const float a = i == 0 && s.angle0 ? s.angle0(next) : s.angle(next);
+                    CoopPose::BonePose b;
+                    b.bone = i;
+                    b.rotation = Quat{std::sin(a / 2), 0, 0, std::cos(a / 2)};
+                    p.bones.push_back(b);
+                }
+                track.Add(p, next, next);
+            }
+            const auto shown = track.At(now);
+            const auto why = track.ShownAt(now);
+            if (shown && even.Step(*shown, now, nullptr, &why)) {
+                out.jumps += even.Last().jumps_per_s;
+                out.not_in_pose += even.Last().jumps_not_in_pose;
+                out.late += even.Last().jumps_late;
+            }
+        }
+        return out;
+    };
+    Shape s;
+    s.angle = [](std::uint64_t t) { return 0.002f * static_cast<float>(t - 5000); };
+    CHECK(run(s).jumps == 0.0f);
+    {
+        Shape late = s;  // no pose for 260 ms, once: every bone stood past the newest one
+        late.skip = [](std::uint64_t t) { return t > 7000 && t < 7260; };
+        const Run r = run(late);
+        CHECK(r.late == 40);
+        CHECK(r.not_in_pose == 0);
+        CHECK(r.jumps > 0.0f);
+    }
+    {
+        Shape out = s;  // bone 0 left out of full poses for 200 ms (over the show delay: SpanBones cannot bridge it)
+        out.with0 = [](std::uint64_t t) { return !(t > 7000 && t < 7200); };
+        const Run r = run(out);
+        CHECK(r.not_in_pose == 1);
+        CHECK(r.late == 0);
+    }
+    {
+        Shape rest = s;  // its player holds bone 0 still for 200 ms, in every pose
+        rest.angle0 = [&](std::uint64_t t) { return s.angle(t <= 7000 ? t : t < 7200 ? 7000 : t - 200); };
+        const Run r = run(rest);
+        CHECK(r.jumps == 0.0f);
+        CHECK(r.not_in_pose + r.late == 0);
+    }
+    {
+        Shape stop = s;  // a hit stop: every bone still for 150 ms, so the poses carry almost none
+        stop.angle = [&](std::uint64_t t) { return s.angle(t <= 7000 ? t : t < 7150 ? 7000 : t - 150); };
+        stop.still = [](std::uint64_t t) { return t > 7040 && t < 7150; };
+        const Run r = run(stop);
+        CHECK(r.jumps == 0.0f);
+        CHECK(r.not_in_pose + r.late == 0);
+    }
+}
+
+TEST_CASE("pose: a hold is 50 ms, not three frames: one 33 ms pose interval at 90 frames a second is none") {
+    auto at = [](float a) { return OneBone({std::sin(a / 2), 0, 0, std::cos(a / 2)}, 0.0f); };
+    const auto jumps = [&](int held_frames) {
+        CoopPose::Evenness e;
+        std::uint64_t now = 1000;
+        float a = 0.0f;
+        std::optional<float> u;
+        for (int i = 0; i < 20; ++i) e.Step(at(a += 0.05f), now += 11);
+        for (int i = 0; i < held_frames; ++i) e.Step(at(a), now += 11);
+        for (int i = 0; i <= 600 && !u; ++i) u = e.Step(at(a += 0.05f), now += 11);
+        REQUIRE(u);
+        return e.Last().jumps_per_s;
+    };
+    CHECK(jumps(3) == 0.0f);  // 33 ms (counted before)
+    CHECK(jumps(5) > 0.0f);   // 55 ms
+}
+
+TEST_CASE("pose: the biggest turn of a bone between two bodies, one skeleton only") {
+    const auto a = OneBone({0, 0, 0, 1}, 0.0f);
+    auto b = OneBone({std::sin(0.4f), 0, 0, std::cos(0.4f)}, 0.0f);
+    REQUIRE(CoopPose::MostTurn(a, b));
+    CHECK(*CoopPose::MostTurn(a, b) == doctest::Approx(0.8f).epsilon(0.01));
+    b.skeleton = a.skeleton + 1;
+    CHECK_FALSE(CoopPose::MostTurn(a, b));
+}
 
 TEST_CASE("pose: a walking Link plays smooth for 2 players (no held-then-jumped bones)") {
     // The old stream: 48 bones (rotation only here, 12 bytes each) a pose.
