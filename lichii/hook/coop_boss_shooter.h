@@ -175,6 +175,9 @@ public:
     // The other way: the owner's index of our record `local_index` of `key` (nothing: not the owner's).
     std::optional<std::int32_t> Owner(std::uint32_t key, std::int32_t local_index) const;
     void Clear();
+    void Add(const IndexMap& other);  // `other`'s records too, the newer ones
+    // A record prepared anew, by the owner's index or ours: what we knew of either is over.
+    void Forget(std::uint32_t key, std::int32_t owner_index, std::int32_t local_index);
     std::size_t Size() const { return map_.size(); }
 
 private:
