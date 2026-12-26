@@ -125,7 +125,7 @@ private:
 // How much of the bones is shown: up and down over kFadeUs.
 class Fade {
 public:
-    float Step(bool on, std::uint64_t now_us);
+    float Step(bool on, std::uint64_t now_us, std::uint64_t in_us = kFadeUs);
     float Weight() const { return weight_; }
 
 private:
@@ -160,8 +160,8 @@ struct Shown {
 };
 void Show(std::vector<Shown> shown, std::uint64_t steady_us);
 // Any thread: this copy plays a reaction of its own (its stun or death) that its owner's animation does not cover
-// either: the bones give way while this keeps being said.
-void GiveWay(std::uint64_t actor, std::uint64_t steady_us);
+// either: the bones give way while this keeps being said, then come back over `back_us` (P7: its reaction to our hit).
+void GiveWay(std::uint64_t actor, std::uint64_t steady_us, std::uint64_t back_us = kFadeUs);
 // Any thread: this copy is drawn by its owner's bones now (more than half).
 bool Drives(std::uint64_t actor);
 

@@ -242,10 +242,11 @@ std::optional<CoopPose::Pose> Track::At(std::uint64_t t) const {
     return out;
 }
 
-float Fade::Step(bool on, std::uint64_t now_us) {
+float Fade::Step(bool on, std::uint64_t now_us, std::uint64_t in_us) {
     const std::uint64_t dt = last_us_ == 0 ? 0 : now_us - std::min(now_us, last_us_);
     last_us_ = now_us != 0 ? now_us : 1;
-    const float step = static_cast<float>(std::min(dt, kFadeUs)) / static_cast<float>(kFadeUs);
+    const std::uint64_t over = on ? std::max<std::uint64_t>(in_us, 1) : kFadeUs;
+    const float step = static_cast<float>(std::min(dt, over)) / static_cast<float>(over);
     weight_ = std::clamp(weight_ + (on ? step : -step), 0.0f, 1.0f);
     return weight_;
 }
@@ -274,6 +275,7 @@ struct Copy {
     std::uint64_t seen_us = 0;  // when Show last named it
     Fade fade;
     std::optional<CoopPose::Pose> last;  // what it fades out from
+    std::uint64_t in_us = kFadeUs;       // how long it comes in (GiveWay), until it is all there
 };
 struct State {
     std::mutex mutex;
@@ -436,11 +438,14 @@ void Show(std::vector<Shown> shown, std::uint64_t steady_us) {
     }
 }
 
-void GiveWay(std::uint64_t actor, std::uint64_t steady_us) {
+void GiveWay(std::uint64_t actor, std::uint64_t steady_us, std::uint64_t back_us) {
     if (!On()) return;
     State& s = S();
     std::lock_guard lock(s.mutex);
-    if (s.copies.contains(actor)) s.give_way[actor] = steady_us + kGiveWayUs;
+    if (const auto it = s.copies.find(actor); it != s.copies.end()) {
+        s.give_way[actor] = steady_us + kGiveWayUs;
+        it->second.in_us = back_us;
+    }
 }
 
 bool Drives(std::uint64_t actor) {
@@ -481,7 +486,8 @@ void OnCalcFrame(CoopPuppet::Guest& guest, std::uint64_t steady_us) {
                 pose = track->second.At(c.want.t + std::min(kRunOnUs, steady_us - std::min(steady_us, c.seen_us)));
             }
         }
-        const float weight = c.fade.Step(pose.has_value(), steady_us);
+        const float weight = c.fade.Step(pose.has_value(), steady_us, c.in_us);
+        if (pose && weight >= 1.0f) c.in_us = kFadeUs;
         if (pose) c.last = std::move(pose);
         if (weight <= 0.0f) {
             c.last.reset();
@@ -495,7 +501,7 @@ void OnCalcFrame(CoopPuppet::Guest& guest, std::uint64_t steady_us) {
                 ++s.counts.written;
             } else {
                 ++s.counts.refused;
-                c = Copy{c.want, c.seen_us, Fade{}, std::nullopt};
+                c = Copy{c.want, c.seen_us, Fade{}, std::nullopt, c.in_us};
             }
         }
         ++it;

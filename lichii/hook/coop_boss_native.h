@@ -950,6 +950,12 @@ struct Counts {
     std::uint64_t copy_own_returns = 0;  // a copy that ran its own AI for the shot our Link sent back (NoteOurReturn)
     std::uint64_t copy_own_stuns = 0; // a copy's own stun begun in our game (row 169): its step kept, no own time
     std::uint64_t made_ours_late = 0; // made ours soon after our hit: the asks its AI made since, made late (phase 6)
+    // P7: hits of ours that opened a window, copies' own reactions run in one, owners' reactions to them left out, and
+    // windows another player's hit ended.
+    std::uint64_t hit_windows = 0;
+    std::uint64_t hit_reactions = 0;
+    std::uint64_t hit_answers_left = 0;
+    std::uint64_t hit_windows_yielded = 0;
     std::uint64_t copy_hits_to_owner = 0; // our own hit on a copy that took life: the owner reacts (NoteOwnDamage)
     std::uint64_t plain_wants = 0;    // a plain enemy copy's own brain asked another brain verb than its owner's
     std::uint64_t plain_deaths = 0;   // a plain enemy copy whose death began here: its own runs
@@ -1302,6 +1308,13 @@ public:
     // Dodongo twitching, frozen in his roll). Now nothing of its own runs: the owner judges the hit (its DAMAGE)
     // and its reaction comes as verbs. An own time already running (a stun of ours) is left as it is. Counted.
     void NoteOwnDamage(std::uint64_t actor);
+    // design-boss-copies-0152 P7 (coop_hit_window.h): our own hit on this copy, seen by the walk at `now_us` (the
+    // server's clock) with `life` left here. For `window_us` its own AI's hit reaction (InterruptSmallHit / MediumHit, slot
+    // 0) runs in our game at once, and its owner's reaction to the same hit is left out (Receive's `state_us` tells
+    // it from another's). Nothing else of its AI runs. No window: it is in a reaction of its owner's already, its life here is
+    // 0, it runs its own time, or its reaction never ends by itself (CoopObjects::ReactionNeverEnds).
+    void NoteOurHit(std::uint64_t actor, std::optional<std::int32_t> life, std::uint64_t now_us, std::uint64_t window_us);
+    void SetHitWindow(bool on);  // LICHII_COOP_BOSS_HIT_WINDOW; off until the game turns it on
     // fix-brothers-guest-hit-lost-0152: a hit made in another game was given to this Scrub Brother's manager here
     // (coop_scrubs.h). The manager answers any brother, in any phase, with the blackboard bools of kGivenAnswers (its
     // message 0x77440006, main+0xb32040). Only the brother's wait phase (brain verb 1) looks at them and goes to
@@ -1470,7 +1483,8 @@ public:
     // `variants`: the owner's variations sent with it (component 24; none from an older owner): a put-in names the
     // owner's variation of its change, else the copy's own AI's plug (AskFor) as before.
     void Receive(std::uint64_t actor, const BossBsa& sent,
-                 const std::optional<BossVariants>& sent_variants = std::nullopt);
+                 const std::optional<BossVariants>& sent_variants = std::nullopt,
+                 std::uint64_t state_us = 0);  // P7: its owner's time of this state, the server's clock
 
     // The caller (coop_callers.h contract), order kCallerOrder.
     std::optional<CoopPuppet::Call> Step(CoopPuppet::Guest& guest, bool after_call,
@@ -1731,6 +1745,7 @@ private:
             // feint-test-log-0153: the seq its owner said this move with; a state's (resync) seq can be a later brain
             // verb's. Log only.
             std::optional<std::uint32_t> variant_seq = std::nullopt;
+            std::uint64_t state_us = 0;  // P7: its owner's time of the state it came with (0: not known)
         };
         std::deque<Due> due;
         std::uint32_t queued_seq = 0;  // the owner's newest change queued (or made)
@@ -1792,6 +1807,25 @@ private:
         // design-enemy-sync phase 6: until when its own time runs after our event ended or after it came back from
         // life 0 (kAfterEventSteps); its place is its own then too (CopiesLeavingPlace).
         std::uint64_t own_until = 0;
+        // P7: our hits on this copy whose reaction is its own (NoteOurHit). Steps are this table's.
+        struct HitWindow {
+            std::vector<std::uint64_t> hits{};  // when each was seen, the server's clock
+            std::uint64_t until = 0;
+            std::size_t starts = 0;    // reactions its AI started since
+            std::size_t answers = 0;   // of its owner's, left out
+            std::int32_t verb = 0;     // the reaction that runs
+            std::uint64_t asked = 0;   // its AI's last ask of it
+            bool shows = false;        // it runs, the owner's motion waits
+            bool matched = false;      // its owner is in it too
+            bool yielded = false;      // another player's hit: the owner's reactions are shown again
+            // Our reactions its owner has not answered yet (never more than hits).
+            std::size_t Owed() const {
+                const std::size_t ours = starts < hits.size() ? starts : hits.size();
+                return ours > answers ? ours - answers : 0;
+            }
+        };
+        std::optional<HitWindow> hit_window{};
+        bool hit_unasked_said = false;  // (once: a hit of ours whose reaction its AI never asked)
         // fix-shield-nut-r3-0152: until when its own time is our Link's returned shot's (NoteOurReturn).
         std::uint64_t return_until = 0;
         // Our own hits and stuns on the copy (NoteOwnHit): the first step of the last run of them (each within
@@ -2179,6 +2213,11 @@ private:
     bool OwnRunsDue(const Entry& e) const;
     // ... the asked front move is put_action in its variation, no new start (the part of OwnRunsDue without own_moves).
     bool PutStateDue(const Entry& e) const;
+    // P7. RunsReaction: its own AI's ask runs now. HitStep: true: the owner's changes wait this step.
+    bool RunsReaction(Entry& e, std::int32_t slot, std::int32_t verb, std::uint64_t node, bool changed);
+    bool HitStep(Entry& e);
+    void CloseHit(Entry& e);
+    void KeepPlaying() const;  // (ThePlaying: only copies in this table)
     bool OwnWindow(const Entry& e) const; // ... because of an after-time (own_until), not the event/death
     bool LeavesPlace(const Entry& e) const;  // its place is its own now (our event, its death, own_until)
     static void AskMove(Entry& e, std::int32_t verb);  // TestMove, KnockDown
@@ -2245,6 +2284,7 @@ private:
     mutable std::mutex mutex_;
     std::map<std::uint64_t, Entry> by_bsa_;
     bool brain_on_ = false;
+    bool hit_window_on_ = false;  // P7
     bool actions_on_ = false;
     bool turns_ = false;
     bool takeover_watch_ = true;   // (design-boss-owner-model-0144 P1c: SetTakeoverWatch)

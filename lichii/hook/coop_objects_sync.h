@@ -2442,6 +2442,10 @@ public:
     bool boss_shown_time = BossShownTimeOn();
     // Row 222 part 2: the owner's action variations that came with a copy's BossVerbsIn state (component 24).
     std::optional<coop::protocol::BossVariants> BossVariantsIn(std::uint64_t address, std::uint64_t now_us) const;
+    // design-boss-copies-0152 P7: its owner's time of the state BossVerbsIn gives (0: none), and how long a hit of ours on
+    // it waits for its owner's reaction (coop_hit_window.h: longer on a slow line, as every wait for an answer).
+    std::uint64_t BossStateTimeIn(std::uint64_t address, std::uint64_t now_us) const;
+    std::uint64_t HitWindowUs(std::uint64_t address) const;
     // Row 222: the owner's battle manager orders for our copies (by address), as BossVerbsIn.
     std::vector<std::pair<std::uint64_t, coop::protocol::BossOrders>> BossOrdersIn(std::uint64_t now_us) const;
     // design-boss-part-targets S4: the root owner's orders to its parts, for the roots that are our copies (by the
