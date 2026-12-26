@@ -1013,6 +1013,10 @@ struct Target {
     bool fight_held = false;
     // fix-native-player-far-fallback-0144: Remote::sample_age_ms (CoopNativeKeep::PutCounts); unset: not known.
     std::optional<std::uint64_t> sample_age_ms;
+    // design-sync-all2-0152 S9: the place their real Player is kept at in plain movement (Remote::newest, held to
+    // CoopNativeKeep::kNewestM past `position`) and how fast it moves. Unset: `position`, as before.
+    std::optional<Vec3> newest;
+    std::optional<Vec3> newest_velocity;
 };
 // THE rule for "is this target drawn" (design-form-damage D3 step 1 removed design-forms-pvp-hit P1's unseen hurt
 // body: a formed player's every body is hidden, their Foe is their hit body).
@@ -1765,6 +1769,8 @@ private:
         // design-native-keep-patience-0142: how long it has been past kNativeFarM (CoopNativeKeep::Keep::far_ms;
         // 0: not). Cleared with native_keep_ms, always.
         double native_far_ms = 0.0;
+        // S9: where the keep left it on the frame of native_keep_ms: what it moved since is its own (HoldSlowing).
+        std::optional<Vec3> native_keep_left;
         CoopNativeKeep::Meter native_keep_meter;  // row 405: its proof line
         // JUMP (CoopNativeKeep::InAir): it holds something and its player is in the air: put on their whole place
         // each frame (NativeKeep), gravity 0 (NativeGravity).
@@ -2681,6 +2687,12 @@ struct Remote {
     bool downed = false;
     // fix-native-player-far-fallback-0144: how old their newest place sample is (server now - its time); unset: none.
     std::optional<std::uint64_t> sample_age_ms;
+    // design-sync-all2-0152 S9: their place by the newest sample, at most CoopNativeKeep::kNewestUs past the time shown
+    // (CollectShown); unset: no newer sample than shown, or none for kNewestAgeUs. `newest_stands`: the newest
+    // animation is a standing one.
+    std::optional<Vec3> newest;
+    Vec3 newest_velocity{};
+    bool newest_stands = false;
 };
 
 struct PlannerSettings {
@@ -2709,6 +2721,9 @@ struct PlannerSettings {
     // design-boss-target-all-0151 T1: LICHII_COOP_FIGHT_KEEP (on unless 0/off): FightKeep. Off: today's park, for
     // comparison only.
     bool fight_keep = true;
+    // design-sync-all2-0152 S9: LICHII_COOP_KEEP_NEWEST (on unless 0/off): a walking real Player is kept at its
+    // player's newest place (Planner::KeepsNewest). Off: at the delayed place, as before.
+    bool keep_newest = true;
     // design-native-copies-uses-0144 U1: LICHII_COOP_LIVE_USES (on unless 0/off; CoopNativeInput::LiveUsesSwitch): a
     // use their own game confirmed (roll, guard, sword with its harmless twin) is played by their real Player itself
     // (Planner::LiveUse). Off: every use is their look donor's, as before. Removed in U5.
@@ -2969,6 +2984,9 @@ public:
     // fresh). Anything else is an action: their look donor shows their pose. Holders, the lift ring and our carrier
     // keep their own rules (Plan).
     static bool PlainMove(const Remote& r);
+    // S9: the real Player walks by a stick that is ahead of the place shown: plain movement, not standing (shown and
+    // newest animation both: on a lift that moves, the place shown is the one).
+    static bool KeepsNewest(const Remote& r);
     // Whether AS command `name` is one of the Player's own stand-and-move commands (kNativeMoveCommands; "" = none
     // playing counts as one). NativeMoves for the sender's command; Director::NativeSettle for the real Player's own.
     static bool IsNativeMoveCommand(std::string_view name);
