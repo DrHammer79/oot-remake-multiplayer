@@ -419,11 +419,12 @@ std::vector<Tab::Line> Tab::Lines() const {
         const std::size_t first = static_cast<std::size_t>(page) * kPlayersPerPage;
         for (std::size_t i = first; i < all.size() && i < first + kPlayersPerPage; ++i) {
             const Player& pl = *all[i];
-            std::string name = pl.name + pl.mark;
-            if (pl.self) name += CoopI18n::Tr(" (you)");
-            if (pl.host) name += CoopI18n::Tr(" (host)");
+            std::string marks = pl.mark;
+            if (pl.self) marks += CoopI18n::Tr(" (you)");
+            if (pl.host) marks += CoopI18n::Tr(" (host)");
             Line l;
-            l.row.name = std::move(name);
+            l.row.name = pl.name + marks;
+            l.row.name_tail = std::move(marks);   // (a long name is cut before them)
             l.row.value = pl.place;
             l.row.own_name = l.row.own_value = true;   // (a player's name; the place already in the table's words)
             l.row.tint = CoopMenuTint::Player(pl.number);

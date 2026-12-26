@@ -4155,6 +4155,13 @@ std::string TrAround(std::string_view before, std::string_view text, std::string
     return line.replace(at, 1, text);
 }
 
+std::string TrTail(std::string_view before, std::string_view after) {
+    constexpr std::string_view kText = "\x02";
+    const std::string line = TrAround(before, kText, after);
+    const std::size_t at = line.find(kText);
+    return at == std::string::npos ? std::string() : line.substr(at + kText.size());
+}
+
 // A place's name in the table's language (places.json's English); the name as
 // it is when the table has no line for it, and for English.
 std::string Place(std::string_view en) {
