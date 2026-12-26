@@ -484,6 +484,7 @@ int main(int argc, char** argv) {
     config.session.join_password = line->password;
     config.session.pvp = line->pvp;
     config.session.party_wait = line->party_wait;
+  config.session.enhance = line->enhance;
     config.session.difficulty = line->difficulty;
     config.session.dbno.on = line->dbno;
     config.session.boss_one_owner = line->boss_one_owner;
