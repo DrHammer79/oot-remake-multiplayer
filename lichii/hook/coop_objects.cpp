@@ -75,6 +75,7 @@
 #include "coop_status.h"  // design-enemy-status-looks P0
 #include "coop_fight_count.h"
 #include "coop_flags.h"
+#include "coop_hit_window.h"  // design-boss-copies-0152 P7
 #include "coop_hold.h"
 #include "coop_horse_guard.h"
 #include "coop_actor_events.h"
@@ -212,6 +213,7 @@
 #include "coop_eye_switch.h"
 #include "coop_switch_look.h"
 #include "coop_torch_flame.h"
+#include "coop_arm_cut.h"
 #include "coop_obstacle_end.h"
 #include "coop_time_block.h"
 #include "coop_live_events.h"
@@ -1816,6 +1818,19 @@ public:
             // Issue 150: a boss's other slots keep their own entries; only
             // slot 0 can be the copy's own AI taking over.
             const u64 key = p.slot == 0 ? p.address : p.address ^ (static_cast<u64>(p.slot) << 56);
+            if (CoopHitWindow::ThePlaying().Has(p.address)) {
+                // design-boss-copies-0152 P7: it plays its own reaction to our hit. The owner's plays wait, and what they
+                // were is known after it: none is started again, and our reaction is no ask of its AI.
+                play_counts_[key] = {p.owner, p.play_count};
+                if (const std::string own = SlotName(guest, controller, p.slot);
+                    !own.empty() && !IsStunAnimation(own) && !IsDeathAnimation(own)) {
+                    played_at_[key] = {own, now_ms};
+                    if (p.slot == 0) {
+                        shown_[p.address] = own;
+                    }
+                }
+                continue;
+            }
             // Checked every game frame: the copy's own AI may have put its
             // own animation back since the last one.
             const float rate = p.rate;
@@ -4067,6 +4082,7 @@ public:
         if (!scene || scene->empty()) {
             extras_loaded_ = true;  // no Link (the `loading` of our status): a load, in a session or not
             rogue_props_loaded_ = true;
+            CoopArmCut::TheCutter().Forget();  // NEXT2-353
         }
         if (session == nullptr || !scene || scene->empty() || server_now_us == 0) {
             FightCountEnd(system, session == nullptr);
@@ -4108,6 +4124,7 @@ public:
                             TheMover().PlayStart(p.actor, std::move(p.command), p.slot, std::move(p.over), p.given_back);
                         }
                     }
+                    CoopBrainState::TheTable().EndSession();  // boss-prebattle-0153: a copy Gohma's start step
                     // boss-3p G2: the records our copies prepared for the old owner go back by the game's own sleep
                     // (awake for good they used up the part's records: our own AI found none free and the boss
                     // stopped shooting); one our own AI's Prepare node holds stays for it. (Publish({}) below
@@ -4155,6 +4172,7 @@ public:
             }
             if (!scene || scene->empty()) {
                 CoopBossNative::TheTable().DropReleased();  // meg-wipe-0153: a load: a released boss is gone
+                CoopBrainState::TheTable().KeepAlone([](u64, std::string_view) { return false; });  // (and one kept alone)
             }
             // (No scene check: SoloWorld does not use it, and a scene the reader cannot name, as in the adult field, must not
             // stop the play-test's world, BSA and ride reads.)
@@ -4185,6 +4203,8 @@ public:
                 // at the share walk's rate as in a session (a high refresh rate presents more frames)
                 WriterGuest guest(system.ApplicationMemory());
                 Reader r(system.ApplicationMemory());
+                CoopBrainState::TheTable().KeepAlone(  // boss-prebattle-0153
+                    [&r](u64 actor, std::string_view name) { return r.Name(actor) == name; });
                 painting_ride_.StepAlone(
                     guest, [&r](u64 actor, std::string_view name) { return r.Name(actor) == name; });
                 for (const std::string& note : painting_ride_.TakeNotes()) {
@@ -4280,6 +4300,18 @@ public:
         CoopFrameTop::Here("objects-collect-walk");  // fix-283: the part that just ran (coop_frame_top.h)
         if (child_slots_) {
             ChildSlots(r, seen);  // design-child-ids-0142 phase 1: each made child's maker slot
+        }
+        {  // NEXT2-342: Barinade's arms and jellyfish are named by their item in her holder
+            std::vector<CoopArmCut::Part> parts;
+            std::vector<u64> bosses;
+            for (const Seen& s : seen) {
+                if (CoopArmCut::IsHeldPart(s.name)) parts.push_back({s.address, s.name});
+                if (s.name == CoopArmCut::kBoss) bosses.push_back(s.address);
+            }
+            const auto items = CoopArmCut::TheNamer().Want(parts, bosses, SteadyNowMs());
+            for (Seen& s : seen) {
+                if (const auto it = items.find(s.address); it != items.end()) s.part_item = it->second;
+            }
         }
         // Issue 200, row 97: our event's actors become ours (Sync::SetEvent).
         // G1: another player's event here: its bound actors act for it, none is claimed.
@@ -4508,6 +4540,17 @@ public:
                                    [](CoopPuppet::Guest& guest, bool after_call, std::uint64_t result,
                                       std::uint64_t now_ms) {
                                        return CoopTimeBlock::TheSwitcher().Step(guest, after_call, result, now_ms);
+                                   });
+                // NEXT2-215: Barinade's arm cut before we came is cut on our copy by her own cut.
+                CoopSvc::AddCaller(CoopCallerOrders::kArmCut,
+                                   [](CoopPuppet::Guest& guest, bool after_call, std::uint64_t result,
+                                      std::uint64_t now_ms) {
+                                       return CoopArmCut::TheCutter().Step(guest, after_call, result, now_ms);
+                                   });
+                CoopSvc::AddCaller(CoopCallerOrders::kPartItems,
+                                   [](CoopPuppet::Guest& guest, bool after_call, std::uint64_t result,
+                                      std::uint64_t now_ms) {
+                                       return CoopArmCut::TheNamer().Step(guest, after_call, result, now_ms);
                                    });
                 // Issue 149: another player's hit on a Scrub Brother, given to our manager.
                 CoopSvc::AddCaller(kScrubsCallerOrder,
@@ -4963,6 +5006,14 @@ public:
                 }
             }
             bosses.Publish(list);
+            // design-boss-copies-0152 P7: our own hits of this walk on copies (coop_hit_window.h).
+            for (const Seen& s : seen) {
+                if (s.own_hit && (s.hit_ours.value_or(false) || s.boss_hit_ours.value_or(false)) &&
+                    (IsBossOrPart(s.name) || OnBrainPath(s.name)) && !StatusFrozen(s.address)) {
+                    bosses.NoteOurHit(s.address, s.life ? std::optional<s32>(s.life->life) : std::nullopt, server_now_us,
+                                      sync_.HitWindowUs(s.address));
+                }
+            }
             // design-boss-darklink-morpha-0144 B2: our own Dark Link (the mirror entry, owner or copy) for the others'
             // bodies of it (coop_mirror_bodies_game.h): its place, facing and slot 0 as this walk read them.
             {
@@ -5016,7 +5067,8 @@ public:
                 // design-enemy-status-looks P1 (C4a): a boss copy we froze plays none of its owner's verbs while the
                 // game's own freeze holds it; the latest (kept by the sync) goes on the frame after the thaw.
                 if (StatusFrozen(address)) continue;
-                bosses.Receive(address, state, sync_.BossVariantsIn(address, server_now_us));  // (row 222 part 2: its variations)
+                bosses.Receive(address, state, sync_.BossVariantsIn(address, server_now_us),  // (row 222 part 2: its variations)
+                               sync_.BossStateTimeIn(address, server_now_us));
             }
             for (const std::string& note : bosses.TakeNotes()) {
                 LOG_INFO(Core, "coop: bosses: {}", note);
@@ -6260,6 +6312,7 @@ public:
     // room-objects (coop_switch_share.h): the timed switches' presses. LICHII_COOP_SWITCH_SHARE: on unless 0;
     // "probe" sends and logs, never sets.
     int switch_share_mode_ = 1;  // 0 off, 1 on, 2 probe
+    bool arm_cut_on_ = true;  // NEXT2-215 (coop_arm_cut.h); LICHII_COOP_ARM_CUT, on unless 0
     bool obstacle_end_on_ = true;  // issue 177 (coop_obstacle_end.h); LICHII_COOP_OBSTACLE_END, on unless 0
     bool time_block_on_ = true;  // time-block-live (coop_time_block.h); LICHII_COOP_TIME_BLOCK, on unless 0
     std::vector<CoopTimeBlock::Seen> time_signs_;  // (every walk; the Bool is read in TimeBlocks)
@@ -12749,7 +12802,9 @@ private:
                 h.actor = l.address;
                 if (l.look) {
                     w.look = CoopColors::Stun{l.look->stun, l.look->stun_shown};
-                    h.look = CoopColors::Hurt{l.look->hurt, l.look->damage, l.look->damage_shown};
+                    if (!CoopHitWindow::ThePlaying().Has(l.address)) {  // (P7: its own flash shows our hit)
+                        h.look = CoopColors::Hurt{l.look->hurt, l.look->damage, l.look->damage_shown};
+                    }
                 }
                 wants.push_back(w);
                 hurts.push_back(h);
@@ -12783,6 +12838,8 @@ private:
         }
         std::vector<PlayWish> plays;
         sync_.Plays(now_us, plays);
+        CoopArmCut::TheCutter().Want(arm_cut_on_ ? sync_.ArmsOff(plays) : std::vector<CoopArmCut::Off>{},
+                                     TheLocalEvent().load(), main_, SteadyNowMs());
         if (door_seen_on_) {
             // design-door-open-seen-0142: another player's door command, once from its start (one sample: never
             // framed again), only over the door's rest or the opening we played (only_over).
@@ -12914,6 +12971,9 @@ private:
                         continue;
                     }
                     shown.push_back({p.actor, *id, sync_.OwnerOf(*id), from->second});
+                    if (CoopHitWindow::ThePlaying().Has(p.actor)) {  // P7: its own reaction to our hit is seen
+                        CoopBossBones::GiveWay(p.actor, CoopEvery::NowUs(), CoopHitWindow::kBonesBackUs);
+                    }
                     if (const auto bp = boss_pose_.find(p.actor);
                         bp != boss_pose_.end() && CoopBossBones::Drives(p.actor)) {
                         ++bp->second.by_bones;
@@ -12945,6 +13005,7 @@ private:
             // enemy-sync phase 2: plain enemy copies of the brain path too (back from their own time or a sample
             // gap: eased, not snapped); their first put is exact (a room entered after its owner).
             const bool plain_eased = CoopBossNative::TheTable().HeldFromFirstOn();
+            std::vector<u64> own_recoil;  // P7: not put this frame
             for (Mover::Pose& p : wish) {
                 const auto name = names_.find(p.actor);
                 // Copies only: never our own boss's row 178 put back (one frame, its fight start at once).
@@ -12979,7 +13040,16 @@ private:
                     target_turn = QuatOf(m);
                 }
                 const CoopRejoinEase::Vec3 target{p.transform[0], p.transform[1], p.transform[2]};
-                const auto eased = rejoin_.Place(p.actor, target, target_turn, actual, actual_turn, now_ms, boss);
+                auto eased = rejoin_.Place(p.actor, target, target_turn, actual, actual_turn, now_ms, boss);
+                // design-boss-copies-0152 P7: its own recoil from our hit, then its way back.
+                if (const auto put = recoil_.Step(p.actor, CoopHitWindow::ThePlaying().Has(p.actor), target, target_turn,
+                                                  actual, actual_turn, now_ms)) {
+                    if (put->leave) {
+                        own_recoil.push_back(p.actor);
+                        continue;
+                    }
+                    eased = CoopRejoinEase::Placed{put->position, put->rotation};
+                }
                 if (!eased) {
                     continue;
                 }
@@ -12991,6 +13061,12 @@ private:
                 p.velocity.reset();  // written where eased (the Follower starts again once it is there)
             }
             rejoin_.EndFrame();
+            recoil_.EndFrame();
+            if (!own_recoil.empty()) {
+                std::erase_if(wish, [&own_recoil](const Mover::Pose& p) {
+                    return std::find(own_recoil.begin(), own_recoil.end(), p.actor) != own_recoil.end();
+                });
+            }
         }
         NpcAnim(memory, r, now_us, removes, wish, plays);
         Aggro(r, now_us);
@@ -13159,7 +13235,7 @@ private:
             now.insert(s.address);
             if (s.hash != 0 && s.hash != ~u64{0}) continue;
             const auto rows = CoopChildProbe::MakersOf(s.name);
-            if (rows.empty()) continue;
+            if (rows.empty() || CoopChildProbe::IsEachGamesOwn(s.name)) continue;
             SlotReadState& st = slot_reads_[s.address];
             if (!st.slot && st.tries < (st.pending ? kSlotPendingTries : kSlotTries)) {
                 ++st.tries;
@@ -13459,6 +13535,7 @@ private:
     bool StatusFrozen(u64 address) const {
         return std::find(status_frozen_.begin(), status_frozen_.end(), address) != status_frozen_.end();
     }
+    CoopHitWindow::Recoil recoil_;  // design-boss-copies-0152 P7
     CoopRejoinEase::RejoinEase rejoin_;  // row 347: boss copies eased back to their owner's place
     std::string rejoin_scene_;            // enemy-sync phase 2: rejoin_ forgets everything on a scene change
     CoopEvery::Every scan_{CoopEvery::kTwoFramesUs};
@@ -13689,6 +13766,7 @@ Objects& Instance() {
             objects.switch_share_mode_ = share == "0" ? 0 : share == "probe" ? 2 : 1;
             objects.torch_flame_on_ = EnvOnUnlessZero("LICHII_COOP_TORCH_FLAME");  // sync-holes p6
             objects.switch_look_on_ = EnvOnUnlessZero("LICHII_COOP_SWITCH_LOOK");
+            objects.arm_cut_on_ = EnvOnUnlessZero("LICHII_COOP_ARM_CUT");  // NEXT2-215
             objects.obstacle_end_on_ = EnvOnUnlessZero("LICHII_COOP_OBSTACLE_END");  // issue 177
             objects.time_block_on_ = EnvOnUnlessZero("LICHII_COOP_TIME_BLOCK");  // time-block-live
         }
@@ -13715,6 +13793,7 @@ Objects& Instance() {
         CoopCopyDelay::Table::SetOn(EnvOnUnlessZero("LICHII_COOP_COPY_DELAY"));  // build-sync-enemies-0144 P3
         CoopCopyDelay::Table::SetMeasuredOn(EnvOnUnlessZero("LICHII_COOP_BOSS_DELAY"));  // design-boss-copies-0152 P6
         CoopBossBones::SetOn(EnvOnUnlessZero("LICHII_COOP_BOSS_BONES"));                 // P5
+        CoopBossNative::TheTable().SetHitWindow(EnvOnUnlessZero("LICHII_COOP_BOSS_HIT_WINDOW"));  // P7
         objects.pvp_replay_ = EnvOnUnlessZero("LICHII_COOP_PVP_REPLAY");
         objects.wake_far_ = EnvOnUnlessZero("LICHII_COOP_OBJECTS_ASLEEP");
         return true;

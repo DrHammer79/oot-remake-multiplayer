@@ -36,6 +36,8 @@
 #include <utility>
 #include <vector>
 
+#include "coop_hit_window.h"
+
 namespace CoopCopyGate {
 
 // enemy-sync phase 6: the copy's own stun that still plays through the gate (the wrap's `passes` gets it).
@@ -182,7 +184,12 @@ public:
             return false;
         }
         const int i = Find(controller);
-        return i >= 0 && !Lifted(actor_[static_cast<std::size_t>(i)].load(std::memory_order_acquire));
+        if (i < 0) {
+            return false;
+        }
+        const std::uint64_t actor = actor_[static_cast<std::size_t>(i)].load(std::memory_order_acquire);
+        // design-boss-copies-0152 P7: nor one that plays its own reaction to our hit (every slot).
+        return !Lifted(actor) && !CoopHitWindow::ThePlaying().Has(actor);
     }
     // Any game thread: lifted, its entry not rebuilt yet (between its hand-over to us and the writer's next Update).
     // One load when nothing was lifted.
