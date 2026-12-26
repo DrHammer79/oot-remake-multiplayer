@@ -334,6 +334,28 @@ TEST_CASE("one delay (sync-all S1): what a player's enemies and moved things nee
     CHECK(Sync::ShownDelayUs(1) == CoopShowDelay::kFloorUs);
 }
 
+TEST_CASE("one delay (sync-all S1): the moves of a thing a player pushes give their send step, a rest gives none") {
+    OneDelay guard(true);
+    CoopWorld::WorldSync world;
+    const auto move = [&world](std::uint64_t t, float x) {
+        proto::WorldMove m;
+        m.player_number = 1;
+        m.scene = "Spot_GraveYard";
+        m.hash = 0x50;
+        m.time_us = t;
+        m.position = {x, 0.0f, 0.0f};
+        world.Receive(m);
+        CoopWorld::WorldSync::Out out;
+        world.Tick("Spot_GraveYard", 2, t + 5 * kMs, {}, proto::Vec3{-500.0f, 0.0f, 0.0f}, out);
+        return CoopShowDelay::StepUs(1, t + 5 * kMs);
+    };
+    move(9'000 * kMs, 0.0f);
+    CHECK(move(9'300 * kMs, 1.0f) == 0);  // it lay still between the two
+    CHECK(move(9'366 * kMs, 1.5f) == 66 * kMs);
+    CHECK(move(9'416 * kMs, 2.0f) == 66 * kMs);  // the widest of the last 2 s
+    CHECK(CoopShowDelay::StepUs(1, 11'500 * kMs) == 0);
+}
+
 TEST_CASE("one delay (sync-all S1): off, nothing is asked of the player's delay and the enemies keep their own") {
     OneDelay guard(false);
     CoopCopyDelay::Table::Drawn(1, 1'000 * kMs);
