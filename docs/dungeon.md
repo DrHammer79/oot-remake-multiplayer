@@ -362,7 +362,10 @@ their own event, dead: the down-but-not-out code's `UnseenWhy`, the same set ene
   limit: an arrow that hits in the very moment a waking eye still has the old state counts as the follow, so it takes a
   second arrow; the eye itself takes no arrow in the 2 s or so of its answer. Log: `coop: hallway: our west eye only
   followed the turn flag (N asks): not run`, or `... answered an earlier turn late (N asks): not run`. The test tool's `flag`
-  write is followed in the same way now. Related cases (a search of all the game's logic graphs for an actor with a wired
+  write is followed in the same way now. In a game (run NEXT2-339, two players, west hallway): without
+  this change A's turns were held in B's game while B was in the temple (A's hallway straight, B's twisted); with it each
+  shot turned it once in both games, B's far eye turned nothing back, and B's own shot turned it for A. East, a player
+  inside the hallway and a session ending in the middle were not run. Related cases (a search of all the game's logic graphs for an actor with a wired
   `BootUp` whose outputs lead to an event request): these two eyes are the only toggles among them
   (`ActorLogicEyeSwitchSilver`); the others are of the first-on, force-control and step kinds, whose flags are set once,
   and their events are covered by the event rules above. The Water Temple's crystals of rooms 4 and 10
