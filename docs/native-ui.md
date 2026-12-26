@@ -119,6 +119,7 @@ own layout (`W_Bg_00`, shown), no option, and the game shows its own short notic
   Trial's countdown, a wave's start, the run's result) is held like the one above and lets go by itself at `until_ms` of the game's clock.
   Do not send such a line as a notice: notices show one after another, 3 to 6 s each, so it comes late (the Trial's
   "3, 2, 1" showed after wave 1 had started). Down but not out goes before it, a knock and the forms strip after it.
+  Without the game's banner (`LICHII_COOP_NATIVE_UI=0`) it is the last of the drawn chat lines for its time.
 - **Typing**: while the chat box is open the typed line is on the banner, set again on each change (no opening
   again); chat that comes meanwhile waits; closing the box closes the line at once.
 - **Never opened again while it shows** (typing-blink-0121): the game's open (slot 5) with mode 2 plays the banner's
