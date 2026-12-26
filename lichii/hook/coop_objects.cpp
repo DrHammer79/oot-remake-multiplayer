@@ -3963,10 +3963,6 @@ public:
     void FightCountEnd(Core::System& system, bool ended) {
         fight_scene_.clear();
         if (ended) {
-    unsigned story_elite_players_ = 1;  // coop_story_elite.h (StoryElitePlayers)
-    CoopDifficulty::Preset story_elite_level_ = CoopDifficulty::Preset::normal;
-    std::vector<CoopSpawn::Director::Tell> story_elite_tells_;  // this walk's
-    std::set<u64> story_elite_said_;                            // log line once per placement
             fight_absent_said_ = false;
         }
         fight_counter_.Reset();
@@ -3975,6 +3971,10 @@ public:
 
     // The flag may still hold another number than 1 (the setter queue was full, or its data was not there in a load):
     // tried again until it is 1, with no session too. Nothing owed: nothing is read.
+    unsigned story_elite_players_ = 1;  // coop_story_elite.h (StoryElitePlayers)
+    CoopDifficulty::Preset story_elite_level_ = CoopDifficulty::Preset::normal;
+    std::vector<CoopSpawn::Director::Tell> story_elite_tells_;  // this walk's
+    std::set<u64> story_elite_said_;                            // log line once per placement
     // coop_story_elite.h: the players in the session (1: alone, or no session), and the host's level. Before Collect.
     void StoryElitePlayers(coop::host::Session* session) {
         unsigned players = 1;
