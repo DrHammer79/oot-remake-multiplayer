@@ -176,7 +176,9 @@ public:
     void Receive(const coop::protocol::NaviSample& m, std::uint64_t now_ms);
     void Forget(std::uint8_t number);
     // No `delay`: the newest sample (as before).
-    std::map<std::uint8_t, coop::protocol::NaviSample> Fresh(std::uint64_t now_ms, const DelayMs& delay = {}) const;
+    // `past_newest` (design-sync-all-0152 S0, counting only): gets who is shown later than their newest sample (held).
+    std::map<std::uint8_t, coop::protocol::NaviSample> Fresh(std::uint64_t now_ms, const DelayMs& delay = {},
+                                                             std::set<std::uint8_t>* past_newest = nullptr) const;
 
 private:
     struct Kept {
@@ -218,7 +220,8 @@ public:
                              std::uint32_t live = ~0u,
                              const std::optional<Vec3>& local = std::nullopt,
                              const std::map<std::uint8_t, coop::protocol::NaviSample>& navis = {},
-                             const OnPlayer& on_player = {});
+                             const OnPlayer& on_player = {},
+                             const std::set<std::uint8_t>& past_newest = {});  // Fresh's, for the jump count (S0)
 
     // carry-fable (owner rc14, game-out-A 12165-12202: P2's Navi copy jumped 18-27 m at every lift and at its end):
     // while our Link holds a player's copy, the director leaves that copy to the game (in our Link's hands), and the
