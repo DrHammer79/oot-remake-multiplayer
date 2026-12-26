@@ -588,14 +588,15 @@ void AimCallDone(std::uint64_t result);
 //   empty `scene` clears an earlier request;
 bool AskSceneChange(Core::System& system, std::uint64_t main_base, std::string_view scene,
                     std::string_view start);
-// - our Link moved to `to` in this scene, the boss pull's free-play move. `respawn`: the respawn's place move.
-bool MoveLink(Core::System& system, std::uint64_t main_base, const Vec& to, bool respawn = false);
-// A382 (NEXT2-362): a move made in SlippingDown (34) slid back toward where Link was; the respawn's move asks the
-// game's Wait first then. Not while downed, held or carried. LICHII_COOP_RESPAWN_WAIT=0 switches it off.
-inline constexpr bool WaitBeforeMove(bool on, bool respawn, std::int32_t main_verb, bool downed, bool held,
-                                     bool carried) {
-    return on && respawn && main_verb == 34 && !downed && !held && !carried;
-}
+// - our Link moved to `to` in this scene, the boss pull's free-play move.
+bool MoveLink(Core::System& system, std::uint64_t main_base, const Vec& to);
+// A382: a co-op place move of our Link while he is a ragdoll slid back to where the ragdoll lay. The actions whose
+// ragdoll our moves stop first: SlippingDown (34) and HugeHit (136). The void-outs' and the events' ragdolls are the
+// game's own way out and stay.
+inline constexpr bool RagdollStopsForMove(std::int32_t main_verb) { return main_verb == 34 || main_verb == 136; }
+// SlippingDown ends on its ragdoll's finished bit (kRagdollFinished); HugeHit ends with its animation.
+inline constexpr bool RagdollFinishBit(std::int32_t main_verb) { return main_verb == 34; }
+inline constexpr std::uint16_t kRagdollFinished = 0x20;
 // - test only (`face X Z`): our Link turned on the spot to face the world point (x, z).
 bool FaceLink(Core::System& system, std::uint64_t main_base, float x, float z);
 // - test only (the play-test state's `facing`, fix-tooling-facing-0144): our Link's actor rotation (+0x328, rows of 3,

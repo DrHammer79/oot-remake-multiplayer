@@ -595,12 +595,14 @@ TEST_CASE("party wait: at the boss door only before it, every room, Phantom Gano
     CHECK(CoopBossScenes::AtBossDoor(*pg, "ForestTemple", Vec{0.96f, 59.5f, -38.5f}));
 }
 
-TEST_CASE("respawn move: the game's Wait is asked first only for a SlippingDown Link (A382)") {
-    CHECK(CoopBoss::WaitBeforeMove(true, true, 34, false, false, false));
-    CHECK_FALSE(CoopBoss::WaitBeforeMove(false, true, 34, false, false, false));
-    CHECK_FALSE(CoopBoss::WaitBeforeMove(true, false, 34, false, false, false));
-    CHECK_FALSE(CoopBoss::WaitBeforeMove(true, true, 33, false, false, false));
-    CHECK_FALSE(CoopBoss::WaitBeforeMove(true, true, 34, true, false, false));
-    CHECK_FALSE(CoopBoss::WaitBeforeMove(true, true, 34, false, true, false));
-    CHECK_FALSE(CoopBoss::WaitBeforeMove(true, true, 34, false, false, true));
+TEST_CASE("place move: a SlippingDown or HugeHit Link's ragdoll is stopped first, no other action's (A382)") {
+    CHECK(CoopBoss::RagdollStopsForMove(34));
+    CHECK(CoopBoss::RagdollStopsForMove(136));
+    for (const std::int32_t verb : {-1, 0, 32, 33, 35, 40, 84, 85, 234}) {
+        CHECK_FALSE(CoopBoss::RagdollStopsForMove(verb));
+        CHECK_FALSE(CoopBoss::RagdollFinishBit(verb));
+    }
+    // Only SlippingDown waits for the ragdoll's finished bit.
+    CHECK(CoopBoss::RagdollFinishBit(34));
+    CHECK_FALSE(CoopBoss::RagdollFinishBit(136));
 }

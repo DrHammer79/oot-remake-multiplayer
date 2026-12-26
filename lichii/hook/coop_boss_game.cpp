@@ -100,6 +100,15 @@ constexpr std::uint32_t kActorStatePresent = 4;
 constexpr std::uint64_t kActorPosition = 0x31c;
 constexpr std::uint64_t kActorRotation = 0x328;  // 9 x f32, rows of 3 (player-state-map.md)
 constexpr std::uint64_t kSetMatrix = 0x4c6580;  // vtable slot 0x218 of every actor seen
+// A382: our Link as a ragdoll (docs/world.md, "A Link who is a ragdoll"). In SlippingDown and HugeHit his character
+// controller follows the ragdoll's body every frame (component FollowRagdoll), and kSetMatrix does not move that body.
+constexpr std::uint64_t kRagdollOf = 0x5f88c0;    // (controller object) -> its CharacterExternalPlayerRagdoll, or 0
+constexpr std::uint64_t kRagdollStop = 0x3219090;  // (ragdoll, &{actor, u8 0}): what those actions' own ends call
+constexpr std::uint64_t kActorPhysics = 0x50;           // [actor components + this]
+constexpr std::uint64_t kPhysicsControllerSet = 0x20;   // [physics + this]
+constexpr std::uint64_t kSetControllerObject = 0x10;    // [controller set + this]
+constexpr std::uint64_t kRagdollFlags = 0x90;           // u16; cleared by every update of a running ragdoll
+constexpr std::uint64_t kRagdollState = 0x17c;          // u32; 0: off
 constexpr int kCallerOrder = CoopCallerOrders::kBossRooms;  // after the puppets, spawn, fairy, objects, time
 // Ten times a second on the steady clock, not by presented frames (issue
 // 106: with the emulator's speed-up, frames come faster).
@@ -152,10 +161,10 @@ bool SwimsForTheGame(CoopPuppet::Guest& guest, std::uint64_t actor, std::int32_t
 // The calc thread side: moves Link and skips the event when asked.
 class Mover {
 public:
-    void WantMove(std::uint64_t main, std::uint64_t actor, Vec to, bool respawn) {
+    void WantMove(std::uint64_t main, std::uint64_t actor, Vec to) {
         std::lock_guard lock(mutex_);
         main_ = main;
-        move_ = Move{actor, to, respawn};
+        move_ = Move{actor, to};
     }
     // Test only (`face X Z`, row 175): our Link turned to face the world point (x, z), its rotation (actor
     // +0x328, rows of 3; column 2 is the way it faces, as CoopObjects reads it) written as a plain turn about
@@ -195,13 +204,7 @@ public:
             skip_seq_.fetch_add(1, std::memory_order_release);
         }
         if (after_call && pending_ != Pending::none) {
-            if (std::exchange(pending_, Pending::none) == Pending::malloc) {
-                block_ = result;
-            } else {
-                LOG_INFO(Core, "coop: boss: respawn move: the game's Wait asked before the move -> {} ({})", result,
-                         result == CoopBossNative::addr::kActionTaken ? "taken" : "not taken");
-                if (move_) move_->taken = result == CoopBossNative::addr::kActionTaken;
-            }
+            RagdollCallDone(guest, std::exchange(pending_, Pending::none), result);
             return std::nullopt;
         }
         if (after_call || main_ == 0) {
@@ -223,8 +226,9 @@ public:
             door_name_ = l.name;
             door_read_ = true;
         }
-        if (move_ && move_->respawn && !move_->taken && move_->tries < kWaitTries) {
-            if (auto c = AskWait(guest)) {
+        FinishDone(guest);
+        if (move_ && !move_->ready) {
+            if (auto c = StopRagdoll(guest)) {
                 return c;
             }
         }
@@ -308,53 +312,124 @@ private:
     struct Move {
         std::uint64_t actor = 0;
         Vec to;
-        bool respawn = false;
-        bool taken = false;  // the Wait asked before this move was taken: moved on the next step
-        int tries = 0;       // asks so far (a busy slot: again next step, at most kWaitTries)
+        bool ready = false;         // the ragdoll was stopped, or could not be: move him now
+        std::uint64_t ragdoll = 0;  // the player's ragdoll object, once asked
     };
-    static constexpr int kWaitTries = 10;
-    enum class Pending { none, malloc, wait };
-    // A382: our Link in SlippingDown: the game's own Wait asked first. Nothing: move him now.
-    std::optional<CoopPuppet::Call> AskWait(CoopPuppet::Guest& guest) {
-        static const bool on = Env("LICHII_COOP_RESPAWN_WAIT") != "0";
+    enum class Pending { none, malloc, find, stop };
+    // A382: our Link is a ragdoll: the game's own stop first, else he is drawn back to where the ragdoll lies. The call
+    // to make before the move; nothing: move him now.
+    std::optional<CoopPuppet::Call> StopRagdoll(CoopPuppet::Guest& guest) {
+        static const bool on = Env("LICHII_COOP_MOVE_RAGDOLL") != "0";
+        const auto read = [&guest](std::uint64_t at, auto& out) { return guest.Read(at, &out, sizeof out); };
         std::int32_t verb = -1;
-        SwimsForTheGame(guest, move_->actor, verb);
-        if (!WaitBeforeMove(on, true, verb, CoopDbno::OurLinkState() != CoopDbno::State::up,
-                            CoopPuppet::OurLinkLifterHeld(), CoopLiftPlayerGame::Carried())) {
+        std::uint32_t present = 0;
+        std::uint64_t parts = 0, physics = 0, set = 0, object = 0;
+        if (!read(move_->actor + kActorState, present) || present != kActorStatePresent) {
             return std::nullopt;
         }
-        const auto own = CoopDbno::Body::TheCrawl().LinkAsk();
-        if (!own) {
-            LOG_INFO(Core, "coop: boss: respawn move: Wait not asked: our Link's own asking node is not known");
+        SwimsForTheGame(guest, move_->actor, verb);
+        if (!on || !RagdollStopsForMove(verb)) {
             return std::nullopt;
         }
         CoopPuppet::Call c;
-        if (block_ == 0) {
-            ++move_->tries;
-            pending_ = Pending::malloc;
-            c.function = main_ + CoopBossNative::addr::kMalloc;
-            c.x[0] = std::tuple_size_v<CoopBossNative::Request>;
+        if (move_->ragdoll == 0) {
+            if (!read(move_->actor + CoopBossNative::addr::kActorComponents, parts) || parts == 0 ||
+                !read(parts + kActorPhysics, physics) || physics == 0 ||
+                !read(physics + kPhysicsControllerSet, set) || set == 0 ||
+                !read(set + kSetControllerObject, object) || object == 0) {
+                return std::nullopt;
+            }
+            pending_actor_ = move_->actor;
+            if (block_ == 0) {
+                pending_ = Pending::malloc;
+                c.function = main_ + CoopBossNative::addr::kMalloc;
+                c.x[0] = kStopArgsSize;
+                return c;
+            }
+            pending_ = Pending::find;
+            c.function = main_ + kRagdollOf;
+            c.x[0] = object;
             return c;
         }
-        coop::protocol::BossAction action;
-        action.slot = own->slot;
-        action.verb = CoopDbno::Body::verb::kWait;
-        action.flags = own->flags;
-        action.changed = true;
-        const CoopBossNative::Request r = CoopBossNative::RequestFromAction(action, own->node);
-        if (!guest.Write(block_, r.data(), r.size())) {
+        std::uint32_t state = 0;
+        if (!read(move_->ragdoll + kRagdollState, state) || state == 0) {
+            return std::nullopt;  // no ragdoll runs
+        }
+        std::array<std::uint8_t, kStopArgsSize> args{};
+        std::memcpy(args.data(), &move_->actor, sizeof move_->actor);
+        if (!guest.Write(block_, args.data(), args.size())) {
             return std::nullopt;
         }
-        ++move_->tries;
-        pending_ = Pending::wait;
-        c.function = main_ + CoopBossNative::addr::kRequestActionVerb;
-        c.x[0] = own->bsa;
+        pending_ = Pending::stop;
+        stopping_ = Finish{move_->actor, move_->ragdoll, verb, 0};
+        LOG_INFO(Core, "coop: boss: move: our Link is a ragdoll (main verb {}, state {}): stopped before the move", verb,
+                 state);
+        c.function = main_ + kRagdollStop;
+        c.x[0] = move_->ragdoll;
         c.x[1] = block_;
-        c.x[2] = 1;
         return c;
     }
+    void RagdollCallDone(CoopPuppet::Guest& guest, Pending what, std::uint64_t result) {
+        if (what == Pending::stop) {
+            // SlippingDown ends on the ragdoll's finished bit, else only by its long timer: set, so the action ends
+            // by itself next (the stopped ragdoll no longer updates its bits).
+            if (RagdollFinishBit(stopping_.verb) && SetFinished(guest, stopping_.ragdoll, true)) {
+                finish_ = stopping_;
+            }
+            if (move_ && move_->actor == stopping_.actor) move_->ready = true;
+            return;
+        }
+        if (what == Pending::malloc) {
+            block_ = result;
+        }
+        if (move_ && move_->actor == pending_actor_) {
+            if (what == Pending::find) move_->ragdoll = result;
+            if (result == 0) move_->ready = true;  // no memory or no ragdoll object: moved as before
+        }
+    }
+    static bool SetFinished(CoopPuppet::Guest& guest, std::uint64_t ragdoll, bool on) {
+        std::uint32_t state = 0;
+        std::uint16_t flags = 0;
+        if (!guest.Read(ragdoll + kRagdollState, &state, sizeof state) || state != 0 ||
+            !guest.Read(ragdoll + kRagdollFlags, &flags, sizeof flags)) {
+            return false;  // it runs (again): its bits are the game's
+        }
+        flags = static_cast<std::uint16_t>(on ? flags | kRagdollFinished : flags & ~kRagdollFinished);
+        return guest.Write(ragdoll + kRagdollFlags, &flags, sizeof flags);
+    }
+    // The finished bit we set, taken back once SlippingDown has ended: the next one must not end on it.
+    void FinishDone(CoopPuppet::Guest& guest) {
+        if (!finish_) {
+            return;
+        }
+        std::uint32_t present = 0;
+        if (!guest.Read(finish_->actor + kActorState, &present, 4) || present != kActorStatePresent) {
+            finish_.reset();
+            return;
+        }
+        std::int32_t verb = -1;
+        SwimsForTheGame(guest, finish_->actor, verb);
+        ++finish_->frames;
+        if (!RagdollFinishBit(verb) || finish_->frames >= kFinishFrames) {
+            SetFinished(guest, finish_->ragdoll, false);
+            LOG_INFO(Core, "coop: boss: move: SlippingDown {} {} frames after its ragdoll was stopped",
+                     RagdollFinishBit(verb) ? "still on" : "ended", finish_->frames);
+            finish_.reset();
+        }
+    }
+    static constexpr std::size_t kStopArgsSize = 16;  // {actor, u8, padding}
+    static constexpr int kFinishFrames = 60;
+    struct Finish {
+        std::uint64_t actor = 0;
+        std::uint64_t ragdoll = 0;
+        std::int32_t verb = -1;
+        int frames = 0;
+    };
     Pending pending_ = Pending::none;
+    std::uint64_t pending_actor_ = 0;
     std::uint64_t block_ = 0;
+    Finish stopping_;
+    std::optional<Finish> finish_;
     struct Watch {
         std::uint64_t actor = 0;
         Vec to;
@@ -511,7 +586,7 @@ struct Glue {
                                memory, coop::host::flag_hash("Sequence_ReservedNextBanc"), scene);
     }
 
-    bool AskMove(Core::System& system, std::uint64_t main, const Vec& to, bool respawn = false) {
+    bool AskMove(Core::System& system, std::uint64_t main, const Vec& to) {
         CoopHook::EmulatorMemory memory(system.ApplicationMemory(), main);
         coop::host::PlayerReader reader(memory);
         const auto actor = reader.find_player_actor();
@@ -526,7 +601,7 @@ struct Glue {
             NoteMove(MoveKind::matrix);
             return true;
         }
-        mover.WantMove(main, *actor, to, respawn);
+        mover.WantMove(main, *actor, to);
         return true;
     }
 
@@ -2827,8 +2902,8 @@ bool AskSceneChange(Core::System& system, std::uint64_t main_base, std::string_v
     return main_base != 0 && Glue::SetScene(system, main_base, scene, start);
 }
 
-bool MoveLink(Core::System& system, std::uint64_t main_base, const Vec& to, bool respawn) {
-    return main_base != 0 && TheGlue().on && TheGlue().AskMove(system, main_base, to, respawn);
+bool MoveLink(Core::System& system, std::uint64_t main_base, const Vec& to) {
+    return main_base != 0 && TheGlue().on && TheGlue().AskMove(system, main_base, to);
 }
 
 bool FaceLink(Core::System& system, std::uint64_t main_base, float x, float z) {
