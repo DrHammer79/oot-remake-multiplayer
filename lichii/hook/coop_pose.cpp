@@ -16,6 +16,7 @@
 #include <set>
 
 #include "coop/net/client.hpp"
+#include "coop/presence/blend.hpp"
 #include "coop/protocol/messages/player.hpp"
 #include "coop_fairy.h"
 #include "coop_puppet.h"
@@ -262,7 +263,17 @@ Pose Blend(const Pose& o, const Pose& b, float t) {
 
 }  // namespace
 
-void Track::Push(Pose pose, std::uint64_t now_ms, std::uint64_t made_ms, const std::vector<std::uint16_t>* sent) {
+void Track::Push(Pose pose, std::uint64_t now_ms, std::uint64_t made_ms, const std::vector<std::uint16_t>* sent,
+                 std::vector<std::uint16_t> eased) {
+    // S10: what is drawn now, when it is past the newest pose: this one changes it (NoteChange). Between two poses it
+    // changes next to nothing (CurveBones), and easing that would only be late.
+    std::optional<Pose> was;
+    if (drawn_.at_ms == 0 || (now_ms > drawn_.at_ms ? now_ms - drawn_.at_ms : drawn_.at_ms - now_ms) > kLimbDrawnMs) {
+        eases_.clear();
+    } else if (LimbRunOn() && !timed_.empty() && drawn_.show_ms > timed_.back().first) {
+        was = Shape(drawn_.show_ms, drawn_.delay_ms);
+        EaseOver(*was, drawn_.at_ms);
+    }
     // jitter-3: timed poses by their made time; another bone list or an
     // untimed pose starts them over; one not newer (out of order) is left out.
     // puppet-smooth-a-2: a pose that only adds bones or parts (a bone that moved for the first
@@ -278,11 +289,13 @@ void Track::Push(Pose pose, std::uint64_t now_ms, std::uint64_t made_ms, const s
     if (made_ms == 0 || (!timed_.empty() && !SameBones(timed_.back().second, pose))) {
         timed_.clear();
         timed_sent_.clear();
+        timed_eased_.clear();
     }
     if (made_ms != 0 && (timed_.empty() || made_ms > timed_.back().first)) {
         if (timed_.size() >= kKeepPoses) {
             timed_.erase(timed_.begin());
             timed_sent_.erase(timed_sent_.begin());
+            timed_eased_.erase(timed_eased_.begin());
         }
         timed_.emplace_back(made_ms, pose);
         std::optional<std::vector<std::uint16_t>> bones;
@@ -291,6 +304,7 @@ void Track::Push(Pose pose, std::uint64_t now_ms, std::uint64_t made_ms, const s
             std::sort(bones->begin(), bones->end());
         }
         timed_sent_.push_back(std::move(bones));
+        timed_eased_.push_back(std::move(eased));
     }
     if (newest_ && SameBones(*newest_, pose)) {
         older_ = std::move(newest_);
@@ -300,6 +314,11 @@ void Track::Push(Pose pose, std::uint64_t now_ms, std::uint64_t made_ms, const s
     }
     newest_ = std::move(pose);
     newest_ms_ = now_ms;
+    if (timed_.empty() || (was && was->skeleton != timed_.back().second.skeleton)) {
+        eases_.clear();
+    } else if (was) {
+        NoteChange(*was);
+    }
 }
 
 namespace {
@@ -349,6 +368,7 @@ std::size_t Track::Add(Pose sent, std::uint64_t now_ms, std::uint64_t made_ms) {
     // Eased only between timed poses of the same skeleton, on in time.
     const bool timed = made_ms != 0 && !timed_.empty() && timed_.back().second.skeleton == sent.skeleton &&
                        made_ms > timed_.back().first;
+    std::vector<std::uint16_t> eased;
     if (!timed) {
         ramps_.clear();
         if (made_ms == 0 || (!timed_.empty() && timed_.back().second.skeleton != sent.skeleton)) {
@@ -375,6 +395,7 @@ std::size_t Track::Add(Pose sent, std::uint64_t now_ms, std::uint64_t made_ms) {
         for (auto it = ramps_.begin(); it != ramps_.end();) {
             const Ramp& r = it->second;
             const float t = static_cast<float>(made_ms - r.start_ms) / static_cast<float>(r.span_ms);
+            eased.push_back(it->first);
             const BonePose at = t >= 1.0f ? r.to : Between(r.from, r.to, t);
             auto pos = std::lower_bound(sent.bones.begin(), sent.bones.end(), at.bone,
                                         [](const BonePose& b, std::uint16_t n) { return b.bone < n; });
@@ -393,7 +414,7 @@ std::size_t Track::Add(Pose sent, std::uint64_t now_ms, std::uint64_t made_ms) {
     std::vector<std::uint16_t> sent_bones;  // fix-players-choppy-0144: what came (eased bones count: they are set)
     sent_bones.reserve(sent.bones.size());
     for (const BonePose& b : sent.bones) sent_bones.push_back(b.bone);
-    Push(Fill(std::move(sent)), now_ms, made_ms, &sent_bones);
+    Push(Fill(std::move(sent)), now_ms, made_ms, &sent_bones, std::move(eased));
     return ramps_.size();
 }
 
@@ -667,6 +688,10 @@ bool Track::SentIn(std::size_t i, std::uint16_t bone) const {
     return std::binary_search(timed_sent_[i]->begin(), timed_sent_[i]->end(), bone);
 }
 
+bool Track::CurvedIn(std::size_t i, std::uint16_t bone) const {
+    return SentIn(i, bone) && !std::binary_search(timed_eased_[i].begin(), timed_eased_[i].end(), bone);
+}
+
 // fix-players-choppy-0144: `out` is the blend of timed_[i] and timed_[i + 1] at `show`. A bone one of the two did
 // not carry (Fill's held copy) is taken from the nearest poses on either side that did, at `show`: its own samples,
 // blended over their own interval, instead of held for 2-4 intervals and then jumped. With no such pose yet on the
@@ -708,20 +733,206 @@ void Track::SpanBones(Pose& out, std::uint64_t show, std::uint64_t delay_ms, std
     }
 }
 
+namespace {
+
+std::atomic<int>& LimbRunOnCell() {  // -1: not read yet
+    static std::atomic<int> cell{-1};
+    return cell;
+}
+
+namespace curve = coop::presence::blend;
+
+// A rotation as its axis times its angle, the short way round, and back.
+Vec3 TurnOf(const Quat& q) {
+    const float s = std::sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2]);
+    if (!(s > 1e-9f)) return {};
+    const float k = (q[3] < 0.0f ? -1.0f : 1.0f) * curve::Angle(q) / s;
+    return {q[0] * k, q[1] * k, q[2] * k};
+}
+Quat QuatOf(const Vec3& turn) {
+    const float angle = curve::Length(turn);
+    if (!(angle > 1e-9f)) return {0.0f, 0.0f, 0.0f, 1.0f};
+    const float k = std::sin(angle / 2.0f) / angle;
+    return {turn[0] * k, turn[1] * k, turn[2] * k, std::cos(angle / 2.0f)};
+}
+
+// Between a and b at f (0..1), through p before and n after them, the spans in ms. Each axis stays between a and b.
+// `n` null (not here yet): the speed at b is what p, a and b say, so n changes little when it comes.
+Vec3 CurveAt(const Vec3& p, const Vec3& a, const Vec3& b, const Vec3* n, float before, float span, float after,
+             float f) {
+    curve::V3 va{}, vb{};
+    for (std::size_t k = 0; k < 3; ++k) {
+        const float in = (a[k] - p[k]) / before, mid = (b[k] - a[k]) / span;
+        va[k] = (in * span + mid * before) / (before + span);
+        vb[k] = n != nullptr ? (mid * after + ((*n)[k] - b[k]) / after * span) / (span + after) : 2.0f * mid - va[k];
+    }
+    Vec3 x{};
+    const float f2 = f * f, f3 = f2 * f;
+    for (std::size_t k = 0; k < 3; ++k) {
+        float t0 = 0.0f, t1 = 0.0f;
+        const float d = b[k] - a[k];
+        curve::Monotone(d, va[k] * span, vb[k] * span, t0, t1);
+        x[k] = a[k] + (3.0f * f2 - 2.0f * f3) * d + (f3 - 2.0f * f2 + f) * t0 + (f3 - f2) * t1;
+    }
+    return x;
+}
+constexpr float kCurveMaxRad = 1.5f;  // a bigger turn between two poses has no axis to go by: straight
+constexpr float kEaseMinMove = 5e-4f;
+
+}  // namespace
+
+bool LimbRunOn() {
+    int on = LimbRunOnCell().load(std::memory_order_relaxed);
+    if (on < 0) {
+        const char* v = std::getenv("LICHII_COOP_LIMB_RUN_ON");
+        on = v == nullptr || std::strcmp(v, "0") != 0 ? 1 : 0;
+        LimbRunOnCell().store(on, std::memory_order_relaxed);
+    }
+    return on != 0;
+}
+
+void SetLimbRunOnForTests(std::optional<bool> on) {
+    LimbRunOnCell().store(on ? (*on ? 1 : 0) : -1, std::memory_order_relaxed);
+}
+
+// S10: `out` is the blend of timed_[i] and timed_[i + 1] at `show`: each bone sent in those two and in the one before
+// goes on the curve through them and the one after instead. The one after mostly comes while the two are shown (the
+// show delay is about one interval and a frame): until then, and for a bone it lacks, the three say the curve. Waiting
+// for it with a straight line changed the way in the middle of every interval. Every timed pose has the same bones (Push).
+void Track::CurveBones(Pose& out, std::uint64_t show, std::size_t i) const {
+    if (i == 0) return;
+    std::array<float, 3> span{};
+    for (std::size_t k = 0; k < 3 && i + k < timed_.size(); ++k) {
+        const std::uint64_t ms = timed_[i + k].first - timed_[i + k - 1].first;
+        if (k < 2 && ms > kLimbSpanMs) return;
+        span[k] = ms > kLimbSpanMs ? 0.0f : static_cast<float>(ms);  // 0: no pose after to go by
+    }
+    const float f = static_cast<float>(show - timed_[i].first) / span[1];
+    for (std::size_t k = 0; k < out.bones.size(); ++k) {
+        BonePose& x = out.bones[k];
+        if (!CurvedIn(i - 1, x.bone) || !CurvedIn(i, x.bone) || !CurvedIn(i + 1, x.bone)) continue;
+        const BonePose* n = span[2] > 0.0f && CurvedIn(i + 2, x.bone) ? &timed_[i + 2].second.bones[k] : nullptr;
+        const BonePose& p = timed_[i - 1].second.bones[k];
+        const BonePose& a = timed_[i].second.bones[k];
+        const BonePose& b = timed_[i + 1].second.bones[k];
+        if (x.rotation) {
+            const Quat back = curve::Conj(*a.rotation);
+            const Vec3 to_p = TurnOf(curve::Mul(back, *p.rotation));
+            const Vec3 to_b = TurnOf(curve::Mul(back, *b.rotation));
+            const Vec3 to_n = n != nullptr ? TurnOf(curve::Mul(back, *n->rotation)) : Vec3{};
+            if (curve::Length(to_p) < kCurveMaxRad && curve::Length(to_b) < kCurveMaxRad) {
+                const bool known = n != nullptr && curve::Length(to_n) < 2.0f * kCurveMaxRad;
+                const Vec3 turn = CurveAt(to_p, {}, to_b, known ? &to_n : nullptr, span[0], span[1], span[2], f);
+                x.rotation = Normalised(curve::Mul(*a.rotation, QuatOf(turn)));
+            }
+        }
+        if (x.translation) {
+            x.translation = CurveAt(*p.translation, *a.translation, *b.translation, n != nullptr ? &*n->translation : nullptr,
+                                    span[0], span[1], span[2], f);
+        }
+    }
+}
+
+// S10: `out` is the newest timed pose, `show` past it. A bone it was sent with turns on at the speed of its last two
+// sends. One it came without, or whose last two are equal, stays: its player holds it, or it is not known how it moves.
+void Track::RunOnBones(Pose& out, std::uint64_t show) const {
+    const std::size_t last = timed_.size() - 1;
+    const float ahead = static_cast<float>(show - timed_[last].first);
+    for (std::size_t k = 0; k < out.bones.size(); ++k) {
+        BonePose& x = out.bones[k];
+        if (!x.rotation || !SentIn(last, x.bone)) continue;
+        std::size_t j = last;
+        while (j-- > 0 && !SentIn(j, x.bone)) {
+        }
+        if (j >= last) continue;  // sent once
+        const std::uint64_t ms = timed_[last].first - timed_[j].first;
+        if (ms == 0 || ms > kLimbSpanMs) continue;
+        const Quat step = curve::Mul(*x.rotation, curve::Conj(*timed_[j].second.bones[k].rotation));
+        const float angle = curve::Angle(step);
+        if (!(angle > 1e-4f)) continue;
+        const float span = static_cast<float>(ms);
+        const float fade = std::min(static_cast<float>(kRunOnMs), 2.0f * kRunOnMaxRad * span / angle);
+        const float t = std::min(ahead, fade);
+        x.rotation = Normalised(curve::Mul(curve::Part(step, (t - t * t / (2.0f * fade)) / span), *x.rotation));
+    }
+}
+
+Pose Track::Shape(std::uint64_t show, std::uint64_t delay_ms) const {
+    if (show <= timed_.front().first) return timed_.front().second;
+    for (std::size_t i = 0; i + 1 < timed_.size(); ++i) {
+        const auto& [a_ms, a] = timed_[i];
+        const auto& [b_ms, b] = timed_[i + 1];
+        if (show < b_ms) {
+            Pose out = Blend(a, b, static_cast<float>(show - a_ms) / static_cast<float>(b_ms - a_ms));
+            SpanBones(out, show, delay_ms, i);
+            if (LimbRunOn()) CurveBones(out, show, i);
+            return out;
+        }
+    }
+    Pose out = timed_.back().second;  // past the newest: held (as presence holds the place), but for S10
+    if (LimbRunOn()) RunOnBones(out, show);
+    return out;
+}
+
+// S10: what is left at now_ms of the changes noted (NoteChange), over the poses' own.
+void Track::EaseOver(Pose& out, std::uint64_t now_ms) const {
+    if (eases_.empty()) return;
+    const float left = std::exp2(-static_cast<float>(now_ms - std::min(now_ms, ease_ms_)) /
+                                 static_cast<float>(kLimbHalfLifeMs));
+    if (left < 1e-3f) return;
+    std::size_t i = 0;
+    for (const Ease& e : eases_) {
+        while (i < out.bones.size() && out.bones[i].bone < e.bone) ++i;
+        if (i == out.bones.size()) return;
+        BonePose& x = out.bones[i];
+        if (x.bone != e.bone) continue;
+        if (x.rotation) x.rotation = Normalised(curve::Mul(curve::Part(e.turn, left), *x.rotation));
+        if (x.translation) {
+            for (std::size_t k = 0; k < 3; ++k) (*x.translation)[k] += e.move[k] * left;
+        }
+    }
+}
+
+// S10: `was` was drawn last; the poses now say another place for that same time. The difference is eased away from
+// there, so a pose never moves a limb in one frame. Sizes and flags change at once, as before.
+void Track::NoteChange(const Pose& was) {
+    eases_.clear();
+    ease_ms_ = drawn_.at_ms;
+    const Pose now = Shape(drawn_.show_ms, drawn_.delay_ms);
+    for (const BonePose& y : now.bones) {
+        const BonePose* x = FindBone(was, y.bone);
+        if (x == nullptr) continue;
+        Ease e;
+        e.bone = y.bone;
+        bool any = false;
+        if (x->rotation && y.rotation) {
+            const Quat turn = curve::Mul(*x->rotation, curve::Conj(*y.rotation));
+            if (curve::Finite4(turn) && curve::Angle(turn) > curve::kTurnZeroRad) {
+                e.turn = turn;
+                any = true;
+            }
+        }
+        if (x->translation && y.translation) {
+            const Vec3 move{(*x->translation)[0] - (*y.translation)[0], (*x->translation)[1] - (*y.translation)[1],
+                            (*x->translation)[2] - (*y.translation)[2]};
+            if (curve::Finite3(move) && curve::Length(move) > kEaseMinMove) {
+                e.move = move;
+                any = true;
+            }
+        }
+        if (any) eases_.push_back(e);
+    }
+}
+
 std::optional<Pose> Track::At(std::uint64_t now_ms, std::uint64_t delay_ms) const {
     if (!timed_.empty()) {
         const std::uint64_t show = now_ms - std::min(now_ms, delay_ms);
-        if (show <= timed_.front().first) return timed_.front().second;
-        for (std::size_t i = 0; i + 1 < timed_.size(); ++i) {
-            const auto& [a_ms, a] = timed_[i];
-            const auto& [b_ms, b] = timed_[i + 1];
-            if (show < b_ms) {
-                Pose out = Blend(a, b, static_cast<float>(show - a_ms) / static_cast<float>(b_ms - a_ms));
-                SpanBones(out, show, delay_ms, i);
-                return out;
-            }
+        Pose out = Shape(show, delay_ms);
+        if (LimbRunOn()) {
+            EaseOver(out, now_ms);
+            drawn_ = {now_ms, show, delay_ms};
         }
-        return timed_.back().second;  // past the newest: held (as presence holds the place)
+        return out;
     }
     if (!newest_) {
         return std::nullopt;
@@ -1692,6 +1903,7 @@ void ResetForTests() {
     g_as_shown.store(0, std::memory_order_relaxed);
     g_snapshots.Reset();
     g_world_wrap.store(false);
+    SetLimbRunOnForTests(std::nullopt);
 }
 
 bool AsShown(std::uint8_t number) {
