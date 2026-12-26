@@ -4200,3 +4200,22 @@ TEST_CASE("disconnect codes: a retry and the server's own drops are drops, a lea
   CHECK_FALSE(coop::net::is_drop_code(coop::net::kDisconnectHostEnded));
   CHECK_FALSE(coop::net::is_drop_code(0));
 }
+
+TEST_CASE("a kick or a ban is told as one plain sentence, not as the server's chat line") {
+  Event event;
+  event.kind = EventKind::refused;
+  event.refuse_reason = proto::RefuseReason::kicked;
+  event.text = "you were kicked by the host";
+  CHECK(refuse_notice(event) == "The host took you out of the game: you can join again");
+  event.text = "you were kicked by a vote";
+  CHECK(refuse_notice(event) == "You were kicked by a vote");
+  event.refuse_reason = proto::RefuseReason::banned;
+  event.text = "you were banned by the host";
+  CHECK(refuse_notice(event) == "The host banned you from this game");
+  event.text.clear();
+  CHECK(refuse_notice(event) == "The host banned you from this game");
+  event.refuse_reason = proto::RefuseReason::server_full;
+  CHECK(refuse_notice(event) == refuse_line(event));
+  CHECK(taken_out_words("you were taken out: idle for 11 minutes, and the game is full"));
+  CHECK_FALSE(taken_out_words("your mods differ from the host's, so this public game took you out:"));
+}

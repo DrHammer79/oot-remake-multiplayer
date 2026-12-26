@@ -297,6 +297,21 @@ std::string refuse_line(const Event& event, bool on_linux) {
   }
 }
 
+bool taken_out_words(std::string_view text) {
+  return text.starts_with("you were kicked by ") || text.starts_with("you were banned by ") ||
+         text.starts_with("you were taken out: ");
+}
+
+std::string refuse_notice(const Event& event, bool on_linux) {
+  if (event.refuse_reason != proto::RefuseReason::kicked && event.refuse_reason != proto::RefuseReason::banned) {
+    return refuse_line(event, on_linux);
+  }
+  const bool other = taken_out_words(event.text) && !event.text.ends_with(" by the host");
+  std::string line = other ? event.text : refuse_line(event, on_linux);
+  if (!line.empty() && line[0] >= 'a' && line[0] <= 'z') line[0] = static_cast<char>(line[0] - 'a' + 'A');
+  return line;
+}
+
 std::string refuse_next_step(const Event& event, bool on_linux) {
   if (other_enemies(event)) return "Update to the host's Squadala version, then Join again.";
   const bool bad_password = event.refuse_reason == proto::RefuseReason::bad_password;
