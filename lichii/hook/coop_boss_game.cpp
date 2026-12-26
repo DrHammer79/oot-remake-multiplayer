@@ -1930,13 +1930,11 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
         CoopBossRally::TheRally().Fit(r.actor, up_and_here());
         // fix-phantom-ganon-rally-0152: not while slot 0 names a copy that leaves, or nobody: he needs a player now.
         const bool slot_named = r.kind == CoopBossWatch::aim_addr::kKindActor && r.target != 0;
-        const bool changes = CoopBossFights::TheFights().On(r.actor);  // (off: back at whoever returned it)
         if (rally.locked && slot_named && !slot_leaves(r)) {
             static std::uint32_t rally_said = 0;
             TheFirstPick().Ball(r.key);
             if (rally.returner) {
-                const std::uint8_t next = CoopBossRally::NextPick(
-                    changes ? rally_fit() : std::vector<std::uint8_t>{}, *rally.returner, RallyRandom());
+                const std::uint8_t next = CoopBossRally::NextPick(rally_fit(), *rally.returner, RallyRandom());
                 const std::uint64_t want = next == 0 ? link : copy_of(next);
                 const auto l = slot_links.find(r.key);
                 const bool turn = TheRefiller().Free();  // fix-phantom-target-set-r7-0152: as "no call yet" before
@@ -2041,7 +2039,7 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
             TheAimKeeper().Filter(r.key, now_us, candidates);
             force = TheAimKeeper().TakeForce(r.key);
         }
-        if (changes && CoopBossRally::HasRally(r.actor)) {
+        if (CoopBossRally::HasRally(r.actor)) {
             const auto a = attacks.find(r.key);
             const auto fit = rally_fit();
             const auto first = TheFirstPick().Of(r.key, fit, a == attacks.end() ? std::nullopt : a->second,
