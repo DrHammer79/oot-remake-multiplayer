@@ -147,8 +147,13 @@ module and offset of its first `CRASH:` line, and, when that is in another modul
 four frames of its host backtrace. A crash not reported before brings all its `CRASH:` lines (not the register and stack
 dumps). One reported before makes no report by itself; its lines go, not counted, with a report made for something else
 (a new problem or its new crash record). No routine or context rule is asked about a `CRASH:` line. On Linux
-`CRASH: host registers:` gives the fault address and the stopped thread's registers. A new version moves the offsets, so a
-crash can be reported once per version.
+`CRASH: host registers:` gives the fault address and the stopped thread's registers. On Windows `CRASH: host code:` (an
+illegal instruction, or code in memory that is not the file's) gives the bytes at the stop in the program's file and in
+memory. `file the same`: decode the bytes after the `|` first. No valid instruction there: a bad build or file, or a
+jump to a wrong place. A valid one: the CPU lacks it (see `cpu`), or that CPU is unstable (overclock, undervolt).
+Different bytes in `longshot-game.exe` mean the page in memory was damaged (RAM, disk read), not the game; in another
+module (`ntdll.dll`, a graphics DLL) they are most often an overlay's or a security program's hook, no damage. A new
+version moves the offsets, so a crash can be reported once per version.
 
 ## Reading the logs
 
@@ -182,7 +187,11 @@ Beside it goes one `coop: smooth:` line for the same time (`lichii/hook/coop_smo
 
     coop: smooth: 30 s: clock moved 3 (max 41 ms, held 52 ms); copies draws 5400: run-on 4.1 %, starved 1.2 %,
     blends 0 (max 0.00 m), jumps 6 (max 0.72 m); first sample after seen 9 avg 250 max 380 ms (over 10 s 0);
-    platforms writes 1, glided 24 frames (max drift 0.140 s)
+    platforms writes 1, glided 24 frames (max drift 0.140 s); first sample by cause not sampled 5 avg 310 max 380 ms,
+    cleared 2 avg 240 max 260 ms, boss 1 avg 90 max 90 ms, other 1 avg 60 max 60 ms; Navi jumps 7 (held 5, moved 1,
+    body 1, switched 0; max 1.90 m); body steps 1 (max 1.10 m; carry 0, in time 3); body changes 6 (step avg 0.30
+    max 0.52 m, over 0.25 m 3; turn avg 41 max 88 deg; in a carry 0); limb jumps 80 (not in pose 60, late 20), put
+    back 0 frames
 
 - **clock**: how often and how far our estimate of the server's clock moved, and how long it was held still after a
   drop. Everything remote is shown by that clock, so a big move or hold is seen as one hitch of everything.
@@ -193,6 +202,20 @@ Beside it goes one `coop: smooth:` line for the same time (`lichii/hook/coop_smo
   counted for one that was ours before).
 - **platforms**: writes in one go to follow the shared clock (the platform steps), frames one was nudged toward it
   instead (it glides), and the largest drift either was fixing.
+- **first sample by cause**: the same waits, split. **boss**: a boss or its part (the server sends no kept sample of
+  one). **cleared**: a sample had come, and the news of its first owner threw it away. **not sampled**: made only after
+  our game saw the object. **other**: made before that, and still late.
+- **Navi jumps**: another player's Navi placed further from the frame before than a run covers in that frame.
+  **held**: she stood past her newest sample until the next came. **moved**: her own move between two samples. **body**:
+  her player's place or turn moved her. **switched**: placed another way (a call, a lock on a player, carried, no sample).
+- **body steps**: another player's body drawn that far in one frame. **carry**: at a pick-up, a let-go or in between,
+  counted apart. **in time**: over 0.75 m, but no more than the
+  frame's own time allows (a slow frame).
+- **body changes**: another player drawn by another body from one frame to the next (their real Link, the stand-in for
+  actions, a form), how far it stood from the old one beyond their own walk, and the biggest turn of a bone.
+- **limb jumps**: a bone that stood still for 50 ms or more and then stepped, though its player did not hold it still.
+  **not in pose**: left out of the last pose. **late**: no newer pose had come. **put back**: frames the game drew a body
+  without our pose, in a second where it drew others with it.
 
 `tools/net_hop.py P1=a.log P2=b.log ...` reads these lines from the logs of one session's players: per pair, the
 server path one way as (both round trips) / 2, the median over the lines after the first, upload backlog lines left out.

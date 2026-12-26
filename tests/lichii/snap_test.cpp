@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <limits>
 
+#include "coop_body_change.h"
 #include "coop_snap.h"
 
 using CoopSnap::Meter;
@@ -282,4 +283,88 @@ TEST_CASE("snap: issue 194: their event (held, followed) through a door: its end
     }
     CHECK(worst == 0.0f);
     CHECK_FALSE(s.Easing());
+}
+
+// design-sync-all-0152 S0: the meter judges a step with the frame's own time, as the smoother does.
+TEST_CASE("snap: a run at 7 m/s with one long frame draws no snap, a real one still does") {
+    Meter m;
+    std::uint64_t now = 0;
+    float x = 0.0f;
+    const auto frame = [&](std::uint64_t ms) {
+        now += ms;
+        x += 7.0f * static_cast<float>(ms) / 1000.0f;
+        return m.Step({x, 0, 0}, now);
+    };
+    m.Step({0, 0, 0}, 0);
+    for (int i = 0; i < 10; ++i) CHECK_FALSE(frame(16));
+    CHECK_FALSE(frame(100));
+    CHECK_FALSE(m.InTime());  // 0.70 m: under kSnapM as it is
+    CHECK_FALSE(frame(120));  // 0.84 m in 120 ms: the run, not a snap
+    CHECK(m.InTime());
+    CHECK_FALSE(frame(16));
+    CHECK_FALSE(m.InTime());
+    CHECK(m.Snaps() == 0);
+    // Read back from the game, the long frame's step is seen one frame later.
+    m.Step({x, 0, 0}, now += 120);
+    x += 0.84f;
+    CHECK_FALSE(m.Step({x, 0, 0}, now += 16));
+    CHECK(m.InTime());
+    // 1.5 m in one ordinary frame is a snap; so is 3 m in the long one.
+    for (int i = 0; i < 2; ++i) frame(16);
+    x += 1.5f;
+    CHECK(frame(16));
+    x += 3.0f;
+    CHECK(frame(120));
+    CHECK(m.Snaps() == 2);
+    // After a reset the time before it says nothing.
+    m.Reset();
+    m.Step({0, 0, 0}, now += 200);
+    CHECK(m.Step({1.2f, 0, 0}, now += 16));
+}
+
+// design-sync-all2-0152 S0 (B1): the step across two bodies of one player, which no body's own meter sees.
+TEST_CASE("body change: the step from their real Link to the stand-in is measured across both, less their own walk") {
+    using Watch = CoopBodyChange::Watch<int>;
+    constexpr std::uint64_t kLink = 0x10, kStandIn = 0x20;
+    int reads = 0;
+    const auto bones = [&](std::uint64_t actor) -> std::optional<int> {
+        ++reads;
+        return static_cast<int>(actor);
+    };
+    // They walk 0.1 m a frame; the real Link stands `ahead` of the place they are shown at.
+    struct Result {
+        std::optional<Watch::Change> got{};
+        int changes = 0;
+    };
+    const auto run = [&](float ahead, float parked, bool carried, std::uint64_t gap_ms) {
+        Watch w;
+        Result out;
+        std::uint64_t now = 1000;
+        float x = 0.0f;
+        const auto frame = [&](std::uint64_t actor, float at, float y) {
+            if (auto c = w.Frame(actor, {at, y, 0}, {x, 0, 0}, carried, now, bones)) {
+                out.got = c;
+                ++out.changes;
+            }
+            now += 16;
+            x += 0.1f;
+        };
+        for (int i = 0; i < 10; ++i) frame(kLink, x + ahead, 0);
+        now += gap_ms;
+        frame(kStandIn, x, parked);  // read before it is put at its place
+        for (int i = 0; i < 10; ++i) frame(kStandIn, x, 0);
+        return out;
+    };
+    const Result hop = run(0.9f, -500.0f, false, 0);
+    REQUIRE(hop.changes == 1);
+    CHECK(hop.got->step_m == doctest::Approx(0.9f).epsilon(0.01));
+    CHECK(hop.got->before == static_cast<int>(kLink));
+    CHECK_FALSE(hop.got->carried);
+    CHECK(reads == 1);  // bones are read at a change only
+    const Result even = run(0.0f, 0.0f, false, 0);
+    REQUIRE(even.changes == 1);
+    CHECK(even.got->step_m < 0.01f);  // two frames of walking are no step
+    CHECK(run(0.9f, 0.0f, true, 0).got->carried);
+    CHECK(run(0.9f, 0.0f, false, 2000).changes == 0);  // away for 2 s: shown again, not changed
+    CHECK(run(60.0f, 0.0f, false, 0).changes == 0);    // a warp
 }
