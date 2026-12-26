@@ -41,6 +41,7 @@
 #include <map>
 #include "coop_brain_state.h"  // design-boss-event-flag-0142 P0: TakeAskRises
 #include "coop_enemy_forms_game.h"  // fix-form-place-move-0143: a move while formed (PlaceMove)
+#include "coop_lift_player_game.h"
 #include "coop_live_events.h"
 #include "coop_session_gate.h"
 #include "coop_objects.h"
@@ -145,6 +146,8 @@ void NoteMove(MoveKind kind) {
 constexpr std::uint64_t kEntryMoveBeforeUs = 3'000'000;
 constexpr std::uint64_t kEntryLineAfterUs = 10'000'000;
 
+bool SwimsForTheGame(CoopPuppet::Guest& guest, std::uint64_t actor, std::int32_t& main_verb);
+
 // The calc thread side: moves Link and skips the event when asked.
 class Mover {
 public:
@@ -193,6 +196,14 @@ public:
         if (after_call || main_ == 0) {
             return std::nullopt;
         }
+        // (A382, NEXT2-359: a move logged as made, and Link got up where he lay: where he is after it was never read)
+        if (watch_) {
+            ++watch_->frames;
+            if (watch_->frames == 1 || watch_->frames == 10 || watch_->frames == 60) {
+                LogLink(guest, watch_->actor, watch_->to, watch_->frames);
+            }
+            if (watch_->frames >= 60) watch_.reset();
+        }
         if (look_) {
             const Look l = std::move(*look_);
             look_.reset();
@@ -208,6 +219,7 @@ public:
             if (!guest.Read(m.actor + kActorState, &state, 4) || state != kActorStatePresent) {
                 LOG_WARNING(Core, "coop: boss: Link's actor is gone; not moved");
             } else {
+                LogLink(guest, m.actor, m.to, 0);
                 const float place[3] = {m.to.x, m.to.y, m.to.z};
                 if (guest.Write(m.actor + kActorPosition, place, sizeof(place))) {
                     CoopPuppet::Call c;
@@ -216,8 +228,10 @@ public:
                     c.x[1] = 0;
                     LOG_INFO(Core, "coop: boss: moved Link to {:.1f} {:.1f} {:.1f}", m.to.x, m.to.y, m.to.z);
                     NoteMove(MoveKind::matrix);
+                    watch_ = Watch{m.actor, m.to, 0};
                     return c;
                 }
+                LOG_WARNING(Core, "coop: boss: Link's position not written; not moved");
             }
         }
         if (face_) {
@@ -279,6 +293,31 @@ private:
         std::uint64_t actor = 0;
         Vec to;
     };
+    struct Watch {
+        std::uint64_t actor = 0;
+        Vec to;
+        int frames = 0;  // frames since the move's call
+    };
+    // Frame 0: before the write. Read only.
+    static void LogLink(CoopPuppet::Guest& guest, std::uint64_t actor, const Vec& to, int frames) {
+        std::uint32_t state = 0;
+        float at[3] = {};
+        if (!guest.Read(actor + kActorState, &state, 4) || state != kActorStatePresent ||
+            !guest.Read(actor + kActorPosition, at, sizeof(at))) {
+            LOG_INFO(Core, "coop: boss: move watch f+{}: Link's actor not read", frames);
+            return;
+        }
+        std::int32_t verb = -1;
+        const bool swims = SwimsForTheGame(guest, actor, verb);
+        const float dx = at[0] - to.x, dy = at[1] - to.y, dz = at[2] - to.z;
+        LOG_INFO(Core,
+                 "coop: boss: move watch f+{}: Link at {:.1f} {:.1f} {:.1f}, {:.1f} m from the asked spot; main verb "
+                 "{}, swims {}, downed {}, held {}, carried {}",
+                 frames, at[0], at[1], at[2], std::sqrt(dx * dx + dy * dy + dz * dz), verb, swims ? 1 : 0,
+                 CoopDbno::OurLinkState() != CoopDbno::State::up ? 1 : 0, CoopPuppet::OurLinkLifterHeld() ? 1 : 0,
+                 CoopLiftPlayerGame::Carried() ? 1 : 0);
+    }
+    std::optional<Watch> watch_;
     struct Look {
         std::string name;
         Vec at;
