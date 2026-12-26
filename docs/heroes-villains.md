@@ -215,6 +215,9 @@ loads dungeon rooms around him, takes loading zones and holds the camera; the fa
   crawlspace prompt starts Link's own climb or crawl: his controller leaves the Free move state, his gravity is 1 and no
   speed of ours is written, and the fairy rides along with hidden Link until he has stood on the ground again for 10
   frames (or 1 s when the climb never started; a void-out ends it at once). Link stays hidden and no-hit throughout.
+  An event or a menu changes nothing on our Link's body (`CoopHvSpirit::BodyHold`): a spirit in flight hovers where he
+  is, and a Hero made a Villain (or a Villain made a Hero) while one is open changes once it is closed. Changed under a
+  text box, he fell through the floor until it closed **[game]**.
   The log says "hv spirit: yield on (event_or_menu | act)" and "yield off".
 - **Buttons line**: becoming a spirit puts "Spirit: stick flies, X up, B down, A at a ladder or crawlspace, left stick
   press hops to a Hero" in the chat (not again within 30 s). Stairs and ledges do not lift a spirit by themselves: X

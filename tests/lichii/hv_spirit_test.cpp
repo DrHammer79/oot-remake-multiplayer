@@ -176,6 +176,45 @@ TEST_CASE("hv spirit: an act that never starts ends after a second, a void-out e
     CHECK_FALSE(y.InAct());
 }
 
+TEST_CASE("hv spirit: an event or a menu changes nothing on our Link's body (A324)") {
+    using W = sp::BodyWant;
+    const W hero{}, flying{true, true}, grounded{true, false};
+    // The order in the log of the game that fell: the box open, then the side; it closes.
+    {
+        sp::BodyHold b;
+        CHECK(b.Step(false, false, hero) == hero);
+        CHECK(b.Step(true, false, hero) == hero);
+        for (int i = 0; i < 300; ++i) CHECK(b.Step(true, false, grounded) == hero);  // (as the game has him)
+        CHECK_FALSE(b.Held());
+        CHECK(b.Step(false, false, flying) == flying);
+        // A box over the spirit in flight: he hovers. A Hero again under it: given back once it is over.
+        CHECK(b.Step(true, false, grounded) == flying);
+        CHECK(b.Step(true, false, hero) == flying);
+        CHECK(b.Held());
+        CHECK(b.Step(false, false, hero) == hero);
+        CHECK_FALSE(b.Held());
+    }
+    // A climb (on the ground), then an event: the ground stays.
+    {
+        sp::BodyHold b;
+        b.Step(false, false, grounded);
+        CHECK(b.Step(true, false, grounded) == grounded);
+    }
+    // In an enemy as it opens: the form's anchor has him, and its end under the event is flight.
+    {
+        sp::BodyHold b;
+        b.Step(false, true, grounded);
+        CHECK(b.Step(true, true, grounded) == grounded);
+        CHECK(b.Step(true, false, grounded) == flying);
+    }
+    // A Hero's own form (nothing hidden by the spirit) ending under one: never ours.
+    {
+        sp::BodyHold b;
+        b.Step(false, true, hero);
+        CHECK(b.Step(true, false, hero) == hero);
+    }
+}
+
 TEST_CASE("hv spirit: the side change line (L2) and the buttons line") {
     CHECK(sp::SideLine(true, std::nullopt, 2, 1, 7, 7) ==
           "hv side: now villain; moved no; difficulty count 2 -> 1; enemies live 7 / 7");
