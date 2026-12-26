@@ -2556,6 +2556,28 @@ std::optional<std::uint64_t> SceneOf(const GrassSync::ReadWord& read, std::uint6
 
 } // namespace
 
+bool ServerTakes(const proto::Message& m, const std::optional<proto::Vec3>& link) {
+    const proto::Vec3* at = nullptr;
+    float reach = proto::spawn_guard::kWorldReachM;
+    if (const auto* g = std::get_if<proto::GrassCut>(&m)) {
+        if (!link) {
+            return false;
+        }
+        at = &g->position;
+        reach = kStreamReachM;
+    } else if (const auto* v = std::get_if<proto::WorldMove>(&m)) {
+        at = &v->position;
+        reach = kStreamReachM;
+    } else if (const auto* b = std::get_if<proto::WorldBreak>(&m)) {
+        at = &b->position;
+    } else if (const auto* p = std::get_if<proto::WorldPlace>(&m)) {
+        at = &p->position;
+    } else if (const auto* h = std::get_if<proto::WorldHit>(&m)) {
+        at = &h->from;
+    }
+    return at == nullptr || !link || Distance(*link, *at) <= reach;
+}
+
 coop::protocol::GrassCut GrassSync::ToMessage(const Slot& slot, const std::string& scene) {
     coop::protocol::GrassCut c;
     c.scene = scene;
@@ -2601,7 +2623,7 @@ std::vector<coop::protocol::GrassCut> GrassSync::Look(const ReadWord& read, std:
             // before we knew we were here (the server's replay) stay.
             std::erase_if(waiting_, [&scene](const Waiting& w) { return w.scene != scene; });
         }
-        while (!made_.empty() && now_ms - made_.front().first > kEchoMs) {
+        while (!made_.empty() && (made_.size() > kMaxMade || now_ms - made_.front().first > kEchoMs)) {
             made_.pop_front();
         }
     }
@@ -2636,7 +2658,7 @@ std::vector<coop::protocol::GrassCut> GrassSync::Look(const ReadWord& read, std:
         from = *written - cap;
     }
     last_index_ = *written;
-    std::optional<Slot> previous;
+    std::vector<Slot> looked;  // this walk's cuts: a reused slot shows its newest one in every entry that names it
     for (std::uint64_t i = from; i < *written; ++i) {
         const std::uint64_t entry = *entries + 16 * (i & (cap - 1));
         const auto pointer = read(entry);
@@ -2655,21 +2677,17 @@ std::vector<coop::protocol::GrassCut> GrassSync::Look(const ReadWord& read, std:
                 std::memcpy(slot.data() + k, &*w, std::min<std::size_t>(8, kCutSlotSize - k));
             }
         }
-        if (!ok || (previous && SameCut(*previous, slot))) {
+        if (!ok || std::any_of(looked.begin(), looked.end(),
+                               [&slot](const Slot& s) { return SameCut(s, slot); })) {
             continue;
         }
-        previous = slot;
+        looked.push_back(slot);
         coop::protocol::GrassCut cut = ToMessage(slot, scene);
         bool echo = false;
         {
             std::lock_guard lock(mutex_);
-            for (auto it = made_.begin(); it != made_.end(); ++it) {
-                if (SameCut(it->second, slot)) {
-                    made_.erase(it);
-                    echo = true;
-                    break;
-                }
-            }
+            echo = std::any_of(made_.begin(), made_.end(),
+                               [&slot](const auto& m) { return SameCut(m.second, slot); });
         }
         const coop::protocol::Message check = cut;
         std::vector<std::uint8_t> bytes;
