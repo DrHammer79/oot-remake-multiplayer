@@ -286,6 +286,20 @@ inline constexpr std::uint64_t kRampMaxMs = 600;    // kBoneRefreshMs and a pose
 inline constexpr float kRampRad = 0.35f;            // ~20 degrees a second
 inline constexpr float kRampUnit = 0.2f;            // a translation or scale part, a second
 
+// design-sync-all2-0152 S10: limbs never freeze, and bend. Past the newest pose every bone was held, then jumped to the
+// next one, while the body's place ran on and slid back; and between two poses 66 ms apart (3 players or more) a limb
+// moved in straight pieces. Now a bone turns on at its last speed, fading to none over kRunOnMs (at most kRunOnMaxRad:
+// a faster one fades sooner); what a pose that comes changes at the time drawn last dies away (kLimbHalfLifeMs, the
+// place's); and between poses a bone goes on a curve through the four around the shown time (three until the last
+// comes), never outside the two next to it. LICHII_COOP_LIMB_RUN_ON=0: held and straight, as before.
+inline constexpr std::uint64_t kRunOnMs = 100;
+inline constexpr float kRunOnMaxRad = 0.349f;            // 20 degrees
+inline constexpr std::uint64_t kLimbHalfLifeMs = 60;     // coop/presence blend.hpp kHalfLifeUs
+inline constexpr std::uint64_t kLimbSpanMs = 150;        // a longer way between two poses says no speed: held, straight
+inline constexpr std::uint64_t kLimbDrawnMs = 250;       // not drawn for longer: the next pose is shown at once
+bool LimbRunOn();
+void SetLimbRunOnForTests(std::optional<bool> on);  // nothing: as the environment says
+
 // The newest poses of one remote player, and the blend shown now.
 class Track {
 public:
@@ -293,7 +307,7 @@ public:
     // sample time through the clock offset); 0: not known, shown by arrival.
     // `sent`: the bones the sender really sent in it (the rest Fill's copies); nullptr: every bone.
     void Push(Pose pose, std::uint64_t now_ms, std::uint64_t made_ms = 0,
-              const std::vector<std::uint16_t>* sent = nullptr);
+              const std::vector<std::uint16_t>* sent = nullptr, std::vector<std::uint16_t> eased = {});
     // idle-twitch: a received pose (the bones sent) filled (Fill), its slow bones eased
     // (kRampAfterMs), and pushed. Returns how many bones are being eased.
     std::size_t Add(Pose sent, std::uint64_t now_ms, std::uint64_t made_ms);
@@ -335,7 +349,30 @@ private:
     // around the shown time that carried it (SpanBones).
     std::vector<std::optional<std::vector<std::uint16_t>>> timed_sent_;
     bool SentIn(std::size_t i, std::uint16_t bone) const;
+    // S10: per timed pose, its bones that Add eased (sorted): no sample of theirs, a straight way of our own.
+    std::vector<std::vector<std::uint16_t>> timed_eased_;
+    bool CurvedIn(std::size_t i, std::uint16_t bone) const;
     void SpanBones(Pose& out, std::uint64_t show, std::uint64_t delay_ms, std::size_t i) const;
+    // S10: the timed poses at `show`, without what is still dying away (timed_ not empty).
+    Pose Shape(std::uint64_t show, std::uint64_t delay_ms) const;
+    void CurveBones(Pose& out, std::uint64_t show, std::size_t i) const;
+    void RunOnBones(Pose& out, std::uint64_t show) const;
+    // S10: the last time At() was asked for, and per bone what the poses that came since changed there.
+    struct Drawn {
+        std::uint64_t at_ms = 0;  // 0: never
+        std::uint64_t show_ms = 0;
+        std::uint64_t delay_ms = 0;
+    };
+    struct Ease {
+        std::uint16_t bone = 0;
+        Quat turn{0.0f, 0.0f, 0.0f, 1.0f};  // shown = turn after the poses' own
+        Vec3 move{};
+    };
+    mutable Drawn drawn_;
+    std::vector<Ease> eases_;  // in bone order
+    std::uint64_t ease_ms_ = 0;  // when they were whole
+    void EaseOver(Pose& out, std::uint64_t now_ms) const;
+    void NoteChange(const Pose& was);
     // idle-twitch: when each bone was last sent (made time), and the slow ones being eased.
     struct Ramp {
         BonePose from;
