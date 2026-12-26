@@ -963,7 +963,7 @@ std::vector<LiftCopy> Director::LiftCopiesNow(Guest& guest) const {
             held = &h != &s && h.phase == Phase::live && h.actor != 0 && h.native && h.third_carried != 0 &&
                    LifterHolds(guest, h.actor, s.actor);
         }
-        out.push_back({s.actor, held});
+        out.push_back({s.actor, held, PlayerOf(s.number)});
     }
     return out;
 }

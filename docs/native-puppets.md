@@ -267,7 +267,19 @@ her param, own file in the puppet pack), and on the owner game a "lifted" state 
   `Lifting` shape (0.85 m) while bound. A lifted player kept Link's whole body (1.17 m child, 1.68 m adult) over the
   carrier's hands, against an opening of 2.5 m. So while a Lifter holds a player (our Link, a copy in our hands, a copy
   in a third player's) its entity bodies leave every layer by the game's own setter (`kLayerMaskSetter`), and get their
-  own masks back on the frame the hold ends. The sensors stay. Cause by the game's data and code; not yet seen in a game.
+  own masks back on the frame the hold ends. The sensors stay. In a game the carrier still stopped at the door with this
+  on, so the held body is not shown to be the cause.
+- **A at a door while a player is carried** (2026-12-26, `coop_carry_door.h`; not yet played in the game). While Link
+  carries, the game's do-action picker offers only the actions 24, 5 (`OpenShutter`) and 4 (`OpenDoor`), only for a held
+  thing of `LiftableType` 7 and after more checks, and never 20 (`OpenForEvent`); without an offer A is the throw. When a
+  door event did begin while carrying, the carrier did not get through; alone he does. So A, pressed while a door is the
+  first target of the attention's pick range (the game's own range and facing), sets the carried player down by the
+  Lifter's own drop (`Lifter::EndOurDown`). A is held back until the hands are empty and the game's own prompt is the
+  door's, then given to the game. Until then the pick answers the door, not 'Pick Up' of the player just set down, and
+  until the door's event is over that copy's bodies stay off, so it blocks nobody. After 3 s without a prompt A is the
+  player's again. On the carried player's game (`Follower`), a set-down followed within 5 s by the carrier's `passage`
+  status moves our Link to the carrier once that event is over and the carrier is 1.5 m to 15 m on. No message is new.
+  Not covered: a door without an event (a town house) or an older game on the carried side: set down, and they walk.
 
 ### Phase 3 status (native-puppets-c, branch `native-puppets-lift`)
 

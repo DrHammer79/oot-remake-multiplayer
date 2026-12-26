@@ -5,7 +5,7 @@
 // The game lets Link carry Ruto through a door: her LiftableType is one of those QueryPlayerIsKeepLiftableDoorMove
 // keeps, and her AI swaps her body for a small 'Lifting' shape (0.85 m) while she is bound, so child Link's hands and
 // she pass under the 2.5 m opening of a dungeon door. A lifted player has her Liftable, not her AI: Link's whole
-// standing body (1.17 m child, 1.68 m adult) stayed on over the carrier's hands and met the lintel. Her small shape
+// standing body (1.17 m child, 1.68 m adult) stayed on over the carrier's hands, which could meet the lintel (not proven: the carrier still stopped with it off). Her small shape
 // does not fit either on an adult carrier (hands at about 1.7 m: 2.55 m), a carry the game never has. So the entity
 // bodies of a held player leave every layer, by the game's own layer-mask setter (CoopFormAnchor::addr::
 // kLayerMaskSetter: what its node ...ChangeRigidBodyEnableLayerMaskByLayerHitMaskEntity calls for as long as it runs,

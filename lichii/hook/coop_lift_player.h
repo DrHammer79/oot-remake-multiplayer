@@ -2069,6 +2069,7 @@ public:
         bool struggled = false;                    // freed by the player's own struggle
         bool not_held = false;                     // carry-edge-0121: freed, the carrier copy's Lifter did not hold us
         bool let_go = false;                       // warp-held-softlock: freed for our own map change (LetGo)
+        std::uint8_t set_down_by = 0;              // carry-doors-2: the carrier set us down this frame (not a throw)
         bool hooked = false;                       // fix-carry-hookshot-pull: freed, our hookshot bit (HookPulls)
         // Thrown, `flying` every frame of the flight (the game's own throw flies our Link); `released` the frame the
         // game's own fall ended (our Link's main verb went Fall, then something else: it landed), or kThrownMaxUs.
@@ -2183,6 +2184,7 @@ public:
         Step s;
         if (by_ == 0) return s;
         if (landed_) {
+            s.set_down_by = by_;
             End();  // set down: the carrier copy's Lifter let go (the game's drop); our Link is its own
             return s;
         }
