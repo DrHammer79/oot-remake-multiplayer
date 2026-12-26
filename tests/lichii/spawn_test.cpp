@@ -14,6 +14,8 @@
 #include <vector>
 
 #include "coop/protocol/codec.hpp"
+#include "coop_boss_group.h"
+#include "coop_every.h"
 #include "coop_link_sound.h"  // row 343: NoteOurCastField
 #include "coop_frame_clock.h"
 #include "coop_spawn.h"
@@ -619,6 +621,60 @@ TEST_CASE("spawn: another player's bomb becomes a copy that is never sent back")
     copies.clear();
     sync.Tick("Spot_Other", 2, now + 33 * kMs, {}, {}, send, copies);
     CHECK(copies.empty());
+}
+
+// boss-group-hits: a bomb King Dodongo eats counts for the player who threw it, in the owner's game too.
+TEST_CASE("spawn: boss-group-hits: a bomb's end is its thrower's, ours or another player's, and is given once") {
+    auto& bombs = CoopBossGroup::TheBombs();
+    const auto near = [&](float x) { return bombs.Take({x, 0.0f, 0.0f}, CoopEvery::NowUs() / 1000); };
+    std::vector<proto::Message> send;
+    std::vector<Copy> copies;
+    bombs.Forget();
+    {   // ours, eaten half a second after it was made: no 'exploded' goes out, its end still counts
+        CoopSpawn::Sync sync;
+        std::uint64_t now = 1'000'000;
+        sync.Tick(kScene, 1, now, {}, {}, send, copies);
+        sync.Tick(kScene, 1, now += 33 * kMs, {Made(0x6000, 3.0f)}, {}, send, copies);
+        now += 500 * kMs;
+        for (int i = 0; i < 5; ++i) sync.Tick(kScene, 1, now += 33 * kMs, {}, {}, send, copies);
+        const auto ends = near(5.0f);
+        REQUIRE(ends.size() == 1);
+        CHECK(ends[0].player == 1);
+        CHECK(near(5.0f).empty());
+    }
+    for (const bool eaten_here_first : {true, false}) {
+        CAPTURE(eaten_here_first);
+        CoopSpawn::Sync sync;
+        std::uint64_t now = 1'000'000;
+        sync.Tick(kScene, 2, now, {}, {}, send, copies);
+        proto::ObjectSpawn spawn;
+        spawn.id = {proto::ObjectKind::made, 1, 7};
+        spawn.actor = "Item_Bomb";
+        spawn.flags = proto::object_spawn::projectile;
+        spawn.state.position = proto::Vec3{10.0f, 0.0f, 0.0f};
+        spawn.state.time.server_time_us = now;
+        sync.Receive(Wire(spawn, 1));
+        copies.clear();
+        sync.Tick(kScene, 2, now += 33 * kMs, {}, {}, send, copies);
+        REQUIRE(copies.size() == 1);
+        std::map<std::uint64_t, std::uint64_t> live{{copies[0].key, 0x9000}};
+        sync.Tick(kScene, 2, now += 33 * kMs, {Made(0x9000, 10.0f)}, live, send, copies);
+        if (eaten_here_first) {
+            sync.Tick(kScene, 2, now += 33 * kMs, {}, {}, send, copies);
+            const auto ends = near(10.0f);
+            REQUIRE(ends.size() == 1);
+            CHECK(ends[0].player == 1);
+        }
+        proto::ObjectRemove remove;
+        remove.id = spawn.id;
+        remove.reason = proto::RemoveReason::exploded;
+        remove.position = {10.0f, 0.0f, 0.0f};
+        sync.Receive(Wire(remove, 1));
+        sync.Tick(kScene, 2, now += 33 * kMs, {}, live, send, copies);
+        CHECK(near(40.0f).empty());  // far from him
+        CHECK(near(10.0f).size() == (eaten_here_first ? 0u : 1u));
+    }
+    bombs.Forget();
 }
 
 TEST_CASE("spawn: the director creates a copy, moves it and explodes it") {
