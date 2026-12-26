@@ -133,7 +133,8 @@ except the split shots below.
   module (`OneShotDungeonBossGohmaChangeFrom`) changes the move state, the form and the rotate type together, in her
   brain, her event and her climb. She is made in `CeilingMode`; a copy whose own intro did not run stayed in it, and a
   game made her owner then ran her fight on the ground with ceiling moves (seen in the logs: `CeilingMove` at ground
-  height, no eggs). Now the form follows the owner's move state (0 default, 2 `CeilingMode`, 1 left alone) through the
+  height, no eggs). The same form hung her on the wall: a wait on the floor raised her to y 49 and the climb from
+  there never went up (A440, seen on a build without this). Now the form follows the owner's move state (0 default, 2 `CeilingMode`, 1 left alone) through the
   game's own `OneShotBSAChangeForm` / `OneShotBSAResetForm` and the rotate type change: on a copy after 6 frames. Made
   ours: by the surface she is on in our game, not the old owner's last state. She is often handed over in her fall
   (state 1), which names no form, so the question stays open until she is on the ground or the ceiling and is closed at
