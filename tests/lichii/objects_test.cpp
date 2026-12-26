@@ -14674,6 +14674,10 @@ TEST_CASE("objects: review-fable-boss-rally-0152: an arrow after a return is no 
 // last opening nobody may be missing: the fight stood still.
 TEST_CASE("objects: boss-group-hits: a bomb he ate that names nobody is ours when our bomb ended at him") {
     const proto::HitRecord rec = StunRecord();
+    auto& fights = CoopBossFights::TheFights();  // (only with Multiplayer fights on)
+    fights.Forget();
+    fights.Walk(std::vector<CoopBossFights::Fights::Body>{{"Enemy_DungeonBoss_Dodongo", 0x200, true}});
+    fights.Told("Enemy_DungeonBoss_Dodongo", true);
     for (const bool our_bomb : {true, false}) {
         CAPTURE(our_bomb);
         Sync copy;
@@ -14699,6 +14703,7 @@ TEST_CASE("objects: boss-group-hits: a bomb he ate that names nobody is ours whe
         }
         CHECK(All<proto::Damage>(Tick(copy, 600 * kMs, {c})).empty());  // said once
     }
+    fights.Forget();
 }
 
 // review-fix-boss-guest-hit-kd-0151: our hit on a boss copy held at 1 (its Life step cut it: no fall shows) took
