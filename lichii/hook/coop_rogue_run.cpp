@@ -268,11 +268,11 @@ int Run::AddXp(std::uint32_t points) {
     return gained;
 }
 
-bool Run::Again(std::uint64_t now, std::uint32_t run_id, std::uint64_t seed) {
+bool Run::Again(std::uint64_t now, std::uint32_t run_id, std::uint64_t seed, std::optional<std::uint8_t> arena) {
     if (!owner_ || info_.state != RunState::result) return false;
     const RunInfo was = info_;
     info_ = RunInfo{};
-    info_.arena = was.arena;
+    info_.arena = arena.value_or(was.arena);
     info_.flags = was.flags;
     info_.run_id = run_id;
     info_.seed = seed;
