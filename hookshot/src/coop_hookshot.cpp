@@ -7184,6 +7184,19 @@ void DressGearParams(const CoopCharColours::Game& g, const std::vector<CoopPuppe
     dresser.Frame(g, at, targets, SteadyMs(), [](const std::string& line) { LOG_INFO(Core, "coop: {}", line); });
 }
 
+// coop_story_elite.h: the story elites' gold. Its own cell of guest memory, made once the first elite is here.
+void DressEliteGold(const CoopCharColours::Game& g, const std::function<std::uint64_t()>& cell) {
+    static CoopGearParams::Tint tint;
+    static bool ever = false;
+    const auto actors = CoopStoryElite::TheBoard().Actors();
+    ever = ever || !actors.empty();
+    if (!ever) return;
+    const std::uint64_t at = cell();
+    if (at == 0) return;
+    tint.Frame(g, at, actors, CoopStoryElite::kGoldRgb, SteadyMs(),
+               [](const std::string& line) { LOG_INFO(Core, "coop: {}", line); });
+}
+
 // Row 11 looks (coop_native_look.h): each remote player's real Player wears its parked donor's textures; a look it
 // cannot wear makes only that player the plain copy (CoopPuppet::NativeLookFailed). No real Player: nothing done.
 void CopyNativeLooks(const CoopCharColours::Game& g) {
@@ -7248,8 +7261,8 @@ void DressCharacters(void* ctx) {
     // is a model of the menu's own, so the eyes chosen showed on your Link in the field but not in the picture,
     // lane-0119 13:03. Your Link there: an actor of the field player's own actor name, while you are Link; never the
     // picker's other characters (review). Each its own cell: 0 your Link's, 1..4 the menu's slots)
-    static std::array<std::uint64_t, 8> cells{};   // (5: the gear parameters' dresser, 6: our Navi's body, 7: our Epona)
-    static std::array<bool, 8> cells_asked{};
+    static std::array<std::uint64_t, 9> cells{};   // (5: the gear parameters' dresser, 6: our Navi's body, 7: our Epona,
+    static std::array<bool, 9> cells_asked{};      // 8: the story elites' gold)
     const auto cell = [&](std::size_t i) {
         if (cells[i] == 0 && !cells_asked[i]) {
             cells_asked[i] = true;
@@ -7327,6 +7340,7 @@ void DressCharacters(void* ctx) {
         }
     }
     DressGearParams(g, views, shown, [&] { return cell(5); });
+    DressEliteGold(g, [&] { return cell(8); });
     // Row 358: our own Navi's body colour on her body materials (CoopCharColours::NaviBody; Default: nothing done).
     // Her actor found again at most every 500 ms while it is not there (a load makes a new one), as NaviGlowFrame.
     {

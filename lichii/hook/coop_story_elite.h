@@ -41,6 +41,7 @@ std::uint64_t Percents(std::string_view name, std::uint64_t hash, const CoopDiff
 inline constexpr std::uint64_t kHeartReleaseMs = 5000;   // the heart's create is asked and then let go this long
 inline constexpr std::uint64_t kHeartKeepMs = 30000;     // and kept out of the drop share this long
 inline constexpr float kHeartLiftM = 0.5f;               // above the elite's place
+inline constexpr std::uint32_t kGoldRgb = 0xFFC83C;      // the elite's materials are multiplied by this (sRGB)
 
 // "ReDead" or "Gibdo" (the game's own names of them), "" for another actor.
 std::string_view ShortName(std::string_view actor);
