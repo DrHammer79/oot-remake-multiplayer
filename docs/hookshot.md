@@ -377,10 +377,7 @@ patch 0030); the check list is in coord's reports/ui-tabs-0119.md.
   the rows' cursor (the button's own Select animation is the focus frame); Right goes into the list when it has a line
   to pick, up and down there, A picks it, Left or B back to the rows; on co-op's menu's page the list's moves are that
   menu's own (Left and Right change a choice). B on a page steps back one page; B on a tab's own top rows
-  is the game's (the menu closes). L and R change the tab from anywhere, back to that tab's top rows.
-  A list takes the pad by itself only on the Mods tab, which has no rows; on the other tabs no rows means they are not
-  read yet. A button that opens no page is pressed only by A, and only while it is the one drawn (`TreePresses`).
-  A field
+  is the game's (the menu closes). L and R change the tab from anywhere, back to that tab's top rows. A field
   (a room name, a password) is typed with the list as its keys, as on the + page. The Mods tab's page is its list (the
   Mods tab of co-op's menu, `CoopModsTab::View`): B is its Back on a mod's page, else the game's. Lists longer than
   the page show a page at a time (`< 1 of 3 >` in the header), never below a scroll. Everything works with co-op idle
