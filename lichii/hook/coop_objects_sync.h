@@ -1607,6 +1607,8 @@ public:
     std::vector<CoopObstacleEnd::Ask> EndAsks(std::uint64_t now_us) const;
     // NEXT2-215: of `plays` (Plays' answer), Barinade's arm copies that are to show their owner's Break, with her body.
     std::vector<CoopArmCut::Off> ArmsOff(const std::vector<PlayWish>& plays) const;
+    // NEXT2-353: every arm of hers that is here, off or not.
+    std::vector<std::uint64_t> ArmsHere() const;
     std::set<std::uint64_t> Endings() const;
 
     // Row 230. Present thread, before Tick: our own Link took a new hit (its Life step, CoopObjects::NoteOurLinkStepHit)

@@ -12460,8 +12460,8 @@ private:
         }
         std::vector<PlayWish> plays;
         sync_.Plays(now_us, plays);
-        CoopArmCut::TheCutter().Want(arm_cut_on_ ? sync_.ArmsOff(plays) : std::vector<CoopArmCut::Off>{}, main_,
-                                     SteadyNowMs());
+        CoopArmCut::TheCutter().Want(arm_cut_on_ ? sync_.ArmsOff(plays) : std::vector<CoopArmCut::Off>{}, sync_.ArmsHere(),
+                                     TheOwnEvent().load(), main_, SteadyNowMs());
         if (door_seen_on_) {
             // design-door-open-seen-0142: another player's door command, once from its start (one sample: never
             // framed again), only over the door's rest or the opening we played (only_over).

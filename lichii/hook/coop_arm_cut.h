@@ -18,6 +18,12 @@
 //     _C: her own model's upper arm goes, the stump shows. Without it the arm still hung there (NEXT2-223): that piece is
 //     hers, not the Arm actor's. A sample carries slots 1 to 8 only (protocol::kMaxObjectSlots), so it never has these.
 //     On slot 0 (NEXT303) her body's animation, put back the next frame, took it off again.
+//
+// NEXT2-353: a player who comes back sees her intro after that. It plays its own moves on her slots 9 to 11 and ends each
+// on 'NotBreak_Tentacle_*', which shows the upper arm again (B's log and pictures; Break_Tentacle_* played once more took
+// it away). So each arm cut here is watched while it is here and off: a NotBreak_Tentacle_* on its slot, or, with no event
+// of ours running, anything that is not its Break_Tentacle_*, gets the Break_Tentacle_* again. The intro's own moves are
+// left alone while it runs.
 // Which of the three an Arm actor is comes from her own ActorHolder "Arm", asked as the cut asks it (the entry's slot
 // 0xa8). Her tentacle's moves ('Down_Tentacle_Lp') are her other slots' animations, shared as before.
 //
@@ -100,6 +106,9 @@ inline constexpr std::array<Item, 3> kItems{Item{4, 0x3d0a511, 0x3cfd1f6, 0x3d71
 inline constexpr float kVerbFrames = 3.0f;        // the owner's Break this far in: its verb, if it cuts here, has run
 inline constexpr std::uint64_t kStaleMs = 2000;   // no walk this long (a load): nothing is asked
 
+inline constexpr std::uint32_t kAgainFrames = 30;  // game frames between two plays of an arm's Break_Tentacle_*
+inline constexpr std::uint32_t kAgainMost = 10;    // and no more of them than this for one arm
+
 inline constexpr std::uint64_t kUnnamedMs = 5000;  // a part in no holder place this long is said once
 
 struct Off {
@@ -110,8 +119,10 @@ struct Off {
 
 class Cutter {
 public:
-    // Present thread, each objects walk: the arm copies whose owner shows them off.
-    void Want(std::vector<Off> arms, std::uint64_t main, std::uint64_t now_ms);
+    // Present thread, each objects walk: the arm copies whose owner shows them off, all her arms that are here, and
+    // whether an event of ours runs (her intro).
+    void Want(std::vector<Off> arms, const std::vector<std::uint64_t>& here, bool our_event, std::uint64_t main,
+              std::uint64_t now_ms);
     // The svc caller (CoopCallers contract, as CoopObstacleEnd::Ender).
     std::optional<CoopPuppet::Call> Step(CoopPuppet::Guest& guest, bool after_call, std::uint64_t result,
                                          std::uint64_t now_ms);
@@ -124,10 +135,22 @@ private:
     std::optional<CoopPuppet::Call> Targets(CoopPuppet::Guest& guest);
     std::optional<CoopPuppet::Call> AskSlot(CoopPuppet::Guest& guest);
     std::optional<CoopPuppet::Call> Stump(CoopPuppet::Guest& guest, std::int32_t slot);
+    std::optional<CoopPuppet::Call> Again(CoopPuppet::Guest& guest);
+    std::optional<CoopPuppet::Call> Play(CoopPuppet::Guest& guest, std::uint64_t boss, std::uint32_t item, std::int32_t slot);
+
+    struct Hidden {  // an arm cut here, her upper arm hidden with it
+        std::uint64_t boss = 0;
+        std::uint32_t item = 0;
+        std::int32_t slot = 0;
+        std::uint32_t frames = 0;  // since its Break_Tentacle_* was last played
+        std::uint32_t again = 0;
+    };
 
     std::mutex mutex_;  // everything
     std::vector<Off> arms_;
     std::set<std::uint64_t> done_;  // cut here, or not to be (said once)
+    std::map<std::uint64_t, Hidden> hidden_;  // by Arm actor
+    bool our_event_ = false;
     std::uint64_t main_ = 0;
     std::uint64_t wanted_ms_ = 0;
     std::uint64_t block_ = 0;
