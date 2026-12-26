@@ -2554,6 +2554,25 @@ TEST_CASE("boss-prebattle-0153: a session that ends while Gohma is a copy in her
         run(t, g, done);
         CHECK(g.start_calls == 0);
     }
+    SUBCASE("a new session lists her as ours at once, before the calls: still made (review of f41fc4005)") {
+        t.EndSession();
+        t.Publish({});
+        Publish(t, Ours(kQueen, kGohma));
+        run(t, g, done);
+        CHECK(g.Names(kLife) == 0);
+        CHECK(g.Reasons(kLife) == 0x80);
+        CHECK(g.start_calls == 2);
+    }
+    SUBCASE("a new session lists her as ours between the two calls: the second is still made") {
+        t.EndSession();
+        t.Publish({});
+        run(t, g, static_cast<int>(kCopyBackFrames) + 5);
+        REQUIRE(g.start_calls == 1);
+        Publish(t, Ours(kQueen, kGohma));
+        run(t, g, done);
+        CHECK(g.Reasons(kLife) == 0x80);
+        CHECK(g.start_calls == 2);
+    }
     SUBCASE("no longer listed with the session still on (another room): nothing kept") {
         t.Publish({});
         run(t, g, done);
