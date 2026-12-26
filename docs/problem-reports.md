@@ -147,7 +147,10 @@ module and offset of its first `CRASH:` line, and, when that is in another modul
 four frames of its host backtrace. A crash not reported before brings all its `CRASH:` lines (not the register and stack
 dumps). One reported before makes no report by itself; its lines go, not counted, with a report made for something else
 (a new problem or its new crash record). No routine or context rule is asked about a `CRASH:` line. On Linux
-`CRASH: host registers:` gives the fault address and the stopped thread's registers. A new version moves the offsets, so a
+`CRASH: host registers:` gives the fault address and the stopped thread's registers. On Windows `CRASH: host code:` (an
+illegal instruction, or code in memory that is not the file's) gives the bytes at the stop in the program's file and in
+memory: `file the same` means a bad build or file, or an instruction the CPU lacks; different bytes mean the page in
+memory was damaged (RAM, disk read), not the game. A new version moves the offsets, so a
 crash can be reported once per version.
 
 ## Reading the logs
