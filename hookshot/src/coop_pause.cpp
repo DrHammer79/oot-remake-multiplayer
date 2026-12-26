@@ -1318,6 +1318,7 @@ bool Host(const CoopTitleMenu::Options& o, bool test) {
     g_hosted_public = o.public_game && !friends_only;
     g_hosted_friends_only = friends_only;
     g_doing = "hosting";
+    g_menu.SetEnded({});   // (the next game: how the last one ended is old)
     ++g_session;
     g_copied = false;
     g_copy_tried = false;
@@ -1675,6 +1676,7 @@ bool Join(const std::string& text_in, bool keeps_game, const std::string& asker)
     j.target = where.c_str();
     j.password = password.empty() ? nullptr : password.c_str();
     g_doing = "joined";
+    g_menu.SetEnded({});   // (as Host)
     g_join_text = text;
     g_join_planned = g_auto_join;
     g_join_asker = asker;
@@ -4257,26 +4259,20 @@ namespace {
 
 // The pause menu's Multiplayer page's actions go through the menu's own requests (Act), with the menu's rules: co-op
 // that came with the game's start (Host.bat, Join.bat, coop.ini) is not started or stopped here, and what was refused
-// or went wrong is said on the page itself (PageSays: the menu's note, else co-op's status line), in the game's own
+// or went wrong is said on the page itself (SayOnPage: the menu's note, else co-op's status line), in the game's own
 // rows; co-op's menu stays shut. Under g_mutex.
-std::string g_page_says;
-std::uint64_t g_page_says_gen = 0;
-
 void SayOnPage(const char* otherwise) {
-    std::string t;
-    for (const std::string& line : g_menu.NoteLines()) {
-        if (line.empty()) continue;
-        if (!t.empty()) t += ' ';
-        t += line;
-    }
-    if (t.empty()) {
+    std::vector<std::string> lines = g_menu.NoteLines();
+    std::erase_if(lines, [](const std::string& l) { return l.empty(); });
+    if (lines.empty()) {
         const HosCoopStatus st = Status();
-        t.assign(st.message, strnlen(st.message, sizeof st.message));
+        lines = {std::string(st.message, strnlen(st.message, sizeof st.message))};
     }
-    if (t.empty()) t = otherwise;
-    g_page_says = t;
-    ++g_page_says_gen;
-    LOG_INFO(Core, "coop: multiplayer tab: the pause menu's Multiplayer page says: {}", t);
+    if (lines[0].empty()) lines = {otherwise};
+    std::string t;
+    for (const std::string& line : lines) t += (t.empty() ? "" : " ") + line;
+    g_menu.SetEnded(std::move(lines));
+    LOG_INFO(Core, "coop: multiplayer tab: the Join and Host pages say until a press there: {}", t);
 }
 
 constexpr const char* kSayLauncher = "Leave this game first (Your game page).";
@@ -4619,12 +4615,6 @@ void PageCopyNow(PageCopy what) {
 std::string PageNote() {
     MenuLock lock(__func__);
     return NowMs() - g_page_note_ms < kPageNoteMs ? g_page_note : std::string();
-}
-
-std::string PageSays(std::uint64_t* gen) {
-    MenuLock lock(__func__);
-    if (gen != nullptr) *gen = g_page_says_gen;
-    return g_page_says;
 }
 
 // The autotest's in-game host (CoopHostMenu::ParseTestHost): the Multiplayer page's Host, on the harness's port and

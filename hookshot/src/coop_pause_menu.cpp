@@ -1462,7 +1462,7 @@ std::vector<Menu::Line> Menu::Lines() const {
             // code and join (the cursor), Join NAME again, the two lists and Type an address, each a page of its own
             const bool off = host;
             // (the last join's answer, a refusal, as a line of the page; gone with the next press)
-            if (TurnedAway(note_)) out.push_back({TurnedAwayRow(note_[0], title_), Act::kNone, {}});
+            SaidRow(out);
             if (session_.saving) {
                 out.push_back({Action("Cancel join", ""), Act::kLeave, "Stays in your game: nothing is joined."});
             } else if (session_.unsaved) {
@@ -1509,7 +1509,7 @@ std::vector<Menu::Line> Menu::Lines() const {
             LauncherLines(out);
             break;
         }
-        if (TurnedAway(note_)) out.push_back({TurnedAwayRow(note_[0], title_), Act::kNone, {}});
+        SaidRow(out);
         JoinFormLines(out, host);
         break;
     case Page::kFind: {
@@ -2167,7 +2167,7 @@ void Menu::TitleCodeLines(std::vector<Line>& out, bool off) const {
     const bool typing_password = typing_ && typing_act_ == Act::kJoinPassword;
     const std::string password = typing_password ? Masked(join_password_) + "_"
                                  : join_password_.empty() ? Ph("None") : Masked(join_password_);
-    if (TurnedAway(note_)) out.push_back({TurnedAwayRow(note_[0], title_), Act::kNone, {}});
+    SaidRow(out);
     if (!picked_.empty()) {
         const std::string asks = " asks for a password";
         out.push_back({NamedNote("", TitleGameName(picked_, picked_host_, asks.size()), asks), Act::kNone, {}});
@@ -2526,12 +2526,36 @@ void Menu::PrefillJoin(const std::string& room) {
 }
 
 void Menu::SetNote(std::vector<std::string> lines) {
+    KeepRow([&] { note_ = std::move(lines); });
+}
+
+void Menu::SetEnded(std::vector<std::string> lines) {
+    KeepRow([&] { ended_ = std::move(lines); });
+}
+
+const std::vector<std::string>& Menu::Said() const {
+    const bool shows = !title_ && !session_.by_launcher && !InSession() &&
+                       (page_ == Page::kJoin || page_ == Page::kAddress || page_ == Page::kHost);
+    return note_.empty() && shows ? ended_ : note_;
+}
+
+// (the last join's answer as one row over the Join rows; another end's words too when they fit it, else in the help alone)
+void Menu::SaidRow(std::vector<Line>& out) const {
+    const std::vector<std::string>& said = Said();
+    if (TurnedAway(said)) {
+        out.push_back({TurnedAwayRow(said[0], title_), Act::kNone, {}});
+    } else if (&said == &ended_ && !said.empty() && NoteRows(said[0], title_).size() == 1) {
+        out.push_back({Note(said[0]), Act::kNone, {}});
+    }
+}
+
+void Menu::KeepRow(const std::function<void()>& change) {
     // (a note can add or drop a row on the page, the Join page's "Turned away" one: the same row stays selected, and
     // never a note)
     const auto before = Lines();
     const Act act = selected_ < before.size() ? before[selected_].act : Act::kNone;
     const auto game = GameChosen();
-    note_ = std::move(lines);
+    change();
     if (act != Act::kNone) {
         const auto after = Lines();
         for (std::size_t i = 0; i < after.size(); ++i) {
@@ -3002,6 +3026,7 @@ std::size_t Menu::CustomizeFirst() const {
 }
 
 bool Menu::Press(Input input) {
+    if (!ended_.empty() && &Said() == &ended_) SetEnded({});   // (read: gone with the first press on its page)
     note_.clear();
     if (page_ == Page::kCustomize) {   // (its own rows: coop_look_menu.h; Your name above them, ours)
         using L = CoopLookMenu::Input;
@@ -4816,9 +4841,9 @@ View Menu::view() const {
     if (page_ == Page::kJoin && seed_offer_) {   // (seed gate: its lines are the rows; the help line only says why)
         v.help = !title_ && !seed_offer_->menu_help.empty() ? seed_offer_->menu_help
                                                              : seed_offer_->help;   // (the title stays the Join page's)
-    } else if (!note_.empty()) {
-        v.help = JoinedTr(note_);
-    } else if (said) {
+    } else if (!Said().empty()) {
+        v.help = JoinedTr(Said());
+    } else if (said && !(line != nullptr && line->act == Act::kOpenLetIn)) {   // (somebody waits: the row says for what)
         v.help = JoinedTr(session_.lines);
     } else if (line != nullptr) {
         v.help = line->help_done ? line->help : CoopI18n::Tr(line->help);

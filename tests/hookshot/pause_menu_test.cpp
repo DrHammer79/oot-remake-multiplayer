@@ -8213,3 +8213,48 @@ TEST_CASE("pause menu: report: opened by its key, Back and Cancel close the menu
     m.Press(Input::kDecide);
     CHECK(m.TakeRequest()->text == "close");
 }
+
+TEST_CASE("pause tab: a kick, a ban or a refusal while the menu was shut is on the Join page when it opens") {
+    using Words = std::vector<std::string>;
+    for (const Words& why : {Words{"The host took you out of the game.", "You can Join again."},
+                             Words{"The host banned you from this game.", "You cannot join that game again."},
+                             Words{"Turned away: wrong join password", "Ask the host for it."}}) {
+        for (const char* code : {static_cast<const char*>(nullptr), "zh-Hans", "zh-Hant"}) {
+            CoopI18n::ForceLanguage(code);
+            CAPTURE(why[0]);
+            Menu m;
+            m.Show(CoopTitleMenu::Options{});
+            m.SetNote(why);
+            m.SetEnded(why);
+            m.Hide();
+            m.Show(CoopTitleMenu::Options{});   // (the player opens the menu: the note is gone)
+            m.SetSession(Session{});
+            m.Open(Page::kMain);
+            CHECK(m.view().help.find(CoopI18n::Tr(why[1])) == std::string::npos);
+            m.Open(Page::kJoin);
+            const View v = m.view();
+            REQUIRE_FALSE(v.rows.empty());
+            CHECK(v.rows[0].kind == RowKind::kNote);
+            CHECK(v.rows[0].name == why[0]);
+            CHECK(v.help.find(CoopI18n::Tr(why[1])) != std::string::npos);
+            CHECK(Selected(m) == "Paste code and join");
+            RowFit::NothingCut(v, why[0]);
+            m.Press(Input::kDown);   // (read: gone, one row down from where the cursor was)
+            CHECK(m.view().rows[0].name == "Paste code and join");
+            CHECK(Selected(m) == m.view().rows[1].name);
+            m.Open(Page::kJoin);
+            CHECK(m.view().rows[0].name == "Paste code and join");
+        }
+        CoopI18n::ForceLanguage(nullptr);
+    }
+    // On the title and on the Host page: the title keeps its own note, Host a game says it in its help.
+    Menu m;
+    m.Show(CoopTitleMenu::Options{});
+    m.SetEnded({"Co-op did not start."});
+    m.Open(Page::kHost);
+    CHECK(m.view().help == "Co-op did not start.");
+    m.SetTitle(true);
+    m.Open(Page::kJoin);
+    CHECK(m.view().rows[0].name != "Co-op did not start.");
+}
+
