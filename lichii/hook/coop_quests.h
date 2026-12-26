@@ -88,7 +88,6 @@ struct FightBox {
     const char* scene;
     float x, y, z;
     float sx, sy, sz;
-    bool boss = false;  // the scene's own boss (CoopBoss::Room) is what this step waits for or fights
     bool Inside(float px, float py, float pz) const {
         return px >= x - sx / 2 && px <= x + sx / 2 && py >= y - sy / 2 && py <= y + sy / 2 && pz >= z - sz / 2 &&
                pz <= z + sz / 2;

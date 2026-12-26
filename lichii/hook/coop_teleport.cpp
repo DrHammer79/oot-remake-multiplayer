@@ -568,11 +568,12 @@ bool FightHolds(const Local& local) {
     return local.fighting && !local.fight_passed && local.boss_made != false;
 }
 
-// Whether the no-escape box that holds us is `room`'s: its boss's own step (the box reaches past the room's circle, to
-// the door), or we are in the room. Not Big Octo, the ship or the Iron Knuckle, whose scenes have a boss room too.
-bool BoxOfRoom(const Local& local, const CoopBoss::Room& room) {
-    return local.fight_box->boss ||
-           CoopBoss::StillInside(room, CoopBoss::Vec{local.position->x, local.position->y, local.position->z});
+// Whether we are in the boss's room, on its side of his door. The no-escape box alone does not say so: Morpha's,
+// Phantom Ganon's and Twinrova's reach out in front of the door, and it is not known that their steps are armed only
+// inside, so /unstuck must not carry a player through a locked one. Nor Big Octo, the ship or the Iron Knuckle, whose
+// scenes have a boss room too.
+bool InBossRoom(const Local& local, const CoopBoss::Room& room) {
+    return CoopBoss::StillInside(room, CoopBoss::Vec{local.position->x, local.position->y, local.position->z});
 }
 
 // Our spot in the room, or the room's own when the no-escape box that holds us ends before ours; nothing: neither.
@@ -702,7 +703,7 @@ Trip::Actions Trip::Accepted(std::uint8_t number, const coop::protocol::JoinTarg
     // fix-respawn-no-escape: also not to another scene, the quest would stay at the fight's step
     if (local.fight_box != nullptr && !local.fight_passed && (!same || !local.fight_box->Inside(to.x, to.y, to.z))) {
         const CoopBoss::Room* const room = CoopBoss::RoomOfScene(*local.scene);
-        a.lines.push_back(room != nullptr && local.boss_made == false && BoxOfRoom(local, *room)
+        a.lines.push_back(room != nullptr && local.boss_made == false && InBossRoom(local, *room)
                               ? "teleport: not out of this room: the boss comes first. Type /unstuck if he does not"
                               : "teleport: not out of this fight: win it first");
         return a;
@@ -1317,7 +1318,7 @@ std::variant<UnstuckPlan, UnstuckNo> PlanUnstuck(const UnstuckIn& in) {
         // Never out of the game's no-escape box. The room's box can reach further than the room (the Iron Knuckle before
         // Twinrova): the spot is only for one who is in the room.
         const CoopBoss::Room* const here = room != nullptr ? room : CoopBoss::RoomOfScene(*l.scene);
-        if (here != nullptr && (made_here || BoxOfRoom(l, *here))) {
+        if (here != nullptr && (made_here || InBossRoom(l, *here))) {
             if (const auto to = FightSpot(l, *here, in.self)) {
                 plan.kind = UnstuckPlan::Kind::fight_arrival;
                 plan.place = *to;
