@@ -222,7 +222,7 @@ $script:ProblemPairRx = New-Object regex $script:ProblemPair, 'Compiled'
 # dumps left out. No routine or context rule is asked about them (as problem_report.py CRASH_LINE).
 $script:ProblemCrashLineRx = New-Object regex '^\s*(?:\[[^\]]*\]\s*)+CRASH:', 'Compiled'
 $script:ProblemCrashDumpRx = New-Object regex 'CRASH:\s+(?:x\d+\b|\[x\d+)', 'Compiled'
-$script:ProblemCrashPartRx = [regex]'CRASH: (?:host backtrace|guest backtrace|host registers|thread )'   # (what follows a crash's first line)
+$script:ProblemCrashPartRx = [regex]'CRASH: (?:host backtrace|guest backtrace|host registers|host code|thread )'   # (what follows a crash's first line)
 $script:ProblemCrashFrameRx = [regex]'([^\s/\\]+)\+(0x[0-9a-fA-F]+)'
 
 # The CRASH lines of a run (masked, in order) as one group per crash: a new one starts at each first line. Each group is

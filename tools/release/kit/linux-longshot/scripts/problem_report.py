@@ -444,7 +444,7 @@ def fingerprint(masked, exact=False):
 CRASH_LINE = re.compile(r"^\s*(?:\[[^\]]*\]\s*)+CRASH:")
 CRASH_DUMP = re.compile(r"CRASH:\s+(?:x\d+\b|\[x\d+)")
 CRASH_PATH = re.compile(r"( at )/[^\n]*/(?=[^/\n]+\+0x[0-9a-f]+)")   # (Linux: the faulting module with its folders)
-CRASH_PART = re.compile(r"CRASH: (?:host backtrace|guest backtrace|host registers|thread )")   # (what follows a crash's first line)
+CRASH_PART = re.compile(r"CRASH: (?:host backtrace|guest backtrace|host registers|host code|thread )")   # (what follows a crash's first line)
 CRASH_FRAME = re.compile(r"([^\s/\\]+)\+(0x[0-9a-fA-F]+)")
 CRASH_OWN = re.compile(r"(?i)longshot|hookshot")
 
