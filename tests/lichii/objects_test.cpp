@@ -13827,7 +13827,7 @@ TEST_CASE("objects: a late boss sample does not bring back older shots or orders
     s.state.orders = proto::BossOrders{2, {{2, 7, {}}}};
     const proto::BossLookIk look{{{0x1234, 0, 0, {1.0f, 2.0f, 3.0f}, {}, 0, true, 1}}};
     s.state.look_ik = look;  // fix-twinrova-beam (component 45)
-    s.state.shot_fields = proto::ShotFields{3, {}};
+    s.state.shot_fields = proto::ShotFields{3, {}, {}};
     take(1100);
     CHECK(copy.BossLookIn(0x200) == look);
     const auto fields = copy.ShotFieldsIn();  // fix-twinrova-field (component 51)
