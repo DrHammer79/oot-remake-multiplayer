@@ -226,6 +226,7 @@ TEST_CASE("a field whose shot does not fly here does not hold back the next one 
     Fields sent = OwnersField(12.5f);  // of record 0
     Field second = sent.recent[0];
     second.seq = second.shoot.seq = sent.seq = 2;
+    sent.live = {1, 2};
     second.shot_index = 1;
     const float x = 20.0f;
     std::memcpy(second.tail.data(), &x, sizeof x);

@@ -13830,8 +13830,10 @@ TEST_CASE("objects: a late boss sample does not bring back older shots or orders
     s.state.shot_fields = proto::ShotFields{3, {}};
     take(1100);
     CHECK(copy.BossLookIn(0x200) == look);
-    REQUIRE(copy.ShotFieldsIn().size() == 1);  // fix-twinrova-field (component 51)
-    CHECK(copy.ShotFieldsIn()[0].second.seq == 3);
+    const auto fields = copy.ShotFieldsIn();  // fix-twinrova-field (component 51)
+    REQUIRE(fields.size() == 1);
+    CHECK(fields[0].second.seq == 3);
+    CHECK(copy.ShotFieldsIn().empty());  // each sample once: a field ends when the news stops
     REQUIRE(copy.BossVerbsIn().size() == 1);
     CHECK(owner_life() == "4");
     REQUIRE(copy.BrainStateIn().size() == 1);
