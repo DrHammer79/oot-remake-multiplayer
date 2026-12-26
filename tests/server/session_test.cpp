@@ -3720,6 +3720,35 @@ TEST_CASE("a grass cut goes to the players in its scene, once") {
   CHECK(h.session.stats().grass_repeated == 1);
 }
 
+TEST_CASE("design-sync-all-0152 SW: an event's time is passed on, and is 0 in what is kept for a later player") {
+  ObjectHarness h;
+  h.receive(1, sample_in("Kakariko"), kChannelPlayerSamples);
+  h.receive(2, sample_in("Kakariko"), kChannelPlayerSamples);
+  h.clear();
+  WorldBreak pot = broke("Kakariko", 0x11), lock = broke("Kakariko", 0x22);
+  lock.flags = world_break::kept;
+  WorldHit hit;
+  hit.scene = "Kakariko";
+  hit.hash = 0x70;
+  GrassCut cut = cut_at("Kakariko", 1);
+  pot.time_us = lock.time_us = hit.time_us = cut.time_us = 77;
+  h.receive(1, pot, kChannelSession);
+  h.receive(1, lock, kChannelSession);
+  h.receive(1, hit, kChannelSession);
+  h.receive(1, cut, kChannelSession);
+  const auto times = [&h](std::uint8_t to) {
+    std::vector<std::uint64_t> t;
+    for (const auto& m : messages_to<WorldBreak>(h, to)) t.push_back(m.time_us);
+    for (const auto& m : messages_to<WorldHit>(h, to)) t.push_back(m.time_us);
+    for (const auto& m : messages_to<GrassCut>(h, to)) t.push_back(m.time_us);
+    return t;
+  };
+  CHECK(times(2) == std::vector<std::uint64_t>(4, 77));
+  h.clear();
+  h.receive(3, sample_in("Kakariko"), kChannelPlayerSamples);
+  CHECK(times(3) == std::vector<std::uint64_t>(4, 0));
+}
+
 // fix-drops-own-number-rejoin-0153: the drop is its roller's, whoever says it again.
 TEST_CASE("a sourced drop told again by another game reaches its maker who came back") {
   ObjectHarness h;

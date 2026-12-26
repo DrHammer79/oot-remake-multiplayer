@@ -654,6 +654,7 @@ void Wings::Frame(CoopPuppet::Guest& guest, std::uint64_t main_base,
 #include "common/fs/path_util.h"
 #include "coop_pack_dir.h"
 #include "common/logging.h"
+#include "coop/host/sampler.hpp"
 #include "coop/host/session.hpp"
 #include "coop/net/client.hpp"
 #include "coop/presence/presence.hpp"
@@ -661,6 +662,7 @@ void Wings::Frame(CoopPuppet::Guest& guest, std::uint64_t main_base,
 #include "core/memory.h"
 #include "coop_emote_game.h"
 #include "coop_form_copies_game.h"
+#include "coop_frame_clock.h"
 #include "coop_navi_probe.h"
 #include "coop_navi_state.h"
 #include "coop_ocarina_sound.h"
@@ -1462,11 +1464,15 @@ void ShareNavi(Core::System& system, std::uint64_t main_base, coop::host::Sessio
                        guest.Read(s.navi + pa::kActorRotation, seen.rotation.data(), sizeof seen.rotation);
     }
     ShareNaviState(guest, s, session, main_base, seen, now_ms);
-    const auto m = s.sender.Tick(seen, link_position, link_rotation, now_ms, NearestOtherM());  // P3: by distance
+    auto m = s.sender.Tick(seen, link_position, link_rotation, now_ms, NearestOtherM());  // P3: by distance
     if (!m) {
         return;
     }
-    const bool sent = session->with_client([&](coop::net::Client& c) { return c.send(*m); });
+    const bool sent = session->with_client([&](coop::net::Client& c) {
+        // design-sync-all-0152 SW: the stamp our Link's sample of this frame carries.
+        m->time_us = coop::host::frame_aligned_us(c.server_now_us(), CoopFrameClock::PresentAgeUs());
+        return c.send(*m);
+    });
     const bool out = (m->flags & coop::protocol::kNaviShown) != 0;
     if (s.logged_out != out) {
         s.logged_out = out;
