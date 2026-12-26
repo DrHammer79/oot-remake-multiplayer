@@ -175,6 +175,7 @@
 #include "coop_copy_awake.h"   // design-enemy-copy-awake-0145 phase 2 (patch 0101: the far-skip table)
 #include "coop_local_game.h"
 #include "coop_native_guard.h"
+#include "coop_wolfos_pack.h"
 #include "coop_native_player_game.h"
 #include "coop_native_look.h"
 #include "coop_local_layer.h"
@@ -5385,6 +5386,42 @@ static void SetTheirItem(std::uint64_t item_object, std::int32_t theirs) {
                             item_object, theirs);
 }
 
+// A Wolfos pack's howl and flank (coop_wolfos_pack.h): its AI's ask on the main slot, in the game that runs it. True: `r`
+// is now the ask for the pack's move, and `changed` (the request function's w2) says whether it starts.
+bool WolfosAsk(std::uint64_t bsa, CoopBossNative::Request& r, std::uint64_t& changed) {
+    namespace a = CoopBossNative::addr;
+    const auto ask = CoopBossNative::ActionFromRequest(r);
+    std::int32_t running = 0;
+    std::uint64_t bits = 0, record = 0;
+    std::uint32_t result = 0;
+    if (!ask || ask->slot != 0 || !CoopRuntime::Read(a::ActionVerbAt(bsa, 0), &running, sizeof running) ||
+        !CoopRuntime::Read(a::ActionAttributesAt(bsa, ask->verb), &bits, sizeof bits) ||
+        !CoopRuntime::Read(bsa + a::kBsaActionRecords, &record, sizeof record) || record == 0 ||
+        !CoopRuntime::Read(record + a::kRecordResult, &result, sizeof result)) {
+        return false;
+    }
+    const auto now_ms = static_cast<std::uint64_t>(
+        std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
+            .count());
+    const auto got = CoopWolfosPack::ThePack().On(
+        bsa, ask->verb, (bits & a::kAttributeInterrupt) != 0 || ask->verb == CoopNativeGuard::kPreDieVerb, running,
+        result == 2 || result == 3, now_ms);
+    if (!got.play) {
+        return false;
+    }
+    std::uint64_t node = 0;
+    std::memcpy(&node, r.data() + a::kReqNode, sizeof node);
+    coop::protocol::BossAction move;
+    move.slot = 0;
+    move.verb = got.verb;
+    move.flags = got.start ? a::kReqStartOver : std::uint16_t{0};
+    move.places[0] = coop::protocol::Vec3{got.place[0], got.place[1], got.place[2]};
+    move.changed = got.start;
+    r = CoopBossNative::RequestFromAction(move, node);
+    changed = got.start ? 1 : 0;
+    return true;
+}
+
 int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
     if (!g_on || x == nullptr) {
         return 0;
@@ -6716,6 +6753,11 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
             }
         }
         if (!t.ActionsOn()) {
+            return 0;
+        }
+        // A Wolfos pack's howl and flank (coop_wolfos_pack.h): before the ask is read on, so the copies get what is played.
+        if (!t_own_call && CoopWolfosPack::ThePack().Any() && WolfosAsk(x[0], r, x[2]) &&
+            !CoopRuntime::Write(x[1], r.data(), r.size())) {
             return 0;
         }
         // Row 222 part 2: the plug's name, the move's variation ('Ice', a feint, ...), kept by an owner to send.
