@@ -76,6 +76,7 @@
 #include "coop_end_stage.h"
 #include "coop_frame_clock.h"
 #include "coop_show_delay.h"  // interactions-smooth P6: the show delay's floor
+#include "coop_shown_queue.h"  // design-sync-all-0152 S6
 #include "coop_boss_scenes.h"
 #include "coop_rush_end.h"  // build-rush-end-p1-0144: CoopRushEnd::kMaxAgeUs
 #include "coop_rogue_run.h"
@@ -955,6 +956,11 @@ public:
         CoopShowDelay::SetOne(session.presence.one_delay);
         LOG_INFO(Core, "coop: one show delay per player {} (LICHII_COOP_ONE_DELAY=0: each thing its own floor)",
                  session.presence.one_delay ? "on" : "off");
+        // design-sync-all-0152 S6: their sounds, effects, breaks and doors with the move that made them.
+        const char* timed = std::getenv("LICHII_COOP_EVENTS_TIMED");
+        CoopShownQueue::SetOn(timed == nullptr || std::string_view(timed) != "0");
+        LOG_INFO(Core, "coop: sounds, effects, breaks and doors at their own time {} (LICHII_COOP_EVENTS_TIMED=0: on "
+                       "arrival)", CoopShownQueue::On() ? "on" : "off");
         LOG_INFO(Core, "coop: show delay floor {} ms (LICHII_COOP_SHOW_DELAY_MS=100: the old 100 ms)",
                  session.presence.show_delay_us / 1000);
         // The player's colour goes out in PLAYER_EQUIP (docs/puppet.md, "Colour").

@@ -5625,6 +5625,12 @@ public:
                 }
                 return true;
             });
+            // design-sync-all-0152 S6: an owner's life 0 for a pot or a crate waits for that player's shown time, as
+            // its break does (WorldSync::HoldsBreak): written on arrival, it broke before the swing was seen.
+            std::erase_if(writes, [&](const LifeWrite& w) {
+                return w.life <= 0 && w.hurt == 0 && !w.heal && !w.test_kill && !w.stun &&
+                       world_.HoldsBreak(w.address, sync_.OwnerOf(w.address).value_or(0), server_now_us);
+            });
             world_.Tick(*scene, self, server_now_us, seen, player_, world);
             if (CoopDrops::OwnerRollOn() || child_slots_) {
                 // design-drop-owner-roll-0142 P1: the verdict inputs for the create wrap (CoopDrops::Makers), each walk;
@@ -12899,6 +12905,7 @@ private:
             CoopBossNative::TheTable().NoteOwnHit(a, false, true);
         }
         std::vector<u64> removes = sync_.Removes();
+        std::erase_if(removes, [this](u64 a) { return world_.BreakShownLater(a); });  // S6: it breaks first
         for (const u64 a : horde_.Removes()) {
             removes.push_back(a);  // difficulty: night horde beside a roll the spawner took away
         }
