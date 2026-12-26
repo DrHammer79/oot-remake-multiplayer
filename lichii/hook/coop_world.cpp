@@ -866,6 +866,9 @@ void WorldSync::Drain(std::uint64_t now_us) {
                 r.seed = true;  // fix-box-sync-0144: a new run of moves starts from where our copy stands (Move)
             }
             if (r.samples.empty() || v->time_us > r.samples.back().time_us) {
+                if (!r.samples.empty()) {  // design-sync-all-0152 S1: its player's one delay covers this step
+                    CoopShowDelay::Stream(r.player, v->time_us - r.samples.back().time_us, now_us);
+                }
                 r.samples.push_back({v->time_us, v->position, v->rotation});
                 if (r.samples.size() > kKeepSamples) {
                     r.samples.pop_front();
@@ -1480,7 +1483,7 @@ std::optional<WorldSync::Sample> WorldSync::PoseAt(const Remote& r, std::uint64_
         *velocity = {};  // held at a sample or its rest place: still
     }
     // #239: as late as the mover's puppet (its player's show delay; 100 ms on a LAN, as before).
-    const std::uint64_t behind = std::max(kBehindUs, CoopShowDelay::Us(r.player));
+    const std::uint64_t behind = CoopShowDelay::BehindUs(r.player, kBehindUs);
     const std::uint64_t t = now_us > behind ? now_us - behind : 0;
     if (r.samples.empty() || (r.place && t >= r.samples.back().time_us)) {
         return r.place ? r.place : std::nullopt;

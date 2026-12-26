@@ -318,3 +318,22 @@ TEST_CASE("show delay: Presence takes the gap of the bone the budget sends least
   CHECK(each == 100'000 + 66'000 + ShowDelay::kPoseMarginUs);
   CHECK(third == 100'000 + 198'000 + ShowDelay::kPoseMarginUs);
 }
+
+// design-sync-all-0152 S1.
+TEST_CASE("show delay: one delay shrinks 5 ms a second, grows at half speed, and a caller a moment behind only reads it") {
+  ShowDelay d;
+  std::uint64_t now = kStart;
+  CHECK(d.step(now, 60'000, true) == 60'000);
+  d.need({200'000, 20'000, 0});
+  now += 100'000;
+  CHECK(d.step(now, 60'000, true) == 110'000);
+  CHECK(d.step(now - 5'000, 60'000, true) == 110'000);
+  CHECK(d.step(now + 10'000, 60'000, true) == 115'000);  // 10 ms on from the newest caller, not 15
+  now += 1'010'000;
+  CHECK(d.step(now, 60'000, true) == 220'000);
+  d.need({});
+  now += 1'000'000;
+  CHECK(d.step(now, 60'000, true) == 215'000);
+  d.need({590'000, 150'000, 0});
+  CHECK(d.target(60'000) == ShowDelay::kMaxUs);
+}
