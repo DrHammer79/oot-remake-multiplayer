@@ -8479,7 +8479,8 @@ COOP_HOOKSHOT_EXPORT uint64_t hos_coop_pad(uint64_t buttons, int32_t stick[4]) n
                 pad.buttons = CoopRoguePickUi::OnPad(pad.buttons, s, SteadyMs());
                 CoopPadClaims::SetCardOpen(CoopRogueLevels::PageOpen());   // (its presses never reach the swap strip)
                 pad.buttons = CoopEnemyFormsGame::OnPad(pad.buttons, s, SteadyMs());
-                return CoopLiftPlayerGame::DoorPad(pad.buttons, CoopPauseTab::kPadA);  // carry-doors-2
+                return CoopLiftPlayerGame::DoorPad(pad.buttons, CoopPauseTab::kPadA,  // carry-doors-2
+                                                   CoopPauseTab::GameMenuUp() || CoopRogueLevels::PageOpen());
             });
         // (a test's view, LICHII_COOP_TEST_STATE: the last pad that came with buttons, and what the game got of it)
         if (came != 0) CoopHookshot::g_test_pad_came = came, CoopHookshot::g_test_pad_got = got;

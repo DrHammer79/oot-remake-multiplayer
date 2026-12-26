@@ -277,7 +277,8 @@ her param, own file in the puppet pack), and on the owner game a "lifted" state 
   Lifter's own drop (`Lifter::EndOurDown`). A is held back until the hands are empty and the game's own prompt is the
   door's, then given to the game. Until then the pick answers the door, not 'Pick Up' of the player just set down, and
   until the door's event is over that copy's bodies stay off, so it blocks nobody. After 3 s without a prompt A is the
-  player's again. On the carried player's game (`Follower`), a set-down followed within 5 s by the carrier's `passage`
+  player's again; a menu ends it, and A in a menu is never taken. A press while carrying that is not taken as the
+  door's logs why (`coop: carry door: A while carrying is not a door's`). On the carried player's game (`Follower`), a set-down followed within 5 s by the carrier's `passage`
   status moves our Link to the carrier once that event is over and the carrier is 1.5 m to 15 m on. No message is new.
   Not covered: a door without an event (a town house) or an older game on the carried side: set down, and they walk.
 

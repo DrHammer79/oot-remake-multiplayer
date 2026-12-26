@@ -17,6 +17,7 @@
 #include <cstdint>
 #include <functional>
 #include <optional>
+#include <utility>
 
 #include "coop_dbno_body.h"
 #include "coop_enemy_forms.h"
@@ -31,26 +32,50 @@ constexpr bool IsDoor(std::uint32_t action) {
     return action == a::kOpenDoor || action == a::kOpenShutter || action == a::kOpenForEvent;
 }
 
-// The receiver's first door in its pick range (attn, coop_dbno_body.h): the entry the game's pick answers, or nothing.
-// The game's own sender decides range and facing: a door is in the range only when Link stands at it and faces it.
-// `first_only`: only when the door is what the pick takes anyway (its first record with an ActionType).
-inline std::optional<std::uint64_t> DoorEntry(const CoopDbno::Body::GuestRead& read, std::uint64_t receiver,
-                                              bool first_only) {
+// What the attention says of a door, and why A at one is not the door's.
+enum class Look : std::uint8_t { unread, mode, none, not_first, out_of_range, first };
+constexpr const char* Word(Look l) {
+    switch (l) {
+    case Look::unread: return "the attention was not read";
+    case Look::mode: return "the attention receiver is in mode 2 or 3";
+    case Look::none: return "no door in the attention list";
+    case Look::not_first: return "a door is in the pick range, but not its first entry";
+    case Look::out_of_range: return "a door is in the attention list, but outside the pick range";
+    case Look::first: return "a door is the first entry";
+    }
+    return "?";
+}
+struct Seen {
+    Look look = Look::unread;
+    std::uint64_t entry = 0;         // the first door in the pick range (the entry the game's pick answers)
+    std::uint32_t first_action = 0;  // the ActionType the pick takes now (its first record with one)
+};
+
+// The receiver's list and pick range (attn, coop_dbno_body.h). The game's own sender decides range and facing: a door is
+// in the range only when Link stands at it and faces it.
+inline Seen LookFor(const CoopDbno::Body::GuestRead& read, std::uint64_t receiver) {
     namespace at = CoopDbno::Body::attn;
+    Seen seen;
     std::int32_t count = 0, start = -1, end = -1;
     std::uint32_t mode = 0;
     std::uint64_t list = 0;
-    if (receiver == 0 || !read(receiver + at::kMode, &mode, sizeof mode) || (mode & ~1u) == 2 ||
-        !read(receiver + at::kCount, &count, sizeof count) || !read(receiver + at::kStart, &start, sizeof start) ||
-        !read(receiver + at::kEnd, &end, sizeof end) || !read(receiver + at::kList, &list, sizeof list) || list == 0 ||
-        start < 0) {
-        return std::nullopt;
+    if (receiver == 0 || !read(receiver + at::kMode, &mode, sizeof mode)) return seen;
+    if ((mode & ~1u) == 2) {
+        seen.look = Look::mode;
+        return seen;
+    }
+    if (!read(receiver + at::kCount, &count, sizeof count) || !read(receiver + at::kStart, &start, sizeof start) ||
+        !read(receiver + at::kEnd, &end, sizeof end) || !read(receiver + at::kList, &list, sizeof list)) {
+        return seen;
     }
     for (std::size_t i = 0; end == -1 && i < at::kEndMoreSlots; ++i) {
-        if (!read(receiver + at::kEndMore + 4 * i, &end, sizeof end)) return std::nullopt;
+        if (!read(receiver + at::kEndMore + 4 * i, &end, sizeof end)) return seen;
     }
     if (end == -1 || end > count) end = count;
-    for (std::int32_t i = start; i < end && i < start + CoopDbno::Body::kPickEntries; ++i) {
+    seen.look = Look::none;
+    if (list == 0) return seen;
+    bool outside = false;
+    for (std::int32_t i = 0; i < count && i < CoopDbno::Body::kPickEntries; ++i) {
         std::uint64_t entry = 0, record = 0;
         std::uint16_t flags = 0;
         std::uint32_t type = 0;
@@ -60,10 +85,18 @@ inline std::optional<std::uint64_t> DoorEntry(const CoopDbno::Body::GuestRead& r
             !read(record + at::kRecordActionType, &type, sizeof type) || type == 0) {
             continue;
         }
-        if (IsDoor(type)) return entry;
-        if (first_only) return std::nullopt;
+        const bool in_range = start >= 0 && i >= start && i < end;
+        if (in_range && seen.first_action == 0) seen.first_action = type;
+        if (!IsDoor(type)) continue;
+        if (in_range) {
+            seen.entry = entry;
+            seen.look = seen.first_action == type ? Look::first : Look::not_first;
+            return seen;
+        }
+        outside = true;
     }
-    return std::nullopt;
+    if (outside) seen.look = Look::out_of_range;
+    return seen;
 }
 
 inline constexpr std::uint64_t kEmptyUs = 100'000;       // the hands read empty this long before A goes on
@@ -83,17 +116,24 @@ public:
         bool door_offered = false;  // a door is the attention's target (DoorEntry)
         bool door_prompt = false;   // the game's do action is a door
         bool in_event = false;
-        bool can = true;            // connected, up, no menu
+        bool can = true;            // connected, up, no menu or pause in our status
+        Look look = Look::unread;   // for the log line of a press that is no door's
     };
     struct Out {
         bool drop = false;         // set the carried player down now
         const char* said = nullptr;
+        const char* missed = nullptr;  // A pressed with a player in our hands, and it was not the door's: why
     };
 
-    // The pad's A as the game gets it.
-    bool Pad(bool a) {
+    // The pad's A as the game gets it. `menu`: a menu or card has the pad this frame, and A is the menu's: nothing starts,
+    // and what goes on ends with the next Frame.
+    bool Pad(bool a, bool menu) {
         const bool fresh = a && !a_was_;
         a_was_ = a;
+        menu_ = menu;
+        if (!a) swallow_ = false;
+        if (menu) return a && !swallow_;
+        if (state_ == State::idle && fresh && carrying_ && !ready_) missed_ = true;
         if (state_ == State::idle && fresh && ready_) {
             state_ = State::dropping;
             want_drop_ = true;
@@ -101,7 +141,6 @@ public:
             empty_us_ = 0;
             swallow_ = true;
         }
-        if (!a) swallow_ = false;
         if (state_ == State::dropping) return false;
         if (state_ == State::pressing) return true;
         return a && !swallow_;  // (the press that began it never reaches the game as the player's own)
@@ -109,9 +148,15 @@ public:
 
     Out Frame(const Now& n, std::uint64_t now_us) {
         Out out;
-        ready_ = n.can && n.carrying && n.door_offered && !n.in_event;
+        carrying_ = n.carrying;
+        ready_ = n.can && !menu_ && n.carrying && n.door_offered && !n.in_event;
+        if (std::exchange(missed_, false)) {
+            out.missed = !n.can      ? "not connected, down, or a menu"
+                         : n.in_event ? "in an event"
+                                      : Word(n.look);
+        }
         if (state_ == State::idle) return out;
-        if (!n.can) {
+        if (!n.can || menu_) {
             End();
             out.said = "stopped (not connected, down or a menu)";
             return out;
@@ -163,9 +208,10 @@ public:
     // The game's pick is given the door over the one set down.
     bool PicksDoor() const { return state_ == State::dropping || state_ == State::pressing; }
     void Reset() {
-        const bool a = a_was_;
+        const bool a = a_was_, menu = menu_;
         *this = Opener{};
         a_was_ = a;
+        menu_ = menu;
     }
 
 private:
@@ -180,6 +226,7 @@ private:
     }
     State state_ = State::idle;
     bool a_was_ = false, ready_ = false, want_drop_ = false, swallow_ = false, saw_event_ = false;
+    bool menu_ = false, carrying_ = false, missed_ = false;
     std::uint8_t who_ = 0;
     std::uint64_t since_us_ = 0, empty_us_ = 0;
 };

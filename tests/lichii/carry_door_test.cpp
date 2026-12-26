@@ -3,6 +3,7 @@
 
 #include <cstring>
 #include <map>
+#include <string>
 #include <vector>
 
 #include "coop_carry_door.h"
@@ -58,14 +59,17 @@ struct Carrier {
     Opener::Now n;
     std::uint64_t now = 1'000'000;
     int drops = 0;
+    bool menu = false;
+    const char* missed = nullptr;
     Carrier() {
         n.carrying = true;
         n.who = 2;
         n.door_offered = true;
     }
     bool Tick(bool a) {
-        const bool out = o.Pad(a);
+        const bool out = o.Pad(a, menu);
         const auto f = o.Frame(n, now += kStep);
+        if (f.missed != nullptr) missed = f.missed;
         if (f.drop) {
             ++drops;
             n.carrying = false;
@@ -76,15 +80,23 @@ struct Carrier {
 };
 }  // namespace
 
-TEST_CASE("carry door: the door in the pick range is found, only first when asked so") {
-    const auto door_first = Receiver({0, 5, 10}, 3);
-    CHECK(cd::DoorEntry(door_first.Read(), 0x1000, true) == std::optional<std::uint64_t>(0x3010));
-    const auto lift_first = Receiver({10, 4}, 2);
-    CHECK_FALSE(cd::DoorEntry(lift_first.Read(), 0x1000, true));
-    CHECK(cd::DoorEntry(lift_first.Read(), 0x1000, false) == std::optional<std::uint64_t>(0x3010));
-    const auto out_of_range = Receiver({10, 4}, 1);
-    CHECK_FALSE(cd::DoorEntry(out_of_range.Read(), 0x1000, false));
-    CHECK_FALSE(cd::DoorEntry(door_first.Read(), 0, false));
+TEST_CASE("carry door: the door in the pick range is found, and why it is not the pick") {
+    const auto look = [](const Memory& m) { return cd::LookFor(m.Read(), 0x1000); };
+    const auto first = look(Receiver({0, 5, 10}, 3));
+    CHECK(first.look == cd::Look::first);
+    CHECK(first.entry == 0x3010);
+    const auto second = look(Receiver({10, 4}, 2));
+    CHECK(second.look == cd::Look::not_first);
+    CHECK(second.entry == 0x3010);
+    CHECK(second.first_action == 10);
+    const auto outside = look(Receiver({10, 4}, 1));
+    CHECK(outside.look == cd::Look::out_of_range);
+    CHECK(outside.entry == 0);
+    CHECK(look(Receiver({10}, 1)).look == cd::Look::none);
+    auto locked = Receiver({4}, 1);
+    locked.Put<std::uint32_t>(0x1000 + CoopDbno::Body::attn::kMode, 2);
+    CHECK(look(locked).look == cd::Look::mode);
+    CHECK(cd::LookFor(locked.Read(), 0).look == cd::Look::unread);
     CHECK(cd::IsDoor(20));
     CHECK_FALSE(cd::IsDoor(14));
 }
@@ -125,6 +137,43 @@ TEST_CASE("carry door: no door, nobody carried or in an event: A is the player's
     CHECK(c.Tick(true));
     CHECK(c.Tick(true));
     CHECK(c.drops == 0);
+}
+
+TEST_CASE("carry door: A in a menu at a door is the menu's") {
+    Carrier c;
+    c.Tick(false);
+    c.menu = true;
+    CHECK(c.Tick(true));  // the menu came up this very frame
+    c.Tick(false);
+    CHECK(c.Tick(true));
+    c.menu = false;
+    CHECK(c.Tick(true));  // still held as the menu goes: no new press
+    CHECK(c.drops == 0);
+    CHECK(c.missed == nullptr);
+    c.Tick(false);
+    CHECK_FALSE(c.Tick(true));
+    CHECK(c.drops == 1);
+    c.menu = true;  // a menu while it goes on ends it
+    c.Tick(false);
+    CHECK(c.o.At() == Opener::State::idle);
+    CHECK(c.Tick(true));
+}
+
+TEST_CASE("carry door: a press that is not the door's says why, once") {
+    Carrier c;
+    c.n.door_offered = false;
+    c.n.look = cd::Look::not_first;
+    c.Tick(false);
+    CHECK(c.Tick(true));
+    REQUIRE(c.missed != nullptr);
+    CHECK(std::string(c.missed) == cd::Word(cd::Look::not_first));
+    c.missed = nullptr;
+    c.Tick(true);
+    CHECK(c.missed == nullptr);
+    c.n.carrying = false;
+    c.Tick(false);
+    c.Tick(true);
+    CHECK(c.missed == nullptr);  // empty hands: no line
 }
 
 TEST_CASE("carry door: A held from before the door is no new press") {
