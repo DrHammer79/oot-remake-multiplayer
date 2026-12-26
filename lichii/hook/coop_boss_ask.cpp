@@ -92,6 +92,8 @@ std::vector<std::uint64_t> Book::TakeHeldAppears() {
 
 void Book::OwnerRose(std::uint64_t key, std::uint64_t now_us) {
     std::lock_guard lock(mutex_);
+    const auto b = std::find_if(bosses_.begin(), bosses_.end(), [key](const Boss& x) { return x.key == key; });
+    if (b != bosses_.end() && CoopBossWatch::AsksOneLinksOwn(b->actor)) return;
     Owned& o = owned_[key];
     o.seq = ++next_seq_;
     o.rose_at = std::max<std::uint64_t>(now_us, 1);
@@ -170,7 +172,8 @@ Verdict Book::Gate(std::string_view request, std::uint64_t now_us) {
     std::vector<std::uint64_t> appears;  // fix-gohma-one-starter-0152: the live copies whose Appear this is
     for (const Boss& b : bosses_) {
         const auto scene = CoopBossWatch::SceneOf(b.actor, setting);
-        if (!scene) continue;
+        // A thief's catch is one Link's own: a copy's is not held, an owner's is no word to her copies.
+        if (!scene || CoopBossWatch::OneLinksOwn(*scene)) continue;
         if (!b.copy) {
             // Ours (or one of ours of that name): the game's own ask. fix-boss-end-hold-0144: it is its owner's ask
             // too (the flag's rise is not always read: rca-twinrova-downed-end-0144 (1) 6), so its copies may play it.
@@ -184,8 +187,7 @@ Verdict Book::Gate(std::string_view request, std::uint64_t now_us) {
         asked_copies.push_back(b.key);
         if (scene->key == "Appear" && !b.dead) appears.push_back(b.key);
         // fix-twinrova-merge-0144 P1: a DEAD copy's MiddleDemo (the sisters' merge) is held kHoldDeadUs too.
-        const std::uint64_t max = scene->key == "Arrest"                                  ? kHoldArrestUs
-                                  : scene->key == "MiddleDemo" && b.dead                    ? kHoldDeadUs
+        const std::uint64_t max = scene->key == "MiddleDemo" && b.dead                    ? kHoldDeadUs
                                   : scene->key == "Appear" || scene->key == "MiddleDemo" ? kHoldMaxUs
                                   : b.dead                                                  ? kHoldDeadUs
                                                                                             : kHoldMaxUs;
