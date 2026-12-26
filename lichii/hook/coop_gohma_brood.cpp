@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <set>
 
 namespace CoopGohmaBrood {
 
@@ -15,11 +16,13 @@ Rules For(bool on, unsigned players) {
         unsigned players;
         std::array<float, 4> v;  // eggs, most alive, speed %, rest %
     };
+    // Eggs and most alive are the same for any number of players: a guest has 16 copy slots for all shared enemies
+    // (coop_spawn.h), and the server takes 16 spawns at once from one maker, then 2 a second (spawn_guard.cpp).
     static constexpr std::array<Row, 4> kRows{{
         {2, {8, 12, 115, 85}},
-        {4, {12, 16, 125, 70}},
-        {8, {16, 20, 135, 60}},
-        {16, {20, 24, 140, 50}},
+        {4, {8, 12, 125, 70}},
+        {8, {8, 12, 135, 60}},
+        {16, {8, 12, 140, 50}},
     }};
     const unsigned n = std::min(players, kRows.back().players);
     std::size_t hi = 1;
@@ -40,6 +43,7 @@ unsigned Brood::Plan(const Rules& rules, bool ours, const std::vector<Seen>& see
     std::vector<Point> apart;
     std::vector<const Seen*> laid;
     std::map<std::uint64_t, bool> eggs;
+    std::set<std::uint64_t> there;  // ours not bound yet, but in the walk: counted already
     for (const Seen& s : seen) {
         const bool living = s.awake && !s.dead;
         if (living) {
@@ -50,6 +54,16 @@ unsigned Brood::Plan(const Rules& rules, bool ours, const std::vector<Seen>& see
             continue;
         }
         const auto before = eggs_.find(s.address);
+        // One of ours the director made and has not told us yet: it is not hers, now or when it is given up.
+        if (before == eggs_.end()) {
+            if (const Made* m = Waiting(s); m != nullptr) {
+                eggs[s.address] = true;
+                if (living) {
+                    there.insert(m->key);
+                }
+                continue;
+            }
+        }
         // Laid now: it woke in her holder, or she made it awake in this game. (One the old owner laid before a
         // hand-over is neither, so its share is not made twice.)
         if (living && (before != eggs_.end() ? !before->second : s.made_here)) {
@@ -68,7 +82,9 @@ unsigned Brood::Plan(const Rules& rules, bool ours, const std::vector<Seen>& see
             m.gone = true;  // (never made, or she is another game's now)
             continue;
         }
-        ++alive;
+        if (!there.contains(m.key)) {
+            ++alive;
+        }
         apart.push_back(m.at);
     }
     if (!ours || rules.eggs <= kHers) {
@@ -94,6 +110,20 @@ unsigned Brood::Plan(const Rules& rules, bool ours, const std::vector<Seen>& see
         }
     }
     return added;
+}
+
+const Brood::Made* Brood::Waiting(const Seen& egg) const {
+    for (const Made& m : made_) {
+        if (m.address != 0 || m.gone || std::hypot(egg.at[0] - m.at[0], egg.at[2] - m.at[2]) >= kApartM / 2) {
+            continue;
+        }
+        // (awake it falls from there; asleep it is still in its place)
+        const float up = egg.at[1] - m.at[1];
+        if (egg.awake ? up < kApartM / 2 : std::fabs(up) < kApartM / 2) {
+            return &m;
+        }
+    }
+    return nullptr;
 }
 
 Point Brood::Spot(const Point& egg, const std::vector<Point>& players, const std::vector<Point>& apart) {

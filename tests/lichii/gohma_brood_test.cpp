@@ -45,10 +45,10 @@ TEST_CASE("Gohma's brood: the table, and the original fight solo or with the opt
     CHECK(For(true, 0) == Rules{});
     CHECK(For(true, 1) == Rules{});
     CHECK(For(true, 2) == Rules{8, 12, 115, 85});
-    CHECK(For(true, 3) == Rules{10, 14, 120, 78});
-    CHECK(For(true, 4) == Rules{12, 16, 125, 70});
-    CHECK(For(true, 8) == Rules{16, 20, 135, 60});
-    CHECK(For(true, 16) == Rules{20, 24, 140, 50});
+    CHECK(For(true, 3) == Rules{8, 12, 120, 78});
+    CHECK(For(true, 4) == Rules{8, 12, 125, 70});
+    CHECK(For(true, 8) == Rules{8, 12, 135, 60});
+    CHECK(For(true, 16) == Rules{8, 12, 140, 50});
     CHECK(For(true, 99) == For(true, 16));
 }
 
@@ -93,22 +93,39 @@ TEST_CASE("Gohma's brood: never more alive than the most, whoever's they are") {
 TEST_CASE("Gohma's brood: a hand-over does not make a drop's extras twice, and drops the ones not made yet") {
     const Rules four = For(true, 4);
     Brood old_owner, new_owner;
-    CHECK(old_owner.Plan(four, true, {Egg(1, true)}, {}, 1000) == 3);
+    CHECK(old_owner.Plan(four, true, {Egg(1, true)}, {}, 1000) == 1);
     CHECK(new_owner.Plan(four, false, {Egg(1, true, false)}, {}, 1000) == 0);
     CHECK(new_owner.Plan(four, true, {Egg(1, true, false)}, {}, 2000) == 0);
     CHECK(new_owner.Plan(four, true, {Egg(9, true, false)}, {}, 2100) == 0);   // (the old owner's, heard late)
     CHECK(old_owner.Plan(four, false, {Egg(1, true)}, {}, 2000) == 0);
     old_owner.Keep({1});
     CHECK(old_owner.All().empty());
-    CHECK(new_owner.Plan(four, true, {Egg(2, true)}, {}, 3000) == 3);   // her next egg, laid here
+    CHECK(new_owner.Plan(four, true, {Egg(2, true)}, {}, 3000) == 1);   // her next egg, laid here
 }
 
 TEST_CASE("Gohma's brood: an egg first seen awake counts when its shared id comes") {
     Brood b;
     const Rules four = For(true, 4);
     CHECK(b.Plan(four, true, {Egg(1, true, false)}, {}, 1000) == 0);
-    CHECK(b.Plan(four, true, {Egg(1, true, true)}, {}, 1100) == 3);
+    CHECK(b.Plan(four, true, {Egg(1, true, true)}, {}, 1100) == 1);
     CHECK(b.Plan(four, true, {Egg(1, true, true)}, {}, 1200) == 0);
+}
+
+TEST_CASE("Gohma's brood: an extra egg seen before the director tells of it is not hers") {
+    Brood b;
+    const Rules two = For(true, 2);
+    REQUIRE(b.Plan(two, true, {Egg(1, true)}, {}, 1000) == 1);
+    const Brood::Made made = b.All()[0];
+    Brood::Seen ours{200, made.at, true, false, false, true};   // asleep, in its place
+    CHECK(b.Plan(two, true, {Egg(1, true), ours}, {}, 1100) == 0);
+    ours.awake = true;
+    ours.at[1] -= 6.0f;   // it falls
+    CHECK(b.Plan(two, true, {Egg(1, true), ours}, {}, 1200) == 0);
+    CHECK(b.All().size() == 1);
+    CHECK(b.Plan(two, true, {Egg(1, true), ours}, {}, 6000) == 0);   // given up: still not hers
+    b.Keep({1, 200});
+    CHECK(b.All().empty());
+    CHECK(b.Plan(two, true, {Egg(1, true), ours, Egg(2, true)}, {}, 6100) == 2);   // her next one is
 }
 
 TEST_CASE("Gohma's brood: the original fight adds nothing") {
