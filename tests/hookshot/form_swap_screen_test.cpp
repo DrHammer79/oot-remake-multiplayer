@@ -130,6 +130,10 @@ struct FakeGame final : nui::Game {
     std::vector<std::array<std::uint64_t, 8>> wide;
     std::map<std::uint64_t, float> alpha;   // each pane's own alpha as last set
     std::optional<std::uint64_t> CallFloat(std::uint64_t f, std::uint64_t x0, float s0) override {
+        if (f == At(CoopNativeIcon::addr::kAnimStopAt)) {
+            stops[x0] = s0;
+            return 0;
+        }
         CHECK(f == At(fs::addr::kPaneAlpha));
         alpha[x0] = s0;
         return 0;
@@ -159,10 +163,6 @@ struct FakeGame final : nui::Game {
         for (std::uint64_t i = 0; i < 8; ++i) mem.erase(ui_manager + CoopUiHeap::kMakerOffset + i);
     }
     std::map<std::uint64_t, float> stops;   // animation -> the frame it was stopped at last
-    std::optional<std::uint64_t> CallFloat(std::uint64_t f, std::uint64_t x0, float s0) override {
-        if (f == At(CoopNativeIcon::addr::kAnimStopAt)) stops[x0] = s0;
-        return 0;
-    }
     std::uint64_t Main() const override { return kMain; }
     std::vector<std::string> Sets() const {
         std::vector<std::string> out;
