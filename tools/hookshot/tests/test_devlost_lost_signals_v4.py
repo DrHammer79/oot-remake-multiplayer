@@ -30,6 +30,11 @@ int main() {
     say(m);
     m.ran = 639915, m.stood = 639916, m.gate = true, m.gate_done = 7, m.gate_upto = 8, m.gate_handed = 9;
     say(m);
+    m.ran = 639924, m.stood = 0, m.left = true;   // (batched submits: a later part without a value hangs)
+    say(m);
+    m.ran = 639915, m.stood = 639916, m.read = false;   // (a lost device's timeline)
+    say(m);
+    m.read = true;
     m.ran = 639913, m.stood = 639914, m.moved_ms = -1;
     say(m);
     m.ran = m.stood = 0;
@@ -75,6 +80,9 @@ class LostSignals(unittest.TestCase):
     def test_no_behaviour_change(self):
         self.assertTrue(self.whole)
         self.assertEqual(lines(self.diff, "-"), [])
+        # (every recording's marker counts, also those with no value: "nothing left to run" is only said when all finished)
+        self.assertIn("if (c.kind == 'S' && c.seq == s) f(c.prog, ", self.added)
+        self.assertIn("else m.left = true;", self.added)
         for word in ("vkCmd", "vkWait", "vkQueue", "vkSignal", "barrier(cmd", "lock_guard", "getenv", "env_on"):
             self.assertNotIn(word, self.added)
         self.assertEqual(re.findall(r"unique_lock[^;]*;", self.added), ["unique_lock g(present_gate_mu, std::try_to_lock);"])
@@ -100,8 +108,16 @@ class LostSignals(unittest.TestCase):
             "whose signal was not seen; nothing sent was left to run, so no draw or dispatch hung; the last marker finished 30012 ms ago",
             sem + tl + "not in use",
             sig + "the GPU ran submission 639915 to its last command, but the timeline is at 639913 of 639924 sent: 2 submissions done "
-            "whose signal was not seen; the last marker finished 30012 ms ago",
+            "whose signal was not seen; it stopped inside submission 639916 or before it (its last command not reached); the last marker "
+            "finished 30012 ms ago",
             sem + tl + gate,
+            sig + "the GPU ran submission 639924 to its last command, but the timeline is at 639913 of 639924 sent: 11 submissions done "
+            "whose signal was not seen; a later recording's last command was not reached (it hangs there, or was not sent yet); the last "
+            "marker finished 30012 ms ago",
+            sem + tl + gate,
+            sig + "the GPU ran submission 639915 of 639924 sent to its last command; the timeline is not readable; it stopped inside "
+            "submission 639916 or before it (its last command not reached); the last marker finished 30012 ms ago",
+            sem + tl.replace("timeline 639913 of 639924 sent", "timeline not readable", 1) + gate,
             sig + "the GPU stopped inside submission 639914 or before it (its last command not reached); the timeline is at 639913 of 639924 sent",
             sem + tl + gate,
             sig + "no submission past the timeline's 639913 has its last command's marker (639924 sent)",
