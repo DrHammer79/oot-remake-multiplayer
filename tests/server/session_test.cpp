@@ -18664,7 +18664,8 @@ TEST_CASE("fix-autokick-honest-world-changes-0151: world changes over the rate a
   CHECK(said(h, 3, "you were kicked by the server (too many refused spawns or world changes)"));
 }
 
-// fix-grass-far-refused-0152 (v0.15.1 report 2627): a game sent the others' cuts back as its own, from across the scene.
+// fix-grass-far-refused-0152: a game could send the others' cuts back as its own, from across the scene (seen in player
+// logs, rarely; report 2627's many far cuts fit our own boomerang left far away better: ServerTakes stops those).
 // A cut the scene has already is a repeat, not a refusal; a new one far from its Link still counts.
 TEST_CASE("fix-grass-far-refused-0152: another player's cuts sent back from afar never kick, new far ones do") {
   SessionConfig config = public_config();
