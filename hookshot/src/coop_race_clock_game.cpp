@@ -59,8 +59,8 @@ std::vector<std::string> HudTexts(const rc::View& v) {
     std::string second = CoopI18n::Tr(std::to_string(v.medals) + "/6 medallions");
     if (v.counting) second = CoopI18n::Tr("Get ready!");
     if (v.finished) second = CoopI18n::Tr("Finished!");
-    return {rc::Clock(v.elapsed), CoopI18n::Tr(std::string("Race to ") + rc::GoalName(v.goal)), second,
-            CoopI18n::Tr(v.split)};
+    return CoopRogueHud::RaceTexts(rc::Clock(v.elapsed), CoopI18n::Tr(std::string("Race to ") + rc::GoalName(v.goal)),
+                                   second, CoopI18n::Tr(v.split));
 }
 
 // CardPanes' order: the text pane, kRows player lines, the feats line, the action line, the title.

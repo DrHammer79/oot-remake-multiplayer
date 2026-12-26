@@ -583,13 +583,14 @@ TEST_CASE("rogue result F1: closed from outside (the run left the result) under 
 // A413: white letters on a dark back per line; the back only while the line has text. The race clock's third line is its
 // own pane (with the item buttons the Trial's third one is the small "+k" box).
 TEST_CASE("rogue hud: each line's dark back follows its text, and the race clock has its own third line") {
-    CHECK(hud::RacePanes() == std::vector<std::string>{"T_NumLoop_00", "T_RogueHud_00", "T_RogueHud_01", "T_RogueHud_03"});
+    CHECK(hud::RacePanes() == std::vector<std::string>{"T_NumLoop_00", "T_RogueHud_00", "T_RogueHud_01", "T_RogueHud_03",
+                                                          "T_RogueHud_02"});
     CHECK(hud::Backs(hud::RacePanes()) ==
-          std::vector<std::string>{"", "P_RogueHudBack_00", "P_RogueHudBack_01", "P_RogueHudBack_03"});
+          std::vector<std::string>{"", "P_RogueHudBack_00", "P_RogueHudBack_01", "P_RogueHudBack_03", ""});
     FakeGame g;
     rs::Lifetime life{hud::kScreen, hud::kOwnPane};
     hud::TextScreen screen{"race hud", hud::RacePanes(), nui::addr::kInfoOpenDirect, hud::Backs(hud::RacePanes())};
-    std::vector<std::string> texts{"0:00", "Race to Ganon", "0/6 medallions", ""};
+    std::vector<std::string> texts = hud::RaceTexts("0:00", "Race to Ganon", "0/6 medallions", "");
     std::uint64_t t = 1000;
     for (int i = 0; i < 10 && !screen.IsOpen(); ++i, t += 16) {
         g.Frame();
@@ -601,9 +602,14 @@ TEST_CASE("rogue hud: each line's dark back follows its text, and the race clock
     CHECK(g.back_shown[PaneOf("P_RogueHudBack_01")]);
     CHECK(g.back_shown.count(PaneOf("P_RogueHudBack_03")) == 1);
     CHECK_FALSE(g.back_shown[PaneOf("P_RogueHudBack_03")]);
+    // an older pack stores "New Record!" in the Trial's third line: the race empties it, and only that one
+    REQUIRE(g.texts.count(PaneOf("T_RogueHud_02")) == 1);
+    CHECK(g.texts[PaneOf("T_RogueHud_02")].empty());
+    CHECK(g.texts[PaneOf("T_RogueHud_00")] == "Race to Ganon");
     texts[3] = "You: Forest, 1:00";
     for (int i = 0; i < 30; ++i, t += 16) screen.Step(g, life.Screen(), texts, t);
     CHECK(g.back_shown[PaneOf("P_RogueHudBack_03")]);
+    CHECK(g.texts[PaneOf("T_RogueHud_03")] == "You: Forest, 1:00");
 }
 
 TEST_CASE("rogue hud: the text screen made, opened direct, written, never into a shown slot, closed, unloaded") {
