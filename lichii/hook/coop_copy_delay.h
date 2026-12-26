@@ -184,6 +184,25 @@ public:
         return std::max<std::uint64_t>(100'000, CoopShowDelay::Us(owner));
     }
 
+    // design-sync-all-0152 S1: a copy of `owner`'s is drawn at `now_us` (server time), moving or not.
+    static void Drawn(std::uint8_t owner, std::uint64_t now_us) {
+        if (Valid(owner)) DrawnAt()[owner].store(now_us, std::memory_order_relaxed);
+    }
+    // S1: what `owner`'s things need of its one delay (Presence::need): its copies' while one was drawn lately
+    // (CoopShowDelay::kNeedUs), and the step of what it moves. Nothing with the one delay off.
+    coop::presence::DelayNeed Need(std::uint8_t owner, std::uint64_t now_us) const {
+        coop::presence::DelayNeed need;
+        if (!Valid(owner) || !CoopShowDelay::One()) return need;
+        need.step_us = CoopShowDelay::StepUs(owner, now_us);
+        if (!CoopShowDelay::Lately(DrawnAt()[owner].load(std::memory_order_relaxed), now_us)) return need;
+        need.extra_us = ExtraUs(owner);
+        if (MeasuredOnCell().load(std::memory_order_relaxed)) {
+            std::lock_guard lock(mutex_);
+            need.want_us = measures_[owner].Want().value_or(0);
+        }
+        return need;
+    }
+
     // One draw of a moving copy of `owner`'s at `now_us`: `starved` when drawn past its newest sample.
     void Show(std::uint8_t owner, bool starved, std::uint64_t now_us) {
         if (!Valid(owner)) return;
@@ -267,6 +286,7 @@ public:
         measures_ = {};
         for (auto& e : Extra()) e.store(0, std::memory_order_relaxed);
         for (auto& e : Measured()) e.store(0, std::memory_order_relaxed);
+        for (auto& e : DrawnAt()) e.store(0, std::memory_order_relaxed);
     }
 
 private:
@@ -283,6 +303,10 @@ private:
     static std::array<std::atomic<std::uint64_t>, coop::protocol::kMaxPlayers + 1>& Extra() {
         static std::array<std::atomic<std::uint64_t>, coop::protocol::kMaxPlayers + 1> extra{};
         return extra;
+    }
+    static std::array<std::atomic<std::uint64_t>, coop::protocol::kMaxPlayers + 1>& DrawnAt() {
+        static std::array<std::atomic<std::uint64_t>, coop::protocol::kMaxPlayers + 1> drawn{};
+        return drawn;
     }
     static std::atomic<bool>& MeasuredOnCell() {
         static std::atomic<bool> on{false};

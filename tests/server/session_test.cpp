@@ -3910,6 +3910,35 @@ TEST_CASE("a break goes to the players in its scene once and to those who come l
   CHECK(messages_to<WorldBreak>(h, 4).size() == 2);
 }
 
+TEST_CASE("design-sync-all-0152 SW: an event's time is passed on, and is 0 in what is kept for a later player") {
+  ObjectHarness h;
+  h.receive(1, sample_in("Kakariko"), kChannelPlayerSamples);
+  h.receive(2, sample_in("Kakariko"), kChannelPlayerSamples);
+  h.clear();
+  WorldBreak pot = broke("Kakariko", 0x11), lock = broke("Kakariko", 0x22);
+  lock.flags = world_break::kept;
+  WorldHit hit;
+  hit.scene = "Kakariko";
+  hit.hash = 0x70;
+  GrassCut cut = cut_at("Kakariko", 1);
+  pot.time_us = lock.time_us = hit.time_us = cut.time_us = 77;
+  h.receive(1, pot, kChannelSession);
+  h.receive(1, lock, kChannelSession);
+  h.receive(1, hit, kChannelSession);
+  h.receive(1, cut, kChannelSession);
+  const auto times = [&h](std::uint8_t to) {
+    std::vector<std::uint64_t> t;
+    for (const auto& m : messages_to<WorldBreak>(h, to)) t.push_back(m.time_us);
+    for (const auto& m : messages_to<WorldHit>(h, to)) t.push_back(m.time_us);
+    for (const auto& m : messages_to<GrassCut>(h, to)) t.push_back(m.time_us);
+    return t;
+  };
+  CHECK(times(2) == std::vector<std::uint64_t>(4, 77));
+  h.clear();
+  h.receive(3, sample_in("Kakariko"), kChannelPlayerSamples);
+  CHECK(times(3) == std::vector<std::uint64_t>(4, 0));
+}
+
 TEST_CASE("a late break from the scene just left is passed on there but does not take the player back") {
   ObjectHarness h;
   h.receive(1, sample_in("Kakariko"), kChannelPlayerSamples);
@@ -18664,6 +18693,34 @@ TEST_CASE("fix-autokick-honest-world-changes-0151: world changes over the rate a
   CHECK(said(h, 3, "you were kicked by the server (too many refused spawns or world changes)"));
 }
 
+// fix-grass-far-refused-0152: a game could send the others' cuts back as its own, from across the scene (seen in player
+// logs, rarely; report 2627's many far cuts fit our own boomerang left far away better: ServerTakes stops those).
+// A cut the scene has already is a repeat, not a refusal; a new one far from its Link still counts.
+TEST_CASE("fix-grass-far-refused-0152: another player's cuts sent back from afar never kick, new far ones do") {
+  SessionConfig config = public_config();
+  config.reliable_per_second = 100'000;
+  Harness h(config);
+  REQUIRE_FALSE(join_keyed(h, 1, "Link", 1));
+  REQUIRE_FALSE(join_keyed(h, 2, "Zelda", 2));
+  PlayerSample here = sample_in("InsideJabuJabuBelly");
+  here.position = Vec3{0.0f, 0.0f, 0.0f};
+  PlayerSample away = here;
+  away.position = Vec3{500.0f, 0.0f, 0.0f};
+  h.receive(1, here, kChannelPlayerSamples);
+  h.receive(2, away, kChannelPlayerSamples);
+  h.clear();
+  for (int i = 0; i < 40; ++i) h.receive(1, cut_at("InsideJabuJabuBelly", static_cast<float>(i)), kChannelSession);
+  for (int i = 0; i < 40; ++i) h.receive(2, cut_at("InsideJabuJabuBelly", static_cast<float>(i)), kChannelSession);
+  h.run(250'000);
+  CHECK(h.session.stats().grass_relayed == 40);
+  CHECK(h.session.stats().grass_repeated == 40);
+  CHECK(h.session.guard_refusals(2) == 0);
+  CHECK(h.session.player_count() == 2);
+  for (int i = 0; i < 20; ++i) h.receive(2, cut_at("InsideJabuJabuBelly", -1.0f - static_cast<float>(i)), kChannelSession);
+  h.run(250'000);
+  CHECK(h.session.player_count() == 1);
+  CHECK(h.session.stats().auto_kicks == 1);
+}
 
 // design-deku-scrubs-231-0144: the Scrub Brothers' group root (object_presence::battle_manager on a non-boss): one
 // game's manager runs the brothers; they move only to a game whose Link is in the fight (unready otherwise).
