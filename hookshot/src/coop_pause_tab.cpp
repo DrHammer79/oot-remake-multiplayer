@@ -1059,6 +1059,14 @@ HelpLetter Letter(const std::string& t, std::size_t i) {
     const std::string_view letter = std::string_view(t).substr(i, n);
     return {n, CoopNativeUi::Width(letter), CoopNativeUi::Columns(letter) == 2};
 }
+// The full-width marks that close what stands before them: 。，、；：！？）」
+bool ClosingMark(std::string_view letter) {
+    for (const std::string_view m : {"\xE3\x80\x82", "\xEF\xBC\x8C", "\xE3\x80\x81", "\xEF\xBC\x9B", "\xEF\xBC\x9A",
+                                     "\xEF\xBC\x81", "\xEF\xBC\x9F", "\xEF\xBC\x89", "\xE3\x80\x8D"}) {
+        if (letter == m) return true;
+    }
+    return false;
+}
 }  // namespace
 
 std::string HelpText(const std::string& utf8, std::size_t width_max, std::size_t lines) {
@@ -1079,6 +1087,12 @@ std::string HelpText(const std::string& utf8, std::size_t width_max, std::size_t
                 if (const std::size_t sp = line.rfind(' '); sp != std::string::npos && !wide) {
                     rest = line.substr(sp + 1);
                     line.resize(sp);
+                }
+                // (a Chinese stop or comma never starts a line, "\xE3\x80\x82" alone on the last one: the letter before it goes along)
+                if (rest.empty() && wide && ClosingMark(letter)) {
+                    std::size_t k = line.size();
+                    while (k > 0 && (static_cast<unsigned char>(line[k - 1]) & 0xc0) == 0x80) --k;
+                    if (k > 1) rest = line.substr(k - 1), line.resize(k - 1);
                 }
                 rest += letter;
             }
