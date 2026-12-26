@@ -21,16 +21,16 @@ struct Fight {
     Budget::Look look{kActor, 42, 42, false, true, true, false, false};
     std::uint64_t now = 10'000;
 
-    bool See() { return budget.See(kGanon, look, now += 100); }
+    void See() { budget.See(kGanon, look, now += 100); }
     void Down() {
         look.down = true;
         See();
     }
-    bool Up() {
+    void Up() {
         look.down = false;
         See();
         now += CoopBossDown::kDownGapMs;
-        return See();
+        See();
     }
     void Hit(std::int32_t hurt) {
         look.life -= budget.Step(kActor, look.life, hurt);
@@ -93,7 +93,7 @@ struct Main {
         look.life = look.max = max;
         look.ours = look.others = true;
     }
-    bool See(std::uint64_t ms = 100) { return budget.See(boss, look, now += ms); }
+    void See(std::uint64_t ms = 100) { budget.See(boss, look, now += ms); }
     void Down() {
         look.down = true;
         See();
