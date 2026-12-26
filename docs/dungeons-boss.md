@@ -1497,8 +1497,9 @@ own death (rows 257/258 above). No other boss's part is known to be unbound from
 
 **Tests.** `arm_cut_test`, `objects_test` ("a player who comes back to Barinade ..."). In a game with two players
 (2026-12-25 and 26): without the fix the cut arm hangs on the other screen; with it the arm is off on both at the cut and
-5 seconds later (the back arm, one cut); after the other player leaves and comes back it hangs there again. Not seen: the
-other two arms, leaving before the cut, her fight in solo.
+5 seconds later (the back arm, one cut). After the other player left and came back it hung there again until the watch
+above; with it the back arm, and the right arm cut while that player was away, stayed gone. Solo up to her first cut: as
+usual. Not seen: the left arm, all three cut, her later forms after a return, a skipped intro.
 
 ## Shooter probe: what wakes a kept bullet (row 286, log only, not a fix)
 
