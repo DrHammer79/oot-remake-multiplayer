@@ -16617,6 +16617,7 @@ TEST_CASE("objects: a player who comes back to Barinade sees the arm that is off
     const auto body = [] { return Enemy(0x100, 0x11, 20, 0.0f, "Enemy_DungeonBoss_Barinade"); };
     const auto arm = [](std::uint64_t address, float x, bool in_slot) {
         Seen s = Enemy(address, 0, 2, x, "Enemy_DungeonBoss_Barinade_Arm");
+        s.part_item = CoopArmCut::PartItem{0x100, kArmHolder, static_cast<std::uint32_t>(x + 1.0f)};  // (-1, 0, 1 m)
         s.animation = proto::Animation{"Wait", 0.0f, 1.0f};
         if (in_slot) s.child_slot = CoopObjects::ChildSlotSeen{0x100, kArmHolder, 2};
         return s;
@@ -16799,6 +16800,7 @@ TEST_CASE("objects: Barinade's jellyfish, a player leaves and comes back: the ow
         for (std::uint8_t i = 0; i < 3; ++i) {
             Seen s = Enemy(at + i, 0, 1, 2.0f + i, kJelly);
             s.child_slot = CoopObjects::ChildSlotSeen{0x100, 0x1234u, i};
+            s.part_item = CoopArmCut::PartItem{0x100, 0xa69f912du, i};
             out.push_back(s);
         }
         return out;
@@ -16853,6 +16855,50 @@ TEST_CASE("objects: Barinade's jellyfish, a player leaves and comes back: the ow
                       [](const auto& w) { return w.address == 0x300 && w.life == 0; }));
     for (const auto& w : died.writes) CHECK(w.address == 0x300);
     same(1);
+}
+
+TEST_CASE("objects: Barinade's arms all at one point on a return are the same arms as before (NEXT2-342)") {
+    // First visit: each arm at its place, the back one (item 0) in the middle. The return: all three at one point, and the
+    // game made them in another order, so the back arm is not the one the walk's order would call 1.
+    const std::string kBoss = "Enemy_DungeonBoss_Barinade";
+    const std::string kArm = "Enemy_DungeonBoss_Barinade_Arm";
+    const std::string kJabu = "InsideJabuJabuBelly";
+    const Seen boss = Enemy(0x100, 0x11, 15, 42.3f, kBoss);
+    const auto arm = [&](std::uint64_t at, float x, std::optional<std::uint32_t> item) {
+        Seen s = Enemy(at, 0, 1, x, kArm);
+        s.life.reset();
+        if (item) s.part_item = CoopArmCut::PartItem{0x100, CoopArmCut::kArmHolder, *item};
+        return s;
+    };
+    Sync a, b;
+    const std::vector<Seen> first{boss, arm(0x200, 42.3f, 0), arm(0x300, 39.2f, 1), arm(0x400, 45.1f, 2)};
+    Tick(a, 0, first, 1, kJabu);
+    Tick(b, 0, first, 2, kJabu);
+    const proto::ObjectId back = *a.IdOf(0x200), left = *a.IdOf(0x300), right = *a.IdOf(0x400);
+    CHECK(back != left);
+    CHECK(left != right);
+    CHECK(*b.IdOf(0x200) == back);
+
+    Tick(b, 1000 * kMs, {}, 2, "ZoraFountain");
+    // Not known yet: no id at all, however long it takes, and nothing of them is said to the others.
+    const std::vector<Seen> unknown{boss, arm(0x500, 42.3f, {}), arm(0x600, 42.3f, {}), arm(0x700, 42.3f, {})};
+    for (const std::uint64_t at : {5000 * kMs, 5100 * kMs, 9000 * kMs}) {
+        const Step step = Tick(b, at, unknown, 2, kJabu);
+        for (const auto& s : All<proto::ObjectSpawn>(step)) CHECK(s.actor != kArm);
+        for (const std::uint64_t x : {0x500, 0x600, 0x700}) CHECK_FALSE(b.IdOf(x));
+        CHECK(b.Removes().empty());
+    }
+    Tick(b, 9100 * kMs, {boss, arm(0x500, 42.3f, 2), arm(0x600, 42.3f, 1), arm(0x700, 42.3f, 0)}, 2, kJabu);
+    REQUIRE(b.IdOf(0x700));
+    CHECK(*b.IdOf(0x700) == back);  // the arm that was cut is the back one here too
+    CHECK(*b.IdOf(0x600) == left);
+    CHECK(*b.IdOf(0x500) == right);
+    // An older build's ids by order never name one of these.
+    for (unsigned n = 0; n < 3; ++n) {
+        for (const auto& id : {back, left, right}) CHECK(id.value != CoopObjects::SceneSpawnId(kJabu, kArm, n));
+    }
+    // Another Barinade's back arm is another arm.
+    CHECK(CoopObjects::HeldPartId(kJabu, kArm, back, 1, 0) != CoopObjects::HeldPartId(kJabu, kArm, left, 1, 0));
 }
 
 TEST_CASE("objects: a Big Leever's Leevers in its slots, their maker leaves and comes back: bound, not deleted (larvae-return)") {

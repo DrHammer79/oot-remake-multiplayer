@@ -62,9 +62,9 @@ inline bool IsHolderChild(std::string_view child) {
 }
 
 // Barinade's parts, which each game's own boss makes once as she loads: every game has the same ones, so they are named by one rule
-// everywhere, their order in the scene (SceneSpawnId), never by a slot, never stopped and never made by name.
-// That order is by name and place in the walk that first sees them: a boss that has turned, or parts of the same kind
-// an intro shows first, can number them another way (log "boss part:"; not proven in a game yet).
+// everywhere, never by a slot, never stopped and never made by name: her arms and jellyfish by their item in her holder, as
+// the game itself answers it (CoopArmCut::Namer; NEXT2-342: their place when first seen names others on a return), her one
+// Attention by its order in the scene (SceneSpawnId).
 // The slot is a guess that comes and goes for them: Barinade's jellyfish (JellyfishFirst, max 5) were "found" in three
 // blocks at items 8, 8 and 24, and one arm of three on the first visit, none on the next. The arm had a made id in
 // one game and an order id in the other, so a player who came back never heard that it was cut (NEXT2-188).

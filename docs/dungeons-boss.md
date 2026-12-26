@@ -1392,6 +1392,11 @@ Phase4_St with no crash, and the host's log shows `boss part kills to its Life s
 floor. The player who stayed did not. The returner's log: the arm played the owner's `Break`, and then stood 6.6 m off
 its put on every walk (1.7 m on the first visit).
 
+**Which arm (NEXT2-342).** The arms were numbered by their place when first seen. On a return all three stand at one
+point at first, so the number of the cut arm named another one and the cut one hung again. They are now named by their
+item in her holder (`CoopArmCut::Namer`, [objects.md](objects.md)), which is the same arm in every game: the items below
+go with a fixed bone each. Not proven in a game yet.
+
 **Read from main** (build e0f3ccfa, base 0x80020000). Her cut is `OneshotBarinadeCutArm` (main+0x295d8a0, her verb 134).
 For one arm (item 0, 1, 2 of her ActorHolder `Arm`) it calls:
 - main+0x295e4e0 (Barinade, node, part 4/5/6, item, &`Up_Arm_7_C`/`_L`/`_R`): switches that part in her physics
