@@ -496,6 +496,8 @@ public:
                                         const ReadQuest& read_quest = {});
     // Whether `name` (one Check gave) is an intro's played flag put back, not an old build's shared flag.
     static bool IsIntroMend(std::string_view name);
+    // The boss's own appear flag for such an intro (`played`), or nothing: another boss's room does not read its intro.
+    static std::optional<std::string_view> IntroMendAppear(std::string_view played);
 
 private:
     std::optional<std::string> scene_;
@@ -623,6 +625,9 @@ std::vector<std::string> TakeWantedEvents();
 // design-boss-door-entry-0142: a boss door's own event for our game, with its starter actor (our Link or the door),
 // for the live-event requester's WantOwn (per player: never the shared played-event path). Present thread.
 std::vector<std::pair<std::string, std::uint64_t>> TakeDoorAsks();
+// played-ask-drops: boss events our save has played already that this fight needs (CoopBossScenes::Actions::play_own),
+// for the requester's WantOwn (no starter): never dropped as played. Present thread.
+std::vector<std::string> TakeOwnAsks();
 // build-rush-end-p1-0144: a boss rush stage's end for our game alone (coop_rush_end.h), for the requester's WantOwn
 // (no starter, CoopRushEnd::kMaxAgeUs). Present thread.
 std::vector<std::string> TakeRushEndAsks();

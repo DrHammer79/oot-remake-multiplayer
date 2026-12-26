@@ -194,6 +194,10 @@ struct Local {
     std::vector<Place> others_at;
     // boss-door-2: the asks our save has played already (PlayedAsks; HeldAsks' layout): never held.
     std::uint32_t played_asks = 0;
+    // played-ask-drops: the same asks by name (PlayedNames; empty with nobody else in the session).
+    std::vector<std::string_view> played_names;
+    // ... and whether the object walk was read (fresh) this tick: only then is a boss not seen a boss not there.
+    bool walk_read = true;
 };
 
 // One of our game's own event requests since the last tick.
@@ -215,6 +219,9 @@ struct Actions {
     std::vector<coop::protocol::BossScene> send;
     std::vector<coop::protocol::BossHeart> claims;
     std::optional<std::string> play;       // ask our game for this event (by name)
+    // played-ask-drops: `play` is one our save has played already (Local::played_names) that this fight still needs: asked
+    // for our game alone (the requester's WantOwn), never dropped as played.
+    bool play_own = false;
     std::optional<Vec> move_to;            // put our Link here (in the boss room)
     bool skip = false;                     // the game's own skip of the event that runs
     std::optional<std::int32_t> set_max_life;  // write our maximum life (the server's answer)
@@ -261,6 +268,8 @@ std::atomic<std::uint32_t>& HeldAsks();
 // asked again by name, and the requester drops a played name (Requester::Expire): the starter got no boss. Without the
 // asks that go through a boss's own performer (StarterBody): those are never dropped.
 std::uint32_t PlayedAsks(const std::function<bool(std::string_view)>& played);
+// played-ask-drops: those asks by name (each once).
+std::vector<std::string_view> PlayedNames(const std::function<bool(std::string_view)>& played);
 // Whether our game's ask of `name` is refused now: the death (flow or setting) of a boss in RefusedDeaths,
 // or the intro of a fight our game is in already.
 bool RefuseAsk(std::string_view name);
@@ -519,7 +528,13 @@ private:
         // or that wait (once a fight: a held ask is refused every frame); refused asks of it seen (lines bounded).
         std::uint64_t own_wait_since = 0;
         bool flow_fallback = false;
+        bool had_boss = false;  // played-ask-drops: our game had this boss in this fight (HasBoss)
+        bool own_said = false;  // ... PlayOwn's line (once a fight: a refused ask is asked every frame)
         std::uint32_t not_taken = 0;
+        // played-ask-drops: the event of this fight we asked our game for last, when, and its first refusal (AskAgain).
+        std::string our_ask;
+        std::uint64_t our_ask_at = 0;
+        std::uint64_t our_refused_at = 0;
         bool death_due = false;  // design-final-intro-late-0153 phase 2 (Boss::own_intro only): DeathDue
         std::vector<std::uint8_t> death_done_by;  // ... whose games played that death: their next intro is a new fight
     };
@@ -544,6 +559,14 @@ private:
     void Ours(const Request& r, const Local& local, std::uint64_t now_us, Actions& out);
     void Join(std::uint8_t b, Kind kind, const Local& local, std::uint64_t now_us, Actions& out);
     void WaitForCopy(std::uint8_t b, const Local& local, std::uint64_t now_us, Actions& out);
+    // played-ask-drops: whether our game has boss `b` now; and the last step of a tick: whether `play` goes past the
+    // requester's played filter (Actions::play_own).
+    static bool HasBoss(std::uint8_t b, const Local& local);
+    // ... whether our game knows this body of him from before his fight began (Body): once a tick, before the asks.
+    void BodyStep(const Local& local);
+    void PlayOwn(const Local& local, Actions& out);
+    void NoteAsk(std::uint64_t now_us, Actions& out);
+    bool AskAgain(std::uint8_t b, Kind kind, const Request& r, const Local& local, std::uint64_t now_us, Actions& out);
     void WaitForOwnAsk(std::uint8_t b, const Local& local, std::uint64_t now_us, Actions& out);
     void LetAsk(std::uint8_t b, const Local& local, Actions& out) const;
     bool Here(std::uint8_t b, const Local& local) const;
@@ -646,6 +669,11 @@ private:
     bool ours_now_ = false;  // fix-gohma-one-starter-0152: the boss here is ours (this tick's Local::boss_ours)
     bool holds_on_ = true;  // build-boss-rally-pd: off for the session once a held ask was not taken
     std::uint32_t last_hold_ = 0;
+    // played-ask-drops: the boss's body in our game, by row. A played intro is asked again only for a body seen from
+    // its start whose intro did not run here (waiting). A body that stands at the first reading after a Reset (a
+    // reconnect, a session begun in the fight) may be in its fight already: begun, its played intro stays dropped.
+    enum class Body : std::uint8_t { unread, none, waiting, begun };
+    std::array<Body, kBossCount> bodies_{};
     std::array<std::array<std::uint64_t, 2>, kBossCount> played_at_{};  // C4: when our game's intro / death ended  // ... and the asks the last Tick held (a refused ask of one of them is ours to start)
 
     mutable std::mutex inbox_mutex_;

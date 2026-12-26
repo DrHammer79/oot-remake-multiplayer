@@ -232,6 +232,12 @@ struct Write {
 // record (the group beat the boss: its save gets the set); Game Over's Try Again too (the group's values come back).
 bool OwnLoadClears(bool hosting, bool save_load, bool retry);
 
+// Whether the put-back of a boss alive in the group's quest is armed this frame (Apply::HostReset): at the host's save
+// load, and at each save load of our own in a session, Try Again too. The host's reset mends our running game only: a
+// save of ours written after the kill brings the death's Bools back with its load, while the shared quest goes back to
+// the group's step again (NEXT2-209). Not for a player's own file (coop_own_file.h).
+bool ArmsPutBack(bool host_reset, bool connected, bool own_file, bool save_load);
+
 // Row 159 (dungeon-sweep-0118-2): how the hook reads and writes a set's flags in the game. A set names Bools and
 // one quest Enum; the flag store (GameFlagStore) reads and writes Bools, Ints and shared UInts but no Enum, so a
 // quest read through it alone was always "unread": the host never sent BOSS_ALIVE (AliveInSave knew no quest),
@@ -315,7 +321,8 @@ public:
     // step in `below` (the boss alive in the host's save) and the record does not have it again: each Bool the death
     // raises (true) and the game holds goes back to false, and a `<quest>_IsBefore_<Step>` Bool the death clears goes
     // back to true when the quest is before that step. Left alone: the boss's intro (`..._BossIn`: a save from after
-    // the intro has it), Bools the death clears with no rule for their value before (King Dodongo's BossAppear).
+    // the intro has it; but Volvagia's goes back while her appear flag is 0, a save from after her intro has that at 1,
+    // and her room deletes her asker by it: StaleBossFlags::IntroMendAppear), Bools the death clears with no rule for their value before (King Dodongo's BossAppear).
     // Quests each game keeps (Defeat_Ganon) are not reset by the host: the
     // guest's boss stays as its own save has it, quest and Bools together (no mixed room). On the host its own save
     // holds the alive values: nothing to write.

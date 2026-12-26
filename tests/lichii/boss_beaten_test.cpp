@@ -544,7 +544,7 @@ TEST_CASE("boss beaten: the host's older save, a boss alive in it: the Bools its
             const std::string_view name(b.name);
             const auto it = std::find_if(w.begin(), w.end(), [&](const Write& x) { return x.hash == b.hash; });
             CAPTURE(name);
-            if (b.value && name.ends_with("_BossIn")) {
+            if (b.value && name.ends_with("_BossIn") && !CoopBoss::StaleBossFlags::IsIntroMend(name)) {
                 CHECK(it == w.end());  // the intro: a save from after it has it
             } else if (b.value) {
                 REQUIRE(it != w.end());
@@ -558,6 +558,70 @@ TEST_CASE("boss beaten: the host's older save, a boss alive in it: the Bools its
         CHECK(a.Check(dungeon, true, {}, std::ref(f), kAway).empty());
     }
     CHECK(shared == 8);  // Gohma, King Dodongo, Barinade, Phantom Ganon, Volvagia, Morpha, Bongo Bongo, Twinrova
+}
+
+TEST_CASE("boss beaten: a put-back frees Volvagia's asker only while she is not made (NEXT2-209)") {
+    // Fire Temple room 26 deletes the asker of her appear setting once Dm_FireTemple_BossIn is played: put back with the
+    // intro kept and the appear flag 0 (her death cleared it), the room had no Volvagia and no way to make her.
+    const BeatenSet* s = CoopBossBeaten::ForRoom(4);
+    REQUIRE(s != nullptr);
+    const std::uint32_t intro = coop::protocol::flag_hash("HavePlayedEvent.Dm_FireTemple_BossIn");
+    const std::uint32_t appear = coop::protocol::flag_hash("Enemy_DungeonBoss_Volvagia_BossAppear");
+    const std::string fire(CoopBoss::RoomByIndex(4)->scene);
+    const auto intro_back = [&](const Flags& f) {
+        Apply a;
+        a.HostReset(true);
+        const std::vector<Write> w = a.Check(fire, true, {}, std::ref(f), kAway);
+        CHECK_FALSE(w.empty());  // the death's own Bools
+        return std::any_of(w.begin(), w.end(), [&](const Write& x) { return x.hash == intro && x.value == 0 && x.revert; });
+    };
+    Flags f = BeatenThenReset(*s, s->below.back());
+    CHECK(intro_back(f));
+    f.v[appear] = 1;  // made: her fight is on in this game
+    CHECK_FALSE(intro_back(f));
+    f.v.erase(appear);  // not read
+    CHECK_FALSE(intro_back(f));
+}
+
+TEST_CASE("boss beaten: our own save from after the kill, loaded after the host's reset, is put back again (NEXT2-209)") {
+    // The host loaded a save with the boss alive, our running game was put back; a wipe and Try Again then loaded our
+    // own save, written after the kill: the death's Bools again, the shared quest at the group's step again.
+    CHECK(CoopBossBeaten::ArmsPutBack(true, true, false, false));    // the host's save load
+    CHECK_FALSE(CoopBossBeaten::ArmsPutBack(false, true, false, false));
+    CHECK_FALSE(CoopBossBeaten::ArmsPutBack(false, false, false, true));  // solo, co-op idle
+    CHECK_FALSE(CoopBossBeaten::ArmsPutBack(false, true, true, true));    // a player's own file
+    int rooms = 0;
+    for (const BeatenSet& set : CoopBossBeaten::Sets()) {
+        const CoopBoss::Room* room = CoopBoss::RoomByIndex(set.room);
+        if (!Shared(set) || room == nullptr) {
+            continue;
+        }
+        CAPTURE(set.boss);
+        ++rooms;
+        const std::string dungeon(room->scene);
+        Flags f = BeatenThenReset(set, set.below.back());
+        Apply a;
+        a.HostReset(true);
+        CHECK_FALSE(a.Check(dungeon, true, {}, std::ref(f), kAway).empty());
+        const auto load = [&](std::uint32_t saved_step) {
+            f = BeatenThenReset(set, saved_step);
+            a.Check(std::nullopt, false, {}, std::ref(f), kAway);
+            if (CoopBossBeaten::ArmsPutBack(false, true, false, true)) {
+                a.HostReset(true);
+            }
+        };
+        load(set.step);
+        CHECK(a.Check(dungeon, true, {}, std::ref(f), kAway).empty());  // the group's step is not back yet
+        f.v[set.quest] = set.below.back();
+        const std::vector<Write> w = a.Check(dungeon, true, {}, std::ref(f), kAway);
+        CHECK_FALSE(w.empty());
+        CHECK(std::all_of(w.begin(), w.end(), [](const Write& x) { return x.revert && !x.is_enum; }));
+        // Beaten by the group meanwhile (the record has it): our save stays beaten.
+        load(set.step);
+        const std::vector<std::uint8_t> beaten{set.room};
+        CHECK(a.Check(dungeon, true, beaten, std::ref(f), kAway).empty());
+    }
+    CHECK(rooms == 8);
 }
 
 TEST_CASE("boss beaten: after the host's reset Gohma's warp goes, her intro stays") {
@@ -758,7 +822,8 @@ TEST_CASE("boss beaten: the host reloads before the warp: a guest in the boss ro
             if (b.value && !name.ends_with("_BossIn")) {
                 CHECK(written);  // the warp's flag (Gohma_DefeatBoss) and the death's events: alive again
             } else if (b.value) {
-                CHECK_FALSE(written);  // the intro stays
+                // The intro stays, but Volvagia's (not made here: her room's asker is deleted by it, NEXT2-209).
+                CHECK(written == CoopBoss::StaleBossFlags::IsIntroMend(name));
             }
         }
         CHECK(a.Check(dungeon, true, {}, std::ref(f), kNear, death).empty());  // once
@@ -850,7 +915,7 @@ TEST_CASE("boss beaten: BOSS_ALIVE, quests not shared (LICHII_COOP_QUESTS=0): qu
             const bool written = std::any_of(w.begin(), w.end(), [&](const Write& x) {
                 return !x.is_enum && x.hash == b.hash && x.revert && x.value == 0;
             });
-            CHECK(written == (b.value && !name.ends_with("_BossIn")));
+            CHECK(written == (b.value && (!name.ends_with("_BossIn") || CoopBoss::StaleBossFlags::IsIntroMend(name))));
         }
         CHECK(a.Check(dungeon, true, {}, std::ref(f), kNear, death).empty());  // once
     }

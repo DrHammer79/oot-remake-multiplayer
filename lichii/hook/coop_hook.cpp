@@ -2277,6 +2277,12 @@ public:
                 live_requester_.Want(std::move(name), view.scene.value_or(std::string()), CoopEvery::NowUs(),
                                      CoopBossScenes::Director::kJoinUs);
             }
+            // played-ask-drops: the same, one our save has played before (a retry, a beaten boss): not dropped as played.
+            for (auto& name : CoopBoss::TakeOwnAsks()) {
+                std::lock_guard lock(live_mutex_);
+                live_requester_.WantOwn(std::move(name), view.scene.value_or(std::string()), CoopEvery::NowUs(),
+                                        CoopBossScenes::Director::kJoinUs, 0);
+            }
             // fix-ganon-p2-starter-0144 P1: Ganon's settings through our own body's performer (their flows wait on
             // the starter's anchor: by name alone the follower stayed black).
             for (auto& [name, body] : CoopBoss::TakeBodyAsks()) {
@@ -2552,8 +2558,12 @@ public:
             LOG_INFO(Core, "coop: flags: the host loaded a save: the group follows it");
             CoopObjects::ForgetKeptBreaks();  // locked doors' kept breaks (docs/dungeon.md)
             CoopBoss::ForgetFights(!report.hosting);  // bosses beaten after that save fight again (player report #52)
-            boss_beaten_.HostReset(CoopQuests::On());  // row 138 (4): a boss alive in that save, its own Bools back
             lent_keys_.forget();              // the host's save has its own key counts
+        }
+        // Row 138 (4): a boss alive in the host's save, its own Bools back; again after each load of our own (a save of
+        // ours from after the kill brings them back, NEXT2-209).
+        if (CoopBossBeaten::ArmsPutBack(report.host_reset, report.connected, own_file, report.save_load)) {
+            boss_beaten_.HostReset(CoopQuests::On());
         }
         // Row 360: a kept load (a save behind the group mid-session) keeps the group's state as Try Again does.
         const bool group_kept = report.save_load_retry || report.save_load_kept;
@@ -2812,7 +2822,7 @@ public:
                 const bool ok = CoopBossBeaten::WriteTo(boss_io, w);
                 const CoopBossBeaten::BeatenSet* set = CoopBossBeaten::ForRoom(w.room);
                 if (w.revert) {
-                    LOG_INFO(Core, "coop: boss: {} is alive in the host's save: {} {} {}", set->boss, w.name,
+                    LOG_INFO(Core, "coop: boss: {} is alive for the group: {} {} {}", set->boss, w.name,
                              w.is_enum ? std::string("-> the step before its death") : "= " + std::to_string(w.value),
                              ok ? "(written)" : "(could not write)");
                     continue;

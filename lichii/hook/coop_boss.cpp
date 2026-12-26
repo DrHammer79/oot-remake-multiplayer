@@ -337,6 +337,15 @@ bool StaleBossFlags::IsIntroMend(std::string_view name) {
     return std::any_of(std::begin(kIntroMends), std::end(kIntroMends), [&](const IntroMend& m) { return m.played == name; });
 }
 
+std::optional<std::string_view> StaleBossFlags::IntroMendAppear(std::string_view played) {
+    for (const IntroMend& m : kIntroMends) {
+        if (m.played == played) {
+            return m.appear;
+        }
+    }
+    return std::nullopt;
+}
+
 std::vector<std::string_view> StaleBossFlags::Check(const std::optional<std::string>& scene,
                                                     const std::optional<Vec>& position,
                                                     const std::function<bool(std::string_view)>& is_set,

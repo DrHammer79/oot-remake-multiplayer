@@ -30,11 +30,17 @@ bool EndsWith(std::string_view s, std::string_view suffix) {
 
 // Row 138 (4): the alive value of a set's Bool for a quest at `quest_step` (a step in the set's `below`), or nothing
 // when it is left alone (see Apply::HostReset).
-std::optional<bool> AliveValue(const BeatenSet& set, const BeatenBool& b, std::uint32_t quest_step) {
+std::optional<bool> AliveValue(const BeatenSet& set, const BeatenBool& b, std::uint32_t quest_step,
+                               const std::function<std::optional<std::uint32_t>(std::uint32_t)>& read) {
     const std::string_view name(b.name);
     if (b.value) {
         if (EndsWith(name, "_BossIn")) {
-            return std::nullopt;  // the intro: a save from after it, before the kill, has it
+            // The intro: a save from after it, before the kill, has it. But where the room deletes the boss's asker by
+            // it (Volvagia), such a save has her appear flag too; with that at 0 she could never be made.
+            const std::optional<std::string_view> appear = CoopBoss::StaleBossFlags::IntroMendAppear(name);
+            const std::optional<std::uint32_t> made =
+                appear ? read(coop::protocol::flag_hash(*appear)) : std::nullopt;
+            return made && *made == 0 ? std::optional<bool>(false) : std::nullopt;
         }
         return false;
     }
@@ -272,18 +278,18 @@ std::vector<Write> Apply::Check(const std::optional<std::string>& scene, bool pl
         const BeatenSet* set = ForRoom(room);
         if (set == nullptr || Has(beaten, room)) {
             if (set != nullptr) {
-                Note(room, 200, std::string(set->boss) + ": the put-back after the host's save load ends: beaten "
+                Note(room, 200, std::string(set->boss) + ": the put-back after a save load ends: beaten "
                                                          "again since (the record has it)");
             }
             it = reverts_.erase(it);  // beaten again since the reset: Apply gives the set below
             continue;
         }
         if (InDungeon(room, *scene) && near(room) && (!death_here || death_here(room)) &&
-            !WaitedOut(room, 13, std::string(set->boss) + ": the put-back after the host's save load", now_us, why)) {
+            !WaitedOut(room, 13, std::string(set->boss) + ": the put-back after a save load", now_us, why)) {
             // In (or before) the boss room while our own death of it may run (its event writes the set itself):
             // after it. Row 159: not until we walk out. The shared quest has the host's step at once, so the room's
             // logic shows the boss again live while our warp stays up (a mix); the Bools go back there too.
-            Note(room, 1, std::string(set->boss) + ": the put-back after the host's save load waits: our own death "
+            Note(room, 1, std::string(set->boss) + ": the put-back after a save load waits: our own death "
                                                    "of it may run here (in its area)");
             ++it;
             continue;
@@ -291,7 +297,7 @@ std::vector<Write> Apply::Check(const std::optional<std::string>& scene, bool pl
         Unwait(room);
         const std::optional<std::uint32_t> step = read(set->quest);
         if (!step) {
-            Note(room, 2, std::string(set->boss) + ": the put-back after the host's save load waits: its quest is "
+            Note(room, 2, std::string(set->boss) + ": the put-back after a save load waits: its quest is "
                                                    "not read");
             ++it;  // unread: the next frame
             continue;
@@ -301,14 +307,14 @@ std::vector<Write> Apply::Check(const std::optional<std::string>& scene, bool pl
             // not dropped: the host's step reaches our quest through the flag watcher's store, maybe a frame
             // after the reset is seen; a drop at that first read left the guest's warp up while the shared quest,
             // set a moment later, made the boss again. Only a later reset or the boss beaten again ends it.
-            Note(room, 3, std::string(set->boss) + ": after the host's save load its quest reads beaten: our "
+            Note(room, 3, std::string(set->boss) + ": after a save load its quest reads beaten: our "
                                                    "flags stay (until it reads alive)");
             ++it;
             continue;
         }
         it = reverts_.erase(it);
         for (const BeatenBool& b : set->bools) {
-            const std::optional<bool> alive = AliveValue(*set, b, *step);
+            const std::optional<bool> alive = AliveValue(*set, b, *step, read);
             const std::optional<std::uint32_t> now = read(b.hash);
             if (alive && now && (*now != 0) != *alive) {
                 out.push_back(Write{room, b.hash, false, *alive ? 1u : 0u, b.name, true});
@@ -352,7 +358,7 @@ std::vector<Write> Apply::Check(const std::optional<std::string>& scene, bool pl
         // now." and a warp into the boss room); the boss's own appear event sets it when the fight starts again.
         const std::uint32_t back = CoopQuests::OutOfFight(set->quest, set->below.back());
         for (const BeatenBool& b : set->bools) {
-            const std::optional<bool> alive_value = AliveValue(*set, b, back);
+            const std::optional<bool> alive_value = AliveValue(*set, b, back, read);
             const std::optional<std::uint32_t> now = read(b.hash);
             if (alive_value && now && (*now != 0) != *alive_value) {
                 out.push_back(Write{room, b.hash, false, *alive_value ? 1u : 0u, b.name, true});
@@ -556,6 +562,10 @@ void Apply::Reset() {
 
 bool OwnLoadClears(bool hosting, bool save_load, bool retry) {
     return hosting && save_load && !retry;
+}
+
+bool ArmsPutBack(bool host_reset, bool connected, bool own_file, bool save_load) {
+    return host_reset || (connected && !own_file && save_load);
 }
 
 std::optional<std::uint32_t> Read(const GameIo& io, std::uint32_t hash) {
