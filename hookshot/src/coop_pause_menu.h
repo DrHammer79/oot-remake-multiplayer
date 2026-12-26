@@ -202,7 +202,8 @@ struct Request {
                       kToTitle,       // guest-leave-to-title-0153: the Title screen row
                       // design-ingame-bug-report-0153: the Report a problem page opened; its Send (report_draft()); its
                       // Cancel (the draft is empty by then; `text` "close": the key had opened it, the window closes)
-                      kReportOpen, kReportSend, kReportCancel
+                      kReportOpen, kReportSend, kReportCancel,
+                      kRaceStart, kRaceStop, kRaceGoal   // the race clock (coop_race_clock.h); kRaceGoal: text "0".."2"
     };
     Kind kind = Kind::kHost;
     std::string text;
@@ -280,6 +281,8 @@ struct Session {
     bool party_wait = false;   // wait for the party in this session (CoopPartyWait::On)
     bool gold_own = false;   // Gold Skulltulas not shared in this session (CoopGoldMode::InForce)
     bool race = false;       // race mode in this session (CoopRaceMode::InForce)
+    bool race_running = false;    // a race is on (CoopRaceClock::Now)
+    int race_goal = 0;            // the host's pick for the next race (CoopRaceClock::Goal)
     bool floor_switches = true;   // shared floor switches in this session (CoopSwitchStandMode::InForce)
     bool pickups_shared = false;  // the host's item pickup rule in this session (CoopPickupShare::Setting)
     bool pause_world = false;     // the world runs in menus in this session (CoopPauseWorldMode::InForce)
@@ -718,7 +721,8 @@ private:
         kJoinUnsaved,   // design-join-in-game-save-first-0153: Join a game's Join without saving
         kToTitle,       // guest-leave-to-title-0153: the first page's Title screen, still in a friend's save
         // design-ingame-bug-report-0153
-        kOpenReport, kReportAbout, kReportWith, kReportText, kReportPicture, kReportWhat, kReportSend, kReportCancel
+        kOpenReport, kReportAbout, kReportWith, kReportText, kReportPicture, kReportWhat, kReportSend, kReportCancel,
+        kRaceGoal, kRaceStart    // the race clock's rows under Race mode
     };
     struct Line;   // a row, what it does and its help
     std::vector<Line> Lines() const;

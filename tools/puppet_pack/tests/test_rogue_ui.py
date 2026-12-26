@@ -185,10 +185,11 @@ class P2LayoutTest(unittest.TestCase):
     def test_hud_messages(self):
         out = msbt.read(ru.hud_messages(make_msbt([("0000", "0:00"), (ru.HUD_LINE_SOURCE, "New Record!")])))
         for i in range(ru.HUD_LINES):
-            self.assertEqual(out.text(ru.HUD_LINE % i), ["New Record!"])   # (the game's own words, no new text)
+            self.assertEqual(out.text(ru.HUD_LINE % i), [" "])   # (blank until written: never "New Record!")
+        self.assertEqual(out.text(ru.HUD_RACE_LINE), [" "])
         self.assertEqual(out.text("0000"), ["0:00"])
         with self.assertRaises(ru.RogueUiError):
-            ru.hud_messages(make_msbt([("0000", "0:00")]))
+            ru.hud_messages(b"not a message file")
 
 
 class TablesTest(unittest.TestCase):
@@ -369,10 +370,14 @@ class GameFilesTest(unittest.TestCase):
         hud_ed = snail_uiedit.Editor(snail_layout.Layout(bytes(hud)))
         colours = snail_uiedit.palette(hud_ed.lay)
         text = {k.text: colours[m.get("<I", 0x28)[0]] for k, m, *_ in hud_ed.dict_items(0x40)}
-        for i in range(ru.HUD_LINES):
+        for i in range(ru.HUD_LINES + 1):
             for got, want in zip(text[ru.HUD_LINE % i], ru.HUD_LINE_LIGHT):
                 self.assertAlmostEqual(got, want, places=5)
         self.assertLess(max(text[ru.HUD_LINE_SOURCE][:3]), 0.05)
+        # A413: a dark back under each line, stored hidden; the race clock's third line where the third line was
+        for i in range(ru.HUD_LINES + 1):
+            self.assertTrue(hidden(hud, ru.HUD_BACK % i), i)
+        self.assertEqual(fs.origin(hud, ru.HUD_RACE_LINE), ru.hud_places(hud)[-1])
         # Phase 1 icons: the HUD's own item button copied info["hud_icons"] times, stored hidden, in a row where the
         # picks line was; the picks line at its right end; the bar under the row.
         n = info["hud_icons"]

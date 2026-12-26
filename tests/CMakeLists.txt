@@ -402,6 +402,7 @@ add_executable(coop_tests
   lichii/mod_data_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_mod_data.cpp
   lichii/gold_mode_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_gold_mode.cpp
   lichii/own_record_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_own_record.cpp
+  lichii/race_clock_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_race_clock.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_race_mode.cpp
   lichii/switch_stand_mode_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_switch_stand_mode.cpp
   lichii/pause_world_mode_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_pause_world_mode.cpp
