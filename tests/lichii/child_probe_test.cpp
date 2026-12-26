@@ -157,7 +157,7 @@ TEST_CASE("child slot: a copy maker's own fill is stopped at the create, by the 
     }
 }
 
-// The rule takes 12 boss parts off the slots and nothing else: every other child a maker holds still goes by its slot.
+// The rule takes Barinade's 3 parts off the slots and nothing else: every other child a maker holds still goes by its slot.
 TEST_CASE("child slot: a normal room's enemies and a boss's fight-made children keep their slots") {
     using CoopChildProbe::IsEachGamesOwn;
     for (const std::string_view n :
@@ -166,10 +166,15 @@ TEST_CASE("child slot: a normal room's enemies and a boss's fight-made children 
           "Enemy_DungeonBoss_Gohma_Egg", "Enemy_DungeonBoss_Dodongo_SpawnBabyDodongo", "Enemy_Shabom_BigOctoChild",
           "Enemy_DungeonBoss_Dodongo_Attention_RollingCenter",  // (made anew for each roll)
           "Enemy_MiddleBoss_Poe_Meg_Dummy", "Enemy_MiddleBoss_FlareDancer_FireBody",
-          "Enemy_DungeonBoss_Morpha_Tentacle"}) {
+          "Enemy_DungeonBoss_Morpha_Tentacle",
+          // Other bosses' parts keep their slots (the order rule was never shown in a game for them).
+          "Enemy_DungeonBoss_BongoBongo_LeftHand", "Enemy_DungeonBoss_BongoBongo_RightHand",
+          "Enemy_DungeonBoss_Dodongo_Attention", "Enemy_DungeonBoss_Ganon_Attention",
+          "Enemy_DungeonBoss_Ganon_LegAttention", "Enemy_DungeonBoss_Morpha_Attention",
+          "Enemy_DungeonBoss_Morpha_Attention_Spin", "Enemy_MiddleBoss_BigOcto_Attention", "Enemy_PhantomGanonHorse"}) {
         CAPTURE(n);
         CHECK(CoopChildProbe::IsHolderChild(n));
         CHECK_FALSE(IsEachGamesOwn(n));
     }
-    CHECK(std::size(CoopChildProbe::kEachGamesOwn) == 12);
+    CHECK(std::size(CoopChildProbe::kEachGamesOwn) == 3);
 }
