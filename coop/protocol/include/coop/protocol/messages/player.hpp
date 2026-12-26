@@ -157,6 +157,7 @@ struct NaviSample {
   std::uint8_t flags = 0;                     // kNaviShown; other bits refused
   Vec3 offset{};
   Quat rotation{0.0f, 0.0f, 0.0f, 1.0f};
+  std::uint64_t time_us = 0;  // server time, 0: at once (base.hpp kEventTimeRangeUs)
   bool operator==(const NaviSample&) const = default;
 };
 
@@ -591,6 +592,7 @@ struct LinkSound {
   std::uint8_t player_number = kPlayerSelf;  // 0 from a client, 1 to 16 relayed
   std::string name;                          // the asset's name
   std::uint8_t piece = 0;                    // 0 the Link; kLinkEffectNavi (declared below) her Navi's voice
+  std::uint64_t time_us = 0;  // server time, 0: at once (base.hpp kEventTimeRangeUs)
   bool operator==(const LinkSound&) const = default;
 };
 // LINK_EFFECT (501, row 310): an effect the game itself started on the
@@ -613,6 +615,7 @@ struct LinkEffect {
   std::uint8_t flags = 0;                    // kLinkEffectEnd
   std::string name;                          // the effect's key
   std::uint8_t piece = 0;                    // 0 the Link; 1 to kLinkEffectPieces a held slot + 1; kLinkEffectNavi
+  std::uint64_t time_us = 0;  // server time, 0: at once (base.hpp kEventTimeRangeUs)
   bool operator==(const LinkEffect&) const = default;
 };
 inline bool valid_link_sound_name(std::string_view name) {
@@ -636,6 +639,7 @@ struct RogueWave {
   Vec3 start{};
   Vec3 end{};
   std::uint8_t lean = 0;  // how the band leans, as the blade did: 1 to 255 for -90 to 90 degrees; 0: not known
+  std::uint64_t time_us = 0;  // server time, 0: at once (base.hpp kEventTimeRangeUs)
   bool operator==(const RogueWave&) const = default;
 };
 

@@ -657,12 +657,14 @@ struct ObjectPresent {
   bool operator==(const ObjectPresent&) const = default;
 };
 
-// OBJECT_OWNER (server only): who owns an object now. owner 0: nobody.
+// OBJECT_OWNER (server only): who owns an object now. owner 0: nobody. `state` (protocol 33, design-sync-all-0152): the
+// object's newest state with it, for a game that needs a copy; none: only the owner.
 struct ObjectOwner {
   ObjectId id;
   std::uint8_t owner = 0;
   std::uint16_t epoch = 0;
   std::uint32_t group = 0;  // 0: none
+  std::optional<ObjectState> state{};
   bool operator==(const ObjectOwner&) const = default;
 };
 
@@ -1062,6 +1064,7 @@ struct EnemySound {
   std::uint8_t player_number = kPlayerSelf;  // 0 from a client, 1 to 16 relayed
   ObjectId id;                               // the shared enemy
   std::string name;                          // the asset's name
+  std::uint64_t time_us = 0;  // server time, 0: at once (base.hpp kEventTimeRangeUs)
   bool operator==(const EnemySound&) const = default;
 };
 
