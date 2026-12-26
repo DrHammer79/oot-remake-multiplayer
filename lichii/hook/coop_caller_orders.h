@@ -79,6 +79,8 @@ inline constexpr int kSwitchLook = 101;     // switch-look: another player's pre
 
 inline constexpr int kSavedFights = 100;   // A256: a save's quest steps put right with no session (coop_hook.cpp)
 inline constexpr int kBossFields = 106;     // fix-twinrova-field: the fields the owner's boss shots left (coop_boss_fields.h); 102 to 105 are other branches'
+inline constexpr int kArmCut = 102;         // NEXT2-215: Barinade's arm cut before we came (coop_arm_cut.h)
+inline constexpr int kPartItems = 103;      // NEXT2-342: which item of her holder each of Barinade's parts is (coop_arm_cut.h)
 
 inline constexpr std::array kAll{kSpawn,     kShotReflect, kFairy,       kMover,     kDrops,   kGrass,        kTime,
                                  kSwitchStand, kBrainState, kBossTable, kBossOrders, kLiftRide,    kDbnoBody,  kSwitchShare, kBossRooms, kBossShots, kBossShooter, kBossAim, kHorseLives, kEventResult, kEyeSwitch,
@@ -87,7 +89,7 @@ inline constexpr std::array kAll{kSpawn,     kShotReflect, kFairy,       kMover,
                                  kHeldGravity, kLiftHeldStill, kPvpStun, kHookState, kFormScream, kHvProbe, kHvGame, kHvSpirit, kSwordEquip,
                                  kRogueEffects, kFormSwapEffect, kFormSwapCopies, kEnemySound, kBossGuard, kBurnLook, kTorchFlame,
                                  kObstacleEnd, kGsItem,   kBossLook, kRogueFx, kRoguePropFlame,
-                                 kRogueChestLid, kSavedFights, kSwitchLook, kTimeBlock, kBossFields};
+                                 kRogueChestLid, kSavedFights, kSwitchLook, kTimeBlock, kArmCut, kPartItems, kBossFields};
 
 constexpr bool Unique() {
     for (std::size_t i = 0; i < kAll.size(); ++i) {
