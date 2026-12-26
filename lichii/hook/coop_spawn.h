@@ -1123,6 +1123,9 @@ inline std::optional<std::uint64_t> LinkToTell(bool scene, bool session, std::op
 }
 // Present thread: a frame with no session and no Trial run (LocalFrameOff): nobody tells our Link (ForgetOurLink).
 void NoTeller();
+// Present thread: a frame with no session and Enemy forms on (LocalFrameOff): the director makes the form's body, so
+// it is told the scene, our own event and our Link's actor (0: none, its creates wait), as Frame tells them.
+void SoloTell(const std::optional<std::string>& scene, std::uint64_t link);
 // Registers the director with the svc cave once (the spawn sync and the
 // shared enemies' rolled copies both use it).
 void UseDirector();

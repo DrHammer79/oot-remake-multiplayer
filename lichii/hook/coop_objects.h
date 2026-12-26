@@ -95,6 +95,9 @@ std::optional<std::uint64_t> OurLiveLinkActor(Guest& guest) {
     const auto link = OurLinkActor();
     return link && CoopActorLive::LiveIn(guest, *link) ? link : std::nullopt;
 }
+// True while the session's walk gives the hits queued for our Link (HurtOurLink). False with no session, also in a
+// Trial run played alone, which notes our Link but gives no queued hit. Any thread.
+bool OurLinkTakesHits();
 // The actor in 'actor''s equipment slot 'slot' (0: the sword hand; 0..7 the hand slots) while present, else 0. Any
 // thread with a guest (design-rogue-item-upgrades-0144: the pieces our Link holds name his hits).
 std::uint64_t HeldPiece(CoopPuppet::Guest& guest, std::uint64_t actor, std::uint32_t slot);
