@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "coop_boss_aim.h"  // design-boss-target-steer-0142 P1
 #include "coop_boss_rally.h"  // fix-phantom-ganon-rally-0152: HasRally
+#include "coop_boss_fights.h"  // boss-group-hits: whether the boss's fight has the multiplayer changes
 #include "coop_boss_group.h"  // boss-group-hits: who hit our boss
 #include "coop_boss_sisters_hold.h"
 #include "coop_boss_ask.h"  // design-boss-event-flag-0142 P1
@@ -4573,7 +4574,8 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
             }
             const bool late_ours = o.unread_hit_at != 0 && o.own_shot_end_at != 0 && now_us - o.unread_hit_at <= kUnreadHitUs &&
                                    now_us - o.own_shot_end_at <= kUnreadHitUs &&
-                                   !(shot_hit_near_ && shot_hit_near_(s.position, now_us));
+                                   !(shot_hit_near_ && shot_hit_near_(s.position, now_us)) &&
+                                   CoopBossFights::TheFights().On(o.name);  // (option off: the old reading)
             if (((s.own_hit && ours_hit) || late_ours) && fell == 0 && stepped.value_or(0) == 0 && held == 0 &&
                 o.zero_hit_at == 0) {
                 // design-enemy-sync phase 4 (step 1, N4): our game's own hit on a copy of another player's plain
