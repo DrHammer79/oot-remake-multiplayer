@@ -1196,7 +1196,7 @@ constexpr Entry kzh_Hans[] = {
     {"New Game+ off.", "新游戏+：关"},
     {"New Game+ {}: start a new file to play it (your hearts carry over).", "新游戏+ {}：开个新存档才能玩（心数会带过去）。"},
     {"Left and Right: less or more of it, {} a press (0 to 255).", "左右键：调小或调大，每按一次 {}（0 到 255）。"},
-    {"The microphone your voice is recorded from. Default: the one Longshot's Insert menu chooses (Gameplay: Microphone), the Ocarina's too. Left and Right go through the microphones plugged in now. One unplugged: the others hear nothing until it is back.", "录音用的麦克风。默认跟随游戏设置的麦克风；陶笛也用它。左右键试选。"},
+    {"The microphone your voice is recorded from. Default: the one set in Longshot. Left and Right change it.", "录音用的麦克风。默认跟随游戏设置的麦克风；陶笛也用它。左右键试选。"},
     // (0.11.8's screens, DrHammer79's PR #308: the Multiplayer page, co-op's menu, the Original game switch)
     {"Co-op failed", "联机失败"},
     {"Turned away", "被拒"},
@@ -2643,7 +2643,7 @@ constexpr Entry kzh_Hant[] = {
     {"New Game+ off.", "新遊戲+：關"},
     {"New Game+ {}: start a new file to play it (your hearts carry over).", "新遊戲+ {}：開個新存檔才能玩（心數會帶過去）。"},
     {"Left and Right: less or more of it, {} a press (0 to 255).", "左右鍵：調小或調大，每按一次 {}（0 到 255）。"},
-    {"The microphone your voice is recorded from. Default: the one Longshot's Insert menu chooses (Gameplay: Microphone), the Ocarina's too. Left and Right go through the microphones plugged in now. One unplugged: the others hear nothing until it is back.", "錄音用的麥克風。預設跟隨遊戲設定的麥克風；陶笛也用它。左右鍵試選。"},
+    {"The microphone your voice is recorded from. Default: the one set in Longshot. Left and Right change it.", "錄音用的麥克風。預設跟隨遊戲設定的麥克風；陶笛也用它。左右鍵試選。"},
     // (0.11.8's screens, DrHammer79's PR #308: the Multiplayer page, co-op's menu, the Original game switch)
     {"Co-op failed", "連線失敗"},
     {"Turned away", "被拒"},

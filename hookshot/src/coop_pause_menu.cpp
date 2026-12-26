@@ -1626,9 +1626,8 @@ std::vector<Menu::Line> Menu::Lines() const {
         }
         if (options_.voice && !local_seat_ && microphones_) {
             out.push_back({Choice("Microphone", MicWords(options_.voice_mic, *microphones_, voice_words_)), Act::kMic,
-                           "The microphone your voice is recorded from. Default: the one Longshot's Insert menu "
-                           "chooses (Gameplay: Microphone), the Ocarina's too. Left and Right go through the "
-                           "microphones plugged in now. One unplugged: the others hear nothing until it is back."});
+                           "The microphone your voice is recorded from. Default: the one set in Longshot. Left and "
+                           "Right change it."});
         }
         if (options_.voice && !local_seat_) {
             // The table's words around the key (data), put together here: "Push to
