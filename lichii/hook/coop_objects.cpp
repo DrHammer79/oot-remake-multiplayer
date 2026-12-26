@@ -6172,6 +6172,9 @@ public:
         if (send.empty()) {
             return;
         }
+        for (auto& m : send) {  // design-sync-all-0152 SW: breaks, hits, cuts and doors say when, by the samples' stamp
+            if (std::uint64_t* const event = coop::protocol::event_time(m)) *event = server_now_us;
+        }
         session->with_client([&](coop::net::Client& c) {
             for (const auto& m : send) {
                 const bool sent = c.send(m);
@@ -13104,9 +13107,10 @@ private:
             for (const auto& d : CoopCopyDelay::Instance().TakeStats()) {
                 // build-sync-enemies-0144 P3: each owner's enemy copies' delay and why.
                 LOG_INFO(Core, "coop: objects: copy delay player {}: extra {} ms, {} samples late avg {} max {} ms, "
-                               "spacing avg {} max {} ms, starved {} of {} draws, raised {} lowered {}",
+                               "spacing avg {} max {} ms, starved {} of {} draws, raised {} lowered {}; shown {} ms late",
                          d.owner, d.extra_us / 1000, d.samples, d.late_avg_us / 1000, d.late_max_us / 1000,
-                         d.spacing_avg_us / 1000, d.spacing_max_us / 1000, d.starved, d.shows, d.raises, d.lowers);
+                         d.spacing_avg_us / 1000, d.spacing_max_us / 1000, d.starved, d.shows, d.raises, d.lowers,
+                         CoopObjects::Sync::ShownDelayUs(d.owner) / 1000);
             }
             if (const auto [started, skipped] = TheMover().TakeNodeStarts(); started + skipped > 0) {
                 LOG_INFO(Core, "coop: world: push node starts run {}, skipped {} (block gone, another "

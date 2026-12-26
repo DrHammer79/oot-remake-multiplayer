@@ -4014,6 +4014,7 @@ void Session::on_grass_cut(ConnectionId id, Connection& c, GrassCut& cut,
   auto& cuts = grass_[cut.scene];
   if (cuts.size() >= kMaxGrassCuts) cuts.pop_front();
   cuts.push_back(cut);
+  cuts.back().time_us = 0;  // (kept for a later player: it applies at once, design-sync-all-0152 SW)
   send_to_scene(cut.scene, id, kChannelSession, cut);
   ++stats_.relayed;
   ++stats_.grass_relayed;

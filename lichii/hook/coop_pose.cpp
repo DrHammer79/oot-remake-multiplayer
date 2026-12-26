@@ -20,6 +20,7 @@
 #include "coop_fairy.h"
 #include "coop_puppet.h"
 #include "coop_show_delay.h"
+#include "coop_smooth_stats.h"  // design-sync-all-0152 S0
 
 namespace CoopPose {
 
@@ -737,7 +738,59 @@ std::optional<Pose> Track::At(std::uint64_t now_ms, std::uint64_t delay_ms) cons
     return Blend(*older_, *newest_, t);
 }
 
-std::optional<float> Evenness::Step(const Pose& shown, std::uint64_t now_ms, int* moving) {
+Track::Shown Track::ShownAt(std::uint64_t now_ms, std::uint64_t delay_ms) const {
+    Shown out{this, 0, false};
+    if (timed_.empty()) {
+        // By arrival (At): the newest is reached one interval after it came.
+        out.late = newest_ && (!older_ || newest_ms_ <= older_ms_ ||
+                               now_ms - std::min(now_ms, newest_ms_) >= newest_ms_ - older_ms_);
+        return out;
+    }
+    const std::uint64_t show = now_ms - std::min(now_ms, delay_ms);
+    while (out.i + 1 < timed_.size() && show >= timed_[out.i + 1].first) ++out.i;
+    out.late = show > timed_.back().first;
+    return out;
+}
+
+Track::Hold Track::Shown::Why(std::uint16_t bone) const {
+    if (late) return Hold::late;
+    if (track == nullptr) return Hold::at_rest;
+    for (const std::size_t k : {i, i + 1}) {
+        if (!track->SentIn(k, bone) && track->timed_sent_[k]->size() >= kRoomBones) return Hold::not_in_pose;
+    }
+    return Hold::at_rest;
+}
+
+namespace {
+
+// The turn from the chord |a - b| (b on a's side): acos of the dot product reads every turn under ~0.7 mrad as 0 in
+// float, a moving bone as a held one.
+float ChordOf(const Quat& a, const Quat& b) {
+    const float sign = a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3] < 0.0f ? -1.0f : 1.0f;
+    float chord = 0.0f;
+    for (std::size_t k = 0; k < 4; ++k) {
+        const float d = a[k] - sign * b[k];
+        chord += d * d;
+    }
+    return std::sqrt(chord);
+}
+float TurnOfChord(float c) { return 4.0f * std::asin(std::min(c / 2.0f, 1.0f)); }
+
+}  // namespace
+
+std::optional<float> MostTurn(const Pose& a, const Pose& b) {
+    if (a.skeleton != b.skeleton) return std::nullopt;
+    std::optional<float> most;
+    for (const BonePose& x : a.bones) {
+        const BonePose* y = FindBone(b, x.bone);
+        if (y == nullptr || !x.rotation || !y->rotation) continue;
+        const float turn = TurnOfChord(ChordOf(*x.rotation, *y->rotation));
+        if (std::isfinite(turn)) most = std::max(most.value_or(0.0f), turn);
+    }
+    return most;
+}
+
+std::optional<float> Evenness::Step(const Pose& shown, std::uint64_t now_ms, int* moving, const Track::Shown* why) {
     if (start_ms_ == 0 || now_ms < start_ms_) start_ms_ = now_ms;
     const std::uint64_t dt = last_ms_ != 0 && now_ms > last_ms_ ? now_ms - last_ms_ : 0;
     // carry-smooth-0121 (b): a gap of kEvenGapMs or more is no frame step: the puppet was not written meanwhile (carried:
@@ -745,33 +798,35 @@ std::optional<float> Evenness::Step(const Pose& shown, std::uint64_t now_ms, int
     // the gap counted as a jump at once (rc11 B 8392 'raw 6.13, jumps 33.2/s' = ~141 bones in one step after a carry).
     // It starts again, as a puppet coming into view does.
     if (last_ && SameBones(*last_, shown) && dt > 0 && dt < kEvenGapMs) {
-        held_.resize(shown.bones.size(), static_cast<std::uint8_t>(kNotMoved));
+        held_.resize(shown.bones.size());
         float change = 0.0f;
         for (std::size_t i = 0; i < shown.bones.size(); ++i) {
             const auto& a = shown.bones[i].rotation;
             const auto& b = last_->bones[i].rotation;
             if (a && b) {
-                // The turn from the chord |a - b| (b on a's side): acos of the dot product reads
-                // every turn under ~0.7 mrad as 0 in float, a moving bone as a held one.
-                const float sign = (*a)[0] * (*b)[0] + (*a)[1] * (*b)[1] + (*a)[2] * (*b)[2] + (*a)[3] * (*b)[3] < 0.0f
-                                       ? -1.0f
-                                       : 1.0f;
-                float chord = 0.0f;
-                for (int k = 0; k < 4; ++k) {
-                    const float d = (*a)[k] - sign * (*b)[k];
-                    chord += d * d;
-                }
-                const float c = std::sqrt(chord);
-                const float turn = 4.0f * std::asin(std::min(c / 2.0f, 1.0f));
+                const float c = ChordOf(*a, *b);
+                const float turn = TurnOfChord(c);
                 change += turn;
                 const bool same = c < kHeldChord;  // a held copy (Fill), to float rounding of its blend
                 // Only a bone that moved, was held, then moved: the first move after a (re)start
                 // (a puppet coming into view) is not a stair-step.
-                if (!same && held_[i] != kNotMoved && held_[i] >= kJumpHeldFrames && turn > kJumpRad) ++jumps_;
+                Held& h = held_[i];
+                if (!same && h.moved && h.ms >= kJumpHeldMs && turn > kJumpRad) {
+                    if (why == nullptr) {
+                        ++jumps_;
+                    } else if (h.why == Track::Hold::late) {
+                        ++jumps_;
+                        ++late_;
+                    } else if (h.why == Track::Hold::not_in_pose && h.ms <= kEvenGapMs) {
+                        ++jumps_;
+                        ++not_in_pose_;
+                    }
+                }
                 if (!same) {
-                    held_[i] = 0;
-                } else if (held_[i] != kNotMoved) {
-                    held_[i] = static_cast<std::uint8_t>(std::min(held_[i] + 1, kNotMoved - 1));
+                    h = Held{true, Track::Hold::at_rest, 0};
+                } else if (h.moved) {
+                    h.ms += dt;
+                    if (why != nullptr) h.why = why->Why(shown.bones[i].bone);
                 }
             }
         }
@@ -786,7 +841,7 @@ std::optional<float> Evenness::Step(const Pose& shown, std::uint64_t now_ms, int
     } else {
         last_change_ = 0.0f;
         last_rate_ = 0.0f;
-        held_.assign(shown.bones.size(), static_cast<std::uint8_t>(kNotMoved));
+        held_.assign(shown.bones.size(), Held{});
     }
     last_ = shown;
     last_ms_ = now_ms;
@@ -796,6 +851,8 @@ std::optional<float> Evenness::Step(const Pose& shown, std::uint64_t now_ms, int
     report_.raw = moving_ ? raw_sum_ / static_cast<float>(moving_) : 0.0f;
     report_.moving = moving_;
     report_.jumps_per_s = static_cast<float>(jumps_) / seconds;
+    report_.jumps_not_in_pose = std::exchange(not_in_pose_, 0);
+    report_.jumps_late = std::exchange(late_, 0);
     if (moving != nullptr) *moving = moving_;
     sum_ = 0.0f;
     raw_sum_ = 0.0f;
@@ -1704,14 +1761,21 @@ Wrote WriteFor(State& s, CoopPuppet::Guest& guest, std::uint8_t number, std::uin
     } else {
         const auto& tracks = s.tracks[number];
         const auto it = tracks.find(id);
+        Track::Shown why;  // design-sync-all-0152 S0
         // puppet-anim (#36/#41): a track whose poses stopped is not written on: its last
         // pose held for ever was the puppet stuck in one animation. Its AS commands drive it.
         if (it != tracks.end() && now_ms - std::min(now_ms, it->second.last_ms()) < kFreshMs) {
-            pose = it->second.At(now_ms, CoopShowDelay::Us(number) / 1000);
+            const std::uint64_t delay_ms = CoopShowDelay::Us(number) / 1000;
+            pose = it->second.At(now_ms, delay_ms);
+            if (body) why = it->second.ShownAt(now_ms, delay_ms);
         }
         int moving = 0;
-        const std::optional<float> u = pose && body ? s.evenness[number].Step(*pose, now_ms, &moving) : std::nullopt;
+        const std::optional<float> u =
+            pose && body ? s.evenness[number].Step(*pose, now_ms, &moving, &why) : std::nullopt;
         if (u) {
+            const EvenReport& e = s.evenness[number].Last();
+            CoopSmoothStats::Instance().Limbs(static_cast<std::uint64_t>(e.jumps_not_in_pose),
+                                              static_cast<std::uint64_t>(e.jumps_late));
             // jitter-3's proof line: how even the limbs move (0 even), and by which clock.
             // idle-twitch: and how many slow (idle) bones are being eased over their send gap.
             // puppet-smooth: by frame time, the old per-frame number, the held-then-jumped bones,
@@ -2151,6 +2215,9 @@ void PublishPoses() {
     CoopMemProbe::TrimToLive(s.not_built_said, CoopMemProbe::kNoteCap,
                              [&s](std::uint64_t a) { return s.built_counts.count(a) != 0; });
     for (const auto& [actor, c] : s.built_counts) {
+        if (!c.copy && c.number != 0 && c.built != 0 && c.built < c.published) {
+            CoopSmoothStats::Instance().LimbsPutBack(c.published - c.built);  // design-sync-all-0152 S0
+        }
         if (c.published == 0 || c.built != 0 || !s.not_built_said.insert(actor).second) continue;
         if (s.log) {
             s.log("pose: P" + std::to_string(c.number) + "'s " + (c.model.empty() ? std::string("?") : c.model) +
