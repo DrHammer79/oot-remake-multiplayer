@@ -5404,7 +5404,7 @@ public:
             PlanTokens(enemies);
             PlanRaised(enemies);
             PlanBrood(r, self, server_now_us, seen, enemies);
-            PlanHands(r, self, server_now_us, seen, enemies);
+            PlanHands(r, *scene, self, server_now_us, seen, enemies);
             CoopSpawn::TheDirector().SetEnemies(main_, std::move(enemies));
         }
         for (const auto& note : sync_.TakeNotes()) {
@@ -10396,8 +10396,8 @@ private:
     }
     // Bongo Bongo's small hands in a multiplayer fight (coop_bongo_hands.h): the game that runs him makes them; every
     // game takes off those it runs that held a player too long, and all it runs once he is dead or gone.
-    void PlanHands(Reader& r, std::uint8_t self, u64 server_now_us, const std::vector<Seen>& seen,
-                   std::vector<CoopSpawn::Copy>& enemies) {
+    void PlanHands(Reader& r, const std::string& scene, std::uint8_t self, u64 server_now_us,
+                   const std::vector<Seen>& seen, std::vector<CoopSpawn::Copy>& enemies) {
         namespace H = CoopBongoHands;
         // (the game's start place is the drum's middle; the room table's centre is 15 m off it, towards him)
         const CoopBoss::Vec& start = CoopBoss::Rooms()[H::kRoom].arrive;
@@ -10419,6 +10419,9 @@ private:
             CoopEnhance::End(fight);
             hands_over_ = std::exchange(hands_fight_, false);
             hands_.Reset();
+        }
+        if (scene != std::exchange(hands_scene_, scene) && bongo == nullptr) {
+            hands_over_ = false;  // another scene: a small hand there is none of his
         }
         if (!hands_fight_ && !hands_over_) {
             return;
@@ -13459,7 +13462,8 @@ private:
     std::vector<LifeWrite> hands_go_;       // those to take off, for this walk's life writes
     bool hands_seen_boss_ = false;
     bool hands_fight_ = false;              // the fight has them
-    bool hands_over_ = false;               // he is dead or gone: those left go
+    bool hands_over_ = false;               // he is dead or gone: those left go, while we are in his scene
+    std::string hands_scene_;
     CoopGohmaBrood::Scaler brood_params_;   // her larvae's speeds and rests, put back after the fight
     CoopDifficulty::Horde horde_;    // difficulty: the night horde we made beside our own rolls
     // Trial of Courage P0 (coop_rogue_spawn.h): only with LICHII_COOP_ROGUE_DEV=1; off, none of these is touched.
