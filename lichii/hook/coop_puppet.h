@@ -196,6 +196,24 @@ inline constexpr std::uint32_t kBootsKind = 9;
 // Randomizer seed), so BootsLiveByte never found it and no co-op copy wore boots. Checked against the lists
 // themselves: PlayerStatus (0x060890b0) member 0x8fc90019 names Bool 0x68a50809 in each of them.
 inline constexpr std::uint32_t kBootsWriteFlag = 0x68a50809;
+// fix-puppet-gear-unmakeable-0152 (main.flat 1.1.1): when the equip call returns 0. Kinds 0, 1, 5 and 6 (they have a
+// hand slot): the slot already holds that very piece in that state (0x2df8160), or the create below. Every other kind
+// (armor, accessories, tools) skips that check (0x2df7bdc), so its 0 is always a create the game refused: 0x372a70
+// left no request in the piece's cell (0x2df8c34). That create looks the name up in the actor-parameter manager
+// M = [[main+0x4c7e238]] (0x2bbd90), which makes ONE record per name asked for and keeps it: a table of
+// [M+0x7c] u32 name hashes (Murmur3, seed 0; 0 empty; linear probe) at [M+0x68] beside s16 record numbers at [M+0x70],
+// the records ([M+0xa0] of them, 0xd8 each) at [M+0xa8]: +0x14 the name (char[0x40]), +0xc8 its ActorInfo row
+// (0x5b3f2c), 0 when the table the game reads has none. A name with no row is refused every time (0x3ae7330).
+inline constexpr std::uint64_t kActorParamMgr = 0x4c7e238;
+inline constexpr std::uint64_t kParamHashes = 0x68;
+inline constexpr std::uint64_t kParamNumbers = 0x70;
+inline constexpr std::uint64_t kParamHashCount = 0x7c;
+inline constexpr std::uint64_t kParamRecordCount = 0xa0;
+inline constexpr std::uint64_t kParamRecords = 0xa8;
+inline constexpr std::uint64_t kParamRecordStride = 0xd8;
+inline constexpr std::uint64_t kParamRecordName = 0x14;
+inline constexpr std::size_t kParamRecordNameSize = 0x40;
+inline constexpr std::uint64_t kParamRecordRow = 0xc8;
 inline constexpr std::uint64_t kActorParts = 0x270;
 // [parts + 0x50]: the actor's physics (0: no body). The engine's setter main+0xc6fd60 tests it to choose between the
 // body and the pending transform (kActorPositionRequest).
@@ -1783,6 +1801,7 @@ private:
         std::array<std::string, kGearCount> worn;    // equipped on it, by gear index
         std::size_t equip_index = 0;        // the equip being made
         std::string equip_name;
+        std::string equip_raw;              // the plan's name (Target::gear) equip_name was made of
         std::uint64_t gear_log_ms = 0;      // last gear line (debug anim)
         std::uint8_t in_hand = 0;           // equipment slots asked into the hand (bits)
         std::uint8_t hold_known = 0;        // slots whose state we have set (bits)
@@ -1811,6 +1830,9 @@ private:
         std::array<std::uint8_t, kGearCount> equip_tries{};
         std::array<std::uint64_t, kGearCount> equip_retry_ms{};
         std::array<std::string, kGearCount> equip_tried{};
+        // fix-puppet-gear-unmakeable-0152: the plan's name whose piece was given up with nothing worn there: its
+        // stand-in is worn (WornWant). Cleared with the tries and when the plan names another piece.
+        std::array<std::string, kGearCount> stand_in_for{};
         // design-look-mismatch (Undressed): re-wears of a piece the game took off since it last matched, and no
         // new one before this time
         std::array<std::uint8_t, kGearCount> undressed_tries{};
@@ -2209,7 +2231,9 @@ private:
     // design-native-copies-uses-0144 U1 (build-native-copies-uses-0144-u2 '## U1'): what slot `slot` wears for
     // `want`: Wearable's, and for a remote player's real Player (not a _Pvp one) the piece's harmless
     // <item>_CopyGear twin when the pack made it (NativeGearTwin). One name, so worn / equip_name / LeftOff agree.
-    std::optional<std::string> WornWant(const Slot& slot, const std::optional<std::string>& want) const;
+    // fix-puppet-gear-unmakeable-0152: a piece (gear index `i`) this game has no actor for (gear_unknown_), or one
+    // given up with nothing worn (stand_in_for), is its GearStandIn first.
+    std::optional<std::string> WornWant(const Slot& slot, std::size_t i, const std::optional<std::string>& want) const;
     // U1: the command NativeSettle judges for a remote real Player whose own command `own` is the use their player's
     // game confirmed (LiveUseOf) or the tail of it: "" (shown, as a move). Also tells the Planner the copy's own
     // family (the match) and whether it wears its sword's twin. Anything else: `own`.
@@ -2306,6 +2330,7 @@ private:
     bool verbose_;
     bool anim_;
     bool pose_copy_ = false;
+    std::set<std::string> gear_unknown_;   // pieces this game has no ActorInfo row for (GameKnowsActor), the whole run
     std::set<std::string> twin_refused_;   // row 320: twins the game did not make (TwinCheck), for the whole run
     bool as_vars_probe_on_ = false;
     CoopAsVars::Probe as_vars_probe_;
@@ -2785,6 +2810,13 @@ inline constexpr std::string_view kTwinSuffix = "_A";
 std::string TwinName(std::string_view copy);
 // A twin's copy ("..._Look1_A" -> "..._Look1"); any other name: nothing.
 std::optional<std::string> TwinOf(std::string_view name);
+// fix-puppet-gear-unmakeable-0152. Whether the game's ActorInfo has `name`, from the record its last create of that
+// name left (addr::kActorParamMgr); nothing when the game never asked for it or the table does not read.
+std::optional<bool> GameKnowsActor(Guest& guest, std::uint64_t main_base, std::string_view name);
+// The piece worn at gear index `i` in place of `name` when the game cannot make it: a pack copy's own item
+// (`_Look1_A` -> `_Look1` -> the item), else (another mod's item) the game's plain sword, shield or adult tunic; ""
+// when there is none (the other kinds; the child's plain clothes are no worn piece) or `name` is that piece itself.
+std::string GearStandIn(std::size_t i, std::string_view name, bool adult);
 // Every piece of `gear` that is a Look copy of one of `look` or a blade copy of one of `blade` becomes its twin.
 void DressInTwins(Gear& gear, const std::vector<std::string>& look, const std::vector<std::string>& blade);
 

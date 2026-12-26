@@ -2029,6 +2029,9 @@ class Session {
   // Row 306: a game whose own Link holds this non-boss object (object_presence::grabbed_here on it: a carried Cucco
   // or child Ruto) while its owner's does not. None while its owner holds it too.
   std::optional<ConnectionId> carry_owner(const Object& o, ConnectionId owner) const;
+  // fix-trial-props-host-reload-0152: the player a Trial run's chest or pot belongs to: the host, whose run it is (a
+  // new host takes the run over with it). None: no such prop, or no host is in.
+  std::optional<ConnectionId> prop_keeper(const Object& o) const;
   bool unfit_fight_owner(const Connection& c, std::uint64_t now_us) const;
   // A boss's owner in a cutscene of its own for fight_owner_cutscene_us while the boss plays none of its own, is in
   // no attack, holds no Link of that game and has held one move that long (its AI stands in that event).

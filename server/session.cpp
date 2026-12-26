@@ -3131,6 +3131,18 @@ bool Session::set_scene(ConnectionId id, Connection& c, const std::string& scene
       ++stats_.same_scene_reloads;
       log("player " + std::to_string(c.number) + " loaded " + scene +
           " again (no scene change): its spawns are sent again at its next list");
+      // fix-trial-props-host-reload-0152: the host's own chests and pots of the run went with that load (drop_presence);
+      // before the replay, which would give a new host the ones it took over a second time.
+      if (host_ == id) {
+        std::vector<ObjectId> props;
+        for (const auto& [oid, o] : objects_) {
+          if (o.scene == scene && !o.removed && prop_keeper(o)) props.push_back(oid);
+        }
+        for (const ObjectId& oid : props) {
+          c.present.erase(oid);
+          drop_presence(id, c.number, oid, now_us);
+        }
+      }
       tell_scene_enemies(id, c);
     }
     c.load_scene.clear();
@@ -4136,6 +4148,27 @@ void Session::drop_presence(ConnectionId id, std::uint8_t number, const ObjectId
   const bool kept = o.own_logic.erase(id) != 0 || !o.own_logic.empty();
   if (o.candidate == id) o.candidate.reset();
   if (o.made) {
+    const auto gone_for_all = [&] {
+      ObjectRemove r{number, oid, o.epoch, RemoveReason::gone, {}};
+      if (o.last_state && o.last_state->position) r.position = *o.last_state->position;
+      const std::string scene = o.scene;
+      forget(it);
+      send_to_scene(scene, id, kChannelOwnership, r);
+    };
+    // fix-trial-props-host-reload-0152: a Trial run's chest or pot is its host's, whoever answers for it now (it is
+    // handed to a player nearer to it, or while the host's game loads). Once it left the host's game (their run deleted
+    // it, or the arena loaded again and the run makes its own anew) it is gone everywhere: else it stayed with the
+    // others as one the run knew nothing of. A host who left is in no connection any more: theirs goes on, as below.
+    if (const auto keeper = prop_keeper(o)) {
+      if (*keeper == id) {
+        gone_for_all();
+        return;
+      }
+      if (o.owner == id && has_loaded(*keeper, o)) {
+        change_owner(oid, o, keeper, number, now_us, "a Trial run's prop goes back to the host");
+        return;
+      }
+    }
     if (o.owner != id) return;
     // A made enemy goes on with a player who has its copy. A projectile, or
     // an enemy nobody else has, is gone on every screen.
@@ -4153,11 +4186,7 @@ void Session::drop_presence(ConnectionId id, std::uint8_t number, const ObjectId
       change_owner(oid, o, next, number, now_us, "its owner let go of it (unloaded it or left)");
       return;
     }
-    ObjectRemove r{number, oid, o.epoch, RemoveReason::gone, {}};
-    if (o.last_state && o.last_state->position) r.position = *o.last_state->position;
-    const std::string scene = o.scene;
-    forget(it);
-    send_to_scene(scene, id, kChannelOwnership, r);
+    gone_for_all();
     return;
   }
   if (o.present.empty()) {
@@ -4262,6 +4291,13 @@ std::optional<ConnectionId> Session::carry_owner(const Object& o, ConnectionId o
     return other;
   }
   return std::nullopt;
+}
+
+std::optional<ConnectionId> Session::prop_keeper(const Object& o) const {
+  if (!o.made || o.spawn_kind != protocol::spawn_guard::Kind::trial_prop || !host_ || !connections_.contains(*host_)) {
+    return std::nullopt;
+  }
+  return host_;
 }
 
 std::optional<ConnectionId> Session::grab_owner(const Object& o, ConnectionId owner, std::uint64_t now_us) const {

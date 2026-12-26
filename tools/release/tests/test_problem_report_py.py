@@ -313,12 +313,15 @@ class Masking(unittest.TestCase):
                           ("ended with 0 after 900 ms", False)]:
             with tempfile.TemporaryDirectory() as tmp:
                 log = Path(tmp) / "longshot_log.txt"
-                lines = ["[hos host] coop: merge: step %s of the tool" % c for c in "abcdefg"]
+                lines = ["[hos host] coop: merge: Game files: not read: OoT.nup is gone"]   # (the first line, still kept)
+                lines += ["[hos host] coop: merge: step %s of the tool" % c for c in "abcdefg"]
                 lines += ["[hos host] coop: merge: " + end, "[hos host] warning: coop: flags: could not apply"]
                 log.write_text("\n".join(lines) + "\n", encoding="utf-8")
                 events = pr.read_run(str(log), pr.Mask(), USER, PC, [])[1].values()
                 steps = [e["line"].split("step ")[1][0] for e in events if "step " in e["line"]]
                 self.assertEqual(steps, list("cdefg") if kept else [], end)
+                game = [e for e in events if "Game files:" in e["line"]]
+                self.assertEqual([(e["kind"], e["count"]) for e in game], [("context", 1)] if kept else [], end)
                 self.assertTrue(all(e["kind"] == "context" and e["count"] == 1 for e in events if "step " in e["line"]))
 
     def test_filter18_lines_0142(self):
@@ -2451,6 +2454,14 @@ class RunTeleportLine(unittest.TestCase):  # tooling-problem-filter-run-teleport
             "[hos host] coop: teleport: B asked to come here: refused, reason 4",
         ):
             self.assertEqual(pr.line_kind(line), "problem", line)
+
+
+class RelayRoomTakenLine(unittest.TestCase):  # tooling-problem-filter-room-taken-0152 (rows 2229, 2328)
+    def test_taken_room_name_is_routine_other_refusals_count(self):
+        said = "[hos host] coop: host: relay: the relay refused this host: "
+        tail = "; trying again every 30 seconds"
+        self.assertEqual(pr.line_kind(said + "another host has this room name (a host that just stopped keeps it for 30 seconds)" + tail), "")
+        self.assertEqual(pr.line_kind(said + "the relay is full" + tail), "problem")
 
 
 class SteamLobbyRefusedLine(unittest.TestCase):
