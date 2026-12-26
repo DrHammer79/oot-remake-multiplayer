@@ -2023,8 +2023,10 @@ TEST_CASE("unstuck: never out of a no-escape box, with no boss yet to the spot w
             }
             // Past the fight: the entrance, as /teleport may leave.
             in.local.fight_passed = true;
-            if (p.starts) CHECK_FALSE(std::holds_alternative<UnstuckPlan>(PlanUnstuck(in)) &&
-                                      Plan(in).kind == UnstuckPlan::Kind::fight_arrival);
+            const auto past = PlanUnstuck(in);
+            const auto* const left = std::get_if<UnstuckPlan>(&past);
+            const bool stays = left != nullptr && left->kind == UnstuckPlan::Kind::fight_arrival;
+            if (p.starts) CHECK_FALSE(stays);
         }
     }
     CHECK(rooms >= 16);
