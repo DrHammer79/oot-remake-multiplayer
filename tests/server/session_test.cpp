@@ -18664,6 +18664,33 @@ TEST_CASE("fix-autokick-honest-world-changes-0151: world changes over the rate a
   CHECK(said(h, 3, "you were kicked by the server (too many refused spawns or world changes)"));
 }
 
+// fix-grass-far-refused-0152 (v0.15.1 report 2627): a game sent the others' cuts back as its own, from across the scene.
+// A cut the scene has already is a repeat, not a refusal; a new one far from its Link still counts.
+TEST_CASE("fix-grass-far-refused-0152: another player's cuts sent back from afar never kick, new far ones do") {
+  SessionConfig config = public_config();
+  config.reliable_per_second = 100'000;
+  Harness h(config);
+  REQUIRE_FALSE(join_keyed(h, 1, "Link", 1));
+  REQUIRE_FALSE(join_keyed(h, 2, "Zelda", 2));
+  PlayerSample here = sample_in("InsideJabuJabuBelly");
+  here.position = Vec3{0.0f, 0.0f, 0.0f};
+  PlayerSample away = here;
+  away.position = Vec3{500.0f, 0.0f, 0.0f};
+  h.receive(1, here, kChannelPlayerSamples);
+  h.receive(2, away, kChannelPlayerSamples);
+  h.clear();
+  for (int i = 0; i < 40; ++i) h.receive(1, cut_at("InsideJabuJabuBelly", static_cast<float>(i)), kChannelSession);
+  for (int i = 0; i < 40; ++i) h.receive(2, cut_at("InsideJabuJabuBelly", static_cast<float>(i)), kChannelSession);
+  h.run(250'000);
+  CHECK(h.session.stats().grass_relayed == 40);
+  CHECK(h.session.stats().grass_repeated == 40);
+  CHECK(h.session.guard_refusals(2) == 0);
+  CHECK(h.session.player_count() == 2);
+  for (int i = 0; i < 20; ++i) h.receive(2, cut_at("InsideJabuJabuBelly", -1.0f - static_cast<float>(i)), kChannelSession);
+  h.run(250'000);
+  CHECK(h.session.player_count() == 1);
+  CHECK(h.session.stats().auto_kicks == 1);
+}
 
 // design-deku-scrubs-231-0144: the Scrub Brothers' group root (object_presence::battle_manager on a non-boss): one
 // game's manager runs the brothers; they move only to a game whose Link is in the fight (unready otherwise).

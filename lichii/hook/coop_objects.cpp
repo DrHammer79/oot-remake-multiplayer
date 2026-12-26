@@ -5599,6 +5599,10 @@ public:
                 CoopWorld::QueueTokenKeys(placement);
             }
             for (auto& m : world.send) {
+                if (!CoopWorld::ServerTakes(m, player_)) {  // fix-grass-far-refused-0152
+                    ++world_far_;
+                    continue;
+                }
                 send.emplace_back(std::move(m));
             }
             writes.insert(writes.end(), world.lives.begin(), world.lives.end());
@@ -5725,6 +5729,11 @@ public:
         // made at the svc cave.
         for (auto& cut : TheGrass().Look([&r](u64 address) { return r.Get<u64>(address); }, main_,
                                          *scene, SteadyNowMs())) {
+            if (!CoopWorld::ServerTakes(cut, player_)) {  // fix-grass-far-refused-0152
+                ++grass_far_;
+                grass_far_at_ = cut.position;
+                continue;
+            }
             LOG_INFO(Core, "coop: grass: cut at {:.2f} {:.2f} {:.2f} radius {:.2f} flags {:#x} sent",
                      cut.position[0], cut.position[1], cut.position[2], cut.radius, cut.flags);
             {
@@ -5739,6 +5748,17 @@ public:
                 }
             }
             send.emplace_back(std::move(cut));
+        }
+        if (const u64 now = SteadyNowMs();
+            grass_far_ + world_far_ != 0 && (far_logged_ms_ == 0 || now - far_logged_ms_ >= 60'000)) {
+            const auto link = player_.value_or(coop::protocol::Vec3{});
+            LOG_INFO(Core, "coop: world: far from our Link, not sent: {} grass cuts (last at {:.1f} {:.1f} {:.1f}), "
+                           "{} object changes; Link {} {:.1f} {:.1f} {:.1f}",
+                     grass_far_, grass_far_at_[0], grass_far_at_[1], grass_far_at_[2], world_far_,
+                     player_ ? "at" : "not here", link[0], link[1], link[2]);
+            far_logged_ms_ = now;
+            grass_far_ = 0;
+            world_far_ = 0;
         }
         for (const auto& note : TheGrass().TakeNotes()) {
             LOG_INFO(Core, "coop: {}", note);
@@ -6248,6 +6268,10 @@ public:
     bool aggro_ = false;   // LICHII_COOP_DEBUG_AGGRO (Aggro)
     u64 aggro_at_ = 0;
     u64 grass_made_logged_ = 0;
+    u64 grass_far_ = 0;  // cuts and object changes too far from our Link to send, since the last line on them
+    u64 world_far_ = 0;
+    u64 far_logged_ms_ = 0;
+    coop::protocol::Vec3 grass_far_at_{};
     CoopWorld::WorldSync world_;
     CoopDrops::BreakWords break_words_;  // whose word a written break is (drop verdict rule 2)
     CoopWorld::GimmickProbe gimmick_probe_;  // LICHII_COOP_GIMMICK_PROBE=1 turns it on
