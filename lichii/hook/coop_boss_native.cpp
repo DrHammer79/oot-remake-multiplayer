@@ -2717,6 +2717,17 @@ std::vector<std::uint64_t> Table::EndSession() {
             }
             continue;
         }
+        if (e.hit_window) {
+            // P7, as in Publish: in its own reaction to our hit its own AI runs it: nothing started over it.
+            const bool reacts = CoopHitWindow::ThePlaying().Has(e.actor) &&
+                                steps_ - e.hit_window->asked <= CoopHitWindow::kAskedSteps;
+            CloseHit(e);
+            if (reacts) {
+                Note(e.name + ": the session ended in its own reaction to our hit: it goes on (P7)");
+                QueueLockClear(e, e.name, e.actor);
+                continue;
+            }
+        }
         const auto own_last = e.put_action ? e.own_last_verb.find(e.put_action->slot) : e.own_last_verb.end();
         const bool own_ask_same = own_last != e.own_last_verb.end() && own_last->second == e.put_action->verb;
         bool own_ask_other = false;
@@ -3251,7 +3262,9 @@ void Table::NoteOurHit(std::uint64_t actor, std::optional<std::int32_t> life, st
         ++counts_.hit_windows;
     }
     Entry::HitWindow& h = *e->hit_window;
-    if (h.hits.size() < CoopHitWindow::kMaxHits) {
+    // (hits of one DAMAGE, summed from the first: one answer, so one hit here; a second would wait for none)
+    const bool summed = !h.hits.empty() && now_us - std::min(now_us, h.hits.back()) < CoopObjects::Sync::kDamageSumUs;
+    if (!summed && h.hits.size() < CoopHitWindow::kMaxHits) {
         h.hits.push_back(now_us);
     }
     h.until = steps_ + CoopHitWindow::Steps(window_us);
